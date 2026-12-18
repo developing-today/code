@@ -12,26 +12,29 @@ This supplement synthesizes Kubernetes `CronJob` scheduling, deadline, and misse
 ## 2. Primary Specification & Grounded Mechanics
 
 ### 2.1 `startingDeadlineSeconds` & the 10-Second Controller Loop
+
 - **Polling Interval Caution**: The `CronJob` controller evaluates schedules every **10 seconds**. Setting `startingDeadlineSeconds` to a value **less than 10 seconds** can cause a `CronJob` to never be scheduled.
 - **Missed-Count Window Shift**:
   - When `startingDeadlineSeconds` is **unset (`nil`)**, the controller counts missed schedules from the **last scheduled time** until now.
   - When `startingDeadlineSeconds` is **set** (e.g., `200`), the controller counts missed schedules only within the trailing **`startingDeadlineSeconds` window** (the last 200 seconds) until now, rather than since the last run.
 
 ### 2.2 `concurrencyPolicy: Forbid` & Missed Schedule Accounting
+
 - A schedule is counted as **missed** whenever the controller fails to create a `Job` at its scheduled time -- **including** when `concurrencyPolicy: Forbid` skips a trigger because the previous `Job` is still running.
 - Consequently, a long-running `Job` under `concurrencyPolicy: Forbid` on a 1-minute schedule accumulates 1 missed schedule per minute while it runs.
 
 ### 2.3 The 100-Missed-Schedules Threshold (Version Evolution)
+
 - **Historical Behavior (e.g., Kubernetes v1.34)**: If the controller counted **more than 100** missed schedules in the lookback window, it **refused to start the Job** and logged an error (`Cannot determine if job needs to be started. Too many missed start time (> 100). Set or decrease .spec.startingDeadlineSeconds or check clock skew.`), stranding CronJobs after prolonged outages or long `Forbid` overlaps unless `startingDeadlineSeconds` was set.
 - **Current Behavior**: If more than 100 schedules are missed, the controller records a `TooManyMissedTimes` Warning Event (`too many missed start times. Set or decrease .spec.startingDeadlineSeconds or check clock skew`) and **still starts one Job for the most recent missed schedule** (earlier missed schedules are never retroactively executed).
 
 ## 3. Architecture & Operational Guardrails
 
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| CronJob silently never fires | `startingDeadlineSeconds` configured below `10` (shorter than the 10-second controller tick) | Always set `startingDeadlineSeconds >= 15` (commonly `60`-`300`) when specifying a start deadline |
-| CronJob permanently stalled on older clusters after outage or long `Forbid` run | Unset `startingDeadlineSeconds` causes `> 100` missed schedules since last run | Set a bounded `startingDeadlineSeconds` (e.g., `200`) so the missed-count window cannot exceed 100 ticks |
-| Duplicate overlapping batch runs corrupting shared state | Default `concurrencyPolicy: Allow` starts new Jobs while slow prior Jobs remain active | Explicitly set `concurrencyPolicy: Forbid` (or `Replace`) and design Job handlers to be idempotent |
+| Hazard                                                                          | Root Cause                                                                                   | Guardrail                                                                                                |
+| ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| CronJob silently never fires                                                    | `startingDeadlineSeconds` configured below `10` (shorter than the 10-second controller tick) | Always set `startingDeadlineSeconds >= 15` (commonly `60`-`300`) when specifying a start deadline        |
+| CronJob permanently stalled on older clusters after outage or long `Forbid` run | Unset `startingDeadlineSeconds` causes `> 100` missed schedules since last run               | Set a bounded `startingDeadlineSeconds` (e.g., `200`) so the missed-count window cannot exceed 100 ticks |
+| Duplicate overlapping batch runs corrupting shared state                        | Default `concurrencyPolicy: Allow` starts new Jobs while slow prior Jobs remain active       | Explicitly set `concurrencyPolicy: Forbid` (or `Replace`) and design Job handlers to be idempotent       |
 
 ## 4. Verification Guidance (For Integrator / Landing Side)
 

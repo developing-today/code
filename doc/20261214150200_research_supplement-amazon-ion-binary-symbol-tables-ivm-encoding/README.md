@@ -18,9 +18,9 @@ This supplement synthesizes [Amazon Ion Symbols Specification](https://amazon-io
 
 - **Integer symbol IDs in binary**: Every Ion binary symbol is stored as an integer symbol ID whose text mapping is resolved against the active symbol table at the point where the top-level value starts.
 - **Three table tiers**:
-  - *System symbol table* (`"$ion"`): Built-in reserved symbols for Ion itself (such as `$ion_symbol_table` and `$ion_shared_symbol_table`); imports named `"$ion"` are ignored.
-  - *Shared symbol table*: Out-of-band versioned symbol catalog imported by name, version, and optional `max_id` so repeated field names do not need to be transmitted in every document.
-  - *Local symbol table* (`$ion_symbol_table::{ imports:[...], symbols:[...] }`): Appears only at top level and becomes the active table for subsequent top-level values until replaced or reset by an IVM.
+  - _System symbol table_ (`"$ion"`): Built-in reserved symbols for Ion itself (such as `$ion_symbol_table` and `$ion_shared_symbol_table`); imports named `"$ion"` are ignored.
+  - _Shared symbol table_: Out-of-band versioned symbol catalog imported by name, version, and optional `max_id` so repeated field names do not need to be transmitted in every document.
+  - _Local symbol table_ (`$ion_symbol_table::{ imports:[...], symbols:[...] }`): Appears only at top level and becomes the active table for subsequent top-level values until replaced or reset by an IVM.
 
 ## 4. Reader Bounds & Writer Allocation Rules (`C216`)
 

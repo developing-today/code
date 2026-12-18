@@ -18,13 +18,14 @@ defeat code-injection attacks.
 
 ## 2. RFC 7636 `code_verifier` & `code_challenge` Mechanics (`E85`)
 
-| Parameter | RFC 7636 Specification | Validation Requirement |
-| --- | --- | --- |
-| **`code_verifier`** | High-entropy random string, length **43 to 128** unreserved ASCII chars (`[A-Z] / [a-z] / [0-9] / "-" / "." / "_" / "~"`) | Generate 32 random octets from a CSPRNG and base64url-encode (no padding) to produce a 43-octet verifier |
-| **`code_challenge` (`S256`)** | `BASE64URL-ENCODE(SHA256(ASCII(code_verifier)))` | Mandatory To Implement (MTI) on authorization servers; clients MUST use `S256` whenever capable |
-| **`code_challenge_method`** | `"S256"` (recommended/mandatory) or `"plain"` (defaults to `"plain"` if omitted!) | Authorization servers MUST reject `"plain"` for modern clients and require explicit `code_challenge_method=S256` |
+| Parameter                     | RFC 7636 Specification                                                                                                    | Validation Requirement                                                                                           |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| **`code_verifier`**           | High-entropy random string, length **43 to 128** unreserved ASCII chars (`[A-Z] / [a-z] / [0-9] / "-" / "." / "_" / "~"`) | Generate 32 random octets from a CSPRNG and base64url-encode (no padding) to produce a 43-octet verifier         |
+| **`code_challenge` (`S256`)** | `BASE64URL-ENCODE(SHA256(ASCII(code_verifier)))`                                                                          | Mandatory To Implement (MTI) on authorization servers; clients MUST use `S256` whenever capable                  |
+| **`code_challenge_method`**   | `"S256"` (recommended/mandatory) or `"plain"` (defaults to `"plain"` if omitted!)                                         | Authorization servers MUST reject `"plain"` for modern clients and require explicit `code_challenge_method=S256` |
 
 Exchange flow:
+
 1. Client sends `code_challenge` and `code_challenge_method=S256` in the
    Authorization Request.
 2. Authorization server stores `(code_challenge, code_challenge_method)` bound

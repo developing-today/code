@@ -42,11 +42,11 @@ Sets the span's canonical status:
 
 ## 3. Configuration Trade-Offs and Migration to OTTL
 
-| Behavior | `spanprocessor` Behavior | Migration Check for `transformprocessor` (OTTL) |
-| --- | --- | --- |
-| Missing attribute in `from_attributes` | Skips rename silently | Guard OTTL `Concat` with `where attributes["k"] != nil` |
-| Multiple `to_attributes.rules` | Sequential mutation unless `break_after_match: true` | Order OTTL `replace_pattern` and `extract_patterns` statements explicitly |
-| Attribute overwrite | Overwrites existing attribute keys on capture | Verify whether `set` should guard pre-existing keys |
+| Behavior                               | `spanprocessor` Behavior                             | Migration Check for `transformprocessor` (OTTL)                           |
+| -------------------------------------- | ---------------------------------------------------- | ------------------------------------------------------------------------- |
+| Missing attribute in `from_attributes` | Skips rename silently                                | Guard OTTL `Concat` with `where attributes["k"] != nil`                   |
+| Multiple `to_attributes.rules`         | Sequential mutation unless `break_after_match: true` | Order OTTL `replace_pattern` and `extract_patterns` statements explicitly |
+| Attribute overwrite                    | Overwrites existing attribute keys on capture        | Verify whether `set` should guard pre-existing keys                       |
 
 ## 4. Primary Sources
 

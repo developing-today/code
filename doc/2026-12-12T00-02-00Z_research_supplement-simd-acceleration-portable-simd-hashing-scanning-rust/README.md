@@ -13,25 +13,28 @@ Local-first knowledge tools spend a disproportionate share of CPU time in byte-l
 ## 2. Primary Precedents and Mechanisms
 
 ### D49: Runtime Feature Detection vs. Static `-C target-cpu`
+
 - **`std::arch` Dynamic Dispatch**: Shipping a portable binary with `#[target_feature(enable = "avx2")]` guarded by `is_x86_feature_detected!("avx2")` (or `std::arch::is_aarch64_feature_detected!`) captures AVX2/AVX-512/NEON speedups on modern hosts while falling back cleanly to scalar or SSE2 baselines on older CPUs ([Rust `std::arch` docs](https://doc.rust-lang.org/std/arch/index.html)).
 - **Portable SIMD (`std::simd`)**: The `rust-lang/portable-simd` project provides architecture-independent vector types (`Simd<u8, 16>`) that lower to SSE/AVX/NEON/WASM128, though it currently remains nightly-only; production stable crates should prefer proven dependencies or minimal `std::arch` wrappers ([rust-lang/portable-simd](https://github.com/rust-lang/portable-simd)).
 
 ### D50: Vectorized Hashing and Byte Scanning (`BLAKE3`, `memchr`)
+
 - **BLAKE3 Tree Hashing**: BLAKE3's binary Merkle tree processes independent 1 KiB chunks in parallel across SIMD lanes (4-way SSE4.1/NEON, 8-way AVX2, 16-way AVX-512), achieving multi-GB/s throughput on a single core while remaining bit-for-bit identical to the scalar reference ([BLAKE3](https://github.com/BLAKE3-team/BLAKE3)).
 - **`memchr` & `memmem`**: Uses SIMD two-way and Teddy/Rabin-Karp vector filters with runtime dispatch to scan megabytes of UTF-8 text per millisecond for newlines, delimiters, and literal search queries ([BurntSushi/memchr](https://github.com/BurntSushi/memchr)).
 
 ### D51: Structural Indexing for Structured Data (`simdjson`)
+
 - **Two-Stage Vector Parsing**: `simdjson` validates UTF-8 and builds a compact bitmask of structural tokens (`{`, `}`, `:`, `,`, `"`) in a branch-free SIMD pass (Stage 1) before constructing typed values or lazy tape iterators (Stage 2), avoiding branch mispredictions on dense JSON payloads ([simdjson](https://github.com/simdjson/simdjson)).
 - **Verification Discipline**: Every SIMD kernel must be paired with a scalar oracle in property/differential tests so lane-boundary bugs (unaligned tails, buffer end over-reads, endianness) are caught automatically across architectures.
 
 ## 3. Comparative Design Matrix
 
-| Kernel Domain | Recommended Crate / Approach | Stable Rust | Runtime Dispatch | Scalar Equivalence Oracle |
-| :--- | :--- | :--- | :--- | :--- |
-| Content hashing | `blake3` | Yes | Built-in | Reference scalar mode |
-| Byte / literal search | `memchr` (`memchr`, `memmem`) | Yes | Built-in | `str::find` / slice scan |
-| Structured JSON parsing | `simd-json` / `serde_json` | Yes | Built-in / N/A | `serde_json` canonical output |
-| Custom vector kernels | `std::arch` + fallback (or `portable-simd` on nightly) | `std::arch` only | Explicit `is_*_feature_detected!` | Mandatory `proptest` oracle |
+| Kernel Domain           | Recommended Crate / Approach                           | Stable Rust      | Runtime Dispatch                  | Scalar Equivalence Oracle     |
+| :---------------------- | :----------------------------------------------------- | :--------------- | :-------------------------------- | :---------------------------- |
+| Content hashing         | `blake3`                                               | Yes              | Built-in                          | Reference scalar mode         |
+| Byte / literal search   | `memchr` (`memchr`, `memmem`)                          | Yes              | Built-in                          | `str::find` / slice scan      |
+| Structured JSON parsing | `simd-json` / `serde_json`                             | Yes              | Built-in / N/A                    | `serde_json` canonical output |
+| Custom vector kernels   | `std::arch` + fallback (or `portable-simd` on nightly) | `std::arch` only | Explicit `is_*_feature_detected!` | Mandatory `proptest` oracle   |
 
 ## 4. Concrete Implications for `pkgs/id`
 
@@ -41,8 +44,8 @@ Local-first knowledge tools spend a disproportionate share of CPU time in byte-l
 
 ## 5. Primary Sources (Verified HTTP 200)
 
-1. Rust Standard Library Documentation, *`std::arch`*: https://doc.rust-lang.org/std/arch/index.html
-2. BLAKE3 Team, *BLAKE3 Cryptographic Hash Function* (GitHub): https://github.com/BLAKE3-team/BLAKE3
-3. Andrew Gallant, *`memchr` Crate* (GitHub): https://github.com/BurntSushi/memchr
-4. Daniel Lemire & Geoff Langdale, *`simdjson`* (GitHub): https://github.com/simdjson/simdjson
-5. Rust Project, *`portable-simd`* (GitHub): https://github.com/rust-lang/portable-simd
+1. Rust Standard Library Documentation, _`std::arch`_: https://doc.rust-lang.org/std/arch/index.html
+2. BLAKE3 Team, _BLAKE3 Cryptographic Hash Function_ (GitHub): https://github.com/BLAKE3-team/BLAKE3
+3. Andrew Gallant, _`memchr` Crate_ (GitHub): https://github.com/BurntSushi/memchr
+4. Daniel Lemire & Geoff Langdale, _`simdjson`_ (GitHub): https://github.com/simdjson/simdjson
+5. Rust Project, _`portable-simd`_ (GitHub): https://github.com/rust-lang/portable-simd

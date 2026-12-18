@@ -14,10 +14,10 @@ Historically, Kubernetes required operators to budget CPU and memory separately 
 
 ## 2. Pod-Level Resource Managers and Topology Scopes (v1.36 Alpha)
 
-| Topology Manager Scope | Allocation Model | Typical Workload Pattern |
-| --- | --- | --- |
-| **`pod` scope** | Kubelet performs a single NUMA alignment for the entire Pod's `spec.resources` budget. Guaranteed containers claim exclusive CPU/memory slices from that NUMA node; remaining Pod budget forms a **pod shared pool** isolated from both exclusive slices and the rest of the node. | Tightly-coupled database Pod (`8` CPU / `16Gi` Pod budget) with a `6` CPU / `12Gi` Guaranteed database container plus metrics-exporter and backup-agent sidecars (`restartPolicy: Always`) sharing the remaining `2` CPU / `4Gi` pod shared pool on the same NUMA node. |
-| **`container` scope** | Kubelet evaluates NUMA alignment per container while enforcing the overall Pod `spec.resources` cap. | GPU-accelerated ML training container receiving exclusive NUMA-aligned CPUs/memory (`3` CPU / `6Gi` inside a `4` CPU / `8Gi` Pod budget) alongside a service-mesh sidecar running in the general node-wide shared pool. |
+| Topology Manager Scope | Allocation Model                                                                                                                                                                                                                                                                   | Typical Workload Pattern                                                                                                                                                                                                                                                |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`pod` scope**        | Kubelet performs a single NUMA alignment for the entire Pod's `spec.resources` budget. Guaranteed containers claim exclusive CPU/memory slices from that NUMA node; remaining Pod budget forms a **pod shared pool** isolated from both exclusive slices and the rest of the node. | Tightly-coupled database Pod (`8` CPU / `16Gi` Pod budget) with a `6` CPU / `12Gi` Guaranteed database container plus metrics-exporter and backup-agent sidecars (`restartPolicy: Always`) sharing the remaining `2` CPU / `4Gi` pod shared pool on the same NUMA node. |
+| **`container` scope**  | Kubelet evaluates NUMA alignment per container while enforcing the overall Pod `spec.resources` cap.                                                                                                                                                                               | GPU-accelerated ML training container receiving exclusive NUMA-aligned CPUs/memory (`3` CPU / `6Gi` inside a `4` CPU / `8Gi` Pod budget) alongside a service-mesh sidecar running in the general node-wide shared pool.                                                 |
 
 ### Example Manifest Sketch (`pod` Scope Hybrid Budget)
 
@@ -61,5 +61,5 @@ spec:
 
 ## 4. Primary References
 
-- Kubernetes Blog -- *Kubernetes v1.36: Pod-Level Resource Managers (Alpha)* (May 2026): https://kubernetes.io/blog/2026/05/01/kubernetes-v1-36-feature-pod-level-resource-managers-alpha/
-- Kubernetes Blog -- *Kubernetes v1.34: Of Wind & Will* (August 2025): https://kubernetes.io/blog/2025/08/27/kubernetes-v1-34-release/
+- Kubernetes Blog -- _Kubernetes v1.36: Pod-Level Resource Managers (Alpha)_ (May 2026): https://kubernetes.io/blog/2026/05/01/kubernetes-v1-36-feature-pod-level-resource-managers-alpha/
+- Kubernetes Blog -- _Kubernetes v1.34: Of Wind & Will_ (August 2025): https://kubernetes.io/blog/2025/08/27/kubernetes-v1-34-release/

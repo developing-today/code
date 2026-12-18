@@ -16,15 +16,16 @@ and cross-fade/morph choreography to the browser for both SPAs and MPAs.
 
 ## 2. Core View Transition API Building Blocks (`F58`)
 
-| Feature | Scope | Role in UI Choreography |
-| --- | --- | --- |
-| **`Document.startViewTransition()`** | Same-document (SPA) | Captures old-state snapshot, runs DOM update callback, and animates to the live new state via `::view-transition-old()` / `::view-transition-new()` |
-| **`@view-transition` + `pagereveal` / `pageswap`** | Cross-document (MPA) | Opts multi-page navigations into smooth browser-managed transitions without requiring a full SPA router |
-| **`view-transition-name` & `view-transition-class`** | Per-element snapshots | Extracts specific elements (e.g., document title or thumbnail) into independent animated groups |
-| **`types` + `:active-view-transition-type()`** | Directional / semantic styling | Applies different animations (e.g., `forwards` vs. `backwards` slide) based on transition type without toggling ad-hoc classes on `<html>` |
-| **`view-transition-scope`** | Subtree isolation | Isolates `view-transition-name` discovery to a specific component subtree so independent widgets do not collide |
+| Feature                                              | Scope                          | Role in UI Choreography                                                                                                                             |
+| ---------------------------------------------------- | ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`Document.startViewTransition()`**                 | Same-document (SPA)            | Captures old-state snapshot, runs DOM update callback, and animates to the live new state via `::view-transition-old()` / `::view-transition-new()` |
+| **`@view-transition` + `pagereveal` / `pageswap`**   | Cross-document (MPA)           | Opts multi-page navigations into smooth browser-managed transitions without requiring a full SPA router                                             |
+| **`view-transition-name` & `view-transition-class`** | Per-element snapshots          | Extracts specific elements (e.g., document title or thumbnail) into independent animated groups                                                     |
+| **`types` + `:active-view-transition-type()`**       | Directional / semantic styling | Applies different animations (e.g., `forwards` vs. `backwards` slide) based on transition type without toggling ad-hoc classes on `<html>`          |
+| **`view-transition-scope`**                          | Subtree isolation              | Isolates `view-transition-name` discovery to a specific component subtree so independent widgets do not collide                                     |
 
 Primary references:
+
 - MDN View Transition API overview: https://developer.mozilla.org/en-US/docs/Web/API/View_Transition_API
 - MDN CSS view transitions guide: https://developer.mozilla.org/en-US/docs/Web/CSS/Guides/View_transitions
 - MDN `:active-view-transition-type()` CSS pseudo-class: https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Selectors/:active-view-transition-type
@@ -38,7 +39,7 @@ Primary references:
   that invokes the DOM update callback directly when the API is unsupported, ensuring
   zero regressions on older browsers.
 - **Keep Update Callbacks Fast**: Because the browser freezes rendering while awaiting
-  the `startViewTransition` update callback, fetch remote data *before* starting the
+  the `startViewTransition` update callback, fetch remote data _before_ starting the
   transition so the callback only performs synchronous DOM/state swaps.
 
 ## 4. UI Rollout Recommendations for ID (`F60`)

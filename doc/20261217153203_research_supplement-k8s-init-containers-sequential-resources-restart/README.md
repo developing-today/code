@@ -3,8 +3,8 @@
 - **Story / Refs**: `developing-today/code#21513`, `Refs #18437`, `Refs #20785`
 - **Track / Cells**: Track F (`F403`-`F405`)
 - **Primary Sources**:
-  - Kubernetes Documentation, *Init Containers*: https://kubernetes.io/docs/concepts/workloads/pods/init-containers/
-  - Kubernetes API Reference, *Pod v1*: https://kubernetes.io/docs/reference/kubernetes-api/core/pod-v1/
+  - Kubernetes Documentation, _Init Containers_: https://kubernetes.io/docs/concepts/workloads/pods/init-containers/
+  - Kubernetes API Reference, _Pod v1_: https://kubernetes.io/docs/reference/kubernetes-api/core/pod-v1/
 
 ## 1. Execution Model & Distinction from Sidecars
 

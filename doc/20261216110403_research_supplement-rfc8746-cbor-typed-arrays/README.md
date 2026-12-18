@@ -19,6 +19,7 @@ The low 8 bits of tags `64..87` encode element type, signedness, endianness, and
 - **`ll`**: Element size exponent; bytes per element equals `1 << (f + ll)` (covering 8/16/32/64-bit integers and binary16/32/64/128 IEEE 754 floats).
 
 Selected IANA tag assignments:
+
 - Unsigned ints: `64` (`uint8`), `65`-`67` (`uint16`/`32`/`64` BE), `68` (`uint8` clamped), `69`-`71` (`uint16`/`32`/`64` LE).
 - Signed ints: `72` (`sint8`), `73`-`75` (`sint16`/`32`/`64` BE), `76` (reserved), `77`-`79` (`sint16`/`32`/`64` LE).
 - Floats: `80`-`83` (`binary16`/`32`/`64`/`128` BE), `84`-`87` (`binary16`/`32`/`64`/`128` LE).

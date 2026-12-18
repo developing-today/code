@@ -52,7 +52,21 @@ test("Oracle: real Chrome drives staged player.mjs, #step next_tick, playable #r
   async (t) => {
     const stage = mkdtempSync(join(tmpdir(), "m2a-chrome-stage-"));
     const userData = mkdtempSync(join(tmpdir(), "m2a-chrome-prof-"));
-    t.after(() => {
+    let chrome = null;
+    let chromeExited = null;
+    let browser = null;
+    let page = null;
+    let server = null;
+    let mf = null;
+    t.after(async () => {
+      try { page?.close(); } catch {}
+      try { browser?.close(); } catch {}
+      if (chrome && chrome.exitCode === null && chrome.signalCode === null) {
+        try { chrome.kill("SIGKILL"); } catch {}
+        await chromeExited;
+      }
+      try { server?.close(); } catch {}
+      try { await mf?.dispose(); } catch {}
       rmSync(stage, { recursive: true, force: true });
       rmSync(userData, { recursive: true, force: true });
     });
@@ -112,10 +126,9 @@ test("Oracle: real Chrome drives staged player.mjs, #step next_tick, playable #r
         r2Buckets: ["PACKAGES", "GRAPH_BLOBS"],
       }],
     };
-    const mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(options) : options);
-    t.after(() => mf.dispose());
+    mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(options) : options);
 
-    const server = http.createServer(async (req, res) => {
+    server = http.createServer(async (req, res) => {
       try {
         const chunks = [];
         for await (const ch of req) chunks.push(ch);
@@ -142,10 +155,9 @@ test("Oracle: real Chrome drives staged player.mjs, #step next_tick, playable #r
       }
     });
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-    t.after(() => server.close());
     const base = `http://127.0.0.1:${server.address().port}`;
 
-    const chrome = spawn(chromePath, [
+    chrome = spawn(chromePath, [
       "--headless=new",
       "--no-sandbox",
       "--disable-gpu",
@@ -153,7 +165,11 @@ test("Oracle: real Chrome drives staged player.mjs, #step next_tick, playable #r
       `--user-data-dir=${userData}`,
       "about:blank",
     ], { stdio: ["ignore", "pipe", "pipe"] });
-    t.after(() => chrome.kill("SIGKILL"));
+    chromeExited = new Promise((resolve) => {
+      if (chrome.exitCode !== null || chrome.signalCode !== null) return resolve();
+      chrome.once("exit", resolve);
+      chrome.once("error", resolve);
+    });
 
     const wsUrl = await new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error("Chrome CDP timeout")), 10000);
@@ -170,13 +186,11 @@ test("Oracle: real Chrome drives staged player.mjs, #step next_tick, playable #r
       chrome.stdout.on("data", onData);
     });
 
-    const browser = await cdpConnect(wsUrl);
-    t.after(() => browser.close());
+    browser = await cdpConnect(wsUrl);
     const { targetInfos } = await browser.call("Target.getTargets");
     const pageTarget = targetInfos.find((i) => i.type === "page") ?? targetInfos[0];
     const pageWs = wsUrl.replace(/\/devtools\/browser\/.*$/, `/devtools/page/${pageTarget.targetId}`);
-    const page = await cdpConnect(pageWs);
-    t.after(() => page.close());
+    page = await cdpConnect(pageWs);
 
     await page.call("Runtime.enable");
     await page.call("Page.enable");
@@ -241,6 +255,7 @@ test("Oracle: real Chrome drives staged player.mjs, #step next_tick, playable #r
     await waitFor('document.getElementById("replay-source").options.length >= 2');
     const navCountAfter = await evalJs('performance.getEntriesByType("navigation").length');
     assert.equal(navCountAfter, navCountBefore, "Solo playable #restart must NOT reload the page");
+    assert.equal(await evalJs('document.getElementById("pause").textContent'), "Pause", "BLOCKING-4: timed midway #restart must stay unpaused");
 
     // 3. Load the archived run in Replay Viewer and verify deterministically in real Chrome
     await evalJs(`(() => {
@@ -252,8 +267,27 @@ test("Oracle: real Chrome drives staged player.mjs, #step next_tick, playable #r
     const verifyMsg = await evalJs('document.getElementById("replay-verify-status").textContent');
     assert.match(verifyMsg, /^Verified · \d+ updates/);
     assert.equal(await evalJs('document.getElementById("replay-banner").hidden'), false);
+
+    // F-04: Play -> Pause toggles #replay-play.textContent back to "Play"
+    await evalJs('document.getElementById("replay-play").click()');
+    assert.equal(await evalJs('document.getElementById("replay-play").textContent'), "Pause");
+    await evalJs('document.getElementById("replay-play").click()');
+    assert.equal(await evalJs('document.getElementById("replay-play").textContent'), "Play");
+
+    // F-05: Active Replay Mode blocks #step, #pause, #restart, #line submit, and surface keydown
+    const beforeReplayRecords = await evalJs('document.getElementById("records").textContent');
+    await evalJs(`(() => {
+      document.getElementById("step").click();
+      document.getElementById("pause").click();
+      document.getElementById("restart").click();
+      document.getElementById("command").value = "blocked-input";
+      document.getElementById("line").dispatchEvent(new Event("submit", { cancelable: true }));
+      document.getElementById("surface").dispatchEvent(new KeyboardEvent("keydown", { key: "w", bubbles: true, cancelable: true }));
+    })()`);
+    await new Promise((r) => setTimeout(r, 120));
     await evalJs('document.getElementById("replay-exit").click()');
     assert.equal(await evalJs('document.getElementById("replay-banner").hidden'), true);
+    assert.equal(await evalJs('document.getElementById("records").textContent'), beforeReplayRecords, "F-05: background live game must not mutate during Replay Mode");
 
     // 4. Sign in via Ed25519 in browser, upload the archived run to /try/runs/*, then open /try/runs/:id?format=html in Chrome!
     const uploadedRunId = await evalJs(`(async () => {
@@ -286,6 +320,16 @@ test("Oracle: real Chrome drives staged player.mjs, #step next_tick, playable #r
     await evalJs('window.confirm = () => true; document.getElementById("cache-clear").click()');
     await waitFor('document.getElementById("cache-status").textContent.includes("0 B verified")');
     assert.equal(await evalJs('localStorage.getItem("id-launchpad-device")'), "chrome-device-secret");
+
+    // F-06: Submitting non-timed input after Clear Cache saves cleanly with zero conflict error
+    await evalJs(`(() => {
+      document.getElementById("command").value = "probe-move";
+      document.getElementById("line").dispatchEvent(new Event("submit", { cancelable: true }));
+    })()`);
+    await new Promise((r) => setTimeout(r, 150));
+    const actAfter = await evalJs('({ text: document.getElementById("activity")?.textContent || "", unsaved: document.getElementById("activity")?.classList?.contains("unsaved") || false })');
+    assert.equal(actAfter.unsaved, false, `F-06: activity autosave must not fail after Clear Cache (got ${JSON.stringify(actAfter)})`);
+    assert.doesNotMatch(actAfter.text, /Another tab changed this save/);
 
     // 6. Navigate to /try/runs/:id?format=html in real Chrome
     await page.call("Page.navigate", { url: `${base}/try/runs/${uploadedRunId}?format=html` });

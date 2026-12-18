@@ -15,13 +15,14 @@ speed, visual fidelity, and deployment weight.
 
 ## 2. Export Engine Comparison (`A55`)
 
-| Tool / Crate | Language & Architecture | Primary Output Targets | Strengths | Trade-offs |
-| --- | --- | --- | --- | --- |
-| **`pulldown-cmark`** | Pure Rust streaming pull parser (`Event` iterator) | HTML, normalized Markdown, custom ASTs | Zero-overhead streaming, CommonMark compliance + GFM tables/task-lists/footnotes, embeds directly in `id` binary | Parsing/HTML layer only; does not perform print pagination or PDF layout |
-| **`Typst`** | Pure Rust markup-based typesetting compiler | PDF (and emerging HTML/SVG) | Millisecond incremental compiles, modern programmable layout, single self-contained Rust engine (no TeX Live bloat) | Requires translating Markdown/ID blocks into Typst markup/templates |
-| **`Pandoc`** | Haskell modular reader -> unified AST -> writer + filters | DOCX, EPUB, LaTeX, HTML, PDF, Slides, RST | Unmatched format breadth, CSL bibliography/citations, mature Lua/JSON filter ecosystem | Heavy external binary dependency; conversions from richer formats can be lossy across the intermediate AST |
+| Tool / Crate         | Language & Architecture                                   | Primary Output Targets                    | Strengths                                                                                                           | Trade-offs                                                                                                 |
+| -------------------- | --------------------------------------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| **`pulldown-cmark`** | Pure Rust streaming pull parser (`Event` iterator)        | HTML, normalized Markdown, custom ASTs    | Zero-overhead streaming, CommonMark compliance + GFM tables/task-lists/footnotes, embeds directly in `id` binary    | Parsing/HTML layer only; does not perform print pagination or PDF layout                                   |
+| **`Typst`**          | Pure Rust markup-based typesetting compiler               | PDF (and emerging HTML/SVG)               | Millisecond incremental compiles, modern programmable layout, single self-contained Rust engine (no TeX Live bloat) | Requires translating Markdown/ID blocks into Typst markup/templates                                        |
+| **`Pandoc`**         | Haskell modular reader -> unified AST -> writer + filters | DOCX, EPUB, LaTeX, HTML, PDF, Slides, RST | Unmatched format breadth, CSL bibliography/citations, mature Lua/JSON filter ecosystem                              | Heavy external binary dependency; conversions from richer formats can be lossy across the intermediate AST |
 
 Primary references:
+
 - `pulldown-cmark` crate documentation: https://docs.rs/pulldown-cmark
 - Typst official documentation: https://typst.app/docs/
 - Typst language & layout reference: https://typst.app/docs/reference/

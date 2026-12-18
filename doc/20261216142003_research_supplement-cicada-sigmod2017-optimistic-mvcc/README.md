@@ -10,13 +10,13 @@ Hyeontaek Lim, Michael Kaminsky, and David G. Andersen introduced **Cicada** at 
 
 ## 2. Architectural Building Blocks
 
-| Mechanism | Design Principle | Problem Solved |
-| --- | --- | --- |
-| **Optimistic MVCC** | Transactions read consistent versions at a chosen timestamp without acquiring read locks, buffer writes locally, and validate/install new versions at commit time | Eliminates shared-memory read-lock cache-line ping-pong while supporting non-blocking read-only snapshots. |
-| **Loosely Synchronized Distributed Clocks** | Each worker thread maintains a local monotonic timestamp clock loosely synchronized with other threads rather than incrementing a single global atomic counter | Removes the central timestamp-allocation bottleneck on high-core-count servers. |
-| **Best-Effort Inlining** | Embeds the most recent version directly inside the record header slot whenever feasible, falling back to out-of-line version chains only when needed | Matches single-version cache locality for hot records and eliminates pointer chasing on the common path. |
-| **Rapid Garbage Collection** | Reclaims superseded versions aggressively using lightweight per-thread epoch/watermark tracking | Prevents version-chain bloat and allocator pressure during update-heavy workloads. |
-| **Contention Regulation** | Globally coordinated adaptive backoff delays retrying transactions after aborts | Prevents livelock and abort storms that cause throughput collapse in traditional optimistic protocols. |
+| Mechanism                                   | Design Principle                                                                                                                                                  | Problem Solved                                                                                             |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| **Optimistic MVCC**                         | Transactions read consistent versions at a chosen timestamp without acquiring read locks, buffer writes locally, and validate/install new versions at commit time | Eliminates shared-memory read-lock cache-line ping-pong while supporting non-blocking read-only snapshots. |
+| **Loosely Synchronized Distributed Clocks** | Each worker thread maintains a local monotonic timestamp clock loosely synchronized with other threads rather than incrementing a single global atomic counter    | Removes the central timestamp-allocation bottleneck on high-core-count servers.                            |
+| **Best-Effort Inlining**                    | Embeds the most recent version directly inside the record header slot whenever feasible, falling back to out-of-line version chains only when needed              | Matches single-version cache locality for hot records and eliminates pointer chasing on the common path.   |
+| **Rapid Garbage Collection**                | Reclaims superseded versions aggressively using lightweight per-thread epoch/watermark tracking                                                                   | Prevents version-chain bloat and allocator pressure during update-heavy workloads.                         |
+| **Contention Regulation**                   | Globally coordinated adaptive backoff delays retrying transactions after aborts                                                                                   | Prevents livelock and abort storms that cause throughput collapse in traditional optimistic protocols.     |
 
 ## 3. Execution and Validation Flow
 
@@ -32,5 +32,5 @@ Hyeontaek Lim, Michael Kaminsky, and David G. Andersen introduced **Cicada** at 
 
 ## 5. Primary References
 
-- Hyeontaek Lim, Michael Kaminsky, and David G. Andersen, *Cicada: Dependably Fast Multi-Core In-Memory Transactions*, ACM SIGMOD 2017: https://faculty.cc.gatech.edu/~jarulraj/courses/4420-s19/papers/06-mvcc2/lim-sigmod2017.pdf
+- Hyeontaek Lim, Michael Kaminsky, and David G. Andersen, _Cicada: Dependably Fast Multi-Core In-Memory Transactions_, ACM SIGMOD 2017: https://faculty.cc.gatech.edu/~jarulraj/courses/4420-s19/papers/06-mvcc2/lim-sigmod2017.pdf
 - CMU Computer Science Publications record (Lim, Kaminsky, Andersen, SIGMOD 2017): https://www.csd.cmu.edu/publications-by-person/15949?page=1

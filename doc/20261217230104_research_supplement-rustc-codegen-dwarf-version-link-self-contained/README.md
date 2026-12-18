@@ -10,12 +10,12 @@
 
 `-C dwarf-version` sets the DWARF debug information format version emitted by LLVM when debuginfo is enabled. Passing the version through `-C llvm-args` is not effective because `rustc` sets the DWARF version directly in the generated LLVM IR.
 
-| Value | DWARF Version | Default Target Notes |
-| --- | --- | --- |
-| `2` | DWARF version 2 | Default on certain platforms such as Android |
-| `3` | DWARF version 3 | Default on certain platforms such as AIX |
-| `4` | DWARF version 4 | Default on most platforms including Linux and macOS |
-| `5` | DWARF version 5 | Opt-in newer debug format |
+| Value | DWARF Version   | Default Target Notes                                |
+| ----- | --------------- | --------------------------------------------------- |
+| `2`   | DWARF version 2 | Default on certain platforms such as Android        |
+| `3`   | DWARF version 3 | Default on certain platforms such as AIX            |
+| `4`   | DWARF version 4 | Default on most platforms including Linux and macOS |
+| `5`   | DWARF version 5 | Opt-in newer debug format                           |
 
 DWARF version 1 is not supported. Note that precompiled standard library (`std`/`core`) artifacts distributed with a toolchain retain the DWARF version they were originally compiled with unless rebuilt from source (for example via nightly `-Z build-std`), so mixed DWARF versions across compilation units can appear in the final binary unless the standard library is also rebuilt with the same flag.
 

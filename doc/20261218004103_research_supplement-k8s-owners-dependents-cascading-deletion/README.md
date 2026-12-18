@@ -26,11 +26,11 @@ Violating these scoping rules can cause the garbage collector to treat the refer
 
 When deleting an owning object (for example via `kubectl delete <resource> <name> --cascade=<policy>` or the API `propagationPolicy` field), Kubernetes supports three modes:
 
-| Policy | API / CLI Flag | Owner Removal Timing | Dependent Handling |
-| :--- | :--- | :--- | :--- |
-| **Background** (default) | `--cascade=background` | Immediate (API server deletes owner right away) | Garbage collector deletes dependents asynchronously in the background |
-| **Foreground** | `--cascade=foreground` | Deferred until blocking dependents are gone | Owner enters "deletion in progress" (`deletionTimestamp` set, `foregroundDeletion` added to `metadata.finalizers`); GC deletes all dependents with `blockOwnerDeletion: true` first, then removes the owner |
-| **Orphan** | `--cascade=orphan` | Immediate | Garbage collector leaves dependents untouched (orphaned) |
+| Policy                   | API / CLI Flag         | Owner Removal Timing                            | Dependent Handling                                                                                                                                                                                          |
+| :----------------------- | :--------------------- | :---------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Background** (default) | `--cascade=background` | Immediate (API server deletes owner right away) | Garbage collector deletes dependents asynchronously in the background                                                                                                                                       |
+| **Foreground**           | `--cascade=foreground` | Deferred until blocking dependents are gone     | Owner enters "deletion in progress" (`deletionTimestamp` set, `foregroundDeletion` added to `metadata.finalizers`); GC deletes all dependents with `blockOwnerDeletion: true` first, then removes the owner |
+| **Orphan**               | `--cascade=orphan`     | Immediate                                       | Garbage collector leaves dependents untouched (orphaned)                                                                                                                                                    |
 
 ## 4. Operational and Controller Design Notes
 

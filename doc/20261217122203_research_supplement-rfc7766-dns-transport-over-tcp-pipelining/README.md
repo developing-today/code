@@ -18,11 +18,11 @@ RFC 7766 (March 2016; Dickinson, Dickinson, Bellis, Mankin, and Wessels) obsolet
 
 To amortize the extra RTT and state overhead of TCP compared to UDP, Section 6 and Section 7 define four core concurrency behaviors:
 
-| Mechanism | RFC 7766 Requirement | Operational Impact |
-| --- | --- | --- |
-| Connection reuse (Section 6.2.1) | Clients and servers SHOULD support multiple queries/responses per TCP connection. | Eliminates per-query 3-way handshake latency and reduces TIME_WAIT socket churn. |
-| Query pipelining (Section 6.2.1.1) | Clients SHOULD pipeline queries without waiting for prior responses; servers SHOULD process pipelined queries concurrently. | Prevents head-of-line stalling when one query triggers slow upstream recursion. |
-| Out-of-order responses (Section 7) | Servers are RECOMMENDED to prepare responses in parallel and transmit them as soon as ready, even out of order. | Eliminates strict FIFO blocking on multiplexed recursive-to-authoritative links. |
+| Mechanism                                | RFC 7766 Requirement                                                                                                               | Operational Impact                                                                            |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| Connection reuse (Section 6.2.1)         | Clients and servers SHOULD support multiple queries/responses per TCP connection.                                                  | Eliminates per-query 3-way handshake latency and reduces TIME_WAIT socket churn.              |
+| Query pipelining (Section 6.2.1.1)       | Clients SHOULD pipeline queries without waiting for prior responses; servers SHOULD process pipelined queries concurrently.        | Prevents head-of-line stalling when one query triggers slow upstream recursion.               |
+| Out-of-order responses (Section 7)       | Servers are RECOMMENDED to prepare responses in parallel and transmit them as soon as ready, even out of order.                    | Eliminates strict FIFO blocking on multiplexed recursive-to-authoritative links.              |
 | Idle connection teardown (Section 6.2.3) | Clients SHOULD close idle sessions unless negotiating timeouts via a signalling mechanism (such as RFC 7828 `edns-tcp-keepalive`). | Prevents server file-descriptor exhaustion while preserving warm connections when negotiated. |
 
 ### Response-to-Query Matching Discipline

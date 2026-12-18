@@ -26,7 +26,7 @@ This supplement synthesizes the [Hessian 2.0 Serialization Protocol Specificatio
 ## 4. Circular Graph References (`ref ::= 0x51 int`) (`C228`)
 
 - **Supporting cyclic object graphs**: Writers `MAY` emit `ref` (`0x51` followed by an integer index) referencing an earlier map, list, or object, and parsers `MUST` recognize `ref` anywhere a map, list, or object is expected.
-- **Pre-registration requirement**: Because `ref` can point to an *incompletely read* ancestor (such as a circular linked list referencing its head before the tail finishes decoding), decoders must allocate and insert each map, list, or object into the object reference array *immediately upon reading its header*, before populating its elements or fields.
+- **Pre-registration requirement**: Because `ref` can point to an _incompletely read_ ancestor (such as a circular linked list referencing its head before the tail finishes decoding), decoders must allocate and insert each map, list, or object into the object reference array _immediately upon reading its header_, before populating its elements or fields.
 
 ## 5. Actionable Engineering Takeaways
 

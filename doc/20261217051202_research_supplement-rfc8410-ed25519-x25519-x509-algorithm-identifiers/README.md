@@ -10,14 +10,15 @@ RFC 8410 (IETF CURDLE Working Group, Standards Track, August 2018; updated by RF
 
 ## 2. Assigned Object Identifiers & Absent Parameters Rule
 
-| Algorithm | Purpose | OID | Human-Readable Name |
-| --- | --- | --- | --- |
-| `id-X25519` | Diffie-Hellman (RFC 7748) | `1.3.101.110` | `X25519` |
-| `id-X448` | Diffie-Hellman (RFC 7748) | `1.3.101.111` | `X448` |
-| `id-Ed25519` | EdDSA Signatures (RFC 8032) | `1.3.101.112` | `Ed25519` |
-| `id-Ed448` | EdDSA Signatures (RFC 8032) | `1.3.101.113` | `Ed448` |
+| Algorithm    | Purpose                     | OID           | Human-Readable Name |
+| ------------ | --------------------------- | ------------- | ------------------- |
+| `id-X25519`  | Diffie-Hellman (RFC 7748)   | `1.3.101.110` | `X25519`            |
+| `id-X448`    | Diffie-Hellman (RFC 7748)   | `1.3.101.111` | `X448`              |
+| `id-Ed25519` | EdDSA Signatures (RFC 8032) | `1.3.101.112` | `Ed25519`           |
+| `id-Ed448`   | EdDSA Signatures (RFC 8032) | `1.3.101.113` | `Ed448`             |
 
 Key normative encoding constraints in RFC 8410:
+
 - **Parameters MUST be absent**: For all four `AlgorithmIdentifier` OIDs -- including when identifying EdDSA signature algorithms -- the optional `parameters` field **MUST be absent** (never encoded as ASN.1 `NULL`). Including an explicit `NULL` parameter is an invalid encoding (documented in Appendix A).
 - **Distinct OIDs per operation**: Unlike older `id-ecPublicKey` certificates that parameterized curves via `EcpkParameters`, RFC 8410 assigns dedicated top-level OIDs that bind both the curve and the cryptographic operation (key agreement vs. signing).
 

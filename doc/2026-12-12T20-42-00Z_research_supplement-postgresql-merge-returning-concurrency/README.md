@@ -20,11 +20,11 @@ For each joined row between source and target, PostgreSQL classifies the row
 into one of three states and tests `WHEN` clauses **in declared order**,
 executing **at most one** matching action per candidate row:
 
-| Clause | Trigger Condition | Allowed Actions |
-| --- | --- | --- |
-| **`WHEN MATCHED [AND condition]`** | Source row joins to a target row | `UPDATE`, `DELETE`, `DO NOTHING` (condition may reference both source and target columns) |
-| **`WHEN NOT MATCHED [BY TARGET] [AND condition]`** | Source row has no matching target row | `INSERT`, `DO NOTHING` |
-| **`WHEN NOT MATCHED BY SOURCE [AND condition]`** | Target row has no matching source row (PostgreSQL extension beyond core SQL standard) | `UPDATE`, `DELETE`, `DO NOTHING` (subqueries can reference only original target row values) |
+| Clause                                             | Trigger Condition                                                                     | Allowed Actions                                                                             |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| **`WHEN MATCHED [AND condition]`**                 | Source row joins to a target row                                                      | `UPDATE`, `DELETE`, `DO NOTHING` (condition may reference both source and target columns)   |
+| **`WHEN NOT MATCHED [BY TARGET] [AND condition]`** | Source row has no matching target row                                                 | `INSERT`, `DO NOTHING`                                                                      |
+| **`WHEN NOT MATCHED BY SOURCE [AND condition]`**   | Target row has no matching source row (PostgreSQL extension beyond core SQL standard) | `UPDATE`, `DELETE`, `DO NOTHING` (subqueries can reference only original target row values) |
 
 - **Per-Row Execution Pipeline**: Once the first `WHEN` condition evaluates to
   `true`, PostgreSQL runs:

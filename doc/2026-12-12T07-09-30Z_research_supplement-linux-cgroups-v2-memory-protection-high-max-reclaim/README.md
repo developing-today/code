@@ -15,14 +15,15 @@ soft limits with four composable hierarchical memory thresholds.
 
 ## 2. The Four cgroups v2 Memory Boundaries (`F64`)
 
-| Control File | Semantics | OOM Killer Triggered? | Hierarchical Constraint |
-| --- | --- | --- | --- |
-| **`memory.min`** | Hard memory protection; never reclaimed under normal pressure | No (unless unprotected memory is totally exhausted) | Bounded by ancestor `memory.min` values |
-| **`memory.low`** | Best-effort protection; reclaimed only if unprotected cgroups have no reclaimable pages; proportional reclaim above boundary | No | Bounded by ancestor `memory.low`; overcommitted children share parent allowance proportionally |
-| **`memory.high`** | Throttle & heavy synchronous reclaim boundary; slows allocating processes to relieve pressure | **Never** (limit may temporarily be breached under extreme load) | Enforced independently per cgroup |
-| **`memory.max`** | Hard memory cap; triggers synchronous reclaim followed by cgroup OOM kill if reclaim fails | **Yes** | Enforced independently per cgroup |
+| Control File      | Semantics                                                                                                                    | OOM Killer Triggered?                                            | Hierarchical Constraint                                                                        |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| **`memory.min`**  | Hard memory protection; never reclaimed under normal pressure                                                                | No (unless unprotected memory is totally exhausted)              | Bounded by ancestor `memory.min` values                                                        |
+| **`memory.low`**  | Best-effort protection; reclaimed only if unprotected cgroups have no reclaimable pages; proportional reclaim above boundary | No                                                               | Bounded by ancestor `memory.low`; overcommitted children share parent allowance proportionally |
+| **`memory.high`** | Throttle & heavy synchronous reclaim boundary; slows allocating processes to relieve pressure                                | **Never** (limit may temporarily be breached under extreme load) | Enforced independently per cgroup                                                              |
+| **`memory.max`**  | Hard memory cap; triggers synchronous reclaim followed by cgroup OOM kill if reclaim fails                                   | **Yes**                                                          | Enforced independently per cgroup                                                              |
 
 Primary references:
+
 - Linux Kernel Documentation -- Control Group v2 (`memory.*` interface): https://docs.kernel.org/admin-guide/cgroup-v2.html
 
 ## 3. Throttling, `O_NONBLOCK` & Hierarchical Protection (`F65`)

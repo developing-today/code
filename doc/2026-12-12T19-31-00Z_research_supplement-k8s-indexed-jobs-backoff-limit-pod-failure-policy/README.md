@@ -17,11 +17,11 @@ budgets, and exit-code-aware failure handling.
 
 ## 2. Indexed Completion Mode & Per-Index Retries (`F97`)
 
-| Field | Scope & Requirement | Behavior |
-| --- | --- | --- |
-| **`completionMode: Indexed`** | Requires `spec.completions` | Assigns each Pod a stable index `0 .. completions-1`, injected via `JOB_COMPLETION_INDEX` env var and `batch.kubernetes.io/job-completion-index` annotation |
-| **`backoffLimitPerIndex`** | Requires `Indexed` mode + `restartPolicy: Never` | Caps retries independently per index; failed indexes are recorded in `status.failedIndexes` while healthy indexes continue |
-| **`maxFailedIndexes`** | Optional cap with `backoffLimitPerIndex` | Terminates the entire Job early if total failed indexes exceed this threshold; if omitted, all indexes run to completion |
+| Field                         | Scope & Requirement                              | Behavior                                                                                                                                                    |
+| ----------------------------- | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`completionMode: Indexed`** | Requires `spec.completions`                      | Assigns each Pod a stable index `0 .. completions-1`, injected via `JOB_COMPLETION_INDEX` env var and `batch.kubernetes.io/job-completion-index` annotation |
+| **`backoffLimitPerIndex`**    | Requires `Indexed` mode + `restartPolicy: Never` | Caps retries independently per index; failed indexes are recorded in `status.failedIndexes` while healthy indexes continue                                  |
+| **`maxFailedIndexes`**        | Optional cap with `backoffLimitPerIndex`         | Terminates the entire Job early if total failed indexes exceed this threshold; if omitted, all indexes run to completion                                    |
 
 - **Default Global Limit Shift**: When `backoffLimitPerIndex` is specified,
   `spec.backoffLimit` defaults to `2147483647` (`MaxInt32`) instead of `6` so

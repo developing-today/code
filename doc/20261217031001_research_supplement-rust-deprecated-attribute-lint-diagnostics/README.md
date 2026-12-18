@@ -8,11 +8,11 @@
 
 The `#[deprecated]` attribute marks an item as deprecated so `rustc` emits lint warnings at call or reference sites and `rustdoc` renders deprecation banners (including `since` and `note` when present). It accepts three syntactic forms:
 
-| Form | Example | Behavior |
-| :--- | :--- | :--- |
-| Bare path | `#[deprecated]` | Emits a generic deprecation warning without version or replacement text. |
-| Name-value string | `#[deprecated = "use bar instead"]` | Includes the given string directly in the deprecation message (shorthand for `note`). |
-| Meta-list (`since`, `note`) | `#[deprecated(since = "5.2.0", note = "use bar instead")]` | Supplies optional `since` version string and `note` migration guidance. |
+| Form                        | Example                                                    | Behavior                                                                              |
+| :-------------------------- | :--------------------------------------------------------- | :------------------------------------------------------------------------------------ |
+| Bare path                   | `#[deprecated]`                                            | Emits a generic deprecation warning without version or replacement text.              |
+| Name-value string           | `#[deprecated = "use bar instead"]`                        | Includes the given string directly in the deprecation message (shorthand for `note`). |
+| Meta-list (`since`, `note`) | `#[deprecated(since = "5.2.0", note = "use bar instead")]` | Supplies optional `since` version string and `note` migration guidance.               |
 
 ## 2. Field Semantics and Tooling Interaction
 

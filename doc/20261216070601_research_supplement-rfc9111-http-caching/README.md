@@ -20,7 +20,7 @@ RFC 9111 distinguishes **private caches** (single-user browser caches) from **sh
 RFC 9111 standardizes response directives including `max-age`, `s-maxage`, `no-cache`, `no-store`, `must-revalidate`, `must-understand`, `no-transform`, `private`, `proxy-revalidate`, and `public`:
 
 - **`no-store`**: Prohibits any cache from storing any part of the request or response (required for sensitive or per-user confidential payloads).
-- **`no-cache`**: Permits storing the response, but requires revalidation with the origin server before reuse -- it does *not* mean "do not store."
+- **`no-cache`**: Permits storing the response, but requires revalidation with the origin server before reuse -- it does _not_ mean "do not store."
 - **`private` vs. `public` / `s-maxage`**: `private` restricts storage to single-user caches; `s-maxage` overrides `max-age` specifically for shared caches.
 
 ## 3. Secondary Cache Keys with `Vary` (Section 4.1)

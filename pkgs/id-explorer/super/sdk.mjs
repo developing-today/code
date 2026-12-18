@@ -249,11 +249,92 @@ export function archiveStore(owner,graph,transport) {
     const file={kind:'file',label,format:'json',hash,size:bytes.length,sources:[]}
     return graph.pack({objects:new Map([[graph.descriptor(file),file]]),blobs:new Map([[hash,bytes]])},true)
   }
-  const write=async(name,bytes)=>{
+  const write=async(name,bytes,base=null)=>{
     check(bytes.length<=512*1024,'Pack exceeds private page limit')
-    const {item}=await send({op:'write',base:null,name},bytes)
-    check(item?.name===name&&item.rev,'No private save receipt')
+    const {item}=await send({op:'write',base,name},bytes)
+    check(item?.name===name&&key(item.rev)&&!item.deleted,'No private save receipt')
     return item
+  }
+  const deletionSlot=game=>'super/d1/'+game.id+'/pending'
+  const active=item=>item&&!item.deleted
+  const isHead=(start,name)=>name.startsWith(start)&&/^\d{13}\/[a-f0-9]{20}$/.test(name.slice(start.length))
+  async function* list(start) {
+    let cursor=start
+    for(let page=0;page<32;page++) {
+      const result=await send({op:'list',cursor})
+      for(const item of result.items)if(item.name.startsWith(start))yield item
+      if(!result.cursor?.startsWith(start))return
+      check(result.cursor>cursor,'Repeated page')
+      cursor=result.cursor
+    }
+    throw Error('Archive index requires compaction')
+  }
+  // List is exclusive and includes tombstones. A deleted name can only be
+  // reused by presenting its tombstone revision, never by writing base:null.
+  async function lookup(name){
+    for await(const item of list(name.slice(0,-1)))if(item.name===name)return item
+    return null
+  }
+  async function remove({name,rev}){
+    check(key(rev),'Missing private revision')
+    try {
+      const receipt=await send({op:'remove',name,base:rev})
+      check(receipt?.item?.name===name&&receipt.item.deleted===true,'Missing private deletion receipt')
+    }
+    catch(error){
+      // Lost receipt. A different live revision must never be deleted.
+      const current=await lookup(name)
+      if(active(current))throw error
+    }
+  }
+  async function children(name){
+    const start=part(name,'')
+    const pages=new Map()
+    for await(const item of list(start)){
+      const i=item.name.slice(start.length)
+      if(/^(?:[0-9]|[1-8][0-9]|9[0-5])$/.test(i))pages.set(+i,item)
+    }
+    return pages
+  }
+  // Fixed-width JSON keeps abort quota-neutral, and lets list skip unrelated
+  // packs without reading them. Keep only the digests, never all the bodies.
+  const marker=(nonce,phase,ids)=>pack('super.replay-stage/v1',
+    enc.encode(JSON.stringify({nonce,phase,ids}).padEnd(7168)))
+  const markerSize=marker('0'.repeat(36),'stage',[]).length
+  // The upload receipt lives at its final name. Only a compare-and-swap on
+  // that exact revision can publish a replay or fence publication for cleanup.
+  async function rollback(item,stage,inFlight){
+    if(stage.phase==='stage')item=await write(item.name,marker(stage.nonce,'abort',stage.ids),item.rev)
+    const rows=await children(item.name)
+    const fence=pack('super.replay-fence/v1',enc.encode(JSON.stringify(stage.nonce)))
+    for(const [i,page] of rows){
+      if(!active(page))continue
+      const body=await send({op:'read',name:page.name,rev:page.rev})
+      const hash=graph.digest(body)
+      check(hash==='content/raw-blake3-256.'+stage.ids[i]||hash===graph.digest(fence),'Conflicting replay segment')
+      await remove(page)
+    }
+    // Timeout before the service committed a child. Move the missing slot
+    // to a fresh revision so a delayed request cannot create a late orphan.
+    if(inFlight!==undefined&&!active(rows.get(inFlight))){
+      const slot=part(item.name,inFlight)
+      await remove(await write(slot,fence,rows.get(inFlight)?.rev??null))
+    }
+    await remove(item)
+  }
+  async function recover(game){
+    let count=0
+    for await(const item of list(prefix(game))){
+      if(!active(item)||!isHead(prefix(game),item.name)||item.size!==markerSize)continue
+      const {stage}=await readHead(item)
+      if(!stage)continue
+      // Do not steal a live writer. A crashed writer can be reaped once
+      // every possible in-flight 12s request has had time to settle.
+      if(stage.phase==='stage'&&!(Date.now()-item.updated>30*60*1000))continue
+      await rollback(item,stage)
+      if(++count===4)break
+    }
+    return count
   }
   async function save(game,record) {
     const result=verifyRun(game,record)
@@ -262,28 +343,72 @@ export function archiveStore(owner,graph,transport) {
     const stamp=9999999999999-record.head.started
     check(stamp>=0,'Invalid start time')
     const name=prefix(game)+String(stamp).padStart(13,'0')+'/'+graph.digest(data).slice(-20)
-    if(data.length<480*1024) return write(name,pack('super.replay/v1',data))
+    const deletion=await lookup(deletionSlot(game))
+    if(active(deletion)){
+      const {deletion:target}=await readHead(deletion)
+      check(target&&target.name!==name,'Finish deleting this backup first')
+    }
+    await recover(game)
+    const old=await lookup(name)
+    if(active(old)){
+      const prior=await readHead(old)
+      check(prior.parts,'Backup already in progress')
+      return old
+    }
+    const base=old?.rev??null
+    if(data.length<480*1024)return write(name,pack('super.replay/v1',data),base)
     const {writeSegments}=await import('./segments.mjs')
-    const parts=[]
-    const root=await writeSegments([data],async(id,bytes)=>{
-      const {rev}=await write(part(name,parts.length),bytes)
-      parts.push({id,rev})
-    },{graph})
-    // The only discoverable entry is committed after all children have receipts.
-    return write(name,pack('super.replay-parts/v1',enc.encode(JSON.stringify({root,parts}))))
+    const previous=await children(name)
+    const nonce=crypto.randomUUID(),parts=[],ids=[]
+    await writeSegments([data],id=>ids.push(id.slice(-64)),{graph})
+    check(ids.length<=96,'Replay has too many parts')
+    const deadline=Date.now()+25*60*1000
+    let pending,inFlight
+    try {
+      pending=await write(name,marker(nonce,'stage',ids),base)
+      const root=await writeSegments([data],async(id,bytes)=>{
+        const n=parts.length,old=previous.get(n)
+        check(Date.now()<deadline&&id.endsWith(ids[n]),'Backup expired or segment changed')
+        // Uncommitted pages left by pre-journal clients may be reused only
+        // if the bytes match. Do not overwrite another private revision.
+        if(active(old)){
+          const body=await send({op:'read',name:old.name,rev:old.rev})
+          check(graph.digest(body)===id,'Conflicting replay segment')
+          parts.push({id,rev:old.rev})
+          return
+        }
+        // A sleeping tab must not resume after recovery has fenced it.
+        check((await lookup(name))?.rev===pending.rev,'Staging receipt changed')
+        inFlight=n
+        const {rev}=await write(part(name,n),bytes,old?.rev??null)
+        inFlight=undefined
+        parts.push({id,rev})
+      },{graph})
+      return await write(name,pack('super.replay-parts/v1',enc.encode(JSON.stringify({root,parts}))),pending.rev)
+    } catch(error){
+      if(!pending)throw error
+      // A lost publish acknowledgement is success, not authority to erase.
+      const current=await lookup(name)
+      if(active(current)&&current.rev===pending.rev){
+        await rollback(current,{nonce,phase:'stage',ids},inFlight)
+      } else if(active(current)){
+        const head=await readHead(current)
+        if(head.parts?.length===parts.length&&parts.every((p,i)=>head.parts[i].rev===p.rev&&head.parts[i].id===p.id))return current
+      }
+      throw error
+    }
   }
   async function find(game) {
     const start=prefix(game)
-    let cursor=start
-    for(let page=0;page<32;page++) {
-      const result=await send({op:'list',cursor})
-      const item=result.items.find(r=>!r.deleted&&r.name.startsWith(start)&&/^\d{13}\/[a-f0-9]{20}$/.test(r.name.slice(start.length)))
-      if(item)return item
-      if(!result.cursor?.startsWith(start))return null
-      check(result.cursor!==cursor,'Repeated page')
-      cursor=result.cursor
+    for await(const item of list(start)){
+      if(!active(item)||!isHead(start,item.name))continue
+      const head=await readHead(item)
+      if(!head.stage){
+        check(head.parts,'Unexpected replay head')
+        return {item,head}
+      }
     }
-    throw Error('Archive index requires compaction')
+    return null
   }
   async function readHead({name,rev}) {
     const body=await send({op:'read',name,rev})
@@ -293,6 +418,14 @@ export function archiveStore(owner,graph,transport) {
     const file=objects.values().next().value
     const bytes=blobs.get(file.hash)
     check(file.kind==='file'&&file.format==='json'&&bytes?.length===file.size&&graph.digest(bytes)===file.hash,'Bad replay file')
+    if(file.label==='super.replay-delete/v1')return {deletion:decode(bytes)}
+    if(file.label==='super.replay-stage/v1'){
+      const stage=decode(bytes)
+      check(['stage','abort'].includes(stage.phase)&&/^[0-9a-f-]{36}$/.test(stage.nonce)&&
+        Array.isArray(stage.ids)&&stage.ids.length>0&&stage.ids.length<=96&&
+        stage.ids.every(d=>/^[a-f0-9]{64}$/.test(d)),'Invalid staging receipt')
+      return {stage}
+    }
     if(file.label==='super.replay/v1')return {bytes,parts:[]}
     check(file.label==='super.replay-parts/v1','Unexpected replay file')
     const {root,parts}=decode(bytes)
@@ -302,9 +435,14 @@ export function archiveStore(owner,graph,transport) {
     return {root,parts}
   }
   async function latest(game) {
-    const item=await find(game)
-    if(!item)return null
-    const data=await readHead(item)
+    const found=await find(game)
+    if(!found)return null
+    const {item,head:data}=found
+    const deletion=await lookup(deletionSlot(game))
+    if(active(deletion)){
+      const {deletion:target}=await readHead(deletion)
+      check(target&&target.name!==item.name,'Backup deletion pending. Retry Delete latest.')
+    }
     let bytes=data.bytes
     if(!bytes) {
       const {readSegments}=await import('./segments.mjs')
@@ -326,13 +464,47 @@ export function archiveStore(owner,graph,transport) {
     check(verifyRun(game,record).ok&&record.frames.at(-1).mode==='ended','Recording failed replay')
     return record
   }
-  async function removeLatest(game) {
-    const item=await find(game)
-    if(!item)return false
-    const {parts}=await readHead(item)
-    await send({op:'remove',name:item.name,base:item.rev})
-    for(const [i,p] of parts.entries())await send({op:'remove',name:part(item.name,i),base:p.rev})
+  // A retry, including after a reload, must finish the pinned request before
+  // looking for a different latest recording. Keep the original manifest
+  // through all child removals. Both an absent child and a tombstone are done.
+  async function removeLatest(game){
+    const start=prefix(game),slot=deletionSlot(game)
+    const previous=await lookup(slot)
+    let intent=previous, target, head
+    if(active(previous)){
+      const {deletion}=await readHead(previous)
+      check(deletion&&isHead(start,deletion.name)&&key(deletion.rev),'Invalid deletion intent')
+      target=deletion
+      const current=await lookup(target.name)
+      if(!active(current)){
+        try {await remove(intent)} catch { /* already gone, keep a surviving pin */ }
+        return true
+      }
+      check(current.rev===target.rev,'Backup changed during deletion')
+      head=await readHead(current)
+    } else {
+      const found=await find(game)
+      if(!found)return false
+      const {name,rev}=found.item
+      target={name,rev}
+      head=found.head
+      intent=await write(slot,pack('super.replay-delete/v1',enc.encode(JSON.stringify(target))),previous?.rev??null)
+    }
+    check(Array.isArray(head.parts),'Invalid deletion target')
+    if(head.parts.length){
+      const rows=await children(target.name)
+      for(const [i,p] of head.parts.entries()){
+        const row=rows.get(i)
+        if(!active(row))continue
+        check(row.rev===p.rev,'Backup segment changed during deletion')
+        await remove(row)
+      }
+    }
+    await remove(target)
+    // The content is confirmed gone. An uncertain acknowledgement of the
+    // final bookkeeping write must never invite a second destructive retry.
+    try {await remove(intent)} catch { /* a surviving pin resumes above */ }
     return true
   }
-  return {owner,save,latest,removeLatest}
+  return {owner,save,latest,removeLatest,recover}
 }

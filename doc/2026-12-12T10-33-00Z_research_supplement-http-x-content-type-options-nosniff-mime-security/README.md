@@ -17,15 +17,16 @@ trigger cross-site scripting (XSS) or unauthorized asset execution. Sending
 
 ## 2. Specification & Enforcement Scope (`E73`)
 
-| Aspect | Behavior Under `X-Content-Type-Options: nosniff` | Operational Impact |
-| --- | --- | --- |
-| **Valid Directive** | Only `nosniff` is valid under WHATWG Fetch | Any typo or alternate token silently disables enforcement |
-| **`script` Destinations** | Blocks loading if `Content-Type` is not a valid JavaScript MIME type | Prevents `<script src="...">` from executing `text/plain` or JSON uploads |
-| **`style` Destinations** | Blocks loading if `Content-Type` is not `text/css` | Prevents `<link rel="stylesheet">` from parsing non-CSS endpoints |
-| **Browsing Contexts** | Prevents browsers from sniffing a missing or non-HTML `Content-Type` as `text/html` | Mitigates stored XSS on user-uploaded text/attachment endpoints |
-| **Image Destinations** | Intentionally excluded from strict `nosniff` blocking for legacy web compatibility | Do not rely on `nosniff` alone to validate untrusted image uploads |
+| Aspect                    | Behavior Under `X-Content-Type-Options: nosniff`                                    | Operational Impact                                                        |
+| ------------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| **Valid Directive**       | Only `nosniff` is valid under WHATWG Fetch                                          | Any typo or alternate token silently disables enforcement                 |
+| **`script` Destinations** | Blocks loading if `Content-Type` is not a valid JavaScript MIME type                | Prevents `<script src="...">` from executing `text/plain` or JSON uploads |
+| **`style` Destinations**  | Blocks loading if `Content-Type` is not `text/css`                                  | Prevents `<link rel="stylesheet">` from parsing non-CSS endpoints         |
+| **Browsing Contexts**     | Prevents browsers from sniffing a missing or non-HTML `Content-Type` as `text/html` | Mitigates stored XSS on user-uploaded text/attachment endpoints           |
+| **Image Destinations**    | Intentionally excluded from strict `nosniff` blocking for legacy web compatibility  | Do not rely on `nosniff` alone to validate untrusted image uploads        |
 
 Primary references:
+
 - MDN Web Docs -- `X-Content-Type-Options` HTTP Header: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-Content-Type-Options
 - MDN Web Docs -- MIME Type Verification Security Guide: https://developer.mozilla.org/en-US/docs/Web/Security/Practical_implementation_guides/MIME_types
 
@@ -34,7 +35,7 @@ Primary references:
 - **Reverse-Proxy Header Inheritance Drops**: In Nginx, defining any
   `add_header` inside a nested `location` block (such as `Cache-Control` for
   static assets) silently drops parent `server`-level `add_header
-  X-Content-Type-Options nosniff;` directives unless repeated via a shared
+X-Content-Type-Options nosniff;` directives unless repeated via a shared
   include.
 - **Misconfigured Static Asset MIME Mappings**: Enabling `nosniff` breaks
   legitimate `.js` or `.css` bundles if the origin or object store serves them

@@ -12,21 +12,23 @@
 ## 1. The Pre-RFC 2945 FFI Unwinding Problem
 
 Historically, unwinding across an `extern "C"` FFI boundary in Rust was **Undefined Behavior (UB)** in both directions:
+
 - A Rust panic unwinding out of a Rust `extern "C" fn` callback into C or C++ code triggered UB (often silently corrupting stacks or leaking C++ frames).
 - A foreign exception (such as a C++ `throw` or Lua `lua_error` using C++ exceptions) unwinding through Rust frames declared via `extern "C"` blocks also triggered UB.
 
 RFC 2945 resolved this ambiguity by cleanly separating **non-unwinding ABIs** from **unwinding-capable ABIs** across two milestones:
+
 1. **Rust 1.71**: Stabilized the `extern "C-unwind"` ABI (along with `system-unwind`, `cdecl-unwind`, `stdcall-unwind`, `fastcall-unwind`, `vectorcall-unwind`, `thiscall-unwind`, `aapcs-unwind`, `win64-unwind`, and `sysv64-unwind`).
 2. **Rust 1.81**: Changed uncaught Rust panics reaching an `extern "C"` (non-`-unwind`) function boundary from UB to a **guaranteed process abort**.
 
 ## 2. ABI Semantics Comparison
 
-| FFI Declaration | Rust Panic Exiting to Foreign Code | Foreign Exception Unwinding Through Rust | Intended Use Case |
-| --- | --- | --- | --- |
-| `extern "C" fn` (defined in Rust) | **Aborts process** cleanly (since Rust 1.81; formerly UB) | N/A | Standard C callbacks, `no_unwind` ABI contracts, C libraries compiled without exception tables |
-| `extern "C-unwind" fn` (defined in Rust) | **Unwinds across FFI** (compatible with C++ / platform unwinder; caller must handle or re-enter Rust `catch_unwind`) | N/A | Callbacks invoked by C++ or foreign runtimes that propagate exceptions across stack frames |
-| `extern "C" { fn f(); }` (foreign import) | N/A | **Undefined Behavior** if `f()` unwinds into Rust | Pure C functions that never throw or `longjmp` |
-| `extern "C-unwind" { fn f(); }` (foreign import) | N/A | **Defined**: Rust runs `Drop` destructors on intermediate frames as the foreign exception unwinds | C++ functions, Lua C API compiled as C++, or C shims that rethrow Rust panics |
+| FFI Declaration                                  | Rust Panic Exiting to Foreign Code                                                                                   | Foreign Exception Unwinding Through Rust                                                          | Intended Use Case                                                                              |
+| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `extern "C" fn` (defined in Rust)                | **Aborts process** cleanly (since Rust 1.81; formerly UB)                                                            | N/A                                                                                               | Standard C callbacks, `no_unwind` ABI contracts, C libraries compiled without exception tables |
+| `extern "C-unwind" fn` (defined in Rust)         | **Unwinds across FFI** (compatible with C++ / platform unwinder; caller must handle or re-enter Rust `catch_unwind`) | N/A                                                                                               | Callbacks invoked by C++ or foreign runtimes that propagate exceptions across stack frames     |
+| `extern "C" { fn f(); }` (foreign import)        | N/A                                                                                                                  | **Undefined Behavior** if `f()` unwinds into Rust                                                 | Pure C functions that never throw or `longjmp`                                                 |
+| `extern "C-unwind" { fn f(); }` (foreign import) | N/A                                                                                                                  | **Defined**: Rust runs `Drop` destructors on intermediate frames as the foreign exception unwinds | C++ functions, Lua C API compiled as C++, or C shims that rethrow Rust panics                  |
 
 ## 3. Critical Constraints and Edge Cases
 

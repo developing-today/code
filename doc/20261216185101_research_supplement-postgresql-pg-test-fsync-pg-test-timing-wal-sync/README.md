@@ -21,28 +21,31 @@ PostgreSQL transaction commit latency and query instrumentation accuracy depend 
 `pg_test_fsync` writes to a dedicated test file (default `./pg_test_fsync.out`, sized to `DEFAULT_XLOG_SEG_SIZE`) and measures throughput (`ops/sec`) and average latency (`usecs/op`) across WAL-sized writes for each supported `wal_sync_method`.
 
 ### Key CLI Flags
+
 - `-f FILENAME` / `--filename=FILENAME`: Must target the exact filesystem and mount options where `pg_wal` resides; testing on `/` when `pg_wal` is on a separate NVMe volume yields invalid results.
 - `-s SECS` / `--secs-per-test=SECS`: Seconds per sub-test (default `5`, completing the full suite in under 2 minutes).
 
 ### Tested Sync Methods and Block-Layer Trade-offs
 
-| `wal_sync_method` | Kernel Mechanism | Operational Characteristics |
-| --- | --- | --- |
-| `open_datasync` | `open(..., O_DSYNC)` | Often maps to a single FUA write on NVMe/SCSI when supported; avoids separate flush syscall overhead, though slower on some filesystems/RAID stacks |
-| `fdatasync` | `write()` + `fdatasync()` | Default on Linux; flushes data and size-critical metadata without forcing non-essential inode timestamps (`mtime`) |
-| `fsync` | `write()` + `fsync()` | Flushes data plus all file metadata; frequently slower than `fdatasync` on pre-allocated WAL segments |
-| `fsync_writethrough` | `fcntl(F_FULLFSYNC)` / write-through | Platform-specific (macOS/Windows); forces disk write cache flush when standard `fsync` only flushes OS buffers |
-| `open_sync` | `open(..., O_SYNC)` | Synchronous data + metadata on every write; typically slower than `open_datasync` |
+| `wal_sync_method`    | Kernel Mechanism                     | Operational Characteristics                                                                                                                         |
+| -------------------- | ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `open_datasync`      | `open(..., O_DSYNC)`                 | Often maps to a single FUA write on NVMe/SCSI when supported; avoids separate flush syscall overhead, though slower on some filesystems/RAID stacks |
+| `fdatasync`          | `write()` + `fdatasync()`            | Default on Linux; flushes data and size-critical metadata without forcing non-essential inode timestamps (`mtime`)                                  |
+| `fsync`              | `write()` + `fsync()`                | Flushes data plus all file metadata; frequently slower than `fdatasync` on pre-allocated WAL segments                                               |
+| `fsync_writethrough` | `fcntl(F_FULLFSYNC)` / write-through | Platform-specific (macOS/Windows); forces disk write cache flush when standard `fsync` only flushes OS buffers                                      |
+| `open_sync`          | `open(..., O_SYNC)`                  | Synchronous data + metadata on every write; typically slower than `open_datasync`                                                                   |
 
 Beyond single 8 kB writes, `pg_test_fsync` also compares two 8 kB writes in one sync vs. two separate syncs and non-sync writes. The reported average sync time in microseconds directly informs `commit_delay` tuning: `commit_delay` should be a fraction of a single WAL sync latency so group-commit batching amortizes flushes without adding gratuitous wait time.
 
 ## 3. `pg_test_timing`: Clock Monotonicity and Histogram Analysis
 
 `pg_test_timing` loops tightly over the system clock for `-d DURATION` seconds (default `3`) to verify two properties:
+
 1. **Strict monotonicity**: Confirms that the observed clock never moves backwards. Any backward jump indicates a broken VM clocksource or unsynchronized TSC across vCPUs.
 2. **Per-call latency and tail distribution**: Reports average per-loop time in nanoseconds and a log-bucketed histogram (counting `0` separately, then `log2(ns)` buckets, truncated at `-c CUTOFF` default `99.99%` while always printing the maximum observed jump).
 
 ### Target Thresholds
+
 - **Healthy host (vDSO + invariant TSC)**: Average per-loop overhead well below `100 ns` (commonly `20-40 ns`), with `>90%` of individual timing calls completing in `< 1 us`.
 - **Degraded host (`hpet` / `acpi_pm` / Xen pvclock fallback)**: Per-loop overhead of `500-2000+ ns`. At `1 us` per call, `EXPLAIN ANALYZE` on a 100,000-row scan can inflate observed query time by 2x-5x, and `track_io_timing = on` may add measurable CPU overhead on cache-hit-heavy workloads.
 - **PostgreSQL 18+ `timing_clock_source`**: `pg_test_timing` also helps verify whether the fast TSC clock source is available and active by default.

@@ -16,15 +16,16 @@ servers explicit, defense-in-depth control over what browsers disclose.
 
 ## 2. Core Policies & Parsing Rules (`E70`)
 
-| Policy Directive | Same-Origin | Cross-Origin (HTTPS -> HTTPS) | Cross-Origin Downgrade (HTTPS -> HTTP) |
-| --- | --- | --- | --- |
-| **`no-referrer`** | Omitted | Omitted | Omitted |
-| **`same-origin`** | Full URL | Omitted | Omitted |
-| **`strict-origin`** | Origin only | Origin only | Omitted |
-| **`strict-origin-when-cross-origin`** (modern browser default) | Full URL | Origin only | Omitted |
-| **`no-referrer-when-downgrade`** | Full URL | Full URL | Omitted |
+| Policy Directive                                               | Same-Origin | Cross-Origin (HTTPS -> HTTPS) | Cross-Origin Downgrade (HTTPS -> HTTP) |
+| -------------------------------------------------------------- | ----------- | ----------------------------- | -------------------------------------- |
+| **`no-referrer`**                                              | Omitted     | Omitted                       | Omitted                                |
+| **`same-origin`**                                              | Full URL    | Omitted                       | Omitted                                |
+| **`strict-origin`**                                            | Origin only | Origin only                   | Omitted                                |
+| **`strict-origin-when-cross-origin`** (modern browser default) | Full URL    | Origin only                   | Omitted                                |
+| **`no-referrer-when-downgrade`**                               | Full URL    | Full URL                      | Omitted                                |
 
 Key specification mechanics:
+
 - **Comma-Separated Fallback Lists**: `Referrer-Policy` accepts a
   comma-separated list of policy tokens (for example,
   `Referrer-Policy: no-referrer, strict-origin-when-cross-origin`); browsers
@@ -35,6 +36,7 @@ Key specification mechanics:
   `no-referrer` token.
 
 Primary references:
+
 - MDN Web Docs -- `Referrer-Policy` HTTP Header: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Referrer-Policy
 - W3C -- Referrer Policy Specification: https://www.w3.org/TR/referrer-policy/
 

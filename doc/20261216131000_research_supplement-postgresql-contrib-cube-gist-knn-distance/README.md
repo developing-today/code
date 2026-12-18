@@ -19,15 +19,15 @@ CREATE EXTENSION cube;
 
 `contrib/cube` exposes both set/containment predicates and three index-accelerated distance operators for k-nearest-neighbor (KNN) ordering:
 
-| Operator | Semantics | Typical Use Case |
-| --- | --- | --- |
-| `&&` | Overlaps | Bounding-box intersection / spatial window queries |
-| `@>` | Contains | Enclosing-region filters |
-| `<@` | Contained in | Point-in-box or sub-region filters |
-| `->` | Extract `n`-th coordinate | Coordinate projection / sorting along a single axis |
-| `<->` | Euclidean ($L_2$) distance | Standard geometric / feature-vector nearest-neighbor search |
-| `<#>` | Taxicab ($L_1$) distance | Manhattan / grid distance metrics |
-| `<=>` | Chebyshev ($L_\infty$) distance | Maximum per-axis deviation queries |
+| Operator | Semantics                       | Typical Use Case                                            |
+| -------- | ------------------------------- | ----------------------------------------------------------- |
+| `&&`     | Overlaps                        | Bounding-box intersection / spatial window queries          |
+| `@>`     | Contains                        | Enclosing-region filters                                    |
+| `<@`     | Contained in                    | Point-in-box or sub-region filters                          |
+| `->`     | Extract `n`-th coordinate       | Coordinate projection / sorting along a single axis         |
+| `<->`    | Euclidean ($L_2$) distance      | Standard geometric / feature-vector nearest-neighbor search |
+| `<#>`    | Taxicab ($L_1$) distance        | Manhattan / grid distance metrics                           |
+| `<=>`    | Chebyshev ($L_\infty$) distance | Maximum per-axis deviation queries                          |
 
 ## 3. GiST Indexing & KNN Query Pattern
 

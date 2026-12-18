@@ -37,12 +37,12 @@ Multi-step workflows spanning independent services or federated nodes cannot use
 
 ## 3. Design Implications for ID
 
-| Integration Pattern | Recommended Default for ID | Guardrail |
-| :--- | :--- | :--- |
-| Local DB + webhook / index update | Write domain row + `outbox_events` row in one SQLite/Postgres transaction | Never fire external HTTP webhooks inside an open DB transaction |
-| Relay mechanism | Simple bounded-batch SQL polling relay + wake-up notification channel | Avoid requiring Kafka/Debezium for self-hosted single-node installs |
-| Delivery semantics | At-least-once with deterministic `event_id` (`UUIDv7` or ULID) header | Document consumer deduplication requirements on every webhook payload |
-| Failure isolation | Per-destination backoff + persistent DLQ table after `max_attempts` | Never let one offline webhook block other destinations' outbox drain |
+| Integration Pattern               | Recommended Default for ID                                                | Guardrail                                                             |
+| :-------------------------------- | :------------------------------------------------------------------------ | :-------------------------------------------------------------------- |
+| Local DB + webhook / index update | Write domain row + `outbox_events` row in one SQLite/Postgres transaction | Never fire external HTTP webhooks inside an open DB transaction       |
+| Relay mechanism                   | Simple bounded-batch SQL polling relay + wake-up notification channel     | Avoid requiring Kafka/Debezium for self-hosted single-node installs   |
+| Delivery semantics                | At-least-once with deterministic `event_id` (`UUIDv7` or ULID) header     | Document consumer deduplication requirements on every webhook payload |
+| Failure isolation                 | Per-destination backoff + persistent DLQ table after `max_attempts`       | Never let one offline webhook block other destinations' outbox drain  |
 
 ## 4. Open Questions and Follow-Up Hooks
 

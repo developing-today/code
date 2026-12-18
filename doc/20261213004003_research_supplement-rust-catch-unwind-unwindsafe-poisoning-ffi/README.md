@@ -20,11 +20,11 @@ payload dropping leads to subtle reliability and soundness pitfalls.
 pub fn catch_unwind<F: FnOnce() -> R + UnwindSafe, R>(f: F) -> std::thread::Result<R>
 ```
 
-| Aspect | Behavior | Operational Implication |
-| --- | --- | --- |
-| **Not General `try/catch`** | Captures only unwinding panics; intended for FFI boundaries and top-level worker isolation | Always return `Result` for routine error handling |
-| **`panic = "abort"` Profiles** | **Cannot catch aborting panics**; the process terminates immediately | Libraries must never rely on `catch_unwind` for correctness when downstream binaries compile with `panic = "abort"` |
-| **Dropping `Err(payload)`** | The returned `Box<dyn Any + Send>` payload runs its own `Drop` impl when dropped | Dropping `Err(payload)` can itself panic; avoid dropping untrusted payloads across unguarded FFI frames |
+| Aspect                         | Behavior                                                                                   | Operational Implication                                                                                             |
+| ------------------------------ | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| **Not General `try/catch`**    | Captures only unwinding panics; intended for FFI boundaries and top-level worker isolation | Always return `Result` for routine error handling                                                                   |
+| **`panic = "abort"` Profiles** | **Cannot catch aborting panics**; the process terminates immediately                       | Libraries must never rely on `catch_unwind` for correctness when downstream binaries compile with `panic = "abort"` |
+| **Dropping `Err(payload)`**    | The returned `Box<dyn Any + Send>` payload runs its own `Drop` impl when dropped           | Dropping `Err(payload)` can itself panic; avoid dropping untrusted payloads across unguarded FFI frames             |
 
 ## 3. `UnwindSafe`, `AssertUnwindSafe` & `Mutex` Poisoning (`D113`)
 
@@ -57,5 +57,5 @@ pub fn catch_unwind<F: FnOnce() -> R + UnwindSafe, R>(f: F) -> std::thread::Resu
 
 - Rust Standard Library -- `std::panic::catch_unwind`:
   https://doc.rust-lang.org/std/panic/fn.catch_unwind.html
-- Rust Internals Discussion -- *Different notions of "Safety" in Rust terminology* (`UnwindSafe`):
+- Rust Internals Discussion -- _Different notions of "Safety" in Rust terminology_ (`UnwindSafe`):
   https://internals.rust-lang.org/t/different-notions-of-safety-in-rust-terminology/21035

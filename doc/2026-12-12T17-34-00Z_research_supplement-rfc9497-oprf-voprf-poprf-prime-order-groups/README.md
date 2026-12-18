@@ -17,11 +17,11 @@ P-256, P-384, and P-521).
 
 ## 2. Protocol Modes: `OPRF` vs `VOPRF` vs `POPRF` (`B94`)
 
-| Mode | Evaluated Function | Verifiability & Public Context | Representative Applications |
-| --- | --- | --- | --- |
-| **`OPRF` (Base)** | `F(k, x)` | Server does not prove key consistency; lowest bandwidth and computation | OPAQUE asymmetric PAKE, privacy-preserving password stores |
-| **`VOPRF` (Verifiable)** | `F(k, x)` + DLEQ proof | Server proves evaluation used the private key `k` matching a known public key `pkS`, preventing silent per-client key-tagging attacks | Privacy Pass anonymous tokens, password-protected threshold schemes |
-| **`POPRF` (Partially Oblivious)** | `F(k, x, y)` + DLEQ proof | Binds a **public shared input `y`** (e.g., expiration epoch or metadata tag) alongside private input `x`, while remaining verifiable against `pkS` | Time-bounded anonymous tokens and metadata-scoped issuance |
+| Mode                              | Evaluated Function        | Verifiability & Public Context                                                                                                                     | Representative Applications                                         |
+| --------------------------------- | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| **`OPRF` (Base)**                 | `F(k, x)`                 | Server does not prove key consistency; lowest bandwidth and computation                                                                            | OPAQUE asymmetric PAKE, privacy-preserving password stores          |
+| **`VOPRF` (Verifiable)**          | `F(k, x)` + DLEQ proof    | Server proves evaluation used the private key `k` matching a known public key `pkS`, preventing silent per-client key-tagging attacks              | Privacy Pass anonymous tokens, password-protected threshold schemes |
+| **`POPRF` (Partially Oblivious)** | `F(k, x, y)` + DLEQ proof | Binds a **public shared input `y`** (e.g., expiration epoch or metadata tag) alongside private input `x`, while remaining verifiable against `pkS` | Time-bounded anonymous tokens and metadata-scoped issuance          |
 
 ## 3. Blind-Evaluate-Finalize Flow & Prime-Order Group Requirements (`B95`)
 
@@ -35,6 +35,7 @@ P-256, P-384, and P-521).
    via `unblindedElement = inverse(blind) * evaluatedElement`, and hashes the
    transcript (input `x`, optional public info `y`, and `unblindedElement`) to
    derive the final PRF output bytes.
+
 - **Prime-Order Group Invariant**: Operating in a prime-order group (e.g.,
   `ristretto255` or NIST prime-order curves) eliminates small-subgroup
   confinement attacks that could otherwise leak bits of `skS` or break

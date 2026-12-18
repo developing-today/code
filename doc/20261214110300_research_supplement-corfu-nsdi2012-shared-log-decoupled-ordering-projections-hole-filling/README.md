@@ -7,11 +7,11 @@
 
 ## 1. Purpose and Scope
 
-This supplement synthesizes Mahesh Balakrishnan, Dahlia Malkhi, Vijayan Prabhakaran, Ted Wobber, Michael Wei, and John D. Davis, *"CORFU: A Shared Log Design for Flash Clusters"* (NSDI 2012; [USENIX PDF](https://www.usenix.org/system/files/conference/nsdi12/nsdi12-final30.pdf), [Microsoft Research publication](https://www.microsoft.com/en-us/research/publication/corfu-a-shared-log-design-for-flash-clusters/)), covering decoupled ordering vs I/O, client-side projection maps, Vertical-Paxos-style reconfiguration, hole-filling, and SMR read-scaling trade-offs.
+This supplement synthesizes Mahesh Balakrishnan, Dahlia Malkhi, Vijayan Prabhakaran, Ted Wobber, Michael Wei, and John D. Davis, _"CORFU: A Shared Log Design for Flash Clusters"_ (NSDI 2012; [USENIX PDF](https://www.usenix.org/system/files/conference/nsdi12/nsdi12-final30.pdf), [Microsoft Research publication](https://www.microsoft.com/en-us/research/publication/corfu-a-shared-log-design-for-flash-clusters/)), covering decoupled ordering vs I/O, client-side projection maps, Vertical-Paxos-style reconfiguration, hole-filling, and SMR read-scaling trade-offs.
 
 ## 2. Decoupling Ordering from Data I/O (`A205`)
 
-CORFU (*Clusters of Raw Flash Units*) presents a cluster of network-attached flash devices as a single, strongly consistent, append-only shared log:
+CORFU (_Clusters of Raw Flash Units_) presents a cluster of network-attached flash devices as a single, strongly consistent, append-only shared log:
 
 - **Client-centric striping**: Each logical log position maps to a replicated set of fixed-size physical flash pages across different flash units via a compact **projection** map cached at clients.
 - **Sequencer-only coordination**: To append, a client obtains the next logical log position (a lightweight integer counter) and then writes its payload directly to the mapped flash pages in parallel. Because data bytes never traverse a central leader, append throughput scales with aggregate cluster bandwidth (up to 200K appends/sec in the NSDI 2012 evaluation) while reads scale linearly with cluster size.

@@ -1,7 +1,7 @@
 # Research Supplement: RFC 9295 -- X.509 `keyUsage` Clarifications for Ed25519, Ed448, X25519, and X448
 
 - **Batch**: `21513-b279` (`Track B`, cells `B370`-`B372`)
-- **Primary Source**: IETF RFC 9295, *Clarifications for Ed25519, Ed448, X25519, and X448 Algorithm Identifiers*, September 2022 (`https://www.rfc-editor.org/info/rfc9295/`)
+- **Primary Source**: IETF RFC 9295, _Clarifications for Ed25519, Ed448, X25519, and X448 Algorithm Identifiers_, September 2022 (`https://www.rfc-editor.org/info/rfc9295/`)
 - **Updates**: Replaces Section 5 of RFC 8410 (`https://www.rfc-editor.org/info/rfc8410/`)
 - **Scope**: Additive, docs-only PKI reference detailing required, optional, and explicitly forbidden X.509 `keyUsage` bits for Curve25519/Curve448 key agreement and EdDSA signature certificates.
 
@@ -11,12 +11,12 @@ RFC 8410 defined `SubjectPublicKeyInfo` algorithm identifiers (`id-X25519`, `id-
 
 ## 2. Normative `keyUsage` Matrix (When Extension Is Present)
 
-| SubjectPublicKeyInfo Algorithm & Certificate Role | MUST Be Present | MAY Be Present | MUST NOT Be Present |
-| :--- | :--- | :--- | :--- |
-| `id-X25519` or `id-X448` (any certificate) | `keyAgreement` | At most one of `encipherOnly`, `decipherOnly` | `digitalSignature`, `nonRepudiation`, `keyEncipherment`, `dataEncipherment`, `keyCertSign`, `cRLSign` |
-| `id-Ed25519` or `id-Ed448` (end-entity certificate) | At least one of `nonRepudiation`, `digitalSignature`, `cRLSign` | Other bits from the required set | `keyEncipherment`, `dataEncipherment`, `keyAgreement`, `keyCertSign`, `encipherOnly`, `decipherOnly` |
-| `id-Ed25519` or `id-Ed448` (CRL issuer certificate) | `cRLSign` (plus `keyCertSign` if also a CA) | Zero or more of `nonRepudiation`, `digitalSignature` | `keyEncipherment`, `dataEncipherment`, `keyAgreement`, `encipherOnly`, `decipherOnly` |
-| `id-Ed25519` or `id-Ed448` (CA certificate) | `keyCertSign` | Zero or more of `nonRepudiation`, `digitalSignature`, `cRLSign` | `keyEncipherment`, `dataEncipherment`, `keyAgreement`, `encipherOnly`, `decipherOnly` |
+| SubjectPublicKeyInfo Algorithm & Certificate Role   | MUST Be Present                                                 | MAY Be Present                                                  | MUST NOT Be Present                                                                                   |
+| :-------------------------------------------------- | :-------------------------------------------------------------- | :-------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------- |
+| `id-X25519` or `id-X448` (any certificate)          | `keyAgreement`                                                  | At most one of `encipherOnly`, `decipherOnly`                   | `digitalSignature`, `nonRepudiation`, `keyEncipherment`, `dataEncipherment`, `keyCertSign`, `cRLSign` |
+| `id-Ed25519` or `id-Ed448` (end-entity certificate) | At least one of `nonRepudiation`, `digitalSignature`, `cRLSign` | Other bits from the required set                                | `keyEncipherment`, `dataEncipherment`, `keyAgreement`, `keyCertSign`, `encipherOnly`, `decipherOnly`  |
+| `id-Ed25519` or `id-Ed448` (CRL issuer certificate) | `cRLSign` (plus `keyCertSign` if also a CA)                     | Zero or more of `nonRepudiation`, `digitalSignature`            | `keyEncipherment`, `dataEncipherment`, `keyAgreement`, `encipherOnly`, `decipherOnly`                 |
+| `id-Ed25519` or `id-Ed448` (CA certificate)         | `keyCertSign`                                                   | Zero or more of `nonRepudiation`, `digitalSignature`, `cRLSign` | `keyEncipherment`, `dataEncipherment`, `keyAgreement`, `encipherOnly`, `decipherOnly`                 |
 
 ## 3. Validator and Profile Enforcement Notes
 

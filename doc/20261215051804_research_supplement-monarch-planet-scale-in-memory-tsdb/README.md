@@ -6,7 +6,7 @@
 
 ## 1. Motivation and Availability-First Trade-Offs
 
-Monarch (Adams et al., *PVLDB 13(12): 3181-3194, 2020*) is Google's multi-tenant, globally distributed in-memory time series database used for real-time monitoring and alerting at planet scale (storing close to a petabyte of compressed time series in memory, ingesting terabytes per second, and serving millions of queries per second).
+Monarch (Adams et al., _PVLDB 13(12): 3181-3194, 2020_) is Google's multi-tenant, globally distributed in-memory time series database used for real-time monitoring and alerting at planet scale (storing close to a petabyte of compressed time series in memory, ingesting terabytes per second, and serving millions of queries per second).
 
 - **AP over CP for monitoring**: Because Monarch monitors foundational storage systems (such as Bigtable, Colossus, and Spanner), it cannot rely on those systems in its critical ingestion or alerting path. Monarch prioritizes high availability, low-latency freshness, and partition tolerance over strict global consistency, explicitly surfacing metadata when query results are partial or potentially incomplete during network partitions.
 
@@ -36,5 +36,5 @@ Unlike schemaless string-keyed monitoring stores, Monarch enforces a typed relat
 
 ## 4. Primary Sources
 
-- Adams et al., *Monarch: Google's Planet-Scale In-Memory Time Series Database*, PVLDB 13(12): 3181-3194 (2020): https://www.vldb.org/pvldb/vol13/p3181-adams.pdf
+- Adams et al., _Monarch: Google's Planet-Scale In-Memory Time Series Database_, PVLDB 13(12): 3181-3194 (2020): https://www.vldb.org/pvldb/vol13/p3181-adams.pdf
 - DOI Record (`10.14778/3181-3194`): https://doi.org/10.14778/3181-3194

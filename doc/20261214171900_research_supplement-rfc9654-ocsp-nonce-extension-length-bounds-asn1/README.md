@@ -23,11 +23,11 @@ This supplement synthesizes [RFC 9654: Online Certificate Status Protocol (OCSP)
 
 - **32-octet recommendation**: RFC 9654 recommends that OCSP requesters and responders use a Nonce of at least `32` octets.
 - **Mandatory responder window (Section 2.1)**: An OCSP responder that supports the Nonce extension MUST accept Nonce lengths of at least `16` octets and up to and including `32` octets.
-- **Optional omission outside 16..32 octets**: A responder MAY choose to respond *without* the Nonce extension for requests whose Nonce length is between `1` and `15` octets or between `33` and `128` octets.
+- **Optional omission outside 16..32 octets**: A responder MAY choose to respond _without_ the Nonce extension for requests whose Nonce length is between `1` and `15` octets or between `33` and `128` octets.
 
 ## 4. DER Encapsulation Pitfalls & Updated ASN.1 Modules (`B222`)
 
-- **Double `OCTET STRING` wrapping**: In X.509/OCSP extension encoding, `extnValue` is an `OCTET STRING` that *encapsulates* the DER-encoded `Nonce` `OCTET STRING`. Consequently, a 32-octet nonce payload produces a 34-octet outer `extnValue` (`04 22 04 20 <32 bytes>`). Failing to unwrap the outer `OCTET STRING` before validating nonce length causes responders to misclassify valid 32-octet nonces as 34-octet violations.
+- **Double `OCTET STRING` wrapping**: In X.509/OCSP extension encoding, `extnValue` is an `OCTET STRING` that _encapsulates_ the DER-encoded `Nonce` `OCTET STRING`. Consequently, a 32-octet nonce payload produces a 34-octet outer `extnValue` (`04 22 04 20 <32 bytes>`). Failing to unwrap the outer `OCTET STRING` before validating nonce length causes responders to misclassify valid 32-octet nonces as 34-octet violations.
 - **Refreshed ASN.1 modules**: Appendix A replaces Section 5 of RFC 8954 with updated 1998-syntax (Appendix A.1) and 2008-syntax (Appendix A.2) OCSP ASN.1 modules, also resolving Errata ID 5891.
 
 ## 5. Actionable Engineering Takeaways

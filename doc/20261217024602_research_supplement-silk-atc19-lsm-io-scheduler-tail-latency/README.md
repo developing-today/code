@@ -1,7 +1,7 @@
 # Research Supplement: SILK (USENIX ATC 2019) -- LSM-Tree I/O Scheduling for Tail Latency
 
 - **Batch**: `21513-b279` (`Track A`, cells `A370`-`A372`)
-- **Primary Source**: Oana Balmau, Florin Dinu, Willy Zwaenepoel, Karan Gupta, Ravishankar Chandhiramoorthi, and Diego Didona, *SILK: Preventing Latency Spikes in Log-Structured Merge Key-Value Stores*, USENIX ATC 2019, pp. 753-766 (`https://files.usenix.org/s3fs-public/cdn/atc19-balmau.pdf`)
+- **Primary Source**: Oana Balmau, Florin Dinu, Willy Zwaenepoel, Karan Gupta, Ravishankar Chandhiramoorthi, and Diego Didona, _SILK: Preventing Latency Spikes in Log-Structured Merge Key-Value Stores_, USENIX ATC 2019, pp. 753-766 (`https://files.usenix.org/s3fs-public/cdn/atc19-balmau.pdf`)
 - **Scope**: Additive, docs-only systems-architecture reference covering the root causes of LSM-tree tail-latency spikes and the three scheduling mechanisms introduced by SILK.
 
 ## 1. Root Causes of LSM-Tree Tail-Latency Spikes
@@ -17,11 +17,11 @@ Client write stalls occur when `Cm` fills up and cannot accept new updates, whic
 
 Implemented inside a RocksDB-derived engine, SILK replaces uncoordinated background thread pools with an LSM-aware I/O scheduler built on three mechanisms:
 
-| Mechanism | Scheduling Rule | Latency Effect |
-| :--- | :--- | :--- |
-| Opportunistic bandwidth allocation | Allocate unused I/O bandwidth to internal operations during low client-load valleys rather than imposing a rigid low static cap. | Drains compaction debt ahead of load bursts so compactions do not pile up during peak traffic. |
-| Level-based prioritization | Prioritize flushes and low-level compactions (`L0 -> L1`) ahead of higher-level compactions (`L1 -> L2` and above). | Keeps `Cm` and `L0` clear, preventing write stalls from propagating to foreground clients. |
-| Compaction preemption | Pause long-running lower-priority (higher-level) compactions whenever a higher-priority flush or `L0 -> L1` compaction arrives. | Immediately reclaims I/O bandwidth and worker slots without waiting for multi-second compactions to finish. |
+| Mechanism                          | Scheduling Rule                                                                                                                  | Latency Effect                                                                                              |
+| :--------------------------------- | :------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------- |
+| Opportunistic bandwidth allocation | Allocate unused I/O bandwidth to internal operations during low client-load valleys rather than imposing a rigid low static cap. | Drains compaction debt ahead of load bursts so compactions do not pile up during peak traffic.              |
+| Level-based prioritization         | Prioritize flushes and low-level compactions (`L0 -> L1`) ahead of higher-level compactions (`L1 -> L2` and above).              | Keeps `Cm` and `L0` clear, preventing write stalls from propagating to foreground clients.                  |
+| Compaction preemption              | Pause long-running lower-priority (higher-level) compactions whenever a higher-priority flush or `L0 -> L1` compaction arrives.  | Immediately reclaims I/O bandwidth and worker slots without waiting for multi-second compactions to finish. |
 
 ## 3. Empirical Results and Design Trade-Offs
 

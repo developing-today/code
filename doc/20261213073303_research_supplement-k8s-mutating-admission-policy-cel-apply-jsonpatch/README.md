@@ -12,22 +12,25 @@ This supplement synthesizes Kubernetes in-process CEL admission mutation from [K
 ## 2. Primary Specification & Grounded Mechanics
 
 ### 2.1 Two Mutation Patch Types (`ApplyConfiguration` vs `JSONPatch`)
+
 Every `MutatingAdmissionPolicy` declares a non-empty ordered `mutations` array where each entry selects one of two patch strategies:
+
 - **`ApplyConfiguration`**: Constructs a typed partial object (`Object`, `Object.spec`, `Object.spec.containers`, etc.) that the API server merges into the incoming resource using **Server-Side Apply (SSA) merge semantics** (ideal for idempotently injecting labels, sidecars, or defaults).
 - **`JSONPatch`**: Emits RFC 6902 `JSONPatch` operations (`op`, `from`, `path`, `value`) via CEL, using `jsonpatch.escapeKey()` to escape JSON pointer keys containing `/` or `~`.
 
 ### 2.2 Bindings, Parameters & `reinvocationPolicy`
+
 - **Activation via Binding**: A `MutatingAdmissionPolicy` is inactive until a matching `MutatingAdmissionPolicyBinding` references `spec.policyName` and scopes it to target resources/namespaces (optionally linking a parameter object such as a `ConfigMap` via `spec.paramKind` / `spec.paramRef`; if `paramKind` is set but `paramRef` is omitted, `params` evaluates to `null`).
 - **`reinvocationPolicy` (`Never` vs `IfNeeded`)**: Controls whether a binding's mutations may be re-evaluated if a later mutating admission plugin modifies the object within the same admission request (`Never` runs at most once per binding; `IfNeeded` re-runs on subsequent modifications).
 - **Circular-Dependency Exemptions**: To prevent self-bricking the admission chain, REST-API-created policies cannot mutate `ValidatingAdmissionPolicies`, `ValidatingAdmissionPolicyBindings`, `MutatingAdmissionPolicies`, or `MutatingAdmissionPolicyBindings`.
 
 ## 3. Architecture & Operational Guardrails
 
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Invalid JSON Pointer paths on annotation/label keys | Keys containing `/` or `~` interpolated directly into `JSONPatch` `path` | Always wrap dynamic keys with `jsonpatch.escapeKey()` or prefer `ApplyConfiguration` (SSA merge) |
-| Policy silently does nothing after creation | `MutatingAdmissionPolicy` created without a corresponding `MutatingAdmissionPolicyBinding` | Always deploy policy + binding pairs together and verify `matchConditions` against test objects |
-| Non-idempotent mutations looping or duplicating list entries | Using `reinvocationPolicy: IfNeeded` with append-only `JSONPatch` operations | Guard `matchConditions` to check whether the target field/sidecar already exists, or use idempotent `ApplyConfiguration` |
+| Hazard                                                       | Root Cause                                                                                 | Guardrail                                                                                                                |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| Invalid JSON Pointer paths on annotation/label keys          | Keys containing `/` or `~` interpolated directly into `JSONPatch` `path`                   | Always wrap dynamic keys with `jsonpatch.escapeKey()` or prefer `ApplyConfiguration` (SSA merge)                         |
+| Policy silently does nothing after creation                  | `MutatingAdmissionPolicy` created without a corresponding `MutatingAdmissionPolicyBinding` | Always deploy policy + binding pairs together and verify `matchConditions` against test objects                          |
+| Non-idempotent mutations looping or duplicating list entries | Using `reinvocationPolicy: IfNeeded` with append-only `JSONPatch` operations               | Guard `matchConditions` to check whether the target field/sidecar already exists, or use idempotent `ApplyConfiguration` |
 
 ## 4. Verification Guidance (For Integrator / Landing Side)
 

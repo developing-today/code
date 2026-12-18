@@ -726,8 +726,8 @@ fn lower_html_v2(
             if let Some((min, value, max)) = v2::meter_values(attrs) {
                 let shown = format!(
                     "{}/{}{unit} ({}%)",
-                    v2::format_number(value),
-                    v2::format_number(max),
+                    v2::meter_number(value),
+                    v2::meter_number(max),
                     v2::meter_percent(min, value, max)
                 );
                 let _ = write!(
@@ -736,9 +736,6 @@ fn lower_html_v2(
                      <meter min=\"{min}\" max=\"{max}\" value=\"{value}\" aria-label=\"{label}\">{shown}</meter> \
                      <span>{shown}</span></p>",
                     label = escape_html(label),
-                    min = v2::format_number(min),
-                    max = v2::format_number(max),
-                    value = v2::format_number(value),
                     shown = escape_html(&shown),
                 );
             } else {
@@ -862,11 +859,7 @@ fn lower_html_v2(
             let _ = write!(out, "{}</p>", escape_html(&words));
         }
         "music-score" => {
-            let label = attrs
-                .get("title")
-                .or_else(|| attrs.get("caption"))
-                .and_then(|value| v2::one_line_text(value))
-                .unwrap_or_else(|| "Music".to_owned());
+            let label = v2::music_score_label(attrs);
             let summary = v2::music_score_summary(attrs);
             let _ = write!(
                 out,
@@ -1761,6 +1754,30 @@ mod tests {
         }
     }
 
+    #[test]
+    fn html_meter_attributes_preserve_small_ranges_without_display_rounding() {
+        let doc = SemanticDoc {
+            title: "Small meter values".into(),
+            actions: vec![],
+            root: v2_el(
+                "page",
+                &[],
+                None,
+                vec![v2_el(
+                    "meter",
+                    &[("label", "Signal"), ("min", "0.00001"), ("value", "0.00002"),
+                      ("max", "0.00003"), ("unit", "V")],
+                    None,
+                    vec![],
+                )],
+            ),
+        };
+        let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        assert!(html.contains(r#"<meter min="0.00001" max="0.00003" value="0.00002" aria-label="Signal">"#), "{html}");
+        assert!(html.contains("2e-5/3e-5 V"), "{html}");
+        assert!(!html.contains("0/0"), "{html}");
+    }
+
     fn v2_doc() -> SemanticDoc {
         SemanticDoc {
             title: "Status".into(),
@@ -1893,6 +1910,29 @@ mod tests {
         assert!(gemini.contains("[error] Sync failed"), "{gemini}");
         assert!(gemini.contains("Load: ▁▄▂█"), "{gemini}");
         assert!(gemini.contains("main.rs"), "{gemini}");
+    }
+
+    #[test]
+    fn html_music_region_uses_the_same_readable_name_as_its_caption() {
+        let doc = SemanticDoc {
+            title: "Scores".into(),
+            actions: vec![],
+            root: v2_el(
+                "page",
+                &[],
+                None,
+                vec![
+                    v2_el("music-score", &[("title", " "), ("caption", "Wind & Water")], None, vec![]),
+                    v2_el("music-score", &[("title", "Evening"), ("caption", "Alternate")], None, vec![]),
+                    v2_el("music-score", &[("title", " "), ("caption", " ")], None, vec![]),
+                ],
+            ),
+        };
+        let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        for name in ["Wind &amp; Water", "Evening", "Music"] {
+            let expected = format!(r#"aria-label="{name}" data-music-score="1">[{name}]</div>"#);
+            assert!(html.contains(&expected), "{html}");
+        }
     }
 
     #[test]

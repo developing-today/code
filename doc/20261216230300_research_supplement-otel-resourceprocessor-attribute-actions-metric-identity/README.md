@@ -14,14 +14,14 @@ The OpenTelemetry Collector `resourceprocessor` applies ordered mutations to res
 
 Each rule under `processors.resource.attributes` specifies a target `key`, an `action`, and an optional source (`value`, `from_attribute`, or context value):
 
-| Action | Behavior |
-|---|---|
-| `insert` | Inserts `key`/`value` only when `key` does not already exist on the resource. |
-| `update` | Overwrites an existing `key` with a new value; no-op if `key` is absent. |
-| `upsert` | Inserts if missing or updates if present. |
-| `delete` | Removes the specified attribute key from the resource. |
-| `hash` | Replaces an existing attribute value with its SHA-256 hash. |
-| `extract` | Extracts capture groups from an existing value using a regular expression. |
+| Action    | Behavior                                                                      |
+| --------- | ----------------------------------------------------------------------------- |
+| `insert`  | Inserts `key`/`value` only when `key` does not already exist on the resource. |
+| `update`  | Overwrites an existing `key` with a new value; no-op if `key` is absent.      |
+| `upsert`  | Inserts if missing or updates if present.                                     |
+| `delete`  | Removes the specified attribute key from the resource.                        |
+| `hash`    | Replaces an existing attribute value with its SHA-256 hash.                   |
+| `extract` | Extracts capture groups from an existing value using a regular expression.    |
 
 When sourcing from `from_attribute` or a context value, `default_value` provides a fallback if the primary source is absent, preventing incomplete pipelines or missing-key failures.
 

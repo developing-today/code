@@ -20,10 +20,10 @@ include = [
 ]
 ```
 
-| Field | Type | Default | Semantics |
-|---|---|---|---|
-| `path` | string | (required) | Path to the included config file, relative to the current config file. |
-| `optional` | boolean | `false` | When `true`, a missing file is silently skipped instead of raising a config load error. |
+| Field      | Type    | Default    | Semantics                                                                               |
+| ---------- | ------- | ---------- | --------------------------------------------------------------------------------------- |
+| `path`     | string  | (required) | Path to the included config file, relative to the current config file.                  |
+| `optional` | boolean | `false`    | When `true`, a missing file is silently skipped instead of raising a config load error. |
 
 ## 2. Recursive Resolution and Merge Precedence
 

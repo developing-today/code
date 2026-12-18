@@ -35,11 +35,11 @@ SQLite supports optional memory-mapped reads (`PRAGMA mmap_size`) strictly for r
 
 ## 3. Comparative Summary
 
-| I/O Strategy | Crash / WAL Control | I/O Error Handling | Multi-Core Scaling (> RAM) | Best Fit in ID |
-| --- | --- | --- | --- | --- |
-| Writable `mmap` | Poor (unless CoW like LMDB) | `SIGBUS` signal | Degrades (TLB shootdowns) | Avoid for mutable journals |
-| Read-only `mmap` (immutable files) | N/A (immutable) | `SIGBUS` on disk error | Fast when hot in RAM | Immutable content-addressed index segments |
-| Explicit `pread`/`pwrite` + buffer pool | Full WAL ordering | Normal `Result<_, io::Error>` | Predictable, no TLB thrash | Primary mutable journals and WAL writes |
+| I/O Strategy                            | Crash / WAL Control         | I/O Error Handling            | Multi-Core Scaling (> RAM) | Best Fit in ID                             |
+| --------------------------------------- | --------------------------- | ----------------------------- | -------------------------- | ------------------------------------------ |
+| Writable `mmap`                         | Poor (unless CoW like LMDB) | `SIGBUS` signal               | Degrades (TLB shootdowns)  | Avoid for mutable journals                 |
+| Read-only `mmap` (immutable files)      | N/A (immutable)             | `SIGBUS` on disk error        | Fast when hot in RAM       | Immutable content-addressed index segments |
+| Explicit `pread`/`pwrite` + buffer pool | Full WAL ordering           | Normal `Result<_, io::Error>` | Predictable, no TLB thrash | Primary mutable journals and WAL writes    |
 
 ## 4. Design Takeaways for ID
 

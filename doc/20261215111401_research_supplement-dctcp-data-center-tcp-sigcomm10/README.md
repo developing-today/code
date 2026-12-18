@@ -6,7 +6,7 @@
 
 ## 1. Multi-Bit Congestion Feedback from Single-Bit ECN
 
-Standard TCP reacts to the *presence* of congestion (halving `cwnd` on any ECN mark or drop), which drives sawtooth buffer oscillations that hurt latency-sensitive short flows in datacenter fabrics. **DCTCP** (Alizadeh et al., *ACM SIGCOMM 2010*) extracts *multi-bit* congestion extent from commodity switch ECN with roughly 30 lines of TCP stack changes:
+Standard TCP reacts to the _presence_ of congestion (halving `cwnd` on any ECN mark or drop), which drives sawtooth buffer oscillations that hurt latency-sensitive short flows in datacenter fabrics. **DCTCP** (Alizadeh et al., _ACM SIGCOMM 2010_) extracts _multi-bit_ congestion extent from commodity switch ECN with roughly 30 lines of TCP stack changes:
 
 1. **Simple switch marking (`K`)**: Each switch port uses a single instantaneous queue-occupancy threshold `K` (repurposing standard RED with `min_th = max_th = K`). An arriving packet is marked with the ECN Congestion Experienced (`CE`) codepoint if and only if queue length exceeds `K` upon arrival.
 2. **Two-state delayed-ACK receiver**: To preserve delayed ACKs without blurring mark counts, the receiver tracks `DCTCP.CE` (`true`/`false`) and sends an **immediate ACK** whenever `CE` transitions (`0 -> 1` or `1 -> 0`), allowing the sender to reconstruct exact runs of marked packets.
@@ -27,5 +27,5 @@ Standard TCP reacts to the *presence* of congestion (halving `cwnd` on any ECN m
 
 ## 3. Primary Sources
 
-- Alizadeh et al., *Data Center TCP (DCTCP)*, ACM SIGCOMM 2010 (CCR 40(4), pp. 63--74): https://people.csail.mit.edu/alizadeh/papers/dctcp-sigcomm10.pdf
+- Alizadeh et al., _Data Center TCP (DCTCP)_, ACM SIGCOMM 2010 (CCR 40(4), pp. 63--74): https://people.csail.mit.edu/alizadeh/papers/dctcp-sigcomm10.pdf
 - IETF TCPM Specification Draft (`draft-ietf-tcpm-dctcp`): https://datatracker.ietf.org/doc/draft-ietf-tcpm-dctcp/10/

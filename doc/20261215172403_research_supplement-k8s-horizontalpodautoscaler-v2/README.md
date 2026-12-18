@@ -4,7 +4,7 @@
 - **Batch / Track**: `21513-b215` / Track F (`F283`-`F285`)
 - **Primary References**:
   - Kubernetes API Reference: `HorizontalPodAutoscaler` `autoscaling/v2` (`https://kubernetes.io/docs/reference/kubernetes-api/autoscaling/horizontal-pod-autoscaler-v2/`).
-  - Kubernetes Documentation: *Horizontal Pod Autoscaling* (`https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/`).
+  - Kubernetes Documentation: _Horizontal Pod Autoscaling_ (`https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/`).
 
 ## 1. Control Loop and Multi-Metric Evaluation
 
@@ -17,6 +17,7 @@
 ## 2. Scaling Behavior (`spec.behavior.scaleUp` / `scaleDown`)
 
 `HPAScalingRules` prevent replica thrashing/flapping after metric evaluation:
+
 1. **`stabilizationWindowSeconds` (`0`-`3600`)**: Smooths recommendations by selecting the safest recommendation observed within the window.
    - Default `scaleUp`: `0` (immediate scale-up).
    - Default `scaleDown`: `300` (5-minute window; picks the highest recommendation in the last 300s).

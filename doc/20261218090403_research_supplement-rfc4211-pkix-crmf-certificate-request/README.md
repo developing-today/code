@@ -1,7 +1,7 @@
 # RFC 4211 -- Internet X.509 PKI Certificate Request Message Format (CRMF)
 
 - **Track / Cells**: Track B (`B451`, `B452`, `B453`)
-- **Primary Source**: J. Schaad, *RFC 4211: Internet X.509 Public Key Infrastructure Certificate Request Message Format (CRMF)* (Standards Track, September 2005): https://www.rfc-editor.org/info/rfc4211/
+- **Primary Source**: J. Schaad, _RFC 4211: Internet X.509 Public Key Infrastructure Certificate Request Message Format (CRMF)_ (Standards Track, September 2005): https://www.rfc-editor.org/info/rfc4211/
 
 ## Purpose & Comparison with PKCS #10 (RFC 2986)
 

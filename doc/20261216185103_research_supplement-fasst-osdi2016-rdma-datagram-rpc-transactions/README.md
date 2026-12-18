@@ -4,7 +4,7 @@
 - **Epic / Story Refs**: `developing-today/code#20785`, `#18437`, `#21513`
 - **Batch**: `21513-b263` (`offset-producer-seat`)
 - **Primary Sources**:
-  - Anuj Kalia, Michael Kaminsky, David G. Andersen, "FaSST: Fast, Scalable and Simple Distributed Transactions with Two-Sided (RDMA) Datagram RPCs", *12th USENIX Symposium on Operating Systems Design and Implementation (OSDI '16)*, November 2-4, 2016, Savannah, GA, USA, ISBN 978-1-931971-33-1: https://www.usenix.org/conference/osdi16/technical-sessions/presentation/kalia
+  - Anuj Kalia, Michael Kaminsky, David G. Andersen, "FaSST: Fast, Scalable and Simple Distributed Transactions with Two-Sided (RDMA) Datagram RPCs", _12th USENIX Symposium on Operating Systems Design and Implementation (OSDI '16)_, November 2-4, 2016, Savannah, GA, USA, ISBN 978-1-931971-33-1: https://www.usenix.org/conference/osdi16/technical-sessions/presentation/kalia
   - Full OSDI '16 Paper PDF: https://files.usenix.org/s3fs-public/cdn/osdi16-kalia.pdf
   - Reference Implementation: https://github.com/efficient/fasst
 

@@ -2,7 +2,7 @@
 
 - **Batch**: `21513-b226` (`offset-producer-seat`, Track E `E298`-`E300`)
 - **Refs**: `#21513`, `#18437`, `#20785`
-- **Primary Source**: M. Nottingham, P. McManus, and J. Reschke, IETF RFC 7838 (April 2016), *HTTP Alternative Services* (`https://httpwg.org/specs/rfc7838.html`)
+- **Primary Source**: M. Nottingham, P. McManus, and J. Reschke, IETF RFC 7838 (April 2016), _HTTP Alternative Services_ (`https://httpwg.org/specs/rfc7838.html`)
 
 ## 1. Origin-Granularity Protocol & Location Discovery
 

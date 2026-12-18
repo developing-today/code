@@ -3,8 +3,8 @@
 - **Batch**: `21513-b225` (`code-producer-seat`, Track I `I295`-`I297`)
 - **Refs**: `#21513`, `#18437`, `#20785`
 - **Primary Sources**:
-  - The Cargo Book, *Unstable Features (`unit-graph`)* (`https://doc.rust-lang.org/cargo/reference/unstable.html`)
-  - Cargo Source, *`cargo/compiler/unit_graph.rs`* (`https://docs.rs/cargo/latest/src/cargo/compiler/unit_graph.rs.html`)
+  - The Cargo Book, _Unstable Features (`unit-graph`)_ (`https://doc.rust-lang.org/cargo/reference/unstable.html`)
+  - Cargo Source, _`cargo/compiler/unit_graph.rs`_ (`https://docs.rs/cargo/latest/src/cargo/compiler/unit_graph.rs.html`)
 
 ## 1. Purpose and Invocation
 
@@ -15,6 +15,7 @@ Unlike `cargo metadata` (which describes package-level manifests and resolved pa
 ## 2. Top-Level JSON Schema (`unit_graph.rs`)
 
 The emitted JSON object contains three top-level fields:
+
 - **`version`**: Schema version integer (`VERSION` in `cargo/compiler/unit_graph.rs`).
 - **`units`**: Ordered array of serialized compilation units. Each unit carries its `pkg_id`, `target` (kind, crate types, name, src path), `profile`, `platform` (host vs. target triple), `mode` (e.g., `build`, `run-custom-build`, `check`, `test`), resolved `features`, and a `dependencies` list.
 - **`roots`**: Array of integer indices into `units` identifying the top-level requested compilation units.

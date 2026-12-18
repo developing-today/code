@@ -19,13 +19,13 @@ Computing a COSE Key Thumbprint requires three strict steps:
 
 ## 3. Required Parameters by Key Type (Section 4)
 
-| Key Type (`kty` label `1`) | Integer Value | Required CBOR Map Labels (Types) |
-| --- | --- | --- |
-| OKP (e.g., Ed25519, X25519) | `1` | `1` (`kty`: int), `-1` (`crv`: int), `-2` (`x`: bstr) |
-| EC2 (e.g., NIST P-256) | `2` | `1` (`kty`: int), `-1` (`crv`: int), `-2` (`x`: bstr), `-3` (`y`: bstr) |
-| RSA Public Key | `3` | `1` (`kty`: int), `-1` (`n`: bstr), `-2` (`e`: bstr) |
-| Symmetric Key | `4` | `1` (`kty`: int), `-1` (`k`: bstr) |
-| HSS-LMS Public Key | `5` | `1` (`kty`: int), `-1` (`pub`: bstr) |
+| Key Type (`kty` label `1`)  | Integer Value | Required CBOR Map Labels (Types)                                        |
+| --------------------------- | ------------- | ----------------------------------------------------------------------- |
+| OKP (e.g., Ed25519, X25519) | `1`           | `1` (`kty`: int), `-1` (`crv`: int), `-2` (`x`: bstr)                   |
+| EC2 (e.g., NIST P-256)      | `2`           | `1` (`kty`: int), `-1` (`crv`: int), `-2` (`x`: bstr), `-3` (`y`: bstr) |
+| RSA Public Key              | `3`           | `1` (`kty`: int), `-1` (`n`: bstr), `-2` (`e`: bstr)                    |
+| Symmetric Key               | `4`           | `1` (`kty`: int), `-1` (`k`: bstr)                                      |
+| HSS-LMS Public Key          | `5`           | `1` (`kty`: int), `-1` (`pub`: bstr)                                    |
 
 ## 4. CWT Confirmation Method (`ckt`) and OAuth URN
 

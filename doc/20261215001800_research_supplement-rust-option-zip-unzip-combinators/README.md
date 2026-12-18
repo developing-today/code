@@ -12,7 +12,7 @@ This supplement synthesizes the Rust standard library documentation for [`std::o
 ## 2. `Option::zip` Semantics (`D238`)
 
 - **Signature**: `pub fn zip<U>(self, other: Option<U>) -> Option<(T, U)>`
-- **Behavior**: Combines `self` and `other` into `Some((a, b))` if and only if *both* are `Some`; if either operand is `None`, returns `None` and drops the other value if present.
+- **Behavior**: Combines `self` and `other` into `Some((a, b))` if and only if _both_ are `Some`; if either operand is `None`, returns `None` and drops the other value if present.
 - **Ergonomic chaining**: Replaces nested `if let (Some(a), Some(b)) = (opt_a, opt_b)` blocks when feeding into `.map(|(a, b)| ...)` or `.and_then(|(a, b)| ...)`, e.g., `x.zip(y).map(|(a, b)| Point { x: a, y: b })`.
 
 ## 3. `Option::unzip` Semantics (`D239`)
@@ -23,7 +23,7 @@ This supplement synthesizes the Rust standard library documentation for [`std::o
 
 ## 4. Eager Evaluation & Borrowing Nuances (`D240`)
 
-- **Eager argument evaluation**: Because `other: Option<U>` is passed by value to `zip`, any expression computing `other` runs *before* `zip` executes even if `self` is `None`. When computing `other` is expensive or side-effecting, prefer `self.and_then(|a| compute_b().map(|b| (a, b)))` so `compute_b()` is skipped on `None`.
+- **Eager argument evaluation**: Because `other: Option<U>` is passed by value to `zip`, any expression computing `other` runs _before_ `zip` executes even if `self` is `None`. When computing `other` is expensive or side-effecting, prefer `self.and_then(|a| compute_b().map(|b| (a, b)))` so `compute_b()` is skipped on `None`.
 - **Non-`Copy` ownership**: Both `zip` and `unzip` consume `self` by value; call `.as_ref()` first (`opt_a.as_ref().zip(opt_b.as_ref())`) when you only need borrowed references `Option<(&T, &U)>`.
 
 ## 5. Actionable Engineering Takeaways

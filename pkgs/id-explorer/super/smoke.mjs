@@ -18,13 +18,15 @@ const contentTypes={
 const server=createServer(async(req,res)=>{
   const path=new URL(req.url,'http://localhost').pathname
   if (path==='/try/store/api') {
-    res.writeHead(200,{'content-type':'application/json'})
+    res.writeHead(200,{'content-type':'application/json','cache-control':'private, no-store'})
     return res.end(JSON.stringify({actor:{guest:true},listings:[]}))
   }
   const file=resolve(root,path==='/try/super/'?'super/index.html':path.slice('/try/'.length))
   const type=contentTypes[extname(file)]
   if(req.method==='GET'&&path.startsWith('/try/')&&file.startsWith(root+sep)&&type) {
     try {
+      // Make overlap observable even on loopback. No real network or user data.
+      if(path==='/try/super/main.mjs')await new Promise(resolve=>setTimeout(resolve,120))
       const bytes=await readFile(file)
       res.writeHead(200,{'content-type':type})
       return res.end(bytes)
@@ -39,6 +41,8 @@ async function check(browser,url,mobile) {
   const context=await browser.newContext({viewport,hasTouch:mobile,isMobile:mobile,serviceWorkers:'block'})
   const page=await context.newPage()
   const errors=[]
+  let apiRequests=0
+  page.on('request',req=>{if(new URL(req.url()).pathname==='/try/store/api')apiRequests++})
   const capture=name=>page.screenshot({path:resolve(out,'super-'+name+'.png'),timeout:10000})
   page.on('pageerror',error=>{errors.push(error.message); console.error(error)})
   page.on('response',response=>{
@@ -72,6 +76,18 @@ async function check(browser,url,mobile) {
     await page.goto(url,{waitUntil:'load'})
     await page.waitForFunction(()=>document.querySelector('#room')?.textContent.includes('Reception') &&
       document.querySelector('#world')?.dataset.x==='-550',{},{timeout:10000})
+    const start=await page.evaluate(()=>{
+      const timing=path=>performance.getEntriesByName(location.origin+path,'resource')[0]
+      return {
+        apiStart:timing('/try/store/api')?.startTime,
+        moduleEnd:timing('/try/super/main.mjs')?.responseEnd,
+        firstFrame:performance.getEntriesByName('super:first-frame','mark')[0]?.startTime,
+      }
+    })
+    assert.equal(apiRequests,1,'Catalog requested more than once')
+    assert.ok(start.apiStart<start.moduleEnd,'Catalog did not overlap entry module')
+    assert.ok(start.firstFrame>=start.moduleEnd,'Missing first rendered frame')
+    console.log('Boot timing in ms',mobile?'phone':'desktop',start)
     await controls()
     assert.equal((await report()).y,2950)
     const colors=await world.evaluate(c=>{
@@ -116,6 +132,13 @@ async function check(browser,url,mobile) {
       assert.equal(Number(await position.inputValue()),Math.min(1,Number(await position.getAttribute('max'))))
       await tap('Play')
       await capture('journal')
+      await tap('Around me')
+      const frameSlider=panel.getByRole('slider',{name:'Room frame'})
+      await frameSlider.waitFor({state:'visible',timeout:5000})
+      await tap('Next frame')
+      assert.equal(Number(await frameSlider.inputValue()),Math.min(1,Number(await frameSlider.getAttribute('max'))))
+      await capture('nearby')
+      await tap('Back to journal')
       await tap('Clear local journal')
       await tap('Confirm local clear')
       await panel.getByText(/No more local pages/).waitFor({state:'visible',timeout:5000})
@@ -195,6 +218,43 @@ async function check(browser,url,mobile) {
   }finally{await context.close()}
 }
 
+async function checkText(browser,url) {
+  const context=await browser.newContext({viewport:{width:320,height:600},serviceWorkers:'block'})
+  try{
+    const page=await context.newPage(),errors=[]
+    page.on('pageerror',error=>errors.push(error.message))
+    // Simulate only the unavailable world renderer. All real hotel code,
+    // keyboard events and modal behavior run normally.
+    await page.addInitScript(()=>{
+      const get=HTMLCanvasElement.prototype.getContext
+      HTMLCanvasElement.prototype.getContext=function(...args){
+        return this.id==='world'?null:get.apply(this,args)
+      }
+    })
+    await page.goto(url)
+    const title=page.locator('#title')
+    const room=page.locator('#content p').first()
+    await page.getByRole('heading',{name:'Read the room'}).waitFor({timeout:10000})
+    assert.match(await room.innerText(),/Reception.*Offline.*Press X.*Reception desk.*North/s)
+    assert.ok(await room.evaluate(p=>p===document.activeElement))
+    await page.getByLabel('Include nearby guest count').check()
+    await page.getByRole('button',{name:'Refresh',exact:true}).click()
+    assert.doesNotMatch(await room.innerText(),/guest/i)
+    await page.keyboard.press('Escape')
+    await page.locator('#panel').waitFor({state:'hidden'})
+    assert.ok(await page.locator('#world').evaluate(c=>c===document.activeElement))
+    await page.keyboard.press('r')
+    await page.getByRole('heading',{name:'Read the room'}).waitFor({timeout:3000})
+    assert.equal(await page.getByLabel('Include nearby guest count').isChecked(),false)
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('x')
+    await page.getByRole('heading',{name:'Reception',exact:true}).waitFor({timeout:3000})
+    assert.equal(await title.innerText(),'Reception')
+    assert.deepEqual(errors,[])
+    console.log('PASS No-canvas room, focus, refresh, offline privacy, R and X')
+  }finally{await context.close()}
+}
+
 await mkdir(out,{recursive:true})
 server.listen(0,'127.0.0.1')
 await once(server,'listening')
@@ -202,6 +262,7 @@ let browser
 try{
   browser=await chromium.launch({executablePath:process.env.CHROME_BIN||'/usr/bin/google-chrome',headless:true})
   const url='http://127.0.0.1:'+server.address().port+'/try/super/'
+  await checkText(browser,url)
   const results=await Promise.allSettled([check(browser,url,false),check(browser,url,true)])
   for(const result of results)if(result.status==='rejected')throw result.reason
 }finally{

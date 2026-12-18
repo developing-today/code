@@ -16,14 +16,15 @@ the drop guarantee or structural `Unpin` rules, causing subtle undefined behavio
 
 ## 2. Core Pinning Invariants & Structural Pinning Rules (`D67`)
 
-| Concept | Semantics | Soundness Requirement |
-| --- | --- | --- |
-| **`Pin<P>`** | Wraps a pointer `P` (`&mut T`, `Box<T>`, etc.), pinning `P::Target` -- not `P` itself | Once pinned, `T`'s memory location must not be moved or repurposed before `drop` runs |
-| **`Unpin` auto-trait** | Implemented automatically for types whose fields are all `Unpin` | Safe to implement, so library authors offering structural pin projections MUST NOT manually add `impl<T> Unpin for Wrapper<T>` |
-| **Drop guarantee** | Pinned storage cannot be deallocated or overwritten without running `T::drop` | Prevents dangling pointers into intrusive/self-referential nodes; note that leaking memory without reusing storage does not violate this |
-| **Structural pinning** | Projecting `Pin<&mut Wrapper<T>>` to `Pin<&mut T>` for selected fields | Requires: (1) structural `Unpin`, (2) `Drop` must treat `&mut self` as pinned (never move pinned fields; never `#[repr(packed)]`), (3) no `take`-like or `RefCell`-like APIs that hand out `&mut T` after pinning |
+| Concept                | Semantics                                                                             | Soundness Requirement                                                                                                                                                                                             |
+| ---------------------- | ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`Pin<P>`**           | Wraps a pointer `P` (`&mut T`, `Box<T>`, etc.), pinning `P::Target` -- not `P` itself | Once pinned, `T`'s memory location must not be moved or repurposed before `drop` runs                                                                                                                             |
+| **`Unpin` auto-trait** | Implemented automatically for types whose fields are all `Unpin`                      | Safe to implement, so library authors offering structural pin projections MUST NOT manually add `impl<T> Unpin for Wrapper<T>`                                                                                    |
+| **Drop guarantee**     | Pinned storage cannot be deallocated or overwritten without running `T::drop`         | Prevents dangling pointers into intrusive/self-referential nodes; note that leaking memory without reusing storage does not violate this                                                                          |
+| **Structural pinning** | Projecting `Pin<&mut Wrapper<T>>` to `Pin<&mut T>` for selected fields                | Requires: (1) structural `Unpin`, (2) `Drop` must treat `&mut self` as pinned (never move pinned fields; never `#[repr(packed)]`), (3) no `take`-like or `RefCell`-like APIs that hand out `&mut T` after pinning |
 
 Primary references:
+
 - Rust Standard Library -- `std::pin` Module Documentation: https://doc.rust-lang.org/std/pin/index.html
 - `pin-project-lite` -- Declarative-Macro Structural Pinning Crate: https://github.com/taiki-e/pin-project-lite
 

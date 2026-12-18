@@ -4,7 +4,7 @@
 - **Batch / Track**: `21513-b216` / Track I (`I283`-`I285`)
 - **Primary References**:
   - The Cargo Book: `cargo run` (`https://doc.rust-lang.org/cargo/commands/cargo-run.html`).
-  - The Cargo Book: *The Manifest Format* (`https://doc.rust-lang.org/cargo/reference/manifest.html`).
+  - The Cargo Book: _The Manifest Format_ (`https://doc.rust-lang.org/cargo/reference/manifest.html`).
 
 ## 1. Execution Model and Working Directory
 

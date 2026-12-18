@@ -14,20 +14,21 @@ When declaring registry dependencies in `Cargo.toml`, bare version strings witho
 
 Omitting the leading `^` is the recommended simplified syntax (`log = "1.2.3"` is identical to `log = "^1.2.3"`):
 
-| Requirement | Equivalent Interval | Notes |
-| --- | --- | --- |
-| `1.2.3` | `>=1.2.3, <2.0.0` | Major is left-most non-zero |
-| `1.2` | `>=1.2.0, <2.0.0` | Allows minor and patch updates |
-| `1` | `>=1.0.0, <2.0.0` | Allows minor and patch updates |
-| `0.2.3` | `>=0.2.3, <0.3.0` | Minor is left-most non-zero |
-| `0.2` | `>=0.2.0, <0.3.0` | Allows patch updates within `0.2.x` |
-| `0.0.3` | `>=0.0.3, <0.0.4` | Patch is left-most non-zero; incompatible with other `0.0.x` |
-| `0.0` | `>=0.0.0, <0.1.0` | Pre-`0.1.0` range |
-| `0` | `>=0.0.0, <1.0.0` | Any `0.x.y` release |
+| Requirement | Equivalent Interval | Notes                                                        |
+| ----------- | ------------------- | ------------------------------------------------------------ |
+| `1.2.3`     | `>=1.2.3, <2.0.0`   | Major is left-most non-zero                                  |
+| `1.2`       | `>=1.2.0, <2.0.0`   | Allows minor and patch updates                               |
+| `1`         | `>=1.0.0, <2.0.0`   | Allows minor and patch updates                               |
+| `0.2.3`     | `>=0.2.3, <0.3.0`   | Minor is left-most non-zero                                  |
+| `0.2`       | `>=0.2.0, <0.3.0`   | Allows patch updates within `0.2.x`                          |
+| `0.0.3`     | `>=0.0.3, <0.0.4`   | Patch is left-most non-zero; incompatible with other `0.0.x` |
+| `0.0`       | `>=0.0.0, <0.1.0`   | Pre-`0.1.0` range                                            |
+| `0`         | `>=0.0.0, <1.0.0`   | Any `0.x.y` release                                          |
 
 ### 2.2 Tilde (`~`) Requirements
 
 Tilde requirements specify a minimum version with narrower update bounds than caret requirements:
+
 - When **major, minor, and patch** (`~1.2.3`) or **major and minor** (`~1.2`) are specified, only **patch-level** updates are allowed (`>=1.2.3, <1.3.0` and `>=1.2.0, <1.3.0`).
 - When only **major** (`~1`) is specified, minor and patch updates are allowed (`>=1.0.0, <2.0.0`).
 

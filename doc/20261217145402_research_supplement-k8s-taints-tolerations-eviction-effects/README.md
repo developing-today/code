@@ -3,7 +3,7 @@
 - **Story / Refs**: `developing-today/code#21513`, `Refs #18437`, `Refs #20785`
 - **Track / Cells**: Track F (`F400`-`F402`)
 - **Primary Source**:
-  - Kubernetes Documentation, *Taints and Tolerations*: https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/
+  - Kubernetes Documentation, _Taints and Tolerations_: https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/
 
 ## 1. Repulsion Model vs. Affinity
 
@@ -14,11 +14,11 @@ Whereas `nodeAffinity` is a Pod property that attracts Pods to matching nodes, *
 
 ## 2. Taint Effects & Eviction Behavior
 
-| Effect | New Pod Scheduling | Already-Running Pods |
-| --- | --- | --- |
-| `NoSchedule` | Hard reject unless Pod has matching toleration | Unaffected (not evicted) |
-| `PreferNoSchedule` | Soft preference to avoid; scheduler may still place Pod if no better node exists | Unaffected |
-| `NoExecute` | Hard reject unless Pod has matching toleration | Evicted immediately if untolerated; if tolerated with `tolerationSeconds`, evicted after that grace duration unless taint is removed first; if tolerated without `tolerationSeconds`, remains bound indefinitely |
+| Effect             | New Pod Scheduling                                                               | Already-Running Pods                                                                                                                                                                                             |
+| ------------------ | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NoSchedule`       | Hard reject unless Pod has matching toleration                                   | Unaffected (not evicted)                                                                                                                                                                                         |
+| `PreferNoSchedule` | Soft preference to avoid; scheduler may still place Pod if no better node exists | Unaffected                                                                                                                                                                                                       |
+| `NoExecute`        | Hard reject unless Pod has matching toleration                                   | Evicted immediately if untolerated; if tolerated with `tolerationSeconds`, evicted after that grace duration unless taint is removed first; if tolerated without `tolerationSeconds`, remains bound indefinitely |
 
 ## 3. Toleration Matching Rules & Built-In Node Taints
 

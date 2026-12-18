@@ -1,7 +1,7 @@
 # Research Supplement: RFC 7952 -- Defining and Using Metadata with YANG
 
 - **Batch**: `21513-b282` (`Track C`, cells `C373`-`C375`)
-- **Primary Source**: IETF RFC 7952, *Defining and Using Metadata with YANG*, August 2016 (`https://www.rfc-editor.org/info/rfc7952/`)
+- **Primary Source**: IETF RFC 7952, _Defining and Using Metadata with YANG_, August 2016 (`https://www.rfc-editor.org/info/rfc7952/`)
 - **Updates**: RFC 6110 (DSDL / RELAX NG validation for YANG)
 - **Scope**: Additive, docs-only data-modeling and wire-encoding reference covering the `ietf-yang-metadata` module (`md:annotation`), attachment rules, and RFC 7951-compatible JSON `@` metadata object encoding.
 

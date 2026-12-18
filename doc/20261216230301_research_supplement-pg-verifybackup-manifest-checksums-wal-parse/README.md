@@ -14,16 +14,16 @@ By default, `pg_verifybackup` intentionally ignores the presence, absence, or mo
 
 ## 2. Format Support and Key CLI Options
 
-| Option | Effect |
-|---|---|
-| `-F p` / `--format=plain` | Verifies a plain directory layout matching the source cluster's data directory and tablespaces. |
-| `-F t` / `--format=tar` | Verifies tar-format backups (`base.tar`, `pg_wal.tar`, and `<oid>.tar` tablespaces, including compressed variants). |
-| `-i path` / `--ignore=path` | Repeatable relative path (file or subtree) excluded from extra/missing, size, and checksum checks. |
-| `-m path` / `--manifest-path=path` | Reads `backup_manifest` from an alternate path outside the backup root. |
-| `-w path` / `--wal-path=path` | Parses WAL files from an external directory or tar archive instead of `pg_wal`. |
-| `-s` / `--skip-checksums` | Checks file presence and byte sizes only, skipping full-file checksum reads for faster triage. |
-| `-n` / `--no-parse-wal` | Skips WAL parsing via `pg_waldump`. |
-| `-e` / `--exit-on-error` | Stops immediately on the first detected error instead of reporting all errors. |
+| Option                             | Effect                                                                                                              |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `-F p` / `--format=plain`          | Verifies a plain directory layout matching the source cluster's data directory and tablespaces.                     |
+| `-F t` / `--format=tar`            | Verifies tar-format backups (`base.tar`, `pg_wal.tar`, and `<oid>.tar` tablespaces, including compressed variants). |
+| `-i path` / `--ignore=path`        | Repeatable relative path (file or subtree) excluded from extra/missing, size, and checksum checks.                  |
+| `-m path` / `--manifest-path=path` | Reads `backup_manifest` from an alternate path outside the backup root.                                             |
+| `-w path` / `--wal-path=path`      | Parses WAL files from an external directory or tar archive instead of `pg_wal`.                                     |
+| `-s` / `--skip-checksums`          | Checks file presence and byte sizes only, skipping full-file checksum reads for faster triage.                      |
+| `-n` / `--no-parse-wal`            | Skips WAL parsing via `pg_waldump`.                                                                                 |
+| `-e` / `--exit-on-error`           | Stops immediately on the first detected error instead of reporting all errors.                                      |
 
 ## 3. Version Coupling and Restore-Drill Boundary
 

@@ -25,7 +25,7 @@ This supplement synthesizes the official Rust standard library documentation for
 
 ## 4. Operational & Correctness Guardrails (`D237`)
 
-- **Only groups *adjacent* elements**: Like `uniq`, `chunk_by(|a, b| a == b)` groups consecutive runs; sort the slice first if global grouping by key is required.
+- **Only groups _adjacent_ elements**: Like `uniq`, `chunk_by(|a, b| a == b)` groups consecutive runs; sort the slice first if global grouping by key is required.
 - **Avoid asymmetric predicates with `next_back`**: When consuming a `ChunkBy` iterator from the back via `DoubleEndedIterator`, ensure the predicate's boundary condition matches the intended left-to-right element ordering `(a, b)`.
 
 ## 5. Actionable Engineering Takeaways

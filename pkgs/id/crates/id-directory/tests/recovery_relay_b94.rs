@@ -101,3 +101,44 @@ fn relay_rejects_forged_signature() {
     let mut relay = RecoveryRelay::open(&path).unwrap();
     assert!(relay.relay(RelayedRecord::Annex(rec), 120).is_err());
 }
+
+#[test]
+fn annex_retry_after_reopen_preserves_first_seen_floor_without_appending() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("annex-retry.jsonl");
+    let admin = SigningKey::from_bytes(&[66; 32]);
+    let device = SigningKey::from_bytes(&[67; 32]);
+    let identity = "a".repeat(64);
+    let head = "b".repeat(64);
+    let request = AnnexRecord::sign(
+        &admin,
+        head.clone(),
+        AnnexEntry::RecoveryRequest {
+            identity_id: identity.clone(),
+            keyset_head_hash: head,
+            successor_admin_key: hex_key(&admin),
+            successor_device_key: hex_key(&device),
+            created_at: 150,
+            reason: "clock skew fixture".to_owned(),
+        },
+    )
+    .unwrap();
+    let hash = request.hash.clone();
+
+    let mut relay = RecoveryRelay::open(&path).unwrap();
+    let initial = relay
+        .relay(RelayedRecord::Annex(request.clone()), 100)
+        .unwrap();
+    assert!(initial.new);
+    assert_eq!(initial.first_seen, 150);
+    let persisted = std::fs::read(&path).unwrap();
+    drop(relay);
+
+    let mut reopened = RecoveryRelay::open(&path).unwrap();
+    let retry = reopened.relay(RelayedRecord::Annex(request), 300).unwrap();
+    assert!(!retry.new);
+    assert_eq!(retry.first_seen, 150);
+    assert_eq!(reopened.first_seen(&hash), Some(150));
+    assert_eq!(reopened.annex(&identity).len(), 1);
+    assert_eq!(std::fs::read(&path).unwrap(), persisted);
+}

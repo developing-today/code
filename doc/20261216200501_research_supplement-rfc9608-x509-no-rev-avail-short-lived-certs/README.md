@@ -7,7 +7,7 @@
 
 ## Overview
 
-RFC 9608 (*No Revocation Available for X.509 Public Key Certificates*, Standards Track, June 2024, R. Housley) updates RFC 5280 to define the `id-ce-noRevAvail` X.509 v3 certificate extension. Originally specified in ITU-T X.509 for attribute certificates, RFC 9608 formally profiles `noRevAvail` for end-entity public key certificates where the issuing Certification Authority (CA) will never publish revocation status information.
+RFC 9608 (_No Revocation Available for X.509 Public Key Certificates_, Standards Track, June 2024, R. Housley) updates RFC 5280 to define the `id-ce-noRevAvail` X.509 v3 certificate extension. Originally specified in ITU-T X.509 for attribute certificates, RFC 9608 formally profiles `noRevAvail` for end-entity public key certificates where the issuing Certification Authority (CA) will never publish revocation status information.
 
 ## Extension Syntax and Profile Requirements
 
@@ -22,7 +22,7 @@ RFC 9608 (*No Revocation Available for X.509 Public Key Certificates*, Standards
 
 ## Updates to RFC 5280 Path Validation
 
-RFC 9608 updates Section 6.1.3, Step (a)(3) of RFC 5280 (*Basic Certificate Processing*):
+RFC 9608 updates Section 6.1.3, Step (a)(3) of RFC 5280 (_Basic Certificate Processing_):
 
 - During certification path validation, a relying party skips revocation checking for a certificate if it contains either the `noRevAvail` extension (RFC 9608) or the `id-pkix-ocsp-nocheck` extension (RFC 6960).
 - **Distinction from `ocsp-nocheck`**: RFC 9608 explicitly notes that `noRevAvail` is **not** a substitute for `id-pkix-ocsp-nocheck` on delegated OCSP responder certificates; OCSP responders continue to follow RFC 6960 semantics.

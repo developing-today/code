@@ -4,14 +4,14 @@
 - **Track / Tasks**: Track B (`B289`, `B290`, `B291`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - IETF RFC 8738, *Automated Certificate Management Environment (ACME) IP Identifier Validation Extension*, R.B. Shoemaker, Standards Track, February 2020 (DOI `10.17487/RFC8738`): https://www.rfc-editor.org/info/rfc8738/
+  - IETF RFC 8738, _Automated Certificate Management Environment (ACME) IP Identifier Validation Extension_, R.B. Shoemaker, Standards Track, February 2020 (DOI `10.17487/RFC8738`): https://www.rfc-editor.org/info/rfc8738/
 
 ## 1. The `ip` Identifier Type and Canonical Formatting (B289)
 
 Base ACME (RFC 8555) defines only the `"dns"` identifier type for fully qualified domain names. RFC 8738 extends ACME so servers can validate control over IPv4 and IPv6 addresses for X.509 IP Subject Alternative Name (SAN) issuance by introducing the `"ip"` identifier type:
 
 ```json
-{"type": "ip", "value": "2001:db8::1"}
+{ "type": "ip", "value": "2001:db8::1" }
 ```
 
 ### Canonical Textual Rules
@@ -23,10 +23,10 @@ Base ACME (RFC 8555) defines only the `"dns"` identifier type for fully qualifie
 
 RFC 8738 enables IP identifier validation using two existing ACME challenge types:
 
-| Challenge | Base Specification | Key Modification for `"ip"` Identifiers |
-| :--- | :--- | :--- |
-| `http-01` | RFC 8555 Section 8.3 | Skip initial DNS resolution; connect directly to the IP in `value` and set the HTTP `Host` header to that IP address. |
-| `tls-alpn-01` | RFC 8737 Section 3 | Skip initial DNS resolution; connect directly to the IP in `value` and validate control via TLS-ALPN (`acme-tls/1`). |
+| Challenge     | Base Specification   | Key Modification for `"ip"` Identifiers                                                                               |
+| :------------ | :------------------- | :-------------------------------------------------------------------------------------------------------------------- |
+| `http-01`     | RFC 8555 Section 8.3 | Skip initial DNS resolution; connect directly to the IP in `value` and set the HTTP `Host` header to that IP address. |
+| `tls-alpn-01` | RFC 8737 Section 3   | Skip initial DNS resolution; connect directly to the IP in `value` and validate control via TLS-ALPN (`acme-tls/1`).  |
 
 In both challenges, the initial DNS resolution step MUST be skipped, and the validation target IP address MUST be taken verbatim from the identifier's `value` field.
 

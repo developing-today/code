@@ -16,13 +16,14 @@ tree invariant (acyclic, single parent per node).
 
 ## 2. Replicated Tree Move & Sibling Ordering Trade-Offs (`A58`)
 
-| Mechanism | Role in Replicated Trees | Strengths | Trade-Offs |
-| --- | --- | --- | --- |
-| **Kleppmann et al. Move Operation** | Resolves concurrent cross-level re-parenting without cycles | Guarantees acyclic tree invariant across arbitrary concurrent moves | Requires deterministic total ordering of move ops and undo/redo log replay on out-of-order delivery |
-| **Fractional Indexing** | Orders sibling nodes under the same parent (`moveBefore()` / `moveAfter()`) | Simple representation; avoids complex cross-tree position metadata | Can exhibit interleaving under concurrent sibling insertions at identical boundaries |
-| **Movable List CRDT** | Alternative ordered sibling sequence (Kleppmann's *Moving Elements in List CRDTs*) | Eliminates fractional-index interleaving for flat lists | Higher structural complexity when combined with cross-parent tree moves |
+| Mechanism                           | Role in Replicated Trees                                                           | Strengths                                                           | Trade-Offs                                                                                          |
+| ----------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| **Kleppmann et al. Move Operation** | Resolves concurrent cross-level re-parenting without cycles                        | Guarantees acyclic tree invariant across arbitrary concurrent moves | Requires deterministic total ordering of move ops and undo/redo log replay on out-of-order delivery |
+| **Fractional Indexing**             | Orders sibling nodes under the same parent (`moveBefore()` / `moveAfter()`)        | Simple representation; avoids complex cross-tree position metadata  | Can exhibit interleaving under concurrent sibling insertions at identical boundaries                |
+| **Movable List CRDT**               | Alternative ordered sibling sequence (Kleppmann's _Moving Elements in List CRDTs_) | Eliminates fractional-index interleaving for flat lists             | Higher structural complexity when combined with cross-parent tree moves                             |
 
 Primary references:
+
 - Movable tree CRDTs and Loro's implementation: https://loro.dev/blog/movable-tree
 - Loro Tree CRDT tutorial (`LoroTree`, `moveAfter()`, `moveBefore()`, node `Map` data): https://loro.dev/docs/tutorial/tree
 

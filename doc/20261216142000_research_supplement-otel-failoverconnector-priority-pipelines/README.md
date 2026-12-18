@@ -16,12 +16,12 @@ The `failoverconnector` in `opentelemetry-collector-contrib` (`connector/failove
 
 ## 2. Core Configuration Parameters
 
-| Parameter | Role | Operational Guidance |
-| --- | --- | --- |
-| `priority_levels` | Ordered list of pipeline-ID groups defining primary and fallback tiers | Place the primary destination first (e.g., `[traces/primary]`) and degraded or local-buffer fallback pipelines in subsequent tiers (e.g., `[traces/fallback]`). |
-| `retry_interval` | Interval between probes attempting to return traffic to a higher-priority level | Set high enough (e.g., `10s` to `10m`) to avoid thrashing a flapping backend during partial outages. |
-| `retry_gap` | Staggered spacing between retry probes across multiple higher-priority tiers | Keeps recovery probes ordered and prevents simultaneous burst retries when several tiers were previously degraded. |
-| `max_retries` | Upper bound on retry attempts before marking a tier unavailable for the current cycle | Bound retries so downstream backpressure does not stall ingress receivers. |
+| Parameter         | Role                                                                                  | Operational Guidance                                                                                                                                            |
+| ----------------- | ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `priority_levels` | Ordered list of pipeline-ID groups defining primary and fallback tiers                | Place the primary destination first (e.g., `[traces/primary]`) and degraded or local-buffer fallback pipelines in subsequent tiers (e.g., `[traces/fallback]`). |
+| `retry_interval`  | Interval between probes attempting to return traffic to a higher-priority level       | Set high enough (e.g., `10s` to `10m`) to avoid thrashing a flapping backend during partial outages.                                                            |
+| `retry_gap`       | Staggered spacing between retry probes across multiple higher-priority tiers          | Keeps recovery probes ordered and prevents simultaneous burst retries when several tiers were previously degraded.                                              |
+| `max_retries`     | Upper bound on retry attempts before marking a tier unavailable for the current cycle | Bound retries so downstream backpressure does not stall ingress receivers.                                                                                      |
 
 ### Minimal Configuration Sketch
 

@@ -3,8 +3,8 @@
 - **Story / Refs**: `developing-today/code#21513`, `Refs #18437`, `Refs #20785`
 - **Track / Cells**: Track A (`A403`-`A405`)
 - **Primary Sources**:
-  - Edmund B. Nightingale et al., *Flat Datacenter Storage*, 10th USENIX Symposium on Operating Systems Design and Implementation (OSDI '12): https://www.usenix.org/system/files/conference/osdi12/osdi12-final-75.pdf
-  - Jeremy Elson et al., *Flat Datacenter Storage*, USENIX `;login:`: https://www.usenix.org/system/files/login/articles/02elson_005-015_online.pdf
+  - Edmund B. Nightingale et al., _Flat Datacenter Storage_, 10th USENIX Symposium on Operating Systems Design and Implementation (OSDI '12): https://www.usenix.org/system/files/conference/osdi12/osdi12-final-75.pdf
+  - Jeremy Elson et al., _Flat Datacenter Storage_, USENIX `;login:`: https://www.usenix.org/system/files/login/articles/02elson_005-015_online.pdf
 
 ## 1. Core Thesis: Locality-Oblivious Storage over Full-Bisection Networks
 

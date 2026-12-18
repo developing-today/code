@@ -7,7 +7,7 @@
 
 ## Overview
 
-RFC 9290 (*Concise Problem Details for Constrained Application Protocol (CoAP) APIs*, Standards Track, October 2022, T. Fossati and C. Bormann) defines a compact CBOR data format for carrying machine-readable and human-readable error details in CoAP responses. It is the constrained-environment counterpart to HTTP Problem Details (RFC 9457, formerly RFC 7807), designed to avoid verbose JSON text keys and minimize payload size on low-power, lossy networks.
+RFC 9290 (_Concise Problem Details for Constrained Application Protocol (CoAP) APIs_, Standards Track, October 2022, T. Fossati and C. Bormann) defines a compact CBOR data format for carrying machine-readable and human-readable error details in CoAP responses. It is the constrained-environment counterpart to HTTP Problem Details (RFC 9457, formerly RFC 7807), designed to avoid verbose JSON text keys and minimize payload size on low-power, lossy networks.
 
 ## Data Model: Standard vs. Custom Problem Detail Entries
 

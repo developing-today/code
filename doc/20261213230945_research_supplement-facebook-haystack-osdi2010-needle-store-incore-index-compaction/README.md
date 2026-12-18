@@ -12,20 +12,22 @@ This supplement synthesizes the blob-storage architecture, POSIX metadata bottle
 ## 2. Primary Specification & Grounded Mechanics
 
 ### 2.1 Eliminating the 3-IOP POSIX Metadata Bottleneck
+
 - **Why NAS / POSIX Filesystems Stall on Billions of Small Objects**: Even after sharding directories down to hundreds of images per directory, serving a cold photo from a traditional POSIX filesystem incurs roughly **3 disk operations** per fetch: (1) reading directory metadata, (2) reading the file's inode (~600 bytes per inode, too large to keep billions resident in RAM), and (3) reading the file payload.
 - **Append-Only Volumes & Compact In-Core Index**: Haystack Store packs millions of photos ("needles") sequentially into large append-only physical volume files, maintaining an in-memory index of only **32 bytes per photo** (8 bytes per scaled image: 64-bit photo key plus 32-bit offset and 16-bit size per variant, totaling ~5 GB of RAM per 10 TB of images). A read looks up the exact offset and length in RAM and fetches the needle in **~1 disk IOP**.
 
 ### 2.2 Three-Component Architecture, Deletes & Online Compaction
+
 - **Haystack Directory, Cache & Store**: **Haystack Directory** maps each logical volume to 3 physical haystack replicas across 3 nodes, generates CDN/Cache/Node URLs (`<Logical volume id, Image id>`), and balances writes across logical volumes and reads across physical replicas.
 - **Multiwrite, Soft Delete & Compaction**: Writes append needles to the volume file, flush the volume, asynchronously append index records to the on-disk index file (for fast restart), and update the in-core index. Deletes synchronously set a `DELETED` flag in the needle header and update the in-core index; an infrequent **online compaction** pass copies the volume while skipping deleted and duplicate needles to reclaim space.
 
 ## 3. Architecture & Operational Guardrails
 
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| IOPS exhaustion on cold long-tail object reads | Storing millions of small blobs as individual POSIX files whose inodes overflow kernel dentry/inode caches | Pack immutable blobs into large append-only volume files with a compact in-memory `(key -> offset, len)` index |
-| Slow node recovery after Store restart | Rebuilding the in-core index by scanning multi-terabyte volume files linearly | Maintain a compact append-only on-disk index file and replay only the unindexed volume tail on boot |
-| Space amplification from deleted or overwritten blobs | Relying solely on tombstones (`DELETED` flags) without reclamation | Run periodic online compaction copying live needles into fresh volume files and swapping atomically |
+| Hazard                                                | Root Cause                                                                                                 | Guardrail                                                                                                      |
+| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| IOPS exhaustion on cold long-tail object reads        | Storing millions of small blobs as individual POSIX files whose inodes overflow kernel dentry/inode caches | Pack immutable blobs into large append-only volume files with a compact in-memory `(key -> offset, len)` index |
+| Slow node recovery after Store restart                | Rebuilding the in-core index by scanning multi-terabyte volume files linearly                              | Maintain a compact append-only on-disk index file and replay only the unindexed volume tail on boot            |
+| Space amplification from deleted or overwritten blobs | Relying solely on tombstones (`DELETED` flags) without reclamation                                         | Run periodic online compaction copying live needles into fresh volume files and swapping atomically            |
 
 ## 4. Verification Guidance (For Integrator / Landing Side)
 

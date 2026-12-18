@@ -15,13 +15,14 @@ for leader election, resource locking, and low-latency state fanout.
 
 ## 2. Multi-Tab Primitive Comparison (`F52`)
 
-| Primitive | Core Capability | Thread / Context Support | Lifetime & Failure Semantics |
-| --- | --- | --- | --- |
-| **Web Locks API** (`navigator.locks`) | Origin-scoped `exclusive` and `shared` async locks, `ifAvailable`, `steal`, `AbortSignal`, `query()` | Window + Web Workers (HTTPS secure context; Baseline) | Automatically released when callback promise settles **or when the holding tab crashes/closes** |
-| **`BroadcastChannel`** | Origin-scoped pub/sub messaging via structured clone (`postMessage`) | Window + Web Workers (Baseline) | Fire-and-forget fanout to all *other* listeners on the same channel name; call `.close()` to allow GC |
-| **`SharedWorker`** | Single shared worker script instance accessed by multiple tabs via `MessagePort` | Same-origin tabs/windows (broader mobile caveats on older Android WebView) | Stays alive while any open page holds a reference (plus optional brief grace window) |
+| Primitive                             | Core Capability                                                                                      | Thread / Context Support                                                   | Lifetime & Failure Semantics                                                                          |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| **Web Locks API** (`navigator.locks`) | Origin-scoped `exclusive` and `shared` async locks, `ifAvailable`, `steal`, `AbortSignal`, `query()` | Window + Web Workers (HTTPS secure context; Baseline)                      | Automatically released when callback promise settles **or when the holding tab crashes/closes**       |
+| **`BroadcastChannel`**                | Origin-scoped pub/sub messaging via structured clone (`postMessage`)                                 | Window + Web Workers (Baseline)                                            | Fire-and-forget fanout to all _other_ listeners on the same channel name; call `.close()` to allow GC |
+| **`SharedWorker`**                    | Single shared worker script instance accessed by multiple tabs via `MessagePort`                     | Same-origin tabs/windows (broader mobile caveats on older Android WebView) | Stays alive while any open page holds a reference (plus optional brief grace window)                  |
 
 Primary references:
+
 - MDN Web Locks API: https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API
 - MDN Broadcast Channel API: https://developer.mozilla.org/en-US/docs/Web/API/Broadcast_Channel_API
 - MDN `BroadcastChannel` interface: https://developer.mozilla.org/en-US/docs/Web/API/BroadcastChannel

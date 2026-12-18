@@ -8,6 +8,7 @@ import { validProgress } from "../player/saves.mjs";
 import {
   clearLocalCache,
   createLocalRunStore,
+  createReplayController,
   formatBytes,
   measureLocalCache,
   mountReplayPanel,
@@ -398,5 +399,189 @@ test("Oracle: staged player.mjs bundles cleanly via esbuild with MIDWAY_EDITION 
     assert.ok(bundled.outputFiles[0].text.length > 50000);
   } finally {
     rmSync(stage, { recursive: true, force: true });
+  }
+});
+
+test("Oracle: Iteration 2 replay viewer & cache regressions (VC1, VC4, VC5B, F-04, F-06, F-07, Sec #3, up.ok, timeline reuse, IDB reject, BLOCKING-1)", async () => {
+  // VC4 & VC5B: both memory and IDB stores refuse single record > maxBytes BEFORE evicting & store exact UTF-8 byteLength
+  for (const store of [
+    createLocalRunStore({ idb: null, maxBytes: 500, maxRuns: 10 }),
+    createLocalRunStore({ idb: createMockIndexedDB(), maxBytes: 500, maxRuns: 10 }),
+  ]) {
+    const small = { runId: "small-keep", appId: "rally", startedAt: 1, updatedAt: 1, synced: false, frames: [] };
+    const r1 = await store.putRun(small);
+    assert.equal(r1.stored, true);
+    const saved = await store.getRun("small-keep");
+    assert.equal(saved.byteLength, new TextEncoder().encode(JSON.stringify(saved)).length, "VC5B exact UTF-8 byteLength");
+
+    const huge = { runId: "huge-reject", appId: "rally", startedAt: 2, updatedAt: 2, synced: false, pad: "x".repeat(600), frames: [] };
+    const rHuge = await store.putRun(huge);
+    assert.equal(rHuge.stored, false);
+    assert.equal(rHuge.reason, "exceeds_max_bytes");
+    assert.ok(await store.getRun("small-keep"), "VC4 must preserve existing unsynced runs");
+    assert.equal(await store.getRun("huge-reject"), null);
+  }
+
+  // IDB reject guard in measureLocalCache
+  const failingStore = { async stats() { throw new Error("SecurityError: IDB blocked"); } };
+  const safeMeasure = await measureLocalCache({ idb: null, storage: null, runStore: failingStore });
+  assert.equal(safeMeasure.runsCount, 0);
+  assert.equal(safeMeasure.runsBytes, 0);
+
+  // F-06 clearLocalCache hooks: skipped on cancel, called in order on confirm
+  const hookOrder = [];
+  const memStore = createLocalRunStore({ idb: null });
+  await memStore.putRun({ runId: "r-clear", appId: "rally", startedAt: 1, updatedAt: 1, synced: false, frames: [] });
+  const cancelled = await clearLocalCache({
+    idb: null,
+    storage: null,
+    runStore: memStore,
+    confirmFn: () => false,
+    onBeforeClearCache: () => hookOrder.push("before-cancel"),
+    onAfterClearCache: () => hookOrder.push("after-cancel"),
+  });
+  assert.equal(cancelled.cancelled, true);
+  assert.deepEqual(hookOrder, []);
+  const cleared = await clearLocalCache({
+    idb: null,
+    storage: null,
+    runStore: memStore,
+    confirmFn: () => true,
+    onBeforeClearCache: () => hookOrder.push("before"),
+    onAfterClearCache: ({ activityCleared }) => hookOrder.push(activityCleared ? "after:true" : "after:false"),
+  });
+  assert.equal(cleared.verified, true);
+  assert.deepEqual(hookOrder, ["before", "after:true"]);
+
+  // VC1 live setSpeed reschedules timer immediately + F-04 pause() emits
+  const sSpeed = new liveSessionApi.RunSession({ appId: "rally", buildSha256: "rally-1", seed: 1n });
+  const t0 = sSpeed.header.startedAt;
+  sSpeed.start({ nowMs: t0 });
+  sSpeed.tick({ interval: 800, mode: "play", now: t0 + 800 });
+  sSpeed.tick({ interval: 800, mode: "play", now: t0 + 1600 });
+  sSpeed.end({ nowMs: t0 + 2400 });
+  const states = [];
+  const ctrl = createReplayController(sSpeed.exportBundle(), {
+    deps: { ...runtimeApi, ...rendererApi, ...liveSessionApi },
+    onState: (st) => states.push({ playing: st.playing, cursor: st.cursor, speed: st.speed }),
+  });
+  ctrl.setSpeed(0.25);
+  ctrl.play();
+  const playStart = Date.now();
+  ctrl.setSpeed(8);
+  await new Promise((r) => setTimeout(r, 180));
+  assert.ok(ctrl.cursor >= 1, `VC1 live setSpeed(8) should advance within 180ms (got cursor=${ctrl.cursor})`);
+  assert.ok(Date.now() - playStart < 800);
+  const lenBeforePause = states.length;
+  ctrl.pause();
+  assert.equal(ctrl.playing, false);
+  assert.ok(states.length > lenBeforePause && states.at(-1).playing === false, "F-04 pause() must emit immediately");
+  ctrl.close();
+
+  // Minimal strict DOM for mountReplayPanel checks: Sec #3, up.ok, F-07 part 2, timeline node reuse, F-04 button text
+  const byId = new Map();
+  const makeNode = (tag) => {
+    const node = {
+      tagName: tag.toUpperCase(),
+      id: "",
+      className: "",
+      textContent: "",
+      hidden: false,
+      disabled: false,
+      value: "",
+      type: "",
+      accept: "",
+      min: "",
+      max: "",
+      checked: false,
+      selected: false,
+      open: false,
+      children: [],
+      dataset: {},
+      attributes: new Map(),
+      parentElement: null,
+      append(...kids) { for (const k of kids) if (k && typeof k === "object") { k.parentElement = this; this.children.push(k); } },
+      prepend(...kids) { for (const k of kids.reverse()) if (k && typeof k === "object") { k.parentElement = this; this.children.unshift(k); } },
+      insertBefore(n, ref) { n.parentElement = this; const idx = this.children.indexOf(ref); if (idx < 0) this.children.push(n); else this.children.splice(idx, 0, n); },
+      replaceChildren(...kids) { this.children = []; this.append(...kids); },
+      setAttribute(k, v) { this.attributes.set(k, String(v)); },
+      getAttribute(k) { return this.attributes.get(k) ?? null; },
+      removeAttribute(k) { this.attributes.delete(k); },
+      querySelector() { return null; },
+      click() { return this.onclick?.(); },
+    };
+    Object.defineProperty(node, "id", {
+      get() { return this._id || ""; },
+      set(v) { if (this._id) byId.delete(this._id); this._id = v; if (v) byId.set(v, node); },
+    });
+    return node;
+  };
+  const doc = { createElement: makeNode, getElementById: (id) => byId.get(id) ?? null, body: makeNode("body") };
+  const controlsRoot = makeNode("div");
+  const surface = makeNode("div");
+  doc.body.append(surface, controlsRoot);
+
+  let uploadOutcome = { ok: false, status: 413, data: { error: "Batch too large" } };
+  let verifyCalls = 0;
+  let verifyOutcome = { ok: true, status: 200, data: { ok: true, verified: false, status: "unverified_wasm_worker_limit", trust: "self_reported" } };
+  const syncClient = {
+    async listRuns() { return { items: [] }; },
+    async uploadBundle() { return uploadOutcome; },
+    async verifyRun() { verifyCalls++; return verifyOutcome; },
+  };
+  const panel = mountReplayPanel({
+    doc,
+    controlsRoot,
+    surface,
+    bannerParent: doc.body,
+    appId: "rally",
+    deps: { ...runtimeApi, ...rendererApi, ...liveSessionApi },
+    runStore: createLocalRunStore({ idb: null }),
+    syncClient,
+    hosted: true,
+    getActiveBundle: () => sSpeed.exportBundle(),
+  });
+  const goodBundle = sSpeed.exportBundle();
+  await panel.openBundle(goodBundle);
+  const firstBtnRef = doc.getElementById("replay-timeline").children[0];
+  doc.getElementById("replay-step").click();
+  assert.equal(doc.getElementById("replay-timeline").children[0], firstBtnRef, "timeline buttons must be reused across seeks");
+  assert.equal(doc.getElementById("replay-timeline").children[1].getAttribute("aria-current"), "step");
+  assert.equal(firstBtnRef.getAttribute("aria-current"), null);
+
+  // F-04 Play -> Pause button text
+  doc.getElementById("replay-play").click();
+  assert.equal(doc.getElementById("replay-play").textContent, "Pause");
+  doc.getElementById("replay-play").click();
+  assert.equal(doc.getElementById("replay-play").textContent, "Play");
+
+  // F-07 part 2: invalid frames: [] does NOT clobber open replay
+  const detailBefore = doc.getElementById("replay-frame-detail").textContent;
+  const badRes = await panel.openBundle({ format: "id.run/v1", header: goodBundle.header, frames: [] });
+  assert.equal(badRes.ok, false);
+  assert.equal(panel.isReplaying(), true);
+  assert.equal(doc.getElementById("replay-frame-detail").textContent, detailBefore);
+
+  // up.ok check before verifyRun
+  await doc.getElementById("replay-server-verify").onclick();
+  assert.equal(verifyCalls, 0);
+  assert.equal(doc.getElementById("replay-verify-status").dataset.verifyState, "error");
+  assert.match(doc.getElementById("replay-verify-status").textContent, /Batch too large/);
+
+  // Sec #3: verified:false -> "ok", verified:true -> "verified"
+  uploadOutcome = { ok: true, status: 200, data: {} };
+  await doc.getElementById("replay-server-verify").onclick();
+  assert.equal(verifyCalls, 1);
+  assert.equal(doc.getElementById("replay-verify-status").dataset.verifyState, "ok");
+  verifyOutcome = { ok: true, status: 200, data: { ok: true, verified: true, status: "verified", trust: "verified" } };
+  await doc.getElementById("replay-server-verify").onclick();
+  assert.equal(verifyCalls, 2);
+  assert.equal(doc.getElementById("replay-verify-status").dataset.verifyState, "verified");
+  panel.exitReplay();
+
+  // BLOCKING-1: all 3 existing browser test routers include live-session.mjs in shared allowlist
+  for (const rel of ["../test/notebook-browser.mjs", "../test/portable-browser.mjs", "../test/save-release-browser.mjs"]) {
+    const src = readFileSync(new URL(rel, import.meta.url), "utf8");
+    assert.match(src, /const shared = \[[^\]]*"live-session\.mjs"/, `${rel} must include live-session.mjs`);
   }
 });

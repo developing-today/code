@@ -246,9 +246,10 @@ export async function connectActivity({id,key,capture,install,committed,active,f
     pending=null;
     dirty=false;
     if (writing) await writing.catch(()=>null);
-    clearing=false;
   }
-  function clearCacheSync() {
+  function clearCacheSync(removed=true) {
+    clearing=false;
+    if (!removed) return;
     pending=null;
     dirty=false;
     slot.syncRemoved();

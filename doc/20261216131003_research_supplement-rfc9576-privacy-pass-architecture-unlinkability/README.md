@@ -20,11 +20,11 @@ Splitting the **Attester** and **Issuer** into separate parties (rather than a j
 
 Privacy Pass frames privacy in terms of **anonymity sets** across redemption, issuance, and attestation contexts:
 
-| Privacy Goal | Property Guaranteed |
-| --- | --- |
-| **Origin-Client unlinkability** | Given two redemption contexts, the Origin cannot tell whether they belong to the same Client or two distinct Clients within the redemption anonymity set. |
-| **Issuer-Client unlinkability** | Given two issuance contexts, the Issuer cannot distinguish whether they came from the same Client within the issuance anonymity set. |
-| **Attester-Origin unlinkability** | Given two attestation contexts, the Attester cannot determine whether they correspond to the same Origin or different Origins within the attestation anonymity set. |
+| Privacy Goal                         | Property Guaranteed                                                                                                                                                          |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Origin-Client unlinkability**      | Given two redemption contexts, the Origin cannot tell whether they belong to the same Client or two distinct Clients within the redemption anonymity set.                    |
+| **Issuer-Client unlinkability**      | Given two issuance contexts, the Issuer cannot distinguish whether they came from the same Client within the issuance anonymity set.                                         |
+| **Attester-Origin unlinkability**    | Given two attestation contexts, the Attester cannot determine whether they correspond to the same Origin or different Origins within the attestation anonymity set.          |
 | **Redemption context unlinkability** | Even if the Origin, Issuer, and Attester collude, they cannot correlate a specific redemption context back to the issuance and attestation contexts that produced the token. |
 
 ## 3. Mandatory Cryptographic Properties of Issuance Protocols
@@ -37,4 +37,4 @@ RFC 9576 requires every Privacy Pass issuance protocol to satisfy three formal s
 
 ## 4. Trust Failure & Blast Radius
 
-If an Attester is compromised, Origins can no longer trust the Issuer that relies on that Attester until the attestation procedure is remediated. Notably, tokens issued by that Issuer to Clients verified by *other* uncompromised Attesters may also lose Origin trust if Origins cannot distinguish which Attester vouched for a given Issuer key -- making strict key scoping per Attester-Issuer trust boundary essential in production deployments.
+If an Attester is compromised, Origins can no longer trust the Issuer that relies on that Attester until the attestation procedure is remediated. Notably, tokens issued by that Issuer to Clients verified by _other_ uncompromised Attesters may also lose Origin trust if Origins cannot distinguish which Attester vouched for a given Issuer key -- making strict key scoping per Attester-Issuer trust boundary essential in production deployments.

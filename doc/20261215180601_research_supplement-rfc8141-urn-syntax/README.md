@@ -4,7 +4,7 @@
 - **Track / Tasks**: Track C (`C286`, `C287`, `C288`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - IETF RFC 8141, *Uniform Resource Names (URNs)*, P. Saint-Andre and J. Klensin, Standards Track, April 2017 (obsoletes RFC 2141): https://www.rfc-editor.org/info/rfc8141/
+  - IETF RFC 8141, _Uniform Resource Names (URNs)_, P. Saint-Andre and J. Klensin, Standards Track, April 2017 (obsoletes RFC 2141): https://www.rfc-editor.org/info/rfc8141/
   - URN Syntax and Component Reference: https://http.dev/urn
 
 ## 1. Core Architectural Model (C286)
@@ -26,11 +26,11 @@ where `<NID>` is the Namespace Identifier and `<NSS>` is the Namespace-Specific 
 
 RFC 8141 extends the assigned-name core (`urn:<NID>:<NSS>`) with three optional components that carry resolution hints, resource queries, or fragment references without altering the underlying assigned name:
 
-| Component | Delimiter Prefix | Termination Boundary | Role |
-| :--- | :--- | :--- | :--- |
-| `r-component` | `?+` | Ends at `?=` or `#` | Parameters passed to a URN resolution service |
-| `q-component` | `?=` | Ends at `#` | Query parameters forwarded to the resolved resource |
-| `f-component` | `#` | End of URN | Client-side fragment identifier within the resolved resource |
+| Component     | Delimiter Prefix | Termination Boundary | Role                                                         |
+| :------------ | :--------------- | :------------------- | :----------------------------------------------------------- |
+| `r-component` | `?+`             | Ends at `?=` or `#`  | Parameters passed to a URN resolution service                |
+| `q-component` | `?=`             | Ends at `#`          | Query parameters forwarded to the resolved resource          |
+| `f-component` | `#`              | End of URN           | Client-side fragment identifier within the resolved resource |
 
 ### Delimiter Strictness
 

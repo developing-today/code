@@ -18,13 +18,14 @@ policy.
 
 ## 2. Cargo Resolver Versions & `incompatible-rust-versions` (`I85`)
 
-| Resolver Version | Default Edition / MSRV | Key Behavior Change |
-| --- | --- | --- |
-| **`resolver = "1"`** | Edition 2015/2018 default | Classic feature unification across build/dev/target deps; ignores dependency `rust-version` |
+| Resolver Version     | Default Edition / MSRV            | Key Behavior Change                                                                                              |
+| -------------------- | --------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| **`resolver = "1"`** | Edition 2015/2018 default         | Classic feature unification across build/dev/target deps; ignores dependency `rust-version`                      |
 | **`resolver = "2"`** | Edition 2021 default (Rust 1.51+) | Target- and dev/build-aware feature unification; still defaults `resolver.incompatible-rust-versions` to `allow` |
-| **`resolver = "3"`** | Edition 2024 default (Rust 1.84+) | Switches `resolver.incompatible-rust-versions` default from `allow` to **`fallback`** |
+| **`resolver = "3"`** | Edition 2024 default (Rust 1.84+) | Switches `resolver.incompatible-rust-versions` default from `allow` to **`fallback`**                            |
 
 How `fallback` works:
+
 - When resolving dependencies, Cargo prefers the highest SemVer-compatible
   version whose `package.rust-version` is **less than or equal to** the
   workspace/package's `rust-version` (or active toolchain if unset).

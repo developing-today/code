@@ -12,11 +12,13 @@ This supplement synthesizes connection establishment, half-close shutdown, handl
 ## 2. Primary Specification & Grounded Mechanics
 
 ### 2.1 `TcpListener::bind`, Ephemeral Ports & `incoming`
+
 - **Multi-Address Fallback**: `TcpListener::bind<A: ToSocketAddrs>(addr: A)` tries each yielded socket address in order and returns the first listener that binds successfully; if all fail, it returns the error from the **last** attempted address.
 - **Ephemeral Port Allocation**: Binding to port `0` requests an OS-assigned ephemeral port, which callers inspect via `TcpListener::local_addr()`.
 - **Lifecycle & Acceptance**: `accept()` blocks until a connection arrives and yields `(TcpStream, SocketAddr)`. `incoming()` yields an iterator of `io::Result<TcpStream>` (never returning `None` on transient accept errors). Dropping `TcpListener` closes the underlying listening socket.
 
 ### 2.2 `TcpStream` Timeouts, Half-Close `shutdown`, `try_clone`, `TCP_NODELAY`, and Non-Blocking Mode
+
 - **`connect_timeout`**: Unlike `connect`, `connect_timeout(addr: &SocketAddr, timeout: Duration)` takes a **single** `SocketAddr`, rejects a zero `Duration` with an error, and switches the socket into non-blocking mode internally while using an OS-specific wait mechanism rather than a single blocking syscall.
 - **Read/Write Timeouts**: `set_read_timeout(Option<Duration>)` and `set_write_timeout(Option<Duration>)` clear timeouts on `None` (blocking indefinitely) and return `Err` if passed a zero `Duration`.
 - **Half-Close `shutdown(Shutdown)` Platform Difference**: `shutdown(Shutdown::Read | Write | Both)` immediately terminates pending and future I/O on the specified half. Calling `shutdown` more than once is OS-dependent: **Linux returns `Ok(())` on the second call, whereas macOS returns `ErrorKind::NotConnected`**.
@@ -25,11 +27,11 @@ This supplement synthesizes connection establishment, half-close shutdown, handl
 
 ## 3. Architecture & Operational Guardrails
 
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Cross-OS test failures on repeated `shutdown()` | Assuming idempotent `Ok(())` on Linux holds on macOS (which returns `NotConnected`) | Treat `ErrorKind::NotConnected` from redundant `shutdown()` calls as benign, or guard half-close state with an atomic flag |
-| Unexpected `InvalidInput` errors on zero timeouts | Passing `Duration::ZERO` to `connect_timeout`, `set_read_timeout`, or `set_write_timeout` | Enforce non-zero `Duration` bounds (or `None` for blocking) before configuring socket timeouts |
-| Surprising cross-thread option mutation after `try_clone()` | Changing `set_nonblocking` or timeouts on one cloned `TcpStream` handle while another thread reads/writes | Configure socket-wide options once before `try_clone()`, or coordinate option updates explicitly |
+| Hazard                                                      | Root Cause                                                                                                | Guardrail                                                                                                                  |
+| ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Cross-OS test failures on repeated `shutdown()`             | Assuming idempotent `Ok(())` on Linux holds on macOS (which returns `NotConnected`)                       | Treat `ErrorKind::NotConnected` from redundant `shutdown()` calls as benign, or guard half-close state with an atomic flag |
+| Unexpected `InvalidInput` errors on zero timeouts           | Passing `Duration::ZERO` to `connect_timeout`, `set_read_timeout`, or `set_write_timeout`                 | Enforce non-zero `Duration` bounds (or `None` for blocking) before configuring socket timeouts                             |
+| Surprising cross-thread option mutation after `try_clone()` | Changing `set_nonblocking` or timeouts on one cloned `TcpStream` handle while another thread reads/writes | Configure socket-wide options once before `try_clone()`, or coordinate option updates explicitly                           |
 
 ## 4. Verification Guidance (For Integrator / Landing Side)
 

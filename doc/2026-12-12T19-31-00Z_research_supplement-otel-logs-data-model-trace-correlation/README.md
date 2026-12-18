@@ -16,14 +16,14 @@ attribution and exact trace-context correlation (`TraceId`, `SpanId`,
 
 ## 2. Canonical `LogRecord` Fields (`G97`)
 
-| Field | Type / Format | Semantic Role |
-| --- | --- | --- |
-| **`Timestamp`** | Unix nanoseconds | Time when the event actually occurred at the source (may be absent if unparsed) |
-| **`ObservedTimestamp`** | Unix nanoseconds | Time when the log record was observed by the collection system (used as fallback ordering when `Timestamp` is missing) |
-| **`TraceId` / `SpanId`** | 16-byte / 8-byte identifiers | Links the log record directly to the active distributed trace and specific span |
-| **`TraceFlags`** | 1-byte W3C bitmask (`0x01` = sampled) | Indicates whether the correlated trace was sampled |
-| **`SeverityNumber` / `SeverityText`** | Canonical numeric enum + original string | Normalizes disparate log levels (`INFO`, `WARN`, `ERROR`, `DEBUG`) for cross-service filtering |
-| **`Body` / `Attributes`** | Structured `AnyValue` + key-value map | Carries the message payload plus indexed foreign keys (e.g., `order.id`, `request.id`) |
+| Field                                 | Type / Format                            | Semantic Role                                                                                                          |
+| ------------------------------------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| **`Timestamp`**                       | Unix nanoseconds                         | Time when the event actually occurred at the source (may be absent if unparsed)                                        |
+| **`ObservedTimestamp`**               | Unix nanoseconds                         | Time when the log record was observed by the collection system (used as fallback ordering when `Timestamp` is missing) |
+| **`TraceId` / `SpanId`**              | 16-byte / 8-byte identifiers             | Links the log record directly to the active distributed trace and specific span                                        |
+| **`TraceFlags`**                      | 1-byte W3C bitmask (`0x01` = sampled)    | Indicates whether the correlated trace was sampled                                                                     |
+| **`SeverityNumber` / `SeverityText`** | Canonical numeric enum + original string | Normalizes disparate log levels (`INFO`, `WARN`, `ERROR`, `DEBUG`) for cross-service filtering                         |
+| **`Body` / `Attributes`**             | Structured `AnyValue` + key-value map    | Carries the message payload plus indexed foreign keys (e.g., `order.id`, `request.id`)                                 |
 
 - **Resource & Scope Envelope**: Every batch of log records shares a
   `Resource` (service name, host, container, deployment environment) and

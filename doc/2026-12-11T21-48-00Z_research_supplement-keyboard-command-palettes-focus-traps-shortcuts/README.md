@@ -38,12 +38,12 @@ The W3C ARIA Modal Dialog pattern requires trapping `Tab` / `Shift+Tab` inside t
 
 ## 3. Design Implications for ID
 
-| Interaction Pattern | Recommended Default for ID | Guardrail |
-| :--- | :--- | :--- |
-| Global command palette | `Cmd+K` (macOS) / `Ctrl+K` (Windows/Linux) backed by native `<dialog>` | Always show direct shortcut hints and restore prior focus on close |
-| Modal / drawer focus | Use `<dialog>.showModal()` or `inert` on background container | Never rely on brittle `z-index: 9999` overlays without focus trapping |
-| Shortcut matching | Match `event.key` for mnemonic commands; guard `event.isComposing` | Ignore bare-key shortcuts inside text inputs and editable docs |
-| Browser coexistence | Avoid hijacking tab/window/navigation browser shortcuts | Provide an in-app `?` shortcut cheat sheet generated from one central keymap |
+| Interaction Pattern    | Recommended Default for ID                                             | Guardrail                                                                    |
+| :--------------------- | :--------------------------------------------------------------------- | :--------------------------------------------------------------------------- |
+| Global command palette | `Cmd+K` (macOS) / `Ctrl+K` (Windows/Linux) backed by native `<dialog>` | Always show direct shortcut hints and restore prior focus on close           |
+| Modal / drawer focus   | Use `<dialog>.showModal()` or `inert` on background container          | Never rely on brittle `z-index: 9999` overlays without focus trapping        |
+| Shortcut matching      | Match `event.key` for mnemonic commands; guard `event.isComposing`     | Ignore bare-key shortcuts inside text inputs and editable docs               |
+| Browser coexistence    | Avoid hijacking tab/window/navigation browser shortcuts                | Provide an in-app `?` shortcut cheat sheet generated from one central keymap |
 
 ## 4. Open Questions and Follow-Up Hooks
 

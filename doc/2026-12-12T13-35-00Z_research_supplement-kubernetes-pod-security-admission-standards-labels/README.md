@@ -17,15 +17,16 @@ upgrades.
 
 ## 2. Security Profiles, Modes & Namespace Labels (`F82`)
 
-| Dimension | Values / Labels | Control-Plane Behavior |
-| --- | --- | --- |
-| **Security Levels** | `privileged` (unrestricted), `baseline` (blocks known privilege escalations), `restricted` (hardening best practices: `runAsNonRoot: true`, `allowPrivilegeEscalation: false`, `capabilities.drop: ["ALL"]`, `seccompProfile: RuntimeDefault`) | Applied to every Pod created in the labeled namespace |
-| **`enforce` Mode** | `pod-security.kubernetes.io/enforce: <level>` | Rejects violating **Pods** at admission |
-| **`audit` Mode** | `pod-security.kubernetes.io/audit: <level>` | Allows the resource but attaches an audit annotation to the API server audit log |
-| **`warn` Mode** | `pod-security.kubernetes.io/warn: <level>` | Allows the resource and returns a user-facing warning to clients (e.g., `kubectl`) |
-| **Version Pinning** | `pod-security.kubernetes.io/<mode>-version: v1.XX` (or `latest`) | Pins policy checks to a specific Kubernetes minor version so cluster upgrades do not tighten enforcement unexpectedly |
+| Dimension           | Values / Labels                                                                                                                                                                                                                                | Control-Plane Behavior                                                                                                |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| **Security Levels** | `privileged` (unrestricted), `baseline` (blocks known privilege escalations), `restricted` (hardening best practices: `runAsNonRoot: true`, `allowPrivilegeEscalation: false`, `capabilities.drop: ["ALL"]`, `seccompProfile: RuntimeDefault`) | Applied to every Pod created in the labeled namespace                                                                 |
+| **`enforce` Mode**  | `pod-security.kubernetes.io/enforce: <level>`                                                                                                                                                                                                  | Rejects violating **Pods** at admission                                                                               |
+| **`audit` Mode**    | `pod-security.kubernetes.io/audit: <level>`                                                                                                                                                                                                    | Allows the resource but attaches an audit annotation to the API server audit log                                      |
+| **`warn` Mode**     | `pod-security.kubernetes.io/warn: <level>`                                                                                                                                                                                                     | Allows the resource and returns a user-facing warning to clients (e.g., `kubectl`)                                    |
+| **Version Pinning** | `pod-security.kubernetes.io/<mode>-version: v1.XX` (or `latest`)                                                                                                                                                                               | Pins policy checks to a specific Kubernetes minor version so cluster upgrades do not tighten enforcement unexpectedly |
 
 Critical admission behavior:
+
 - **Pods vs. Higher-Level Controllers (`Deployment`/`Job`)**: `warn` and
   `audit` evaluate workload controllers (`Deployment`, `StatefulSet`, `Job`) at
   submission time, whereas `enforce` rejects **only the Pod** objects created
@@ -34,6 +35,7 @@ Critical admission behavior:
   inside the ReplicaSet's `FailedCreate` events.
 
 Primary references:
+
 - Kubernetes Official Docs -- Pod Security Admission: https://kubernetes.io/docs/concepts/security/pod-security-admission/
 - Kubernetes Official Docs -- Enforce Pod Security Standards with Namespace Labels (`--dry-run=server`, version pinning): https://kubernetes.io/docs/tasks/configure-pod-container/enforce-standards-namespace-labels/
 - Kubernetes Official Docs -- Apply Pod Security Standards at the Namespace Level: https://kubernetes.io/docs/tutorials/security/ns-level-pss/
@@ -57,7 +59,7 @@ Primary references:
    to list every existing non-compliant Pod without mutating cluster state.
 2. **Enforce `baseline` While Warning & Auditing `restricted` (Pinned to Cluster
    Minor Version)**: Use `enforce: baseline` + `warn: restricted` + `audit:
-   restricted` with explicit `v1.XX` version labels as the migration bridge to
+restricted` with explicit `v1.XX` version labels as the migration bridge to
    full `restricted` enforcement.
 3. **Standardize Container Images on Numeric Non-Root UIDs & `RuntimeDefault`
    Seccomp**: Bake numeric `USER` directives and drop `ALL` Linux capabilities

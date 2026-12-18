@@ -21,6 +21,7 @@ A `static` item defines a single fixed memory allocation in the value namespace 
 ## 3. Choosing Between `const` and `static`
 
 Prefer `const` by default unless one of three requirements applies:
+
 1. Storing large data where inlining copies at every use site is undesirable.
 2. Requiring a single stable memory address across references.
 3. Requiring interior mutability (e.g., atomic counters or synchronized singletons).

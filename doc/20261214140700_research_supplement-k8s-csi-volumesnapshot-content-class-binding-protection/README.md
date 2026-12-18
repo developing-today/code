@@ -17,12 +17,12 @@ Kubernetes models storage snapshots in direct analogy to `PersistentVolume` / `P
 - **`VolumeSnapshot`** (namespaced): A user's request for a snapshot of a volume.
 - **`VolumeSnapshotClass`** (cluster-scoped, immutable after creation): Declares the CSI `driver`, `deletionPolicy`, and driver-specific `parameters`. Requires the VolumeSnapshot CRDs to be installed first.
 - **Pre-provisioned vs. Dynamic**:
-  - *Pre-provisioned*: An admin creates `VolumeSnapshotContent` objects pointing to existing storage snapshots; a user's `VolumeSnapshot` binds 1:1 to a matching content object (remaining unbound until it exists).
-  - *Dynamic*: A user creates a `VolumeSnapshot` referencing a source `PersistentVolumeClaim` (PVC), and the snapshot controller dynamically takes the snapshot via the CSI driver and binds a 1:1 `VolumeSnapshotContent`.
+  - _Pre-provisioned_: An admin creates `VolumeSnapshotContent` objects pointing to existing storage snapshots; a user's `VolumeSnapshot` binds 1:1 to a matching content object (remaining unbound until it exists).
+  - _Dynamic_: A user creates a `VolumeSnapshot` referencing a source `PersistentVolumeClaim` (PVC), and the snapshot controller dynamically takes the snapshot via the CSI driver and binds a 1:1 `VolumeSnapshotContent`.
 
 ## 3. `VolumeSnapshotClass` Defaulting & `deletionPolicy` (`F212`)
 
-- **Per-CSI-driver default classes**: Setting `snapshot.storage.kubernetes.io/is-default-class: "true"` designates a default `VolumeSnapshotClass`. Multiple defaults may coexist in a cluster *provided each targets a unique CSI driver*. When a `VolumeSnapshot` omits `volumeSnapshotClassName`, Kubernetes matches the default class whose CSI `driver` matches the source PVC's `StorageClass` driver. Defining two default classes for the *same* CSI driver causes snapshot creation to fail.
+- **Per-CSI-driver default classes**: Setting `snapshot.storage.kubernetes.io/is-default-class: "true"` designates a default `VolumeSnapshotClass`. Multiple defaults may coexist in a cluster _provided each targets a unique CSI driver_. When a `VolumeSnapshot` omits `volumeSnapshotClassName`, Kubernetes matches the default class whose CSI `driver` matches the source PVC's `StorageClass` driver. Defining two default classes for the _same_ CSI driver causes snapshot creation to fail.
 - **`deletionPolicy` (`Retain` vs. `Delete`)**: Required field controlling what happens when a bound `VolumeSnapshot` is deleted:
   - `Delete`: Deletes both the `VolumeSnapshotContent` object and the underlying storage-system snapshot.
   - `Retain`: Keeps both the `VolumeSnapshotContent` object and the underlying storage snapshot intact after `VolumeSnapshot` deletion.

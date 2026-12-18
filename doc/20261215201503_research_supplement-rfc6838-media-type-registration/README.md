@@ -4,18 +4,18 @@
 - **Track / Tasks**: Track C (`C292`, `C293`, `C294`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - IETF RFC 6838 (BCP 13), *Media Type Specifications and Registration Procedures*, N. Freed, J. Klensin, and T. Hansen, Best Current Practice, January 2013 (obsoletes RFC 4288): https://www.rfc-editor.org/info/rfc6838/
+  - IETF RFC 6838 (BCP 13), _Media Type Specifications and Registration Procedures_, N. Freed, J. Klensin, and T. Hansen, Best Current Practice, January 2013 (obsoletes RFC 4288): https://www.rfc-editor.org/info/rfc6838/
 
 ## 1. Registration Trees and Review Policies (C292)
 
 RFC 6838 defines the registration structure and review requirements for MIME/HTTP media types (`type/subtype`) across four trees:
 
-| Registration Tree | Subtype Facet Prefix | Intended Use & Approval Process |
-| :--- | :--- | :--- |
-| **Standards Tree** | None (unfaceted) | Formats of general interest to the Internet community; requires IETF Standards Action or IESG-approved specification and a **mandatory** security analysis (Section 4.6). |
-| **Vendor Tree** | `vnd.` | Formats associated with publicly available products or producers (broadly construed); submitted to IANA for Expert Review. |
-| **Personal / Vanity Tree** | `prs.` | Formats not distributed as commercial products or experimental public formats; submitted directly to IANA for Expert Review (RFC 5226). |
-| **Unregistered Tree** | `x.` | Strictly private, local environments with active bilateral agreement between exchanging parties; **cannot** be registered with IANA. |
+| Registration Tree          | Subtype Facet Prefix | Intended Use & Approval Process                                                                                                                                           |
+| :------------------------- | :------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Standards Tree**         | None (unfaceted)     | Formats of general interest to the Internet community; requires IETF Standards Action or IESG-approved specification and a **mandatory** security analysis (Section 4.6). |
+| **Vendor Tree**            | `vnd.`               | Formats associated with publicly available products or producers (broadly construed); submitted to IANA for Expert Review.                                                |
+| **Personal / Vanity Tree** | `prs.`               | Formats not distributed as commercial products or experimental public formats; submitted directly to IANA for Expert Review (RFC 5226).                                   |
+| **Unregistered Tree**      | `x.`                 | Strictly private, local environments with active bilateral agreement between exchanging parties; **cannot** be registered with IANA.                                      |
 
 ## 2. Functionality Requirement and Top-Level Types (C293)
 

@@ -31,6 +31,7 @@
 ## 3. `clusterTrustBundle` Projected Volume Semantics
 
 Stable since Kubernetes v1.37 (first available in v1.29), pods mount trust bundles via the `clusterTrustBundle` projected volume source in two modes:
+
 - **By `name`**: Selects a single signer-unlinked bundle by exact object name.
 - **By `signerName` + `labelSelector`**: Collects all matching signer-linked bundles.
 

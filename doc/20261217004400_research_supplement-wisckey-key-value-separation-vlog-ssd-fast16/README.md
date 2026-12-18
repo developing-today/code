@@ -13,9 +13,9 @@ Solid-state drives (SSDs) offer high parallel random-read throughput alongside s
 
 ## 2. Core Architecture: LSM-Tree Index + Value Log (vLog)
 
-| Component | Stored Content | Access Pattern |
-| --- | --- | --- |
-| LSM-Tree | Sorted keys + compact value pointers (`vLog` offset and size) | Sequential compaction of small metadata; high in-memory cache hit ratio for indexes and Bloom filters |
+| Component          | Stored Content                                                       | Access Pattern                                                                                             |
+| ------------------ | -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| LSM-Tree           | Sorted keys + compact value pointers (`vLog` offset and size)        | Sequential compaction of small metadata; high in-memory cache hit ratio for indexes and Bloom filters      |
 | Value Log (`vLog`) | Append-only sequence of `(key_size, value_size, key, value)` records | Sequential append on writes; direct SSD random reads on point lookups; parallel prefetching on range scans |
 
 ### Key Design Properties

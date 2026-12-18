@@ -148,7 +148,7 @@
     "name": "id-world-contract-checker",
     "source_digest": {
       "algorithm": "blake3",
-      "value": "39eb948d50635565cb562a73fd0f99d9f7bf29599106c337e2dd7b052a0b183a"
+      "value": "fc217d89ffa81f347fb95138f136fdb6c0e85880d539fec9af83d2115aab5744"
     },
     "version": "0.1.0"
   },

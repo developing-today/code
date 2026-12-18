@@ -35,11 +35,11 @@ High line-coverage percentages can still hide weak test suites that execute code
 
 ## 3. Comparative Summary
 
-| Technique | Primary Metric | Runtime Cost | Main Gap Addressed |
-| --- | --- | --- | --- |
-| LLVM source-based coverage | AST regions and branches | Low (single test run) | Unexecuted error and branch paths |
-| `cargo-llvm-cov` diff gating | Per-PR region coverage | Low | Silent coverage regressions on new code |
-| `cargo-mutants` (scoped) | Caught vs. missed mutants | Moderate (incremental builds) | Executed lines with weak or missing assertions |
+| Technique                    | Primary Metric            | Runtime Cost                  | Main Gap Addressed                             |
+| ---------------------------- | ------------------------- | ----------------------------- | ---------------------------------------------- |
+| LLVM source-based coverage   | AST regions and branches  | Low (single test run)         | Unexecuted error and branch paths              |
+| `cargo-llvm-cov` diff gating | Per-PR region coverage    | Low                           | Silent coverage regressions on new code        |
+| `cargo-mutants` (scoped)     | Caught vs. missed mutants | Moderate (incremental builds) | Executed lines with weak or missing assertions |
 
 ## 4. Design Takeaways for ID
 

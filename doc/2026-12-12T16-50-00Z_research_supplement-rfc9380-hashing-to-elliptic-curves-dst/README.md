@@ -17,11 +17,11 @@ and mandatory domain separation.
 
 ## 2. `hash_to_curve` vs `encode_to_curve` & Constant-Time Mapping (`B91`)
 
-| Construction | Internal Pipeline | Output Distribution & Security Property |
-| --- | --- | --- |
-| **`hash_to_curve(msg)`** | `hash_to_field(msg, 2)` -> two `map_to_curve` calls -> point addition `Q0 + Q1` -> `clear_cofactor` | **Indifferentiable from a random oracle** (uniform distribution over the prime-order subgroup) |
-| **`encode_to_curve(msg)`** | `hash_to_field(msg, 1)` -> single `map_to_curve` call -> `clear_cofactor` | **Non-uniform** (covers only a subset of curve points); faster, suitable only when protocol proofs do not require random-oracle indifferentiability |
-| **Try-and-Increment (Deprecated)** | Hash `msg || counter` until valid `x`-coordinate | **NOT RECOMMENDED** by RFC 9380 -- variable iteration count leaks input-dependent timing |
+| Construction                       | Internal Pipeline                                                                                   | Output Distribution & Security Property                                                                                                             |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`hash_to_curve(msg)`**           | `hash_to_field(msg, 2)` -> two `map_to_curve` calls -> point addition `Q0 + Q1` -> `clear_cofactor` | **Indifferentiable from a random oracle** (uniform distribution over the prime-order subgroup)                                                      |
+| **`encode_to_curve(msg)`**         | `hash_to_field(msg, 1)` -> single `map_to_curve` call -> `clear_cofactor`                           | **Non-uniform** (covers only a subset of curve points); faster, suitable only when protocol proofs do not require random-oracle indifferentiability |
+| **Try-and-Increment (Deprecated)** | Hash `msg                                                                                           |                                                                                                                                                     | counter`until valid`x`-coordinate | **NOT RECOMMENDED** by RFC 9380 -- variable iteration count leaks input-dependent timing |
 
 - For curves with cofactor `h > 1` (such as Curve25519/Edwards25519 or
   BLS12-381), `clear_cofactor` is mandatory to guarantee the resulting point

@@ -39,12 +39,12 @@ let counter = std::iter::from_fn(move || {
 
 ## 3. Key Behavioral Differences
 
-| Property | `std::iter::from_fn` | `std::iter::successors` |
-| --- | --- | --- |
-| State storage | Closure captures (`FnMut()`) | Previous yielded `T` stored inside `Successors` |
+| Property        | `std::iter::from_fn`                                               | `std::iter::successors`                                                           |
+| --------------- | ------------------------------------------------------------------ | --------------------------------------------------------------------------------- |
+| State storage   | Closure captures (`FnMut()`)                                       | Previous yielded `T` stored inside `Successors`                                   |
 | `FusedIterator` | **Not** implemented (closure may return `Some` again after `None`) | **Implemented** (once `first` or `succ` produces `None`, it always yields `None`) |
-| `size_hint` | Always `(0, None)` | `(0, Some(0))` when exhausted, otherwise `(1, None)` |
-| Best fit | Arbitrary state machines, draining queues, reading I/O chunks | Recurrence relations, parent/pointer chains (`|n| n.parent()`), checked arithmetic series |
+| `size_hint`     | Always `(0, None)`                                                 | `(0, Some(0))` when exhausted, otherwise `(1, None)`                              |
+| Best fit        | Arbitrary state machines, draining queues, reading I/O chunks      | Recurrence relations, parent/pointer chains (`                                    | n   | n.parent()`), checked arithmetic series |
 
 ## 4. Engineering Checklist
 

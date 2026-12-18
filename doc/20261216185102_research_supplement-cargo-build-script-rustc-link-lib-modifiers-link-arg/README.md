@@ -17,6 +17,7 @@ Cargo executes a package's `build.rs` script prior to compiling the crate and pa
 `cargo::rustc-link-lib=[KIND[:MODIFIERS]=]NAME[:RENAME]` maps directly to `rustc`'s `-l` flag for native FFI libraries.
 
 ### Supported Library Kinds
+
 - **`dylib`** (default): Dynamic/shared library (`.so`, `.dylib`, `.dll` import lib).
 - **`static`**: Static archive (`.a`, `.lib`).
 - **`framework`**: macOS/iOS Apple framework bundle.
@@ -25,11 +26,11 @@ Cargo executes a package's `build.rs` script prior to compiling the crate and pa
 
 Modifiers are comma-separated and prefixed with `+` (enable) or `-` (disable):
 
-| Modifier | Default | Behavior and Use Case |
-| --- | --- | --- |
-| `whole-archive` | `-whole-archive` | When `+whole-archive` is set on a `static` library, the linker includes every object file in the archive even if no symbol is directly referenced by Rust code. Essential for C/C++ static initializers, registration macros, or plugin tables that would otherwise be dead-stripped by the linker. |
-| `bundle` | `+bundle` | Controls whether a `static` native library is packed inside the generated Rust `.rlib`. With `+bundle`, downstream crates linking the `.rlib` do not need the native `.a` on disk. With `-bundle`, the archive is not copied into the `.rlib` and is instead linked directly at final binary/cdylib link time (reducing `.rlib` bloat and avoiding duplicate archive copies across workspaces). |
-| `verbatim` | `-verbatim` | When `+verbatim` is set, `rustc` passes `NAME` to the linker without prepending platform prefixes (`lib`) or appending extensions (`.a`, `.so`, `.lib`). Required when linking non-standard filenames such as `foo.o`, versioned `.so.1` files, or Windows libraries with custom extensions. |
+| Modifier        | Default          | Behavior and Use Case                                                                                                                                                                                                                                                                                                                                                                           |
+| --------------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `whole-archive` | `-whole-archive` | When `+whole-archive` is set on a `static` library, the linker includes every object file in the archive even if no symbol is directly referenced by Rust code. Essential for C/C++ static initializers, registration macros, or plugin tables that would otherwise be dead-stripped by the linker.                                                                                             |
+| `bundle`        | `+bundle`        | Controls whether a `static` native library is packed inside the generated Rust `.rlib`. With `+bundle`, downstream crates linking the `.rlib` do not need the native `.a` on disk. With `-bundle`, the archive is not copied into the `.rlib` and is instead linked directly at final binary/cdylib link time (reducing `.rlib` bloat and avoiding duplicate archive copies across workspaces). |
+| `verbatim`      | `-verbatim`      | When `+verbatim` is set, `rustc` passes `NAME` to the linker without prepending platform prefixes (`lib`) or appending extensions (`.a`, `.so`, `.lib`). Required when linking non-standard filenames such as `foo.o`, versioned `.so.1` files, or Windows libraries with custom extensions.                                                                                                    |
 
 Example combining kind, modifiers, and rename:
 
@@ -42,6 +43,7 @@ Note that combining `-bundle,+whole-archive` when producing `.rlib` artifacts ha
 ## 3. `cargo::rustc-link-search` Path Kinds
 
 `cargo::rustc-link-search=[KIND=]PATH` appends a directory to `rustc`'s `-L` search path:
+
 - `native`: Native libraries (preferred for `-sys` crates pointing to `OUT_DIR` or system lib directories).
 - `framework`: Apple framework search paths.
 - `all` (default): Searches for both Rust crates and native libraries.

@@ -36,11 +36,11 @@ Accessible custom widgets follow predictable roving-tabindex patterns (arrow key
 
 ## 3. Comparative Summary
 
-| Surface | Accessibility Mechanism | Update Strategy | Automation & Test Value |
-| --- | --- | --- | --- |
-| Web / DOM UI | Native HTML + WAI-ARIA 1.2 | Browser DOM mutation | Playwright / ARIA role locators |
-| Native GPU UI (Rust) | AccessKit (`TreeUpdate` + `ActionRequest`) | Lazy activation + incremental diffs | Pure-Rust semantic tree assertions |
-| Infinite Canvas / Graph | Semantic list/tree projection + spatial bounds | Virtualized active-region nodes | Keyboard landmark traversal |
+| Surface                 | Accessibility Mechanism                        | Update Strategy                     | Automation & Test Value            |
+| ----------------------- | ---------------------------------------------- | ----------------------------------- | ---------------------------------- |
+| Web / DOM UI            | Native HTML + WAI-ARIA 1.2                     | Browser DOM mutation                | Playwright / ARIA role locators    |
+| Native GPU UI (Rust)    | AccessKit (`TreeUpdate` + `ActionRequest`)     | Lazy activation + incremental diffs | Pure-Rust semantic tree assertions |
+| Infinite Canvas / Graph | Semantic list/tree projection + spatial bounds | Virtualized active-region nodes     | Keyboard landmark traversal        |
 
 ## 4. Design Takeaways for ID
 

@@ -12,7 +12,9 @@ This supplement synthesizes QUIC Version 2 wire-level anti-ossification changes 
 ## 2. Primary Specification & Grounded Mechanics
 
 ### 2.1 Deliberate Wire Differences From QUIC v1
+
 RFC 9369 defines a transport functionally identical to QUIC Version 1 (`RFC 9000`) whose explicit purpose is to prevent middleboxes from ossifying on QUIC v1 wire constants while keeping QUIC invariants (`RFC 8999`: header form bit, version field position, connection ID fields, Version Negotiation format) intact:
+
 - **Version Number (`0x6b3343cf`)**: Chosen as the first four bytes of `sha256("QUICv2 version number")` rather than `0x00000002`, exercising arbitrary 32-bit version parsing in firewalls and load balancers.
 - **Rotated Long Header Packet Types (Section 3.2)**: Every Long Header type code changes relative to QUIC v1:
   - `Retry`: `0b00`
@@ -22,15 +24,16 @@ RFC 9369 defines a transport functionally identical to QUIC Version 1 (`RFC 9000
 - **Cryptographic Separation (Section 3.3)**: Uses a distinct Initial salt, distinct HKDF labels (e.g., `"quicv2 key"` instead of `"quic key"`), and a distinct Retry integrity key so middleboxes that hardcode QUIC v1 Initial decryption cannot silently inspect or tamper with QUIC v2 handshakes.
 
 ### 2.2 Zero-RTT Compatible Version Negotiation
+
 QUIC v2 exercises **Compatible Version Negotiation (`RFC 9368`)**, allowing a client that initiates with QUIC v1 and advertises v2 support to upgrade seamlessly to QUIC v2 **without incurring an extra round trip**, while keeping QUIC v1 fully supported and un-deprecated.
 
 ## 3. Architecture & Operational Guardrails
 
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| L4 load balancer misroutes QUIC v2 Initial packets | Middlebox hardcodes QUIC v1 Long Header type `0b00` as Initial (which is `Retry` in v2) | Rely only on RFC 8999 version-independent invariants (Header Form bit, Version, DCID/SCID) in L4 proxies |
-| Version downgrade or extra handshake RTT | Using incompatible Version Negotiation packets instead of RFC 9368 compatible negotiation | Enable RFC 9368 `version_information` transport parameter so v1 -> v2 upgrades complete in 0 extra RTTs |
-| Packet-capture tooling fails to decrypt QUIC v2 Initials | Decryption scripts hardcode QUIC v1 Initial salt and `"quic key"` HKDF labels | Dispatch Initial key derivation on the packet's 32-bit Version field (`0x00000001` vs `0x6b3343cf`) |
+| Hazard                                                   | Root Cause                                                                                | Guardrail                                                                                                |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| L4 load balancer misroutes QUIC v2 Initial packets       | Middlebox hardcodes QUIC v1 Long Header type `0b00` as Initial (which is `Retry` in v2)   | Rely only on RFC 8999 version-independent invariants (Header Form bit, Version, DCID/SCID) in L4 proxies |
+| Version downgrade or extra handshake RTT                 | Using incompatible Version Negotiation packets instead of RFC 9368 compatible negotiation | Enable RFC 9368 `version_information` transport parameter so v1 -> v2 upgrades complete in 0 extra RTTs  |
+| Packet-capture tooling fails to decrypt QUIC v2 Initials | Decryption scripts hardcode QUIC v1 Initial salt and `"quic key"` HKDF labels             | Dispatch Initial key derivation on the packet's 32-bit Version field (`0x00000001` vs `0x6b3343cf`)      |
 
 ## 4. Verification Guidance (For Integrator / Landing Side)
 

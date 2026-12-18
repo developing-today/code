@@ -19,11 +19,11 @@ structure could violate serializability.
 `SIREAD` locks are non-blocking tracking markers stored in shared memory at
 three granularities: **tuple**, **page**, and **relation** (full table).
 
-| Parameter | Default | Role in SSI False-Positive Control |
-| --- | --- | --- |
-| `max_pred_locks_per_transaction` | `64` | Sizes the shared predicate lock table (`max_pred_locks_per_transaction * (max_connections + max_prepared_transactions)`) |
-| `max_pred_locks_per_relation` | `-2` | Threshold before promoting page/tuple `SIREAD` locks on one relation to a relation-level lock (negative value `-N` means `max_pred_locks_per_transaction / N`) |
-| `max_pred_locks_per_page` | `2` | Threshold before promoting tuple `SIREAD` locks on a single heap page to a page-level lock |
+| Parameter                        | Default | Role in SSI False-Positive Control                                                                                                                             |
+| -------------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `max_pred_locks_per_transaction` | `64`    | Sizes the shared predicate lock table (`max_pred_locks_per_transaction * (max_connections + max_prepared_transactions)`)                                       |
+| `max_pred_locks_per_relation`    | `-2`    | Threshold before promoting page/tuple `SIREAD` locks on one relation to a relation-level lock (negative value `-N` means `max_pred_locks_per_transaction / N`) |
+| `max_pred_locks_per_page`        | `2`     | Threshold before promoting tuple `SIREAD` locks on a single heap page to a page-level lock                                                                     |
 
 - **Sequential Scan Trap**: A sequential scan ALWAYS acquires a relation-level
   `SIREAD` lock from the start, regardless of `WHERE` filters, sharply
@@ -47,7 +47,7 @@ three granularities: **tuple**, **page**, and **relation** (full table).
   prove at startup that no conflicts are possible and skip `SIREAD` locks. When
   `DEFERRABLE` is explicitly requested, startup blocks until a safe snapshot is
   guaranteed -- the only case where `SERIALIZABLE` blocks while `REPEATABLE
-  READ` does not -- making it ideal for long-running analytical dumps.
+READ` does not -- making it ideal for long-running analytical dumps.
 
 ## 4. Application Retry & Operational Hygiene (`H108`)
 

@@ -16,16 +16,16 @@
 
 ## 2. Operating Modes and Key Flags
 
-| Flag | Mode / Behavior | I/O Profile |
-| --- | --- | --- |
-| `-c`, `--check` (default) | Verifies checksums across all relation files in the cluster. | Read-only full scan of data files |
-| `-e`, `--enable` | Computes and writes page checksums in-place across all relation blocks, then updates `pg_control`. | Full read/write rewrite + durable sync |
-| `-d`, `--disable` | Disables checksums by updating `pg_control` only. | Metadata-only update (fast) |
-| `-f`, `--filenode=FILENODE` | Restricts `--check` verification to a single relation filenode. | Targeted relation scan |
-| `-P`, `--progress` | Reports periodic progress metrics during long scans/rewrites. | Negligible |
-| `-v`, `--verbose` | Logs every checked file path. | Console/log overhead |
-| `-N`, `--no-sync` | Skips waiting for modified files to be flushed safely to disk (no effect with `--check`; unsafe for production enablement). | Faster but crash-unsafe |
-| `--sync-method=fsync\|syncfs` | Selects per-file `fsync` (default) or filesystem-wide `syncfs` durability barrier. | Significant speedup on Linux for large file counts with `syncfs` |
+| Flag                          | Mode / Behavior                                                                                                             | I/O Profile                                                      |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| `-c`, `--check` (default)     | Verifies checksums across all relation files in the cluster.                                                                | Read-only full scan of data files                                |
+| `-e`, `--enable`              | Computes and writes page checksums in-place across all relation blocks, then updates `pg_control`.                          | Full read/write rewrite + durable sync                           |
+| `-d`, `--disable`             | Disables checksums by updating `pg_control` only.                                                                           | Metadata-only update (fast)                                      |
+| `-f`, `--filenode=FILENODE`   | Restricts `--check` verification to a single relation filenode.                                                             | Targeted relation scan                                           |
+| `-P`, `--progress`            | Reports periodic progress metrics during long scans/rewrites.                                                               | Negligible                                                       |
+| `-v`, `--verbose`             | Logs every checked file path.                                                                                               | Console/log overhead                                             |
+| `-N`, `--no-sync`             | Skips waiting for modified files to be flushed safely to disk (no effect with `--check`; unsafe for production enablement). | Faster but crash-unsafe                                          |
+| `--sync-method=fsync\|syncfs` | Selects per-file `fsync` (default) or filesystem-wide `syncfs` durability barrier.                                          | Significant speedup on Linux for large file counts with `syncfs` |
 
 ## 3. Crash Safety, Replication, and Failure Recovery
 

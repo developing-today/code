@@ -13,10 +13,10 @@ The `spec.persistentVolumeClaimRetentionPolicy` field (backed by `StatefulSetAut
 
 ## 2. Policy Fields and Semantics
 
-| Field | Trigger Event | `Retain` (Default) | `Delete` |
-| --- | --- | --- | --- |
-| `whenDeleted` | Deletion of the `StatefulSet` object | PVCs created from `volumeClaimTemplates` are preserved untouched. | All PVCs created from `volumeClaimTemplates` are deleted after their corresponding Pods are deleted. |
-| `whenScaled` | Replica scale-down of the `StatefulSet` | PVCs for scaled-down ordinal replicas remain bound and reusable if scaled back up. | Only PVCs for scaled-down ordinal replicas are deleted, after their corresponding Pods have terminated. |
+| Field         | Trigger Event                           | `Retain` (Default)                                                                 | `Delete`                                                                                                |
+| ------------- | --------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `whenDeleted` | Deletion of the `StatefulSet` object    | PVCs created from `volumeClaimTemplates` are preserved untouched.                  | All PVCs created from `volumeClaimTemplates` are deleted after their corresponding Pods are deleted.    |
+| `whenScaled`  | Replica scale-down of the `StatefulSet` | PVCs for scaled-down ordinal replicas remain bound and reusable if scaled back up. | Only PVCs for scaled-down ordinal replicas are deleted, after their corresponding Pods have terminated. |
 
 ### Example Manifest Snippet
 

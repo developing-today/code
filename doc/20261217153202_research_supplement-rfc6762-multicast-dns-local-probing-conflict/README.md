@@ -3,7 +3,7 @@
 - **Story / Refs**: `developing-today/code#21513`, `Refs #18437`, `Refs #20785`
 - **Track / Cells**: Track E (`E403`-`E405`)
 - **Primary Source**:
-  - S. Cheshire & M. Krochmal, *Multicast DNS*, IETF Standards Track, RFC 6762 (February 2013): https://www.rfc-editor.org/info/rfc6762/
+  - S. Cheshire & M. Krochmal, _Multicast DNS_, IETF Standards Track, RFC 6762 (February 2013): https://www.rfc-editor.org/info/rfc6762/
 
 ## 1. Transport, Addressing, and `.local.` Domain Reservation
 

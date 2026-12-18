@@ -25,7 +25,7 @@ This supplement synthesizes [Naiad: A Timely Dataflow System (Murray, McSherry, 
 ## 4. Pointstamps, Path Summaries & Distributed Frontiers (`A225`)
 
 - **Pointstamps & `could-result-in` relation**: A **pointstamp** `(t, l)` pairs a logical timestamp `t` with a graph location `l` (vertex or edge). Using precomputed graph **path summaries** `Psi[l1, l2]`, the runtime tests whether an event at `(t1, l1)` could transitively produce an event at `(t2, l2)` by checking `Psi[l1, l2](t1) <= t2`.
-- **Occurrence counts, precursor counts & antichains**: Each worker tracks an *occurrence count* (outstanding messages and pending notifications at a pointstamp) and a *precursor count* (active preceding pointstamps in `could-result-in` order). A notification becomes deliverable when its precursor count drops to zero. Across workers, distributed progress tracking exchanges pointstamp count deltas to maintain conservative timestamp frontiers (antichains). The original Naiad runtime was implemented in C# (~22,700 LOC).
+- **Occurrence counts, precursor counts & antichains**: Each worker tracks an _occurrence count_ (outstanding messages and pending notifications at a pointstamp) and a _precursor count_ (active preceding pointstamps in `could-result-in` order). A notification becomes deliverable when its precursor count drops to zero. Across workers, distributed progress tracking exchanges pointstamp count deltas to maintain conservative timestamp frontiers (antichains). The original Naiad runtime was implemented in C# (~22,700 LOC).
 
 ## 5. Actionable Engineering Takeaways
 

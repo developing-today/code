@@ -12,7 +12,7 @@ This supplement synthesizes [PostgreSQL Documentation: `SELECT` (`TABLESAMPLE` C
 ## 2. Syntax & Pre-`WHERE` Evaluation Order (`H214`)
 
 - **Clause placement**: `TABLESAMPLE sampling_method ( argument [, ...] ) [ REPEATABLE ( seed ) ]` attaches directly to a `table_name` in the `FROM` clause.
-- **Sampling precedes `WHERE`**: PostgreSQL explicitly evaluates `TABLESAMPLE` *before* applying `WHERE` filters or downstream `GROUP BY` / `HAVING` clauses. Consequently, `SELECT ... FROM t TABLESAMPLE SYSTEM (1) WHERE active = true` samples 1% of the table first and then filters out inactive rows, rather than returning 1% of active rows.
+- **Sampling precedes `WHERE`**: PostgreSQL explicitly evaluates `TABLESAMPLE` _before_ applying `WHERE` filters or downstream `GROUP BY` / `HAVING` clauses. Consequently, `SELECT ... FROM t TABLESAMPLE SYSTEM (1) WHERE active = true` samples 1% of the table first and then filters out inactive rows, rather than returning 1% of active rows.
 
 ## 3. Built-In Methods & `REPEATABLE (seed)` Semantics (`H215`)
 

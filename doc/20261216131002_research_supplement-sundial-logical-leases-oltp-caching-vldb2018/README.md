@@ -27,10 +27,10 @@ Every tuple carries a logical lease `[wts, rts]` (write timestamp and read times
 
 Sundial separates conflict classes rather than forcing one concurrency-control policy across both:
 
-| Conflict Type | Sundial Mechanism | Rationale |
-| --- | --- | --- |
-| **Write-Write** | Pessimistic 2PL with **Wait-Die** deadlock prevention | Prevents wasted work and cascading aborts on hot write keys. |
-| **Read-Write** | Optimistic validation with **logical leases** & dynamic `commit_ts` | Keeps reads non-blocking while dynamically reordering transactions to cut OCC aborts. |
+| Conflict Type   | Sundial Mechanism                                                   | Rationale                                                                             |
+| --------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| **Write-Write** | Pessimistic 2PL with **Wait-Die** deadlock prevention               | Prevents wasted work and cascading aborts on hot write keys.                          |
+| **Read-Write**  | Optimistic validation with **logical leases** & dynamic `commit_ts` | Keeps reads non-blocking while dynamically reordering transactions to cut OCC aborts. |
 
 Each distributed transaction progresses through three phases: **(1) Execution** (acquiring write locks via Wait-Die, reading tuples and their `[wts, rts]` leases), **(2) Prepare** (computing `commit_ts` and validating/extending read leases), and **(3) Commit** (updating written tuples with new leases and releasing locks).
 

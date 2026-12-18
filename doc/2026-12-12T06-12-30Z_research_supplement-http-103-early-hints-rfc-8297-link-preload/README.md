@@ -17,6 +17,7 @@ think-time, superseding HTTP/2 Server Push without breaking browser caches.
 
 A `103 Early Hints` response has **no body**, is **not cacheable as a final
 response**, and carries advisory `Link` headers (URI enclosed in `<...>`):
+
 - **`rel=preload; as=<type>`**: Initiates early fetch of render-critical assets
   (CSS, JS, fonts) while the HTML response is still being generated.
 - **`rel=preconnect`**: Warms DNS + TCP + TLS to third-party or CDN origins.
@@ -29,6 +30,7 @@ response**, and carries advisory `Link` headers (URI enclosed in `<...>`):
   during early preloads; the final `200` response remains authoritative.
 
 Primary references:
+
 - MDN Web Docs -- `103 Early Hints`: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/103
 - MDN Web Docs -- HTTP `Link` Header: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Link
 - Cloudflare Docs -- Early Hints at the Edge: https://developers.cloudflare.com/cache/advanced-configuration/early-hints/

@@ -9,8 +9,7 @@
 
 Globally distributed databases typically face a sharp trade-off between
 strict external consistency (linearizability across independent shards) and
-cross-datacenter coordination latency. Google Spanner (Corbett et al., OSDI
-2012) resolves this by **reifying clock uncertainty** directly in a hardware-backed
+cross-datacenter coordination latency. Google Spanner (Corbett et al., OSDI 2012) resolves this by **reifying clock uncertainty** directly in a hardware-backed
 time API -- **TrueTime** -- so transaction protocols can turn bounded physical
 clock error into globally ordered commit timestamps and lock-free read-only
 snapshots.
@@ -21,11 +20,11 @@ Rather than returning a single wall-clock timestamp, TrueTime returns an
 explicit uncertainty interval `[earliest, latest]` guaranteed to contain the
 true absolute time `t_abs` (with half-width `epsilon`):
 
-| Method | Return Value | Semantics |
-| --- | --- | --- |
-| `TT.now()` | `TTinterval: [earliest, latest]` | Returns an interval guaranteed to contain current absolute time |
-| `TT.after(t)` | `bool` | `true` if `t` has definitely passed (`t < TT.now().earliest`) |
-| `TT.before(t)` | `bool` | `true` if `t` has definitely not arrived (`t > TT.now().latest`) |
+| Method         | Return Value                     | Semantics                                                        |
+| -------------- | -------------------------------- | ---------------------------------------------------------------- |
+| `TT.now()`     | `TTinterval: [earliest, latest]` | Returns an interval guaranteed to contain current absolute time  |
+| `TT.after(t)`  | `bool`                           | `true` if `t` has definitely passed (`t < TT.now().earliest`)    |
+| `TT.before(t)` | `bool`                           | `true` if `t` has definitely not arrived (`t > TT.now().latest`) |
 
 - **Design Principle**: Making clock uncertainty an explicit first-class type
   lets upper-layer protocols pay the uncertainty bound directly as latency
@@ -44,7 +43,7 @@ two-phase commit (2PC) for read-write transactions:
    `TT.now().earliest > s`, waiting roughly `2 * epsilon` in the worst case).
 3. **External Consistency Invariant**: Because any subsequent transaction `T2`
    that begins in real time after `T1` commits observes `TT.now().latest >=
-   TT.now().earliest > s_1`, `T2` is strictly guaranteed `s_2 > s_1`, ensuring
+TT.now().earliest > s_1`, `T2` is strictly guaranteed `s_2 > s_1`, ensuring
    **timestamp order equals real-time commit order** across all shards.
 
 ## 4. Lock-Free Read-Only Transactions & Safe Time (`A114`)
@@ -63,7 +62,7 @@ two-phase commit (2PC) for read-write transactions:
 
 ## 5. Primary References
 
-- Corbett, J. C., et al. (2012) -- *Spanner: Google's Globally-Distributed Database* (OSDI '12, USENIX):
+- Corbett, J. C., et al. (2012) -- _Spanner: Google's Globally-Distributed Database_ (OSDI '12, USENIX):
   https://www.usenix.org/system/files/conference/osdi12/osdi12-final-16.pdf
 - Corbett et al. OSDI '12 Presentation Slides (USENIX):
   https://files.usenix.org/s3fs-public/cdn/corbett_osdi12_slides.pptx

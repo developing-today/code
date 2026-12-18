@@ -12,6 +12,7 @@ This supplement documents Cargo's `package.links` manifest key and `cargo::metad
 ## 2. Primary Specification & Grounded Mechanics
 
 ### 2.1 The `package.links` Manifest Key
+
 Per [The Cargo Book -- Build Scripts](https://doc.rust-lang.org/cargo/reference/build-scripts.html?highlight=links), a crate wrapping a native library declares `links = "<libname>"` under `[package]` in `Cargo.toml`.
 
 - **Resolver Uniqueness Invariant**: Cargo enforces that **at most one package** in the resolved dependency graph may declare a given `links` value. This prevents duplicate native symbol collisions and conflicting C ABI versions when two transitive dependencies pull in incompatible `-sys` crate major versions (for example, `openssl-sys 0.9` vs a hypothetical `openssl-sys 0.10`).
@@ -19,6 +20,7 @@ Per [The Cargo Book -- Build Scripts](https://doc.rust-lang.org/cargo/reference/
 - **Build-Script Requirement**: A package that specifies `links` MUST have a build script (`build.rs` or `package.build`), unless overridden via `.cargo/config.toml`.
 
 ### 2.2 `cargo::metadata` and `DEP_<LINKS>_<KEY>` Propagation
+
 When a `-sys` crate with `links = "foo"` emits `cargo::metadata=KEY=VALUE` (or legacy `cargo:KEY=VALUE`) from its `build.rs`:
 
 - **Direct Dependents Only**: Cargo exposes `DEP_FOO_<KEY>=VALUE` as an environment variable to the `build.rs` of **direct** dependents of that `-sys` crate (normalizing `-` to `_` and uppercasing both `<LINKS>` and `<KEY>`). Transitive dependents two or more hops away do **not** automatically receive `DEP_<LINKS>_*` unless an intermediate crate re-exports or forwards it.
@@ -26,6 +28,7 @@ When a `-sys` crate with `links = "foo"` emits `cargo::metadata=KEY=VALUE` (or l
 - **Unstable Generalization (`metabuild` / Any Build Script Metadata)**: As tracked in [The Cargo Book -- Unstable Features](https://doc.rust-lang.org/cargo/reference/unstable.html) (Cargo tracking issue `#14903`), unstable support allows any build script to emit `cargo::metadata=key=value` exposed as `CARGO_DEP_<dep>_<key>`, while crates with `links` receive both `DEP_<links>_<key>` and `CARGO_DEP_<dep>_<key>`.
 
 ### 2.3 Overriding Build Scripts via `.cargo/config.toml`
+
 For hermetic, air-gapped, or distro-packaged builds, `.cargo/config.toml` supports `[target.<triple>.<links>]` tables:
 
 - Specifying `rustc-link-lib`, `rustc-link-search`, `rustc-flags`, `rustc-cfg`, and arbitrary custom metadata keys under `[target.<triple>.<links>]` **completely bypasses** running the `-sys` crate's `build.rs`.
@@ -33,11 +36,11 @@ For hermetic, air-gapped, or distro-packaged builds, `.cargo/config.toml` suppor
 
 ## 3. Operational Failure Modes & Guardrails
 
-| Failure Mode | Root Cause | Mitigation |
-| --- | --- | --- |
-| Resolver failure: `multiple packages link to native library` | Two SemVer-incompatible versions of a `-sys` crate appear in the workspace graph | Unify dependency versions in `[workspace.dependencies]` or patch via `[patch.crates-io]` |
-| Missing `DEP_<LINKS>_<KEY>` in `build.rs` | Consumer crate is a transitive dependent, or placed `links = ...` in the consumer instead of the `-sys` crate | Add a direct dependency on the `-sys` crate and keep `links` strictly on the `-sys` crate |
-| Stale rebuilds or non-hermetic host discovery | `build.rs` probes host `pkg-config` without `cargo::rerun-if-env-changed` | Emit explicit `cargo::rerun-if-env-changed` directives or provide `[target.<triple>.<links>]` overrides in `.cargo/config.toml` |
+| Failure Mode                                                 | Root Cause                                                                                                    | Mitigation                                                                                                                      |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Resolver failure: `multiple packages link to native library` | Two SemVer-incompatible versions of a `-sys` crate appear in the workspace graph                              | Unify dependency versions in `[workspace.dependencies]` or patch via `[patch.crates-io]`                                        |
+| Missing `DEP_<LINKS>_<KEY>` in `build.rs`                    | Consumer crate is a transitive dependent, or placed `links = ...` in the consumer instead of the `-sys` crate | Add a direct dependency on the `-sys` crate and keep `links` strictly on the `-sys` crate                                       |
+| Stale rebuilds or non-hermetic host discovery                | `build.rs` probes host `pkg-config` without `cargo::rerun-if-env-changed`                                     | Emit explicit `cargo::rerun-if-env-changed` directives or provide `[target.<triple>.<links>]` overrides in `.cargo/config.toml` |
 
 ## 4. Verification Guidance (For Integrator / Landing Side)
 

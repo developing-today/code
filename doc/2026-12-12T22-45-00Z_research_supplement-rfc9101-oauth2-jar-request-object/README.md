@@ -17,10 +17,10 @@ payload inside a signed (and optionally encrypted) JSON Web Token called a
 
 ## 2. Delivery Modes & Request Object Structure (`E106`)
 
-| Mode | Query Parameter | Characteristics |
-| --- | --- | --- |
-| **By Value** | `request=<JWT>` | Client embeds the signed Request Object JWT directly in the authorization request; zero extra server fetch, but subject to browser/proxy URL length limits |
-| **By Reference** | `request_uri=<URI>` | Client hosts (or pushes via PAR RFC 9126) the Request Object and passes a reference URI; keeps browser URLs short and supports large claim payloads |
+| Mode             | Query Parameter     | Characteristics                                                                                                                                            |
+| ---------------- | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **By Value**     | `request=<JWT>`     | Client embeds the signed Request Object JWT directly in the authorization request; zero extra server fetch, but subject to browser/proxy URL length limits |
+| **By Reference** | `request_uri=<URI>` | Client hosts (or pushes via PAR RFC 9126) the Request Object and passes a reference URI; keeps browser URLs short and supports large claim payloads        |
 
 - **JWT Claims & Header**: The JOSE header carries `alg`, `kid` (recommended
   for key rotation), and media type `application/oauth-authz-req+jwt`. The

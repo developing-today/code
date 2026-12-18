@@ -7,20 +7,23 @@
 
 ## Overview
 
-In *Design Guidelines for High Performance RDMA Systems* (USENIX ATC 2016 and USENIX `;login:` Fall 2016), Anuj Kalia, Michael Kaminsky, and David G. Andersen analyze low-level PCIe, CPU, and NIC microarchitectural bottlenecks on commodity RDMA NICs (InfiniBand, RoCE, and iWARP). Rather than treating RDMA verbs as abstract network primitives, the paper quantifies PCIe DMA reads (`PCIeRdCur`), DMA writes (`PCIeItoM`), CPU-initiated MMIO writes, and NIC processing-unit (PU) parallelism to derive concrete engineering rules, demonstrated on the **HERD** key-value store and a networked sequencer (`SpecS0` / `XSeq`).
+In _Design Guidelines for High Performance RDMA Systems_ (USENIX ATC 2016 and USENIX `;login:` Fall 2016), Anuj Kalia, Michael Kaminsky, and David G. Andersen analyze low-level PCIe, CPU, and NIC microarchitectural bottlenecks on commodity RDMA NICs (InfiniBand, RoCE, and iWARP). Rather than treating RDMA verbs as abstract network primitives, the paper quantifies PCIe DMA reads (`PCIeRdCur`), DMA writes (`PCIeItoM`), CPU-initiated MMIO writes, and NIC processing-unit (PU) parallelism to derive concrete engineering rules, demonstrated on the **HERD** key-value store and a networked sequencer (`SpecS0` / `XSeq`).
 
 ## Core Microarchitectural Design Guidelines
 
 ### 1. Reduce CPU-Initiated MMIOs
+
 When posting small messages (inlined `WRITE` and `SEND` Work Queue Elements, or WQEs), the default **WQE-by-MMIO** (BlueFlame) path optimizes latency by writing the WQE directly from the CPU to the NIC over PCIe MMIO, but consumes significant CPU cycles and PCIe transactions at high message rates. Two optimizations cut MMIO overhead sharply:
 
 - **Doorbell Batching**: Posting multiple WQEs to a Queue Pair (QP) with a single Doorbell MMIO amortizes PCIe MMIO cost across the batch.
 - **WQE Shrinking**: Because PCIe transactions align to 64-byte cache lines, trimming a WQE across a cache-line boundary (for example, from 129 bytes to 128 bytes) immediately drops CPU-generated MMIOs and PCIe transactions from 3 to 2. Techniques include compacting application payloads and overloading unused WQE header fields with application data.
 
 ### 2. Reduce NIC-Initiated DMAs
+
 Every NIC-initiated DMA read or write consumes NIC processing power and PCIe bandwidth. Minimizing unnecessary completion-queue DMAs (via selective signaling), inlining small payloads, and maintaining high hit rates in NIC-internal caches (such as virtual-to-physical address translation tables for registered memory regions) avoids expensive PCIe cache-miss reads.
 
 ### 3. Engage Multiple NIC Processing Units (PUs)
+
 Commodity RDMA NICs contain multiple internal Processing Units, and QPs map onto PUs. A common RDMA convention is to minimize the number of QPs (for example, one Unreliable Datagram QP per CPU core), which inadvertently pins each core to a single NIC PU and caps core throughput at single-PU speed. Alternating batched sends across multiple UD QPs per worker engages multiple NIC PUs in parallel while avoiding cross-PU synchronization contention.
 
 ## HERD RPC Protocol and Trade-Offs

@@ -12,7 +12,7 @@ This supplement synthesizes [Resilient Distributed Datasets: A Fault-Tolerant Ab
 ## 2. Immutable Partitioned Collections & Lineage Recovery (`A250`)
 
 - **Coarse-grained deterministic transformations**: An RDD is a read-only, partitioned collection of records created strictly through deterministic coarse-grained operations (such as `map`, `filter`, and `join`) over either stable storage or other RDDs.
-- **Lineage instead of data replication**: Rather than checkpointing or replicating gigabytes of in-memory data across nodes as Distributed Shared Memory (DSM) systems must for fine-grained writes, Spark logs the transformation graph (*lineage*) that produced each RDD. If a worker fails and loses a partition, the scheduler recomputes only the missing partition from its parent RDDs or stable storage.
+- **Lineage instead of data replication**: Rather than checkpointing or replicating gigabytes of in-memory data across nodes as Distributed Shared Memory (DSM) systems must for fine-grained writes, Spark logs the transformation graph (_lineage_) that produced each RDD. If a worker fails and loses a partition, the scheduler recomputes only the missing partition from its parent RDDs or stable storage.
 - **Clean straggler mitigation**: Because RDD partitions are immutable, launching speculative backup tasks on slow nodes never causes concurrent write interference -- unlike DSM, where two copies of a task updating shared memory locations conflict.
 
 ## 3. Unified Five-Part RDD Interface (`A251`)

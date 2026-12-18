@@ -10,7 +10,7 @@ In base DTLS 1.2 (RFC 6347), peers identify an active security association stric
 
 ## 2. Negotiation and `tls12_cid(25)` Record Format
 
-- **`connection_id(54)` extension**: Negotiated in `ClientHello` and `ServerHello` with `struct { opaque cid<0..2^8-1>; } ConnectionId;`. The CID value advertised by a peer is the identifier it wants the remote peer to place in records sent *to* it. A zero-length CID signals willingness to *send* a peer's CID without requesting one in the reverse direction.
+- **`connection_id(54)` extension**: Negotiated in `ClientHello` and `ServerHello` with `struct { opaque cid<0..2^8-1>; } ConnectionId;`. The CID value advertised by a peer is the identifier it wants the remote peer to place in records sent _to_ it. A zero-length CID signals willingness to _send_ a peer's CID without requesting one in the reverse direction.
 - **Outer content type `tls12_cid(25)`**: Once record protection is active (starting with the encrypted `Finished` message and subsequent application data), records carrying a non-empty CID set `outer_type = tls12_cid(25)` and embed the `cid` field in the cleartext record header.
 - **TLS 1.3-style inner plaintext (`DTLSInnerPlaintext`)**: To hide record metadata and payload lengths, RFC 9146 moves the real content type (`real_type`) inside the encrypted payload followed by arbitrary zero-byte padding.
 - **Modified MAC / AEAD additional data**: Records with `tls12_cid(25)` MUST use RFC 9146's updated MAC and AEAD associated-data construction (incorporating the CID and `tls12_cid` type), while non-CID records retain standard RFC 6347 calculations.

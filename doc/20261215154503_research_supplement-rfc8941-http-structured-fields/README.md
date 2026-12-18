@@ -3,7 +3,7 @@
 - **Story / Programme**: `developing-today/code#21513` (Refs `#18437`, `#20785`)
 - **Batch / Track**: `21513-b212` / Track C (`C280`-`C282`)
 - **Primary References**:
-  - M. Nottingham, P-H. Kamp, *Structured Field Values for HTTP*, IETF RFC 8941, Proposed Standard, February 2021 (`https://www.rfc-editor.org/info/rfc8941/`, `https://httpwg.org/specs/rfc8941.html`).
+  - M. Nottingham, P-H. Kamp, _Structured Field Values for HTTP_, IETF RFC 8941, Proposed Standard, February 2021 (`https://www.rfc-editor.org/info/rfc8941/`, `https://httpwg.org/specs/rfc8941.html`).
   - Successor note: Obsoleted in September 2024 by RFC 9651 (`https://www.rfc-editor.org/info/rfc9651/`), which preserves backward compatibility with RFC 8941 while adding `Date` and `Display String` bare item types.
 
 ## 1. Data Model and Top-Level Types

@@ -23,7 +23,7 @@ New sub-layer B+-trees are created lazily on insertion only when needed to prese
 
 Writers lock individual border/interior nodes while readers execute completely lock-free using per-node version words containing `locked`, `inserting`, `splitting`, and `deleted` flags alongside separate `vinsert` and `vsplit` counters:
 
-- **Hand-Over-Hand Validation (`findborder`)**: While descending from parent `A` to child `B`, a reader loads `B`'s stable version (`stableversion(B)`) *before* re-checking `A`'s version. If `A` changed concurrently, the reader retries, guaranteeing that a concurrent split of `B` cannot hide a target key `X`.
+- **Hand-Over-Hand Validation (`findborder`)**: While descending from parent `A` to child `B`, a reader loads `B`'s stable version (`stableversion(B)`) _before_ re-checking `A`'s version. If `A` changed concurrently, the reader retries, guaranteeing that a concurrent split of `B` cannot hide a target key `X`.
 - **Differentiated Retry Granularity**: Concurrent **inserts** into a border node only bump `vinsert` and trigger a local node re-read (or B-link `next` traversal if a key moved right), whereas concurrent **splits** bump `vsplit` and force a root retry of the current layer. Because wide B+-tree fanout makes splits rare, readers rarely restart from the root.
 
 ## 3. Systems Design Takeaways

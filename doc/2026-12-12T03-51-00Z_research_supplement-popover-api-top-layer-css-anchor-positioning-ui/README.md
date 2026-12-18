@@ -16,13 +16,14 @@ light-dismiss, focus management, and viewport collision fallbacks into the platf
 
 ## 2. Native Overlay & Positioning Primitives (`F55`)
 
-| Primitive | Modality & Stacking | Core API / CSS Properties | Primary Editor Use Cases |
-| --- | --- | --- | --- |
-| **Popover API** | Always **non-modal**; rendered in browser **Top Layer** when shown | `popover`, `popovertarget`, `HTMLElement.showPopover()` / `togglePopover()` | Action menus, slash-command pickers, non-blocking toasts, inline suggestions |
-| **Modal `<dialog>`** | **Modal** (rest of page inert) in **Top Layer** with `::backdrop` | `HTMLDialogElement.showModal()` (or `<dialog popover>` for non-modal dialog semantics) | Destructive confirmations, settings dialogs, export wizards |
-| **CSS Anchor Positioning** | Declaratively tethers positioned element to an anchor element | `anchor-name`, `position-anchor`, `anchor-scope`, `position-area`, `anchor()`, `anchor-size()`, `@position-try` | Caret/toolbar-tethered popovers, automatic flip/overflow fallback without JS layout thrashing |
+| Primitive                  | Modality & Stacking                                                | Core API / CSS Properties                                                                                       | Primary Editor Use Cases                                                                      |
+| -------------------------- | ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| **Popover API**            | Always **non-modal**; rendered in browser **Top Layer** when shown | `popover`, `popovertarget`, `HTMLElement.showPopover()` / `togglePopover()`                                     | Action menus, slash-command pickers, non-blocking toasts, inline suggestions                  |
+| **Modal `<dialog>`**       | **Modal** (rest of page inert) in **Top Layer** with `::backdrop`  | `HTMLDialogElement.showModal()` (or `<dialog popover>` for non-modal dialog semantics)                          | Destructive confirmations, settings dialogs, export wizards                                   |
+| **CSS Anchor Positioning** | Declaratively tethers positioned element to an anchor element      | `anchor-name`, `position-anchor`, `anchor-scope`, `position-area`, `anchor()`, `anchor-size()`, `@position-try` | Caret/toolbar-tethered popovers, automatic flip/overflow fallback without JS layout thrashing |
 
 Primary references:
+
 - MDN Popover API: https://developer.mozilla.org/en-US/docs/Web/API/Popover_API
 - MDN Top layer glossary: https://developer.mozilla.org/en-US/docs/Glossary/Top_layer
 - MDN CSS anchor positioning overview: https://developer.mozilla.org/en-US/docs/Web/CSS/Guides/Anchor_positioning

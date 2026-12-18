@@ -3,7 +3,7 @@
 - **Batch**: `21513-b313` (`Track A`, cells `A415`-`A417`)
 - **Primary Source**: https://www.usenix.org/system/files/osdi18-annamalai.pdf
 - **Presentation**: https://www.usenix.org/conference/osdi18/presentation/annamalai
-- **Citation**: Muthukaruppan Annamalai, Kaushik Ravichandran, Harish Srinivas, Igor Zinkovsky, Luning Pan, Tony Savor, David Nagle, and Michael Stumm, *Sharding the Shards: Managing Datastore Locality at Scale with Akkio*, 13th USENIX Symposium on Operating Systems Design and Implementation (OSDI '18).
+- **Citation**: Muthukaruppan Annamalai, Kaushik Ravichandran, Harish Srinivas, Igor Zinkovsky, Luning Pan, Tony Savor, David Nagle, and Michael Stumm, _Sharding the Shards: Managing Datastore Locality at Scale with Akkio_, 13th USENIX Symposium on Operating Systems Design and Implementation (OSDI '18).
 - **Refs**: `#21513`, `#18437`, `#20785`
 
 ## 1. Motivation and the Micro-Shard (u-Shard) Abstraction

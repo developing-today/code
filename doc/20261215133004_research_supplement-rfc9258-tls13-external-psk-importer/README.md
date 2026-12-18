@@ -8,12 +8,12 @@
 
 In TLS 1.3 (RFC 8446), external Pre-Shared Keys (EPSKs) provisioned out of band are bound to a single KDF hash and lack standardized domain separation across protocols or peer roles. RFC 9258 defines an importer interface that derives an Imported PSK (IPSK) from an EPSK and encodes the derivation parameters in a structured `ImportedIdentity` wire identity:
 
-| Field | Purpose and Wire Constraints |
-| --- | --- |
-| `external_identity` | Opaque identifier of the provisioned EPSK. |
-| `context` | Application-supplied binding context; sent in cleartext on the wire unless protected by Encrypted Client Hello (ECH), so it must not carry sensitive data. |
-| `target_protocol` | Target protocol version (for example, `0x0304` for TLS 1.3 / QUICv1); importers MUST NOT derive IPSKs for (D)TLS 1.2 or earlier. |
-| `target_kdf` | Target HKDF algorithm identifier (for example, `HKDF_SHA256 = 0x0001`). |
+| Field               | Purpose and Wire Constraints                                                                                                                               |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `external_identity` | Opaque identifier of the provisioned EPSK.                                                                                                                 |
+| `context`           | Application-supplied binding context; sent in cleartext on the wire unless protected by Encrypted Client Hello (ECH), so it must not carry sensitive data. |
+| `target_protocol`   | Target protocol version (for example, `0x0304` for TLS 1.3 / QUICv1); importers MUST NOT derive IPSKs for (D)TLS 1.2 or earlier.                           |
+| `target_kdf`        | Target HKDF algorithm identifier (for example, `HKDF_SHA256 = 0x0001`).                                                                                    |
 
 ## 2. Hash Discipline and KDF Diversification (`B275`)
 

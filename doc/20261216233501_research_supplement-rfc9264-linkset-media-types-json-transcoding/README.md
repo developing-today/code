@@ -11,9 +11,9 @@
 
 When a resource needs to publish dozens or hundreds of typed web links (RFC 8288), embedding them directly inside HTTP `Link` response headers hits header-size limits and bloats every request. RFC 9264 (published July 2022) solves this by defining standalone representations for sets of links ("link sets") alongside the `linkset` link relation type so HTTP responses can point to an external linkset document.
 
-| Media Type | Format | Primary Use |
-|---|---|---|
-| `application/linkset` | Text format mirroring RFC 8288 HTTP `Link` header field-value syntax. | Lightweight line-oriented serialization and direct compatibility with existing `Link` header parsers. |
+| Media Type                 | Format                                                                   | Primary Use                                                                                                  |
+| -------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `application/linkset`      | Text format mirroring RFC 8288 HTTP `Link` header field-value syntax.    | Lightweight line-oriented serialization and direct compatibility with existing `Link` header parsers.        |
 | `application/linkset+json` | Structured JSON representation (Section 4.2) with JSON-LD compatibility. | Machine-readable API catalogs (such as RFC 9727 `api-catalog`), JSON toolchains, and structured link graphs. |
 
 ## 2. Transcoding and Link Semantics

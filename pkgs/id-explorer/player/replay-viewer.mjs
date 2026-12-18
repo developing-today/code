@@ -32,6 +32,19 @@ function byteLengthOf(value) {
   return utf8.encode(JSON.stringify(value)).length;
 }
 
+function stampByteLength(copy) {
+  copy.byteLength = 0;
+  let len = byteLengthOf(copy);
+  copy.byteLength = len;
+  let exact = byteLengthOf(copy);
+  if (exact !== len) {
+    copy.byteLength = exact;
+    exact = byteLengthOf(copy);
+    copy.byteLength = exact;
+  }
+  return exact;
+}
+
 function safeStorage(getStorage) {
   try {
     return typeof getStorage === "function" ? getStorage() : globalThis.localStorage ?? null;
@@ -98,9 +111,11 @@ function createMemoryRunStore({ maxBytes = RUN_CACHE_MAX_BYTES, maxRuns = RUN_CA
     volatile: true,
     async putRun(record) {
       const copy = structuredClone(record);
-      const bytes = byteLengthOf(copy);
-      copy.byteLength = bytes;
       copy.updatedAt = copy.updatedAt ?? Date.now();
+      const bytes = stampByteLength(copy);
+      if (bytes > maxBytes) {
+        return { stored: false, reason: "exceeds_max_bytes", byteLength: bytes, maxBytes, evictedRunIds: [], evictedUnsyncedCount: 0 };
+      }
       rows.delete(copy.runId);
       const evictedRunIds = [];
       let evictedUnsyncedCount = 0;
@@ -179,9 +194,14 @@ export function createLocalRunStore({
           const store = tx.objectStore(RUN_CACHE_STORE);
           const copy = structuredClone(record);
           copy.updatedAt = copy.updatedAt ?? Date.now();
-          copy.byteLength = byteLengthOf(copy);
+          const bytes = stampByteLength(copy);
+          let result = { stored: true, byteLength: bytes, evictedRunIds: [], evictedUnsyncedCount: 0 };
+          if (bytes > maxBytes) {
+            result = { stored: false, reason: "exceeds_max_bytes", byteLength: bytes, maxBytes, evictedRunIds: [], evictedUnsyncedCount: 0 };
+            resolve(result);
+            return;
+          }
           const allReq = store.getAll();
-          let result = { stored: true, byteLength: copy.byteLength, evictedRunIds: [], evictedUnsyncedCount: 0 };
           allReq.onsuccess = () => {
             const existing = (allReq.result || []).filter((r) => r.runId !== copy.runId);
             let curBytes = existing.reduce((acc, r) => acc + (r.byteLength ?? byteLengthOf(r)), 0);
@@ -190,7 +210,7 @@ export function createLocalRunStore({
               if (Boolean(a.synced) !== Boolean(b.synced)) return a.synced ? -1 : 1;
               return ((a.updatedAt || 0) - (b.updatedAt || 0)) || String(a.runId).localeCompare(String(b.runId));
             });
-            while ((curCount + 1 > maxRuns || curBytes + copy.byteLength > maxBytes) && candidates.length) {
+            while ((curCount + 1 > maxRuns || curBytes + bytes > maxBytes) && candidates.length) {
               const victim = candidates.shift();
               store.delete(victim.runId);
               curCount--;
@@ -305,13 +325,15 @@ export async function measureLocalCache({
   let unsyncedCount = 0, unsyncedBytes = 0;
 
   if (runStore && typeof runStore.stats === "function") {
-    const s = await runStore.stats();
-    runsCount = s.count;
-    runsBytes = s.bytes;
-    syncedCount = s.syncedCount;
-    syncedBytes = s.syncedBytes;
-    unsyncedCount = s.unsyncedCount;
-    unsyncedBytes = s.unsyncedBytes;
+    try {
+      const s = await runStore.stats();
+      runsCount = s.count;
+      runsBytes = s.bytes;
+      syncedCount = s.syncedCount;
+      syncedBytes = s.syncedBytes;
+      unsyncedCount = s.unsyncedCount;
+      unsyncedBytes = s.unsyncedBytes;
+    } catch { /* storage-blocked IndexedDB falls back to zero */ }
   } else {
     const runRows = await withExistingStore(idb, RUN_CACHE_DB, RUN_CACHE_STORE, "readonly", (s) => s.getAll()).catch(() => null);
     if (Array.isArray(runRows)) {
@@ -382,6 +404,8 @@ export async function clearLocalCache({
   runStore = null,
   includeActivity = true,
   confirmFn = null,
+  onBeforeClearCache = null,
+  onAfterClearCache = null,
 } = {}) {
   const before = await measureLocalCache({ idb, storage, runStore });
   if (typeof confirmFn === "function") {
@@ -399,32 +423,46 @@ export async function clearLocalCache({
     if (!ok) return { cleared: false, cancelled: true, before, after: before };
   }
 
-  if (runStore && typeof runStore.clearRuns === "function") {
-    await runStore.clearRuns();
-  } else {
-    await withExistingStore(idb, RUN_CACHE_DB, RUN_CACHE_STORE, "readwrite", (s) => s.clear()).catch(() => null);
+  let activityCleared = false;
+  let verified = false;
+  let after = before;
+  if (includeActivity && typeof onBeforeClearCache === "function") {
+    await onBeforeClearCache();
   }
+  try {
+    if (runStore && typeof runStore.clearRuns === "function") {
+      await runStore.clearRuns().catch(() => null);
+    } else {
+      await withExistingStore(idb, RUN_CACHE_DB, RUN_CACHE_STORE, "readwrite", (s) => s.clear()).catch(() => null);
+    }
 
-  if (includeActivity) {
-    await withExistingStore(idb, ACTIVITY_DB, ACTIVITY_STORE, "readwrite", (s) => s.clear()).catch(() => null);
-    if (storage) {
-      const toRemove = [];
-      for (let i = 0; i < storage.length; i++) {
-        const k = storage.key(i);
-        if (k && k.startsWith(ACTIVITY_LS_PREFIX)) toRemove.push(k);
+    if (includeActivity) {
+      await withExistingStore(idb, ACTIVITY_DB, ACTIVITY_STORE, "readwrite", (s) => s.clear()).catch(() => null);
+      if (storage) {
+        const toRemove = [];
+        for (let i = 0; i < storage.length; i++) {
+          const k = storage.key(i);
+          if (k && k.startsWith(ACTIVITY_LS_PREFIX)) toRemove.push(k);
+        }
+        for (const k of toRemove) storage.removeItem(k);
       }
-      for (const k of toRemove) storage.removeItem(k);
+    }
+
+    after = await measureLocalCache({ idb, storage, runStore });
+    const runsClean = after.runsCount === 0 && after.runsBytes === 0;
+    const activityClean = !includeActivity || (after.activityCount === 0 && after.activityBytes === 0);
+    activityCleared = includeActivity && activityClean;
+    verified = runsClean && activityClean;
+  } finally {
+    if (includeActivity && typeof onAfterClearCache === "function") {
+      await onAfterClearCache({ activityCleared, verified, after });
     }
   }
-
-  const after = await measureLocalCache({ idb, storage, runStore });
-  const runsClean = after.runsCount === 0 && after.runsBytes === 0;
-  const activityClean = !includeActivity || (after.activityCount === 0 && after.activityBytes === 0);
-  const verified = runsClean && activityClean;
   return {
     cleared: verified,
     cancelled: false,
     verified,
+    activityCleared,
     before,
     after,
     formattedAfter: verified ? "0 B verified" : `${formatBytes(after.runsBytes + (includeActivity ? after.activityBytes : 0))} remaining`,
@@ -592,10 +630,16 @@ export function createReplayController(bundle, {
   const snapshots = new Map();
   const views = new Map();
 
-  function pause() {
+  function stopTimer() {
     clearTimeout(timer);
     timer = null;
     playing = false;
+  }
+
+  function pause() {
+    const wasPlaying = playing || timer !== null;
+    stopTimer();
+    if (wasPlaying) emit();
   }
 
   function currentSnapshot() {
@@ -636,7 +680,7 @@ export function createReplayController(bundle, {
   }
 
   function seek(index) {
-    pause();
+    stopTimer();
     if (!frames.length) {
       cursor = 0;
       emit();
@@ -647,7 +691,7 @@ export function createReplayController(bundle, {
   }
 
   function nextTick() {
-    pause();
+    stopTimer();
     if (cursor < frames.length - 1) cursor++;
     emit();
   }
@@ -656,12 +700,17 @@ export function createReplayController(bundle, {
     if ([0.25, 0.5, 1, 2, 4, 8].includes(Number(nextSpeed))) {
       speed = Number(nextSpeed);
       emit();
+      if (playing) {
+        clearTimeout(timer);
+        timer = null;
+        schedule();
+      }
     }
   }
 
   function schedule() {
     if (!playing || cursor >= frames.length - 1) {
-      pause();
+      stopTimer();
       emit();
       return;
     }
@@ -684,7 +733,7 @@ export function createReplayController(bundle, {
   }
 
   function close() {
-    pause();
+    stopTimer();
     snapshots.clear();
     views.clear();
   }
@@ -732,6 +781,8 @@ export function mountReplayPanel({
   getExpectedBuildSha256 = null,
   onReplayModeChange = null,
   onRenderReplayView = null,
+  onBeforeClearCache = null,
+  onAfterClearCache = null,
   includeActivityInClear = true,
   confirmFn = (msg) => globalThis.confirm?.(msg) ?? true,
 } = {}) {
@@ -958,6 +1009,8 @@ export function mountReplayPanel({
         storage,
         includeActivity: includeActivityInClear,
         confirmFn,
+        onBeforeClearCache,
+        onAfterClearCache,
       });
       await refreshCacheMeter();
       if (res.cancelled) {
@@ -1049,10 +1102,33 @@ export function mountReplayPanel({
     }
   }
 
+  let renderedBundleRef = null;
+  let renderedDivergedSeq = null;
+  let timelineButtons = [];
+  let activeTimelineIdx = -1;
+
   function renderTimeline(state) {
     const frames = state.bundle?.frames || [];
-    timelineEl.replaceChildren();
     const divergedSeq = state.verification?.divergedAtSeq ?? null;
+    if (
+      state.bundle === renderedBundleRef &&
+      divergedSeq === renderedDivergedSeq &&
+      frames.length === timelineButtons.length
+    ) {
+      if (activeTimelineIdx >= 0 && timelineButtons[activeTimelineIdx]) {
+        timelineButtons[activeTimelineIdx].removeAttribute?.("aria-current");
+      }
+      if (timelineButtons[state.cursor]) {
+        timelineButtons[state.cursor].setAttribute("aria-current", "step");
+      }
+      activeTimelineIdx = state.cursor;
+      return;
+    }
+    renderedBundleRef = state.bundle;
+    renderedDivergedSeq = divergedSeq;
+    timelineButtons = [];
+    activeTimelineIdx = -1;
+    timelineEl.replaceChildren();
     for (let i = 0; i < frames.length; i++) {
       const f = frames[i];
       const btn = el(doc, "button", "replay-event");
@@ -1060,9 +1136,13 @@ export function mountReplayPanel({
       const label = `#${f.seq} · ${f.kind}${f.mode ? " (" + f.mode + ")" : ""}${f.offline ? " *" : ""}`;
       const meta = `+${f.dtMs}ms · seat ${f.seat}${f.stateHash ? " · " + f.stateHash.slice(0, 8) : ""}`;
       btn.append(el(doc, "span", "", label), el(doc, "small", "", meta));
-      if (i === state.cursor) btn.setAttribute("aria-current", "step");
+      if (i === state.cursor) {
+        btn.setAttribute("aria-current", "step");
+        activeTimelineIdx = i;
+      }
       if (divergedSeq === f.seq) btn.dataset.diverged = "1";
       btn.onclick = () => controller?.seek(i);
+      timelineButtons.push(btn);
       timelineEl.append(btn);
     }
   }
@@ -1080,8 +1160,18 @@ export function mountReplayPanel({
 
   async function openBundle(bundle, { enterPlayerReplay = !standaloneRoot, autoVerify = true } = {}) {
     const resolvedDeps = await resolveDeps(deps);
+    const structural = await resolvedDeps.verifyRunTranscript(bundle, { yieldAsync: false });
+    if (!structural.ok) {
+      statusEl.dataset.verifyState = "error";
+      statusEl.textContent = "Could not open replay: " + (structural.error || structural.status);
+      return structural;
+    }
     controller?.close();
     activeViewerBundle = bundle;
+    renderedBundleRef = null;
+    renderedDivergedSeq = null;
+    timelineButtons = [];
+    activeTimelineIdx = -1;
     if (enterPlayerReplay && !standaloneRoot) {
       inReplayMode = true;
       onReplayModeChange?.(true);
@@ -1257,9 +1347,22 @@ export function mountReplayPanel({
       if (bundle.frames.at(-1)?.kind !== "end") {
         throw new Error("Finish or restart the run before verifying on server.");
       }
-      await syncClient.uploadBundle(bundle);
+      const up = await syncClient.uploadBundle(bundle);
+      if (!up.ok) {
+        statusEl.dataset.verifyState = "error";
+        statusEl.textContent = up.data?.error || `Server rejected upload (${up.status})`;
+        return;
+      }
       const res = await syncClient.verifyRun(bundle.header.runId);
-      statusEl.dataset.verifyState = res.ok && res.data?.ok ? "verified" : "diverged";
+      const isVerified = Boolean(res.ok && res.data?.verified === true);
+      const isOkUnverified = Boolean(res.ok && res.data?.ok === true && !isVerified);
+      statusEl.dataset.verifyState = isVerified
+        ? "verified"
+        : isOkUnverified
+          ? "ok"
+          : res.data?.status === "diverged"
+            ? "diverged"
+            : "error";
       statusEl.textContent = res.ok
         ? `Server verification: ${res.data?.status} (${res.data?.trust})`
         : res.data?.error || `Server rejected run (${res.status})`;

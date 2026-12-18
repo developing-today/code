@@ -16,13 +16,14 @@ context -- with strict size limits and trust-boundary privacy rules.
 
 ## 2. Header Contracts, Mutation Rules & Limits (`G67`)
 
-| Header | Purpose & Format | Normative Propagation Rules |
-| --- | --- | --- |
-| **`traceparent`** | Fixed-length trace position: `version-trace_id-parent_id-trace_flags` (e.g., `00-<32hex>-<16hex>-01`) | Forwarders MUST preserve unchanged; participants MUST update `parent-id` to the current span ID and reflect recording in the `sampled` flag; invalid `traceparent` requires starting a new trace and dropping `tracestate` |
-| **`tracestate`** | Comma-separated vendor-specific `key=value` list extending `traceparent` | Modified or newly added vendor keys MUST be moved to the leftmost position; participants SHOULD NOT delete other vendors' keys; malformed `tracestate` MUST NOT invalidate `traceparent` |
-| **`baggage`** | Independent application key-value pairs with optional `;property` metadata (percent-encoded in HTTP/gRPC) | Platforms MUST propagate all list-members when total count `<= 64` members AND combined size `<= 8192` bytes; MUST NOT emit partial truncated members |
+| Header            | Purpose & Format                                                                                          | Normative Propagation Rules                                                                                                                                                                                                |
+| ----------------- | --------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`traceparent`** | Fixed-length trace position: `version-trace_id-parent_id-trace_flags` (e.g., `00-<32hex>-<16hex>-01`)     | Forwarders MUST preserve unchanged; participants MUST update `parent-id` to the current span ID and reflect recording in the `sampled` flag; invalid `traceparent` requires starting a new trace and dropping `tracestate` |
+| **`tracestate`**  | Comma-separated vendor-specific `key=value` list extending `traceparent`                                  | Modified or newly added vendor keys MUST be moved to the leftmost position; participants SHOULD NOT delete other vendors' keys; malformed `tracestate` MUST NOT invalidate `traceparent`                                   |
+| **`baggage`**     | Independent application key-value pairs with optional `;property` metadata (percent-encoded in HTTP/gRPC) | Platforms MUST propagate all list-members when total count `<= 64` members AND combined size `<= 8192` bytes; MUST NOT emit partial truncated members                                                                      |
 
 Primary references:
+
 - W3C Recommendation -- Trace Context (`traceparent` & `tracestate`): https://www.w3.org/TR/trace-context/
 - W3C Specification -- Propagation Format for Distributed Context (Baggage): https://www.w3.org/TR/baggage/
 

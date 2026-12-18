@@ -24,7 +24,7 @@ Before `pg_rewind` can operate on a target cluster:
 
 - **What Is Copied**:
   - Only relation blocks modified on the target after divergence are overwritten from the source (`--source-pgdata` for an offline source directory, or `--source-server` for a live source instance).
-  - WAL segments *prior* to divergence are **not** copied; WAL segments generated *after* divergence are copied in full, along with all non-relation and configuration files.
+  - WAL segments _prior_ to divergence are **not** copied; WAL segments generated _after_ divergence are copied in full, along with all non-relation and configuration files.
 - **WAL Replay Is Required After Rewind**: Immediately after `pg_rewind` finishes, the target data directory is analogous to an unrecovered base backup. When the target starts again, PostgreSQL enters archive recovery and replays all source WAL from the last checkpoint before divergence to reach a consistent state. If any required source WAL was already removed from the source, configure `recovery.signal` and `restore_command` before starting the target.
 - **Operational Flags**:
   - `-P` / `--progress`: Prints approximate transfer progress.

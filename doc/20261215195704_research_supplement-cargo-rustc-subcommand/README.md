@@ -5,17 +5,17 @@
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
   - The Cargo Book, `cargo rustc`: https://doc.rust-lang.org/cargo/commands/cargo-rustc.html
-  - The Cargo Book, *Environment Variables* (`RUSTFLAGS`): https://doc.rust-lang.org/cargo/reference/environment-variables.html
-  - The Cargo Book, *Configuration* (`build.rustflags`): https://doc.rust-lang.org/cargo/reference/config.html
+  - The Cargo Book, _Environment Variables_ (`RUSTFLAGS`): https://doc.rust-lang.org/cargo/reference/environment-variables.html
+  - The Cargo Book, _Configuration_ (`build.rustflags`): https://doc.rust-lang.org/cargo/reference/config.html
 
 ## 1. Final-Crate Forwarding vs. `RUSTFLAGS` (I289)
 
 `cargo rustc [options] [-- args]` compiles the selected target of the current package (or `-p <pkg>`) along with all of its dependencies, passing any trailing `[-- args]` **exclusively to the final `rustc` invocation** for that target:
 
-| Mechanism | Scope of `rustc` Flags | Cache Invalidation Impact |
-| :--- | :--- | :--- |
-| `cargo rustc -- <args>` | Applied **only** to the final target crate invocation; Cargo still passes required flags like `-L`, `--extern`, and `--crate-type`. | Dependencies are not recompiled when trailing `<args>` change. |
-| `RUSTFLAGS` env var / `build.rustflags` | Applied to **all** compiler invocations spawned by Cargo (including dependencies). | Changing flags rebuilds the entire dependency graph. |
+| Mechanism                               | Scope of `rustc` Flags                                                                                                              | Cache Invalidation Impact                                      |
+| :-------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------- |
+| `cargo rustc -- <args>`                 | Applied **only** to the final target crate invocation; Cargo still passes required flags like `-L`, `--extern`, and `--crate-type`. | Dependencies are not recompiled when trailing `<args>` change. |
+| `RUSTFLAGS` env var / `build.rustflags` | Applied to **all** compiler invocations spawned by Cargo (including dependencies).                                                  | Changing flags rebuilds the entire dependency graph.           |
 
 ## 2. Single-Target Requirement and `--crate-type` Overrides (I290)
 

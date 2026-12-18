@@ -16,7 +16,6 @@ const between=(n,l,h)=>Number.isInteger(n)&&n>=l&&n<=h;
 const tuples=(a,count)=>Array.isArray(a)?a.slice(0,64).filter(v=>
   Array.isArray(v)&&v.length>=count&&v.slice(0,count).every(Number.isFinite)
 ).map(v=>v.slice(0,count).map(finite)):[];
-const captions=new Set(["Restart","Action",...Object.values(controls).flatMap(keys=>Object.values(keys))]);
 
 // Convert known controls immediately. A text command that happens to be
 // valid elsewhere has no meaning here. Copy only bounded numeric coordinates.
@@ -90,6 +89,104 @@ export function boardFor(id,s){
   return {rows:rows.map(line=>line.join(""))};
 }
 
+// Rebuild generic actions and known game commands, never saved payloads.
+// Both the one-use handoff and a durable device copy are untrusted.
+function projected(id,frames) {
+  if(!Array.isArray(frames)||!frames.length||frames.length>maxEvents)throw Error();
+  const names=new Set(Object.hasOwn(controls,id)?["Restart","Action",...Object.values(controls[id])]:["Action"]);
+  let last=0;
+  return frames.map(v=>{
+    if(!eventKinds.has(v.kind)||!between(v.at,last,Number.MAX_SAFE_INTEGER)||!Array.isArray(v.inputs))throw Error();
+    last=v.at;
+    const inputs=v.inputs.slice(0,16).map(m=>{
+      if(names.has(m))return m;
+      const coord=typeof m==="string"&&m.length<18&&/^(Steer|Court) (-?\d{1,2}),(-?\d{1,2})$/.exec(m);
+      if(!coord)return "Action";
+      const [,type,x,y]=coord;
+      return actionFor(id,JSON.stringify(type==="Court"?{type:"pointer",x:+x,y:+y}:{cap:"steer",dx:+x,dy:+y}));
+    });
+    return {kind:v.kind,at:v.at,paused:!!v.paused,seat:between(v.seat,1,8)?v.seat:1,
+      interval:between(v.interval,1,2147483647)?v.interval:0,inputs,score:finite(v.score),
+      board:v.board?geometry(id,v.board,boardFor(id,v.board)):null};
+  });
+}
+
+// Dedicated store. No synchronization with progress, exports, or backup queues.
+// Compare-and-write inside one transaction also fences stale confirmations.
+function clipStore(key,active,change) {
+  return new Promise((resolve,reject)=>{
+    const request=indexedDB.open("id-solo-replays",1);
+    let blocked=false;
+    request.onupgradeneeded=()=>request.result.createObjectStore("clips");
+    request.onerror=request.onblocked=()=>{blocked=true;reject(Error())};
+    request.onsuccess=()=>{
+      const db=request.result;
+      try{
+        if(blocked||!active())throw Error();
+        const tx=db.transaction("clips",change?"readwrite":"readonly");
+        const rows=tx.objectStore("clips"),read=rows.get(key);
+        let conflict=false;
+        tx.onabort=()=>reject(Error());
+        tx.oncomplete=()=>resolve(change?!conflict:read.result);
+        if(change)read.onsuccess=()=>{
+          if(!active()){tx.abort();return}
+          if(read.result!==change.previous){conflict=true;return}
+          if(change.next===undefined)rows.delete(key);
+          else rows.put(change.next,key);
+        };
+      }catch(e){reject(e)}
+      finally{db.close()}
+    };
+  });
+}
+
+// Only the host passes a verified, opaque player ID and the actual WASM bytes.
+// An unresolved profile must never fall through to a shared "local" key.
+export function deviceClips({id,account,version,bytes,verify},store=clipStore) {
+  if(typeof account!=="string"||!/^u-[a-f0-9]{64}$/.test(account)||typeof id!=="string"||id==="chip8"||
+      !/^[a-z0-9][a-z0-9-]{0,79}$/.test(id)||typeof version!=="string"||!version.length||
+      version.length>128||!bytes?.byteLength||typeof verify!=="function")return null;
+  let key;
+  async function current(active) {
+    if(!active()||(await verify())!==account||!active())throw Error();
+  }
+  async function locate(active) {
+    if(!key){
+      const hash=new Uint8Array(await crypto.subtle.digest("SHA-256",bytes));
+      key=[account,id,version,Array.from(hash,v=>v.toString(16).padStart(2,"0")).join("")];
+    }
+    await current(active);
+    return key;
+  }
+  return {
+    async save(active,frames,partial){
+      const slot=await locate(active);
+      const data=JSON.stringify({slot,partial:partial===true,at:Date.now(),frames:projected(id,frames)});
+      if(data.length>maxChars+1024)throw Error();
+      return store(slot,active,{previous:undefined,next:data});
+    },
+    async read(active){
+      const slot=await locate(active);
+      const raw=await store(slot,active);
+      await current(active);
+      if(raw===undefined)return null;
+      if(typeof raw!=="string"||raw.length>maxChars+1024)throw Error();
+      const value=JSON.parse(raw);
+      if(JSON.stringify(value.slot)!==JSON.stringify(slot)||!between(value.at,0,8640000000000000)||
+        typeof value.partial!=="boolean")throw Error();
+      return {frames:projected(id,value.frames),partial:value.partial,at:value.at};
+    },
+    async erase(active,approve){
+      const slot=await locate(active);
+      const previous=await store(slot,active);
+      if(previous===undefined)return "empty";
+      if(!active()||!approve())return "cancel";
+      await current(active);
+      return await store(slot,active,{previous})?"deleted":"changed";
+    },
+  };
+}
+
 export function createTrail(id,clock=()=>performance.now()){
   let started=0,size=0,recording=false,reason="",pending=[],frames=[];
   function stop(message){recording=false;pending=[];reason=message}
@@ -129,16 +226,7 @@ export function createTrail(id,clock=()=>performance.now()){
       const value=JSON.parse(raw);
       if(!Number.isSafeInteger(value.at)||value.at>now||now-value.at>90000||
         !Array.isArray(value.frames)||value.frames.length>maxEvents||value.frames.at(-1)?.kind!=="restart")return;
-      // Untrusted tab storage is display-only. Re-project through the same
-      // numeric allowlist and rebuild the board without guest execution.
-      const clean=value.frames.map(v=>{
-        if(!eventKinds.has(v.kind)||!between(v.at,0,Number.MAX_SAFE_INTEGER)||!Array.isArray(v.inputs))throw Error();
-        const inputs=v.inputs.slice(0,16).map(m=>captions.has(m)||
-          (typeof m==="string"&&/^(Steer|Court) -?\d{1,2},-?\d{1,2}$/.test(m))?m:"Action");
-        return {kind:v.kind,at:v.at,paused:!!v.paused,seat:between(v.seat,1,8)?v.seat:1,
-          interval:between(v.interval,1,2147483647)?v.interval:0,score:finite(v.score),inputs,
-          board:v.board?geometry(id,v.board,boardFor(id,v.board)):null};
-      });
+      const clean=projected(id,value.frames);
       clear();frames=clean;stop("Previous run");
     }catch{clear()}
   }
@@ -146,11 +234,12 @@ export function createTrail(id,clock=()=>performance.now()){
     get frames(){return frames},get reason(){return reason}};
 }
 
-export function mountTrail({id,after,source,scope,illustrate,suspend}){
+export function mountTrail({id,after,source,scope,illustrate,suspend,device}){
   if(id==="chip8")return;
   const clip=createTrail(id);
-  const storageKey="id-game-restart/v1/"+scope+"/"+id;
-  const canCarry=scope!=="unverified";
+  const shelf=device&&deviceClips({...device,id});
+  const storageKey="id-game-restart/v2/"+scope+"/"+id;
+  const canCarry=typeof scope==="string"&&!scope.startsWith("unverified");
   if(canCarry)try{clip.consume(sessionStorage,storageKey,Date.now())}catch{}
   const node=(parent,name,text)=>{
     const el=document.createElement(name);
@@ -168,7 +257,7 @@ export function mountTrail({id,after,source,scope,illustrate,suspend}){
   after.after(host);
   const title=node(host,"summary");
   node(host,"p",(visual.has(id)?"Replay board positions and controls. ":"Review a timeline of actions and clock events. ")+
-    "Local play only. Recording stays in this tab. Restart keeps it briefly across reload. No uploads or typed messages.");
+    "Solo play only. Record in this tab. Restart keeps a clip briefly across reload. No uploads or typed messages.");
   const controls=node(host,"div");
   controls.className="row";
   const toggle=button(controls,"Record",()=>{
@@ -182,9 +271,22 @@ export function mountTrail({id,after,source,scope,illustrate,suspend}){
     frame(current.paused?"record":"start");
     refresh();
   });
-  const review=button(controls,"Review",show);
+  const review=button(controls,"Review",()=>show());
   const remove=button(controls,"Clear clip",clear);
   const note=node(host,"small");
+  let epoch=0,busy=false,save,watch,erase,notice;
+  if(shelf){
+    node(host,"p","Keep one replay on this device for this ID and game build. Other people using this browser profile may see it. Clear clip leaves the saved replay intact.");
+    const library=node(host,"div");
+    library.className="row";
+    save=button(library,"Save to device",()=>libraryAction("save"));
+    watch=button(library,"Watch saved",()=>libraryAction("watch"));
+    erase=button(library,"Delete saved",()=>libraryAction("delete"));
+    notice=node(host,"div");
+    notice.setAttribute("role","status");
+    document.addEventListener("visibilitychange",()=>{if(document.hidden)invalidate()});
+    window.addEventListener("pagehide",invalidate);
+  }
   const dialog=node(host,"dialog");
   dialog.style.cssText="width:min(94vw,590px);max-height:90dvh;overflow:auto;border:1px solid #6076a4;border-radius:14px;padding:14px;background:#112239;color:#ffeec9";
   dialog.setAttribute("aria-label","Game replay");
@@ -192,13 +294,57 @@ export function mountTrail({id,after,source,scope,illustrate,suspend}){
   function refresh(){
     title.textContent=clip.recording?"● Recording · Game replay":"Game replay";
     toggle.textContent=clip.recording?"Stop":clip.frames.length?"Replace clip":"Record";
-    review.disabled=!clip.frames.length;
-    remove.disabled=!clip.recording&&!clip.frames.length;
-    note.textContent=[clip.reason,clip.frames.length?clip.frames.length+" events":"",clip.recording?"4,096 events or 1.5 MB maximum":""].filter(Boolean).join(" · ");
+    toggle.disabled=busy;
+    review.disabled=busy||!clip.frames.length;
+    if(shelf){
+      watch.disabled=erase.disabled=busy||clip.recording;
+      // A previous page's one-time restart data has no authenticated
+      // binary fingerprint. Never attribute it to this build.
+      save.disabled=watch.disabled||!clip.frames.length||clip.reason==="Previous run";
+    }
+    remove.disabled=busy||(!clip.recording&&!clip.frames.length);
+    note.textContent=[clip.reason==="Previous run"?"Previous run · temporary":clip.reason,clip.frames.length?clip.frames.length+" events":"",clip.recording?"4,096 events or 1.5 MB maximum":""].filter(Boolean).join(" · ");
   }
-  function clear(){
+  function invalidate(){
+    epoch++;busy=false;
+    if(notice)notice.textContent="";
     if(dialog.open)dialog.close();
     cancel();
+    refresh();
+  }
+  async function libraryAction(op){
+    if(busy||clip.recording||dialog.open)return;
+    const token=++epoch,app=source().app;
+    const active=()=>token===epoch&&!document.hidden&&!host.hidden&&source().available&&app===source().app;
+    if(!active()||(op==="save"&&save.disabled))return;
+    busy=true;refresh();
+    notice.textContent="Checking ID…";
+    try{
+      let message;
+      if(op==="save"){
+        const saved=await shelf.save(active,clip.frames,clip.reason.includes("partial"));
+        message=saved?"Saved on this device.":"A replay is already saved. Delete it first to keep another.";
+      }else if(op==="watch"){
+        const copy=await shelf.read(active);
+        if(!active())return;
+        message=copy?"Saved "+new Date(copy.at).toLocaleString():"No replay saved for this build.";
+        if(copy)show(copy.frames,copy.partial?"Saved replay · partial clip":"Saved replay");
+      }else{
+        const status=await shelf.erase(active,()=>window.confirm("Delete the saved replay for this ID and game build? The current clip will stay in this tab."));
+        message={deleted:"Saved replay deleted.",empty:"No replay saved for this build.",cancel:"Kept saved replay.",changed:"Another tab changed the replay. Review it before deleting."}[status];
+      }
+      if(active())notice.textContent=message;
+    }catch{
+      if(active())notice.textContent="Replay unavailable. Check your ID and browser storage. Your current clip is unchanged.";
+    }finally{
+      if(token===epoch){
+        if(!active())notice.textContent="";
+        busy=false;refresh();
+      }
+    }
+  }
+  function clear(){
+    invalidate();
     clip.clear();owner=null;
     if(canCarry)try{sessionStorage.removeItem(storageKey)}catch{}
     refresh();
@@ -235,11 +381,11 @@ export function mountTrail({id,after,source,scope,illustrate,suspend}){
     stop("restart");
     if(canCarry)try{clip.handoff(sessionStorage,storageKey,Date.now())}catch{}
   }
-  function show(){
-    if(!source().available||!clip.frames.length||dialog.open)return;
+  function show(saved,heading="Game replay"){
+    if(!source().available||!(saved||clip.frames.length)||dialog.open)return;
     stop("stop");
     suspend(true);
-    const rows=clip.frames;
+    const rows=saved??clip.frames;
     let i=0,timer,playing=false,closed=false;
     cancel=()=>{
       if(closed)return;
@@ -251,7 +397,7 @@ export function mountTrail({id,after,source,scope,illustrate,suspend}){
     dialog.onclose=cancel;
     try{
       button(dialog,"Close",()=>dialog.close());
-      node(dialog,"h3","Game replay");
+      node(dialog,"h3",heading);
       const stage=node(dialog,"div");
       const info=node(dialog,"p");
       const range=node(dialog,"input");
@@ -313,8 +459,9 @@ export function mountTrail({id,after,source,scope,illustrate,suspend}){
   }
   refresh();
   return {
+    get recording(){return clip.recording},
     frame,clock,restart,clear,accept:clip.accept,
     sourceChanged(app){if(clip.recording&&owner!==app)stop("restore")},
-    paired(on){if(on)stop("interrupted");host.hidden=on},
+    paired(on){if(on){invalidate();stop("interrupted")}host.hidden=on},
   };
 }

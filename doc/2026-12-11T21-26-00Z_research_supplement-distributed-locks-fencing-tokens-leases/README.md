@@ -37,12 +37,12 @@ For most user-facing API mutations and sync pushes, holding a distributed lock a
 
 ## 3. Design Implications for ID
 
-| Coordination Need | Recommended Pattern for ID | Guardrail |
-| :--- | :--- | :--- |
-| Document / metadata writes | OCC via content hash / version CAS (`If-Match`) or CRDT merge | Avoid distributed locks on interactive user write paths |
-| Retriable API / webhook mutations | `Idempotency-Key` stored in the same transaction as the mutation | Reject key reuse with mismatched payload hash (`422`) |
-| Single-writer background jobs | Lease with monotonic `epoch` + storage-side `WHERE epoch = ?` check | Never rely on client-side TTL clocks alone for safety |
-| Efficiency-only dedupe | Best-effort lease / claim doc with automatic expiry | Design task body to be idempotent if two workers briefly overlap |
+| Coordination Need                 | Recommended Pattern for ID                                          | Guardrail                                                        |
+| :-------------------------------- | :------------------------------------------------------------------ | :--------------------------------------------------------------- |
+| Document / metadata writes        | OCC via content hash / version CAS (`If-Match`) or CRDT merge       | Avoid distributed locks on interactive user write paths          |
+| Retriable API / webhook mutations | `Idempotency-Key` stored in the same transaction as the mutation    | Reject key reuse with mismatched payload hash (`422`)            |
+| Single-writer background jobs     | Lease with monotonic `epoch` + storage-side `WHERE epoch = ?` check | Never rely on client-side TTL clocks alone for safety            |
+| Efficiency-only dedupe            | Best-effort lease / claim doc with automatic expiry                 | Design task body to be idempotent if two workers briefly overlap |
 
 ## 4. Open Questions and Follow-Up Hooks
 

@@ -24,6 +24,7 @@ RFC 8018 (January 2017, PKCS #5 v2.1) standardizes password-based key derivation
 ## 4. ASN.1 `PBKDF2-params` Structure
 
 `PBKDF2-params` encodes:
+
 - `salt`: Either an explicit `OCTET STRING` or an `AlgorithmIdentifier` (`PBKDF2-SaltSources`).
 - `iterationCount`: Positive integer `c` (implementations should enforce sensible lower and upper bounds to prevent DoS from maliciously huge counts).
 - `keyLength`: Optional octet length `dkLen` (often omitted when implied by a fixed-key-size cipher in PBES2, but required for variable-key-size schemes like PBMAC1).

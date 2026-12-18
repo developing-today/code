@@ -17,15 +17,16 @@ RFC 7240 standardizes the `Prefer` request header and the optional
 
 ## 2. Standard Preferences & `Preference-Applied` Semantics (`C82`)
 
-| Preference Token | Client Intent | Server Response Pattern |
-| --- | --- | --- |
-| **`respond-async`** | Client prefers asynchronous processing over blocking until completion | Server MAY return `202 Accepted` with a status/monitor URL (`Location`) instead of blocking |
-| **`return=minimal`** | Client prefers a minimal response (e.g., `204 No Content`) after a state-changing request | Avoids serializing and transmitting full resource bodies on `PUT`/`PATCH`/`POST` |
-| **`return=representation`** | Client prefers the full updated resource representation in the response body | Saves a follow-up `GET` round-trip when the client needs server-computed fields |
-| **`wait=<delta-seconds>`** | Upper bound (seconds) the client is willing to wait before an async or fallback response | Often combined with `respond-async` (`Prefer: respond-async, wait=10`) |
-| **`handling=strict` / `handling=lenient`** | Advises whether the server should reject minor syntactic/semantic issues or process them leniently | Useful for API migrations and schema-validation strictness toggles |
+| Preference Token                           | Client Intent                                                                                      | Server Response Pattern                                                                     |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| **`respond-async`**                        | Client prefers asynchronous processing over blocking until completion                              | Server MAY return `202 Accepted` with a status/monitor URL (`Location`) instead of blocking |
+| **`return=minimal`**                       | Client prefers a minimal response (e.g., `204 No Content`) after a state-changing request          | Avoids serializing and transmitting full resource bodies on `PUT`/`PATCH`/`POST`            |
+| **`return=representation`**                | Client prefers the full updated resource representation in the response body                       | Saves a follow-up `GET` round-trip when the client needs server-computed fields             |
+| **`wait=<delta-seconds>`**                 | Upper bound (seconds) the client is willing to wait before an async or fallback response           | Often combined with `respond-async` (`Prefer: respond-async, wait=10`)                      |
+| **`handling=strict` / `handling=lenient`** | Advises whether the server should reject minor syntactic/semantic issues or process them leniently | Useful for API migrations and schema-validation strictness toggles                          |
 
 Core RFC 7240 rules:
+
 - **Optional Honor**: Servers MAY ignore any `Prefer` token they do not
   recognize or choose not to honor; unlike `Expect`, an unrecognized preference
   MUST NOT trigger a `417` error.
@@ -35,6 +36,7 @@ Core RFC 7240 rules:
   or `return=representation`).
 
 Primary references:
+
 - RFC 7240 -- Prefer Header for HTTP (J. Snell, June 2014): https://www.rfc-editor.org/info/rfc7240/
 
 ## 3. Common API Design Pitfalls (`C83`)

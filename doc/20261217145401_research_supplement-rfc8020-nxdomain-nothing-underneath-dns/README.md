@@ -3,7 +3,7 @@
 - **Story / Refs**: `developing-today/code#21513`, `Refs #18437`, `Refs #20785`
 - **Track / Cells**: Track E (`E400`-`E402`)
 - **Primary Source**:
-  - S. Bortzmeyer & S. Huque, *NXDOMAIN: There Really Is Nothing Underneath*, IETF Proposed Standard, RFC 8020 (November 2016; updates RFC 1034 and RFC 2308): https://www.rfc-editor.org/info/rfc8020
+  - S. Bortzmeyer & S. Huque, _NXDOMAIN: There Really Is Nothing Underneath_, IETF Proposed Standard, RFC 8020 (November 2016; updates RFC 1034 and RFC 2308): https://www.rfc-editor.org/info/rfc8020
 
 ## 1. Core Normative Clarification (Updates RFC 1034 & RFC 2308)
 

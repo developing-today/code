@@ -375,3 +375,156 @@ test("Oracle: export/reimport (.idrun.json, .idpack, bundle.html, id.live.v1) pr
   const fromLive = fromLiveV1(live);
   assert.equal(fromLive.header.appId, "driftline");
 });
+
+test("Oracle: Iteration 2 security & parity regressions (Sec #1, BUG-1, BUG-2, BUG-3, F-07, toSuperSdkV1, sendHostEvent)", async () => {
+  const wasmBytes = buildSyntheticRocWasmBytes();
+  const sha = await computeWasmSha256(wasmBytes);
+  const createGuest = (seed) => WebWasmApp.instantiate(wasmBytes, seed);
+
+  // Sec #1: stripped stateHash refused when requireCheckpoints !== false
+  const g1 = await createGuest(42n);
+  const s1 = new RunSession({ appId: "synth-wasm", buildSha256: sha, seed: 42n, checkpointStride: 1, guest: g1 });
+  s1.start();
+  s1.input("move", { seat: 1 });
+  s1.end();
+  const stripped = s1.exportBundle();
+  for (const f of stripped.frames) delete f.stateHash;
+  const noCkpt = await verifyRunTranscript(stripped, { createGuest, expectedBuildSha256: sha });
+  assert.equal(noCkpt.ok, false);
+  assert.equal(noCkpt.status, "missing_checkpoint");
+
+  // Sec #1: restoredFromSnapshot marks continuation unverified
+  const snapBundle = s1.exportBundle();
+  snapBundle.frames[0].payload.restoredFromSnapshot = true;
+  const snapRes = await verifyRunTranscript(snapBundle, { createGuest, expectedBuildSha256: sha });
+  assert.equal(snapRes.ok, true);
+  assert.equal(snapRes.verified, false);
+  assert.equal(snapRes.status, "restored_snapshot_continuation");
+
+  // BUG-1: fromLiveV1 -> verifyRunTranscript (3-action & restart) + input({ text, extra })
+  const liveGuest = await createGuest(9n);
+  const sExtra = new RunSession({ appId: "synth-wasm", buildSha256: sha, seed: 9n, checkpointStride: 1, guest: liveGuest });
+  sExtra.start();
+  sExtra.input({ text: "hello", extra: 1 }, { seat: 1 });
+  sExtra.end();
+  const extraVerify = await verifyRunTranscript(sExtra.exportBundle(), { createGuest, expectedBuildSha256: sha });
+  assert.equal(extraVerify.ok, true, extraVerify.error);
+  assert.equal(extraVerify.verified, true);
+
+  const gLive = await createGuest(12n);
+  const sLive = new RunSession({ appId: "synth-wasm", buildSha256: sha, seed: 12n, settings: { hz: 25 }, checkpointStride: 1, guest: gLive });
+  sLive.start();
+  sLive.input("a", { seat: 1 });
+  sLive.input("b", { seat: 1 });
+  sLive.input("c", { seat: 1 });
+  sLive.end();
+  const live3 = toLiveV1(sLive.exportBundle(), () => "snap");
+  const fromLive3 = fromLiveV1(live3);
+  assert.equal(fromLive3.frames.some((f) => "liveActionIndex" in (f.payload ?? {})), false);
+  const live3Verify = await verifyRunTranscript(fromLive3);
+  assert.equal(live3Verify.ok, true, live3Verify.error);
+
+  const sdkRun = createRun(rallyGame, { id: "sdk-paused-restart", seed: 7, settings: {} });
+  sdkRun.pause();
+  sdkRun.nextTick();
+  sdkRun.restart(8);
+  sdkRun.end();
+  const fromSdk = fromSuperSdkV1(sdkRun.export());
+  fromSdk.frames.find((f) => f.kind === "restart").payload.paused = true;
+  const backSdk = toSuperSdkV1(fromSdk, () => rallyGame.init(7, {}));
+  const restartFrame = backSdk.frames.find((f) => f.type === "restart");
+  assert.equal(restartFrame.mode, "paused");
+
+  // Missing sendHostEvent guard on RunSession.tick / hostEvent
+  let updates = 0;
+  const minimalGuest = {
+    update() { updates++; },
+    snapshot() { return JSON.stringify({ updates }); },
+  };
+  const sMin = new RunSession({ appId: "minimal", buildSha256: sha, seed: 1n, guest: minimalGuest });
+  sMin.start();
+  sMin.hostEvent({ cap: "players", event: "joined" });
+  sMin.tick({ interval: 16, mode: "play", now: sMin.header.startedAt + 16 });
+  sMin.end();
+  assert.equal(sMin.frames.length, 4);
+
+  // BUG-2: dtMs tamper, monotonic +1ms nowMs tamper, payload.now mismatch, unhashed setting frame
+  const gClock = await createGuest(55n);
+  const sClock = new RunSession({ appId: "synth-wasm", buildSha256: sha, seed: 55n, checkpointStride: 1, guest: gClock });
+  const t0 = sClock.header.startedAt;
+  sClock.start({ nowMs: t0 });
+  sClock.tick({ interval: 16, mode: "play", now: t0 + 16 });
+  sClock.end({ nowMs: t0 + 32 });
+
+  const badDt = sClock.exportBundle();
+  badDt.frames[1].dtMs = 9999;
+  assert.equal((await verifyRunTranscript(badDt, { createGuest, expectedBuildSha256: sha })).status, "clock_mismatch");
+
+  const badNow = sClock.exportBundle();
+  badNow.frames[1].nowMs = t0 + 17;
+  assert.equal((await verifyRunTranscript(badNow, { createGuest, expectedBuildSha256: sha })).status, "clock_mismatch");
+
+  const badPayloadNow = sClock.exportBundle();
+  badPayloadNow.frames[1].payload.now = t0 + 99;
+  assert.equal((await verifyRunTranscript(badPayloadNow, { createGuest, expectedBuildSha256: sha })).status, "clock_mismatch");
+
+  const noSetHash = sClock.exportBundle();
+  noSetHash.frames.splice(1, 0, {
+    seq: 2,
+    kind: "setting",
+    dtMs: 0,
+    nowMs: t0,
+    seat: 1,
+    offline: false,
+    payload: { settings: { x: 1 } },
+  });
+  for (let i = 0; i < noSetHash.frames.length; i++) noSetHash.frames[i].seq = i + 1;
+  assert.equal((await verifyRunTranscript(noSetHash, { createGuest, expectedBuildSha256: sha })).status, "settings_hash_mismatch");
+
+  const noSetCkpt = sClock.exportBundle();
+  noSetCkpt.frames.splice(1, 0, {
+    seq: 2,
+    kind: "setting",
+    dtMs: 0,
+    nowMs: t0,
+    seat: 1,
+    offline: false,
+    payload: { settings: { x: 1 }, settingsHash: hashSettingsSync({ x: 1 }) },
+  });
+  for (let i = 0; i < noSetCkpt.frames.length; i++) noSetCkpt.frames[i].seq = i + 1;
+  assert.equal((await verifyRunTranscript(noSetCkpt, { createGuest, expectedBuildSha256: sha })).status, "missing_checkpoint");
+
+  // BUG-3 & F-07 part 1: __proto__, extra envelope/header keys, unsigned summary, non-array .idpack frames, empty frames: []
+  const validJson = JSON.parse(exportRunJson(sClock.exportBundle()));
+  const protoText = exportRunJson(sClock.exportBundle()).replace('"settings":{}', '"settings":{"__proto__":{"polluted":true}}');
+  assert.throws(() => reimportRunBundle(protoText), /Forbidden|__proto__|unsafe/i);
+
+  const extraEnv = { ...validJson, extraRoot: 1 };
+  assert.throws(() => reimportRunBundle(JSON.stringify(extraEnv)), /Unexpected/);
+
+  const extraHdr = structuredClone(validJson);
+  extraHdr.header.sneaky = true;
+  assert.throws(() => reimportRunBundle(JSON.stringify(extraHdr)), /Unexpected/);
+
+  const forgedSummary = structuredClone(validJson);
+  forgedSummary.summary = { ...(forgedSummary.summary || {}), score: 9999999 };
+  assert.throws(() => reimportRunBundle(JSON.stringify(forgedSummary)), /mismatch|Unexpected|SHA-256/i);
+
+  const emptyFrames = structuredClone(validJson);
+  emptyFrames.frames = [];
+  assert.throws(() => reimportRunBundle(JSON.stringify(emptyFrames)), /non-empty|frames/i);
+
+  // Non-array frames inside signed .idpack
+  const badPackCore = canonicalRunJson({ header: validJson.header, frames: "NOT_AN_ARRAY" });
+  const badPackBytes = new TextEncoder().encode(badPackCore);
+  const badPackManifest = JSON.stringify({
+    envelope: "id.run-pack/v1",
+    format: RUN_FORMAT,
+    runId: validJson.header.runId,
+    appId: validJson.header.appId,
+    totalBytes: badPackBytes.length,
+    totalSha256: sha256HexSync(badPackBytes),
+    chunks: [{ index: 0, byteLength: badPackBytes.length, sha256: sha256HexSync(badPackBytes) }],
+  });
+  assert.throws(() => reimportRunBundle(new TextEncoder().encode(`IDRUNPK1\n${badPackManifest}\n${badPackCore}`)), /non-empty|frames/i);
+});

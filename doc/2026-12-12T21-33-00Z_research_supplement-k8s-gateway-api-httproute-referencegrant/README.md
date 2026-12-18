@@ -17,11 +17,11 @@ both north-south ingress and east-west service mesh (GAMMA).
 
 ## 2. Three-Tier Role-Oriented Resource Model (`F103`)
 
-| Resource | Owner Persona | Responsibility |
-| --- | --- | --- |
-| **`GatewayClass`** | Infrastructure Provider | Cluster-scoped template naming a `controllerName` (domain-prefixed) and reporting conformance via `status.supportedFeatures` |
-| **`Gateway`** | Cluster Operator | Instantiates listeners (ports, protocols, downstream TLS) and controls which namespaces/route kinds may attach via `allowedRoutes` |
-| **Routes (`HTTPRoute`, `GRPCRoute`, `TLSRoute`, etc.)** | Application Developer | Attaches to a `Gateway` (or `ListenerSet`) via `parentRefs` and defines hostnames, path/header/method matches, filters, and backend `Service` targets |
+| Resource                                                | Owner Persona           | Responsibility                                                                                                                                        |
+| ------------------------------------------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`GatewayClass`**                                      | Infrastructure Provider | Cluster-scoped template naming a `controllerName` (domain-prefixed) and reporting conformance via `status.supportedFeatures`                          |
+| **`Gateway`**                                           | Cluster Operator        | Instantiates listeners (ports, protocols, downstream TLS) and controls which namespaces/route kinds may attach via `allowedRoutes`                    |
+| **Routes (`HTTPRoute`, `GRPCRoute`, `TLSRoute`, etc.)** | Application Developer   | Attaches to a `Gateway` (or `ListenerSet`) via `parentRefs` and defines hostnames, path/header/method matches, filters, and backend `Service` targets |
 
 - **Blast-Radius Isolation**: Changes to a `GatewayClass` or its parameters are
   not retroactively propagated to existing `Gateway` instances by default,
@@ -34,7 +34,7 @@ both north-south ingress and east-west service mesh (GAMMA).
   Any cross-namespace reference (such as an `HTTPRoute` forwarding to a
   `Service` in another namespace, or a `Gateway` referencing a TLS object in
   another namespace) is **denied by default** unless an explicit
-  `ReferenceGrant` exists in the *target* namespace. `ReferenceGrant` is a
+  `ReferenceGrant` exists in the _target_ namespace. `ReferenceGrant` is a
   mandatory **Core** feature across Gateway profiles.
 - **Hostname Intersection & Precedence**: Controllers intersect `Gateway`
   listener hostnames with `Route.spec.hostnames` (ignoring pairs with an empty

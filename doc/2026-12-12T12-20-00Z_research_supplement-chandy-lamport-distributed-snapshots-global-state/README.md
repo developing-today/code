@@ -17,14 +17,15 @@ in-transit messages.
 
 ## 2. Algorithm Rules & Correctness Properties (`A79`)
 
-| Component / Rule | Protocol Behavior | Invariant Guaranteed |
-| --- | --- | --- |
-| **System Model** | Finite set of processes connected by directed, reliable, FIFO, finite-delay channels; no global clock | Ensures markers partition every channel's message stream into pre-snapshot and post-snapshot messages |
-| **Marker-Sending Rule** | Immediately after process `p` records its local state (before sending any further application messages), `p` sends one `marker` on every outgoing channel | Prevents any post-snapshot message from arriving before the marker on a FIFO channel |
-| **Marker-Receiving Rule (First Marker)** | If process `q` has not recorded its state upon receiving a marker on channel `c`, `q` records its local state, records channel `c`'s state as empty, and follows the marker-sending rule | Initiates local capture lazily and guarantees zero causal inversions across the cut |
-| **Marker-Receiving Rule (Subsequent Markers)** | If `q` already recorded its state, `q` records channel `c`'s state as the ordered sequence of messages received on `c` after `q` recorded its state and before the marker arrived | Captures all in-transit messages so conservation properties (e.g., total tokens/funds) hold |
+| Component / Rule                               | Protocol Behavior                                                                                                                                                                        | Invariant Guaranteed                                                                                  |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| **System Model**                               | Finite set of processes connected by directed, reliable, FIFO, finite-delay channels; no global clock                                                                                    | Ensures markers partition every channel's message stream into pre-snapshot and post-snapshot messages |
+| **Marker-Sending Rule**                        | Immediately after process `p` records its local state (before sending any further application messages), `p` sends one `marker` on every outgoing channel                                | Prevents any post-snapshot message from arriving before the marker on a FIFO channel                  |
+| **Marker-Receiving Rule (First Marker)**       | If process `q` has not recorded its state upon receiving a marker on channel `c`, `q` records its local state, records channel `c`'s state as empty, and follows the marker-sending rule | Initiates local capture lazily and guarantees zero causal inversions across the cut                   |
+| **Marker-Receiving Rule (Subsequent Markers)** | If `q` already recorded its state, `q` records channel `c`'s state as the ordered sequence of messages received on `c` after `q` recorded its state and before the marker arrived        | Captures all in-transit messages so conservation properties (e.g., total tokens/funds) hold           |
 
 Key reachability property:
+
 - The recorded global state `S*` may never have occurred simultaneously in wall-clock
   time, but `S*` is guaranteed to be **reachable** from the initial global state
   `S_init` when recording began, and the final state `S_final` when recording
@@ -33,6 +34,7 @@ Key reachability property:
   `P(S_init) => P(S*)` and `P(S*) => P(S_final)`.
 
 Primary references:
+
 - K. M. Chandy & L. Lamport (1985) -- Distributed Snapshots: Determining Global States of Distributed Systems (ACM TOCS Vol. 3, No. 1, pp. 63-75): https://lamport.azurewebsites.net/pubs/chandy.pdf
 - Papers We Love -- Distributed Snapshots Archival Summary: https://paperswelove.org/papers/distributed-snapshots-determining-global-states-of-285e71bf/
 - TLA+ Dr. TLA+ Series -- Global Snapshot Formal Specification Reference: https://github.com/tlaplus/DrTLAPlus/blob/master/GSnapshot/README.md

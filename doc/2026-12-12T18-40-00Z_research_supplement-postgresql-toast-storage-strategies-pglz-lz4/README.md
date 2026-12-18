@@ -16,12 +16,12 @@ auxiliary TOAST table referenced by an inline pointer.
 
 ## 2. TOAST Storage Strategies (`H94`)
 
-| Strategy | Compression | Out-of-Line Storage | Typical Use Case |
-| --- | --- | --- | --- |
-| **`PLAIN`** | Forbidden | Forbidden | Fixed-width types (e.g., `integer`); prevents any TOASTing |
-| **`EXTENDED`** | Allowed (tried first) | Allowed (if still too large) | Default for most TOASTable types (`TEXT`, `JSONB`, `BYTEA`) |
-| **`EXTERNAL`** | Forbidden | Allowed | Already-compressed binary payloads (JPEG, gzip, Parquet) or workloads doing frequent `substring()` slice reads without decompressing the full datum |
-| **`MAIN`** | Allowed | Allowed only as a last resort | Keeps compressed values inline on the main heap page whenever possible to avoid extra TOAST-table I/O |
+| Strategy       | Compression           | Out-of-Line Storage           | Typical Use Case                                                                                                                                    |
+| -------------- | --------------------- | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`PLAIN`**    | Forbidden             | Forbidden                     | Fixed-width types (e.g., `integer`); prevents any TOASTing                                                                                          |
+| **`EXTENDED`** | Allowed (tried first) | Allowed (if still too large)  | Default for most TOASTable types (`TEXT`, `JSONB`, `BYTEA`)                                                                                         |
+| **`EXTERNAL`** | Forbidden             | Allowed                       | Already-compressed binary payloads (JPEG, gzip, Parquet) or workloads doing frequent `substring()` slice reads without decompressing the full datum |
+| **`MAIN`**     | Allowed               | Allowed only as a last resort | Keeps compressed values inline on the main heap page whenever possible to avoid extra TOAST-table I/O                                               |
 
 - **Self-Describing `varlena` Headers**: Each stored datum records its own
   storage state and compression algorithm, so changing a column's strategy via

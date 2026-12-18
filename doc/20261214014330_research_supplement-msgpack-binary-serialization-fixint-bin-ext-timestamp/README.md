@@ -12,6 +12,7 @@ This supplement synthesizes the MessagePack type system, wire format families, s
 ## 2. Primary Specification & Grounded Mechanics
 
 ### 2.1 Type System vs. Format Families & Compactness
+
 - **Two-Layer Model**: MessagePack separates its abstract **type system** (Nil, Boolean, Integer, Float, String, Binary, Array, Map, Extension, Timestamp) from wire **formats** (byte arrays). Serialization maps application objects -> MessagePack type system -> wire formats; deserialization reverses the pipeline.
 - **Single-Byte Fixed Encodings**:
   - `positive fixint` (`0XXXXXXX`) encodes a 7-bit unsigned integer (`0`..`127`) in 1 byte; `negative fixint` (`111YYYYY`) encodes a 5-bit negative signed integer (`-32`..`-1`) in 1 byte.
@@ -21,6 +22,7 @@ This supplement synthesizes the MessagePack type system, wire format families, s
 - **Version 4 vs. Version 5 Upgrade Path**: Older v4 implementations lacked the `bin` format family and `str 8` (`0xd9`), using only `raw 16`/`raw 32`. The spec specifies a two-stage migration: first add deserializer support for `bin` and `str 8` in a minor release, then emit distinct `bin`/`str` formats in a major release while offering a compatibility mode that omits `bin` and `str 8`.
 
 ### 2.2 Extension Types & Timestamp Extension Type (`-1`)
+
 - **Extension Format Family**: `fixext` and `ext 8` (`0xc7` + 1-byte length + signed 1-byte `type` + data), `ext 16`, and `ext 32` carry typed binary payloads.
 - **Timestamp Extension (`type = -1`)**: Represents an instantaneous, timezone-independent point in time up to nanosecond precision across three payload lengths:
   - **Timestamp 32 (4-byte payload)**: 32-bit unsigned seconds since `1970-01-01 00:00:00 UTC` (nanoseconds = `0`), covering `[1970-01-01 00:00:00 UTC, 2106-02-07 06:28:16 UTC)`.
@@ -30,11 +32,11 @@ This supplement synthesizes the MessagePack type system, wire format families, s
 
 ## 3. Architecture & Operational Guardrails
 
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Wire breakage with legacy MessagePack v4 peers | Emitting `bin 8/16/32` or `str 8` (`0xd9`) before all decoders upgrade | Roll out decoder support for `bin` and `str 8` first, or enable v4 compatibility mode until mixed-version peers retire |
-| Invalid timestamp panic or wrap-around | Decoding Timestamp 64/96 payloads with `nanoseconds > 999999999` or mis-shifting the 30-bit/34-bit split | Explicitly validate `nsec <= 999_999_999` and verify bit masks (`>> 34` and `& 0x00000003ffffffff`) in unit tests |
-| Non-deterministic byte hashes across encoders | Assuming every serializer emits minimal-width integers or canonical map key order | Never hash raw MessagePack wire bytes for content addressing without enforcing shortest-encoding and deterministic key ordering |
+| Hazard                                         | Root Cause                                                                                               | Guardrail                                                                                                                       |
+| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Wire breakage with legacy MessagePack v4 peers | Emitting `bin 8/16/32` or `str 8` (`0xd9`) before all decoders upgrade                                   | Roll out decoder support for `bin` and `str 8` first, or enable v4 compatibility mode until mixed-version peers retire          |
+| Invalid timestamp panic or wrap-around         | Decoding Timestamp 64/96 payloads with `nanoseconds > 999999999` or mis-shifting the 30-bit/34-bit split | Explicitly validate `nsec <= 999_999_999` and verify bit masks (`>> 34` and `& 0x00000003ffffffff`) in unit tests               |
+| Non-deterministic byte hashes across encoders  | Assuming every serializer emits minimal-width integers or canonical map key order                        | Never hash raw MessagePack wire bytes for content addressing without enforcing shortest-encoding and deterministic key ordering |
 
 ## 4. Verification Guidance (For Integrator / Landing Side)
 

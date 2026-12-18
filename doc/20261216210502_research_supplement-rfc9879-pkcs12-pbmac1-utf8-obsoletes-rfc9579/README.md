@@ -7,7 +7,7 @@
 
 ## Overview
 
-**RFC 9879** (*Use of Password-Based Message Authentication Code 1 (PBMAC1) in PKCS #12 Syntax*, Informational, September 2025, A. Kario) amends RFC 7292 (PKCS #12 v1.1) and RFC 8018 (PKCS #5 v2.1) and **obsoletes RFC 9579** (May 2024). It specifies how to embed `PBMAC1` inside a PKCS #12 `PFX` `MacData` structure so PKCS #12 containers can use modern Password-Based Key Derivation Functions such as **PBKDF2** with SHA-2 HMACs instead of the legacy PKCS #12-specific KDF.
+**RFC 9879** (_Use of Password-Based Message Authentication Code 1 (PBMAC1) in PKCS #12 Syntax_, Informational, September 2025, A. Kario) amends RFC 7292 (PKCS #12 v1.1) and RFC 8018 (PKCS #5 v2.1) and **obsoletes RFC 9579** (May 2024). It specifies how to embed `PBMAC1` inside a PKCS #12 `PFX` `MacData` structure so PKCS #12 containers can use modern Password-Based Key Derivation Functions such as **PBKDF2** with SHA-2 HMACs instead of the legacy PKCS #12-specific KDF.
 
 This enables regulatory compliance in environments (such as FIPS-validated deployments) where PBKDF2 is required and the legacy PKCS #12 KDF or SHA-1 digests are disallowed.
 

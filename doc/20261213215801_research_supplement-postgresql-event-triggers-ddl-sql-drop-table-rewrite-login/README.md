@@ -12,6 +12,7 @@ This supplement synthesizes PostgreSQL's database-global event trigger architect
 ## 2. Primary Specification & Grounded Mechanics
 
 ### 2.1 Supported Events & Firing Order
+
 - **Database-Global Scope**: Unlike regular table-attached DML triggers, event triggers are global to a single database and must be written in a procedural language with event-trigger support (e.g., PL/pgSQL) or C (not plain SQL).
 - **Five Supported Events**:
   - `ddl_command_start`: Fires just before execution of DDL commands (`CREATE`, `ALTER`, `DROP`, `COMMENT`, `GRANT`, `IMPORT FOREIGN SCHEMA`, `REINDEX`, `REFRESH MATERIALIZED VIEW`, `REVOKE`, `SECURITY LABEL`, plus `SELECT INTO`), before existence checks on the target object. It **never** fires for shared-object DDL (databases, roles, tablespaces, parameter privileges, `ALTER SYSTEM`) or commands targeting event triggers themselves.
@@ -21,16 +22,17 @@ This supplement synthesizes PostgreSQL's database-global event trigger architect
   - `login`: Fires whenever an authenticated user connects to the database -- including on **standby servers**.
 
 ### 2.2 Introspection Functions & `login` Lockout Recovery
+
 - **DDL & Drop Inspection**: `pg_event_trigger_ddl_commands()` (valid only inside `ddl_command_end`) returns one row per base command (`classid`, `objid`, `objsubid`, `command_tag`, `object_type`, `schema_name`, `object_identity`, `in_extension`, `command`). `pg_event_trigger_dropped_objects()` (valid only inside `sql_drop`) lists all dropped objects (including cascade targets, distinguishing `original` root drops) because those rows are already gone from `pg_class`/`pg_proc`.
 - **`login` Trigger Hazards**: A buggy `login` trigger -- or one that attempts database writes when firing on a read-only standby -- can lock all users out of the database. Recovery uses `event_triggers = false` in the connection string or configuration file, or starting PostgreSQL in single-user mode (where event triggers are disabled). Canceling a connection in `psql` does not abort an in-progress `login` trigger.
 
 ## 3. Architecture & Operational Guardrails
 
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
+| Hazard                                             | Root Cause                                                                                             | Guardrail                                                                                                                          |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
 | Total database login lockout on primary or standby | Buggy `login` event trigger or write attempt inside a `login` trigger executing on a read-only standby | Guard writes with `NOT pg_is_in_recovery()`, keep `login` triggers fast, and verify `event_triggers = false` break-glass procedure |
-| Missing catalog rows inside `sql_drop` handlers | Querying `pg_class` or `pg_namespace` directly after drop instead of reading trigger metadata | Use `pg_event_trigger_dropped_objects()` exclusively to inspect dropped object identities |
-| Silent audit gaps on cluster-wide DDL | Assuming `ddl_command_start`/`ddl_command_end` capture role, database, or tablespace changes | Pair database event triggers with `log_statement = 'ddl'` or `pgaudit` for shared-object and `ALTER SYSTEM` auditing |
+| Missing catalog rows inside `sql_drop` handlers    | Querying `pg_class` or `pg_namespace` directly after drop instead of reading trigger metadata          | Use `pg_event_trigger_dropped_objects()` exclusively to inspect dropped object identities                                          |
+| Silent audit gaps on cluster-wide DDL              | Assuming `ddl_command_start`/`ddl_command_end` capture role, database, or tablespace changes           | Pair database event triggers with `log_statement = 'ddl'` or `pgaudit` for shared-object and `ALTER SYSTEM` auditing               |
 
 ## 4. Verification Guidance (For Integrator / Landing Side)
 

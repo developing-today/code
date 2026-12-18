@@ -1,7 +1,7 @@
 # The rustc Book -- Target Tier Policy
 
 - **Track / Cells**: Track I (`I448`, `I449`, `I450`)
-- **Primary Source**: The rustc Book, *Target Tier Policy*: https://doc.rust-lang.org/rustc/target-tier-policy.html
+- **Primary Source**: The rustc Book, _Target Tier Policy_: https://doc.rust-lang.org/rustc/target-tier-policy.html
 
 ## Three-Tier Support Model
 
