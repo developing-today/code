@@ -23,3 +23,15 @@ nix develop ./pkgs/id --command bash pkgs/id/examples/id-netsim/verify.sh tests:
 A misspelled test is an error, not a successful empty run. This verifies the
 synthetic example only; it is not evidence of live-peer or cross-platform
 conformance.
+
+## Synthetic read-your-writes ticket accounting (#27412)
+
+The fixture compares a vector carrying each acknowledged position with the
+maximum per shard **and verified history**. It uses a fixed-width toy encoding:
+516 bytes for 32 positions and 68 bytes for four maxima. Across 16 deterministic
+replica snapshots at lags of 0, 1, 2, 4, and 8 positions, the respective miss
+counts are 0, 4, 5, 7, and 11 in both forms. This comparison assumes contiguous
+verified history. A higher position in another history is not a match.
+
+These counts measure only this fixture, not a signed wire encoding, cache hit
+rate in production, real network latency, or a released replica behavior.
