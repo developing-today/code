@@ -365,6 +365,104 @@ function mount(room,embed) {
     if (subject) heading.before(subject);
     tools.hidden=true;
   }
+  // The standalone public reader keeps its own scrolling region. Embedded
+  // discussions and offline workspaces retain their host's document flow.
+  const reader=primary && room!=="connections";
+  let peopleButton, closeOptions;
+  if (reader) {
+    panel.classList.add("room-reader");
+    const destinations=panel.querySelector(".destinations");
+    const change=destinations.querySelector("button");
+    change.textContent="Room";
+    change.setAttribute("aria-label","Change room");
+    const nav=element("nav",null,{class:"room-nav","aria-label":"Room controls"});
+    const options=element("section",null,{class:"room-options",id:"room-options","aria-label":"Room tools"});
+    const toggle=button("Tools",()=>showOptions(options.hidden));
+    toggle.setAttribute("aria-controls",options.id);
+    function showOptions(open) {
+      options.hidden=!open;
+      toggle.setAttribute("aria-expanded",String(open));
+    }
+    closeOptions=()=>showOptions(false);
+    closeOptions();
+    options.addEventListener("keydown",event=>{
+      if (event.key==="Escape") {
+        closeOptions();
+        toggle.focus();
+      }
+    });
+    peopleButton=button("People",()=>{
+      if (viewer && peopleEnabled()) people.inspectPerson(viewer,viewer,null,true);
+    });
+    peopleButton.title="Friends and messages";
+    peopleButton.setAttribute("aria-label","People, friends and messages");
+    peopleButton.hidden=true;
+    const feed=chat ? panel.querySelector(".chat-window") : element("div",null,{class:"topic-window"});
+    if (!chat) {
+      list.tabIndex=0;
+      feed.append(list);
+      destinations.append(tools.querySelector("a"));
+    }
+    const routes=panel.querySelector(".chat-routes") || destinations;
+    const linkBox=panel.querySelector(":scope > .link-tools");
+    nav.append(home,...(forum ? [activity] : []),change,refresh,toggle);
+    if (chat) nav.prepend(peopleButton);
+    else nav.append(peopleButton);
+    options.append(routes,filter.box,saved,guidance);
+    if (linkBox && linkBox!==filter.box) options.prepend(linkBox);
+    const body=element("div",null,{class:"room-body"});
+    const page=element("div",null,{class:"room-feed"});
+    if (subject) page.append(subject);
+    page.append(heading,feed,older);
+    if (chat) page.prepend(older);
+    const footer=element("div",null,{class:"room-footer"});
+    footer.append(status,login,composer);
+    body.append(nav,options,page,footer);
+    panel.replaceChildren(summary,body);
+    input.rows=1;
+    extra.box.classList.add("reader-attachment");
+    discard.className="reader-discard";
+    const response=element("div",null,{class:"reader-response"});
+    response.append(reply,cancel);
+    const line=element("div",null,{class:"reader-line"});
+    line.append(extra.box,input,row);
+    composer.prepend(quotation,response,title,line);
+    composer.append(discard);
+    // The Android keyboard can resize only the visual viewport. Keep the
+    // focused draft visible without dragging the page back to its header.
+    const viewport=window.visualViewport;
+    let frame=0;
+    function fit() {
+      if (frame) return;
+      frame=requestAnimationFrame(()=>{
+        frame=0;
+        const top=panel.getBoundingClientRect().top;
+        const offset=viewport?.offsetTop || 0;
+        const visible=viewport?.height || innerHeight;
+        // Ignore upward document scrolling so local groups and workspace
+        // beneath the reader remain reachable.
+        const space=visible-Math.max(0,top+scrollY)-6;
+        panel.style.setProperty("--reader-height",Math.floor(space)+"px");
+        panel.classList.toggle("short-room",space<440);
+        if (root.activeElement===input && !document.hidden && panel.open) {
+          const bottom=input.getBoundingClientRect().bottom;
+          if (bottom>offset+visible) input.scrollIntoView({block:"nearest"});
+        }
+      });
+    }
+    const resize=new ResizeObserver(fit);
+    resize.observe(summary);
+    const parent=host.parentElement;
+    for (const node of parent?.children ?? []) {
+      if (node===host) break;
+      resize.observe(node);
+    }
+    window.addEventListener("resize",fit,{signal});
+    viewport?.addEventListener("resize",fit,{signal});
+    input.addEventListener("focus",fit,{signal});
+    signal.addEventListener("abort",()=>resize.disconnect(),{once:true});
+    fit();
+  }
   let viewer, next, replyTo, pending, busy = false, browsingHistory = false;
   const byline = id => /^u-[0-9a-f]{64}$/.test(id) && peopleEnabled() ? people.personBadge(id,viewer) : null;
   const nameHint = element("span"," Tap a name to inspect the ID or set a private nickname.");
@@ -438,6 +536,8 @@ function mount(room,embed) {
   function describeDraft(note) {
     const text = draftText(replyTo);
     const bytes = new TextEncoder().encode(text).length;
+    // A collapsed attachment must still identify what will go public.
+    if (reader) extra.box.classList.toggle("has-fields",extra.dirty || needsImage);
     discard.hidden = !title.value && !input.value && !extra.dirty && !needsImage;
     if (needsImage) note = "Image missing. Reattach it or choose Remove image before posting.";
     else if (extra.snapshot().file) note += " · Images must be reattached after reload.";
@@ -521,12 +621,19 @@ function mount(room,embed) {
     quotation.hidden = !!item;
     cancel.hidden = !item;
     title.hidden = !forum || !!item;
-    input.rows=chat ? 1 : forum && !item ? 3 : 2;
+    input.rows=reader || chat ? 1 : forum && !item ? 3 : 2;
     input.placeholder = item ? "Write a public reply…" : forum ? "Start a public discussion…" : "Write a public message…";
     send.textContent = item ? "Reply publicly" : forum ? "Post public topic" : chat ? "Send" : "Post publicly";
     reply.replaceChildren();
     if (item) reply.append("Replying to ", byline(item.actor) ?? short(item.actor), " · " + item.id.slice(-9));
-    if (item && focus) input.focus();
+    if (item && focus) {
+      closeOptions?.();
+      input.focus({preventScroll:reader});
+      if (reader) {
+        const node=root.getElementById(item.id);
+        if (node) node.scrollIntoView({block:"nearest"});
+      }
+    }
   }
 
   function forgetAccount() {
@@ -541,6 +648,7 @@ function mount(room,embed) {
 
   function changeView(target, showTopics = topics) {
     if (busy) return;
+    closeOptions?.();
     thread = target;
     topics = showTopics;
     describeView();
@@ -685,11 +793,11 @@ function mount(room,embed) {
     const related = element("div",null,{class:"tools related"});
     addLinks(related,item.id);
     const objects=objectTools(item,{guard,signal});
-    if (chat) {
+    if (reader) {
       const actions=row.querySelector(".actions");
       const more=element("details",null,{class:"chat-more"});
       const bar=element("div",null,{class:"tools"});
-      bar.append(...Array.from(actions.children).filter(el=>el!==respond));
+      bar.append(...Array.from(actions.children).filter(el=>el!==respond && (chat || el.tagName==="A")));
       more.append(element("summary","More"),bar,related,objects);
       actions.append(more);
     } else row.append(related,objects);
@@ -834,6 +942,7 @@ function mount(room,embed) {
       }
       if (changed) refreshViewer();
       nameHint.hidden = !viewer || !peopleEnabled();
+      if (peopleButton) peopleButton.hidden=nameHint.hidden;
       // An alias can change without a new message. Revalidate active
       // labels without replacing posts, expanding drafts or moving focus.
       if ((changed || incremental) && peopleEnabled()) people.refreshPeople();
@@ -900,6 +1009,7 @@ function mount(room,embed) {
         forgetAccount();
         viewer=null;
         nameHint.hidden=true;
+        if (peopleButton) peopleButton.hidden=true;
         login.hidden=false;
         composer.hidden=true;
         refreshViewer();
