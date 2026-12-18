@@ -339,6 +339,34 @@ The exact witnesses are in the [lease tests](../../crates/id-core/src/jini_lease
 These cases describe the library boundary, not live host lease enforcement
 or a guarantee that network delays are bounded.
 
+## Sealed blob migration conformance
+
+The [IDBM payload codec](../../crates/id-core/src/graph/blob_migration/crypto.rs)
+is distinct from the [store's migration metadata codec](../../crates/id-store/src/blob_migration/codec.rs).
+The former is a binary authenticated payload; the latter stores plans, staged
+artifacts and pins as closed canonical CBOR records. Do not parse one as the
+other.
+
+| Wire region | Meaning |
+| --- | --- |
+| Bytes 0–7 | IDBM magic, version, cipher suite, encryption profile and reserved byte. |
+| Bytes 8–39 | Big-endian encryption epoch and 24-byte nonce. |
+| From byte 40 | Ciphertext followed by its 16-byte authentication tag. |
+
+| Boundary | Expected result and witness |
+| --- | --- |
+| Header too short or inconsistent with the expected encryption binding | `InvalidSealedFormat`, not an unsupported migration-plan schema. See `zero_key_receipt_and_verify_reject_plaintext_substitution_and_framing_violations`. |
+| Well-framed ciphertext or associated context fails authentication | Reject opening. The authentication tag is not an independent checksum, and a content hash does not replace context authentication. See `aead_tamper_aad_mismatch_and_zero_key_rejected`. |
+| Multiple authorized epoch rotations | Each verified migration keeps its own lineage link and preserves the logical object. See `multi_hop_aead_rotation_chain_and_lineage_graph`. |
+| Restart after plan or stage, before commit | The source remains intact and the migration can be recovered. See `crash_after_planned_and_crash_after_staged_recover_cleanly`. |
+| Staged payload bytes fail verification | Refuse commit without writing the target. See `commit_migration_rejects_corrupted_staged_payload_bytes_without_writing_target`. |
+
+The first three cases live in the [core migration tests](../../crates/id-core/src/graph/blob_migration/tests.rs);
+the last two are in the [store migration tests](../../crates/id-store/src/blob_migration/tests.rs).
+Run the `blob_migration::` library filter in `id-core` and `id-store` separately
+on Fleet. These tests cover codec and local durable state boundaries, not live
+cross-host key rotation or the deletion of previously distributed copies.
+
 ## Test vectors
 
 `pkgs/id/test-vectors/` contains exactly 4 files. They are conformance fixtures, not stores.
