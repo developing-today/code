@@ -214,6 +214,30 @@ fn preformatted_source_preserves_indentation_and_inline_whitespace() {
 }
 
 #[test]
+fn preformatted_language_is_optional_source_metadata() {
+    let src = "<document version=\"1\"><page title=\"T\">\
+               <pre lang=\"rust\">  example\n    second</pre><pre>plain</pre>\
+               </page></document>";
+    let doc = parse_and_validate(src).expect("pre accepts optional language");
+    let Node::Element(page) = &doc.root.children[0] else {
+        panic!("expected page");
+    };
+    let [Node::Element(labelled), Node::Element(plain)] = page.children.as_slice() else {
+        panic!("expected two preformatted blocks");
+    };
+    assert_eq!(labelled.attr("lang"), Some("rust"));
+    assert_eq!(
+        labelled.children,
+        [Node::Text("  example\n    second".to_owned())]
+    );
+    assert_eq!(plain.attr("lang"), None);
+    let invalid = src
+        .replace("<pre lang=", "<code lang=")
+        .replacen("</pre>", "</code>", 1);
+    assert!(parse_and_validate(&invalid).is_err(), "language is scoped to pre");
+}
+
+#[test]
 fn sole_section_may_omit_title_decision_5849_s4_1() {
     let src = r#"<document version="1"><page title="T"><section><text>x</text></section></page></document>"#;
     assert!(parse_and_validate(src).is_ok());
