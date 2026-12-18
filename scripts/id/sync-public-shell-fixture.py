@@ -177,6 +177,8 @@ def generate(binary):
         report_bytes = run.stdout
 
     report = decode(report_bytes)
+    if not isinstance(report, dict):
+        raise ValueError("checker report must be a JSON object")
     expected_contract = {
         "name": contract["contract"],
         "version": pin["version"],
