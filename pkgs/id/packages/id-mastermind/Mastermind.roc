@@ -49,6 +49,23 @@ Mastermind := {}.{
     observe : State -> View
     observe = |state| { history: state.guesses, remaining: remaining(state.guesses), status: state.status }
 
+    ## Lexicographically first code consistent with public feedback only.
+    ## The search examines at most 6^4 codes and nine previous guesses.
+    ## This is a deterministic hint, not optimal search or a secret reveal.
+    suggest : View -> Try(List(U64), [Finished, InvalidHistory, NoConsistentGuess])
+    suggest = |view| match view.status {
+        Status.Playing => {
+            count = List.len(view.history)
+            if count >= 10 or view.remaining != 10 - count or !List.all(view.history, |entry|
+                valid(entry.pegs) and entry.feedback.exact < 4 and entry.feedback.misplaced <= 4 - entry.feedback.exact) {
+                Err(InvalidHistory)
+            } else {
+                candidate_at(view.history, 0)
+            }
+        }
+        _ => Err(Finished)
+    }
+
     show : View -> Str
     show = |view| {
         header = Str.join_with([status_text(view.status), " | Remaining ", view.remaining.to_str()], "")
@@ -92,6 +109,23 @@ compare = |answer, guess| {
         acc + (if a < b { a } else { b })
     })
     { exact, misplaced: overlap - exact }
+}
+
+candidate_at : List(Mastermind.Guess), U64 -> Try(List(U64), [NoConsistentGuess])
+candidate_at = |history, index| {
+    if index >= 1296 {
+        Err(NoConsistentGuess)
+    } else {
+        pegs = [index / 216 + 1, (index / 36) % 6 + 1, (index / 6) % 6 + 1, index % 6 + 1]
+        if List.all(history, |entry| {
+            feedback = compare(pegs, entry.pegs)
+            feedback.exact == entry.feedback.exact and feedback.misplaced == entry.feedback.misplaced
+        }) {
+            Ok(pegs)
+        } else {
+            candidate_at(history, index + 1)
+        }
+    }
 }
 
 status_text : Mastermind.Status -> Str

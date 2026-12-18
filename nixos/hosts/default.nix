@@ -179,6 +179,9 @@ in
         home-manager.users.user = {
           imports = [ ../home/laptop-backups.nix ];
           services.laptop-backups.enable = true;
+          # The class-B mesh timer is installed on the laptop; report its
+          # latest cohort result independently of the incomplete restore matrix.
+          services.laptop-backups.watchdog.meshClassBEnable = true;
         };
       }
       {

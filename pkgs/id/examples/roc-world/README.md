@@ -185,3 +185,12 @@ cp ./out/roc_platform_abi.zig host/src/roc_platform_abi.zig
 Keep the Roc compiler pinned to the nightly the bindings were generated with
 (see the top of `host/src/roc_platform_abi.zig`); the ABI is pre-1.0 and
 changes between nightlies.
+
+After regenerating, `./build-host.sh` checks every symbol in the bindings
+against `host/src/host.zig` at compile time. A signature that no longer
+matches stops the build with one message per symbol, naming it, the
+signature `roc_platform_abi.zig` declares, the signature the host has and
+the ownership rule that symbol carries, instead of a bare linker or loader
+error later. Update the host function, or the `HostCalls` entry for an
+entrypoint, to match. `host/abi-diagnostics-test.sh` proves the check by
+mis-signing `roc_dbg` and `roc_init` in a copy of the host.

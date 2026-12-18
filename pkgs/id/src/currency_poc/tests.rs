@@ -1115,7 +1115,11 @@ fn prepare_retry_after_exact_balance_posting_returns_the_posted_intent() {
         1_000
     );
     assert_eq!(
-        executor.backend.account_balance(FEE).unwrap().credits_posted,
+        executor
+            .backend
+            .account_balance(FEE)
+            .unwrap()
+            .credits_posted,
         25
     );
     assert_eq!(

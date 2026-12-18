@@ -1,0 +1,299 @@
+## Check and reformat JSON text without building a value tree, so tokens
+## keep their exact spelling: `1.50` stays `1.50` and `"\u0041"` stays as
+## written. Positions count UTF-8 bytes from 1.
+JsonText := {}.{
+    ## The document with two-space indents, one line per member or element,
+    ## as `JSON.stringify(value, null, 2)` lays it out, or why it is not JSON.
+    format : Str -> Try(List(Str), { at : U64, why : Str })
+    format = |text| format_lines(text)
+
+    ## The members of a JSON object, each value as its exact JSON text, or
+    ## an empty list when the text is not a valid object.
+    members : Str -> List({ key : Str, value : Str })
+    members = |text| members_of(text)
+
+    ## The text of a JSON string token with its quotes removed and escapes
+    ## decoded; other values are returned as written.
+    plain : Str -> Str
+    plain = |raw| plain_text(raw)
+}
+
+format_lines : Str -> Try(List(Str), { at : U64, why : Str })
+format_lines = |text| {
+    bytes = Str.to_utf8(text)
+    match tokenize(bytes, 0, []) {
+        Err(e) => Err(e)
+        Ok(tokens) => match layout(bytes, tokens, 0, { stack: [], want: Value, out: "" }) {
+            Err(e) => Err(e)
+            Ok(out) => Ok(Str.split_on(out, "\n"))
+        }
+    }
+}
+
+members_of : Str -> List({ key : Str, value : Str })
+members_of = |text| {
+    bytes = Str.to_utf8(text)
+    valid = match format_lines(text) {
+        Ok(_) => Bool.True
+        Err(_) => Bool.False
+    }
+    match tokenize(bytes, 0, []) {
+        Ok(tokens) if valid => match List.first(tokens) {
+            Ok(first) if first.kind == Open(123) => gather(bytes, tokens, 1, [])
+            _ => []
+        }
+        _ => []
+    }
+}
+
+plain_text : Str -> Str
+plain_text = |raw| {
+    bytes = Str.to_utf8(raw)
+    if List.len(bytes) >= 2 and List.first(bytes) == Ok(34) and List.last(bytes) == Ok(34) {
+        Str.from_utf8_lossy(unescape(List.sublist(bytes, { start: 1, len: List.len(bytes) - 2 }), 0, []))
+    } else {
+        raw
+    }
+}
+
+Kind : [Open(U8), Close(U8), Colon, Comma, Text, Number, Word]
+
+Token : { kind : Kind, start : U64, stop : U64 }
+
+Expect : [Value, Key, Colon, Next, End]
+
+at : List(U8), U64 -> U8
+at = |bytes, i| List.get(bytes, i) ?? 0
+
+is_digit : U8 -> Bool
+is_digit = |c| c >= 48 and c <= 57
+
+problem : U64, Str -> Try(a, { at : U64, why : Str })
+problem = |offset, why| Err({ at: offset + 1, why })
+
+tokenize : List(U8), U64, List(Token) -> Try(List(Token), { at : U64, why : Str })
+tokenize = |bytes, i, out| {
+    c = at(bytes, i)
+    if i >= List.len(bytes) {
+        Ok(out)
+    } else if c == 32 or c == 9 or c == 10 or c == 13 {
+        tokenize(bytes, i + 1, out)
+    } else if c == 123 or c == 91 {
+        tokenize(bytes, i + 1, List.append(out, { kind: Open(c), start: i, stop: i + 1 }))
+    } else if c == 125 or c == 93 {
+        tokenize(bytes, i + 1, List.append(out, { kind: Close(c), start: i, stop: i + 1 }))
+    } else if c == 58 {
+        tokenize(bytes, i + 1, List.append(out, { kind: Colon, start: i, stop: i + 1 }))
+    } else if c == 44 {
+        tokenize(bytes, i + 1, List.append(out, { kind: Comma, start: i, stop: i + 1 }))
+    } else if c == 34 {
+        match string_end(bytes, i + 1) {
+            Ok(stop) => tokenize(bytes, stop, List.append(out, { kind: Text, start: i, stop }))
+            Err(e) => Err(e)
+        }
+    } else if c == 45 or is_digit(c) {
+        match number_end(bytes, i) {
+            Ok(stop) => tokenize(bytes, stop, List.append(out, { kind: Number, start: i, stop }))
+            Err(e) => Err(e)
+        }
+    } else {
+        match List.find_first(["true", "false", "null"], |w| word_at(bytes, i, w)) {
+            Ok(w) => tokenize(bytes, i + Str.count_utf8_bytes(w), List.append(out, { kind: Word, start: i, stop: i + Str.count_utf8_bytes(w) }))
+            Err(_) => problem(i, "unexpected character")
+        }
+    }
+}
+
+word_at : List(U8), U64, Str -> Bool
+word_at = |bytes, i, w| List.sublist(bytes, { start: i, len: Str.count_utf8_bytes(w) }) == Str.to_utf8(w)
+
+string_end : List(U8), U64 -> Try(U64, { at : U64, why : Str })
+string_end = |bytes, i| {
+    c = at(bytes, i)
+    if i >= List.len(bytes) {
+        problem(i, "unterminated string")
+    } else if c == 34 {
+        Ok(i + 1)
+    } else if c == 92 {
+        e = at(bytes, i + 1)
+        if e == 117 {
+            if List.all(List.sublist(bytes, { start: i + 2, len: 4 }), is_hex) and i + 6 <= List.len(bytes) { string_end(bytes, i + 6) } else { problem(i, "bad \\u escape") }
+        } else if e == 34 or e == 92 or e == 47 or e == 98 or e == 102 or e == 110 or e == 114 or e == 116 {
+            string_end(bytes, i + 2)
+        } else {
+            problem(i, "bad escape")
+        }
+    } else if c < 32 {
+        problem(i, "control character in string")
+    } else {
+        string_end(bytes, i + 1)
+    }
+}
+
+is_hex : U8 -> Bool
+is_hex = |c| is_digit(c) or (c >= 97 and c <= 102) or (c >= 65 and c <= 70)
+
+digits_end : List(U8), U64 -> U64
+digits_end = |bytes, i| if is_digit(at(bytes, i)) { digits_end(bytes, i + 1) } else { i }
+
+## RFC 8259 numbers: -?(0|[1-9][0-9]*)(.[0-9]+)?([eE][+-]?[0-9]+)?
+number_end : List(U8), U64 -> Try(U64, { at : U64, why : Str })
+number_end = |bytes, i| {
+    sign = if at(bytes, i) == 45 { i + 1 } else { i }
+    lead = at(bytes, sign)
+    if !is_digit(lead) or sign >= List.len(bytes) {
+        problem(sign, "bad number")
+    } else {
+        whole = if lead == 48 { sign + 1 } else { digits_end(bytes, sign) }
+        dotted = at(bytes, whole) == 46
+        fraction = if dotted { digits_end(bytes, whole + 1) } else { whole }
+        if dotted and fraction == whole + 1 {
+            problem(fraction, "bad number")
+        } else if at(bytes, fraction) == 101 or at(bytes, fraction) == 69 {
+            signed = if at(bytes, fraction + 1) == 43 or at(bytes, fraction + 1) == 45 { fraction + 2 } else { fraction + 1 }
+            stop = digits_end(bytes, signed)
+            if stop == signed { problem(stop, "bad number") } else { Ok(stop) }
+        } else {
+            Ok(fraction)
+        }
+    }
+}
+
+Layout : { stack : List(U8), want : Expect, out : Str }
+
+indent : U64 -> Str
+indent = |depth| Str.from_utf8_lossy(List.repeat(32, depth * 2))
+
+slice : List(U8), Token -> Str
+slice = |bytes, token| Str.from_utf8_lossy(List.sublist(bytes, { start: token.start, len: token.stop - token.start }))
+
+## After a complete value: the document ends, or a comma or close follows.
+settled : Layout -> Layout
+settled = |s| if List.is_empty(s.stack) { { ..s, want: End } } else { { ..s, want: Next } }
+
+layout : List(U8), List(Token), U64, Layout -> Try(Str, { at : U64, why : Str })
+layout = |bytes, tokens, i, s| match List.get(tokens, i) {
+    Err(_) => if s.want == End { Ok(s.out) } else { problem(List.len(bytes), "unexpected end") }
+    Ok(token) => {
+        depth = List.len(s.stack)
+        match s.want {
+            End => problem(token.start, "unexpected text after the end")
+            Value => match token.kind {
+                Open(c) => {
+                    close = c + 2
+                    empty = if c == 123 { "{}" } else { "[]" }
+                    match List.get(tokens, i + 1) {
+                        Ok(after) if after.kind == Close(close) => layout(bytes, tokens, i + 2, settled({ ..s, out: "${s.out}${empty}" }))
+                        _ => layout(bytes, tokens, i + 1, { stack: List.append(s.stack, c), want: if c == 123 { Key } else { Value }, out: "${s.out}${slice(bytes, token)}\n${indent(depth + 1)}" })
+                    }
+                }
+                Close(_) => problem(token.start, "expected a value")
+                Colon => problem(token.start, "expected a value")
+                Comma => problem(token.start, "expected a value")
+                _ => layout(bytes, tokens, i + 1, settled({ ..s, out: "${s.out}${slice(bytes, token)}" }))
+            }
+            Key => if token.kind == Text { layout(bytes, tokens, i + 1, { ..s, want: Colon, out: "${s.out}${slice(bytes, token)}" }) } else { problem(token.start, "expected a quoted key") }
+            Colon => if token.kind == Colon { layout(bytes, tokens, i + 1, { ..s, want: Value, out: "${s.out}: " }) } else { problem(token.start, "expected a colon") }
+            Next => {
+                top = List.last(s.stack) ?? 0
+                if token.kind == Comma {
+                    layout(bytes, tokens, i + 1, { ..s, want: if top == 123 { Key } else { Value }, out: "${s.out},\n${indent(depth)}" })
+                } else if token.kind == Close(top + 2) {
+                    rest = List.drop_last(s.stack, 1)
+                    layout(bytes, tokens, i + 1, settled({ stack: rest, want: End, out: "${s.out}\n${indent(depth - 1)}${slice(bytes, token)}" }))
+                } else {
+                    problem(token.start, "expected a comma or a closing bracket")
+                }
+            }
+        }
+    }
+}
+
+## Top-level members of a valid object: key token, colon, then a value
+## that runs to the comma or close at depth 1.
+gather : List(U8), List(Token), U64, List({ key : Str, value : Str }) -> List({ key : Str, value : Str })
+gather = |bytes, tokens, i, out| match (List.get(tokens, i), List.get(tokens, i + 2)) {
+    (Ok(key), Ok(first)) if key.kind == Text => {
+        last = value_end(tokens, i + 2, 0)
+        stop = (List.get(tokens, last) ?? first).stop
+        value = Str.from_utf8_lossy(List.sublist(bytes, { start: first.start, len: stop - first.start }))
+        gather(bytes, tokens, last + 2, List.append(out, { key: plain_text(slice(bytes, key)), value }))
+    }
+    _ => out
+}
+
+## The index of the last token of the value starting at `i`.
+value_end : List(Token), U64, U64 -> U64
+value_end = |tokens, i, depth| match List.get(tokens, i) {
+    Ok(token) => match token.kind {
+        Open(_) => value_end(tokens, i + 1, depth + 1)
+        Close(_) => if depth <= 1 { i } else { value_end(tokens, i + 1, depth - 1) }
+        _ => if depth == 0 { i } else { value_end(tokens, i + 1, depth) }
+    }
+    Err(_) => i
+}
+
+unescape : List(U8), U64, List(U8) -> List(U8)
+unescape = |bytes, i, out| {
+    c = at(bytes, i)
+    if i >= List.len(bytes) {
+        out
+    } else if c != 92 {
+        unescape(bytes, i + 1, List.append(out, c))
+    } else {
+        e = at(bytes, i + 1)
+        if e == 117 {
+            code = List.fold(List.sublist(bytes, { start: i + 2, len: 4 }), 0, |acc, h| acc * 16 + hex_value(h))
+            unescape(bytes, i + 6, List.concat(out, utf8(code)))
+        } else {
+            plain_byte = if e == 98 { 8 } else if e == 102 { 12 } else if e == 110 { 10 } else if e == 114 { 13 } else if e == 116 { 9 } else { e }
+            unescape(bytes, i + 2, List.append(out, plain_byte))
+        }
+    }
+}
+
+hex_value : U8 -> U32
+hex_value = |c| if is_digit(c) { U8.to_u32(c - 48) } else if c >= 97 { U8.to_u32(c - 87) } else { U8.to_u32(c - 55) }
+
+## A code point as UTF-8; lone surrogate halves become U+FFFD.
+utf8 : U32 -> List(U8)
+utf8 = |code| {
+    if code < 128 {
+        [code.to_u8_wrap()]
+    } else if code < 2048 {
+        [U32.bitwise_or(192, U32.shr_zf_wrap(code, 6)).to_u8_wrap(), U32.bitwise_or(128, U32.bitwise_and(code, 63)).to_u8_wrap()]
+    } else if code >= 55296 and code <= 57343 {
+        [239, 191, 189]
+    } else {
+        [U32.bitwise_or(224, U32.shr_zf_wrap(code, 12)).to_u8_wrap(), U32.bitwise_or(128, U32.bitwise_and(U32.shr_zf_wrap(code, 6), 63)).to_u8_wrap(), U32.bitwise_or(128, U32.bitwise_and(code, 63)).to_u8_wrap()]
+    }
+}
+
+expect JsonText.format("{\"alg\":\"HS256\",\"typ\":\"JWT\"}") == Ok(["{", "  \"alg\": \"HS256\",", "  \"typ\": \"JWT\"", "}"])
+expect JsonText.format(" [1, [], {}, [2, {\"a\": null}], true] ") == Ok(["[", "  1,", "  [],", "  {},", "  [", "    2,", "    {", "      \"a\": null", "    }", "  ],", "  true", "]"])
+expect JsonText.format("-0.5e+10") == Ok(["-0.5e+10"])
+expect JsonText.format("\"a\\u00e9\\n\"") == Ok(["\"a\\u00e9\\n\""])
+expect JsonText.format("{\"a\":1,}") == Err({ at: 8, why: "expected a quoted key" })
+expect JsonText.format("{\"a\" 1}") == Err({ at: 6, why: "expected a colon" })
+expect JsonText.format("[1 2]") == Err({ at: 4, why: "expected a comma or a closing bracket" })
+expect JsonText.format("[1]]") == Err({ at: 4, why: "unexpected text after the end" })
+expect JsonText.format("{\"a\":") == Err({ at: 6, why: "unexpected end" })
+expect JsonText.format("01") == Err({ at: 2, why: "unexpected text after the end" })
+expect JsonText.format("1.") == Err({ at: 3, why: "bad number" })
+expect JsonText.format("1e") == Err({ at: 3, why: "bad number" })
+expect JsonText.format("-") == Err({ at: 2, why: "bad number" })
+expect JsonText.format("\"abc") == Err({ at: 5, why: "unterminated string" })
+expect JsonText.format("\"\\x\"") == Err({ at: 2, why: "bad escape" })
+expect JsonText.format("tru") == Err({ at: 1, why: "unexpected character" })
+expect JsonText.format("[1}") == Err({ at: 3, why: "expected a comma or a closing bracket" })
+expect JsonText.format("") == Err({ at: 1, why: "unexpected end" })
+expect JsonText.members("{\"sub\":\"1234567890\",\"aud\":[\"a\",\"b\"],\"n\":{\"x\":[1]},\"exp\":1893456000}") == [
+    { key: "sub", value: "\"1234567890\"" },
+    { key: "aud", value: "[\"a\",\"b\"]" },
+    { key: "n", value: "{\"x\":[1]}" },
+    { key: "exp", value: "1893456000" },
+]
+expect JsonText.members("[1]") == []
+expect JsonText.members("{\"a\":}") == []
+expect JsonText.plain("\"caf\\u00e9 \\\"x\\\" \\u4e1c\"") == "café \"x\" 东"
+expect JsonText.plain("42") == "42"

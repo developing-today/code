@@ -19,6 +19,7 @@
 //! contiguously sends a fresh snapshot, and the fold resets.
 
 use ratatui::Frame;
+use ratatui::layout::Rect;
 use serde_json::Value;
 
 use crate::form;
@@ -64,6 +65,8 @@ pub struct App {
     module: Option<frames::ModuleIdentity>,
     joined: bool,
     room_offset: usize,
+    chat_offset: usize,
+    viewport: Rect,
 }
 
 impl App {
@@ -77,6 +80,8 @@ impl App {
             module: None,
             joined: false,
             room_offset: 0,
+            chat_offset: 0,
+            viewport: Rect::new(0, 0, 80, 24),
         }
     }
 
@@ -158,6 +163,7 @@ impl App {
             frames::records(&self.capability, Some(ROOM_PREFIX), None)?,
         ];
         self.joined = true;
+        self.set_viewport(width, height);
         Ok(frames)
     }
 
@@ -169,12 +175,19 @@ impl App {
                     if matches!(update, Update::Records | Update::Snapshot) {
                         self.room_offset = 0;
                     }
+                    if update == Update::Snapshot {
+                        self.chat_offset = 0;
+                    }
                     if self.session.diverged() {
                         self.keys.prompt.status = Some(RECONNECTING.to_owned());
                         return Some(Step::Reconnect);
                     }
                     if update == Update::Event {
                         self.session.trim_history();
+                        if self.chat_offset > 0 {
+                            self.chat_offset = self.chat_offset.saturating_add(1);
+                            self.clamp_chat_offset();
+                        }
                     }
                     if self.keys.prompt.status.as_deref() == Some(RECONNECTING) {
                         self.keys.prompt.status = None;
@@ -197,6 +210,15 @@ impl App {
             {
                 self.browse_rooms(&key)
             }
+            Input::Key(key @ (Key::Up | Key::Down)) if self.keys.prompt.focus == Focus::Chat => {
+                self.chat_offset = if key == Key::Up {
+                    self.chat_offset.saturating_add(1)
+                } else {
+                    self.chat_offset.saturating_sub(1)
+                };
+                self.clamp_chat_offset();
+                None
+            }
             Input::Key(Key::Enter) if self.answering() => {
                 let line = self.keys.prompt.text.clone();
                 let answer = form::active(&self.session)
@@ -214,15 +236,46 @@ impl App {
                     }
                 }
             }
-            Input::Key(key) => match self.keys.handle(key) {
-                Ok(Action::Redraw) => None,
-                Ok(Action::Send(frame)) => Some(Step::Send(frame)),
-                Ok(Action::Quit) => Some(Step::Quit),
-                Err(error) => {
-                    self.keys.prompt.status = Some(error.to_string());
+            Input::Key(key) => {
+                let size = if let Key::Resize(width, height) = &key {
+                    Some((*width, *height))
+                } else {
                     None
+                };
+                match self.keys.handle(key) {
+                    Ok(Action::Redraw) => {
+                        self.clamp_chat_offset();
+                        None
+                    }
+                    Ok(Action::Send(frame)) => {
+                        if let Some((width, height)) = size {
+                            self.set_viewport(width, height);
+                        }
+                        Some(Step::Send(frame))
+                    }
+                    Ok(Action::Quit) => Some(Step::Quit),
+                    Err(error) => {
+                        self.keys.prompt.status = Some(error.to_string());
+                        None
+                    }
                 }
-            },
+            }
+        }
+    }
+
+    fn set_viewport(&mut self, width: u16, height: u16) {
+        self.viewport = Rect::new(0, 0, width, height);
+        self.clamp_chat_offset();
+    }
+
+    fn clamp_chat_offset(&mut self) {
+        if self.chat_offset > 0 {
+            let rows = render::chat_rows(self.viewport, self.keys.prompt.focus);
+            if rows > 0 {
+                self.chat_offset = self
+                    .chat_offset
+                    .min(self.session.events().len().saturating_sub(rows));
+            }
         }
     }
 
@@ -272,6 +325,6 @@ impl App {
         let mut panels = self.panels();
         let last = panels.selector.len().saturating_sub(1);
         panels.selector.drain(..self.room_offset.min(last));
-        render::draw(frame, &panels, &self.keys.prompt);
+        render::draw_with_chat_offset(frame, &panels, &self.keys.prompt, self.chat_offset);
     }
 }

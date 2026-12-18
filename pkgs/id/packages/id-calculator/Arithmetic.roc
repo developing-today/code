@@ -30,7 +30,33 @@ Arithmetic := {}.{
             }
         }
     }
+
+    ## Exact quotient for callers that need to keep fractional precision.
+    ## The sign lives on the numerator; denominator is positive and reduced.
+    ## This is independent of eval(Divide), which still truncates to an integer.
+    divide_exact : I64, I64 -> Try({ numerator : I64, denominator : U64 }, ArithmeticError)
+    divide_exact = |left, right| {
+        if !within_range(left) or !within_range(right) {
+            Err(OutOfRange)
+        } else if right == 0 {
+            Err(DivisionByZero)
+        } else {
+            numerator = magnitude(left)
+            denominator = magnitude(right)
+            divisor = gcd(numerator, denominator)
+            reduced = (numerator / divisor).to_i64_wrap()
+            signed = if (left < 0) != (right < 0) { 0 - reduced } else { reduced }
+            Ok({ numerator: signed, denominator: denominator / divisor })
+        }
+    }
 }
+
+# The callers above have already applied the signed operand bound.
+magnitude : I64 -> U64
+magnitude = |value| if value < 0 { (0 - value).to_u64_wrap() } else { value.to_u64_wrap() }
+
+gcd : U64, U64 -> U64
+gcd = |a, b| if b == 0 { a } else { gcd(b, a % b) }
 
 within_range : I64 -> Bool
 within_range = |value| value >= (0 - 1000000000) and value <= 1000000000

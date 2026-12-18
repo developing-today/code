@@ -3,26 +3,32 @@
 //! Add `--matrix` after APP_TOML to compare all delivery carriers without observations.
 //! For example: cargo run -p id-caps --example transport_preflight -- apps/orbit/app.toml sse
 
-use std::{env, error::Error, fs::File, io::Read, path::Path};
 use id_caps::transport_suitability::{
-    ClientTransport, DeliveryCarrier, MAX_CARRIER_TIER, TransportPreflight,
-    TransportSuitability, transport_preflight,
+    ClientTransport, DeliveryCarrier, MAX_CARRIER_TIER, TransportPreflight, TransportSuitability,
+    transport_preflight,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::{env, error::Error, fs::File, io::Read, path::Path};
 
 const MAX_MANIFEST_BYTES: u64 = 256 * 1024;
 
 #[derive(Deserialize)]
-struct Manifest { platforms: Option<Platforms> }
+struct Manifest {
+    platforms: Option<Platforms>,
+}
 
 #[derive(Deserialize)]
-struct Platforms { transport: Option<TransportSuitability> }
+struct Platforms {
+    transport: Option<TransportSuitability>,
+}
 
 fn parse_optional<T: std::str::FromStr>(
-    value: Option<&str>, label: &str,
+    value: Option<&str>,
+    label: &str,
 ) -> Result<Option<T>, String> {
-    value.filter(|value| *value != "-")
+    value
+        .filter(|value| *value != "-")
         .map(|value| value.parse().map_err(|_| format!("invalid {label}")))
         .transpose()
 }
@@ -35,13 +41,20 @@ fn client(args: &[&str]) -> Result<ClientTransport, Box<dyn Error>> {
     let poll_interval_ms = parse_optional(args.get(1).copied(), "poll interval")?;
     let rtt_ms = parse_optional(args.get(2).copied(), "round trip")?;
     let carrier_tier = parse_optional(args.get(3).copied(), "carrier tier")?;
-    if poll_interval_ms == Some(0) || (poll_interval_ms.is_some() && carrier != DeliveryCarrier::Poll) {
+    if poll_interval_ms == Some(0)
+        || (poll_interval_ms.is_some() && carrier != DeliveryCarrier::Poll)
+    {
         return Err("a positive poll interval is only valid on poll".into());
     }
     if carrier_tier.is_some_and(|tier| tier > MAX_CARRIER_TIER) {
         return Err("carrier tier must be between 0 and 3".into());
     }
-    Ok(ClientTransport { carrier, poll_interval_ms, rtt_ms, carrier_tier })
+    Ok(ClientTransport {
+        carrier,
+        poll_interval_ms,
+        rtt_ms,
+        carrier_tier,
+    })
 }
 
 fn declaration(source: &str) -> Result<Option<TransportSuitability>, Box<dyn Error>> {
@@ -57,7 +70,9 @@ fn inspect(source: &str, client: &ClientTransport) -> Result<Value, Box<dyn Erro
     let declaration = declaration(source)?;
     let result = declaration
         .as_ref()
-        .map_or_else(TransportPreflight::default, |declared| transport_preflight(declared, client));
+        .map_or_else(TransportPreflight::default, |declared| {
+            transport_preflight(declared, client)
+        });
     Ok(json!({
         "declared": declaration.is_some(),
         "carrier": client.carrier,
@@ -94,15 +109,23 @@ fn main() -> Result<(), Box<dyn Error>> {
     if !(2..=5).contains(&args.len()) {
         return Err("usage: transport_preflight APP_TOML (--matrix | CARRIER [POLL_MS|-] [RTT_MS|-] [TIER|-])".into());
     }
-    let values = args[1..].iter().map(|arg| arg.to_str().ok_or("invalid UTF-8 observation"))
+    let values = args[1..]
+        .iter()
+        .map(|arg| arg.to_str().ok_or("invalid UTF-8 observation"))
         .collect::<Result<Vec<_>, _>>()?;
-    let client = if values == ["--matrix"] { None } else { Some(client(&values)?) };
+    let client = if values == ["--matrix"] {
+        None
+    } else {
+        Some(client(&values)?)
+    };
     let path = Path::new(&args[0]);
     if !path.symlink_metadata()?.is_file() {
         return Err("manifest must be a named regular file".into());
     }
     let mut source = Vec::new();
-    File::open(path)?.take(MAX_MANIFEST_BYTES + 1).read_to_end(&mut source)?;
+    File::open(path)?
+        .take(MAX_MANIFEST_BYTES + 1)
+        .read_to_end(&mut source)?;
     if source.len() as u64 > MAX_MANIFEST_BYTES {
         return Err("manifest must fit in 256 KiB".into());
     }
@@ -134,17 +157,25 @@ mod tests {
     }
 
     #[test]
-    fn missing_declaration_stays_distinct_and_bad_declaration_refuses() -> Result<(), Box<dyn Error>> {
+    fn missing_declaration_stays_distinct_and_bad_declaration_refuses() -> Result<(), Box<dyn Error>>
+    {
         let client = client(&["poll", "25"])?;
         let report = inspect("[app]\nid = \"practice\"", &client)?;
         assert_eq!(report["declared"], false);
         assert_eq!(report["warnings"], json!([]));
-        assert!(inspect("[platforms.transport]\nlatency_class = \"interactive\"\ntarget_tick_hz = 0", &client).is_err());
+        assert!(
+            inspect(
+                "[platforms.transport]\nlatency_class = \"interactive\"\ntarget_tick_hz = 0",
+                &client
+            )
+            .is_err()
+        );
         Ok(())
     }
 
     #[test]
-    fn observation_arguments_reject_mismatched_carriers_and_invalid_tiers() -> Result<(), Box<dyn Error>> {
+    fn observation_arguments_reject_mismatched_carriers_and_invalid_tiers()
+    -> Result<(), Box<dyn Error>> {
         assert!(client(&["ws", "50"]).is_err());
         assert!(client(&["poll", "0"]).is_err());
         assert!(client(&["quic", "-", "23", "4"]).is_err());
@@ -165,11 +196,26 @@ mod tests {
         }
         assert_eq!(report["carriers"][0]["warnings"], json!([]));
         assert_eq!(report["carriers"][1]["warnings"], json!([]));
-        assert_eq!(report["carriers"][2]["warnings"][0]["kind"], "asymmetric_carrier");
-        assert_eq!(report["carriers"][3]["warnings"][0]["kind"], "polling_latency");
-        assert_eq!(report["carriers"][2]["upgrade_hints"], json!(["quic", "ws"]));
-        assert_eq!(report["carriers"][3]["upgrade_hints"], json!(["quic", "ws"]));
-        assert_eq!(report["carriers"][3]["warnings"].as_array().map(Vec::len), Some(1));
+        assert_eq!(
+            report["carriers"][2]["warnings"][0]["kind"],
+            "asymmetric_carrier"
+        );
+        assert_eq!(
+            report["carriers"][3]["warnings"][0]["kind"],
+            "polling_latency"
+        );
+        assert_eq!(
+            report["carriers"][2]["upgrade_hints"],
+            json!(["quic", "ws"])
+        );
+        assert_eq!(
+            report["carriers"][3]["upgrade_hints"],
+            json!(["quic", "ws"])
+        );
+        assert_eq!(
+            report["carriers"][3]["warnings"].as_array().map(Vec::len),
+            Some(1)
+        );
         Ok(())
     }
 
@@ -181,7 +227,12 @@ mod tests {
             assert_eq!(report["carriers"][index]["warnings"], json!([]));
             assert_eq!(report["carriers"][index]["upgrade_hints"], json!([]));
         }
-        assert!(inspect_matrix("[platforms.transport]\nlatency_class = \"interactive\"\ntarget_tick_hz = 0").is_err());
+        assert!(
+            inspect_matrix(
+                "[platforms.transport]\nlatency_class = \"interactive\"\ntarget_tick_hz = 0"
+            )
+            .is_err()
+        );
         Ok(())
     }
 }

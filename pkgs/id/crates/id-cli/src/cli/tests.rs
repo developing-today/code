@@ -425,7 +425,15 @@ fn test_cli_parse_serve_world_min_tick_ms() {
         assert_eq!(args.world_cap_policy, "deny");
         assert!(args.world_caps.is_empty());
     }
-    for value in ["0", "39", "60001", "-1", "50.5", "NaN", "18446744073709551616"] {
+    for value in [
+        "0",
+        "39",
+        "60001",
+        "-1",
+        "50.5",
+        "NaN",
+        "18446744073709551616",
+    ] {
         let args = host.into_iter().chain(["--world-min-tick-ms", value]);
         assert!(try_parse_on_big_stack(args).is_err(), "{value} must fail");
     }
