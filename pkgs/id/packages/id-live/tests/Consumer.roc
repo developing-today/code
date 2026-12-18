@@ -125,3 +125,34 @@ expect Interpolate.wrapped(100, 98, 2, 500) == Ok(0)
 expect Interpolate.wrapped(100, 2, 98, 750) == Ok(99)
 expect Interpolate.wrapped(100, 0, 50, 500) == Ok(25)
 expect Interpolate.wrapped(0, 0, 0, 100) == Err(Outside)
+
+## These literal witnesses use unbounded integer floor(1000 * elapsed / span)
+## and exercise both sides of the U64 multiplication and phase transitions.
+expect {
+    cases = [
+        { older: 0.U64, newer: 18446744073709551615.U64, target: 18446744073709550.U64, expected: 0.U64 },
+        { older: 0.U64, newer: 18446744073709551615.U64, target: 18446744073709551.U64, expected: 0.U64 },
+        { older: 0.U64, newer: 18446744073709551615.U64, target: 18446744073709552.U64, expected: 1.U64 },
+        { older: 0.U64, newer: 18446744073709551615.U64, target: 18446744073709551.U64, expected: 0.U64 },
+        { older: 0.U64, newer: 18446744073709551615.U64, target: 18446744073709552.U64, expected: 1.U64 },
+        { older: 0.U64, newer: 18446744073709551615.U64, target: 18446744073709553.U64, expected: 1.U64 },
+        { older: 0.U64, newer: 18446744073709551615.U64, target: 313594649253062377.U64, expected: 16.U64 },
+        { older: 0.U64, newer: 18446744073709551615.U64, target: 313594649253062378.U64, expected: 17.U64 },
+        { older: 0.U64, newer: 18446744073709551615.U64, target: 313594649253062379.U64, expected: 17.U64 },
+        { older: 0.U64, newer: 18446744073709551615.U64, target: 6142765776545280687.U64, expected: 332.U64 },
+        { older: 0.U64, newer: 18446744073709551615.U64, target: 6142765776545280688.U64, expected: 333.U64 },
+        { older: 0.U64, newer: 18446744073709551615.U64, target: 6142765776545280689.U64, expected: 333.U64 },
+        { older: 0.U64, newer: 18446744073709551615.U64, target: 9241818780928485359.U64, expected: 500.U64 },
+        { older: 0.U64, newer: 18446744073709551615.U64, target: 9241818780928485360.U64, expected: 501.U64 },
+        { older: 0.U64, newer: 18446744073709551615.U64, target: 9241818780928485361.U64, expected: 501.U64 },
+        { older: 0.U64, newer: 18446744073709551615.U64, target: 18428297329635842063.U64, expected: 998.U64 },
+        { older: 0.U64, newer: 18446744073709551615.U64, target: 18428297329635842064.U64, expected: 999.U64 },
+        { older: 0.U64, newer: 18446744073709551615.U64, target: 18428297329635842065.U64, expected: 999.U64 },
+        { older: 1234567.U64, newer: 18446744073709551615.U64, target: 6142765776546104143.U64, expected: 332.U64 },
+        { older: 1234567.U64, newer: 18446744073709551615.U64, target: 6142765776546104144.U64, expected: 333.U64 },
+        { older: 1234567.U64, newer: 18446744073709551615.U64, target: 12931167595670764817.U64, expected: 700.U64 },
+        { older: 1234567.U64, newer: 18446744073709551615.U64, target: 12931167595670764818.U64, expected: 701.U64 },
+    ]
+    List.all(cases, |sample|
+        Interpolate.phase(sample.older, sample.newer, sample.target) == Ok(sample.expected))
+}

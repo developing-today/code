@@ -2,9 +2,9 @@
 
 use std::collections::BTreeMap;
 
+use id_config::Fanout;
 use id_config::peers::{PeerClass, PeerEntry, PeerOperation};
 use id_config::remotes::FanoutRemote;
-use id_config::Fanout;
 
 #[test]
 fn fanout_remote_defaults_and_json_round_trip() {

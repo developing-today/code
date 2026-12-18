@@ -23,7 +23,10 @@ fn plane_sections_roundtrip_and_control_link_is_always_enabled() {
 #[test]
 fn class_allows_enforces_directionality_and_unknown_deny_all() {
     assert!(!class_allows(PeerClass::Unknown, PeerOperation::SyncSend));
-    assert!(!class_allows(PeerClass::SendOnly, PeerOperation::SyncAccept));
+    assert!(!class_allows(
+        PeerClass::SendOnly,
+        PeerOperation::SyncAccept
+    ));
     assert!(class_allows(PeerClass::SendOnly, PeerOperation::SyncSend));
     assert!(class_allows(
         PeerClass::AcceptSignedFrom,
@@ -70,7 +73,12 @@ fn decide_requires_both_peer_authorization_and_enabled_carrier() {
     assert!(!sync_decision.allowed());
 
     assert_eq!(
-        authorize(&resolved.peers, "ghost", PeerOperation::QueryOut, 1_700_000_000),
+        authorize(
+            &resolved.peers,
+            "ghost",
+            PeerOperation::QueryOut,
+            1_700_000_000
+        ),
         Err(Denial::UnknownPeer)
     );
 }

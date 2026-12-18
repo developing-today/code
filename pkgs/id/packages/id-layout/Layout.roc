@@ -401,7 +401,26 @@ Layout := {}.{
     ## Guarantees zero gaps, zero overlaps among active slots, zero overflows,
     ## and safe handling of degenerate 0-weight or 0-dimension inputs.
     solve : LayoutNode, Rect -> List(ResolvedSlot)
-    solve = |node, rect| solve_inner(node, rect, Bool.True, 0)
+    solve = |node, rect| {
+        # 2^32 is an exclusive endpoint, not a valid U32 origin.
+        width = clip_extent(rect.x, rect.width)
+        height = clip_extent(rect.y, rect.height)
+        solve_inner(node, { ..rect, width, height }, Bool.True, 0)
+    }
+
+    clip_extent : U32, U32 -> U32
+    clip_extent = |origin, extent| {
+        available = 4294967296.U64 - origin.to_u64()
+        if extent.to_u64() > available { available.to_u32_wrap() } else { extent }
+    }
+
+    # A saturated cursor can only denote an empty trailing child when the
+    # parent has been clipped and the partition preserves its total extent.
+    coord_add : U32, U32 -> U32
+    coord_add = |origin, offset| {
+        remaining = 4294967295.U32 - origin
+        if offset > remaining { 4294967295.U32 } else { origin + offset }
+    }
 
     solve_inner : LayoutNode, Rect, Bool, U64 -> List(ResolvedSlot)
     solve_inner = |node, rect, active, depth| {
@@ -433,8 +452,8 @@ Layout := {}.{
                         folded = List.fold_with_index(sp.children, { offset: 0.U32, slots: [] }, |acc, child, idx| {
                             span = List.get(spans, idx) ?? 0.U32
                             child_rect = match sp.dir {
-                                Horizontal => { x: rect.x + acc.offset, y: rect.y, width: span, height: rect.height }
-                                Vertical => { x: rect.x, y: rect.y + acc.offset, width: rect.width, height: span }
+                                Horizontal => { x: coord_add(rect.x, acc.offset), y: rect.y, width: span, height: rect.height }
+                                Vertical => { x: rect.x, y: coord_add(rect.y, acc.offset), width: rect.width, height: span }
                             }
                             child_slots = solve_inner(child, child_rect, active, depth + 1)
                             { offset: acc.offset + span, slots: List.concat(acc.slots, child_slots) }
@@ -479,7 +498,7 @@ Layout := {}.{
                         bar_h = if rect.height > 1.U32 { 1.U32 } else { 0.U32 }
                         content_h = rect.height - bar_h
                         content_y = match tb.bar_pos {
-                            TabTop => rect.y + bar_h
+                            TabTop => coord_add(rect.y, bar_h)
                             TabBottom => rect.y
                         }
                         content_rect = { x: rect.x, y: content_y, width: rect.width, height: content_h }
@@ -519,10 +538,10 @@ Layout := {}.{
         top_done = List.fold_with_index(top_sides, { y: rect.y, slots: [] }, |acc, side, idx| {
             h = List.get(top_spans, idx) ?? 0.U32
             r = { x: rect.x, y: acc.y, width: rect.width, height: h }
-            { y: acc.y + h, slots: List.concat(acc.slots, solve_inner(side.node, r, active, depth + 1)) }
+            { y: coord_add(acc.y, h), slots: List.concat(acc.slots, solve_inner(side.node, r, active, depth + 1)) }
         })
         mid_y = top_done.y
-        bot_y_start = mid_y + mid_h
+        bot_y_start = coord_add(mid_y, mid_h)
 
         # Horizontal allocation inside the middle band: [left_weights..., center_h_weight, right_weights...]
         left_w = List.map(left_sides, |s| s.weight)
@@ -541,21 +560,21 @@ Layout := {}.{
         left_done = List.fold_with_index(left_sides, { x: rect.x, slots: [] }, |acc, side, idx| {
             w = List.get(left_spans, idx) ?? 0.U32
             r = { x: acc.x, y: mid_y, width: w, height: mid_h }
-            { x: acc.x + w, slots: List.concat(acc.slots, solve_inner(side.node, r, active, depth + 1)) }
+            { x: coord_add(acc.x, w), slots: List.concat(acc.slots, solve_inner(side.node, r, active, depth + 1)) }
         })
         center_rect = { x: left_done.x, y: mid_y, width: center_w, height: mid_h }
         center_slots = solve_inner(center, center_rect, active, depth + 1)
 
-        right_done = List.fold_with_index(right_sides, { x: left_done.x + center_w, slots: [] }, |acc, side, idx| {
+        right_done = List.fold_with_index(right_sides, { x: coord_add(left_done.x, center_w), slots: [] }, |acc, side, idx| {
             w = List.get(right_spans, idx) ?? 0.U32
             r = { x: acc.x, y: mid_y, width: w, height: mid_h }
-            { x: acc.x + w, slots: List.concat(acc.slots, solve_inner(side.node, r, active, depth + 1)) }
+            { x: coord_add(acc.x, w), slots: List.concat(acc.slots, solve_inner(side.node, r, active, depth + 1)) }
         })
 
         bot_done = List.fold_with_index(bottom_sides, { y: bot_y_start, slots: [] }, |acc, side, idx| {
             h = List.get(bot_spans, idx) ?? 0.U32
             r = { x: rect.x, y: acc.y, width: rect.width, height: h }
-            { y: acc.y + h, slots: List.concat(acc.slots, solve_inner(side.node, r, active, depth + 1)) }
+            { y: coord_add(acc.y, h), slots: List.concat(acc.slots, solve_inner(side.node, r, active, depth + 1)) }
         })
 
         List.concat(
@@ -616,7 +635,7 @@ Layout := {}.{
     prefix_offsets : List(U32), U32 -> List(U32)
     prefix_offsets = |spans, origin| {
         folded = List.fold(spans, { cur: origin, out: [] }, |acc, s| {
-            { cur: acc.cur + s, out: List.append(acc.out, acc.cur) }
+            { cur: coord_add(acc.cur, s), out: List.append(acc.out, acc.cur) }
         })
         folded.out
     }
@@ -641,9 +660,9 @@ Layout := {}.{
                         and r.width > 0.U32
                         and r.height > 0.U32
                         and x >= r.x
-                        and x < r.x + r.width
+                        and x - r.x < r.width
                         and y >= r.y
-                        and y < r.y + r.height
+                        and y - r.y < r.height
                     if hit {
                         Ok(slot)
                     } else {
