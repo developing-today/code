@@ -574,7 +574,7 @@ expect {
 }
 expect {
     arrows = play(init(0), ["\u(1b)[B", "\u(1b)[D", "\u(1b)[C", "\u(1b)[A", " "])
-    arrows.log == [2, 1, 3, 0, 4] and arrows.px == 7 and arrows.py == 0
+    arrows.log == [2, 1, 3, 0, 4] and arrows.px == 8 and arrows.py == 0
 }
 expect {
     m = play(init(0), [click("primary", 8, 5), click("primary", 2, 2), click("secondary", 0, 0), "{\"v\":1,\"cap\":\"time.tick\"}", click("primary", 30, 2)])

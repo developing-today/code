@@ -33,6 +33,8 @@
       </nav>
       <header>
         <h1 id="title">Launchpad player</h1>
+        <button id="audio-toggle" type="button" aria-pressed="true" hidden>Sound on</button>
+        <button id="audio-settings" type="button" aria-haspopup="dialog" aria-label="Audio settings" hidden>♪</button>
         <button id="focus-game" aria-pressed="false" hidden>Focus</button>
         <button id="pause" hidden>Pause</button>
         <button id="step" hidden>Step</button>
@@ -40,6 +42,7 @@
       </header>
       <div id="player-card"></div>
       <p id="status" role="status">Loading the app…</p>
+      <p id="audio-caption" role="status" aria-live="polite" hidden></p>
       <details id="autosave" hidden>
         <summary>
           History &amp; backup ·

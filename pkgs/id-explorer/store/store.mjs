@@ -12,6 +12,7 @@ import { WebWasmApp } from "./runtime.mjs";
 import { accountDialog, manageIDs, signOut, approveAndroid } from "./account.mjs";
 import { publishForm, putRelease } from "./publish.mjs";
 import { revealCovers, showScreens } from "./showcase.mjs";
+import { getSharedAudio } from "../community/audio.mjs";
 
 const $ = selector => document.querySelector(selector);
 function el(tag, content, cls) {
@@ -1250,6 +1251,21 @@ async function start() {
   };
   $("#manage").hidden = !data.actor.admin;
   $("#manage").onclick = groups;
+  const sharedAudio = getSharedAudio();
+  const audioButton = $("#audio-prefs");
+  if (audioButton) {
+    const syncAudioLabel = prefs => {
+      const anyOn = prefs.sfx || prefs.music;
+      audioButton.textContent = anyOn ? "Audio" : "Muted";
+      audioButton.setAttribute("aria-pressed", String(anyOn));
+    };
+    syncAudioLabel(sharedAudio.getPrefs());
+    sharedAudio.onPrefs(syncAudioLabel);
+    audioButton.onclick = () => {
+      sharedAudio.unlock();
+      sharedAudio.openSettings(audioButton);
+    };
+  }
   $("#publish").disabled = false;
   $("#publish").onclick = ()=>data.actor.guest ? accountDialog() : publish();
   if (accounts) {

@@ -30,6 +30,7 @@ import { connectActivity, decodeActivity } from "./activity.mjs";
 import { installSaves, portable, stageCopy } from "./saves.mjs";
 import { installProgress, progressOwner, deviceOwner } from "./progress.mjs";
 import { renderSurface } from "./renderer.mjs";
+import { createPlayerAudio } from "./audio-bridge.mjs";
 
 const $ = id => document.getElementById(id);
 // Only the offline build embeds this constant. Its modules are the same
@@ -75,7 +76,7 @@ const drawTiles = game && makeTiles(sendKeys);
 let illustrated = true, guided = true;
 const pad = game || commandPad(id);
 const knownId = value => typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,79}$/.test(value);
-let app, catalog, meta, scorebook, cpuTimer, table;
+let app, catalog, meta, scorebook, cpuTimer, table, playerAudio;
 let player = 1;
 let pilotChoice = 0, skinPicker;
 function clearSharedPilot() {
@@ -417,7 +418,17 @@ function fail(error) {
 }
 function update(fn,timer=false,steering=false) {
   if (restoring || document.body.dataset.state !== "ready") return;
-  try { fn(); paint(false,steering); activity?.save(timer); if (!pair?.live) progress?.changed(timer); } catch (error) { fail(error); }
+  try {
+    fn();
+    paint(false,steering);
+    if (playerAudio) {
+      try {
+        playerAudio.onFrame(app.records(), { timer, steering, isCalculator: calculators.has(id) });
+      } catch {}
+    }
+    activity?.save(timer);
+    if (!pair?.live) progress?.changed(timer);
+  } catch (error) { fail(error); }
 }
 async function newPacifismRun(event) {
   if (locked || restoring || pair?.live || document.body.dataset.state!=="ready") return;
@@ -440,6 +451,10 @@ async function newPacifismRun(event) {
 }
 function input(text,repeating=false) {
   if (typeof text !== "string" || pair?.input(text) || table?.busy()) return;
+  playerAudio?.onInput(text, {
+    isCalculator: calculators.has(id),
+    isNote: id === "obsidian" || id === "notebook" || id === "checklist",
+  });
   update(()=>{
     if (id==="pacifism") {
       if (text.toLowerCase()==="c") cyclePilot();
@@ -518,6 +533,7 @@ function syncClocks() {
   $("pause").hidden = $("step").hidden = intervals.length === 0;
   $("pause").textContent = paused ? (awaitingStart?"Start":"Resume") : "Pause";
   motion?.pause(paused || browsing || restoring || document.hidden);
+  playerAudio?.syncPaused(paused || browsing || restoring || document.hidden || Boolean(pair?.guest));
   const wanted = paused || browsing || restoring || document.hidden || pair?.guest ? [] : intervals;
   for (const [ms,handle] of clocks) {
     if (!wanted.includes(ms)) {
@@ -536,6 +552,7 @@ function schedule(id,at) {
     if (Date.now() < at) return schedule(id,at);
     alarms.delete(id);
     deadlines.delete(id);
+    playerAudio?.onAlarm(id);
     update(()=>app.sendHostEvent({cap:"schedule",event:"fired",id}));
   },Math.max(0,Math.min(at-Date.now(),2147483647))));
 }
@@ -1563,6 +1580,35 @@ async function start() {
   }
   if (recoveryOwner!==undefined || document.body.hasAttribute("data-private-saves") && id!=="launchpad") watchOwner();
   if (!replay) progress=progressHost(instantiate);
+  let captionTimer;
+  const captionEl = $("audio-caption");
+  playerAudio = createPlayerAudio({
+    id,
+    family: playable?.family ?? (table ? "boards" : null),
+    onCaption({ text }) {
+      if (!captionEl) return;
+      captionEl.textContent = text;
+      captionEl.hidden = false;
+      clearTimeout(captionTimer);
+      captionTimer = setTimeout(() => { captionEl.hidden = true; }, 1600);
+    },
+  });
+  try { playerAudio.onFrame(app.records(), { timer: true }); } catch {}
+  const syncAudioButtons = prefs => {
+    const toggle = $("audio-toggle"), settingsBtn = $("audio-settings");
+    if (toggle) {
+      const on = prefs.sfx || (Boolean(playerAudio.theme) && prefs.music);
+      toggle.setAttribute("aria-pressed", String(on));
+      toggle.textContent = on ? "Sound on" : "Muted";
+      toggle.hidden = false;
+    }
+    if (settingsBtn) settingsBtn.hidden = false;
+    if (!prefs.captions && captionEl) captionEl.hidden = true;
+  };
+  syncAudioButtons(playerAudio.getPrefs());
+  playerAudio.onPrefs(syncAudioButtons);
+  $("audio-toggle")?.addEventListener("click", () => playerAudio.toggleAudio());
+  $("audio-settings")?.addEventListener("click", () => playerAudio.openSettings($("audio-settings")));
   $("status").textContent = playable
     ? [modeOf(id,playable),intervals.length || game?.caps?.includes("time.tick") ? "Live" : "Turn-based",
        (playable.family==="casino" || id==="craps") ? "Fictional chips only" : "",
@@ -1641,5 +1687,5 @@ document.addEventListener("visibilitychange",()=>{
   if (document.hidden) activity?.flush();
   if (!locked && app && document.body.dataset.state === "ready") syncClocks();
 });
-window.addEventListener("pagehide",e=>{ activity?.flush(); if (!e.persisted) { table?.cancel(); clearTimers(); } });
+window.addEventListener("pagehide",e=>{ activity?.flush(); if (!e.persisted) { playerAudio?.destroy(); table?.cancel(); clearTimers(); } });
 start().catch(fail);

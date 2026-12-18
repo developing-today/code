@@ -2011,8 +2011,20 @@ body:has(#game-dialog[open]) {
 [data-pacifism-full] main > :not(header, #surface, #controls),
 [data-pacifism-full] #controls > :not(#keys),
 [data-pacifism-full] #keys > :not(.flight-deck),
-[data-pacifism-full] #step {
+[data-pacifism-full] #step,
+[data-pacifism-full] #audio-toggle,
+[data-pacifism-full] #audio-settings {
   display: none;
+}
+#audio-caption {
+  display: inline-block;
+  margin: 0.2rem 0 0.5rem;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--accent);
+  font-size: 0.8rem;
 }
 [data-midway="pacifism"][data-pacifism-full] #restart {
   display: inline-block;

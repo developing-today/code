@@ -10,6 +10,7 @@ import { graphId, readContext, conversationURL, normalizeTarget } from "./discus
 export { conversationURL };
 import { addLinks, attachments, enrich, filters as makeFilters, linkTools, preview, targetInfo } from "./linked.mjs";
 import { hasOverride } from "./target.mjs";
+import { getSharedAudio } from "./audio.mjs";
 
 // Standalone discussion embeds may ship only the community modules.
 // Only the hosted Launchpad opts into the shared player profile layer.
@@ -952,6 +953,8 @@ function mount(room,embed) {
       if (chat) {
         if (cursor && !page.items.length && !changed && !posted) return;
         const rows=page.items.map(card);
+        if (posted) getSharedAudio().play("send");
+        else if (cursor && page.items.some(item=>item.actor!==viewer)) getSharedAudio().play("message");
         if (cursor) {
           const pruned=timeline.append(rows,thread,posted);
           if (pruned) next=pruned;
@@ -972,6 +975,8 @@ function mount(room,embed) {
         return;
       }
       const rows = page.items.map(card);
+      if (posted) getSharedAudio().play("send");
+      else if (cursor && page.items.some(item=>item.actor!==viewer)) getSharedAudio().play("message");
       if (cursor) {
         if (!rows.length && !changed) return;
         // Include no gaps if more than a page arrived while away. The
