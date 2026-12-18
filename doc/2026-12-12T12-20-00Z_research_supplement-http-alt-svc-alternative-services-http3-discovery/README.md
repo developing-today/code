@@ -16,22 +16,24 @@ Section 3.1.1).
 
 ## 2. Header Syntax, Parameters & Lifecycle (`C79`)
 
-| Element | Specification (RFC 7838 / RFC 9114) | Operational Behavior |
-| --- | --- | --- |
-| **`Alt-Svc` Header** | `Alt-Svc: h3=":443"; ma=86400` (comma-separated list of `protocol-id="host:port"` entries; empty host means same host) | Advertises equivalent alternative endpoints; ALPN tokens are percent-encoded if non-token octets appear |
-| **`ma` (Max-Age)** | Delta seconds of freshness; defaults to **24 hours (86400 s)** when omitted | Bounds how long clients cache the alternative service mapping |
-| **`persist=1`** | Only `"1"` is valid (other values MUST be ignored) | Instructs clients not to discard cached alternative services across network configuration changes |
-| **`Alt-Svc: clear`** | Case-sensitive token `clear` | Invalidates all cached alternative services for the origin immediately |
-| **`Alt-Used` Request Header** | `Alt-Used: host[:port]` sent by clients using an alternative service | Tells the server which alternative authority was selected, aiding loop detection and routing |
-| **`421 Misdirected Request`** | Returned when an alternative server cannot serve the requested origin | Client MAY retry at the origin or another alternative regardless of method idempotency; any `Alt-Svc` header on a `421` response MUST be ignored |
+| Element                       | Specification (RFC 7838 / RFC 9114)                                                                                    | Operational Behavior                                                                                                                             |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **`Alt-Svc` Header**          | `Alt-Svc: h3=":443"; ma=86400` (comma-separated list of `protocol-id="host:port"` entries; empty host means same host) | Advertises equivalent alternative endpoints; ALPN tokens are percent-encoded if non-token octets appear                                          |
+| **`ma` (Max-Age)**            | Delta seconds of freshness; defaults to **24 hours (86400 s)** when omitted                                            | Bounds how long clients cache the alternative service mapping                                                                                    |
+| **`persist=1`**               | Only `"1"` is valid (other values MUST be ignored)                                                                     | Instructs clients not to discard cached alternative services across network configuration changes                                                |
+| **`Alt-Svc: clear`**          | Case-sensitive token `clear`                                                                                           | Invalidates all cached alternative services for the origin immediately                                                                           |
+| **`Alt-Used` Request Header** | `Alt-Used: host[:port]` sent by clients using an alternative service                                                   | Tells the server which alternative authority was selected, aiding loop detection and routing                                                     |
+| **`421 Misdirected Request`** | Returned when an alternative server cannot serve the requested origin                                                  | Client MAY retry at the origin or another alternative regardless of method idempotency; any `Alt-Svc` header on a `421` response MUST be ignored |
 
 HTTP/2 `ALTSVC` frame vs. `Alt-Svc` header:
+
 - RFC 7838 Section 4 defines an HTTP/2 `ALTSVC` frame processed hop-by-hop that
   replaces cached alternatives for an origin. RFC 7838 warns against mixing
   `Alt-Svc` headers and `ALTSVC` frames simultaneously because receipt order is
   unpredictable.
 
 Primary references:
+
 - RFC 7838 -- HTTP Alternative Services: https://www.rfc-editor.org/rfc/rfc7838
 - RFC 9114 -- HTTP/3 (Section 3.1.1 HTTP Alternative Services): https://datatracker.ietf.org/doc/html/rfc9114
 

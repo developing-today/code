@@ -19,12 +19,12 @@ precertificate encoding, and unified typed serialization limitations in RFC 6962
 RFC 9162 encapsulates all core CT v2 protocol objects inside a versioned,
 explicitly typed `TransItem` wrapper so verifiers never confuse structure types:
 
-| `TransItem` Type | Code Point | Role |
-| --- | --- | --- |
-| `x509_entry_v2` / `precert_entry_v2` | `0x0100` / `0x0101` | Merkle tree leaf entry signed by the log over `TimestampedCertificateEntryDataV2` |
-| `x509_sct_v2` / `precert_sct_v2` | `0x0102` / `0x0103` | Signed Certificate Timestamp (SCT) returned synchronously upon submission |
-| `signed_tree_head_v2` | `0x0104` | Signed root hash committing to a tree size and timestamp |
-| `consistency_proof_v2` / `inclusion_proof_v2` | `0x0105` / `0x0106` | Compact logarithmic Merkle proofs for append-only and membership auditing |
+| `TransItem` Type                              | Code Point          | Role                                                                              |
+| --------------------------------------------- | ------------------- | --------------------------------------------------------------------------------- |
+| `x509_entry_v2` / `precert_entry_v2`          | `0x0100` / `0x0101` | Merkle tree leaf entry signed by the log over `TimestampedCertificateEntryDataV2` |
+| `x509_sct_v2` / `precert_sct_v2`              | `0x0102` / `0x0103` | Signed Certificate Timestamp (SCT) returned synchronously upon submission         |
+| `signed_tree_head_v2`                         | `0x0104`            | Signed root hash committing to a tree size and timestamp                          |
+| `consistency_proof_v2` / `inclusion_proof_v2` | `0x0105` / `0x0106` | Compact logarithmic Merkle proofs for append-only and membership auditing         |
 
 - **Signature Input Reconstruction**: To verify a v2 SCT, a client reconstructs
   a `TransItem` (`x509_entry_v2` or `precert_entry_v2`) containing

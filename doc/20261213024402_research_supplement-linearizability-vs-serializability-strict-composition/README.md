@@ -12,6 +12,7 @@ This supplement clarifies the formal boundary between **Linearizability** (Herli
 ## 2. Primary Specification & Grounded Mechanics
 
 ### 2.1 Linearizability (Herlihy & Wing, 1990)
+
 A concurrent history over single-object operations is **linearizable** if and only if:
 
 1. Every operation appears to take effect instantaneously at a single **linearization point** strictly between its **invocation** and its **response**.
@@ -22,21 +23,23 @@ A concurrent history over single-object operations is **linearizable** if and on
 - **Locality / Compositionality**: A crucial theorem of Herlihy & Wing (1990) is that linearizability is **local**: a system composed of multiple independently linearizable objects `X` and `Y` is automatically linearizable as a whole.
 
 ### 2.2 Serializability
-A transactional history over multi-object transactions is **serializable** if its outcome is equivalent to *some* serial execution order of the committed transactions.
 
-- **No Real-Time Constraint**: Pure serializability permits reordering two non-overlapping transactions `T1` and `T2` even if `T1` finished before `T2` began, as long as the resulting serial schedule is valid. For example, a read-only transaction `T2` starting after `T1` committed may legally observe the state *before* `T1` under pure serializability (stale reads are allowed).
+A transactional history over multi-object transactions is **serializable** if its outcome is equivalent to _some_ serial execution order of the committed transactions.
+
+- **No Real-Time Constraint**: Pure serializability permits reordering two non-overlapping transactions `T1` and `T2` even if `T1` finished before `T2` began, as long as the resulting serial schedule is valid. For example, a read-only transaction `T2` starting after `T1` committed may legally observe the state _before_ `T1` under pure serializability (stale reads are allowed).
 - **Non-Compositional**: Two independently serializable databases `DB1` and `DB2` do **not** automatically form a serializable system when transactions span both (cycle `T1 -> T2` on `DB1` and `T2 -> T1` on `DB2`).
 
 ### 2.3 Strict Serializability (External Consistency)
+
 **Strict Serializability** is the conjunction of **Serializability** (multi-object transactional atomicity/isolation) and **Linearizability** (real-time ordering): transactions appear to execute in a serial order consistent with the real-time precedence of non-overlapping transactions.
 
 ## 3. Comparative Matrix & Engineering Implications
 
-| Model | Scope | Real-Time Recency? | Compositional (Local)? | Representative Systems |
-| --- | --- | --- | --- | --- |
-| **Linearizability** | Single object / key | Yes (once write responds, all subsequent reads see it) | Yes | etcd (linearizable reads), ZooKeeper (writes + `sync`), Raft registers |
-| **Serializability** | Multi-object transactions | No (stale serial order allowed) | No | PostgreSQL `SERIALIZABLE` (SSI) on a single node without external-time ordering |
-| **Strict Serializability** | Multi-object transactions | Yes (real-time order preserved across transactions) | Yes (for non-overlapping txns) | Google Spanner (TrueTime commit-wait), single-leader strict 2PL |
+| Model                      | Scope                     | Real-Time Recency?                                     | Compositional (Local)?         | Representative Systems                                                          |
+| -------------------------- | ------------------------- | ------------------------------------------------------ | ------------------------------ | ------------------------------------------------------------------------------- |
+| **Linearizability**        | Single object / key       | Yes (once write responds, all subsequent reads see it) | Yes                            | etcd (linearizable reads), ZooKeeper (writes + `sync`), Raft registers          |
+| **Serializability**        | Multi-object transactions | No (stale serial order allowed)                        | No                             | PostgreSQL `SERIALIZABLE` (SSI) on a single node without external-time ordering |
+| **Strict Serializability** | Multi-object transactions | Yes (real-time order preserved across transactions)    | Yes (for non-overlapping txns) | Google Spanner (TrueTime commit-wait), single-leader strict 2PL                 |
 
 - **Design Takeaway**: Do not assume a linearizable key-value store gives multi-key transactional isolation (two separate linearizable writes to keys `A` and `B` can still be observed mid-flight by a reader), and do not assume a serializable database prevents stale reads across out-of-band client notifications unless it enforces strict serializability.
 

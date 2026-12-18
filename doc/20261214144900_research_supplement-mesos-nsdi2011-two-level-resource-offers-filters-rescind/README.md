@@ -11,7 +11,7 @@ This supplement synthesizes [Mesos: A Platform for Fine-Grained Resource Sharing
 
 ## 2. Two-Level Scheduling & Resource Offers (`A214`)
 
-- **Thin sharing layer**: Mesos splits scheduling into two levels: a **master** process that decides *how many* resources to allocate to each framework according to an organizational policy (such as fair sharing), and per-framework **schedulers** that decide *which* tasks to launch on slave daemons.
+- **Thin sharing layer**: Mesos splits scheduling into two levels: a **master** process that decides _how many_ resources to allocate to each framework according to an organizational policy (such as fair sharing), and per-framework **schedulers** that decide _which_ tasks to launch on slave daemons.
 - **Resource offers**: Rather than encoding every framework's placement and locality constraints inside the master, the master sends each framework a **resource offer** -- a list of currently free resources across multiple slaves. Frameworks accept offers matching their locality or hardware needs and reject those that do not.
 - **Avoiding per-framework data silos**: Fine-grained sharing improves cluster utilization, lets diverse frameworks evolve independently (the paper introduced Spark alongside Hadoop and Torque/MPI ports), and avoids duplicating datasets across statically partitioned clusters.
 

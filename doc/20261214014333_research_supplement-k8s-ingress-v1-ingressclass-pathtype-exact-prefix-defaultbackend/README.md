@@ -12,6 +12,7 @@ This supplement synthesizes `networking.k8s.io/v1` `Ingress` path matching (`pat
 ## 2. Primary Specification & Grounded Mechanics
 
 ### 2.1 Mandatory `pathType` Matching Rules
+
 - **Validation Requirement**: In `networking.k8s.io/v1`, every HTTP path rule in an `Ingress` MUST specify an explicit `pathType`; omitting `pathType` fails API validation.
 - **Three Supported `pathType` Values**:
   - `Exact`: Matches the URL path **literally and case-sensitively**.
@@ -19,17 +20,18 @@ This supplement synthesizes `networking.k8s.io/v1` `Ingress` path matching (`pat
   - `ImplementationSpecific`: Delegates matching semantics to the `IngressClass` controller, which may implement custom matching (such as regex) or treat it identically to `Prefix` or `Exact`.
 
 ### 2.2 `IngressClass` Transitive Binding & Backends
+
 - **Controller -> `IngressClass` -> `Ingress` Binding**: `spec.ingressClassName` binds an `Ingress` resource to an `IngressClass` object (whose `spec.controller` names the controller implementation and optional `spec.parameters` references a controller-specific CRD). This replaces the deprecated `kubernetes.io/ingress.class` annotation, which had no formal schema.
 - **Default `IngressClass`**: Cluster administrators can designate a cluster-wide default `IngressClass` with the annotation `ingressclass.kubernetes.io/is-default-class: "true"`.
 - **Service vs. Resource Backends & `defaultBackend`**: Each rule backend (and `spec.defaultBackend` for unmatched host/path requests) can route either to a Kubernetes `Service` or to a custom `resource` backend (specifying `apiGroup`, `kind`, and `name`, such as an object storage bucket CRD).
 
 ## 3. Architecture & Operational Guardrails
 
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Silent routing divergence when switching Ingress controllers | Relying on `pathType: ImplementationSpecific` whose semantics vary across controllers | Prefer `pathType: Prefix` or `Exact` for portable routing; document controller assumptions whenever `ImplementationSpecific` is required |
-| Ambiguous controller ownership during multi-controller migrations | Mixing the deprecated `kubernetes.io/ingress.class` annotation with `spec.ingressClassName` | Standardize on `spec.ingressClassName` and explicit `IngressClass` objects across all `networking.k8s.io/v1` manifests |
-| Unexpected 404s on partial segment prefixes | Assuming `Prefix: /api` matches `/apiv2` as a raw string prefix | Remember `Prefix` matches whole `/`-delimited path elements; add separate rules for distinct top-level segments |
+| Hazard                                                            | Root Cause                                                                                  | Guardrail                                                                                                                                |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| Silent routing divergence when switching Ingress controllers      | Relying on `pathType: ImplementationSpecific` whose semantics vary across controllers       | Prefer `pathType: Prefix` or `Exact` for portable routing; document controller assumptions whenever `ImplementationSpecific` is required |
+| Ambiguous controller ownership during multi-controller migrations | Mixing the deprecated `kubernetes.io/ingress.class` annotation with `spec.ingressClassName` | Standardize on `spec.ingressClassName` and explicit `IngressClass` objects across all `networking.k8s.io/v1` manifests                   |
+| Unexpected 404s on partial segment prefixes                       | Assuming `Prefix: /api` matches `/apiv2` as a raw string prefix                             | Remember `Prefix` matches whole `/`-delimited path elements; add separate rules for distinct top-level segments                          |
 
 ## 4. Verification Guidance (For Integrator / Landing Side)
 

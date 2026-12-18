@@ -5,7 +5,7 @@
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
   - Kubernetes API Reference, `EndpointSlice` (`discovery.k8s.io/v1`): https://kubernetes.io/docs/reference/kubernetes-api/discovery/endpoint-slice-v1/
-  - Kubernetes Concepts, *EndpointSlices*: https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/
+  - Kubernetes Concepts, _EndpointSlices_: https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/
 
 ## 1. Scalability Model and Sharding Limits (F286)
 
@@ -29,11 +29,11 @@ Dual-stack Kubernetes Services receive separate `EndpointSlice` objects for `IPv
 
 Each endpoint's `conditions` struct exposes three boolean fields (`serving` and `terminating` stabilized in Kubernetes v1.26):
 
-| Condition | Semantics | Proxy Routing Implication |
-| :--- | :--- | :--- |
-| `serving` | Mirrors the backing Pod's `Ready` condition (`nil` is interpreted as `true`). Remains `true` during graceful termination as long as the Pod stays ready. | Indicates whether the endpoint can actively handle traffic, including in-flight or fallback traffic during shutdown. |
-| `terminating` | Set to `true` once the backing Pod has a deletion timestamp. | Signals that the endpoint is draining and should not receive new traffic under normal steady state. |
-| `ready` | Effectively `serving && !terminating` (always `true` when `Service.spec.publishNotReadyAddresses: true`). | Primary eligibility flag for normal load-balancing pools. |
+| Condition     | Semantics                                                                                                                                                | Proxy Routing Implication                                                                                            |
+| :------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------- |
+| `serving`     | Mirrors the backing Pod's `Ready` condition (`nil` is interpreted as `true`). Remains `true` during graceful termination as long as the Pod stays ready. | Indicates whether the endpoint can actively handle traffic, including in-flight or fallback traffic during shutdown. |
+| `terminating` | Set to `true` once the backing Pod has a deletion timestamp.                                                                                             | Signals that the endpoint is draining and should not receive new traffic under normal steady state.                  |
+| `ready`       | Effectively `serving && !terminating` (always `true` when `Service.spec.publishNotReadyAddresses: true`).                                                | Primary eligibility flag for normal load-balancing pools.                                                            |
 
 ### Graceful Rolling-Update Fallback
 

@@ -13,11 +13,11 @@ RFC 9577 defines the `PrivateToken` HTTP authentication scheme (registered in th
 
 ### Origin Challenge (`WWW-Authenticate: PrivateToken ...`)
 
-| Parameter | Requirement | Encoding & Semantics |
-| --- | --- | --- |
-| `challenge` | Required | Base64url-encoded (with RFC 4648 padding) serialized `TokenChallenge` structure specifying token type, issuer name, `redemption_context`, and `origin_info`. |
-| `token-key` | Optional / Recommended | Base64url-encoded (with padding) issuer public key used to mint the token; may be omitted when clients obtain the key out-of-band. |
-| `max-age` | Optional | Non-negative integer seconds indicating how long the challenge remains valid for token caching/redemption. |
+| Parameter   | Requirement            | Encoding & Semantics                                                                                                                                         |
+| ----------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `challenge` | Required               | Base64url-encoded (with RFC 4648 padding) serialized `TokenChallenge` structure specifying token type, issuer name, `redemption_context`, and `origin_info`. |
+| `token-key` | Optional / Recommended | Base64url-encoded (with padding) issuer public key used to mint the token; may be omitted when clients obtain the key out-of-band.                           |
+| `max-age`   | Optional               | Non-negative integer seconds indicating how long the challenge remains valid for token caching/redemption.                                                   |
 
 ### Multiple Challenges & `origin_info` Scoping
 

@@ -12,7 +12,7 @@ This supplement synthesizes the official Rust documentation for [`std::hint::bla
 ## 2. `std::hint::black_box` Semantics & Placement (`D247`)
 
 - **Maximally pessimistic identity hint**: `pub const fn black_box<T>(dummy: T) -> T` (stabilized in Rust 1.66.0; `const` in 1.86.0) acts as an identity function that hints to the compiler to be maximally pessimistic about what `black_box` could do. It serves two roles in benchmarks: preventing optimizations on the returned value, and forcing the passed argument to be computed even when the return value is discarded.
-- **Output-only scoping pitfall**: `black_box` affects how its *output* is treated, not how the *input expression* is evaluated. Writing `black_box(5 * 10)` allows the compiler to constant-fold `5 * 10` to `50` before passing it in; to block folding, wrap the operands individually (`black_box(5) * black_box(10)`).
+- **Output-only scoping pitfall**: `black_box` affects how its _output_ is treated, not how the _input expression_ is evaluated. Writing `black_box(5 * 10)` allows the compiler to constant-fold `5 * 10` to `50` before passing it in; to block folding, wrap the operands individually (`black_box(5) * black_box(10)`).
 - **Const evaluation & non-cryptographic boundary**: During constant evaluation, `black_box` is a no-op. Furthermore, neither `black_box` nor any other mechanism in Rust or LLVM provides the guarantees required for constant-time cryptography.
 
 ## 3. `std::hint::spin_loop` Hardware Signaling (`D248`)

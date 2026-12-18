@@ -40,12 +40,12 @@ Because hardware-generated private keys cannot be copied off a TPM or security k
 
 ## 3. Design Implications for ID
 
-| Deployment Context | Recommended Hardware Binding | Recovery / Migration Pattern |
-| :--- | :--- | :--- |
-| Unattended Linux ID host | `systemd-creds` with TPM 2.0 binding (avoid brittle raw PCR locks by default) | Keep sealed host key as a rotatable node subkey; re-enroll on motherboard swap |
-| Interactive web + CLI user | FIDO2 / WebAuthn passkeys for web + `sk-ed25519` / PIV for CLI signing | Require 2+ enrolled device keys or an offline recovery phrase at setup |
-| Capability root authority | Hardware-backed root key with touch-required policy (`9c` PIV or FIDO2) | Delegate short-lived, revocable device certificates to daily-driver machines |
-| Non-TPM dev / CI host | Explicit software-keystore tier flagged in node metadata | Never mix dev software keys into production trust roots |
+| Deployment Context         | Recommended Hardware Binding                                                  | Recovery / Migration Pattern                                                   |
+| :------------------------- | :---------------------------------------------------------------------------- | :----------------------------------------------------------------------------- |
+| Unattended Linux ID host   | `systemd-creds` with TPM 2.0 binding (avoid brittle raw PCR locks by default) | Keep sealed host key as a rotatable node subkey; re-enroll on motherboard swap |
+| Interactive web + CLI user | FIDO2 / WebAuthn passkeys for web + `sk-ed25519` / PIV for CLI signing        | Require 2+ enrolled device keys or an offline recovery phrase at setup         |
+| Capability root authority  | Hardware-backed root key with touch-required policy (`9c` PIV or FIDO2)       | Delegate short-lived, revocable device certificates to daily-driver machines   |
+| Non-TPM dev / CI host      | Explicit software-keystore tier flagged in node metadata                      | Never mix dev software keys into production trust roots                        |
 
 ## 4. Open Questions and Follow-Up Hooks
 

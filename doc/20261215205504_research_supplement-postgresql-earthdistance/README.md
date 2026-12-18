@@ -2,7 +2,7 @@
 
 - **Batch**: `21513-b222` (`offset-producer-seat`, Track H `H292`-`H294`)
 - **Refs**: `#21513`, `#18437`, `#20785`
-- **Primary Source**: PostgreSQL Documentation, *Appendix F.14: earthdistance -- calculate great-circle distances* (`https://www.postgresql.org/docs/current/earthdistance.html`)
+- **Primary Source**: PostgreSQL Documentation, _Appendix F.14: earthdistance -- calculate great-circle distances_ (`https://www.postgresql.org/docs/current/earthdistance.html`)
 
 ## 1. Overview and Spherical Model
 
@@ -10,12 +10,12 @@ The `earthdistance` contrib module computes great-circle distances on the surfac
 
 ## 2. Two Representations: `cube`-Based vs. `point`-Based
 
-| Aspect | `cube`-Based (`earth` domain) | `point`-Based (`point` type) |
-| --- | --- | --- |
-| Storage | 3D Cartesian `(x, y, z)` point in `cube` from Earth center | 2D `(longitude, latitude)` in degrees |
-| Units | Meters by default (configurable via `earth()`) | Hardwired statute miles (`<@>` ignores `earth()`) |
-| Discontinuities | None at poles or +/-180 deg longitude | Edge conditions at poles and +/-180 deg longitude |
-| GiST Indexing | Supported via `earth_box()` and `cube @>` operator | No native spherical bounding-box helper |
+| Aspect          | `cube`-Based (`earth` domain)                              | `point`-Based (`point` type)                      |
+| --------------- | ---------------------------------------------------------- | ------------------------------------------------- |
+| Storage         | 3D Cartesian `(x, y, z)` point in `cube` from Earth center | 2D `(longitude, latitude)` in degrees             |
+| Units           | Meters by default (configurable via `earth()`)             | Hardwired statute miles (`<@>` ignores `earth()`) |
+| Discontinuities | None at poles or +/-180 deg longitude                      | Edge conditions at poles and +/-180 deg longitude |
+| GiST Indexing   | Supported via `earth_box()` and `cube @>` operator         | No native spherical bounding-box helper           |
 
 ## 3. Core `cube`-Based Functions and Index Pattern
 

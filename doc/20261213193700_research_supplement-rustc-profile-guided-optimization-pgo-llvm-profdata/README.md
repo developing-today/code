@@ -12,9 +12,11 @@ This supplement synthesizes the instrumentation, merging, and profile-guided opt
 ## 2. Primary Specification & Grounded Mechanics
 
 ### 2.1 How PGO Guides LLVM Optimization
+
 - **Runtime Feedback Loop**: Standard ahead-of-time optimization guesses branch probabilities and hot/cold paths statically. `rustc` PGO collects real execution counts (branch frequencies, call targets, loop trip counts) from representative runs and feeds them back into LLVM to guide **inlining**, **machine-code layout** (keeping hot basic blocks contiguous for instruction-cache locality), and **register allocation**.
 
 ### 2.2 The Four-Step `rustc` / Cargo PGO Pipeline
+
 1. **Instrumented Build**: Compile with `-C profile-generate=/path/to/pgo-data` (and release optimizations enabled, e.g., `-O` / `--release`) so the binary emits raw `.profraw` execution profiles.
 2. **Representative Training Run**: Execute the instrumented binary against workloads that mirror production traffic patterns and hot paths; each run writes `.profraw` files into the target directory.
 3. **Profile Merge**: Combine raw profile shards into a single indexed profile via `llvm-profdata merge -o merged.profdata /path/to/pgo-data` (matching the LLVM version bundled with the active `rustc` toolchain via the `llvm-tools` rustup component).
@@ -22,11 +24,11 @@ This supplement synthesizes the instrumentation, merging, and profile-guided opt
 
 ## 3. Architecture & Operational Guardrails
 
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Silent profile mismatch or degraded throughput | Changing optimization flags, target CPU, or source code between `-C profile-generate` and `-C profile-use` | Keep identical `rustc` / Cargo flags across both builds and regenerate profiles when hot paths change |
-| `llvm-profdata` format version errors | Using a system `llvm-profdata` from a different LLVM major version than `rustc` | Install and invoke the `llvm-profdata` binary from the toolchain's `rustup component add llvm-tools` |
-| Overfitting to unrepresentative microbenchmarks | Training PGO on synthetic unit tests instead of realistic production inputs | Curate a representative benchmark corpus covering real branch distributions and cold error paths |
+| Hazard                                          | Root Cause                                                                                                 | Guardrail                                                                                             |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Silent profile mismatch or degraded throughput  | Changing optimization flags, target CPU, or source code between `-C profile-generate` and `-C profile-use` | Keep identical `rustc` / Cargo flags across both builds and regenerate profiles when hot paths change |
+| `llvm-profdata` format version errors           | Using a system `llvm-profdata` from a different LLVM major version than `rustc`                            | Install and invoke the `llvm-profdata` binary from the toolchain's `rustup component add llvm-tools`  |
+| Overfitting to unrepresentative microbenchmarks | Training PGO on synthetic unit tests instead of realistic production inputs                                | Curate a representative benchmark corpus covering real branch distributions and cold error paths      |
 
 ## 4. Verification Guidance (For Integrator / Landing Side)
 

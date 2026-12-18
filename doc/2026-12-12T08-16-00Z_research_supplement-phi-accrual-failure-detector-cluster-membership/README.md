@@ -25,14 +25,15 @@ estimated mean and standard deviation, the suspicion level is:
 where `F` is the cumulative distribution function of the normal distribution
 fitted to recent inter-arrival samples.
 
-| Parameter | Role | Operational Trade-Off |
-| --- | --- | --- |
-| **`threshold`** (e.g., Akka default `8`) | Cutoff above which a peer is marked unreachable | Low threshold = faster crash detection, more false positives; high threshold = fewer mistakes, slower detection |
-| **`acceptable-heartbeat-pause`** | Grace period added before `phi` climbs steeply | Absorbs expected stop-the-world GC pauses or brief VM live-migration stalls |
-| **`min-std-deviation`** | Lower bound on estimated standard deviation | Prevents `phi` from spiking instantaneously on hyper-regular LAN links when a single packet is delayed by 1-2 ms |
-| **`max-sample-size`** | Sliding window length for inter-arrival history | Larger windows smooth out bursts; smaller windows adapt faster to regime shifts |
+| Parameter                                | Role                                            | Operational Trade-Off                                                                                            |
+| ---------------------------------------- | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| **`threshold`** (e.g., Akka default `8`) | Cutoff above which a peer is marked unreachable | Low threshold = faster crash detection, more false positives; high threshold = fewer mistakes, slower detection  |
+| **`acceptable-heartbeat-pause`**         | Grace period added before `phi` climbs steeply  | Absorbs expected stop-the-world GC pauses or brief VM live-migration stalls                                      |
+| **`min-std-deviation`**                  | Lower bound on estimated standard deviation     | Prevents `phi` from spiking instantaneously on hyper-regular LAN links when a single packet is delayed by 1-2 ms |
+| **`max-sample-size`**                    | Sliding window length for inter-arrival history | Larger windows smooth out bursts; smaller windows adapt faster to regime shifts                                  |
 
 Primary references:
+
 - Akka Documentation -- Phi Accrual Failure Detector: https://doc.akka.io/libraries/akka-core/current/typed/failure-detector.html
 - Akka.NET API Reference -- `PhiAccrualFailureDetector` Formula & Parameters: https://getakka.net/api/Akka.Remote.PhiAccrualFailureDetector.html
 

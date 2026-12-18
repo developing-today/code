@@ -1,7 +1,7 @@
 # RFC 8820 (BCP 190) -- URI Design and Ownership
 
 - **Track / Cells**: Track C (`C448`, `C449`, `C450`)
-- **Primary Source**: M. Nottingham, *RFC 8820: URI Design and Ownership* (Best Current Practice, BCP 190, June 2020; obsoletes RFC 7320; updates RFC 3986): https://www.rfc-editor.org/info/rfc8820/
+- **Primary Source**: M. Nottingham, _RFC 8820: URI Design and Ownership_ (Best Current Practice, BCP 190, June 2020; obsoletes RFC 7320; updates RFC 3986): https://www.rfc-editor.org/info/rfc8820/
 
 ## Core Principle: URI Ownership
 

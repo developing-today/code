@@ -17,15 +17,16 @@ originated.
 
 ## 2. Prefix Requirements & Core Attributes (`E76`)
 
-| Prefix / Attribute | Browser-Enforced Requirements | Security Guarantee |
-| --- | --- | --- |
-| **`__Secure-`** | Must include `Secure` attribute and be set by an HTTPS origin | Prevents plain HTTP network attackers from overwriting the cookie |
-| **`__Host-`** | Must include `Secure`, be set over HTTPS, have **no `Domain` attribute**, and set `Path=/` | Locks the cookie strictly to the exact host; blocks subdomain cookie tossing |
-| **`__Host-Http-`** | All `__Host-` rules plus mandatory `HttpOnly` attribute | Proves the cookie was set via `Set-Cookie` (not `document.cookie`), closely approximating an origin boundary |
-| **`HttpOnly`** | Blocks `document.cookie` JavaScript access | Limits session-identifier theft during XSS |
-| **`Max-Age` vs. `Expires`** | Relative seconds (`Max-Age`) vs. absolute client-clock timestamp (`Expires`) | `Max-Age` takes precedence when both are set and avoids client clock-skew bugs |
+| Prefix / Attribute          | Browser-Enforced Requirements                                                              | Security Guarantee                                                                                           |
+| --------------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| **`__Secure-`**             | Must include `Secure` attribute and be set by an HTTPS origin                              | Prevents plain HTTP network attackers from overwriting the cookie                                            |
+| **`__Host-`**               | Must include `Secure`, be set over HTTPS, have **no `Domain` attribute**, and set `Path=/` | Locks the cookie strictly to the exact host; blocks subdomain cookie tossing                                 |
+| **`__Host-Http-`**          | All `__Host-` rules plus mandatory `HttpOnly` attribute                                    | Proves the cookie was set via `Set-Cookie` (not `document.cookie`), closely approximating an origin boundary |
+| **`HttpOnly`**              | Blocks `document.cookie` JavaScript access                                                 | Limits session-identifier theft during XSS                                                                   |
+| **`Max-Age` vs. `Expires`** | Relative seconds (`Max-Age`) vs. absolute client-clock timestamp (`Expires`)               | `Max-Age` takes precedence when both are set and avoids client clock-skew bugs                               |
 
 Primary references:
+
 - MDN Web Docs -- `Set-Cookie` HTTP Header: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie
 - MDN Web Docs -- Using HTTP Cookies (Cookie Prefixes `__Secure-`, `__Host-`, `__Host-Http-`): https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Cookies
 - MDN Web Docs -- Secure Cookie Configuration Guide: https://developer.mozilla.org/en-US/docs/Web/Security/Practical_implementation_guides/Cookies

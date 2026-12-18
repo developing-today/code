@@ -16,14 +16,15 @@ each with distinct ergonomic, runtime, and soundness trade-offs.
 
 ## 2. Core Primitives & Thread-Safe Counterparts (`D79`)
 
-| Type | Mechanism | Overhead & Failure Mode | `Sync` Counterpart |
-| --- | --- | --- | --- |
-| **`UnsafeCell<T>`** | Opts out of `&T` immutability; `.get()` yields `*mut T` (does NOT opt out of `&mut T` uniqueness or prevent data races) | Zero overhead; `unsafe` aliasing & synchronization invariants enforced manually | `core::sync::atomic::*` + lock primitives |
-| **`Cell<T>`** | Moves/copies values in and out (`get` for `Copy`, `set`, `replace`, `take` for `Default`, `into_inner`); never hands out `&T` to interior | Zero runtime borrow overhead; **cannot panic** | Atomic types (`AtomicUsize`, etc.) |
-| **`RefCell<T>`** | Dynamic runtime borrow tracking via `borrow()` (`Ref<T>`) and `borrow_mut()` (`RefMut<T>`) | Small borrow-flag check; **panics** if overlapping `&mut` and `&` borrows occur | `std::sync::RwLock<T>` / `Mutex<T>` |
-| **`OnceCell<T>`** | Write-once cell (`set`, `get`, `get_or_init`); hands out `&T` after initialization without moving | Single init check; `set` returns `Err(value)` if already initialized | `std::sync::OnceLock<T>` |
+| Type                | Mechanism                                                                                                                                 | Overhead & Failure Mode                                                         | `Sync` Counterpart                        |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- | ----------------------------------------- |
+| **`UnsafeCell<T>`** | Opts out of `&T` immutability; `.get()` yields `*mut T` (does NOT opt out of `&mut T` uniqueness or prevent data races)                   | Zero overhead; `unsafe` aliasing & synchronization invariants enforced manually | `core::sync::atomic::*` + lock primitives |
+| **`Cell<T>`**       | Moves/copies values in and out (`get` for `Copy`, `set`, `replace`, `take` for `Default`, `into_inner`); never hands out `&T` to interior | Zero runtime borrow overhead; **cannot panic**                                  | Atomic types (`AtomicUsize`, etc.)        |
+| **`RefCell<T>`**    | Dynamic runtime borrow tracking via `borrow()` (`Ref<T>`) and `borrow_mut()` (`RefMut<T>`)                                                | Small borrow-flag check; **panics** if overlapping `&mut` and `&` borrows occur | `std::sync::RwLock<T>` / `Mutex<T>`       |
+| **`OnceCell<T>`**   | Write-once cell (`set`, `get`, `get_or_init`); hands out `&T` after initialization without moving                                         | Single init check; `set` returns `Err(value)` if already initialized            | `std::sync::OnceLock<T>`                  |
 
 Primary references:
+
 - Rust Standard Library -- `std::cell` Module Documentation: https://doc.rust-lang.org/std/cell/
 - Rust Standard Library -- `std::cell::UnsafeCell<T>` Aliasing & Safety Rules: https://doc.rust-lang.org/std/cell/struct.UnsafeCell.html
 - Rust Standard Library -- `std::cell::Cell<T>` Documentation: https://doc.rust-lang.org/std/cell/struct.Cell.html

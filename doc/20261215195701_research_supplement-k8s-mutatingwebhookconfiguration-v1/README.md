@@ -5,7 +5,7 @@
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
   - Kubernetes API Reference, `MutatingWebhookConfiguration` (`admissionregistration.k8s.io/v1`): https://kubernetes.io/docs/reference/kubernetes-api/admissionregistration/mutating-webhook-configuration-v1/
-  - Kubernetes Concepts, *Dynamic Admission Control*: https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/
+  - Kubernetes Concepts, _Dynamic Admission Control_: https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/
 
 ## 1. Request Matching: `rules`, `matchPolicy`, and Selectors (F289)
 
@@ -31,10 +31,10 @@ Evaluation precedence is strictly ordered:
 
 Because multiple mutating admission plugins and webhooks can run in sequence during a single admission evaluation, `reinvocationPolicy` controls whether a webhook observes subsequent mutations:
 
-| `reinvocationPolicy` | Behavior |
-| :--- | :--- |
-| `Never` (default) | The webhook is called at most once per admission evaluation. |
-| `IfNeeded` | The webhook may be called again during the same admission evaluation if another admission plugin modifies the object after the initial call. |
+| `reinvocationPolicy` | Behavior                                                                                                                                     |
+| :------------------- | :------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Never` (default)    | The webhook is called at most once per admission evaluation.                                                                                 |
+| `IfNeeded`           | The webhook may be called again during the same admission evaluation if another admission plugin modifies the object after the initial call. |
 
 Webhooks opting into `reinvocationPolicy: IfNeeded` must be strictly idempotent (avoiding duplicate sidecar containers, duplicate env vars, or oscillating patches across re-invocations).
 

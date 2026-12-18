@@ -3,8 +3,8 @@
 - **Story / Programme**: `developing-today/code#21513` (Refs `#18437`, `#20785`)
 - **Batch / Track**: `21513-b214` / Track A (`A283`-`A285`)
 - **Primary References**:
-  - A. Agiwal, K. Lai, G. N. B. Manoharan, I. Roy, J. Sankaranarayanan, H. Zhang, T. Zou, M. Chen, Z. Chen et al., *Napa: Powering Scalable Data Warehousing with Robust Query Performance at Google*, PVLDB 14(12): 2986-2998, 2021 (`http://www.vldb.org/pvldb/vol14/p2986-sankaranarayanan.pdf`, doi:10.14778/3476311.3476377).
-  - J. Sankaranarayanan et al., *Progressive Partitioning for Parallelized Query Execution in Napa*, PVLDB 16, 2023 (`https://www.vldb.org/pvldb/vol16/p3475-sankaranarayanan.pdf`).
+  - A. Agiwal, K. Lai, G. N. B. Manoharan, I. Roy, J. Sankaranarayanan, H. Zhang, T. Zou, M. Chen, Z. Chen et al., _Napa: Powering Scalable Data Warehousing with Robust Query Performance at Google_, PVLDB 14(12): 2986-2998, 2021 (`http://www.vldb.org/pvldb/vol14/p2986-sankaranarayanan.pdf`, doi:10.14778/3476311.3476377).
+  - J. Sankaranarayanan et al., _Progressive Partitioning for Parallelized Query Execution in Napa_, PVLDB 16, 2023 (`https://www.vldb.org/pvldb/vol16/p3475-sankaranarayanan.pdf`).
 
 ## 1. Core Design Trade-Off: Freshness, Latency, and Cost
 

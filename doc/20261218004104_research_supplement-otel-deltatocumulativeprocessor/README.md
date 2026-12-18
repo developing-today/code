@@ -25,10 +25,10 @@ The processor maintains in-memory running state per unique metric stream (identi
 
 The processor exposes two primary memory-bounding controls in its `Config` struct:
 
-| Parameter | Type | Default | Behavior |
-| :--- | :--- | :--- | :--- |
-| `max_stale` | `time.Duration` | `5m` | Duration after which an inactive stream receiving no new samples is evicted from in-memory state. |
-| `max_streams` | `int` | `9223372036854775807` (max int) | Upper bound on concurrently tracked metric streams; newly observed streams beyond this cap are dropped to protect Collector memory. |
+| Parameter     | Type            | Default                         | Behavior                                                                                                                            |
+| :------------ | :-------------- | :------------------------------ | :---------------------------------------------------------------------------------------------------------------------------------- |
+| `max_stale`   | `time.Duration` | `5m`                            | Duration after which an inactive stream receiving no new samples is evicted from in-memory state.                                   |
+| `max_streams` | `int`           | `9223372036854775807` (max int) | Upper bound on concurrently tracked metric streams; newly observed streams beyond this cap are dropped to protect Collector memory. |
 
 Example pipeline snippet:
 

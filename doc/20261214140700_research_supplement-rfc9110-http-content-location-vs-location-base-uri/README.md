@@ -12,9 +12,9 @@ This supplement synthesizes [RFC 9110: HTTP Semantics, Section 8.7 (`Content-Loc
 ## 2. `Content-Location` vs. `Location` (`E211`)
 
 - **Different roles in HTTP Semantics**: RFC 9110 explicitly distinguishes `Content-Location` (Section 8.7) from `Location` (Section 10.2.2):
-  - **`Content-Location`** supplies a direct URI for the *representation enclosed in the response payload* (for example, a specific negotiated variant or a direct URI where the returned result can be fetched via `GET`).
+  - **`Content-Location`** supplies a direct URI for the _representation enclosed in the response payload_ (for example, a specific negotiated variant or a direct URI where the returned result can be fetched via `GET`).
   - **`Location`** identifies a target URI for redirection (`3xx`) or a newly created/located resource (`201 Created`) rather than describing the enclosed payload itself.
-- **Concrete contrast in HTTP `QUERY` responses**: A successful `QUERY` response can include `Content-Location` pointing to a resource representing the *results* of the query operation, whereas `Location` points to a resource representing the *query operation itself* so a client can `GET` it later to repeat the query without resending parameters.
+- **Concrete contrast in HTTP `QUERY` responses**: A successful `QUERY` response can include `Content-Location` pointing to a resource representing the _results_ of the query operation, whereas `Location` points to a resource representing the _query operation itself_ so a client can `GET` it later to repeat the query without resending parameters.
 
 ## 3. Base URI Non-Mutation (`E212`)
 

@@ -10,6 +10,7 @@
 The OpenTelemetry Collector Contrib `groupbyattrsprocessor` re-associates spans, log records, and metric data points with new or existing `Resource` objects based on a configured list of attribute keys (`keys`), and compacts fragmented telemetry records under matching `Resource` and `InstrumentationScope` containers.
 
 Typical use cases:
+
 - **Extracting Resources from flat formats**: Promoting host, pod, or workload attributes arriving from flat pipelines (such as Fluentbit logs or Prometheus metric labels) into structured OpenTelemetry `Resource` attributes.
 - **Compacting fragmented batches**: Merging duplicate `Resource` and `InstrumentationScope` instances (for example, after `groupbytraceprocessor` or multi-request ingestion) to reduce memory footprint, serialization overhead, and export request count.
 

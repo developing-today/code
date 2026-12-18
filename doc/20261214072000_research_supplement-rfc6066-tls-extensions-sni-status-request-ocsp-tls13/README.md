@@ -12,6 +12,7 @@ This supplement synthesizes the core TLS extension definitions in [RFC 6066: Tra
 ## 2. Primary Specification & Grounded Mechanics
 
 ### 2.1 RFC 6066 Extension Suite & Alerts
+
 - **Six Defined Extensions**: RFC 6066 (companion to RFC 5246 / TLS 1.2) specifies `server_name`, `max_fragment_length`, `client_certificate_url`, `trusted_ca_keys`, `truncated_hmac`, and `status_request`.
 - **Key Extension Alerts**:
   - `unrecognized_name`: sent by servers when no virtual host matches the hostname supplied in `server_name` (SNI).
@@ -19,6 +20,7 @@ This supplement synthesizes the core TLS extension definitions in [RFC 6066: Tra
   - `certificate_unobtainable` / `bad_certificate_hash_value`: sent by servers when a `client_certificate_url` fetch or hash verification fails.
 
 ### 2.2 TLS 1.3 (RFC 8446) Changes to `status_request` & `status_request_v2`
+
 - **OCSP Stapling Placement**:
   - In **TLS 1.2 and below**, a server negotiates `status_request` with an empty extension in `ServerHello` and sends the OCSP payload in a separate `CertificateStatus` handshake message.
   - In **TLS 1.3 (RFC 8446 Section 4.4.2.1)**, the server carries the RFC 6066 `CertificateStatus` structure directly inside a `status_request` extension on the relevant `CertificateEntry` in the `Certificate` message (enabling per-certificate stapling across the chain). Servers may also request client OCSP stapling by sending an empty `status_request` in `CertificateRequest`.
@@ -26,11 +28,11 @@ This supplement synthesizes the core TLS extension definitions in [RFC 6066: Tra
 
 ## 3. Architecture & Operational Guardrails
 
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| TLS 1.3 handshake aborts on legacy clients offering `status_request_v2` | Rejecting `ClientHello` containing `status_request_v2` instead of ignoring it in TLS 1.3 | Accept and ignore `status_request_v2` in TLS 1.3 `ClientHello`, and never echo it in TLS 1.3 server messages |
-| Client rejects stapled OCSP response or fails TLS 1.3 chain stapling | Treating TLS 1.3 `status_request` as a standalone `CertificateStatus` handshake message instead of a `CertificateEntry` extension | Parse `status_request` extensions per `CertificateEntry` in TLS 1.3 while retaining `CertificateStatus` parsing for TLS 1.2 |
-| Wrong virtual-host certificate served on multi-tenant edge | Missing `server_name` (SNI) extension or misconfigured default fallback certificate | Require clients to send `server_name` for virtual-hosted endpoints and decide explicitly between default-cert fallback vs. `unrecognized_name` alert |
+| Hazard                                                                  | Root Cause                                                                                                                        | Guardrail                                                                                                                                            |
+| ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| TLS 1.3 handshake aborts on legacy clients offering `status_request_v2` | Rejecting `ClientHello` containing `status_request_v2` instead of ignoring it in TLS 1.3                                          | Accept and ignore `status_request_v2` in TLS 1.3 `ClientHello`, and never echo it in TLS 1.3 server messages                                         |
+| Client rejects stapled OCSP response or fails TLS 1.3 chain stapling    | Treating TLS 1.3 `status_request` as a standalone `CertificateStatus` handshake message instead of a `CertificateEntry` extension | Parse `status_request` extensions per `CertificateEntry` in TLS 1.3 while retaining `CertificateStatus` parsing for TLS 1.2                          |
+| Wrong virtual-host certificate served on multi-tenant edge              | Missing `server_name` (SNI) extension or misconfigured default fallback certificate                                               | Require clients to send `server_name` for virtual-hosted endpoints and decide explicitly between default-cert fallback vs. `unrecognized_name` alert |
 
 ## 4. Verification Guidance (For Integrator / Landing Side)
 

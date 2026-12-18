@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { atmosphere, audible, mixSettings, blocked, crosses, sky, strength, trajectory } from './atmosphere.mjs'
+import { atmosphere, audible, soundField, denTime, birdPose, overflight, mixSettings, blocked, crosses, sky, strength, trajectory } from './atmosphere.mjs'
 import { pitches } from './floor.mjs'
 
 const kick={x:0,y:0,z:0,vx:480,vy:0,vz:0}
@@ -146,4 +146,88 @@ test('render oracle • gentle atrium and occupied floor preserve caller state a
   env.effects(c,-710,2240,390,844)
   assert.ok(draws>20)
   assert.equal(depth,0)
+})
+
+test('masking oracle • soft obstacles, hard walls and competing sources have different attenuation',()=>{
+  const p={x:0,y:0},far={x:640,y:0},near={x:16,y:0}
+  const cabinet={kind:'cabinet',x:120,y:0,w:48,h:58,solid:true}
+  const open=audible(p,far,[]),blocked=audible(p,far,[cabinet])
+  assert.ok(open>blocked&&blocked>audible(p,far,[{...cabinet,kind:'wall'}]))
+  assert.equal(audible(p,cabinet,[cabinet]),audible(p,cabinet,[]))
+  const both=soundField(p,[near,far],[])
+  assert.ok(both.get(far)<open)
+  assert.ok(both.get(far)/open < both.get(near)/audible(p,near,[]))
+  assert.equal(both.get(far),soundField(p,[far,near],[]).get(far))
+  assert.equal(soundField(p,[near,far],[],o=>o===near?0:1).get(far),open)
+})
+
+test('perch oracle • indoor finches hop by day, sill birds shelter during rain, still mode fixes their position',()=>{
+  const day={night:false,rain:0}
+  const garden={x:-916,y:2316,kind:'songbird'},sill={x:240,y:5306,kind:'window'}
+  const poses=Array.from({length:72},(_,i)=>birdPose(garden,i*125,day))
+  assert.ok(poses.some(p=>p.y<garden.y)&&poses.some(p=>p.y===garden.y))
+  assert.deepEqual(birdPose(garden,0,day,true),birdPose(garden,4600,day,true))
+  const visits=Array.from({length:64},(_,i)=>birdPose(sill,i*31000,day))
+  assert.ok(visits.includes(null)&&visits.some(p=>p&&p.y===sill.y-13))
+  assert.equal(birdPose(sill,31000,{...day,rain:.8}),null)
+  assert.equal(birdPose(garden,31000,{...day,night:true}),null)
+})
+
+test('skylight oracle • hawks and flocks fly in daylight, the long shadow crosses on stormy nights only',()=>{
+  const day={night:false,storm:false},night={night:true,storm:true}
+  assert.equal(overflight(1000,0,day).kind,'hawk')
+  assert.equal(overflight(43000,0,day).kind,'flock')
+  assert.equal(overflight(120,0,night).kind,'shadow')
+  assert.equal(overflight(120,1,night),null)
+  assert.equal(overflight(120,0,{...night,storm:false}),null)
+  assert.equal(overflight(120,0,{...day,storm:true}),null)
+  for(const sky of [day,night])assert.equal(overflight(120,0,sky,true),null)
+})
+
+test('dance oracle • eight bars per style, motion preferences stop the floor without changing musical time',()=>{
+  const cue=t=>denTime(t,120,true,false)
+  assert.deepEqual([0,16000,32000,48000,64000].map(t=>cue(t).style),['club','half-time','pop','rock','club'])
+  assert.equal(denTime(48000,120,false,false).style,'lounge')
+  assert.equal(cue(499).tile,0)
+  assert.equal(cue(500).tile,1)
+  assert.equal(cue(500).step,4)
+  assert.deepEqual(denTime(500,120,true,true),{...cue(500),tile:0,still:true})
+})
+
+test('gesture oracle • den voices wait for input, fire once per step and obey local mute',t=>{
+  const started=[],saved=new Map()
+  for(const key of ['window','AudioContext']){
+    const old=Object.getOwnPropertyDescriptor(globalThis,key)
+    t.after(()=>{if(old)Object.defineProperty(globalThis,key,old);else delete globalThis[key]})
+  }
+  globalThis.window=new EventTarget()
+  const param=()=>({setValueAtTime(){},exponentialRampToValueAtTime(){},setTargetAtTime(){}})
+  globalThis.AudioContext=class{
+    state='running'
+    currentTime=0
+    createGain(){return {gain:param(),connect(){}}}
+    createOscillator(){return {frequency:param(),connect(){},start(){started.push(this.type)},stop(){}}}
+  }
+  let clock=6*3600000
+  t.mock.method(Date,'now',()=>clock)
+  const env=atmosphere({
+    player:{x:2480,y:770},objects:[],read:(k,d)=>d,local:(k,d)=>d,save:(k,v)=>saved.set(k,v),
+    skin:{records:{3:{name:'Check',beat:120,notes:'1'.repeat(16),bass:'1'.repeat(16)}}}
+  })
+  env.step()
+  assert.equal(started.length,0)
+  window.dispatchEvent(new Event('pointerdown'))
+  env.step()
+  assert.ok(started.includes('triangle')&&started.includes('sine'))
+  const count=started.length
+  env.step()
+  assert.equal(started.length,count)
+  env.mute()
+  clock+=500
+  env.step()
+  assert.equal(saved.get('muted'),true)
+  assert.equal(started.length,count)
+  env.mute()
+  env.step()
+  assert.ok(started.length>count)
 })

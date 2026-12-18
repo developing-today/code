@@ -16,12 +16,13 @@ explicit memory scrubbing.
 
 ## 2. `subtle` & `zeroize` Primitives (`E55`)
 
-| Crate | Core Types & Traits | Purpose | Key Caveat |
-| --- | --- | --- | --- |
-| **`subtle`** | `Choice` (wraps `u8` `0`/`1`), `ConstantTimeEq` (`ct_eq`), `ConditionallySelectable`, `CtOption`, `BlackBox` | Best-effort constant-time equality and branchless conditional selection without `bool` branches | Slice `ct_eq` short-circuits if slice lengths differ; software constant-time is best-effort and hardware-dependent |
+| Crate         | Core Types & Traits                                                                                                          | Purpose                                                                                                                                                                   | Key Caveat                                                                                                                                     |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`subtle`**  | `Choice` (wraps `u8` `0`/`1`), `ConstantTimeEq` (`ct_eq`), `ConditionallySelectable`, `CtOption`, `BlackBox`                 | Best-effort constant-time equality and branchless conditional selection without `bool` branches                                                                           | Slice `ct_eq` short-circuits if slice lengths differ; software constant-time is best-effort and hardware-dependent                             |
 | **`zeroize`** | `Zeroize`, `ZeroizeOnDrop`, `Zeroizing<Z>` (`#[repr(transparent)]`), `#[derive(Zeroize, ZeroizeOnDrop)]`, `#[zeroize(skip)]` | Overwrites sensitive buffers (arrays, slices, `Vec<T>`, `String`, `CString`) with zeroes using an optimization barrier so dead-store elimination does not remove the wipe | Moving values by value on the stack can still leave prior stack copies; prefer `Zeroizing<Box<[u8]>>` or in-place mutation for long-lived keys |
 
 Primary references:
+
 - `subtle` crate documentation: https://docs.rs/subtle
 - `subtle::ConstantTimeEq` trait documentation: https://docs.rs/subtle/latest/subtle/trait.ConstantTimeEq.html
 - `zeroize` crate documentation: https://docs.rs/zeroize/latest/zeroize/

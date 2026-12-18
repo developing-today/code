@@ -14,11 +14,11 @@ RFC 9277 defines a structured way to place a **magic number** at the start of a 
 
 ## 2. Core Envelope Tags (`55799`, `55800`, `55801`)
 
-| CBOR Tag | Name | Purpose |
-| --- | --- | --- |
-| **`55799`** (`0xd9 0xd9 0xf7`) | Self-Described CBOR | Wraps a single CBOR data item so tools recognize the file as CBOR; an inner application-specific tag identifies the exact document format. |
-| **`55800`** (`0xd9 0xd9 0xf8`) | Self-Described CBOR Sequence | Marks a stored CBOR Sequence (RFC 8742) rather than a single root item. |
-| **`55801`** (`0xd9 0xd9 0xf9`) | CBOR-Labeled Non-CBOR Data | Outer tag wrapping an inner format tag and non-CBOR payload bytes so legacy or binary formats can reuse the same CBOR magic-number registration framework. |
+| CBOR Tag                       | Name                         | Purpose                                                                                                                                                    |
+| ------------------------------ | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`55799`** (`0xd9 0xd9 0xf7`) | Self-Described CBOR          | Wraps a single CBOR data item so tools recognize the file as CBOR; an inner application-specific tag identifies the exact document format.                 |
+| **`55800`** (`0xd9 0xd9 0xf8`) | Self-Described CBOR Sequence | Marks a stored CBOR Sequence (RFC 8742) rather than a single root item.                                                                                    |
+| **`55801`** (`0xd9 0xd9 0xf9`) | CBOR-Labeled Non-CBOR Data   | Outer tag wrapping an inner format tag and non-CBOR payload bytes so legacy or binary formats can reuse the same CBOR magic-number registration framework. |
 
 ## 3. Nested Format Tags & 4-Byte Tag Allocation
 

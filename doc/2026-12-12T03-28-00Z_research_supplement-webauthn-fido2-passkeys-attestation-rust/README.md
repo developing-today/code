@@ -16,12 +16,13 @@ and a fresh server-generated challenge.
 
 ## 2. Rust WebAuthn / Passkey Crate Ecosystem (`E52`)
 
-| Crate | Role | Core API / Modules | Standards Coverage |
-| --- | --- | --- | --- |
-| **`webauthn-rs`** | Server-side Relying Party (RP) | `WebauthnBuilder::new(rp_id, &rp_origin).build()`, `start_passkey_registration` / `finish_passkey_registration`, `start_passkey_authentication` / `finish_passkey_authentication` | WebAuthn passkeys combining inbuilt user verification (PIN/biometrics) with hardware cryptographic authenticators |
-| **`passkey`** (`passkey-rs`) | Client & Authenticator implementation | `passkey-client`, `passkey-authenticator`, `passkey-transports`, `passkey-types`, `public-suffix` | WebAuthn Level 3 and CTAP2 client/authenticator flows |
+| Crate                        | Role                                  | Core API / Modules                                                                                                                                                                | Standards Coverage                                                                                                |
+| ---------------------------- | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| **`webauthn-rs`**            | Server-side Relying Party (RP)        | `WebauthnBuilder::new(rp_id, &rp_origin).build()`, `start_passkey_registration` / `finish_passkey_registration`, `start_passkey_authentication` / `finish_passkey_authentication` | WebAuthn passkeys combining inbuilt user verification (PIN/biometrics) with hardware cryptographic authenticators |
+| **`passkey`** (`passkey-rs`) | Client & Authenticator implementation | `passkey-client`, `passkey-authenticator`, `passkey-transports`, `passkey-types`, `public-suffix`                                                                                 | WebAuthn Level 3 and CTAP2 client/authenticator flows                                                             |
 
 Primary references:
+
 - `webauthn-rs` crate documentation: https://docs.rs/webauthn-rs/latest/webauthn_rs/
 - `passkey` (`passkey-rs`) crate documentation: https://docs.rs/passkey/latest/passkey/
 - What is WebAuthn (W3C / FIDO Alliance overview): https://www.passkeys.com/what-is-webauthn

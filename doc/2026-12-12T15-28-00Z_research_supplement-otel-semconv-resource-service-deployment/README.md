@@ -18,12 +18,12 @@ drift.
 
 ## 2. Core `service.*` Identity & Version Attributes (`G85`)
 
-| Attribute | Stability / Requirement | Semantics & Uniqueness Rule |
-| --- | --- | --- |
-| **`service.name`** | Stable / **Required** | Logical name of the service; **MUST** be identical across all horizontally scaled instances. If omitted, SDKs fall back to `unknown_service:<process_executable_name>` |
-| **`service.namespace`** | Experimental/Recommended | Logical grouping of services forming one application/system (e.g., `blog-site` containing `http-server` and `db`) |
-| **`service.instance.id`** | Recommended | Distinct identifier for a specific running replica/container (e.g., pod name or UUID) unique within `(service.namespace, service.name)` |
-| **`service.version`** | Stable / Recommended | Release version or commit SHA (`2.0.0`, `a01dbef8a`) used to correlate latency/error regressions with deployments |
+| Attribute                 | Stability / Requirement  | Semantics & Uniqueness Rule                                                                                                                                            |
+| ------------------------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`service.name`**        | Stable / **Required**    | Logical name of the service; **MUST** be identical across all horizontally scaled instances. If omitted, SDKs fall back to `unknown_service:<process_executable_name>` |
+| **`service.namespace`**   | Experimental/Recommended | Logical grouping of services forming one application/system (e.g., `blog-site` containing `http-server` and `db`)                                                      |
+| **`service.instance.id`** | Recommended              | Distinct identifier for a specific running replica/container (e.g., pod name or UUID) unique within `(service.namespace, service.name)`                                |
+| **`service.version`**     | Stable / Recommended     | Release version or commit SHA (`2.0.0`, `a01dbef8a`) used to correlate latency/error regressions with deployments                                                      |
 
 ## 3. `deployment.environment.name` & Identity Boundaries (`G86`)
 

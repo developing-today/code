@@ -22,6 +22,7 @@ The core `otlpreceiver` (`otlp`) ingests traces, metrics, and logs in OpenTeleme
 ## 2. HTTP Server Security, Timeouts, and CORS
 
 Because `HTTPConfig` embeds `confighttp.ServerConfig` (and `grpc` uses `configgrpc.ServerConfig`), `otlpreceiver` inherits standard collector transport controls:
+
 - **CORS (`cors`)**: Required when browser-based OpenTelemetry Web SDKs export OTLP/HTTP JSON directly to the collector.
 - **TLS & Request Limits**: Supports TLS server configuration (`tls`), `max_request_body_size`, `read_timeout`, and `read_header_timeout` to bound resource consumption under untrusted or bursty traffic.
 

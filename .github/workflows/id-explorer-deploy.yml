@@ -325,8 +325,11 @@ jobs:
         run: |
           set -euo pipefail
           # The public revision and catalog can propagate at different times.
-          for delay in 0 2 5; do
+          # #27812. Retry only the read-only census. At most 127s of sleeps.
+          start=$SECONDS
+          for delay in 0 2 5 10 20 30 30 30; do
             if (( delay )); then sleep "$delay"; fi
+            echo "Checking public revision and app IDs after $((SECONDS - start))s" >&2
             if node release-census.mjs \
               --candidate-sha "$GITHUB_SHA" \
               --roster src/packaged.json \

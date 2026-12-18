@@ -12,6 +12,7 @@ This supplement synthesizes TLS 1.3 post-handshake traffic key rotation from [RF
 ## 2. Primary Specification & Grounded Mechanics
 
 ### 2.1 RFC 8446 `KeyUpdate` Post-Handshake Rekeying
+
 TLS 1.3 replaces TLS 1.2 renegotiation with lightweight `KeyUpdate` handshake messages carrying a single enum field `request_update`:
 
 - **`update_not_requested (0)`**: Sender rotates its own sending traffic keys; recipient updates its receiving keys and does **not** need to send a `KeyUpdate` in reply.
@@ -19,6 +20,7 @@ TLS 1.3 replaces TLS 1.2 renegotiation with lightweight `KeyUpdate` handshake me
 - **Invalid Enum Values**: If an implementation receives any value other than `0` or `1`, it **MUST** terminate the connection with an `illegal_parameter` alert.
 
 ### 2.2 RFC 8446 Keying Material Exporters & RFC 9266 `tls-exporter`
+
 RFC 8446 Section 7.5 computes TLS exporter values as:
 
 `TLS-Exporter(label, context_value, key_length) = HKDF-Expand-Label(Derive-Secret(exporter_key, label, ""), "exporter", Hash(context_value), key_length)`
@@ -35,12 +37,12 @@ RFC 9266 fills the TLS 1.3 channel-binding gap left in RFC 8446 Appendix C.5 by 
 
 ## 3. Protocol & Security Guardrails
 
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Infinite `KeyUpdate` loop between peers | Responder replies to `update_requested` with another `update_requested` | Always set `request_update = update_not_requested` in reply `KeyUpdate` messages |
-| Accepting unknown `KeyUpdateRequest` byte values | Non-strict enum decoding | Terminate immediately with TLS `illegal_parameter` alert for values outside `{0, 1}` |
-| Using `tls-unique` on TLS 1.3 connections | Legacy SASL/SCRAM configuration predating RFC 9266 | Negotiate `tls-exporter` (32-byte EKM with `"EXPORTER-Channel-Binding"`) for TLS 1.3+ |
-| Weak channel binding on TLS 1.2 fallback | Negotiating `tls-exporter` without RFC 7627 Extended Master Secret | Enforce TLS 1.3 (or require RFC 7627 EMS on TLS 1.2) whenever channel binding is enabled |
+| Hazard                                           | Root Cause                                                              | Guardrail                                                                                |
+| ------------------------------------------------ | ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| Infinite `KeyUpdate` loop between peers          | Responder replies to `update_requested` with another `update_requested` | Always set `request_update = update_not_requested` in reply `KeyUpdate` messages         |
+| Accepting unknown `KeyUpdateRequest` byte values | Non-strict enum decoding                                                | Terminate immediately with TLS `illegal_parameter` alert for values outside `{0, 1}`     |
+| Using `tls-unique` on TLS 1.3 connections        | Legacy SASL/SCRAM configuration predating RFC 9266                      | Negotiate `tls-exporter` (32-byte EKM with `"EXPORTER-Channel-Binding"`) for TLS 1.3+    |
+| Weak channel binding on TLS 1.2 fallback         | Negotiating `tls-exporter` without RFC 7627 Extended Master Secret      | Enforce TLS 1.3 (or require RFC 7627 EMS on TLS 1.2) whenever channel binding is enabled |
 
 ## 4. Verification Guidance (For Integrator / Landing Side)
 

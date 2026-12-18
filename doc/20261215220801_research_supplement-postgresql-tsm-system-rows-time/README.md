@@ -3,17 +3,17 @@
 - **Batch**: `21513-b225` (`code-producer-seat`, Track H `H295`-`H297`)
 - **Refs**: `#21513`, `#18437`, `#20785`
 - **Primary Sources**:
-  - PostgreSQL Documentation, *F.48. `tsm_system_rows` -- the `SYSTEM_ROWS` sampling method for `TABLESAMPLE`* (`https://www.postgresql.org/docs/current/tsm-system-rows.html`)
-  - PostgreSQL Documentation, *F.47. `tsm_system_time` -- the `SYSTEM_TIME` sampling method for `TABLESAMPLE`* (`https://www.postgresql.org/docs/current/tsm-system-time.html`)
+  - PostgreSQL Documentation, _F.48. `tsm_system_rows` -- the `SYSTEM_ROWS` sampling method for `TABLESAMPLE`_ (`https://www.postgresql.org/docs/current/tsm-system-rows.html`)
+  - PostgreSQL Documentation, _F.47. `tsm_system_time` -- the `SYSTEM_TIME` sampling method for `TABLESAMPLE`_ (`https://www.postgresql.org/docs/current/tsm-system-time.html`)
 
 ## 1. Purpose and Trusted Extension Status
 
 PostgreSQL's built-in `TABLESAMPLE BERNOULLI(p)` and `TABLESAMPLE SYSTEM(p)` clauses take a percentage argument `p`, which makes it difficult to bound result cardinality or scan latency on tables whose size varies widely. Two core contrib modules fill that gap:
 
-| Module | Sampling Method | Argument | Supports `REPEATABLE` | Trusted Extension |
-| --- | --- | --- | --- | --- |
-| `tsm_system_rows` | `SYSTEM_ROWS(n)` | Integer max rows to read | No | Yes |
-| `tsm_system_time` | `SYSTEM_TIME(ms)` | Float max milliseconds to spend reading | No | Yes |
+| Module            | Sampling Method   | Argument                                | Supports `REPEATABLE` | Trusted Extension |
+| ----------------- | ----------------- | --------------------------------------- | --------------------- | ----------------- |
+| `tsm_system_rows` | `SYSTEM_ROWS(n)`  | Integer max rows to read                | No                    | Yes               |
+| `tsm_system_time` | `SYSTEM_TIME(ms)` | Float max milliseconds to spend reading | No                    | Yes               |
 
 Both extensions are marked **trusted**, meaning non-superusers with `CREATE` privilege on the current database can install them via `CREATE EXTENSION`.
 
@@ -42,4 +42,4 @@ SELECT * FROM my_table TABLESAMPLE SYSTEM_TIME(1000);
 ## 4. Operational Caveats
 
 - **Block clustering bias**: Both methods perform page-level (`SYSTEM`-style) reads, so physically clustered or append-ordered tables exhibit strong correlation among rows from the same heap page; do not treat the sample as a uniform i.i.d. draw for statistical inference.
-- **Interaction with `WHERE`**: `TABLESAMPLE` is evaluated during the heap scan *before* `WHERE` filters, so combining `SYSTEM_ROWS(100)` with a selective `WHERE` predicate can yield far fewer than 100 rows.
+- **Interaction with `WHERE`**: `TABLESAMPLE` is evaluated during the heap scan _before_ `WHERE` filters, so combining `SYSTEM_ROWS(100)` with a selective `WHERE` predicate can yield far fewer than 100 rows.

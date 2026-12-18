@@ -3,8 +3,8 @@
 - **Batch**: `21513-b222` (`offset-producer-seat`, Track F `F292`-`F294`)
 - **Refs**: `#21513`, `#18437`, `#20785`
 - **Primary Sources**:
-  - Kubernetes API Reference, *CertificateSigningRequest v1* (`https://kubernetes.io/docs/reference/kubernetes-api/certificates/certificate-signing-request-v1/`)
-  - Kubernetes Documentation, *Certificates and Certificate Signing Requests* (`https://kubernetes.io/docs/reference/access-authn-authz/certificate-signing-requests/`)
+  - Kubernetes API Reference, _CertificateSigningRequest v1_ (`https://kubernetes.io/docs/reference/kubernetes-api/certificates/certificate-signing-request-v1/`)
+  - Kubernetes Documentation, _Certificates and Certificate Signing Requests_ (`https://kubernetes.io/docs/reference/access-authn-authz/certificate-signing-requests/`)
 
 ## 1. Resource Model and Immutability
 
@@ -31,12 +31,12 @@ State transitions are separated across two distinct subresources for least-privi
 
 The built-in CSR garbage collector automatically deletes completed or stale requests on fixed retention windows:
 
-| CSR State | Automatic Deletion Window |
-| --- | --- |
-| Approved | 1 hour |
-| Denied | 1 hour |
-| Failed | 1 hour |
-| Pending (unapproved) | 24 hours |
+| CSR State            | Automatic Deletion Window |
+| -------------------- | ------------------------- |
+| Approved             | 1 hour                    |
+| Denied               | 1 hour                    |
+| Failed               | 1 hour                    |
+| Pending (unapproved) | 24 hours                  |
 
 ## 5. Operational Guardrails
 

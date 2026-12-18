@@ -24,7 +24,7 @@ This supplement synthesizes [The Cargo Book: `cargo report future-incompatibilit
 
 ## 4. Remediation Workflow & Edition Distinction (`I249`)
 
-- **Hard errors outside editions**: As noted in [rust-lang/cargo#16400](https://github.com/rust-lang/cargo/issues/16400), future-incompatibility reports typically cover soundness fixes or bug-dependent code that will become hard errors across *all* editions in a future Rust version (unlike ordinary edition-scoped syntax changes).
+- **Hard errors outside editions**: As noted in [rust-lang/cargo#16400](https://github.com/rust-lang/cargo/issues/16400), future-incompatibility reports typically cover soundness fixes or bug-dependent code that will become hard errors across _all_ editions in a future Rust version (unlike ordinary edition-scoped syntax changes).
 - **Standard triage path**: First run `cargo update` to pull a patched version of the flagged transitive crate; if the dependency is unmaintained or pinned by an intermediate crate, inspect the exact lint via `cargo report future-incompat -p <crate>` and track or vendor an upstream fix before the target Rust release lands.
 
 ## 5. Actionable Engineering Takeaways

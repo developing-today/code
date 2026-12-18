@@ -25,7 +25,7 @@ Omega frames large-scale cluster scheduling (mixing short batch jobs with long-r
 
 ## 4. Conflict Fraction, Busyness & Scale Evaluation (`A219`)
 
-- **Performance viability criterion**: As the paper states, the viability of shared-state scheduling is ultimately determined by the frequency of transaction conflicts (*conflict fraction*) and the cost of retrying failed transactions.
+- **Performance viability criterion**: As the paper states, the viability of shared-state scheduling is ultimately determined by the frequency of transaction conflicts (_conflict fraction_) and the cost of retrying failed transactions.
 - **Trace-driven findings**: Evaluated with both a lightweight synthetic simulator and a high-fidelity simulator replaying historic Google production traces, Omega eliminates head-of-line blocking between batch and service queues, matches or exceeds complex multi-path monolithic schedulers, keeps conflicts rare under realistic workloads, and scales horizontally (for example, adding multiple hash-sharded batch schedulers when batch load grows).
 
 ## 5. Actionable Engineering Takeaways

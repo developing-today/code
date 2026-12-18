@@ -28,11 +28,11 @@ To avoid write-ahead log (WAL) redirection overhead while preserving crash consi
 
 Rather than attempting monolithic full-program theorem proving, the ShardStore team decomposed correctness into three complementary lenses backed by an executable reference model:
 
-| Execution Lens | Property Checked | Primary Technique |
-| --- | --- | --- |
-| Sequential, crash-free | Direct equivalence to reference model | Property-based testing + failure injection (tens of millions of random sequences before deployment) |
-| Sequential, with crashes | Weaker post-crash equivalence (durability + consistency) | Crash-extended reference model checking persistence and forward progress |
-| Concurrent, crash-free | Linearizability across thread interleavings | Stateless model checking in Rust via Shuttle (and Loom for small units) |
+| Execution Lens           | Property Checked                                         | Primary Technique                                                                                   |
+| ------------------------ | -------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Sequential, crash-free   | Direct equivalence to reference model                    | Property-based testing + failure injection (tens of millions of random sequences before deployment) |
+| Sequential, with crashes | Weaker post-crash equivalence (durability + consistency) | Crash-extended reference model checking persistence and forward progress                            |
+| Concurrent, crash-free   | Linearizability across thread interleavings              | Stateless model checking in Rust via Shuttle (and Loom for small units)                             |
 
 - **Serialization safety**: Fuzzing and targeted verification were applied to on-disk serialization code to establish panic freedom under malformed inputs.
 - **Production impact and maintainability**: The lightweight methodology prevented 16 issues from reaching production (including subtle crash-consistency and concurrency defects), and non-formal-methods software engineers authored 18% of the specifications as ShardStore evolved.

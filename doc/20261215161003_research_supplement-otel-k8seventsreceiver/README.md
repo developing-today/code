@@ -2,13 +2,14 @@
 
 - **Story / Programme**: `developing-today/code#21513` (Refs `#18437`, `#20785`)
 - **Batch / Track**: `21513-b213` / Track G (`G280`-`G282`)
-- **Primary Reference**: OpenTelemetry Collector Contrib, *Kubernetes Events Receiver README* (`https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/receiver/k8seventsreceiver/README.md`).
+- **Primary Reference**: OpenTelemetry Collector Contrib, _Kubernetes Events Receiver README_ (`https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/receiver/k8seventsreceiver/README.md`).
 
 ## 1. Purpose and Core Watch Configuration
 
 The `k8seventsreceiver` (`k8s_events`) watches the Kubernetes API server and emits new (`ADDED`) and updated (`MODIFIED`) Kubernetes Events as OpenTelemetry log records (`DELETED` watch events are excluded).
 
 Key optional configuration settings:
+
 - **`auth_type` (default `serviceAccount`)**: Selects Kubernetes API authentication mode -- `serviceAccount` (in-cluster pod token), `kubeConfig` (local `~/.kube/config`), or `none`.
 - **`namespaces` (default: all namespaces)**: Explicit list of namespaces to continuously watch for events.
 - **`kube_api_qps` (default `5`)** and **`kube_api_burst` (default `10`)**: Client-side Kubernetes API rate-limiting parameters; raise both together if collector logs report client-side throttling warnings.

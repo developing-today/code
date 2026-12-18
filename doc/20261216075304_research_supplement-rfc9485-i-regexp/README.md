@@ -31,13 +31,13 @@ piece    = atom [ quantifier ]
 
 To eliminate cross-engine semantic drift and reduce catastrophic backtracking risk, RFC 9485 excludes:
 
-| Omitted Feature | Rationale |
-| --- | --- |
-| Capture groups, backreferences, lookahead/lookbehind | Boolean-only matching does not need submatch extraction; backreferences break linear-time automata engines (such as RE2). |
+| Omitted Feature                                              | Rationale                                                                                                                                                     |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Capture groups, backreferences, lookahead/lookbehind         | Boolean-only matching does not need submatch extraction; backreferences break linear-time automata engines (such as RE2).                                     |
 | Multi-character escapes (`\d`, `\D`, `\w`, `\W`, `\s`, `\S`) | Definitions diverge widely across engines (ASCII-only vs. full Unicode digits/word/whitespace); replace with explicit classes such as `[0-9]` or `[ \t\n\r]`. |
-| Character class subtraction | Present in XSD regexps, absent in most mainstream parsing-regexp libraries. |
-| Unicode blocks (`\p{IsBasicLatin}`, etc.) | Poorly and inconsistently supported across standard libraries compared to General Categories. |
-| Explicit anchors (`^`, `$`, `\A`, `\z`, `\b`) | Implicit full-string matching removes anchor dialect ambiguity. |
+| Character class subtraction                                  | Present in XSD regexps, absent in most mainstream parsing-regexp libraries.                                                                                   |
+| Unicode blocks (`\p{IsBasicLatin}`, etc.)                    | Poorly and inconsistently supported across standard libraries compared to General Categories.                                                                 |
+| Explicit anchors (`^`, `$`, `\A`, `\z`, `\b`)                | Implicit full-string matching removes anchor dialect ambiguity.                                                                                               |
 
 ## 4. Deterministic Translation to Host Regex Engines
 

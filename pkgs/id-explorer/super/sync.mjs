@@ -1,20 +1,93 @@
 import {postcardLink} from './postcards.mjs'
+import {safetyLink} from './safety.mjs'
+import {roomLink} from './places.mjs'
 // Local motion and drawing never wait for the network. Only the server advances
 // shared revisions. A disputed or oversized trace stays local until confirmed.
 import {replayTrip} from './tube.mjs'
 
-export function connect(api) {
+// Bind even the first hello to the profile that owns this tab's local cache.
+// The Worker derives the authoritative actor independently from its session.
+async function expectedActor(scope,key) {
+  const guest=scope==='guest'
+  const input=guest?'guest:'+key:'super:'+scope
+  const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(input))
+  return (guest?'g-':'u-')+Array.from(new Uint8Array(hash,0,16),b=>b.toString(16).padStart(2,'0')).join('')
+}
+
+// A local route only predicts the offline view. Its origin, timing and every
+// sample must still pass the current world's checks before enabling writes.
+const validPoint=q=>Number.isFinite(q?.x)&&Number.isFinite(q.y)&&
+  Number.isSafeInteger(q.n)&&q.n>=0&&q.n<Number.MAX_SAFE_INTEGER&&
+  (q.y<220 ? q.x>=-544&&q.x<=1088*2**31&&q.y>=-896*2**31 :
+    q.x>=-1460&&q.x<=3072&&q.y<=5336)
+function restorePoints(anchor,points) {
+  if(!validPoint(anchor)||!Array.isArray(points)||points.length>256)return null
+  const clean=[]
+  let prev=anchor
+  for(const q of points){
+    if(!validPoint(q)||q.n!==prev.n+1||!Number.isFinite(q.ms)||q.ms<0||
+       Math.hypot(q.x-prev.x,q.y-prev.y)>.4*Math.min(q.ms,1000)+4)return null
+    clean.push({x:q.x,y:q.y,n:q.n,ms:q.ms})
+    prev=q
+  }
+  return clean
+}
+
+export function connect(api,route=null) {
   const p=api.player
-  const cache=api.local('room.v1',{})
-  let state=cache.state??{},members=new Map((cache.people??[]).map(q=>[q.id,q]))
-  const key=api.local('visitor.v1',null) || crypto.randomUUID()
+  const scope=api.owner?.()??'guest'
+  const cache=api.local('room.v1',{})??{}
+  let state={},members=new Map()
+  const existingKey=api.local('visitor.v1',null)
+  const key=existingKey || crypto.randomUUID()
+  let privateStops=null,request=0,reply=null
+  function freight() {
+    return online()&&attached===p.id&&privateStops?.actor===attached ? privateStops : null
+  }
+  function registerStation(point,target,done) {
+    if(!freight())return false
+    pose()
+    if(!online())return false
+    reply=done
+    return send({type:'freight',actor:attached,point,target,request:++request})
+  }
   api.save('visitor.v1',key)
   const watchers=new Map(),optimistic=new Map()
-  let socket,closed=false,ready=false,riding=false,recovering=false,wait=750,retry,heartbeat
+  let socket,closed=false,ready=false,riding=false,recovering=null,wait=750,retry,heartbeat
   let last=performance.now(),seen=last,previous='',dirty=false
-  let anchor=cache.anchor??{x:p.x,y:p.y,n:0},pending=[],n=anchor.n,overflow=false
-  if(cache.anchor) Object.assign(p,{x:anchor.x,y:anchor.y})
+  let anchor={x:p.x,y:p.y,n:0},confirmed=anchor,pending=[],n=0,overflow=false
   let frozen,attached,checking=null,submitted=0
+  let restoring=Object.hasOwn(cache,'motion'),actor
+  const identity=expectedActor(scope,key).catch(()=>null)
+  function restore(){
+    if(!existingKey&&scope==='guest')return
+    if(cache.state&&typeof cache.state==='object')state=cache.state
+    if(Array.isArray(cache.people))members=new Map(cache.people.filter(q=>typeof q?.id==='string').map(q=>[q.id,q]))
+    if(validPoint(cache.anchor)){
+      const {x,y,n:seq}=cache.anchor
+      anchor=confirmed={x,y,n:seq}
+    }
+    if(restoring){
+      const points=restorePoints(cache.anchor,cache.motion.points)
+      overflow=!points||cache.motion.hold!==false
+      if(!overflow)pending=points
+    }
+    const tail=pending.at(-1)??anchor
+    n=tail.n
+    Object.assign(p,{x:tail.x,y:tail.y})
+  }
+  // Legacy snapshots contain no pending movement. New snapshots are bound
+  // to the same digest as the first hello, including the random guest key.
+  if(!restoring)restore()
+  identity.then(id=>{
+    if(closed)return
+    actor=id
+    if(restoring){
+      if(id&&cache.motion?.actor===id)restore()
+      restoring=false
+      open()
+    }
+  })
   const reduced=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')
   // A late join uses the age reported by the authority. No local wall clock
   // synchronization is required. The authoritative source anchor stays put.
@@ -24,7 +97,7 @@ export function connect(api) {
   }
   function people(){
     const now=performance.now()
-    return [...(frozen?.members??members).values()].map(q=>q.trip?replayTrip(q,now,reduced?.matches):q)
+    return [...(frozen?.members??members).values()].filter(q=>!safety.hidden(q.id)).map(q=>q.trip?replayTrip(q,now,reduced?.matches):q)
   }
   function stills() {
     return people().map(q=>{
@@ -42,8 +115,18 @@ export function connect(api) {
     for(const k of new Set([...Object.keys(old),...Object.keys(state)]))update(k)
   }
   function persist() {
-    if(dirty) api.save('room.v1',{anchor,state,people:stills()})
+    if(!dirty||!actor||closed||restoring||(api.owner?.()??'guest')!==scope||
+       api.local('visitor.v1',null)!==key)return
+    // Commit anchor and tail atomically. Tube finish predicts a distant
+    // destination until its receipt. Never persist it as a confirmed origin.
+    const hold=overflow||!!recovering||(anchor!==confirmed&&pending.length>0)
+    const motion={actor,points:hold?[]:pending,hold}
+    api.save('room.v1',{anchor:confirmed,state,people:stills(),motion})
     dirty=false
+  }
+  function checkpoint(){
+    if(!online()&&!checking)pose()
+    persist()
   }
   const flush=setInterval(persist,2500)
   function read(k,fallback) {return optimistic.get(k)??(frozen?.state??state)[k]?.value??fallback}
@@ -59,7 +142,7 @@ export function connect(api) {
     api.onClose(off)
     return off
   }
-  const validating=()=>checking!==null
+  const validating=()=>restoring||checking!==null
   const online=()=>ready&&socket?.readyState===1&&!recovering&&!validating()
   const writable=k=>online()&&!optimistic.has(k)
   function parkEdits() {
@@ -79,6 +162,74 @@ export function connect(api) {
     return true
   }
   const mail=postcardLink(online,send)
+  const safety=safetyLink(online,send,api.say,api.clearSpeaker)
+  const link=roomLink(route,scope,online,send)
+  let admitted=!route,finishAdmission
+  const admission=new Promise(resolve=>{finishAdmission=resolve;if(!route)resolve(true)})
+  function denyRoom(){
+    if(closed)return
+    closed=true
+    dirty=false
+    stop()
+    api.roomDenied?.()
+  }
+  // This is the cookie-backed Launchpad identity used at room admission.
+  // A device save account may remain valid after logout and is not sufficient.
+  const signed=scope!=='guest'
+  let leaseStart=0,profileCheck
+  function revoke(){
+    if(closed)return
+    closed=true
+    dirty=false
+    stop()
+    api.say('Account changed · reload Super')
+    api.accountChanged?.()
+  }
+  async function current(ws){
+    try{
+      const res=await fetch('/try/player/profile',{mode:'same-origin',credentials:'same-origin',
+        redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000)})
+      if(!res.ok)return false
+      const {id}=await res.json()
+      // A failed upgrade (including a signed-out room 403) surfaces as 1006.
+      // A confirmed account change still applies on a disconnected socket.
+      // Only the live socket can authorize a pending private action.
+      if(ws!==socket||closed)return false
+      if(id===scope||(!signed&&id===null))return ws?.readyState===1
+      if(id===null||(typeof id==='string'&&/^u-[a-f0-9]{64}$/.test(id)))revoke()
+    }catch{ /* Failure to verify is not proof of logout. */ }
+    return false
+  }
+  function refresh(){
+    if(!signed||closed||globalThis.document?.hidden)return
+    if(!profileCheck){
+      const promise=current(socket)
+      profileCheck=promise
+      promise.finally(()=>{if(profileCheck===promise)profileCheck=null})
+    }
+  }
+  function changed(e){
+    if(e.key!=='id.launchpad.auth-changed'&&e.key!==null)return
+    // A storage hint is not an identity. Stop delivery and verify independently
+    // of any profile request started before this cookie change.
+    ready=false
+    mail.clear()
+    safety.clear()
+    socket?.close()
+    api.concealPrivate?.()
+    if(!closed)void current(socket)
+  }
+  function guarded(action){
+    if(!signed)return action
+    return async command=>{
+      const ws=socket
+      if(!online()||globalThis.document?.hidden||!await current(ws)||
+        ws!==socket||!online()||globalThis.document?.hidden)
+        return {error:'Could not confirm this account. Check your connection.'}
+      return action(command)
+    }
+  }
+  const privateSafety={hidden:safety.hidden,blocked:safety.blocked,request:guarded(safety.request)}
   function write(k,value) {
     api.log?.('fixture',{key:k,value,offline:!online()})
     if(online()) {
@@ -104,12 +255,13 @@ export function connect(api) {
     view:p.view,emote:p.emote,drunk:Math.round((p.drunk||0)*10)/10,jump:Math.round(p.jump||0)
   })
   function pose() {
-    if(riding||recovering||closed) return
+    if(riding||recovering||closed||restoring) return
     const now=performance.now(),ms=now-last
     last=now
     const tail=pending.at(-1)??anchor
     const moved=tail.x!==p.x||tail.y!==p.y
     if(moved) {
+      dirty=true
       if(pending.length>=256) overflow=true
       else pending.push({x:p.x,y:p.y,ms,n:++n})
     }
@@ -133,7 +285,7 @@ export function connect(api) {
     if(online()) send({type:'trip',...event})
   }
   function acknowledge(m) {
-    anchor={x:m.x,y:m.y,n:m.n}
+    anchor=confirmed={x:m.x,y:m.y,n:m.n}
     pending=pending.filter(q=>q.n>m.n)
     n=Math.max(n,m.n)
     dirty=true
@@ -146,43 +298,67 @@ export function connect(api) {
     send(packet)
   }
   function reset(m) {
-    if(recovering) return
+    // Keep a single confirmation across reconnects, even if the dialog is
+    // already open. Only its correction point changes with the new socket.
+    if(recovering) {recovering.target=m;return}
     checking=null
-    recovering=true
+    const request=recovering={target:m}
     freeze()
     optimistic.clear()
     riding=false
-    const owner=socket
+    dirty=true
+    persist()
     api.recover(()=>{
-      if(owner!==socket) return
-      Object.assign(p,{x:m.x,y:m.y})
+      if(recovering!==request||closed||!ready||socket?.readyState!==1)return false
+      const target=request.target
+      Object.assign(p,{x:target.x,y:target.y})
       pending=[]
-      n=m.n
-      acknowledge(m)
-      overflow=recovering=false
+      n=target.n
+      acknowledge(target)
+      overflow=false
+      recovering=null
       thaw()
+      persist()
       last=performance.now()
       previous=''
+      return true
     })
   }
   function receive(m) {
     seen=performance.now()
+    if(m.type==='freight'){
+      if(m.actor!==attached||m.actor!==p.id||!privateStops)return
+      if(m.data)privateStops={...m.data,actor:attached,legacy:privateStops.legacy}
+      if(m.request===request){
+        const done=reply
+        reply=null
+        done?.(m)
+      }
+      return
+    }
     if(m.type==='postcard')return mail.receive(m)
+    if(m.type==='place')return link.receive(m)
+    if(m.type==='safety'){
+      if(m.blocks)dirty=true
+      return safety.receive(m)
+    }
     if(m.type==='pong') return
     if(m.type==='score-removed')return api.say('Your score is off the public board')
     if(m.type==='rally-error')return api.say('Rally input rejected · no score for this turn')
     dirty=true
     if(m.type==='welcome') {
-      if(attached&&attached!==m.player.id) {
-        closed=true
-        ready=false
-        api.say('Account changed · reload Super')
-        socket.close()
+      if((attached&&attached!==m.player.id)||(m.freight&&m.freight.actor!==m.player.id)) {
+        revoke()
         return
       }
+      if(!link.welcome(m))return denyRoom()
+      admitted=true
+      finishAdmission(true)
       attached=m.player.id
+      safety.restore(m.blocks,m.at)
+      reply=null
+      privateStops=m.freight?.actor===attached ? {...m.freight,legacy:scope!=='guest'||!!existingKey} : null
       wait=750
-      recovering=false
       checking=null
       freeze()
       state=m.state
@@ -194,16 +370,22 @@ export function connect(api) {
       const committed=pending.some(q=>q.n===m.n&&q.x===initial.x&&q.y===initial.y)
       ready=true
       previous=''
+      if(recovering)return reset(initial)
       if(overflow||(!same&&!committed&&pending.length)) return reset(initial)
+      const waiting=pending.length
       acknowledge(initial)
       if(pending.length)return verifyPending()
       Object.assign(p,{x:initial.x,y:initial.y})
       thaw()
+      if(waiting)persist()
       return
     }
     if(m.type==='recover') return reset(m)
     if(m.type==='ack') {
-      if(recovering)return
+      if(recovering) {
+        if(m.n>recovering.target.n)recovering.target=m
+        return
+      }
       if(!checking)return acknowledge(m)
       // The join itself emits an ack for the OLD anchor. It cannot grant
       // admission. Wait for the final submitted sequence and exact endpoint.
@@ -214,6 +396,7 @@ export function connect(api) {
       checking=null
       if(overflow)return reset(m)
       thaw()
+      persist()
       return
     }
     if(m.type==='pose') members.set(m.player.id,peer(m.player,m.at))
@@ -221,7 +404,7 @@ export function connect(api) {
     // alone advance the local anchor. Apply repeated peer updates in order.
     if(m.type==='poses')for(const q of m.players)if(q.id!==attached)members.set(q.id,q)
     if(m.type==='leave') members.delete(m.id)
-    if(m.type==='chat'&&online()) api.message(m.player,m.text)
+    if(m.type==='chat'&&online()&&!safety.hidden(m.player.id)) api.message(m.player,m.text,m.seq,m.proof)
     if(m.type==='edit') {
       optimistic.delete(m.key)
       state[m.key]={rev:m.rev,value:m.value}
@@ -231,6 +414,9 @@ export function connect(api) {
     }
   }
   function disconnected() {
+    link.clear()
+    safety.clear()
+    privateStops=reply=null
     mail.clear()
     ready=false
     checking=null
@@ -244,30 +430,69 @@ export function connect(api) {
     wait=Math.min(wait*2,30000)
   }
   function open() {
-    if(closed||!navigator.onLine||socket?.readyState<2) return
+    if(closed||restoring||!navigator.onLine||socket?.readyState<2) return
+    safety.clear()
+    // A replacement may open before the previous close callback. Wait for
+    // its own verified welcome before allowing writes or a correction.
+    ready=false
+    checking=null
     clearTimeout(retry)
     const url=new URL('/api/super/world',location.href)
+    link.endpoint(url)
     url.protocol=url.protocol==='https:'?'wss:':'ws:'
     let ws
     try { ws=socket=new WebSocket(url) } catch {disconnected();return}
     seen=performance.now()
-    ws.onopen=()=>{if(ws===socket) send({type:'hi',batch:1,key,expected:attached,...profile()})}
-    ws.onmessage=e=>{if(ws===socket) receive(JSON.parse(e.data))}
+    ws.onopen=async()=>{
+      if(ws!==socket||closed)return
+      const expected=attached??await identity
+      if(!expected){
+        if(ws===socket&&!closed){
+          closed=true
+          api.say('Cannot verify profile · reload Super')
+          ws.close()
+        }
+        return
+      }
+      if(ws!==socket||closed||ws.readyState!==1)return
+      attached=expected
+      send({type:'hi',batch:1,registry:1,key,expected,...link.hello(),...(recovering?{}:profile())})
+    }
+    leaseStart=performance.now()
+    ws.onmessage=e=>{if(ws===socket&&!closed&&ws.readyState===1) receive(JSON.parse(e.data))}
     ws.onclose=e=>{
       if(ws!==socket) return
+      if(e.code===4004||(route&&e.code===4001)||(!admitted&&e.code!==4002))return denyRoom()
       if(e.code===4001) {closed=true;api.say('Active in another window')}
-      if(e.code===4002) {closed=true;api.say('Account changed · reload Super')}
+      if(e.code===4002)return revoke()
       disconnected()
+      if(route&&e.code===1006)refresh()
+      if(e.code===4003)open()
     }
     clearInterval(heartbeat)
     heartbeat=setInterval(()=>{
       // Unrelated chat or pongs cannot keep an unacknowledged trace stuck.
       if(performance.now()-seen>45000||(checking&&performance.now()-submitted>15000)) {ready=false;ws.close()}
-      else if(ready) send({type:'ping'})
+      else if(ready){
+        // Renew before the 15-minute server cutoff at an idle boundary.
+        if(signed&&performance.now()-leaseStart>=12*60000&&online()&&
+          !riding&&!p.moving&&!p.game&&!pending.length&&!optimistic.size&&!globalThis.document?.querySelector?.('dialog[open]')){
+          ready=false
+          ws.close(4003,'Renew session')
+          return
+        }
+        refresh()
+        send({type:'ping'})
+      }
     },15000)
   }
   function offline(){ready=false;checking=null;socket?.close()}
   function stop() {
+    finishAdmission(false)
+    link.clear()
+    checkpoint()
+    safety.clear()
+    privateStops=reply=null
     mail.clear()
     closed=true
     offline()
@@ -276,16 +501,26 @@ export function connect(api) {
     clearInterval(flush)
     window.removeEventListener('online',open)
     window.removeEventListener('offline',offline)
-    window.removeEventListener('pagehide',persist)
-    persist()
+    window.removeEventListener('storage',changed)
+    window.removeEventListener('focus',refresh)
+    window.removeEventListener('pageshow',refresh)
+    globalThis.document?.removeEventListener?.('visibilitychange',refresh)
+    window.removeEventListener('pagehide',checkpoint)
+    window.removeEventListener('visibilitychange',checkpoint)
   }
   window.addEventListener('online',open)
   window.addEventListener('offline',offline)
-  window.addEventListener('pagehide',persist)
+  window.addEventListener('storage',changed)
+  window.addEventListener('focus',refresh)
+  window.addEventListener('pageshow',refresh)
+  globalThis.document?.addEventListener?.('visibilitychange',refresh)
+  window.addEventListener('pagehide',checkpoint)
+  window.addEventListener('visibilitychange',checkpoint)
   open()
   // Private input stream bound to this connection. Never queue or resend on reconnect.
   const rallyInput=batch=>online()&&send({...batch,type:'rally-input'})
   const rallyScores=()=>online()?state.rallyScores?.value??[]:[]
   const withdrawScore=()=>online()&&send({type:'withdraw-score'})
-  return {postcard:mail.postcard,withdrawScore,rallyInput,rallyScores,online,validating,people,read,write,writable,watch,chat,pose,transit,stop}
+  const rooms={ready:admission,current:link.current,request:guarded(link.request)}
+  return {rooms,safety:privateSafety,freight,registerStation,postcard:guarded(mail.postcard),withdrawScore,rallyInput,rallyScores,online,validating,people,read,write,writable,watch,chat,pose,transit,stop}
 }

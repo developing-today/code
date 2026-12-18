@@ -30,10 +30,10 @@ spec:
 
 The kubelet resolves the OCI object at Pod startup according to `pullPolicy`:
 
-| `pullPolicy` | Kubelet Behavior | Failure Mode |
-| --- | --- | --- |
-| `Always` | Always attempts to pull the OCI reference from the registry. | Pull failure transitions the Pod to `Failed`. |
-| `Never` | Never pulls; uses only locally cached layers/manifests on the node. | Missing layers or manifest transitions the Pod to `Failed`. |
+| `pullPolicy`   | Kubelet Behavior                                                    | Failure Mode                                                   |
+| -------------- | ------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `Always`       | Always attempts to pull the OCI reference from the registry.        | Pull failure transitions the Pod to `Failed`.                  |
+| `Never`        | Never pulls; uses only locally cached layers/manifests on the node. | Missing layers or manifest transitions the Pod to `Failed`.    |
 | `IfNotPresent` | Pulls only when the reference is absent from the node's local disk. | Missing locally + failed pull transitions the Pod to `Failed`. |
 
 - **Defaulting rule**: `pullPolicy` defaults to `Always` when the `:latest` tag is specified, and `IfNotPresent` otherwise.

@@ -2,7 +2,7 @@
 
 - **Batch**: `21513-b222` (`offset-producer-seat`, Track E `E292`-`E294`)
 - **Refs**: `#21513`, `#18437`, `#20785`
-- **Primary Source**: IETF RFC 9292 (August 2022), *Binary Representation of HTTP Messages*, M. Thomson and C. A. Wood (`https://www.rfc-editor.org/info/rfc9292/`)
+- **Primary Source**: IETF RFC 9292 (August 2022), _Binary Representation of HTTP Messages_, M. Thomson and C. A. Wood (`https://www.rfc-editor.org/info/rfc9292/`)
 
 ## 1. Scope and Media Type
 
@@ -12,12 +12,12 @@ RFC 9292 defines a compact binary wire encoding for HTTP/1.1, HTTP/2, and HTTP/3
 
 All length prefixes and framing integers use the QUIC variable-length integer encoding (RFC 9000 Section 16), which caps any single known-length section at `2^62 - 1` bytes. Every binary HTTP message starts with a single framing indicator integer:
 
-| Framing Indicator | Message Kind | Length Mode |
-| --- | --- | --- |
-| `0` | HTTP Request | Known-Length |
-| `1` | HTTP Response | Known-Length |
-| `2` | HTTP Request | Indeterminate-Length |
-| `3` | HTTP Response | Indeterminate-Length |
+| Framing Indicator | Message Kind  | Length Mode          |
+| ----------------- | ------------- | -------------------- |
+| `0`               | HTTP Request  | Known-Length         |
+| `1`               | HTTP Response | Known-Length         |
+| `2`               | HTTP Request  | Indeterminate-Length |
+| `3`               | HTTP Response | Indeterminate-Length |
 
 Any value other than `0`..`3` is invalid and must be rejected by the decoder.
 

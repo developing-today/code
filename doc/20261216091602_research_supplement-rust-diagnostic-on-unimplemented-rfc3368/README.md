@@ -29,11 +29,11 @@ pub trait Encode<T> {
 }
 ```
 
-| Option | Role in Compiler Output |
-| --- | --- |
-| `message = "..."` | Replaces the primary `error[E0277]: ...` diagnostic headline. |
-| `label = "..."` | Replaces the inline span label pointing at the offending expression or type. |
-| `note = "..."` | Appends an explanatory `note:` line (can be repeated or paired with `message`/`label`). |
+| Option            | Role in Compiler Output                                                                 |
+| ----------------- | --------------------------------------------------------------------------------------- |
+| `message = "..."` | Replaces the primary `error[E0277]: ...` diagnostic headline.                           |
+| `label = "..."`   | Replaces the inline span label pointing at the offending expression or type.            |
+| `note = "..."`    | Appends an explanatory `note:` line (can be repeated or paired with `message`/`label`). |
 
 All three options are optional and support format placeholders referencing `{Self}` and the trait's generic parameters.
 

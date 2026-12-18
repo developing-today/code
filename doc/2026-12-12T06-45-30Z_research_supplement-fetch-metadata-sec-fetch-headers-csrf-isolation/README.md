@@ -17,14 +17,15 @@ before executing application logic.
 
 ## 2. The Four Fetch Metadata Headers (`E61`)
 
-| Header | Valid Values / Semantics | Primary Security Signal |
-| --- | --- | --- |
-| **`Sec-Fetch-Site`** | `same-origin`, `same-site`, `cross-site`, `none` (user-originated navigation/bookmark) | Distinguishes first-party calls from cross-site attackers |
-| **`Sec-Fetch-Mode`** | `cors`, `navigate`, `no-cors`, `same-origin`, `websocket` | Separates top-level navigations from `no-cors` subresource loads (`<img>`, `<script>`) |
-| **`Sec-Fetch-Dest`** | `document`, `empty` (`fetch`/`XHR`/`EventSource`), `image`, `script`, `iframe`, `object`, `embed`, `worker`, `webidentity`, etc. | Verifies how the browser intends to consume the response |
-| **`Sec-Fetch-User`** | `?1` (present only on user-activated navigations; omitted otherwise) | Distinguishes user clicks from script-initiated navigations (note: limited browser baseline compared to the other three) |
+| Header               | Valid Values / Semantics                                                                                                         | Primary Security Signal                                                                                                  |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| **`Sec-Fetch-Site`** | `same-origin`, `same-site`, `cross-site`, `none` (user-originated navigation/bookmark)                                           | Distinguishes first-party calls from cross-site attackers                                                                |
+| **`Sec-Fetch-Mode`** | `cors`, `navigate`, `no-cors`, `same-origin`, `websocket`                                                                        | Separates top-level navigations from `no-cors` subresource loads (`<img>`, `<script>`)                                   |
+| **`Sec-Fetch-Dest`** | `document`, `empty` (`fetch`/`XHR`/`EventSource`), `image`, `script`, `iframe`, `object`, `embed`, `worker`, `webidentity`, etc. | Verifies how the browser intends to consume the response                                                                 |
+| **`Sec-Fetch-User`** | `?1` (present only on user-activated navigations; omitted otherwise)                                                             | Distinguishes user clicks from script-initiated navigations (note: limited browser baseline compared to the other three) |
 
 Primary references:
+
 - MDN Web Docs -- Fetch Metadata Guide: https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Fetch_metadata
 - MDN Web Docs -- `Sec-Fetch-Site`: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Sec-Fetch-Site
 - MDN Web Docs -- `Sec-Fetch-Mode`: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Sec-Fetch-Mode
@@ -35,6 +36,7 @@ Primary references:
 
 A stateless server middleware can reject unexpected cross-site requests with
 `403 Forbidden` using four ordered checks:
+
 1. **Allow non-browser / older clients lacking `Sec-Fetch-Site`** (or enforce
    CSRF tokens as fallback).
 2. **Allow `Sec-Fetch-Site` in `{same-origin, same-site, none}`** (tighten to

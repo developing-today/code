@@ -7,7 +7,7 @@
 
 ## 1. Purpose and Scope
 
-This supplement synthesizes Nathan Bronson et al., [*"TAO: Facebook's Distributed Data Store for the Social Graph"* (USENIX ATC '13, pp. 49-60)](https://files.usenix.org/s3fs-public/cdn/atc13-bronson.pdf), alongside [Paper Insights: Facebook TAO](https://pi.skgupta.io/2025/01/paper-insights-facebook-tao.html), focusing on its graph data model, two-tier write-through caching architecture, and multi-region invalidation design.
+This supplement synthesizes Nathan Bronson et al., [_"TAO: Facebook's Distributed Data Store for the Social Graph"_ (USENIX ATC '13, pp. 49-60)](https://files.usenix.org/s3fs-public/cdn/atc13-bronson.pdf), alongside [Paper Insights: Facebook TAO](https://pi.skgupta.io/2025/01/paper-insights-facebook-tao.html), focusing on its graph data model, two-tier write-through caching architecture, and multi-region invalidation design.
 
 ## 2. Social Graph Data Model & Workload Profile (`A235`)
 
@@ -26,7 +26,7 @@ This supplement synthesizes Nathan Bronson et al., [*"TAO: Facebook's Distribute
 ## 4. Multi-Region Replication & Invalidation (`A237`)
 
 - **Replication-stream invalidation**: In multi-region deployments, writes route to the master region's leader and MySQL shard. Rather than invalidating remote caches asynchronously out-of-band (which could race ahead of database replication and repopulate stale data), TAO embeds cache invalidation and refill messages directly inside the **MySQL replication stream**.
-- **Ordering guarantee**: A slave region's leader invalidates or refills its follower caches only *after* the corresponding transaction has replicated to the slave MySQL database, preventing stale read-through refills.
+- **Ordering guarantee**: A slave region's leader invalidates or refills its follower caches only _after_ the corresponding transaction has replicated to the slave MySQL database, preventing stale read-through refills.
 
 ## 5. Actionable Engineering Takeaways
 

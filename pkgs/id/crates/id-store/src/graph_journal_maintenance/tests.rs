@@ -1928,3 +1928,44 @@ proptest! {
         );
     }
 }
+
+#[test]
+fn prune_tombstone_identity_is_stable_for_the_same_signer_set() {
+    let dir = tempdir().unwrap();
+    let store = GraphJournalStore::open(dir.path().join("order.redb")).unwrap();
+    let writer = key_from_seed(1);
+    let a = key_from_seed(10);
+    let b = key_from_seed(11);
+    let c = key_from_seed(12);
+    let policy = policy_of(4, 2, &[&a, &b, &c]);
+    let genesis = make_genesis(JournalMode::StrictChain, &[&writer], policy.clone(), "order");
+    store.put_genesis(&genesis).unwrap();
+    let (entries, accs) = build_chain_with_skips(&store, &genesis, &writer, 4);
+    let cp = make_checkpoint(&genesis, &writer, &entries[3], accs[3], None, None, &[&a, &b]);
+    store.ingest_checkpoint(&cp).unwrap();
+
+    let canonical = tomb_cp(&cp, 0, &policy, &[&a, &b, &c], None, "compact fixture");
+    let bytes = canonical.to_canonical_cbor().unwrap();
+    let id = canonical.tombstone_id().unwrap();
+    for order in [
+        [&a, &c, &b],
+        [&b, &a, &c],
+        [&b, &c, &a],
+        [&c, &a, &b],
+        [&c, &b, &a],
+    ] {
+        let reordered = tomb_cp(&cp, 0, &policy, &order, None, "compact fixture");
+        assert_eq!(reordered.to_canonical_cbor().unwrap(), bytes);
+        assert_eq!(reordered.tombstone_id().unwrap(), id);
+    }
+
+    // A different quorum can approve the same payload, but it is not the
+    // same signed record. Treat signer ordering and signer membership separately.
+    let smaller = tomb_cp(&cp, 0, &policy, &[&a, &b], None, "compact fixture");
+    assert_eq!(smaller.payload, canonical.payload);
+    assert_ne!(smaller.tombstone_id().unwrap(), id);
+
+    let decoded = PrefixPruneTombstone::decode_canonical(&bytes).unwrap();
+    decoded.verify_against_policy(0, &policy).unwrap();
+    assert_eq!(decoded.tombstone_id().unwrap(), id);
+}

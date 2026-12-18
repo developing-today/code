@@ -16,12 +16,13 @@ service.
 
 ## 2. Conditional Write Semantics (`B55`)
 
-| Header | Condition Checked | Success Case | Failure / Conflict Response |
-| --- | --- | --- | --- |
-| `If-None-Match: *` | Key does not yet exist | Creates immutable blob/manifest atomically | `412 Precondition Failed` (already exists) or `409 ConditionalRequestConflict` (concurrent write race) |
-| `If-Match: "<etag>"` | Current object ETag matches supplied ETag | Atomically advances mutable pointer/manifest | `412 Precondition Failed` (stale ETag) or `409 ConditionalRequestConflict` (concurrent race) |
+| Header               | Condition Checked                         | Success Case                                 | Failure / Conflict Response                                                                            |
+| -------------------- | ----------------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `If-None-Match: *`   | Key does not yet exist                    | Creates immutable blob/manifest atomically   | `412 Precondition Failed` (already exists) or `409 ConditionalRequestConflict` (concurrent write race) |
+| `If-Match: "<etag>"` | Current object ETag matches supplied ETag | Atomically advances mutable pointer/manifest | `412 Precondition Failed` (stale ETag) or `409 ConditionalRequestConflict` (concurrent race)           |
 
 Primary references:
+
 - Amazon S3 `CompleteMultipartUpload` API (`If-Match`, `If-None-Match`, `412`/`409`): https://docs.aws.amazon.com/AmazonS3/latest/API/API_CompleteMultipartUpload.html
 - Enforce conditional writes on Amazon S3 buckets (bucket policies): https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes-enforce.html
 

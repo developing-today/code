@@ -11,7 +11,7 @@ This supplement synthesizes [RFC 7366: Encrypt-then-MAC for Transport Layer Secu
 
 ## 2. Motivation: Replacing MAC-then-Encrypt (`B208`)
 
-Legacy TLS (RFC 5246) and DTLS (RFC 6347) non-AEAD CBC cipher suites authenticate plaintext *before* encrypting it (MAC-then-encrypt). Decryption must therefore process ciphertext and padding before verifying the MAC, which historically enabled repeated padding-oracle and timing attacks. Encrypt-then-MAC computes the MAC over the ciphertext (and record header/IV), allowing receivers to reject tampered records in constant time before any decryption or padding inspection occurs.
+Legacy TLS (RFC 5246) and DTLS (RFC 6347) non-AEAD CBC cipher suites authenticate plaintext _before_ encrypting it (MAC-then-encrypt). Decryption must therefore process ciphertext and padding before verifying the MAC, which historically enabled repeated padding-oracle and timing attacks. Encrypt-then-MAC computes the MAC over the ciphertext (and record header/IV), allowing receivers to reject tampered records in constant time before any decryption or padding inspection occurs.
 
 ## 3. Extension Negotiation (`extension_type = 22`) (`B209`)
 

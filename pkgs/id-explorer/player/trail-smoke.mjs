@@ -188,6 +188,53 @@ try{
   await press("Clear clip");
   assert.ok(await button(trail,"Review").isDisabled());
   assert.ok(await page.evaluate(()=>Object.keys(sessionStorage).every(k=>!k.startsWith("id-game-restart/"))));
+  // Keep the real player anonymous. Mount a separate timeline with a fake
+  // account provider on this isolated origin to exercise browser IndexedDB.
+  phase="explicit device save";
+  const shelf=page.locator("#device-fixture");
+  const control=name=>button(shelf,name);
+  const status=text=>shelf.getByRole("status").filter({hasText:text}).waitFor();
+  async function mount(account){
+    await page.evaluate(async account=>{
+      const {mountTrail}=await import("./run-trail.mjs");
+      const after=document.createElement("span");
+      document.body.append(after);
+      const app={};
+      mountTrail({id:"chess",after,scope:account,suspend:()=>{},
+        source:()=>({app,seat:1,paused:false,available:true}),
+        device:{account,version:"test",bytes:new Uint8Array([1,2,3]),verify:async()=>account}});
+      after.nextElementSibling.id="device-fixture";
+      after.nextElementSibling.open=true;
+    },account);
+  }
+  const owner="u-"+"a".repeat(64);
+  await mount(owner);
+  assert.ok(await control("Save to device").isDisabled());
+  await control("Record").click();
+  assert.ok(await control("Watch saved").isDisabled());
+  await control("Stop").click();
+  await control("Save to device").click();
+  await status("Saved on this device");
+  await control("Clear clip").click();
+  assert.ok(await control("Review").isDisabled());
+  phase="account isolation";
+  await page.reload();await ready();
+  await mount("u-"+"b".repeat(64));
+  await control("Watch saved").click();
+  await status("No replay saved");
+  phase="reopen and delete";
+  await page.reload();await ready();
+  await mount(owner);
+  await control("Watch saved").click();
+  await shelf.getByRole("heading",{name:"Saved replay"}).waitFor();
+  assert.match(await shelf.locator("dialog p").innerText(),/1\/2/);
+  await control("Close").click();
+  assert.ok(await control("Review").isDisabled());
+  page.once("dialog",dialog=>dialog.accept());
+  await control("Delete saved").click();
+  await status("Saved replay deleted");
+  await control("Watch saved").click();
+  await status("No replay saved");
   assert.deepEqual([...faults],[]);
   console.log("PASS • real Bricks guest with opt-in, manual and timed steps, local replay, restart and clear");
 }catch(error){

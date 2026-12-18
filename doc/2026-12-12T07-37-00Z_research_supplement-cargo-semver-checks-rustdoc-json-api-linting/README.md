@@ -16,14 +16,15 @@ over `rustdoc` JSON output for both the current crate and a baseline.
 
 ## 2. Architecture, Baselines & Exit Codes (`I64`)
 
-| Capability | Behavior | Operational Detail |
-| --- | --- | --- |
-| **Rustdoc JSON + Trustfall Engine** | Compares current and baseline `rustdoc` JSON schemas via declarative lint queries | Inspects public API metadata faster than compiling downstream test suites; distinguishes API linting from raw diffing (`cargo-public-api`) |
-| **Baseline Selection Flags** | Supports `--baseline-version <X.Y.Z>`, `--baseline-rev <REV>`, `--baseline-root <DIR>`, and pre-generated `--baseline-rustdoc <JSON>` | Works for both crates.io-published libraries (sparse index) and private/unpublished workspace crates (`--baseline-rev origin/main`) |
-| **Distinct Exit Codes** | Exit `0` = pass; exit `100` = deny-level SemVer violation; exit `101` = execution/tool error | Lets CI separate genuine API breaks from toolchain or rustdoc-format failures |
-| **Feature & Target Awareness** | Supports `--workspace`, `-p`/`--package`, `--exclude`, and `--target` / feature flags | Avoids false passes on platform-gated or optional-feature public APIs |
+| Capability                          | Behavior                                                                                                                              | Operational Detail                                                                                                                         |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Rustdoc JSON + Trustfall Engine** | Compares current and baseline `rustdoc` JSON schemas via declarative lint queries                                                     | Inspects public API metadata faster than compiling downstream test suites; distinguishes API linting from raw diffing (`cargo-public-api`) |
+| **Baseline Selection Flags**        | Supports `--baseline-version <X.Y.Z>`, `--baseline-rev <REV>`, `--baseline-root <DIR>`, and pre-generated `--baseline-rustdoc <JSON>` | Works for both crates.io-published libraries (sparse index) and private/unpublished workspace crates (`--baseline-rev origin/main`)        |
+| **Distinct Exit Codes**             | Exit `0` = pass; exit `100` = deny-level SemVer violation; exit `101` = execution/tool error                                          | Lets CI separate genuine API breaks from toolchain or rustdoc-format failures                                                              |
+| **Feature & Target Awareness**      | Supports `--workspace`, `-p`/`--package`, `--exclude`, and `--target` / feature flags                                                 | Avoids false passes on platform-gated or optional-feature public APIs                                                                      |
 
 Primary references:
+
 - `cargo-semver-checks` Repository & Architecture: https://github.com/obi1kenobi/cargo-semver-checks
 - `cargo-semver-checks` Releases (exit codes, MSRV, rustdoc JSON versions, `--baseline-rev`): https://github.com/obi1kenobi/cargo-semver-checks/releases
 

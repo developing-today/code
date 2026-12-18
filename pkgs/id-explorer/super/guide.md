@@ -6,6 +6,10 @@ Enter from the Super link on Launchpad or open `/try/super/`. The hotel uses the
 
 Walk with WASD, the arrow keys or the left thumb pad. Use X or tap a nearby object. Space jumps and Shift runs. Hold Run while moving and jump just before reaching a pitch rail. Walk north around the reception desk for the arcade. Check the desk for help, stop at the bar for a drink or visit the patch counter to make jackets using room stamps.
 
+Press **R** or choose **Read the room** from the hotel menu for a short list of nearby landmarks and directions. Close the panel to walk or use X. If the browser cannot draw the hotel, this [text view](room-text.md) opens automatically. Individual games may still need graphics.
+
+Choose **Private contact** beside a visitor in the hotel menu to add a private nickname or a star. Manage your local list in **My friends**. It does not create a mutual friendship or send anyone a notification. [Contact settings](contacts.md) and [future hotel roles](roles.md) describe the limits.
+
 Press Enter or Chat to send a public message. The hotel records messages and movement. The menu shows who is present, lets you mute someone and opens your route journal. Display names and jacket colors are chosen by visitors. Do not use them as proof of identity.
 
 At the reception desk, signed-in visitors can open Postcards. Pick a contact and allow mail. When both people have allowed each other, either can leave a postcard, including while the recipient is away. Open the desk to collect or delete mail. Mail expires after 30 days. A contact block applies to postcards. Mute room chat separately from the hotel menu.
@@ -16,7 +20,21 @@ Across the center aisle, play Lanterns with F and J or tap the two pads. Drift i
 
 In the Launchpad player, eligible solo games have an optional recording control. Bricks, Paddle Ball, Pacifism and Asteroids provide board views. Other supported games show events. See [solo replay limits](../player/run-trail.md).
 
+## A room for your group
+
+Sign in to Launchpad and open **Hotel menu → Rooms → My room**. Your room starts closed. Name it and choose visitors from your contacts or copy an invite. Anyone signed in with a valid link can use it until you revoke it or block them. **Leave room** returns to the public hotel. These rooms record activity too. [Room controls](places.md), [admission and limits](places-server.md) and [two-account checks](signed-smoke.md).
+
+## Your room controls
+
+The hotel menu has dances, a hat tip and stickers. Use **Room safety** to manage blocks. Block prevents room chat both ways for 30 days and hides the visitor on your screen. They can still see you in the public hotel. Signed-in visitors can report a recent message. Reports expire after seven days. There is no automatic penalty or guarantee of staff review. See [retention and limits](safety.md).
+
+In **Route journal**, choose **Around me** to scrub the last minute of nearby motion. A yellow ring marks you. The surrounding bodies omit names, text and profile details. The preview uses a simplified floor plan. It is sampled in this tab and is never uploaded. Reloading discards it. Clearing the journal also clears this buffer. New movement starts a fresh buffer.
+
+Use **Dress booth** at the bar to change the fabrics, table and rug. The sample is private until you share. In the hall, try a dance grid or a lantern layout. See [event controls](events.md), [shared objects](table-authority.md) and [station history](registration.md).
+
 ## Integration map
+
+[Make your first playable cabinet](new-cabinet.md) with one generator command. Start with a courier game, change the rules, and check the replay before adding a listing.
 
 | Change                         | Starting point                                                                                                       | Check                                                                                              |
 | ------------------------------ | -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
@@ -29,11 +47,11 @@ In the Launchpad player, eligible solo games have an optional recording control.
 | Change a festival              | Edit wardrobe.mjs packs and pass skin to the painter and sound engine                                                | Unchanged geometry, receipts and save compatibility                                                |
 | Store a large object           | Feed a byte stream to writeSegments and persist its trusted root after every block has a receipt                     | Range integrity, cancellation, quotas and orphan cleanup                                           |
 
-See [the acceptance ledger](../../../doc/super/README.md), [transport](tube.md), [room authority](sync.md), [storage and capacity](history.md), [floor](floor.md), [art](art.md), [atmosphere](atmosphere.md) and [shared games](backroom.md). Keep all first-party browser dependencies in build-starter.sh and sw.mjs. Test, benchmark and authority modules stay out of browser assets.
+See [the acceptance ledger](../../../doc/super/README.md), [transport](tube.md), [room authority](sync.md), [account changes](auth.md), [storage and capacity](history.md), [floor](floor.md), [art](art.md), [atmosphere](atmosphere.md) and [shared games](backroom.md). Keep all first-party browser dependencies in build-starter.sh and sw.mjs. Test, benchmark and authority modules stay out of browser assets.
 
 ## Verification
 
-Use Fleet against a pushed revision. Start in pkgs/id-explorer on a Node 24 Linux runner with npm and unzip. Run `node --test super/*.test.mjs test/super.test.mjs`. The workerd integration uses `npm install` then `node super/websocket.mjs`. The browser probes require playwright-core and CHROME_BIN pointing to Chromium. Run `node super/smoke.mjs` and `node super/travel-smoke.mjs`. The latter stubs the network for predictable travel, and the separate Worker probe exercises two real sockets against isolated SQLite. The [online test](online-smoke.mjs) connects two browsers to a local Worker. Run the [release check](release-smoke.mjs) against the public URL only after deployment. It creates ordinary temporary guest presence and no messages or game edits.
+Use Fleet against a pushed revision. Start in pkgs/id-explorer on a Node 24 Linux runner with npm and unzip. Run `npm install` and `npm run test:super`. The workerd integration uses `node super/websocket.mjs`. The browser probes require playwright-core and CHROME_BIN pointing to Chromium. Run `node super/smoke.mjs` and `node super/travel-smoke.mjs`. The latter stubs the network for predictable travel, and the separate Worker probe exercises two real sockets against isolated SQLite. The [online test](online-smoke.mjs) connects two browsers to a local Worker. Run the [release check](release-smoke.mjs) against the public URL only after deployment. It creates ordinary temporary guest presence and no messages or game edits.
 
 ## Release and rollback
 

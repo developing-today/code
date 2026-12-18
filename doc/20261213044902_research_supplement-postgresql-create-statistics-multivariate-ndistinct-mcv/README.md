@@ -12,9 +12,11 @@ This supplement synthesizes PostgreSQL extended multivariate statistics from [CR
 ## 2. Primary Specification & Grounded Mechanics
 
 ### 2.1 Why Default Single-Column Stats Fail on Correlated Columns
+
 By default, PostgreSQL `ANALYZE` collects per-column histograms and Most-Common Values (MCV) lists and assumes predicates on different columns are **statistically independent** (`P(a = 1 AND b = 1) = P(a = 1) * P(b = 1)`). When `a` and `b` are strongly correlated (for example, `zip_code` and `state`, or `tenant_id` and `region`), multiplying individual selectivities drastically underestimates row counts, causing the planner to pick catastrophic nested-loop joins or wrong indexes.
 
 ### 2.2 The Three Multivariate Statistics Kinds
+
 `CREATE STATISTICS [name] [(kind, ...)] ON col1, col2, ... FROM table` defines extended statistics objects (omitting the kind list builds all supported kinds):
 
 - **`ndistinct`**: Estimates the number of distinct combinations across column subsets, improving `GROUP BY a, b` and `COUNT(DISTINCT ...)` cardinality estimates (preventing undersized hash-aggregate memory estimates).
@@ -23,16 +25,17 @@ By default, PostgreSQL `ANALYZE` collects per-column histograms and Most-Common 
 - **Expression Statistics**: Including complex expressions or references to virtual generated columns in `CREATE STATISTICS` automatically builds univariate expression statistics without needing a dedicated expression index.
 
 ### 2.3 Lifecycle Requirement (`ANALYZE`)
+
 `CREATE STATISTICS` only registers the statistics definition in the catalog -- it does **not** populate data immediately. You **MUST** run `ANALYZE <table>` (or wait for autovacuum/autoanalyze) before the query planner sees the new multivariate statistics.
 
 ## 3. Planner & Schema Guardrails
 
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Plan unchanged immediately after `CREATE STATISTICS` | `CREATE STATISTICS` does not compute stats on creation | Always run `ANALYZE <table>` immediately after `CREATE STATISTICS` and verify with `EXPLAIN ANALYZE` |
-| Wrong `GROUP BY a, b` memory / hash-agg spills | Independent `ndistinct` product overestimates group count | Create `CREATE STATISTICS ... (ndistinct) ON a, b FROM t` |
-| Catastrophic nested loops on correlated `WHERE a = X AND b = Y` | Planner multiplies independent column selectivities | Create `(dependencies, mcv)` statistics on correlated filter columns (prefer `mcv` when skewed/invalid pairs occur) |
-| Bloated `ANALYZE` times across wide tables | Creating one giant statistics object over many unrelated columns | Scope each `CREATE STATISTICS` object narrowly to 2-4 genuinely correlated columns observed in slow plans |
+| Hazard                                                          | Root Cause                                                       | Guardrail                                                                                                           |
+| --------------------------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Plan unchanged immediately after `CREATE STATISTICS`            | `CREATE STATISTICS` does not compute stats on creation           | Always run `ANALYZE <table>` immediately after `CREATE STATISTICS` and verify with `EXPLAIN ANALYZE`                |
+| Wrong `GROUP BY a, b` memory / hash-agg spills                  | Independent `ndistinct` product overestimates group count        | Create `CREATE STATISTICS ... (ndistinct) ON a, b FROM t`                                                           |
+| Catastrophic nested loops on correlated `WHERE a = X AND b = Y` | Planner multiplies independent column selectivities              | Create `(dependencies, mcv)` statistics on correlated filter columns (prefer `mcv` when skewed/invalid pairs occur) |
+| Bloated `ANALYZE` times across wide tables                      | Creating one giant statistics object over many unrelated columns | Scope each `CREATE STATISTICS` object narrowly to 2-4 genuinely correlated columns observed in slow plans           |
 
 ## 4. Verification Guidance (For Integrator / Landing Side)
 

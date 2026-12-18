@@ -95,6 +95,8 @@
 //!   platform families, with structural bijection auditing against
 //!   [`vocabulary::REGISTRY`].
 //!
+#[cfg(feature = "accesskit-preview")]
+pub mod accesskit_preview;
 pub mod assertion_vocabulary;
 pub mod compose;
 pub mod gui_table;

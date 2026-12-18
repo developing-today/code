@@ -16,6 +16,7 @@ across `.await` points lead to either unsoundness or opaque compiler errors.
 ## 2. `Send`, `Sync` & `PhantomData` Mechanics (`D64`)
 
 Per The Rustonomicon:
+
 - **`T: Send`**: Safe to transfer ownership of `T` to another thread.
 - **`T: Sync`**: Safe to share `&T` across threads (`T` is `Sync` if and only if
   `&T` is `Send`).
@@ -23,15 +24,16 @@ Per The Rustonomicon:
   its fields are. Raw pointers (`*const T`, `*mut T`) are intentionally `!Send`
   and `!Sync` to force explicit safety audits.
 
-| `PhantomData` Pattern | Variance over `T` / `'a` | Auto-Traits (`Send`/`Sync`) | Typical Use Case |
-| --- | --- | --- | --- |
-| `PhantomData<T>` | Covariant over `T` | Inherited from `T` | Owned logical `T` (also informs `dropck`) |
-| `PhantomData<&'a T>` | Covariant over `'a`, `T` | Inherited from `&'a T` | Shared borrow without direct reference field |
-| `PhantomData<&'a mut T>` | Covariant `'a`, Invariant `T` | Inherited from `&'a mut T` | Mutable borrow wrapper |
-| `PhantomData<fn(T) -> T>` | Invariant over `T` | Always `Send + Sync` | Invariance without owning `T` or altering `Send`/`Sync` |
-| `PhantomData<*const T>` | Covariant over `T` | `!Send` and `!Sync` | Explicitly opting out of `Send`/`Sync` |
+| `PhantomData` Pattern     | Variance over `T` / `'a`      | Auto-Traits (`Send`/`Sync`) | Typical Use Case                                        |
+| ------------------------- | ----------------------------- | --------------------------- | ------------------------------------------------------- |
+| `PhantomData<T>`          | Covariant over `T`            | Inherited from `T`          | Owned logical `T` (also informs `dropck`)               |
+| `PhantomData<&'a T>`      | Covariant over `'a`, `T`      | Inherited from `&'a T`      | Shared borrow without direct reference field            |
+| `PhantomData<&'a mut T>`  | Covariant `'a`, Invariant `T` | Inherited from `&'a mut T`  | Mutable borrow wrapper                                  |
+| `PhantomData<fn(T) -> T>` | Invariant over `T`            | Always `Send + Sync`        | Invariance without owning `T` or altering `Send`/`Sync` |
+| `PhantomData<*const T>`   | Covariant over `T`            | `!Send` and `!Sync`         | Explicitly opting out of `Send`/`Sync`                  |
 
 Primary references:
+
 - The Rustonomicon -- `Send` and `Sync`: https://doc.rust-lang.org/nomicon/send-and-sync.html
 - The Rustonomicon -- `PhantomData` & Variance Table: https://doc.rust-lang.org/nomicon/phantom-data.html
 

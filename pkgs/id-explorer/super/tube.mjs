@@ -16,7 +16,7 @@ function approach(start,from,back) {
   // Route around the map pedestal before entering the tube.
   if(!back && start.x>=from.x+79 && start.y>from.y+41) {
     const side=start.y>=from.y+73?116:26
-    if(start.x>from.x+148)path.push({x:from.x+162,y:from.y+side})
+    if(start.x>from.x+135)path.push({x:from.x+162,y:from.y+side})
     path.push({x:from.x+64,y:from.y+side})
   }
   path.push(from)
@@ -210,7 +210,28 @@ function drawItem(c,o,active,open,shut,time) {
 
 export function warehouse(api) {
   const player=api.player, catalogue=api.catalog, tiles=new Map()
-  const prefs=api.local('transit.v1',{entries:{},marks:{},visited:{},warned:false})
+  const blank=()=>({entries:{},marks:{},visited:{},warned:false})
+  let prefs=api.local('transit.v1',blank())
+  let lastStops=null
+  function registered() {
+    const remote=api.freight?.()
+    if(!remote)return prefs.entries
+    if(remote!==lastStops){
+      // Existing v1 keys are already scoped to a Launchpad profile. Never
+      // import unbound guest data after the visitor key was replaced.
+      if(prefs.actor!==remote.actor){
+        if(prefs.actor||!remote.legacy)prefs=blank()
+        prefs.actor=remote.actor
+      }
+      lastStops=remote
+      for(const p of remote.entries)prefs.entries[key(p)]=p
+      prefs.warned||=remote.warned
+      save()
+    }
+    const list=Object.fromEntries(remote.entries.map(p=>[key(p),p]))
+    if(remote.rescue&&!remote.entries.length)list['0,0']={x:0,y:0}
+    return list
+  }
   const save=()=>api.save('transit.v1',prefs)
   let count=catalogue.length, taps=0, last=0, trip=null, time=0
   const get=p=>{
@@ -287,7 +308,7 @@ export function warehouse(api) {
   function begin(o,target) {
     if(!api.online()) {api.say('Maintenance'); return}
     const returning=o.kind==='iris'
-    if(returning&&!prefs.entries[key(target)]) return
+    if(returning&&!registered()[key(target)]) return
     const from=get(o.station).find(v=>v.kind===(returning?'iris':'tube'))
     const to=get(target).find(v=>v.kind===(returning?'tube':'iris'))
     if(!from||!to) return
@@ -301,13 +322,15 @@ export function warehouse(api) {
 
   function map(o,mode) {
     const s=o.station, k=key(s), back=mode==='return', full=mode==='map'
+    const confirmed=registered()
     let message='WELCOME'
-    if(full&&!prefs.entries[k]){
+    if(full&&!confirmed[k]&&!prefs.entries[k]){
       message=Object.keys(prefs.entries).length?'REGISTERED':'INITIALIZED'
       prefs.entries[k]=s
       save()
     }
     const panel=api.panel('FREIGHT  /  '+dot(s))
+    if(full)api.contacts?.protect()
     panel.innerHTML=`<style>
     .freight{width:min(100%,340px);margin:auto;box-sizing:border-box;border:7px ridge #859796;border-radius:8px;background:#031b14;color:#84ffb0;padding:10px;font:14px/1.5 ui-monospace,monospace;box-shadow:inset 0 0 25px #000}
     .freight canvas{display:block;width:100%;aspect-ratio:1.22;background:#041a12;cursor:crosshair}
@@ -338,7 +361,7 @@ export function warehouse(api) {
     const c=screen.getContext('2d')
     screen.hidden=!full
     form.hidden=mode==='quick'
-    const allowed=p=>p && (full || (back?prefs.entries[key(p)]:prefs.marks[key(p)]&&prefs.visited[key(p)]))
+    const allowed=p=>p && (full || (back?confirmed[key(p)]:prefs.marks[key(p)]&&prefs.visited[key(p)]))
     let chosen=s, hits=[], focused='', pages=16
     function choose(p,text,focus='') {
       chosen=p
@@ -377,15 +400,23 @@ export function warehouse(api) {
           hits.push({u,v,p,title:o.label,focus:o.game?.id})
         }
       }
-      for(const person of [...seen,{...player,name:'◆',color:'#faf7aa'}]){
+      for(const person of [...seen,{...player,name:player.name||'◆'}]){
         const [u,v]=point(person)
         if(u<0||u>620||v<0||v>508) continue
-        const ink=person.color||'#b8ffd6'
-        oval(c,u,v,10,7,ink)
-        oval(c,u,v-12,8,8,ink)
-        for(const dx of [-4,3]) box(c,u+dx,v-14,2,4,'#10291e')
-        lettering(c,person.name,u,v-24,18,'#cbffcd',120)
-        hits.push({u,v,p:cell(person.x,person.y),title:person.name})
+        if(api.avatar){
+          c.save()
+          c.translate(u,v+5)
+          c.scale(.6,.6)
+          api.avatar(c,{...person,x:0,y:0,moving:false,jump:0})
+          c.restore()
+        } else {
+          const ink=person.color||'#b8ffd6'
+          oval(c,u,v,10,7,ink)
+          oval(c,u,v-12,8,8,ink)
+          for(const dx of [-4,3]) box(c,u+dx,v-14,2,4,'#10291e')
+        }
+        lettering(c,api.contacts?.label(person,true)??person.name,u,v-34,18,'#cbffcd',120)
+        hits.push({u,v,p:cell(person.x,person.y),title:api.contacts?.label(person)??person.name})
       }
       for(let y=0;y<508;y+=6) box(c,0,y,620,2,'#0002')
     }
@@ -412,15 +443,16 @@ export function warehouse(api) {
         const label=(mode==='quick'?'Go  ':'')+title+'  '+dot(p)
         if(label.toLowerCase().includes(needle)&&n++<pages) button(label,()=>mode==='quick'?begin(o,p):choose(p,title,focus))
       }
-      for(const p of Object.values(back?prefs.entries:prefs.marks)) row(p,back?'↩':'★')
+      for(const p of Object.values(back?confirmed:prefs.marks)) row(p,back?'↩':'★')
       if(full){
         for(const u of remote()) {
           const here=cell(u.x,u.y)
-          row(here,'● '+u.name)
+          const visitor=api.contacts?.label(u)??u.name
+          row(here,'● '+visitor)
           const id=u.game?.id??u.game
           if(!id) continue
           const machine=get(here).find(o=>o.game?.id===id&&dist(o,u)<115)
-          if(machine)row(here,'▣ '+machine.label+' · '+u.name,id)
+          if(machine)row(here,'▣ '+machine.label+' · '+visitor,id)
         }
         for(let i=0;i<catalogue.length&&n<=pages;i++){
           const g=catalogue[i]
@@ -450,6 +482,7 @@ export function warehouse(api) {
       if(!allowed(p)) {status.textContent='NOT FOUND';return}
       if(!api.online()){status.textContent='MAINTENANCE';return}
       if(full&&Math.max(p.x,p.y)>100){
+        if(api.freight?.()&&!api.freight().warned)api.registerStation(s,p)
         if(!prefs.warned) {
           prefs.warned=true;save();ask.hidden=false
           ask.children[0].onclick=()=>begin(o,p)
@@ -464,6 +497,16 @@ export function warehouse(api) {
     refresh()
     choose(s,message)
     if(full) {
+      if(api.freight?.()) {
+        let closed=false
+        api.onClose(()=>{closed=true})
+        api.registerStation(s,undefined,receipt=>{
+          if(closed)return
+          registered()
+          if(receipt.error){status.textContent=receipt.error;return}
+          if(status.textContent===message&&receipt.greeting!=='INITIALIZED')status.textContent=receipt.greeting
+        })
+      }
       const timer=setInterval(paint,500)
       api.onClose(()=>clearInterval(timer))
     }
@@ -474,17 +517,21 @@ export function warehouse(api) {
     if(o.kind==='terminal'){map(o,'map');return true}
     if(!['tube','iris'].includes(o.kind))return false
     if(!api.online()){api.say('Maintenance');return true}
+    const confirmed=registered()
     if(o.kind==='iris') {
       if(dist(o,player)>34){api.say('Stand on the circle');return true}
-      if(Object.keys(prefs.entries).length) map(o,'return')
+      if(Object.keys(confirmed).length) map(o,'return')
       return true
     }
-    const now=performance.now()
-    taps=now-last<650?taps+1:1
-    last=now
-    if(taps>=3){taps=0;map(o,'map')}
-    else if(Object.values(prefs.marks).some(p=>prefs.visited[key(p)])) map(o,'quick')
-    else if(prefs.entries[key(o.station)]) map(o,'map')
+    if(Object.keys(prefs.entries).length){
+      const quick=Object.keys(confirmed).length&&Object.values(prefs.marks).some(p=>prefs.visited[key(p)])
+      map(o,quick?'quick':'map')
+    } else {
+      const now=performance.now()
+      taps=now-last<650?taps+1:1
+      last=now
+      if(taps>=3){taps=0;map(o,'map')}
+    }
     return true
   }
   function cancel(reset=true) {

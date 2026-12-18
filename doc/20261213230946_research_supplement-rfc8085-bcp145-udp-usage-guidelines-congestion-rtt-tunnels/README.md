@@ -12,20 +12,22 @@ This supplement synthesizes Internet Best Current Practice guidelines for unicas
 ## 2. Primary Specification & Grounded Mechanics
 
 ### 2.1 Congestion Control, Retransmissions & RTT Sampling
+
 - **Mandatory Congestion Control Scope**: Because UDP provides neither reliability nor congestion control, any application implementing retransmissions over UDP is responsible for congestion-controlling **both** its original traffic and its retransmissions (Section 3.1 / 3.3). RFC 8085 obsoletes RFC 5405 and extends these requirements to multicast UDP.
 - **Initial RTT & Karn's Algorithm**: UDP applications without a prior RTT measurement SHOULD initialize their latency/RTO estimate to **1 second** (per RFC 6298; shorter defaults risk spurious retransmissions). Furthermore, latency samples **MUST NOT** be derived from ambiguous transactions where a protocol retransmits data and cannot distinguish which copy was acknowledged (Karn's algorithm).
 
 ### 2.2 DSCP Marking, Tunnels & ECMP Port Selection
+
 - **Multiple DSCP Reordering Hazard**: Marking packets of a single UDP flow with multiple Differentiated Services Code Points (`DSCP`) can route packets through different forwarding queues, causing severe reordering and exposing the flow to uneven congestion drops.
 - **UDP Tunnel & ECMP Considerations**: UDP-encapsulated tunnels must explicitly address IP DSCP propagation (RFC 2983), ICMP error handling, MTU/fragmentation avoidance, IPv6 UDP checksum protection rules (Section 3.4.1), and source-port entropy selection so Equal-Cost Multipath (`ECMP`) routers distribute tunnel flows without misordering single inner flows (Section 5.1.1).
 
 ## 3. Architecture & Operational Guardrails
 
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Congestion collapse from custom UDP retry loops | Retransmitting lost UDP datagrams on fixed aggressive timers without backoff or congestion control | Use a 1s initial RTO, exponential backoff, and RFC 8085-compliant congestion control (or adopt QUIC) |
-| Corrupted RTT / RTO estimates | Updating smoothed RTT from replies to retransmitted UDP requests with identical transaction IDs | Exclude ambiguous retransmitted transactions from RTT updates per Karn's algorithm (or include per-transmission attempt counters) |
-| Packet reordering inside UDP flows or tunnels | Mixing DSCP values within one flow or varying outer UDP source ports per packet instead of per inner flow | Keep a single DSCP per flow and hash inner 5-tuple stably into the outer UDP source port for ECMP |
+| Hazard                                          | Root Cause                                                                                                | Guardrail                                                                                                                         |
+| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Congestion collapse from custom UDP retry loops | Retransmitting lost UDP datagrams on fixed aggressive timers without backoff or congestion control        | Use a 1s initial RTO, exponential backoff, and RFC 8085-compliant congestion control (or adopt QUIC)                              |
+| Corrupted RTT / RTO estimates                   | Updating smoothed RTT from replies to retransmitted UDP requests with identical transaction IDs           | Exclude ambiguous retransmitted transactions from RTT updates per Karn's algorithm (or include per-transmission attempt counters) |
+| Packet reordering inside UDP flows or tunnels   | Mixing DSCP values within one flow or varying outer UDP source ports per packet instead of per inner flow | Keep a single DSCP per flow and hash inner 5-tuple stably into the outer UDP source port for ECMP                                 |
 
 ## 4. Verification Guidance (For Integrator / Landing Side)
 

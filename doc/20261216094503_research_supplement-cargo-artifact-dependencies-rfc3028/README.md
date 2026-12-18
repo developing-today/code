@@ -22,11 +22,11 @@ mypreload = { version = "1.2.3", artifact = "cdylib" }
 zoo = { version = "1.0", artifact = ["bin:cat", "bin:dog"], lib = true }
 ```
 
-| Field | Semantics |
-| --- | --- |
-| `artifact` | String or array selecting built targets: `"bin"` (all `[[bin]]` targets), `"bin:<bin-name>"` (specific binary), `"cdylib"`, or `"staticlib"`. |
-| `lib` | Optional boolean (defaults to `false` when `artifact` is set). Set `lib = true` to also link the dependency's Rust `[lib]` target normally. |
-| `target` | Optional target triple or `"target"` to build the artifact for the same target triple as the depending crate during cross-compilation (rather than the host). |
+| Field      | Semantics                                                                                                                                                     |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `artifact` | String or array selecting built targets: `"bin"` (all `[[bin]]` targets), `"bin:<bin-name>"` (specific binary), `"cdylib"`, or `"staticlib"`.                 |
+| `lib`      | Optional boolean (defaults to `false` when `artifact` is set). Set `lib = true` to also link the dependency's Rust `[lib]` target normally.                   |
+| `target`   | Optional target triple or `"target"` to build the artifact for the same target triple as the depending crate during cross-compilation (rather than the host). |
 
 ## 3. Compile-Time Environment Variables and Scope
 

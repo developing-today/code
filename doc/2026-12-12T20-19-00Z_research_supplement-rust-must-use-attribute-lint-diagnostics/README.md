@@ -16,14 +16,14 @@ values are discarded in an expression statement.
 
 ## 2. Applicable Targets & Resolution Rules (`D100`)
 
-| Target | Syntax Example | When `unused_must_use` Fires |
-| --- | --- | --- |
-| **Composite Type (`struct`, `enum`, `union`)** | `#[must_use = "this Result may be an Err"] enum Result<T, E>` | Any expression statement whose type is that type (e.g., `write_message();`) |
-| **Function / Method / Trait Method** | `#[must_use = "call .finish()"] fn start() -> Op` | Any call expression to that function/method whose return value is ignored (inherited by trait `impl`s when placed on a trait method) |
-| **Trait Declaration** | `#[must_use = "futures do nothing unless polled"] trait Future` | Any call to a function returning an opaque `impl Trait` or `dyn Trait` whose bounds include that trait (how `async fn` warns when not `.await`ed) |
+| Target                                         | Syntax Example                                                  | When `unused_must_use` Fires                                                                                                                      |
+| ---------------------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Composite Type (`struct`, `enum`, `union`)** | `#[must_use = "this Result may be an Err"] enum Result<T, E>`   | Any expression statement whose type is that type (e.g., `write_message();`)                                                                       |
+| **Function / Method / Trait Method**           | `#[must_use = "call .finish()"] fn start() -> Op`               | Any call expression to that function/method whose return value is ignored (inherited by trait `impl`s when placed on a trait method)              |
+| **Trait Declaration**                          | `#[must_use = "futures do nothing unless polled"] trait Future` | Any call to a function returning an opaque `impl Trait` or `dyn Trait` whose bounds include that trait (how `async fn` warns when not `.await`ed) |
 
 - **Custom Diagnostic Messages**: Using `#[must_use = "reason"]` appends an
-  actionable hint directly to the compiler warning, telling callers *why* the
+  actionable hint directly to the compiler warning, telling callers _why_ the
   value matters or which method completes the workflow.
 
 ## 3. Intentional Discard & Subtle Edge Cases (`D101`)
@@ -34,7 +34,7 @@ values are discarded in an expression statement.
   drops the `MutexGuard` **immediately** at the semicolon, whereas
   `let _guard = mutex.lock();` holds the lock until the end of the enclosing
   lexical scope.
-- **Not a Hard Correctness Guarantee**: `#[must_use]` is a *lint*
+- **Not a Hard Correctness Guarantee**: `#[must_use]` is a _lint_
   (`unused_must_use`), not a linear-type enforcement mechanism -- callers can
   always silence it with `let _ = ...` or `#[allow(unused_must_use)]`, so
   memory safety invariants must never rely solely on `#[must_use]`.

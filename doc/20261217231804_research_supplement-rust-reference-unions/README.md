@@ -25,13 +25,13 @@ A union itself does not automatically drop its fields; callers managing `Manuall
 
 ## 3. Reading, Writing, References, and Pattern Matching
 
-| Operation | Safety Requirement | Rationale |
-| --- | --- | --- |
-| Constructing a union (`U { f1: v }`) | Safe | Initializes a single field cleanly |
-| Writing to a field (`u.f1 = v`) | Safe (for `Copy` / `ManuallyDrop` fields) | Overwrites storage without running drop glue |
-| Reading a field (`u.f1`) | `unsafe` | Interpreting bytes as an invalid bit pattern for `f1`'s type is undefined behavior |
-| Pattern matching on a union (`match u { U { f1 } => ... }`) | `unsafe` | Extracts/inspects field bytes just like a field read |
-| Borrowing a union field (`&u.f1`, `&mut u.f1`) | Safe to create reference / `unsafe` to read; borrows the entire union | Borrow checker treats all fields as aliasing the whole union, preventing simultaneous mutable borrows of distinct fields |
+| Operation                                                   | Safety Requirement                                                    | Rationale                                                                                                                |
+| ----------------------------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Constructing a union (`U { f1: v }`)                        | Safe                                                                  | Initializes a single field cleanly                                                                                       |
+| Writing to a field (`u.f1 = v`)                             | Safe (for `Copy` / `ManuallyDrop` fields)                             | Overwrites storage without running drop glue                                                                             |
+| Reading a field (`u.f1`)                                    | `unsafe`                                                              | Interpreting bytes as an invalid bit pattern for `f1`'s type is undefined behavior                                       |
+| Pattern matching on a union (`match u { U { f1 } => ... }`) | `unsafe`                                                              | Extracts/inspects field bytes just like a field read                                                                     |
+| Borrowing a union field (`&u.f1`, `&mut u.f1`)              | Safe to create reference / `unsafe` to read; borrows the entire union | Borrow checker treats all fields as aliasing the whole union, preventing simultaneous mutable borrows of distinct fields |
 
 ## 4. Idiomatic Safe Wrappers
 

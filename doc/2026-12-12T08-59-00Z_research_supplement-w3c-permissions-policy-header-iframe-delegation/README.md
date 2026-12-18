@@ -20,22 +20,23 @@ only to explicitly trusted embedded origins.
 `Permissions-Policy` is a Structured Field dictionary (`<directive>=<allowlist>`),
 whereas `<iframe allow="...">` retains space-separated legacy allowlist syntax:
 
-| Allowlist Value | HTTP `Permissions-Policy` Syntax | `<iframe allow="...">` Equivalent | Effect |
-| --- | --- | --- | --- |
-| **Empty (disable all)** | `geolocation=()` | `allow="geolocation 'none'"` | Disables feature in top-level document AND all nested `<iframe>`s regardless of origin |
-| **Same-origin only** | `camera=(self)` | `allow="camera 'self'"` | Allowed in top-level document and same-origin frames; blocked in cross-origin frames |
-| **Specific origins** | `geolocation=(self "https://maps.example.com")` | `allow="geolocation 'self' https://maps.example.com"` | Note: origins are quoted in the HTTP header, unquoted in `<iframe allow>` |
-| **Frame `src` origin** | N/A (header-only) | `allow="geolocation"` (shorthand for `'src'`) | Grants feature only to the `iframe`'s declared `src` origin (if also permitted by parent's HTTP header) |
-| **All origins** | `fullscreen=*` | `allow="fullscreen *"` | Allowed in top-level and all nested frames (avoid for sensitive sensors) |
+| Allowlist Value         | HTTP `Permissions-Policy` Syntax                | `<iframe allow="...">` Equivalent                     | Effect                                                                                                  |
+| ----------------------- | ----------------------------------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| **Empty (disable all)** | `geolocation=()`                                | `allow="geolocation 'none'"`                          | Disables feature in top-level document AND all nested `<iframe>`s regardless of origin                  |
+| **Same-origin only**    | `camera=(self)`                                 | `allow="camera 'self'"`                               | Allowed in top-level document and same-origin frames; blocked in cross-origin frames                    |
+| **Specific origins**    | `geolocation=(self "https://maps.example.com")` | `allow="geolocation 'self' https://maps.example.com"` | Note: origins are quoted in the HTTP header, unquoted in `<iframe allow>`                               |
+| **Frame `src` origin**  | N/A (header-only)                               | `allow="geolocation"` (shorthand for `'src'`)         | Grants feature only to the `iframe`'s declared `src` origin (if also permitted by parent's HTTP header) |
+| **All origins**         | `fullscreen=*`                                  | `allow="fullscreen *"`                                | Allowed in top-level and all nested frames (avoid for sensitive sensors)                                |
 
 Primary references:
+
 - W3C Specification -- Permissions Policy: https://www.w3.org/TR/permissions-policy/
 - MDN Web Docs -- Permissions Policy Guide & Syntax: https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Permissions_Policy
 
 ## 3. Inheritance & Security Pitfalls (`E68`)
 
 - **Strict Narrowing Across Frame Boundaries**: A child `<iframe allow="...">`
-  can only *narrow* or delegate within the parent document's `Permissions-Policy`
+  can only _narrow_ or delegate within the parent document's `Permissions-Policy`
   header -- it cannot re-enable a feature disabled by `feature=()` in the top-
   level header. Conversely, if a frame redirects to an unapproved origin, the
   parent's origin-scoped allowlist blocks the rogue origin automatically.

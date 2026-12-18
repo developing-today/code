@@ -3,8 +3,8 @@
 - **Batch**: `21513-b224` (`offset-producer-seat`, Track F `F295`-`F297`)
 - **Refs**: `#21513`, `#18437`, `#20785`
 - **Primary Sources**:
-  - Kubernetes API Reference, *ServiceCIDR v1* (`https://kubernetes.io/docs/reference/kubernetes-api/networking/service-cidr-v1/`)
-  - Kubernetes Tasks, *Extend Service IP Ranges* (`https://kubernetes.io/docs/tasks/network/extend-service-ip-ranges/`)
+  - Kubernetes API Reference, _ServiceCIDR v1_ (`https://kubernetes.io/docs/reference/kubernetes-api/networking/service-cidr-v1/`)
+  - Kubernetes Tasks, _Extend Service IP Ranges_ (`https://kubernetes.io/docs/tasks/network/extend-service-ip-ranges/`)
 
 ## 1. Dynamic Service ClusterIP Expansion
 

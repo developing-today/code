@@ -19,7 +19,9 @@ RFC 9162 (Laurie, Messeri, Stradling; December 2021; Experimental; obsoletes RFC
 ## 3. Inclusion Proofs and Consistency Proofs
 
 ### 3.1 Merkle Inclusion Proof (Section 2.1.3)
+
 Proves that a specific leaf exists in a tree of size `n` at index `fn` (`sn = n - 1`):
+
 - Starting with `r = leaf_hash`, iterate through each sibling hash `p` in `inclusion_path`:
   - Fail immediately if `sn == 0`.
   - If `LSB(fn)` is set or `fn == sn`: compute `r = HASH(0x01 || p || r)`. If `LSB(fn)` is not set, right-shift `fn` and `sn` equally until `LSB(fn)` is set or `fn == 0`.
@@ -28,7 +30,9 @@ Proves that a specific leaf exists in a tree of size `n` at index `fn` (`sn = n 
 - Proof succeeds when `sn == 0` and `r == root_hash`.
 
 ### 3.2 Merkle Consistency Proof (Section 2.1.4)
+
 Proves the append-only property between an older tree size `m` (`MTH(D[0:m])`) and a newer tree size `n` (`0 < m < n`):
+
 - Defined recursively via `PROOF(m, D_n) = SUBPROOF(m, D_n, true)` where `k` is the largest power of two smaller than `n`:
   - If `m <= k`: `SUBPROOF(m, D[0:k], b) : MTH(D[k:n])`
   - If `m > k`: `SUBPROOF(m - k, D[k:n], false) : MTH(D[0:k])`

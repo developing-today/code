@@ -16,11 +16,11 @@ breaking downstream feature unification.
 
 ## 2. Optional Dependencies & `dep:` Implicit Feature Suppression (`I100`)
 
-| Syntax in `[features]` | Behavior | Public Feature Surface |
-| --- | --- | --- |
-| *(omitted for `foo = { optional = true }`)* | Cargo implicitly synthesizes `foo = ["dep:foo"]` | `foo` is exposed as a public feature (`cfg(feature = "foo")`) |
-| `avif = ["dep:ravif", "dep:rgb"]` | Referencing an optional dependency with `dep:` anywhere in `[features]` **disables** its implicit feature | Only `avif` is public; `ravif` and `rgb` are hidden internal details |
-| `foo = ["dep:foo", "other"]` | Explicitly keeps `foo` as a public feature while attaching extra feature activations | `foo` remains public with explicit semantics |
+| Syntax in `[features]`                      | Behavior                                                                                                  | Public Feature Surface                                               |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| _(omitted for `foo = { optional = true }`)_ | Cargo implicitly synthesizes `foo = ["dep:foo"]`                                                          | `foo` is exposed as a public feature (`cfg(feature = "foo")`)        |
+| `avif = ["dep:ravif", "dep:rgb"]`           | Referencing an optional dependency with `dep:` anywhere in `[features]` **disables** its implicit feature | Only `avif` is public; `ravif` and `rgb` are hidden internal details |
+| `foo = ["dep:foo", "other"]`                | Explicitly keeps `foo` as a public feature while attaching extra feature activations                      | `foo` remains public with explicit semantics                         |
 
 - **MSRV Note**: Both `dep:` and `?/feature` syntax require Rust 1.60+.
   Grouping multiple internal optional dependencies under one domain feature
@@ -41,7 +41,7 @@ breaking downstream feature unification.
 ## 4. Default Features & SemVer Trade-Offs (`I102`)
 
 - **Default-Feature Unification Trap**: Because Cargo unifies features
-  additively across the dependency graph, if *any* crate in the graph omits
+  additively across the dependency graph, if _any_ crate in the graph omits
   `default-features = false` on a shared dependency, that dependency's
   `default` feature set is enabled globally. Every `no_std` or minimal-feature
   consumer must explicitly set `default-features = false`.

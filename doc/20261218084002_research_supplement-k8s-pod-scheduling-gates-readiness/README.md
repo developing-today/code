@@ -2,8 +2,8 @@
 
 - **Track / Cells**: Track F (`F448`, `F449`, `F450`)
 - **Primary Sources**:
-  - Kubernetes Concepts, *Pod Scheduling Readiness* (Stable since Kubernetes v1.30): https://kubernetes.io/docs/concepts/scheduling-eviction/pod-scheduling-readiness/
-  - Kubernetes API Reference, *Pod v1* (`spec.schedulingGates`): https://kubernetes.io/docs/reference/kubernetes-api/core/pod-v1/
+  - Kubernetes Concepts, _Pod Scheduling Readiness_ (Stable since Kubernetes v1.30): https://kubernetes.io/docs/concepts/scheduling-eviction/pod-scheduling-readiness/
+  - Kubernetes API Reference, _Pod v1_ (`spec.schedulingGates`): https://kubernetes.io/docs/reference/kubernetes-api/core/pod-v1/
 
 ## Mechanism & Lifecycle
 

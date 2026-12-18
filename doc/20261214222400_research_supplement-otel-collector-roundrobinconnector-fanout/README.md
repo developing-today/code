@@ -21,7 +21,7 @@ This supplement synthesizes the OpenTelemetry Collector Contrib documentation an
 
 ## 4. Behavioral Boundaries & When Not to Use It (`G234`)
 
-- **Load splitting, not broadcast**: Unlike listing multiple exporters directly in a pipeline (which broadcasts a copy of every batch to *every* exporter), `round_robin` sends each batch to **only one** downstream pipeline in rotation.
+- **Load splitting, not broadcast**: Unlike listing multiple exporters directly in a pipeline (which broadcasts a copy of every batch to _every_ exporter), `round_robin` sends each batch to **only one** downstream pipeline in rotation.
 - **Do not use ahead of stateful cross-batch aggregators**: Because round-robin splits batches across independent pipelines without key-based affinity, placing stateful processors that require all spans of a trace or all points of a metric series together (such as `tailsamplingprocessor` or `deltatocumulativeprocessor`) downstream of `round_robin` will break grouping; use key-aware routing (`loadbalancingexporter` / `routingconnector`) for stateful stages instead.
 
 ## 5. Actionable Engineering Takeaways

@@ -16,6 +16,7 @@ sub-line regions. `cargo-llvm-cov` wraps this pipeline cleanly for local and CI 
 ## 2. How LLVM Source-Based Coverage Works (`I49`)
 
 When compiled with `-C instrument-coverage`, `rustc`:
+
 1. Injects `llvm.instrprof.increment` counter updates at MIR control-flow edges.
 2. Embeds an LLVM Coverage Map (mapping counter IDs to exact file/line/column
    regions) in the binary's data section and enables `v0` symbol mangling.
@@ -25,6 +26,7 @@ When compiled with `-C instrument-coverage`, `rustc`:
    to merge profiles and emit HTML, LCOV, Cobertura, or JSON summaries.
 
 Primary references:
+
 - The rustc book -- Instrumentation-based Code Coverage: https://doc.rust-lang.org/rustc/instrument-coverage.html
 - Rust Compiler Dev Guide -- LLVM source-based code coverage: https://rustc-dev-guide.rust-lang.org/llvm-coverage-instrumentation.html
 - `cargo-llvm-cov` repository & documentation: https://github.com/taiki-e/cargo-llvm-cov
@@ -48,7 +50,7 @@ Primary references:
 1. **Focus on Diff Coverage & Critical Modules**: Track coverage trends on security
    boundaries, parsers, and state machines rather than enforcing a blanket 100%
    repository-wide threshold that encourages low-value assertion-free tests.
-2. **Pair Coverage with Invariants**: Line coverage proves code *executed*, not that
+2. **Pair Coverage with Invariants**: Line coverage proves code _executed_, not that
    its outputs were checked -- pair coverage reports with property tests, differential
    oracles, and snapshot assertions.
 3. **Isolate Coverage Target Directory**: Keep coverage builds in their dedicated

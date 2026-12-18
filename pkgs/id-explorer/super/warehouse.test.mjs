@@ -1,0 +1,295 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {warehouse,address,directory,replayTrip} from './tube.mjs'
+import {destination} from './world.mjs'
+import {gap} from './play.mjs'
+
+const W=1088,H=896,MAX=2**31-1
+const center=(x,y)=>({x:x*W,y:-y*H})
+const local={x:0,y:0}
+
+function station(t,storage=new Map()) {
+  const player={...local},people=[],signals=[],messages=[],copies=[],paint=[]
+  let opened=0,cleanup,online=true
+  const panel={querySelector:key=>slots[key.slice(9)]}
+  const context=new Proxy({},{
+    get(target,key){
+      if(key in target)return target[key]
+      return (...args)=>paint.push([key,target.fillStyle,...args])
+    }
+  })
+  const [x,y,star,copy,go]=Array.from({length:5},()=>({}))
+  const form={elements:[x,y,star,copy,go]}
+  const rows=[],menu={append:b=>rows.push(b),replaceChildren:()=>{rows.length=0}}
+  const canvas={getContext:()=>context,getBoundingClientRect:()=>({left:0,top:0,width:620,height:508})}
+  const status={},ask={children:[{},{}]},search={value:''}
+  const slots={div:status,form,nav:menu,canvas,aside:ask,'[type=search]':search}
+  for(const [k,v] of Object.entries({document:{createElement:()=>({})},navigator:{clipboard:{writeText:s=>copies.push(s)}}})){
+    const old=Object.getOwnPropertyDescriptor(globalThis,k)
+    Object.defineProperty(globalThis,k,{value:v,configurable:true})
+    t.after(()=>{if(old)Object.defineProperty(globalThis,k,old);else delete globalThis[k]})
+  }
+  function close(){cleanup?.();cleanup=null}
+  t.after(close)
+  const api={
+    player,people:()=>people,online:()=>online,
+    catalog:Array.from({length:400},(_,i)=>({id:'c'+i,title:'Cabinet '+i})),
+    local:(k,d)=>structuredClone(storage.get(k)??d),save:(k,v)=>storage.set(k,structuredClone(v)),
+    say:m=>messages.push(m),sound(){},transit:p=>signals.push(p),close,
+    panel:()=>{close();search.value='';opened++;return panel},onClose:fn=>{cleanup=fn}
+  }
+  let floor=warehouse(api)
+  const find=kind=>floor.objects(player.x,player.y).find(o=>o.kind===kind)
+  function use(kind){const o=find(kind);assert.ok(o,kind);floor.act(o)}
+  function put(a,b){x.value=String(a);y.value=String(b);form.oninput()}
+  function submit(a=x.value,b=y.value){put(a,b);form.onsubmit({preventDefault(){}})}
+  function advance(n=420,input={}){for(let i=0;i<n;i++)floor.step(1/60,input)}
+  return {api,player,people,signals,messages,copies,paint,form,rows,canvas,status,ask,search,star,copy,
+    use,put,submit,advance,find,opened:()=>opened,get floor(){return floor},
+    offline:()=>{online=false},reload:()=>{close();floor=warehouse(api)}}
+}
+
+test('S12 grid oracle • each district has 15 matching host and browser arrivals and one walk-in',t=>{
+  const {floor}=station(t)
+  for(const base of [0,4,40000,MAX-3]) {
+    let entries=0,irises=0
+    for(let i=0;i<16;i++){
+      const x=base+i%4,y=base+Math.floor(i/4),p={x,y},point=center(x,y)
+      const objects=floor.objects(point.x,point.y)
+      const iris=objects.find(o=>o.kind==='iris'),tube=objects.find(o=>o.kind==='tube')
+      assert.equal(!!tube,i===0)
+      assert.equal(!!iris,i!==15)
+      assert.equal(!!address(x,y),!!iris)
+      const host=destination(local,{source:local,target:p})
+      if(!iris){
+        assert.equal(host,null)
+        assert.equal(objects.some(o=>o.game),false)
+        continue
+      }
+      irises++
+      if(tube)entries++
+      assert.equal(iris.label,x+'. '+y+'.')
+      assert.ok(Math.hypot(host.x-iris.x,host.y-iris.y)<.001)
+      assert.ok(objects.every(o=>!o.solid||gap(iris,o)>20))
+      assert.equal(objects.filter(o=>o.game).length,24)
+      const home=destination(host,{source:p,target:local,returning:true})
+      assert.ok(home.x===0&&home.y===0)
+    }
+    assert.deepEqual([entries,irises],[1,15])
+  }
+})
+
+test('S12 sparse index oracle • a virtual million-title catalogue visits only a single bank per lookup',()=>{
+  let reads=0
+  const catalog=new Proxy({length:1000000},{get:(target,k)=>{
+    if(k==='length')return target.length
+    assert.ok(Number.isInteger(+k)&&+k>=0&&+k<target.length)
+    reads++
+    return {id:'g'+k,title:'Game '+k}
+  }})
+  const floor=warehouse({catalog,player:local,local:(k,d)=>d})
+  for(const i of [0,23,24,359,360,361,35999,999999]){
+    const p=directory(i),pos=center(p.x,p.y),before=reads
+    const objects=floor.objects(pos.x,pos.y)
+    assert.ok(objects.some(o=>o.primary&&o.game.id==='g'+i))
+    assert.ok(reads-before<=24)
+  }
+  for(let i=1;i<=55;i++){
+    const old=reads
+    floor.objects((MAX-i)*W,-(MAX-1)*H)
+    assert.equal(reads-old,24)
+  }
+  const old=reads
+  floor.objects(0,0)
+  assert.equal(reads-old,24,'old tile was evicted')
+  floor.objects(0,0)
+  assert.equal(reads-old,24,'warm lookup reuses the same tile')
+})
+
+test('S12.3/5/9/20 • sparse visits persist per iris and never silently register map pillars',t=>{
+  const storage=new Map(),m=station(t,storage)
+  for(let i=0;i<100;i++){
+    const x=4*i*5000000
+    const objects=m.floor.objects(x*W,0)
+    const iris=objects.find(o=>o.kind==='iris'),tube=objects.find(o=>o.kind==='tube')
+    const post=objects.find(o=>o.kind==='terminal')
+    assert.ok(gap(tube,post)-tube.w/2>=44)
+    assert.ok(objects.some(o=>o.kind==='crate')&&objects.some(o=>o.kind==='shelf'))
+    assert.ok(objects.filter(o=>o.game).length>objects.length/2)
+    Object.assign(m.player,{x:iris.x,y:iris.y})
+    m.advance(2)
+  }
+  const data=storage.get('transit.v1')
+  assert.equal(Object.keys(data.visited).length,100)
+  assert.deepEqual(data.entries,{})
+  assert.ok(JSON.stringify(data).length<3000)
+})
+
+test('S12.6/18/19/21/30/34 • search, copy, shortcut and return without typing coordinates',async t=>{
+  const m=station(t)
+  m.use('terminal')
+  m.search.value='cabinet 399'
+  m.search.oninput()
+  assert.equal(m.rows.length,1)
+  m.rows[0].onclick()
+  const target=directory(399)
+  assert.equal(m.status.textContent,'Cabinet 399')
+  await m.copy.onclick()
+  assert.deepEqual(m.copies,[target.x+','+target.y])
+  m.star.onclick()
+  m.reload()
+  m.use('tube')
+  assert.equal(m.form.hidden,false,'bookmark alone does not unlock the shortcut')
+  m.rows.find(b=>b.textContent.includes('★')).onclick()
+  m.submit()
+  m.advance()
+  assert.equal(m.signals.at(-1).phase,'finish')
+  assert.deepEqual(m.signals.at(-1).target,target)
+  m.reload()
+  m.use('iris')
+  assert.equal(m.rows.length,1)
+  m.rows[0].onclick();m.submit();m.advance()
+  assert.deepEqual(m.player,local)
+  m.reload()
+  m.use('tube')
+  assert.ok(m.canvas.hidden&&m.form.hidden)
+  assert.equal(m.rows.length,1)
+  m.rows[0].onclick()
+  m.advance()
+  assert.deepEqual(m.signals.at(-1).target,target)
+  m.use('iris')
+  m.submit(4,4)
+  assert.equal(m.status.textContent,'NOT FOUND','unopened return station is unavailable')
+  assert.equal(m.floor.riding(),false)
+})
+
+test('S12.25–29/35–39 • signed grid, shared distance warning and new versus repeat display survive reloads',t=>{
+  const m=station(t)
+  m.use('tube');m.use('tube')
+  assert.equal(m.opened(),0)
+  m.use('tube')
+  assert.equal(m.status.textContent,'INITIALIZED')
+  for(const [x,y] of [[-1,5],[1,-1],[3,3],[MAX+1,0],[0,MAX+1],['3.5',2]]){
+    m.submit(x,y)
+    assert.equal(m.status.textContent,'NOT FOUND')
+    assert.equal(m.floor.riding(),false)
+  }
+  m.submit('0100','100')
+  assert.equal(m.floor.riding(),true,'warning is strictly greater than one hundred')
+  m.floor.cancel()
+  m.reload()
+  m.use('terminal')
+  assert.equal(m.status.textContent,'WELCOME')
+  m.submit(2,101)
+  assert.equal(m.ask.hidden,false)
+  assert.equal(m.floor.riding(),false)
+  m.ask.children[1].onclick()
+  m.reload();m.use('terminal');m.submit(2,101)
+  assert.equal(m.messages.at(-1),'Alrighty')
+  m.advance()
+  assert.deepEqual(m.player,center(2,101))
+  for(const x of [4,8]){
+    Object.assign(m.player,center(x,0))
+    m.use('terminal')
+    assert.equal(m.status.textContent,'REGISTERED')
+    m.reload();m.use('terminal')
+    assert.equal(m.status.textContent,'WELCOME')
+  }
+  m.submit(100001,0)
+  assert.equal(m.ask.hidden,true)
+  m.advance()
+  assert.ok(m.player.x===100001*W&&m.player.y===0)
+})
+
+test('S12.22/23/38 • map projects the occupied cabinet, person and changing session in the same info field',t=>{
+  const m=station(t),cab=m.find('cabinet')
+  m.people.push({name:'Mica',color:'#7fafe2',x:cab.x,y:cab.y+42,game:cab.game.id})
+  m.use('terminal')
+  const labels=()=>m.paint.filter(([op])=>op==='fillText').map(a=>a[2])
+  assert.ok(labels().includes('Mica')&&labels().includes(cab.label))
+  assert.ok(m.paint.some(([op,color])=>op==='fill'&&color==='#7fafe2'))
+  assert.ok(m.paint.some(([op,color])=>op==='fillRect'&&color==='#ffca55'))
+  m.canvas.onclick({clientX:310+cab.x*.33,clientY:254+cab.y*.33})
+  assert.equal(m.status.textContent,cab.label)
+  m.canvas.onclick({clientX:310+cab.x*.33,clientY:254+(cab.y+42)*.33})
+  assert.equal(m.status.textContent,'Mica')
+  m.people[0].game=''
+  m.paint.length=0
+  m.reload();m.use('terminal')
+  assert.ok(labels().includes('Mica')&&!labels().includes(cab.label))
+  assert.ok(!m.paint.some(([op,color])=>op==='fillRect'&&color==='#ffca55'))
+})
+
+test('S12.32/33 • weak movement survives, sustained opposition and two reversals cancel without teleport',t=>{
+  const m=station(t)
+  for(const gesture of ['hold','jiggle','light']){
+    Object.assign(m.player,{x:70,y:72})
+    m.use('terminal')
+    m.submit(1,0)
+    if(gesture==='hold'){
+      m.advance(9,{x:1,y:1})
+      assert.equal(m.floor.riding(),true)
+      m.advance(1,{x:1,y:1})
+    }else if(gesture==='jiggle'){
+      for(const x of [1,-1,1])m.advance(1,{x,y:0})
+    }else{
+      m.advance(18,{x:.2,y:.1})
+      assert.ok(m.player.x>0&&m.player.x<70)
+      m.advance()
+      assert.equal(m.signals.at(-1).phase,'finish')
+      continue
+    }
+    assert.equal(m.floor.riding(),false)
+    assert.equal(m.signals.at(-1).phase,'cancel')
+    assert.ok(m.player.x<70&&m.player.x>0)
+  }
+})
+
+test('S12.12–16 • replay oracle observes lift, two turns, hidden approach, gradual rise and control handoff',t=>{
+  const m=station(t),rotations=[],translations=[]
+  const context=new Proxy({
+    rotate:r=>rotations.push(r),translate:(x,y)=>translations.push([x,y])
+  },{get:(o,k)=>o[k]??(()=>{})})
+  const rider={...local,trip:[1000,0,0,W*10,0,0]}
+  function capture(ms){
+    let visible=false
+    rotations.length=translations.length=0
+    const s=replayTrip(rider,1000+ms)
+    m.floor.drawRemote(context,s,()=>{visible=true})
+    return {s,visible,angle:rotations.at(-1),rise:translations[1]?.[1]}
+  }
+  assert.ok(capture(900).s.y< -50)
+  assert.equal(capture(2000).angle,Math.PI/2)
+  assert.equal(capture(3100).angle,Math.PI)
+  const hidden=capture(3600)
+  assert.equal(hidden.visible,false)
+  assert.ok(hidden.s.x<W*10&&hidden.s.x>W*10-90)
+  assert.ok(capture(4250).rise>capture(4750).rise)
+  assert.equal(capture(5050).rise,0)
+  assert.equal(replayTrip(rider,6150).ride,null)
+})
+
+test('S12.9/32 • approaching from the east edge clears the solid pedestal at every step',t=>{
+  const m=station(t)
+  Object.assign(m.player,{x:145,y:74})
+  const pillar=m.find('terminal')
+  m.use('terminal');m.submit(1,0)
+  for(let i=0;i<64;i++){
+    m.advance(1)
+    assert.ok(gap(m.player,pillar)>=10)
+  }
+  m.advance()
+  assert.equal(m.signals.at(-1).phase,'finish')
+})
+
+test('S12.22/39 • the portrait renderer receives both identities and subsequent tubes respond immediately',t=>{
+  const m=station(t),icons=[]
+  m.api.avatar=(c,p)=>icons.push([p.id,p.avatar])
+  Object.assign(m.player,{id:'home',avatar:'aa'})
+  m.people.push({id:'remote',avatar:'bb',x:40,y:0,name:'Eli'})
+  m.use('terminal')
+  assert.deepEqual(icons,[['remote','bb'],['home','aa']])
+  Object.assign(m.player,center(4,4))
+  m.use('tube')
+  assert.equal(m.status.textContent,'REGISTERED')
+})

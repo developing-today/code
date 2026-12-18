@@ -16,16 +16,17 @@ and zero `Cargo.lock` drift during builds.
 
 ## 2. Vendoring Mechanics, Source Replacement & CLI Flags (`I79`)
 
-| Feature / Flag | Behavior | Hermetic Build Role |
-| --- | --- | --- |
-| **`cargo vendor [path]`** | Copies all `crates.io` and Git dependencies into `<path>` and prints the `[source.*]` `.cargo/config.toml` snippet to stdout | Captures complete source tree for offline/air-gapped builds (`-s`/`--sync` adds extra workspace manifests) |
-| **`--versioned-dirs`** | Forces every vendored crate directory to include its version suffix (not only disambiguated duplicates) | Produces cleaner VCS diffs and faster re-vendoring when only a subset of crates updates |
-| **`[source.crates-io]` `replace-with`** | Redirects `crates-io` lookups to a `[source.<name>] directory = "vendor"` table | Transparently resolves all `Cargo.lock` entries from the local vendor directory |
-| **`--locked`** | Fails the build if `Cargo.lock` is missing or requires updates | Enforces exact lockfile reproducibility |
-| **`--offline`** | Prevents Cargo from accessing the network; uses local cache/vendor only | Verifies builds succeed without external connectivity |
-| **`--frozen`** | Equivalent to `--locked --offline` combined | Standard CI/release gate guaranteeing both zero lockfile mutation and zero network access |
+| Feature / Flag                          | Behavior                                                                                                                     | Hermetic Build Role                                                                                        |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| **`cargo vendor [path]`**               | Copies all `crates.io` and Git dependencies into `<path>` and prints the `[source.*]` `.cargo/config.toml` snippet to stdout | Captures complete source tree for offline/air-gapped builds (`-s`/`--sync` adds extra workspace manifests) |
+| **`--versioned-dirs`**                  | Forces every vendored crate directory to include its version suffix (not only disambiguated duplicates)                      | Produces cleaner VCS diffs and faster re-vendoring when only a subset of crates updates                    |
+| **`[source.crates-io]` `replace-with`** | Redirects `crates-io` lookups to a `[source.<name>] directory = "vendor"` table                                              | Transparently resolves all `Cargo.lock` entries from the local vendor directory                            |
+| **`--locked`**                          | Fails the build if `Cargo.lock` is missing or requires updates                                                               | Enforces exact lockfile reproducibility                                                                    |
+| **`--offline`**                         | Prevents Cargo from accessing the network; uses local cache/vendor only                                                      | Verifies builds succeed without external connectivity                                                      |
+| **`--frozen`**                          | Equivalent to `--locked --offline` combined                                                                                  | Standard CI/release gate guaranteeing both zero lockfile mutation and zero network access                  |
 
 Critical Cargo invariants:
+
 - **Read-Only Vendored Sources**: Cargo treats vendored crates as read-only
   (just like registry/Git caches) and does not track edits inside `vendor/`
   for incremental rebuilds. To modify a dependency, use `[patch]` or a `path`
@@ -36,6 +37,7 @@ Critical Cargo invariants:
   dependency patching.
 
 Primary references:
+
 - The Cargo Book -- `cargo vendor` Command Reference: https://doc.rust-lang.org/cargo/commands/cargo-vendor.html
 - The Cargo Book -- Source Replacement (`.cargo/config.toml` `[source]` & `replace-with`): https://doc.rust-lang.org/cargo/reference/source-replacement.html
 - The Cargo Book -- Changelog (`--frozen` consistency across `--offline`/`--locked` commands): https://doc.rust-lang.org/cargo/CHANGELOG.html

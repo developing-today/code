@@ -14,15 +14,15 @@ Unlike `kubeletstatsreceiver` (which runs per node as a DaemonSet), the Kubernet
 
 ## 2. Node Conditions, Allocatable Resources, and Container Opt-Ins (`G278`)
 
-| Setting | Default | Behavior |
-| --- | --- | --- |
-| `auth_type` | `serviceAccount` | Supports `serviceAccount`, `kubeConfig`, or `none`. |
-| `distribution` | `kubernetes` | `kubernetes` or `openshift` (adds OpenShift-specific metrics). |
-| `node_conditions_to_report` | `[Ready]` | Emits one metric per listed node condition (for example, `k8s.node.condition_ready`, `k8s.node.condition_memory_pressure`). |
-| `allocatable_types_to_report` | `[]` | Opt-in list from `cpu`, `memory`, `ephemeral-storage`, `pods`; empty emits no allocatable metrics. |
-| `collect_sidecar_container_metrics` | `false` | Opt-in metrics/entities for native sidecar init containers (`restartPolicy: Always`). |
-| `collect_all_init_container_metrics` | `false` | Opt-in metrics/entities for all init containers. |
-| `collect_ephemeral_container_metrics` | `false` | Opt-in metrics/entities for debug/ephemeral containers. |
+| Setting                               | Default          | Behavior                                                                                                                    |
+| ------------------------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `auth_type`                           | `serviceAccount` | Supports `serviceAccount`, `kubeConfig`, or `none`.                                                                         |
+| `distribution`                        | `kubernetes`     | `kubernetes` or `openshift` (adds OpenShift-specific metrics).                                                              |
+| `node_conditions_to_report`           | `[Ready]`        | Emits one metric per listed node condition (for example, `k8s.node.condition_ready`, `k8s.node.condition_memory_pressure`). |
+| `allocatable_types_to_report`         | `[]`             | Opt-in list from `cpu`, `memory`, `ephemeral-storage`, `pods`; empty emits no allocatable metrics.                          |
+| `collect_sidecar_container_metrics`   | `false`          | Opt-in metrics/entities for native sidecar init containers (`restartPolicy: Always`).                                       |
+| `collect_all_init_container_metrics`  | `false`          | Opt-in metrics/entities for all init containers.                                                                            |
+| `collect_ephemeral_container_metrics` | `false`          | Opt-in metrics/entities for debug/ephemeral containers.                                                                     |
 
 ## 3. Namespace Scoping and RBAC Minimization (`G279`)
 

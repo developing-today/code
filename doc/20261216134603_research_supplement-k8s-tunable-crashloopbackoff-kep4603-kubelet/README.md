@@ -15,10 +15,10 @@ Historically, `kubelet` enforced a hardcoded exponential backoff for restarting 
 
 ## 2. Feature Gates & `KubeletConfiguration`
 
-| Feature Gate | Maturity | Behavior |
-| --- | --- | --- |
-| **`KubeletCrashLoopBackOffMax`** | Beta (on by default since Kubernetes 1.35) | Enables configuring `crashLoopBackOff.maxContainerRestartPeriod` per node in `KubeletConfiguration` within **`1s` to `300s`**. |
-| **`ReduceDefaultCrashLoopBackOffDecay`** | Alpha (off by default since Kubernetes 1.33) | Changes cluster-wide defaults from `(10s initial, 300s max)` to **`1s` initial delay and `60s` maximum cap**. |
+| Feature Gate                             | Maturity                                     | Behavior                                                                                                                       |
+| ---------------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| **`KubeletCrashLoopBackOffMax`**         | Beta (on by default since Kubernetes 1.35)   | Enables configuring `crashLoopBackOff.maxContainerRestartPeriod` per node in `KubeletConfiguration` within **`1s` to `300s`**. |
+| **`ReduceDefaultCrashLoopBackOffDecay`** | Alpha (off by default since Kubernetes 1.33) | Changes cluster-wide defaults from `(10s initial, 300s max)` to **`1s` initial delay and `60s` maximum cap**.                  |
 
 ### Example `KubeletConfiguration`
 

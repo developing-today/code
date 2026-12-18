@@ -3,7 +3,7 @@
 - **Track / Cells**: Track A (`A406`, `A407`, `A408`)
 - **Batch**: `21513-b306`
 - **Issue Refs**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Paper**: Marc Brooker, Tao Chen, Fan Ping (AWS), *Millions of Tiny Databases*, USENIX NSDI 2020
+- **Paper**: Marc Brooker, Tao Chen, Fan Ping (AWS), _Millions of Tiny Databases_, USENIX NSDI 2020
 - **Reference Summaries**:
   - http://muratbuffalo.blogspot.com/2020/03/millions-of-tiny-databases.html
   - https://blog.carlosgaldino.com/physalia-millions-of-tiny-databases.html

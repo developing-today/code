@@ -2,7 +2,7 @@
 
 - **Batch**: `21513-b311` (`Track A`, cells `A412`-`A414`)
 - **Primary Source**: https://www.usenix.org/system/files/osdi20-shi.pdf
-- **Citation**: Xiao Shi, Scott Pruett, Kevin Doherty, Jinyu Han, Dmitri Petrov, Jim Carrig, John Hugg, and Nathan Bronson, *FlightTracker: Consistency across Read-Optimized Online Stores at Facebook*, 14th USENIX Symposium on Operating Systems Design and Implementation (OSDI '20), pp. 407--423.
+- **Citation**: Xiao Shi, Scott Pruett, Kevin Doherty, Jinyu Han, Dmitri Petrov, Jim Carrig, John Hugg, and Nathan Bronson, _FlightTracker: Consistency across Read-Optimized Online Stores at Facebook_, 14th USENIX Symposium on Operating Systems Design and Implementation (OSDI '20), pp. 407--423.
 - **Refs**: `#21513`, `#18437`, `#20785`
 
 ## 1. Problem Context and Consistency Choice

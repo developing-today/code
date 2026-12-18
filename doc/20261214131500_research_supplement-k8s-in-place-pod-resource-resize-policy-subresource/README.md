@@ -28,7 +28,7 @@ Each container declares per-resource `resizePolicy` entries (`resourceName: cpu 
 ## 4. Operational and Platform Limitations (`F210`)
 
 - **CPU and memory only**: Other resource types cannot be resized in-place, and once set, requests/limits can be changed but not removed entirely.
-- **Memory decreases & swap**: Decreasing memory *limits* (or resizing memory requests on swap-enabled Pods) is disallowed unless memory's `resizePolicy` is `RestartContainer`.
+- **Memory decreases & swap**: Decreasing memory _limits_ (or resizing memory requests on swap-enabled Pods) is disallowed unless memory's `resizePolicy` is `RestartContainer`.
 - **Unsupported targets**: Non-restartable init containers, ephemeral containers, Windows Pods, and Pods under static CPU/Memory manager policies cannot be resized in-place (sidecar containers are supported). Resizing memory-backed `emptyDir` (`medium: Memory`) requires Linux **cgroup v2** (rejected as infeasible on cgroup v1).
 
 ## 5. Actionable Engineering & Lint Takeaways

@@ -15,15 +15,16 @@ so stale toggles do not accumulate into untestable dead code.
 
 ## 2. Feature Flag Taxonomy & Lifespans (`H49`)
 
-| Flag Category | Typical Lifespan | Purpose | Cleanup Rule |
-| --- | --- | --- | --- |
-| **Release Toggle** | Days to weeks | Hide incomplete trunk work; ramp 1% -> 10% -> 100% | Mandatory removal PR once at 100% and stable |
-| **Experiment Toggle** | Weeks to months | Controlled A/B comparison with telemetry | Remove losing branch immediately after decision |
-| **Ops Toggle** | Permanent / long-lived | Load shedding, graceful degradation under spikes | Document owner and test degraded path in CI |
-| **Permission Toggle** | Permanent | Capability gating (e.g., early-access or enterprise features) | Treat as authorization policy, not ad-hoc boolean |
-| **Kill Switch** | Permanent | Emergency shutoff without redeploying | Default-safe fallback when flag provider is unreachable |
+| Flag Category         | Typical Lifespan       | Purpose                                                       | Cleanup Rule                                            |
+| --------------------- | ---------------------- | ------------------------------------------------------------- | ------------------------------------------------------- |
+| **Release Toggle**    | Days to weeks          | Hide incomplete trunk work; ramp 1% -> 10% -> 100%            | Mandatory removal PR once at 100% and stable            |
+| **Experiment Toggle** | Weeks to months        | Controlled A/B comparison with telemetry                      | Remove losing branch immediately after decision         |
+| **Ops Toggle**        | Permanent / long-lived | Load shedding, graceful degradation under spikes              | Document owner and test degraded path in CI             |
+| **Permission Toggle** | Permanent              | Capability gating (e.g., early-access or enterprise features) | Treat as authorization policy, not ad-hoc boolean       |
+| **Kill Switch**       | Permanent              | Emergency shutoff without redeploying                         | Default-safe fallback when flag provider is unreachable |
 
 Primary references:
+
 - OpenFeature official specification & introduction: https://openfeature.dev/docs/reference/intro
 - Progressive delivery with feature flags and OpenFeature (Dynatrace): https://www.dynatrace.com/news/blog/progressive-delivery-done-right/
 - Feature flags & progressive delivery lifecycle guide: https://startupmethods.com/chapter/feature-flags-progressive-delivery

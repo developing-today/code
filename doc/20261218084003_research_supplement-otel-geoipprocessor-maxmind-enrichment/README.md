@@ -2,7 +2,7 @@
 
 - **Track / Cells**: Track G (`G448`, `G449`, `G450`)
 - **Primary Sources**:
-  - OpenTelemetry Collector Contrib Explorer, *GeoIP Processor (`geoipprocessor`)*: https://explorer.opentelemetry.io/collector/components/contrib/geoipprocessor
+  - OpenTelemetry Collector Contrib Explorer, _GeoIP Processor (`geoipprocessor`)_: https://explorer.opentelemetry.io/collector/components/contrib/geoipprocessor
   - OpenTelemetry Collector Contrib component proposal & SemConv mapping: https://github.com/open-telemetry/opentelemetry-collector-contrib/issues/32663
 
 ## Purpose & Pipeline Role
@@ -25,4 +25,4 @@ Enrichment populates OpenTelemetry semantic convention `geo.*` (and network/ASN)
 ### 3. Operational Considerations
 
 - **Local MMDB lifecycle**: Because lookups execute in-process against a local `.mmdb` file (`providers.maxmind.database_path`), enrichment adds minimal latency and zero external network dependency per telemetry record, but operators must plan out-of-band `.mmdb` refresh and reload procedures.
-- **Pipeline ordering & privacy**: Place `transformprocessor` before `geoipprocessor` to normalize/extract the IP field into `source.address`, and place `redactionprocessor` or attribute deletion *after* `geoipprocessor` if raw client IP addresses must be stripped after coarse geographic attributes (`geo.country_iso_code`, `geo.city_name`) have been derived.
+- **Pipeline ordering & privacy**: Place `transformprocessor` before `geoipprocessor` to normalize/extract the IP field into `source.address`, and place `redactionprocessor` or attribute deletion _after_ `geoipprocessor` if raw client IP addresses must be stripped after coarse geographic attributes (`geo.country_iso_code`, `geo.city_name`) have been derived.

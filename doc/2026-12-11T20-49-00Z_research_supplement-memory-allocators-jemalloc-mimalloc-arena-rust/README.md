@@ -38,12 +38,12 @@ Linux cgroup memory limits count resident dirty pages retained by the allocator 
 
 ## 3. Design Implications for ID
 
-| Deployment / Path | Recommended Default for ID | Trade-Off / Guardrail |
-| :--- | :--- | :--- |
-| Linux server / daemon binary | Benchmark `mimalloc` or `jemalloc` (with `dirty_decay_ms` tuning) vs. system `glibc` | Verify static musl builds explicitly (musl's default allocator has high multi-thread contention) |
-| Query / parser hot paths | Use `bumpalo` scoped arenas for ephemeral AST/layout trees | Avoid storing arena-allocated types with non-trivial `Drop` without `bumpalo::boxed::Box` |
-| Allocation regression testing | Add `dhat-rs` heap-profile tests on core indexing/sync paths | Gate on unexpected allocation-count jumps rather than brittle wall-clock times |
-| Container deployments | Bound cache sizes by bytes and enable allocator page-return decay | Export RSS vs. allocator-active bytes in health metrics to spot fragmentation early |
+| Deployment / Path             | Recommended Default for ID                                                           | Trade-Off / Guardrail                                                                            |
+| :---------------------------- | :----------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------- |
+| Linux server / daemon binary  | Benchmark `mimalloc` or `jemalloc` (with `dirty_decay_ms` tuning) vs. system `glibc` | Verify static musl builds explicitly (musl's default allocator has high multi-thread contention) |
+| Query / parser hot paths      | Use `bumpalo` scoped arenas for ephemeral AST/layout trees                           | Avoid storing arena-allocated types with non-trivial `Drop` without `bumpalo::boxed::Box`        |
+| Allocation regression testing | Add `dhat-rs` heap-profile tests on core indexing/sync paths                         | Gate on unexpected allocation-count jumps rather than brittle wall-clock times                   |
+| Container deployments         | Bound cache sizes by bytes and enable allocator page-return decay                    | Export RSS vs. allocator-active bytes in health metrics to spot fragmentation early              |
 
 ## 4. Open Questions and Follow-Up Hooks
 

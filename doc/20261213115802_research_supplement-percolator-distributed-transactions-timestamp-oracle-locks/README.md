@@ -12,24 +12,27 @@ This supplement synthesizes the cross-row ACID snapshot-isolation transaction pr
 ## 2. Primary Specification & Grounded Mechanics
 
 ### 2.1 Timestamp Oracle & Snapshot Isolation
+
 - **Strictly Increasing Timestamps**: A cluster-wide **Timestamp Oracle** issues strictly increasing timestamps (`start_ts` at transaction start, `commit_ts` at commit time) so every transaction reads a consistent snapshot at `start_ts` and publishes writes atomically at `commit_ts`.
 - **Bigtable Single-Row Atomicity Foundation**: Percolator layers multi-row, cross-table ACID snapshot-isolation transactions on top of Bigtable's single-row atomic operations without adding a central transaction manager.
 
 ### 2.2 Two-Phase Commit with Primary & Secondary Locks
+
 1. **Prewrite Phase**: The client selects one mutation as the **primary** and all other mutations as **secondaries**. For each cell, it checks for write-write conflicts (any write after `start_ts`) or existing locks, writes data at `start_ts`, and places a lock. Each secondary lock stores a pointer to the **primary lock** location.
 2. **Commit Phase (Atomic Commit Point)**: After all prewrites succeed, the client fetches `commit_ts` from the Timestamp Oracle and atomically replaces the **primary lock** with a commit write record at `commit_ts`. That single Bigtable row mutation is the transaction's linearization/commit point.
 3. **Asynchronous Secondary Cleanup & Lazy Roll-Forward**: Once the primary is committed, secondary locks are converted to write records asynchronously. If a concurrent reader encounters a stale secondary lock from a crashed client, it inspects the primary lock's status to decide whether to roll forward (primary committed) or roll back (primary absent/expired).
 
 ### 2.3 Dirty-Notification Scanning
+
 To support incremental observers triggered by column updates without full-table scans, Percolator pairs dirty-column markers with a lightweight lock service that coordinates worker scans over pending notifications.
 
 ## 3. Architecture & Operational Guardrails
 
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Split-brain commit/abort on client crash | Secondary locks remain present after the coordinator client dies mid-commit | Always designate a single primary lock as the atomic commit point; resolve orphaned secondary locks strictly by checking primary status |
-| Snapshot anomalies from clock skew | Using unsynchronized local wall clocks instead of a monotonic oracle | Obtain both `start_ts` and `commit_ts` from a strictly increasing Timestamp Oracle |
-| Write-skew anomalies under snapshot isolation | Snapshot isolation prevents write-write conflicts but not disjoint-key read-write cycles | Promote invariants requiring serializability onto a shared key/row write or explicit lock |
+| Hazard                                        | Root Cause                                                                               | Guardrail                                                                                                                               |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Split-brain commit/abort on client crash      | Secondary locks remain present after the coordinator client dies mid-commit              | Always designate a single primary lock as the atomic commit point; resolve orphaned secondary locks strictly by checking primary status |
+| Snapshot anomalies from clock skew            | Using unsynchronized local wall clocks instead of a monotonic oracle                     | Obtain both `start_ts` and `commit_ts` from a strictly increasing Timestamp Oracle                                                      |
+| Write-skew anomalies under snapshot isolation | Snapshot isolation prevents write-write conflicts but not disjoint-key read-write cycles | Promote invariants requiring serializability onto a shared key/row write or explicit lock                                               |
 
 ## 4. Verification Guidance (For Integrator / Landing Side)
 

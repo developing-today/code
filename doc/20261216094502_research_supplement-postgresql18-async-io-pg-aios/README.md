@@ -13,15 +13,16 @@ Building on PostgreSQL 17's internal read-stream APIs (which relied on synchrono
 
 `io_method` is a `postmaster`-context parameter (requires a server restart):
 
-| `io_method` | Mechanism | Availability & Trade-Offs |
-| --- | --- | --- |
-| `worker` (default) | Backends enqueue read requests in shared memory; a pool of dedicated `io worker` background processes performs reads into `shared_buffers`. | Portable across all supported OS platforms; pool size tuned via `io_workers` (`sighup`, default `3`). |
-| `io_uring` | Submits reads directly to the Linux kernel via shared `io_uring` submission/completion rings without hopping through I/O worker processes. | Linux only; requires `--with-liburing` build and a kernel/container policy permitting `io_uring` syscalls. |
-| `sync` | Executes reads synchronously via the new AIO code paths without starting I/O workers. | Baseline for A/B benchmarking and fallback if AIO issues are suspected. |
+| `io_method`        | Mechanism                                                                                                                                   | Availability & Trade-Offs                                                                                  |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `worker` (default) | Backends enqueue read requests in shared memory; a pool of dedicated `io worker` background processes performs reads into `shared_buffers`. | Portable across all supported OS platforms; pool size tuned via `io_workers` (`sighup`, default `3`).      |
+| `io_uring`         | Submits reads directly to the Linux kernel via shared `io_uring` submission/completion rings without hopping through I/O worker processes.  | Linux only; requires `--with-liburing` build and a kernel/container policy permitting `io_uring` syscalls. |
+| `sync`             | Executes reads synchronously via the new AIO code paths without starting I/O workers.                                                       | Baseline for A/B benchmarking and fallback if AIO issues are suspected.                                    |
 
 ## 3. Tuning Parameters and Live Observability (`pg_aios`)
 
 Key companion parameters in `pg_settings`:
+
 - **`io_workers`** (`sighup`, default `3`): Number of background I/O worker processes when `io_method = worker`.
 - **`io_max_concurrency`** (`postmaster`, boot default `-1` auto-derived from `shared_buffers` and max processes): Maximum simultaneous in-flight I/Os per process.
 - **`effective_io_concurrency`** / **`maintenance_io_concurrency`** (`user`, default `16`): Target concurrent I/O depth for query and maintenance read streams.

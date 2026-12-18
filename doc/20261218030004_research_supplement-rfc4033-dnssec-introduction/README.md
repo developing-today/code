@@ -19,16 +19,17 @@ Equally important are RFC 4033's explicit **non-goals**: DNSSEC does **not** pro
 
 DNSSEC introduces four core RR types to build a chain of trust from a configured trust anchor (such as the DNS root key) down to leaf zones:
 
-| RR Type | Role |
-| :--- | :--- |
-| `RRSIG` | Digital signature covering an RRset, including validity inception and expiration timestamps. |
-| `DNSKEY` | Public key published in a zone to verify `RRSIG` signatures over RRsets in that zone. |
-| `DS` | Delegation Signer digest published in a **parent** zone linking to a child zone's `DNSKEY`. |
-| `NSEC` | Next Secure record linking canonical names in a zone and listing existing RR types to authenticate negative answers. |
+| RR Type  | Role                                                                                                                 |
+| :------- | :------------------------------------------------------------------------------------------------------------------- |
+| `RRSIG`  | Digital signature covering an RRset, including validity inception and expiration timestamps.                         |
+| `DNSKEY` | Public key published in a zone to verify `RRSIG` signatures over RRsets in that zone.                                |
+| `DS`     | Delegation Signer digest published in a **parent** zone linking to a child zone's `DNSKEY`.                          |
+| `NSEC`   | Next Secure record linking canonical names in a zone and listing existing RR types to authenticate negative answers. |
 
 ## 3. Resolver Roles and Validation States
 
 RFC 4033 distinguishes between:
+
 - **Security-Aware Stub / Recursive Resolvers**: Understand DNSSEC RR types and EDNS0 `DO` (DNSSEC OK) signaling.
 - **Validating Security-Aware Resolvers**: Verify cryptographic signature chains from local trust anchors and classify answers as **Secure** (valid chain), **Insecure** (provably unsigned delegation), **Bogus** (failed signature/chain validation -- must not be returned to clients as valid), or **Indeterminate**.
 

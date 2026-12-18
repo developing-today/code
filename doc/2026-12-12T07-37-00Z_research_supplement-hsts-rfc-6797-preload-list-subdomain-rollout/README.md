@@ -17,14 +17,15 @@ hastily.
 
 ## 2. RFC 6797 Directives & `hstspreload.org` Requirements (`E64`)
 
-| Directive / Requirement | Semantics | Preload List Requirement (`hstspreload.org`) |
-| --- | --- | --- |
-| **`max-age=<seconds>`** | Duration the browser caches the HTTPS-only policy (`max-age=0` clears a dynamic policy) | At least `31536000` seconds (1 year); `63072000` (2 years) recommended |
-| **`includeSubDomains`** | Extends HTTPS-only enforcement to every nested subdomain | **Required** -- applies to ALL subdomains, including private/internal ones |
-| **`preload`** | Non-RFC-6797 opt-in signal authorizing inclusion in browser preload lists | **Required** on the base registrable domain's HTTPS response |
-| **Redirect & Header Chain** | Browsers ignore `Strict-Transport-Security` over plaintext HTTP | Port 80 (if open) must redirect to HTTPS on the **same host** first; the HTTPS apex must emit HSTS even when redirecting to `www` |
+| Directive / Requirement     | Semantics                                                                               | Preload List Requirement (`hstspreload.org`)                                                                                      |
+| --------------------------- | --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| **`max-age=<seconds>`**     | Duration the browser caches the HTTPS-only policy (`max-age=0` clears a dynamic policy) | At least `31536000` seconds (1 year); `63072000` (2 years) recommended                                                            |
+| **`includeSubDomains`**     | Extends HTTPS-only enforcement to every nested subdomain                                | **Required** -- applies to ALL subdomains, including private/internal ones                                                        |
+| **`preload`**               | Non-RFC-6797 opt-in signal authorizing inclusion in browser preload lists               | **Required** on the base registrable domain's HTTPS response                                                                      |
+| **Redirect & Header Chain** | Browsers ignore `Strict-Transport-Security` over plaintext HTTP                         | Port 80 (if open) must redirect to HTTPS on the **same host** first; the HTTPS apex must emit HSTS even when redirecting to `www` |
 
 Primary references:
+
 - IETF RFC 6797 -- HTTP Strict Transport Security (HSTS): https://www.rfc-editor.org/info/rfc6797/
 - HSTS Preload List Submission & Requirements: https://hstspreload.org/
 

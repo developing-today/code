@@ -12,10 +12,12 @@ This supplement synthesizes native desktop and mobile OAuth 2.0 authorization-fl
 ## 2. Primary Specification & Grounded Mechanics
 
 ### 2.1 External User-Agent Mandate vs. Embedded Webviews
+
 - **Mandatory External User-Agent (Section 6)**: Native apps **MUST** perform OAuth 2.0 authorization requests using an **external user-agent** -- specifically the platform's system browser or OS-provided in-app browser tab (`ASWebAuthenticationSession` / Chrome Custom Tabs) -- rather than an embedded webview.
 - **Why Embedded Webviews Are Disallowed**: Embedded webviews allow the host app to inspect cookies, keystrokes, and user authentication inputs directly, breaking the OAuth trust boundary, preventing single sign-on (SSO) with existing browser sessions, and training users to enter passwords into untrusted UI surfaces.
 
 ### 2.2 Redirect URI Patterns & Public-Client Protections
+
 - **Three Approved Redirect Patterns (Section 7)**:
   1. **Private-Use URI Schemes** (reverse-domain notation such as `com.example.app:/oauth2redirect`): Supported on mobile/desktop platforms, though vulnerable to scheme hijacking by malicious apps unless paired with PKCE.
   2. **Claimed "https" Scheme URI Redirection** (App Links / Universal Links): Preferred on mobile platforms because the OS cryptographically associates the HTTPS domain with the verified app package.
@@ -24,11 +26,11 @@ This supplement synthesizes native desktop and mobile OAuth 2.0 authorization-fl
 
 ## 3. Architecture & Operational Guardrails
 
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Password harvesting risk & broken SSO | Rendering the IdP login page inside an embedded WebView / Electron window | Always launch the OS system browser or OS-isolated in-app browser tab (`ASWebAuthenticationSession` / Custom Tabs) |
-| Authorization code interception by another local app | Using a custom URI scheme or loopback redirect without PKCE | Enforce PKCE (`code_challenge_method=S256`) and prefer Claimed HTTPS links on mobile or ephemeral loopback on desktop |
-| `localhost` redirect failures on IPv4/IPv6 dual-stack hosts | Registering `http://localhost` instead of numeric loopback literals | Bind and register `http://127.0.0.1` or `http://[::1]` with ephemeral port matching per RFC 8252 Section 7.3 |
+| Hazard                                                      | Root Cause                                                                | Guardrail                                                                                                             |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Password harvesting risk & broken SSO                       | Rendering the IdP login page inside an embedded WebView / Electron window | Always launch the OS system browser or OS-isolated in-app browser tab (`ASWebAuthenticationSession` / Custom Tabs)    |
+| Authorization code interception by another local app        | Using a custom URI scheme or loopback redirect without PKCE               | Enforce PKCE (`code_challenge_method=S256`) and prefer Claimed HTTPS links on mobile or ephemeral loopback on desktop |
+| `localhost` redirect failures on IPv4/IPv6 dual-stack hosts | Registering `http://localhost` instead of numeric loopback literals       | Bind and register `http://127.0.0.1` or `http://[::1]` with ephemeral port matching per RFC 8252 Section 7.3          |
 
 ## 4. Verification Guidance (For Integrator / Landing Side)
 

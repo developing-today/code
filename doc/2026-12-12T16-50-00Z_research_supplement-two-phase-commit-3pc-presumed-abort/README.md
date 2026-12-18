@@ -16,13 +16,13 @@ the IBM R* Presumed Abort / Presumed Commit optimizations.
 
 ## 2. Two-Phase Commit (2PC) Protocol & Blocking Failure Window (`A91`)
 
-| Phase | Coordinator Action | Participant Action & Durability Requirement |
-| --- | --- | --- |
-| **Phase 1: Prepare (Voting)** | Sends `Prepare` to all participants | Executes local validation, acquires locks, force-writes a `Prepare` record to its WAL, and replies `Vote Yes` (or aborts locally and replies `Vote No`) |
-| **Phase 2: Decision (Commit / Abort)** | If all vote `Yes`, force-writes `Commit` to WAL and sends `Commit`; if any votes `No`, decides `Abort` and sends `Abort` to `Yes` voters | Force-writes the decision, releases transaction locks, and returns `Ack` to the coordinator |
+| Phase                                  | Coordinator Action                                                                                                                       | Participant Action & Durability Requirement                                                                                                             |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Phase 1: Prepare (Voting)**          | Sends `Prepare` to all participants                                                                                                      | Executes local validation, acquires locks, force-writes a `Prepare` record to its WAL, and replies `Vote Yes` (or aborts locally and replies `Vote No`) |
+| **Phase 2: Decision (Commit / Abort)** | If all vote `Yes`, force-writes `Commit` to WAL and sends `Commit`; if any votes `No`, decides `Abort` and sends `Abort` to `Yes` voters | Force-writes the decision, releases transaction locks, and returns `Ack` to the coordinator                                                             |
 
 - **The Uncertainty (Blocking) Window**: Once a participant has force-written
-  `Prepare` and sent `Vote Yes`, it enters the *in-doubt* (prepared) state. It
+  `Prepare` and sent `Vote Yes`, it enters the _in-doubt_ (prepared) state. It
   can neither commit nor abort unilaterally. If the coordinator crashes before
   delivering the decision, every prepared participant must **block** -- holding
   locks indefinitely -- until the coordinator recovers and reads its decision
@@ -58,7 +58,7 @@ Introduced for the IBM R* distributed database to reduce forced WAL writes and
 - **Presumed Commit (PrC)**:
   - Missing coordinator log state is interpreted as `Commit` on inquiry.
   - To prevent a pre-decision crash from being misread as a commit, the
-    coordinator must force-write a *collecting* (commit initiation) record
+    coordinator must force-write a _collecting_ (commit initiation) record
     before sending `Prepare`, which eliminates the forced `Commit` log write
     and commit `Ack` on the happy path at the cost of an extra forced write on
     every transaction initiation.

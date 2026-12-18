@@ -2,15 +2,16 @@
 
 - **Batch**: `21513-b226` (`offset-producer-seat`, Track D `D298`-`D300`)
 - **Refs**: `#21513`, `#18437`, `#20785`
-- **Primary Source**: Rust Standard Library Documentation, *`std::ptr::NonNull`* (`https://doc.rust-lang.org/std/ptr/struct.NonNull.html`)
+- **Primary Source**: Rust Standard Library Documentation, _`std::ptr::NonNull`_ (`https://doc.rust-lang.org/std/ptr/struct.NonNull.html`)
 
 ## 1. Core Properties vs. `*mut T`
 
 `NonNull<T>` (where `T: ?Sized`) is a wrapper around a raw pointer that behaves like `*mut T` with two critical extra properties:
+
 1. **Non-zero niche**: The inner pointer is guaranteed never to be null. Thanks to Rust's null-pointer optimization, `size_of::<NonNull<T>>() == size_of::<Option<NonNull<T>>>()` and `align_of::<NonNull<T>>() == align_of::<Option<NonNull<T>>>()`.
 2. **Covariance over `T`**: Unlike `*mut T` (which is **invariant** over `T`), `NonNull<T>` is **covariant** over `T`. This makes `NonNull<T>` the standard building block for owning collections (`Vec<T>`, `Box<T>`, `Unique`) that want subtyping variance over lifetimes.
 
-**Variance footgun**: If a custom type uses `NonNull<T>` to allow *mutating* a `T` through a shared handle (for example, an arena or interior-mutable cell), covariance can be unsound unless paired with `PhantomData<*mut T>` or `PhantomData<UnsafeCell<T>>` to restore invariance.
+**Variance footgun**: If a custom type uses `NonNull<T>` to allow _mutating_ a `T` through a shared handle (for example, an arena or interior-mutable cell), covariance can be unsound unless paired with `PhantomData<*mut T>` or `PhantomData<UnsafeCell<T>>` to restore invariance.
 
 ## 2. Construction and `NonNull::dangling()`
 

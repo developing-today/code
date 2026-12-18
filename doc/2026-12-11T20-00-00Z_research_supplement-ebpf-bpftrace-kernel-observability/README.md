@@ -37,12 +37,12 @@ Introduced in Linux 5.8, `BPF_MAP_TYPE_RINGBUF` provides a single shared multi-p
 
 ## 3. Design Implications for ID
 
-| Dimension | Recommended Default for ID | Trade-Off / Guardrail |
-| :--- | :--- | :--- |
-| Authoring stack | Use Aya for optional ID-specific Rust probes; use `bpftrace` for ad-hoc ops debugging | Keep eBPF tooling strictly optional and out of the core ID runtime binary |
-| Portability | Require kernel BTF (`/sys/kernel/btf/vmlinux`) and CO-RE relocations | Gracefully degrade to `/proc` and user-space OpenTelemetry metrics when unprivileged |
-| Privileges | Scope production tracers to `CAP_BPF` + `CAP_PERFMON` rather than full `CAP_SYS_ADMIN` | Never require elevated privileges for normal ID node operation |
-| Overhead control | Prefer in-kernel log2 latency histograms over per-event ring-buffer dumps | Cap ring-buffer memory and measure dropped-event counters explicitly |
+| Dimension        | Recommended Default for ID                                                             | Trade-Off / Guardrail                                                                |
+| :--------------- | :------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------- |
+| Authoring stack  | Use Aya for optional ID-specific Rust probes; use `bpftrace` for ad-hoc ops debugging  | Keep eBPF tooling strictly optional and out of the core ID runtime binary            |
+| Portability      | Require kernel BTF (`/sys/kernel/btf/vmlinux`) and CO-RE relocations                   | Gracefully degrade to `/proc` and user-space OpenTelemetry metrics when unprivileged |
+| Privileges       | Scope production tracers to `CAP_BPF` + `CAP_PERFMON` rather than full `CAP_SYS_ADMIN` | Never require elevated privileges for normal ID node operation                       |
+| Overhead control | Prefer in-kernel log2 latency histograms over per-event ring-buffer dumps              | Cap ring-buffer memory and measure dropped-event counters explicitly                 |
 
 ## 4. Open Questions and Follow-Up Hooks
 

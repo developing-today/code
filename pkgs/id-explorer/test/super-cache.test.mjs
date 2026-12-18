@@ -5,9 +5,13 @@ import {runInNewContext} from 'node:vm'
 
 // Both service workers live on Launchpad. CacheStorage is shared by origin,
 // even when the controlling service workers have different path scopes.
+const shell=readFileSync(new URL('../super/sw.mjs',import.meta.url),'utf8')
+const version=Number(/const cacheName='id-super-shell-(\d+)'/.exec(shell)?.[1])
+assert.ok(Number.isSafeInteger(version)&&version>=9&&version<=10000)
+const shared=['id-super-shell-'+version,'id-launchpad-shell-v2','id-launchpad-assets-v1','id-player-midway-v1']
 for(const [entry,retired,present] of [
-  ['store/sw.js',['id-launchpad-shell-v0','id-launchpad-assets-v0'],['id-super-shell-4','id-launchpad-shell-v1','id-launchpad-assets-v1']],
-  ['super/sw.mjs',['id-super-shell-1','id-super-shell-2','id-super-shell-3'],['id-super-shell-4','id-launchpad-shell-v1','id-launchpad-assets-v1']]
+  ['store/sw.js',['id-launchpad-shell-v0','id-launchpad-shell-v1','id-launchpad-assets-v0'],shared],
+  ['super/sw.mjs',Array.from({length:version-1},(_,i)=>'id-super-shell-'+(i+1)),shared]
 ]){
   test('No cross-app eviction from '+entry,async()=>{
     let activate,claimed=0,done

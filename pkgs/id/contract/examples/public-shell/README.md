@@ -26,8 +26,20 @@ not inspect or execute the artifact and does not prove rendering, an online
 connection, disconnect recovery, or a complete user workflow.
 
 The runner and embedded contract pins are recorded in `runner.lock.json` and
-`suite.json`. This kit has no third-party runtime dependencies. Do not update a
-pin without regenerating the report and reviewing the compatibility change.
+`suite.json`. This kit has no third-party runtime dependencies. To update the
+checked-in example after a contract or checker change, run the following from
+the repository root with Python 3, `b3sum` and the `id` CLI built from that
+checkout:
+
+```sh
+python3 scripts/id/sync-public-shell-fixture.py --id /absolute/path/to/id --write
+python3 scripts/id/sync-public-shell-fixture.py --id /absolute/path/to/id --check
+```
+
+The helper runs the normal strict checker before rewriting the suite,
+runner lock, listing or cited report. It verifies the checker source digest
+and the embedded contract against the checkout. Review the resulting
+compatibility change; a regenerated example is not a release certification.
 `id` has no runtime network dependency for this command after the executable
 and fixture files are present. The workflow evidence format is defined by
 [`../../workflow-evidence.v1.schema.json`](../../workflow-evidence.v1.schema.json).

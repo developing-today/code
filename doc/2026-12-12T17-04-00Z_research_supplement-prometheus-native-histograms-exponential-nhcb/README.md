@@ -16,12 +16,12 @@ dynamic exponential buckets.
 
 ## 2. Classic vs Native Histograms vs Summaries (`G91`)
 
-| Property | Native Histogram | Classic Histogram | Summary |
-| --- | --- | --- | --- |
-| **Time Series per Label Set** | **1** (single composite histogram sample) | `N_buckets + 2` (`_bucket`, `_sum`, `_count`) | `N_quantiles + 2` |
-| **Bucket Configuration** | Dynamic exponential buckets defined by resolution schema (no upfront `le` guessing) | Static manual `le` boundaries required at instrumentation time | Preconfigured phi-quantiles & sliding window |
-| **Cross-Instance Aggregation** | Always aggregatable in PromQL (schemas align automatically) | Aggregatable only if every instance uses identical `le` boundaries | **Not aggregatable** |
-| **Quantile Error Bound** | Bounded by configured exponential schema resolution | Bounded by width of the bucket containing the quantile | Low, but fixed to preconfigured quantiles |
+| Property                       | Native Histogram                                                                    | Classic Histogram                                                  | Summary                                      |
+| ------------------------------ | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------ | -------------------------------------------- |
+| **Time Series per Label Set**  | **1** (single composite histogram sample)                                           | `N_buckets + 2` (`_bucket`, `_sum`, `_count`)                      | `N_quantiles + 2`                            |
+| **Bucket Configuration**       | Dynamic exponential buckets defined by resolution schema (no upfront `le` guessing) | Static manual `le` boundaries required at instrumentation time     | Preconfigured phi-quantiles & sliding window |
+| **Cross-Instance Aggregation** | Always aggregatable in PromQL (schemas align automatically)                         | Aggregatable only if every instance uses identical `le` boundaries | **Not aggregatable**                         |
+| **Quantile Error Bound**       | Bounded by configured exponential schema resolution                                 | Bounded by width of the bucket containing the quantile             | Low, but fixed to preconfigured quantiles    |
 
 ## 3. PromQL Querying Differences (`G92`)
 
@@ -45,7 +45,7 @@ dynamic exponential buckets.
   `8`, while scales smaller than `-4` fail ingestion.
 - **Migrating Explicit/Classic Histograms via NHCB**: Prometheus optionally
   converts classic Prometheus histograms and explicit OTel histograms into
-  *Native Histograms with Custom Buckets (NHCB)* on ingestion, capturing the
+  _Native Histograms with Custom Buckets (NHCB)_ on ingestion, capturing the
   single-series storage and cardinality benefits before instrumenting services
   with full exponential native histograms.
 

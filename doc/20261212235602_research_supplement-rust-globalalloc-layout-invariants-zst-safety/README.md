@@ -17,9 +17,9 @@ behavior under Miri or allocator hardening if treated like C's `malloc(0)`.
 
 Every valid `std::alloc::Layout` upholds two non-negotiable invariants:
 
-| Invariant | Requirement | Failure Mode if Violated (`from_size_align_unchecked`) |
-| --- | --- | --- |
-| **Alignment** | Non-zero power of two (`align.is_power_of_two()`) | Immediate UB in `Layout::from_size_align_unchecked` and allocator dispatch |
+| Invariant              | Requirement                                                                                                           | Failure Mode if Violated (`from_size_align_unchecked`)                                   |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| **Alignment**          | Non-zero power of two (`align.is_power_of_two()`)                                                                     | Immediate UB in `Layout::from_size_align_unchecked` and allocator dispatch               |
 | **Rounded Size Bound** | `size`, when rounded up to the nearest multiple of `align`, MUST NOT overflow `isize::MAX` (`<= isize::MAX as usize`) | Immediate UB; violates LLVM/Rust pointer-offset (`GEP inbounds`) signed-difference rules |
 
 - Always construct layouts with checked `Layout::from_size_align`,

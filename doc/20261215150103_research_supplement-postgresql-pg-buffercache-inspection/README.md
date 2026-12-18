@@ -8,14 +8,14 @@
 
 `pg_buffercache` exposes one row per slot (`bufferid` from `1..shared_buffers`) in PostgreSQL's shared buffer pool:
 
-| Column | Type | Meaning |
-| --- | --- | --- |
-| `bufferid` | `integer` | Slot index in `1..shared_buffers`. |
-| `relfilenode`, `reltablespace`, `reldatabase` | `oid` | Relation filenode, tablespace OID, and database OID (`0` for shared system catalogs; all `NULL` except `bufferid` for unused buffers). |
-| `relforknumber`, `relblocknumber` | `smallint`, `bigint` | Fork index and page offset within the relation. |
-| `isdirty` | `boolean` | Whether the cached page has unflushed modifications. |
-| `usagecount` | `smallint` | Clock-sweep access counter indicating page warmth. |
-| `pinning_backends` | `integer` | Count of backends currently pinning the buffer. |
+| Column                                        | Type                 | Meaning                                                                                                                                |
+| --------------------------------------------- | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `bufferid`                                    | `integer`            | Slot index in `1..shared_buffers`.                                                                                                     |
+| `relfilenode`, `reltablespace`, `reldatabase` | `oid`                | Relation filenode, tablespace OID, and database OID (`0` for shared system catalogs; all `NULL` except `bufferid` for unused buffers). |
+| `relforknumber`, `relblocknumber`             | `smallint`, `bigint` | Fork index and page offset within the relation.                                                                                        |
+| `isdirty`                                     | `boolean`            | Whether the cached page has unflushed modifications.                                                                                   |
+| `usagecount`                                  | `smallint`           | Clock-sweep access counter indicating page warmth.                                                                                     |
+| `pinning_backends`                            | `integer`            | Count of backends currently pinning the buffer.                                                                                        |
 
 - **Cross-database join guard**: Because `shared_buffers` is cluster-wide, rows belong to all databases. When joining `pg_buffercache` against `pg_class`, filter on `reldatabase IN (0, (SELECT oid FROM pg_database WHERE datname = current_database()))` to avoid missing or mismatched relation joins.
 
