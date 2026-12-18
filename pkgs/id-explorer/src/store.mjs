@@ -86,7 +86,7 @@ export function manifest(m) {
 
 async function parse(request, actor) {
   check(request.method === "POST", "Use GET, POST or PUT",405);
-  check(request.headers.get("origin") === new URL(request.url).origin &&
+  check((actor.apiToken === true || request.headers.get("origin") === new URL(request.url).origin) &&
     request.headers.get("content-type")?.split(";")[0].trim() === "application/json", "Expected same-origin JSON",403);
   const reader = request.body?.getReader();
   check(reader,"Missing command");
@@ -116,6 +116,36 @@ async function parse(request, actor) {
   return {op:c.op, listing:manifest(c.listing),filename,bytes,sha256:await digest(bytes)};
 }
 
+function checkTokenScope(actor, op) {
+  if (!actor?.apiToken) return;
+  const scopes = actor.scopes ?? [];
+  const required = op === "GET" || op === "releases" || op === "download"
+    ? "read"
+    : op === "PUT" || op === "prepare" || op === "publish"
+      ? "publish"
+      : op === "rollback"
+        ? "rollback"
+        : null;
+  check(required && scopes.includes(required), "API token lacks permission for this action.", 403);
+}
+
+const hex = (bytes) => Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join("");
+
+export async function authenticateStoreToken(storage, authorizationHeader) {
+  if (!authorizationHeader) return null;
+  const match = authorizationHeader.match(/^Bearer\s+(idp_[a-f0-9]{64})$/);
+  if (!match) throw Object.assign(new Error("Invalid publisher token."), { status: 401 });
+  let catalog = catalogs.get(storage);
+  if (!catalog) {
+    catalog = new Catalog(storage.sql, seeds);
+    catalogs.set(storage, catalog);
+  }
+  const tokenHash = await digest(new TextEncoder().encode(match[1]));
+  const verified = catalog.verifyToken(tokenHash);
+  if (!verified) throw Object.assign(new Error("Invalid or revoked publisher token."), { status: 401 });
+  return verified;
+}
+
 // Schema setup and seed indexing belong to the Durable Object lifetime.
 // The authenticated actor and request bindings remain request-local.
 const catalogs = new WeakMap();
@@ -131,15 +161,18 @@ export async function storeResponse(request, storage, actor, assets, bucket) {
       catalogs.set(storage, catalog);
     }
     if (request.method === "PUT") {
+      checkTokenScope(actor, "PUT");
       return Response.json(await putPackage(request,catalog,storage,actor,bucket), {headers});
     }
     if (request.method === "GET") {
+      checkTokenScope(actor, "GET");
       const maxPackageBytes = bucket ? MAX_PACKAGE : 1048576;
       return new Response(catalog.responseBody(actor, maxPackageBytes), {
         headers:{...headers, "content-type":"application/json"},
       });
     }
     const command = await parse(request, actor);
+    checkTokenScope(actor, command.op);
     if (command.op === "prepare") {
       check(bucket, "Large uploads unavailable.", 503);
       await scheduleSweep(storage);
@@ -159,6 +192,29 @@ export async function storeResponse(request, storage, actor, assets, bucket) {
       const body = stream ?? asset?.body ?? item.bytes;
       return new Response(body,{headers:{...headers,"content-type":"application/octet-stream",
         "content-disposition":"attachment; filename*=UTF-8''"+encodeURIComponent(item.filename).replace(/['()*]/g,x=>"%"+x.charCodeAt(0).toString(16))}});
+    }
+    if (command.op === "releases") {
+      return Response.json(catalog.releases(actor, command.id), {headers});
+    }
+    if (command.op === "rollback") {
+      const result = storage.transactionSync(()=>catalog.rollback(actor, command));
+      await collectRetired(catalog, bucket);
+      return Response.json(result, {headers});
+    }
+    if (command.op === "token_create") {
+      const rawToken = "idp_" + hex(crypto.getRandomValues(new Uint8Array(32)));
+      const tokenHash = await digest(new TextEncoder().encode(rawToken));
+      const prefix = rawToken.slice(0, 12);
+      const created = storage.transactionSync(()=>catalog.createToken(actor, {
+        tokenHash, prefix, label: command.label, scopes: command.scopes,
+      }));
+      return Response.json({ token: rawToken, ...created }, {headers});
+    }
+    if (command.op === "token_list") {
+      return Response.json(catalog.listTokens(actor), {headers});
+    }
+    if (command.op === "token_revoke") {
+      return Response.json(storage.transactionSync(()=>catalog.revokeToken(actor, command.prefix)), {headers});
     }
     if (command.op === "publish" && bucket) await scheduleSweep(storage);
     const result = storage.transactionSync(()=>catalog.write(actor,command));

@@ -2076,6 +2076,34 @@ body:has(#game-dialog[open]) {
   }
 }
 
+.session-tabs {
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.session-tabs button {
+  flex: 1 1 auto;
+  min-height: 44px;
+  font-size: 0.9rem;
+}
+
+.session-tabs button[aria-selected="true"] {
+  border-color: var(--accent, #6de2c6);
+  background: rgba(110, 226, 198, 0.14);
+}
+
+[data-session-tab="play"] #controls :is(#manage-slots, #deal, #progress, #recovery, #copies, #pair-box, #controls > details:last-child) {
+  display: none;
+}
+
+[data-session-tab="saves"] #controls :is(#keys, #seats, #line, #scorebook, #deal, #pair-box) {
+  display: none;
+}
+
+[data-session-tab="share"] #controls :is(#keys, #line, #manage-slots, #progress, #recovery, #copies) {
+  display: none;
+}
+
 /* Narrow layouts (#26274): at 390px-class widths every interactive control
    keeps a 44px touch target, whichever game or panel rendered it. The
    layout itself is already fluid (flex-wrap rows, minmax(0, 1fr) grids,

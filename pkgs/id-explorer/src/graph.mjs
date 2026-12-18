@@ -96,6 +96,36 @@ async function init(db) {
     "CREATE TABLE IF NOT EXISTS publication_actions(seq INTEGER PRIMARY KEY,id TEXT UNIQUE NOT NULL,verb TEXT NOT NULL,body TEXT NOT NULL,edge TEXT UNIQUE NOT NULL)",
     "CREATE TABLE IF NOT EXISTS publication_refs(ref TEXT NOT NULL,seq INTEGER NOT NULL,PRIMARY KEY(ref,seq)) WITHOUT ROWID",
   ].map(sql=>db.prepare(sql)));
+  try {
+    await db.batch([
+      "CREATE VIRTUAL TABLE IF NOT EXISTS objects_fts USING fts5(oid UNINDEXED, body, preview)",
+      `CREATE TRIGGER IF NOT EXISTS objects_fts_ai AFTER INSERT ON objects BEGIN
+        INSERT INTO objects_fts(oid, body, preview) VALUES (
+          new.id,
+          new.body,
+          COALESCE((SELECT CAST(b.data AS TEXT) FROM blobs b
+            WHERE b.hash = new.hash AND b.data IS NOT NULL
+              AND json_extract(new.body, '$.format') IN ('text', 'json') LIMIT 1), '')
+        );
+      END`,
+      `CREATE TRIGGER IF NOT EXISTS blobs_fts_ai AFTER INSERT ON blobs WHEN new.data IS NOT NULL BEGIN
+        INSERT INTO objects_fts(oid, body, preview)
+          SELECT o.id, '', CAST(new.data AS TEXT) FROM objects o
+          WHERE o.hash = new.hash AND json_extract(o.body, '$.format') IN ('text', 'json');
+      END`,
+      `CREATE TRIGGER IF NOT EXISTS post_context_fts_ai AFTER INSERT ON post_context WHEN new.preview IS NOT NULL BEGIN
+        INSERT INTO objects_fts(oid, body, preview)
+          SELECT e.id, '', new.preview FROM events e WHERE e.seq = new.seq;
+      END`,
+      `INSERT INTO objects_fts(oid, body, preview)
+        SELECT o.id, o.body, COALESCE(
+          (SELECT c.preview FROM events e JOIN post_context c ON c.seq = e.seq WHERE e.id = o.id AND c.preview IS NOT NULL LIMIT 1),
+          CASE WHEN b.data IS NOT NULL AND json_extract(o.body, '$.format') IN ('text', 'json') THEN CAST(b.data AS TEXT) ELSE '' END
+        )
+        FROM objects o LEFT JOIN blobs b ON b.hash = o.hash
+        WHERE NOT EXISTS (SELECT 1 FROM objects_fts LIMIT 1)`,
+    ].map(sql=>db.prepare(sql)));
+  } catch { /* Environments without FTS5 fall back to LIKE scans in searchGraph(). */ }
   ready.add(db);
 }
 
@@ -770,9 +800,86 @@ export function adjacencyQuery(direction,activity=false) {
   ) page CROSS JOIN objects o ON o.seq=page.seq ORDER BY page.seq DESC`;
 }
 
+const escapeLike = (s) => s.replaceAll("\\", "\\\\").replaceAll("%", "\\%").replaceAll("_", "\\_");
+
+function searchResult(row) {
+  const object = JSON.parse(row.body);
+  let text = row.preview != null ? preview(row.preview) : undefined;
+  if (text === undefined) {
+    const inline = inlineText(object, row.data, row.size);
+    if (inline != null) text = preview(inline);
+  }
+  return {
+    id: row.id,
+    seq: row.seq,
+    object,
+    actor: row.actor,
+    created: row.created,
+    ...(row.room != null ? { room: row.room } : {}),
+    ...(row.reply != null ? { replyTo: row.reply } : {}),
+    ...(text !== undefined ? { text } : {}),
+  };
+}
+
+export async function searchGraph(db, rawQuery, { room: filterRoom = null, limit = 20, forceLike = false } = {}) {
+  check(typeof rawQuery === "string", "Enter a search query.");
+  const q = rawQuery.trim().normalize("NFC");
+  check(q.length >= 1 && q.length <= 128 && !/[\0\ud800-\udfff]/u.test(q), "Search query must be 1–128 characters.");
+  const boundedLimit = Math.min(Math.max(1, Number(limit) || 20), 50);
+  await init(db);
+  const tokens = [...q.matchAll(/[\p{L}\p{N}_-]+/gu)].map((m) => m[0]).slice(0, 8);
+  const roomClause = filterRoom ? "AND e.room = ? " : "";
+  if (!forceLike && tokens.length) {
+    const ftsQuery = tokens.map((t) => `"${t}"*`).join(" ");
+    const sql = `SELECT o.seq, o.id, o.body, b.data, b.size,
+      COALESCE(e.actor, o.actor) AS actor, COALESCE(e.created, o.created) AS created,
+      e.room, e.reply, c.preview
+      FROM (SELECT oid, min(bm25(objects_fts)) AS rank
+        FROM objects_fts WHERE objects_fts MATCH ? GROUP BY oid ORDER BY rank, oid LIMIT 100) hit
+      JOIN objects o ON o.id = hit.oid
+      LEFT JOIN blobs b ON o.hash = b.hash
+      LEFT JOIN events e ON e.seq = (SELECT seq FROM events WHERE id = o.id ORDER BY seq LIMIT 1)
+      LEFT JOIN post_context c ON c.seq = e.seq
+      WHERE 1=1 ${roomClause}ORDER BY hit.rank, o.seq DESC LIMIT ?`;
+    const args = filterRoom ? [ftsQuery, filterRoom, boundedLimit] : [ftsQuery, boundedLimit];
+    try {
+      const { results } = await db.prepare(sql).bind(...args).all();
+      return { query: q, items: results.map(searchResult), next: null };
+    } catch { /* Fall back cleanly if FTS5 is unavailable on this SQLite handle. */ }
+  }
+  const terms = tokens.length ? tokens : [q];
+  const termClauses = terms.map(() => `(lower(o.body) LIKE ? ESCAPE '\\' OR lower(COALESCE(c.preview,'')) LIKE ? ESCAPE '\\' OR lower(CASE WHEN b.data IS NOT NULL AND json_extract(o.body, '$.format') IN ('text', 'json') THEN CAST(b.data AS TEXT) ELSE '' END) LIKE ? ESCAPE '\\')`);
+  const sql = `SELECT o.seq, o.id, o.body, b.data, b.size,
+    COALESCE(e.actor, o.actor) AS actor, COALESCE(e.created, o.created) AS created,
+    e.room, e.reply, c.preview
+    FROM objects o
+    LEFT JOIN blobs b ON o.hash = b.hash
+    LEFT JOIN events e ON e.seq = (SELECT seq FROM events WHERE id = o.id ORDER BY seq LIMIT 1)
+    LEFT JOIN post_context c ON c.seq = e.seq
+    WHERE ${termClauses.join(" AND ")} ${roomClause}ORDER BY o.seq DESC LIMIT ?`;
+  const args = [];
+  for (const term of terms) {
+    const pattern = "%" + escapeLike(term.toLowerCase()) + "%";
+    args.push(pattern, pattern, pattern);
+  }
+  if (filterRoom) args.push(filterRoom);
+  args.push(boundedLimit);
+  const { results } = await db.prepare(sql).bind(...args).all();
+  return { query: q, items: results.map(searchResult), next: null };
+}
+
 async function read(db,bucket,p,viewer) {
   const keys=["pull","actionsFor","pack","blob","image","id","node","hash","room","subject","member"];
+  const hasSearch=p.has("q") && p.get("room")!=="sprites";
   const modes=keys.filter(k=>p.has(k));
+  if (hasSearch) {
+    check(modes.length===0 || (modes.length===1 && modes[0]==="room"),"Choose one graph query");
+    for (const key of ["q","room","limit"]) check(p.getAll(key).length<=1,"Duplicate page parameter");
+    for (const key of p.keys()) check(["q","room","limit"].includes(key),"Unexpected search parameter");
+    const filterRoom=p.has("room")?room(p.get("room")):null;
+    const limit=number(p.get("limit")??"20",50);
+    return json(await searchGraph(db,p.get("q")??"",{room:filterRoom,limit}));
+  }
   check(modes.length<=1,"Choose one graph query");
   const mode=modes[0]??"room";
   for (const key of [...keys,"verb","activity","topics","thread","before","after","limit","target","category","images","details","quoting"]) {

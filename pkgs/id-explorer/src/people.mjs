@@ -49,7 +49,7 @@ async function activity(request,storage,accounts,graph,viewer,subject){
 
 // The current session supplies the viewer. Linked accounts never inherit
 // names, colors or private nicknames. Graph objects only store canonical IDs.
-export async function peopleResponse(request,storage,accounts,admit,graph=null) {
+export async function peopleResponse(request,storage,accounts,admit,graph=null,notify=null) {
   if (request.method!=="POST") return problem("Use POST.",405);
   if (request.headers.get("origin")!==new URL(request.url).origin ||
       request.headers.get("content-type")?.split(";")[0]!=="application/json")
@@ -77,7 +77,7 @@ export async function peopleResponse(request,storage,accounts,admit,graph=null) 
     return activity(request,storage,accounts,graph,viewer,subject);
   }
   if (op!=="lookup" && (!viewer || owner!==viewer)) return changed();
-  if (op==="social") return contactResponse(storage,viewer,admit,data,reply,problem);
+  if (op==="social") return contactResponse(storage,viewer,admit,data,reply,problem,notify);
   const sql=(q,...args)=>storage.sql.exec(q,...args).toArray();
   sql("CREATE TABLE IF NOT EXISTS display_profiles(id TEXT PRIMARY KEY, alias TEXT NOT NULL, hue INTEGER)");
   sql("CREATE TABLE IF NOT EXISTS private_names(owner TEXT, subject TEXT, pet TEXT NOT NULL, PRIMARY KEY(owner,subject))");

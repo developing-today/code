@@ -1688,4 +1688,14 @@ document.addEventListener("visibilitychange",()=>{
   if (!locked && app && document.body.dataset.state === "ready") syncClocks();
 });
 window.addEventListener("pagehide",e=>{ activity?.flush(); if (!e.persisted) { playerAudio?.destroy(); table?.cancel(); clearTimers(); } });
+for (const tabBtn of document.querySelectorAll("#session-tabs button[data-session-tab]")) {
+  tabBtn.onclick = () => {
+    const mode = tabBtn.dataset.sessionTab;
+    if (!mode || mode === "all") delete document.body.dataset.sessionTab;
+    else document.body.dataset.sessionTab = mode;
+    for (const other of document.querySelectorAll("#session-tabs button[data-session-tab]")) {
+      other.setAttribute("aria-selected", String(other === tabBtn));
+    }
+  };
+}
 start().catch(fail);

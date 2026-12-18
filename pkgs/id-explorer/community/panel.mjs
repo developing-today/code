@@ -885,7 +885,35 @@ function mount(room,embed) {
         pending = postDraft(room, text, replyTo, pending, fields);
         status.textContent = "Publishing…";
         persist();
-        await request(room, null, pending);
+        const queueKey = "id.launchpad.outbox.v1";
+        const readQueue = () => {
+          try {
+            const raw = JSON.parse(localStorage.getItem(queueKey) || "[]");
+            return Array.isArray(raw) ? raw : [];
+          } catch { return []; }
+        };
+        const writeQueue = (list) => {
+          try { localStorage.setItem(queueKey, JSON.stringify(list.slice(-20))); } catch {}
+        };
+        try {
+          await request(room, null, pending);
+        } catch (sendError) {
+          if (!sendError?.status && !pending.imageData && !pending.image) {
+            const items = readQueue().filter(x => !(x?.kind === "public" && x.room === room && x.payload?.nonce === pending.nonce));
+            items.push({ kind: "public", room, viewer: pending.viewer ?? null, payload: pending, queuedAt: Date.now() });
+            writeQueue(items);
+            pending = undefined;
+            drafts?.select();
+            input.value = title.value = "";
+            extra.restore();
+            needsImage = false;
+            imageHash = undefined;
+            persist();
+            status.textContent = "Offline — queued post to retry automatically when online.";
+            return;
+          }
+          throw sendError;
+        }
         if (chat && !Object.keys(filter.values).length && (!thread || replyTo===thread))
           cursor=list.lastElementChild?.dataset.seq;
         filter.clear();
@@ -909,6 +937,32 @@ function mount(room,embed) {
         describeView();
         setReply(null,false);
         posted = true;
+      }
+      if (viewer && (typeof navigator !== "object" || navigator.onLine !== false)) {
+        try {
+          const allQueued = JSON.parse(localStorage.getItem("id.launchpad.outbox.v1") || "[]");
+          if (Array.isArray(allQueued)) {
+            const matching = allQueued.filter(x => x?.kind === "public" && x.room === room && x.viewer === viewer);
+            if (matching.length) {
+              const dropped = new Set();
+              for (const entry of matching) {
+                try {
+                  await request(room, null, entry.payload);
+                  dropped.add(entry.payload?.nonce);
+                  posted = true;
+                } catch (flushErr) {
+                  if (flushErr?.status && flushErr.status >= 400 && flushErr.status < 500) dropped.add(entry.payload?.nonce);
+                  else break;
+                }
+              }
+              if (dropped.size) {
+                localStorage.setItem("id.launchpad.outbox.v1", JSON.stringify(
+                  allQueued.filter(x => !(x?.kind === "public" && x.room === room && x.viewer === viewer && dropped.has(x.payload?.nonce))).slice(-20),
+                ));
+              }
+            }
+          }
+        } catch {}
       }
       if (!incremental) status.textContent = chat ? "Loading messages…" : "Reading posts…";
       const filters = thread ? {thread} : topics ? {topics:1} : {};
@@ -1057,6 +1111,7 @@ function mount(room,embed) {
     }
   }
   window.addEventListener("focus",resume,{signal});
+  window.addEventListener("online",()=>{if(panel.open && !busy)load();},{signal});
   document.addEventListener("visibilitychange",resume,{signal});
   // Recheck the publisher when coming back to an unfinished message.
   // A page restored by the browser must not flash the previous user's text.
