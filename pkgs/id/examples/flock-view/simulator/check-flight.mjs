@@ -213,22 +213,31 @@ async function desktop() {
   // The exact engine state (all positions/velocities/metadata) must be in
   // the recovery slot, not just in the live drawing. Use the same browser
   // engine as the reference so Float32 comparisons are byte-for-byte.
-  await page.waitForFunction(async tick => {
-    const {getSave} = await import("/try/flight/saves.mjs");
-    const bytes = await getSave("@auto");
-    if (!bytes) return false;
-    const length = new DataView(bytes).getUint32(12, true);
-    return JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 16, length))).tick === tick;
-  }, committed.tick, {polling: 250});
-  assert.ok(await page.evaluate(async () => {
+  // A different autosave can share the same tick after a restore. Wait
+  // for this precise committed state, including its population and bytes.
+  const mismatch = await page.evaluate(async () => {
     const {decode, encode, getSave} = await import("/try/flight/saves.mjs");
     const {stepScene} = await import("/try/flight/engine.mjs");
     const expected = decode(await getSave("Paused large baseline"));
     expected.tick++;
     stepScene(expected.flocks);
-    const a = new Uint8Array(encode(expected)), b = new Uint8Array(await getSave("@auto"));
-    return a.length === b.length && a.every((value, i) => value === b[i]);
-  }), "the committed recovery snapshot should match exactly one engine step");
+    const a = new Uint8Array(encode(expected));
+    let b;
+    for (let attempt = 0; attempt < 40; attempt++) {
+      b = new Uint8Array(await getSave("@auto"));
+      if (a.length === b.length && a.every((value, i) => value === b[i])) return null;
+      await new Promise(resolve => setTimeout(resolve, 125));
+    }
+    const offset = a.findIndex((value,i) => i >= 12 && value !== b[i]);
+    const summary = bytes => {
+      if (!bytes.length) return null;
+      const w = decode(bytes.buffer);
+      return {tick: w.tick, counts: w.flocks.map(f => f.config.count), bytes: bytes.length,
+        sample: Array.from(bytes.slice(offset,offset+16))};
+    };
+    return {offset, expected: summary(a), actual: summary(b)};
+  });
+  assert.deepEqual(mismatch, null, "recovery should match one engine step: " + JSON.stringify(mismatch));
 
   phase = "cancel paused worker step when opening the save dialog";
   await page.evaluate(() => {
