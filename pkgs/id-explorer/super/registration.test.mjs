@@ -55,7 +55,7 @@ test('S12 authority • authentic openings, one distance warning, private snapsh
   assert.equal(b.packets.length,before,'never broadcast the station list')
   r.restart()
   const rejoined=await r.join(one)
-  assert.deepEqual(rejoined.welcome.freight,{actor:one,entries:[origin],warned:true})
+  assert.deepEqual(rejoined.welcome.freight,{actor:one,entries:[origin],warned:true,total:1,hasMore:false,nextCursor:null})
   assert.equal((await rejoined.post(request())).greeting,'WELCOME')
   const unrelated=await r.join(two)
   assert.deepEqual(unrelated.welcome.freight.entries,[])
@@ -95,6 +95,8 @@ test('S12 compatibility • observed legacy outbound, retained receipts and narr
   assert.equal((await old.post(depart(other,far))).type,'ack')
   r.wait();await old.post(arrive)
   assert.equal((await old.post(depart(far,origin,true))).type,'recover')
+  r.sql.exec('DELETE FROM super_stop_rows')
+  r.sql.exec('DELETE FROM super_stops_meta')
   r.sql.exec('DELETE FROM super_stops')
   r.restart()
   const known=await r.join(one)
@@ -108,21 +110,136 @@ test('S12 compatibility • observed legacy outbound, retained receipts and narr
   assert.equal((await lost.post(depart(far,origin,true))).type,'ack')
 })
 
-test('S12 retention • cache stays bounded, oldest non-origin falls out, original home remains available',async t=>{
+test('ORA-REG-HISTORY • #27760 1,280+ durable stops, O(log N) permits, keyset paging with pinned origin, legacy migration and deleteActor',async t=>{
   const r=await room(t)
   if(!r)return
   const store=openRegistration(r.sql)
-  for(let i=0;i<160;i++){
+  const expected=new Map()
+  for(let i=0;i<1285;i++){
     const point={x:4*i,y:0}
-    store.register({id:one,x:point.x*1088,y:0},point,i===1?far:undefined,i)
+    const res=store.register({id:one,x:point.x*1088,y:0},point,i===1?far:undefined,1000+i)
+    assert.equal(res.greeting,i===0?'INITIALIZED':'REGISTERED')
+    assert.equal(res.warning,i===1)
+    expected.set(point.x+','+point.y,point)
   }
-  const saved=store.restore(one,null,500)
+  // Revisit origin/stop #1 -> WELCOME, stop_count unchanged, warning never repeats.
+  const revisit=store.register({id:one,x:4*1088,y:0},other,far,5000)
+  assert.equal(revisit.greeting,'WELCOME')
+  assert.equal(revisit.warning,false)
+  assert.equal(store.count(one),1285)
+  assert.deepEqual(store.flags(one),{initialized:true,warned:true,total:1285})
+  // Hot snapshot stays bounded to 128 with origin pinned even though origin was stop #0.
+  const saved=store.restore(one,null,6000)
   assert.equal(saved.entries.length,128)
   assert.equal(saved.warned,true)
-  assert.equal(store.permits(one,origin),true)
-  assert.equal(store.permits(one,other),false)
-  assert.equal(store.permits(one,{x:4*159,y:0}),true)
+  assert.equal(saved.total,1285)
+  assert.equal(saved.hasMore,true)
+  assert.ok(Number.isInteger(saved.nextCursor)&&saved.nextCursor>0)
+  assert.ok(saved.entries.some(p=>p.x===0&&p.y===0),'origin pinned in hot snapshot')
+  // Every single stop #0..#1284 remains permitted (no silent 128-stop eviction!).
+  for(let i=0;i<1285;i++) assert.equal(store.permits(one,{x:4*i,y:0}),true,'stop #'+i)
   assert.equal(store.permits(two,origin),false)
+  // Strict keyset pagination traverses all 1,285 stops with zero duplicates and zero gaps.
+  const seen=new Set()
+  let cursor=null,pages=0
+  while(true){
+    const page=store.listPage(one,cursor,100)
+    assert.equal(page.total,1285)
+    for(const p of page.entries){
+      const k=p.x+','+p.y
+      assert.equal(seen.has(k),false,'duplicate keyset stop '+k)
+      assert.equal(expected.has(k),true,'unexpected keyset stop '+k)
+      seen.add(k)
+    }
+    pages++
+    if(!page.hasMore){assert.equal(page.nextCursor,null);break}
+    assert.ok(cursor===null||page.nextCursor<cursor,'cursor must strictly decrease')
+    cursor=page.nextCursor
+    assert.ok(pages<=20)
+  }
+  assert.equal(seen.size,1285)
+  // Verify restore() -> listPage(nextCursor) covers every remaining stop without skipping any non-origin stop.
+  const merged=new Set(saved.entries.map(p=>p.x+','+p.y))
+  let tailCursor=saved.nextCursor
+  while(tailCursor!==null){
+    const page=store.listPage(one,tailCursor,200)
+    for(const p of page.entries) merged.add(p.x+','+p.y)
+    tailCursor=page.nextCursor
+  }
+  assert.equal(merged.size,1285)
+  // Verify lazy migration from legacy super_stops table preserves recency and permanent flags.
+  const legacyActor='u-'+'9'.repeat(32)
+  const legacyData={entries:[{x:8,y:0},{x:4,y:0},{x:0,y:0}],warned:true}
+  r.sql.exec('INSERT INTO super_stops(actor,guest,touched,data) VALUES(?,?,?,?)',legacyActor,0,777,JSON.stringify(legacyData))
+  const migrated=store.restore(legacyActor,null,999)
+  assert.deepEqual(migrated.entries,[{x:8,y:0},{x:4,y:0},{x:0,y:0}])
+  assert.equal(migrated.warned,true)
+  assert.equal(store.flags(legacyActor).initialized,true)
+  assert.equal(r.sql.exec('SELECT count(*) AS n FROM super_stops WHERE actor=?',legacyActor)[0].n,0)
+  // deleteActor removes only the targeted actor, never peers.
+  assert.deepEqual(store.deleteActor(one),{deletedStops:1285,deletedMeta:1})
+  assert.equal(store.count(one),0)
+  assert.equal(store.permits(one,origin),false)
+  assert.equal(store.count(legacyActor),3)
+  assert.equal(store.permits(legacyActor,{x:8,y:0}),true)
+})
+
+test('ORA-REG-WARN-ONCE • S12.28 permanent >100 warning fires at most once across reloads, devices and >100 repeat inputs',async t=>{
+  const r=await room(t)
+  if(!r)return
+  const store=openRegistration(r.sql)
+  const actors=[one,two]
+  const warnedCount=new Map(actors.map(id=>[id,0]))
+  for(let i=0;i<150;i++){
+    const id=actors[i%2]
+    const target=i%3===0?{x:101+i,y:2}:undefined
+    const res=store.register({id,x:0,y:0},origin,target,100+i)
+    assert.ok(res)
+    if(res.warning) warnedCount.set(id,warnedCount.get(id)+1)
+    // Simulate cold restore on a second device after clearing stop rows directly (meta stays).
+    if(i===40) r.sql.exec('DELETE FROM super_stop_rows WHERE actor=?',one)
+    if(i===80) openRegistration(r.sql).restore(id,origin,200+i)
+  }
+  assert.equal(warnedCount.get(one),1)
+  assert.equal(warnedCount.get(two),1)
+  assert.equal(store.flags(one).warned,true)
+  assert.equal(store.flags(one).initialized,true)
+  assert.equal(store.flags(two).warned,true)
+})
+
+test('ORA-REG-EVICT • #27760 never evicts signed-in accounts or an active guest sole return route, evicts stale guests cleanly',async t=>{
+  const r=await room(t)
+  if(!r)return
+  const activeGuest='g-active'
+  const store=openRegistration(r.sql,{
+    maxGuestProfiles:4,
+    maxSignedProfiles:2,
+    guestStaleMs:1000,
+    isActiveGuest:id=>id===activeGuest
+  })
+  // Signed-in accounts exceed advisory cap: never auto-evicted.
+  for(const id of ['u-'+'a'.repeat(32),'u-'+'b'.repeat(32),'u-'+'c'.repeat(32)]){
+    store.register({id,x:0,y:0},origin,far,500)
+  }
+  // Seed active guest with sole return route + stale zero-stop guest + stale guest + multi-stop guest.
+  store.register({id:activeGuest,x:0,y:0},origin,undefined,2000)
+  r.sql.exec('INSERT INTO super_stops_meta(actor,guest,initialized,warned,next_seq,stop_count,touched) VALUES(?,?,?,?,?,?,?)','g-empty-stale',1,0,0,0,0,100)
+  store.register({id:'g-stale',x:0,y:0},origin,undefined,200)
+  store.register({id:'g-multi',x:0,y:0},origin,undefined,2100)
+  store.register({id:'g-multi',x:4*1088,y:0},other,undefined,2101)
+  // Flood 20 fresh guests; activeGuest's sole route and all signed-in accounts survive.
+  for(let i=0;i<20;i++){
+    const gid='g-flood-'+i
+    store.register({id:gid,x:0,y:0},origin,undefined,3000+i)
+  }
+  assert.equal(store.permits(activeGuest,origin),true,'active guest sole return route must survive')
+  assert.equal(store.count('g-empty-stale'),0)
+  assert.equal(store.flags('g-empty-stale').initialized,false)
+  assert.equal(store.flags('g-stale').initialized,false,'stale guest evicted')
+  for(const id of ['u-'+'a'.repeat(32),'u-'+'b'.repeat(32),'u-'+'c'.repeat(32)]){
+    assert.equal(store.permits(id,origin),true,'signed-in account must never be evicted')
+    assert.equal(store.flags(id).warned,true)
+  }
 })
 
 test('S12 browser oracle • different actors cannot inherit locally cached rights or warning history',()=>{

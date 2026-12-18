@@ -96,3 +96,142 @@ test('Rally handoff oracle • closing before ack waits for the exact owned leas
   pending.shift()()
   assert.equal(sent.length,1)
 })
+
+import {rally} from './rally.mjs'
+
+function rng(seed) {
+  let a=seed>>>0
+  return ()=>{
+    a=(a+0x6d2b79f5)>>>0
+    let t=Math.imul(a^a>>>15,1|a)
+    t=(t+Math.imul(t^t>>>7,61|t))^t
+    return ((t^t>>>14)>>>0)/4294967296
+  }
+}
+
+test('ORA-RALLY-HANDOFF • passTurn wakes immediately on api.watch (<10ms), calls unsub once with zero leaks, and falls back to 10ms delay',()=>{
+  const lease=claim(idle(),'player',100)
+  let writable=false,room=lease,unsubs=0,watchCb=null,delays=[]
+  const sent=[]
+  const host={
+    player:{id:'player'},online:()=>true,read:()=>room,writable:()=>writable,
+    write:(k,v)=>sent.push([k,v]),
+    watch:(k,fn)=>{assert.equal(k,'rally');watchCb=fn;return ()=>{unsubs++;watchCb=null}}
+  }
+  passTurn(host,lease,12,()=>105,(fn,ms)=>delays.push([fn,ms]))
+  assert.equal(sent.length,0)
+  assert.equal(delays.length,1)
+  assert.equal(delays[0][1],10,'fallback delay lowered from 100ms to 10ms')
+  assert.equal(unsubs,0)
+  // Immediate wake via watch before fallback timer runs!
+  writable=true
+  watchCb()
+  assert.deepEqual(sent,[['rally',release(lease,'player',105,12)]])
+  assert.equal(unsubs,1,'unsubscribe must run explicitly even without onClose')
+  assert.equal(watchCb,null)
+  // Lease expiry unsubscribes cleanly without writing.
+  writable=false;delays=[]
+  passTurn(host,lease,7,()=>lease.until+1,(fn,ms)=>delays.push([fn,ms]))
+  assert.equal(sent.length,1)
+  assert.equal(delays.length,0)
+  // Expired while waiting on watch.
+  let clock=105
+  passTurn(host,lease,7,()=>clock,(fn,ms)=>delays.push([fn,ms]))
+  assert.equal(unsubs,1)
+  clock=lease.until
+  watchCb()
+  assert.equal(unsubs,2)
+  assert.equal(sent.length,1)
+})
+
+test('ORA-RALLY-MBT • 200 seeded shared-turn operations preserve single owner, monotonic scores and valid snapshots',()=>{
+  const rand=rng(0x2a117001)
+  const actors=['p1','p2','p3']
+  let room=idle(),clock=1000
+  for(let i=0;i<200;i++){
+    clock+=Math.floor(rand()*20000)
+    const id=actors[Math.floor(rand()*actors.length)]
+    const op=rand()
+    if(op<0.4){
+      const next=claim(room,id,clock)
+      if(next){
+        assert.ok(!room.turn||room.until<=clock,'no lease theft')
+        assert.equal(next.turn,id)
+        if(room.round===6) assert.equal(next.round,0)
+        room=next
+      } else {
+        assert.ok(room.turn&&room.until>clock)
+      }
+    } else {
+      const pts=Math.floor(rand()*20)
+      const prevSum=room.a+room.b
+      const next=release(room,id,clock,pts)
+      if(next){
+        assert.equal(id,room.turn)
+        assert.ok(clock<room.until)
+        assert.ok(next.a+next.b===prevSum+pts&&next.a+next.b>=prevSum)
+        assert.ok(next.round>=0&&next.round<=6)
+        assert.equal(next.turn,'')
+        room=next
+      }
+    }
+    const s=serve(i)
+    const snap=snapshot(s,i%2===0)
+    const decoded=decode(snap)
+    assert.ok(decoded)
+    assert.equal(decoded.seed,s.seed)
+  }
+})
+
+test('ORA-RALLY-POINTER • setPointerCapture failure falls back cleanly to activePointer tracking and idle viewer pauses RAF',t=>{
+  const oldDoc=Object.getOwnPropertyDescriptor(globalThis,'document')
+  const oldWin=Object.getOwnPropertyDescriptor(globalThis,'window')
+  const oldMM=Object.getOwnPropertyDescriptor(globalThis,'matchMedia')
+  const oldRAF=Object.getOwnPropertyDescriptor(globalThis,'requestAnimationFrame')
+  const oldCAF=Object.getOwnPropertyDescriptor(globalThis,'cancelAnimationFrame')
+  const byTag={}
+  const makeEl=tag=>{
+    const el={tag,style:{},children:[],textContent:'',hidden:false,disabled:false,value:'0',checked:false,
+      parentElement:{hidden:false},className:'',
+      append(...a){this.children.push(...a)},appendChild(a){this.children.push(a);return a},
+      replaceChildren(){this.children=[]},setAttribute(){},focus(){},
+      getBoundingClientRect:()=>({left:0,top:0,width:480,height:360}),
+      setPointerCapture(){throw Error('synthetic pointer')},
+      getContext:()=>new Proxy({createLinearGradient:()=>({addColorStop(){}})},{get:(o,k)=>o[k]??(()=>{})})}
+    ;(byTag[tag]??=[]).push(el)
+    return el
+  }
+  const map={}
+  const root=makeEl('div')
+  root.querySelector=s=>{
+    if(!map[s]){
+      const tag=s==='canvas'?'canvas':s==='output'?'output':s==='strong'?'strong':s==='ol'?'ol':s==='small'?'small':s==='details'?'details':'button'
+      map[s]=makeEl(tag)
+    }
+    return map[s]
+  }
+  let rafCalls=0,closeFn,firstRoot=true
+  Object.defineProperty(globalThis,'document',{value:{hidden:false,createElement:t=>t==='div'&&firstRoot?(firstRoot=false,root):makeEl(t),addEventListener(){},removeEventListener(){}},configurable:true})
+  Object.defineProperty(globalThis,'window',{value:{addEventListener(){},removeEventListener(){}},configurable:true})
+  Object.defineProperty(globalThis,'matchMedia',{value:()=>({matches:true}),configurable:true})
+  Object.defineProperty(globalThis,'requestAnimationFrame',{value:()=>{rafCalls++;return rafCalls},configurable:true})
+  Object.defineProperty(globalThis,'cancelAnimationFrame',{value(){},configurable:true})
+  t.after(()=>{
+    for(const [k,d] of [['document',oldDoc],['window',oldWin],['matchMedia',oldMM],['requestAnimationFrame',oldRAF],['cancelAnimationFrame',oldCAF]]){
+      if(d)Object.defineProperty(globalThis,k,d);else delete globalThis[k]
+    }
+  })
+  const api={
+    player:{id:'p1',game:'',view:''},people:()=>[],online:()=>true,read:()=>idle(),
+    local:(_,f)=>f,save(){},log(){},say(){},sound(){},write:()=>true,
+    panel:()=>({appendChild(){}}),watch:()=>()=>{},onClose:fn=>{closeFn=fn}
+  }
+  rally(api,true)
+  assert.equal(rafCalls,0,'idle viewer schedules zero 60 Hz RAF ticks')
+  const canvas=map.canvas
+  // Calling onpointerdown with throwing setPointerCapture must not throw.
+  assert.doesNotThrow(()=>canvas.onpointerdown({isPrimary:true,button:0,pointerId:7,clientX:240,clientY:200}))
+  assert.doesNotThrow(()=>canvas.onpointermove({isPrimary:true,pointerId:7,clientX:120,clientY:200}))
+  assert.doesNotThrow(()=>canvas.onpointerup({pointerId:7}))
+  closeFn?.()
+})

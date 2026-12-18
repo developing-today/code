@@ -54,7 +54,7 @@ export function keep(api,key,value){
   if(value===null)local.delete(key)
   else local.set(key,[...value])
   const data=Object.fromEntries(local)
-  api.save('events.v1',data)
+  try{api.save('events.v1',data)}catch{return false}
   if(JSON.stringify(api.local('events.v1',null))!==JSON.stringify(data))return false
   view.local=local
   view.preview.delete(key)
@@ -223,7 +223,13 @@ export function decorate(api,table,hotel,festival=false) {
     labels.forEach((s,i)=>{node(select,'option',s).value=String(i)})
     select.value=String(draft[index])
     select.onchange=()=>{
-      draft[index]=Number(select.value)
+      const next=[...draft]
+      next[index]=Number(select.value)
+      if(!validDecor(key,next)){
+        select.value=String(draft[index])
+        return
+      }
+      draft=next
       view.preview.set(key,[...draft])
       preview()
       status.textContent='Preview only. Close to discard.'
@@ -246,12 +252,16 @@ export function decorate(api,table,hotel,festival=false) {
   }
   btn('Preview house',()=>{reset(fallback(key));status.textContent='House preview. Save or share to apply.'})
   btn('Keep on device',()=>{
-    if(!keep(api,key,draft))return
+    if(!keep(api,key,draft)){
+      status.textContent='Could not save on this device. Check browser storage.'
+      return
+    }
     api.close()
     api.say('Personal look saved')
   })
   btn('Show shared',()=>{
     if(keep(api,key,null))api.close()
+    else status.textContent='Could not save on this device. Check browser storage.'
   })
   function lock(active) {
     clearTimeout(timer)
@@ -282,8 +292,14 @@ export function decorate(api,table,hotel,festival=false) {
   if(!api.online())node(panel,'small','Offline · Keep on device remains available.')
   if(hall(table.booth))btn(festival?'Dress this table':'Festival hall',()=>decorate(api,table,hotel,!festival))
   api.watch(key,value=>{
-    if(!api.writable(key))return
+    const writable=api.writable(key),online=api.online()
+    if(!writable&&online)return
     if(submitting) {
+      if(!online){
+        lock(false)
+        status.textContent='Connection lost. Keep this look on your device or retry when online.'
+        return
+      }
       lock(false)
       if(validDecor(key,value)&&same(value,draft)){
         if(view.local.has(key)&&!keep(api,key,null)){
@@ -294,7 +310,7 @@ export function decorate(api,table,hotel,festival=false) {
         api.say('Shared look updated')
       }else status.textContent='The room changed. Show shared to review.'
     }else{
-      publish.disabled=false
+      publish.disabled=!writable||!same(base,shared(api,key))
       status.textContent='The room changed. Show shared to review.'
     }
   })

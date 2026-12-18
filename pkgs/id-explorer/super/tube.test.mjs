@@ -147,3 +147,152 @@ test('Cabinet variants • fixed deals repeat and never mutate primary launches,
   for(const item of [{id:'notes',launch:'/try/player/?app=notes'},{...base,launch:base.launch+'&seed=44'},
     {...base,launch:base.launch+'&peer=example'},{...base,launch:'/try/player/?app=timer'}])assert.equal(machine(item,p,3),item)
 })
+
+import {readFileSync} from 'node:fs'
+import {smooshScale,rideStage} from './tube.mjs'
+
+function rng(seed) {
+  let a=seed>>>0
+  return ()=>{
+    a=(a+0x6d2b79f5)>>>0
+    let t=Math.imul(a^a>>>15,1|a)
+    t=(t+Math.imul(t^t>>>7,61|t))^t
+    return ((t^t>>>14)>>>0)/4294967296
+  }
+}
+
+test('ORA-TUBE-ADDR • S12.26 signed integer grammar, -0 normalization and 2-digit visual input window',()=>{
+  assert.deepEqual(address('-0','0'),{x:0,y:0})
+  assert.equal(Object.is(address('-0','-0').x,0),true)
+  assert.equal(Object.is(address('-0','-0').y,0),true)
+  assert.equal(address('-99999999999999','0'),null)
+  assert.equal(address('99999999999999','0'),null)
+  const rand=rng(0x70be0001)
+  for(let i=0;i<500;i++){
+    const pick=i%5
+    if(pick===0){
+      const x=Math.floor(rand()*2147483647),y=Math.floor(rand()*2147483647)
+      const res=address(String(x),String(y))
+      if(x%4===3&&y%4===3) assert.equal(res,null)
+      else { assert.deepEqual(res,{x,y}); assert.equal(Object.is(res.x,0)||res.x>0,true) }
+    } else if(pick===1){
+      assert.equal(address('-'+Math.floor(1+rand()*1e12),'0'),null)
+    } else if(pick===2){
+      const x=Math.floor(rand()*90)*4,y=Math.floor(rand()*90)*4
+      assert.deepEqual(address('00'+x,'0'+y),{x,y})
+    } else if(pick===3){
+      const bad=['1.5','1e4',' 4','4 ','+4','abc','--0',''][i%8]
+      assert.equal(address(bad,'0'),null)
+    } else {
+      assert.equal(address(String(2**31+Math.floor(rand()*1e9)),'0'),null)
+    }
+  }
+  const src=readFileSync(new URL('./tube.mjs',import.meta.url),'utf8')
+  assert.match(src,/aria-label="X" type="text" inputmode="text" autocomplete="off" spellcheck="false" required/)
+  assert.match(src,/aria-label="Y" type="text" inputmode="text" autocomplete="off" spellcheck="false" required/)
+  assert.doesNotMatch(src,/maxlength="12"/)
+  assert.match(src,/width:calc\(2ch \+ 10px\)/)
+})
+
+test('ORA-TUBE-SMOOSH • S12.11 large avatars smoosh to tube width while small, medium and unknown stay uncompressed',t=>{
+  const rand=rng(0x5a005411)
+  for(const kind of ['small','medium',undefined,'bogus','__proto__','toString']){
+    for(let i=0;i<25;i++){
+      assert.deepEqual(smooshScale(kind,rand()),{x:1,y:1})
+    }
+  }
+  assert.deepEqual(smooshScale('large',0),{x:1,y:1})
+  const full=smooshScale('large',1)
+  assert.ok(full.x*1.28<=1+1e-9&&full.x<0.8)
+  assert.ok(full.y>1.15)
+  let prevX=2,prevY=0
+  for(let k=0;k<=20;k++){
+    const s=smooshScale('large',k/20)
+    assert.ok(Number.isFinite(s.x)&&Number.isFinite(s.y)&&s.x>0&&s.y>0)
+    assert.ok(s.x<=prevX&&s.y>=prevY)
+    prevX=s.x;prevY=s.y
+  }
+  // Confirm drawRide applies smooshScale to large subject and restores to (1,1) on exit.
+  const scales=[]
+  const ctx=new Proxy({scale:(x,y)=>scales.push([x,y])},{get:(o,k)=>o[k]??(()=>{})})
+  const {floor}=model()
+  floor.drawRide(ctx,()=>{},{from:{x:0,y:0,kind:'tube'},to:{x:1088,y:0,kind:'iris'},t:0.4,still:false},{x:0,y:0,scaleClass:'large'})
+  assert.ok(scales.at(-1)[0]<0.9&&scales.at(-1)[1]>1.05)
+  scales.length=0
+  floor.drawRide(ctx,()=>{},{from:{x:0,y:0,kind:'tube'},to:{x:1088,y:0,kind:'iris'},t:0.4,still:false},{x:0,y:0,scaleClass:'small'})
+  assert.deepEqual(scales.at(-1),[1,1])
+  scales.length=0
+  floor.drawRide(ctx,()=>{},{from:{x:0,y:0,kind:'tube'},to:{x:1088,y:0,kind:'iris'},t:4.5,still:false},{x:1088,y:0,scaleClass:'large'})
+  assert.deepEqual(scales.at(-1),[1,1])
+  void t
+})
+
+test('ORA-TUBE-CHOREO • S12.12-16 rideStage progresses monotonically through all 7 phases without underground drawPlayer or extra rise translate',()=>{
+  const order=['approach','seal','lift','turn_in','cruise','turn_out','plunge','underground','iris_open','delay','rise','done']
+  const seen=[]
+  let maxIdx=-1
+  for(let ms=-200;ms<=5400;ms+=25){
+    const stage=rideStage(ms/1000)
+    const idx=order.indexOf(stage)
+    assert.ok(idx>=0,'unknown stage '+stage)
+    assert.ok(idx>=maxIdx,'stage regressed at '+ms+'ms: '+stage)
+    maxIdx=idx
+    if(seen.at(-1)!==stage) seen.push(stage)
+  }
+  assert.deepEqual(seen,order)
+  const ops=[],translations=[]
+  const ctx=new Proxy({translate:(x,y)=>translations.push([x,y]),fillRect:(...a)=>ops.push(['rect',...a]),ellipse:(...a)=>ops.push(['oval',...a])},{get:(o,k)=>o[k]??(()=>{})})
+  const {floor}=model()
+  let drawn=0
+  floor.drawRide(ctx,()=>drawn++,{from:{x:0,y:0,kind:'tube'},to:{x:1088,y:0,kind:'iris'},t:3.6,still:false},{x:1040,y:0})
+  assert.equal(drawn,0,'underground cutaway must not call drawPlayer')
+  assert.ok(ops.filter(o=>o[0]==='rect').length>=5,'underground strata/pipe drawn')
+  assert.ok(ops.filter(o=>o[0]==='oval').length>=3,'travel blip + iris aperture drawn')
+  translations.length=0
+  floor.drawRide(ctx,()=>drawn++,{from:{x:0,y:0,kind:'tube'},to:{x:1088,y:0,kind:'iris'},t:4.5,still:false},{x:1088,y:0})
+  assert.equal(drawn,1)
+  assert.equal(translations.length,3,'subject translate, rise translate, and pivot translate')
+  assert.ok(translations[1][1]>0&&translations[1][1]<78,'rise translation is index 1')
+})
+
+test('ORA-TUBE-ATMO • S12.31 UI copy contains zero explanatory lore text',()=>{
+  const src=readFileSync(new URL('./tube.mjs',import.meta.url),'utf8')
+  const strings=src.match(/'[^'\n]*'/g)||[]
+  const joined=strings.join(' ')
+  assert.doesNotMatch(joined,/\b(tutorial|because|lore|how to|secret|forever|teleport|siberia)\b/i)
+})
+
+test('ORA-TUBE-OFFLINE-INIT • offline-first greeting updates from server INITIALIZED and registerStation===false aborts warning',t=>{
+  const saved=globalThis.document
+  if(!saved)globalThis.document={createElement:()=>({})}
+  const storage=new Map()
+  let online=false,cb=null,stationReply=true
+  const [X,Y,star,copy,go]=Array.from({length:5},()=>({}))
+  const slots={div:{},canvas:{getContext:()=>new Proxy({},{get:()=>()=>{}})},form:{elements:[X,Y,star,copy,go]},
+    aside:{children:[{},{}],hidden:true},'[type=search]':{value:''},nav:{rows:[],append(b){this.rows.push(b)},replaceChildren(){this.rows=[]}}}
+  let closeFn
+  const api={
+    player:{id:'u1',x:114,y:73},catalog:[],people:()=>[],online:()=>online,
+    local:(k,f)=>structuredClone(storage.get(k)??f),save:(k,v)=>storage.set(k,structuredClone(v)),
+    panel:()=>({querySelector:s=>slots[s.slice(9)]}),onClose:fn=>{closeFn=fn},close:()=>closeFn?.(),
+    say(){},sound(){},freight:()=>({actor:'u1',entries:[],warned:false}),
+    registerStation:(p,target,done)=>{if(target)return stationReply;cb=done}
+  }
+  t.after(()=>{api.close();if(!saved)delete globalThis.document})
+  const floor=warehouse(api)
+  const term=()=>floor.objects(0,0).find(o=>o.kind==='terminal')
+  floor.act(term())
+  assert.equal(slots.div.textContent,'INITIALIZED')
+  slots.div.textContent='WELCOME'
+  api.close()
+  online=true
+  floor.act(term())
+  assert.equal(slots.div.textContent,'WELCOME')
+  cb({greeting:'INITIALIZED'})
+  assert.equal(slots.div.textContent,'INITIALIZED','server INITIALIZED must not be suppressed')
+  stationReply=false
+  X.value='105';Y.value='0'
+  slots.form.onsubmit({preventDefault(){}})
+  assert.equal(slots.div.textContent,'MAINTENANCE')
+  assert.equal(storage.get('transit.v1').warned,false,'refused registerStation must not persist warned')
+})

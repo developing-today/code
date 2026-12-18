@@ -181,3 +181,89 @@ test('Canvas oracle • each layout has a distinct static footprint and restores
   }
   assert.equal(signatures.size,4)
 })
+
+test('ORA-EVENTS-ISOLATION • #27757 symmetric A/B stores, independent reloads, latest-shared reveal and storage errors',()=>{
+  const state={festival:[1,0,0],booth0:[0,1,2,3],booth1:[1,1,1,1],booth2:[2,2,2,2],booth3:[3,3,3,3],booth4:[4,4,0,1],booth5:[0,2,1,2]}
+  const storeA={},storeB={}
+  const mk=(store,fail=false)=>({
+    read:read(state),
+    local:(k,f)=>store[k]??f,
+    save:(k,v)=>{if(!fail)store[k]=structuredClone(v)}
+  })
+  const a=mk(storeA),b=mk(storeB)
+  // A edits every south booth and festival; B stays on shared design.
+  for(const k of ['booth0','booth1','booth2','booth3','booth4','booth5']){
+    assert.ok(keep(a,k,[3,4,2,1]))
+    assert.deepEqual(design(a,k),[3,4,2,1])
+    assert.deepEqual(design(b,k),state[k])
+  }
+  assert.ok(keep(a,'festival',[3,2,1]))
+  assert.deepEqual(design(b,'festival'),[1,0,0])
+  // B writes its own independent override; A keeps A's override after both reload.
+  assert.ok(keep(b,'festival',[2,3,2]))
+  assert.deepEqual(design(mk(storeA),'festival'),[3,2,1])
+  assert.deepEqual(design(mk(storeB),'festival'),[2,3,2])
+  // Shared design changes underneath while personal overrides are active; clearing A reveals the latest shared state.
+  state.festival=[0,3,2]
+  assert.deepEqual(design(mk(storeA),'festival'),[3,2,1])
+  assert.ok(keep(mk(storeA),'festival',null))
+  assert.deepEqual(design(mk(storeA),'festival'),[0,3,2])
+  assert.deepEqual(design(mk(storeB),'festival'),[2,3,2])
+  // Storage write drop/failure leaves previous state intact.
+  assert.equal(keep(mk(storeB,true),'festival',[1,1,1]),false)
+  assert.deepEqual(design(mk(storeB),'festival'),[2,3,2])
+})
+
+test('ORA-EVENTS-EDITOR • invalid select values rejected, keep()===false reports status, reconnect unlocks and stale base disables publish',t=>{
+  const nodes=[]
+  const previous=Object.getOwnPropertyDescriptor(globalThis,'document')
+  t.after(()=>{if(previous)Object.defineProperty(globalThis,'document',previous);else delete globalThis.document})
+  function element(tag){
+    const node={tag,style:{},disabled:false,append(){},setAttribute(){},querySelectorAll:type=>nodes.filter(n=>n.tag===type),getContext:()=>null}
+    nodes.push(node)
+    return node
+  }
+  Object.defineProperty(globalThis,'document',{value:{createElement:element},configurable:true})
+  let online=true,writable=true,listener,failSave=false
+  const closes=[],state={festival:[0,0,0]}
+  const api={
+    panel:()=>{nodes.length=0;return element('panel')},
+    onClose:fn=>closes.push(fn),say(){},close:()=>{for(const fn of closes.splice(0))fn()},
+    online:()=>online,writable:()=>writable,
+    local:()=>({}),save:()=>{if(failSave)throw Error('quota')},
+    read:read(state),watch:(_,fn)=>{listener=fn},write:()=>true
+  }
+  const table=decorated.find(o=>o.booth==='booth8')
+  decorate(api,table,make(),true)
+  const btn=text=>nodes.find(n=>n.tag==='button'&&n.textContent===text)
+  const status=nodes.find(n=>n.tag==='p')
+  const select=nodes.find(n=>n.tag==='select')
+  // Malformed select value ignored without corrupting preview.
+  for(const bad of ['99','NaN','-1']){
+    select.value=bad
+    select.onchange()
+    assert.deepEqual(design(api,'festival'),[0,0,0])
+    assert.equal(select.value,'0')
+  }
+  // Storage failure on keep() surfaces clear feedback instead of silent no-op.
+  failSave=true
+  btn('Keep on device').onclick()
+  assert.match(status.textContent,/Could not save on this device/)
+  failSave=false
+  // External change while idle makes base stale -> Share with room stays disabled!
+  state.festival=[2,1,0]
+  listener([2,1,0])
+  assert.equal(btn('Share with room').disabled,true)
+  assert.match(status.textContent,/Show shared to review/)
+  // Fresh panel, submit, then connectivity drops while !writable -> unlocks immediately without waiting 10s!
+  api.close()
+  decorate(api,table,make(),true)
+  const sel2=nodes.find(n=>n.tag==='select'),status2=nodes.find(n=>n.tag==='p')
+  sel2.value='1';sel2.onchange()
+  nodes.find(n=>n.tag==='button'&&n.textContent==='Share with room').onclick()
+  assert.equal(sel2.disabled,true)
+  online=false;writable=false
+  listener([2,1,0])
+  assert.equal(sel2.disabled,false)
+  assert.match(status2.textContent,/Connection lost/)
+})

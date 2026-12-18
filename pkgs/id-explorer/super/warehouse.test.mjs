@@ -293,3 +293,113 @@ test('S12.22/39 • the portrait renderer receives both identities and subsequen
   m.use('tube')
   assert.equal(m.status.textContent,'REGISTERED')
 })
+
+import {machine} from './tube.mjs'
+
+function rng(seed) {
+  let a=seed>>>0
+  return ()=>{
+    a=(a+0x6d2b79f5)>>>0
+    let t=Math.imul(a^a>>>15,1|a)
+    t=(t+Math.imul(t^t>>>7,61|t))^t
+    return ((t^t>>>14)>>>0)/4294967296
+  }
+}
+
+test('ORA-WH-SPARSE • 200 seeded cells preserve determinism, obstacle clearance, dotted labels and non-mutating variants',t=>{
+  const m=station(t)
+  const rand=rng(0x59a25e01)
+  const sampleBase=(x,y)=>({id:'asteroids',title:'Asteroids',launch:'/try/player/?app=asteroids'})
+  for(let i=0;i<200;i++){
+    const x=i<4?i:i<8?MAX-3+(i-4):Math.floor(rand()*(MAX+1))
+    const y=i<4?i:i<8?MAX-3+(i-4):Math.floor(rand()*(MAX+1))
+    const p={x,y},pos=center(x,y)
+    const first=m.floor.objects(pos.x,pos.y).filter(o=>o.station.x===x&&o.station.y===y)
+    const second=m.floor.objects(pos.x,pos.y).filter(o=>o.station.x===x&&o.station.y===y)
+    assert.deepEqual(first.map(o=>[o.kind,o.x,o.y,o.label]),second.map(o=>[o.kind,o.x,o.y,o.label]))
+    const iris=first.find(o=>o.kind==='iris')
+    const tube=first.find(o=>o.kind==='tube')
+    assert.equal(!!tube,x%4===0&&y%4===0)
+    assert.equal(!!iris,!(x%4===3&&y%4===3))
+    if(iris){
+      assert.equal(iris.label,x+'. '+y+'.')
+      for(const o of first) if(o.solid) assert.ok(gap(iris,o)>=20)
+    }
+    for(const o of first) if(o.solid) assert.ok(Math.abs(o.x-pos.x)-o.w/2>=80)
+    const orig=sampleBase(x,y)
+    const snap=structuredClone(orig)
+    machine(orig,p,i%24)
+    assert.deepEqual(orig,snap,'machine() must not mutate input')
+  }
+})
+
+test('ORA-WH-CLEARANCE • #27753 perimeter clearance around terminal, single 3-tap bypass, tap reset on switch/terminal and multi-bookmark quick mode',t=>{
+  const storage=new Map()
+  const m=station(t,storage)
+  const pillar=m.find('terminal')
+  const rand=rng(0xc1ea2a9c)
+  // Scan perimeter starts around terminal box [93..135] x [55..91].
+  let checked=0,checkedLarge=0
+  for(let sx=70;sx<=190;sx+=5) for(let sy=35;sy<=135;sy+=5){
+    const startGap=gap({x:sx,y:sy},pillar)
+    if(startGap<10)continue
+    Object.assign(m.player,{x:sx,y:sy})
+    m.use('terminal');m.submit(1,0)
+    let minGap=Infinity
+    for(let k=0;k<40&&m.floor.riding();k++){
+      m.advance(3)
+      minGap=Math.min(minGap,gap(m.player,pillar))
+    }
+    m.floor.cancel(false)
+    assert.ok(minGap>=9.99,`start (${sx},${sy}) clipped terminal: minGap=${minGap}`)
+    checked++
+    if(startGap>=12.8){
+      assert.ok(minGap>=12.79,`large start (${sx},${sy}) clipped terminal: minGap=${minGap}`)
+      checkedLarge++
+    }
+  }
+  assert.ok(checked>200&&checkedLarge>150)
+
+  // Reset dormancy tap count on terminal open so 2 taps + terminal + 1 tap does not bypass dormancy.
+  const mTerm=station(t,new Map())
+  mTerm.use('tube');mTerm.use('tube')
+  assert.equal(mTerm.opened(),0)
+  mTerm.use('terminal')
+  assert.equal(mTerm.opened(),1)
+  // Fresh storage to verify actor-switch tap reset as well.
+  const storage2=new Map()
+  const m2=station(t,storage2)
+  let remote={actor:'a1',entries:[],warned:false}
+  m2.api.freight=()=>remote
+  m2.api.registerStation=()=>{}
+  m2.use('tube');m2.use('tube')
+  assert.equal(m2.opened(),0)
+  remote={actor:'a2',entries:[],warned:false}
+  m2.use('tube') // actor switched -> taps reset to 0, this is tap 1 not tap 3!
+  assert.equal(m2.opened(),0)
+  m2.use('tube');assert.equal(m2.opened(),0)
+  m2.use('tube');assert.equal(m2.opened(),1) // 3rd tap after switch opens map once
+  assert.equal(m2.status.textContent,'INITIALIZED')
+  m2.use('tube') // already initialized -> opens immediately as WELCOME
+  assert.equal(m2.opened(),2)
+  assert.equal(m2.status.textContent,'WELCOME')
+
+  // Multi-bookmark quick mode (S12.21): 2 visited bookmarks appear, 1 unvisited excluded, map hidden.
+  const a=directory(24),b=directory(48),unvisited=directory(72)
+  const prefs=storage2.get('transit.v1')
+  prefs.marks={[a.x+','+a.y]:a,[b.x+','+b.y]:b,[unvisited.x+','+unvisited.y]:unvisited}
+  prefs.visited={[a.x+','+a.y]:true,[b.x+','+b.y]:true}
+  storage2.set('transit.v1',prefs)
+  remote={actor:'a2',entries:[{x:0,y:0}],warned:false}
+  m2.reload()
+  m2.use('tube')
+  assert.ok(m2.canvas.hidden&&m2.form.hidden,'quick mode hides map and form')
+  assert.equal(m2.rows.length,2,'only visited bookmarks appear')
+  m2.search.value=b.x+'. '+b.y+'.'
+  m2.search.oninput()
+  assert.equal(m2.rows.length,1)
+  m2.rows[0].onclick()
+  assert.equal(m2.floor.riding(),true)
+  assert.deepEqual(m2.signals.at(-1).target,b)
+  void rand
+})

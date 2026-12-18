@@ -103,3 +103,182 @@ test('chess oracle • castling moves both pieces, cannot cross check, promotion
   assert.ok(!moves.some(m=>m.from===60 && m.to===62))
   assert.deepEqual(moves.filter(m=>m.from===10).map(m=>m.promote),['Q','R','B','N'])
 })
+
+import {readFileSync} from 'node:fs'
+import {CRT_PROPS,backroom} from './backroom.mjs'
+import {floor} from './floor.mjs'
+import {movement,near,gap} from './play.mjs'
+
+function rng(seed) {
+  let a=seed>>>0
+  return ()=>{
+    a=(a+0x6d2b79f5)>>>0
+    let t=Math.imul(a^a>>>15,1|a)
+    t=(t+Math.imul(t^t>>>7,61|t))^t
+    return ((t^t>>>14)>>>0)/4294967296
+  }
+}
+
+test('ORA-BR-CRT • eight disjoint SVG prop hit targets inspect outside <svg>, keep 72 .br-desk buttons and never boot or write',t=>{
+  const expected=['outlet','cord','trash','monitor','tower','desk','pad','chair']
+  assert.deepEqual(CRT_PROPS.map(p=>p.id),expected)
+  const keysBox={x:620*.09,y:398*.71,w:620*.58,h:398*.26}
+  const overlaps=(a,b)=>a.x<b.x+b.w&&a.x+a.w>b.x&&a.y<b.y+b.h&&a.y+a.h>b.y
+  for(const [i,p] of CRT_PROPS.entries()){
+    assert.ok(p.x>=0&&p.y>=0&&p.x+p.w<=620&&p.y+p.h<=398,p.id+' outside viewBox')
+    assert.equal(overlaps(p,keysBox),false,p.id+' overlaps .br-keys')
+    assert.ok(p.text.length>0&&!/boot|tutorial|how to|click here|score/i.test(p.text),p.id+' copy')
+    for(let j=0;j<i;j++) assert.equal(overlaps(p,CRT_PROPS[j]),false,p.id+' overlaps '+CRT_PROPS[j].id)
+  }
+  const oldDoc=Object.getOwnPropertyDescriptor(globalThis,'document')
+  const oldMM=Object.getOwnPropertyDescriptor(globalThis,'matchMedia')
+  const propEls=CRT_PROPS.map(p=>({dataset:{prop:p.id},getAttribute:k=>k==='data-prop'?p.id:null}))
+  const deskButtons=Array.from({length:72},()=>({}))
+  const note={textContent:''},zoom={textContent:'Enlarge keyboard',setAttribute(){}}
+  const keys={append(){},classList:{toggle:()=>true}}
+  const root={
+    _html:'',
+    set innerHTML(v){this._html=v},
+    get innerHTML(){return this._html},
+    querySelector(s){
+      if(s==='.br-keys')return keys
+      if(s==='.br-prop-note')return note
+      if(s==='.br-tools button')return zoom
+      return null
+    },
+    querySelectorAll(s){
+      if(s==='.br-desk button')return deskButtons
+      if(s==='[data-prop]')return propEls
+      return []
+    }
+  }
+  const panel={append(){}}
+  const sounds=[],writes=[]
+  let firstRoot=true
+  Object.defineProperty(globalThis,'document',{value:{createElement:tag=>tag==='div'&&firstRoot?(firstRoot=false,root):{append(){},style:{},textContent:''}},configurable:true})
+  Object.defineProperty(globalThis,'matchMedia',{value:()=>({matches:true}),configurable:true})
+  t.after(()=>{
+    if(oldDoc)Object.defineProperty(globalThis,'document',oldDoc);else delete globalThis.document
+    if(oldMM)Object.defineProperty(globalThis,'matchMedia',oldMM);else delete globalThis.matchMedia
+  })
+  backroom('crt',{panel:()=>panel,sound:s=>sounds.push(s),write:(...a)=>writes.push(a)})
+  const svgStart=root.innerHTML.indexOf('<svg'),svgEnd=root.innerHTML.indexOf('</svg>')+6
+  const svgBefore=root.innerHTML.slice(svgStart,svgEnd)
+  assert.ok(svgStart>=0&&svgEnd>svgStart)
+  assert.equal((svgBefore.match(/<button\b/g)||[]).length,0,'no <button> inside <svg>')
+  assert.equal((svgBefore.match(/role="button"/g)||[]).length,8)
+  assert.ok(root.innerHTML.indexOf('class="br-prop-note"')>svgEnd,'<output> must live outside <svg>')
+  assert.equal((root.innerHTML.match(/<button class="br-mouse"/g)||[]).length,1)
+  assert.equal(deskButtons.length,72)
+  // Trigger pointer click on outlet and Enter/Space keyboard activation on cord & trash.
+  propEls[0].onclick()
+  assert.equal(note.textContent,CRT_PROPS[0].text)
+  let prevented=0
+  propEls[1].onkeydown({key:'Enter',preventDefault(){prevented++}})
+  assert.equal(note.textContent,CRT_PROPS[1].text)
+  propEls[2].onkeydown({key:' ',preventDefault(){prevented++}})
+  assert.equal(note.textContent,CRT_PROPS[2].text)
+  propEls[3].onkeydown({key:'ArrowDown',preventDefault(){prevented++}})
+  assert.equal(note.textContent,CRT_PROPS[2].text,'unrelated key ignored')
+  assert.equal(prevented,2)
+  assert.deepEqual(sounds,['click','click','click'])
+  assert.deepEqual(writes,[])
+  assert.equal(root.innerHTML.slice(svgStart,svgEnd),svgBefore,'<svg> markup invariant')
+  assert.doesNotMatch(root.innerHTML,/C:\\>|MS-DOS|BIOS|Welcome to/i)
+})
+
+test('ORA-BR-POOL-SCORELESS • S11.4/S13.10 pool engine and UI remain strictly scoreless and untutorialized',()=>{
+  const r=rack()
+  assert.equal('score' in r,false)
+  assert.equal('rank' in r,false)
+  assert.equal('leaderboard' in r,false)
+  const moved=place(r.balls,1,150,150)
+  assert.equal(Array.isArray(moved),true)
+  const frames=shoot(r.balls,0,.7)
+  for(const frame of frames){
+    assert.equal(Array.isArray(frame),true)
+    assert.equal(frame.length,16)
+  }
+  const src=readFileSync(new URL('./backroom.mjs',import.meta.url),'utf8')
+  const poolSrc=src.slice(src.indexOf('function pool('),src.indexOf('const color='))
+  assert.doesNotMatch(poolSrc,/score|leaderboard|high score|points|tutorial|how to play|winner|win\b/i)
+})
+
+test('ORA-BR-SEAT-ROUTE • #27771 collisions stop south from north chair and west aisle connects all seats to sink and fridge',()=>{
+  const world=floor({catalog:[],read:(_,f)=>f,night:()=>false})
+  const solid=world.objects.filter(o=>o.solid)
+  const simApi={read:(_,f)=>f,sound(){}}
+  const stepTo=(p,tx,ty)=>{
+    const ctrl=movement(p,simApi)
+    const dt=1/60
+    for(let i=0;i<360;i++){
+      const dx=tx-p.x,dy=ty-p.y,d=Math.hypot(dx,dy)
+      if(d<4)break
+      const ox=p.x,oy=p.y
+      ctrl.step(dt,{x:dx/d,y:dy/d,fast:false},world.objects)
+      if(Math.hypot(p.x-ox,p.y-oy)<.05)break
+    }
+    return p
+  }
+  // Confirm #27771 physics: moving straight south from x=507, y=1468 hits the chess table near y=1490.
+  const blocked=stepTo({x:507,y:1468,drunk:0,jump:0},507,1600)
+  assert.ok(blocked.y>=1485&&blocked.y<=1495,'expected chess collision near y=1490, got '+blocked.y)
+  const seats=[
+    ['pool',{x:407,y:1310}],
+    ['chess-N',{x:550,y:1468}],
+    ['chess-S',{x:550,y:1612}],
+    ['crt',{x:730,y:936}]
+  ]
+  for(const [name,start] of seats){
+    const p={...start,drunk:0,jump:0}
+    const via=name==='crt'
+      ? [[450,936],[450,1680]]
+      : name==='chess-N'
+        ? [[450,1468],[450,1680]]
+        : name==='chess-S'
+          ? [[450,1612],[450,1680]]
+          : [[450,1680]]
+    for(const [wx,wy] of via) stepTo(p,wx,wy)
+    assert.ok(p.x<=466,name+' should reach west aisle, x='+p.x)
+    const toSink=stepTo({...p},552,1735)
+    assert.equal(near(toSink,world.objects)?.kind,'sink',name+' -> sink')
+    const toFridge=stepTo(stepTo({...toSink},640,1680),702,1540)
+    assert.equal(near(toFridge,world.objects)?.kind,'fridge',name+' -> fridge')
+    for(const o of solid) assert.ok(gap(toFridge,o)>=9.5,name+' clipped '+o.kind)
+  }
+})
+
+test('ORA-BR-POOL-PBT • 200 seeded shots preserve bounds, determinism, separation, cue presence and payload size',()=>{
+  const rand=rng(0x50011234)
+  for(let trial=0;trial<200;trial++){
+    let balls=rack().balls
+    const moves=trial%3
+    for(let k=0;k<moves;k++){
+      const i=Math.floor(rand()*16)
+      const x=70+rand()*540,y=70+rand()*240
+      balls=place(balls,i,x,y)
+    }
+    const angle=(rand()*2-1)*Math.PI
+    const power=0.03+rand()*0.97
+    const frames=shoot(balls,angle,power)
+    const end=frames.at(-1)
+    assert.deepEqual(end,shoot(balls,angle,power).at(-1))
+    assert.ok(frames.length>=1&&frames.length<=273)
+    assert.ok(end[0]&&end[0].every(Number.isFinite),'cue ball must remain after shot')
+    for(const frame of frames){
+      for(const b of frame){
+        if(!b)continue
+        assert.ok(Number.isFinite(b[0])&&Number.isFinite(b[1]))
+        assert.ok(b[0]>=54&&b[0]<=626&&b[1]>=54&&b[1]<=326)
+      }
+    }
+    for(let i=0;i<16;i++){
+      if(!end[i])continue
+      for(let j=0;j<i;j++){
+        if(!end[j])continue
+        assert.ok(Math.hypot(end[i][0]-end[j][0],end[i][1]-end[j][1])>=24-1e-6,'overlap after trial '+trial)
+      }
+    }
+    assert.ok(Buffer.byteLength(JSON.stringify({balls:end,shot:{from:balls,angle,power}}))<8192)
+  }
+})
