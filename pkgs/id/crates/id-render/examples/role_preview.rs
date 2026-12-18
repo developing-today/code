@@ -1,0 +1,82 @@
+//! Inspect declared role differences from an offline semantic-markup fixture.
+//! Run the example through Fleet; it does not open a browser or a native UI.
+
+use std::fs::{self, File};
+use std::io::Read as _;
+use std::path::Path;
+use std::process::ExitCode;
+
+use id_render::tooling::{Artefact, TargetOutcome, TargetPlan, compare_web_native_roles, preview};
+
+const MAX_BYTES: u64 = 1_048_576;
+const USAGE: &str = "Usage: role_preview <mac|windows|gnome> <fixture.xml>";
+
+fn read_fixture(path: &Path) -> Result<String, String> {
+    if !fs::metadata(path).map_err(|e| e.to_string())?.is_file() {
+        return Err("fixture must be a regular file".to_owned());
+    }
+    let mut bytes = Vec::new();
+    File::open(path)
+        .map_err(|e| e.to_string())?
+        .take(MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err(format!("fixture exceeds {MAX_BYTES} bytes"));
+    }
+    String::from_utf8(bytes).map_err(|_| "fixture is not UTF-8".to_owned())
+}
+
+fn run() -> Result<(), String> {
+    let mut args = std::env::args_os().skip(1);
+    let target = args.next().ok_or_else(|| USAGE.to_owned())?;
+    if target == "--help" && args.len() == 0 {
+        println!("{USAGE}");
+        return Ok(());
+    }
+    let native_target = target.to_str().ok_or_else(|| USAGE.to_owned())?;
+    if !matches!(native_target, "mac" | "windows" | "gnome") {
+        return Err(USAGE.to_owned());
+    }
+    let path = args.next().ok_or_else(|| USAGE.to_owned())?;
+    if args.next().is_some() {
+        return Err(USAGE.to_owned());
+    }
+    let source = read_fixture(Path::new(&path))?;
+    let preview = preview(&source, &[TargetPlan::new("web"), TargetPlan::new(native_target)])
+        .map_err(|errors| format!("fixture could not be parsed: {errors:?}"))?;
+    let Some(TargetOutcome::Rendered { artefact: Artefact::Web(web), .. }) =
+        preview.outcome("web")
+    else {
+        return Err(format!("web preview unavailable: {:?}", preview.outcome("web")));
+    };
+    let Some(TargetOutcome::Rendered { artefact: Artefact::Native(native), .. }) =
+        preview.outcome(native_target)
+    else {
+        return Err(format!(
+            "{native_target} preview unavailable: {:?}",
+            preview.outcome(native_target)
+        ));
+    };
+    let differences = compare_web_native_roles(web, native);
+    println!("Declared roles: web vs {native_target}; {} difference(s)", differences.len());
+    for row in differences {
+        println!(
+            "{}\tweb: {}\t{native_target}: {}",
+            row.path,
+            row.web_role.as_deref().unwrap_or("<not rendered>"),
+            row.native_role.as_deref().unwrap_or("<not rendered>"),
+        );
+    }
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("role_preview: {message}");
+            ExitCode::FAILURE
+        }
+    }
+}
