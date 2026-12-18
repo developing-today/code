@@ -31,7 +31,7 @@ const {outputFiles}=await build({
 const storage=await mkdtemp(join(tmpdir(),'super-room-'))
 function create() {
   const options={
-    cf:{},durableObjectsPersist:storage,
+    cf:{},resourcePersistencePath:storage,isolatedResourcePersistencePath:storage,durableObjectsPersist:storage,
     workers:[{
       name:'super-worker',
       modules:[{type:'ESModule',path:'world-entry.mjs',contents:outputFiles[0].text}],
