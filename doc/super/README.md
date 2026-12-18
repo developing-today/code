@@ -2,7 +2,7 @@
 
 Epic #27657 · Baseline 04ea14c60d44 · 18 December 2026
 
-[Verification log, screenshots and measured limits](verification.md) · [Detailed design and checks](granular-breakdown.md)
+[Current status of all 289 requirements](status.md) · [Verification log, screenshots and measured limits](verification.md) · [Detailed design and checks](granular-breakdown.md)
 
 The five supplied drawings control the route, orientation and proportions. Implement an original social hotel with one shared official space. Treat optional ideas as explicit design targets. Keep secrets out of onboarding. Record evidence per check. A branch, a passing test and a live release are different milestones.
 
