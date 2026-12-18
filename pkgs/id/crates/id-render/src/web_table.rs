@@ -191,6 +191,13 @@ pub const ELEMENT_ROWS: &[ElementRow] = &[
         tag: "footer",
         role_attr: Some("status"),
     },
+    // This source artifact exposes a fallback only. Live embeds are resolved
+    // by the semantic host renderer, not by this table.
+    ElementRow {
+        kind: "embed-slot",
+        tag: "section",
+        role_attr: Some("region"),
+    },
 ];
 
 /// The DOM tag for a variant-driven kind (#5851 §2): `heading`

@@ -268,6 +268,10 @@ fn lower_element(
             web_table::alert_role(source.attr("kind")).to_string(),
         ));
     }
+    if el.name == "embed-slot" {
+        let name = source.attr("app").unwrap_or("Interactive content");
+        attributes.push(("aria-label".to_string(), name.to_string()));
+    }
     attributes.sort();
     attributes.dedup();
 
@@ -297,6 +301,12 @@ fn lower_element(
             ComposedNode::Text(text) => WebNode::Text(text.clone()),
             ComposedNode::RawHtml(raw) => WebNode::RawHtml(raw.content.clone()),
         });
+    }
+
+    if el.name == "embed-slot" && children.is_empty() {
+        children.push(WebNode::Text(
+            source.attr("fallback").unwrap_or("Interactive content unavailable").to_string(),
+        ));
     }
 
     Ok(WebElement {
