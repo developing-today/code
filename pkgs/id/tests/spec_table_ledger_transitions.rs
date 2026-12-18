@@ -182,7 +182,7 @@ fn run_lifecycle_transition_table(ledger: Arc<dyn OperationLedger>, reopen: impl
     assert_eq!(e1.state, OpState::Rejected);
     assert_eq!(e1.prepare_cursor, 1);
     assert_eq!(e1.annotations.len(), 1);
-    assert_eq!(e1.envelope_id, env_a.id().unwrap());
+    assert_eq!(e1.envelope_id, env_a.id(id_core::id_shape::HashProfile::RawBlake3_256).unwrap());
 
     // Transition 2: Rejected + different envelope -> Replay refusal (state stays Rejected)
     let rebind_rejected = make_pipeline(reopen())

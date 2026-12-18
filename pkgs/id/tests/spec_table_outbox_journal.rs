@@ -240,7 +240,7 @@ fn spec_table_stable_event_id_format_and_retry_attempt_progression() {
         .run(OperationId::new("op-ev-1").unwrap(), &env, &context(), |_| Ok(()))
         .unwrap();
     let expected_prefix: String = env
-        .id()
+        .id(id_core::id_shape::HashProfile::RawBlake3_256)
         .unwrap()
         .content_id()
         .digest()

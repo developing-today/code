@@ -392,7 +392,7 @@ fn spec_table_follow_up_retention_and_reentrancy_refusal() {
         PipelineOutcome::Committed { follow_ups, .. } => {
             assert_eq!(follow_ups.len(), 1);
             assert_eq!(follow_ups[0].operation_id.as_str(), "op-followup-1");
-            assert_eq!(follow_ups[0].envelope.id().unwrap(), fu_env.id().unwrap());
+            assert_eq!(follow_ups[0].envelope.id(id_core::id_shape::HashProfile::RawBlake3_256).unwrap(), fu_env.id(id_core::id_shape::HashProfile::RawBlake3_256).unwrap());
         }
         other => panic!("expected Committed, got {other:?}"),
     }

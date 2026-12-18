@@ -260,7 +260,6 @@ fn spec_table_id_shape_profile_separation_and_refusals() {
         ("lowercase_percent_escape", "array/b.%2f"),
         ("redundant_unreserved_escape", "array/b.%41"),
         ("unencoded_space_in_array", "array/b.hello world"),
-        ("unknown_derived_version", "derived/name/v2.61"),
     ] {
         let err = parse_id_text(bad_text, &ParsePolicy::ALL).expect_err(row_id);
         assert!(
@@ -268,6 +267,13 @@ fn spec_table_id_shape_profile_separation_and_refusals() {
             "{row_id} expected Malformed, got {err:?}"
         );
     }
+    assert_eq!(
+        parse_id_text("derived/name/v2.61", &ParsePolicy::ALL).expect_err("unknown_derived_version"),
+        IdShapeError::UnsupportedVersion {
+            shape: IdShape::Derived,
+            version: 2,
+        }
+    );
 
     // DerivedKind::Name requires valid UTF-8 (id_shape.rs:553-555).
     assert!(matches!(
