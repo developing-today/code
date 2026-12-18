@@ -37,3 +37,9 @@ expect match Word32.arithmetic_right(0x8000_0001, 32) {
     Err(Word32.Failure.ShiftOutOfRange(32)) => Bool.True
     _ => Bool.False
 }
+
+expect Word32.rotate(Word32.Shift.Left, 0x8123_4567, 32) == 0x8123_4567
+
+expect List.all(List.map_with_index(List.repeat(0.U8, 64), |_, i| i), |amount|
+    Word32.rotate(Word32.Shift.LogicalRight,
+        Word32.rotate(Word32.Shift.Left, 0x8123_4567, amount), amount) == 0x8123_4567)

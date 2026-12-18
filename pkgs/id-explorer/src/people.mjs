@@ -1,3 +1,4 @@
+import {contactResponse} from "./social.mjs";
 import { readFeed } from "./graph.mjs";
 import { visiblePageActivity } from "./pages.mjs";
 import { personID, validAbout, validAvatar, validHue, validName } from "../player/club/identity.mjs";
@@ -66,7 +67,7 @@ export async function peopleResponse(request,storage,accounts,admit,graph=null) 
     if (!exact(data,["op","owner"])) return problem("Only request your own nicknames.");
   } else if (op==="activity") {
     if (!exact(data,["op","owner","subject"]) || !personID(subject)) return problem("Choose a profile.");
-  } else if (op!=="profile" && op!=="pet") return problem("Unknown profile action.");
+  } else if (op!=="profile" && op!=="pet" && op!=="social") return problem("Unknown profile action.");
 
   // Resolve the short-lived session after reading the entire command. SQL below
   // runs without awaiting any other I/O between authorization and persistence.
@@ -76,6 +77,7 @@ export async function peopleResponse(request,storage,accounts,admit,graph=null) 
     return activity(request,storage,accounts,graph,viewer,subject);
   }
   if (op!=="lookup" && (!viewer || owner!==viewer)) return changed();
+  if (op==="social") return contactResponse(storage,viewer,admit,data,reply,problem);
   const sql=(q,...args)=>storage.sql.exec(q,...args).toArray();
   sql("CREATE TABLE IF NOT EXISTS display_profiles(id TEXT PRIMARY KEY, alias TEXT NOT NULL, hue INTEGER)");
   sql("CREATE TABLE IF NOT EXISTS private_names(owner TEXT, subject TEXT, pet TEXT NOT NULL, PRIMARY KEY(owner,subject))");

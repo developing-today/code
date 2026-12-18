@@ -58,6 +58,36 @@ Kinematics := {}.{
         }
     }
 
+    ## Inclusive L1 radius for orthogonal movement. Widen before
+    ## subtracting so the two maximum raw distances still fit in I64.
+    within_manhattan_radius : Vec2, Vec2, Fixed -> Try(Bool, [NegativeRadius])
+    within_manhattan_radius = |left, right, radius| {
+        limit = I32.to_i64(Fixed.to_raw(radius))
+        if limit < 0 {
+            Err(NegativeRadius)
+        } else {
+            dx = I32.to_i64(Fixed.to_raw(left.x)) - I32.to_i64(Fixed.to_raw(right.x))
+            dy = I32.to_i64(Fixed.to_raw(left.y)) - I32.to_i64(Fixed.to_raw(right.y))
+            x_distance = if dx < 0 { 0 - dx } else { dx }
+            y_distance = if dy < 0 { 0 - dy } else { dy }
+            Ok(x_distance + y_distance <= limit)
+        }
+    }
+
+    ## Inclusive L-infinity radius: diagonals cost one step on an
+    ## eight-direction grid with equal move costs. This ignores obstacles.
+    within_chebyshev_radius : Vec2, Vec2, Fixed -> Try(Bool, [NegativeRadius])
+    within_chebyshev_radius = |left, right, radius| {
+        limit = I32.to_i64(Fixed.to_raw(radius))
+        if limit < 0 {
+            Err(NegativeRadius)
+        } else {
+            dx = I32.to_i64(Fixed.to_raw(left.x)) - I32.to_i64(Fixed.to_raw(right.x))
+            dy = I32.to_i64(Fixed.to_raw(left.y)) - I32.to_i64(Fixed.to_raw(right.y))
+            Ok(dx >= 0 - limit and dx <= limit and dy >= 0 - limit and dy <= limit)
+        }
+    }
+
     ## Inclusive intersection of two axis-aligned closed boxes.
     ## Degenerate boxes are valid; inverted bounds are not normalized.
     ## Compare Q16.16 endpoints directly, without subtracting extremes.
@@ -78,11 +108,29 @@ Kinematics := {}.{
         }
     }
 
-    ## Inclusive circle intersection with an axis-aligned closed box.
-    ## Degenerate boxes are valid. Inverted bounds are refused before
-    ## radius validation. Clamp first so no coordinate subtraction narrows.
-    circle_intersects_box : Vec2, Fixed, Vec2, Vec2 -> Try(Bool, [InvalidBounds, NegativeRadius])
-    circle_intersects_box = |center, radius, lower, upper| {
+    ## Return the exact overlap rectangle. Closed boxes may touch on an
+    ## edge or at a single point. Select endpoints without arithmetic.
+    box_intersection : Vec2, Vec2, Vec2, Vec2 -> Try([Disjoint, Intersection({ lower : Vec2, upper : Vec2 })], [InvalidBounds])
+    box_intersection = |a_lower, a_upper, b_lower, b_upper| match boxes_overlap(a_lower, a_upper, b_lower, b_upper) {
+        Err(InvalidBounds) => Err(InvalidBounds)
+        Ok(Bool.False) => Ok(Disjoint)
+        Ok(Bool.True) =>
+            Ok(Intersection({
+                lower: {
+                    x: if Fixed.to_raw(a_lower.x) >= Fixed.to_raw(b_lower.x) { a_lower.x } else { b_lower.x },
+                    y: if Fixed.to_raw(a_lower.y) >= Fixed.to_raw(b_lower.y) { a_lower.y } else { b_lower.y },
+                },
+                upper: {
+                    x: if Fixed.to_raw(a_upper.x) <= Fixed.to_raw(b_upper.x) { a_upper.x } else { b_upper.x },
+                    y: if Fixed.to_raw(a_upper.y) <= Fixed.to_raw(b_upper.y) { a_upper.y } else { b_upper.y },
+                },
+            }))
+    }
+
+    ## Nearest point in a closed box, keeping interior points unchanged.
+    ## Degenerate boxes are valid; inverted bounds are never normalized.
+    nearest_box_point : Vec2, Vec2, Vec2 -> Try(Vec2, [InvalidBounds])
+    nearest_box_point = |point, lower, upper| {
         lo_x = Fixed.to_raw(lower.x)
         lo_y = Fixed.to_raw(lower.y)
         hi_x = Fixed.to_raw(upper.x)
@@ -90,12 +138,21 @@ Kinematics := {}.{
         if lo_x > hi_x or lo_y > hi_y {
             Err(InvalidBounds)
         } else {
-            near_x = Fixed.from_raw(clamp_raw(Fixed.to_raw(center.x), lo_x, hi_x))
-            near_y = Fixed.from_raw(clamp_raw(Fixed.to_raw(center.y), lo_y, hi_y))
-            match within_radius(center, { x: near_x, y: near_y }, radius) {
-                Err(NegativeRadius) => Err(NegativeRadius)
-                Ok(overlaps) => Ok(overlaps)
-            }
+            Ok({
+                x: Fixed.from_raw(clamp_raw(Fixed.to_raw(point.x), lo_x, hi_x)),
+                y: Fixed.from_raw(clamp_raw(Fixed.to_raw(point.y), lo_y, hi_y)),
+            })
+        }
+    }
+
+    ## Inclusive circle intersection with an axis-aligned closed box.
+    ## Bounds are validated before the radius; clamp before any subtraction.
+    circle_intersects_box : Vec2, Fixed, Vec2, Vec2 -> Try(Bool, [InvalidBounds, NegativeRadius])
+    circle_intersects_box = |center, radius, lower, upper| match nearest_box_point(center, lower, upper) {
+        Err(InvalidBounds) => Err(InvalidBounds)
+        Ok(nearest) => match within_radius(center, nearest, radius) {
+            Err(NegativeRadius) => Err(NegativeRadius)
+            Ok(overlaps) => Ok(overlaps)
         }
     }
 

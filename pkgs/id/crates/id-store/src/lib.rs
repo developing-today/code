@@ -43,6 +43,7 @@ pub mod bucket_locator;
 pub mod chain;
 pub mod chat;
 pub mod chat_anchor;
+pub mod cold_compactor;
 pub mod content_store;
 pub mod dedup_scope;
 pub mod default_home_store;

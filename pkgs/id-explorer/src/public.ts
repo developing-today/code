@@ -461,6 +461,12 @@ export default {
             el.setAttribute("data-league", "1");
           },
         });
+      if (room === "reach" && !hasOverride(url.searchParams))
+        rewrite.on("body", {
+          element(el) {
+            el.setAttribute("data-league", "1");
+          },
+        });
       if (room === "live" && !hasOverride(url.searchParams))
         rewrite.on("body", {
           element(el) {

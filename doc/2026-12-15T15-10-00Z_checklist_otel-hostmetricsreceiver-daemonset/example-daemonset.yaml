@@ -1,0 +1,85 @@
+# Conforming example for the hostmetricsreceiver DaemonSet checklist in
+# README.md (#25939). Validated mechanically against checklist items C1-C3
+# by the verification recorded on the issue: both hostmetrics instances set
+# root_path: /hostfs, the filesystem scraper excludes autofs, and /sys is
+# mounted whole (not only /sys/class/hwmon) with the system scraper's
+# temperature metrics enabled.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: otel-collector-hostmetrics
+  namespace: observability
+spec:
+  selector:
+    matchLabels:
+      app: otel-collector-hostmetrics
+  template:
+    metadata:
+      labels:
+        app: otel-collector-hostmetrics
+    spec:
+      serviceAccountName: otel-collector
+      containers:
+        - name: otel-collector
+          image: otel/opentelemetry-collector-contrib:0.141.0
+          args: ["--config=/etc/otelcol/config.yaml"]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/otelcol
+            # C2/C3: the host root and /sys are mounted whole.
+            - name: hostfs
+              mountPath: /hostfs
+              readOnly: true
+            - name: host-sys
+              mountPath: /hostfs/sys
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: otel-collector-hostmetrics-config
+        - name: hostfs
+          hostPath:
+            path: /
+        - name: host-sys
+          hostPath:
+            path: /sys
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: otel-collector-hostmetrics-config
+  namespace: observability
+data:
+  config.yaml: |
+    receivers:
+      # C2: every hostmetrics instance uses the same root_path.
+      hostmetrics:
+        collection_interval: 60s
+        root_path: /hostfs
+        scrapers:
+          cpu: {}
+          memory: {}
+          filesystem:
+            # C1: never walk autofs mounts (they can hang or trigger
+            # automount storms from every node).
+            exclude_fs_types:
+              - autofs
+          system:
+            metrics:
+              # C3: hardware temperature needs the full /sys mount above.
+              system.cpu.temperature:
+                enabled: true
+      hostmetrics/2:
+        collection_interval: 300s
+        root_path: /hostfs
+        scrapers:
+          disk: {}
+          network: {}
+    exporters:
+      otlphttp:
+        endpoint: https://otel.example.invalid:4318
+    service:
+      pipelines:
+        metrics:
+          receivers: [hostmetrics, hostmetrics/2]
+          exporters: [otlphttp]

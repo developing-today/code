@@ -5,7 +5,7 @@
 
 import "@starfederation/datastar";
 import { bindFileBatch } from "./file-batch";
-import { bindFileSearch, fileListUrl, hydratePager } from "./file-browser";
+import { bindFileListKeyboard, bindFileSearch, fileListUrl, hydratePager } from "./file-browser";
 import { initHome } from "./home";
 import "./world";
 import { AutoSaveManager, type SaveResult } from "./auto-save";
@@ -19,10 +19,19 @@ import {
   type IdentityState,
   isTemporaryIdentity,
   needsRefresh,
+  refreshSession,
   saveIdentity,
+  sessionExpiryStatus,
   updateDisplayName,
 } from "./identity-session";
-import { clientIdForDisplay } from "./settings-identity";
+import {
+  clientIdForDisplay,
+  EDITOR_PREFERENCES_EVENT,
+  loadEditorPreferences,
+  saveEditorPreferences,
+  type CursorPreference,
+  type EditorPreferences,
+} from "./settings-identity";
 import { closeDownloadMenu, toggleDownloadMenu } from "./download-menu";
 import { closeImageBrowser } from "./image-browser";
 import { createNavigation } from "./navigation";
@@ -32,7 +41,7 @@ import { createEditorTagLoadGuard } from "./editor-tag-load";
 import { isCopyFileResponse, isNewFileResponse, isRenameFileResponse, isSaveFileResponse } from "./file-op-responses";
 import { isSaveShortcut } from "./save-shortcut";
 import { registerShellServiceWorker } from "./sw-policy";
-import { cycleTheme, initTheme, setTheme, syncThemeButtons, type Theme } from "./theme";
+import { cycleTheme, getTheme, initTheme, setTheme, syncThemeButtons, type Theme } from "./theme";
 
 /**
  * The offline-draft store (#16808), opened lazily on first use.
@@ -327,6 +336,51 @@ let clearFileSearch: (() => void) | undefined;
 const { fetchPartial, navigateTo } = createNavigation({ onPartialSwapped, onMainSwapped });
 
 /**
+ * Session-expiry warning (#26195): shown only inside the warning
+ * window derived in identity-session.ts. The refresh action uses the
+ * existing validation flow (a fresh token, no navigation); on success
+ * the stamp moves and the banner removes itself on the re-check.
+ */
+function updateSessionExpiryWarning(): void {
+  const status = sessionExpiryStatus();
+  let banner = document.getElementById("identity-expiry-warning");
+  if (!status.warningDue || status.timeToExpiryMs === null) {
+    banner?.remove();
+    return;
+  }
+  if (!banner) {
+    banner = document.createElement("div");
+    banner.id = "identity-expiry-warning";
+    banner.setAttribute("role", "alert");
+    const text = document.createElement("span");
+    text.id = "identity-expiry-warning-text";
+    const action = document.createElement("button");
+    action.type = "button";
+    action.textContent = "Refresh session";
+    action.addEventListener("click", () => {
+      action.disabled = true;
+      void refreshSession()
+        .then((identity) => {
+          if (identity) currentIdentity = identity;
+        })
+        .catch(() => {
+          // Non-critical — the banner re-check below keeps it visible.
+        })
+        .finally(() => {
+          action.disabled = false;
+          updateSessionExpiryWarning();
+        });
+    });
+    banner.append(text, action);
+    document.body.prepend(banner);
+  }
+  const hours = Math.max(1, Math.round(status.timeToExpiryMs / (60 * 60 * 1000)));
+  const label = hours >= 48 ? `${Math.round(hours / 24)} days` : `${hours} hours`;
+  const text = document.getElementById("identity-expiry-warning-text");
+  if (text) text.textContent = `Your session expires in ${label}. `;
+}
+
+/**
  * Called after #main content is swapped. Handles re-initialization of UI components
  * including scroll behavior, navigation state, editor, filters, and auto-refresh.
  */
@@ -354,6 +408,7 @@ function onMainSwapped(): void {
         // Non-critical — token stays valid until 30-day expiry
       });
   }
+  updateSessionExpiryWarning();
 
   const newPath = window.location.pathname;
 
@@ -396,6 +451,8 @@ function onMainSwapped(): void {
     app.initBulkSelect();
     // Re-initialize search debounce (new DOM elements)
     clearFileSearch = bindFileSearch((url) => void fetchPartial(url, "#file-list-content"));
+    // Keyboard/ARIA model for the file list (#26257)
+    bindFileListKeyboard();
     // Populate display name input on settings page
     initSettingsIdentity();
   }
@@ -412,6 +469,8 @@ function onPartialSwapped(targetSelector: string): void {
   // Re-apply show-auto before reconciling visible selections.
   initFileFilter();
   fileBatch?.refresh();
+  // Keyboard/ARIA model for the swapped-in list (#26257).
+  bindFileListKeyboard();
 }
 
 /**
@@ -457,8 +516,43 @@ function refreshSettingsClientId(): void {
   }
 }
 
+/**
+ * Wire the settings page's Editor Preferences panel (#26267): theme,
+ * word wrap and cursor controls backed by the settings-identity.ts
+ * storage record. Every change persists immediately and applies live —
+ * theme through setTheme, wrap/cursor through the
+ * EDITOR_PREFERENCES_EVENT that open editors listen for — so nothing
+ * needs a reload. No-op off the settings page.
+ */
+function initEditorPreferences(): void {
+  const themeSelect = document.getElementById("editor-pref-theme") as HTMLSelectElement | null;
+  const wrapCheckbox = document.getElementById("editor-pref-wrap") as HTMLInputElement | null;
+  const cursorSelect = document.getElementById("editor-pref-cursor") as HTMLSelectElement | null;
+  if (!themeSelect && !wrapCheckbox && !cursorSelect) return;
+
+  const prefs = loadEditorPreferences();
+  if (themeSelect) themeSelect.value = prefs.theme;
+  if (wrapCheckbox) wrapCheckbox.checked = prefs.wrap;
+  if (cursorSelect) cursorSelect.value = prefs.cursor;
+
+  const applyChange = () => {
+    const next: EditorPreferences = {
+      theme: (themeSelect?.value as Theme | undefined) ?? prefs.theme,
+      wrap: wrapCheckbox?.checked ?? prefs.wrap,
+      cursor: (cursorSelect?.value as CursorPreference | undefined) ?? prefs.cursor,
+    };
+    saveEditorPreferences(next);
+    if (next.theme !== getTheme()) setTheme(next.theme);
+    window.dispatchEvent(new CustomEvent(EDITOR_PREFERENCES_EVENT, { detail: next }));
+  };
+  themeSelect?.addEventListener("change", applyChange);
+  wrapCheckbox?.addEventListener("change", applyChange);
+  cursorSelect?.addEventListener("change", applyChange);
+}
+
 function initSettingsIdentity(): void {
   refreshSettingsClientId();
+  initEditorPreferences();
 
   const input = document.getElementById("display-name-input") as HTMLInputElement | null;
   if (!input) return; // Not on settings page
@@ -929,6 +1023,31 @@ async function init(): Promise<void> {
             }
             // Cancel any pending auto-save — their version is newer
             this.autoSave?.onNewVersion();
+          },
+          (conflict) => {
+            // Conflict UI (#26263): both versions stay available in the
+            // frozen state; live sync resumes only after the user picks
+            // a resolution. The local editor keeps every keystroke
+            // while this prompt is open.
+            console.error("[id] Collaboration conflict:", conflict.draftName);
+            const choice = window.prompt(
+              `This document changed on the server while you had unsaved edits.\n` +
+                `Your copy is frozen as "${conflict.draftName}".\n` +
+                `Type "mine" to keep your version, "theirs" to take the server version, ` +
+                `or "manual" to keep editing your copy here and sync it as the merged result:`,
+              "mine",
+            );
+            if (choice === "theirs") {
+              this.collab?.resolveConflict("theirs");
+            } else if (choice === "manual") {
+              const state = this.collab?.editor ? getEditorState(this.collab.editor.view) : null;
+              const doc = state?.doc as { toJSON?: () => unknown } | undefined;
+              this.collab?.resolveConflict("manual", doc?.toJSON ? doc.toJSON() : state?.doc);
+            } else if (choice === "mine") {
+              this.collab?.resolveConflict("mine");
+            }
+            // Dismissing the prompt leaves the conflict frozen; the
+            // user can resolve it on the next reconnect prompt.
           },
         );
         console.log("[id] Collab connection initiated");

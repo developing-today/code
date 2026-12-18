@@ -116,16 +116,25 @@ async function voyage() {
   console.log("Surf gamepad axes, dash and pause passed with simulated gamepad input");
   await click('[data-surf-level="2"]');
   await click("#surfStart");
+  await page.evaluate(()=>{
+    window.finishes=[];
+    window.addEventListener("wake-result",e=>window.finishes.push(e.detail));
+  });
   phase="timeout without input";
   await page.evaluate(()=>{window.advance(0);for(let i=0;i<155;i++)window.advance(10);});
   assert.equal((await state()).mode,"result");
   await click("#surfRetry");
   assert.equal((await state()).frame,"0");
+  assert.equal((await state()).practice,"true");
+  assert.equal((await state()).score,"0");
+  assert.equal(await page.evaluate(()=>window.finishes[0].status),"lost");
   await click("#surfPause");
   await click("#surfNew");
   await click('[data-surf-level="'+run.level+'"]');
   await click("#surfStart");
+  let beforeScore=0,played=0;
   for(const [i,commands] of run.stages.entries()) {
+    const prior=await state();
     phase="drive bay "+(i+1);
     const drive=async(part,init)=>page.evaluate(([commands,init])=>{
       if(init)window.advance(0);
@@ -144,12 +153,40 @@ async function voyage() {
     const end=await state();
     assert.equal(end.mode,"result",JSON.stringify(end));
     assert.equal(+end.total,(i+1)*3);
+    await click("#surfInspect");
+    assert.equal(await page.locator("#surfDialog").isVisible(),false);
+    assert.equal(await page.locator("#surfResults").isVisible(),true);
+    await page.evaluate(()=>window.advance(6));
+    assert.deepEqual(await state(),end,"inspecting the bay must freeze the simulation");
+    await click("#surfResults");
+    assert.equal(await page.locator("#surfDialog").isVisible(),true);
+    const results=await page.evaluate(()=>window.finishes);
+    assert.equal(results.length,i+2,"reopening a result cannot double-count the score");
+    const record=results.at(-1);
+    played+=Number(end.frame);
+    assert.deepEqual([record.stage,record.stageScore,record.runFrames,record.practice,record.control],
+      [i+1,+end.score-beforeScore,played,false,"keyboard"]);
+    assert.match(await page.innerText("#surfDialog"),/s warning/);
+    if(i===2) {
+      // The same successful final bay must start from the same checkpoint.
+      await click("#surfRetry");
+      const retry=await state();
+      for(const k of ["stage","lap","seed","gear","score","x","y","hull","frame"])
+        assert.equal(retry[k],prior[k],"retry changed "+k);
+      assert.equal(retry.practice,"true");
+      await drive(commands,true);
+      assert.equal((await state()).score,end.score);
+      assert.equal(await page.evaluate(()=>window.finishes.at(-1).practice),true);
+      assert.equal(await page.evaluate(()=>window.finishes.at(-1).runFrames),played);
+    }
+    beforeScore=+end.score;
     if(i<2)await click('[data-gear="'+run.upgrades[i]+'"]');
   }
   assert.equal(+(await state()).score,run.score);
   await shot("win");
   await click('[data-gear="again"]');
   const lap=await state();
+  assert.equal(lap.practice,"true");
   assert.deepEqual([lap.lap,lap.mode,lap.stage,+lap.score],["1","playing","1",run.score]);
   await page.context().close();
   console.log("Surf desktop passed countdown defeat, retry, all nine rescues, upgrades, score",run.score,"and overtime");

@@ -353,3 +353,76 @@ expect Graph.plan_with_limits([], { operations: 0, bytes: 64 }) == Graph.plan([]
 expect Graph.plan_with_limits([Document("one", "value")], { operations: 0, bytes: 1024 }) == Err(TooManyOperations)
 expect Graph.plan_with_limits([Document("one", "value"), Document("two", "value")], { operations: 1, bytes: 0 }) == Err(TooManyOperations)
 expect Graph.plan_with_limits(List.repeat(BoolProperty("a", "visible", Bool.True), 1025), { operations: 1025, bytes: 0 }) == Err(TooManyOperations)
+
+## These purely synthetic rows must never reach their decoder.
+never_decode : Graph.GraphQuery(Row)
+never_decode = Graph.query([], |_| crash "over-budget Graph batch invoked its row decoder")
+
+too_wide_batch : List(Graph.GraphPage)
+too_wide_batch = [
+    { prior: 5, through: 6, frames: [Graph.GraphFrame.RowAdded([42])] },
+    { prior: 6, through: 7, frames: [Graph.GraphFrame.RowRemoved("é")] },
+]
+
+expect match Graph.decode_pages_with_page_limit(never_decode, 5, too_wide_batch,
+        { pages: 1, frames: 2, payload_bytes: 3 }) {
+    Err(TooManyPages) => Bool.True
+    _ => Bool.False
+}
+
+expect match Graph.decode_pages_with_page_limit(never_decode, 5, too_wide_batch,
+        { pages: 2, frames: 1, payload_bytes: 3 }) {
+    Err(FrameBudgetExceeded) => Bool.True
+    _ => Bool.False
+}
+
+expect match Graph.decode_pages_with_page_limit(never_decode, 5, too_wide_batch,
+        { pages: 2, frames: 2, payload_bytes: 2 }) {
+    Err(PayloadBudgetExceeded) => Bool.True
+    _ => Bool.False
+}
+
+expect {
+    page : Graph.GraphPage
+    page = { prior: 3, through: 5, frames: [Graph.GraphFrame.RowAdded([42])] }
+    match Graph.decode_to_expected_cursor(query, 3, 6, [page], { pages: 2, frames: 1, payload_bytes: 1 }) {
+        Err(UnexpectedFinalCursor) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect match Graph.decode_to_expected_cursor(query, 3, 6, [
+    { prior: 3, through: 5, frames: [Graph.GraphFrame.RowAdded([42])] },
+    { prior: 5, through: 6, frames: [] },
+], { pages: 2, frames: 1, payload_bytes: 1 }) {
+    Ok(PageDeltas(result)) => result.next == 6 and List.len(result.deltas) == 1
+    _ => Bool.False
+}
+
+expect match Graph.decode_to_expected_cursor(never_decode, 3, 6, [
+    { prior: 3, through: 5, frames: [Graph.GraphFrame.Reset] },
+], { pages: 1, frames: 1, payload_bytes: 0 }) {
+    Ok(PageResetRequired) => Bool.True
+    _ => Bool.False
+}
+
+expect match Graph.decode_batch_with_limits(query, [RowAdded([7]), RowRemoved("é")], { frames: 2, payload_bytes: 3 }) {
+    Ok(BatchDeltas([Added(row), Removed(id)])) => row.score == 7 and id == "é"
+    _ => Bool.False
+}
+expect match Graph.decode_batch_with_limits(query, [RowAdded([7]), RowRemoved("é")], { frames: 2, payload_bytes: 2 }) {
+    Err(PayloadBudgetExceeded) => Bool.True
+    _ => Bool.False
+}
+expect match Graph.decode_batch_with_limits(query, [RowAdded([]), Reset], { frames: 1, payload_bytes: 0 }) {
+    Err(FrameBudgetExceeded) => Bool.True
+    _ => Bool.False
+}
+expect match Graph.decode_batch_with_limits(query, [RowAdded([]), Reset], { frames: 2, payload_bytes: 0 }) {
+    Ok(BatchResetRequired) => Bool.True
+    _ => Bool.False
+}
+expect match Graph.decode_batch_with_limits(query, [RowAdded([1, 2])], { frames: 1, payload_bytes: 1 }) {
+    Err(PayloadBudgetExceeded) => Bool.True
+    _ => Bool.False
+}
