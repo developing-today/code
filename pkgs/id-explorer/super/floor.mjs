@@ -51,6 +51,7 @@ export function floor(api) {
   wall(60,220,3072,220)
   wall(-72,220,-72,1250)
   wall(-72,1370,-72,1840)
+  shutter('arcade',-72,1310,20,120)
   wall(72,220,72,780)
   wall(72,780,840,780)
   wall(840,220,840,1840)
@@ -295,7 +296,10 @@ export function floor(api) {
       }
       case 'rail': case 'gate': case 'shutter': {
         const e=kind==='shutter'?75:26, hue=kind==='gate'?p.gold:kind==='shutter'?p.rose:p.neon
-        if(!o.solid){rect(a,b,w,h,'#100d246a');rect(a,b,w,3,hue);break}
+        if(!o.solid){
+          if(kind==='shutter'&&h>w)break
+          rect(a,b,w,h,'#100d246a');rect(a,b,w,3,hue);break
+        }
         block(a,b,w,h,e,p.metal,p.stone,hue)
         for(let i=7;i<e;i+=8)rect(a,b+h-i,w,2,p.ink)
         if(kind==='gate')rect(-4,-16,8,9,hue)

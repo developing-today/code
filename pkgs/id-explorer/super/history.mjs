@@ -12,11 +12,18 @@ const labels = ['game','action','room','phase','emote','kind','direction','theme
 export function sample(type, data, player, seq, at, online) {
   const e = {seq,at,type:token(type) ? type : 'event',offline:!online}
   if (!data || typeof data !== 'object') data = {}
+  if(e.type==='input' && data.action==='stick')data={action:'stick',dx:data.x,dy:data.y}
   for (const k of numbers) {
     const v = data[k] ?? (k === 'x' || k === 'y' ? player[k] : undefined)
     if (Number.isFinite(v)) e[k] = v
   }
   if (e.type === 'chat') return e
+  if(e.type==='input' && ['down','up'].includes(data.phase) && ['w','a','s','d','x',' ','shift','enter','escape'].includes(data.key))
+    e.control=data.key===' '?'space':data.key
+  if(e.type==='settings' && ['audio','reducedMotion','hide'].includes(data.key) && typeof data.value==='boolean') {
+    e.kind=data.key
+    e.enabled=data.value
+  }
   if ((e.type==='fixture' || data.action==='interact') && token(data.key)) e.kind=data.key
   if (data.action==='gesture' && ['wave','dance','♥','★','☕','♫'].includes(data.value)) e.emote=data.value
   for (const k of flags) if (typeof data[k] === 'boolean') e[k] = data[k]
@@ -75,7 +82,7 @@ export function decodePage(bytes, name, graph) {
 }
 
 const options = {method:'POST',mode:'same-origin',redirect:'error',cache:'no-store',credentials:'same-origin',referrerPolicy:'origin'}
-async function owner() {
+export async function owner() {
   // Never fall back to the public host when a different destination was requested.
   if (location.search || window.parent !== window) return 'guest'
   try {
@@ -264,7 +271,7 @@ export function history(api) {
         const e=rows[i]
         slider.value=String(i)
         info.textContent=new Date(e.at).toLocaleTimeString()+' · '+e.type+(e.offline?' *':'')+
-          ' · '+(e.emote||e.action||e.game||e.room||e.phase||'')+' #'+e.seq+' ('+(i+1)+'/'+rows.length+')'
+          ' · '+(e.emote||e.action||e.game||e.room||e.control||e.kind||e.phase||'')+' #'+e.seq+' ('+(i+1)+'/'+rows.length+')'
         if(e.game==='rally' && rally?.(canvas,rows.slice(0,i+1)))return
         if(canvas.width!==640) {canvas.width=640;canvas.height=240}
         ctx.clearRect(0,0,640,240)
@@ -304,10 +311,10 @@ export function history(api) {
         }).catch(()=>{note.textContent='Rally view unavailable. Showing movement instead.'})
       }
     }
-    async function localPage(before) {
+    async function localPage(before,saveCurrent=true) {
       const v=++revision
       const {db,id,codec}=await ready
-      await flush()
+      if(saveCurrent)await flush()
       const row=await db.read(before)
       if(cancel||revision!==v)return
       clearTimeout(tick)
@@ -367,7 +374,7 @@ export function history(api) {
         await db.clear()
         b.textContent='Clear local journal'
         status='Private archive unchanged.'
-        await localPage()
+        await localPage(undefined,false)
       })
       await localPage()
     }).catch(err=>{note.textContent=err.message})

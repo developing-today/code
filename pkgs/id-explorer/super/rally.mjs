@@ -1,0 +1,525 @@
+// Rally • fixed-step simulation shared by the cabinet, run inspector and tests.
+import * as sdk from './sdk.mjs'
+const clamp=(x,a,b)=>Math.max(a,Math.min(x,b))
+const duration=24*60
+const rail=26, line=312, arc=120
+const speed=3.4
+export const idle=()=>({a:0,b:0,turn:'',side:'a',round:0,until:0})
+export const serve=(seed=0)=>({
+  seed, tick:0, x:240, y:line-15, vx:seed%2 ? -1.25 : 1.25, vy:-speed,
+  pad:240, score:0, lives:3, returns:0, chain:0, spark:-100
+})
+export const over=s=>s.lives===0 || s.tick>=duration
+export const hoop=s=>240+Math.round(146*Math.sin((s.seed%300+s.tick)*.028))
+export const half=s=>Math.max(32,53-s.returns*1.2)
+export function advance(s,{direction=0,target=null}={}) {
+  if (over(s)) return s
+  const r={...s,tick:s.tick+1}
+  const reach=half(s)
+  const move=target==null ? direction*7 : clamp(target-s.pad,-9,9)
+  r.pad=clamp(s.pad+move,rail+reach,480-rail-reach)
+  r.x+=r.vx
+  r.y+=r.vy
+  if (r.x<rail || r.x>480-rail) {
+    r.x=clamp(r.x,rail,480-rail)
+    r.vx=-r.vx
+  }
+  if (r.y<55) { r.y=55; r.vy=-r.vy }
+  if ((s.y<arc)!==(r.y<arc) && Math.abs(r.x-hoop(r))<34) {
+    r.score+=4
+    r.spark=r.tick
+  }
+  if (r.y>=line && s.y<line && Math.abs(r.x-r.pad)<=reach+6) {
+    const slice=clamp((r.x-r.pad)/reach,-1,1)
+    r.vx=clamp(slice*3.9+move*.15,-4.75,4.75)
+    r.vy=-Math.min(6,speed+(++r.returns)*.23)
+    r.y=line
+    r.score+=Math.min(5,++r.chain)
+  }
+  if (r.y>=355) {
+    r.lives--
+    r.chain=0
+    r.x=r.pad
+    r.y=line-15
+    r.vy=-speed
+    r.vx=r.x>240 ? -1.6 : 1.6
+  }
+  return r
+}
+
+export function replayRally(seed,sequence,until) {
+  let s=serve(seed), input={}, i=0
+  while (s.tick<until && !over(s)) {
+    while (sequence[i]?.tick===s.tick) {
+      const e=sequence[i++]
+      input=e.control==='pointer' ? {target:e.power} : {direction:e.angle}
+    }
+    s=advance(s,input)
+  }
+  return s
+}
+
+export const rallyGame={
+  id:'rally',build:'1',version:1,ranked:false,init:serve,step:advance,finished:over,score:s=>s.score,
+  validInput:i=>Object.keys(i).length===1 && ([-1,0,1].includes(i.direction) ||
+    (Number.isInteger(i.target)&&i.target>=0&&i.target<=480))
+}
+
+export function snapshot(s,paused) {
+  return JSON.stringify([1,s.seed,s.tick,Math.round(s.x),Math.round(s.y),Math.round(s.pad),
+    s.score,s.lives,s.returns,s.chain,s.spark,Number(paused)])
+}
+export function decode(text) {
+  if (typeof text!=='string'||text.length>200) return null
+  let row
+  try { row=JSON.parse(text) } catch { return null }
+  if (!Array.isArray(row)||row.length!==12||row[0]!==1||!row.every(Number.isSafeInteger)) return null
+  const [,seed,tick,x,y,pad,score,lives,returns,chain,spark,paused]=row
+  if (Math.min(seed,tick,x,y,pad,score,lives,returns,chain,paused)<0 ||
+    tick>duration || x>480 || y>360 || pad>480 || lives>3 || paused>1 ||
+    score>9999 || returns>100 || chain>returns || spark>tick) return null
+  return {seed,tick,x,y,pad,score,lives,returns,chain,spark,paused:!!paused}
+}
+
+function draw(c,s,mode,reduced) {
+  const neon='#70f8d9', apricot='#ffad65', pink='#ff6891'
+  const box=(x,y,w,h,r,color)=>{
+    c.beginPath()
+    c.roundRect(x,y,w,h,r)
+    c.fillStyle=color
+    c.fill()
+  }
+  const ring=(x,y,r,color,stroke=0)=>{
+    c.beginPath()
+    c.arc(x,y,r,0,2*Math.PI)
+    if (stroke) { c.lineWidth=stroke;c.strokeStyle=color;c.stroke() }
+    else { c.fillStyle=color;c.fill() }
+  }
+  const text=(str,x,y,size,color,align='center')=>{
+    c.fillStyle=color
+    c.textAlign=align
+    c.font='bold '+size+'px ui-monospace,monospace'
+    c.fillText(str,x,y)
+  }
+  const bg=c.createLinearGradient(0,0,0,360)
+  bg.addColorStop(0,'#151733')
+  bg.addColorStop(.49,'#562d68')
+  bg.addColorStop(.51,'#291e46')
+  bg.addColorStop(1,'#10162f')
+  box(0,0,480,360,0,bg)
+  for (let i=0;i<54;i++) ring(22+i*71%441,55+i*59%116,i%3===0 ? 1.3 : .7,'#ffe2bc83')
+  const sun=c.createLinearGradient(0,59,0,175)
+  sun.addColorStop(0,'#ffcc83')
+  sun.addColorStop(1,'#de5078')
+  ring(240,132,61,sun)
+  for (let y=132;y<185;y+=8) box(175,y,130,(y-127)/14,0,'#522c65')
+  for (let j=0;j<2;j++) {
+    c.beginPath()
+    c.moveTo(0,182)
+    for (let i=0;i<=24;i++) {
+      const x=i*20, y=182-(.18+Math.abs(x-240)/350)*(22+((i+3*j)*43%83))*(1-j*.37)
+      c.lineTo(x,y)
+    }
+    c.lineTo(480,182)
+    c.fillStyle=j ? '#222449' : '#403163'
+    c.fill()
+  }
+  c.beginPath()
+  for (let dx=-220;dx<=220;dx+=22) { c.moveTo(240+dx,182); c.lineTo(240+dx*3.2,360) }
+  for (let i=0;i<10;i++) { const y=182+i*i*2.18; c.moveTo(20,y);c.lineTo(460,y) }
+  c.lineWidth=1
+  c.strokeStyle='#75589f60'
+  c.stroke()
+  box(12,42,456,310,16,'#18152f35')
+  for (let x of [14,461]) box(x,46,5,299,2,'#b88cf9')
+  box(16,43,448,5,2,'#b88cf9')
+  const gx=hoop(s), burst=s.tick-s.spark
+  if (!reduced && burst>=0 && burst<24) ring(gx,arc,36+burst,neon,3-burst*.12)
+  box(gx-37,arc-10,74,20,10,'#0e203c')
+  box(gx-34,arc-7,68,14,7,'#228c92')
+  box(gx-29,arc-4,58,8,4,neon)
+  text('+4',gx,arc-16,14,'#fff6cf')
+  box(s.pad-half(s),line+7,2*half(s),13,6,'#1a6875')
+  box(s.pad-half(s),line+5,2*half(s),9,5,neon)
+  for (const x of [-1,1]) box(s.pad+x*(half(s)-7)-3,line+5,6,9,2,'#fff4d4')
+  if (!reduced) ring(s.x,s.y,16,'#ffac624b')
+  ring(s.x,s.y,9,apricot)
+  ring(s.x,s.y,6,'#fff4d5')
+  text('●'.repeat(s.lives)+'○'.repeat(3-s.lives),20,28,19,pink,'left')
+  text(String(s.score).padStart(4,'0'),240,30,26,'#fff4d5')
+  text(Math.ceil((duration-s.tick)/60)+'s',458,29,20,neon,'right')
+  if (s.chain>1) text('×'+Math.min(s.chain,5),240,345,15,apricot)
+  if (mode) {
+    box(75,169,330,55,12,'#12162bec')
+    text(mode,240,203,19,'#fff4d5')
+  }
+}
+
+export function drawRallyReplay(canvas,events) {
+  for (let i=events.length-1;i>=0;i--) {
+    const e=events[i]
+    if (e.game!=='rally' || typeof e.button!=='string') continue
+    const s=decode('['+e.button.replaceAll(':',',')+']')
+    if (!s) continue
+    canvas.width=960
+    canvas.height=720
+    const c=canvas.getContext('2d')
+    c.scale(2,2)
+    draw(c,s,over(s) ? 'Final · '+s.score : s.paused ? 'Paused' : '',true)
+    return true
+  }
+  return false
+}
+
+export const claim=(room,id,now)=>{
+  if (!id || room.turn && room.until>now) return null
+  return {...(room.round===6 ? idle() : room),turn:id,until:now+38000}
+}
+export const release=(room,id,now,score)=>{
+  if (!id || id!==room.turn || now>=room.until) return null
+  return {...room,turn:'',until:0,[room.side]:room[room.side]+score,
+    side:room.side==='a' ? 'b' : 'a',round:room.round+1}
+}
+function interpolate(prev,current,k) {
+  if (!prev || current.tick<=prev.tick || prev.seed!==current.seed || current.lives!==prev.lives) return current
+  const p={...current}
+  for (const field of ['x','y','pad','tick']) p[field]=prev[field]+(current[field]-prev[field])*k
+  return p
+}
+
+export function rally(api,watch=false) {
+  const panel=api.panel('Rally')
+  const root=document.createElement('div')
+  root.className='rally'
+  root.innerHTML=`<style>
+    .rally{color:#fff4d5;max-width:640px;margin:auto;text-align:center}
+    .rally [hidden]{display:none!important}
+    .rally canvas{position:static;display:block;touch-action:none;width:min(100%,74dvh);height:auto;aspect-ratio:4/3;margin:auto;border-radius:16px}
+    .rally .r-status{display:flex;justify-content:space-between;align-items:center;gap:5px;margin:0 0 8px;flex-wrap:wrap}
+    .rally strong{color:#70f8d9;letter-spacing:.04em;font:700 15px monospace}
+    .rally output{font-size:14px;max-width:100%;overflow-wrap:anywhere}
+    .rally .r-tools{display:flex;gap:7px;justify-content:center;flex-wrap:wrap;margin:10px auto}
+    .rally button{font:600 14px system-ui;min-height:42px;padding:8px 14px;border:1px solid #735f9f;background:#2b2546;color:#fff4d5;border-radius:12px;touch-action:manipulation}
+    .rally button[data-play]{background:#70f8d9;color:#16172f;border-color:transparent}
+    .rally button:disabled{opacity:.55}
+    .rally input[type=range]{width:min(100%,370px);accent-color:#70f8d9}
+    .rally details{font-size:14px;margin-top:10px}
+    .rally summary{cursor:pointer}
+    .rally details label{display:block;padding:8px 0}
+    .rally details input{accent-color:#70f8d9}
+    .rally p{margin:0;font-size:13px;color:#dbd5fe}
+    @media(orientation:landscape) and (max-height:540px){
+      .rally{display:grid;grid-template-columns:minmax(0,1fr) minmax(160px,32%);column-gap:8px;align-items:center}
+      .rally canvas{width:min(100%,calc((95dvh - 92px) * 1.333));grid-column:1;grid-row:1/5}
+      .rally .r-status,.rally .r-tools,.rally p,.rally details{grid-column:2;justify-content:center}
+      .rally .r-tools{gap:4px;margin:3px}
+      .rally button{font-size:13px;padding:6px 10px}
+      .rally details[open]{grid-column:1/-1}
+    }
+  </style>
+  <div class="r-status"><strong></strong><output aria-live="polite"></output></div>
+  <canvas width="960" height="720" tabindex="0" aria-label="Rally court. Drag or use left and right arrows. Space pauses and resumes."></canvas>
+  <div class="r-tools"><button data-play>Take turn</button><button data-practice>Practice</button>
+    <button data-pause>Pause</button><button data-tick>Next tick</button><button data-end>Pass</button>
+    <button data-replay>Replay</button><input type="range" min="0" value="0" aria-label="Replay position" hidden></div>
+  <p>Drag or use ← → to return the ball. Aim through the mint hoop for +4.</p>
+  <details><summary>Recordings</summary>
+  <button data-clear>Clear local replay</button>
+  <div data-cloud hidden><label><input type="checkbox"> Back up future runs privately on this account</label>
+  <p>Includes controls, settings and game states. This court uses self-reported scores.</p>
+  <button data-restore>Restore latest</button> <button data-delete>Delete latest backup</button></div>
+  <small aria-live="polite">Full replay saved on this device after a run.</small></details>`
+  panel.appendChild(root)
+  const get=q=>root.querySelector(q)
+  const canvas=get('canvas'),c=canvas.getContext('2d')
+  c.scale(2,2)
+  const status=get('output'),score=get('strong'),play=get('[data-play]'),practice=get('[data-practice]')
+  const pause=get('[data-pause]'),tick=get('[data-tick]'),end=get('[data-end]')
+  const review=get('[data-replay]'),seek=get('input')
+  const details=get('details'),consent=get('input[type=checkbox]'),clear=get('[data-clear]')
+  const message=get('small'),restore=get('[data-restore]'),remove=get('[data-delete]')
+  const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
+  const p=api.player
+  const slot='rally.latest.'+(p.id||'visitor')
+  let run=null, viewer=null, record=api.local?.(slot,null)
+  let archive,closed=false,busy=false
+  const preference=()=> 'rally.backup.'+archive.owner
+  async function transfer(task) {
+    if (busy || !archive) return
+    busy=true
+    restore.disabled=remove.disabled=true
+    message.textContent='Checking private storage…'
+    try {message.textContent=await task()}
+    catch(error){message.textContent=error.message||'Backup unavailable'}
+    finally {busy=restore.disabled=remove.disabled=false}
+  }
+  if (!watch && sdk.replayArchive) sdk.replayArchive().then(a=>{
+    if (closed||!a) return
+    archive=a
+    consent.checked=api.local(preference(),false)===true
+    get('[data-cloud]').hidden=false
+  }).catch(()=>{message.textContent='Private storage unavailable. Local replay only.'})
+  consent.onchange=()=>api.save(preference(),consent.checked)
+  clear.onclick=()=>{
+    record=null
+    api.save(slot,null)
+    message.textContent='Local replay cleared'
+    update()
+  }
+  restore.onclick=()=>transfer(async()=>{
+    const restored=await archive.latest(rallyGame)
+    if (!restored) return 'No backup available'
+    if (closed||playing()||viewer) return 'Finish playing before restoring'
+    record=restored
+    api.save(slot,record)
+    update()
+    return 'Latest verified replay restored'
+  })
+  remove.onclick=()=>transfer(async()=>{
+    if (!confirm('Delete the latest private Rally backup?')) return 'Backup kept'
+    return await archive.removeLatest(rallyGame) ? 'Latest backup deleted' : 'No backup available'
+  })
+  p.game='rally'
+  p.view=''
+  api.pose?.()
+  let room=api.read('rally',idle()),s=serve(),mode='idle',paused=false,dirty=true
+  let last=performance.now(),elapsed=0,job,offline=!api.online(),input={},priorInput=''
+  let prev,remote,remoteAt=0,remoteId='',shown='',previousFrame='',summary=''
+  const playing=()=>mode==='shared'||mode==='practice'
+  const active=()=>!!room.turn && room.until>Date.now()
+  const write=(action,extra={})=>{
+    api.log('rally',{game:'rally',kind:'rally',version:'1',mode,action,tick:s.tick,seed:s.seed,
+      score:s.score,paused,button:snapshot(s,paused).slice(1,-1).replaceAll(',',':'),...extra})
+  }
+  function update() {
+    dirty=false
+    const connected=api.online(), player=api.people().find(q=>q.id===room.turn)
+    const team=room.side==='a' ? 'Jade' : 'Rose'
+    score.textContent='Jade '+room.a+' · Rose '+room.b
+    const seconds=Math.max(0,Math.ceil((room.until-Date.now())/1000))
+    let text
+    if (playing()) text=mode==='practice' ? 'Practice'+(offline ? ' *' : '') : team+' · '+seconds+'s to pass'
+    else if (!connected) text=summary||'Offline *'
+    else if (active()) text=(player?.name || team)+' · '+seconds+'s'
+    else if (room.round===6) text=room.a===room.b ? 'Draw' : (room.a>room.b ? 'Jade' : 'Rose')+' wins'
+    else text=summary || (watch ? 'Waiting for players' : team+' · turn '+(room.round+1)+'/6')
+    if (!viewer && status.textContent!==text) status.textContent=text
+    play.hidden=watch||playing()||!!viewer
+    play.disabled=!connected||active()
+    play.textContent=room.round===6 ? 'New match' : 'Play '+team
+    practice.hidden=watch||mode==='shared'||!!viewer
+    practice.textContent=mode==='practice' ? 'Restart' : 'Practice'
+    tick.hidden=!playing()||!paused
+    pause.hidden=end.hidden=!playing()
+    pause.textContent=paused ? 'Resume' : 'Pause'
+    end.textContent=mode==='shared' ? 'Pass' : 'Finish'
+    review.hidden=watch||playing()||!record
+    details.hidden=watch||playing()||!!viewer
+    clear.disabled=!record
+    review.textContent=viewer ? 'Exit replay' : 'Replay'
+    seek.hidden=!viewer
+    if (viewer) {
+      pause.hidden=tick.hidden=true
+      end.hidden=false
+      end.textContent=viewer.playing ? 'Pause replay' : 'Play replay'
+      status.textContent='Replay · '+(viewer.frame.offline ? '* ' : '')+viewer.frame.type
+    }
+  }
+  function finish(reason) {
+    if (!playing()) return
+    const next=mode==='shared' && api.online() && release(room,p.id,Date.now(),s.score)
+    write(reason)
+    write('end')
+    run.end()
+    record=run.export()
+    try { api.save?.(slot,record) } catch { api.say('Replay available until you leave') }
+    if (archive && consent.checked && api.local(preference(),false)===true) {
+      const completed=record
+      if (busy) message.textContent='Storage busy. Latest replay is local.'
+      else transfer(async()=>{
+        await archive.save(rallyGame,completed)
+        return 'Private replay saved'
+      })
+    }
+    summary='Score '+s.score+(offline ? ' *' : '')
+    mode='done'
+    paused=false
+    p.view=''
+    if (next) api.write('rally',next)
+    dirty=true
+    update()
+  }
+  function start(shared) {
+    if (watch || mode==='shared') return
+    const restarting=playing() && !shared && run.frame.round<1
+    if (playing() && !restarting) finish('restart')
+    if (shared) {
+      const next=claim(room,p.id,Date.now())
+      if (!api.online()||!next||api.write('rally',next)===false) return
+      room=next
+    }
+    mode=shared ? 'shared' : 'practice'
+    offline=!api.online()||(restarting&&offline)
+    paused=false
+    summary=''
+    const seed=shared ? 17+Math.floor(room.round/2) : Math.floor(Math.random()*1000)
+    if (restarting) {
+      write('restart')
+      run.restart(seed)
+    } else {
+      run=sdk.createRun(rallyGame,{seed,settings:{hz:60,duration,mode},online:api.online})
+    }
+    s=run.state
+    input={}
+    priorInput=''
+    prev=remote=null
+    previousFrame=''
+    last=performance.now()
+    elapsed=0
+    write('start',{speed,ms:duration*1000/60})
+    write('settings',{speed,reducedMotion:reduced})
+    canvas.focus({preventScroll:true})
+    update()
+  }
+  function setPaused(next) {
+    if (!playing()||next===paused) return
+    paused=next
+    if (paused) run.pause()
+    else run.resume()
+    elapsed=0
+    write(paused ? 'pause' : 'resume')
+    update()
+  }
+  function step(manual=false) {
+    if (!playing()) return
+    const signature=input.target==null ? 'k'+(input.direction||0) : 'p'+input.target
+    if (signature!==priorInput) {
+      write('input',input.target==null ? {control:'keys',angle:input.direction||0} : {control:'pointer',power:input.target})
+      run.input(input.target==null ? {direction:input.direction||0} : {target:input.target})
+      priorInput=signature
+    }
+    const prev=s
+    s=manual ? run.nextTick() : run.tick()
+    if (manual || s.tick%15===0 || prev.score!==s.score || prev.lives!==s.lives)
+      write(manual ? 'tick' : 'frame')
+    if (prev.score!==s.score) api.sound(s.spark===s.tick ? 'goal' : 'kick')
+    if (over(s)) finish(s.lives ? 'time' : 'miss')
+  }
+  function render(t) {
+    const dt=clamp(t-last,0,100)
+    last=t
+    const online=api.online()
+    if (playing() && !online) offline=true
+    if (mode==='shared' && (!online||!active()||room.turn!==p.id)) {
+      mode='practice'
+      write('lease-lost')
+      api.say(online ? 'Turn ended · practice continues' : 'Offline · practice continues *')
+      dirty=true
+    }
+    if (dirty || Math.floor(t/250)!==Math.floor((t-dt)/250)) update()
+    if (viewer) {
+      job=requestAnimationFrame(render)
+      return
+    } else if (playing()) {
+      if (!paused) elapsed+=dt
+      while (playing() && elapsed>=1000/60) { elapsed-=1000/60; step() }
+      if (mode==='shared') p.view=snapshot(s,paused)
+      draw(c,s,paused ? 'Paused · '+s.tick : '',reduced)
+    } else if (active() && online) {
+      const q=api.people().find(q=>q.id===room.turn && q.game==='rally')
+      if (room.turn!==remoteId) {
+        remoteId=room.turn
+        previousFrame=''
+        prev=remote=null
+      }
+      if (q?.view && previousFrame!==q.view) {
+        previousFrame=q.view
+        prev=remote
+        remote=decode(q.view)
+        remoteAt=t
+      }
+      if (remote) draw(c,interpolate(prev,remote,clamp((t-remoteAt)/150,0,1)),remote.paused ? 'Paused' : '',reduced)
+      else draw(c,serve(),'Connecting…',reduced)
+    } else {
+      const caption=mode==='done' ? summary : watch ? 'Awaiting serve' : 'RALLY'
+      if (shown!==caption || dirty || remoteId) draw(c,s,caption,reduced)
+      shown=caption
+      remoteId=''
+    }
+    if (playing()||active()) shown=''
+    job=requestAnimationFrame(render)
+  }
+  const keys=new Set()
+  function steer(e) {
+    if (!playing() || !e.isPrimary) return
+    const rect=canvas.getBoundingClientRect()
+    input={target:clamp(Math.round(480*(e.clientX-rect.left)/rect.width),0,480)}
+  }
+  canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);steer(e)}
+  canvas.onpointermove=e=>{if (canvas.hasPointerCapture(e.pointerId)) steer(e)}
+  const key=e=>{
+    if (!playing()||!['ArrowLeft','ArrowRight','KeyA','KeyD','Space'].includes(e.code)) return
+    if (e.code==='Space' && e.target!==canvas) return
+    e.preventDefault()
+    e.stopPropagation()
+    if (e.code==='Space') {
+      if (e.type==='keydown'&&!e.repeat) setPaused(!paused)
+      return
+    }
+    if (e.type==='keydown') keys.add(e.code)
+    else keys.delete(e.code)
+    input={direction:Number(keys.has('ArrowRight')||keys.has('KeyD'))-Number(keys.has('ArrowLeft')||keys.has('KeyA'))}
+  }
+  const blur=()=>{keys.clear();input={};setPaused(true)}
+  window.addEventListener('keydown',key,true)
+  window.addEventListener('keyup',key,true)
+  window.addEventListener('blur',blur)
+  play.onclick=()=>start(true)
+  practice.onclick=()=>start(false)
+  pause.onclick=()=>setPaused(!paused)
+  tick.onclick=()=>{ if (paused) step(true) }
+  end.onclick=()=>{
+    if (!viewer) return finish('pass')
+    if (viewer.playing) viewer.pause()
+    else {
+      if (+seek.value===viewer.length-1) viewer.seek(0)
+      viewer.play()
+    }
+    update()
+  }
+  review.onclick=()=>{
+    if (viewer) {
+      viewer.close()
+      viewer=null
+      shown=''
+    } else if (record && !playing() && !watch) {
+      try {
+        viewer=sdk.replay(rallyGame,record)
+        seek.max=String(viewer.length-1)
+        viewer.watch(frame=>{
+          seek.value=String(frame.seq)
+          draw(c,frame.state,frame.mode==='ended' ? 'Final · '+frame.state.score :
+            frame.mode==='paused' ? 'Paused · '+frame.tick : '',reduced)
+        })
+        viewer.play()
+      } catch {record=null;viewer=null;api.say('This recording could not be verified')}
+    }
+    update()
+  }
+  seek.oninput=()=>{ viewer?.seek(+seek.value); update() }
+  api.watch('rally',state=>{ room=state||idle();dirty=true })
+  api.onClose(()=>{
+    closed=true
+    cancelAnimationFrame(job)
+    viewer?.close()
+    finish('leave')
+    p.game=''
+    p.view=''
+    api.pose?.()
+    window.removeEventListener('keydown',key,true)
+    window.removeEventListener('keyup',key,true)
+    window.removeEventListener('blur',blur)
+  })
+  update()
+  job=requestAnimationFrame(render)
+}

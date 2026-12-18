@@ -21,18 +21,20 @@ export function allowedEdit(key,value,base,revision,people) {
 }
 function profile(p) {
   const result={
-    name:safe(p.name,32)||'Visitor',color:/^#[a-f0-9]{6}$/i.test(p.color)?p.color:'#85daca',
+    name:safe(p.name,32)||'Visitor',color:typeof p.color==='string'&&/^#[a-f0-9]{6}$/i.test(p.color)?p.color:'#85daca',
     view:safe(p.view,200),game:safe(p.game,100),emote:safe(p.emote,32),
     drunk:Number.isFinite(p.drunk)?Math.max(0,Math.min(1,p.drunk)):0,
     jump:Number.isFinite(p.jump)?Math.max(0,Math.min(128,p.jump)):0
   }
-  if(typeof p.avatar==='string') result.avatar=safe(p.avatar,128)
-  else if(p.avatar&&typeof p.avatar==='object'&&!Array.isArray(p.avatar)) {
-    result.avatar=Object.fromEntries(Object.entries(p.avatar)
-      .filter(([k,v])=>/^[a-z][a-z0-9_]{0,23}$/i.test(k)&&!(k in Object.prototype)&&
-        (typeof v==='string'||typeof v==='boolean'||Number.isFinite(v)))
-      .slice(0,10).map(([k,v])=>[k,typeof v==='string'?safe(v,40):v]))
-  }
+  result.face=p.face===-1?-1:1
+  result.moving=p.moving===true
+  if(typeof p.avatar==='string') result.avatar=safe(p.avatar,192)
+  if(Number.isFinite(p.hue)) result.hue=Math.max(0,Math.min(360,p.hue))
+  if(typeof p.palette==='string'&&/^[a-z0-9_-]{1,32}$/i.test(p.palette)) result.palette=p.palette
+  // Keep room for position, lease and transport metadata inside socket attachments.
+  if(size(JSON.stringify(result))>1000) delete result.avatar
+  if(size(JSON.stringify(result))>1000) result.view=''
+  if(size(JSON.stringify(result))>1000) result.game=''
   return result
 }
 
@@ -93,7 +95,8 @@ function validFixture(k,v) {
   if(k==='music') return int(v,0,4)
   if(k==='tune') return typeof v==='string'&&(v===''||/^[.1-9]{16}$/.test(v))
   if(k==='fridge') return typeof v.open==='boolean'
-  if(k==='rally') return [v.a,v.b].every(n=>int(n,0,1e6))&&typeof v.turn==='string'&&v.turn.length<128
+  if(k==='rally') return [v.a,v.b].every(n=>int(n,0,1e6))&&typeof v.turn==='string'&&v.turn.length<128&&
+    int(v.round,0,6)&&['a','b'].includes(v.side)&&Number.isSafeInteger(v.until)
   if(k==='cards') return int(v.index,0,52)&&Array.isArray(v.deck)&&v.deck.length===52&&
     v.deck.every(n=>int(n,0,51))&&new Set(v.deck).size===52
   if(k==='pool') return balls(v.balls)&&(!v.shot||(balls(v.shot.from)&&
@@ -107,6 +110,17 @@ function validFixture(k,v) {
   return false
 }
 
+// The cooperative score is self-reported. Only the active side can change it.
+export function rallyTurn(previous,next,id,now) {
+  const old=(!previous||previous.round===6)?{side:'a',a:0,b:0,round:0,turn:'',until:0}:previous
+  if(old.turn&&old.until>now) {
+    const opposite=old.side==='a'?'b':'a'
+    return old.turn===id&&next.turn===''&&next.until===0&&next.side===opposite&&
+      next.round===old.round+1&&next[opposite]===old[opposite]&&next[old.side]>=old[old.side]
+  }
+  return next.turn===id&&next.until>now&&next.until<=now+45000&&
+    ['a','b','round','side'].every(k=>next[k]===old[k])
+}
 function station(s,walk) {
   if(!s||![s.x,s.y].every(n=>int(n,0,2147483647))||(s.x%4===3&&s.y%4===3)) return null
   const entry=!(s.x%4||s.y%4)
@@ -165,8 +179,8 @@ export class SuperWorld {
     }
   }
   record(actor,kind,payload) {
-    const [{seq}]=this.sql.exec('INSERT INTO events(at,actor,kind,payload) VALUES(?,?,?,?) RETURNING seq',
-      Date.now(),actor,kind,JSON.stringify(payload))
+    const [{seq}]=[...this.sql.exec('INSERT INTO events(at,actor,kind,payload) VALUES(?,?,?,?) RETURNING seq',
+      Date.now(),actor,kind,JSON.stringify(payload))]
     if(!(seq%512)) {
       this.sql.exec('DELETE FROM events WHERE seq<=?',seq-WINDOW)
       this.sql.exec('DELETE FROM anchors WHERE id IN (SELECT id FROM anchors WHERE updated<? LIMIT 512)',Date.now()-30*86400000)
@@ -221,6 +235,8 @@ export class SuperWorld {
       const before=this.state[k]??{rev:0}
       const error=allowedEdit(k,m.value,m.rev,before.rev,
         (k==='arcade'||k==='den')?[p,...this.people(ws)]:[])
+      if(!error&&k==='rally'&&!rallyTurn(before.value,m.value,p.id,now))
+        return send(ws,{type:'edit',key:k,...before,error:'Turn unavailable'})
       if(error) return send(ws,{type:'edit',key:k,...before,error})
       const next={rev:before.rev+1,value:m.value}
       this.ctx.storage.transactionSync(()=>{

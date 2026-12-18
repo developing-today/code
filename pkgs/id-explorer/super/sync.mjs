@@ -11,13 +11,14 @@ export function connect(api) {
   let last=performance.now(),seen=last,previous='',dirty=false
   let anchor=cache.anchor??{x:p.x,y:p.y,n:0},pending=[],n=anchor.n,overflow=false
   if(cache.anchor) Object.assign(p,{x:anchor.x,y:anchor.y})
-  function people(){return [...members.values()]}
+  let frozen
+  function people(){return [...(frozen?.members??members).values()]}
   function persist() {
     if(dirty) api.save('room.v1',{anchor,state,people:people()})
     dirty=false
   }
   const flush=setInterval(persist,2500)
-  function read(k,fallback) {return optimistic.get(k)??state[k]?.value??fallback}
+  function read(k,fallback) {return optimistic.get(k)??(frozen?.state??state)[k]?.value??fallback}
   function update(k) {
     for(const fn of watchers.get(k)??[]) fn(read(k))
     dirty=true
@@ -45,7 +46,8 @@ export function connect(api) {
       if(!send({type:'edit',key:k,rev,value})) return false
       optimistic.set(k,value)
     } else {
-      state[k]={rev:state[k]?.rev??0,value}
+      const local=frozen?.state??state
+      local[k]={rev:local[k]?.rev??0,value}
     }
     update(k)
     return true
@@ -55,7 +57,8 @@ export function connect(api) {
     return send({type:'chat',text})
   }
   const profile=()=>({
-    name:p.name,color:p.color,avatar:p.avatar,game:p.game?.id??p.game,
+    name:p.name,color:p.color,avatar:typeof p.avatar==='string'?p.avatar:undefined,
+    hue:p.hue,palette:p.palette,face:p.face,moving:p.moving,game:p.game?.id??p.game,
     view:p.view,emote:p.emote,drunk:Math.round((p.drunk||0)*10)/10,jump:Math.round(p.jump||0)
   })
   function pose() {
@@ -96,6 +99,8 @@ export function connect(api) {
   function reset(m) {
     if(recovering) return
     recovering=true
+    frozen={state:{...state},members:new Map(members)}
+    optimistic.clear()
     riding=false
     const owner=socket
     api.recover(()=>{
@@ -105,6 +110,9 @@ export function connect(api) {
       n=m.n
       acknowledge(m)
       overflow=recovering=false
+      const old=frozen?.state??{}
+      frozen=null
+      for(const k of new Set([...Object.keys(old),...Object.keys(state)])) update(k)
       last=performance.now()
       previous=''
     })
@@ -116,6 +124,7 @@ export function connect(api) {
     if(m.type==='welcome') {
       wait=750
       recovering=false
+      frozen=null
       const old=state
       state=m.state
       optimistic.clear()
@@ -130,17 +139,22 @@ export function connect(api) {
       if(overflow||(!same&&!committed&&pending.length)) return reset(initial)
       acknowledge(initial)
       if(!pending.length) Object.assign(p,{x:initial.x,y:initial.y})
-      else send({type:'pose',...profile(),points:pending})
+      else {
+        const packet={type:'pose',...profile(),points:pending}
+        if(new TextEncoder().encode(JSON.stringify(packet)).length>24576) return reset(initial)
+        send(packet)
+      }
       return
     }
     if(m.type==='recover') return reset(m)
     if(m.type==='ack') return acknowledge(m)
     if(m.type==='pose') members.set(m.player.id,m.player)
     if(m.type==='leave') members.delete(m.id)
-    if(m.type==='chat') api.message(m.player,m.text)
+    if(m.type==='chat'&&!recovering) api.message(m.player,m.text)
     if(m.type==='edit') {
       optimistic.delete(m.key)
       state[m.key]={rev:m.rev,value:m.value}
+      if(recovering) return
       if(m.error) api.say(m.error)
       update(m.key)
     }

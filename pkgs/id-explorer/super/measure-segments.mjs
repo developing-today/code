@@ -31,12 +31,13 @@ try {
     const sources=Math.floor(rows/128)
     const start=performance.now()
     db.exec(`PRAGMA cache_size=-65536;
-      CREATE TABLE edge(seq INTEGER PRIMARY KEY,src INTEGER NOT NULL,dst INTEGER NOT NULL);
-      CREATE INDEX forward ON edge(src,seq,dst);`)
+      CREATE TABLE edge(seq INTEGER PRIMARY KEY,src INTEGER NOT NULL,dst INTEGER NOT NULL);`)
     const insert=db.prepare(`WITH RECURSIVE batch(n) AS
       (VALUES(?) UNION ALL SELECT n+1 FROM batch WHERE n<?)
       INSERT INTO edge SELECT n,n%${sources},(n*17+5)%${sources} FROM batch`)
     for(let offset=0;offset<rows;offset+=100000) insert.run(offset,Math.min(rows,offset+100000)-1)
+    report.loadMs=elapsed(start)
+    db.exec('CREATE INDEX forward ON edge(src,seq,dst)')
     report.buildMs=elapsed(start)
     report.insertRowsPerSecond=rows*1000/report.buildMs
     report.fileBytes=statSync(path).size
@@ -61,6 +62,26 @@ try {
       }
     }
     report.page={plan,limit:25,milliseconds:percentiles(times),pagesPerSecond:samples*1000/times.reduce((a,b)=>a+b,0)}
+    const twoHop=db.prepare(`SELECT a.seq first,b.seq second,b.dst destination
+      FROM edge a JOIN edge b ON b.src=a.dst
+      WHERE a.src=? AND a.seq<? AND b.seq<a.seq
+      ORDER BY a.seq DESC,b.seq DESC LIMIT 25`)
+    const joins=[]
+    for(let i=0;i<samples;i++) {
+      const src=i*7927%sources,before=rows-i%89*sources
+      const begin=performance.now()
+      const page=twoHop.all(src,before)
+      joins.push(elapsed(begin))
+      const first=src+Math.floor((before-1-src)/sources)*sources,via=(first*17+5)%sources
+      assert.equal(page.length,25)
+      for(let j=0;j<page.length;j++) {
+        const second=via+(Math.floor((first-1-via)/sources)-j)*sources
+        assert.equal(page[j].first,first)
+        assert.equal(page[j].second,second)
+        assert.equal(page[j].destination,(second*17+5)%sources)
+      }
+    }
+    report.twoHop={limit:25,milliseconds:percentiles(joins)}
   } finally {db.close()}
 } finally {rmSync(temp,{recursive:true,force:true})}
 

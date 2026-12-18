@@ -19,6 +19,11 @@ test('Allowlist oracle • no ambient identity, keyboard text, credentials or ch
   assert.equal(events[3].action,'jump')
   assert.doesNotMatch(JSON.stringify(events),/secret|private|u-2222/)
   assert.deepEqual(sample('pose',{},p,1,100,false),{type:'pose',seq:1,at:100,offline:true,x:p.x,y:p.y})
+  assert.deepEqual(sample('input',{action:'stick',x:0.25,y:-1},p,2,110,true),
+    {type:'input',action:'stick',seq:2,at:110,offline:false,x:p.x,y:p.y,dx:0.25,dy:-1})
+  assert.equal(sample('settings',{key:'audio',value:false},p,3,120,true).enabled,false)
+  assert.equal(sample('input',{phase:'down',key:'w'},p,4,130,true).control,'w')
+  assert.equal(sample('input',{phase:'down',key:'secret'},p,5,140,true).control,undefined)
 })
 
 test('Order and integrity oracle • round trip every page size and reject mismatched cursor, sequence and cap',()=>{
