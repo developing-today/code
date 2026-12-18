@@ -142,3 +142,66 @@ test('oracle (PBT): quantizeSprite idempotency, slotCompatibility, and resolveTh
     }
   }
 })
+
+test('oracle: codec and binding refuse prototype keys, boxed Strings, sparse arrays, and non-objects', async () => {
+  const { validate } = await import('./codec.mjs')
+  for (const baseTheme of ['__proto__', 'constructor', 'toString', 'hasOwnProperty', 'valueOf']) {
+    const out = await resolveThemeManifest(catalog, { theme_id: 'fest', base_theme: baseTheme }, [])
+    assert.equal(out.base_theme, 'grove', baseTheme)
+  }
+
+  const protoOverrides = JSON.parse('{"__proto__":"hero","toString":"user/evil"}')
+  const protoResult = await resolveThemeManifest(
+    {
+      async resolve(key) {
+        return {
+          id,
+          sprite: {
+            ...sprite,
+            name: key,
+            slot: key === 'hero' ? '__proto__' : 'effect',
+            width: 2,
+            height: 2,
+            frames: [{ ms: 100, pixels: ['#15182f', '#fff9e4', '', '#ff000080'] }],
+          },
+        }
+      },
+    },
+    { theme_id: 'fest', slot_overrides: protoOverrides },
+    [
+      { slot: '__proto__', width: 2, height: 2, frames: 1 },
+      { slot: 'toString', width: 2, height: 2, frames: 1 },
+    ],
+  )
+  assert.equal(Object.getPrototypeOf(protoResult.resolved), Object.prototype)
+  assert.equal(Object.hasOwn(protoResult.resolved, '__proto__'), false)
+  assert.equal(Object.hasOwn(protoResult.skipped, '__proto__'), true)
+  assert.match(protoResult.skipped['__proto__'], /Invalid sprite/)
+  assert.equal(Object.hasOwn(protoResult.skipped, 'toString'), true)
+  assert.match(protoResult.skipped.toString, /Incompatible|Wrong sprite/)
+
+  const omitToString = await resolveThemeManifest(catalog, { theme_id: 'fest', slot_overrides: {} }, [
+    { slot: 'toString', width: 2, height: 2, frames: 1 },
+  ])
+  assert.deepEqual(omitToString.resolved, {})
+  assert.deepEqual(omitToString.skipped, {})
+
+  const boxed = await resolveThemeManifest(
+    catalog,
+    { theme_id: 'fest', slot_overrides: new String('xy'), item_names: new String('abc') },
+    [{ slot: '0', width: 2, height: 2, frames: 1 }],
+  )
+  assert.deepEqual(boxed.item_names, {})
+  assert.deepEqual(boxed.resolved, {})
+  assert.deepEqual(boxed.skipped, {})
+
+  const sparse = new Array(4)
+  sparse[0] = '#15182f'
+  const sparseSprite = { name: 'hero', slot: 'avatar', width: 2, height: 2, frames: [{ ms: 100, pixels: sparse }] }
+  assert.throws(() => validate(sparseSprite), /Invalid pixel data/)
+  assert.throws(() => quantizeSprite(sparseSprite), /Invalid pixel data/)
+  assert.throws(() => validate(null), /Invalid sprite object/)
+  assert.throws(() => validate({ ...sparseSprite, frames: [null] }), /Invalid sprite frame/)
+  await assert.rejects(() => bindSprite(catalog, null), /Invalid sprite request/)
+  await assert.rejects(() => resolveThemeManifest(catalog, new String('x'), []), /Invalid theme manifest/)
+})

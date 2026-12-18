@@ -105,9 +105,9 @@ async function open() {
     const record = source?.recording;
     const s = latest?.state || initial;
     const assisted = Boolean(s.next_tick_assisted);
-    const pauseBlocked = Boolean(source?.unrecordedPause) || (mode!=="menu" && unrecordedPause) || Boolean(s.paused) || ((s.round ?? 1) === 1 && (s.seq ?? s.tick) !== s.tick);
     const seedBlocked = (s.seed ?? 0) !== 0;
     const variantBlocked = (s.settings?.mode ?? "standard") !== "standard";
+    const pauseBlocked = Boolean(source?.unrecordedPause) || (mode!=="menu" && unrecordedPause) || Boolean(s.paused) || ((s.round ?? 1) === 1 && !seedBlocked && !variantBlocked && (s.seq ?? s.tick) !== s.tick);
     const caption = mode==="cloud" ? "Cloud room · Trust the server" :
       !local ? "Guest · Trust the inviting player" :
       mode==="menu" ? "Replay and trust" : "Pure game · Replay on this device";

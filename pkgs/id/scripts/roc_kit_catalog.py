@@ -11,6 +11,9 @@ GENERATED = {("id-sprites", "Gallery"): "packages/id-sprites/ensure-gallery.sh"}
 MATRIX_HOSTS = ("web", "world", "stdio", "native", "android")
 EXCLUDED_LEADERBOARD_IDS = frozenset({"pool", "super-backroom-pool"})
 APP_SLUG = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+RESERVED_PROTO_IDS = frozenset({
+    "__proto__", "constructor", "prototype", "toString", "valueOf", "hasOwnProperty",
+})
 KNOWN_PLATFORMS = frozenset({
     "roc-world", "roc-stdio", "roc-web-wasm", "roc-html",
     "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh",
@@ -335,7 +338,7 @@ def _valid_confined_relative_path(raw):
 
 
 def _valid_web_route(raw):
-    if not isinstance(raw, str) or not raw.startswith("/") or "?" in raw or "#" in raw:
+    if not isinstance(raw, str) or not raw.startswith("/") or "?" in raw or "#" in raw or "\x00" in raw:
         return False
     if any(ch.isspace() for ch in raw):
         return False
@@ -350,13 +353,20 @@ def _evaluate_app_manifest(manifest_path, receipts_index, selected_hosts):
     if not isinstance(app, dict):
         raise ValueError(f"{manifest_path}: missing [app] table")
     app_id = app.get("id")
-    if not isinstance(app_id, str) or not APP_SLUG.fullmatch(app_id):
+    if (
+        not isinstance(app_id, str)
+        or len(app_id) > 128
+        or not APP_SLUG.fullmatch(app_id)
+        or app_id in RESERVED_PROTO_IDS
+    ):
         raise ValueError(f"{manifest_path}: invalid app.id {app_id!r}")
     if app_id != folder.name:
         raise ValueError(f"{manifest_path}: app.id {app_id!r} != folder {folder.name!r}")
     name = app.get("name")
     if not isinstance(name, str) or not name.strip():
         raise ValueError(f"{manifest_path}: app.name must be non-empty")
+    if "purity" in app and app["purity"] not in ("pure", "impure"):
+        raise ValueError(f"{manifest_path}: app.purity must be pure or impure")
 
     program = data.get("program") if "program" in data else {}
     if not isinstance(program, dict):
@@ -383,6 +393,33 @@ def _evaluate_app_manifest(manifest_path, receipts_index, selected_hosts):
     if unknown_platforms:
         raise ValueError(f"{manifest_path}: unknown platforms {sorted(unknown_platforms)}")
 
+    if "default_surface" in platforms and platforms["default_surface"] not in ("screen", "semantic", "text"):
+        raise ValueError(f"{manifest_path}: platforms.default_surface must be screen, semantic, or text")
+    if "purity" in platforms and platforms["purity"] not in ("pure", "impure"):
+        raise ValueError(f"{manifest_path}: platforms.purity must be pure or impure")
+    if "line_mode" in platforms and not isinstance(platforms["line_mode"], bool):
+        raise ValueError(f"{manifest_path}: platforms.line_mode must be a boolean")
+    if "permissions" in platforms:
+        raw_perms = platforms["permissions"]
+        if (
+            not isinstance(raw_perms, list)
+            or len(raw_perms) > 64
+            or not all(
+                isinstance(item, str)
+                and bool(item)
+                and item == item.strip()
+                and "\x00" not in item
+                and "\n" not in item
+                and "\r" not in item
+                for item in raw_perms
+            )
+            or len(set(raw_perms)) != len(raw_perms)
+        ):
+            raise ValueError(f"{manifest_path}: platforms.permissions must be distinct non-empty strings")
+        permissions = list(raw_perms)
+    else:
+        permissions = []
+
     wasm_bundle = platforms.get("wasm_bundle")
     if "wasm_bundle" in platforms and not _valid_confined_relative_path(wasm_bundle):
         raise ValueError(f"{manifest_path}: platforms.wasm_bundle must be a non-empty relative path")
@@ -392,9 +429,23 @@ def _evaluate_app_manifest(manifest_path, receipts_index, selected_hosts):
         raise ValueError(f"{manifest_path}: [interfaces] must be a table")
     web_iface = interfaces.get("web") if "web" in interfaces else None
     cli_iface = interfaces.get("cli") if "cli" in interfaces else None
-    input_iface = interfaces.get("input") or {}
-    if not isinstance(input_iface, dict):
-        raise ValueError(f"{manifest_path}: [interfaces.input] must be a table")
+    if "input" in interfaces:
+        input_iface = interfaces["input"]
+        if not isinstance(input_iface, dict):
+            raise ValueError(f"{manifest_path}: [interfaces.input] must be a table")
+        for key, value in input_iface.items():
+            if (
+                key in RESERVED_PROTO_IDS
+                or not isinstance(value, list)
+                or len(value) > 64
+                or not all(
+                    isinstance(item, str) and "\x00" not in item and "\n" not in item and "\r" not in item
+                    for item in value
+                )
+            ):
+                raise ValueError(f"{manifest_path}: interfaces.input.{key} must be a list of strings")
+    else:
+        input_iface = {}
 
     if "web" in interfaces:
         if not isinstance(web_iface, dict):
@@ -410,7 +461,16 @@ def _evaluate_app_manifest(manifest_path, receipts_index, selected_hosts):
         if (
             not isinstance(raw_cmds, list)
             or not raw_cmds
-            or not all(isinstance(c, str) and bool(c.strip()) and c == c.strip() for c in raw_cmds)
+            or len(raw_cmds) > 128
+            or not all(
+                isinstance(c, str)
+                and bool(c.strip())
+                and c == c.strip()
+                and "\x00" not in c
+                and "\n" not in c
+                and "\r" not in c
+                for c in raw_cmds
+            )
             or len(set(raw_cmds)) != len(raw_cmds)
         ):
             raise ValueError(f"{manifest_path}: interfaces.cli.commands must be non-empty distinct strings")
@@ -496,8 +556,8 @@ def _evaluate_app_manifest(manifest_path, receipts_index, selected_hosts):
                     else "omits:program/main.roc" if has_core_layout
                     else f"program.kind:{kind}"
                 ),
-                "permissions": list(platforms.get("permissions") or []),
-                "purity": platforms.get("purity"),
+                "permissions": permissions,
+                "purity": platforms.get("purity") if "purity" in platforms else app.get("purity"),
                 "input_capabilities": {
                     "declared": input_iface.get("native", []),
                     "refused": ["pinch", "multi_touch"],

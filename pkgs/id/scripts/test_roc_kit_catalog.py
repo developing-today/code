@@ -399,6 +399,77 @@ package [Consumer] {
                     '[interfaces.cli]\ncommands = ["run"]\n'
                     '[platforms]\nsupported = "roc-world"\n'
                 ),
+                "bad-perm-int": (
+                    '[app]\nid = "bad-perm-int"\nname = "BadPermInt"\nversion = "0.1.0"\n'
+                    '[program]\nkind = "roc-world"\nsource = "program/"\n'
+                    '[platforms]\nsupported = ["roc-world"]\npermissions = 123\n'
+                ),
+                "bad-perm-str": (
+                    '[app]\nid = "bad-perm-str"\nname = "BadPermStr"\nversion = "0.1.0"\n'
+                    '[program]\nkind = "roc-world"\nsource = "program/"\n'
+                    '[platforms]\nsupported = ["roc-world"]\npermissions = "evil"\n'
+                ),
+                "bad-input-false": (
+                    '[app]\nid = "bad-input-false"\nname = "BadInputFalse"\nversion = "0.1.0"\n'
+                    '[program]\nkind = "roc-world"\nsource = "program/"\n'
+                    '[interfaces]\ninput = false\n'
+                    '[platforms]\nsupported = ["roc-world"]\n'
+                ),
+                "bad-input-val": (
+                    '[app]\nid = "bad-input-val"\nname = "BadInputVal"\nversion = "0.1.0"\n'
+                    '[program]\nkind = "roc-world"\nsource = "program/"\n'
+                    '[interfaces.input]\nweb = "evil"\n'
+                    '[platforms]\nsupported = ["roc-world"]\n'
+                ),
+                "bad-cli-nul": (
+                    '[app]\nid = "bad-cli-nul"\nname = "BadCliNul"\nversion = "0.1.0"\n'
+                    '[program]\nkind = "roc-world"\nsource = "program/"\n'
+                    '[interfaces.cli]\ncommands = ["a\\u0000b"]\n'
+                    '[platforms]\nsupported = ["roc-world"]\n'
+                ),
+                "bad-cli-nl": (
+                    '[app]\nid = "bad-cli-nl"\nname = "BadCliNl"\nversion = "0.1.0"\n'
+                    '[program]\nkind = "roc-world"\nsource = "program/"\n'
+                    '[interfaces.cli]\ncommands = ["a\\nb"]\n'
+                    '[platforms]\nsupported = ["roc-world"]\n'
+                ),
+                "bad-cli-129": (
+                    '[app]\nid = "bad-cli-129"\nname = "BadCli129"\nversion = "0.1.0"\n'
+                    '[program]\nkind = "roc-world"\nsource = "program/"\n'
+                    '[interfaces.cli]\ncommands = [' + ", ".join(f'"c{i}"' for i in range(129)) + ']\n'
+                    '[platforms]\nsupported = ["roc-world"]\n'
+                ),
+                "bad-route-nul": (
+                    '[app]\nid = "bad-route-nul"\nname = "BadRouteNul"\nversion = "0.1.0"\n'
+                    '[program]\nkind = "roc-world"\nsource = "program/"\n'
+                    '[interfaces.web]\nmode = "adapter"\nroute = "/a\\u0000b"\n'
+                    '[platforms]\nsupported = ["roc-world"]\n'
+                ),
+                "bad-surface": (
+                    '[app]\nid = "bad-surface"\nname = "BadSurface"\nversion = "0.1.0"\n'
+                    '[program]\nkind = "roc-world"\nsource = "program/"\n'
+                    '[platforms]\nsupported = ["roc-world"]\ndefault_surface = "bogus"\n'
+                ),
+                "bad-purity": (
+                    '[app]\nid = "bad-purity"\nname = "BadPurity"\nversion = "0.1.0"\n'
+                    '[program]\nkind = "roc-world"\nsource = "program/"\n'
+                    '[platforms]\nsupported = ["roc-world"]\npurity = "bogus"\n'
+                ),
+                "bad-linemode": (
+                    '[app]\nid = "bad-linemode"\nname = "BadLineMode"\nversion = "0.1.0"\n'
+                    '[program]\nkind = "roc-world"\nsource = "program/"\n'
+                    '[platforms]\nsupported = ["roc-world"]\nline_mode = "false"\n'
+                ),
+                "constructor": (
+                    '[app]\nid = "constructor"\nname = "Reserved"\nversion = "0.1.0"\n'
+                    '[program]\nkind = "roc-world"\nsource = "program/"\n'
+                    '[platforms]\nsupported = ["roc-world"]\n'
+                ),
+                "a" * 129: (
+                    '[app]\nid = "' + ("a" * 129) + '"\nname = "Long"\nversion = "0.1.0"\n'
+                    '[program]\nkind = "roc-world"\nsource = "program/"\n'
+                    '[platforms]\nsupported = ["roc-world"]\n'
+                ),
             }
             for slug, body in bad_cases.items():
                 with self.subTest(slug=slug):

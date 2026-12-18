@@ -157,6 +157,26 @@ const HAS_SEED_IDS = new Set([
 const HAS_SETTINGS_IDS = new Set(["pacifism"]);
 const HAS_PAUSE_NEXT_TICK_IDS = new Set();
 
+// Exact purity declarations extracted from checked-in pkgs/id/**/app.toml [platforms].purity.
+const IMPURE_IDS = new Set([
+  "ant-colony-sim", "asteroids", "bellhop-peak", "bricks", "bridge-builder",
+  "burrow-bell", "cal-personal", "cave-copter", "checkers", "chess",
+  "comet-rally", "core-graph", "crank-castle", "dockyard-dash", "domino-topple",
+  "drift-salvage", "falling-sand-lab", "file-explorer", "fish-tank-sim",
+  "gemini-viewer", "glass-orchard", "gopher-viewer", "gravity-slalom",
+  "honey-run", "html-viewer", "instagram", "irc", "jira", "lantern-karts",
+  "light-trails", "loomdeep", "lounge", "marble-roll", "maze-race",
+  "night-ferryman", "notebook", "notion", "obsidian", "orbit-arcade",
+  "orbit-sweep", "pacifism", "paddle-ball", "paper-comet",
+  "particle-playground", "phpbb", "pinball-table", "pinwheel-pier",
+  "pipe-puzzle", "rain-diver", "rhythm-lanes", "ribbon-rush", "river-crossing",
+  "sheets", "space-invaders", "sprite-studio", "ssh-viewer", "sticky-didit",
+  "switchback", "telnet-viewer", "territory", "tide-lines", "timers",
+  "tower-defense-grid", "traffic-flow-sim", "trio-drop", "tunnel-digger",
+  "twinstick-arena", "twitter", "vector-tank", "volt-vault",
+]);
+const UNSET_PURITY_IDS = new Set(["atlas-notes", "meeting-planner"]);
+
 export const WORLD_ONLY_APPS = [
   {
     id: "eights",
@@ -262,7 +282,8 @@ export const POOL_FIXTURES = [
   },
 ];
 
-const isPlainObject = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+const isPlainObject = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value) &&
+  (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
 
 function isConfinedRelativePath(raw) {
   if (typeof raw !== "string" || !raw || raw.trim() !== raw || raw.includes("\0")) return false;
@@ -288,9 +309,9 @@ export function isWorldOnlyManifest(raw) {
   const cli = raw.interfaces?.cli;
   return raw.program?.kind === "roc-world" &&
     Array.isArray(supported) && supported.length === 1 && supported[0] === "roc-world" &&
-    (wasmBundle === undefined || wasmBundle === null) &&
-    (web === undefined || web === null) &&
-    (cli === undefined || cli === null);
+    wasmBundle === undefined &&
+    web === undefined &&
+    cli === undefined;
 }
 
 function resolveKnownEntryDefaults(entry) {
@@ -308,6 +329,7 @@ function resolveKnownEntryDefaults(entry) {
       cliCommands: entry.cliCommands ?? [],
       lineMode: entry.lineMode,
       surface: entry.surface ?? (programKind === "local-service" ? "html" : "text"),
+      purity: entry.purity ?? null,
       permissions: entry.permissions ?? [],
     };
   }
@@ -318,6 +340,13 @@ function resolveKnownEntryDefaults(entry) {
     const programKind = entry.programKind ?? (
       pkg.service ? "local-service" : (pkgSupported.includes("roc-world") ? "roc-world" : "roc-web-wasm")
     );
+    const purity = entry.purity !== undefined
+      ? entry.purity
+      : UNSET_PURITY_IDS.has(id)
+        ? null
+        : IMPURE_IDS.has(id)
+          ? "impure"
+          : "pure";
     return {
       id,
       kind,
@@ -328,6 +357,7 @@ function resolveKnownEntryDefaults(entry) {
       cliCommands: entry.cliCommands ?? CLI_COMMAND_MAP.get(id) ?? [],
       lineMode: entry.lineMode ?? !LINE_MODE_FALSE_IDS.has(id),
       surface: entry.surface ?? pkg.surface ?? (pkg.service ? "html" : "text"),
+      purity,
       permissions: entry.permissions ?? pkg.permissions ?? [],
     };
   }
@@ -342,6 +372,7 @@ function resolveKnownEntryDefaults(entry) {
       cliCommands: entry.cliCommands ?? [],
       lineMode: entry.lineMode ?? true,
       surface: entry.surface ?? "screen",
+      purity: entry.purity ?? "impure",
       permissions: entry.permissions ?? ["time.tick", "players"],
     };
   }
@@ -356,6 +387,7 @@ function resolveKnownEntryDefaults(entry) {
       cliCommands: entry.cliCommands ?? [],
       lineMode: entry.lineMode ?? false,
       surface: entry.surface ?? "library",
+      purity: entry.purity ?? null,
       permissions: entry.permissions ?? [],
     };
   }
@@ -370,6 +402,7 @@ function resolveKnownEntryDefaults(entry) {
       cliCommands: entry.cliCommands ?? [],
       lineMode: entry.lineMode ?? false,
       surface: entry.surface ?? "canvas",
+      purity: entry.purity ?? null,
       permissions: entry.permissions ?? [],
     };
   }
@@ -385,6 +418,7 @@ function resolveKnownEntryDefaults(entry) {
       cliCommands: entry.cliCommands ?? [],
       lineMode: entry.lineMode ?? false,
       surface: entry.surface ?? (hasCanvas ? "canvas" : "html"),
+      purity: entry.purity ?? null,
       permissions: entry.permissions ?? [],
     };
   }
@@ -399,6 +433,7 @@ function resolveKnownEntryDefaults(entry) {
     cliCommands: entry.cliCommands ?? [],
     lineMode: entry.lineMode ?? false,
     surface: entry.surface ?? entry.defaultSurface ?? (programKind === "local-service" ? "html" : "html"),
+    purity: entry.purity ?? null,
     permissions: entry.permissions ?? [],
   };
 }
@@ -434,8 +469,8 @@ export function hostCompatibility(entry) {
     declared: Boolean(hasWeb),
     supported: Boolean(hasWeb),
     status: hasWeb ? "supported" : "unsupported",
-    declarationSource: isWorldOnly ? "program.kind:roc-world-only" : hasWebWasm ? "platforms.supported:roc-web-wasm" : hasWeb ? "interfaces.web" : "omits:roc-web-wasm",
-    route: entry.route ?? (hasWeb && entry.launch ? entry.launch : null),
+    declarationSource: hasWebWasm ? "platforms.supported:roc-web-wasm" : hasWeb ? "interfaces.web" : "omits:roc-web-wasm",
+    route: entry.route || (hasWeb && entry.launch ? entry.launch : null),
     offlineHtml: Boolean(entry.asset),
     inputCapabilities: { declared: entry.inputCapabilities?.web ?? [], refused: webRefused },
     evidenceBasis: "manifest-declaration",
@@ -447,7 +482,7 @@ export function hostCompatibility(entry) {
     status: hasWorld ? "supported" : "unsupported",
     declarationSource: hasWorld ? "platforms.supported:roc-world" : `program.kind:${programKind}`,
     permissions: resolved.permissions,
-    purity: entry.purity ?? "pure",
+    purity: resolved.purity ?? null,
     inputCapabilities: { declared: entry.inputCapabilities?.native ?? [], refused: ["pinch", "multi_touch"] },
     evidenceBasis: "manifest-declaration",
   };
@@ -565,7 +600,7 @@ export function discoverApp(entry) {
     asset: entry.asset ?? null,
     filename: entry.filename ?? null,
     surface: resolved.surface,
-    purity: entry.purity ?? "pure",
+    purity: resolved.purity ?? null,
     permissions: resolved.permissions,
     capabilities: {
       required: entry.required ?? [],
@@ -616,19 +651,42 @@ export function discoverManifest(rawManifest, hints = {}) {
     check(new Set(platforms.supported).size === platforms.supported.length, "Duplicate platforms in platforms.supported");
     supportedPlatforms = [...platforms.supported];
   }
+  if (app.purity !== undefined) {
+    check(app.purity === "pure" || app.purity === "impure", "Invalid app.purity");
+  }
   let wasmBundle = null;
-  if (platforms.wasm_bundle !== undefined && platforms.wasm_bundle !== null) {
+  if (platforms.wasm_bundle !== undefined) {
     check(isConfinedRelativePath(platforms.wasm_bundle), "Invalid platforms.wasm_bundle");
     wasmBundle = platforms.wasm_bundle;
   }
-  if (platforms.default_surface !== undefined && platforms.default_surface !== null) {
+  if (platforms.default_surface !== undefined) {
     check(["screen", "semantic", "text"].includes(platforms.default_surface), "Invalid platforms.default_surface");
+  }
+  if (platforms.purity !== undefined) {
+    check(platforms.purity === "pure" || platforms.purity === "impure", "Invalid platforms.purity");
+  }
+  if (platforms.line_mode !== undefined) {
+    check(typeof platforms.line_mode === "boolean", "Invalid platforms.line_mode");
+  }
+  const lineMode = platforms.line_mode ?? false;
+  let permissions = [];
+  if (platforms.permissions !== undefined) {
+    check(Array.isArray(platforms.permissions) && platforms.permissions.length <= 64, "Invalid platforms.permissions");
+    for (const perm of platforms.permissions) {
+      check(
+        typeof perm === "string" && perm.length > 0 && perm.trim() === perm &&
+        !perm.includes("\0") && !perm.includes("\n") && !perm.includes("\r"),
+        "Invalid permission in platforms.permissions",
+      );
+    }
+    check(new Set(platforms.permissions).size === platforms.permissions.length, "Duplicate permission in platforms.permissions");
+    permissions = [...platforms.permissions];
   }
 
   if (rawManifest.interfaces !== undefined) check(isPlainObject(rawManifest.interfaces), "Invalid interfaces");
   const interfaces = rawManifest.interfaces ?? {};
-  const hasWeb = interfaces.web !== undefined && interfaces.web !== null;
-  const hasCli = interfaces.cli !== undefined && interfaces.cli !== null;
+  const hasWeb = interfaces.web !== undefined;
+  const hasCli = interfaces.cli !== undefined;
   if (hasWeb) {
     check(isPlainObject(interfaces.web), "Invalid interfaces.web");
     check(["adapter", "direct"].includes(interfaces.web.mode), "Invalid interfaces.web.mode");
@@ -640,10 +698,29 @@ export function discoverManifest(rawManifest, hints = {}) {
     const cmds = interfaces.cli.commands;
     check(Array.isArray(cmds) && cmds.length > 0 && cmds.length <= 128, "Invalid interfaces.cli.commands");
     for (const cmd of cmds) {
-      check(typeof cmd === "string" && cmd.trim() === cmd && cmd.length > 0 && !cmd.includes("\0"), "Invalid command in interfaces.cli.commands");
+      check(
+        typeof cmd === "string" && cmd.trim() === cmd && cmd.length > 0 &&
+        !cmd.includes("\0") && !cmd.includes("\n") && !cmd.includes("\r"),
+        "Invalid command in interfaces.cli.commands",
+      );
     }
     check(new Set(cmds).size === cmds.length, "Duplicate command in interfaces.cli.commands");
     cliCommands = [...cmds];
+  }
+  const inputCapabilities = Object.create(null);
+  if (interfaces.input !== undefined) {
+    check(isPlainObject(interfaces.input), "Invalid interfaces.input");
+    for (const [key, value] of Object.entries(interfaces.input)) {
+      check(!RESERVED_PROTO_IDS.has(key), "Invalid key in interfaces.input");
+      check(Array.isArray(value) && value.length <= 64, "Invalid interfaces.input entry");
+      for (const item of value) {
+        check(
+          typeof item === "string" && !item.includes("\0") && !item.includes("\n") && !item.includes("\r"),
+          "Invalid interfaces.input value",
+        );
+      }
+      inputCapabilities[key] = [...value];
+    }
   }
 
   const worldOnly = isWorldOnlyManifest(rawManifest);
@@ -665,14 +742,14 @@ export function discoverManifest(rawManifest, hints = {}) {
     hasWebInterface: hasWeb,
     hasCliInterface: hasCli,
     webContextMenu: interfaces.web?.context_menu ?? null,
-    route: interfaces.web?.route ?? "",
+    route: interfaces.web?.route ?? null,
     launch: interfaces.web?.route ?? "",
     cliCommands,
-    lineMode: Boolean(platforms.line_mode),
+    lineMode,
     surface: platforms.default_surface ?? (programKind === "local-service" ? "html" : "text"),
-    purity: platforms.purity ?? app.purity ?? "pure",
-    permissions: Array.isArray(platforms.permissions) ? platforms.permissions : [],
-    inputCapabilities: isPlainObject(interfaces.input) ? interfaces.input : {},
+    purity: platforms.purity ?? app.purity ?? null,
+    permissions,
+    inputCapabilities,
     hasAppResult: hints.hasAppResult,
     resultKind: hints.resultKind,
     hasSeed: hints.hasSeed,

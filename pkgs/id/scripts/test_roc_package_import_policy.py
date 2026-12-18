@@ -137,7 +137,7 @@ class PackageImportPolicy(unittest.TestCase):
         report = json.loads(out.getvalue())
         self.assertEqual(report["violations"], [])
 
-        # Regression oracle: removing the zero-dependency header fails the policy check.
+        # Regression oracle: removing the zero-dependency header causes inspect_packages() to classify id-sim-sdk as "unclassified".
         self.write("id-sim-sdk", "package.roc", "## Independent structures.\npackage [Sim] {}\n")
         reg_rows, reg_err = inspect_packages(self.root)
         self.assertEqual(reg_err, [])

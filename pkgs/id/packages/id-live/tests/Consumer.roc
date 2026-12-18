@@ -196,7 +196,7 @@ expect match (
     _ => Bool.False
 }
 
-# Oracle (MBT): TickLoop enforces Playing vs Paused vs Ended invariants, preserves rev on restart,
+# Oracle: TickLoop enforces Playing vs Paused vs Ended invariants, preserves rev on restart,
 # and marks next_tick_assisted only after step_next_tick.
 expect {
     s0 = TickLoop.start(99, Bool.False)
@@ -293,6 +293,7 @@ LoopOracle : {
     assisted : Bool,
     adjusted : Bool,
     offline : Bool,
+    initial_seed : U64,
 }
 
 tickloop_matches_oracle : TickLoop.State, LoopOracle -> Bool
@@ -306,6 +307,7 @@ tickloop_matches_oracle = |actual, model| {
         actual.next_tick_assisted == model.assisted and
         actual.adjusted == model.adjusted and
         actual.offline == model.offline and
+        actual.seed.initial == model.initial_seed and
         Str.contains(TickLoop.encode_state_json(actual), "\"run_schema\":\"id.run/v1\"") and
         Str.contains(TickLoop.encode_event_json(actual, "tick"), "\"tick\":${U64.to_str(model.tick)}")
 }
@@ -361,8 +363,8 @@ tickloop_mbt_loop = |state, model, rng, remaining| {
             6 => {
                 next_seed = draw.value % 65536
                 match (TickLoop.restart(state, next_seed), model.mode) {
-                    (Ok(ns), Playing) => Ok({ state: ns, model: { ..model, mode: Playing, last_step: Init, tick: 0, seq: model.seq + 1, round: model.round + 1, adjusted: Bool.True } })
-                    (Ok(ns), Paused) => Ok({ state: ns, model: { ..model, mode: Playing, last_step: Init, tick: 0, seq: model.seq + 1, round: model.round + 1, adjusted: Bool.True } })
+                    (Ok(ns), Playing) => Ok({ state: ns, model: { ..model, mode: Playing, last_step: Init, tick: 0, seq: model.seq + 1, round: model.round + 1, adjusted: Bool.True, initial_seed: next_seed } })
+                    (Ok(ns), Paused) => Ok({ state: ns, model: { ..model, mode: Playing, last_step: Init, tick: 0, seq: model.seq + 1, round: model.round + 1, adjusted: Bool.True, initial_seed: next_seed } })
                     (Err(AlreadyEnded), Ended) => Ok({ state, model })
                     _ => Err(Mismatch)
                 }
@@ -399,6 +401,7 @@ expect {
         assisted: Bool.False,
         adjusted: Bool.False,
         offline: Bool.False,
+        initial_seed: 42,
     }
     tickloop_mbt_loop(init_state, init_model, Seed.from_u64(9001), 120)
 }

@@ -34,7 +34,12 @@ def new_destination(raw):
     path = nonempty_path(raw)
     if raw != raw.strip():
         raise argparse.ArgumentTypeError("destination must not have leading or trailing whitespace")
-    raw_parts = [part for part in raw.replace("\\", "/").split("/") if part]
+    if os.sep == "/" and "\\" in raw:
+        raise argparse.ArgumentTypeError(
+            "use a lower-kebab-case app directory of at most 55 characters, e.g. my-notes"
+        )
+    parts_src = raw if os.sep == "/" else raw.replace("\\", "/")
+    raw_parts = [part for part in parts_src.split("/") if part]
     if not raw_parts or raw_parts[-1] in (".", ".."):
         raise argparse.ArgumentTypeError(
             "use a lower-kebab-case app directory of at most 55 characters, e.g. my-notes"
@@ -44,6 +49,17 @@ def new_destination(raw):
         raise argparse.ArgumentTypeError(
             "use a lower-kebab-case app directory of at most 55 characters, e.g. my-notes"
         )
+    return path
+
+
+def bundle_destination(raw):
+    path = nonempty_path(raw)
+    if raw != raw.strip():
+        raise argparse.ArgumentTypeError("destination must not have leading or trailing whitespace")
+    parts_src = raw if os.sep == "/" else raw.replace("\\", "/")
+    raw_parts = [part for part in parts_src.split("/") if part]
+    if not raw_parts or raw_parts[-1] in (".", ".."):
+        raise argparse.ArgumentTypeError("bundle destination must not end in '.' or '..'")
     return path
 
 
@@ -91,7 +107,7 @@ def parse_args(argv=None):
                               help="validate arguments and print planned files without writing")
 
     bundle_cmd = commands.add_parser("bundle", help="copy packages with their local dependencies", allow_abbrev=False)
-    bundle_cmd.add_argument("destination", type=nonempty_path)
+    bundle_cmd.add_argument("destination", type=bundle_destination)
     bundle_cmd.add_argument("--package", choices=PACKAGES, type=lambda name: name.removeprefix("id-"),
                             action="append", help="e.g. runtime or id-runtime. Repeat to select several, defaults to all")
     bundle_cmd.add_argument("--dry-run", action="store_true",

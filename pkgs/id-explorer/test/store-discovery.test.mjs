@@ -127,8 +127,12 @@ test("oracle: every checked-in app.toml agrees 100% with roc-kit.py matrix acros
     assert.equal(js.worldOnly, py.world_only, `${id}.worldOnly`);
     assert.equal(js.programKind, py.program_kind, `${id}.programKind`);
     assert.equal(js.surface, py.default_surface ?? "html", `${id}.surface`);
+    assert.equal(js.purity, py.hosts.world.purity, `${id}.purity`);
+    assert.equal(js.hosts.world.purity, py.hosts.world.purity, `${id}.hosts.world.purity`);
+    assert.equal(js.hosts.web.route, py.hosts.web.route, `${id}.hosts.web.route`);
     for (const host of HOST_TARGETS) {
       assert.equal(js.hosts[host].status, py.hosts[host].status, `${id}.hosts.${host}.status`);
+      assert.equal(js.hosts[host].declarationSource, py.hosts[host].declaration_source, `${id}.hosts.${host}.declarationSource`);
     }
     assert.deepEqual(js.hosts.stdio.cliCommands, py.hosts.stdio.cli_commands, `${id}.cliCommands`);
     assert.equal(js.hosts.stdio.lineMode, py.hosts.stdio.line_mode, `${id}.lineMode`);
@@ -142,6 +146,18 @@ test("oracle: every checked-in app.toml agrees 100% with roc-kit.py matrix acros
     assert.equal(js.leaderboardSupport.reason, py.leaderboard_exclusion_reason, `${id}.leaderboardSupport.reason`);
   }
 
+  for (const impureId of ["ant-colony-sim", "asteroids", "irc", "phpbb", "ssh-viewer"]) {
+    assert.equal(byId.get(impureId).purity, "impure", `${impureId}.purity`);
+    assert.equal(byId.get(impureId).hosts.world.purity, "impure", `${impureId}.hosts.world.purity`);
+  }
+  for (const unsetId of ["atlas-notes", "meeting-planner"]) {
+    assert.equal(byId.get(unsetId).purity, null, `${unsetId}.purity`);
+    assert.equal(byId.get(unsetId).hosts.world.purity, null, `${unsetId}.hosts.world.purity`);
+  }
+  for (const worldOnlyId of ["eights", "harbor-hex"]) {
+    assert.equal(byId.get(worldOnlyId).hosts.web.route, null, `${worldOnlyId}.hosts.web.route`);
+    assert.equal(byId.get(worldOnlyId).hosts.web.declarationSource, "omits:roc-web-wasm", `${worldOnlyId}.hosts.web.declarationSource`);
+  }
   for (const completionId of ["ant-colony-sim", "burrow", "cells", "chip8", "colony", "cloud-cobbler"]) {
     assert.equal(byId.get(completionId).runSupport.resultKind, "completion", completionId);
   }
@@ -174,10 +190,14 @@ test("oracle: discoverCatalog preserves 286 manifests and classifies non-package
     assert.ok(storeEntry, `discoverCatalog missing ${id}`);
     assert.equal(storeEntry.programKind, diskEntry.programKind, `${id}.programKind`);
     assert.equal(storeEntry.surface, diskEntry.surface, `${id}.surface`);
+    assert.equal(storeEntry.purity, diskEntry.purity, `${id}.purity`);
+    assert.equal(storeEntry.hosts.world.purity, diskEntry.hosts.world.purity, `${id}.hosts.world.purity`);
+    assert.equal(storeEntry.hosts.web.route, storeEntry.launch || null, `${id}.hosts.web.route`);
     assert.deepEqual(storeEntry.runSupport, diskEntry.runSupport, `${id}.runSupport`);
     assert.deepEqual(storeEntry.leaderboardSupport, diskEntry.leaderboardSupport, `${id}.leaderboardSupport`);
     for (const host of HOST_TARGETS) {
       assert.equal(storeEntry.hosts[host].status, diskEntry.hosts[host].status, `${id}.${host} status`);
+      assert.equal(storeEntry.hosts[host].declarationSource, diskEntry.hosts[host].declarationSource, `${id}.${host} declarationSource`);
     }
     assert.deepEqual(storeEntry.hosts.stdio.cliCommands, diskEntry.hosts.stdio.cliCommands, `${id}.cliCommands`);
     assert.equal(storeEntry.hosts.stdio.lineMode, diskEntry.hosts.stdio.lineMode, `${id}.lineMode`);
@@ -201,6 +221,8 @@ test("oracle: discoverCatalog preserves 286 manifests and classifies non-package
   const driftline = byId.get("driftline");
   assert.equal(driftline.programKind, "roc-world");
   assert.equal(driftline.surface, "screen");
+  assert.equal(driftline.purity, "impure");
+  assert.equal(driftline.hosts.world.purity, "impure");
   assert.deepEqual(driftline.runSupport, {
     hasAppResult: true, resultKind: "score", hasSeed: true,
     hasSettings: true, hasPauseNextTick: true, hasSnapshotRestore: true,
@@ -302,6 +324,9 @@ test("oracle (MBT): 1,000-step ?discovery=1 state-machine driver preserves model
       const byId = new Map(body.apps.map(a => [a.id, a]));
       if (host) {
         assert.ok(body.apps.every(a => a.hosts[host].supported));
+        for (const [id, info] of modelReleases) {
+          assert.equal(byId.has(id), !info.hidden && host === "web", `host=${host} id=${id}`);
+        }
       } else {
         for (const [id, info] of modelReleases) {
           if (info.hidden) {
@@ -325,6 +350,14 @@ test("oracle (MBT): 1,000-step ?discovery=1 state-machine driver preserves model
       assert.equal(legacy.listings.some(x => Object.hasOwn(x, "runSupport") || Object.hasOwn(x, "hosts")), false);
       for (const [id, info] of modelReleases) {
         assert.equal(legacy.listings.some(x => x.id === id), !info.hidden);
+      }
+      for (const [alias, targetId] of modelAliases) {
+        const info = modelReleases.get(targetId);
+        if (info && !info.hidden) {
+          assert.equal(legacy.aliases[alias], targetId, `alias ${alias}`);
+        } else {
+          assert.equal(Object.hasOwn(legacy.aliases, alias), false, `hidden alias ${alias}`);
+        }
       }
     }
   }
@@ -376,12 +409,30 @@ test("oracle (PBT): manifest() and discoverManifest() reject invalid/poisoned sh
     { ...baseManifest, interfaces: { cli: { commands: "evil" } } },
     { ...baseManifest, interfaces: { cli: { commands: [] } } },
     { ...baseManifest, interfaces: { cli: { commands: [" run ", "run"] } } },
+    { ...baseManifest, platforms: { supported: ["roc-world"], purity: "bogus" } },
+    { ...baseManifest, app: { ...baseManifest.app, purity: "bogus" } },
+    { ...baseManifest, platforms: { supported: ["roc-world"], line_mode: "false" } },
+    { ...baseManifest, platforms: { supported: ["roc-world"], permissions: 123 } },
+    { ...baseManifest, platforms: { supported: ["roc-world"], permissions: "evil" } },
+    { ...baseManifest, platforms: { supported: ["roc-world"], permissions: ["a\nb"] } },
+    { ...baseManifest, platforms: { supported: ["roc-world"], permissions: ["dup", "dup"] } },
+    { ...baseManifest, platforms: { supported: ["roc-world"], default_surface: null } },
+    { ...baseManifest, platforms: { supported: ["roc-world"], wasm_bundle: null } },
+    { ...baseManifest, interfaces: { web: null } },
+    { ...baseManifest, interfaces: { cli: null } },
+    { ...baseManifest, interfaces: { input: "evil" } },
+    { ...baseManifest, interfaces: { input: false } },
+    { ...baseManifest, interfaces: { input: { web: "evil" } } },
+    { ...baseManifest, interfaces: { cli: { commands: ["a\nb"] } } },
   ]) {
     assert.throws(() => discoverManifest(badManifest), { status: 400 });
   }
   assert.equal(isWorldOnlyManifest({ ...baseManifest, platforms: { supported: ["roc-world"], wasm_bundle: "" } }), false);
+  assert.equal(isWorldOnlyManifest({ ...baseManifest, platforms: { supported: ["roc-world"], wasm_bundle: null } }), false);
   assert.equal(isWorldOnlyManifest({ ...baseManifest, interfaces: { web: {} } }), false);
+  assert.equal(isWorldOnlyManifest({ ...baseManifest, interfaces: { web: null } }), false);
   assert.equal(isWorldOnlyManifest({ ...baseManifest, interfaces: { cli: {} } }), false);
+  assert.equal(isWorldOnlyManifest({ ...baseManifest, interfaces: { cli: null } }), false);
 
   let state = 0x51a7f319;
   const nextRand = n => {

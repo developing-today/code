@@ -376,6 +376,13 @@ elif sys.argv[1] == "build":
             ("new", "sneaky/."),
             ("new", "sub/sneaky/.."),
             ("new", "sneaky/./"),
+            ("new", "sub\\my-app"),
+            ("new", "foo\\..\\my-app"),
+            ("bundle", "bdot/."),
+            ("bundle", "bdot/.."),
+            ("bundle", "bdot/./"),
+            ("bundle", "."),
+            ("bundle", ".."),
             ("build", ""),
             ("build", "pad", "--output", ""),
             ("matrix", "--app", ""),
@@ -391,6 +398,8 @@ elif sys.argv[1] == "build":
                 self.assertEqual(res.returncode, 2, res.stderr)
         self.assertFalse((self.root / "sneaky").exists())
         self.assertFalse((self.root / "sub").exists())
+        self.assertFalse((self.root / "sub\\my-app").exists())
+        self.assertFalse((self.root / "bdot").exists())
 
     def test_live_starter(self):
         # Oracle: the app ID, title, local dependencies and browser adapter

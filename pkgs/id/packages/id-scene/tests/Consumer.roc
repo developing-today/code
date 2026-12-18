@@ -393,7 +393,6 @@ expect match StepClock.create(100, 40, 5) {
                 refuse_play_while_paused = match StepClock.advance_play(c1, 240) {
                     Err(Paused) => Bool.True
                     Ok(_) => Bool.False
-                    Err(_) => Bool.False
                 }
                 match StepClock.step_next_tick(c1) {
                     Err(_) => Bool.False

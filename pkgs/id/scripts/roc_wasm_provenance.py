@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ARTIFACT = "module.wasm"
 RECEIPT = "provenance.json"
 HEX256 = re.compile(r"[0-9a-f]{64}")
+MEMORY_DIGITS = re.compile(r"[1-9][0-9]{0,9}")
 
 
 def digest(path):
@@ -130,6 +131,8 @@ def check(compiler, pin, bundle):
 
 
 def memory_value(text):
+    if not MEMORY_DIGITS.fullmatch(text):
+        raise argparse.ArgumentTypeError("Wasm memory must be in 1..4294967296 bytes")
     value = int(text)
     if not 0 < value <= 4 * 1024 ** 3:
         raise argparse.ArgumentTypeError("Wasm memory must be in 1..4294967296 bytes")

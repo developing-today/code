@@ -2,7 +2,7 @@
 // verifies the graph descriptor and blob before conversion to indexed ink.
 import { palettes } from './art.mjs'
 import { hashOf } from './assets.mjs'
-import { check, checkSlotCompatible, hex, range, validName, validate } from './codec.mjs'
+import { check, checkSlotCompatible, hex, isPlainObject, range, validName, validate } from './codec.mjs'
 
 const graphId = /^content\/raw-blake3-256\.[0-9a-f]{64}$/
 const ink = ['', ...palettes.grove]
@@ -32,6 +32,7 @@ export function quantizeSprite(sprite) {
 }
 
 export async function bindSprite(catalog, request) {
+  check(isPlainObject(request), 'Invalid sprite request')
   const {key,slot,width,height,frames} = request
   check(typeof key === 'string' && key.length <= 240,'Invalid sprite key')
   const pin = key.replace(/^sha256:/,'')
@@ -64,27 +65,30 @@ export function slotCompatibility(requests, candidates) {
   })
 }
 
+const setOwn = (target, key, value) => {
+  Object.defineProperty(target, key, { value, enumerable: true, writable: true, configurable: true })
+}
+
 export async function resolveThemeManifest(catalog, manifest, baseSlots) {
-  check(manifest && typeof manifest === 'object', 'Invalid theme manifest')
+  check(isPlainObject(manifest), 'Invalid theme manifest')
   check(typeof manifest.theme_id === 'string' && validName(manifest.theme_id), 'Invalid theme_id')
-  const overrides = manifest.slot_overrides && typeof manifest.slot_overrides === 'object' && !Array.isArray(manifest.slot_overrides)
-    ? manifest.slot_overrides : {}
+  const overrides = isPlainObject(manifest.slot_overrides) ? manifest.slot_overrides : {}
   const resolved = {}
   const skipped = {}
   for (const spec of baseSlots) {
     const key = Object.hasOwn(overrides, spec.slot) ? overrides[spec.slot] : undefined
     if (!key) continue
     try {
-      resolved[spec.slot] = await bindSprite(catalog, { ...spec, key })
+      setOwn(resolved, spec.slot, await bindSprite(catalog, { ...spec, key }))
     } catch (error) {
-      skipped[spec.slot] = error.message
+      setOwn(skipped, spec.slot, error.message)
     }
   }
   return {
     theme_id: manifest.theme_id,
-    base_theme: typeof manifest.base_theme === 'string' && palettes[manifest.base_theme] ? manifest.base_theme : 'grove',
-    item_names: manifest.item_names && typeof manifest.item_names === 'object' && !Array.isArray(manifest.item_names)
-      ? { ...manifest.item_names } : {},
+    base_theme: typeof manifest.base_theme === 'string' && Object.hasOwn(palettes, manifest.base_theme)
+      ? manifest.base_theme : 'grove',
+    item_names: isPlainObject(manifest.item_names) ? { ...manifest.item_names } : {},
     resolved,
     skipped,
   }

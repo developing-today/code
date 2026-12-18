@@ -80,7 +80,8 @@ snapshot_pbt_loop = |rng, remaining| {
         r2 = prng_step(r1)
         tick = r1 % 100000
         seed = SimSnapshot.mix_seed(r1, remaining)
-        values = [r1 % 997, r2 % 65535, (r1 + r2) % 1000000]
+        third = U64.plus_wrap(r1, r2) % 1000000
+        values = [r1 % 997, r2 % 65535, third]
         encoded = SimSnapshot.encode_envelope(tick, seed, values)
         rt_ok = match (SimSnapshot.decode_envelope(encoded), SimSnapshot.verify_envelope(encoded)) {
             (Ok(snap), Ok(Bool.True)) =>
@@ -92,11 +93,11 @@ snapshot_pbt_loop = |rng, remaining| {
             _ => Bool.False
         }
         wrong_sum = SimSnapshot.hex_u64(U64.bitwise_xor(SimSnapshot.checksum_u64s(values), 1))
-        tampered = "sim1|${U64.to_str(tick)}|${U64.to_str(seed)}|${wrong_sum}|${U64.to_str(r1 % 997)},${U64.to_str(r2 % 65535)},${U64.to_str((r1 + r2) % 1000000)}"
+        tampered = "sim1|${U64.to_str(tick)}|${U64.to_str(seed)}|${wrong_sum}|${U64.to_str(r1 % 997)},${U64.to_str(r2 % 65535)},${U64.to_str(third)}"
         noncanonical = "sim1|0${U64.to_str(tick)}|${U64.to_str(seed)}|${SimSnapshot.hex_u64(SimSnapshot.checksum_u64s(values))}|"
         tamper_ok = SimSnapshot.decode_envelope(tampered) == Err(ChecksumMismatch) and
             SimSnapshot.decode_envelope(noncanonical) == Err(InvalidFormat) and
-            SimSnapshot.checksum_u64s(values) != SimSnapshot.checksum_u64s([(r1 % 997) + 1, r2 % 65535, (r1 + r2) % 1000000])
+            SimSnapshot.checksum_u64s(values) != SimSnapshot.checksum_u64s([(r1 % 997) + 1, r2 % 65535, third])
         if rt_ok and tamper_ok and seed != 0 {
             snapshot_pbt_loop(r2, remaining - 1)
         } else {
