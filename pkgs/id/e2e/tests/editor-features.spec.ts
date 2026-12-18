@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
 
 /**
@@ -1802,5 +1803,63 @@ test.describe("Image Browser", () => {
     await expect(menubar).toBeVisible();
     // Check that the button text is present somewhere in the toolbar
     await expect(menubar.locator("text=🖼")).toBeVisible({ timeout: 5_000 });
+  });
+});
+
+test("editor downloads saved bytes, the unsaved buffer, and ProseMirror JSON separately", async ({ page, baseURL }) => {
+  const name = `menu-download-${Date.now()}.md`;
+  const original = "Original saved paragraph";
+  const current = "Unsaved editor paragraph";
+  const created = await page.request.post(`${baseURL}/api/new`, { data: { name } });
+  expect(created.ok()).toBeTruthy();
+  const { hash } = (await created.json()) as { hash: string };
+  const saved = await page.request.post(`${baseURL}/api/save`, {
+    data: {
+      doc_id: hash,
+      name,
+      doc: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: original }] }] },
+    },
+  });
+  expect(saved.ok()).toBeTruthy();
+
+  // Keep the edit unsaved, but do not stub any download or blob response.
+  await page.route("**/api/save", route => route.abort());
+  await page.goto(`/edit/${encodeURIComponent(name)}`);
+  await waitForEditorReady(page);
+  const editor = page.locator("#editor .ProseMirror");
+  await expect(editor).toHaveText(original);
+  await editor.fill(current);
+  await expect(editor).toHaveText(current);
+
+  const menu = page.locator("#download-menu");
+  const openMenu = async () => {
+    if (!(await menu.isVisible())) await page.locator("#download-btn").click();
+    await expect(menu).toBeVisible();
+  };
+  const getDownload = async (selector: string) => {
+    await openMenu();
+    const [download] = await Promise.all([page.waitForEvent("download"), menu.locator(selector).click()]);
+    const path = await download.path();
+    if (!path) throw new Error("no downloaded file");
+    return { name: download.suggestedFilename(), bytes: await readFile(path) };
+  };
+
+  await openMenu();
+  const savedHref = await menu.locator('[data-dl-action="saved"]').getAttribute("href");
+  expect(savedHref).toMatch(/^\/blob\/.+/);
+  const originalBlob = await page.request.get(`${baseURL}${savedHref}`);
+  expect(originalBlob.ok()).toBeTruthy();
+  const savedFile = await getDownload('[data-dl-action="saved"]');
+  expect(savedFile.name).toBe(name);
+  expect(savedFile.bytes).toEqual(await originalBlob.body());
+  expect(savedFile.bytes.toString().trimEnd()).toBe(original);
+
+  const raw = await getDownload('[data-dl-format="raw"]');
+  expect(raw.name).toBe(name);
+  expect(raw.bytes.toString().trimEnd()).toBe(current);
+  const json = await getDownload('[data-dl-format="json"]');
+  expect(json.name).toBe(`${name}.pm.json`);
+  expect(JSON.parse(json.bytes.toString())).toMatchObject({
+    type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: current }] }],
   });
 });
