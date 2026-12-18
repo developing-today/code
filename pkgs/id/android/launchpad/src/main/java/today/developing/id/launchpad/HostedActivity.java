@@ -57,9 +57,9 @@ public final class HostedActivity extends Activity {
     private GoogleSignIn signIn;
     static final String ACCOUNT = Catalog.STORE + "?account=1";
 
-    static void google(Context context) {
+    static void openAccount(Context context, boolean returning) {
         start(context, new Intent(context, HostedActivity.class)
-                .putExtra(PAGE, ACCOUNT).putExtra("google", true));
+                .putExtra(PAGE, ACCOUNT).putExtra("returning", returning));
     }
 
     public static boolean open(Context context, String url) {
@@ -131,9 +131,8 @@ public final class HostedActivity extends Activity {
         ViewerControls.action(bar, "Back", 1, this::back);
         Button account = ViewerControls.action(bar, "Sign in", 1.75f, this::account);
         account.setTextColor(0xff70e1c2);
-        badge = new AccountBadge(this, account, null);
+        badge = new AccountBadge(this, account);
         ViewerControls.action(bar, "Full", 1, () -> viewer.expand()).setContentDescription("Full screen");
-        ViewerControls.action(bar, "Browser", 1.45f, this::browser).setContentDescription("Open in browser");
         ViewerControls.action(bar, "More", 1, this::more);
         root.addView(bar, new LinearLayout.LayoutParams(-1, -2));
         loading = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
@@ -172,8 +171,8 @@ public final class HostedActivity extends Activity {
         });
         web.loadUrl(current);
         if (HostedLinks.player(current)) viewer.openPlayer();
-        if (state == null && ACCOUNT.equals(current) && getIntent().getBooleanExtra("google", false)) {
-            signIn.start();
+        if (state == null && ACCOUNT.equals(current) && getIntent().getBooleanExtra("returning", false)) {
+            signIn.offerReturning();
         }
     }
 
@@ -181,14 +180,14 @@ public final class HostedActivity extends Activity {
         if (web == null) return;
         leavePage(() -> {
             if (ACCOUNT.equals(getIntent().getStringExtra(PAGE))) web.loadUrl(ACCOUNT);
-            else open(this, ACCOUNT);
+            else badge.openAccount();
         });
     }
 
     private void more() {
         new AlertDialog.Builder(this).setTitle(badge.description())
                 .setItems(new String[]{"Share a public link", "My profile", "Pages", "Appearance",
-                        "View settings", "Sign-in help", "Close page"}, (dialog, which) -> {
+                        "View settings", "Sign-in help", "Open in browser", "Close page"}, (dialog, which) -> {
                     switch (which) {
                         case 0: share(); break;
                         case 1: open(this, HostedLinks.PROFILE); break;
@@ -196,7 +195,8 @@ public final class HostedActivity extends Activity {
                         case 3: open(this, HostedLinks.APPEARANCE); break;
                         case 4: viewer.settings(); break;
                         case 5: signInHelp(); break;
-                        case 6: leavePage(this::finish); break;
+                        case 6: browser(); break;
+                        case 7: leavePage(this::finish); break;
                     }
                 }).setNegativeButton("Cancel", null).show();
     }

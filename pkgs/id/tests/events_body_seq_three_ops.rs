@@ -10,9 +10,9 @@ use std::sync::{Arc, Mutex};
 use common::ingest::MemStorage;
 use ed25519_dalek::SigningKey;
 use id::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
-    Reauthorizer, OperationLedger,
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
+    OperationLedger, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
+    Reauthorizer,
 };
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
@@ -123,9 +123,33 @@ fn three_sequential_operations_commit_independently() {
     let e3 = carrier("alice", &alice, &ev3);
     let storage = MemStorage::default();
     let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
-    assert!(matches!(admission.admit_with_body(&mut store, op("op-1"), &e1, Some(b1), &ctx("alice"), 1_000).unwrap(), EventsAdmissionOutcome::Committed { ingest: Ingest::Accepted { .. }, .. }));
-    assert!(matches!(admission.admit_with_body(&mut store, op("op-2"), &e2, Some(b2), &ctx("alice"), 1_001).unwrap(), EventsAdmissionOutcome::Committed { ingest: Ingest::Accepted { .. }, .. }));
-    assert!(matches!(admission.admit_with_body(&mut store, op("op-3"), &e3, Some(b3), &ctx("alice"), 1_002).unwrap(), EventsAdmissionOutcome::Committed { ingest: Ingest::Accepted { .. }, .. }));
+    assert!(matches!(
+        admission
+            .admit_with_body(&mut store, op("op-1"), &e1, Some(b1), &ctx("alice"), 1_000)
+            .unwrap(),
+        EventsAdmissionOutcome::Committed {
+            ingest: Ingest::Accepted { .. },
+            ..
+        }
+    ));
+    assert!(matches!(
+        admission
+            .admit_with_body(&mut store, op("op-2"), &e2, Some(b2), &ctx("alice"), 1_001)
+            .unwrap(),
+        EventsAdmissionOutcome::Committed {
+            ingest: Ingest::Accepted { .. },
+            ..
+        }
+    ));
+    assert!(matches!(
+        admission
+            .admit_with_body(&mut store, op("op-3"), &e3, Some(b3), &ctx("alice"), 1_002)
+            .unwrap(),
+        EventsAdmissionOutcome::Committed {
+            ingest: Ingest::Accepted { .. },
+            ..
+        }
+    ));
     assert!(ledger.entry(&op("op-1")).is_some());
     assert!(ledger.entry(&op("op-2")).is_some());
     assert!(ledger.entry(&op("op-3")).is_some());

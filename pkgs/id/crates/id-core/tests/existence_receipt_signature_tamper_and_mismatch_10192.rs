@@ -6,7 +6,9 @@ use id_core::existence_receipt::{AckContext, AckError, Responder, verify};
 #[test]
 fn tampering_body_signature_or_responder_key_fails_verification() {
     let responder = Responder::new("r4", SigningKey::from_bytes(&[0x71; 32]), [0xee; 32]);
-    let other_key = SigningKey::from_bytes(&[0x72; 32]).verifying_key().to_bytes();
+    let other_key = SigningKey::from_bytes(&[0x72; 32])
+        .verifying_key()
+        .to_bytes();
     let ctx = AckContext {
         receipt_id: [1; 32],
         recipient_key: [2; 32],
@@ -33,5 +35,8 @@ fn tampering_body_signature_or_responder_key_fails_verification() {
 
     let mut swapped_key = signed;
     swapped_key.body.responder_key = other_key;
-    assert_eq!(verify(&swapped_key, 150).unwrap_err(), AckError::BadSignature);
+    assert_eq!(
+        verify(&swapped_key, 150).unwrap_err(),
+        AckError::BadSignature
+    );
 }

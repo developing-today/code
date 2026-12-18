@@ -46,7 +46,7 @@ function fixture(t) {
     assert.equal(result.status, 0, result.stderr);
     return result.stdout.trim();
   }
-  git("init", "--quiet", history);
+  git("init", "--quiet", "--initial-branch=main", history);
   function commit(file, body) {
     writeFileSync(join(history, file), body);
     git("-C", history, "add", file);
@@ -61,13 +61,16 @@ function fixture(t) {
   const a = make(commit("app", "first"));
   const b = make(commit("app", "second"));
   const docs = commit("README.md", "docs-only push");
+  git("-C", history, "switch", "--quiet", "--create", "side", base.revision);
+  const divergent = make(commit("app", "different release history"));
+  git("-C", history, "switch", "--quiet", "main");
 
   const output = join(root, "gate-output");
   const readback = join(root, "readback.json");
   let live = base;
   let alias = base.image;
 
-  function arrive(candidate, { unavailable = false, malformed = false } = {}) {
+  function arrive(candidate, { unavailable = false, malformed = false, unordered = false } = {}) {
     // Even a stale build can change a mutable tag before the publisher gate.
     alias = candidate.image;
     writeFileSync(output, "");
@@ -80,8 +83,9 @@ function fixture(t) {
         STUB_FETCH: 'globalThis.fetch = async url => { if (url !== "https://id-launchpad.developing-today.workers.dev/version") throw Error("unexpected request"); if (process.env.LIVE_RESPONSE === "unavailable") return new Response(null, {status:503}); return Response.json({version:process.env.LIVE_RESPONSE === "malformed" ? "not-a-sha" : process.env.LIVE}); };',
       },
     });
-    if (unavailable || malformed) {
+    if (unavailable || malformed || unordered) {
       assert.equal(result.status, 1, result.stderr);
+      if (unordered) assert.match(result.stdout, /Cannot establish release order/);
       assert.equal(readFileSync(output, "utf8"), "");
       return "blocked";
     }
@@ -104,7 +108,7 @@ function fixture(t) {
     assert.equal(result.status, status, result.stderr);
     return JSON.parse(result.stdout);
   }
-  return { a, b, docs, arrive, check };
+  return { a, b, docs, divergent, arrive, check };
 }
 
 test("first release remains eligible after a newer docs-only commit, then advances", t => {
@@ -147,4 +151,16 @@ test("the release gate refuses unavailable or malformed live revisions, then rec
   }
   assert.equal(arrive(b), "publish=true");
   assert.equal(check(b).match, true);
+});
+
+test("the automatic release gate refuses divergent history and allows an exact retry", t => {
+  const { b, divergent, arrive, check } = fixture(t);
+  assert.equal(arrive(b), "publish=true");
+  assert.equal(arrive(divergent, { unordered: true }), "blocked");
+  const unchanged = check(b);
+  assert.equal(unchanged.match, true);
+  assert.equal(unchanged.alias_matches_pinned_image, false);
+  assert.equal(arrive(b), "publish=true");
+  assert.equal(check(b).match, true);
+  assert.equal(check(b).alias_matches_pinned_image, true);
 });

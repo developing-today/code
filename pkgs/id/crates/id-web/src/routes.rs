@@ -20,9 +20,10 @@ use super::content_mode::{ContentMode, detect_mode, detect_mode_with_content, ge
 use super::markdown::prosemirror_to_markdown;
 use super::security::{self, WebSecurity};
 use super::templates::{
-    AssetUrls, hex_encode, render_binary_viewer, render_blocks, render_editor, render_editor_page,
-    render_file_list, render_file_list_content, render_main_page_wrapper, render_media_viewer,
-    render_page, render_peers, render_peers_content, render_settings,
+    AssetUrls, hex_encode, render_binary_viewer, render_blocks, render_editor, render_editor_mode,
+    render_editor_page, render_editor_page_mode, render_file_list, render_file_list_content,
+    render_main_page_wrapper, render_media_viewer, render_page, render_peers, render_peers_content,
+    render_settings,
 };
 use id_events::event_store::{Block, BlockKind};
 use id_store::tags::TagStore;
@@ -974,9 +975,22 @@ async fn file_by_name_handler(
         let escaped = html_escape_inline(&name);
         let err_html = format!("<p>File not found: {escaped}</p>");
         if is_partial {
-            return Html(render_editor("", &name, &err_html, ""));
+            return Html(render_editor_mode(
+                "",
+                &name,
+                &err_html,
+                "",
+                ContentMode::Plain,
+            ));
         }
-        return Html(render_editor_page("", &name, &err_html, "", &state.assets));
+        return Html(render_editor_page_mode(
+            "",
+            &name,
+            &err_html,
+            "",
+            ContentMode::Plain,
+            &state.assets,
+        ));
     };
 
     // Get file content bytes from store
@@ -1013,16 +1027,17 @@ async fn file_by_name_handler(
                         ))
                     }
                 }
-                _ => {
+                mode => {
                     let content = get_file_content_html(&bytes);
                     if is_partial {
-                        Html(render_editor(&name, &name, &content, &hash))
+                        Html(render_editor_mode(&name, &name, &content, &hash, mode))
                     } else {
-                        Html(render_editor_page(
+                        Html(render_editor_page_mode(
                             &name,
                             &name,
                             &content,
                             &hash,
+                            mode,
                             &state.assets,
                         ))
                     }
@@ -1031,13 +1046,20 @@ async fn file_by_name_handler(
         }
         Err(err_msg) => {
             if is_partial {
-                Html(render_editor(&name, &name, &err_msg, &hash))
-            } else {
-                Html(render_editor_page(
+                Html(render_editor_mode(
                     &name,
                     &name,
                     &err_msg,
                     &hash,
+                    ContentMode::Plain,
+                ))
+            } else {
+                Html(render_editor_page_mode(
+                    &name,
+                    &name,
+                    &err_msg,
+                    &hash,
+                    ContentMode::Plain,
                     &state.assets,
                 ))
             }

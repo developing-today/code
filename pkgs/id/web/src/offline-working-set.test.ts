@@ -50,12 +50,14 @@ describe("bounded offline working sets", () => {
       const ids = Array.from({ length: count }, (_, index) => `object-${index}`);
       const maxObjects = random(count + 1);
       const maxBytes = random(128);
-      const objects = ids.map((id): OfflineWorkingSetObject => ({
-        id,
-        authorization: random(5) === 0 ? "denied" : "granted",
-        locallyAvailable: random(4) !== 0,
-        bytes: random(40),
-      }));
+      const objects = ids.map(
+        (id): OfflineWorkingSetObject => ({
+          id,
+          authorization: random(5) === 0 ? "denied" : "granted",
+          locallyAvailable: random(4) !== 0,
+          bytes: random(40),
+        }),
+      );
       const request = { ids, maxObjects, maxBytes };
       const first = planOfflineWorkingSet(request, objects);
       const second = planOfflineWorkingSet(request, objects);
@@ -79,13 +81,10 @@ describe("bounded offline working sets", () => {
   it("rejects malformed limits and ambiguous object inventories", () => {
     expect(() => planOfflineWorkingSet({ ids: ["a"], maxObjects: -1, maxBytes: 1 }, [])).toThrow(RangeError);
     expect(() =>
-      planOfflineWorkingSet(
-        { ids: ["a"], maxObjects: 1, maxBytes: 1 },
-        [
-          { id: "a", authorization: "granted", locallyAvailable: true, bytes: 1 },
-          { id: "a", authorization: "denied", locallyAvailable: false, bytes: 0 },
-        ],
-      ),
+      planOfflineWorkingSet({ ids: ["a"], maxObjects: 1, maxBytes: 1 }, [
+        { id: "a", authorization: "granted", locallyAvailable: true, bytes: 1 },
+        { id: "a", authorization: "denied", locallyAvailable: false, bytes: 0 },
+      ]),
     ).toThrow(RangeError);
     expect(() => planOfflineWorkingSet({ ids: ["a", "a"], maxObjects: 1, maxBytes: 1 }, [])).toThrow(RangeError);
   });

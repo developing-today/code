@@ -46,6 +46,7 @@ import javax.net.ssl.HttpsURLConnection;
 /** Runs the same first-party Roc modules and player as the hosted store, with device-local saves. */
 public final class PlayerActivity extends Activity {
     private static final String APP = "offlineApp";
+    private static final String FULLSCREEN = "fullscreen";
     private static volatile Set<String> bundledIds;
     private static final String TRAIL = "offlineTrail";
     private final NotebookFiles files = new NotebookFiles(this);
@@ -218,7 +219,10 @@ public final class PlayerActivity extends Activity {
                 new OfflineBundleStore(getFilesDir())));
         player.setNetworkAvailable(false);
         player.loadUrl(OfflineAssets.page(id));
-        viewer.openPlayer();
+        // A saved fullscreen flag from before recreation wins over the
+        // start-full preference; with no saved state the preference decides.
+        viewer.restoreInitial(state != null && state.containsKey(FULLSCREEN)
+                ? state.getBoolean(FULLSCREEN) : null);
         if (Build.VERSION.SDK_INT >= 33)
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                     android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::back);
@@ -226,6 +230,7 @@ public final class PlayerActivity extends Activity {
 
     @Override protected void onSaveInstanceState(Bundle out) {
         out.putStringArrayList(TRAIL, history.snapshot());
+        out.putBoolean(FULLSCREEN, viewer != null && viewer.isFull());
         super.onSaveInstanceState(out);
     }
 

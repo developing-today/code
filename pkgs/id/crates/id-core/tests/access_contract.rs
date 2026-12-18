@@ -1,9 +1,4 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    missing_docs
-)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use id_core::access::{ALLOWED_NODES_FILE, AccessPolicy, parse_allowed_nodes};
 use iroh_base::SecretKey;

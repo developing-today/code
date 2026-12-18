@@ -64,7 +64,13 @@ fn thumbnail_enforces_ceilings_and_non_relaxing_authority() {
         eu.clone(),
         &key,
     );
-    let weak_enc_thumb = sign_blob(4, &vec![0xDDu8; 32], BlobEncryptionProfile::Plaintext, eu, &key);
+    let weak_enc_thumb = sign_blob(
+        4,
+        &vec![0xDDu8; 32],
+        BlobEncryptionProfile::Plaintext,
+        eu,
+        &key,
+    );
     let relaxed_res_thumb = sign_blob(
         5,
         &vec![0xEEu8; 32],
@@ -74,7 +80,13 @@ fn thumbnail_enforces_ceilings_and_non_relaxing_authority() {
     );
 
     let mut graph = BlobLineageGraph::new();
-    for item in [&source, &good_thumb, &oversized_thumb, &weak_enc_thumb, &relaxed_res_thumb] {
+    for item in [
+        &source,
+        &good_thumb,
+        &oversized_thumb,
+        &weak_enc_thumb,
+        &relaxed_res_thumb,
+    ] {
         graph.register(item).unwrap();
     }
 
@@ -82,25 +94,37 @@ fn thumbnail_enforces_ceilings_and_non_relaxing_authority() {
         graph.add_edge(BlobLineageEdge {
             from: good_thumb.id,
             to: source.id,
-            kind: BlobLineageKind::ThumbnailOf { max_decode_bytes: 32 },
+            kind: BlobLineageKind::ThumbnailOf {
+                max_decode_bytes: 32
+            },
         }),
-        Err(BlobObjectError::ThumbnailCeilingExceeded { preview_bytes: 64, limit_bytes: 32 })
+        Err(BlobObjectError::ThumbnailCeilingExceeded {
+            preview_bytes: 64,
+            limit_bytes: 32
+        })
     ));
 
     assert!(matches!(
         graph.add_edge(BlobLineageEdge {
             from: oversized_thumb.id,
             to: source.id,
-            kind: BlobLineageKind::ThumbnailOf { max_decode_bytes: 512 },
+            kind: BlobLineageKind::ThumbnailOf {
+                max_decode_bytes: 512
+            },
         }),
-        Err(BlobObjectError::ThumbnailCeilingExceeded { preview_bytes: 300, limit_bytes: 256 })
+        Err(BlobObjectError::ThumbnailCeilingExceeded {
+            preview_bytes: 300,
+            limit_bytes: 256
+        })
     ));
 
     assert!(matches!(
         graph.add_edge(BlobLineageEdge {
             from: weak_enc_thumb.id,
             to: source.id,
-            kind: BlobLineageKind::ThumbnailOf { max_decode_bytes: 128 },
+            kind: BlobLineageKind::ThumbnailOf {
+                max_decode_bytes: 128
+            },
         }),
         Err(BlobObjectError::ThumbnailAuthorityRelaxation(_))
     ));
@@ -109,7 +133,9 @@ fn thumbnail_enforces_ceilings_and_non_relaxing_authority() {
         graph.add_edge(BlobLineageEdge {
             from: relaxed_res_thumb.id,
             to: source.id,
-            kind: BlobLineageKind::ThumbnailOf { max_decode_bytes: 128 },
+            kind: BlobLineageKind::ThumbnailOf {
+                max_decode_bytes: 128
+            },
         }),
         Err(BlobObjectError::ThumbnailAuthorityRelaxation(_))
     ));
@@ -117,7 +143,9 @@ fn thumbnail_enforces_ceilings_and_non_relaxing_authority() {
     let ok_edge = BlobLineageEdge {
         from: good_thumb.id,
         to: source.id,
-        kind: BlobLineageKind::ThumbnailOf { max_decode_bytes: 128 },
+        kind: BlobLineageKind::ThumbnailOf {
+            max_decode_bytes: 128,
+        },
     };
     graph.add_edge(ok_edge.clone()).unwrap();
     assert_eq!(graph.thumbnails_of(&source.id), vec![ok_edge]);
@@ -149,15 +177,22 @@ fn caption_validation_and_error_classes() {
         graph.add_edge(BlobLineageEdge {
             from: cap.id,
             to: src.id,
-            kind: BlobLineageKind::CaptionFor { language: "BAD LANG".to_owned() },
+            kind: BlobLineageKind::CaptionFor {
+                language: "BAD LANG".to_owned()
+            },
         }),
-        Err(BlobObjectError::InvalidField { field: "caption.language", .. })
+        Err(BlobObjectError::InvalidField {
+            field: "caption.language",
+            ..
+        })
     ));
 
     let edge = BlobLineageEdge {
         from: cap.id,
         to: src.id,
-        kind: BlobLineageKind::CaptionFor { language: "en".to_owned() },
+        kind: BlobLineageKind::CaptionFor {
+            language: "en".to_owned(),
+        },
     };
     graph.add_edge(edge.clone()).unwrap();
     assert_eq!(graph.captions_of(&src.id), vec![edge]);

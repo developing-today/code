@@ -10,9 +10,8 @@ use std::sync::{Arc, Mutex};
 use common::ingest::MemStorage;
 use ed25519_dalek::SigningKey;
 use id::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
-    Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
+    OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
 };
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
@@ -164,8 +163,16 @@ fn prepare_veto_short_circuits_downstream_hooks_and_commit() {
     let env = carrier("alice", &alice, &ev_env);
     let storage = MemStorage::default();
     let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
-    let err = admission.admit_with_body(&mut store, op("op-veto-sc"), &env, Some(body_bytes), &ctx("alice"), 1_000).unwrap_err();
+    let err = admission
+        .admit_with_body(
+            &mut store,
+            op("op-veto-sc"),
+            &env,
+            Some(body_bytes),
+            &ctx("alice"),
+            1_000,
+        )
+        .unwrap_err();
     assert_eq!(err.stage(), "prepare");
     assert_eq!(*ran.lock().unwrap(), vec!["h1", "h2"]);
-
 }

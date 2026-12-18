@@ -3,9 +3,7 @@
 //! Refs #10192
 
 use ed25519_dalek::SigningKey;
-use id_core::existence_receipt::{
-    AckContext, Responder, SignedAck, check_presence, verify,
-};
+use id_core::existence_receipt::{AckContext, Responder, SignedAck, check_presence, verify};
 
 #[test]
 fn signed_ack_wire_roundtrip_verifies_and_checks_presence() {

@@ -80,7 +80,7 @@ public final class GraphActivity extends Activity {
             history.clear();
             show(graph.nodes.get(LaunchGraph.ROOT));
         }));
-        Button account = button("Sign in", () -> HostedActivity.open(this, HostedActivity.ACCOUNT));
+        Button account = button("Sign in", () -> badge.openAccount());
         account.setTextColor(MINT);
         account.setTextSize(13);
         bar.addView(account);
@@ -91,7 +91,7 @@ public final class GraphActivity extends Activity {
                 item.setMinimumWidth(dp(56));
             }
         }
-        badge = new AccountBadge(this, account, null);
+        badge = new AccountBadge(this, account);
         page.addView(bar);
         search = new EditText(this);
         search.setHint("Find an app, ID or #room");

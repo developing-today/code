@@ -102,18 +102,22 @@ describe("thumbnail scheduling", () => {
     let intersect: (target: Element, isIntersecting: boolean) => void = () => {
       throw new Error("observer was not constructed");
     };
-    vi.stubGlobal("IntersectionObserver", class {
-      constructor(callback: IntersectionObserverCallback, options: IntersectionObserverInit) {
-        root = options.root;
-        intersect = (target, isIntersecting) => callback(
-          [{ target, isIntersecting }] as IntersectionObserverEntry[],
-          this as unknown as IntersectionObserver,
-        );
-      }
-      observe = observe;
-      unobserve = unobserve;
-      disconnect = disconnect;
-    });
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(callback: IntersectionObserverCallback, options: IntersectionObserverInit) {
+          root = options.root;
+          intersect = (target, isIntersecting) =>
+            callback(
+              [{ target, isIntersecting }] as IntersectionObserverEntry[],
+              this as unknown as IntersectionObserver,
+            );
+        }
+        observe = observe;
+        unobserve = unobserve;
+        disconnect = disconnect;
+      },
+    );
     stubFetchPayload({
       images: [...IMAGES, { hash: "def456", name: "dog.png", url: "/blob/def456", size: 7 }],
       next_cursor: null,
@@ -304,7 +308,9 @@ describe("Insert dismissal", () => {
     alt.value = "  ";
     alt.dispatchEvent(new Event("input", { bubbles: true }));
     expect(insert.disabled).toBe(true);
-    document.querySelector(".pm-image-browser-card.selected")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    document
+      .querySelector(".pm-image-browser-card.selected")!
+      .dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     expect(overlay()).not.toBeNull();
     decorative.checked = true;
     decorative.dispatchEvent(new Event("change", { bubbles: true }));
