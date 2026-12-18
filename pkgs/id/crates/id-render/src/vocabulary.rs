@@ -343,7 +343,7 @@ pub const REGISTRY: &[ElementSpec] = &[
         purpose: "Inline program text",
         role: "code",
         required: &[],
-        optional: &[],
+        optional: &["bind"],
         enums: &[],
     },
     ElementSpec {
