@@ -20,7 +20,6 @@ fn id_bin() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_id")))
 }
 
-
 use id::groups::Role;
 use id::groups::log::GroupLog;
 use id::groups::warnings::Warning;

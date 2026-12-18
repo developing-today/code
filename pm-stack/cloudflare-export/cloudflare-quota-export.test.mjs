@@ -26,6 +26,7 @@ import {
   D1_GROUP_LIMIT,
   KV_GROUP_LIMIT,
   QUEUES_GROUP_LIMIT,
+  R2_BUCKETS_MAX_PAGES,
   R2_OPERATIONS_GROUP_LIMIT,
   R2_STORAGE_GROUP_LIMIT,
   WORKERS_GROUP_LIMIT,
@@ -724,6 +725,50 @@ test("run: pagination follows every reported page (#2574)", async () => {
   assert.equal(doc.r2Buckets[0], "b0");
   assert.equal(doc.r2Buckets[149], "b149");
   assert.equal("r2BucketsDetail" in doc, false);
+});
+
+test("listR2Buckets: an ever-increasing total_pages is bounded by the page cap (#26322)", async () => {
+  const prev = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async (url) => {
+    const page = Number(new URL(String(url)).searchParams.get("page"));
+    calls += 1;
+    return {
+      status: 200,
+      json: async () => ({
+        result: { buckets: [{ name: `b${page}` }] },
+        result_info: { page, per_page: 100, total_pages: page + 1000, count: 1, total_count: 999999 },
+      }),
+    };
+  };
+  try {
+    const r = await listR2Buckets("acct", "tok");
+    assert.equal(r.buckets, null);
+    assert.match(r.detail, /pagination exceeded/);
+    assert.equal(calls, R2_BUCKETS_MAX_PAGES);
+  } finally {
+    globalThis.fetch = prev;
+  }
+});
+
+test("listR2Buckets: a nameless bucket entry publishes unknown, never a partial list (#26322)", async () => {
+  for (const bad of [{}, { name: "" }, { name: 42 }, null]) {
+    const prev = globalThis.fetch;
+    globalThis.fetch = async () => ({
+      status: 200,
+      json: async () => ({
+        result: { buckets: [{ name: "b1" }, bad] },
+        result_info: { page: 1, per_page: 100, total_pages: 1, count: 2, total_count: 2 },
+      }),
+    });
+    try {
+      const r = await listR2Buckets("acct", "tok");
+      assert.equal(r.buckets, null);
+      assert.match(r.detail, /missing, empty, or non-string name/);
+    } finally {
+      globalThis.fetch = prev;
+    }
+  }
 });
 
 test("run: a later-page failure publishes unknown, never the partial list (#2574)", async () => {

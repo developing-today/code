@@ -13,9 +13,9 @@ use id_core::admission_gate::{
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_store::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
-    Reauthorizer, FileOperationLedger, FileOutboxJournal,
+    AdmissionPipeline, Annotation, FileOperationLedger, FileOutboxJournal, HookId,
+    MemoryOperationLedger, MemoryOutboxJournal, OperationId, OutboxEvent, OutboxHook,
+    PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
 };
 use id_worlds::world::JournalEntry;
 use id_worlds::world_store::{
@@ -113,8 +113,13 @@ fn durable_operation_id_rebind_by_different_signer_is_refused_after_restart() {
             gate_two_signers(),
             Arc::new(AlwaysAllow),
         );
-        let outcome = admission.admit_append(&mut journal, op("op-rebind"), &env_a, &ctx("alice")).unwrap();
-        assert!(matches!(outcome, WorldJournalAdmissionOutcome::Committed { .. }));
+        let outcome = admission
+            .admit_append(&mut journal, op("op-rebind"), &env_a, &ctx("alice"))
+            .unwrap();
+        assert!(matches!(
+            outcome,
+            WorldJournalAdmissionOutcome::Committed { .. }
+        ));
     }
 
     let admission = WorldJournalAdmission::durable(
@@ -122,6 +127,8 @@ fn durable_operation_id_rebind_by_different_signer_is_refused_after_restart() {
         gate_two_signers(),
         Arc::new(AlwaysAllow),
     );
-    let err = admission.admit_append(&mut journal, op("op-rebind"), &env_b, &ctx("bob")).unwrap_err();
+    let err = admission
+        .admit_append(&mut journal, op("op-rebind"), &env_b, &ctx("bob"))
+        .unwrap_err();
     assert_eq!(err.stage(), "replay");
 }

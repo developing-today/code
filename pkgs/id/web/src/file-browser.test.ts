@@ -29,7 +29,9 @@ describe("file browser", () => {
     bindFileSearch(vi.fn());
     const link = document.querySelector("a")!;
     expect(link.search).toBe("?search=a%2Bb&show_deleted=true&sort=uploaded&origin=node&page=4&per_page=50");
-    expect(fileListUrl()).toBe("/api/files?search=a%2Bb&show_deleted=true&sort=uploaded&origin=node&page=3&per_page=50");
+    expect(fileListUrl()).toBe(
+      "/api/files?search=a%2Bb&show_deleted=true&sort=uploaded&origin=node&page=3&per_page=50",
+    );
   });
 
   it("responds to paste and mobile input once, then cancels pending work on exit", () => {
@@ -40,7 +42,9 @@ describe("file browser", () => {
     input.dispatchEvent(new Event("input"));
     input.dispatchEvent(new Event("input"));
     vi.advanceTimersByTime(300);
-    expect(load).toHaveBeenCalledExactlyOnceWith("/api/files?search=pasted+text&show_deleted=true&sort=uploaded&origin=node");
+    expect(load).toHaveBeenCalledExactlyOnceWith(
+      "/api/files?search=pasted+text&show_deleted=true&sort=uploaded&origin=node",
+    );
     input.dispatchEvent(new Event("input"));
     unbind();
     vi.advanceTimersByTime(300);

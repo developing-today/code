@@ -19,7 +19,9 @@ fn session_open_lookup_expiry_and_close_lifecycle() {
     );
     assert_eq!(auth.principal(&token, now + SESSION_TTL_MS), None);
 
-    let admin_tok = auth.open_session(Principal::Admin, now).expect("open admin");
+    let admin_tok = auth
+        .open_session(Principal::Admin, now)
+        .expect("open admin");
     assert_eq!(auth.principal(&admin_tok, now + 50), Some(Principal::Admin));
     auth.close_session(&admin_tok);
     assert_eq!(auth.principal(&admin_tok, now + 50), None);
@@ -75,7 +77,12 @@ fn wrong_purpose_kind_or_wrong_code_is_rejected() {
             .is_err()
     );
     assert!(
-        auth.check_code("signin@example.com", PurposeKind::SignIn, "000000", now + 100)
-            .is_err()
+        auth.check_code(
+            "signin@example.com",
+            PurposeKind::SignIn,
+            "000000",
+            now + 100
+        )
+        .is_err()
     );
 }

@@ -40,3 +40,51 @@ expect match TurnsText.replay(37, text_game) {
     Ok(audit) => audit.state.sequence == 26 and TurnsText.render(audit.state) == "Dice: -\nRolls remaining: 0 | Complete\nones: 1\ntwos: 0\nthrees: 0\nfours: 4\nfives: 0\nsixes: 18\nthree-kind: 0\nfour-kind: 0\nfull-house: 0\nsmall-straight: 0\nlarge-straight: 0\nfive-alike: 0\nchance: 15\nUpper: 23 | Lower: 15 | Bonus: 0 | Total: 38"
     Err(_) => Bool.False
 }
+
+expect match filled {
+    Err(_) => Bool.False
+    Ok(state) => {
+        hand = [1, 2, 3, 4, 6]
+        match Scorecard.available(state, hand) {
+            Err(_) => Bool.False
+            Ok(options) =>
+                List.map(options, |choice| choice.points) == [1, 2, 3, 4, 0, 6, 0, 0, 30, 0, 0, 16] and
+                    List.all(options, |choice| match Scorecard.record(state, choice.category, hand) {
+                        Err(_) => Bool.False
+                        Ok(recorded) => Scorecard.totals(recorded).total == 25 + choice.points
+                    })
+        }
+    }
+}
+
+expect match Scorecard.available(Scorecard.empty, [1, 2, 3, 4, 0]) {
+    Err(Scorecard.Failure.InvalidHand) => Bool.True
+    _ => Bool.False
+}
+
+expect match TurnsText.replay(37, text_game) {
+    Err(_) => Bool.False
+    Ok(audit) => match Scorecard.available(audit.state.card, [1, 1, 1, 1, 1]) {
+        Err(_) => Bool.False
+        Ok(options) => List.is_empty(options)
+    }
+}
+
+expect {
+    tie_hand = [6, 6, 6, 6, 5]
+    first_filled = Scorecard.record(Scorecard.empty, Scorecard.Category.ThreeKind, tie_hand) ?? crash "open"
+    match (Scorecard.best_immediate(Scorecard.empty, tie_hand), Scorecard.best_immediate(first_filled, tie_hand)) {
+        (Ok(Best(first_pick)), Ok(Best(second_pick))) =>
+            match (first_pick.category, second_pick.category) {
+                (Scorecard.Category.ThreeKind, Scorecard.Category.FourKind) =>
+                    first_pick.points == 29 and second_pick.points == 29
+                _ => Bool.False
+            }
+        _ => Bool.False
+    }
+}
+
+expect match Scorecard.best_immediate(Scorecard.empty, [1, 1, 7, 1, 1]) {
+    Err(Scorecard.Failure.InvalidHand) => Bool.True
+    _ => Bool.False
+}

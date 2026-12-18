@@ -19,7 +19,9 @@ The first six packages have no external imports. The app kit adds the pure
 [roc-world](../examples/roc-world/package.roc) helpers and foundation. Existing
 specialized packages still cover [layout](id-layout/Layout.roc),
 [recurrence](id-calendar-recurrence/package.roc), [QR](id-qr/README.md),
-[PDF](id-pdf/README.md), [journal records](id-journal/README.md) and games.
+[PDF](id-pdf/README.md), [journal records](id-journal/README.md),
+[base encodings](id-encoding/README.md), [hashes](id-hash/README.md),
+[JSON text](id-json/README.md) and games.
 
 ## Find a function
 
@@ -37,6 +39,31 @@ python3 scripts/roc-kit.py list live.Frame.plan
 python3 scripts/roc-kit.py list --all Qr.to_svg
 python3 scripts/roc-kit.py list --json U64
 ```
+
+To see one row per package, including the exported module names and existing
+external consumer manifests (including the cross-package starter witness), run `python3 scripts/roc-kit.py packages`
+(or add `--json`). The import policy reports documented zero-dependency claims;
+`unclassified` is not a capability or purity verdict. The presence of a
+consumer manifest is a source inventory, not proof of a passing test.
+
+## Record package conformance
+
+Run this on a Fleet Linux runner from a clean, pushed checkout with pinned Roc,
+Python, and Node available (the Explorer starter-tools shell supplies them).
+From `pkgs/id`, first generate the ignored sprite gallery from its checked-in
+sources. This prepares the Sprite tests without modifying tracked source.
+Store the evidence outside the checkout:
+
+```sh
+bash packages/id-sprites/ensure-gallery.sh && \
+  python3 -B scripts/roc_package_conformance.py record --all-dedicated --format json > "$EVIDENCE" && \
+  python3 -B scripts/roc_package_conformance.py check "$EVIDENCE" && \
+  python3 -B scripts/roc_package_conformance.py render "$EVIDENCE"
+```
+
+Set `EVIDENCE` to an absolute path outside the checkout. A failing witness makes
+the capture fail; a package without a dedicated witness remains unverified.
+Use repeated `--package NAME` instead of `--all-dedicated` for a smaller check.
 
 ## Start an app
 
@@ -172,3 +199,10 @@ to a directory containing the 14 built HTML files named by app ID.
 ```sh
 node scripts/test_roc_kit_web.mjs examples/field-notes/dist/field-notes.html bill-split.html recipe-scaler.html
 ```
+
+Search the source catalogue with `python3 scripts/roc-kit.py list` from
+`pkgs/id`. JSON normally retains every signature of each matching module.
+For a smaller response that contains only matching signatures, use
+`python3 scripts/roc-kit.py list --json --matched-signatures History.undo`.
+Module-only lookups still include the full signature list. Use `--all` for
+packages outside the portable kit.

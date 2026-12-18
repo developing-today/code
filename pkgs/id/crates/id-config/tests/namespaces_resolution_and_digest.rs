@@ -1,8 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use id_config::{
-    ConfigDocument, Namespaces, RegistryRef, ResolvedNamespaces, resolved_digest,
-};
+use id_config::{ConfigDocument, Namespaces, RegistryRef, ResolvedNamespaces, resolved_digest};
 
 #[test]
 fn namespaces_default_and_explicit_builtin_share_canonical_digest() {
@@ -31,14 +29,22 @@ fn namespaces_default_and_explicit_builtin_share_canonical_digest() {
     );
 
     let res_absent = ConfigDocument::parse(absent).unwrap().resolve().unwrap();
-    let res_builtin = ConfigDocument::parse(&explicit_builtin).unwrap().resolve().unwrap();
+    let res_builtin = ConfigDocument::parse(&explicit_builtin)
+        .unwrap()
+        .resolve()
+        .unwrap();
     let res_custom = ConfigDocument::parse(&custom).unwrap().resolve().unwrap();
 
     assert_eq!(
         resolved_digest(&res_absent).unwrap(),
         resolved_digest(&res_builtin).unwrap()
     );
-    assert!(!res_absent.canonical_json().unwrap().contains("\"namespaces\""));
+    assert!(
+        !res_absent
+            .canonical_json()
+            .unwrap()
+            .contains("\"namespaces\"")
+    );
 
     assert!(!res_custom.namespaces.is_default());
     assert_eq!(

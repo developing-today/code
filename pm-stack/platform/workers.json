@@ -37,10 +37,10 @@
       "does": "The hosted pm-dispatch control plane (#16850): health/version, a read-only jobs API over the D1 fleet-dispatch-jobs store (via the d1-gateway binding), the driver door (single-driver lease, cycle records), and the 15-minute wake-cycle cron. The hosted plane holds the scheduling authority under the lease and records wake evaluations; it never launches.",
       "state": "in service",
       "deploy": "actions",
-      "workflow": "cf-worker-versions-release.yml",
+      "workflow": "pm-dispatch-hosted-deploy.yml",
       "address": "https://pm-dispatch-hosted.developing-today.workers.dev",
       "next": "Wake-decision slice (lane 2137-C, 2026-12-01): the cron claims the dispatch_driver lease as hosted and records dispatch_wake_cycles evaluations; the driver door serves fallback claimants. Serving version + drill evidence on #16850. Remainder: the laptop host process claiming through the door for real (needs the laptop leg back).",
-      "lastDeployedCommit": "e4170e28b9b8fa81e4f5b5ae93ffe856eb8eaa79"
+      "lastDeployedCommit": "aa926542455e40a4a4075a9805bddcbc2335c357"
     },
     {
       "name": "message-bridge",
@@ -154,10 +154,10 @@
       "does": "The hosted fleet's doors (stamping, query, queue, ingestion, sync) behind one sign-in and tenancy layer.",
       "state": "in service",
       "deploy": "actions",
-      "workflow": "cf-worker-versions-release.yml",
+      "workflow": "fleet-hosted-deploy.yml",
       "address": "https://fleet-hosted.developing-today.workers.dev",
       "next": "Main pushes under pkgs/fleet/hosted-worker/ run typecheck/tests and the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. Manual version-id rollback remains available. The queue door uses fleet-queue D1; other doors' production wiring (RP issuer, tenancy DB, GitHub App material) remains owned elsewhere and those doors fail closed until it lands.",
-      "lastDeployedCommit": "4cc1948013e76576804759e1a5333777f4ea40de"
+      "lastDeployedCommit": "b325f2742cd2f012494bcccc33ad4aa259976d23"
     },
     {
       "name": "fleet-conductor-hosted",
@@ -170,7 +170,7 @@
       "workflow": "fleet-conductor-hosted-deploy.yml",
       "address": "https://fleet-conductor-hosted.developing-today.workers.dev",
       "next": "Main pushes touching pkgs/fleet/conductor-hosted use the CF-1 versions build, health gate, and promotion path; manual version-id rollback remains available. Caller provisioning (CALLER_TOKEN_SHA256) is installed at deploy time by #14866; until then the authenticated door answers 503 by design. Added by #17664.",
-      "lastDeployedCommit": "4cc1948013e76576804759e1a5333777f4ea40de"
+      "lastDeployedCommit": "aa926542455e40a4a4075a9805bddcbc2335c357"
     },
     {
       "name": "drive-door",

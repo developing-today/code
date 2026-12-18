@@ -198,16 +198,15 @@ mod tests {
             .issue("member".to_owned(), WorldScopes::JOIN)
             .await
             .unwrap();
-        let insufficient = world
-            .issue("writer".to_owned(), WorldScopes::INPUT)
-            .await
-            .unwrap();
+        // A capability without JOIN is never minted, so it can never admit.
+        assert!(
+            world
+                .issue("writer".to_owned(), WorldScopes::INPUT)
+                .await
+                .is_err()
+        );
         let caller = caller(WorldCallerJurisdiction::Us);
-        for (name, token) in [
-            ("absent", foreign.1.clone()),
-            ("alias", foreign.1),
-            ("alias", insufficient.1),
-        ] {
+        for (name, token) in [("absent", foreign.1.clone()), ("alias", foreign.1)] {
             assert_eq!(
                 resolve_world_blob_authorization(&hub, Some(&caller), name, token).await,
                 Err(WorldBlobAccessDenied)

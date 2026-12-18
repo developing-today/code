@@ -493,8 +493,14 @@ mod tests {
         let scope = scoped();
         let host = ResourceId("host".into());
         let valid_duplicate = inventory().add_resource("journal", ResourceKind::Journal);
-        assert_eq!(admit_world_create(&valid_duplicate, &scope, 1, &OK), Decision::Allow);
-        assert_eq!(admit_work_submission(&valid_duplicate, &scope, &host, 1, &OK), Decision::Allow);
+        assert_eq!(
+            admit_world_create(&valid_duplicate, &scope, 1, &OK),
+            Decision::Allow
+        );
+        assert_eq!(
+            admit_work_submission(&valid_duplicate, &scope, &host, 1, &OK),
+            Decision::Allow
+        );
 
         // The same declared storage plane could otherwise mask that one ID
         // names two incompatible resource roles.
@@ -506,10 +512,19 @@ mod tests {
                 admit_world_restore(&conflicting, &scope, 1, &OK),
                 admit_work_submission(&conflicting, &scope, &host, 1, &OK),
             ] {
-                assert_eq!(decision, Decision::Deny(vec![DenyReason::OutOfPolicy(Plane::Storage)]));
+                assert_eq!(
+                    decision,
+                    Decision::Deny(vec![DenyReason::OutOfPolicy(Plane::Storage)])
+                );
             }
-            assert_eq!(admit_world_restore(&conflicting, &Scope::Unscoped, 1, &OK), Decision::Allow);
-            assert_eq!(admit_work_submission(&conflicting, &Scope::Unscoped, &host, 1, &OK), Decision::Allow);
+            assert_eq!(
+                admit_world_restore(&conflicting, &Scope::Unscoped, 1, &OK),
+                Decision::Allow
+            );
+            assert_eq!(
+                admit_work_submission(&conflicting, &Scope::Unscoped, &host, 1, &OK),
+                Decision::Allow
+            );
             conflicting.resources.reverse();
         }
     }

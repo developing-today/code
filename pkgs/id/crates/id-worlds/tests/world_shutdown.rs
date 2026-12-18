@@ -119,7 +119,11 @@ async fn shutdown_allows_immediate_process_reopen() -> Result<()> {
     // The caller's original handle stays in scope. Start the child without
     // retries; its nonblocking journal acquisition provides the check.
     let mut child = Command::new(std::env::current_exe()?)
-        .args(["--exact", "shutdown_allows_immediate_process_reopen", "--nocapture"])
+        .args([
+            "--exact",
+            "shutdown_allows_immediate_process_reopen",
+            "--nocapture",
+        ])
         .env(CHILD_JOURNAL, &path)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -139,7 +143,12 @@ async fn shutdown_allows_immediate_process_reopen() -> Result<()> {
         .context("child did not report a snapshot")?;
     let recovered: serde_json::Value = serde_json::from_str(saved)?;
     let before = serde_json::to_value(before)?;
-    for field in ["world_id", "current_sequence", "oldest_retained_sequence", "events"] {
+    for field in [
+        "world_id",
+        "current_sequence",
+        "oldest_retained_sequence",
+        "events",
+    ] {
         ensure!(recovered[field] == before[field], "changed {field}");
     }
     drop(world);

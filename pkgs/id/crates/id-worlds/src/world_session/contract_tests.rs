@@ -256,7 +256,7 @@ async fn the_journaled_vs_ephemeral_boundary_is_what_the_contract_says() {
                 )
             }
             FrameClass::Event => assert_eq!(after, before + 1, "{kind} must commit one event"),
-            FrameClass::Ephemeral | FrameClass::Query | FrameClass::Control => {
+            FrameClass::Ephemeral | FrameClass::Query | FrameClass::Control | FrameClass::Blob => {
                 assert_eq!(after, before, "{kind} must not touch the journal");
             }
             // Authority-bearing frames may journal configuration; the sample's

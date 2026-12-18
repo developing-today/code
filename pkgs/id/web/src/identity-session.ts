@@ -164,10 +164,7 @@ export async function ensureIdentity(): Promise<IdentityState | null> {
  * Update the display name on the server and in localStorage.
  * A confirmed clear has name: null. A failed request returns null.
  */
-export async function updateDisplayName(
-  token: string,
-  name: string | null,
-): Promise<{ name: string | null } | null> {
+export async function updateDisplayName(token: string, name: string | null): Promise<{ name: string | null } | null> {
   try {
     const resp = await fetch("/api/identity/name", {
       method: "POST",

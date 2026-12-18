@@ -1,0 +1,21 @@
+[app]
+id = "atc-sequencing"
+name = "Tower Control"
+version = "0.1.0"
+description = "Sequence safe landings in a deterministic fuel-and-separation puzzle."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/atc-sequencing"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+default_surface = "screen"
+line_mode = true
+wasm_bundle = "web/atc-sequencing-web.wasm"
+purity = "pure"
+permissions = ["time.tick"]
