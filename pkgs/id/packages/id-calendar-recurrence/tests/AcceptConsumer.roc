@@ -56,3 +56,31 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    stamp = { date: { year: 2026, month: 12, day: 4 }, hour: 1, minute: 2, second: 3 }
+    date = { year: 2026, month: 12, day: 5 }
+    ids = List.map_with_index(List.repeat(0.U64, 128), |_, i| "selected-${i.to_str()}@example")
+    incoming = List.map(ids, |uid| { uid, title: "Portable appointment", start: date, end: Icalendar.End.NoEnd })
+    wire = Icalendar.export(stamp, incoming) ?? crash "128 calendar events"
+    current = Journal.empty
+    preview = ImportPreview.preview(current, wire) ?? crash "preview at capacity"
+    chosen = List.fold(preview.proposed_additions, [], |picks, edit| match edit {
+        Journal.Edit.Add(item) => List.concat([item], picks)
+        _ => picks
+    })
+    match List.first(chosen) {
+        Err(_) => Bool.False
+        Ok(first) => {
+            refused = match ImportAccept.accept(current, wire, List.append(chosen, first)) {
+                Err(ImportAccept.Failure.TooManySelections) => Bool.True
+                _ => Bool.False
+            }
+            accepted = ImportAccept.accept(current, wire, chosen) ?? crash "128 selections must be accepted"
+            refused and List.len(chosen) == 128 and first.id == "selected-127@example"
+                and accepted.added_ids == ids
+                and List.map(accepted.state.events, |item| item.id) == ids
+                and accepted.state.sequence == 128 and current.sequence == 0
+        }
+    }
+}
