@@ -61,6 +61,21 @@ World journal replication as a network service — read replicas over a signed s
 
 The walk is the proof of the sync model because it isolates the model's moving parts at demo scale. Two node directories diverge by writing under different demo keys, converge by `walk sync`, and surface their divergence as heads and conflict reports rather than hiding it. Records move only during sync, never during read — the same rule the full system states as ingest outcomes and writer-set gating, reduced to six commands. The full command reference is in [Gallery, match-audit and walk](../reference/cli-gallery-walk.md).
 
+### Read a conflict report on two peers
+
+Compare the report's shared conflict key, common base and two version
+addresses. The report ID itself is local: it includes how each version
+arrived at that node. Two peers can show the same conflict with different
+report IDs. Repeating sync from the other peer before resolution should
+leave both heads and each local report intact.
+
+After a new record names both heads as parents, each node closes its own
+report. The merged record becomes the only head, but both original edits
+remain readable by address in the demo. [The two-node Fleet test](https://github.com/developing-today/fleet/actions/runs/50378098717)
+checks that after reopening both directories. It uses demo identities and
+does not establish production retention, editor conflict handling, or
+automatic resolution on other hosts.
+
 ## Recover an offline edit without duplicating its effect
 
 The [local-first sync research](https://github.com/developing-today/code/issues/27735) distinguishes an optimistic edit from a confirmed write. ID has evidence for two pieces of that design, not for the whole flow on every host:
