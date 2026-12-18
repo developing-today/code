@@ -100,7 +100,7 @@ fn public_grant_refuses_write_and_delegation_at_validation() {
         delegation: Delegation::default(),
         parent: None,
     };
-    assert!(matches!(bad_write.validate(), Err(GrantError::PublicWriteOrAppend)));
+    assert!(matches!(bad_write.validate(), Err(GrantError::PublicOperation(_))));
 
     let bad_del = Grant {
         id: GrantId("pub-d".to_owned()),

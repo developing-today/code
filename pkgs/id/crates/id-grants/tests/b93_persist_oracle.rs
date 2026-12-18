@@ -85,7 +85,7 @@ fn from_snapshot_rejects_unsupported_format_version() {
     snap.format = SNAPSHOT_FORMAT + 99;
     assert!(matches!(
         GrantSet::from_snapshot(snap),
-        Err(LoadError::UnsupportedFormat(_))
+        Err(LoadError::UnknownFormat(_))
     ));
 }
 

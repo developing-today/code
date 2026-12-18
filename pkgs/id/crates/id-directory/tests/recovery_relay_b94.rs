@@ -20,7 +20,7 @@ fn relay_records_first_seen_idempotently_and_persists_across_reopen() {
     let path = dir.path().join("relay.jsonl");
     let admin = SigningKey::from_bytes(&[60; 32]);
     let dev = SigningKey::from_bytes(&[61; 32]);
-    let gen = KeysetRecord::sign(
+    let key_gen = KeysetRecord::sign(
         &admin,
         1,
         "",
@@ -32,14 +32,14 @@ fn relay_records_first_seen_idempotently_and_persists_across_reopen() {
         None,
     )
     .unwrap();
-    let hash = gen.hash.clone();
+    let hash = key_gen.hash.clone();
 
     let mut relay = RecoveryRelay::open(&path).unwrap();
-    let r1 = relay.relay(RelayedRecord::Keyset(gen.clone()), 500).unwrap();
+    let r1 = relay.relay(RelayedRecord::Keyset(key_gen.clone()), 500).unwrap();
     assert!(r1.new);
     assert_eq!(r1.first_seen, 500);
 
-    let r2 = relay.relay(RelayedRecord::Keyset(gen), 900).unwrap();
+    let r2 = relay.relay(RelayedRecord::Keyset(key_gen), 900).unwrap();
     assert!(!r2.new);
     assert_eq!(r2.first_seen, 500);
 
