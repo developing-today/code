@@ -1916,6 +1916,7 @@ mod tests {
     fn html_music_region_uses_the_same_readable_name_as_its_caption() {
         let doc = SemanticDoc {
             title: "Scores".into(),
+            actions: vec![],
             root: v2_el(
                 "page",
                 &[],
