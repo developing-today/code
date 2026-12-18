@@ -25,11 +25,12 @@ pub(super) fn inspect_manifest(path: &Path) -> Result<String> {
         1,
         0,
     );
+    let offered = decl.offered_capabilities.into_iter().collect();
     let mut report = String::from(
         "Offline parity preview (no live host, release trust, or admission check)\n",
     );
     report.push_str(
-        &manifest.render_parity_card(super::join::CLI_PREFLIGHT_SURFACE, &decl.offered_capabilities),
+        &manifest.render_parity_card(super::join::CLI_PREFLIGHT_SURFACE, &offered),
     );
     Ok(report)
 }

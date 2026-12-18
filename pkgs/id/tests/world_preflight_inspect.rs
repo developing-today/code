@@ -28,7 +28,7 @@ fn world_preflight_reads_a_manifest_without_joining_or_writing() {
         &PROVIDER_REGISTRY,
     )
     .unwrap();
-    let original = serde_json::to_vec(&manifest).unwrap();
+    let original = manifest.to_canonical_json().unwrap().into_bytes();
     fs::write(&path, &original).unwrap();
 
     let invoke = || {
@@ -54,7 +54,10 @@ fn world_preflight_reads_a_manifest_without_joining_or_writing() {
     let rejected = invoke();
     assert!(!rejected.status.success());
     assert!(rejected.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&rejected.stderr).contains("verify local preflight manifest integrity"));
+    assert!(
+        String::from_utf8_lossy(&rejected.stderr)
+            .contains("verify local preflight manifest integrity")
+    );
 
     fs::write(&path, vec![b' '; MAX_PREFLIGHT_MANIFEST_BYTES + 1]).unwrap();
     let oversized = invoke();
