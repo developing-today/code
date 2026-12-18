@@ -69,6 +69,21 @@ DenseGrid(a) := { columns : U64, rows : U64, cells : List(a) }.{
         }
     }
 
+    ## Clip a positive request beginning inside the map. Cap the cells
+    ## actually copied, including when the requested extents exceed U64 sum.
+    clipped_window : DenseGrid(a), U64, U64, U64, U64, U64 -> Try(DenseGrid(a), [Empty, OverCellBudget, Outside])
+    clipped_window = |grid, x, y, width, height, max_cells| {
+        if width == 0 or height == 0 { Err(Empty) }
+        else if x >= grid.columns or y >= grid.rows { Err(Outside) }
+        else {
+            available_x = grid.columns - x
+            available_y = grid.rows - y
+            clipped_x = if width < available_x { width } else { available_x }
+            clipped_y = if height < available_y { height } else { available_y }
+            window(grid, x, y, clipped_x, clipped_y, max_cells)
+        }
+    }
+
     ## Read a viewport which wraps at each source edge, repeating tiles
     ## when the requested rectangle is larger than the map. Reduce the
     ## origin before adding bounded offsets so even the largest origin fits.
