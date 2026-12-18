@@ -248,7 +248,15 @@ fn lower_element(
     // The accessibility role survives lowering (#5855 invariant
     // 5): the artefact records the #5849 role for every node, and
     // §2's fixed role attributes land in the DOM attribute set.
-    let role = vocabulary::lookup(&el.name).map_or("", |spec| spec.role);
+    let base_role = vocabulary::lookup(&el.name).map_or("", |spec| spec.role);
+    let role = if el.name == "preference" {
+        if let Some(label) = source.attr("label") {
+            attributes.push(("aria-label".to_string(), label.to_string()));
+        }
+        vocabulary::preference_role(variant).unwrap_or(base_role)
+    } else {
+        base_role
+    };
     if let Some(row) = web_table::element_row(&el.name) {
         if let Some(role_attr) = row.role_attr {
             attributes.push(("role".to_string(), role_attr.to_string()));
@@ -315,10 +323,13 @@ fn resolve_tag(
 ) -> (String, Vec<(String, String)>) {
     let mut attributes: Vec<(String, String)> = Vec::new();
     if let Some(tag) = web_table::variant_tag(&el.name, variant) {
-        if el.name == "field" {
-            if let Some(input_type) = web_table::field_input_type(variant) {
-                attributes.push(("type".to_string(), input_type.to_string()));
-            }
+        let input_type = match (el.name.as_str(), variant) {
+            ("preference", Some("toggle")) => Some("checkbox"),
+            ("field" | "preference", _) => web_table::field_input_type(variant),
+            _ => None,
+        };
+        if let Some(input_type) = input_type {
+            attributes.push(("type".to_string(), input_type.to_string()));
         }
         return (tag.to_string(), attributes);
     }
