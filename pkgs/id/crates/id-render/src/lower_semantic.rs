@@ -1762,6 +1762,7 @@ mod tests {
     fn html_meter_attributes_preserve_small_ranges_without_display_rounding() {
         let doc = SemanticDoc {
             title: "Small meter values".into(),
+            actions: vec![],
             root: v2_el(
                 "page",
                 &[],
