@@ -293,6 +293,13 @@
   max-height: none;
   padding: 10px;
 }
+@media (max-width: 480px) {
+  /* At 390px, preserve enough room for all eight chess columns without
+     letting a hit target overflow its square or widening the page. */
+  [data-table] #surface:has(.tabletop.chess) {
+    padding-inline: 7px;
+  }
+}
 [data-table] #keys button {
   flex: 1 1 auto;
   padding: 5px;

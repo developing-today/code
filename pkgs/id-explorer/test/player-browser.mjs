@@ -101,6 +101,14 @@ async function exercise() {
             }),
         );
         assert.ok(controls.length > 4, id + " needs actual visible touch controls");
+        if (id === "chess") {
+          assert.equal(await page.locator(".tabletop.chess button.sq").count(),64);
+          assert.ok(await page.locator("#surface").evaluate(surface => {
+            const pane = surface.getBoundingClientRect();
+            const board = surface.querySelector(".tabletop.chess").getBoundingClientRect();
+            return board.left >= pane.left && board.right <= pane.right;
+          }), "chess board fits inside the play surface");
+        }
         const small = controls.filter(({width,height}) => width < 44 || height < 44);
         if (small.length) failures.push({id,small});
         else console.log("PLAYER_NARROW_TOUCH_OK",id,390,controls.length);
