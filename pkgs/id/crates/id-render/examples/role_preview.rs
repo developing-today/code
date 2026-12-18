@@ -9,7 +9,7 @@ use std::process::ExitCode;
 use id_render::tooling::{Artefact, TargetOutcome, TargetPlan, compare_web_native_roles, preview};
 
 const MAX_BYTES: u64 = 1_048_576;
-const USAGE: &str = "Usage: role_preview <mac|windows|gnome> <fixture.xml>";
+const USAGE: &str = "Usage: role_preview [--check] <mac|windows|gnome> <fixture.xml>";
 
 fn read_fixture(path: &Path) -> Result<String, String> {
     if !fs::metadata(path).map_err(|e| e.to_string())?.is_file() {
@@ -34,6 +34,12 @@ fn run() -> Result<(), String> {
         println!("{USAGE}");
         return Ok(());
     }
+    let check = target == "--check";
+    let target = if check {
+        args.next().ok_or_else(|| USAGE.to_owned())?
+    } else {
+        target
+    };
     let native_target = target.to_str().ok_or_else(|| USAGE.to_owned())?;
     if !matches!(native_target, "mac" | "windows" | "gnome") {
         return Err(USAGE.to_owned());
@@ -60,13 +66,16 @@ fn run() -> Result<(), String> {
     };
     let differences = compare_web_native_roles(web, native);
     println!("Declared roles: web vs {native_target}; {} difference(s)", differences.len());
-    for row in differences {
+    for row in &differences {
         println!(
             "{}\tweb: {}\t{native_target}: {}",
             row.path,
             row.web_role.as_deref().unwrap_or("<not rendered>"),
             row.native_role.as_deref().unwrap_or("<not rendered>"),
         );
+    }
+    if check && !differences.is_empty() {
+        return Err("declared role differences found".to_owned());
     }
     Ok(())
 }
