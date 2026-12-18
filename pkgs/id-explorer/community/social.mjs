@@ -2,6 +2,24 @@
 // composer. Its drafts and messages never enter public rooms or share links.
 import {personID,shortID} from "../player/club/identity.mjs";
 import {getSharedAudio} from "./audio.mjs";
+import {subscribePrivateStream} from "./private-stream.mjs";
+
+const OUTBOX_KEY="id.launchpad.outbox.v1";
+
+function readOutbox(){
+  try{
+    const list=JSON.parse(localStorage.getItem(OUTBOX_KEY)||"[]");
+    return Array.isArray(list)?list:[];
+  }catch{return [];}
+}
+function writeOutbox(items){
+  try{localStorage.setItem(OUTBOX_KEY,JSON.stringify(items.slice(-20)));}catch{}
+}
+function enqueueDM(entry){
+  const items=readOutbox().filter(x=>!(x?.kind==="dm" && x.viewer===entry.viewer && x.nonce===entry.nonce));
+  items.push(entry);
+  writeOutbox(items);
+}
 
 function node(tag,text,cls){
   const el=document.createElement(tag);
@@ -22,16 +40,60 @@ export function socialPanel({viewer,subject,command,personBadge,openProfile,expa
   const tools=node("div",null,"id-social-tools"),body=node("div"),status=node("small");
   status.setAttribute("role","status");
   root.append(tools,body,status);
-  let generation=0,timer,current=null,showDirectory=expanded,showThread=false;
+  let generation=0,timer,current=null,showDirectory=expanded,showThread=false,activeUpdater=null,flushRunning=false;
   const valid=token=>token===generation && active() && root.isConnected && !document.hidden;
   const request=async(action,params={})=>{
     const data=await command({op:"social",owner:viewer,action,...(action==="directory"?{}:{subject}),...params});
     if(data.viewer!==viewer || (action!=="directory" && data.subject!==subject))throw Error("Refresh your profile.");
     return data;
   };
+  async function flushQueuedDMs(){
+    if(flushRunning || (typeof navigator!=="undefined" && navigator.onLine===false))return false;
+    const all=readOutbox();
+    const mine=all.filter(x=>x?.kind==="dm" && x.viewer===viewer && (!own ? x.subject===subject : true));
+    if(!mine.length)return false;
+    flushRunning=true;
+    let flushed=0;
+    const dropNonces=new Set();
+    try{
+      for(const item of mine){
+        try{
+          await command({
+            op:"social",owner:viewer,action:"send",subject:item.subject,
+            ticket:item.ticket,text:item.text,nonce:item.nonce,
+          });
+          dropNonces.add(item.nonce);
+          flushed++;
+        }catch(err){
+          if(err?.status && err.status>=400 && err.status<500)dropNonces.add(item.nonce);
+          else break;
+        }
+      }
+    }finally{
+      flushRunning=false;
+      if(dropNonces.size){
+        writeOutbox(readOutbox().filter(x=>!(x?.kind==="dm" && x.viewer===viewer && dropNonces.has(x.nonce))));
+      }
+    }
+    return flushed>0;
+  }
+  const unsubscribe=subscribePrivateStream(msg=>{
+    if(!root.isConnected || !active() || document.hidden)return;
+    if(msg?.type==="ready"){
+      flushQueuedDMs().then(sent=>{if(sent && activeUpdater)activeUpdater();});
+      return;
+    }
+    if(msg?.type!=="social")return;
+    if(!own && msg.from!==subject && msg.subject!==subject)return;
+    if(activeUpdater && msg.action==="send")activeUpdater();
+    else refresh();
+  });
+  const onOnline=()=>{flushQueuedDMs().then(sent=>{if(sent && activeUpdater)activeUpdater();});};
+  if(typeof window!=="undefined")window.addEventListener("online",onOnline);
   function clear(){
     ++generation;
     clearTimeout(timer);
+    activeUpdater=null;
     tools.replaceChildren();
     body.replaceChildren();
     status.textContent="";
@@ -42,6 +104,7 @@ export function socialPanel({viewer,subject,command,personBadge,openProfile,expa
     const token=generation;
     status.textContent="Checking connections…";
     try{
+      await flushQueuedDMs();
       const data=await request(action,params);
       if(!valid(token))return;
       status.textContent="";
@@ -179,6 +242,7 @@ export function socialPanel({viewer,subject,command,personBadge,openProfile,expa
       const sending=action==="send";
       if(sending)input.disabled=send.disabled=refresh.disabled=earlier.disabled=true;
       try{
+        if(!sending)await flushQueuedDMs();
         const data=await request(action,{ticket,...params});
         if(!isCurrent() || seq!==sequence)return;
         if(data.ticket!==ticket)throw Error("Reopen the conversation.");
@@ -207,6 +271,13 @@ export function socialPanel({viewer,subject,command,personBadge,openProfile,expa
       }catch(error){
         if(!isCurrent() || seq!==sequence)return;
         if([401,403,409].includes(error.status)){showThread=false;refreshProfile();return;}
+        if(sending && (!error.status || (typeof navigator!=="undefined" && navigator.onLine===false))){
+          enqueueDM({kind:"dm",viewer,subject,ticket,nonce:params.nonce,text:params.text,created:Date.now()});
+          input.value="";
+          pending=null;
+          feedback.textContent="Queued offline — will send when reconnected.";
+          return;
+        }
         feedback.textContent=error.message;
       }finally{
         if(isCurrent() && seq===sequence){
@@ -215,9 +286,11 @@ export function socialPanel({viewer,subject,command,personBadge,openProfile,expa
         }
       }
     }
+    activeUpdater=()=>update("read",{},true);
     update("read");
   }
   const refreshProfile=()=>refresh();
+  const destroy=()=>{clear();unsubscribe();if(typeof window!=="undefined")window.removeEventListener("online",onOnline);};
   if(!own)showThread=expanded;
-  return {root,clear,refresh:refreshProfile};
+  return {root,clear,refresh:refreshProfile,destroy};
 }

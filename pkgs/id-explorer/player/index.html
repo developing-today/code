@@ -79,6 +79,12 @@
       </details>
       <section id="surface" tabindex="0" aria-label="Running app"></section>
       <section id="controls" aria-label="App controls" hidden>
+        <nav class="row session-tabs" id="session-tabs" aria-label="Session panels" role="tablist">
+          <button type="button" role="tab" data-session-tab="all" aria-selected="true">All</button>
+          <button type="button" role="tab" data-session-tab="play" aria-selected="false">Play</button>
+          <button type="button" role="tab" data-session-tab="saves" aria-selected="false">Saves</button>
+          <button type="button" role="tab" data-session-tab="share" aria-selected="false">Multiplayer &amp; Share</button>
+        </nav>
         <div class="row" id="keys"></div>
         <p id="activity" hidden></p>
         <div class="row" id="seats" hidden>

@@ -297,7 +297,7 @@ function command(db, data, viewer, admit) {
   return {deleted:true};
 }
 
-export async function pagesResponse(request, storage, accounts, admit) {
+export async function pagesResponse(request, storage, accounts, admit, notify = null) {
   let viewer = null;
   const reply = (body, status=200) => Response.json({viewer,...body}, {status, headers});
   try {
@@ -312,8 +312,31 @@ export async function pagesResponse(request, storage, accounts, admit) {
     const actor = await accounts.actor(request);
     if (!actor.guest && personID(actor.id)) viewer = actor.id;
     const db = database(storage);
+    let pageNotice = null;
     // No awaits between session lookup, membership checks and persistence.
-    return reply(storage.transactionSync(() => command(db, data, viewer, admit)));
+    const out = storage.transactionSync(() => {
+      const priorGrants = notify && data.op === "access" && opaque(data.id)
+        ? db.sql("SELECT actor FROM page_grants WHERE page=?", data.id).map(r => r.actor)
+        : [];
+      const res = command(db, data, viewer, admit);
+      if (notify && ((data.op === "sync" && Array.isArray(data.steps) && data.steps.length > 0) || data.op === "access")) {
+        const meta = find(db.sql, viewer, data.id);
+        const recipients = new Set(priorGrants);
+        if (meta?.owner) recipients.add(meta.owner);
+        for (const row of db.sql("SELECT actor FROM page_grants WHERE page=?", data.id)) recipients.add(row.actor);
+        if (meta?.circle) {
+          for (const row of db.sql("SELECT actor FROM circle_members WHERE circle=?", meta.circle)) recipients.add(row.actor);
+        }
+        const room = db.rooms.get(data.id);
+        if (room) for (const entry of room.values()) recipients.add(entry.peer.id);
+        pageNotice = { actors: [...recipients], event: { type: "page", page: data.id, op: data.op, actor: viewer } };
+      }
+      return res;
+    });
+    if (pageNotice) {
+      try { notify(pageNotice.actors, pageNotice.event); } catch { /* Best-effort notification. */ }
+    }
+    return reply(out);
   } catch (error) {
     if (!(error instanceof PageError)) throw error;
     return reply({error:error.message, reset:error.reset}, error.status);

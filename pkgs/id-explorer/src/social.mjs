@@ -10,7 +10,7 @@ const fields = {
   read: ["subject","ticket","before"], send: ["subject","ticket","text","nonce"],
 };
 
-export function contactResponse(storage,viewer,admit,data,reply,problem){
+export function contactResponse(storage,viewer,admit,data,reply,problem,notify){
   const {action,subject,ticket,nonce,text,before}=data;
   if (typeof action!=="string" || !Object.hasOwn(fields,action) ||
       !Object.keys(data).every(k=>["op","owner","action",...fields[action]].includes(k)) ||
@@ -24,7 +24,8 @@ export function contactResponse(storage,viewer,admit,data,reply,problem){
   if (!["directory","status","read"].includes(action) && !admit(viewer))
     return problem("Too many actions. Try again in a minute.",429);
   const sql=(q,...args)=>storage.sql.exec(q,...args).toArray();
-  return storage.transactionSync(()=>{
+  let notice=null;
+  const result=storage.transactionSync(()=>{
     sql(`CREATE TABLE IF NOT EXISTS social_edges(
       owner TEXT, peer TEXT, blocked INTEGER NOT NULL, PRIMARY KEY(owner,peer))`);
     sql(`CREATE TABLE IF NOT EXISTS social_pairs(
@@ -57,6 +58,7 @@ export function contactResponse(storage,viewer,admit,data,reply,problem){
       if (!edge()?.blocked && sql("SELECT count(*) AS n FROM social_edges WHERE owner=? AND blocked=1",viewer)[0].n>=500)return full();
       sql("INSERT OR REPLACE INTO social_edges VALUES(?,?,1)",viewer,subject);
       sql("DELETE FROM social_pairs WHERE a=? AND b=?",a,b);
+      notice={actors:[viewer,subject],event:{type:"social",action:"block",from:viewer,subject}};
       return state();
     }
     if (edge()?.blocked)return denied();
@@ -73,6 +75,7 @@ export function contactResponse(storage,viewer,admit,data,reply,problem){
       if (count(viewer)>=250)return full();
       if (count(subject)>=250)return denied();
       sql("INSERT INTO social_pairs VALUES(?,?,?,?,0,?)",a,b,viewer,crypto.randomUUID(),Date.now());
+      notice={actors:[viewer,subject],event:{type:"social",action:"invite",from:viewer,subject}};
       return state();
     }
     // Accept and remove only the exact request that was displayed. A stale
@@ -81,11 +84,13 @@ export function contactResponse(storage,viewer,admit,data,reply,problem){
     if (action==="accept"){
       if (link.sender===viewer || link.accepted)return denied();
       sql("UPDATE social_pairs SET accepted=1,recent=? WHERE a=? AND b=?",Date.now(),a,b);
+      notice={actors:[viewer,subject],event:{type:"social",action:"accept",from:viewer,subject,ticket}};
       return state();
     }
     if (action==="dismiss" || action==="disconnect"){
       if (Boolean(link.accepted)!==(action==="disconnect"))return denied();
       sql("DELETE FROM social_pairs WHERE a=? AND b=?",a,b);
+      notice={actors:[viewer,subject],event:{type:"social",action,from:viewer,subject,ticket}};
       return state();
     }
     if (!link.accepted)return denied();
@@ -96,6 +101,7 @@ export function contactResponse(storage,viewer,admit,data,reply,problem){
         const now=Date.now();
         sql("INSERT INTO social_messages(a,b,sender,nonce,text,created) VALUES(?,?,?,?,?,?)",a,b,viewer,nonce,text,now);
         sql("UPDATE social_pairs SET recent=? WHERE a=? AND b=?",now,a,b);
+        notice={actors:[viewer,subject],event:{type:"social",action:"send",from:viewer,subject,ticket}};
       }
     }
     const rows=sql(`SELECT id,sender,text,created FROM social_messages WHERE a=? AND b=?
@@ -103,4 +109,8 @@ export function contactResponse(storage,viewer,admit,data,reply,problem){
     const messages=rows.slice(0,40).reverse();
     return reply({viewer,subject,ticket,messages,before:rows.length>40?messages[0].id:null});
   });
+  if (notice && notify) {
+    try { notify(notice.actors, notice.event); } catch { /* Best-effort live notification. */ }
+  }
+  return result;
 }

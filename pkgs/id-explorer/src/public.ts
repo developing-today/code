@@ -13,11 +13,19 @@ import { circleResponse } from "./circles.mjs";
 import { kenneyThumbnail } from "../graph/kenney/worker.mjs";
 import { graphResponse } from "./graph.mjs";
 import { chatPath, chatInternal, routeChat, serveChat, notifyChat, closeReader } from "./chat-stream.mjs";
+import { pairRelayPath, pairRelayInternal, routePairRelay, servePairRelay } from "./pair-relay.mjs";
+import {
+  privateStreamPath,
+  privateStreamInternal,
+  routePrivateStream,
+  servePrivateStream,
+  notifyPrivateActors,
+} from "./private-stream.mjs";
 import { hasOverride, withTarget } from "../community/target.mjs";
 import { validClientId } from "./google.mjs";
 import { PublisherAccounts } from "./identity.mjs";
 import { starterResponse } from "./starter";
-import { storeResponse } from "./store.mjs";
+import { authenticateStoreToken, storeResponse } from "./store.mjs";
 import { sweepPackages } from "./r2.mjs";
 
 interface Env {
@@ -81,6 +89,8 @@ export class PublicLaunchpad {
     const path = new URL(request.url).pathname;
     if (path === chatInternal) return serveChat(this.state, this.env.STORE, request);
     if (path === livePath) return serveLive(this, request, this.liveModule);
+    if (path === pairRelayInternal) return servePairRelay(this, request);
+    if (path === privateStreamInternal) return servePrivateStream(this.state, this.accounts, request);
     if (path === reachPath) return serveReach(this, this.state, request);
     if (path.startsWith("/internal/drift-haven/")) return serveHaven(this.state, this.env.STORE, request);
     if (path === "/try/haven/api") {
@@ -90,8 +100,15 @@ export class PublicLaunchpad {
       return routeHaven(request, this.env.STORE, actor);
     }
     if (path === "/try/garden/api") return gardenShard(request, this.state.storage, this.accounts, this.gardenModule);
+    const notify = (actorIds: string[], event: unknown) => notifyPrivateActors(this.state, actorIds, event);
     if (path === pagesPath)
-      return pagesResponse(request, this.state.storage, this.accounts, (id: string) => this.admitGraph("pages:" + id));
+      return pagesResponse(
+        request,
+        this.state.storage,
+        this.accounts,
+        (id: string) => this.admitGraph("pages:" + id),
+        notify,
+      );
     if (path === peoplePath)
       return peopleResponse(
         request,
@@ -99,10 +116,15 @@ export class PublicLaunchpad {
         this.accounts,
         (id: string) => this.admitGraph("people:" + id),
         this.env.GRAPH,
+        notify,
       );
     if (path === "/try/community/circles")
-      return circleResponse(request, this.state.storage, await this.accounts.actor(request), (id: string) =>
-        this.admitGraph("circles:" + id),
+      return circleResponse(
+        request,
+        this.state.storage,
+        await this.accounts.actor(request),
+        (id: string) => this.admitGraph("circles:" + id),
+        notify,
       );
     if (path === sessionPath)
       return saveSession(request, this.accounts, () =>
@@ -146,7 +168,21 @@ export class PublicLaunchpad {
     // Explorer can invoke this object over its private binding after verifying
     // the owner. The public ingress constructs its own header allowlist.
     const curator = request.headers.get("x-explorer-curator");
-    const actor = curator ? { id: curator, admin: true } : await this.accounts.actor(request);
+    const bearer = !curator ? request.headers.get("authorization") : null;
+    let actor;
+    if (curator) actor = { id: curator, admin: true };
+    else if (bearer) {
+      try {
+        actor = await authenticateStoreToken(this.state.storage, bearer);
+      } catch (error: any) {
+        return Response.json(
+          { error: error?.message || "Invalid publisher token." },
+          { status: error?.status || 401, headers: { "cache-control": "private, no-store" } },
+        );
+      }
+    } else {
+      actor = await this.accounts.actor(request);
+    }
     const response = await storeResponse(request, this.state.storage, actor, this.env.STARTER, this.env.PACKAGES);
     if (!curator) response.headers.set("X-Launchpad-Accounts", "passkeys");
     return response;
@@ -177,6 +213,8 @@ export default {
     const signedIn = /(?:^|;\s*)__Host-launchpad=[a-f0-9]{64}(?:;|$)/.test(request.headers.get("cookie") || "");
     if (url.pathname === chatPath) return routeChat(request, env.STORE);
     if (url.pathname === livePath) return routeLive(request, env.STORE);
+    if (url.pathname === pairRelayPath) return routePairRelay(request, env.STORE);
+    if (url.pathname === privateStreamPath) return routePrivateStream(request, env.STORE);
     if (url.pathname === reachPath) return routeReach(request, env.STORE);
     if (url.pathname === "/try/garden/api") return gardenResponse(request, env.STORE);
     if (url.pathname === "/try/player/profile") {
@@ -194,6 +232,8 @@ export default {
           rooms: { links: "links", chat: "chat", forum: "forum", collections: "connections", sprites: "sprites" },
           feeds: ["recent", "forum", "chat", "links", "connections", "room", "target"],
           feedPage: { max: 50, cursors: ["before", "after"], signedIn: ["mine"] },
+          search: true,
+          searchQuery: "q",
           roomQueries: [
             "topics",
             "thread",
@@ -205,6 +245,7 @@ export default {
             "category",
             "images",
             "quoting",
+            "q",
           ],
           sprites: {
             editor: new URL("/try/sprites/", url).href,
@@ -251,6 +292,10 @@ export default {
         const value = request.headers.get(key);
         if (value) headers.set(key, value);
       }
+      if (url.pathname === "/try/store/api") {
+        const auth = request.headers.get("authorization");
+        if (auth && /^Bearer idp_[a-f0-9]{64}$/.test(auth)) headers.set("authorization", auth);
+      }
       if (url.pathname === savePath) {
         const command = request.headers.get("x-id-save");
         if (command && command.length <= 8192) headers.set("x-id-save", command);
@@ -286,8 +331,32 @@ export default {
     }
     if (url.pathname.startsWith("/try/") || url.pathname === "/try") {
       const result = await starterResponse(request, env.STARTER);
-      if (!result.ok || request.method !== "GET" || !result.headers.get("content-type")?.startsWith("text/html"))
+      const isHtml = result.headers.get("content-type")?.startsWith("text/html");
+      if (!result.ok || (request.method !== "GET" && request.method !== "HEAD") || !isHtml) {
+        if (
+          result.ok &&
+          (request.method === "GET" || request.method === "HEAD") &&
+          !isHtml &&
+          !url.pathname.endsWith(".download")
+        ) {
+          const headers = new Headers(result.headers);
+          if (url.pathname === "/try/store/sw.js") {
+            headers.set("Content-Type", "text/javascript");
+            headers.set("Cache-Control", "no-cache");
+            headers.set("Service-Worker-Allowed", "/try/");
+          } else if (url.pathname === "/try/store/manifest.webmanifest") {
+            headers.set("Content-Type", "application/manifest+json");
+            headers.set("Cache-Control", "public, max-age=300, stale-while-revalidate=86400");
+          } else if (url.pathname === "/try/store/icon.svg") {
+            headers.set("Content-Type", "image/svg+xml");
+            headers.set("Cache-Control", "public, max-age=86400");
+          } else if (/\.(?:mjs|js|css|wasm|json|png|svg|woff2)$/i.test(url.pathname)) {
+            headers.set("Cache-Control", "public, max-age=300, stale-while-revalidate=86400");
+          }
+          return new Response(result.body, { status: result.status, statusText: result.statusText, headers });
+        }
         return result;
+      }
       // Only inject on the public deployment. Neither static exports nor the
       // Access-protected Explorer inherit Launchpad networking.
       // The Everyday asset is also used by the private Explorer. Its full
@@ -442,17 +511,35 @@ export default {
         });
       // Some browsers need an explicit same-origin socket URL in addition
       // to 'self'. Keep peer selections and private Explorer disconnected.
-      if (
-        room === "player" &&
-        ["irc", "chat"].includes(url.searchParams.get("app") ?? "") &&
-        !hasOverride(url.searchParams)
-      ) {
-        const policy = result.headers.get("content-security-policy")!;
-        const socket = (url.protocol === "https:" ? "wss://" : "ws://") + url.host + chatPath;
-        result.headers.set(
-          "content-security-policy",
-          policy.replace("connect-src 'self'", "connect-src 'self' " + socket),
-        );
+      const wsBase = (url.protocol === "https:" ? "wss://" : "ws://") + url.host;
+      const paletteEligible = ["store", "player", "graph", "pages", "community", "realms", "reach", "haven", "sprites"].includes(room);
+      if (noOverride && paletteEligible) {
+        const extraConnect = [wsBase + privateStreamPath];
+        if (room === "player") {
+          extraConnect.push(wsBase + pairRelayPath);
+          if (["irc", "chat"].includes(url.searchParams.get("app") ?? "")) {
+            extraConnect.push(wsBase + chatPath);
+          }
+        }
+        let policy = result.headers.get("content-security-policy")!;
+        policy = policy.replace("connect-src 'self'", "connect-src 'self' " + extraConnect.join(" "));
+        if (room === "store") {
+          if (!policy.includes("worker-src")) policy += "; worker-src 'self'";
+          if (!policy.includes("manifest-src")) policy += "; manifest-src 'self'";
+        }
+        result.headers.set("content-security-policy", policy);
+        rewrite.on("head", {
+          element(el) {
+            el.append('<link rel="stylesheet" href="/try/community/palette.css">', { html: true });
+            if (room === "store") el.append('<link rel="manifest" href="/try/store/manifest.webmanifest">', { html: true });
+          },
+        });
+        rewrite.on("body", {
+          element(el) {
+            if (localOnly) return;
+            el.append('<script type="module" src="/try/community/palette.mjs"></script>', { html: true });
+          },
+        });
       }
       if (room === "player" && !hasOverride(url.searchParams))
         rewrite.on("body", {

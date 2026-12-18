@@ -1124,7 +1124,11 @@ function publish(existing) {
     await refresh(id);
     $("#modal").close();
     $("#title")?.scrollIntoView({block:"center"});
-  },existing);
+  },existing,async (command)=>{
+    const result = await api(command);
+    if (command?.op === "rollback") await refresh(command.id);
+    return result;
+  });
   $("#modal").showModal();
 }
 
@@ -1434,5 +1438,12 @@ async function start() {
       if (!$("dialog[open]")) { readError = error.message; report(error); }
     },
   });
+  if (
+    "serviceWorker" in navigator &&
+    /^https?:$/.test(location.protocol) &&
+    !hasOverride(new URLSearchParams(location.search))
+  ) {
+    navigator.serviceWorker.register("/try/store/sw.js", { scope: "/try/" }).catch(() => {});
+  }
 }
 start().catch(e=>report(new Error("Could not load Launchpad. Reload after signing in. "+e.message)));

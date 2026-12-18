@@ -78,7 +78,7 @@ export function reserve(catalog, actor, command, now = Date.now()) {
 
 export async function putPackage(request, catalog, storage, actor, bucket) {
   const url = new URL(request.url);
-  check(!actor.guest && request.headers.get("origin") === url.origin &&
+  check(!actor.guest && (actor.apiToken === true || request.headers.get("origin") === url.origin) &&
     request.headers.get("content-type") === "application/octet-stream", "Expected a signed-in same-origin upload.", 403);
   check(bucket, "Large uploads unavailable.", 503);
   const token = url.searchParams.get("upload");
