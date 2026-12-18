@@ -127,6 +127,18 @@ pub const CONTROL_ROWS: &[ControlRow] = &[
         gnome: "label (libadwaita typography style class)",
     },
     ControlRow {
+        kind: "code",
+        mac: "label (Dynamic Type body, monospaced)",
+        windows: "TextBlock (monospaced theme font)",
+        gnome: "label (libadwaita monospace class)",
+    },
+    ControlRow {
+        kind: "pre",
+        mac: "label (Dynamic Type body, monospaced)",
+        windows: "TextBlock (monospaced theme font)",
+        gnome: "label (libadwaita monospace class)",
+    },
+    ControlRow {
         kind: "card",
         mac: "grouped box",
         windows: "card container",
