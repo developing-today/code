@@ -333,6 +333,8 @@ function frame(t){
   render(dt);requestAnimationFrame(frame)
 }
 async function boot(){
+  // Match the HTML preload's CORS and same-origin credentials defaults.
+  // Never put the personalized response in the service worker's shell cache.
   const store=await fetch('/try/store/api',{signal:AbortSignal.timeout(3000)}).then(r=>r.json()).catch(()=>null)
   scope=store?.actor?.guest===false&&store.actor.id||'guest'
   const listings=store?.listings?.filter(x=>x.namespace==='id'&&!x.hidden).map(({id,title,launch,namespace,featured})=>({id,title,launch,namespace,featured:featured===true}))
@@ -358,7 +360,10 @@ async function boot(){
   directions=startInput()
   log('start',{game:'super'});log('settings',{sound:!atmo.muted()})
   say('Public room · Chat and movement are recorded')
-  requestAnimationFrame(frame)
+  requestAnimationFrame(t=>{
+    frame(t)
+    performance.mark('super:first-frame')
+  })
   if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.mjs',{scope:'./'}).catch(()=>{})
   addEventListener('pagehide',e=>{if(!e.persisted){clean();log('end',{game:'super'});session.stop();api.stop()}})
 }

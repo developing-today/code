@@ -1,4 +1,4 @@
-// Usage from pkgs/id-explorer: node super/measure-room.mjs [--legacy].
+// Usage from pkgs/id-explorer: node super/measure-room.mjs [--legacy|--group].
 // Fixed-size loopback benchmark. No remote URL, credentials, user records or
 // production namespace. Emit one machine-readable JSON report on stdout.
 import assert from 'node:assert/strict'
@@ -12,7 +12,8 @@ import {setTimeout as sleep} from 'node:timers/promises'
 import {fileURLToPath} from 'node:url'
 
 const legacy=process.argv[2]==='--legacy'
-if(process.argv.length!==(legacy?3:2))throw Error('Usage: node super/measure-room.mjs [--legacy]')
+const grouped=process.argv[2]==='--group'
+if(process.argv.length!==(legacy||grouped?3:2))throw Error('Usage: node super/measure-room.mjs [--legacy|--group]')
 const load=createRequire(import.meta.url)
 function dependency(name) {
   try {return load(name)}
@@ -37,7 +38,7 @@ const now=()=>performance.now()
 const round=n=>Math.round(n*1000)/1000
 const interval=150,sizes=[8,32,96],guests=[]
 const report={scope:'Isolated local workerd, one SQLite SuperWorld, Node WebSocket clients',
-  node:process.version,protocol:legacy?'legacy':'batch-1',minimumIntervalMs:interval,levels:[]}
+  node:process.version,protocol:legacy?'legacy':grouped?'group-1':'batch-1',minimumIntervalMs:interval,levels:[]}
 const storage=await mkdtemp(join(tmpdir(),'super-load-'))
 const options={
   cf:{},resourcePersistencePath:storage,isolatedResourcePersistencePath:storage,durableObjectsPersist:storage,
@@ -70,6 +71,7 @@ async function until(label,check) {
 function receive(guest,raw) {
   const m=JSON.parse(raw)
   if(m.type==='welcome') {
+    assert.equal(m.commit,grouped?1:undefined)
     assert.equal(guest.id,undefined)
     assert.match(m.player.id,/^g-[a-f0-9]{32}$/)
     assert.equal(m.player.x,spawn.x)
@@ -172,7 +174,7 @@ async function addGuest() {
   })
   ws.addEventListener('error',()=>{if(!closing)fault??=Error('Guest socket error')})
   ws.accept()
-  ws.send(JSON.stringify({type:'hi',batch:legacy?undefined:1,key:randomUUID(),name:guest.name,color:'#82b6f5'}))
+  ws.send(JSON.stringify({type:'hi',batch:legacy?undefined:1,commit:grouped?1:undefined,key:randomUUID(),name:guest.name,color:'#82b6f5'}))
   await until('admission',()=>guest.joined&&guests.every(g=>g===guest||
     (g.seen.has(guest.id)&&guest.seen.get(g.id)===g.x)))
   return now()-start
