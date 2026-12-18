@@ -536,6 +536,8 @@ function mount(room,embed) {
   function describeDraft(note) {
     const text = draftText(replyTo);
     const bytes = new TextEncoder().encode(text).length;
+    // A collapsed attachment must still identify what will go public.
+    if (reader) extra.box.classList.toggle("has-fields",extra.dirty || needsImage);
     discard.hidden = !title.value && !input.value && !extra.dirty && !needsImage;
     if (needsImage) note = "Image missing. Reattach it or choose Remove image before posting.";
     else if (extra.snapshot().file) note += " · Images must be reattached after reload.";

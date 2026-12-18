@@ -110,6 +110,10 @@ async function exercise(page) {
     await compose.locator("[type=file]").setInputFiles({name:"local.png",mimeType:"image/png",buffer:pixel});
     await thumbnail.waitFor({state:"attached"});
     assert.equal(await message.evaluate(node=>node.required),false);
+    const imageToggle=compose.locator(".reader-attachment > summary");
+    await imageToggle.click();
+    assert.ok(await imageToggle.evaluate(el=>parseFloat(getComputedStyle(el).fontSize)>0 &&
+      el.textContent.includes("Image attached")),"Collapsed attachments must stay visible before posting");
     await submit("Maps from chat");
     assert.equal(await thumbnail.count(),0);
     assert.ok(await message.evaluate(node=>node.required));

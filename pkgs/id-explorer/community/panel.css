@@ -1129,32 +1129,32 @@ dialog.picture-viewer {
   font-size: 0.88rem;
   list-style: none;
 }
-.reader-line .reader-attachment:not([open]) {
+.reader-line .reader-attachment:not([open], .has-fields) {
   flex: none;
   width: 44px;
 }
-:host([data-primary]) .reader-line .reader-attachment:not([open]) > summary {
+:host([data-primary]) .reader-line .reader-attachment:not([open], .has-fields) > summary {
   font-size: 0;
   gap: 0;
   justify-content: center;
   background: var(--id-raised, #1d2c40);
   border-radius: 50%;
 }
-.reader-line .reader-attachment:not([open]) > summary::before {
+.reader-line .reader-attachment:not([open], .has-fields) > summary::before {
   content: "+";
   font-size: 1.45rem;
   line-height: 1;
   color: var(--id-accent, #80f1c6);
 }
-.reader-line:has(.reader-attachment[open]) {
+.reader-line:has(.reader-attachment:is([open], .has-fields)) {
   flex-wrap: wrap;
 }
-.reader-line .reader-attachment[open] {
+.reader-line .reader-attachment:is([open], .has-fields) {
   flex: 1 0 100%;
   order: 2;
   min-width: 0;
 }
-.room-footer:has(.reader-attachment[open]) {
+.room-footer:has(.reader-attachment:is([open], .has-fields)) {
   max-height: 60%;
 }
 @media (max-width: 480px) {
