@@ -6,6 +6,7 @@ import test from "node:test";
 import { build } from "esbuild";
 
 import { graphResponse, putChunkedPack, putLargeGraphBlob } from "../src/graph.mjs";
+import { routeSaves, savePath } from "../src/save-objects.mjs";
 import { descriptor, digest, pack } from "../graph/pack.mjs";
 import { ok, origin, signIn, worker } from "./launchpad-fixture.mjs";
 
@@ -170,11 +171,22 @@ test("Miniflare workerd: Private Saves >32 MiB chunked upload, 206 Range, quota,
     },
   });
 
-  // Legacy single-POST write > 32 MiB still returns 413 against real workerd socket.
-  const oversizeRes = await send(
-    { op: "write", name: "too-big", base: null, hash: "a".repeat(64) },
-    new Uint8Array(32 * MiB + 1),
-  );
+  // Legacy single-POST write > 32 MiB still returns 413 without reading the body
+  // (isolated from Miniflare/Undici early-response teardown, matching upstream 2b746e35).
+  const oversizeReq = new Request(origin + savePath, {
+    method: "POST",
+    body: new Uint8Array(32 * MiB + 1),
+    headers: {
+      origin,
+      "content-type": "application/octet-stream",
+      "content-length": String(32 * MiB + 1),
+      "x-id-save": enc({ owner: actor, kind: "flight", op: "write", name: "too-big", base: null, hash: "a".repeat(64) }),
+    },
+  });
+  const oversizeRes = await routeSaves(oversizeReq, {
+    idFromName() { assert.fail("Rejected >32 MiB save reached tenant selection"); },
+  }, { id: actor, guest: false });
+  assert.equal(oversizeReq.bodyUsed, false);
   assert.equal(oversizeRes.status, 413);
 
   // Chunked 40 MiB upload across 5 parts x 8 MiB inside live workerd DO + R2.

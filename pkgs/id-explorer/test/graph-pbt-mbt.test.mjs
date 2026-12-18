@@ -799,3 +799,124 @@ test("MBT-M2C-03: GRAPH_SHARDS epoch-fenced routing, freeze & cutover vs epoch-f
   assert.equal((await postForum({ "x-graph-epoch": "2" })).status, 200);
   assert.equal((await postForum({ "x-graph-epoch": "1" })).status, 409);
 });
+
+test("Regression #27716: GRAPH_SHARDS federatedFeed preserves ownTarget() (feed=mine&target), sparse scan cursor, auth, and read-only no-init", async (t) => {
+  // Oracle: independent in-memory sorted actor+target intersection across two shards, including >256 non-matching rows per slice.
+  const db0 = new DatabaseSync(":memory:"), db1 = new DatabaseSync(":memory:");
+  t.after(() => { db0.close(); db1.close(); });
+  const ad0 = makeD1Adapter(db0), ad1 = makeD1Adapter(db1);
+  const alice = "u-" + "1".repeat(64);
+  const bob = "u-" + "2".repeat(64);
+  const target = "id:weekly";
+  const otherTarget = "id:other";
+
+  // Initialize schemas once via readFeed before sealing writes.
+  await readFeed(ad0, new URLSearchParams("feed=recent"));
+  await readFeed(ad1, new URLSearchParams("feed=recent"));
+
+  const seed = (sqlite, seqStart, rows) => {
+    const insObj = sqlite.prepare("INSERT INTO objects(seq,id,body,hash,src,dst,symmetric,subject,actor,created) VALUES(?,?,?,?,NULL,NULL,0,NULL,?,?)");
+    const insEvt = sqlite.prepare("INSERT INTO events(seq,room,id,actor,created,reply) VALUES(?,?,?,?,?,NULL)");
+    const insCtx = sqlite.prepare("INSERT INTO post_context(seq,target,category,quote_id,image,preview) VALUES(?,?,?,?,NULL,?)");
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      const seq = seqStart + i;
+      insObj.run(seq, r.id, JSON.stringify({ kind: "file", format: "text", size: 8, label: r.id, sources: [] }), null, r.actor, r.created);
+      insEvt.run(seq, r.room, r.id, r.actor, r.created);
+      insCtx.run(seq, r.target, "tips", null, r.id);
+    }
+  };
+
+  // Shard 0: 1 matching Alice post at seq 1, then 300 non-matching Alice posts (forces ownTarget budget=256 empty first slice!).
+  const s0Rows = [{ id: "a-s0-old", actor: alice, room: "chat", target, created: 100 }];
+  for (let i = 1; i <= 300; i++) {
+    s0Rows.push({ id: `a-s0-noise-${i}`, actor: alice, room: "chat", target: otherTarget, created: 100 + i });
+  }
+  s0Rows.push({ id: "b-s0-hit", actor: bob, room: "chat", target, created: 500 });
+  seed(db0, 1, s0Rows);
+
+  // Shard 1: 2 matching Alice posts separated by 270 non-matching posts.
+  const s1Rows = [{ id: "a-s1-old", actor: alice, room: "forum", target, created: 150 }];
+  for (let i = 1; i <= 270; i++) {
+    s1Rows.push({ id: `a-s1-noise-${i}`, actor: alice, room: "forum", target: otherTarget, created: 150 + i });
+  }
+  s1Rows.push({ id: "a-s1-new", actor: alice, room: "forum", target, created: 600 });
+  seed(db1, 1, s1Rows);
+
+  // Wrap adapters to fail if federatedFeed triggers CREATE/ALTER/PRAGMA DDL on an intersection query.
+  const guardNoInit = (adapter) => ({
+    prepare(sql) {
+      assert.doesNotMatch(sql, /^\s*(CREATE|DROP|ALTER|INSERT|UPDATE|DELETE)\b/i, "ownTarget must never initialize or write");
+      return adapter.prepare(sql);
+    },
+    batch() {
+      assert.fail("ownTarget must never call db.batch() / init()");
+    },
+  });
+
+  const env = {
+    GRAPH: guardNoInit(ad0),
+    GRAPH_SHARD_1: guardNoInit(ad1),
+    GRAPH_BLOBS: makeR2Mock(),
+    GRAPH_SHARDS: JSON.stringify({
+      epoch: 1,
+      rooms: { chat: "GRAPH", forum: "GRAPH_SHARD_1" },
+      shards: [
+        { id: "s0", binding: "GRAPH", epoch: 1, state: "active" },
+        { id: "s1", binding: "GRAPH_SHARD_1", epoch: 1, state: "active" },
+      ],
+    }),
+  };
+
+  // Auth and parameter hygiene via graphResponse.
+  const anon = await graphResponse(new Request("https://id.test/try/graph/api?feed=mine&target=id:weekly"), env);
+  assert.equal(anon.status, 401);
+  for (const bad of [
+    "feed=mine&target=id:weekly&actor=" + bob,
+    "feed=mine&target=id:weekly&viewer=" + bob,
+    "feed=mine&target=id:weekly&tenant=x",
+    "feed=mine&target=id:weekly&room=chat",
+    "feed=mine&target=id:weekly&target=id:other",
+  ]) {
+    const r = await graphResponse(new Request("https://id.test/try/graph/api?" + bad), env, { id: alice, guest: false });
+    assert.equal(r.status, 400, bad);
+  }
+
+  // Drain descending and ascending across both shards (limit=10) and verify exact match & termination (no stalled cursor).
+  const collect = async (initial = {}) => {
+    const seen = [];
+    let cursor = initial.cursor ?? null;
+    for (let step = 0; step < 10; step++) {
+      const sp = new URLSearchParams({ feed: "mine", target, limit: "10" });
+      if (cursor) sp.set("cursor", cursor);
+      else if (initial.after != null) sp.set("after", String(initial.after));
+      const res = await graphResponse(
+        new Request("https://id.test/try/graph/api?" + sp),
+        env,
+        { id: alice, guest: false },
+      );
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.has("access-control-allow-origin"), false);
+      assert.match(res.headers.get("cache-control"), /no-store/);
+      const body = await res.json();
+      assert.ok(body.items.every((item) => item.actor === alice && item.target === target));
+      seen.push(...body.items.map((item) => item.id));
+      cursor = body.next;
+      if (!cursor) return seen;
+    }
+    assert.fail("federatedFeed ownTarget pagination failed to terminate");
+  };
+
+  assert.deepEqual(await collect(), ["a-s1-new", "a-s1-old", "a-s0-old"]);
+  assert.deepEqual(await collect({ after: 1 }), ["a-s1-new"]);
+  const ascStart = "gs1." + Buffer.from(JSON.stringify({ v: 1, dir: "after", watermarks: {} })).toString("base64url");
+  assert.deepEqual(await collect({ cursor: ascStart }), ["a-s0-old", "a-s1-old", "a-s1-new"]);
+  // Verify external after=0 remains rejected even when internal ascending scan allows it.
+  const badAfterZero = await graphResponse(
+    new Request("https://id.test/try/graph/api?feed=mine&target=id:weekly&after=0"),
+    env,
+    { id: alice, guest: false },
+  );
+  assert.equal(badAfterZero.status, 400);
+});
+

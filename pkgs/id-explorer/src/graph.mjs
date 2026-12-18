@@ -1720,6 +1720,7 @@ export async function federatedFeed(env, p, viewer = null) {
   }
   const allowed = new Set(["feed","limit","before","after","cursor"]);
   if (feed === "room" || feed === "target") allowed.add(feed);
+  if (feed === "mine") allowed.add("target");
   for (const key of p.keys()) check(allowed.delete(key), "Unexpected or duplicate feed parameter");
   const decoded = hasCompositeCursor ? decodeShardCursor(p.get("cursor")) : null;
   const newer = decoded ? decoded.dir === "after" : p.has("after");
@@ -1727,6 +1728,7 @@ export async function federatedFeed(env, p, viewer = null) {
   check(!(hasCompositeCursor && (p.has("before") || p.has("after"))), "Choose cursor or before/after");
   const limit = number(p.get("limit") ?? "10", 50);
   if (feed === "mine") check(viewer, "Sign in at Launchpad to view your public history", 401);
+  const isIntersection = feed === "mine" && p.has("target");
 
   const cfg = parseShardConfig(env);
   const singleRoom = feed === "room" ? room(p.get("room")) : ["forum","chat","links","connections"].includes(feed) ? feed : null;
@@ -1735,7 +1737,7 @@ export async function federatedFeed(env, p, viewer = null) {
   const watermarks = decoded?.watermarks ?? {};
   const perShardResults = new Map();
   await putPool(targetShards, MAX_R2_CONCURRENCY, async (shard) => {
-    if (!shard.preindexed) await init(shard.db);
+    if (!shard.preindexed && !isIntersection) await init(shard.db);
     const sp = new URLSearchParams(p);
     sp.delete("cursor");
     sp.set("limit", String(limit));
@@ -1745,13 +1747,13 @@ export async function federatedFeed(env, p, viewer = null) {
       sp.delete("before");
       sp.delete("after");
       sp.set(newer ? "after" : "before", String(wm));
-    } else if (newer) {
+    } else if (newer && !sp.has("after")) {
       sp.delete("before");
       sp.set("after", "0");
       internalRange = { first: 1, last: Number.MAX_SAFE_INTEGER, allowZeroAfter: true };
     }
     const page = await readFeed(shard.db, sp, viewer, internalRange);
-    perShardResults.set(shard.shardId, { shard, items: page.items, hasMore: page.next !== null });
+    perShardResults.set(shard.shardId, { shard, items: page.items, next: page.next, hasMore: page.next !== null });
   });
 
   // Bounded k-way merge ordering by (created, shard.idx, seq).
@@ -1769,15 +1771,24 @@ export async function federatedFeed(env, p, viewer = null) {
 
   const merged = heap.slice(0, limit);
   const nextWatermarks = { ...watermarks };
+  const takenCount = new Map();
   let anyMore = heap.length > limit;
   for (const itemRow of merged) {
+    takenCount.set(itemRow.shardId, (takenCount.get(itemRow.shardId) ?? 0) + 1);
     const prev = nextWatermarks[itemRow.shardId];
     nextWatermarks[itemRow.shardId] = prev == null
       ? itemRow.seq
       : (newer ? Math.max(prev, itemRow.seq) : Math.min(prev, itemRow.seq));
   }
-  for (const { shard, hasMore } of perShardResults.values()) {
+  for (const { shard, items, next, hasMore } of perShardResults.values()) {
     if (hasMore) anyMore = true;
+    // Advance past ownTarget()'s bounded 256-row scan window when every hit from this shard was consumed.
+    if (isIntersection && next != null && (takenCount.get(shard.shardId) ?? 0) === items.length) {
+      const prev = nextWatermarks[shard.shardId];
+      nextWatermarks[shard.shardId] = prev == null
+        ? next
+        : (newer ? Math.max(prev, next) : Math.min(prev, next));
+    }
   }
   const nextCursor = anyMore ? encodeShardCursor({ v: 1, dir: newer ? "after" : "before", watermarks: nextWatermarks }) : null;
   return {

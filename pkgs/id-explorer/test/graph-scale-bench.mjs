@@ -667,7 +667,10 @@ try {
     }
 
     if (!values["skip-churn"]) {
-      if (values["skip-media"]) await sendSave({ op: "quota" });
+      if (values["skip-media"]) {
+        await sendSave({ op: "quota" });
+        await storage.put("private-save-tenant", true);
+      }
       const sql = storage.sql;
       const agedTs = Date.now() - DEFAULT_TOMBSTONE_GRACE_MS - 60_000;
       const tSeed = performance.now();
