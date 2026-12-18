@@ -6,9 +6,12 @@ import {SuperWorld} from './world.mjs'
 const account='u-'+'7'.repeat(64),other='u-'+'8'.repeat(64)
 const settle=()=>new Promise(done=>setImmediate(done))
 
-async function browser(t){
+const room={owner:'u-'+'a'.repeat(32),invite:'c'.repeat(64)}
+const changed=()=>Object.assign(new Event('storage'),{key:'id.launchpad.auth-changed'})
+
+async function browser(t,route=null,scope=account){
   const sockets=[],timers=new Map(),tab=new EventTarget(),doc=new EventTarget()
-  const events={id:account,requests:0,revoked:0,concealed:0,ms:0}
+  const events={id:scope==='guest'?null:scope,requests:0,revoked:0,denied:0,concealed:0,ms:0}
   const player={x:0,y:0}
   let sync
   const restore=[]
@@ -21,13 +24,14 @@ async function browser(t){
     restore.push(()=>{if(old)Object.defineProperty(globalThis,k,old);else delete globalThis[k]})
   }
   class Socket {
-    constructor(){this.sent=[];this.readyState=0;sockets.push(this)}
+    constructor(url){this.url=url;this.sent=[];this.readyState=0;sockets.push(this)}
     send(raw){this.sent.push(JSON.parse(raw))}
     receive(m){this.onmessage({data:JSON.stringify(m)})}
     async welcome(){
       this.readyState=1
       await this.onopen()
-      this.receive({type:'welcome',state:{},people:[],n:0,player:{id:this.sent[0].expected,x:0,y:0}})
+      const place=route?{owner:route.owner,name:'Friends',public:false,rev:0}:undefined
+      this.receive({type:'welcome',place,state:{},people:[],n:0,player:{id:this.sent[0].expected,x:0,y:0}})
     }
     close(code=1000){
       if(this.readyState===3)return
@@ -51,11 +55,63 @@ async function browser(t){
     if(events.outage)throw Error('Temporary outage')
     return {ok:true,json:async()=>({id:events.id})}
   })
-  sync=connect({owner:()=>account,local:(_,v)=>v,save(){},say(){},player,
-    accountChanged:()=>events.revoked++,concealPrivate:()=>events.concealed++})
+  sync=connect({owner:()=>scope,local:(_,v)=>v,save(){},say(){},player,roomDenied:()=>events.denied++,
+    accountChanged:()=>events.revoked++,concealPrivate:()=>events.concealed++},route)
   await sockets[0].welcome()
   return {sockets,sync,events,tab,doc,player,heartbeat:()=>timers.get(15000)()}
 }
+
+test('room logout • a storage hint shuts the socket before checking the account even in a hidden tab',async t=>{
+  const {tab,doc,sockets,sync,events}=await browser(t,room)
+  assert.equal(await sync.rooms.ready,true)
+  assert.equal(sockets[0].url.search,'?place='+room.owner)
+  assert.equal(sockets[0].sent[0].invite,room.invite)
+  doc.hidden=true
+  events.id=null
+  tab.dispatchEvent(changed())
+  assert.equal(sockets[0].readyState,3)
+  assert.equal(events.concealed,1)
+  await settle()
+  assert.equal(events.revoked,1)
+  assert.equal(sync.online(),false)
+})
+
+test('room reconnect • failed upgrade after confirmed logout locks a previously admitted room',async t=>{
+  const {sockets,events}=await browser(t,room)
+  events.id=null
+  sockets[0].close(1006)
+  await settle()
+  assert.equal(events.revoked,1)
+})
+
+test('room restore • network failure is not logout, a later pageshow detects the switch while disconnected',async t=>{
+  const {tab,sockets,events}=await browser(t,room)
+  events.outage=true
+  sockets[0].close(1006)
+  await settle()
+  assert.equal(events.revoked+events.denied,0)
+  events.outage=false
+  events.id=other
+  tab.dispatchEvent(new Event('pageshow'))
+  await settle()
+  assert.equal(events.revoked,1)
+})
+
+test('room eviction • a duplicate window cannot keep a detached private room visible',async t=>{
+  const {sockets,events}=await browser(t,room)
+  sockets[0].close(4001)
+  assert.equal(events.denied,1)
+})
+
+test('official hotel • a guest signs in from a second tab',async t=>{
+  const {tab,events,sync,sockets}=await browser(t,null,'guest')
+  assert.equal(sockets[0].url.search,'')
+  events.id=account
+  tab.dispatchEvent(changed())
+  assert.equal(sync.online(),false)
+  await settle()
+  assert.equal(events.revoked,1)
+})
 
 test('account oracle • mail preflight fails closed on outage, actual logout closes the stale transport',async t=>{
   const {events,sync,sockets}=await browser(t)

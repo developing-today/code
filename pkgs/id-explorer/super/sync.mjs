@@ -191,14 +191,17 @@ export function connect(api,route=null) {
         redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000)})
       if(!res.ok)return false
       const {id}=await res.json()
-      if(ws!==socket||ws.readyState!==1||closed)return false
-      if(id===scope)return true
+      // A failed upgrade (including a signed-out room 403) surfaces as 1006.
+      // A confirmed account change still applies on a disconnected socket.
+      // Only the live socket can authorize a pending private action.
+      if(ws!==socket||closed)return false
+      if(id===scope||(!signed&&id===null))return ws?.readyState===1
       if(id===null||(typeof id==='string'&&/^u-[a-f0-9]{64}$/.test(id)))revoke()
     }catch{ /* Failure to verify is not proof of logout. */ }
     return false
   }
   function refresh(){
-    if(!signed||closed||!ready||socket?.readyState!==1||globalThis.document?.hidden)return
+    if(!signed||closed||globalThis.document?.hidden)return
     if(!profileCheck){
       const promise=current(socket)
       profileCheck=promise
@@ -207,13 +210,14 @@ export function connect(api,route=null) {
   }
   function changed(e){
     if(e.key!=='id.launchpad.auth-changed'&&e.key!==null)return
-    // Never trust a storage value as an identity. Stop delivery immediately,
-    // then let the next handshake re-establish the same actor or deny access.
+    // A storage hint is not an identity. Stop delivery and verify independently
+    // of any profile request started before this cookie change.
     ready=false
     mail.clear()
     safety.clear()
     socket?.close()
     api.concealPrivate?.()
+    if(!closed)void current(socket)
   }
   function guarded(action){
     if(!signed)return action
@@ -458,10 +462,11 @@ export function connect(api,route=null) {
     ws.onmessage=e=>{if(ws===socket&&!closed&&ws.readyState===1) receive(JSON.parse(e.data))}
     ws.onclose=e=>{
       if(ws!==socket) return
-      if(e.code===4004||(!admitted&&e.code!==4002))return denyRoom()
+      if(e.code===4004||(route&&e.code===4001)||(!admitted&&e.code!==4002))return denyRoom()
       if(e.code===4001) {closed=true;api.say('Active in another window')}
       if(e.code===4002)return revoke()
       disconnected()
+      if(route&&e.code===1006)refresh()
       if(e.code===4003)open()
     }
     clearInterval(heartbeat)

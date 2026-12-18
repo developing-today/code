@@ -64,12 +64,16 @@ const {outputFiles}=await build({
     export default {fetch(request,env){
       const path=new URL(request.url).pathname
       if(path==='/fixture')return new Response(${JSON.stringify(control)},{headers:{...noStore,'content-type':'text/html'}})
-      if(request.method==='POST'&&['/fixture/a','/fixture/b','/fixture/down','/fixture/up'].includes(path)){
-        const value=path.split('/').pop(),key=value.length===1?'visitor':'profile'
+      if(request.method==='POST'&&['/fixture/a','/fixture/b','/fixture/out','/fixture/down','/fixture/up'].includes(path)){
+        const value=path.split('/').pop(),key=value.length===1||value==='out'?'visitor':'profile'
         return new Response('ok',{headers:{...noStore,'set-cookie':key+'='+value+'; Path=/; HttpOnly; SameSite=Strict'}})
       }
       const cookies=(request.headers.get('cookie')||'').split(';').map(x=>x.trim())
       const account=cookies.includes('visitor=a')?accounts.a:cookies.includes('visitor=b')?accounts.b:null
+      if(cookies.includes('visitor=out')){
+        if(path==='/api/super/world')return superRequest(request,env,null)
+        if(path==='/try/player/profile')return Response.json({id:null},{headers:noStore})
+      }
       if(!account)return new Response('No local identity',{status:401})
       if(path==='/api/super/world')return superRequest(request,env,account.id)
       const json=data=>Response.json(data,{headers:noStore})
@@ -320,6 +324,28 @@ async function privateRoom(a,b){
   await owner.locator('#compose input').fill(chat)
   await press(owner,'Send')
   await guest.locator('#spoken').filter({hasText:chat}).waitFor()
+
+  // Lose the socket, then rejoin after a cookie logout without a storage
+  // event. A rejected upgrade has no WS close code identifying the cause.
+  await guest.bringToFront()
+  const had=b.welcomes.length,closed=b.closed
+  await b.context.setOffline(true)
+  await until('side room interruption',()=>b.closed>closed)
+  await online(owner,1)
+  await guest.locator('#status').filter({hasText:'Offline'}).waitFor()
+  // BrowserContext.request shares cookies but has its own network transport.
+  await change(b.context,'out')
+  await b.context.setOffline(false)
+  await guest.locator('#title').filter({hasText:'Account changed'}).waitFor()
+  await guest.locator('#world').waitFor({state:'hidden'})
+  assert.equal((await guest.locator('body').textContent()).includes(chat),false)
+  assert.equal(b.welcomes.length,had)
+  await change(b.context,'b')
+  await visit()
+  await until('readmission with original invite after signing in',()=>b.welcomes.length>had)
+  await Promise.all([online(guest,2),online(owner,2)])
+  assert.equal(b.welcomes.at(-1),actor('b'))
+  console.log('PASS · disconnected room locks on confirmed logout, signed-in visitor rejoins via invite')
   await open(owner)
   await press(owner,'Revoke invite')
   await press(owner,'Confirm revoke')
