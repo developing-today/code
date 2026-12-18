@@ -124,6 +124,7 @@ use serde::{Deserialize, Serialize};
 #[serde(deny_unknown_fields)]
 pub struct AppManifest {
     pub app: AppInfo,
+    #[serde(default)]
     pub interfaces: Interfaces,
     #[serde(default)]
     pub program: Option<Program>,
@@ -1011,8 +1012,18 @@ pub fn parse_app_manifest(source: &str, folder_name: &str) -> Result<AppManifest
         !manifest.app.version.trim().is_empty(),
         "app.version must not be empty"
     );
+    let pure_roc_world_only = manifest
+        .program
+        .as_ref()
+        .is_some_and(|program| program.kind == "roc-world")
+        && manifest.platforms.as_ref().is_some_and(|platforms| {
+            !platforms.supported.is_empty()
+                && platforms.supported.iter().all(|p| p == "roc-world")
+        });
     ensure!(
-        manifest.interfaces.cli.is_some() || manifest.interfaces.web.is_some(),
+        manifest.interfaces.cli.is_some()
+            || manifest.interfaces.web.is_some()
+            || pure_roc_world_only,
         "at least one [interfaces.cli] or [interfaces.web] section is required"
     );
     if let Some(cli) = &manifest.interfaces.cli {
@@ -3577,6 +3588,55 @@ commands = ["play"]
                 .expect("checked-in app converts to WorldPreflightManifest");
             preflight.verify_digest().unwrap();
         }
+    }
+
+    #[test]
+    fn pure_roc_world_manifest_may_omit_interfaces_while_others_require_it() {
+        let roc_world_only = r#"
+[app]
+id = "pure-world"
+name = "Pure World"
+version = "0.1.0"
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[platforms]
+supported = ["roc-world"]
+default_surface = "text"
+purity = "pure"
+permissions = []
+"#;
+        let parsed = parse_app_manifest(roc_world_only, "pure-world").unwrap();
+        assert!(parsed.interfaces.cli.is_none());
+        assert!(parsed.interfaces.web.is_none());
+        parsed
+            .to_preflight_manifest("app:pure-world:0.1.0", None, None)
+            .unwrap()
+            .verify_digest()
+            .unwrap();
+
+        let non_roc_world = r#"
+[app]
+id = "no-ifaces"
+name = "No Interfaces"
+version = "0.1.0"
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[platforms]
+supported = ["roc-world", "roc-html"]
+purity = "pure"
+"#;
+        let err = parse_app_manifest(non_roc_world, "no-ifaces").unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("at least one [interfaces.cli] or [interfaces.web] section is required"),
+            "unexpected error: {err:#}"
+        );
     }
 
     #[test]

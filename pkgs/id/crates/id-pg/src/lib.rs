@@ -46,10 +46,15 @@
 //! 5. Non-conjunctive filter tree → `boolean_unsupported`.
 //! 6. Embed in the projection → `join_unsupported`.
 //! 7. Relation not in the owner's allowlist → `not_available`.
+//! 7b. Collection has an empty `unique_key` → `not_available`.
 //! 8. Undeclared / non-filterable / non-orderable column →
 //!    `field_unsupported`.
 //! 9. Text-pattern operator → `text_pattern_unsupported`.
-//! 10. Limit above the collection cap → `limit_exceeded`.
+//! 10. Value serialization & filter leaf rendering →
+//!     `field_unsupported` on malformed edges.
+//! 11. Ordering & keyset cursor arity validation →
+//!     `field_unsupported` on cursor mismatch.
+//! 12. Limit above the collection cap → `limit_exceeded`.
 //!
 //! Malformed-value edges the design does not name are refused as
 //! `field_unsupported` rather than serialized into a request the source

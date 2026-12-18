@@ -2143,7 +2143,7 @@ mod tests {
             sort: None,
             origin_filter: None,
         };
-        let html = render_file_list_content(&page);
+        let html = render_file_list(&page);
         assert!(
             html.contains("aria-label=\"Add bulk tag\""),
             "bulk tag button should have aria-label"

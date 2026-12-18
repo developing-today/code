@@ -893,10 +893,31 @@ mod assurance_tests {
 
         let mut mismatched = valid;
         mismatched[0].placement_evidence.resource = ResourceId("different-relay".into());
+        // SubjectEvidence::hop() binds Hop.resource to placement_evidence.resource, so offering
+        // an unallowlisted relay yields OutOfPolicy(Transport).
         assert_eq!(
             evaluate_transport_hops(&decl, &mismatched, 50, &OKV),
-            AssuredDecision::Deny(vec![DenyReason::BindingMismatch(Plane::Transport)])
+            AssuredDecision::Deny(vec![DenyReason::OutOfPolicy(Plane::Transport)])
         );
+        // Offering that evidence for a different hop resource triggers BindingMismatch(Transport).
+        if let Scope::Scoped(ref policy) = decl.scope {
+            let mut transport_policy = policy.clone();
+            transport_policy.required = [Plane::Transport].into_iter().collect();
+            let mismatched_hop = [Hop {
+                plane: Plane::Transport,
+                resource: ResourceId("r".into()),
+                evidence: Some(&mismatched[0].placement_evidence),
+            }];
+            assert_eq!(
+                evaluate(
+                    &Scope::Scoped(transport_policy),
+                    &mismatched_hop,
+                    50,
+                    &OKV
+                ),
+                Decision::Deny(vec![DenyReason::BindingMismatch(Plane::Transport)])
+            );
+        }
     }
 
     proptest::proptest! {

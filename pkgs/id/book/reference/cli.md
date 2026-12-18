@@ -94,7 +94,7 @@ Failure behaviour for these variables is warn-and-continue: an unrecognised `ID_
 
 There is no per-command exit-code table and no `process::exit` call anywhere in the `id` binary or in `id-cli`: every handler error exits 1, whatever the command. Value-parser failures are clap errors and exit 2; for example `--first 0` fails with `zero is not a valid limit: use at least 1`.
 
-The REPL is the one exception to the handler-error row: inside a REPL session a failed command prints `error: <e>` and the session continues, and the REPL process exits 0 on `quit`, `exit`, `q`, Ctrl+D, or a second Ctrl+C. REPL startup failures (for example an invalid node ID) are handler errors and exit 1. The separate `id-native-shell` binary has its own hand-coded exit codes and is covered in [id-native-shell](native-shell.md).
+The REPL is the one exception to the handler-error row: inside a REPL session a failed command prints `error: <e>` and the session continues, and the REPL process exits 0 on `quit`, `exit`, `q`, Ctrl+D, or a second Ctrl+C. REPL startup failures (for example an invalid node ID) are handler errors and exit 1. The separate `id-native-shell` binary (covered in [id-native-shell](native-shell.md)) and `id-tui-shell` binary have their own hand-coded exit status `2` calls (`std::process::exit(2)`).
 
 Worked example (toy data):
 

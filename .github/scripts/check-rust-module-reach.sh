@@ -254,6 +254,10 @@ def crates(package):
             if child.is_symlink():
                 continue
             if child.is_dir() and child.name not in SKIP_DIRS and not child.name.startswith("."):
+                # Partial preservation snapshots under pkgs/id/preservation/fixtures/
+                # mirror vendor/ as incomplete non-workspace source trees.
+                if d.name == "preservation" and child.name == "fixtures":
+                    continue
                 if child.name in ("src", "tests", "benches", "examples"):
                     continue
                 stack.append(child)
