@@ -133,6 +133,23 @@ In addition, the group operation kinds are carried by `id_events::groups` — gr
 | Format       | One JSON `DirectoryEntry` per line. Serde-tagged on the field `entry`, snake_case. Replayed through the same `apply` path as live changes, so replay and live writes cannot diverge in effect. |
 | Secrets rule | Account secrets enter only as SHA-256 digests. The account key domain is `id-account-v1`.                                                                                                      |
 
+### Signed replica log records
+
+The separate [signed directory log](../../crates/id-directory/src/directory_log.rs)
+wraps an entry with its author, Lamport counter, digest, and signature. Its
+JSONL loader parses the outer line, then recomputes the signed body from the
+typed `author`, `lamport`, and `entry` fields. SHA-256 and Ed25519 cover that
+body, not whitespace, key order, or the newline in the outer JSONL record.
+A byte-for-byte copy is still useful for archival provenance; it is not the
+signature check used by this log.
+
+[RFC 7464 JSON text sequences](https://www.rfc-editor.org/rfc/rfc7464.html) use a
+record-separator byte before each JSON text. That is a different framing
+choice from this line-wise loader. Keep the existing signed-body format;
+changing framing would require an explicit adapter and must not silently
+change what a signature covers. This is not a claim that every ID journal uses
+the same signing format.
+
 ### DirectoryEntry kinds: 17
 
 ```text
