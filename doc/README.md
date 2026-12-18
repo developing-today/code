@@ -4,6 +4,7 @@ This page says where each kind of document lives in this repository and how it c
 
 ## Recent design records
 
+- [Super — acceptance ledger and granular breakdown (#27657)](super/README.md) — the Super social hotel/arcade programme: acceptance ledger (super/README.md) and the 289-item granular breakdown with tests, quality bars and the limits register (super/granular-breakdown.md).
 - [One fleet surface for OpenCode, OpenChamber, ID and mcpx — consolidated decision record (#10389)](2026-12-16T15-40-00Z_decision_one-fleet-surface/2026-12-16T15-40-00Z_decision_one-fleet-surface.md) — cross-pass rules and live ownership map; records the decision without claiming the open pass-4, pass-6 or supplement work complete.
 - [Cargo tree duplicate-version gate in workspace CI (#25036)](20261213144957_guidelines_cargo-tree-duplicate-version-gate/README.md) — baseline-ratchet gate over `cargo tree -d -e normal,build`: pkgs/id baseline at main 668e3980 is 1166 packages / 114 duplicated names (17 cross-major); CI fails only on new duplicates vs the committed baseline.
 - [PostgreSQL RLS multi-tenant audit](20261213070222_audit_postgresql-rls-multi-tenant/README.md) — #24669 audit: 66 tables, FORCE on none, zero policies, service_role-only access; gaps #24834/#24835/#24838.

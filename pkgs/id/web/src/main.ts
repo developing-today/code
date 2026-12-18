@@ -9,6 +9,7 @@ import { bindFileListKeyboard, bindFileSearch, fileListUrl, hydratePager } from 
 import { initHome } from "./home";
 import "./world";
 import { AutoSaveManager, isStaleSaveConflict, type SaveResult } from "./auto-save";
+import { bindServerOpener } from "./server-opener";
 import { DraftStore, restoreOfflineDraftState } from "./draft-store";
 import { buildCollabWsUrl, type CollabConnection, initCollab } from "./collab";
 import { type EditorInstance, getEditorState } from "./editor";
@@ -1675,6 +1676,8 @@ async function init(): Promise<void> {
       }
     }
   });
+
+  bindServerOpener();
 
   // SPA navigation: click delegation for [data-nav] links
   document.addEventListener("click", (event: MouseEvent) => {
