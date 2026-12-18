@@ -338,6 +338,15 @@ fn lower_element(
         });
     }
 
+    if el.name == "embed-slot" && children.is_empty() {
+        children.push(NativeNode::Text(
+            source
+                .attr("fallback")
+                .unwrap_or("Interactive content unavailable")
+                .to_string(),
+        ));
+    }
+
     Ok(NativeElement {
         path: el.path.clone(),
         kind: el.name.clone(),
@@ -480,6 +489,9 @@ fn a11y_tree(el: &NativeElement, source_by_path: &BTreeMap<String, &Element>) ->
             }
             if let Some(title) = source.attr("title") {
                 return title.to_string();
+            }
+            if el.kind == "embed-slot" {
+                return source.attr("app").unwrap_or("Interactive content").to_string();
             }
             if el.kind == "image" {
                 // The authored alternative names the image. Empty alt

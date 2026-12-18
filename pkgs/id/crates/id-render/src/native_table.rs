@@ -90,6 +90,13 @@ pub const CONTROL_ROWS: &[ControlRow] = &[
         windows: "TextBlock status region",
         gnome: "GtkLabel status region",
     },
+    // Source-to-artifact fallback only, not a native guest host.
+    ControlRow {
+        kind: "embed-slot",
+        mac: "grouped box fallback",
+        windows: "card container fallback",
+        gnome: "card style class fallback",
+    },
     ControlRow {
         kind: "panel",
         mac: "grouped box composition",
