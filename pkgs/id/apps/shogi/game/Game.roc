@@ -398,7 +398,7 @@ usi = |m| {
 sfen : Pos, U64 -> Str
 sfen = |pos, ply| {
     rows = List.map(range(0, 9), |r| {
-        done = List.fold(range(0, 9), { text: "", gap: 0 }, |st, c| {
+        done = List.fold(range(0, 9), { text: "", gap: 0.U64 }, |st, c| {
             p = cell(pos.board, r * 9 + c)
             if p == 0 {
                 { text: st.text, gap: st.gap + 1 }
@@ -407,7 +407,7 @@ sfen = |pos, ply| {
                 mark = if k >= 9 and k != king { "+" } else { "" }
                 name = if side_of(p) == 2 { lower(letter(k)) } else { letter(k) }
                 gap_text = if st.gap > 0 { st.gap.to_str() } else { "" }
-                { text: "${st.text}${gap_text}${mark}${name}", gap: 0 }
+                { text: "${st.text}${gap_text}${mark}${name}", gap: 0.U64 }
             }
         })
         if done.gap > 0 { "${done.text}${done.gap.to_str()}" } else { done.text }

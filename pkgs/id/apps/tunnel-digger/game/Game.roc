@@ -320,24 +320,28 @@ pointer = |m, value| {
 
 update : Model, U64, Str -> Model
 update = |m, _seat, raw| {
-    text = lower(Str.trim(raw))
-    match text {
-        "w" | "up" => act(m, 0)
-        "a" | "left" => act(m, 1)
-        "s" | "down" => act(m, 2)
-        "d" | "right" => act(m, 3)
-        "p" | "pump" => act(m, 4)
-        "." | "wait" => act(m, 5)
-        "restart" | "reset" => init(m.seed)
-        _ => match Str.split_on(text, " ") {
-            ["new", seed_text] => match U64.from_str(seed_text) {
-                Ok(seed) => if seed < 1000000 { init(seed) } else { m }
-                Err(_) => m
-            }
-            _ => match RocJson.decode(text) {
-                Ok(value) => if string_field(value, "type") == "pointer" { pointer(m, value) }
-                    else if string_field(value, "cap") == "time.tick" { act(m, 5) } else { m }
-                Err(_) => m
+    if raw == " " {
+        act(m, 4)
+    } else {
+        text = lower(Str.trim(raw))
+        match text {
+            "w" | "up" | "\u(1b)[a" => act(m, 0)
+            "a" | "left" | "\u(1b)[d" => act(m, 1)
+            "s" | "down" | "\u(1b)[b" => act(m, 2)
+            "d" | "right" | "\u(1b)[c" => act(m, 3)
+            "p" | "pump" => act(m, 4)
+            "." | "wait" => act(m, 5)
+            "restart" | "reset" => init(m.seed)
+            _ => match Str.split_on(text, " ") {
+                ["new", seed_text] => match U64.from_str(seed_text) {
+                    Ok(seed) => if seed < 1000000 { init(seed) } else { m }
+                    Err(_) => m
+                }
+                _ => match RocJson.decode(text) {
+                    Ok(value) => if string_field(value, "type") == "pointer" { pointer(m, value) }
+                        else if string_field(value, "cap") == "time.tick" { act(m, 5) } else { m }
+                    Err(_) => m
+                }
             }
         }
     }
@@ -567,6 +571,10 @@ expect {
 expect {
     typed = play(init(0), ["s", "down", "a", "LEFT", "pump", "."])
     typed.log == [2, 2, 1, 1, 4, 5] and typed.px == 6 and typed.py == 2
+}
+expect {
+    arrows = play(init(0), ["\u(1b)[B", "\u(1b)[D", "\u(1b)[C", "\u(1b)[A", " "])
+    arrows.log == [2, 1, 3, 0, 4] and arrows.px == 7 and arrows.py == 0
 }
 expect {
     m = play(init(0), [click("primary", 8, 5), click("primary", 2, 2), click("secondary", 0, 0), "{\"v\":1,\"cap\":\"time.tick\"}", click("primary", 30, 2)])
