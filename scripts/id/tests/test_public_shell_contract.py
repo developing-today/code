@@ -110,6 +110,34 @@ class ContractMetadataTest(unittest.TestCase):
                 fixture.encode({"value": value})
         self.assertEqual(fixture.decode(fixture.encode({"value": 1.25})), {"value": 1.25})
 
+    def test_write_mode_leaves_existing_fixtures_untouched_on_float_overflow(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            contract = root / "shell-contract.v1.json"
+            original = fixture.CONTRACT.read_text(encoding="utf-8").rstrip()
+            contract.write_text(original[:-1] + ', "fixture_value": 1e999}', encoding="utf-8")
+            examples = root / "examples"
+            examples.mkdir()
+            suite = examples / "suite.json"
+            before = b'{"already":"present"}\n'
+            suite.write_bytes(before)
+            stderr = StringIO()
+            with (
+                patch.object(fixture, "CONTRACT", contract),
+                patch.object(fixture, "FIXTURE", examples),
+                patch.object(sys, "argv", [str(SCRIPT), "--write", "--id", sys.executable]),
+                patch.object(fixture.subprocess, "run") as run,
+                redirect_stderr(stderr),
+            ):
+                self.assertEqual(fixture.main(), 1)
+            run.assert_not_called()
+            self.assertEqual(suite.read_bytes(), before)
+            self.assertEqual(list(examples.iterdir()), [suite])
+            self.assertEqual(
+                stderr.getvalue(),
+                "public-shell fixtures: JSON number exceeds the finite float range\n",
+            )
+
     def test_duplicate_frame_key_is_rejected_by_loader(self):
         with self.assertRaisesRegex(ValueError, "duplicate JSON key: inspection"):
             fixture.decode('{"client_frames":{"inspection":{},"inspection":{}}}')
