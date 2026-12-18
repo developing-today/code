@@ -255,6 +255,61 @@ pub fn encode_placeholder_query(query_id: NonZeroU32) -> String {
     format!("\x1b_Ga=q,i={query_id},e=T,U=1,C=1\x1b\\")
 }
 
+/// Precisely the two capabilities queried for placeholder placement.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct PlaceholderSupport {
+    pub unicode_placeholders: bool,
+    pub unchanged_cursor: bool,
+}
+
+/// Decode one successful feature-query reply for the caller's request ID.
+///
+/// A generic graphics `OK` does not establish feature support. Missing
+/// feature flags mean unsupported; malformed, unrelated and non-success
+/// frames return `None`. This takes one bounded frame, not a TTY stream.
+#[must_use]
+pub fn parse_placeholder_reply(frame: &[u8], query_id: NonZeroU32) -> Option<PlaceholderSupport> {
+    if frame.len() > 128 {
+        return None;
+    }
+    let body = frame.strip_prefix(b"\x1b_G")?.strip_suffix(b"\x1b\\")?;
+    let (params, status) = std::str::from_utf8(body).ok()?.split_once(';')?;
+    if status != "OK" {
+        return None;
+    }
+    let (mut image, mut action, mut unicode, mut cursor) = (None, None, None, None);
+    for param in params.split(',') {
+        let (key, value) = param.split_once('=')?;
+        match key {
+            "i" if image.is_none()
+                && !value.is_empty()
+                && value.bytes().all(|b| b.is_ascii_digit()) =>
+            {
+                image = Some(value.parse::<u32>().ok()?);
+            }
+            "e" if action.is_none() && value == "T" => action = Some(()),
+            "U" if unicode.is_none() => unicode = Some(parse_placeholder_flag(value)?),
+            "C" if cursor.is_none() => cursor = Some(parse_placeholder_flag(value)?),
+            _ => return None,
+        }
+    }
+    if image != Some(query_id.get()) || action.is_none() {
+        return None;
+    }
+    Some(PlaceholderSupport {
+        unicode_placeholders: unicode.unwrap_or(false),
+        unchanged_cursor: cursor.unwrap_or(false),
+    })
+}
+
+fn parse_placeholder_flag(value: &str) -> Option<bool> {
+    match value {
+        "0" => Some(false),
+        "1" => Some(true),
+        _ => None,
+    }
+}
+
 /// Register a virtual grid for an already-transmitted image. Kitty's virtual
 /// placement is invisible until the caller emits matching placeholder cells.
 /// This function does not upload bytes, emit cells, or move the cursor.
@@ -284,6 +339,47 @@ mod placeholder_placement_tests {
             encode_virtual_placement(nz(u32::MAX), nz(1), nz(1)),
             "\x1b_Ga=p,U=1,i=4294967295,c=1,r=1,q=2\x1b\\"
         );
+    }
+
+    #[test]
+    fn feature_reply_validates_id_and_independent_capability_flags() {
+        let id = NonZeroU32::new(31).expect("nonzero fixture");
+        assert_eq!(
+            parse_placeholder_reply(b"\x1b_Gi=31,e=T,C=1,U=1;OK\x1b\\", id),
+            Some(PlaceholderSupport {
+                unicode_placeholders: true,
+                unchanged_cursor: true
+            })
+        );
+        assert_eq!(
+            parse_placeholder_reply(b"\x1b_GU=1,i=31,e=T;OK\x1b\\", id),
+            Some(PlaceholderSupport {
+                unicode_placeholders: true,
+                unchanged_cursor: false
+            })
+        );
+        assert_eq!(
+            parse_placeholder_reply(b"\x1b_Ge=T,i=31;OK\x1b\\", id),
+            Some(PlaceholderSupport::default())
+        );
+    }
+
+    #[test]
+    fn feature_reply_refuses_mismatch_legacy_error_and_ambiguous_flags() {
+        let id = NonZeroU32::new(31).expect("nonzero fixture");
+        for invalid in [
+            &b"\x1b_Gi=32,e=T,U=1;OK\x1b\\"[..],
+            b"\x1b_Gi=31;OK\x1b\\",
+            b"\x1b_Gi=31,e=T,U=1;EINVAL\x1b\\",
+            b"\x1b_Gi=31,e=T,U=0,U=1;OK\x1b\\",
+            b"\x1b_Gi=31,e=T,U=2;OK\x1b\\",
+            b"\x1b_Gi=4294967296,e=T,U=1;OK\x1b\\",
+            b"\x1b_Gi=31,e=f,U=1;OK\x1b\\",
+            b"\x1b_Gi=31,e=T,U=1;OK",
+        ] {
+            assert!(parse_placeholder_reply(invalid, id).is_none());
+        }
+        assert!(parse_placeholder_reply(&[b'x'; 129], id).is_none());
     }
 
     #[test]
