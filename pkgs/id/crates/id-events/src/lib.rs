@@ -26,6 +26,7 @@ pub use id_core::port;
 
 pub mod admission;
 pub mod attestation;
+pub mod entity_creation;
 pub mod event_store;
 pub mod event_sync;
 pub mod graph_admission;

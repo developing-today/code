@@ -44,5 +44,16 @@ fn signature_preimage_matches_exact_domain_framed_layout() {
     expected.extend_from_slice(&body_bytes);
 
     assert_eq!(preimage, expected);
-    let _ = (BODY_VERSION, MAX_LABEL_BYTES, Value::Null, EnvelopeError::BadKey, IdShapeError::DigestMismatch, EnvelopeId::from_content_id, LogicalGraphId::new, ContentId::of_bytes, ProfileDispatch::default, Envelope::decode);
+    let _ = (
+        BODY_VERSION,
+        MAX_LABEL_BYTES,
+        Value::Null,
+        EnvelopeError::BadKey,
+        IdShapeError::DigestMismatch,
+        EnvelopeId::from_content_id,
+        LogicalGraphId::new,
+        ContentId::of_bytes,
+        ProfileDispatch::default,
+        Envelope::decode,
+    );
 }

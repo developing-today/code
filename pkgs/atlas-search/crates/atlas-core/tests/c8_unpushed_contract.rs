@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use atlas_core::c8_unpushed::{
-    derive_unpushed_check, WorktreeStateReport, C8_UNPUSHED_SCHEMA_VERSION,
+    C8_UNPUSHED_SCHEMA_VERSION, WorktreeStateReport, derive_unpushed_check,
 };
 
 #[test]

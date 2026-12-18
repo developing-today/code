@@ -1,6 +1,6 @@
 use fleet_queue::work::journal::{
-    CheckpointError, CommitRef, JournalVisibility, CHECKPOINT_SCHEMA_VERSION,
-    HANDOFF_SCHEMA_VERSION,
+    CHECKPOINT_SCHEMA_VERSION, CheckpointError, CommitRef, HANDOFF_SCHEMA_VERSION,
+    JournalVisibility,
 };
 
 #[test]

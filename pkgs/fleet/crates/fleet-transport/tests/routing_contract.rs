@@ -7,9 +7,17 @@ use fleet_transport::{
 
 #[test]
 fn transport_supports_matrix_and_route_resolution() {
-    assert!(supports(Direction::Send, Level::WriteCapable, Level::WriteCapable));
+    assert!(supports(
+        Direction::Send,
+        Level::WriteCapable,
+        Level::WriteCapable
+    ));
     assert!(!supports(Direction::Send, Level::Read, Level::WriteCapable));
-    assert!(supports(Direction::Receive, Level::Bidirectional, Level::Read));
+    assert!(supports(
+        Direction::Receive,
+        Level::Bidirectional,
+        Level::Read
+    ));
     assert!(!supports(Direction::Receive, Level::None, Level::Read));
 
     let decl = AdapterDeclaration {

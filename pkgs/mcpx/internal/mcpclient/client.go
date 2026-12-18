@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -397,6 +398,13 @@ func NewWithPreference(ctx context.Context, t Transport, clientName, clientVersi
 }
 
 func newClient(ctx context.Context, t Transport, o Options) (*Client, error) {
+	// A supervised child survives daemon attachments and may replay replies
+	// buffered for the previous Client. Continue above every complete request
+	// ID delivered to that child so no old reply can satisfy a fresh call.
+	var requestIDBase int64
+	if seeded, ok := t.(interface{ initialRequestID() int64 }); ok {
+		requestIDBase = seeded.initialRequestID()
+	}
 	// Opt-in capture wraps the transport before the handshake, so the
 	// recorded session starts at the first frame. Off by default, t
 	// passes through untouched.
@@ -416,6 +424,7 @@ func newClient(ctx context.Context, t Transport, o Options) (*Client, error) {
 		probeTimeout:             o.ProbeTimeout,
 		loopDone:                 make(chan struct{}),
 	}
+	c.nextID.Store(requestIDBase)
 	if len(c.modernVersions) == 0 {
 		c.modernVersions = ModernVersions
 	}
@@ -811,7 +820,7 @@ func (c *Client) handleServerRequest(origin context.Context, id json.RawMessage,
 	}
 	key := idKey(id)
 	ctx, cancel := context.WithTimeout(base, defaults.ElicitHandlerTimeout)
-	q := &askedReq{cancel: cancel}
+	q := &askedReq{cancel: cancel, gen: c.reinitGen.Load()}
 	c.mu.Lock()
 	if c.asked == nil {
 		c.asked = map[string]*askedReq{}
@@ -831,6 +840,13 @@ func (c *Client) handleServerRequest(origin context.Context, id json.RawMessage,
 		c.mu.Unlock()
 		if cancelled {
 			// The server withdrew the question: it expects no answer.
+			return
+		}
+		if q.gen != c.reinitGen.Load() {
+			// The session this question arrived on was replaced while
+			// it was being answered (#26626). Sending the reply now
+			// would put it on the replacement session, where the same
+			// request id may already name a different question.
 			return
 		}
 
@@ -854,6 +870,35 @@ func (c *Client) handleServerRequest(origin context.Context, id json.RawMessage,
 type askedReq struct {
 	cancel    context.CancelFunc
 	cancelled bool
+	// gen is the legacy session generation the request arrived on
+	// (Client.reinitGen at arrival). A recovery replaces the session
+	// and retires every askedReq from an older generation, so a late
+	// reply can never be sent on the replacement session, where the
+	// server may already have reused the request id (#26626).
+	gen uint64
+}
+
+// retireAsked cancels every server request still being answered from
+// before the current session generation. Their handlers see their
+// contexts end, they are marked cancelled so a handler that finishes
+// anyway sends nothing, and they leave the asked map, so a
+// notifications/cancelled for the old session's request cannot reach
+// into the new session's bookkeeping.
+func (c *Client) retireAsked() {
+	gen := c.reinitGen.Load()
+	c.mu.Lock()
+	var stale []*askedReq
+	for key, q := range c.asked {
+		if q.gen != gen {
+			q.cancelled = true
+			delete(c.asked, key)
+			stale = append(stale, q)
+		}
+	}
+	c.mu.Unlock()
+	for _, q := range stale {
+		q.cancel()
+	}
 }
 
 // idKey is a JSON-RPC id in a form two spellings of the same id share.
@@ -1366,6 +1411,10 @@ func (c *Client) reinitializeLegacy(ctx context.Context, gen uint64, resumedFirs
 		return false
 	}
 	c.reinitGen.Add(1)
+	// The replaced session's outstanding server requests are retired:
+	// an old-generation answer must not cross into the new session
+	// (#26626).
+	c.retireAsked()
 	c.resumedSession.Store(false)
 	c.resumedFirstRequest.Store(false)
 	// The recovery has settled: the new session's id and protocol state
@@ -1387,11 +1436,32 @@ func (c *Client) reinitializeLegacy(ctx context.Context, gen uint64, resumedFirs
 	return true
 }
 
+// allocateRequestID is shared by probes, subscriptions and ordinary calls.
+func (c *Client) allocateRequestID() (int64, error) {
+	// A supervised successor can inherit a child-supplied numeric watermark.
+	// Never wrap it into negative IDs: another attachment would inherit the
+	// same maximum and could reuse an ID still present in a delayed reply.
+	var id int64
+	for {
+		base := c.nextID.Load()
+		if base < 0 || base == math.MaxInt64 {
+			return 0, errors.New("request ID space exhausted; restart supervised child")
+		}
+		id = base + 1
+		if c.nextID.CompareAndSwap(base, id) {
+			return id, nil
+		}
+	}
+}
+
 // roundTripOnce sends one request once and returns its raw result, with no
 // recovery: both recoveries live in roundTrip, and the retries they make
 // go through here so a call is never recovered twice.
 func (c *Client) roundTripOnce(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error) {
-	id := c.nextID.Add(1)
+	id, err := c.allocateRequestID()
+	if err != nil {
+		return nil, err
+	}
 	ch := make(chan *rpcResponse, 1)
 
 	c.mu.Lock()

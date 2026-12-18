@@ -1,8 +1,8 @@
 //! Contract tests for `atlas_core::c8_provenance`.
 
 use atlas_core::c8_provenance::{
-    commit_id, issue_id, pull_request_id, queue_task_id, session_id,
-    C8_PROVENANCE_SCHEMA_VERSION, MENTION_CONFIDENCE,
+    C8_PROVENANCE_SCHEMA_VERSION, MENTION_CONFIDENCE, commit_id, issue_id, pull_request_id,
+    queue_task_id, session_id,
 };
 
 #[test]

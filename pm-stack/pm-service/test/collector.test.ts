@@ -393,22 +393,29 @@ describe("hosted collector (#12826)", () => {
 
   test("oracle: commit-before-cursor invariant retries failed landing and isolates other boards", async () => {
     const sql = await migratedDb();
-    const h = harness(sql, new Map([["devtoday-main", MAIN_ITEMS], ["forks-main", FORKS_ITEMS]]));
+    const h = harness(
+      sql,
+      new Map([
+        ["devtoday-main", MAIN_ITEMS],
+        ["forks-main", FORKS_ITEMS],
+      ]),
+    );
     // A transaction failure must leave the committed cursor untouched, not
     // merely restore it after publication (which leaves a crash window).
     let rejectLanding = true;
     h.deps.db = {
       ...sql,
-      transaction: (body) => sql.transaction(() => {
-        body();
-        if (rejectLanding) {
-          rejectLanding = false;
-          const state = h.storages.get("devtoday-main")?.snapshot()["ingest-state"] as IngestState;
-          expect(state.etag).toBeNull();
-          expect(state.lastSnapshotId).toBeNull();
-          throw new Error("forced landing rollback");
-        }
-      }),
+      transaction: (body) =>
+        sql.transaction(() => {
+          body();
+          if (rejectLanding) {
+            rejectLanding = false;
+            const state = h.storages.get("devtoday-main")?.snapshot()["ingest-state"] as IngestState;
+            expect(state.etag).toBeNull();
+            expect(state.lastSnapshotId).toBeNull();
+            throw new Error("forced landing rollback");
+          }
+        }),
     };
     const report = await runHostedCollector(h.deps);
     expect(report.failedBoardIds).toEqual(["devtoday-main"]);
@@ -421,9 +428,11 @@ describe("hosted collector (#12826)", () => {
     expect(state.lastOutcome).toBe("failed");
     h.setNow(T2);
     h.requests.length = 0;
-    h.setHandler("devtoday-main", (etag) => etag
-      ? new Response(null, { status: 304 })
-      : new Response(JSON.stringify(gqlPage(BOARDS[0]!, MAIN_ITEMS)), { headers: { etag: '"retry"' } }));
+    h.setHandler("devtoday-main", (etag) =>
+      etag
+        ? new Response(null, { status: 304 })
+        : new Response(JSON.stringify(gqlPage(BOARDS[0]!, MAIN_ITEMS)), { headers: { etag: '"retry"' } }),
+    );
     const retry = await runHostedCollector(h.deps);
     expect(h.requests[0]?.ifNoneMatch).toBeNull();
     expect(retry.landedBoardIds).toContain("devtoday-main");
@@ -432,7 +441,13 @@ describe("hosted collector (#12826)", () => {
 
   test("oracle: cursor persistence failure after DB commit reports landed, retains retry cursor, and isolates other boards", async () => {
     const sql = await migratedDb();
-    const h = harness(sql, new Map([["devtoday-main", MAIN_ITEMS], ["forks-main", FORKS_ITEMS]]));
+    const h = harness(
+      sql,
+      new Map([
+        ["devtoday-main", MAIN_ITEMS],
+        ["forks-main", FORKS_ITEMS],
+      ]),
+    );
     class RejectCommitCursorStorage extends MemoryIngestStorage {
       reject = true;
       override async put<T>(key: string, value: T): Promise<void> {
@@ -450,7 +465,7 @@ describe("hosted collector (#12826)", () => {
     const main = new IngestDO(storage);
     h.storages.set("devtoday-main", storage);
     const baseFor = h.deps.ingestDoFor;
-    h.deps.ingestDoFor = (id) => id === "devtoday-main" ? main : baseFor(id);
+    h.deps.ingestDoFor = (id) => (id === "devtoday-main" ? main : baseFor(id));
     const report = await runHostedCollector(h.deps);
     expect(report.landedBoardIds).toEqual(["devtoday-main", "forks-main"]);
     expect(report.failedBoardIds).toEqual([]);
@@ -469,11 +484,21 @@ describe("hosted collector (#12826)", () => {
 
   test("oracle: concurrent run model never replaces newer committed rows or cursors with an older candidate", async () => {
     const sql = await migratedDb();
-    const h = harness(sql, new Map([["devtoday-main", MAIN_ITEMS], ["forks-main", FORKS_ITEMS]]));
+    const h = harness(
+      sql,
+      new Map([
+        ["devtoday-main", MAIN_ITEMS],
+        ["forks-main", FORKS_ITEMS],
+      ]),
+    );
     let release!: () => void;
     let paused!: () => void;
-    const gate = new Promise<void>((resolve) => { release = resolve; });
-    const ready = new Promise<void>((resolve) => { paused = resolve; });
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const ready = new Promise<void>((resolve) => {
+      paused = resolve;
+    });
     let first = true;
     const mint = h.deps.tokens;
     h.deps.tokens = async (org) => {
@@ -490,7 +515,9 @@ describe("hosted collector (#12826)", () => {
     // The later run can fetch main, but forks is serialized behind the
     // earlier fetch. Release forks only after the newer main fetch is done.
     let newerMainFetched!: () => void;
-    const fetched = new Promise<void>((resolve) => { newerMainFetched = resolve; });
+    const fetched = new Promise<void>((resolve) => {
+      newerMainFetched = resolve;
+    });
     const fetch = h.deps.fetchFn;
     h.deps.fetchFn = async (input, init) => {
       const response = await fetch(input, init);
@@ -505,18 +532,30 @@ describe("hosted collector (#12826)", () => {
       const state = await h.deps.ingestDoFor(board.id).state();
       expect(state.lastSnapshotAt).toBe(T2);
       expect(state.lastSnapshotId).toBe(`snap-${board.id}-${T2}`);
-      expect(sql.all<{ snapshot_id: string }>("SELECT DISTINCT snapshot_id FROM pm_items WHERE board_id = ?", [board.id]))
-        .toEqual([{ snapshot_id: `snap-${board.id}-${T2}` }]);
+      expect(
+        sql.all<{ snapshot_id: string }>("SELECT DISTINCT snapshot_id FROM pm_items WHERE board_id = ?", [board.id]),
+      ).toEqual([{ snapshot_id: `snap-${board.id}-${T2}` }]);
     }
   });
 
   test("oracle: notification failure cannot undo committed landing or abort another board", async () => {
     const sql = await migratedDb();
-    const h = harness(sql, new Map([["devtoday-main", MAIN_ITEMS], ["forks-main", FORKS_ITEMS]]));
+    const h = harness(
+      sql,
+      new Map([
+        ["devtoday-main", MAIN_ITEMS],
+        ["forks-main", FORKS_ITEMS],
+      ]),
+    );
     const notify = h.deps.boardDoFor;
-    h.deps.boardDoFor = (id) => id === "devtoday-main"
-      ? { snapshotLanded: async () => { throw new Error("notification unavailable"); } }
-      : notify(id);
+    h.deps.boardDoFor = (id) =>
+      id === "devtoday-main"
+        ? {
+            snapshotLanded: async () => {
+              throw new Error("notification unavailable");
+            },
+          }
+        : notify(id);
     const report = await runHostedCollector(h.deps);
     expect(report.failedBoardIds).toEqual([]);
     expect(report.landedBoardIds).toEqual(["devtoday-main", "forks-main"]);

@@ -564,9 +564,17 @@ function semanticNumber(raw) {
  * @returns {string}
  */
 function formatSemanticNumber(n) {
+  if (Math.abs(n) >= 1e21) return String(n).replace("e+", "e");
   const rounded = Math.round(n * 1000) / 1000;
   const text = String(Number(rounded.toFixed(3)));
   return text === "-0" ? "0" : text;
+}
+
+/** Fraction of a finite range, even when subtracting the endpoints overflows. */
+function finiteSemanticFraction(value, min, max) {
+  const span = max - min;
+  if (Number.isFinite(span)) return (value - min) / span;
+  return (value * 0.5 - min * 0.5) / (max * 0.5 - min * 0.5);
 }
 
 /**
@@ -618,7 +626,7 @@ function buildSemanticMeter(docRef, node) {
   meter.setAttribute("value", formatSemanticNumber(value));
   meter.setAttribute("aria-label", label);
   const clamped = Math.min(Math.max(value, min), max);
-  const percent = Math.floor(((clamped - min) / (max - min)) * 100);
+  const percent = Math.floor(finiteSemanticFraction(clamped, min, max) * 100);
   const numbers = docRef.createElement("span");
   numbers.className = "sem-meter-value";
   const suffix = unit ? ` ${unit}` : "";
@@ -648,13 +656,24 @@ function firstChildTagged(el, tag) {
 }
 
 /**
- * Give every tree branch's `<details>` a key made of its position and label
- * path, so a rebuilt view can find the branch it replaces.
+ * Give every tree branch's `<details>` a key made of its containing tree,
+ * position and label path, so a rebuilt view can find the branch it replaces.
+ * Two trees with identical branch layouts must never share a key: each
+ * `.sem-tree` contributes its document-order index and title to the prefix,
+ * so identical labels and positions in separate trees stay distinct. A title
+ * or order change only loses carried state, never hands it to another tree.
  */
-function assignTreeKeys(el, prefix) {
+function assignTreeKeys(el, prefix, state = { trees: 0 }) {
   let index = 0;
   for (const child of el?.childNodes ?? []) {
     if (child?.nodeType !== 1) continue;
+    if (child.classList?.contains("sem-tree")) {
+      const title = child.getAttribute?.("aria-label") ?? "";
+      const treePrefix = `${prefix}/tree:${state.trees}:${title}`;
+      state.trees += 1;
+      assignTreeKeys(child, treePrefix, state);
+      continue;
+    }
     if (child.classList?.contains("sem-tree-item")) {
       const details = firstChildTagged(child, "DETAILS");
       const label = details
@@ -664,10 +683,10 @@ function assignTreeKeys(el, prefix) {
       index++;
       if (details) {
         details.dataset.treeKey = key;
-        assignTreeKeys(firstChildTagged(details, "UL"), key);
+        assignTreeKeys(firstChildTagged(details, "UL"), key, state);
       }
     } else {
-      assignTreeKeys(child, prefix);
+      assignTreeKeys(child, prefix, state);
     }
   }
 }
@@ -726,7 +745,7 @@ function buildSemanticSparkline(docRef, node) {
   const glyphs = points
     .map((v) => {
       if (span <= 0) return SPARKLINE_RAMP[SPARKLINE_RAMP.length / 2];
-      const idx = Math.round(((v - lo) / span) * (SPARKLINE_RAMP.length - 1));
+      const idx = Math.round(finiteSemanticFraction(v, lo, hi) * (SPARKLINE_RAMP.length - 1));
       return SPARKLINE_RAMP[Math.min(Math.max(idx, 0), SPARKLINE_RAMP.length - 1)];
     })
     .join("");
@@ -1169,6 +1188,7 @@ function buildSemanticNode(docRef, node, opts, depth) {
     if (action) {
       el.dataset.action = action;
       el.addEventListener("click", () => {
+        if (el.dataset.formSubmit === "true") return;
         if (opts.onAction) {
           opts.onAction(action, node);
         } else if (opts.onInput) {
@@ -1241,14 +1261,38 @@ function buildSemanticNode(docRef, node, opts, depth) {
     const formId = typeof rawFormId === "string" ? sanitizeControlChars(rawFormId, false) : "";
     if (formId) el.dataset.formId = formId;
     appendChildren(el);
+    for (const button of el.querySelectorAll("button.sem-button")) {
+      button.type = "submit";
+      button.dataset.formSubmit = "true";
+    }
     el.addEventListener("submit", (ev) => {
       ev?.preventDefault?.();
+      const submitter = ev?.submitter;
       const action = sanitizeControlChars(
-        firstPrimitiveString([getAttr(node, "action"), formId || undefined], "submit"),
+        firstPrimitiveString(
+          [submitter?.dataset?.action, getAttr(node, "action"), formId || undefined],
+          "submit",
+        ),
         false,
       );
+      /** @type {Record<string, unknown>} */
+      const values = Object.create(null);
+      const fields = /** @type {Array<HTMLInputElement | HTMLSelectElement>} */ (
+        [
+          ...el.querySelectorAll("input"),
+          ...el.querySelectorAll("select"),
+        ]
+      );
+      for (const field of fields) {
+        const name = field.getAttribute("name");
+        if (!name) continue;
+        const type = field.getAttribute("type");
+        values[name] = type === "checkbox" || type === "radio"
+          ? field.checked
+          : safeText(field.value, "", true);
+      }
       if (opts.onFormSubmit) {
-        opts.onFormSubmit({ form_id: formId || null, action, node });
+        opts.onFormSubmit({ form_id: formId || null, action, action_id: action, kind: "submit", values, node });
       } else if (opts.onAction) {
         opts.onAction(action, node);
       }
@@ -1816,6 +1860,7 @@ export function renderWidget(container, doc, opts = {}) {
  * @returns {"screen" | "semantic" | "form" | "widget" | "text"}
  */
 export function renderSurface(container, viewOrDoc, opts = {}) {
+  const formState = opts.preserveFormState === true ? captureFormState(container) : null;
   const doc =
     typeof viewOrDoc === "string"
       ? parseView(viewOrDoc)
@@ -1824,38 +1869,100 @@ export function renderSurface(container, viewOrDoc, opts = {}) {
         : { kind: "text", text: safeString(viewOrDoc, "") };
 
   const docKind = own(doc, "kind");
+  let renderedKind;
   if (docKind === "screen") {
     renderScreen(container, doc);
-    return "screen";
-  }
-  if (docKind === "semantic") {
+    renderedKind = "screen";
+  } else if (docKind === "semantic") {
     renderSemantic(container, doc, opts);
-    return "semantic";
-  }
-  if (docKind === "form") {
+    renderedKind = "semantic";
+  } else if (docKind === "form") {
     renderForm(container, doc, opts);
-    return "form";
-  }
-  if (docKind === "widget") {
+    renderedKind = "form";
+  } else if (docKind === "widget") {
     renderWidget(container, doc, opts);
-    return "widget";
+    renderedKind = "widget";
+  } else {
+    const docText = own(doc, "text");
+    const docLines = own(doc, "lines");
+    let text = "";
+    if (typeof docText === "string") {
+      text = docText;
+    } else if (Array.isArray(docLines)) {
+      const cleanLines = [];
+      for (let i = 0; i < docLines.length; i++) {
+        if (Object.hasOwn(docLines, i) && typeof docLines[i] === "string") {
+          cleanLines.push(docLines[i]);
+        }
+      }
+      text = cleanLines.join("\n");
+    } else {
+      text = safeString(docText, "");
+    }
+    renderPlainText(container, text, opts);
+    renderedKind = "text";
   }
-  const docText = own(doc, "text");
-  const docLines = own(doc, "lines");
-  let text = "";
-  if (typeof docText === "string") {
-    text = docText;
-  } else if (Array.isArray(docLines)) {
-    const cleanLines = [];
-    for (let i = 0; i < docLines.length; i++) {
-      if (Object.hasOwn(docLines, i) && typeof docLines[i] === "string") {
-        cleanLines.push(docLines[i]);
+  if (formState !== null) restoreFormState(container, formState);
+  return renderedKind;
+}
+
+/** @param {Element} container */
+function captureFormState(container) {
+  const fields = new Map();
+  const root = container.getRootNode?.();
+  const active = root?.activeElement ?? container.ownerDocument?.activeElement ?? null;
+  let focusedKey = null;
+  let selection = null;
+  for (const form of container.querySelectorAll("form[data-form-id]")) {
+    const formId = form.dataset.formId ?? "";
+    for (const field of form.querySelectorAll("input[name], textarea[name], select[name]")) {
+      const key = `${formId}\0${field.name}`;
+      const type = field.type ?? field.tagName.toLowerCase();
+      fields.set(key, {
+        type,
+        value: type === "checkbox" || type === "radio" ? undefined : field.value,
+        checked: type === "checkbox" || type === "radio" ? field.checked : undefined,
+      });
+      if (field === active) {
+        focusedKey = key;
+        if (typeof field.selectionStart === "number" && typeof field.selectionEnd === "number") {
+          selection = {
+            start: field.selectionStart,
+            end: field.selectionEnd,
+            direction: field.selectionDirection ?? "none",
+          };
+        }
       }
     }
-    text = cleanLines.join("\n");
-  } else {
-    text = safeString(docText, "");
   }
-  renderPlainText(container, text, opts);
-  return "text";
+  return { fields, focusedKey, selection };
+}
+
+/** @param {Element} container @param {{ fields: Map<string, { type: string, value?: string, checked?: boolean }>, focusedKey: string | null, selection: { start: number, end: number, direction: string } | null }} state */
+function restoreFormState(container, state) {
+  let focused = null;
+  for (const form of container.querySelectorAll("form[data-form-id]")) {
+    const formId = form.dataset.formId ?? "";
+    for (const field of form.querySelectorAll("input[name], textarea[name], select[name]")) {
+      const key = `${formId}\0${field.name}`;
+      const previous = state.fields.get(key);
+      if (!previous || previous.type !== (field.type ?? field.tagName.toLowerCase())) continue;
+      if (previous.type === "checkbox" || previous.type === "radio") {
+        field.checked = previous.checked === true;
+      } else if (typeof previous.value === "string") {
+        field.value = previous.value;
+      }
+      if (key === state.focusedKey) focused = field;
+    }
+  }
+  if (focused) {
+    focused.focus({ preventScroll: true });
+    if (state.selection !== null && typeof focused.setSelectionRange === "function") {
+      try {
+        focused.setSelectionRange(state.selection.start, state.selection.end, state.selection.direction);
+      } catch {
+        // Some controls expose setSelectionRange but reject their input type.
+      }
+    }
+  }
 }

@@ -19,6 +19,8 @@ mod function_tick;
 mod membership;
 mod moderation;
 mod portal;
+#[cfg(test)]
+mod socket_tests;
 
 // Re-exported so `execution::DeliveryOutcome` paths keep working (#16255 slice 8).
 pub(in crate::world::actor) use delivery::DeliveryOutcome;
@@ -165,7 +167,7 @@ impl WorldActor {
             if let Some(header_version) = journal.replication_header_version() {
                 if version_before != Some(header_version) {
                     let update = journal
-                        .replication_snapshot()
+                        .replication_snapshot_source()
                         .map(ReplicationUpdate::Reset)
                         .unwrap_or_else(|error| {
                             tracing::error!(
@@ -223,7 +225,7 @@ impl WorldActor {
             if let Some(header_version) = journal.replication_header_version() {
                 if version_before != Some(header_version) {
                     let update = journal
-                        .replication_snapshot()
+                        .replication_snapshot_source()
                         .map(ReplicationUpdate::Reset)
                         .unwrap_or_else(|error| {
                             tracing::error!(
@@ -490,12 +492,15 @@ impl WorldActor {
 
     pub(super) fn export_entity(
         &mut self,
-        handoff_id: String,
-        entity_ref: String,
-        source_region: String,
-        target_region: String,
-        prior_owner_epoch: u64,
+        dispatch: crate::world::ExportDispatchPermit,
     ) -> Result<HandoffTransferState> {
+        let crate::world::ExportDispatchPermit {
+            handoff_id,
+            entity_ref,
+            source_region,
+            target_region,
+            prior_owner_epoch,
+        } = dispatch;
         self.check_storage()?;
         ensure!(self.program_healthy, "world program is unavailable");
         ensure!(
@@ -997,6 +1002,12 @@ impl WorldActor {
                         .await;
                     continue;
                 }
+                if request.cap == "ws.connect" || request.cap == "net.connect" {
+                    let outcome = self.execute_socket_connect(&request).await;
+                    self.deliver_result(crate::world_caps::result_event(&request.id, outcome))
+                        .await;
+                    continue;
+                }
                 let outcome = self.execute(&request);
                 self.deliver_result(crate::world_caps::result_event(&request.id, outcome))
                     .await;
@@ -1130,6 +1141,8 @@ impl WorldActor {
         // the same prune reconcile_subscriptions applies on an
         // authority change.
         let active = &self.active_subs;
+        self.ticks
+            .retain(|ms, _| active.contains(&Subscription::Tick(*ms)));
         self.loc_watches
             .retain(|ms, _| active.contains(&Subscription::LocWatch(*ms)));
         self.denied_subs
@@ -1390,6 +1403,12 @@ impl WorldActor {
             "blob.delete" => self.execute_blob_delete(&request.args),
             "http.fetch" => self.execute_http_fetch(&request.args),
             "http.request" => Err(CapError::failed_with("http_request_async")),
+            "ws.connect" => Err(CapError::failed_with("ws_connect_async")),
+            "ws.send" => self.ws_clients.send(&request.args),
+            "ws.close" => self.ws_clients.close(&request.args),
+            "net.connect" => Err(CapError::failed_with("net_connect_async")),
+            "net.send" => self.ws_clients.send_net(&request.args),
+            "net.close" => self.ws_clients.close_net(&request.args),
             "notify" => self.execute_notify(&request.args),
             "schedule.at" => self.execute_schedule_at(&request.args),
             "schedule.cancel" => self.execute_schedule_cancel(&request.args),
@@ -1437,13 +1456,51 @@ impl WorldActor {
             secret_dir.as_deref(),
         )
         .await?;
-        Ok(serde_json::json!({
-            "url": outcome.url,
-            "status": outcome.status,
-            "headers": outcome.headers,
-            "body": super::super::blob_encode(&outcome.body),
-            "body_bytes": outcome.body.len(),
-        }))
+        id_caps::http_request::http_request_result_value(
+            &request.id,
+            &outcome.url,
+            outcome.status,
+            outcome.headers,
+            &super::super::blob_encode(&outcome.body),
+            outcome.body.len(),
+        )
+    }
+
+    /// Run a `ws.connect` or `net.connect`: both dial out on the
+    /// actor's runtime, against the `http.fetch` allowlist.
+    async fn execute_socket_connect(
+        &mut self,
+        request: &Request,
+    ) -> Result<serde_json::Value, CapError> {
+        self.authorize_provider(request)?;
+        let allowed_hosts = self.core.limits.http_fetch_hosts.clone();
+        if request.cap == "net.connect" {
+            self.ws_clients
+                .connect_net(&request.args, &allowed_hosts)
+                .await
+        } else {
+            self.ws_clients.connect(&request.args, &allowed_hosts).await
+        }
+    }
+
+    /// Deliver one inbound socket report as an event. When the connect
+    /// grant behind a socket's kind has since been withdrawn, every
+    /// socket of that kind is closed and nothing more is delivered from
+    /// them; a read-only world closes them all.
+    pub(crate) async fn deliver_ws_notice(&mut self, notice: super::super::ws_client::WsNotice) {
+        if self.read_only {
+            self.ws_clients.close_all();
+            return;
+        }
+        if let Some(kind) = self.ws_clients.kind_of(notice.socket)
+            && !self.core.ledger.is_granted(kind.connect_cap())
+        {
+            self.ws_clients.close_kind(kind);
+            return;
+        }
+        if let Some(event) = self.ws_clients.event_for(notice) {
+            self.deliver_result(event).await;
+        }
     }
 
     /// Opening a form opens the deferred result channel. Apply normal grant,
@@ -1657,6 +1714,18 @@ impl WorldActor {
         caller_account: Option<String>,
         result: id_core::world_presentation::FormResult,
     ) -> Result<FormSubmissionStatus> {
+        self.submit_form_result_with_attempt(token, session_id, caller_account, result, None)
+            .await
+    }
+
+    pub(super) async fn submit_form_result_with_attempt(
+        &mut self,
+        token: Option<JoinCapability>,
+        session_id: Option<SessionId>,
+        caller_account: Option<String>,
+        result: id_core::world_presentation::FormResult,
+        attempt: Option<crate::world::FormSubmissionAttempt>,
+    ) -> Result<FormSubmissionStatus> {
         let participant_id = if let Some(token) = token {
             let Ok(participant) = self.core.authorize(&token, crate::world::WorldScopes::JOIN)
             else {
@@ -1685,12 +1754,57 @@ impl WorldActor {
                 reason: "capability_revoked",
             });
         }
+        if let Some(attempt) = &attempt {
+            if !attempt.is_valid() {
+                return Ok(FormSubmissionStatus::Unavailable {
+                    error: "bad_args",
+                    reason: "invalid_submission_attempt",
+                });
+            }
+            let receipt = self.core.admin_history.iter().rev().find_map(|entry| {
+                let crate::world::WorldEventKind::System { event } = &entry.kind else {
+                    return None;
+                };
+                let value = serde_json::from_str::<serde_json::Value>(event).ok()?;
+                (value["cap"] == "form.result" && value["attempt_id"] == attempt.id)
+                    .then_some(value)
+            });
+            if let Some(receipt) = receipt {
+                let same_actor = match (participant_id, receipt["participant_id"].as_u64()) {
+                    (Some(current), Some(saved)) => current == saved,
+                    (None, None) => true,
+                    _ => false,
+                };
+                let same_attempt = same_actor
+                    && receipt["form_id"] == result.form_id
+                    && receipt["revision"] == attempt.revision
+                    && receipt["action"] == result.action
+                    && receipt["values"] == serde_json::Value::Object(result.values.clone());
+                return Ok(if same_attempt {
+                    FormSubmissionStatus::Accepted
+                } else {
+                    FormSubmissionStatus::Unavailable {
+                        error: "bad_args",
+                        reason: "attempt_id_conflict",
+                    }
+                });
+            }
+        }
         let Some(pending) = self.pending_forms.get(&result.form_id) else {
             return Ok(FormSubmissionStatus::Unavailable {
                 error: "bad_args",
                 reason: "form_cancelled",
             });
         };
+        if attempt
+            .as_ref()
+            .is_some_and(|attempt| attempt.revision != pending.surface.revision)
+        {
+            return Ok(FormSubmissionStatus::Unavailable {
+                error: "bad_args",
+                reason: "stale_revision",
+            });
+        }
         if result.presentation_token != pending.presentation_token {
             return Ok(FormSubmissionStatus::Unavailable {
                 error: "bad_args",
@@ -1731,6 +1845,10 @@ impl WorldActor {
             )
         };
         let mut event = event;
+        if let Some(attempt) = &attempt {
+            event["attempt_id"] = serde_json::json!(attempt.id.clone());
+            event["revision"] = serde_json::json!(attempt.revision);
+        }
         if let Some(participant_id) = participant_id {
             event["participant_id"] = serde_json::json!(participant_id);
         }
@@ -2007,6 +2125,59 @@ impl WorldActor {
             self.core.blobs.insert(hash.clone(), bytes);
         }
         Ok(serde_json::json!({"hash": hash, "size": size}))
+    }
+
+    /// Shell-session adapter for the existing `blob.put` world capability.
+    /// The join capability is resolved and the content address checked before
+    /// the same grant/scope/boundary/journal implementation runs.
+    pub(crate) fn blob_put_from_session(
+        &mut self,
+        token: JoinCapability,
+        hash: String,
+        data_base64: String,
+        session_id: SessionId,
+        caller_account: Option<String>,
+    ) -> Result<(String, usize)> {
+        self.check_writable()?;
+        let participant = self.core.authorize(&token, WorldScopes::JOIN)?;
+        self.check_admission(participant)?;
+        crate::world_caps::validate_blob_hash(&hash)?;
+        let bytes = super::super::blob_decode(&data_base64)
+            .ok_or_else(|| anyhow::anyhow!("blob content is not valid base64"))?;
+        ensure!(bytes.len() <= 4096, "blob content exceeds 4096 bytes");
+        ensure!(
+            super::super::blob_id(&bytes) == hash,
+            "blob hash does not match content"
+        );
+
+        let previous_acting = std::mem::replace(&mut self.acting, Some(participant));
+        let previous_session = std::mem::replace(&mut self.acting_session, Some(session_id));
+        let previous_account = std::mem::replace(&mut self.acting_account, caller_account);
+        let previous_device = self.acting_device_input.take();
+        let request = Request {
+            id: "shell-blob-put".to_owned(),
+            cap: "blob.put".to_owned(),
+            args: serde_json::json!({"data": data_base64}),
+        };
+        let outcome = self
+            .execute(&request)
+            .map_err(|error| anyhow::anyhow!("{error:?}"))
+            .and_then(|value| {
+                let stored_hash = value["hash"]
+                    .as_str()
+                    .ok_or_else(|| anyhow::anyhow!("blob.put returned no hash"))?;
+                let size = value["size"]
+                    .as_u64()
+                    .ok_or_else(|| anyhow::anyhow!("blob.put returned no size"))?;
+                let size = usize::try_from(size)
+                    .map_err(|_| anyhow::anyhow!("blob.put size does not fit usize"))?;
+                Ok((stored_hash.to_owned(), size))
+            });
+        self.acting = previous_acting;
+        self.acting_session = previous_session;
+        self.acting_account = previous_account;
+        self.acting_device_input = previous_device;
+        outcome
     }
 
     /// `blob.get` (#1062): the content stored under the address, or

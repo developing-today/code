@@ -1,7 +1,7 @@
 //! Contract tests for `atlas_core::c8_profile`.
 
 use atlas_core::c8_profile::{
-    sanitize_url, C8Link, C8Page, LinkKind, PageKind, UrlParts, C8_PROFILE_SCHEMA_VERSION,
+    C8_PROFILE_SCHEMA_VERSION, C8Link, C8Page, LinkKind, PageKind, UrlParts, sanitize_url,
 };
 
 #[test]

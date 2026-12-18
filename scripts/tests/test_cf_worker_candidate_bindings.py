@@ -28,9 +28,22 @@ CHECKERS = {
     "atlas-search": "pkgs/atlas-search/worker/scripts/release-contract.mjs",
 }
 REQUIRED = {
-    "desktop-commander": ["ACCESS_CLIENT_ID", "ACCESS_CLIENT_SECRET", "MACHINE_BEARER", "OAUTH_KV"],
+    "desktop-commander": [
+        "ACCESS_CLIENT_ID",
+        "ACCESS_CLIENT_SECRET",
+        "MACHINE_BEARER",
+        "OAUTH_KV",
+    ],
     "developing-today-backup": ["DRAIN_BEARER", "GITHUB_WEBHOOK_SECRET", "GHB_EVENTS"],
-    "atlas-search": ["ACCESS_CLIENT_ID", "ACCESS_CLIENT_SECRET", "GATE_TOKEN", "SERVICE_TOKEN", "QUERY_CACHE", "HOT_CACHE", "HOT_CACHE_ENABLED"],
+    "atlas-search": [
+        "ACCESS_CLIENT_ID",
+        "ACCESS_CLIENT_SECRET",
+        "GATE_TOKEN",
+        "SERVICE_TOKEN",
+        "QUERY_CACHE",
+        "HOT_CACHE",
+        "HOT_CACHE_ENABLED",
+    ],
 }
 
 
@@ -44,8 +57,15 @@ class CandidateBindingCorpusTest(unittest.TestCase):
         file = Path(self.tmp.name) / "version.json"
         file.write_text(json.dumps(payload))
         return subprocess.run(
-            ["node", str(ROOT / CHECKERS[worker]), "verify-version", str(file), self.corpus[worker]["id"]],
-            text=True, capture_output=True,
+            [
+                "node",
+                str(ROOT / CHECKERS[worker]),
+                "verify-version",
+                str(file),
+                self.corpus[worker]["id"],
+            ],
+            text=True,
+            capture_output=True,
         )
 
     def test_original_candidates_pass_without_checker_changes(self):
@@ -79,7 +99,9 @@ class CandidateBindingCorpusTest(unittest.TestCase):
                 self.assertNotEqual(self.verify(worker, payload).returncode, 0)
             for name in ("OAUTH_KV", "GHB_EVENTS", "HOT_CACHE"):
                 payload = copy.deepcopy(self.corpus[worker])
-                matches = [b for b in payload["resources"]["bindings"] if b["name"] == name]
+                matches = [
+                    b for b in payload["resources"]["bindings"] if b["name"] == name
+                ]
                 for binding in matches:
                     with self.subTest(worker=worker, mutation=name):
                         for key in ("id", "database_id", "namespace_id"):

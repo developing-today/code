@@ -1,7 +1,7 @@
 use note_submission::{
-    classify, content_sha256, submit, submit_with_declaration, Classification, IdNativeEligibility,
-    MemoryStore, NoteClass, PlacementDeclaration, Provenance, ProvenanceSpan, RoutingContext,
-    SensitivityCeiling, SensitivityTier, SubmissionStore, ID_GRAPH_DESTINATION,
+    Classification, ID_GRAPH_DESTINATION, IdNativeEligibility, MemoryStore, NoteClass,
+    PlacementDeclaration, Provenance, ProvenanceSpan, RoutingContext, SensitivityCeiling,
+    SensitivityTier, SubmissionStore, classify, content_sha256, submit, submit_with_declaration,
 };
 
 fn prov(body: &str) -> Provenance {

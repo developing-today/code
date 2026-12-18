@@ -9,21 +9,22 @@
 
 ## 1. Entry Accounting Table (9 Entries)
 
-| Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
-| --- | --- | --- | --- |
-| `IDEA-0009` | 1 | **Clustered -> Packet I2-B** | Namespace resolution contract (authority, namespace identity, handler/schema version, registry generation, offline preservation of unknown handler bytes). |
-| `IDEA-0122` | 3 | **Clustered -> Packet I2-A** | Directory replication between servers via signed replication log. |
-| `IDEA-0123` | 3 | **Clustered -> Packet I2-A** | Directory session persistence (`SessionOpened`/`SessionClosed` journal lines with fsync and replay). |
-| `IDEA-0124` | 3 | **Clustered -> Packet I2-A** | Directory sync between nodes via signed friend envelopes without a central server. |
-| `IDEA-0143` | 3 | **Clustered -> Packet I2-C** | Open discovery v4: four curation rules (copy, attribution, locality, identity) with signed curator verdict objects. |
-| `IDEA-0144` | 3 | **Clustered -> Packet I2-A** | Per-server identity key pinned on first contact so envelopes authenticate both account and delivering server. |
-| `IDEA-0146` | 3 | **Deduped -> open `#21508`** | Petnames with Unicode UTS #39 confusable-skeleton anti-mimicry is already filed in `#21508`. |
-| `IDEA-0152` | 3 | **Flagged: already tracked (`#1793`) / remainder in `#21508`** | Statement explicitly cites `#1793` for tags provenance and uploaded-file origin; petname local-vs-shared scope is covered by `#21508`. |
-| `IDEA-0561` | 2 | **Deduped -> open `#21508`** | Generalized petnames, multi-upstream namespace resolver chains, and target-flip anti-hijack diffing is verbatim `#21508`. |
+| Entry ID    | Tier | Disposition                                                    | Target Packet / Existing Issue / Reason                                                                                                                    |
+| ----------- | ---- | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `IDEA-0009` | 1    | **Clustered -> Packet I2-B**                                   | Namespace resolution contract (authority, namespace identity, handler/schema version, registry generation, offline preservation of unknown handler bytes). |
+| `IDEA-0122` | 3    | **Clustered -> Packet I2-A**                                   | Directory replication between servers via signed replication log.                                                                                          |
+| `IDEA-0123` | 3    | **Clustered -> Packet I2-A**                                   | Directory session persistence (`SessionOpened`/`SessionClosed` journal lines with fsync and replay).                                                       |
+| `IDEA-0124` | 3    | **Clustered -> Packet I2-A**                                   | Directory sync between nodes via signed friend envelopes without a central server.                                                                         |
+| `IDEA-0143` | 3    | **Clustered -> Packet I2-C**                                   | Open discovery v4: four curation rules (copy, attribution, locality, identity) with signed curator verdict objects.                                        |
+| `IDEA-0144` | 3    | **Clustered -> Packet I2-A**                                   | Per-server identity key pinned on first contact so envelopes authenticate both account and delivering server.                                              |
+| `IDEA-0146` | 3    | **Deduped -> open `#21508`**                                   | Petnames with Unicode UTS #39 confusable-skeleton anti-mimicry is already filed in `#21508`.                                                               |
+| `IDEA-0152` | 3    | **Flagged: already tracked (`#1793`) / remainder in `#21508`** | Statement explicitly cites `#1793` for tags provenance and uploaded-file origin; petname local-vs-shared scope is covered by `#21508`.                     |
+| `IDEA-0561` | 2    | **Deduped -> open `#21508`**                                   | Generalized petnames, multi-upstream namespace resolver chains, and target-flip anti-hijack diffing is verbatim `#21508`.                                  |
 
 ## 2. Issue-Ready Packets
 
 ### Packet I2-A: Directory replication, journaled session persistence, friend-envelope sync, and server-key TOFU pinning
+
 - **Proposed title**: `impl(id-directory,id-sync): add signed directory replication, journaled SessionOpened/SessionClosed replay, and per-server key pinning`
 - **Covers**: `IDEA-0122`, `IDEA-0123`, `IDEA-0124`, `IDEA-0144`
 - **Problem statement**: `id-directory` currently lacks cross-server replication, durable session-window persistence across restarts (`SessionOpened`/`SessionClosed` with `fsync` to block replay-window reopening), decentralized friend-envelope directory sync, and per-server TOFU key pinning to authenticate delivering servers alongside account signatures.
@@ -33,6 +34,7 @@
   2. Implement signed directory replication log + friend-envelope sync and TOFU per-server key pinning with mismatch refusal.
 
 ### Packet I2-B: Namespace resolution cache contract and offline unknown-handler byte preservation
+
 - **Proposed title**: `impl(id-core): enforce namespace resolution contract (authority, schema version, registry generation, offline unknown-handler preservation)`
 - **Covers**: `IDEA-0009`
 - **Problem statement**: Namespace resolution caches need to carry authority, namespace identity, handler/schema version, and registry generation, preserving unknown handlers' original bytes offline and refusing writes when a process lacks the declared handler version.
@@ -42,6 +44,7 @@
   2. Add offline round-trip tests proving unknown handler bytes survive untouched and mismatched-version writes fail closed.
 
 ### Packet I2-C: Open discovery v4 signed curation verdicts (copy, attribution, locality, identity)
+
 - **Proposed title**: `design(id): specify open discovery v4 four-rule curation verdicts (copy, attribution, locality, identity)`
 - **Covers**: `IDEA-0143`
 - **Problem statement**: Decentralized discovery without a central index requires signed curator verdict objects scoped to four explicit rules — copy, attribution, locality, and identity — so clients can compose local trust views.

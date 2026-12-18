@@ -312,10 +312,12 @@ class VersionReleaseFixtureTest(unittest.TestCase):
                 self.assertIn(CANDIDATE_VERSION, result.stderr)
                 self.assertIn("serving deployment is unchanged", result.stderr)
                 self.assertNotIn("sensitive-", result.stdout + result.stderr)
-                self.assertFalse(any(
-                    args[:2] == ["versions", "deploy"]
-                    for args in self.wrangler_calls()
-                ))
+                self.assertFalse(
+                    any(
+                        args[:2] == ["versions", "deploy"]
+                        for args in self.wrangler_calls()
+                    )
+                )
                 self.assertFalse(self.curl_log.exists())
                 self.assertFalse(self.github_output.exists())
 
@@ -328,9 +330,9 @@ class VersionReleaseFixtureTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("binding checker rejected metadata (exit 9)", result.stderr)
         self.assertNotIn("sensitive-", result.stdout + result.stderr)
-        self.assertFalse(any(
-            args[:2] == ["versions", "deploy"] for args in self.wrangler_calls()
-        ))
+        self.assertFalse(
+            any(args[:2] == ["versions", "deploy"] for args in self.wrangler_calls())
+        )
         self.assertFalse(self.curl_log.exists())
         self.assertFalse(self.github_output.exists())
 

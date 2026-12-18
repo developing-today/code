@@ -22,11 +22,17 @@ import {
   quotaProjectionFromRows,
   releaseSnapshotsFromRows,
   roadmapRowsFromRows,
+  DESIGN_MATCH_SQL,
+  ITEM_COPIES_SQL,
   LATEST_SNAPSHOT_SQL,
   POOL_SQL,
+  PRIMARY_EPIC_SQL,
   RELEASE_SNAPSHOTS_SQL,
   ROADMAP_SQL,
+  poolItemCopyFromRow,
   type BoardSummary,
+  type PoolItemCopy,
+  type PoolItemRow,
   type QuotaProjectionRow,
   type QuotaProjectionSnapshot,
   type RoadmapRowRow,
@@ -65,4 +71,23 @@ export async function loadReleaseSnapshotsAsync(
 
 export async function loadQuotaProjectionAsync(db: AsyncSqlDb): Promise<QuotaProjectionSnapshot | null> {
   return quotaProjectionFromRows(await db.all<QuotaProjectionRow>(LATEST_QUOTA_PROJECTION_SQL));
+}
+
+/** Every board copy of one ref, in pool order (CF-7, #14947). */
+export async function loadItemCopiesAsync(db: AsyncSqlDb, ref: string): Promise<PoolItemCopy[]> {
+  return (await db.all<PoolItemRow>(ITEM_COPIES_SQL, [ref])).map(poolItemCopyFromRow);
+}
+
+/** The derivation's primary-parent find as a bounded read: the first
+ * pool row carrying `epicLabel` with Kind Epic, or undefined. */
+export async function loadPrimaryEpicAsync(db: AsyncSqlDb, epicLabel: string): Promise<PoolItemCopy | undefined> {
+  const rows = await db.all<PoolItemRow>(PRIMARY_EPIC_SQL, [epicLabel]);
+  return rows[0] ? poolItemCopyFromRow(rows[0]) : undefined;
+}
+
+/** The derivation's spawned-by fallback find as a bounded read: the
+ * first pool row carrying `designLabel` with a design marker. */
+export async function loadDesignMatchAsync(db: AsyncSqlDb, designLabel: string): Promise<PoolItemCopy | undefined> {
+  const rows = await db.all<PoolItemRow>(DESIGN_MATCH_SQL, [designLabel]);
+  return rows[0] ? poolItemCopyFromRow(rows[0]) : undefined;
 }

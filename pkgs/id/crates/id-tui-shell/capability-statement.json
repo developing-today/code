@@ -16,13 +16,14 @@
     "events": "presented in the chat panel and folded into the room/object selector (chat_posted, region_changed, object_changed, input_applied, program_changed, system_event)",
     "screen": "terminal cell grid (ratatui): the view frame's screen surface rendered as styled terminal cells, with patch negotiation on join as in the browser shell",
     "surface_less_view": "the legacy `data` text fallback, the same rule the terminal shell presents",
-    "text_and_form": "deterministic text projection across three panels (room/object selector, room/document, chatroom — issue #1071); form surfaces render as text panels with their actions, answered with form_result"
+    "text_and_form": "deterministic text projection across three panels (room/object selector, room/document, chatroom — issue #1071); form surfaces render as text panels with their actions, answered with form_result",
+    "blob_upload": "blob_put uploads at most 4096 bytes into the joined world's bounded private blob store; blob_stored exposes only the computed hash and size"
   },
-  "presents": ["error", "event", "form_result_status", "records", "snapshot", "view"],
+  "presents": ["blob_stored", "error", "event", "form_result_status", "records", "snapshot", "view"],
   "providers": [],
   "reconnect": "reconnect presents the last applied sequence and the session's history identity (join `after` / `resume_token`); where continuity cannot be established the shell takes a fresh snapshot — divergence resolves by re-snapshot, never by merge (the v1 history-identity rule)",
   "recorded_for": "shells v2 slice 2 (issue #12818); terms per doc/2026-11-23T03-17-14Z_design_more_shells_v2 (issue #6297), section 2 and decision D3 — the claimed subset, recorded before implementation starts",
-  "sends": ["chat", "form_result", "info", "input", "join", "paste", "records", "resize"],
+  "sends": ["blob_put", "chat", "form_result", "info", "input", "join", "paste", "records", "resize"],
   "shell": "id-tui-shell",
   "statement": "shell-capability-statement",
   "transport": "iroh (contract transport 'iroh', alpn /id-world/1)",

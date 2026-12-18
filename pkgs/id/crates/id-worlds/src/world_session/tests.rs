@@ -65,6 +65,7 @@ mod tests {
         inbound: mpsc::Receiver<Inbound>,
         outbound: mpsc::Sender<String>,
         authenticated_caller_account: Option<String>,
+        authenticated_caller_jurisdiction: Option<String>,
     }
 
     impl SessionIo for ChannelIo {
@@ -77,6 +78,10 @@ mod tests {
 
         fn authenticated_caller_account(&self) -> Option<&str> {
             self.authenticated_caller_account.as_deref()
+        }
+
+        fn authenticated_caller_jurisdiction(&self) -> Option<&str> {
+            self.authenticated_caller_jurisdiction.as_deref()
         }
     }
 
@@ -116,6 +121,15 @@ mod tests {
             config: SessionConfig,
             authenticated_caller_account: Option<String>,
         ) -> Self {
+            Self::connect_hub_with_context(hub, config, authenticated_caller_account, None)
+        }
+
+        fn connect_hub_with_context(
+            hub: WorldHub,
+            config: SessionConfig,
+            authenticated_caller_account: Option<String>,
+            authenticated_caller_jurisdiction: Option<String>,
+        ) -> Self {
             let (to_server, inbound) = mpsc::channel(16);
             let (outbound, from_server) = mpsc::channel(64);
             let task = tokio::spawn(async move {
@@ -123,6 +137,7 @@ mod tests {
                     inbound,
                     outbound,
                     authenticated_caller_account,
+                    authenticated_caller_jurisdiction,
                 };
                 run_session_with(&hub, &mut io, config).await;
             });
@@ -526,6 +541,45 @@ mod tests {
         assert_eq!(ack["type"], "form_result_status");
         assert_eq!(ack["ok"], true);
         assert_eq!(results.lock().unwrap()[0]["values"]["name"], "Ada");
+        peer.close().await;
+    }
+
+    #[tokio::test]
+    async fn joined_blob_put_frame_stores_by_address_and_refuses_a_mismatch() {
+        let mut core = WorldCore::new("lobby", WorldLimits::default()).unwrap();
+        core.ledger
+            .set_granted(BTreeSet::from(["blob.put".to_owned()]));
+        let world = WorldHandle::spawn(core);
+        let (_, capability) = world.issue("Ada", WorldScopes::GUEST).await.unwrap();
+        let mut peer = Peer::connect(WorldService::new(world, None), SessionConfig::default());
+        peer.say(serde_json::json!({
+            "type": "join",
+            "capability": capability.expose(),
+        }))
+        .await;
+        assert_eq!(peer.next().await.unwrap()["type"], "snapshot");
+
+        let bytes = b"joined blob".to_vec();
+        let hash = crate::world::blob_id(&bytes);
+        peer.say(serde_json::json!({
+            "type": "blob_put",
+            "hash": hash,
+            "data_base64": crate::world::blob_encode(&bytes),
+        }))
+        .await;
+        let receipt = next_reply(&mut peer).await;
+        assert_eq!(receipt["type"], "blob_stored");
+        assert_eq!(receipt["hash"], serde_json::json!(hash));
+        assert_eq!(receipt["size"], serde_json::json!(bytes.len()));
+
+        peer.say(serde_json::json!({
+            "type": "blob_put",
+            "hash": "a".repeat(64),
+            "data_base64": crate::world::blob_encode(b"other bytes"),
+        }))
+        .await;
+        let refused = next_reply(&mut peer).await;
+        assert_eq!(refused["type"], "error");
         peer.close().await;
     }
 
@@ -3019,6 +3073,21 @@ mod tests {
         assert_eq!(reply["type"], "event");
     }
 
+    #[tokio::test]
+    async fn records_failures_have_a_records_specific_code() {
+        let service = service_with_records(None);
+        let mut peer = Peer::connect(service, SessionConfig::default());
+
+        peer.say(serde_json::json!({
+            "type": "records",
+            "capability": "invalid-records-capability",
+        }))
+        .await;
+        let error = peer.next().await.unwrap();
+        assert_eq!(error["type"], "error");
+        assert_eq!(error["code"], "records_fetch_failed");
+    }
+
     async fn put_document(store: &iroh_blobs::api::Store, name: &str, bytes: Vec<u8>) {
         let outcome = store.blobs().add_bytes(bytes).await.unwrap();
         store.tags().set(name, outcome.hash).await.unwrap();
@@ -3228,6 +3297,83 @@ mod tests {
             WorldHub::new(dyn_opener, Some("admin".to_owned()), "lobby", limits),
             opener,
         )
+    }
+
+    #[tokio::test]
+    async fn partitioned_session_refuses_missing_or_foreign_callers_before_world_lookup() {
+        use crate::world_hub::{OpenFuture, WorldOpener};
+
+        struct PartitionedOpener(Arc<crate::world_hub::testing::MemoryOpener>);
+
+        impl WorldOpener for PartitionedOpener {
+            fn open<'a>(&'a self, name: &'a str, create: bool) -> OpenFuture<'a> {
+                self.0.open(name, create)
+            }
+
+            fn exists(&self, name: &str) -> bool {
+                self.0.exists(name)
+            }
+
+            fn list(&self) -> Vec<String> {
+                self.0.list()
+            }
+
+            fn partition(&self) -> Option<&str> {
+                Some("us")
+            }
+
+            fn durable(&self) -> bool {
+                self.0.durable()
+            }
+        }
+
+        let opener = Arc::new(PartitionedOpener(
+            crate::world_hub::testing::MemoryOpener::new(false),
+        ));
+        let hub = WorldHub::new(
+            opener,
+            Some("admin".to_owned()),
+            "lobby",
+            crate::world_hub::HubLimits::default(),
+        );
+
+        async fn first_response(
+            hub: &WorldHub,
+            jurisdiction: Option<&str>,
+            world: &str,
+        ) -> serde_json::Value {
+            let mut peer = Peer::connect_hub_with_context(
+                hub.clone(),
+                SessionConfig::default(),
+                None,
+                jurisdiction.map(str::to_owned),
+            );
+            peer.say(serde_json::json!({
+                "type": "join",
+                "world": world,
+                "capability": "invalid",
+            }))
+            .await;
+            let response = peer.next().await.unwrap();
+            peer.close().await;
+            response
+        }
+
+        let anonymous = first_response(&hub, None, "not-present").await;
+        let foreign = first_response(&hub, Some("eu"), "not-present").await;
+        let unknown_world = first_response(&hub, Some("us"), "not-present").await;
+
+        assert_eq!(anonymous["message"], "unknown world");
+        assert_eq!(foreign["message"], anonymous["message"]);
+        assert_eq!(unknown_world["message"], anonymous["message"]);
+        assert_eq!(hub.open_count(), 0, "refused callers never look up a world");
+
+        hub.create("present").await.unwrap();
+        let matching = first_response(&hub, Some("us"), "present").await;
+        assert_eq!(
+            matching["message"], "join denied",
+            "matching jurisdiction reaches normal capability checks"
+        );
     }
 
     /// Invite `name` into `world` (creating it) and return the capability.

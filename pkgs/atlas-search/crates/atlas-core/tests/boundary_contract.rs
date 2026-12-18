@@ -1,6 +1,6 @@
 //! Contract tests for `atlas_core::boundary`.
 
-use atlas_core::boundary::{split_by_boundaries, ClassificationSegment};
+use atlas_core::boundary::{ClassificationSegment, split_by_boundaries};
 use atlas_core::filters::Sensitivity;
 
 #[test]

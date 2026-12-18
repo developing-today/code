@@ -675,7 +675,10 @@ test("a set split across 3 parts lands complete and deep-equal, with the event a
   // No event, no publish before the final part.
   assert.equal((await store.listEvents("chunked-set-1")).filter((e) => e.kind === "set.imported").length, 0);
   assert.deepEqual(published, []);
-  assert.deepEqual((await store.getSet("chunked-set-1"))?.items.map((i) => i.ledgerId), ["chunk-item-1"]);
+  assert.deepEqual(
+    (await store.getSet("chunked-set-1"))?.items.map((i) => i.ledgerId),
+    ["chunk-item-1"],
+  );
 
   const p1 = await dispatch(partReq(record, [1], 1, 3, false), deps);
   assert.equal(p1.status, 200);
@@ -721,10 +724,7 @@ test("parts are order-independent: part 2 before part 1 lands the same end state
   assert.equal(stored?.token, CHUNK_TOKEN);
   assert.equal(stored?.title, "Chunked set");
   // The final part still fired the only set.imported event.
-  assert.equal(
-    (await store.listEvents("chunked-set-reordered")).filter((e) => e.kind === "set.imported").length,
-    1,
-  );
+  assert.equal((await store.listEvents("chunked-set-reordered")).filter((e) => e.kind === "set.imported").length, 1);
 });
 
 test("a part for an existing door set appends only missing items and never rewrites the header", async () => {
@@ -866,7 +866,15 @@ test("the set index reports identity and counts, and never a token", async () =>
   const res = await dispatch(bearerReq("/v1/decisions/sets", DECISIONS_TOKEN), deps);
   assert.equal(res.status, 200);
   const body = (await res.json()) as {
-    sets: { setId: string; title: string; createdAt: string; source: string; items: number; questions: number; resolved: number }[];
+    sets: {
+      setId: string;
+      title: string;
+      createdAt: string;
+      source: string;
+      items: number;
+      questions: number;
+      resolved: number;
+    }[];
   };
   assert.equal(body.sets.length, 2);
   const imported = body.sets.find((s) => s.setId === "imported-set-1")!;
@@ -879,10 +887,20 @@ test("the set index reports identity and counts, and never a token", async () =>
       questions: imported.questions,
       resolved: imported.resolved,
     },
-    { title: "Imported set", createdAt: "2026-11-13T09:00:00.000Z", source: "pm-aggregator", items: 1, questions: 2, resolved: 1 },
+    {
+      title: "Imported set",
+      createdAt: "2026-11-13T09:00:00.000Z",
+      source: "pm-aggregator",
+      items: 1,
+      questions: 2,
+      resolved: 1,
+    },
   );
   const probe = body.sets.find((s) => s.setId === "probe-set-1")!;
-  assert.deepEqual({ items: probe.items, questions: probe.questions, resolved: probe.resolved }, { items: 1, questions: 1, resolved: 0 });
+  assert.deepEqual(
+    { items: probe.items, questions: probe.questions, resolved: probe.resolved },
+    { items: 1, questions: 1, resolved: 0 },
+  );
   const text = JSON.stringify(body);
   assert.ok(!text.includes(IMPORT_TOKEN), "index must not carry the imported set's token");
   assert.ok(!text.includes(doorToken), "index must not carry the door set's token");
@@ -893,7 +911,11 @@ test("the D1 store carries drafts and imports across a fresh instance", async ()
   await withDb(async (d1) => {
     const deps = await makeDeps();
     deps.decisionsStore = openD1DecisionsStore(d1);
-    const draft = { questions: { "imported-item#1": { optionId: "no" } }, bulk: [], updatedAt: "2026-12-10T22:00:00.000Z" };
+    const draft = {
+      questions: { "imported-item#1": { optionId: "no" } },
+      bulk: [],
+      updatedAt: "2026-12-10T22:00:00.000Z",
+    };
     const put = await dispatch(
       bearerReq("/v1/decisions/sets/imported-set-1/draft", DECISIONS_TOKEN, {
         method: "PUT",
@@ -908,7 +930,10 @@ test("the D1 store carries drafts and imports across a fresh instance", async ()
 
     const reopened = openD1DecisionsStore(d1);
     assert.deepEqual(await reopened.getDraft("imported-set-1"), draft);
-    assert.deepEqual((await reopened.listDrafts()).map((d) => d.setId), ["imported-set-1"]);
+    assert.deepEqual(
+      (await reopened.listDrafts()).map((d) => d.setId),
+      ["imported-set-1"],
+    );
     assert.equal((await reopened.getSet("imported-set-1"))?.token, IMPORT_TOKEN);
     assert.equal((await reopened.listEvents("imported-set-1")).filter((e) => e.kind === "set.imported").length, 1);
     // A second put replaces the draft row in place.

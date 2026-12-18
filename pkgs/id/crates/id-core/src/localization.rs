@@ -12,8 +12,10 @@
 //! is a technical preview; this slice keeps one formatter for both ID surfaces.
 //! See the maintained decision in `pkgs/id/book/design/first-apps.md`.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr as _;
+use std::sync::Arc;
 
 use fluent_bundle::types::{FluentNumber, FluentNumberOptions, FluentValue};
 use fluent_bundle::{FluentArgs, FluentBundle, FluentResource};
@@ -44,10 +46,15 @@ pub type MessageArguments = BTreeMap<String, MessageArgument>;
 #[derive(Clone, Debug)]
 pub struct MessageCatalog {
     app_id: String,
+    base_locale: LanguageIdentifier,
+    base_resource: Arc<FluentResource>,
+    overlay_policy: Arc<OverlayPolicy>,
+}
+
+#[derive(Clone, Debug)]
+struct OverlayPolicy {
     app_release: String,
     format_version: String,
-    base_locale: LanguageIdentifier,
-    base_source: String,
     translatable_ids: BTreeSet<String>,
     protected_ids: BTreeSet<String>,
     variables_by_id: BTreeMap<String, BTreeSet<String>>,
@@ -72,13 +79,39 @@ pub struct CommunityOverlay {
     pub source: String,
 }
 
-/// Overlay data after the catalog has checked its release, format, IDs, and
-/// allowed variables.
+/// Overlay data bound to the validating app after checking its release, format,
+/// message IDs, and allowed variables.
 #[derive(Clone, Debug)]
 pub struct ValidatedOverlay {
-    overlay: CommunityOverlay,
+    app_id: String,
+    overlay_id: String,
+    publisher_id: String,
+    app_release: String,
+    format_version: String,
     locale: LanguageIdentifier,
+    resource: Arc<FluentResource>,
     message_ids: BTreeSet<String>,
+    overlay_policy: Arc<OverlayPolicy>,
+}
+
+impl ValidatedOverlay {
+    /// The locale this overlay translates into.
+    #[must_use]
+    pub const fn locale(&self) -> &LanguageIdentifier {
+        &self.locale
+    }
+
+    /// The overlay's stable record identity.
+    #[must_use]
+    pub fn overlay_id(&self) -> &str {
+        &self.overlay_id
+    }
+
+    /// The publisher shown when the overlay is selected.
+    #[must_use]
+    pub fn publisher_id(&self) -> &str {
+        &self.publisher_id
+    }
 }
 
 /// Whether a result came from the package, an overlay, or a named fallback.
@@ -193,6 +226,18 @@ pub enum LocalizationError {
 }
 
 impl MessageCatalog {
+    /// The application that owns this catalog.
+    #[must_use]
+    pub fn app_id(&self) -> &str {
+        &self.app_id
+    }
+
+    /// The packaged base locale.
+    #[must_use]
+    pub const fn base_locale(&self) -> &LanguageIdentifier {
+        &self.base_locale
+    }
+
     /// Validate a packaged base catalog and its translatable/protected IDs.
     pub fn new(
         app_id: impl Into<String>,
@@ -225,8 +270,8 @@ impl MessageCatalog {
                 .unwrap_or_default();
             return Err(LocalizationError::ConflictingMessageClass(conflict));
         }
-        let base_source = base_source.into();
-        let variables_by_id = resource_message_variables(&base_source)?;
+        let base_resource = Arc::new(parse_resource(base_source.into())?);
+        let variables_by_id = resource_message_variables(&base_resource)?;
         let declared_ids: BTreeSet<String> =
             translatable_ids.union(&protected_ids).cloned().collect();
         let packaged_ids: BTreeSet<String> = variables_by_id.keys().cloned().collect();
@@ -235,13 +280,15 @@ impl MessageCatalog {
         }
         Ok(Self {
             app_id,
-            app_release,
-            format_version,
             base_locale,
-            base_source,
-            translatable_ids,
-            protected_ids,
-            variables_by_id,
+            base_resource,
+            overlay_policy: Arc::new(OverlayPolicy {
+                app_release,
+                format_version,
+                translatable_ids,
+                protected_ids,
+                variables_by_id,
+            }),
         })
     }
 
@@ -255,30 +302,32 @@ impl MessageCatalog {
                 "overlay ID and publisher ID are required".to_owned(),
             ));
         }
-        if overlay.app_release != self.app_release {
+        if overlay.app_release != self.overlay_policy.app_release {
             return Err(LocalizationError::InvalidOverlay(format!(
                 "overlay release {:?} does not match app release {:?}",
-                overlay.app_release, self.app_release
+                overlay.app_release, self.overlay_policy.app_release
             )));
         }
-        if overlay.format_version != self.format_version {
+        if overlay.format_version != self.overlay_policy.format_version {
             return Err(LocalizationError::InvalidOverlay(format!(
                 "overlay format {:?} does not match catalog format {:?}",
-                overlay.format_version, self.format_version
+                overlay.format_version, self.overlay_policy.format_version
             )));
         }
         let locale = parse_locale(&overlay.locale)?;
-        let message_variables = resource_message_variables(&overlay.source)?;
+        let resource = Arc::new(parse_resource(overlay.source)?);
+        let message_variables = resource_message_variables(&resource)?;
         for (message_id, variables) in &message_variables {
-            if self.protected_ids.contains(message_id) {
+            if self.overlay_policy.protected_ids.contains(message_id) {
                 return Err(LocalizationError::ProtectedMessage(message_id.clone()));
             }
-            if !self.translatable_ids.contains(message_id) {
+            if !self.overlay_policy.translatable_ids.contains(message_id) {
                 return Err(LocalizationError::NonTranslatableMessage(
                     message_id.clone(),
                 ));
             }
             let allowed = self
+                .overlay_policy
                 .variables_by_id
                 .get(message_id)
                 .ok_or_else(|| LocalizationError::UnknownMessage(message_id.clone()))?;
@@ -290,9 +339,15 @@ impl MessageCatalog {
             }
         }
         Ok(ValidatedOverlay {
-            overlay,
+            app_id: self.app_id.clone(),
+            overlay_id: overlay.overlay_id,
+            publisher_id: overlay.publisher_id,
+            app_release: overlay.app_release,
+            format_version: overlay.format_version,
             locale,
+            resource,
             message_ids: message_variables.keys().cloned().collect(),
+            overlay_policy: Arc::clone(&self.overlay_policy),
         })
     }
 
@@ -305,44 +360,45 @@ impl MessageCatalog {
         message_id: &str,
         arguments: &MessageArguments,
     ) -> Result<ResolvedMessage, LocalizationError> {
-        if !self.variables_by_id.contains_key(message_id) {
+        if !self.overlay_policy.variables_by_id.contains_key(message_id) {
             return Err(LocalizationError::UnknownMessage(message_id.to_owned()));
         }
-        // ValidatedOverlay is transferable between catalogs. Recheck it under
-        // this catalog's release and trust policy before serving any text.
+        // A catalog's immutable clones share its validation scope. An
+        // independently initialized catalog must still verify the policy.
         let selected_overlay = selected_overlay
-            .map(|overlay| self.validate_overlay(overlay.overlay.clone()))
+            .map(|overlay| self.overlay_for_catalog(overlay))
             .transpose()?;
         let requested = LanguageIdentifier::from_str(requested_locale).ok();
-        let overlay_matches = selected_overlay.as_ref().filter(|overlay| {
+        let overlay_matches = selected_overlay.as_deref().filter(|overlay| {
             requested
                 .as_ref()
                 .is_some_and(|locale| locale == &overlay.locale)
         });
         if let Some(overlay) = overlay_matches {
             if overlay.message_ids.contains(message_id) {
-                let text = format_message(
-                    &overlay.overlay.source,
-                    &overlay.locale,
-                    message_id,
-                    arguments,
-                )?;
+                let text =
+                    format_message(&overlay.resource, &overlay.locale, message_id, arguments)?;
                 return Ok(ResolvedMessage {
                     message_id: message_id.to_owned(),
                     requested_locale: requested_locale.to_owned(),
                     resolved_locale: overlay.locale.to_string(),
                     status: ResolutionStatus::CommunityOverlay,
                     provenance: MessageProvenance::Community {
-                        overlay_id: overlay.overlay.overlay_id.clone(),
-                        publisher_id: overlay.overlay.publisher_id.clone(),
-                        app_release: overlay.overlay.app_release.clone(),
-                        format_version: overlay.overlay.format_version.clone(),
+                        overlay_id: overlay.overlay_id.clone(),
+                        publisher_id: overlay.publisher_id.clone(),
+                        app_release: overlay.app_release.clone(),
+                        format_version: overlay.format_version.clone(),
                         locale: overlay.locale.to_string(),
                     },
                     text,
                 });
             }
-            let text = format_message(&self.base_source, &self.base_locale, message_id, arguments)?;
+            let text = format_message(
+                &self.base_resource,
+                &self.base_locale,
+                message_id,
+                arguments,
+            )?;
             return Ok(ResolvedMessage {
                 message_id: message_id.to_owned(),
                 requested_locale: requested_locale.to_owned(),
@@ -357,7 +413,12 @@ impl MessageCatalog {
         } else {
             ResolutionStatus::UnsupportedLocaleFallback
         };
-        let text = format_message(&self.base_source, &self.base_locale, message_id, arguments)?;
+        let text = format_message(
+            &self.base_resource,
+            &self.base_locale,
+            message_id,
+            arguments,
+        )?;
         Ok(ResolvedMessage {
             message_id: message_id.to_owned(),
             requested_locale: requested_locale.to_owned(),
@@ -368,11 +429,35 @@ impl MessageCatalog {
         })
     }
 
+    fn overlay_for_catalog<'a>(
+        &self,
+        overlay: &'a ValidatedOverlay,
+    ) -> Result<Cow<'a, ValidatedOverlay>, LocalizationError> {
+        if overlay.app_id != self.app_id {
+            return Err(LocalizationError::InvalidOverlay(
+                "selected overlay belongs to a different application".to_owned(),
+            ));
+        }
+        if Arc::ptr_eq(&self.overlay_policy, &overlay.overlay_policy) {
+            Ok(Cow::Borrowed(overlay))
+        } else {
+            self.validate_overlay(CommunityOverlay {
+                overlay_id: overlay.overlay_id.clone(),
+                publisher_id: overlay.publisher_id.clone(),
+                locale: overlay.locale.to_string(),
+                app_release: overlay.app_release.clone(),
+                format_version: overlay.format_version.clone(),
+                source: overlay.resource.source().to_owned(),
+            })
+            .map(Cow::Owned)
+        }
+    }
+
     fn packaged_provenance(&self) -> MessageProvenance {
         MessageProvenance::Packaged {
             app_id: self.app_id.clone(),
-            app_release: self.app_release.clone(),
-            format_version: self.format_version.clone(),
+            app_release: self.overlay_policy.app_release.clone(),
+            format_version: self.overlay_policy.format_version.clone(),
             locale: self.base_locale.to_string(),
         }
     }
@@ -383,15 +468,14 @@ fn parse_locale(value: &str) -> Result<LanguageIdentifier, LocalizationError> {
         .map_err(|_| LocalizationError::InvalidLocale(value.to_owned()))
 }
 
-fn parse_resource(source: &str) -> Result<FluentResource, LocalizationError> {
-    FluentResource::try_new(source.to_owned())
+fn parse_resource(source: String) -> Result<FluentResource, LocalizationError> {
+    FluentResource::try_new(source)
         .map_err(|(_, errors)| LocalizationError::InvalidResource(format!("{errors:?}")))
 }
 
 fn resource_message_variables(
-    source: &str,
+    resource: &FluentResource,
 ) -> Result<BTreeMap<String, BTreeSet<String>>, LocalizationError> {
-    let resource = parse_resource(source)?;
     let mut messages = BTreeMap::new();
     for entry in resource.entries() {
         match entry {
@@ -494,12 +578,11 @@ fn inline_variables(
 }
 
 fn format_message(
-    source: &str,
+    resource: &FluentResource,
     locale: &LanguageIdentifier,
     message_id: &str,
     arguments: &MessageArguments,
 ) -> Result<String, LocalizationError> {
-    let resource = parse_resource(source)?;
     let mut bundle = FluentBundle::new(vec![locale.clone()]);
     bundle
         .add_builtins()
@@ -543,7 +626,9 @@ fn format_message(
 mod tests {
     #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+    use std::borrow::Cow;
     use std::collections::BTreeSet;
+    use std::sync::Arc;
 
     use super::{
         CommunityOverlay, FLUENT_FORMAT_VERSION, LocalizationError, MessageArgument,
@@ -602,6 +687,55 @@ long-label = عنوان عربي طويل { $value }
     }
 
     #[test]
+    fn formatted_views_reuse_the_validated_resource_and_keep_fallback() {
+        let catalog = catalog();
+        let overlay = catalog.validate_overlay(arabic_overlay()).unwrap();
+        let cloned = catalog.clone();
+        assert!(Arc::ptr_eq(&catalog.base_resource, &cloned.base_resource));
+        assert!(Arc::ptr_eq(&overlay.resource, &overlay.clone().resource));
+        let args = MessageArguments::from([("count".to_owned(), MessageArgument::Number(2))]);
+        let translated = cloned
+            .resolve("ar", Some(&overlay), "item-count", &args)
+            .unwrap();
+        let fallback = cloned
+            .resolve("ar", Some(&overlay), "empty-state", &args)
+            .unwrap();
+        assert_eq!(translated.text, "عنصران");
+        assert_eq!(translated.status, ResolutionStatus::CommunityOverlay);
+        assert_eq!(fallback.text, "No items yet");
+        assert_eq!(fallback.status, ResolutionStatus::MissingMessageFallback);
+    }
+
+    #[test]
+    fn overlay_validation_is_reused_only_within_the_same_catalog_scope() {
+        let original = catalog();
+        let selected = original.validate_overlay(arabic_overlay()).unwrap();
+        assert!(matches!(
+            original.overlay_for_catalog(&selected).unwrap(),
+            Cow::Borrowed(value) if std::ptr::eq(value, &selected)
+        ));
+        assert!(matches!(
+            original.clone().overlay_for_catalog(&selected).unwrap(),
+            Cow::Borrowed(_)
+        ));
+        let independent = catalog();
+        assert!(matches!(
+            independent.overlay_for_catalog(&selected).unwrap(),
+            Cow::Owned(_)
+        ));
+        let args = MessageArguments::from([("count".to_owned(), MessageArgument::Number(2))]);
+        let reused = original
+            .resolve("ar", Some(&selected), "item-count", &args)
+            .unwrap();
+        let revalidated = independent
+            .resolve("ar", Some(&selected), "item-count", &args)
+            .unwrap();
+        assert_eq!(reused.status, ResolutionStatus::CommunityOverlay);
+        assert_eq!(reused.text, "عنصران");
+        assert_eq!(reused, revalidated);
+    }
+
+    #[test]
     fn fluent_overlay_formats_plural_and_carries_publisher_provenance() {
         // Oracle: Fluent selects the Arabic `two` variant for count 2, and
         // the result keeps the selected overlay's identity and publisher.
@@ -635,6 +769,48 @@ long-label = عنوان عربي طويل { $value }
                 locale: "ar".to_owned(),
             }
         );
+    }
+
+    #[test]
+    fn test_explicit_overlay_matches_canonical_locale_but_not_other_scripts_or_regions() {
+        let catalog = catalog();
+        let overlay = catalog
+            .validate_overlay(CommunityOverlay {
+                overlay_id: "checklist-zh-hant-tw-v1".to_owned(),
+                publisher_id: "community:zh-reviewers".to_owned(),
+                locale: "zH-haNT-tW".to_owned(),
+                app_release: "0.1.0".to_owned(),
+                format_version: FLUENT_FORMAT_VERSION.to_owned(),
+                source: "empty-state = 尚無項目".to_owned(),
+            })
+            .unwrap();
+        let args = MessageArguments::new();
+        let requested = "ZH-HANT-tw";
+        let displayed = catalog
+            .resolve(requested, Some(&overlay), "empty-state", &args)
+            .unwrap();
+        assert_eq!(displayed.requested_locale, requested);
+        assert_eq!(displayed.resolved_locale, "zh-Hant-TW");
+        assert_eq!(displayed.status, ResolutionStatus::CommunityOverlay);
+        assert_eq!(displayed.text, "尚無項目");
+        assert!(matches!(
+            displayed.provenance,
+            MessageProvenance::Community { locale, .. } if locale == "zh-Hant-TW"
+        ));
+
+        for different in ["zh-Hans-TW", "zh-Hant-HK", "zh-Hant", "zh"] {
+            let fallback = catalog
+                .resolve(different, Some(&overlay), "empty-state", &args)
+                .unwrap();
+            assert_eq!(fallback.requested_locale, different);
+            assert_eq!(fallback.resolved_locale, "en-US");
+            assert_eq!(fallback.status, ResolutionStatus::UnsupportedLocaleFallback);
+            assert_eq!(fallback.text, "No items yet");
+            assert!(matches!(
+                fallback.provenance,
+                MessageProvenance::Packaged { locale, .. } if locale == "en-US"
+            ));
+        }
     }
 
     #[test]
@@ -757,29 +933,65 @@ long-label = عنوان عربي طويل { $value }
         // Oracle: the receiving catalog, not the catalog that originally
         // validated the overlay, owns every protected ID and variable policy.
         let original = catalog();
-        let overlay = original.validate_overlay(arabic_overlay()).expect("valid overlay");
+        let overlay = original
+            .validate_overlay(arabic_overlay())
+            .expect("valid overlay");
         let arguments = MessageArguments::from([(
-            "name".to_owned(), MessageArgument::Text("Nadia".to_owned()),
+            "name".to_owned(),
+            MessageArgument::Text("Nadia".to_owned()),
         )]);
         let mut protected = original.clone();
-        protected.translatable_ids.remove("checklist-title");
-        protected.protected_ids.insert("checklist-title".to_owned());
+        let policy = Arc::make_mut(&mut protected.overlay_policy);
+        policy.translatable_ids.remove("checklist-title");
+        policy.protected_ids.insert("checklist-title".to_owned());
         assert!(matches!(
             protected.resolve("ar", Some(&overlay), "checklist-title", &arguments),
             Err(LocalizationError::ProtectedMessage(_))
         ));
         let mut next_release = original.clone();
-        next_release.app_release = "0.2.0".to_owned();
+        Arc::make_mut(&mut next_release.overlay_policy).app_release = "0.2.0".to_owned();
         assert!(matches!(
             next_release.resolve("ar", Some(&overlay), "checklist-title", &arguments),
             Err(LocalizationError::InvalidOverlay(_))
         ));
         let mut fewer_variables = original.clone();
-        fewer_variables.variables_by_id.insert("checklist-title".to_owned(), BTreeSet::new());
+        Arc::make_mut(&mut fewer_variables.overlay_policy)
+            .variables_by_id
+            .insert("checklist-title".to_owned(), BTreeSet::new());
         assert!(matches!(
             fewer_variables.resolve("ar", Some(&overlay), "checklist-title", &arguments),
             Err(LocalizationError::UndeclaredVariable { .. })
         ));
+    }
+
+    #[test]
+    fn selected_overlay_is_bound_to_its_app_at_the_same_release() {
+        let original = catalog();
+        let overlay = original
+            .validate_overlay(arabic_overlay())
+            .expect("valid selection");
+        let arguments = MessageArguments::from([(
+            "name".to_owned(),
+            MessageArgument::Text("Nadia".to_owned()),
+        )]);
+        let mut other_app = original.clone();
+        other_app.app_id = "separate-checklist".to_owned();
+        assert!(matches!(
+            other_app.resolve("ar", Some(&overlay), "checklist-title", &arguments),
+            Err(LocalizationError::InvalidOverlay(_))
+        ));
+
+        let selected = original
+            .resolve("ar", Some(&overlay), "checklist-title", &arguments)
+            .expect("matching app uses the selected locale");
+        assert_eq!(selected.status, ResolutionStatus::CommunityOverlay);
+        let unselected = original
+            .resolve("ar", None, "checklist-title", &arguments)
+            .expect("packaged fallback if no overlay was selected");
+        assert_eq!(
+            unselected.status,
+            ResolutionStatus::UnsupportedLocaleFallback
+        );
     }
 
     #[test]

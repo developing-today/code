@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -101,12 +101,28 @@ fn world_journal_admits_created_entry_and_replays_cleanly() {
         world_id: "world-created".to_string(),
         version: 1,
     };
-    let env = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(11), TENANT_A, serde_json::to_vec(&entry).unwrap());
+    let env = carrier(
+        WORLD_JOURNAL_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        serde_json::to_vec(&entry).unwrap(),
+    );
 
-    let first = admission.admit_append(&mut journal, op("wj-cr-1"), &env, &ctx("alice", TENANT_A)).unwrap();
-    let replay = admission.admit_append(&mut journal, op("wj-cr-1"), &env, &ctx("alice", TENANT_A)).unwrap();
-    assert!(matches!(first, WorldJournalAdmissionOutcome::Committed { .. }));
-    assert!(matches!(replay, WorldJournalAdmissionOutcome::AlreadyCommitted { .. }));
+    let first = admission
+        .admit_append(&mut journal, op("wj-cr-1"), &env, &ctx("alice", TENANT_A))
+        .unwrap();
+    let replay = admission
+        .admit_append(&mut journal, op("wj-cr-1"), &env, &ctx("alice", TENANT_A))
+        .unwrap();
+    assert!(matches!(
+        first,
+        WorldJournalAdmissionOutcome::Committed { .. }
+    ));
+    assert!(matches!(
+        replay,
+        WorldJournalAdmissionOutcome::AlreadyCommitted { .. }
+    ));
 
     drop(journal);
     let (_, entries) = FileJournal::open(&jpath, "world-created").unwrap();

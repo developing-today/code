@@ -36,11 +36,17 @@ fn mux_constants_negotiation_and_stream_frames() {
     let open = StreamFrame::open_request(sid, 4800, "GET", "/health", Some("t1".to_owned()));
     open.validate().unwrap();
     assert_eq!(open.stream(), Some(sid));
-    assert!(matches!(open.intent().unwrap(), Some(OpenIntent::Request { .. })));
+    assert!(matches!(
+        open.intent().unwrap(),
+        Some(OpenIntent::Request { .. })
+    ));
 
     let data = StreamFrame::data(sid, b"payload", true).unwrap();
     data.validate().unwrap();
-    assert_eq!(data.payload().unwrap().as_deref(), Some(b"payload".as_slice()));
+    assert_eq!(
+        data.payload().unwrap().as_deref(),
+        Some(b"payload".as_slice())
+    );
 
     let json_val = serde_json::to_value(&data).unwrap();
     assert!(is_stream_frame(&json_val));

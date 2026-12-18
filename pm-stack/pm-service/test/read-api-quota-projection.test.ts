@@ -45,7 +45,13 @@ test("quota read reports absence honestly and serves the latest fresh tenant sna
     );
     sql.run(
       "INSERT INTO pm_quota_snapshots (snapshot_id, generated_at, source, quota_json, recorded_at) VALUES (?, ?, ?, ?, ?)",
-      ["latest", "2026-12-10T12:00:00.000Z", "aggregator-quota", JSON.stringify(latestView), "2026-12-10T12:00:02.000Z"],
+      [
+        "latest",
+        "2026-12-10T12:00:00.000Z",
+        "aggregator-quota",
+        JSON.stringify(latestView),
+        "2026-12-10T12:00:02.000Z",
+      ],
     );
 
     const syncResponse = await syncHandler(new Request("https://pm-service.test/api/quota.json"));
@@ -62,8 +68,7 @@ test("quota read reports absence honestly and serves the latest fresh tenant sna
     expect(await syncResponse.json()).toEqual(expected);
 
     const asyncDb: AsyncSqlDb = {
-      all: async <T>(query: string, params: readonly AsyncSqlValue[] = []): Promise<T[]> =>
-        sql.all<T>(query, params),
+      all: async <T>(query: string, params: readonly AsyncSqlValue[] = []): Promise<T[]> => sql.all<T>(query, params),
     };
     const asyncHandler = createAsyncReadApiHandler({ db: asyncDb, now });
     const asyncResponse = await asyncHandler(new Request("https://pm-service.test/api/quota.json"));

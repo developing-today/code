@@ -3,9 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use id_caps::cap_expr::{
-    CAP_EXPR_SCHEMA_VERSION, CapExpr, CapOfferSet, CapRequirementsDoc, EvalContext,
-    MAX_EXPR_DEPTH, MAX_EXPR_NODES, MAX_OPTIONAL_CLAUSES, ParamVal, collect_referenced_caps,
-    evaluate_requirements, validate_requirements_doc,
+    CAP_EXPR_SCHEMA_VERSION, CapExpr, CapOfferSet, CapRequirementsDoc, EvalContext, MAX_EXPR_DEPTH,
+    MAX_EXPR_NODES, MAX_OPTIONAL_CLAUSES, ParamVal, collect_referenced_caps, evaluate_requirements,
+    validate_requirements_doc,
 };
 use id_caps::world_caps::PROVIDER_REGISTRY;
 

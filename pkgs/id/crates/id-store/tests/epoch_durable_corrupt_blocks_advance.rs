@@ -28,7 +28,13 @@ fn key(seed: u8) -> SigningKey {
 }
 
 #[allow(dead_code)]
-fn signed_env(domain: &str, signer: &str, k: &SigningKey, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn signed_env(
+    domain: &str,
+    signer: &str,
+    k: &SigningKey,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let body = Body {
         domain: domain.to_owned(),
         context: tenant.to_owned(),
@@ -82,6 +88,9 @@ fn advance_refuses_to_overwrite_corrupt_epoch_record() {
     let path = dir.path().join("policy-epoch");
     std::fs::write(&path, "corrupt-bytes").unwrap();
     let src = FilePolicyEpochSource::new(&path);
-    assert!(matches!(src.advance_to(10), Err(PolicyEpochError::Corrupt { .. })));
+    assert!(matches!(
+        src.advance_to(10),
+        Err(PolicyEpochError::Corrupt { .. })
+    ));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "corrupt-bytes");
 }

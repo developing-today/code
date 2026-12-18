@@ -1,7 +1,7 @@
 use fleet_queue::work::contracts::WorkRef;
 use fleet_queue::work::relations::{
-    DuplicateRole, EdgeEnd, ExternalRef, Provider, Relation, RelationSpelling, ResourceKind,
-    EDGE_SCHEMA, LOCAL_AUTHORITY_ID,
+    DuplicateRole, EDGE_SCHEMA, EdgeEnd, ExternalRef, LOCAL_AUTHORITY_ID, Provider, Relation,
+    RelationSpelling, ResourceKind,
 };
 
 #[test]
@@ -14,7 +14,10 @@ fn relation_constants_and_closed_enums_roundtrip() {
     assert_eq!(ResourceKind::ALL.len(), 3);
 
     for spelling in RelationSpelling::ALL {
-        assert_eq!(RelationSpelling::parse(spelling.as_str()).unwrap(), *spelling);
+        assert_eq!(
+            RelationSpelling::parse(spelling.as_str()).unwrap(),
+            *spelling
+        );
     }
     assert!(RelationSpelling::parse("depends_on").is_err());
 }

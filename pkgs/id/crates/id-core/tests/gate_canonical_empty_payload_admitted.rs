@@ -22,7 +22,13 @@ fn key(seed: u8) -> SigningKey {
 }
 
 #[allow(dead_code)]
-fn envelope(domain: &str, signer: &str, k: &SigningKey, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn envelope(
+    domain: &str,
+    signer: &str,
+    k: &SigningKey,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let body = Body {
         domain: domain.to_owned(),
         context: tenant.to_owned(),
@@ -60,6 +66,8 @@ fn empty_payload_wire_bytes_admitted_with_zero_length() {
     let env = envelope(DOMAIN, "alice", &key(11), TENANT_A, Vec::new());
     let wire = env.canonical_bytes().unwrap();
 
-    let receipt = gate.admit_canonical(&wire, &ctx("alice", TENANT_A)).unwrap();
+    let receipt = gate
+        .admit_canonical(&wire, &ctx("alice", TENANT_A))
+        .unwrap();
     assert_eq!(receipt.payload_length(), 0);
 }

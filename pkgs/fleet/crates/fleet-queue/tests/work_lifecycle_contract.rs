@@ -1,6 +1,4 @@
-use fleet_queue::work::lifecycle::{
-    is_valid_transition, QueueState, WorkflowState, TRANSITIONS,
-};
+use fleet_queue::work::lifecycle::{QueueState, TRANSITIONS, WorkflowState, is_valid_transition};
 
 #[test]
 fn queue_state_roundtrips_all_variants() {

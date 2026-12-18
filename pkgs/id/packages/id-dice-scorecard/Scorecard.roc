@@ -14,11 +14,36 @@ Scorecard := {}.{
 
     score : Category, List(U64) -> Try(U64, Failure)
     score = |category, hand| {
-        if List.len(hand) != 5 or List.any(hand, |face| face < 1 or face > 6) {
+        if !valid_hand(hand) {
             Err(Failure.InvalidHand)
         } else {
             Ok(points_for(category, hand))
         }
+    }
+
+    ## Preview open categories in card order without filling any slot.
+    ## A score of zero is a legal choice and remains visible.
+    available : State, List(U64) -> Try(List(Slot), Failure)
+    available = |state, hand| {
+        if !valid_hand(hand) {
+            Err(Failure.InvalidHand)
+        } else {
+            used = List.map(state.used, |slot| category_number(slot.category))
+            open = List.keep_if(all_categories, |category|
+                !List.any(used, |number| number == category_number(category)))
+            Ok(List.map(open, |category| { category, points: points_for(category, hand) }))
+        }
+    }
+
+    ## Choose the greatest immediate score, keeping card order on ties.
+    ## Does not account for future turns or upper-section bonus pacing.
+    best_immediate : State, List(U64) -> Try([NoOpenSlot, Best(Slot)], Failure)
+    best_immediate = |state, hand| match available(state, hand) {
+        Err(reason) => Err(reason)
+        Ok(choices) => Ok(List.fold(choices, NoOpenSlot, |best, choice| match best {
+            NoOpenSlot => Best(choice)
+            Best(prior) => if choice.points > prior.points { Best(choice) } else { best }
+        }))
     }
 
     ## A zero still fills its category. Use states from empty/record.
@@ -49,6 +74,9 @@ Scorecard := {}.{
         }
     }
 }
+
+valid_hand : List(U64) -> Bool
+valid_hand = |hand| List.len(hand) == 5 and List.all(hand, |face| face >= 1 and face <= 6)
 
 faces : List(U64)
 faces = [1, 2, 3, 4, 5, 6]

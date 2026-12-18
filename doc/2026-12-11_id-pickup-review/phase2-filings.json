@@ -25,14 +25,8 @@
       "closed_at": null,
       "issue_source": "https://github.com/developing-today/code/issues/21451",
       "primary_idea": "IDEA-0467",
-      "ideas": [
-        "IDEA-0467",
-        "IDEA-0593"
-      ],
-      "manifest_ideas": [
-        "IDEA-0467",
-        "IDEA-0593"
-      ],
+      "ideas": ["IDEA-0467", "IDEA-0593"],
+      "manifest_ideas": ["IDEA-0467", "IDEA-0593"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -59,12 +53,8 @@
       "closed_at": null,
       "issue_source": "https://github.com/developing-today/code/issues/21453",
       "primary_idea": "IDEA-0475",
-      "ideas": [
-        "IDEA-0475"
-      ],
-      "manifest_ideas": [
-        "IDEA-0475"
-      ],
+      "ideas": ["IDEA-0475"],
+      "manifest_ideas": ["IDEA-0475"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -85,12 +75,8 @@
       "closed_at": null,
       "issue_source": "https://github.com/developing-today/code/issues/21455",
       "primary_idea": "IDEA-0485",
-      "ideas": [
-        "IDEA-0485"
-      ],
-      "manifest_ideas": [
-        "IDEA-0485"
-      ],
+      "ideas": ["IDEA-0485"],
+      "manifest_ideas": ["IDEA-0485"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -111,18 +97,8 @@
       "closed_at": null,
       "issue_source": "https://github.com/developing-today/code/issues/21458",
       "primary_idea": "IDEA-0486",
-      "ideas": [
-        "IDEA-0486",
-        "IDEA-0597",
-        "IDEA-0599",
-        "IDEA-0600"
-      ],
-      "manifest_ideas": [
-        "IDEA-0486",
-        "IDEA-0597",
-        "IDEA-0599",
-        "IDEA-0600"
-      ],
+      "ideas": ["IDEA-0486", "IDEA-0597", "IDEA-0599", "IDEA-0600"],
+      "manifest_ideas": ["IDEA-0486", "IDEA-0597", "IDEA-0599", "IDEA-0600"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -150,10 +126,7 @@
           "filing_not_in_historical_issue_field": true
         }
       ],
-      "excluded_incidental_ids": [
-        "IDEA-0487",
-        "IDEA-0598"
-      ]
+      "excluded_incidental_ids": ["IDEA-0487", "IDEA-0598"]
     },
     {
       "issue": 21460,
@@ -164,14 +137,8 @@
       "closed_at": null,
       "issue_source": "https://github.com/developing-today/code/issues/21460",
       "primary_idea": "IDEA-0505",
-      "ideas": [
-        "IDEA-0505",
-        "IDEA-0567"
-      ],
-      "manifest_ideas": [
-        "IDEA-0505",
-        "IDEA-0567"
-      ],
+      "ideas": ["IDEA-0505", "IDEA-0567"],
+      "manifest_ideas": ["IDEA-0505", "IDEA-0567"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -198,14 +165,8 @@
       "closed_at": null,
       "issue_source": "https://github.com/developing-today/code/issues/21464",
       "primary_idea": "IDEA-0533",
-      "ideas": [
-        "IDEA-0533",
-        "IDEA-0579"
-      ],
-      "manifest_ideas": [
-        "IDEA-0533",
-        "IDEA-0579"
-      ],
+      "ideas": ["IDEA-0533", "IDEA-0579"],
+      "manifest_ideas": ["IDEA-0533", "IDEA-0579"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -232,14 +193,8 @@
       "closed_at": null,
       "issue_source": "https://github.com/developing-today/code/issues/21467",
       "primary_idea": "IDEA-0539",
-      "ideas": [
-        "IDEA-0539",
-        "IDEA-0634"
-      ],
-      "manifest_ideas": [
-        "IDEA-0539",
-        "IDEA-0634"
-      ],
+      "ideas": ["IDEA-0539", "IDEA-0634"],
+      "manifest_ideas": ["IDEA-0539", "IDEA-0634"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -266,12 +221,8 @@
       "closed_at": null,
       "issue_source": "https://github.com/developing-today/code/issues/21470",
       "primary_idea": "IDEA-0542",
-      "ideas": [
-        "IDEA-0542"
-      ],
-      "manifest_ideas": [
-        "IDEA-0542"
-      ],
+      "ideas": ["IDEA-0542"],
+      "manifest_ideas": ["IDEA-0542"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -292,12 +243,8 @@
       "closed_at": "2026-12-10T12:54:12Z",
       "issue_source": "https://github.com/developing-today/code/issues/21473",
       "primary_idea": "IDEA-0543",
-      "ideas": [
-        "IDEA-0543"
-      ],
-      "manifest_ideas": [
-        "IDEA-0543"
-      ],
+      "ideas": ["IDEA-0543"],
+      "manifest_ideas": ["IDEA-0543"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -318,12 +265,8 @@
       "closed_at": null,
       "issue_source": "https://github.com/developing-today/code/issues/21477",
       "primary_idea": "IDEA-0544",
-      "ideas": [
-        "IDEA-0544"
-      ],
-      "manifest_ideas": [
-        "IDEA-0544"
-      ],
+      "ideas": ["IDEA-0544"],
+      "manifest_ideas": ["IDEA-0544"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -344,12 +287,8 @@
       "closed_at": null,
       "issue_source": "https://github.com/developing-today/code/issues/21479",
       "primary_idea": "IDEA-0545",
-      "ideas": [
-        "IDEA-0545"
-      ],
-      "manifest_ideas": [
-        "IDEA-0545"
-      ],
+      "ideas": ["IDEA-0545"],
+      "manifest_ideas": ["IDEA-0545"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -370,12 +309,8 @@
       "closed_at": null,
       "issue_source": "https://github.com/developing-today/code/issues/21481",
       "primary_idea": "IDEA-0546",
-      "ideas": [
-        "IDEA-0546"
-      ],
-      "manifest_ideas": [
-        "IDEA-0546"
-      ],
+      "ideas": ["IDEA-0546"],
+      "manifest_ideas": ["IDEA-0546"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -396,12 +331,8 @@
       "closed_at": "2026-12-10T08:38:35Z",
       "issue_source": "https://github.com/developing-today/code/issues/21484",
       "primary_idea": "IDEA-0547",
-      "ideas": [
-        "IDEA-0547"
-      ],
-      "manifest_ideas": [
-        "IDEA-0547"
-      ],
+      "ideas": ["IDEA-0547"],
+      "manifest_ideas": ["IDEA-0547"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -422,12 +353,8 @@
       "closed_at": null,
       "issue_source": "https://github.com/developing-today/code/issues/21488",
       "primary_idea": "IDEA-0548",
-      "ideas": [
-        "IDEA-0548"
-      ],
-      "manifest_ideas": [
-        "IDEA-0548"
-      ],
+      "ideas": ["IDEA-0548"],
+      "manifest_ideas": ["IDEA-0548"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -437,9 +364,7 @@
           "filing_not_in_historical_issue_field": true
         }
       ],
-      "excluded_incidental_ids": [
-        "IDEA-0549"
-      ]
+      "excluded_incidental_ids": ["IDEA-0549"]
     },
     {
       "issue": 21492,
@@ -450,20 +375,8 @@
       "closed_at": null,
       "issue_source": "https://github.com/developing-today/code/issues/21492",
       "primary_idea": "IDEA-0551",
-      "ideas": [
-        "IDEA-0551",
-        "IDEA-0481",
-        "IDEA-0550",
-        "IDEA-0552",
-        "IDEA-0553"
-      ],
-      "manifest_ideas": [
-        "IDEA-0551",
-        "IDEA-0481",
-        "IDEA-0550",
-        "IDEA-0552",
-        "IDEA-0553"
-      ],
+      "ideas": ["IDEA-0551", "IDEA-0481", "IDEA-0550", "IDEA-0552", "IDEA-0553"],
+      "manifest_ideas": ["IDEA-0551", "IDEA-0481", "IDEA-0550", "IDEA-0552", "IDEA-0553"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -508,12 +421,8 @@
       "closed_at": null,
       "issue_source": "https://github.com/developing-today/code/issues/21495",
       "primary_idea": "IDEA-0554",
-      "ideas": [
-        "IDEA-0554"
-      ],
-      "manifest_ideas": [
-        "IDEA-0554"
-      ],
+      "ideas": ["IDEA-0554"],
+      "manifest_ideas": ["IDEA-0554"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -534,18 +443,8 @@
       "closed_at": null,
       "issue_source": "https://github.com/developing-today/code/issues/21498",
       "primary_idea": "IDEA-0555",
-      "ideas": [
-        "IDEA-0555",
-        "IDEA-0556",
-        "IDEA-0581",
-        "IDEA-0582"
-      ],
-      "manifest_ideas": [
-        "IDEA-0555",
-        "IDEA-0556",
-        "IDEA-0581",
-        "IDEA-0582"
-      ],
+      "ideas": ["IDEA-0555", "IDEA-0556", "IDEA-0581", "IDEA-0582"],
+      "manifest_ideas": ["IDEA-0555", "IDEA-0556", "IDEA-0581", "IDEA-0582"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -584,12 +483,8 @@
       "closed_at": null,
       "issue_source": "https://github.com/developing-today/code/issues/21500",
       "primary_idea": "IDEA-0557",
-      "ideas": [
-        "IDEA-0557"
-      ],
-      "manifest_ideas": [
-        "IDEA-0557"
-      ],
+      "ideas": ["IDEA-0557"],
+      "manifest_ideas": ["IDEA-0557"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -610,12 +505,8 @@
       "closed_at": null,
       "issue_source": "https://github.com/developing-today/code/issues/21503",
       "primary_idea": "IDEA-0559",
-      "ideas": [
-        "IDEA-0559"
-      ],
-      "manifest_ideas": [
-        "IDEA-0559"
-      ],
+      "ideas": ["IDEA-0559"],
+      "manifest_ideas": ["IDEA-0559"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -636,12 +527,8 @@
       "closed_at": null,
       "issue_source": "https://github.com/developing-today/code/issues/21506",
       "primary_idea": "IDEA-0560",
-      "ideas": [
-        "IDEA-0560"
-      ],
-      "manifest_ideas": [
-        "IDEA-0560"
-      ],
+      "ideas": ["IDEA-0560"],
+      "manifest_ideas": ["IDEA-0560"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -662,14 +549,8 @@
       "closed_at": null,
       "issue_source": "https://github.com/developing-today/code/issues/21508",
       "primary_idea": "IDEA-0561",
-      "ideas": [
-        "IDEA-0561",
-        "IDEA-0562"
-      ],
-      "manifest_ideas": [
-        "IDEA-0561",
-        "IDEA-0562"
-      ],
+      "ideas": ["IDEA-0561", "IDEA-0562"],
+      "manifest_ideas": ["IDEA-0561", "IDEA-0562"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -696,14 +577,8 @@
       "closed_at": null,
       "issue_source": "https://github.com/developing-today/code/issues/21512",
       "primary_idea": "IDEA-0563",
-      "ideas": [
-        "IDEA-0563",
-        "IDEA-0564"
-      ],
-      "manifest_ideas": [
-        "IDEA-0563",
-        "IDEA-0564"
-      ],
+      "ideas": ["IDEA-0563", "IDEA-0564"],
+      "manifest_ideas": ["IDEA-0563", "IDEA-0564"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -730,12 +605,8 @@
       "closed_at": "2026-12-09T21:21:59Z",
       "issue_source": "https://github.com/developing-today/code/issues/21516",
       "primary_idea": "IDEA-0565",
-      "ideas": [
-        "IDEA-0565"
-      ],
-      "manifest_ideas": [
-        "IDEA-0565"
-      ],
+      "ideas": ["IDEA-0565"],
+      "manifest_ideas": ["IDEA-0565"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -745,9 +616,7 @@
           "filing_not_in_historical_issue_field": true
         }
       ],
-      "excluded_incidental_ids": [
-        "IDEA-0068"
-      ]
+      "excluded_incidental_ids": ["IDEA-0068"]
     },
     {
       "issue": 21519,
@@ -758,14 +627,8 @@
       "closed_at": null,
       "issue_source": "https://github.com/developing-today/code/issues/21519",
       "primary_idea": "IDEA-0568",
-      "ideas": [
-        "IDEA-0568",
-        "IDEA-0566"
-      ],
-      "manifest_ideas": [
-        "IDEA-0568",
-        "IDEA-0566"
-      ],
+      "ideas": ["IDEA-0568", "IDEA-0566"],
+      "manifest_ideas": ["IDEA-0568", "IDEA-0566"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -792,12 +655,8 @@
       "closed_at": null,
       "issue_source": "https://github.com/developing-today/code/issues/21521",
       "primary_idea": "IDEA-0569",
-      "ideas": [
-        "IDEA-0569"
-      ],
-      "manifest_ideas": [
-        "IDEA-0569"
-      ],
+      "ideas": ["IDEA-0569"],
+      "manifest_ideas": ["IDEA-0569"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -818,12 +677,8 @@
       "closed_at": null,
       "issue_source": "https://github.com/developing-today/code/issues/21524",
       "primary_idea": "IDEA-0570",
-      "ideas": [
-        "IDEA-0570"
-      ],
-      "manifest_ideas": [
-        "IDEA-0570"
-      ],
+      "ideas": ["IDEA-0570"],
+      "manifest_ideas": ["IDEA-0570"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -844,14 +699,8 @@
       "closed_at": null,
       "issue_source": "https://github.com/developing-today/code/issues/21527",
       "primary_idea": "IDEA-0572",
-      "ideas": [
-        "IDEA-0572",
-        "IDEA-0574"
-      ],
-      "manifest_ideas": [
-        "IDEA-0572",
-        "IDEA-0574"
-      ],
+      "ideas": ["IDEA-0572", "IDEA-0574"],
+      "manifest_ideas": ["IDEA-0572", "IDEA-0574"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -878,12 +727,8 @@
       "closed_at": null,
       "issue_source": "https://github.com/developing-today/code/issues/21531",
       "primary_idea": "IDEA-0573",
-      "ideas": [
-        "IDEA-0573"
-      ],
-      "manifest_ideas": [
-        "IDEA-0573"
-      ],
+      "ideas": ["IDEA-0573"],
+      "manifest_ideas": ["IDEA-0573"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -904,14 +749,8 @@
       "closed_at": null,
       "issue_source": "https://github.com/developing-today/code/issues/21533",
       "primary_idea": "IDEA-0575",
-      "ideas": [
-        "IDEA-0575",
-        "IDEA-0576"
-      ],
-      "manifest_ideas": [
-        "IDEA-0575",
-        "IDEA-0576"
-      ],
+      "ideas": ["IDEA-0575", "IDEA-0576"],
+      "manifest_ideas": ["IDEA-0575", "IDEA-0576"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -938,12 +777,8 @@
       "closed_at": null,
       "issue_source": "https://github.com/developing-today/code/issues/21535",
       "primary_idea": "IDEA-0577",
-      "ideas": [
-        "IDEA-0577"
-      ],
-      "manifest_ideas": [
-        "IDEA-0577"
-      ],
+      "ideas": ["IDEA-0577"],
+      "manifest_ideas": ["IDEA-0577"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -964,12 +799,8 @@
       "closed_at": null,
       "issue_source": "https://github.com/developing-today/code/issues/21537",
       "primary_idea": "IDEA-0578",
-      "ideas": [
-        "IDEA-0578"
-      ],
-      "manifest_ideas": [
-        "IDEA-0578"
-      ],
+      "ideas": ["IDEA-0578"],
+      "manifest_ideas": ["IDEA-0578"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -990,12 +821,8 @@
       "closed_at": null,
       "issue_source": "https://github.com/developing-today/code/issues/21539",
       "primary_idea": "IDEA-0580",
-      "ideas": [
-        "IDEA-0580"
-      ],
-      "manifest_ideas": [
-        "IDEA-0580"
-      ],
+      "ideas": ["IDEA-0580"],
+      "manifest_ideas": ["IDEA-0580"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -1016,14 +843,8 @@
       "closed_at": null,
       "issue_source": "https://github.com/developing-today/code/issues/21541",
       "primary_idea": "IDEA-0584",
-      "ideas": [
-        "IDEA-0584",
-        "IDEA-0585"
-      ],
-      "manifest_ideas": [
-        "IDEA-0584",
-        "IDEA-0585"
-      ],
+      "ideas": ["IDEA-0584", "IDEA-0585"],
+      "manifest_ideas": ["IDEA-0584", "IDEA-0585"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -1050,16 +871,8 @@
       "closed_at": null,
       "issue_source": "https://github.com/developing-today/code/issues/21542",
       "primary_idea": "IDEA-0586",
-      "ideas": [
-        "IDEA-0586",
-        "IDEA-0549",
-        "IDEA-0587"
-      ],
-      "manifest_ideas": [
-        "IDEA-0586",
-        "IDEA-0549",
-        "IDEA-0587"
-      ],
+      "ideas": ["IDEA-0586", "IDEA-0549", "IDEA-0587"],
+      "manifest_ideas": ["IDEA-0586", "IDEA-0549", "IDEA-0587"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -1092,12 +905,8 @@
       "closed_at": null,
       "issue_source": "https://github.com/developing-today/code/issues/21543",
       "primary_idea": "IDEA-0588",
-      "ideas": [
-        "IDEA-0588"
-      ],
-      "manifest_ideas": [
-        "IDEA-0588"
-      ],
+      "ideas": ["IDEA-0588"],
+      "manifest_ideas": ["IDEA-0588"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -1118,12 +927,8 @@
       "closed_at": null,
       "issue_source": "https://github.com/developing-today/code/issues/21544",
       "primary_idea": "IDEA-0589",
-      "ideas": [
-        "IDEA-0589"
-      ],
-      "manifest_ideas": [
-        "IDEA-0589"
-      ],
+      "ideas": ["IDEA-0589"],
+      "manifest_ideas": ["IDEA-0589"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -1133,9 +938,7 @@
           "filing_not_in_historical_issue_field": true
         }
       ],
-      "excluded_incidental_ids": [
-        "IDEA-0461"
-      ]
+      "excluded_incidental_ids": ["IDEA-0461"]
     },
     {
       "issue": 21545,
@@ -1146,12 +949,8 @@
       "closed_at": "2026-12-10T17:00:09Z",
       "issue_source": "https://github.com/developing-today/code/issues/21545",
       "primary_idea": "IDEA-0590",
-      "ideas": [
-        "IDEA-0590"
-      ],
-      "manifest_ideas": [
-        "IDEA-0590"
-      ],
+      "ideas": ["IDEA-0590"],
+      "manifest_ideas": ["IDEA-0590"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -1172,12 +971,8 @@
       "closed_at": null,
       "issue_source": "https://github.com/developing-today/code/issues/21546",
       "primary_idea": "IDEA-0591",
-      "ideas": [
-        "IDEA-0591"
-      ],
-      "manifest_ideas": [
-        "IDEA-0591"
-      ],
+      "ideas": ["IDEA-0591"],
+      "manifest_ideas": ["IDEA-0591"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -1187,9 +982,7 @@
           "filing_not_in_historical_issue_field": true
         }
       ],
-      "excluded_incidental_ids": [
-        "IDEA-0462"
-      ]
+      "excluded_incidental_ids": ["IDEA-0462"]
     },
     {
       "issue": 21547,
@@ -1200,12 +993,8 @@
       "closed_at": null,
       "issue_source": "https://github.com/developing-today/code/issues/21547",
       "primary_idea": "IDEA-0592",
-      "ideas": [
-        "IDEA-0592"
-      ],
-      "manifest_ideas": [
-        "IDEA-0592"
-      ],
+      "ideas": ["IDEA-0592"],
+      "manifest_ideas": ["IDEA-0592"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -1226,12 +1015,8 @@
       "closed_at": null,
       "issue_source": "https://github.com/developing-today/code/issues/21548",
       "primary_idea": "IDEA-0594",
-      "ideas": [
-        "IDEA-0594"
-      ],
-      "manifest_ideas": [
-        "IDEA-0594"
-      ],
+      "ideas": ["IDEA-0594"],
+      "manifest_ideas": ["IDEA-0594"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -1241,10 +1026,7 @@
           "filing_not_in_historical_issue_field": true
         }
       ],
-      "excluded_incidental_ids": [
-        "IDEA-0464",
-        "IDEA-0465"
-      ]
+      "excluded_incidental_ids": ["IDEA-0464", "IDEA-0465"]
     },
     {
       "issue": 21549,
@@ -1255,12 +1037,8 @@
       "closed_at": null,
       "issue_source": "https://github.com/developing-today/code/issues/21549",
       "primary_idea": "IDEA-0596",
-      "ideas": [
-        "IDEA-0596"
-      ],
-      "manifest_ideas": [
-        "IDEA-0596"
-      ],
+      "ideas": ["IDEA-0596"],
+      "manifest_ideas": ["IDEA-0596"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -1270,10 +1048,7 @@
           "filing_not_in_historical_issue_field": true
         }
       ],
-      "excluded_incidental_ids": [
-        "IDEA-0464",
-        "IDEA-0465"
-      ]
+      "excluded_incidental_ids": ["IDEA-0464", "IDEA-0465"]
     },
     {
       "issue": 21550,
@@ -1284,12 +1059,8 @@
       "closed_at": null,
       "issue_source": "https://github.com/developing-today/code/issues/21550",
       "primary_idea": "IDEA-0598",
-      "ideas": [
-        "IDEA-0598"
-      ],
-      "manifest_ideas": [
-        "IDEA-0598"
-      ],
+      "ideas": ["IDEA-0598"],
+      "manifest_ideas": ["IDEA-0598"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -1310,12 +1081,8 @@
       "closed_at": "2026-12-10T11:46:40Z",
       "issue_source": "https://github.com/developing-today/code/issues/21551",
       "primary_idea": "IDEA-0601",
-      "ideas": [
-        "IDEA-0601"
-      ],
-      "manifest_ideas": [
-        "IDEA-0601"
-      ],
+      "ideas": ["IDEA-0601"],
+      "manifest_ideas": ["IDEA-0601"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -1336,12 +1103,8 @@
       "closed_at": null,
       "issue_source": "https://github.com/developing-today/code/issues/21552",
       "primary_idea": "IDEA-0602",
-      "ideas": [
-        "IDEA-0602"
-      ],
-      "manifest_ideas": [
-        "IDEA-0602"
-      ],
+      "ideas": ["IDEA-0602"],
+      "manifest_ideas": ["IDEA-0602"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -1362,12 +1125,8 @@
       "closed_at": null,
       "issue_source": "https://github.com/developing-today/code/issues/21553",
       "primary_idea": "IDEA-0603",
-      "ideas": [
-        "IDEA-0603"
-      ],
-      "manifest_ideas": [
-        "IDEA-0603"
-      ],
+      "ideas": ["IDEA-0603"],
+      "manifest_ideas": ["IDEA-0603"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -1388,12 +1147,8 @@
       "closed_at": null,
       "issue_source": "https://github.com/developing-today/code/issues/21554",
       "primary_idea": "IDEA-0604",
-      "ideas": [
-        "IDEA-0604"
-      ],
-      "manifest_ideas": [
-        "IDEA-0604"
-      ],
+      "ideas": ["IDEA-0604"],
+      "manifest_ideas": ["IDEA-0604"],
       "flags": [],
       "pinned_inventory_rows": [
         {
@@ -1414,12 +1169,8 @@
       "closed_at": null,
       "issue_source": "https://github.com/developing-today/code/issues/21555",
       "primary_idea": "IDEA-0605",
-      "ideas": [
-        "IDEA-0605"
-      ],
-      "manifest_ideas": [
-        "IDEA-0605"
-      ],
+      "ideas": ["IDEA-0605"],
+      "manifest_ideas": ["IDEA-0605"],
       "flags": [],
       "pinned_inventory_rows": [
         {

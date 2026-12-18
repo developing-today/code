@@ -1,0 +1,256 @@
+import sim.DenseGrid
+
+DenseConsumer := {}.{}
+
+dense_over_budget = |attempt| match attempt {
+    Err(OverCellBudget) => Bool.True
+    _ => Bool.False
+}
+
+dense_outside = |attempt| match attempt {
+    Err(Outside) => Bool.True
+    _ => Bool.False
+}
+
+expect match DenseGrid.filled(3, 2, 6, "blank") {
+    Err(_) => Bool.False
+    Ok(grid) => {
+        shape = DenseGrid.dimensions(grid)
+        shape.columns == 3 and shape.rows == 2 and List.len(DenseGrid.values(grid)) == 6 and
+            DenseGrid.get(grid, 2, 1) == Ok("blank")
+    }
+}
+
+expect match DenseGrid.filled(0, 18446744073709551615, 1, "none") {
+    Err(Empty) => Bool.True
+    _ => Bool.False
+}
+
+expect dense_over_budget(DenseGrid.filled(3, 2, 5, Bool.False)) and
+    dense_over_budget(DenseGrid.filled(18446744073709551615, 2, 18446744073709551615, Bool.False)) and
+    dense_over_budget(DenseGrid.filled(65537, 1, 65537, Bool.False))
+
+expect match DenseGrid.filled(65536, 1, 65536, Bool.True) {
+    Err(_) => Bool.False
+    Ok(grid) => DenseGrid.get(grid, 65535, 0) == Ok(Bool.True) and dense_outside(DenseGrid.get(grid, 65536, 0))
+}
+
+expect match DenseGrid.from_cells(3, 2, 6, [0, 1, 2, 3, 4, 5]) {
+    Err(_) => Bool.False
+    Ok(grid) => DenseGrid.get(grid, 2, 0) == Ok(2) and DenseGrid.get(grid, 0, 1) == Ok(3) and
+        dense_outside(DenseGrid.get(grid, 3, 0)) and dense_outside(DenseGrid.get(grid, 0, 2))
+}
+
+expect match (DenseGrid.from_cells(2, 2, 4, [1, 2, 3]), DenseGrid.from_cells(2, 2, 4, [1, 2, 3, 4, 5])) {
+    (Err(WrongLength), Err(WrongLength)) => Bool.True
+    _ => Bool.False
+}
+
+expect match DenseGrid.from_cells(2, 2, 4, ["a", "b", "c", "d"]) {
+    Err(_) => Bool.False
+    Ok(grid) => match DenseGrid.replace(grid, 0, 1, "new") {
+        Err(_) => Bool.False
+        Ok(updated) => updated.previous == "c" and DenseGrid.values(updated.grid) == ["a", "b", "new", "d"] and
+            DenseGrid.values(grid) == ["a", "b", "c", "d"]
+    }
+}
+
+expect match DenseGrid.filled(2, 1, 2, Bool.False) {
+    Err(_) => Bool.False
+    Ok(grid) => match DenseGrid.set(grid, 1, 0, Bool.True) {
+        Err(_) => Bool.False
+        Ok(changed) => DenseGrid.get(changed, 1, 0) == Ok(Bool.True) and DenseGrid.get(grid, 1, 0) == Ok(Bool.False) and
+            dense_outside(DenseGrid.set(changed, 0, 18446744073709551615, Bool.True))
+    }
+}
+
+copy_fixture : DenseGrid(U64)
+copy_fixture = DenseGrid.from_cells(4, 3, 12, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]) ?? crash "exact copy fixture"
+
+snapshot_copy : U64, U64, U64, U64, U64, U64 -> Bool
+snapshot_copy = |sx, sy, dx, dy, width, height| {
+    actual = DenseGrid.copy_within(copy_fixture, { x: sx, y: sy, width, height }, { x: dx, y: dy }, 12)
+    match DenseGrid.window(copy_fixture, sx, sy, width, height, 12) {
+        Err(Outside) => match actual {
+            Err(Outside) => Bool.True
+            _ => Bool.False
+        }
+        Err(_) => Bool.False
+        Ok(patch) => match (DenseGrid.paste(copy_fixture, dx, dy, 12, patch), actual) {
+            (Err(Outside), Err(Outside)) => Bool.True
+            (Ok(expected), Ok(changed)) => DenseGrid.values(expected) == DenseGrid.values(changed)
+                and DenseGrid.dimensions(changed) == { columns: 4, rows: 3 }
+            _ => Bool.False
+        }
+    }
+}
+
+expect {
+    match DenseGrid.copy_within(copy_fixture, { x: 0, y: 0, width: 3, height: 2 }, { x: 1, y: 1 }, 6) {
+        Err(_) => Bool.False
+        Ok(changed) => DenseGrid.values(changed) == [0, 1, 2, 3, 4, 0, 1, 2, 8, 4, 5, 6]
+            and DenseGrid.values(copy_fixture) == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+    }
+}
+
+expect {
+    match DenseGrid.copy_within(copy_fixture, { x: 1, y: 1, width: 3, height: 2 }, { x: 0, y: 0 }, 6) {
+        Err(_) => Bool.False
+        Ok(changed) => DenseGrid.values(changed) == [5, 6, 7, 3, 9, 10, 11, 7, 8, 9, 10, 11]
+    }
+}
+
+expect {
+    rect = { x: 0, y: 0, width: 4, height: 3 }
+    match (
+        DenseGrid.copy_within(copy_fixture, rect, { x: 0, y: 0 }, 11),
+        DenseGrid.copy_within(copy_fixture, { ..rect, height: 0 }, { x: 0, y: 0 }, 12),
+        DenseGrid.copy_within(copy_fixture, rect, { x: 18446744073709551615, y: 0 }, 12),
+        DenseGrid.copy_within(copy_fixture, { ..rect, y: 18446744073709551615 }, { x: 0, y: 0 }, 12),
+        DenseGrid.copy_within(copy_fixture, rect, { x: 0, y: 0 }, 12),
+    ) {
+        (Err(OverCellBudget), Err(Empty), Err(Outside), Err(Outside), Ok(unchanged)) =>
+            DenseGrid.values(unchanged) == DenseGrid.values(copy_fixture)
+        _ => Bool.False
+    }
+}
+
+expect List.all([0, 1, 2, 3], |sx|
+    List.all([0, 1, 2], |sy|
+        List.all([0, 1, 3], |dx|
+            List.all([0, 2], |dy|
+                List.all([1, 2, 4], |width|
+                    List.all([1, 2, 3], |height| snapshot_copy(sx, sy, dx, dy, width, height))
+                )
+            )
+        )
+    )
+)
+
+expect match DenseGrid.rotate_clockwise(copy_fixture, 12) {
+    Ok(rotated) => DenseGrid.dimensions(rotated) == { columns: 3, rows: 4 }
+        and DenseGrid.values(rotated) == [8, 4, 0, 9, 5, 1, 10, 6, 2, 11, 7, 3]
+        and DenseGrid.get(copy_fixture, 0, 0) == Ok(0)
+    Err(_) => Bool.False
+}
+
+expect {
+    rotated = List.fold([1, 2, 3, 4], copy_fixture, |grid, _| DenseGrid.rotate_clockwise(grid, 12) ?? grid)
+    DenseGrid.dimensions(rotated) == DenseGrid.dimensions(copy_fixture)
+        and DenseGrid.values(rotated) == DenseGrid.values(copy_fixture)
+}
+
+expect {
+    strip = DenseGrid.from_cells(1, 3, 3, [2, 3, 5]) ?? crash "exact strip"
+    match DenseGrid.rotate_clockwise(strip, 3) {
+        Ok(horizontal) => DenseGrid.dimensions(horizontal) == { columns: 3, rows: 1 }
+            and DenseGrid.values(horizontal) == [5, 3, 2]
+        Err(_) => Bool.False
+    }
+}
+
+expect match DenseGrid.rotate_clockwise(copy_fixture, 11) {
+    Err(OverCellBudget) => Bool.True
+    Ok(_) => Bool.False
+}
+
+expect match DenseGrid.wrapped_window(copy_fixture, 3, 2, 5, 4, 20) {
+    Err(_) => Bool.False
+    Ok(wrapped) => DenseGrid.dimensions(wrapped) == { columns: 5, rows: 4 } and
+        DenseGrid.values(wrapped) == [11, 8, 9, 10, 11, 3, 0, 1, 2, 3, 7, 4, 5, 6, 7, 11, 8, 9, 10, 11] and
+        DenseGrid.values(copy_fixture) == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+}
+
+expect match DenseGrid.wrapped_window(copy_fixture, 18446744073709551615, 18446744073709551615, 2, 2, 4) {
+    Err(_) => Bool.False
+    Ok(wrapped) => DenseGrid.values(wrapped) == [3, 0, 7, 4]
+}
+
+expect match DenseGrid.wrapped_window(copy_fixture, 0, 0, 0, 5, 20) {
+    Err(Empty) => Bool.True
+    _ => Bool.False
+}
+
+expect dense_over_budget(DenseGrid.wrapped_window(copy_fixture, 3, 2, 5, 4, 19)) and
+    dense_over_budget(DenseGrid.wrapped_window(copy_fixture, 0, 0, 65537, 1, 65537))
+
+expect {
+    sample = DenseGrid.from_cells(3, 2, 6, ["a", "b", "c", "d", "e", "f"]) ?? crash "rectangular fixture"
+    horizontal = DenseGrid.flip_horizontal(sample, 6) ?? crash "fits"
+    vertical = DenseGrid.flip_vertical(sample, 6) ?? crash "fits"
+    DenseGrid.dimensions(horizontal) == DenseGrid.dimensions(sample) and
+        DenseGrid.dimensions(vertical) == DenseGrid.dimensions(sample) and
+        DenseGrid.values(horizontal) == ["c", "b", "a", "f", "e", "d"] and
+        DenseGrid.values(vertical) == ["d", "e", "f", "a", "b", "c"] and
+        DenseGrid.values(sample) == ["a", "b", "c", "d", "e", "f"]
+}
+
+expect {
+    sample = DenseGrid.from_cells(1, 3, 3, [10, 20, 30]) ?? crash "single column fixture"
+    horizontal = DenseGrid.flip_horizontal(sample, 3) ?? crash "fits"
+    vertical = DenseGrid.flip_vertical(sample, 3) ?? crash "fits"
+    twice = DenseGrid.flip_vertical(vertical, 3) ?? crash "fits"
+    DenseGrid.values(horizontal) == [10, 20, 30] and
+        DenseGrid.values(vertical) == [30, 20, 10] and
+        DenseGrid.values(twice) == DenseGrid.values(sample) and
+        dense_over_budget(DenseGrid.flip_horizontal(sample, 2)) and
+        dense_over_budget(DenseGrid.flip_vertical(sample, 2))
+}
+
+expect {
+    transposed = DenseGrid.transpose(copy_fixture, 12) ?? crash "fits"
+    DenseGrid.dimensions(transposed) == { columns: 3, rows: 4 } and
+        DenseGrid.values(transposed) == [0, 4, 8, 1, 5, 9, 2, 6, 10, 3, 7, 11] and
+        DenseGrid.values(copy_fixture) == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+}
+
+expect {
+    first = DenseGrid.transpose(copy_fixture, 12) ?? crash "fits"
+    twice = DenseGrid.transpose(first, 12) ?? crash "fits"
+    DenseGrid.dimensions(twice) == DenseGrid.dimensions(copy_fixture) and
+        DenseGrid.values(twice) == DenseGrid.values(copy_fixture) and
+        dense_over_budget(DenseGrid.transpose(copy_fixture, 11))
+}
+
+expect {
+    strip = DenseGrid.from_cells(1, 3, 3, [2, 3, 5]) ?? crash "exact strip"
+    transposed = DenseGrid.transpose(strip, 3) ?? crash "fits"
+    DenseGrid.dimensions(transposed) == { columns: 3, rows: 1 } and
+        DenseGrid.values(transposed) == [2, 3, 5]
+}
+
+expect {
+    half = DenseGrid.rotate_half_turn(copy_fixture, 12) ?? crash "fits"
+    quarter = DenseGrid.rotate_clockwise(copy_fixture, 12) ?? crash "fits"
+    two_quarters = DenseGrid.rotate_clockwise(quarter, 12) ?? crash "fits"
+    restored = DenseGrid.rotate_half_turn(half, 12) ?? crash "fits"
+    DenseGrid.dimensions(half) == { columns: 4, rows: 3 } and
+        DenseGrid.values(half) == [11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0] and
+        DenseGrid.values(half) == DenseGrid.values(two_quarters) and
+        DenseGrid.values(restored) == DenseGrid.values(copy_fixture) and
+        DenseGrid.values(copy_fixture) == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] and
+        dense_over_budget(DenseGrid.rotate_half_turn(copy_fixture, 11))
+}
+
+expect {
+    turned = DenseGrid.rotate_counterclockwise(copy_fixture, 12) ?? crash "fits"
+    restored = DenseGrid.rotate_clockwise(turned, 12) ?? crash "fits"
+    DenseGrid.dimensions(turned) == { columns: 3, rows: 4 } and
+        DenseGrid.values(turned) == [3, 7, 11, 2, 6, 10, 1, 5, 9, 0, 4, 8] and
+        DenseGrid.dimensions(restored) == DenseGrid.dimensions(copy_fixture) and
+        DenseGrid.values(restored) == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] and
+        DenseGrid.values(copy_fixture) == DenseGrid.values(restored) and
+        dense_over_budget(DenseGrid.rotate_counterclockwise(copy_fixture, 11))
+}
+
+expect {
+    fixture_grid = DenseGrid.from_cells(4, 2, 8, [1, 2, 3, 4, 5, 6, 7, 8]) ?? crash "rectangular grid"
+    match (DenseGrid.clipped_window(fixture_grid, 2, 0, 9, 18446744073709551615, 4),
+        DenseGrid.clipped_window(fixture_grid, 1, 1, 1, 1, 1),
+        DenseGrid.clipped_window(fixture_grid, 2, 0, 9, 9, 3),
+        DenseGrid.clipped_window(fixture_grid, 4, 0, 2, 2, 10)) {
+        (Ok(clipped), Ok(smaller), Err(OverCellBudget), Err(Outside)) =>
+            DenseGrid.values(clipped) == [3, 4, 7, 8] and DenseGrid.values(smaller) == [6]
+        _ => Bool.False
+    }
+}

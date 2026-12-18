@@ -180,7 +180,6 @@ else
   note FAIL "check-only: rc=$rc status=$(state_status "$WORK/c5.state") pending=$(state_pending "$WORK/c5.state")"
 fi
 
-
 # --- case 6: drift without gate hooks fails closed ---------------------
 cp "$WORK/old-bin" "$WORK/targets/c6"
 old_sha=$(sha_of "$WORK/targets/c6")

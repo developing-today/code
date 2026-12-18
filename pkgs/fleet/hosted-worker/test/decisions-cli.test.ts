@@ -364,7 +364,11 @@ test("list, draft and draft-put read and write through the door", async () => {
     ]);
     assert.ok(!list.stdout.includes(LAPTOP_TOKEN), "list must not print a set token");
 
-    const draft = { questions: {}, bulk: [{ qid: "cli-item#1", kind: "deferred" }], updatedAt: "2026-12-10T21:00:00.000Z" };
+    const draft = {
+      questions: {},
+      bulk: [{ qid: "cli-item#1", kind: "deferred" }],
+      updatedAt: "2026-12-10T21:00:00.000Z",
+    };
     const payloadPath = writeStoreFile(dir, "draft.json", draft);
     const put = await runCli(["draft-put", "cli-fresh-set", "--payload", payloadPath], doorEnv(server.base));
     assert.equal(put.code, 0, put.stderr);

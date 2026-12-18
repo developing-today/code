@@ -1,5 +1,5 @@
 use fleet_queue::work::selection::exploration::{
-    ExplorationError, ProfileUse, HISTORICAL_V0, MAX_CANDIDATES, PROFILES, RNG_ALGORITHM,
+    ExplorationError, HISTORICAL_V0, MAX_CANDIDATES, PROFILES, ProfileUse, RNG_ALGORITHM,
 };
 
 #[test]
@@ -12,9 +12,11 @@ fn exploration_constants_and_historical_profile_invariants() {
     assert!(HISTORICAL_V0.candidate_count <= MAX_CANDIDATES);
     assert!(HISTORICAL_V0.exploration_probability > 0.0);
     assert!(HISTORICAL_V0.exploration_probability < 1.0);
-    assert!(PROFILES
-        .iter()
-        .any(|p| p.profile_id == "historical" && p.profile_version == "v0"));
+    assert!(
+        PROFILES
+            .iter()
+            .any(|p| p.profile_id == "historical" && p.profile_version == "v0")
+    );
 }
 
 #[test]

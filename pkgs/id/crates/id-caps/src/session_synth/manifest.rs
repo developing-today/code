@@ -612,6 +612,16 @@ impl WorldPreflightManifest {
             });
         }
         if let Some(spec) = &self.specializations {
+            for entry in &spec.entries {
+                validate_bounded_label(&entry.id, "specializations.entries[].id", 128)?;
+                validate_bounded_label(&entry.platform, "specializations.entries[].platform", 64)?;
+                validate_bounded_label(&entry.summary, "specializations.entries[].summary", 512)?;
+                validate_bounded_label(
+                    &entry.other_platform_behavior,
+                    "specializations.entries[].other_platform_behavior",
+                    512,
+                )?;
+            }
             let supported_set: Option<BTreeSet<String>> = (!self.supported_platforms.is_empty())
                 .then(|| self.supported_platforms.iter().cloned().collect());
             validate_specializations(spec, supported_set.as_ref(), registry)
@@ -627,14 +637,6 @@ impl WorldPreflightManifest {
                 ));
             }
             for entry in &spec.entries {
-                validate_bounded_label(&entry.id, "specializations.entries[].id", 128)?;
-                validate_bounded_label(&entry.platform, "specializations.entries[].platform", 64)?;
-                validate_bounded_label(&entry.summary, "specializations.entries[].summary", 512)?;
-                validate_bounded_label(
-                    &entry.other_platform_behavior,
-                    "specializations.entries[].other_platform_behavior",
-                    512,
-                )?;
                 if entry.requires_capabilities.windows(2).any(|w| w[0] > w[1]) {
                     return Err(PreflightManifestError::InvalidSpecializations(format!(
                         "specializations.entries[{}].requires_capabilities must be canonically sorted",

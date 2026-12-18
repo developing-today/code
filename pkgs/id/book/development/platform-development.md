@@ -44,6 +44,31 @@ For richer app requirements, [`id-caps::cap_expr`](../../crates/id-caps/src/cap_
 
 In Pass 4 (`#18437`), [`id-caps::session_synth`](../../crates/id-caps/src/session_synth/mod.rs) (`WorldPreflightManifest`, `synthesize_session_caps`, `verify_synthesis_symmetry`) and [`id-caps::lease_policy`](../../crates/id-caps/src/lease_policy/mod.rs) / [`id-caps::quota_cap`](../../crates/id-caps/src/quota_cap/mod.rs) (`LeasePolicyTable`, `QuotaCapToken`, `DrfScheduler`, layered over [`id-core::jini_lease`](../../crates/id-core/src/jini_lease/mod.rs)) connect to live runtime surfaces: HTTP (`id-web::default_home_routes::caps_preflight`: `GET /.well-known/id/world/{world_id}/preflight` with `ETag`/`304` and `POST /api/caps/{preflight,agreement-diff,purity-regression,parity-drift}`), Gemini (`id-platform-gemini::preflight`: `/.id-preflight` Parity Card and `/.id-preflight.json`), `/id-world/1` (`id-worlds::world_session::preflight` and `id-cli::commands::world::join`: query-phase `PreflightQuery`/`PreflightManifest`, `Join` `expected_agreement_digest` verification, and `Snapshot` `agreement_digest` echo), and `app.toml` (`id-cli::app_manifest`: optional `[capabilities.expr]`, `[specializations]`, and `[purity]` sections). Pre-flight is still not an authorization grant on its own — the host enforces the world's manifest and capability policy at runtime — and standalone `id world preflight`, browser Parity Card rendering, and live `WorldHub` `LeaseMap`/`DrfScheduler` background loops remain follow-up work (`IDEA-0668`, `IDEA-0669`).
 
+### Compound file + HTTP advisory
+
+Both pre-flight report types expose `disclosures`, separate from blocking
+compatibility failures. `CompoundDisclosure::ScopedFsPlusHttp` has stable code
+`compound.exfiltration.scoped_fs_plus_http` and explicit `message()` text:
+scoped file contents can leave through allowed HTTP requests, even GET query
+parameters. The flat report checks prospective `(declared ∪ scanned) ∩ offered`
+capabilities; the expression report checks only actual satisfied grants, not
+unchosen alternatives or dropped optional requirements. Offers alone do not
+trigger it. Notices never change `passes()` or grant authority.
+
+A consumer can display the existing report's advisory before asking for consent:
+
+```rust,ignore
+for disclosure in &report.disclosures {
+    println!("{}: {}", disclosure.code(), disclosure.message());
+}
+```
+
+This is an observable library reporting seam, **not rendered consent or runtime
+exfiltration enforcement**. No production `fs.scoped` provider is registered by
+this change. Per-user/cross-world scope escalation and host-specific elevated
+UX remain follow-up work under #21498 (IDEA-0582). See the
+[decision and verification contract](../../../../doc/2026-12-11T15-25-00Z_design_id-compound-fs-http-disclosure/2026-12-11T15-25-00Z_design_id-compound-fs-http-disclosure.md).
+
 ## Surface kinds shared with the web shell
 
 `WorldSurface` is the shared presentation vocabulary in `id-core`; its `kind` tags are the source contract. A platform declaration's `components` list is the platform's offer, not another copy of the wire schema. The web shell currently renders screen grids and trusted forms directly. It presents the deterministic text projection for other surface kinds, so that fallback does not mean the shell has a native presenter for them. The component names below are this example's platform labels; V1 pre-flight compares names and does not enforce a global kind-to-component registry.
