@@ -74,8 +74,22 @@ pub const ALLOWED_SEMANTIC_KINDS: &[&str] = &[
 /// A document may use them only when its `version` is `2`; a `semantic/1` document
 /// that names one is rejected, so `semantic/1` stays exactly as strict as
 /// it was. `id-render`'s `semantic_v2` module lowers and degrades them.
-pub const ALLOWED_SEMANTIC_V2_KINDS: &[&str] =
-    &["meter", "badge", "toast", "sparkline", "tree", "tree-item"];
+pub const ALLOWED_SEMANTIC_V2_KINDS: &[&str] = &[
+    "meter",
+    "badge",
+    "toast",
+    "sparkline",
+    "tree",
+    "tree-item",
+    "audio-cue",
+    "speech-utterance",
+    "music-score",
+    "ambient-loop",
+    "spatial-source",
+];
+
+/// Accepted `format` attribute spellings on `music-score` (`semantic/2`).
+pub const SEMANTIC_MUSIC_SCORE_FORMATS: &[&str] = &["midi", "xm", "mml", "procedural", "blob"];
 
 /// Accepted values of the `tone` attribute on `badge` and `toast`.
 pub const SEMANTIC_TONES: &[&str] = &["info", "success", "warning", "error"];
@@ -419,6 +433,43 @@ fn validate_v2_element(el: &SemanticElement, parent: Option<&str>) -> Result<()>
                 );
             }
         }
+        "audio-cue" | "ambient-loop" => {
+            if el.attrs.contains_key("gain") {
+                ensure!(
+                    attr_number(el, "gain").is_some_and(|g| (0.0..=1.0).contains(&g)),
+                    "{} gain must be between 0 and 1",
+                    el.kind
+                );
+            }
+        }
+        "speech-utterance" => {}
+        "music-score" => {
+            if let Some(format) = el.attrs.get("format") {
+                ensure!(
+                    format.as_str().is_some_and(|f| {
+                        SEMANTIC_MUSIC_SCORE_FORMATS.contains(&f.trim().to_ascii_lowercase().as_str())
+                    }),
+                    "music-score format must be one of {:?}",
+                    SEMANTIC_MUSIC_SCORE_FORMATS
+                );
+            }
+            if el.attrs.contains_key("tempo") {
+                ensure!(
+                    attr_number(el, "tempo").is_some_and(|bpm| (20.0..=320.0).contains(&bpm)),
+                    "music-score tempo must be between 20 and 320 BPM"
+                );
+            }
+        }
+        "spatial-source" => {
+            for axis in ["x", "y", "z"] {
+                if el.attrs.contains_key(axis) {
+                    ensure!(
+                        attr_number(el, axis).is_some_and(|c| (-10_000.0..=10_000.0).contains(&c)),
+                        "spatial-source coordinate {axis} must be within -10000..=10000"
+                    );
+                }
+            }
+        }
         _ => {}
     }
     Ok(())
@@ -609,6 +660,103 @@ fn project_node(
                     project_node(child, indent + 1, link_index, lines);
                 }
             }
+            "audio-cue" => {
+                let caption = attr_str(el, "caption")
+                    .map(strip_controls)
+                    .filter(|c| !c.trim().is_empty())
+                    .unwrap_or_else(|| "Sound cue".to_owned());
+                lines.push(format!("{pad}[{}]", caption.trim()));
+            }
+            "speech-utterance" => {
+                let mut words = String::new();
+                collect_inline_text(node, &mut words);
+                let words = words.trim();
+                let words = if words.is_empty() { "Dialogue" } else { words };
+                match attr_str(el, "speaker")
+                    .map(strip_controls)
+                    .filter(|s| !s.trim().is_empty())
+                {
+                    Some(speaker) => lines.push(format!("{pad}{}: {words}", speaker.trim())),
+                    None => lines.push(format!("{pad}{words}")),
+                }
+            }
+            "music-score" => {
+                let label = attr_str(el, "title")
+                    .or_else(|| attr_str(el, "caption"))
+                    .map(strip_controls)
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| "Music".to_owned());
+                let mut parts = Vec::new();
+                if let Some(fmt) = attr_str(el, "format")
+                    .map(|f| f.trim().to_ascii_lowercase())
+                    .filter(|f| SEMANTIC_MUSIC_SCORE_FORMATS.contains(&f.as_str()))
+                {
+                    parts.push(fmt);
+                }
+                if let Some(tempo) =
+                    attr_number(el, "tempo").filter(|bpm| (20.0..=320.0).contains(bpm))
+                {
+                    parts.push(format!("{} BPM", format_projection_number(tempo)));
+                }
+                if parts.is_empty() {
+                    lines.push(format!("{pad}[{}]", label.trim()));
+                } else {
+                    lines.push(format!("{pad}[{} ({})]", label.trim(), parts.join("; ")));
+                }
+            }
+            "ambient-loop" => {
+                let label = attr_str(el, "caption")
+                    .or_else(|| attr_str(el, "label"))
+                    .map(strip_controls)
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| "Ambient".to_owned());
+                match attr_number(el, "gain").filter(|g| (0.0..=1.0).contains(g)) {
+                    Some(gain) => lines.push(format!(
+                        "{pad}[{} (loop; {}%)]",
+                        label.trim(),
+                        format_projection_number((gain * 100.0).round())
+                    )),
+                    None => lines.push(format!("{pad}[{} (loop)]", label.trim())),
+                }
+            }
+            "spatial-source" => {
+                let label = attr_str(el, "caption")
+                    .or_else(|| attr_str(el, "label"))
+                    .map(strip_controls)
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| "Sound source".to_owned());
+                let has_any = ["x", "y", "z"].iter().any(|k| el.attrs.contains_key(*k));
+                if has_any {
+                    let x = el
+                        .attrs
+                        .get("x")
+                        .map_or(Some(0.0), |_| attr_number(el, "x"))
+                        .filter(|v| (-10_000.0..=10_000.0).contains(v));
+                    let y = el
+                        .attrs
+                        .get("y")
+                        .map_or(Some(0.0), |_| attr_number(el, "y"))
+                        .filter(|v| (-10_000.0..=10_000.0).contains(v));
+                    let z = el
+                        .attrs
+                        .get("z")
+                        .map_or(Some(0.0), |_| attr_number(el, "z"))
+                        .filter(|v| (-10_000.0..=10_000.0).contains(v));
+                    if let (Some(x), Some(y), Some(z)) = (x, y, z) {
+                        lines.push(format!(
+                            "{pad}[Spatial: {} at {}, {}, {}]",
+                            label.trim(),
+                            format_projection_number(x),
+                            format_projection_number(y),
+                            format_projection_number(z)
+                        ));
+                    } else {
+                        lines.push(format!("{pad}[Spatial: {}]", label.trim()));
+                    }
+                } else {
+                    lines.push(format!("{pad}[Spatial: {}]", label.trim()));
+                }
+            }
             _ => {
                 if let Some(title) = attr_str(el, "title")
                     && !title.trim().is_empty()
@@ -787,5 +935,41 @@ mod tests {
         assert!(text.contains("Load: 1 4.5 2"), "{text}");
         assert!(text.contains("- src"), "{text}");
         assert!(text.contains("- main.rs"), "{text}");
+    }
+
+    #[test]
+    fn semantic_v2_audio_primitives_validate_and_project() {
+        let cue = r#"{"kind":"audio-cue","attrs":{"caption":"Harbor bell","gain":0.75}}"#;
+        assert!(parse_surface(&v2_surface(1, cue)).is_err());
+
+        for bad_root in [
+            r#"{"kind":"audio-cue","attrs":{"gain":1.5}}"#,
+            r#"{"kind":"ambient-loop","attrs":{"gain":-0.1}}"#,
+            r#"{"kind":"music-score","attrs":{"format":"ogg"}}"#,
+            r#"{"kind":"music-score","attrs":{"tempo":10}}"#,
+            r#"{"kind":"music-score","attrs":{"tempo":321}}"#,
+            r#"{"kind":"spatial-source","attrs":{"x":10001}}"#,
+            r#"{"kind":"spatial-source","attrs":{"z":-10001}}"#,
+        ] {
+            assert!(parse_surface(&v2_surface(2, bad_root)).is_err(), "{bad_root}");
+        }
+
+        let root = r#"{"kind":"page","children":[
+            {"kind":"audio-cue","attrs":{"caption":"Harbor bell","gain":0.75}},
+            {"kind":"speech-utterance","attrs":{"speaker":"Captain"},"text":"Cast off"},
+            {"kind":"music-score","attrs":{"title":"Sea Shanty","format":"midi","tempo":120}},
+            {"kind":"ambient-loop","attrs":{"caption":"Harbor surf","gain":0.5}},
+            {"kind":"spatial-source","attrs":{"caption":"Buoy","x":2,"z":-4}}
+        ]}"#;
+        let parsed = parse_surface(&v2_surface(2, root)).unwrap().unwrap();
+        let WorldSurface::Semantic(surface) = parsed else {
+            panic!("expected WorldSurface::Semantic");
+        };
+        let text = surface.text_projection();
+        assert!(text.contains("[Harbor bell]"), "{text}");
+        assert!(text.contains("Captain: Cast off"), "{text}");
+        assert!(text.contains("[Sea Shanty (midi; 120 BPM)]"), "{text}");
+        assert!(text.contains("[Harbor surf (loop; 50%)]"), "{text}");
+        assert!(text.contains("[Spatial: Buoy at 2, 0, -4]"), "{text}");
     }
 }
