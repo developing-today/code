@@ -446,6 +446,33 @@ describe("createShellWorker", () => {
     expect(fetch).toHaveBeenCalledOnce();
   });
 
+  it.each([
+    ["shell asset", "/assets/main.ab12cd34.js", shellCacheName(MANIFEST)],
+    ["immutable blob", "/blob/abc123", BLOBS_CACHE_NAME],
+  ])("returns a live %s even when cache lookup is unavailable", async (_kind, path, cacheName) => {
+    const unavailable = new DOMException("cache unavailable", "SecurityError");
+    const { caches, worker, fetch } = setup(async () => blob("live bytes"));
+    const cache = await caches.open(cacheName);
+    const put = vi.spyOn(cache, "put");
+    vi.spyOn(caches, "open").mockRejectedValueOnce(unavailable);
+    vi.spyOn(cache, "match").mockRejectedValueOnce(unavailable);
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const live = await worker.respond(new Request(`${ORIGIN}${path}`));
+      expect(live?.status).toBe(200);
+      expect(await live?.text()).toBe("live bytes");
+    }
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it("returns an offline miss for a blob if both cache and network are unavailable", async () => {
+    const { caches, worker } = setup(async () => { throw new TypeError("offline"); });
+    vi.spyOn(caches, "open").mockRejectedValueOnce(new DOMException("cache unavailable", "SecurityError"));
+    const response = await worker.respond(new Request(`${ORIGIN}/blob/abc123`));
+    expect(response?.status).toBe(503);
+    expect(response?.headers.get("cache-control")).toBe("no-store");
+  });
+
   it("never keeps a blob the server does not mark immutable", async () => {
     const { worker, caches } = setup(async () => blob("x", { headers: { "cache-control": "no-cache" } }));
     expect((await worker.respond(new Request(`${ORIGIN}/blob/abc123`)))?.status).toBe(200);
