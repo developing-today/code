@@ -86,8 +86,8 @@ function workload() {
   })
 }
 function reader(path,mirror) {
-  const db=new DatabaseSync(path,{readOnly:true})
-  db.exec('PRAGMA query_only=ON; PRAGMA cache_size=-16384; PRAGMA busy_timeout=5000')
+  const db=new DatabaseSync(path,{readOnly:true,timeout:5000})
+  db.exec('PRAGMA busy_timeout=5000; PRAGMA query_only=ON; PRAGMA cache_size=-16384')
   const range={first:1,last:seed}
   if(mirror)range.format='preview-v1'
   return {driver:adapter(db),range,db,name:mirror?'sealed':'primary'}
@@ -147,11 +147,16 @@ function launch(data) {
 
 async function compare(path,archive,count,write) {
   const signal=new Int32Array(new SharedArrayBuffer(4))
-  const jobs=Array.from({length:count},(_,index)=>launch({path,archive,index,signal,
-    fixed:write?0:small?8:1024}))
+  // Simultaneous first opens can race WAL recovery before SQLite has
+  // processed its first cache pragma. Bootstrap in order, release together.
+  const jobs=[]
   try {
-    const armed=await Promise.all(jobs.map(job=>job.armed))
-    for(const msg of armed)if(msg.error)throw msg.error
+    for(let index=0;index<count;index++) {
+      const job=launch({path,archive,index,signal,fixed:write?0:small?8:1024})
+      jobs.push(job)
+      const msg=await job.armed
+      if(msg.error)throw msg.error
+    }
     Atomics.store(signal,0,1)
     Atomics.notify(signal,0)
     if(write)await write()
@@ -303,7 +308,7 @@ async function main(dir) {
     report.checkpoint=db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get()
     assert.equal(report.checkpoint.busy,0)
   } finally {db.close()}
-  const opened=new DatabaseSync(path,{readOnly:true})
+  const opened=new DatabaseSync(path,{readOnly:true,timeout:5000})
   try {
     report.counts=count(opened,total)
     const latest=await readFeed(adapter(opened),new URLSearchParams({feed:'mine',limit:'1'}),
