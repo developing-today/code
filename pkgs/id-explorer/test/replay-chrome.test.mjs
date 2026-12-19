@@ -87,7 +87,7 @@ test("Oracle: real Chrome drives staged player.mjs, #step next_tick, playable #r
     writeFileSync(join(playerDir, "index.html"), origHtml.replace("<body>", '<body data-launchpad="">'));
     writeFileSync(
       join(playerDir, "catalog.json"),
-      JSON.stringify([{ id: "switchback", title: "Switchback", version: "0.1.0", platforms: ["Web"], permissions: [], wasmSha256: wasmSha }]),
+      JSON.stringify([{ id: "switchback", title: "Switchback", version: "0.1.0", platforms: ["Web"], permissions: ["schedule.at"], wasmSha256: wasmSha }]),
     );
 
     const { outputFiles } = await build({
@@ -366,6 +366,35 @@ test("Oracle: real Chrome drives staged player.mjs, #step next_tick, playable #r
     assert.equal(reloadVerify.state, "ok");
     assert.match(reloadVerify.text, /continuation/i, `R2-BUG-2: expected continuation status text, got ${JSON.stringify(reloadVerify)}`);
     assert.equal(reloadVerify.frame0?.payload?.restoredFromSnapshot, true, "R2-BUG-2: start frame after autosave reload must set restoredFromSnapshot: true");
+
+    // R3-BUG-1: deferred schedule alarm firing after #replay-exit via rawApp.sendHostEvent MUST NOT crash ("Invalid input seat")
+    await evalJs(`(() => {
+      const key = Object.keys(localStorage).find((k) => k.startsWith("id-activity/v1/switchback"));
+      if (!key) throw new Error("Missing switchback activity key: " + JSON.stringify(Object.keys(localStorage)));
+      const saved = JSON.parse(localStorage.getItem(key));
+      saved.alarms = [["deferred-1", Date.now() + 450]];
+      localStorage.setItem(key, JSON.stringify(saved));
+    })()`);
+    await page.call("Page.navigate", { url: `${base}/try/player/?app=switchback` });
+    await waitFor('document.body?.dataset?.state === "ready"');
+    await evalJs(`(() => {
+      document.getElementById("replay-panel").open = true;
+      document.getElementById("replay-source").selectedIndex = 0;
+      document.getElementById("replay-load").click();
+    })()`);
+    await waitFor('document.getElementById("replay-banner")?.hidden === false');
+    await new Promise((r) => setTimeout(r, 600));
+    await evalJs('document.getElementById("replay-exit").click()');
+    await waitFor(`(async () => {
+      const db = await new Promise((res, rej) => { const r = indexedDB.open("id-runs-v1", 1); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+      const runs = await new Promise((res) => { const tx = db.transaction("runs", "readonly"); const g = tx.objectStore("runs").getAll(); tx.oncomplete = () => { db.close(); res(g.result); }; });
+      const live = runs.filter(r => r.frames?.at(-1)?.kind !== "end").sort((a, b) => b.updatedAt - a.updatedAt)[0];
+      return Boolean(live?.frames?.some(f => f.kind === "host_event" && f.seat === 0 && f.payload?.event?.cap === "schedule" && f.payload?.event?.id === "deferred-1"));
+    })()`);
+    const alarmDiag = await evalJs('({ state: document.body.dataset.state, controlsHidden: document.getElementById("controls").hidden, status: document.getElementById("status").textContent })');
+    assert.equal(alarmDiag.state, "ready", `R3-BUG-1: deferred alarm must not crash app (${JSON.stringify(alarmDiag)})`);
+    assert.equal(alarmDiag.controlsHidden, false, `R3-BUG-1: #controls must remain visible (${JSON.stringify(alarmDiag)})`);
+    assert.doesNotMatch(alarmDiag.status, /Invalid input seat/);
 
     // 6. Navigate to /try/runs/:id?format=html in real Chrome
     await page.call("Page.navigate", { url: `${base}/try/runs/${uploadedRunId}?format=html` });

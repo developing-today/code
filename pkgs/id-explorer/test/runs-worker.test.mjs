@@ -8,7 +8,11 @@ import test from "node:test";
 import { build } from "esbuild";
 import {
   RunSession,
+  exportRunJson,
+  exportRunPack,
+  exportStandaloneReplayHtml,
   hashSettingsSync,
+  reimportRunBundle,
   sha256HexSync,
 } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
 import { WebWasmApp, computeWasmSha256 } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
@@ -1003,4 +1007,75 @@ test("Oracle: Iteration 3 server hardening (R2-HIGH-1 STARTER 404/500 & rally bu
   });
   assert.equal(qRes.status, 200);
   assert.match(qRes.headers.get("content-type") || "", /application\/json/);
+});
+
+test("Oracle: Iteration 4 server regressions (R3-HIGH-1/R3-BUG-2 direct verifyServerRun incomplete guard, verified rally export->reimport round-trip)", async (t) => {
+  const wasmBytes = buildSyntheticRocWasmBytes();
+  const mf = await launchWorker(t, wasmBytes);
+  const alice = await signIn(mf);
+
+  // R3-HIGH-1 / R3-BUG-2: direct verifyServerRun() MUST NOT promote unended fully-checkpointed runs to verified:true
+  for (const isOffline of [false, true]) {
+    const sUn = new RunSession({
+      runId: isOffline ? "unended-off-direct" : "unended-on-direct",
+      appId: "rally",
+      buildSha256: "rally-1",
+      seed: 13n,
+      checkpointStride: 1,
+      offline: isOffline,
+      guest: rallyGame,
+    });
+    sUn.start();
+    sUn.input({ direction: 1 });
+    const out = await verifyServerRun(sUn.exportBundle(), {});
+    assert.equal(out.statusCode, 200);
+    assert.equal(out.result.ok, true);
+    assert.equal(out.result.verified, false, "unended run must never verify:true");
+    assert.equal(out.result.replayed, false);
+    assert.equal(out.result.status, "incomplete");
+    assert.equal(out.result.trust, isOffline ? "offline" : "self_reported");
+    assert.notEqual(out.result.trust, "verified");
+    assert.notEqual(out.result.status, "verified");
+  }
+
+  // Legitimate server-verified rally GET /try/runs/:id round-trips through exportRunJson/Pack/Html -> reimportRunBundle
+  const sRally = new RunSession({
+    runId: "rally-iter4-rt-001",
+    appId: "rally",
+    buildSha256: "rally-1",
+    seed: 19n,
+    settings: { hz: 60, mode: "practice" },
+    consent: { privateArchive: true, publicGraph: true },
+    guest: rallyGame,
+  });
+  sRally.start();
+  sRally.input({ direction: 1 });
+  sRally.tick({ interval: 16, mode: "play", now: sRally.header.startedAt + 16 });
+  sRally.end({ nowMs: sRally.header.startedAt + 32 });
+  await ok(api(mf, "/try/runs/start", {
+    method: "POST",
+    headers: { origin, cookie: alice.cookie, "content-type": "application/json" },
+    body: JSON.stringify(sRally.header),
+  }));
+  await ok(api(mf, `/try/runs/${sRally.runId}/frames`, {
+    method: "POST",
+    headers: { origin, cookie: alice.cookie, "content-type": "application/json" },
+    body: JSON.stringify({ frames: sRally.frames }),
+  }));
+  const vRally = await (await ok(api(mf, `/try/runs/${sRally.runId}/verify`, {
+    method: "POST",
+    headers: { origin, cookie: alice.cookie, "content-type": "application/json" },
+    body: "{}",
+  }))).json();
+  assert.equal(vRally.verified, true);
+  assert.equal(vRally.trust, "verified");
+
+  const fetched = await (await ok(api(mf, `/try/runs/${sRally.runId}`))).json();
+  const reJson = reimportRunBundle(exportRunJson(fetched));
+  assert.equal(reJson.bundle.summary.trust, "self_reported");
+  assert.equal(reJson.bundle.summary.replayed, false);
+  const rePack = reimportRunBundle(exportRunPack(fetched));
+  assert.equal(rePack.bundle.summary.trust, "self_reported");
+  const reHtml = reimportRunBundle(exportStandaloneReplayHtml(fetched));
+  assert.equal(reHtml.bundle.summary.trust, "self_reported");
 });

@@ -832,7 +832,7 @@ export class RunSession {
       this._headerBytes = nextHeaderBytes;
       this._lastAtMs = ts;
     } else {
-      checkRun(ts >= this._header.startedAt, "Start nowMs cannot precede header.startedAt");
+      checkRun(ts === this._header.startedAt, "Start frame nowMs must match header.startedAt");
       this._lastAtMs = Math.max(this._lastAtMs, ts);
     }
     this._lifecycle = paused ? "paused" : "playing";
@@ -889,14 +889,23 @@ export class RunSession {
     checkRun(this._lifecycle === "playing" || this._lifecycle === "paused", "Run has not started or has ended");
     checkRun(Number.isInteger(seat) && seat >= 1 && seat <= 16, "Invalid input seat");
     if (apply && this._guest) {
-      if (this._guest._sdkObjectInput) this._guest.update(seat, data);
+      if (this._guest._sdkObjectInput) this._guest.update(seat, canonicalClone(data));
       else if (typeof data === "string") this._guest.update(seat, data);
       else if (isPlainObj(data) && typeof data.text === "string") this._guest.update(seat, data.text);
-      else this._guest.update(seat, data);
+      else this._guest.update(seat, canonicalClone(data));
     }
     this._updates++;
     const { dtMs, nowMs: ts } = this._advanceClock(nowMs);
-    const basePayload = typeof data === "string" ? { text: data } : isPlainObj(data) ? { ...data } : { value: data };
+    let basePayload;
+    if (typeof data === "string") {
+      basePayload = this._guest?._sdkObjectInput ? { __idRunRaw: "string", text: data } : { text: data };
+    } else if (isPlainObj(data)) {
+      basePayload = Object.hasOwn(data, "__idRunRaw")
+        ? { __idRunRaw: "object", value: { ...data } }
+        : { ...data };
+    } else {
+      basePayload = { __idRunRaw: "value", value: data };
+    }
     if (actorType) basePayload.actorType = String(actorType);
     if (aiMode) basePayload.aiMode = String(aiMode);
     const stateHash = this._updates % this._checkpointStride === 0 ? this._readStateHash() : undefined;
@@ -1388,20 +1397,16 @@ export async function verifyRunTranscript(bundle, options = {}) {
         }
       } else if (f.kind === "input") {
         const p = f.payload;
-        if (guest._sdkObjectInput) {
-          const keys = isPlainObj(p) ? Object.keys(p).filter((k) => k !== "actorType" && k !== "aiMode") : [];
-          if (isPlainObj(p) && typeof p.text === "string" && keys.length === 1 && keys[0] === "text") {
-            let parsedText = null;
-            try { parsedText = JSON.parse(p.text); } catch { /* leave object intact */ }
-            guest.update(f.seat || 1, isPlainObj(parsedText) ? p.text : p);
-          } else {
-            guest.update(f.seat || 1, p);
-          }
+        if (isPlainObj(p) && p.__idRunRaw === "value" && Object.hasOwn(p, "value")) {
+          guest.update(f.seat || 1, p.value);
+        } else if (isPlainObj(p) && p.__idRunRaw === "string" && typeof p.text === "string") {
+          guest.update(f.seat || 1, p.text);
+        } else if (isPlainObj(p) && p.__idRunRaw === "object" && isPlainObj(p.value)) {
+          guest.update(f.seat || 1, p.value);
+        } else if (guest._sdkObjectInput) {
+          guest.update(f.seat || 1, p);
         } else if (isPlainObj(p) && typeof p.text === "string") {
           guest.update(f.seat || 1, p.text);
-        } else if (isPlainObj(p) && Object.hasOwn(p, "value")) {
-          const keys = Object.keys(p).filter((k) => k !== "actorType" && k !== "aiMode");
-          guest.update(f.seat || 1, keys.length === 1 ? p.value : p);
         } else {
           guest.update(f.seat || 1, p);
         }
@@ -1711,7 +1716,10 @@ export function fromSuperSdkV1(sdkRecord, extra = {}) {
       };
     } else if (f.type === "input") {
       kind = "input";
-      payload = isPlainObj(f.data) ? f.data : { value: f.data };
+      if (typeof f.data === "string") payload = { __idRunRaw: "string", text: f.data };
+      else if (isPlainObj(f.data)) {
+        payload = Object.hasOwn(f.data, "__idRunRaw") ? { __idRunRaw: "object", value: f.data } : f.data;
+      } else payload = { __idRunRaw: "value", value: f.data };
     } else if (f.type === "start") {
       kind = "start";
       payload = { paused: false, seed: header.seed, settings: header.settings, settingsHash: header.settingsHash };
@@ -2058,8 +2066,23 @@ function validateBundleSummary(header, frames, summary, { allowServerClaims = fa
   if (summary.records !== undefined && summary.records !== null) {
     checkRun(isPlainObj(summary.records), "Summary records must be a plain object");
     const recAppScore = summary.records?.app_result?.score;
-    if (recAppScore !== undefined) {
+    if (recAppScore !== undefined && recAppScore !== null) {
+      if (isPool) checkRun(false, "Pool cannot carry summary records score");
       checkRun(endScore !== undefined && recAppScore === endScore, "Summary records score mismatch");
+    }
+    const recScore = summary.records?.score;
+    if (recScore !== undefined && recScore !== null) {
+      if (isPool) checkRun(false, "Pool cannot carry summary records score");
+      checkRun(endScore !== undefined && recScore === endScore, "Summary records score mismatch");
+    }
+    const recAppMetric = summary.records?.app_result?.metric;
+    if (recAppMetric !== undefined && recAppMetric !== null) {
+      if (isPool) checkRun(false, "Pool cannot carry summary records metric");
+      if (!allowServerClaims) {
+        checkRun(endMetric !== undefined && recAppMetric === endMetric, "Summary records metric mismatch");
+      } else if (endMetric !== undefined) {
+        checkRun(recAppMetric === endMetric, "Summary records metric mismatch");
+      }
     }
   }
   if (summary.score !== undefined && summary.score !== null) {
@@ -2071,7 +2094,11 @@ function validateBundleSummary(header, frames, summary, { allowServerClaims = fa
   }
   if (summary.metric !== undefined && summary.metric !== null) {
     checkRun(typeof summary.metric === "string", "Invalid summary metric");
-    if (endMetric !== undefined) checkRun(summary.metric === endMetric, "Summary metric mismatch");
+    if (!allowServerClaims) {
+      checkRun(endMetric !== undefined && summary.metric === endMetric, "Summary metric mismatch");
+    } else if (endMetric !== undefined) {
+      checkRun(summary.metric === endMetric, "Summary metric mismatch");
+    }
   }
 }
 
@@ -2081,9 +2108,26 @@ function sanitizeExportSummary(summary, frames) {
   if (clean.replayed === true) clean.replayed = false;
   if (clean.trust === "verified") clean.trust = clean.offline ? "offline" : "self_reported";
   const endRes = frames.at(-1)?.kind === "end" ? frames.at(-1)?.payload?.app_result : undefined;
-  if (wasServerClaim && clean.score !== undefined && clean.score !== null && endRes?.score === undefined) {
-    delete clean.score;
-    if (clean.metric !== undefined && endRes?.metric === undefined) delete clean.metric;
+  if (wasServerClaim) {
+    if (clean.score !== undefined && clean.score !== null && endRes?.score === undefined) {
+      delete clean.score;
+    }
+    if (clean.metric !== undefined && clean.metric !== null && endRes?.metric === undefined) {
+      delete clean.metric;
+    }
+    if (isPlainObj(clean.records)) {
+      if (clean.records.score !== undefined && clean.records.score !== null && endRes?.score === undefined) {
+        delete clean.records.score;
+      }
+      if (isPlainObj(clean.records.app_result)) {
+        if (clean.records.app_result.score !== undefined && clean.records.app_result.score !== null && endRes?.score === undefined) {
+          delete clean.records.app_result.score;
+        }
+        if (clean.records.app_result.metric !== undefined && clean.records.app_result.metric !== null && endRes?.metric === undefined) {
+          delete clean.records.app_result.metric;
+        }
+      }
+    }
   }
   return clean;
 }
@@ -2360,14 +2404,17 @@ export function reimportRunBundle(input) {
     return { format: RUN_FORMAT, bundle: { format: RUN_FORMAT, header, frames, ...(summary !== undefined ? { summary } : {}) }, sha256 };
   }
   if (parsed?.run?.format === "id.live.v1") {
-    if (parsed.sha256 !== undefined) {
-      checkRun(typeof parsed.sha256 === "string" && hashPattern.test(parsed.sha256), "Invalid id.live.v1 sha256");
-      const r = parsed.run;
-      const expectedKeys = new Set(["format", "build", "hz", "actions", "checks", "end"]);
-      checkRun(isPlainObj(r) && Object.getOwnPropertyNames(r).every((k) => expectedKeys.has(k)), "Unexpected id.live.v1 run field");
-      const data = { format: r.format, build: r.build, hz: r.hz, actions: r.actions, checks: r.checks, end: r.end };
-      checkRun(sha256HexSync(JSON.stringify(data)) === parsed.sha256, "id.live.v1 SHA-256 mismatch");
-    }
+    const expectedRootKeys = new Set(["sha256", "run"]);
+    checkRun(
+      isPlainObj(parsed) && Object.getOwnPropertyNames(parsed).every((k) => expectedRootKeys.has(k)),
+      "Unexpected id.live.v1 root field",
+    );
+    checkRun(typeof parsed.sha256 === "string" && hashPattern.test(parsed.sha256), "Invalid id.live.v1 sha256");
+    const r = parsed.run;
+    const expectedKeys = new Set(["format", "build", "hz", "actions", "checks", "end"]);
+    checkRun(isPlainObj(r) && Object.getOwnPropertyNames(r).every((k) => expectedKeys.has(k)), "Unexpected id.live.v1 run field");
+    const data = { format: r.format, build: r.build, hz: r.hz, actions: r.actions, checks: r.checks, end: r.end };
+    checkRun(sha256HexSync(JSON.stringify(data)) === parsed.sha256, "id.live.v1 SHA-256 mismatch");
     const bundle = fromLiveV1(parsed);
     validateImportedFrames(bundle.frames, bundle.header);
     const sha256 = sha256HexSync(canonicalRunJson({ header: bundle.header, frames: bundle.frames }));

@@ -941,7 +941,11 @@ export async function verifyServerRun(bundle, env, verifyContext = {}) {
       },
     };
   }
-  if (res.status === "partial_budget" || res.status === "restored_snapshot_continuation") {
+  if (
+    res.status === "partial_budget" ||
+    res.status === "restored_snapshot_continuation" ||
+    res.status === "incomplete"
+  ) {
     return {
       statusCode: 200,
       result: {

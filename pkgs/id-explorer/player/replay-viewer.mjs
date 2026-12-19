@@ -1284,7 +1284,7 @@ export function mountReplayPanel({
         return await openBundle(bundle);
       }
     } catch (err) {
-      statusEl.dataset.verifyState = "error";
+      if (!inReplayMode || !controller) statusEl.dataset.verifyState = "error";
       statusEl.textContent = err?.message || "Failed loading replay.";
     }
   };
@@ -1300,7 +1300,7 @@ export function mountReplayPanel({
       const parsed = resolvedDeps.reimportRunBundle(buf);
       await openBundle(parsed.bundle);
     } catch (err) {
-      statusEl.dataset.verifyState = "error";
+      if (!inReplayMode || !controller) statusEl.dataset.verifyState = "error";
       statusEl.textContent = "Could not open replay file: " + (err?.message || "invalid bundle");
     }
   };

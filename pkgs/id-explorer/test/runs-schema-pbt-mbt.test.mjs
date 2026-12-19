@@ -694,3 +694,156 @@ test("Oracle: Iteration 3 verifier & import regressions (R2-HIGH-2, R2-HIGH-3, R
   sNoReset.start();
   assert.throws(() => sNoReset.restart({ mode: "reinit", seed: 2n }), /reset/);
 });
+
+test("Oracle: Iteration 4 regressions (LIVE-Attack-C, R3-MED-1/LIVE-Attack-F summary & id.live.v1, R3-MED-2/R3-BUG-3/R3-BUG-4 input bijectivity)", async () => {
+  const wasmBytes = buildSyntheticRocWasmBytes();
+  const sha = await computeWasmSha256(wasmBytes);
+
+  // LIVE-Attack-C: explicit startedAt must match start({ nowMs }) exactly (both earlier and later throw)
+  const sLater = new RunSession({ appId: "rally", buildSha256: "rally-1", seed: 1n, startedAt: 1000 });
+  assert.throws(() => sLater.start({ nowMs: 1500 }), /Start frame nowMs must match header\.startedAt/);
+  const sEarlier = new RunSession({ appId: "rally", buildSha256: "rally-1", seed: 1n, startedAt: 1000 });
+  assert.throws(() => sEarlier.start({ nowMs: 900 }), /Start frame nowMs must match header\.startedAt/);
+  const sExact = new RunSession({ appId: "rally", buildSha256: "rally-1", seed: 1n, startedAt: 1000 });
+  sExact.start({ nowMs: 1000 });
+  sExact.end({ nowMs: 1010 });
+  assert.equal(sExact.frames[0].nowMs, 1000);
+
+  // R3-MED-1 / LIVE-Attack-F: forged summary.records.score (incl. pool), summary.metric w/o endMetric, id.live.v1 sha256 & extra root keys
+  const base = new RunSession({ appId: "synth-wasm", buildSha256: sha, seed: 5n, startedAt: 2000 });
+  base.start({ nowMs: 2000 });
+  base.end({ nowMs: 2020 });
+  const signCore = (header, frames, summary) => {
+    const core = { header, frames, ...(summary !== undefined ? { summary } : {}) };
+    return JSON.stringify({
+      envelope: "id.run.export/v1",
+      format: RUN_FORMAT,
+      sha256: sha256HexSync(canonicalRunJson(core)),
+      ...core,
+    });
+  };
+  assert.throws(() => reimportRunBundle(signCore(base.header, base.frames, { records: { score: 999999 } })), /records score/i);
+  assert.throws(() => reimportRunBundle(signCore(base.header, base.frames, { metric: "fake_metric" })), /metric mismatch/i);
+  assert.throws(() => reimportRunBundle(signCore(base.header, base.frames, { records: { app_result: { metric: "fake_metric" } } })), /metric mismatch/i);
+  for (const poolId of ["pool", "super-backroom-pool"]) {
+    const poolHdr = { ...base.header, appId: poolId };
+    assert.throws(
+      () => reimportRunBundle(JSON.stringify({ format: RUN_FORMAT, header: poolHdr, frames: base.frames, summary: { records: { score: 999 } } })),
+      /Pool cannot carry summary records score/i,
+    );
+    assert.throws(
+      () => reimportRunBundle(JSON.stringify({ format: RUN_FORMAT, header: poolHdr, frames: base.frames, summary: { records: { app_result: { score: 1 } } } })),
+      /Pool cannot carry summary records score/i,
+    );
+  }
+  // Export sanitization strips server-claimed metric & records.score when absent from end frame
+  const claimedNoEnd = {
+    format: RUN_FORMAT,
+    header: base.header,
+    frames: base.frames,
+    summary: { trust: "verified", replayed: true, score: 42, metric: "pts", records: { score: 42, app_result: { score: 42, metric: "pts" } } },
+  };
+  const rtNoEnd = reimportRunBundle(exportRunJson(claimedNoEnd));
+  assert.equal(rtNoEnd.bundle.summary.trust, "self_reported");
+  assert.equal(rtNoEnd.bundle.summary.replayed, false);
+  assert.equal(rtNoEnd.bundle.summary.score, undefined);
+  assert.equal(rtNoEnd.bundle.summary.metric, undefined);
+  assert.equal(rtNoEnd.bundle.summary.records.score, undefined);
+  assert.equal(rtNoEnd.bundle.summary.records.app_result.score, undefined);
+  assert.equal(rtNoEnd.bundle.summary.records.app_result.metric, undefined);
+  // Real end app_result.score=10 + server metric="pts" (without endMetric) exports & reimports cleanly
+  const withEndScore = new RunSession({
+    appId: "synth-wasm",
+    buildSha256: sha,
+    seed: 5n,
+    startedAt: 2000,
+    getRecords: () => ({ app_result: { score: 10 } }),
+  });
+  withEndScore.start({ nowMs: 2000 });
+  withEndScore.end({ nowMs: 2020 });
+  const serverWithScoreAndMetric = {
+    format: RUN_FORMAT,
+    header: withEndScore.header,
+    frames: withEndScore.frames,
+    summary: { trust: "verified", replayed: true, score: 10, metric: "pts" },
+  };
+  const rtScore = reimportRunBundle(exportRunJson(serverWithScoreAndMetric));
+  assert.equal(rtScore.bundle.summary.score, 10);
+  assert.equal(rtScore.bundle.summary.metric, undefined);
+  const rtPack = reimportRunBundle(exportRunPack(serverWithScoreAndMetric));
+  assert.equal(rtPack.bundle.summary.score, 10);
+  assert.equal(rtPack.bundle.summary.metric, undefined);
+
+  // id.live.v1 requires sha256 and exact root keys { sha256, run }
+  const liveObj = { format: "id.live.v1", build: sha, hz: 25, actions: ["frame 1 0 1"], checks: ["s0"], end: "s1" };
+  const liveSha = sha256HexSync(JSON.stringify(liveObj));
+  assert.throws(() => reimportRunBundle(JSON.stringify({ run: liveObj })), /sha256/i);
+  assert.throws(() => reimportRunBundle(JSON.stringify({ sha256: liveSha, run: liveObj, leaderboard: { rank: 1 } })), /Unexpected id\.live\.v1 root field/);
+  assert.ok(reimportRunBundle(JSON.stringify({ sha256: liveSha, run: liveObj })));
+
+  // R3-MED-2 / R3-BUG-3 / R3-BUG-4: zero input/replay collisions across non-SDK, _sdkObjectInput, and fromSuperSdkV1
+  const makeLogGuest = () => {
+    const log = [];
+    return {
+      update(_seat, val) { log.push(val); },
+      snapshot() { return JSON.stringify(log); },
+    };
+  };
+  const sNonSdk = new RunSession({ appId: "non-sdk-bij", buildSha256: sha, seed: 1n, checkpointStride: 1, guest: makeLogGuest() });
+  sNonSdk.start();
+  sNonSdk.input({ value: 42 });
+  sNonSdk.input({ value: 42, actorType: "human" });
+  sNonSdk.input(42);
+  sNonSdk.input(42, { actorType: "human" });
+  sNonSdk.input(true);
+  sNonSdk.input([1, 2]);
+  sNonSdk.input(null);
+  sNonSdk.input({ text: "hi", extra: 1 });
+  sNonSdk.input({ __idRunRaw: "value", value: 99 });
+  sNonSdk.end();
+  const nonSdkRes = await verifyRunTranscript(sNonSdk.exportBundle(), { createGuest: makeLogGuest, expectedBuildSha256: sha });
+  assert.equal(nonSdkRes.ok, true, nonSdkRes.error);
+  assert.equal(nonSdkRes.verified, true);
+
+  const permissiveReducer = {
+    id: "perm-sdk",
+    build: "1",
+    version: 1,
+    init: () => ({ seen: [] }),
+    step: (st, inp) => ({ seen: [...st.seen, inp] }),
+    finished: () => false,
+  };
+  const sSdk = new RunSession({ appId: "perm-sdk", buildSha256: "perm-sdk-1", seed: 1n, checkpointStride: 1, guest: permissiveReducer });
+  sSdk.start();
+  const tSdk = sSdk.header.startedAt;
+  const sdkInputs = [
+    42,
+    true,
+    [1, 2],
+    null,
+    "hello",
+    '{"direction":1}',
+    { text: '{"direction":1}' },
+    { text: '{"direction":1}', actorType: "human" },
+    { value: 42 },
+    { __idRunRaw: "string", text: "literal" },
+  ];
+  sdkInputs.forEach((inp, idx) => {
+    sSdk.input(inp, { nowMs: tSdk + idx * 20 + 1 });
+    sSdk.tick({ interval: 16, mode: "play", now: tSdk + idx * 20 + 16 });
+  });
+  sSdk.end({ nowMs: tSdk + sdkInputs.length * 20 + 20 });
+  const sdkRes = await verifyRunTranscript(sSdk.exportBundle(), { createGuest: () => permissiveReducer });
+  assert.equal(sdkRes.ok, true, sdkRes.error);
+  assert.equal(sdkRes.verified, true);
+
+  const sdkFromV1 = createRun(permissiveReducer, { id: "perm-from-v1", seed: 1, settings: {} });
+  sdkFromV1.input({ text: '{"direction":1}' });
+  sdkFromV1.tick();
+  sdkFromV1.input({ text: "hi", extra: 1 });
+  sdkFromV1.tick();
+  sdkFromV1.end();
+  const fromV1Res = await verifyRunTranscript(fromSuperSdkV1(sdkFromV1.export()), { createGuest: () => permissiveReducer });
+  assert.equal(fromV1Res.ok, true, fromV1Res.error);
+  assert.equal(fromV1Res.verified, true);
+});

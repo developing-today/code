@@ -669,3 +669,72 @@ test("Oracle: Iteration 3 regressions (R2-BUG-3 uploadBundle 409, skipped messag
   assert.match(activitySrc, /async function forget\(\)\s*\{\s*if \(!active\(\) \|\| stopped \|\| clearing\) return false;/);
   assert.match(activitySrc, /const canReplace=\(\)=>active\(\) && !stopped && !clearing/);
 });
+
+test("Oracle: Iteration 4 regressions (R3-BUG-1 withSuppressedHook, R3-GAP-1/2 & R3-NOTE-6 replayActive guards, failed import preserves verifyState)", async () => {
+  // Source contract checks on player.mjs for R3-BUG-1, R3-GAP-1, R3-GAP-2, and R3-NOTE-6
+  const playerSrc = readFileSync(new URL("../player/player.mjs", import.meta.url), "utf8");
+  assert.match(playerSrc, /const withSuppressedHook = \(fn\) => \{\s*const prevSuppress = suppressAppHook;/);
+  assert.match(playerSrc, /rawApp\.sendHostEvent = \(eventObj\) => \{\s*withSuppressedHook\(\(\) => origSendHostEvent\(eventObj\)\);/);
+  assert.match(playerSrc, /rawApp\.update = \(participant, text\) => \{\s*withSuppressedHook\(\(\) => origUpdate\(participant, text\)\);/);
+  assert.match(playerSrc, /rawApp\.updateBytes = \(participant, bytes\) => \{\s*withSuppressedHook\(\(\) => origUpdateBytes\(participant, bytes\)\);/);
+  assert.match(playerSrc, /rawApp\.reset = \(nextSeed = 0n\) => \{\s*withSuppressedHook\(\(\) => origReset\(nextSeed\)\);/);
+  assert.match(playerSrc, /const active=\(\)=>!replayActive && !locked && !pair\?\.live;/, "R3-GAP-1: enableRecovery active() must guard replayActive");
+  assert.match(playerSrc, /send:key=>\{\s*if \(replayActive\) return;\s*if \(key==="restart"\) paused=awaitingStart=false;/, "R3-GAP-2: asteroids installFlight send must guard replayActive");
+  assert.match(playerSrc, /forget\.onclick = \(\)=>\{\s*if \(replayActive\) return;/, "R3-NOTE-6: gameShelf forget.onclick must guard replayActive");
+  assert.match(playerSrc, /if \(replayActive \|\| restoring \|\| original !== app\) throw Error\(/, "R3-NOTE-6: checklistHost.commit must guard replayActive");
+  assert.match(playerSrc, /replace\(candidate\) \{\s*if \(replayActive\) return;/, "R3-NOTE-6: notebookEditor.replace must guard replayActive");
+
+  // replay-viewer.mjs:1303: failed file import preserves active verified replay's verifyState (and sets error when closed)
+  const doc = createStrictMockDocument();
+  const controlsRoot = doc.createElement("div");
+  controlsRoot.id = "controls";
+  const surface = doc.createElement("div");
+  surface.id = "surface";
+  doc.body.append(surface, controlsRoot);
+
+  const wasmBytes = buildSyntheticRocWasmBytes();
+  const sha = await runtimeApi.computeWasmSha256(wasmBytes);
+  const guest = await runtimeApi.WebWasmApp.instantiate(wasmBytes, 77n);
+  const session = new liveSessionApi.RunSession({
+    appId: "synth-wasm",
+    buildSha256: sha,
+    seed: 77n,
+    guest,
+    checkpointStride: 1,
+  });
+  session.start();
+  session.input("go");
+  session.end();
+  const validBundle = session.exportBundle();
+
+  const panel = mountReplayPanel({
+    doc,
+    controlsRoot,
+    surface,
+    bannerParent: doc.body,
+    appId: "synth-wasm",
+    deps: { ...runtimeApi, ...rendererApi, ...liveSessionApi },
+    runStore: createLocalRunStore({ idb: null }),
+    getActiveBundle: () => validBundle,
+    getCreateGuest: () => (s) => runtimeApi.WebWasmApp.instantiate(wasmBytes, s),
+    getExpectedBuildSha256: () => sha,
+  });
+
+  const statusEl = doc.getElementById("replay-verify-status");
+  const importInput = doc.getElementById("replay-file");
+
+  // When NO replay is open, invalid file import sets verifyState = "error"
+  importInput.files = [{ async arrayBuffer() { return new TextEncoder().encode("not-json").buffer; } }];
+  await importInput.onchange();
+  assert.equal(statusEl.dataset.verifyState, "error");
+
+  // When a verified replay IS open, invalid file import keeps verifyState === "verified" while showing error text
+  await panel.openBundle(validBundle);
+  assert.equal(statusEl.dataset.verifyState, "verified");
+  importInput.files = [{ async arrayBuffer() { return new TextEncoder().encode('{"bad":true}').buffer; } }];
+  await importInput.onchange();
+  assert.equal(panel.isReplaying(), true);
+  assert.equal(statusEl.dataset.verifyState, "verified");
+  assert.match(statusEl.textContent, /Could not open replay file:/);
+  panel.exitReplay();
+});

@@ -292,8 +292,18 @@ function instrumentApp(rawApp) {
   const origSendHostEvent = rawApp.sendHostEvent.bind(rawApp);
   const origReset = rawApp.reset.bind(rawApp);
 
+  const withSuppressedHook = (fn) => {
+    const prevSuppress = suppressAppHook;
+    suppressAppHook = true;
+    try {
+      return fn();
+    } finally {
+      suppressAppHook = prevSuppress;
+    }
+  };
+
   rawApp.update = (participant, text) => {
-    origUpdate(participant, text);
+    withSuppressedHook(() => origUpdate(participant, text));
     if (suppressAppHook || pair?.live) return;
     if (!runSession) {
       runBootstrap.push({ seat: participant, text });
@@ -340,7 +350,7 @@ function instrumentApp(rawApp) {
   };
 
   rawApp.updateBytes = (participant, bytes) => {
-    origUpdateBytes(participant, bytes);
+    withSuppressedHook(() => origUpdateBytes(participant, bytes));
     if (suppressAppHook || pair?.live) return;
     const text = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
     if (!runSession) {
@@ -353,7 +363,7 @@ function instrumentApp(rawApp) {
   };
 
   rawApp.sendHostEvent = (eventObj) => {
-    origSendHostEvent(eventObj);
+    withSuppressedHook(() => origSendHostEvent(eventObj));
     if (suppressAppHook || pair?.live) return;
     if (!runSession) {
       runBootstrap.push({ hostEvent: eventObj });
@@ -373,7 +383,7 @@ function instrumentApp(rawApp) {
   };
 
   rawApp.reset = (nextSeed = 0n) => {
-    origReset(nextSeed);
+    withSuppressedHook(() => origReset(nextSeed));
     currentSeed = BigInt.asUintN(64, BigInt(nextSeed));
     if (suppressAppHook || pair?.live || !runSession) return;
     if (runSession.lifecycle !== "ended") {
@@ -1330,6 +1340,7 @@ function gameShelf(instantiate) {
   $("manage-slots").hidden = false;
   const forget = $("forget-slot");
   forget.onclick = ()=>{
+    if (replayActive) return;
     if (!confirm("Remove checkpoint "+slot.value+"? Your open game will stay here.")) return;
     try {
       bank.forget(slot.value);
@@ -1669,7 +1680,7 @@ async function enableRecovery(instantiate,challenge) {
     scope=Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,"0")).join("");
   }
   if (challenge) scope+=".deal-"+challenge;
-  const active=()=>!locked && !pair?.live;
+  const active=()=>!replayActive && !locked && !pair?.live;
   const forgetDrafts=()=>id==="obsidian" ? forgetVaultDrafts(scope) :
     id==="checklist" ? forgetTaskDrafts(scope) : true;
   async function install(data,stillCurrent,initial) {
@@ -1839,7 +1850,7 @@ function checklistHost() {
   return {
     instantiate:checklistFactory,meta,player,
     commit(candidate) {
-      if (restoring || original !== app) throw Error("The list changed. Review the import again.");
+      if (replayActive || restoring || original !== app) throw Error("The list changed. Review the import again.");
       app = instrumentApp(candidate);
       try { paint(); }
       catch (error) { app = original; paint(); throw error; }
@@ -1934,6 +1945,7 @@ async function start() {
       current:()=>app, instantiate,
       showDraft() { $("records").textContent=JSON.stringify({status:"Draft · Run all for results."}); },
       replace(candidate) {
+        if (replayActive) return;
         $("records").textContent=candidate.recordsRaw();
         app=candidate;
         activity?.save();
@@ -2132,6 +2144,7 @@ async function start() {
       surface,pad:$("keys"),pause:$("pause"),
       running:()=>!replayActive && !paused && !browsing && !restoring && document.body.dataset.state==="ready",
       send:key=>{
+        if (replayActive) return;
         if (key==="restart") paused=awaitingStart=false;
         input(key);
       },
