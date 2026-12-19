@@ -311,3 +311,23 @@ expect match (
         and DenseGrid.get(copy_fixture, 3, 2) == Ok(11)
     _ => Bool.False
 }
+
+
+clipped_patch : DenseGrid(U64)
+clipped_patch = DenseGrid.from_cells(3, 2, 6, [20, 21, 22, 23, 24, 25]) ?? crash "clipped paste fixture"
+
+clipped_paste_fixture : DenseGrid(U64), DenseGrid(U64) -> Bool
+clipped_paste_fixture = |board, patch| match (
+    DenseGrid.paste_clipped(board, -1, -1, 2, patch),
+    DenseGrid.paste_clipped(board, 3, 2, 1, patch),
+    DenseGrid.paste_clipped(board, -1, -1, 1, patch),
+    DenseGrid.paste_clipped(board, -9223372036854775808, 0, 12, patch),
+    DenseGrid.paste_clipped(board, 0, 9223372036854775807, 12, patch),
+) {
+    (Ok(top_left), Ok(bottom_right), Err(OverCellBudget), Err(Outside), Err(Outside)) =>
+        DenseGrid.values(top_left) == [24, 25, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] and
+        DenseGrid.values(bottom_right) == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 20] and
+        DenseGrid.get(board, 0, 0) == Ok(0) and DenseGrid.get(patch, 2, 1) == Ok(25)
+    _ => Bool.False
+}
+expect clipped_paste_fixture(copy_fixture, clipped_patch)

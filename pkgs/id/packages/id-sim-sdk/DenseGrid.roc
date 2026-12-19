@@ -183,6 +183,49 @@ DenseGrid(a) := { columns : U64, rows : U64, cells : List(a) }.{
         }
     }
 
+    ## Paste the visible overlap of a signed patch origin. Fully offscreen
+    ## patches return Outside. Count only copied cells against max_changed.
+    ## Neither source nor destination is modified on refusal.
+    paste_clipped : DenseGrid(a), I64, I64, U64, DenseGrid(a) -> Try(DenseGrid(a), [OverCellBudget, Outside])
+    paste_clipped = |grid, x, y, max_changed, patch| {
+        match (clip_paste_axis(x, grid.columns, patch.columns), clip_paste_axis(y, grid.rows, patch.rows)) {
+            (Ok(visible_x), Ok(visible_y)) => {
+                width = visible_x.count
+                height = visible_y.count
+                if width * height > max_changed { Err(OverCellBudget) }
+                else {
+                    Ok(write_rows(grid, visible_x.destination, visible_y.destination, width, height, |row|
+                        List.take_first(List.drop_first(patch.cells, (visible_y.source + row) * patch.columns + visible_x.source), width)
+                    ))
+                }
+            }
+            _ => Err(Outside)
+        }
+    }
+
+    clip_paste_axis : I64, U64, U64 -> Try({ source : U64, destination : U64, count : U64 }, [Outside])
+    clip_paste_axis = |position, destination_size, source_size| {
+        if position < 0 {
+            # Check against the bounded patch extent before negating, so
+            # the minimum signed coordinate is rejected without overflow.
+            if position <= -U64.to_i64_wrap(source_size) { Err(Outside) }
+            else {
+                source = I64.to_u64_wrap(-position)
+                remaining = source_size - source
+                count = if remaining < destination_size { remaining } else { destination_size }
+                Ok({ source, destination: 0, count })
+            }
+        } else {
+            destination = I64.to_u64_wrap(position)
+            if destination >= destination_size { Err(Outside) }
+            else {
+                available = destination_size - destination
+                count = if source_size < available { source_size } else { available }
+                Ok({ source: 0, destination, count })
+            }
+        }
+    }
+
     write_rows = |grid, x, y, width, height, row_values| {
         first = y * grid.columns + x
         prefix = List.concat(List.with_capacity(List.len(grid.cells)), List.take_first(grid.cells, first))
