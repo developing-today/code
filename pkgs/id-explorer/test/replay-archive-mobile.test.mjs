@@ -18,7 +18,7 @@ test("Oracle: mobile Chromium replays an archived binary with a broken current b
       page?.close(); browser?.close();
       await chrome?.close();
       server?.close();
-      rmSync(stage, { recursive: true, force: true });
+      rmSync(stage, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     });
     const files = new Map();
     const requests = [];
