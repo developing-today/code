@@ -542,7 +542,11 @@ export function applyGrayscale(c) {
   } catch { /* readonly, throwing getter, or unsupported filter */ }
 }
 
-export const resolveSyncState = (entity, online) => entity?.syncState ?? (online ? 'live' : 'stale')
+// An old 'live' in a cached frame cannot make someone reachable.
+export function resolveSyncState(entity, online) {
+  if(entity?.syncState==='offline-authored*')return 'offline-authored*'
+  return !online||entity?.syncState==='stale'?'stale':'live'
+}
 
 export function formatReducedMotionIndicator(indicator) {
   if (!indicator || typeof indicator !== 'object') return ''

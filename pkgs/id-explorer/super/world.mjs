@@ -291,6 +291,10 @@ export function destination(p,t) {
   return from&&distance(p,from)<300 ? station(t.target,!!t.returning) : null
 }
 // Stamp wire syncState only for opted-in recipients without bloating socket attachments.
+// An accepted catch-up is a property of one movement event. The symbol
+// survives in-memory frame copies without entering legacy JSON or attachments.
+const bufferedPose=Symbol('bufferedPose')
+const stampPose=p=>({...p,syncState:p[bufferedPose]?'offline-authored*':'live'})
 function presence(a,withSync=false) {
   const base=Array.isArray(a.trip)?{...a.player,trip:a.trip}:{...a.player}
   return withSync?{...base,syncState:'live'}:base
@@ -922,13 +926,17 @@ export class SuperWorld {
   publish(packet,except,excluded,meta=null) {
     this.flushPoses()
     const data=JSON.stringify(packet)
+    let stamped
     for(const s of this.others(except)) {
       try {
         const a=s.deserializeAttachment()
         const p=a.player
         if(!p||excluded?.has(p.id))continue
         if(meta&&a.interest&&!matchesInterest(a.interest,packet.type,meta))continue
-        s.send(data)
+        if(packet.type==='pose'&&a.syncState===1){
+          stamped??=JSON.stringify({...packet,player:stampPose(packet.player)})
+          s.send(stamped)
+        }else s.send(data)
       } catch { /* peer closed */ }
     }
   }
@@ -966,7 +974,7 @@ export class SuperWorld {
         if(a.batch===1) {
           if(!a.interest){
             if(wantSync){
-              encodedSync??=JSON.stringify({type:'poses',players:players.map(p=>({...p,syncState:'live'}))})
+              encodedSync??=JSON.stringify({type:'poses',players:players.map(stampPose)})
               ws.send(encodedSync)
             }else{
               encodedRaw??=JSON.stringify({type:'poses',players})
@@ -978,7 +986,7 @@ export class SuperWorld {
             if(!group){
               const filtered=players.filter(q=>matchesInterest(a.interest,'pose',{pos:q,topic:'pose'}))
               const single=filtered.length&&filtered.every(q=>q.id===filtered[0].id)?filtered[0].id:null
-              const out=wantSync?filtered.map(p=>({...p,syncState:'live'})):filtered
+              const out=wantSync?filtered.map(stampPose):filtered
               group={data:filtered.length?JSON.stringify({type:'poses',players:out}):null,single}
               byGroup.set(sig,group)
             }
@@ -986,7 +994,7 @@ export class SuperWorld {
           }
         } else {
           const table=wantSync
-            ?(legacySync??=players.map(p=>JSON.stringify({type:'pose',player:{...p,syncState:'live'}})))
+            ?(legacySync??=players.map(p=>JSON.stringify({type:'pose',player:stampPose(p)})))
             :(legacyRaw??=players.map(player=>JSON.stringify({type:'pose',player})))
           for(let i=0;i<players.length;i++){
             const q=players[i]
@@ -1054,7 +1062,7 @@ export class SuperWorld {
         if(this.commits===group)this.commitPoses()
       },COMMIT_MS)
     }
-    this.commits.moves.set(ws,{a,payload:JSON.stringify(data)})
+    this.commits.moves.set(ws,{a,payload:JSON.stringify(data),catchUp:data.catchUp===true})
     if(this.commits.moves.size>=COMMIT_LIMIT)this.commitPoses()
     return true
   }
@@ -1095,14 +1103,14 @@ export class SuperWorld {
     const now=Date.now()
     const players=[]
     let maxActive=this.activeMoverCount(now)
-    for(const [ws,{a}] of live) {
+    for(const [ws,{a,catchUp}] of live) {
       let cur
       try{cur=ws.deserializeAttachment()}catch{continue}
       if(!cur?.player||cur.denied||ws.readyState!==1)continue
       try {ws.serializeAttachment(a)}
       catch {try{ws.close(1011,'Session failed')}catch{}}
       if(ws.readyState===1)send(ws,{type:'ack',x:a.player.x,y:a.player.y,n:a.n})
-      players.push({...a.player})
+      players.push(catchUp?{...a.player,[bufferedPose]:true}:{...a.player})
       const active=this.activeMoverCount(now,a.player.id)
       if(active>maxActive)maxActive=active
     }
@@ -1132,7 +1140,7 @@ export class SuperWorld {
       this.sql.exec('INSERT OR REPLACE INTO anchors VALUES(?,?,?,?,?)',p.id,p.x,p.y,a.n,a.time)
     })
     ws.serializeAttachment(a)
-    if(kind==='pose')this.queuePose(ws,p)
+    if(kind==='pose')this.queuePose(ws,data.catchUp?{...p,[bufferedPose]:true}:p)
     else {
       const proj=presence(a)
       this.publish({type:'pose',player:proj,at:a.trip?Date.now():undefined},ws,undefined,{pos:proj,topic:kind==='trip'?'trip':'pose'})
@@ -1823,7 +1831,9 @@ export class SuperWorld {
       p.view=ownsTurn(a.rally,this.state.rally?.value,p.id,now)
         ?snapshot(a.rally.state,a.rally.paused):''
     }
-    this.save(ws,a,'pose',{player:p,points:m.points.map(({x,y,n,ms})=>({x,y,n,ms}))})
+    // Advisory provenance only. The trace above must validate either way.
+    const catchUp=m.catchUp===true&&m.points.length>0
+    this.save(ws,a,'pose',{player:p,...(catchUp?{catchUp:true}:{}),points:m.points.map(({x,y,n,ms})=>({x,y,n,ms}))})
     if(refusal&&Number.isSafeInteger(m.seatRequest))
       send(ws,{type:'seat-denied',request:m.seatRequest,reason:refusal})
   }

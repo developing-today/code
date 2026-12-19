@@ -137,7 +137,7 @@ test('SQLite recovery oracle • two visitors, one revision, chat, restart, stal
   let world=new SuperWorld(ctx)
   const post=(s,m)=>world.webSocketMessage(s,JSON.stringify(m))
   const a=visitor('alpha'),b=visitor('beta')
-  const hi={type:'hi',key:'a'.repeat(36),name:'Row',id:'forged',avatar:{bad:true},face:-1,moving:true}
+  const hi={type:'hi',syncState:1,key:'a'.repeat(36),name:'Row',id:'forged',avatar:{bad:true},face:-1,moving:true}
   const changed=visitor('beta')
   await post(changed,{...hi,expected:'alpha'})
   assert.equal(changed.readyState,3)
@@ -149,6 +149,7 @@ test('SQLite recovery oracle • two visitors, one revision, chat, restart, stal
   assert.equal(a.packets[0].player.face,-1)
   assert.equal(a.packets[0].player.moving,true)
   assert.equal(b.packets[0].people[0].id,'alpha')
+  assert.equal(b.packets[0].people[0].syncState,'live')
   await post(a,{type:'edit',key:'fridge',rev:0,value:{open:true}})
   assert.equal(a.packets.at(-1).error,'Move closer to the fixture')
   const deck=Array.from({length:52},(_,i)=>i)
@@ -159,9 +160,13 @@ test('SQLite recovery oracle • two visitors, one revision, chat, restart, stal
   }))
   clock+=2000
   for(const ws of [a,b]) {
-    await post(ws,{type:'pose',points})
+    await post(ws,{type:'pose',points,catchUp:ws===a,syncState:'stale'})
     assert.equal(ws.packets.at(-1).n,12)
+    const observer=ws===a?b:a
+    assert.equal(observer.packets.at(-1).player.syncState,ws===a?'offline-authored*':'live')
   }
+  await post(a,{type:'pose',points:[],catchUp:true,syncState:'offline-authored*'})
+  assert.equal(b.packets.at(-1).player.syncState,'live')
   await post(a,{type:'edit',key:'cards',rev:0,value:{deck,index:1}})
   assert.equal(b.packets.at(-1).rev,1)
   await post(b,{type:'edit',key:'cards',rev:0,value:{deck,index:2}})
@@ -480,6 +485,7 @@ test('browser transport oracle • cached peers, observer teardown, offline trac
   assert.equal(sync.read('fridge').open,false)
   assert.equal(sync.online(),false)
   assert.equal(sync.people()[0].id,'other')
+  assert.equal(sync.people()[0].syncState,'stale')
   player.x+=400
   sync.pose()
   navigator.onLine=true
@@ -522,6 +528,7 @@ test('browser transport oracle • cached peers, observer teardown, offline trac
   assert.equal(sync.online(),false)
   assert.equal(sync.writable('cards'),false)
   ws.receive({type:'ack',...spawn,n:0})
+  assert.equal(ws.sent.at(-1).catchUp,true)
   const first=ws.sent.at(-1).points.at(-1)
   player.x+=2
   sync.pose()
@@ -529,6 +536,7 @@ test('browser transport oracle • cached peers, observer teardown, offline trac
   assert.equal(sync.validating(),true)
   assert.equal(sync.online(),false)
   const last=ws.sent.at(-1).points.at(-1)
+  assert.equal(ws.sent.at(-1).catchUp,true)
   assert.equal(last.x,player.x)
   assert.ok(last.n>first.n)
   ws.receive({type:'ack',...last})
@@ -542,6 +550,7 @@ test('browser transport oracle • cached peers, observer teardown, offline trac
   browser.dispatchEvent(new Event('offline'))
   assert.equal(sync.people()[0].trip,undefined)
   assert.equal(sync.people()[0].ride,undefined)
+  assert.equal(sync.people()[0].syncState,'stale')
 })
 
 test('rally lease oracle • only the active player scores, a timeout releases the same side',()=>{
