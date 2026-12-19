@@ -441,6 +441,9 @@ fn native_byte_count_matches_compact_json_for_all_value_kinds() {
             max_bytes: expected - 1,
             ..request
         };
-        assert_eq!(plan(&below, &observations, false).unwrap().items[0].status, Status::OverBudget);
+        assert_eq!(
+            plan(&below, &observations, false).unwrap().items[0].status,
+            id_native_shell::offline_working_set::Status::OverBudget
+        );
     }
 }
