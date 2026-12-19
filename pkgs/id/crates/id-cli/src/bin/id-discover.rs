@@ -52,7 +52,7 @@ enum Action {
         #[arg(long, conflicts_with = "dht", required_unless_present = "dht")]
         peer: Option<EndpointId>,
         /// Direct UDP address for the selected peer.
-        #[arg(long, requires = "peer")]
+        #[arg(long, requires = "peer", conflicts_with = "dht")]
         addr: Option<SocketAddr>,
         #[command(flatten)]
         transport: Transport,
