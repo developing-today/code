@@ -19,3 +19,5 @@ Multi-component ECS queries, scheduling, and host integration are out of scope.
 Use `ComponentWorld.put_rows` for a bounded atomic edit of one component column. Use live handles from the same world in increasing entity-ID order. A duplicate, stale handle, or capacity failure returns no partial world. The caller budget and 256-row SDK limit both apply.
 
 Use `get_wrapped_signed` or `wrapped_window_signed` if world or camera origins can go below zero. Each axis wraps independently and the viewport keeps the same caller-provided cell budget.
+
+Use `Kinematics.box_enclosure` for a dirty region or a coarse box containing two placements. It preserves exact endpoints and refuses inverted inputs; the enclosed region is not a collision verdict.

@@ -65,3 +65,22 @@ expect Kinematics.box_contains_point(point(-10, 8), point(-9, -8), point(9, 8)) 
 expect Kinematics.box_contains_point(point(3, -5), point(3, -5), point(3, -5)) == Ok(Bool.True)
 expect Kinematics.box_contains_point(point(2147483647, -2147483648), point(-2147483648, -2147483648), point(2147483647, 2147483647)) == Ok(Bool.True)
 expect Kinematics.box_contains_point(point(0, 0), point(-2, 5), point(2, 4)) == Err(InvalidBounds)
+
+encloses : Kinematics.Vec2, Kinematics.Vec2, Kinematics.Vec2, Kinematics.Vec2, I32, I32, I32, I32 -> Bool
+encloses = |a_lower, a_upper, b_lower, b_upper, x0, y0, x1, y1| match Kinematics.box_enclosure(a_lower, a_upper, b_lower, b_upper) {
+    Err(_) => Bool.False
+    Ok(box) => Fixed.to_raw(box.lower.x) == x0 and Fixed.to_raw(box.lower.y) == y0
+        and Fixed.to_raw(box.upper.x) == x1 and Fixed.to_raw(box.upper.y) == y1
+}
+
+expect encloses(point(-8, -2), point(-4, 1), point(7, -9), point(7, -9), -8, -9, 7, 1)
+expect encloses(point(7, -9), point(7, -9), point(-8, -2), point(-4, 1), -8, -9, 7, 1)
+expect encloses(point(-2147483648, 0), point(0, 2147483647), point(-1, -2147483648), point(2147483647, 1), -2147483648, -2147483648, 2147483647, 2147483647)
+expect encloses(point(3, 4), point(3, 4), point(3, 4), point(3, 4), 3, 4, 3, 4)
+expect match (
+    Kinematics.box_enclosure(point(1, 0), point(0, 1), point(0, 0), point(1, 1)),
+    Kinematics.box_enclosure(point(0, 0), point(1, 1), point(0, 1), point(1, 0)),
+) {
+    (Err(InvalidBounds), Err(InvalidBounds)) => Bool.True
+    _ => Bool.False
+}
