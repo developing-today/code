@@ -219,7 +219,7 @@ The sweep runs on the Worker's cron schedule (every six hours, per `wrangler.tom
 
 - Unknown-hash streaming uploads stage under `tmp_<id>` with `.receipt.json` sidecars (`staging/<jurisdiction>/<tier>/<stagingId>.receipt.json`, optional HMAC+etag binding) and promote after SHA-256 and byte-length verification across all streamed parts (calling `abort()` before `complete()` on mismatch).
 - Out-of-partition keys fail closed with `403 capability_wrong_partition`, oversized part counts fail with `413 object_too_large`, unsatisfiable byte ranges fail with `416 range_not_satisfiable`, and bindings lacking multipart methods fail with `501 multipart_unsupported`.
-- Server-side byte-range reads forward `R2GetOptions { range: { offset, length } }` and verify returned range metadata and byte length only — head sizes remain advisory pending Bao outboard sidecars (`#22901`, `#23062`), whereas full-object and non-range fallback reads verify SHA-256 against the content ID.
+- Server-side byte-range reads forward `R2GetOptions { range: { offset, length } }` and verify returned range metadata and exact byte length only (full-object SHA-256 verification on range reads awaits Bao outboard sidecars `#22901` / `#23062`). Separately, head sizes are advisory; full-object reads and legacy non-range fallback reads verify SHA-256 against the content ID on every serve.
 
 ## In-package surfaces that the front door does not route
 

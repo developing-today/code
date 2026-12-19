@@ -50,7 +50,7 @@ declared by explicit `[[bin]]` sections in their `Cargo.toml`
 
 - **The CLI** (`id`, from the root package). 47 top-level commands and
   214 leaf commands in the non-web profile (plus `login serve` with web
-  support; recounted from live Clap 2026-12-19, parser definitions in
+  support; recounted from Clap source on 2026-12-19, parser definitions in
   `crates/id-cli/src/cli/`). The 2026-12-03 recount found 230 distinct
   long flags by a balanced scan of every `#[arg(... long ...)]` field
   in `crates/id-cli/src/cli/*.rs`, test modules excluded: an explicit

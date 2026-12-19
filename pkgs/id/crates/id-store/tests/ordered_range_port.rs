@@ -1,7 +1,7 @@
 //! Two real, local backend witnesses for half-open binary ordered ranges.
 //! This is not a production storage port or a process-crash durability test.
 
-#![allow(clippy::unwrap_used, clippy::panic)]
+#![allow(clippy::unwrap_used)]
 
 use std::time::Duration;
 
@@ -132,6 +132,7 @@ fn sqlite_ordered_range_preserves_snapshot_and_abort() {
     assert_range_history(before, snapshot, fresh, sqlite_rows(&reopened));
 }
 
+#[allow(clippy::panic)]
 fn await_parent_stop(ready: &std::path::Path) -> ! {
     std::fs::write(ready, b"ready").unwrap();
     // The child exits even if a runner interrupts its parent.
@@ -141,6 +142,7 @@ fn await_parent_stop(ready: &std::path::Path) -> ! {
 
 #[test]
 #[ignore = "subprocess entry point; run by ordered_range_recovers_after_writer_process_stop"]
+#[allow(clippy::panic)]
 fn ordered_range_fixture_writer() {
     let path = std::path::PathBuf::from(std::env::var_os("ID_RANGE_FIXTURE_DB").unwrap());
     let ready = std::path::PathBuf::from(std::env::var_os("ID_RANGE_FIXTURE_READY").unwrap());
@@ -347,6 +349,19 @@ fn cold_wal_concurrent_readers_2_20_200() {
         let _ = child.kill();
         let status = child.wait().unwrap();
         assert!(published && !status.success(), "clients={clients}: writer must stop after commit");
+        let wal_path = scratch.path().join("cold-wal.sqlite-wal");
+        let wal_meta = std::fs::metadata(&wal_path);
+        assert!(
+            wal_meta.is_ok(),
+            "clients={clients}: cold -wal file missing at {}: {:?}",
+            wal_path.display(),
+            wal_meta.err()
+        );
+        let wal_len = wal_meta.unwrap().len();
+        assert!(
+            wal_len > 0,
+            "clients={clients}: expected non-empty cold -wal file, got {wal_len} bytes"
+        );
 
         let arm_start = Instant::now();
         let mut armed = Vec::with_capacity(clients);

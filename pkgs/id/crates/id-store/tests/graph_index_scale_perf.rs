@@ -16,6 +16,10 @@
 //! - `test_unavailable_and_corrupt_diagnostics_preserved_without_precheck`:
 //!   **reference** (expected `IndexError::Unavailable` / `UnsupportedSchema`
 //!   diagnostics on uninitialized and bad-schema databases).
+//! - `leading_graph_escape_and_prefix_boundary_cases`: **reference**
+//!   (in-memory `BTreeSet` and `GraphFrontier` model over `0x00`, `0xFF`,
+//!   alternating `0x00`/`0xFF`, and shared-31-byte-prefix graph IDs with empty,
+//!   truncated, and full-graph prefixes plus cross-graph tombstones).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
@@ -87,8 +91,8 @@ impl GraphReadPolicy for AllowSet {
 }
 
 /// Computes the exact analytical primary-4-table raw payload bytes per triple:
-/// `364 + 4*(s+p+o)` plus `0x00 -> 0x00 0xFF` tuple escaping inside `s, p, o`
-/// and fixed 32-byte `graph`/`record` fields (here all non-zero or exact count).
+/// `355 + 4*(s+p+o)` plus `0x00 -> 0x00 0xFF` tuple escaping inside `s, p, o`
+/// and fixed 32-byte `graph`/`record`/`row_digest` fields.
 fn raw_primary_payload_bytes(t: &IndexedTriple) -> usize {
     let enc_len = |b: &[u8]| b.len() + 3 + b.iter().filter(|&&x| x == 0).count();
     let g = enc_len(&t.graph);
@@ -104,7 +108,7 @@ fn raw_primary_payload_bytes(t: &IndexedTriple) -> usize {
         3
     };
     let spo_pos_osp = 3 * (g + s + p + o + r + idx_len);
-    let assertions_key = g + r + idx_len + enc_len(&[1u8; 32]);
+    let assertions_key = g + r + idx_len + enc_len(&ref_row_digest(t));
     let assertions_val = s + p + o;
     spo_pos_osp + assertions_key + assertions_val
 }
@@ -236,9 +240,33 @@ fn bench_graph_index_ingest_rebuild_and_cross_graph_retraction_scan() {
         append_idx.per_graph_frontier(&G_HOT).unwrap(),
         Some(hot_exp)
     );
+    let mut tomb_rebuild_exp = GraphFrontier::default();
+    for t in &tomb_triples {
+        tomb_rebuild_exp.count += 1;
+        xor_into(&mut tomb_rebuild_exp.digest, &ref_row_digest(t));
+        tomb_rebuild_exp.graph_epoch += 1;
+    }
+    for t in tomb_triples.iter().take(5) {
+        tomb_rebuild_exp.count -= 1;
+        xor_into(&mut tomb_rebuild_exp.digest, &ref_row_digest(t));
+        tomb_rebuild_exp.graph_epoch += 1;
+    }
+    // `commit_batch` applies retractions before triples in the same batch, so
+    // the 5 retracted rows never touch the frontier (same count/digest, epoch 95 vs 105).
+    let tomb_append_exp = GraphFrontier {
+        count: tomb_rebuild_exp.count,
+        digest: tomb_rebuild_exp.digest,
+        graph_epoch: (tomb_n - 5) as u64,
+    };
+    assert_eq!(tomb_rebuild_exp.count, (tomb_n - 5) as u64);
+    assert_eq!(tomb_rebuild_exp.graph_epoch, (tomb_n + 5) as u64);
     assert_eq!(
-        rebuild_idx.per_graph_frontier(&G_TOMB).unwrap().unwrap().count,
-        (tomb_n - 5) as u64
+        rebuild_idx.per_graph_frontier(&G_TOMB).unwrap(),
+        Some(tomb_rebuild_exp)
+    );
+    assert_eq!(
+        append_idx.per_graph_frontier(&G_TOMB).unwrap(),
+        Some(tomb_append_exp)
     );
 
     // 3. Repeated full scans of G_HOT (0 retractions) while G_TOMB holds 5 tombstones.
@@ -302,7 +330,7 @@ fn bench_graph_index_ingest_rebuild_and_cross_graph_retraction_scan() {
     let policy = AllowSet(BTreeSet::from([G_HOT]));
     let t_join = Instant::now();
     let mut join_rows = 0usize;
-    for _ in 0..20 {
+    for iter in 0..20 {
         let mut cursor = None;
         let mut total_this_run = 0usize;
         loop {
@@ -319,7 +347,11 @@ fn bench_graph_index_ingest_rebuild_and_cross_graph_retraction_scan() {
                 None => break,
             }
         }
-        join_rows = total_this_run;
+        if iter == 0 {
+            join_rows = total_this_run;
+        } else {
+            assert_eq!(total_this_run, join_rows, "join iteration {iter} count drifted");
+        }
     }
     let join_ms = t_join.elapsed().as_secs_f64() * 1000.0;
 
@@ -677,3 +709,135 @@ fn test_unavailable_and_corrupt_diagnostics_preserved_without_precheck() {
     assert!(matches!(bad.append([t]), Err(IndexError::UnsupportedSchema(99))));
     assert!(matches!(bad.commit_batch(IndexBatch::default(), IndexDurability::Immediate), Err(IndexError::UnsupportedSchema(99))));
 }
+
+/// Oracle: **reference** (exact in-memory `BTreeSet` and `GraphFrontier` model
+/// covering `0x00`/`0xFF`/alternating/shared-31-byte-prefix graph IDs, empty
+/// and truncated tuple prefixes in `seek_after`/`prefix_exists`, and
+/// cross-graph whole-record and per-assertion tombstones).
+#[test]
+fn leading_graph_escape_and_prefix_boundary_cases() {
+    let g_zero = [0x00_u8; 32];
+    let g_ff = [0xFF_u8; 32];
+    let mut g_alt = [0x00_u8; 32];
+    for (i, byte) in g_alt.iter_mut().enumerate() {
+        *byte = if i % 2 == 0 { 0x00 } else { 0xFF };
+    }
+    let mut g_pfx0 = [0x42_u8; 32];
+    g_pfx0[31] = 0x00;
+    let mut g_pfx1 = [0x42_u8; 32];
+    g_pfx1[31] = 0x01;
+    let edge_graphs = [g_zero, g_ff, g_alt, g_pfx0, g_pfx1];
+
+    let mut triples = Vec::new();
+    for (gi, &g) in edge_graphs.iter().enumerate() {
+        triples.push(make_triple(g, 1, 0, "s0", "p0", "o0"));
+        triples.push(make_triple(g, 2, 0, "s1", "p1", "o1"));
+        if gi % 2 == 0 {
+            triples.push(make_triple(g, 2, 1, "s2", "p2", "o2"));
+        }
+    }
+
+    let mut rrec = [0xAA_u8; 32];
+    let mut target_whole = [0x00_u8; 32];
+    target_whole[..8].copy_from_slice(&1_u64.to_be_bytes());
+    let mut target_one = [0x00_u8; 32];
+    target_one[..8].copy_from_slice(&2_u64.to_be_bytes());
+    // Retract whole record 1 in g_zero and assertion (2, 0) in g_pfx0;
+    // also emit a non-matching tombstone on g_alt for record 99.
+    let retractions = vec![
+        RetractionEntry::whole_record(g_zero, target_whole, rrec),
+        RetractionEntry::assertion(
+            g_pfx0,
+            AssertionKey {
+                record: target_one,
+                index: 0,
+            },
+            {
+                rrec[31] = 0xAB;
+                rrec
+            },
+        ),
+        RetractionEntry::whole_record(
+            g_alt,
+            [0x99_u8; 32],
+            {
+                rrec[31] = 0xAC;
+                rrec
+            },
+        ),
+    ];
+
+    let is_hidden = |t: &IndexedTriple| {
+        (t.graph == g_zero && t.key.record == target_whole)
+            || (t.graph == g_pfx0 && t.key.record == target_one && t.key.index == 0)
+    };
+
+    let scratch = tempfile::tempdir().unwrap();
+    let idx = GraphIndex::open(&scratch.path().join("escape-boundaries.redb")).unwrap();
+    idx.rebuild_all(IndexBatch {
+        triples: triples.clone(),
+        retractions,
+        ..IndexBatch::default()
+    })
+    .unwrap();
+    idx.verify_all().unwrap();
+
+    // Check full (count, digest, graph_epoch) frontier for every edge-case graph.
+    for g in edge_graphs {
+        let mut want_frontier = GraphFrontier::default();
+        for t in triples.iter().filter(|t| t.graph == g) {
+            want_frontier.count += 1;
+            xor_into(&mut want_frontier.digest, &ref_row_digest(t));
+            want_frontier.graph_epoch += 1;
+        }
+        for t in triples.iter().filter(|t| t.graph == g && is_hidden(t)) {
+            want_frontier.count -= 1;
+            xor_into(&mut want_frontier.digest, &ref_row_digest(t));
+            want_frontier.graph_epoch += 1;
+        }
+        assert_eq!(idx.per_graph_frontier(&g).unwrap(), Some(want_frontier));
+    }
+
+    let active_keys: BTreeSet<Vec<u8>> = triples
+        .iter()
+        .filter(|t| !is_hidden(t))
+        .map(|t| row_key(t, Order::Spo))
+        .collect();
+
+    let session = idx.open_read_session().unwrap();
+    let g_zero_pfx = TupleEncoder::new().bytes(&g_zero).build();
+    let g_alt_pfx = TupleEncoder::new().bytes(&g_alt).build();
+    let g_pfx0_pfx = TupleEncoder::new().bytes(&g_pfx0).build();
+    let g_pfx1_pfx = TupleEncoder::new().bytes(&g_pfx1).build();
+    let g_ff_pfx = TupleEncoder::new().bytes(&g_ff).build();
+    let shared_31_raw = TupleEncoder::new().bytes_prefix(&g_pfx0[..31]).build();
+    let probes: Vec<&[u8]> = vec![
+        b"",
+        &[0x01],
+        &g_zero_pfx[..10],
+        &g_zero_pfx[..g_zero_pfx.len() - 1],
+        &g_alt_pfx[..g_alt_pfx.len() - 2],
+        &shared_31_raw,
+        &g_zero_pfx,
+        &g_ff_pfx,
+        &g_alt_pfx,
+        &g_pfx0_pfx,
+        &g_pfx1_pfx,
+    ];
+    for pfx in probes {
+        let want: BTreeSet<Vec<u8>> = active_keys
+            .iter()
+            .filter(|k| k.starts_with(pfx))
+            .cloned()
+            .collect();
+        let (exists, _) = session.prefix_exists(Order::Spo, pfx).unwrap();
+        assert_eq!(exists, !want.is_empty(), "prefix_exists mismatch for len={}", pfx.len());
+        let (pairs, more, _) = session
+            .seek_after(Order::Spo, pfx, Bound::Included(pfx), ROW_CEILING)
+            .unwrap();
+        assert!(!more);
+        let got: BTreeSet<Vec<u8>> = pairs.iter().map(|(_, r)| row_key(r, Order::Spo)).collect();
+        assert_eq!(got, want, "seek_after mismatch for len={}", pfx.len());
+    }
+}
+
