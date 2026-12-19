@@ -1153,6 +1153,7 @@ mod tests {
         let mut admission = Admission::with_config(AdmissionConfig {
             posture: AdmissionPosture::Reviewed,
             response_hours: BTreeMap::from([(ReasonClass::Malware, 4)]),
+            trusted_tombstone_keys: BTreeSet::new(),
         });
         let (a, b) = (identity('a'), identity('b'));
         assert!(admission.is_pending(&a.content_hash));
@@ -1234,6 +1235,7 @@ mod tests {
         let json = serde_json::to_string(&AdmissionConfig {
             posture: AdmissionPosture::Reviewed,
             response_hours: BTreeMap::from([(ReasonClass::IllegalContent, 24)]),
+            trusted_tombstone_keys: BTreeSet::new(),
         })
         .unwrap();
         assert_eq!(

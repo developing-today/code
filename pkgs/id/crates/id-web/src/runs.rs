@@ -549,9 +549,13 @@ pub(crate) fn request_allowed(
     if config.remote_access.is_none() {
         return Err(RemoteDeny::NoPolicyConfigured);
     }
-    let proof = match headers.get(REMOTE_PROOF_HEADER) {
+    let mut proof_headers = headers.get_all(REMOTE_PROOF_HEADER).iter();
+    let proof = match proof_headers.next() {
         None => None,
         Some(value) => {
+            if proof_headers.next().is_some() {
+                return Err(RemoteDeny::MalformedProof);
+            }
             let raw = value.to_str().map_err(|_| RemoteDeny::MalformedProof)?;
             Some(RemoteProof::decode_header(raw).ok_or(RemoteDeny::MalformedProof)?)
         }

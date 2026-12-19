@@ -10,7 +10,7 @@
 use std::error::Error;
 
 use id_worlds::sandbox::{Sandbox, SandboxLimits};
-use id_worlds::world::WorldProgram;
+use id_worlds::world::{Participant, WorldEvent, WorldEventKind, WorldProgram};
 
 const ROC_COUNTER_WASM: &[u8] = include_bytes!("../../../examples/roc-counter/counter.wasm");
 const RUST_COUNTER_WASM: &[u8] = include_bytes!("../../../examples/rust-counter/counter.wasm");
@@ -29,8 +29,8 @@ struct Trace {
     after_inc_view: Vec<u8>,
     after_trimmed_inc_view: Vec<u8>,
     after_dec_view: Vec<u8>,
-    layout_30x3: Option<Vec<u8>>,
-    layout_20x3: Option<Vec<u8>>,
+    layout_30x3: Vec<u8>,
+    layout_20x3: Vec<u8>,
     records: Option<Vec<u8>>,
     wants: Option<Vec<u8>>,
     snapshot: Option<Vec<u8>>,
@@ -114,29 +114,44 @@ fn counter_twins_match_byte_for_byte_on_canonical_trace() -> Result<(), Box<dyn 
     assert_eq!(roc.wants.as_deref(), Some(b"{}".as_slice()));
     assert_eq!(roc.restored_view, roc.after_dec_view);
 
-    let layout_wide = roc
-        .layout_30x3
-        .as_deref()
-        .ok_or("missing layout_at(30, 3)")?;
-    let layout_narrow = roc
-        .layout_20x3
-        .as_deref()
-        .ok_or("missing layout_at(20, 3)")?;
+    let layout_wide = &roc.layout_30x3;
+    let layout_narrow = &roc.layout_20x3;
     assert!(std::str::from_utf8(layout_wide)?.contains("\"width\":30"));
     assert!(std::str::from_utf8(layout_narrow)?.contains("\"width\":20"));
 
     // Verify the WorldProgram trait surface matches across all three guests.
+    let viewer = Participant {
+        id: 1,
+        display_name: "tester".to_owned(),
+    };
+    let ev_inc = WorldEvent {
+        sequence: 1,
+        participant_id: 1,
+        kind: WorldEventKind::Input(b"inc".to_vec()),
+    };
+    let ev_trimmed_inc = WorldEvent {
+        sequence: 2,
+        participant_id: 1,
+        kind: WorldEventKind::Input(b"  inc \n".to_vec()),
+    };
     let mut program_snapshots = Vec::new();
     for (label, wasm) in MODULES {
         let sandbox = Sandbox::compile(wasm, SandboxLimits::default())?;
         let mut instance = sandbox.instantiate(7)?;
         let prog: &mut dyn WorldProgram = &mut instance;
-        prog.update(1, b"inc")?;
-        prog.update(1, b"  inc \n")?;
-        let view = prog.view()?;
-        let snap = prog.snapshot()?.ok_or(format!("{label}: missing snapshot"))?;
-        assert_eq!(view, roc.after_dec_view, "{label}: WorldProgram::view mismatch");
-        program_snapshots.push((label, *blake3::hash(&snap).as_bytes()));
+        prog.update(&ev_inc)?;
+        prog.update(&ev_trimmed_inc)?;
+        let view = prog.view(&viewer)?.ok_or(format!("{label}: missing view"))?;
+        let snap = prog
+            .snapshot()?
+            .ok_or(format!("{label}: missing snapshot"))?;
+        assert_eq!(
+            view.as_bytes(),
+            roc.after_trimmed_inc_view.as_slice(),
+            "{label}: WorldProgram::view mismatch"
+        );
+        assert_eq!(snap, "2", "{label}: WorldProgram::snapshot mismatch");
+        program_snapshots.push((label, *blake3::hash(snap.as_bytes()).as_bytes()));
     }
     assert_eq!(program_snapshots[0].1, program_snapshots[1].1);
     assert_eq!(program_snapshots[0].1, program_snapshots[2].1);

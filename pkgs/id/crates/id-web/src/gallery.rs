@@ -696,10 +696,12 @@ mod tests {
         use id_worlds::program_gallery_admission::{ProgramTombstone, TombstoneRole};
         use id_worlds::world_session::encode_hex;
 
-        let author = alice();
-        let chess = bundle("chess", 1, &["board"], &author);
+        let author = SigningKey::from_bytes(&[7; 32]);
+        let chess = bundle("chess", 1, "The classic board game.", &["board"]);
         let hash = chess.manifest().content_hash.clone();
-        let (app, gallery) = router();
+        let dir = tempfile::tempdir().unwrap();
+        let gallery = Arc::new(RwLock::new(Gallery::open_dir(dir.path(), AdmitAll).unwrap()));
+        let app = app(Some(gallery.clone()));
         gallery
             .write()
             .unwrap()

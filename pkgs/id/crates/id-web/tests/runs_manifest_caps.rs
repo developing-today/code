@@ -384,6 +384,21 @@ async fn remote_access_fails_closed_without_policy_and_enforces_proof_rules()
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(body["code"], "malformed_proof");
 
+    // Duplicate X-Id-Remote-Proof headers must be rejected to avoid smuggling.
+    let dup_req = make_request(
+        "GET",
+        "/v1/apps/notes/manifest",
+        Some(remote_addr()),
+        &[
+            (REMOTE_PROOF_HEADER, &valid_runs),
+            (REMOTE_PROOF_HEADER, &sessions_only),
+        ],
+        None,
+    )?;
+    let (status, body) = send(router.clone(), dup_req).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body["code"], "malformed_proof");
+
     // Presentation asset route (presentation::app_manifest) also fails closed without proof.
     let asset_req = make_request(
         "GET",

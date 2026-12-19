@@ -562,11 +562,13 @@ impl Gallery {
     ) -> Result<bool, TombstoneError> {
         let trusted = self.admission.config().trusted_tombstone_keys.clone();
         let parsed = signed.verify_authorized(&trusted)?;
-        let updated = self.tombstones.apply(signed, &trusted)?;
+        let mut next = self.tombstones.clone();
+        let updated = next.apply(signed, &trusted)?;
         if updated {
             if let Some(dir) = self.operator_dir() {
-                self.tombstones.save(&dir)?;
+                next.save(&dir)?;
             }
+            self.tombstones = next;
             self.index.remove(&parsed.record.content_hash);
         }
         Ok(updated)
@@ -576,11 +578,13 @@ impl Gallery {
     /// persisting atomically and rebuilding the index when anything changed.
     pub fn sync_tombstones(&mut self, other: &TombstoneSet) -> Result<usize, TombstoneError> {
         let trusted = self.admission.config().trusted_tombstone_keys.clone();
-        let changed = self.tombstones.merge(other, &trusted)?;
+        let mut next = self.tombstones.clone();
+        let changed = next.merge(other, &trusted)?;
         if changed > 0 {
             if let Some(dir) = self.operator_dir() {
-                self.tombstones.save(&dir)?;
+                next.save(&dir)?;
             }
+            self.tombstones = next;
             self.rebuild_index();
         }
         Ok(changed)
