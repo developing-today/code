@@ -272,3 +272,25 @@ expect match DenseGrid.filled(1, 1, 1, "only tile") {
     Err(_) => Bool.False
     Ok(grid) => DenseGrid.get_wrapped(grid, 18446744073709551615, 17) == Ok("only tile")
 }
+
+# Compare a one-column stripe at the right edge and a whole-map replacement
+# with independent expected row-major values, without consuming the source.
+expect match (
+    DenseGrid.fill_rectangle(copy_fixture, 3, 0, 1, 3, 3, 77),
+    DenseGrid.fill_rectangle(copy_fixture, 0, 0, 4, 3, 12, 55),
+) {
+    (Ok(stripe), Ok(whole)) =>
+        DenseGrid.values(stripe) == [0, 1, 2, 77, 4, 5, 6, 77, 8, 9, 10, 77]
+        and DenseGrid.values(whole) == [55, 55, 55, 55, 55, 55, 55, 55, 55, 55, 55, 55]
+        and DenseGrid.get(copy_fixture, 3, 2) == Ok(11)
+    _ => Bool.False
+}
+
+expect {
+    patch = DenseGrid.filled(2, 2, 4, 99) ?? crash "exact fill oracle"
+    match (DenseGrid.fill_rectangle(copy_fixture, 1, 1, 2, 2, 4, 99), DenseGrid.paste(copy_fixture, 1, 1, 4, patch)) {
+        (Ok(filled), Ok(pasted)) => DenseGrid.values(filled) == DenseGrid.values(pasted)
+            and DenseGrid.values(filled) == [0, 1, 2, 3, 4, 99, 99, 7, 8, 99, 99, 11]
+        _ => Bool.False
+    }
+}
