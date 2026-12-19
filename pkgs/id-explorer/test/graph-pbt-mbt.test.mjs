@@ -2206,3 +2206,108 @@ test("M2c Iteration 5 regressions: cross-upload blob_chunks clobber/R2 retention
     assert.equal(bucket.store.has("public/v1/" + digest(new Uint8Array([0xaa, i]))), true, `A5: leased chunk ${i} must stay in R2`);
   }
 });
+
+test("FTS5 room-indexed dense-term adaptive recency pagination, zero-dup triggers, and legacy upgrade (#27755)", async (t) => {
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  const db = makeD1Adapter(sqlite);
+  const bucket = makeR2Mock();
+  const actorA = "u-" + "a".repeat(64);
+  const actorB = "u-" + "b".repeat(64);
+  await searchGraph(db, "warm");
+
+  // Seed 90 dense matches in room="maps" (> DENSE_FTS_THRESHOLD=64) + 80 decoys in room="forum".
+  const mapsIds = [];
+  for (let i = 0; i < 90; i++) {
+    const bytes = utf8.encode(`quantum dense maps item ${i}`);
+    const f = { kind: "file", format: "text", label: "maps-" + i, size: bytes.length, hash: digest(bytes), sources: [] };
+    const oid = descriptor(f);
+    await putChunkedPack(db, bucket, { objects: new Map([[oid, f]]), blobs: new Map([[f.hash, bytes]]) }, {
+      actor: actorA, created: 1000 + i, room: "maps",
+    });
+    mapsIds.push(oid);
+  }
+  for (let i = 0; i < 80; i++) {
+    const bytes = utf8.encode(`quantum dense forum decoy ${i}`);
+    const f = { kind: "file", format: "text", label: "forum-" + i, size: bytes.length, hash: digest(bytes), sources: [] };
+    const oid = descriptor(f);
+    await putChunkedPack(db, bucket, { objects: new Map([[oid, f]]), blobs: new Map([[f.hash, bytes]]) }, {
+      actor: actorA, created: 2000 + i, room: "forum",
+    });
+  }
+
+  // Repost mapsIds[0] into room="maps-2" and again in room="maps" by actorB; objects_fts must keep exactly 1 row per object.
+  const sharedObj = JSON.parse(sqlite.prepare("SELECT body FROM objects WHERE id = ?").get(mapsIds[0]).body);
+  const sharedBytes = utf8.encode("quantum dense maps item 0");
+  await putChunkedPack(db, bucket, { objects: new Map([[mapsIds[0], sharedObj]]), blobs: new Map([[sharedObj.hash, sharedBytes]]) }, {
+    actor: actorB, created: 3000, room: "maps",
+  });
+  await putChunkedPack(db, bucket, { objects: new Map([[mapsIds[0], sharedObj]]), blobs: new Map([[sharedObj.hash, sharedBytes]]) }, {
+    actor: actorA, created: 3001, room: "maps-2",
+  });
+  const totalObjects = sqlite.prepare("SELECT count(*) AS n FROM objects").get().n;
+  const totalFts = sqlite.prepare("SELECT count(*) AS n FROM objects_fts").get().n;
+  assert.equal(totalFts, totalObjects, "objects_fts must stay strictly 1 row per object (0 duplicates)");
+
+  // Default adaptive mode detects dense room term (>64 hits), avoids BM25, and paginates all 90 items cleanly in reverse seq order.
+  const collected = [];
+  let cursor = null;
+  let pages = 0;
+  do {
+    const page = await searchGraph(db, "quantum", { room: "maps", limit: 20, cursor });
+    if (page.next != null) {
+      assert.ok(page.next.startsWith("recent:"), `Expected adaptive dense recent: cursor, got ${page.next}`);
+    }
+    collected.push(...page.items.map((x) => x.id));
+    cursor = page.next;
+    pages++;
+  } while (cursor);
+  assert.equal(pages, 5);
+  assert.equal(collected.length, 90);
+  assert.deepEqual(collected, [...mapsIds].reverse());
+
+  // Dense prefix query ("quant" -> 0 exact hits, 90 prefix hits) uses recentp: cursor and returns all 90 items.
+  const prefixCollected = [];
+  let pCursor = null;
+  do {
+    const page = await searchGraph(db, "quant", { room: "maps", limit: 25, cursor: pCursor });
+    if (page.next != null) {
+      assert.ok(page.next.startsWith("recentp:"), `Expected dense prefix recentp: cursor, got ${page.next}`);
+    }
+    prefixCollected.push(...page.items.map((x) => x.id));
+    pCursor = page.next;
+  } while (pCursor);
+  assert.deepEqual(prefixCollected, [...mapsIds].reverse());
+
+  // Multi-room shared object appears in maps-2 without pulling any other maps posts.
+  const maps2Res = await searchGraph(db, "quantum", { room: "maps-2", limit: 10 });
+  assert.deepEqual(maps2Res.items.map((x) => x.id), [mapsIds[0]]);
+
+  // Strict cursor and sort validation (400 on malformed recent:/recentp: or mismatched sort+cursor).
+  for (const bad of ["recent: 5", "recent:+5", "recent:0", "recentp:-1", "recentp:abc"]) {
+    await assert.rejects(() => searchGraph(db, "quantum", { room: "maps", cursor: bad }), (e) => e.status === 400);
+  }
+  await assert.rejects(() => searchGraph(db, "quantum", { room: "maps", sort: "bogus" }), (e) => e.status === 400);
+  await assert.rejects(() => searchGraph(db, "quantum", { room: "maps", sort: "relevance", cursor: "recent:10" }), (e) => e.status === 400);
+  await assert.rejects(() => searchGraph(db, "quantum", { room: "maps", sort: "recent", cursor: "-1.25:10" }), (e) => e.status === 400);
+
+  // Legacy 3-column objects_fts on a small DB upgrades seamlessly to room_tok on init().
+  const legacySql = new DatabaseSync(":memory:");
+  t.after(() => legacySql.close());
+  legacySql.exec(`
+    CREATE TABLE objects(seq INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, body TEXT NOT NULL, hash TEXT, src TEXT, dst TEXT, symmetric INTEGER, subject TEXT, actor TEXT NOT NULL, created INTEGER NOT NULL);
+    CREATE TABLE blobs(hash TEXT PRIMARY KEY, size INTEGER NOT NULL, data BLOB);
+    CREATE TABLE events(seq INTEGER PRIMARY KEY, room TEXT NOT NULL, id TEXT NOT NULL, actor TEXT NOT NULL, created INTEGER NOT NULL, reply TEXT, UNIQUE(room,id,actor));
+    CREATE TABLE post_context(seq INTEGER PRIMARY KEY, target TEXT, category TEXT, quote_id TEXT, image TEXT, preview TEXT);
+    CREATE VIRTUAL TABLE objects_fts USING fts5(oid UNINDEXED, body, preview);
+    INSERT INTO objects(seq,id,body,actor,created) VALUES (1, 'content/raw-blake3-256.' || printf('%064x', 1), '{"kind":"file","format":"text","label":"legacy quantum"}', 'u-1', 100);
+    INSERT INTO events(seq,room,id,actor,created) VALUES (1, 'maps', 'content/raw-blake3-256.' || printf('%064x', 1), 'u-1', 100);
+    INSERT INTO objects_fts(oid,body,preview) VALUES ('content/raw-blake3-256.' || printf('%064x', 1), '{"kind":"file","format":"text","label":"legacy quantum"}', '');
+  `);
+  const legacyDb = makeD1Adapter(legacySql);
+  const upgraded = await searchGraph(legacyDb, "quantum", { room: "maps", limit: 10 });
+  assert.equal(upgraded.items.length, 1);
+  const cols = legacySql.prepare("PRAGMA table_info(objects_fts)").all().map((c) => c.name);
+  assert.ok(cols.includes("room_tok"), "Small legacy 3-column objects_fts should auto-upgrade to include room_tok");
+});
+
