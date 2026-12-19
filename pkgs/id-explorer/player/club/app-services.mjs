@@ -1,5 +1,6 @@
 // Host policy. No guest code, ambient fetch, storage or DOM at import time.
 // A new score adapter must describe a *terminal* outcome, not a round win.
+import { previewScoreRun, scoreEvidenceDigest, verifyScoreReceipt } from "./score-proof.mjs";
 import { hasOverride } from "../../community/target.mjs";
 
 function yachtComplete(record) {
@@ -76,13 +77,48 @@ function wireAction(message) {
   }
 }
 
+function verificationError(status) {
+  switch (status) {
+    case "divergent": return "Replay diverged. No verified result.";
+    case "ineligible_practice": return "Practice run. No verified result.";
+    case "build_mismatch": return "Original build unavailable.";
+    case "missing_evidence": return "Missing replay evidence.";
+    case "partial_budget": return "The replay exceeded the verification limit.";
+    case "issuer_unavailable": return "Receipt signing unavailable.";
+    case "unsupported": return "The host cannot verify this game.";
+  }
+}
+
 // Inject a transport only in the online host. Discussion links open a
 // dedicated composer. Viewing a game never writes a score or chat message.
 export function createAppServices({ id, hosted = false, params = new URLSearchParams(),
-  request, active = () => true }) {
+  request, canonicalRunJson, active = () => true }) {
   const online = hosted === true && typeof request === "function" &&
     /^[a-z0-9][a-z0-9_-]{0,47}$/.test(id) && !hasOverride(params);
   const available = () => online && active();
+  async function send(url,body,viewer) {
+    if (!available()) throw Error("Online scorebook unavailable.");
+    const response=await request(url,{
+      cache:"no-store", mode:"same-origin", credentials:"same-origin", redirect:"error", referrerPolicy:"no-referrer",
+      ...(body ? {method:"POST",headers:{"Content-Type":"application/json","x-id-viewer":viewer},
+        body:JSON.stringify(body)} : {}),
+    });
+    if (!available()) throw Error("Reopen the game to view standings.");
+    if (!response.ok) {
+      const data=await response.json().catch(()=>({}));
+      throw Error(verificationError(data.status) || "Scorebook request failed ("+response.status+").");
+    }
+    return response.json();
+  }
+  async function matches(receipt,runId,viewer,keys) {
+    return !!receipt && receipt.appId===id && receipt.playerId===viewer && typeof viewer==="string" &&
+      typeof runId==="string" && /^[a-zA-Z0-9_-]{8,128}$/.test(runId) && runId===receipt.runId &&
+      receipt.metric==="points" && ["replay","live"].includes(receipt.mode) && validPoints(id,receipt.score) &&
+      ![receipt.buildSha256,receipt.validatorSha256].some(x=>typeof x!=="string" || !/^[a-f0-9]{64}$/.test(x)) &&
+      Number.isSafeInteger(receipt.receivedAt) && receipt.receivedAt>0 && receipt.receivedAt<=8640000000000000 &&
+      Number.isSafeInteger(receipt.elapsedMs) && receipt.elapsedMs>=0 &&
+      await verifyScoreReceipt(receipt,keys,canonicalRunJson);
+  }
   return {
     get online() { return available(); },
     discussions() {
@@ -90,6 +126,48 @@ export function createAppServices({ id, hosted = false, params = new URLSearchPa
       return [["irc","Live chat"],["phpbb","Forum"]].map(([app,label]) => ({
         label, href:"/try/player/?" + new URLSearchParams({ app, room:id }),
       }));
+    },
+    async verifiedStandings(friends=false) {
+      const query=new URLSearchParams({scope:id,cohort:"all",filter:friends?"friends":"global",trust:"verified_tier"});
+      const board=await send("/try/league/api?"+query);
+      if (board.format!=="id.leaderboard/v1" || board.scope!==id || board.disabled || !Array.isArray(board.rows))
+        throw Error("Verified standings unavailable on this host.");
+      const keys=await send("/.well-known/id-run-keys.json").catch(()=>null);
+      const supported=keys?.issuer==="https://id-launchpad.developing-today.workers.dev" &&
+        Array.isArray(keys.keys) && keys.keys.length>0 && typeof canonicalRunJson==="function" && !!globalThis.crypto?.subtle;
+      const rows=[];
+      if (supported) {
+        const checked=await Promise.all(board.rows.slice(0,100).map(async row=>
+          row?.trust===(row?.receipt?.mode==="live"?"audited":"verified") && !row.adjusted && !row.nextTickAssisted &&
+          row.score===row.receipt?.score && await matches(row.receipt,row.runId,row.playerId,keys)));
+        checked.forEach((ok,i)=>{ if (ok) rows.push(board.rows[i]); });
+      }
+      return {rows,viewer:board.viewer,supported,hidden:board.rows.length-rows.length};
+    },
+    async review(bundle,viewer,replicate=false) {
+      if (!available()) throw Error("Online publication unavailable.");
+      const proof=await previewScoreRun(id,bundle,viewer,replicate,canonicalRunJson);
+      // Send the immutable JSON the player saw, never re-read the guest,
+      // local history or mutable profile after the confirmation gesture.
+      const json=JSON.stringify(proof);
+      return {json,async publish() {
+        const {header,frames}=JSON.parse(json), {runId}=header;
+        const path="/try/runs/"+encodeURIComponent(runId);
+        await send("/try/runs/start",header,viewer);
+        for (let i=0;i<frames.length;i+=64) await send(path+"/frames",{frames:frames.slice(i,i+64)},viewer);
+        const result=await send(path+"/verify",{},viewer);
+        const receipt=result.receipt ?? result.run?.receipt;
+        if (!receipt) {
+          const status=result.status ?? result.verification?.status ?? result.run?.status;
+          throw Error(verificationError(status) ||
+            "No verified result. The run is unsupported, incomplete or ineligible.");
+        }
+        const keys=await send("/.well-known/id-run-keys.json");
+        if (!await matches(receipt,runId,viewer,keys) || receipt.buildSha256!==header.buildSha256 ||
+            receipt.mode!=="replay" || receipt.evidenceSha256!==await scoreEvidenceDigest({header,frames},canonicalRunJson))
+          throw Error("Could not authenticate the replay receipt.");
+        return receipt;
+      }};
     },
     async standings(level, friends = false, action) {
       if (!available()) throw Error("Public standings are unavailable in this session.");
