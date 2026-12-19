@@ -247,9 +247,29 @@ class Conformance(unittest.TestCase):
                     self.assertEqual(output.getvalue(), "")
                     self.assertEqual(
                         errors.getvalue().strip(),
-                        "conformance JSON evidence is nested too deeply",
+                        f"{str(receipt)!r}: conformance JSON evidence is nested too deeply",
                     )
                     source.assert_not_called()
+
+    def test_combine_names_the_unreadable_evidence_input(self):
+        data, _ = self.record()
+        with TemporaryDirectory() as tmp:
+            first = Path(tmp) / "good evidence.json"
+            second = Path(tmp) / "damaged evidence.json"
+            first.write_text(json.dumps(data), encoding="utf-8")
+            second.write_text("{", encoding="utf-8")
+            with (
+                patch("roc_package_conformance.identity", return_value=SOURCE),
+                patch("roc_package_conformance.base_rows", side_effect=lambda _: iter(ROWS)),
+                patch("roc_package_conformance.generate") as capture,
+                redirect_stdout(StringIO()) as output,
+                redirect_stderr(StringIO()) as errors,
+            ):
+                self.assertEqual(main(["combine", str(first), str(second)]), 2)
+            capture.assert_not_called()
+            self.assertEqual(output.getvalue(), "")
+            self.assertTrue(errors.getvalue().startswith(f"{str(second)!r}: "))
+            self.assertNotIn(first.name, errors.getvalue())
 
     def test_check_requires_exact_record_and_nullable_package_fields(self):
         data, _ = self.record()
