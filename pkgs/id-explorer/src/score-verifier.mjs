@@ -2,24 +2,13 @@
 // Untrusted evidence and the legacy replay verifier never supply executable code.
 import { canonicalRunJson, sha256HexSync, verifyRunTranscript } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
 import { WebWasmApp } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
-import { hasSoloBoard, soloPoints, validPoints } from "../player/club/app-services.mjs";
+export { terminalPoints } from "../player/club/app-services.mjs";
+import { hasSoloBoard, scoreSimulation } from "../player/club/app-services.mjs";
 import { publicScoreRun } from "../player/club/score-proof.mjs";
 
 const digest = value => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
 const hash = data => sha256HexSync(canonicalRunJson(data));
 export const scoreGame = id => id === "pacifism" || hasSoloBoard(id);
-
-export function terminalPoints(id, record, settings) {
-  if (id !== "pacifism") return soloPoints(id, record);
-  const result = record?.app_result;
-  return result?.app_id === id && result.outcome === "game_over" && record.phase === "lost" &&
-    result.result_kind === "score" && result.players?.length === 1 && result.players[0] === "pilot" &&
-    record.score === result.score &&
-    ["pacifism", "shepard"].includes(record.mode) && ["classic", "safe"].includes(record.initial?.walls) &&
-    record.initial.walls === settings.walls && record.initial.curve === settings.curve &&
-    (settings.curve === undefined || settings.curve === "ramp-v1") && validPoints(id, result.score)
-    ? result.score : null;
-}
 
 // Rotate the challenge inside the same SQLite transaction as each contiguous
 // batch. A missed window or missing challenge permanently ends live candidacy.
@@ -77,10 +66,8 @@ export async function verifyScore(bundle, env, context = null) {
   });
   if (!replay.ok) return reject("divergent", 422, { reason: replay.status });
   if (!replay.verified || !replay.ended || replay.status !== "verified") return reject(replay.status);
-  const score = terminalPoints(id, replay.records, header.settings);
-  if (score === null || !replay.updates || replay.nextTickAssisted || replay.settingsChanged ||
-      replay.restarted || replay.rounds !== 1 || !digest(replay.finalStateHash))
-    return reject("ineligible_practice", 200, { replayed: true });
+  const score = scoreSimulation(header, replay);
+  if (score === null) return reject("ineligible_practice", 200, { replayed: true });
   if (!context || !env.RUN_ISSUER || !env.signRunReceipt) return reject("issuer_unavailable", 200, { replayed: true });
 
   const { owner, witness, receivedAt } = context;
