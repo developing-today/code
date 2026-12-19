@@ -57,6 +57,7 @@ export const ROOM_REFUSAL_LABELS=Object.freeze({
   place_deleted:'This room was deleted by its owner.',
   place_inactive:'This room is currently closed.',
   place_transferred:'This room was transferred to a new owner.',
+  place_rollback:'This room transfer was rolled back. Please reconnect.',
   npc_forbidden:'Automated accounts cannot enter private rooms.',
   role_denied:'Access denied for your current role.',
 })

@@ -76,6 +76,7 @@ export function directory(sql,request,opts={}){
     if(existing?.status==='transferred')return DENIED_RESPONSE()
     if(actor===owner){
       if(!existing){
+        if(request.headers.get('X-Super-Check-Only')==='1')return DENIED_RESPONSE()
         const total=[...sql.exec("SELECT count(*) AS n FROM places WHERE status!='transferred'")][0].n
         if(total>=quota)return new Response('Place quota reached',{status:507})
         sql.exec("INSERT INTO places(owner,created_at,updated_at,status,rev,deleted_at,name) VALUES(?,?,?,'active',0,NULL,'Side room')",owner,now,now)
