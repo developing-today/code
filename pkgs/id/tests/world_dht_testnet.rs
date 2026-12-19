@@ -281,7 +281,10 @@ async fn test_public_directory_local_mainline_and_live_probe() {
     use id::dht::directory::{self, Directory};
     use id::world_dht::Network;
     let testnet = Testnet::new(3).await.unwrap();
-    let (index, _handle) = testnet_address_index(&testnet).await;
+    // Use the production exact-bind service and the upstream Mainline clients.
+    let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let index = socket.local_addr().unwrap().to_string().parse().unwrap();
+    let index_service = tokio::spawn(id::world_dht::index::serve(socket));
     let seeds = testnet
         .bootstrap
         .iter()
@@ -387,6 +390,7 @@ async fn test_public_directory_local_mainline_and_live_probe() {
         .unwrap();
     assert_eq!(evidence.trust, Trust::Pinned);
     assert_eq!(fresh.get(&object, false).unwrap().1, FIXTURE.as_bytes());
+    index_service.abort();
     second.shutdown().await.unwrap();
     router.shutdown().await.unwrap();
     client.close().await;

@@ -113,7 +113,15 @@ impl Directory {
         );
         #[cfg(feature = "dht")]
         let announcements = if dht {
-            Some(self.publish(key, &network()?).await?)
+            // Validate configuration now, but never put a DHT request on
+            // the router startup path. The task owns all initialization.
+            let network = network()?;
+            let key = key.clone();
+            let services = self.services.clone();
+            Some(tokio::spawn(async move {
+                let publisher = retry_bootstrap(|| network.announcer(key.clone())).await;
+                register(publisher, &services)
+            }))
         } else {
             None
         };
@@ -139,10 +147,59 @@ impl Directory {
         key: &SecretKey,
         network: &crate::world_dht::Network,
     ) -> Result<crate::world_dht::WorldAnnouncer> {
-        let mut publisher = timeout(DEADLINE, network.announcer(key.clone())).await??;
-        let policy = super::DhtPolicy::from_worlds(self.services.iter().cloned());
-        publisher.sync(&policy, &self.services, |s| self.services.contains(s));
-        Ok(publisher)
+        let publisher = timeout(BOOTSTRAP, network.announcer(key.clone())).await??;
+        Ok(register(publisher, &self.services))
+    }
+}
+
+#[cfg(feature = "dht")]
+fn register(
+    mut publisher: crate::world_dht::WorldAnnouncer,
+    services: &BTreeSet<String>,
+) -> crate::world_dht::WorldAnnouncer {
+    let policy = super::DhtPolicy::from_worlds(services.iter().cloned());
+    publisher.sync(&policy, services, |s| services.contains(s));
+    publisher
+}
+
+// n0 can spend thirty seconds resolving its signed UDP address-index list.
+// Network bootstrap and an individual live probe have different deadlines.
+#[cfg(feature = "dht")]
+const BOOTSTRAP: Duration = Duration::from_secs(60);
+
+#[cfg(feature = "dht")]
+async fn retry_bootstrap<T, F, Fut>(mut start: F) -> T
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<T>>,
+{
+    let mut backoff = 5;
+    loop {
+        let error = match timeout(BOOTSTRAP, start()).await {
+            Ok(Ok(value)) => {
+                eprintln!("Mainline service index initialized");
+                return value;
+            }
+            Ok(Err(error)) => error,
+            Err(_) => anyhow::anyhow!("address-index bootstrap timed out"),
+        };
+        eprintln!("Mainline unavailable ({error}), retrying in {backoff}s");
+        tokio::time::sleep(Duration::from_secs(backoff)).await;
+        backoff = (backoff * 2).min(60);
+    }
+}
+
+/// Initialize the reader. Watch mode tolerates offline startup, whereas a
+/// one-shot request returns the failure and never changes its destination.
+#[cfg(feature = "dht")]
+pub async fn reader(watch: bool) -> Result<crate::world_dht::WorldResolver> {
+    let network = network()?;
+    if watch {
+        Ok(retry_bootstrap(|| network.resolver()).await)
+    } else {
+        timeout(BOOTSTRAP, network.resolver())
+            .await
+            .context("Mainline service index timed out")?
     }
 }
 
@@ -173,7 +230,18 @@ impl ProtocolHandler for Directory {
 #[derive(Debug, Default)]
 pub struct Announcements {
     #[cfg(feature = "dht")]
-    _publisher: Option<crate::world_dht::WorldAnnouncer>,
+    // The completed task retains its return value (the publisher) until
+    // this guard is dropped. A cancelled startup must never be detached.
+    _publisher: Option<tokio::task::JoinHandle<crate::world_dht::WorldAnnouncer>>,
+}
+
+#[cfg(feature = "dht")]
+impl Drop for Announcements {
+    fn drop(&mut self) {
+        if let Some(task) = self._publisher.take() {
+            task.abort();
+        }
+    }
 }
 
 /// Install a directory only when an operator explicitly requested one.
@@ -328,7 +396,7 @@ pub fn read_only_lookup(builder: Builder) -> Builder {
 #[cfg(feature = "dht")]
 pub async fn candidates(service: &str) -> Result<Vec<iroh::EndpointId>> {
     validate(service)?;
-    let resolver = timeout(DEADLINE, network()?.resolver()).await??;
+    let resolver = reader(false).await?;
     resolver.resolve_bounded(service, DEADLINE, MAX_PEERS).await
 }
 
@@ -363,6 +431,49 @@ mod tests {
             let private = format!("private:{name}");
             prop_assert!(validate(&private).is_err());
         }
+    }
+
+    // Oracle: a stuck lookup, then an immediate failure, then recovery
+    // take the bootstrap deadline plus the first two backoffs, allowing
+    // up to one timer tick of rounding per scheduled wakeup.
+    #[cfg(feature = "dht")]
+    #[tokio::test(start_paused = true)]
+    async fn test_public_directory_offline_recovery() {
+        let started = tokio::time::Instant::now();
+        let mut attempts = 0;
+        let ready = retry_bootstrap(|| {
+            attempts += 1;
+            let number = attempts;
+            async move {
+                match number {
+                    1 => std::future::pending().await,
+                    2 => anyhow::bail!("no address index"),
+                    _ => Ok(number),
+                }
+            }
+        })
+        .await;
+        assert_eq!(ready, 3);
+        let minimum = BOOTSTRAP + Duration::from_secs(15);
+        assert!((minimum..=minimum + Duration::from_millis(3)).contains(&started.elapsed()));
+    }
+
+    // Oracle: dropping a serving guard cancels a pending retry before it
+    // can publish anything after operator shutdown.
+    #[cfg(feature = "dht")]
+    #[tokio::test(start_paused = true)]
+    async fn test_public_directory_cancel_bootstrap() {
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        let task = tokio::spawn(async move {
+            let _tx = tx;
+            retry_bootstrap(|| std::future::pending()).await
+        });
+        let guard = Announcements {
+            _publisher: Some(task),
+        };
+        tokio::task::yield_now().await;
+        drop(guard);
+        assert!(timeout(Duration::from_secs(1), rx).await.unwrap().is_err());
     }
 
     async fn local() -> Endpoint {
