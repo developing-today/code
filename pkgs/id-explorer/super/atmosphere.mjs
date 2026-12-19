@@ -115,6 +115,7 @@ export function trajectory(start, objects) {
     const substeps=Number.isFinite(stepDist)?Math.min(MAX_SUBSTEPS,Math.max(1,Math.ceil(stepDist/7.5))):1
     const subDt=tick/substeps
     for(let s=0;s<substeps;s++) {
+      const prevX=b.x
       b.x+=b.vx*subDt
       b.y+=b.vy*subDt
       b.z+=b.vz*subDt
@@ -124,6 +125,12 @@ export function trajectory(start, objects) {
         b.vz=b.vz< -45 ? -b.vz*.48 : 0
       }
       for (const o of obstacles) collide(b,o)
+      // Match server Warehouse western boundary (world.mjs bounds: x >= -544 for y < 220, #27723).
+      // Only clamp when entering from the Warehouse side so airborne Arcade balls don't teleport east.
+      if(prevX>=-544&&b.y<220&&b.x<-544){
+        b.x=-544
+        if(b.vx<0)b.vx*=-.78
+      }
     }
     const drag=b.z>0?.996:.989
     b.vx*=drag
@@ -155,7 +162,7 @@ const defaults = [
   {name:'Garden tape', notes:'1.3.5.8.6.5.3.2.', bass:'1.......5.......', beat:106},
 ]
 const scale=[0,0,2,3,5,7,8,10,12,14]
-const defaultCues={kick:[85,34],goal:[523,659,784],gate:[196,247],tube:[392,784],pool:[330,180],chess:[311,294],fridge:[135,85],glass:[1175,1568]}
+const defaultCues={kick:[85,34],goal:[523,659,784],gate:[196,247],tube:[392,784],pool:[330,180],chess:[311,294],fridge:[135,85],glass:[1175,1568],click:[520,660],key:[740]}
 const validTune=t=>typeof t==='string' && /^[.1-9]{16}$/.test(t)
 function songbook(skin) {
   return defaults.map((record,i)=>{
@@ -455,8 +462,12 @@ function audio(api) {
   const prefs=mixSettings(api.local('sound-light',null))
   const motion=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')
   const gentle=()=>prefs.gentle||!!motion?.matches
-  const records=songbook(api.skin)
-  const cues={...defaultCues,...api.skin?.cues}
+  let records=songbook(api.skin)
+  let cues={...defaultCues,...api.skin?.cues}
+  function setSkin(nextSkin){
+    records=songbook(nextSkin)
+    cues={...defaultCues,...nextSkin?.cues}
+  }
   let context, gain, muted=!!api.local('muted',false),failed=false
   const levels={}
   function change(key,value) {
@@ -602,7 +613,7 @@ function audio(api) {
     voice(67,2,v,'triangle',.35,.42,'ambience',pan)
     voice(104,1.2,v*.5,'sine',.62,.46,'ambience',-pan)
   }
-  return {play,sound,voice,records,prefs,gentle,change,thunder,barrierCache,dispose,unavailable:()=>failed||!globalThis.AudioContext,muted:()=>muted,mute(){
+  return {play,sound,voice,get records(){return records},setSkin,prefs,gentle,change,thunder,barrierCache,dispose,unavailable:()=>failed||!globalThis.AudioContext,muted:()=>muted,mute(){
     muted=!muted
     api.save('muted',muted)
     unlock()
@@ -1176,7 +1187,7 @@ export function atmosphere(api) {
     }
   }
   return {
-    settings,stage:()=>stage,night:()=>weather.night,weather:skySummary,ballSignature,sound:a.sound,step,draw,effects,act,kick,canKick,drunk,
+    settings,stage:()=>stage,night:()=>weather.night,weather:skySummary,ballSignature,sound:a.sound,setSkin:a.setSkin,step,draw,effects,act,kick,canKick,drunk,
     mute:a.mute,muted:a.muted,
     reducedMotionIndicator:()=>reducedMotionIndicator(drunk(),a.gentle()),
     setClockOffset,clockOffset:()=>clockOffsetMs,

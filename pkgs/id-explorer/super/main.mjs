@@ -1,5 +1,5 @@
 import {placeLabel,wrapBubble} from './labels.mjs'
-import {account,hotelScope,takeRoom,storageKey,roomGate,rooms} from './places.mjs'
+import {account,hotelScope,takeRoom,storageKey,roomGate,rooms,ROOM_REFUSAL_LABELS} from './places.mjs'
 import {choices,duration,interrupt,speech,stickers} from './expressions.mjs'
 import {contacts,editContact,friends} from './contacts.mjs'
 import {postcards} from './postcards.mjs'
@@ -557,6 +557,79 @@ export function formatReducedMotionIndicator(indicator) {
   return ''
 }
 
+export function makeChatEntry({id,name,text,seq,proof,timingKey},at=Date.now()) {
+  return {id,name,text,seq,proof,timingKey,at}
+}
+
+export function formatRoomDeniedMessage(reason='',scope='guest') {
+  const detail=typeof reason==='string'&&Object.hasOwn(ROOM_REFUSAL_LABELS,reason)?ROOM_REFUSAL_LABELS[reason]:''
+  if(detail)return detail
+  return scope==='guest'
+    ?'Sign in to Launchpad and reopen your original room link.'
+    :'Check your connection and ask the owner for access or a current invitation.'
+}
+
+function skinOverridesFromTheme(module,themeId){
+  const preset=module?.THEME_PRESETS?.[themeId]
+  if(!preset)return null
+  const active=module.getActiveTheme?.()?.themeId===themeId?module.getActiveTheme():preset
+  const sfxMap={poolHit:'pool',chessMove:'chess',drink:'glass'}
+  const sfxOverrides={}
+  for(const [k,v] of Object.entries(active.sfxOverrides??{}))sfxOverrides[sfxMap[k]??k]=v
+  const audioStems={}
+  for(const [k,v] of Object.entries(active.audioStems??{})){
+    audioStems[k]={...v,tempoBpm:Number.isFinite(v.tempoBpm)?Math.max(50,Math.min(180,Math.round(v.tempoBpm))):112}
+  }
+  return {
+    tilesheetOverrides:active.tilesheetOverrides??{},
+    spriteOverrides:active.spriteOverrides??{},
+    audioStems,
+    sfxOverrides,
+    itemNames:active.itemNames??{},
+    skyboxTint:active.skyboxTint??{},
+    uiChrome:active.uiChrome??{},
+  }
+}
+
+export function hydrateSkinMarks({api,module,explicitSkinApplied=false}) {
+  api.marks=module
+  if(!explicitSkinApplied){
+    const latest=skin(api)
+    module.setActiveTheme?.(latest.themeId??'default')
+    api.skin=skin(api)
+  }else{
+    const id=api.skin?.id
+    const themeId=api.skin?.themeId??(id==='frost'?'winter_festival':id==='parade'?'spring_parade':'default')
+    module.setActiveTheme?.(themeId)
+    const overrides=skinOverridesFromTheme(module,themeId)
+    if(api.skin&&overrides){
+      const existing=api.skin.overrides&&typeof api.skin.overrides==='object'&&!Array.isArray(api.skin.overrides)?api.skin.overrides:{}
+      api.skin={...api.skin,themeId,overrides:{...overrides,...existing}}
+    }
+  }
+  return module.chrome(api.skin.id)
+}
+
+export function applySkinState({api,next,hotel,baseLabels,atmo,marks,wraps,wake}) {
+  if(!next||typeof next!=='object'||Array.isArray(next))return {applied:false,chrome:undefined}
+  api.skin={...next,overrides:next.overrides??{}}
+  api.palette=api.skin.palette
+  hotel?.setPalette?.(api.palette)
+  if(hotel)for(const o of hotel.objects){
+    if(baseLabels&&!baseLabels.has(o)&&o.label!==undefined)baseLabels.set(o,o.label)
+    o.label=api.skin.labels?.[o.kind]??baseLabels?.get(o)??o.label??''
+  }
+  atmo?.setSkin?.(api.skin)
+  let nextChrome
+  if(marks){
+    marks.setActiveTheme?.(api.skin.themeId??'default')
+    nextChrome=marks.chrome(api.skin.id)
+  }
+  wraps?.clear?.()
+  wake?.()
+  return {applied:true,chrome:nextChrome}
+}
+
 const HAS_DOM = typeof document !== 'undefined' && typeof window !== 'undefined' && Boolean(document.getElementById?.('world'))
 if (HAS_DOM) {
   const destination=takeRoom(window)
@@ -648,7 +721,7 @@ if (HAS_DOM) {
     if(pendingItem&&key!==pendingKey)chatTiming.markSubmit(key,pendingItem.submitTs)
     chatTiming.markEcho(key,now)
     $('spoken').textContent=api.contacts.label(p)+' · '+text
-    chat.push({id:p.id,name:p.name,text,seq,proof,timingKey:key});if(chat.length>40)chat.shift()
+    chat.push(makeChatEntry({id:p.id,name:p.name,text,seq,proof,timingKey:key}));if(chat.length>40)chat.shift()
     const summary=chatTiming.summary()
     if(summary)canvas.dataset.chatTiming=JSON.stringify(summary)
     wake()
@@ -695,7 +768,8 @@ if (HAS_DOM) {
     button(root,'Reload Super',()=>location.reload())
   }
   let roomClosed=false
-  function roomDenied(){
+  const baseLabels=new WeakMap()
+  function roomDenied(reason=''){
     roomClosed=true
     concealPrivate()
     session?.stop()
@@ -703,12 +777,18 @@ if (HAS_DOM) {
     $('exit').hidden=true
     $('status').textContent='Disconnected'
     dialog.oncancel=e=>e.preventDefault()
-    roomGate(api,'Room unavailable',scope==='guest'
-      ?'Sign in to Launchpad and reopen your original room link.'
-      :'Check your connection and ask the owner for access or a current invitation.')
+    roomGate(api,'Room unavailable',formatRoomDeniedMessage(reason,scope))
     if(scope==='guest')link($('content'),'Open Launchpad','/try/store/')
   }
-  const api={place,roomDenied,owner:()=>scope,applySkin:()=>location.reload(),player,panel,close,onClose:fn=>exits.push(fn),say,save,local,message,clearSpeaker,recover,launch,concealPrivate,accountChanged,
+  let explicitSkinApplied=false
+  function applySkin(next=skin(api)){
+    const result=applySkinState({api,next,hotel,baseLabels,atmo,marks,wraps,wake})
+    if(result.applied){
+      explicitSkinApplied=true
+      if(marks)chrome=result.chrome
+    }
+  }
+  const api={place,roomDenied,owner:()=>scope,applySkin,player,panel,close,onClose:fn=>exits.push(fn),say,save,local,message,clearSpeaker,recover,launch,concealPrivate,accountChanged,
     sound:name=>atmo?.sound(name),night:()=>atmo?.night()??false,stage:()=>atmo?.stage?.(),log:(...args)=>session?.log(...args)}
   function log(...args){api.log(...args)}
   function express(value){
@@ -975,6 +1055,8 @@ if (HAS_DOM) {
       $('motion-note')?.hidden?'':($('motion-note')?.textContent??''),
       $('room')?.textContent??'',
       $('status')?.textContent??'',
+      api.skin?.id??'',
+      chrome?.badgeBg??'',
     ]
     for(const p of api.people()){
       parts.push(
@@ -1228,7 +1310,10 @@ if (HAS_DOM) {
     api.skin=skin(api);if(api.skin&&!api.skin.overrides)api.skin.overrides={};api.palette=api.skin.palette
     sprites=art(api,wake);api.cabinet=sprites.cabinet;api.avatar=sprites.avatar
     hotel=floor(api);api.objects=hotel.objects;api.room=hotel.room
-    for(const o of hotel.objects)if(api.skin.labels[o.kind])o.label=api.skin.labels[o.kind]
+    for(const o of hotel.objects){
+      baseLabels.set(o,o.label)
+      if(api.skin.labels?.[o.kind])o.label=api.skin.labels[o.kind]
+    }
     tube=warehouse(api);atmo=atmosphere(api);travel=movement(player,api)
     api.stand=travel.stand
     Object.assign(preferences,options(local('controls',{tapWalk:local('tapWalk',false)})))
@@ -1246,8 +1331,8 @@ if (HAS_DOM) {
       if(!ctx){readRoom();return}
       performance.mark('super:first-frame')
       import('./marks.mjs').then(module=>{
-        chrome=module.chrome(api.skin.id)
         marks=module
+        chrome=hydrateSkinMarks({api,module,explicitSkinApplied})
         wake()
       }).catch(()=>{})
     })

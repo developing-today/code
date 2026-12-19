@@ -225,7 +225,7 @@ export function r2CacheHeaders(opts: {
   if (opts.filename) {
     const cleaned = opts.filename
       .replace(/(?:[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff])/g, "_")
-      .replace(/[\u0000-\u001f\u007f"\\]/g, "_");
+      .replace(/[\u0000-\u001f\u007f-\u009f"\\]/g, "_");
     const asciiFallback = cleaned.replace(/[^\x20-\x21\x23-\x5b\x5d-\x7e]/g, "_");
     if (cleaned !== asciiFallback) {
       const encoded = encodeURIComponent(cleaned).replace(
@@ -260,10 +260,10 @@ export async function mintSignedR2Url(opts: {
   ttlSeconds?: number;
   nowSeconds?: number;
 }): Promise<{ url: string; exp: number; sig: string; kind: string; key: string }> {
-  if (!isConfiguredSecret(opts?.secret)) {
+  const secret = opts?.secret;
+  if (!isConfiguredSecret(secret)) {
     throw r2Error(503, "signed_urls_unconfigured", "R2_SIGNED_URL_SECRET is not configured.");
   }
-  const secret = opts.secret;
   const { kind, key } = validateR2ObjectKey(opts.kind, opts.key);
   const ttlRaw = opts.ttlSeconds === undefined ? 300 : opts.ttlSeconds;
   if (
