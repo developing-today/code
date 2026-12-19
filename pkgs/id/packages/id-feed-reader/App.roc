@@ -131,8 +131,10 @@ parse_content = |bytes, is_atom| {
         Ok(entry) => entry.start
     }
     header = Str.from_utf8_lossy(List.take_first(bytes, first_entry))
-    # An optional RSS channel image has its own title.
-    feed_header = if is_atom { header } else { without_metadata_element(header, "image") }
+    # Optional RSS image and text-input metadata each have their own title.
+    feed_header = if is_atom { header } else {
+        without_metadata_element(without_metadata_element(header, "image"), "textInput")
+    }
     { title: element_text(feed_header, "title"), entries: collect_entries(bytes, first_entry, open, close, is_atom, []) }
 }
 

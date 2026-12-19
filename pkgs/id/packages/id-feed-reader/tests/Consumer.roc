@@ -212,3 +212,16 @@ expect {
 }
 
 expect App.parse_feed("<rss><title>Outside</title><item><guid>ghost</guid></item></rss>") == { title: "", entries: [] }
+
+expect {
+    feed = App.parse_feed("<rss><channel><textInput><title>Search</title><description>Find a story</description><name>q</name><link>https://example.test/search</link></textInput><image><title>Logo</title></image><title>Channel bulletin</title><item><title>Story</title><link>https://example.test/story</link></item></channel></rss>")
+    match List.first(feed.entries) {
+        Ok(entry) => feed.title == "Channel bulletin" and List.len(feed.entries) == 1 and entry.title == "Story" and entry.link == "https://example.test/story"
+        Err(_) => Bool.False
+    }
+}
+
+expect {
+    feed = App.parse_feed("<rss><channel><textInput><title>Search</title><description>Find a story</description><name>q</name><link>https://example.test/search</link></textInput><item><title>Story</title></item></channel></rss>")
+    feed.title == "" and List.len(feed.entries) == 1
+}
