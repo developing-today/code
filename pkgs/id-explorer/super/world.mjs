@@ -39,6 +39,7 @@ const ROOM_PLANS = [
 const roomName=(x,y)=>ROOM_PLANS.find(([,l,t,r,b])=>x>=l&&x<r&&y>=t&&y<b)?.[0]??(y<220?'Warehouse':'Hall')
 const sessionAge=15*60*1000
 const expired=(a,now)=>a.user&&now-(a.opened??a.at)>=sessionAge
+const isJsonResponse=res=>String(res?.headers?.get?.('content-type')??'').split(';')[0].trim().toLowerCase()==='application/json'
 const distance = (a,b) => Math.hypot(a.x-b.x,a.y-b.y)
 const safe = (s,n) => typeof s === 'string' ? s.replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g,'').trim().slice(0,n) : ''
 const size = s => new TextEncoder().encode(s).length
@@ -665,7 +666,7 @@ export class SuperWorld {
               },
             }))
             let commitBody=null
-            if((commitRes.headers?.get?.('content-type')??'').toLowerCase().includes('application/json')){
+            if(isJsonResponse(commitRes)){
               try{commitBody=await commitRes.json()}catch{}
             }
             if(commitRes.status===200&&commitBody?.status==='committed'&&commitBody?.from===row.from_owner&&commitBody?.to===row.to_owner){
@@ -831,24 +832,35 @@ export class SuperWorld {
   async alarm() {
     this.flushPoses()
     await this._flushPendingTransferCommit({scheduleAlarm:false})
-    const now=Date.now()
-    for(const ws of this.ctx.getWebSockets()) {
-      const a=ws.deserializeAttachment()
-      if(expired(a,now))ws.close(4003,'Renew session')
-      else if(now-a.at>(a.player?90000:15000)) ws.close(1001,'idle')
+    let due=null,shopDue=null,safetyDue=null
+    try{
+      const now=Date.now()
+      for(const ws of this.ctx.getWebSockets()) {
+        let a
+        try{a=ws.deserializeAttachment()}catch{continue}
+        if(!a)continue
+        if(expired(a,now)){try{ws.close(4003,'Renew session')}catch{}}
+        else if(now-a.at>(a.player?90000:15000)){try{ws.close(1001,'idle')}catch{}}
+      }
+      due=this.postcards.expire(now)
+      shopDue=this.shop.expire(now)
+      safetyDue=this.safety.expire(now)
+    }finally{
+      const now=Date.now()
+      let pending=null
+      try{pending=this._pendingTransferCommit()}catch{}
+      const pendingDue=pending?now+this._pendingTransferCommitBackoff(Math.max(0,pending.attempts-1)):Infinity
+      let hasSockets=false
+      try{hasSockets=this.ctx.getWebSockets().length>0}catch{}
+      const next=Math.min(
+        due??Infinity,
+        safetyDue??Infinity,
+        shopDue??Infinity,
+        pendingDue,
+        hasSockets?now+30000:Infinity
+      )
+      if(Number.isFinite(next))try{await this.ctx.storage.setAlarm?.(next)}catch{}
     }
-    const due=this.postcards.expire(now)
-    const shopDue=this.shop.expire(now)
-    const pending=this._pendingTransferCommit()
-    const pendingDue=pending?now+this._pendingTransferCommitBackoff(Math.max(0,pending.attempts-1)):Infinity
-    const next=Math.min(
-      due??Infinity,
-      this.safety.expire(now)??Infinity,
-      shopDue??Infinity,
-      pendingDue,
-      this.ctx.getWebSockets().length?now+30000:Infinity
-    )
-    if(Number.isFinite(next))try{await this.ctx.storage.setAlarm?.(next)}catch{}
   }
   others(ws) {
     return this.ctx.getWebSockets().filter(s=>s!==ws&&s.readyState===1)
@@ -856,7 +868,8 @@ export class SuperWorld {
   people(ws,interest=null,withSync=false) {
     const out=[]
     for(const s of this.others(ws)){
-      const a=s.deserializeAttachment()
+      let a
+      try{a=s.deserializeAttachment()}catch{continue}
       if(!a?.player)continue
       if(interest&&!matchesInterest(interest,'pose',{pos:a.player}))continue
       out.push(presence(a,withSync))
@@ -1116,6 +1129,7 @@ export class SuperWorld {
       const ok=await this._verifyRegistered(a.place,a.user)
       const postReg=ws.deserializeAttachment()
       if(ws.readyState!==1||!postReg?.player||postReg.denied)return
+      if(expired(postReg,Date.now()))return ws.close(4003,'Renew session')
       if(this._rollbackGuard())return reply({error:'Room rollback in progress.'})
       if(!ok){
         reply({error:'This room transfer was rolled back. Please reconnect.'})
@@ -1137,7 +1151,9 @@ export class SuperWorld {
             body:JSON.stringify({transferToken,rev:importedRev}),
           }))
           let rbBody=null
-          try{rbBody=await rbRes.json()}catch{}
+          if(isJsonResponse(rbRes)){
+            try{rbBody=await rbRes.json()}catch{}
+          }
           destRolledBack=rbRes.status===200&&rbBody?.status==='rolled_back'&&rbBody?.owner===m.nextOwner
           destCleared=destRolledBack||(rbRes.status===404&&rbBody?.status==='absent'&&rbBody?.owner===m.nextOwner)
         }catch{destCleared=false}
@@ -1156,7 +1172,9 @@ export class SuperWorld {
             },
           }))
           let hubBody=null
-          try{hubBody=await hubRes.json()}catch{}
+          if(isJsonResponse(hubRes)){
+            try{hubBody=await hubRes.json()}catch{}
+          }
           hubCleared=hubRes.status===200&&hubBody?.status==='rolled_back'&&hubBody?.from===a.place&&hubBody?.to===m.nextOwner
         }catch{hubCleared=false}
       }
@@ -1176,7 +1194,7 @@ export class SuperWorld {
               },
             }))
             let finBody=null
-            if((finRes.headers?.get?.('content-type')??'').toLowerCase().includes('application/json')){
+            if(isJsonResponse(finRes)){
               try{finBody=await finRes.json()}catch{}
             }
             if((finRes.status===200&&finBody?.status==='finalized'&&finBody?.owner===m.nextOwner)||
@@ -1261,7 +1279,7 @@ export class SuperWorld {
       requiredTitles:m.op==='configure'&&Object.hasOwn(m,'requiredTitles')?m.requiredTitles:current0.requiredTitles,
     }
     const collectPeers=()=>this.env?.SUPER_WORLD
-      ?[...new Set(this.others(ws).map(s=>s.deserializeAttachment()).filter(att=>att?.player&&att.user!==a.place).map(att=>att.user))]
+      ?[...new Set(this.others(ws).map(s=>{try{return s.deserializeAttachment()}catch{return null}}).filter(att=>att?.player&&att.user!==a.place).map(att=>att.user))]
       :[]
     const remoteFriendMap=!skipPrefetch&&this.env?.SUPER_WORLD&&mergedPolicy.groupId==='friends'?new Map():null
     const remoteEntMap=!skipPrefetch&&this.env?.SUPER_WORLD&&(mergedPolicy.minCoins>0||mergedPolicy.requiredAchievements?.length||mergedPolicy.requiredTitles?.length)?new Map():null
@@ -1277,7 +1295,8 @@ export class SuperWorld {
     }
 
     this.flushPoses()
-    const liveAfter=ws.deserializeAttachment()
+    let liveAfter=null
+    try{liveAfter=ws.deserializeAttachment()}catch{}
     if(ws.readyState!==1||!liveAfter||liveAfter.denied||liveAfter.player?.id!==a.user){
       if(dirTransferred)await rollbackTransfer()
       return
@@ -1326,7 +1345,11 @@ export class SuperWorld {
     const removed=[]
     for(const peer of this.others(ws)){
       let member
-      try{member=peer.deserializeAttachment()}catch{continue}
+      try{member=peer.deserializeAttachment()}catch{
+        try{peer.serializeAttachment({denied:true,tokens:0,at:Date.now()})}catch{}
+        try{peer.close(4004,reason||'Place unavailable')}catch{}
+        continue
+      }
       if(!member?.player)continue
       const rf=remoteFriendMap?remoteFriendMap.get(member.user)??false:null
       const re=remoteEntMap?remoteEntMap.get(member.user)??{coins:0,achievements:{},titles:{}}:null
@@ -1446,8 +1469,11 @@ export class SuperWorld {
         const parsed=parseInterest(m.interest)
         if(parsed)a.interest=parsed
       }
-      for(const other of this.others(ws)) if(other.deserializeAttachment().player?.id===id)
-        other.close(4001,'Another window joined')
+      for(const other of this.others(ws)){
+        let oa
+        try{oa=other.deserializeAttachment()}catch{continue}
+        if(oa?.player?.id===id)try{other.close(4001,'Another window joined')}catch{}
+      }
       const [anchor]=this.sql.exec('SELECT * FROM anchors WHERE id=?',id)
       const {x,y,n,updated}=anchor&&!this.blocked(anchor)?anchor:{...home,n:0,updated:now}
       a.player={...profile(m),id,x,y,view:''}

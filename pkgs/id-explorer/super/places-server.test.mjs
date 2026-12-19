@@ -2262,7 +2262,9 @@ test('R9 idempotent /transfer/commit lost-200 recovery, single-setAlarm capped b
   assert.equal(throwSerPeer.code,4004)
   assert.equal(throwSerPeer.reason,'place_transferred')
   assert.equal(nullPeer.readyState,1)
-  assert.equal(throwDeserPeer.readyState,1)
+  assert.equal(throwDeserPeer.code,4004)
+  assert.equal(throwDeserPeer.reason,'place_transferred')
+  assert.equal(throwDeserPeer.readyState,3)
   assert.equal(ownerDo.sql.exec('SELECT count(*) n FROM pending_transfer_commit')[0].n,0)
   assert.equal(ownerDo.alarms.length,0)
 
@@ -2317,4 +2319,328 @@ test('R9 idempotent /transfer/commit lost-200 recovery, single-setAlarm capped b
   assert.equal(expWs.reason,'Renew session')
   assert.equal(expWs.packets.length,0)
   assert.equal(destDo.sql.exec('SELECT count(*) n FROM place_settings')[0].n,0)
+})
+
+test('R10 alarm socket-throw resilience, fail-closed peer eviction, strict isJsonResponse, liveAfter throw rollback, postReg expiry & hi dup-close guards (oracle: invariant + contract)',async t=>{
+  const sqlite=await import('node:sqlite').catch(()=>null)
+  if(!sqlite)return t.skip('Requires built-in SQLite')
+  const {routePlace}=await import('./places-server.mjs')
+
+  const dos=new Map()
+  const hooks={commitHook:null,importHook:null,importRollbackHook:null,hubRollbackHook:null,finalizeHook:null,checkOnlyHook:null}
+  const clock={now:1800001000000}
+  t.mock.method(Date,'now',()=>clock.now)
+  const env={SUPER_WORLD:{
+    idFromName:key=>key,
+    get:key=>({async fetch(req){
+      const url=new URL(req.url)
+      if(key==='places-v1'&&url.pathname==='/transfer/commit'&&hooks.commitHook){
+        const override=await hooks.commitHook(req)
+        if(override)return override
+      }
+      if(key==='places-v1'&&url.pathname==='/transfer/rollback'&&hooks.hubRollbackHook){
+        const override=await hooks.hubRollbackHook(req)
+        if(override)return override
+      }
+      if(key==='places-v1'&&url.pathname==='/registered'&&req.headers.get('X-Super-Check-Only')==='1'&&hooks.checkOnlyHook){
+        const override=await hooks.checkOnlyHook(req)
+        if(override)return override
+      }
+      if(key.startsWith('place-v1:')&&url.pathname==='/place/import'&&hooks.importHook){
+        const override=await hooks.importHook(key,req)
+        if(override)return override
+      }
+      if(key.startsWith('place-v1:')&&url.pathname==='/place/import/rollback'&&hooks.importRollbackHook){
+        const override=await hooks.importRollbackHook(key,req)
+        if(override)return override
+      }
+      if(key.startsWith('place-v1:')&&url.pathname==='/place/import/finalize_rollback'&&hooks.finalizeHook){
+        const override=await hooks.finalizeHook(key,req)
+        if(override)return override
+      }
+      if(key.startsWith('place-v1:')&&req.method==='GET'){
+        return {status:101,place:req.headers.get('X-Super-Place')}
+      }
+      return getDO(key).world.fetch(req)
+    }}),
+  }}
+  function getDO(key){
+    if(dos.has(key))return dos.get(key)
+    const db=new sqlite.DatabaseSync(':memory:')
+    t.after(()=>db.close())
+    const sql={exec:(q,...args)=>db.prepare(q).all(...args)}
+    const sockets=[]
+    const alarms=[]
+    let sp=0
+    const storage={sql,setAlarm:async ts=>{alarms.push(ts)},getAlarm:async()=>alarms.at(-1)??null,transactionSync(fn){
+      const tag='sp_'+(++sp)
+      db.exec('SAVEPOINT '+tag)
+      try{const r=fn();db.exec('RELEASE '+tag);return r}
+      catch(e){db.exec('ROLLBACK TO '+tag+'; RELEASE '+tag);throw e}
+    }}
+    const ctx={storage,getWebSockets:()=>sockets.filter(s=>s.readyState===1)}
+    const world=new SuperWorld(ctx,env)
+    const entry={world,sql,db,sockets,alarms,storage}
+    dos.set(key,entry)
+    return entry
+  }
+  function openRawWS(doKey,user,place=null,overrides={}){
+    const d=getDO(doKey)
+    let data={user,at:clock.now,tokens:35,...(place?{place}:{})}
+    const ws={readyState:1,packets:[],code:null,reason:null,
+      close(code,reason){ws.code=code;ws.reason=reason;ws.readyState=3},
+      send:raw=>ws.packets.push(JSON.parse(raw)),
+      serializeAttachment:a=>{data=structuredClone(a)},
+      deserializeAttachment:()=>structuredClone(data),
+      ...overrides}
+    d.sockets.push(ws)
+    return ws
+  }
+  let seq=0
+  async function connectWS(doKey,user,place=null,extra={},overrides={}){
+    const ws=openRawWS(doKey,user,place,overrides)
+    clock.now+=50
+    await getDO(doKey).world.webSocketMessage(ws,JSON.stringify({
+      type:'hi',key:'b'.repeat(36),name:'User',expected:user,...(place?{place}:{}),...extra,
+    }))
+    return ws
+  }
+  const send=async(doKey,ws,m,dt=1000)=>{clock.now+=dt;await getDO(doKey).world.webSocketMessage(ws,JSON.stringify(m));return ws.packets.at(-1)}
+  const hubReq=(path,place,actor,extra={})=>getDO('places-v1').world.fetch(new Request('https://super.internal'+path,{
+    method:'POST',headers:{'X-Super-Place':place,'X-Super-Actor':actor,...extra},
+  }))
+
+  const dir=getDO('places-v1')
+  const ownerDo=getDO('place-v1:'+owner)
+  const destDo=getDO('place-v1:'+other)
+  assert.equal((await hubReq('/registered',owner,owner)).status,204)
+  const seedWs=await connectWS('place-v1:'+owner,owner,owner)
+  await send('place-v1:'+owner,seedWs,{type:'place',request:++seq,op:'configure',rev:0,name:'Vault',public:true,allow:[],block:[]})
+  const baseOwnerPolicy=ownerDo.sql.exec('SELECT policy FROM place_settings WHERE id=1')[0].policy
+  const resetCluster=()=>{
+    hooks.commitHook=null
+    hooks.importHook=null
+    hooks.importRollbackHook=null
+    hooks.hubRollbackHook=null
+    hooks.finalizeHook=null
+    hooks.checkOnlyHook=null
+    ownerDo.sockets.length=0
+    ownerDo.alarms.length=0
+    destDo.sockets.length=0
+    destDo.alarms.length=0
+    dir.sql.exec('DELETE FROM places WHERE owner!=?',owner)
+    dir.sql.exec("UPDATE places SET status='active',transferred_to=NULL,transfer_token=NULL,committed_transfer_token=NULL,rev=0 WHERE owner=?",owner)
+    ownerDo.sql.exec('INSERT OR REPLACE INTO place_settings VALUES(1,?)',baseOwnerPolicy)
+    ownerDo.sql.exec('DROP TABLE IF EXISTS pending_transfer_commit')
+    destDo.sql.exec('CREATE TABLE IF NOT EXISTS place_settings(id INTEGER PRIMARY KEY CHECK(id=1), policy TEXT NOT NULL)')
+    destDo.sql.exec('DELETE FROM place_settings')
+    destDo.sql.exec('CREATE TABLE IF NOT EXISTS place_rollback_guard(id INTEGER PRIMARY KEY CHECK(id=1), token TEXT NOT NULL, at INTEGER NOT NULL)')
+    destDo.sql.exec('DELETE FROM place_rollback_guard')
+    destDo.sql.exec('DELETE FROM events')
+    destDo.sql.exec('DELETE FROM anchors')
+  }
+
+  // 1. P2s_ALARM: null attachment, throwing deserializeAttachment, throwing ws.close (expired & idle), and throwing expiry
+  resetCluster()
+  const alice1=await connectWS('place-v1:'+owner,owner,owner)
+  hooks.commitHook=async()=>new Response('down',{status:500})
+  const r1=await send('place-v1:'+owner,alice1,{type:'place',request:++seq,op:'transfer',rev:1,nextOwner:other})
+  assert.equal(r1.pendingCommit,true)
+  ownerDo.sockets.length=0
+  ownerDo.alarms.length=0
+  const nullSock=openRawWS('place-v1:'+owner,visitor,owner,{deserializeAttachment:()=>null})
+  const throwDeserSock=openRawWS('place-v1:'+owner,friend,owner,{deserializeAttachment:()=>{throw Error('deser boom')}})
+  const throwExpiredClose=openRawWS('place-v1:'+owner,visitor,owner,{
+    deserializeAttachment:()=>({user:visitor,place:owner,at:clock.now-20*60*1000,tokens:35,player:{id:visitor,x:0,y:0,name:'Exp'}}),
+    close:()=>{throw Error('expired close boom')},
+  })
+  const throwIdleClose=openRawWS('place-v1:'+owner,friend,owner,{
+    deserializeAttachment:()=>({user:friend,place:owner,at:clock.now-120000,tokens:35,player:{id:friend,x:0,y:0,name:'Idle'}}),
+    close:()=>{throw Error('idle close boom')},
+  })
+  // Tick 1: commit still 500 -> bad sockets do not abort alarm(), setAlarm called once with backoff 2000ms
+  await ownerDo.world.alarm()
+  assert.equal(ownerDo.alarms.length,1)
+  assert.equal(ownerDo.alarms[0],clock.now+2000)
+  assert.equal(ownerDo.sql.exec('SELECT attempts FROM pending_transfer_commit')[0].attempts,2)
+  assert.equal(nullSock.readyState,1)
+  assert.equal(throwDeserSock.readyState,1)
+  assert.equal(throwExpiredClose.readyState,1)
+  assert.equal(throwIdleClose.readyState,1)
+  // Tick 2: commit recovers -> pending cleared, Bob reaches 101 & welcome
+  hooks.commitHook=null
+  ownerDo.alarms.length=0
+  clock.now+=2000
+  await ownerDo.world.alarm()
+  assert.equal(ownerDo.sql.exec('SELECT count(*) n FROM pending_transfer_commit')[0].n,0)
+  assert.equal(ownerDo.alarms.length,1)
+  assert.equal(ownerDo.alarms[0],clock.now+30000)
+  assert.equal((await routePlace(new URL(origin+'/api/super/world?place='+other),env.SUPER_WORLD,new Headers({'X-Super-Actor':other}),ids[3])).status,101)
+  assert.equal((await connectWS('place-v1:'+other,other,other)).packets[0].type,'welcome')
+  // Tick 3: safety.expire() throws -> error propagates, finally still calls setAlarm once with fresh Date.now()
+  resetCluster()
+  const alice1b=await connectWS('place-v1:'+owner,owner,owner)
+  hooks.commitHook=async()=>new Response('down',{status:500})
+  assert.equal((await send('place-v1:'+owner,alice1b,{type:'place',request:++seq,op:'transfer',rev:1,nextOwner:other})).pendingCommit,true)
+  ownerDo.sockets.length=0
+  ownerDo.alarms.length=0
+  const origSafetyExpire=ownerDo.world.safety.expire
+  ownerDo.world.safety.expire=()=>{clock.now+=75;throw Error('safety boom')}
+  try{
+    await assert.rejects(()=>ownerDo.world.alarm(),/safety boom/)
+  }finally{
+    ownerDo.world.safety.expire=origSafetyExpire
+  }
+  assert.equal(ownerDo.alarms.length,1)
+  assert.equal(ownerDo.alarms[0],clock.now+2000)
+
+  // 2. P2o_PEER_TRANSIENT_DESER_THROW: fail closed on transfer, setPassword, delete, deactivate; cannot chat after recovery
+  for(const [op,extra,expectedReason] of [
+    ['transfer',{nextOwner:other},'place_transferred'],
+    ['setPassword',{password:'secret-pw'},'password_changed'],
+    ['delete',{},'place_deleted'],
+    ['deactivate',{},'place_inactive'],
+  ]){
+    resetCluster()
+    const alice2=await connectWS('place-v1:'+owner,owner,owner)
+    const watcher=await connectWS('place-v1:'+owner,visitor,owner)
+    let peerAtt={user:friend,place:owner,at:clock.now,tokens:35,player:{id:friend,x:100,y:100,name:'Friend'}}
+    let throwPeerDeser=false
+    let deniedWrite=null
+    const transientPeer=openRawWS('place-v1:'+owner,friend,owner,{
+      serializeAttachment:a=>{if(a?.denied)deniedWrite=structuredClone(a);peerAtt=structuredClone(a)},
+      deserializeAttachment:()=>{if(throwPeerDeser)throw Error('transient peer deser');return structuredClone(peerAtt)},
+    })
+    throwPeerDeser=true
+    await send('place-v1:'+owner,alice2,{type:'place',request:++seq,op,rev:1,...extra})
+    assert.equal(deniedWrite?.denied,true,op)
+    assert.equal(transientPeer.code,4004,op)
+    assert.equal(transientPeer.reason,expectedReason,op)
+    assert.equal(transientPeer.readyState,3,op)
+    // Even after transient throw stops, denied attachment blocks chat delivery.
+    throwPeerDeser=false
+    transientPeer.readyState=1
+    transientPeer.code=null
+    await send('place-v1:'+owner,transientPeer,{type:'chat',text:'sneak-'+op})
+    assert.equal(transientPeer.code,4004,op)
+    assert.equal(alice2.packets.some(p=>p.type==='chat'&&p.text==='sneak-'+op),false,op)
+    assert.equal(watcher.packets.some(p=>p.type==='chat'&&p.text==='sneak-'+op),false,op)
+  }
+
+  // 3. Strict isJsonResponse across /transfer/commit, /place/import/rollback, /transfer/rollback, /place/import/finalize_rollback
+  const badContentTypes=[
+    'text/plain; charset=application/json',
+    'text/html; profile="application/json"',
+    'application/jsonp',
+    'x-application/json',
+    'application/json-patch+json',
+  ]
+  const goodContentTypes=['application/json','application/json; charset=utf-8']
+  for(const ct of badContentTypes){
+    resetCluster()
+    const a=await connectWS('place-v1:'+owner,owner,owner)
+    hooks.commitHook=async()=>new Response(JSON.stringify({status:'committed',from:owner,to:other}),{status:200,headers:{'content-type':ct}})
+    assert.equal((await send('place-v1:'+owner,a,{type:'place',request:++seq,op:'transfer',rev:1,nextOwner:other})).pendingCommit,true,'commit bad '+ct)
+    assert.equal(ownerDo.sql.exec('SELECT count(*) n FROM pending_transfer_commit')[0].n,1,'commit row bad '+ct)
+
+    resetCluster()
+    const a2=await connectWS('place-v1:'+owner,owner,owner)
+    hooks.importHook=async(k,req)=>{await getDO(k).world.fetch(req);throw Error('import lost')}
+    hooks.importRollbackHook=async()=>new Response(JSON.stringify({status:'rolled_back',owner:other}),{status:200,headers:{'content-type':ct}})
+    assert.equal((await send('place-v1:'+owner,a2,{type:'place',request:++seq,op:'transfer',rev:1,nextOwner:other})).error,'Transfer rollback blocked: target room changed.','import/rollback bad '+ct)
+
+    resetCluster()
+    const a3=await connectWS('place-v1:'+owner,owner,owner)
+    hooks.importHook=async(k,req)=>{await getDO(k).world.fetch(req);throw Error('import lost')}
+    hooks.hubRollbackHook=async()=>new Response(JSON.stringify({status:'rolled_back',from:owner,to:other}),{status:200,headers:{'content-type':ct}})
+    assert.equal((await send('place-v1:'+owner,a3,{type:'place',request:++seq,op:'transfer',rev:1,nextOwner:other})).error,'Transfer rollback incomplete: reconciliation needed.','transfer/rollback bad '+ct)
+
+    resetCluster()
+    const a4=await connectWS('place-v1:'+owner,owner,owner)
+    hooks.importHook=async(k,req)=>{await getDO(k).world.fetch(req);throw Error('import lost')}
+    hooks.finalizeHook=async()=>new Response(JSON.stringify({status:'finalized',owner:other}),{status:200,headers:{'content-type':ct}})
+    assert.equal((await send('place-v1:'+owner,a4,{type:'place',request:++seq,op:'transfer',rev:1,nextOwner:other})).error,'Transfer rollback incomplete: reconciliation needed.','finalize_rollback bad '+ct)
+  }
+  for(const ct of goodContentTypes){
+    resetCluster()
+    const a=await connectWS('place-v1:'+owner,owner,owner)
+    hooks.commitHook=async()=>new Response(JSON.stringify({status:'committed',from:owner,to:other}),{status:200,headers:{'content-type':ct}})
+    const rc=await send('place-v1:'+owner,a,{type:'place',request:++seq,op:'transfer',rev:1,nextOwner:other})
+    assert.equal(rc.transferredTo,other,'commit good '+ct)
+    assert.equal(rc.pendingCommit,undefined,'commit good no pending '+ct)
+
+    resetCluster()
+    const a2=await connectWS('place-v1:'+owner,owner,owner)
+    hooks.importHook=async(k,req)=>{await getDO(k).world.fetch(req);throw Error('import lost')}
+    hooks.importRollbackHook=async(k,req)=>{
+      const res=await getDO(k).world.fetch(req)
+      return new Response(await res.text(),{status:res.status,headers:{'content-type':ct}})
+    }
+    hooks.hubRollbackHook=async req=>{
+      const res=await dir.world.fetch(req)
+      return new Response(await res.text(),{status:res.status,headers:{'content-type':ct}})
+    }
+    hooks.finalizeHook=async(k,req)=>{
+      const res=await getDO(k).world.fetch(req)
+      return new Response(await res.text(),{status:res.status,headers:{'content-type':ct}})
+    }
+    assert.equal((await send('place-v1:'+owner,a2,{type:'place',request:++seq,op:'transfer',rev:1,nextOwner:other})).error,'Transfer failed while migrating room.','rollbacks good '+ct)
+    assert.equal(destDo.sql.exec('SELECT count(*) n FROM place_settings')[0].n,0,'dest cleared good '+ct)
+    assert.equal(destDo.sql.exec('SELECT count(*) n FROM place_rollback_guard')[0].n,0,'guard finalized good '+ct)
+    assert.equal(dir.sql.exec('SELECT status FROM places WHERE owner=?',owner)[0].status,'active','owner active good '+ct)
+  }
+
+  // 4. Throwing liveAfter ws.deserializeAttachment() triggers rollbackTransfer() cleanly
+  resetCluster()
+  let alice4Data={user:owner,place:owner,at:clock.now,tokens:35}
+  let throwLiveAfter=false
+  const alice4=await connectWS('place-v1:'+owner,owner,owner,{},{
+    serializeAttachment:att=>{alice4Data=structuredClone(att)},
+    deserializeAttachment:()=>{if(throwLiveAfter)throw Error('liveAfter boom');return structuredClone(alice4Data)},
+  })
+  hooks.importHook=async(k,req)=>{
+    const res=await getDO(k).world.fetch(req)
+    throwLiveAfter=true
+    return res
+  }
+  await send('place-v1:'+owner,alice4,{type:'place',request:++seq,op:'transfer',rev:1,nextOwner:other})
+  assert.equal(dir.sql.exec('SELECT status FROM places WHERE owner=?',owner)[0].status,'active')
+  assert.equal(dir.sql.exec('SELECT count(*) n FROM places WHERE owner=?',other)[0].n,0)
+  assert.equal(destDo.sql.exec('SELECT count(*) n FROM place_settings')[0].n,0)
+  assert.equal(destDo.sql.exec('SELECT count(*) n FROM place_rollback_guard')[0].n,0)
+
+  // 5. _administerSerial postReg enforces expired(postReg, Date.now())
+  resetCluster()
+  assert.equal((await hubReq('/registered',other,other)).status,204)
+  let regChecks=0
+  hooks.checkOnlyHook=async req=>{
+    regChecks++
+    if(regChecks===2)clock.now+=15*60*1000+1
+    return dir.world.fetch(req)
+  }
+  const bobExp=await connectWS('place-v1:'+other,other,other)
+  assert.equal(bobExp.packets[0].type,'welcome')
+  await send('place-v1:'+other,bobExp,{type:'place',request:++seq,op:'configure',rev:0,name:'TooLate',public:true,allow:[],block:[]})
+  assert.equal(bobExp.code,4003)
+  assert.equal(bobExp.reason,'Renew session')
+  assert.equal(destDo.sql.exec('SELECT count(*) n FROM place_settings')[0].n,0)
+
+  // 6. null/throwing peer attachments in hi dup-close loop, people(), and collectPeers()
+  resetCluster()
+  openRawWS('place-v1:'+owner,visitor,owner,{deserializeAttachment:()=>null})
+  openRawWS('place-v1:'+owner,visitor,owner,{deserializeAttachment:()=>{throw Error('peer deser boom')}})
+  const oldDup=await connectWS('place-v1:'+owner,friend,owner)
+  const throwCloseDup=await connectWS('place-v1:'+owner,friend,owner,{},{
+    close:()=>{throw Error('dup close boom')},
+  })
+  const newFriend=await connectWS('place-v1:'+owner,friend,owner)
+  assert.equal(newFriend.packets[0].type,'welcome')
+  assert.equal(oldDup.code,4001)
+  assert.equal(oldDup.reason,'Another window joined')
+  assert.equal(oldDup.readyState,3)
+  assert.equal(throwCloseDup.readyState,1)
+  assert.deepEqual(ownerDo.world.people(newFriend).map(p=>p.id),[friend])
+  const alice6=await connectWS('place-v1:'+owner,owner,owner)
+  const cfg6=await send('place-v1:'+owner,alice6,{type:'place',request:++seq,op:'configure',rev:1,name:'Friends',public:true,allow:[],block:[],groupId:'friends'})
+  assert.equal(cfg6.place.groupId,'friends')
 })
