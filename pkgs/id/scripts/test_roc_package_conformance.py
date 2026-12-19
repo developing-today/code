@@ -16,7 +16,8 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
 from roc_package_conformance import (
-    base_rows, check, combine, generate, main, markdown, record_status, render_checked, verdict,
+    base_rows, check, combine, emit_json, generate, main, markdown, read_record,
+    record_status, render_checked, verdict,
 )
 
 ROOT = Path(".")
@@ -344,6 +345,30 @@ class Conformance(unittest.TestCase):
         data["packages"][1]["aggregate_tests"] = 9
         with self.assertRaisesRegex(ValueError, "dedicated fixture"):
             self.verify(data)
+
+    def test_reader_and_writer_share_the_inclusive_byte_limit(self):
+        data, _ = self.record()
+        expected = json.dumps(data, indent=2) + "\n"
+        limit = len(expected.encode("utf-8"))
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "receipt.json"
+            with patch("roc_package_conformance.MAX_RECORD_BYTES", limit):
+                exact = StringIO()
+                with redirect_stdout(exact):
+                    emit_json(data)
+                self.assertEqual(exact.getvalue(), expected)
+                path.write_bytes(expected.encode("utf-8"))
+                self.assertEqual(read_record(path), data)
+                path.write_bytes(expected.encode("utf-8") + b" ")
+                with self.assertRaisesRegex(ValueError, "exceeds the byte limit"):
+                    read_record(path)
+
+            with patch("roc_package_conformance.MAX_RECORD_BYTES", limit - 1):
+                refused = StringIO()
+                with redirect_stdout(refused):
+                    with self.assertRaisesRegex(ValueError, "exceeds the byte limit"):
+                        emit_json(data)
+                self.assertEqual(refused.getvalue(), "")
 
     def test_cli_3352_rejects_empty_record_paths_before_reading(self):
         for argv in (["prog", "check", ""], ["prog", "render", "  "], ["prog", "combine", ""]):
