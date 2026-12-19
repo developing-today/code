@@ -183,7 +183,7 @@ async function persistLocalRun(finalized = false) {
 function flushRunToServer({ keepalive = false } = {}) {
   if (!runSync || !runSession || pair?.live || !isRunHosted()) return Promise.resolve();
   const consent = activeRunConsent();
-  if (!consent.privateArchive && !consent.publicGraph) return Promise.resolve();
+  if (!consent.privateArchive) return Promise.resolve();
   runSyncPromise = runSyncPromise.then(async () => {
     if (!runSession) return;
     const bundle = runSession.exportBundle();
@@ -267,7 +267,7 @@ function archiveDetachedSession(prevSession, reason) {
   }
   if (runSync && isRunHosted() && bundle.frames.length) {
     const consent = activeRunConsent();
-    if (consent.privateArchive || consent.publicGraph) {
+    if (consent.privateArchive) {
       runSyncPromise = runSyncPromise.then(async () => {
         let started = prevStarted;
         if (!started) {
