@@ -54,7 +54,11 @@ proptest! {
         let d = derive_version(lc, distance, Some(&hash), &DeriveBranch::Main, dirty);
         // Must never equal a clean version when distance > 0, no tag, or dirty.
         if distance > 0 || lc.is_none() || dirty {
-            prop_assert!(d.contains("-dev"), "oracle: derivation-shape expected -dev in '{d}'");
+            prop_assert!(
+                d.contains("-dev"),
+                "oracle: derivation-shape expected -dev in '{}'",
+                d
+            );
         }
         prop_assert_eq!(is_dirty_version_string(&d), dirty, "oracle: derivation-shape dirty flag");
     }

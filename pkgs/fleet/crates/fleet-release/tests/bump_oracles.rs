@@ -113,7 +113,11 @@ proptest! {
         let updates = plan_version_file_updates(&enr, &[(common::unit("fleet"), Core::new(minor, patch))]);
         prop_assert_eq!(updates.len(), 1);
         let bare = &updates[0].bare_version;
-        prop_assert!(is_bare_clean_version(bare), "oracle: version-file-bare '{bare}'");
+        prop_assert!(
+            is_bare_clean_version(bare),
+            "oracle: version-file-bare '{}'",
+            bare
+        );
         prop_assert!(!bare.contains('v'), "oracle: version-file-bare must not contain 'v'");
         prop_assert!(!bare.contains('/'), "oracle: version-file-bare must not contain prefix");
     }

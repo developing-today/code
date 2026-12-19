@@ -54,7 +54,8 @@ proptest! {
         prop_assert_eq!(
             parse_core(&non_zero),
             Err(TagParseError::MajorNotZero(major.to_string())),
-            "oracle: major-pinned-zero must reject non-zero major '{non_zero}'"
+            "oracle: major-pinned-zero must reject non-zero major '{}'",
+            non_zero
         );
         let zero = format!("0.{minor}.{patch}");
         let parsed = parse_core(&zero).expect("oracle: major-pinned-zero accepts 0.m.p");
@@ -81,7 +82,8 @@ proptest! {
         prop_assert_eq!(
             clean,
             suffix.is_empty(),
-            "oracle: clean-tag-shape mismatch for '{raw}'"
+            "oracle: clean-tag-shape mismatch for '{}'",
+            raw
         );
         if suffix.is_empty() {
             let parsed = parse_tag(&raw).expect("clean tag parses");
@@ -135,7 +137,8 @@ proptest! {
         );
         prop_assert!(
             parse_build_meta(&swapped).is_err(),
-            "oracle: metadata-field-order must reject swapped order '{swapped}'"
+            "oracle: metadata-field-order must reject swapped order '{}'",
+            swapped
         );
 
         // Duplicated dirty marker must be rejected.
@@ -143,7 +146,8 @@ proptest! {
             let dup = format!("{canonical}.dirty");
             prop_assert!(
                 parse_build_meta(&dup).is_err(),
-                "oracle: metadata-field-order must reject duplicate dirty '{dup}'"
+                "oracle: metadata-field-order must reject duplicate dirty '{}'",
+                dup
             );
         }
 
