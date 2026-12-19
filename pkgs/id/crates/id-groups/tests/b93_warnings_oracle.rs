@@ -121,3 +121,23 @@ fn churn_warning_disarms_until_readds_drop_to_clear_threshold() {
     );
     assert_eq!(refired, vec![Warning::Churn { readds: CHURN_THRESHOLD }]);
 }
+
+#[test]
+fn churn_counts_the_current_instant_but_not_the_old_boundary() {
+    let mut eval = Evaluator::default();
+    let now = CHURN_WINDOW_SECS + 100;
+    let readds = [now - CHURN_WINDOW_SECS, now - CHURN_WINDOW_SECS + 2, now - 1, now, now + 1];
+    let observation = Observation {
+        group: group_hash(4),
+        client_made: true,
+        members: 10,
+        readds: &readds,
+    };
+
+    assert!(eval.observe(&observation, now).is_empty());
+    assert_eq!(
+        eval.observe(&observation, now + 1),
+        vec![Warning::Churn { readds: 4 }]
+    );
+    assert!(eval.observe(&observation, now + 1).is_empty());
+}
