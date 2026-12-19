@@ -1,4 +1,6 @@
 import lib.RocCap
+import replay.Overlay
+import graph.Graph
 
 # Cave Copter: keep a one-button copter clear of a narrowing seeded cave.
 #
@@ -18,6 +20,7 @@ import lib.RocCap
 Model : {
     seed : U64, difficulty : U64, tops : List(U64), dist : U64,
     y : U64, vel : U64, engine : Bool, phase : Str, path : Str,
+    attempts : List(Overlay.Attempt), inspect : Str,
 }
 
 Game := {}.{
@@ -128,11 +131,115 @@ start = |seed, difficulty| {
     {
         seed: s, difficulty, tops: cave(s, difficulty), dist: 0,
         y: start_y, vel: level_vel, engine: Bool.False, phase: "in_progress", path: "",
+        attempts: [], inspect: "",
     }
 }
 
 init : U64 -> Model
 init = |seed| start(seed, 2)
+
+## ---- replay overlay & graph export ---------------------------------------------
+
+trace_attempt : U64, U64, Str, U64 -> Overlay.Attempt
+trace_attempt = |seed, difficulty, path, attempt_num| {
+    s0 = start(seed, difficulty)
+    f0 : Overlay.Frame
+    f0 = { tick: 0, x: 0, y: U64.to_i64_wrap(s0.y), state: "launch" }
+    done = List.fold(Str.to_utf8(path), { sim: s0, frames: [f0] }, |acc, b| {
+        if acc.sim.phase != "in_progress" {
+            acc
+        } else if b == 46 {
+            next = capped(tick(acc.sim))
+            st = if next.phase == "won" { "cleared" }
+                else if next.phase == "lost" { "crash" }
+                else if next.engine { "climb" }
+                else { "fall" }
+            fr : Overlay.Frame
+            fr = { tick: next.dist, x: U64.to_i64_wrap(next.dist), y: U64.to_i64_wrap(next.y), state: st }
+            { sim: next, frames: List.append(acc.frames, fr) }
+        } else if b == 120 {
+            next = capped({ ..acc.sim, engine: !acc.sim.engine, path: "${acc.sim.path}x" })
+            st = if next.engine { "engine_on" } else { "engine_off" }
+            fr : Overlay.Frame
+            fr = { tick: next.dist, x: U64.to_i64_wrap(next.dist), y: U64.to_i64_wrap(next.y), state: st }
+            { sim: next, frames: List.append(acc.frames, fr) }
+        } else {
+            acc
+        }
+    })
+    end = done.sim
+    outcome : Overlay.Outcome
+    outcome =
+        if end.phase == "won" {
+            Cleared
+        } else {
+            cause =
+                if Str.count_utf8_bytes(path) >= max_path { "move_cap" }
+                else if end.phase == "lost" { "rock_collision" }
+                else { "in_progress" }
+            Failed({
+                tick: end.dist,
+                x: U64.to_i64_wrap(end.dist),
+                y: U64.to_i64_wrap(end.y),
+                cause: cause,
+            })
+        }
+    {
+        attempt_id: "cave-copter-s${(seed % seed_count).to_str()}-a${attempt_num.to_str()}",
+        player_id: "p1",
+        label: "Flight #${attempt_num.to_str()}",
+        seed: seed % seed_count,
+        frames: done.frames,
+        outcome: outcome,
+    }
+}
+
+build_timeline : Model -> Overlay.Timeline
+build_timeline = |m| {
+    base = List.fold(m.attempts, Overlay.empty, |tl, att| Overlay.add_attempt(tl, att))
+    if m.path != "" or List.is_empty(m.attempts) {
+        Overlay.add_attempt(base, trace_attempt(m.seed, m.difficulty, m.path, List.len(m.attempts) + 1))
+    } else {
+        base
+    }
+}
+
+replay_trace_json : Model -> Str
+replay_trace_json = |m| Overlay.encode_json(build_timeline(m))
+
+graph_records_json : Model -> Str
+graph_records_json = |m| {
+    trace = replay_trace_json(m)
+    ops : List(Graph.Operation)
+    ops = [
+        Document("cave-copter:replay:seed${m.seed.to_str()}", trace),
+        TextProperty("$0", "schema", "id.replay-overlay/v1"),
+        TextProperty("$0", "app_id", "cave-copter"),
+        TextProperty("$0", "phase", m.phase),
+        IntProperty("$0", "seed", U64.to_i64_wrap(m.seed)),
+        IntProperty("$0", "difficulty", U64.to_i64_wrap(m.difficulty)),
+        IntProperty("$0", "distance", U64.to_i64_wrap(m.dist)),
+        Link("$0", "produced_by", "cave-copter", "flight-trace", Bool.False),
+    ]
+    match Graph.plan(ops) {
+        Ok(json) => json
+        Err(_) => "{\"operations\":[]}"
+    }
+}
+
+retry_run : Model -> Model
+retry_run = |m| {
+    next_attempts =
+        if m.path == "" {
+            m.attempts
+        } else {
+            tl = List.fold(m.attempts, Overlay.empty, |acc, att| Overlay.add_attempt(acc, att))
+            updated = Overlay.add_attempt(tl, trace_attempt(m.seed, m.difficulty, m.path, List.len(m.attempts) + 1))
+            updated.attempts
+        }
+    fresh = start(m.seed, m.difficulty)
+    { ..fresh, attempts: next_attempts, inspect: "" }
+}
 
 ## ---- play ----------------------------------------------------------------------
 
@@ -167,10 +274,13 @@ capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
     if key == "reset" { init(m.seed) }
+    else if key == "retry" { retry_run(m) }
+    else if key == "trace" { { ..m, inspect: if m.inspect == "trace" { "" } else { "trace" } } }
+    else if key == "graph" { { ..m, inspect: if m.inspect == "graph" { "" } else { "graph" } } }
     else if m.phase != "in_progress" { m }
-    else if RocCap.is_beat(key) { if m.path == "" { m } else { capped(tick(m)) } }
-    else if key == "v" and m.path == "" { start(m.seed, 1 + m.difficulty % 3) }
-    else if key == "x" { capped({ ..m, engine: !m.engine, path: "${m.path}x" }) }
+    else if RocCap.is_beat(key) { if m.path == "" { m } else { { ..capped(tick(m)), inspect: "" } } }
+    else if key == "v" and m.path == "" { { ..start(m.seed, 1 + m.difficulty % 3), attempts: m.attempts, inspect: "" } }
+    else if key == "x" { { ..capped({ ..m, engine: !m.engine, path: "${m.path}x" }), inspect: "" } }
     else { m }
 
 wants : Model -> Str
@@ -212,20 +322,49 @@ notice = |m|
 
 view : Model -> Str
 view = |m| {
-    engine = if m.engine { "on" } else { "off" }
-    status = "Distance ${m.dist.to_str()} of ${cave_length.to_str()}  Gap ${gap(m.difficulty, m.dist + copter_col).to_str()}  Engine ${engine}"
-    hint = if m.path == "" { "X engine  V level before play" } else { "X engine" }
-    "CAVE COPTER  ${level(m)}  ${points(m).to_str()} pts\n${board(m)}\n${status}\n${notice(m)}\n${hint}"
+    if m.inspect == "trace" {
+        replay_trace_json(m)
+    } else if m.inspect == "graph" {
+        graph_records_json(m)
+    } else {
+        engine = if m.engine { "on" } else { "off" }
+        status = "Distance ${m.dist.to_str()} of ${cave_length.to_str()}  Gap ${gap(m.difficulty, m.dist + copter_col).to_str()}  Engine ${engine}"
+        hint = if m.path == "" { "X engine  V level before play  retry  trace  graph" } else { "X engine  retry  trace  graph" }
+        "CAVE COPTER  ${level(m)}  ${points(m).to_str()} pts\n${board(m)}\n${status}\n${notice(m)}\n${hint}"
+    }
 }
 
 layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
+json_quote : Str -> Str
+json_quote = |text| {
+    escaped = List.fold(Str.to_utf8(text), [34], |out, b| {
+        if b == 34 { List.concat(out, [92, 34]) }
+        else if b == 92 { List.concat(out, [92, 92]) }
+        else if b == 10 { List.concat(out, [92, 110]) }
+        else if b == 13 { List.concat(out, [92, 114]) }
+        else if b == 9 { List.concat(out, [92, 116]) }
+        else if b < 32 {
+            hi = b / 16
+            lo = b % 16
+            List.concat(out, [92, 117, 48, 48, if hi < 10 { 48 + hi } else { 87 + hi }, if lo < 10 { 48 + lo } else { 87 + lo }])
+        } else {
+            List.append(out, b)
+        }
+    })
+    match Str.from_utf8(List.append(escaped, 34)) {
+        Ok(s) => s
+        Err(_) => "\"\""
+    }
+}
+
 records : Model -> Str
 records = |m| {
     pts = points(m).to_str()
-    result = "{\"app_id\":\"cave-copter\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${pts},\"outcome\":\"${m.phase}\",\"summary\":\"Cave Copter ${m.phase} on ${level(m)}, ${pts} points\"}"
-    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${pts},\"p1\":${pts},\"distance\":${m.dist.to_str()},\"app_result\":${result}}"
+    summary = "Cave Copter ${m.phase} on ${level(m)}, ${pts} points"
+    result = "{\"app_id\":\"cave-copter\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${pts},\"outcome\":${json_quote(m.phase)},\"summary\":${json_quote(summary)}}"
+    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${pts},\"p1\":${pts},\"distance\":${m.dist.to_str()},\"replay_trace\":${replay_trace_json(m)},\"graph_records\":${graph_records_json(m)},\"app_result\":${result}}"
 }
 
 ## ---- snapshot ------------------------------------------------------------------
@@ -297,3 +436,24 @@ expect restore("${snapshot(play(init(0), "x."))}q") == init(0)
 expect restore("CC1104") == init(0) and restore("CC1002") == init(0) and restore("CC1") == init(0) and restore("bad") == init(0)
 expect Str.contains(records(play(init(0), route_zero)), "\"outcome\":\"won\"")
 expect Str.contains(wants(play(init(0), "x")), "time.tick:250") and !Str.contains(wants(init(0)), "time.tick")
+
+## Replay overlay trace schema, death marker, retry ghosts, and ID-graph export.
+expect {
+    wreck = play(init(0), "xx${dots(20)}")
+    after_retry = update(wreck, 1, "retry")
+    won = play(after_retry, route_zero)
+    trace = replay_trace_json(won)
+    gview = view(update(won, 1, "graph"))
+    rec = records(won)
+    List.len(won.attempts) == 1 and
+        Str.contains(trace, "\"schema\":\"id.replay-overlay/v1\"") and
+        Str.contains(trace, "\"cause\":\"rock_collision\"") and
+        Str.contains(trace, "\"x\":6,\"y\":37") and
+        Str.contains(trace, "\"outcome\":{\"kind\":\"cleared\"}") and
+        Str.contains(view(update(won, 1, "trace")), "\"attempts\":[") and
+        Str.contains(gview, "cave-copter:replay:seed0") and
+        Str.contains(rec, "\"replay_trace\":{\"schema\":\"id.replay-overlay/v1\"") and
+        Str.contains(rec, "\"graph_records\":{\"operations\":[")
+}
+expect json_quote("a\"b\\c\nd") == "\"a\\\"b\\\\c\\nd\""
+
