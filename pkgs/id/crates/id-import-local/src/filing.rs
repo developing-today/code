@@ -846,6 +846,26 @@ mod tests {
     }
 
     #[test]
+    fn batch_confirmation_uses_the_final_revisions_without_recycling() {
+        let first = entry("one.txt", b"one");
+        let second = entry("two.txt", b"two");
+        let label = FilingLabel::new("New", "filed").unwrap();
+        let mut book = LocalFilingBook::new([1; 16]);
+        book.next_revision = u64::MAX - 2;
+        let receipts = book
+            .confirm_batch(&[(&first, label.clone()), (&second, label.clone())])
+            .unwrap();
+        assert_eq!(receipts[0].revision, u64::MAX - 1);
+        assert_eq!(receipts[1].revision, u64::MAX);
+        assert_eq!(book.undo_batch(&[&receipts[0], &receipts[1]]), Ok(()));
+        assert!(book.label_for(&first).is_none());
+        assert!(book.label_for(&second).is_none());
+        assert_eq!(book.next_revision, u64::MAX);
+        assert!(book.confirm(&first, label).is_none());
+        assert!(book.label_for(&first).is_none());
+    }
+
+    #[test]
     fn batch_confirmation_refuses_when_only_some_revisions_fit() {
         let first = entry("one.txt", b"one");
         let second = entry("two.txt", b"two");
