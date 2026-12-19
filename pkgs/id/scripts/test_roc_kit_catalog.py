@@ -244,6 +244,21 @@ package [Consumer] {
             for consumer in row["consumer_manifests"]:
                 self.assertTrue((ROOT / consumer).is_file(), consumer)
 
+    def test_scoped_inventory_keeps_row_shape_and_refuses_an_unknown_package(self):
+        command = [sys.executable, str(TOOL), "packages", "--json"]
+        full = subprocess.run(command, capture_output=True, text=True, check=True)
+        expected = next(row for row in json.loads(full.stdout) if row["package"] == "id-feed-reader")
+        scoped = subprocess.run(command + ["--package", "id-feed-reader"],
+                                capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(scoped.stdout), [expected])
+        self.assertEqual(scoped.stderr, "")
+        unknown = subprocess.run(command + ["--package", "id-feed-reade"],
+                                 capture_output=True, text=True)
+        self.assertEqual(unknown.returncode, 1)
+        self.assertEqual(json.loads(unknown.stdout), [])
+        self.assertIn("Unknown Roc package", unknown.stderr)
+        self.assertIn("id-feed-reader", unknown.stderr)
+
     def test_host_compatibility_matrix_covers_all_manifests_and_five_hosts(self):
         # Oracle: every checked-in manifest yields explicit 5-host compatibility rows
         # without collapsing world-only apps, web-only apps, services, or receipts.

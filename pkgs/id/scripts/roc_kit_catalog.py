@@ -184,6 +184,17 @@ def package_inventory(root):
 
 def show_packages(root, args):
     rows = package_inventory(root)
+    if args.package:
+        selected = [row for row in rows if row["package"] == args.package]
+        if not selected:
+            if args.json:
+                print("[]")
+            near = get_close_matches(args.package, [row["package"] for row in rows], n=1)
+            suggestion = f" Try {near[0]!r}." if near else ""
+            print(f"Unknown Roc package {args.package!r}.{suggestion} Use `roc-kit packages` to list packages.",
+                  file=sys.stderr)
+            return 1
+        rows = selected
     if args.json:
         print(json.dumps(rows, indent=2))
     else:
