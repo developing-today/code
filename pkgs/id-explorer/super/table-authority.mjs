@@ -61,55 +61,89 @@ function validCheckersMove(prev,next) {
   return null
 }
 
+function sameHistoryEntry(a,b) {
+  if(!a||!b||typeof a!=='object'||typeof b!=='object')return false
+  const am=a.move??null,bm=b.move??null
+  const moveEq=am===bm||(Array.isArray(am)&&Array.isArray(bm)&&am.length===bm.length&&am.every((v,i)=>v===bm[i]))
+  return a.actor===b.actor&&a.at===b.at&&a.kind===b.kind&&a.mode===b.mode&&moveEq
+}
+
 function historyMatches(prevHistory,nextHistory,expectedKind,expectedMode) {
   if(nextHistory===undefined)return true
   if(!Array.isArray(nextHistory))return false
-  if(nextHistory.length===0)return !prevHistory||prevHistory.length===0
+  const prev=Array.isArray(prevHistory)?prevHistory:[]
+  if(nextHistory.length===0)return prev.length===0
   const last=nextHistory.at(-1)
-  if(last.kind!==expectedKind||last.mode!==expectedMode)return false
+  if(!last||typeof last!=='object'||last.kind!==expectedKind||last.mode!==expectedMode)return false
+  if(nextHistory.length!==prev.length+1)return false
+  for(let i=0;i<prev.length;i++) {
+    if(!sameHistoryEntry(prev[i],nextHistory[i]))return false
+  }
   return true
 }
 
-function dualChess(previous,next) {
+function nextDualHistory(prevHistory,clientHistory,kind,mode,move,meta) {
+  const prev=Array.isArray(prevHistory)?prevHistory:[]
+  if(meta&&typeof meta==='object'&&typeof meta.actor==='string'&&Number.isFinite(meta.at)) {
+    return [...prev,{actor:meta.actor,at:meta.at,kind,mode,move:Array.isArray(move)?[move[0],move[1]]:null}]
+  }
+  if(!historyMatches(prev,clientHistory,kind,mode))return null
+  return clientHistory===undefined?prev:clientHistory
+}
+
+function dualChess(previous,next,meta) {
   if(!isDualTable(next))return null
   const prev=normalizeTable(previous)
-  const history=next.history===undefined?prev.history:next.history
   if(next.mode!==prev.mode) {
     if(!sameChess(next.chess,prev.chess)||!sameCheckers(next.checkers,prev.checkers))return null
-    if(!historyMatches(prev.history,next.history,'flip',next.mode))return null
+    const history=nextDualHistory(prev.history,next.history,'flip',next.mode,null,meta)
+    if(!history)return null
     return {mode:next.mode,chess:prev.chess,checkers:prev.checkers,history}
   }
   if(next.mode==='chess') {
     if(!sameCheckers(next.checkers,prev.checkers))return null
     const fresh=chessStart()
     if(chessMatches(next.chess,fresh)) {
-      if(!historyMatches(prev.history,next.history,'reset','chess'))return null
+      const history=nextDualHistory(prev.history,next.history,'reset','chess',null,meta)
+      if(!history)return null
       return {mode:'chess',chess:fresh,checkers:prev.checkers,history}
     }
     const moved=validChessMove(prev.chess,next.chess)
-    if(!moved||!historyMatches(prev.history,next.history,'move','chess'))return null
+    if(!moved)return null
+    const history=nextDualHistory(prev.history,next.history,'move','chess',moved.last??null,meta)
+    if(!history)return null
     return {mode:'chess',chess:moved,checkers:prev.checkers,history}
   }
   if(!sameChess(next.chess,prev.chess))return null
   const fresh=checkersStart()
   if(checkersMatches(next.checkers,fresh)) {
-    if(!historyMatches(prev.history,next.history,'reset','checkers'))return null
+    const history=nextDualHistory(prev.history,next.history,'reset','checkers',null,meta)
+    if(!history)return null
     return {mode:'checkers',chess:prev.chess,checkers:fresh,history}
   }
   const moved=validCheckersMove(prev.checkers,next.checkers)
-  if(!moved||!historyMatches(prev.history,next.history,'move','checkers'))return null
+  if(!moved)return null
+  const history=nextDualHistory(prev.history,next.history,'move','checkers',moved.last??null,meta)
+  if(!history)return null
   return {mode:'checkers',chess:prev.chess,checkers:moved,history}
 }
 
-function chess(previous,next) {
+function chess(previous,next,meta) {
   if(!next||typeof next!=='object')return null
   if(next.mode!==undefined||next.chess!==undefined||next.checkers!==undefined) {
-    return dualChess(previous,next)
+    return dualChess(previous,next,meta)
   }
   if(isDualTable(previous)) {
     if(previous.mode!=='chess')return null
     const updated=legacyChess(previous.chess,next)
-    return updated?{mode:'chess',chess:updated,checkers:previous.checkers,history:previous.history}:null
+    if(!updated)return null
+    const fresh={...chessStart(),flipped:previous.chess.flipped}
+    const kind=!!updated.flipped!==!!previous.chess.flipped?'flip':
+      chessMatches(updated,fresh)?'reset':'move'
+    const movePair=kind==='move'?(updated.last??null):null
+    const history=nextDualHistory(previous.history,next.history,kind,'chess',movePair,meta)
+    if(!history)return null
+    return {mode:'chess',chess:updated,checkers:previous.checkers,history}
   }
   return legacyChess(previous,next)
 }
@@ -141,8 +175,8 @@ function pool(previous,next) {
   return sameBalls(balls,next.balls)?{...next,balls}:null
 }
 
-export function tableTransition(key,previous,next) {
-  if(key==='chess')return chess(previous,next)
+export function tableTransition(key,previous,next,meta) {
+  if(key==='chess')return chess(previous,next,meta)
   if(key==='pool')return pool(previous,next)
   return null
 }

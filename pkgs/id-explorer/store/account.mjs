@@ -48,6 +48,13 @@ function googleButton() {
 function changed() {
   try { localStorage.setItem("id.launchpad.auth-changed",crypto.randomUUID()); } catch {}
 }
+async function clearShellCache() {
+  if (typeof caches === "undefined" || typeof caches.keys !== "function") return;
+  try {
+    const keys = await caches.keys();
+    await Promise.all(keys.filter((k) => /^id-launchpad-shell-v\d+$/.test(k)).map((k) => caches.delete(k)));
+  } catch {}
+}
 async function signedIn(id,ticket) {
   // Verify the session in the same cookie jar the player will use. A
   // successful credential exchange alone does not prove cookie acceptance.
@@ -55,6 +62,7 @@ async function signedIn(id,ticket) {
   if (!who.ok || (await who.json()).id!==id)
     throw new Error("Launchpad couldn’t confirm the signed-in ID. Check that cookies are enabled and try again.");
   changed();
+  await clearShellCache();
   if (ticket) location.replace("/try/store/?android="+ticket);
   else if (android && location.pathname==="/try/store/") location.replace("/try/store/?connected=1");
   else location.reload();
@@ -65,7 +73,10 @@ async function auth(command) {
     headers:{"content-type":"application/json"},body:JSON.stringify(command)});
   const value = await res.json();
   if (!res.ok) throw new Error(value.error || "Could not sign in.");
-  if (["logout","switch","unlink"].includes(command.op)) changed();
+  if (["logout","switch","unlink"].includes(command.op)) {
+    changed();
+    await clearShellCache();
+  }
   return value;
 }
 export function accountDialog({androidApproval="",browser=false,switchFrom}={}) {
@@ -236,7 +247,11 @@ function proof(step,owner,approval,androidApproval=false,verified,switchFrom) {
   if (!modal.open) modal.showModal();
 }
 export async function signOut() {
-  await auth({op:"logout"});
+  try {
+    await auth({op:"logout"});
+  } finally {
+    await clearShellCache();
+  }
   location.reload();
 }
 

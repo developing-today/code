@@ -11,8 +11,9 @@ import {CHAT_CHANNELS,canHearMessage,parseChatChannel,trajectory} from './atmosp
 import {isDualTable} from './backroom.mjs'
 import {tableTransition} from './table-authority.mjs'
 import {
-  address,changePlace,directory,evaluateAccess,friendsRoute,generate,hashPassword,
-  loadPlace,openFriends,permits,proof,routePlace,TRANSFER_TOKEN_RE,visible,
+  address,changePlace,directory,evaluateAccess,evaluateAccessAsync,friendsRoute,generate,
+  hashPasswordPbkdf2,isValidPasswordHash,loadPlace,openFriends,permits,proof,routePlace,
+  TRANSFER_TOKEN_RE,visible,
 } from './places-server.mjs'
 import {
   ACHIEVEMENT_CATALOG,signAchievementProof,verifyAchievementClaim,
@@ -429,7 +430,7 @@ function validFixture(k,v) {
   if(/^ball[0-2]$/.test(k)) return fields(v,'x','y','z','vx','vy','vz','t','mask')&&
     bounds(v)&&Number.isFinite(v.z)&&v.z>=0&&v.z<=220&&
     [v.vx,v.vy,v.vz].every(n=>Number.isFinite(n)&&Math.abs(n)<=800)&&Number.isSafeInteger(v.t)&&
-    Math.abs(v.t-Date.now())<120000&&(v.mask===undefined||int(v.mask,0,1023))
+    Math.abs(v.t-Date.now())<120000&&(v.mask===undefined||int(v.mask,0,2047))
   return false
 }
 
@@ -471,14 +472,14 @@ const OBSTACLE_KINDS=new Set([
 ])
 function spatialMap(read,objects,kindSet) {
   const obstacles=objects.filter(o=>kindSet.has(o.kind))
-  return p=>{
+  return (p,ignore=null)=>{
     if(!p||!Number.isFinite(p.x)||!Number.isFinite(p.y))return true
     // North face of the y=220 hotel divider wall spans y=[210, 220) outside the [-60, 60] passage.
     if(p.y<220) return p.y>=210&&Math.abs(p.x)>60
     return (
-      (read('arcade',false)&&inRoom(p,'arcade'))||(read('den',false)&&inRoom(p,'den'))||
+      (read('arcade',false)&&inside(p,-1472,208,-72,1852))||(read('den',false)&&inside(p,1900,208,3084,1312))||
       inside(p,2630,220,3072,570)||inside(p,72,220,840,780)||
-      obstacles.some(o=>Math.abs(o.x-p.x)<o.w/2&&Math.abs(o.y-p.y)<o.h/2&&o.solid)
+      obstacles.some(o=>o!==ignore&&Math.abs(o.x-p.x)<o.w/2&&Math.abs(o.y-p.y)<o.h/2&&o.solid)
     )
   }
 }
@@ -489,17 +490,18 @@ export function obstacleMap(read,objects=fixtures(read)) {
   return spatialMap(read,objects,OBSTACLE_KINDS)
 }
 const gap=(p,o)=>Math.hypot(Math.max(0,Math.abs(p.x-o.x)-o.w/2),Math.max(0,Math.abs(p.y-o.y)-o.h/2))
-const ballMask=['arcade','den','rails1','gate1w','gate1s','gate1e','rails2','gate2w','gate2s','gate2e']
+const ballMask=['arcade','den','rails1','gate1w','gate1s','gate1e','rails2','gate2w','gate2s','gate2e','breakroom']
 const props={fridge:'fridge',chess:'chess',pool:'pool',cards:'cards',music:'jukebox',tune:'music'}
 export function controls(read) {
   const objects=fixtures(read)
   const chairs=objects.filter(o=>o.kind==='chair')
-  const switches=objects.filter(o=>['button','gate','shutter'].includes(o.kind))
+  const buttonKeys=new Set(objects.filter(o=>o.kind==='button'&&o.key).map(o=>o.key))
+  const switches=objects.filter(o=>o.kind==='button'||o.kind==='gate'||(o.kind==='shutter'&&!buttonKeys.has(o.key)))
   const barriers=objects.filter(o=>['gate','rail','shutter'].includes(o.kind))
   const blocked=obstacleMap(read,objects)
   const occluded=occluderMap(read,objects)
   const paths=new WeakMap()
-  function reachable(actor,target) {
+  function reachable(actor,target,ignore=null) {
     if(!actor||!target||![actor.x,actor.y,target.x,target.y].every(Number.isFinite))return false
     // Reject targets seated inside the north divider wall face even for sub-8px spans
     // without rejecting solid clickable hotel fixtures (fridge/shop/pool/table at y>=220).
@@ -514,7 +516,7 @@ export function controls(read) {
     // Reject reaching through walls, including from the atrium south of the fridge.
     const steps=Math.ceil(d/8)
     for(let i=1;i<steps;i++) {
-      if(occluded({x:actor.x+(target.x-actor.x)*i/steps,y:actor.y+(target.y-actor.y)*i/steps})) return false
+      if(occluded({x:actor.x+(target.x-actor.x)*i/steps,y:actor.y+(target.y-actor.y)*i/steps},ignore)) return false
     }
     return true
   }
@@ -537,7 +539,7 @@ export function controls(read) {
     for(let i=latest;i>=Math.min(earliest,latest);i--) {
       const hit=frames[i]
       if(hit.z>60||Math.abs(ball.z-hit.z)>2||distance(hit,ball)>2||distance(actor,hit)>96||!reachable(actor,hit)) continue
-      const mask=ballMask.reduce((bits,k,j)=>read(k,j>=2)?bits|(1<<j):bits,0)
+      const mask=ballMask.reduce((bits,k,j)=>read(k,k!=='breakroom'&&j>=2)?bits|(1<<j):bits,0)
       return {...ball,x:hit.x,y:hit.y,z:hit.z,t:now,mask}
     }
     return null
@@ -567,7 +569,7 @@ export function controls(read) {
     },
     // Allow one pose interval of travel in addition to the interaction radius.
     check(key,closing,actor,people) {
-      if(!switches.some(o=>o.key===key&&gap(actor,o)<=150)) return 'Move closer to the control'
+      if(!switches.some(o=>o.key===key&&gap(actor,o)<=150&&reachable(actor,o,o))) return 'Move closer to the control'
       if(closing&&barriers.some(o=>(o.key===key||o.gateKey===key)&&people.some(p=>gap(p,o)<12)))
         return 'Space occupied'
       return ''
@@ -596,6 +598,7 @@ export class SuperWorld {
     this.sql.exec('CREATE TABLE IF NOT EXISTS player_coins(owner TEXT PRIMARY KEY, balance INTEGER NOT NULL CHECK(balance >= 0), updated_at INTEGER NOT NULL)')
     this.sql.exec('CREATE TABLE IF NOT EXISTS player_titles(owner TEXT NOT NULL, title TEXT NOT NULL, granted_at INTEGER NOT NULL, PRIMARY KEY(owner, title))')
     this.sql.exec('CREATE TABLE IF NOT EXISTS role_assignments(actor TEXT PRIMARY KEY, role TEXT NOT NULL, granted_by TEXT NOT NULL, expires INTEGER, rev INTEGER NOT NULL DEFAULT 1)')
+    this.sql.exec('CREATE TABLE IF NOT EXISTS place_pw_attempts(place TEXT NOT NULL, actor TEXT NOT NULL, fails INTEGER NOT NULL, locked_until INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(place, actor))')
     let [secretRow]=this.sql.exec('SELECT key_hex FROM achievement_secret WHERE id=1')
     if(!secretRow){
       const keyHex=randomHex32()
@@ -630,6 +633,50 @@ export class SuperWorld {
     })
     this.recentMovers=new Map()
     this._adminQueue=Promise.resolve()
+    this._pwInFlight=new Set()
+  }
+  _isPasswordLocked(place,actor,now){
+    const [row]=this.sql.exec('SELECT fails,locked_until,updated_at FROM place_pw_attempts WHERE place=? AND actor=?',place,actor)
+    if(!row)return false
+    if(now-row.updated_at>3600000){
+      this.sql.exec('DELETE FROM place_pw_attempts WHERE place=? AND actor=?',place,actor)
+      return false
+    }
+    return row.fails>=3&&now<row.locked_until
+  }
+  _recordPasswordFailure(place,actor,now){
+    const [row]=this.sql.exec('SELECT fails,updated_at FROM place_pw_attempts WHERE place=? AND actor=?',place,actor)
+    const fails=row&&now-row.updated_at<=3600000?row.fails+1:1
+    const lockedUntil=fails>=3?now+Math.min(300000,1000*(2**Math.min(fails-3,9))):0
+    this.sql.exec(
+      `INSERT INTO place_pw_attempts(place,actor,fails,locked_until,updated_at) VALUES(?,?,?,?,?)
+       ON CONFLICT(place,actor) DO UPDATE SET fails=excluded.fails,locked_until=excluded.locked_until,updated_at=excluded.updated_at`,
+      place,actor,fails,lockedUntil,now
+    )
+    const [cnt]=this.sql.exec('SELECT COUNT(*) AS n FROM place_pw_attempts')
+    if((cnt?.n??0)>256){
+      this.sql.exec(
+        'DELETE FROM place_pw_attempts WHERE updated_at < ? AND NOT (place = ? AND actor = ?)',
+        now-3600000,place,actor
+      )
+      const [cnt2]=this.sql.exec('SELECT COUNT(*) AS n FROM place_pw_attempts')
+      if((cnt2?.n??0)>256){
+        this.sql.exec(
+          'DELETE FROM place_pw_attempts WHERE rowid IN (SELECT rowid FROM place_pw_attempts WHERE locked_until <= ? AND NOT (place = ? AND actor = ?) ORDER BY fails ASC, updated_at ASC LIMIT ?)',
+          now,place,actor,cnt2.n-256
+        )
+      }
+      const [activeCnt]=this.sql.exec('SELECT COUNT(*) AS n FROM place_pw_attempts')
+      if((activeCnt?.n??0)>1024){
+        this.sql.exec(
+          'DELETE FROM place_pw_attempts WHERE rowid IN (SELECT rowid FROM place_pw_attempts WHERE NOT (place = ? AND actor = ?) ORDER BY locked_until ASC, fails ASC, updated_at ASC LIMIT ?)',
+          place,actor,activeCnt.n-1024
+        )
+      }
+    }
+  }
+  _clearPasswordFailures(place,actor){
+    this.sql.exec('DELETE FROM place_pw_attempts WHERE place=? AND actor=?',place,actor)
   }
   // --- Server-only entitlement & achievement helpers (S5.12, S15.7, S15.16) ---
   getRole(actor,now=Date.now()){
@@ -929,7 +976,7 @@ export class SuperWorld {
         epoch:(Number.isInteger(policy.epoch)?policy.epoch:0)+1,
         hash:null,
         pwEpoch:Number.isInteger(policy.pwEpoch)?policy.pwEpoch:0,
-        ...(typeof policy.passwordHash==='string'&&/^[a-f0-9]{64}$/.test(policy.passwordHash)?{passwordHash:policy.passwordHash}:{}),
+        ...(isValidPasswordHash(policy.passwordHash)?{passwordHash:policy.passwordHash}:{}),
         ...(typeof policy.groupId==='string'&&/^[a-z0-9_-]{1,32}$/.test(policy.groupId)?{groupId:policy.groupId}:{}),
         ...(Number.isSafeInteger(policy.minCoins)&&policy.minCoins>0?{minCoins:policy.minCoins}:{}),
         ...(Array.isArray(policy.requiredAchievements)?{requiredAchievements:policy.requiredAchievements.filter(id=>typeof id==='string').slice(0,8)}:{}),
@@ -1026,8 +1073,8 @@ export class SuperWorld {
     // Reserve owner access. Keep pre-hello sockets outside all room broadcasts.
     if(sockets.length>=LIMIT)return new Response('Full',{status:503})
     if(place&&place!==user){
-      const connected=sockets.map(s=>s.deserializeAttachment())
-      if(connected.filter(a=>a?.user!==place).length>=LIMIT-1||connected.filter(a=>!a?.player).length>=8)
+      const connected=sockets.map(s=>{try{return s.deserializeAttachment()}catch{return null}}).filter(Boolean)
+      if(connected.filter(a=>a.user!==place).length>=LIMIT-1||connected.filter(a=>!a.player).length>=8)
         return new Response('Full',{status:503})
     }
     const [client,ws]=Object.values(new WebSocketPair())
@@ -1045,7 +1092,7 @@ export class SuperWorld {
       const now=Date.now()
       for(const ws of this.ctx.getWebSockets()) {
         let a
-        try{a=ws.deserializeAttachment()}catch{continue}
+        try{a=ws.deserializeAttachment()}catch{try{ws.close(1011,'corrupt')}catch{};continue}
         if(!a)continue
         if(expired(a,now)){try{ws.close(4003,'Renew session')}catch{}}
         else if(now-a.at>(a.player?90000:15000)){try{ws.close(1001,'idle')}catch{}}
@@ -1353,9 +1400,6 @@ export class SuperWorld {
     a=live
     if(!a.place||a.user!==a.place||a.player.id!==a.user)return reply({error:'Owner only.'})
     const now=Date.now()
-    const rotation=m.op==='rotate'?await generate():
-      m.op==='setPassword'?{passwordHash:hashPassword(m.password)}:
-      {now}
     if(this._rollbackGuard()){
       const okGuard=await this._tryClearStaleRollbackGuard(a.place,a.user)
       const postGuard=ws.deserializeAttachment()
@@ -1364,9 +1408,21 @@ export class SuperWorld {
       if(!okGuard)return reply({error:'Room rollback in progress.'})
       a=postGuard
     }
-    const current0=loadPlace(this.sql,a.place)
+    let current0=loadPlace(this.sql,a.place)
     if(m.rev!==current0.rev)return reply({error:'Settings changed. Check the current settings.',place:visible(current0,a.user)})
     if(current0.status==='transferred')return reply({error:'Transferred rooms cannot be modified.',place:visible(current0,a.user)})
+    const rotation=m.op==='rotate'?await generate():
+      m.op==='setPassword'?{passwordHash:await hashPasswordPbkdf2(m.password)}:
+      {now}
+    if(m.op==='rotate'||m.op==='setPassword'){
+      const postHash=ws.deserializeAttachment()
+      if(ws.readyState!==1||!postHash?.player||postHash.denied)return
+      if(expired(postHash,Date.now()))return ws.close(4003,'Renew session')
+      a=postHash
+      current0=loadPlace(this.sql,a.place)
+      if(m.rev!==current0.rev)return reply({error:'Settings changed. Check the current settings.',place:visible(current0,a.user)})
+      if(current0.status==='transferred')return reply({error:'Transferred rooms cannot be modified.',place:visible(current0,a.user)})
+    }
     if(current0.rev===0&&a.place&&this.env?.SUPER_WORLD){
       const ok=await this._verifyRegistered(a.place,a.user)
       const postReg=ws.deserializeAttachment()
@@ -1631,7 +1687,9 @@ export class SuperWorld {
     try { m=JSON.parse(raw) } catch { return ws.close(1007,'json') }
     if(m?.type!=='pose')this.flushPoses()
     else if(this.commits?.moves.has(ws))this.commitPoses()
-    let a=ws.deserializeAttachment()
+    let a
+    try { a=ws.deserializeAttachment() } catch { try{ws.close(1011,'corrupt')}catch{} return }
+    if(!a) { try{ws.close(1011,'corrupt')}catch{} return }
     const now=Date.now()
     if(a.denied)return ws.close(4004,'Place unavailable')
     // The first attachment's at is the upgrade time. Never slide this lease
@@ -1698,7 +1756,73 @@ export class SuperWorld {
         const needsEnt=(policy.minCoins>0)||policy.requiredAchievements?.length||policy.requiredTitles?.length
         const safeEnt=remoteEnt!==null?remoteEnt:(this.env?.SUPER_WORLD&&needsEnt?{coins:0,achievements:{},titles:{}}:null)
         const ent=this._entitlementContext(policy.owner,Date.now(),policy.groupId==='friends'?remoteFriend:null,safeEnt)
-        const decision=evaluateAccess(policy,id,{inviteHash:invite,password:m.password},ent)
+        let decision
+        if(policy.passwordHash&&id!==policy.owner&&this._isPasswordLocked(a.place,id,Date.now())){
+          decision={allowed:false,ticket:null,reason:'password_invalid'}
+        }else if(policy.passwordHash&&id!==policy.owner){
+          this._pwInFlight??=new Set()
+          const inflightKey=`${a.place}\0${id}`
+          if(this._pwInFlight.has(inflightKey)){
+            decision={allowed:false,ticket:null,reason:'password_invalid'}
+          }else{
+            this._pwInFlight.add(inflightKey)
+            let skipFailRecord=false
+            try{
+              const checkedHash=policy.passwordHash
+              decision=await evaluateAccessAsync(policy,id,{inviteHash:invite,password:m.password},ent)
+              this.flushPoses()
+              let postPw
+              try{postPw=ws.deserializeAttachment()}catch{postPw=null}
+              if(ws.readyState!==1||!postPw||postPw.player||postPw.denied)return
+              if(expired(postPw,Date.now()))return ws.close(4003,'Renew session')
+              a=postPw
+              const latestPolicy=loadPlace(this.sql,a.place)
+              const pwVerified=decision.allowed||
+                decision.reason==='coins_required'||
+                decision.reason==='achievement_required'||
+                decision.reason==='title_required'
+              if(latestPolicy.passwordHash!==checkedHash){
+                const checkedHash2=latestPolicy.passwordHash
+                decision=await evaluateAccessAsync(latestPolicy,id,{inviteHash:invite,password:m.password},ent)
+                this.flushPoses()
+                try{postPw=ws.deserializeAttachment()}catch{postPw=null}
+                if(ws.readyState!==1||!postPw||postPw.player||postPw.denied)return
+                if(expired(postPw,Date.now()))return ws.close(4003,'Renew session')
+                a=postPw
+                policy=loadPlace(this.sql,a.place)
+                if(policy.passwordHash===checkedHash2){
+                  const pwVerified2=decision.allowed||
+                    decision.reason==='coins_required'||
+                    decision.reason==='achievement_required'||
+                    decision.reason==='title_required'
+                  if(pwVerified2){
+                    decision=evaluateAccess(policy,id,{inviteHash:invite,password:m.password},{...ent,passwordVerified:true})
+                  }else if(decision.reason==='password_invalid'||decision.reason==='password_required'){
+                    const base=evaluateAccess({...policy,passwordHash:null,minCoins:0,requiredAchievements:[],requiredTitles:[]},id,{inviteHash:invite,password:m.password},ent)
+                    if(!base.allowed)decision=base
+                  }
+                }else{
+                  skipFailRecord=true
+                  decision={allowed:false,ticket:null,reason:'password_invalid'}
+                }
+              }else{
+                policy=latestPolicy
+                if(pwVerified){
+                  decision=evaluateAccess(latestPolicy,id,{inviteHash:invite,password:m.password},{...ent,passwordVerified:true})
+                }else if(decision.reason==='password_invalid'||decision.reason==='password_required'){
+                  const base=evaluateAccess({...latestPolicy,passwordHash:null,minCoins:0,requiredAchievements:[],requiredTitles:[]},id,{inviteHash:invite,password:m.password},ent)
+                  if(!base.allowed)decision=base
+                }
+              }
+              if(!skipFailRecord&&decision.reason==='password_invalid')this._recordPasswordFailure(a.place,id,Date.now())
+              else if(decision.allowed)this._clearPasswordFailures(a.place,id)
+            }finally{
+              this._pwInFlight.delete(inflightKey)
+            }
+          }
+        }else{
+          decision=evaluateAccess(policy,id,{inviteHash:invite,password:m.password},ent)
+        }
         if(!decision.allowed){
           if(m.reasons===1)send(ws,{type:'denied',reason:decision.reason})
           return ws.close(4004,m.reasons===1?decision.reason:'Place unavailable')
@@ -1913,7 +2037,7 @@ export class SuperWorld {
       const checked=this.controls.interaction(k,p,incomingValue,before.value,now)
       if(checked.error) return send(ws,{type:'edit',key:k,...before,...editTag,error:checked.error})
       if(k==='pool'||k==='chess') {
-        const value=tableTransition(k,before.value,checked.value)
+        const value=tableTransition(k,before.value,checked.value,{actor:p.id,at:now})
         if(!value)return send(ws,{type:'edit',key:k,...before,...editTag,error:k==='chess'?'Illegal board update':'Illegal pool update'})
         checked.value=k==='chess'&&isDualTable(value)?trimChessHistory(value,7500):value
       }
@@ -2046,7 +2170,8 @@ export class SuperWorld {
   webSocketClose(ws,code) {
     this.flushPoses()
     try {ws.close(1000,'left')} catch { /* already closed */ }
-    const p=ws.deserializeAttachment()?.player
+    let p
+    try{p=ws.deserializeAttachment()?.player}catch{return}
     if(!p||this.people(ws).some(q=>q.id===p.id)) return
     this.record(p.id,'leave',{code})
     this.publish({type:'leave',id:p.id},ws,undefined,{pos:p,topic:'leave'})

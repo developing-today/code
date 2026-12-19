@@ -10,7 +10,7 @@ function loadServiceWorker({ online = true, precached = new Map() } = {}) {
     if (!stores.has(name)) stores.set(name, new Map());
     return stores.get(name);
   };
-  const shell = ensureStore("id-launchpad-shell-v2");
+  const shell = ensureStore("id-launchpad-shell-v3");
   for (const [k, v] of precached) shell.set(k, v);
 
   const caches = {
@@ -77,6 +77,9 @@ test("store/sw.js bypasses APIs, player, downloads, upgrades, non-GET, and overr
     ["GET", "https://launchpad.test/try/community/stream", { upgrade: "websocket" }],
     ["GET", "https://launchpad.test/try/store/api", {}],
     ["GET", "https://launchpad.test/try/player/?app=chess", {}],
+    ["GET", "https://launchpad.test/try/super", {}],
+    ["GET", "https://launchpad.test/try/super/", {}],
+    ["GET", "https://launchpad.test/try/super/main.mjs", {}],
     ["GET", "https://launchpad.test/try/midway.download", {}],
     ["GET", "https://launchpad.test/try/store/?iroh_id=abc", {}],
     ["POST", "https://launchpad.test/try/store/", {}],
@@ -134,7 +137,9 @@ test("store/sw.js activate deletes only older owned caches", async () => {
   const { listeners, stores } = loadServiceWorker();
   stores.set("id-launchpad-shell-v1", new Map());
   stores.set("id-launchpad-shell-v2", new Map());
+  stores.set("id-launchpad-shell-v3", new Map());
   stores.set("id-launchpad-assets-v1", new Map());
+  stores.set("id-launchpad-assets-v2", new Map());
   stores.set("other-app-cache-v1", new Map());
 
   let wait;
@@ -142,8 +147,10 @@ test("store/sw.js activate deletes only older owned caches", async () => {
   await wait;
 
   assert.equal(stores.has("id-launchpad-shell-v1"), false);
-  assert.equal(stores.has("id-launchpad-shell-v2"), true);
-  assert.equal(stores.has("id-launchpad-assets-v1"), true);
+  assert.equal(stores.has("id-launchpad-shell-v2"), false);
+  assert.equal(stores.has("id-launchpad-shell-v3"), true);
+  assert.equal(stores.has("id-launchpad-assets-v1"), false);
+  assert.equal(stores.has("id-launchpad-assets-v2"), true);
   assert.equal(stores.has("other-app-cache-v1"), true);
 });
 
@@ -152,7 +159,7 @@ test("oracle (#27706, #27740): store/sw.js offline navigation ignores decoy entr
   const decoys = [
     ["id-super-shell-15", "https://launchpad.test/try/store/decoy", "super-decoy"],
     ["id-player-midway-v1", "https://launchpad.test/try/store/", "midway-decoy"],
-    ["id-launchpad-assets-v1", "https://launchpad.test/try/", "asset-decoy"],
+    ["id-launchpad-assets-v2", "https://launchpad.test/try/", "asset-decoy"],
     ["id-super-shell-15", "https://launchpad.test/try/graph/", "super-graph-decoy"],
   ];
   for (const [cacheName, url, body] of decoys) {
@@ -171,7 +178,7 @@ test("oracle (#27706, #27740): store/sw.js offline navigation ignores decoy entr
   }
 
   // Real shell cache fallback still works when present.
-  stores.get("id-launchpad-shell-v2").set("https://launchpad.test/try/store/", new Response("real-shell", { status: 200 }));
+  stores.get("id-launchpad-shell-v3").set("https://launchpad.test/try/store/", new Response("real-shell", { status: 200 }));
   let okResp;
   listeners.get("fetch")({
     request: { method: "GET", url: "https://launchpad.test/try/store/decoy", mode: "navigate", headers: new Headers() },

@@ -841,7 +841,7 @@ export function warehouse(api) {
     if(!prefs.visited[key(p)]) {prefs.visited[key(p)]=true;save()}
   }
   function step(dt,input={}) {
-    const safeDt=Number.isFinite(dt)&&dt>0?dt:0
+    const safeDt=Number.isFinite(dt)&&dt>0?Math.min(0.1,dt):0
     time+=safeDt
     const r=trip
     if(!r){

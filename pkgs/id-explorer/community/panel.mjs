@@ -63,7 +63,7 @@ function short(id) {
 }
 
 
-async function roomRequest(guard, signal, room, filters, post) {
+export async function roomRequest(guard, signal, room, filters, post) {
   if (!guard()) {
     throw new Error("Public room disconnected.");
   }
@@ -76,6 +76,7 @@ async function roomRequest(guard, signal, room, filters, post) {
   signal.throwIfAborted();
   if (!response.ok) {
     const error = new Error(data.error || "Unable to reach the public room.");
+    error.status = response.status;
     error.retryAfterMs = retryAfter(response);
     error.accountChanged = post && (response.status===401 || response.status===409);
     throw error;
@@ -1077,16 +1078,16 @@ function mount(room,embed) {
               for (const entry of matching) {
                 try {
                   await request(room, null, entry.payload);
-                  dropped.add(entry.payload?.nonce);
+                  dropped.add(entry);
                   posted = true;
                 } catch (flushErr) {
-                  if (flushErr?.status && flushErr.status >= 400 && flushErr.status < 500) dropped.add(entry.payload?.nonce);
+                  if (flushErr?.status && flushErr.status >= 400 && flushErr.status < 500 && flushErr.status !== 401 && flushErr.status !== 408 && flushErr.status !== 429 && !flushErr?.accountChanged) dropped.add(entry);
                   else break;
                 }
               }
               if (dropped.size) {
                 localStorage.setItem("id.launchpad.outbox.v1", JSON.stringify(
-                  allQueued.filter(x => !(x?.kind === "public" && x.room === room && x.viewer === viewer && dropped.has(x.payload?.nonce))).slice(-20),
+                  allQueued.filter(x => !dropped.has(x)).slice(-20),
                 ));
               }
             }

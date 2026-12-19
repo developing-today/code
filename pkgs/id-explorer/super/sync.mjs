@@ -168,6 +168,10 @@ export function connect(api,route=null) {
   }
   const flush=setInterval(persist,2500)
   function read(k,fallback) {return optimistic.get(k)??(frozen?.state??state)[k]?.value??fallback}
+  function readConfirmed(k,fallback) {
+    const entry=(frozen?.state??state)[k]
+    return entry?.syncState==='offline-authored*'?fallback:entry?.value??fallback
+  }
   function syncState(k){
     if(k===undefined)return online()?'live':frozen||!ready?'stale':'offline-authored*'
     if(optimistic.has(k))return 'offline-authored*'
@@ -525,7 +529,7 @@ export function connect(api,route=null) {
     // alone advance the local anchor. Apply repeated peer updates in order.
     if(m.type==='poses'&&Array.isArray(m.players))for(const q of m.players)if(q&&typeof q==='object'&&typeof q.id==='string'&&q.id!==attached)members.set(q.id,sanitizePeer(q))
     if(m.type==='leave') members.delete(m.id)
-    if(m.type==='chat'&&online()&&m.player&&typeof m.player==='object'&&typeof m.player.id==='string'&&m.player.id.length>0&&!safety.hidden(m.player.id)) api.message(m.player,m.text,m.seq,m.proof)
+    if(m.type==='chat'&&online()&&m.player&&typeof m.player==='object'&&typeof m.player.id==='string'&&m.player.id.length>0&&!safety.hidden(m.player.id)) api.message(m.player,m.text,m.seq,m.proof,m.channel)
     if(m.type==='edit') {
       optimistic.delete(m.key)
       state[m.key]={rev:m.rev,value:m.value,...(VALID_SYNC.has(m.syncState)?{syncState:m.syncState}:{})}
@@ -674,6 +678,6 @@ export function connect(api,route=null) {
     withdrawScore,rallyInput,rallyScores,online,validating,people,read,write,writable,watch,chat,pose,transit,stop,
     // Additive Batch B3 APIs (never break main.mjs or existing 19 keys):
     shop:guarded(shop.request),friends:guarded(friendsClient.request),
-    subscribe,syncState,fixtureStates,achievements,displayAchievement,
+    subscribe,syncState,fixtureStates,achievements,displayAchievement,confirmed:readConfirmed,
   }
 }

@@ -9,6 +9,18 @@ const LOOKUP_WINDOW_MS=60000
 const PLACE_ID_RE=/^[a-z0-9_-]{1,32}$/
 const ACHIEVEMENT_ID_RE=/^[a-z][a-z0-9_]{1,47}$/
 const HEX64_RE=/^[a-f0-9]{64}$/
+const PBKDF2_PREFIX='pbkdf2-sha256'
+const PBKDF2_ITERATIONS=100000
+const PBKDF2_MIN_ITERATIONS=10000
+const PBKDF2_RE=/^pbkdf2-sha256\$([1-9]\d{0,6})\$([a-f0-9]{32})\$([a-f0-9]{64})$/
+export const isValidPasswordHash=h=>{
+  if(typeof h!=='string')return false
+  if(HEX64_RE.test(h))return true
+  const m=PBKDF2_RE.exec(h)
+  if(!m)return false
+  const iters=Number(m[1])
+  return Number.isSafeInteger(iters)&&iters>=PBKDF2_MIN_ITERATIONS&&iters<=PBKDF2_ITERATIONS
+}
 export const TRANSFER_TOKEN_RE=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const validTransferToken=t=>typeof t==='string'&&TRANSFER_TOKEN_RE.test(t)
 const DENIED_RESPONSE=()=>new Response('Place unavailable',{status:403})
@@ -208,11 +220,52 @@ export async function generate(){
   return {invite,hash:await proof(invite)}
 }
 
-// Synchronous domain-separated SHA-256 password hash (no await inside DO transactions).
-export function hashPassword(password){
+function normalizePassword(password){
   if(typeof password!=='string')return null
   const norm=password.normalize('NFC')
   if(norm.length<4||norm.length>128||/[\p{Cc}\p{Cs}\p{Cf}\p{Bidi_Control}]/u.test(norm)||!norm.trim().length)return null
+  return norm
+}
+const fromHex=s=>{
+  const out=new Uint8Array(s.length/2)
+  for(let i=0;i<out.length;i++)out[i]=Number.parseInt(s.slice(i*2,i*2+2),16)
+  return out
+}
+async function derivePbkdf2Hex(normPassword,saltBytes,iterations){
+  const key=await crypto.subtle.importKey('raw',new TextEncoder().encode('super-place-pw-v2:'+normPassword),'PBKDF2',false,['deriveBits'])
+  const bits=await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:saltBytes,iterations},key,256)
+  return hex(new Uint8Array(bits))
+}
+// Salted Web Crypto PBKDF2-SHA256 for new and updated room passwords (Workers cap: 100,000 iters).
+export async function hashPasswordPbkdf2(password,iterations=PBKDF2_ITERATIONS){
+  const norm=normalizePassword(password)
+  if(!norm)return null
+  if(!Number.isSafeInteger(iterations)||iterations<PBKDF2_MIN_ITERATIONS||iterations>PBKDF2_ITERATIONS)return null
+  const salt=crypto.getRandomValues(new Uint8Array(16))
+  const derived=await derivePbkdf2Hex(norm,salt,iterations)
+  return `${PBKDF2_PREFIX}$${iterations}$${hex(salt)}$${derived}`
+}
+export async function verifyPasswordAsync(password,expectedHash){
+  if(typeof expectedHash!=='string')return false
+  const norm=normalizePassword(password)
+  if(!norm)return false
+  const m=PBKDF2_RE.exec(expectedHash)
+  if(m){
+    const iters=Number(m[1])
+    if(!Number.isSafeInteger(iters)||iters<PBKDF2_MIN_ITERATIONS||iters>PBKDF2_ITERATIONS)return false
+    const derived=await derivePbkdf2Hex(norm,fromHex(m[2]),iters)
+    return timingSafeEqualHex(derived,m[3])
+  }
+  if(HEX64_RE.test(expectedHash)){
+    const candidate=sha256Hex('super-place-pw-v1:'+norm)
+    return timingSafeEqualHex(candidate,expectedHash)
+  }
+  return false
+}
+// Legacy synchronous SHA-256 hash retained only for backwards compatibility.
+export function hashPassword(password){
+  const norm=normalizePassword(password)
+  if(!norm)return null
   return sha256Hex('super-place-pw-v1:'+norm)
 }
 export function verifyPassword(password,expectedHash){
@@ -268,10 +321,13 @@ export function evaluateAccess(place,actor,credentials={},context={}){
   if(!baseOk)return {allowed:false,ticket:null,reason:place.groupId?'group_required':'not_listed'}
 
   if(place.passwordHash){
-    const rawPw=credentials?.password
-    if(typeof rawPw!=='string'||rawPw.length===0)return {allowed:false,ticket:null,reason:'password_required'}
-    const suppliedHash=hashPassword(rawPw)
-    if(!suppliedHash||!timingSafeEqualHex(suppliedHash,place.passwordHash))return {allowed:false,ticket:null,reason:'password_invalid'}
+    if(context?.passwordVerified===true){
+      // Already verified asynchronously against this exact policy.passwordHash (PBKDF2 or legacy SHA-256).
+    }else{
+      const rawPw=credentials?.password
+      if(typeof rawPw!=='string'||rawPw.length===0)return {allowed:false,ticket:null,reason:'password_required'}
+      if(!verifyPassword(rawPw,place.passwordHash))return {allowed:false,ticket:null,reason:'password_invalid'}
+    }
   }
   if(place.minCoins>0){
     const coins=Number(context?.coinBalance?.(actor)??0)
@@ -288,6 +344,26 @@ export function evaluateAccess(place,actor,credentials={},context={}){
     }
   }
   return {allowed:true,ticket:inviteOk?place.epoch:0,pwEpoch:place.pwEpoch??0,reason:'ok'}
+}
+
+export async function evaluateAccessAsync(place,actor,credentials={},context={}){
+  if(place.passwordHash&&actor!==place.owner){
+    const rawPw=credentials?.password
+    if(typeof rawPw!=='string'||rawPw.length===0){
+      return evaluateAccess(place,actor,credentials,context)
+    }
+    // Check base eligibility first so non-listed/blocked actors cannot trigger PBKDF2 CPU work,
+    // while keeping password_invalid ahead of coins/achievement/title gates.
+    const preDecision=evaluateAccess(
+      {...place,passwordHash:null,minCoins:0,requiredAchievements:[],requiredTitles:[]},
+      actor,credentials,context
+    )
+    if(!preDecision.allowed)return preDecision
+    const ok=await verifyPasswordAsync(rawPw,place.passwordHash)
+    if(!ok)return {allowed:false,ticket:null,reason:'password_invalid'}
+    return evaluateAccess(place,actor,credentials,{...context,passwordVerified:true})
+  }
+  return evaluateAccess(place,actor,credentials,context)
 }
 
 export function permits(place,actor,ticket,context){
@@ -330,7 +406,7 @@ function configure(m,owner){
   const patch={name:m.name.trim(),public:m.public,allow:m.allow,block:m.block}
   if(Object.hasOwn(m,'passwordHash')){
     if(m.passwordHash===null)patch.passwordHash=null
-    else if(typeof m.passwordHash==='string'&&HEX64_RE.test(m.passwordHash))patch.passwordHash=m.passwordHash
+    else if(isValidPasswordHash(m.passwordHash))patch.passwordHash=m.passwordHash
     else return null
   }
   if(Object.hasOwn(m,'groupId')){

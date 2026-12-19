@@ -1391,9 +1391,16 @@ if (HAS_DOM) {
     }
     for(const p of visibleActors){
       const trophy=p.emote==='trophy'
-      if(!trophy&&!stickers.includes(p.emote))continue
-      if(!marks){tag(p,trophy?'🏆 Court top ten':p.emote,92,true);continue}
-      const box=placeLabel(p.x,p.y-(p.jump||0)-81,trophy?112:30,trophy?45:40,labelView,placed)
+      const hasSticker=stickers.includes(p.emote)
+      const hasBadge=Boolean(marks?.isValidBadge?.(p.badge))
+      if(!trophy&&!hasSticker&&!hasBadge)continue
+      if(!marks){
+        if(!trophy&&!hasSticker)continue
+        tag(p,trophy?'🏆 Court top ten':p.emote,92,true)
+        continue
+      }
+      const badgeBox=trophy||(!hasSticker&&hasBadge)
+      const box=placeLabel(p.x,p.y-(p.jump||0)-81,badgeBox?112:30,badgeBox?45:40,labelView,placed)
       if(!box)continue
       ctx.save()
       const frozen=p.id!==player.id&&resolveSyncState(p,api.online())!=='live'
