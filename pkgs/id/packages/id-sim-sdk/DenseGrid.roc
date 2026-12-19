@@ -137,6 +137,38 @@ DenseGrid(a) := { columns : U64, rows : U64, cells : List(a) }.{
         }
     }
 
+    ## Read a signed world coordinate while preserving the positive
+    ## modulo behavior of the existing unsigned cell lookup.
+    get_wrapped_signed : DenseGrid(a), I64, I64 -> Try(a, [InvalidSource])
+    get_wrapped_signed = |grid, x, y| match signed_origin(grid, x, y) {
+        Err(InvalidSource) => Err(InvalidSource)
+        Ok(origin) => get_wrapped(grid, origin.x, origin.y)
+    }
+
+    ## Read a bounded wrapping viewport whose camera can start west or
+    ## north of zero. Normalize before adding the viewport offsets.
+    wrapped_window_signed : DenseGrid(a), I64, I64, U64, U64, U64 -> Try(DenseGrid(a), [Empty, OverCellBudget, InvalidSource])
+    wrapped_window_signed = |grid, x, y, width, height, max_cells| match signed_origin(grid, x, y) {
+        Err(InvalidSource) => Err(InvalidSource)
+        Ok(origin) => wrapped_window(grid, origin.x, origin.y, width, height, max_cells)
+    }
+
+    signed_origin : DenseGrid(a), I64, I64 -> Try({ x : U64, y : U64 }, [InvalidSource])
+    signed_origin = |grid, x, y| match count_cells(grid.columns, grid.rows, 65536) {
+        Err(_) => Err(InvalidSource)
+        Ok(_) => Ok({ x: normalize_signed(x, grid.columns), y: normalize_signed(y, grid.rows) })
+    }
+
+    normalize_signed : I64, U64 -> U64
+    normalize_signed = |position, extent| {
+        # The validated extent is nonzero and at most 65,536.
+        # Never negate the input, which may be the smallest signed value.
+        size = U64.to_i64_wrap(extent)
+        remainder = position % size
+        nonnegative = if remainder < 0 { remainder + size } else { remainder }
+        I64.to_u64_wrap(nonnegative)
+    }
+
     ## Paste an entire rectangle without wrapping, clipping or modifying the
     ## source. The budget limits changed cells, not the size of the source.
     paste : DenseGrid(a), U64, U64, U64, DenseGrid(a) -> Try(DenseGrid(a), [OverCellBudget, Outside])

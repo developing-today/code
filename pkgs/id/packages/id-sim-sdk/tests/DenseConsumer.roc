@@ -294,3 +294,20 @@ expect {
         _ => Bool.False
     }
 }
+
+expect DenseGrid.get_wrapped_signed(copy_fixture, -1, -1) == Ok(11) and
+    DenseGrid.get_wrapped_signed(copy_fixture, -4, -3) == Ok(0) and
+    DenseGrid.get_wrapped_signed(copy_fixture, -9223372036854775808, 9223372036854775807) == Ok(4) and
+    DenseGrid.get_wrapped_signed(copy_fixture, 9223372036854775807, -9223372036854775808) == Ok(7)
+
+expect match (
+    DenseGrid.wrapped_window_signed(copy_fixture, -1, -1, 2, 2, 4),
+    DenseGrid.wrapped_window_signed(copy_fixture, -1, -1, 2, 2, 3),
+    DenseGrid.wrapped_window_signed(copy_fixture, -1, -1, 0, 2, 4),
+) {
+    (Ok(view), Err(OverCellBudget), Err(Empty)) =>
+        DenseGrid.dimensions(view) == { columns: 2, rows: 2 }
+        and DenseGrid.values(view) == [11, 8, 3, 0]
+        and DenseGrid.get(copy_fixture, 3, 2) == Ok(11)
+    _ => Bool.False
+}
