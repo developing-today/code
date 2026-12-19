@@ -830,10 +830,10 @@ export class SuperWorld {
     return new Response(null,{status:101,webSocket:client})
   }
   async alarm() {
-    this.flushPoses()
-    await this._flushPendingTransferCommit({scheduleAlarm:false})
-    let due=null,shopDue=null,safetyDue=null
+    let due=null,shopDue=null,safetyDue=null,bodyErr=null,hasBodyErr=false
     try{
+      try{this.flushPoses()}catch(err){bodyErr=err;hasBodyErr=true}
+      await this._flushPendingTransferCommit({scheduleAlarm:false})
       const now=Date.now()
       for(const ws of this.ctx.getWebSockets()) {
         let a
@@ -845,11 +845,16 @@ export class SuperWorld {
       due=this.postcards.expire(now)
       shopDue=this.shop.expire(now)
       safetyDue=this.safety.expire(now)
+      if(hasBodyErr)throw bodyErr
+    }catch(err){
+      if(!hasBodyErr){bodyErr=err;hasBodyErr=true}
+      throw bodyErr
     }finally{
       const now=Date.now()
-      let pending=null
-      try{pending=this._pendingTransferCommit()}catch{}
-      const pendingDue=pending?now+this._pendingTransferCommitBackoff(Math.max(0,pending.attempts-1)):Infinity
+      let pending=null,pendingErr=null,hasPendingErr=false
+      try{pending=this._pendingTransferCommit()}catch(err){pendingErr=err;hasPendingErr=true}
+      const pendingDue=pending?now+this._pendingTransferCommitBackoff(Math.max(0,pending.attempts-1)):
+        (hasPendingErr?now+1000:Infinity)
       let hasSockets=false
       try{hasSockets=this.ctx.getWebSockets().length>0}catch{}
       const next=Math.min(
@@ -860,6 +865,7 @@ export class SuperWorld {
         hasSockets?now+30000:Infinity
       )
       if(Number.isFinite(next))try{await this.ctx.storage.setAlarm?.(next)}catch{}
+      if(hasPendingErr&&!hasBodyErr)throw pendingErr
     }
   }
   others(ws) {
@@ -1294,25 +1300,25 @@ export class SuperWorld {
       if(missing.length)await prefetchPeers(missing)
     }
 
-    this.flushPoses()
-    let liveAfter=null
-    try{liveAfter=ws.deserializeAttachment()}catch{}
-    if(ws.readyState!==1||!liveAfter||liveAfter.denied||liveAfter.player?.id!==a.user){
-      if(dirTransferred)await rollbackTransfer()
-      return
-    }
-    if(expired(a,Date.now())){
-      if(dirTransferred)await rollbackTransfer()
-      return ws.close(4003,'Renew session')
-    }
-    // No awaits from the revision check through changed membership and replies.
-    if(this._rollbackGuard()){
-      if(dirTransferred)await rollbackTransfer()
-      return reply({error:'Room rollback in progress.'})
-    }
-    const current=loadPlace(this.sql,a.place)
-    let result
+    let current,result,rbTried=false
     try{
+      this.flushPoses()
+      let liveAfter=null
+      try{liveAfter=ws.deserializeAttachment()}catch{}
+      if(ws.readyState!==1||!liveAfter||liveAfter.denied||liveAfter.player?.id!==a.user){
+        if(dirTransferred){rbTried=true;await rollbackTransfer()}
+        return
+      }
+      if(expired(a,Date.now())){
+        if(dirTransferred){rbTried=true;await rollbackTransfer()}
+        return ws.close(4003,'Renew session')
+      }
+      // No awaits from the revision check through changed membership and replies.
+      if(this._rollbackGuard()){
+        if(dirTransferred){rbTried=true;await rollbackTransfer()}
+        return reply({error:'Room rollback in progress.'})
+      }
+      current=loadPlace(this.sql,a.place)
       result=this.ctx.storage.transactionSync(()=>{
         if(this._rollbackGuard())return {error:'Room rollback in progress.'}
         const res=changePlace(this.sql,current,a.user,m,rotation)
@@ -1326,7 +1332,7 @@ export class SuperWorld {
         return res
       })
     }catch(err){
-      if(dirTransferred)await rollbackTransfer()
+      if(dirTransferred&&!rbTried){try{await rollbackTransfer()}catch{}}
       throw err
     }
     const {next,invite,error}=result

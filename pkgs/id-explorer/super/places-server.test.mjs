@@ -2644,3 +2644,312 @@ test('R10 alarm socket-throw resilience, fail-closed peer eviction, strict isJso
   const cfg6=await send('place-v1:'+owner,alice6,{type:'place',request:++seq,op:'configure',rev:1,name:'Friends',public:true,allow:[],block:[],groupId:'friends'})
   assert.equal(cfg6.place.groupId,'friends')
 })
+
+test('R11 transfer rollback on flushPoses/loadPlace throw and alarm try/finally SQL error handling (oracle: invariant + contract)',async t=>{
+  const sqlite=await import('node:sqlite').catch(()=>null)
+  if(!sqlite)return t.skip('Requires built-in SQLite')
+  const {spawn}=await import('./floor.mjs')
+  const extraActor=roomActor('u-'+'5'.repeat(64))
+
+  const dos=new Map()
+  const hooks={commitHook:null,importHook:null}
+  const clock={now:1800002000000}
+  t.mock.method(Date,'now',()=>clock.now)
+  const env={SUPER_WORLD:{
+    idFromName:key=>key,
+    get:key=>({async fetch(req){
+      const url=new URL(req.url)
+      if(key==='places-v1'&&url.pathname==='/transfer/commit'&&hooks.commitHook){
+        const override=await hooks.commitHook(req)
+        if(override)return override
+      }
+      if(key.startsWith('place-v1:')&&url.pathname==='/place/import'&&hooks.importHook){
+        const override=await hooks.importHook(key,req)
+        if(override)return override
+      }
+      return getDO(key).world.fetch(req)
+    }}),
+  }}
+  function getDO(key){
+    if(dos.has(key))return dos.get(key)
+    const db=new sqlite.DatabaseSync(':memory:')
+    t.after(()=>db.close())
+    const sql={exec:(q,...args)=>db.prepare(q).all(...args)}
+    const sockets=[]
+    const alarms=[]
+    let sp=0
+    const storage={sql,setAlarm:async ts=>{alarms.push(ts)},getAlarm:async()=>alarms.at(-1)??null,transactionSync(fn){
+      const tag='sp_'+(++sp)
+      db.exec('SAVEPOINT '+tag)
+      try{const r=fn();db.exec('RELEASE '+tag);return r}
+      catch(e){db.exec('ROLLBACK TO '+tag+'; RELEASE '+tag);throw e}
+    }}
+    const ctx={storage,getWebSockets:()=>sockets.filter(s=>s.readyState===1)}
+    const world=new SuperWorld(ctx,env)
+    const entry={world,sql,db,sockets,alarms,storage,baseExec:sql.exec}
+    dos.set(key,entry)
+    return entry
+  }
+  function openRawWS(doKey,user,place=null,overrides={}){
+    const d=getDO(doKey)
+    let data={user,at:clock.now,tokens:35,...(place?{place}:{})}
+    const ws={readyState:1,packets:[],code:null,reason:null,
+      close(code,reason){ws.code=code;ws.reason=reason;ws.readyState=3},
+      send:raw=>ws.packets.push(JSON.parse(raw)),
+      serializeAttachment:a=>{data=structuredClone(a)},
+      deserializeAttachment:()=>structuredClone(data),
+      ...overrides}
+    d.sockets.push(ws)
+    return ws
+  }
+  let seq=0
+  async function connectWS(doKey,user,place=null,extra={}){
+    const ws=openRawWS(doKey,user,place)
+    clock.now+=50
+    await getDO(doKey).world.webSocketMessage(ws,JSON.stringify({
+      type:'hi',key:'c'.repeat(36),name:'User',expected:user,...(place?{place}:{}),...extra,
+    }))
+    return ws
+  }
+  const send=async(doKey,ws,m,dt=1000)=>{clock.now+=dt;await getDO(doKey).world.webSocketMessage(ws,JSON.stringify(m));return ws.packets.at(-1)}
+  const hubReq=(path,place,actor,extra={})=>getDO('places-v1').world.fetch(new Request('https://super.internal'+path,{
+    method:'POST',headers:{'X-Super-Place':place,'X-Super-Actor':actor,...extra},
+  }))
+
+  const dir=getDO('places-v1')
+  const ownerDo=getDO('place-v1:'+owner)
+  const destDo=getDO('place-v1:'+other)
+  assert.equal((await hubReq('/registered',owner,owner)).status,204)
+  const seedWs=await connectWS('place-v1:'+owner,owner,owner)
+  await send('place-v1:'+owner,seedWs,{type:'place',request:++seq,op:'configure',rev:0,name:'Vault',public:true,allow:[],block:[]})
+  const baseOwnerPolicy=ownerDo.sql.exec('SELECT policy FROM place_settings WHERE id=1')[0].policy
+  const clearWorldTimers=entry=>{
+    if(entry.world.commits){clearTimeout(entry.world.commits.timer);entry.world.commits=null}
+    if(entry.world.frame){clearTimeout(entry.world.frame.timer);entry.world.frame=null}
+    entry.world.recentMovers?.clear()
+  }
+  t.after(()=>{clearWorldTimers(ownerDo);clearWorldTimers(destDo)})
+  const resetCluster=()=>{
+    hooks.commitHook=null
+    hooks.importHook=null
+    ownerDo.sql.exec=ownerDo.baseExec
+    clearWorldTimers(ownerDo)
+    clearWorldTimers(destDo)
+    ownerDo.sockets.length=0
+    ownerDo.alarms.length=0
+    destDo.sockets.length=0
+    destDo.alarms.length=0
+    dir.sql.exec('DELETE FROM places WHERE owner!=?',owner)
+    dir.sql.exec("UPDATE places SET status='active',transferred_to=NULL,transfer_token=NULL,committed_transfer_token=NULL,rev=0 WHERE owner=?",owner)
+    ownerDo.sql.exec('INSERT OR REPLACE INTO place_settings VALUES(1,?)',baseOwnerPolicy)
+    ownerDo.sql.exec('DROP TABLE IF EXISTS pending_transfer_commit')
+    destDo.sql.exec('CREATE TABLE IF NOT EXISTS place_settings(id INTEGER PRIMARY KEY CHECK(id=1), policy TEXT NOT NULL)')
+    destDo.sql.exec('DELETE FROM place_settings')
+    destDo.sql.exec('CREATE TABLE IF NOT EXISTS place_rollback_guard(id INTEGER PRIMARY KEY CHECK(id=1), token TEXT NOT NULL, at INTEGER NOT NULL)')
+    destDo.sql.exec('DELETE FROM place_rollback_guard')
+    destDo.sql.exec('DELETE FROM events')
+    destDo.sql.exec('DELETE FROM anchors')
+  }
+  const assertCleanRollback=()=>{
+    assert.equal(dir.sql.exec('SELECT status FROM places WHERE owner=?',owner)[0].status,'active')
+    assert.equal(dir.sql.exec('SELECT transfer_token FROM places WHERE owner=?',owner)[0].transfer_token,null)
+    assert.equal(dir.sql.exec('SELECT count(*) n FROM places WHERE owner=?',other)[0].n,0)
+    assert.equal(destDo.sql.exec('SELECT count(*) n FROM place_settings')[0].n,0)
+    assert.equal(destDo.sql.exec('SELECT count(*) n FROM place_rollback_guard')[0].n,0)
+    assert.equal(ownerDo.sql.exec("SELECT count(*) n FROM sqlite_master WHERE type='table' AND name='pending_transfer_commit'")[0].n,0)
+  }
+
+  // 1. P2u_REAL_POSE_COMMIT_FAIL: buffered 4th-mover commitPoses() throws after dirTransferred = true
+  resetCluster()
+  const s1=await connectWS('place-v1:'+owner,friend,owner,{batch:1,commit:1})
+  const s2=await connectWS('place-v1:'+owner,visitor,owner,{batch:1,commit:1})
+  const s3=await connectWS('place-v1:'+owner,extraActor,owner,{batch:1,commit:1})
+  const alice1=await connectWS('place-v1:'+owner,owner,owner,{batch:1,commit:1})
+  let failCommit=false
+  ownerDo.sql.exec=(q,...args)=>{
+    if(failCommit&&q.startsWith('INSERT INTO events(at,actor,kind,payload) VALUES ('))throw Error('SQLITE_BUSY: commitPoses')
+    return ownerDo.baseExec(q,...args)
+  }
+  hooks.importHook=async(k,req)=>{
+    const res=await getDO(k).world.fetch(req)
+    for(const ws of [s1,s2,s3,alice1]){
+      clock.now+=10
+      await ownerDo.world.webSocketMessage(ws,JSON.stringify({
+        type:'pose',points:[{x:spawn.x+2,y:spawn.y,n:1,ms:100}],
+      }))
+    }
+    assert.ok(ownerDo.world.commits?.moves.has(alice1),'expected 4th mover pose buffered in commits.moves')
+    failCommit=true
+    return res
+  }
+  await assert.rejects(
+    ()=>send('place-v1:'+owner,alice1,{type:'place',request:++seq,op:'transfer',rev:1,nextOwner:other}),
+    /SQLITE_BUSY: commitPoses/
+  )
+  ownerDo.sql.exec=ownerDo.baseExec
+  assert.equal(ownerDo.world.commits,null)
+  assertCleanRollback()
+  // Alice & Bob are not locked out after rollback recovery.
+  hooks.importHook=null
+  const alice1b=await connectWS('place-v1:'+owner,owner,owner)
+  const retry1=await send('place-v1:'+owner,alice1b,{type:'place',request:++seq,op:'transfer',rev:1,nextOwner:other})
+  assert.equal(retry1.transferredTo,other)
+
+  // 2. loadPlace() throws right after dirTransferred = true -> rollbackTransfer() runs cleanly
+  resetCluster()
+  const alice2=await connectWS('place-v1:'+owner,owner,owner)
+  let failLoadPlace=false
+  ownerDo.sql.exec=(q,...args)=>{
+    if(failLoadPlace&&q==='SELECT policy FROM place_settings WHERE id=1')throw Error('SQLITE_BUSY: loadPlace')
+    return ownerDo.baseExec(q,...args)
+  }
+  hooks.importHook=async(k,req)=>{
+    const res=await getDO(k).world.fetch(req)
+    failLoadPlace=true
+    return res
+  }
+  await assert.rejects(
+    ()=>send('place-v1:'+owner,alice2,{type:'place',request:++seq,op:'transfer',rev:1,nextOwner:other}),
+    /SQLITE_BUSY: loadPlace/
+  )
+  ownerDo.sql.exec=ownerDo.baseExec
+  assertCleanRollback()
+  hooks.importHook=null
+  const retry2=await send('place-v1:'+owner,alice2,{type:'place',request:++seq,op:'transfer',rev:1,nextOwner:other})
+  assert.equal(retry2.transferredTo,other)
+
+  // 3a. P2s_ALARM: flushPoses() throws on queued commitPoses() -> _flushPendingTransferCommit() still runs
+  resetCluster()
+  const alice3a=await connectWS('place-v1:'+owner,owner,owner)
+  hooks.commitHook=async()=>new Response('down',{status:500})
+  assert.equal((await send('place-v1:'+owner,alice3a,{type:'place',request:++seq,op:'transfer',rev:1,nextOwner:other})).pendingCommit,true)
+  ownerDo.sockets.length=0
+  ownerDo.alarms.length=0
+  const openMover=(actor,name)=>{
+    const ws=openRawWS('place-v1:'+owner,actor,owner)
+    ws.serializeAttachment({user:actor,place:owner,at:clock.now,opened:clock.now,tokens:35,commit:1,batch:1,n:0,time:clock.now,player:{id:actor,x:spawn.x,y:spawn.y,name}})
+    return ws
+  }
+  const m1=openMover(friend,'M1')
+  const m2=openMover(visitor,'M2')
+  const m3=openMover(extraActor,'M3')
+  const m4=openMover(owner,'M4')
+  for(const ws of [m1,m2,m3,m4]){
+    clock.now+=10
+    await ownerDo.world.webSocketMessage(ws,JSON.stringify({
+      type:'pose',points:[{x:spawn.x+2,y:spawn.y,n:1,ms:100}],
+    }))
+  }
+  assert.ok(ownerDo.world.commits?.moves.has(m4))
+  let commitCalls=0
+  hooks.commitHook=async()=>{commitCalls++;return new Response('down',{status:500})}
+  ownerDo.sql.exec=(q,...args)=>{
+    if(q.startsWith('INSERT INTO events(at,actor,kind,payload) VALUES ('))throw Error('SQLITE_BUSY: alarm commitPoses')
+    return ownerDo.baseExec(q,...args)
+  }
+  await assert.rejects(()=>ownerDo.world.alarm(),/SQLITE_BUSY: alarm commitPoses/)
+  ownerDo.sql.exec=ownerDo.baseExec
+  assert.equal(commitCalls,2)
+  assert.equal(m4.code,1011)
+  assert.equal(ownerDo.world.commits,null)
+  assert.equal(ownerDo.sql.exec('SELECT attempts FROM pending_transfer_commit')[0].attempts,2)
+  assert.equal(ownerDo.alarms.length,1)
+  assert.equal(ownerDo.alarms[0],clock.now+2000)
+
+  // Also when hub commit recovers (200), flushPoses() throw still lets _flushPendingTransferCommit() clear the pending row.
+  commitCalls=0
+  hooks.commitHook=null
+  ownerDo.alarms.length=0
+  const m4b=openMover(owner,'M4b')
+  for(const ws of [m1,m2,m3,m4b]){
+    clock.now+=10
+    await ownerDo.world.webSocketMessage(ws,JSON.stringify({
+      type:'pose',points:[{x:spawn.x+2,y:spawn.y,n:2,ms:100}],
+    }))
+  }
+  assert.ok(ownerDo.world.commits?.moves.has(m4b))
+  ownerDo.sql.exec=(q,...args)=>{
+    if(q.startsWith('INSERT INTO events(at,actor,kind,payload) VALUES ('))throw Error('SQLITE_BUSY: alarm commitPoses 2')
+    return ownerDo.baseExec(q,...args)
+  }
+  await assert.rejects(()=>ownerDo.world.alarm(),/SQLITE_BUSY: alarm commitPoses 2/)
+  ownerDo.sql.exec=ownerDo.baseExec
+  assert.equal(m1.code,1011)
+  assert.equal(m2.code,1011)
+  assert.equal(m3.code,1011)
+  assert.equal(m4b.code,1011)
+  assert.equal(ownerDo.sql.exec('SELECT count(*) n FROM pending_transfer_commit')[0].n,0)
+  assert.equal(ownerDo.alarms.length,0)
+
+  // 3b. P2s_ALARM: _flushPendingTransferCommit() SELECT throws -> propagates & finally schedules retry alarm once
+  resetCluster()
+  const alice3b=await connectWS('place-v1:'+owner,owner,owner)
+  hooks.commitHook=async()=>new Response('down',{status:500})
+  assert.equal((await send('place-v1:'+owner,alice3b,{type:'place',request:++seq,op:'transfer',rev:1,nextOwner:other})).pendingCommit,true)
+  ownerDo.sockets.length=0
+  ownerDo.alarms.length=0
+  const pendingSelectSql='SELECT from_owner, to_owner, token, at, attempts FROM pending_transfer_commit WHERE id=1'
+  let selectCalls=0
+  ownerDo.sql.exec=(q,...args)=>{
+    if(q===pendingSelectSql){
+      selectCalls++
+      if(selectCalls===1)throw Error('SQLITE_BUSY: pending SELECT')
+    }
+    return ownerDo.baseExec(q,...args)
+  }
+  await assert.rejects(()=>ownerDo.world.alarm(),/SQLITE_BUSY: pending SELECT/)
+  ownerDo.sql.exec=ownerDo.baseExec
+  assert.equal(selectCalls,2)
+  assert.equal(ownerDo.alarms.length,1)
+  assert.equal(ownerDo.alarms[0],clock.now+1000)
+
+  // When both body SELECT and finally SELECT throw, body error wins and fallback now+1000 alarm is scheduled once.
+  ownerDo.alarms.length=0
+  selectCalls=0
+  ownerDo.sql.exec=(q,...args)=>{
+    if(q===pendingSelectSql){
+      selectCalls++
+      throw Error('SQLITE_BUSY: pending SELECT '+selectCalls)
+    }
+    return ownerDo.baseExec(q,...args)
+  }
+  await assert.rejects(()=>ownerDo.world.alarm(),/SQLITE_BUSY: pending SELECT 1/)
+  ownerDo.sql.exec=ownerDo.baseExec
+  assert.equal(selectCalls,2)
+  assert.equal(ownerDo.alarms.length,1)
+  assert.equal(ownerDo.alarms[0],clock.now+1000)
+
+  // 3c. P2s_ALARM: _flushPendingTransferCommit() UPDATE throws -> propagates & finally schedules retry alarm once
+  ownerDo.alarms.length=0
+  ownerDo.sql.exec=(q,...args)=>{
+    if(q.startsWith('UPDATE pending_transfer_commit SET attempts=attempts+1'))throw Error('SQLITE_BUSY: pending UPDATE')
+    return ownerDo.baseExec(q,...args)
+  }
+  await assert.rejects(()=>ownerDo.world.alarm(),/SQLITE_BUSY: pending UPDATE/)
+  ownerDo.sql.exec=ownerDo.baseExec
+  assert.equal(ownerDo.alarms.length,1)
+  assert.equal(ownerDo.alarms[0],clock.now+1000)
+
+  // 3d. P2s_ALARM: finally _pendingTransferCommit() throws while body is healthy -> fallback now+1000 alarm AND rejects
+  ownerDo.alarms.length=0
+  hooks.commitHook=null
+  selectCalls=0
+  ownerDo.sql.exec=(q,...args)=>{
+    if(q===pendingSelectSql){
+      selectCalls++
+      if(selectCalls===2)throw Error('SQLITE_BUSY: finally SELECT')
+    }
+    return ownerDo.baseExec(q,...args)
+  }
+  await assert.rejects(()=>ownerDo.world.alarm(),/SQLITE_BUSY: finally SELECT/)
+  ownerDo.sql.exec=ownerDo.baseExec
+  assert.equal(selectCalls,2)
+  assert.equal(ownerDo.sql.exec('SELECT count(*) n FROM pending_transfer_commit')[0].n,0)
+  assert.equal(ownerDo.alarms.length,1)
+  assert.equal(ownerDo.alarms[0],clock.now+1000)
+
+  // 3e. Healthy empty alarm schedules 0 stray alarms.
+  ownerDo.alarms.length=0
+  await ownerDo.world.alarm()
+  assert.equal(ownerDo.alarms.length,0)
+})
