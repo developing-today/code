@@ -5,6 +5,25 @@ const limit=16*1024*1024, maxFrames=32768
 const check=(ok,reason)=>{if(!ok) throw Error(reason)}
 const uint=n=>Number.isSafeInteger(n)&&n>=0
 const key=n=>typeof n==='string'&&n.length>0&&n.length<=128
+const POOL_IDS=new Set(['pool','super-backroom-pool','backroom-pool','super-pool','pool-table','backroom-pool-table','super-pool-table','super-backroom-pool-table'])
+const POOL_IDS_FLAT=new Set([...POOL_IDS].map(id=>id.replace(/-/g,'')))
+const POOL_FAST_STRIP_RE=/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u200b-\u200f\u202a-\u202e\u2060-\u2069\u2800\u3164\ufeff\uffa0]+/g
+const POOL_STRIP_RE=/[\p{M}\p{Cc}\p{Cf}\u00ad\u061c\u115f\u1160\u2800\u3164\uffa0]+/gu
+const stripPoolChars=v=>v.replace(POOL_FAST_STRIP_RE,'').replace(POOL_STRIP_RE,'')
+function isExcludedPool(v) {
+  if (typeof v!=='string') return false
+  let s=stripPoolChars(v)
+  for (let i=0;i<8 && s.includes('%');i++) {
+    try {
+      const d=decodeURIComponent(s)
+      if (d===s) break
+      s=stripPoolChars(d)
+    } catch { break }
+  }
+  s=s.replace(/[\s_./\\-]+/g,'-').replace(/^-+|-+$/g,'')
+  const norm=stripPoolChars(stripPoolChars(s.normalize('NFD')).normalize('NFKC')).trim().toLowerCase().replace(/[\s_./\\-]+/g,'-').replace(/^-+|-+$/g,'')
+  return POOL_IDS.has(norm)||POOL_IDS_FLAT.has(norm.replace(/-/g,''))
+}
 function json(value) {
   let budget=500000
   function visit(v,depth) {
@@ -173,8 +192,11 @@ export function verifyRun(game,record) {
     const finished=prev.mode==='ended'&&game.finished?.(clone(prev.state))===true
     const score=game.score?game.score(clone(prev.state)):null
     check(score===null||Number.isFinite(score),'Invalid score')
-    const candidate=finished&&prev.tick>0&&score!==null&&!assisted&&!offline&&!adjusted&&game.ranked===true
-    return {ok:true,frames:seq,finished,score,offline,assisted,adjusted,candidate,eligible:false}
+    const poolExcluded=isExcludedPool(game.id)
+    const candidate=!poolExcluded&&finished&&prev.tick>0&&score!==null&&!assisted&&!offline&&!adjusted&&game.ranked===true
+    const out={ok:true,frames:seq,finished,score,offline,assisted,adjusted,candidate,eligible:false}
+    if(poolExcluded)out.leaderboard={disabled:true,reason:'pool_has_no_score'}
+    return out
   } catch(error) {
     return {ok:false,seq,error:error.message,candidate:false,eligible:false}
   }
