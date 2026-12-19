@@ -218,6 +218,18 @@ async function noticeWalk(browser,url){
     finally{await page.keyboard.up('ArrowRight')}
     await page.locator('#world[data-motion="idle"]').waitFor()
     console.log('PASS • 29 public walk destinations and manual takeover')
+    await page.locator('#talk').tap()
+    const field=page.locator('#compose input')
+    await field.fill('Unsent guest draft')
+    await page.locator('#compose button[type=submit]').tap()
+    const error=page.locator('#compose [role=alert]')
+    await error.filter({hasText:'Offline · message not sent'}).waitFor()
+    assert.equal(await field.inputValue(),'Unsent guest draft')
+    assert.equal(await page.locator('#compose small').first().isVisible(),true)
+    await field.fill('Revised')
+    assert.equal(await error.isVisible(),false)
+    await page.locator('#cancel').tap()
+    console.log('PASS • visible offline warning, preserved draft and editable phone chat')
   }finally{await context.close()}
 }
 

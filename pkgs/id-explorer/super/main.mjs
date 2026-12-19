@@ -858,8 +858,14 @@ if (HAS_DOM) {
   }
   const colors=['#ff8059','#58c6f7','#ad96ff','#74f3c5','#ffc456','#f588cf','#97ce64']
   function startInput(){
-    function talk(){if(!dialog.open){release();compose.hidden=false;field.focus();wake()}}
-    function dismiss(){compose.hidden=true;field.value='';canvas.focus();wake()}
+    // The general HUD is hidden while the composer has focus.
+    const sendError=add(compose,'small','')
+    sendError.setAttribute('role','alert')
+    sendError.hidden=true
+    function clearError(){sendError.hidden=true;sendError.textContent=''}
+    field.addEventListener('input',clearError)
+    function talk(){if(!dialog.open){release();clearError();compose.hidden=false;field.focus();wake()}}
+    function dismiss(){clearError();compose.hidden=true;field.value='';canvas.focus();wake()}
     $('settings').onclick=showSettings
     $('talk').onclick=talk;$('menu').onclick=menu;$('cancel').onclick=dismiss
     compose.onsubmit=e=>{
@@ -874,6 +880,8 @@ if (HAS_DOM) {
       chatTiming.markSubmit(submitKey,submitTs)
       if(api.chat(text)){log('chat',{action:'send'});dismiss()}
       else{
+        sendError.hidden=false
+        sendError.textContent=api.online()?'Could not send. Try again.':'Offline · message not sent'
         const idx=pendingSubmitQueue.findIndex(item=>item.key===submitKey)
         if(idx>=0)pendingSubmitQueue.splice(idx,1)
       }
