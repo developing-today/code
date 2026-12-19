@@ -39,3 +39,5 @@ expects state produced by the rules, not an arbitrary serialized world from a
 remote player. To check a claimed score from an untrusted host, start from a
 trusted seed and replay the allowed command history; this package does not
 establish identity, host trust, or a leaderboard publication policy.
+
+For a finished local game, `TurnsText.completed_score(seed, tape)` recomputes the totals using these rules and rejects unfinished games and invalid commands. It does not take a claimed score and cannot verify the player's identity, which rules release was used, or whether the run happened live.
