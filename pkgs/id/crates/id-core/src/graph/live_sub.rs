@@ -305,7 +305,7 @@ struct ViewRow {
     support: BTreeSet<Support>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct View {
     rows: BTreeMap<Vec<u8>, ViewRow>,
     head_seq: u64,
@@ -391,6 +391,33 @@ impl View {
                 })
             }
         }
+    }
+
+    fn apply_batch(
+        &mut self,
+        store_epoch: u64,
+        retention: usize,
+        changes: Vec<Change>,
+    ) -> Result<Option<(Arc<DeltaBatch>, [u8; 32])>, SubError> {
+        let ops: Vec<DeltaOp> = changes.into_iter().filter_map(|c| self.apply(c)).collect();
+        if ops.is_empty() {
+            return Ok(None);
+        }
+        let batch = Arc::new(DeltaBatch {
+            seq: self.head_seq + 1,
+            prev_batch_digest: self.head_digest,
+            store_epoch,
+            policy_epoch: self.policy_epoch,
+            ops,
+        });
+        let digest = batch.digest()?;
+        self.head_seq = batch.seq;
+        self.head_digest = digest;
+        self.history.push_back((Arc::clone(&batch), digest));
+        while self.history.len() > retention {
+            self.history.pop_front();
+        }
+        Ok(Some((batch, digest)))
     }
 }
 
@@ -508,6 +535,46 @@ impl LiveSubHost {
         Ok(id)
     }
 
+    /// Validates `request` against the view state that would exist after
+    /// syncing `request.vis_key` to `policy_epoch` and applying `changes`,
+    /// without mutating `self`.
+    ///
+    /// # Errors
+    ///
+    /// Same errors as [`Self::register`] (and [`SubError::Encode`] if a
+    /// candidate batch cannot be hashed).
+    pub fn preview_register(
+        &self,
+        request: &Registration,
+        policy_epoch: u64,
+        changes: &[Change],
+        initial_seed: bool,
+        policy_reset: bool,
+    ) -> Result<(), SubError> {
+        if request.page_rows == 0 {
+            return Err(SubError::EmptyPage);
+        }
+        let Some(cursor) = request.resume else {
+            return Ok(());
+        };
+        let mut view = self.views.get(&request.vis_key).cloned().unwrap_or_default();
+        if initial_seed && view.policy_epoch != policy_epoch {
+            view.policy_epoch = policy_epoch;
+            view.history.clear();
+        }
+        let _ = view.apply_batch(
+            self.config.store_epoch,
+            self.config.retention,
+            changes.to_vec(),
+        )?;
+        if policy_reset && view.policy_epoch != policy_epoch {
+            view.policy_epoch = policy_epoch;
+            view.history.clear();
+        }
+        let _ = resume_from(&view, self.config.store_epoch, &cursor)?;
+        Ok(())
+    }
+
     /// Applies one commit to a view and queues the resulting batch for
     /// that view's subscribers only. Returns the new head, or `None`
     /// when the commit changed nothing visible.
@@ -522,24 +589,9 @@ impl LiveSubHost {
     ) -> Result<Option<CausalWatermark>, SubError> {
         let store_epoch = self.config.store_epoch;
         let view = self.views.entry(vis_key).or_default();
-        let ops: Vec<DeltaOp> = changes.into_iter().filter_map(|c| view.apply(c)).collect();
-        if ops.is_empty() {
+        let Some((batch, _)) = view.apply_batch(store_epoch, self.config.retention, changes)? else {
             return Ok(None);
-        }
-        let batch = Arc::new(DeltaBatch {
-            seq: view.head_seq + 1,
-            prev_batch_digest: view.head_digest,
-            store_epoch,
-            policy_epoch: view.policy_epoch,
-            ops,
-        });
-        let digest = batch.digest()?;
-        view.head_seq = batch.seq;
-        view.head_digest = digest;
-        view.history.push_back((batch.clone(), digest));
-        while view.history.len() > self.config.retention {
-            view.history.pop_front();
-        }
+        };
         for id in &view.subscribers {
             if let Some(sub) = self.subs.get_mut(id) {
                 enqueue(sub, &batch, self.config.ring_cap);

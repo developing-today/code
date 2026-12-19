@@ -427,6 +427,12 @@ impl QueryFeed {
         self.vis_key
     }
 
+    /// Maximum rows allowed in the materialized live view.
+    #[must_use]
+    pub const fn max_rows(&self) -> usize {
+        self.max_rows
+    }
+
     /// The rows as of the last refresh, keyed by [`row_key`], with how
     /// many supports each has.
     #[must_use]
@@ -523,6 +529,8 @@ impl QueryFeed {
             evaluate_source(&self.query, source, policy, profile, self.max_rows)?
         } else if added.is_empty() && removed.is_empty() {
             self.rows.clone()
+        } else if delta_has_collision(added, removed, source, policy)? {
+            evaluate_source(&self.query, source, policy, profile, self.max_rows)?
         } else if self.query.patterns.len() == 1 {
             evaluate_single_pattern_delta_source(&self.query, &self.rows, added, removed, source, policy, profile, self.max_rows)?
         } else {
@@ -533,6 +541,18 @@ impl QueryFeed {
 
     fn commit_next_rows(&mut self, next: Rows, generation: u64, initial_seed: bool, policy_reset: bool, host: &mut LiveSubHost) -> Result<FeedOutcome, FeedError> {
         let changes = diff(&self.rows, &next);
+        self.commit_evaluated_rows(next, changes, generation, initial_seed, policy_reset, host)
+    }
+
+    fn commit_evaluated_rows(
+        &mut self,
+        next: Rows,
+        changes: Vec<Change>,
+        generation: u64,
+        initial_seed: bool,
+        policy_reset: bool,
+        host: &mut LiveSubHost,
+    ) -> Result<FeedOutcome, FeedError> {
         let asserted = changes.iter().filter(|c| matches!(c, Change::Assert { .. })).count();
         let withdrawn = changes.len() - asserted;
         if initial_seed { host.sync_policy_epoch(&self.vis_key, generation); }
@@ -756,13 +776,14 @@ impl SyncFeedDriver {
     /// Number of registered feeds.
     #[must_use]
     pub fn feed_count(&self) -> usize { self.feeds.len() }
-    /// Registers `feed` (or temporarily swaps `(policy, profile)` on an existing `vis_key`)
-    /// and refreshes it against `source`. On error, restores prior `(policy, profile)` (or
-    /// removes a newly added feed) so a failed registration never poisons an existing feed.
+    /// Registers `feed` (or refreshes an existing `vis_key`) against `source`.
+    /// Fails closed without mutating existing feed state or `host` if an
+    /// existing `vis_key` has a wider `max_rows` cap than `feed.max_rows()`,
+    /// if the refresh fails, or if the optional `registration` would be refused.
     ///
     /// # Errors
     ///
-    /// [`FeedError`] if the refresh fails.
+    /// [`FeedError`] if validation, evaluation, or host commit fails.
     pub fn register_and_refresh(
         &mut self,
         feed: QueryFeed,
@@ -771,11 +792,47 @@ impl SyncFeedDriver {
         source: &dyn TriplePatternSource,
         host: &mut LiveSubHost,
     ) -> Result<(VisKey, bool, FeedOutcome), FeedError> {
+        self.register_and_refresh_checked(feed, policy, profile, source, host, None)
+    }
+
+    /// Like [`Self::register_and_refresh`], also validating an incoming wire
+    /// [`live_sub::Registration`] against the candidate post-refresh view state
+    /// before mutating any feed or host state.
+    ///
+    /// # Errors
+    ///
+    /// [`FeedError`] if `registration` would be refused, `feed.max_rows()` is
+    /// smaller than an existing feed's cap, evaluation fails, or the host commit fails.
+    pub fn register_and_refresh_checked(
+        &mut self,
+        feed: QueryFeed,
+        policy: Box<dyn GraphReadPolicySync>,
+        profile: Profile,
+        source: &dyn TriplePatternSource,
+        host: &mut LiveSubHost,
+        registration: Option<&live_sub::Registration>,
+    ) -> Result<(VisKey, bool, FeedOutcome), FeedError> {
+        if let Some(reg) = registration
+            && reg.page_rows == 0
+        {
+            return Err(FeedError::Host(live_sub::SubError::EmptyPage));
+        }
         let vis_key = feed.vis_key();
+        let incoming_max_rows = feed.max_rows();
         if let Some(d) = self.feeds.iter_mut().find(|d| d.feed.vis_key() == vis_key) {
+            if incoming_max_rows < d.feed.max_rows() {
+                return Err(FeedError::TooManyRows { limit: incoming_max_rows });
+            }
+            let (generation, initial_seed) = (policy.authority_generation(), d.feed.authority.is_none());
+            let policy_reset = d.feed.authority.is_some_and(|prev| prev != generation);
+            let next = evaluate_source(&d.feed.query, source, &*policy, &profile, d.feed.max_rows)?;
+            let changes = diff(&d.feed.rows, &next);
+            if let Some(reg) = registration {
+                host.preview_register(reg, generation, &changes, initial_seed, policy_reset)?;
+            }
             let old_policy = std::mem::replace(&mut d.policy, policy);
             let old_profile = std::mem::replace(&mut d.profile, profile);
-            match d.feed.refresh_with_source(source, &*d.policy, &d.profile, host) {
+            match d.feed.commit_evaluated_rows(next, changes, generation, initial_seed, policy_reset, host) {
                 Ok(outcome) => Ok((vis_key, true, outcome)),
                 Err(err) => {
                     d.policy = old_policy;
@@ -784,9 +841,16 @@ impl SyncFeedDriver {
                 }
             }
         } else {
+            let (generation, initial_seed) = (policy.authority_generation(), feed.authority.is_none());
+            let policy_reset = feed.authority.is_some_and(|prev| prev != generation);
+            let next = evaluate_source(&feed.query, source, &*policy, &profile, feed.max_rows)?;
+            let changes = diff(&feed.rows, &next);
+            if let Some(reg) = registration {
+                host.preview_register(reg, generation, &changes, initial_seed, policy_reset)?;
+            }
             self.feeds.push(SyncDrivenFeed { feed, policy, profile });
             let res = if let Some(d) = self.feeds.last_mut() {
-                d.feed.refresh_with_source(source, &*d.policy, &d.profile, host)
+                d.feed.commit_evaluated_rows(next, changes, generation, initial_seed, policy_reset, host)
             } else {
                 return Err(FeedError::Host(live_sub::SubError::UnknownSub(0)));
             };
@@ -1065,6 +1129,42 @@ fn evaluate_single_pattern_delta_source(
     Ok(next)
 }
 
+fn delta_has_collision(
+    added: &[query::StoredAssertion],
+    removed: &[query::StoredAssertion],
+    source: &dyn TriplePatternSource,
+    policy: &dyn GraphReadPolicy,
+) -> Result<bool, FeedError> {
+    let mut seen_added = BTreeSet::new();
+    for a in added {
+        if !policy.may_read(&a.graph) {
+            continue;
+        }
+        let aref = a.assertion_ref();
+        if !seen_added.insert(aref) {
+            return Ok(true);
+        }
+        let live = source.lookup_assertions(&aref, policy)?;
+        if live.len() > 1 || live.iter().any(|existing| existing.triple != a.triple) {
+            return Ok(true);
+        }
+    }
+    let mut seen_removed = BTreeSet::new();
+    for a in removed {
+        if !policy.may_read(&a.graph) {
+            continue;
+        }
+        let aref = a.assertion_ref();
+        if seen_added.contains(&aref) || !seen_removed.insert(aref) {
+            return Ok(true);
+        }
+        if !source.lookup_assertions(&aref, policy)?.is_empty() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn support_still_matches_in_source(
     query: &Query, target_key: &[u8], support: Support, readable: &[[u8; 32]],
     source: &dyn TriplePatternSource, policy: &dyn GraphReadPolicy,
@@ -1077,7 +1177,7 @@ fn support_still_matches_in_source(
     for graph in graphs {
         for hp in HashProfile::ALL {
             let aref = AssertionRef { graph, tag: hp.tag(), digest: support.envelope, index: support.index };
-            if let Some(a) = source.lookup_assertion(&aref, policy)? {
+            for a in source.lookup_assertions(&aref, policy)? {
                 let mut b = BTreeMap::new();
                 if query::assertion_matches_pattern(pat, &a, &mut b)
                     && row_key(&query.projection.iter().map(|v| b[v].clone()).collect::<Vec<_>>())? == target_key
@@ -1358,5 +1458,119 @@ mod tests {
         assert_eq!(feed.rows().len(), 1);
         feed.refresh_delta_batch(&[], &[g1_e, g1_n], &post, &pol, &Profile::INITIAL, &mut host).unwrap();
         assert_eq!(feed.rows().len(), 1);
+    }
+
+    struct MultiSource(Vec<StoredAssertion>);
+    impl crate::graph::query::TriplePatternSource for MultiSource {
+        fn readable_graphs(&self, policy: &dyn GraphReadPolicy) -> Result<Vec<[u8; 32]>, crate::graph::query::QueryError> {
+            let mut g = BTreeSet::new();
+            for a in &self.0 {
+                if policy.may_read(&a.graph) { g.insert(*a.graph.as_bytes()); }
+            }
+            Ok(g.into_iter().collect())
+        }
+        fn visible_frontier(&self, policy: &dyn GraphReadPolicy) -> Result<crate::graph::cursor::Frontier, crate::graph::query::QueryError> {
+            let _ = policy;
+            Ok(crate::graph::cursor::Frontier([0u8; 32]))
+        }
+        fn scan_pattern(&self, pat: &crate::graph::query::ByteTriplePattern<'_>, policy: &dyn GraphReadPolicy, after: Option<&[u8]>, limit: usize) -> Result<crate::graph::query::PatternScanPage, crate::graph::query::QueryError> {
+            let start = after.map_or(0usize, |b| usize::from_be_bytes(b.try_into().unwrap()));
+            let mut rows = Vec::new();
+            let mut idx = start;
+            let mut steps = 0u64;
+            while idx < self.0.len() && rows.len() < limit {
+                steps += 1;
+                let a = &self.0[idx];
+                idx += 1;
+                if !policy.may_read(&a.graph) { continue; }
+                if let Some(g) = pat.graph && *a.graph.as_bytes() != g { continue; }
+                if let Some(s) = pat.subject && a.triple.subject.to_bytes().unwrap() != s { continue; }
+                if let Some(p) = pat.predicate && a.triple.predicate.to_bytes().unwrap() != p { continue; }
+                if let Some(o) = pat.object && a.triple.object.to_bytes().unwrap() != o { continue; }
+                rows.push(a.clone());
+            }
+            let next_after = (idx < self.0.len()).then(|| idx.to_be_bytes().to_vec());
+            Ok(crate::graph::query::PatternScanPage { rows, next_after, scanned_steps: steps })
+        }
+        fn lookup_assertion(&self, id: &crate::graph::cursor::AssertionRef, policy: &dyn GraphReadPolicy) -> Result<Option<StoredAssertion>, crate::graph::query::QueryError> {
+            Ok(self.lookup_assertions(id, policy)?.into_iter().next())
+        }
+        fn lookup_assertions(&self, id: &crate::graph::cursor::AssertionRef, policy: &dyn GraphReadPolicy) -> Result<Vec<StoredAssertion>, crate::graph::query::QueryError> {
+            if !policy.may_read(&LogicalGraphId::new(id.graph)) { return Ok(Vec::new()); }
+            Ok(self.0.iter().filter(|a| a.assertion_ref() == *id).cloned().collect())
+        }
+        fn resume_token(&self, a: &StoredAssertion, _pat: &crate::graph::query::ByteTriplePattern<'_>, inc: bool) -> Result<Option<Vec<u8>>, crate::graph::query::QueryError> {
+            let pos = self.0.iter().position(|x| x == a).map(|i| if inc { i } else { i + 1 });
+            Ok(pos.map(|p| p.to_be_bytes().to_vec()))
+        }
+    }
+
+    /// Regression test (Wave 2 C1 W2-FAIL 1..4 / C2 W2-FAIL-1..4): colliding
+    /// `(graph, record, index)` assertions in single-pattern add/retract,
+    /// multi-pattern retract, cross-batch add+retract, and cross-graph support.
+    #[test]
+    fn refresh_delta_batch_colliding_refs_and_cross_graph_support() {
+        let g1 = LogicalGraphId::new([1u8; 32]);
+        let (x, y, z) = (Variable::new("x").unwrap(), Variable::new("y").unwrap(), Variable::new("z").unwrap());
+        let pol = Pol(BTreeSet::from([[1u8; 32], [2u8; 32]]));
+        let mut host = LiveSubHost::new(HostConfig { store_epoch: 1, retention: 16, ring_cap: 8 });
+
+        // Multi-pattern colliding retract (W2-FAIL 1).
+        let q2 = Query {
+            patterns: vec![
+                TriplePattern { graph: Some(g1), subject: Some(TermPattern::Var(x.clone())), predicate: Some(TermPattern::Exact(term("edge"))), object: Some(TermPattern::Var(y.clone())) },
+                TriplePattern { graph: Some(g1), subject: Some(TermPattern::Var(y)), predicate: Some(TermPattern::Exact(term("next"))), object: Some(TermPattern::Var(z.clone())) },
+            ],
+            projection: vec![x.clone(), z],
+            limit: None,
+            cursor: None,
+        };
+        let a1 = assertion(1, 5, "a", "edge", "hub");
+        let a2 = assertion(1, 5, "b", "edge", "hub");
+        let next = assertion(1, 6, "hub", "next", "z");
+        let mut f2 = QueryFeed::new(&[1u8; 32], q2.clone(), 100);
+        let init = f2.refresh_with_source(&MultiSource(vec![a1.clone(), a2.clone(), next.clone()]), &pol, &Profile::INITIAL, &mut host).unwrap();
+        assert_eq!(init.asserted, 2);
+        let ret = f2.refresh_delta_batch(&[], &[a1.clone(), a2.clone()], &MultiSource(vec![next.clone()]), &pol, &Profile::INITIAL, &mut host).unwrap();
+        assert_eq!(ret.withdrawn, 2);
+        assert!(f2.rows().is_empty());
+
+        // Cross-batch colliding add + other retract (W2-FAIL 3).
+        let mut f3 = QueryFeed::new(&[2u8; 32], q2, 100);
+        assert_eq!(f3.refresh_with_source(&MultiSource(vec![a1.clone(), next.clone()]), &pol, &Profile::INITIAL, &mut host).unwrap().asserted, 1);
+        let cross = f3.refresh_delta_batch(&[a2.clone()], &[next], &MultiSource(vec![a1.clone(), a2.clone()]), &pol, &Profile::INITIAL, &mut host).unwrap();
+        assert_eq!(cross.withdrawn, 1);
+        assert!(f3.rows().is_empty());
+
+        // Single-pattern colliding add and retract (W2-FAIL 2).
+        let q1 = Query {
+            patterns: vec![TriplePattern { graph: Some(g1), subject: Some(TermPattern::Var(x.clone())), predicate: Some(TermPattern::Exact(term("edge"))), object: Some(TermPattern::Exact(term("hub"))) }],
+            projection: vec![x.clone()],
+            limit: None,
+            cursor: None,
+        };
+        let mut f1 = QueryFeed::new(&[3u8; 32], q1, 100);
+        f1.refresh_with_source(&MultiSource(vec![]), &pol, &Profile::INITIAL, &mut host).unwrap();
+        let added = f1.refresh_delta_batch(&[a1.clone(), a2.clone()], &[], &MultiSource(vec![a1.clone(), a2.clone()]), &pol, &Profile::INITIAL, &mut host).unwrap();
+        assert_eq!(added.asserted, 2);
+        assert_eq!(f1.rows().len(), 2);
+        let removed = f1.refresh_delta_batch(&[], &[a1, a2], &MultiSource(vec![]), &pol, &Profile::INITIAL, &mut host).unwrap();
+        assert_eq!(removed.withdrawn, 2);
+        assert!(f1.rows().is_empty());
+
+        // Single-pattern cross-graph colliding support where non-matching sibling is returned first (W2-FAIL 4).
+        let qx = Query {
+            patterns: vec![TriplePattern { graph: None, subject: Some(TermPattern::Var(x.clone())), predicate: Some(TermPattern::Exact(term("edge"))), object: Some(TermPattern::Exact(term("hub"))) }],
+            projection: vec![x],
+            limit: None,
+            cursor: None,
+        };
+        let nm = assertion(1, 5, "nm00", "OTHER", "v");
+        let keep_g1 = assertion(1, 5, "z", "edge", "hub");
+        let rem_g2 = assertion(2, 5, "z", "edge", "hub");
+        let mut fx = QueryFeed::new(&[4u8; 32], qx, 100);
+        assert_eq!(fx.refresh_with_source(&MultiSource(vec![nm.clone(), keep_g1.clone(), rem_g2.clone()]), &pol, &Profile::INITIAL, &mut host).unwrap().asserted, 1);
+        fx.refresh_delta_batch(&[], &[rem_g2], &MultiSource(vec![nm, keep_g1]), &pol, &Profile::INITIAL, &mut host).unwrap();
+        assert_eq!(fx.rows().len(), 1);
     }
 }

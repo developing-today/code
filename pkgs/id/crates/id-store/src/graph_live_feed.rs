@@ -8,8 +8,8 @@ use std::ops::Bound;
 use id_core::graph::accelerator::{MaskedMatrix, VisibilityScope};
 use id_core::graph::cursor::Frontier;
 use id_core::graph::live_query::{FeedError, FeedOutcome, GraphReadPolicySync, QueryFeed, SubQuerySpec, SyncFeedDriver};
-use id_core::graph::live_sub::{CausalWatermark, EndReason, HostConfig, LiveSubHost, SubError, SubId, VisKey};
-use id_core::graph::live_sub_wire::{ClientFrame, HostFrame, HostSession, Refusal};
+use id_core::graph::live_sub::{CausalWatermark, EndReason, HostConfig, LiveSubHost, Registration, SubError, SubId, VisKey};
+use id_core::graph::live_sub_wire::{ClientFrame, HostFrame, HostSession, MAX_PAGE_ROWS, Refusal};
 use id_core::graph::query::{GraphReadPolicy, Profile, QueryError as CoreQueryError, Snapshot, StoredAssertion, TriplePatternSource};
 use id_core::graph::term::{Term as CoreTerm, Triple as CoreTriple};
 use id_core::id_shape::{ContentId, HashProfile};
@@ -208,15 +208,28 @@ impl GraphIndexLiveAdapter {
                 if auth.max_rows == 0 {
                     return Ok(vec![HostFrame::Refused { sub_id: None, refusal: Refusal::Unavailable }]);
                 }
+                if reg.page_rows == 0 {
+                    return Ok(vec![HostFrame::Refused { sub_id: None, refusal: Refusal::Malformed }]);
+                }
                 let max_rows = spec.max_rows.map_or(auth.max_rows, |r| auth.max_rows.min(r as usize));
                 let feed = QueryFeed::new(&auth.scope, spec.query, max_rows);
+                let vis_key = feed.vis_key();
+                let registration = Registration {
+                    vis_key,
+                    initial_credits: reg.initial_credits,
+                    resume: reg.resume,
+                    page_rows: usize::try_from(reg.page_rows.min(MAX_PAGE_ROWS)).unwrap_or(usize::MAX),
+                };
                 let read_session = index.open_read_session()?;
-                let (vis_key, had_feed, outcome) = match self.driver.register_and_refresh(feed, auth.policy, auth.profile, &read_session, &mut self.host) {
+                let (vis_key, had_feed, outcome) = match self.driver.register_and_refresh_checked(feed, auth.policy, auth.profile, &read_session, &mut self.host, Some(&registration)) {
                     Ok(ok) => ok,
                     Err(err) => {
                         let refusal = match err {
-                            FeedError::Query(CoreQueryError::UnauthorizedGraph) | FeedError::TooManyRows { .. } | FeedError::Host(_) => Refusal::Unavailable,
-                            FeedError::Query(_) | FeedError::Encoding => Refusal::Malformed,
+                            FeedError::Query(CoreQueryError::UnauthorizedGraph) | FeedError::TooManyRows { .. } | FeedError::Host(SubError::UnknownSub(_)) => Refusal::Unavailable,
+                            FeedError::Host(SubError::CursorMismatch(seq)) => Refusal::CursorMismatch(seq),
+                            FeedError::Host(SubError::CursorAhead { cursor, head }) => Refusal::CursorAhead { cursor, head },
+                            FeedError::Host(SubError::EmptyPage) | FeedError::Query(_) | FeedError::Encoding => Refusal::Malformed,
+                            FeedError::Host(SubError::Encode(_)) => Refusal::Internal,
                         };
                         return Ok(vec![HostFrame::Refused { sub_id: None, refusal }]);
                     }
@@ -620,6 +633,209 @@ mod tests {
         // Failing register_feed on same vis_key must NOT poison Session A's feed either.
         assert!(ad.register_feed(&index, QueryFeed::new(&[10u8; 32], q1, 100), Box::new(DynPol(Arc::new(AtomicU64::new(7)), BTreeSet::new(), DisclosureProfile::DiscloseUnauthorized)), Profile::INITIAL).is_err());
         assert!(ad.refresh_policies(&index).unwrap().outcomes.iter().all(Result::is_ok));
+
+        drop(index);
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// Regression test (Wave 2 C1 W2-FAIL 1..4 / C2 W2-FAIL-1..4) via public
+    /// `GraphIndex::commit_batch` + `GraphIndexLiveAdapter::on_index_commit`.
+    #[test]
+    fn colliding_delta_paths_match_oracle() {
+        let (g1, g2) = ([1u8; 32], [2u8; 32]);
+        let (x, y, z) = (Variable::new("x").unwrap(), Variable::new("y").unwrap(), Variable::new("z").unwrap());
+        let q2 = Query {
+            patterns: vec![
+                TriplePattern { graph: Some(LogicalGraphId::new(g1)), subject: Some(TermPattern::Var(x.clone())), predicate: Some(TermPattern::Exact(term("edge"))), object: Some(TermPattern::Var(y.clone())) },
+                TriplePattern { graph: Some(LogicalGraphId::new(g1)), subject: Some(TermPattern::Var(y)), predicate: Some(TermPattern::Exact(term("next"))), object: Some(TermPattern::Var(z.clone())) },
+            ],
+            projection: vec![x.clone(), z],
+            limit: None,
+            cursor: None,
+        };
+
+        // W2-FAIL 1: 2-pattern colliding retract [a1, a2] sharing (g1, 5, 0) -> live == 0, withdrawn == 2.
+        let p1 = std::env::temp_dir().join(format!("id-live-feed-col1-{}-{}.redb", std::process::id(), NEXT_PATH.fetch_add(1, Ordering::Relaxed)));
+        let i1 = GraphIndex::open(&p1).unwrap();
+        i1.rebuild([idx(5, g1, "a", "edge", "hub"), idx(5, g1, "b", "edge", "hub"), idx(6, g1, "hub", "next", "z")]).unwrap();
+        let mut ad1 = GraphIndexLiveAdapter::new(HostConfig { store_epoch: 1, retention: 16, ring_cap: 8 });
+        let (vk1, init1) = ad1.register_feed(&i1, QueryFeed::new(&[1u8; 32], q2.clone(), 100), Box::new(P(BTreeSet::from([g1]), 1)), Profile::INITIAL).unwrap();
+        assert_eq!(init1.asserted, 2);
+        let c1 = i1.commit_batch(IndexBatch { retractions: vec![RetractionEntry::assertion(g1, AssertionKey { record: [5; 32], index: 0 }, [90; 32])], ..IndexBatch::default() }, IndexDurability::Immediate).unwrap();
+        assert_eq!(c1.retracted.len(), 2);
+        let o1 = ad1.on_index_commit(&i1, &c1).unwrap().outcomes.pop().unwrap().unwrap();
+        assert_eq!(o1.withdrawn, 2);
+        assert!(ad1.driver().feed(&vk1).unwrap().rows().is_empty());
+        drop(i1);
+        let _ = std::fs::remove_file(p1);
+
+        // W2-FAIL 2: 1-pattern colliding add [a1, a2] sharing (g1, 5, 0) -> live == 2; retract -> live == 0.
+        let q1 = Query {
+            patterns: vec![TriplePattern { graph: Some(LogicalGraphId::new(g1)), subject: Some(TermPattern::Var(x.clone())), predicate: Some(TermPattern::Exact(term("edge"))), object: Some(TermPattern::Exact(term("hub"))) }],
+            projection: vec![x.clone()],
+            limit: None,
+            cursor: None,
+        };
+        let p2 = std::env::temp_dir().join(format!("id-live-feed-col2-{}-{}.redb", std::process::id(), NEXT_PATH.fetch_add(1, Ordering::Relaxed)));
+        let i2 = GraphIndex::open(&p2).unwrap();
+        i2.rebuild([]).unwrap();
+        let mut ad2 = GraphIndexLiveAdapter::new(HostConfig { store_epoch: 1, retention: 16, ring_cap: 8 });
+        let (vk2, _) = ad2.register_feed(&i2, QueryFeed::new(&[2u8; 32], q1, 100), Box::new(P(BTreeSet::from([g1]), 1)), Profile::INITIAL).unwrap();
+        let add2 = i2.commit_batch(IndexBatch { triples: vec![idx(5, g1, "a", "edge", "hub"), idx(5, g1, "b", "edge", "hub")], ..IndexBatch::default() }, IndexDurability::Immediate).unwrap();
+        assert_eq!(add2.applied.len(), 2);
+        let oa2 = ad2.on_index_commit(&i2, &add2).unwrap().outcomes.pop().unwrap().unwrap();
+        assert_eq!(oa2.asserted, 2);
+        assert_eq!(ad2.driver().feed(&vk2).unwrap().rows().len(), 2);
+        let ret2 = i2.commit_batch(IndexBatch { retractions: vec![RetractionEntry::assertion(g1, AssertionKey { record: [5; 32], index: 0 }, [91; 32])], ..IndexBatch::default() }, IndexDurability::Immediate).unwrap();
+        let or2 = ad2.on_index_commit(&i2, &ret2).unwrap().outcomes.pop().unwrap().unwrap();
+        assert_eq!(or2.withdrawn, 2);
+        assert!(ad2.driver().feed(&vk2).unwrap().rows().is_empty());
+        drop(i2);
+        let _ = std::fs::remove_file(p2);
+
+        // W2-FAIL 3: cross-batch colliding add (g1, 5, 0, "b") + retract (g1, 6, 0) -> live == 0.
+        let p3 = std::env::temp_dir().join(format!("id-live-feed-col3-{}-{}.redb", std::process::id(), NEXT_PATH.fetch_add(1, Ordering::Relaxed)));
+        let i3 = GraphIndex::open(&p3).unwrap();
+        i3.rebuild([idx(5, g1, "a", "edge", "hub"), idx(6, g1, "hub", "next", "z")]).unwrap();
+        let mut ad3 = GraphIndexLiveAdapter::new(HostConfig { store_epoch: 1, retention: 16, ring_cap: 8 });
+        let (vk3, init3) = ad3.register_feed(&i3, QueryFeed::new(&[3u8; 32], q2, 100), Box::new(P(BTreeSet::from([g1]), 1)), Profile::INITIAL).unwrap();
+        assert_eq!(init3.asserted, 1);
+        let c3 = i3.commit_batch(IndexBatch {
+            triples: vec![idx(5, g1, "b", "edge", "hub")],
+            retractions: vec![RetractionEntry::assertion(g1, AssertionKey { record: [6; 32], index: 0 }, [92; 32])],
+            ..IndexBatch::default()
+        }, IndexDurability::Immediate).unwrap();
+        let o3 = ad3.on_index_commit(&i3, &c3).unwrap().outcomes.pop().unwrap().unwrap();
+        assert_eq!(o3.withdrawn, 1);
+        assert!(ad3.driver().feed(&vk3).unwrap().rows().is_empty());
+        drop(i3);
+        let _ = std::fs::remove_file(p3);
+
+        // W2-FAIL 4: single-pattern cross-graph colliding support where non-matching sibling has smaller row_digest.
+        let p4 = std::env::temp_dir().join(format!("id-live-feed-col4-{}-{}.redb", std::process::id(), NEXT_PATH.fetch_add(1, Ordering::Relaxed)));
+        let i4 = GraphIndex::open(&p4).unwrap();
+        let keep_g1 = idx(5, g1, "z", "edge", "hub");
+        let keep_dig = id_core::graph::query::raw_triple_digest(&keep_g1.subject, &keep_g1.predicate, &keep_g1.object);
+        let nm = (0u32..256).map(|n| idx(5, g1, &format!("nm{n:02}"), "OTHER", "v"))
+            .find(|t| id_core::graph::query::raw_triple_digest(&t.subject, &t.predicate, &t.object) < keep_dig)
+            .expect("find sibling with smaller row_digest");
+        i4.rebuild([nm, keep_g1, idx(5, g2, "z", "edge", "hub")]).unwrap();
+        let qx = Query {
+            patterns: vec![TriplePattern { graph: None, subject: Some(TermPattern::Var(x.clone())), predicate: Some(TermPattern::Exact(term("edge"))), object: Some(TermPattern::Exact(term("hub"))) }],
+            projection: vec![x],
+            limit: None,
+            cursor: None,
+        };
+        let mut ad4 = GraphIndexLiveAdapter::new(HostConfig { store_epoch: 1, retention: 16, ring_cap: 8 });
+        let (vk4, init4) = ad4.register_feed(&i4, QueryFeed::new(&[4u8; 32], qx, 100), Box::new(P(BTreeSet::from([g1, g2]), 1)), Profile::INITIAL).unwrap();
+        assert_eq!(init4.asserted, 1);
+        let c4 = i4.commit_batch(IndexBatch { retractions: vec![RetractionEntry::assertion(g2, AssertionKey { record: [5; 32], index: 0 }, [93; 32])], ..IndexBatch::default() }, IndexDurability::Immediate).unwrap();
+        ad4.on_index_commit(&i4, &c4).unwrap().outcomes.pop().unwrap().unwrap();
+        assert_eq!(ad4.driver().feed(&vk4).unwrap().rows().len(), 1);
+        drop(i4);
+        let _ = std::fs::remove_file(p4);
+    }
+
+    /// Regression test (Wave 2 C1 W2-FAIL 5 + Minor 1 / C2 W2-FAIL-5): refused
+    /// `ClientFrame::Register` frames must never bump `policy_epoch`, emit `GapReset`,
+    /// or leak orphaned feeds; narrower `max_rows` on a shared `vis_key` must fail closed.
+    #[test]
+    fn refused_register_preserves_state_and_enforces_max_rows() {
+        use id_core::graph::live_sub::CausalWatermark;
+        use id_core::graph::live_query::FeedError;
+
+        let g1 = [1u8; 32];
+        let path = std::env::temp_dir().join(format!("id-live-feed-refuse-{}-{}.redb", std::process::id(), NEXT_PATH.fetch_add(1, Ordering::Relaxed)));
+        let index = GraphIndex::open(&path).unwrap();
+        index.rebuild([
+            idx(1, g1, "a", "likes", "tea"),
+            idx(2, g1, "b", "likes", "coffee"),
+            idx(3, g1, "c", "likes", "juice"),
+        ]).unwrap();
+
+        let (s, o) = (Variable::new("s").unwrap(), Variable::new("o").unwrap());
+        let q_a = Query {
+            patterns: vec![TriplePattern { graph: Some(LogicalGraphId::new(g1)), subject: Some(TermPattern::Var(s.clone())), predicate: Some(TermPattern::Exact(term("likes"))), object: Some(TermPattern::Var(o.clone())) }],
+            projection: vec![o.clone()],
+            limit: None,
+            cursor: None,
+        };
+        let q_b = Query {
+            patterns: vec![TriplePattern { graph: Some(LogicalGraphId::new(g1)), subject: Some(TermPattern::Var(s)), predicate: Some(TermPattern::Exact(term("likes"))), object: Some(TermPattern::Var(o)) }],
+            projection: vec![q_a.projection[0].clone()],
+            limit: Some(2),
+            cursor: None,
+        };
+        let qir_a = SubQuerySpec::new(q_a.clone()).encode().unwrap();
+        let qir_b = SubQuerySpec::new(q_b).encode().unwrap();
+        let vk_a = QueryFeed::new(&[10u8; 32], q_a.clone(), 100).vis_key();
+
+        let mut ad = GraphIndexLiveAdapter::new(HostConfig { store_epoch: 1, retention: 16, ring_cap: 8 });
+        let (s1, s2, s3) = (ad.open_session(), ad.open_session(), ad.open_session());
+        let epoch = Arc::new(AtomicU64::new(4));
+        let max_rows = Arc::new(AtomicU64::new(100));
+        let auth = FnAuth({
+            let epoch = epoch.clone();
+            let max_rows = max_rows.clone();
+            move |_: &SubQuerySpec, _: &[u8]| Some(AuthorizedSubscription {
+                scope: [10u8; 32],
+                policy: Box::new(P(BTreeSet::from([g1]), epoch.load(Ordering::Relaxed))),
+                profile: Profile::INITIAL,
+                max_rows: usize::try_from(max_rows.load(Ordering::Relaxed)).unwrap(),
+            })
+        });
+
+        let r1 = ad.handle_client_frame(s1, &index, &auth, ClientFrame::Register(SubRegister { query_ir: qir_a.clone(), cap_proof: vec![], resume: None, initial_credits: 8, page_rows: 16 })).unwrap();
+        assert!(matches!(r1[0], HostFrame::Registered { .. }));
+        assert_eq!(ad.head(&vk_a).policy_epoch, 4);
+        assert_eq!(ad.driver().feed_count(), 1);
+
+        // page_rows == 0 on existing vk_a with bumped epoch 4->5 must not mutate host_epoch or GapReset s1.
+        epoch.store(5, Ordering::Relaxed);
+        let z = ad.handle_client_frame(s2, &index, &auth, ClientFrame::Register(SubRegister { query_ir: qir_a.clone(), cap_proof: vec![], resume: None, initial_credits: 8, page_rows: 0 })).unwrap();
+        assert!(matches!(z.as_slice(), [HostFrame::Refused { sub_id: None, refusal: Refusal::Malformed }]), "got: {z:?}");
+        assert_eq!(ad.head(&vk_a).policy_epoch, 4);
+        assert!(ad.refresh_policies(&index).unwrap().frames.is_empty());
+
+        // CursorAhead with authorizer epoch 5 must be refused before mutating host_epoch or GapResetting s1.
+        let ca = ad.handle_client_frame(s2, &index, &auth, ClientFrame::Register(SubRegister {
+            query_ir: qir_a.clone(),
+            cap_proof: vec![],
+            resume: Some(CausalWatermark { store_epoch: 1, log_seq: 9999, prev_delta_digest: [0; 32], policy_epoch: 5 }),
+            initial_credits: 8,
+            page_rows: 16,
+        })).unwrap();
+        assert!(matches!(ca.as_slice(), [HostFrame::Refused { sub_id: None, refusal: Refusal::CursorAhead { cursor: 9999, head: 1 } }]), "got: {ca:?}");
+        assert_eq!(ad.head(&vk_a).policy_epoch, 4);
+        assert!(ad.refresh_policies(&index).unwrap().frames.is_empty());
+
+        // Brand-new vis_key with page_rows == 0 must not leak an orphaned feed.
+        let fresh_z = ad.handle_client_frame(s3, &index, &auth, ClientFrame::Register(SubRegister { query_ir: qir_b.clone(), cap_proof: vec![], resume: None, initial_credits: 8, page_rows: 0 })).unwrap();
+        assert!(matches!(fresh_z.as_slice(), [HostFrame::Refused { sub_id: None, refusal: Refusal::Malformed }]), "got: {fresh_z:?}");
+        assert_eq!(ad.driver().feed_count(), 1);
+
+        // Brand-new vis_key with CursorAhead at incoming epoch 5 must not leak an orphaned feed.
+        let fresh_ca = ad.handle_client_frame(s3, &index, &auth, ClientFrame::Register(SubRegister {
+            query_ir: qir_b,
+            cap_proof: vec![],
+            resume: Some(CausalWatermark { store_epoch: 1, log_seq: 9999, prev_delta_digest: [0; 32], policy_epoch: 5 }),
+            initial_credits: 8,
+            page_rows: 16,
+        })).unwrap();
+        assert!(matches!(fresh_ca.as_slice(), [HostFrame::Refused { sub_id: None, refusal: Refusal::CursorAhead { cursor: 9999, head: 1 } }]), "got: {fresh_ca:?}");
+        assert_eq!(ad.driver().feed_count(), 1);
+
+        // Shared vis_key with Client 2 auth.max_rows == 1 (< Client 1's 100) must refuse without leaking 3 rows or bumping epoch.
+        max_rows.store(1, Ordering::Relaxed);
+        let cap_ref = ad.handle_client_frame(s2, &index, &auth, ClientFrame::Register(SubRegister { query_ir: qir_a, cap_proof: vec![], resume: None, initial_credits: 8, page_rows: 16 })).unwrap();
+        assert!(matches!(cap_ref.as_slice(), [HostFrame::Refused { sub_id: None, refusal: Refusal::Unavailable }]), "got: {cap_ref:?}");
+        assert_eq!(ad.head(&vk_a).policy_epoch, 4);
+        assert_eq!(ad.driver().feed(&vk_a).unwrap().rows().len(), 3);
+
+        // register_feed with max_rows=1 on existing max_rows=100 feed must fail closed and leave host_epoch at 4.
+        let rf = ad.register_feed(&index, QueryFeed::new(&[10u8; 32], q_a, 1), Box::new(P(BTreeSet::from([g1]), 9)), Profile::INITIAL);
+        assert!(matches!(rf, Err(LiveFeedError::Feed(FeedError::TooManyRows { limit: 1 }))), "got: {rf:?}");
+        assert_eq!(ad.head(&vk_a).policy_epoch, 4);
 
         drop(index);
         let _ = std::fs::remove_file(path);
