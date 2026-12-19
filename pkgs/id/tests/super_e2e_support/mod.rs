@@ -268,6 +268,49 @@ impl OracleTracker {
         self.record_assertion();
     }
 
+    /// Verify a measured child/server peak RSS record stays strictly under `max_kib`
+    /// and never measures PID `0` or the test process itself (`ORA-SCALE-LAT`).
+    pub fn assert_peak_rss_ceiling(
+        &mut self,
+        rss: &ChildPeakRss,
+        max_kib: u64,
+        context: &str,
+    ) {
+        let ora = OracleId::OraScaleLat.as_str();
+        assert!(
+            rss.pid != 0,
+            "[{}] {ora}: invalid child pid=0 for {context}",
+            self.case_id,
+        );
+        assert_ne!(
+            rss.pid,
+            std::process::id(),
+            "[{}] {ora}: refusing self-PID RSS measurement (pid={}) for {context}",
+            self.case_id,
+            rss.pid,
+        );
+        assert!(
+            rss.vm_hwm_kib > 0,
+            "[{}] {ora}: child VmHWM must be > 0 KiB for {context} (pid={})",
+            self.case_id,
+            rss.pid,
+        );
+        assert!(
+            max_kib > 0,
+            "[{}] {ora}: max_kib ceiling must be > 0 KiB for {context}",
+            self.case_id,
+        );
+        assert!(
+            rss.vm_hwm_kib <= max_kib,
+            "[{}] {ora}: child peak VmHWM={} KiB exceeded ceiling {max_kib} KiB for {context} (pid={}, ru_maxrss_kib={:?})",
+            self.case_id,
+            rss.vm_hwm_kib,
+            rss.pid,
+            rss.ru_maxrss_kib,
+        );
+        self.record_assertion();
+    }
+
     /// Mark the tracker completed and assert at least one assertion executed.
     pub fn finish(mut self) {
         self.finished = true;
@@ -335,9 +378,12 @@ fn is_executable_file(path: &Path) -> bool {
 
 /// Pure resolver for the `id` CLI binary path.
 ///
-/// If any of `ID_BIN`, `ID_BINARY`, or `CARGO_BIN_EXE_id` is explicitly set,
+/// If any of `ID_BIN`, `CARGO_BIN_EXE_id`, or `ID_BINARY` is explicitly set,
 /// fails closed when empty/whitespace, nonexistent, non-file, or non-executable
 /// without falling back to default paths.
+///
+/// Precedence matches JS `clients.mjs` and Python `super_e2e_suite.py`:
+/// `ID_BIN` -> `CARGO_BIN_EXE_id` -> `ID_BINARY`.
 pub fn resolve_id_binary_with<F>(
     mut get_env: F,
     fallback_paths: &[PathBuf],
@@ -345,7 +391,7 @@ pub fn resolve_id_binary_with<F>(
 where
     F: FnMut(&str) -> Option<std::ffi::OsString>,
 {
-    for key in ["ID_BIN", "ID_BINARY", "CARGO_BIN_EXE_id"] {
+    for key in ["ID_BIN", "CARGO_BIN_EXE_id", "ID_BINARY"] {
         if let Some(val) = get_env(key) {
             let text = val.to_string_lossy();
             if text.trim().is_empty() {
@@ -438,6 +484,296 @@ pub fn run_id_cli(work_dir: &Path, args: &[&str], stdin_bytes: Option<&[u8]>) ->
     }
 }
 
+/// Measured peak resident memory for a dedicated child process.
+///
+/// `vm_hwm_kib` read from Linux `/proc/<pid>/status` while the child is alive
+/// post-`exec` is authoritative. On some Linux kernels `rusage.ru_maxrss` from
+/// `wait4` can reflect the parent's RSS inherited across `fork()`, so it is
+/// recorded as supplemental telemetry only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChildPeakRss {
+    /// OS process ID of the measured child (never `0` or `std::process::id()`).
+    pub pid: u32,
+    /// Authoritative post-`exec` peak RSS (`VmHWM`) in KiB from `/proc/<pid>/status`.
+    pub vm_hwm_kib: u64,
+    /// Instantaneous RSS (`VmRSS`) in KiB observed alongside `VmHWM`, if present.
+    pub vm_rss_kib: Option<u64>,
+    /// Supplemental `rusage.ru_maxrss` in KiB returned by Linux `wait4`, if collected.
+    pub ru_maxrss_kib: Option<u64>,
+}
+
+fn validate_child_pid(pid: u32) -> Result<(), String> {
+    if pid == 0 {
+        return Err("child pid cannot be 0".to_owned());
+    }
+    if pid == std::process::id() {
+        return Err(format!(
+            "refusing to measure test runner self-PID {pid} (must measure child PID)"
+        ));
+    }
+    Ok(())
+}
+
+fn parse_proc_status_kib_field(status_text: &str, field: &str) -> Result<u64, String> {
+    let prefix = format!("{field}:");
+    let mut found: Option<u64> = None;
+    for line in status_text.lines() {
+        if let Some(rest) = line.strip_prefix(&prefix) {
+            if found.is_some() {
+                return Err(format!("duplicate {field} line in /proc status"));
+            }
+            let mut parts = rest.split_ascii_whitespace();
+            let Some(num_str) = parts.next() else {
+                return Err(format!("missing numeric value on {field} line: {line:?}"));
+            };
+            let Some(unit) = parts.next() else {
+                return Err(format!("missing unit on {field} line: {line:?}"));
+            };
+            if parts.next().is_some() {
+                return Err(format!("unexpected trailing tokens on {field} line: {line:?}"));
+            }
+            if unit != "kB" {
+                return Err(format!("expected unit 'kB' on {field} line, got {unit:?}"));
+            }
+            if num_str.is_empty() || !num_str.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(format!("non-digit {field} value: {num_str:?}"));
+            }
+            let val = num_str
+                .parse::<u64>()
+                .map_err(|err| format!("invalid {field} integer {num_str:?}: {err}"))?;
+            if val == 0 {
+                return Err(format!("{field} value must be > 0 KiB"));
+            }
+            found = Some(val);
+        }
+    }
+    found.ok_or_else(|| format!("missing {field}: line in /proc status"))
+}
+
+/// Strictly parse `VmHWM: <positive-u64> kB` from Linux `/proc/<pid>/status` text.
+pub fn parse_proc_status_vm_hwm_kib(status_text: &str) -> Result<u64, String> {
+    parse_proc_status_kib_field(status_text, "VmHWM")
+}
+
+/// Strictly parse `VmRSS: <positive-u64> kB` from Linux `/proc/<pid>/status` text.
+pub fn parse_proc_status_vm_rss_kib(status_text: &str) -> Result<u64, String> {
+    parse_proc_status_kib_field(status_text, "VmRSS")
+}
+
+/// Read `(VmHWM, Option<VmRSS>)` in KiB for a live non-self child PID on Linux.
+pub fn read_child_status_rss(pid: u32) -> Result<(u64, Option<u64>), String> {
+    validate_child_pid(pid)?;
+    #[cfg(target_os = "linux")]
+    {
+        let path = format!("/proc/{pid}/status");
+        let text = std::fs::read_to_string(&path)
+            .map_err(|err| format!("read {path} failed: {err}"))?;
+        let vm_hwm = parse_proc_status_vm_hwm_kib(&text)?;
+        let vm_rss = parse_proc_status_vm_rss_kib(&text).ok();
+        Ok((vm_hwm, vm_rss))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = pid;
+        Err("read_child_status_rss requires Linux /proc/<pid>/status".to_owned())
+    }
+}
+
+/// Read authoritative `VmHWM` peak RSS in KiB for a live non-self child PID.
+pub fn read_child_vm_hwm_kib(pid: u32) -> Result<u64, String> {
+    read_child_status_rss(pid).map(|(hwm, _)| hwm)
+}
+
+#[cfg(target_os = "linux")]
+#[allow(unsafe_code)]
+const fn decode_wait_status(status: libc::c_int) -> i32 {
+    if libc::WIFEXITED(status) {
+        libc::WEXITSTATUS(status)
+    } else if libc::WIFSIGNALED(status) {
+        -libc::WTERMSIG(status)
+    } else {
+        -1
+    }
+}
+
+/// Reap a non-self child PID via Linux `wait4`, returning `(exit_code, ru_maxrss_kib)`.
+///
+/// Note: on Linux `rusage.ru_maxrss` is reported in KiB and can occasionally
+/// reflect parent RSS inherited across `fork()` on some kernels. Prefer
+/// [`read_child_vm_hwm_kib`] sampled while the child is alive post-`exec`.
+#[cfg(target_os = "linux")]
+#[allow(unsafe_code)]
+pub fn wait4_child_ru_maxrss_kib(pid: u32) -> Result<(i32, Option<u64>), String> {
+    validate_child_pid(pid)?;
+    let raw_pid = i32::try_from(pid).map_err(|err| format!("child pid {pid} overflows pid_t: {err}"))?;
+    let mut status: libc::c_int = 0;
+    // SAFETY: `libc::rusage` is a plain C struct where all-zero bytes is valid.
+    let mut rusage: libc::rusage = unsafe { std::mem::zeroed() };
+    loop {
+        // SAFETY: `raw_pid` is a validated positive child PID owned by this process,
+        // and `status` / `rusage` are valid writable stack pointers.
+        let rc = unsafe { libc::wait4(raw_pid, &raw mut status, 0, &raw mut rusage) };
+        if rc == -1 {
+            let err = std::io::Error::last_os_error();
+            if err.kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(format!("wait4({pid}) failed: {err}"));
+        }
+        let maxrss = u64::try_from(rusage.ru_maxrss).ok().filter(|&v| v > 0);
+        return Ok((decode_wait_status(status), maxrss));
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[allow(unsafe_code)]
+fn try_wait4_child_ru_maxrss_kib(pid: u32) -> Result<Option<(i32, Option<u64>)>, String> {
+    validate_child_pid(pid)?;
+    let raw_pid = i32::try_from(pid).map_err(|err| format!("child pid {pid} overflows pid_t: {err}"))?;
+    let mut status: libc::c_int = 0;
+    // SAFETY: `libc::rusage` is a plain C struct where all-zero bytes is valid.
+    let mut rusage: libc::rusage = unsafe { std::mem::zeroed() };
+    // SAFETY: `raw_pid` is a validated positive child PID owned by this process,
+    // and `status` / `rusage` are valid writable stack pointers.
+    let rc = unsafe { libc::wait4(raw_pid, &raw mut status, libc::WNOHANG, &raw mut rusage) };
+    if rc == 0 {
+        return Ok(None);
+    }
+    if rc == -1 {
+        let err = std::io::Error::last_os_error();
+        if err.kind() == std::io::ErrorKind::Interrupted {
+            return Ok(None);
+        }
+        return Err(format!("wait4({pid}, WNOHANG) failed: {err}"));
+    }
+    let maxrss = u64::try_from(rusage.ru_maxrss).ok().filter(|&v| v > 0);
+    Ok(Some((decode_wait_status(status), maxrss)))
+}
+
+#[cfg(target_os = "linux")]
+#[allow(unsafe_code)]
+fn terminate_child_gracefully_with_wait4(
+    pid: u32,
+    grace: Duration,
+) -> Result<(i32, Option<u64>), String> {
+    validate_child_pid(pid)?;
+    let raw_pid = i32::try_from(pid).map_err(|err| format!("child pid {pid} overflows pid_t: {err}"))?;
+    // SAFETY: `raw_pid` is a validated positive child PID owned by this process.
+    let _ = unsafe { libc::kill(raw_pid, libc::SIGTERM) };
+    let deadline = Instant::now() + grace;
+    while Instant::now() < deadline {
+        if let Some(res) = try_wait4_child_ru_maxrss_kib(pid)? {
+            return Ok(res);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // SAFETY: `raw_pid` is still unreaped and owned by this process.
+    let _ = unsafe { libc::kill(raw_pid, libc::SIGKILL) };
+    wait4_child_ru_maxrss_kib(pid)
+}
+
+/// Spawn `cmd` and measure its live post-`exec` `VmHWM` peak RSS while draining
+/// stdio pipes concurrently, then reap via `wait4` to capture `ru_maxrss_kib`.
+///
+/// Fails closed if `VmHWM` cannot be observed before the child exits.
+pub fn run_child_with_peak_rss(
+    cmd: &mut Command,
+    stdin_bytes: Option<&[u8]>,
+) -> Result<(CliOutput, ChildPeakRss), String> {
+    let t0 = Instant::now();
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    if stdin_bytes.is_some() {
+        cmd.stdin(Stdio::piped());
+    } else {
+        cmd.stdin(Stdio::null());
+    }
+    let mut child = cmd.spawn().map_err(|err| format!("spawn child failed: {err}"))?;
+    let pid = child.id();
+    if let Err(err) = validate_child_pid(pid) {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(err);
+    }
+
+    let writer = stdin_bytes.map(|input| {
+        let mut stdin = child.stdin.take().expect("stdin piped");
+        let owned = input.to_vec();
+        std::thread::spawn(move || match stdin.write_all(&owned) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::BrokenPipe => {}
+            Err(err) => panic!("write child stdin: {err}"),
+        })
+    });
+    let mut stdout_pipe = child.stdout.take().expect("stdout piped");
+    let stdout_thread = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stdout_pipe.read_to_end(&mut buf);
+        buf
+    });
+    let mut stderr_pipe = child.stderr.take().expect("stderr piped");
+    let stderr_thread = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stderr_pipe.read_to_end(&mut buf);
+        buf
+    });
+
+    #[cfg(target_os = "linux")]
+    let (exit_code, ru_maxrss_kib, last_rss) = {
+        let mut last_rss: Option<(u64, Option<u64>)> = None;
+        let exit_tuple = loop {
+            if let Ok(sample) = read_child_status_rss(pid) {
+                last_rss = Some(sample);
+            }
+            if let Some(done) = try_wait4_child_ru_maxrss_kib(pid)? {
+                break done;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        (exit_tuple.0, exit_tuple.1, last_rss)
+    };
+    #[cfg(not(target_os = "linux"))]
+    let (exit_code, ru_maxrss_kib, last_rss): (i32, Option<u64>, Option<(u64, Option<u64>)>) = {
+        let status = child.wait().map_err(|err| format!("wait child failed: {err}"))?;
+        (status.code().unwrap_or(-1), None, None)
+    };
+
+    if let Some(handle) = writer {
+        handle
+            .join()
+            .map_err(|err| format!("stdin writer thread panicked: {err:?}"))?;
+    }
+    let stdout_bytes = stdout_thread
+        .join()
+        .map_err(|err| format!("stdout reader thread panicked: {err:?}"))?;
+    let stderr_bytes = stderr_thread
+        .join()
+        .map_err(|err| format!("stderr reader thread panicked: {err:?}"))?;
+    drop(child);
+
+    let wall_us = u64::try_from(t0.elapsed().as_micros()).unwrap_or(u64::MAX);
+    let Some((vm_hwm_kib, vm_rss_kib)) = last_rss else {
+        return Err(format!(
+            "child pid={pid} exited before /proc/{pid}/status VmHWM could be sampled (ru_maxrss_kib={ru_maxrss_kib:?})"
+        ));
+    };
+
+    Ok((
+        CliOutput {
+            exit_code,
+            stdout: String::from_utf8_lossy(&stdout_bytes).into_owned(),
+            stderr: String::from_utf8_lossy(&stderr_bytes).into_owned(),
+            stdout_bytes,
+            wall_us,
+        },
+        ChildPeakRss {
+            pid,
+            vm_hwm_kib,
+            vm_rss_kib,
+            ru_maxrss_kib,
+        },
+    ))
+}
+
 struct ChildGuard {
     child: Option<Child>,
 }
@@ -478,7 +814,7 @@ fn decode_stderr_buf(buf: &Arc<Mutex<Vec<u8>>>) -> String {
 pub struct SuperIdServer {
     _dir: TempDir,
     data_dir: PathBuf,
-    child: Child,
+    child: Option<Child>,
     stderr_buf: Arc<Mutex<Vec<u8>>>,
     _stderr_thread: std::thread::JoinHandle<()>,
     /// Discovered 64-hex node ID.
@@ -618,12 +954,51 @@ impl SuperIdServer {
         Self {
             _dir: dir,
             data_dir,
-            child: guard.into_inner(),
+            child: Some(guard.into_inner()),
             stderr_buf,
             _stderr_thread: stderr_thread,
             node_id,
             web_port,
         }
+    }
+
+    /// OS process ID of the managed `id serve` child process.
+    #[must_use]
+    pub fn pid(&self) -> u32 {
+        self.child.as_ref().expect("server child still live").id()
+    }
+
+    /// Read live post-`exec` `VmHWM` peak RSS in KiB for this server child process.
+    pub fn child_vm_hwm_kib(&self) -> Result<u64, String> {
+        read_child_vm_hwm_kib(self.pid())
+    }
+
+    /// Sample live `VmHWM` while the server is alive, terminate it cleanly, and
+    /// reap it via `wait4` so `Drop` never double-waits.
+    pub fn shutdown_with_peak_rss(mut self) -> Result<ChildPeakRss, String> {
+        let child = self.child.take().ok_or_else(|| "server child already reaped".to_owned())?;
+        let pid = child.id();
+        validate_child_pid(pid)?;
+        let (vm_hwm_kib, vm_rss_kib) = read_child_status_rss(pid)?;
+        #[cfg(target_os = "linux")]
+        let ru_maxrss_kib = {
+            let (_exit_code, maxrss) =
+                terminate_child_gracefully_with_wait4(pid, Duration::from_secs(5))?;
+            drop(child);
+            maxrss
+        };
+        #[cfg(not(target_os = "linux"))]
+        let ru_maxrss_kib: Option<u64> = {
+            let _ = child.kill();
+            let _ = child.wait();
+            None
+        };
+        Ok(ChildPeakRss {
+            pid,
+            vm_hwm_kib,
+            vm_rss_kib,
+            ru_maxrss_kib,
+        })
     }
 
     /// Data directory path for this server instance.
@@ -655,7 +1030,9 @@ impl SuperIdServer {
 
 impl Drop for SuperIdServer {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }
