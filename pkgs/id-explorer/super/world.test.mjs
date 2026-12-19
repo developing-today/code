@@ -1275,6 +1275,13 @@ test('XSS neutralization oracle (#28235) • safe() and WS chat drop pure XSS, s
     '&'+'amp;'.repeat(7)+'#38#60;script#62;',
     '&'+'amp;'.repeat(7)+'#x26#x3c;script',
     '&a&'+'amp;'.repeat(7)+'#109;p;lt;script&gt;',
+    '&a&#38;'+'#38;'.repeat(11)+'#109;p;lt;script&gt;',
+    '&a&#38;'+'#38;'.repeat(12)+'#109;p;lt;script&gt;',
+    '&a&#38;'+'#38;'.repeat(13)+'#109;p;lt;script&gt;',
+    '&a&'+'amp;'.repeat(13)+'#109;p;lt;script&gt;',
+    '&a&'+'amp;'.repeat(14)+'#109;p;lt;script&gt;',
+    '&a&'+'amp;'.repeat(20)+'#109;p;lt;script&gt;',
+    '&#&'+'amp;'.repeat(13)+'#54;&'+'amp;'.repeat(13)+'#48;;script',
     '&'+'amp;'.repeat(12)+'#38lt;script&'+'amp;'.repeat(12)+'#38gt;',
     '&'+'amp;'.repeat(20)+'#38lt;script&'+'amp;'.repeat(20)+'#38gt;',
     '<img src="x" onerror="alert(1)"',
@@ -1308,10 +1315,15 @@ test('XSS neutralization oracle (#28235) • safe() and WS chat drop pure XSS, s
     ['data:text/html,<script>alert(1)</script>', s=>!/data\s*:\s*text\/html/i.test(s)&&!s.includes('script')],
     ['data:image/svg+xml,<svg onload=alert(1)>', s=>!/data\s*:\s*image\/svg\+xml/i.test(s)&&!/onload/i.test(s)&&!s.includes('<')],
     ['data:image/svg + xml,<svg onload=alert(1)>', s=>!/data\s*:\s*image\/svg\s*\+\s*xml/i.test(s)&&!/onload/i.test(s)&&!s.includes('<')],
+    ['data:application/xhtml + xml,<script>alert(1)</script>', s=>s===','],
     ['data:image/svg+xml;base64,PHN2Zz4=', s=>!/data\s*:\s*image\/svg\+xml/i.test(s)],
     ['data:text/javascript,alert(1)', s=>!/data\s*:\s*text\/javascript/i.test(s)],
     ['data&colon;image&sol;svg+xml,<svg onload=alert(1)>', s=>!/data\s*:\s*image\/svg\+xml/i.test(s)&&!/onload/i.test(s)],
     ['data&colon;image&sol;svg&plus;xml,<svg onload=alert(1)>', s=>!/data\s*:\s*image\/svg\s*\+\s*xml/i.test(s)&&!/onload/i.test(s)&&!/&plus;/i.test(s)],
+    ['&l&'+'amp;'.repeat(13)+'#116;script&g&'+'amp;'.repeat(13)+'#116;', s=>s==='&ltscript'&&!s.includes('<')&&!s.includes('>')&&!/<script/i.test(s)],
+    ['javascript&'+'amp;'.repeat(13)+'colon;alert(1)', s=>s==='alert(1)'],
+    ['x onerror&'+'amp;'.repeat(13)+'#61;alert(1)', s=>s==='x alert(1)'],
+    ['data&'+'amp;'.repeat(13)+'colon;image&'+'amp;'.repeat(13)+'sol;svg&'+'amp;'.repeat(13)+'plus;xml,<svg onload=alert(1)>', s=>s===','],
     ['a<script\nx>alert(1)</script\n>c', s=>s==='ac'],
     ['a<script\tx>alert(1)</script\t>c', s=>s==='ac'],
     ['a<script\rx>alert(1)</script\r>c', s=>s==='ac'],
@@ -1355,6 +1367,20 @@ test('XSS neutralization oracle (#28235) • safe() and WS chat drop pure XSS, s
   const cleanedAmpLtEq=safe(ampLtEq,240)
   assert.equal(cleanedAmpLtEq,'&lt=')
   assert.equal(safe(cleanedAmpLtEq,240),cleanedAmpLtEq)
+  for(const [input,expected] of [
+    ['&'+'amp;'.repeat(13)+'foo','&foo'],
+    ['&'+'amp;'.repeat(13)+'lt=','&lt='],
+    ['&'+'amp;'.repeat(512)+'lt;','&'],
+    ['&'+'amp;'.repeat(2000)+'lt;','&'],
+    ['&#380;','ż'],
+    ['&#x26a;','ɪ'],
+    ['a'.repeat(239)+' b','a'.repeat(239)],
+    ['a'.repeat(239)+' <b>x</b>','a'.repeat(239)],
+  ]){
+    const cleaned=safe(input,240)
+    assert.equal(cleaned,expected,'unexpected output for '+input.slice(0,40))
+    assert.equal(safe(cleaned,240),cleaned,'expected idempotence for '+input.slice(0,40))
+  }
   assert.equal(safe('2 < 3 and 5 > 4',240),'2  3 and 5  4')
   assert.equal(safe('I <3 you',240),'I 3 you')
   for(const prose of [
@@ -1382,6 +1408,9 @@ test('XSS neutralization oracle (#28235) • safe() and WS chat drop pure XSS, s
     ['style-2000','<style>'.repeat(2000),2000,''],
     ['unclosed-a-5000','<a'.repeat(5000),5000,''],
     ['amp-5000','&amp;'.repeat(5000),240,'&'.repeat(240)],
+    ['amp-chain-2000','&'+'amp;'.repeat(2000),240,'&'],
+    ['dec38-chain-2000','&#38;'+'#38;'.repeat(2000),240,'&'],
+    ['amp13-script-500',('&a&'+'amp;'.repeat(13)+'#109;p;lt;script&gt;').repeat(500),240,''],
   ]){
     const start=performance.now()
     const out=safe(input,lim)

@@ -69,7 +69,7 @@ function stripPoolChars(text) {
   return text.replace(POOL_FAST_STRIP_RE, "").replace(POOL_STRIP_RE, "");
 }
 
-const SCOPE_SEP_RE = /[\s_./\\\-\p{Pd}\u2043\u2212]+/gu;
+const SCOPE_SEP_RE = /[\s_./\\\-\p{Pd}\u2043\u2212\u3002\uff61]+/gu;
 
 export function normalizeScopeToken(value) {
   if (typeof value !== "string") return "";

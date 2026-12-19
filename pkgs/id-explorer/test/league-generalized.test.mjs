@@ -1386,18 +1386,19 @@ test("R3 regression oracle: R2-H1 offlineStepMap, R2-M4 watermark ended_at/updat
   ]);
 });
 
-test("Unicode dash pool scope normalization oracle (#28234) • GET 200 disabled and POST 403 for all Unicode dash variants", async (t) => {
-  // Oracle: Unicode Dash_Punctuation (\p{Pd}), hyphen bullet (\u2043), and minus sign (\u2212)
+test("Unicode dash pool scope normalization oracle (#28234) • GET 200 disabled and POST 403 for all Unicode dash and ideographic full stop variants", async (t) => {
+  // Oracle: Unicode Dash_Punctuation (\p{Pd}), hyphen bullet (\u2043), minus sign (\u2212),
+  // ideographic full stop (\u3002), and halfwidth ideographic full stop (\uff61)
   // collapse to ASCII '-' identically to '-', so pool exclusion cannot be bypassed raw or percent-encoded.
   const storage = catalogDb();
   t.after(() => storage.close());
-  const dashes = ["\u2010", "\u2011", "\u2012", "\u2013", "\u2014", "\u2015", "\u2043", "\u2212", "\ufe63", "\uff0d"];
+  const dashes = ["\u2010", "\u2011", "\u2012", "\u2013", "\u2014", "\u2015", "\u2043", "\u2212", "\ufe63", "\uff0d", "\u3002", "\uff61"];
   for (const ch of dashes) {
     const raw = `super${ch}backroom${ch}pool`;
     const enc1 = encodeURIComponent(raw);
     const enc2 = encodeURIComponent(enc1);
     for (const variant of [raw, enc1, enc2]) {
-      assert.equal(normalizeScopeToken(variant), "super-backroom-pool", `dash U+${ch.codePointAt(0).toString(16)}`);
+      assert.equal(normalizeScopeToken(variant), "super-backroom-pool", `sep U+${ch.codePointAt(0).toString(16)}`);
       assert.equal(isPoolExcluded(variant), true, `excluded U+${ch.codePointAt(0).toString(16)}`);
     }
     const expectedDisabled = {
