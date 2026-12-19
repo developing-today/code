@@ -93,10 +93,10 @@ enum Action {
         #[arg(long)]
         mirror: bool,
         /// Opaque continuation returned by the chosen origin.
-        #[arg(long, requires = "mirror")]
+        #[arg(long, requires = "mirror", conflicts_with = "id")]
         cursor: Option<String>,
         /// Maximum pages per invocation, from 1 to 8. Defaults to 1.
-        #[arg(long,requires="mirror",value_parser=clap::value_parser!(u8).range(1..=8))]
+        #[arg(long, requires = "mirror", conflicts_with = "id", value_parser = clap::value_parser!(u8).range(1..=8))]
         pages: Option<u8>,
     },
     /// Start a public read service. With no allowlist, deposits are disabled.
@@ -353,6 +353,7 @@ mod tests {
         assert!(fetch(&["--mirror", "--pages", "9"]).is_err());
         assert!(fetch(&["--mirror", "--id", "x"]).is_err());
         assert!(fetch(&["--id", "x", "--cursor", "a"]).is_err());
+        assert!(fetch(&["--id", "x", "--pages", "2"]).is_err());
         assert!(fetch(&[]).is_err());
         let peer = SecretKey::from_bytes(&[1; 32]).public().to_string();
         assert!(parse(&["pull", "--peer", &peer]).is_err());
