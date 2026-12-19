@@ -23,6 +23,7 @@ VERSION = re.compile(r"Roc compiler version\s+([^\s]+)")
 PASS = re.compile(r"^All \(([1-9][0-9]*)\) tests passed in .+$", re.MULTILINE)
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 STATUSES = {"suite-passed", "failed", "not-run", "no-dedicated-fixture"}
+MAX_RECORD_BYTES = 1024 * 1024
 DEDICATED_EXTERNAL = {"id-portions": "scripts/roc-fixtures/portions/package.roc"}
 # This package exists specifically to execute cross-package public-API witnesses.
 STANDALONE_WITNESSES = {"id-starter-witness": "packages/id-starter-witness/package.roc"}
@@ -211,11 +212,22 @@ def reject_nonfinite_record_value(value):
 
 
 def read_record(path):
+    with path.open("rb") as stream:
+        raw = stream.read(MAX_RECORD_BYTES + 1)
+    if len(raw) > MAX_RECORD_BYTES:
+        raise ValueError("conformance JSON evidence exceeds the byte limit (1 MiB)")
     return json.loads(
-        path.read_text(encoding="utf-8"),
+        raw.decode("utf-8"),
         object_pairs_hook=unique_record_object,
         parse_constant=reject_nonfinite_record_value,
     )
+
+
+def emit_json(record):
+    payload = json.dumps(record, indent=2)
+    if len(payload.encode("utf-8")) + 1 > MAX_RECORD_BYTES:
+        raise ValueError("conformance JSON evidence exceeds the byte limit (1 MiB)")
+    print(payload)
 
 
 def nonempty_path(raw):
@@ -266,11 +278,14 @@ def main(argv=None):
         if args.action == "record":
             selected = None if args.all_dedicated else set(args.package)
             record = generate(ROOT, selected)
-            print(json.dumps(record, indent=2) if args.format == "json" else markdown(record))
+            if args.format == "json":
+                emit_json(record)
+            else:
+                print(markdown(record))
             return record_status(record, selected)
         if args.action == "combine":
             record = combine(ROOT, (read_record(path) for path in args.records), required=args.require_passed)
-            print(json.dumps(record, indent=2))
+            emit_json(record)
             return 0
         evidence = read_record(args.record)
         if args.action == "render":

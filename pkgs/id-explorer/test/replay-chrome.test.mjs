@@ -18,6 +18,60 @@ const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("
 const chromePath = [process.env.CHROME_BIN, "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser"]
   .find((p) => p && existsSync(p));
 
+// Both fixtures use a private Chrome profile. Some CI hosts suppress the
+// "DevTools listening" line, so also accept Chrome's own port file. Limit
+// the startup wait separately from the assertions made against the page.
+function launchChrome(userData) {
+  const child = spawn(chromePath, [
+    "--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage",
+    "--no-first-run", "--no-default-browser-check", "--disable-background-networking",
+    "--remote-debugging-port=0", "--user-data-dir=" + userData, "about:blank",
+  ], { stdio: ["ignore", "pipe", "pipe"] });
+  const exited = new Promise(resolve => {
+    child.once("exit", resolve);
+    child.once("error", resolve);
+  });
+  const ready = new Promise((resolve, reject) => {
+    let log = "";
+    const finish = (url, error) => {
+      clearTimeout(timer);
+      clearInterval(poll);
+      child.stdout.off("data", capture);
+      child.stderr.off("data", capture);
+      child.off("error", failed);
+      child.off("exit", stopped);
+      if (error) reject(new Error(error + "\n" + log));
+      else resolve(url);
+    };
+    const failed = error => finish(null, "Chrome failed to start: " + error.message);
+    const stopped = (code, signal) => finish(null, "Chrome exited during startup: " + (signal ?? code));
+    const capture = chunk => {
+      log = (log + chunk.toString()).slice(-2048);
+      const match = log.match(/DevTools listening on (ws:\/\/[^\s]+)\s/);
+      if (match) finish(match[1]);
+    };
+    const timer = setTimeout(() => finish(null, "Chrome DevTools startup timeout"), 30000);
+    const poll = setInterval(() => {
+      let text;
+      try { text = readFileSync(join(userData, "DevToolsActivePort"), "utf8"); }
+      catch { return; } // Chrome has not created the file yet.
+      const match = text.trim().match(/^(\d+)\r?\n(\/devtools\/browser\/[a-f0-9-]+)$/i);
+      if (match) finish("ws://127.0.0.1:" + match[1] + match[2]);
+    }, 100);
+    child.once("error", failed);
+    child.once("exit", stopped);
+    child.stderr.on("data", capture);
+    child.stdout.on("data", capture);
+  });
+  return {
+    ready,
+    async close() {
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      await exited;
+    },
+  };
+}
+
 async function cdpConnect(wsUrl) {
   const ws = new WebSocket(wsUrl);
   await new Promise((resolve, reject) => {
@@ -53,7 +107,6 @@ test("Oracle: real Chrome drives staged player.mjs, #step next_tick, playable #r
     const stage = mkdtempSync(join(tmpdir(), "m2a-chrome-stage-"));
     const userData = mkdtempSync(join(tmpdir(), "m2a-chrome-prof-"));
     let chrome = null;
-    let chromeExited = null;
     let browser = null;
     let page = null;
     let server = null;
@@ -61,10 +114,7 @@ test("Oracle: real Chrome drives staged player.mjs, #step next_tick, playable #r
     t.after(async () => {
       try { page?.close(); } catch {}
       try { browser?.close(); } catch {}
-      if (chrome && chrome.exitCode === null && chrome.signalCode === null) {
-        try { chrome.kill("SIGKILL"); } catch {}
-        await chromeExited;
-      }
+      await chrome?.close();
       try { server?.close(); } catch {}
       try { await mf?.dispose(); } catch {}
       rmSync(stage, { recursive: true, force: true });
@@ -157,35 +207,8 @@ test("Oracle: real Chrome drives staged player.mjs, #step next_tick, playable #r
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
     const base = `http://127.0.0.1:${server.address().port}`;
 
-    chrome = spawn(chromePath, [
-      "--headless=new",
-      "--no-sandbox",
-      "--disable-gpu",
-      "--remote-debugging-port=0",
-      `--user-data-dir=${userData}`,
-      "about:blank",
-    ], { stdio: ["ignore", "pipe", "pipe"] });
-    chromeExited = new Promise((resolve) => {
-      if (chrome.exitCode !== null || chrome.signalCode !== null) return resolve();
-      chrome.once("exit", resolve);
-      chrome.once("error", resolve);
-    });
-
-    const wsUrl = await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("Chrome CDP timeout")), 10000);
-      let buf = "";
-      const onData = (chunk) => {
-        buf += chunk.toString();
-        const m = buf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
-        if (m) {
-          clearTimeout(timer);
-          resolve(m[1]);
-        }
-      };
-      chrome.stderr.on("data", onData);
-      chrome.stdout.on("data", onData);
-    });
-
+    chrome = launchChrome(userData);
+    const wsUrl = await chrome.ready;
     browser = await cdpConnect(wsUrl);
     const { targetInfos } = await browser.call("Target.getTargets");
     const pageTarget = targetInfos.find((i) => i.type === "page") ?? targetInfos[0];
@@ -425,17 +448,13 @@ test("Oracle: real Chrome notebook preserves DOM/draft on #replay-exit (R5-CHAL2
     const stage = mkdtempSync(join(tmpdir(), "m2a-chrome-nb-stage-"));
     const userData = mkdtempSync(join(tmpdir(), "m2a-chrome-prof-"));
     let chrome = null;
-    let chromeExited = null;
     let browser = null;
     let page = null;
     let server = null;
     t.after(async () => {
       try { page?.close(); } catch {}
       try { browser?.close(); } catch {}
-      if (chrome && chrome.exitCode === null && chrome.signalCode === null) {
-        try { chrome.kill("SIGKILL"); } catch {}
-        await chromeExited;
-      }
+      await chrome?.close();
       try { server?.close(); } catch {}
       rmSync(stage, { recursive: true, force: true });
       rmSync(userData, { recursive: true, force: true });
@@ -532,27 +551,8 @@ export const WebWasmApp = {
     await new Promise((r) => server.listen(0, "127.0.0.1", r));
     const base = `http://127.0.0.1:${server.address().port}`;
 
-    chrome = spawn(chromePath, [
-      "--headless=new",
-      "--no-sandbox",
-      "--disable-gpu",
-      "--disable-dev-shm-usage",
-      "--remote-debugging-port=0",
-      `--user-data-dir=${userData}`,
-      "about:blank",
-    ], { stdio: ["ignore", "ignore", "pipe"] });
-    chromeExited = new Promise((r) => chrome.once("exit", r));
-    const wsUrl = await new Promise((resolve, reject) => {
-      let buf = "";
-      const timer = setTimeout(() => reject(new Error("Chrome DevTools startup timeout")), 15000);
-      chrome.stderr.on("data", (chunk) => {
-        buf += chunk.toString();
-        const m = buf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
-        if (m) { clearTimeout(timer); resolve(m[1]); }
-      });
-      chrome.once("exit", (code) => { clearTimeout(timer); reject(new Error("Chrome exited early: " + code)); });
-    });
-
+    chrome = launchChrome(userData);
+    const wsUrl = await chrome.ready;
     browser = await cdpConnect(wsUrl);
     const { targetId } = await browser.call("Target.createTarget", { url: `${base}/try/player/?app=notebook` });
     const { result: targets } = await fetch(`http://${new URL(wsUrl).host}/json/list`).then((r) => r.json().then((result) => ({ result })));

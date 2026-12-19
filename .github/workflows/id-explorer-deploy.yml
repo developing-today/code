@@ -35,6 +35,8 @@ on:
     paths:
       - "pkgs/id-explorer/**"
       - "pkgs/id/android/launchpad/release.properties"
+      - "pkgs/id/android/launchpad/build-release.sh"
+      - "pkgs/id/android/launchpad/verify_offline.py"
       - "pkgs/id/apps/**"
       - "pkgs/id/packages/id-sprites/**"
       - "pkgs/id/packages/id-portions/**"
