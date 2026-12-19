@@ -411,3 +411,46 @@ fn chat_scroll_survives_resize_and_clamps_at_oldest_history() {
         Some(Step::Send(frames::chat("still typing", None).unwrap()))
     );
 }
+
+#[test]
+fn wrapped_chat_can_scroll_to_its_start_and_hold_position_during_arrival() {
+    let (_, server) = recorded("tui.jsonl");
+    let mut app = App::new(CAPABILITY);
+    app.opening_frames(24, 7).unwrap();
+    for frame in &server[..3] {
+        host(&mut app, frame);
+    }
+    let event = |sequence: u64, data: String| json!({
+        "type": "event",
+        "event": {
+            "sequence": sequence,
+            "participant_id": 1,
+            "kind": {"kind": "chat", "data": data},
+        }
+    });
+    host(&mut app, &event(5, format!("START {} END", "界".repeat(28))));
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(24, 7)).unwrap();
+    let mut chat = |app: &App| {
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        (1..=2).flat_map(|y| (1..23).map(move |x| (x, y)))
+            .map(|point| terminal.backend().buffer().cell(point).unwrap().symbol())
+            .collect::<String>()
+    };
+
+    let tail = chat(&app);
+    assert!(tail.contains("END"));
+    assert!(!tail.contains("START"));
+    for _ in 0..6 {
+        key(&mut app, Key::Up);
+    }
+    let before = chat(&app);
+    assert!(before.contains("START"));
+    assert!(!before.contains("END"));
+
+    host(&mut app, &event(6, format!("NEW {} NEWEND", "a".repeat(64))));
+    assert_eq!(chat(&app), before);
+    for _ in 0..12 {
+        key(&mut app, Key::Down);
+    }
+    assert!(chat(&app).contains("NEWEND"));
+}

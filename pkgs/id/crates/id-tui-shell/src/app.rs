@@ -185,7 +185,11 @@ impl App {
                     if update == Update::Event {
                         self.session.trim_history();
                         if self.chat_offset > 0 {
-                            self.chat_offset = self.chat_offset.saturating_add(1);
+                            let (width, _) = render::chat_dimensions(self.viewport);
+                            let added = self.session.events().last().map_or(0, |event| {
+                                render::wrap_chat_line(&present::event_line(&self.session, event), width).len()
+                            });
+                            self.chat_offset = self.chat_offset.saturating_add(added);
                             self.clamp_chat_offset();
                         }
                     }
@@ -270,11 +274,13 @@ impl App {
 
     fn clamp_chat_offset(&mut self) {
         if self.chat_offset > 0 {
-            let rows = render::chat_rows(self.viewport, self.keys.prompt.focus);
-            if rows > 0 {
-                self.chat_offset = self
-                    .chat_offset
-                    .min(self.session.events().len().saturating_sub(rows));
+            let (width, rows) = render::chat_dimensions(self.viewport);
+            if width > 0 && rows > 0 {
+                let visible = present::chat_lines(&self.session)
+                    .iter()
+                    .map(|line| render::wrap_chat_line(line, width).len())
+                    .sum::<usize>();
+                self.chat_offset = self.chat_offset.min(visible.saturating_sub(rows));
             }
         }
     }
