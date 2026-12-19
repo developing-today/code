@@ -74,6 +74,27 @@ function rowToRef(row: Record<string, unknown>): BlobRef {
   };
 }
 
+const DEFAULT_BATCH_CHUNK_SIZE = 100;
+
+/** Result summary of a batched insert into `blob_refs`. `created` and `present`
+ * are `null` only when the D1 binding omitted per-statement result rows. */
+export interface BlobRefBatchResult {
+  created: number | null;
+  present: number | null;
+  submitted: number;
+}
+
+function isD1StatementResult(entry: unknown): entry is { results?: unknown[]; meta?: { changes?: number } } {
+  if (typeof entry !== "object" || entry === null) return false;
+  const row = entry as { results?: unknown; meta?: { changes?: unknown } };
+  return Array.isArray(row.results) || typeof row.meta?.changes === "number";
+}
+
+function d1ResultInserted(entry: { results?: unknown[]; meta?: { changes?: number } }): boolean {
+  if (Array.isArray(entry.results)) return entry.results.length > 0;
+  return typeof entry.meta?.changes === "number" && entry.meta.changes > 0;
+}
+
 export class D1BlobRefStore {
   constructor(private readonly db: D1Binding) {
     if (!db || typeof db.prepare !== "function") {
@@ -99,6 +120,44 @@ export class D1BlobRefStore {
       .bind(ref.hash, ref.size, ref.owner, ref.created_at)
       .first<{ hash: string }>();
     return { created: inserted !== null };
+  }
+
+  /** Record multiple references using chunked `D1.batch()` calls.
+   * Content-addressed: existing hashes keep their first row. Every ref
+   * is validated before any batch executes. */
+  async recordBatch(refs: readonly BlobRef[], chunkSize = DEFAULT_BATCH_CHUNK_SIZE): Promise<BlobRefBatchResult> {
+    if (!Number.isSafeInteger(chunkSize) || chunkSize < 1) {
+      throw new Error("batch chunk size must be a positive safe integer");
+    }
+    for (const ref of refs) checkRef(ref);
+    if (refs.length === 0) return { created: 0, present: 0, submitted: 0 };
+
+    let created = 0;
+    let exactResults = true;
+    for (let i = 0; i < refs.length; i += chunkSize) {
+      const chunk = refs.slice(i, i + chunkSize);
+      const statements = chunk.map((ref) =>
+        this.db
+          .prepare(
+            "INSERT INTO blob_refs (hash, size, owner, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(hash) DO NOTHING RETURNING hash",
+          )
+          .bind(ref.hash, ref.size, ref.owner, ref.created_at),
+      );
+      const results = await this.db.batch<unknown>(statements);
+      if (results.length !== chunk.length || !results.every(isD1StatementResult)) {
+        exactResults = false;
+        continue;
+      }
+      if (exactResults) {
+        for (const entry of results) {
+          if (d1ResultInserted(entry)) created++;
+        }
+      }
+    }
+    if (!exactResults) {
+      return { created: null, present: null, submitted: refs.length };
+    }
+    return { created, present: refs.length - created, submitted: refs.length };
   }
 
   async get(hash: string): Promise<BlobRef | null> {
@@ -192,22 +251,31 @@ export async function rehomeBlobRefs(index: readonly BlobRef[], record: D1BlobRe
       `blob-reference rehome refused: the D1 record holds ${conflicts.length} reference(s) with a different size or owner (first ${conflicts[0].hash})`,
     );
   }
-  let recorded = 0;
   let present = 0;
+  const seenMissing = new Set<string>();
+  const missing: BlobRef[] = [];
   for (const ref of index) {
-    if (before.has(ref.hash)) {
+    if (before.has(ref.hash) || seenMissing.has(ref.hash)) {
       present++;
       continue;
     }
-    if ((await record.record(ref)).created) recorded++;
-    else present++;
+    seenMissing.add(ref.hash);
+    missing.push(ref);
   }
-  const plan = reconcileServingIndex(await record.list(), index);
+  const batch = await record.recordBatch(missing);
+  const after = await record.list();
+  const plan = reconcileServingIndex(after, index);
   if (plan.drop.length > 0 || plan.fix.length > 0) {
     throw new BlobRefRehomeError(
       "rehome_blob_ref_mismatch",
       `blob-reference rehome did not verify: ${plan.drop.length} reference(s) missing from the D1 record, ${plan.fix.length} differing`,
     );
   }
-  return { recorded, present };
+  if (batch.created !== null) {
+    return {
+      recorded: batch.created,
+      present: present + (missing.length - batch.created),
+    };
+  }
+  return { recorded: missing.length, present };
 }
