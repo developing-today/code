@@ -95,6 +95,8 @@ pub struct PeersOptions {
     pub no_relay: bool,
     /// Disable mDNS local peer discovery.
     pub no_mdns: bool,
+    /// Enable BitTorrent Mainline DHT peer discovery (requires `--features dht`).
+    pub dht: bool,
     /// Show the local serve instance's per-peer abuse counters instead of
     /// listing peers (local serve only).
     pub abuse: bool,
@@ -128,6 +130,7 @@ pub async fn cmd_peers(node: Option<String>, options: PeersOptions) -> Result<()
             options.depth
         );
     }
+    let _dht_policy = super::serve::discovery_wiring::build_dht_policy(options.dht)?;
 
     if options.abuse {
         if options.gossip {
@@ -575,25 +578,32 @@ async fn crawl_peers(
 
 /// Discovers peers via gossip by joining the discovery topic.
 ///
-/// Creates a temporary endpoint, joins the gossip topic via DHT
-/// auto-discovery, and collects announcements for a limited time.
+/// Creates a temporary endpoint, subscribes strictly according to `dht_policy`
+/// (plain `iroh-gossip` + mDNS when DHT is off; `distributed_topic_tracker`
+/// Mainline DHT only when `--dht` is set), and collects announcements.
 /// Uses [`resolve_config`] to merge defaults with CLI flags.
 async fn discover_via_gossip(
     options: &PeersOptions,
     retained_elsewhere: &HashSet<EndpointId>,
 ) -> Result<Vec<PeerAnnouncement>> {
-    use distributed_topic_tracker::{AutoDiscoveryGossip, RecordPublisher, TopicId};
     use iroh_gossip::net::Gossip;
 
+    let dht_policy = super::serve::discovery_wiring::build_dht_policy(options.dht)?;
     let client_key = load_or_create_keypair(CLIENT_KEY_FILE).await?;
     let mut builder = id_core::connectivity::public_builder(
         id_core::connectivity::RelayPolicy::from_no_relay(options.no_relay),
     )
     .secret_key(client_key.clone());
-    if !options.no_mdns {
-        builder = builder.address_lookup(MdnsAddressLookup::builder());
+    #[cfg(feature = "dht")]
+    if dht_policy.is_on() {
+        builder = id_sync::dht::with_lookup(&dht_policy, builder, id_sync::dht::mainline());
     }
     let endpoint = builder.bind().await?;
+    let mdns_handle = if !options.no_mdns {
+        Some(super::serve::discovery_wiring::attach_mdns_lookup(&endpoint)?)
+    } else {
+        None
+    };
 
     let gossip = Gossip::builder().spawn(endpoint.clone());
 
@@ -623,29 +633,25 @@ async fn discover_via_gossip(
         options.no_default_topic,
     )?;
 
-    let dtt_topic_id = TopicId::new(config.topic);
-
     let dalek_signing_key = ed25519_dalek::SigningKey::from_bytes(&client_key.to_bytes());
-
-    let record_publisher = RecordPublisher::new(
-        dtt_topic_id,
-        dalek_signing_key,
-        None,
-        config.topic_secret,
-        distributed_topic_tracker::Config::default(),
-    );
-
-    let gossip_topic = gossip
-        .subscribe_and_join_with_auto_discovery_no_wait(record_publisher)
-        .await?;
-    let (sender, mut receiver) = gossip_topic.split().await?;
-
-    // Join bootstrap peers (defaults + CLI, already merged by resolve_config)
     let bootstrap_ids: Vec<EndpointId> = parse_bootstrap_ids(&config.bootstrap);
-    if !bootstrap_ids.is_empty() {
-        tracing::info!("joining {} bootstrap peer(s)", bootstrap_ids.len());
-        sender.join_peers(bootstrap_ids, None).await?;
-    }
+    let (sender, mut receiver, _backend) =
+        super::serve::discovery_wiring::subscribe_gossip_with_policy(
+            &gossip,
+            &config.topic,
+            &config.topic_secret,
+            dalek_signing_key,
+            bootstrap_ids,
+            &dht_policy,
+        )
+        .await?;
+    let mdns_bridge = mdns_handle.map(|mdns| {
+        super::serve::discovery_wiring::spawn_mdns_gossip_bridge(
+            mdns,
+            endpoint.id(),
+            sender.clone(),
+        )
+    });
 
     // Collect announcements for a limited time
     let collect_timeout = tokio::time::Duration::from_secs(options.timeout_secs);
@@ -668,6 +674,9 @@ async fn discover_via_gossip(
     .await;
 
     // Cleanup
+    if let Some(bridge) = mdns_bridge {
+        bridge.shutdown();
+    }
     accept_handle.abort();
     endpoint.close().await;
 
@@ -1069,6 +1078,7 @@ mod tests {
             no_default_topic: false,
             no_relay: false,
             no_mdns: false,
+            dht: false,
             abuse: false,
         };
 
@@ -1095,6 +1105,7 @@ mod tests {
             no_default_topic: false,
             no_relay: true,
             no_mdns: false,
+            dht: false,
             abuse: false,
         };
 

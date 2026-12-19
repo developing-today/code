@@ -1979,6 +1979,26 @@ fn test_cli_parse_peers_no_mdns() {
     }
 }
 
+#[test]
+fn test_cli_parse_peers_dht() {
+    // Oracle: S5.16 — DHT is strictly opt-in (false by default, true only with --dht).
+    let default_cli = parse_on_big_stack(["id", "peers"]);
+    match default_cli.command {
+        Some(Command::Peers { dht, no_mdns, .. }) => {
+            assert!(!dht);
+            assert!(!no_mdns);
+        }
+        _ => panic!("Expected Peers command"),
+    }
+    let dht_cli = parse_on_big_stack(["id", "peers", "--dht"]);
+    match dht_cli.command {
+        Some(Command::Peers { dht, .. }) => {
+            assert!(dht);
+        }
+        _ => panic!("Expected Peers command"),
+    }
+}
+
 // ========================================================================
 // Tag command and alias tests
 // ========================================================================

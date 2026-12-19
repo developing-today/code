@@ -59,7 +59,6 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use anyhow::ensure;
-use distributed_topic_tracker::{AutoDiscoveryGossip, RecordPublisher, TopicId};
 use futures_lite::StreamExt;
 use iroh::{
     endpoint::{Connection, Endpoint},
@@ -69,7 +68,6 @@ use iroh_base::EndpointId;
 use iroh_blobs::{ALPN as BLOBS_ALPN, BlobsProtocol};
 use iroh_docs::protocol::Docs;
 use iroh_gossip::net::Gossip;
-use iroh_mdns_address_lookup::MdnsAddressLookup;
 use p2panda_core::Hash;
 #[cfg(all(feature = "world-state", feature = "sandbox-exec"))]
 use rand::RngExt as _;
@@ -102,6 +100,7 @@ use id_sync::relay_gate::RelayGate;
 #[cfg(feature = "web")]
 use id_sync::relay_ingest::{CHAINED_RELAY_ALPN, ChainedRelayProtocol};
 
+pub(super) mod discovery_wiring;
 mod gossip;
 mod protocols;
 mod resources;
@@ -979,20 +978,12 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
     // The build's defaults.json can disable relays without --no-relay, so
     // everything downstream asks the resolved policy, not the flag.
     let relays_disabled = relay_policy == id_core::connectivity::RelayPolicy::Disabled;
+    let discovery_mode = discovery_wiring::resolve_discovery_mode(dht, no_mdns, gossip_enabled)?;
+    let dht_policy = discovery_mode.dht_policy.clone();
     let mut builder = id_core::connectivity::public_builder(relay_policy).secret_key(key.clone());
-    if !no_mdns {
-        builder = builder.address_lookup(MdnsAddressLookup::builder());
-    }
-    let dht_policy = id_sync::dht::DhtPolicy::from_server(dht);
     #[cfg(feature = "dht")]
     if dht_policy.is_on() {
         builder = id_sync::dht::with_lookup(&dht_policy, builder, id_sync::dht::mainline());
-    }
-    #[cfg(not(feature = "dht"))]
-    if dht_policy.is_on() {
-        warn!(
-            "--dht was requested, but `id` was compiled without the optional `dht` feature; DHT lookup is not active"
-        );
     }
     if iroh_port != 0 {
         builder = builder.bind_addr(std::net::SocketAddrV4::new(
@@ -1001,6 +992,11 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
         ))?;
     }
     let endpoint = builder.bind().await?;
+    let mdns_handle = if discovery_mode.mdns_enabled {
+        Some(discovery_wiring::attach_mdns_lookup(&endpoint)?)
+    } else {
+        None
+    };
 
     // Do not announce readiness before the endpoint is reachable through
     // its home relay (#3028). The wait is bounded and non-fatal: a dead
@@ -1685,29 +1681,9 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
         })
     });
 
-    if gossip_enabled {
+    let mdns_bridge = if gossip_enabled {
         let config = resolved_defaults;
-
-        let dtt_topic_id = TopicId::new(config.topic.clone());
-
-        // Convert iroh SecretKey to ed25519-dalek types for RecordPublisher
         let dalek_signing_key = ed25519_dalek::SigningKey::from_bytes(&key.to_bytes());
-
-        let record_publisher = RecordPublisher::new(
-            dtt_topic_id,
-            dalek_signing_key,
-            None,
-            config.topic_secret.clone(),
-            distributed_topic_tracker::Config::default(),
-        );
-
-        // Join gossip topic with auto-discovery (non-blocking)
-        let gossip_topic = gossip
-            .subscribe_and_join_with_auto_discovery_no_wait(record_publisher)
-            .await?;
-        let (sender, receiver) = gossip_topic.split().await?;
-
-        // Join bootstrap peers (both defaults and CLI-provided, already merged)
         let bootstrap_node_ids: Vec<EndpointId> = config
             .bootstrap
             .iter()
@@ -1718,10 +1694,18 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
                 })
             })
             .collect();
-        if !bootstrap_node_ids.is_empty() {
-            info!("joining {} bootstrap peer(s)", bootstrap_node_ids.len());
-            sender.join_peers(bootstrap_node_ids, None).await?;
-        }
+        let (sender, receiver, backend) = discovery_wiring::subscribe_gossip_with_policy(
+            &gossip,
+            &config.topic,
+            &config.topic_secret,
+            dalek_signing_key,
+            bootstrap_node_ids,
+            &dht_policy,
+        )
+        .await?;
+        let bridge = mdns_handle.map(|mdns| {
+            discovery_wiring::spawn_mdns_gossip_bridge(mdns, node_id, sender.clone())
+        });
 
         // Spawn background gossip task
         let gossip_peer_discovery = peer_discovery.clone();
@@ -1746,8 +1730,17 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
             .await;
         });
 
-        status!("peers: gossip enabled (topic: {})", config.topic);
-    }
+        status!(
+            "peers: gossip enabled (topic: {}, backend: {:?}, mdns: {}, dht: {})",
+            config.topic,
+            backend,
+            discovery_mode.mdns_enabled,
+            dht_policy.is_on()
+        );
+        bridge
+    } else {
+        None
+    };
 
     let serve_node_id = router.endpoint().id();
     let bound_addrs = router.endpoint().bound_sockets();
@@ -2274,6 +2267,9 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
     // normal shutdown path below lets `store.shutdown()` drain and
     // commit the pending batch first.
     wait_for_shutdown_signal().await?;
+    if let Some(bridge) = mdns_bridge {
+        bridge.shutdown();
+    }
     remove_serve_lock(serve_lock).await?;
     router.shutdown().await?;
     #[cfg(feature = "web")]
