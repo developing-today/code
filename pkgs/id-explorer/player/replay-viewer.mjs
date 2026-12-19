@@ -469,25 +469,22 @@ export async function clearLocalCache({
   };
 }
 
+// Raw runs may be archived privately. Only the scorebook's separate preview
+// and confirmation flow can publish a projected run or opt into replication.
+function privateConsent(value) {
+  return { privateArchive: value?.privateArchive === true, publicGraph: false };
+}
+
 export function readRunConsent({ storage = safeStorage(), prefix = "" } = {}) {
   try {
-    const raw = storage?.getItem(prefix + CONSENT_KEY);
-    if (!raw) return { privateArchive: false, publicGraph: false };
-    const parsed = JSON.parse(raw);
-    return {
-      privateArchive: Boolean(parsed?.privateArchive),
-      publicGraph: Boolean(parsed?.publicGraph),
-    };
+    return privateConsent(JSON.parse(storage?.getItem(prefix + CONSENT_KEY) ?? "null"));
   } catch {
-    return { privateArchive: false, publicGraph: false };
+    return privateConsent(null);
   }
 }
 
 export function writeRunConsent(next, { storage = safeStorage(), prefix = "" } = {}) {
-  const clean = {
-    privateArchive: Boolean(next?.privateArchive),
-    publicGraph: Boolean(next?.publicGraph),
-  };
+  const clean = privateConsent(next);
   try {
     storage?.setItem(prefix + CONSENT_KEY, JSON.stringify(clean));
   } catch { /* ignore quota */ }
@@ -521,10 +518,15 @@ export function createRunSyncClient({
     return { ok: true, status: res.status, data };
   }
 
+  async function startRun(header, opts) {
+    // Old exports can carry stale permissions. The server also accepts a
+    // nested header, so reject envelopes here before normalizing consent.
+    if (header.header !== undefined) throw new Error("Expected a single run header.");
+    return postJson("/try/runs/start", { ...header, consent: privateConsent(header.consent) }, opts);
+  }
+
   return {
-    startRun(header, opts) {
-      return postJson("/try/runs/start", header, opts);
-    },
+    startRun,
     async flushFrames(runId, frames, opts = {}) {
       if (!frames.length) return { ok: true, nextSeq: null };
       let lastRes = { ok: true };
@@ -573,7 +575,7 @@ export function createRunSyncClient({
       return { ok: res.ok, status: res.status };
     },
     async uploadBundle(bundle, opts = {}) {
-      const startRes = await postJson("/try/runs/start", bundle.header, opts);
+      const startRes = await startRun(bundle.header, opts);
       if (startRes.skipped) return startRes;
       if (!startRes.ok) return startRes;
       const framesRes = await this.flushFrames(bundle.header.runId, bundle.frames, opts);
@@ -800,22 +802,15 @@ export function mountReplayPanel({
   privCheck.id = "replay-consent-private";
   privCheck.checked = consent.privateArchive;
   privLabel.append(privCheck, "Save private runs");
-  const pubLabel = el(doc, "label");
-  const pubCheck = el(doc, "input");
-  pubCheck.type = "checkbox";
-  pubCheck.id = "replay-consent-public";
-  pubCheck.checked = consent.publicGraph;
-  pubLabel.append(pubCheck, "Publish to public graph");
   consentRow.hidden = !hosted;
-  consentRow.append(privLabel, pubLabel);
+  consentRow.append(privLabel);
 
-  const onConsentChange = () => {
+  privCheck.onchange = () => {
     consent = writeRunConsent(
-      { privateArchive: privCheck.checked, publicGraph: pubCheck.checked },
+      { privateArchive: privCheck.checked },
       { storage, prefix: consentPrefix },
     );
   };
-  privCheck.onchange = pubCheck.onchange = onConsentChange;
 
   // Source row
   const sourceRow = el(doc, "div", "replay-row");
@@ -859,7 +854,7 @@ export function mountReplayPanel({
   const verifyBtn = el(doc, "button", "", "Verify");
   verifyBtn.type = "button";
   verifyBtn.id = "replay-verify";
-  const serverVerifyBtn = el(doc, "button", "", "Upload & Verify");
+  const serverVerifyBtn = el(doc, "button", "", "Upload privately & verify");
   serverVerifyBtn.type = "button";
   serverVerifyBtn.id = "replay-server-verify";
   serverVerifyBtn.hidden = !hosted;
