@@ -84,6 +84,23 @@ DenseGrid(a) := { columns : U64, rows : U64, cells : List(a) }.{
         }
     }
 
+    ## Read one tile on a wrapping map without copying a viewport.
+    ## Normalize both axes before computing the row-major offset.
+    get_wrapped : DenseGrid(a), U64, U64 -> Try(a, [InvalidSource])
+    get_wrapped = |grid, x, y| match count_cells(grid.columns, grid.rows, 65536) {
+        Err(_) => Err(InvalidSource)
+        Ok(source_count) =>
+            if List.len(grid.cells) != source_count { Err(InvalidSource) }
+            else {
+                source_x = x % grid.columns
+                source_y = y % grid.rows
+                match List.get(grid.cells, source_y * grid.columns + source_x) {
+                    Err(_) => Err(InvalidSource)
+                    Ok(cell) => Ok(cell)
+                }
+            }
+    }
+
     ## Read a viewport which wraps at each source edge, repeating tiles
     ## when the requested rectangle is larger than the map. Reduce the
     ## origin before adding bounded offsets so even the largest origin fits.
