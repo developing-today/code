@@ -598,7 +598,7 @@ impl PeerDiscovery {
         snapshot
     }
 
-    /// Removes peers that haven't been seen for longer than `max_age`.
+    /// Removes peers whose local age is at least `max_age`.
     ///
     /// Call this periodically (every [`STALE_CHECK_INTERVAL`]) to discard
     /// peers that have not been heard from or successfully probed.
@@ -609,8 +609,8 @@ impl PeerDiscovery {
         }
     }
 
-    /// Returns peers that have exceeded [`STALE_THRESHOLD`] but are still
-    /// in the table.
+    /// Returns peers at or beyond [`STALE_THRESHOLD`], in endpoint-ID byte order.
+    /// This is a snapshot of the stale probe candidates, not the whole table.
     ///
     /// Use this to identify peers that should be probed before removal.
     pub fn stale_peers(&self) -> Vec<PeerInfo> {
@@ -632,7 +632,7 @@ impl PeerDiscovery {
         stale
     }
 
-    /// Removes `node_id` only if it is still older than `max_age`.
+    /// Removes `node_id` only if its current local age is at least `max_age`.
     ///
     /// This is used after a bounded probe batch: a concurrent announcement or
     /// successful probe can refresh the peer while its network probe is in flight.
@@ -1014,6 +1014,31 @@ mod tests {
             assert_eq!(ids, expected);
             assert!(snapshot.iter().all(|peer| peer.announcement.name.as_deref() == Some("same label")));
         }
+    }
+
+    #[test]
+    fn stale_probe_batch_is_ordered_and_refresh_keeps_history() {
+        let discovery = PeerDiscovery::new();
+        let mut expected = [23, 21, 22].map(make_node_id);
+        expected.sort_unstable_by(|left, right| left.as_bytes().cmp(right.as_bytes()));
+        for seed in [23, 21, 22] {
+            discovery.update(make_announcement(seed, Some("same label"), 1));
+        }
+        let old = Instant::now() - (STALE_THRESHOLD + Duration::from_secs(1));
+        for entry in discovery.peers.write().unwrap().values_mut() {
+            entry.last_seen = old;
+        }
+
+        let ids = |snapshot: Vec<PeerInfo>| {
+            snapshot.iter().map(|peer| peer.announcement.node_id).collect::<Vec<_>>()
+        };
+        let pending = discovery.stale_peers();
+        assert!(discovery.refresh(&expected[1]));
+        assert!(!discovery.remove_if_stale(&expected[1], STALE_THRESHOLD));
+        assert_eq!(ids(pending), expected);
+        assert_eq!(ids(discovery.stale_peers()), [expected[0], expected[2]]);
+        assert_eq!(ids(discovery.peers()), [expected[1]]);
+        assert_eq!(ids(discovery.all_peers()), expected);
     }
 
     #[test]
