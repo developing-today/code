@@ -674,6 +674,43 @@ Layout := {}.{
         }
     }
 
+    ## Look up the first resolved slot matching `slot_id`.
+    find_slot : List(ResolvedSlot), Str -> Try(ResolvedSlot, [NotFound])
+    find_slot = |slots, slot_id| find_slot_loop(slots, slot_id, 0, List.len(slots))
+
+    find_slot_loop : List(ResolvedSlot), Str, U64, U64 -> Try(ResolvedSlot, [NotFound])
+    find_slot_loop = |slots, slot_id, idx, len| {
+        if idx >= len {
+            Err(NotFound)
+        } else {
+            match List.get(slots, idx) {
+                Ok(slot) =>
+                    if slot.slot_id == slot_id {
+                        Ok(slot)
+                    } else {
+                        find_slot_loop(slots, slot_id, idx + 1, len)
+                    }
+                Err(_) => Err(NotFound)
+            }
+        }
+    }
+
+    ## Return only the active (visible) slots from a solved layout.
+    active_slots : List(ResolvedSlot) -> List(ResolvedSlot)
+    active_slots = |slots| List.keep_if(slots, |s| s.active)
+
+    ## Sum the integer area (`width * height` in `U64`) of all active slots.
+    total_active_area : List(ResolvedSlot) -> U64
+    total_active_area = |slots| {
+        List.fold(slots, 0.U64, |acc, s| {
+            if s.active {
+                acc + s.rect.width.to_u64() * s.rect.height.to_u64()
+            } else {
+                acc
+            }
+        })
+    }
+
     ## Collect every `LeafData` in deterministic pre-order traversal (including
     ## inactive tabs) so `SessionPool` can preserve all live sessions.
     collect_slots : LayoutNode -> List(LeafData)
@@ -1742,4 +1779,19 @@ expect match Layout.decode("{\"kind\":\"leaf\",\"slot_id\":\"\\uD83D\\u0041\"}")
 expect match Layout.decode("{\"kind\":\"leaf\",\"slot_id\":\"\\uD83D\\uDE80\"}") {
     Ok(Leaf(l)) => l.slot_id == "🚀"
     _ => Bool.False
+}
+
+# Slot query helpers: find_slot, active_slots, and total_active_area
+expect {
+    slots = Layout.solve(Layout.preset_tabbed, { x: 0.U32, y: 0.U32, width: 80.U32, height: 24.U32 })
+    active = Layout.active_slots(slots)
+    found = match Layout.find_slot(slots, "tab_2") {
+        Ok(s) => !s.active and s.rect.width == 0.U32
+        Err(_) => Bool.False
+    }
+    missing = match Layout.find_slot(slots, "no_such_slot") {
+        Err(NotFound) => Bool.True
+        Ok(_) => Bool.False
+    }
+    List.len(active) == 1 and Layout.total_active_area(slots) == 1840.U64 and found and missing
 }
