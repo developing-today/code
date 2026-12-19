@@ -9,17 +9,24 @@ A game owns its seed, pure transitions, state and terminal outcome. The wrapper 
 ```js
 import { createScoreAdapter } from "./club/app-services.mjs";
 
-const points = createScoreAdapter((app, record, settings) => {
-  if (app !== "rescue" || record.phase !== "finished") return null;
-  if (record.rescued > settings.crew) return null;
-  return 100 * record.rescued;
-}, { max: 900 });
+const points = createScoreAdapter(
+  (app, record, settings) => {
+    if (app !== "rescue" || record.phase !== "finished") return null;
+    if (record.rescued > settings.crew) return null;
+    return 100 * record.rescued;
+  },
+  { max: 900 },
+);
 
 // The host constructs the guest using its pinned release. Never deserialize
 // a "verified" object supplied by a player and pass it to this function.
 const replay = await verifyRunTranscript(bundle, {
-  createGuest, expectedBuildSha256, requireEffects: true,
-  maxSteps: 4096, maxCpuMs: 100, yieldAsync: false,
+  createGuest,
+  expectedBuildSha256,
+  requireEffects: true,
+  maxSteps: 4096,
+  maxCpuMs: 100,
+  yieldAsync: false,
 });
 const result = points(bundle.header, replay);
 ```
