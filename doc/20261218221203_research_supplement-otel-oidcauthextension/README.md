@@ -3,7 +3,7 @@
 - **Batch**: `21513-b366` (`code-producer-seat`)
 - **Track / Cells**: Track G (`G484`-`G486`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: OpenTelemetry Collector Contrib, *OIDC Authenticator Extension (`oidcauthextension`)* -- https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/extension/oidcauthextension/README.md
+- **Primary Source**: OpenTelemetry Collector Contrib, _OIDC Authenticator Extension (`oidcauthextension`)_ -- https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/extension/oidcauthextension/README.md
 
 ## 1. Multi-Provider Architecture and JWT Verification (G484)
 

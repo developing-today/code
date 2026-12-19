@@ -3,7 +3,7 @@
 - **Batch**: `21513-b365` (`offset-producer-seat`)
 - **Track / Cells**: Track B (`B484`-`B486`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: D. Bider, *Extension Negotiation in the Secure Shell (SSH) Protocol*, RFC 8308 (March 2018; updates RFCs 4251, 4252, 4253, 4254) -- https://www.rfc-editor.org/info/rfc8308/
+- **Primary Source**: D. Bider, _Extension Negotiation in the Secure Shell (SSH) Protocol_, RFC 8308 (March 2018; updates RFCs 4251, 4252, 4253, 4254) -- https://www.rfc-editor.org/info/rfc8308/
 
 ## 1. Signaling Indicators in `SSH_MSG_KEXINIT` and `SSH_MSG_EXT_INFO` (B484)
 

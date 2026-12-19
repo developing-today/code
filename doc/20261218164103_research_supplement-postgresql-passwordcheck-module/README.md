@@ -3,7 +3,7 @@
 - **Batch**: `21513-b355` (`offset-producer-seat`)
 - **Track / Cells**: Track H (`H469`-`H471`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: PostgreSQL Documentation, *F.26. passwordcheck -- check password strength* -- https://www.postgresql.org/docs/current/passwordcheck.html
+- **Primary Source**: PostgreSQL Documentation, _F.26. passwordcheck -- check password strength_ -- https://www.postgresql.org/docs/current/passwordcheck.html
 
 ## 1. Hook Mechanism and Activation (`shared_preload_libraries`) (H469)
 

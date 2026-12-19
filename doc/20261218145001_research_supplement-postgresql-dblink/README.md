@@ -3,7 +3,7 @@
 - **Batch**: `21513-b351` (`offset-producer-seat`)
 - **Track / Cells**: Track H (`H463`-`H465`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: PostgreSQL Documentation, *F.12. dblink* -- https://www.postgresql.org/docs/current/dblink.html
+- **Primary Source**: PostgreSQL Documentation, _F.12. dblink_ -- https://www.postgresql.org/docs/current/dblink.html
 
 ## 1. Connection Lifecycle and Query Execution Surface (H463)
 

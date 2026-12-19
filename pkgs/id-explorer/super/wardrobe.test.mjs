@@ -71,3 +71,25 @@ test('cache oracle • reject unknown pack, forged incomplete recipe, arbitrary 
   assert.equal(tailor(api,'wear','#ad96ff'),false)
   assert.deepEqual(api.events,[])
 })
+
+test('theme-registry adapter oracle (S15.10-S15.14) • maps house/frost/parade to themeId, adapts SFX keys, clamps BPM [50,180], works with or without api.marks',async()=>{
+  const marks=await import('./marks.mjs')
+  const api=fixture()
+  // Safe fallback when api.marks is absent (pre-first-frame)
+  assert.equal(skin(api).themeId,'default')
+  assert.deepEqual(skin(api).overrides,{})
+  api.marks=marks
+  for(const [packId,expectedTheme] of [['house','default'],['frost','winter_festival'],['parade','spring_parade']]){
+    if(packId!=='house')assert.equal(tailor(api,'theme',packId),true)
+    const s=skin(api)
+    assert.equal(s.themeId,expectedTheme)
+    assert.ok(s.overrides.tilesheetOverrides.receptionFloor)
+    assert.ok(s.overrides.spriteOverrides.desk)
+    assert.ok(s.overrides.sfxOverrides.pool)
+    assert.ok(s.overrides.sfxOverrides.chess)
+    assert.ok(s.overrides.sfxOverrides.glass)
+    for(const stem of Object.values(s.overrides.audioStems)){
+      assert.ok(stem.tempoBpm>=50&&stem.tempoBpm<=180)
+    }
+  }
+})

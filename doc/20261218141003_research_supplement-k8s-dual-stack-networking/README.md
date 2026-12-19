@@ -3,7 +3,7 @@
 - **Batch**: `21513-b350` (`code-producer-seat`)
 - **Track / Cells**: Track F (`F463`-`F465`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: Kubernetes Documentation, *IPv4/IPv6 dual-stack* -- https://kubernetes.io/docs/concepts/services-networking/dual-stack/
+- **Primary Source**: Kubernetes Documentation, _IPv4/IPv6 dual-stack_ -- https://kubernetes.io/docs/concepts/services-networking/dual-stack/
 
 ## 1. Cluster Prerequisites and Dual-Stack Pod Allocation (F463)
 

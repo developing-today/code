@@ -3,7 +3,7 @@
 - **Batch**: `21513-b364` (`code-producer-seat`)
 - **Track / Cells**: Track G (`G481`-`G483`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: OpenTelemetry Collector Contrib, *Basic Auth Authenticator Extension (`extension/basicauthextension`)* -- https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/extension/basicauthextension/README.md
+- **Primary Source**: OpenTelemetry Collector Contrib, _Basic Auth Authenticator Extension (`extension/basicauthextension`)_ -- https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/extension/basicauthextension/README.md
 
 ## 1. Component Type (`basic_auth`), Dual Authenticator Role, and Precedence (G481)
 

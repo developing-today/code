@@ -3,7 +3,7 @@
 - **Batch**: `21513-b354` (`code-producer-seat`)
 - **Track / Cells**: Track E (`E469`-`E471`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: O. Sury, W. Toorop, and D. Eastlake 3rd, *Interoperable Domain Name System (DNS) Server Cookies*, RFC 9018, April 2021 -- https://www.rfc-editor.org/rfc/rfc9018
+- **Primary Source**: O. Sury, W. Toorop, and D. Eastlake 3rd, _Interoperable Domain Name System (DNS) Server Cookies_, RFC 9018, April 2021 -- https://www.rfc-editor.org/rfc/rfc9018
 
 ## 1. Motivation: Multi-Vendor Anycast Interoperability (E469)
 

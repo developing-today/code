@@ -1,21 +1,46 @@
 import {openRegistration} from './registration.mjs'
 import {openSafety} from './safety.mjs'
 import {openPostcards} from './postcards.mjs'
+import {openShop} from './shop-server.mjs'
 import {lineupKey,rotateArcade} from './curation.mjs'
 import {applyBatch,finishTurn,openScores,ownsTurn,snapshot,startTurn} from './scores.mjs'
-import {floor,pitches,spawn as home} from "./floor.mjs"
+import {floor,pitches,spawn as home} from './floor.mjs'
 import {chairAt} from './play.mjs'
 import {isDecor,serves,validDecor} from './events.mjs'
 import {trajectory} from './atmosphere.mjs'
 import {tableTransition} from './table-authority.mjs'
-import {address,admitted,changePlace,directory,generate,loadPlace,permits,proof,routePlace,visible} from './places-server.mjs'
+import {
+  address,changePlace,directory,evaluateAccess,friendsRoute,generate,hashPassword,
+  loadPlace,openFriends,permits,proof,routePlace,TRANSFER_TOKEN_RE,visible,
+} from './places-server.mjs'
+import {
+  ACHIEVEMENT_CATALOG,signAchievementProof,verifyAchievementClaim,
+} from './avatars/achievements.mjs'
+import {isNpcId,isReservedServiceId,isValidRole} from './themes/roles.mjs'
+
 // One official hotel. Route only /api/super/world to superRequest after session lookup.
 // Requires a SQLite-backed Durable Object binding named SUPER_WORLD.
 const LIMIT = 96, WINDOW = 65536, SPEED = 400
-const FRAME_MS = 5, FRAME_MIN_SOCKETS = 4
+const FRAME_MS = 5, ADAPTIVE_FRAME_MIN_MS = 5, FRAME_MIN_SOCKETS = 4
+const ACTIVE_MOVER_WINDOW_MS = 1500, ACTIVE_MOVER_THRESHOLD = 4
 const COMMIT_MS = 2, COMMIT_LIMIT = 16
+const SCALE_CLASSES = new Set(['small','medium','large'])
+const ALLOWED_ROOMS = new Set(['Arcade','Backroom','Atrium','Reception','Bar','Den','Hall','Warehouse'])
+const ALLOWED_TOPICS = new Set(['pose','chat','edit','trip','leave','scores'])
+const MAX_AOI_RADIUS = 8192, MAX_AOI_SPAN = 16384, MAX_INTEREST_BYTES = 256
+const ROOM_PLANS = [
+  ['Arcade', -1460, 220, -72, 1840],
+  ['Backroom', -72, 220, 840, 1840],
+  ['Atrium', -1460, 1840, 840, 2640],
+  ['Reception', -1460, 2640, 840, 3792],
+  ['Bar', -1460, 3792, 840, 5336],
+  ['Den', 1900, 220, 3072, 1300],
+  ['Hall', 840, 220, 3072, 5336],
+]
+const roomName=(x,y)=>ROOM_PLANS.find(([,l,t,r,b])=>x>=l&&x<r&&y>=t&&y<b)?.[0]??(y<220?'Warehouse':'Hall')
 const sessionAge=15*60*1000
 const expired=(a,now)=>a.user&&now-(a.opened??a.at)>=sessionAge
+const isJsonResponse=res=>String(res?.headers?.get?.('content-type')??'').split(';')[0].trim().toLowerCase()==='application/json'
 const distance = (a,b) => Math.hypot(a.x-b.x,a.y-b.y)
 const safe = (s,n) => typeof s === 'string' ? s.replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g,'').trim().slice(0,n) : ''
 const size = s => new TextEncoder().encode(s).length
@@ -39,7 +64,8 @@ function profile(p,anchor,controls) {
     name:safe(p.name,32)||'Visitor',color:typeof p.color==='string'&&/^#[a-f0-9]{6}$/i.test(p.color)?p.color:'#85daca',
     view:safe(p.view,200),game:safe(p.game,100),emote:safe(p.emote,32)==='trophy'?'':safe(p.emote,32),
     drunk:Number.isFinite(p.drunk)?Math.max(0,Math.min(1,p.drunk)):0,
-    jump:Number.isFinite(p.jump)?Math.max(0,Math.min(128,p.jump)):0
+    jump:Number.isFinite(p.jump)?Math.max(0,Math.min(128,p.jump)):0,
+    scaleClass:typeof p.scaleClass==='string'&&SCALE_CLASSES.has(p.scaleClass)?p.scaleClass:'medium',
   }
   result.face=p.face===-1?-1:1
   result.moving=p.moving===true
@@ -55,10 +81,109 @@ function profile(p,anchor,controls) {
   if(Number.isFinite(p.hue)) result.hue=Math.max(0,Math.min(360,p.hue))
   if(typeof p.palette==='string'&&/^[a-z0-9_-]{1,32}$/i.test(p.palette)) result.palette=p.palette
   // Keep room for position, lease and transport metadata inside socket attachments.
+  // Never copy client-supplied role, badge, or syncState into presence.
   if(size(JSON.stringify(result))>1000) delete result.avatar
   if(size(JSON.stringify(result))>1000) result.view=''
   if(size(JSON.stringify(result))>1000) result.game=''
   return result
+}
+
+function parseInterest(raw) {
+  if(raw===null)return null
+  if(!raw||typeof raw!=='object'||Array.isArray(raw))return undefined
+  if(Object.keys(raw).some(k=>k!=='rooms'&&k!=='aoi'&&k!=='topics'))return undefined
+  const out={}
+  if(raw.rooms!==undefined){
+    if(!Array.isArray(raw.rooms)||raw.rooms.length>ALLOWED_ROOMS.size||!raw.rooms.every(r=>typeof r==='string'&&ALLOWED_ROOMS.has(r)))return undefined
+    out.rooms=[...new Set(raw.rooms)].sort()
+  }
+  if(raw.topics!==undefined){
+    if(!Array.isArray(raw.topics)||raw.topics.length>ALLOWED_TOPICS.size||!raw.topics.every(t=>typeof t==='string'&&ALLOWED_TOPICS.has(t)))return undefined
+    out.topics=[...new Set(raw.topics)].sort()
+  }
+  if(raw.aoi!==undefined){
+    const a=raw.aoi
+    if(!a||typeof a!=='object'||Array.isArray(a))return undefined
+    if(Object.hasOwn(a,'r')){
+      if(Object.keys(a).some(k=>k!=='x'&&k!=='y'&&k!=='r'))return undefined
+      if(![a.x,a.y,a.r].every(Number.isFinite)||Math.abs(a.x)>1088*(2**31)||Math.abs(a.y)>896*(2**31)||a.r<0||a.r>MAX_AOI_RADIUS)return undefined
+      out.aoi={x:a.x,y:a.y,r:a.r}
+    }else{
+      if(Object.keys(a).some(k=>k!=='x1'&&k!=='y1'&&k!=='x2'&&k!=='y2'))return undefined
+      if(![a.x1,a.y1,a.x2,a.y2].every(Number.isFinite)||a.x2<a.x1||a.y2<a.y1||
+        a.x2-a.x1>MAX_AOI_SPAN||a.y2-a.y1>MAX_AOI_SPAN||
+        Math.abs(a.x1)>1088*(2**31)||Math.abs(a.x2)>1088*(2**31)||Math.abs(a.y1)>896*(2**31)||Math.abs(a.y2)>896*(2**31))return undefined
+      out.aoi={x1:a.x1,y1:a.y1,x2:a.x2,y2:a.y2}
+    }
+  }
+  if(!Object.keys(out).length)return null
+  if(size(JSON.stringify(out))>MAX_INTEREST_BYTES)return undefined
+  return out
+}
+
+function inAoi(pos,aoi){
+  if(!pos||!Number.isFinite(pos.x)||!Number.isFinite(pos.y))return true
+  if(Object.hasOwn(aoi,'r'))return Math.hypot(pos.x-aoi.x,pos.y-aoi.y)<=aoi.r
+  return pos.x>=aoi.x1&&pos.x<=aoi.x2&&pos.y>=aoi.y1&&pos.y<=aoi.y2
+}
+
+// Canonical room & coordinate metadata sourced directly from floor.mjs / events.mjs.
+const FIXTURE_META={
+  arcade:{topic:'edit',rooms:['Arcade','Backroom','Atrium'],pos:{x:-764,y:1840},positions:[{x:-764,y:1840},{x:-72,y:1310},{x:-304,y:1880}]},
+  den:{topic:'edit',room:'Den',pos:{x:2430,y:1300}},
+  pool:{topic:'edit',room:'Backroom',pos:{x:538,y:1310}},
+  chess:{topic:'edit',room:'Backroom',pos:{x:550,y:1540}},
+  fridge:{topic:'edit',room:'Backroom',pos:{x:792,y:1540}},
+  music:{topic:'edit',rooms:['Atrium','Bar'],positions:[{x:-1200,y:1910},{x:-1140,y:3950}]},
+  tune:{topic:'edit',room:'Atrium',pos:{x:-1200,y:1910}},
+  jukebox:{topic:'edit',room:'Bar',pos:{x:-1140,y:3950}},
+  cards:{topic:'edit',rooms:['Reception','Bar'],positions:[{x:-1130,y:3120},{x:-865,y:4480},{x:-278,y:4480},{x:294,y:4480}]},
+  rails1:{topic:'edit',room:'Hall',pos:{x:2470,y:1830}},
+  gate1w:{topic:'edit',room:'Hall',pos:{x:2470,y:1830}},
+  gate1s:{topic:'edit',room:'Hall',pos:{x:2470,y:1830}},
+  gate1e:{topic:'edit',room:'Hall',pos:{x:2470,y:1830}},
+  rails2:{topic:'edit',room:'Arcade',pos:{x:-780,y:560}},
+  gate2w:{topic:'edit',room:'Arcade',pos:{x:-780,y:560}},
+  gate2s:{topic:'edit',room:'Arcade',pos:{x:-780,y:560}},
+  gate2e:{topic:'edit',room:'Arcade',pos:{x:-780,y:560}},
+  booth0:{topic:'edit',room:'Bar',pos:{x:-865,y:4480}},
+  booth1:{topic:'edit',room:'Bar',pos:{x:-278,y:4480}},
+  booth2:{topic:'edit',room:'Bar',pos:{x:294,y:4480}},
+  booth3:{topic:'edit',room:'Bar',pos:{x:-865,y:4980}},
+  booth4:{topic:'edit',room:'Bar',pos:{x:-278,y:4980}},
+  booth5:{topic:'edit',room:'Bar',pos:{x:294,y:4980}},
+  booth6:{topic:'edit',room:'Hall',pos:{x:1350,y:3060}},
+  booth7:{topic:'edit',room:'Hall',pos:{x:2500,y:3170}},
+  booth8:{topic:'edit',room:'Hall',pos:{x:2470,y:4700}},
+  festival:{topic:'edit',room:'Hall',positions:[{x:1350,y:3060},{x:2500,y:3170},{x:2470,y:4700},{x:1880,y:3900}]},
+  rally:{topic:'scores',room:'Arcade',pos:{x:-785,y:1200}},
+  arcadeLineup:{topic:'scores',room:'Arcade',pos:{x:-785,y:1200}},
+  rallyScores:{topic:'scores'},
+}
+function fixtureMeta(key,value){
+  if(/^ball[0-2]$/.test(key)&&Number.isFinite(value?.x)&&Number.isFinite(value?.y))
+    return {topic:'edit',pos:{x:value.x,y:value.y},room:roomName(value.x,value.y)}
+  if(Object.hasOwn(FIXTURE_META,key))return FIXTURE_META[key]
+  return {topic:'edit'}
+}
+
+function matchesInterest(interest,kind,meta={}){
+  if(!interest)return true
+  const topic=meta.topic??(kind==='poses'?'pose':kind)
+  if(interest.topics){
+    if(topic==='scores'){
+      if(!interest.topics.includes('scores')&&!interest.topics.includes('edit'))return false
+    }else if(!interest.topics.includes(topic))return false
+  }
+  const pos=meta.pos
+  const rooms=meta.rooms??(meta.room?[meta.room]:(pos&&Number.isFinite(pos.x)&&Number.isFinite(pos.y)?[roomName(pos.x,pos.y)]:null))
+  if(interest.rooms&&rooms&&!rooms.some(r=>interest.rooms.includes(r)))return false
+  if(interest.aoi){
+    if(Array.isArray(meta.positions)&&meta.positions.length){
+      if(!meta.positions.some(pt=>inAoi(pt,interest.aoi)))return false
+    }else if(pos&&!inAoi(pos,interest.aoi))return false
+  }
+  return true
 }
 
 // A time budget based on the server clock constrains the entire trace.
@@ -165,19 +290,28 @@ export function destination(p,t) {
   const from=station(t.source,!t.returning)
   return from&&distance(p,from)<300 ? station(t.target,!!t.returning) : null
 }
-// A single six-number receipt is also the replay descriptor. The source
-// anchor remains authoritative until a finish with a valid travel time.
-// Only the server derives the departure clock, endpoints and direction.
-function presence(a) {
-  return Array.isArray(a.trip)?{...a.player,trip:a.trip}:a.player
+// Stamp wire syncState only for opted-in recipients without bloating socket attachments.
+// An accepted catch-up is a property of one movement event. The symbol
+// survives in-memory frame copies without entering legacy JSON or attachments.
+const bufferedPose=Symbol('bufferedPose')
+const stampPose=p=>({...p,syncState:p[bufferedPose]?'offline-authored*':'live'})
+function presence(a,withSync=false) {
+  const base=Array.isArray(a.trip)?{...a.player,trip:a.trip}:{...a.player}
+  return withSync?{...base,syncState:'live'}:base
 }
 const fixtures=read=>floor({read,catalog:[{id:'',title:''}]}).objects
 export function obstacleMap(read,objects=fixtures(read)) {
   const obstacles=objects.filter(o=>['wall','shutter'].includes(o.kind))
-  return p=>p.y>=220 && (
-    (read('arcade',false)&&inRoom(p,'arcade'))||(read('den',false)&&inRoom(p,'den'))||
-    inside(p,2630,220,3072,570)||inside(p,72,220,840,780)||
-    obstacles.some(o=>Math.abs(o.x-p.x)<o.w/2&&Math.abs(o.y-p.y)<o.h/2&&o.solid))
+  return p=>{
+    if(!p||!Number.isFinite(p.x)||!Number.isFinite(p.y))return true
+    // North face of the y=220 hotel divider wall spans y=[210, 220) outside the [-60, 60] passage.
+    if(p.y<220) return p.y>=210&&Math.abs(p.x)>60
+    return (
+      (read('arcade',false)&&inRoom(p,'arcade'))||(read('den',false)&&inRoom(p,'den'))||
+      inside(p,2630,220,3072,570)||inside(p,72,220,840,780)||
+      obstacles.some(o=>Math.abs(o.x-p.x)<o.w/2&&Math.abs(o.y-p.y)<o.h/2&&o.solid)
+    )
+  }
 }
 const gap=(p,o)=>Math.hypot(Math.max(0,Math.abs(p.x-o.x)-o.w/2),Math.max(0,Math.abs(p.y-o.y)-o.h/2))
 const ballMask=['arcade','den','rails1','gate1w','gate1s','gate1e','rails2','gate2w','gate2s','gate2e']
@@ -190,8 +324,19 @@ export function controls(read) {
   const blocked=obstacleMap(read,objects)
   const paths=new WeakMap()
   function reachable(actor,target) {
+    if(!actor||!target||![actor.x,actor.y,target.x,target.y].every(Number.isFinite))return false
+    // Reject targets seated inside the north divider wall face even for sub-8px spans
+    // without rejecting solid clickable hotel fixtures (fridge/shop/pool/table at y>=220).
+    if(target.y<220&&target.y>=210&&Math.abs(target.x)>60)return false
+    // Explicitly enforce the y=220 doorway crossing even for sub-8px spans.
+    if((actor.y<220)!==(target.y<220)) {
+      const crossing=actor.x+(target.x-actor.x)*(220-actor.y)/(target.y-actor.y)
+      if(!Number.isFinite(crossing)||Math.abs(crossing)>60) return false
+    }
+    const d=distance(actor,target)
+    if(!Number.isFinite(d))return false
     // Reject reaching through walls, including from the hall behind the fridge.
-    const steps=Math.ceil(distance(actor,target)/8)
+    const steps=Math.ceil(d/8)
     for(let i=1;i<steps;i++) {
       if(blocked({x:actor.x+(target.x-actor.x)*i/steps,y:actor.y+(target.y-actor.y)*i/steps})) return false
     }
@@ -223,6 +368,7 @@ export function controls(read) {
   }
   return {
     blocked,
+    reachable,
     seat(actor,requested) {
       const o=chairAt(actor,chairs,requested)
       return o&&reachable(actor,o)?{x:o.x,y:o.y}:null
@@ -249,25 +395,440 @@ export function controls(read) {
   }
 }
 
+const randomHex32=()=>Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,'0')).join('')
+
 export class SuperWorld {
-  constructor(ctx) {
+  constructor(ctx,env=null) {
     this.ctx=ctx
+    this.env=env
     this.sql=ctx.storage.sql
     this.sql.exec('CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, actor TEXT, kind TEXT, payload TEXT)')
     this.sql.exec('CREATE TABLE IF NOT EXISTS anchors(id TEXT PRIMARY KEY, x REAL, y REAL, n INTEGER, updated INTEGER)')
     this.sql.exec('CREATE INDEX IF NOT EXISTS expiry ON anchors(updated)')
     this.sql.exec('CREATE TABLE IF NOT EXISTS fixtures(key TEXT PRIMARY KEY, rev INTEGER, value TEXT)')
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS achievements(
+      actor TEXT NOT NULL, achievement_id TEXT NOT NULL, proof_id TEXT NOT NULL UNIQUE,
+      run_id TEXT NOT NULL DEFAULT '', world_proof TEXT NOT NULL DEFAULT '',
+      issued_at INTEGER NOT NULL, expires_at INTEGER, revoked INTEGER NOT NULL DEFAULT 0,
+      digest TEXT NOT NULL, hmac TEXT NOT NULL, PRIMARY KEY(actor, achievement_id)
+    )`)
+    this.sql.exec('CREATE TABLE IF NOT EXISTS achievement_secret(id INTEGER PRIMARY KEY CHECK(id=1), key_hex TEXT NOT NULL)')
+    this.sql.exec('CREATE TABLE IF NOT EXISTS player_coins(owner TEXT PRIMARY KEY, balance INTEGER NOT NULL CHECK(balance >= 0), updated_at INTEGER NOT NULL)')
+    this.sql.exec('CREATE TABLE IF NOT EXISTS player_titles(owner TEXT NOT NULL, title TEXT NOT NULL, granted_at INTEGER NOT NULL, PRIMARY KEY(owner, title))')
+    this.sql.exec('CREATE TABLE IF NOT EXISTS role_assignments(actor TEXT PRIMARY KEY, role TEXT NOT NULL, granted_by TEXT NOT NULL, expires INTEGER, rev INTEGER NOT NULL DEFAULT 1)')
+    let [secretRow]=this.sql.exec('SELECT key_hex FROM achievement_secret WHERE id=1')
+    if(!secretRow){
+      const keyHex=randomHex32()
+      this.sql.exec('INSERT INTO achievement_secret(id,key_hex) VALUES(1,?)',keyHex)
+      secretRow={key_hex:keyHex}
+    }
+    this.achievementSecret=secretRow.key_hex
     this.state=Object.fromEntries([...this.sql.exec('SELECT * FROM fixtures')].map(row=>[row.key,{rev:row.rev,value:JSON.parse(row.value)}]))
-    this.postcards=openPostcards(ctx)
+    this.postcards=openPostcards(ctx,{
+      onSent:(actor,cardId,now)=>this.issueAchievement(actor,'reception_greeter',{worldProof:cardId,now}),
+    })
     this.safety=openSafety(this.sql)
     this.registry=openRegistration(this.sql)
     this.scores=openScores(this.sql)
+    this.friends=openFriends(this.sql)
     this.state.rallyScores={rev:0,value:this.scores.read()}
     this.controls=controls((k,f)=>this.state[k]?.value??f)
     this.blocked=this.controls.blocked
+    this.shop=openShop(ctx,{
+      reachable:this.controls.reachable,
+      onComplete:(actor,_kind,receiptId,now)=>this.issueAchievement(actor,'shop_artisan',{worldProof:receiptId,now}),
+    })
+    this.recentMovers=new Map()
+    this._adminQueue=Promise.resolve()
+  }
+  // --- Server-only entitlement & achievement helpers (S5.12, S15.7, S15.16) ---
+  getRole(actor,now=Date.now()){
+    if(!address(actor)||isNpcId(actor)||isReservedServiceId(actor))return 'guest'
+    const [row]=this.sql.exec('SELECT role,expires FROM role_assignments WHERE actor=?',actor)
+    if(!row||(row.expires!=null&&row.expires<=now))return 'guest'
+    return isValidRole(row.role)?row.role:'guest'
+  }
+  setRoleAssignment(actor,role,grantedBy='system',expires=null){
+    if(!address(actor)||isNpcId(actor)||isReservedServiceId(actor)||!isValidRole(role))throw Error('Invalid role assignment')
+    if(role==='guest'){
+      this.sql.exec('DELETE FROM role_assignments WHERE actor=?',actor)
+      return
+    }
+    this.sql.exec(`INSERT INTO role_assignments(actor,role,granted_by,expires,rev) VALUES(?,?,?,?,1)
+      ON CONFLICT(actor) DO UPDATE SET role=excluded.role,granted_by=excluded.granted_by,expires=excluded.expires,rev=role_assignments.rev+1`,
+      actor,role,grantedBy,expires)
+  }
+  coinBalance(actor){
+    if(!address(actor))return 0
+    return [...this.sql.exec('SELECT balance FROM player_coins WHERE owner=?',actor)][0]?.balance??0
+  }
+  grantCoins(actor,amount,now=Date.now()){
+    if(!address(actor)||!Number.isSafeInteger(amount)||amount<=0)throw Error('Invalid coin grant')
+    const next=this.coinBalance(actor)+amount
+    if(!Number.isSafeInteger(next))throw Error('Coin overflow')
+    this.sql.exec('INSERT OR REPLACE INTO player_coins(owner,balance,updated_at) VALUES(?,?,?)',actor,next,now)
+    return next
+  }
+  hasTitle(actor,title){
+    if(!address(actor)||typeof title!=='string'||!title)return false
+    return [...this.sql.exec('SELECT 1 FROM player_titles WHERE owner=? AND title=?',actor,title)].length>0
+  }
+  grantTitle(actor,title,now=Date.now()){
+    if(!address(actor)||typeof title!=='string'||!title.trim()||title.length>32)throw Error('Invalid title')
+    this.sql.exec('INSERT OR IGNORE INTO player_titles(owner,title,granted_at) VALUES(?,?,?)',actor,title.trim(),now)
+  }
+  issueAchievement(actor,achievementId,{runId='',worldProof='',now=Date.now(),expiresAt=null}={}){
+    if(!address(actor)||!Object.hasOwn(ACHIEVEMENT_CATALOG,achievementId))return null
+    if(/pool/i.test(achievementId)||/pool/i.test(runId)||/pool/i.test(worldProof))return null
+    const [existing]=this.sql.exec('SELECT * FROM achievements WHERE actor=? AND achievement_id=?',actor,achievementId)
+    if(existing&&existing.revoked!==0)return null
+    if(existing&&(existing.expires_at==null||existing.expires_at>now))return existing
+    const proofId='ach-'+crypto.randomUUID()
+    const {proof:signed}=signAchievementProof({achievementId,playerId:actor,runId,worldProof,issuedAt:now,expiresAt,proofId,offline:false,verified:true},this.achievementSecret)
+    this.sql.exec('INSERT OR REPLACE INTO achievements(actor,achievement_id,proof_id,run_id,world_proof,issued_at,expires_at,revoked,digest,hmac) VALUES(?,?,?,?,?,?,?,?,?,?)',
+      actor,achievementId,signed.proofId,signed.runId,signed.worldProof,signed.issuedAt,signed.expiresAt,0,signed.digest,signed.hmac)
+    return signed
+  }
+  _verifyAchievementRow(row,now=Date.now()){
+    if(!row)return null
+    const record={
+      proofId:row.proof_id,achievementId:row.achievement_id,playerId:row.actor,
+      runId:row.run_id,worldProof:row.world_proof,issuedAt:row.issued_at,
+      expiresAt:row.expires_at,revoked:row.revoked!==0,offline:false,verified:true,
+      digest:row.digest,hmac:row.hmac,
+    }
+    const res=verifyAchievementClaim(record,{getProof:id=>id===record.proofId?record:null,secretKey:this.achievementSecret},{nowMs:now})
+    return res.valid?res.badge:null
+  }
+  hasAchievement(actor,achievementId,now=Date.now()){
+    if(!address(actor)||!Object.hasOwn(ACHIEVEMENT_CATALOG,achievementId))return false
+    const [row]=this.sql.exec('SELECT * FROM achievements WHERE actor=? AND achievement_id=?',actor,achievementId)
+    return Boolean(this._verifyAchievementRow(row,now))
+  }
+  listAchievements(actor,now=Date.now()){
+    if(!address(actor))return []
+    const rows=[...this.sql.exec('SELECT * FROM achievements WHERE actor=? AND revoked=0 ORDER BY issued_at',actor)]
+    return rows.map(r=>this._verifyAchievementRow(r,now)).filter(Boolean)
+  }
+  _syncBadge(a,now){
+    const p=a.player
+    if(!p?.badge)return false
+    if(a.user===p.id){
+      const [row]=this.sql.exec('SELECT * FROM achievements WHERE actor=? AND achievement_id=?',a.user,p.badge.id)
+      const live=this._verifyAchievementRow(row,now)
+      if(live){
+        const changed=live.proofId!==p.badge.proofId||live.expiresAt!==p.badge.expiresAt
+        p.badge=live
+        return changed
+      }
+    }
+    delete p.badge
+    return true
+  }
+  _entitlementContext(owner,now=Date.now(),remoteFriends=null,remoteEnt=null){
+    return {
+      coinBalance:actor=>remoteEnt!==null?Number(remoteEnt.coins??0):this.coinBalance(actor),
+      hasAchievement:(actor,id)=>remoteEnt!==null?remoteEnt.achievements?.[id]===true:this.hasAchievement(actor,id,now),
+      hasTitle:(actor,title)=>remoteEnt!==null?remoteEnt.titles?.[title]===true:this.hasTitle(actor,title),
+      isGroupMember:(groupId,actor)=>{
+        if(groupId!=='friends')return false
+        if(remoteFriends!==null)return remoteFriends
+        return this.friends.isMutualFriend(owner,actor)
+      },
+    }
+  }
+  async _callFriends(op,actor,body={}){
+    const hub=this.env.SUPER_WORLD.get(this.env.SUPER_WORLD.idFromName('friends-v1'))
+    const headers=new Headers({'content-type':'application/json'})
+    if(actor)headers.set('X-Super-Actor',actor)
+    const res=await hub.fetch(new Request('https://super.internal/friends/'+op,{
+      method:'POST',headers,body:JSON.stringify(body),
+    }))
+    if(!res.ok)return {error:'Friends unavailable.'}
+    return await res.json()
+  }
+  async _checkRemoteFriend(owner,actor){
+    if(!this.env?.SUPER_WORLD)return this.friends.isMutualFriend(owner,actor)
+    try{
+      const data=await this._callFriends('is_member',null,{owner,peer:actor})
+      return data?.member===true
+    }catch{return false}
+  }
+  async _fetchRemoteEntitlements(policy,actor){
+    const reqAch=Array.isArray(policy?.requiredAchievements)?policy.requiredAchievements:[]
+    const reqTitles=Array.isArray(policy?.requiredTitles)?policy.requiredTitles:[]
+    const needsEnt=(policy?.minCoins>0)||reqAch.length>0||reqTitles.length>0
+    if(!needsEnt||!this.env?.SUPER_WORLD)return null
+    try{
+      const hub=this.env.SUPER_WORLD.get(this.env.SUPER_WORLD.idFromName('official-v1'))
+      const res=await hub.fetch(new Request('https://super.internal/entitlements',{
+        method:'POST',headers:{'content-type':'application/json'},
+        body:JSON.stringify({actor,requiredAchievements:reqAch,requiredTitles:reqTitles}),
+      }))
+      if(!res.ok)return {coins:0,achievements:{},titles:{}}
+      const data=await res.json()
+      return {
+        coins:Number.isFinite(Number(data?.coins))?Number(data.coins):0,
+        achievements:data?.achievements&&typeof data.achievements==='object'?data.achievements:{},
+        titles:data?.titles&&typeof data.titles==='object'?data.titles:{},
+      }
+    }catch{return {coins:0,achievements:{},titles:{}}}
+  }
+  async _entitlementsRoute(request){
+    let parsed
+    try{parsed=new URL(request.url)}catch{return new Response('Place unavailable',{status:403})}
+    if(parsed.origin!=='https://super.internal')return new Response('Place unavailable',{status:403})
+    let body={}
+    try{
+      const raw=await request.json()
+      if(raw&&typeof raw==='object'&&!Array.isArray(raw))body=raw
+    }catch{}
+    const actor=body.actor
+    if(!address(actor))return new Response('Place unavailable',{status:403})
+    const now=Date.now()
+    const coins=this.coinBalance(actor)
+    const achievements={}
+    if(Array.isArray(body.requiredAchievements)){
+      for(const id of body.requiredAchievements.slice(0,8)){
+        if(typeof id==='string')achievements[id]=this.hasAchievement(actor,id,now)
+      }
+    }
+    const titles={}
+    if(Array.isArray(body.requiredTitles)){
+      for(const t of body.requiredTitles.slice(0,8)){
+        if(typeof t==='string')titles[t]=this.hasTitle(actor,t)
+      }
+    }
+    return Response.json({coins,achievements,titles})
+  }
+  _rollbackGuard(){
+    this.sql.exec('CREATE TABLE IF NOT EXISTS place_rollback_guard(id INTEGER PRIMARY KEY CHECK(id=1), token TEXT NOT NULL, at INTEGER NOT NULL)')
+    return [...this.sql.exec('SELECT token, at FROM place_rollback_guard WHERE id=1')][0]??null
+  }
+  _evictAllForRollback(at=Date.now()){
+    const targets=new Set(this.ctx.getWebSockets())
+    const commits=this.commits
+    if(commits){
+      this.commits=null
+      clearTimeout(commits.timer)
+      for(const ws of commits.moves.keys())targets.add(ws)
+      commits.moves.clear()
+    }
+    const frame=this.frame
+    if(frame){
+      this.frame=null
+      clearTimeout(frame.timer)
+      frame.players.length=0
+    }
+    for(const ws of targets){
+      try{ws.serializeAttachment({denied:true,tokens:0,at})}catch{}
+      try{ws.close(4004,'place_rollback')}catch{}
+    }
+  }
+  async _checkRegistered(place,actor){
+    if(!this.env?.SUPER_WORLD)return {ok:true,independent:false}
+    try{
+      const hub=this.env.SUPER_WORLD.get(this.env.SUPER_WORLD.idFromName('places-v1'))
+      const res=await hub.fetch(new Request('https://super.internal/registered',{
+        method:'POST',
+        headers:{'X-Super-Place':place,'X-Super-Actor':actor,'X-Super-Check-Only':'1'},
+      }))
+      return {
+        ok:res.status===204,
+        independent:res.status===204&&res.headers.get('X-Super-Independent')==='1',
+      }
+    }catch{return {ok:false,independent:false}}
+  }
+  async _verifyRegistered(place,actor){
+    return (await this._checkRegistered(place,actor)).ok
+  }
+  async _tryClearStaleRollbackGuard(place,actor){
+    const guard=this._rollbackGuard()
+    if(!guard)return true
+    if(!this.env?.SUPER_WORLD)return false
+    const check=await this._checkRegistered(place,actor)
+    if(!check.independent)return false
+    this.ctx.storage.transactionSync(()=>{
+      this.sql.exec('DELETE FROM place_rollback_guard WHERE id=1 AND token=?',guard.token)
+    })
+    return !this._rollbackGuard()
+  }
+  _pendingTransferCommitBackoff(attempts){
+    return Math.min(60_000,1000*2**Math.min(Math.max(0,attempts),6))
+  }
+  _ensurePendingTransferCommitSchema(){
+    this.sql.exec('CREATE TABLE IF NOT EXISTS pending_transfer_commit(id INTEGER PRIMARY KEY CHECK(id=1), from_owner TEXT NOT NULL, to_owner TEXT NOT NULL, token TEXT NOT NULL, at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0)')
+    const cols=new Set([...this.sql.exec('PRAGMA table_info(pending_transfer_commit)')].map(c=>c.name))
+    if(!cols.has('attempts'))this.sql.exec('ALTER TABLE pending_transfer_commit ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0')
+  }
+  _pendingTransferCommit(){
+    this._ensurePendingTransferCommitSchema()
+    return [...this.sql.exec('SELECT from_owner, to_owner, token, at, attempts FROM pending_transfer_commit WHERE id=1')][0]??null
+  }
+  async _flushPendingTransferCommit({scheduleAlarm=true}={}){
+    if(this._pendingCommitFlight)return this._pendingCommitFlight
+    const task=(async()=>{
+      const row=this._pendingTransferCommit()
+      if(!row)return true
+      if(this.env?.SUPER_WORLD){
+        for(let attempt=0;attempt<2;attempt++){
+          try{
+            const hub=this.env.SUPER_WORLD.get(this.env.SUPER_WORLD.idFromName('places-v1'))
+            const commitRes=await hub.fetch(new Request('https://super.internal/transfer/commit',{
+              method:'POST',
+              headers:{
+                'X-Super-Place':row.from_owner,
+                'X-Super-Actor':row.from_owner,
+                'X-Super-Target':row.to_owner,
+                'X-Super-Transfer-Token':row.token,
+              },
+            }))
+            let commitBody=null
+            if(isJsonResponse(commitRes)){
+              try{commitBody=await commitRes.json()}catch{}
+            }
+            if(commitRes.status===200&&commitBody?.status==='committed'&&commitBody?.from===row.from_owner&&commitBody?.to===row.to_owner){
+              this.sql.exec('DELETE FROM pending_transfer_commit WHERE id=1 AND token=?',row.token)
+              return true
+            }
+          }catch{}
+        }
+      }
+      this.sql.exec('UPDATE pending_transfer_commit SET attempts=attempts+1 WHERE id=1 AND token=?',row.token)
+      const [updated]=this.sql.exec('SELECT attempts FROM pending_transfer_commit WHERE id=1 AND token=?',row.token)
+      if(scheduleAlarm&&updated){
+        const delayMs=this._pendingTransferCommitBackoff(Math.max(0,updated.attempts-1))
+        try{await this.ctx.storage.setAlarm?.(Date.now()+delayMs)}catch{}
+      }
+      return false
+    })()
+    this._pendingCommitFlight=task
+    try{return await task}finally{if(this._pendingCommitFlight===task)this._pendingCommitFlight=null}
+  }
+  async _importPlaceRoute(request){
+    let parsed
+    try{parsed=new URL(request.url)}catch{return new Response('Place unavailable',{status:403})}
+    if(parsed.origin!=='https://super.internal')return new Response('Place unavailable',{status:403})
+    const owner=request.headers.get('X-Super-Place')
+    const actor=request.headers.get('X-Super-Actor')
+    if(!address(owner)||!address(actor)||actor===owner)return new Response('Place unavailable',{status:403})
+    let body={}
+    try{
+      const raw=await request.json()
+      if(raw&&typeof raw==='object'&&!Array.isArray(raw))body=raw
+    }catch{}
+    const policy=body.policy
+    if(!policy||typeof policy!=='object'||Array.isArray(policy)||policy.owner!==owner)
+      return new Response('Invalid policy',{status:400})
+    const validToken=typeof body.transferToken==='string'&&TRANSFER_TOKEN_RE.test(body.transferToken)
+    return this.ctx.storage.transactionSync(()=>{
+      const existing=loadPlace(this.sql,owner)
+      if(existing.rev>0||existing.status==='transferred')return new Response('Place already initialized',{status:409})
+      const guard=this._rollbackGuard()
+      if(guard){
+        if(!validToken||body.transferToken===guard.token)
+          return new Response('Place rollback in progress',{status:409})
+        this.sql.exec('DELETE FROM place_rollback_guard WHERE id=1')
+      }
+      const imported={
+        owner,
+        name:typeof policy.name==='string'&&policy.name.trim()?policy.name.trim().slice(0,40):'Side room',
+        public:policy.public===true,
+        allow:Array.isArray(policy.allow)?policy.allow.filter(id=>address(id)&&id!==owner).slice(0,64):[],
+        block:Array.isArray(policy.block)?policy.block.filter(id=>address(id)&&id!==owner).slice(0,64):[],
+        epoch:(Number.isInteger(policy.epoch)?policy.epoch:0)+1,
+        hash:null,
+        pwEpoch:Number.isInteger(policy.pwEpoch)?policy.pwEpoch:0,
+        ...(typeof policy.passwordHash==='string'&&/^[a-f0-9]{64}$/.test(policy.passwordHash)?{passwordHash:policy.passwordHash}:{}),
+        ...(typeof policy.groupId==='string'&&/^[a-z0-9_-]{1,32}$/.test(policy.groupId)?{groupId:policy.groupId}:{}),
+        ...(Number.isSafeInteger(policy.minCoins)&&policy.minCoins>0?{minCoins:policy.minCoins}:{}),
+        ...(Array.isArray(policy.requiredAchievements)?{requiredAchievements:policy.requiredAchievements.filter(id=>typeof id==='string').slice(0,8)}:{}),
+        ...(Array.isArray(policy.requiredTitles)?{requiredTitles:policy.requiredTitles.filter(t=>typeof t==='string').slice(0,8)}:{}),
+        ...(validToken?{transferToken:body.transferToken}:{}),
+        status:'active',
+        rev:Math.max(1,Number.isSafeInteger(policy.rev)?policy.rev:1),
+      }
+      this.sql.exec('INSERT OR REPLACE INTO place_settings VALUES(1,?)',JSON.stringify(imported))
+      this.record(actor,'place',{op:'transfer_in',from:actor,rev:imported.rev})
+      return Response.json({status:'imported',owner,rev:imported.rev})
+    })
+  }
+  async _importRollbackRoute(request){
+    let parsed
+    try{parsed=new URL(request.url)}catch{return new Response('Place unavailable',{status:403})}
+    if(parsed.origin!=='https://super.internal')return new Response('Place unavailable',{status:403})
+    const owner=request.headers.get('X-Super-Place')
+    const actor=request.headers.get('X-Super-Actor')
+    if(!address(owner)||!address(actor)||actor===owner)return new Response('Place unavailable',{status:403})
+    let body
+    try{
+      const raw=await request.json()
+      if(!raw||typeof raw!=='object'||Array.isArray(raw))return new Response('Invalid JSON object',{status:400})
+      body=raw
+    }catch{return new Response('Invalid JSON',{status:400})}
+    if(typeof body.transferToken!=='string'||!TRANSFER_TOKEN_RE.test(body.transferToken))
+      return new Response('Invalid token',{status:400})
+    return this.ctx.storage.transactionSync(()=>{
+      this.sql.exec('CREATE TABLE IF NOT EXISTS place_settings(id INTEGER PRIMARY KEY CHECK(id=1), policy TEXT NOT NULL)')
+      const [row]=this.sql.exec('SELECT policy FROM place_settings WHERE id=1')
+      if(!row)return Response.json({status:'absent',owner},{status:404})
+      const existing=JSON.parse(row.policy)
+      if(existing.owner!==owner||existing.transferToken!==body.transferToken||existing.rev!==body.rev||existing.status!=='active')
+        return Response.json({status:'modified',owner},{status:409})
+      const at=Date.now()
+      this.sql.exec('DELETE FROM place_settings WHERE id=1')
+      this.sql.exec('CREATE TABLE IF NOT EXISTS place_rollback_guard(id INTEGER PRIMARY KEY CHECK(id=1), token TEXT NOT NULL, at INTEGER NOT NULL)')
+      this.sql.exec('INSERT OR REPLACE INTO place_rollback_guard(id,token,at) VALUES(1,?,?)',body.transferToken,at)
+      this.record(actor,'place',{op:'transfer_rollback',from:actor,rev:existing.rev})
+      this._evictAllForRollback(at)
+      return Response.json({status:'rolled_back',owner})
+    })
+  }
+  async _finalizeRollbackRoute(request){
+    let parsed
+    try{parsed=new URL(request.url)}catch{return new Response('Place unavailable',{status:403})}
+    if(parsed.origin!=='https://super.internal')return new Response('Place unavailable',{status:403})
+    const owner=request.headers.get('X-Super-Place')
+    const actor=request.headers.get('X-Super-Actor')
+    if(!address(owner)||!address(actor)||actor===owner)return new Response('Place unavailable',{status:403})
+    const token=request.headers.get('X-Super-Transfer-Token')
+    if(typeof token!=='string'||!TRANSFER_TOKEN_RE.test(token))
+      return new Response('Invalid token',{status:400})
+    return this.ctx.storage.transactionSync(()=>{
+      const guard=this._rollbackGuard()
+      if(!guard)return Response.json({status:'absent',owner},{status:404})
+      if(guard.token!==token)return Response.json({status:'token_mismatch',owner},{status:409})
+      this.sql.exec('DELETE FROM place_rollback_guard WHERE id=1')
+      this._evictAllForRollback(Date.now())
+      return Response.json({status:'finalized',owner})
+    })
+  }
+  activeMoverCount(now,actorId){
+    if(!this.recentMovers)this.recentMovers=new Map()
+    for(const [id,at] of this.recentMovers){
+      if(now-at>ACTIVE_MOVER_WINDOW_MS)this.recentMovers.delete(id)
+    }
+    if(actorId!==undefined)this.recentMovers.set(actorId,now)
+    return this.recentMovers.size
+  }
+  liveState(withSync=false){
+    const out={}
+    for(const [k,v] of Object.entries(this.state))out[k]=withSync?{rev:v.rev,value:v.value,syncState:'live'}:{rev:v.rev,value:v.value}
+    return out
   }
   async fetch(request) {
-    if(request.method==='POST')return directory(this.sql,request)
+    if(request.method==='POST'){
+      let pathname=''
+      try{pathname=new URL(request.url).pathname}catch{return new Response('Place unavailable',{status:403})}
+      if(pathname.startsWith('/friends/'))return friendsRoute(this.sql,request,Date.now(),this.ctx.storage)
+      if(pathname==='/entitlements')return this._entitlementsRoute(request)
+      if(pathname==='/place/import')return this._importPlaceRoute(request)
+      if(pathname==='/place/import/rollback')return this._importRollbackRoute(request)
+      if(pathname==='/place/import/finalize_rollback')return this._finalizeRollbackRoute(request)
+      if(['/registered','/delete','/deactivate','/restore','/transfer','/transfer/commit','/transfer/rollback','/quota','/lookup'].includes(pathname))
+        return this.ctx.storage.transactionSync(()=>directory(this.sql,request,{quota:this.env?.PLACE_DIRECTORY_QUOTA}))
+      return new Response('Place unavailable',{status:403})
+    }
     this.flushPoses()
     const place=request.headers.get('X-Super-Place'),user=request.headers.get('X-Super-Actor')
     if(place!==null&&(!address(place)||!address(user)))return new Response('Unavailable',{status:403})
@@ -287,22 +848,57 @@ export class SuperWorld {
     return new Response(null,{status:101,webSocket:client})
   }
   async alarm() {
-    this.flushPoses()
-    const now=Date.now()
-    for(const ws of this.ctx.getWebSockets()) {
-      const a=ws.deserializeAttachment()
-      if(expired(a,now))ws.close(4003,'Renew session')
-      else if(now-a.at>(a.player?90000:15000)) ws.close(1001,'idle')
+    let due=null,shopDue=null,safetyDue=null,bodyErr=null,hasBodyErr=false
+    try{
+      try{this.flushPoses()}catch(err){bodyErr=err;hasBodyErr=true}
+      await this._flushPendingTransferCommit({scheduleAlarm:false})
+      const now=Date.now()
+      for(const ws of this.ctx.getWebSockets()) {
+        let a
+        try{a=ws.deserializeAttachment()}catch{continue}
+        if(!a)continue
+        if(expired(a,now)){try{ws.close(4003,'Renew session')}catch{}}
+        else if(now-a.at>(a.player?90000:15000)){try{ws.close(1001,'idle')}catch{}}
+      }
+      due=this.postcards.expire(now)
+      shopDue=this.shop.expire(now)
+      safetyDue=this.safety.expire(now)
+      if(hasBodyErr)throw bodyErr
+    }catch(err){
+      if(!hasBodyErr){bodyErr=err;hasBodyErr=true}
+      throw bodyErr
+    }finally{
+      const now=Date.now()
+      let pending=null,pendingErr=null,hasPendingErr=false
+      try{pending=this._pendingTransferCommit()}catch(err){pendingErr=err;hasPendingErr=true}
+      const pendingDue=pending?now+this._pendingTransferCommitBackoff(Math.max(0,pending.attempts-1)):
+        (hasPendingErr?now+1000:Infinity)
+      let hasSockets=false
+      try{hasSockets=this.ctx.getWebSockets().length>0}catch{}
+      const next=Math.min(
+        due??Infinity,
+        safetyDue??Infinity,
+        shopDue??Infinity,
+        pendingDue,
+        hasSockets?now+30000:Infinity
+      )
+      if(Number.isFinite(next))try{await this.ctx.storage.setAlarm?.(next)}catch{}
+      if(hasPendingErr&&!hasBodyErr)throw pendingErr
     }
-    const due=this.postcards.expire(now)
-    const next=Math.min(due??Infinity,this.safety.expire(now)??Infinity,this.ctx.getWebSockets().length?now+30000:Infinity)
-    if(Number.isFinite(next))await this.ctx.storage.setAlarm(next)
   }
   others(ws) {
     return this.ctx.getWebSockets().filter(s=>s!==ws&&s.readyState===1)
   }
-  people(ws) {
-    return this.others(ws).map(s=>presence(s.deserializeAttachment())).filter(Boolean)
+  people(ws,interest=null,withSync=false) {
+    const out=[]
+    for(const s of this.others(ws)){
+      let a
+      try{a=s.deserializeAttachment()}catch{continue}
+      if(!a?.player)continue
+      if(interest&&!matchesInterest(interest,'pose',{pos:a.player}))continue
+      out.push(presence(a,withSync))
+    }
+    return out
   }
   // The live attachment owns the seat, so closing or evicting the socket
   // releases it even across hibernation. No extra scan on ordinary movement.
@@ -327,31 +923,110 @@ export class SuperWorld {
     }
     return ''
   }
-  publish(packet,except,excluded) {
+  publish(packet,except,excluded,meta=null) {
     this.flushPoses()
     const data=JSON.stringify(packet)
+    let stamped
     for(const s of this.others(except)) {
       try {
-        const p=s.deserializeAttachment().player
-        if(p&&!excluded?.has(p.id))s.send(data)
+        const a=s.deserializeAttachment()
+        const p=a.player
+        if(!p||excluded?.has(p.id))continue
+        if(meta&&a.interest&&!matchesInterest(a.interest,packet.type,meta))continue
+        if(packet.type==='pose'&&a.syncState===1){
+          stamped??=JSON.stringify({...packet,player:stampPose(packet.player)})
+          s.send(stamped)
+        }else s.send(data)
       } catch { /* peer closed */ }
     }
   }
-  // Only ordinary, accepted movement can wait for a frame. Hold no sockets or
-  // session cache across hibernation. The live timer keeps this instance awake
-  // until delivery, and each frame owns its callback even after an early drain.
-  queuePose(ws,player) {
+  publishEdit(packet,except,meta=null) {
+    this.flushPoses()
+    let raw,stamped
+    for(const s of this.others(except)) {
+      try {
+        const a=s.deserializeAttachment()
+        if(!a?.player)continue
+        if(meta&&a.interest&&!matchesInterest(a.interest,'edit',meta))continue
+        if(a.syncState===1){
+          stamped??=JSON.stringify({...packet,syncState:'live'})
+          s.send(stamped)
+        }else{
+          raw??=JSON.stringify(packet)
+          s.send(raw)
+        }
+      } catch { /* peer closed */ }
+    }
+  }
+  // Emit a list of motion updates while preserving hi.batch=1 ({type:'poses'})
+  // and hi.syncState=1 negotiation with zero wire bloat for legacy clients.
+  _emitPoses(players){
+    if(!players.length)return
+    const only=players.every(p=>p.id===players[0].id)?players[0].id:null
+    let encodedRaw,encodedSync,legacyRaw,legacySync
+    const byGroup=new Map()
+    for(const ws of this.ctx.getWebSockets()) {
+      if(ws.readyState!==1)continue
+      try {
+        const a=ws.deserializeAttachment()
+        if(!a?.player||only===a.player.id)continue
+        const wantSync=a.syncState===1
+        if(a.batch===1) {
+          if(!a.interest){
+            if(wantSync){
+              encodedSync??=JSON.stringify({type:'poses',players:players.map(stampPose)})
+              ws.send(encodedSync)
+            }else{
+              encodedRaw??=JSON.stringify({type:'poses',players})
+              ws.send(encodedRaw)
+            }
+          }else{
+            const sig=(wantSync?'1:':'0:')+JSON.stringify(a.interest)
+            let group=byGroup.get(sig)
+            if(!group){
+              const filtered=players.filter(q=>matchesInterest(a.interest,'pose',{pos:q,topic:'pose'}))
+              const single=filtered.length&&filtered.every(q=>q.id===filtered[0].id)?filtered[0].id:null
+              const out=wantSync?filtered.map(stampPose):filtered
+              group={data:filtered.length?JSON.stringify({type:'poses',players:out}):null,single}
+              byGroup.set(sig,group)
+            }
+            if(group.data&&group.single!==a.player.id)ws.send(group.data)
+          }
+        } else {
+          const table=wantSync
+            ?(legacySync??=players.map(p=>JSON.stringify({type:'pose',player:stampPose(p)})))
+            :(legacyRaw??=players.map(player=>JSON.stringify({type:'pose',player})))
+          for(let i=0;i<players.length;i++){
+            const q=players[i]
+            if(q.id===a.player.id)continue
+            if(a.interest&&!matchesInterest(a.interest,'pose',{pos:q,topic:'pose'}))continue
+            ws.send(table[i])
+          }
+        }
+      } catch { /* One lost connection must not prevent peer delivery. */ }
+    }
+  }
+  // Only ordinary, accepted movement can wait for a frame. Sparse rooms (< 4
+  // active movers inside ACTIVE_MOVER_WINDOW_MS) publish immediately with zero
+  // timer wait; crowded bursts coalesce over an adaptive 2–5 ms window.
+  queuePose(ws,player,fromCommit=false) {
+    const snap={...player}
+    const active=this.activeMoverCount(Date.now(),snap.id)
     if(!this.frame) {
-      if(this.ctx.getWebSockets().length<FRAME_MIN_SOCKETS)
-        return this.publish({type:'pose',player},ws)
+      const sockets=this.ctx.getWebSockets().length
+      if(sockets<FRAME_MIN_SOCKETS||active<ACTIVE_MOVER_THRESHOLD)
+        return this._emitPoses([snap])
+      const targetMs=active>=32?FRAME_MS:ADAPTIVE_FRAME_MIN_MS
+      const ms=fromCommit?Math.max(0,targetMs-COMMIT_MS):targetMs
+      if(fromCommit&&ms===0)return this._emitPoses([snap])
       const frame=this.frame={players:[]}
       frame.timer=setTimeout(()=>{
         if(this.frame===frame)this.flushPoses()
-      },FRAME_MS)
+      },ms)
     }
     // All profile fields are bounded primitives. Preserve repeated poses by
     // the same author and their exact order, including non-moving emotes.
-    this.frame.players.push({...player})
+    this.frame.players.push(snap)
     if(this.frame.players.length>=LIMIT)this.flushPoses()
   }
   flushPoses() {
@@ -360,24 +1035,7 @@ export class SuperWorld {
     if(!frame)return
     this.frame=null
     clearTimeout(frame.timer)
-    const {players}=frame
-    const only=players.every(p=>p.id===players[0].id)?players[0].id:null
-    let encoded,legacy
-    for(const ws of this.ctx.getWebSockets()) {
-      if(ws.readyState!==1)continue
-      try {
-        const a=ws.deserializeAttachment()
-        if(!a?.player||only===a.player.id)continue
-        if(a.batch===1) {
-          encoded??=JSON.stringify({type:'poses',players})
-          ws.send(encoded)
-        } else {
-          legacy??=players.map(player=>JSON.stringify({type:'pose',player}))
-          for(let i=0;i<players.length;i++)
-            if(players[i].id!==a.player.id)ws.send(legacy[i])
-        }
-      } catch { /* One lost connection must not prevent peer delivery. */ }
-    }
+    this._emitPoses(frame.players)
   }
   record(actor,kind,payload) {
     const [{seq}]=[...this.sql.exec('INSERT INTO events(at,actor,kind,payload) VALUES(?,?,?,?) RETURNING seq',
@@ -391,17 +1049,20 @@ export class SuperWorld {
       this.sql.exec('DELETE FROM anchors WHERE id IN (SELECT id FROM anchors WHERE updated<? LIMIT 512)',Date.now()-30*86400000)
     }
   }
-  // Experimental, separately negotiated. One validated movement per socket.
-  // A second message from that socket observes its committed predecessor.
+  // Experimental, separately negotiated (hi.commit=1). Bypass grouping when
+  // fewer than ACTIVE_MOVER_THRESHOLD distinct movers are active so single-mover
+  // latency stays immediate without adding COMMIT_MS.
   queueCommit(ws,a,data) {
+    const active=this.activeMoverCount(Date.now(),a.player.id)
     if(!this.commits) {
-      if(this.ctx.getWebSockets().length<FRAME_MIN_SOCKETS)return false
+      const sockets=this.ctx.getWebSockets().length
+      if(sockets<FRAME_MIN_SOCKETS||active<ACTIVE_MOVER_THRESHOLD)return false
       const group=this.commits={moves:new Map()}
       group.timer=setTimeout(()=>{
         if(this.commits===group)this.commitPoses()
       },COMMIT_MS)
     }
-    this.commits.moves.set(ws,{a,payload:JSON.stringify(data)})
+    this.commits.moves.set(ws,{a,payload:JSON.stringify(data),catchUp:data.catchUp===true})
     if(this.commits.moves.size>=COMMIT_LIMIT)this.commitPoses()
     return true
   }
@@ -410,14 +1071,22 @@ export class SuperWorld {
     if(!group)return
     this.commits=null
     clearTimeout(group.timer)
+    const live=[]
+    for(const [ws,entry] of group.moves){
+      let cur
+      try{cur=ws.deserializeAttachment()}catch{continue}
+      if(!cur?.player||cur.denied||ws.readyState!==1)continue
+      live.push([ws,entry])
+    }
+    if(!live.length)return
     // Each statement has <=80 bound parameters, with no interpolated inputs.
     const events=[],anchors=[]
-    for(const {a,payload} of group.moves.values()) {
+    for(const [,{a,payload}] of live) {
       const {id,x,y}=a.player
       events.push(a.time,id,'pose',payload)
       anchors.push(id,x,y,a.n,a.time)
     }
-    const rows=shape=>Array(group.moves.size).fill(shape).join(',')
+    const rows=shape=>Array(live.length).fill(shape).join(',')
     try {
       this.ctx.storage.transactionSync(()=>{
         const ids=[...this.sql.exec('INSERT INTO events(at,actor,kind,payload) VALUES '+
@@ -428,15 +1097,40 @@ export class SuperWorld {
     } catch(error) {
       // None of these local traces was accepted. A reconnect replays against
       // the last good anchor. Never acknowledge a failed storage transaction.
-      for(const ws of group.moves.keys())try{ws.close(1011,'Commit failed')}catch{}
+      for(const [ws] of live)try{ws.close(1011,'Commit failed')}catch{}
       throw error
     }
-    for(const [ws,{a}] of group.moves) {
+    const now=Date.now()
+    const players=[]
+    let maxActive=this.activeMoverCount(now)
+    for(const [ws,{a,catchUp}] of live) {
+      let cur
+      try{cur=ws.deserializeAttachment()}catch{continue}
+      if(!cur?.player||cur.denied||ws.readyState!==1)continue
       try {ws.serializeAttachment(a)}
       catch {try{ws.close(1011,'Session failed')}catch{}}
-      this.queuePose(ws,a.player)
       if(ws.readyState===1)send(ws,{type:'ack',x:a.player.x,y:a.player.y,n:a.n})
+      players.push(catchUp?{...a.player,[bufferedPose]:true}:{...a.player})
+      const active=this.activeMoverCount(now,a.player.id)
+      if(active>maxActive)maxActive=active
     }
+    // Emit the entire committed batch together so ms===0 never explodes into N unbatched pose frames.
+    if(!players.length)return
+    if(!this.frame){
+      const sockets=this.ctx.getWebSockets().length
+      const targetMs=maxActive>=32?FRAME_MS:ADAPTIVE_FRAME_MIN_MS
+      const ms=Math.max(0,targetMs-COMMIT_MS)
+      if(sockets<FRAME_MIN_SOCKETS||maxActive<ACTIVE_MOVER_THRESHOLD||ms===0){
+        this._emitPoses(players)
+        return
+      }
+      const frame=this.frame={players:[]}
+      frame.timer=setTimeout(()=>{
+        if(this.frame===frame)this.flushPoses()
+      },ms)
+    }
+    this.frame.players.push(...players)
+    if(this.frame.players.length>=LIMIT)this.flushPoses()
   }
   save(ws,a,kind,data) {
     if(kind==='pose'&&a.commit===1&&this.queueCommit(ws,a,data))return
@@ -446,43 +1140,299 @@ export class SuperWorld {
       this.sql.exec('INSERT OR REPLACE INTO anchors VALUES(?,?,?,?,?)',p.id,p.x,p.y,a.n,a.time)
     })
     ws.serializeAttachment(a)
-    if(kind==='pose'&&a.batch===1)this.queuePose(ws,p)
-    else this.publish({type:'pose',player:presence(a),at:a.trip?Date.now():undefined},ws)
+    if(kind==='pose')this.queuePose(ws,data.catchUp?{...p,[bufferedPose]:true}:p)
+    else {
+      const proj=presence(a)
+      this.publish({type:'pose',player:proj,at:a.trip?Date.now():undefined},ws,undefined,{pos:proj,topic:kind==='trip'?'trip':'pose'})
+    }
     send(ws,{type:'ack',x:p.x,y:p.y,n:a.n})
   }
-  async administer(ws,a,m) {
+  administer(ws,a,m) {
+    const run=()=>this._administerSerial(ws,a,m)
+    const next=this._adminQueue.then(run,run)
+    this._adminQueue=next.catch(()=>{})
+    return next
+  }
+  async _administerSerial(ws,a,m) {
     if(!Number.isSafeInteger(m.request)||m.request<1)return
     const reply=data=>send(ws,{type:'place',request:m.request,...data})
+    const live=ws.deserializeAttachment()
+    if(ws.readyState!==1||!live?.player||live.denied)return
+    if(expired(live,Date.now()))return ws.close(4003,'Renew session')
+    a=live
     if(!a.place||a.user!==a.place||a.player.id!==a.user)return reply({error:'Owner only.'})
-    const rotation=m.op==='rotate'?await generate():undefined
-    this.flushPoses()
-    if(ws.readyState!==1||ws.deserializeAttachment().player?.id!==a.user)return
-    if(expired(a,Date.now()))return ws.close(4003,'Renew session')
-    // No awaits from the revision check through changed membership and replies.
-    const current=loadPlace(this.sql,a.place)
-    const result=this.ctx.storage.transactionSync(()=>{
-      const result=changePlace(this.sql,current,a.user,m,rotation)
-      if(result.next)this.record(a.user,'place',{op:m.op,rev:result.next.rev})
-      return result
-    })
+    const now=Date.now()
+    const rotation=m.op==='rotate'?await generate():
+      m.op==='setPassword'?{passwordHash:hashPassword(m.password)}:
+      {now}
+    if(this._rollbackGuard()){
+      const okGuard=await this._tryClearStaleRollbackGuard(a.place,a.user)
+      const postGuard=ws.deserializeAttachment()
+      if(ws.readyState!==1||!postGuard?.player||postGuard.denied)return
+      if(expired(postGuard,Date.now()))return ws.close(4003,'Renew session')
+      if(!okGuard)return reply({error:'Room rollback in progress.'})
+      a=postGuard
+    }
+    const current0=loadPlace(this.sql,a.place)
+    if(m.rev!==current0.rev)return reply({error:'Settings changed. Check the current settings.',place:visible(current0,a.user)})
+    if(current0.status==='transferred')return reply({error:'Transferred rooms cannot be modified.',place:visible(current0,a.user)})
+    if(current0.rev===0&&a.place&&this.env?.SUPER_WORLD){
+      const ok=await this._verifyRegistered(a.place,a.user)
+      const postReg=ws.deserializeAttachment()
+      if(ws.readyState!==1||!postReg?.player||postReg.denied)return
+      if(expired(postReg,Date.now()))return ws.close(4003,'Renew session')
+      if(this._rollbackGuard())return reply({error:'Room rollback in progress.'})
+      if(!ok){
+        reply({error:'This room transfer was rolled back. Please reconnect.'})
+        try{ws.serializeAttachment({denied:true,tokens:0,at:Date.now()})}catch{}
+        try{ws.close(4004,'place_rollback')}catch{}
+        return
+      }
+    }
+    let transferToken=null,dirTransferred=false,destAttempted=false,destPreCommitRefused=false,importedRev=current0.rev+1,rollbackError=null
+    const rollbackTransfer=async()=>{
+      let destCleared=!destAttempted||destPreCommitRefused
+      let destRolledBack=false
+      if(destAttempted&&!destPreCommitRefused&&transferToken){
+        try{
+          const dest=this.env.SUPER_WORLD.get(this.env.SUPER_WORLD.idFromName('place-v1:'+m.nextOwner))
+          const rbRes=await dest.fetch(new Request('https://super.internal/place/import/rollback',{
+            method:'POST',
+            headers:{'content-type':'application/json','X-Super-Place':m.nextOwner,'X-Super-Actor':a.user},
+            body:JSON.stringify({transferToken,rev:importedRev}),
+          }))
+          let rbBody=null
+          if(isJsonResponse(rbRes)){
+            try{rbBody=await rbRes.json()}catch{}
+          }
+          destRolledBack=rbRes.status===200&&rbBody?.status==='rolled_back'&&rbBody?.owner===m.nextOwner
+          destCleared=destRolledBack||(rbRes.status===404&&rbBody?.status==='absent'&&rbBody?.owner===m.nextOwner)
+        }catch{destCleared=false}
+      }
+      let hubCleared=!dirTransferred
+      if(dirTransferred&&destCleared){
+        try{
+          const hub=this.env.SUPER_WORLD.get(this.env.SUPER_WORLD.idFromName('places-v1'))
+          const hubRes=await hub.fetch(new Request('https://super.internal/transfer/rollback',{
+            method:'POST',
+            headers:{
+              'X-Super-Place':a.place,
+              'X-Super-Actor':a.user,
+              'X-Super-Target':m.nextOwner,
+              ...(transferToken?{'X-Super-Transfer-Token':transferToken}:{}),
+            },
+          }))
+          let hubBody=null
+          if(isJsonResponse(hubRes)){
+            try{hubBody=await hubRes.json()}catch{}
+          }
+          hubCleared=hubRes.status===200&&hubBody?.status==='rolled_back'&&hubBody?.from===a.place&&hubBody?.to===m.nextOwner
+        }catch{hubCleared=false}
+      }
+      let finalizeFailed=false
+      if(destRolledBack&&hubCleared&&transferToken){
+        let finalized=false
+        let retryCanBeAbsent=false
+        const dest=this.env.SUPER_WORLD.get(this.env.SUPER_WORLD.idFromName('place-v1:'+m.nextOwner))
+        for(let attempt=0;attempt<2;attempt++){
+          try{
+            const finRes=await dest.fetch(new Request('https://super.internal/place/import/finalize_rollback',{
+              method:'POST',
+              headers:{
+                'X-Super-Place':m.nextOwner,
+                'X-Super-Actor':a.user,
+                'X-Super-Transfer-Token':transferToken,
+              },
+            }))
+            let finBody=null
+            if(isJsonResponse(finRes)){
+              try{finBody=await finRes.json()}catch{}
+            }
+            if((finRes.status===200&&finBody?.status==='finalized'&&finBody?.owner===m.nextOwner)||
+              (attempt>0&&retryCanBeAbsent&&finRes.status===404&&finBody?.status==='absent'&&finBody?.owner===m.nextOwner)){
+              finalized=true
+              break
+            }
+            if(attempt===0&&finRes.status>=500)retryCanBeAbsent=true
+          }catch{
+            if(attempt===0)retryCanBeAbsent=true
+          }
+        }
+        finalizeFailed=!finalized
+      }
+      rollbackError=!destCleared?'Transfer rollback blocked: target room changed.':
+        (!hubCleared||finalizeFailed)?'Transfer rollback incomplete: reconciliation needed.':
+        null
+      return (!destAttempted||destCleared)&&hubCleared&&!finalizeFailed
+    }
+    // Perform cross-DO directory/migration and remote entitlement prefetches BEFORE
+    // entering the synchronous revision-check -> commit -> evict critical section.
+    if(this.env?.SUPER_WORLD&&['delete','deactivate','restore','transfer'].includes(m.op)){
+      if(m.op==='transfer'){
+        const extraKeys=Object.keys(m).some(k=>!['type','op','request','rev','nextOwner'].includes(k))
+        if(extraKeys||!address(m.nextOwner)||m.nextOwner===a.user)
+          return reply({error:'Invalid transfer owner.',place:visible(current0,a.user)})
+        if(current0.status&&current0.status!=='active')
+          return reply({error:'Only active rooms can be transferred.',place:visible(current0,a.user)})
+      }else if(Object.keys(m).some(k=>!['type','op','request','rev'].includes(k))){
+        return reply({error:'Invalid settings.',place:visible(current0,a.user)})
+      }else if(m.op==='deactivate'&&current0.status==='deleted'){
+        return reply({error:'Deleted rooms must be restored first.',place:visible(current0,a.user)})
+      }
+      let dirRes
+      try{
+        const hub=this.env.SUPER_WORLD.get(this.env.SUPER_WORLD.idFromName('places-v1'))
+        const headers=new Headers({'X-Super-Place':a.place,'X-Super-Actor':a.user})
+        if(m.op==='transfer'){
+          transferToken=crypto.randomUUID()
+          headers.set('X-Super-Target',m.nextOwner)
+          headers.set('X-Super-Transfer-Token',transferToken)
+        }
+        dirRes=await hub.fetch(new Request('https://super.internal/'+m.op,{method:'POST',headers}))
+      }catch{return reply({error:'Directory unavailable.',place:visible(current0,a.user)})}
+      if(!dirRes.ok){
+        const errText=dirRes.status===409?await dirRes.text().catch(()=>''):''
+        const msg=dirRes.status===409?(errText==='Place transfer in progress.'?errText:'Target already owns a place.'):
+          dirRes.status===404?'Place not found.':
+          'Directory unavailable.'
+        return reply({error:msg,place:visible(current0,a.user)})
+      }
+      if(m.op==='transfer'){
+        dirTransferred=true
+        destAttempted=true
+        let impRes
+        try{
+          const dest=this.env.SUPER_WORLD.get(this.env.SUPER_WORLD.idFromName('place-v1:'+m.nextOwner))
+          impRes=await dest.fetch(new Request('https://super.internal/place/import',{
+            method:'POST',
+            headers:{'content-type':'application/json','X-Super-Place':m.nextOwner,'X-Super-Actor':a.user},
+            body:JSON.stringify({
+              transferToken,
+              policy:{...current0,owner:m.nextOwner,rev:importedRev,status:'active',hash:null},
+            }),
+          }))
+        }catch{
+          const rbOk=await rollbackTransfer()
+          return reply({error:rbOk?'Transfer failed while migrating room.':rollbackError,place:visible(current0,a.user)})
+        }
+        if(!impRes.ok){
+          if(impRes.status===409)destPreCommitRefused=true
+          const rbOk=await rollbackTransfer()
+          return reply({error:rbOk?'Transfer failed while migrating room.':rollbackError,place:visible(current0,a.user)})
+        }
+      }
+    }
+    const skipPrefetch=['delete','deactivate','transfer'].includes(m.op)
+    const mergedPolicy={
+      groupId:m.op==='configure'&&Object.hasOwn(m,'groupId')?m.groupId:current0.groupId,
+      minCoins:m.op==='configure'&&Object.hasOwn(m,'minCoins')?m.minCoins:current0.minCoins,
+      requiredAchievements:m.op==='configure'&&Object.hasOwn(m,'requiredAchievements')?m.requiredAchievements:current0.requiredAchievements,
+      requiredTitles:m.op==='configure'&&Object.hasOwn(m,'requiredTitles')?m.requiredTitles:current0.requiredTitles,
+    }
+    const collectPeers=()=>this.env?.SUPER_WORLD
+      ?[...new Set(this.others(ws).map(s=>{try{return s.deserializeAttachment()}catch{return null}}).filter(att=>att?.player&&att.user!==a.place).map(att=>att.user))]
+      :[]
+    const remoteFriendMap=!skipPrefetch&&this.env?.SUPER_WORLD&&mergedPolicy.groupId==='friends'?new Map():null
+    const remoteEntMap=!skipPrefetch&&this.env?.SUPER_WORLD&&(mergedPolicy.minCoins>0||mergedPolicy.requiredAchievements?.length||mergedPolicy.requiredTitles?.length)?new Map():null
+    const prefetchPeers=async ids=>{
+      if(remoteFriendMap&&ids.length)await Promise.all(ids.map(async u=>{remoteFriendMap.set(u,await this._checkRemoteFriend(a.place,u))}))
+      if(remoteEntMap&&ids.length)await Promise.all(ids.map(async u=>{remoteEntMap.set(u,await this._fetchRemoteEntitlements(mergedPolicy,u))}))
+    }
+    if(remoteFriendMap||remoteEntMap){
+      await prefetchPeers(collectPeers())
+      // Re-prefetch once for any non-owner who completed hi during the first await.
+      const missing=collectPeers().filter(u=>(remoteFriendMap&&!remoteFriendMap.has(u))||(remoteEntMap&&!remoteEntMap.has(u)))
+      if(missing.length)await prefetchPeers(missing)
+    }
+
+    let current,result,rbTried=false
+    try{
+      this.flushPoses()
+      let liveAfter=null
+      try{liveAfter=ws.deserializeAttachment()}catch{}
+      if(ws.readyState!==1||!liveAfter||liveAfter.denied||liveAfter.player?.id!==a.user){
+        if(dirTransferred){rbTried=true;await rollbackTransfer()}
+        return
+      }
+      if(expired(a,Date.now())){
+        if(dirTransferred){rbTried=true;await rollbackTransfer()}
+        return ws.close(4003,'Renew session')
+      }
+      // No awaits from the revision check through changed membership and replies.
+      if(this._rollbackGuard()){
+        if(dirTransferred){rbTried=true;await rollbackTransfer()}
+        return reply({error:'Room rollback in progress.'})
+      }
+      current=loadPlace(this.sql,a.place)
+      result=this.ctx.storage.transactionSync(()=>{
+        if(this._rollbackGuard())return {error:'Room rollback in progress.'}
+        const res=changePlace(this.sql,current,a.user,m,rotation)
+        if(res.next){
+          this.record(a.user,'place',{op:m.op,rev:res.next.rev})
+          if(res.next.status==='transferred'&&dirTransferred&&transferToken&&this.env?.SUPER_WORLD){
+            this._ensurePendingTransferCommitSchema()
+            this.sql.exec('INSERT OR REPLACE INTO pending_transfer_commit(id,from_owner,to_owner,token,at,attempts) VALUES(1,?,?,?,?,0)',a.place,m.nextOwner,transferToken,Date.now())
+          }
+        }
+        return res
+      })
+    }catch(err){
+      if(dirTransferred&&!rbTried){try{await rollbackTransfer()}catch{}}
+      throw err
+    }
     const {next,invite,error}=result
-    if(error)return reply({error,place:visible(current,a.user)})
+    if(error){
+      if(dirTransferred){
+        const rbOk=await rollbackTransfer()
+        if(!rbOk)return reply({error:rollbackError,place:visible(current,a.user)})
+      }
+      return reply({error,place:visible(current,a.user)})
+    }
+    const pwChanged=(next.pwEpoch??0)!==(current.pwEpoch??0)
+    const reason=next.status==='transferred'?'place_transferred':
+      next.status==='deleted'?'place_deleted':
+      next.status==='inactive'?'place_inactive':
+      (m.op==='setPassword'||m.op==='clearPassword'||pwChanged)?'password_changed':'Place unavailable'
     const removed=[]
     for(const peer of this.others(ws)){
-      const member=peer.deserializeAttachment()
-      if(!member.player||permits(next,member.user,member.ticket))continue
+      let member
+      try{member=peer.deserializeAttachment()}catch{
+        try{peer.serializeAttachment({denied:true,tokens:0,at:Date.now()})}catch{}
+        try{peer.close(4004,reason||'Place unavailable')}catch{}
+        continue
+      }
+      if(!member?.player)continue
+      const rf=remoteFriendMap?remoteFriendMap.get(member.user)??false:null
+      const re=remoteEntMap?remoteEntMap.get(member.user)??{coins:0,achievements:{},titles:{}}:null
+      const ent={...this._entitlementContext(next.owner,Date.now(),rf,re),pwEpoch:member.pwEpoch??0}
+      if(permits(next,member.user,member.ticket,ent))continue
       // Remove authority first. Never depend on a delayed close handshake to
       // hide new chat, personal inboxes, movement or fixture updates.
-      peer.serializeAttachment({denied:true,tokens:0,at:Date.now()})
-      removed.push(member.player.id)
-      try {peer.close(4004,'Place unavailable')} catch { /* already closed */ }
+      try{peer.serializeAttachment({denied:true,tokens:0,at:Date.now()})}catch{ /* peer closing */ }
+      removed.push(member.player)
+      try {peer.close(4004,reason)} catch { /* already closed */ }
     }
-    for(const id of removed) {
-      this.record(id,'leave',{code:4004})
-      this.publish({type:'leave',id})
+    for(const mp of removed) {
+      this.record(mp.id,'leave',{code:4004})
+      this.publish({type:'leave',id:mp.id},undefined,undefined,{pos:mp,topic:'leave'})
     }
     this.publish({type:'place',place:visible(next,null)},ws)
-    reply({place:visible(next,a.user),invite})
+    if(next.status==='transferred'){
+      try{ws.serializeAttachment({denied:true,tokens:0,at:Date.now()})}catch{ /* socket closing */ }
+      let committed=true
+      if(dirTransferred&&transferToken&&this.env?.SUPER_WORLD){
+        committed=await this._flushPendingTransferCommit()
+      }
+      reply({
+        place:visible(next,a.user),
+        invite,
+        ...(next.transferredTo?{transferredTo:next.transferredTo}:{}),
+        ...(!committed?{pendingCommit:true}:{}),
+      })
+      try{ws.close(4004,'place_transferred')}catch{}
+    }else{
+      reply({place:visible(next,a.user),invite,...(next.transferredTo?{transferredTo:next.transferredTo}:{})})
+    }
   }
   async webSocketMessage(ws,raw) {
     if(typeof raw!=='string'||size(raw)>24576) return ws.close(1009,'size')
@@ -490,7 +1440,8 @@ export class SuperWorld {
     try { m=JSON.parse(raw) } catch { return ws.close(1007,'json') }
     if(m?.type!=='pose')this.flushPoses()
     else if(this.commits?.moves.has(ws))this.commitPoses()
-    const a=ws.deserializeAttachment(),now=Date.now()
+    let a=ws.deserializeAttachment()
+    const now=Date.now()
     if(a.denied)return ws.close(4004,'Place unavailable')
     // The first attachment's at is the upgrade time. Never slide this lease
     // on heartbeat, including for sockets opened before this migration.
@@ -499,11 +1450,17 @@ export class SuperWorld {
       if(expired(a,now))return ws.close(4003,'Renew session')
     }
     if(a.commit!==1)this.commitPoses()
-    if(!m||!charge(a,now,m.type==='chat'?10:m.type==='postcard'||m.type==='safety'||m.type==='place'?5:m.type==='edit'?4:1)) return ws.close(1008,'rate')
+    const cost=m?.type==='chat'?10:
+      m?.type==='postcard'||m?.type==='safety'||m?.type==='place'||m?.type==='shop'||m?.type==='friends'?5:
+      m?.type==='edit'?4:1
+    if(!m||!charge(a,now,cost)) return ws.close(1008,'rate')
     ws.serializeAttachment(a)
     if(m.type==='hi'&&!a.player&&typeof m.key==='string'&&/^[a-f0-9-]{36}$/.test(m.key)) {
       const id=a.user||'g-'+await digest('guest:'+m.key)
       const invite=a.place&&m.invite!==undefined?await proof(m.invite):null
+      const prePolicy=a.place?loadPlace(this.sql,a.place):null
+      const remoteFriend=prePolicy?.groupId==='friends'&&id!==a.place?await this._checkRemoteFriend(a.place,id):false
+      const remoteEnt=prePolicy&&id!==a.place?await this._fetchRemoteEntitlements(prePolicy,id):null
       // The digest may have yielded while other sockets were moving.
       this.flushPoses()
       const latest=ws.deserializeAttachment()
@@ -515,27 +1472,75 @@ export class SuperWorld {
       if(a.place) {
         if(m.place!==a.place||m.expected!==a.user||id!==a.user||expired(a,Date.now()))
           return ws.close(4004,'Place unavailable')
+        if(this._rollbackGuard()){
+          const okGuard=await this._tryClearStaleRollbackGuard(a.place,a.user)
+          this.flushPoses()
+          const postGuard=ws.deserializeAttachment()
+          if(ws.readyState!==1||!postGuard||postGuard.player||postGuard.denied)return
+          if(expired(postGuard,Date.now()))return ws.close(4003,'Renew session')
+          if(!okGuard){
+            if(m.reasons===1)send(ws,{type:'denied',reason:'place_rollback'})
+            return ws.close(4004,'place_rollback')
+          }
+          a=postGuard
+        }
         // Load after hashing. A rotation while this hello yielded wins.
-        const policy=loadPlace(this.sql,a.place)
-        a.ticket=admitted(policy,id,invite)
-        if(a.ticket===null)return ws.close(4004,'Place unavailable')
+        let policy=loadPlace(this.sql,a.place)
+        const hasRow=Boolean([...this.sql.exec('SELECT 1 FROM place_settings WHERE id=1')][0])
+        if(this.env?.SUPER_WORLD&&policy.rev===0&&!hasRow){
+          const ok=await this._verifyRegistered(a.place,a.user)
+          this.flushPoses()
+          const postReg=ws.deserializeAttachment()
+          if(ws.readyState!==1||!postReg||postReg.player||postReg.denied)return
+          if(expired(postReg,Date.now()))return ws.close(4003,'Renew session')
+          if(this._rollbackGuard()){
+            if(m.reasons===1)send(ws,{type:'denied',reason:'place_rollback'})
+            return ws.close(4004,'place_rollback')
+          }
+          if(!ok){
+            try{ws.serializeAttachment({denied:true,tokens:0,at:Date.now()})}catch{}
+            if(m.reasons===1)send(ws,{type:'denied',reason:'place_rollback'})
+            return ws.close(4004,'place_rollback')
+          }
+          policy=loadPlace(this.sql,a.place)
+        }
+        const needsEnt=(policy.minCoins>0)||policy.requiredAchievements?.length||policy.requiredTitles?.length
+        const safeEnt=remoteEnt!==null?remoteEnt:(this.env?.SUPER_WORLD&&needsEnt?{coins:0,achievements:{},titles:{}}:null)
+        const ent=this._entitlementContext(policy.owner,Date.now(),policy.groupId==='friends'?remoteFriend:null,safeEnt)
+        const decision=evaluateAccess(policy,id,{inviteHash:invite,password:m.password},ent)
+        if(!decision.allowed){
+          if(m.reasons===1)send(ws,{type:'denied',reason:decision.reason})
+          return ws.close(4004,m.reasons===1?decision.reason:'Place unavailable')
+        }
+        a.ticket=decision.ticket
+        a.pwEpoch=decision.pwEpoch??0
         place=visible(policy,id)
       } else if(m.place!==undefined||m.invite!==undefined)return ws.close(4004,'Place unavailable')
-      for(const other of this.others(ws)) if(other.deserializeAttachment().player?.id===id)
-        other.close(4001,'Another window joined')
+      if(m.interest!==undefined){
+        const parsed=parseInterest(m.interest)
+        if(parsed)a.interest=parsed
+      }
+      for(const other of this.others(ws)){
+        let oa
+        try{oa=other.deserializeAttachment()}catch{continue}
+        if(oa?.player?.id===id)try{other.close(4001,'Another window joined')}catch{}
+      }
       const [anchor]=this.sql.exec('SELECT * FROM anchors WHERE id=?',id)
       const {x,y,n,updated}=anchor&&!this.blocked(anchor)?anchor:{...home,n:0,updated:now}
       a.player={...profile(m,{x,y},this.controls),id,x,y,view:''}
       const refusal=this.claimSeat(ws,a.player,m,Date.now())
       if(m.batch===1)a.batch=1
       if(a.batch===1&&m.commit===1)a.commit=1
+      if(m.syncState===1)a.syncState=1
       a.n=n
       a.time=updated
       a.credit=500
       const stops=this.registry.restore(id,anchor,now)
       if(stops.rescue)a.rescue=true
       if(m.registry===1)a.registry=1
-      send(ws,{type:'welcome',player:a.player,n,state:this.state,people:this.people(ws),at:now,commit:a.commit,
+      send(ws,{type:'welcome',player:presence(a,a.syncState===1),n,state:this.liveState(a.syncState===1),
+        people:this.people(ws,a.interest??null,a.syncState===1),at:now,commit:a.commit,
+        ...(m.interest!==undefined?{interest:a.interest??null}:{}),
         place,blocks:this.safety.list(id,now),freight:a.registry===1?{actor:id,...stops}:undefined})
       this.save(ws,a,'join',a.player)
       if(refusal&&Number.isSafeInteger(m.seatRequest))
@@ -544,14 +1549,84 @@ export class SuperWorld {
     }
     const p=a.player
     if(!p||ws.readyState!==1) return ws.close(1008,'join')
+    if(m.type==='subscribe'){
+      const rawInterest=Object.hasOwn(m,'interest')
+        ? m.interest
+        : (Object.keys(m).some(k=>k==='rooms'||k==='aoi'||k==='topics')
+          ? {...(m.rooms!==undefined?{rooms:m.rooms}:{}),...(m.aoi!==undefined?{aoi:m.aoi}:{}),...(m.topics!==undefined?{topics:m.topics}:{})}
+          : null)
+      const next=parseInterest(rawInterest)
+      if(next===undefined)return send(ws,{type:'subscribed',error:'Invalid interest'})
+      if(next)a.interest=next
+      else delete a.interest
+      ws.serializeAttachment(a)
+      return send(ws,{type:'subscribed',interest:a.interest??null,people:this.people(ws,a.interest??null,a.syncState===1),at:now})
+    }
     if(m.type==='place')return this.administer(ws,a,m)
+    if(m.type==='shop')return this.shop.dispatch(ws,m,now)
+    if(m.type==='friends'){
+      if(!Number.isSafeInteger(m.request)||m.request<1)return
+      if(!a.user||a.user!==p.id)return send(ws,{type:'friends',request:m.request,error:'Sign in to manage friends.'})
+      let result
+      const ops=['request','accept','revoke','list','set_petname','list_petnames','export_petnames','import_petnames']
+      if(this.env?.SUPER_WORLD){
+        if(!ops.includes(m.op))return send(ws,{type:'friends',request:m.request,error:'Invalid friend request.'})
+        try{
+          result=await this._callFriends(m.op,a.user,{
+            peer:m.peer,cursor:m.cursor,limit:m.limit,pet:m.pet,jsonl:m.jsonl,
+          })
+        }catch{result={error:'Friends unavailable.'}}
+        if(ws.readyState!==1)return
+        return send(ws,{type:'friends',request:m.request,...result})
+      }
+      try{
+        result=this.ctx.storage.transactionSync(()=>{
+          if(m.op==='request')return this.friends.request(a.user,m.peer,now)
+          if(m.op==='accept')return this.friends.accept(a.user,m.peer,now)
+          if(m.op==='revoke')return this.friends.revoke(a.user,m.peer)
+          if(m.op==='list')return this.friends.list(a.user,{cursor:m.cursor,limit:m.limit})
+          if(m.op==='set_petname')return this.friends.setPetname(a.user,m.peer,m.pet,now)
+          if(m.op==='list_petnames')return this.friends.listPetnames(a.user,{cursor:m.cursor,limit:m.limit})
+          if(m.op==='export_petnames')return this.friends.exportPetnamesJsonl(a.user)
+          if(m.op==='import_petnames')return this.friends.importPetnamesJsonl(a.user,m.jsonl,now)
+          return {error:'Invalid friend request.'}
+        })
+      }catch{result={error:'Friends unavailable.'}}
+      return send(ws,{type:'friends',request:m.request,...result})
+    }
+    if(m.type==='achievements-list'){
+      if(!a.user||a.user!==p.id)return send(ws,{type:'achievements',items:[]})
+      return send(ws,{type:'achievements',items:this.listAchievements(a.user,now)})
+    }
+    if(m.type==='achievement-display'){
+      if(!a.user||a.user!==p.id)return send(ws,{type:'achievement-display',error:'Sign in to display achievements.'})
+      const id=typeof m.achievementId==='string'?m.achievementId:''
+      if(!id){
+        delete p.badge
+        ws.serializeAttachment(a)
+        this.publish({type:'pose',player:presence(a)},ws,undefined,{pos:p,topic:'pose'})
+        return send(ws,{type:'achievement-display',badge:null})
+      }
+      if(/pool/i.test(id)||!Object.hasOwn(ACHIEVEMENT_CATALOG,id))
+        return send(ws,{type:'achievement-display',error:'Achievement unavailable.'})
+      const [row]=this.sql.exec('SELECT * FROM achievements WHERE actor=? AND achievement_id=?',a.user,id)
+      const badge=this._verifyAchievementRow(row,now)
+      if(!badge)return send(ws,{type:'achievement-display',error:'Achievement not earned.'})
+      p.badge=badge
+      ws.serializeAttachment(a)
+      this.publish({type:'pose',player:presence(a)},ws,undefined,{pos:p,topic:'pose'})
+      return send(ws,{type:'achievement-display',badge})
+    }
     if(m.type==='freight') {
       if(!a.trip&&a.registry===1&&m.actor===p.id&&Number.isSafeInteger(m.request)) {
         let receipt
         this.ctx.storage.transactionSync(()=>{
           receipt=this.registry.register(p,m.point,m.target,now)
-          if(receipt)this.record(p.id,'freight',{x:m.point.x,y:m.point.y,
-            greeting:receipt.greeting,warning:receipt.warning})
+          if(receipt){
+            this.record(p.id,'freight',{x:m.point.x,y:m.point.y,
+              greeting:receipt.greeting,warning:receipt.warning})
+            if(a.user===p.id)this.issueAchievement(p.id,'warehouse_cartographer',{worldProof:`${m.point.x},${m.point.y}`,now})
+          }
         })
         if(receipt){
           if(a.rescue){delete a.rescue;ws.serializeAttachment(a)}
@@ -560,7 +1635,9 @@ export class SuperWorld {
       }
       return send(ws,{type:'freight',actor:p.id,request:m.request,error:'Move closer to the map'})
     }
-    if(m.type==='postcard')return this.postcards.dispatch(ws,m,now)
+    if(m.type==='postcard'){
+      return this.postcards.dispatch(ws,m,now)
+    }
     if(m.type==='safety'){
       if(!Number.isSafeInteger(m.request)||m.request<1)return
       let result
@@ -579,11 +1656,12 @@ export class SuperWorld {
       })
       if(a.rally){a.rally.eligible=false;ws.serializeAttachment(a)}
       this.state.rallyScores=board
-      this.publish({type:'edit',key:'rallyScores',...board})
+      this.publishEdit({type:'edit',key:'rallyScores',...board},undefined,{topic:'scores'})
       if(p.emote==='trophy') {
         p.emote=''
+        this._syncBadge(a,now)
         ws.serializeAttachment(a)
-        this.publish({type:'pose',player:p},ws)
+        this.publish({type:'pose',player:presence(a)},ws,undefined,{pos:p,topic:'pose'})
       }
       return send(ws,{type:'score-removed'})
     }
@@ -607,7 +1685,9 @@ export class SuperWorld {
         return send(ws,{type:'safety',notice:'Chat paused · wait or change the message'})
       const proof=crypto.randomUUID()
       const seq=this.record(p.id,'chat',{text,proof,alias:p.name})
-      this.publish({type:'chat',player:p,text,seq,proof},null,this.safety.excluded(p.id,now))
+      if(a.user===p.id&&roomName(p.x,p.y)==='Reception')this.issueAchievement(p.id,'reception_greeter',{worldProof:`chat:${seq}`,now})
+      if(this._syncBadge(a,now))ws.serializeAttachment(a)
+      this.publish({type:'chat',player:presence(a),text,seq,proof},null,this.safety.excluded(p.id,now),{pos:p,topic:'chat'})
       return
     }
     if(m.type==='edit') {
@@ -615,18 +1695,20 @@ export class SuperWorld {
       if(typeof k!=='string'||k.length>16||k in Object.prototype) return ws.close(1008,'key')
       const before=this.state[k]??{rev:0}
       const switchEdit=typeof m.value==='boolean'
+      // Always use unfiltered people() for occupancy checks so interest filters cannot hide bodies!
       const people=switchEdit?[p,...this.people(ws)]:[]
       const error=allowedEdit(k,m.value,m.rev,before.rev,people)||
         (switchEdit&&this.controls.check(k,m.value,p,people))
+      const editTag=a.syncState===1?{syncState:'live'}:{}
       if(!error&&k==='rally'&&!rallyTurn(before.value,m.value,p.id,now))
-        return send(ws,{type:'edit',key:k,...before,error:'Turn unavailable'})
-      if(error) return send(ws,{type:'edit',key:k,...before,error})
-      if(a.trip) return send(ws,{type:'edit',key:k,...before,error:'In transit'})
+        return send(ws,{type:'edit',key:k,...before,...editTag,error:'Turn unavailable'})
+      if(error) return send(ws,{type:'edit',key:k,...before,...editTag,error})
+      if(a.trip) return send(ws,{type:'edit',key:k,...before,...editTag,error:'In transit'})
       const checked=this.controls.interaction(k,p,m.value,before.value,now)
-      if(checked.error) return send(ws,{type:'edit',key:k,...before,error:checked.error})
+      if(checked.error) return send(ws,{type:'edit',key:k,...before,...editTag,error:checked.error})
       if(k==='pool'||k==='chess') {
         const value=tableTransition(k,before.value,checked.value)
-        if(!value)return send(ws,{type:'edit',key:k,...before,error:k==='chess'?'Illegal board update':'Illegal pool update'})
+        if(!value)return send(ws,{type:'edit',key:k,...before,...editTag,error:k==='chess'?'Illegal board update':'Illegal pool update'})
         checked.value=value
       }
       let best=null
@@ -644,7 +1726,13 @@ export class SuperWorld {
       this.ctx.storage.transactionSync(()=>{
         lineup=rotateArcade(this.sql,k,before,next)
         if(lineup)this.record(p.id,'edit',{key:lineupKey,...lineup})
-        if(best)this.scores.credit(best)
+        if(best){
+          this.scores.credit(best)
+          if(a.user===p.id&&this.scores.has(a.user))this.issueAchievement(a.user,'arcade_champion',{runId:`rally:${next.rev}`,now})
+        }
+        if(k==='tune'&&typeof next.value==='string'&&next.value.length===16&&/[1-9]/.test(next.value)&&a.user===p.id){
+          this.issueAchievement(a.user,'garden_composer',{worldProof:`tune:${next.rev}`,now})
+        }
         this.record(p.id,'edit',{key:k,...next})
         this.sql.exec('INSERT OR REPLACE INTO fixtures VALUES(?,?,?)',k,next.rev,JSON.stringify(next.value))
       })
@@ -652,14 +1740,14 @@ export class SuperWorld {
       if(best) {
         const board={rev:next.rev,value:this.scores.read()}
         this.state.rallyScores=board
-        this.publish({type:'edit',key:'rallyScores',...board})
+        this.publishEdit({type:'edit',key:'rallyScores',...board},undefined,{topic:'scores'})
       }
       if(lineup) {
         this.state[lineupKey]=lineup
-        this.publish({type:'edit',key:lineupKey,...lineup})
+        this.publishEdit({type:'edit',key:lineupKey,...lineup},undefined,fixtureMeta(lineupKey,lineup.value))
       }
       this.state[k]=next
-      this.publish({type:'edit',key:k,...next})
+      this.publishEdit({type:'edit',key:k,...next},undefined,fixtureMeta(k,next.value))
       return
     }
     const reject=()=>{
@@ -668,12 +1756,15 @@ export class SuperWorld {
       a.trip=null
       ws.serializeAttachment(a)
       if(interrupted) {
+        this._syncBadge(a,now)
+        ws.serializeAttachment(a)
         this.record(p.id,'trip',{phase:'cancel',x:p.x,y:p.y})
-        this.publish({type:'pose',player:p},ws)
+        this.publish({type:'pose',player:presence(a)},ws,undefined,{pos:p,topic:'pose'})
       }
       send(ws,{type:'recover',x:p.x,y:p.y,n:a.n})
     }
     if(m.type==='trip') {
+      let finishedTrip=null
       if(m.phase==='start'&&!a.trip) {
         const target=destination(p,m)
         if(!target) return reject()
@@ -708,12 +1799,20 @@ export class SuperWorld {
         // Older hibernated sockets can still be carrying {time,target}.
         const elapsed=now-(a.trip[0]??a.trip.time)
         if(!(elapsed>=3800&&elapsed<=120000))return reject()
-        Object.assign(p,a.trip.target??{x:a.trip[3],y:a.trip[4]})
+        const target=a.trip.target??{x:a.trip[3],y:a.trip[4]}
+        finishedTrip=target
+        Object.assign(p,target)
         a.trip=null
         a.time=now
       } else if(m.phase==='cancel') a.trip=null
       else return reject()
-      return this.save(ws,a,'trip',{phase:m.phase,x:p.x,y:p.y,trip:a.trip})
+      this.save(ws,a,'trip',{phase:m.phase,x:p.x,y:p.y,trip:a.trip})
+      if(finishedTrip&&a.user===p.id){
+        this.issueAchievement(p.id,'tube_commuter',{worldProof:`${finishedTrip.x},${finishedTrip.y}`,now})
+        if(Math.max(Math.abs(finishedTrip.x)/1088,Math.abs(finishedTrip.y)/896)>100)
+          this.issueAchievement(p.id,'siberia_pioneer',{worldProof:`${finishedTrip.x},${finishedTrip.y}`,now})
+      }
+      return
     }
     if(m.type!=='pose'||a.trip) return reject()
     const result=validateTrace({...p,n:a.n},m.points,now-a.time+a.credit,this.blocked)
@@ -721,15 +1820,20 @@ export class SuperWorld {
     a.time=now
     a.credit=result.credit
     a.n=result.n
+    const savedBadge=p.badge
     delete p.seat
     Object.assign(p,profile(m,result,this.controls),{x:result.x,y:result.y})
+    if(savedBadge)p.badge=savedBadge
     const refusal=this.claimSeat(ws,p,m,now)
+    this._syncBadge(a,now)
     if(m.emote==='trophy'&&a.user===p.id&&this.scores.has(p.id))p.emote='trophy'
     if(p.game==='rally') {
       p.view=ownsTurn(a.rally,this.state.rally?.value,p.id,now)
         ?snapshot(a.rally.state,a.rally.paused):''
     }
-    this.save(ws,a,'pose',{player:p,points:m.points.map(({x,y,n,ms})=>({x,y,n,ms}))})
+    // Advisory provenance only. The trace above must validate either way.
+    const catchUp=m.catchUp===true&&m.points.length>0
+    this.save(ws,a,'pose',{player:p,...(catchUp?{catchUp:true}:{}),points:m.points.map(({x,y,n,ms})=>({x,y,n,ms}))})
     if(refusal&&Number.isSafeInteger(m.seatRequest))
       send(ws,{type:'seat-denied',request:m.seatRequest,reason:refusal})
   }
@@ -739,7 +1843,7 @@ export class SuperWorld {
     const p=ws.deserializeAttachment()?.player
     if(!p||this.people(ws).some(q=>q.id===p.id)) return
     this.record(p.id,'leave',{code})
-    this.publish({type:'leave',id:p.id},ws)
+    this.publish({type:'leave',id:p.id},ws,undefined,{pos:p,topic:'leave'})
   }
   webSocketError(ws) { this.webSocketClose(ws,1011) }
 }

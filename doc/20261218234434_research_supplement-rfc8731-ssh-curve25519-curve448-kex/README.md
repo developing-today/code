@@ -3,7 +3,7 @@
 - **Batch**: `21513-b369` (`offset-producer-seat`)
 - **Track / Cells**: Track B (`B490`-`B492`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: A. Adamantiadis, S. Josefsson, and M. D. Baushke, *Secure Shell (SSH) Key Exchange Method Using Curve25519 and Curve448*, RFC 8731 (February 2020) -- https://www.rfc-editor.org/info/rfc8731/
+- **Primary Source**: A. Adamantiadis, S. Josefsson, and M. D. Baushke, _Secure Shell (SSH) Key Exchange Method Using Curve25519 and Curve448_, RFC 8731 (February 2020) -- https://www.rfc-editor.org/info/rfc8731/
 
 ## 1. Registered KEX Methods and Protocol Message Reuse (B490)
 

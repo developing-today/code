@@ -12,6 +12,7 @@ This supplement distills the normative HTTP/1.1 message body framing rules in [R
 ## 2. Primary Specification & Grounded Mechanics
 
 ### 2.1 Message Body Length Precedence (RFC 9112 Section 6.3)
+
 HTTP/1.1 receivers determine message body length strictly in the following precedence order:
 
 1. **No-Body Responses**: Responses to `HEAD` requests, `1xx` (Informational), `204` (No Content), `304` (Not Modified), and `2xx` responses to `CONNECT` cannot contain a message body regardless of header fields.
@@ -29,6 +30,7 @@ HTTP/1.1 receivers determine message body length strictly in the following prece
    - For a **response**, the body is delimited by the server closing the connection.
 
 ### 2.2 Request Smuggling Desynchronization Classes (RFC 9112 Section 11.2)
+
 Request smuggling arises whenever a frontend proxy/load balancer and a backend origin disagree on where one pipelined or keep-alive HTTP/1.1 request ends and the next begins:
 
 - **CL.TE**: Frontend frames using `Content-Length`; backend frames using `Transfer-Encoding: chunked`, leaving trailing bytes in the shared upstream keep-alive buffer to prefix the next user's request.
@@ -37,14 +39,14 @@ Request smuggling arises whenever a frontend proxy/load balancer and a backend o
 
 ## 3. Hardening Checklist for HTTP/1.1 Parsers & Reverse Proxies
 
-| Control | Normative Basis | Effect |
-| --- | --- | --- |
-| Reject any request containing both `Transfer-Encoding` and `Content-Length` with `400` + `Connection: close` | RFC 9112 Section 6.3 | Eliminates CL.TE and TE.CL ambiguity at the edge |
-| Reject whitespace between header field-name and colon (`Transfer-Encoding : chunked`) and obs-fold (`
- `) | RFC 9112 Section 5.1 / 5.2 | Eliminates TE.TE header-name obfuscation |
-| Reject duplicate `Content-Length` headers even if values match, or strictly normalize to a single canonical header | RFC 9112 Section 6.3 | Prevents parser divergence on comma-joined vs repeated headers |
-| Require strict CRLF (`\r\n`) line endings; reject bare LF (`\n`) or bare CR (`\r`) in request-line, headers, and chunk-size lines | RFC 9112 Section 2.2 / 7.1 | Prevents line-ending desynchronization across proxies |
-| Prefer HTTP/2 end-to-end (frontend-to-backend) where frame lengths are explicit binary fields | RFC 9113 | Removes text-based framing ambiguity when HTTP/1.1 downgrade is avoided |
+| Control                                                                                                                           | Normative Basis            | Effect                                                                  |
+| --------------------------------------------------------------------------------------------------------------------------------- | -------------------------- | ----------------------------------------------------------------------- |
+| Reject any request containing both `Transfer-Encoding` and `Content-Length` with `400` + `Connection: close`                      | RFC 9112 Section 6.3       | Eliminates CL.TE and TE.CL ambiguity at the edge                        |
+| Reject whitespace between header field-name and colon (`Transfer-Encoding : chunked`) and obs-fold (`                             |
+| `)                                                                                                                                | RFC 9112 Section 5.1 / 5.2 | Eliminates TE.TE header-name obfuscation                                |
+| Reject duplicate `Content-Length` headers even if values match, or strictly normalize to a single canonical header                | RFC 9112 Section 6.3       | Prevents parser divergence on comma-joined vs repeated headers          |
+| Require strict CRLF (`\r\n`) line endings; reject bare LF (`\n`) or bare CR (`\r`) in request-line, headers, and chunk-size lines | RFC 9112 Section 2.2 / 7.1 | Prevents line-ending desynchronization across proxies                   |
+| Prefer HTTP/2 end-to-end (frontend-to-backend) where frame lengths are explicit binary fields                                     | RFC 9113                   | Removes text-based framing ambiguity when HTTP/1.1 downgrade is avoided |
 
 ## 4. Verification Guidance (For Integrator / Landing Side)
 

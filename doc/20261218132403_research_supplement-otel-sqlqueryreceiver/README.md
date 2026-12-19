@@ -3,7 +3,7 @@
 - **Batch**: `21513-b348` (`code-producer-seat`)
 - **Track / Cells**: Track G (`G460`-`G462`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: OpenTelemetry Collector Contrib, *SQL Query Receiver (`sqlqueryreceiver`)* -- https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/receiver/sqlqueryreceiver
+- **Primary Source**: OpenTelemetry Collector Contrib, _SQL Query Receiver (`sqlqueryreceiver`)_ -- https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/receiver/sqlqueryreceiver
 
 ## 1. Architecture, Drivers, and Dual-Signal Extraction (G460)
 
@@ -21,6 +21,7 @@ The OpenTelemetry Collector `sqlqueryreceiver` periodically executes user-config
 Each entry under `queries:` defines a `sql:` statement plus `metrics:` and/or `logs:` mappings:
 
 ### Metric Extraction (`queries[*].metrics`)
+
 - `metric_name`: Emitted OTel metric name.
 - `value_column`: Result column name containing the numeric observation.
 - `attribute_columns`: Optional list of result column names attached as datapoint attributes.
@@ -31,6 +32,7 @@ Each entry under `queries:` defines a `sql:` statement plus `metrics:` and/or `l
 - `unit`, `description`, `static_attributes`: Metadata and constant labels applied to emitted datapoints.
 
 ### Incremental Log Extraction (`queries[*].logs`)
+
 - `body_column`: Result column mapped to the OTLP log record body.
 - `attribute_columns`: Columns mapped to log record attributes.
 - `id_column` / `tracking_column` & `tracking_start_value`: Enables **cursor-based incremental polling** so the receiver only ingests rows newer than the last seen watermark (bound into the SQL query as a positional/named parameter such as `?` or `$1`, e.g., `WHERE id > $1 ORDER BY id ASC`).

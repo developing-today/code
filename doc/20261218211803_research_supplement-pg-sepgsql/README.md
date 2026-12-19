@@ -3,7 +3,7 @@
 - **Batch**: `21513-b364` (`code-producer-seat`)
 - **Track / Cells**: Track H (`H481`-`H483`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: PostgreSQL Documentation, *F.42. `sepgsql` -- SELinux-, label-based mandatory access control (MAC) security module* -- https://www.postgresql.org/docs/current/sepgsql.html
+- **Primary Source**: PostgreSQL Documentation, _F.42. `sepgsql` -- SELinux-, label-based mandatory access control (MAC) security module_ -- https://www.postgresql.org/docs/current/sepgsql.html
 
 ## 1. User-Space Object Manager Architecture and Installation Constraints (H481)
 

@@ -3,7 +3,7 @@
 - **Batch**: `21513-b348` (`code-producer-seat`)
 - **Track / Cells**: Track E (`E460`-`E462`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: J. Levine and M. Delany, *A "Null MX" No Service Resource Record for Domains That Accept No Mail*, RFC 7505, June 2015 -- https://www.rfc-editor.org/rfc/rfc7505
+- **Primary Source**: J. Levine and M. Delany, _A "Null MX" No Service Resource Record for Domains That Accept No Mail_, RFC 7505, June 2015 -- https://www.rfc-editor.org/rfc/rfc7505
 
 ## 1. Motivation and Exact Wire/Zone Syntax (E460)
 
@@ -24,7 +24,7 @@ example.com.    IN MX 0 .
 When an SMTP client performs an `MX` lookup for a recipient domain and receives `MX 0 .`:
 
 1. **Immediate Permanent Failure (No `A`/`AAAA` Fallback)**: The client MUST treat the domain as accepting no mail and MUST NOT fall back to `A` or `AAAA` address records.
-2. **Immediate Bounce Generation**: The MTA immediately returns a permanent non-delivery report (typically enhanced status code `5.1.10`, *Recipient address has null MX*, registered by RFC 7505 Section 4) rather than queueing for temporary retry (`4xx`).
+2. **Immediate Bounce Generation**: The MTA immediately returns a permanent non-delivery report (typically enhanced status code `5.1.10`, _Recipient address has null MX_, registered by RFC 7505 Section 4) rather than queueing for temporary retry (`4xx`).
 3. **Mixed / Malformed `MX` RRset Handling**: If a misconfigured zone publishes `MX 0 .` alongside other `MX` records, RFC 7505 Section 3 notes the client MAY either treat the domain as accepting no mail or ignore the `MX 0 .` record and try the remaining exchanges (though treating it as invalid/non-deliverable is safest for strict validators).
 4. **Non-Empty Preference**: Even if a zone erroneously publishes `MX 10 .`, the root label `.` can never have `A`/`AAAA` records, so RFC 7505 directs clients to treat any `MX` record pointing to `.` as non-deliverable.
 

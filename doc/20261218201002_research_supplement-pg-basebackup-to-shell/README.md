@@ -3,7 +3,7 @@
 - **Batch**: `21513-b362` (`code-producer-seat`)
 - **Track / Cells**: Track H (`H478`-`H480`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: PostgreSQL Documentation, *F.4. `basebackup_to_shell` -- example "shell" `pg_basebackup` module* -- https://www.postgresql.org/docs/current/basebackup-to-shell.html
+- **Primary Source**: PostgreSQL Documentation, _F.4. `basebackup_to_shell` -- example "shell" `pg_basebackup` module_ -- https://www.postgresql.org/docs/current/basebackup-to-shell.html
 
 ## 1. Backup Target Registration and Module Loading (H478)
 

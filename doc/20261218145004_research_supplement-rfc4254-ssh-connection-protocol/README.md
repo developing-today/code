@@ -3,7 +3,7 @@
 - **Batch**: `21513-b351` (`offset-producer-seat`)
 - **Track / Cells**: Track B (`B466`-`B468`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: T. Ylonen and C. Lonvick (Ed.), *The Secure Shell (SSH) Connection Protocol*, RFC 4254, January 2006 -- https://www.rfc-editor.org/rfc/rfc4254
+- **Primary Source**: T. Ylonen and C. Lonvick (Ed.), _The Secure Shell (SSH) Connection Protocol_, RFC 4254, January 2006 -- https://www.rfc-editor.org/rfc/rfc4254
 
 ## 1. Channel Multiplexing and Lifecycle State Machine (B466)
 

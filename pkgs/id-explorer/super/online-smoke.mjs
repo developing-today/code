@@ -108,6 +108,7 @@ async function joinVisitor(name,mobile=false) {
       const m=JSON.parse(String(payload))
       if(m.type==='welcome')visitor.welcomes.push(m.player)
       if(m.type==='pose')visitor.poses.push(m.player)
+      if(m.type==='poses')for(const p of m.players)if(p.id!==visitor.id)visitor.poses.push(p)
       if(m.type==='chat')visitor.chat.push(m)
       if(m.type==='ack')visitor.acks.push(m)
       if(m.type==='leave')visitor.departures.push(m.id)
@@ -165,7 +166,7 @@ try {
   const page=a.page
   assert.notEqual(a.id,b.id)
   await Promise.all([count(page,2),count(b.page,2)])
-  await until('remote identity',()=>a.poses.some(p=>p.id===b.id&&p.name===b.name))
+  await until('remote identity',()=>a.poses.some(p=>p.id===b.id&&p.name===b.name&&p.syncState==='live'))
   await page.keyboard.press('x')
   await page.getByRole('button',{name:'Public feedback',exact:true}).click()
   const target=new URL(await page.locator('#panel iframe').getAttribute('src'))

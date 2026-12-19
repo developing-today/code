@@ -3,7 +3,7 @@
 - **Batch**: `21513-b356` (`code-producer-seat`)
 - **Track / Cells**: Track D (`D472`-`D474`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: The Rust Reference, *Generics* -- https://doc.rust-lang.org/reference/items/generics.html
+- **Primary Source**: The Rust Reference, _Generics_ -- https://doc.rust-lang.org/reference/items/generics.html
 
 ## 1. Generic Parameter Kinds and Ordering Rules (D472)
 

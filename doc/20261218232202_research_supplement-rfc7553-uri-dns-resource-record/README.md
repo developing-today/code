@@ -3,7 +3,7 @@
 - **Batch**: `21513-b368` (`code-producer-seat`)
 - **Track / Cells**: Track E (`E487`-`E489`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: P. Faltstrom and O. Kolkman, *The Uniform Resource Identifier (URI) DNS Resource Record*, RFC 7553 (June 2015) -- https://www.rfc-editor.org/info/rfc7553/
+- **Primary Source**: P. Faltstrom and O. Kolkman, _The Uniform Resource Identifier (URI) DNS Resource Record_, RFC 7553 (June 2015) -- https://www.rfc-editor.org/info/rfc7553/
 
 ## 1. RRtype 256, Owner-Name Conventions, and Wire Format (E487)
 

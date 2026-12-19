@@ -3,7 +3,7 @@
 - **Batch**: `21513-b361` (`offset-producer-seat`)
 - **Track / Cells**: Track C (`C478`-`C480`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: M. Nottingham and E. Nygren, *The ORIGIN HTTP/2 Frame*, RFC 8336 -- https://www.rfc-editor.org/rfc/rfc8336
+- **Primary Source**: M. Nottingham and E. Nygren, _The ORIGIN HTTP/2 Frame_, RFC 8336 -- https://www.rfc-editor.org/rfc/rfc8336
 
 ## 1. Frame Format (`0x0c`) and Connection Coalescing Problem (C478)
 
@@ -19,7 +19,7 @@ RFC 8336 defines the **`ORIGIN` HTTP/2 extension frame** (frame type `0x0c`, sen
 ## 2. Origin Set Construction, Certificate Authority, and Empty Frames (C479)
 
 - **Initializing the Origin Set**: Before receiving any `ORIGIN` frame, a client's Origin Set is uninitialized (falling back to standard RFC 9113 DNS + certificate coalescing). Upon receiving the **first** `ORIGIN` frame on the connection, the client initializes the Origin Set to empty and adds each valid `ASCII-Origin` entry (subsequent `ORIGIN` frames append to the Origin Set).
-- **Empty `ORIGIN` Frame**: A server sending an empty `ORIGIN` frame (0 entries) explicitly signals that the connection MUST NOT be coalesced for *any* other origins (even if the TLS certificate is a wildcard or multi-SAN cert).
+- **Empty `ORIGIN` Frame**: A server sending an empty `ORIGIN` frame (0 entries) explicitly signals that the connection MUST NOT be coalesced for _any_ other origins (even if the TLS certificate is a wildcard or multi-SAN cert).
 - **Mandatory TLS Certificate Verification**: Listing an origin in an `ORIGIN` frame **replaces the DNS IP-overlap check**, NOT certificate authentication. A client MUST STILL verify that the server's presented TLS certificate is valid for each listed `ASCII-Origin` (per RFC 9110/6125); entries not covered by the certificate MUST be ignored.
 - **`421 Misdirected Request` Fallback**: Even with `ORIGIN`, a server may still respond `421` if routing state changes, prompting the client to retry on a fresh connection.
 

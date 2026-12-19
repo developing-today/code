@@ -3,7 +3,7 @@
 - **Batch**: `21513-b364` (`code-producer-seat`)
 - **Track / Cells**: Track F (`F481`-`F483`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: Kubernetes Documentation, *Kubelet Checkpoint API* (KEP-2008; `ContainerCheckpoint` feature gate) -- https://kubernetes.io/docs/reference/node/kubelet-checkpoint-api/
+- **Primary Source**: Kubernetes Documentation, _Kubelet Checkpoint API_ (KEP-2008; `ContainerCheckpoint` feature gate) -- https://kubernetes.io/docs/reference/node/kubelet-checkpoint-api/
 
 ## 1. Kubelet Checkpoint Endpoint, RBAC, and Non-Disruptive Capture (F481)
 

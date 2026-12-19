@@ -5,6 +5,36 @@ import {roomLink} from './places.mjs'
 // shared revisions. A disputed or oversized trace stays local until confirmed.
 import {replayTrip} from './tube.mjs'
 
+const VALID_SYNC=new Set(['live','stale','offline-authored*'])
+const SCALE_CLASSES=new Set(['small','medium','large'])
+const normSync=(v,fallback)=>typeof v==='string'&&VALID_SYNC.has(v)?v:fallback
+
+function privateLink(type,online,send,errorText){
+  let serial=0,pending
+  function clear(result={error:errorText}){
+    if(!pending)return
+    const {timer,resolve}=pending
+    pending=null
+    clearTimeout(timer)
+    resolve(result)
+  }
+  function receive(m){
+    if(pending&&m.type===type&&m.request===pending.request)clear(m)
+  }
+  function request(command){
+    if(!online())return Promise.resolve({error:'Reconnect to continue.'})
+    if(pending)return Promise.resolve({error:'Please wait for the previous request.'})
+    return new Promise(resolve=>{
+      const request=++serial
+      pending={request,resolve,timer:setTimeout(()=>clear(),10000)}
+      try{
+        if(!send({...command,type,request}))clear()
+      }catch{clear()}
+    })
+  }
+  return {request,receive,clear,pending:()=>Boolean(pending)}
+}
+
 // Bind even the first hello to the profile that owns this tab's local cache.
 // The Worker derives the authoritative actor independently from its session.
 async function expectedActor(scope,key) {
@@ -56,7 +86,9 @@ export function connect(api,route=null) {
   let socket,closed=false,ready=false,riding=false,recovering=null,wait=750,retry,heartbeat
   let last=performance.now(),seen=last,previous='',dirty=false
   let anchor={x:p.x,y:p.y,n:0},confirmed=anchor,pending=[],n=0,overflow=false
-  let frozen,attached,checking=null,submitted=0
+  let frozen,attached,checking=null,submitted=0,inFlightPrivate=0
+  let currentInterest=api.interest??null,lastSentInterest=''
+  const validMotion=Boolean(cache.motion&&typeof cache.motion==='object'&&!Array.isArray(cache.motion))
   let restoring=Object.hasOwn(cache,'motion'),actor
   const identity=expectedActor(scope,key).catch(()=>null)
   function restore(){
@@ -68,7 +100,7 @@ export function connect(api,route=null) {
       anchor=confirmed={x,y,n:seq}
     }
     if(restoring){
-      const points=restorePoints(cache.anchor,cache.motion.points)
+      const points=validMotion?restorePoints(cache.anchor,cache.motion.points):null
       overflow=!points||cache.motion.hold!==false
       if(!overflow)pending=points
     }
@@ -83,7 +115,7 @@ export function connect(api,route=null) {
     if(closed)return
     actor=id
     if(restoring){
-      if(id&&cache.motion?.actor===id)restore()
+      if(id&&validMotion&&cache.motion.actor===id)restore()
       restoring=false
       open()
     }
@@ -91,9 +123,16 @@ export function connect(api,route=null) {
   const reduced=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')
   // A late join uses the age reported by the authority. No local wall clock
   // synchronization is required. The authoritative source anchor stays put.
+  function sanitizePeer(q) {
+    if(!q||typeof q!=='object')return q
+    if(q.syncState===undefined||VALID_SYNC.has(q.syncState))return q
+    const {syncState:_drop,...rest}=q
+    return rest
+  }
   function peer(q,at) {
-    if(!Array.isArray(q.trip)||!Number.isFinite(at))return q
-    return {...q,trip:[seen-Math.max(0,at-q.trip[0]),...q.trip.slice(1)]}
+    const clean=sanitizePeer(q)
+    if(!Array.isArray(clean?.trip)||!Number.isFinite(at))return clean
+    return {...clean,trip:[seen-Math.max(0,at-clean.trip[0]),...clean.trip.slice(1)]}
   }
   function people(){
     const now=performance.now()
@@ -101,9 +140,8 @@ export function connect(api,route=null) {
   }
   function stills() {
     return people().map(q=>{
-      if(!q.trip)return q
       const {trip,ride,...still}=q
-      return {...still,moving:false}
+      return {...still,moving:false,syncState:q.syncState==='offline-authored*'?'offline-authored*':'stale'}
     })
   }
   function freeze() {
@@ -130,6 +168,18 @@ export function connect(api,route=null) {
   }
   const flush=setInterval(persist,2500)
   function read(k,fallback) {return optimistic.get(k)??(frozen?.state??state)[k]?.value??fallback}
+  function syncState(k){
+    if(k===undefined)return online()?'live':frozen||!ready?'stale':'offline-authored*'
+    if(optimistic.has(k))return 'offline-authored*'
+    const entry=(frozen?.state??state)[k]
+    if(!entry)return online()?'live':'stale'
+    return normSync(entry.syncState,online()?'live':'stale')
+  }
+  function fixtureStates(){
+    const src=frozen?.state??state,out={}
+    for(const k of new Set([...Object.keys(src),...optimistic.keys()]))out[k]=syncState(k)
+    return out
+  }
   function update(k) {
     for(const fn of watchers.get(k)??[]) fn(read(k))
     dirty=true
@@ -150,7 +200,7 @@ export function connect(api,route=null) {
     // snapshot. It must never shadow later disconnected edits to the same key.
     const local=frozen?.state??state
     for(const [k,value] of optimistic) {
-      local[k]={rev:local[k]?.rev??0,value}
+      local[k]={rev:local[k]?.rev??0,value,syncState:'offline-authored*'}
       dirty=true
     }
     optimistic.clear()
@@ -161,17 +211,26 @@ export function connect(api,route=null) {
     socket.send(JSON.stringify(packet))
     return true
   }
+  function subscribe(interest){
+    currentInterest=interest??null
+    const sig=JSON.stringify(currentInterest)
+    if(!online()||sig===lastSentInterest)return false
+    lastSentInterest=sig
+    return send({type:'subscribe',interest:currentInterest})
+  }
   const mail=postcardLink(online,send)
   const safety=safetyLink(online,send,api.say,api.clearSpeaker)
   const link=roomLink(route,scope,online,send)
+  const shop=privateLink('shop',online,send,'Connection lost. Check your shop receipts before retrying.')
+  const friendsClient=privateLink('friends',online,send,'Connection lost. Reconnect to manage friends.')
   let admitted=!route,finishAdmission
   const admission=new Promise(resolve=>{finishAdmission=resolve;if(!route)resolve(true)})
-  function denyRoom(){
+  function denyRoom(reason=''){
     if(closed)return
     closed=true
     dirty=false
     stop()
-    api.roomDenied?.()
+    api.roomDenied?.(reason)
   }
   // This is the cookie-backed Launchpad identity used at room admission.
   // A device save account may remain valid after logout and is not sufficient.
@@ -215,6 +274,10 @@ export function connect(api,route=null) {
     ready=false
     mail.clear()
     safety.clear()
+    link.clear()
+    shop.clear()
+    friendsClient.clear()
+    api.contacts?.lock?.()
     socket?.close()
     api.concealPrivate?.()
     if(!closed)void current(socket)
@@ -222,11 +285,16 @@ export function connect(api,route=null) {
   function guarded(action){
     if(!signed)return action
     return async command=>{
-      const ws=socket
-      if(!online()||globalThis.document?.hidden||!await current(ws)||
-        ws!==socket||!online()||globalThis.document?.hidden)
-        return {error:'Could not confirm this account. Check your connection.'}
-      return action(command)
+      inFlightPrivate++
+      try{
+        const ws=socket
+        if(!online()||globalThis.document?.hidden||!await current(ws)||
+          ws!==socket||!online()||globalThis.document?.hidden)
+          return {error:'Could not confirm this account. Check your connection.'}
+        return await action(command)
+      }finally{
+        inFlightPrivate--
+      }
     }
   }
   const privateSafety={hidden:safety.hidden,blocked:safety.blocked,request:guarded(safety.request)}
@@ -240,7 +308,7 @@ export function connect(api,route=null) {
     } else {
       parkEdits()
       const local=frozen?.state??state
-      local[k]={rev:local[k]?.rev??0,value}
+      local[k]={rev:local[k]?.rev??0,value,syncState:'offline-authored*'}
     }
     update(k)
     return true
@@ -262,7 +330,8 @@ export function connect(api,route=null) {
     name:p.name,color:p.color,avatar:typeof p.avatar==='string'?p.avatar:undefined,
     hue:p.hue,palette:p.palette,face:p.face,moving:p.moving,game:p.game?.id??p.game,
     view:p.view,emote:p.emote,seat:p.emote==='sit'?p.seat:undefined,seatRequest:claim(),
-    drunk:Math.round((p.drunk||0)*10)/10,jump:Math.round(p.jump||0)
+    drunk:Math.round((p.drunk||0)*10)/10,jump:Math.round(p.jump||0),
+    ...(typeof p.scaleClass==='string'&&SCALE_CLASSES.has(p.scaleClass)?{scaleClass:p.scaleClass}:{}),
   })
   function pose() {
     if(riding||recovering||closed||restoring) return
@@ -301,7 +370,7 @@ export function connect(api,route=null) {
     dirty=true
   }
   function verifyPending() {
-    const packet={type:'pose',...profile(),points:pending}
+    const packet={type:'pose',...profile(),points:pending,catchUp:true}
     if(overflow||new TextEncoder().encode(JSON.stringify(packet)).length>24576)return reset(anchor)
     checking=pending.at(-1)
     submitted=performance.now()
@@ -331,6 +400,9 @@ export function connect(api,route=null) {
       persist()
       last=performance.now()
       previous=''
+      // Push profile immediately after confirmation so the server doesn't keep
+      // displaying 'Visitor' until the next movement tick (#27722).
+      pose()
       return true
     })
   }
@@ -356,17 +428,30 @@ export function connect(api,route=null) {
       return
     }
     if(m.type==='postcard')return mail.receive(m)
+    if(m.type==='shop')return shop.receive(m)
+    if(m.type==='friends')return friendsClient.receive(m)
     if(m.type==='place')return link.receive(m)
     if(m.type==='safety'){
       if(m.blocks)dirty=true
       return safety.receive(m)
+    }
+    if(m.type==='subscribed'){
+      if(m.error)lastSentInterest=''
+      else if(Array.isArray(m.people)&&online()){
+        members=new Map(m.people.map(q=>[q.id,peer(q,m.at)]))
+      }
+      return
+    }
+    if(m.type==='denied'){
+      api.say?.('Room denied · '+m.reason)
+      return denyRoom(m.reason)
     }
     if(m.type==='pong') return
     if(m.type==='score-removed')return api.say('Your score is off the public board')
     if(m.type==='rally-error')return api.say('Rally input rejected · no score for this turn')
     dirty=true
     if(m.type==='welcome') {
-      if((attached&&attached!==m.player.id)||(m.freight&&m.freight.actor!==m.player.id)) {
+      if((api.owner?.()??'guest')!==scope||(attached&&attached!==m.player.id)||(m.freight&&m.freight.actor!==m.player.id)) {
         revoke()
         return
       }
@@ -389,6 +474,8 @@ export function connect(api,route=null) {
       const committed=pending.some(q=>q.n===m.n&&q.x===initial.x&&q.y===initial.y)
       ready=true
       previous=''
+      if(Object.hasOwn(m,'interest'))lastSentInterest=JSON.stringify(m.interest??null)
+      else if(currentInterest!==null)lastSentInterest=JSON.stringify(currentInterest)
       if(recovering)return reset(initial)
       if(overflow||(!same&&!committed&&pending.length)) return reset(initial)
       const waiting=pending.length
@@ -418,15 +505,15 @@ export function connect(api,route=null) {
       persist()
       return
     }
-    if(m.type==='pose') members.set(m.player.id,peer(m.player,m.at))
+    if(m.type==='pose'&&m.player&&typeof m.player==='object'&&typeof m.player.id==='string') members.set(m.player.id,peer(m.player,m.at))
     // A shared frame can contain our own movement. Authority acknowledgments
     // alone advance the local anchor. Apply repeated peer updates in order.
-    if(m.type==='poses')for(const q of m.players)if(q.id!==attached)members.set(q.id,q)
+    if(m.type==='poses'&&Array.isArray(m.players))for(const q of m.players)if(q&&typeof q==='object'&&typeof q.id==='string'&&q.id!==attached)members.set(q.id,sanitizePeer(q))
     if(m.type==='leave') members.delete(m.id)
     if(m.type==='chat'&&online()&&!safety.hidden(m.player.id)) api.message(m.player,m.text,m.seq,m.proof)
     if(m.type==='edit') {
       optimistic.delete(m.key)
-      state[m.key]={rev:m.rev,value:m.value}
+      state[m.key]={rev:m.rev,value:m.value,...(VALID_SYNC.has(m.syncState)?{syncState:m.syncState}:{})}
       if(recovering||checking) return
       if(m.error) api.say(m.error)
       update(m.key)
@@ -435,10 +522,13 @@ export function connect(api,route=null) {
   function disconnected() {
     link.clear()
     safety.clear()
+    shop.clear()
+    friendsClient.clear()
     privateStops=reply=null
     mail.clear()
     ready=false
     checking=null
+    lastSentInterest=''
     members=new Map(stills().map(q=>[q.id,q]))
     parkEdits()
     persist()
@@ -455,6 +545,7 @@ export function connect(api,route=null) {
     // its own verified welcome before allowing writes or a correction.
     ready=false
     checking=null
+    lastSentInterest=''
     clearTimeout(retry)
     const url=new URL('/api/super/world',location.href)
     link.endpoint(url)
@@ -474,6 +565,8 @@ export function connect(api,route=null) {
         return
       }
       if(ws!==socket||closed||ws.readyState!==1)return
+      // Fail closed locally before transmitting profile/hi if the active owner changed (#27721).
+      if((api.owner?.()??'guest')!==scope){revoke();return}
       attached=expected
       const details=recovering?{}:profile()
       // A pending offline walk can end at a seat far from the last admitted
@@ -483,13 +576,13 @@ export function connect(api,route=null) {
         delete details.seat
         delete details.seatRequest
       }
-      send({type:'hi',batch:1,registry:1,key,expected,...link.hello(),...details})
+      send({type:'hi',batch:1,registry:1,syncState:1,key,expected,...(currentInterest?{interest:currentInterest}:{}),...link.hello(),...details})
     }
     leaseStart=performance.now()
     ws.onmessage=e=>{if(ws===socket&&!closed&&ws.readyState===1) receive(JSON.parse(e.data))}
     ws.onclose=e=>{
       if(ws!==socket) return
-      if(e.code===4004||(route&&e.code===4001)||(!admitted&&e.code!==4002))return denyRoom()
+      if(e.code===4004||(route&&e.code===4001)||(!admitted&&e.code!==4002))return denyRoom(e.reason)
       if(e.code===4001) {closed=true;api.say('Active in another window')}
       if(e.code===4002)return revoke()
       disconnected()
@@ -503,7 +596,9 @@ export function connect(api,route=null) {
       else if(ready){
         // Renew before the 15-minute server cutoff at an idle boundary.
         if(signed&&performance.now()-leaseStart>=12*60000&&online()&&
-          !riding&&!p.moving&&!p.game&&!pending.length&&!optimistic.size&&!globalThis.document?.querySelector?.('dialog[open]')){
+          !riding&&!p.moving&&!p.game&&!pending.length&&!optimistic.size&&
+          !inFlightPrivate&&!shop.pending()&&!friendsClient.pending()&&
+          !globalThis.document?.querySelector?.('dialog[open]')){
           ready=false
           ws.close(4003,'Renew session')
           return
@@ -517,6 +612,8 @@ export function connect(api,route=null) {
   function stop() {
     finishAdmission(false)
     link.clear()
+    shop.clear()
+    friendsClient.clear()
     checkpoint()
     safety.clear()
     privateStops=reply=null
@@ -549,5 +646,13 @@ export function connect(api,route=null) {
   const rallyScores=()=>online()?state.rallyScores?.value??[]:[]
   const withdrawScore=()=>online()&&send({type:'withdraw-score'})
   const rooms={ready:admission,current:link.current,request:guarded(link.request)}
-  return {rooms,safety:privateSafety,freight,registerStation,postcard:guarded(mail.postcard),withdrawScore,rallyInput,rallyScores,online,validating,people,read,write,writable,watch,chat,pose,transit,stop}
+  const achievements=()=>online()&&send({type:'achievements-list'})
+  const displayAchievement=id=>online()&&send({type:'achievement-display',achievementId:id})
+  return {
+    rooms,safety:privateSafety,freight,registerStation,postcard:guarded(mail.postcard),
+    withdrawScore,rallyInput,rallyScores,online,validating,people,read,write,writable,watch,chat,pose,transit,stop,
+    // Additive Batch B3 APIs (never break main.mjs or existing 19 keys):
+    shop:guarded(shop.request),friends:guarded(friendsClient.request),
+    subscribe,syncState,fixtureStates,achievements,displayAchievement,
+  }
 }

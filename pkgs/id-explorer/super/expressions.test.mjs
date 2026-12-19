@@ -87,3 +87,17 @@ test('Stickers • reserve the occupied box and reject forged badge metadata or 
   assert.notEqual(chrome('frost').badgeBg,chrome('parade').badgeBg)
   assert.equal(chrome('unknown'),chrome('house'))
 })
+
+test('Verified badge oracle (S5.12) • draws catalog-validated server badge ignoring forged cosmetic fields and rejects unknown/pool IDs',async()=>{
+  const {ACHIEVEMENT_CATALOG,NPC_COUNT_AT_LAUNCH}=await import('./marks.mjs')
+  assert.equal(NPC_COUNT_AT_LAUNCH,0)
+  assert.ok(ACHIEVEMENT_CATALOG.shop_artisan)
+  const box={x:120,top:60}
+  const forged=canvas()
+  drawMark(forged.c,{id:'p',badge:{id:'pool_master',proofId:'ach-1',title:'Evil',badgeGlyph:'X'}},box,0,true)
+  assert.deepEqual(forged.labels,[])
+  const ok=canvas()
+  drawMark(ok.c,{id:'p',badge:{id:'shop_artisan',proofId:'ach-1',title:'Forged title',badgeGlyph:'💀'}},box,0,true)
+  assert.deepEqual(ok.labels,[ACHIEVEMENT_CATALOG.shop_artisan.badgeGlyph,ACHIEVEMENT_CATALOG.shop_artisan.title])
+  ok.balanced()
+})

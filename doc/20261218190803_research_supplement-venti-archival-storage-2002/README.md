@@ -3,7 +3,7 @@
 - **Batch**: `21513-b360` (`code-producer-seat`)
 - **Track / Cells**: Track A (`A478`-`A480`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: S. Quinlan and S. Dorward, *Venti: A New Approach to Archival Storage*, USENIX FAST 2002 -- https://www.usenix.org/conference/fast-02/venti-new-approach-archival-storage
+- **Primary Source**: S. Quinlan and S. Dorward, _Venti: A New Approach to Archival Storage_, USENIX FAST 2002 -- https://www.usenix.org/conference/fast-02/venti-new-approach-archival-storage
 
 ## 1. Content-Addressed Write-Once Block Storage (A478)
 

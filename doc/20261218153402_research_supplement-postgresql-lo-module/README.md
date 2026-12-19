@@ -3,7 +3,7 @@
 - **Batch**: `21513-b353` (`offset-producer-seat`)
 - **Track / Cells**: Track H (`H466`-`H468`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: PostgreSQL Documentation, *F.23. lo -- manage large objects* -- https://www.postgresql.org/docs/current/lo.html
+- **Primary Source**: PostgreSQL Documentation, _F.23. lo -- manage large objects_ -- https://www.postgresql.org/docs/current/lo.html
 
 ## 1. The Orphaned Large Object Problem and `lo` Domain (H466)
 

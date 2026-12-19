@@ -3,7 +3,7 @@
 - **Batch**: `21513-b361` (`offset-producer-seat`)
 - **Track / Cells**: Track E (`E478`-`E480`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: O. Gudmundsson and P. Wouters, *Managing DS Records from the Parent via CDS/CDNSKEY*, RFC 8078 -- https://www.rfc-editor.org/rfc/rfc8078
+- **Primary Source**: O. Gudmundsson and P. Wouters, _Managing DS Records from the Parent via CDS/CDNSKEY_, RFC 8078 -- https://www.rfc-editor.org/rfc/rfc8078
 
 ## 1. Parent-Side Automated `DS` Polling (`CDS` / `CDNSKEY`) (E478)
 

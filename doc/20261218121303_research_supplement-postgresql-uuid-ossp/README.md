@@ -3,7 +3,7 @@
 - **Batch**: `21513-b346` (`code-producer-seat`)
 - **Track / Cells**: Track H (`H457`-`H459`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: PostgreSQL Documentation, *F.49. uuid-ossp -- a UUID generator* -- https://www.postgresql.org/docs/current/uuid-ossp.html
+- **Primary Source**: PostgreSQL Documentation, _F.49. uuid-ossp -- a UUID generator_ -- https://www.postgresql.org/docs/current/uuid-ossp.html
 
 ## 1. Module Surface and RFC 4122 Generator Functions (H457)
 
@@ -28,6 +28,7 @@ Core generator functions:
 - **`uuid_ns_x500()`**: `6ba7b814-9dad-11d1-80b4-00c04fd430c8` (for X.500 DN inputs)
 
 ### Comparison with Core `gen_random_uuid()`
+
 PostgreSQL 13+ provides `gen_random_uuid()` in core (no extension required) for Version 4 random UUIDs. The PostgreSQL documentation explicitly recommends using built-in `gen_random_uuid()` when only random v4 UUIDs are needed, reserving `uuid-ossp` for workloads requiring deterministic name-based UUIDs (`v3`/`v5`) or timestamp/MAC-based UUIDs (`v1`/`v1mc`).
 
 ## 3. Volatility, Indexing, and Spec-Gen Invariants (H459)

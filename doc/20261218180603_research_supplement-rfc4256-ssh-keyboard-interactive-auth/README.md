@@ -3,7 +3,7 @@
 - **Batch**: `21513-b358` (`code-producer-seat`)
 - **Track / Cells**: Track B (`B475`-`B477`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: F. Cusack and M. Forssen, *Generic Message Exchange Authentication for the Secure Shell Protocol (SSH)*, RFC 4256 -- https://www.rfc-editor.org/rfc/rfc4256
+- **Primary Source**: F. Cusack and M. Forssen, _Generic Message Exchange Authentication for the Secure Shell Protocol (SSH)_, RFC 4256 -- https://www.rfc-editor.org/rfc/rfc4256
 
 ## 1. Protocol Flow and Message Types (B475)
 

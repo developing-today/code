@@ -3,7 +3,7 @@
 - **Batch**: `21513-b350` (`code-producer-seat`)
 - **Track / Cells**: Track D (`D463`-`D465`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: The Rust Reference, *Implementations* -- https://doc.rust-lang.org/reference/items/implementations.html
+- **Primary Source**: The Rust Reference, _Implementations_ -- https://doc.rust-lang.org/reference/items/implementations.html
 
 ## 1. Inherent vs. Trait Implementation Grammar and Ownership (D463)
 
@@ -22,12 +22,14 @@ Rust defines two distinct forms of `impl` blocks for attaching associated items 
 ## 2. Coherence, Orphan Rules, and Generic Parameter Rules (D464)
 
 ### Coherence & Orphan Rule (RFC 2451)
+
 To guarantee that every `(Trait, SelfType, TraitTypeArgs)` tuple has at most one implementation across the entire dependency graph:
 
 - **Overlap Check**: Two trait `impl`s for the same trait must not overlap for any possible type instantiation.
 - **Orphan Rule**: Given `impl<P1..Pn> Trait<T1..Tm> for T0`, either `Trait` is a **local trait**, OR at least one of `T0, T1..Tm` is a **local type** not covered by an uncovered type parameter appearing before it (with `#[fundamental]` wrappers such as `&T`, `&mut T`, `Box<T>`, and `Pin<P>` transparently unwrapped).
 
 ### Generic Parameters and Unconstrained Type Parameters
+
 - Every type parameter declared on an `impl` header MUST be **constrained** by appearing in `T0` (`Self`), one of the trait's type arguments `T1..Tm`, or an equality bound in a `where` clause referencing an already-constrained parameter (preventing ambiguous inference when selecting an `impl`).
 - Lifetime parameters in `impl` blocks do not have the same unconstrained restriction in all positions unless they affect associated type projection.
 

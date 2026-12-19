@@ -3,7 +3,7 @@
 - **Batch**: `21513-b352` (`code-producer-seat`)
 - **Track / Cells**: Track F (`F466`-`F468`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: Kubernetes Documentation, *Persistent Volumes* -- https://kubernetes.io/docs/concepts/storage/persistent-volumes/
+- **Primary Source**: Kubernetes Documentation, _Persistent Volumes_ -- https://kubernetes.io/docs/concepts/storage/persistent-volumes/
 
 ## 1. PV/PVC Decoupling, Provisioning, and 1:1 Binding Lifecycle (F466)
 

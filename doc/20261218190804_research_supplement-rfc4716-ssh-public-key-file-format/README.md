@@ -3,7 +3,7 @@
 - **Batch**: `21513-b360` (`code-producer-seat`)
 - **Track / Cells**: Track B (`B478`-`B480`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: J. Galbraith and R. Thayer, *The Secure Shell (SSH) Public Key File Format*, RFC 4716 -- https://www.rfc-editor.org/rfc/rfc4716
+- **Primary Source**: J. Galbraith and R. Thayer, _The Secure Shell (SSH) Public Key File Format_, RFC 4716 -- https://www.rfc-editor.org/rfc/rfc4716
 
 ## 1. File Envelope, Line Length, and Base64 Body (B478)
 

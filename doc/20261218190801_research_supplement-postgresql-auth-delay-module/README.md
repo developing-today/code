@@ -3,7 +3,7 @@
 - **Batch**: `21513-b360` (`code-producer-seat`)
 - **Track / Cells**: Track H (`H475`-`H477`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: PostgreSQL Documentation, *F.4. auth_delay -- pause on authentication failure* -- https://www.postgresql.org/docs/current/auth-delay.html
+- **Primary Source**: PostgreSQL Documentation, _F.4. auth_delay -- pause on authentication failure_ -- https://www.postgresql.org/docs/current/auth-delay.html
 
 ## 1. Hook Mechanism and Configuration (`auth_delay.milliseconds`) (H475)
 

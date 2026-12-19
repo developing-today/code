@@ -239,3 +239,17 @@ test('server lease oracle • pings do not extend a signed session, expired priv
   assert.equal(ws.code,4003)
   assert.equal(ws.last.type,'pong')
 })
+
+test('private-renewal oracle (#27781) • idle renewal waits for in-flight private shop request and storage hint clears pending shop/friends',async t=>{
+  const {tab,events,heartbeat,sockets,sync}=await browser(t)
+  const first=sockets[0]
+  events.ms=12*60000
+  first.receive({type:'pong'})
+  const pending=sync.shop({op:'catalog'})
+  await settle()
+  heartbeat()
+  assert.equal(first.readyState,1)
+  tab.dispatchEvent(changed())
+  assert.equal(first.readyState,3)
+  assert.ok((await pending).error)
+})

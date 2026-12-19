@@ -3,7 +3,7 @@
 - **Batch**: `21513-b368` (`code-producer-seat`)
 - **Track / Cells**: Track F (`F487`-`F489`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: Kubernetes Documentation, *Dynamic Admission Control* (`admissionregistration.k8s.io/v1`) -- https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/
+- **Primary Source**: Kubernetes Documentation, _Dynamic Admission Control_ (`admissionregistration.k8s.io/v1`) -- https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/
 
 ## 1. Admission Pipeline Ordering and Webhook Configuration (F487)
 

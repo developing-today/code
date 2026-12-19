@@ -3,7 +3,7 @@
 - **Batch**: `21513-b359` (`offset-producer-seat`)
 - **Track / Cells**: Track G (`G475`-`G477`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: OpenTelemetry Collector Contrib, *Kafka Receiver (`kafkareceiver`)* -- https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/receiver/kafkareceiver
+- **Primary Source**: OpenTelemetry Collector Contrib, _Kafka Receiver (`kafkareceiver`)_ -- https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/receiver/kafkareceiver
 
 ## 1. Signal Support, Encodings, and Consumer-Group Architecture (G475)
 
