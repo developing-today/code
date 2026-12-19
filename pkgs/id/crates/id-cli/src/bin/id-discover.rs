@@ -1,6 +1,10 @@
 //! Opt-in CLI peer and reader for the ID public service directory.
 
-use std::net::SocketAddr;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    net::SocketAddr,
+    time::Duration,
+};
 
 use anyhow::{Result, ensure};
 use clap::{Args, Parser, Subcommand};
@@ -54,6 +58,9 @@ enum Action {
         /// Direct UDP address for the selected peer.
         #[arg(long, requires = "peer", conflicts_with = "dht")]
         addr: Option<SocketAddr>,
+        /// Refresh live service connections and print JSON snapshots until Ctrl-C.
+        #[arg(long)]
+        watch: bool,
         #[command(flatten)]
         transport: Transport,
     },
@@ -96,6 +103,7 @@ async fn seek(
     service: &str,
     peer: Option<EndpointId>,
     addr: Option<SocketAddr>,
+    watch: bool,
     transport: Transport,
 ) -> Result<()> {
     directory::validate(service)?;
@@ -104,40 +112,88 @@ async fn seek(
         "--peer requires --addr or --relay"
     );
     let builder = transport.builder(false)?;
-    let peers = match peer {
-        Some(peer) => vec![peer],
-        #[cfg(feature = "dht")]
-        None => directory::candidates(service).await?,
-        #[cfg(not(feature = "dht"))]
-        None => anyhow::bail!("Mainline discovery requires the dht feature"),
+    #[cfg(feature = "dht")]
+    let resolver = if transport.dht {
+        Some(
+            tokio::time::timeout(Duration::from_secs(10), directory::network()?.resolver())
+                .await??,
+        )
+    } else {
+        None
     };
     let endpoint = builder.bind().await?;
-    let mut jobs = JoinSet::new();
-    for id in peers {
-        let mut target = EndpointAddr::from(id);
-        if let Some(ip) = addr {
-            target = target.with_ip_addr(ip);
+    let mut sessions = BTreeMap::new();
+    loop {
+        let mut peers = BTreeSet::new();
+        if let Some(peer) = peer {
+            peers.insert(peer);
         }
-        if let Some(url) = &transport.relay {
-            target = target.with_relay_url(url.clone());
+        #[cfg(feature = "dht")]
+        if let Some(reader) = &resolver {
+            match reader
+                .resolve_bounded(service, Duration::from_secs(10), directory::MAX_PEERS)
+                .await
+            {
+                Ok(ids) => peers.extend(ids),
+                Err(error) if watch => eprintln!("Mainline refresh failed: {error}"),
+                Err(error) => return Err(error),
+            }
         }
-        let client = endpoint.clone();
-        let service = service.to_owned();
-        jobs.spawn(async move { directory::probe(&client, target, &service).await });
+        // Recheck existing connections through transient DHT gaps. Keep the
+        // fanout bounded even if an index rotates through many endpoint IDs.
+        for id in sessions.keys() {
+            if peers.len() >= directory::MAX_PEERS {
+                break;
+            }
+            peers.insert(*id);
+        }
+        let mut jobs = JoinSet::new();
+        for id in peers {
+            let mut target = EndpointAddr::from(id);
+            if let Some(ip) = addr {
+                target = target.with_ip_addr(ip);
+            }
+            if let Some(url) = &transport.relay {
+                target = target.with_relay_url(url.clone());
+            }
+            let client = endpoint.clone();
+            let service = service.to_owned();
+            let prior = sessions.remove(&id);
+            jobs.spawn(async move {
+                (
+                    id,
+                    directory::refresh(&client, target, &service, prior).await,
+                )
+            });
+        }
+        sessions.clear();
+        let mut hints = Vec::new();
+        while let Some(result) = jobs.join_next().await {
+            match result? {
+                (id, Ok(Some((hint, session)))) => {
+                    hints.push(hint);
+                    sessions.insert(id, session);
+                }
+                (_, Ok(None)) => {}
+                (_, Err(error)) => eprintln!("discovery probe failed: {error}"),
+            }
+        }
+        hints.sort_by(|a, b| a.endpoint.cmp(&b.endpoint));
+        println!("{}", serde_json::to_string(&hints)?);
+        if !watch {
+            endpoint.close().await;
+            ensure!(!hints.is_empty(), "no live provider answered");
+            return Ok(());
+        }
+        tokio::select! {
+            signal = tokio::signal::ctrl_c() => {
+                signal?;
+                endpoint.close().await;
+                return Ok(());
+            },
+            () = tokio::time::sleep(Duration::from_secs(15)) => {}
+        }
     }
-    let mut hints = Vec::new();
-    while let Some(result) = jobs.join_next().await {
-        match result? {
-            Ok(Some(hint)) => hints.push(hint),
-            Ok(None) => {}
-            Err(error) => eprintln!("discovery probe failed: {error}"),
-        }
-    }
-    endpoint.close().await;
-    hints.sort_by(|a, b| a.endpoint.cmp(&b.endpoint));
-    println!("{}", serde_json::to_string(&hints)?);
-    ensure!(!hints.is_empty(), "no live provider answered");
-    Ok(())
 }
 
 #[tokio::main]
@@ -147,8 +203,9 @@ async fn main() -> Result<()> {
             service,
             peer,
             addr,
+            watch,
             transport,
-        } => seek(&service, peer, addr, transport).await,
+        } => seek(&service, peer, addr, watch, transport).await,
         Action::Announce {
             service,
             listen,
@@ -186,6 +243,7 @@ mod tests {
         let id = SecretKey::generate().public().to_string();
         let base = ["id-discover", "seek", "--service", "server:arcade"];
         assert!(Cli::try_parse_from(base).is_err());
+        assert!(Cli::try_parse_from(base.into_iter().chain(["--watch", "--dht"])).is_ok());
         assert!(Cli::try_parse_from(base.into_iter().chain(["--dht", "--peer", &id])).is_err());
         assert!(
             Cli::try_parse_from(base.into_iter().chain(["--dht", "--addr", "127.0.0.1:9"]))
