@@ -81,8 +81,11 @@ impl Directory {
         })
     }
 
-    async fn reply(&self, connection: Connection) -> Result<()> {
-        let (mut send, mut recv) = connection.accept_bi().await?;
+    async fn reply(
+        &self,
+        mut send: iroh::endpoint::SendStream,
+        mut recv: iroh::endpoint::RecvStream,
+    ) -> Result<()> {
         let request = recv.read_to_end(MAX_SELECTOR).await?;
         let service = std::str::from_utf8(&request)?;
         validate(service)?;
@@ -146,7 +149,21 @@ impl Directory {
 impl ProtocolHandler for Directory {
     async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
         if let Ok(_slot) = self.slots.try_acquire() {
-            let _ = timeout(DEADLINE, self.reply(connection)).await;
+            // A watcher can reuse a live connection. Cap idle time and the
+            // request count per session so slots cannot be held forever.
+            for round in 0..64 {
+                let idle = if round == 0 {
+                    DEADLINE
+                } else {
+                    Duration::from_secs(45)
+                };
+                let Ok(Ok((send, recv))) = timeout(idle, connection.accept_bi()).await else {
+                    break;
+                };
+                if !matches!(timeout(DEADLINE, self.reply(send, recv)).await, Ok(Ok(()))) {
+                    break;
+                }
+            }
         }
         Ok(())
     }
@@ -204,10 +221,39 @@ fn check_expiry(expiry: u64, at: u64) -> Result<bool> {
 /// Probe exactly one peer. A silent, stale or unavailable candidate is
 /// never returned. The caller selects the endpoint's transport policy.
 pub async fn probe(endpoint: &Endpoint, peer: EndpointAddr, service: &str) -> Result<Option<Hint>> {
+    Ok(refresh(endpoint, peer, service, None)
+        .await?
+        .map(|(hint, _)| hint))
+}
+
+/// Reusable authenticated connection, scoped to its original local endpoint.
+#[derive(Debug)]
+pub struct Session {
+    local: iroh::EndpointId,
+    connection: Connection,
+}
+
+/// Recheck a live peer on a new stream or dial the exact selected identity.
+/// A negative response drops the connection instead of caching stale hints.
+pub async fn refresh(
+    endpoint: &Endpoint,
+    peer: EndpointAddr,
+    service: &str,
+    prior: Option<Session>,
+) -> Result<Option<(Hint, Session)>> {
     validate(service)?;
     timeout(DEADLINE, async {
         let expected = peer.id;
-        let connection = id_core::connectivity::connect(endpoint, peer, ALPN).await?;
+        let connection = match prior {
+            Some(session)
+                if session.local == endpoint.id()
+                    && session.connection.remote_id() == expected
+                    && session.connection.close_reason().is_none() =>
+            {
+                session.connection
+            }
+            _ => id_core::connectivity::connect(endpoint, peer, ALPN).await?,
+        };
         let remote = connection.remote_id();
         ensure!(remote == expected, "unexpected discovery endpoint");
         let (mut send, mut recv) = connection.open_bi().await?;
@@ -215,10 +261,18 @@ pub async fn probe(endpoint: &Endpoint, peer: EndpointAddr, service: &str) -> Re
         send.finish()?;
         let bytes = recv.read_to_end(8).await?;
         let expiry = u64::from_be_bytes(bytes.as_slice().try_into()?);
-        Ok(check_expiry(expiry, now()?)?.then(|| Hint {
-            endpoint: remote.to_string(),
-            service: service.to_owned(),
-            expires_at: expiry,
+        Ok(check_expiry(expiry, now()?)?.then(|| {
+            (
+                Hint {
+                    endpoint: remote.to_string(),
+                    service: service.to_owned(),
+                    expires_at: expiry,
+                },
+                Session {
+                    local: endpoint.id(),
+                    connection,
+                },
+            )
         }))
     })
     .await
@@ -322,6 +376,52 @@ mod tests {
             .unwrap()
     }
 
+    // Oracle: with no IP transports or address lookup and one configured
+    // TLS relay, two fresh endpoint IDs can only exchange these probes
+    // through that relay. This never reads a user key, store, profile or DHT.
+    #[tokio::test]
+    #[ignore = "requires an operator-selected public relay in ID_TEST_PUBLIC_RELAY"]
+    async fn test_public_directory_operator_relay() -> Result<()> {
+        let relay: RelayUrl = std::env::var("ID_TEST_PUBLIC_RELAY")?.parse()?;
+        let fresh = || {
+            custom_relay(
+                Endpoint::builder(presets::Minimal).clear_ip_transports(),
+                &relay,
+            )
+        };
+        let server = fresh()?.bind().await?;
+        let client = fresh()?.bind().await?;
+        let service = "room:id-discovery-smoke";
+        let router = Router::builder(server.clone())
+            .accept(ALPN, Directory::new(vec![service.to_owned()])?)
+            .spawn();
+        timeout(Duration::from_secs(30), async {
+            tokio::join!(server.online(), client.online());
+        })
+        .await
+        .context("operator relay failed to register both ephemeral endpoints")?;
+        let target = EndpointAddr::from(server.id()).with_relay_url(relay.clone());
+        let (first, session) = refresh(&client, target.clone(), service, None)
+            .await?
+            .context("relay probe missing")?;
+        let identity = session.connection.stable_id();
+        let (second, repeated) = refresh(&client, target, service, Some(session))
+            .await?
+            .context("repeat relay probe missing")?;
+        assert_eq!(first.endpoint, server.id().to_string());
+        assert_eq!(second.endpoint, first.endpoint);
+        assert_eq!(identity, repeated.connection.stable_id());
+        println!(
+            "relay={relay} server={} client={} authenticated_queries=2 direct=false",
+            server.id(),
+            client.id()
+        );
+        drop(repeated);
+        client.close().await;
+        router.shutdown().await?;
+        Ok(())
+    }
+
     #[tokio::test]
     async fn test_public_directory_independent_peers() {
         // Oracle: only an exact opt-in on the requested endpoint answers.
@@ -340,6 +440,24 @@ mod tests {
                 Directory::new(vec!["room:arcade".into(), "replay:arcade".into()]).unwrap(),
             )
             .spawn();
+        // Oracle: repeated reads use a fresh stream on one live connection.
+        // An absent selector immediately retires the session.
+        let (_, session) = refresh(&client, first.addr(), "room:arcade", None)
+            .await
+            .unwrap()
+            .unwrap();
+        let identity = session.connection.stable_id();
+        let (_, same) = refresh(&client, first.addr(), "room:arcade", Some(session))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(identity, same.connection.stable_id());
+        assert!(
+            refresh(&client, first.addr(), "board:absent", Some(same))
+                .await
+                .unwrap()
+                .is_none()
+        );
         for server in [&first, &second] {
             let hint = probe(&client, server.addr(), "room:arcade")
                 .await
