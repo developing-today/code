@@ -652,6 +652,19 @@ export class BridgeSessionServer {
       persistPeer: true,
     });
     if (!peer) return this.fail("auth_failed", "the ID-key proof did not verify");
+    if (this.opts.store.metaGet("bridge:b02:revocations:v1") !== null) {
+      try {
+        new BridgeRevocationRegistry(this.opts.store).check(
+          this.opts.irohHex,
+          [],
+          this.now(),
+          this.opts.bindingId,
+        );
+      } catch {
+        this.opts.store.metaDelete?.(`bridge:verified-peer:${peer.receiptId}`);
+        return this.fail("bridge_peer_revoked", "peer is revoked under the installed B02 snapshot");
+      }
+    }
     this.verifiedPeer = peer;
     this.authed = true;
   }
