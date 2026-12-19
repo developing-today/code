@@ -67,6 +67,7 @@ mod routes;
 pub mod runs;
 mod security;
 mod seitan;
+pub mod sender_constrained;
 pub mod sessions;
 mod tags_ws;
 mod templates;
