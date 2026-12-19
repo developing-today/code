@@ -223,6 +223,9 @@ function startFreshRunSession({ seed = currentSeed, paused: initPaused = false, 
     appVersion: meta.version,
     buildSha256: currentBuildSha256,
     modeRoot: "player",
+    // A navigation error can select the cached edition even while the
+    // system reports network access. Preserve that origin throughout replay.
+    offline: Boolean(edition),
     seed,
     settings: collectRunSettings(),
     participants: [{ seat: player, playerId: owner }],

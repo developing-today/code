@@ -127,8 +127,21 @@ try {
   const before=await tick();
   await frame.locator("#step").click();
   assert.equal(await tick(),before+1);
-  offline=false;
+  // Keep the loopback server unavailable while the device reports a link.
+  // Network fetch fails, so the same opaque cached edition must still mark
+  // this new run as offline, even before any input has reached the game.
   await context.setOffline(false);
+  await open("switchback","&cabinet=1");
+  await ready("switchback");
+  assert.equal(await frame.locator("body").evaluate(()=>navigator.onLine),true);
+  await frame.locator(".cabinet-offline").waitFor();
+  await frame.locator("#cabinet-tools").click();
+  await frame.locator("#replay-panel > summary").click();
+  await frame.locator("#replay-load").click();
+  await frame.locator('#replay-timeline .replay-event span').first().waitFor();
+  assert.match(await frame.locator('#replay-timeline .replay-event span').first().textContent(),/\*$/);
+  console.log("PASS: offline replay provenance with a network link and unreachable server");
+  offline=false;
   await open("switchback");
   await ready("switchback");
   assert.equal(await frame.locator("#cabinet-tools").count(),0);
