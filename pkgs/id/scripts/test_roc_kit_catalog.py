@@ -104,6 +104,19 @@ class Catalog(unittest.TestCase):
         self.assertEqual(json.loads(self.search("--all", "--package", "id-sim", "--json",
                                                status=1).stdout), [])
 
+    def test_package_misses_explain_scope_without_changing_json(self):
+        for package, query, diagnostic in (
+            ("id-sim-sdk", "DenseGrid", "is source only. Use --all"),
+            ("id-runtim", "History", "Unknown Roc package 'id-runtim'. Try 'id-runtime'"),
+            ("id-runtime", "unknown-signature", "in 'id-runtime'"),
+        ):
+            with self.subTest(package=package):
+                result = self.search("--json", "--package", package, query, status=1)
+                self.assertEqual(json.loads(result.stdout), [])
+                self.assertIn(diagnostic, result.stderr)
+                if package == "id-runtime":
+                    self.assertNotIn("--all", result.stderr)
+
     def test_repository_scope(self):
         # Oracle: a legacy module is discoverable only by explicit opt-in.
         self.search("Qr.to_svg", status=1)
