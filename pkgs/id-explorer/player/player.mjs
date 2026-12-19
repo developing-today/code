@@ -955,45 +955,47 @@ function schedule(id,at) {
 // Timer requests can be chained, so cap the number resolved in one paint.
 function settle() {
   if (!runSession || !runSession.recordsGuest(app) || pair?.live || restoring) return;
+  const supported = ["time.now", "schedule.at", "schedule.cancel"];
+  if (!supported.some(cap => meta.permissions?.includes(cap))) return;
   const answered = new Set();
-  const permitted = r => ["time.now", "schedule.at", "schedule.cancel"].includes(r.cap) &&
+  const permitted = r => supported.includes(r.cap) &&
     meta.permissions?.includes(r.cap) && !answered.has(r.id) && answered.size < 64 &&
     Object.keys(r).every(k => ["cap", "id", "args"].includes(k)) &&
     Object.keys(r.args ?? {}).every(k => r.cap !== "time.now" && (k === "id" || k === "at"));
-  while (answered.size < 64) {
-    const calls = runSession.issueEffects(r => {
-      if (!permitted(r)) return false;
-      answered.add(r.id);
-      return true;
-    });
-    if (!calls.length) return;
-    for (const call of calls) {
-      const r = call.request;
-      let value;
-      if (r.cap === "time.now") value = {now:Date.now()};
-      else if (typeof r.args?.id === "string") {
-        const {id,at} = r.args;
-        if (r.cap === "schedule.cancel") {
-          clearTimeout(alarms.get(id));
-          alarms.delete(id);
-          deadlines.delete(id);
-          value = {id};
-        } else if (Number.isSafeInteger(at) && at > 0 && (alarms.has(id) || alarms.size < 256)) {
-          schedule(id,at);
-          value = {id,fires_at:at};
-        }
-      }
-      // The effect handle appends the annotated result itself. Suppress
-      // the ordinary host-event hook for this one synchronous delivery.
-      const before = suppressAppHook;
-      suppressAppHook = true;
-      try {
-        if (value) call.resolve(value);
-        else call.reject({});
-      } finally {
-        suppressAppHook = before;
+  const collect = () => runSession.issueEffects(r => {
+    if (!permitted(r)) return false;
+    answered.add(r.id);
+    return true;
+  });
+  const calls = collect();
+  for (const call of calls) {
+    const r = call.request;
+    let value;
+    if (r.cap === "time.now") value = {now:Date.now()};
+    else if (typeof r.args?.id === "string") {
+      const {id,at} = r.args;
+      if (r.cap === "schedule.cancel") {
+        clearTimeout(alarms.get(id));
+        alarms.delete(id);
+        deadlines.delete(id);
+        value = {id};
+      } else if (Number.isSafeInteger(at) && at > 0 && (alarms.has(id) || alarms.size < 256)) {
+        schedule(id,at);
+        value = {id,fires_at:at};
       }
     }
+    // The effect handle appends the annotated result itself. Suppress
+    // the ordinary host-event hook for this one synchronous delivery.
+    const before = suppressAppHook;
+    suppressAppHook = true;
+    try {
+      if (value) call.resolve(value);
+      else call.reject({});
+    } finally {
+      suppressAppHook = before;
+    }
+    // An answer may create a new call before the next queued answer.
+    if (answered.size < 64) calls.push(...collect());
   }
 }
 

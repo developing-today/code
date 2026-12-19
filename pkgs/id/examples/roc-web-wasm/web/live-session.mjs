@@ -672,6 +672,7 @@ const sameJson = (a, b) => canonicalRunJson(a) === canonicalRunJson(b);
 // Never use recorded data to decide which capability to invoke.
 class ReplayEffects {
   pending = new Map();
+  alarms = new Set();
   order = 0;
 
   consume(frame, guest, ticks, strict) {
@@ -700,8 +701,14 @@ class ReplayEffects {
         sameJson(event, resultEvent(mark.op, r.id, event.value)) && typeof guest.sendHostEvent === "function",
         "Missing or mismatched effect completion");
       this.pending.delete(r.id);
+      if (event.ok && r.cap === "schedule.at") this.alarms.add(r.args?.id);
+      if (event.ok && r.cap === "schedule.cancel") this.alarms.delete(r.args?.id);
     }
-    if (strict && kind === "host_event" && !mark) {
+    if (kind === "restart") this.alarms.clear();
+    if (event?.cap === "schedule") {
+      checkRun(event.event === "fired" && typeof event.id === "string" && this.alarms.delete(event.id),
+        "Unmatched alarm");
+    } else if (strict && kind === "host_event" && !mark) {
       checkRun(validIdToken(event?.cap) && guest.wants?.().subscribe?.includes(event.cap) === true &&
         typeof guest.sendHostEvent === "function", "Unsubscribed host event");
     }
@@ -2026,6 +2033,7 @@ const SUMMARY_ALLOWED_KEYS = new Set([
   "truncationBlockedOfficial",
   "trust",
   "replayed",
+  "receipt",
   "score",
   "metric",
   "finalStateHash",
@@ -2139,6 +2147,12 @@ function validateImportedFrames(frames, header = null) {
 function validateBundleSummary(header, frames, summary, { allowServerClaims = false } = {}) {
   checkRun(isPlainObj(summary), "Summary must be a plain object");
   checkRun(Object.getOwnPropertyNames(summary).every((k) => SUMMARY_ALLOWED_KEYS.has(k)), "Unexpected summary field");
+  // Preserve signed evidence as untrusted data. Only a caller with an
+  // independently selected trust anchor can authenticate it.
+  if (summary.receipt != null) {
+    checkRun(isPlainObj(summary.receipt) && utf8.encode(canonicalRunJson(summary.receipt)).length <= 64 * 1024,
+      "Invalid or oversized receipt");
+  }
   if (summary.format !== undefined) checkRun(summary.format === RUN_FORMAT, "Summary format mismatch");
   if (summary.runId !== undefined) checkRun(summary.runId === header.runId, "Summary runId mismatch");
   if (summary.appId !== undefined) checkRun(summary.appId === header.appId, "Summary appId mismatch");

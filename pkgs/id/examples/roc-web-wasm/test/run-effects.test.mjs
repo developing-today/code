@@ -24,7 +24,7 @@ function recording(guest, options = {}) {
 }
 const join = { cap: "players", event: "joined", participant: { name: "P1" } };
 const verify = bundle => verifyRunTranscript(bundle, {
-  createGuest: lounge, expectedBuildSha256: build, requireEffects: true, yieldAsync: false,
+  createGuest: lounge, expectedBuildSha256: build, requireEffects: true, yieldAsync: false, yieldStride: 1,
 });
 
 test("Roc Lounge reproduces out-of-order replies without ambient services", async t => {
@@ -158,4 +158,45 @@ test("generated parallel delivery schedules agree with the outstanding-call mode
     assert.equal(result.verified, true, result.error);
     assert.deepEqual(result.records, expected);
   }
+});
+
+test("only a recorded alarm can fire once, without scheduling a real timer", async () => {
+  // Oracle: an alarm acknowledged for id A allows exactly one firing of A.
+  function alarm() {
+    const requests = [{ cap: "schedule.at", id: "r1", args: { id: "A", at: 102 } }];
+    let count = 0;
+    return {
+      update() {},
+      wants: () => ({ requests }),
+      sendHostEvent(event) {
+        if (event.cap === "result") requests.pop();
+        if (event.cap === "schedule") count++;
+      },
+      snapshot: () => String(count),
+      records: () => ({ count }),
+    };
+  }
+  const run = recording(alarm());
+  run.issueEffects(() => true)[0].resolve({ id: "A", fires_at: 102 });
+  const event = { cap: "schedule", event: "fired", id: "A" };
+  run.hostEvent(event);
+  run.checkpoint();
+  const play = () => verifyRunTranscript(run.exportBundle(), { createGuest: alarm, requireEffects: true });
+  assert.equal((await play()).status, "incomplete");
+  run.hostEvent(event);
+  run.end();
+  assert.equal((await play()).status, "effect_mismatch");
+});
+
+test("receipt bytes survive import without granting trust", () => {
+  // Oracle: untrusted receipt object only, never a top-level verified claim.
+  const run = recording(lounge());
+  run.end();
+  const source = run.exportBundle();
+  source.summary.receipt = { signature: "untrusted", body: { score: 102 } };
+  const { bundle } = reimportRunBundle(exportRunJson(source));
+  assert.deepEqual(bundle.summary.receipt, source.summary.receipt);
+  assert.notEqual(bundle.summary.trust, "verified");
+  source.summary.receipt.signature = "x".repeat(65536);
+  assert.throws(() => exportRunJson(source), /oversized receipt/);
 });
