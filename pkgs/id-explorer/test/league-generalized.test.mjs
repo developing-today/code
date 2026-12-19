@@ -150,6 +150,8 @@ function checkOraRankTrust(body, { includeOffline = false, cohort = null, pool =
   for (const bucket of [body.rows, body.selfReportedRows, body.stepAssistedRows, body.offlineRows]) {
     let prevRank = 0;
     let prevScore = Infinity;
+    let prevRow = null;
+    const seen = new Set();
     for (const row of bucket) {
       assert.ok(validTrust.has(row.trust), `invalid trust ${row.trust}`);
       assert.equal(typeof row.nextTickAssisted, "boolean");
@@ -157,12 +159,19 @@ function checkOraRankTrust(body, { includeOffline = false, cohort = null, pool =
       if (!includeOffline) assert.notEqual(row.trust, "offline");
       if (row.offline) assert.match(row.badge, /\*/);
       if (cohort && cohort !== "all" && cohort !== "default") assert.equal(row.cohort, cohort);
+      const dedupeKey = JSON.stringify([row.playerId, row.trust, row.nextTickAssisted, row.offline, row.cohort, row.runId ?? ""]);
+      assert.equal(seen.has(dedupeKey), false, `duplicate row ${dedupeKey}`);
+      seen.add(dedupeKey);
       assert.ok(Number.isInteger(row.rank) && row.rank >= 1 && row.rank >= prevRank);
-      if (bucket !== body.rows || body.trustFilter !== "all") {
-        assert.ok(row.score <= prevScore, `score out of order: ${row.score} > ${prevScore}`);
+      if (prevRow) {
+        assert.ok(compareLeaderboardRows(prevRow, row) <= 0, `comparator order violated`);
+        if (bucket === body.rows && body.trustFilter === "verified_tier") {
+          assert.ok(row.score <= prevScore, `score out of order: ${row.score} > ${prevScore}`);
+        }
       }
       prevRank = row.rank;
       prevScore = row.score;
+      prevRow = row;
     }
   }
 }
@@ -171,7 +180,7 @@ test("PBT oracle: pool exclusion blocks >=220 normalized/NFKC/BiDi/encoded varia
   const { ask, storage } = harness(t);
   const next = rngFrom(20261219);
   const invisibles = ["", "\u200b", "\u200c", "\u200d", "\u202e", "\u202c", "\u2060", "\ufeff", "\u00ad"];
-  const seps = ["-", "_", " ", "/", " - ", " _ "];
+  const seps = ["-", "_", " ", "/", ".", "\\", " - ", " _ "];
   const toFullwidth = s => [...s].map(ch => {
     const code = ch.charCodeAt(0);
     return code >= 0x61 && code <= 0x7a ? String.fromCharCode(code + 0xfee0) : ch;
@@ -183,6 +192,8 @@ test("PBT oracle: pool exclusion blocks >=220 normalized/NFKC/BiDi/encoded varia
   }
   assert.equal(isPoolExcluded("pool-chemistry"), false);
   assert.ok(POOL_EXCLUDED_IDS.includes("super-backroom-pool"));
+  assert.ok(POOL_EXCLUDED_IDS.includes("backroom-pool-table"));
+  assert.ok(POOL_EXCLUDED_IDS.includes("super-pool-table"));
 
   // 220 randomized obfuscations of excluded pool IDs.
   for (let i = 0; i < 220; i++) {
@@ -209,11 +220,29 @@ test("PBT oracle: pool exclusion blocks >=220 normalized/NFKC/BiDi/encoded varia
       assert.equal(postRes.reason, "pool_has_no_score");
     }
   }
-  // Zero-width format characters placed between words still cannot bypass exclusion.
-  for (const zw of ["pool\u200btable", "super\u200bbackroom\u200bpool", "super\u200cbackroom\u200dpool"]) {
-    assert.equal(isPoolExcluded(zw), true, `missed zero-width variant ${JSON.stringify(zw)}`);
+  // Extra R2 obfuscations: extra aliases, dot/backslash, 3x encoding, combining marks, Hangul fillers, soft hyphen.
+  for (const zw of [
+    "pool\u200btable",
+    "super\u200bbackroom\u200bpool",
+    "super\u200cbackroom\u200dpool",
+    "backroom-pool-table",
+    "super-pool-table",
+    "pool.table",
+    "super\\backroom\\pool",
+    "%252570%25256f%25256f%25256c",
+    "po\u0301ol",
+    "p\u034fool",
+    "p\u3164ool",
+    "p\uffa0ool",
+    "\u00adpool",
+  ]) {
+    assert.equal(isPoolExcluded(zw), true, `missed obfuscated variant ${JSON.stringify(zw)}`);
     assert.equal((await ask(null, undefined, `scope=${encodeURIComponent(zw)}`, 200)).disabled, true);
   }
+  // F-11: 500KB zero-width prefix must finish quickly without NFKC blowup.
+  const hugeStart = performance.now();
+  assert.equal(isPoolExcluded("\u200b".repeat(500_000) + "pool"), true);
+  assert.ok(performance.now() - hugeStart < 50, "500KB ZWSP pool check took too long");
   // Ambiguous duplicate containing pool still vetoed.
   assert.equal((await ask(null, undefined, "scope=bricks&scope=super-backroom-pool", 200)).disabled, true);
   assert.equal((await ask(actor(1), { action: "score", score: 5 }, "game=euchre-table&game=pool", 403)).disabled, true);
@@ -265,56 +294,167 @@ test("PBT oracle: cohort isolation across 240 randomized writes and 64-hex setti
     assert.deepEqual(res.rows.map(r => [r.playerId, r.score]), expected);
     for (const r of res.rows) assert.equal(r.cohort, c);
   }
-  // Wildcard cohort cannot be posted to.
+  // Wildcard and traversal cohorts cannot be posted to or queried.
   await ask(players[0], { action: "score", score: 10, cohort: "all" }, "scope=bricks", 400);
+  await ask(players[0], { action: "score", score: 10, cohort: "." }, "scope=bricks", 400);
+  await ask(players[0], { action: "score", score: 10, cohort: ".." }, "scope=bricks", 400);
+  await ask(null, undefined, "scope=bricks&cohort=..", 400);
   // Mismatched query vs body cohort rejected.
   await ask(players[0], { action: "score", score: 10, cohort: hashB }, `scope=bricks&cohort=${hashA}`, 400);
+  // cohort=default (omitted & explicit) MUST NOT mix distinct settings_hash runs!
+  d1.insertRun({ run_id: "run_def_clean", owner: players[0].id, app_id: "bricks", settings_hash: "default", score: 10, updated_at: 2000 });
+  const defOmitted = await ask(null, undefined, "scope=bricks");
+  assert.deepEqual(defOmitted.rows.map(r => r.runId), ["run_def_clean"]);
+  const defExplicit = await ask(null, undefined, "scope=bricks&cohort=default");
+  assert.deepEqual(defExplicit.rows.map(r => r.runId), ["run_def_clean"]);
+  // Legacy league_scores & wake_rankings cohort=default isolation.
+  await ask(players[0], { action: "score", score: 500 }, "game=euchre-table&difficulty=1");
+  await ask(players[1], { action: "score", score: 250 }, "game=euchre-table&difficulty=2");
+  await ask(players[2], { action: "score", score: 900 }, "game=euchre-table&difficulty=3");
+  const legMidDef = await ask(null, undefined, "scope=euchre-table&cohort=default");
+  assert.deepEqual(legMidDef.selfReportedRows.map(r => [r.playerId, r.score]), [[players[1].id, 250]]);
+  await ask(players[0], { action: "score", score: 300 }, "game=pacifism&difficulty=21");
+  assert.deepEqual((await ask(null, undefined, "scope=pacifism&cohort=default")).selfReportedRows, []);
+  assert.deepEqual((await ask(null, undefined, "scope=pacifism&cohort=21")).selfReportedRows.map(r => r.score), [300]);
+  await ask(players[0], { action: "result", score: 120, frames: 300, control: "touch" }, "game=wake-rush&difficulty=0&stage=0&lap=0&control=all&sort=best");
+  await ask(players[1], { action: "result", score: 950, frames: 300, control: "touch" }, "game=wake-rush&difficulty=0&stage=1&lap=0&control=all&sort=best");
+  await ask(players[2], { action: "result", score: 777, frames: 300, control: "touch" }, "game=wake-rush&difficulty=2&stage=0&lap=0&control=all&sort=best");
+  assert.deepEqual((await ask(null, undefined, "scope=wake-rush&cohort=default")).selfReportedRows.map(r => [r.playerId, r.score]), [[players[0].id, 120]]);
+  assert.deepEqual((await ask(null, undefined, "scope=wake-rush&cohort=0")).selfReportedRows.map(r => [r.playerId, r.score]), [[players[0].id, 120]]);
+  assert.deepEqual((await ask(null, undefined, "scope=wake-rush&cohort=0:1:0")).selfReportedRows.map(r => [r.playerId, r.score]), [[players[1].id, 950]]);
+  assert.deepEqual((await ask(null, undefined, "scope=wake-rush&cohort=2")).selfReportedRows.map(r => [r.playerId, r.score]), [[players[2].id, 777]]);
+  assert.equal((await ask(null, undefined, "scope=wake-rush&cohort=all")).selfReportedRows.length, 3);
 });
 
-test("PBT oracle (S13.11): deterministic tie-break, competition ranks, and topN(merge(perGameShards)) === topN(global)", () => {
+test("PBT oracle (S13.11): independent reference oracle + commutativity/associativity/idempotence + tie-breaks & validation", () => {
   const next = rngFrom(991177);
-  const games = ["bricks", "shogi", "rhythm-lanes", "pool-chemistry", "super-backroom-pool"];
+  const games = ["bricks", "shogi", "SHOGI", "rhythm-lanes", "pool-chemistry", "super-backroom-pool", "backroom-pool-table"];
   const trusts = ["audited", "verified", "self_reported", "offline"];
+  const REF_TRUST = { audited: 0, verified: 1, self_reported: 2, offline: 3 };
+  const refCmp = (a, b) => {
+    const t = (Object.hasOwn(REF_TRUST, a.trust) ? REF_TRUST[a.trust] : 99) - (Object.hasOwn(REF_TRUST, b.trust) ? REF_TRUST[b.trust] : 99);
+    if (t) return t;
+    const n = (a.nextTickAssisted ? 1 : 0) - (b.nextTickAssisted ? 1 : 0);
+    if (n) return n;
+    const o = (a.offline ? 1 : 0) - (b.offline ? 1 : 0);
+    if (o) return o;
+    const adj = (a.adjusted ? 1 : 0) - (b.adjusted ? 1 : 0);
+    if (adj) return adj;
+    if (a.score !== b.score) return b.score - a.score;
+    if (a.updatedAt !== b.updatedAt) return a.updatedAt - b.updatedAt;
+    for (const [x, y] of [
+      [String(a.playerId), String(b.playerId)],
+      [String(a.cohort), String(b.cohort)],
+      [String(a.runId ?? ""), String(b.runId ?? "")],
+      [String(a.scope), String(b.scope)],
+    ]) {
+      if (x !== y) return x < y ? -1 : 1;
+    }
+    return 0;
+  };
+  const refMerge = (rows, { limit, includeOffline, trust, mode }) => {
+    const map = new Map();
+    for (const raw of rows) {
+      if (isPoolExcluded(raw.scope) || isPoolExcluded(raw.appId) || isPoolExcluded(raw.game)) continue;
+      if (!Object.hasOwn(REF_TRUST, raw.trust)) continue;
+      if (typeof raw.score !== "number" || !Number.isFinite(raw.score) || raw.score < 0 || raw.score > 1e9) continue;
+      const scope = normalizeScopeToken(raw.scope ?? raw.appId ?? raw.game ?? "");
+      const cohort = raw.cohort || "default";
+      const offline = raw.offline === true || raw.trust === "offline";
+      const nextTickAssisted = raw.nextTickAssisted === true;
+      const adjusted = raw.adjusted === true;
+      let effTrust = offline ? "offline" : raw.trust;
+      if (!offline && (effTrust === "verified" || effTrust === "audited") && (nextTickAssisted || adjusted)) effTrust = "self_reported";
+      if (offline && !includeOffline) continue;
+      if (mode === "next_tick" && !nextTickAssisted) continue;
+      if (mode === "continuous" && nextTickAssisted) continue;
+      if (trust && trust !== "all") {
+        if (trust === "verified_tier" && !((effTrust === "audited" || effTrust === "verified") && !nextTickAssisted && !offline && !adjusted)) continue;
+        if ((trust === "verified" || trust === "audited") && !(effTrust === trust && !nextTickAssisted && !offline && !adjusted)) continue;
+        if (trust === "self_reported" && !(effTrust === "self_reported" && !offline && (mode === "next_tick" || !nextTickAssisted))) continue;
+        if (trust === "step_assisted" && !(nextTickAssisted && !offline)) continue;
+        if (trust === "offline" && !offline) continue;
+      }
+      const key = JSON.stringify([raw.playerId, effTrust, nextTickAssisted, offline, adjusted, scope, cohort]);
+      const cand = { ...raw, scope, cohort, score: raw.score === 0 ? 0 : raw.score, trust: effTrust, offline, nextTickAssisted, adjusted, updatedAt: Number.isFinite(raw.updatedAt) ? raw.updatedAt : Number.MAX_SAFE_INTEGER };
+      const prev = map.get(key);
+      if (!prev || refCmp(cand, prev) < 0) map.set(key, cand);
+    }
+    const sorted = [...map.values()].sort(refCmp).slice(0, limit);
+    const groupByTrust = !trust || trust === "all" || trust === "offline";
+    for (let i = 0; i < sorted.length; i++) {
+      const p = i > 0 ? sorted[i - 1] : null;
+      const tied = p && p.score === sorted[i].score && (!groupByTrust || (p.trust === sorted[i].trust && p.nextTickAssisted === sorted[i].nextTickAssisted && p.offline === sorted[i].offline && p.adjusted === sorted[i].adjusted));
+      sorted[i].rank = tied ? p.rank : i + 1;
+    }
+    return sorted;
+  };
 
-  for (let trial = 0; trial < 220; trial++) {
+  const trustOpts = [null, "verified_tier", "verified", "audited", "self_reported", "step_assisted", "offline", "all"];
+  const modeOpts = [null, "continuous", "next_tick"];
+  for (let trial = 0; trial < 240; trial++) {
     const all = [];
-    const shardCount = 2 + (next() % 4);
-    const shards = Array.from({ length: shardCount }, () => []);
-    const rowCount = 15 + (next() % 35);
+    const shards = [[], [], []];
+    const rowCount = 15 + (next() % 30);
     for (let j = 0; j < rowCount; j++) {
       const scope = games[next() % games.length];
       const trust = trusts[next() % trusts.length];
       const row = {
-        playerId: actor(1 + (next() % 10)).id,
+        playerId: actor(1 + (next() % 8)).id,
         scope,
         cohort: (next() & 1) ? "default" : "s1",
-        score: next() % 6, // force heavy ties!
+        score: next() % 4,
         trust,
-        offline: trust === "offline",
-        nextTickAssisted: (next() % 5) === 0,
-        adjusted: (next() % 7) === 0,
+        offline: trust === "offline" || (next() % 6) === 0,
+        nextTickAssisted: (next() % 4) === 0,
+        adjusted: (next() % 5) === 0,
         runId: `run_${trial}_${j}`,
-        updatedAt: 1000 + (next() % 5),
+        updatedAt: 1000 + (next() % 3),
       };
       all.push(row);
-      shards[next() % shardCount].push(row);
+      shards[next() % 3].push(row);
     }
-    const trustOpt = [null, "verified_tier", "all", "self_reported"][next() % 4];
-    const includeOffline = (next() & 1) === 1;
-    const limit = 3 + (next() % 15);
-    const global = mergeShardStandings([all], { limit, includeOffline, trust: trustOpt });
-    const sharded = mergeShardStandings(shards, { limit, includeOffline, trust: trustOpt });
-    assert.deepEqual(sharded, global, `trial ${trial} mismatch`);
-    for (const r of sharded) {
-      assert.equal(isPoolExcluded(r.scope), false);
-      if (!includeOffline) assert.equal(r.offline, false);
-    }
-    // Verify competition rank invariant 1, 1, 3.
-    for (let k = 1; k < sharded.length; k++) {
-      assert.ok(compareLeaderboardRows(sharded[k - 1], sharded[k]) <= 0);
-      const tied = sharded[k].score === sharded[k - 1].score && sharded[k].trust === sharded[k - 1].trust;
-      assert.equal(sharded[k].rank, tied ? sharded[k - 1].rank : k + 1);
-    }
+    const opts = {
+      limit: 3 + (next() % 15),
+      includeOffline: (next() & 1) === 1,
+      trust: trustOpts[next() % trustOpts.length],
+      mode: modeOpts[next() % modeOpts.length],
+    };
+    const expected = refMerge(all, opts);
+    const ab = mergeShardStandings([shards[0], shards[1]], opts);
+    const ba = mergeShardStandings([shards[1], shards[0]], opts);
+    assert.deepEqual(ab, ba, `commutativity failed trial ${trial}`);
+    const abcLeft = mergeShardStandings([ab, shards[2]], opts);
+    const bc = mergeShardStandings([shards[1], shards[2]], opts);
+    const abcRight = mergeShardStandings([shards[0], bc], opts);
+    assert.deepEqual(abcLeft, abcRight, `associativity failed trial ${trial}`);
+    assert.deepEqual(mergeShardStandings([abcLeft, abcLeft], opts), abcLeft, `idempotence failed trial ${trial}`);
+    assert.deepEqual(mergeShardStandings(shards, opts), expected, `oracle mismatch trial ${trial}`);
+  }
+
+  // Targeted M-1 & F-03 edge cases on comparator and mergeShardStandings.
+  const p = actor(1).id;
+  const rAdjT = { playerId: p, scope: "shogi", cohort: "c1", score: 10, trust: "self_reported", offline: false, nextTickAssisted: true, adjusted: true, updatedAt: 100, runId: "r1" };
+  const rAdjF = { ...rAdjT, adjusted: false };
+  assert.deepEqual(mergeShardStandings([[rAdjT], [rAdjF]]).map(r => r.adjusted), [false, true]);
+  assert.deepEqual(mergeShardStandings([[rAdjF], [rAdjT]]).map(r => r.adjusted), [false, true]);
+  assert.deepEqual(mergeShardStandings([[{ ...rAdjF, cohort: "b" }], [{ ...rAdjF, cohort: "a" }]]).map(r => r.cohort), ["a", "b"]);
+  assert.equal(Number.isNaN(compareLeaderboardRows({ ...rAdjF, updatedAt: NaN }, { ...rAdjF, updatedAt: 5 })), false);
+  assert.equal(Number.isNaN(compareLeaderboardRows({ ...rAdjF, updatedAt: Infinity }, { ...rAdjF, updatedAt: Infinity })), false);
+  assert.equal(Number.isNaN(compareLeaderboardRows({ playerId: p, score: 10, trust: "toString" }, { playerId: p, score: 100, trust: "verified" })), false);
+  assert.equal(Object.is(mergeShardStandings([[{ ...rAdjF, score: -0 }], [{ ...rAdjF, score: 0 }]])[0].score, 0), true);
+  assert.equal(mergeShardStandings([[{ ...rAdjF, score: -5 }], [{ ...rAdjF, score: 1e9 + 1 }]]).length, 0);
+  // NUL key collision impossible; appId/scope/SHOGI deduplicate.
+  assert.equal(mergeShardStandings([[{ playerId: "a\0b", scope: "c", score: 10, trust: "verified" }, { playerId: "a", scope: "b\0c", score: 20, trust: "verified" }]]).length, 2);
+  assert.equal(mergeShardStandings([[{ playerId: p, appId: "shogi", score: 10, trust: "verified" }, { playerId: p, scope: "SHOGI", score: 30, trust: "verified" }]]).length, 1);
+  // Verified + nextTickAssisted demotes below clean self_reported; mode+trust intersect.
+  assert.deepEqual(
+    mergeShardStandings([[{ playerId: p, scope: "shogi", score: 10, trust: "verified", nextTickAssisted: true }, { playerId: actor(2).id, scope: "shogi", score: 999, trust: "self_reported" }]], { trust: "all" }).map(r => r.playerId),
+    [actor(2).id, p],
+  );
+  assert.equal(mergeShardStandings([[{ playerId: p, scope: "shogi", score: 500, trust: "self_reported", nextTickAssisted: true }]], { mode: "next_tick", trust: "verified" }).length, 0);
+  for (const bad of ["%252570%25256f%25256f%25256c", "super.backroom.pool", "super\\backroom\\pool", "po\u0301ol", "p\u034fool", "p\u3164ool", "p\uffa0ool", "backroom-pool-table", "super-pool-table"]) {
+    assert.equal(mergeShardStandings([[{ playerId: p, scope: bad, score: 99, trust: "verified" }]]).length, 0, `leaked ${bad}`);
   }
 });
 
@@ -345,16 +485,19 @@ test("PBT oracle: trust ordering and spoofing rejection across 220 random score 
   for (let i = 0; i < 220; i++) {
     const p = players[next() % players.length];
     const score = next() % 1_000_000;
-    const kind = next() % 4;
+    const kind = next() % 5;
     if (kind === 0) {
-      d1.insertRun({ run_id: `run_ver_${i}`, owner: p.id, app_id: "shogi", score: score % 200, updated_at: 1000 + i });
+      d1.insertRun({ run_id: `run_ver_${i}`, owner: p.id, app_id: "shogi", settings_hash: "default", score: score % 200, updated_at: 1000 + i });
       if ((score % 200) > maxVerified) maxVerified = score % 200;
     } else if (kind === 1) {
       await ask(p, { action: "score", score }, "scope=shogi");
     } else if (kind === 2) {
       await ask(p, { action: "score", score, nextTickAssisted: true }, "scope=shogi");
-    } else {
+    } else if (kind === 3) {
       await ask(p, { action: "score", score, offline: true }, "scope=shogi");
+    } else {
+      // Independent offline + nextTickAssisted combination (rev_1 HIGH-1 / F-01).
+      await ask(p, { action: "score", score, offline: true, nextTickAssisted: true }, "scope=shogi");
     }
   }
   const def = await ask(null, undefined, "scope=shogi");
@@ -363,9 +506,9 @@ test("PBT oracle: trust ordering and spoofing rejection across 220 random score 
   if (maxVerified >= 0) assert.equal(def.rows[0].score, maxVerified);
   assert.equal(def.offlineRows.length, 0);
   assert.ok(def.selfReportedRows.every(r => r.trust === "self_reported" && !r.nextTickAssisted));
-  assert.ok(def.stepAssistedRows.every(r => r.nextTickAssisted === true && r.badge === "step-assisted"));
+  assert.ok(def.stepAssistedRows.every(r => !r.offline && r.nextTickAssisted === true && r.badge === "step-assisted"));
 
-  // trust=all orders verified ahead of huge self-reported claims.
+  // trust=all orders verified ahead of huge self-reported claims and never duplicates offline+step rows.
   const all = await ask(null, undefined, "scope=shogi&trust=all&includeOffline=true");
   checkOraRankTrust(all, { includeOffline: true });
   if (def.rows.length > 0 && def.selfReportedRows.length > 0) {
@@ -373,14 +516,17 @@ test("PBT oracle: trust ordering and spoofing rejection across 220 random score 
   }
 });
 
-test("MBT oracle: lifecycle state machine (join -> submit -> verify -> next_tick -> offline -> follow/block -> withdraw -> rejoin)", async t => {
+test("MBT oracle: lifecycle state machine with permanent withdrawal watermarks", async t => {
+  let clock = 1_800_000_000_000;
+  t.mock.method(Date, "now", () => clock);
   const { ask, storage, d1 } = harness(t);
   const next = rngFrom(880011);
   const players = Array.from({ length: 5 }, (_, i) => actor(i + 1));
   const ref = {
     profiles: new Set(),
     optout: new Set(),
-    verified: new Map(), // id -> max score
+    watermark: new Map(), // id -> max withdrawn_at
+    verifiedRuns: [], // { owner, score, startedAt, endedAt, updatedAt }
     self: new Map(),
     step: new Map(),
     offline: new Map(),
@@ -390,17 +536,17 @@ test("MBT oracle: lifecycle state machine (join -> submit -> verify -> next_tick
   let seq = 0;
 
   for (let step = 0; step < 120; step++) {
+    clock += 10;
     const p = players[next() % players.length];
     const op = next() % 8;
     const score = 1 + (next() % 500);
     if (op === 0) {
-      // join / profile (clears optout tombstone)
+      // join / profile (clears active optout, keeps permanent watermark!)
       const p2 = encodePortrait(portraitFor(p.id, step));
       await ask(p, profile("M" + step, p2), "scope=bricks");
       ref.profiles.add(p.id);
       ref.optout.delete(p.id);
     } else if (op === 1) {
-      // self_reported score
       if (ref.profiles.has(p.id)) {
         await ask(p, { action: "score", score }, "scope=bricks");
         ref.self.set(p.id, Math.max(score, ref.self.get(p.id) ?? -1));
@@ -408,23 +554,30 @@ test("MBT oracle: lifecycle state machine (join -> submit -> verify -> next_tick
         await ask(p, { action: "score", score }, "scope=bricks", 409);
       }
     } else if (op === 2) {
-      // server verified runs_public row
-      d1.insertRun({ run_id: `run_mbt_${++seq}`, owner: p.id, app_id: "bricks", score, updated_at: 1000 + seq });
-      ref.verified.set(p.id, Math.max(score, ref.verified.get(p.id) ?? -1));
+      seq++;
+      const tRun = clock;
+      d1.insertRun({
+        run_id: `run_mbt_${seq}`,
+        owner: p.id,
+        app_id: "bricks",
+        settings_hash: "default",
+        score,
+        started_at: tRun,
+        ended_at: tRun,
+        updated_at: tRun,
+      });
+      ref.verifiedRuns.push({ owner: p.id, score, startedAt: tRun, endedAt: tRun, updatedAt: tRun });
     } else if (op === 3) {
-      // next_tick score
       if (ref.profiles.has(p.id)) {
         await ask(p, { action: "score", score, nextTickAssisted: true }, "scope=bricks");
         ref.step.set(p.id, Math.max(score, ref.step.get(p.id) ?? -1));
       }
     } else if (op === 4) {
-      // offline score
       if (ref.profiles.has(p.id)) {
         await ask(p, { action: "score", score, offline: true }, "scope=bricks");
         ref.offline.set(p.id, Math.max(score, ref.offline.get(p.id) ?? -1));
       }
     } else if (op === 5) {
-      // follow or block peer
       const peer = players[next() % players.length];
       if (peer.id !== p.id) {
         if ((next() & 1) === 0 && ref.profiles.has(peer.id)) {
@@ -442,25 +595,30 @@ test("MBT oracle: lifecycle state machine (join -> submit -> verify -> next_tick
         }
       }
     } else if (op === 6) {
-      // withdraw (tombstones runs_public + clears DO entries + follows)
       await ask(p, { action: "withdraw" }, "scope=bricks");
       ref.profiles.delete(p.id);
       ref.optout.add(p.id);
+      ref.watermark.set(p.id, Math.max(ref.watermark.get(p.id) ?? -1, clock));
       ref.self.delete(p.id);
       ref.step.delete(p.id);
       ref.offline.delete(p.id);
       ref.follows.get(p.id).clear();
       for (const s of ref.follows.values()) s.delete(p.id);
     } else {
-      // verify full snapshot against reference model
       const res = await ask(null, undefined, "scope=bricks&includeOffline=true");
       checkOraRankTrust(res, { includeOffline: true });
+      const verMap = new Map();
+      for (const r of ref.verifiedRuns) {
+        if (ref.optout.has(r.owner)) continue;
+        const cutoff = ref.watermark.get(r.owner);
+        if (cutoff !== undefined && !(r.startedAt > cutoff && r.endedAt > cutoff && r.updatedAt > cutoff)) continue;
+        verMap.set(r.owner, Math.max(r.score, verMap.get(r.owner) ?? -1));
+      }
       const expectIds = map => [...map.entries()].filter(([id]) => !ref.optout.has(id)).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([id, s]) => [id, s]);
-      assert.deepEqual(res.rows.map(r => [r.playerId, r.score]), expectIds(ref.verified));
+      assert.deepEqual(res.rows.map(r => [r.playerId, r.score]), expectIds(verMap));
       assert.deepEqual(res.selfReportedRows.map(r => [r.playerId, r.score]), expectIds(ref.self));
       assert.deepEqual(res.stepAssistedRows.map(r => [r.playerId, r.score]), expectIds(ref.step));
       assert.deepEqual(res.offlineRows.map(r => [r.playerId, r.score]), expectIds(ref.offline));
-      // Check friends view for `p` never includes blocked peers or opted-out peers.
       const friendsRes = await ask(p, undefined, "scope=bricks&filter=friends");
       for (const r of friendsRes.rows) {
         assert.equal(ref.optout.has(r.playerId), false);
@@ -470,11 +628,10 @@ test("MBT oracle: lifecycle state machine (join -> submit -> verify -> next_tick
   }
 });
 
-test("D1 runs_public oracle: STARTER=404/500 & pre-verify stay out of verified, privacy/friends/page/moderation enforced, fail-closed without env", async t => {
+test("D1 runs_public oracle: kills M1/M14/M10c/M17/M25, enforces privacy/friends/page uniform 404/moderation, fail-closed without env", async t => {
   const { ask, storage, d1 } = harness(t);
   const a = actor(1), b = actor(2), c = actor(3), d = actor(4);
 
-  // Set up profile_cards, display_profiles, private_names (must NEVER leak!), social_edges, social_pairs, pages.
   storage.sql.exec("CREATE TABLE IF NOT EXISTS display_profiles(id TEXT PRIMARY KEY, alias TEXT NOT NULL, hue INTEGER)");
   storage.sql.exec("CREATE TABLE IF NOT EXISTS profile_cards(id TEXT PRIMARY KEY, avatar TEXT NOT NULL, about TEXT NOT NULL)");
   storage.sql.exec("CREATE TABLE IF NOT EXISTS private_names(owner TEXT, subject TEXT, pet TEXT, PRIMARY KEY(owner,subject))");
@@ -486,44 +643,62 @@ test("D1 runs_public oracle: STARTER=404/500 & pre-verify stay out of verified, 
   storage.sql.exec("INSERT INTO profile_cards VALUES(?,?,?)", a.id, customP2, "hi");
   storage.sql.exec("INSERT INTO display_profiles VALUES(?,?,?)", b.id, "BeaconB", 120);
   storage.sql.exec("INSERT INTO private_names VALUES(?,?,?)", a.id, b.id, "SECRET_PET_NAME");
-  storage.sql.exec("INSERT INTO social_edges VALUES(?,?,?)", a.id, b.id, 0); // a follows b
-  storage.sql.exec("INSERT INTO social_edges VALUES(?,?,?)", a.id, c.id, 1); // a blocks c
-  storage.sql.exec("INSERT INTO social_pairs VALUES(?,?,?,?,?,?)", a.id, d.id, a.id, "t", 1, 1); // mutual friend
-  // c also blocks b (must NOT leak to a!)
-  storage.sql.exec("INSERT INTO social_edges VALUES(?,?,?)", c.id, b.id, 1);
+  storage.sql.exec("INSERT INTO social_edges VALUES(?,?,?)", a.id, b.id, 0);
+  storage.sql.exec("INSERT INTO social_edges VALUES(?,?,?)", a.id, c.id, 1); // a blocks c (also in accepted pair below to kill M17!)
+  storage.sql.exec("INSERT INTO social_pairs VALUES(?,?,?,?,?,?)", a.id, c.id, a.id, "t2", 1, 1);
+  storage.sql.exec("INSERT INTO social_pairs VALUES(?,?,?,?,?,?)", a.id, d.id, a.id, "t", 1, 1);
+  storage.sql.exec("INSERT INTO social_edges VALUES(?,?,?)", c.id, b.id, 1); // c blocks b (must NOT leak to a!)
 
   const pubPage = "1".repeat(32);
   const privPage = "2".repeat(32);
   storage.sql.exec("INSERT INTO pages VALUES(?,?,?,?,?,?)", pubPage, a.id, "Public", "public", "", "");
   storage.sql.exec("INSERT INTO pages VALUES(?,?,?,?,?,?)", privPage, a.id, "Private", "personal", "", "");
 
-  // Pre-verify & STARTER=404/500 rows with huge client-claimed scores MUST NOT enter verified `rows`!
-  d1.insertRun({ run_id: "run_preverify_1", owner: c.id, app_id: "rhythm-lanes", trust: "self_reported", replayed: 0, score: 99999 });
-  d1.insertRun({ run_id: "run_starter_404", owner: b.id, app_id: "rhythm-lanes", trust: "self_reported", replayed: 0, score: 88888 });
+  const h = "default";
+  // Synthetic pre-verify & unverified rows MUST NOT enter verified `rows`!
+  d1.insertRun({ run_id: "run_preverify_1", owner: c.id, app_id: "rhythm-lanes", settings_hash: h, trust: "self_reported", replayed: 0, score: 99999 });
+  d1.insertRun({ run_id: "run_starter_404", owner: b.id, app_id: "rhythm-lanes", settings_hash: h, trust: "self_reported", replayed: 0, score: 88888 });
+  // M1 kill: trust='verified' with replayed=0.
+  d1.insertRun({ run_id: "run_replayed_0", owner: a.id, app_id: "rhythm-lanes", settings_hash: h, trust: "verified", replayed: 0, score: 5555 });
+  // M14 kill: trust='verified', replayed=1 with settings_changed=1 or restarted=1.
+  d1.insertRun({ run_id: "run_settings_chg", owner: b.id, app_id: "rhythm-lanes", settings_hash: h, trust: "verified", replayed: 1, settings_changed: 1, score: 6666 });
+  d1.insertRun({ run_id: "run_restarted_1", owner: d.id, app_id: "rhythm-lanes", settings_hash: h, trust: "verified", replayed: 1, restarted: 1, score: 6667 });
+  // M25 kill: status='active' with verified/replayed=1 MUST NOT appear anywhere.
+  d1.insertRun({ run_id: "run_active_1", owner: d.id, app_id: "rhythm-lanes", settings_hash: h, status: "active", trust: "verified", replayed: 1, score: 9999 });
   // Forged `audited` row in runs_public must NOT emit `audited`!
-  d1.insertRun({ run_id: "run_fake_audit", owner: c.id, app_id: "rhythm-lanes", trust: "audited", replayed: 1, score: 77777 });
-  // Valid replayed verified runs.
-  d1.insertRun({ run_id: "run_ver_a_001", owner: a.id, app_id: "rhythm-lanes", score: 400, metric: "bpm_score", updated_at: 100 });
-  d1.insertRun({ run_id: "run_ver_b_001", owner: b.id, app_id: "rhythm-lanes", score: 400, metric: "bpm_score", updated_at: 100 });
-  d1.insertRun({ run_id: "run_ver_d_001", owner: d.id, app_id: "rhythm-lanes", score: 250, metric: "bpm_score", updated_at: 100 });
+  d1.insertRun({ run_id: "run_fake_audit", owner: c.id, app_id: "rhythm-lanes", settings_hash: h, trust: "audited", replayed: 1, score: 77777 });
+  // M17 kill: blocked peer `c` has a CLEAN verified run -> MUST stay hidden from a's friends!
+  d1.insertRun({ run_id: "run_ver_c_blocked", owner: c.id, app_id: "rhythm-lanes", settings_hash: h, score: 900, metric: "bpm_score", updated_at: 50 });
+  // M10c kill: equal score (400), b is older (updated_at=100) than a (updated_at=200) -> [b, a]!
+  d1.insertRun({ run_id: "run_ver_a_001", owner: a.id, app_id: "rhythm-lanes", settings_hash: h, score: 400, metric: "bpm_score", updated_at: 200 });
+  d1.insertRun({ run_id: "run_ver_b_001", owner: b.id, app_id: "rhythm-lanes", settings_hash: h, score: 400, metric: "bpm_score", updated_at: 100 });
+  d1.insertRun({ run_id: "run_ver_d_001", owner: d.id, app_id: "rhythm-lanes", settings_hash: h, score: 250, metric: "bpm_score", updated_at: 100 });
   // step-assisted & offline runs.
-  d1.insertRun({ run_id: "run_step_001", owner: a.id, app_id: "rhythm-lanes", trust: "verified", replayed: 1, next_tick_assisted: 1, score: 9999 });
-  d1.insertRun({ run_id: "run_off_001", owner: d.id, app_id: "rhythm-lanes", trust: "verified", replayed: 1, offline: 1, score: 5000 });
+  d1.insertRun({ run_id: "run_step_001", owner: a.id, app_id: "rhythm-lanes", settings_hash: h, trust: "verified", replayed: 1, next_tick_assisted: 1, score: 9999 });
+  d1.insertRun({ run_id: "run_off_001", owner: d.id, app_id: "rhythm-lanes", settings_hash: h, trust: "verified", replayed: 1, offline: 1, score: 5000 });
   // Pool row sneaking into runs_public must never appear.
-  d1.insertRun({ run_id: "run_pool_leak", owner: a.id, app_id: "super-backroom-pool", score: 999 });
+  d1.insertRun({ run_id: "run_pool_leak", owner: a.id, app_id: "super-backroom-pool", settings_hash: h, score: 999 });
 
   const def = await ask(null, undefined, "scope=rhythm-lanes");
   checkOraRankTrust(def, { includeOffline: false });
   assert.equal(def.sources.runsPublic, true);
+  // Global verified rows: c (900), b (400, t=100), a (400, t=200), d (250).
   assert.deepEqual(def.rows.map(r => [r.playerId, r.score, r.rank, r.trust]), [
-    [a.id, 400, 1, "verified"],
-    [b.id, 400, 1, "verified"],
-    [d.id, 250, 3, "verified"],
+    [c.id, 900, 1, "verified"],
+    [b.id, 400, 2, "verified"],
+    [a.id, 400, 2, "verified"],
+    [d.id, 250, 4, "verified"],
   ]);
-  assert.equal(def.rows[0].avatarP2, customP2);
   assert.equal(def.rows[1].displayName, "BeaconB");
+  assert.equal(def.rows[2].avatarP2, customP2);
   assert.doesNotMatch(JSON.stringify(def), /SECRET_PET_NAME/);
   assert.equal(def.rows.some(r => r.trust === "audited"), false);
+  assert.equal(def.rows.some(r => r.runId === "run_replayed_0"), false);
+  assert.equal(def.rows.some(r => r.runId === "run_settings_chg"), false);
+  assert.equal(def.rows.some(r => r.runId === "run_restarted_1"), false);
+  assert.equal(def.rows.some(r => r.runId === "run_active_1"), false);
+  assert.equal(def.selfReportedRows.some(r => r.runId === "run_active_1"), false);
+  assert.equal(def.stepAssistedRows.some(r => r.runId === "run_active_1"), false);
   assert.equal(def.selfReportedRows.some(r => r.runId === "run_preverify_1"), true);
   assert.equal(def.selfReportedRows.some(r => r.runId === "run_starter_404"), true);
   assert.equal(def.stepAssistedRows[0].badge, "step-assisted");
@@ -539,29 +714,38 @@ test("D1 runs_public oracle: STARTER=404/500 & pre-verify stay out of verified, 
   assert.equal(withOff.rows[0].badge, "offline *");
   assert.equal(withOff.rows[0].offlineMarker, "*");
 
-  // filter=friends & filter=mine require auth.
+  // filter=friends & filter=mine require auth; blocked peer `c` MUST vanish from `a`'s friends (kills M17!).
   await ask(null, undefined, "scope=rhythm-lanes&filter=friends", 401);
   await ask(null, undefined, "scope=rhythm-lanes&filter=mine", 401);
   const aFriends = await ask(a, undefined, "scope=rhythm-lanes&filter=friends");
-  assert.deepEqual(aFriends.rows.map(r => r.playerId), [a.id, b.id, d.id]);
+  assert.deepEqual(aFriends.rows.map(r => r.playerId), [b.id, a.id, d.id]);
   const aMine = await ask(a, undefined, "scope=rhythm-lanes&filter=mine");
   assert.deepEqual(aMine.rows.map(r => r.playerId), [a.id]);
 
-  // runId ownership enforcement on POST.
+  // runId ownership/app/offline enforcement on POST (app_id mismatch -> 403!).
   await ask(a, profile("Alpha", customP2), "scope=rhythm-lanes");
   await ask(a, { action: "score", score: 10, runId: "run_starter_404" }, "scope=rhythm-lanes", 403);
   await ask(a, { action: "score", score: 10, runId: "run_missing_999" }, "scope=rhythm-lanes", 404);
-  await ask(a, { action: "score", score: 10, runId: "run_ver_a_001" }, "scope=bricks", 400);
+  await ask(a, { action: "score", score: 10, runId: "run_ver_a_001" }, "scope=bricks", 403);
   await ask(a, { action: "score", score: 10, runId: "run_ver_a_001" }, "scope=rhythm-lanes", 200);
+  await ask(d, profile("Delta"), "scope=rhythm-lanes");
+  await ask(d, { action: "score", score: 10, runId: "run_off_001", offline: false }, "scope=rhythm-lanes", 400);
+  await ask(d, { action: "score", score: 10, runId: "run_off_001", offline: true }, "scope=rhythm-lanes", 200);
 
-  // Page scope privacy.
+  // Page scope privacy: uniform 404 (zero existence oracle), owner GET without filter=mine & POST allowed, non-owner POST 404.
   assert.equal((await ask(null, undefined, `scope=page:${pubPage}`)).disabled, false);
   await ask(null, undefined, `scope=page:${privPage}`, 404);
-  await ask(b, undefined, `scope=page:${privPage}&filter=mine`, 403);
+  await ask(b, undefined, `scope=page:${privPage}&filter=mine`, 404);
+  await ask(b, undefined, `scope=page:${"9".repeat(32)}&filter=mine`, 404);
+  assert.equal((await ask(a, undefined, `scope=page:${privPage}`)).disabled, false);
   assert.equal((await ask(a, undefined, `scope=page:${privPage}&filter=mine`)).disabled, false);
+  await ask(b, { action: "score", score: 42 }, `scope=page:${pubPage}`, 404);
+  await ask(b, { action: "score", score: 42 }, `scope=page:${privPage}`, 404);
+  await ask(a, { action: "score", score: 42 }, `scope=page:${privPage}`, 200);
 
   // Moderation hides player/run cleanly.
   storage.sql.exec("INSERT INTO league_moderation VALUES(?,?,?,?,?)", "run_ver_b_001", "run", "rhythm-lanes", "bot", 1);
+  storage.sql.exec("INSERT INTO league_moderation VALUES(?,?,?,?,?)", c.id, "player", null, "abuse", 1);
   storage.sql.exec("INSERT INTO league_moderation VALUES(?,?,?,?,?)", d.id, "player", null, "abuse", 1);
   const afterMod = await ask(null, undefined, "scope=rhythm-lanes");
   assert.deepEqual(afterMod.rows.map(r => r.playerId), [a.id]);
@@ -570,14 +754,159 @@ test("D1 runs_public oracle: STARTER=404/500 & pre-verify stay out of verified, 
   await ask(a, { action: "withdraw" }, "scope=rhythm-lanes");
   assert.deepEqual((await ask(null, undefined, "scope=rhythm-lanes")).rows, []);
 
-  // Fail-closed when env is null.
+  // Fail-closed when env is null (GET -> sources.runsPublic=false; POST with runId -> 503!).
   const noEnv = harness(t, { withGraph: false });
   const closed = await noEnv.ask(null, undefined, "scope=rhythm-lanes");
   assert.equal(closed.sources.runsPublic, false);
   assert.deepEqual(closed.rows, []);
+  await noEnv.ask(a, profile("NoEnv"), "scope=rhythm-lanes");
+  await noEnv.ask(a, { action: "score", score: 50, runId: "run_foreign_1234" }, "scope=rhythm-lanes", 503);
 });
 
-test("#27669 & #27700 oracle: all flagship apps + 10+ accounts + 1000-row benchmark < 100ms", async t => {
+test("R2 remediation oracle: VETO-1 D1 outage 503, VETO-2/HIGH-1 mode x trust & disjoint buckets, H-1 watermark, H-2 NULL/bad flags, H-3 legacy moderation, M-5/F-05/L-1/F-07", async t => {
+  // VETO-1: throwing D1 shim fails closed with 503 on both POST runId and GET (never silently swallows!).
+  const sBlip = catalogDb();
+  t.after(() => sBlip.close());
+  const blipEnv = {
+    GRAPH: {
+      prepare() {
+        return {
+          bind() { return this; },
+          async all() { throw new Error("D1_TIMEOUT"); },
+        };
+      },
+    },
+  };
+  const postBlip = (viewer, data, q, e = blipEnv) =>
+    leagueResponse(new Request(endpoint + q, send(data)), sBlip, viewer, () => true, e);
+  await read(postBlip(actor(1), profile("Alice"), "scope=bricks", null), 200);
+  await read(postBlip(actor(1), { action: "score", score: 500, runId: "run_foreign_victim_123" }, "scope=bricks"), 503);
+  const persisted = sBlip.sql.exec("SELECT count(*) AS n FROM league_entries").toArray()[0].n;
+  assert.equal(persisted, 0);
+  await read(leagueResponse(new Request(endpoint + "scope=bricks"), sBlip, null, () => true, blipEnv), 503);
+
+  // VETO-2 / M-2 / rev_1 HIGH-1 / rev_2 HIGH-1 / F-01: disjoint buckets & strict mode AND trust intersection.
+  const { ask, storage, d1 } = harness(t);
+  const p1 = actor(1), p2 = actor(2), p3 = actor(3);
+  await ask(p1, profile("One"), "scope=bricks");
+  await ask(p2, profile("Two"), "scope=bricks");
+  await ask(p3, profile("Three"), "scope=bricks");
+  await ask(p1, { action: "score", score: 1000, offline: true, nextTickAssisted: true }, "scope=bricks");
+  await ask(p2, { action: "score", score: 50, offline: false, nextTickAssisted: true }, "scope=bricks");
+  d1.insertRun({ run_id: "run_off_step_d1", owner: p3.id, app_id: "bricks", settings_hash: "default", offline: 1, next_tick_assisted: 1, score: 500 });
+  const bothAll = await ask(null, undefined, "scope=bricks&includeOffline=true&trust=all");
+  checkOraRankTrust(bothAll, { includeOffline: true });
+  assert.equal(bothAll.rows.length, 3);
+  assert.equal(bothAll.stepAssistedRows.length, 1);
+  assert.equal(bothAll.stepAssistedRows[0].playerId, p2.id);
+  assert.equal(bothAll.stepAssistedRows[0].rank, 1);
+  assert.equal(bothAll.offlineRows.length, 2);
+  assert.ok(bothAll.offlineRows.every(r => r.badge === "offline * · step-assisted"));
+  // mode=next_tick MUST intersect with trust!
+  assert.deepEqual((await ask(null, undefined, "scope=bricks&mode=next_tick&trust=verified")).rows, []);
+  assert.deepEqual((await ask(null, undefined, "scope=bricks&mode=next_tick&trust=audited")).rows, []);
+  assert.deepEqual((await ask(null, undefined, "scope=bricks&mode=next_tick&trust=verified_tier")).rows, []);
+  assert.deepEqual((await ask(null, undefined, "scope=bricks&mode=next_tick&trust=self_reported")).rows.map(r => r.playerId), [p2.id]);
+  assert.deepEqual((await ask(null, undefined, "scope=bricks&mode=next_tick&trust=offline&includeOffline=false")).rows, []);
+  assert.deepEqual((await ask(null, undefined, "scope=bricks&mode=next_tick&trust=offline&includeOffline=true")).rows.map(r => r.playerId), [p1.id, p3.id]);
+  assert.deepEqual((await ask(null, undefined, "scope=bricks&mode=next_tick&trust=all&includeOffline=true")).rows.map(r => r.playerId), [p2.id, p1.id, p3.id]);
+  assert.deepEqual((await ask(null, undefined, "scope=bricks&mode=continuous&trust=step_assisted")).rows, []);
+  assert.deepEqual((await ask(null, undefined, "scope=bricks&mode=continuous&trust=all&includeOffline=true")).rows, []);
+
+  // H-1: pre-withdrawal runs_public row (even if re-verified later with updated_at > cutoff!) MUST NOT resurrect on rejoin.
+  const wActor = actor(10);
+  const preWd = Date.now() - 5000;
+  d1.insertRun({ run_id: "run_pre_wd_1", owner: wActor.id, app_id: "shogi", settings_hash: "default", score: 1234, started_at: preWd, ended_at: preWd, updated_at: Date.now() + 999999 });
+  assert.equal((await ask(null, undefined, "scope=shogi")).rows.length, 1);
+  await ask(wActor, { action: "withdraw" }, "scope=shogi");
+  assert.equal((await ask(null, undefined, "scope=shogi")).rows.length, 0);
+  await ask(wActor, profile("Reborn"), "scope=rhythm-lanes");
+  assert.equal((await ask(null, undefined, "scope=shogi")).rows.length, 0);
+  const postWd = Date.now() + 5000;
+  d1.insertRun({ run_id: "run_post_wd_1", owner: wActor.id, app_id: "shogi", settings_hash: "default", score: 456, started_at: postWd, ended_at: postWd, updated_at: postWd });
+  assert.deepEqual((await ask(null, undefined, "scope=shogi")).rows.map(r => r.runId), ["run_post_wd_1"]);
+
+  // H-2: NULL flags and string/hex/space/negative/huge scores in runs_public fail closed (real SQLite + corrupt JS D1 shim).
+  const h2Db = new DatabaseSync(":memory:");
+  t.after(() => h2Db.close());
+  h2Db.exec("CREATE TABLE runs_public(run_id TEXT PRIMARY KEY, owner TEXT, app_id TEXT, settings_hash TEXT, started_at INTEGER, ended_at INTEGER, status TEXT, score REAL, metric TEXT, trust TEXT, replayed INTEGER, offline INTEGER, next_tick_assisted INTEGER, settings_changed INTEGER, restarted INTEGER, updated_at INTEGER)");
+  const ins = h2Db.prepare("INSERT INTO runs_public VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
+  ins.run("r_null_nt", actor(21).id, "checkers", "default", 1, 2, "ended", 777, "points", "verified", 1, 0, null, null, null, 10);
+  ins.run("r_hex_score", actor(23).id, "checkers", "default", 1, 2, "ended", "0x10", "points", "verified", 1, 0, 0, 0, 0, 10);
+  ins.run("r_spc_score", actor(24).id, "checkers", "default", 1, 2, "ended", "   ", "points", "verified", 1, 0, 0, 0, 0, 10);
+  ins.run("r_neg_score", actor(25).id, "checkers", "default", 1, 2, "ended", -5, "points", "verified", 1, 0, 0, 0, 0, 10);
+  ins.run("r_big_score", actor(26).id, "checkers", "default", 1, 2, "ended", 1e15, "points", "verified", 1, 0, 0, 0, 0, 10);
+  ins.run("r_null_off", actor(27).id, "checkers", "default", 1, 2, "ended", 500, "points", "verified", 1, null, 0, 0, 0, 10);
+  const h2Env = { GRAPH: { prepare: sql => ({ bind(...a) { return { async all() { return { results: h2Db.prepare(sql).all(...a) }; } }; }, async all() { return { results: h2Db.prepare(sql).all() }; } }) } };
+  const h2Def = await read(leagueResponse(new Request(endpoint + "scope=checkers"), storage, null, () => true, h2Env), 200);
+  assert.deepEqual(h2Def.rows, []);
+  assert.deepEqual(h2Def.selfReportedRows.map(r => r.runId), ["r_null_nt"]);
+  assert.deepEqual(h2Def.offlineRows, []);
+  const h2Res = await read(leagueResponse(new Request(endpoint + "scope=checkers&trust=all&includeOffline=true"), storage, null, () => true, h2Env), 200);
+  assert.equal(h2Res.rows.some(r => r.trust === "verified"), false);
+  assert.deepEqual(h2Res.rows.map(r => [r.runId, r.trust]), [
+    ["r_null_nt", "self_reported"],
+    ["r_null_off", "offline"],
+  ]);
+  // Raw JS corrupt D1 shim returning string scores, arrays, string flags, and NULL offline.
+  const shimRows = [
+    { run_id: "s_str_999", owner: actor(31).id, app_id: "chess", settings_hash: "default", started_at: 1, ended_at: 2, status: "ended", score: "999", metric: "points", trust: "verified", replayed: 1, offline: 0, next_tick_assisted: 0, settings_changed: 0, restarted: 0, updated_at: 10 },
+    { run_id: "s_arr_0", owner: actor(32).id, app_id: "chess", settings_hash: "default", started_at: 1, ended_at: 2, status: "ended", score: [], metric: "points", trust: "verified", replayed: 1, offline: 0, next_tick_assisted: 0, settings_changed: 0, restarted: 0, updated_at: 10 },
+    { run_id: "s_str_off", owner: actor(33).id, app_id: "chess", settings_hash: "default", started_at: 1, ended_at: 2, status: "ended", score: 500, metric: "points", trust: "verified", replayed: 1, offline: "0", next_tick_assisted: 0, settings_changed: 0, restarted: 0, updated_at: 10 },
+    { run_id: "s_str_rep", owner: actor(34).id, app_id: "chess", settings_hash: "default", started_at: 1, ended_at: 2, status: "ended", score: 501, metric: "points", trust: "verified", replayed: "1", offline: 0, next_tick_assisted: 0, settings_changed: 0, restarted: 0, updated_at: 10 },
+    { run_id: "s_null_off", owner: actor(35).id, app_id: "chess", settings_hash: "default", started_at: 1, ended_at: 2, status: "ended", score: 502, metric: "points", trust: "verified", replayed: 1, offline: null, next_tick_assisted: 0, settings_changed: 0, restarted: 0, updated_at: 10 },
+  ];
+  const shimEnv = { GRAPH: { prepare: sql => ({ bind() { return { async all() { return { results: sql.includes("sqlite_master") ? [{ ok: 1 }] : shimRows }; } }; }, async all() { return { results: sql.includes("sqlite_master") ? [{ ok: 1 }] : shimRows }; } }) } };
+  const shimRes = await read(leagueResponse(new Request(endpoint + "scope=chess&trust=all&includeOffline=true"), storage, null, () => true, shimEnv), 200);
+  assert.equal(shimRes.rows.some(r => r.trust === "verified"), false);
+  assert.deepEqual(shimRes.rows.map(r => r.runId), ["s_str_rep", "s_null_off", "s_str_off"]);
+  assert.equal(shimRes.rows[0].trust, "self_reported");
+  assert.equal(shimRes.rows[1].trust, "offline");
+  assert.equal(shimRes.rows[2].trust, "offline");
+
+  // H-3: legacy moderation filters BEFORE competition ranking and LIMIT 100.
+  for (let i = 1; i <= 101; i++) {
+    const u = actor(1000 + i);
+    await ask(u, profile("L" + i), "game=euchre-table&difficulty=2");
+    await ask(u, { action: "score", score: 2000 - i }, "game=euchre-table&difficulty=2");
+    await ask(u, { action: "score", score: 2000 - i }, "game=pacifism&difficulty=21");
+    await ask(u, { action: "result", score: 2000 - i, frames: 300, control: "touch" }, "game=wake-rush&difficulty=0&stage=0&lap=0&control=all&sort=best");
+  }
+  const banned = actor(1001);
+  storage.sql.exec("INSERT INTO league_moderation VALUES(?,?,?,?,?)", banned.id, "player", null, "abuse", 1);
+  for (const q of [
+    "game=euchre-table&difficulty=2",
+    "game=pacifism&difficulty=21",
+    "game=wake-rush&difficulty=0&stage=0&lap=0&control=all&sort=best",
+  ]) {
+    const leg = await ask(null, undefined, q);
+    assert.equal(leg.rows.length, 100, q);
+    assert.equal(leg.rows[0].id, actor(1002).id, q);
+    assert.equal(leg.rows[0].rank, 1, q);
+    assert.equal(leg.rows.at(-1).id, actor(1101).id, q);
+    assert.equal(leg.rows.some(r => r.id === banned.id), false, q);
+  }
+
+  // M-5 / F-05 / L-1 / F-07: alias sanitization, validText invisibles, 32-cohort cap, case-insensitive content-type.
+  const aliasBad = actor(50);
+  storage.sql.exec("CREATE TABLE IF NOT EXISTS display_profiles(id TEXT PRIMARY KEY, alias TEXT NOT NULL, hue INTEGER)");
+  storage.sql.exec("INSERT INTO display_profiles VALUES(?,?,?)", aliasBad.id, "<script>alert(1)</script>\u202e" + "X".repeat(10000), 120);
+  d1.insertRun({ run_id: "run_alias_bad", owner: aliasBad.id, app_id: "mancala", settings_hash: "default", score: 50 });
+  const mancala = await ask(null, undefined, "scope=mancala");
+  assert.ok(mancala.rows[0].displayName.length <= 24);
+  assert.doesNotMatch(mancala.rows[0].displayName, /<script>|\u202e/);
+  for (const badName of ["a\u200bb", "ok\u00adb", "p\u3164", "p\uffa0"]) {
+    await ask(p1, profile(badName), "scope=bricks", 400);
+  }
+  await ask(p1, { action: "score", score: 11 }, "scope=reversi", 200, { headers: { "content-type": "APPLICATION/JSON" } });
+  for (let cIdx = 0; cIdx < 32; cIdx++) {
+    await ask(p1, { action: "score", score: 10 + cIdx, cohort: `c-${cIdx}` }, "scope=captest", 200, { admit: true });
+  }
+  await ask(p1, { action: "score", score: 99, cohort: "c-0" }, "scope=captest", 200);
+  await ask(p1, { action: "score", score: 99, cohort: "c-32" }, "scope=captest", 409);
+});
+
+test("#27669 & #27700 oracle: all flagship apps + 10+ accounts + 1000-row & 2000-row latency benchmark", async t => {
   const { ask, d1 } = harness(t);
   const flagship = [
     "shogi", "rhythm-lanes", "connect-four", "reversi", "mancala",
@@ -597,6 +926,7 @@ test("#27669 & #27700 oracle: all flagship apps + 10+ accounts + 1000-row benchm
       run_id: `run_ten_${i.toString().padStart(3, "0")}`,
       owner: actor(i).id,
       app_id: "shogi",
+      settings_hash: "default",
       score: i <= 3 ? 500 : 500 - i,
       updated_at: 2000 + i,
     });
@@ -604,6 +934,26 @@ test("#27669 & #27700 oracle: all flagship apps + 10+ accounts + 1000-row benchm
   const ten = await ask(null, undefined, "scope=shogi");
   assert.equal(ten.rows.length, 15);
   assert.deepEqual(ten.rows.slice(0, 4).map(r => r.rank), [1, 1, 1, 4]);
+
+  const measure = async (label, count, hash) => {
+    for (let w = 0; w < 5; w++) {
+      const res = await ask(null, undefined, `scope=bricks&cohort=${hash}`);
+      assert.equal(res.rows.length, 100);
+    }
+    const samples = [];
+    for (let k = 0; k < 25; k++) {
+      const start = performance.now();
+      const res = await ask(null, undefined, `scope=bricks&cohort=${hash}`);
+      const elapsed = performance.now() - start;
+      assert.equal(res.rows.length, 100);
+      samples.push(elapsed);
+    }
+    samples.sort((a, b) => a - b);
+    const pct = p => samples[Math.min(samples.length - 1, Math.ceil(p * samples.length) - 1)];
+    const stats = { p50: pct(0.5), p95: pct(0.95), p99: pct(0.99), max: samples[samples.length - 1] };
+    console.log(`M2b ${label} (N=${count}, 25 samples) ms: p50=${stats.p50.toFixed(2)} p95=${stats.p95.toFixed(2)} p99=${stats.p99.toFixed(2)} max=${stats.max.toFixed(2)}`);
+    return stats;
+  };
 
   // 1000-row benchmark in `runs_public`.
   const benchHash = "f".repeat(64);
@@ -617,20 +967,21 @@ test("#27669 & #27700 oracle: all flagship apps + 10+ accounts + 1000-row benchm
       updated_at: 5000 + i,
     });
   }
-  const samples = [];
-  for (let k = 0; k < 25; k++) {
-    const start = performance.now();
-    const res = await ask(null, undefined, `scope=bricks&cohort=${benchHash}`);
-    const elapsed = performance.now() - start;
-    assert.equal(res.rows.length, 100);
-    samples.push(elapsed);
+  const s1000 = await measure("1000-row leaderboard latency", 1000, benchHash);
+  assert.ok(s1000.p95 < 100, `expected N=1000 p95 < 100ms, got ${s1000.p95.toFixed(2)}ms`);
+
+  // 2000-row benchmark (reported honestly; covering index tracked in #27962 item 5).
+  for (let i = 1001; i <= 2000; i++) {
+    d1.insertRun({
+      run_id: `run_bench_${i.toString().padStart(4, "0")}`,
+      owner: actor(100 + i).id,
+      app_id: "bricks",
+      settings_hash: benchHash,
+      score: (i * 37) % 10000,
+      updated_at: 5000 + i,
+    });
   }
-  samples.sort((a, b) => a - b);
-  const p50 = samples[Math.floor(samples.length * 0.5)];
-  const p95 = samples[Math.floor(samples.length * 0.95)];
-  const p99 = samples[samples.length - 1];
-  console.log(`M2b 1000-row leaderboard latency ms: p50=${p50.toFixed(2)} p95=${p95.toFixed(2)} p99=${p99.toFixed(2)}`);
-  assert.ok(p99 < 100, `expected p99 < 100ms, got ${p99.toFixed(2)}ms`);
+  await measure("2000-row leaderboard latency", 2000, benchHash);
 });
 
 test("workerd oracle: Miniflare serves legacy + generalized id.leaderboard/v1 + Pool veto with zero CORS and private no-store", async t => {

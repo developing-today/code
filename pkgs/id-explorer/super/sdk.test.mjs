@@ -346,19 +346,37 @@ test('Archive cleanup • late delivery of a timed-out segment cannot orphan a p
 
 test('Pool exclusion oracle • verifyRun keeps replay valid but disables scoring and assessScore never calls authorize',async()=>{
   const forbid=()=>{throw Error('Authority must not be called for Pool')}
-  for(const id of ['pool','super-backroom-pool','  BACKROOM_POOL  ','\uff50\uff4f\uff4f\uff4c','super/backroom/pool','pool\u200btable','  _super - backroom - pool_  ']){
+  const excluded=[
+    'pool',
+    'super-backroom-pool',
+    'backroom-pool-table',
+    'super-pool-table',
+    '  BACKROOM_POOL  ',
+    '\uff50\uff4f\uff4f\uff4c',
+    'super/backroom/pool',
+    'pool.table',
+    'super\\backroom\\pool',
+    'super\\backroom\\pool\\table',
+    'pool\u200btable',
+    '  _super - backroom - pool_  ',
+    '%252570%25256f%25256f%25256c',
+    'po\u0301ol',
+    'p\u034fool',
+    'p\u3164ool',
+    'p\uffa0ool',
+    '\u00adpool',
+  ]
+  for(const id of excluded){
     const poolGame={...game,id}
-    const rec=session()
     const r=createRun(poolGame,{...options,id:'pool-run'})
     r.tick();r.input({d:-1});r.tick();r.end()
     const out=r.export()
     const checked=verifyRun(poolGame,out)
-    assert.equal(checked.ok,true,`replay stays valid for ${id}`)
-    assert.equal(checked.candidate,false)
-    assert.equal(checked.eligible,false)
+    assert.equal(checked.ok,true,`replay stays valid for ${JSON.stringify(id)}`)
+    assert.equal(checked.candidate,false,`candidate must be false for ${JSON.stringify(id)}`)
+    assert.equal(checked.eligible,false,`eligible must be false for ${JSON.stringify(id)}`)
     assert.deepEqual(checked.leaderboard,{disabled:true,reason:'pool_has_no_score'})
     assert.equal((await assessScore(poolGame,out,forbid)).eligible,false)
-    void rec
   }
   const chemGame={...game,id:'pool-chemistry'}
   const chemRun=createRun(chemGame,{...options,id:'chem-run'})

@@ -3,18 +3,28 @@ import {verifyRun} from './sdk.mjs'
 // api.local and api.save are scoped by the host's active Launchpad profile.
 // Never use the transient room connection ID as a durable account identity.
 const enabledKey='records.enabled.v1', dataKey='records.personal.v1'
-const POOL_IDS=new Set(['pool','super-backroom-pool','backroom-pool','super-pool','pool-table','super-backroom-pool-table'])
+const POOL_IDS=new Set(['pool','super-backroom-pool','backroom-pool','super-pool','pool-table','backroom-pool-table','super-pool-table','super-backroom-pool-table'])
 const POOL_IDS_FLAT=new Set([...POOL_IDS].map(id=>id.replace(/-/g,'')))
+const POOL_FAST_STRIP_RE=/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u200b-\u200f\u202a-\u202e\u2060-\u2069\u3164\ufeff\uffa0]+/g
+const POOL_STRIP_RE=/[\p{M}\p{Cc}\p{Cf}\u00ad\u061c\u115f\u1160\u3164\uffa0]+/gu
+const stripPoolChars=v=>v.replace(POOL_FAST_STRIP_RE,'').replace(POOL_STRIP_RE,'')
 const PROTO_KEYS=new Set(['__proto__','constructor','prototype'])
+const RESERVED_GAME_KEYS=new Set(['__proto__','constructor','prototype','tostring','valueof','hasownproperty'])
+const INVALID_NAME_RE=/[\p{Cc}\p{Cs}\p{Cf}\p{Bidi_Control}\p{Zl}\p{Zp}\u00ad\u061c\u3164\uffa0]/u
 const TRUST_VALUES=new Set(['audited','verified','self_reported','offline'])
 const PORTRAIT_LIMITS=[36,16,12,12,8,8,10,16]
 function normPoolToken(v) {
   if (typeof v!=='string') return ''
-  let s=v
-  for (let i=0;i<2 && s.includes('%');i++) {
-    try { const d=decodeURIComponent(s); if (d===s) break; s=d } catch { break }
+  let s=stripPoolChars(v)
+  for (let i=0;i<5 && s.includes('%');i++) {
+    try {
+      const d=decodeURIComponent(s)
+      if (d===s) break
+      s=stripPoolChars(d)
+    } catch { break }
   }
-  return s.normalize('NFKC').replace(/\p{Cf}/gu,'').trim().toLowerCase().replace(/[\s_/-]+/g,'-').replace(/^-+|-+$/g,'')
+  s=s.replace(/[\s_./\\-]+/g,'-').replace(/^-+|-+$/g,'')
+  return stripPoolChars(stripPoolChars(s.normalize('NFD')).normalize('NFKC')).trim().toLowerCase().replace(/[\s_./\\-]+/g,'-').replace(/^-+|-+$/g,'')
 }
 export const isPoolGame=v=>{
   const norm=normPoolToken(v)
@@ -22,15 +32,18 @@ export const isPoolGame=v=>{
 }
 const validPortraitCode=v=>typeof v==='string' && /^p2:[0-9a-z]{8}$/.test(v) &&
   PORTRAIT_LIMITS.every((max,i)=>parseInt(v[i+3],36)<max)
-function hasProtoKey(value,depth=0) {
-  if (!value||typeof value!=='object'||depth>16) return false
+function hasProtoKey(value,depth=0,seen=new WeakSet()) {
+  if (!value||typeof value!=='object') return false
+  if (depth>32||seen.has(value)) return true
+  seen.add(value)
   for (const k of Object.getOwnPropertyNames(value)) {
     if (PROTO_KEYS.has(k)) return true
   }
-  if (Array.isArray(value)) return value.some(item=>hasProtoKey(item,depth+1))
-  return Object.values(value).some(item=>hasProtoKey(item,depth+1))
+  if (Array.isArray(value)) return value.some(item=>hasProtoKey(item,depth+1,seen))
+  return Object.values(value).some(item=>hasProtoKey(item,depth+1,seen))
 }
-const gameId=v=>typeof v==='string' && /^[a-z0-9_-]{1,48}$/.test(v) && !isPoolGame(v)
+const gameId=v=>typeof v==='string' && /^[a-z0-9_-]{1,48}$/.test(v) &&
+  !RESERVED_GAME_KEYS.has(v.toLowerCase()) && !isPoolGame(v)
 const label=v=>typeof v==='string' && /^[a-zA-Z0-9 _./:-]{1,64}$/.test(v)
 const positive=n=>Number.isSafeInteger(n)&&n>0
 const safeScore=n=>Number.isSafeInteger(n)&&Math.abs(n)<1e12
@@ -128,12 +141,13 @@ export async function signedStandings(source,envelope,now=Date.now()) {
   const seen=new Set()
   let prev=Infinity,place=0
   const rows=b.rows.map((r,i)=>{
-    if (!r||typeof r!=='object'||!label(r.id)||seen.has(r.id)||!safeScore(r.score)||r.score>prev||
+    if (!r||typeof r!=='object'||!label(r.id)||seen.has(r.id)||!safeScore(r.score)||Object.is(r.score,-0)||r.score>prev||
         typeof r.name!=='string'||r.name.length>40||!r.name.trim()||
-        /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/.test(r.name))reject()
+        INVALID_NAME_RE.test(r.name))reject()
     if (Object.hasOwn(r,'avatarP2') && !validPortraitCode(r.avatarP2))reject()
     if (Object.hasOwn(r,'trust') && !TRUST_VALUES.has(r.trust))reject()
     if (Object.hasOwn(r,'nextTickAssisted') && typeof r.nextTickAssisted!=='boolean')reject()
+    if ((r.trust==='verified'||r.trust==='audited') && r.nextTickAssisted===true)reject()
     seen.add(r.id)
     if (r.score!==prev)place=i+1
     prev=r.score

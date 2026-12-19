@@ -18,13 +18,18 @@ const POOL_IDS = new Set([
   "backroom-pool",
   "super-pool",
   "pool-table",
+  "backroom-pool-table",
+  "super-pool-table",
   "super-backroom-pool-table",
 ]);
 export const POOL_EXCLUDED_IDS = Object.freeze([...POOL_IDS]);
 const POOL_IDS_FLAT = new Set(POOL_EXCLUDED_IDS.map(id => id.replace(/-/g, "")));
+const POOL_FAST_STRIP_RE = /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u200b-\u200f\u202a-\u202e\u2060-\u2069\u3164\ufeff\uffa0]+/g;
+const POOL_STRIP_RE = /[\p{M}\p{Cc}\p{Cf}\u00ad\u061c\u115f\u1160\u3164\uffa0]+/gu;
+const INVALID_TEXT_RE = /[\p{Cc}\p{Cs}\p{Cf}\p{Bidi_Control}\p{Zl}\p{Zp}\u00ad\u061c\u3164\uffa0]/u;
 export const TRUST_LEVELS = Object.freeze(["audited", "verified", "self_reported", "offline"]);
 const TRUST_SET = new Set(TRUST_LEVELS);
-const TRUST_ORDER = Object.freeze({ audited: 0, verified: 1, self_reported: 2, offline: 3 });
+const TRUST_ORDER = Object.assign(Object.create(null), { audited: 0, verified: 1, self_reported: 2, offline: 3 });
 const TRUST_FILTERS = new Set(["verified_tier", "verified", "audited", "self_reported", "offline", "step_assisted", "all"]);
 const FILTERS = new Set(["global", "friends", "mine"]);
 const MODES = new Set(["continuous", "next_tick"]);
@@ -45,31 +50,37 @@ const PROTO_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const SCOPE_RE = /^[a-z0-9][a-z0-9_-]{0,79}$/;
 const PAGE_SCOPE_RE = /^page:([0-9a-f]{32})$/;
 const COHORT_RE = /^[a-zA-Z0-9_.:-]{1,64}$/;
+const WAKE_COHORT_RE = /^([0-2]):([0-3]):(0|[1-9]\d{0,4})$/;
 const RUN_ID_RE = /^[a-zA-Z0-9_-]{8,128}$/;
 const IN_CHUNK = 80;
 const GLOBAL_LIMIT = 100;
 const PRIVATE_LIMIT = 250;
+const MAX_COHORTS_PER_SCOPE = 32;
+const MAX_SCORE = 1e9;
 const LEGACY_BODY_LIMIT = 1024;
 const GENERALIZED_BODY_LIMIT = 2048;
 
+function stripPoolChars(text) {
+  return text.replace(POOL_FAST_STRIP_RE, "").replace(POOL_STRIP_RE, "");
+}
+
 export function normalizeScopeToken(value) {
   if (typeof value !== "string") return "";
-  let text = value;
-  for (let i = 0; i < 2 && text.includes("%"); i++) {
+  let text = stripPoolChars(value);
+  for (let i = 0; i < 5 && text.includes("%"); i++) {
     try {
       const decoded = decodeURIComponent(text);
       if (decoded === text) break;
-      text = decoded;
+      text = stripPoolChars(decoded);
     } catch {
       break;
     }
   }
-  return text
-    .normalize("NFKC")
-    .replace(/\p{Cf}/gu, "")
+  text = text.replace(/[\s_./\\-]+/g, "-").replace(/^-+|-+$/g, "");
+  return stripPoolChars(stripPoolChars(text.normalize("NFD")).normalize("NFKC"))
     .trim()
     .toLowerCase()
-    .replace(/[\s_/-]+/g, "-")
+    .replace(/[\s_./\\-]+/g, "-")
     .replace(/^-+|-+$/g, "");
 }
 
@@ -78,29 +89,70 @@ export function isPoolExcluded(value) {
   return POOL_IDS.has(norm) || POOL_IDS_FLAT.has(norm.replace(/-/g, ""));
 }
 
+function trustRankOf(trust) {
+  return typeof trust === "string" && Object.hasOwn(TRUST_ORDER, trust) ? TRUST_ORDER[trust] : 99;
+}
+
+function validFiniteScore(value) {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  if (value < 0 || value > MAX_SCORE) return null;
+  return value === 0 ? 0 : value;
+}
+
+function normScore(value) {
+  const score = validFiniteScore(value);
+  return score === null ? -1 : score;
+}
+
+function normUpdatedAt(value) {
+  return typeof value === "number" && Number.isFinite(value)
+    ? (value === 0 ? 0 : value)
+    : Number.MAX_SAFE_INTEGER;
+}
+
+function cmpStr(a, b) {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 export function compareLeaderboardRows(a, b) {
-  const ta = TRUST_ORDER[a?.trust] ?? 99;
-  const tb = TRUST_ORDER[b?.trust] ?? 99;
+  const ta = trustRankOf(a?.trust);
+  const tb = trustRankOf(b?.trust);
   if (ta !== tb) return ta - tb;
-  const scoreDiff = Number(b?.score ?? 0) - Number(a?.score ?? 0);
-  if (scoreDiff !== 0) return scoreDiff;
-  const timeDiff = Number(a?.updatedAt ?? 0) - Number(b?.updatedAt ?? 0);
-  if (timeDiff !== 0) return timeDiff;
-  const pa = String(a?.playerId ?? "");
-  const pb = String(b?.playerId ?? "");
-  if (pa !== pb) return pa < pb ? -1 : 1;
-  const sa = String(a?.scope ?? "");
-  const sb = String(b?.scope ?? "");
-  if (sa !== sb) return sa < sb ? -1 : 1;
-  const ra = String(a?.runId ?? "");
-  const rb = String(b?.runId ?? "");
-  return ra < rb ? -1 : ra > rb ? 1 : 0;
+  const na = a?.nextTickAssisted === true ? 1 : 0;
+  const nb = b?.nextTickAssisted === true ? 1 : 0;
+  if (na !== nb) return na - nb;
+  const oa = a?.offline === true ? 1 : 0;
+  const ob = b?.offline === true ? 1 : 0;
+  if (oa !== ob) return oa - ob;
+  const aa = a?.adjusted === true ? 1 : 0;
+  const ab = b?.adjusted === true ? 1 : 0;
+  if (aa !== ab) return aa - ab;
+  const sa = normScore(a?.score);
+  const sb = normScore(b?.score);
+  if (sa !== sb) return sb - sa;
+  const ua = normUpdatedAt(a?.updatedAt);
+  const ub = normUpdatedAt(b?.updatedAt);
+  if (ua !== ub) return ua - ub;
+  let c = cmpStr(String(a?.playerId ?? ""), String(b?.playerId ?? ""));
+  if (c !== 0) return c;
+  c = cmpStr(String(a?.cohort ?? "default"), String(b?.cohort ?? "default"));
+  if (c !== 0) return c;
+  c = cmpStr(String(a?.runId ?? ""), String(b?.runId ?? ""));
+  if (c !== 0) return c;
+  return cmpStr(String(a?.scope ?? ""), String(b?.scope ?? ""));
 }
 
 function assignCompetitionRanks(rows, { groupByTrust = false } = {}) {
   for (let i = 0; i < rows.length; i++) {
     const prev = i > 0 ? rows[i - 1] : null;
-    const tied = prev && prev.score === rows[i].score && (!groupByTrust || prev.trust === rows[i].trust);
+    const tied = prev && prev.score === rows[i].score && (
+      !groupByTrust || (
+        prev.trust === rows[i].trust &&
+        Boolean(prev.nextTickAssisted) === Boolean(rows[i].nextTickAssisted) &&
+        Boolean(prev.offline) === Boolean(rows[i].offline) &&
+        Boolean(prev.adjusted) === Boolean(rows[i].adjusted)
+      )
+    );
     rows[i].rank = tied ? prev.rank : i + 1;
   }
   return rows;
@@ -108,7 +160,7 @@ function assignCompetitionRanks(rows, { groupByTrust = false } = {}) {
 
 // Pure deterministic shard merge (S13.11):
 // `topN(mergeShardStandings(perGameShards)) === topN(global)` with ties,
-// trust ordering, and hard Pool exclusion.
+// strict weak ordering, trust/mode intersection, and hard Pool exclusion.
 export function mergeShardStandings(shards, { limit = GLOBAL_LIMIT, includeOffline = false, trust = null, mode = null } = {}) {
   if (!Array.isArray(shards)) return [];
   const cap = Number.isInteger(limit) && limit > 0 ? Math.min(limit, 1000) : GLOBAL_LIMIT;
@@ -119,34 +171,62 @@ export function mergeShardStandings(shards, { limit = GLOBAL_LIMIT, includeOffli
       if (!raw || typeof raw !== "object") continue;
       if (isPoolExcluded(raw.scope) || isPoolExcluded(raw.appId) || isPoolExcluded(raw.game)) continue;
       if (!TRUST_SET.has(raw.trust)) continue;
-      if (typeof raw.score !== "number" || !Number.isFinite(raw.score)) continue;
+      const score = validFiniteScore(raw.score);
+      if (score === null) continue;
       if (typeof raw.playerId !== "string" || !raw.playerId) continue;
+      const normScope = normalizeScopeToken(raw.scope ?? raw.appId ?? raw.game ?? "");
+      const cohort = typeof raw.cohort === "string" && raw.cohort ? raw.cohort : "default";
       const offline = raw.offline === true || raw.trust === "offline";
       const nextTickAssisted = raw.nextTickAssisted === true;
       const adjusted = raw.adjusted === true;
+      // Prevent laundering assisted/adjusted claims into verified/audited tiers.
+      let effTrust = offline ? "offline" : raw.trust;
+      if (!offline && (effTrust === "verified" || effTrust === "audited") && (nextTickAssisted || adjusted)) {
+        effTrust = "self_reported";
+      }
       if (offline && !includeOffline) continue;
-      if (mode === "next_tick" || trust === "step_assisted") {
+      // Strict intersection (AND) of `mode` and `trust`.
+      if (mode === "next_tick") {
         if (!nextTickAssisted) continue;
-      } else if (trust && trust !== "all") {
+      } else if (mode === "continuous") {
+        if (nextTickAssisted) continue;
+      }
+      if (trust && trust !== "all") {
         if (trust === "verified_tier") {
-          if ((raw.trust !== "audited" && raw.trust !== "verified") || nextTickAssisted || offline || adjusted) continue;
+          if ((effTrust !== "audited" && effTrust !== "verified") || nextTickAssisted || offline || adjusted) continue;
         } else if (trust === "verified" || trust === "audited") {
-          if (raw.trust !== trust || nextTickAssisted || offline || adjusted) continue;
+          if (effTrust !== trust || nextTickAssisted || offline || adjusted) continue;
         } else if (trust === "self_reported") {
-          if (raw.trust !== "self_reported" || nextTickAssisted || offline) continue;
+          if (effTrust !== "self_reported" || offline) continue;
+          if (mode !== "next_tick" && nextTickAssisted) continue;
+        } else if (trust === "step_assisted") {
+          if (!nextTickAssisted || offline) continue;
         } else if (trust === "offline") {
           if (!offline) continue;
+        } else {
+          continue;
         }
       }
-      const key = `${raw.playerId}\0${raw.scope ?? ""}\0${raw.cohort ?? "default"}\0${raw.trust}\0${nextTickAssisted ? 1 : 0}\0${adjusted ? 1 : 0}\0${offline ? 1 : 0}`;
+      const key = JSON.stringify([raw.playerId, effTrust, nextTickAssisted, offline, adjusted, normScope, cohort]);
+      const cand = {
+        ...raw,
+        scope: normScope,
+        cohort,
+        score,
+        trust: effTrust,
+        offline,
+        nextTickAssisted,
+        adjusted,
+        updatedAt: normUpdatedAt(raw.updatedAt),
+      };
       const existing = bestByKey.get(key);
-      if (!existing || compareLeaderboardRows(raw, existing) < 0) {
-        bestByKey.set(key, { ...raw, offline, nextTickAssisted, adjusted });
+      if (!existing || compareLeaderboardRows(cand, existing) < 0) {
+        bestByKey.set(key, cand);
       }
     }
   }
   const merged = [...bestByKey.values()].sort(compareLeaderboardRows).slice(0, cap);
-  return assignCompetitionRanks(merged, { groupByTrust: !trust || trust === "all" });
+  return assignCompetitionRanks(merged, { groupByTrust: !trust || trust === "all" || trust === "offline" });
 }
 
 class LeagueError extends Error {
@@ -168,8 +248,8 @@ function validText(raw, maxLen) {
   if (typeof raw !== "string") return "";
   const text = raw.trim().normalize("NFC");
   if (!text || [...text].length > maxLen) return "";
-  if (/[\p{Cc}\p{Cs}\p{Bidi_Control}\p{Zl}\p{Zp}]/u.test(text)) return "";
-  if (!/[^\s\p{Cf}]/u.test(text)) return "";
+  if (INVALID_TEXT_RE.test(text)) return "";
+  if (!/\S/u.test(text)) return "";
   return text;
 }
 
@@ -215,6 +295,7 @@ function database(storage) {
     query("CREATE INDEX IF NOT EXISTS league_entries_board ON league_entries(scope,cohort,trust,score DESC,updated_at ASC,id ASC)");
     query("CREATE INDEX IF NOT EXISTS league_entries_owner ON league_entries(id)");
     query("CREATE TABLE IF NOT EXISTS league_optout(id TEXT PRIMARY KEY, withdrawn_at INTEGER NOT NULL)");
+    query("CREATE TABLE IF NOT EXISTS league_optout_watermarks(id TEXT PRIMARY KEY, withdrawn_at INTEGER NOT NULL)");
     query(`CREATE TABLE IF NOT EXISTS league_moderation(
       target_key TEXT PRIMARY KEY, kind TEXT NOT NULL, scope TEXT, reason TEXT, created_at INTEGER NOT NULL)`);
     initializeWake(query);
@@ -238,13 +319,16 @@ async function d1TableExists(db, name) {
   try {
     const rows = await d1All(db, "SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name=?", name);
     return rows.length > 0;
-  } catch {
-    return false;
+  } catch (err) {
+    // Only SQLite missing-table errors map to false; re-throw transient D1 failures.
+    if (/no such table/i.test(String(err?.message ?? err))) return false;
+    throw err;
   }
 }
 
 async function command(request, maxBytes = LEGACY_BODY_LIMIT) {
-  check(request.headers.get("content-type")?.split(";")[0] === "application/json", "Expected JSON.", 415);
+  const mediaType = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
+  check(mediaType === "application/json", "Expected JSON.", 415);
   const size = Number(request.headers.get("content-length"));
   check(size > 0 && size <= maxBytes, "Use a small JSON request.", 413);
   const bytes = await request.arrayBuffer();
@@ -263,6 +347,7 @@ async function command(request, maxBytes = LEGACY_BODY_LIMIT) {
 }
 
 function withdrawPlayer(query, viewer) {
+  const now = Date.now();
   query("DELETE FROM league_follows WHERE viewer=? OR player=?", viewer, viewer);
   query("DELETE FROM wake_rankings WHERE id=?", viewer);
   query("DELETE FROM league_scores WHERE id=?", viewer);
@@ -270,9 +355,16 @@ function withdrawPlayer(query, viewer) {
   query("DELETE FROM league_players WHERE id=?", viewer);
   query(
     `INSERT INTO league_optout(id, withdrawn_at) VALUES(?,?)
-     ON CONFLICT(id) DO UPDATE SET withdrawn_at=excluded.withdrawn_at`,
+     ON CONFLICT(id) DO UPDATE SET withdrawn_at=MAX(league_optout.withdrawn_at, excluded.withdrawn_at)`,
     viewer,
-    Date.now(),
+    now,
+  );
+  // Permanent watermark: survives profile rejoin so pre-withdrawal runs_public rows never resurrect.
+  query(
+    `INSERT INTO league_optout_watermarks(id, withdrawn_at) VALUES(?,?)
+     ON CONFLICT(id) DO UPDATE SET withdrawn_at=MAX(league_optout_watermarks.withdrawn_at, excluded.withdrawn_at)`,
+    viewer,
+    now,
   );
 }
 
@@ -326,35 +418,45 @@ function update(query, viewer, game, difficulty, message) {
 }
 
 function standings(query, viewer, game, difficulty, friends) {
+  const moderation = loadModeration(query, game);
+  const isHidden = moderation.hasAny ? id => moderation.isBlocked(id, null) : null;
   const profile = viewer && query("SELECT id,name,avatar FROM league_players WHERE id=?", viewer)[0] || null;
-  const following = !viewer ? [] : query(`SELECT id,name,avatar FROM league_follows f
+  const rawFollowing = !viewer ? [] : query(`SELECT id,name,avatar FROM league_follows f
     JOIN league_players p ON f.player=p.id WHERE viewer=? ORDER BY name,id`, viewer);
-  const best = profile ? query("SELECT score FROM league_scores WHERE id=? AND game=? AND difficulty=?",
-    viewer, game, difficulty)[0]?.score ?? null : null;
-  // Filter *before* taking the top 100 so friends below the global cutoff still appear.
-  const rows = friends
+  const following = isHidden ? rawFollowing.filter(r => !isHidden(r.id)) : rawFollowing;
+  const best = profile && (!isHidden || !isHidden(viewer))
+    ? query("SELECT score FROM league_scores WHERE id=? AND game=? AND difficulty=?",
+      viewer, game, difficulty)[0]?.score ?? null
+    : null;
+  // Filter moderated players *before* competition ranking and taking the top 100.
+  const limitSql = isHidden ? "" : " LIMIT 100";
+  const rawRows = friends
     ? query(`SELECT id,name,avatar,score FROM
         (SELECT player AS id FROM league_follows WHERE viewer=? UNION ALL SELECT ?)
         JOIN league_scores USING(id) JOIN league_players USING(id)
         WHERE game=? AND difficulty=? ORDER BY score DESC,id`, viewer, viewer, game, difficulty)
     : query(`SELECT id,name,avatar,score FROM league_scores JOIN league_players USING(id)
-        WHERE game=? AND difficulty=? ORDER BY score DESC,id LIMIT 100`, game, difficulty);
+        WHERE game=? AND difficulty=? ORDER BY score DESC,id${limitSql}`, game, difficulty);
+  const rows = isHidden
+    ? (friends ? rawRows.filter(r => !isHidden(r.id)) : rawRows.filter(r => !isHidden(r.id)).slice(0, 100))
+    : rawRows;
   for (const [i, row] of rows.entries()) {
     row.rank = i && rows[i-1].score === row.score ? rows[i-1].rank : i + 1;
   }
   return { viewer, profile, following, rows, best, selfReported: true };
 }
 
-function checkPageAccess(query, scope, filter, viewer) {
+function checkPageAccess(query, scope, viewer, write = false) {
   const match = PAGE_SCOPE_RE.exec(scope);
   if (!match) return;
   const pageId = match[1];
   if (!tableExists(query, "pages")) throw new LeagueError("Page not found.", 404);
   const page = query("SELECT id,owner,scope FROM pages WHERE id=?", pageId)[0];
   if (!page) throw new LeagueError("Page not found.", 404);
-  if (page.scope === "public") return;
-  if (filter === "mine" && viewer && page.owner === viewer) return;
-  throw new LeagueError("Page not found.", viewer ? 403 : 404);
+  if (viewer && page.owner === viewer) return;
+  if (!write && page.scope === "public") return;
+  // Uniform 404 prevents private-page existence oracles and blocks non-owner POSTs.
+  throw new LeagueError("Page not found.", 404);
 }
 
 function parseBoolParam(raw, fallback = false) {
@@ -373,16 +475,17 @@ function parseGeneralizedParams(params) {
   check(typeof scope === "string" && (SCOPE_RE.test(scope) || PAGE_SCOPE_RE.test(scope)), "Select a valid scope.");
   const cohortRaw = params.get("cohort");
   const cohort = cohortRaw == null ? "default" : cohortRaw;
-  check(cohort === "all" || COHORT_RE.test(cohort), "Invalid cohort.");
+  check(cohort === "all" || (cohort !== "." && cohort !== ".." && COHORT_RE.test(cohort)), "Invalid cohort.");
   const filter = params.get("filter") ?? "global";
   check(FILTERS.has(filter), "Invalid filter.");
   const includeOffline = parseBoolParam(params.get("includeOffline"), false);
-  const mode = params.get("mode") ?? "continuous";
-  check(MODES.has(mode), "Invalid mode.");
+  const modeParam = params.get("mode");
+  if (modeParam != null) check(MODES.has(modeParam), "Invalid mode.");
   const trustParam = params.get("trust");
+  if (trustParam != null) check(TRUST_FILTERS.has(trustParam), "Invalid trust filter.");
+  const mode = modeParam ?? (trustParam === "step_assisted" ? "next_tick" : "continuous");
   const trustFilter = trustParam ?? (mode === "next_tick" ? "step_assisted" : "verified_tier");
-  check(TRUST_FILTERS.has(trustFilter), "Invalid trust filter.");
-  return { scope, cohort, cohortProvided: cohortRaw != null, filter, includeOffline, mode, trustFilter };
+  return { scope, cohort, cohortProvided: cohortRaw != null, filter, includeOffline, mode, modeParam, trustFilter };
 }
 
 function loadModeration(query, scope) {
@@ -393,17 +496,30 @@ function loadModeration(query, scope) {
     if (row.kind === "player") players.add(row.target_key);
     else if (row.kind === "run") runs.add(row.target_key);
   }
+  const hasAny = players.size > 0 || runs.size > 0;
   const isBlocked = (playerId, runId) =>
-    players.has(playerId) ||
-    players.has(`${scope}:${playerId}`) ||
-    Boolean(runId && (runs.has(runId) || runs.has(`${scope}:${runId}`)));
-  return { isBlocked };
+    hasAny && (
+      players.has(playerId) ||
+      players.has(`${scope}:${playerId}`) ||
+      Boolean(runId && (runs.has(runId) || runs.has(`${scope}:${runId}`)))
+    );
+  return { hasAny, isBlocked };
 }
 
 function loadOptout(query) {
   const set = new Set();
   for (const row of query("SELECT id FROM league_optout")) set.add(row.id);
   return set;
+}
+
+function loadOptoutWatermarks(query) {
+  const map = new Map();
+  for (const row of query("SELECT id, withdrawn_at FROM league_optout_watermarks")) {
+    if (typeof row.withdrawn_at === "number" && Number.isFinite(row.withdrawn_at)) {
+      map.set(row.id, row.withdrawn_at);
+    }
+  }
+  return map;
 }
 
 function resolveFriendsSet(query, viewer) {
@@ -431,16 +547,43 @@ function resolveFriendsSet(query, viewer) {
   return allowed;
 }
 
+function validUpdatedAt(row) {
+  if (typeof row.updated_at === "number" && Number.isFinite(row.updated_at) && row.updated_at >= 0) {
+    return row.updated_at === 0 ? 0 : row.updated_at;
+  }
+  if (typeof row.ended_at === "number" && Number.isFinite(row.ended_at) && row.ended_at >= 0) {
+    return row.ended_at === 0 ? 0 : row.ended_at;
+  }
+  if (typeof row.started_at === "number" && Number.isFinite(row.started_at) && row.started_at >= 0) {
+    return row.started_at === 0 ? 0 : row.started_at;
+  }
+  return null;
+}
+
 function classifyRunRow(row) {
-  const offline = Number(row.offline) === 1;
-  const nextTickAssisted = Number(row.next_tick_assisted) === 1;
-  const adjusted = Number(row.settings_changed) === 1 || Number(row.restarted) === 1;
-  const replayed = Number(row.replayed) === 1;
+  if (row.status !== "ended") return null;
+  // Fail-closed strict integer flag checks (NULL/"0"/"1"/corrupt never promote to verified).
+  const offline = row.offline !== 0;
+  const nextTickAssisted = row.next_tick_assisted === 1;
+  const adjusted = row.settings_changed === 1 || row.restarted === 1;
+  const flagsClean =
+    row.offline === 0 &&
+    row.replayed === 1 &&
+    row.next_tick_assisted === 0 &&
+    row.settings_changed === 0 &&
+    row.restarted === 0;
   // Never emit `audited` from `runs_public`. Only cleanly replayed rows become `verified`.
   if (offline) {
-    return { trust: "offline", offline: true, nextTickAssisted, adjusted, badge: "offline *", offlineMarker: "*" };
+    return {
+      trust: "offline",
+      offline: true,
+      nextTickAssisted,
+      adjusted,
+      badge: nextTickAssisted ? "offline * · step-assisted" : "offline *",
+      offlineMarker: "*",
+    };
   }
-  if (row.trust === "verified" && replayed && !nextTickAssisted && !adjusted) {
+  if (row.trust === "verified" && flagsClean) {
     return { trust: "verified", offline: false, nextTickAssisted: false, adjusted: false, badge: "verified" };
   }
   return {
@@ -459,20 +602,33 @@ function chunk(list, size = IN_CHUNK) {
 }
 
 async function readRunsPublicRows(db, scope, cohort, includeOffline, ownerList) {
-  const cohortSql = cohort !== "all" && cohort !== "default" ? " AND settings_hash=?" : "";
+  const cohortSql = cohort === "all"
+    ? ""
+    : cohort === "default"
+      ? " AND (settings_hash='default' OR settings_hash='' OR settings_hash IS NULL)"
+      : " AND settings_hash=?";
   const cohortArgs = cohort !== "all" && cohort !== "default" ? [cohort] : [];
   const offlineSql = includeOffline ? "" : " AND offline=0";
-  const results = [];
   const groups = ownerList ? chunk(ownerList, IN_CHUNK) : [null];
-  for (const owners of groups) {
+  if (groups.length === 1) {
+    const owners = groups[0];
     const ownerSql = owners ? ` AND owner IN (${owners.map(() => "?").join(",")})` : "";
     const ownerArgs = owners ?? [];
-    const sql = `SELECT run_id, owner, app_id, settings_hash, score, metric, trust, replayed,
-        offline, next_tick_assisted, settings_changed, restarted, updated_at
+    const sql = `SELECT run_id, owner, app_id, settings_hash, started_at, ended_at, status,
+        score, metric, trust, replayed, offline, next_tick_assisted, settings_changed, restarted, updated_at
       FROM runs_public
       WHERE app_id=? AND status='ended' AND score IS NOT NULL${cohortSql}${offlineSql}${ownerSql}`;
-    const rows = await d1All(db, sql, scope, ...cohortArgs, ...ownerArgs);
-    results.push(...rows);
+    return d1All(db, sql, scope, ...cohortArgs, ...ownerArgs);
+  }
+  const results = [];
+  for (const owners of groups) {
+    const ownerSql = ` AND owner IN (${owners.map(() => "?").join(",")})`;
+    const sql = `SELECT run_id, owner, app_id, settings_hash, started_at, ended_at, status,
+        score, metric, trust, replayed, offline, next_tick_assisted, settings_changed, restarted, updated_at
+      FROM runs_public
+      WHERE app_id=? AND status='ended' AND score IS NOT NULL${cohortSql}${offlineSql}${ownerSql}`;
+    const rows = await d1All(db, sql, scope, ...cohortArgs, ...owners);
+    for (let i = 0; i < rows.length; i++) results.push(rows[i]);
   }
   return results;
 }
@@ -482,9 +638,25 @@ function pushBest(map, row) {
   if (!prev || compareLeaderboardRows(row, prev) < 0) map.set(row.playerId, row);
 }
 
-function finalizeBucket(map, cap) {
-  const rows = [...map.values()].sort(compareLeaderboardRows).slice(0, cap);
-  return assignCompetitionRanks(rows, { groupByTrust: false });
+function finalizeBucket(map, cap, { groupByTrust = false } = {}) {
+  const rows = [...map.values()].sort(compareLeaderboardRows).slice(0, cap).map(r => ({ ...r }));
+  return assignCompetitionRanks(rows, { groupByTrust });
+}
+
+const DEFAULT_IDENTITY_CACHE = new Map();
+const DEFAULT_IDENTITY_MAX = 4096;
+function defaultIdentityFor(playerId) {
+  let cached = DEFAULT_IDENTITY_CACHE.get(playerId);
+  if (cached) return cached;
+  cached = {
+    avatarP2: encodePortrait(portraitFor(playerId)),
+    displayName: defaultAlias(trueColor(playerId)),
+  };
+  if (DEFAULT_IDENTITY_CACHE.size >= DEFAULT_IDENTITY_MAX) {
+    DEFAULT_IDENTITY_CACHE.clear();
+  }
+  DEFAULT_IDENTITY_CACHE.set(playerId, cached);
+  return cached;
 }
 
 function enrichIdentity(query, buckets) {
@@ -519,26 +691,31 @@ function enrichIdentity(query, buckets) {
       const lp = leaguePlayers.get(row.playerId);
       const dp = displayProfiles.get(row.playerId);
       const pc = profileCards.get(row.playerId);
+      const fallback = (validPortrait(pc?.avatar) || validPortrait(lp?.avatar)) && (validText(lp?.name, 24) || validText(dp?.alias, 24))
+        ? null
+        : defaultIdentityFor(row.playerId);
       row.avatarP2 = validPortrait(pc?.avatar)
         ? pc.avatar
         : validPortrait(lp?.avatar)
           ? lp.avatar
-          : encodePortrait(portraitFor(row.playerId));
-      row.displayName = lp?.name || dp?.alias || defaultAlias(trueColor(row.playerId));
+          : fallback.avatarP2;
+      row.displayName = validText(lp?.name, 24) || validText(dp?.alias, 24) || fallback.displayName;
     }
   }
 }
 
 async function generalizedStandings(query, env, viewer, opts) {
-  const { scope, cohort, filter, includeOffline, trustFilter, mode } = opts;
+  const { scope, cohort, filter, includeOffline, trustFilter, mode, modeParam } = opts;
   const limit = filter === "global" ? GLOBAL_LIMIT : PRIVATE_LIMIT;
   const optout = loadOptout(query);
+  const optoutWatermarks = loadOptoutWatermarks(query);
   const moderation = loadModeration(query, scope);
   const allowedPlayers = filter === "friends" ? resolveFriendsSet(query, viewer) : filter === "mine" ? new Set([viewer]) : null;
+  const hasOptout = optout.size > 0;
   const allowRow = (playerId, runId) =>
     publisher(playerId) &&
-    !optout.has(playerId) &&
-    !moderation.isBlocked(playerId, runId) &&
+    (!hasOptout || !optout.has(playerId)) &&
+    (!moderation.hasAny || !moderation.isBlocked(playerId, runId)) &&
     (!allowedPlayers || allowedPlayers.has(playerId));
 
   const verifiedMap = new Map();
@@ -550,6 +727,7 @@ async function generalizedStandings(query, env, viewer, opts) {
   let entriesUsed = false;
   let legacyUsed = false;
 
+  // Strictly disjoint bucket routing (zero shared mutable references across maps).
   const insertClassified = (row) => {
     if (row.offline) {
       if (includeOffline) pushBest(offlineMap, row);
@@ -562,20 +740,52 @@ async function generalizedStandings(query, env, viewer, opts) {
     }
   };
 
-  // 1. D1 `runs_public` (fail closed when `!env?.GRAPH` or table missing).
+  // 1. D1 `runs_public` (fail closed when `!env?.GRAPH` or table missing; transient D1 errors propagate as 503).
   const hasRunsTable = await d1TableExists(env?.GRAPH, "runs_public");
   if (hasRunsTable) {
     runsPublicUsed = true;
     const ownerList = filter === "mine" ? [viewer] : filter === "friends" ? [...allowedPlayers] : null;
     if (!ownerList || ownerList.length > 0) {
       const batch = await readRunsPublicRows(env.GRAPH, scope, cohort, includeOffline, ownerList);
-      for (const r of batch) {
-        if (isPoolExcluded(r.app_id)) continue;
+      const hasWatermarks = optoutWatermarks.size > 0;
+      for (let i = 0; i < batch.length; i++) {
+        const r = batch[i];
+        if (r.app_id !== scope && isPoolExcluded(r.app_id)) continue;
         if (!allowRow(r.owner, r.run_id)) continue;
-        const score = Number(r.score);
-        if (r.score === null || r.score === "" || typeof r.score === "boolean" || !Number.isFinite(score)) continue;
+        const score = validFiniteScore(r.score);
+        if (score === null) continue;
+        const updatedAt = validUpdatedAt(r);
+        if (updatedAt === null) continue;
+        if (hasWatermarks) {
+          const cutoff = optoutWatermarks.get(r.owner);
+          if (cutoff !== undefined) {
+            const startedAt = typeof r.started_at === "number" && Number.isFinite(r.started_at) ? r.started_at : -Infinity;
+            const endedAt = typeof r.ended_at === "number" && Number.isFinite(r.ended_at) ? r.ended_at : Infinity;
+            if (!(startedAt > cutoff && endedAt > cutoff && updatedAt > cutoff)) continue;
+          }
+        }
         const cls = classifyRunRow(r);
+        if (!cls) continue;
         if (cls.offline && !includeOffline) continue;
+        // Fast-path: skip allocating row objects when the player's current bucket best strictly wins on score.
+        const targetMap = cls.offline
+          ? offlineMap
+          : cls.nextTickAssisted
+            ? stepMap
+            : (cls.trust === "verified" && !cls.adjusted)
+              ? verifiedMap
+              : selfMap;
+        const prev = targetMap.get(r.owner);
+        if (
+          prev &&
+          prev.trust === cls.trust &&
+          prev.nextTickAssisted === cls.nextTickAssisted &&
+          prev.offline === cls.offline &&
+          prev.adjusted === cls.adjusted &&
+          prev.score > score
+        ) {
+          continue;
+        }
         const row = {
           playerId: r.owner,
           avatarP2: "",
@@ -590,14 +800,9 @@ async function generalizedStandings(query, env, viewer, opts) {
           badge: cls.badge,
           ...(cls.offline ? { offlineMarker: "*" } : {}),
           ...(r.run_id ? { runId: String(r.run_id) } : {}),
-          updatedAt: Number(r.updated_at) || 0,
+          updatedAt,
         };
-        if (cls.offline) {
-          if (includeOffline) pushBest(offlineMap, row);
-          if (includeOffline && cls.nextTickAssisted) pushBest(stepMap, row);
-        } else {
-          insertClassified(row);
-        }
+        insertClassified(row);
       }
     }
   }
@@ -615,14 +820,14 @@ async function generalizedStandings(query, env, viewer, opts) {
       );
   if (entryRows.length) entriesUsed = true;
   for (const r of entryRows) {
-    if (isPoolExcluded(r.scope)) continue;
+    if (r.scope !== scope && isPoolExcluded(r.scope)) continue;
     if (!allowRow(r.id, r.run_id)) continue;
-    const score = Number(r.score);
-    if (!Number.isFinite(score)) continue;
-    const offline = Number(r.offline) === 1;
+    const score = validFiniteScore(r.score);
+    if (score === null) continue;
+    const offline = r.offline !== 0;
     if (offline && !includeOffline) continue;
-    const nextTickAssisted = Number(r.next_tick_assisted) === 1;
-    const adjusted = Number(r.adjusted) === 1;
+    const nextTickAssisted = r.next_tick_assisted === 1;
+    const adjusted = r.adjusted === 1;
     const row = {
       playerId: r.id,
       avatarP2: "",
@@ -634,33 +839,34 @@ async function generalizedStandings(query, env, viewer, opts) {
       adjusted,
       offline,
       cohort: String(r.cohort || "default"),
-      badge: offline ? "offline *" : nextTickAssisted ? "step-assisted" : "self-reported",
+      badge: offline
+        ? (nextTickAssisted ? "offline * · step-assisted" : "offline *")
+        : (nextTickAssisted ? "step-assisted" : "self-reported"),
       ...(offline ? { offlineMarker: "*" } : {}),
       ...(r.run_id ? { runId: String(r.run_id) } : {}),
-      updatedAt: Number(r.updated_at) || 0,
+      updatedAt: typeof r.updated_at === "number" && Number.isFinite(r.updated_at) ? r.updated_at : 0,
     };
-    if (offline) {
-      pushBest(offlineMap, row);
-      if (nextTickAssisted) pushBest(stepMap, row);
-    } else {
-      insertClassified(row);
-    }
+    insertClassified(row);
   }
 
   // 3. Legacy DO `league_scores` (Midway / Pacifism -> `self_reported`).
   if (scope === "pacifism" || midway.has(scope)) {
-    const filterDiff = cohort !== "all" && cohort !== "default" && /^(0|[1-9]\d{0,4})$/.test(cohort) ? Number(cohort) : null;
+    const filterDiff = cohort === "default"
+      ? (scope === "pacifism" ? null : 2)
+      : cohort !== "all" && /^(0|[1-9]\d{0,4})$/.test(cohort)
+        ? Number(cohort)
+        : null;
     const legacyRows = filterDiff !== null
       ? query("SELECT id, game, difficulty, score FROM league_scores WHERE game=? AND difficulty=?", scope, filterDiff)
-      : cohort === "all" || cohort === "default"
+      : cohort === "all"
         ? query("SELECT id, game, difficulty, score FROM league_scores WHERE game=?", scope)
         : [];
     if (legacyRows.length) legacyUsed = true;
     for (const r of legacyRows) {
       if (isPoolExcluded(r.game)) continue;
       if (!allowRow(r.id, null)) continue;
-      const score = Number(r.score);
-      if (!Number.isFinite(score)) continue;
+      const score = validFiniteScore(r.score);
+      if (score === null) continue;
       pushBest(selfMap, {
         playerId: r.id,
         avatarP2: "",
@@ -680,17 +886,34 @@ async function generalizedStandings(query, env, viewer, opts) {
 
   // 4. Legacy DO `wake_rankings` (`wake-rush` best/all -> `self_reported`).
   if (scope === "wake-rush") {
-    const filterDiff = cohort !== "all" && cohort !== "default" && /^[0-2]$/.test(cohort) ? Number(cohort) : null;
-    const wakeRows = filterDiff !== null
-      ? query("SELECT id, difficulty, score, posted FROM wake_rankings WHERE category='best' AND bucket='all' AND difficulty=?", filterDiff)
-      : cohort === "all" || cohort === "default"
-        ? query("SELECT id, difficulty, score, posted FROM wake_rankings WHERE category='best' AND bucket='all'")
-        : [];
+    let wakeRows = [];
+    if (cohort === "all") {
+      wakeRows = query("SELECT id, difficulty, stage, lap, score, posted FROM wake_rankings WHERE category='best' AND bucket='all'");
+    } else if (cohort === "default") {
+      wakeRows = query(
+        "SELECT id, difficulty, stage, lap, score, posted FROM wake_rankings WHERE category='best' AND bucket='all' AND difficulty=0 AND stage=0 AND lap=0",
+      );
+    } else if (/^[0-2]$/.test(cohort)) {
+      wakeRows = query(
+        "SELECT id, difficulty, stage, lap, score, posted FROM wake_rankings WHERE category='best' AND bucket='all' AND difficulty=? AND stage=0 AND lap=0",
+        Number(cohort),
+      );
+    } else {
+      const m = WAKE_COHORT_RE.exec(cohort);
+      if (m) {
+        wakeRows = query(
+          "SELECT id, difficulty, stage, lap, score, posted FROM wake_rankings WHERE category='best' AND bucket='all' AND difficulty=? AND stage=? AND lap=?",
+          Number(m[1]),
+          Number(m[2]),
+          Number(m[3]),
+        );
+      }
+    }
     if (wakeRows.length) legacyUsed = true;
     for (const r of wakeRows) {
       if (!allowRow(r.id, null)) continue;
-      const score = Number(r.score);
-      if (!Number.isFinite(score)) continue;
+      const score = validFiniteScore(r.score);
+      if (score === null) continue;
       pushBest(selfMap, {
         playerId: r.id,
         avatarP2: "",
@@ -701,23 +924,45 @@ async function generalizedStandings(query, env, viewer, opts) {
         nextTickAssisted: false,
         adjusted: false,
         offline: false,
-        cohort: String(r.difficulty),
+        cohort: `${r.difficulty}:${r.stage}:${r.lap}`,
         badge: "self-reported",
-        updatedAt: Number(r.posted) || 0,
+        updatedAt: typeof r.posted === "number" && Number.isFinite(r.posted) ? r.posted : 0,
       });
     }
   }
 
   const verifiedRows = finalizeBucket(verifiedMap, limit);
-  const selfReportedRows = finalizeBucket(selfMap, limit);
-  const stepAssistedRows = finalizeBucket(stepMap, limit);
-  const offlineRows = includeOffline ? finalizeBucket(offlineMap, limit) : [];
+  const selfReportedRows = finalizeBucket(selfMap, limit, { groupByTrust: true });
+  const stepAssistedRows = finalizeBucket(stepMap, limit, { groupByTrust: true });
+  const offlineRows = includeOffline ? finalizeBucket(offlineMap, limit, { groupByTrust: true }) : [];
 
   enrichIdentity(query, [verifiedRows, selfReportedRows, stepAssistedRows, offlineRows]);
 
+  // Strict INTERSECTION (AND) of `mode` and `trustFilter`.
   let rows;
-  if (mode === "next_tick" || trustFilter === "step_assisted") {
-    rows = stepAssistedRows;
+  if (mode === "next_tick") {
+    if (trustFilter === "verified_tier" || trustFilter === "verified" || trustFilter === "audited") {
+      rows = [];
+    } else if (trustFilter === "self_reported" || trustFilter === "step_assisted") {
+      rows = stepAssistedRows;
+    } else if (trustFilter === "offline") {
+      rows = includeOffline
+        ? assignCompetitionRanks(offlineRows.filter(r => r.nextTickAssisted).map(r => ({ ...r })), { groupByTrust: true })
+        : [];
+    } else {
+      // `mode=next_tick&trust=all`: disjoint online step-assisted + optional offline step-assisted.
+      const combined = [
+        ...stepAssistedRows,
+        ...(includeOffline ? offlineRows.filter(r => r.nextTickAssisted) : []),
+      ]
+        .map(r => ({ ...r }))
+        .sort(compareLeaderboardRows)
+        .slice(0, limit);
+      rows = assignCompetitionRanks(combined, { groupByTrust: true });
+    }
+  } else if (trustFilter === "step_assisted") {
+    // Explicit `mode=continuous` + `trust=step_assisted` is an empty intersection.
+    rows = [];
   } else if (trustFilter === "verified_tier") {
     rows = verifiedRows;
   } else if (trustFilter === "verified") {
@@ -727,11 +972,19 @@ async function generalizedStandings(query, env, viewer, opts) {
   } else if (trustFilter === "self_reported") {
     rows = selfReportedRows;
   } else if (trustFilter === "offline") {
-    rows = offlineRows;
+    rows = includeOffline
+      ? (modeParam === "continuous"
+          ? assignCompetitionRanks(offlineRows.filter(r => !r.nextTickAssisted).map(r => ({ ...r })), { groupByTrust: true })
+          : offlineRows)
+      : [];
   } else {
-    // `trust === "all"`: merge strictly ordered by TRUST_ORDER -> score DESC -> updatedAt ASC -> playerId ASC
-    // so forged `self_reported` 999999999 can never outrank `verified` 50.
-    const combined = [...verifiedRows, ...selfReportedRows, ...stepAssistedRows, ...offlineRows]
+    // `trust === "all"`: merge strictly disjoint buckets ordered by `compareLeaderboardRows`.
+    const combined = [
+      ...verifiedRows,
+      ...selfReportedRows,
+      ...(modeParam === "continuous" ? [] : stepAssistedRows),
+      ...(includeOffline ? (modeParam === "continuous" ? offlineRows.filter(r => !r.nextTickAssisted) : offlineRows) : []),
+    ]
       .map(r => ({ ...r }))
       .sort(compareLeaderboardRows)
       .slice(0, limit);
@@ -765,17 +1018,24 @@ async function applyGeneralizedPost(storage, query, env, viewer, opts, message) 
       check(!FORBIDDEN_SCORE_KEYS.has(key), "Cannot set server-owned ranking fields.");
     }
     only("score", "cohort", "metric", "offline", "nextTickAssisted", "adjusted", "runId");
-    const { score } = message;
-    check(typeof score === "number" && Number.isFinite(score) && score >= 0 && score <= 1e9, "Invalid score.");
+    const cleanScore = validFiniteScore(message.score);
+    check(cleanScore !== null, "Invalid score.");
     const bodyCohort = message.cohort;
     if (bodyCohort !== undefined) {
-      check(typeof bodyCohort === "string" && bodyCohort !== "all" && COHORT_RE.test(bodyCohort), "Invalid cohort.");
+      check(
+        typeof bodyCohort === "string" &&
+          bodyCohort !== "all" &&
+          bodyCohort !== "." &&
+          bodyCohort !== ".." &&
+          COHORT_RE.test(bodyCohort),
+        "Invalid cohort.",
+      );
     }
     if (opts.cohortProvided && bodyCohort !== undefined) {
       check(opts.cohort === bodyCohort, "Cohort mismatch.");
     }
     const cohort = bodyCohort ?? (opts.cohortProvided ? opts.cohort : "default");
-    check(cohort !== "all", "Cannot post to wildcard cohort.");
+    check(cohort !== "all" && cohort !== "." && cohort !== "..", "Cannot post to wildcard cohort.");
     let metric = "points";
     if (message.metric !== undefined) {
       metric = validText(message.metric, 64);
@@ -790,17 +1050,43 @@ async function applyGeneralizedPost(storage, query, env, viewer, opts, message) 
     if (message.runId !== undefined) {
       check(typeof message.runId === "string" && RUN_ID_RE.test(message.runId), "Invalid runId.");
       runId = message.runId;
-      if (await d1TableExists(env?.GRAPH, "runs_public")) {
-        const rows = await d1All(env.GRAPH, "SELECT owner, app_id FROM runs_public WHERE run_id=?", runId);
-        check(rows.length > 0, "Unknown runId.", 404);
-        check(rows[0].owner === viewer, "Run belongs to another player.", 403);
-        check(rows[0].app_id === opts.scope, "Run belongs to a different app.", 400);
+      // Fail closed: never persist an unverified foreign `runId` when D1 `runs_public` is missing or errors.
+      let hasRunsTable = false;
+      try {
+        hasRunsTable = await d1TableExists(env?.GRAPH, "runs_public");
+      } catch {
+        throw new LeagueError("Run verification storage unavailable.", 503);
       }
+      check(hasRunsTable, "Run verification storage unavailable.", 503);
+      let rows;
+      try {
+        rows = await d1All(env.GRAPH, "SELECT owner, app_id, offline FROM runs_public WHERE run_id=?", runId);
+      } catch {
+        throw new LeagueError("Run verification storage unavailable.", 503);
+      }
+      check(rows.length > 0, "Unknown runId.", 404);
+      check(rows[0].owner === viewer, "Run belongs to another player.", 403);
+      check(!isPoolExcluded(rows[0].app_id) && rows[0].app_id === opts.scope, "Run belongs to a different app.", 403);
+      check(rows[0].offline === 0 || offline === true, "Offline run must be submitted with offline: true.", 400);
     }
     const trust = offline ? "offline" : "self_reported";
     storage.transactionSync(() => {
       check(query("SELECT 1 FROM league_players WHERE id=?", viewer).length,
         "Publish your profile before posting a score.", 409);
+      const existingCohort = query(
+        "SELECT 1 FROM league_entries WHERE id=? AND scope=? AND cohort=? LIMIT 1",
+        viewer,
+        opts.scope,
+        cohort,
+      );
+      if (!existingCohort.length) {
+        const cohortCount = query(
+          "SELECT count(DISTINCT cohort) AS n FROM league_entries WHERE id=? AND scope=?",
+          viewer,
+          opts.scope,
+        )[0].n;
+        check(cohortCount < MAX_COHORTS_PER_SCOPE, "Too many cohorts for this game.", 409);
+      }
       query(
         `INSERT INTO league_entries(id, scope, cohort, score, metric, trust, next_tick_assisted, adjusted, offline, run_id, updated_at)
          VALUES(?,?,?,?,?,?,?,?,?,?,?)
@@ -810,7 +1096,7 @@ async function applyGeneralizedPost(storage, query, env, viewer, opts, message) 
         viewer,
         opts.scope,
         cohort,
-        score,
+        cleanScore,
         metric,
         trust,
         nextTickAssisted ? 1 : 0,
@@ -882,13 +1168,15 @@ export async function leagueResponse(request, storage, actor, admit, env = null)
         check(viewer, "Sign in to see this leaderboard.", 401);
       }
       const query = database(storage);
-      checkPageAccess(query, opts.scope, opts.filter, viewer);
       if (write) {
         check(request.headers.get("origin") === origin, "Same-origin posting required.", 403);
         check(viewer, "Sign in at Launchpad first.", 401);
         check(admit(viewer), "Too many updates. Try again in a minute.", 429);
+        checkPageAccess(query, opts.scope, viewer, true);
         const message = await command(request, GENERALIZED_BODY_LIMIT);
         await applyGeneralizedPost(storage, query, env, viewer, opts, message);
+      } else {
+        checkPageAccess(query, opts.scope, viewer, false);
       }
       return Response.json(await generalizedStandings(query, env, viewer, opts), { headers });
     }
@@ -915,7 +1203,11 @@ export async function leagueResponse(request, storage, actor, admit, env = null)
       storage.transactionSync(() => wake && message.action === "result"
         ? submitWake(query, viewer, wake, message, check) : update(query, viewer, game, difficulty, message));
     }
-    if (wake) return Response.json(wakeStandings(database(storage), viewer, wake), { headers });
+    if (wake) {
+      const query = database(storage);
+      const mod = loadModeration(query, "wake-rush");
+      return Response.json(wakeStandings(query, viewer, wake, mod.hasAny ? mod.isBlocked : null), { headers });
+    }
     return Response.json(standings(database(storage), viewer, game, difficulty, filter === "1"), { headers });
   } catch (error) {
     if (error instanceof LeagueError) return Response.json({ error: error.message }, { status: error.status, headers });
