@@ -10,7 +10,8 @@ try {
   const page=await browser.newPage({hasTouch:true,viewport:{width:360,height:756}});
   page.setDefaultTimeout(7000);
   const {keys,sign}=await signer(), errors=[], posts=[];
-  let receipt, proof;
+  let receipt, proof, observation, token;
+  let live=false, liveBatches=0, previous=0, started=0;
   page.on("pageerror",error=>errors.push(error.message));
   await page.route("**/*",async route=>{
     const req=route.request(), {pathname:path}=new URL(req.url());
@@ -20,13 +21,36 @@ try {
       '<link rel="stylesheet" href="/player/player.css"><div id="status"></div><details id="scorebook"></details>'});
     if (path==="/.well-known/id-run-keys.json") return reply(keys);
     if (path==="/try/league/api") return reply({format:"id.leaderboard/v1",scope:id,viewer,
-      rows:receipt?[{receipt,trust:"verified",playerId:viewer,score:5,runId:receipt.runId,displayName:"Pilot"}]:[]});
+      rows:receipt?[{receipt,trust:receipt.mode==="live"?"audited":"verified",playerId:viewer,score:5,runId:receipt.runId,displayName:"Pilot"}]:[]});
     if (req.method()==="POST") {
       posts.push(path);
       const data=req.postDataJSON();
-      if (path.endsWith("/start")) proof={header:data,frames:[]};
-      if (path.endsWith("/frames")) proof.frames.push(...data.frames);
-      if (path.endsWith("/verify")) receipt=await sign(proof);
+      if (path.endsWith("/start")) {
+        live=data.liveWitness===true;
+        proof={header:live?data.header:data,frames:[]};
+        if (live) {
+          previous=started=Date.now();
+          token=crypto.randomUUID();
+          return reply({witnessToken:token});
+        }
+      }
+      if (path.endsWith("/frames")) {
+        proof.frames.push(...data.frames);
+        if (live) {
+          const now=Date.now();
+          live=typeof token==="string" && token===data.witnessToken && now>previous && now-previous<=2000 &&
+            data.frames.every(f=>!f.offline && Math.abs(f.nowMs-proof.header.startedAt-(now-started))<=1500);
+          previous=now;
+          if (live) {
+            liveBatches++;
+            token=crypto.randomUUID();
+            if (proof.frames.at(-1).kind!=="end") return reply({witnessToken:token});
+            if (liveBatches>=3 && now-started>=2000)
+              observation={from:started,to:now,batches:liveBatches};
+          }
+        }
+      }
+      if (path.endsWith("/verify")) receipt=await sign(proof,observation);
       return reply({receipt});
     }
     if (path.endsWith(".mjs") || path.endsWith(".css")) {
@@ -39,11 +63,20 @@ try {
   await page.evaluate(async bundle=>{
     const {mountScorebook}=await import("/player/club/scores.mjs");
     const {createAppServices}=await import("/player/club/app-services.mjs");
-    const {canonicalRunJson}=await import("/live-session.mjs");
+    const {canonicalRunJson,RunSession}=await import("/live-session.mjs");
     const id=bundle.header.appId;
     mountScorebook({id,game:{name:"Trio Drop"},host:document.querySelector("#scorebook"),redraw(){},
       services:createAppServices({id,hosted:true,canonicalRunJson,request:fetch.bind(window)}),
-      exportRun:()=>bundle,listStoredRuns:async()=>[bundle]});
+      exportRun:()=>bundle,listStoredRuns:async()=>[bundle],
+      restartForWitness:async()=>{
+        let score=0;
+        const guest={snapshot:()=>JSON.stringify({score}),update:()=>{ score+=5; }};
+        const session=new RunSession({appId:id,appVersion:1,buildSha256:bundle.header.buildSha256,guest,
+          settings:{appVersion:1},participants:bundle.header.participants});
+        session.start();
+        window.playSession=session;
+        return session;
+      }});
   },recorded());
   const tap=name=>page.getByRole("button",{name,exact:true}).tap();
   await page.locator("#scorebook > summary").tap();
@@ -66,6 +99,27 @@ try {
   await result.locator("summary").tap();
   assert.match(await result.innerText(),/Issued by https:/);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  assert.equal(await page.getByRole("link",{name:"Public replay library"}).getAttribute("href"),"/try/player/replays/");
+  await page.getByText("Share a live run",{exact:true}).tap();
+  assert.equal(posts.length,3);
+  await tap("Start over & share live");
+  await page.getByText("Sharing live",{exact:true}).waitFor();
+  await page.evaluate(async()=>{
+    playSession.input("x");
+    for (let i=0;i<11;i++) {
+      // This is real-time observation, not playback.
+      await new Promise(resolve=>setTimeout(resolve,210));
+      playSession.tick({interval:210});
+    }
+    playSession.end();
+  });
+  await page.getByText(/Live witnessed · 5/).waitFor();
+  assert.equal(receipt.mode,"live");
+  assert.ok(liveBatches>=3);
+  await tap("Refresh");
+  await page.locator(".verified-scores li").getByText(/Live witnessed/).waitFor();
+  assert.equal(await page.locator(".verified-scores li a").getAttribute("href"),"/try/runs/"+receipt.runId+"?format=html");
   assert.deepEqual(errors,[]);
+  console.log("Checked signed live result with",liveBatches,"challenge batches over",previous-started,"ms");
   console.log("360px scorebook checked preview, cancellation, saved offline run, upload and signed replay link");
 } finally { await browser.close(); }

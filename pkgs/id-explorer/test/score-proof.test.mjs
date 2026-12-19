@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { canonicalRunJson, verifyRunTranscript } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
+import { RunSession, canonicalRunJson, verifyRunTranscript } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
 import { createAppServices } from "../player/club/app-services.mjs";
 import { previewScoreRun, publicScoreRun, verifyScoreReceipt } from "../player/club/score-proof.mjs";
 
@@ -79,4 +79,67 @@ test("review never writes and losing the active host cancels publication",async(
   assert.deepEqual(posts,["/try/runs/start"]);
   await assert.rejects(draft.publish(),/unavailable/);
   assert.equal(posts.length,1);
+});
+
+function freshSession() {
+  const session=new RunSession({appId:id,appVersion:1,buildSha256:build,guest:guest(),
+    settings:{appVersion:1},participants:[{seat:1,playerId:viewer}]});
+  session.start();
+  return session;
+}
+
+test("live sharing stops before sending private inputs or additional frames after cancellation",async()=>{
+  for (const action of ["private","stop"]) {
+    const calls=[];
+    const session=freshSession();
+    const svc=createAppServices({hosted:true,id,canonicalRunJson,request:async(path,options)=>{
+      calls.push(JSON.parse(options.body));
+      return Response.json({witnessToken:"next"});
+    }});
+    const done=Promise.withResolvers();
+    const stop=svc.witness(session,viewer,(_text,_receipt,finished)=>{ if (finished) done.resolve(); });
+    if (action==="stop") stop();
+    session.input(action==="stop"?"x":"private");
+    session.end();
+    await done.promise;
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(calls.length,1);
+    assert.equal(calls[0].liveWitness,true);
+    assert.equal(calls[0].header.participants[0].playerId,"local");
+    assert.notEqual(calls[0].header.runId,session.runId);
+  }
+});
+
+test("a missing challenge permanently downgrades subsequent requests to replay",async()=>{
+  const {keys,sign}=await signer();
+  const first=Promise.withResolvers(), done=Promise.withResolvers();
+  const session=freshSession(), batches=[];
+  let header;
+  const svc=createAppServices({hosted:true,id,canonicalRunJson,request:async(path,options)=>{
+    if (path.endsWith(".json")) return Response.json(keys);
+    const data=JSON.parse(options.body);
+    if (path.endsWith("/start")) {
+      header=data.header;
+      return Response.json({witnessToken:"initial"});
+    }
+    if (path.endsWith("/frames")) {
+      batches.push(data);
+      return Response.json({});
+    }
+    const proof={header,frames:batches.flatMap(batch=>batch.frames)};
+    return Response.json({receipt:await sign(proof)});
+  }});
+  svc.witness(session,viewer,(text,receipt,finished)=>{
+    if (text==="Sharing for replay check only") first.resolve();
+    if (finished) { first.resolve(); done.resolve(receipt); }
+  });
+  await first.promise;
+  session.input("x");
+  session.end();
+  const receipt=await done.promise;
+  assert.equal(receipt?.mode,"replay");
+  assert.equal(batches.length,2);
+  assert.equal(batches[0].witnessToken,"initial");
+  assert.ok(!Object.hasOwn(batches[1],"witnessToken"));
+  assert.doesNotMatch(JSON.stringify(batches),/private|app_result/);
 });

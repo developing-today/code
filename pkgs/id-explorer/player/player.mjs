@@ -2195,6 +2195,12 @@ async function start() {
           active:()=>!locked && !pair?.live && !replayActive,
         }),
         eligible:()=>eligibleRun(runSession,restoredSessions.has(runSession)),
+        restartForWitness:async()=>{
+          if (locked || restoring || pair?.live || replayActive || trail?.recording || $("restart").disabled) return;
+          const previous=runSession;
+          await $("restart").onclick();
+          if (previous!==runSession && !locked && !restoring && !pair?.live && !replayActive) return runSession;
+        },
         exportRun:()=>runSession?.exportBundle(),
         listStoredRuns:async ()=>runStore?.listRuns({appId:id}) ?? [],
         ...(!game ? {storage:()=>globalThis.idSaveStorage ?? manualStorage()} : {}),

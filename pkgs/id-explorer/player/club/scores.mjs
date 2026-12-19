@@ -211,7 +211,7 @@ function checkedScores(rows) {
 }
 
 export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,storage=saveStorage,
-  exportRun=()=>null,listStoredRuns=async()=>[]}) {
+  exportRun=()=>null,listStoredRuns=async()=>[],restartForWitness}) {
   let raw;
   try { raw=storage().getItem(slot); } catch {}
   const book=readBook(raw);
@@ -225,7 +225,8 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
   const appearance=node("div");
   appearance.className="row";
   const local=node("section");
-  const publicPanel=node("section");
+  const publicPanel=node("section"), witnessPanel=node("section");
+  witnessPanel.hidden=true;
   const turn=node("div");
   turn.className="score-turn";
   turn.hidden=true;
@@ -233,7 +234,7 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
   const help=node("p",globalThis.idSaveStorage
     ? "Profiles and personal bests save under this ID. League scores are public only when you choose to submit them."
     : "Local profiles and personal bests are shared by everyone using this browser. Assign a player to a different seat before playing.");
-  host.append(summary,help,playerList,appearance,notice,local,publicPanel);
+  host.append(summary,help,playerList,appearance,notice,witnessPanel,local,publicPanel);
   const board= pacifism ? picker("Pacifism leaderboard", [...pacifismBoards], level, value=>{
     level=Number(value);
     localBoard();
@@ -347,7 +348,9 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
 
   let generation=0, refreshTimer;
   function discussionLinks(tools) {
-    for (const {label,href} of services.discussions()) {
+    const links=services.discussions();
+    if (verified && services.online) links.push({label:"Public replay library",href:"/try/player/replays/"});
+    for (const {label,href} of links) {
       const link=node("a",label);
       link.href=href;
       link.target="_blank";
@@ -416,6 +419,30 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
     }
   }
 
+  let stopWitness, starting=false;
+  async function startWitness(viewer,token) {
+    if (starting || stopWitness || !services.online || token!==generation) return;
+    starting=true;
+    function report(text,receipt,done) {
+      witnessPanel.hidden=false;
+      const status=node("p",text+(receipt?" · "+receipt.score+" · ":""));
+      status.setAttribute("role","status");
+      if (done) stopWitness=null;
+      if (receipt) status.append(replayLink(receipt));
+      witnessPanel.replaceChildren(status);
+      if (!done) witnessPanel.append(button("Stop sharing",()=>stopWitness?.()));
+    }
+    try {
+      const session=await restartForWitness();
+      if (!session || !services.online) throw Error();
+      stopWitness=services.witness(session,viewer,report);
+    } catch {
+      report("Could not start live sharing. Play locally or review a finished replay.",null,true);
+    } finally {
+      starting=false;
+    }
+  }
+
   function publication(editor,viewer,token) {
     const message=node("div"), selection=node("div"), replicate=node("input");
     selection.className="row";
@@ -426,6 +453,14 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
     tools.className="row";
     tools.append(button("Review current run",()=>review(exportRun)),button("Saved runs",saved));
     editor.append(tools,selection,consent,message);
+    if (restartForWitness) {
+      const live=node("details");
+      live.append(node("summary","Share a live run"),
+        node("p","Start over and send one public game to this site as you play. Anyone can copy your player ID, game and build, timestamp, seed, settings, game controls, timing and state hashes."),
+        node("p","Posting starts immediately under "+viewer+". Stopping can leave earlier frames public. A gap in play or connection may limit the result to a replay check."),
+        button("Start over & share live",()=>startWitness(viewer,token)));
+      editor.append(live);
+    }
     let revision=0;
     const active=n=>token===generation && n===revision && services.online;
     replicate.onchange=()=>{
