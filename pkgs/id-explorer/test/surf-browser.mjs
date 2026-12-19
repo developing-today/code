@@ -168,6 +168,29 @@ async function voyage() {
       [i+1,+end.score-beforeScore,played,false,"keyboard"]);
     assert.match(await page.innerText("#surfDialog"),/s warning/);
     if(i===2) {
+      phase="read-only replay";
+      const before=await page.evaluate(()=>[JSON.stringify(localStorage),window.finishes.length]);
+      await click("#surfWatch");
+      await page.waitForSelector("#surfReplay canvas");
+      assert.match(await page.innerText("#surfReplay"),/Locally checked/);
+      await page.getByRole("button",{name:"Pause",exact:true}).last().click();
+      await page.getByRole("button",{name:"Step",exact:true}).click();
+      assert.match(await page.innerText("#surfReplay"),/1 \/ \d+ frames/);
+      const download=page.waitForEvent("download");
+      await page.getByText("Export JSON",{exact:true}).click();
+      const saved=await (await download).path();
+      const file=JSON.parse(await readFile(saved,"utf8"));
+      assert.equal(file.bays.length,3);
+      assert.equal(Object.hasOwn(file,"runId"),false);
+      await page.keyboard.press("Escape");
+      await click("#surfOpenScores");
+      await page.locator("#wakeScores article button").first().click();
+      await page.waitForSelector("#surfReplay canvas");
+      await page.keyboard.press("Escape");
+      await page.keyboard.press("Escape");
+      assert.deepEqual(await state(),end);
+      assert.deepEqual(await page.evaluate(()=>[JSON.stringify(localStorage),window.finishes.length]),before);
+      assert.equal(await page.locator("#surfDialog").isVisible(),true);
       // The same successful final bay must start from the same checkpoint.
       await click("#surfRetry");
       const retry=await state();

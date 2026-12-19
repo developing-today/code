@@ -2154,6 +2154,7 @@ body.surfing {
     flex-wrap: wrap;
   }
 }
+#surfReplay,
 #wakeScores {
   width: min(96vw, 520px);
   max-height: 93dvh;
@@ -2165,8 +2166,37 @@ body.surfing {
   color: #fff5df;
   padding: 0 16px 16px;
 }
+#surfReplay::backdrop,
 #wakeScores::backdrop {
   background: #030e22ac;
+}
+#surfReplay {
+  padding-top: 14px;
+}
+#surfReplay canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 10px;
+}
+#surfReplay div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+#surfReplay div > * {
+  flex: auto;
+}
+#surfReplay details {
+  margin: 12px 0;
+  overflow-wrap: anywhere;
+  color: #98f6dd;
+}
+#surfReplay summary {
+  cursor: pointer;
+}
+#surfReplay > button {
+  width: 100%;
 }
 #wakeScores header {
   position: sticky;
@@ -2184,6 +2214,7 @@ body.surfing {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
 }
+#surfReplay :is(select, button),
 #wakeScores :is(select, input, button) {
   font: 600 14px system-ui;
   color: #f6fafc;
@@ -2198,6 +2229,7 @@ body.surfing {
 #wakeScores select {
   width: 100%;
 }
+#surfReplay p,
 #wakeScores :is(p, small) {
   color: #bfdeec;
   font-size: 14px;

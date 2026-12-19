@@ -1,4 +1,6 @@
 import {conditions,surfLayout,createSurf,stepSurf,restoreSurf,storeSurf,upgradeSurf,retrySurf} from "./surf-world.mjs";
+import {captureReplay,continueReplay} from "./surf-replay.mjs";
+import {viewReplay} from "./surf-viewer.mjs";
 import {drawSurf} from "./surf-scene.mjs";
 import {drawSprite} from "./rescue-sprites.mjs";
 import {createAudio} from "./rescue-audio.mjs";
@@ -24,7 +26,20 @@ function control(x,y) {
   if(d<.09)return {x:0,y:0};
   return d>1?{x:x/d,y:y/d}:{x,y};
 }
-export function mountSurf(game) {
+// Deliberately outside the private backup allowlist. Use the same owner
+// namespace as scores, but never include input logs in a save or result.
+const replayKey="aurora.wake.replays.v1";
+function readReplays() {
+  try {
+    const raw=saveStorage().getItem(replayKey);
+    if(raw && raw.length<=512000) {
+      const entries=JSON.parse(raw);
+      if(Array.isArray(entries) && entries.length<=64)return entries.filter(e=>typeof e?.id==="string" && e.file);
+    }
+  } catch {}
+  return [];
+}
+export function mountSurf(game,freshGuest) {
   const root=$("surf"),board=$("surfBoard"),dialog=$("surfDialog"),stick=$("stick"),dash=$("surfDash");
   const reduce=matchMedia("(prefers-reduced-motion: reduce)");
   const audio=createAudio(),music=createMusic(),data=profile();
@@ -46,6 +61,32 @@ export function mountSurf(game) {
       ["unknown","keyboard","pointer","touch","gamepad","mixed"].includes(log.control);
   }
   let log=s&&logsValid(data.log)?data.log:{...newLog(),practice:!!s};
+  const replayId=()=>[log.runId,log.attempt,s.lap,s.stage].join("/");
+  let archive=readReplays(),prefix=[],recording;
+  function keepReplay(next=null) {
+    if(!recording)return;
+    const id=replayId();
+    // Prefer completed high scores, then newer runs. A full run and
+    // its final split refer to one copy of the same control stream.
+    const entry={id,file:recording,next,score:s.score,won:s.status==="won"};
+    const previous=archive.filter(e=>e.id!==id);
+    const best=levels.map((_,level)=>previous.filter(e=>e.won && e.file.level===level)
+      .sort((a,b)=>b.score-a.score)[0]).filter(Boolean);
+    archive=[...new Set([entry,...best,...previous])].slice(0,64);
+    try {
+      while(JSON.stringify(archive).length>512000)archive.pop();
+      saveStorage().setItem(replayKey,JSON.stringify(archive));
+    } catch {} // The result viewer and export still work in memory.
+  }
+  if(s && !log.practice) {
+    if(s.status!=="playing")recording=archive.find(e=>e.id===replayId())?.file;
+    else if(s.stage!==1 || s.lap) {
+      const id=[log.runId,log.attempt,s.stage===1?s.lap-1:s.lap,s.stage===1?3:s.stage-1].join("/");
+      const prev=archive.find(e=>e.id===id);
+      prefix=prev?.file.build===game.buildSha256 && Array.isArray(prev.file.bays) && prev.next ?
+        continueReplay(prev.file,prev.next):null;
+    }
+  }
   function source(input) {
     if(mode!=="playing" && mode!=="ready")return;
     log.control=log.control==="unknown"||log.control===input?input:"mixed";
@@ -143,7 +184,7 @@ export function mountSurf(game) {
   }
   function ready() {
     clear();dialog.close();music.stop();
-    log=newLog();
+    log=newLog();prefix=[];recording=null;
     mode="ready";s=createSurf(game,{level,seed:0});until=0;
     hud(true);save();
   }
@@ -158,7 +199,7 @@ export function mountSurf(game) {
     if($("surfResume"))$("surfResume").onclick=()=>mode==="paused"?go():dialog.close();
     if($("surfNew"))$("surfNew").onclick=ready;
     if($("surfRetry"))$("surfRetry").onclick=()=>{
-      retrySurf(s);log.practice=true;log.attempt++;go();
+      recording=null;prefix=null;retrySurf(s);log.practice=true;log.attempt++;go();
     };
     if($("surfOpenScores"))$("surfOpenScores").onclick=openScores;
   }
@@ -170,7 +211,11 @@ export function mountSurf(game) {
   }
   function openScores() {
     if(mode==="playing")pause();
-    window.dispatchEvent(new CustomEvent("wake-records",{detail:{level,stage:s.stage,lap:s.lap,practice:log.practice}}));
+    const replayFor=row=>{
+      const file=archive.find(e=>e.id===row.id.replace(/\/run$/,""))?.file;
+      return file?()=>viewReplay(freshGuest,file,row):null;
+    };
+    window.dispatchEvent(new CustomEvent("wake-records",{detail:{level,stage:s.stage,lap:s.lap,practice:log.practice,replayFor}}));
   }
   function scoresButton() {
     return globalThis.wakeScoresReady?'<button id="surfOpenScores">Scores &amp; times</button>':"";
@@ -200,7 +245,15 @@ export function mountSurf(game) {
   function records() {
     show("Your records",scoresButton()+levels.map((k,i)=>'<div class="wakeSplit">'+k+'<b>'+best[i].toLocaleString("en-US")+'</b></div>').join("")+
       '<p>Best score reached in each difficulty on this device. A faster lap keeps your score and resets upgrades.</p>'+
+      '<button id="surfImport">Open replay file</button><input hidden type="file" accept=".json,application/json" id="surfFile">'+
       '<p>Boat paint</p><div class="wakePaint"></div>'+back());
+    const input=$("surfFile");
+    $("surfImport").onclick=()=>input.click();
+    input.onchange=()=>{
+      const file=input.files[0];
+      input.value="";
+      if(file)viewReplay(freshGuest,file);
+    };
     const box=dialog.querySelector(".wakePaint");
     colors.forEach((name,i)=>{
       const b=document.createElement("button"),c=document.createElement("canvas");
@@ -232,11 +285,18 @@ export function mountSurf(game) {
     show(lost?(s.hull?"Time’s up":"Hull breached"):won?"All nine safe!":"Crew ashore!",
       '<button id="surfInspect" aria-label="Hide results to view the bay">View bay</button>'+split+
       (lost?'<p>'+(s.hull?"Grab pearls to add time, then tow two passengers at once.":"Dash through a charge to stun its hunter or shelter at the lighthouse.")+'</p>':next)+
+      (recording?'<button id="surfWatch">Replay &amp; export</button>':
+        '<p>'+(log.practice?'Practice run.':'Complete replay unavailable.')+'</p>')+
       retry+'<div class="wakeResultActions">'+scoresButton()+'<button id="surfNew">New run</button></div>');
     $("surfInspect").onclick=inspect;
+    if(recording)$("surfWatch").onclick=()=>viewReplay(freshGuest,recording,
+      {level,stage:s.stage,lap:s.lap,finished:!lost,practice:log.practice,score:s.score-s.startScore,frames:s.frame});
     for(const b of dialog.querySelectorAll("[data-gear]")) b.onclick=()=>{
       const elapsed=s.frame;
+      keepReplay(b.dataset.gear);
       if(!upgradeSurf(s,b.dataset.gear))return;
+      prefix=continueReplay(recording,b.dataset.gear);
+      recording=null;
       log.priorFrames+=elapsed;
       go();
     };
@@ -368,6 +428,8 @@ export function mountSurf(game) {
     if(!log.practice&&s.score>best[level])best[level]=s.score;
     if(s.status!=="playing") {
       audio.play(s.status==="won"?"complete":s.status==="lost"?"loss":"win");
+      recording=log.practice?null:captureReplay(s,prefix);
+      keepReplay();
       window.dispatchEvent(new CustomEvent("wake-result",{detail:result()}));
       finish();
     } else if(s.frame%60===0||s.events.length) save();

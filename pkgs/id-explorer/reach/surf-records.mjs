@@ -159,6 +159,11 @@ export function installWakeRecords() {
         const points = r.score.toLocaleString()+" pts", elapsed = time(r.frames);
         row.append(name,node("b",fast ? elapsed : points),
           node("small",new Date(r.posted).toLocaleString()+" · "+inputs[r.control]+" · "+(fast ? points : elapsed)));
+        if (!shared) {
+          const replay = detail.replayFor?.(r);
+          if (replay) row.append(button("Replay",replay));
+          else row.append(node("small","No local replay"));
+        }
         if (online && !shared && r.finished && !r.practice) {
           const share = button("Share",()=>render(r));
           share.className = "publish"; row.append(share);
