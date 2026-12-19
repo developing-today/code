@@ -177,6 +177,28 @@ An empty derived capability level does not mean there is nothing to record for a
 
 Do not reissue a provider request just to replay a historical result. Supply the recorded event through the same update path. Also distinguish a deterministic model from a single-user model: two participants can send the same input against shared state, so a replay must preserve event order and participant identity where the guest uses it.
 
+### Resume a bounded arcade tape
+
+Pong and Brick Breaker provide pure checkpoint continuations:
+`PongText.resume_bounded` and `BreakerText.resume_bounded`. Give the helper a
+trusted game state, the next text inputs in order, and a caller-selected work
+limit. Both adapters also cap a tape at 512 inputs. The next rejected input
+is numbered on the existing game clock, not from the start of this chunk.
+
+Keep the last accepted checkpoint until the chunk succeeds. If the helper
+refuses the chunk or its sequence cannot advance, report that result before
+saving a replacement. A locally replayed finish does not count as a public
+leaderboard submission; the host handles identities and acceptance separately.
+
+From `pkgs/id`, dispatch the two existing public consumer suites to Fleet on
+your pushed commit. They cover continuing a checkpoint and refusal without
+running a browser or posting a score:
+
+```sh
+roc test packages/id-pong/tests/package.roc
+roc test packages/id-brick-breaker/tests/package.roc
+```
+
 ## First exercise: a plain-text counter
 
 Use the existing `pkgs/id/examples/roc-text-counter/main.roc` example and the checked-in `pkgs/id/examples/roc-text-counter/text-counter.wasm`; do not fork it by shell. The guest starts at zero, matches only the input `inc`, publishes a structured count, and returns `count=N` from both `view` and `layout`. `wants` returns an empty object. As a deliberately small first exercise, it has no ambient filesystem or network dependency and uses neither a structured screen nor viewport-specific layout.
