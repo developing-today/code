@@ -143,3 +143,71 @@ test('a wall blocks use even when a player is close to the back of the refrigera
   assert.equal(h.nav.go(fridge),false)
   assert.deepEqual(h.actions,[])
 })
+
+test('a distant bar request goes through the east opening and stops at the actual shop',()=>{
+  const h=hotel()
+  const shop=h.api.objects.find(o=>o.kind==='shop')
+  assert.ok(h.nav.go(shop))
+  h.finish(true)
+  assert.deepEqual(h.actions,[shop])
+  assert.ok(h.points.some(q=>Math.abs(q.y-3792)<12&&q.x>860))
+  assert.ok(gap(h.p,shop)<=42)
+  const trace=h.points.filter((_,i)=>i%3===2).map(q=>({...q,ms:150}))
+  assert.ok(validateTrace({...spawn,n:0},trace,h.points.length*50,h.blocked))
+})
+
+test('walk from reception to the walk-in through the arcade, service door and freight hall',()=>{
+  const h=hotel()
+  const tube=h.tube.objects(0,0).find(o=>o.kind==='tube')
+  assert.ok(h.nav.go(tube))
+  h.finish(true)
+  assert.deepEqual(h.actions,[tube])
+  assert.ok(h.points.some(q=>Math.abs(q.x+72)<10&&q.y>1260&&q.y<1360))
+  assert.ok(h.points.some(q=>Math.abs(q.x)<49&&q.y<220))
+  const trace=h.points.filter((_,i)=>i%3===2).map(q=>({...q,ms:150}))
+  assert.ok(validateTrace({...spawn,n:0},trace,h.points.length*50,h.blocked))
+})
+
+test('23,040 px requests load only the immediate section, even two billion districts from the lobby',()=>{
+  const h=hotel({x:1088*2000000000,y:-896*2000000000-112})
+  const goal={x:h.p.x+23040,y:h.p.y}
+  const original=h.tube.objects
+  let queries=0
+  h.tube.objects=(...args)=>{queries++;return original(...args)}
+  assert.equal(h.nav.go({...goal,x:goal.x+1}),false)
+  assert.equal(queries,0)
+  h.messages.length=0
+  assert.ok(h.nav.go(goal))
+  assert.ok(queries<=5,'no raster of all intervening warehouse tiles')
+  let maxQueries=0
+  for(let n=0;n<2100&&h.nav.active();n++){
+    const before=queries
+    h.frame(.05,true)
+    maxQueries=Math.max(maxQueries,queries-before)
+  }
+  assert.ok(maxQueries<=7,'bounded per-section refinement, including movement lookup')
+  assert.deepEqual(h.messages,[])
+  assert.equal(h.nav.active(),false)
+  assert.ok(Math.hypot(goal.x-h.p.x,goal.y-h.p.y)<=1)
+  assert.deepEqual(h.log.map(([,v])=>v.phase),['start','arrive'])
+  assert.equal(h.actions.length,0)
+})
+
+test('a manual override or a changed deal at a later cabinet cancels the entire itinerary',()=>{
+  for(const manual of [true,false]){
+    const h=hotel({x:1088*4,y:-112})
+    const machine=h.tube.objects(0,0).find(o=>o.kind==='cabinet')
+    assert.ok(h.nav.go(machine))
+    for(let i=0;i<30;i++)h.frame()
+    if(manual){
+      const stick={x:1,y:0,fast:false}
+      assert.equal(h.nav.steer(.05,stick),stick)
+    }else{
+      machine.game={...machine.game,seed:92489}
+      h.frame()
+    }
+    assert.equal(h.nav.active(),false)
+    assert.equal(h.log.at(-1)[1].phase,'cancel')
+    assert.deepEqual(h.actions,[])
+  }
+})

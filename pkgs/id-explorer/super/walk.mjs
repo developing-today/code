@@ -1,8 +1,8 @@
 // Local route planning only. The ordinary movement controller remains the sole
 // writer of feet positions, so a tap has the same speed and collisions as a pad.
-import {gap} from './play.mjs'
+import {gap,avatarRadiusPx} from './play.mjs'
 
-const cell=16, margin=384, reach=2304, last=2147483647
+const cell=16, margin=384, reach=23040, last=2147483647
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y)
 const finite=p=>Number.isFinite(p?.x)&&Number.isFinite(p?.y)
 const height={cabinet:57,chair:20,desk:42,bar:42,shop:42,fridge:90,tube:105,terminal:67,iris:0,gate:0,button:5}
@@ -20,6 +20,81 @@ function hit(pos,objects){
   }
   return best
 }
+
+// Route between the actual openings on the fixed north floor. Each edge
+// joins adjacent regions. The local search still has to reach the opening,
+// so a shutter, a pitch rail or new furniture cannot be bypassed.
+const doors=[
+  ['warehouse','back',0,220],
+  ['back','arcade',-72,1310],
+  ['arcade','atrium',-764,1840],
+  ['atrium','reception',-696,2640],
+  ['atrium','hall',928,2260],
+  ['reception','hall',928,3280],
+  ['bar','hall',928,3792],
+  ['den','north',2430,1300],
+  ['north','hall',1540,2240],
+  ['south','hall',2010,3792],
+  ['south','bar',928,4350],
+]
+function zone(p){
+  if(p.y<220)return 'warehouse'
+  if(p.x<840){
+    if(p.y<1840)return p.x< -72?'arcade':'back'
+    if(p.y<2640)return 'atrium'
+    return p.y<3792?'reception':'bar'
+  }
+  if(p.y<1300&&p.x>1900)return 'den'
+  if(p.y<2240)return 'north'
+  return p.y<3792?'hall':'south'
+}
+function crossings(from,to){
+  if(from===to)return []
+  const seen=new Set([from]),queue=[{name:from,path:[]}]
+  for(const {name,path} of queue)for(const [a,b,x,y] of doors){
+    if(a!==name&&b!==name)continue
+    const other=name===a?b:a
+    if(seen.has(other))continue
+    const next=path.concat({x,y})
+    if(other===to)return next
+    queue.push({name:other,path:next})
+    seen.add(other)
+  }
+  return null
+}
+
+// Tube districts have a north/south aisle through x=0 and an east/west
+// aisle 112 px north of each intersection. At the final northern edge use
+// the southern lane. These are just coordinates, never extra tile loads.
+function lanes(p,q){
+  const x=Math.round(p.x/1088)*1088,u=Math.round(q.x/1088)*1088
+  const row=Math.round(-q.y/896)
+  const y=-row*896+(row===last?112:-112)
+  const result=[{x,y:p.y}]
+  let at=p.y
+  while(Math.abs(y-at)>896){
+    at+=Math.sign(y-at)*896
+    result.push({x,y:at})
+  }
+  result.push({x,y})
+  for(let i=x;i!==u;){
+    i+=Math.sign(u-i)*1088
+    result.push({x:i,y})
+  }
+  return result
+}
+function itinerary(p,q){
+  const from=zone(p),to=zone(q)
+  const via=crossings(from,to)
+  if(!via)return null
+  if(from==='warehouse')via.unshift(...lanes(p,via[0]??q))
+  else if(to==='warehouse')via.push(...lanes(via.at(-1),q))
+  const path=via.filter((o,i)=>distance(o,i?via[i-1]:p)>1)
+  path.push(q)
+  return path
+}
+const gate=o=>o.kind==='shutter'||o.kind==='gate'||o.kind==='rail'
+const sameGame=(o,r)=>o?.game?.id===r.game&&o?.game?.seed===r.seed&&o?.game?.launch===r.launch
 
 // Collect only tiles in the search window. Even a trip to the final grid
 // coordinate uses local offsets and a bounded number of warehouse queries.
@@ -58,13 +133,13 @@ function crosses(a,b,o,pad){
   }
   return true
 }
-function clear(a,b,solids){
+function clear(a,b,solids,pad){
   for(const y of [195,220]){
     if((a.y<y)!==(b.y<y)&&Math.abs(a.x+(b.x-a.x)*(y-a.y)/(b.y-a.y))>48)return false
   }
-  for(const o of solids)if(crosses(a,b,o,12)){
+  for(const o of solids)if(crosses(a,b,o,pad)){
     // A player may already be touching a chair or a newly closed gate.
-    if(gap(a,o)<=12&&gap(b,o)>12&&!crosses(a,b,o,9))continue
+    if(gap(a,o)<=pad&&gap(b,o)>pad&&!crosses(a,b,o,pad-3))continue
     return false
   }
   return true
@@ -79,19 +154,22 @@ function usable(p,o,objects){
 // A* on a local grid anchored at the player's exact feet. Rasterise solids
 // once per tap, not once per node or animation frame. No corner squeezing.
 function find(api,p,q,target,objects){
+  const pad=Math.ceil(avatarRadiusPx(p.scaleClass))+2
   const solids=objects.filter(o=>o.solid)
   if(target&&usable(p,target,objects))return []
   if(!available(api,q))return null
-  if(!target&&clear(p,q,solids))return [q]
+  if(!target&&clear(p,q,solids,pad))return [q]
   const cols=Math.ceil((Math.abs(q.x-p.x)+2*margin)/cell)+1
   const rows=Math.ceil((Math.abs(q.y-p.y)+2*margin)/cell)+1
   const col=Math.ceil((Math.max(0,p.x-q.x)+margin)/cell)
   const row=Math.ceil((Math.max(0,p.y-q.y)+margin)/cell)
   const x0=p.x-col*cell,y0=p.y-row*cell, start=row*cols+col
-  const n=cols*rows,closed=new Uint8Array(n),cost=new Float64Array(n).fill(Infinity),via=new Int32Array(n)
+  const n=cols*rows
+  if(n>65536)return null
+  const closed=new Uint8Array(n),cost=new Float64Array(n).fill(Infinity),via=new Int32Array(n)
   for(const o of solids){
-    const l=Math.max(0,Math.ceil((o.x-o.w/2-12-x0)/cell)),r=Math.min(cols-1,Math.floor((o.x+o.w/2+12-x0)/cell))
-    const t=Math.max(0,Math.ceil((o.y-o.h/2-12-y0)/cell)),b=Math.min(rows-1,Math.floor((o.y+o.h/2+12-y0)/cell))
+    const l=Math.max(0,Math.ceil((o.x-o.w/2-pad-x0)/cell)),r=Math.min(cols-1,Math.floor((o.x+o.w/2+pad-x0)/cell))
+    const t=Math.max(0,Math.ceil((o.y-o.h/2-pad-y0)/cell)),b=Math.min(rows-1,Math.floor((o.y+o.h/2+pad-y0)/cell))
     if(l<=r)for(let y=t;y<=b;y++)closed.fill(1,y*cols+l,y*cols+r+1)
   }
   const heap=[],point=i=>({x:x0+i%cols*cell,y:y0+Math.floor(i/cols)*cell})
@@ -124,7 +202,7 @@ function find(api,p,q,target,objects){
     if(closed[i])continue
     closed[i]=2
     const here=point(i)
-    if(target?usable(here,target,objects):distance(here,q)<cell&&clear(here,q,solids)){
+    if(target?usable(here,target,objects):distance(here,q)<cell&&clear(here,q,solids,pad)){
       const path=[]
       for(let j=i;j!==start;j=via[j])path.push(point(j))
       path.reverse()
@@ -134,7 +212,7 @@ function find(api,p,q,target,objects){
       const result=[]
       for(let a=0;a<path.length;){
         let b=Math.min(a+12,path.length-1)
-        while(b>a&&!clear(result.at(-1)??p,path[b],solids))b--
+        while(b>a&&!clear(result.at(-1)??p,path[b],solids,pad))b--
         result.push(path[b]);a=b+1
       }
       return result
@@ -169,27 +247,54 @@ export function clickWalk(api,tube,interact){
   }
   function finish(){
     const {target,objects}=route
+    if(target&&!usable(p,target,objects))return fail()
     route=null
     api.log?.('input',{action:'walk',phase:'arrive',kind:target?.kind})
-    if(target){
-      if(!usable(p,target,objects))return fail()
-      interact(target)
+    if(target)interact(target)
+    return true
+  }
+  function leg(r){
+    const q=r.via[r.leg],final=r.leg===r.via.length-1
+    // Never size a grid using a stale waypoint after server correction.
+    if(distance(p,q)>4096)return false
+    const objects=scene(api,tube,p,q)
+    if(final&&r.target){
+      // A distant tile may have fallen out of the warehouse cache.
+      const selected=hit(r.tap,objects)
+      if(!selected||selected.kind!==r.target.kind||selected.x!==q.x||selected.y!==q.y||
+          !sameGame(selected,r))return false
+      r.target=selected
     }
+    const path=find(api,p,q,final?r.target:null,objects)
+    if(!path)return false
+    const gates=objects.filter(gate)
+    Object.assign(r,{objects,path,gates,solid:gates.map(o=>o.solid),
+      index:0,last:Infinity,stall:0})
     return true
   }
   function go(pos){
     cancel()
     if(!finite(pos)||!finite(p)||tube.riding()||api.validating?.())return false
-    if(distance(p,pos)>reach)return fail()
-    const q={x:pos.x,y:pos.y},objects=scene(api,tube,p,q)
-    const target=hit(q,objects),dest=target?{x:target.x,y:target.y}:q
-    const path=find(api,p,dest,target,objects)
-    if(!path)return fail()
-    route={target,game:target?.game?.id,objects,dest,path,index:0,last:Infinity,stall:0,elapsed:0,retried:false}
+    if(distance(p,pos)>reach||!available(api,p))return fail()
+    const tap={x:pos.x,y:pos.y}
+    const target=hit(tap,tap.y<220?tube.objects(tap.x,tap.y):api.objects)
+    const dest=target?{x:target.x,y:target.y}:tap
+    if(!available(api,dest))return fail()
+    const d=distance(p,dest),local=d<=1152
+    const r={target,game:target?.game?.id,seed:target?.game?.seed,launch:target?.game?.launch,
+      tap,via:local?[dest]:itinerary(p,dest),leg:0,elapsed:0,retried:false}
+    if(!r.via||!leg(r)){
+      // Try the ordinary short path first, even across room lines. A fridge
+      // just behind a wall should not trigger a tour of the entire hotel.
+      if(!local||d<=128||zone(p)===zone(dest))return fail()
+      r.via=itinerary(p,dest)
+      if(!r.via||!leg(r))return fail()
+    }
+    route=r
     // Journal positions belong to actual feet. Put the requested offset in
     // dx/dy so replay never appears to jump straight to the destination.
-    api.log?.('input',{action:'walk',phase:'start',dx:q.x-p.x,dy:q.y-p.y,kind:target?.kind})
-    return path.length?true:finish()
+    api.log?.('input',{action:'walk',phase:'start',dx:tap.x-p.x,dy:tap.y-p.y,kind:target?.kind})
+    return (r.path.length||r.via.length>1)?true:finish()
   }
   function steer(dt,input){
     if(!route)return input
@@ -198,21 +303,33 @@ export function clickWalk(api,tube,interact){
     }
     const r=route
     r.elapsed+=dt
-    if(r.elapsed>30||r.game!==r.target?.game?.id){fail();return input}
+    if(r.elapsed>30||!sameGame(r.target,r)||
+       (r.target&&!r.target.station&&!api.objects.includes(r.target))){fail();return input}
+    // A closing gate invalidates a cached straight line *before* another
+    // movement step. A change in the next section is read when it starts.
+    if(r.gates.some((o,i)=>o.solid!==r.solid[i])){
+      if(!leg(r))fail()
+      return input
+    }
     const speed=dt*(input.fast?278:155)
     const tolerance=Math.max(1,(p.drunk||0)*speed*.36)
     while(r.index<r.path.length&&distance(p,r.path[r.index])<=tolerance){
       r.index++;r.last=Infinity;r.stall=0
     }
-    if(r.index===r.path.length){finish();return input}
+    if(r.index===r.path.length){
+      if(++r.leg===r.via.length)finish()
+      else {
+        r.elapsed=0;r.retried=false
+        if(!leg(r))fail()
+      }
+      return input
+    }
     const next=r.path[r.index],d=distance(p,next)
     r.stall=d>=r.last-.01?r.stall+dt:0
     r.last=d
     if(r.stall>.32||!available(api,next)){
-      if(r.retried){fail();return input}
-      r.path=find(api,p,r.dest,r.target,r.objects)
-      if(!r.path){fail();return input}
-      r.index=0;r.retried=true;r.stall=0;r.last=Infinity
+      if(r.retried||!leg(r)){fail();return input}
+      r.retried=true
       return input
     }
     // Scale down the last step instead of warping or overshooting the target.

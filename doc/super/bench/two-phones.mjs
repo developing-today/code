@@ -55,6 +55,22 @@ export async function phones({joinVisitor,until,capture,count,errors}){
     await state(loser,'seated')
     await until('observer sees next occupant',()=>winner.poses.some(sitting))
     await capture(winner.page,'seat-transfer')
+    // Start at the final local event. A live observer has already confirmed
+    // this seat, and the replay must show its pose without moving the anchor.
+    const page=loser.page
+    await page.waitForTimeout(320)
+    await page.locator('#menu').tap()
+    await page.getByRole('button',{name:'Route journal',exact:true}).click()
+    const timeline=page.getByLabel('Event number',{exact:true})
+    await timeline.press('End')
+    await page.locator('#content').filter({hasText:'Seated'}).waitFor({timeout:5000})
+    assert.match(await page.locator('#content').innerText(),/Tap walking on/)
+    await capture(page,'route-seat')
+    await page.getByRole('button',{name:'Around me',exact:true}).click()
+    await page.getByLabel('Room frame',{exact:true}).press('End')
+    assert.match(await page.locator('#content').innerText(),/Tap walking on/)
+    await capture(page,'around-seat')
+    console.log('PASS • seated route replay and nearby visitor history with tap settings')
     await winner.context.close()
     await count(loser.page,1)
     await loser.context.close()
