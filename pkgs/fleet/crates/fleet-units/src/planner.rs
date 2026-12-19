@@ -18,14 +18,14 @@
 //!   no-op/mirror-only commits keep identical digests.
 
 use crate::glob::{any_match, compile_all};
-use crate::hash::{compute_all_hashes, sha256_hex, UnitHashes};
+use crate::hash::{UnitHashes, compute_all_hashes, sha256_hex};
 use crate::model::{
-    normalize_hash, ArtifactSpec, AttemptOutcome, BuildSpec, DestinationSpec, Records, Registry,
-    SharedAffects, TestSpec, Unit, UnitKind, UnmappedPolicy, UnmappedScope, VerifySpec, HASH_ALGO,
-    PLAN_SCHEMA,
+    ArtifactSpec, AttemptOutcome, BuildSpec, DestinationSpec, HASH_ALGO, PLAN_SCHEMA, Records,
+    Registry, SharedAffects, TestSpec, Unit, UnitKind, UnmappedPolicy, UnmappedScope, VerifySpec,
+    normalize_hash,
 };
 use crate::snapshot::Snapshot;
-use crate::validate::{validate_registry, ValidationError};
+use crate::validate::{ValidationError, validate_registry};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -253,7 +253,8 @@ pub fn plan(
         diagnostics.push(Diagnostic {
             code: "registry-source-file".to_string(),
             severity: "info".to_string(),
-            detail: "registry loaded from filesystem override rather than commit snapshot".to_string(),
+            detail: "registry loaded from filesystem override rather than commit snapshot"
+                .to_string(),
         });
     }
 
@@ -494,9 +495,7 @@ pub fn plan(
                     });
                 }
 
-                let recomputed = baseline_hashes_cache
-                    .get(&rel.sha)
-                    .and_then(|m| m.get(uid));
+                let recomputed = baseline_hashes_cache.get(&rel.sha).and_then(|m| m.get(uid));
 
                 if algo_ok && map_ver_ok && rel.input_hash.is_some() {
                     let rel_hash = normalize_hash(rel.input_hash.as_deref().unwrap());
@@ -565,7 +564,10 @@ pub fn plan(
                     // Neither usable stored hash nor loadable baseline tree.
                     base_ref = Some(BaseRef {
                         sha: rel.sha.clone(),
-                        input_hash: rel.input_hash.as_deref().map(|h| normalize_hash(h).to_string()),
+                        input_hash: rel
+                            .input_hash
+                            .as_deref()
+                            .map(|h| normalize_hash(h).to_string()),
                         tag: rel.tag.clone(),
                         source: "none".to_string(),
                     });
@@ -582,7 +584,13 @@ pub fn plan(
                     } else {
                         "baseline-unavailable"
                     };
-                    reasons.push(Reason::new(ReasonKind::NoBaseline, detail, vec![], None, None));
+                    reasons.push(Reason::new(
+                        ReasonKind::NoBaseline,
+                        detail,
+                        vec![],
+                        None,
+                        None,
+                    ));
                 }
             }
         }
@@ -604,9 +612,9 @@ pub fn plan(
             ) {
                 requires.push(dep.to_string());
                 if changed {
-                    let already = reasons
-                        .iter()
-                        .any(|r| r.kind == ReasonKind::Dependency && r.via_unit.as_deref() == Some(dep));
+                    let already = reasons.iter().any(|r| {
+                        r.kind == ReasonKind::Dependency && r.via_unit.as_deref() == Some(dep)
+                    });
                     if !already {
                         reasons.push(Reason::new(
                             ReasonKind::Dependency,
@@ -630,7 +638,10 @@ pub fn plan(
         let mut retry_same_inputs = false;
         let mut unit_failed_last = false;
         if let Some(att) = rec.and_then(|r| r.last_attempt.as_ref()) {
-            let failed_or_skipped = matches!(att.outcome, AttemptOutcome::Failed | AttemptOutcome::Skipped);
+            let failed_or_skipped = matches!(
+                att.outcome,
+                AttemptOutcome::Failed | AttemptOutcome::Skipped
+            );
             if failed_or_skipped {
                 if changed {
                     unit_failed_last = true;
@@ -820,7 +831,11 @@ pub fn plan(
             UnitStatus::UnmappedConservative => summary.unmapped += 1,
             UnitStatus::Excluded => summary.excluded += 1,
         }
-        if pu.reasons.iter().any(|r| r.kind == ReasonKind::CarryForward) {
+        if pu
+            .reasons
+            .iter()
+            .any(|r| r.kind == ReasonKind::CarryForward)
+        {
             summary.carry_forward += 1;
         }
         if pu.first_run {
@@ -1051,7 +1066,9 @@ fn collect_diff_reasons(
             let cur_e = cur.shared_entries.get(sname).unwrap_or(&empty_map);
             let base_e = base.shared_entries.get(sname).unwrap_or(&empty_map);
             let sdiff = map_diff_paths(cur_e, base_e);
-            let kind = if sname.contains("tool") || matches!(registry.shared[sname].affects, SharedAffects::All) {
+            let kind = if sname.contains("tool")
+                || matches!(registry.shared[sname].affects, SharedAffects::All)
+            {
                 ReasonKind::Tooling
             } else {
                 ReasonKind::Shared
@@ -1158,7 +1175,10 @@ pub fn format_plan_text(plan: &Plan, explain: bool) -> String {
         plan.summary.requested
     ));
     for b in &plan.blockers {
-        out.push_str(&format!("BLOCKER [{}]: {} (total={})\n", b.kind, b.detail, b.total));
+        out.push_str(&format!(
+            "BLOCKER [{}]: {} (total={})\n",
+            b.kind, b.detail, b.total
+        ));
     }
     for u in &plan.units {
         let status = match u.status {
@@ -1170,7 +1190,10 @@ pub fn format_plan_text(plan: &Plan, explain: bool) -> String {
             UnitStatus::Excluded => "excluded",
         };
         if explain || u.status != UnitStatus::Unchanged {
-            out.push_str(&format!("  {} [{}] requested={}\n", u.id, status, u.requested));
+            out.push_str(&format!(
+                "  {} [{}] requested={}\n",
+                u.id, status, u.requested
+            ));
             if explain {
                 for r in &u.reasons {
                     out.push_str(&format!("    - {:?}: {}\n", r.kind, r.detail));

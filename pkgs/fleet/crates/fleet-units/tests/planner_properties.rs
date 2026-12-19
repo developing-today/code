@@ -7,14 +7,14 @@ use fleet_units::glob::Glob;
 use fleet_units::hash::compute_all_hashes;
 use fleet_units::model::{
     ArtifactSpec, AttemptOutcome, AttemptRecord, BuildSpec, ClassifiedPath, Defaults,
-    DestinationSpec, MigrationSpec, Records, Registry, ReleasedRecord, SharedAffects, SharedSet,
-    TagSpec, TestSpec, Unit, UnitKind, UnitRecord, UnmappedPolicy, UnmappedScope, VerifySpec,
-    HASH_ALGO, RECORDS_SCHEMA, REGISTRY_SCHEMA,
+    DestinationSpec, HASH_ALGO, MigrationSpec, RECORDS_SCHEMA, REGISTRY_SCHEMA, Records, Registry,
+    ReleasedRecord, SharedAffects, SharedSet, TagSpec, TestSpec, Unit, UnitKind, UnitRecord,
+    UnmappedPolicy, UnmappedScope, VerifySpec,
 };
 use fleet_units::planner::{
-    classify_snapshot_paths, plan, AncestryState, PathClass, PlanOptions, ReasonKind, UnitStatus,
+    AncestryState, PathClass, PlanOptions, ReasonKind, UnitStatus, classify_snapshot_paths, plan,
 };
-use fleet_units::snapshot::{ObjectFormat, Snapshot, TreeEntry, MODE_EXEC, MODE_SYMLINK};
+use fleet_units::snapshot::{MODE_EXEC, MODE_SYMLINK, ObjectFormat, Snapshot, TreeEntry};
 use fleet_units::validate::validate_registry;
 use proptest::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
@@ -77,7 +77,12 @@ fn make_unit(id: &str, deps: Vec<String>, shared: Vec<String>) -> Unit {
     }
 }
 
-fn make_world(n: usize, dep_edges: &[(usize, usize)], shared_users: &[usize], block: bool) -> (Registry, Snapshot) {
+fn make_world(
+    n: usize,
+    dep_edges: &[(usize, usize)],
+    shared_users: &[usize],
+    block: bool,
+) -> (Registry, Snapshot) {
     let mut shared = BTreeMap::new();
     shared.insert(
         "s0".to_string(),
@@ -102,14 +107,29 @@ fn make_world(n: usize, dep_edges: &[(usize, usize)], shared_users: &[usize], bl
             vec![]
         };
         units.push(make_unit(&id, deps, sh));
-        entries.insert(format!("p/{id}/main.ts"), TreeEntry::file(make_oid((i + 1) as u8)));
-        entries.insert(format!("locks/{id}.lock"), TreeEntry::file(make_oid((i + 10) as u8)));
-        entries.insert(format!("tools/{id}.sh"), TreeEntry::file(make_oid((i + 20) as u8)));
-        entries.insert(format!("iac/{id}/main.tf"), TreeEntry::file(make_oid((i + 30) as u8)));
+        entries.insert(
+            format!("p/{id}/main.ts"),
+            TreeEntry::file(make_oid((i + 1) as u8)),
+        );
+        entries.insert(
+            format!("locks/{id}.lock"),
+            TreeEntry::file(make_oid((i + 10) as u8)),
+        );
+        entries.insert(
+            format!("tools/{id}.sh"),
+            TreeEntry::file(make_oid((i + 20) as u8)),
+        );
+        entries.insert(
+            format!("iac/{id}/main.tf"),
+            TreeEntry::file(make_oid((i + 30) as u8)),
+        );
     }
     entries.insert("sh/s0/lib.ts".to_string(), TreeEntry::file(make_oid(99)));
     entries.insert("doc/note.md".to_string(), TreeEntry::file(make_oid(100)));
-    entries.insert("bot/workers.json".to_string(), TreeEntry::file(make_oid(101)));
+    entries.insert(
+        "bot/workers.json".to_string(),
+        TreeEntry::file(make_oid(101)),
+    );
     entries.insert("ci/check.yml".to_string(), TreeEntry::file(make_oid(102)));
 
     let reg = Registry {
@@ -198,7 +218,10 @@ fn ref_match_tokens(pat: &[u8], txt: &[u8]) -> bool {
         return txt.is_empty();
     }
     match pat[0] {
-        b'*' => ref_match_tokens(&pat[1..], txt) || (!txt.is_empty() && ref_match_tokens(pat, &txt[1..])),
+        b'*' => {
+            ref_match_tokens(&pat[1..], txt)
+                || (!txt.is_empty() && ref_match_tokens(pat, &txt[1..]))
+        }
         b'?' => !txt.is_empty() && ref_match_tokens(&pat[1..], &txt[1..]),
         b'[' => {
             let end = pat.iter().position(|&b| b == b']').unwrap();
@@ -487,7 +510,9 @@ fn carry_forward_persists_until_released_and_revert_clears() {
     let mut recs = records_released_at(&reg, &base_snap);
 
     let mut bad_snap = base_snap.clone();
-    bad_snap.entries.insert("p/u0/main.ts".to_string(), TreeEntry::file(make_oid(0x88)));
+    bad_snap
+        .entries
+        .insert("p/u0/main.ts".to_string(), TreeEntry::file(make_oid(0x88)));
     let val = validate_registry(&reg).unwrap();
     let (bad_hashes, _) = compute_all_hashes(&reg, &bad_snap, &val.topo_order);
 
@@ -503,7 +528,11 @@ fn carry_forward_persists_until_released_and_revert_clears() {
     let u0 = p.units.iter().find(|u| u.id == "u0").unwrap();
     assert_eq!(u0.status, UnitStatus::Select);
     assert!(u0.retry_same_inputs);
-    assert!(u0.reasons.iter().any(|r| r.kind == ReasonKind::CarryForward));
+    assert!(
+        u0.reasons
+            .iter()
+            .any(|r| r.kind == ReasonKind::CarryForward)
+    );
     assert_eq!(p.summary.carry_forward, 1);
     let u1 = p.units.iter().find(|u| u.id == "u1").unwrap();
     assert_eq!(u1.status, UnitStatus::Select);
@@ -513,7 +542,12 @@ fn carry_forward_persists_until_released_and_revert_clears() {
     // Revert u0 back to base_snap => unchanged + superseded-attempt diagnostic.
     let p_rev = plan(&reg, &base_snap, &recs, &opts()).unwrap();
     assert_eq!(p_rev.summary.selected, 0);
-    assert!(p_rev.diagnostics.iter().any(|d| d.code == "superseded-attempt"));
+    assert!(
+        p_rev
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "superseded-attempt")
+    );
 }
 
 #[test]
@@ -521,7 +555,9 @@ fn carry_forward_persists_until_released_and_revert_clears() {
 fn recompute_at_sha_agrees_with_stored_hash() {
     let (reg, base_snap) = make_world(3, &[(1, 0)], &[], false);
     let mut cur_snap = base_snap.clone();
-    cur_snap.entries.insert("p/u0/main.ts".to_string(), TreeEntry::file(make_oid(0x71)));
+    cur_snap
+        .entries
+        .insert("p/u0/main.ts".to_string(), TreeEntry::file(make_oid(0x71)));
 
     let stored = records_released_at(&reg, &base_snap);
     let mut legacy = stored.clone();
@@ -530,7 +566,8 @@ fn recompute_at_sha_agrees_with_stored_hash() {
     }
 
     let mut o = opts();
-    o.baseline_snapshots.insert(base_snap.commit_sha.clone(), base_snap.clone());
+    o.baseline_snapshots
+        .insert(base_snap.commit_sha.clone(), base_snap.clone());
     let p_stored = plan(&reg, &cur_snap, &stored, &o).unwrap();
     let p_legacy = plan(&reg, &cur_snap, &legacy, &o).unwrap();
     let s1: Vec<_> = p_stored.units.iter().map(|u| (&u.id, u.status)).collect();
@@ -557,9 +594,12 @@ fn symlink_target_change_and_chmod_reselect() {
     let recs = records_released_at(&reg, &base_snap);
 
     let mut mod_snap = base_snap.clone();
-    mod_snap.entries.insert("p/u1/main.ts".to_string(), TreeEntry::file(make_oid(0x61)));
+    mod_snap
+        .entries
+        .insert("p/u1/main.ts".to_string(), TreeEntry::file(make_oid(0x61)));
     let mut o = opts();
-    o.baseline_snapshots.insert(base_snap.commit_sha.clone(), base_snap.clone());
+    o.baseline_snapshots
+        .insert(base_snap.commit_sha.clone(), base_snap.clone());
     let p = plan(&reg, &mod_snap, &recs, &o).unwrap();
     let u0 = p.units.iter().find(|u| u.id == "u0").unwrap();
     assert_eq!(u0.status, UnitStatus::Select);
@@ -575,7 +615,9 @@ fn symlink_target_change_and_chmod_reselect() {
     reg.shared.get_mut("s0").unwrap().affects = SharedAffects::All;
     let recs2 = records_released_at(&reg, &base_snap);
     let mut sh_snap = base_snap.clone();
-    sh_snap.entries.insert("sh/s0/lib.ts".to_string(), TreeEntry::file(make_oid(0x62)));
+    sh_snap
+        .entries
+        .insert("sh/s0/lib.ts".to_string(), TreeEntry::file(make_oid(0x62)));
     let p_all = plan(&reg, &sh_snap, &recs2, &o).unwrap();
     assert_eq!(p_all.summary.selected, 2);
 }

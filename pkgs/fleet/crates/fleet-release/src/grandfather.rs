@@ -32,11 +32,7 @@ pub fn default_grandfathered() -> Vec<GrandfatherEntry> {
 }
 
 /// Check if `(tag_name, peeled_commit)` matches a commit-pinned grandfather entry.
-pub fn is_grandfathered(
-    entries: &[GrandfatherEntry],
-    tag_name: &str,
-    peeled_commit: &Sha,
-) -> bool {
+pub fn is_grandfathered(entries: &[GrandfatherEntry], tag_name: &str, peeled_commit: &Sha) -> bool {
     entries
         .iter()
         .any(|e| e.tag == tag_name && e.commit == peeled_commit.as_str())

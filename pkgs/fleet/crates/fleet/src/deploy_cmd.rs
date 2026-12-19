@@ -26,7 +26,7 @@ use fleet_units::coverage::{check_registry, format_check_text};
 use fleet_units::git::{check_ancestry, load_snapshot, read_blob_from_snapshot, resolve_head_sha};
 use fleet_units::hash::sha256_hex;
 use fleet_units::model::{Records, Registry};
-use fleet_units::planner::{format_plan_text, plan, PlanOptions};
+use fleet_units::planner::{PlanOptions, format_plan_text, plan};
 use fleet_units::snapshot::validate_immutable_sha;
 use fleet_units::validate::is_valid_unit_id;
 use std::collections::{BTreeMap, BTreeSet};
@@ -124,7 +124,11 @@ fn take_value<'a>(
     Ok(val)
 }
 
-fn reject_dup(seen: &mut BTreeSet<&'static str>, key: &'static str, flag: &str) -> Result<(), String> {
+fn reject_dup(
+    seen: &mut BTreeSet<&'static str>,
+    key: &'static str,
+    flag: &str,
+) -> Result<(), String> {
     if !seen.insert(key) {
         return Err(format!("duplicate option {flag}"));
     }
@@ -160,22 +164,32 @@ fn parse_units_list(val: &str) -> Result<BTreeSet<String>, String> {
 
 fn parse(args: &[String]) -> Result<Command, String> {
     let Some(sub) = args.first() else {
-        return Err(format!("missing deploy subcommand (expected plan or registry)\n{PLAN_USAGE}"));
+        return Err(format!(
+            "missing deploy subcommand (expected plan or registry)\n{PLAN_USAGE}"
+        ));
     };
     match sub.as_str() {
-        "-h" | "--help" => Ok(Command::Help(format!("{PLAN_USAGE}\n\n{REGISTRY_CHECK_USAGE}"))),
+        "-h" | "--help" => Ok(Command::Help(format!(
+            "{PLAN_USAGE}\n\n{REGISTRY_CHECK_USAGE}"
+        ))),
         "plan" => parse_plan(&args[1..]),
         "registry" => {
             let Some(verb) = args.get(1) else {
-                return Err(format!("missing registry subcommand (expected check)\n{REGISTRY_CHECK_USAGE}"));
+                return Err(format!(
+                    "missing registry subcommand (expected check)\n{REGISTRY_CHECK_USAGE}"
+                ));
             };
             match verb.as_str() {
                 "-h" | "--help" => Ok(Command::Help(REGISTRY_CHECK_USAGE.to_string())),
                 "check" => parse_registry_check(&args[2..]),
-                other => Err(format!("unknown deploy registry subcommand {other:?}\n{REGISTRY_CHECK_USAGE}")),
+                other => Err(format!(
+                    "unknown deploy registry subcommand {other:?}\n{REGISTRY_CHECK_USAGE}"
+                )),
             }
         }
-        other => Err(format!("unknown deploy subcommand {other:?} (expected plan or registry)")),
+        other => Err(format!(
+            "unknown deploy subcommand {other:?} (expected plan or registry)"
+        )),
     }
 }
 
@@ -259,7 +273,9 @@ fn parse_plan(args: &[String]) -> Result<Command, String> {
                 return Err(format!("unknown option {other:?}\n{PLAN_USAGE}"));
             }
             positional => {
-                return Err(format!("unexpected positional argument {positional:?}\n{PLAN_USAGE}"));
+                return Err(format!(
+                    "unexpected positional argument {positional:?}\n{PLAN_USAGE}"
+                ));
             }
         }
     }
@@ -324,7 +340,9 @@ fn parse_registry_check(args: &[String]) -> Result<Command, String> {
                 return Err(format!("unknown option {other:?}\n{REGISTRY_CHECK_USAGE}"));
             }
             positional => {
-                return Err(format!("unexpected positional argument {positional:?}\n{REGISTRY_CHECK_USAGE}"));
+                return Err(format!(
+                    "unexpected positional argument {positional:?}\n{REGISTRY_CHECK_USAGE}"
+                ));
             }
         }
     }
@@ -344,12 +362,14 @@ fn load_registry_bytes(
     prefer_file_default: bool,
 ) -> Result<(Vec<u8>, &'static str), String> {
     if let Some(path) = args_registry {
-        let bytes = fs::read(path).map_err(|e| format!("failed to read registry {}: {e}", path.display()))?;
+        let bytes = fs::read(path)
+            .map_err(|e| format!("failed to read registry {}: {e}", path.display()))?;
         return Ok((bytes, "file"));
     }
     if prefer_file_default {
         let path = repo.join(DEFAULT_REGISTRY_PATH);
-        let bytes = fs::read(&path).map_err(|e| format!("failed to read registry {}: {e}", path.display()))?;
+        let bytes = fs::read(&path)
+            .map_err(|e| format!("failed to read registry {}: {e}", path.display()))?;
         return Ok((bytes, "file"));
     }
     let Some(snap) = snapshot else {
@@ -369,18 +389,14 @@ fn run_plan(args: PlanArgs) -> i32 {
         }
     };
 
-    let (reg_bytes, reg_source) = match load_registry_bytes(
-        args.registry.as_ref(),
-        &args.repo,
-        Some(&snapshot),
-        false,
-    ) {
-        Ok(r) => r,
-        Err(e) => {
-            eprintln!("error: {e}");
-            return EXIT_INVALID;
-        }
-    };
+    let (reg_bytes, reg_source) =
+        match load_registry_bytes(args.registry.as_ref(), &args.repo, Some(&snapshot), false) {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("error: {e}");
+                return EXIT_INVALID;
+            }
+        };
     let reg_sha256 = sha256_hex(&reg_bytes);
     let reg_str = match std::str::from_utf8(&reg_bytes) {
         Ok(s) => s,
@@ -477,7 +493,10 @@ fn run_plan(args: PlanArgs) -> i32 {
 
     match args.format {
         OutputFormat::Json => {
-            println!("{}", serde_json::to_string_pretty(&result).expect("plan json"));
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&result).expect("plan json")
+            );
         }
         OutputFormat::Text => {
             print!("{}", format_plan_text(&result, args.explain));
@@ -554,18 +573,17 @@ fn run_registry_check(args: RegistryCheckArgs) -> i32 {
 
     match args.format {
         OutputFormat::Json => {
-            println!("{}", serde_json::to_string_pretty(&report).expect("check json"));
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&report).expect("check json")
+            );
         }
         OutputFormat::Text => {
             print!("{}", format_check_text(&report));
         }
     }
 
-    if report.ok {
-        EXIT_OK
-    } else {
-        EXIT_INVALID
-    }
+    if report.ok { EXIT_OK } else { EXIT_INVALID }
 }
 
 #[cfg(test)]
@@ -582,7 +600,16 @@ mod tests {
     #[test]
     fn parses_space_and_equals_forms_identically() {
         let a = parse(&s(&[
-            "plan", "--sha", SHA, "--repo", "/r", "--units", "a,b", "--format", "text", "--explain",
+            "plan",
+            "--sha",
+            SHA,
+            "--repo",
+            "/r",
+            "--units",
+            "a,b",
+            "--format",
+            "text",
+            "--explain",
         ]))
         .unwrap();
         let b = parse(&s(&[

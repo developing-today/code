@@ -16,7 +16,7 @@
 //! - `input_hash(u) = sha256("fu-hash/1\0" || own_hash(u) "\n"
 //!    for dep in sorted(depends_on): "dep " dep " " input_hash(dep) "\n")`
 
-use crate::glob::{any_match, compile_all, Glob};
+use crate::glob::{Glob, any_match, compile_all};
 use crate::model::{Registry, SharedAffects, Unit};
 use crate::snapshot::{ObjectFormat, Snapshot, SymlinkOutcome, TreeEntry};
 use serde_json::json;
@@ -269,21 +269,65 @@ pub fn compute_all_hashes(
         let tool_globs = compile_all(&unit.tooling).expect("validated tooling");
         let iac_globs = compile_all(&unit.iac_inputs).expect("validated iac_inputs");
 
-        let mut own_map =
-            collect_matching(&path_globs, &sorted_paths, snapshot, &excludes, &masked, &mut stats);
-        let mut lock_map =
-            collect_matching(&lock_globs, &sorted_paths, snapshot, &excludes, &masked, &mut stats);
-        let mut tool_map =
-            collect_matching(&tool_globs, &sorted_paths, snapshot, &excludes, &masked, &mut stats);
-        let mut iac_map =
-            collect_matching(&iac_globs, &sorted_paths, snapshot, &excludes, &masked, &mut stats);
+        let mut own_map = collect_matching(
+            &path_globs,
+            &sorted_paths,
+            snapshot,
+            &excludes,
+            &masked,
+            &mut stats,
+        );
+        let mut lock_map = collect_matching(
+            &lock_globs,
+            &sorted_paths,
+            snapshot,
+            &excludes,
+            &masked,
+            &mut stats,
+        );
+        let mut tool_map = collect_matching(
+            &tool_globs,
+            &sorted_paths,
+            snapshot,
+            &excludes,
+            &masked,
+            &mut stats,
+        );
+        let mut iac_map = collect_matching(
+            &iac_globs,
+            &sorted_paths,
+            snapshot,
+            &excludes,
+            &masked,
+            &mut stats,
+        );
 
         let mut symlink_entries = BTreeMap::new();
         let mut dangling_symlinks = Vec::new();
-        expand_symlinks(&mut own_map, snapshot, &mut symlink_entries, &mut dangling_symlinks);
-        expand_symlinks(&mut lock_map, snapshot, &mut symlink_entries, &mut dangling_symlinks);
-        expand_symlinks(&mut tool_map, snapshot, &mut symlink_entries, &mut dangling_symlinks);
-        expand_symlinks(&mut iac_map, snapshot, &mut symlink_entries, &mut dangling_symlinks);
+        expand_symlinks(
+            &mut own_map,
+            snapshot,
+            &mut symlink_entries,
+            &mut dangling_symlinks,
+        );
+        expand_symlinks(
+            &mut lock_map,
+            snapshot,
+            &mut symlink_entries,
+            &mut dangling_symlinks,
+        );
+        expand_symlinks(
+            &mut tool_map,
+            snapshot,
+            &mut symlink_entries,
+            &mut dangling_symlinks,
+        );
+        expand_symlinks(
+            &mut iac_map,
+            snapshot,
+            &mut symlink_entries,
+            &mut dangling_symlinks,
+        );
         dangling_symlinks.sort();
         dangling_symlinks.dedup();
 
@@ -407,7 +451,11 @@ fn hash_own(
     hex_encode(&h.finalize())
 }
 
-fn hash_input(own_hash: &str, sorted_deps: &[&str], computed: &BTreeMap<String, UnitHashes>) -> String {
+fn hash_input(
+    own_hash: &str,
+    sorted_deps: &[&str],
+    computed: &BTreeMap<String, UnitHashes>,
+) -> String {
     let mut h = Sha256::new();
     h.update(b"fu-hash/1\0");
     h.update(own_hash.as_bytes());

@@ -41,7 +41,9 @@ class PlanError(ValueError):
 def classify_actions(actions: Any) -> str:
     """Classify a resource_change.change.actions list deterministically."""
     if not isinstance(actions, list) or not actions:
-        raise PlanError(f"resource change actions must be a non-empty list, got {type(actions).__name__}")
+        raise PlanError(
+            f"resource change actions must be a non-empty list, got {type(actions).__name__}"
+        )
     for act in actions:
         if not isinstance(act, str) or act not in KNOWN_ACTIONS:
             raise PlanError(f"unrecognized OpenTofu action: {act!r}")
@@ -106,7 +108,9 @@ def analyze_plan(
             raise PlanError(f"resource_changes[{idx}] is missing 'address'")
         change = rc.get("change")
         if not isinstance(change, dict):
-            raise PlanError(f"resource_changes[{idx}] ({address}) is missing 'change' object")
+            raise PlanError(
+                f"resource_changes[{idx}] ({address}) is missing 'change' object"
+            )
 
         raw_actions = change.get("actions")
         classification = classify_actions(raw_actions)
@@ -242,7 +246,9 @@ def main(argv: list[str] | None = None) -> int:
     for opt_name in ("plan_json", "environment", "summary_out", "markdown_out"):
         val = getattr(args, opt_name)
         if val is not None and not str(val).strip():
-            parser.error(f"option --{opt_name.replace('_', '-')} requires a non-empty value")
+            parser.error(
+                f"option --{opt_name.replace('_', '-')} requires a non-empty value"
+            )
 
     plan_path = Path(args.plan_json)
     try:

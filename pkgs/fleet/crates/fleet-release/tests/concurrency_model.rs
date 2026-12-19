@@ -39,7 +39,13 @@ fn oracle_tag_immutability() {
         at: common::stamp(1_766_000_001),
     };
     let r1 = backend
-        .push_atomic("refs/fleet/ledger", &PushSet { tags: vec![t1], ledger: None })
+        .push_atomic(
+            "refs/fleet/ledger",
+            &PushSet {
+                tags: vec![t1],
+                ledger: None,
+            },
+        )
         .unwrap();
     assert!(matches!(r1, PushResult::Landed { .. }));
 
@@ -52,11 +58,24 @@ fn oracle_tag_immutability() {
         at: common::stamp(1_766_000_002),
     };
     let r2 = backend
-        .push_atomic("refs/fleet/ledger", &PushSet { tags: vec![t2], ledger: None })
+        .push_atomic(
+            "refs/fleet/ledger",
+            &PushSet {
+                tags: vec![t2],
+                ledger: None,
+            },
+        )
         .unwrap();
-    assert!(matches!(r2, PushResult::Rejected(_)), "oracle: tag-immutability rejects move");
+    assert!(
+        matches!(r2, PushResult::Rejected(_)),
+        "oracle: tag-immutability rejects move"
+    );
     backend.with_world(|w| {
-        assert_eq!(w.tags.get("pm/v0.1.0").unwrap().commit, c1, "original commit preserved");
+        assert_eq!(
+            w.tags.get("pm/v0.1.0").unwrap().commit,
+            c1,
+            "original commit preserved"
+        );
     });
 }
 
@@ -78,8 +97,20 @@ fn oracle_same_commit_tag_set() {
             &c1,
             RefKind::Main,
             vec![
-                common::make_unit_req("pm", &c1, &common::det_digest("pm1"), None, Some(ChangeClass::Feature)),
-                common::make_unit_req("id", &c1, &common::det_digest("id1"), None, Some(ChangeClass::Fix)),
+                common::make_unit_req(
+                    "pm",
+                    &c1,
+                    &common::det_digest("pm1"),
+                    None,
+                    Some(ChangeClass::Feature),
+                ),
+                common::make_unit_req(
+                    "id",
+                    &c1,
+                    &common::det_digest("id1"),
+                    None,
+                    Some(ChangeClass::Fix),
+                ),
             ],
             enr.clone(),
             Stage::OneGo,
@@ -89,13 +120,19 @@ fn oracle_same_commit_tag_set() {
     let snap = backend.snapshot("refs/fleet/ledger").unwrap();
     let (ts, _) = TagState::build(&snap, &enr.enrolled, &[]);
     let repo_tag = ts.get_tag(res.repo_tag.as_deref().unwrap()).unwrap();
-    assert_eq!(repo_tag.commit, c1, "oracle: same-commit-tag-set repo tag at c1");
+    assert_eq!(
+        repo_tag.commit, c1,
+        "oracle: same-commit-tag-set repo tag at c1"
+    );
     let TagAttestation::Attested(att) = &repo_tag.att else {
         panic!("expected attested repo tag");
     };
     assert_eq!(att.unit_tags.len(), 2);
     for ut in &att.unit_tags {
-        assert!(ts.has_tag_at_commit(ut, &c1), "oracle: same-commit-tag-set unit tag '{ut}' at c1");
+        assert!(
+            ts.has_tag_at_commit(ut, &c1),
+            "oracle: same-commit-tag-set unit tag '{ut}' at c1"
+        );
     }
 }
 
@@ -113,7 +150,13 @@ fn oracle_concurrent_deploys_serialize() {
     let req_a = common::make_release_req(
         &c2,
         RefKind::Main,
-        vec![common::make_unit_req("pm", &c2, &common::det_digest("a"), None, Some(ChangeClass::Fix))],
+        vec![common::make_unit_req(
+            "pm",
+            &c2,
+            &common::det_digest("a"),
+            None,
+            Some(ChangeClass::Fix),
+        )],
         enr.clone(),
         Stage::OneGo,
         1_766_000_100,
@@ -121,7 +164,13 @@ fn oracle_concurrent_deploys_serialize() {
     let req_b = common::make_release_req(
         &c1,
         RefKind::Main,
-        vec![common::make_unit_req("id", &c1, &common::det_digest("b"), None, Some(ChangeClass::Fix))],
+        vec![common::make_unit_req(
+            "id",
+            &c1,
+            &common::det_digest("b"),
+            None,
+            Some(ChangeClass::Fix),
+        )],
         enr.clone(),
         Stage::OneGo,
         1_766_000_101,
@@ -173,7 +222,10 @@ fn oracle_concurrent_deploys_serialize() {
         grandfathered: &[],
     };
     let res_a = race_engine.release(&req_a).expect("A retries and lands");
-    assert_eq!(res_a.attempts, 2, "oracle: concurrent-deploys-serialize retried once");
+    assert_eq!(
+        res_a.attempts, 2,
+        "oracle: concurrent-deploys-serialize retried once"
+    );
     assert_eq!(res_a.repo_tag.as_deref(), Some("repo/v0.1.1"));
 
     let race_triples = race_backend.with_world(common::tag_triples);
@@ -251,7 +303,10 @@ fn oracle_deploy_tag_set_atomic() {
         .unwrap();
     assert!(matches!(res, PushResult::Rejected(_)));
     let after = backend.with_world(|w| (w.tags.clone(), w.ledger_tip.clone()));
-    assert_eq!(before, after, "oracle: deploy-tag-set-atomic zero partial mutation");
+    assert_eq!(
+        before, after,
+        "oracle: deploy-tag-set-atomic zero partial mutation"
+    );
 }
 
 #[test]
@@ -274,7 +329,13 @@ fn oracle_redeploy_idempotent_and_retry_no_duplicate_release() {
     let req = common::make_release_req(
         &c1,
         RefKind::Main,
-        vec![common::make_unit_req("pm", &c1, &art, None, Some(ChangeClass::Fix))],
+        vec![common::make_unit_req(
+            "pm",
+            &c1,
+            &art,
+            None,
+            Some(ChangeClass::Fix),
+        )],
         enr.clone(),
         Stage::OneGo,
         1_766_000_100,
@@ -282,7 +343,13 @@ fn oracle_redeploy_idempotent_and_retry_no_duplicate_release() {
 
     // First attempt: push actually landed, ack lost -> retry sees Noop -> GH fails once.
     let err = engine.release(&req).expect_err("first GH failure surfaced");
-    assert!(matches!(err, EngineError::GithubSyncFailed { tags_landed: true, .. }));
+    assert!(matches!(
+        err,
+        EngineError::GithubSyncFailed {
+            tags_landed: true,
+            ..
+        }
+    ));
 
     let tags_after_1 = backend.with_world(|w| w.tags.clone());
     let tip_after_1 = backend.with_world(|w| w.ledger_tip.clone());
@@ -303,13 +370,23 @@ fn oracle_redeploy_idempotent_and_retry_no_duplicate_release() {
     let req_diff = common::make_release_req(
         &c1,
         RefKind::Main,
-        vec![common::make_unit_req("pm", &c1, &common::det_digest("art-other"), None, Some(ChangeClass::Fix))],
+        vec![common::make_unit_req(
+            "pm",
+            &c1,
+            &common::det_digest("art-other"),
+            None,
+            Some(ChangeClass::Fix),
+        )],
         enr,
         Stage::OneGo,
         1_766_000_200,
     );
-    let err_diff = engine.release(&req_diff).expect_err("digest mismatch refuses");
-    assert!(matches!(err_diff, EngineError::Refused(rs) if rs.iter().any(|r| matches!(r, Refusal::DigestMismatch { .. }))));
+    let err_diff = engine
+        .release(&req_diff)
+        .expect_err("digest mismatch refuses");
+    assert!(
+        matches!(err_diff, EngineError::Refused(rs) if rs.iter().any(|r| matches!(r, Refusal::DigestMismatch { .. })))
+    );
 }
 
 #[test]
@@ -334,7 +411,13 @@ fn oracle_stale_sha_never_overwrites() {
         .release(&common::make_release_req(
             &c1,
             RefKind::Main,
-            vec![common::make_unit_req("pm", &c1, &common::det_digest("old-art"), None, Some(ChangeClass::Fix))],
+            vec![common::make_unit_req(
+                "pm",
+                &c1,
+                &common::det_digest("old-art"),
+                None,
+                Some(ChangeClass::Fix),
+            )],
             enr,
             Stage::OneGo,
             1_766_000_200,
@@ -377,19 +460,51 @@ fn oracle_partial_failure_isolation() {
         .release(&common::make_release_req(
             &c1,
             RefKind::Main,
-            vec![common::make_unit_req("pm", &c1, &common::det_digest("pm-ok"), None, Some(ChangeClass::Fix))],
+            vec![common::make_unit_req(
+                "pm",
+                &c1,
+                &common::det_digest("pm-ok"),
+                None,
+                Some(ChangeClass::Fix),
+            )],
             enr,
             Stage::OneGo,
             1_766_000_100,
         ))
         .expect("pm releases independently");
-    assert_eq!(res.unit_tags.get("pm").map(String::as_str), Some("pm/v0.1.0"));
+    assert_eq!(
+        res.unit_tags.get("pm").map(String::as_str),
+        Some("pm/v0.1.0")
+    );
     assert_eq!(res.seq, Some(1), "attempt did not bump deploy_seq");
 
-    let recs = engine.records(Some(&BTreeSet::from([common::unit("id"), common::unit("pm")]))).unwrap();
-    assert_eq!(recs.units.get("id").unwrap().last_attempt.as_ref().unwrap().outcome, "failed");
+    let recs = engine
+        .records(Some(&BTreeSet::from([
+            common::unit("id"),
+            common::unit("pm"),
+        ])))
+        .unwrap();
+    assert_eq!(
+        recs.units
+            .get("id")
+            .unwrap()
+            .last_attempt
+            .as_ref()
+            .unwrap()
+            .outcome,
+        "failed"
+    );
     assert!(recs.units.get("id").unwrap().last_released.is_none());
-    assert_eq!(recs.units.get("pm").unwrap().last_released.as_ref().unwrap().tag, "pm/v0.1.0");
+    assert_eq!(
+        recs.units
+            .get("pm")
+            .unwrap()
+            .last_released
+            .as_ref()
+            .unwrap()
+            .tag,
+        "pm/v0.1.0"
+    );
 }
 
 struct FakeRecorder {
@@ -460,5 +575,8 @@ fn oracle_record_commit_retry() {
         |_| Ok("0.2.0\n".to_string()),
     )
     .expect("noop");
-    assert!(matches!(noop, RecordOutcome::AlreadyRecorded { attempts: 1, .. }));
+    assert!(matches!(
+        noop,
+        RecordOutcome::AlreadyRecorded { attempts: 1, .. }
+    ));
 }

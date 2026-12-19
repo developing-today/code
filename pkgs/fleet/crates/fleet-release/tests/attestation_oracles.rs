@@ -6,13 +6,9 @@
 
 use std::collections::BTreeSet;
 
-use fleet_release::attest::{
-    AttestStage, Attestation, DEFAULT_GATE_ID, GateRun, sha256_hex,
-};
+use fleet_release::attest::{AttestStage, Attestation, DEFAULT_GATE_ID, GateRun, sha256_hex};
 use fleet_release::bump::{ChangeClass, DeployKind, RefKind};
-use fleet_release::ledger::{
-    DEPLOY_RECORDS_SCHEMA, audit_ledger,
-};
+use fleet_release::ledger::{DEPLOY_RECORDS_SCHEMA, audit_ledger};
 use fleet_release::model::{MemBackend, MemWorld};
 use fleet_release::plan::{Stage, TagState};
 use fleet_release::store::{Engine, EngineConfig, RawTag, TagStore};
@@ -99,16 +95,25 @@ fn attestation_accepts_legacy_app_key_and_rejects_both() {
     assert_eq!(parsed.runs[0].name, "Fleet Rust Tests");
 
     let both = format!("{raw}\nunit: fleet");
-    assert!(Attestation::parse(&both).is_none(), "both app: and unit: rejected");
+    assert!(
+        Attestation::parse(&both).is_none(),
+        "both app: and unit: rejected"
+    );
 
     let bad_run = raw.replace("success", "failure");
-    assert!(Attestation::parse(&bad_run).is_none(), "non-success run rejected");
+    assert!(
+        Attestation::parse(&bad_run).is_none(),
+        "non-success run rejected"
+    );
 
     let wrong_sha = raw.replace(
         &format!("success {sha}"),
         &format!("success {}", common::det_sha("other")),
     );
-    assert!(Attestation::parse(&wrong_sha).is_none(), "mismatched run head_sha rejected");
+    assert!(
+        Attestation::parse(&wrong_sha).is_none(),
+        "mismatched run head_sha rejected"
+    );
 }
 
 #[test]
@@ -173,7 +178,9 @@ fn oracle_attestation_required() {
         },
     );
 
-    let snap = MemBackend::new(world).snapshot("refs/fleet/ledger").unwrap();
+    let snap = MemBackend::new(world)
+        .snapshot("refs/fleet/ledger")
+        .unwrap();
     let known: BTreeSet<_> = [common::unit("fleet")].into_iter().collect();
     let (ts, diags) = TagState::build(&snap, &known, &[]);
     assert_eq!(
@@ -202,7 +209,13 @@ fn oracle_ledger_mirrors_tags_and_records_roundtrip() {
         .release(&common::make_release_req(
             &c1,
             RefKind::Main,
-            vec![common::make_unit_req("pm", &c1, &common::det_digest("art1"), Some(ih.clone()), Some(ChangeClass::Fix))],
+            vec![common::make_unit_req(
+                "pm",
+                &c1,
+                &common::det_digest("art1"),
+                Some(ih.clone()),
+                Some(ChangeClass::Fix),
+            )],
             enr.clone(),
             Stage::OneGo,
             1_766_000_100,
@@ -212,7 +225,11 @@ fn oracle_ledger_mirrors_tags_and_records_roundtrip() {
     let snap = backend.snapshot("refs/fleet/ledger").unwrap();
     let (ts, _) = TagState::build(&snap, &enr.enrolled, &[]);
     let report = audit_ledger(&ts, &snap.ledger);
-    assert!(report.ok, "oracle: ledger-mirrors-tags disagreements={:?}", report.disagreements);
+    assert!(
+        report.ok,
+        "oracle: ledger-mirrors-tags disagreements={:?}",
+        report.disagreements
+    );
     assert_eq!(report.tag_count, report.ledger_tag_count);
 
     // Emit deploy-records/v1 and verify exact M1 contract shape.
@@ -237,12 +254,22 @@ fn oracle_ledger_mirrors_tags_and_records_roundtrip() {
     });
     let recs2 = engine.records(Some(&enr.enrolled)).expect("records2");
     assert_eq!(
-        recs2.units.get("pm").unwrap().last_released.as_ref().unwrap().tag,
+        recs2
+            .units
+            .get("pm")
+            .unwrap()
+            .last_released
+            .as_ref()
+            .unwrap()
+            .tag,
         "pm/v0.1.0",
         "tag wins over ledger disagreement"
     );
     assert!(
-        recs2.diagnostics.iter().any(|d| d.code == "ledger-tag-disagreement"),
+        recs2
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "ledger-tag-disagreement"),
         "disagreement reported"
     );
 }

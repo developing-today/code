@@ -24,7 +24,10 @@ fn version_no_args_preserves_legacy_derived_version_line() {
     let out = fleet(&["version"]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     let body = stdout(&out);
-    assert!(body.contains("Derived version:"), "missing Derived version line: {body}");
+    assert!(
+        body.contains("Derived version:"),
+        "missing Derived version line: {body}"
+    );
 }
 
 #[test]
@@ -36,7 +39,12 @@ fn help_flags_exit_zero_for_all_release_builtins() {
         &["build", "--help"][..],
     ] {
         let out = fleet(args);
-        assert_eq!(out.status.code(), Some(0), "args={args:?} stderr={}", stderr(&out));
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "args={args:?} stderr={}",
+            stderr(&out)
+        );
     }
 }
 
@@ -46,7 +54,13 @@ fn strict_argument_contract_rejects_bad_invocations_exit_2() {
         &["release", "--bogus"],
         &["release", "--unit"],
         &["release", "--unit=pm", "--sha"],
-        &["release", "--from", "repo/v0.1.0-dev.1+x", "--evidence", "ev.json"],
+        &[
+            "release",
+            "--from",
+            "repo/v0.1.0-dev.1+x",
+            "--evidence",
+            "ev.json",
+        ],
         &["release", "records", "--source", "magic"],
         &["release", "attempt", "--unit", "pm", "--sha", "abc"],
         &["release", "audit", "--bogus"],

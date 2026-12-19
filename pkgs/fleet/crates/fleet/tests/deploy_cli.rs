@@ -73,7 +73,12 @@ fn usage_errors_exit_2_before_touching_fs_or_git() {
             "--unknown-flag",
         ],
     );
-    assert_eq!(out.status.code(), Some(2), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 
     let help = fleet(&dir, &["deploy", "plan", "--help"]);
     assert_eq!(help.status.code(), Some(0));
@@ -139,7 +144,12 @@ fn plan_returns_exit_3_on_blocked_unmapped_and_exit_4_on_invalid_registry() {
             "json",
         ],
     );
-    assert_eq!(out.status.code(), Some(3), "stderr={}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        out.status.code(),
+        Some(3),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let val: serde_json::Value = serde_json::from_slice(&out.stdout).expect("valid plan json");
     assert_eq!(val["schema"], "deploy-plan/v1");
     assert_eq!(val["promote_allowed"], false);
@@ -159,7 +169,12 @@ fn plan_returns_exit_3_on_blocked_unmapped_and_exit_4_on_invalid_registry() {
             "json",
         ],
     );
-    assert_eq!(rc.status.code(), Some(4), "stderr={}", String::from_utf8_lossy(&rc.stderr));
+    assert_eq!(
+        rc.status.code(),
+        Some(4),
+        "stderr={}",
+        String::from_utf8_lossy(&rc.stderr)
+    );
     let rval: serde_json::Value = serde_json::from_slice(&rc.stdout).expect("valid check json");
     assert_eq!(rval["schema"], "deploy-registry-check/v1");
     assert_eq!(rval["ok"], false);

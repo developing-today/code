@@ -63,7 +63,10 @@ pub enum RecordOutcome {
     /// File already matched desired state (idempotent no-op).
     AlreadyRecorded { attempts: u32, head_oid: String },
     /// Record commit landed cleanly.
-    Recorded { attempts: u32, new_head: Option<String> },
+    Recorded {
+        attempts: u32,
+        new_head: Option<String>,
+    },
     /// All retry attempts exhausted on non-FF rejections.
     Exhausted { attempts: u32, last_reason: String },
 }
@@ -98,8 +101,8 @@ where
     let mut last_reason = String::new();
     for attempt in 1..=policy.max_attempts {
         let snap = recorder.read_main_file(path)?;
-        let planned = plan_record_commit(&snap.content, &update_fn)
-            .map_err(BackendError::InvalidData)?;
+        let planned =
+            plan_record_commit(&snap.content, &update_fn).map_err(BackendError::InvalidData)?;
         let Some(new_content) = planned else {
             return Ok(RecordOutcome::AlreadyRecorded {
                 attempts: attempt,

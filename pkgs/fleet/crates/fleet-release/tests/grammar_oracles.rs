@@ -9,10 +9,10 @@ use fleet_release::grammar::{
     Sha, Slug, TagParseError, UnitName, UtcStamp, format_build_meta, format_tag, is_clean_tag,
     parse_build_meta, parse_core, parse_tag, slugify,
 };
+use fleet_release::ledger::LedgerState;
 use fleet_release::plan::TagState;
 use fleet_release::store::{RawTag, RepoSnapshot};
 use fleet_release::version::{BuildMeta, Core, Counter, PreRelease, Tag, Version};
-use fleet_release::ledger::LedgerState;
 use proptest::prelude::*;
 
 mod common;

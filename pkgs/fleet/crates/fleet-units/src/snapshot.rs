@@ -112,7 +112,9 @@ impl Snapshot {
                 return SymlinkOutcome::Resolved(vec![current]);
             }
             let Some(target) = entry.symlink_target.as_deref() else {
-                return SymlinkOutcome::Dangling(format!("symlink target text unavailable: {current}"));
+                return SymlinkOutcome::Dangling(format!(
+                    "symlink target text unavailable: {current}"
+                ));
             };
             let Some(joined) = join_lexical(&current, target) else {
                 return SymlinkOutcome::Dangling(format!("symlink escapes repo root: {target}"));
@@ -199,7 +201,9 @@ pub fn validate_immutable_sha(sha: &str) -> Result<ObjectFormat, ShaError> {
         .bytes()
         .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
     {
-        return Err(err("must be lowercase hexadecimal (no refs, HEAD, or uppercase)"));
+        return Err(err(
+            "must be lowercase hexadecimal (no refs, HEAD, or uppercase)",
+        ));
     }
     if sha.bytes().all(|b| b == b'0') {
         return Err(err("all-zero SHA is not an immutable commit"));

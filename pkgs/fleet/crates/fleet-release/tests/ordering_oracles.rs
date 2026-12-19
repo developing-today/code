@@ -108,7 +108,10 @@ fn prerelease_numeric_counter_order_dev2_before_dev10() {
             },
         },
     };
-    assert!(make(2) < make(10), "oracle: prerelease-sandwich dev.2 < dev.10");
+    assert!(
+        make(2) < make(10),
+        "oracle: prerelease-sandwich dev.2 < dev.10"
+    );
 }
 
 #[test]
@@ -143,7 +146,10 @@ fn oracle_latest_is_a_pointer() {
         )
         .unwrap();
     backend.with_world(|w| {
-        assert_eq!(w.tags, before_tags, "oracle: latest-is-a-pointer tags untouched");
+        assert_eq!(
+            w.tags, before_tags,
+            "oracle: latest-is-a-pointer tags untouched"
+        );
     });
 
     // Prerelease can never be marked latest.
@@ -157,5 +163,8 @@ fn oracle_latest_is_a_pointer() {
             commit: c1,
         })
         .unwrap();
-    assert!(!pre.make_latest, "oracle: latest-is-a-pointer prerelease never latest");
+    assert!(
+        !pre.make_latest,
+        "oracle: latest-is-a-pointer prerelease never latest"
+    );
 }
