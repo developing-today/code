@@ -23,6 +23,24 @@ Journal := {}.{
     open : Str, Try(Str, [Genesis]), (entry -> List(U8)) -> JournalHandle(entry)
     open = |starting_id, latest_id, encode_cbor| { starting_id, latest_id, encode_cbor }
 
+    ## Return True when the handle has no appended head yet (`Err(Genesis)`).
+    is_genesis : JournalHandle(entry) -> Bool
+    is_genesis = |handle| match handle.latest_id {
+        Err(Genesis) => Bool.True
+        Ok(_) => Bool.False
+    }
+
+    ## Total UTF-8 byte length of the identifier fields carried by a receipt,
+    ## matching the exact per-receipt accounting used by `reopen_with_limits`.
+    receipt_id_bytes : AppendReceipt -> U64
+    receipt_id_bytes = |receipt| {
+        previous = match receipt.previous_id {
+            Err(Genesis) => 0
+            Ok(id) => Str.count_utf8_bytes(id)
+        }
+        Str.count_utf8_bytes(receipt.starting_id) + previous + Str.count_utf8_bytes(receipt.appended_id)
+    }
+
     ## Does not advance latest_id. Only an authenticated host response may
     ## supply the cursor for a subsequently opened handle.
     append : JournalHandle(entry), entry -> AppendRequest
@@ -40,6 +58,21 @@ Journal := {}.{
         request = append(handle, entry)
         size = List.len(request.entry_cbor)
         if size > max_bytes { Err(EntryTooLarge(size)) } else { Ok(request) }
+    }
+
+    ## Encode and validate that the payload is both non-empty and within `max_bytes`.
+    ## Rejects 0-byte encodings with `EmptyEntry` before returning a descriptor.
+    append_checked : JournalHandle(entry), entry, U64 -> Try(AppendRequest, [EmptyEntry, EntryTooLarge(U64)])
+    append_checked = |handle, entry, max_bytes| {
+        request = append(handle, entry)
+        size = List.len(request.entry_cbor)
+        if size == 0 {
+            Err(EmptyEntry)
+        } else if size > max_bytes {
+            Err(EntryTooLarge(size))
+        } else {
+            Ok(request)
+        }
     }
 
     ## Call only with an already authenticated and validated host receipt.
