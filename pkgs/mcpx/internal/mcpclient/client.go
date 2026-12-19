@@ -1883,11 +1883,10 @@ func (c *Client) CallTool(ctx context.Context, name string, args any) (json.RawM
 		// headers toolCallHeaders just set; withFleetHeaders merges,
 		// never overwriting an explicit per-request header.
 		hctx = withFleetHeaders(hctx)
-		if attempt == 0 {
-			// After toolCallHeaders: on a modern HTTP connection it
-			// has just listed, so the retained hints are current.
-			allowReissue = c.toolCallReissueAllowed(name)
-		}
+		// Re-evaluate after toolCallHeaders on every attempt. A
+		// header-mismatch retry refreshes tools/list and may replace the
+		// annotations that determine whether re-issuing is safe.
+		allowReissue = c.toolCallReissueAllowed(name)
 		err = c.callReissue(hctx, "tools/call", params, &raw, allowReissue)
 		var re *rpcError
 		if attempt == 0 && errors.As(err, &re) && re.Code == codeHeaderMismatch && c.mirrorsHeaders() {
