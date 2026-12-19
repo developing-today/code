@@ -1,5 +1,7 @@
 // SQL and all mutations stay synchronous. The owning Durable Object wraps
 // each write or download in storage.transactionSync, including quota checks.
+import { DEFAULT_ALIASES } from "./default-aliases.mjs";
+
 const PERSONAL = /^u-[a-f0-9]{64}$/;
 const GROUP = /^g-[a-z0-9][a-z0-9-]{0,62}$/;
 const TTL = 90_000;
@@ -42,7 +44,7 @@ export class Catalog {
     this.defaults = new Map(seeds.map(seed => [checkedName(seed.name), seed.id]));
     // Keep published app IDs and existing links stable. As with any other
     // bundled alias, an explicit admin assignment or removal wins.
-    for (const [id, alias] of [["irc", "chat"], ["phpbb", "forums"], ["obsidian", "vault"]]) {
+    for (const [id, alias] of DEFAULT_ALIASES) {
       if (this.seeds.get(id)?.namespace === "id" && !this.defaults.has(alias)) this.defaults.set(alias, id);
     }
     this.rows(`CREATE TABLE IF NOT EXISTS releases (
