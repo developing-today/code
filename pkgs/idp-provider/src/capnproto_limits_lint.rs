@@ -82,18 +82,16 @@ pub fn lint(readers: &[ReaderSnapshot]) -> Vec<CapnProtoFinding> {
                     r.path, DEFAULT_TRAVERSAL_LIMIT_WORDS
                 ),
             }),
-            Some(v) if v > DEFAULT_TRAVERSAL_LIMIT_WORDS => {
-                findings.push(CapnProtoFinding {
-                    rule: CapnProtoRule::ExcessiveTraversalLimit,
-                    subject: r.path.clone(),
-                    detail: format!(
-                        "{} sets traversal_limit_in_words to {}, above even \
+            Some(v) if v > DEFAULT_TRAVERSAL_LIMIT_WORDS => findings.push(CapnProtoFinding {
+                rule: CapnProtoRule::ExcessiveTraversalLimit,
+                subject: r.path.clone(),
+                detail: format!(
+                    "{} sets traversal_limit_in_words to {}, above even \
                          the library default {}: the limit must bound, not \
                          widen, traversal of untrusted messages",
-                        r.path, v, DEFAULT_TRAVERSAL_LIMIT_WORDS
-                    ),
-                })
-            }
+                    r.path, v, DEFAULT_TRAVERSAL_LIMIT_WORDS
+                ),
+            }),
             _ => {}
         }
         if r.nesting_limit.is_none() {

@@ -24,3 +24,63 @@ works = |stamp, incoming| match Icalendar.export(stamp, [incoming]) {
 expect works({ date: { year: 2026, month: 12, day: 4 }, hour: 1, minute: 2, second: 3 }, {
     uid: "demo@example", title: "Team coffee", start: { year: 2026, month: 12, day: 5 }, end: Icalendar.End.NoEnd,
 })
+
+expect {
+    stamp = { date: { year: 2026, month: 12, day: 4 }, hour: 1, minute: 2, second: 3 }
+    date = { year: 2026, month: 12, day: 5 }
+    wire = Icalendar.export(stamp, [
+        { uid: "fresh@example", title: "Keep selected", start: date, end: Icalendar.End.NoEnd },
+        { uid: "stale@example", title: "Earlier preview", start: date, end: Icalendar.End.NoEnd },
+    ]) ?? crash "portable calendar fixture"
+    preview = ImportPreview.preview(Journal.empty, wire) ?? crash "accepted preview"
+    match preview.proposed_additions {
+        [Journal.Edit.Add(fresh), Journal.Edit.Add(stale)] => {
+            concurrent = { ..stale, title: "Independent local edit" }
+            latest = Journal.apply(Journal.empty, Journal.Edit.Add(concurrent)) ?? crash "independent local edit"
+            stale_batch_refused = match ImportAccept.accept(latest, wire, [fresh, stale]) {
+                Err(ImportAccept.Failure.NotAnAddition(id)) => id == "stale@example"
+                _ => Bool.False
+            }
+            fresh_only = ImportAccept.accept(latest, wire, [fresh]) ?? crash "explicit fresh retry"
+            duplicate_refused = match ImportAccept.accept(fresh_only.state, wire, [fresh]) {
+                Err(ImportAccept.Failure.NotAnAddition(id)) => id == "fresh@example"
+                _ => Bool.False
+            }
+            stale_batch_refused and duplicate_refused
+                and fresh_only.added_ids == ["fresh@example"]
+                and fresh_only.state.sequence == 2
+                and latest.sequence == 1
+                and List.map(latest.events, |item| item.title) == ["Independent local edit"]
+                and List.map(fresh_only.state.events, |item| item.title) == ["Independent local edit", "Keep selected"]
+        }
+        _ => Bool.False
+    }
+}
+
+expect {
+    stamp = { date: { year: 2026, month: 12, day: 4 }, hour: 1, minute: 2, second: 3 }
+    date = { year: 2026, month: 12, day: 5 }
+    ids = List.map_with_index(List.repeat(0.U64, 128), |_, i| "selected-${i.to_str()}@example")
+    incoming = List.map(ids, |uid| { uid, title: "Portable appointment", start: date, end: Icalendar.End.NoEnd })
+    wire = Icalendar.export(stamp, incoming) ?? crash "128 calendar events"
+    current = Journal.empty
+    preview = ImportPreview.preview(current, wire) ?? crash "preview at capacity"
+    chosen = List.fold(preview.proposed_additions, [], |picks, edit| match edit {
+        Journal.Edit.Add(item) => List.concat([item], picks)
+        _ => picks
+    })
+    match List.first(chosen) {
+        Err(_) => Bool.False
+        Ok(first) => {
+            refused = match ImportAccept.accept(current, wire, List.append(chosen, first)) {
+                Err(ImportAccept.Failure.TooManySelections) => Bool.True
+                _ => Bool.False
+            }
+            accepted = ImportAccept.accept(current, wire, chosen) ?? crash "128 selections must be accepted"
+            refused and List.len(chosen) == 128 and first.id == "selected-127@example"
+                and accepted.added_ids == ids
+                and List.map(accepted.state.events, |item| item.id) == ids
+                and accepted.state.sequence == 128 and current.sequence == 0
+        }
+    }
+}

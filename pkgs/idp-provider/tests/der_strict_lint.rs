@@ -1,4 +1,4 @@
-use idp_provider::der_strict_lint::{lint, DerChecks, DerRule, DecoderSnapshot};
+use idp_provider::der_strict_lint::{DecoderSnapshot, DerChecks, DerRule, lint};
 
 fn dec(path: &str, boundary: bool, ber: bool, checks: DerChecks, raw: bool) -> DecoderSnapshot {
     DecoderSnapshot {
@@ -17,10 +17,7 @@ fn rules(fs: &[idp_provider::der_strict_lint::DerFinding]) -> Vec<DerRule> {
 #[test]
 fn permissive_ber_at_x509_boundary_fires() {
     let ds = vec![dec("src/verify.rs", true, true, DerChecks::strict(), true)];
-    assert_eq!(
-        rules(&lint(&ds)),
-        vec![DerRule::PermissiveBerAtBoundary]
-    );
+    assert_eq!(rules(&lint(&ds)), vec![DerRule::PermissiveBerAtBoundary]);
 }
 
 #[test]
@@ -31,7 +28,13 @@ fn strict_der_at_boundary_is_quiet() {
 
 #[test]
 fn permissive_ber_off_boundary_is_quiet() {
-    let ds = vec![dec("src/config.rs", false, true, DerChecks::default(), true)];
+    let ds = vec![dec(
+        "src/config.rs",
+        false,
+        true,
+        DerChecks::default(),
+        true,
+    )];
     assert!(lint(&ds).is_empty());
 }
 

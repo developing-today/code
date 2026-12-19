@@ -1,0 +1,1146 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
+import {SuperWorld,rallyTurn,superRequest,validateTrace,destination,allowedEdit,obstacleMap,controls} from './world.mjs'
+import {spawn} from './floor.mjs'
+
+test('origin and upgrade oracle • no cross-site or HTTP admission',async()=>{
+  const url='https://hotel.example/api/super/world'
+  assert.equal((await superRequest(new Request(url),{})).status,426)
+  const req=origin=>new Request(url,{headers:{Upgrade:'websocket',Origin:origin}})
+  assert.equal((await superRequest(req('https://other.example'),{})).status,403)
+  assert.equal((await superRequest(req('https://hotel.example'),{})).status,503)
+  const headers=await superRequest(req('https://hotel.example'),{SUPER_WORLD:{
+    idFromName:name=>name,get:id=>({fetch:r=>r.headers})
+  }})
+  assert.equal(headers.get('X-Super-Actor'),null)
+})
+
+test('time and sequence oracle • bounded walk succeeds, malformed or impossible trace fails',()=>{
+  const p={...spawn,n:0},points=[]
+  for(let n=1;n<=50;n++) {
+    points.push({n,x:p.x+n*30,y:p.y,ms:150})
+    assert.equal(validateTrace(p,points,150*n).n,n)
+  }
+  assert.equal(validateTrace(p,points,300),null)
+  for(const change of [{x:Infinity},{n:0},{y:5000},{ms:-1},{ms:NaN}])
+    assert.equal(validateTrace(p,[{...points[0],...change}],500),null)
+  assert.equal(validateTrace(p,Array(257).fill(points[0]),10000),null)
+  assert.equal(validateTrace({x:200,y:260,n:0},[{x:200,y:180,n:1,ms:300}],300),null)
+})
+
+test('floor oracle • cannot cross walls, service door remains walkable, closing arcade locks both routes',()=>{
+  const room={},blocked=obstacleMap((k,f)=>room[k]??f)
+  assert.equal(blocked(spawn),false)
+  const cross=y=>validateTrace({x:-100,y,n:0},[{x:-40,y,n:1,ms:200}],300,blocked)
+  assert.equal(cross(1190),null)
+  assert.ok(cross(1310))
+  room.arcade=true
+  assert.equal(cross(1310),null)
+  assert.ok(blocked({x:2700,y:480}))
+  assert.ok(!blocked({x:0,y:225}))
+})
+
+test('compare-and-swap and shutter oracle • every occupant protects a room, only valid fixtures can mutate',()=>{
+  const p=[spawn,{x:-400,y:1200},{x:2000,y:700}]
+  for(const key of ['arcade','den']) {
+    assert.equal(allowedEdit(key,true,1,1,p),'Room in use')
+    assert.equal(allowedEdit(key,false,1,1,p),'')
+    assert.equal(allowedEdit(key,true,1,1,[spawn]),'')
+  }
+  assert.equal(allowedEdit('fridge',{open:true},1,2,p),'Changed by another player')
+  assert.ok(allowedEdit('cards',{deck:Array(52).fill(0),index:1},0,0,p))
+  assert.ok(allowedEdit('admin',{enabled:true},0,0,p))
+  assert.ok(allowedEdit('pool',{balls:[null]},0,0,p))
+  assert.ok(allowedEdit('chess',{board:'K'},0,0,p))
+  assert.ok(allowedEdit('fridge',{open:true,privateNote:'ignored'},0,0,p))
+  assert.equal(allowedEdit('pool',{balls:Array(16).fill(null),racked:true},0,0,p),'')
+})
+
+test('control oracle • shutters require reach and pitch gates cannot close on a body',()=>{
+  const control=controls((k,f)=>f)
+  const visitor={x:-304,y:1905}
+  assert.ok(control.check('arcade',true,spawn,[spawn]))
+  assert.equal(control.check('arcade',true,visitor,[visitor]),'')
+  const side={x:2020,y:1950},occupant={x:2070,y:1950}
+  assert.equal(control.check('gate1w',true,side,[side]),'')
+  assert.equal(control.check('gate1w',true,side,[side,occupant]),'Space occupied')
+  assert.equal(control.check('gate1w',false,side,[side,occupant]),'')
+})
+
+test('interaction oracle • each shared prop requires proximity on the correct side of walls',()=>{
+  const controlsHere=controls((k,f)=>f)
+  for(const [key,x,y] of [
+    ['cards',-1030,3118],['cards',-865,4530],['fridge',704,1540],
+    ['pool',407,1310],['chess',550,1700],['music',-1010,3950],['tune',-1100,1980],
+  ]) {
+    assert.ok(controlsHere.interaction(key,spawn,{}).error,key)
+    assert.equal(controlsHere.interaction(key,{x,y},{}).error,undefined,key)
+  }
+  assert.ok(controlsHere.interaction('fridge',{x:885,y:1540},{}).error)
+  assert.ok(controlsHere.interaction('music',{x:-1100,y:1980},1).error)
+  assert.ok(allowedEdit('crt',{key:'a'},0,0,[]))
+})
+
+test('kick oracle • real pitch and trajectory required, canonical time and rail mask win',()=>{
+  const room=controls((k,f)=>f),now=Date.now()
+  const player={x:1410,y:1830}
+  const shot={x:1450,y:1830,z:0,vx:620,vy:0,vz:54,t:now-1000,mask:0}
+  const check=(actor,v,previous,time=now)=>room.interaction('ball0',actor,v,previous,time)
+  assert.ok(check(spawn,shot).error)
+  assert.ok(check(spawn,{...shot,...spawn}).error)
+  assert.ok(check(player,{...shot,vx:799}).error)
+  const kick=check(player,shot).value
+  assert.equal(kick.t,now)
+  assert.equal(kick.mask,1020)
+  assert.ok(check(player,shot,kick,now+500).error)
+  assert.ok(check(player,{...shot,vz:325,vx:480},kick,now+100).value)
+  const north={...shot,x:0,y:175,t:now}
+  assert.equal(allowedEdit('ball0',north,0,0,[]),'')
+  assert.ok(check({x:0,y:177},north,north).value)
+  assert.ok(check(spawn,north,north).error)
+  assert.ok(check({x:0,y:177},north,kick).error)
+  assert.ok(allowedEdit('ball0',{...north,x:-999},0,0,[]))
+})
+
+test('warehouse address oracle • 4×4 district rules and source proximity agree both ways',()=>{
+  const home={x:0,y:0}
+  for(let x=0;x<10;x++) for(let y=0;y<10;y++){
+    const target={x,y},out=destination(home,{source:home,target})
+    if(x%4===3&&y%4===3) {assert.equal(out,null);continue}
+    assert.equal(out.x,x*1088-(x%4||y%4?0:112))
+    assert.equal(out.y,-y*896)
+    assert.equal(destination(out,{source:target,target:home,returning:true}).x,0)
+    assert.equal(destination({...out,y:out.y+310},{source:target,target:home,returning:true}),null)
+  }
+  assert.equal(destination(home,{source:home,target:{x:-1,y:4}}),null)
+})
+
+test('SQLite recovery oracle • two visitors, one revision, chat, restart, stale write, unchanged durable state',async t=>{
+  const sqlite=await import('node:sqlite').catch(()=>null)
+  if(!sqlite) return t.skip('Requires Node with built-in sqlite')
+  let clock=Date.now()
+  t.mock.method(Date,'now',()=>clock)
+  const db=new sqlite.DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  const sql={exec:(q,...args)=>db.prepare(q).all(...args)}
+  const sockets=[]
+  const ctx={storage:{sql,transactionSync:fn=>fn()},getWebSockets:()=>sockets}
+  const visitor=user=>{
+    let saved={user,at:Date.now(),tokens:35}
+    const ws={readyState:1,packets:[],serializeAttachment:a=>saved=structuredClone(a),
+      deserializeAttachment:()=>structuredClone(saved),send:v=>ws.packets.push(JSON.parse(v)),
+      close:()=>{ws.readyState=3}}
+    sockets.push(ws)
+    return ws
+  }
+  let world=new SuperWorld(ctx)
+  const post=(s,m)=>world.webSocketMessage(s,JSON.stringify(m))
+  const a=visitor('alpha'),b=visitor('beta')
+  const hi={type:'hi',syncState:1,key:'a'.repeat(36),name:'Row',id:'forged',avatar:{bad:true},face:-1,moving:true}
+  const changed=visitor('beta')
+  await post(changed,{...hi,expected:'alpha'})
+  assert.equal(changed.readyState,3)
+  assert.equal(changed.packets.length,0)
+  await post(a,hi)
+  await post(b,hi)
+  assert.equal(a.packets[0].player.id,'alpha')
+  assert.equal(a.packets[0].player.avatar,undefined)
+  assert.equal(a.packets[0].player.face,-1)
+  assert.equal(a.packets[0].player.moving,true)
+  assert.equal(b.packets[0].people[0].id,'alpha')
+  assert.equal(b.packets[0].people[0].syncState,'live')
+  await post(a,{type:'edit',key:'fridge',rev:0,value:{open:true}})
+  assert.equal(a.packets.at(-1).error,'Move closer to the fixture')
+  const deck=Array.from({length:52},(_,i)=>i)
+  await post(b,{type:'edit',key:'cards',rev:0,value:{deck,index:1}})
+  assert.equal(b.packets.at(-1).error,'Move closer to the fixture')
+  const points=Array.from({length:12},(_,i)=>({
+    x:spawn.x-40*(i+1),y:spawn.y+14*(i+1),n:i+1,ms:166
+  }))
+  clock+=2000
+  for(const ws of [a,b]) {
+    await post(ws,{type:'pose',points,catchUp:ws===a,syncState:'stale'})
+    assert.equal(ws.packets.at(-1).n,12)
+    const observer=ws===a?b:a
+    assert.equal(observer.packets.at(-1).player.syncState,ws===a?'offline-authored*':'live')
+  }
+  await post(a,{type:'pose',points:[],catchUp:true,syncState:'offline-authored*'})
+  assert.equal(b.packets.at(-1).player.syncState,'live')
+  await post(a,{type:'edit',key:'cards',rev:0,value:{deck,index:1}})
+  assert.equal(b.packets.at(-1).rev,1)
+  await post(b,{type:'edit',key:'cards',rev:0,value:{deck,index:2}})
+  assert.equal(b.packets.at(-1).error,'Changed by another player')
+  await post(b,{type:'chat',text:'hello'})
+  assert.equal(a.packets.at(-1).text,'hello')
+  const {x,y}=points.at(-1)
+  await post(a,{type:'pose',points:[{x:x+15,y,n:13,ms:150}]})
+  assert.equal(b.packets.at(-1).player.x,x+15)
+  world.webSocketClose(a,1000)
+  world.webSocketClose(b,1000)
+  world=new SuperWorld(ctx)
+  const c=visitor('alpha')
+  await post(c,hi)
+  assert.equal(c.packets[0].state.fridge,undefined)
+  assert.equal(c.packets[0].state.cards.value.index,1)
+  assert.equal(c.packets[0].player.x,x+15)
+  assert.equal(sql.exec("SELECT count(*) AS n FROM events WHERE kind='edit'")[0].n,1)
+
+  // Start from a persisted warehouse checkpoint. New connections join a
+  // moving scene with a server time reference, never an invented endpoint.
+  sql.exec('INSERT INTO anchors VALUES(?,?,?,?,?)','rider',0,0,0,clock)
+  const rider=visitor('rider'),source={x:0,y:0},target={x:101,y:2}
+  await post(rider,{...hi,trip:[1,2,3,4,5,6]})
+  assert.equal(c.packets.at(-1).player.trip,undefined)
+  await post(rider,{type:'trip',phase:'start',source,target,returning:false})
+  const event=c.packets.at(-1)
+  assert.deepEqual(event.player.trip,[clock,0,0,101*1088,-2*896,0])
+  assert.equal(event.at,clock)
+  assert.ok(JSON.stringify(event.player.trip).length<100)
+  assert.equal(rider.packets.at(-1).x,0)
+  clock+=2000
+  const newcomer=visitor('newcomer')
+  await post(newcomer,hi)
+  const late=newcomer.packets[0]
+  assert.deepEqual(late.people.find(q=>q.id==='rider').trip,event.player.trip)
+  assert.equal(late.at-event.at,2000)
+  clock+=4000
+  await post(rider,{type:'trip',phase:'finish'})
+  assert.equal(rider.packets.at(-1).x,101*1088)
+  assert.equal(c.packets.at(-1).player.trip,undefined)
+  assert.equal(c.packets.at(-1).player.y,-2*896)
+  await post(rider,{type:'trip',phase:'start',source:target,target:source,returning:true})
+  assert.equal(c.packets.at(-1).player.trip[5],1)
+  await post(rider,{type:'trip',phase:'cancel'})
+  assert.equal(c.packets.at(-1).player.trip,undefined)
+  assert.equal(c.packets.at(-1).player.x,101*1088)
+  const log=sql.exec("SELECT payload FROM events WHERE kind='trip' ORDER BY seq").map(row=>JSON.parse(row.payload))
+  assert.deepEqual(log.map(e=>e.phase),['start','finish','start','cancel'])
+  assert.deepEqual(log[0].trip,event.player.trip)
+
+  // Adaptive sparse bypass oracle (#27718 / #27744): a single mover in a room
+  // of >=4 sockets publishes immediately with zero timer delay (world.frame===null).
+  const mover=visitor('walker')
+  await post(mover,{...hi,batch:1,syncState:1})
+  for(const n of [1,2]){
+    clock+=150
+    await post(mover,{type:'pose',points:[{x:spawn.x+n,y:spawn.y,n,ms:150}]})
+    assert.equal(mover.packets.at(-1).type,'ack')
+    assert.equal(mover.packets.at(-1).n,n)
+  }
+  assert.equal(world.frame??null,null)
+  assert.deepEqual(sql.exec("SELECT payload FROM events WHERE kind='pose' AND actor='walker' ORDER BY seq")
+    .map(row=>JSON.parse(row.payload).player.x),[spawn.x+1,spawn.x+2])
+  assert.equal(sql.exec("SELECT n FROM anchors WHERE id='walker'")[0].n,2)
+  const observer=visitor('observer')
+  await post(observer,{...hi,batch:1,syncState:1})
+  assert.equal(world.frame??null,null)
+  assert.deepEqual(observer.packets.map(m=>m.type),['welcome','ack'])
+  assert.equal(observer.packets[0].people.find(q=>q.id==='walker').x,spawn.x+2)
+  assert.equal(observer.packets[0].people.find(q=>q.id==='walker').syncState,'live')
+  assert.deepEqual(c.packets.slice(-3).map(m=>m.player.id),['walker','walker','observer'])
+
+  // Crowded burst grouping oracle (#27744): >=4 distinct active movers within
+  // ACTIVE_MOVER_WINDOW_MS coalesce SQLite commits and peer frames cleanly.
+  const g1=visitor('g1'),g2=visitor('g2'),g3=visitor('g3'),g4=visitor('g4')
+  for(const g of [g1,g2,g3,g4])await post(g,{...hi,batch:1,commit:1,syncState:1})
+  const move=(ws,n)=>post(ws,{type:'pose',points:[{x:spawn.x+n,y:spawn.y,n,ms:150}]})
+  const acks=ws=>ws.packets.filter(m=>m.type==='ack').map(m=>m.n)
+  const commits=()=>sql.exec("SELECT actor FROM events WHERE kind='pose' AND actor IN ('g1','g2','g3','g4') ORDER BY seq").map(row=>row.actor)
+  // First 3 distinct movers stay below ACTIVE_MOVER_THRESHOLD=4 -> immediate commits
+  // Advance past ACTIVE_MOVER_WINDOW_MS (1500 ms) so prior walker move has aged out.
+  clock+=1600
+  await move(g1,1)
+  await move(g2,1)
+  await move(g3,1)
+  assert.deepEqual(acks(g1),[0,1])
+  assert.deepEqual(commits(),['g1','g2','g3'])
+  // 4th distinct mover crosses threshold -> opens grouped commit batch
+  await move(g4,1)
+  assert.equal(world.commits.moves.size,1)
+  await move(g1,2)
+  assert.equal(world.commits.moves.size,2)
+  // Same-socket second move while g4 is in world.commits.moves flushes predecessor batch [g4, g1].
+  await move(g4,2)
+  assert.equal(world.commits.moves.size,1)
+  assert.deepEqual(acks(g4),[0,1])
+  assert.deepEqual(acks(g1),[0,1,2])
+  assert.deepEqual(commits(),['g1','g2','g3','g4','g1'])
+  await post(observer,{type:'chat',text:'ready'})
+  assert.deepEqual(acks(g4),[0,1,2])
+  assert.deepEqual(commits(),['g1','g2','g3','g4','g1','g4'])
+  assert.equal(sql.exec("SELECT n FROM anchors WHERE id='g1'")[0].n,2)
+  assert.deepEqual(observer.packets.slice(-2).map(m=>m.type),['poses','chat'])
+  assert.deepEqual(observer.packets.at(-2).players.map(p=>p.id),['g4','g1','g4'])
+  // Fault rollback oracle on grouped commits
+  await move(g2,2)
+  await move(g3,2)
+  ctx.storage.transactionSync=()=>{throw Error('Storage unavailable')}
+  assert.throws(()=>world.commitPoses(),/Storage unavailable/)
+  assert.deepEqual(commits(),['g1','g2','g3','g4','g1','g4'])
+  assert.deepEqual(acks(g2),[0,1])
+  assert.equal(g2.readyState,3)
+  assert.equal(g3.readyState,3)
+})
+
+test('motion frame oracle • adaptive sparse bypass, 5ms frame window, mixed protocols, barriers, stale timer, bounded order and idle peers',t=>{
+  const timers=[],delays=[]
+  t.mock.method(globalThis,'setTimeout',(fn,ms)=>{
+    delays.push(ms)
+    timers.push(fn)
+    return timers.length
+  })
+  t.mock.method(globalThis,'clearTimeout',()=>{})
+  const sockets=[]
+  function add(id,batch=1){
+    const player=id?{id,x:0}:null
+    const ws={readyState:1,packets:[],deserializeAttachment:()=>({player,batch}),
+      send:s=>ws.packets.push(JSON.parse(s)),close:()=>{ws.readyState=3}}
+    sockets.push(ws)
+    return ws
+  }
+  const world=Object.create(SuperWorld.prototype)
+  world.ctx={getWebSockets:()=>sockets}
+  world.record=()=>{}
+  world.recentMovers=new Map()
+  const a=add('a'),b=add('b')
+  world.queuePose(a,{id:'a',x:1})
+  const firstFrame=b.packets.pop()
+  assert.equal(firstFrame.type,'poses')
+  assert.equal(firstFrame.players[0].x,1)
+  assert.equal(firstFrame.players[0].syncState,undefined)
+  assert.equal(timers.length,0)
+  const legacy=add('old',0),idle=add(null),c=add('c'),d=add('d')
+  // Fewer than 4 distinct active movers still publish immediately (0 timers),
+  // sending poses to batch:1 sockets and pose to legacy batch:0 sockets.
+  world.queuePose(a,{id:'a',x:2})
+  world.queuePose(b,{id:'b',x:10})
+  world.queuePose(c,{id:'c',x:11})
+  assert.equal(timers.length,0)
+  assert.equal(d.packets.length,3)
+  assert.ok(d.packets.every(m=>m.type==='poses'))
+  assert.ok(legacy.packets.slice(-3).every(m=>m.type==='pose'))
+  // 4th distinct active mover activates adaptive 5ms frame window (ADAPTIVE_FRAME_MIN_MS=5).
+  d.packets.length=0
+  world.queuePose(d,{id:'d',x:12})
+  assert.equal(delays.at(-1),5)
+  const first={id:'a',x:3}
+  world.queuePose(a,first)
+  first.x=4
+  world.queuePose(b,{id:'b',x:20})
+  world.queuePose(a,first)
+  assert.equal(c.packets.length,2) // buffered while frame open
+  world.publish({type:'chat',text:'hello'})
+  assert.deepEqual(c.packets.slice(-2).map(m=>m.type),['poses','chat'])
+  assert.deepEqual(c.packets.at(-2).players.map(p=>p.x),[12,3,20,4])
+  assert.deepEqual(legacy.packets.slice(-4).map(m=>m.type),['pose','pose','pose','chat'])
+  world.queuePose(a,{id:'a',x:5})
+  timers[0]() // obsolete callback must not deliver a subsequent frame
+  assert.equal(c.packets.at(-1).type,'chat')
+  timers[1]()
+  assert.equal(c.packets.at(-1).players[0].x,5)
+  for(let x=6;x<=101;x++)world.queuePose(a,{id:'a',x})
+  assert.equal(c.packets.at(-1).players.length,96)
+  assert.equal(c.packets.at(-1).players.at(-1).x,101)
+  assert.equal(world.frame,null)
+  world.queuePose(a,{id:'a',x:102})
+  world.webSocketClose(a,1000)
+  assert.deepEqual(c.packets.slice(-2).map(m=>m.type),['poses','leave'])
+  assert.equal(idle.packets.length,0)
+  // >=32 active movers escalate adaptive window to 5ms.
+  const now=Date.now()
+  for(let i=0;i<32;i++)world.recentMovers.set('m'+i,now)
+  world.queuePose(a,{id:'a',x:103})
+  assert.equal(delays.at(-1),5)
+})
+
+async function browserRoom(t,owner='guest') {
+  const {connect}=await import('./sync.mjs')
+  const browser=new EventTarget(),sockets=[]
+  class Socket {
+    constructor(url){this.url=url;this.sent=[];this.readyState=0;sockets.push(this)}
+    send(msg){this.sent.push(JSON.parse(msg))}
+    close(){this.readyState=3;this.onclose?.({code:1000})}
+    receive(data){this.onmessage({data:JSON.stringify(data)})}
+    async join(overrides={}){
+      this.readyState=1
+      await this.onopen()
+      this.receive({type:'welcome',player:{...spawn,id:this.sent[0].expected},n:0,state:{},people:[{...spawn,id:'other'}],...overrides})
+    }
+  }
+  const originals={}
+  for(const [key,value] of Object.entries({
+    window:browser,location:{href:'https://hotel.example/super'},navigator:{onLine:true},WebSocket:Socket
+  })) {
+    originals[key]=Object.getOwnPropertyDescriptor(globalThis,key)
+    Object.defineProperty(globalThis,key,{configurable:true,value})
+  }
+  let sync
+  t.after(()=>{
+    sync?.stop()
+    for(const [key,desc] of Object.entries(originals)) {
+      if(desc) Object.defineProperty(globalThis,key,desc)
+      else delete globalThis[key]
+    }
+  })
+  const player={...spawn,name:'Row'},events={}
+  sync=connect({player,owner:()=>owner,local:(k,d)=>k==='visitor.v1'?'b'.repeat(36):d,save(){},say(text){events.notice=text},
+    onClose(fn){events.unsubscribe=fn},recover(fn){events.corrected=fn}})
+  return {browser,sockets,player,sync,events}
+}
+
+test('first hello oracle • browser scope matches the Worker actor and a different account cannot receive queued moves',async t=>{
+  const owner='u-'+'7'.repeat(64)
+  const {sockets,player,sync,events}=await browserRoom(t,owner)
+  const req=new Request('https://hotel.example/api/super/world',{headers:{Upgrade:'websocket',Origin:'https://hotel.example'}})
+  const headers=await superRequest(req,{SUPER_WORLD:{
+    idFromName:name=>name,get:()=>({fetch:r=>r.headers})
+  }},owner)
+  const ws=sockets[0]
+  player.x+=20
+  sync.pose()
+  await ws.join({player:{...spawn,id:'u-'+'9'.repeat(32)}})
+  assert.equal(ws.sent[0].expected,headers.get('X-Super-Actor'))
+  assert.ok(!JSON.stringify(ws.sent).includes(owner))
+  assert.equal(ws.sent.length,1)
+  assert.equal(ws.readyState,3)
+  assert.match(events.notice,/Account changed/)
+  assert.equal(sync.online(),false)
+  assert.equal(player.x,spawn.x+20)
+})
+
+test('recovery consent oracle • a second connection cannot retry a rejected trace or discard local changes',async t=>{
+  const {browser,sockets,player,sync,events}=await browserRoom(t)
+  const first=sockets[0]
+  await first.join()
+  player.x+=32
+  sync.pose()
+  first.receive({type:'recover',...spawn,n:0})
+  const confirm=events.corrected
+  player.x+=48
+  player.game='lanterns'
+  sync.pose()
+  sync.write('fridge',{open:true})
+  navigator.onLine=false
+  browser.dispatchEvent(new Event('offline'))
+  assert.equal(confirm(),false)
+  navigator.onLine=true
+  browser.dispatchEvent(new Event('online'))
+  const second=sockets[1]
+  assert.equal(confirm(),false)
+  await second.join()
+  second.receive({type:'ack',...spawn,n:0})
+  assert.equal(second.sent.length,1)
+  assert.equal(second.sent[0].game,undefined)
+  assert.equal(sync.validating(),false)
+  assert.equal(sync.online(),false)
+  assert.equal(sync.read('fridge').open,true)
+  assert.equal(player.x,spawn.x+80)
+  navigator.onLine=false
+  browser.dispatchEvent(new Event('offline'))
+  navigator.onLine=true
+  browser.dispatchEvent(new Event('online'))
+  const third=sockets[2]
+  await third.join({player:{...spawn,x:spawn.x-15,id:player.id},n:7,state:{fridge:{rev:2,value:{open:false}}}})
+  assert.equal(events.corrected,confirm)
+  assert.equal(sync.online(),false)
+  assert.equal(player.x,spawn.x+80)
+  assert.equal(confirm(),true)
+  assert.equal(player.x,spawn.x-15)
+  assert.equal(sync.read('fridge').open,false)
+  assert.equal(sync.online(),true)
+  player.x++
+  sync.pose()
+  assert.equal(third.sent.at(-1).points[0].n,8)
+  assert.equal(confirm(),false)
+  assert.equal(player.x,spawn.x-14)
+})
+
+test('browser transport oracle • cached peers, observer teardown, offline trace and confirmation before correction',async t=>{
+  const {browser,sockets,player,sync,events}=await browserRoom(t)
+  const changes=[]
+  const id='g-'+createHash('sha256').update('guest:'+'b'.repeat(36)).digest('hex').slice(0,32)
+  let ws=sockets[0]
+  assert.equal(ws.url.protocol,'wss:')
+  await ws.join()
+  assert.equal(ws.sent[0].expected,id)
+  assert.equal(player.id,id)
+  assert.equal(ws.sent[0].batch,1)
+  ws.receive({type:'poses',players:[{id:'other',x:5},{id,x:-99},{id:'other',x:9}]})
+  assert.deepEqual(sync.people(),[{id:'other',x:9}])
+  assert.equal(player.x,spawn.x)
+  sync.watch('fridge',v=>changes.push(v))
+  sync.write('fridge',{open:true})
+  assert.equal(changes[0].open,true)
+  events.unsubscribe()
+  ws.receive({type:'edit',key:'fridge',value:{open:false},rev:2})
+  assert.equal(sync.read('fridge').open,false)
+  assert.equal(changes.length,1)
+  assert.equal(sync.writable('fridge'),true)
+  sync.write('fridge',{open:true})
+  assert.equal(sync.writable('fridge'),false)
+  navigator.onLine=false
+  browser.dispatchEvent(new Event('offline'))
+  sync.write('fridge',{open:false})
+  assert.equal(sync.read('fridge').open,false)
+  assert.equal(sync.online(),false)
+  assert.equal(sync.people()[0].id,'other')
+  assert.equal(sync.people()[0].syncState,'stale')
+  player.x+=400
+  sync.pose()
+  navigator.onLine=true
+  browser.dispatchEvent(new Event('online'))
+  ws=sockets[1]
+  await ws.join()
+  assert.equal(ws.sent[0].expected,id)
+  assert.equal(ws.sent.at(-1).points[0].x,player.x)
+  assert.equal(sync.validating(),true)
+  assert.equal(sync.online(),false)
+  assert.equal(sync.chat('hold'),false)
+  assert.equal(sync.rallyInput({}),false)
+  ws.receive({type:'ack',...spawn,n:0})
+  assert.equal(sync.online(),false)
+  ws.receive({type:'recover',...spawn,n:0})
+  assert.equal(sync.validating(),false)
+  assert.equal(sync.online(),false)
+  assert.equal(player.x,spawn.x+400)
+  sync.write('fridge',{open:true})
+  ws.receive({type:'edit',key:'fridge',rev:3,value:{open:false}})
+  ws.receive({type:'leave',id:'other'})
+  assert.equal(sync.people().length,1)
+  assert.equal(sync.read('fridge').open,true)
+  events.corrected()
+  assert.equal(sync.people().length,0)
+  assert.equal(sync.read('fridge').open,false)
+  assert.equal(sync.online(),true)
+  assert.equal(player.x,spawn.x)
+
+  // A valid path can rejoin silently, but only after the authority has
+  // acknowledged both the original batch and any tail sampled while waiting.
+  navigator.onLine=false
+  browser.dispatchEvent(new Event('offline'))
+  player.x+=1
+  sync.pose()
+  navigator.onLine=true
+  browser.dispatchEvent(new Event('online'))
+  ws=sockets[2]
+  await ws.join()
+  assert.equal(sync.online(),false)
+  assert.equal(sync.writable('cards'),false)
+  ws.receive({type:'ack',...spawn,n:0})
+  assert.equal(ws.sent.at(-1).catchUp,true)
+  const first=ws.sent.at(-1).points.at(-1)
+  player.x+=2
+  sync.pose()
+  ws.receive({type:'ack',...first})
+  assert.equal(sync.validating(),true)
+  assert.equal(sync.online(),false)
+  const last=ws.sent.at(-1).points.at(-1)
+  assert.equal(ws.sent.at(-1).catchUp,true)
+  assert.equal(last.x,player.x)
+  assert.ok(last.n>first.n)
+  ws.receive({type:'ack',...last})
+  assert.equal(sync.validating(),false)
+  assert.equal(sync.online(),true)
+  ws.receive({type:'pose',at:20000,player:{id:'other',x:0,y:0,trip:[18000,0,0,1088,0,0]}})
+  const passenger=sync.people()[0]
+  assert.ok(passenger.x>0&&passenger.x<1088)
+  assert.ok(passenger.ride.t>=2)
+  navigator.onLine=false
+  browser.dispatchEvent(new Event('offline'))
+  assert.equal(sync.people()[0].trip,undefined)
+  assert.equal(sync.people()[0].ride,undefined)
+  assert.equal(sync.people()[0].syncState,'stale')
+})
+
+test('rally lease oracle • only the active player scores, a timeout releases the same side',()=>{
+  const claim={side:'a',a:0,b:0,round:0,turn:'one',until:39000}
+  assert.ok(rallyTurn(null,claim,'one',1000))
+  assert.ok(!rallyTurn(null,claim,'two',1000))
+  const next={side:'b',a:1,b:0,round:1,turn:'',until:0}
+  assert.ok(!rallyTurn(claim,next,'two',2000))
+  assert.ok(!rallyTurn(claim,{...next,b:5},'one',2000))
+  assert.ok(rallyTurn(claim,next,'one',2000))
+  assert.ok(!rallyTurn(claim,next,'one',40000))
+  assert.ok(rallyTurn(claim,{...claim,turn:'two',until:78000},'two',40000))
+})
+
+test('warehouse passage oracle (#27723) • same visitor walks through [-60,60] and kicks north of y=220; sub-8px wall crossing denied',()=>{
+  const blocked=obstacleMap(()=>false)
+  assert.equal(blocked({x:200,y:215}),true)
+  assert.equal(blocked({x:0,y:215}),false)
+  assert.equal(blocked({x:200,y:100}),false)
+  const ctrl=controls((k,f)=>f),now=Date.now()
+  // Sub-8px crossing through y=220 divider outside [-60,60] MUST fail!
+  assert.ok(ctrl.reachable({x:200,y:219},{x:200,y:221})===false)
+  assert.equal(ctrl.reachable({x:0,y:219},{x:0,y:221}),true)
+  // Same visitor kicks ball north past y=220, walks through passage, kicks again
+  const ball0={x:0,y:230,z:0,vx:0,vy:-620,vz:54,t:now-100,mask:0}
+  const southKick=ctrl.interaction('ball0',{x:0,y:260},ball0,ball0,now)
+  assert.ok(southKick.value)
+  const crossed=validateTrace({x:0,y:260,n:0},[{x:0,y:180,n:1,ms:300}],300,blocked)
+  assert.ok(crossed)
+  const ballNorth={x:0,y:175,z:0,vx:620,vy:0,vz:54,t:now,mask:0}
+  assert.ok(ctrl.interaction('ball0',crossed,ballNorth,ballNorth,now).value)
+  assert.ok(ctrl.interaction('ball0',{x:200,y:219},{...ballNorth,x:200,y:221},null,now).error)
+})
+
+test('S3.20/S3.22/S5.12/scaleClass oracle • interest filtering, warehouse AOI, wire syncState, achievements issuer & forged role/badge rejection',async t=>{
+  const sqlite=await import('node:sqlite').catch(()=>null)
+  if(!sqlite)return t.skip('Requires Node with built-in sqlite')
+  let clock=1800000000000
+  t.mock.method(Date,'now',()=>clock)
+  const db=new sqlite.DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  const sql={exec:(q,...args)=>db.prepare(q).all(...args)}
+  const sockets=[]
+  const ctx={storage:{sql,transactionSync:fn=>fn()},getWebSockets:()=>sockets.filter(s=>s.readyState===1)}
+  const world=new SuperWorld(ctx)
+  const mk=user=>{
+    let a={user,tokens:35,at:clock}
+    const ws={readyState:1,packets:[],close:code=>{ws.code=code;ws.readyState=3},
+      send:raw=>ws.packets.push(JSON.parse(raw)),serializeAttachment:x=>a=structuredClone(x),
+      deserializeAttachment:()=>structuredClone(a)}
+    sockets.push(ws)
+    return ws
+  }
+  const u1='u-'+'1'.repeat(32),u2='u-'+'2'.repeat(32),u3='u-'+'3'.repeat(32)
+  const a=mk(u1),b=mk(u2),w=mk(u3)
+  await world.webSocketMessage(a,JSON.stringify({type:'hi',key:'a'.repeat(36),syncState:1,batch:1,scaleClass:'large',role:'curator',badge:{id:'arcade_champion',title:'FORGED'}}))
+  assert.equal(a.packets[0].player.scaleClass,'large')
+  assert.equal(a.packets[0].player.role,undefined)
+  assert.equal(a.packets[0].player.badge,undefined)
+  assert.equal(a.packets[0].player.syncState,'live')
+  assert.equal(a.packets[0].state.rallyScores.syncState,'live')
+
+  // Subscribe b strictly to Warehouse AOI box [5000..6000, -6000..-5000]
+  await world.webSocketMessage(b,JSON.stringify({type:'hi',key:'b'.repeat(36),syncState:1,batch:1,interest:{rooms:['Warehouse'],aoi:{x1:5000,y1:-6000,x2:6000,y2:-5000},topics:['pose','chat']}}))
+  assert.equal(b.packets[0].people.length,0)
+  // Place w in Warehouse inside b's AOI
+  sql.exec('INSERT INTO anchors VALUES(?,?,?,?,?)',u3,5500,-5500,0,clock)
+  await world.webSocketMessage(w,JSON.stringify({type:'hi',key:'c'.repeat(36),syncState:1,batch:1,scaleClass:'bogus'}))
+  assert.equal(w.packets[0].player.scaleClass,'medium')
+  const bSawW=b.packets.some(m=>m.type==='pose'&&m.player?.id===u3)
+  const bSawA=b.packets.some(m=>m.type==='pose'&&m.player?.id===u1)
+  assert.equal(bSawW,true)
+  assert.equal(bSawA,false)
+  // a's chat in Reception must NOT leak to b subscribed to Warehouse AOI
+  const bBefore=b.packets.length
+  await world.webSocketMessage(a,JSON.stringify({type:'chat',text:'reception only'}))
+  assert.equal(b.packets.length,bBefore)
+  // Server-issued reception_greeter achievement granted on accepted signed-in chat
+  assert.equal(world.hasAchievement(u1,'reception_greeter',clock),true)
+  assert.equal(world.issueAchievement(u1,'pool_master',{now:clock}),null)
+  await world.webSocketMessage(a,JSON.stringify({type:'achievement-display',achievementId:'arcade_champion'}))
+  assert.ok(a.packets.at(-1).error)
+  await world.webSocketMessage(a,JSON.stringify({type:'achievement-display',achievementId:'reception_greeter'}))
+  assert.equal(a.packets.at(-1).badge.id,'reception_greeter')
+  // Verify occupancy checks remain UNFILTERED despite a subscribing only to Warehouse!
+  await world.webSocketMessage(a,JSON.stringify({type:'subscribe',rooms:['Warehouse']}))
+  const beforeShutter=a.packets.length
+  await world.webSocketMessage(a,JSON.stringify({type:'edit',key:'arcade',rev:0,value:true}))
+  assert.ok(a.packets.at(-1).error)
+  assert.equal(a.packets.length>beforeShutter,true)
+  // Reject invalid subscribe payload
+  await world.webSocketMessage(a,JSON.stringify({type:'subscribe',aoi:{x:0,y:0,r:999999}}))
+  assert.ok(a.packets.at(-1).error)
+  // Unfiltered peer w (syncState:1, batch:1) receives valid pose syncState inside poses frame
+  const bPose=await world.webSocketMessage(b,JSON.stringify({type:'pose',points:[{x:spawn.x+10,y:spawn.y,n:1,ms:150}]}))
+  assert.equal(bPose,undefined)
+  assert.ok(w.packets.some(m=>m.type==='poses'&&m.players?.some(p=>p.id===u2&&p.syncState==='live')))
+})
+
+test('real connect()+SuperWorld+SQLite oracle (#27721, #27722, #27782) • both-direction scope mismatch, reload shutter refusal, Stay offline across sockets, and valid suffix commit',async t=>{
+  const sqlite=await import('node:sqlite').catch(()=>null)
+  if(!sqlite)return t.skip('Requires Node with built-in sqlite')
+  const {connect}=await import('./sync.mjs')
+  const {setTimeout:wait}=await import('node:timers/promises')
+  const db=new sqlite.DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  const sql={exec:(q,...args)=>db.prepare(q).all(...args)}
+  const serverSockets=[]
+  const ctx={storage:{sql,transactionSync:fn=>fn()},getWebSockets:()=>serverSockets.filter(s=>s.readyState===1)}
+  const world=new SuperWorld(ctx)
+  let nextServerUser=null
+  const browser=new EventTarget()
+  const store=new Map()
+  const sockets=[]
+  class BridgedSocket{
+    constructor(){
+      this.readyState=1;this.bufferedAmount=0;this.sent=[];sockets.push(this)
+      let att={user:nextServerUser,tokens:35,at:Date.now()}
+      const serverWs={
+        readyState:1,
+        send:raw=>queueMicrotask(()=>{if(this.readyState===1)this.onmessage?.({data:raw})}),
+        close:(code=1000,reason='')=>{
+          if(serverWs.readyState===3)return
+          serverWs.readyState=3;this.readyState=3
+          queueMicrotask(()=>this.onclose?.({code,reason}))
+        },
+        serializeAttachment:x=>{att=structuredClone(x)},
+        deserializeAttachment:()=>structuredClone(att),
+      }
+      this.serverWs=serverWs
+      serverSockets.push(serverWs)
+      queueMicrotask(()=>this.onopen?.())
+    }
+    send(raw){this.sent.push(JSON.parse(raw));void world.webSocketMessage(this.serverWs,raw)}
+    close(code=1000){this.serverWs.close(code,'left')}
+  }
+  const originals={}
+  for(const [k,v] of Object.entries({window:browser,location:{href:'https://hotel.example/try/super/'},navigator:{onLine:true},WebSocket:BridgedSocket})){
+    originals[k]=Object.getOwnPropertyDescriptor(globalThis,k)
+    Object.defineProperty(globalThis,k,{configurable:true,value:v})
+  }
+  const until=async(fn,ms=1500)=>{
+    const end=Date.now()+ms
+    while(!fn()&&Date.now()<end)await wait(5)
+  }
+  const activeSyncs=[]
+  t.after(()=>{
+    for(const s of activeSyncs)s.stop()
+    for(const [k,d] of Object.entries(originals))if(d)Object.defineProperty(globalThis,k,d);else delete globalThis[k]
+  })
+
+  const save=(k,v)=>store.set(k,JSON.stringify(v))
+  const local=(k,f)=>store.has(k)?JSON.parse(store.get(k)):f
+  const boot=async owner=>{
+    let revoked=0,confirm=null
+    const player={...spawn,name:'Cedar'}
+    const sync=connect({player,owner:()=>owner,local,save,say(){},onClose(){},accountChanged(){revoked++},recover(fn){confirm=fn}})
+    activeSyncs.push(sync)
+    return {player,sync,get revoked(){return revoked},get confirm(){return confirm}}
+  }
+
+  // #27721 Direction 1: guest offline cache -> signed-in cookie before first welcome -> 4002, zero rows, revoke()
+  nextServerUser='u-'+'1'.repeat(32)
+  const d1=await boot('guest')
+  await until(()=>d1.revoked===1)
+  assert.equal(d1.revoked,1)
+  assert.equal(d1.sync.online(),false)
+  assert.equal(sql.exec('SELECT count(*) n FROM anchors')[0].n,0)
+  assert.equal(sql.exec('SELECT count(*) n FROM events')[0].n,0)
+  d1.sync.stop()
+
+  // #27721 Direction 2: signed-in offline cache -> guest cookie before first welcome -> 4002, zero rows, revoke()
+  store.clear()
+  nextServerUser=null
+  const d2=await boot('u-'+'7'.repeat(64))
+  await until(()=>d2.revoked===1)
+  assert.equal(d2.revoked,1)
+  assert.equal(d2.sync.online(),false)
+  assert.equal(sql.exec('SELECT count(*) n FROM anchors')[0].n,0)
+  assert.equal(sql.exec('SELECT count(*) n FROM events')[0].n,0)
+  d2.sync.stop()
+
+  // #27782 + #27722: valid offline reload commits suffix into SQLite; Stay offline & hold===true persist across sockets & reload
+  const acct='u-'+'8'.repeat(64)
+  const matchActor='u-'+createHash('sha256').update('super:'+acct).digest('hex').slice(0,32)
+  store.clear()
+  nextServerUser=matchActor
+  const live1=await boot(acct)
+  await until(()=>live1.sync.online())
+  assert.equal(live1.sync.online(),true)
+  navigator.onLine=false;browser.dispatchEvent(new Event('offline'))
+  await wait(40)
+  live1.player.x+=3;live1.sync.pose()
+  await wait(40)
+  live1.player.x+=3;live1.sync.pose()
+  browser.dispatchEvent(new Event('pagehide'))
+  live1.sync.stop()
+  // Reload from saved room.v1 and reconnect online -> suffix validates & commits!
+  navigator.onLine=true
+  const live2=await boot(acct)
+  await until(()=>live2.sync.online())
+  assert.equal(live2.sync.online(),true)
+  assert.equal(sql.exec('SELECT x FROM anchors WHERE id=?',matchActor)[0].x,spawn.x+6)
+  assert.equal(live2.sync.syncState('fridge'),'live')
+  // Check Stay offline refusal across multiple sockets + hold===true reload
+  navigator.onLine=false;browser.dispatchEvent(new Event('offline'))
+  live2.player.x+=9999;live2.sync.pose()
+  browser.dispatchEvent(new Event('pagehide'))
+  live2.sync.stop()
+  navigator.onLine=true
+  const live3=await boot(acct)
+  await until(()=>typeof live3.confirm==='function')
+  assert.equal(live3.sync.online(),false)
+  const holdConfirm=live3.confirm
+  assert.equal(typeof holdConfirm,'function')
+  // Drop Socket & reconnect after advancing server anchor -> Stay offline preserved, confirm resets to newest pose
+  sql.exec('UPDATE anchors SET x=?,n=7 WHERE id=?',spawn.x-15,matchActor)
+  navigator.onLine=false;browser.dispatchEvent(new Event('offline'))
+  assert.equal(holdConfirm(),false)
+  navigator.onLine=true;browser.dispatchEvent(new Event('online'))
+  await until(()=>holdConfirm()===true)
+  assert.equal(live3.confirm,holdConfirm)
+  assert.equal(live3.player.x,spawn.x-15)
+  assert.equal(live3.sync.online(),true)
+  live3.sync.stop()
+})
+
+test('adaptive batching & hi.batch=1 protocol oracle (#27718/#27744) • 32-mover burst tracks all movers, escalates to 5ms, emits zero pose frames to batch:1',async t=>{
+  const sqlite=await import('node:sqlite').catch(()=>null)
+  if(!sqlite)return t.skip('Requires Node with built-in sqlite')
+  const timers=[],delays=[]
+  t.mock.method(globalThis,'setTimeout',(fn,ms)=>{delays.push(ms);timers.push(fn);return timers.length})
+  t.mock.method(globalThis,'clearTimeout',()=>{})
+  let clock=1800000000000
+  t.mock.method(Date,'now',()=>clock)
+  const db=new sqlite.DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  const sql={exec:(q,...args)=>db.prepare(q).all(...args)}
+  const sockets=[]
+  const ctx={storage:{sql,transactionSync:fn=>{db.exec('BEGIN');try{const r=fn();db.exec('COMMIT');return r}catch(e){db.exec('ROLLBACK');throw e}}},
+    getWebSockets:()=>sockets.filter(s=>s.readyState===1)}
+  const world=new SuperWorld(ctx)
+  const mk=i=>{
+    let a={user:`u-${i.toString(16).padStart(32,'0')}`,tokens:35,at:clock}
+    const ws={readyState:1,packets:[],close:()=>{ws.readyState=3},
+      send:v=>ws.packets.push(JSON.parse(v)),
+      serializeAttachment:v=>a=structuredClone(v),
+      deserializeAttachment:()=>structuredClone(a)}
+    sockets.push(ws)
+    return ws
+  }
+  const peers=Array.from({length:32},(_,i)=>mk(i+1))
+  for(let i=0;i<peers.length;i++){
+    await world.webSocketMessage(peers[i],JSON.stringify({type:'hi',key:'d'.repeat(36),batch:1,commit:1}))
+  }
+  for(const ws of peers)ws.packets.length=0
+  clock+=300
+  for(let i=0;i<peers.length;i++){
+    await world.webSocketMessage(peers[i],JSON.stringify({type:'pose',points:[{x:spawn.x+1,y:spawn.y,n:1,ms:150}]}))
+  }
+  world.flushPoses()
+  assert.equal(world.recentMovers.size,32)
+  assert.ok(delays.some(d=>d===3||d===5),`expected escalated delay in ${JSON.stringify(delays)}`)
+  // Round 1 (cold ramp): movers 1..3 flush immediately (3 frames), movers 4..19 (16) and 20..32 (13) batch (2 frames) -> 5 total poses, 0 pose!
+  for(const ws of peers){
+    const poseCount=ws.packets.filter(m=>m.type==='pose').length
+    const posesCount=ws.packets.filter(m=>m.type==='poses').length
+    assert.equal(poseCount,0)
+    assert.ok(posesCount>=1&&posesCount<=5,`expected batched poses on cold ramp, got ${posesCount}`)
+    for(const m of ws.packets.filter(p=>p.type==='poses')){
+      assert.ok(m.players.every(p=>p.syncState===undefined))
+    }
+    ws.packets.length=0
+  }
+  // Round 2 (warm burst, active===32): all 32 movers coalesce into <=2 batched poses frames (zero unbatched pose frames).
+  clock+=150
+  delays.length=0
+  for(let i=0;i<peers.length;i++){
+    await world.webSocketMessage(peers[i],JSON.stringify({type:'pose',points:[{x:spawn.x+2,y:spawn.y,n:2,ms:150}]}))
+  }
+  world.flushPoses()
+  assert.ok(delays.some(d=>d===3||d===5),`expected escalated delay in ${JSON.stringify(delays)}`)
+  for(const ws of peers){
+    assert.equal(ws.packets.filter(m=>m.type==='pose').length,0)
+    const posesCount=ws.packets.filter(m=>m.type==='poses').length
+    assert.ok(posesCount>=1&&posesCount<=2,`expected <=2 batched poses on warm round, got ${posesCount}`)
+  }
+})
+
+test('S3.20 fixtureMeta, F1 reception_greeter, F5 revoked badge & #27723 non-finite reachable oracle',async t=>{
+  const sqlite=await import('node:sqlite').catch(()=>null)
+  if(!sqlite)return t.skip('Requires Node with built-in sqlite')
+  const db=new sqlite.DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  let clock=1800000000000
+  t.mock.method(Date,'now',()=>clock)
+  const sql={exec:(q,...args)=>db.prepare(q).all(...args)}
+  const sockets=[]
+  const ctx={storage:{sql,transactionSync:fn=>{db.exec('BEGIN');try{const r=fn();db.exec('COMMIT');return r}catch(e){db.exec('ROLLBACK');throw e}}},
+    getWebSockets:()=>sockets.filter(s=>s.readyState===1)}
+  const world=new SuperWorld(ctx)
+  const mk=user=>{
+    let a={user,tokens:35,at:clock}
+    const ws={readyState:1,packets:[],close:()=>{ws.readyState=3},
+      send:v=>ws.packets.push(JSON.parse(v)),
+      serializeAttachment:v=>a=structuredClone(v),
+      deserializeAttachment:()=>structuredClone(a)}
+    sockets.push(ws)
+    return ws
+  }
+  const u1='u-'+'1'.repeat(32),u2='u-'+'2'.repeat(32),u3='u-'+'3'.repeat(32)
+  const a=mk(u1),b=mk(u2),wh=mk(u3)
+  await world.webSocketMessage(a,JSON.stringify({type:'hi',key:'a'.repeat(36),batch:1}))
+  await world.webSocketMessage(b,JSON.stringify({type:'hi',key:'b'.repeat(36),batch:1}))
+  await world.webSocketMessage(wh,JSON.stringify({type:'hi',key:'c'.repeat(36),batch:1,interest:{rooms:['Warehouse']}}))
+  // F1: rejected postcard send must NOT grant reception_greeter
+  await world.webSocketMessage(a,JSON.stringify({type:'postcard',request:1,op:'send',peer:'bad',body:''}))
+  assert.ok(a.packets.at(-1).error)
+  assert.equal(world.hasAchievement(u1,'reception_greeter',clock),false)
+  // Valid postcard send at Reception desk DOES grant reception_greeter with real cardId worldProof
+  await world.webSocketMessage(a,JSON.stringify({type:'postcard',request:2,op:'allow',peer:u2}))
+  await world.webSocketMessage(b,JSON.stringify({type:'postcard',request:3,op:'allow',peer:u1}))
+  await world.webSocketMessage(a,JSON.stringify({type:'postcard',request:4,op:'send',peer:u2,body:'Welcome!'}))
+  assert.equal(world.hasAchievement(u1,'reception_greeter',clock),true)
+  const [achRow]=sql.exec("SELECT world_proof FROM achievements WHERE actor=? AND achievement_id='reception_greeter'",u1)
+  assert.match(achRow.world_proof,/^[0-9a-f-]{36}$/)
+  // F5: equip badge, revoke in SQLite, send valid pose -> badge stops broadcasting immediately
+  await world.webSocketMessage(a,JSON.stringify({type:'achievement-display',achievementId:'reception_greeter'}))
+  assert.equal(a.packets.at(-1).badge.id,'reception_greeter')
+  sql.exec("UPDATE achievements SET revoked=1 WHERE actor=? AND achievement_id='reception_greeter'",u1)
+  b.packets.length=0
+  clock+=200
+  await world.webSocketMessage(a,JSON.stringify({type:'pose',points:[{x:spawn.x+4,y:spawn.y,n:1,ms:200}]}))
+  const seenPose=b.packets.find(m=>m.type==='poses')
+  assert.ok(seenPose)
+  assert.equal(seenPose.players[0].badge,undefined)
+  assert.equal(a.deserializeAttachment().player.badge,undefined)
+  // S3.20: subscribed includes numeric `at`, rejected hi.interest echoes interest:null,
+  // and room-localized edits (tune, cards, fridge, booth0, festival) never leak to Warehouse or far AOI.
+  await world.webSocketMessage(wh,JSON.stringify({type:'subscribe',interest:{rooms:['Warehouse']}}))
+  assert.equal(wh.packets.at(-1).type,'subscribed')
+  assert.equal(wh.packets.at(-1).at,clock)
+  const far=mk('u-'+'4'.repeat(32))
+  await world.webSocketMessage(far,JSON.stringify({type:'hi',key:'e'.repeat(36),batch:1,interest:{aoi:{x:500000,y:-500000,r:100}}}))
+  // Invalid hi.interest echoes interest:null instead of hiding rejection
+  const badSub=mk('u-'+'5'.repeat(32))
+  await world.webSocketMessage(badSub,JSON.stringify({type:'hi',key:'f'.repeat(36),batch:1,interest:{aoi:{x:0,y:0,r:999999}}}))
+  assert.equal(badSub.packets[0].interest,null)
+  // Test {interest:null, rooms:['Arcade']} clears interest
+  await world.webSocketMessage(wh,JSON.stringify({type:'subscribe',interest:null,rooms:['Arcade']}))
+  assert.equal(wh.packets.at(-1).interest,null)
+  await world.webSocketMessage(wh,JSON.stringify({type:'subscribe',rooms:['Warehouse']}))
+  const whBefore=wh.packets.length,farBefore=far.packets.length
+  // Place a in Atrium to edit tune, then Bar for booth0/cards
+  sql.exec('UPDATE anchors SET x=-1200,y=1910 WHERE id=?',u1)
+  const a2=mk(u1);await world.webSocketMessage(a2,JSON.stringify({type:'hi',key:'a'.repeat(36),batch:1}))
+  await world.webSocketMessage(a2,JSON.stringify({type:'edit',key:'tune',rev:0,value:'1...............'}))
+  assert.equal(world.state.tune?.value,'1...............')
+  sql.exec('UPDATE anchors SET x=792,y=1600 WHERE id=?',u1)
+  const a3=mk(u1);await world.webSocketMessage(a3,JSON.stringify({type:'hi',key:'a'.repeat(36),batch:1}))
+  await world.webSocketMessage(a3,JSON.stringify({type:'edit',key:'fridge',rev:0,value:{open:true}}))
+  assert.equal(world.state.fridge?.value?.open,true)
+  sql.exec('UPDATE anchors SET x=-865,y=4520 WHERE id=?',u1)
+  const a4=mk(u1);await world.webSocketMessage(a4,JSON.stringify({type:'hi',key:'a'.repeat(36),batch:1}))
+  await world.webSocketMessage(a4,JSON.stringify({type:'edit',key:'booth0',rev:0,value:[1,0,0,0]}))
+  const deck=Array.from({length:52},(_,i)=>i)
+  await world.webSocketMessage(a4,JSON.stringify({type:'edit',key:'cards',rev:0,value:{index:0,deck}}))
+  assert.equal(wh.packets.slice(whBefore).filter(m=>m.type==='edit').length,0)
+  assert.equal(far.packets.slice(farBefore).filter(m=>m.type==='edit').length,0)
+  // #27723: non-finite guards + north wall target + solid fixture reachability preserved
+  const ctl=controls((k,f)=>f)
+  assert.equal(ctl.reachable({x:200,y:Infinity},{x:200,y:210}),false)
+  assert.equal(ctl.reachable({x:200,y:NaN},{x:200,y:210}),false)
+  assert.equal(ctl.reachable({x:59,y:215},{x:62,y:215}),false)
+  assert.equal(ctl.blocked({x:NaN,y:215}),true)
+  assert.equal(ctl.reachable({x:-1310,y:4670},{x:-1310,y:4580}),true)
+})
+
+test('mid-handshake welcome owner flip & syncState sanitization oracle (#27721, S3.22)',async t=>{
+  const {connect}=await import('./sync.mjs')
+  const browser=new EventTarget(),sockets=[]
+  let currentOwner='guest'
+  class Socket{
+    constructor(){this.sent=[];this.readyState=1;sockets.push(this)}
+    send(raw){this.sent.push(JSON.parse(raw))}
+    close(){this.readyState=3;this.onclose?.({code:1000})}
+    receive(data){this.onmessage({data:JSON.stringify(data)})}
+  }
+  const originals={}
+  for(const [k,v] of Object.entries({window:browser,location:{href:'https://hotel.example/super'},navigator:{onLine:true},WebSocket:Socket})){
+    originals[k]=Object.getOwnPropertyDescriptor(globalThis,k)
+    Object.defineProperty(globalThis,k,{configurable:true,value:v})
+  }
+  let revoked=0
+  const player={...spawn,name:'Flip'}
+  const sync=connect({player,owner:()=>currentOwner,local:(k,d)=>k==='visitor.v1'?'b'.repeat(36):d,save(){},say(){},onClose(){},accountChanged(){revoked++},recover(){}})
+  t.after(()=>{
+    sync.stop()
+    for(const [k,d] of Object.entries(originals))if(d)Object.defineProperty(globalThis,k,d);else delete globalThis[k]
+  })
+  const ws=sockets[0]
+  await ws.onopen()
+  currentOwner='u-'+'9'.repeat(64)
+  ws.receive({type:'welcome',player:{...spawn,id:ws.sent[0].expected},n:0,state:{},people:[{...spawn,id:'other',syncState:'bogus'}]})
+  assert.equal(revoked,1)
+  assert.equal(sync.online(),false)
+  assert.equal(sync.people().length,0)
+
+  // Verify incoming bogus syncState on pose/poses is stripped on a normal session
+  currentOwner='guest'
+  let revoked2=0
+  const sync2=connect({player:{...spawn,name:'Ok'},owner:()=>currentOwner,local:(k,d)=>k==='visitor.v1'?'c'.repeat(36):d,save(){},say(){},onClose(){},accountChanged(){revoked2++},recover(){}})
+  try{
+    const ws2=sockets[1]
+    await ws2.onopen()
+    ws2.receive({type:'welcome',player:{...spawn,id:ws2.sent[0].expected},n:0,state:{},people:[]})
+    ws2.receive({type:'pose',player:{...spawn,id:'p1',syncState:'bogus'}})
+    ws2.receive({type:'poses',players:[null,'bad',{...spawn,id:'p2',syncState:'bogus'}]})
+    assert.equal(revoked2,0)
+    assert.equal(sync2.people().find(q=>q.id==='p1').syncState,undefined)
+    assert.equal(sync2.people().find(q=>q.id==='p2').syncState,undefined)
+  }finally{sync2.stop()}
+})
+
+test('R3 mixed batch:1+batch:0, arcadeLineup/music/arcade AOI & revoked chat badge oracle',async t=>{
+  const sqlite=await import('node:sqlite').catch(()=>null)
+  if(!sqlite)return t.skip('Requires Node with built-in sqlite')
+  let clock=1800000000000
+  t.mock.method(Date,'now',()=>clock)
+  const db=new sqlite.DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  const sql={exec:(q,...args)=>db.prepare(q).all(...args)}
+  const sockets=[]
+  const ctx={storage:{sql,transactionSync:fn=>{db.exec('BEGIN');try{const r=fn();db.exec('COMMIT');return r}catch(e){db.exec('ROLLBACK');throw e}}},
+    getWebSockets:()=>sockets.filter(s=>s.readyState===1)}
+  const world=new SuperWorld(ctx)
+  const mk=(i,user=null)=>{
+    let a={user,tokens:35,at:clock}
+    const ws={readyState:1,packets:[],close:()=>{ws.readyState=3},
+      send:v=>ws.packets.push(JSON.parse(v)),
+      serializeAttachment:v=>a=structuredClone(v),
+      deserializeAttachment:()=>structuredClone(a)}
+    sockets.push(ws)
+    return ws
+  }
+  // Mixed 94 batch:1 + 2 batch:0 room (alternating syncState:1/0)
+  const peers=Array.from({length:96},(_,i)=>mk(i+1))
+  for(let i=0;i<96;i++){
+    const batch=i<94?1:0
+    const syncState=i%2===0?1:0
+    await world.webSocketMessage(peers[i],JSON.stringify({type:'hi',key:i.toString(16).padStart(36,'0'),batch,commit:batch,syncState}))
+  }
+  for(const ws of peers)ws.packets.length=0
+  clock+=2000
+  for(let i=0;i<96;i++){
+    await world.webSocketMessage(peers[i],JSON.stringify({type:'pose',points:[{x:spawn.x+1,y:spawn.y,n:1,ms:200}]}))
+  }
+  world.flushPoses()
+  assert.equal(world.recentMovers.size,96)
+  let batch1PoseFrames=0,syncLeak=0,syncMissing=0
+  for(let i=0;i<94;i++){
+    for(const m of peers[i].packets){
+      if(m.type==='pose')batch1PoseFrames++
+      if(m.type==='poses'){
+        for(const p of m.players){
+          if(i%2===0&&p.syncState!=='live')syncMissing++
+          if(i%2===1&&p.syncState!==undefined)syncLeak++
+        }
+      }
+    }
+  }
+  assert.equal(batch1PoseFrames,0)
+  assert.equal(syncLeak,0)
+  assert.equal(syncMissing,0)
+
+  // Separate world for arcadeLineup, music/arcade/festival AOI & revoked chat badge checks
+  const db2=new sqlite.DatabaseSync(':memory:')
+  t.after(()=>db2.close())
+  const sql2={exec:(q,...args)=>db2.prepare(q).all(...args)}
+  const socks2=[]
+  const world2=new SuperWorld({storage:{sql:sql2,transactionSync:fn=>{db2.exec('BEGIN');try{const r=fn();db2.exec('COMMIT');return r}catch(e){db2.exec('ROLLBACK');throw e}}},getWebSockets:()=>socks2.filter(s=>s.readyState===1)})
+  const mk2=user=>{
+    let a={user,tokens:35,at:clock}
+    const ws={readyState:1,packets:[],close:()=>{ws.readyState=3},
+      send:v=>ws.packets.push(JSON.parse(v)),
+      serializeAttachment:v=>a=structuredClone(v),
+      deserializeAttachment:()=>structuredClone(a)}
+    socks2.push(ws)
+    return ws
+  }
+  const u1='u-'+'1'.repeat(32),u2='u-'+'2'.repeat(32),u3='u-'+'3'.repeat(32),u4='u-'+'4'.repeat(32),u5='u-'+'5'.repeat(32)
+  const actor=mk2(u1),wh=mk2(u2),bar=mk2(u3),br=mk2(u4),arc=mk2(u5)
+  sql2.exec('INSERT INTO anchors VALUES(?,?,?,?,?)',u1,-304,1880,0,clock)
+  await world2.webSocketMessage(actor,JSON.stringify({type:'hi',key:'a'.repeat(36),batch:1}))
+  await world2.webSocketMessage(wh,JSON.stringify({type:'hi',key:'b'.repeat(36),batch:1,interest:{rooms:['Warehouse']}}))
+  await world2.webSocketMessage(bar,JSON.stringify({type:'hi',key:'c'.repeat(36),batch:1,interest:{rooms:['Bar']}}))
+  await world2.webSocketMessage(br,JSON.stringify({type:'hi',key:'d'.repeat(36),batch:1,interest:{rooms:['Backroom']}}))
+  await world2.webSocketMessage(arc,JSON.stringify({type:'hi',key:'e'.repeat(36),batch:1,interest:{rooms:['Arcade']}}))
+  // Seed a game pose so closing arcade shutter triggers arcadeLineup rotation
+  sql2.exec("INSERT INTO events(at,actor,kind,payload) VALUES(?,?,'pose',?)",clock,u2,JSON.stringify({player:{game:'nebula-pinball'}}))
+  const whEditsBefore=wh.packets.length,brEditsBefore=br.packets.length,arcEditsBefore=arc.packets.length
+  await world2.webSocketMessage(actor,JSON.stringify({type:'edit',key:'arcade',rev:0,value:true}))
+  assert.equal(wh.packets.slice(whEditsBefore).filter(m=>m.type==='edit').length,0)
+  assert.ok(br.packets.slice(brEditsBefore).some(m=>m.type==='edit'&&m.key==='arcade'))
+  assert.ok(arc.packets.slice(arcEditsBefore).some(m=>m.type==='edit'&&m.key==='arcadeLineup'))
+  assert.equal(wh.packets.slice(whEditsBefore).some(m=>m.key==='arcadeLineup'),false)
+  // Music (jukebox) edit visible to Bar subscriber, not Warehouse
+  sql2.exec('UPDATE anchors SET x=-1140,y=4020 WHERE id=?',u1)
+  const actorBar=mk2(u1)
+  await world2.webSocketMessage(actorBar,JSON.stringify({type:'hi',key:'a'.repeat(36),batch:1}))
+  const barBefore=bar.packets.length,whBefore2=wh.packets.length
+  await world2.webSocketMessage(actorBar,JSON.stringify({type:'edit',key:'music',rev:0,value:2}))
+  assert.ok(bar.packets.slice(barBefore).some(m=>m.type==='edit'&&m.key==='music'))
+  assert.equal(wh.packets.slice(whBefore2).filter(m=>m.type==='edit').length,0)
+  // Revoked p.badge immediately omitted from chat broadcast before any pose
+  world2.issueAchievement(u1,'shop_artisan',{worldProof:'rcp-test',now:clock})
+  await world2.webSocketMessage(actorBar,JSON.stringify({type:'achievement-display',achievementId:'shop_artisan'}))
+  assert.equal(actorBar.packets.at(-1).badge.id,'shop_artisan')
+  sql2.exec("UPDATE achievements SET revoked=1 WHERE actor=? AND achievement_id='shop_artisan'",u1)
+  await world2.webSocketMessage(actorBar,JSON.stringify({type:'chat',text:'after revoke'}))
+  const chatMsg=actorBar.packets.find(m=>m.type==='chat'&&m.text==='after revoke')
+  assert.ok(chatMsg)
+  assert.equal(chatMsg.player.badge,undefined)
+})
+
+test('R4 revoked reception_greeter & malformed pose null-guard oracle',async t=>{
+  const sqlite=await import('node:sqlite').catch(()=>null)
+  if(!sqlite)return t.skip('Requires Node with built-in sqlite')
+  let clock=1800000000000
+  t.mock.method(Date,'now',()=>clock)
+  const db=new sqlite.DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  const sql={exec:(q,...args)=>db.prepare(q).all(...args)}
+  const sockets=[]
+  const world=new SuperWorld({
+    storage:{sql,transactionSync:fn=>{db.exec('BEGIN');try{const r=fn();db.exec('COMMIT');return r}catch(e){db.exec('ROLLBACK');throw e}}},
+    getWebSockets:()=>sockets.filter(s=>s.readyState===1),
+  })
+  const u1='u-'+'a'.repeat(32)
+  let att={user:u1,tokens:35,at:clock}
+  const ws={readyState:1,packets:[],close:()=>{ws.readyState=3},
+    send:v=>ws.packets.push(JSON.parse(v)),
+    serializeAttachment:v=>att=structuredClone(v),
+    deserializeAttachment:()=>structuredClone(att)}
+  sockets.push(ws)
+  await world.webSocketMessage(ws,JSON.stringify({type:'hi',key:'a'.repeat(36),batch:1}))
+  const issued=world.issueAchievement(u1,'reception_greeter',{worldProof:'chat:seed',now:clock})
+  assert.ok(issued?.proofId)
+  await world.webSocketMessage(ws,JSON.stringify({type:'achievement-display',achievementId:'reception_greeter'}))
+  assert.equal(ws.packets.at(-1).badge.id,'reception_greeter')
+  sql.exec("UPDATE achievements SET revoked=1 WHERE actor=? AND achievement_id='reception_greeter'",u1)
+  clock+=2000
+  assert.equal(world.issueAchievement(u1,'reception_greeter',{worldProof:'chat:retry',now:clock}),null)
+  await world.webSocketMessage(ws,JSON.stringify({type:'chat',text:'hello reception'}))
+  assert.equal(world.hasAchievement(u1,'reception_greeter',clock),false)
+  const [row]=sql.exec("SELECT proof_id,revoked FROM achievements WHERE actor=? AND achievement_id='reception_greeter'",u1)
+  assert.equal(row.revoked,1)
+  assert.equal(row.proof_id,issued.proofId)
+  const chatMsg=ws.packets.find(m=>m.type==='chat'&&m.text==='hello reception')
+  assert.ok(chatMsg)
+  assert.equal(chatMsg.player.badge,undefined)
+  assert.equal(att.player.badge,undefined)
+
+  // sync.mjs:489 guards {type:'pose', player:null} and other malformed payloads without throwing TypeError
+  const {connect}=await import('./sync.mjs')
+  const browser=new EventTarget(),clientSockets=[]
+  class Socket{
+    constructor(){this.sent=[];this.readyState=1;clientSockets.push(this)}
+    send(raw){this.sent.push(JSON.parse(raw))}
+    close(){this.readyState=3;this.onclose?.({code:1000})}
+    receive(data){this.onmessage({data:JSON.stringify(data)})}
+  }
+  const originals={}
+  for(const [k,v] of Object.entries({window:browser,location:{href:'https://hotel.example/super'},navigator:{onLine:true},WebSocket:Socket})){
+    originals[k]=Object.getOwnPropertyDescriptor(globalThis,k)
+    Object.defineProperty(globalThis,k,{configurable:true,value:v})
+  }
+  const sync=connect({player:{...spawn,name:'Guard'},owner:()=>'guest',local:(k,d)=>k==='visitor.v1'?'d'.repeat(36):d,save(){},say(){},onClose(){},accountChanged(){},recover(){}})
+  t.after(()=>{
+    sync.stop()
+    for(const [k,d] of Object.entries(originals))if(d)Object.defineProperty(globalThis,k,d);else delete globalThis[k]
+  })
+  const cws=clientSockets[0]
+  await cws.onopen()
+  cws.receive({type:'welcome',player:{...spawn,id:cws.sent[0].expected},n:0,state:{},people:[]})
+  assert.doesNotThrow(()=>{
+    cws.receive({type:'pose',player:null})
+    cws.receive({type:'pose'})
+    cws.receive({type:'pose',player:'bad'})
+    cws.receive({type:'pose',player:{}})
+  })
+  assert.equal(sync.people().length,0)
+})

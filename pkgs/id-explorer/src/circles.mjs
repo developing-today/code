@@ -302,7 +302,7 @@ function dispatch(query, viewer, data) {
   return { ok: true };
 }
 
-export async function circleResponse(request, storage, actor, admit) {
+export async function circleResponse(request, storage, actor, admit, notify = null) {
   try {
     const { origin, searchParams } = new URL(request.url);
     const source = request.headers.get("origin");
@@ -324,7 +324,23 @@ export async function circleResponse(request, storage, actor, admit) {
       data = { op: searchParams.has("circle") ? "read" : "list", ...Object.fromEntries(searchParams) };
     }
     const query = database(storage);
-    return respond(storage.transactionSync(() => dispatch(query, viewer, data)));
+    let membersToNotify = [];
+    const payload = storage.transactionSync(() => {
+      const out = dispatch(query, viewer, data);
+      if (notify && write && ["post", "add", "remove"].includes(data.op)) {
+        membersToNotify = query("SELECT actor FROM circle_members WHERE circle=?", data.circle).map(r => r.actor);
+        if (data.op === "remove" && publisher(data.member)) membersToNotify.push(data.member);
+      }
+      return out;
+    });
+    if (notify && membersToNotify.length) {
+      try {
+        notify(membersToNotify, { type: "circle", circle: data.circle, op: data.op, actor: viewer });
+      } catch {
+        /* Best-effort live notification. */
+      }
+    }
+    return respond(payload);
   } catch (error) {
     if (error instanceof CircleError) return respond({ error: error.message }, error.status);
     // Neither payload nor SQL error text belongs in operator logs.

@@ -62,6 +62,30 @@ realm. Keep portable replication decisions in
 [id-sync](../../packages/id-sync/README.md) so the same logic can run on
 other hosts.
 
+## Reuse the core, then add a host service
+
+Start with one command the offline guest can finish. Search for the rule or
+data structure before adding it to your app. For example, ask for an exact
+member of the runtime kit or a pure simulation helper:
+
+```sh
+python3 scripts/roc-kit.py list --json --matched-signatures runtime.History.undo
+python3 scripts/roc-kit.py list --all --json --matched-signatures id-sim-sdk.MotionBatch.replay
+```
+
+The first lookup is from the bundled kit. The second is source discovery:
+do not assume it ships in a generated project. Open the package's public
+consumer fixture and test the same import on the pinned Fleet toolchain.
+A catalogue hit tells you what you can look up, not what a host can run.
+
+Keep the game or app rules in the pure core. For a score table, let the core
+produce a final score from recorded inputs. Put submission, identity, retry,
+and the service's acceptance result in the host wrapper. Treat chat the same
+way: it can run next to the game without making network access a requirement
+for offline play. An unavailable provider should not erase the finished run
+or prevent a local replay. Use a local baseline and a separate host test for
+permission refusal and retry before calling the connected feature ready.
+
 ## Run a live app
 
 Use the Driftline template for a simulation that keeps moving between
@@ -152,6 +176,28 @@ The level is a set of input classes, not a ladder. Add a class when a rerun need
 An empty derived capability level does not mean there is nothing to record for an interactive replay: the counter has no capability requests, but replaying a session still needs the ordered participant inputs.
 
 Do not reissue a provider request just to replay a historical result. Supply the recorded event through the same update path. Also distinguish a deterministic model from a single-user model: two participants can send the same input against shared state, so a replay must preserve event order and participant identity where the guest uses it.
+
+### Resume a bounded arcade tape
+
+Pong and Brick Breaker provide pure checkpoint continuations:
+`PongText.resume_bounded` and `BreakerText.resume_bounded`. Give the helper a
+trusted game state, the next text inputs in order, and a caller-selected work
+limit. Both adapters also cap a tape at 512 inputs. The next rejected input
+is numbered on the existing game clock, not from the start of this chunk.
+
+Keep the last accepted checkpoint until the chunk succeeds. If the helper
+refuses the chunk or its sequence cannot advance, report that result before
+saving a replacement. A locally replayed finish does not count as a public
+leaderboard submission; the host handles identities and acceptance separately.
+
+From `pkgs/id`, dispatch the two existing public consumer suites to Fleet on
+your pushed commit. They cover continuing a checkpoint and refusal without
+running a browser or posting a score:
+
+```sh
+roc test packages/id-pong/tests/package.roc
+roc test packages/id-brick-breaker/tests/package.roc
+```
 
 ## First exercise: a plain-text counter
 
@@ -304,9 +350,9 @@ other_platform_behavior = "Web, terminal, HTTP and Gemini clients see the same n
 requires_capabilities = ["fs.sandbox.write"]
 ```
 
-Why a sidecar file: the shipped `AppManifest` parser has `#[serde(deny_unknown_fields)]`, so a `[specializations]` table inside `app.toml` would make `id serve` refuse the app. Track D's own example names `fs.scoped`, which is not in the shipped capability catalogue. The tutorial uses the shipped name `fs.sandbox.write` (class `fs.sandbox` in `cap_class.rs`).
+Why a sidecar file: `AppManifest` (`id-cli::app_manifest`) now accepts optional `[capabilities.expr]`, `[specializations]`, and `[purity]` sections while retaining `#[serde(deny_unknown_fields)]` (landed in Pass 4, `#18437`), whereas `notes-wall` intentionally keeps its sidecar `specializations.toml` until a dedicated tutorial cutover updates `notes-wall/app.toml` and `verify_specializations.py` (which still checks that `notes-wall/app.toml` does not inline `[specializations]`). Track D's own example names `fs.scoped`, which is not in the shipped capability catalogue. The tutorial uses the shipped name `fs.sandbox.write` (class `fs.sandbox` in `cap_class.rs`).
 
-`verify_specializations.py` enforces this in the tutorial runner, and [`crates/id-caps/src/specialization.rs`](../../crates/id-caps/src/specialization.rs) now implements the matching Rust contract (`parse_specializations_toml`, `validate_specializations`, `evaluate_specializations`, and `SpecializationPreflight::render_parity_card`), exercised directly against this tutorial's `specializations.toml` across all eight platforms by `cargo test -p id-caps --test platform_conformance_kit`. Runtime host enforcement and `app.toml` promotion remain follow-up work. Both validators parse the declaration and fail on:
+`verify_specializations.py` enforces this in the tutorial runner, and [`crates/id-caps/src/specialization.rs`](../../crates/id-caps/src/specialization.rs) now implements the matching Rust contract (`parse_specializations_toml`, `validate_specializations`, `evaluate_specializations`, and `SpecializationPreflight::render_parity_card`), exercised directly against this tutorial's `specializations.toml` across all eight platforms by `cargo test -p id-caps --test platform_conformance_kit`. `app.toml` promotion (`[capabilities.expr]`, `[specializations]`, `[purity]`) is now landed in `crates/id-cli/src/app_manifest.rs` with `to_preflight_manifest()`; cutting `notes-wall` over from its sidecar and enforcing runtime `fs.sandbox.write` host exports remain follow-up work. Both validators parse the declaration and fail on:
 
 - a missing or mistyped key, or an unknown one;
 - a `kind` or `divergence` outside the closed enums;
@@ -317,7 +363,7 @@ Why a sidecar file: the shipped `AppManifest` parser has `#[serde(deny_unknown_f
 
 ### What clients on other platforms see
 
-The validator then prints the pre-flight card each platform's client would be shown. These cards are **simulated** from the declaration: the designed endpoints (`/.well-known/id/world/{id}/preflight`, the Gemini `.id-preflight` page, `id world preflight`) are not shipped. For a web client the card reads:
+The validator then prints the pre-flight card each platform's client would be shown. In `notes-wall`'s `verify_specializations.py`, these cards remain **simulated** against the tutorial sidecar, while the live wire endpoints are now shipped in Pass 4 (`#18437`): HTTP `GET /.well-known/id/world/{world_id}/preflight` + `POST /api/caps/{preflight,agreement-diff,purity-regression,parity-drift}` (`id-web`), Gemini `/.id-preflight` & `/.id-preflight.json` (`id-platform-gemini`), and `/id-world/1` query-phase `PreflightQuery` / `PreflightManifest` + `Join` agreement pinning (`id-worlds`, `id-cli::commands::world::join`); standalone `id world preflight` CLI subcommand and browser UI rendering remain follow-up work (`IDEA-0668`). For a web client the card reads:
 
 ```text
 [roc-web-wasm] world notes-wall — feature-extended
@@ -332,13 +378,13 @@ What is real today, and what is not:
 | --- | --- |
 | The app's identical behaviour on stdio, web Wasm, HTTP, Gemini and telnet | **Shipped and verified**: `verify.mjs` checks 20 assertions against real binaries |
 | `export` recording the request in the model on every platform | **Shipped**: a pure `update` branch, covered by expects and the stdio check |
-| Declaration format, validation, and pre-flight card text | **Library contract landed; host serving designed**: validated and rendered by both `verify_specializations.py` and `id-caps::specialization` (`cargo test -p id-caps --test platform_conformance_kit`); pre-flight wire endpoints remain unshipped |
+| Declaration format, validation, and pre-flight card text | **Shipped in Rust + live wire endpoints**: validated and rendered by both `verify_specializations.py` and `id-caps::{specialization,session_synth}`, with live HTTP `/.well-known/id/world/{world_id}/preflight` + `POST /api/caps/*`, Gemini `/.id-preflight[.json]`, and `/id-world/1` `PreflightQuery`/`PreflightManifest` shipped in Pass 4; browser UI rendering and standalone `id world preflight` remain follow-up (`IDEA-0668`) |
 | A host actually writing files for `export` on `roc-world` | **Not implemented**. The app issues no `fs.sandbox.write` request; wiring it needs the capability path plus runtime host enforcement (`IDEA-0447` / `IDEA-0533`) |
-| Hosts refusing undeclared specializations; signed specialization manifest | **Library contract landed; runtime enforcement designed** (`IDEA-0447` / `IDEA-0533`): `id-caps::specialization` computes canonical digests and evaluates pre-flight parity in Rust, and `platform_declaration.rs` reserves the `specializations` extension name; `app.toml` promotion and host refusal remain follow-up |
+| Hosts refusing undeclared specializations; signed specialization manifest | **Library contract & `app.toml` promotion landed; runtime host refusal follow-up** (`IDEA-0447` / `IDEA-0533`): `id-caps::{specialization,session_synth}` signs and verifies canonical `WorldPreflightManifest` digests, `id-cli::app_manifest` accepts optional `[capabilities.expr]`/`[specializations]`/`[purity]` sections with `to_preflight_manifest()`, and `platform_declaration.rs` reserves the `specializations` extension name; `notes-wall` sidecar cutover and runtime host refusal of undeclared specializations remain follow-up |
 
 ## Choosing a purity level and effects
 
-An app's purity is what a fresh re-run must be handed. Today an app declares `purity = "pure"` or `"impure"` and lists `permissions` in `app.toml`; `id-caps` classifies each capability as pure or impure, and its static scan can certify a Roc world as pure. `app_level.rs` adds the finer model: an app's level is the set of input classes a re-run needs (`declared`, `journal`, `graph_snapshot`, `external_captures`, `phase_records`), and composition takes the union. Practical guidance:
+An app's purity is what a fresh re-run must be handed. Today an app declares `purity = "pure"` or `"impure"` and lists `permissions` in `app.toml`, and may also declare an optional `[purity]` table (`PurityLevel` `L1..L6`, evaluated with `composition_purity.rs`, `ceiling_audit.rs`, and `POST /api/caps/purity-regression`); `id-caps` classifies each capability as pure or impure, and its static scan can certify a Roc world as pure. `app_level.rs` adds the finer model: an app's level is the set of input classes a re-run needs (`declared`, `journal`, `graph_snapshot`, `external_captures`, `phase_records`), and composition takes the union. Practical guidance:
 
 - Start pure. `notes-wall` needs nothing from the host, so any platform can run it, and its state is just `snapshot`.
 - Every host event is journaled, so even impure worlds replay from module hash, seed and journal. The level matters when you _regenerate_ with fresh inputs, not when you replay.
@@ -376,6 +422,15 @@ Further reading for apps that grow beyond a single self-contained model:
 - [Data: store pluralism, graph access patterns, and namespaces](../research/research-data.md) — content-addressed blob objects (`id.blob/v1`), graph-native journals (`id.journal/v1`), and per-namespace store profiles.
 - [Graph access, live query, and OCAP: who may ask the graph what](../research/research-graph-access.md) — live queries, external graph edits, and query capabilities.
 - [Apps: kinds not yet built, a starter library, and fantasy consoles](../research/research-apps.md) — graph-manipulating app kinds, user-supplied assets, and the starter conformance library.
+
+## Minimal-boilerplate run, settings, snapshot, and 5-host discovery contracts
+
+New Roc apps built from `roc-kit.py new` start with a complete `app.toml` validated against `crates/id-cli/src/app_manifest.rs` rules (`[interfaces.web]` + `wasm_bundle` for web targets, `[interfaces.cli]` for terminal-only targets, `[program] kind = "roc-core"` with `supported = []` for core-only scaffolds without host adapters, and `[interfaces.web]`/`wasm_bundle`-free `supported = ["roc-world"]` for world-only apps) alongside shared SDK helpers:
+
+- **Deterministic seeds & play/step lifecycle ([id-live](../../packages/id-live/README.md), [id-scene](../../packages/id-scene/README.md)).** `live.Seed` provides xorshift64 draws, bounded draws, stream splitting, and total JSON codecs. `live.TickLoop` and `scene.StepClock` enforce that continuous `step_play` / `advance_play` run only while unpaused and single-step `step_next_tick` runs only while paused, latching `next_tick_assisted` and preserving settings revisions across restarts.
+- **Declarative settings, cohorts, and `id.run/v1` envelopes ([id-app-kit](../../packages/id-app-kit/README.md)).** `kit.Commands.parse_host_control` decodes plain lines and JSON controls (`pause`, `resume`, `next_tick`, `restart`, `tick`, `settings`, `frame`). `kit.Settings` validates JSON and `key=value` patches and hashes cohort-affecting keys separately from cosmetic themes. `kit.RunEnvelope` emits canonical `records`, `wants`, and total `id.snapshot/v1` payloads while excluding `"pool"` and `"super-backroom-pool"` (`"pool_has_no_score"`) without excluding unrelated apps such as `"pool-chemistry"`.
+- **Zero-dependency simulation snapshots, run/leaderboard graph plans, and theme packs ([id-sim-sdk](../../packages/id-sim-sdk/README.md), [id-graph](../../packages/id-graph/README.md), [id-sprites](../../packages/id-sprites/README.md)).** `id-sim-sdk` is strictly verified `zero-dependency` (`SimSnapshot` adds pure FNV-1a64 checksums and verified `sim1|...` snapshot envelopes). `graph.RunGraph` plans `id.run/v1` headers, frame batches, and `id.leaderboard/v1` claims with pool exclusion. `sprites.Sprites` adds `ThemePack` festival/event slot overrides and slot manifests matched by `resolveThemeManifest` in `packages/id-sprites/web/binding.mjs`.
+- **Five-host compatibility matrix & unified discovery.** Run `python3 -I scripts/roc-kit.py matrix --verify --json` from `pkgs/id` to evaluate every `app.toml` across `web`, `world`, `stdio`, `native`, and `android`, keeping `evidence_basis = "manifest-declaration"` strictly separated from historical task observations in [app-receipts.toml](../reference/app-receipts.toml). Launchpad's `GET /try/store/api?discovery=1` (`pkgs/id-explorer/src/store.mjs`) projects the same 5-host capability and run/leaderboard metadata from `src/packaged.json` and checked-in manifest/Roc inspections—including `roc-world`-only apps (`eights`, `harbor-hex`), JS/DO web apps, and `"pool_has_no_score"` exclusions (by `id` or `name`)—without changing the default `GET /try/store/api` `listings` contract.
 
 ## What changes as the app matures?
 

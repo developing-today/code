@@ -72,6 +72,103 @@ BitBoard := { mask : U64 }.{
         union(step(board, Direction.South), step(board, Direction.West)),
     )
 
+    ## The four cardinal and four diagonal neighbor cells. Uses the
+    ## same no-wrap boundaries as step. Does not enforce obstacle or
+    ## corner-cutting rules; the existing searches remain cardinal.
+    neighbors_eight : BitBoard -> BitBoard
+    neighbors_eight = |board| {
+        horizontal = union(step(board, Direction.East), step(board, Direction.West))
+        union(neighbors(board), union(step(horizontal, Direction.North), step(horizontal, Direction.South)))
+    }
+
+    ## Every passable cell within the supplied number of cardinal moves
+    ## from a passable seed (including the seeds at distance zero).
+    ## The search stops when no new cell is found, so even U64.max cannot
+    ## cause more than 64 board expansions. Blocked seeds are ignored.
+    reachable_within : BitBoard, BitBoard, U64 -> BitBoard
+    reachable_within = |seeds, passable, moves| {
+        start = intersect(seeds, passable)
+        expand(start, start, passable, moves)
+    }
+
+    ## First cardinal distance from any passable seed to any passable target.
+    ## A seed overlapping a passable target has distance zero. No wrap.
+    shortest_steps : BitBoard, BitBoard, BitBoard -> Try(U64, [Unreachable])
+    shortest_steps = |seeds, destinations, passable| {
+        match shortest_goals(seeds, destinations, passable) {
+            Ok(hit) => Ok(hit.steps)
+            Err(Unreachable) => Err(Unreachable)
+        }
+    }
+
+    ## Return the distance and all passable destinations at that distance.
+    ## Blocked seeds and goals are ignored. Equal nearest goals stay tied.
+    shortest_goals : BitBoard, BitBoard, BitBoard -> Try({ steps : U64, cells : BitBoard }, [Unreachable])
+    shortest_goals = |seeds, destinations, passable| {
+        start = intersect(seeds, passable)
+        goal = intersect(destinations, passable)
+        if goal.mask == 0 { Err(Unreachable) }
+        else { first_hit(start, start, goal, passable, 0) }
+    }
+
+    ## Return every passable cardinal first move on a shortest route to
+    ## any passable destination. If already at a goal, no move is needed.
+    ## Reverse search admits every tie without picking a direction for the caller.
+    shortest_first_moves : U64, BitBoard, BitBoard -> Try(BitBoard, [Outside, Unreachable])
+    shortest_first_moves = |at, destinations, passable| match shortest_route(at, destinations, passable) {
+        Err(Outside) => Err(Outside)
+        Err(Unreachable) => Err(Unreachable)
+        Ok(route) => Ok(route.first_moves)
+    }
+
+    ## Distance and every optimal first move from one reverse search.
+    ## At a passable goal, distance is zero and the move mask is empty.
+    shortest_route : U64, BitBoard, BitBoard -> Try({ steps : U64, first_moves : BitBoard }, [Outside, Unreachable])
+    shortest_route = |at, destinations, passable| match insert(empty, at) {
+        Err(Outside) => Err(Outside)
+        Ok(start) => {
+            goal = intersect(destinations, passable)
+            if (intersect(start, passable)).mask == 0 or goal.mask == 0 {
+                Err(Unreachable)
+            } else if (intersect(start, goal)).mask != 0 {
+                Ok({ steps: 0, first_moves: empty })
+            } else {
+                candidates = intersect(neighbors(start), passable)
+                match first_hit(goal, goal, candidates, passable, 0) {
+                    Ok(hit) => Ok({ steps: hit.steps + 1, first_moves: hit.cells })
+                    Err(Unreachable) => Err(Unreachable)
+                }
+            }
+        }
+    }
+
+    first_hit : BitBoard, BitBoard, BitBoard, BitBoard, U64 -> Try({ steps : U64, cells : BitBoard }, [Unreachable])
+    first_hit = |seen, frontier, goal, passable, steps| {
+        hits = intersect(frontier, goal)
+        if frontier.mask == 0 {
+            Err(Unreachable)
+        } else if hits.mask != 0 {
+            Ok({ steps, cells: hits })
+        } else {
+            next = unseen_neighbors(frontier, passable, seen)
+            first_hit(union(seen, next), next, goal, passable, steps + 1)
+        }
+    }
+
+    unseen_neighbors : BitBoard, BitBoard, BitBoard -> BitBoard
+    unseen_neighbors = |frontier, passable, seen|
+        difference(intersect(neighbors(frontier), passable), seen)
+
+    expand : BitBoard, BitBoard, BitBoard, U64 -> BitBoard
+    expand = |seen, frontier, passable, remaining| {
+        if remaining == 0 or frontier.mask == 0 {
+            seen
+        } else {
+            next = unseen_neighbors(frontier, passable, seen)
+            expand(union(seen, next), next, passable, remaining - 1)
+        }
+    }
+
     bit_at : U64 -> Try(U64, [Outside])
     bit_at = |at| {
         # A wrapping integer shift alone would alias slot 64 to slot 0.

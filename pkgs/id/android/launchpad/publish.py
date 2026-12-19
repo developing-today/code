@@ -35,11 +35,21 @@ def require(ok, message):
 
 def api(path, *, optional=False):
     result = subprocess.run(
-        ["gh", "api", f"repos/{REPO}/{path}"], stdout=subprocess.PIPE, check=False
+        ["gh", "api", f"repos/{REPO}/{path}"], capture_output=True, check=False,
     )
-    if result.returncode and optional and json.loads(result.stdout).get("status") == "404":
-        return None
-    result.check_returncode()
+    if result.returncode:
+        # A parsed 404 response is the one optional miss. Empty or malformed
+        # stdout, and any other API error, must surface the command failure --
+        # not a JSONDecodeError that hides what gh actually said.
+        try:
+            payload = json.loads(result.stdout)
+        except json.JSONDecodeError:
+            payload = None
+        if optional and isinstance(payload, dict) and payload.get("status") in ("404", 404):
+            return None
+        stderr = (result.stderr or b"").decode("utf-8", "replace").strip()
+        detail = stderr.splitlines()[-1] if stderr else "no stderr"
+        raise ValueError(f"gh api {path} failed with exit {result.returncode}: {detail}")
     return json.loads(result.stdout)
 
 

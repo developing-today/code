@@ -59,6 +59,33 @@ public class HostedLinksTest {
         }
     }
 
+    @Test public void incomingPreviewDescribesPublicTargetsWithoutRawQueryOrFragment() {
+        String player = ROOT + "player/?app=checkers";
+        HostedLinks.LinkPreview ready = HostedLinks.previewIncoming(player + "&token=secret#private");
+        assertNotNull(ready);
+        assertEquals(player, ready.url());
+        assertEquals(Catalog.ORIGIN, ready.origin());
+        assertEquals("App: checkers", ready.targetLabel());
+
+        HostedLinks.LinkPreview compact = HostedLinks.previewIncoming("id:app/checkers?ns=team");
+        assertNotNull(compact);
+        assertEquals(HostedLinks.incoming("id:app/checkers?ns=team"), compact.url());
+        assertEquals(Catalog.ORIGIN, compact.origin());
+        assertFalse(compact.targetLabel().contains("ns=team"));
+
+        HostedLinks.LinkPreview directory = HostedLinks.previewIncoming(ROOT + "graph/?pack=" + NODE);
+        assertNotNull(directory);
+        assertEquals("Launchpad page: /try/graph/", directory.targetLabel());
+    }
+
+    @Test public void incomingPreviewDoesNotTurnAnExternalOrAccountLinkIntoAnAction() {
+        for (String blocked : Arrays.asList("https://example.test/try/store/",
+                Catalog.STORE + "?android=" + DIGEST, Catalog.STORE + "?pair=1",
+                Catalog.STORE + "?native-google=1", "id:x?token=secret")) {
+            assertNull(blocked, HostedLinks.previewIncoming(blocked));
+        }
+    }
+
     @Test public void exportedLinksCannotInitiateAccountActionsOrReachOtherOrigins() {
         // The manifest filters ordinary browser clicks. Explicit intents bypass those filters.
         for (String invalid : Arrays.asList(null, "intent://example.org/try/",
@@ -188,5 +215,22 @@ public class HostedLinksTest {
         assertEquals(ROOT + "#unit-price", HostedLinks.share(ROOT + "?account=1#unit-price"));
         assertEquals(Catalog.STORE, HostedLinks.share(Catalog.STORE + "?id=one&id=two"));
         assertNull(HostedLinks.share("https://example.org/try/store/?id=chess"));
+    }
+
+    @Test public void irohRelayPingAllowsOnlyKnownRelaysFromHostedPages() {
+        String hosted = Catalog.ORIGIN + "/try/player/?app=irc";
+        for (String relay : new String[]{
+                "https://use1-1.relay.n0.iroh.link/ping",
+                "https://usw1-1.relay.n0.iroh.link/ping",
+                "https://euc1-1.relay.n0.iroh.link/ping",
+                "https://aps1-1.relay.n0.iroh.link/ping"
+        }) {
+            assertTrue(relay, HostedLinks.irohRelayPing(hosted, relay));
+            assertFalse(relay, HostedLinks.irohRelayPing("https://example.org/", relay));
+            assertFalse(relay, HostedLinks.irohRelayPing(Catalog.STORE + "?android=" + DIGEST, relay));
+        }
+        assertFalse(HostedLinks.irohRelayPing(hosted, "http://use1-1.relay.n0.iroh.link/ping"));
+        assertFalse(HostedLinks.irohRelayPing(hosted, "https://use1-1.relay.n0.iroh.link/other"));
+        assertFalse(HostedLinks.irohRelayPing(hosted, "https://evil.example/ping"));
     }
 }

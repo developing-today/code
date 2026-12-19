@@ -2416,8 +2416,7 @@ mod tests {
 
         // Oracle: a durable terminal tombstone removes the name from scoped
         // discovery while retaining the journal for audit/retention.
-        record_world_tombstone(&scoped.join("ours"), "ours", Some("eu"), 1_700_000_100)
-            .unwrap();
+        record_world_tombstone(&scoped.join("ours"), "ours", Some("eu"), 1_700_000_100).unwrap();
         assert!(!world_visible(root.path(), "ours", Some("eu")));
         assert!(visible_worlds(root.path(), Some("eu")).is_empty());
 
@@ -3028,6 +3027,47 @@ mod tests {
     }
 
     #[test]
+    fn serve_group_warnings_isolate_churn_for_a_device_shared_by_two_groups() {
+        use id_events::groups::Role;
+
+        let dir = serve_test_dir("churn-two-groups");
+        let path = dir.join(GROUPS_FILE_NAME);
+        let group_a = group_log_with_members(&dir, 2);
+        let group_b = group_log_with_members(&dir, 3);
+        assert_ne!(group_a, group_b);
+        let author: GroupKey = [1; 32];
+        let device: GroupKey = [200; 32];
+        let mut log = GroupLog::open(&path).unwrap();
+        let mut watcher = GroupWarningWatcher::new();
+
+        for group in [group_a, group_b] {
+            log.device_add(author, group, device, Role::Read).unwrap();
+        }
+        assert!(evaluate_group_warnings(&mut watcher, &path, 1_000).is_empty());
+
+        for (i, group) in [group_a, group_b, group_a, group_b, group_a, group_b]
+            .into_iter()
+            .enumerate()
+        {
+            log.device_revoke(author, group, device).unwrap();
+            log.device_add(author, group, device, Role::Read).unwrap();
+            let fired = evaluate_group_warnings(&mut watcher, &path, 1_001 + i as u64);
+            assert!(fired.is_empty(), "re-adds leaked across groups: {fired:?}");
+        }
+
+        for (i, group) in [group_b, group_a].into_iter().enumerate() {
+            log.device_revoke(author, group, device).unwrap();
+            log.device_add(author, group, device, Role::Read).unwrap();
+            let fired = evaluate_group_warnings(&mut watcher, &path, 1_010 + i as u64);
+            assert_eq!(fired.len(), 1);
+            assert_eq!(fired[0].0, group);
+            assert!(matches!(fired[0].1, Warning::Churn { readds: 4 }));
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn serve_group_warnings_discard_readd_counts_when_log_shrinks() {
         use id_events::groups::Role;
 
@@ -3059,7 +3099,10 @@ mod tests {
             log.device_add(author, group, device, Role::Read).unwrap();
             let fired = evaluate_group_warnings(&mut watcher, &path, 1_003 + cycle);
             if cycle < 3 {
-                assert!(fired.is_empty(), "discarded history counted after restore: {fired:?}");
+                assert!(
+                    fired.is_empty(),
+                    "discarded history counted after restore: {fired:?}"
+                );
             } else {
                 assert_eq!(fired, vec![(group, Warning::Churn { readds: 4 })]);
             }

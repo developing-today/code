@@ -1,4 +1,4 @@
-# Verification + artifact publishing for the Roc space-invaders game
+# Verification + artifact publishing for selected Roc games
 # (#14939, slice 5 of #14861).
 #
 # Builds the game to wasm with the pinned Roc toolchain (the pkgs/id
@@ -158,6 +158,18 @@ jobs:
       - name: Build Slipstream Sleds stdio host
         run: nix develop ./pkgs/id --command bash pkgs/id/apps/slipstream-sleds/stdio/build.sh
 
+      - name: Tower Control game tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/atc-sequencing/program/main.roc
+
+      - name: Build Tower Control world host
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/atc-sequencing/program/build.sh
+
+      - name: Build Tower Control WebAssembly host
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/atc-sequencing/web/build.sh
+
+      - name: Build Tower Control stdio host
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/atc-sequencing/stdio/build.sh
+
       - name: Playability smoke — drive the built module
         run: bash pkgs/id/apps/space-invaders/smoke/smoke.sh pkgs/id/apps/space-invaders/program/space-invaders.wasm
 
@@ -177,6 +189,62 @@ jobs:
         with:
           name: space-invaders-${{ github.sha }}
           path: pkgs/id/apps/space-invaders
+          if-no-files-found: error
+
+  galley-rush:
+    name: "Galley Rush build + model tests + host checks"
+    needs: [artifact-source]
+    if: ${{ needs.artifact-source.outputs.reuse != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+        with:
+          extra-conf: |
+            accept-flake-config = true
+            fallback = true
+
+      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+        continue-on-error: true
+        with:
+          use-flakehub: false
+          use-gha-cache: true
+
+      - name: Roc module tests
+        run: nix develop ./pkgs/id --command bash pkgs/id/scripts/roc-test.sh
+
+      - name: Galley Rush executable model oracles
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/galley-rush/program/main.roc
+
+      - name: Build the ID world module
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/galley-rush/program/build.sh
+
+      - name: Build the browser WASM module
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/galley-rush/web/build.sh
+
+      - name: Build the line-oriented host
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/galley-rush/stdio/build.sh
+
+      - name: Record bundle checksums
+        run: |
+          {
+            echo "## Galley Rush"
+            echo ""
+            for wasm in pkgs/id/apps/galley-rush/program/galley-rush.wasm pkgs/id/apps/galley-rush/web/galley-rush-web.wasm; do
+              size=$(stat -c%s "$wasm")
+              sha=$(sha256sum "$wasm" | cut -d' ' -f1)
+              echo "- \`$wasm\` (${size} bytes, sha256 \`${sha}\`)"
+            done
+            echo "- \`pkgs/id/apps/galley-rush/stdio/galley-rush-stdio\` built for x64musl"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish the Galley Rush bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: galley-rush-${{ github.sha }}
+          path: pkgs/id/apps/galley-rush
           if-no-files-found: error
 
   board-games:
@@ -203,6 +271,9 @@ jobs:
       - name: Checkers tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/checkers/program/main.roc
 
+      - name: Harbor Hex tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/harbor-hex/program/main.roc
+
       - name: Chess tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/chess/program/main.roc
 
@@ -211,6 +282,9 @@ jobs:
 
       - name: Connect Four tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/connect-four/program/main.roc
+
+      - name: Word Search tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/word-search/program/main.roc
 
       - name: Reversi tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/reversi/program/main.roc
@@ -248,6 +322,9 @@ jobs:
       - name: Patience tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/patience/program/main.roc
 
+      - name: Crazy Eights tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/eights/program/main.roc
+
       - name: Basalt Borough game tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/basalt-borough/game/main.roc
 
@@ -265,6 +342,21 @@ jobs:
 
       - name: Build Connect Four to wasm (pinned Roc toolchain)
         run: nix develop ./pkgs/id --command bash pkgs/id/apps/connect-four/program/build.sh
+
+      - name: Build Word Search to wasm
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/word-search/program/build.sh
+
+      - name: Build Word Search web adapter
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/word-search/web/build.sh
+
+      - name: Word Search web record check
+        run: node pkgs/id/apps/word-search/test-web.mjs
+
+      - name: Word Search browser record check
+        run: nix develop ./pkgs/id --command bash -c 'set -euo pipefail; cd pkgs/id/e2e; bun install --frozen-lockfile; cd ../../..; node pkgs/id/apps/word-search/test-browser.mjs'
+
+      - name: Build Word Search stdio adapter
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/word-search/stdio/build.sh
 
       - name: Build Reversi to wasm (pinned Roc toolchain)
         run: nix develop ./pkgs/id --command bash pkgs/id/apps/reversi/program/build.sh
@@ -301,6 +393,9 @@ jobs:
 
       - name: Build Patience to wasm (pinned Roc toolchain)
         run: nix develop ./pkgs/id --command bash pkgs/id/apps/patience/program/build.sh
+
+      - name: Build Crazy Eights to wasm (pinned Roc toolchain)
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/eights/program/build.sh
 
       - name: Record the modules in the job summary
         run: |

@@ -162,6 +162,32 @@ final class HostedLinks {
         }
     }
 
+    record LinkPreview(String url, String origin, String targetLabel) {}
+
+    // The preview is model-only. Do not display caller query values, raw
+    // fragments or account tickets, and do not admit origins incoming() rejects.
+    static LinkPreview previewIncoming(String value) {
+        String url = incoming(value);
+        if (url == null) return null;
+        if (url.startsWith(OPEN)) {
+            return new LinkPreview(url, Catalog.ORIGIN, "Compact ID (opens the Store confirmation page)");
+        }
+        URI uri = URI.create(url);
+        String path = uri.getRawPath();
+        if (player(url)) {
+            try {
+                Map<String, String> query = Catalog.parameters(uri);
+                String app = query == null ? null : query.get("app");
+                if (Catalog.validId(app)) {
+                    return new LinkPreview(url, Catalog.ORIGIN, "App: " + app);
+                }
+            } catch (IOException | IllegalArgumentException invalid) {
+                return null;
+            }
+        }
+        return new LinkPreview(url, Catalog.ORIGIN, "Launchpad page: " + path);
+    }
+
     // Rebuild only publicly addressable destinations. Account state, searches,
     // credentials, invitations, Iroh targets and private fragments stay out.
     static String share(String value) {
@@ -221,5 +247,26 @@ final class HostedLinks {
         } catch (IOException | IllegalArgumentException invalid) {
             return base;
         }
+    }
+
+    /** Exact public Iroh relay latency ping endpoints allowed from hosted Launchpad pages. */
+    static boolean irohRelayPing(String currentUrl, String requestUrl) {
+        if (!page(currentUrl) || handoff(currentUrl) || requestUrl == null) return false;
+        URI uri;
+        try {
+            uri = URI.create(requestUrl);
+        } catch (IllegalArgumentException invalid) {
+            return false;
+        }
+        if (!"https".equals(uri.getScheme())) return false;
+        String host = uri.getHost();
+        if (host == null) return false;
+        if (!("use1-1.relay.n0.iroh.link".equals(host)
+                || "usw1-1.relay.n0.iroh.link".equals(host)
+                || "euc1-1.relay.n0.iroh.link".equals(host)
+                || "aps1-1.relay.n0.iroh.link".equals(host))) {
+            return false;
+        }
+        return "/ping".equals(uri.getRawPath());
     }
 }

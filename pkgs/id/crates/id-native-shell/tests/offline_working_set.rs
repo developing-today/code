@@ -138,7 +138,11 @@ fn native_readback_requires_exact_utf8_value_at_the_byte_limit() {
     assert_eq!(ready.ready_objects, 1);
     assert_eq!(ready.ready_bytes, request.max_bytes);
     assert_eq!(ready.items[0].status, Status::Ready);
-    assert!(ready.items[1..].iter().all(|item| item.status == Status::Missing));
+    assert!(
+        ready.items[1..]
+            .iter()
+            .all(|item| item.status == Status::Missing)
+    );
 
     let stale_value = serde_json::Value::String("ö".repeat((request.max_bytes - 2) / 2));
     let stale = BTreeMap::from([(id.clone(), stale_value)]);
@@ -147,8 +151,7 @@ fn native_readback_requires_exact_utf8_value_at_the_byte_limit() {
     assert_eq!(not_ready.items[0].status, Status::Missing);
     assert_eq!(not_ready.ready_bytes, 0);
 
-    let oversized_value =
-        serde_json::Value::String("é".repeat((request.max_bytes - 2) / 2) + "a");
+    let oversized_value = serde_json::Value::String("é".repeat((request.max_bytes - 2) / 2) + "a");
     let oversized = BTreeMap::from([(id, oversized_value)]);
     let facts =
         observations_from_selected_response(&request, &selection, &oversized, &oversized).unwrap();
@@ -227,25 +230,41 @@ fn offline_reconnect_requires_a_new_grant_and_matching_readback() {
     };
 
     let initial = inspect(SelectedStatus::Granted, &old, &old);
-    assert_eq!(plan(&request, &initial, false).unwrap().items[0].status, Status::Ready);
+    assert_eq!(
+        plan(&request, &initial, false).unwrap().items[0].status,
+        Status::Ready
+    );
     let disconnected = plan(&request, &initial, true).unwrap();
     assert_eq!(disconnected.items[0].status, Status::OfflineUnverified);
-    assert_eq!((disconnected.ready_objects, disconnected.ready_bytes), (0, 0));
+    assert_eq!(
+        (disconnected.ready_objects, disconnected.ready_bytes),
+        (0, 0)
+    );
 
     let denied_records = BTreeMap::new();
     let denied = inspect(SelectedStatus::Denied, &denied_records, &old);
     let denied_plan = plan(&request, &denied, false).unwrap();
     assert_eq!(denied_plan.items[0].status, Status::Denied);
     assert_eq!((denied_plan.ready_objects, denied_plan.ready_bytes), (0, 0));
-    assert!(!serde_json::to_string(&denied_plan).unwrap().contains("old fixture"));
+    assert!(
+        !serde_json::to_string(&denied_plan)
+            .unwrap()
+            .contains("old fixture")
+    );
 
     let stale = inspect(SelectedStatus::Granted, &new, &old);
-    assert_eq!(plan(&request, &stale, false).unwrap().items[0].status, Status::Missing);
+    assert_eq!(
+        plan(&request, &stale, false).unwrap().items[0].status,
+        Status::Missing
+    );
     let refreshed = inspect(SelectedStatus::Granted, &new, &new);
     let restored = plan(&request, &refreshed, false).unwrap();
     assert_eq!(restored.items[0].status, Status::Ready);
     assert_eq!(restored.ready_objects, 1);
-    assert_eq!(restored.ready_bytes, serde_json::to_vec(&new[&id]).unwrap().len());
+    assert_eq!(
+        restored.ready_bytes,
+        serde_json::to_vec(&new[&id]).unwrap().len()
+    );
 }
 
 #[test]
@@ -281,8 +300,17 @@ fn absent_and_overbudget_records_do_not_consume_later_slots() {
         observations_from_selected_response(&request, &selection, &saved, &saved).unwrap();
     let ready = plan(&request, &observations, false).unwrap();
     assert_eq!(
-        ready.items.iter().map(|item| item.status.clone()).collect::<Vec<_>>(),
-        [Status::Missing, Status::OverBudget, Status::Ready, Status::OverBudget]
+        ready
+            .items
+            .iter()
+            .map(|item| item.status.clone())
+            .collect::<Vec<_>>(),
+        [
+            Status::Missing,
+            Status::OverBudget,
+            Status::Ready,
+            Status::OverBudget
+        ]
     );
     assert_eq!((ready.ready_objects, ready.ready_bytes), (1, 4));
 }
@@ -304,4 +332,82 @@ fn offline_presence_matches_the_shared_cross_client_fixture() {
     let offline = plan_offline_presence(&fixture.request, &saved).unwrap();
     assert_eq!(offline, expected);
     assert_eq!((offline.ready_objects, offline.ready_bytes), (0, 0));
+}
+
+#[test]
+fn offline_presence_follows_request_order_not_readback_order() {
+    use id_native_shell::offline_working_set::Status;
+
+    let request = Request {
+        ids: ["z-first", "m-missing", "a-last"]
+            .map(str::to_owned)
+            .to_vec(),
+        max_objects: 0,
+        max_bytes: 0,
+    };
+    let forward = ["z-first", "a-last"].map(str::to_owned);
+    let reverse = ["a-last", "z-first"].map(str::to_owned);
+
+    let expected = plan_offline_presence(&request, &forward).unwrap();
+    let reordered = plan_offline_presence(&request, &reverse).unwrap();
+    assert_eq!(reordered, expected);
+    assert_eq!(reordered.requested_objects, 3);
+    assert_eq!((reordered.ready_objects, reordered.ready_bytes), (0, 0));
+    assert_eq!(
+        reordered
+            .items
+            .iter()
+            .map(|item| (item.id.as_str(), item.status.clone()))
+            .collect::<Vec<_>>(),
+        [
+            ("z-first", Status::OfflineUnverified),
+            ("m-missing", Status::Missing),
+            ("a-last", Status::OfflineUnverified),
+        ]
+    );
+}
+
+#[test]
+fn offline_readback_rejects_duplicates_and_out_of_scope_ids() {
+    let request = Request {
+        ids: ["one", "two", "three"].map(str::to_owned).to_vec(),
+        max_objects: 3,
+        max_bytes: 64,
+    };
+    for invalid in [["one", "one"], ["one", "unselected"]] {
+        let readback = invalid.map(str::to_owned);
+        assert!(plan_offline_presence(&request, &readback).is_err());
+    }
+}
+
+#[test]
+fn explicit_zero_native_budgets_preserve_nonbudget_statuses() {
+    use id_native_shell::offline_working_set::Status;
+    use std::collections::BTreeMap;
+
+    let ids = ["saved", "missing", "denied"].map(str::to_owned).to_vec();
+    let selection: Vec<_> = ids
+        .iter()
+        .cloned()
+        .zip([SelectedStatus::Granted, SelectedStatus::Missing, SelectedStatus::Denied])
+        .map(|(id, status)| SelectedOutcome { id, status })
+        .collect();
+    let live = BTreeMap::from([("saved".to_owned(), serde_json::json!("é"))]);
+    let mut saved = live.clone();
+    saved.insert("denied".to_owned(), serde_json::json!("old local content"));
+
+    for (max_objects, max_bytes, first, totals) in [
+        (0, 4, Status::OverBudget, (0, 0)),
+        (1, 0, Status::OverBudget, (0, 0)),
+        (0, 0, Status::OverBudget, (0, 0)),
+        (1, 4, Status::Ready, (1, 4)),
+    ] {
+        let request = Request { ids: ids.clone(), max_objects, max_bytes };
+        let observations =
+            observations_from_selected_response(&request, &selection, &live, &saved).unwrap();
+        let result = plan(&request, &observations, false).unwrap();
+        assert_eq!((result.ready_objects, result.ready_bytes), totals);
+        let statuses: Vec<_> = result.items.iter().map(|item| item.status.clone()).collect();
+        assert_eq!(statuses, [first, Status::Missing, Status::Denied]);
+    }
 }

@@ -1,5 +1,5 @@
 use idp_provider::capnproto_limits_lint::{
-    lint, CapnProtoRule, ReaderSnapshot, DEFAULT_TRAVERSAL_LIMIT_WORDS,
+    CapnProtoRule, DEFAULT_TRAVERSAL_LIMIT_WORDS, ReaderSnapshot, lint,
 };
 
 fn r(path: &str, trav: Option<u64>, nest: Option<u32>, aligned: bool) -> ReaderSnapshot {

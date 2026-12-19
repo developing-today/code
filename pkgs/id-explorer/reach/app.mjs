@@ -1,3 +1,4 @@
+import "./surf-records.mjs";
 import {sprint,hz,sprintTarget,ghost,countLights,nextGate,steerTo} from "./sprint.mjs";
 import {mountSurf} from "./surf.mjs";
 import {mountRescue} from "./rescue.mjs";
@@ -413,6 +414,11 @@ const deepLink = new URLSearchParams(location.hash.slice(1));
 const ocean = location.hash==="#free" || meeting(location.hash) || validTicket(deepLink.get("invite"));
 const tactical=location.hash==="#rescue";
 const live=!tactical&&!ocean;
+if (new URLSearchParams(location.search).get("cabinet")==="1") {
+  document.body.dataset.cabinet="1";
+  const saves=$("id-save-status");
+  if (live && saves) $("surf").append(saves);
+}
 $("surf").hidden=!live;
 $("rescue").hidden=!tactical;
 $("sailing").hidden=!ocean;

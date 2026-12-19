@@ -56,6 +56,7 @@ mod explore;
 pub mod gallery;
 mod groups;
 mod home;
+pub mod idempotency;
 mod identity;
 mod login_http;
 mod markdown;
@@ -70,6 +71,7 @@ pub mod sessions;
 mod tags_ws;
 mod templates;
 mod transport_ad;
+mod world_locks;
 pub mod world_ws;
 pub mod wss_https;
 

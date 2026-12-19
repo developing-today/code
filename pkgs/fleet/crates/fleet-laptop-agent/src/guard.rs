@@ -144,7 +144,10 @@ mod tests {
         std::fs::create_dir_all(primary.join(".git")).unwrap();
         std::fs::create_dir_all(&subdirectory).unwrap();
 
-        assert!(is_primary_checkout(&primary), "oracle: primary root is refused");
+        assert!(
+            is_primary_checkout(&primary),
+            "oracle: primary root is refused"
+        );
         assert!(
             is_primary_checkout(&subdirectory),
             "oracle: a path below the primary root resolves to that primary checkout"
@@ -184,8 +187,14 @@ mod tests {
         std::fs::create_dir_all(&subdirectory).unwrap();
         std::fs::write(worktree.join(".git"), "gitdir: /elsewhere").unwrap();
 
-        assert!(is_primary_checkout(&primary), "oracle: enclosing primary checkout is detected");
-        assert!(!is_primary_checkout(&worktree), "oracle: linked worktree is allowed");
+        assert!(
+            is_primary_checkout(&primary),
+            "oracle: enclosing primary checkout is detected"
+        );
+        assert!(
+            !is_primary_checkout(&worktree),
+            "oracle: linked worktree is allowed"
+        );
         assert!(
             !is_primary_checkout(&subdirectory),
             "oracle: linked-worktree subdirectory remains allowed"

@@ -11,4 +11,5 @@ export class PublicLaunchpad extends Catalog {
   gardenModule = garden;
 }
 
+export { SuperWorld } from "../super/world.mjs";
 export default launchpad;
