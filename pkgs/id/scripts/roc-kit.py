@@ -78,6 +78,8 @@ def parse_args(argv=None):
     listing = commands.add_parser("list", help="search modules and signatures", allow_abbrev=False)
     listing.add_argument("query", nargs="*", help="module, signature or qualified member")
     listing.add_argument("--all", action="store_true", help="include source-only packages outside the portable kit")
+    listing.add_argument("--package", type=nonempty_slug,
+                         help="limit lookup to an exact package name such as id-runtime")
     listing.add_argument("--json", action="store_true")
     listing.add_argument("--matched-signatures", action="store_true",
                          help="with --json, include only signatures matched by the query")
