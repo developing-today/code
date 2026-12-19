@@ -3,8 +3,8 @@
 - **Story**: `Refs #21513` (`Refs #18437`, `Refs #20785`)
 - **Batch / Cells**: `21513-b380` / `H502-H504` (Track H)
 - **Primary Sources**:
-  - PostgreSQL Documentation, *Section 32.17: The Connection Service File*: https://www.postgresql.org/docs/current/libpq-pgservice.html
-  - PostgreSQL Documentation, *Section 32.15: Environment Variables*: https://www.postgresql.org/docs/current/libpq-envars.html
+  - PostgreSQL Documentation, _Section 32.17: The Connection Service File_: https://www.postgresql.org/docs/current/libpq-pgservice.html
+  - PostgreSQL Documentation, _Section 32.15: Environment Variables_: https://www.postgresql.org/docs/current/libpq-envars.html
 
 ## 1. File Format and Lookup Locations
 

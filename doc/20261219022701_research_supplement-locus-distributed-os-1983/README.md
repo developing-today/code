@@ -2,7 +2,7 @@
 
 - **Batch**: `21513-b374` (`code-producer-seat`)
 - **Refs**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: B. Walker, G. Popek, R. English, C. Kline, & G. Thiel, *The LOCUS Distributed Operating System*, Proceedings of the 9th ACM Symposium on Operating Systems Principles (SOSP 1983), pp. 49-70, https://www.cs.princeton.edu/courses/archive/fall03/cs518/papers/locus.pdf
+- **Primary Source**: B. Walker, G. Popek, R. English, C. Kline, & G. Thiel, _The LOCUS Distributed Operating System_, Proceedings of the 9th ACM Symposium on Operating Systems Principles (SOSP 1983), pp. 49-70, https://www.cs.princeton.edu/courses/archive/fall03/cs518/papers/locus.pdf
 
 ## 1. Network Transparency and Single-Tree Unix Naming
 
@@ -16,11 +16,11 @@ Built at UCLA and deployed operationally across 17 VAX-11/750 machines over Ethe
 
 LOCUS separates every file operation (`open`, `create`, `read`, `write`, `commit`, `close`, `unlink`) across three logical site roles:
 
-| Role | Responsibility |
-| --- | --- |
-| **US (Using Site)** | Hosts the client process; operates strictly on logical pages rather than raw disk blocks. |
+| Role                                   | Responsibility                                                                                                                         |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| **US (Using Site)**                    | Hosts the client process; operates strictly on logical pages rather than raw disk blocks.                                              |
 | **CSS (Current Synchronization Site)** | Coordinates all `open` requests for a file group, enforcing synchronization policy and selecting the most efficient available replica. |
-| **SS (Storage Site)** | Holds a physical copy of the file and commits updates via shadow pages. |
+| **SS (Storage Site)**                  | Holds a physical copy of the file and commits updates via shadow pages.                                                                |
 
 ### Key Storage & Availability Mechanisms
 

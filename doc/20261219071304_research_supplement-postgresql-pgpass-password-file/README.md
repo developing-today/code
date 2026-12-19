@@ -2,7 +2,7 @@
 
 - Track: Track H (`H508-H510`)
 - Batch: `21513-b384`
-- Primary Source: PostgreSQL Official Documentation, Section 32.16, *The Password File* (`libpq-pgpass.html`).
+- Primary Source: PostgreSQL Official Documentation, Section 32.16, _The Password File_ (`libpq-pgpass.html`).
 - Reference URL: https://www.postgresql.org/docs/current/libpq-pgpass.html
 
 ## 1. Purpose and Security Role

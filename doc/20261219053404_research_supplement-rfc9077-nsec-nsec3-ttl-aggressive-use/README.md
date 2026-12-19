@@ -3,7 +3,7 @@
 - **Story**: `Refs #21513` (`Refs #18437`, `Refs #20785`)
 - **Batch / Cells**: `21513-b381` / `E505-E507` (Track E)
 - **Primary Sources**:
-  - P. van Dijk, *NSEC and NSEC3: TTLs and Aggressive Use*, RFC 9077 (Proposed Standard, July 2021; Updates RFCs 4034, 4035, 5155, and 8198): https://www.rfc-editor.org/info/rfc9077/
+  - P. van Dijk, _NSEC and NSEC3: TTLs and Aggressive Use_, RFC 9077 (Proposed Standard, July 2021; Updates RFCs 4034, 4035, 5155, and 8198): https://www.rfc-editor.org/info/rfc9077/
   - IETF Datatracker (`draft-ietf-dnsop-nsec-ttl-05`): https://datatracker.ietf.org/doc/draft-ietf-dnsop-nsec-ttl/05/
 
 ## 1. The Negative-Caching TTL Mismatch

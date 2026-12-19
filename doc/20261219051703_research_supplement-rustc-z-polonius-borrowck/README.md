@@ -5,7 +5,7 @@
 - **Primary Sources**:
   - Rust Nightly Compiler Docs, `rustc_session::config::Polonius`: https://doc.rust-lang.org/stable/nightly-rustc/rustc_session/config/enum.Polonius.html
   - Rust Nightly Compiler Docs, `rustc_borrowck::polonius`: https://doc.rust-lang.org/stable/nightly-rustc/rustc_borrowck/polonius/index.html
-  - Inside Rust Blog, *Polonius update* (October 6, 2023): https://blog.rust-lang.org/inside-rust/2023/10/06/polonius-update.html
+  - Inside Rust Blog, _Polonius update_ (October 6, 2023): https://blog.rust-lang.org/inside-rust/2023/10/06/polonius-update.html
 
 ## 1. Compiler Flag Modes (`-Z polonius`)
 

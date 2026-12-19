@@ -2,7 +2,7 @@
 
 - Track: Track B (`B508-B510`)
 - Batch: `21513-b383`
-- Primary Source: L. Velvindron, K. Moriarty, and A. Ghedini, *Deprecating MD5 and SHA-1 Signature Hashes in TLS 1.2 and DTLS 1.2*, IETF RFC 9155 (Proposed Standard, December 2021; updates RFC 5246).
+- Primary Source: L. Velvindron, K. Moriarty, and A. Ghedini, _Deprecating MD5 and SHA-1 Signature Hashes in TLS 1.2 and DTLS 1.2_, IETF RFC 9155 (Proposed Standard, December 2021; updates RFC 5246).
 - Reference URL: https://www.rfc-editor.org/info/rfc9155/
 
 ## 1. Scope and Cryptographic Motivation

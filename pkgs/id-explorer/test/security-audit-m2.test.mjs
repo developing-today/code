@@ -215,3 +215,94 @@ test("r2.mjs: ready reservation expires after 2 minutes instead of 30 minutes", 
   assert.equal(row.phase, "ready");
   assert.equal(row.expires, t0 + 2 * 60_000);
 });
+
+test("Wave 20: queues.mjs checks runs_public authority and run-evidence.mjs separates quarantine prefix", async () => {
+  const { createDefaultQueueHandlers } = await import("../src/queues.mjs");
+  const { digest, evidencePath, evidenceResponse, runServices } = await import("../src/run-evidence.mjs");
+
+  // queues.mjs authoritative runs_public check
+  const db = new DatabaseSync(":memory:");
+  db.exec("CREATE TABLE runs_public (run_id TEXT PRIMARY KEY, owner TEXT, app_id TEXT, trust TEXT, score REAL)");
+  db.prepare("INSERT INTO runs_public VALUES (?, ?, ?, ?, ?)").run("run_auth_001", alice, "bricks", "verified", 120);
+  db.prepare("INSERT INTO runs_public VALUES (?, ?, ?, ?, ?)").run("run_fake_002", alice, "bricks", "unverified", 999);
+  const graph = {
+    exec: async (sql) => db.exec(sql),
+    prepare: (sql) => {
+      const make = (args) => ({
+        first: async () => db.prepare(sql).get(...args) ?? null,
+        run: async () => ({ meta: { changes: db.prepare(sql).run(...args).changes } }),
+      });
+      return { ...make([]), bind: (...args) => make(args) };
+    },
+  };
+  const handlers = createDefaultQueueHandlers({ GRAPH: graph });
+
+  const tampered = await handlers.leaderboard_materialization(
+    { appId: "bricks", runId: "run_auth_001", owner: alice, board: "main", score: 99999, trust: "verified" },
+    { nowMs: 1000 },
+  );
+  assert.equal(tampered.reason, "authoritative_run_mismatch");
+
+  const unverified = await handlers.leaderboard_materialization(
+    { appId: "bricks", runId: "run_fake_002", owner: alice, board: "main", score: 999, trust: "verified" },
+    { nowMs: 1000 },
+  );
+  assert.equal(unverified.reason, "authoritative_run_mismatch");
+
+  const missing = await handlers.leaderboard_materialization(
+    {
+      appId: "bricks",
+      runId: "run_missing_03",
+      owner: alice,
+      board: "main",
+      score: 50,
+      trust: "verified",
+      requireAuthoritativeRun: true,
+    },
+    { nowMs: 1000 },
+  );
+  assert.equal(missing.reason, "authoritative_run_missing");
+
+  const ok = await handlers.leaderboard_materialization(
+    { appId: "bricks", runId: "run_auth_001", owner: alice, board: "main", score: 120, trust: "verified" },
+    { nowMs: 1000 },
+  );
+  assert.equal(ok.materialized, true);
+
+  // run-evidence.mjs stores untrusted deposits under replay-objects/v1/quarantine/
+  const secrets = new Map();
+  const blobs = new Map();
+  const storage = { get: (k) => secrets.get(k), put: (k, v) => secrets.set(k, v), transaction: (cb) => cb(storage) };
+  const bucket = {
+    put: (k, b, o) => { if (!blobs.has(k)) blobs.set(k, { key: k, bytes: b, customMetadata: o.customMetadata }); },
+    get: (k) => (blobs.has(k) ? new Response(blobs.get(k).bytes) : null),
+    list: ({ prefix: p }) => ({ objects: [...blobs.values()].filter((o) => o.key.startsWith(p)), truncated: false }),
+  };
+  const issuer = "https://example.org";
+  const env = { PACKAGES: bucket, ...runServices(storage, bucket, issuer) };
+  const official = await env.publishRunEvidence({ kind: "run", data: { ok: 1 } });
+  const unsignedBody = JSON.stringify({
+    schema: "id.replay.public/v1",
+    namespace: "public/replays",
+    kind: "run",
+    previous: null,
+    issuer: null,
+    payload: "e30=",
+    signature: null,
+  });
+  const unsignedId = await digest(new TextEncoder().encode(unsignedBody));
+  const putRes = await evidenceResponse(
+    new Request(issuer + evidencePath + unsignedId, {
+      method: "PUT",
+      headers: { origin: issuer, "x-id-viewer": alice, "content-type": "application/json" },
+      body: unsignedBody,
+    }),
+    env,
+    { id: alice, guest: false },
+    () => true,
+  );
+  assert.equal(putRes.status, 200);
+  assert.ok(blobs.has("replay-objects/v1/" + official.id));
+  assert.ok(blobs.has("replay-objects/v1/quarantine/" + unsignedId));
+  assert.ok(!blobs.has("replay-objects/v1/" + unsignedId));
+});

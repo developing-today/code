@@ -3,7 +3,7 @@
 - **Story**: `Refs #21513` (`Refs #18437`, `Refs #20785`)
 - **Batch / Cells**: `21513-b380` / `A505-A507` (Track A)
 - **Primary Sources**:
-  - Dawson R. Engler, M. Frans Kaashoek, and James O'Toole Jr., *Exokernel: An Operating System Architecture for Application-Level Resource Management*, Proceedings of the 15th ACM Symposium on Operating Systems Principles (SOSP '95), December 1995: https://sites.cs.ucsb.edu/~rich/class/cs270/papers/dawson-exokernel.pdf
+  - Dawson R. Engler, M. Frans Kaashoek, and James O'Toole Jr., _Exokernel: An Operating System Architecture for Application-Level Resource Management_, Proceedings of the 15th ACM Symposium on Operating Systems Principles (SOSP '95), December 1995: https://sites.cs.ucsb.edu/~rich/class/cs270/papers/dawson-exokernel.pdf
 
 ## 1. Core Thesis: Separate Protection from Management
 

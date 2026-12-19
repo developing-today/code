@@ -2,7 +2,7 @@
 
 - Track: Track D (`D511-D513`)
 - Batch: `21513-b386`
-- Primary Source: The Rust Reference, *Return expressions* (`[expr.return]`).
+- Primary Source: The Rust Reference, _Return expressions_ (`[expr.return]`).
 - Reference URL: https://doc.rust-lang.org/reference/expressions/return-expr.html
 
 ## 1. Syntax and Evaluation Semantics

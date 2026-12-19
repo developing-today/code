@@ -2,7 +2,7 @@
 
 - **Batch**: `21513-b372` (`code-producer-seat`)
 - **Refs**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: O. Kolkman, W. Mekking, & R. Gieben, *DNSSEC Operational Practices, Version 2*, RFC 6781 (Informational, December 2012), https://www.rfc-editor.org/info/rfc6781/
+- **Primary Source**: O. Kolkman, W. Mekking, & R. Gieben, _DNSSEC Operational Practices, Version 2_, RFC 6781 (Informational, December 2012), https://www.rfc-editor.org/info/rfc6781/
 
 ## 1. Timing Definitions and Cache Propagation
 
@@ -13,10 +13,10 @@ RFC 6781 frames DNSSEC zone operations around strict timing invariants so resolv
 
 ## 2. KSK vs. ZSK Separation and Key Rollover Practice
 
-| Key Role | What It Signs | Parent Interaction on Rollover | Operational Implication |
-| --- | --- | --- | --- |
-| **ZSK** (Zone Signing Key) | All zone RRsets except (or alongside) `DNSKEY`. | **None** (stays self-contained in the child zone). | Permits shorter key effectivity periods and frequent automated rollovers without registrar/parent coordination. |
-| **KSK** (Key Signing Key) | The zone's `DNSKEY` RRset. | **Required** (parent `DS` RRset must be updated in lockstep). | Longer effectivity period; typically generated offline (air-gapped or HSM-backed) to protect the delegation anchor. |
+| Key Role                   | What It Signs                                   | Parent Interaction on Rollover                                | Operational Implication                                                                                             |
+| -------------------------- | ----------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| **ZSK** (Zone Signing Key) | All zone RRsets except (or alongside) `DNSKEY`. | **None** (stays self-contained in the child zone).            | Permits shorter key effectivity periods and frequent automated rollovers without registrar/parent coordination.     |
+| **KSK** (Key Signing Key)  | The zone's `DNSKEY` RRset.                      | **Required** (parent `DS` RRset must be updated in lockstep). | Longer effectivity period; typically generated offline (air-gapped or HSM-backed) to protect the delegation anchor. |
 
 ### KSK Rollover Philosophies (Non-Trust-Anchor)
 

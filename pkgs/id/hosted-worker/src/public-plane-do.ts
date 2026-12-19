@@ -372,9 +372,9 @@ export class PublicPlaneDO {
         return new Response(null, { status: 304, headers });
       }
     }
-    const result = await publication.readPublished(contentId);
+    const result = await publication.readPublishedStream(contentId);
     headers["x-size-bytes"] = String(result.head.sizeBytes);
-    return new Response(result.bytes as BodyInit, {
+    return new Response(result.body as BodyInit, {
       status: 200,
       headers: {
         "content-type": "application/octet-stream",
@@ -431,18 +431,23 @@ export class PublicPlaneDO {
 
   async fetch(req: Request): Promise<Response> {
     await this.ready;
+    const path = new URL(req.url).pathname;
+    if (req.method === "GET" && path.startsWith(`${PATH_PREFIX}read/`)) {
+      try {
+        return await this.read(req, path.slice(`${PATH_PREFIX}read/`.length));
+      } catch (e) {
+        if (e instanceof FailClosed) return json({ error: e.code, message: e.message }, e.status);
+        throw e;
+      }
+    }
     return this.serialized(async () => {
       try {
-        const path = new URL(req.url).pathname;
         if (req.method === "POST" && path === SWEEP_PATH) return await this.gcSweep(req);
         if (req.method === "POST" && path === `${PATH_PREFIX}publish`) return await this.publish(req);
         if (req.method === "POST" && path === `${PATH_PREFIX}unpublish`) return await this.unpublish(req);
         if (req.method === "POST" && path === `${PATH_PREFIX}mint`) return await this.mint(req);
         if (req.method === "POST" && path === `${PATH_PREFIX}cdn-path`) return await this.cdnPath(req);
         if (req.method === "POST" && path === `${PATH_PREFIX}verify-cdn`) return await this.verifyCdn(req);
-        if (req.method === "GET" && path.startsWith(`${PATH_PREFIX}read/`)) {
-          return await this.read(req, path.slice(`${PATH_PREFIX}read/`.length));
-        }
         // Unknown routes fail explicitly, never fall through.
         throw new FailClosed(404, "not_found", "no such publication route");
       } catch (e) {

@@ -273,3 +273,25 @@ test("community social offline DM outbox flushes on ready, drops 4xx, and keeps 
     globalThis.location = prevLoc;
   }
 });
+
+test("store/sw.js bypasses save-session, saves, pair, runs, replay-objects, and player profile/progress", () => {
+  const { listeners } = loadServiceWorker({ online: true });
+  const dynamicPaths = [
+    "/try/store/save-session",
+    "/try/store/saves?kind=app&name=foo",
+    "/try/pair/ws?room=0000",
+    "/try/runs/abc.json",
+    "/try/replay-objects/v1/abc.json",
+    "/try/player/profile",
+    "/try/player/progress",
+  ];
+  for (const path of dynamicPaths) {
+    let intercepted = false;
+    listeners.get("fetch")({
+      request: { method: "GET", url: "https://launchpad.test" + path, mode: "cors", headers: new Headers() },
+      respondWith: () => { intercepted = true; },
+      waitUntil: () => {},
+    });
+    assert.equal(intercepted, false, `Expected ${path} to bypass service worker`);
+  }
+});

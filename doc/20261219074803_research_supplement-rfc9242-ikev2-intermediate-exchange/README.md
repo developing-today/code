@@ -2,14 +2,14 @@
 
 - Track: Track B (`B511-B513`)
 - Batch: `21513-b385`
-- Primary Source: Valery Smyslov, *Intermediate Exchange in the Internet Key Exchange Protocol Version 2 (IKEv2)*, IETF RFC 9242 (Proposed Standard, May 2022).
+- Primary Source: Valery Smyslov, _Intermediate Exchange in the Internet Key Exchange Protocol Version 2 (IKEv2)_, IETF RFC 9242 (Proposed Standard, May 2022).
 - Reference URL: https://www.rfc-editor.org/info/rfc9242/
 
 ## 1. Problem Statement and Protocol Role
 
 In base IKEv2 (RFC 7296), IKE fragmentation (RFC 7383) cannot be used during the initial `IKE_SA_INIT` exchange because `IKE_SA_INIT` is unencrypted. Large payloads required before IKE SA establishment -- notably post-quantum key exchange payloads (RFC 9370, ML-KEM) -- would therefore risk IP-level fragmentation and packet drops.
 
-RFC 9242 defines a generic `IKE_INTERMEDIATE` exchange (IANA Exchange Type `43`) that runs one or more times *between* `IKE_SA_INIT` and `IKE_AUTH`. Because `IKE_INTERMEDIATE` messages carry an Encrypted (`SK`) payload protected by keys derived from `IKE_SA_INIT`, they can leverage standard RFC 7383 IKE fragmentation and are protected against passive eavesdroppers.
+RFC 9242 defines a generic `IKE_INTERMEDIATE` exchange (IANA Exchange Type `43`) that runs one or more times _between_ `IKE_SA_INIT` and `IKE_AUTH`. Because `IKE_INTERMEDIATE` messages carry an Encrypted (`SK`) payload protected by keys derived from `IKE_SA_INIT`, they can leverage standard RFC 7383 IKE fragmentation and are protected against passive eavesdroppers.
 
 ## 2. Negotiation and Keying Progression
 

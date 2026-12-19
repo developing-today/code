@@ -20,6 +20,7 @@ RFC 9053 defines the initial cryptographic algorithm suite for CBOR Object Signi
 ## 3. Mandatory AES-GCM Nonce and Key-Wear Bounds
 
 RFC 9053 specifies strict AES-GCM safety invariants:
+
 1. Every `(key, nonce)` pair MUST be unique per encrypted message.
 2. Total encryptions per key MUST NOT exceed `2^32` (NIST SP 800-38D), with TLS 1.3 (RFC 8446) recommending `2^24.5` messages per key.
 3. Failed decryptions per key should be bounded at `2^36` (following DTLS 1.3, RFC 9147 Section 4.5.3) to trigger key rollover.

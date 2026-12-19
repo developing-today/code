@@ -3,7 +3,7 @@
 - **Story**: `Refs #21513` (`Refs #18437`, `Refs #20785`)
 - **Batch / Cells**: `21513-b377` / `E499-E501` (Track E)
 - **Primary Sources**:
-  - IETF RFC 9210 (BCP 235), *DNS Transport over TCP - Operational Requirements*, J. Kristoff, D. Wessels (March 2022): https://www.rfc-editor.org/info/rfc9210/
+  - IETF RFC 9210 (BCP 235), _DNS Transport over TCP - Operational Requirements_, J. Kristoff, D. Wessels (March 2022): https://www.rfc-editor.org/info/rfc9210/
   - IETF Datatracker Draft Record (`draft-ietf-dnsop-dns-tcp-requirements-15`): https://datatracker.ietf.org/doc/draft-ietf-dnsop-dns-tcp-requirements/15/
 
 ## 1. Scope and Standards Alignment

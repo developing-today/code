@@ -1068,11 +1068,13 @@ func (s *supervisor) pumpStdin(w *connWriter, r io.Reader, stdin *os.File, timeo
 
 // handleTerminate answers a terminate handshake (#9963): it refuses
 // while a daemon is attached (that supervisor is in use, not an
-// orphan), otherwise it closes the listener (unlinking the socket)
-// synchronously before replying, then kills the child so RunSupervisor
-// waits for the child to be reaped and returns. It is
-// the reap mechanism of the adopt-or-reap scan: the scan only sends
-// it to supervisors no configured server maps to.
+// orphan), otherwise it kills and reaps the child synchronously, then
+// closes the listener (unlinking the socket) before replying so
+// callers observing a nil return from TerminateSupervisorSocket or
+// observing the socket disappear immediately see both the child reaped
+// (ESRCH) and the socket gone (#28173). It is the reap mechanism of
+// the adopt-or-reap scan: the scan only sends it to supervisors no
+// configured server maps to.
 func (s *supervisor) handleTerminate(conn net.Conn) {
 	s.mu.Lock()
 	attached := s.attached != nil || s.stdinPumping
@@ -1080,6 +1082,9 @@ func (s *supervisor) handleTerminate(conn net.Conn) {
 	if s.child != nil && s.child.Process != nil {
 		pid = s.child.Process.Pid
 	}
+	child := s.child
+	exited := s.exited
+	waitDone := s.waitDone
 	if !attached {
 		s.closing = true
 	}
@@ -1089,26 +1094,25 @@ func (s *supervisor) handleTerminate(conn net.Conn) {
 		_ = conn.Close()
 		return
 	}
+	// Kill and reap the child BEFORE unlinking the socket and replying:
+	// handleAttach runs synchronously on RunSupervisor's loop, so
+	// callers polling socket removal or awaiting TerminateSupervisorSocket
+	// (e.g. StopSupervisors and TestSameServerTwoScopesGetDistinctSupervisors)
+	// can never observe the socket gone while the child is still alive,
+	// and RunSupervisor will not return until writeReply finishes.
+	if !exited {
+		killChildProcess(child, syscall.SIGTERM, 2*time.Second, waitDone)
+	} else {
+		<-waitDone
+	}
 	// Close the listener (unlinking the socket) synchronously BEFORE
 	// replying so callers observing a nil return from
 	// TerminateSupervisorSocket immediately see the socket gone and can
 	// safely spawn a replacement without racing RunSupervisor's return.
-	// Closing a UnixListener does not close already-accepted conn, and
-	// RunSupervisor still blocks on <-s.waitDone until killChild reaps
-	// the child.
+	// Closing a UnixListener does not close already-accepted conn.
 	s.closeListener()
 	_ = writeReply(conn, supervisorReply{Version: SupervisorProtocolVersion, PID: pid})
 	_ = conn.Close()
-	go func() {
-		s.mu.Lock()
-		child := s.child
-		exited := s.exited
-		waitDone := s.waitDone
-		s.mu.Unlock()
-		if !exited {
-			killChildProcess(child, syscall.SIGTERM, 2*time.Second, waitDone)
-		}
-	}()
 }
 
 // killChildProcess signals the given child's process group and

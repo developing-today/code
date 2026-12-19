@@ -7,7 +7,8 @@
 
 ## 1. Release Progression
 
-Owned by SIG Network, KEP-3836 (*Kube-proxy improved ingress connectivity reliability*) progressed through Kubernetes release milestones:
+Owned by SIG Network, KEP-3836 (_Kube-proxy improved ingress connectivity reliability_) progressed through Kubernetes release milestones:
+
 - **Alpha**: Kubernetes v1.27
 - **Beta**: Kubernetes v1.29
 - **Stable / GA**: Kubernetes v1.31 (tracked under `kubernetes#125082`)

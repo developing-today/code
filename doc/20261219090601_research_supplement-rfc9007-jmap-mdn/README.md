@@ -10,12 +10,14 @@ RFC 9007 extends JMAP for Mail (RFC 8621) with Message Disposition Notification 
 ## 2. Core Methods
 
 ### `MDN/send`
+
 - **Arguments**: `accountId`, `identityId` (defines sender and default `finalRecipient`), `send` (map of client creation ID to `MDN` object), and `onSuccessUpdateEmail` (map of creation ID to `PatchObject` applied to the referenced `Email` upon send).
 - **Idempotency Guard (`$mdnsent`)**: Clients MUST NOT call `MDN/send` for an email that already has the `$mdnsent` keyword. Servers MUST reject any `MDN/send` call whose `onSuccessUpdateEmail` does not set `$mdnsent`, and return the new `SetError` type `mdnAlreadySent` if `$mdnsent` is already set.
 - **Server-Generated Fields**: The server generates `originalRecipient` and `originalMessageId` per RFC 8098, and typically derives `finalRecipient` from `identityId` unless a client-supplied value is explicitly permitted.
 - **Error Semantics**: Reuses `notFound` (missing `forEmailId` or missing valid `Disposition-Notification-To`), `forbidden`, `forbiddenFrom`, `overQuota`, `tooLarge`, `rateLimit`, and `invalidProperties`, plus `mdnAlreadySent`.
 
 ### `MDN/parse`
+
 - Parses existing MDN message blobs into structured `MDN` objects, returning `parsed`, `notFound`, and `notParsable` outcomes.
 
 ## 3. Relevance to `developing-today/code`

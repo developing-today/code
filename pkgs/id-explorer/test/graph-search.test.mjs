@@ -83,3 +83,47 @@ test("searchGraph falls back cleanly to escaped LIKE queries when FTS5 is bypass
   assert.equal(res.items.length, 1);
   assert.equal(res.items[0].id, "id:test/note1");
 });
+
+test("public graph FTS5 search supports sort=recent/relevance and isolates hyphen/underscore room tokens (#27755)", async (t) => {
+  const mf = await worker(t);
+  const { cookie } = await signIn(mf);
+
+  const post = (body) => ok(mf.dispatchFetch(api, {
+    method: "POST",
+    headers: { Origin: origin, Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  })).then((r) => r.json());
+
+  const p1 = await post({ room: "maps", text: "nebula beacon first entry", nonce: crypto.randomUUID() });
+  const p2 = await post({ room: "maps-2", text: "nebula beacon hyphen room", nonce: crypto.randomUUID() });
+  const p3 = await post({ room: "maps_2", text: "nebula beacon underscore room", nonce: crypto.randomUUID() });
+  const p4 = await post({ room: "maps", text: "nebula beacon newest entry", nonce: crypto.randomUUID() });
+
+  // Bijective room token encoding isolates maps, maps-2, and maps_2 cleanly.
+  const mapsHits = await (await ok(mf.dispatchFetch(`${api}?q=nebula&room=maps&sort=recent`))).json();
+  assert.deepEqual(mapsHits.items.map((x) => x.id), [p4.id, p1.id]);
+
+  const hyphenHits = await (await ok(mf.dispatchFetch(`${api}?q=nebula&room=maps-2&sort=recent`))).json();
+  assert.deepEqual(hyphenHits.items.map((x) => x.id), [p2.id]);
+
+  const underHits = await (await ok(mf.dispatchFetch(`${api}?q=nebula&room=maps_2&sort=recent`))).json();
+  assert.deepEqual(underHits.items.map((x) => x.id), [p3.id]);
+
+  // sort=recent cursor pagination returns non-like recent: cursor and deterministic reverse seq order.
+  const page1 = await (await ok(mf.dispatchFetch(`${api}?q=nebula&room=maps&sort=recent&limit=1`))).json();
+  assert.deepEqual(page1.items.map((x) => x.id), [p4.id]);
+  assert.ok(page1.next && page1.next.startsWith("recent:"), `Expected recent: cursor, got ${page1.next}`);
+  const page2 = await (await ok(mf.dispatchFetch(`${api}?q=nebula&room=maps&sort=recent&limit=1&cursor=${encodeURIComponent(page1.next)}`))).json();
+  assert.deepEqual(page2.items.map((x) => x.id), [p1.id]);
+  assert.equal(page2.next, null);
+
+  // Explicit sort=relevance works and rejects mismatched recent: cursor with 400.
+  const rel = await (await ok(mf.dispatchFetch(`${api}?q=nebula&room=maps&sort=relevance`))).json();
+  assert.deepEqual(new Set(rel.items.map((x) => x.id)), new Set([p1.id, p4.id]));
+  assert.equal((await mf.dispatchFetch(`${api}?q=nebula&room=maps&sort=relevance&cursor=${encodeURIComponent(page1.next)}`)).status, 400);
+  assert.equal((await mf.dispatchFetch(`${api}?q=nebula&room=maps&sort=bogus`)).status, 400);
+
+  // Internal room_tok tokens never leak into unfiltered content searches.
+  const leakCheck = await (await ok(mf.dispatchFetch(`${api}?q=rmaps`))).json();
+  assert.equal(leakCheck.items.length, 0);
+});

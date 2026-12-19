@@ -55,6 +55,8 @@ mod gh;
 mod actions;
 #[cfg(feature = "commander")]
 mod commander;
+#[cfg(feature = "deploy")]
+mod deploy_cmd;
 #[cfg(any(
     feature = "commander",
     feature = "http",
@@ -97,6 +99,8 @@ mod kv;
 mod laptop;
 #[cfg(feature = "mcp-serve")]
 mod mcp;
+#[cfg(feature = "release")]
+mod release_cli;
 #[cfg(feature = "remote")]
 mod remote;
 mod session_state;
@@ -153,6 +157,9 @@ fn compiled_capabilities() -> CapabilitySet {
     }
     if cfg!(feature = "kv") {
         caps.insert(Capability::Kv);
+    }
+    if cfg!(feature = "deploy") {
+        caps.insert(Capability::Deploy);
     }
     if cfg!(feature = "mcp-serve") {
         caps.insert(Capability::McpServe);
@@ -467,7 +474,10 @@ fn help_text(surface: &Surface) -> String {
     out.push_str(
         "  session bind   Validate and persist an explicit or inherited session identity\n",
     );
-    out.push_str("  version        Print version, enabled capabilities, and source rev\n");
+    out.push_str("  version        Print version, enabled capabilities, and source rev (or query lines)\n");
+    out.push_str("  pre-release    Mint -dev.N+meta prerelease tags only (spec §7.2)\n");
+    out.push_str("  release        Promote or release verified units with atomic tags + ledger\n");
+    out.push_str("  build          Stamp derived local build version (R-PRE-5; no local compile)\n");
     out.push_str("  capabilities   Print the registry and this build's capabilities as JSON\n");
     out.push_str("  help [domain]  Show this help, or one domain's help\n\n");
     out.push_str("A domain this invocation cannot use answers with a stub and exit code 69.\n");
@@ -1150,6 +1160,10 @@ fn run_domain_with_initializer(
             if d.name == "kv" {
                 return kv::run(args);
             }
+            #[cfg(feature = "deploy")]
+            if d.name == "deploy" {
+                return deploy_cmd::run(args);
+            }
             // Design #10405 D1, slice S1: fleet itself as a stdio MCP
             // server over this invocation's effective domain set; its
             // default mode registers into mcpx (#10393 D1, slice S1).
@@ -1809,11 +1823,47 @@ fn run_root(surface: &Surface, args: &[String], invoked_as: &str) -> i32 {
                 println!("{VERSION_USAGE}");
                 return EXIT_OK;
             }
-            if let Some(code) = reject_extra_args(args) {
-                return code;
+            if args.len() > 1 {
+                #[cfg(feature = "release")]
+                return release_cli::run_version_v2(&args[1..]);
+                #[cfg(not(feature = "release"))]
+                return reject_extra_args(args).unwrap_or(EXIT_UNAVAILABLE);
             }
             print_version(surface, invoked_as);
             EXIT_OK
+        }
+        Some("pre-release") => {
+            #[cfg(feature = "release")]
+            return release_cli::run_prerelease(&args[1..]);
+            #[cfg(not(feature = "release"))]
+            {
+                let _ = surface;
+                let _ = invoked_as;
+                eprintln!("fleet pre-release: unavailable in this build (missing 'release' feature)");
+                EXIT_UNAVAILABLE
+            }
+        }
+        Some("release") => {
+            #[cfg(feature = "release")]
+            return release_cli::run_release(&args[1..]);
+            #[cfg(not(feature = "release"))]
+            {
+                let _ = surface;
+                let _ = invoked_as;
+                eprintln!("fleet release: unavailable in this build (missing 'release' feature)");
+                EXIT_UNAVAILABLE
+            }
+        }
+        Some("build") => {
+            #[cfg(feature = "release")]
+            return release_cli::run_build(&args[1..]);
+            #[cfg(not(feature = "release"))]
+            {
+                let _ = surface;
+                let _ = invoked_as;
+                eprintln!("fleet build: unavailable in this build (missing 'release' feature)");
+                EXIT_UNAVAILABLE
+            }
         }
         Some("capabilities") => {
             if is_help_only_tail(&args[1..]) {

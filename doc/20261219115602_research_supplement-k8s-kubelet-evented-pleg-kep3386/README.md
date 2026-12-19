@@ -2,7 +2,7 @@
 
 - **Batch**: `21513-b393` (Track F, cells `F520-F522`)
 - **Primary Sources**:
-  - Kubernetes Enhancements Issue #3386, *Kubelet Evented PLEG for Better Performance*: <https://github.com/kubernetes/enhancements/issues/3386>
+  - Kubernetes Enhancements Issue #3386, _Kubelet Evented PLEG for Better Performance_: <https://github.com/kubernetes/enhancements/issues/3386>
   - KEP-3386 Design Document (`sig-node`): <https://github.com/kubernetes/enhancements/blob/master/keps/sig-node/3386-kubelet-evented-pleg/README.md>
 
 ## 1. Architecture: Optimization, Not Source of Truth

@@ -3,7 +3,7 @@
 - **Story**: `Refs #21513` (`Refs #18437`, `Refs #20785`)
 - **Batch / Cells**: `21513-b381` / `C505-C507` (Track C)
 - **Primary Sources**:
-  - N. Jenkins and C. Newman, *The JSON Meta Application Protocol (JMAP) for Mail*, RFC 8621 (Proposed Standard, August 2019): https://www.rfc-editor.org/info/rfc8621/
+  - N. Jenkins and C. Newman, _The JSON Meta Application Protocol (JMAP) for Mail_, RFC 8621 (Proposed Standard, August 2019): https://www.rfc-editor.org/info/rfc8621/
   - IETF JMAP Working Group Documents: https://datatracker.ietf.org/group/jmap/
 
 ## 1. Capability URIs and Core Data Types

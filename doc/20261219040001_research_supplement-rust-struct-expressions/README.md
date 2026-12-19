@@ -3,8 +3,8 @@
 - **Story**: `Refs #21513` (`Refs #18437`, `Refs #20785`)
 - **Batch / Cells**: `21513-b377` / `D499-D501` (Track D)
 - **Primary Sources**:
-  - The Rust Reference, *Struct expressions*: https://doc.rust-lang.org/reference/expressions/struct-expr.html
-  - The Rust Reference, *Type system attributes (`#[non_exhaustive]`)*: https://doc.rust-lang.org/reference/attributes/type_system.html
+  - The Rust Reference, _Struct expressions_: https://doc.rust-lang.org/reference/expressions/struct-expr.html
+  - The Rust Reference, _Type system attributes (`#[non_exhaustive]`)_: https://doc.rust-lang.org/reference/attributes/type_system.html
 
 ## 1. Syntax Forms and Supported Types
 

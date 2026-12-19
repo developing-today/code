@@ -533,8 +533,8 @@ export class PublicLaunchpad {
         (id: string) => this.admitGraph("evidence:" + id, 6),
       );
     if (path === chatInternal) return serveChat(this.state, this.env.STORE, request);
-    if (path === livePath) return serveLive(this, request, this.liveModule);
-    if (path === pairRelayInternal) return servePairRelay(this, request);
+    if (path === livePath) return serveLive(this, request, this.liveModule, this.state, this.env.STORE);
+    if (path === pairRelayInternal) return servePairRelay(this, request, this.state, this.env.STORE);
     if (path === privateStreamInternal) return servePrivateStream(this.state, request, this.env.STORE);
     if (path === privateStreamNotifyInternal) return deliverPrivateNotice(this.state, request, this.env.STORE);
     if (path === privateStreamRevokeInternal) return revokePrivateStream(this.state, request, this.env.STORE);
@@ -609,7 +609,13 @@ export class PublicLaunchpad {
     }
     if (path.startsWith("/internal/loomdeep/"))
       return serveRealm(this, this.state, this.env.STORE, request, this.realmModule);
-    if (path === "/try/realms/api") return routeRealm(request, this.env.STORE, await this.accounts.actor(request));
+    if (path === "/try/realms/api") {
+      const actor = await this.accounts.actor(request);
+      if (request.method === "POST" && !actor.guest && !this.admitGraph("realms:" + actor.id)) {
+        return Response.json({ error: "Take a short break and try again in a minute." }, { status: 429 });
+      }
+      return routeRealm(request, this.env.STORE, actor);
+    }
     if (path === "/try/league/api") {
       return leagueResponse(
         request,
@@ -619,7 +625,10 @@ export class PublicLaunchpad {
         runEnvironment(this.env, origin),
       );
     }
-    if (path === "/try/store/auth") return this.accounts.handle(request);
+    if (path === "/try/store/auth") {
+      const bucket = request.headers.get("x-auth-admission") || "other";
+      return this.accounts.handle(request, (max?: number) => this.admitGraph("auth:" + bucket, max), bucket);
+    }
     if (new URL(request.url).pathname === "/try/graph/api") {
       if (new URL(request.url).searchParams.has("reference")) {
         return graphResponse(request, this.env, null, () =>
@@ -693,7 +702,13 @@ export default {
       }
       return superRequest(request, env, actor);
     }
-    if (url.pathname === chatPath) return routeChat(request, env.STORE);
+    if (url.pathname === chatPath) {
+      const headers = new Headers(request.headers);
+      const client = request.headers.get("cf-connecting-ip") || "local";
+      const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("chat:" + client)));
+      headers.set("x-chat-bucket", Array.from(hash.slice(0, 12), (b) => b.toString(16).padStart(2, "0")).join(""));
+      return routeChat(new Request(request, { headers }), env.STORE);
+    }
     if (url.pathname === livePath) return routeLive(request, env.STORE);
     if (url.pathname === pairRelayPath) return routePairRelay(request, env.STORE);
     if (url.pathname === privateStreamPath) return routePrivateStream(request, env.STORE);
@@ -920,6 +935,11 @@ export default {
         const client = Math.floor(Date.now() / 60000) + ":" + (request.headers.get("cf-connecting-ip") || "local");
         const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(client));
         headers.set("x-save-admission", Array.from(new Uint8Array(hash, 0, 12)).join("."));
+      }
+      if (url.pathname === "/try/store/auth") {
+        const client = Math.floor(Date.now() / 60000) + ":auth:" + (request.headers.get("cf-connecting-ip") || "local");
+        const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(client));
+        headers.set("x-auth-admission", Array.from(new Uint8Array(hash, 0, 12)).join("."));
       }
       if (url.pathname === "/try/graph/api") {
         if (request.method === "POST" && request.headers.has("x-id-viewer")) {

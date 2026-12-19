@@ -216,7 +216,8 @@ final class Catalog {
                     + "word-search yacht").split(" ")));
 
     private static final java.util.Set<String> FIXTURES =
-            java.util.Set.of("burrow", "colony", "cells", "orbit");
+            java.util.Collections.unmodifiableSet(new java.util.HashSet<>(
+                    java.util.Arrays.asList("burrow", "colony", "cells", "orbit")));
 
     static boolean isGame(JSONObject x) {
         if (x == null || x.optBoolean("hidden")) return false;

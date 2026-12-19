@@ -3,10 +3,10 @@
 - **Story**: `Refs #21513` (`Refs #18437`, `Refs #20785`)
 - **Batch / Cells**: `21513-b375` / `H496-H498` (Track H)
 - **Primary Sources**:
-  - PostgreSQL Documentation, *ecpg -- embedded SQL C preprocessor*: https://www.postgresql.org/docs/current/app-ecpg.html
-  - PostgreSQL Documentation, *Chapter 34.4 Using Host Variables*: https://www.postgresql.org/docs/current/ecpg-variables.html
-  - PostgreSQL Documentation, *Chapter 34.5 Dynamic SQL* and *PREPARE*: https://www.postgresql.org/docs/current/ecpg-dynamic.html and https://www.postgresql.org/docs/current/ecpg-sql-prepare.html
-  - PostgreSQL Documentation, *Chapter 34.8 Error Handling* and *WHENEVER*: https://www.postgresql.org/docs/current/ecpg-errors.html and https://www.postgresql.org/docs/current/ecpg-sql-whenever.html
+  - PostgreSQL Documentation, _ecpg -- embedded SQL C preprocessor_: https://www.postgresql.org/docs/current/app-ecpg.html
+  - PostgreSQL Documentation, _Chapter 34.4 Using Host Variables_: https://www.postgresql.org/docs/current/ecpg-variables.html
+  - PostgreSQL Documentation, _Chapter 34.5 Dynamic SQL_ and _PREPARE_: https://www.postgresql.org/docs/current/ecpg-dynamic.html and https://www.postgresql.org/docs/current/ecpg-sql-prepare.html
+  - PostgreSQL Documentation, _Chapter 34.8 Error Handling_ and _WHENEVER_: https://www.postgresql.org/docs/current/ecpg-errors.html and https://www.postgresql.org/docs/current/ecpg-sql-whenever.html
 
 ## 1. Preprocessor Invocation and Build Pipeline
 

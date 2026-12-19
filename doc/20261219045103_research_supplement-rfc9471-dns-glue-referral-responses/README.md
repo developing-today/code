@@ -3,7 +3,7 @@
 - **Story**: `Refs #21513` (`Refs #18437`, `Refs #20785`)
 - **Batch / Cells**: `21513-b379` / `E502-E504` (Track E)
 - **Primary Sources**:
-  - M. Andrews, S. Huque, P. Wouters, and D. Wessels, *DNS Glue Requirements in Referral Responses*, RFC 9471 (Proposed Standard, September 2023; Updates RFC 1034): https://www.rfc-editor.org/info/rfc9471/
+  - M. Andrews, S. Huque, P. Wouters, and D. Wessels, _DNS Glue Requirements in Referral Responses_, RFC 9471 (Proposed Standard, September 2023; Updates RFC 1034): https://www.rfc-editor.org/info/rfc9471/
   - IETF Datatracker History (`rfc9471`): https://datatracker.ietf.org/doc/rfc9471/history/
   - IETF Datatracker (`draft-ietf-dnsop-glue-is-not-optional`): https://datatracker.ietf.org/doc/html/draft-ietf-dnsop-glue-is-not-optional
 

@@ -3,9 +3,9 @@
 - **Story**: `Refs #21513` (`Refs #18437`, `Refs #20785`)
 - **Batch / Cells**: `21513-b377` / `F499-F501` (Track F)
 - **Primary Sources**:
-  - Kubernetes Reference Documentation, *Authenticating*: https://kubernetes.io/docs/reference/access-authn-authz/authentication/
-  - Kubernetes API Reference, *kube-apiserver Configuration (v1)*: https://kubernetes.io/docs/reference/config-api/apiserver-config.v1/
-  - Kubernetes API Reference, *kube-apiserver Configuration (v1beta1)*: https://kubernetes.io/docs/reference/config-api/apiserver-config.v1beta1/
+  - Kubernetes Reference Documentation, _Authenticating_: https://kubernetes.io/docs/reference/access-authn-authz/authentication/
+  - Kubernetes API Reference, _kube-apiserver Configuration (v1)_: https://kubernetes.io/docs/reference/config-api/apiserver-config.v1/
+  - Kubernetes API Reference, _kube-apiserver Configuration (v1beta1)_: https://kubernetes.io/docs/reference/config-api/apiserver-config.v1beta1/
 
 ## 1. Configuration Model and Lifecycle
 

@@ -3,19 +3,19 @@
 - **Batch**: `21513-b372` (`code-producer-seat`)
 - **Refs**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - The Rust Reference, *Operator expressions*, https://doc.rust-lang.org/reference/expressions/operator-expr.html
-  - The Rust Reference, *Behavior not considered unsafe* (Integer overflow), https://doc.rust-lang.org/reference/behavior-not-considered-unsafe.html
+  - The Rust Reference, _Operator expressions_, https://doc.rust-lang.org/reference/expressions/operator-expr.html
+  - The Rust Reference, _Behavior not considered unsafe_ (Integer overflow), https://doc.rust-lang.org/reference/behavior-not-considered-unsafe.html
 
 ## 1. Integer Overflow Semantics (`[expr.operator.int-overflow.*]`)
 
 Signed integers in Rust always use two's complement representation. Arithmetic overflow is considered a programmer error (not UB/unsafe): in debug builds (or with `-C overflow-checks=yes`) overflow panics; in release builds without overflow checks it wraps in two's complement. Callers requiring intentional wrapping should use `wrapping_*` methods or `std::num::Wrapping<T>`.
 
-| Operation | Overflow Condition | Behavior with `-C overflow-checks=no` |
-| --- | --- | --- |
-| `+`, `*`, binary `-` | Result outside `[T::MIN, T::MAX]`. | Wraps in two's complement. |
-| Unary `-` | Applied to `T::MIN` of a signed integer (except standalone/grouped literal expressions). | Leaves value unchanged (`T::MIN`). |
-| `/` and `%` | `T::MIN / -1` or `T::MIN % -1` for signed integers. | **Still panics** even when `-C overflow-checks` is disabled (for legacy/CPU trap reasons). |
-| `<<` and `>>` | RHS `>= bit_width(LHS)` or negative RHS. | Masks shift count (in release) / panics (with overflow checks). |
+| Operation            | Overflow Condition                                                                       | Behavior with `-C overflow-checks=no`                                                      |
+| -------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `+`, `*`, binary `-` | Result outside `[T::MIN, T::MAX]`.                                                       | Wraps in two's complement.                                                                 |
+| Unary `-`            | Applied to `T::MIN` of a signed integer (except standalone/grouped literal expressions). | Leaves value unchanged (`T::MIN`).                                                         |
+| `/` and `%`          | `T::MIN / -1` or `T::MIN % -1` for signed integers.                                      | **Still panics** even when `-C overflow-checks` is disabled (for legacy/CPU trap reasons). |
+| `<<` and `>>`        | RHS `>= bit_width(LHS)` or negative RHS.                                                 | Masks shift count (in release) / panics (with overflow checks).                            |
 
 ## 2. Borrow, Raw Borrow, and Dereference Operators
 
