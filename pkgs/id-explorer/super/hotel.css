@@ -131,6 +131,7 @@ small {
   text-align: center;
 }
 #hint {
+  --hint-anchor: top;
   top: calc(75px + env(safe-area-inset-top));
   background: #161124e8;
   color: #fff4d6;
@@ -143,6 +144,23 @@ small {
 }
 #hint:empty {
   display: none;
+}
+#motion-note {
+  --motion-anchor: bottom;
+  position: fixed;
+  z-index: 2;
+  right: max(12px, env(safe-area-inset-right));
+  top: auto;
+  bottom: calc(82px + env(safe-area-inset-bottom));
+  pointer-events: none;
+  background: #201933e8;
+  border: 1px solid #72618c;
+  color: #ded3f2;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  max-width: min(72vw, 280px);
 }
 #spoken {
   position: fixed;
@@ -209,32 +227,62 @@ footer {
   bottom: 15px;
   font-size: 13px;
   color: #ded3f2;
-  white-space: nowrap;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  white-space: normal;
+  line-height: 1.3;
 }
-@media (pointer: fine) and (min-width: 850px) {
+@media (hover: hover), (pointer: fine) {
   footer {
     display: none;
   }
 }
-@media (pointer: coarse), (max-width: 849px) {
+@media (hover: none) and (pointer: coarse) {
   #keys {
     display: none;
+  }
+  #motion-note {
+    bottom: calc(146px + env(safe-area-inset-bottom));
   }
 }
 @media (max-width: 500px) {
   .sign {
     gap: 7px;
     padding: 7px;
+    min-width: 0;
   }
   .sign b {
     font-size: 16px;
   }
   #hud {
     gap: 4px;
+    flex-wrap: wrap;
+    align-items: flex-start;
   }
   #recover {
-    position: absolute;
-    top: 60px;
+    position: static;
+    order: 3;
+    flex: 1 1 100%;
+    min-height: 40px;
+    padding: 6px 12px;
+    font-size: 14px;
+  }
+  #hud:has(#recover:not([hidden])) ~ #hint {
+    top: calc(116px + env(safe-area-inset-top));
+  }
+  #motion-note {
+    --motion-anchor: bottom;
+    top: auto;
+    left: 50%;
+    right: auto;
+    translate: -50% 0;
+    bottom: calc(146px + env(safe-area-inset-bottom));
+    max-width: calc(100vw - 24px);
+    text-align: center;
+  }
+  #hint {
+    font-size: clamp(12px, 3.6vw, 14px);
+    max-width: calc(100vw - 24px);
   }
 }
 #compose {
@@ -352,21 +400,66 @@ iframe {
   border-top: 1px solid #554261;
 }
 
-@media (orientation: landscape) and (max-height: 520px) {
-  #hint {
-    top: auto;
-    bottom: calc(22px + env(safe-area-inset-bottom));
-    max-width: calc(100vw - 340px);
-    font-size: 13px;
+@media (max-width: 580px) {
+  #hud:has(#recover:not([hidden])) {
+    gap: 4px;
+    flex-wrap: wrap;
+    align-items: flex-start;
   }
-  #keys {
-    display: none;
+  #hud:has(#recover:not([hidden])) .sign {
+    gap: 7px;
+    padding: 7px;
+    min-width: 0;
+  }
+  #hud:has(#recover:not([hidden])) #recover {
+    position: static;
+    order: 3;
+    flex: 1 1 100%;
+    min-height: 40px;
+    padding: 6px 12px;
+    font-size: 14px;
+  }
+  #hud:has(#recover:not([hidden])) ~ #hint {
+    top: calc(116px + env(safe-area-inset-top));
   }
 }
-@media (max-width: 570px) and (orientation: landscape) {
-  #hint {
-    bottom: calc(138px + env(safe-area-inset-bottom));
-    max-width: 92vw;
+@media (orientation: landscape) and (max-height: 520px) {
+  #hint,
+  #hud:has(#recover:not([hidden])) ~ #hint {
+    --hint-anchor: bottom;
+    top: auto;
+    bottom: calc(64px + env(safe-area-inset-bottom));
+    max-width: calc(100vw - 24px);
+    font-size: 12px;
+    padding: 5px 10px;
+  }
+  #keys {
+    bottom: max(10px, env(safe-area-inset-bottom));
+    font-size: 12px;
+    padding: 5px 10px;
+  }
+  #motion-note {
+    --motion-anchor: top;
+    top: calc(68px + env(safe-area-inset-top));
+    bottom: auto;
+    left: auto;
+    right: max(12px, env(safe-area-inset-right));
+    translate: none;
+    max-width: min(72vw, 260px);
+    text-align: right;
+    font-size: 11px;
+  }
+}
+@media (max-width: 580px) and (orientation: landscape) and (max-height: 520px) {
+  #hud:has(#recover:not([hidden])) ~ #motion-note {
+    top: calc(116px + env(safe-area-inset-top));
+  }
+}
+@media (orientation: landscape) and (max-height: 520px) and (hover: none) and (pointer: coarse) {
+  #hint,
+  #hud:has(#recover:not([hidden])) ~ #hint {
+    bottom: calc(14px + env(safe-area-inset-bottom));
+    max-width: calc(100vw - 320px);
   }
 }
 @media (max-width: 480px) {
