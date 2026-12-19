@@ -1,5 +1,7 @@
 # Super delivery review
 
+[Recovery and graph measurements, 19 December](recovery-scale.md)
+
 [Phone controls, cabinet and seating review](phone.md) · Added after the counts below.
 
 18 December 2026 · [Epic #27657](https://github.com/developing-today/code/issues/27657) · [Acceptance ledger](README.md) · [Release evidence](verification.md) · [Tests and original criteria](granular-breakdown.md)
