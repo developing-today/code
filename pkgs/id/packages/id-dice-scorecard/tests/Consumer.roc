@@ -88,3 +88,40 @@ expect match Scorecard.best_immediate(Scorecard.empty, [1, 1, 7, 1, 1]) {
     Err(Scorecard.Failure.InvalidHand) => Bool.True
     _ => Bool.False
 }
+
+expect {
+    prefix = TurnsText.replay(1, ["roll", "roll 2 4"]) ?? crash "valid prefix"
+    full = TurnsText.replay(1, ["roll", "roll 2 4", "score chance", "roll"]) ?? crash "valid tape"
+    match TurnsText.resume_bounded(prefix.state, ["score chance", "roll"], 2) {
+        Ok(resumed) => resumed.state.rng == full.state.rng and
+            TurnsText.render(resumed.state) == TurnsText.render(full.state) and
+            List.map(resumed.accepted, |receipt| receipt.ordinal) == [3, 4]
+        Err(_) => Bool.False
+    }
+}
+
+expect {
+    prefix = TurnsText.replay(1, ["roll", "roll 2 4"]) ?? crash "valid prefix"
+    match (
+        TurnsText.resume_bounded(prefix.state, ["score chance", "score chance"], 2),
+        TurnsText.resume_bounded(prefix.state, ["score chance", "roll"], 1),
+    ) {
+        (Err(TurnsText.ResumeFailure.RejectedReplay(TurnsText.ReplayFailure.Rejected({ ordinal, reason: TurnsText.Failure.Refused(Turns.Failure.NoRoll) }))),
+         Err(TurnsText.ResumeFailure.TooManyCommands)) => ordinal == 4 and prefix.state.sequence == 2
+        _ => Bool.False
+    }
+}
+
+expect {
+    baseline = Turns.start(37) ?? crash "valid seed"
+    at_limit = { ..baseline, sequence: 18446744073709551615 }
+    match (
+        TurnsText.resume_bounded(at_limit, [], 0),
+        TurnsText.resume_bounded(at_limit, ["roll"], 1),
+        TurnsText.resume_bounded(baseline, List.repeat("roll", 65), 65),
+    ) {
+        (Ok(unchanged), Err(TurnsText.ResumeFailure.SequenceExhausted), Err(TurnsText.ResumeFailure.TooManyCommands)) =>
+            unchanged.state.sequence == at_limit.sequence and List.is_empty(unchanged.accepted)
+        _ => Bool.False
+    }
+}
