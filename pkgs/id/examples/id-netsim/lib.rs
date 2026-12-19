@@ -180,6 +180,14 @@ impl Plan {
         self.links.len() != old_len
     }
 
+    /// Remaining slots in this synthetic plan's event budget.
+    ///
+    /// A regular send uses one slot; a send with a duplicate uses two.
+    /// Having enough slots does not guarantee that the arrival tick fits.
+    pub fn remaining_event_slots(&self) -> usize {
+        MAX_EVENTS - self.pending.len()
+    }
+
     pub fn send(
         &mut self,
         at: u64,
@@ -211,7 +219,7 @@ impl Plan {
         duplicate_delay: Option<u64>,
     ) -> Result<(), PlanError> {
         let required = if duplicate_delay.is_some() { 2 } else { 1 };
-        if required > MAX_EVENTS - self.pending.len() {
+        if required > self.remaining_event_slots() {
             return Err(PlanError::TooManyEvents);
         }
         let (latency, jitter) = self
@@ -309,6 +317,34 @@ mod tests {
 
     const A_TO_B: Direction = Direction { from: 1, to: 2 };
     const B_TO_A: Direction = Direction { from: 2, to: 1 };
+
+    #[test]
+    fn remaining_event_slots_tracks_capacity_without_mutating_forks() {
+        let mut plan = Plan::new(0, 1, 0).unwrap();
+        assert_eq!(plan.remaining_event_slots(), MAX_EVENTS);
+        for id in 0..MAX_EVENTS - 1 {
+            plan.send(0, A_TO_B, id as u64).unwrap();
+        }
+        assert_eq!(plan.remaining_event_slots(), 1);
+        assert_eq!(
+            plan.send_with_duplicate(1, A_TO_B, 10, 0),
+            Err(PlanError::TooManyEvents)
+        );
+        assert_eq!(
+            plan.send(u64::MAX, A_TO_B, 10),
+            Err(PlanError::DeadlineOverflow)
+        );
+        assert_eq!(plan.remaining_event_slots(), 1);
+        let mut branch = plan.fork();
+        branch.send(1, B_TO_A, 11).unwrap();
+        assert_eq!(branch.remaining_event_slots(), 0);
+        assert_eq!(branch.send(2, A_TO_B, 12), Err(PlanError::TooManyEvents));
+        assert_eq!(plan.remaining_event_slots(), 1);
+
+        let mut pair = Plan::new(0, 1, 0).unwrap();
+        pair.send_with_duplicate(0, A_TO_B, 0, 0).unwrap();
+        assert_eq!(pair.remaining_event_slots(), MAX_EVENTS - 2);
+    }
 
     #[test]
     fn inclusive_trace_horizon_preserves_ties_and_partition_outcomes() {
