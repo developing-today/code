@@ -1,3 +1,5 @@
+import {cabinetPreviewMeta} from './cabinet.mjs'
+
 // The authority sends only a bounded list of IDs. Labels, routes and featured
 // flags always come from the local Launchpad catalog, never from a room pose.
 export const lineupKey='arcadeLineup'
@@ -9,6 +11,62 @@ const valid=id=>typeof id==='string' && /^[a-z0-9][a-z0-9_-]{0,99}$/.test(id) &&
 const core=['rally','driftline','aurora-reach','sky-courier','asteroids','comet-rally','lanterns']
 const pinned=new Set(core)
 const byId=(a,b)=>a<b?-1:a>b?1:0
+
+// Score functional richness so GUI > Form > CLI and verified/playable titles rise.
+export function richnessScore(game) {
+  const meta=cabinetPreviewMeta(game)
+  const base=meta.kind==='gui'?300:meta.kind==='form'?200:100
+  const verified=game?.verified===true?60:0
+  const playable=(game?.playable===true||typeof game?.launch==='string'&&game.launch.startsWith('/try/'))?20:0
+  const featured=game?.featured===true?15:0
+  const healthy=game?.degraded===true?0:10
+  return {kind:meta.kind,base,verified,playable,featured,healthy,total:base+verified+playable+featured+healthy}
+}
+
+// Count distinct recent player votes with the same per-visitor cap as recentGames,
+// without filtering pinned titles so front-arcade candidates compare evenly.
+function countDistinctVotes(rows,{limitRows=maxRows,capPerVisitor=perVisitor}={}) {
+  const votes=new Map(), players=new Map()
+  let examined=0
+  for(const row of rows??[]) {
+    if(++examined>limitRows) break
+    const {actor,game}=row||{}
+    if(typeof actor!=='string'||!actor.length||actor.length>128||!valid(game)) continue
+    let titles=players.get(actor)
+    if(!titles) players.set(actor,titles=new Set())
+    if(titles.size>=capPerVisitor||titles.has(game)) continue
+    titles.add(game)
+    votes.set(game,(votes.get(game)??0)+1)
+  }
+  return votes
+}
+
+// Rank front-arcade promotion candidates combining functional richness
+// (GUI > Form > CLI, playable/verified flag) + distinct recent player votes.
+export function rankFrontArcade(catalog,voteRows=[],{voteWeight=25,limit=24,limitRows=maxRows,capPerVisitor=perVisitor}={}) {
+  const votes=countDistinctVotes(voteRows,{limitRows,capPerVisitor})
+  const seen=new Set()
+  const ranked=[]
+  for(const raw of catalog??[]) {
+    const game=cabinetGame(raw)
+    if(!game||seen.has(game.id)) continue
+    seen.add(game.id)
+    const richness=richnessScore({...raw,...game})
+    const distinctVotes=votes.get(game.id)??0
+    ranked.push({
+      id:game.id,
+      game,
+      kind:richness.kind,
+      richness:richness.total,
+      verified:raw?.verified===true,
+      playable:richness.playable>0,
+      votes:distinctVotes,
+      score:richness.total+distinctVotes*voteWeight,
+    })
+  }
+  ranked.sort((a,b)=>b.score-a.score||b.votes-a.votes||byId(a.id,b.id))
+  return ranked.slice(0,Math.max(0,limit))
+}
 
 // Input order is newest first. Several seconds of one person's motion cannot
 // count more than one vote for that title. No persistent voter set is needed.
