@@ -115,3 +115,111 @@ fn sqlite_ordered_range_preserves_snapshot_and_abort() {
     let reopened = Connection::open(&path).unwrap();
     assert_range_history(before, snapshot, fresh, sqlite_rows(&reopened));
 }
+
+fn await_parent_stop(ready: &std::path::Path) -> ! {
+    std::fs::write(ready, b"ready").unwrap();
+    // The child exits even if a runner interrupts its parent.
+    std::thread::sleep(std::time::Duration::from_secs(20));
+    panic!("fixture parent did not stop the child");
+}
+
+#[test]
+#[ignore = "subprocess entry point; run by ordered_range_recovers_after_writer_process_stop"]
+fn ordered_range_fixture_writer() {
+    let path = std::path::PathBuf::from(std::env::var_os("ID_RANGE_FIXTURE_DB").unwrap());
+    let ready = std::path::PathBuf::from(std::env::var_os("ID_RANGE_FIXTURE_READY").unwrap());
+    let commit = std::env::var("ID_RANGE_FIXTURE_COMMIT").unwrap() == "yes";
+    match std::env::var("ID_RANGE_FIXTURE_BACKEND").unwrap().as_str() {
+        "redb" => {
+            let db = Database::open(&path).unwrap();
+            let tx = db.begin_write().unwrap();
+            {
+                let mut table = tx.open_table(TABLE).unwrap();
+                table.insert(LOWER, 9).unwrap();
+                table.insert(b"ay".as_slice(), 4).unwrap();
+            }
+            if commit {
+                tx.commit().unwrap();
+            }
+            await_parent_stop(&ready);
+        }
+        "sqlite" => {
+            let mut db = Connection::open(&path).unwrap();
+            let tx = db.transaction().unwrap();
+            tx.execute("UPDATE range_witness SET value = 9 WHERE key = ?1", [LOWER]).unwrap();
+            tx.execute("INSERT INTO range_witness VALUES (?1, 4)", [b"ay".as_slice()]).unwrap();
+            if commit {
+                tx.commit().unwrap();
+            }
+            await_parent_stop(&ready);
+        }
+        invalid => panic!("unexpected fixture backend {invalid}"),
+    }
+}
+
+#[test]
+fn ordered_range_recovers_after_writer_process_stop() {
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
+    for backend in ["redb", "sqlite"] {
+        for committed in [false, true] {
+            let scratch = tempfile::tempdir().unwrap();
+            let path = scratch.path().join("range-db");
+            let ready = scratch.path().join("writer-ready");
+            if backend == "redb" {
+                let db = Database::create(&path).unwrap();
+                let seed = db.begin_write().unwrap();
+                {
+                    let mut table = seed.open_table(TABLE).unwrap();
+                    for (key, value) in BASE {
+                        table.insert(*key, *value).unwrap();
+                    }
+                }
+                seed.commit().unwrap();
+            } else {
+                let db = Connection::open(&path).unwrap();
+                let mode: String = db.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0)).unwrap();
+                assert_eq!(mode, "wal");
+                db.execute_batch("CREATE TABLE range_witness (key BLOB PRIMARY KEY, value INTEGER NOT NULL)").unwrap();
+                for (key, value) in BASE {
+                    db.execute("INSERT INTO range_witness VALUES (?1, ?2)", params![*key, *value]).unwrap();
+                }
+            }
+
+            let mut child = Command::new(std::env::current_exe().unwrap())
+                .args(["--ignored", "--exact", "ordered_range_fixture_writer"])
+                .env("ID_RANGE_FIXTURE_DB", &path)
+                .env("ID_RANGE_FIXTURE_READY", &ready)
+                .env("ID_RANGE_FIXTURE_COMMIT", if committed { "yes" } else { "no" })
+                .env("ID_RANGE_FIXTURE_BACKEND", backend)
+                .spawn().unwrap();
+            let until = Instant::now() + Duration::from_secs(10);
+            let published = loop {
+                if std::fs::read(&ready).is_ok_and(|bytes| bytes == b"ready") {
+                    break true;
+                }
+                if child.try_wait().unwrap().is_some() || Instant::now() >= until {
+                    break false;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            let _ = child.kill();
+            let status = child.wait().unwrap();
+            assert!(published && !status.success(), "{backend}: fixture child must stop after readiness");
+
+            let observed = if backend == "redb" {
+                let db = Database::open(&path).unwrap();
+                redb_rows(&db.begin_read().unwrap())
+            } else {
+                sqlite_rows(&Connection::open(&path).unwrap())
+            };
+            let want = if committed {
+                expected(&[(b"a", 9), (b"a\0", 2), (b"ab", 3), (b"ay", 4)])
+            } else {
+                expected(&[(b"a", 1), (b"a\0", 2), (b"ab", 3)])
+            };
+            assert_eq!(observed, want, "{backend}: commit returned = {committed}");
+        }
+    }
+}
