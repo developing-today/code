@@ -955,6 +955,17 @@ body:has(#game-dialog[open]) {
   overflow-wrap: anywhere;
   overflow-y: auto;
 }
+#scorebook .release-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 10px;
+  margin-bottom: 10px;
+}
+#scorebook .release-filters label {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
 #scorebook ol {
   padding: 0;
   margin: 0.5rem 0;
