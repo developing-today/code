@@ -1,0 +1,43 @@
+import odds.DiceSum
+
+Consumer := {}.{}
+
+expect match DiceSum.distribution(2, 6) {
+    Ok(result) => result.minimum == 2 and result.counts == [1, 2, 3, 4, 5, 6, 5, 4, 3, 2, 1]
+        and result.total == 36 and DiceSum.count_at(result, 7) == 6 and DiceSum.count_at(result, 1) == 0
+        and DiceSum.count_at(result, 13) == 0
+    _ => Bool.False
+}
+
+expect match (
+    DiceSum.distribution(0, 6),
+    DiceSum.distribution(16, 1),
+    DiceSum.distribution(17, 6),
+    DiceSum.distribution(1, 13),
+    DiceSum.distribution(1, 0),
+) {
+    (Ok(zero), Ok(ones), Err(DiceSum.Failure.TooManyDice), Err(DiceSum.Failure.InvalidSides), Err(DiceSum.Failure.InvalidSides)) =>
+        zero.minimum == 0 and zero.counts == [1] and zero.total == 1 and ones.minimum == 16 and ones.counts == [1]
+    _ => Bool.False
+}
+
+expect match DiceSum.distribution(16, 12) {
+    Ok(result) => result.minimum == 16 and List.len(result.counts) == 177
+        and result.total == 184884258895036416
+        and List.fold(result.counts, 0, |sum, n| sum + n) == result.total
+        and DiceSum.count_at(result, 16) == 1 and DiceSum.count_at(result, 192) == 1
+    _ => Bool.False
+}
+
+expect match DiceSum.distribution(3, 6) {
+    Err(_) => Bool.False
+    Ok(result) => {
+        faces = [1.U64, 2, 3, 4, 5, 6]
+        List.all(List.map_with_index(List.repeat(Bool.True, 16), |_, i| i + 3), |target| {
+            ways = List.fold(faces, 0, |first, a| List.fold(faces, first, |second, b|
+                List.fold(faces, second, |count, c| if a + b + c == target { count + 1 } else { count })
+            ))
+            DiceSum.count_at(result, target) == ways
+        })
+    }
+}
