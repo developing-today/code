@@ -11,6 +11,7 @@ import { boardGames, boardHints, createTable } from "./boards.mjs";
 import { boroughTools, renderBorough } from "./borough.mjs";
 import { commandPad, commands, gamepadEdges } from "./commands.mjs";
 import { gallery, modeOf, populatePicker } from "./club/gallery.mjs";
+import { createAppServices, eligibleRun, hasSoloBoard, soloFinished } from "./club/app-services.mjs";
 import { mountScorebook } from "./club/scores.mjs";
 import { clubBoard } from "./club/view.mjs";
 import { identity } from "./club/profile.mjs";
@@ -124,6 +125,7 @@ const clocks = new Map();
 const alarms = new Map(), deadlines = new Map(), deferredAlarms = new Set();
 const localCaps = new Set(["players","time.tick","layout.self","time.now","schedule.at","schedule.cancel"]);
 
+const restoredSessions = new WeakSet();
 let runSession = null, runStore = null, runSync = null, replayPanel = null;
 let runAckedSeq = 0, runStartedRemote = false, runSyncPromise = Promise.resolve();
 let suppressAppHook = false, lastOpponentMode, currentWasmBytes = null, currentSeed = 0n;
@@ -222,6 +224,7 @@ function startFreshRunSession({ seed = currentSeed, paused: initPaused = false, 
     consent,
     guest: app,
   });
+  if (payload?.restoredFromSnapshot) restoredSessions.add(runSession);
   runSession.start({ paused: initPaused, bootstrap: bootstrap?.length ? bootstrap : undefined, payload });
   void persistLocalRun(true);
 }
@@ -738,7 +741,8 @@ function update(fn,timer=false,steering=false,kind="input",interval=0) {
         runSession.setting({ opponent: lastOpponentMode }, { delta: { opponent: lastOpponentMode }, merge: true, seat: player, apply: false });
       }
       const rec = (() => { try { return app.records(); } catch { return null; } })();
-      const outcome = rec?.app_result?.outcome && rec.app_result.outcome !== "in_progress"
+      const outcome = hasSoloBoard(id) ? (soloFinished(id,rec) ? rec.app_result.outcome : null) :
+        rec?.app_result?.outcome && rec.app_result.outcome !== "in_progress"
         ? rec.app_result.outcome
         : (rec?.phase === "lost" || rec?.phase === "won" || rec?.phase === "complete") ? rec.phase : null;
       if (outcome && outcome !== lastRunOutcome) {
@@ -1114,7 +1118,7 @@ function paint(preserve = false, steering = false) {
       if (!steering) syncClocks();
       if (!steering || state.phase==="lost") {
         profile?.finished(state.app_result);
-        if (id==="pacifism" && !pair?.live) scorebook?.sync(state);
+        if (!pair?.live) scorebook?.sync(state);
       }
       return "screen";
     }
@@ -2089,11 +2093,16 @@ async function start() {
     profile=identity($("player-card"),id);
     document.body.dataset.midway = id;
     if (game) watchControllers(surface,id,input);
-    if (game || id==="pacifism" && !replay) {
+    if (game || (id==="pacifism" || hasSoloBoard(id)) && !replay) {
       scorebook=mountScorebook({
-        id, game:game ?? {name:"Pacifism"}, host:$("scorebook"), redraw:()=>{ paint(true); activity?.save(); },
-        online:!edition && document.body.dataset.league==="1" && !hasOverride(new URL(location.href).searchParams),
-        ...(id==="pacifism" ? {storage:()=>globalThis.idSaveStorage ?? manualStorage()} : {}),
+        id, game:game ?? classic ?? {name:"Pacifism"}, host:$("scorebook"), redraw:()=>{ paint(true); activity?.save(); },
+        services:createAppServices({
+          id, hosted:!edition && document.body.dataset.league==="1" && !replay,
+          params:new URL(location.href).searchParams, request:globalThis.fetch.bind(globalThis),
+          active:()=>!locked && !pair?.live && !replayActive,
+        }),
+        eligible:()=>eligibleRun(runSession,restoredSessions.has(runSession)),
+        ...(!game ? {storage:()=>globalThis.idSaveStorage ?? manualStorage()} : {}),
       });
     }
     gameShelf(instantiate);

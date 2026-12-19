@@ -1,0 +1,81 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createAppServices, eligibleRun, soloPoints, soloFinished } from "../player/club/app-services.mjs";
+import { finalScores, readBook, recordBest } from "../player/club/scores.mjs";
+
+const trio={app_id:"trio-drop",score:84,lines:0,level:0,next:"L",ticks:0,phase:"over",
+  run_schema:"id.run/v1",seed:1,tick:0,seq:0,round:1,paused:false,last_step_mode:"play",
+  next_tick_assisted:false,adjusted:false,offline:false,settings_rev:0,cohort:"default",settings:{},ranked:true,
+  app_result:{app_id:"trio-drop",result_kind:"score",metric:"points",cohort:"default",provenance:"self_reported",
+    leaderboard_eligible:true,players:["player"],outcome:"finished",summary:"Game over: 84 points, 0 lines",score:84}};
+
+test("terminal points, legacy records and repeat paints",()=>{
+  const book=readBook(null);
+  for (const id of ["asteroids","space-invaders"]) {
+    const record={phase:"lost",score:0,app_result:{app_id:id,result_kind:"score",score:0,
+      players:[id==="asteroids"?"pilot":"player"],outcome:"game_over"}};
+    assert.deepEqual(finalScores(id,record),[0]);
+    assert.equal(recordBest(book,id,record),true);
+    assert.equal(recordBest(book,id,record),false);
+    assert.equal(soloFinished(id,{...record,phase:"won",app_result:{...record.app_result,outcome:"wave_clear"}}),false);
+    assert.deepEqual(finalScores(id,{...record,score:42}),[]);
+    assert.deepEqual(finalScores(id,{...record,phase:"playing"}),[]);
+  }
+  const legacy={phase:"over",score:8,app_result:{app_id:"trio-drop",result_kind:"score",players:["player"],outcome:"finished"}};
+  assert.equal(soloPoints("trio-drop",legacy),8);
+  assert.equal(soloPoints("trio-drop",{...legacy,score:1000000}),null);
+  assert.equal(soloPoints("trio-drop",{...legacy,run_schema:null}),null);
+  assert.equal(soloPoints("trio-drop",trio),84);
+  assert.equal(recordBest(book,"trio-drop",trio),true);
+  assert.deepEqual(book.best["trio-drop/2"],[84,null,null,null]);
+});
+
+test("v1 eligibility requires matching guest, result and host flags",()=>{
+  for (const change of [{app_id:"other"},{score:-1},{score:1.5},{run_schema:"id.run/v2"},
+      {run_schema:undefined},{ranked:false},{offline:true},{next_tick_assisted:true},{adjusted:true},
+      {cohort:"speed"},{settings:{easy:true}},{settings_rev:1},{paused:true}]) {
+    assert.deepEqual(finalScores("trio-drop",{...trio,...change}),[]);
+  }
+  for (const change of [{app_id:"other"},{score:85},{cohort:"custom"},{leaderboard_eligible:false},
+      {excluded_reason:"offline"},{metric:"time"},{provenance:"verified"},{players:["cpu"]}]) {
+    assert.equal(soloPoints("trio-drop",{...trio,app_result:{...trio.app_result,...change}}),null);
+  }
+  const session={offline:false,nextTickAssisted:false,settingsChanged:false,truncated:false};
+  assert.equal(eligibleRun(session,false),true);
+  for (const key in session) assert.equal(eligibleRun({...session,[key]:true},false),false);
+  assert.equal(eligibleRun(session,true),false);
+  assert.equal(eligibleRun(null,false),false);
+});
+
+test("online services require host opt-in, an active session and no transport overrides",async()=>{
+  let calls=0;
+  const request=()=>{ calls++; };
+  for (const options of [{hosted:false},{active:()=>false},{id:"x&leak=1"},
+      ...["offline","private","iroh-node","graph_url","peer","tenant","relay"].map(k=>({params:new URLSearchParams(k+"=")}))]) {
+    const svc=createAppServices({id:"asteroids",hosted:true,request,...options});
+    assert.deepEqual(svc.discussions(),[]);
+    await assert.rejects(svc.standings(2),/unavailable/);
+  }
+  assert.equal(calls,0);
+});
+
+test("host sends only a chosen action, with no save, session or query leakage",async()=>{
+  const calls=[];
+  const svc=createAppServices({id:"asteroids",hosted:true,params:new URLSearchParams("seed=secret"),
+    request:async(...args)=>{ calls.push(args); return Response.json({rows:[]}); }});
+  assert.deepEqual(svc.discussions().map(x=>x.href),["/try/player/?app=irc&room=asteroids","/try/player/?app=phpbb&room=asteroids"]);
+  assert.equal(calls.length,0);
+  await svc.standings(2);
+  assert.equal(calls[0][1].body,undefined);
+  for (const action of [{action:"score",score:0},{action:"profile",name:"Pilot",avatar:"cat"},
+      {action:"follow",id:"user",follow:false},{action:"withdraw"}]) {
+    await svc.standings(2,true,{...action,snapshot:"secret",seed:123,records:trio});
+    const [path,opts]=calls.at(-1);
+    assert.equal(path,"/try/league/api?game=asteroids&difficulty=2&following=1");
+    assert.equal(opts.redirect,"error");
+    assert.equal(opts.referrerPolicy,"no-referrer");
+    assert.deepEqual(JSON.parse(opts.body),action);
+  }
+  await assert.rejects(svc.standings(2,false,{action:"snapshot"}),/Unknown/);
+  assert.equal(calls.length,5);
+});
