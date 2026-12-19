@@ -124,23 +124,120 @@ async function joinWorld(target, actor, extra = {}) {
   return { ws, welcome, pos: { x: initAck.x, y: initAck.y, n: initAck.n } };
 }
 
-async function walkSession(session, waypoints, extraFields = {}) {
-  const { points, totalDist } = buildTrace(session.pos, waypoints, session.pos.n);
-  if (points.length === 0) return session.pos;
-  const waitMs = Math.max(0, Math.ceil(((totalDist - 120) / 395) * 1000) + 180);
-  if (waitMs > 0) await sleep(waitMs);
-  session.ws.sendJson({
-    type: "pose",
-    name: extraFields.name ?? "Tester",
-    color: extraFields.color ?? "#74f3c5",
-    points,
-    ...extraFields,
-  });
-  const reply = await session.ws.nextJson((m) => m.type === "ack" || m.type === "recover", 8000);
-  if (reply.type !== "ack") {
-    throw new Error(`walkSession rejected with recover at (${reply.x}, ${reply.y}, n=${reply.n})`);
+const BREAKROOM_SHUTTER = Object.freeze({ x: -72, y: 1310, w: 20, h: 120 });
+const BREAKROOM_DOOR_APPROACH_WEST = Object.freeze({ x: -110, y: 1310 });
+const BREAKROOM_DOOR_EXIT_EAST = Object.freeze({ x: -10, y: 1310 });
+const BREAKROOM_DOOR_APPROACH_EAST = Object.freeze({ x: -34, y: 1310 });
+const BREAKROOM_DOOR_EXIT_WEST = Object.freeze({ x: -134, y: 1310 });
+
+function crossesBreakroomShutter(from, to) {
+  const minX = BREAKROOM_SHUTTER.x - BREAKROOM_SHUTTER.w / 2;
+  const maxX = BREAKROOM_SHUTTER.x + BREAKROOM_SHUTTER.w / 2;
+  const minY = BREAKROOM_SHUTTER.y - BREAKROOM_SHUTTER.h / 2 - 15;
+  const maxY = BREAKROOM_SHUTTER.y + BREAKROOM_SHUTTER.h / 2 + 15;
+  if (Math.max(from.x, to.x) < minX || Math.min(from.x, to.x) > maxX) return false;
+  if (Math.abs(to.x - from.x) < 0.01) {
+    return Math.max(from.y, to.y) >= minY && Math.min(from.y, to.y) <= maxY;
   }
-  session.pos = { x: reply.x, y: reply.y, n: reply.n };
+  for (const edgeX of [minX, BREAKROOM_SHUTTER.x, maxX]) {
+    const t = (edgeX - from.x) / (to.x - from.x);
+    if (t < 0 || t > 1) continue;
+    const yAt = from.y + (to.y - from.y) * t;
+    if (yAt >= minY && yAt <= maxY) return true;
+  }
+  return false;
+}
+
+function latestBreakroomState(session) {
+  let state = session.welcome?.state?.breakroom ?? { rev: 0, value: false };
+  for (const f of session.ws.frames) {
+    const m = f.json;
+    if (m?.type === "edit" && m.key === "breakroom" && typeof m.rev === "number" && m.error === undefined) {
+      if (m.rev >= (state.rev ?? 0)) {
+        state = { rev: m.rev, value: m.value };
+      }
+    }
+  }
+  return state;
+}
+
+async function ensureBreakroomOpen(session) {
+  let cur = latestBreakroomState(session);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const latest = latestBreakroomState(session);
+    if ((latest.rev ?? 0) >= (cur.rev ?? 0)) cur = latest;
+    if (cur.value !== true) return;
+    const sentAt = performance.now();
+    session.ws.sendJson({
+      type: "edit",
+      key: "breakroom",
+      rev: cur.rev ?? 0,
+      value: false,
+    });
+    const frame = await session.ws.nextFrame(
+      (f) =>
+        f.receivedAt >= sentAt &&
+        f.json?.type === "edit" &&
+        f.json?.key === "breakroom" &&
+        (f.json.error !== undefined || f.json.rev > (cur.rev ?? 0)),
+      6000,
+    );
+    const reply = frame.json;
+    if (reply.error === undefined && reply.value === false) return;
+    if (reply.error === "Changed by another player") {
+      if (reply.value === false) return;
+      if (typeof reply.rev === "number" && reply.rev >= (cur.rev ?? 0)) {
+        cur = { rev: reply.rev, value: reply.value };
+      }
+      continue;
+    }
+    throw new Error(`Failed to open breakroom shutter: ${reply.error ?? JSON.stringify(reply)}`);
+  }
+  throw new Error("Failed to open breakroom shutter after 3 retries");
+}
+
+async function walkSession(session, waypoints, extraFields = {}) {
+  let cursor = session.pos;
+  let pending = [];
+  const flush = async () => {
+    if (pending.length === 0) return;
+    const { points, totalDist } = buildTrace(session.pos, pending, session.pos.n);
+    pending = [];
+    if (points.length === 0) return;
+    const waitMs = Math.max(0, Math.ceil(((totalDist - 120) / 395) * 1000) + 180);
+    if (waitMs > 0) await sleep(waitMs);
+    session.ws.sendJson({
+      type: "pose",
+      name: extraFields.name ?? "Tester",
+      color: extraFields.color ?? "#74f3c5",
+      points,
+      ...extraFields,
+    });
+    const reply = await session.ws.nextJson((m) => m.type === "ack" || m.type === "recover", 8000);
+    if (reply.type !== "ack") {
+      throw new Error(`walkSession rejected with recover at (${reply.x}, ${reply.y}, n=${reply.n})`);
+    }
+    session.pos = { x: reply.x, y: reply.y, n: reply.n };
+    cursor = session.pos;
+  };
+  for (const wp of waypoints) {
+    if (crossesBreakroomShutter(cursor, wp)) {
+      const eastbound = wp.x >= cursor.x;
+      const approach = eastbound ? BREAKROOM_DOOR_APPROACH_WEST : BREAKROOM_DOOR_APPROACH_EAST;
+      const exit = eastbound ? BREAKROOM_DOOR_EXIT_EAST : BREAKROOM_DOOR_EXIT_WEST;
+      pending.push(approach);
+      await flush();
+      await ensureBreakroomOpen(session);
+      pending.push(exit);
+      await flush();
+      pending.push(wp);
+      cursor = wp;
+    } else {
+      pending.push(wp);
+      cursor = wp;
+    }
+  }
+  await flush();
   return session.pos;
 }
 
@@ -581,21 +678,22 @@ defineSuperCase(
     }
     const orderedYs = [...byY.keys()].sort((a, b) => a - b); // north to south
     const frontNorth = byY.get(orderedYs[2]).sort((a, b) => a.x - b.x);
-    const frontSouth = byY.get(orderedYs[3]).sort((a, b) => b.x - a.x);
+    const frontSouth = byY.get(orderedYs[3]).sort((a, b) => a.x - b.x);
     const backSouth = byY.get(orderedYs[1]).sort((a, b) => a.x - b.x);
-    const backNorth = byY.get(orderedYs[0]).sort((a, b) => b.x - a.x);
+    const backNorth = byY.get(orderedYs[0]).sort((a, b) => a.x - b.x);
+    // Keep all row transits on the west aisle (x=-1360) so gap to breakroom shutter (-72, 1310) stays >= 208.89px (> 150px auto-close reach).
     const visitOrder = [
       { x: -1360, y: frontSouth[0].y + 52, transit: true },
       { x: -1360, y: frontNorth[0].y - 52, transit: true },
       ...frontNorth.map((c) => ({ x: c.x, y: c.y - 52 })),
-      { x: -180, y: frontNorth[0].y - 52, transit: true },
-      { x: -180, y: frontSouth[0].y + 52, transit: true },
+      { x: -1360, y: frontNorth[0].y - 52, transit: true },
+      { x: -1360, y: frontSouth[0].y + 52, transit: true },
       ...frontSouth.map((c) => ({ x: c.x, y: c.y + 52 })),
       { x: -1360, y: frontSouth[0].y + 52, transit: true },
       { x: -1360, y: backSouth[0].y + 52, transit: true },
       ...backSouth.map((c) => ({ x: c.x, y: c.y + 52 })),
-      { x: -180, y: backSouth[0].y + 52, transit: true },
-      { x: -180, y: backNorth[0].y - 52, transit: true },
+      { x: -1360, y: backSouth[0].y + 52, transit: true },
+      { x: -1360, y: backNorth[0].y - 52, transit: true },
       ...backNorth.map((c) => ({ x: c.x, y: c.y - 52 })),
     ];
 
@@ -1330,7 +1428,8 @@ defineSuperCase(
       const crtHint = await waitHint(page, "X · Computer", 5000);
       ctx.assert.equal(crtHint, "X · Computer");
 
-      // Verify SW corner is blank/empty
+      // Verify SW corner is blank/empty (clear Pool corner (538, 1200) via (440, 1000))
+      await moveBrowserToward(page, 440, 1000, 7000);
       await moveBrowserToward(page, 440, 1200, 6000);
       await moveBrowserToward(page, 100, 1700, 9000);
       const swHint = await waitHint(page, "", 4000);
