@@ -1323,9 +1323,10 @@ defineSuperCase(
       const fridgeHint = await waitHint(page, "X · Fridge", 5000);
       ctx.assert.equal(fridgeHint, "X · Fridge");
 
-      // Walk to CRT desk & observe hint
-      await moveBrowserToward(page, 660, 1200, 6000);
-      await moveBrowserToward(page, 645, 880, 7000);
+      // Walk to CRT desk & observe hint via west lane (clears Chess & Pool tables, matching T1-A4-B05-01 / M4-BR-24/25)
+      await moveBrowserToward(page, 440, 1000, 7000);
+      await moveBrowserToward(page, 645, 1000, 6000);
+      await moveBrowserToward(page, 645, 880, 6000);
       const crtHint = await waitHint(page, "X · Computer", 5000);
       ctx.assert.equal(crtHint, "X · Computer");
 
@@ -1748,7 +1749,7 @@ defineSuperCase(
     tier: 1,
     milestone: "m4",
     oracle: ["ORA-WORLD-AUTH"],
-    title: "Playwright Chess New game uses 2-step confirmation and preserves flipped dual-table mode",
+    title: "Playwright active chess-mode New game uses 2-step confirmation and restores CHESS_START_FEN",
   },
   async (ctx) => {
     const target = await getTarget();
