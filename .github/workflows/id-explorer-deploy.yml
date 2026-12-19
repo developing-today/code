@@ -308,10 +308,64 @@ jobs:
           set -euo pipefail
           node --input-type=module -e '
             import { readFileSync } from "node:fs";
-            const strip = (s) => s.replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$|(?<=[^:])\/\/.*$/gm, "");
+            const stripJsonc = (input) => {
+              let out = "";
+              let inString = false;
+              let escaped = false;
+              let inLine = false;
+              let inBlock = false;
+              for (let i = 0; i < input.length; i++) {
+                const ch = input[i];
+                const next = input[i + 1];
+                if (inLine) {
+                  if (ch === "\n") { inLine = false; out += ch; }
+                  continue;
+                }
+                if (inBlock) {
+                  if (ch === "*" && next === "/") { inBlock = false; i++; }
+                  else if (ch === "\n") { out += ch; }
+                  continue;
+                }
+                if (inString) {
+                  out += ch;
+                  if (escaped) { escaped = false; }
+                  else if (ch === "\\") { escaped = true; }
+                  else if (ch === "\"") { inString = false; }
+                  continue;
+                }
+                if (ch === "\"") { inString = true; out += ch; continue; }
+                if (ch === "/" && next === "/") { inLine = true; i++; continue; }
+                if (ch === "/" && next === "*") { inBlock = true; i++; continue; }
+                out += ch;
+              }
+              if (inString || inBlock) {
+                throw new SyntaxError("Unterminated string or block comment in JSONC");
+              }
+              let clean = "";
+              inString = false;
+              escaped = false;
+              for (let i = 0; i < out.length; i++) {
+                const ch = out[i];
+                if (inString) {
+                  clean += ch;
+                  if (escaped) { escaped = false; }
+                  else if (ch === "\\") { escaped = true; }
+                  else if (ch === "\"") { inString = false; }
+                  continue;
+                }
+                if (ch === "\"") { inString = true; clean += ch; continue; }
+                if (ch === ",") {
+                  let j = i + 1;
+                  while (j < out.length && /\s/.test(out[j])) j++;
+                  if (out[j] === "}" || out[j] === "]") continue;
+                }
+                clean += ch;
+              }
+              return clean;
+            };
             for (const file of ["wrangler.launchpad.jsonc", "wrangler.jsonc"]) {
               const raw = readFileSync(file, "utf8");
-              const cfg = JSON.parse(strip(raw));
+              const cfg = JSON.parse(stripJsonc(raw));
               if (/r2\.dev/i.test(JSON.stringify(cfg))) {
                 console.error(`::error::r2.dev is forbidden in ${file}`);
                 process.exit(1);

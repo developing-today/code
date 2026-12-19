@@ -33,7 +33,7 @@ import { sweepPackages } from "./r2.mjs";
 
 import { superRequest } from "../super/world.mjs";
 import { consumeQueueBatch, createDefaultQueueHandlers } from "./queues.mjs";
-import { verifyServerRun } from "./runs.mjs";
+import { runsPublicSchemaSql, verifyServerRun } from "./runs.mjs";
 
 interface QueueLike<T = unknown> {
   send(message: T, options?: { contentType?: string; delaySeconds?: number }): Promise<void>;
@@ -68,6 +68,7 @@ const R2_KEY_PATTERNS: Record<string, RegExp[]> = {
   blob: [
     /^public\/v1\/content\/raw-blake3-256\.[a-f0-9]{64}$/,
     /^public\/v1\/[a-f0-9]{64}$/,
+    /^public\/v1\/mp-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/,
     /^launchpad-private\/v1\/[a-zA-Z0-9_-]{8,128}\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/,
     /^launchpad-private\/v1\/[a-zA-Z0-9_-]{8,128}\/chunks\/[a-zA-Z0-9_-]{8,128}$/,
   ],
@@ -75,6 +76,17 @@ const R2_KEY_PATTERNS: Record<string, RegExp[]> = {
   run: [/^runs\/v1\/[a-zA-Z0-9_-]{8,128}\/[a-zA-Z0-9_-]{8,128}\/b-\d{1,12}-[a-f0-9]{16}\.json$/],
 };
 const r2Utf8 = new TextEncoder();
+const runsPublicReady = new WeakSet<D1Database>();
+
+function isConfiguredSecret(secret: unknown): secret is string {
+  return typeof secret === "string" && secret.trim().length > 0;
+}
+
+async function ensureRunsPublicSchema(db: D1Database): Promise<void> {
+  if (!db || runsPublicReady.has(db)) return;
+  await db.batch(runsPublicSchemaSql.map((sql) => db.prepare(sql)));
+  runsPublicReady.add(db);
+}
 
 function isR2DevHost(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/\.+$/, "");
@@ -148,6 +160,9 @@ export function validateR2ObjectKey(kind: string, key: string): { kind: string; 
 function normalizeCdnBaseUrl(raw: string | undefined | null): string | null {
   if (raw === undefined || raw === null || String(raw).trim() === "") return null;
   const trimmed = String(raw).trim();
+  if (/[\u0000-\u001f\u007f\\]/.test(trimmed) || trimmed.includes("?") || trimmed.includes("#")) {
+    throw r2Error(500, "invalid_cdn_base_url", "ASSET_CDN_BASE_URL must not contain query, fragment, backslash, or control characters.");
+  }
   let parsed: URL;
   try {
     parsed = new URL(trimmed);
@@ -159,6 +174,9 @@ function normalizeCdnBaseUrl(raw: string | undefined | null): string | null {
   }
   if (parsed.username || parsed.password) {
     throw r2Error(500, "invalid_cdn_base_url", "ASSET_CDN_BASE_URL must not contain credentials.");
+  }
+  if (parsed.search || parsed.hash) {
+    throw r2Error(500, "invalid_cdn_base_url", "ASSET_CDN_BASE_URL must not contain query or fragment.");
   }
   if (isR2DevHost(parsed.hostname)) {
     throw r2Error(500, "r2_dev_forbidden", "r2.dev URLs are forbidden in production; configure a custom domain.");
@@ -178,7 +196,7 @@ export function r2CacheHeaders(opts: {
   };
   if (opts.contentType) headers["content-type"] = opts.contentType;
   if (opts.filename) {
-    const safeName = opts.filename.replace(/[\r\n"\\]/g, "_");
+    const safeName = opts.filename.replace(/[\u0000-\u001f\u007f"\\]/g, "_");
     headers["content-disposition"] = `attachment; filename="${safeName}"`;
   }
   if (opts.visibility === "public" && opts.immutable && opts.contentId) {
@@ -204,29 +222,49 @@ export async function mintSignedR2Url(opts: {
   ttlSeconds?: number;
   nowSeconds?: number;
 }): Promise<{ url: string; exp: number; sig: string; kind: string; key: string }> {
-  const secret = typeof opts?.secret === "string" ? opts.secret : "";
-  if (!secret) throw r2Error(503, "signed_urls_unconfigured", "R2_SIGNED_URL_SECRET is not configured.");
+  if (!isConfiguredSecret(opts?.secret)) {
+    throw r2Error(503, "signed_urls_unconfigured", "R2_SIGNED_URL_SECRET is not configured.");
+  }
+  const secret = opts.secret;
   const { kind, key } = validateR2ObjectKey(opts.kind, opts.key);
-  const ttlRaw = opts.ttlSeconds ?? 300;
+  const ttlRaw = opts.ttlSeconds === undefined ? 300 : opts.ttlSeconds;
   if (typeof ttlRaw !== "number" || !Number.isFinite(ttlRaw) || !Number.isInteger(ttlRaw) || ttlRaw < 1 || ttlRaw > R2_SIGNED_MAX_TTL_SECONDS) {
     throw r2Error(400, "invalid_ttl", `ttlSeconds must be an integer between 1 and ${R2_SIGNED_MAX_TTL_SECONDS}.`);
   }
-  const nowRaw = opts.nowSeconds ?? Math.floor(Date.now() / 1000);
+  const nowRaw = opts.nowSeconds === undefined ? Math.floor(Date.now() / 1000) : opts.nowSeconds;
   if (typeof nowRaw !== "number" || !Number.isFinite(nowRaw) || nowRaw < 0) {
     throw r2Error(400, "invalid_now", "nowSeconds must be a non-negative finite number.");
   }
   const exp = Math.floor(nowRaw) + ttlRaw;
+  if (!Number.isSafeInteger(exp) || exp < 1 || exp > 999_999_999_999) {
+    throw r2Error(400, "invalid_now", "nowSeconds + ttlSeconds must fit within 12-digit Unix seconds.");
+  }
   const sigBytes = await r2HmacSha256(secret, `${R2_SIGNED_BINDING_VERSION}|${kind}|${key}|${exp}`);
   const sig = r2Hex(sigBytes);
   const encodedKey = key.split("/").map(encodeURIComponent).join("/");
   const relPath = `${R2_SIGNED_PREFIX}${encodeURIComponent(kind)}/${encodedKey}?exp=${exp}&sig=${sig}`;
   let url = relPath;
-  if (opts.baseUrl !== undefined && opts.baseUrl !== null && opts.baseUrl !== "") {
-    if (opts.baseUrl.startsWith("/") && !opts.baseUrl.startsWith("//")) {
-      url = opts.baseUrl.replace(/\/+$/, "") + relPath;
-    } else {
-      const originBase = normalizeCdnBaseUrl(opts.baseUrl);
-      url = `${originBase}${relPath}`;
+  if (opts.baseUrl !== undefined && opts.baseUrl !== null) {
+    if (typeof opts.baseUrl !== "string") {
+      throw r2Error(500, "invalid_cdn_base_url", "baseUrl must be a string.");
+    }
+    const trimmedBase = opts.baseUrl.trim();
+    if (trimmedBase !== "") {
+      if (trimmedBase.startsWith("/")) {
+        if (
+          trimmedBase.startsWith("//") ||
+          trimmedBase.includes("\\") ||
+          trimmedBase.includes("?") ||
+          trimmedBase.includes("#") ||
+          /[\u0000-\u001f\u007f]/.test(trimmedBase)
+        ) {
+          throw r2Error(500, "invalid_cdn_base_url", "Relative baseUrl must be a clean single-origin path.");
+        }
+        url = trimmedBase.replace(/\/+$/, "") + relPath;
+      } else {
+        const originBase = normalizeCdnBaseUrl(trimmedBase);
+        url = `${originBase}${relPath}`;
+      }
     }
   }
   return { url, exp, sig, kind, key };
@@ -250,7 +288,7 @@ export async function verifySignedR2Request(
   if (request.method !== "GET" && request.method !== "HEAD") {
     return { ok: false, status: 405, error: "method_not_allowed" };
   }
-  if (!secret || typeof secret !== "string") {
+  if (!isConfiguredSecret(secret)) {
     return { ok: false, status: 503, error: "signed_urls_unconfigured" };
   }
   const rawPath = rawPathnameFromUrl(request.url);
@@ -259,7 +297,7 @@ export async function verifySignedR2Request(
     rawPath.includes("\\") ||
     rawPath.includes("//") ||
     rawPath.includes("\0") ||
-    /%(?:2e|2f|5c|00)/i.test(rawPath) ||
+    rawPath.includes("%") ||
     /(?:^|\/)\.\.?(?:\/|$)/.test(rawPath)
   ) {
     return { ok: false, status: 400, error: "invalid_path" };
@@ -326,17 +364,18 @@ export function buildR2CdnManifest(env: Partial<Env> = {}) {
     r2DevAllowed: false,
     cdnBaseUrl,
     customDomainConfigured: Boolean(cdnBaseUrl),
-    signedUrlsConfigured: Boolean(env?.R2_SIGNED_URL_SECRET),
+    signedUrlsConfigured: isConfiguredSecret(env?.R2_SIGNED_URL_SECRET),
     maxSignedUrlTtlSeconds: R2_SIGNED_MAX_TTL_SECONDS,
     cachePolicies: {
       immutablePublic: "public, max-age=31536000, immutable",
+      publicRunDigest: "public, max-age=300, must-revalidate",
       privateBlob: "private, no-store",
       manifest: "public, max-age=300, stale-while-revalidate=86400",
     },
     routes: {
       manifest: R2_MANIFEST_PATH,
       signed: `${R2_SIGNED_PREFIX}<kind>/<key>`,
-      publicRunImmutable: `${R2_PUBLIC_RUN_PREFIX}<id>?digest=<64hex>`,
+      publicRunDigest: `${R2_PUBLIC_RUN_PREFIX}<id>?digest=<64hex>`,
     },
   };
 }
@@ -635,19 +674,26 @@ export default {
           { status: 503, headers: r2CacheHeaders({ visibility: "private" }) },
         );
       }
-      const obj = await bucket.get(verified.key);
-      if (!obj || (request.method !== "HEAD" && !obj.body)) {
+      const isHead = request.method === "HEAD";
+      const obj = isHead && typeof bucket.head === "function"
+        ? await bucket.head(verified.key)
+        : await bucket.get(verified.key);
+      if (!obj || (!isHead && !("body" in obj && obj.body))) {
         return Response.json(
           { error: "not_found" },
           { status: 404, headers: r2CacheHeaders({ visibility: "private" }) },
         );
       }
+      if (isHead && "body" in obj && obj.body && typeof obj.body.cancel === "function") {
+        await obj.body.cancel().catch(() => {});
+      }
       const headers = r2CacheHeaders({
         visibility: "private",
         contentType: verified.kind === "run" ? "application/json; charset=utf-8" : "application/octet-stream",
+        filename: verified.key.split("/").pop() || "download",
       });
       if (typeof obj.size === "number") headers["content-length"] = String(obj.size);
-      return new Response(request.method === "HEAD" ? null : obj.body, { status: 200, headers });
+      return new Response(isHead ? null : (obj as R2ObjectBody).body, { status: 200, headers });
     }
     if (url.pathname.startsWith(R2_PUBLIC_RUN_PREFIX)) {
       if (!["GET", "HEAD"].includes(request.method)) return new Response(null, { status: 405 });
@@ -682,15 +728,22 @@ export default {
         );
       }
       const contentId = `sha256-${actualDigest}`;
+      // Public runs can be deleted or FIFO-evicted from runs_public, so cap caching at
+      // 300s must-revalidate (matching revocable publication semantics in public-plane-do.ts).
+      // Reserve 1-year `immutable` strictly for permanent content-addressed blobs.
       const headers = r2CacheHeaders({
         visibility: "public",
-        immutable: true,
         contentId,
         contentType: "application/json; charset=utf-8",
       });
+      headers["cache-control"] = "public, max-age=300, must-revalidate";
+      headers["access-control-allow-origin"] = "*";
       headers["content-length"] = String(bytes.byteLength);
       if (ifNoneMatchHit(request.headers.get("if-none-match"), headers.etag)) {
-        return new Response(null, { status: 304, headers });
+        const notModifiedHeaders = { ...headers };
+        delete notModifiedHeaders["content-length"];
+        delete notModifiedHeaders["content-type"];
+        return new Response(null, { status: 304, headers: notModifiedHeaders });
       }
       return new Response(request.method === "HEAD" ? null : bytes, { status: 200, headers });
     }
@@ -1112,10 +1165,15 @@ export default {
     }
     return new Response("Not found", { status: 404 });
   },
+  // Top-level queue() has no PublicLaunchpad DO instance, so precompiled WASM modules
+  // (liveModule/realmModule/gardenModule) are absent here; WASM replay_audit jobs fall
+  // back honestly to verified: false / unverified_wasm_worker_limit unless supplied.
+  // Likewise gc target "all" reports saves/runs/packages as skipped without DO state.
   async queue(batch: { messages: Array<{ body: unknown; attempts?: number; ack(): void; retry(opts?: { delaySeconds?: number }): void }> }, env: Env): Promise<void> {
     const handlers = createDefaultQueueHandlers(env, {
       notifyActors: notifyPrivateActors,
       verifyRun: verifyServerRun,
+      ensureRunsPublic: ensureRunsPublicSchema,
       sweepSaves,
       sweepRuns,
       sweepPackages,

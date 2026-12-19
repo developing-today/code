@@ -1615,6 +1615,17 @@ export class UserDO {
 
   async fetch(req: Request): Promise<Response> {
     const res = await this.handle(req);
+    if (req.method === "GET") {
+      try {
+        if (new URL(req.url).pathname.startsWith("/v1/blobs/")) {
+          res.headers.set("cache-control", "private, no-store");
+          res.headers.set("x-content-type-options", "nosniff");
+          res.headers.set("referrer-policy", "no-referrer");
+        }
+      } catch {
+        // Ignore malformed URLs.
+      }
+    }
     // #5863 §2.3: every successful answer names the watermark it was
     // served at (a write: the one it committed at).
     if (res.status < 400 && res.status !== 101 && this.meta("binding_id") !== null) {

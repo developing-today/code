@@ -25,6 +25,8 @@ import {
   utf8ByteLength,
   validateQueueMessage,
 } from "../src/queues.mjs";
+import { notifyPrivateActors } from "../src/private-stream.mjs";
+import { verifyServerRun } from "../src/runs.mjs";
 
 const OWNER = "u-" + "a".repeat(64);
 const OWNER_2 = "u-" + "b".repeat(64);
@@ -570,4 +572,403 @@ test("ORA-QUEUE-SQLITE-DO: strict single-consumption SqlStorageCursor, pruneRece
 
   strictSql.assertClean();
   db.close();
+});
+
+test("ORA-QUEUE-NOTIFY-REAL: wired notifyPrivateActors retries on throw/500/503 and partial failures without double-notifying", async () => {
+  // 1) 100% throwing STORE DO must retry (never ack or record receipt)
+  const storeThrow = createMemoryIdempotencyStore();
+  const throwEnv = {
+    STORE: {
+      idFromName: (n) => ({ toString: () => n }),
+      get: () => ({
+        async fetch() {
+          throw new Error("STORE DO unavailable 503");
+        },
+      }),
+    },
+  };
+  const handlersThrow = createDefaultQueueHandlers(throwEnv, { notifyActors: notifyPrivateActors });
+  const msgThrow = makeMsg(
+    validEnvelope("notification", {
+      dedupKey: "notify-throw-1",
+      payload: { actorIds: [OWNER, OWNER_2], event: { type: "ping" } },
+    }),
+    1,
+  );
+  const statsThrow = await consumeQueueBatch({ messages: [msgThrow] }, throwEnv, handlersThrow, { store: storeThrow });
+  assert.equal(statsThrow.acked, 0);
+  assert.equal(statsThrow.retried, 1);
+  assert.deepEqual(msgThrow.actions, [{ type: "retry", opts: { delaySeconds: 5 } }]);
+  assert.equal(await storeThrow.hasReceipt("notify-throw-1"), false);
+
+  // 2) 100% HTTP 500/503 must retry
+  for (const status of [500, 503]) {
+    const storeHttp = createMemoryIdempotencyStore();
+    const httpEnv = {
+      STORE: {
+        idFromName: (n) => ({ toString: () => n }),
+        get: () => ({
+          async fetch() {
+            return new Response("down", { status });
+          },
+        }),
+      },
+    };
+    const handlersHttp = createDefaultQueueHandlers(httpEnv, { notifyActors: notifyPrivateActors });
+    const msgHttp = makeMsg(
+      validEnvelope("notification", {
+        dedupKey: `notify-${status}`,
+        payload: { actorIds: [OWNER], event: { type: "ping" } },
+      }),
+      1,
+    );
+    const statsHttp = await consumeQueueBatch({ messages: [msgHttp] }, httpEnv, handlersHttp, { store: storeHttp });
+    assert.equal(statsHttp.acked, 0);
+    assert.equal(statsHttp.retried, 1);
+    assert.equal(await storeHttp.hasReceipt(`notify-${status}`), false);
+  }
+
+  // 3) 1-of-2 partial failure: retry delivers ONLY to the failed actor (per-actor receipt)
+  const storePartial = createMemoryIdempotencyStore();
+  const calls = new Map();
+  let attempt = 0;
+  const partialEnv = {
+    STORE: {
+      idFromName: (n) => ({ toString: () => n }),
+      get: (id) => ({
+        async fetch() {
+          const name = id.toString();
+          calls.set(name, (calls.get(name) ?? 0) + 1);
+          if (attempt === 1 && name.endsWith(OWNER_2)) {
+            return new Response("temp fail", { status: 503 });
+          }
+          return new Response(null, { status: 204 });
+        },
+      }),
+    },
+  };
+  const handlersPartial = createDefaultQueueHandlers(partialEnv, { notifyActors: notifyPrivateActors });
+  const envJob = validEnvelope("notification", {
+    dedupKey: "notify-partial-1",
+    payload: { actorIds: [OWNER, OWNER_2], event: { type: "invite" } },
+  });
+
+  attempt = 1;
+  const msg1 = makeMsg(envJob, 1);
+  const s1 = await consumeQueueBatch({ messages: [msg1] }, partialEnv, handlersPartial, { store: storePartial });
+  assert.equal(s1.retried, 1);
+  assert.equal(s1.acked, 0);
+  assert.equal(await storePartial.hasReceipt("notify-partial-1"), false);
+  assert.equal(await storePartial.hasReceipt(`notify-partial-1:notify:${OWNER}`), true);
+  assert.equal(await storePartial.hasReceipt(`notify-partial-1:notify:${OWNER_2}`), false);
+
+  attempt = 2;
+  const msg2 = makeMsg(envJob, 2);
+  const s2 = await consumeQueueBatch({ messages: [msg2] }, partialEnv, handlersPartial, { store: storePartial });
+  assert.equal(s2.acked, 1);
+  assert.equal(s2.retried, 0);
+  assert.equal(await storePartial.hasReceipt("notify-partial-1"), true);
+  assert.equal(calls.get("private-stream:v1:" + OWNER), 1, "already-delivered actor must not be double-notified");
+  assert.equal(calls.get("private-stream:v1:" + OWNER_2), 2, "failed actor must be retried");
+});
+
+test("ORA-QUEUE-REPLAY-AUDIT-ENVELOPE: cold D1, non-ended run, real verifyServerRun 422/200, and 503 retry", async () => {
+  const coldDb = new DatabaseSync(":memory:");
+  const coldD1 = wrapD1FromSqlite(coldDb);
+  const dlq = [];
+  const makeBundleStore = (storedObj) => ({
+    idFromName: (n) => ({ toString: () => n }),
+    get: () => ({
+      async fetch() {
+        return Response.json(storedObj, { status: 200 });
+      },
+    }),
+  });
+
+  // 1) Cold D1 without runs_public table returns clean permanent run_not_found (no retry storm)
+  const hCold = createDefaultQueueHandlers(
+    { GRAPH: coldD1, STORE: makeBundleStore({}) },
+    { verifyRun: verifyServerRun },
+  );
+  const mCold = makeMsg(validEnvelope("replay_audit", { dedupKey: "ra-cold", payload: { runId: "run_missing_01" } }));
+  const sCold = await consumeQueueBatch({ messages: [mCold] }, { GRAPH: coldD1 }, hCold, {
+    onDeadLetter: async (r) => dlq.push(r),
+  });
+  assert.equal(sCold.deadLettered, 1);
+  assert.match(dlq[0].error, /not found/i);
+
+  // 2) Non-ended run refused cleanly with run_not_ended
+  const hActive = createDefaultQueueHandlers(
+    { GRAPH: coldD1, STORE: makeBundleStore({ row: { status: "active" }, header: { appId: "rally" } }) },
+    { verifyRun: verifyServerRun },
+  );
+  const mActive = makeMsg(
+    validEnvelope("replay_audit", { dedupKey: "ra-active", payload: { runId: "run_active_001", owner: OWNER } }),
+  );
+  await consumeQueueBatch({ messages: [mActive] }, { GRAPH: coldD1 }, hActive, {
+    onDeadLetter: async (r) => dlq.push(r),
+  });
+  assert.match(dlq[1].error, /Only ended runs/i);
+
+  // 3) Real verifyServerRun returning 422 build_mismatch dead-letters visibly instead of silent ack
+  const tamperedBundle = {
+    row: { status: "ended" },
+    header: {
+      format: "id.run/v1",
+      runId: "run_tampered_01",
+      appId: "rally",
+      buildSha256: "wrong-build",
+      seed: "42",
+    },
+    frames: [],
+    summary: { ticks: 0, status: "ended" },
+  };
+  const h422 = createDefaultQueueHandlers(
+    { GRAPH: coldD1, STORE: makeBundleStore(tamperedBundle) },
+    { verifyRun: verifyServerRun },
+  );
+  const m422 = makeMsg(
+    validEnvelope("replay_audit", { dedupKey: "ra-422", payload: { runId: "run_tampered_01", owner: OWNER } }),
+  );
+  const s422 = await consumeQueueBatch({ messages: [m422] }, { GRAPH: coldD1 }, h422, {
+    onDeadLetter: async (r) => dlq.push(r),
+  });
+  assert.equal(s422.acked, 0);
+  assert.equal(s422.deadLettered, 1);
+  assert.match(dlq[2].error, /HTTP 422.*Build SHA-256 mismatch/);
+
+  // 4) 200 envelope unwraps trust/verified/replayed/reason cleanly
+  const store200 = createMemoryIdempotencyStore();
+  const h200 = createDefaultQueueHandlers(
+    { GRAPH: coldD1, STORE: makeBundleStore(tamperedBundle) },
+    {
+      verifyRun: async () => ({
+        statusCode: 200,
+        result: { ok: true, verified: true, replayed: true, trust: "verified", reason: "exact_match" },
+      }),
+    },
+  );
+  const m200 = makeMsg(
+    validEnvelope("replay_audit", { dedupKey: "ra-200", payload: { runId: "run_verified_01", owner: OWNER } }),
+  );
+  const s200 = await consumeQueueBatch({ messages: [m200] }, { GRAPH: coldD1 }, h200, { store: store200 });
+  assert.equal(s200.acked, 1);
+  assert.deepEqual(store200.receipts.get("ra-200").result, {
+    audited: true,
+    runId: "run_verified_01",
+    statusCode: 200,
+    ok: true,
+    verified: true,
+    trust: "verified",
+    replayed: true,
+    status: null,
+    reason: "exact_match",
+  });
+
+  // 5) 503 envelope retries
+  const h503 = createDefaultQueueHandlers(
+    { GRAPH: coldD1, STORE: makeBundleStore(tamperedBundle) },
+    { verifyRun: async () => ({ statusCode: 503, result: { ok: false, error: "busy" } }) },
+  );
+  const m503 = makeMsg(
+    validEnvelope("replay_audit", { dedupKey: "ra-503", payload: { runId: "run_busy_0001", owner: OWNER } }),
+  );
+  const s503 = await consumeQueueBatch({ messages: [m503] }, { GRAPH: coldD1 }, h503, { store: store200 });
+  assert.equal(s503.retried, 1);
+  assert.equal(s503.acked, 0);
+  coldDb.close();
+});
+
+test("ORA-QUEUE-ADVERSARIAL: gc skipped/nowMs, empty-env DLQ retry, hostile getters, global sanitizeError, NaN limits, TOCTOU, attempts, array forbidden keys", async () => {
+  // 1) gc target: "all" without doState reports skipped sweepers; with doState passes nowMs to sweepPackages
+  const gcStore = createMemoryIdempotencyStore();
+  let seenNowMs = null;
+  const hNoDo = createDefaultQueueHandlers({}, {});
+  const rNoDo = await hNoDo.gc({ target: "all" }, { store: gcStore, nowMs: 123_456 });
+  assert.deepEqual(rNoDo, {
+    target: "all",
+    prunedReceipts: 0,
+    skipped: ["saves", "runs", "packages"],
+    skippedReason: "gc_sweeper_requires_do_state",
+  });
+  const hWithDo = createDefaultQueueHandlers(
+    {},
+    {
+      doState: { storage: {} },
+      sweepSaves: async () => 1,
+      sweepRuns: async () => 2,
+      sweepPackages: async (_s, _b, now) => {
+        seenNowMs = now;
+      },
+    },
+  );
+  const rWithDo = await hWithDo.gc({ target: "all" }, { store: gcStore, nowMs: 999_888 });
+  assert.equal(seenNowMs, 999_888);
+  assert.equal("skipped" in rWithDo, false);
+  assert.equal(rWithDo.packagesSwept, true);
+
+  // 2) Ephemeral memory store fallback with NO GRAPH/DLQ/opts.store must NEVER silently ack dead letters
+  const poisonNoSink = makeMsg({ version: "bad" }, 1);
+  const statsNoSink = await consumeQueueBatch({ messages: [poisonNoSink] }, {}, {});
+  assert.equal(statsNoSink.deadLettered, 0);
+  assert.equal(statsNoSink.dlqFailures, 1);
+  assert.equal(statsNoSink.retried, 1);
+  assert.deepEqual(poisonNoSink.actions, [{ type: "retry", opts: { delaySeconds: 5 } }]);
+
+  // 3) Hostile throwing getters on body / kind / dedupKey / attempts must not abort batch
+  const evilBody = {};
+  Object.defineProperty(evilBody, "kind", {
+    enumerable: true,
+    get() {
+      throw new Error("KIND_GETTER_BOOM");
+    },
+  });
+  Object.defineProperty(evilBody, "dedupKey", {
+    enumerable: true,
+    get() {
+      throw new Error("DEDUP_GETTER_BOOM");
+    },
+  });
+  const evilMsg = {
+    body: evilBody,
+    get attempts() {
+      throw new Error("ATTEMPTS_GETTER_BOOM");
+    },
+    actions: [],
+    ack() {
+      this.actions.push("ack");
+    },
+    retry(o) {
+      this.actions.push(["retry", o]);
+    },
+  };
+  const evilMsg2 = {
+    get body() {
+      throw new Error("BODY_GETTER_BOOM");
+    },
+    attempts: 1,
+    actions: [],
+    ack() {
+      this.actions.push("ack");
+    },
+    retry(o) {
+      this.actions.push(["retry", o]);
+    },
+  };
+  const healthySibling = makeMsg(validEnvelope("gc", { dedupKey: "sib-ok" }), 1);
+  const dlqRecords = [];
+  const isoStats = await consumeQueueBatch(
+    { messages: [evilMsg, evilMsg2, healthySibling] },
+    {},
+    { gc: async () => ({ ok: true }) },
+    { onDeadLetter: async (r) => dlqRecords.push(r) },
+  );
+  assert.equal(isoStats.deadLettered, 2);
+  assert.equal(isoStats.acked, 1);
+  assert.deepEqual(healthySibling.actions, [{ type: "ack" }]);
+
+  // 4) sanitizeError strips ALL control chars globally
+  const ctrlErr = new Error("a\nb\r\nc\u001b[31mRED\u0000END");
+  const ctrlStats = await consumeQueueBatch(
+    { messages: [makeMsg(validEnvelope("gc", { dedupKey: "ctrl-1" }), 1)] },
+    {},
+    {
+      gc: async () => {
+        throw new QueueJobError(ctrlErr.message, { retryable: false, code: "ctrl" });
+      },
+    },
+    { onDeadLetter: async (r) => dlqRecords.push(r) },
+  );
+  assert.equal(ctrlStats.deadLettered, 1);
+  assert.equal(/[\u0000-\u001f\u007f]/.test(dlqRecords.at(-1).error), false);
+
+  // 5) listDeadLetters(NaN) works cleanly on memory, SQLite, and D1 stores
+  const mem = createMemoryIdempotencyStore();
+  const sdb = new DatabaseSync(":memory:");
+  const sq = createSqliteIdempotencyStore(wrapStrictDoSql(sdb));
+  const d1db = new DatabaseSync(":memory:");
+  const d1s = createD1IdempotencyStore(wrapD1FromSqlite(d1db));
+  for (let i = 0; i < 3; i++) {
+    const rec = {
+      version: QUEUE_DLQ_VERSION,
+      reason: "permanent_error",
+      error: "e" + i,
+      kind: "gc",
+      dedupKey: "k" + i,
+      attempts: 1,
+      bodySha256: "a".repeat(64),
+      deadLetteredAt: 1000 + i,
+    };
+    await mem.recordDeadLetter(rec);
+    await sq.recordDeadLetter(rec);
+    await d1s.recordDeadLetter(rec);
+  }
+  for (const s of [mem, sq, d1s]) {
+    assert.equal((await s.listDeadLetters(NaN)).length, 3);
+    assert.equal((await s.listDeadLetters(Infinity)).length, 3);
+    assert.equal((await s.listDeadLetters(1)).length, 1);
+  }
+  sdb.close();
+  d1db.close();
+
+  // 6) validateQueueMessage & enqueueAsyncJob TOCTOU via mutating getter
+  let reads = 0;
+  const toctouPayload = {};
+  Object.defineProperty(toctouPayload, "appId", {
+    enumerable: true,
+    get() {
+      reads++;
+      return reads === 1 ? "safe-game" : "super-backroom-pool";
+    },
+  });
+  const sent = [];
+  await enqueueAsyncJob({ SUPER_JOBS: { async send(body) { sent.push(body); } } }, "leaderboard_materialization", toctouPayload);
+  // Materialized clone must have NO live getter and must match serialized snapshot
+  assert.equal(Object.getOwnPropertyDescriptor(sent[0].payload, "appId").get, undefined);
+  let sizeReads = 0;
+  const sizePayload = {};
+  Object.defineProperty(sizePayload, "blob", {
+    enumerable: true,
+    get() {
+      sizeReads++;
+      return sizeReads === 1 ? "tiny" : "x".repeat(140 * 1024);
+    },
+  });
+  assert.throws(
+    () => validateQueueMessage(validEnvelope("index_projection", { payload: sizePayload })),
+    (err) => err?.code === "message_too_large",
+  );
+
+  // 7) msg.attempts Infinity, "5", 5.5 dead-letter immediately at maxRetries=5; NaN/-1/0 stay safe
+  for (const att of [Infinity, "5", 5.5]) {
+    const m = makeMsg(validEnvelope("gc", { dedupKey: `att-${String(att)}` }), att);
+    const st = await consumeQueueBatch(
+      { messages: [m] },
+      {},
+      { gc: async () => { throw new Error("transient"); } },
+      { maxRetries: 5, onDeadLetter: async (r) => dlqRecords.push(r) },
+    );
+    assert.equal(st.deadLettered, 1, `attempts=${String(att)} should dead-letter`);
+    assert.equal(st.retried, 0, `attempts=${String(att)} must not reset to 1`);
+  }
+  for (const att of [NaN, -1, 0]) {
+    const m = makeMsg(validEnvelope("gc", { dedupKey: `att-safe-${String(att)}` }), att);
+    const st = await consumeQueueBatch(
+      { messages: [m] },
+      {},
+      { gc: async () => { throw new Error("transient"); } },
+      { maxRetries: 5, onDeadLetter: async (r) => dlqRecords.push(r) },
+    );
+    assert.equal(st.retried, 1);
+  }
+
+  // 8) Array own-property forbidden keys rejected
+  for (const key of ["__proto__", "constructor", "prototype"]) {
+    const arr = [];
+    Object.defineProperty(arr, key, { value: { polluted: true }, enumerable: false });
+    assert.throws(
+      () => validateQueueMessage(validEnvelope("index_projection", { payload: { items: arr } })),
+      (err) => err?.code === "forbidden_key",
+    );
+  }
 });

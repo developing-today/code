@@ -69,8 +69,8 @@ migrations_dir = "tenancy/migrations"
 # Slice A of #3811 (#9954) + #3401: local blob bytes use one immutable
 # bucket per supported jurisdiction. The routing module chooses the
 # binding from authoritative jurisdiction and fails closed if it is
-# missing. No production bucket is provisioned by this config (account
-# gates #2285 / #3403 stay untouched).
+# missing. No production bucket is provisioned by this config (#2285 /
+# #3403 closed; real-account provisioning is tracked under #27686).
 [[r2_buckets]]
 binding = "BLOBS_US"
 bucket_name = "id-hosted-blobs-us"

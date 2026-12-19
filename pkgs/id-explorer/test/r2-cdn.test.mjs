@@ -49,8 +49,16 @@ async function sha256Hex(bytes) {
 
 function makeFakeR2(initial = {}) {
   const map = new Map(Object.entries(initial).map(([k, v]) => [k, typeof v === "string" ? new TextEncoder().encode(v) : v]));
+  const stats = { getCalls: 0, headCalls: 0 };
   return {
+    stats,
+    async head(key) {
+      stats.headCalls++;
+      if (!map.has(key)) return null;
+      return { size: map.get(key).byteLength };
+    },
     async get(key) {
+      stats.getCalls++;
       if (!map.has(key)) return null;
       const bytes = map.get(key);
       return {
@@ -253,21 +261,24 @@ test("ORA-R2-SIGNED-URL: mint/verify enforces HMAC binding, TTL bounds, constant
     (err) => err?.code === "invalid_ttl",
   );
 
+  // Raw unnormalized /../ (bypassing WHATWG new URL normalization) and non-canonical %62 rejected
   for (const rawBadUrl of [
     "https://assets.example.com/try/r2/signed/package/launchpad/v1/../other?exp=9999999999&sig=" + "a".repeat(64),
     "https://assets.example.com/try/r2/signed/package/launchpad/v1/%2e%2e/other?exp=9999999999&sig=" + "a".repeat(64),
     "https://assets.example.com/try/r2/signed/package/launchpad/v1/a%2fb?exp=9999999999&sig=" + "a".repeat(64),
     "https://assets.example.com/try/r2/signed/package/launchpad/v1/a\\b?exp=9999999999&sig=" + "a".repeat(64),
     "https://assets.example.com/try/r2/signed/package/launchpad/v1/a%00b?exp=9999999999&sig=" + "a".repeat(64),
+    "https://assets.example.com/try/r2/signed/%62lob/" + blobKey + "?exp=9999999999&sig=" + "a".repeat(64),
   ]) {
-    const res = await verifySignedR2Request(new Request(rawBadUrl), secret, now);
-    assert.equal(res.ok, false);
+    const res = await verifySignedR2Request({ method: "GET", url: rawBadUrl }, secret, now);
+    assert.equal(res.ok, false, `Expected reject for ${rawBadUrl}`);
     assert.equal(res.status, 400);
   }
 
-  // End-to-end Worker fetch: unconfigured returns 503; valid signed URL serves private, no-store
+  // End-to-end Worker fetch: unconfigured and whitespace-only secret return 503; valid signed URL serves private, no-store
+  const fakeBlobs = makeFakeR2({ [privBlobKey]: "secret-bytes" });
   const envUnconfigured = {
-    GRAPH_BLOBS: makeFakeR2({ [privBlobKey]: "secret-bytes" }),
+    GRAPH_BLOBS: fakeBlobs,
     PACKAGES: makeFakeR2({ [pkgKey]: "pkg-bytes" }),
   };
   const nowSec = Math.floor(Date.now() / 1000);
@@ -283,6 +294,33 @@ test("ORA-R2-SIGNED-URL: mint/verify enforces HMAC binding, TTL bounds, constant
   assert.equal(unconfRes.status, 503);
   assert.equal(unconfRes.headers.get("cache-control"), "private, no-store");
 
+  for (const wsSecret of [" ", "   ", "\t\n"]) {
+    await assert.rejects(
+      () => mintSignedR2Url({ kind: "blob", key: privBlobKey, secret: wsSecret, ttlSeconds: 60, nowSeconds: nowSec }),
+      (err) => err?.code === "signed_urls_unconfigured",
+    );
+    assert.deepEqual(await verifySignedR2Request(new Request(liveMinted.url), wsSecret, nowSec), {
+      ok: false,
+      status: 503,
+      error: "signed_urls_unconfigured",
+    });
+    const wsRes = await worker.fetch(new Request(liveMinted.url), {
+      ...envUnconfigured,
+      R2_SIGNED_URL_SECRET: wsSecret,
+    });
+    assert.equal(wsRes.status, 503);
+  }
+
+  // HEAD /try/r2/signed/... uses bucket.head() and includes attachment disposition
+  const headSigned = await worker.fetch(new Request(liveMinted.url, { method: "HEAD" }), {
+    ...envUnconfigured,
+    R2_SIGNED_URL_SECRET: secret,
+  });
+  assert.equal(headSigned.status, 200);
+  assert.equal(fakeBlobs.stats.headCalls, 1);
+  assert.equal(fakeBlobs.stats.getCalls, 0);
+  assert.match(headSigned.headers.get("content-disposition") ?? "", /^attachment; filename="/);
+
   const okRes = await worker.fetch(new Request(liveMinted.url), {
     ...envUnconfigured,
     R2_SIGNED_URL_SECRET: secret,
@@ -292,7 +330,30 @@ test("ORA-R2-SIGNED-URL: mint/verify enforces HMAC binding, TTL bounds, constant
   assert.equal(okRes.headers.get("x-content-type-options"), "nosniff");
   assert.equal(okRes.headers.get("content-security-policy"), "default-src 'none'; sandbox");
   assert.equal(okRes.headers.get("referrer-policy"), "no-referrer");
+  assert.match(okRes.headers.get("content-disposition") ?? "", /^attachment; filename="/);
   assert.equal(await okRes.text(), "secret-bytes");
+
+  // Chal2 F2/F6 & M2c multipart key regression checks
+  const relWs = await mintSignedR2Url({ baseUrl: "   ", kind: "blob", key: blobKey, secret, ttlSeconds: 60, nowSeconds: now });
+  assert.equal(relWs.url.startsWith("/try/r2/signed/"), true);
+  for (const badBase of ["/\\evil.com", "/\\pub-123.r2.dev", "//evil.com", "/prefix?foo=bar", "/prefix#frag", "https://cdn.example.com?q=1", "https://cdn.example.com#frag"]) {
+    await assert.rejects(
+      () => mintSignedR2Url({ baseUrl: badBase, kind: "blob", key: blobKey, secret, ttlSeconds: 60, nowSeconds: now }),
+      (err) => err?.code === "invalid_cdn_base_url",
+      `Expected invalid_cdn_base_url for ${badBase}`,
+    );
+  }
+  await assert.rejects(
+    () => mintSignedR2Url({ kind: "blob", key: blobKey, secret, ttlSeconds: null, nowSeconds: now }),
+    (err) => err?.code === "invalid_ttl",
+  );
+  await assert.rejects(
+    () => mintSignedR2Url({ kind: "blob", key: blobKey, secret, ttlSeconds: 1, nowSeconds: 999_999_999_999 }),
+    (err) => err?.code === "invalid_now",
+  );
+  const mpKey = "public/v1/mp-12345678-1234-1234-1234-123456789abc";
+  const mpMinted = await mintSignedR2Url({ kind: "blob", key: mpKey, secret, ttlSeconds: 60, nowSeconds: now });
+  assert.equal(mpMinted.key, mpKey);
 });
 
 test("ORA-R2-CACHE-HEADERS: manifest, immutable digest-pinned public run (+304/+409/private-refusal), and private headers", async () => {
@@ -364,11 +425,11 @@ test("ORA-R2-CACHE-HEADERS: manifest, immutable digest-pinned public run (+304/+
   assert.equal(badManifestRes.status, 500);
   assert.equal((await badManifestRes.json()).error, "r2_dev_forbidden");
 
-  // Immutable digest-pinned public run: 200 with 1y immutable Cache-Control + ETag
+  // Digest-pinned public run: 200 with revocable 300s must-revalidate + ETag
   const pubRunUrl = `https://id-launchpad.example/try/r2/public/run/${runId}?digest=${expectedDigest}`;
   const runRes = await worker.fetch(new Request(pubRunUrl), env);
   assert.equal(runRes.status, 200);
-  assert.equal(runRes.headers.get("cache-control"), "public, max-age=31536000, immutable");
+  assert.equal(runRes.headers.get("cache-control"), "public, max-age=300, must-revalidate");
   assert.equal(runRes.headers.get("etag"), `"sha256-${expectedDigest}"`);
   assert.equal(runRes.headers.get("x-content-type-options"), "nosniff");
   assert.equal(runRes.headers.get("access-control-allow-origin"), "*");
@@ -380,12 +441,14 @@ test("ORA-R2-CACHE-HEADERS: manifest, immutable digest-pinned public run (+304/+
   assert.equal(headRes.headers.get("etag"), `"sha256-${expectedDigest}"`);
   assert.equal((await headRes.arrayBuffer()).byteLength, 0);
 
-  // Conditional GET returns 304 Not Modified
+  // Conditional GET returns 304 Not Modified without payload headers
   const notMod = await worker.fetch(
     new Request(pubRunUrl, { headers: { "if-none-match": `"sha256-${expectedDigest}"` } }),
     env,
   );
   assert.equal(notMod.status, 304);
+  assert.equal(notMod.headers.get("content-length"), null);
+  assert.equal(notMod.headers.get("content-type"), null);
   assert.equal((await notMod.arrayBuffer()).byteLength, 0);
 
   // Wrong digest returns 409 digest_mismatch
@@ -422,4 +485,126 @@ test("ORA-CONFIG-JSONC: wrangler.launchpad.jsonc stays valid JSONC with active b
     cfg.durable_objects.bindings.map((b) => b.name),
     ["STORE", "SUPER_WORLD"],
   );
+});
+
+test("ORA-R2-WORKFLOW-JSONC-GUARD: exact deploy workflow lexer resists string-marker bypasses and preserves valid URLs/globs/trailing commas", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const wf = readFileSync(new URL("../../../.github/workflows/id-explorer-deploy.yml", import.meta.url), "utf8");
+  const stepIdx = wf.indexOf("Verify Cloudflare config guardrails");
+  assert.ok(stepIdx >= 0, "guardrail step must exist");
+  const nodeIdx = wf.indexOf("node --input-type=module -e '", stepIdx);
+  assert.ok(nodeIdx >= 0);
+  const start = nodeIdx + "node --input-type=module -e '".length;
+  const end = wf.indexOf("\n          '\n", start);
+  assert.ok(end > start);
+  const script = wf
+    .slice(start, end)
+    .split("\n")
+    .map((line) => line.replace(/^ {12}/, ""))
+    .join("\n");
+
+  const runGuard = (launchpadContent) => {
+    const dir = mkdtempSync(join(tmpdir(), "wf-jsonc-"));
+    try {
+      writeFileSync(join(dir, "wrangler.launchpad.jsonc"), launchpadContent, "utf8");
+      writeFileSync(join(dir, "wrangler.jsonc"), '{"name":"ok"}', "utf8");
+      execFileSync(process.execPath, ["--input-type=module", "-e", script], { cwd: dir, stdio: "pipe" });
+      return 0;
+    } catch (err) {
+      return err.status ?? 1;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  // Negative cases: MUST reject (exit non-zero)
+  for (const bad of [
+    '{"vars":{"A":"x/*y","ASSET_CDN_BASE_URL":"https://pub-123.r2.dev","C":"z*/w"}}',
+    '{"vars":{"A":"https://example.com/*","ASSET_CDN_BASE_URL":"https://pub-123.r2.dev","B":"*/"}}',
+    '{"vars":{"A":"a\\"/*b","CDN":"https://pub-123.r2.dev","C":"d*/e"}}',
+    '{"name":"ok","a":"http://x","b":"/*","ASSET_CDN_BASE_URL":"https://pub-123.r2.dev","c":"*/"}',
+    '{"vars":{"CDN":"https://PUB-123.R2.DEV."}}',
+    '{"vars":{"A":"unterminated',
+    '{"vars":{"A":"ok"} /* unterminated',
+  ]) {
+    assert.notEqual(runGuard(bad), 0, `Expected guard rejection for: ${bad}`);
+  }
+
+  // Positive cases: MUST allow (exit 0)
+  for (const good of [
+    '{\n  // https://pub-123.r2.dev\n  /* r2.dev */\n  "vars": {\n    "CDN": "https://cdn.example.com//assets",\n    "NOTE": "a // b",\n    "GLOB1": "a/*b",\n    "GLOB2": "c*/d",\n  },\n}',
+  ]) {
+    assert.equal(runGuard(good), 0, `Expected guard allow for: ${good}`);
+  }
+});
+
+test("ORA-R2-FILENAME-AND-QUEUE-E2E: r2CacheHeaders strips control chars; bundled default.queue() handles notify failure, empty env, gc skipped, and cold D1 audit", async () => {
+  const { default: worker, r2CacheHeaders, buildR2CdnManifest } = await workerModPromise;
+  assert.equal(buildR2CdnManifest({ R2_SIGNED_URL_SECRET: "   " }).signedUrlsConfigured, false);
+  const h = new Headers(r2CacheHeaders({ visibility: "private", filename: 'a"\r\nX:1\\b\0\u001fc' }));
+  assert.equal(h.get("content-disposition"), 'attachment; filename="a___X:1_b__c"');
+
+  const OWNER = "u-" + "a".repeat(64);
+  const mkMsg = (body, attempts = 1) => {
+    const actions = [];
+    return {
+      body,
+      attempts,
+      actions,
+      ack() { actions.push("ack"); },
+      retry(opts) { actions.push(["retry", opts]); },
+    };
+  };
+
+  // 1) Bundled default.queue() with throwing STORE MUST retry notification (not silently ack!)
+  const d1db = new DatabaseSync(":memory:");
+  const d1 = makeD1ForPublicRuns(d1db);
+  const dlq = [];
+  const envNotifyFail = {
+    GRAPH: d1,
+    SUPER_JOBS_DLQ: { async send(r) { dlq.push(r); } },
+    STORE: {
+      idFromName: (n) => ({ toString: () => n }),
+      get: () => ({
+        async fetch() {
+          throw new Error("STORE DO outage");
+        },
+      }),
+    },
+  };
+  const mNotify = mkMsg({
+    version: "id.queue/v1",
+    kind: "notification",
+    dedupKey: "e2e-notify-1",
+    enqueuedAt: 1_766_100_000_000,
+    payload: { actorIds: [OWNER], event: { type: "ping" } },
+  });
+  const mGcAll = mkMsg({
+    version: "id.queue/v1",
+    kind: "gc",
+    dedupKey: "e2e-gc-all",
+    enqueuedAt: 1_766_100_000_000,
+    payload: { target: "all" },
+  });
+  const mColdAudit = mkMsg({
+    version: "id.queue/v1",
+    kind: "replay_audit",
+    dedupKey: "e2e-cold-audit",
+    enqueuedAt: 1_766_100_000_000,
+    payload: { runId: "run_missing_01" },
+  });
+  await worker.queue({ messages: [mNotify, mGcAll, mColdAudit] }, envNotifyFail);
+  assert.equal(mNotify.actions[0][0], "retry");
+  assert.deepEqual(mGcAll.actions, ["ack"]);
+  const gcRow = d1db.prepare("SELECT result_json FROM queue_receipts WHERE dedup_key = 'e2e-gc-all'").get();
+  assert.deepEqual(JSON.parse(gcRow.result_json).skipped, ["saves", "runs", "packages"]);
+  assert.deepEqual(mColdAudit.actions, ["ack"]);
+  assert.equal(dlq.length, 1);
+  assert.match(dlq[0].error, /not found/i);
+
+  // 2) Bundled default.queue() with empty env MUST retry poison message (no ephemeral memory ack)
+  const mPoison = mkMsg({ version: "bad" }, 1);
+  await worker.queue({ messages: [mPoison] }, {});
+  assert.equal(mPoison.actions[0][0], "retry");
+  d1db.close();
 });
