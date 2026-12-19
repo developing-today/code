@@ -168,10 +168,15 @@ fn pairwise_profile_qos_sync_scope_negotiation_matrix() {
                     );
                 } else {
                     let wire = res.unwrap();
-                    let (_, decoded_meta) = srv_sess.decode_frame(&wire).unwrap();
+                    let (decoded_frame, decoded_meta) = srv_sess.decode_frame(&wire).unwrap();
                     assert_eq!(decoded_meta.profile, profile);
                     assert_eq!(decoded_meta.qos, qos);
                     assert_eq!(decoded_meta.sync_state, sync_state);
+                    assert_eq!(
+                        decoded_meta.interest,
+                        Some(InterestScope::SingleRoom("arcade".to_owned()))
+                    );
+                    assert_eq!(decoded_frame.payload.as_slice(), b"payload");
                 }
             }
         }
@@ -919,6 +924,31 @@ fn pairwise_sharded_graph_index_live_adapter_journal_and_wants() {
     shard_a.rebuild([indexed_triple(1, g1, "alice", "plays", "chess")]).unwrap();
     shard_b.rebuild([indexed_triple(2, g2, "bob", "plays", "go")]).unwrap();
 
+    // Baseline shard isolation: shard_a holds only g1/alice/chess; shard_b holds only g2/bob/go.
+    let pat_g1 = id_store::graph_index::Pattern {
+        graph: g1,
+        subject: None,
+        predicate: None,
+        object: None,
+    };
+    let pat_g2 = id_store::graph_index::Pattern {
+        graph: g2,
+        subject: None,
+        predicate: None,
+        object: None,
+    };
+    let a_g1_init = shard_a.scan(&pat_g1, None, 16).unwrap();
+    assert_eq!(a_g1_init.rows.len(), 1);
+    assert_eq!(a_g1_init.rows[0].subject, graph_term("alice").to_bytes().unwrap());
+    assert_eq!(shard_a.scan(&pat_g2, None, 16).unwrap().rows, []);
+    let b_g2_init = shard_b.scan(&pat_g2, None, 16).unwrap();
+    assert_eq!(b_g2_init.rows.len(), 1);
+    assert_eq!(b_g2_init.rows[0].subject, graph_term("bob").to_bytes().unwrap());
+    assert_eq!(b_g2_init.rows[0].predicate, graph_term("plays").to_bytes().unwrap());
+    assert_eq!(b_g2_init.rows[0].object, graph_term("go").to_bytes().unwrap());
+    assert_eq!(shard_b.scan(&pat_g1, None, 16).unwrap().rows, []);
+    tracker.record_assertion();
+
     let mut adapter = GraphIndexLiveAdapter::new(HostConfig {
         store_epoch: 1,
         retention: 16,
@@ -985,6 +1015,12 @@ fn pairwise_sharded_graph_index_live_adapter_journal_and_wants() {
     let HostFrame::Registered { sub_id } = reg[0] else {
         panic!("expected Registered, got {reg:?}");
     };
+    let reg_debug = format!("{reg:?}");
+    assert!(
+        !reg_debug.contains(&format!("{:?}", graph_term("bob").to_bytes().unwrap()))
+            && !reg_debug.contains(&format!("{:?}", graph_term("go").to_bytes().unwrap())),
+        "adapter initial registration must not bleed shard_b (g2/bob/go): {reg_debug}"
+    );
     let add = shard_a
         .commit_batch(
             IndexBatch {
@@ -1000,6 +1036,9 @@ fn pairwise_sharded_graph_index_live_adapter_journal_and_wants() {
         HostFrame::Delta { batch, .. }
             if matches!(batch.ops.as_slice(), [DeltaOp::Insert { .. }])
     ));
+    let a_g1_after_add = shard_a.scan(&pat_g1, None, 16).unwrap();
+    assert_eq!(a_g1_after_add.rows.len(), 2);
+    assert_eq!(shard_a.scan(&pat_g2, None, 16).unwrap().rows, []);
     let ret = shard_a
         .commit_batch(
             IndexBatch {
@@ -1028,6 +1067,15 @@ fn pairwise_sharded_graph_index_live_adapter_journal_and_wants() {
         revoked[0].1.as_slice(),
         [HostFrame::Terminated { sub_id: id, reason: EndReason::Revoked }] if *id == sub_id
     ));
+    // Post-commit/retract/revoke isolation: shard_a still has only alice/chess (zero g2 bleed)
+    // and shard_b retains bob/plays/go unchanged (zero g1 bleed).
+    let a_g1_final = shard_a.scan(&pat_g1, None, 16).unwrap();
+    assert_eq!(a_g1_final.rows.len(), 1);
+    assert_eq!(a_g1_final.rows[0].subject, graph_term("alice").to_bytes().unwrap());
+    assert_eq!(shard_a.scan(&pat_g2, None, 16).unwrap().rows, []);
+    let b_g2_final = shard_b.scan(&pat_g2, None, 16).unwrap();
+    assert_eq!(b_g2_final.rows, b_g2_init.rows);
+    assert_eq!(shard_b.scan(&pat_g1, None, 16).unwrap().rows, []);
     assert!(matches!(
         adapter.handle_client_bytes(999_999, &shard_a, &auth, &[]),
         Err(LiveFeedError::UnknownSession(_))

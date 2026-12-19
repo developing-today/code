@@ -522,6 +522,11 @@ fn parse_proc_status_kib_field(status_text: &str, field: &str) -> Result<u64, St
             if found.is_some() {
                 return Err(format!("duplicate {field} line in /proc status"));
             }
+            if !rest.starts_with([' ', '\t']) {
+                return Err(format!(
+                    "missing whitespace after ':' on {field} line: {line:?}"
+                ));
+            }
             let mut parts = rest.split_ascii_whitespace();
             let Some(num_str) = parts.next() else {
                 return Err(format!("missing numeric value on {field} line: {line:?}"));
@@ -535,8 +540,13 @@ fn parse_proc_status_kib_field(status_text: &str, field: &str) -> Result<u64, St
             if unit != "kB" {
                 return Err(format!("expected unit 'kB' on {field} line, got {unit:?}"));
             }
-            if num_str.is_empty() || !num_str.bytes().all(|b| b.is_ascii_digit()) {
-                return Err(format!("non-digit {field} value: {num_str:?}"));
+            if num_str.is_empty()
+                || num_str.starts_with('0')
+                || !num_str.bytes().all(|b| b.is_ascii_digit())
+            {
+                return Err(format!(
+                    "invalid {field} value (expected positive decimal without leading zeros): {num_str:?}"
+                ));
             }
             let val = num_str
                 .parse::<u64>()
@@ -561,6 +571,9 @@ pub fn parse_proc_status_vm_rss_kib(status_text: &str) -> Result<u64, String> {
 }
 
 /// Read `(VmHWM, Option<VmRSS>)` in KiB for a live non-self child PID on Linux.
+///
+/// Returns `Ok((vm_hwm, None))` when `VmRSS:` is absent; returns `Err` when
+/// `VmRSS:` is present and malformed.
 pub fn read_child_status_rss(pid: u32) -> Result<(u64, Option<u64>), String> {
     validate_child_pid(pid)?;
     #[cfg(target_os = "linux")]
@@ -569,7 +582,11 @@ pub fn read_child_status_rss(pid: u32) -> Result<(u64, Option<u64>), String> {
         let text = std::fs::read_to_string(&path)
             .map_err(|err| format!("read {path} failed: {err}"))?;
         let vm_hwm = parse_proc_status_vm_hwm_kib(&text)?;
-        let vm_rss = parse_proc_status_vm_rss_kib(&text).ok();
+        let vm_rss = if text.lines().any(|line| line.starts_with("VmRSS:")) {
+            Some(parse_proc_status_vm_rss_kib(&text)?)
+        } else {
+            None
+        };
         Ok((vm_hwm, vm_rss))
     }
     #[cfg(not(target_os = "linux"))]
@@ -620,6 +637,9 @@ pub fn wait4_child_ru_maxrss_kib(pid: u32) -> Result<(i32, Option<u64>), String>
             }
             return Err(format!("wait4({pid}) failed: {err}"));
         }
+        if rc != raw_pid {
+            return Err(format!("wait4({pid}) returned unexpected pid {rc}"));
+        }
         let maxrss = u64::try_from(rusage.ru_maxrss).ok().filter(|&v| v > 0);
         return Ok((decode_wait_status(status), maxrss));
     }
@@ -646,6 +666,9 @@ fn try_wait4_child_ru_maxrss_kib(pid: u32) -> Result<Option<(i32, Option<u64>)>,
         }
         return Err(format!("wait4({pid}, WNOHANG) failed: {err}"));
     }
+    if rc != raw_pid {
+        return Err(format!("wait4({pid}, WNOHANG) returned unexpected pid {rc}"));
+    }
     let maxrss = u64::try_from(rusage.ru_maxrss).ok().filter(|&v| v > 0);
     Ok(Some((decode_wait_status(status), maxrss)))
 }
@@ -671,6 +694,8 @@ fn terminate_child_gracefully_with_wait4(
     let _ = unsafe { libc::kill(raw_pid, libc::SIGKILL) };
     wait4_child_ru_maxrss_kib(pid)
 }
+
+type ChildWaitOutcome = (i32, Option<u64>, Option<(u64, Option<u64>)>);
 
 /// Spawn `cmd` and measure its live post-`exec` `VmHWM` peak RSS while draining
 /// stdio pipes concurrently, then reap via `wait4` to capture `ru_maxrss_kib`.
@@ -717,38 +742,76 @@ pub fn run_child_with_peak_rss(
         buf
     });
 
-    #[cfg(target_os = "linux")]
-    let (exit_code, ru_maxrss_kib, last_rss) = {
-        let mut last_rss: Option<(u64, Option<u64>)> = None;
-        let exit_tuple = loop {
-            if let Ok(sample) = read_child_status_rss(pid) {
-                last_rss = Some(sample);
+    let wait_res: Result<ChildWaitOutcome, String> = {
+        #[cfg(target_os = "linux")]
+        {
+            let mut last_rss: Option<(u64, Option<u64>)> = None;
+            loop {
+                match read_child_status_rss(pid) {
+                    Ok(sample) => last_rss = Some(sample),
+                    Err(err) if err.starts_with("read /proc/") => {}
+                    Err(err) if err == "missing VmHWM: line in /proc status" => {
+                        let exiting = std::fs::read_to_string(format!("/proc/{pid}/status"))
+                            .is_ok_and(|s| {
+                                s.lines().any(|l| {
+                                    l.starts_with("State:")
+                                        && (l.contains("Z (zombie)") || l.contains("X (dead)"))
+                                })
+                            });
+                        if !exiting {
+                            break Err(err);
+                        }
+                    }
+                    Err(err) => break Err(err),
+                }
+                match try_wait4_child_ru_maxrss_kib(pid) {
+                    Ok(Some((exit_code, ru_maxrss_kib))) => {
+                        break Ok((exit_code, ru_maxrss_kib, last_rss));
+                    }
+                    Ok(None) => std::thread::sleep(Duration::from_millis(1)),
+                    Err(err) => break Err(err),
+                }
             }
-            if let Some(done) = try_wait4_child_ru_maxrss_kib(pid)? {
-                break done;
-            }
-            std::thread::sleep(Duration::from_millis(1));
-        };
-        (exit_tuple.0, exit_tuple.1, last_rss)
-    };
-    #[cfg(not(target_os = "linux"))]
-    let (exit_code, ru_maxrss_kib, last_rss): (i32, Option<u64>, Option<(u64, Option<u64>)>) = {
-        let status = child.wait().map_err(|err| format!("wait child failed: {err}"))?;
-        (status.code().unwrap_or(-1), None, None)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            child
+                .wait()
+                .map(|status| (status.code().unwrap_or(-1), None, None))
+                .map_err(|err| format!("wait child failed: {err}"))
+        }
     };
 
-    if let Some(handle) = writer {
+    if let Err(err) = wait_res {
+        let _ = child.kill();
+        let _ = child.wait();
+        if let Some(handle) = writer {
+            let _ = handle.join();
+        }
+        let _ = stdout_thread.join();
+        let _ = stderr_thread.join();
+        return Err(err);
+    }
+    let (exit_code, ru_maxrss_kib, last_rss) = wait_res?;
+
+    let writer_res = writer.map(|handle| {
         handle
             .join()
-            .map_err(|err| format!("stdin writer thread panicked: {err:?}"))?;
-    }
-    let stdout_bytes = stdout_thread
+            .map_err(|err| format!("stdin writer thread panicked: {err:?}"))
+    });
+    let stdout_res = stdout_thread
         .join()
-        .map_err(|err| format!("stdout reader thread panicked: {err:?}"))?;
-    let stderr_bytes = stderr_thread
+        .map_err(|err| format!("stdout reader thread panicked: {err:?}"));
+    let stderr_res = stderr_thread
         .join()
-        .map_err(|err| format!("stderr reader thread panicked: {err:?}"))?;
+        .map_err(|err| format!("stderr reader thread panicked: {err:?}"));
     drop(child);
+
+    if let Some(res) = writer_res {
+        res?;
+    }
+    let stdout_bytes = stdout_res?;
+    let stderr_bytes = stderr_res?;
 
     let wall_us = u64::try_from(t0.elapsed().as_micros()).unwrap_or(u64::MAX);
     let Some((vm_hwm_kib, vm_rss_kib)) = last_rss else {
@@ -976,16 +1039,31 @@ impl SuperIdServer {
     /// Sample live `VmHWM` while the server is alive, terminate it cleanly, and
     /// reap it via `wait4` so `Drop` never double-waits.
     pub fn shutdown_with_peak_rss(mut self) -> Result<ChildPeakRss, String> {
-        let child = self.child.take().ok_or_else(|| "server child already reaped".to_owned())?;
-        let pid = child.id();
+        let pid = self
+            .child
+            .as_ref()
+            .ok_or_else(|| "server child already reaped".to_owned())?
+            .id();
+        // Validate PID and sample /proc status BEFORE taking `self.child` so any
+        // error leaves the handle in place for `Drop` to kill and reap it.
         validate_child_pid(pid)?;
         let (vm_hwm_kib, vm_rss_kib) = read_child_status_rss(pid)?;
+        let mut child = self
+            .child
+            .take()
+            .ok_or_else(|| "server child already reaped".to_owned())?;
         #[cfg(target_os = "linux")]
-        let ru_maxrss_kib = {
-            let (_exit_code, maxrss) =
-                terminate_child_gracefully_with_wait4(pid, Duration::from_secs(5))?;
-            drop(child);
-            maxrss
+        let ru_maxrss_kib = match terminate_child_gracefully_with_wait4(pid, Duration::from_secs(5))
+        {
+            Ok((_exit_code, maxrss)) => {
+                drop(child);
+                maxrss
+            }
+            Err(err) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(err);
+            }
         };
         #[cfg(not(target_os = "linux"))]
         let ru_maxrss_kib: Option<u64> = {

@@ -108,9 +108,11 @@ impl GraphReadPolicy for SingleGraphPolicy {
     }
 }
 
-/// Oracle (`A1-06` / `A1-09`, `ORA-GIT-CI`): `resolve_id_binary_with` strictly
-/// follows `ID_BIN -> CARGO_BIN_EXE_id -> ID_BINARY` precedence and fails closed
-/// on any explicit invalid value without falling back to lower-precedence entries.
+/// Oracle (`handoff.md` §5 #5 binary precedence parity alongside `A1-09`
+/// issue-ref checks in `pbt_issue_ref_and_latency_sla_contract`, `ORA-GIT-CI`):
+/// `resolve_id_binary_with` strictly follows `ID_BIN -> CARGO_BIN_EXE_id -> ID_BINARY`
+/// precedence and fails closed on any explicit invalid value without falling back
+/// to lower-precedence entries.
 #[test]
 fn a1_resolve_id_binary_precedence_and_fail_closed() {
     let mut tracker = OracleTracker::new("W2-A1-06-09-BIN-PRECEDENCE", OracleId::OraGitCi);
@@ -175,7 +177,10 @@ fn a1_resolve_id_binary_precedence_and_fail_closed() {
         ("CARGO_BIN_EXE_id", OsString::from("  ")),
         ("CARGO_BIN_EXE_id", missing.as_os_str().to_owned()),
         ("CARGO_BIN_EXE_id", tmp.path().as_os_str().to_owned()),
+        ("ID_BINARY", OsString::from("")),
+        ("ID_BINARY", OsString::from("  ")),
         ("ID_BINARY", missing.as_os_str().to_owned()),
+        ("ID_BINARY", no_exec.as_os_str().to_owned()),
     ] {
         let err = resolve_id_binary_with(
             |k| {
@@ -298,6 +303,15 @@ fn a2_01_cli_error_leaves_prior_artifact_intact() {
         None,
     );
     assert_eq!(before.exit_code, 0);
+    assert!(
+        !before.stdout_bytes.is_empty(),
+        "baseline snapshot stdout must be non-empty before error injection"
+    );
+    assert!(
+        before.stdout.contains("Anchor"),
+        "baseline snapshot must contain committed Anchor node: {}",
+        before.stdout
+    );
     tracker.record_assertion();
 
     // Invalid JSON plan and nonexistent unpack input must both fail without corrupting prior snapshot.
@@ -375,7 +389,11 @@ async fn a2_01_all_real_app_manifests_reachable_via_http() {
         let status = resp.status().as_u16();
         assert_eq!(status, 200, "manifest endpoint failed for app `{name}`: {status}");
         let body: Value = resp.json().await.unwrap();
-        assert!(body.is_object(), "manifest for `{name}` must be JSON object");
+        assert_eq!(
+            body.get("app").and_then(Value::as_str),
+            Some(name.as_str()),
+            "manifest for `{name}` must report matching app id, got {body}"
+        );
         ok_count += 1;
     }
     assert_eq!(ok_count, app_names.len());
@@ -522,16 +540,25 @@ fn a2_10_thin_codec_golden_vectors_and_bounds() {
 
     let mut bad_disc = head;
     // Flip payload discriminant byte (JournalHead variant index 4 -> invalid 7).
-    if let Some(pos) = bad_disc.iter().position(|&b| b == 0x04).filter(|&i| i > 40) {
-        let mut mutated = bad_disc.clone();
-        mutated[pos] = 0x07;
-        assert!(decode_thin_frame(&mutated).is_err());
-    } else {
-        if let Some(last) = bad_disc.last_mut() {
-            *last ^= 0xff;
-        }
-        assert!(decode_thin_frame(&bad_disc).is_err());
-    }
+    // Byte 64 is payload length (0x0a); byte 65 is the ThinMessage discriminant (0x04).
+    // (Byte 45 is extensions.len() == 0x04, NOT the enum discriminant.)
+    assert!(
+        bad_disc.len() == 75 && bad_disc[64] == 0x0a && bad_disc[65] == 0x04,
+        "unexpected THIN_VEC_HEAD framing: len={} [64]={:#04x} [65]={:#04x}",
+        bad_disc.len(),
+        bad_disc.get(64).copied().unwrap_or(0),
+        bad_disc.get(65).copied().unwrap_or(0),
+    );
+    bad_disc[65] = 0x07;
+    let bad_err = decode_thin_frame(&bad_disc).unwrap_err();
+    assert!(
+        matches!(
+            bad_err,
+            id_sync::thin_codec::ThinCodecError::Invalid(ref msg)
+                if msg == "Serde Deserialization Error"
+        ),
+        "expected ThinCodecError::Invalid(\"Serde Deserialization Error\") for unknown ThinMessage discriminant 0x07, got: {bad_err:?}"
+    );
     tracker.record_assertion();
     tracker.finish();
 }
@@ -695,8 +722,11 @@ fn a2_16_sync_state_markers_and_graph_index_parity() {
 /// Oracle (`A2-17`, `ORA-PORT-CAP`): `TombstoneSet` accepts valid author and
 /// trusted operator tombstones, rejects tampered signatures, untrusted operator
 /// keys, cross-author hijacks, and enforces `MAX_TOMBSTONES_PAGE = 128`.
+///
+/// Note: 1-bit `.idpack` tamper verification lives in `super_e2e_pairwise.rs`
+/// (`pairwise_two_host_cli_federation_pack_exchange`).
 #[test]
-fn a2_17_signed_tombstones_and_idpack_tamper_contract() {
+fn a2_17_signed_tombstones_contract() {
     let mut tracker = OracleTracker::new("W2-A2-17-TOMBSTONES", OracleId::OraPortCap);
     assert_eq!(MAX_TOMBSTONES_PAGE, 128);
     assert_eq!(MAX_TOMBSTONE_BYTES, 4_096);
@@ -988,7 +1018,16 @@ proptest! {
             t.assert_latency_sla(&[latency_us], 200_000, Some(&bad_foreign));
             t.finish();
         }));
-        prop_assert!(bad_res.is_err());
+        let bad_payload = bad_res.expect_err("assert_latency_sla must panic on foreign issue ref");
+        let bad_msg = bad_payload
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| bad_payload.downcast_ref::<&str>().copied())
+            .unwrap_or("");
+        prop_assert!(
+            bad_msg.contains("without valid GitHub issue reference"),
+            "unexpected assert_latency_sla panic message: {bad_msg}"
+        );
 
         let mut tracker = OracleTracker::new("PBT-A1-ISSUE-LAT", OracleId::OraScaleLat);
         tracker.record_assertion();
@@ -1073,20 +1112,23 @@ proptest! {
     }
 
     /// Property (`A2-17`): random bit flips in a signed tombstone signature fail
-    /// verification; valid monotonic sequences succeed strictly.
+    /// verification; two monotonic sequences succeed (`Ok(true)`), regressed and
+    /// identical duplicate sequences return `Ok(false)`, and same-seq equivocation
+    /// returns `Err`.
     #[test]
     fn pbt_tombstone_signature_tamper_rejected(
         seed in 1_u8..250,
-        seq in 1_u64..1000,
+        seq in 2_u64..1000,
         flip_pos in 0usize..128,
     ) {
         let key = SigningKey::from_bytes(&[seed; 32]);
+        let issuer = encode_hex(&key.verifying_key().to_bytes());
         let bundle = make_bundle("pbt-game", 1, &key);
-        let signed = SignedProgramTombstone::sign(
+        let t1 = SignedProgramTombstone::sign(
             &ProgramTombstone {
                 record: bundle.identity(),
                 role: TombstoneRole::Author,
-                issuer: encode_hex(&key.verifying_key().to_bytes()),
+                issuer: issuer.clone(),
                 seq,
                 issued_at: 1_800_000_000 + seq,
                 reason: ReasonClass::Policy,
@@ -1095,9 +1137,56 @@ proptest! {
             &key,
         )
         .unwrap();
-        prop_assert!(signed.verify().is_ok());
+        let t2 = SignedProgramTombstone::sign(
+            &ProgramTombstone {
+                record: bundle.identity(),
+                role: TombstoneRole::Author,
+                issuer: issuer.clone(),
+                seq: seq + 1,
+                issued_at: 1_800_000_001 + seq,
+                reason: ReasonClass::Policy,
+                note: Some("superseded".to_owned()),
+            },
+            &key,
+        )
+        .unwrap();
+        let regressed = SignedProgramTombstone::sign(
+            &ProgramTombstone {
+                record: bundle.identity(),
+                role: TombstoneRole::Author,
+                issuer: issuer.clone(),
+                seq: seq - 1,
+                issued_at: 1_800_000_002 + seq,
+                reason: ReasonClass::Policy,
+                note: None,
+            },
+            &key,
+        )
+        .unwrap();
+        let equivocating = SignedProgramTombstone::sign(
+            &ProgramTombstone {
+                record: bundle.identity(),
+                role: TombstoneRole::Author,
+                issuer,
+                seq: seq + 1,
+                issued_at: 1_800_000_003 + seq,
+                reason: ReasonClass::Policy,
+                note: Some("equivocate".to_owned()),
+            },
+            &key,
+        )
+        .unwrap();
+        prop_assert!(t1.verify().is_ok());
 
-        let mut bad = signed;
+        let trusted = BTreeSet::new();
+        let mut set = TombstoneSet::default();
+        prop_assert_eq!(set.apply(t1, &trusted).unwrap(), true);
+        prop_assert_eq!(set.apply(t2.clone(), &trusted).unwrap(), true);
+        prop_assert_eq!(set.apply(t2.clone(), &trusted).unwrap(), false);
+        prop_assert_eq!(set.apply(regressed, &trusted).unwrap(), false);
+        prop_assert!(set.apply(equivocating, &trusted).is_err());
+
+        let mut bad = t2;
         let mut raw = bad.signature.into_bytes();
         raw[flip_pos] = if raw[flip_pos] == b'0' { b'1' } else { b'0' };
         bad.signature = String::from_utf8(raw).unwrap();
@@ -1130,6 +1219,10 @@ proptest! {
         prop_assert!(!valid_key_id(&with_nl));
         prop_assert!(!valid_key_id(&with_sp));
         prop_assert!(!valid_key_id(&with_cr));
+        for bad_suffix in ["\x00", "\x1f", "\x7f", "é", "☃"] {
+            let bad = format!("k{bad_suffix}");
+            prop_assert!(!valid_key_id(&bad), "valid_key_id must reject {bad:?}");
+        }
 
         let signer = SigningKey::from_bytes(&[0x71; 32]);
         let proof = RemoteProof::sign(

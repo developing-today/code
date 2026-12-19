@@ -213,6 +213,10 @@ fn rss_selftest_child_vm_hwm_and_self_pid_rejected() {
 /// Oracle (`ORA-BAO-STREAM` / `ORA-SCALE-LAT`): real `id put` / `id get` CLI
 /// subprocess streaming a 16 MiB file measures live child `VmHWM` + `wait4`
 /// `ru_maxrss_kib` cleanly inside a temp directory with zero leaks.
+///
+/// Latency label: `wall_us` here measures **bulk debug-build (`opt-level=0`)
+/// subprocess transfer** (~230-320ms put / ~70-137ms get), NOT single-request
+/// RPC latency.
 #[test]
 fn cli_streaming_put_get_child_peak_rss() {
     let mut tracker = OracleTracker::new("W2-RSS-CLI-PUT-GET", OracleId::OraScaleLat);
@@ -249,10 +253,10 @@ fn cli_streaming_put_get_child_peak_rss() {
     let (put_out, put_rss) = run_child_with_peak_rss(&mut put_cmd, None).unwrap();
     assert_eq!(put_out.exit_code, 0, "id put failed: {}", put_out.stderr);
     println!(
-        "RSS_CLI_PUT pid={} vm_hwm_kib={} vm_rss_kib={:?} ru_maxrss_kib={:?} wall_us={}",
+        "RSS_CLI_PUT transfer_class=bulk_debug_subprocess_transfer pid={} vm_hwm_kib={} vm_rss_kib={:?} ru_maxrss_kib={:?} wall_us={}",
         put_rss.pid, put_rss.vm_hwm_kib, put_rss.vm_rss_kib, put_rss.ru_maxrss_kib, put_out.wall_us
     );
-    tracker.assert_peak_rss_ceiling(&put_rss, 256 * 1024, "id put 16MiB");
+    tracker.assert_peak_rss_ceiling(&put_rss, 256 * 1024, "id put 16MiB (bulk debug subprocess transfer)");
 
     let mut get_cmd = Command::new(id_binary());
     get_cmd
@@ -266,10 +270,10 @@ fn cli_streaming_put_get_child_peak_rss() {
     let (get_out, get_rss) = run_child_with_peak_rss(&mut get_cmd, None).unwrap();
     assert_eq!(get_out.exit_code, 0, "id get failed: {}", get_out.stderr);
     println!(
-        "RSS_CLI_GET pid={} vm_hwm_kib={} vm_rss_kib={:?} ru_maxrss_kib={:?} wall_us={}",
+        "RSS_CLI_GET transfer_class=bulk_debug_subprocess_transfer pid={} vm_hwm_kib={} vm_rss_kib={:?} ru_maxrss_kib={:?} wall_us={}",
         get_rss.pid, get_rss.vm_hwm_kib, get_rss.vm_rss_kib, get_rss.ru_maxrss_kib, get_out.wall_us
     );
-    tracker.assert_peak_rss_ceiling(&get_rss, 256 * 1024, "id get 16MiB");
+    tracker.assert_peak_rss_ceiling(&get_rss, 256 * 1024, "id get 16MiB (bulk debug subprocess transfer)");
 
     // Verify exact BLAKE3 via streaming file read.
     let mut reader = std::fs::File::open(&dst).unwrap();
@@ -290,20 +294,59 @@ async fn server_streaming_upload_and_206_range_peak_rss() {
     use tokio::net::TcpStream;
 
     let mut tracker = OracleTracker::new("W2-RSS-SERVER-STREAM64M", OracleId::OraScaleLat);
-    let read_breakdown = |pid: u32| -> (Option<u64>, Option<u64>) {
-        let Ok(txt) = std::fs::read_to_string(format!("/proc/{pid}/status")) else {
-            return (None, None);
-        };
-        let mut anon = None;
-        let mut file = None;
+    let parse_opt_kib_field = |txt: &str, field: &str| -> Result<Option<u64>, String> {
+        let prefix = format!("{field}:");
+        let mut found: Option<u64> = None;
         for line in txt.lines() {
-            if let Some(rest) = line.strip_prefix("RssAnon:") {
-                anon = rest.split_ascii_whitespace().next().and_then(|s| s.parse::<u64>().ok());
-            } else if let Some(rest) = line.strip_prefix("RssFile:") {
-                file = rest.split_ascii_whitespace().next().and_then(|s| s.parse::<u64>().ok());
+            if let Some(rest) = line.strip_prefix(&prefix) {
+                if found.is_some() {
+                    return Err(format!("duplicate {field} line in /proc status"));
+                }
+                if !rest.starts_with([' ', '\t']) {
+                    return Err(format!("missing whitespace after ':' on {field} line: {line:?}"));
+                }
+                let mut parts = rest.split_ascii_whitespace();
+                let Some(num_s) = parts.next() else {
+                    return Err(format!("missing numeric value on {field} line: {line:?}"));
+                };
+                let Some(unit) = parts.next() else {
+                    return Err(format!("missing unit on {field} line: {line:?}"));
+                };
+                if parts.next().is_some() {
+                    return Err(format!("unexpected trailing tokens on {field} line: {line:?}"));
+                }
+                if unit != "kB" {
+                    return Err(format!("expected unit 'kB' on {field} line, got {unit:?}"));
+                }
+                if num_s.is_empty()
+                    || !num_s.bytes().all(|b| b.is_ascii_digit())
+                    || (num_s.len() > 1 && num_s.starts_with('0'))
+                {
+                    return Err(format!("invalid {field} integer value: {num_s:?}"));
+                }
+                let val = num_s
+                    .parse::<u64>()
+                    .map_err(|err| format!("parse {field} failed for {num_s:?}: {err}"))?;
+                found = Some(val);
             }
         }
-        (anon, file)
+        Ok(found)
+    };
+    let read_breakdown = |pid: u32| -> Result<(Option<u64>, Option<u64>), String> {
+        #[cfg(target_os = "linux")]
+        {
+            let path = format!("/proc/{pid}/status");
+            let txt = std::fs::read_to_string(&path)
+                .map_err(|err| format!("read {path} failed: {err}"))?;
+            let anon = parse_opt_kib_field(&txt, "RssAnon")?;
+            let file = parse_opt_kib_field(&txt, "RssFile")?;
+            Ok((anon, file))
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = pid;
+            Ok((None, None))
+        }
     };
     let srv_dir = TempDir::new().unwrap();
     let srv = SuperIdServer::spawn_persistent_in(
@@ -311,7 +354,7 @@ async fn server_streaming_upload_and_206_range_peak_rss() {
         &["--web", "--port", "0"],
     );
     let baseline_hwm_kib = srv.child_vm_hwm_kib().unwrap();
-    let (base_anon_kib, base_file_kib) = read_breakdown(srv.pid());
+    let (base_anon_kib, base_file_kib) = read_breakdown(srv.pid()).unwrap();
 
     let total_bytes: usize = 64 * 1024 * 1024;
     let chunk_size: usize = 1024 * 1024;
@@ -391,24 +434,24 @@ async fn server_streaming_upload_and_206_range_peak_rss() {
         .await
         .unwrap();
     let r416_status = r416.status().as_u16();
-    let r416_ar = r416.headers().get("accept-ranges").and_then(|v| v.to_str().ok()).map(str::to_owned);
-    let r416_cr = r416.headers().get("content-range").and_then(|v| v.to_str().ok()).map(str::to_owned);
-    let r416_cl = r416.headers().get("content-length").and_then(|v| v.to_str().ok()).map(str::to_owned);
-    let r416_ns = r416.headers().get("x-content-type-options").and_then(|v| v.to_str().ok()).map(str::to_owned);
+    let r416_accept_ranges = r416.headers().get("accept-ranges").and_then(|v| v.to_str().ok()).map(str::to_owned);
+    let r416_content_range = r416.headers().get("content-range").and_then(|v| v.to_str().ok()).map(str::to_owned);
+    let r416_content_length = r416.headers().get("content-length").and_then(|v| v.to_str().ok()).map(str::to_owned);
+    let r416_nosniff = r416.headers().get("x-content-type-options").and_then(|v| v.to_str().ok()).map(str::to_owned);
     let r416_csp = r416.headers().get("content-security-policy").and_then(|v| v.to_str().ok()).map(str::to_owned);
     let r416_body = r416.bytes().await.unwrap();
     tracker.assert_http_range_416(
         r416_status,
-        r416_ar.as_deref(),
-        r416_cr.as_deref(),
-        r416_cl.as_deref(),
-        r416_ns.as_deref(),
+        r416_accept_ranges.as_deref(),
+        r416_content_range.as_deref(),
+        r416_content_length.as_deref(),
+        r416_nosniff.as_deref(),
         r416_csp.as_deref(),
         &r416_body,
         total_bytes,
     );
 
-    let (post_anon_kib, post_file_kib) = read_breakdown(srv.pid());
+    let (post_anon_kib, post_file_kib) = read_breakdown(srv.pid()).unwrap();
     let peak_rss = srv.shutdown_with_peak_rss().unwrap();
     let delta_hwm_kib = peak_rss.vm_hwm_kib.saturating_sub(baseline_hwm_kib);
     let delta_anon_kib = match (post_anon_kib, base_anon_kib) {
@@ -424,13 +467,17 @@ async fn server_streaming_upload_and_206_range_peak_rss() {
         peak_rss.pid, peak_rss.vm_hwm_kib, peak_rss.ru_maxrss_kib
     );
     // Persistent FsStore streams to disk via 64 KiB staging buffer (unlike --ephemeral
-    // MemStore), so both total VmHWM delta and anonymous heap RssAnon delta must stay
-    // far below the 64 MiB payload size.
+    // MemStore), so both total VmHWM delta (< 50% of 64 MiB) and anonymous heap
+    // RssAnon delta must stay far below the 64 MiB payload size.
     assert!(
-        delta_hwm_kib < 48 * 1024,
+        delta_hwm_kib < 32 * 1024,
         "server VmHWM delta {delta_hwm_kib} KiB suggests full-body buffering of 64 MiB payload"
     );
-    if let Some(d_anon) = delta_anon_kib {
+    #[cfg(target_os = "linux")]
+    {
+        let d_anon = delta_anon_kib.expect(
+            "expected Linux /proc/<pid>/status RssAnon baseline and post-upload readings",
+        );
         assert!(
             d_anon < 32 * 1024,
             "server RssAnon heap delta {d_anon} KiB suggests full-body RAM buffering of 64 MiB payload"
@@ -537,19 +584,22 @@ fn scale_curve_logical_keyspace_1m_10m_100m_and_materialized_smoke() {
             keys.push(i * stride);
         }
         keys.extend([0, tier / 2, tier - 1]);
+        keys.sort_unstable();
+        keys.dedup();
+        let distinct_keys = keys.len();
         for id in keys {
             let key = format!("obj:{tier}:{id:010}");
             let shard = shard_for_key(key.as_bytes());
             counts[shard] += 1;
             unique.insert(key);
         }
+        assert_eq!(distinct_keys, unique.len());
         let cursor = KeysetCursorV2::beginning([1; 32], [2; 32], tier, [3; 32]);
         assert_eq!(KeysetCursorV2::decode(&cursor.encode()), Ok(cursor));
         let min_c = *counts.iter().min().unwrap();
         let max_c = *counts.iter().max().unwrap();
         println!(
-            "SCALE_LOGICAL_KEYSPACE tier={tier} sampled={} unique={} min_shard={min_c} max_shard={max_c}",
-            sample_count + 3,
+            "SCALE_LOGICAL_KEYSPACE tier={tier} sampled={distinct_keys} unique={} min_shard={min_c} max_shard={max_c}",
             unique.len()
         );
         assert!(min_c > 0 && max_c < 600);
@@ -557,11 +607,24 @@ fn scale_curve_logical_keyspace_1m_10m_100m_and_materialized_smoke() {
     }
 
     // 2. materialized_rows (real GraphIndex rows)
-    let materialized_rows: usize = std::env::var("SUPER_E2E_SCALE_ROWS")
-        .ok()
-        .and_then(|v| v.parse::<usize>().ok())
-        .filter(|&n| n >= 100)
-        .unwrap_or(10_000);
+    let materialized_rows: usize = match std::env::var("SUPER_E2E_SCALE_ROWS") {
+        Ok(raw) => {
+            assert!(
+                !raw.is_empty() && raw.bytes().all(|b| b.is_ascii_digit()) && !raw.starts_with('0'),
+                "invalid SUPER_E2E_SCALE_ROWS={raw:?}: expected positive decimal integer >= 100 without whitespace or leading zeros"
+            );
+            let parsed = raw
+                .parse::<usize>()
+                .unwrap_or_else(|err| panic!("invalid SUPER_E2E_SCALE_ROWS={raw:?}: {err}"));
+            assert!(
+                parsed >= 100,
+                "invalid SUPER_E2E_SCALE_ROWS={parsed}: must be >= 100"
+            );
+            parsed
+        }
+        Err(std::env::VarError::NotPresent) => 10_000,
+        Err(err) => panic!("failed reading SUPER_E2E_SCALE_ROWS: {err}"),
+    };
     let tmp = TempDir::new().unwrap();
     let graph = [0x42_u8; 32];
     let idx = GraphIndex::open(tmp.path().join("mat.redb")).unwrap();
@@ -585,15 +648,17 @@ fn scale_curve_logical_keyspace_1m_10m_100m_and_materialized_smoke() {
     println!(
         "SCALE_MATERIALIZED materialized_rows={materialized_rows} ingest_ms={ingest_ms:.2} rows_per_sec={rows_per_sec:.1}"
     );
+    let expected_subject = format!("e:{:08}", materialized_rows / 2);
     let page = GraphQueryIR::new(Pattern {
         graph,
-        subject: Some(format!("e:{:08}", materialized_rows / 2).into_bytes()),
+        subject: Some(expected_subject.as_bytes().to_vec()),
         predicate: None,
         object: None,
     })
     .scan(&idx, &AllowGraphPolicy { graph }, None, 16)
     .unwrap();
     assert_eq!(page.rows.len(), 1);
+    assert_eq!(page.rows[0].subject, expected_subject.as_bytes());
     tracker.record_assertion();
     tracker.finish();
 }
@@ -625,7 +690,8 @@ async fn latency_regression_guard_local_compute_and_loopback() {
             &msg,
         )
         .unwrap();
-        let _ = decode_thin_frame(&wire).unwrap();
+        let (_, _, decoded) = decode_thin_frame(&wire).unwrap();
+        assert_eq!(decoded, msg);
         if i >= 20 {
             thin_samples.push(u64::try_from(t0.elapsed().as_micros()).unwrap_or(u64::MAX));
         }
@@ -650,6 +716,7 @@ async fn latency_regression_guard_local_compute_and_loopback() {
     let (_, accept) = srv.accept_hello_frame(&hello, [2; 32], None, 2).unwrap();
     let sess = cli.handle_response_frame(&accept).unwrap();
     let payload = vec![0x5A_u8; 256 * 1024];
+    let expected_payload_digest = *blake3::hash(&payload).as_bytes();
     let mut chunk_samples = Vec::with_capacity(50);
     for i in 0_u64..55 {
         let t0 = Instant::now();
@@ -661,11 +728,16 @@ async fn latency_regression_guard_local_compute_and_loopback() {
                 done = Some(d);
             }
         }
-        assert!(done.is_some());
+        let reassembled = done.expect("all chunks should complete stream");
+        assert_eq!(reassembled.blake3_digest, expected_payload_digest);
+        assert_eq!(reassembled.data, payload);
         if i >= 5 {
             chunk_samples.push(u64::try_from(t0.elapsed().as_micros()).unwrap_or(u64::MAX));
         }
     }
+    // Note: in debug (`opt-level=0`) builds, 256 KiB chunk+reassembly+BLAKE3 measures
+    // p99 ~8.8-18.6ms; the 50_000us ceiling stays strictly <100ms so any >=100ms
+    // regression fails closed.
     summarize_latency("server_chunk_reassembly_256k", "local_compute_us", &chunk_samples);
     tracker.assert_latency_sla(&chunk_samples, 50_000, None);
 
