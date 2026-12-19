@@ -84,6 +84,21 @@ try {
       assert.equal(await host.getByRole("link",{name,exact:true}).getAttribute("href"),
         "/try/player/?app="+app+"&room="+id);
     }
+    if (id==="trio-drop") {
+      // Oracle: restarting a finished guest keeps its exact prior position,
+      // even when the new game stays on the start screen without input.
+      const finished=JSON.parse(await page.textContent("#records"));
+      assert.equal(finished.phase,"over");
+      await page.tap("#restart");
+      await page.waitForFunction(()=>JSON.parse(document.querySelector("#records").textContent).phase==="play");
+      assert.equal(JSON.parse(await page.textContent("#records")).score,0);
+      const panel=page.locator("#autosave");
+      if (!await panel.evaluate(el=>el.open)) await panel.locator("summary").tap();
+      page.once("dialog",dialog=>dialog.accept());
+      await page.tap("#auto-previous");
+      await page.waitForFunction(()=>JSON.parse(document.querySelector("#records").textContent).phase==="over");
+      assert.deepEqual(JSON.parse(await page.textContent("#records")),finished);
+    }
     await page.goto("https://id.test/try/player/?app="+id+"&private=1");
     await page.waitForSelector('body[data-state="ready"]');
     await host.locator(":scope > summary").tap();

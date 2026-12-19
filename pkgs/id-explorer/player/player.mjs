@@ -766,17 +766,25 @@ function update(fn,timer=false,steering=false,kind="input",interval=0) {
     }
   } catch (error) { fail(error); }
 }
+// Restarts replace the guest state directly, outside update(). Commit the
+// replacement while it is still pristine, even when no more inputs arrive.
+// preserveBeforeNewRun() has already saved the old position for recovery.
+function commitFreshRun() {
+  paint();
+  progress?.changed();
+  progress?.flush();
+}
 async function newPacifismRun(event) {
   if (replayActive || locked || restoring || pair?.live || document.body.dataset.state!=="ready") return;
   cancelHold();
   restoring=true;
   syncClocks();
   try {
-    await finishAndArchiveRun("new_run");
     if (progress && !await progress.preserveBeforeNewRun(!awaitingStart)) {
       if (!locked) $("status").textContent="Could not keep the current run. Your game is unchanged.";
       return;
     }
+    await finishAndArchiveRun("new_run");
   } finally {
     restoring=false;
     syncClocks();
@@ -790,7 +798,7 @@ async function newPacifismRun(event) {
   } finally {
     suppressAppHook = false;
   }
-  paint();
+  commitFreshRun();
   trail?.frame("restart", 0);
   syncClocks();
   void persistLocalRun(false);
@@ -2120,7 +2128,7 @@ async function start() {
           $("deal-url").value = link.href;
           $("deal-copy").textContent = "Copy link";
         }
-        paint();
+        commitFreshRun();
         surface.focus({ preventScroll: true });
       } finally {
         restoring = false;
