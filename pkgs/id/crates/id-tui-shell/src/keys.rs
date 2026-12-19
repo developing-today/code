@@ -147,7 +147,11 @@ impl Keys {
             Key::Char(c) => self.prompt.text.push(c),
             Key::Paste(text) => {
                 for c in text.chars() {
-                    if matches!(c, '\r' | '\n' | '\t') {
+                    // Explicit line boundaries must become word separators in chat.
+                    if matches!(
+                        c,
+                        '\r' | '\n' | '\t' | '\u{000b}' | '\u{000c}' | '\u{0085}' | '\u{2028}' | '\u{2029}'
+                    ) {
                         if self.prompt.text.chars().next_back().is_some_and(|last| !last.is_whitespace()) {
                             self.prompt.text.push(' ');
                         }
