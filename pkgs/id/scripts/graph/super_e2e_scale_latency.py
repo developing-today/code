@@ -51,7 +51,14 @@ _DEFAULT_SEED = 20261218
 _MAX_STDERR_BYTES = 1024 * 1024
 _VM_HWM_LINE_RE = re.compile(r"VmHWM:[ \t]+[1-9][0-9]* kB", re.ASCII)
 _DISALLOWED_PLAN_STEP_RE = re.compile(
-    r"\bSCAN\b|\b(?:USE|USING) TEMP B-TREE\b|\bTEMPORARY B-TREE\b|\bCO-ROUTINE\b|\bMATERIALIZE\b|\bMATERIALIZED\b",
+    r"\b(?:USE|USING)(?:[\s\xa0]+)TEMP(?:[\s\xa0]+)B[\s\xa0-]*TREE\b"
+    r"|\bTEMP(?:[\s\xa0]+)B[\s\xa0-]*TREE\b"
+    r"|\bTEMPORARY(?:[\s\xa0]+)B[\s\xa0-]*TREE\b"
+    r"|\bUSING(?:[\s\xa0]+)TEMPORARY(?:[\s\xa0]+)TABLE\b"
+    r"|\bBLOOM(?:[\s\xa0]+)FILTER\b"
+    r"|\bCO-ROUTINE\b"
+    r"|\bMATERIALIZED?\b"
+    r"|\bSCAN\b",
     re.IGNORECASE | re.ASCII,
 )
 _VIRTUAL_TABLE_INDEX_FULL_RE = re.compile(
@@ -63,6 +70,7 @@ _INDEXED_SEARCH_RE = re.compile(
     r"SEARCH [A-Za-z0-9_]+ USING (?:COVERING )?INDEX [A-Za-z0-9_]+ \(",
     re.ASCII,
 )
+_UNSET = object()
 
 
 def is_positive_ascii_int_str(raw: str) -> bool:
@@ -147,7 +155,9 @@ def shard_for_subject(subject: str, shard_count: int) -> int:
 
 def _has_valid_indexed_search(detail: str) -> bool:
     """Validate a single-line indexed SEARCH step with mandatory balanced constraint parens."""
-    if "\n" in detail or "\r" in detail:
+    if not all(0x20 <= ord(ch) <= 0x7E for ch in detail):
+        return False
+    if _DISALLOWED_PLAN_STEP_RE.search(detail):
         return False
     if len(_SEARCH_WORD_RE.findall(detail)) != 1:
         return False
@@ -186,9 +196,9 @@ def audit_explain_plan_details(
 ) -> list[str]:
     """Validate every EXPLAIN QUERY PLAN detail row independently.
 
-    Rejects empty plans, any case-insensitive `SCAN`, `USE TEMP B-TREE`,
-    `USING TEMP B-TREE`, `TEMPORARY B-TREE`, `CO-ROUTINE`, `MATERIALIZE`,
-    or `MATERIALIZED` row (except an exact ASCII FTS-style
+    Rejects empty plans, any case-insensitive `SCAN`, `USE/USING TEMP B-TREE`,
+    `TEMP/TEMPORARY B-TREE`, `USING TEMPORARY TABLE`, `BLOOM FILTER`, `CO-ROUTINE`,
+    `MATERIALIZE`, or `MATERIALIZED` row (except an exact ASCII FTS-style
     `SCAN <tbl> VIRTUAL TABLE INDEX <n>:<idx>` fullmatch when
     `allow_virtual_table_index=True`, further restricted to `verified_virtual_tables`
     when provided by `audit_explain_plan`), any bare/automatic/unindexed/malformed
@@ -535,9 +545,9 @@ def run_worker_in_child(config: dict) -> tuple[dict, dict[str, int | None]]:
     env = os.environ.copy()
     env["PYTHONDONTWRITEBYTECODE"] = "1"
 
-    prev_sigterm = None
-    installed_sigterm = False
-    sigterm_blocked = False
+    prev_sigterm = _UNSET
+    old_sigmask = None
+    is_main_thread = threading.current_thread() is threading.main_thread()
     work_dir: str | None = None
     proc: subprocess.Popen[str] | None = None
     stderr_thread: threading.Thread | None = None
@@ -545,19 +555,16 @@ def run_worker_in_child(config: dict) -> tuple[dict, dict[str, int | None]]:
     stderr_len = 0
 
     def _handle_sigterm(_signum: int, _frame: object) -> None:
-        if installed_sigterm:
-            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
         raise SystemExit(143)
 
     try:
         # Block SIGTERM before installing the handler and across mkdtemp, Popen,
         # and stderr_thread.start() so prev_sigterm, work_dir, proc, and reader
-        # thread ownership are all atomic.
-        if threading.current_thread() is threading.main_thread():
-            old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
-            sigterm_blocked = signal.SIGTERM not in old_mask
+        # thread ownership are all atomic without discarding pending SIGTERM.
+        if is_main_thread:
+            old_sigmask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
             prev_sigterm = signal.signal(signal.SIGTERM, _handle_sigterm)
-            installed_sigterm = True
 
         work_dir = tempfile.mkdtemp(prefix="super_e2e_sql_")
 
@@ -592,14 +599,12 @@ def run_worker_in_child(config: dict) -> tuple[dict, dict[str, int | None]]:
             stderr_thread = threading.Thread(target=_drain_stderr, daemon=True)
             stderr_thread.start()
 
-            if sigterm_blocked:
-                signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
-                sigterm_blocked = False
-
             if proc.pid == 0 or proc.pid == os.getpid():
                 raise RuntimeError(f"invalid child pid {proc.pid}")
             proc.stdin.write(json.dumps(child_cfg) + "\n")
             proc.stdin.flush()
+            if old_sigmask is not None and signal.SIGTERM not in old_sigmask:
+                signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
             out_line = proc.stdout.readline()
             if not out_line:
                 proc.wait()
@@ -627,8 +632,8 @@ def run_worker_in_child(config: dict) -> tuple[dict, dict[str, int | None]]:
             }
             return payload, rss
         except BaseException:
-            if installed_sigterm:
-                signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            if is_main_thread and old_sigmask is not None:
+                signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
             if proc is not None and proc.returncode is None:
                 try:
                     proc.kill()
@@ -666,17 +671,17 @@ def run_worker_in_child(config: dict) -> tuple[dict, dict[str, int | None]]:
                 except OSError:
                     pass
     finally:
-        if installed_sigterm:
-            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        if is_main_thread and old_sigmask is not None:
+            signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
         if work_dir is not None:
             shutil.rmtree(work_dir, ignore_errors=True)
-        try:
-            if sigterm_blocked:
-                signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
-                sigterm_blocked = False
-        finally:
-            if installed_sigterm and prev_sigterm is not None:
-                signal.signal(signal.SIGTERM, prev_sigterm)
+        if is_main_thread:
+            try:
+                if prev_sigterm is not _UNSET and prev_sigterm is not None:
+                    signal.signal(signal.SIGTERM, prev_sigterm)
+            finally:
+                if old_sigmask is not None:
+                    signal.pthread_sigmask(signal.SIG_SETMASK, old_sigmask)
 
 
 def _check_disk_space(min_bytes: int) -> None:
@@ -931,6 +936,38 @@ def run_selftest() -> dict:
             "search_unbalanced_close_paren",
             ["SEARCH t USING INDEX idx (s=?))"],
         ),
+        (
+            "search_control_vt",
+            ["SEARCH t USING INDEX idx (s=?)\x0b"],
+        ),
+        (
+            "search_control_ls",
+            ["SEARCH t USING INDEX idx (s=?)\u2028"],
+        ),
+        (
+            "search_control_nul",
+            ["SEARCH t USING INDEX idx (s=?\x00)"],
+        ),
+        (
+            "search_nested_scan_word",
+            ["SEARCH t USING INDEX idx (s=? AND SCAN u)"],
+        ),
+        (
+            "use_tab_temp_btree",
+            ["SEARCH t USING INDEX idx (s=?)", "USE\tTEMP B-TREE"],
+        ),
+        (
+            "use_temp_nbsp_btree",
+            ["SEARCH t USING INDEX idx (s=?)", "USE TEMP\xa0B-TREE"],
+        ),
+        (
+            "using_temporary_table",
+            ["SEARCH t USING INDEX idx (s=?)", "USING TEMPORARY TABLE"],
+        ),
+        (
+            "bloom_filter",
+            ["SEARCH t USING INDEX idx (s=?)", "BLOOM FILTER"],
+        ),
     ]
     for mutant_name, mutant_details in negative_plan_mutants:
         try:
@@ -939,6 +976,20 @@ def run_selftest() -> dict:
             pass
         else:
             raise AssertionError(f"audit_explain_plan_details accepted bad plan {mutant_name}: {mutant_details!r}")
+    for bad_search in (
+        "SEARCH t USING INDEX idx (s=?)\x0b",
+        "SEARCH t USING INDEX idx (s=?)\u2028",
+        "SEARCH t USING INDEX idx (s=?\x00)",
+        "SEARCH t USING INDEX idx (s=? AND SCAN u)",
+    ):
+        assert not _has_valid_indexed_search(bad_search), (
+            f"_has_valid_indexed_search accepted bad detail: {bad_search!r}"
+        )
+    # Ensure identifier substrings do not false-positive against disallowed keywords.
+    assert audit_explain_plan_details(
+        ["SEARCH scan_tbl USING INDEX materialized_idx (s=?)"],
+        "direct_identifier_substring_ok",
+    ) == ["SEARCH scan_tbl USING INDEX materialized_idx (s=?)"]
 
     allow_vtable_negative_mutants: list[tuple[str, list[str], frozenset[str] | None]] = [
         (
