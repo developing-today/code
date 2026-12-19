@@ -27,7 +27,7 @@ export const POOL_EXCLUDED_IDS = Object.freeze([...POOL_IDS]);
 const POOL_IDS_FLAT = new Set(POOL_EXCLUDED_IDS.map(id => id.replace(/-/g, "")));
 const POOL_FAST_STRIP_RE = /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u200b-\u200f\u202a-\u202e\u2060-\u2069\u2800\u3164\ufeff\uffa0]+/g;
 const POOL_STRIP_RE = /[\p{M}\p{Cc}\p{Cf}\u00ad\u061c\u115f\u1160\u2800\u3164\uffa0]+/gu;
-const INVALID_TEXT_RE = /[\p{Cc}\p{Cs}\p{Cf}\p{Bidi_Control}\p{Zl}\p{Zp}\u00ad\u034f\u061c\u115f\u1160\u2800\u3164\uffa0]/u;
+const INVALID_TEXT_RE = /[\p{Cc}\p{Cs}\p{Cf}\p{Bidi_Control}\p{Zl}\p{Zp}\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0]/u;
 const HTML_ANGLE_RE = /[<>]/;
 export const TRUST_LEVELS = Object.freeze(["audited", "verified", "self_reported", "offline"]);
 const TRUST_SET = new Set(TRUST_LEVELS);
@@ -166,6 +166,7 @@ function assignCompetitionRanks(rows, { groupByTrust = false } = {}) {
 // strict weak ordering, trust/mode intersection, and hard Pool exclusion.
 export function mergeShardStandings(shards, { limit = GLOBAL_LIMIT, includeOffline = false, trust = null, mode = null } = {}) {
   if (!Array.isArray(shards)) return [];
+  if (mode !== undefined && mode !== null && mode !== "continuous" && mode !== "next_tick" && mode !== "all") return [];
   const cap = Number.isInteger(limit) && limit > 0 ? Math.min(limit, 1000) : GLOBAL_LIMIT;
   const bestByKey = new Map();
   for (const shard of shards) {
@@ -177,11 +178,11 @@ export function mergeShardStandings(shards, { limit = GLOBAL_LIMIT, includeOffli
       const score = validFiniteScore(raw.score);
       if (score === null) continue;
       if (typeof raw.playerId !== "string" || !raw.playerId) continue;
-      const rawScope = [raw.scope, raw.appId, raw.game].find(v => typeof v === "string" && v.trim() !== "") ?? "";
+      const rawScope = [raw.scope, raw.appId, raw.game].find(v => typeof v === "string" && normalizeScopeToken(v) !== "") ?? "";
       const normScope = normalizeScopeToken(rawScope);
       const cohort = typeof raw.cohort === "string" && raw.cohort ? raw.cohort : "default";
-      // Non-boolean truthy/corrupt flag values fail closed so claims never launder into `verified`.
-      const asFlag = v => v !== undefined && v !== null && v !== false && v !== 0;
+      // Non-boolean truthy/null/corrupt flag values fail closed so claims never launder into `verified`.
+      const asFlag = v => v !== undefined && v !== false && v !== 0;
       const offline = asFlag(raw.offline) || raw.trust === "offline";
       const nextTickAssisted = asFlag(raw.nextTickAssisted);
       const adjusted = asFlag(raw.adjusted);
@@ -356,7 +357,10 @@ async function command(request, maxBytes = LEGACY_BODY_LIMIT) {
     const eq = part.indexOf("=");
     if (eq === -1) continue;
     if (part.slice(0, eq).trim().toLowerCase() === "charset") {
-      const charset = part.slice(eq + 1).trim().replace(/^"|"$/g, "").toLowerCase();
+      const val = part.slice(eq + 1).trim();
+      const quoted = val.startsWith('"');
+      check(quoted === val.endsWith('"'), "Expected UTF-8 JSON.", 415);
+      const charset = (quoted ? val.slice(1, -1) : val).toLowerCase();
       check(charset === "utf-8", "Expected UTF-8 JSON.", 415);
     }
   }
@@ -584,26 +588,21 @@ function resolveFriendsSet(query, viewer) {
   return allowed;
 }
 
+function validRunTimestamp(value) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
 function validUpdatedAt(row) {
-  // Explicitly present invalid/negative timestamps fail closed (never fall back to older fields).
-  if (row.updated_at !== undefined && row.updated_at !== null) {
-    return typeof row.updated_at === "number" && Number.isFinite(row.updated_at) && row.updated_at >= 0
-      ? (row.updated_at === 0 ? 0 : row.updated_at)
-      : null;
-  }
-  if (row.ended_at !== undefined && row.ended_at !== null) {
-    return typeof row.ended_at === "number" && Number.isFinite(row.ended_at) && row.ended_at >= 0
-      ? (row.ended_at === 0 ? 0 : row.ended_at)
-      : null;
-  }
-  if (typeof row.started_at === "number" && Number.isFinite(row.started_at) && row.started_at >= 0) {
-    return row.started_at === 0 ? 0 : row.started_at;
-  }
-  return null;
+  // `runs_public.updated_at` is INTEGER NOT NULL; require a finite non-negative number with no fallback.
+  if (!validRunTimestamp(row.updated_at)) return null;
+  return row.updated_at === 0 ? 0 : row.updated_at;
 }
 
 function classifyRunRow(row) {
   if (row.status !== "ended") return null;
+  if (!validRunTimestamp(row.started_at) || !validRunTimestamp(row.ended_at) || row.started_at > row.ended_at) {
+    return null;
+  }
   // Fail-closed strict integer flag checks (NULL/"0"/"1"/corrupt never promote to verified).
   const offline = row.offline !== 0;
   const nextTickAssisted = row.next_tick_assisted === 1;
@@ -799,8 +798,8 @@ async function generalizedStandings(query, env, viewer, opts) {
         if (hasWatermarks) {
           const cutoff = optoutWatermarks.get(r.owner);
           if (cutoff !== undefined) {
-            const startedAt = typeof r.started_at === "number" && Number.isFinite(r.started_at) && r.started_at >= 0 ? r.started_at : -Infinity;
-            const endedAt = typeof r.ended_at === "number" && Number.isFinite(r.ended_at) && r.ended_at >= 0 ? r.ended_at : -Infinity;
+            const startedAt = validRunTimestamp(r.started_at) ? r.started_at : -Infinity;
+            const endedAt = validRunTimestamp(r.ended_at) ? r.ended_at : -Infinity;
             if (!(startedAt > cutoff && endedAt > cutoff && updatedAt > cutoff)) continue;
           }
         }
@@ -886,7 +885,7 @@ async function generalizedStandings(query, env, viewer, opts) {
         : (nextTickAssisted ? "step-assisted" : "self-reported"),
       ...(offline ? { offlineMarker: "*" } : {}),
       ...(safeRunId ? { runId: safeRunId } : {}),
-      updatedAt: typeof r.updated_at === "number" && Number.isFinite(r.updated_at) && r.updated_at >= 0 ? r.updated_at : 0,
+      updatedAt: normUpdatedAt(r.updated_at),
     };
     insertClassified(row);
   }
@@ -968,7 +967,7 @@ async function generalizedStandings(query, env, viewer, opts) {
         offline: false,
         cohort: `${r.difficulty}:${r.stage}:${r.lap}`,
         badge: "self-reported",
-        updatedAt: typeof r.posted === "number" && Number.isFinite(r.posted) ? r.posted : 0,
+        updatedAt: normUpdatedAt(r.posted),
       });
     }
   }
@@ -1211,7 +1210,7 @@ export async function leagueResponse(request, storage, actor, admit, env = null)
         check(viewer, "Sign in to see this leaderboard.", 401);
       }
       const query = database(storage);
-      let committedWithoutRunId = false;
+      let committed = false;
       if (write) {
         check(request.headers.get("origin") === origin, "Same-origin posting required.", 403);
         check(viewer, "Sign in at Launchpad first.", 401);
@@ -1219,15 +1218,16 @@ export async function leagueResponse(request, storage, actor, admit, env = null)
         checkPageAccess(query, opts.scope, viewer, true);
         const message = await command(request, GENERALIZED_BODY_LIMIT);
         await applyGeneralizedPost(storage, query, env, viewer, opts, message);
-        committedWithoutRunId = message.action !== "score" || message.runId === undefined;
+        committed = true;
       } else {
         checkPageAccess(query, opts.scope, viewer, false);
       }
-      if (committedWithoutRunId) {
+      if (committed) {
         try {
           return Response.json(await generalizedStandings(query, env, viewer, opts), { headers });
         } catch (err) {
           console.error("League post-commit standings read failed", err?.name);
+          const hasEntries = query("SELECT 1 FROM league_entries WHERE scope=? LIMIT 1", opts.scope).length > 0;
           return Response.json(
             {
               format: "id.leaderboard/v1",
@@ -1241,7 +1241,7 @@ export async function leagueResponse(request, storage, actor, admit, env = null)
               mode: opts.mode,
               viewer,
               disabled: false,
-              sources: { runsPublic: false, entries: true, legacy: false },
+              sources: { runsPublic: false, entries: hasEntries, legacy: false },
               rows: [],
               selfReportedRows: [],
               stepAssistedRows: [],

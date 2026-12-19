@@ -1134,10 +1134,11 @@ test("R3 regression oracle: R2-H1 offlineStepMap, R2-M4 watermark ended_at/updat
   const profDegraded = await read(leagueResponse(new Request(endpoint + "scope=shogi", send(profile("Resilient"))), sPost, alice, () => true, badEnv), 200);
   assert.equal(profDegraded.ok, true);
   assert.equal(profDegraded.standingsUnavailable, true);
-  assert.equal(profDegraded.sources.entries, true);
+  assert.equal(profDegraded.sources.entries, false);
   const scoreDegraded = await read(leagueResponse(new Request(endpoint + "scope=shogi", send({ action: "score", score: 555, cohort: "timeout-ok" })), sPost, alice, () => true, badEnv), 200);
   assert.equal(scoreDegraded.ok, true);
   assert.equal(scoreDegraded.standingsUnavailable, true);
+  assert.equal(scoreDegraded.sources.entries, true);
   assert.equal(sPost.sql.exec("SELECT score FROM league_entries WHERE id=? AND cohort=?", alice.id, "timeout-ok").toArray()[0].score, 555);
   // POST WITH runId STILL fails closed with 503 and 0 extra persisted rows.
   await read(leagueResponse(new Request(endpoint + "scope=shogi", send({ action: "score", score: 666, cohort: "runid-fail", runId: "run_should_fail_503" })), sPost, alice, () => true, badEnv), 503);
@@ -1211,12 +1212,14 @@ test("R3 regression oracle: R2-H1 offlineStepMap, R2-M4 watermark ended_at/updat
   await ask(alice, { action: "score", score: 50, runId: "run_step_001", nextTickAssisted: true }, "scope=reversi", 200);
   await ask(alice, { action: "score", score: 50, runId: "run_mod_001" }, "scope=reversi", 403);
 
-  // R2-C2-02 / R2-C2-03: 6x percent-encoded pool & Braille blank excluded across normalizeScopeToken / isPoolExcluded.
-  let enc6 = "pool";
-  for (let i = 0; i < 6; i++) enc6 = encodeURIComponent(enc6);
+  // R2-C2-02 / R2-C2-03 / VETO-R3-1: real 6x and 8x full-hex percent-encoded pool & Braille blank excluded.
+  const enc6 = "%252525252570%25252525256f%25252525256f%25252525256c";
+  const enc8 = "%2525252525252570%252525252525256f%252525252525256f%252525252525256c";
   assert.equal(isPoolExcluded(enc6), true);
+  assert.equal(isPoolExcluded(enc8), true);
   assert.equal(isPoolExcluded("p\u2800ool"), true);
   assert.equal(mergeShardStandings([[{ playerId: alice.id, scope: enc6, score: 99, trust: "verified" }]]).length, 0);
+  assert.equal(mergeShardStandings([[{ playerId: alice.id, scope: enc8, score: 99, trust: "verified" }]]).length, 0);
 
   // Upstream merge check: hasSoloBoard / validPoints preserved & unified with generalized moderation + Pool exclusion.
   const sSolo = catalogDb();
@@ -1238,5 +1241,114 @@ test("R3 regression oracle: R2-H1 offlineStepMap, R2-M4 watermark ended_at/updat
   assert.deepEqual(soloMod.rows.map(r => [r.id, r.rank]), [[bob.id, 1]]);
   const soloGenMod = await soloAsk(null, undefined, "scope=bricks&trust=self_reported");
   assert.deepEqual(soloGenMod.rows.map(r => r.playerId), [bob.id]);
-});
 
+  // R4 regression oracles: R3-M1, R3-M2, R3-L1, R3-L3 (unbalanced charset, Khmer vowels, negative timestamps).
+  // R3-M1: POST with runId where 3rd D1 call (trailing standings read) fails returns 200 standingsUnavailable:true.
+  const sFlaky = catalogDb();
+  t.after(() => sFlaky.close());
+  await read(leagueResponse(new Request(endpoint + "scope=shogi", send(profile("Flaky"))), sFlaky, alice, () => true, null), 200);
+  let flakyCalls = 0;
+  const flakyEnv = {
+    GRAPH: {
+      prepare: sql => {
+        const exec = async () => {
+          if (++flakyCalls >= 3) throw new Error("D1_TIMEOUT");
+          return {
+            results: sql.includes("sqlite_master")
+              ? [{ ok: 1 }]
+              : [{ owner: alice.id, app_id: "shogi", status: "ended", offline: 0, next_tick_assisted: 0 }],
+          };
+        };
+        return { bind: () => ({ all: exec }), all: exec };
+      },
+    },
+  };
+  const flakyRes = await read(
+    leagueResponse(new Request(endpoint + "scope=shogi", send({ action: "score", score: 123, cohort: "flaky-commit", runId: "run_flaky_001" })), sFlaky, alice, () => true, flakyEnv),
+    200,
+  );
+  assert.equal(flakyRes.ok, true);
+  assert.equal(flakyRes.standingsUnavailable, true);
+  assert.equal(flakyRes.sources.entries, true);
+  assert.equal(flakyCalls, 3);
+  assert.equal(sFlaky.sql.exec("SELECT count(*) AS n FROM league_entries WHERE cohort=?", "flaky-commit").toArray()[0].n, 1);
+  const wdDegraded = await read(
+    leagueResponse(new Request(endpoint + "scope=shogi", send({ action: "withdraw" })), sFlaky, alice, () => true, badEnv),
+    200,
+  );
+  assert.equal(wdDegraded.ok, true);
+  assert.equal(wdDegraded.standingsUnavailable, true);
+  assert.equal(wdDegraded.sources.entries, false);
+  assert.equal(sFlaky.sql.exec("SELECT count(*) AS n FROM league_entries WHERE scope=?", "shogi").toArray()[0].n, 0);
+
+  // R3-M2: updated_at null/undefined, watermark-less ended_at null, and inverted started_at > ended_at fail closed.
+  const wmRowsR4 = [
+    { run_id: "r_wm_upd_null", owner: wmUser.id, app_id: "go", settings_hash: "default", started_at: cutoff + 100, ended_at: cutoff + 200, status: "ended", score: 900, metric: "points", trust: "verified", replayed: 1, offline: 0, next_tick_assisted: 0, settings_changed: 0, restarted: 0, updated_at: null },
+    { run_id: "r_wm_upd_undef", owner: wmUser.id, app_id: "go", settings_hash: "default", started_at: cutoff + 100, ended_at: cutoff + 200, status: "ended", score: 890, metric: "points", trust: "verified", replayed: 1, offline: 0, next_tick_assisted: 0, settings_changed: 0, restarted: 0 },
+    { run_id: "r_wm_inverted", owner: wmUser.id, app_id: "go", settings_hash: "default", started_at: cutoff + 300, ended_at: cutoff + 200, status: "ended", score: 880, metric: "points", trust: "verified", replayed: 1, offline: 0, next_tick_assisted: 0, settings_changed: 0, restarted: 0, updated_at: cutoff + 400 },
+    { run_id: "r_nowm_end_null", owner: alice.id, app_id: "go", settings_hash: "default", started_at: 100, ended_at: null, status: "ended", score: 700, metric: "points", trust: "verified", replayed: 1, offline: 0, next_tick_assisted: 0, settings_changed: 0, restarted: 0, updated_at: 200 },
+    { run_id: "r_nowm_start_null", owner: alice.id, app_id: "go", settings_hash: "default", started_at: null, ended_at: 200, status: "ended", score: 690, metric: "points", trust: "verified", replayed: 1, offline: 0, next_tick_assisted: 0, settings_changed: 0, restarted: 0, updated_at: 200 },
+    { run_id: "r_nowm_inverted", owner: alice.id, app_id: "go", settings_hash: "default", started_at: 300, ended_at: 200, status: "ended", score: 680, metric: "points", trust: "verified", replayed: 1, offline: 0, next_tick_assisted: 0, settings_changed: 0, restarted: 0, updated_at: 400 },
+    { run_id: "r_nowm_ok", owner: bob.id, app_id: "go", settings_hash: "default", started_at: 100, ended_at: 200, status: "ended", score: 42, metric: "points", trust: "verified", replayed: 1, offline: 0, next_tick_assisted: 0, settings_changed: 0, restarted: 0, updated_at: 200 },
+  ];
+  const wmEnvR4 = {
+    GRAPH: {
+      prepare: sql => {
+        const exec = async () => ({ results: sql.includes("sqlite_master") ? [{ ok: 1 }] : wmRowsR4 });
+        return { bind: () => ({ all: exec }), all: exec };
+      },
+    },
+  };
+  const wmResR4 = await read(leagueResponse(new Request(endpoint + "scope=go"), storage, null, () => true, wmEnvR4), 200);
+  assert.deepEqual(wmResR4.rows.map(r => r.runId), ["r_nowm_ok"]);
+
+  // R3-L1: mergeShardStandings skips invisible/punctuation-only scope, fails closed on null flags, rejects bogus mode.
+  const r4Merged = mergeShardStandings([[
+    { playerId: alice.id, scope: "\u2800", appId: "shogi", score: 50, trust: "verified" },
+    { playerId: bob.id, scope: "\u200b", appId: "shogi", score: 40, trust: "verified" },
+    { playerId: carol.id, scope: "---", appId: "shogi", score: 30, trust: "verified" },
+    { playerId: alice.id, scope: "go", score: 999, trust: "verified", offline: null, nextTickAssisted: null, adjusted: null },
+  ]], { trust: "all", includeOffline: true });
+  assert.deepEqual(
+    r4Merged.map(r => [r.playerId, r.scope, r.trust, r.offline, r.nextTickAssisted, r.adjusted]),
+    [
+      [alice.id, "shogi", "verified", false, false, false],
+      [bob.id, "shogi", "verified", false, false, false],
+      [carol.id, "shogi", "verified", false, false, false],
+      [alice.id, "go", "offline", true, true, true],
+    ],
+  );
+  assert.deepEqual(
+    mergeShardStandings([[{ playerId: alice.id, scope: "shogi", score: 50, trust: "verified", nextTickAssisted: true }]], { mode: "bogus", trust: "all" }),
+    [],
+  );
+
+  // R3-L3: unbalanced charset quotes -> 415; Khmer inherent vowels U+17B4 / U+17B5 rejected -> 400.
+  await ask(alice, { action: "score", score: 10 }, "scope=reversi", 415, { headers: { "content-type": 'application/json; charset="utf-8' } });
+  await ask(alice, { action: "score", score: 10 }, "scope=reversi", 415, { headers: { "content-type": 'application/json; charset=utf-8"' } });
+  await ask(alice, { action: "score", score: 10 }, "scope=reversi", 415, { headers: { "content-type": 'application/json; charset="' } });
+  await ask(alice, profile("a\u17b4b"), "scope=shogi", 400);
+  await ask(alice, profile("\u17b5"), "scope=shogi", 400);
+
+  // rev_1/rev_2 LOW-2: negative league_entries.updated_at & wake_rankings.posted clamp to MAX_SAFE_INTEGER (lose tie-break).
+  const sTie = catalogDb();
+  t.after(() => sTie.close());
+  const tieAsk = (who, body, q, status = 200) =>
+    read(leagueResponse(new Request(endpoint + q, body ? send(body) : undefined), sTie, who, () => true, null), status);
+  await tieAsk(alice, profile("NegA"), "scope=go");
+  await tieAsk(bob, profile("PosB"), "scope=go");
+  sTie.sql.exec("INSERT INTO league_entries VALUES(?,?,?,?,?,?,?,?,?,?,?)", alice.id, "go", "default", 500, "points", "self_reported", 0, 0, 0, null, -100);
+  sTie.sql.exec("INSERT INTO league_entries VALUES(?,?,?,?,?,?,?,?,?,?,?)", bob.id, "go", "default", 500, "points", "self_reported", 0, 0, 0, null, 1000);
+  const entTie = await tieAsk(null, undefined, "scope=go&trust=self_reported");
+  assert.deepEqual(entTie.rows.map(r => [r.playerId, r.updatedAt]), [
+    [bob.id, 1000],
+    [alice.id, Number.MAX_SAFE_INTEGER],
+  ]);
+  sTie.sql.exec("INSERT INTO wake_rankings VALUES(?,?,?,?,?,?,?,?,?,?)", alice.id, 0, 0, 0, "best", "all", "keyboard", 700, 100, -50);
+  sTie.sql.exec("INSERT INTO wake_rankings VALUES(?,?,?,?,?,?,?,?,?,?)", bob.id, 0, 0, 0, "best", "all", "keyboard", 700, 100, 500);
+  const wakeTie = await tieAsk(null, undefined, "scope=wake-rush&trust=self_reported");
+  assert.deepEqual(wakeTie.rows.map(r => [r.playerId, r.updatedAt]), [
+    [bob.id, 500],
+    [alice.id, Number.MAX_SAFE_INTEGER],
+  ]);
+});

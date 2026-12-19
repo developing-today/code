@@ -10,7 +10,7 @@ const POOL_STRIP_RE=/[\p{M}\p{Cc}\p{Cf}\u00ad\u061c\u115f\u1160\u2800\u3164\uffa
 const stripPoolChars=v=>v.replace(POOL_FAST_STRIP_RE,'').replace(POOL_STRIP_RE,'')
 const PROTO_KEYS=new Set(['__proto__','constructor','prototype'])
 const RESERVED_GAME_KEYS=new Set(['__proto__','constructor','prototype','tostring','valueof','hasownproperty'])
-const INVALID_NAME_RE=/[\p{Cc}\p{Cs}\p{Cf}\p{Bidi_Control}\p{Zl}\p{Zp}\u00ad\u034f\u061c\u115f\u1160\u2800\u3164\uffa0]/u
+const INVALID_NAME_RE=/[\p{Cc}\p{Cs}\p{Cf}\p{Bidi_Control}\p{Zl}\p{Zp}\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0]/u
 const TRUST_VALUES=new Set(['audited','verified','self_reported','offline'])
 const PORTRAIT_LIMITS=[36,16,12,12,8,8,10,16]
 function normPoolToken(v) {

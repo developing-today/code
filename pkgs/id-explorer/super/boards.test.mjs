@@ -191,13 +191,17 @@ test('Signed standings hardening oracle • rejects Pool aliases, UTF-8 >64KB, d
     {name:'\u1160'},
     {name:'a\u034fb'},
     {name:'\u2800'},
+    {name:'a\u17b4b'},
+    {name:'\u17b5'},
   ]){
     const b=JSON.stringify({...base,issued:1000,expires:2000,rows:[{...goodRow,...bad}]})
     await assert.rejects(signedStandings(src,await signRaw(b),1500),`expected rejection for ${JSON.stringify(bad)}`)
   }
-  let enc6='pool'
-  for (let i=0;i<6;i++) enc6=encodeURIComponent(enc6)
+  // Real 6x and 8x full-hex percent-encoding of "pool" (RFC 3986 leaves ASCII letters unencoded).
+  const enc6='%252525252570%25252525256f%25252525256f%25252525256c'
+  const enc8='%2525252525252570%252525252525256f%252525252525256f%252525252525256c'
   assert.equal(isPoolGame(enc6),true)
+  assert.equal(isPoolGame(enc8),true)
   assert.equal(isPoolGame('p\u2800ool'),true)
 })
 
@@ -302,4 +306,3 @@ test('Boards UI oracle • Pool hides save & boardSource (incl. M23 non-pool gam
     globalThis.document=prevDoc
   }
 })
-
