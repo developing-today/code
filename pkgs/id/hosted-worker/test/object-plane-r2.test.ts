@@ -609,3 +609,126 @@ test("regression: H1 tmpReceipt cleanup, H2 promote bounds, H3 tiny alloc, M1 tr
   const capL1 = await pL1.mintCapability({ contentId: sha, expiresAt: FUTURE });
   await assert.rejects(pL1.readBounded(sha, capL1, 50), (e: unknown) => e instanceof FailClosed && e.status === 413 && e.code === "object_too_large");
 });
+
+test("regression R2: reapStaging lex-order/NaN/orphan-stg/undefined-head, publish invalid size/createMultipartUpload cancel, upfront maxParts, readCappedBody cancel", async () => {
+  // Oracle: paired and orphan staging entries reap exactly once regardless of list order or corrupt stagedAt;
+  // publish fails closed (409) and cancels streams on invalid size or throwing createMultipartUpload;
+  // putStagedStream rejects expectedSizeBytes > partSizeBytes * maxParts upfront; readCappedBody cancels bad chunks.
+  const payload = Uint8Array.from({ length: 300 }, (_, i) => (i * 19 + 3) & 0xff);
+  const sha = await sha256Hex(payload);
+
+  // BUG-1: paired tmp_pair + tmp_pair.receipt.json in lex order and reverse order -> { reaped: 1 }, receipt deleted once.
+  for (const reverse of [false, true]) {
+    const r2 = new RichMemoryR2();
+    const b = r2.asBucket();
+    const deletes: string[] = [];
+    const origDel = b.delete.bind(b);
+    b.delete = async (k) => { deletes.push(k); await origDel(k); };
+    const origList = b.list.bind(b);
+    b.list = async (opts) => {
+      const page = await origList(opts);
+      return reverse ? { ...page, objects: [...page.objects].reverse() } : page;
+    };
+    const dataKey = "staging/us/tenant-private/tmp_pair";
+    const rcptKey = `${dataKey}.receipt.json`;
+    await r2.backend.put(dataKey, new Uint8Array([1, 2, 3]));
+    await r2.backend.put(rcptKey, new TextEncoder().encode(JSON.stringify({ stagedAt: NOW })));
+    const plane = new R2ObjectPlaneAdapter({ bucket: b, partition: US_PRIVATE, capabilityKey: KEY });
+    assert.deepEqual(await plane.reapStaging(FUTURE), { reaped: 1 }, `reverse=${reverse}`);
+    assert.deepEqual([...r2.backend.objects.keys()], [], `reverse=${reverse}`);
+    assert.equal(deletes.filter((k) => k === rcptKey).length, 1, `receipt double-deleted (reverse=${reverse}): ${deletes}`);
+  }
+
+  // BUG-2: unparseable stagedAt ("not-a-date") reaped for both orphan tmp_ and paired stg_.
+  const r2Bug2 = new RichMemoryR2();
+  const stgKey = `staging/us/tenant-private/stg_${sha}`;
+  await r2Bug2.backend.put("staging/us/tenant-private/tmp_baddate.receipt.json", new TextEncoder().encode(JSON.stringify({ stagedAt: "not-a-date" })));
+  await r2Bug2.backend.put(stgKey, payload);
+  await r2Bug2.backend.put(`${stgKey}.receipt.json`, new TextEncoder().encode(JSON.stringify({ stagedAt: "not-a-date" })));
+  const pBug2 = new R2ObjectPlaneAdapter({ bucket: r2Bug2.asBucket(), partition: US_PRIVATE, capabilityKey: KEY });
+  assert.deepEqual(await pBug2.reapStaging(NOW), { reaped: 2 });
+  assert.deepEqual([...r2Bug2.backend.objects.keys()], []);
+
+  // BUG-3: orphan stg_<64hex>.receipt.json and head() returning undefined.
+  const r2Bug3 = new RichMemoryR2();
+  const bBug3 = r2Bug3.asBucket();
+  const origHead3 = bBug3.head.bind(bBug3);
+  bBug3.head = async (k) => {
+    const res = await origHead3(k);
+    return res === null ? (undefined as never) : res;
+  };
+  await r2Bug3.backend.put(`${stgKey}.receipt.json`, new TextEncoder().encode(JSON.stringify({ stagedAt: NOW })));
+  await r2Bug3.backend.put("staging/us/tenant-private/tmp_undef.receipt.json", new TextEncoder().encode(JSON.stringify({ stagedAt: NOW })));
+  const pBug3 = new R2ObjectPlaneAdapter({ bucket: bBug3, partition: US_PRIVATE, capabilityKey: KEY });
+  assert.deepEqual(await pBug3.reapStaging(FUTURE), { reaped: 2 });
+  assert.deepEqual([...r2Bug3.backend.objects.keys()], []);
+
+  // BUG-4 + reviewer_r2_1 #2: invalid staged.size (-1, NaN) -> 409 publish_unverified + cancelBody; throwing createMultipartUpload -> cancelBody.
+  for (const badSize of [-1, Number.NaN]) {
+    const r2Bad = new RichMemoryR2();
+    const bBad = r2Bad.asBucket();
+    let cancels = 0;
+    bBad.get = async () => ({
+      size: badSize,
+      body: new ReadableStream<Uint8Array>({ start() {}, cancel() { cancels++; } }),
+    });
+    const pBad = new R2ObjectPlaneAdapter({ bucket: bBad, partition: US_PRIVATE, capabilityKey: KEY, partSizeBytes: 128 });
+    await assert.rejects(
+      pBad.publish(`stg_${sha}`, sha, { now: NOW }),
+      (e: unknown) => e instanceof FailClosed && e.status === 409 && e.code === "publish_unverified",
+      `badSize=${badSize}`,
+    );
+    assert.equal(cancels, 1, `badSize=${badSize} did not cancel body`);
+  }
+
+  const r2CreateThrow = new RichMemoryR2();
+  const bCreateThrow = r2CreateThrow.asBucket();
+  let createCancels = 0;
+  bCreateThrow.get = async () => ({
+    size: 500,
+    body: new ReadableStream<Uint8Array>({ start() {}, cancel() { createCancels++; } }),
+  });
+  bCreateThrow.createMultipartUpload = async () => { throw new Error("mp_create_boom"); };
+  const pCreateThrow = new R2ObjectPlaneAdapter({ bucket: bCreateThrow, partition: US_PRIVATE, capabilityKey: KEY, partSizeBytes: 128 });
+  await assert.rejects(pCreateThrow.publish(`stg_${sha}`, sha, { now: NOW }), /mp_create_boom/);
+  assert.equal(createCancels, 1);
+
+  // Bonus 1: upfront expectedSizeBytes > partSizeBytes * maxParts check before createMultipartUpload/uploadPart(1).
+  const r2Upfront = new RichMemoryR2();
+  const bUpfront = r2Upfront.asBucket();
+  let upfrontParts = 0;
+  const origCreateUp = bUpfront.createMultipartUpload!.bind(bUpfront);
+  bUpfront.createMultipartUpload = async (k, o) => {
+    const mp = await origCreateUp(k, o);
+    const origUp = mp.uploadPart.bind(mp);
+    mp.uploadPart = async (n, v) => { upfrontParts++; return origUp(n, v); };
+    return mp;
+  };
+  const pUpfront = new R2ObjectPlaneAdapter({ bucket: bUpfront, partition: US_PRIVATE, capabilityKey: KEY, partSizeBytes: 128, maxParts: 2 });
+  await assert.rejects(
+    pUpfront.putStagedStream(streamOf(new Uint8Array(1000), 64), { now: NOW, expectedSizeBytes: 1000 }),
+    (e: unknown) => e instanceof FailClosed && e.status === 413 && e.code === "object_too_large",
+  );
+  assert.equal(r2Upfront.multipartCreates, 0);
+  assert.equal(upfrontParts, 0);
+
+  // Bonus 2: readCappedBody cancels the stream if toUint8Array throws on a bad chunk.
+  const r2BadChunk = new RichMemoryR2();
+  const bBadChunk = r2BadChunk.asBucket();
+  let badChunkCancels = 0;
+  let badChunkStream!: ReadableStream<Uint8Array>;
+  bBadChunk.get = async () => {
+    badChunkStream = new ReadableStream<Uint8Array>({
+      start(c) { c.enqueue("not-bytes" as unknown as Uint8Array); },
+      cancel() { badChunkCancels++; },
+    });
+    return { size: 10, body: badChunkStream };
+  };
+  const pBadChunk = new R2ObjectPlaneAdapter({ bucket: bBadChunk, partition: US_PRIVATE, capabilityKey: KEY, partSizeBytes: 128 });
+  await assert.rejects(
+    pBadChunk.publish(`stg_${sha}`, sha, { now: NOW }),
+    (e: unknown) => e instanceof FailClosed && e.status === 400 && e.code === "invalid_stream_chunk",
+  );
+  assert.equal(badChunkCancels, 1);
+  assert.equal(badChunkStream.locked, false);
+});

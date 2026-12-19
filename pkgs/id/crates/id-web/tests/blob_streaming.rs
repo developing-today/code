@@ -505,3 +505,150 @@ async fn aborted_raw_and_multipart_uploads_leak_zero_temp_files() {
     server.abort();
     h.endpoint.close().await;
 }
+
+async fn post_counted_multipart(
+    router: &Router,
+    content_type: &str,
+    prefix: &[u8],
+    fill_byte: u8,
+    total_fill: usize,
+) -> (StatusCode, usize) {
+    let sent = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let mut chunks: Vec<axum::body::Bytes> = Vec::new();
+    if !prefix.is_empty() {
+        chunks.push(axum::body::Bytes::copy_from_slice(prefix));
+    }
+    let mut rem = total_fill;
+    while rem > 0 {
+        let take = rem.min(4096);
+        chunks.push(axum::body::Bytes::from(vec![fill_byte; take]));
+        rem -= take;
+    }
+    let counter = Arc::clone(&sent);
+    let stream = futures_lite::stream::unfold(std::collections::VecDeque::from(chunks), move |mut q| {
+        let counter = Arc::clone(&counter);
+        async move {
+            let chunk = q.pop_front()?;
+            counter.fetch_add(chunk.len(), std::sync::atomic::Ordering::Relaxed);
+            Some((Ok::<_, std::io::Error>(chunk), q))
+        }
+    });
+    let resp = router.clone().oneshot(
+        Request::builder()
+            .method("POST")
+            .uri("/api/blobs/upload")
+            .header(header::CONTENT_TYPE, content_type)
+            .body(Body::from_stream(stream))
+            .unwrap(),
+    ).await.unwrap();
+    let status = resp.status();
+    let _ = to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    (status, sent.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+#[tokio::test]
+async fn multipart_r2_security_and_compatibility_regressions() {
+    // Oracle: R2-F1 stops non-CRLF_CRLF floods at <= ~72 KiB, R2-F2 matches multer::parse_boundary,
+    // R2-F3 accepts 100 KiB payloads containing bare "\n--BND", reviewer_r2_1 #1 caps padded preamble.
+    let _rss_guard = RSS_ISOLATION_GATE.read().await;
+    let h = Harness::mem().await;
+
+    // R2-F1: header terminator bypass attempts stop early with 400.
+    for prefix in [
+        b"--BND\r\nContent-Disposition: form-data; name=\"a\"\n\n".as_slice(),
+        b"--BND\r\n\n".as_slice(),
+        b"--BND\r\n\r\r\n".as_slice(),
+        b"--BND\r\n\r\n".as_slice(),
+        b"--BND\r\nContent-Disposition: form-data; name=\"desc\"\r\n\r\nhi\r\n--BND\r\nContent-Disposition: form-data; name=\"file\"; filename=\"x.bin\"\n\n".as_slice(),
+    ] {
+        let (st, sent) = post_counted_multipart(&h.router, "multipart/form-data; boundary=BND", prefix, b'B', 256 * 1024).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "prefix={prefix:?}");
+        assert!(sent <= 72 * 1024, "prefix={prefix:?} pulled {sent} bytes");
+    }
+
+    // Empty headers: 2-CRLF short form fails cleanly; 3-CRLF form reaches multer cleanly (no bypass).
+    let (st_eh2, _) = post_counted_multipart(&h.router, "multipart/form-data; boundary=BND", b"--BND\r\n\r\nhello\r\n--BND--\r\n", b' ', 0).await;
+    assert_eq!(st_eh2, StatusCode::BAD_REQUEST);
+    let (st_eh3, _) = post_counted_multipart(&h.router, "multipart/form-data; boundary=BND", b"--BND\r\n\r\n\r\nhello\r\n--BND--\r\n", b' ', 0).await;
+    assert_eq!(st_eh3, StatusCode::BAD_REQUEST);
+
+    // R2-F2: quoted boundaries with leading/trailing spaces and raw backslashes match multer::parse_boundary.
+    let valid_data = deterministic_bytes(100_000, 77);
+    let valid_hex = Hash::new(&valid_data).to_hex();
+    for (ct_param, wire_bnd, mismatch_bnd) in [
+        ("\"BND \"", "BND ", "BND"),
+        ("\" BND\"", " BND", "BND"),
+        ("\"a\\\\b\"", "a\\\\b", "a\\b"),
+    ] {
+        let ct = format!("multipart/form-data; boundary={ct_param}");
+        let mut body = Vec::new();
+        body.extend_from_slice(format!("--{wire_bnd}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"q.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n").as_bytes());
+        body.extend_from_slice(&valid_data);
+        body.extend_from_slice(format!("\r\n--{wire_bnd}--\r\n").as_bytes());
+        let resp = h.router.clone().oneshot(
+            Request::builder().method("POST").uri("/api/blobs/upload")
+                .header(header::CONTENT_TYPE, &ct).body(Body::from(body)).unwrap(),
+        ).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK, "ct={ct}");
+        let json: serde_json::Value = serde_json::from_slice(&to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap();
+        assert_eq!(json["hash"], valid_hex, "ct={ct}");
+
+        let attack_prefix = format!("--{mismatch_bnd}\r\n\r\n");
+        let (ast, asent) = post_counted_multipart(&h.router, &ct, attack_prefix.as_bytes(), b'B', 256 * 1024).await;
+        assert_eq!(ast, StatusCode::BAD_REQUEST, "mismatch ct={ct}");
+        assert!(asent <= 72 * 1024, "mismatch ct={ct} pulled {asent} bytes");
+    }
+
+    // R2-F3: valid 100 KiB uploads containing bare LF lookalikes return 200 with exact bytes.
+    for (needle, fill) in [(b"hello\n--BND--\n".as_slice(), b'Q'), (b"hello\n--BND\r\n".as_slice(), b'R')] {
+        let mut payload = needle.to_vec();
+        payload.resize(needle.len() + 100_000, fill);
+        let expected_hex = Hash::new(&payload).to_hex();
+        let mut body = Vec::new();
+        body.extend_from_slice(b"--BND\r\nContent-Disposition: form-data; name=\"file\"; filename=\"lf.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n");
+        body.extend_from_slice(&payload);
+        body.extend_from_slice(b"\r\n--BND--\r\n");
+        let resp = h.router.clone().oneshot(
+            Request::builder().method("POST").uri("/api/blobs/upload")
+                .header(header::CONTENT_TYPE, "multipart/form-data; boundary=BND")
+                .body(Body::from(body)).unwrap(),
+        ).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK, "needle={needle:?}");
+        let json: serde_json::Value = serde_json::from_slice(&to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap();
+        assert_eq!(json["hash"], expected_hex, "needle={needle:?}");
+    }
+
+    // reviewer_r2_1 #1: repeated "\n--B" + 256 spaces + "\rX" rejected within <= 64 KiB.
+    let mut padded = Vec::new();
+    while padded.len() < 128 * 1024 {
+        padded.extend_from_slice(b"\n--B");
+        padded.extend(std::iter::repeat_n(b' ', 256));
+        padded.extend_from_slice(b"\rX");
+    }
+    let (pst, psent) = post_counted_multipart(&h.router, "multipart/form-data; boundary=B", &padded[..4096], b' ', 0).await;
+    assert_eq!(pst, StatusCode::BAD_REQUEST);
+    assert!(psent <= 64 * 1024, "padded preamble pulled {psent} bytes");
+    let sent_pad = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let mut q = std::collections::VecDeque::new();
+    for chunk in padded.chunks(2048) {
+        q.push_back(axum::body::Bytes::copy_from_slice(chunk));
+    }
+    let c_pad = Arc::clone(&sent_pad);
+    let pad_stream = futures_lite::stream::unfold(q, move |mut dq| {
+        let c_pad = Arc::clone(&c_pad);
+        async move {
+            let chunk = dq.pop_front()?;
+            c_pad.fetch_add(chunk.len(), std::sync::atomic::Ordering::Relaxed);
+            Some((Ok::<_, std::io::Error>(chunk), dq))
+        }
+    });
+    let r_pad = h.router.clone().oneshot(
+        Request::builder().method("POST").uri("/api/blobs/upload")
+            .header(header::CONTENT_TYPE, "multipart/form-data; boundary=B")
+            .body(Body::from_stream(pad_stream)).unwrap(),
+    ).await.unwrap();
+    assert_eq!(r_pad.status(), StatusCode::BAD_REQUEST);
+    assert!(sent_pad.load(std::sync::atomic::Ordering::Relaxed) <= 64 * 1024);
+
+    h.endpoint.close().await;
+}

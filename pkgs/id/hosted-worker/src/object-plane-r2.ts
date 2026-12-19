@@ -303,7 +303,13 @@ async function readCappedBody(body: ReadableStream<Uint8Array>, size: number): P
     for (;;) {
       const { value, done } = await reader.read();
       if (done) return offset === size ? bytes : null;
-      const chunk = toUint8Array(value);
+      let chunk: Uint8Array;
+      try {
+        chunk = toUint8Array(value);
+      } catch (err) {
+        await reader.cancel().catch(() => {});
+        throw err;
+      }
       if (chunk.length > size - offset) {
         await reader.cancel().catch(() => {});
         return null;
@@ -449,6 +455,10 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
     }
     if (opts?.expectedSizeBytes !== undefined && (!Number.isSafeInteger(opts.expectedSizeBytes) || opts.expectedSizeBytes < 0)) {
       throw new FailClosed(400, "invalid_expected_size", "expectedSizeBytes must be a non-negative safe integer");
+    }
+    if (opts?.expectedSizeBytes !== undefined && opts.expectedSizeBytes > this.partSizeBytes * this.maxParts) {
+      const expectedParts = Math.ceil(opts.expectedSizeBytes / this.partSizeBytes);
+      throw new FailClosed(413, "object_too_large", `object requires ${expectedParts} parts, exceeding max ${this.maxParts}`);
     }
     const stagedAt = opts?.now ?? new Date().toISOString();
     const expectedSizeBytes = opts?.expectedSizeBytes;
@@ -659,6 +669,10 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
       throw new FailClosed(404, "staged_not_found", "no staged bytes for this staging id");
     }
     const pubKey = publishedKey(this.partition, id);
+    if (!Number.isSafeInteger(staged.size) || staged.size < 0) {
+      await cancelBody(staged.body);
+      throw new FailClosed(409, "publish_unverified", "staged bytes fail checksum/size verification; nothing was published");
+    }
     let publishedSize = 0;
     if (staged.size > this.partSizeBytes) {
       if (typeof this.primary.createMultipartUpload !== "function") {
@@ -670,7 +684,13 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
         await cancelBody(staged.body);
         throw new FailClosed(413, "object_too_large", `staged object requires ${expectedParts} parts, exceeding max ${this.maxParts}`);
       }
-      const upload = await this.primary.createMultipartUpload(pubKey);
+      let upload: R2MultipartUploadLike;
+      try {
+        upload = await this.primary.createMultipartUpload(pubKey);
+      } catch (err) {
+        await cancelBody(staged.body);
+        throw err;
+      }
       const parts: R2UploadedPartLike[] = [];
       const hasher = new Sha256();
       let completed = false;
@@ -1011,31 +1031,42 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
       throw new FailClosed(400, "reap_cutoff_invalid", "reap cutoff is not a parseable timestamp");
     }
     const prefix = `staging/${this.partition.jurisdiction}/${this.partition.tier}/`;
+    const reapedReceipts = new Set<string>();
     let reaped = 0;
     for await (const key of this.stagingKeys(prefix)) {
       if (!key.startsWith(prefix)) continue;
       if (key.endsWith(".receipt.json")) {
+        if (reapedReceipts.has(key)) continue;
         const stagingId = key.slice(prefix.length, -".receipt.json".length);
-        if (!TMP_STAGING_ID_RE.test(stagingId)) continue;
+        if (!STAGING_ID_RE.test(stagingId) && !TMP_STAGING_ID_RE.test(stagingId)) continue;
         const dataKey = stagingKey(this.partition, stagingId);
-        if ((await this.primary.head(dataKey)) !== null) continue;
+        const existing = await this.primary.head(dataKey);
+        if (existing !== null && existing !== undefined) continue;
+        const receiptMeta = await this.primary.head(key);
+        if (receiptMeta === null || receiptMeta === undefined) continue;
         const sidecar = await readJson(this.primary, key);
         const stagedAt = typeof sidecar?.stagedAt === "string" ? sidecar.stagedAt : null;
-        if (stagedAt === null || Date.parse(stagedAt) < cutoffMs) {
+        const stagedAtMs = stagedAt === null ? Number.NaN : Date.parse(stagedAt);
+        if (Number.isNaN(stagedAtMs) || stagedAtMs < cutoffMs) {
           await this.primary.delete(key);
+          reapedReceipts.add(key);
           reaped++;
         }
         continue;
       }
       const stagingId = key.slice(prefix.length);
       if (!STAGING_ID_RE.test(stagingId) && !TMP_STAGING_ID_RE.test(stagingId)) continue;
-      const sidecar = await readJson(this.primary, receiptKey(this.partition, stagingId));
+      const rKey = receiptKey(this.partition, stagingId);
+      const sidecar = await readJson(this.primary, rKey);
       const stagedAt = typeof sidecar?.stagedAt === "string" ? sidecar.stagedAt : null;
-      // A staged copy with no receipt sidecar is incomplete/corrupt staging
-      // (verify() rejects it with staging_receipt_missing), so reaping it is safe.
-      if (stagedAt === null || Date.parse(stagedAt) < cutoffMs) {
+      const stagedAtMs = stagedAt === null ? Number.NaN : Date.parse(stagedAt);
+      // A staged copy with no receipt sidecar or unparseable stagedAt is
+      // incomplete/corrupt staging (verify() rejects missing receipts with
+      // staging_receipt_missing), so reaping it is safe.
+      if (Number.isNaN(stagedAtMs) || stagedAtMs < cutoffMs) {
         await this.primary.delete(key);
-        await this.primary.delete(receiptKey(this.partition, stagingId));
+        await this.primary.delete(rKey);
+        reapedReceipts.add(rKey);
         reaped++;
       }
     }

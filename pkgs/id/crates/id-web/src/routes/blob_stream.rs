@@ -248,24 +248,134 @@ fn extract_content_disposition_filename(headers: &HeaderMap) -> Option<String> {
     filename_star.or(filename)
 }
 
+const fn is_mime_token(c: u8) -> bool {
+    matches!(
+        c,
+        b'a'..=b'z'
+            | b'A'..=b'Z'
+            | b'0'..=b'9'
+            | b'!' | b'#' | b'$' | b'%' | b'&' | b'\'' | b'*' | b'+'
+            | b'-' | b'.' | b'^' | b'_' | b'`' | b'|' | b'~'
+    )
+}
+
+const fn is_mime_restricted_quoted_char(c: u8) -> bool {
+    c > 31 && c != 127
+}
+
+/// Replicates `mime-0.3.17`'s `parse` + `multer::parse_boundary` verbatim so
+/// quoted spaces and raw backslashes match `axum::extract::Multipart` exactly.
 fn extract_multipart_boundary(content_type: &str) -> Option<String> {
-    for part in split_header_params(content_type).into_iter().skip(1) {
-        let Some((key, val)) = part.trim().split_once('=') else {
-            continue;
-        };
-        if key.trim().eq_ignore_ascii_case("boundary") {
-            let unquoted = unquote_header_value(val);
-            let boundary = unquoted.trim();
-            if boundary.is_empty()
-                || boundary.len() > MAX_MULTIPART_BOUNDARY_LEN
-                || boundary.bytes().any(|b| matches!(b, b'\r' | b'\n' | b'\0'))
-            {
-                return None;
+    if content_type == "*/*" {
+        return None;
+    }
+    let mut iter = content_type.bytes().enumerate();
+
+    // Top-level type
+    let slash = loop {
+        match iter.next() {
+            Some((_, c)) if is_mime_token(c) => {}
+            Some((i, b'/')) if i > 0 => break i,
+            _ => return None,
+        }
+    };
+    if !content_type[..slash].eq_ignore_ascii_case("multipart") {
+        return None;
+    }
+
+    // Subtype (must have parameters after ';')
+    let mut start = slash + 1;
+    let semi = loop {
+        match iter.next() {
+            Some((i, b';')) if i > start => break i,
+            Some((_, c)) if is_mime_token(c) => {}
+            _ => return None,
+        }
+    };
+    if !content_type[start..semi].eq_ignore_ascii_case("form-data") {
+        return None;
+    }
+
+    // Parameters (matches `mime-0.3.17/src/parse.rs:185-305`, returning the first `boundary`).
+    start = semi + 1;
+    let mut boundary: Option<&str> = None;
+    'params: while start < content_type.len() {
+        let name = loop {
+            match iter.next() {
+                Some((i, b' ')) if i == start => {
+                    start = i + 1;
+                    continue 'params;
+                }
+                Some((_, c)) if is_mime_token(c) => {}
+                Some((i, b'=')) if i > start => {
+                    let range = (start, i);
+                    start = i + 1;
+                    break range;
+                }
+                _ => return None,
             }
-            return Some(boundary.to_owned());
+        };
+
+        let mut is_quoted = false;
+        let value = loop {
+            if is_quoted {
+                match iter.next() {
+                    Some((i, b'"')) if i > start => break (start, i),
+                    Some((_, c)) if is_mime_restricted_quoted_char(c) => {}
+                    _ => return None,
+                }
+            } else {
+                match iter.next() {
+                    Some((i, b'"')) if i == start => {
+                        is_quoted = true;
+                        start = i + 1;
+                    }
+                    Some((_, c)) if is_mime_token(c) => {}
+                    Some((i, b';')) if i > start => {
+                        let range = (start, i);
+                        start = i + 1;
+                        break range;
+                    }
+                    None => {
+                        let range = (start, content_type.len());
+                        start = content_type.len();
+                        break range;
+                    }
+                    _ => return None,
+                }
+            }
+        };
+
+        if is_quoted {
+            loop {
+                match iter.next() {
+                    Some((i, b';')) => {
+                        start = i + 1;
+                        break;
+                    }
+                    Some((_, b' ')) => {}
+                    None => {
+                        start = content_type.len();
+                        break;
+                    }
+                    _ => return None,
+                }
+            }
+        }
+
+        if boundary.is_none() && content_type[name.0..name.1].eq_ignore_ascii_case("boundary") {
+            boundary = Some(&content_type[value.0..value.1]);
         }
     }
-    None
+
+    let val = boundary?;
+    if val.is_empty()
+        || val.len() > MAX_MULTIPART_BOUNDARY_LEN
+        || val.bytes().any(|b| matches!(b, b'\r' | b'\n' | b'\0'))
+    {
+        return None;
+    }
+    Some(val.to_owned())
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -290,7 +400,7 @@ enum GuardState {
     },
     Headers {
         count: usize,
-        line_has_non_cr: bool,
+        crlf_phase: u8,
     },
     Body {
         match_pos: usize,
@@ -300,75 +410,59 @@ enum GuardState {
     },
 }
 
+fn build_kmp_lps(pattern: &[u8]) -> Vec<usize> {
+    let mut lps = vec![0usize; pattern.len()];
+    let mut len = 0usize;
+    for i in 1..pattern.len() {
+        while len > 0 && pattern[i] != pattern[len] {
+            len = lps[len - 1];
+        }
+        if pattern[i] == pattern[len] {
+            len += 1;
+            lps[i] = len;
+        }
+    }
+    lps
+}
+
+fn advance_kmp(pattern: &[u8], lps: &[usize], mut pos: usize, b: u8) -> usize {
+    while pos > 0 && b != pattern[pos] {
+        pos = lps[pos - 1];
+    }
+    if b == pattern[pos] { pos + 1 } else { 0 }
+}
+
 /// Streaming byte guard preventing unbounded preamble, part header, and epilogue
 /// buffering in `multer` while passing arbitrarily large part bodies in O(1) RAM.
+///
+/// State transitions match `multer-3.1.0`:
+/// - `Preamble` scans for `--{boundary}` (`multipart.rs:258-259`).
+/// - `AfterBoundary` requires `--` or `[ \t]*\r\n` (`multipart.rs:320-367`).
+/// - `Headers` requires exact `\r\n\r\n` (`multipart.rs:370`).
+/// - `Body` scans for `\r\n--{boundary}` (`buffer.rs:108`).
 #[derive(Debug)]
 struct MultipartEnvelopeGuard {
     pattern: Vec<u8>,
     lps: Vec<usize>,
+    preamble_lps: Vec<usize>,
     state: GuardState,
 }
 
 impl MultipartEnvelopeGuard {
     fn new(boundary: &str) -> Self {
-        let mut pattern = Vec::with_capacity(boundary.len() + 3);
-        pattern.extend_from_slice(b"\n--");
+        let mut pattern = Vec::with_capacity(boundary.len() + 4);
+        pattern.extend_from_slice(b"\r\n--");
         pattern.extend_from_slice(boundary.as_bytes());
-        let mut lps = vec![0usize; pattern.len()];
-        let mut len = 0usize;
-        for i in 1..pattern.len() {
-            while len > 0 && pattern[i] != pattern[len] {
-                len = lps[len - 1];
-            }
-            if pattern[i] == pattern[len] {
-                len += 1;
-                lps[i] = len;
-            }
-        }
+        let lps = build_kmp_lps(&pattern);
+        let preamble_lps = build_kmp_lps(&pattern[2..]);
         Self {
             pattern,
             lps,
-            // Seed virtual leading '\n' so a boundary at byte offset 0 matches.
+            preamble_lps,
             state: GuardState::Preamble {
                 count: 0,
-                match_pos: 1,
+                match_pos: 0,
             },
-        }
-    }
-
-    fn advance_match(&self, mut pos: usize, b: u8) -> usize {
-        while pos > 0 && b != self.pattern[pos] {
-            pos = self.lps[pos - 1];
-        }
-        if b == self.pattern[pos] {
-            pos + 1
-        } else {
-            0
-        }
-    }
-
-    fn fallback_after_boundary(
-        from_body: bool,
-        preamble_count: usize,
-        b: u8,
-    ) -> std::io::Result<GuardState> {
-        let next_pos = usize::from(b == b'\n');
-        if from_body {
-            Ok(GuardState::Body {
-                match_pos: next_pos,
-            })
-        } else {
-            let count = preamble_count.saturating_add(1);
-            if count > MAX_MULTIPART_PREAMBLE_BYTES {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    "Multipart preamble exceeds limit",
-                ));
-            }
-            Ok(GuardState::Preamble {
-                count,
-                match_pos: next_pos,
-            })
         }
     }
 
@@ -376,7 +470,7 @@ impl MultipartEnvelopeGuard {
         let mut i = 0usize;
         while i < data.len() {
             if let GuardState::Body { match_pos: 0 } = self.state {
-                if let Some(rel) = data[i..].iter().position(|&b| b == b'\n') {
+                if let Some(rel) = data[i..].iter().position(|&b| b == b'\r') {
                     i += rel + 1;
                     self.state = GuardState::Body { match_pos: 1 };
                     continue;
@@ -394,8 +488,9 @@ impl MultipartEnvelopeGuard {
                             "Multipart preamble exceeds limit",
                         ));
                     }
-                    let next_pos = self.advance_match(match_pos, b);
-                    if next_pos == self.pattern.len() {
+                    let pre_pattern = &self.pattern[2..];
+                    let next_pos = advance_kmp(pre_pattern, &self.preamble_lps, match_pos, b);
+                    if next_pos == pre_pattern.len() {
                         GuardState::AfterBoundary {
                             from_body: false,
                             phase: AfterBoundaryPhase::Start,
@@ -414,58 +509,69 @@ impl MultipartEnvelopeGuard {
                     phase,
                     spaces,
                     preamble_count,
-                } => match (phase, b) {
-                    (AfterBoundaryPhase::Start, b'-') => GuardState::AfterBoundary {
-                        from_body,
-                        phase: AfterBoundaryPhase::OneDash,
-                        spaces,
-                        preamble_count,
-                    },
-                    (AfterBoundaryPhase::Start, b' ' | b'\t') => GuardState::AfterBoundary {
-                        from_body,
-                        phase: AfterBoundaryPhase::Spaces,
-                        spaces: 1,
-                        preamble_count,
-                    },
-                    (AfterBoundaryPhase::Start | AfterBoundaryPhase::Spaces, b'\r') => {
-                        GuardState::AfterBoundary {
-                            from_body,
-                            phase: AfterBoundaryPhase::AwaitLf,
-                            spaces,
-                            preamble_count,
-                        }
-                    }
-                    (
-                        AfterBoundaryPhase::Start
-                        | AfterBoundaryPhase::Spaces
-                        | AfterBoundaryPhase::AwaitLf,
-                        b'\n',
-                    ) => GuardState::Headers {
-                        count: 0,
-                        line_has_non_cr: false,
-                    },
-                    (AfterBoundaryPhase::Spaces, b' ' | b'\t') => {
-                        let next_spaces = spaces.saturating_add(1);
-                        if next_spaces > MAX_BOUNDARY_TRAILING_SPACES {
+                } => {
+                    let next_preamble = if from_body {
+                        preamble_count
+                    } else {
+                        let c = preamble_count.saturating_add(1);
+                        if c > MAX_MULTIPART_PREAMBLE_BYTES {
                             return Err(std::io::Error::new(
                                 std::io::ErrorKind::InvalidData,
-                                "Multipart boundary line exceeds limit",
+                                "Multipart preamble exceeds limit",
                             ));
                         }
-                        GuardState::AfterBoundary {
+                        c
+                    };
+                    match (phase, b) {
+                        (AfterBoundaryPhase::Start, b'-') => GuardState::AfterBoundary {
+                            from_body,
+                            phase: AfterBoundaryPhase::OneDash,
+                            spaces,
+                            preamble_count: next_preamble,
+                        },
+                        (AfterBoundaryPhase::Start, b' ' | b'\t') => GuardState::AfterBoundary {
                             from_body,
                             phase: AfterBoundaryPhase::Spaces,
-                            spaces: next_spaces,
-                            preamble_count,
+                            spaces: 1,
+                            preamble_count: next_preamble,
+                        },
+                        (AfterBoundaryPhase::Start | AfterBoundaryPhase::Spaces, b'\r') => {
+                            GuardState::AfterBoundary {
+                                from_body,
+                                phase: AfterBoundaryPhase::AwaitLf,
+                                spaces,
+                                preamble_count: next_preamble,
+                            }
+                        }
+                        (AfterBoundaryPhase::AwaitLf, b'\n') => GuardState::Headers {
+                            count: 0,
+                            crlf_phase: 0,
+                        },
+                        (AfterBoundaryPhase::Spaces, b' ' | b'\t') => {
+                            let next_spaces = spaces.saturating_add(1);
+                            if next_spaces > MAX_BOUNDARY_TRAILING_SPACES {
+                                return Err(std::io::Error::new(
+                                    std::io::ErrorKind::InvalidData,
+                                    "Multipart boundary line exceeds limit",
+                                ));
+                            }
+                            GuardState::AfterBoundary {
+                                from_body,
+                                phase: AfterBoundaryPhase::Spaces,
+                                spaces: next_spaces,
+                                preamble_count: next_preamble,
+                            }
+                        }
+                        (AfterBoundaryPhase::OneDash, b'-') => GuardState::Epilogue { count: 0 },
+                        _ => {
+                            return Err(std::io::Error::new(
+                                std::io::ErrorKind::InvalidData,
+                                "Invalid multipart boundary line",
+                            ));
                         }
                     }
-                    (AfterBoundaryPhase::OneDash, b'-') => GuardState::Epilogue { count: 0 },
-                    _ => Self::fallback_after_boundary(from_body, preamble_count, b)?,
-                },
-                GuardState::Headers {
-                    count,
-                    line_has_non_cr,
-                } => {
+                }
+                GuardState::Headers { count, crlf_phase } => {
                     let next_count = count.saturating_add(1);
                     if next_count > MAX_MULTIPART_HEADER_BYTES {
                         return Err(std::io::Error::new(
@@ -473,24 +579,23 @@ impl MultipartEnvelopeGuard {
                             "Multipart part headers exceed limit",
                         ));
                     }
-                    match b {
-                        b'\n' if !line_has_non_cr => GuardState::Body { match_pos: 1 },
-                        b'\n' => GuardState::Headers {
-                            count: next_count,
-                            line_has_non_cr: false,
-                        },
-                        b'\r' => GuardState::Headers {
-                            count: next_count,
-                            line_has_non_cr,
-                        },
-                        _ => GuardState::Headers {
-                            count: next_count,
-                            line_has_non_cr: true,
-                        },
+                    let next_phase = match (crlf_phase, b) {
+                        (0 | 1 | 3, b'\r') => 1,
+                        (1, b'\n') => 2,
+                        (2, b'\r') => 3,
+                        (3, b'\n') => {
+                            self.state = GuardState::Body { match_pos: 0 };
+                            continue;
+                        }
+                        _ => 0,
+                    };
+                    GuardState::Headers {
+                        count: next_count,
+                        crlf_phase: next_phase,
                     }
                 }
                 GuardState::Body { match_pos } => {
-                    let next_pos = self.advance_match(match_pos, b);
+                    let next_pos = advance_kmp(&self.pattern, &self.lps, match_pos, b);
                     if next_pos == self.pattern.len() {
                         GuardState::AfterBoundary {
                             from_body: true,
@@ -656,8 +761,11 @@ async fn import_staged_blob(
             writer.flush().await?;
             drop(writer);
             let res = id_store::store::add_path_temp(blobs, &guard.path, ImportMode::Copy).await;
-            let _ = tokio::fs::remove_file(&guard.path).await;
-            guard.disarm();
+            match tokio::fs::remove_file(&guard.path).await {
+                Ok(()) => guard.disarm(),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => guard.disarm(),
+                Err(_) => {}
+            }
             res
         }
     }
@@ -1080,7 +1188,7 @@ mod tests {
         assert!(g_hdr.feed(&vec![b'B'; MAX_MULTIPART_HEADER_BYTES + 1]).is_err());
 
         let mut g_epi = MultipartEnvelopeGuard::new("BND");
-        assert!(g_epi.feed(b"--BND\r\n\r\nbody\r\n--BND--\r\n").is_ok());
+        assert!(g_epi.feed(b"--BND\r\nX: y\r\n\r\nbody\r\n--BND--\r\n").is_ok());
         assert!(g_epi.feed(&vec![b'Z'; MAX_MULTIPART_EPILOGUE_BYTES + 1]).is_err());
 
         let msg = b"intro\r\n--BND\r\nContent-Disposition: form-data; name=\"file\"; filename=\"x.bin\"\r\n\r\nhello world\r\n--BND--\r\n";
@@ -1088,6 +1196,58 @@ mod tests {
         for byte in msg.chunks(1) {
             assert!(g_split.feed(byte).is_ok());
         }
+    }
+
+    #[test]
+    fn multipart_guard_and_boundary_parser_match_multer_regressions() {
+        // Oracle: R2-F1 exact CRLF_CRLF, R2-F2 mime-0.3.17 raw quoted boundary, R2-F3 CRLF--boundary, reviewer_r2_1 #1 preamble cap.
+        assert_eq!(extract_multipart_boundary("multipart/form-data; boundary=\"BND \"").as_deref(), Some("BND "));
+        assert_eq!(extract_multipart_boundary("multipart/form-data; boundary=\" BND\"").as_deref(), Some(" BND"));
+        assert_eq!(extract_multipart_boundary("multipart/form-data; boundary=\"a\\\\b\"").as_deref(), Some("a\\\\b"));
+        assert_eq!(extract_multipart_boundary("multipart/form-data; boundary=BND; invalid"), None);
+        assert_eq!(extract_multipart_boundary("multipart/form-data ; boundary=BND"), None);
+
+        // R2-F1: non-CRLF_CRLF sequences never exit Headers into unbounded Body.
+        for bad_prefix in [
+            b"--BND\r\nContent-Disposition: form-data; name=\"a\"\n\n".as_slice(),
+            b"--BND\r\n\n".as_slice(),
+            b"--BND\r\n\r\r\n".as_slice(),
+            b"--BND\r\n\r\n".as_slice(),
+        ] {
+            let mut g = MultipartEnvelopeGuard::new("BND");
+            assert!(g.feed(bad_prefix).is_ok());
+            assert!(g.feed(&vec![b'B'; 128 * 1024]).is_err(), "bypass on {bad_prefix:?}");
+        }
+
+        // Empty headers using multer's CRLF + CRLF_CRLF succeed cleanly into Body.
+        let mut g_empty_hdr = MultipartEnvelopeGuard::new("BND");
+        assert!(g_empty_hdr.feed(b"--BND\r\n\r\n\r\n").is_ok());
+        assert!(g_empty_hdr.feed(&vec![b'X'; 128 * 1024]).is_ok());
+        assert!(g_empty_hdr.feed(b"\r\n--BND--\r\n").is_ok());
+
+        // R2-F3: bare LF lookalikes inside Body never trigger boundary transitions.
+        let mut g_lf = MultipartEnvelopeGuard::new("BND");
+        assert!(g_lf.feed(b"--BND\r\nX: y\r\n\r\nhello\n--BND--\n").is_ok());
+        assert!(g_lf.feed(&vec![b'Q'; 128 * 1024]).is_ok());
+        assert!(g_lf.feed(b"\r\n--BND--\r\n").is_ok());
+
+        // reviewer_r2_1 #1: repeated "\n--B" + 256 spaces + "\rX" rejected within <= 64 KiB.
+        let mut unit = Vec::with_capacity(262);
+        unit.extend_from_slice(b"\n--B");
+        unit.extend(std::iter::repeat_n(b' ', MAX_BOUNDARY_TRAILING_SPACES));
+        unit.extend_from_slice(b"\rX");
+        let mut g_pad = MultipartEnvelopeGuard::new("B");
+        let mut fed = 0usize;
+        let mut rejected = false;
+        while fed < MAX_MULTIPART_PREAMBLE_BYTES {
+            let chunk_len = unit.len().min(MAX_MULTIPART_PREAMBLE_BYTES - fed);
+            fed += chunk_len;
+            if g_pad.feed(&unit[..chunk_len]).is_err() {
+                rejected = true;
+                break;
+            }
+        }
+        assert!(rejected && fed <= MAX_MULTIPART_PREAMBLE_BYTES, "fed={fed}");
     }
 
     proptest! {
