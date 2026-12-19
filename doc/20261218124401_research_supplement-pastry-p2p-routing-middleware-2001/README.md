@@ -3,7 +3,7 @@
 - **Batch**: `21513-b347` (`offset-producer-seat`)
 - **Track / Cells**: Track A (`A460`-`A462`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: A. Rowstron and P. Druschel, *Pastry: Scalable, decentralized object location and routing for large-scale peer-to-peer systems*, IFIP/ACM International Conference on Distributed Systems Platforms (Middleware 2001), LNCS 2218, pp. 329-350 -- https://doi.org/10.1007/3-540-45518-3_18
+- **Primary Source**: A. Rowstron and P. Druschel, _Pastry: Scalable, decentralized object location and routing for large-scale peer-to-peer systems_, IFIP/ACM International Conference on Distributed Systems Platforms (Middleware 2001), LNCS 2218, pp. 329-350 -- https://doi.org/10.1007/3-540-45518-3_18
 
 ## 1. NodeId Space and Three-Table Routing State (A460)
 

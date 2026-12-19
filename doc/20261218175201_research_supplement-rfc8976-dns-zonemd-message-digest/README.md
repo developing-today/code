@@ -3,7 +3,7 @@
 - **Batch**: `21513-b357` (`offset-producer-seat`)
 - **Track / Cells**: Track E (`E472`-`E474`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: D. Wessels, P. Barber, M. Weinberg, and W. Kumari, *Message Digest for DNS Zones*, RFC 8976 -- https://www.rfc-editor.org/rfc/rfc8976
+- **Primary Source**: D. Wessels, P. Barber, M. Weinberg, and W. Kumari, _Message Digest for DNS Zones_, RFC 8976 -- https://www.rfc-editor.org/rfc/rfc8976
 
 ## 1. `ZONEMD` RRTYPE 63 Wire Format and Purpose (E472)
 

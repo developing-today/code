@@ -3,7 +3,7 @@
 - **Batch**: `21513-b359` (`offset-producer-seat`)
 - **Track / Cells**: Track D (`D475`-`D477`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: The Rust Reference, *`match` expressions* -- https://doc.rust-lang.org/reference/expressions/match-expr.html
+- **Primary Source**: The Rust Reference, _`match` expressions_ -- https://doc.rust-lang.org/reference/expressions/match-expr.html
 
 ## 1. Scrutinee Evaluation as a Place Expression and Binding Modes (D475)
 

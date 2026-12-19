@@ -1,6 +1,7 @@
 # M2d App SDK, Five-Host Matrix, and Unified Launchpad Discovery
 
 **Verified when:**
+
 1. `python3 -B pkgs/id/scripts/test_roc_package_import_policy.py` and `python3 -I pkgs/id/scripts/roc_package_import_policy.py --require-zero-dependency id-sim-sdk` pass with `id-sim-sdk` classified `zero-dependency` (`dependencies: []`).
 2. `python3 -I pkgs/id/scripts/roc-kit.py matrix --verify --json` evaluates all 286 checked-in `app.toml` manifests across `web`, `world`, `stdio`, `native`, and `android` with zero errors (`eights`/`harbor-hex` `world`-only, `basalt-borough` web+android, `atlas-notes`/`meeting-planner` service, `pool-chemistry` eligible/non-pool).
 3. `python3 -B pkgs/id/scripts/test_roc_kit_catalog.py`, `test_roc_kit.py` offline scaffold/`app.toml`/`#3352`/`-I`/`--dry-run` tests, `test_roc_package_conformance.py`, `test_roc_abi_check.py`, `test_roc_wasm_budget.py`, `test_roc_wasm_budget_report.py`, and `test_roc_wasm_provenance.py` all pass.
@@ -14,10 +15,12 @@ This design and implementation slice removes repetitive host-wiring boilerplate 
 ## Architecture & Key Changes
 
 ### 1. Zero-Dependency Classification (`id-sim-sdk`)
+
 - `pkgs/id/packages/id-sim-sdk/package.roc` now carries the documented `zero-dependency` header and zero external imports (`{}`), including the new pure `SimSnapshot` module (`fnv1a64`, `checksum_u64s`, `checksum_fixed`, `mix_seed`, `encode_envelope`, `decode_envelope`, `verify_envelope`).
 - `pkgs/id/scripts/roc_package_import_policy.py` and `pkgs/id/scripts/roc-test.sh` enforce `--require-zero-dependency id-sim-sdk` and strict `#3352` CLI checks (`allow_abbrev=False`, non-empty `--require-zero-dependency`).
 
 ### 2. Minimal-Boilerplate SDK Modules (`id-live`, `id-scene`, `id-app-kit`, `id-graph`, `id-sprites`)
+
 - **`id-live`**: `Seed` (`from_u64`, `next_u64`, `bounded`, `split`, `encode_json`, `decode_json`) and `TickLoop` (`start`, `pause`, `resume`, `step_play`, `step_next_tick`, `restart`, `apply_settings`, `mark_offline`, `end`, `encode_state_json`, `encode_event_json`). `step_next_tick` strictly requires `Paused`, preserves `Paused`, and latches `next_tick_assisted = Bool.True`.
 - **`id-scene`**: `StepClock` gains pause-aware `ClockState`, `create`, `pause`, `resume`, `step_next_tick`, `advance_play`, `encode_json`, and total `decode_json` while keeping all existing `advance` / `observe` APIs intact.
 - **`id-app-kit`**: `Commands.parse_host_control` handles plain-text and JSON host commands; `Settings` validates declarative schemas, computes normalized `compute_cohort` keys excluding cosmetic fields, and encodes deltas; `RunEnvelope` emits `id.run/v1` records, `app_result` (excluding `pool`/`super-backroom-pool` as `pool_has_no_score` without touching `pool-chemistry`), `wants`, total `id.snapshot/v1` codecs, and `starter_records`.
@@ -25,12 +28,14 @@ This design and implementation slice removes repetitive host-wiring boilerplate 
 - **`id-sprites`**: `Sprites` adds `ThemePack`, `resolve_slot`, `label_for`, and `encode_slot_manifest`; `web/codec.mjs` and `web/binding.mjs` add `checkSlotCompatible`, `slotCompatibility`, and `resolveThemeManifest`.
 
 ### 3. `#3352` CLI, `app.toml` Scaffolding, and 5-Host Compatibility Matrix
+
 - `pkgs/id/scripts/roc-kit.py` and sibling scripts (`roc_package_conformance.py`, `roc_abi_check.py`, `roc_wasm_budget.py`, `roc_wasm_budget_report.py`, `roc_wasm_provenance.py`, `roc_package_import_policy.py`) enforce strict `allow_abbrev=False` parsing, `python3 -I` self-contained `sys.path` setup, non-empty path/slug checks, and `#3352` header contracts.
 - `roc-kit.py new` emits compliant `app.toml` manifests matching `crates/id-cli/src/app_manifest.rs` (`world_only` when `--target program`, `[interfaces.web]` + `wasm_bundle` for `web`/`all`, `[interfaces.cli]` for `stdio`/`core`, `[platforms.transport]` for `--template live`) and supports `--dry-run` on `new`, `bundle`, and `build`.
 - `roc-kit.py matrix` (`roc_kit_catalog.host_compatibility_matrix`) evaluates `app.toml` and `book/reference/app-receipts.toml` across `web`, `world`, `stdio`, `native`, and `android`, strictly separating `evidence_basis = "manifest-declaration"` from `receipt_status` (`historical-receipt` vs `unverified`).
 - `pkgs/id/examples/roc-kit-live` integrates `Seed`, `TickLoop`, `pause`/`resume`/`next_tick`, `settings mode=standard|endurance`, and `d2` snapshots into `core/App.roc` and the browser UI (`#seed`, `#variant`, `#step`, `#run-meta`) while keeping offline `live_page()` and `room_archive()` bindings untouched.
 
 ### 4. Unified Launchpad Discovery (`pkgs/id-explorer/src/store.mjs`)
+
 - Added pure Cloudflare Worker ESM helpers (`HOST_TARGETS`, `EXCLUDED_LEADERBOARD_IDS`, `WORLD_ONLY_APPS`, `POOL_FIXTURES`, `isLeaderboardExcluded`, `isWorldOnlyManifest`, `hostCompatibility`, `discoverApp`, `discoverManifest`, `discoverCatalog`) and `GET /try/store/api?discovery=1` (`&host=...`) without altering `GET /try/store/api` default `listings`, `packaged.json`, `catalog.py`, `bundled.mjs`, or `store.mjs`.
 - `manifest()` explicitly refuses untrusted publisher attempts to claim leaderboard eligibility on `"pool"` or `"super-backroom-pool"` while stripping untrusted discovery fields.
 

@@ -343,3 +343,49 @@ test('Archive cleanup • late delivery of a timed-out segment cannot orphan a p
   await assert.rejects(late(),/Revision changed/)
   assert.equal(f.files.size,0)
 })
+
+test('Pool exclusion oracle • verifyRun keeps replay valid but disables scoring and assessScore never calls authorize',async()=>{
+  const forbid=()=>{throw Error('Authority must not be called for Pool')}
+  const excluded=[
+    'pool',
+    'super-backroom-pool',
+    'backroom-pool-table',
+    'super-pool-table',
+    '  BACKROOM_POOL  ',
+    '\uff50\uff4f\uff4f\uff4c',
+    'super/backroom/pool',
+    'pool.table',
+    'super\\backroom\\pool',
+    'super\\backroom\\pool\\table',
+    'pool\u200btable',
+    '  _super - backroom - pool_  ',
+    '%252570%25256f%25256f%25256c',
+    'po\u0301ol',
+    'p\u034fool',
+    'p\u3164ool',
+    'p\uffa0ool',
+    '\u00adpool',
+    'p\u2800ool',
+    '%252525252570%25252525256f%25252525256f%25252525256c',
+  ]
+  for(const id of excluded){
+    const poolGame={...game,id}
+    const r=createRun(poolGame,{...options,id:'pool-run'})
+    r.tick();r.input({d:-1});r.tick();r.end()
+    const out=r.export()
+    const checked=verifyRun(poolGame,out)
+    assert.equal(checked.ok,true,`replay stays valid for ${JSON.stringify(id)}`)
+    assert.equal(checked.candidate,false,`candidate must be false for ${JSON.stringify(id)}`)
+    assert.equal(checked.eligible,false,`eligible must be false for ${JSON.stringify(id)}`)
+    assert.deepEqual(checked.leaderboard,{disabled:true,reason:'pool_has_no_score'})
+    assert.equal((await assessScore(poolGame,out,forbid)).eligible,false)
+  }
+  const chemGame={...game,id:'pool-chemistry'}
+  const chemRun=createRun(chemGame,{...options,id:'chem-run'})
+  chemRun.tick();chemRun.input({d:-1});chemRun.tick();chemRun.end()
+  const chemChecked=verifyRun(chemGame,chemRun.export())
+  assert.equal(chemChecked.ok,true)
+  assert.equal(chemChecked.candidate,true)
+  assert.equal(Object.hasOwn(chemChecked,'leaderboard'),false)
+  assert.equal((await assessScore(chemGame,chemRun.export(),async()=>true)).eligible,true)
+})

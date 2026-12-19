@@ -54,12 +54,14 @@ export function submitWake(query, viewer, board, message, check) {
   }
 }
 
-export function wakeStandings(query, viewer, board) {
+export function wakeStandings(query, viewer, board, isHidden = null) {
   const { difficulty, stage, lap, control, sort } = board;
   const profile = viewer && query("SELECT id,name,avatar FROM league_players WHERE id=?", viewer)[0] || null;
-  const rows = query(`SELECT id,name,control,score,frames,posted FROM wake_rankings
+  const limitSql = isHidden ? "" : " LIMIT 100";
+  const rawRows = query(`SELECT id,name,control,score,frames,posted FROM wake_rankings
     JOIN league_players USING(id) WHERE difficulty=? AND stage=? AND lap=? AND category=? AND bucket=?
-    ORDER BY ${orders[sort]},id LIMIT 100`, difficulty, stage, lap, sort, control);
+    ORDER BY ${orders[sort]},id${limitSql}`, difficulty, stage, lap, sort, control);
+  const rows = isHidden ? rawRows.filter(row => !isHidden(row.id, null)).slice(0, 100) : rawRows;
   const field = sort === "fast" ? "frames" : "score";
   if (sort !== "recent") for (const [i, row] of rows.entries()) {
     row.rank = i && rows[i-1][field] === row[field] ? rows[i-1].rank : i + 1;

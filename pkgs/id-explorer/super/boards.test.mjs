@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {record,personal,signedStandings} from './boards.mjs'
+import {record,personal,signedStandings,isPoolGame} from './boards.mjs'
 import {createRun} from './sdk.mjs'
 import {rallyGame,over} from './rally.mjs'
 
@@ -92,4 +92,217 @@ test('Signature oracle • only a fresh issuer-bound page is admissible and ties
   for(const changes of [{season:'summer'},{build:'b'},{mode:'hard'},{rows:rows.toReversed()},
     {rows:[rows[0],rows[0]]},{expires:302000}])
     await assert.rejects(signedStandings(source,await sign(changes),1500))
+})
+
+test('Pool exclusion oracle • normalized aliases vetoed, pool-chemistry allowed, personal storage drops tainted aliases',()=>{
+  const api=device()
+  api.save('records.enabled.v1',true)
+  const valid=run(7)
+  const excluded=[
+    'pool','super-backroom-pool','backroom-pool','super-pool','pool-table','backroom-pool-table','super-pool-table','super-backroom-pool-table',
+    '  Super-Backroom-Pool  ','BACKROOM_POOL','super/backroom/pool','pool.table','super\\backroom\\pool','\uff50\uff4f\uff4f\uff4c',
+    'pool\u200b','\u202esuper-backroom-pool\u202c','%70%6f%6f%6c','%2570%256f%256f%256c','%252570%25256f%25256f%25256c',
+    'po\u0301ol','p\u034fool','p\u3164ool','p\uffa0ool','\u00adpool',
+    '  _pool / table_  ',
+    '  _super - backroom - pool_  ',
+    'pool\u200btable',
+    'super\u200bbackroom\u200bpool',
+  ]
+  for(const id of excluded){
+    const res=record(api,{...game,id},valid)
+    assert.equal(res.ok,false,`expected ${JSON.stringify(id)} rejected`)
+    assert.equal(res.disabled,true)
+    assert.equal(res.reason,'pool_has_no_score')
+  }
+  const runFor=(g,seed,opts={})=>{
+    const r=createRun(g,{id:'run-'+g.id+'-'+seed,clock:()=>500,seed,settings:{mode:opts.mode??'easy'},online:()=>!opts.offline})
+    r.tick();r.tick();r.end()
+    return r.export()
+  }
+  const chemGame={...game,id:'pool-chemistry'}
+  const chem=runFor(chemGame,9)
+  assert.equal(record(api,chemGame,chem).ok,true)
+  const tainted=personal(api)[0][0]
+  api.save('records.personal.v1',[
+    {...tainted,game:'pool'},
+    {...tainted,game:'super-backroom-pool'},
+    {...tainted,game:'backroom-pool'},
+    {...tainted,game:'backroom-pool-table'},
+    {...tainted,game:'super-pool-table'},
+    {...tainted,game:'constructor'},
+    {...tainted,game:'__proto__'},
+    {...tainted,game:'prototype'},
+    tainted,
+  ])
+  assert.deepEqual(personal(api).flat().map(r=>r.game),['pool-chemistry'])
+})
+
+test('Signed standings hardening oracle • rejects Pool aliases, UTF-8 >64KB, deep/proto keys, BiDi names, -0 and invalid trust/avatarP2/nextTickAssisted',async()=>{
+  const pair=await crypto.subtle.generateKey('Ed25519',false,['sign','verify'])
+  async function signRaw(body){
+    const sig=await crypto.subtle.sign('Ed25519',pair.privateKey,new TextEncoder().encode('super-board/v1\n'+body))
+    return {body,signature:new Uint8Array(sig)}
+  }
+  const base={game:'pool-chemistry',build:'a',mode:'easy',season:'winter'}
+  const src={...base,key:pair.publicKey}
+  const goodRow={id:'a',name:'Chem',score:42,avatarP2:'p2:00000000',trust:'verified',nextTickAssisted:false}
+  const okBody=JSON.stringify({...base,issued:1000,expires:2000,rows:[goodRow]})
+  const verified=await signedStandings(src,await signRaw(okBody),1500)
+  assert.equal(verified.game,'pool-chemistry')
+  assert.equal(verified.rows[0].avatarP2,'p2:00000000')
+  assert.equal(verified.rows[0].trust,'verified')
+  assert.equal(verified.rows[0].nextTickAssisted,false)
+  for(const badGame of ['pool','super-backroom-pool','backroom-pool-table','super-pool-table','SUPER_BACKROOM_POOL','\uff50\uff4f\uff4f\uff4c','constructor']){
+    const b=JSON.stringify({...base,game:badGame,issued:1000,expires:2000,rows:[]})
+    await assert.rejects(signedStandings({...base,game:badGame,key:pair.publicKey},await signRaw(b),1500))
+  }
+  const multiByte=JSON.stringify({...base,issued:1000,expires:2000,rows:[],pad:'\u{1F600}'.repeat(17000)})
+  assert.ok(multiByte.length<65536)
+  assert.ok(new TextEncoder().encode(multiByte).byteLength>65536)
+  await assert.rejects(signedStandings(src,await signRaw(multiByte),1500))
+  const protoBody='{"game":"pool-chemistry","build":"a","mode":"easy","season":"winter","issued":1000,"expires":2000,"rows":[],"__proto__":{"evil":true}}'
+  await assert.rejects(signedStandings(src,await signRaw(protoBody),1500))
+  // Depth > 32 fails closed (even without a proto key; and with a proto key at depth 34).
+  const deepProtoBody='{"game":"pool-chemistry","build":"a","mode":"easy","season":"winter","issued":1000,"expires":2000,"rows":[],"pad":'+
+    '{"a":'.repeat(34)+'{"__proto__":{"evil":true}}'+'}'.repeat(34)+'}'
+  await assert.rejects(signedStandings(src,await signRaw(deepProtoBody),1500))
+  // Raw -0 score must be rejected.
+  const negZeroBody='{"game":"pool-chemistry","build":"a","mode":"easy","season":"winter","issued":1000,"expires":2000,"rows":[{"id":"a","name":"NegZero","score":-0}]}'
+  await assert.rejects(signedStandings(src,await signRaw(negZeroBody),1500))
+  for(const bad of [
+    {avatarP2:'p2:zzzzzzzz'},
+    {avatarP2:'p2:0000000g'},
+    {avatarP2:'fox'},
+    {trust:'official'},
+    {trust:'personal'},
+    {nextTickAssisted:'false'},
+    {trust:'verified',nextTickAssisted:true},
+    {trust:'audited',nextTickAssisted:true},
+    {name:'\u200b'},
+    {name:'a\u200b'},
+    {name:'\u200fspoof'},
+    {name:'\u061cspoof'},
+    {name:'\ufeffAlice'},
+    {name:'line\u2028break'},
+    {name:'p\u3164layer'},
+    {name:'p\uffa0layer'},
+    {name:'ok\u00adb'},
+    {name:'a\u115fb'},
+    {name:'\u1160'},
+    {name:'a\u034fb'},
+    {name:'\u2800'},
+    {name:'a\u17b4b'},
+    {name:'\u17b5'},
+  ]){
+    const b=JSON.stringify({...base,issued:1000,expires:2000,rows:[{...goodRow,...bad}]})
+    await assert.rejects(signedStandings(src,await signRaw(b),1500),`expected rejection for ${JSON.stringify(bad)}`)
+  }
+  // Real 6x and 8x full-hex percent-encoding of "pool" (RFC 3986 leaves ASCII letters unencoded).
+  const enc6='%252525252570%25252525256f%25252525256f%25252525256c'
+  const enc8='%2525252525252570%252525252525256f%252525252525256f%252525252525256c'
+  assert.equal(isPoolGame(enc6),true)
+  assert.equal(isPoolGame(enc8),true)
+  assert.equal(isPoolGame('p\u2800ool'),true)
+})
+
+test('Boards UI oracle • Pool hides save & boardSource (incl. M23 non-pool game + pool source), labels Self-reported/Offline *, and renders View official scores DOM',async()=>{
+  const {boards}=await import('./boards.mjs')
+  function makeEl(tag){
+    const el={
+      tagName:tag.toUpperCase(),children:[],textContent:'',hidden:false,className:'',style:{},dataset:{},
+      attributes:{},open:false,onclick:null,
+      append(...nodes){this.children.push(...nodes)},
+      replaceChildren(...nodes){this.children=[...nodes]},
+      setAttribute(k,v){this.attributes[k]=v},
+    }
+    return el
+  }
+  const prevDoc=globalThis.document
+  globalThis.document={createElement:makeEl}
+  const closers=[]
+  try {
+    const collect=el=>[el,...el.children.flatMap(collect)]
+    let loaded=0
+    const makeApi=source=>{
+      const api=device()
+      api.save('records.enabled.v1',true)
+      const root=makeEl('div')
+      api.panel=()=>root
+      api.onClose=fn=>closers.push(fn)
+      api.boardSource=source
+      return {api,root}
+    }
+    const poolSrc={game:'super-backroom-pool',build:'a',mode:'easy',season:'s1',load:async()=>{loaded++;return {}}}
+    const poolEnv=makeApi(poolSrc)
+    boards(poolEnv.api,{...game,id:'super-backroom-pool'},run(5))
+    const poolNodes=collect(poolEnv.root)
+    assert.ok(poolNodes.some(n=>n.textContent==='Pool has no score or leaderboard.'))
+    assert.equal(poolNodes.find(n=>n.textContent==='Add last round').hidden,true)
+    assert.equal(poolNodes.some(n=>n.textContent==='View official scores'),false)
+    assert.equal(loaded,0)
+
+    // M23 kill: non-pool game (and omitted game) paired with Pool api.boardSource MUST NOT render or load.
+    const m23Env=makeApi(poolSrc)
+    boards(m23Env.api,{...game,id:'pool-chemistry'},run(5))
+    assert.equal(collect(m23Env.root).some(n=>n.textContent==='View official scores'),false)
+    assert.equal(loaded,0)
+    const m23UndefEnv=makeApi(poolSrc)
+    boards(m23UndefEnv.api,undefined,undefined)
+    assert.equal(collect(m23UndefEnv.root).some(n=>n.textContent==='View official scores'),false)
+    assert.equal(loaded,0)
+
+    const mismatchEnv=makeApi({game:'other',build:'a',mode:'easy',season:'s1',load:async()=>{loaded++;return {}}})
+    boards(mismatchEnv.api,{...game,id:'pool-chemistry'},run(5))
+    assert.equal(collect(mismatchEnv.root).some(n=>n.textContent==='View official scores'),false)
+
+    const chemGame={...game,id:'pool-chemistry'}
+    const runFor=(g,seed,offline)=>{
+      const r=createRun(g,{id:'ui-'+seed,clock:()=>500,seed,settings:{mode:'easy'},online:()=>!offline})
+      r.tick();r.tick();r.end()
+      return r.export()
+    }
+    const normalEnv=makeApi(null)
+    record(normalEnv.api,chemGame,runFor(chemGame,4,false))
+    record(normalEnv.api,chemGame,runFor(chemGame,6,true))
+    boards(normalEnv.api,chemGame,runFor(chemGame,8,false))
+    const smallTexts=collect(normalEnv.root).filter(n=>n.tagName==='SMALL').map(n=>n.textContent)
+    assert.ok(smallTexts.some(t=>t.includes('Self-reported')&&!t.includes('Online')))
+    assert.ok(smallTexts.some(t=>t.includes('Offline *')))
+
+    // Click 'View official scores' with valid signed payload and verify DOM rendering (textContent + dataset.avatarP2).
+    const pair=await crypto.subtle.generateKey('Ed25519',false,['sign','verify'])
+    const now=Date.now()
+    const bodyObj={
+      game:'pool-chemistry',build:'a',mode:'easy',season:'winter',
+      issued:now-1000,expires:now+60000,
+      rows:[
+        {id:'u1',name:'<img src=x onerror=1>',score:77,avatarP2:'p2:00000000',trust:'offline',nextTickAssisted:true},
+        {id:'u2',name:'Clean',score:50,avatarP2:'p2:01234567',trust:'verified',nextTickAssisted:false},
+      ],
+    }
+    const body=JSON.stringify(bodyObj)
+    const sig=new Uint8Array(await crypto.subtle.sign('Ed25519',pair.privateKey,new TextEncoder().encode('super-board/v1\n'+body)))
+    let officialLoaded=0
+    const officialEnv=makeApi({
+      game:'pool-chemistry',build:'a',mode:'easy',season:'winter',key:pair.publicKey,
+      load:async()=>{officialLoaded++;return {body,signature:sig}},
+    })
+    boards(officialEnv.api,chemGame,runFor(chemGame,10,false))
+    const btn=collect(officialEnv.root).find(n=>n.textContent==='View official scores')
+    assert.ok(btn)
+    await btn.onclick()
+    assert.equal(officialLoaded,1)
+    const pNodes=collect(officialEnv.root).filter(n=>n.tagName==='P')
+    const offLine=pNodes.find(n=>n.textContent.includes('offline *'))
+    const verLine=pNodes.find(n=>n.textContent.includes('verified'))
+    assert.ok(offLine)
+    assert.equal(offLine.textContent,'1. <img src=x onerror=1> · 77 · offline * · step-assisted')
+    assert.equal(offLine.dataset.avatarP2,'p2:00000000')
+    assert.ok(verLine)
+    assert.equal(verLine.textContent,'2. Clean · 50 · verified')
+    assert.equal(verLine.dataset.avatarP2,'p2:01234567')
+  } finally {
+    for(const close of closers)close()
+    globalThis.document=prevDoc
+  }
 })

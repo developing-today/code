@@ -141,7 +141,7 @@ export function connect(api,route=null) {
   function stills() {
     return people().map(q=>{
       const {trip,ride,...still}=q
-      return {...still,moving:false,syncState:'stale'}
+      return {...still,moving:false,syncState:q.syncState==='offline-authored*'?'offline-authored*':'stale'}
     })
   }
   function freeze() {
@@ -370,7 +370,7 @@ export function connect(api,route=null) {
     dirty=true
   }
   function verifyPending() {
-    const packet={type:'pose',...profile(),points:pending}
+    const packet={type:'pose',...profile(),points:pending,catchUp:true}
     if(overflow||new TextEncoder().encode(JSON.stringify(packet)).length>24576)return reset(anchor)
     checking=pending.at(-1)
     submitted=performance.now()

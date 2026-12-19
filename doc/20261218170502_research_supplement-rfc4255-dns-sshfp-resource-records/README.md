@@ -3,7 +3,7 @@
 - **Batch**: `21513-b356` (`code-producer-seat`)
 - **Track / Cells**: Track B (`B472`-`B474`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: J. Schlyter and W. Griffin, *Using DNS to Securely Publish Secure Shell (SSH) Key Fingerprints*, RFC 4255 -- https://www.rfc-editor.org/rfc/rfc4255
+- **Primary Source**: J. Schlyter and W. Griffin, _Using DNS to Securely Publish Secure Shell (SSH) Key Fingerprints_, RFC 4255 -- https://www.rfc-editor.org/rfc/rfc4255
 
 ## 1. `SSHFP` RRTYPE 44 Wire and Presentation Format (B472)
 

@@ -3,7 +3,7 @@
 - **Batch**: `21513-b362` (`code-producer-seat`)
 - **Track / Cells**: Track I (`I478`-`I480`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: The Rust Unstable Book, *`time_passes` (`-Z time-passes`)* -- https://doc.rust-lang.org/beta/unstable-book/compiler-flags/time-passes.html
+- **Primary Source**: The Rust Unstable Book, _`time_passes` (`-Z time-passes`)_ -- https://doc.rust-lang.org/beta/unstable-book/compiler-flags/time-passes.html
 
 ## 1. Unstable Flag Semantics and Pass-Level Timing Scope (I478)
 

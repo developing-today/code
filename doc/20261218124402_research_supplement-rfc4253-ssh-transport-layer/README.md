@@ -3,7 +3,7 @@
 - **Batch**: `21513-b347` (`offset-producer-seat`)
 - **Track / Cells**: Track B (`B460`-`B462`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: T. Ylonen and C. Lonvick, *The Secure Shell (SSH) Transport Layer Protocol*, RFC 4253, January 2006 -- https://www.rfc-editor.org/rfc/rfc4253
+- **Primary Source**: T. Ylonen and C. Lonvick, _The Secure Shell (SSH) Transport Layer Protocol_, RFC 4253, January 2006 -- https://www.rfc-editor.org/rfc/rfc4253
 
 ## 1. Version Exchange and Binary Packet Protocol (B460)
 
@@ -21,12 +21,14 @@ RFC 4253 establishes the cryptographic transport layer beneath SSH user authenti
 ## 2. Algorithm Negotiation, Key Exchange, and Session ID Binding (B461)
 
 ### `SSH_MSG_KEXINIT` (Message 20)
+
 Both peers exchange 10 name-lists (`kex_algorithms`, `server_host_key_algorithms`, `encryption_algorithms_c2s/s2c`, `mac_algorithms_c2s/s2c`, `compression_algorithms_c2s/s2c`, `languages_c2s/s2c`) plus a 16-byte cookie and `first_kex_packet_follows` boolean.
 
 - **Algorithm Selection Rule (Section 7.1)**: For each category, select the **first algorithm on the client's list that is also present on the server's list** (for `kex_algorithms`, the chosen KEX must additionally satisfy encryption/signature requirements of the negotiated host-key algorithm).
 - **Guessed KEX Packet**: If `first_kex_packet_follows` is `TRUE` and the sender's first-choice KEX or host-key algorithm does not match the peer's first choice, the receiver **must silently discard** the immediately following KEX packet.
 
 ### Exchange Hash `H`, `session_id`, and Key Derivation (Section 7.2)
+
 For Diffie-Hellman key exchange, peers compute shared secret `K` and exchange hash `H = HASH(V_C || V_S || I_C || I_S || K_S || e || f || K)` (with `mpint` / `string` encodings).
 
 - **Permanent `session_id`**: The exchange hash `H` from the **very first** key exchange becomes `session_id` and remains fixed across all subsequent rekeyings.

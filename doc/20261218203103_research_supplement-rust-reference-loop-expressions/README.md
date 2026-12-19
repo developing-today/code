@@ -3,7 +3,7 @@
 - **Batch**: `21513-b363` (`offset-producer-seat`)
 - **Track / Cells**: Track D (`D481`-`D483`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: The Rust Reference, *Loop expressions* -- https://doc.rust-lang.org/reference/expressions/loop-expr.html
+- **Primary Source**: The Rust Reference, _Loop expressions_ -- https://doc.rust-lang.org/reference/expressions/loop-expr.html
 
 ## 1. Four Loop Forms and Desugaring Semantics (D481)
 

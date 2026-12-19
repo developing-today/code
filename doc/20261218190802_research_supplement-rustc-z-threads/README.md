@@ -3,7 +3,7 @@
 - **Batch**: `21513-b360` (`code-producer-seat`)
 - **Track / Cells**: Track I (`I475`-`I477`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: The Rust Unstable Book, *threads* -- https://doc.rust-lang.org/beta/unstable-book/compiler-flags/threads.html
+- **Primary Source**: The Rust Unstable Book, _threads_ -- https://doc.rust-lang.org/beta/unstable-book/compiler-flags/threads.html
 
 ## 1. Parallel Frontend Execution Model (`-Z threads=<N>`) (I475)
 
@@ -14,7 +14,7 @@ Historically, `rustc` ran its frontend phases (parsing, macro expansion, name re
   - `-Z threads=<N>` (`N > 1`): Spawns a thread pool of `N` worker threads for parallelizable frontend queries (such as per-item typeck, borrowck, MIR optimizations, and monomorphization collection).
   - `-Z threads=0`: Automatically uses the number of available logical CPU cores (`std::thread::available_parallelism()`).
 - **Relationship to Cargo `-j` and `-C codegen-units`**:
-  - Cargo `-j` parallelizes across *different crates* in the dependency graph; `-Z threads` parallelizes *within a single large crate* (particularly beneficial for monolithic leaf crates or incremental rebuilds where crate-level parallelism is 1).
+  - Cargo `-j` parallelizes across _different crates_ in the dependency graph; `-Z threads` parallelizes _within a single large crate_ (particularly beneficial for monolithic leaf crates or incremental rebuilds where crate-level parallelism is 1).
   - Oversubscription caveat: Running `cargo build -j 16` with `RUSTFLAGS="-Z threads=8"` can spawn up to `16 * 8` threads simultaneously, increasing memory footprint and context-switching overhead unless bounded.
 
 ## 2. Determinism, Diagnostics Ordering, and Query-System Synchronization (I476)

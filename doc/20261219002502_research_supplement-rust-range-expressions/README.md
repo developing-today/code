@@ -2,20 +2,20 @@
 
 - **Batch**: `21513-b370` (`code-producer-seat`)
 - **Refs**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: The Rust Reference, *Range expressions* (`[expr.range]`), https://doc.rust-lang.org/reference/expressions/range-expr.html
+- **Primary Source**: The Rust Reference, _Range expressions_ (`[expr.range]`), https://doc.rust-lang.org/reference/expressions/range-expr.html
 
 ## 1. Six Standard Range Expression Forms
 
 In Rust, the `..` and `..=` operators construct instances of six distinct `std::ops` structs depending on whether start and/or end operands are present and whether the upper bound is inclusive:
 
-| Grammar Production | Syntax | Standard Library Type | Mathematical Interval |
-| --- | --- | --- | --- |
-| `RangeExpr` | `start..end` | `std::ops::Range<T>` | `start <= x < end` |
-| `RangeFromExpr` | `start..` | `std::ops::RangeFrom<T>` | `start <= x` |
-| `RangeToExpr` | `..end` | `std::ops::RangeTo<T>` | `x < end` |
-| `RangeFullExpr` | `..` | `std::ops::RangeFull` | all `x` (unbounded) |
-| `RangeInclusiveExpr` | `start..=end` | `std::ops::RangeInclusive<T>` | `start <= x <= end` |
-| `RangeToInclusiveExpr` | `..=end` | `std::ops::RangeToInclusive<T>` | `x <= end` |
+| Grammar Production     | Syntax        | Standard Library Type           | Mathematical Interval |
+| ---------------------- | ------------- | ------------------------------- | --------------------- |
+| `RangeExpr`            | `start..end`  | `std::ops::Range<T>`            | `start <= x < end`    |
+| `RangeFromExpr`        | `start..`     | `std::ops::RangeFrom<T>`        | `start <= x`          |
+| `RangeToExpr`          | `..end`       | `std::ops::RangeTo<T>`          | `x < end`             |
+| `RangeFullExpr`        | `..`          | `std::ops::RangeFull`           | all `x` (unbounded)   |
+| `RangeInclusiveExpr`   | `start..=end` | `std::ops::RangeInclusive<T>`   | `start <= x <= end`   |
+| `RangeToInclusiveExpr` | `..=end`      | `std::ops::RangeToInclusive<T>` | `x <= end`            |
 
 ## 2. Bounds Abstraction and `RangeBounds<T>`
 

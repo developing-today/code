@@ -3,7 +3,7 @@
 - **Batch**: `21513-b348` (`code-producer-seat`)
 - **Track / Cells**: Track F (`F460`-`F462`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: Kubernetes Documentation, *Volume Snapshots* -- https://kubernetes.io/docs/concepts/storage/volume-snapshots/
+- **Primary Source**: Kubernetes Documentation, _Volume Snapshots_ -- https://kubernetes.io/docs/concepts/storage/volume-snapshots/
 
 ## 1. Three-Resource CSI Snapshot API Architecture (F460)
 
@@ -18,17 +18,21 @@ The API is delivered via CRDs and two controllers: the cluster-wide `snapshot-co
 ## 2. Dynamic Provisioning, Deletion Policy, and Restore Semantics (F461)
 
 ### Dynamic Provisioning & Readiness
+
 When a user creates a `VolumeSnapshot` referencing a bound `PVC`:
+
 - `snapshot-controller` creates a `VolumeSnapshotContent` with `spec.source.volumeHandle` copied from the PVC's bound `PV`.
 - `csi-snapshotter` calls CSI `CreateSnapshot` and populates `status.snapshotHandle`, `status.creationTime`, `status.restoreSize`, and `status.readyToUse: true`.
 - `snapshot-controller` mirrors `readyToUse: true` and `restoreSize` onto the `VolumeSnapshot.status`. A snapshot MUST NOT be used as a restore source until `readyToUse == true`.
 
 ### Deletion Policy (`Delete` vs. `Retain`) and Finalizers
+
 - **`deletionPolicy: Delete`**: Deleting the `VolumeSnapshot` deletes both the `VolumeSnapshotContent` object and the underlying storage-system snapshot via CSI `DeleteSnapshot`.
 - **`deletionPolicy: Retain`**: Deleting the `VolumeSnapshot` leaves both the `VolumeSnapshotContent` and the physical backend snapshot intact for manual recovery or re-import.
 - **Protection Finalizers**: `snapshot.storage.kubernetes.io/volumesnapshot-as-source-protection` and `volumesnapshot-bound-protection` prevent orphaned backend snapshots or premature deletion while a PVC restore is in progress.
 
 ### Restoring a Snapshot into a New PVC
+
 A user provisions a new `PersistentVolumeClaim` referencing `spec.dataSource` (with `apiGroup: snapshot.storage.k8s.io`, `kind: VolumeSnapshot`, `name: <snap>`). The requested PVC storage size MUST be at least `VolumeSnapshot.status.restoreSize`, and the target `StorageClass` driver must match the snapshot's CSI driver.
 
 ## 3. Operational Caveats and Spec-Gen Invariants (F462)

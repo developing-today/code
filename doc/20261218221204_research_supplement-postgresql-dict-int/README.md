@@ -3,7 +3,7 @@
 - **Batch**: `21513-b366` (`code-producer-seat`)
 - **Track / Cells**: Track H (`H484`-`H486`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: PostgreSQL Documentation, *F.12. dict_int -- example full-text search dictionary for integers* -- https://www.postgresql.org/docs/current/dict-int.html
+- **Primary Source**: PostgreSQL Documentation, _F.12. dict_int -- example full-text search dictionary for integers_ -- https://www.postgresql.org/docs/current/dict-int.html
 
 ## 1. Purpose and Text Search Dictionary Template (H484)
 

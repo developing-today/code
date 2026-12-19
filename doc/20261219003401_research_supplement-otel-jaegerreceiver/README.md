@@ -2,18 +2,18 @@
 
 - **Batch**: `21513-b371` (`offset-producer-seat`)
 - **Refs**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: OpenTelemetry Collector Contrib, *Jaeger Receiver* (`receiver/jaegerreceiver/README.md`), https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/receiver/jaegerreceiver/README.md
+- **Primary Source**: OpenTelemetry Collector Contrib, _Jaeger Receiver_ (`receiver/jaegerreceiver/README.md`), https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/receiver/jaegerreceiver/README.md
 
 ## 1. Signal Scope and Explicit Protocol Activation
 
 `jaegerreceiver` (stability: `beta` for `traces`) ingests trace spans encoded in legacy Jaeger wire formats into an OpenTelemetry Collector pipeline. Unlike receivers that open a default listener automatically, `jaegerreceiver` serves **no protocol by default**: at least one protocol entry must be explicitly declared under `protocols` for the receiver to start.
 
-| Protocol Key | Transport | Default Endpoint | Typical Producer |
-| --- | --- | --- | --- |
-| `grpc` | gRPC / Protobuf | `localhost:14250` | Jaeger agents, modern Jaeger SDKs |
-| `thrift_binary` | UDP Thrift Binary | `localhost:6832` | Legacy Jaeger clients via UDP |
-| `thrift_compact` | UDP Thrift Compact | `localhost:6831` | Legacy Jaeger clients via compact UDP |
-| `thrift_http` | HTTP Thrift Binary | `localhost:14268` | Direct-to-collector HTTP Jaeger clients |
+| Protocol Key     | Transport          | Default Endpoint  | Typical Producer                        |
+| ---------------- | ------------------ | ----------------- | --------------------------------------- |
+| `grpc`           | gRPC / Protobuf    | `localhost:14250` | Jaeger agents, modern Jaeger SDKs       |
+| `thrift_binary`  | UDP Thrift Binary  | `localhost:6832`  | Legacy Jaeger clients via UDP           |
+| `thrift_compact` | UDP Thrift Compact | `localhost:6831`  | Legacy Jaeger clients via compact UDP   |
+| `thrift_http`    | HTTP Thrift Binary | `localhost:14268` | Direct-to-collector HTTP Jaeger clients |
 
 Each protocol block accepts an optional `endpoint` override (for example `0.0.0.0:14260` when binding across container interfaces) plus Collector helper settings for gRPC, CORS, TLS, and mTLS.
 

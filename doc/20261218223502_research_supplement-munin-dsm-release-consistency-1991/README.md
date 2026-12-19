@@ -3,7 +3,7 @@
 - **Batch**: `21513-b367` (`offset-producer-seat`)
 - **Track / Cells**: Track A (`A487`-`A489`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: J. B. Carter, J. K. Bennett, and W. Zwaenepoel, *Implementation and Performance of Munin*, Proceedings of the 13th ACM SOSP, Operating Systems Review 25(5):152-164 (October 1991) -- https://dblp.org/rec/conf/sosp/CarterBZ91
+- **Primary Source**: J. B. Carter, J. K. Bennett, and W. Zwaenepoel, _Implementation and Performance of Munin_, Proceedings of the 13th ACM SOSP, Operating Systems Review 25(5):152-164 (October 1991) -- https://dblp.org/rec/conf/sosp/CarterBZ91
 
 ## 1. Software Release Consistency and Twin/Diff Write-Shared Protocol (A487)
 

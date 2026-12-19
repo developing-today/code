@@ -3,7 +3,7 @@
 - **Batch**: `21513-b368` (`code-producer-seat`)
 - **Track / Cells**: Track D (`D487`-`D489`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: The Rust Reference, *Block expressions* -- https://doc.rust-lang.org/reference/expressions/block-expr.html
+- **Primary Source**: The Rust Reference, _Block expressions_ -- https://doc.rust-lang.org/reference/expressions/block-expr.html
 
 ## 1. Value Expression Semantics, Tail Operands, and Divergence (D487)
 

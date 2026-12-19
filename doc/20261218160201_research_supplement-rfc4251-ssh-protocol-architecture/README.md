@@ -3,7 +3,7 @@
 - **Batch**: `21513-b354` (`code-producer-seat`)
 - **Track / Cells**: Track B (`B469`-`B471`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: T. Ylonen and C. Lonvick (Ed.), *The Secure Shell (SSH) Protocol Architecture*, RFC 4251, January 2006 -- https://www.rfc-editor.org/rfc/rfc4251
+- **Primary Source**: T. Ylonen and C. Lonvick (Ed.), _The Secure Shell (SSH) Protocol Architecture_, RFC 4251, January 2006 -- https://www.rfc-editor.org/rfc/rfc4251
 
 ## 1. Layered Protocol Architecture and Wire Data Types (B469)
 

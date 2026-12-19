@@ -2,8 +2,8 @@
 
 - **Batch**: `21513-b370` (`code-producer-seat`)
 - **Refs**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: R. Stepanek & M. Loffredo, *JSContact: A JSON Representation of Contact Data*, RFC 9553 (Proposed Standard, May 2024), https://www.rfc-editor.org/info/rfc9553/
-- **Related Update**: *JSContact Version 2.0: A JSON Representation of Contact Data*, RFC 9982 (May 2026), https://www.rfc-editor.org/info/rfc9982/
+- **Primary Source**: R. Stepanek & M. Loffredo, _JSContact: A JSON Representation of Contact Data_, RFC 9553 (Proposed Standard, May 2024), https://www.rfc-editor.org/info/rfc9553/
+- **Related Update**: _JSContact Version 2.0: A JSON Representation of Contact Data_, RFC 9982 (May 2026), https://www.rfc-editor.org/info/rfc9982/
 
 ## 1. Scope and Protocol Motivation
 
@@ -17,12 +17,12 @@ RFC 9553 defines a modern JSON-native data model for contact cards used in addre
 
 JSContact uses an explicit `@type` discriminator to support typed objects and polymorphic unions without schema ambiguity:
 
-| Context | `@type` Requirement |
-| --- | --- |
+| Context                                 | `@type` Requirement                                  |
+| --------------------------------------- | ---------------------------------------------------- |
 | Property with single type signature `A` | `@type` MAY be set; if omitted, type `A` is implied. |
-| Union signature `A|B (defaultType: A)` | `@type` MAY be omitted for `A`, MUST be set for `B`. |
-| Union without `defaultType` | `@type` MUST be set for every variant. |
-| Top-level object (root or array member) | `@type` MUST be set (e.g., `"@type": "Card"`). |
+| Union signature `A                      | B (defaultType: A)`                                  | `@type` MAY be omitted for `A`, MUST be set for `B`. |
+| Union without `defaultType`             | `@type` MUST be set for every variant.               |
+| Top-level object (root or array member) | `@type` MUST be set (e.g., `"@type": "Card"`).       |
 
 ### PatchObject Semantics
 

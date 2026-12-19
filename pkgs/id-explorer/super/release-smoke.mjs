@@ -128,6 +128,7 @@ async function join(mobile) {
         }
         if(m.type==='ack'&&m.x===-550&&m.y===2950)probe.ack=true
         if(m.type==='pose')probe.peers.add(m.player.id)
+        if(m.type==='poses')for(const p of m.players)if(p.id!==probe.id)probe.peers.add(p.id)
         if(m.type==='leave'){probe.peers.delete(m.id);probe.left.add(m.id)}
         if(m.type==='recover')faults.add('Unexpected position correction')
       }catch{faults.add('Unexpected server frame')}
