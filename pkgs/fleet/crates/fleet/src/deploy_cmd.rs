@@ -200,7 +200,7 @@ fn parse_plan(args: &[String]) -> Result<Command, String> {
                 if inline.is_some() {
                     return Err(format!("option {flag} takes no value"));
                 }
-                return Ok(Command::Help(PLAN_USAGE));
+                return Ok(Command::Help(PLAN_USAGE.to_string()));
             }
             "--sha" => {
                 reject_dup(&mut seen, "sha", "--sha")?;
@@ -300,7 +300,7 @@ fn parse_registry_check(args: &[String]) -> Result<Command, String> {
                 if inline.is_some() {
                     return Err(format!("option {flag} takes no value"));
                 }
-                return Ok(Command::Help(REGISTRY_CHECK_USAGE));
+                return Ok(Command::Help(REGISTRY_CHECK_USAGE.to_string()));
             }
             "--repo" => {
                 reject_dup(&mut seen, "repo", "--repo")?;
