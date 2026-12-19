@@ -8,6 +8,7 @@ use std::{
 
 use anyhow::{Result, ensure};
 use clap::{Args, Parser, Subcommand};
+use id_sync::dht::directory::{self, Directory};
 use id_sync::replay::{self, Evidence, MAX_BYTES, ReplayGraph, Replica, Trust};
 use iroh::{
     Endpoint, EndpointAddr, EndpointId, RelayUrl, SecretKey, TransportAddr,
@@ -93,6 +94,12 @@ enum Action {
         listen: Option<SocketAddr>,
         #[arg(long)]
         allow_deposit: Vec<EndpointId>,
+        /// Explicit public replay service, for example replay:arcade. Repeatable.
+        #[arg(long)]
+        advertise: Vec<String>,
+        /// Announce public replay selectors on Mainline. Requires --relay.
+        #[arg(long, requires = "advertise")]
+        dht: bool,
     },
     /// Send one public envelope using an authorized endpoint identity.
     Deposit {
@@ -125,9 +132,12 @@ fn read_key(path: &Path) -> Result<SecretKey> {
     Ok(value.trim().parse()?)
 }
 
-fn builder(relay: Option<RelayUrl>) -> iroh::endpoint::Builder {
-    let mode = relay.map_or(RelayMode::Disabled, |url| RelayMode::custom([url]));
-    Endpoint::builder(presets::Minimal).relay_mode(mode)
+fn builder(relay: Option<RelayUrl>) -> Result<iroh::endpoint::Builder> {
+    let builder = Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Disabled);
+    match relay {
+        Some(url) => directory::custom_relay(builder, &url),
+        None => Ok(builder),
+    }
 }
 
 fn report(e: &Evidence) -> Result<()> {
@@ -149,16 +159,33 @@ async fn main() -> Result<()> {
         key_file,
         listen,
         allow_deposit,
+        advertise,
+        dht,
     } = cli.action
     {
+        ensure!(
+            !dht || cli.relay.is_some(),
+            "Mainline replay discovery requires an explicit --relay"
+        );
+        ensure!(
+            advertise.iter().all(|s| s.starts_with("replay:")),
+            "only replay: selectors may be advertised"
+        );
+        let services = (!advertise.is_empty())
+            .then(|| Directory::new(advertise))
+            .transpose()?;
         let key = read_key(&key_file)?;
-        let mut builder = builder(cli.relay.clone()).secret_key(key.clone());
+        let mut builder = builder(cli.relay.clone())?.secret_key(key.clone());
         if let Some(addr) = listen {
-            builder = builder.bind_addr(addr)?;
+            builder = builder.clear_ip_transports().bind_addr(addr)?;
         }
         let replica = Replica::open(&cli.store, &cli.pin, &allow_deposit)?;
         let endpoint = builder.bind().await?;
         let router_builder = Router::builder(endpoint.clone()).accept(replay::ALPN, replica);
+        let (router_builder, _announcements) = match services {
+            Some(services) => services.attach(router_builder, &key, dht).await?,
+            None => (router_builder, directory::Announcements::default()),
+        };
         let router = router_builder.spawn();
         if cli.relay.is_some() {
             id_core::connectivity::await_home_relay(
@@ -206,7 +233,7 @@ async fn main() -> Result<()> {
             public: true,
         } => {
             let peer = target.address(cli.relay.clone())?;
-            let endpoint = builder(cli.relay)
+            let endpoint = builder(cli.relay)?
                 .secret_key(read_key(&key_file)?)
                 .bind()
                 .await?;
@@ -217,7 +244,7 @@ async fn main() -> Result<()> {
             target, id, after, ..
         } => {
             let peer = target.address(cli.relay.clone())?;
-            let endpoint = builder(cli.relay).bind().await?;
+            let endpoint = builder(cli.relay)?.bind().await?;
             if let Some(id) = id {
                 report(&replay::pull(&graph, &endpoint, peer, &id, include).await?)?;
             } else {
@@ -237,6 +264,16 @@ async fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Oracle: a deposit or query cannot implicitly opt a server into advertisements.
+    #[test]
+    fn test_public_directory_replay_arguments() {
+        let base = ["id-replay", "--store", "db", "serve", "--key-file", "key"];
+        assert!(Cli::try_parse_from(base.into_iter().chain(["--dht"])).is_err());
+        assert!(
+            Cli::try_parse_from(base.into_iter().chain(["--advertise", "replay:arcade"])).is_ok()
+        );
+    }
 
     // Oracle: CLI requires publication consent and exactly one replication scope.
     #[test]
