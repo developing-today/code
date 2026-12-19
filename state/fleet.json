@@ -1,0 +1,6 @@
+{
+  "schema": "fleet-ledger-state/v1",
+  "unit": "fleet",
+  "last_released": null,
+  "last_attempt": null
+}
