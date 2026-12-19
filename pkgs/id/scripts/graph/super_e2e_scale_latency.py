@@ -208,6 +208,10 @@ def audit_explain_plan_details(
         raise AssertionError(f"{label} returned empty EXPLAIN QUERY PLAN")
     has_index = False
     for detail in details:
+        if not all(0x20 <= ord(ch) <= 0x7E for ch in detail):
+            raise AssertionError(
+                f"{label} used non-ASCII or control characters in plan step: {detail!r}"
+            )
         if _DISALLOWED_PLAN_STEP_RE.search(detail):
             m = (
                 _VIRTUAL_TABLE_INDEX_FULL_RE.fullmatch(detail)
@@ -546,6 +550,7 @@ def run_worker_in_child(config: dict) -> tuple[dict, dict[str, int | None]]:
     env["PYTHONDONTWRITEBYTECODE"] = "1"
 
     prev_sigterm = _UNSET
+    installed_sigterm = False
     old_sigmask = None
     is_main_thread = threading.current_thread() is threading.main_thread()
     work_dir: str | None = None
@@ -553,135 +558,187 @@ def run_worker_in_child(config: dict) -> tuple[dict, dict[str, int | None]]:
     stderr_thread: threading.Thread | None = None
     stderr_chunks: list[str] = []
     stderr_len = 0
+    defer_sigterm = True
+    sigterm_pending = False
+    exiting_via_sigterm = False
 
     def _handle_sigterm(_signum: int, _frame: object) -> None:
-        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+        nonlocal defer_sigterm, sigterm_pending
+        if defer_sigterm:
+            sigterm_pending = True
+            return
+        defer_sigterm = True
         raise SystemExit(143)
 
     try:
-        # Block SIGTERM before installing the handler and across mkdtemp, Popen,
-        # and stderr_thread.start() so prev_sigterm, work_dir, proc, and reader
-        # thread ownership are all atomic without discarding pending SIGTERM.
-        if is_main_thread:
-            old_sigmask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
-            prev_sigterm = signal.signal(signal.SIGTERM, _handle_sigterm)
-
-        work_dir = tempfile.mkdtemp(prefix="super_e2e_sql_")
-
-        child_cfg = dict(config)
-        if child_cfg.get("mode") == "scale":
-            child_cfg["work_dir"] = work_dir
-
         try:
-            proc = subprocess.Popen(
-                [sys.executable, "-B", "-u", "-c", bootstrap],
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                env=env,
-            )
-            assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
+            # CPython on Linux can run Python signal handlers on the main thread
+            # when another thread without SIGTERM blocked catches a process-directed
+            # kill(pid, SIGTERM), even while SIGTERM is blocked in the main thread's
+            # mask. Keep defer_sigterm=True across handler installation, mkdtemp,
+            # Popen, stderr_thread.start(), stdin setup, and cleanup so
+            # _handle_sigterm only raises SystemExit(143) during the interruptible
+            # wait window and never corrupts prev_sigterm, old_sigmask, or work_dir.
+            if is_main_thread:
+                old_sigmask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+                prev_sigterm = signal.getsignal(signal.SIGTERM)
+                if prev_sigterm != signal.SIG_IGN:
+                    installed_sigterm = True
+                    prev_sigterm = signal.signal(signal.SIGTERM, _handle_sigterm)
 
-            def _drain_stderr() -> None:
-                nonlocal stderr_len
-                assert proc is not None and proc.stderr is not None
-                while True:
-                    chunk = proc.stderr.read(4096)
-                    if not chunk:
-                        break
-                    remaining = _MAX_STDERR_BYTES - stderr_len
-                    if remaining > 0:
-                        take = chunk[:remaining]
-                        stderr_chunks.append(take)
-                        stderr_len += len(take)
+            work_dir = tempfile.mkdtemp(prefix="super_e2e_sql_")
 
-            stderr_thread = threading.Thread(target=_drain_stderr, daemon=True)
-            stderr_thread.start()
+            child_cfg = dict(config)
+            if child_cfg.get("mode") == "scale":
+                child_cfg["work_dir"] = work_dir
 
-            if proc.pid == 0 or proc.pid == os.getpid():
-                raise RuntimeError(f"invalid child pid {proc.pid}")
-            proc.stdin.write(json.dumps(child_cfg) + "\n")
-            proc.stdin.flush()
-            if old_sigmask is not None and signal.SIGTERM not in old_sigmask:
-                signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
-            out_line = proc.stdout.readline()
-            if not out_line:
-                proc.wait()
+            try:
+                proc = subprocess.Popen(
+                    [sys.executable, "-B", "-u", "-c", bootstrap],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    env=env,
+                )
+                assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
+
+                def _drain_stderr() -> None:
+                    nonlocal stderr_len
+                    assert proc is not None and proc.stderr is not None
+                    while True:
+                        chunk = proc.stderr.read(4096)
+                        if not chunk:
+                            break
+                        remaining = _MAX_STDERR_BYTES - stderr_len
+                        if remaining > 0:
+                            take = chunk[:remaining]
+                            stderr_chunks.append(take)
+                            stderr_len += len(take)
+
+                stderr_thread = threading.Thread(target=_drain_stderr, daemon=True)
+                stderr_thread.start()
+
+                if proc.pid == 0 or proc.pid == os.getpid():
+                    raise RuntimeError(f"invalid child pid {proc.pid}")
+                proc.stdin.write(json.dumps(child_cfg) + "\n")
+                proc.stdin.flush()
+
+                unblock_for_wait = (
+                    is_main_thread
+                    and installed_sigterm
+                    and prev_sigterm != signal.SIG_IGN
+                    and old_sigmask is not None
+                    and signal.SIGTERM not in old_sigmask
+                )
+                if unblock_for_wait:
+                    if sigterm_pending:
+                        exiting_via_sigterm = True
+                        raise SystemExit(143)
+                    defer_sigterm = False
+                    signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
+                    if sigterm_pending:
+                        defer_sigterm = True
+                        exiting_via_sigterm = True
+                        raise SystemExit(143)
+
+                out_line = proc.stdout.readline()
+                if not out_line:
+                    proc.wait()
+                    defer_sigterm = True
+                    if is_main_thread and old_sigmask is not None:
+                        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+                    if stderr_thread.is_alive():
+                        stderr_thread.join(timeout=5)
+                    raise RuntimeError(
+                        f"child worker exited without output (rc={proc.returncode}): {''.join(stderr_chunks)}"
+                    )
+                vm_hwm_kib = read_child_vm_hwm_kib(proc.pid)
+                proc.stdin.write("EXIT\n")
+                proc.stdin.flush()
+                proc.stdin.close()
+                rc, ru_maxrss_kib = _wait4_ru_maxrss_kib(proc.pid)
+                proc.returncode = rc
+                defer_sigterm = True
+                if is_main_thread and old_sigmask is not None:
+                    signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
                 if stderr_thread.is_alive():
                     stderr_thread.join(timeout=5)
-                raise RuntimeError(
-                    f"child worker exited without output (rc={proc.returncode}): {''.join(stderr_chunks)}"
-                )
-            vm_hwm_kib = read_child_vm_hwm_kib(proc.pid)
-            proc.stdin.write("EXIT\n")
-            proc.stdin.flush()
-            proc.stdin.close()
-            rc, ru_maxrss_kib = _wait4_ru_maxrss_kib(proc.pid)
-            proc.returncode = rc
-            if stderr_thread.is_alive():
-                stderr_thread.join(timeout=5)
-            stderr_text = "".join(stderr_chunks)
-            if rc != 0:
-                raise RuntimeError(f"child worker failed (exit={rc}): {stderr_text}")
-            payload = json.loads(out_line)
-            rss = {
-                "pid": proc.pid,
-                "vm_hwm_kib": vm_hwm_kib,
-                "ru_maxrss_kib": ru_maxrss_kib,
-            }
-            return payload, rss
-        except BaseException:
-            if is_main_thread and old_sigmask is not None:
-                signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
-            if proc is not None and proc.returncode is None:
-                try:
-                    proc.kill()
-                except ProcessLookupError:
-                    pass
-                try:
-                    reaped_pid, raw_status, _ = os.wait4(proc.pid, 0)
-                    if reaped_pid == proc.pid:
-                        proc.returncode = (
-                            os.WEXITSTATUS(raw_status)
-                            if os.WIFEXITED(raw_status)
-                            else (-os.WTERMSIG(raw_status) if os.WIFSIGNALED(raw_status) else -1)
-                        )
-                except ChildProcessError:
-                    pass
-            raise
-        finally:
-            if proc is not None:
-                for stream in (proc.stdin, proc.stdout):
-                    if stream is not None and not stream.closed:
-                        try:
-                            stream.close()
-                        except OSError:
-                            pass
-            if stderr_thread is not None and stderr_thread.is_alive():
-                stderr_thread.join(timeout=5)
-            if (
-                proc is not None
-                and proc.stderr is not None
-                and not proc.stderr.closed
-                and (stderr_thread is None or not stderr_thread.is_alive())
-            ):
-                try:
-                    proc.stderr.close()
-                except OSError:
-                    pass
-    finally:
-        if is_main_thread and old_sigmask is not None:
-            signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
-        if work_dir is not None:
-            shutil.rmtree(work_dir, ignore_errors=True)
-        if is_main_thread:
-            try:
-                if prev_sigterm is not _UNSET and prev_sigterm is not None:
-                    signal.signal(signal.SIGTERM, prev_sigterm)
+                stderr_text = "".join(stderr_chunks)
+                if rc != 0:
+                    raise RuntimeError(f"child worker failed (exit={rc}): {stderr_text}")
+                payload = json.loads(out_line)
+                rss = {
+                    "pid": proc.pid,
+                    "vm_hwm_kib": vm_hwm_kib,
+                    "ru_maxrss_kib": ru_maxrss_kib,
+                }
+                return payload, rss
+            except BaseException as exc:
+                defer_sigterm = True
+                if isinstance(exc, SystemExit) and exc.code == 143:
+                    exiting_via_sigterm = True
+                if is_main_thread and old_sigmask is not None:
+                    signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+                if proc is not None and proc.returncode is None:
+                    try:
+                        proc.kill()
+                    except ProcessLookupError:
+                        pass
+                    try:
+                        reaped_pid, raw_status, _ = os.wait4(proc.pid, 0)
+                        if reaped_pid == proc.pid:
+                            proc.returncode = (
+                                os.WEXITSTATUS(raw_status)
+                                if os.WIFEXITED(raw_status)
+                                else (-os.WTERMSIG(raw_status) if os.WIFSIGNALED(raw_status) else -1)
+                            )
+                    except ChildProcessError:
+                        pass
+                raise
             finally:
-                if old_sigmask is not None:
-                    signal.pthread_sigmask(signal.SIG_SETMASK, old_sigmask)
+                defer_sigterm = True
+                if proc is not None:
+                    for stream in (proc.stdin, proc.stdout):
+                        if stream is not None and not stream.closed:
+                            try:
+                                stream.close()
+                            except OSError:
+                                pass
+                if stderr_thread is not None and stderr_thread.is_alive():
+                    stderr_thread.join(timeout=5)
+                if (
+                    proc is not None
+                    and proc.stderr is not None
+                    and not proc.stderr.closed
+                    and (stderr_thread is None or not stderr_thread.is_alive())
+                ):
+                    try:
+                        proc.stderr.close()
+                    except OSError:
+                        pass
+        finally:
+            defer_sigterm = True
+            try:
+                if is_main_thread and old_sigmask is not None:
+                    signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+                if work_dir is not None:
+                    shutil.rmtree(work_dir, ignore_errors=True)
+            finally:
+                if is_main_thread:
+                    try:
+                        if (
+                            installed_sigterm
+                            and prev_sigterm is not _UNSET
+                            and prev_sigterm is not None
+                        ):
+                            signal.signal(signal.SIGTERM, prev_sigterm)
+                    finally:
+                        if old_sigmask is not None:
+                            signal.pthread_sigmask(signal.SIG_SETMASK, old_sigmask)
+    finally:
+        if is_main_thread and sigterm_pending and not exiting_via_sigterm:
+            signal.pthread_kill(threading.get_ident(), signal.SIGTERM)
 
 
 def _check_disk_space(min_bytes: int) -> None:
@@ -968,6 +1025,18 @@ def run_selftest() -> dict:
             "bloom_filter",
             ["SEARCH t USING INDEX idx (s=?)", "BLOOM FILTER"],
         ),
+        (
+            "bloom_nnbsp_filter",
+            ["SEARCH t USING INDEX idx (s=?)", "BLOOM\u202fFILTER"],
+        ),
+        (
+            "use_nnbsp_temp_btree",
+            ["SEARCH t USING INDEX idx (s=?)", "USE\u202fTEMP B-TREE"],
+        ),
+        (
+            "plain_detail_control_nl",
+            ["SEARCH t USING INDEX idx (s=?)", "NOTE\n"],
+        ),
     ]
     for mutant_name, mutant_details in negative_plan_mutants:
         try:
@@ -1001,6 +1070,11 @@ def run_selftest() -> dict:
             "vtable_unverified_table_allow",
             ["SCAN foo VIRTUAL TABLE INDEX 0:M1"],
             frozenset(),
+        ),
+        (
+            "vtable_trailing_nl_allow",
+            ["SCAN docs_fts VIRTUAL TABLE INDEX 0:M1\n"],
+            None,
         ),
     ]
     for mutant_name, mutant_details, verified in allow_vtable_negative_mutants:
