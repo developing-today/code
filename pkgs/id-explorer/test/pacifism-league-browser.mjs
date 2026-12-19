@@ -53,6 +53,35 @@ try {
   await host.getByText("Complete a game to save a score.",{exact:true}).waitFor();
   assert.equal(await host.getByRole("button",{name:"Public standings",exact:true}).count(),0);
   assert.deepEqual(requests,[["GET","pacifism","22"],["GET","pacifism","21"]]);
+  for (const id of ["asteroids","space-invaders","trio-drop"]) {
+    await page.goto("https://id.test/try/player/?app="+id);
+    await page.waitForSelector('body[data-state="ready"]');
+    await host.locator("summary").tap();
+    assert.equal(await host.locator("form").count(),1);
+    const before=requests.length;
+    if (id==="trio-drop") {
+      // Drive the actual game to a loss. Consecutive drops in one column
+      // eventually block the spawn area, regardless of the seed.
+      for (let i=0;i<24;i++) {
+        await page.locator('#keys [data-key="x"]').tap();
+        if ((await host.locator("summary").textContent()).includes("P1 best")) break;
+      }
+      assert.match(await host.locator("summary").textContent(),/P1 best \d+/);
+    }
+    assert.equal(requests.length,before);
+    await host.getByRole("button",{name:"Public standings",exact:true}).tap();
+    await host.getByText("Classic pilot",{exact:true}).waitFor();
+    assert.deepEqual(requests.slice(before),[["GET",id,"2"]]);
+    for (const [name,app] of [["Live chat","irc"],["Forum","phpbb"]]) {
+      assert.equal(await host.getByRole("link",{name,exact:true}).getAttribute("href"),
+        "/try/player/?app="+app+"&room="+id);
+    }
+    await page.goto("https://id.test/try/player/?app="+id+"&private=1");
+    await page.waitForSelector('body[data-state="ready"]');
+    await host.locator("summary").tap();
+    assert.equal(await host.locator("a").count(),0);
+    assert.equal(await host.getByRole("button",{name:"Public standings",exact:true}).count(),0);
+  }
   assert.deepEqual(errors,[]);
-  console.log("Verified Pacifism phone board picker, separate public queries, opt-in publishing and offline personal bests");
+  console.log("Verified solo game services, Pacifism phone board picker, separate public queries, opt-in publishing and offline personal bests");
 } finally { await browser.close(); }
