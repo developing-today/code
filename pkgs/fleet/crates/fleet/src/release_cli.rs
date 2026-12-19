@@ -163,8 +163,10 @@ pub fn run_version_v2(args: &[String]) -> i32 {
         let (flag, val_opt, step) = split_flag(args, i);
         match flag {
             "-h" | "--help" => {
-                println!("{VERSION_V2_USAGE}");
-                return EXIT_OK;
+                if val_opt.is_some() {
+                    return usage_err("--help does not take a value");
+                }
+                return usage_err("unexpected argument alongside '--help' for 'fleet version'");
             }
             "--unit" => match take_value("--unit", val_opt, args, i) {
                 Ok((v, s)) => {
