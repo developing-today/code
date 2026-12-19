@@ -355,7 +355,7 @@ test('ORA-BR-SEAT-ROUTE • #27771 collisions stop south from north chair and we
     assert.ok(p.x<=466,name+' should reach west aisle, x='+p.x)
     const toSink=stepTo({...p},552,1735)
     assert.equal(near(toSink,world.objects)?.kind,'sink',name+' -> sink')
-    const toFridge=stepTo(stepTo({...toSink},640,1680),702,1540)
+    const toFridge=stepTo(stepTo({...toSink},446,1680),446,1725)
     assert.equal(near(toFridge,world.objects)?.kind,'fridge',name+' -> fridge')
     for(const o of solid) assert.ok(gap(toFridge,o)>=9.5,name+' clipped '+o.kind)
   }

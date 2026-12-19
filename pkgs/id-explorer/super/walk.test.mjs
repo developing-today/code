@@ -138,7 +138,7 @@ test('the freight hall can enter the warehouse, and a remote iris requires walki
 })
 
 test('a wall blocks use even when a player is close to the back of the refrigerator',()=>{
-  const h=hotel({x:868,y:1540})
+  const h=hotel({x:446,y:1868})
   const fridge=h.api.objects.find(o=>o.kind==='fridge')
   assert.ok(gap(h.p,fridge)<42)
   assert.equal(h.nav.go(fridge),false)

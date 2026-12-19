@@ -339,6 +339,11 @@ async function loadBlob(bucket,obj,row) {
   return bytes;
 }
 
+const rangeNotSatisfiableHeaders = (totalSize) => ({
+  "accept-ranges": "bytes",
+  "content-range": `bytes */${totalSize}`,
+});
+
 export function parseHttpRange(header, totalSize) {
   if (header == null) return null;
   check(Number.isSafeInteger(totalSize) && totalSize >= 0, "Invalid blob size", 400);
@@ -346,14 +351,14 @@ export function parseHttpRange(header, totalSize) {
   const m = /^bytes=(.+)$/i.exec(header.trim());
   check(m, "Invalid Range header", 400);
   const spec = m[1].trim();
-  check(!spec.includes(","), "Multiple byte ranges are not supported", 416, { "content-range": `bytes */${totalSize}` });
+  check(!spec.includes(","), "Multiple byte ranges are not supported", 416, rangeNotSatisfiableHeaders(totalSize));
   const parts = /^(\d*)-(\d*)$/.exec(spec);
   check(parts && (parts[1] !== "" || parts[2] !== ""), "Invalid Range header", 400);
   if (parts[1] === "") {
     const suffix = Number(parts[2]);
     check(Number.isSafeInteger(suffix) && suffix >= 0, "Invalid Range header", 400);
     if (suffix === 0 || totalSize === 0) {
-      throw new Problem("Requested range not satisfiable", 416, { "content-range": `bytes */${totalSize}` });
+      throw new Problem("Requested range not satisfiable", 416, rangeNotSatisfiableHeaders(totalSize));
     }
     return { start: Math.max(0, totalSize - suffix), end: totalSize - 1 };
   }
@@ -361,14 +366,14 @@ export function parseHttpRange(header, totalSize) {
   check(Number.isSafeInteger(start) && start >= 0, "Invalid Range header", 400);
   if (parts[2] === "") {
     if (start >= totalSize || totalSize === 0) {
-      throw new Problem("Requested range not satisfiable", 416, { "content-range": `bytes */${totalSize}` });
+      throw new Problem("Requested range not satisfiable", 416, rangeNotSatisfiableHeaders(totalSize));
     }
     return { start, end: totalSize - 1 };
   }
   const end = Number(parts[2]);
   check(Number.isSafeInteger(end) && end >= 0, "Invalid Range header", 400);
   if (start > end || start >= totalSize || totalSize === 0) {
-    throw new Problem("Requested range not satisfiable", 416, { "content-range": `bytes */${totalSize}` });
+    throw new Problem("Requested range not satisfiable", 416, rangeNotSatisfiableHeaders(totalSize));
   }
   return { start, end: Math.min(end, totalSize - 1) };
 }
@@ -789,10 +794,10 @@ export async function getGraphBlobRange(db, bucket, targetIdOrHash, options = {}
       const off = nonNegInt(options.offset ?? 0);
       const len = nonNegInt(options.length ?? (totalSize - off));
       if (len === 0) {
-        throw new Problem("Requested range not satisfiable", 416, { "content-range": `bytes */${totalSize}` });
+        throw new Problem("Requested range not satisfiable", 416, rangeNotSatisfiableHeaders(totalSize));
       }
       if (off >= totalSize || totalSize === 0) {
-        throw new Problem("Requested range not satisfiable", 416, { "content-range": `bytes */${totalSize}` });
+        throw new Problem("Requested range not satisfiable", 416, rangeNotSatisfiableHeaders(totalSize));
       }
       start = off;
       end = Math.min(off + len - 1, totalSize - 1);
@@ -802,7 +807,7 @@ export async function getGraphBlobRange(db, bucket, targetIdOrHash, options = {}
       start = nonNegInt(options.start ?? 0);
       end = options.end !== undefined ? (inclusive ? nonNegInt(options.end) : nonNegInt(options.end) - 1) : totalSize - 1;
       if (totalSize === 0 || start > end || start >= totalSize) {
-        throw new Problem("Requested range not satisfiable", 416, { "content-range": `bytes */${totalSize}` });
+        throw new Problem("Requested range not satisfiable", 416, rangeNotSatisfiableHeaders(totalSize));
       }
       end = Math.min(end, totalSize - 1);
       isPartial = start > 0 || end < totalSize - 1 || options.start !== undefined || options.end !== undefined;
@@ -973,10 +978,10 @@ export async function getGraphBlobRange(db, bucket, targetIdOrHash, options = {}
     const off = nonNegInt(options.offset ?? 0);
     const len = nonNegInt(options.length ?? (totalSize - off));
     if (len === 0) {
-      throw new Problem("Requested range not satisfiable", 416, { "content-range": `bytes */${totalSize}` });
+      throw new Problem("Requested range not satisfiable", 416, rangeNotSatisfiableHeaders(totalSize));
     }
     if (off >= totalSize || totalSize === 0) {
-      throw new Problem("Requested range not satisfiable", 416, { "content-range": `bytes */${totalSize}` });
+      throw new Problem("Requested range not satisfiable", 416, rangeNotSatisfiableHeaders(totalSize));
     }
     start = off;
     end = Math.min(off + len - 1, totalSize - 1);
@@ -986,7 +991,7 @@ export async function getGraphBlobRange(db, bucket, targetIdOrHash, options = {}
     start = nonNegInt(options.start ?? 0);
     end = options.end !== undefined ? (inclusive ? nonNegInt(options.end) : nonNegInt(options.end) - 1) : totalSize - 1;
     if (totalSize === 0 || start > end || start >= totalSize) {
-      throw new Problem("Requested range not satisfiable", 416, { "content-range": `bytes */${totalSize}` });
+      throw new Problem("Requested range not satisfiable", 416, rangeNotSatisfiableHeaders(totalSize));
     }
     end = Math.min(end, totalSize - 1);
     isPartial = start > 0 || end < totalSize - 1 || options.start !== undefined || options.end !== undefined;

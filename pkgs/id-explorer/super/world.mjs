@@ -48,7 +48,149 @@ const sessionAge=15*60*1000
 const expired=(a,now)=>a.user&&now-(a.opened??a.at)>=sessionAge
 const isJsonResponse=res=>String(res?.headers?.get?.('content-type')??'').split(';')[0].trim().toLowerCase()==='application/json'
 const distance = (a,b) => Math.hypot(a.x-b.x,a.y-b.y)
-const safe = (s,n) => typeof s === 'string' ? s.replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g,'').trim().slice(0,n) : ''
+const NON_WS_CTRL_RE = /[\x00-\x08\x0e-\x1f\x7f-\x9f\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g
+const CTRL_RE = /[\x00-\x1f\x7f-\x9f\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g
+const AMP_CHAIN_RE = /&(?:amp(?:;|(?![a-z0-9=]))|#0*38(?![0-9]);?|#x0*26(?![0-9a-f]);?)+/gi
+const NAMED_ENTITY_RE = /&(amp|lt|gt|quot|apos|colon|tab|newline|sol|plus)(?:;|(?![a-z0-9=]))/gi
+const NAMED_ENTITIES = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  colon: ':',
+  tab: '\t',
+  newline: '\n',
+  sol: '/',
+  plus: '+',
+}
+const HEX_ENTITY_RE = /&#x([0-9a-f]+);?/gi
+const DEC_ENTITY_RE = /&#([0-9]+);?/g
+const DANGEROUS_SCHEME_RE = /\b(?:javascript|vbscript)\s*:|\bdata\s*:\s*(?:text\s*\/\s*(?:html|javascript)|application\s*\/\s*(?:xhtml\s*\+\s*xml|javascript)|image\s*\/\s*svg\s*\+\s*xml)\b/gi
+const EVENT_ATTR_RE = /\b(?:srcdoc|formaction|on(?:abort|animation(?:cancel|end|iteration|start)|auxclick|beforeinput|beforematch|beforetoggle|beforeunload|begin|blur|canplay\w*|change|click|contentvisibilityautostatechange|contextmenu|copy|cut|dblclick|drag\w*|drop|ended|end|error|focus\w*|formdata|fullscreen(?:change|error)|hashchange|input|invalid|key\w+|load\w*|message|mouse\w+|offline|online|pagehide|pageshow|paste|play\w*|pointer\w+|popstate|progress|ratechange|rejectionhandled|repeat|reset|resize|scroll\w*|securitypolicyviolation|seek\w*|select|slotchange|stalled|storage|submit|suspend|timeupdate|toggle|touch\w+|transition\w*|unhandledrejection|unload|visibilitychange|volumechange|waiting|webkit(?:animation(?:end|iteration|start)|transitionend)|wheel))\s*=/gi
+const RESIDUAL_ANGLE_ENTITY_RE = /&(?:amp(?:;|(?![a-z0-9=]))|#0*38;?|#x0*26;?)*(?:(?:lt|gt)(?:;|(?![a-z0-9=]))|#0*6[02];?|#x0*3[ce];?)/i
+const isWs = ch => ch===' '||ch==='\t'||ch==='\n'||ch==='\r'||ch==='\f'||ch==='\v'
+const isTagBoundary = ch => ch===undefined||isWs(ch)||ch==='>'||ch==='/'
+const isTagStartChar = ch => ch!==undefined&&((ch>='a'&&ch<='z')||(ch>='A'&&ch<='Z')||ch==='/'||ch==='!'||ch==='?')
+function matchesAsciiLower(str,pos,needle) {
+  if(pos+needle.length>str.length)return false
+  for(let i=0;i<needle.length;i++) {
+    let code=str.charCodeAt(pos+i)
+    if(code>=65&&code<=90)code+=32
+    if(code!==needle.charCodeAt(i))return false
+  }
+  return true
+}
+function stripRawTextBlock(str,tagName) {
+  let out='',emit=0,pos=0
+  while(pos<str.length) {
+    const lt=str.indexOf('<',pos)
+    if(lt===-1)break
+    if(!matchesAsciiLower(str,lt+1,tagName)||!isTagBoundary(str[lt+1+tagName.length])) {
+      pos=lt+1
+      continue
+    }
+    if(lt>emit)out+=str.slice(emit,lt)
+    let search=lt+1+tagName.length
+    let closedEnd=-1
+    while(search<str.length) {
+      const closeLt=str.indexOf('</',search)
+      if(closeLt===-1)break
+      const afterClose=closeLt+2+tagName.length
+      if(!matchesAsciiLower(str,closeLt+2,tagName)||!isTagBoundary(str[afterClose])) {
+        search=closeLt+2
+        continue
+      }
+      const gt=str.indexOf('>',afterClose)
+      closedEnd=gt===-1?str.length:gt+1
+      break
+    }
+    if(closedEnd===-1)return out
+    emit=closedEnd
+    pos=closedEnd
+  }
+  return emit===0?str:out+str.slice(emit)
+}
+function stripHtmlTags(str) {
+  let out='',emit=0,pos=0,cachedGt=-2,cachedLt=-2
+  while(pos<str.length) {
+    const lt=str.indexOf('<',pos)
+    if(lt===-1)break
+    if(lt>emit)out+=str.slice(emit,lt)
+    if(isTagStartChar(str[lt+1])) {
+      if(cachedGt!==-1&&cachedGt<=lt)cachedGt=str.indexOf('>',lt+1)
+      if(cachedLt!==-1&&cachedLt<=lt)cachedLt=str.indexOf('<',lt+1)
+      const gt=cachedGt,nextLt=cachedLt
+      if(nextLt!==-1&&(gt===-1||nextLt<gt)) {
+        emit=nextLt
+        pos=nextLt
+        continue
+      }
+      if(gt!==-1) {
+        emit=gt+1
+        pos=gt+1
+        continue
+      }
+      return out.replace(/[<>]/g,'')
+    }
+    // Non-tag '<' (e.g., "2 < 3", "I <3 you", "<<<"): drop only the single '<'.
+    emit=lt+1
+    pos=lt+1
+  }
+  return (emit===0?str:out+str.slice(emit)).replace(/[<>]/g,'')
+}
+const decodeCodePoint = (raw, radix) => {
+  const cp = parseInt(raw, radix)
+  return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff)
+    ? String.fromCodePoint(cp)
+    : ''
+}
+function sanitizeToFixedPoint(input) {
+  const maxPasses=64,maxBlockPasses=8
+  let out=input,converged=false
+  for(let i=0;i<maxPasses;i++) {
+    const prev=out
+    out=out
+      .replace(NON_WS_CTRL_RE,'')
+      .replace(AMP_CHAIN_RE,'&')
+      .replace(NAMED_ENTITY_RE,(_,name)=>NAMED_ENTITIES[name.toLowerCase()]??'')
+      .replace(HEX_ENTITY_RE,(_,hex)=>decodeCodePoint(hex,16))
+      .replace(DEC_ENTITY_RE,(_,dec)=>decodeCodePoint(dec,10))
+      .replace(NON_WS_CTRL_RE,'')
+    // Strip closed script/style blocks iteratively before generic tags so nested
+    // payloads like <scr<script></script>ipt>alert(1)</scr<script></script>ipt> collapse cleanly.
+    for(let b=0;b<maxBlockPasses;b++) {
+      const blockPrev=out
+      out=stripRawTextBlock(stripRawTextBlock(out,'script'),'style')
+      if(out===blockPrev)break
+    }
+    out=stripHtmlTags(out)
+      .replace(CTRL_RE,'')
+      .replace(DANGEROUS_SCHEME_RE,'')
+      .replace(EVENT_ATTR_RE,'')
+    if(out===prev) {
+      converged=true
+      break
+    }
+  }
+  if(!converged||RESIDUAL_ANGLE_ENTITY_RE.test(out))return null
+  return out
+}
+export function safe(s,n) {
+  const limit=Number.isFinite(n)&&n>0?Math.floor(n):0
+  if(typeof s!=='string'||limit===0)return ''
+  let out=s.slice(0,Math.max(limit*8,2048))
+  for(let round=0;round<8;round++) {
+    const clean=sanitizeToFixedPoint(out)
+    if(clean===null)return ''
+    const trimmed=clean.trim()
+    if(trimmed.length===0)return ''
+    if(trimmed.length<=limit)return trimmed
+    out=trimmed.slice(0,limit).trim()
+    if(out.length===0)return ''
+  }
+  return ''
+}
 const size = s => new TextEncoder().encode(s).length
 const inside = (p,x1,y1,x2,y2) => p.x>=x1 && p.x<=x2 && p.y>=y1 && p.y<=y2
 const bounds = p => p && Number.isFinite(p.x) && Number.isFinite(p.y) && (
@@ -66,9 +208,10 @@ export function allowedEdit(key,value,base,revision,people) {
   return ''
 }
 function profile(p,anchor,controls) {
+  const emote=safe(p.emote,32)
   const result={
     name:safe(p.name,32)||'Visitor',color:typeof p.color==='string'&&/^#[a-f0-9]{6}$/i.test(p.color)?p.color:'#85daca',
-    view:safe(p.view,200),game:safe(p.game,100),emote:safe(p.emote,32)==='trophy'?'':safe(p.emote,32),
+    view:safe(p.view,200),game:safe(p.game,100),emote:emote==='trophy'?'':emote,
     drunk:Number.isFinite(p.drunk)?Math.max(0,Math.min(1,p.drunk)):0,
     jump:Number.isFinite(p.jump)?Math.max(0,Math.min(128,p.jump)):0,
     scaleClass:typeof p.scaleClass==='string'&&SCALE_CLASSES.has(p.scaleClass)?p.scaleClass:'medium',
@@ -140,7 +283,7 @@ const FIXTURE_META={
   den:{topic:'edit',room:'Den',pos:{x:2430,y:1300}},
   pool:{topic:'edit',room:'Backroom',pos:{x:538,y:1310}},
   chess:{topic:'edit',room:'Backroom',pos:{x:550,y:1540}},
-  fridge:{topic:'edit',room:'Backroom',pos:{x:792,y:1540}},
+  fridge:{topic:'edit',room:'Backroom',pos:{x:446,y:1788}},
   music:{topic:'edit',rooms:['Atrium','Bar'],positions:[{x:-1200,y:1910},{x:-1140,y:3950}]},
   tune:{topic:'edit',room:'Atrium',pos:{x:-1200,y:1910}},
   jukebox:{topic:'edit',room:'Bar',pos:{x:-1140,y:3950}},
@@ -321,8 +464,13 @@ function presence(a,withSync=false) {
   return withSync?{...base,syncState:'live'}:base
 }
 const fixtures=read=>floor({read,catalog:[{id:'',title:''}]}).objects
-export function obstacleMap(read,objects=fixtures(read)) {
-  const obstacles=objects.filter(o=>['wall','shutter'].includes(o.kind))
+const OCCLUDER_KINDS=new Set(['wall','shutter','locked'])
+const OBSTACLE_KINDS=new Set([
+  'wall','shutter','locked','desk','table','cards','bar','pool','chess','fridge',
+  'crt','cabinet','shelf','sink','shop','jukebox','music','button','fire','lamp','plant','window',
+])
+function spatialMap(read,objects,kindSet) {
+  const obstacles=objects.filter(o=>kindSet.has(o.kind))
   return p=>{
     if(!p||!Number.isFinite(p.x)||!Number.isFinite(p.y))return true
     // North face of the y=220 hotel divider wall spans y=[210, 220) outside the [-60, 60] passage.
@@ -334,6 +482,12 @@ export function obstacleMap(read,objects=fixtures(read)) {
     )
   }
 }
+export function occluderMap(read,objects=fixtures(read)) {
+  return spatialMap(read,objects,OCCLUDER_KINDS)
+}
+export function obstacleMap(read,objects=fixtures(read)) {
+  return spatialMap(read,objects,OBSTACLE_KINDS)
+}
 const gap=(p,o)=>Math.hypot(Math.max(0,Math.abs(p.x-o.x)-o.w/2),Math.max(0,Math.abs(p.y-o.y)-o.h/2))
 const ballMask=['arcade','den','rails1','gate1w','gate1s','gate1e','rails2','gate2w','gate2s','gate2e']
 const props={fridge:'fridge',chess:'chess',pool:'pool',cards:'cards',music:'jukebox',tune:'music'}
@@ -343,6 +497,7 @@ export function controls(read) {
   const switches=objects.filter(o=>['button','gate','shutter'].includes(o.kind))
   const barriers=objects.filter(o=>['gate','rail','shutter'].includes(o.kind))
   const blocked=obstacleMap(read,objects)
+  const occluded=occluderMap(read,objects)
   const paths=new WeakMap()
   function reachable(actor,target) {
     if(!actor||!target||![actor.x,actor.y,target.x,target.y].every(Number.isFinite))return false
@@ -356,10 +511,10 @@ export function controls(read) {
     }
     const d=distance(actor,target)
     if(!Number.isFinite(d))return false
-    // Reject reaching through walls, including from the hall behind the fridge.
+    // Reject reaching through walls, including from the atrium south of the fridge.
     const steps=Math.ceil(d/8)
     for(let i=1;i<steps;i++) {
-      if(blocked({x:actor.x+(target.x-actor.x)*i/steps,y:actor.y+(target.y-actor.y)*i/steps})) return false
+      if(occluded({x:actor.x+(target.x-actor.x)*i/steps,y:actor.y+(target.y-actor.y)*i/steps})) return false
     }
     return true
   }
