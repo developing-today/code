@@ -225,3 +225,4 @@ console.log("Surf pilot",frames,"ticks,",Math.round(frames*1000/(performance.now
   "ticks/s including planning and assertions, guest memory",startPages,"to",pages(),"64 KiB pages");
 await mkdir("../../fleet-output",{recursive:true});
 await writeFile("../../fleet-output/surf-route.json",JSON.stringify(first));
+await writeFile("../../fleet-output/surf-proof.json",JSON.stringify({file,row}));
