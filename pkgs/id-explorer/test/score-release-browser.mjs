@@ -185,9 +185,12 @@ test("Release oracle: Chromium publishes a real Bricks loss, authenticates both 
       const signed = { ...result, resultId: sha256HexSync(canonicalRunJson(result)) };
       const data = { ...signed, signature: await peer.signRunReceipt(canonicalRunJson(signed)) };
       await peer.publishRunEvidence({ kind: "receipt", previous: run.id, data });
+      const copies = process.env.ID_REPLAY_BIN
+        ? await (await import("./peer-handoff.mjs")).relayFiles(files, pin, process.env.ID_REPLAY_BIN)
+        : files;
       await page.goto(origin + "/try/player/replays/");
       await page.locator("#local summary").tap();
-      await page.locator("#peer-files").setInputFiles(files.reverse());
+      await page.locator("#peer-files").setInputFiles(copies.reverse());
       await page.locator("#pin").fill(registry.keys[0].publicKey);
       await tap("Open locally");
       await page.locator("#peer-notice").filter({ hasText: /Could not open/ }).waitFor();
