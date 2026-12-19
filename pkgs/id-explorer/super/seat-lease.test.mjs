@@ -33,6 +33,11 @@ test('one winner per cushion across pending batches, worker restart, stands, rec
   const a=await enter('a'),b=await enter('b'),c=await enter('c'),watch=await enter('watch')
   const peer=ws=>ws.deserializeAttachment().player
   const denied=s=>s.packets.filter(m=>m.type==='seat-denied')
+  // Warm up 4 distinct active movers (#27744 ACTIVE_MOVER_THRESHOLD = 4) so the
+  // simultaneous sit burst enters the 2ms batched commit queue.
+  await Promise.all([post(watch,stand),post(a,stand),post(b,stand),post(c,stand)])
+  room.flushPoses()
+  const beforeSitSeq=sql.exec('SELECT COALESCE(MAX(seq),0) AS seq FROM events')[0].seq
   await Promise.all([post(a,sit),post(b,sit),post(c,{...sit,seat:next})])
   assert.equal(room.commits.moves.size,3)
   room.flushPoses()
@@ -45,7 +50,7 @@ test('one winner per cushion across pending batches, worker restart, stands, rec
   assert.equal(frame.type,'poses')
   assert.deepEqual(frame.players.map(p=>p.emote),['sit','','sit'])
   assert.ok(frame.players.every(p=>!('seatRequest' in p)))
-  assert.deepEqual(sql.exec("SELECT payload FROM events WHERE kind='pose' ORDER BY seq")
+  assert.deepEqual(sql.exec("SELECT payload FROM events WHERE kind='pose' AND seq>? ORDER BY seq",beforeSitSeq)
     .map(row=>JSON.parse(row.payload).player.emote),['sit','','sit'])
 
   room=new SuperWorld(ctx)
@@ -53,7 +58,12 @@ test('one winner per cushion across pending batches, worker restart, stands, rec
   assert.equal(peer(late).seat,undefined)
   assert.equal(denied(late)[0].reason,'occupied')
   assert.equal(late.packets[0].people.filter(p=>p.seat?.x===cushion.x).length,1)
+  // Re-warm 4 unseated movers after worker restart so the queued stand+sit
+  // pair exercises pending-batch arbitration (a stays seated during warmup).
+  await Promise.all([post(watch,stand),post(c,stand),post(late,stand),post(b,stand)])
+  room.flushPoses()
   await Promise.all([post(a,stand),post(b,sit)])
+  assert.equal(room.commits.moves.size,2)
   room.flushPoses()
   assert.equal(peer(a).seat,undefined)
   assert.deepEqual(peer(b).seat,cushion)
@@ -70,6 +80,44 @@ test('one winner per cushion across pending batches, worker restart, stands, rec
   assert.equal(late.readyState,3)
   assert.deepEqual(peer(a).seat,cushion)
   assert.equal(denied(a).length,0)
+})
+
+test('sparse seat arbitration executes immediately with zero double-booking (< ACTIVE_MOVER_THRESHOLD)',async t=>{
+  // Oracle: #27744 sparse-movement bypass (ACTIVE_MOVER_THRESHOLD = 4) + single-owner seat invariant.
+  const sqlite=await import('node:sqlite').catch(()=>null)
+  if(!sqlite)return t.skip('Requires built-in SQLite')
+  const db=new sqlite.DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  const sql={exec:(q,...args)=>db.prepare(q).all(...args)},sockets=[]
+  const ctx={getWebSockets:()=>sockets,storage:{sql,transactionSync:fn=>fn()}}
+  const room=new SuperWorld(ctx)
+  const post=(ws,m)=>room.webSocketMessage(ws,JSON.stringify(m))
+  const enter=async(user)=>{
+    let saved={user,at:Date.now(),tokens:35}
+    const ws={readyState:1,packets:[],send:s=>ws.packets.push(JSON.parse(s)),
+      serializeAttachment:a=>saved=structuredClone(a),deserializeAttachment:()=>structuredClone(saved),
+      close(){ws.readyState=3}}
+    sockets.push(ws)
+    sql.exec('INSERT OR REPLACE INTO anchors VALUES(?,?,?,?,?)',user,origin.x,origin.y,0,Date.now())
+    await post(ws,hi)
+    return ws
+  }
+  const a=await enter('a'),b=await enter('b'),c=await enter('c'),watch=await enter('watch')
+  const peer=ws=>ws.deserializeAttachment().player
+  const denied=s=>s.packets.filter(m=>m.type==='seat-denied')
+  await Promise.all([post(a,sit),post(b,sit),post(c,{...sit,seat:next})])
+  assert.equal(room.commits??null,null)
+  assert.deepEqual(peer(a).seat,cushion)
+  assert.equal(peer(b).seat,undefined)
+  assert.deepEqual(peer(c).seat,next)
+  assert.deepEqual(denied(b),[{type:'seat-denied',request:7,reason:'occupied'}])
+  assert.equal(denied(watch).length,0)
+  const poseFrames=watch.packets.filter(m=>m.type==='poses')
+  assert.equal(poseFrames.length,3)
+  assert.deepEqual(poseFrames.flatMap(f=>f.players.map(p=>p.emote)),['sit','','sit'])
+  assert.ok(poseFrames.every(f=>f.players.every(p=>!('seatRequest' in p))))
+  assert.deepEqual(sql.exec("SELECT payload FROM events WHERE kind='pose' ORDER BY seq")
+    .map(row=>JSON.parse(row.payload).player.emote),['sit','','sit'])
 })
 
 test('the browser only stands on denial of its current attempt, including a same-seat retry',async t=>{
