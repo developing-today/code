@@ -65,6 +65,8 @@ pub mod get;
 pub mod graph_journal;
 pub mod group;
 pub mod host;
+pub mod host_lan;
+pub mod host_pool;
 pub mod hosted;
 pub mod id;
 pub mod key;
