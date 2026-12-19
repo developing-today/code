@@ -144,12 +144,11 @@ async function check(browser,url,mobile) {
       await panel.getByText(/No more local pages/).waitFor({state:'visible',timeout:5000})
     }else{
       await capture('reception')
-      // Natural stop near the planter at x=-809. The desk and its west lamp
-      // must be clear before turning north through the opening at x=-710.
-      await route('ArrowLeft','x',-789)
-      const turn=await report()
-      assert.ok(turn.x>=-812&&turn.x<=-775,'Missed the planter passage')
+      // Reception-to-Atrium wall at y=2640 is solid; bypass east through Hall.
+      await route('ArrowDown','y',3250)
+      await route('ArrowRight','x',928)
       await route('ArrowUp','y',2230)
+      await route('ArrowLeft','x',-710)
       assert.match((await report()).room,/Atrium/)
       await capture('atrium')
       await route('ArrowUp','y',1310)

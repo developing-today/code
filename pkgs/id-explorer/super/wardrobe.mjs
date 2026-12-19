@@ -1,3 +1,5 @@
+import {renderMusicJukebox} from './music-jukebox.mjs'
+
 // The patch counter stores cosmetic choices and visit stamps per device profile.
 // Recipes are collectable colorways. No trade, currency or ranking is involved.
 const key='wardrobe.v1'
@@ -267,6 +269,11 @@ export function wardrobe(api) {
         note.textContent=res.error||(res.valid?'Receipt verified ('+res.receipt.kind+').':'Receipt invalid.')
       }
     }
+    const musicRow=grid('Garden Music & Jukebox')
+    const musicBtn=el(musicRow,'button','Open plant melody editor')
+    musicBtn.type='button'
+    musicBtn.onclick=()=>renderMusicJukebox(api)
+    el(musicRow,'small','Compose a 16-step melody, sign it with your Iroh ID, and upload from inventory to the jukebox.')
     buttons.get(focus)?.focus()
   }
   render()

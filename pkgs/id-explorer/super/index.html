@@ -8,6 +8,23 @@
     />
     <title>Super · ID</title>
     <link rel="stylesheet" href="./hotel.css" />
+    <style>
+      footer[data-mode="edge"] #run {
+        display: none;
+      }
+      #hint {
+        top: calc(max(12px, env(safe-area-inset-top)) + 60px);
+        max-width: min(calc(100vw - 24px), 420px);
+        border: 1px solid #72618c88;
+        box-shadow: 0 3px 10px #0d081f80;
+      }
+      @media (orientation: landscape) and (max-height: 520px) {
+        #hint,
+        #hud:has(#recover:not([hidden])) ~ #hint {
+          top: auto;
+        }
+      }
+    </style>
     <link
       rel="preload"
       href="/try/store/api"

@@ -67,6 +67,11 @@ on:
         required: false
         type: string
         default: fix
+      reuse_build_run_id:
+        description: "Optional prior run ID to reuse fleet-binary-<target_sha> without rebuilding"
+        required: false
+        type: string
+        default: ""
     secrets:
       BWS_ACCESS_TOKEN:
         description: "Optional read-only Bitwarden Secrets Manager machine-account token (for Fleet App token minting)"
@@ -120,6 +125,11 @@ on:
           - fix
           - feature
         default: fix
+      reuse_build_run_id:
+        description: "Optional prior run ID to reuse fleet-binary-<target_sha> without rebuilding"
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -492,11 +502,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 180
     outputs:
-      candidate_sha256: ${{ steps.package.outputs.candidate_sha256 }}
-      build_s: ${{ steps.nix_build.outputs.build_s }}
+      candidate_sha256: ${{ steps.reuse.outputs.candidate_sha256 || steps.package.outputs.candidate_sha256 }}
+      build_s: ${{ steps.reuse.outputs.build_s || steps.nix_build.outputs.build_s }}
       artifact_name: fleet-binary-${{ needs.bootstrap.outputs.target_sha }}
-      has_deploy_domain: ${{ steps.package.outputs.has_deploy_domain }}
-      has_release_verb: ${{ steps.package.outputs.has_release_verb }}
+      has_deploy_domain: ${{ steps.reuse.outputs.has_deploy_domain || steps.package.outputs.has_deploy_domain }}
+      has_release_verb: ${{ steps.reuse.outputs.has_release_verb || steps.package.outputs.has_release_verb }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -504,9 +514,59 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Download existing verified Fleet build artifact (when reusing)
+        if: ${{ inputs.reuse_build_run_id != '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fleet-binary-${{ needs.bootstrap.outputs.target_sha }}
+          run-id: ${{ inputs.reuse_build_run_id }}
+          github-token: ${{ github.token }}
+          path: dist
+
+      - name: Verify reused Fleet build artifact matches immutable target SHA
+        id: reuse
+        if: ${{ inputs.reuse_build_run_id != '' }}
+        env:
+          TARGET_SHA: ${{ needs.bootstrap.outputs.target_sha }}
+          REUSE_RUN_ID: ${{ inputs.reuse_build_run_id }}
+        run: |
+          set -euo pipefail
+          ASSET="fleet-x86_64-linux-musl"
+          if [[ ! -f "dist/${ASSET}" || ! -f "dist/${ASSET}.sha256" || ! -f "dist/build-metadata.json" ]]; then
+            echo "::error::reused artifact from run ${REUSE_RUN_ID} missing expected files"
+            exit 3
+          fi
+          meta_sha="$(jq -r '.target_sha // ""' dist/build-metadata.json)"
+          meta_sum="$(jq -r '.sha256 // ""' dist/build-metadata.json)"
+          build_s="$(jq -r '.build_s // 0' dist/build-metadata.json)"
+          has_deploy="$(jq -r '.capabilities.deploy // false' dist/build-metadata.json)"
+          has_release="$(jq -r '.capabilities.release // false' dist/build-metadata.json)"
+          sidecar_sum="$(awk '{print $1; exit}' "dist/${ASSET}.sha256")"
+          actual_sum="$(sha256sum "dist/${ASSET}" | awk '{print $1}')"
+          if ! { [[ "$meta_sha" == "$TARGET_SHA" ]] && [[ "${actual_sum,,}" == "${sidecar_sum,,}" ]] && [[ "${actual_sum,,}" == "${meta_sum,,}" ]]; }; then
+            echo "::error::reused artifact mismatch: target=${TARGET_SHA} meta_sha=${meta_sha} actual=${actual_sum} sidecar=${sidecar_sum} meta_sum=${meta_sum}"
+            exit 3
+          fi
+          chmod +x "dist/${ASSET}"
+          {
+            echo "candidate_sha256=${actual_sum,,}"
+            echo "build_s=${build_s}"
+            echo "has_deploy_domain=${has_deploy}"
+            echo "has_release_verb=${has_release}"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "### Reused verified build artifact from run \`${REUSE_RUN_ID}\`"
+            echo "- target_sha: \`${TARGET_SHA}\`"
+            echo "- sha256: \`${actual_sum,,}\`"
+            echo "- capabilities: deploy=\`${has_deploy}\`, release=\`${has_release}\`"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+        if: ${{ inputs.reuse_build_run_id == '' }}
 
       - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+        if: ${{ inputs.reuse_build_run_id == '' }}
         continue-on-error: true
         with:
           use-flakehub: false
@@ -514,6 +574,7 @@ jobs:
 
       - name: Build .#fleet-static once from immutable target SHA
         id: nix_build
+        if: ${{ inputs.reuse_build_run_id == '' }}
         env:
           TARGET_SHA: ${{ needs.bootstrap.outputs.target_sha }}
         run: |
@@ -536,6 +597,7 @@ jobs:
 
       - name: Verify static linkage, capabilities, and package artifact once
         id: package
+        if: ${{ inputs.reuse_build_run_id == '' }}
         env:
           TARGET_SHA: ${{ needs.bootstrap.outputs.target_sha }}
           BOOT_TAG: ${{ needs.bootstrap.outputs.bootstrap_tag }}
@@ -707,9 +769,12 @@ jobs:
           fi
           chmod +x "$BIN"
 
-          # Candidate smoke checks (using isolated temp HOME so no host state leaks).
+          # Candidate smoke checks (using isolated temp HOME and 'fleet' argv[0] symlink).
           TMP_HOME="$(mktemp -d)"
           trap 'rm -rf "$TMP_HOME"' EXIT
+          mkdir -p "$TMP_HOME/bin"
+          ln -sf "$(readlink -f "$BIN")" "$TMP_HOME/bin/fleet"
+          BIN="$TMP_HOME/bin/fleet"
 
           HOME="$TMP_HOME" "$BIN" --help >/dev/null
           version_out="$(HOME="$TMP_HOME" "$BIN" version)"
@@ -951,6 +1016,9 @@ jobs:
             exit 3
           fi
           chmod +x "$BOOT_BIN"
+          mkdir -p "$RUNNER_TEMP/fleet-boot-bin"
+          ln -sf "$(readlink -f "$BOOT_BIN")" "$RUNNER_TEMP/fleet-boot-bin/fleet"
+          BOOT_BIN="$RUNNER_TEMP/fleet-boot-bin/fleet"
 
           sidecar_sha="$(awk '{print $1; exit}' "$CAND_SIDE")"
           cand_actual="$(sha256sum "$CAND_BIN" | awk '{print $1}')"

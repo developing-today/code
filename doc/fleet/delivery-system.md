@@ -381,7 +381,7 @@ Common symptoms:
 
 ## 11. Live PRs, Runs, Releases & Linked Issues
 
-> Every status below reflects verified GitHub state at the time this document was written. Open PRs and in-flight runs are labeled honestly as open / in-progress.
+> Every status below reflects verified GitHub state as of 2026-12-19T16:34Z.
 
 ### Program PRs & releases
 
@@ -392,39 +392,56 @@ Common symptoms:
 | M0d FDR-0015 | [#28180](https://github.com/developing-today/code/pull/28180) | MERGED | Program decisions D1–D7 recorded in [`doc/decisions/FDR-0015-unified-delivery-pipeline-program-decisions.md`](../decisions/FDR-0015-unified-delivery-pipeline-program-decisions.md). |
 | M1 unit map & planner | [#28242](https://github.com/developing-today/code/pull/28242) | MERGED | `deploy/units.json`, `fleet-units`, `fleet deploy`. Green `fleet-rust-tests` run [`50499546673`](https://github.com/developing-today/code/actions/runs/50499546673). Closes [#28186](https://github.com/developing-today/code/issues/28186). |
 | M2 release engine | [#28249](https://github.com/developing-today/code/pull/28249) | MERGED | `fleet-release`, `refs/fleet/ledger`, grandfathering, CLI built-ins. Green `fleet-rust-tests` run [`50503806892`](https://github.com/developing-today/code/actions/runs/50503806892) (3,456 passed, 0 failed, 1 ignored). Closes [#28185](https://github.com/developing-today/code/issues/28185), [#28187](https://github.com/developing-today/code/issues/28187). |
-| M3 delivery workflow | [#28228](https://github.com/developing-today/code/pull/28228) | **OPEN** | Pending merge after M1+M2 bootstrap binary lands. `fleet-delivery.yml`, `delivery-gate.py`, `delivery-bootstrap-fleet.sh`, `delivery-promote-unit.sh`, `delivery-timing-report.py`. |
+| M3 delivery workflow | [#28228](https://github.com/developing-today/code/pull/28228) | MERGED | `fleet-delivery.yml`, `delivery-gate.py`, `delivery-bootstrap-fleet.sh`, `delivery-promote-unit.sh` (wired to M5 adapters), `delivery-timing-report.py`. |
 | M4 self-release & two-secret proof | [#28245](https://github.com/developing-today/code/pull/28245) | MERGED | `fleet-self-release.yml` and `fleet-two-secret-proof.yml`. |
 | M5-IaC OpenTofu pipeline | [#28246](https://github.com/developing-today/code/pull/28246) | MERGED | `tofu-cloudflare.yml`, `infra/cloudflare/import_inventory.py`, `.github/scripts/check-tofu-plan-safe.py`. |
-| E2E evidence verifier | [#28227](https://github.com/developing-today/code/pull/28227) | MERGED | `scripts/delivery_evidence.py`, `scripts/delivery_evidence.schema.json`, `scripts/test_delivery_evidence.py`. |
-| Live fixes & pin bump | [#28250](https://github.com/developing-today/code/pull/28250) | MERGED | Resolved live remote findings and bumped `scripts/muse/bootstrap.sh` pin to `fleet-static-21b528b`. |
+| M5-Adapters | [#28252](https://github.com/developing-today/code/pull/28252) | MERGED | `delivery-worker-release.sh` (12/12), `delivery-binary-release.sh` (11/11), `scripts/laptop_converge.py` (7/7 + 40 PBT). |
+| M5-Workers-Audit | [#28253](https://github.com/developing-today/code/pull/28253) | MERGED | `deploy/workers-migration-matrix.json` (38 entries), `doc/2026-12-19T15-30-00Z_workers-migration-audit.md`, `deploy/test_workers_matrix.py` (5/5). |
+| M7 docs & checklist | [#28251](https://github.com/developing-today/code/pull/28251) | MERGED | `doc/fleet/delivery-system.md`, `scripts/delivery_checklist.py` (19/19), `doc/fleet/migration-checklist.md` (60/60). |
+| E2E evidence verifier | [#28227](https://github.com/developing-today/code/pull/28227) | MERGED | `scripts/delivery_evidence.py`, `scripts/delivery_evidence.schema.json`, `scripts/test_delivery_evidence.py` (18/18, 22/22 mutants killed). |
+| Live fixes & pin bumps | [#28250](https://github.com/developing-today/code/pull/28250), [#28259](https://github.com/developing-today/code/pull/28259), [#28260](https://github.com/developing-today/code/pull/28260), [#28261](https://github.com/developing-today/code/pull/28261), [#28265](https://github.com/developing-today/code/pull/28265), [#28277](https://github.com/developing-today/code/pull/28277) | MERGED | E2BIG temp-file fixes, SC2055 cleanup, `tofu fmt`, `pm-console-edge` `/console/health` + `#28192`–`#28199` links, `fleet-delivery-tests.yml` (10 suites), multicall `fleet` symlink, `reuse_build_run_id`, `safe="/"` tag URL-encoding, `plan-only` 0-runner guard, `requested` unit filter, `AUTO_PROMOTE` gate, `bootstrap.sh` pin → `fleet-static-89c26ff`. |
 
-### Recent verification runs
+### Verified live releases, tags & ledger
+
+- **Bootstrap static release (M1+M2):** [`fleet-static-89c26ff`](https://github.com/developing-today/code/releases/tag/fleet-static-89c26ff) — `sha256:e8e9fd6433fcf71f72670c43f3c020a30f3e7fe40df9913ffbdd7cceff4c545a` (30,564,744 bytes, artifact `17317603072`).
+- **First Fleet SemVer prerelease (self-published by `fleet pre-release`):** [`fleet/v0.1.0-dev.1+main.g89c26ffd39f27195866ee540bcd189f3c93856d9.dezren39.dt20261219T161549Z.run50509563946.a1`](https://github.com/developing-today/code/releases/tag/fleet/v0.1.0-dev.1%2Bmain.g89c26ffd39f27195866ee540bcd189f3c93856d9.dezren39.dt20261219T161549Z.run50509563946.a1) — same `sha256:e8e9fd6433fcf71f72670c43f3c020a30f3e7fe40df9913ffbdd7cceff4c545a`.
+- **Paired repo tag (same commit `89c26ffd39f27195866ee540bcd189f3c93856d9`, annotated peel pair):** `repo/v0.1.0-dev.1+main.g89c26ffd39f27195866ee540bcd189f3c93856d9.dezren39.dt20261219T161549Z.run50509563946.a1`.
+- **Atomic orphan-ref ledger:** `refs/fleet/ledger` → `d910ddea3d97958c938f2348032f1c3e18cb66de`.
+
+### Live verification runs
 
 | Run | Workflow | Status | Detail |
 | --- | --- | --- | --- |
 | [`50498085187`](https://github.com/developing-today/code/actions/runs/50498085187) | `fleet static release` | `completed / success` | Published `fleet-static-21b528b` |
 | [`50499546673`](https://github.com/developing-today/code/actions/runs/50499546673) | `fleet-rust-tests` | `completed / success` | M1 `fleet-units` & CLI tests |
 | [`50503806892`](https://github.com/developing-today/code/actions/runs/50503806892) | `fleet-rust-tests` | `completed / success` | M2 `fleet-release` (3,456 passed, 0 failed) |
-| [`50505016920`](https://github.com/developing-today/code/actions/runs/50505016920) | `tofu-cloudflare` | `completed / success` | `tofu-cloudflare (production / validate)` green |
-| [`50505019139`](https://github.com/developing-today/code/actions/runs/50505019139) | `fleet-two-secret-proof` | `completed / success` (`blocked-hands`) | Anonymous HTTPS + digest check passed; artifact `17316696485`; waiting on H1/H2 secrets |
-| [`50505021487`](https://github.com/developing-today/code/actions/runs/50505021487) | `fleet-self-release` | **`in_progress`** | `bootstrap` succeeded; `build: fleet-static (89c26ff)` running |
-| [`50505023631`](https://github.com/developing-today/code/actions/runs/50505023631) | `workflow-lint` | `completed / failure` | Pre-existing issues on `fleet-hosted-kv-nonprod.yml` & `id-explorer-deploy.yml`; delivery/M4/M5 workflows clean |
-| [`50498741808`](https://github.com/developing-today/code/actions/runs/50498741808), [`50501034485`](https://github.com/developing-today/code/actions/runs/50501034485) | `workflow-lint` | `completed / failure` | Same pre-existing `fleet-hosted-kv-nonprod.yml` warnings; PR [#28228](https://github.com/developing-today/code/pull/28228) `fleet-delivery.yml` passed `actionlint` |
+| [`50505016920`](https://github.com/developing-today/code/actions/runs/50505016920) | `tofu-cloudflare` | `completed / success` | `tofu-cloudflare (production / validate)` green (OpenTofu v1.13.12) |
+| [`50505021487`](https://github.com/developing-today/code/actions/runs/50505021487) | `fleet-self-release` | `completed / failure` (build `success`) | Built `fleet-static (89c26ff)` artifact `17317603072` (`HAS_DEPLOY=true`, `HAS_RELEASE=true`); smoke caught `argv[0]` symlink |
+| [`50509186729`](https://github.com/developing-today/code/actions/runs/50509186729) | `fleet-self-release` | `completed / success` | Reused artifact `17317603072` (no rebuild, 2m18s); published `fleet-static-89c26ff` |
+| [`50509563946`](https://github.com/developing-today/code/actions/runs/50509563946) | `fleet-self-release` | `completed / success` | Bootstrapped from `fleet-static-89c26ff`; minted `fleet/v0.1.0-dev.1+...`, `repo/v0.1.0-dev.1+...`, `refs/fleet/ledger` (P8, X1, X12, X13) |
+| [`50509566464`](https://github.com/developing-today/code/actions/runs/50509566464) | `fleet-two-secret-proof` | `completed / success` (`blocked-hands`) | Anonymous HTTPS + digest + `argv[0]` symlink verified; waits on H1/H2 secrets |
+| [`50509569146`](https://github.com/developing-today/code/actions/runs/50509569146) | `fleet-delivery-tests` | `completed / success` | All 10 offline test suites green on `main` |
+| [`50510311929`](https://github.com/developing-today/code/actions/runs/50510311929) | `fleet-delivery` | `completed / failure` (expected X3 guard) | Refused non-`main` `production` `promote` in `gate` (exit 3), 0 build runners allocated |
+| [`50511286671`](https://github.com/developing-today/code/actions/runs/50511286671) | `fleet-delivery` | `completed / success` | `plan-only` end-to-end: `gate` (17s) → `bootstrap-fleet` (`fleet/v0.1.0-dev.1+...`, 16s) → `plan` (`refs/fleet/ledger`, 30s) → `record` (`timings.json`, `unclassified_jobs: []`, 15s); 0 build runners (X4, X8) |
+| [`50511397263`](https://github.com/developing-today/code/actions/runs/50511397263) | `fleet-delivery` | `completed / success` | Auto `push: main` no-op exit in `gate`: all downstream jobs skipped, 0 build runners (P1) |
 
 ### Linked issues (#28185–#28200)
 
-- **Closed:** [#28185](https://github.com/developing-today/code/issues/28185) (legacy tag grandfathering), [#28186](https://github.com/developing-today/code/issues/28186) (unit map & planner), [#28187](https://github.com/developing-today/code/issues/28187) (release ledger & serialization).
-- **Open:**
-  - [#28188](https://github.com/developing-today/code/issues/28188) Delivery orchestrator workflow (PR #28228)
-  - [#28189](https://github.com/developing-today/code/issues/28189) Event-driven coalesced wakeup + CI policy
-  - [#28190](https://github.com/developing-today/code/issues/28190) Delivery timing metrics (15-minute SLO)
-  - [#28191](https://github.com/developing-today/code/issues/28191) Two-secret bootstrap & clean-room proof (H1/H2)
-  - [#28192](https://github.com/developing-today/code/issues/28192) Binary-only release path (`mcpx`, `id-shells`, `generic-containers`, `id-launchpad`, `pm-console-android`)
-  - [#28193](https://github.com/developing-today/code/issues/28193) Workers family (a): shared-wrapper Workers
-  - [#28194](https://github.com/developing-today/code/issues/28194) Workers family (b): bespoke per-Worker workflows
-  - [#28195](https://github.com/developing-today/code/issues/28195) Workers family (c): unregistered live Workers
-  - [#28196](https://github.com/developing-today/code/issues/28196) Workers family (d): external/no-source Workers
-  - [#28197](https://github.com/developing-today/code/issues/28197) Workers family (e): baseline `last-released` records
-  - [#28198](https://github.com/developing-today/code/issues/28198) IaC under Fleet (`infra/cloudflare`, `porkbun-dns`, `pm-cloudflare`)
-  - [#28199](https://github.com/developing-today/code/issues/28199) Laptop-hosted targets (pull-based convergence)
-  - [#28200](https://github.com/developing-today/code/issues/28200) Delivery system docs & migration checklist (this PR)
+- **Closed (verified with evidence):**
+  - [#28185](https://github.com/developing-today/code/issues/28185) Legacy tag grandfathering (PR #28249, run `50503806892`)
+  - [#28186](https://github.com/developing-today/code/issues/28186) Unit map & planner (PR #28242, run `50499546673`)
+  - [#28187](https://github.com/developing-today/code/issues/28187) Release ledger & serialization (PR #28249, run `50503806892`, live `refs/fleet/ledger`)
+  - [#28188](https://github.com/developing-today/code/issues/28188) Delivery orchestrator workflow (PR #28228, PR #28277, run `50511286671`)
+  - [#28189](https://github.com/developing-today/code/issues/28189) Event-driven coalesced wakeup + CI policy (PR #28228, auto-push run `50511397263`)
+  - [#28190](https://github.com/developing-today/code/issues/28190) Delivery timing metrics (PR #28228, live `timings.json` from run `50511286671`)
+  - [#28193](https://github.com/developing-today/code/issues/28193) Workers family (a): shared-wrapper adapter (`delivery-worker-release.sh`, PR #28252)
+  - [#28200](https://github.com/developing-today/code/issues/28200) Delivery system docs & 60-unit checklist (PR #28251, PR #28259)
+- **Open (tooling merged; awaits operator secrets / live unit cutovers):**
+  - [#28191](https://github.com/developing-today/code/issues/28191) Two-secret bootstrap live proof (awaits H1 `BWS_ACCESS_TOKEN` & H2 `OP_SERVICE_ACCOUNT_TOKEN`)
+  - [#28192](https://github.com/developing-today/code/issues/28192) Binary-only unit cutovers (`mcpx`, `id-shells`, `generic-containers`, `id-launchpad`, `pm-console-android`)
+  - [#28194](https://github.com/developing-today/code/issues/28194) Workers family (b): bespoke per-Worker workflow cutovers
+  - [#28195](https://github.com/developing-today/code/issues/28195) Workers family (c): unregistered live Workers (`id-mail`, `bedside-and-away-backend`)
+  - [#28196](https://github.com/developing-today/code/issues/28196) Workers family (d): external/no-source Workers (import or retire)
+  - [#28197](https://github.com/developing-today/code/issues/28197) Workers family (e): baseline `last-released` records (required before flipping `FLEET_DELIVERY_AUTO_PROMOTE=true`)
+  - [#28198](https://github.com/developing-today/code/issues/28198) IaC live R2 state bucket + import + plan-empty apply (`infra/cloudflare`, `porkbun-dns`, `pm-cloudflare`)
+  - [#28199](https://github.com/developing-today/code/issues/28199) Laptop-hosted target pull convergence rollout (`scripts/laptop_converge.py` merged)
