@@ -361,3 +361,45 @@ expect {
         _ => Bool.False
     }
 }
+
+# Enumerate visible cell coordinates directly, without using another grid
+# crop or the SDK's clipping helpers as the expected-value oracle.
+clipped_window_matches_cells : I64, I64, I64, I64 -> Bool
+clipped_window_matches_cells = |x, y, width, height| {
+    columns = List.fold([0, 1, 2, 3], [], |found, column|
+        if column >= x and column < x + width { List.append(found, column) } else { found }
+    )
+    rows = List.fold([0, 1, 2], [], |found, row|
+        if row >= y and row < y + height { List.append(found, row) } else { found }
+    )
+    expected = List.fold(rows, [], |collected, row|
+        List.concat(collected, List.map(columns, |column| I64.to_u64_wrap(row * 4 + column)))
+    )
+    count = List.len(expected)
+    w = I64.to_u64_wrap(width)
+    h = I64.to_u64_wrap(height)
+    actual = DenseGrid.clipped_window_signed(copy_fixture, x, y, w, h, count)
+    if count == 0 {
+        match actual {
+            Err(Outside) => Bool.True
+            _ => Bool.False
+        }
+    } else {
+        match (actual, DenseGrid.clipped_window_signed(copy_fixture, x, y, w, h, count - 1)) {
+            (Ok(view), Err(OverCellBudget)) =>
+                DenseGrid.values(view.grid) == expected
+                and DenseGrid.dimensions(view.grid) == { columns: List.len(columns), rows: List.len(rows) }
+                and view.skip_columns == I64.to_u64_wrap((List.first(columns) ?? x) - x)
+                and view.skip_rows == I64.to_u64_wrap((List.first(rows) ?? y) - y)
+            _ => Bool.False
+        }
+    }
+}
+
+expect List.all([-3, -1, 0, 2, 3, 4], |x|
+    List.all([-3, -1, 0, 2, 3], |y|
+        List.all([1, 2, 4, 6], |w|
+            List.all([1, 2, 4], |h| clipped_window_matches_cells(x, y, w, h))
+        )
+    )
+)
