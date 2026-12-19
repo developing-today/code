@@ -4,6 +4,9 @@ This pure Roc package provides a seeded, non-monetary five-dice game.
 `Scorecard` manages categories and totals. `Turns` handles typed rolls,
 holds and scoring. `TurnsText` parses commands and renders a text view.
 Hosts can use the typed API for touch controls without copying the rules.
+Use `Scorecard.preview_totals` for open category previews that include the
+resulting total and any newly earned upper-section bonus; it does not fill
+a slot or rank future turns.
 
 From `pkgs/id`, find the public checkpoint helper and run the external
 package consumer using the pinned Roc compiler:
