@@ -673,7 +673,8 @@ function appendHistory(history,entry) {
 }
 
 function actorName(api) {
-  const id=api?.actor?.() ?? api?.me?.()?.id ?? api?.player?.()?.id ?? api?.user ?? 'local'
+  const player=typeof api?.player==='function' ? api.player() : api?.player
+  const id=api?.actor?.() ?? api?.me?.()?.id ?? player?.id ?? api?.user ?? 'local'
   return String(id || 'local').slice(0,64)
 }
 

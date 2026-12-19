@@ -727,3 +727,100 @@ test('oracle: CRT_PROPS desktop caption matches aria-label and steel wastebasket
   assert.match(src,/aria-label="Dark CRT on its cream desktop\. A loose plug lies beside a wall socket and a steel wastebasket\."/)
 })
 
+test('oracle: actorName regression (#28296) handles object and function api.player on real chess and checkers moves',t=>{
+  const oldDoc=Object.getOwnPropertyDescriptor(globalThis,'document')
+  const oldMM=Object.getOwnPropertyDescriptor(globalThis,'matchMedia')
+  t.after(()=>{
+    if(oldDoc)Object.defineProperty(globalThis,'document',oldDoc);else delete globalThis.document
+    if(oldMM)Object.defineProperty(globalThis,'matchMedia',oldMM);else delete globalThis.matchMedia
+  })
+  Object.defineProperty(globalThis,'matchMedia',{value:()=>({matches:true}),configurable:true})
+
+  const mountTable=(extraApi)=>{
+    const tiles=[]
+    const mkEl=tag=>({
+      tagName:tag.toUpperCase(),
+      attrs:new Map(),
+      dataset:{},
+      textContent:'',
+      className:'',
+      tabIndex:0,
+      children:[],
+      append(c){this.children.push(c);if(this===boardEl)tiles.push(c)},
+      setAttribute(k,v){this.attrs.set(k,String(v))},
+      getAttribute(k){return this.attrs.get(k)},
+      animate(){},
+      focus(){}
+    })
+    const boardEl=mkEl('div'), outputEl=mkEl('output'), flipBtn=mkEl('button'), resetBtn=mkEl('button')
+    const root={
+      innerHTML:'',className:'',
+      querySelector(s){
+        if(s==='.br-board')return boardEl
+        if(s==='output')return outputEl
+        if(s==='[data-flip]')return flipBtn
+        if(s==='[data-reset]')return resetBtn
+        return null
+      }
+    }
+    let createdRoot=false
+    Object.defineProperty(globalThis,'document',{
+      value:{createElement:tag=>tag==='div'&&!createdRoot?(createdRoot=true,root):mkEl(tag)},
+      configurable:true
+    })
+    let stored=null
+    const graphEvents=[]
+    backroom('chess',{
+      panel:()=>({append(){}}),
+      read:(_,f)=>stored??f,
+      write:(_,v)=>{stored=v;return true},
+      watch(){},
+      sound(){},
+      recordGraph:ev=>graphEvents.push(ev),
+      ...extraApi
+    })
+    const tileByCoord=coord=>tiles.find(tile=>tile.dataset.coord===coord)
+    return {tileByCoord,flipBtn,getStored:()=>stored,graphEvents}
+  }
+
+  const cases=[
+    {label:'object api.player (main.mjs shape)',api:{player:{id:'bob'}},expected:'bob'},
+    {label:'legacy function api.player',api:{player:()=>({id:'carol'})},expected:'carol'},
+    {label:'empty player.id falls back to local',api:{player:{id:''}},expected:'local'},
+    {label:'api.user fallback when no actor/me/player',api:{user:'dave'},expected:'dave'},
+    {label:'empty api falls back to local',api:{},expected:'local'},
+    {label:'null api.player falls back to local',api:{player:null},expected:'local'},
+    {label:'primitive api.player falls back to local',api:{player:'not-an-object'},expected:'local'},
+    {label:'long player.id truncates to 64 chars',api:{player:{id:'x'.repeat(80)}},expected:'x'.repeat(64)},
+    {label:'api.actor takes precedence over object api.player',api:{actor:()=>'alice',player:{id:'bob'}},expected:'alice'},
+    {label:'api.me takes precedence over object api.player',api:{me:()=>({id:'eve'}),player:{id:'bob'}},expected:'eve'},
+    {label:'function api.player returning null falls back to api.user',api:{player:()=>null,user:'frank'},expected:'frank'}
+  ]
+
+  for(const {label,api,expected} of cases){
+    const table=mountTable(api)
+    // Chess move e2 (52) -> e4 (36) reaches makeEntry('move','chess',[52,36]).
+    table.tileByCoord('e2').onclick()
+    table.tileByCoord('e4').onclick()
+    const afterChess=table.getStored()
+    assert.equal(afterChess.chess.turn,'b',label+' chess turn')
+    assert.equal(afterChess.history.at(-1).mode,'chess',label+' chess mode')
+    assert.equal(afterChess.history.at(-1).kind,'move',label+' chess kind')
+    assert.equal(afterChess.history.at(-1).actor,expected,label+' chess history actor')
+    assert.equal(table.graphEvents.at(-1).actor,expected,label+' chess graph actor')
+
+    // Flip to checkers and make legal move a3 (40) -> b4 (33).
+    table.flipBtn.onclick()
+    assert.equal(table.getStored().history.at(-1).kind,'flip',label+' flip kind')
+    assert.equal(table.getStored().history.at(-1).actor,expected,label+' flip actor')
+
+    table.tileByCoord('a3').onclick()
+    table.tileByCoord('b4').onclick()
+    const afterCheckers=table.getStored()
+    assert.equal(afterCheckers.checkers.turn,'b',label+' checkers turn')
+    assert.equal(afterCheckers.history.at(-1).mode,'checkers',label+' checkers mode')
+    assert.equal(afterCheckers.history.at(-1).kind,'move',label+' checkers kind')
+    assert.equal(afterCheckers.history.at(-1).actor,expected,label+' checkers history actor')
+    assert.equal(table.graphEvents.at(-1).actor,expected,label+' checkers graph actor')
+  }
+})
