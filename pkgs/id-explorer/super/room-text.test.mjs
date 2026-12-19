@@ -59,7 +59,7 @@ test('Text projection • nearby counts require explicit permission, matching ro
 })
 
 test('Text projection • no free text, identifiers, raw coordinates or command escapes, even at the edge of the warehouse',()=>{
-  const x=1088*2147483647,y=-896*2147483647,room='Warehouse'
+  const x=2176*2147483647,y=-1792*2147483647,room='Warehouse'
   const secret='\x1b[31m<script>DO NOT SHARE</script>\n\u202e'
   const cabinet=fixture('cabinet',x-40,y,{room,label:secret,game:{title:secret},station:{x,y}})
   const frame={room,player:{x,y,id:'self',name:secret},online:true,nearby:[cabinet],active:cabinet,

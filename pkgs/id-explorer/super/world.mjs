@@ -7,7 +7,8 @@ import {applyBatch,finishTurn,openScores,ownsTurn,snapshot,startTurn} from './sc
 import {floor,pitches,spawn as home} from './floor.mjs'
 import {chairAt} from './play.mjs'
 import {isDecor,serves,validDecor} from './events.mjs'
-import {trajectory} from './atmosphere.mjs'
+import {CHAT_CHANNELS,canHearMessage,parseChatChannel,trajectory} from './atmosphere.mjs'
+import {isDualTable} from './backroom.mjs'
 import {tableTransition} from './table-authority.mjs'
 import {
   address,changePlace,directory,evaluateAccess,friendsRoute,generate,hashPassword,
@@ -17,9 +18,14 @@ import {
   ACHIEVEMENT_CATALOG,signAchievementProof,verifyAchievementClaim,
 } from './avatars/achievements.mjs'
 import {isNpcId,isReservedServiceId,isValidRole} from './themes/roles.mjs'
+import {WAREHOUSE_W,WAREHOUSE_H,WAREHOUSE_HALF_W,ENTRY_IRIS_OFFSET} from './tube.mjs'
+
+export {CHAT_CHANNELS,canHearMessage,parseChatChannel}
+export const SPRINT_MAX_SPEED = 390
 
 // One official hotel. Route only /api/super/world to superRequest after session lookup.
 // Requires a SQLite-backed Durable Object binding named SUPER_WORLD.
+// SPEED=400 allows sustained tier-3 sprint (SPRINT_SPEED=380, <=390 px/s) while bounding movement traces.
 const LIMIT = 96, WINDOW = 65536, SPEED = 400
 const FRAME_MS = 5, ADAPTIVE_FRAME_MIN_MS = 5, FRAME_MIN_SOCKETS = 4
 const ACTIVE_MOVER_WINDOW_MS = 1500, ACTIVE_MOVER_THRESHOLD = 4
@@ -188,7 +194,7 @@ export function safe(s,n) {
 const size = s => new TextEncoder().encode(s).length
 const inside = (p,x1,y1,x2,y2) => p.x>=x1 && p.x<=x2 && p.y>=y1 && p.y<=y2
 const bounds = p => p && Number.isFinite(p.x) && Number.isFinite(p.y) && (
-  p.y<220 ? inside(p,-544,-896*(2**31),1088*(2**31),220) : inside(p,-1460,220,3072,5336))
+  p.y<220 ? inside(p,-WAREHOUSE_HALF_W,-WAREHOUSE_H*(2**31),WAREHOUSE_W*(2**31),220) : inside(p,-1460,220,3072,5336))
 function inRoom(p,key) {
   if(key==='arcade') return inside(p,-1472,208,-60,1852)
   if(key==='den') return inside(p,1888,208,3084,1312)
@@ -249,13 +255,13 @@ function parseInterest(raw) {
     if(!a||typeof a!=='object'||Array.isArray(a))return undefined
     if(Object.hasOwn(a,'r')){
       if(Object.keys(a).some(k=>k!=='x'&&k!=='y'&&k!=='r'))return undefined
-      if(![a.x,a.y,a.r].every(Number.isFinite)||Math.abs(a.x)>1088*(2**31)||Math.abs(a.y)>896*(2**31)||a.r<0||a.r>MAX_AOI_RADIUS)return undefined
+      if(![a.x,a.y,a.r].every(Number.isFinite)||Math.abs(a.x)>WAREHOUSE_W*(2**31)||Math.abs(a.y)>WAREHOUSE_H*(2**31)||a.r<0||a.r>MAX_AOI_RADIUS)return undefined
       out.aoi={x:a.x,y:a.y,r:a.r}
     }else{
       if(Object.keys(a).some(k=>k!=='x1'&&k!=='y1'&&k!=='x2'&&k!=='y2'))return undefined
       if(![a.x1,a.y1,a.x2,a.y2].every(Number.isFinite)||a.x2<a.x1||a.y2<a.y1||
         a.x2-a.x1>MAX_AOI_SPAN||a.y2-a.y1>MAX_AOI_SPAN||
-        Math.abs(a.x1)>1088*(2**31)||Math.abs(a.x2)>1088*(2**31)||Math.abs(a.y1)>896*(2**31)||Math.abs(a.y2)>896*(2**31))return undefined
+        Math.abs(a.x1)>WAREHOUSE_W*(2**31)||Math.abs(a.x2)>WAREHOUSE_W*(2**31)||Math.abs(a.y1)>WAREHOUSE_H*(2**31)||Math.abs(a.y2)>WAREHOUSE_H*(2**31))return undefined
       out.aoi={x1:a.x1,y1:a.y1,x2:a.x2,y2:a.y2}
     }
   }
@@ -273,6 +279,7 @@ function inAoi(pos,aoi){
 // Canonical room & coordinate metadata sourced directly from floor.mjs / events.mjs.
 const FIXTURE_META={
   arcade:{topic:'edit',rooms:['Arcade','Backroom','Atrium'],pos:{x:-764,y:1840},positions:[{x:-764,y:1840},{x:-72,y:1310},{x:-304,y:1880}]},
+  breakroom:{topic:'edit',rooms:['Arcade','Backroom'],pos:{x:-72,y:1310}},
   den:{topic:'edit',room:'Den',pos:{x:2430,y:1300}},
   pool:{topic:'edit',room:'Backroom',pos:{x:538,y:1310}},
   chess:{topic:'edit',room:'Backroom',pos:{x:550,y:1540}},
@@ -383,9 +390,20 @@ function balls(v) {
   return Array.isArray(v)&&v.length===16&&v.every(p=>p===null||
     (Array.isArray(p)&&p.length===2&&p.every(Number.isFinite)&&p[0]>=52&&p[0]<=628&&p[1]>=52&&p[1]<=328))
 }
+export function trimChessHistory(value,maxBytes=7500) {
+  if(!value||typeof value!=='object'||Array.isArray(value)||!Array.isArray(value.history))return value
+  let encoded=JSON.stringify(value)
+  if(size(encoded)<=maxBytes)return value
+  let history=value.history.slice()
+  while(history.length>0&&size(JSON.stringify({...value,history}))>maxBytes){
+    const drop=Math.max(1,Math.ceil(history.length*0.25))
+    history=history.slice(Math.min(drop,history.length))
+  }
+  return {...value,history}
+}
 function validFixture(k,v) {
   if(typeof k!=='string'||k.length>16||v==null) return false
-  if(/^(arcade|den|rails[12]|gate[12][wes])$/.test(k)) return typeof v==='boolean'
+  if(/^(arcade|den|breakroom|rails[12]|gate[12][wes])$/.test(k)) return typeof v==='boolean'
   if(isDecor(k))return validDecor(k,v)
   if(k==='music') return int(v,0,4)
   if(k==='tune') return typeof v==='string'&&(v===''||/^[.1-9]{16}$/.test(v))
@@ -400,11 +418,14 @@ function validFixture(k,v) {
     (v.id===undefined||(typeof v.id==='string'&&v.id.length<=80))&&
     balls(v.balls)&&(v.shot===undefined||(fields(v.shot,'from','angle','power')&&balls(v.shot.from)&&
     Number.isFinite(v.shot.angle)&&Number.isFinite(v.shot.power)))
-  if(k==='chess') return fields(v,'board','turn','rights','flipped','ep','last')&&
-    (v.last===undefined||(Array.isArray(v.last)&&v.last.length===2&&v.last.every(n=>int(n,0,63))))&&
-    typeof v.board==='string'&&/^[.KQRBNPkqrbnp]{64}$/.test(v.board)&&
-    v.board.split('K').length===2&&v.board.split('k').length===2&&['b','w'].includes(v.turn)&&
-    typeof v.rights==='string'&&/^K?Q?k?q?$/.test(v.rights)&&int(v.ep,-1,63)&&typeof v.flipped==='boolean'
+  if(k==='chess') {
+    if(fields(v,'mode','chess','checkers','history')&&isDualTable(v))return true
+    return fields(v,'board','turn','rights','flipped','ep','last')&&
+      (v.last===undefined||(Array.isArray(v.last)&&v.last.length===2&&v.last.every(n=>int(n,0,63))))&&
+      typeof v.board==='string'&&/^[.KQRBNPkqrbnp]{64}$/.test(v.board)&&
+      v.board.split('K').length===2&&v.board.split('k').length===2&&['b','w'].includes(v.turn)&&
+      typeof v.rights==='string'&&/^K?Q?k?q?$/.test(v.rights)&&int(v.ep,-1,63)&&typeof v.flipped==='boolean'
+  }
   if(/^ball[0-2]$/.test(k)) return fields(v,'x','y','z','vx','vy','vz','t','mask')&&
     bounds(v)&&Number.isFinite(v.z)&&v.z>=0&&v.z<=220&&
     [v.vx,v.vy,v.vz].every(n=>Number.isFinite(n)&&Math.abs(n)<=800)&&Number.isSafeInteger(v.t)&&
@@ -427,7 +448,7 @@ function station(s,walk) {
   if(!s||![s.x,s.y].every(n=>int(n,0,2147483647))||(s.x%4===3&&s.y%4===3)) return null
   const entry=!(s.x%4||s.y%4)
   if(walk&&!entry) return null
-  return {x:s.x*1088-(!walk&&entry?112:0),y:-s.y*896}
+  return {x:s.x*WAREHOUSE_W-(!walk&&entry?ENTRY_IRIS_OFFSET:0),y:-s.y*WAREHOUSE_H}
 }
 export function destination(p,t) {
   const from=station(t.source,!t.returning)
@@ -526,7 +547,11 @@ export function controls(read) {
     reachable,
     seat(actor,requested) {
       const o=chairAt(actor,chairs,requested)
-      return o&&reachable(actor,o)?{x:o.x,y:o.y}:null
+      if(!o||!reachable(actor,o))return null
+      const facing=requested?.facing
+      if(typeof facing==='string'&&['n','s','e','w'].includes(facing)&&(!o.facing||facing===o.facing))
+        return {x:o.x,y:o.y,facing}
+      return {x:o.x,y:o.y}
     },
     interaction(key,actor,value,previous,now) {
       if(/^ball[0-2]$/.test(key)) {
@@ -1845,37 +1870,52 @@ export class SuperWorld {
       return
     }
     if(m.type==='chat') {
-      const text=safe(m.text,240)
-      if(!text) return
-      if(this.safety.slow(p.id,text,now))
+      const rawText=safe(m.text,240)
+      if(!rawText) return
+      const parsed=parseChatChannel(rawText,m.channel)
+      if(!parsed.text) return
+      if(this.safety.slow(p.id,parsed.text,now))
         return send(ws,{type:'safety',notice:'Chat paused · wait or change the message'})
       const proof=crypto.randomUUID()
-      const seq=this.record(p.id,'chat',{text,proof,alias:p.name})
+      const seq=this.record(p.id,'chat',{text:rawText,proof,alias:p.name,...(parsed.explicit?{channel:parsed.channel}:{})})
       if(a.user===p.id&&roomName(p.x,p.y)==='Reception')this.issueAchievement(p.id,'reception_greeter',{worldProof:`chat:${seq}`,now})
       if(this._syncBadge(a,now))ws.serializeAttachment(a)
-      this.publish({type:'chat',player:presence(a),text,seq,proof},null,this.safety.excluded(p.id,now),{pos:p,topic:'chat'})
+      const excluded=new Set(this.safety.excluded(p.id,now))
+      if(parsed.channel!=='global'){
+        for(const s of this.ctx.getWebSockets()){
+          if(s.readyState!==1)continue
+          let oa
+          try{oa=s.deserializeAttachment()}catch{continue}
+          const listener=oa?.player
+          if(!listener||listener.id===p.id)continue
+          if(!canHearMessage(p,listener,parsed.channel,{room:roomName}))excluded.add(listener.id)
+        }
+      }
+      const packet={type:'chat',player:presence(a),text:rawText,seq,proof,...(parsed.explicit?{channel:parsed.channel}:{})}
+      this.publish(packet,null,excluded,{pos:p,topic:'chat'})
       return
     }
     if(m.type==='edit') {
       const k=m.key
       if(typeof k!=='string'||k.length>16||k in Object.prototype) return ws.close(1008,'key')
       const before=this.state[k]??{rev:0}
-      const switchEdit=typeof m.value==='boolean'
+      const incomingValue=k==='chess'&&isDualTable(m.value)?trimChessHistory(m.value,7500):m.value
+      const switchEdit=typeof incomingValue==='boolean'
       // Always use unfiltered people() for occupancy checks so interest filters cannot hide bodies!
       const people=switchEdit?[p,...this.people(ws)]:[]
-      const error=allowedEdit(k,m.value,m.rev,before.rev,people)||
-        (switchEdit&&this.controls.check(k,m.value,p,people))
+      const error=allowedEdit(k,incomingValue,m.rev,before.rev,people)||
+        (switchEdit&&this.controls.check(k,incomingValue,p,people))
       const editTag=a.syncState===1?{syncState:'live'}:{}
-      if(!error&&k==='rally'&&!rallyTurn(before.value,m.value,p.id,now))
+      if(!error&&k==='rally'&&!rallyTurn(before.value,incomingValue,p.id,now))
         return send(ws,{type:'edit',key:k,...before,...editTag,error:'Turn unavailable'})
       if(error) return send(ws,{type:'edit',key:k,...before,...editTag,error})
       if(a.trip) return send(ws,{type:'edit',key:k,...before,...editTag,error:'In transit'})
-      const checked=this.controls.interaction(k,p,m.value,before.value,now)
+      const checked=this.controls.interaction(k,p,incomingValue,before.value,now)
       if(checked.error) return send(ws,{type:'edit',key:k,...before,...editTag,error:checked.error})
       if(k==='pool'||k==='chess') {
         const value=tableTransition(k,before.value,checked.value)
         if(!value)return send(ws,{type:'edit',key:k,...before,...editTag,error:k==='chess'?'Illegal board update':'Illegal pool update'})
-        checked.value=value
+        checked.value=k==='chess'&&isDualTable(value)?trimChessHistory(value,7500):value
       }
       let best=null
       if(k==='rally') {
@@ -1975,7 +2015,7 @@ export class SuperWorld {
       this.save(ws,a,'trip',{phase:m.phase,x:p.x,y:p.y,trip:a.trip})
       if(finishedTrip&&a.user===p.id){
         this.issueAchievement(p.id,'tube_commuter',{worldProof:`${finishedTrip.x},${finishedTrip.y}`,now})
-        if(Math.max(Math.abs(finishedTrip.x)/1088,Math.abs(finishedTrip.y)/896)>100)
+        if(Math.max(Math.abs(finishedTrip.x)/WAREHOUSE_W,Math.abs(finishedTrip.y)/WAREHOUSE_H)>100)
           this.issueAchievement(p.id,'siberia_pioneer',{worldProof:`${finishedTrip.x},${finishedTrip.y}`,now})
       }
       return

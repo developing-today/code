@@ -721,7 +721,7 @@ export function runReplayWorker(payload, signal, WorkerClass = globalThis.Worker
 export async function replayReceiptStatus(bundle, deps, signal, peerPin = null) {
   const { header, frames, summary } = bundle;
   const receipt = summary?.receipt;
-  if (!receipt) return { message: "No signed receipt. Using the current ABI v1 replay host." };
+  if (!receipt) return { receiptChecked: false, message: "No signed receipt. Using the current ABI v1 replay host." };
   const { canonicalRunJson, sha256HexSync } = deps;
   if (receipt.appId !== header.appId || receipt.runId !== header.runId ||
       receipt.buildSha256 !== header.buildSha256 || receipt.validatorSha256 !== header.buildSha256 ||
@@ -738,24 +738,112 @@ export async function replayReceiptStatus(bundle, deps, signal, peerPin = null) 
   if (receipt.abi !== "id.roc-web-wasm/v1" || !/^[a-f0-9]{40}$/.test(receipt.revision)) {
     throw Error("Unsupported or missing runtime revision.");
   }
-  return { revision: receipt.revision,
+  return {
+    revision: receipt.revision,
+    validatorId: receipt.validatorId ?? receipt.validatorSha256,
+    mode: receipt.mode,
+    receiptChecked: true,
     message: (peerPin ? "Peer signature checked · claimed host " : "Signature checked against this host’s key · ") + receipt.issuer + " · " + receipt.mode +
       " · received " + new Date(receipt.receivedAt).toLocaleString() + " · score " + receipt.score +
-      " · runtime " + receipt.revision };
+      " · runtime " + receipt.revision,
+  };
 }
 
-function replayDetails({ header, frames, summary }) {
+export function classifyRunTrust(bundle, verification = null) {
+  const header = bundle?.header;
+  const frames = Array.isArray(bundle?.frames) ? bundle.frames : [];
+  const receipt = bundle?.summary?.receipt ?? null;
+  const offline = Boolean(header?.offline || verification?.offline || frames.some((f) => f.offline));
+  const receiptTrust = verification?.receiptTrust ?? null;
+  if (receiptTrust === "audited" || (bundle?.summary?.trust === "audited" && (!receipt || verification?.receiptChecked))) {
+    return { key: "audited", label: "Live server-verified (audited)", tone: "ok" };
+  }
+  if (receiptTrust === "verified" || (bundle?.summary?.trust === "verified" && (!receipt || verification?.receiptChecked))) {
+    return { key: "verified", label: "Server-replayed (verified)", tone: "ok" };
+  }
+  if (verification?.verified || verification?.status === "comparison") {
+    return { key: "client_simulated", label: "Client-simulated", tone: "ok" };
+  }
+  if (offline) {
+    return { key: "offline", label: "Offline / self-reported", tone: "warn" };
+  }
+  return { key: "self_reported", label: "Offline / self-reported", tone: "neutral" };
+}
+
+export function buildValidatorVersionOptions(bundle, extraVersions = []) {
+  const header = bundle?.header;
+  const receipt = bundle?.summary?.receipt;
+  const recordedId = receipt?.validatorId ?? receipt?.validatorSha256 ?? header?.buildSha256 ?? "";
+  const recordedRevision = typeof receipt?.revision === "string" && /^[0-9a-f]{40}$/.test(receipt.revision)
+    ? receipt.revision
+    : null;
+  const options = [];
+  const seen = new Set();
+  const push = (entry) => {
+    if (!entry || typeof entry.validatorId !== "string" || !entry.validatorId) return;
+    const rev = typeof entry.revision === "string" && /^[0-9a-f]{40}$/.test(entry.revision) ? entry.revision : null;
+    const source = entry.source || "archive";
+    const key = `${source}:${entry.validatorId}:${rev ?? ""}:${entry.packId ?? ""}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    options.push({
+      key,
+      source,
+      validatorId: entry.validatorId,
+      revision: rev,
+      packId: entry.packId ?? "",
+      label: entry.label || `${source} · ${entry.validatorId.slice(0, 8)}${rev ? " · rev " + rev.slice(0, 8) : ""}`,
+      isDefault: Boolean(entry.isDefault),
+    });
+  };
+  if (wasmDigest.test(recordedId)) {
+    push({
+      source: "original",
+      validatorId: recordedId,
+      revision: recordedRevision,
+      label: `Recorded original · ${recordedId.slice(0, 8)}${recordedRevision ? " · rev " + recordedRevision.slice(0, 8) : ""}`,
+      isDefault: true,
+    });
+  }
+  if (Array.isArray(extraVersions)) {
+    for (const v of extraVersions) {
+      if (v && typeof v === "object") {
+        push({
+          source: v.source === "graph" ? "graph" : (v.source === "artifact" ? "artifact" : "archive"),
+          validatorId: v.validatorId ?? v.validatorSha256 ?? v.digest ?? "",
+          revision: v.revision ?? null,
+          packId: v.packId ?? "",
+          label: v.label,
+        });
+      }
+    }
+  }
+  return options;
+}
+
+function replayDetails(bundle) {
+  const { header, frames, summary } = bundle;
   const elapsed = frames.reduce((total, frame) => total + (frame.dtMs || 0), 0);
-  return [
+  const receipt = summary?.receipt;
+  const lines = [
     header.appId + " · " + header.runId,
+    "Trust tier " + classifyRunTrust(bundle, null).label,
     "Recorded on device " + new Date(header.startedAt).toLocaleString(),
     "Build " + header.buildSha256,
-    "Original validator " + (summary?.receipt?.validatorSha256 ?? header.buildSha256),
-    "Recorded score " + (summary?.receipt?.score ?? summary?.score ?? "unavailable"),
-    "Mode " + (summary?.receipt?.gameMode ?? header.modeRoot ?? "unspecified"),
-    "Elapsed " + (summary?.receipt?.elapsedMs ?? elapsed) + " ms",
+    "Original validator " + (receipt?.validatorId ?? receipt?.validatorSha256 ?? header.buildSha256),
+    "Validator revision " + (receipt?.revision ?? "unpinned"),
+    "Recorded score " + (receipt?.score ?? summary?.score ?? "unavailable"),
+    "Mode " + (receipt?.gameMode ?? header.modeRoot ?? "unspecified"),
+    "Elapsed " + (receipt?.elapsedMs ?? elapsed) + " ms",
     "Settings " + JSON.stringify(header.settings),
-  ].join("\n");
+  ];
+  if (receipt?.mockedEffects) {
+    lines.push("Mocked effects " + (receipt.mockedEffectCount ?? "yes") +
+      (Array.isArray(receipt.mockedEffectStreams) && receipt.mockedEffectStreams.length
+        ? " (" + receipt.mockedEffectStreams.join(", ") + ")"
+        : ""));
+  }
+  return lines.join("\n");
 }
 
 let cachedDepsPromise;
@@ -982,6 +1070,8 @@ export function mountReplayPanel({
   getCreateGuest = null,
   getWasmBytes = null,
   getExpectedBuildSha256 = null,
+  validatorVersions = [],
+  getValidatorVersions = null,
   onReplayModeChange = null,
   onRenderReplayView = null,
   onBeforeClearCache = null,
@@ -1036,6 +1126,10 @@ export function mountReplayPanel({
 
   const picker = el(doc, "fieldset", "replay-validator");
   picker.append(el(doc, "legend", "", "Check replay locally"));
+  let versionOptions = [];
+  const versionSelect = el(doc, "select");
+  versionSelect.id = "replay-validator-version";
+  versionSelect.setAttribute("aria-label", "Validator version");
   const validator = el(doc, "select");
   validator.id = "replay-validator";
   validator.setAttribute("aria-label", "Validator source");
@@ -1064,6 +1158,34 @@ export function mountReplayPanel({
   wasmFile.id = "replay-validator-file";
   wasmFile.accept = ".wasm";
   wasmFile.setAttribute("aria-label", "Local validator Wasm file");
+  function syncVersionOptions(bundle, extra = null) {
+    const dynamic = extra ?? (typeof getValidatorVersions === "function" ? getValidatorVersions(bundle?.header) : validatorVersions);
+    versionOptions = buildValidatorVersionOptions(bundle, dynamic);
+    versionSelect.replaceChildren(
+      ...versionOptions.map((entry) => {
+        const opt = el(doc, "option", "", entry.label);
+        opt.value = entry.key;
+        return opt;
+      }),
+    );
+    const preferred = versionOptions.find((e) => e.isDefault) ?? versionOptions[0];
+    if (preferred) versionSelect.value = preferred.key;
+    versionSelect.hidden = versionOptions.length === 0;
+  }
+  versionSelect.onchange = () => {
+    const selected = versionOptions.find((e) => e.key === versionSelect.value);
+    if (!selected) return;
+    if (selected.isDefault || selected.source === "original") {
+      validator.value = "original";
+      digestInput.value = "";
+      packInput.value = "";
+    } else {
+      validator.value = selected.source;
+      digestInput.value = selected.validatorId;
+      packInput.value = selected.packId || "";
+    }
+    validator.onchange();
+  };
   validator.onchange = () => {
     digestInput.hidden = !["graph", "archive", "artifact"].includes(validator.value);
     packInput.hidden = !["graph", "artifact"].includes(validator.value);
@@ -1072,14 +1194,15 @@ export function mountReplayPanel({
     wasmFile.hidden = validator.value !== "file";
   };
   validator.onchange();
+  versionSelect.hidden = true;
   const provenance = el(doc, "details", "replay-provenance");
   const evidence = el(doc, "p");
   const receiptStatus = el(doc, "p");
   provenance.append(el(doc, "summary", "", "Run and validator details"), evidence, receiptStatus);
   const comparison = el(doc, "p", "replay-status");
   comparison.id = "replay-comparison";
-  picker.append(validator, digestInput, packInput, wasmFile,
-    el(doc, "small", "", "Choose a source and press Verify. Comparisons stay on this device and leave the receipt unchanged."));
+  picker.append(versionSelect, validator, digestInput, packInput, wasmFile,
+    el(doc, "small", "", "Choose a validator version or source and press Verify. Comparisons stay on this device and leave the receipt unchanged."));
   picker.hidden = !hosted;
 
   // Playback controls row
@@ -1240,6 +1363,9 @@ export function mountReplayPanel({
       cacheMeter.append(row);
     }
     cacheSummary.textContent = `Local Cache · ${formatBytes(m.totalCacheBytes)}`;
+    if (cacheStatus.textContent === "Checking local storage…") {
+      cacheStatus.textContent = `Measured ${formatBytes(m.totalCacheBytes)} across local run and activity caches.`;
+    }
     return m;
   }
 
@@ -1329,7 +1455,6 @@ export function mountReplayPanel({
     if (!bundle) return;
     const h = bundle.header;
     const frames = bundle.frames || [];
-    const offline = Boolean(h.offline || verification?.offline || frames.some((f) => f.offline));
     const assisted = Boolean(verification?.nextTickAssisted || frames.some((f) => f.kind === "tick" && f.mode === "next_tick"));
     const adjusted = Boolean(verification?.settingsChanged || verification?.restarted || frames.some((f) => f.kind === "setting" || f.kind === "restart"));
     const addBadge = (text, tone = "neutral") => {
@@ -1337,9 +1462,23 @@ export function mountReplayPanel({
       b.dataset.tone = tone;
       badges.append(b);
     };
-    if (verification?.verified) addBadge("Locally checked", "ok");
-    else if (verification?.status === "diverged") addBadge("Diverged", "warn");
-    else addBadge(offline ? "Offline *" : "Self-reported", offline ? "warn" : "neutral");
+    const trust = classifyRunTrust(bundle, verification);
+    if (verification?.status === "diverged") {
+      addBadge("Diverged", "warn");
+    } else if (trust.key === "client_simulated") {
+      addBadge("Locally checked · client-simulated", "ok");
+    } else {
+      addBadge(trust.key === "offline" ? trust.label + " *" : trust.label, trust.tone);
+    }
+    const mockedCount = verification?.mockedEffects?.paired ?? bundle.summary?.receipt?.mockedEffectCount ?? 0;
+    if (mockedCount > 0 || verification?.mockedEffects?.present || bundle.summary?.receipt?.mockedEffects) {
+      const sameTick = verification?.mockedEffects?.sameTick ?? bundle.summary?.receipt?.sameTickMockResponses;
+      addBadge(`Mocked effects (${mockedCount}${sameTick ? " · same-tick" : ""})`, "neutral");
+    }
+    const rev = verification?.validatorRevision ?? bundle.summary?.receipt?.revision;
+    if (typeof rev === "string" && /^[0-9a-f]{40}$/.test(rev)) {
+      addBadge("Validator " + rev.slice(0, 8), "neutral");
+    }
     addBadge(assisted ? "Next-tick assisted" : "Continuous");
     if (adjusted) addBadge("Settings/restarted", "warn");
     addBadge("Seed " + h.seed);
@@ -1431,12 +1570,14 @@ export function mountReplayPanel({
     evidence.textContent = replayDetails(bundle);
     receiptStatus.textContent = "";
     // Loading another run never reuses an alternative validator implicitly.
+    syncVersionOptions(bundle);
     validator.value = "original";
     wasmFile.value = digestInput.value = packInput.value = "";
     validator.onchange();
     const isolated = hosted && (getWasmBytes || !getCreateGuest);
     const simulate = async signal => {
       const source = validator.value;
+      const selectedEntry = versionOptions.find((e) => e.key === versionSelect.value) ?? null;
       const timeout = AbortSignal.any([signal, AbortSignal.timeout(15000)]);
       const proof = await replayReceiptStatus(bundle, resolvedDeps, timeout, peerPin);
       signal.throwIfAborted();
@@ -1447,9 +1588,30 @@ export function mountReplayPanel({
         computeWasmSha256: resolvedDeps.computeWasmSha256,
         signal: timeout,
       });
+      const isOriginalDigest = resolved.digest === bundle.header.buildSha256;
       const comparison = peerPin && compareRuntime && proof.revision;
-      const result = await runReplayWorker({ bundle, ...resolved }, signal, globalThis.Worker,
-        comparison ? null : proof.revision);
+      const selectedRevision = isOriginalDigest
+        ? (proof.revision ?? selectedEntry?.revision ?? null)
+        : (selectedEntry?.validatorId === resolved.digest ? selectedEntry.revision : null);
+      const workerRevision = comparison
+        ? null
+        : (isOriginalDigest ? proof.revision : selectedRevision);
+      const result = await runReplayWorker({
+        bundle,
+        ...resolved,
+        validatorRevision: workerRevision ?? selectedRevision ?? null,
+        validatorObjectId: resolved.digest,
+      }, signal, globalThis.Worker, workerRevision);
+      const receiptTrust = proof.receiptChecked
+        ? (proof.mode === "live" ? "audited" : "verified")
+        : null;
+      if (result.verification) {
+        result.verification = {
+          ...result.verification,
+          receiptChecked: Boolean(proof.receiptChecked),
+          receiptTrust: comparison ? null : receiptTrust,
+        };
+      }
       if (comparison && result.verification?.verified) {
         result.verification = { ...result.verification, verified: false, status: "comparison" };
         receiptStatus.textContent += " · compared with this player’s current runtime";
@@ -1476,7 +1638,9 @@ export function mountReplayPanel({
         if (state.verification) {
           const v = state.verification;
           comparison.textContent = v.digest ? [
-            (v.original ? "Original" : "Alternative") + " validator " + v.digest,
+            (v.original ? "Original" : "Alternative") + " validator " + (v.validatorObjectId || v.digest),
+            v.validatorRevision ? "Revision " + v.validatorRevision : "",
+            v.mockedEffects?.paired ? "Mocked effects " + v.mockedEffects.paired + (v.mockedEffects.sameTick ? " (same-tick)" : "") : "",
             v.score != null ? "Computed score " + v.score : "",
             v.expectedHash ? "Expected " + v.expectedHash + " · computed " + v.actualHash : "",
           ].filter(Boolean).join(" · ") : "";
@@ -1689,6 +1853,7 @@ export function mountReplayPanel({
     exitReplay,
     refreshRunList,
     refreshCacheMeter,
+    setValidatorVersions: (versions) => syncVersionOptions(activeViewerBundle, versions),
     getConsent: () => ({ ...consent }),
     isReplaying: () => inReplayMode,
   };

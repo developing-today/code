@@ -8,7 +8,7 @@ import { catalogDb } from "./catalog-db.mjs";
 import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
 import { routeRuns, serveRuns } from "../src/runs.mjs";
 import { leagueResponse } from "../src/league.mjs";
-import { advanceWitness, beginWitness, terminalPoints } from "../src/score-verifier.mjs";
+import { advanceWitness, beginWitness, inspectMockedEffects, terminalPoints, verifyScore } from "../src/score-verifier.mjs";
 
 const owner = "u-" + "a".repeat(64);
 const origin = "https://id.test";
@@ -240,4 +240,177 @@ test("Historical scores require a matching release and filter on signed server t
   assert.equal(reads, 1);
   for (const query of ["&since=1&until=0", "&revision=bad", "&build=bad", "&until=0.1", "&since=0&trust=all"])
     assert.ok(!(await board(query)).rows);
+});
+
+function buildMockEffectBricksWasmBytes(cap = "leaderboard.read", requestId = "r1") {
+  const uleb = n => { const out = []; let v = n >>> 0; do { let b = v & 0x7f; v >>>= 7; if (v) b |= 0x80; out.push(b); } while (v); return out; };
+  const sleb = n => { const out = []; let v = n | 0, more = true; while (more) { let b = v & 0x7f; v >>= 7; if ((v === 0 && !(b & 0x40)) || (v === -1 && (b & 0x40))) more = false; else b |= 0x80; out.push(b); } return out; };
+  const enc = s => Array.from(new TextEncoder().encode(s));
+  const wl = b => [...uleb(b.length), ...b];
+  const sec = (id, p) => [id, ...wl(p)];
+  const i32c = v => [0x41, ...sleb(v)];
+  const T = { i32: 0x7f, i64: 0x7e, void: 0x40 };
+  const segs = [];
+  let addr = 64;
+  const place = s => { const bytes = enc(s); const start = addr; segs.push({ start, bytes }); addr += bytes.length; return { start, len: bytes.length }; };
+  const sWantsPending = place(JSON.stringify({ subscribe: ["time.tick:50"], requests: [{ id: requestId, cap, args: { scope: "bricks" } }] }));
+  const sWantsIdle = place('{"subscribe":["time.tick:50"],"requests":[]}');
+  const sView = place('{"kind":"text","text":"mock-effect"}');
+  const sLayout = place("roc-layout");
+  const sRec = place(JSON.stringify(terminal));
+  const sSnap = place("M1:");
+  const types = [
+    [[], [T.i32]],
+    [[T.i32], [T.i32]],
+    [[T.i32, T.i32], []],
+    [[T.i64], [T.i32]],
+    [[T.i32, T.i32, T.i32, T.i32], [T.i32]],
+    [[T.i32, T.i64, T.i64], [T.i32]],
+    [[T.i32, T.i32], [T.i32]],
+  ];
+  const fnAbi = [0, ...i32c(1), 0x0b];
+  const fnAlloc = [1, 1, T.i32, ...i32c(16), 0x28, 2, 0, 0x21, 1, 0x02, T.void, 0x20, 1, ...i32c(4096), 0x4f, 0x0d, 0, ...i32c(4096), 0x21, 1, 0x0b,
+    ...i32c(16), 0x20, 1, 0x20, 0, 0x6a, ...i32c(7), 0x6a, ...i32c(-8), 0x71, 0x36, 2, 0, 0x20, 1, 0x0b];
+  const fnFree = [0, 0x0b];
+  const fnInit = [0, ...i32c(0), ...i32c(1), 0x36, 2, 0, ...i32c(4), 0x20, 0, 0xa7, ...i32c(0x0fffffff), 0x71, 0x36, 2, 0,
+    ...i32c(8), ...i32c(0), 0x36, 2, 0, ...i32c(16), ...i32c(4096), 0x36, 2, 0, ...i32c(1), 0x0b];
+  // web_update(model=0, seat=1, ptr=2, len=3) -> model; clears pending when seat===0
+  const fnUpdate = [1, 2, T.i32, // local 4 = i, local 5 = acc
+    ...i32c(4), 0x28, 2, 0, 0x21, 5,
+    ...i32c(0), 0x21, 4,
+    0x02, T.void, 0x03, T.void,
+    0x20, 4, 0x20, 3, 0x4f, 0x0d, 1,
+    0x20, 5, ...i32c(31), 0x6c, 0x20, 2, 0x20, 4, 0x6a, 0x2d, 0, 0, 0x73, 0x20, 1, 0x73, ...i32c(0x0fffffff), 0x71, 0x21, 5,
+    0x20, 4, ...i32c(1), 0x6a, 0x21, 4, 0x0c, 0,
+    0x0b, 0x0b,
+    ...i32c(4), 0x20, 5, 0x36, 2, 0,
+    ...i32c(8), ...i32c(8), 0x28, 2, 0, ...i32c(1), 0x6a, 0x36, 2, 0,
+    0x02, T.void, 0x20, 1, 0x0d, 0, ...i32c(0), ...i32c(0), 0x36, 2, 0, 0x0b,
+    0x20, 0, 0x0b];
+  const retStatic = s => [0, ...i32c(12), ...i32c(s.len), 0x36, 2, 0, ...i32c(s.start), 0x0b];
+  const fnWants = [0, 0x02, T.void, ...i32c(0), 0x28, 2, 0, 0x45, 0x0d, 0,
+    ...i32c(12), ...i32c(sWantsPending.len), 0x36, 2, 0, ...i32c(sWantsPending.start), 0x0f, 0x0b,
+    ...i32c(12), ...i32c(sWantsIdle.len), 0x36, 2, 0, ...i32c(sWantsIdle.start), 0x0b];
+  // web_snapshot -> "M1:" + ('0'+pending) + ('A'+(steps&15)) + 7 hex-alpha nibbles of acc
+  const snapOps = [0,
+    ...i32c(1024), ...i32c(sSnap.start), 0x2d, 0, 0, 0x3a, 0, 0,
+    ...i32c(1025), ...i32c(sSnap.start + 1), 0x2d, 0, 0, 0x3a, 0, 0,
+    ...i32c(1026), ...i32c(sSnap.start + 2), 0x2d, 0, 0, 0x3a, 0, 0,
+    ...i32c(1027), ...i32c(0), 0x28, 2, 0, ...i32c(48), 0x6a, 0x3a, 0, 0,
+    ...i32c(1028), ...i32c(8), 0x28, 2, 0, ...i32c(15), 0x71, ...i32c(65), 0x6a, 0x3a, 0, 0,
+    ...[0, 4, 8, 12, 16, 20, 24].flatMap((shift, i) => [
+      ...i32c(1029 + i), ...i32c(4), 0x28, 2, 0, ...i32c(shift), 0x76, ...i32c(15), 0x71, ...i32c(65), 0x6a, 0x3a, 0, 0,
+    ]),
+    ...i32c(12), ...i32c(12), 0x36, 2, 0, ...i32c(1024), 0x0b];
+  const fnRestore = [0, ...i32c(1), 0x0b];
+  const fnOutLen = [0, ...i32c(12), 0x28, 2, 0, 0x0b];
+  const fnErrPtr = [0, ...i32c(256), 0x0b];
+  const fnErrLen = [0, ...i32c(0), 0x0b];
+  const fnTypes = [0, 1, 2, 3, 4, 1, 5, 1, 1, 1, 6, 0, 0, 0];
+  const bodies = [fnAbi, fnAlloc, fnFree, fnInit, fnUpdate, retStatic(sView), retStatic(sLayout),
+    retStatic(sRec), fnWants, snapOps, fnRestore, fnOutLen, fnErrPtr, fnErrLen];
+  const exports = [
+    ["memory", 2, 0], ["web_abi_version", 0, 0], ["web_alloc", 0, 1], ["web_free", 0, 2],
+    ["web_init", 0, 3], ["web_update", 0, 4], ["web_view", 0, 5], ["web_layout", 0, 6],
+    ["web_records", 0, 7], ["web_wants", 0, 8], ["web_snapshot", 0, 9], ["web_restore", 0, 10],
+    ["web_out_len", 0, 11], ["web_error_ptr", 0, 12], ["web_error_len", 0, 13],
+  ];
+  return new Uint8Array([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...sec(1, [...uleb(types.length), ...types.flatMap(([p, r]) => [0x60, ...wl(p), ...wl(r)])]),
+    ...sec(3, [...uleb(fnTypes.length), ...fnTypes.flatMap(uleb)]),
+    ...sec(5, [1, 0, ...uleb(1)]),
+    ...sec(7, [...uleb(exports.length), ...exports.flatMap(([n, k, idx]) => [...wl(enc(n)), k, ...uleb(idx)])]),
+    ...sec(10, [...uleb(bodies.length), ...bodies.flatMap(wl)]),
+    ...sec(11, [...uleb(segs.length), ...segs.flatMap(s => [0, ...i32c(s.start), 0x0b, ...wl(s.bytes)])]),
+  ]);
+}
+
+test("Oracle: pure-mocked paired checkpoint/host_event transcripts verify synchronously with zero side effects and pinned validatorId/revision", async t => {
+  const mockBytes = buildMockEffectBricksWasmBytes("leaderboard.read", "r1");
+  const mockSha = sha256HexSync(mockBytes);
+  const mockModule = new WebAssembly.Module(mockBytes);
+  assert.deepEqual(WebAssembly.Module.imports(mockModule), []);
+  const mockRelease = {
+    module: mockModule,
+    buildSha256: mockSha,
+    validatorSha256: mockSha,
+    validatorId: mockSha,
+    revision: "c".repeat(40),
+    abi: "id.roc-web-wasm/v1",
+  };
+  let now = 1000;
+  const session = new RunSession({
+    runId: "mock-effect-run", appId: "bricks", appVersion: "1", seed: 7n,
+    settings: { appVersion: "1" }, buildSha256: mockSha, modeRoot: "player",
+    startedAt: 1000, offline: true, clock: () => now,
+    participants: [{ seat: 1, playerId: "local" }],
+    guest: await WebWasmApp.fromModule(mockModule, 7n, { buildSha256: mockSha }),
+    consent: { publicGraph: true, privateArchive: true },
+  });
+  session.start();
+  now = 1050;
+  const [req] = session.issueEffects(r => r.cap === "leaderboard.read");
+  req.resolve({ rows: [{ player: "p1", score: 30 }] });
+  now = 1100;
+  session.end({ nowMs: 1100 });
+  const { header, frames } = session.exportBundle();
+  delete frames.at(-1).payload.app_result;
+
+  const { privateKey } = generateKeyPairSync("ed25519");
+  const deny = () => { throw new Error("side effect forbidden during replay"); };
+  const spies = [
+    t.mock.method(globalThis, "fetch", deny),
+    t.mock.method(globalThis, "setTimeout", deny),
+  ];
+  const { statusCode, result } = await verifyScore(
+    { header, frames },
+    {
+      RUN_VALIDATORS: { bricks: mockRelease },
+      RUN_ISSUER: origin,
+      signRunReceipt: async text => ({
+        algorithm: "Ed25519",
+        keyId: "b".repeat(64),
+        signature: sign(null, Buffer.from("id.run.receipt/v1\n" + text), privateKey).toString("hex"),
+      }),
+    },
+    { owner, witness: null, receivedAt: 1200 },
+  );
+  for (const spy of spies) {
+    spy.mock.restore();
+    assert.equal(spy.mock.callCount(), 0);
+  }
+  assert.equal(statusCode, 200);
+  assert.equal(result.verified, true, JSON.stringify(result));
+  assert.equal(result.score, 30);
+  assert.equal(result.mockedEffects, true);
+  assert.equal(result.mockedEffectCount, 1);
+  assert.deepEqual(result.mockedEffectStreams, ["leaderboard.read"]);
+  assert.equal(result.sameTickMockResponses, true);
+  assert.equal(result.allSameLogicalTick, true);
+  assert.equal(result.validatorId, mockSha);
+  assert.equal(result.revision, "c".repeat(40));
+  assert.equal(result.receipt.mockedEffects, true);
+  assert.equal(result.receipt.mockedEffectCount, 1);
+  assert.equal(result.receipt.validatorId, mockSha);
+  assert.equal(result.receipt.revision, "c".repeat(40));
+  assert.equal(inspectMockedEffects(frames).ok, true);
+
+  // Fail closed on unpaired, tampered, undeclared, live-only, and bootstrap effects
+  const mutations = [
+    fs => fs.filter(f => f.kind !== "host_event").map((f, i) => ({ ...f, seq: i + 1 })), // unpaired issue
+    fs => fs.filter(f => f.kind !== "checkpoint").map((f, i) => ({ ...f, seq: i + 1 })), // unpaired completion
+    fs => { fs[2].payload.effect.stream = "chat.say"; return fs; }, // stream mismatch
+    fs => { fs[2].payload.event.cap = "schedule"; return fs; }, // live-only non-result event
+    fs => { fs[2].payload.event.ok = false; return fs; }, // ok mismatch vs op=resolve
+    fs => { delete fs[2].payload.effect; return fs; }, // missing effect mark
+    fs => { fs[0].payload.bootstrap = [{ hostEvent: { cap: "result", id: "r1", ok: true, value: {} } }]; return fs; }, // bootstrap hostEvent
+    fs => { fs[1].payload.extra = true; return fs; }, // undeclared checkpoint field
+  ];
+  for (const mutate of mutations) {
+    const badFrames = mutate(structuredClone(frames));
+    const bad = await verifyScore({ header, frames: badFrames }, { RUN_VALIDATORS: { bricks: mockRelease } });
+    assert.equal(bad.result.status, "ineligible_practice", JSON.stringify(bad));
+    assert.equal(bad.result.verified, false);
+  }
 });

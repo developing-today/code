@@ -1,6 +1,20 @@
 // One owner per optional room. The default route always targets the hotel.
-import { isStreamerMode, maskId, maskName } from "../store/account.mjs"
-export { isStreamerMode, maskId, maskName }
+// Keep Streamer Mode masking self-contained so Super's unpersonalized offline
+// shell never pulls store/account.mjs auth/linking code into sw.mjs.
+const STREAMER_MODE_KEY='id.streamerMode'
+export function isStreamerMode(){
+  try{
+    const raw=localStorage.getItem(STREAMER_MODE_KEY)
+    return raw==='1'||raw==='true'
+  }catch{return false}
+}
+export function maskId(id){
+  if(typeof id!=='string'||!id)return '••••'
+  return '••••'+id.slice(-4)
+}
+export function maskName(_name,id=''){
+  return id?'Streamer · '+maskId(id):'Streamer'
+}
 
 export const OBSCURED_INSTANCE_PLACEHOLDER='••••••••'
 export function generateObscuredInstanceName(bytes=null){

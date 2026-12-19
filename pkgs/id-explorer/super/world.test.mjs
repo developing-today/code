@@ -100,7 +100,7 @@ test('kick oracle • real pitch and trajectory required, canonical time and rai
   assert.ok(check({x:0,y:177},north,north).value)
   assert.ok(check(spawn,north,north).error)
   assert.ok(check({x:0,y:177},north,kick).error)
-  assert.ok(allowedEdit('ball0',{...north,x:-999},0,0,[]))
+  assert.ok(allowedEdit('ball0',{...north,x:-1999},0,0,[]))
 })
 
 test('warehouse address oracle • 4×4 district rules and source proximity agree both ways',()=>{
@@ -108,8 +108,8 @@ test('warehouse address oracle • 4×4 district rules and source proximity agre
   for(let x=0;x<10;x++) for(let y=0;y<10;y++){
     const target={x,y},out=destination(home,{source:home,target})
     if(x%4===3&&y%4===3) {assert.equal(out,null);continue}
-    assert.equal(out.x,x*1088-(x%4||y%4?0:112))
-    assert.equal(out.y,-y*896)
+    assert.equal(out.x,x*2176-(x%4||y%4?0:112))
+    assert.equal(out.y,-y*1792)
     assert.equal(destination(out,{source:target,target:home,returning:true}).x,0)
     assert.equal(destination({...out,y:out.y+310},{source:target,target:home,returning:true}),null)
   }
@@ -194,7 +194,7 @@ test('SQLite recovery oracle • two visitors, one revision, chat, restart, stal
   assert.equal(c.packets.at(-1).player.trip,undefined)
   await post(rider,{type:'trip',phase:'start',source,target,returning:false})
   const event=c.packets.at(-1)
-  assert.deepEqual(event.player.trip,[clock,0,0,101*1088,-2*896,0])
+  assert.deepEqual(event.player.trip,[clock,0,0,101*2176,-2*1792,0])
   assert.equal(event.at,clock)
   assert.ok(JSON.stringify(event.player.trip).length<100)
   assert.equal(rider.packets.at(-1).x,0)
@@ -206,14 +206,14 @@ test('SQLite recovery oracle • two visitors, one revision, chat, restart, stal
   assert.equal(late.at-event.at,2000)
   clock+=4000
   await post(rider,{type:'trip',phase:'finish'})
-  assert.equal(rider.packets.at(-1).x,101*1088)
+  assert.equal(rider.packets.at(-1).x,101*2176)
   assert.equal(c.packets.at(-1).player.trip,undefined)
-  assert.equal(c.packets.at(-1).player.y,-2*896)
+  assert.equal(c.packets.at(-1).player.y,-2*1792)
   await post(rider,{type:'trip',phase:'start',source:target,target:source,returning:true})
   assert.equal(c.packets.at(-1).player.trip[5],1)
   await post(rider,{type:'trip',phase:'cancel'})
   assert.equal(c.packets.at(-1).player.trip,undefined)
-  assert.equal(c.packets.at(-1).player.x,101*1088)
+  assert.equal(c.packets.at(-1).player.x,101*2176)
   const log=sql.exec("SELECT payload FROM events WHERE kind='trip' ORDER BY seq").map(row=>JSON.parse(row.payload))
   assert.deepEqual(log.map(e=>e.phase),['start','finish','start','cancel'])
   assert.deepEqual(log[0].trip,event.player.trip)
@@ -542,9 +542,9 @@ test('browser transport oracle • cached peers, observer teardown, offline trac
   ws.receive({type:'ack',...last})
   assert.equal(sync.validating(),false)
   assert.equal(sync.online(),true)
-  ws.receive({type:'pose',at:20000,player:{id:'other',x:0,y:0,trip:[18000,0,0,1088,0,0]}})
+  ws.receive({type:'pose',at:20000,player:{id:'other',x:0,y:0,trip:[18000,0,0,2176,0,0]}})
   const passenger=sync.people()[0]
-  assert.ok(passenger.x>0&&passenger.x<1088)
+  assert.ok(passenger.x>0&&passenger.x<2176)
   assert.ok(passenger.ride.t>=2)
   navigator.onLine=false
   browser.dispatchEvent(new Event('offline'))
@@ -1597,5 +1597,69 @@ test('solid furniture obstacleMap & occluderMap oracle (#28236) • WS pose reje
   clock+=500
   await world.webSocketMessage(cWs,JSON.stringify({type:'pose',points:[{x:chair.x,y:chair.y,n:1,ms:500}]}))
   assert.equal(cWs.packets.slice(cBefore).some(m=>m.type==='recover'),false,'chair WS pose must be accepted')
+})
+
+test('Wave 2A oracle (#28270) • breakroom shutter, dual chess + history trim, sprint speed (<=390), and directional chat channels',async t=>{
+  // 1. breakroom boolean fixture accepted; malformed breakroom rejected
+  assert.equal(allowedEdit('breakroom',true,0,0,[]),'')
+  assert.equal(allowedEdit('breakroom',false,0,0,[]),'')
+  assert.ok(allowedEdit('breakroom','open',0,0,[]))
+
+  // 2. sprint speed <= 390 px/s validates cleanly; extreme teleport fails
+  const start={x:-550,y:2950,n:0}
+  const sprintTrace=[
+    {x:-550+380*0.2,y:2950,n:1,ms:200},
+    {x:-550+380*0.4,y:2950,n:2,ms:200},
+  ]
+  assert.ok(validateTrace(start,sprintTrace,400))
+  assert.equal(validateTrace(start,[{x:-550+500*0.2,y:2950,n:1,ms:200}],200),null)
+
+  // 3. dual chess/checkers accepted and oversized history trimmed cleanly
+  const {tableStart}=await import('./backroom.mjs')
+  const {trimChessHistory}=await import('./world.mjs')
+  const dual=tableStart()
+  assert.equal(allowedEdit('chess',dual,0,0,[]),'')
+  const huge={...dual,history:Array.from({length:180},(_,i)=>({actor:'u-'+'a'.repeat(32),at:1700000000000+i,kind:'move',mode:'chess',move:[i%64,(i+1)%64]}))}
+  const trimmed=trimChessHistory(huge,7500)
+  assert.ok(new TextEncoder().encode(JSON.stringify(trimmed)).length<=7500)
+  assert.equal(allowedEdit('chess',trimmed,0,0,[]),'')
+
+  // 4. Server directional chat scoping (whisper/say/yell/room/global)
+  const sqlite=await import('node:sqlite').catch(()=>null)
+  if(!sqlite)return t.skip('Requires built-in SQLite')
+  const db=new sqlite.DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  const sql={exec:(q,...args)=>db.prepare(q).all(...args)}
+  const peers=[]
+  const world=new SuperWorld({storage:{sql,transactionSync:fn=>fn()},getWebSockets:()=>peers})
+  const makeSock=()=>{
+    let att={user:null,at:Date.now(),tokens:35}
+    const ws={readyState:1,packets:[],send:s=>ws.packets.push(JSON.parse(s)),
+      serializeAttachment:a=>{att=structuredClone(a)},deserializeAttachment:()=>structuredClone(att)}
+    peers.push(ws)
+    return ws
+  }
+  const speaker=makeSock(), nearFront=makeSock(), farEast=makeSock()
+  await world.webSocketMessage(speaker,JSON.stringify({type:'hi',key:'1'.repeat(36)}))
+  await world.webSocketMessage(nearFront,JSON.stringify({type:'hi',key:'2'.repeat(36)}))
+  await world.webSocketMessage(farEast,JSON.stringify({type:'hi',key:'3'.repeat(36)}))
+  // Place nearFront 100px east (within whisper 140), farEast 700px east (yell only, not say/whisper).
+  const spId=speaker.packets[0].player.id, nfId=nearFront.packets[0].player.id, feId=farEast.packets[0].player.id
+  sql.exec('UPDATE anchors SET x=-550,y=2950 WHERE id=?',spId)
+  const updatePos=(ws,x,y,face=1)=>{
+    const att=ws.deserializeAttachment()
+    att.player.x=x;att.player.y=y;att.player.face=face
+    ws.serializeAttachment(att)
+  }
+  updatePos(speaker,-550,2950,1)
+  updatePos(nearFront,-450,2950,1)
+  updatePos(farEast,150,2950,1)
+  await world.webSocketMessage(speaker,JSON.stringify({type:'chat',text:'/w secret'}))
+  assert.ok(nearFront.packets.some(m=>m.type==='chat'&&m.channel==='whisper'&&m.text==='/w secret'))
+  assert.equal(farEast.packets.some(m=>m.type==='chat'&&m.text==='/w secret'),false)
+  sql.exec("UPDATE events SET at=at-1500 WHERE kind='chat'")
+  await world.webSocketMessage(speaker,JSON.stringify({type:'chat',text:'/y hey far'}))
+  assert.ok(farEast.packets.some(m=>m.type==='chat'&&m.channel==='yell'&&m.text==='/y hey far'))
+  assert.ok(spId&&nfId&&feId)
 })
 
