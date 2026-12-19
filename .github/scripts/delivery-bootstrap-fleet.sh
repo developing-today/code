@@ -366,18 +366,22 @@ SIDECAR_NAME="${ASSET_NAME}.sha256"
 # Helper: download and verify a specific GitHub Release tag (never draft).
 fetch_release_tag() {
   local tag="$1"
-  local rel_json
-  rel_json="$("$GH_BIN" api "repos/${REPO}/releases/tags/${tag}")" || {
+  local tag_enc rel_file
+  tag_enc="$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe="/"))' "$tag")"
+  rel_file="$(mktemp)"
+  "$GH_BIN" api "repos/${REPO}/releases/tags/${tag_enc}" >"$rel_file" || {
+    rm -f "$rel_file"
     printf 'delivery-bootstrap-fleet: release not found: %s\n' "$tag" >&2
     exit 4
   }
 
   local parsed
   parsed="$(
-    ASSET_NAME="$ASSET_NAME" SIDECAR_NAME="$SIDECAR_NAME" REL_JSON="$rel_json" \
+    ASSET_NAME="$ASSET_NAME" SIDECAR_NAME="$SIDECAR_NAME" REL_FILE="$rel_file" \
       python3 - <<'PY'
 import json, os, sys
-data = json.loads(os.environ["REL_JSON"])
+with open(os.environ["REL_FILE"], "r", encoding="utf-8") as fh:
+    data = json.load(fh)
 if data.get("draft"):
     print("DRAFT", file=sys.stderr)
     sys.exit(3)
@@ -438,17 +442,20 @@ PY
 }
 
 resolve_latest_verified_tag() {
-  local releases_json
-  releases_json="$("$GH_BIN" api "repos/${REPO}/releases?per_page=100")" || {
+  local releases_file
+  releases_file="$(mktemp)"
+  "$GH_BIN" api "repos/${REPO}/releases?per_page=100" >"$releases_file" || {
+    rm -f "$releases_file"
     printf 'delivery-bootstrap-fleet: failed to list releases for %s\n' "$REPO" >&2
     exit 4
   }
   local tag
   tag="$(
-    ASSET_NAME="$ASSET_NAME" SIDECAR_NAME="$SIDECAR_NAME" RELEASES_JSON="$releases_json" \
+    ASSET_NAME="$ASSET_NAME" SIDECAR_NAME="$SIDECAR_NAME" RELEASES_FILE="$releases_file" \
       python3 - <<'PY'
 import json, os, sys
-items = json.loads(os.environ["RELEASES_JSON"])
+with open(os.environ["RELEASES_FILE"], "r", encoding="utf-8") as fh:
+    items = json.load(fh)
 asset_name = os.environ["ASSET_NAME"]
 sidecar_name = os.environ["SIDECAR_NAME"]
 
