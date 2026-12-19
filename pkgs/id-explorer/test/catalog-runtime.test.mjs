@@ -44,4 +44,7 @@ test("guest oracle: seed reset separates live state from a real recovery", () =>
     assert.throws(() => checkGuest({...app,wantsRaw: () => raw}), /invalid host/);
   }
   assert.throws(() => checkGuest({...app,restore: () => {}}), /restoring/);
+  seed = 1n;
+  checkGuest({...app, snapshot: () => "", restore: () => { seed = 3n; }});
+  assert.throws(() => checkGuest({...app, snapshot: () => null}), /invalid snapshot/);
 });
