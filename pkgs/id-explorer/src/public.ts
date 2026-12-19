@@ -6,7 +6,7 @@ import { progressPath, progressInternal, routeProgress, serveProgress } from "./
 import { routeSaves, savePath, saveInternal, serveSaves, sweepSaves } from "./save-objects.mjs";
 import { runsInternal, runsPath, routeRuns, serveRuns, sweepRuns } from "./runs.mjs";
 import { sessionPath, saveActor, saveSession } from "./save-session.mjs";
-import { evidencePath, evidenceResponse, keysPath } from "./run-evidence.mjs";
+import { evidencePath, evidenceResponse, keysPath, runEnvironment, type runServices } from "./run-evidence.mjs";
 import { leagueResponse } from "./league.mjs";
 import { gardenResponse, gardenShard } from "./garden.mjs";
 import { routeRealm, serveRealm } from "./realms.mjs";
@@ -51,6 +51,8 @@ interface Env {
   GRAPH_BLOBS: R2Bucket;
   STARTER: Fetcher;
   VERSION?: string;
+  RUN_ISSUER_ORIGIN?: string;
+  RUN_SERVICES?: ReturnType<typeof runServices>;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_ANDROID_CLIENT_ID?: string;
   SUPER_JOBS?: QueueLike;
@@ -137,13 +139,9 @@ function r2TimingSafeEqual(a: Uint8Array, b: Uint8Array): boolean {
 }
 
 async function r2HmacSha256(secret: string, message: string): Promise<Uint8Array> {
-  const key = await crypto.subtle.importKey(
-    "raw",
-    r2Utf8.encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
+  const key = await crypto.subtle.importKey("raw", r2Utf8.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, [
+    "sign",
+  ]);
   return new Uint8Array(await crypto.subtle.sign("HMAC", key, r2Utf8.encode(message)));
 }
 
@@ -183,7 +181,11 @@ function normalizeCdnBaseUrl(raw: string | undefined | null): string | null {
   if (raw === undefined || raw === null || String(raw).trim() === "") return null;
   const trimmed = String(raw).trim();
   if (/[\u0000-\u001f\u007f\\]/.test(trimmed) || trimmed.includes("?") || trimmed.includes("#")) {
-    throw r2Error(500, "invalid_cdn_base_url", "ASSET_CDN_BASE_URL must not contain query, fragment, backslash, or control characters.");
+    throw r2Error(
+      500,
+      "invalid_cdn_base_url",
+      "ASSET_CDN_BASE_URL must not contain query, fragment, backslash, or control characters.",
+    );
   }
   let parsed: URL;
   try {
@@ -261,7 +263,13 @@ export async function mintSignedR2Url(opts: {
   const secret = opts.secret;
   const { kind, key } = validateR2ObjectKey(opts.kind, opts.key);
   const ttlRaw = opts.ttlSeconds === undefined ? 300 : opts.ttlSeconds;
-  if (typeof ttlRaw !== "number" || !Number.isFinite(ttlRaw) || !Number.isInteger(ttlRaw) || ttlRaw < 1 || ttlRaw > R2_SIGNED_MAX_TTL_SECONDS) {
+  if (
+    typeof ttlRaw !== "number" ||
+    !Number.isFinite(ttlRaw) ||
+    !Number.isInteger(ttlRaw) ||
+    ttlRaw < 1 ||
+    ttlRaw > R2_SIGNED_MAX_TTL_SECONDS
+  ) {
     throw r2Error(400, "invalid_ttl", `ttlSeconds must be an integer between 1 and ${R2_SIGNED_MAX_TTL_SECONDS}.`);
   }
   const nowRaw = opts.nowSeconds === undefined ? Math.floor(Date.now() / 1000) : opts.nowSeconds;
@@ -477,11 +485,11 @@ export class PublicLaunchpad {
     closeReader(socket);
   }
   async fetch(request: Request) {
-    const path = new URL(request.url).pathname;
+    const { pathname: path, origin } = new URL(request.url);
     if (path === keysPath || path.startsWith(evidencePath))
       return evidenceResponse(
         request,
-        this.env,
+        runEnvironment(this.env, origin),
         request.method === "PUT" ? await this.accounts.actor(request) : null,
         (id: string) => this.admitGraph("evidence:" + id, 6),
       );
@@ -539,7 +547,7 @@ export class PublicLaunchpad {
     if (path === runsPath || path.startsWith(runsPath + "/"))
       return routeRuns(
         request,
-        this.env,
+        runEnvironment(this.env, origin),
         await this.accounts.actor(request),
         (id: string, max?: number) => this.admitGraph(id, max),
         { liveModule: this.liveModule, realmModule: this.realmModule, gardenModule: this.gardenModule },
@@ -560,7 +568,7 @@ export class PublicLaunchpad {
         this.state.storage,
         await this.accounts.actor(request),
         (id: string) => this.admitGraph("league:" + id),
-        this.env,
+        runEnvironment(this.env, origin),
       );
     }
     if (path === "/try/store/auth") return this.accounts.handle(request);
@@ -724,9 +732,8 @@ export default {
         );
       }
       const isHead = request.method === "HEAD";
-      const obj = isHead && typeof bucket.head === "function"
-        ? await bucket.head(verified.key)
-        : await bucket.get(verified.key);
+      const obj =
+        isHead && typeof bucket.head === "function" ? await bucket.head(verified.key) : await bucket.get(verified.key);
       if (!obj || (!isHead && !("body" in obj && obj.body))) {
         return Response.json(
           { error: "not_found" },
@@ -835,7 +842,9 @@ export default {
         if (value) headers.set(key, value);
       }
       if (
-        (url.pathname === runsPath || url.pathname.startsWith(runsPath + "/") || url.pathname.startsWith(evidencePath)) &&
+        (url.pathname === runsPath ||
+          url.pathname.startsWith(runsPath + "/") ||
+          url.pathname.startsWith(evidencePath)) &&
         request.headers.has("x-id-viewer")
       ) {
         headers.set("x-id-viewer", request.headers.get("x-id-viewer")!);
@@ -1223,7 +1232,12 @@ export default {
   // (liveModule/realmModule/gardenModule) are absent here; WASM replay_audit jobs fall
   // back honestly to verified: false / unverified_wasm_worker_limit unless supplied.
   // Likewise gc target "all" reports saves/runs/packages as skipped without DO state.
-  async queue(batch: { messages: Array<{ body: unknown; attempts?: number; ack(): void; retry(opts?: { delaySeconds?: number }): void }> }, env: Env): Promise<void> {
+  async queue(
+    batch: {
+      messages: Array<{ body: unknown; attempts?: number; ack(): void; retry(opts?: { delaySeconds?: number }): void }>;
+    },
+    env: Env,
+  ): Promise<void> {
     const handlers = createDefaultQueueHandlers(env, {
       notifyActors: notifyPrivateActors,
       verifyRun: verifyServerRun,

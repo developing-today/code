@@ -1,0 +1,198 @@
+// Release integration. Run from pkgs/id-explorer with built/try from a
+// digest-checked release, Node 24, Playwright Chromium and playwright-core.
+// All account keys, R2 buckets, Durable Objects and D1 ledgers are ephemeral.
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { basename, resolve } from "node:path";
+import { createRequire } from "node:module";
+import test from "node:test";
+import { build } from "esbuild";
+import { chromium } from "playwright-core";
+import { canonicalRunJson, sha256HexSync } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
+import { origin, signIn } from "./launchpad-fixture.mjs";
+
+const require = createRequire(import.meta.url);
+const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
+const revision = "e".repeat(40);
+const game = readFileSync("built/try/player/apps/bricks-web.wasm");
+const digest = sha256HexSync(game);
+const web = resolve("../id/examples/roc-web-wasm/web");
+
+async function launch(t) {
+  const wasm = [];
+  const { outputFiles } = await build({
+    entryPoints: ["src/realms-release.ts"], bundle: true, format: "esm", write: false,
+    external: ["cloudflare:*", "node:*"],
+    plugins: [{ name: "compiled-release", setup(builder) {
+      builder.onResolve({ filter: /\.wasm$/ }, ({ path, resolveDir }) => {
+        const name = basename(path);
+        wasm.push({ type: "CompiledWasm", path: name, contents: readFileSync(resolve(resolveDir, path)) });
+        return { path: "./" + name, external: true };
+      });
+    } }],
+  });
+  const options = { cf: {}, workers: [{
+    name: "launchpad", compatibilityDate: "2026-10-01", compatibilityFlags: ["nodejs_compat"],
+    modules: [{ type: "ESModule", path: "release.mjs", contents: outputFiles[0].text }, ...wasm],
+    bindings: { VERSION: revision, RUN_ISSUER_ORIGIN: origin },
+    durableObjects: { STORE: { className: "PublicLaunchpad", useSQLite: true } },
+    d1Databases: { GRAPH: "graph-test" }, r2Buckets: ["PACKAGES", "GRAPH_BLOBS"],
+    serviceBindings: { STARTER: () => new Response("Unavailable", { status: 404 }) },
+  }] };
+  const mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(options) : options);
+  t.after(() => mf.dispose());
+  const account = await signIn(mf);
+  const packages = await mf.getR2Bucket("PACKAGES");
+  const replay = await build({
+    entryPoints: ["player/replay-worker.mjs"], bundle: true, format: "esm", write: false,
+    plugins: [{ name: "player-runtime", setup(builder) {
+      builder.onResolve({ filter: /^\.\/(runtime|live-session)\.mjs$/ }, args => ({ path: resolve(web, args.path) }));
+    } }],
+  });
+  const script = replay.outputFiles[0].contents, workerSha256 = sha256HexSync(script);
+  await packages.put("validators-v1-sha256-" + digest + ".wasm", game);
+  await packages.put("validators-v1-sha256-" + workerSha256 + ".mjs", script);
+  await packages.put("validators-v1-release-" + revision + ".json", JSON.stringify({
+    schema: "id.validator.release/v1", revision, workerSha256, abi: "id.roc-web-wasm/v1",
+    apps: [{ appId: "bricks", buildSha256: digest, validatorSha256: digest }],
+  }));
+  return { mf, account };
+}
+
+// No fake API responses. Only the containing HTML and staged static assets
+// come from the fixture. The browser cannot contact an external host.
+async function connect(t, mf, account) {
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ hasTouch: true, viewport: { width: 390, height: 844 } });
+  page.setDefaultTimeout(10000);
+  const [name, value] = account.cookie.split("=");
+  await page.context().addCookies([{ name, value, url: origin + "/", secure: true, httpOnly: true }]);
+  const calls = [], errors = [], receipts = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.on("console", msg => { if (msg.type() === "error") console.error(msg.text().slice(0, 200)); });
+  await page.route("**/*", async route => {
+    const req = route.request(), url = new URL(req.url()), path = url.pathname;
+    if (url.origin !== origin) return route.abort();
+    if (path === "/") return route.fulfill({ contentType: "text/html", body:
+      '<meta name="viewport" content="width=device-width,initial-scale=1">' +
+      '<link rel="stylesheet" href="/try/player/player.css"><div id="status"></div><details id="scorebook"></details>' });
+    if (path === "/try/player/apps/bricks-web.wasm") return route.fulfill({ body: game, contentType: "application/wasm" });
+    if (/^\/try\/(player|community)\/[a-z0-9./-]+\.(mjs|css)$/.test(path) && !path.includes("..")) {
+      const file = /^\/try\/player\/((runtime|renderer|live-session)\.mjs|styles\.css)$/.test(path)
+        ? resolve(web, basename(path)) : path.slice(5);
+      if (!existsSync(file)) return route.fulfill({ status: 404, body: "Missing static asset" });
+      return route.fulfill({ body: readFileSync(file), contentType: path.endsWith(".css") ? "text/css" : "text/javascript" });
+    }
+    const headers = await req.allHeaders();
+    const res = await mf.dispatchFetch(req.url(), {
+      method: req.method(), headers, ...(req.postDataBuffer() ? { body: req.postDataBuffer() } : {}),
+    });
+    const body = Buffer.from(await res.arrayBuffer());
+    calls.push({ path, status: res.status, method: req.method() });
+    if (!res.ok) console.error(path, res.status, body.toString().slice(0, 220));
+    if (path.endsWith("/verify")) {
+      const result = JSON.parse(body);
+      if (result.receipt) receipts.push(result.receipt);
+      else console.error("Verification", result.status, result.reason);
+    }
+    return route.fulfill({ body, status: res.status, headers: Object.fromEntries(res.headers) });
+  });
+  await page.goto(origin);
+  return { page, calls, errors, receipts };
+}
+
+test("Release oracle: Chromium publishes a real Bricks loss, authenticates both modes and replays the ranked proof",
+  { timeout: 90000 }, async t => {
+    const { mf, account } = await launch(t);
+    const keyPath = "/.well-known/id-run-keys.json";
+    const registry = await (await mf.dispatchFetch(origin + keyPath)).json();
+    assert.equal(registry.issuer, origin);
+    const alias = await mf.dispatchFetch("https://alias.test" + keyPath, {
+      headers: { origin, "x-forwarded-host": new URL(origin).host },
+    });
+    assert.equal(alias.status, 503);
+    const { page, calls, errors, receipts } = await connect(t, mf, account);
+    try {
+      await page.evaluate(async hash => {
+        const { WebWasmApp } = await import("/try/player/runtime.mjs");
+        const { RunSession, canonicalRunJson } = await import("/try/player/live-session.mjs");
+        const { mountScorebook } = await import("/try/player/club/scores.mjs");
+        const { createAppServices } = await import("/try/player/club/app-services.mjs");
+        const bytes = await (await fetch("/try/player/apps/bricks-web.wasm")).arrayBuffer();
+        const fresh = async offline => {
+          const guest = await WebWasmApp.instantiate(bytes, 1n);
+          const session = new RunSession({
+            appId: "bricks", appVersion: "0.1.0", settings: { appVersion: "0.1.0" },
+            seed: 1n, guest, offline, buildSha256: hash, participants: [{ seat: 1, playerId: "local" }],
+          });
+          session.start();
+          window.finish = async () => {
+            for (let i = 1; i <= 200 && guest.records().lives; i++) {
+              if (!offline) await new Promise(resolve => setTimeout(resolve, 100));
+              session.tick({ interval: 100, now: offline ? session.header.startedAt + i * 100 : Date.now() });
+            }
+            session.end();
+            const result = guest.records();
+            if (result.lives !== 0 || result.bricks_left !== 35) throw Error("Unexpected release terminal state");
+          };
+          return session;
+        };
+        const offline = await fresh(true);
+        await window.finish();
+        mountScorebook({ id: "bricks", game: { name: "Bricks" }, host: document.querySelector("#scorebook"),
+          redraw() {}, exportRun: () => offline.exportBundle(),
+          services: createAppServices({ id: "bricks", hosted: true, canonicalRunJson, request: fetch.bind(window) }),
+          restartForWitness: () => fresh(false),
+        });
+      }, digest);
+      const tap = name => page.getByRole("button", { name, exact: true }).tap();
+      await page.locator("#scorebook > summary").tap();
+      await tap("Public standings");
+      await page.getByLabel("Allow other servers to keep permanent public copies").check();
+      await tap("Review current run");
+      const preview = JSON.parse(await page.locator("pre").textContent());
+      assert.equal(calls.filter(c => c.method === "POST").length, 0);
+      await tap("Publish replay & check score");
+      const rows = page.locator(".verified-scores li");
+      await rows.getByText(/Replay checked/).waitFor();
+      const [offline] = receipts;
+      assert.equal(offline.evidenceSha256, sha256HexSync(canonicalRunJson(preview)));
+      assert.equal(offline.issuer, origin);
+      assert.equal(offline.mode, "replay");
+      assert.equal(offline.score, 50);
+      assert.match(offline.objectId, /^[a-f0-9]{64}$/);
+      await page.getByText("Share a live run", { exact: true }).tap();
+      await tap("Start over & share live");
+      await page.getByText("Sharing live", { exact: true }).waitFor();
+      await page.evaluate(() => window.finish());
+      await page.getByText(/Live witnessed · 50/).waitFor();
+      const live = receipts[1];
+      assert.equal(live.issuer, origin);
+      assert.equal(live.mode, "live");
+      assert.equal(live.playerId, account.actor);
+      assert.equal(live.score, 50);
+      assert.ok(live.observation.batches >= 3);
+      await tap("Refresh");
+      await rows.getByText(/Live witnessed/).waitFor();
+      await page.getByText(/Filter by release or date/).tap();
+      await page.getByLabel("Build SHA-256").fill(digest);
+      await page.getByLabel("Source revision").fill(revision);
+      await page.getByLabel("Validation mode").selectOption("verified");
+      await tap("Apply filters");
+      await rows.getByText(/Replay checked/).waitFor();
+      const href = await rows.getByRole("link", { name: "Watch replay" }).getAttribute("href");
+      assert.equal(href, offline.replayUrl);
+      await page.context().clearCookies();
+      await page.goto(origin + href);
+      await page.locator("#replay-verify-status").filter({ hasText: /^Verified/ }).waitFor();
+      assert.ok(calls.some(c => c.path === "/try/validators/v1/release/" + revision + "/player/replay-worker.mjs"));
+      assert.deepEqual(errors, []);
+      console.log("Release Bricks", digest, "accepted offline and live, 50 points,", live.observation.batches,
+        "witness batches, filtered by build and revision, anonymous replay verified");
+    } catch (error) {
+      console.error("Browser diagnostics", errors, calls.slice(-8),
+        (await page.locator("body").innerText()).slice(-1400));
+      throw error;
+    }
+  });
