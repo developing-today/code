@@ -74,6 +74,60 @@ console.log("SNAPSHOT " + JSON.stringify(snapshot));`, pages.URL+"/"+marker)
 	}
 }
 
+// TestRealPlaywrightDragAndDrop proves a real Playwright MCP drag action
+// changes page state. The oracle is the later browser accessibility snapshot,
+// not the drag tool's response or text echoed by the test script.
+func TestRealPlaywrightDragAndDrop(t *testing.T) {
+	playwright := testsupport.RealServer(t, "playwright-mcp")
+	pages := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `<!doctype html><title>Drag fixture</title>
+<main>
+  <div id="source" draggable="true">Move card</div>
+  <div id="target">Awaiting drop</div>
+</main>
+<script>
+const source = document.querySelector("#source");
+const target = document.querySelector("#target");
+source.addEventListener("dragstart", event => event.dataTransfer.setData("text/plain", source.id));
+target.addEventListener("dragover", event => event.preventDefault());
+target.addEventListener("drop", event => {
+  event.preventDefault();
+  target.textContent = "Dropped: " + event.dataTransfer.getData("text/plain");
+});
+</script>`)
+	}))
+	defer pages.Close()
+
+	cfg := fmt.Sprintf(`{
+  "mcpServers": {
+    "browser": {
+      "command": %q,
+      "args": ["--headless"],
+      "mcpx": {"sharing":"exclusive", "scope":"session", "max":1}
+    }
+  }
+}`, playwright)
+	e := newEnv(t, cfg)
+	e.run("ls")
+
+	script := fmt.Sprintf(`await browser.browser_navigate({ url: %q });
+const before = await browser.browser_snapshot({});
+console.log("BEFORE " + JSON.stringify(before));
+await browser.browser_drag({ startTarget: "#source", endTarget: "#target" });
+const after = await browser.browser_snapshot({});
+console.log("AFTER " + JSON.stringify(after));`, pages.URL)
+	out, err := e.try("exec", "--session", "browser-drag-drop", script)
+	if err != nil {
+		t.Fatalf("drag the source onto the target with the real Playwright server: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "Awaiting drop") {
+		t.Fatalf("initial browser snapshot did not observe the drop target before the action:\n%s", out)
+	}
+	if !strings.Contains(out, "Dropped: source") {
+		t.Fatalf("browser snapshot did not observe the real drag-and-drop result:\n%s", out)
+	}
+}
+
 // TestRealPlaywrightBrowserProcessesDoNotSurviveStop records the real browser
 // descendants owned by the Playwright MCP server, then proves mcpx stop reaps
 // those exact processes. Looking only at the daemon or MCP server PID would
