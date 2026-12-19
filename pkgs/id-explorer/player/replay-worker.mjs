@@ -1,6 +1,6 @@
 // Dedicated module worker. Its only executable dependency outside this trusted
 // host is the hash-checked import-free Wasm. Never evaluate a graph's JS.
-import { WebWasmApp, computeWasmSha256, parseView } from "./runtime.mjs";
+import { WebWasmApp, computeWasmSha256, parseTickIntervals, parseView } from "./runtime.mjs";
 import { verifyRunTranscript } from "./live-session.mjs";
 import { scoreSimulation } from "./club/app-services.mjs";
 
@@ -27,7 +27,7 @@ export async function checkArchivedRun({ bundle, bytes, digest }) {
   const result = await verifyRunTranscript(bundle, {
     expectedBuildSha256: original ? digest : undefined,
     createGuest: seed => WebWasmApp.fromModule(module, seed, { buildSha256: digest }),
-    requireEffects: true,
+    requireEffects: true, parseTickIntervals,
     yieldAsync: false,
     maxCpuMs: 10000,
     onFrameVerified({ guest }) {
