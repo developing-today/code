@@ -215,9 +215,9 @@ try {
   await map.getByRole('button',{name:'OK',exact:true}).click()
   await page.waitForFunction(()=>+document.querySelector('#world').dataset.x>15000)
   const middle=await position(page)
-  assert.ok(middle.x>0&&middle.x<101*1088)
+  assert.ok(middle.x>0&&middle.x<101*2176)
   await capture(page,'crossing')
-  const far={x:101*1088,y:-2*896},home={x:0,y:0}
+  const far={x:101*2176,y:-2*1792},home={x:0,y:0}
   const arrived=async(place,label)=>{
     await hint(label)
     assert.deepEqual(await position(page),place)
@@ -226,10 +226,10 @@ try {
     await until('second browser sees '+label,()=>there(b.poses.at(-1))&&b.poses.at(-1).id===a.id)
     assert.equal(await page.locator('#recover').isVisible(),false)
   }
-  await arrived(far,'101. 2.')
+  await arrived(far,'101.2')
   await capture(page,'arrival')
   await page.keyboard.press('x')
-  await map.locator('nav button').filter({hasText:'0. 0.'}).first().click()
+  await map.locator('nav button').filter({hasText:'0.0'}).first().click()
   await go.click()
   await arrived(home,'Tube')
   assert.deepEqual(a.trips.map(t=>[t.phase,t.returning]),[

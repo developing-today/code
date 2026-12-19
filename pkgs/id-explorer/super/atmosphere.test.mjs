@@ -468,11 +468,11 @@ test('audio cues & live setSkin oracle • click/key exist in defaultCues and se
   env.dispose()
 })
 
-test('Warehouse ball western boundary oracle (#27723) • kicking west north of y=220 clamps at x >= -544 and rebounds east',()=>{
-  const path=trajectory({x:-520,y:120,z:0,vx:-620,vy:0,vz:54},[])
+test('Warehouse ball western boundary oracle (#27723) • kicking west north of y=220 clamps at x >= -1088 and rebounds east',()=>{
+  const path=trajectory({x:-1060,y:120,z:0,vx:-620,vy:0,vz:54},[])
   assert.ok(path.frames.length>1)
-  assert.ok(path.frames.every(f=>f.y>=220||f.x>=-544),'every Warehouse frame must satisfy x >= -544')
-  assert.ok(path.frames.some(f=>f.x===-544&&f.vx>0),'ball hitting western Warehouse bound must rebound east')
+  assert.ok(path.frames.every(f=>f.y>=220||f.x>=-1088),'every Warehouse frame must satisfy x >= -1088')
+  assert.ok(path.frames.some(f=>f.x===-1088&&f.vx>0),'ball hitting western Warehouse bound must rebound east')
   // Legal lobbed Arcade kick flying north over the Arcade wall clears y < 220 smoothly without teleporting east (R1).
   const objects=floor({catalog:[],read:(_k,d)=>d}).objects
   const lob=trajectory({x:-780,y:320,z:59,vx:0,vy:-480,vz:325},objects)
@@ -482,11 +482,11 @@ test('Warehouse ball western boundary oracle (#27723) • kicking west north of 
     assert.ok(Math.abs(cur.x-prev.x)<20,`unexpected x jump at frame ${i}: ${prev.x} -> ${cur.x}`)
   }
   assert.ok(lob.frames.filter(f=>f.y<220).every(f=>f.x<-700),'airborne Arcade lob must stay on Arcade x lane')
-  // Diagonal NW exit from inside Warehouse still clamps at x >= -544 north of y=220 and rebounds east.
-  const diag=trajectory({x:-520,y:225,z:0,vx:-300,vy:-100,vz:0},[])
+  // Diagonal NW exit from inside Warehouse still clamps at x >= -1088 north of y=220 and rebounds east.
+  const diag=trajectory({x:-1060,y:225,z:0,vx:-300,vy:-100,vz:0},[])
   assert.ok(diag.frames.some(f=>f.y<220),'expected diagonal NW kick to enter y < 220')
-  assert.ok(diag.frames.every(f=>f.y>=220||f.x>=-544),'diagonal NW exit from Warehouse must clamp x >= -544')
-  assert.ok(diag.frames.some(f=>f.x===-544&&f.vx>0),'diagonal NW exit must rebound east at x=-544')
+  assert.ok(diag.frames.every(f=>f.y>=220||f.x>=-1088),'diagonal NW exit from Warehouse must clamp x >= -1088')
+  assert.ok(diag.frames.some(f=>f.x===-1088&&f.vx>0),'diagonal NW exit must rebound east at x=-1088')
   // Open doorway lobby at x=0, y=120 remains playable without distortion.
   const open=trajectory({x:0,y:120,z:0,vx:0,vy:-200,vz:0},[])
   assert.equal(open.frames[0].x,0)
