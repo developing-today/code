@@ -191,6 +191,23 @@ async function voyage() {
       assert.deepEqual(await state(),end);
       assert.deepEqual(await page.evaluate(()=>[JSON.stringify(localStorage),window.finishes.length]),before);
       assert.equal(await page.locator("#surfDialog").isVisible(),true);
+      phase="import and verify";
+      await click("#surfInspect");
+      await click("#surfRecords");
+      await page.locator("#surfFile").setInputFiles(saved);
+      await page.waitForSelector("#surfReplay canvas");
+      assert.match(await page.innerText("#surfReplay"),/Locally checked/);
+      await page.keyboard.press("Escape");
+      await page.locator("#surfFile").setInputFiles({name:"wrong.json",mimeType:"application/json",
+        buffer:Buffer.from(JSON.stringify({...file,end:file.end+"!"}))});
+      await page.waitForSelector("#surfReplay");
+      await page.locator("#surfReplay").getByText(/Unable to verify/).waitFor();
+      assert.equal(await page.locator("#surfReplay canvas").count(),0);
+      await page.keyboard.press("Escape");
+      await click("#surfResume");
+      await click("#surfResults");
+      assert.deepEqual(await state(),end);
+      assert.deepEqual(await page.evaluate(()=>[JSON.stringify(localStorage),window.finishes.length]),before);
       // The same successful final bay must start from the same checkpoint.
       await click("#surfRetry");
       const retry=await state();
@@ -200,6 +217,7 @@ async function voyage() {
       await drive(commands,true);
       assert.equal((await state()).score,end.score);
       assert.equal(await page.evaluate(()=>window.finishes.at(-1).practice),true);
+      assert.equal(await page.locator("#surfWatch").count(),0);
       assert.equal(await page.evaluate(()=>window.finishes.at(-1).runFrames),played);
     }
     beforeScore=+end.score;

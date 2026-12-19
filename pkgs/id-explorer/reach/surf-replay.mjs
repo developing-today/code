@@ -50,7 +50,7 @@ export function captureReplay(s,prefix=[]) {
     bays:[...prefix,{controls:packControls(s.input),next:null}],end:s.game.snapshot()};
 }
 export function continueReplay(file,next) {
-  if(!file)return null;
+  if(!Array.isArray(file?.bays) || !file.bays.length || file.bays.length>=maxBays)return null;
   return [...file.bays.slice(0,-1),{...file.bays.at(-1),next}];
 }
 
