@@ -255,6 +255,16 @@ final class HostedLinks {
         }
     }
 
+    // Canonical source: pkgs/id/contract/iroh-relay-ping-hosts.v1.json
+    // Keep JDK-only with no org.json dependency; parity is verified by
+    // pkgs/id/android/check-android-shell.sh.
+    private static final String[] IROH_RELAY_PING_HOSTS = {
+        "use1-1.relay.n0.iroh.link",
+        "usw1-1.relay.n0.iroh.link",
+        "euc1-1.relay.n0.iroh.link",
+        "aps1-1.relay.n0.iroh.link",
+    };
+
     /** Exact public Iroh relay latency ping endpoints allowed from hosted Launchpad pages. */
     static boolean irohRelayPing(String currentUrl, String requestUrl) {
         if (!page(currentUrl) || handoff(currentUrl) || requestUrl == null) return false;
@@ -274,12 +284,14 @@ final class HostedLinks {
         String authority = uri.getRawAuthority();
         String host = uri.getHost();
         if (authority == null || host == null || !host.equals(authority)) return false;
-        if (!("use1-1.relay.n0.iroh.link".equals(host)
-                || "usw1-1.relay.n0.iroh.link".equals(host)
-                || "euc1-1.relay.n0.iroh.link".equals(host)
-                || "aps1-1.relay.n0.iroh.link".equals(host))) {
-            return false;
+        boolean allowed = false;
+        for (String relayHost : IROH_RELAY_PING_HOSTS) {
+            if (relayHost.equals(host)) {
+                allowed = true;
+                break;
+            }
         }
+        if (!allowed) return false;
         return "/ping".equals(uri.getRawPath());
     }
 }

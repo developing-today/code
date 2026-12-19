@@ -37,6 +37,8 @@ on:
       - "pkgs/id/android/launchpad/release.properties"
       - "pkgs/id/android/launchpad/build-release.sh"
       - "pkgs/id/android/launchpad/verify_offline.py"
+      - "pkgs/id/android/launchpad/test_verify_offline.py"
+      - "pkgs/id/contract/iroh-relay-ping-hosts.v1.json"
       - "pkgs/id/apps/**"
       - "pkgs/id/packages/id-sprites/**"
       - "pkgs/id/packages/id-portions/**"
@@ -159,6 +161,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Verify offline Android bundle checker tests
+        run: python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_verify_offline.py'
 
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -494,6 +499,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_publish.py'
+          python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_verify_offline.py'
           (cd pkgs/id-explorer && python3 catalog.py --write)
           bash pkgs/id/android/launchpad/build-release.sh
 
