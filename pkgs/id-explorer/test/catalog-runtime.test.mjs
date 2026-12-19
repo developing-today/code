@@ -39,6 +39,9 @@ test("guest oracle: seed reset separates live state from a real recovery", () =>
   checkGuest(app);
   assert.equal(seed, 1n);
   assert.throws(() => checkGuest({...app,layout: () => "  "}), /blank compact/);
-  assert.throws(() => checkGuest({...app,wantsRaw: () => "{}"}), /invalid host/);
+  checkGuest({...app,wantsRaw: () => "{}"});
+  for (const raw of ["null", "[]", '{"requests":null}', '{"subscribe":"all"}']) {
+    assert.throws(() => checkGuest({...app,wantsRaw: () => raw}), /invalid host/);
+  }
   assert.throws(() => checkGuest({...app,restore: () => {}}), /restoring/);
 });

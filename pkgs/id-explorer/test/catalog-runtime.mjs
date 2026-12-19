@@ -71,7 +71,12 @@ export function checkGuest(app) {
   assert.ok(app.layout(40, 24).trim(), "blank compact layout");
   JSON.parse(app.recordsRaw());
   const wants = JSON.parse(app.wantsRaw());
-  assert.ok(Array.isArray(wants.subscribe) && Array.isArray(wants.requests), "invalid host requests");
+  // A pure guest with no host requests returns {}. Only declared fields
+  // must be arrays. Parsing raw data avoids masking malformed guest JSON.
+  assert.ok(wants && typeof wants === "object" && !Array.isArray(wants), "invalid host requests");
+  for (const field of ["subscribe", "requests"]) {
+    if (Object.hasOwn(wants, field)) assert.ok(Array.isArray(wants[field]), "invalid host " + field);
+  }
   const saved = app.snapshot();
   assert.ok(saved.length, "empty snapshot");
   app.reset(2n);
@@ -85,7 +90,8 @@ export async function checkCatalog(root) {
   const roster = JSON.parse(await readFile(new URL("../src/packaged.json", import.meta.url), "utf8"));
   const player = join(root, "player");
   const catalog = JSON.parse(await readFile(join(player, "catalog.json"), "utf8"));
-  assert.deepEqual(catalog, roster.filter(app => !app.service), "player and store metadata diverged");
+  const metadata = catalog.map(({ wasmSha256, ...app }) => app);
+  assert.deepEqual(metadata, roster.filter(app => !app.service), "player and store metadata diverged");
   assert.ok(catalog.length, "empty staged player");
   const names = catalog.map(({id}) => id + "-web.wasm");
   assert.deepEqual((await readdir(join(player,"apps"))).filter(f => f.endsWith(".wasm")).sort(),
@@ -101,10 +107,12 @@ export async function checkCatalog(root) {
   }
   try { await checkScripts(root, entries); }
   catch (error) { failures.push("script imports: " + error.message); }
-  for (const {id} of catalog) {
+  for (const {id, wasmSha256} of catalog) {
     try {
       const bytes = await readFile(join(player, "apps", id + "-web.wasm"));
-      checkGuest(await WebWasmApp.instantiate(bytes, 1n));
+      const guest = await WebWasmApp.instantiate(bytes, 1n);
+      assert.equal(guest.buildSha256, wasmSha256, "wrong wasmSha256");
+      checkGuest(guest);
     } catch (error) {
       failures.push(id + " guest: " + error.message);
     }
