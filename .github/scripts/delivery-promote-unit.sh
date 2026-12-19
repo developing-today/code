@@ -25,9 +25,11 @@
 #
 # Exit codes:
 #   0  promoted (or idempotent noop / dry-run succeeded) and live verify passed
-#   1  live verification failed or unexpected backend error
+#   1  live verification failed, deploy/upload failed, or unexpected error
 #   2  usage / argument error
-#   3  fail-closed refusal (guard/digest/evidence/ancestry/dependency)
+#   3  fail-closed refusal (guard/digest/evidence/ancestry/dependency/conflict)
+#   4  retryable conflict propagated from Fleet / M5 adapter
+#   5  backend error propagated from Fleet / M5 adapter
 set -euo pipefail
 
 usage() {
@@ -42,6 +44,8 @@ fail_usage() {
   exit 2
 }
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 UNIT=""
 SHA=""
 ENVIRONMENT=""
@@ -54,6 +58,7 @@ LAST_DEPLOYED_SHA=""
 MAIN_HEAD_SHA=""
 SOURCE_REF="main"
 REPO_DIR="."
+REMOTE="origin"
 FLEET_BIN="fleet"
 FLEET_VERSION="unknown"
 FLEET_SHA256=""
@@ -61,6 +66,7 @@ REPO="developing-today/code"
 KIND="binary"
 DEST_CLASS=""
 CHANNEL=""
+CHANGE_CLASS="fix"
 ARTIFACT_TYPE=""
 VERIFY_KIND=""
 BATCH_ID=""
@@ -71,6 +77,8 @@ ACTOR="github-actions[bot]"
 VERIFY_URL=""
 VERIFY_EXPECT=""
 VERIFY_CMD=""
+VERIFY_ATTEMPTS=""
+VERIFY_DELAY_SECONDS=""
 MAX_ATTEMPTS="3"
 RETRY_BASE_SECONDS="5"
 OUT_JSON=""
@@ -81,12 +89,23 @@ GH_BIN="gh"
 CURL_BIN="curl"
 GIT_BIN="git"
 SHA256_BIN="sha256sum"
+WRANGLER_BIN=""
+UNITS_JSON=""
+SHA256_FILE=""
+ASSET_NAME=""
+DEPLOY_CMD=""
+CF_RELEASE_SCRIPT=""
+WORKER_RELEASE_SCRIPT="${SCRIPT_DIR}/delivery-worker-release.sh"
+BINARY_RELEASE_SCRIPT="${SCRIPT_DIR}/delivery-binary-release.sh"
 BUILD_S="0"
 TEST_S="0"
 NOW_ISO=""
 DRY_RUN=0
 CREATE_DEPLOYMENT=0
 FIX_FORWARD=1
+LEGACY_PROMOTE=0
+NO_GITHUB=0
+NO_LATEST=0
 
 declare -A SEEN_OPT=()
 
@@ -124,6 +143,24 @@ while [[ $# -gt 0 ]]; do
     FIX_FORWARD=1
     shift
     ;;
+  --legacy-promote)
+    [[ -z ${SEEN_OPT[--legacy-promote]:-} ]] || fail_usage "duplicate option: --legacy-promote"
+    SEEN_OPT[--legacy-promote]=1
+    LEGACY_PROMOTE=1
+    shift
+    ;;
+  --no-github)
+    [[ -z ${SEEN_OPT[--no-github]:-} ]] || fail_usage "duplicate option: --no-github"
+    SEEN_OPT[--no-github]=1
+    NO_GITHUB=1
+    shift
+    ;;
+  --no-latest)
+    [[ -z ${SEEN_OPT[--no-latest]:-} ]] || fail_usage "duplicate option: --no-latest"
+    SEEN_OPT[--no-latest]=1
+    NO_LATEST=1
+    shift
+    ;;
   --unit) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; UNIT="$2"; shift 2 ;;
   --sha) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; SHA="$2"; shift 2 ;;
   --environment) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; ENVIRONMENT="$2"; shift 2 ;;
@@ -136,6 +173,7 @@ while [[ $# -gt 0 ]]; do
   --main-head-sha) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; MAIN_HEAD_SHA="$2"; shift 2 ;;
   --source-ref) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; SOURCE_REF="$2"; shift 2 ;;
   --repo-dir) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; REPO_DIR="$2"; shift 2 ;;
+  --remote) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; REMOTE="$2"; shift 2 ;;
   --fleet-bin) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; FLEET_BIN="$2"; shift 2 ;;
   --fleet-version) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; FLEET_VERSION="$2"; shift 2 ;;
   --fleet-sha256) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; FLEET_SHA256="$2"; shift 2 ;;
@@ -143,6 +181,7 @@ while [[ $# -gt 0 ]]; do
   --kind) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; KIND="$2"; shift 2 ;;
   --dest-class) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; DEST_CLASS="$2"; shift 2 ;;
   --channel) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; CHANNEL="$2"; shift 2 ;;
+  --change-class) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; CHANGE_CLASS="$2"; shift 2 ;;
   --artifact-type) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; ARTIFACT_TYPE="$2"; shift 2 ;;
   --verify-kind) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; VERIFY_KIND="$2"; shift 2 ;;
   --batch-id) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; BATCH_ID="$2"; shift 2 ;;
@@ -153,6 +192,8 @@ while [[ $# -gt 0 ]]; do
   --verify-url) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; VERIFY_URL="$2"; shift 2 ;;
   --verify-expect) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; VERIFY_EXPECT="$2"; shift 2 ;;
   --verify-cmd) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; VERIFY_CMD="$2"; shift 2 ;;
+  --verify-attempts) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; VERIFY_ATTEMPTS="$2"; shift 2 ;;
+  --verify-delay-seconds) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; VERIFY_DELAY_SECONDS="$2"; shift 2 ;;
   --max-attempts) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; MAX_ATTEMPTS="$2"; shift 2 ;;
   --retry-base-seconds) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; RETRY_BASE_SECONDS="$2"; shift 2 ;;
   --out-json) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; OUT_JSON="$2"; shift 2 ;;
@@ -163,6 +204,14 @@ while [[ $# -gt 0 ]]; do
   --curl-bin) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; CURL_BIN="$2"; shift 2 ;;
   --git-bin) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; GIT_BIN="$2"; shift 2 ;;
   --sha256-bin) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; SHA256_BIN="$2"; shift 2 ;;
+  --wrangler-bin) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; WRANGLER_BIN="$2"; shift 2 ;;
+  --units-json) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; UNITS_JSON="$2"; shift 2 ;;
+  --sha256-file) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; SHA256_FILE="$2"; shift 2 ;;
+  --asset-name) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; ASSET_NAME="$2"; shift 2 ;;
+  --deploy-cmd) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; DEPLOY_CMD="$2"; shift 2 ;;
+  --cf-release-script) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; CF_RELEASE_SCRIPT="$2"; shift 2 ;;
+  --worker-release-script) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; WORKER_RELEASE_SCRIPT="$2"; shift 2 ;;
+  --binary-release-script) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; BINARY_RELEASE_SCRIPT="$2"; shift 2 ;;
   --build-s) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; BUILD_S="$2"; shift 2 ;;
   --test-s) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; TEST_S="$2"; shift 2 ;;
   --now) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; NOW_ISO="$2"; shift 2 ;;
@@ -183,6 +232,11 @@ case "$ENVIRONMENT" in
 production | staging | prerelease) ;;
 "") fail_usage "--environment is required" ;;
 *) fail_usage "invalid --environment: $ENVIRONMENT" ;;
+esac
+
+case "$CHANGE_CLASS" in
+feature | fix) ;;
+*) fail_usage "--change-class must be feature|fix (got $CHANGE_CLASS)" ;;
 esac
 
 [[ -n $ARTIFACT ]] || fail_usage "--artifact is required"
@@ -215,6 +269,12 @@ if ! [[ $RETRY_BASE_SECONDS =~ ^[0-9]{1,3}$ ]]; then
   fail_usage "--retry-base-seconds must be 0..999"
 fi
 RETRY_BASE_SECONDS="$((10#$RETRY_BASE_SECONDS))"
+if [[ -n $VERIFY_ATTEMPTS ]] && { ! [[ $VERIFY_ATTEMPTS =~ ^[1-9][0-9]{0,2}$ ]] || (( 10#$VERIFY_ATTEMPTS > 100 )); }; then
+  fail_usage "--verify-attempts must be 1..100"
+fi
+if [[ -n $VERIFY_DELAY_SECONDS ]] && { ! [[ $VERIFY_DELAY_SECONDS =~ ^[0-9]{1,2}$ ]] || (( 10#$VERIFY_DELAY_SECONDS > 60 )); }; then
+  fail_usage "--verify-delay-seconds must be 0..60"
+fi
 if ! [[ $BUILD_S =~ ^[0-9]+$ ]] || ! [[ $TEST_S =~ ^[0-9]+$ ]]; then
   fail_usage "--build-s and --test-s must be non-negative integers"
 fi
@@ -235,6 +295,19 @@ CHECKS_JSON="[]"
 INPUT_HASH=""
 LIVE_VERIFY_JSON="null"
 FIX_FORWARD_NOTE=""
+ADAPTER_NAME=""
+INSTALL_PERFORMED=""
+UPLOAD_ACTION=""
+ASSET_API_DIGEST=""
+WORKER_VERSION_ID=""
+TMP_CLEANUP_DIR=""
+
+cleanup_tmp() {
+  if [[ -n $TMP_CLEANUP_DIR && -d $TMP_CLEANUP_DIR ]]; then
+    rm -rf "$TMP_CLEANUP_DIR"
+  fi
+}
+trap cleanup_tmp EXIT
 
 write_result() {
   local outcome="$1"
@@ -253,6 +326,9 @@ write_result() {
       NOW_ISO="$NOW_ISO" BATCH_ID="$BATCH_ID" RUN_ID="$RUN_ID" RUN_ATTEMPT="$RUN_ATTEMPT" \
       RUN_URL="$RUN_URL" IDEMPOTENCY_KEY="$IDEMPOTENCY_KEY" NOOP="$NOOP" \
       REFUSAL_REASON="$refusal_reason" FIX_FORWARD_NOTE="$FIX_FORWARD_NOTE" \
+      ADAPTER_NAME="$ADAPTER_NAME" INSTALL_PERFORMED="$INSTALL_PERFORMED" \
+      UPLOAD_ACTION="$UPLOAD_ACTION" ASSET_API_DIGEST="$ASSET_API_DIGEST" \
+      WORKER_VERSION_ID="$WORKER_VERSION_ID" \
       python3 - <<'PY'
 import json, os
 
@@ -315,6 +391,18 @@ rec = {
     "refusal_reason": os.environ["REFUSAL_REASON"],
     "fix_forward": os.environ["FIX_FORWARD_NOTE"],
 }
+if os.environ["ADAPTER_NAME"]:
+    rec["adapter"] = os.environ["ADAPTER_NAME"]
+if os.environ["INSTALL_PERFORMED"] == "false":
+    rec["install_performed"] = False
+elif os.environ["INSTALL_PERFORMED"] == "true":
+    rec["install_performed"] = True
+if os.environ["UPLOAD_ACTION"]:
+    rec["upload_action"] = os.environ["UPLOAD_ACTION"]
+if os.environ["ASSET_API_DIGEST"]:
+    rec["asset_api_digest"] = os.environ["ASSET_API_DIGEST"]
+if os.environ["WORKER_VERSION_ID"]:
+    rec["version_id"] = os.environ["WORKER_VERSION_ID"]
 print(json.dumps(rec, indent=2, sort_keys=True))
 PY
   )"
@@ -566,11 +654,420 @@ record_failed_attempt() {
   "$FLEET_BIN" "${attempt_args[@]}" >/dev/null 2>&1 || true
 }
 
+# Helper: save local idempotency record if configured.
+save_idempotency_record() {
+  if [[ -n $IDEMPOTENCY_STATE && $DRY_RUN -eq 0 ]]; then
+    mkdir -p "$(dirname "$IDEMPOTENCY_STATE")"
+    IDEMP_KEY="$IDEMPOTENCY_KEY" STATE_FILE="$IDEMPOTENCY_STATE" \
+      TAG="$RELEASE_TAG" REPO_TAG="$REPO_TAG" RELEASE_URL="$RELEASE_URL" LEDGER_REF="$LEDGER_REF" \
+      python3 - <<'PY'
+import json, os
+from pathlib import Path
+p = Path(os.environ["STATE_FILE"])
+data = {}
+if p.is_file():
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        data = {}
+data[os.environ["IDEMP_KEY"]] = {
+    "tag": os.environ["TAG"],
+    "repo_tag": os.environ["REPO_TAG"],
+    "release_url": os.environ["RELEASE_URL"],
+    "evidence_ledger_ref": os.environ["LEDGER_REF"],
+}
+p.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+PY
+  fi
+}
+
+resolve_adapter_channel() {
+  if [[ -n $CHANNEL ]]; then
+    case "$CHANNEL" in
+    production | prerelease) printf '%s' "$CHANNEL" ;;
+    staging) printf 'prerelease' ;;
+    *) printf '%s' "$CHANNEL" ;;
+    esac
+  elif [[ $ENVIRONMENT == "production" ]]; then
+    printf 'production'
+  else
+    printf 'prerelease'
+  fi
+}
+
+resolve_adapter_ref() {
+  if [[ $SOURCE_REF == "refs/heads/main" ]]; then
+    printf 'main'
+  else
+    printf '%s' "$SOURCE_REF"
+  fi
+}
+
+resolve_units_json() {
+  if [[ -n $UNITS_JSON ]]; then
+    printf '%s' "$UNITS_JSON"
+  elif [[ -f "${REPO_DIR}/deploy/units.json" ]]; then
+    printf '%s' "${REPO_DIR}/deploy/units.json"
+  elif [[ -f "deploy/units.json" ]]; then
+    printf '%s' "deploy/units.json"
+  else
+    printf '%s' "${REPO_DIR}/deploy/units.json"
+  fi
+}
+
+write_adapter_checks_file() {
+  local out_file="$1"
+  CHECKS_JSON="$CHECKS_JSON" SHA="$SHA" RUN_ID="$RUN_ID" RUN_URL="$RUN_URL" \
+    python3 - "$out_file" <<'PY'
+import json, os, sys
+from pathlib import Path
+
+out_path = Path(sys.argv[1])
+raw = json.loads(os.environ["CHECKS_JSON"])
+run_id_raw = os.environ["RUN_ID"].strip()
+default_run_id = int(run_id_raw) if run_id_raw.isdigit() else None
+run_url = os.environ["RUN_URL"] or None
+sha = os.environ["SHA"]
+checks_out = []
+for c in raw:
+    if not isinstance(c, dict):
+        continue
+    cid = c.get("run_id")
+    item = {
+        "name": str(c.get("name", "")),
+        "kind": c.get("kind"),
+        "conclusion": str(c.get("conclusion", "")),
+        "head_sha": str(c.get("head_sha") or sha),
+        "required": bool(c.get("required", True)),
+    }
+    eff_run_id = cid if isinstance(cid, int) else default_run_id
+    if eff_run_id is not None:
+        item["run_id"] = eff_run_id
+    eff_run_url = c.get("run_url") or run_url
+    if eff_run_url:
+        item["run_url"] = eff_run_url
+    checks_out.append(item)
+out_path.write_text(json.dumps(checks_out, indent=2) + "\n", encoding="utf-8")
+PY
+}
+
+TMP_CLEANUP_DIR="$(mktemp -d)"
+
+# --- Step 6a: Delegate cloudflare-worker to M5 delivery-worker-release.sh ---
+# Enforces deploy -> live /version verify -> fleet release ordering (#28193).
+if [[ $LEGACY_PROMOTE -eq 0 && $DEST_CLASS == "cloudflare-worker" && -f $WORKER_RELEASE_SCRIPT && ( $VERIFY_KIND != "none" || -n $VERIFY_URL ) ]]; then
+  ADAPTER_NAME="delivery-worker-release.sh"
+  adapter_channel="$(resolve_adapter_channel)"
+  adapter_ref="$(resolve_adapter_ref)"
+  adapter_units_json="$(resolve_units_json)"
+  if [[ $NO_LATEST -eq 1 && $adapter_channel != "production" ]]; then
+    fail_usage "--no-latest is only valid with production channel"
+  fi
+  adapter_checks="${TMP_CLEANUP_DIR}/worker-checks.json"
+  adapter_ev="${TMP_CLEANUP_DIR}/worker-evidence.json"
+  adapter_res="${TMP_CLEANUP_DIR}/worker-result.json"
+  adapter_out="${TMP_CLEANUP_DIR}/worker.out"
+  write_adapter_checks_file "$adapter_checks"
+
+  w_args=(
+    --unit "$UNIT"
+    --sha "$SHA"
+    --artifact-digest "$ARTIFACT_DIGEST"
+    --channel "$adapter_channel"
+    --ref "$adapter_ref"
+    --env "$ENVIRONMENT"
+    --class "$CHANGE_CLASS"
+    --units-json "$adapter_units_json"
+    --fleet-bin "$FLEET_BIN"
+    --curl-bin "$CURL_BIN"
+    --repo "$REPO"
+    --repo-dir "$REPO_DIR"
+    --remote "$REMOTE"
+    --actor "$ACTOR"
+    --run-attempt "$RUN_ATTEMPT"
+    --checks-file "$adapter_checks"
+    --evidence-out "$adapter_ev"
+    --result-out "$adapter_res"
+    --now "$NOW_ISO"
+  )
+  if [[ -n $BATCH_ID ]]; then w_args+=(--batch "$BATCH_ID"); fi
+  if [[ -n $VERIFY_URL ]]; then w_args+=(--health-url "$VERIFY_URL"); fi
+  if [[ -n $LAST_DEPLOYED_SHA ]]; then w_args+=(--deployed-sha "$LAST_DEPLOYED_SHA"); fi
+  if [[ -n $DEPLOY_CMD ]]; then w_args+=(--deploy-cmd "$DEPLOY_CMD"); fi
+  if [[ -n $CF_RELEASE_SCRIPT ]]; then w_args+=(--cf-release-script "$CF_RELEASE_SCRIPT"); fi
+  if [[ -n $WRANGLER_BIN ]]; then w_args+=(--wrangler-bin "$WRANGLER_BIN"); fi
+  if [[ -n $INPUT_HASH ]]; then
+    w_input_hash="$INPUT_HASH"
+    if [[ $w_input_hash =~ ^[0-9a-fA-F]{64}$ ]]; then
+      w_input_hash="sha256:${w_input_hash,,}"
+    fi
+    w_args+=(--input-hash "$w_input_hash")
+  fi
+  if [[ $RUN_ID =~ ^[0-9]+$ ]]; then w_args+=(--run-id "$RUN_ID"); fi
+  if [[ -n $RUN_URL ]]; then w_args+=(--run-url "$RUN_URL"); fi
+  if [[ -n $VERIFY_ATTEMPTS ]]; then w_args+=(--verify-attempts "$VERIFY_ATTEMPTS"); fi
+  if [[ -n $VERIFY_DELAY_SECONDS ]]; then w_args+=(--verify-delay-seconds "$VERIFY_DELAY_SECONDS"); fi
+  if [[ $NO_GITHUB -eq 1 ]]; then w_args+=(--no-github); fi
+  if [[ $NO_LATEST -eq 1 && $adapter_channel == "production" ]]; then w_args+=(--no-latest); fi
+  if [[ $DRY_RUN -eq 1 ]]; then w_args+=(--dry-run); fi
+
+  deploy_t0="$(date +%s)"
+  set +e
+  bash "$WORKER_RELEASE_SCRIPT" "${w_args[@]}" >"$adapter_out"
+  w_rc=$?
+  set -e
+  deploy_t1="$(date +%s)"
+  DEPLOY_S=$((deploy_t1 - deploy_t0))
+
+  w_parse_src="$adapter_res"
+  if [[ ! -s $w_parse_src ]]; then w_parse_src="$adapter_out"; fi
+  w_parsed="$(
+    UNIT="$UNIT" SHA="$SHA" NOW_ISO="$NOW_ISO" VERIFY_URL="$VERIFY_URL" \
+      python3 - "$w_parse_src" <<'PY'
+import json, os, sys
+from pathlib import Path
+raw = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace").strip()
+try:
+    d = json.loads(raw)
+except Exception:
+    d = {}
+if not isinstance(d, dict):
+    d = {}
+unit = os.environ["UNIT"]
+rr = d.get("release_result") if isinstance(d.get("release_result"), dict) else {}
+unit_tags = rr.get("unit_tags") if isinstance(rr.get("unit_tags"), dict) else {}
+pre_tags = rr.get("prerelease_tags") if isinstance(rr.get("prerelease_tags"), dict) else {}
+utag = unit_tags.get(unit) or pre_tags.get(unit) or rr.get("repo_tag") or ""
+release_urls = rr.get("release_urls") if isinstance(rr.get("release_urls"), dict) else {}
+rurl = (
+    release_urls.get(utag)
+    or release_urls.get(unit)
+    or (next(iter(release_urls.values()), "") if release_urls else "")
+    or str(rr.get("release_url") or "")
+    or str(d.get("health_url") or "")
+)
+status = str(d.get("status") or "")
+lv = d.get("live_verify") if isinstance(d.get("live_verify"), dict) else None
+if lv is None and status == "verify-failed":
+    lv = {
+        "kind": "http-version",
+        "url": str(d.get("health_url") or os.environ["VERIFY_URL"] or ""),
+        "expect": str(d.get("expected_sha") or os.environ["SHA"]),
+        "observed": str(d.get("observed_sha") or "unreachable"),
+        "ok": False,
+        "at": os.environ["NOW_ISO"],
+    }
+print(json.dumps({
+    "status": status,
+    "code": str(d.get("code") or ""),
+    "detail": str(d.get("detail") or ""),
+    "guidance": str(d.get("guidance") or ""),
+    "health_url": str(d.get("health_url") or ""),
+    "version_id": str(d.get("version_id") or ""),
+    "noop": bool(d.get("noop", rr.get("noop", False))),
+    "repo_tag": str(rr.get("repo_tag") or ""),
+    "unit_tag": str(utag),
+    "release_url": str(rurl),
+    "ledger_ref": str(rr.get("evidence_ledger_ref") or rr.get("ledger_tip") or ""),
+    "live_verify": lv,
+}))
+PY
+  )"
+  w_status="$(printf '%s' "$w_parsed" | python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])')"
+  w_detail="$(printf '%s' "$w_parsed" | python3 -c 'import json,sys; print(json.load(sys.stdin)["detail"])')"
+  w_guidance="$(printf '%s' "$w_parsed" | python3 -c 'import json,sys; print(json.load(sys.stdin)["guidance"])')"
+  w_health_url="$(printf '%s' "$w_parsed" | python3 -c 'import json,sys; print(json.load(sys.stdin)["health_url"])')"
+  WORKER_VERSION_ID="$(printf '%s' "$w_parsed" | python3 -c 'import json,sys; print(json.load(sys.stdin)["version_id"])')"
+  NOOP="$(printf '%s' "$w_parsed" | python3 -c 'import json,sys; print("true" if json.load(sys.stdin)["noop"] else "false")')"
+  REPO_TAG="$(printf '%s' "$w_parsed" | python3 -c 'import json,sys; print(json.load(sys.stdin)["repo_tag"])')"
+  RELEASE_TAG="$(printf '%s' "$w_parsed" | python3 -c 'import json,sys; print(json.load(sys.stdin)["unit_tag"])')"
+  RELEASE_URL="$(printf '%s' "$w_parsed" | python3 -c 'import json,sys; print(json.load(sys.stdin)["release_url"])')"
+  LEDGER_REF="$(printf '%s' "$w_parsed" | python3 -c 'import json,sys; print(json.load(sys.stdin)["ledger_ref"])')"
+  LIVE_VERIFY_JSON="$(printf '%s' "$w_parsed" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["live_verify"]))')"
+
+  if [[ $w_rc -eq 0 ]]; then
+    save_idempotency_record
+    update_gh_deployment_status "success" "${w_health_url:-${VERIFY_URL:-$RELEASE_URL}}"
+    write_result "released" "" 0
+  elif [[ $w_rc -eq 3 ]]; then
+    FIX_FORWARD_NOTE="$w_guidance"
+    update_gh_deployment_status "failure" "${w_health_url:-$VERIFY_URL}"
+    write_result "refused" "${w_detail:-delivery-worker-release refused (exit 3)}" 3
+  elif [[ $w_rc -eq 1 && $w_status == "verify-failed" ]]; then
+    if [[ -n $w_guidance ]]; then
+      FIX_FORWARD_NOTE="$w_guidance"
+    elif [[ $FIX_FORWARD -eq 1 ]]; then
+      FIX_FORWARD_NOTE="Fix-forward required: no release tag was minted. Land a new patch commit on main and promote a new SemVer tag linked to this failed attempt (${RUN_ID:-manual})."
+    fi
+    update_gh_deployment_status "failure" "${w_health_url:-$VERIFY_URL}"
+    write_result "verify-failed" "${w_detail:-live verification failed (delivery-worker-release)}" 1
+  elif [[ $w_rc -eq 1 ]]; then
+    FIX_FORWARD_NOTE="$w_guidance"
+    update_gh_deployment_status "failure" "${w_health_url:-$VERIFY_URL}"
+    write_result "${w_status:-failed}" "${w_detail:-delivery-worker-release failed (exit 1)}" 1
+  else
+    FIX_FORWARD_NOTE="$w_guidance"
+    update_gh_deployment_status "failure" "${w_health_url:-$VERIFY_URL}"
+    write_result "failed" "${w_detail:-delivery-worker-release failed (exit $w_rc)}" "$w_rc"
+  fi
+fi
+
+# --- Step 6b: Delegate binary-only github-release to M5 delivery-binary-release.sh ---
+# Enforces digest verify -> fleet release -> idempotent upload + API digest verify (no install, #28192).
+if [[ $LEGACY_PROMOTE -eq 0 && $DEST_CLASS == "github-release" && ( $ARTIFACT_TYPE == "release-asset" || ( -z $ARTIFACT_TYPE && $KIND == "binary" ) ) && -f $BINARY_RELEASE_SCRIPT ]]; then
+  ADAPTER_NAME="delivery-binary-release.sh"
+  INSTALL_PERFORMED="false"
+  adapter_channel="$(resolve_adapter_channel)"
+  adapter_ref="$(resolve_adapter_ref)"
+  adapter_units_json="$(resolve_units_json)"
+  if [[ $NO_LATEST -eq 1 && $adapter_channel != "production" ]]; then
+    fail_usage "--no-latest is only valid with production channel"
+  fi
+  adapter_checks="${TMP_CLEANUP_DIR}/binary-checks.json"
+  adapter_ev="${TMP_CLEANUP_DIR}/binary-evidence.json"
+  adapter_res="${TMP_CLEANUP_DIR}/binary-result.json"
+  adapter_out="${TMP_CLEANUP_DIR}/binary.out"
+  write_adapter_checks_file "$adapter_checks"
+
+  eff_sha256_file=""
+  if [[ -n $SHA256_FILE ]]; then
+    eff_sha256_file="$SHA256_FILE"
+  elif [[ -f "${ARTIFACT}.sha256" ]]; then
+    eff_sha256_file="${ARTIFACT}.sha256"
+  else
+    eff_sha256_file="${TMP_CLEANUP_DIR}/artifact.sha256"
+    printf '%s  %s\n' "$actual_hex" "$(basename -- "$ARTIFACT")" >"$eff_sha256_file"
+  fi
+
+  b_args=(
+    --unit "$UNIT"
+    --sha "$SHA"
+    --artifact-file "$ARTIFACT"
+    --sha256-file "$eff_sha256_file"
+    --expected-sha256 "$ARTIFACT_DIGEST"
+    --channel "$adapter_channel"
+    --ref "$adapter_ref"
+    --env "$ENVIRONMENT"
+    --class "$CHANGE_CLASS"
+    --units-json "$adapter_units_json"
+    --repo "$REPO"
+    --repo-dir "$REPO_DIR"
+    --remote "$REMOTE"
+    --fleet-bin "$FLEET_BIN"
+    --gh-bin "$GH_BIN"
+    --sha256-bin "$SHA256_BIN"
+    --actor "$ACTOR"
+    --run-attempt "$RUN_ATTEMPT"
+    --checks-file "$adapter_checks"
+    --evidence-out "$adapter_ev"
+    --result-out "$adapter_res"
+    --now "$NOW_ISO"
+  )
+  if [[ -n $BATCH_ID ]]; then b_args+=(--batch "$BATCH_ID"); fi
+  if [[ -n $ASSET_NAME ]]; then b_args+=(--asset-name "$ASSET_NAME"); fi
+  if [[ -n $INPUT_HASH ]]; then
+    b_input_hash="$INPUT_HASH"
+    if [[ $b_input_hash =~ ^[0-9a-fA-F]{64}$ ]]; then
+      b_input_hash="sha256:${b_input_hash,,}"
+    fi
+    b_args+=(--input-hash "$b_input_hash")
+  fi
+  if [[ $RUN_ID =~ ^[0-9]+$ ]]; then b_args+=(--run-id "$RUN_ID"); fi
+  if [[ -n $RUN_URL ]]; then b_args+=(--run-url "$RUN_URL"); fi
+  if [[ $NO_GITHUB -eq 1 ]]; then b_args+=(--no-github); fi
+  if [[ $NO_LATEST -eq 1 && $adapter_channel == "production" ]]; then b_args+=(--no-latest); fi
+  if [[ $DRY_RUN -eq 1 ]]; then b_args+=(--dry-run); fi
+
+  deploy_t0="$(date +%s)"
+  set +e
+  bash "$BINARY_RELEASE_SCRIPT" "${b_args[@]}" >"$adapter_out"
+  b_rc=$?
+  set -e
+  deploy_t1="$(date +%s)"
+  DEPLOY_S=$((deploy_t1 - deploy_t0))
+
+  b_parse_src="$adapter_res"
+  if [[ ! -s $b_parse_src ]]; then b_parse_src="$adapter_out"; fi
+  b_parsed="$(
+    UNIT="$UNIT" ARTIFACT_DIGEST="$ARTIFACT_DIGEST" NOW_ISO="$NOW_ISO" \
+      python3 - "$b_parse_src" <<'PY'
+import json, os, sys
+from pathlib import Path
+raw = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace").strip()
+try:
+    d = json.loads(raw)
+except Exception:
+    d = {}
+if not isinstance(d, dict):
+    d = {}
+unit = os.environ["UNIT"]
+rr = d.get("release_result") if isinstance(d.get("release_result"), dict) else {}
+unit_tags = rr.get("unit_tags") if isinstance(rr.get("unit_tags"), dict) else {}
+pre_tags = rr.get("prerelease_tags") if isinstance(rr.get("prerelease_tags"), dict) else {}
+utag = str(d.get("tag") or unit_tags.get(unit) or pre_tags.get(unit) or rr.get("repo_tag") or "")
+release_urls = rr.get("release_urls") if isinstance(rr.get("release_urls"), dict) else {}
+rurl = (
+    release_urls.get(utag)
+    or release_urls.get(unit)
+    or (next(iter(release_urls.values()), "") if release_urls else "")
+    or str(rr.get("release_url") or "")
+)
+api_digest = str(d.get("asset_api_digest") or "")
+upload_action = str(d.get("upload_action") or "")
+status = str(d.get("status") or "")
+lv = None
+if status == "ok" and api_digest:
+    lv = {
+        "kind": "github-release-published",
+        "url": str(rurl),
+        "expect": os.environ["ARTIFACT_DIGEST"],
+        "observed": api_digest,
+        "ok": api_digest == os.environ["ARTIFACT_DIGEST"],
+        "install_performed": False,
+        "at": os.environ["NOW_ISO"],
+    }
+print(json.dumps({
+    "status": status,
+    "code": str(d.get("code") or ""),
+    "detail": str(d.get("detail") or ""),
+    "noop": bool(rr.get("noop", False)),
+    "repo_tag": str(rr.get("repo_tag") or ""),
+    "unit_tag": utag,
+    "release_url": str(rurl),
+    "ledger_ref": str(rr.get("evidence_ledger_ref") or rr.get("ledger_tip") or ""),
+    "upload_action": upload_action,
+    "asset_api_digest": api_digest,
+    "live_verify": lv,
+}))
+PY
+  )"
+  b_detail="$(printf '%s' "$b_parsed" | python3 -c 'import json,sys; print(json.load(sys.stdin)["detail"])')"
+  NOOP="$(printf '%s' "$b_parsed" | python3 -c 'import json,sys; print("true" if json.load(sys.stdin)["noop"] else "false")')"
+  REPO_TAG="$(printf '%s' "$b_parsed" | python3 -c 'import json,sys; print(json.load(sys.stdin)["repo_tag"])')"
+  RELEASE_TAG="$(printf '%s' "$b_parsed" | python3 -c 'import json,sys; print(json.load(sys.stdin)["unit_tag"])')"
+  RELEASE_URL="$(printf '%s' "$b_parsed" | python3 -c 'import json,sys; print(json.load(sys.stdin)["release_url"])')"
+  LEDGER_REF="$(printf '%s' "$b_parsed" | python3 -c 'import json,sys; print(json.load(sys.stdin)["ledger_ref"])')"
+  UPLOAD_ACTION="$(printf '%s' "$b_parsed" | python3 -c 'import json,sys; print(json.load(sys.stdin)["upload_action"])')"
+  ASSET_API_DIGEST="$(printf '%s' "$b_parsed" | python3 -c 'import json,sys; print(json.load(sys.stdin)["asset_api_digest"])')"
+  LIVE_VERIFY_JSON="$(printf '%s' "$b_parsed" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["live_verify"]))')"
+
+  if [[ $b_rc -eq 0 ]]; then
+    save_idempotency_record
+    update_gh_deployment_status "success" "$RELEASE_URL"
+    write_result "released" "" 0
+  elif [[ $b_rc -eq 3 ]]; then
+    update_gh_deployment_status "failure" ""
+    write_result "refused" "${b_detail:-delivery-binary-release refused (exit 3)}" 3
+  else
+    update_gh_deployment_status "failure" ""
+    write_result "failed" "${b_detail:-delivery-binary-release failed (exit $b_rc)}" "$b_rc"
+  fi
+fi
+
 # Build a normalized fleet-release-evidence/v1 envelope matching M2's attest.rs.
 # Never fabricates live_verify.ok=true: only release-asset / none skip pre-tag
 # live_verify in M2; units requiring live verification pass through ev.live_verify.
-RELEASE_EVIDENCE="$(mktemp)"
-trap 'rm -f "$RELEASE_EVIDENCE"' EXIT
+RELEASE_EVIDENCE="${TMP_CLEANUP_DIR}/release-evidence.json"
 UNIT="$UNIT" SHA="$SHA" INPUT_HASH="$INPUT_HASH" ARTIFACT_DIGEST="$ARTIFACT_DIGEST" \
   EVIDENCE="$EVIDENCE" KIND="$KIND" DEST_CLASS="$DEST_CLASS" CHANNEL="$CHANNEL" \
   ARTIFACT_TYPE="$ARTIFACT_TYPE" VERIFY_KIND="$VERIFY_KIND" VERIFY_URL="$VERIFY_URL" \
@@ -840,29 +1337,7 @@ if [[ $verify_ok -ne 1 ]]; then
 fi
 
 # Save local idempotency record if configured.
-if [[ -n $IDEMPOTENCY_STATE && $DRY_RUN -eq 0 ]]; then
-  mkdir -p "$(dirname "$IDEMPOTENCY_STATE")"
-  IDEMP_KEY="$IDEMPOTENCY_KEY" STATE_FILE="$IDEMPOTENCY_STATE" \
-    TAG="$RELEASE_TAG" REPO_TAG="$REPO_TAG" RELEASE_URL="$RELEASE_URL" LEDGER_REF="$LEDGER_REF" \
-    python3 - <<'PY'
-import json, os
-from pathlib import Path
-p = Path(os.environ["STATE_FILE"])
-data = {}
-if p.is_file():
-    try:
-        data = json.loads(p.read_text(encoding="utf-8"))
-    except Exception:
-        data = {}
-data[os.environ["IDEMP_KEY"]] = {
-    "tag": os.environ["TAG"],
-    "repo_tag": os.environ["REPO_TAG"],
-    "release_url": os.environ["RELEASE_URL"],
-    "evidence_ledger_ref": os.environ["LEDGER_REF"],
-}
-p.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-PY
-fi
+save_idempotency_record
 
 update_gh_deployment_status "success" "${VERIFY_URL:-$RELEASE_URL}"
 write_result "released" "" 0

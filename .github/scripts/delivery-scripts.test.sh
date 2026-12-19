@@ -563,13 +563,13 @@ expect_exit 0 "promote dry-run succeeds" \
 grep -q -- "--dry-run" "$FLEET_CALL_LOG" || fail "expected --dry-run forwarded to fleet"
 pass "delivery-promote-unit honours --dry-run on every path"
 
-# Oracle: M2 alignment — normalized fleet-release-evidence/v1 envelope, github-release/release-asset mapping, release_urls/ledger_tip parsing, and integer run.id.
+# Oracle: M2 alignment (legacy path) — normalized fleet-release-evidence/v1 envelope, github-release/release-asset mapping, release_urls/ledger_tip parsing, and integer run.id.
 echo "0" >"$FLEET_ATTEMPT_FILE"
 : >"$FLEET_CALL_LOG"
 : >"$FLEET_ATTEMPT_LOG"
 rm -f "$FLEET_EV_COPY"
-expect_exit 0 "promote emits M2 fleet-release-evidence/v1 and parses release_urls/ledger_tip" \
-  bash "$PROMOTE" --unit unit-a --sha "$SHA_B" --environment production \
+expect_exit 0 "promote (legacy) emits M2 fleet-release-evidence/v1 and parses release_urls/ledger_tip" \
+  bash "$PROMOTE" --legacy-promote --unit unit-a --sha "$SHA_B" --environment production \
   --source-ref main --main-head-sha "$SHA_B" --repo-dir "$REPO" \
   --dest-class github-release --artifact-type release-asset --verify-kind asset-sha \
   --run-id 12345 --run-attempt 2 --run-url "https://example/run/12345" \
@@ -590,13 +590,13 @@ assert res["run"]["id"] == 12345, res
 assert res["evidence_ledger_ref"] == "a" * 40, res
 assert res["destination"]["ref"].endswith("/releases/tag/unit-a/v0.1.0"), res
 PY
-pass "delivery-promote-unit emits M2 fleet-release-evidence/v1 & parses release_urls/ledger_tip"
+pass "delivery-promote-unit (legacy) emits M2 fleet-release-evidence/v1 & parses release_urls/ledger_tip"
 
-# Oracle: M2 alignment — cloudflare-worker keeps destination.class without fabricating live_verify.ok=true.
+# Oracle: M2 alignment (legacy path) — cloudflare-worker keeps destination.class without fabricating live_verify.ok=true.
 echo "0" >"$FLEET_ATTEMPT_FILE"
 rm -f "$FLEET_EV_COPY"
-expect_exit 0 "promote preserves cloudflare-worker class without fabricating live_verify" \
-  bash "$PROMOTE" --unit unit-a --sha "$SHA_B" --environment staging \
+expect_exit 0 "promote (legacy) preserves cloudflare-worker class without fabricating live_verify" \
+  bash "$PROMOTE" --legacy-promote --unit unit-a --sha "$SHA_B" --environment staging \
   --dest-class cloudflare-worker --artifact-type worker-version --verify-kind http-version \
   --verify-expect source_sha \
   --verify-cmd "echo verified-$SHA_B" \
@@ -610,13 +610,13 @@ assert ev["destination"]["class"] == "cloudflare-worker", ev
 assert ev["live_verify"] is None, ev
 assert res["live_verify"]["expect"] == sys.argv[3], res
 PY
-pass "delivery-promote-unit never fabricates live_verify & resolves source_sha"
+pass "delivery-promote-unit (legacy) never fabricates live_verify & resolves source_sha"
 
-# Oracle: M2 alignment — prerelease environment invokes `fleet pre-release` and records prerelease_tags.
+# Oracle: M2 alignment (legacy path) — prerelease environment invokes `fleet pre-release` and records prerelease_tags.
 echo "0" >"$FLEET_ATTEMPT_FILE"
 : >"$FLEET_CALL_LOG"
-expect_exit 0 "promote prerelease invokes fleet pre-release" \
-  bash "$PROMOTE" --unit unit-a --sha "$SHA_B" --environment prerelease \
+expect_exit 0 "promote (legacy) prerelease invokes fleet pre-release" \
+  bash "$PROMOTE" --legacy-promote --unit unit-a --sha "$SHA_B" --environment prerelease \
   --channel prerelease --dest-class github-release --artifact-type release-asset \
   --artifact "$ART" --artifact-digest "$ART_DIGEST" --evidence "$EV_PASS" \
   --fleet-bin "$MOCK_DIR/bin/fake-fleet" --out-json "$TMP/res-pre.json"
@@ -627,7 +627,7 @@ res = json.load(open(sys.argv[1]))
 assert res["tag"].startswith("unit-a/v0.1.0-dev.1+"), res
 assert res["destination"]["channel"] == "prerelease", res
 PY
-pass "delivery-promote-unit invokes fleet pre-release for prerelease env"
+pass "delivery-promote-unit (legacy) invokes fleet pre-release for prerelease env"
 
 # Oracle: M2 alignment — verify failure records failed attempt via `fleet release attempt`.
 echo "0" >"$FLEET_ATTEMPT_FILE"
@@ -641,6 +641,274 @@ expect_exit 1 "promote records failed attempt on verify failure" \
 grep -q "^release attempt --unit unit-a --sha ${SHA_B} --outcome failed " "$FLEET_ATTEMPT_LOG" || fail "expected fleet release attempt on verify failure"
 grep -q -- "--batch batch-1" "$FLEET_ATTEMPT_LOG" || fail "expected --batch on fleet release attempt"
 pass "delivery-promote-unit records failed attempt via M2 fleet release attempt"
+
+# Oracle: M5 wiring — cloudflare-worker delegates deploy -> live /version verify -> fleet release
+# to delivery-worker-release.sh; never fabricates live_verify.ok=true; exits 1 on verify-failed without tagging.
+UNITS_JSON_REAL="$ROOT/deploy/units.json"
+EV_WORKER="$TMP/ev-worker.json"
+sed 's/"unit-a"/"fleet-hosted"/g' "$EV_PASS" >"$EV_WORKER"
+M5_LOG="$TMP/m5-worker.log"
+M5_BODY="$TMP/m5-worker-body.json"
+M5_EV="$TMP/m5-worker-ev.json"
+
+cat >"$MOCK_DIR/bin/m5-deploy" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+echo "deploy \$*" >>"$M5_LOG"
+out=""
+while [[ \$# -gt 0 ]]; do
+  if [[ \$1 == "--github-output" ]]; then out="\$2"; shift 2; else shift; fi
+done
+if [[ -n \$out ]]; then
+  echo "version_id=33333333-3333-4333-8333-333333333333" >>"\$out"
+fi
+printf '%s' "\${MOCK_SERVING_AFTER_DEPLOY}" >"$M5_BODY"
+EOF
+chmod +x "$MOCK_DIR/bin/m5-deploy"
+
+cat >"$MOCK_DIR/bin/m5-curl" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+echo "curl \$*" >>"$M5_LOG"
+cat "$M5_BODY"
+EOF
+chmod +x "$MOCK_DIR/bin/m5-curl"
+
+cat >"$MOCK_DIR/bin/m5-fleet" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+echo "fleet \$*" >>"$M5_LOG"
+if [[ "\${1:-}" == "release" && "\${2:-}" == "attempt" ]]; then
+  printf '{"ok":true,"ledger_tip":"deadbeef"}\n'
+  exit 0
+fi
+if [[ -n "\${MOCK_M5_FLEET_EXIT:-}" ]]; then
+  exit "\$MOCK_M5_FLEET_EXIT"
+fi
+unit=""
+sha=""
+prev=""
+for tok in "\$@"; do
+  if [[ "\$prev" == "--unit" ]]; then unit="\$tok"; fi
+  if [[ "\$prev" == "--sha" ]]; then sha="\$tok"; fi
+  if [[ "\$prev" == "--evidence" && -f "\$tok" ]]; then cp "\$tok" "$M5_EV"; fi
+  prev="\$tok"
+done
+printf '{"schema":"fleet-release-result/v1","noop":false,"dry_run":false,"kind":"unit-release","sha":"%s","deploy_id":"0123456789abcdef","seq":1,"repo_tag":null,"unit_tags":{"%s":"%s/v0.2.0"},"prerelease_tags":{},"skipped_unchanged":[],"already_released":{},"release_urls":{"%s/v0.2.0":"https://github.com/developing-today/code/releases/tag/%s/v0.2.0"},"ledger_tip":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","attempts":1,"tags_landed":true,"github_converged":true}\n' "\$sha" "\$unit" "\$unit" "\$unit" "\$unit"
+EOF
+chmod +x "$MOCK_DIR/bin/m5-fleet"
+
+: >"$M5_LOG"
+rm -f "$M5_EV"
+printf '{"version":"%s"}\n' "$SHA_A" >"$M5_BODY"
+expect_exit 0 "promote delegates cloudflare-worker to delivery-worker-release.sh" \
+  env MOCK_SERVING_AFTER_DEPLOY="{\"version\":\"${SHA_B}\"}" \
+  bash "$PROMOTE" --unit fleet-hosted --sha "$SHA_B" --environment production \
+  --source-ref main --main-head-sha "$SHA_B" --repo-dir "$REPO" \
+  --units-json "$UNITS_JSON_REAL" --last-deployed-sha "$SHA_A" \
+  --dest-class cloudflare-worker --artifact-type worker-version --verify-kind http-version \
+  --verify-url "https://fleet-hosted.developing-today.workers.dev/version" \
+  --verify-expect source_sha --verify-attempts 1 --verify-delay-seconds 0 \
+  --batch-id "batch-w1" --artifact "$ART" --artifact-digest "$ART_DIGEST" --evidence "$EV_WORKER" \
+  --deploy-cmd "$MOCK_DIR/bin/m5-deploy" --curl-bin "$MOCK_DIR/bin/m5-curl" \
+  --fleet-bin "$MOCK_DIR/bin/m5-fleet" --out-json "$TMP/res-m5-worker.json"
+python3 - <<'PY' "$M5_LOG" "$M5_EV" "$TMP/res-m5-worker.json" "$SHA_B"
+import json, sys
+lines = open(sys.argv[1]).read().splitlines()
+deploy_idx = next(i for i, l in enumerate(lines) if l.startswith("deploy "))
+curl_idx = next(i for i, l in enumerate(lines) if l.startswith("curl "))
+fleet_idx = next(i for i, l in enumerate(lines) if l.startswith("fleet release "))
+assert deploy_idx < curl_idx < fleet_idx, lines
+ev = json.load(open(sys.argv[2]))
+assert ev["destination"]["class"] == "cloudflare-worker", ev
+assert ev["live_verify"]["ok"] is True and ev["live_verify"]["observed"] == sys.argv[4], ev
+res = json.load(open(sys.argv[3]))
+assert res["adapter"] == "delivery-worker-release.sh", res
+assert res["outcome"] == "released" and res["tag"] == "fleet-hosted/v0.2.0", res
+assert res["version_id"] == "33333333-3333-4333-8333-333333333333", res
+assert res["live_verify"]["ok"] is True and res["live_verify"]["observed"] == sys.argv[4], res
+PY
+pass "delivery-promote-unit delegates cloudflare-worker (deploy -> live verify -> fleet release)"
+
+# Oracle: M5 wiring — cloudflare-worker verify failure exits 1, never calls fleet release, records failed attempt.
+: >"$M5_LOG"
+printf '{"version":"%s"}\n' "$SHA_A" >"$M5_BODY"
+expect_exit 1 "promote cloudflare-worker verify-failed exits 1 without tagging" \
+  env MOCK_SERVING_AFTER_DEPLOY="{\"version\":\"${SHA_A}\"}" \
+  bash "$PROMOTE" --unit fleet-hosted --sha "$SHA_B" --environment production \
+  --source-ref main --main-head-sha "$SHA_B" --repo-dir "$REPO" \
+  --units-json "$UNITS_JSON_REAL" --last-deployed-sha "$SHA_A" \
+  --dest-class cloudflare-worker --artifact-type worker-version --verify-kind http-version \
+  --verify-url "https://fleet-hosted.developing-today.workers.dev/version" \
+  --verify-attempts 1 --verify-delay-seconds 0 \
+  --batch-id "batch-w2" --artifact "$ART" --artifact-digest "$ART_DIGEST" --evidence "$EV_WORKER" \
+  --deploy-cmd "$MOCK_DIR/bin/m5-deploy" --curl-bin "$MOCK_DIR/bin/m5-curl" \
+  --fleet-bin "$MOCK_DIR/bin/m5-fleet" --out-json "$TMP/res-m5-worker-vfail.json"
+if grep -q "^fleet release --unit " "$M5_LOG"; then
+  fail "fleet release must NOT run when live /version verify failed!"
+fi
+grep -q "^fleet release attempt --unit fleet-hosted " "$M5_LOG" || fail "expected failed attempt recorded"
+python3 - <<'PY' "$TMP/res-m5-worker-vfail.json" "$SHA_A"
+import json, sys
+res = json.load(open(sys.argv[1]))
+assert res["adapter"] == "delivery-worker-release.sh", res
+assert res["outcome"] == "verify-failed", res
+assert res["live_verify"]["ok"] is False and res["live_verify"]["observed"] == sys.argv[2], res
+assert res["tag"] is None, res
+assert res["fix_forward"], res
+PY
+pass "delivery-promote-unit cloudflare-worker verify-failed exits 1 without minting tag"
+
+# Oracle: M5 wiring — cloudflare-worker --dry-run does not deploy/tag and never fabricates live_verify.ok=true.
+: >"$M5_LOG"
+expect_exit 0 "promote cloudflare-worker dry-run succeeds without side effects" \
+  bash "$PROMOTE" --unit fleet-hosted --sha "$SHA_B" --environment production \
+  --source-ref main --main-head-sha "$SHA_B" --repo-dir "$REPO" \
+  --units-json "$UNITS_JSON_REAL" --last-deployed-sha "$SHA_A" \
+  --dest-class cloudflare-worker --artifact-type worker-version --verify-kind http-version \
+  --verify-url "https://fleet-hosted.developing-today.workers.dev/version" \
+  --dry-run --artifact "$ART" --artifact-digest "$ART_DIGEST" --evidence "$EV_WORKER" \
+  --deploy-cmd "$MOCK_DIR/bin/m5-deploy" --curl-bin "$MOCK_DIR/bin/m5-curl" \
+  --fleet-bin "$MOCK_DIR/bin/m5-fleet" --out-json "$TMP/res-m5-worker-dry.json"
+[[ ! -s $M5_LOG ]] || fail "dry-run must not call deploy/curl/fleet!"
+python3 - <<'PY' "$TMP/res-m5-worker-dry.json"
+import json, sys
+res = json.load(open(sys.argv[1]))
+assert res["adapter"] == "delivery-worker-release.sh", res
+assert res["live_verify"] is None, res
+assert res["tag"] is None, res
+PY
+pass "delivery-promote-unit cloudflare-worker dry-run never fabricates live_verify.ok=true"
+
+# Oracle: M5 wiring — github-release (binary-only) delegates to delivery-binary-release.sh
+# (digest verify -> fleet release -> idempotent upload + API digest verify, NO install).
+EV_BIN="$TMP/ev-mcpx.json"
+sed 's/"unit-a"/"mcpx"/g' "$EV_PASS" >"$EV_BIN"
+ART_SHA_FILE="${ART}.sha256"
+printf '%s  unit-a.bin\n' "$ART_HEX" >"$ART_SHA_FILE"
+M5_BIN_LOG="$TMP/m5-bin.log"
+M5_BIN_EV="$TMP/m5-bin-ev.json"
+M5_GH_STATE="$TMP/m5-gh-rel.json"
+rm -f "$M5_GH_STATE"
+
+cat >"$MOCK_DIR/bin/m5-bin-fleet" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+echo "fleet \$*" >>"$M5_BIN_LOG"
+if [[ -n "\${MOCK_M5_BIN_FLEET_EXIT:-}" ]]; then
+  exit "\$MOCK_M5_BIN_FLEET_EXIT"
+fi
+unit=""
+sha=""
+prev=""
+for tok in "\$@"; do
+  if [[ "\$prev" == "--unit" ]]; then unit="\$tok"; fi
+  if [[ "\$prev" == "--sha" ]]; then sha="\$tok"; fi
+  if [[ "\$prev" == "--evidence" && -f "\$tok" ]]; then cp "\$tok" "$M5_BIN_EV"; fi
+  prev="\$tok"
+done
+printf '{"schema":"fleet-release-result/v1","noop":false,"dry_run":false,"kind":"unit-release","sha":"%s","deploy_id":"0123456789abcdef","seq":1,"repo_tag":null,"unit_tags":{"%s":"%s/v0.3.0"},"prerelease_tags":{},"skipped_unchanged":[],"already_released":{},"release_urls":{"%s/v0.3.0":"https://github.com/developing-today/code/releases/tag/%s/v0.3.0"},"ledger_tip":"cccccccccccccccccccccccccccccccccccccccc","attempts":1,"tags_landed":true,"github_converged":true}\n' "\$sha" "\$unit" "\$unit" "\$unit" "\$unit"
+EOF
+chmod +x "$MOCK_DIR/bin/m5-bin-fleet"
+
+cat >"$MOCK_DIR/bin/m5-gh" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+echo "gh \$*" >>"$M5_BIN_LOG"
+if [[ "\$1" == "api" ]]; then
+  if [[ -f "$M5_GH_STATE" ]]; then
+    cat "$M5_GH_STATE"
+    exit 0
+  fi
+  exit 1
+elif [[ "\$1" == "release" && "\$2" == "create" ]]; then
+  tag="\$3"
+  printf '{"tag_name":"%s","assets":[]}\n' "\$tag" >"$M5_GH_STATE"
+  exit 0
+elif [[ "\$1" == "release" && "\$2" == "upload" ]]; then
+  python3 - "$M5_GH_STATE" "\${@:4}" <<'PY'
+import hashlib, json, sys
+from pathlib import Path
+state = Path(sys.argv[1])
+rel = json.loads(state.read_text(encoding="utf-8"))
+assets = rel.setdefault("assets", [])
+for tok in sys.argv[2:]:
+    if tok.startswith("--"):
+        break
+    p = Path(tok)
+    if p.is_file():
+        digest = "sha256:" + hashlib.sha256(p.read_bytes()).hexdigest()
+        assets = [a for a in assets if a.get("name") != p.name]
+        assets.append({"name": p.name, "digest": digest})
+rel["assets"] = assets
+state.write_text(json.dumps(rel), encoding="utf-8")
+PY
+  exit 0
+fi
+exit 1
+EOF
+chmod +x "$MOCK_DIR/bin/m5-gh"
+
+: >"$M5_BIN_LOG"
+rm -f "$M5_BIN_EV"
+expect_exit 0 "promote delegates binary-only github-release to delivery-binary-release.sh" \
+  bash "$PROMOTE" --unit mcpx --sha "$SHA_B" --environment production \
+  --source-ref main --main-head-sha "$SHA_B" --repo-dir "$REPO" \
+  --units-json "$UNITS_JSON_REAL" \
+  --dest-class github-release --artifact-type release-asset --verify-kind asset-sha \
+  --artifact "$ART" --sha256-file "$ART_SHA_FILE" --artifact-digest "$ART_DIGEST" --evidence "$EV_BIN" \
+  --fleet-bin "$MOCK_DIR/bin/m5-bin-fleet" --gh-bin "$MOCK_DIR/bin/m5-gh" \
+  --out-json "$TMP/res-m5-bin.json"
+python3 - <<'PY' "$M5_BIN_LOG" "$M5_BIN_EV" "$TMP/res-m5-bin.json" "$ART_DIGEST"
+import json, sys
+lines = open(sys.argv[1]).read().splitlines()
+fleet_idx = next(i for i, l in enumerate(lines) if l.startswith("fleet release "))
+upload_idx = next(i for i, l in enumerate(lines) if l.startswith("gh release upload "))
+assert fleet_idx < upload_idx, lines
+ev = json.load(open(sys.argv[2]))
+assert ev["destination"]["class"] == "release-asset", ev
+assert ev["live_verify"] is None, ev
+res = json.load(open(sys.argv[3]))
+assert res["adapter"] == "delivery-binary-release.sh", res
+assert res["install_performed"] is False, res
+assert res["upload_action"] == "uploaded", res
+assert res["asset_api_digest"] == sys.argv[4], res
+assert res["tag"] == "mcpx/v0.3.0", res
+assert res["live_verify"]["ok"] is True and res["live_verify"]["install_performed"] is False, res
+PY
+
+# Tampered .sha256 sidecar must be refused exit 3 before calling fleet or gh.
+BAD_SIDECAR="$TMP/bad-unit-a.sha256"
+printf '%s  unit-a.bin\n' "$BAD_SHA" >"$BAD_SIDECAR"
+: >"$M5_BIN_LOG"
+expect_exit 3 "promote binary-only refuses tampered sidecar (exit 3)" \
+  bash "$PROMOTE" --unit mcpx --sha "$SHA_B" --environment production \
+  --source-ref main --main-head-sha "$SHA_B" --repo-dir "$REPO" \
+  --units-json "$UNITS_JSON_REAL" \
+  --dest-class github-release --artifact-type release-asset --verify-kind asset-sha \
+  --artifact "$ART" --sha256-file "$BAD_SIDECAR" --artifact-digest "$ART_DIGEST" --evidence "$EV_BIN" \
+  --fleet-bin "$MOCK_DIR/bin/m5-bin-fleet" --gh-bin "$MOCK_DIR/bin/m5-gh"
+[[ ! -s $M5_BIN_LOG ]] || fail "fleet/gh must NOT run on tampered sidecar!"
+
+# Propagated fleet exit codes 4 and 5 must stay intact through delegation.
+expect_exit 4 "promote binary-only propagates exit 4" \
+  env MOCK_M5_BIN_FLEET_EXIT=4 \
+  bash "$PROMOTE" --unit mcpx --sha "$SHA_B" --environment production \
+  --source-ref main --main-head-sha "$SHA_B" --repo-dir "$REPO" \
+  --units-json "$UNITS_JSON_REAL" \
+  --dest-class github-release --artifact-type release-asset --verify-kind asset-sha \
+  --artifact "$ART" --sha256-file "$ART_SHA_FILE" --artifact-digest "$ART_DIGEST" --evidence "$EV_BIN" \
+  --fleet-bin "$MOCK_DIR/bin/m5-bin-fleet" --gh-bin "$MOCK_DIR/bin/m5-gh" --no-github
+expect_exit 5 "promote binary-only propagates exit 5" \
+  env MOCK_M5_BIN_FLEET_EXIT=5 \
+  bash "$PROMOTE" --unit mcpx --sha "$SHA_B" --environment production \
+  --source-ref main --main-head-sha "$SHA_B" --repo-dir "$REPO" \
+  --units-json "$UNITS_JSON_REAL" \
+  --dest-class github-release --artifact-type release-asset --verify-kind asset-sha \
+  --artifact "$ART" --sha256-file "$ART_SHA_FILE" --artifact-digest "$ART_DIGEST" --evidence "$EV_BIN" \
+  --fleet-bin "$MOCK_DIR/bin/m5-bin-fleet" --gh-bin "$MOCK_DIR/bin/m5-gh" --no-github
+pass "delivery-promote-unit delegates binary-only github-release (digest verified, no install, exit codes 3/4/5)"
+
 
 # =========================================================================
 # 4. delivery-timing-report.py tests

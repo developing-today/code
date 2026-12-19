@@ -774,6 +774,7 @@ jobs:
           artifact_file="$(jq -r '.artifact_file // ""' "$ev_file")"
           artifact_base="$(basename "$artifact_file")"
           artifact_path="build-results/${artifact_base}"
+          sidecar_path="${artifact_path}.sha256"
           artifact_digest="$(jq -r '.artifact_digest // ""' "$ev_file")"
           build_s="$(jq -r '.build_s // 0' "$ev_file")"
           test_s="$(jq -r '.test_s // 0' "$ev_file")"
@@ -815,6 +816,9 @@ jobs:
             --out-json "results/${UNIT}.json"
             --step-summary "$GITHUB_STEP_SUMMARY"
           )
+          if [[ -f "$sidecar_path" ]]; then
+            args+=(--sha256-file "$sidecar_path")
+          fi
           if [[ -n "$dest_class" ]]; then
             args+=(--dest-class "$dest_class")
           fi
