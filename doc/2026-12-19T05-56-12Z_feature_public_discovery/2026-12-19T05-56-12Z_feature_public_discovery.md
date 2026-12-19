@@ -81,3 +81,19 @@ cargo test --locked -p id --no-default-features --features dht --test world_dht_
 The tests exercise two independent keys and a client over direct Iroh, expiry and invalid selector handling, and a local Mainline testnet with UDP address index and a relay-only probe. The relay fixture trusts its self-signed test certificate only inside the test. Production clients keep normal TLS verification. No new runtime dependencies are required.
 
 At inspection on 2026-12-19, the available host reported `id-primary.service` active and both `iroh-relay.service` and `iroh-dns-server.service` inactive. The checked-in pilot advertises a tunnel route, which is not a current reachability receipt. No instance was opted in, no public service activated, and no live DNS or trust configuration changed. Independent-host replay retrieval and validator evidence remain rollout checks under #28052.
+
+---
+
+## 2026-12-19T06-10-30Z Update: public replay provider
+
+Build `id-replay` alongside `id-discover` by adding `--bin id-replay` to the id-cli build. Serve only a dedicated public replica, using a protected endpoint key file and independently obtained issuer pin. Replication is read-only unless the operator separately supplies deposit identities. On the replica, `--advertise` is required to enable responses and `--dht` is a separate explicit choice. Mainline publication requires an explicit HTTPS relay. The provider never inherits a generic server's list of public services.
+
+```sh
+id-replay --store /var/lib/arcade-replica --pin "$ISSUER" --relay "$RELAY" \
+  serve --key-file /run/credentials/endpoint --advertise replay:arcade --dht
+id-discover seek --service replay:arcade --dht --relay "$RELAY"
+id-replay --store ./public-cache --pin "$ISSUER" --relay "$RELAY" \
+  pull --peer "$SELECTED_ENDPOINT" --id "$OBJECT_ID"
+```
+
+Select the endpoint from the live response before pulling. For a direct-only provider omit both relay and DHT flags and set `--listen IP:PORT`. The client then uses the pinned peer and `--addr IP:PORT` for both commands. The integration test resolves one host using a local Mainline network, pulls the signed fixture into an independent second host and queries that host through a relay before a fresh client retrieves the exact bytes and checks its own issuer pin. This tests public transport and issuer provenance. The fixture is not a game score, and one CI runner is not two independently administered deployments.
