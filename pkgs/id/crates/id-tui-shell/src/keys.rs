@@ -145,10 +145,21 @@ impl Keys {
     fn chat_key(&mut self, key: Key) -> Result<Action, FrameError> {
         match key {
             Key::Char(c) => self.prompt.text.push(c),
-            Key::Paste(text) => self
-                .prompt
-                .text
-                .extend(text.chars().filter(|c| !c.is_control())),
+            Key::Paste(text) => {
+                for c in text.chars() {
+                    // Explicit line boundaries must become word separators in chat.
+                    if matches!(
+                        c,
+                        '\r' | '\n' | '\t' | '\u{000b}' | '\u{000c}' | '\u{0085}' | '\u{2028}' | '\u{2029}'
+                    ) {
+                        if self.prompt.text.chars().next_back().is_some_and(|last| !last.is_whitespace()) {
+                            self.prompt.text.push(' ');
+                        }
+                    } else if !c.is_control() {
+                        self.prompt.text.push(c);
+                    }
+                }
+            }
             Key::Backspace => {
                 if let Some((start, _)) = self.prompt.text.grapheme_indices(true).next_back() {
                     self.prompt.text.truncate(start);

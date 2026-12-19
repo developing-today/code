@@ -5834,6 +5834,8 @@ dependencies = [
  "tokio",
  "tokio-tungstenite 0.30.0",
  "tracing",
+ "udp-addr-index",
+ "udp-addr-index-proto",
  "unicode-normalization",
 ]
 

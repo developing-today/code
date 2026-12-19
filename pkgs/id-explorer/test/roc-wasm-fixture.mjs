@@ -84,7 +84,7 @@ const store8At = (ptrOps, valOps) => [...ptrOps, ...valOps, OP.i32_store8, 0x00,
 // 256..512: error diag
 // 1024..2047: dynamic output buffer
 // 4096..: bump allocator
-export function buildSyntheticRocWasmBytes() {
+export function buildSyntheticRocWasmBytes(extraRecords = {}) {
   const wantsStr = '{"subscribe":["time.tick:50"]}';
   const viewPrefix = '{"kind":"text","text":"acc=';
   const viewMid = ' steps=';
@@ -92,7 +92,7 @@ export function buildSyntheticRocWasmBytes() {
   const recPrefix = '{"acc":';
   const recMid1 = ',"steps":';
   const recMid2 = ',"seat":';
-  const recEnd = '}';
+  const recEnd = Object.keys(extraRecords).length ? "," + JSON.stringify(extraRecords).slice(1) : "}";
   const snapPrefix = "IDW1:";
 
   const segs = [];

@@ -162,7 +162,104 @@ function ranking(rows,action) {
   return list;
 }
 
-export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,storage=saveStorage}) {
+function replayLink(receipt) {
+  const link=node("a","Watch replay");
+  link.href="/try/runs/"+encodeURIComponent(receipt.runId)+"?format=html";
+  link.target="_blank";
+  link.rel="noopener noreferrer";
+  return link;
+}
+
+function releaseFilters(filters,apply) {
+  const panel=node("details"), grid=node("div"), status=node("p");
+  grid.className="release-filters";
+  status.setAttribute("role","status");
+  function field(name,type,value) {
+    const input=node("input"), label=node("label",name);
+    input.type=type;
+    input.value=value ?? "";
+    label.append(input);
+    grid.append(label);
+    return input;
+  }
+  const date=ms=>ms===undefined?"":new Date(ms).toISOString().slice(0,10);
+  const build=field("Build SHA-256","text",filters.build);
+  const revision=field("Source revision","text",filters.revision);
+  const first=field("Received from (UTC)","date",date(filters.since));
+  const last=field("Through (UTC)","date",date(filters.until));
+  const trust=picker("Validation mode",[["verified_tier","Live and replay"],["audited","Live only"],
+    ["verified","Replay only"]],filters.trust || "verified_tier",()=>{});
+  const label=node("label","Validation mode");
+  label.append(trust);
+  grid.append(label);
+  const submit=button("Apply filters",()=>{
+    const values={build:build.value.trim().toLowerCase(),revision:revision.value.trim().toLowerCase(),trust:trust.value};
+    if (values.build && !/^[0-9a-f]{64}$/.test(values.build)) {
+      status.textContent="Enter all 64 hexadecimal digits of the build ID.";
+      return;
+    }
+    if (values.revision && !/^[0-9a-f]{40}$/.test(values.revision)) {
+      status.textContent="Enter all 40 hexadecimal digits of the source revision.";
+      return;
+    }
+    if (first.value) values.since=first.valueAsNumber;
+    if (last.value) values.until=last.valueAsNumber+86400000-1;
+    if (!first.validity.valid || !last.validity.valid || values.since<0 || values.until<0 || values.since>values.until) {
+      status.textContent="Choose a valid date range beginning in 1970 or later.";
+      return;
+    }
+    apply(values);
+  });
+  const active=filters.build || filters.revision || filters.since!==undefined || filters.until!==undefined ||
+    filters.trust && filters.trust!=="verified_tier";
+  panel.append(node("summary","Filter by release or date"+(active?" · Active":"")),grid,submit,
+    button("Clear filters",()=>apply({})),status);
+  return panel;
+}
+
+function checkedScores(rows,narrow) {
+  // A server may return different releases or settings. Do not compare a
+  // score across distinct executable, validator or rules boundaries.
+  const groups=new Map();
+  for (const row of rows) {
+    const r=row.receipt;
+    const key=JSON.stringify([r.buildSha256,r.validatorSha256,r.gameMode,r.settings,row.cohort]);
+    if (!groups.has(key)) groups.set(key,[]);
+    groups.get(key).push(row);
+  }
+  const panel=node("div");
+  for (const group of groups.values()) {
+    const r=group[0].receipt;
+    const meta=node("details");
+    meta.append(node("summary",r.appId+" · "+(r.gameMode || "Standard")+" · Build "+r.buildSha256.slice(0,10)),
+      node("p","Build "+r.buildSha256),button("Show only this build",()=>narrow({build:r.buildSha256})),
+      node("p","Source revision "+(r.revision || "unavailable")),node("p","Validator "+r.validatorSha256),
+      node("p","Controls and settings "+JSON.stringify(r.settings ?? {})));
+    const list=node("ol");
+    let rank=0,last;
+    group.sort((a,b)=>b.score-a.score).forEach((row,index)=>{
+      const receipt=row.receipt;
+      if (last!==row.score) rank=index+1;
+      last=row.score;
+      const entry=node("li"), details=node("details"), line=node("div");
+      line.className="score-line";
+      line.append(node("span","#"+rank),node("bdi",row.displayName || receipt.playerId),node("strong",String(receipt.score)));
+      const date=new Date(receipt.receivedAt);
+      details.append(node("summary","Receipt · "+date.toLocaleDateString()),
+        node("p","Issued by "+receipt.issuer+" · "+date.toISOString()),
+        node("p","Player "+receipt.playerId),node("p","Result "+receipt.resultId),
+        node("p","Evidence "+receipt.evidenceSha256),node("p","Signing key "+receipt.signature.keyId));
+      entry.append(line,node("small",(receipt.mode==="live"?"Live witnessed":"Replay checked")+
+        " · "+(receipt.elapsedMs/1000).toFixed(2)+" s"),replayLink(receipt),details);
+      list.append(entry);
+    });
+    panel.append(meta,list);
+  }
+  return panel;
+}
+
+export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,storage=saveStorage,
+  exportRun=()=>null,listStoredRuns=async()=>[],restartForWitness}) {
   let raw;
   try { raw=storage().getItem(slot); } catch {}
   const book=readBook(raw);
@@ -176,7 +273,8 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
   const appearance=node("div");
   appearance.className="row";
   const local=node("section");
-  const publicPanel=node("section");
+  const publicPanel=node("section"), witnessPanel=node("section");
+  witnessPanel.hidden=true;
   const turn=node("div");
   turn.className="score-turn";
   turn.hidden=true;
@@ -184,7 +282,7 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
   const help=node("p",globalThis.idSaveStorage
     ? "Profiles and personal bests save under this ID. League scores are public only when you choose to submit them."
     : "Local profiles and personal bests are shared by everyone using this browser. Assign a player to a different seat before playing.");
-  host.append(summary,help,playerList,appearance,notice,local,publicPanel);
+  host.append(summary,help,playerList,appearance,notice,witnessPanel,local,publicPanel);
   const board= pacifism ? picker("Pacifism leaderboard", [...pacifismBoards], level, value=>{
     level=Number(value);
     localBoard();
@@ -298,7 +396,9 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
 
   let generation=0, refreshTimer;
   function discussionLinks(tools) {
-    for (const {label,href} of services.discussions()) {
+    const links=services.discussions();
+    if (verified && services.online) links.push({label:"Public replay library",href:"/try/player/replays/"});
+    for (const {label,href} of links) {
       const link=node("a",label);
       link.href=href;
       link.target="_blank";
@@ -319,14 +419,177 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
       void load(friends,undefined,true);
     },30000);
   }
+  const verified=solo || pacifism;
+  let selectedFilters={};
+  async function loadVerified(friends=false, published) {
+    const token=++generation;
+    clearTimeout(refreshTimer);
+    const controls=node("div"), standings=node("div");
+    controls.className="row";
+    controls.append(button("Refresh",()=>loadVerified(friends)),button("Legacy scores",()=>load(friends)));
+    discussionLinks(controls);
+    standings.className="verified-scores";
+    standings.setAttribute("aria-live","polite");
+    standings.append(node("p","Checking standings…"));
+    const apply=filters=>{ selectedFilters=filters; return loadVerified(friends); };
+    publicPanel.replaceChildren(node("h3","Verified standings · "+game.name),controls,
+      releaseFilters(selectedFilters,apply),standings);
+    if (published) {
+      const confirmation=node("p","Replay checked · "+published.score+" · ");
+      confirmation.append(replayLink(published));
+      publicPanel.prepend(confirmation);
+    }
+    try {
+      const {rows,viewer,supported,hidden}=await services.verifiedStandings(friends,selectedFilters);
+      if (generation!==token) return;
+      standings.replaceChildren();
+      if (!supported) {
+        standings.append(node("p","Verification unavailable. This host or browser cannot check signed receipts."));
+        return;
+      }
+      if (viewer) {
+        controls.append(button(friends?"Everyone":"Following",()=>loadVerified(!friends)));
+        const editor=node("div");
+        editor.className="verified-scores";
+        publicPanel.insertBefore(editor,standings);
+        publication(editor,viewer,token);
+      } else {
+        const sign=node("a","Sign in to publish a replay");
+        sign.href="/try/store/?signin=1";
+        sign.target="_blank";
+        sign.rel="noopener noreferrer";
+        controls.append(sign);
+      }
+      const visible=pacifism ? rows.filter(({receipt:r})=>
+        pacifismLevel({initial:r.settings,mode:r.gameMode})===level) : rows;
+      standings.append(node("p","Receipts checked with this site’s keys. Replay checks confirm the result, not who played."));
+      if (hidden) standings.append(node("p",hidden+" hidden · Missing or invalid evidence."));
+      standings.append(visible.length?checkedScores(visible,change=>apply({...selectedFilters,...change})):node("p","No verified results"+boardLabel()+" yet."));
+    } catch {
+      if (generation===token) standings.replaceChildren(node("p","Verified standings unavailable. Local scores are still saved."));
+    }
+  }
+
+  let stopWitness, starting=false;
+  async function startWitness(viewer,token) {
+    if (starting || stopWitness || !services.online || token!==generation) return;
+    starting=true;
+    function report(text,receipt,done) {
+      witnessPanel.hidden=false;
+      const status=node("p",text+(receipt?" · "+receipt.score+" · ":""));
+      status.setAttribute("role","status");
+      if (done) stopWitness=null;
+      if (receipt) status.append(replayLink(receipt));
+      witnessPanel.replaceChildren(status);
+      if (!done) witnessPanel.append(button("Stop sharing",()=>stopWitness?.()));
+    }
+    try {
+      const session=await restartForWitness();
+      if (!session || !services.online) throw Error();
+      stopWitness=services.witness(session,viewer,report);
+    } catch {
+      report("Could not start live sharing. Play locally or review a finished replay.",null,true);
+    } finally {
+      starting=false;
+    }
+  }
+
+  function publication(editor,viewer,token) {
+    const message=node("div"), selection=node("div"), replicate=node("input");
+    selection.className="row";
+    replicate.type="checkbox";
+    const consent=node("label","Allow other servers to keep permanent public copies");
+    consent.prepend(replicate);
+    const tools=node("div");
+    tools.className="row";
+    tools.append(button("Review current run",()=>review(exportRun)),button("Saved runs",saved));
+    editor.append(tools,selection,consent,message);
+    if (restartForWitness) {
+      const live=node("details");
+      live.append(node("summary","Share a live run"),
+        node("p","Start over and send one public game to this site as you play. Anyone can copy your player ID, game and build, timestamp, seed, settings, game controls, timing and state hashes."),
+        node("p","Posting starts immediately under "+viewer+". Stopping can leave earlier frames public. A gap in play or connection may limit the result to a replay check."),
+        button("Start over & share live",()=>startWitness(viewer,token)));
+      editor.append(live);
+    }
+    let revision=0;
+    const active=n=>token===generation && n===revision && services.online;
+    replicate.onchange=()=>{
+      revision++;
+      message.replaceChildren(node("p","Review the run again to confirm the change."));
+    };
+    async function saved() {
+      const n=++revision;
+      selection.replaceChildren();
+      message.replaceChildren(node("p","Reading this device…"));
+      try {
+        const runs=await listStoredRuns();
+        if (!active(n)) return;
+        const eligible=runs.filter(r=>r.header?.appId===id && r.summary?.lifecycle==="ended" &&
+          ["local",viewer].includes(r.header.participants?.[0]?.playerId));
+        message.replaceChildren();
+        if (!eligible.length) {
+          message.append(node("p","No completed replays saved for this player."));
+          return;
+        }
+        const list=picker("Saved replay",eligible.map((r,i)=>[i,
+          new Date(r.header.startedAt).toLocaleString()+(r.header.offline?" · Offline":"")]),0,()=>{
+            revision++;
+            message.replaceChildren();
+          });
+        selection.append(list,button("Review saved run",()=>review(()=>eligible[Number(list.value)])));
+      } catch {
+        if (active(n)) message.replaceChildren(node("p","Saved replays unavailable on this device."));
+      }
+    }
+    async function review(source) {
+      const n=++revision;
+      message.replaceChildren(node("p","Preparing preview…"));
+      try {
+        const draft=await services.review(source(),viewer,replicate.checked);
+        if (!active(n)) return;
+        const {header,frames}=JSON.parse(draft.json);
+        const details=node("details");
+        details.append(node("summary","View exact public data"),node("pre",draft.json));
+        const status=node("p");
+        status.setAttribute("role","status");
+        const publish=button("Publish replay & check score",async()=>{
+          if (!active(n) || publish.disabled) return;
+          publish.disabled=true;
+          status.textContent="Publishing replay…";
+          try {
+            const receipt=await draft.publish();
+            if (active(n)) await loadVerified(false,receipt);
+          } catch (error) {
+            if (!active(n)) return;
+            status.textContent=error.message+" Some evidence may already be public.";
+            publish.disabled=false;
+          }
+        });
+        message.replaceChildren(node("h4","Review public replay · "+header.appId),
+          node("p",new Date(header.startedAt).toLocaleString()+" · "+frames.length+" frames · Build "+header.buildSha256.slice(0,10)),
+          node("p","Anyone can copy your game inputs, timing, seed, settings and state hashes. This replay will be linked to "+viewer+
+            " even if the score fails verification."),details,publish,button("Cancel",()=>{
+              revision++;
+              message.replaceChildren();
+            }),status);
+      } catch (error) {
+        if (active(n)) message.replaceChildren(node("p",error.message));
+      }
+    }
+  }
+
   function resetOnline() {
     generation++;
     clearTimeout(refreshTimer);
     publicPanel.replaceChildren();
-    if (!services?.online) return;
+    if (!services?.online) {
+      if (verified) publicPanel.append(node("p","Online standings unavailable. Your personal scores remain on this device."));
+      return;
+    }
     const tools=node("div");
     tools.className="row";
-    tools.append(button("Public standings",()=>load(false)));
+    tools.append(button("Public standings",()=>verified ? loadVerified() : load(false)));
     discussionLinks(tools);
     publicPanel.replaceChildren(tools,node("p","Use the public discussion below for this game. Local profiles, saves and scores stay on this device unless you publish a profile or score."));
   }
@@ -348,6 +611,7 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
       const {viewer,following,profile,best,rows}=result;
       const tools=node("div");
       tools.className="row";
+      if (verified) tools.append(button("Verified standings",()=>loadVerified(friends)));
       tools.append(button("Refresh",()=>load(friends)));
       if (viewer) tools.append(button(friends?"Everyone":"Following",()=>load(!friends)));
       discussionLinks(tools);
@@ -359,7 +623,7 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
         return control;
       };
       const scope=friends?"Following + you":"Public top 100";
-      publicPanel.replaceChildren(node("h3",scope+(pacifism ? boardLabel() : " · "+game.name+boardLabel())),
+      publicPanel.replaceChildren(node("h3",(verified?"Legacy · ":"")+scope+(pacifism ? boardLabel() : " · "+game.name+boardLabel())),
         node("p","Self-reported scores. Ties share rank. Following lists are private."),tools);
       if (!viewer) {
         const sign=node("a","Sign in to publish or follow");
@@ -451,7 +715,7 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
       if (finished) {
         const scores=finalScores(id,records);
         if (solo && !scores.length) notice.textContent="This result is outside the leaderboard rules.";
-        else if (practice) notice.textContent="Practice · "+points+" · Assisted, restored or offline runs stay private.";
+        else if (practice) notice.textContent="Practice · "+points+" · Assisted and restored runs stay private. Review a complete offline replay in Public standings.";
         else notice.textContent=(changed?"New personal best. ":"")+scores.map((s,i)=>"P"+(i+1)+" · "+s).join("   ")+(changed?" "+notice.textContent:"");
       }
     }

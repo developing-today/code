@@ -1,7 +1,7 @@
 // Real headless Google Chrome (CDP over Node 22 WebSocket) browser test
 // against staged player/, replay-viewer.mjs, replay.css, and Miniflare workerd /try/runs/*.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { chromePath, launchChrome, cdpConnect } from "./replay-browser.mjs";
 import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { createRequire } from "node:module";
@@ -14,92 +14,6 @@ import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
 
 const require = createRequire(import.meta.url);
 const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
-
-const chromePath = [process.env.CHROME_BIN, "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser"]
-  .find((p) => p && existsSync(p));
-
-// Both fixtures use a private Chrome profile. Some CI hosts suppress the
-// "DevTools listening" line, so also accept Chrome's own port file. Limit
-// the startup wait separately from the assertions made against the page.
-function launchChrome(userData) {
-  const child = spawn(chromePath, [
-    "--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage",
-    "--no-first-run", "--no-default-browser-check", "--disable-background-networking",
-    "--remote-debugging-port=0", "--user-data-dir=" + userData, "about:blank",
-  ], { stdio: ["ignore", "pipe", "pipe"] });
-  const exited = new Promise(resolve => {
-    child.once("exit", resolve);
-    child.once("error", resolve);
-  });
-  const ready = new Promise((resolve, reject) => {
-    let log = "";
-    const finish = (url, error) => {
-      clearTimeout(timer);
-      clearInterval(poll);
-      child.stdout.off("data", capture);
-      child.stderr.off("data", capture);
-      child.off("error", failed);
-      child.off("exit", stopped);
-      if (error) reject(new Error(error + "\n" + log));
-      else resolve(url);
-    };
-    const failed = error => finish(null, "Chrome failed to start: " + error.message);
-    const stopped = (code, signal) => finish(null, "Chrome exited during startup: " + (signal ?? code));
-    const capture = chunk => {
-      log = (log + chunk.toString()).slice(-2048);
-      const match = log.match(/DevTools listening on (ws:\/\/[^\s]+)\s/);
-      if (match) finish(match[1]);
-    };
-    const timer = setTimeout(() => finish(null, "Chrome DevTools startup timeout"), 30000);
-    const poll = setInterval(() => {
-      let text;
-      try { text = readFileSync(join(userData, "DevToolsActivePort"), "utf8"); }
-      catch { return; } // Chrome has not created the file yet.
-      const match = text.trim().match(/^(\d+)\r?\n(\/devtools\/browser\/[a-f0-9-]+)$/i);
-      if (match) finish("ws://127.0.0.1:" + match[1] + match[2]);
-    }, 100);
-    child.once("error", failed);
-    child.once("exit", stopped);
-    child.stderr.on("data", capture);
-    child.stdout.on("data", capture);
-  });
-  return {
-    ready,
-    async close() {
-      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-      await exited;
-    },
-  };
-}
-
-async function cdpConnect(wsUrl) {
-  const ws = new WebSocket(wsUrl);
-  await new Promise((resolve, reject) => {
-    ws.addEventListener("open", resolve, { once: true });
-    ws.addEventListener("error", reject, { once: true });
-  });
-  let seq = 0;
-  const pending = new Map();
-  const events = [];
-  ws.addEventListener("message", (msg) => {
-    const data = JSON.parse(msg.data);
-    if (data.id && pending.has(data.id)) {
-      const { resolve, reject } = pending.get(data.id);
-      pending.delete(data.id);
-      if (data.error) reject(new Error(data.error.message));
-      else resolve(data.result);
-    } else if (data.method) {
-      events.push(data);
-    }
-  });
-  const call = (method, params = {}) =>
-    new Promise((resolve, reject) => {
-      const id = ++seq;
-      pending.set(id, { resolve, reject });
-      ws.send(JSON.stringify({ id, method, params }));
-    });
-  return { call, events, close: () => ws.close() };
-}
 
 test("Oracle: real Chrome drives staged player.mjs, #step next_tick, playable #restart, Replay Viewer, Clear Cache, and /try/runs/:id?format=html",
   { skip: !chromePath },
@@ -180,6 +94,12 @@ test("Oracle: real Chrome drives staged player.mjs, #step next_tick, playable #r
 
     server = http.createServer(async (req, res) => {
       try {
+        // Simulate the separate archive binding at this exact content address.
+        if (req.url === "/try/validators/v1/sha256/" + wasmSha + ".wasm") {
+          res.writeHead(200, { "content-type": "application/wasm" });
+          res.end(wasmBytes);
+          return;
+        }
         const chunks = [];
         for await (const ch of req) chunks.push(ch);
         const body = chunks.length ? Buffer.concat(chunks) : undefined;
@@ -419,7 +339,9 @@ test("Oracle: real Chrome drives staged player.mjs, #step next_tick, playable #r
     assert.equal(alarmDiag.controlsHidden, false, `R3-BUG-1: #controls must remain visible (${JSON.stringify(alarmDiag)})`);
     assert.doesNotMatch(alarmDiag.status, /Invalid input seat/);
 
-    // 6. Navigate to /try/runs/:id?format=html in real Chrome
+    // 6. The current app has since changed. The standalone viewer must load
+    // the original digest without using a mutable app path.
+    writeFileSync(join(playerDir, "apps/switchback-web.wasm"), Buffer.from("not the archived release"));
     await page.call("Page.navigate", { url: `${base}/try/runs/${uploadedRunId}?format=html` });
     await waitFor('document.getElementById("replay-verify-status")?.dataset?.verifyState === "verified"');
     const standaloneMsg = await evalJs('document.getElementById("replay-verify-status").textContent');

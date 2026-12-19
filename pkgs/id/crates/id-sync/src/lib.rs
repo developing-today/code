@@ -57,6 +57,7 @@ pub mod registry_signals;
 pub mod registry_view;
 pub mod relay_gate;
 pub mod relay_ingest;
+pub mod replay;
 pub mod rich_profile;
 pub mod server_profile;
 pub mod serving_limits;

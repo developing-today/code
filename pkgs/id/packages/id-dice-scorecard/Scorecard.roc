@@ -7,6 +7,7 @@ Scorecard := {}.{
     Slot := { category : Category, points : U64 }.{}
     State := { used : List(Slot) }.{}
     Totals := { upper : U64, lower : U64, bonus : U64, total : U64, complete : Bool }.{}
+    ScorePreview := { slot : Slot, resulting : Totals, bonus_added : U64 }.{}
     Failure := [InvalidHand, CategoryUsed].{}
 
     empty : State
@@ -32,6 +33,20 @@ Scorecard := {}.{
             open = List.keep_if(all_categories, |category|
                 !List.any(used, |number| number == category_number(category)))
             Ok(List.map(open, |category| { category, points: points_for(category, hand) }))
+        }
+    }
+
+    ## Show the total and any newly earned upper bonus for each legal
+    ## choice without scoring the hand or changing the input card.
+    preview_totals : State, List(U64) -> Try(List(ScorePreview), Failure)
+    preview_totals = |state, hand| match available(state, hand) {
+        Err(reason) => Err(reason)
+        Ok(choices) => {
+            previous = totals(state)
+            Ok(List.map(choices, |slot| {
+                resulting = totals({ used: List.append(state.used, slot) })
+                { slot, resulting, bonus_added: resulting.bonus - previous.bonus }
+            }))
         }
     }
 

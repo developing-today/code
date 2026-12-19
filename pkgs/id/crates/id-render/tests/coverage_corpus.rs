@@ -358,6 +358,8 @@ fn native_split_preserves_direction_and_pane_order() {
             <split><panel title="First"></panel><panel title="Second"></panel></split>
             <split dir="h"><panel title="Left"></panel><panel title="Right"></panel></split>
             <split dir="v"><panel title="Top"></panel><panel title="Bottom"></panel></split>
+            <split direction="v"><panel title="Alias top"></panel><panel title="Alias bottom"></panel></split>
+            <split dir="h" direction="v"><panel title="Canonical left"></panel><panel title="Canonical right"></panel></split>
         </page></document>"#,
     )
     .expect("split corpus validates");
@@ -379,13 +381,15 @@ fn native_split_preserves_direction_and_pane_order() {
             .filter(|entry| entry.kind == "split")
             .map(|entry| entry.control.as_str())
             .collect();
-        assert_eq!(controls, [horizontal, horizontal, vertical], "{platform}");
+        assert_eq!(controls, [horizontal, horizontal, vertical, vertical, horizontal], "{platform}");
         let groups = &native.a11y.children[0].children;
-        assert_eq!(groups.len(), 3);
+        assert_eq!(groups.len(), 5);
         for (group, expected) in groups.iter().zip([
             ["First", "Second"],
             ["Left", "Right"],
             ["Top", "Bottom"],
+            ["Alias top", "Alias bottom"],
+            ["Canonical left", "Canonical right"],
         ]) {
             assert_eq!(group.role, "group");
             assert_eq!(
@@ -609,4 +613,12 @@ fn preformatted_whitespace_survives_web_and_native_json_artifacts() {
         assert!(json.contains(r#""  first\n\tsecond\n  ""#), "{platform}: {json}");
         assert!(json.contains(r#""ordinary prose""#), "{platform}: {json}");
     }
+}
+
+#[test]
+fn split_direction_alias_refuses_unknown_orientation() {
+    let source = r#"<document version="1"><page title="Layout">
+        <split direction="diagonal"><panel title="A"></panel><panel title="B"></panel></split>
+    </page></document>"#;
+    assert!(id_render::parse_and_validate(source).is_err());
 }

@@ -187,7 +187,7 @@ fn participant_name(session: &Session, id: Option<u64>) -> String {
 }
 
 /// One folded event as one chat line.
-fn event_line(session: &Session, event: &Value) -> String {
+pub(crate) fn event_line(session: &Session, event: &Value) -> String {
     let sequence = event["sequence"].as_u64().unwrap_or_default();
     let who = participant_name(session, event["participant_id"].as_u64());
     let kind = &event["kind"];
