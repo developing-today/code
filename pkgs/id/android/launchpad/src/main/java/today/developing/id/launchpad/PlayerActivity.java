@@ -45,6 +45,22 @@ public final class PlayerActivity extends Activity {
     private static final String FULLSCREEN = "fullscreen";
     private static volatile Set<String> installed;
     private static final String TRAIL = "offlineTrail";
+    private static final byte[] OFFLINE_CSS_BYTES = (
+            "\n#offline,.shelf-download,#deal,#copy-backup,#copy-actions>p,"
+                    + "#copy-actions>p+.row,body:not([data-notebook-files=ready]) "
+                    + ".nb-files>button:not(:first-child){display:none!important}\n")
+            .getBytes(StandardCharsets.UTF_8);
+    private static final Map<String, String> ASSET_HEADERS;
+
+    static {
+        Map<String, String> headers = new HashMap<>(4);
+        headers.put("Content-Security-Policy", "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; "
+                + "connect-src 'self'; style-src 'self'; worker-src 'none'; form-action 'none'; "
+                + "base-uri 'none'; frame-ancestors 'none'");
+        headers.put("X-Content-Type-Options", "nosniff");
+        headers.put("Cache-Control", "no-store");
+        ASSET_HEADERS = Collections.unmodifiableMap(headers);
+    }
     private final NotebookFiles files = new NotebookFiles(this);
     private final NotebookExit exit = new NotebookExit();
     private boolean leaving;
@@ -87,11 +103,13 @@ public final class PlayerActivity extends Activity {
     }
 
     public static boolean available(Context context, String id) {
-        return id != null && OfflineAssets.resolve(OfflineAssets.page(id), true, catalog(context.getAssets())) != null
-                && catalog(context.getAssets()).contains(id);
+        if (context == null || id == null) return false;
+        Set<String> ids = catalog(context.getAssets());
+        return ids.contains(id) && OfflineAssets.resolve(OfflineAssets.page(id), true, ids) != null;
     }
 
     public static void open(Context context, String id) {
+        if (context == null) return;
         if (!available(context, id)) {
             Toast.makeText(context, "This app needs the online player.", Toast.LENGTH_SHORT).show();
             return;
@@ -104,7 +122,8 @@ public final class PlayerActivity extends Activity {
     @Override @SuppressLint("SetJavaScriptEnabled")
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        history = new PlayerHistory(catalog(getAssets()), getIntent().getStringExtra(APP),
+        Intent launch = getIntent();
+        history = new PlayerHistory(catalog(getAssets()), launch == null ? null : launch.getStringExtra(APP),
                 state == null ? null : state.getStringArrayList(TRAIL));
         String id = history.current();
         if (!available(this, id)) {
@@ -171,7 +190,7 @@ public final class PlayerActivity extends Activity {
     }
 
     @Override protected void onSaveInstanceState(Bundle out) {
-        out.putStringArrayList(TRAIL, history.snapshot());
+        if (history != null) out.putStringArrayList(TRAIL, history.snapshot());
         out.putBoolean(FULLSCREEN, viewer != null && viewer.isFull());
         super.onSaveInstanceState(out);
     }
@@ -230,22 +249,29 @@ public final class PlayerActivity extends Activity {
 
     private void cancelExit() {
         exit.cancel();
-        if (confirmation != null) confirmation.dismiss();
+        if (confirmation != null && confirmation.isShowing()) {
+            try {
+                confirmation.dismiss();
+            } catch (IllegalArgumentException detached) {
+                // Window already detached during teardown.
+            }
+        }
         confirmation = null;
         leaving = false;
     }
 
     private void previousApp() {
-        String previous = history.previous();
+        String previous = history == null ? null : history.previous();
         if (previous == null || player == null) finish();
         else {
             files.detach();
-            options.setEnabled(false);
+            if (options != null) options.setEnabled(false);
             player.loadUrl(OfflineAssets.page(previous));
         }
     }
 
     private void account() {
+        if (isFinishing() || isDestroyed()) return;
         new AlertDialog.Builder(this).setTitle("Your app account")
                 .setMessage("Offline play uses local saves, even when you’re signed in to Launchpad. "
                         + "Open your account online to check your ID, sign in or switch IDs. "
@@ -255,29 +281,30 @@ public final class PlayerActivity extends Activity {
     }
 
     private void more() {
-        if (player == null) return;
+        if (isFinishing() || isDestroyed() || player == null || history == null) return;
         String path = history.browserPath(player.getUrl());
         if (path == null) return;
         new AlertDialog.Builder(this).setTitle("Offline · Local saves")
                 .setItems(new String[]{"Open live in Launchpad", "Open in browser", "Sound & music",
                                 "View settings", "Appearance"},
                         (d, which) -> {
-                            if (which == 2) viewer.audioSettings(audioBridge, audio);
-                            else if (which == 3) viewer.settings();
+                            if (which == 2 && viewer != null) viewer.audioSettings(audioBridge, audio);
+                            else if (which == 3 && viewer != null) viewer.settings();
                             else if (which == 4) HostedActivity.open(this, HostedLinks.APPEARANCE);
-                            else handoff(path, which == 0);
+                            else if (which == 0 || which == 1) handoff(path, which == 0);
                         })
                 .setNegativeButton("Cancel", null).show();
     }
 
     private void handoff(String path, boolean inApp) {
+        if (isFinishing() || isDestroyed()) return;
         new AlertDialog.Builder(this)
                 .setTitle(inApp ? "Open the live edition?" : "Open in your browser?")
                 .setMessage((inApp ? "Live uses your Launchpad account. " : "Your browser has a separate sign-in. ")
                         + "Offline saves stay on this device. Close the online view to return here.")
                 .setNegativeButton("Stay here", null)
                 .setPositiveButton(inApp ? "Open live" : "Open page", (dialog, which) -> {
-                    if (player == null || !path.equals(history.browserPath(player.getUrl()))) return;
+                    if (player == null || history == null || !path.equals(history.browserPath(player.getUrl()))) return;
                     if (inApp) HostedActivity.open(this, Catalog.ORIGIN + path);
                     else HostedActivity.externalBrowser(this, Catalog.ORIGIN + path);
                 }).show();
@@ -321,6 +348,7 @@ public final class PlayerActivity extends Activity {
         }
 
         @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            if (request == null || request.getUrl() == null) return true;
             String url = request.getUrl().toString();
             if (!request.isForMainFrame() || !"GET".equals(request.getMethod())
                     || OfflineAssets.resolve(url, true, ids) == null) return true;
@@ -334,27 +362,18 @@ public final class PlayerActivity extends Activity {
 
         @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
             // Returning null delegates to the network. Always answer, including missing files.
-            String path = OfflineAssets.resolve(request.getUrl().toString(), request.isForMainFrame(), ids);
+            String path = request == null || request.getUrl() == null ? null
+                    : OfflineAssets.resolve(request.getUrl().toString(), request.isForMainFrame(), ids);
             if (path != null && "GET".equals(request.getMethod())) {
                 try {
                     InputStream content = assets.open(path);
                     if (path.endsWith("player.css")) {
                         // Browser-only downloads, file transfers and public deal URLs
                         // have no destination in this local origin. Preserve local slots.
-                        String css = "\n#offline,.shelf-download,#deal,#copy-backup,#copy-actions>p,"
-                                + "#copy-actions>p+.row,body:not([data-notebook-files=ready]) "
-                                + ".nb-files>button:not(:first-child){display:none!important}\n";
-                        content = new SequenceInputStream(content,
-                                new ByteArrayInputStream(css.getBytes(StandardCharsets.UTF_8)));
+                        content = new SequenceInputStream(content, new ByteArrayInputStream(OFFLINE_CSS_BYTES));
                     }
-                    Map<String, String> headers = new HashMap<>();
-                    headers.put("Content-Security-Policy", "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; "
-                            + "connect-src 'self'; style-src 'self'; worker-src 'none'; form-action 'none'; "
-                            + "base-uri 'none'; frame-ancestors 'none'");
-                    headers.put("X-Content-Type-Options", "nosniff");
-                    headers.put("Cache-Control", "no-store");
                     return new WebResourceResponse(OfflineAssets.mime(path), path.endsWith(".wasm") ? null : "UTF-8",
-                            200, "OK", headers, content);
+                            200, "OK", ASSET_HEADERS, content);
                 } catch (IOException missing) {
                     // Missing or incomplete APK. Never fall back to a remote copy.
                 }
@@ -364,13 +383,14 @@ public final class PlayerActivity extends Activity {
         }
 
         @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-            if (request.isForMainFrame()) unavailable();
+            if (request != null && request.isForMainFrame()) unavailable();
         }
 
         @Override public void onReceivedHttpError(WebView view, WebResourceRequest request,
                                                   WebResourceResponse response) {
             // A missing static module prevents start() from ever running.
             // Gallery thumbnails, unlike the player module graph, are optional.
+            if (request == null || request.getUrl() == null) return;
             String path = request.getUrl().getPath();
             if (request.isForMainFrame() || (path != null && path.endsWith(".mjs")
                     && !path.endsWith("/club/openings.mjs"))) unavailable();
@@ -396,7 +416,7 @@ public final class PlayerActivity extends Activity {
         if (player != null) {
             player.onResume();
             NativeAppearance.offline(player);
-            viewer.resume();
+            if (viewer != null) viewer.resume();
         }
     }
 
@@ -405,7 +425,7 @@ public final class PlayerActivity extends Activity {
         files.destroy();
         if (audioBridge != null) audioBridge.detach();
         if (player == null) return;
-        viewer.exit();
+        if (viewer != null) viewer.exit();
         if (player.getParent() instanceof ViewGroup) ((ViewGroup) player.getParent()).removeView(player);
         player.destroy();
         player = null;
