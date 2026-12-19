@@ -37,12 +37,14 @@ expect {
     }
 }
 
+fixture_opaque : GridLine.Cell -> Bool
+fixture_opaque = |p| (3 * p.x + 2 * p.y) % 5 == 1
+
 expect {
     cells = List.map_with_index(List.repeat(0.U64, 25), |_, i| at(i % 5, i / 5))
-    opaque = |p| (3 * p.x + 2 * p.y) % 5 == 1
     List.all(cells, |a| List.all(cells, |b|
-        match (Visibility.clear(bounds, a, b, 5, opaque), Visibility.clear(bounds, b, a, 5, opaque)) {
-            (Ok(left), Ok(right)) => left == right
+        match (Visibility.clear(bounds, a, b, 5, fixture_opaque), Visibility.clear(bounds, b, a, 5, fixture_opaque)) {
+            (Ok(Bool.True), Ok(Bool.True)) | (Ok(Bool.False), Ok(Bool.False)) => Bool.True
             _ => Bool.False
         }
     ))
