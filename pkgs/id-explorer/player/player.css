@@ -2384,7 +2384,8 @@ body[data-embed="cabinet"] #surface {
   margin: 0.5rem auto;
   object-fit: contain;
 }
-#surface .grid-footer, #surface .grid-heading {
+#surface .grid-footer,
+#surface .grid-heading {
   display: block;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -2418,7 +2419,8 @@ body[data-own-header="1"][data-embed="cabinet"] header #title {
   padding: 4px 10px;
 }
 @media (max-width: 600px) {
-  #surface .sem-document, #surface .sem-page {
+  #surface .sem-document,
+  #surface .sem-page {
     max-width: 100%;
     min-width: 0;
     overflow-wrap: anywhere;
@@ -2432,14 +2434,65 @@ body[data-own-header="1"][data-embed="cabinet"] header #title {
 }
 
 /* Moved from player/vault.mjs (ensureWikilinkStyle) for strict style-src 'self'. */
-.vault-ac { display: grid; gap: 2px; margin-top: 4px; padding: 4px; border: 1px solid #49476c; border-radius: 10px; background: #101927; max-height: 12rem; overflow: auto; }
-.vault-ac[hidden] { display: none; }
-.vault-ac button, .vault-shell .vault-ac button { display: flex; justify-content: space-between; align-items: center; gap: 8px; text-align: left; width: 100%; min-height: 40px; padding: 6px 10px; background: transparent; border-color: transparent; color: #edf4ff; font-size: 14px; }
-.vault-ac button[aria-selected="true"], .vault-ac button:hover { background: #332f56; border-color: #968ace; }
-.vault-ac small { color: #b4c1d6; flex: none; font-size: 12px; }
+.vault-ac {
+  display: grid;
+  gap: 2px;
+  margin-top: 4px;
+  padding: 4px;
+  border: 1px solid #49476c;
+  border-radius: 10px;
+  background: #101927;
+  max-height: 12rem;
+  overflow: auto;
+}
+.vault-ac[hidden] {
+  display: none;
+}
+.vault-ac button,
+.vault-shell .vault-ac button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 10px;
+  background: transparent;
+  border-color: transparent;
+  color: #edf4ff;
+  font-size: 14px;
+}
+.vault-ac button[aria-selected="true"],
+.vault-ac button:hover {
+  background: #332f56;
+  border-color: #968ace;
+}
+.vault-ac small {
+  color: #b4c1d6;
+  flex: none;
+  font-size: 12px;
+}
 
 /* Moved from player/run-trail.mjs for strict style-src 'self'. */
-.run-trail-dialog { width: min(94vw, 590px); max-height: 90dvh; overflow: auto; border: 1px solid #6076a4; border-radius: 14px; padding: 14px; background: #112239; color: #ffeec9; }
-.run-trail-timeline { width: 100%; margin-top: 12px; background: #0a192d; }
-.run-trail-art { display: block; width: 100%; max-height: 42dvh; object-fit: contain; }
-
+.run-trail-dialog {
+  width: min(94vw, 590px);
+  max-height: 90dvh;
+  overflow: auto;
+  border: 1px solid #6076a4;
+  border-radius: 14px;
+  padding: 14px;
+  background: #112239;
+  color: #ffeec9;
+}
+.run-trail-timeline {
+  width: 100%;
+  margin-top: 12px;
+  background: #0a192d;
+}
+.run-trail-art {
+  display: block;
+  width: 100%;
+  max-height: 42dvh;
+  object-fit: contain;
+}

@@ -113,7 +113,10 @@ self.addEventListener("install", (event) => {
             const res = await fetch(req);
             if (!res || !res.ok || res.type !== "basic" || hasSensitiveVary(res)) return;
             if (isScannableMarkup(res)) {
-              const text = await res.clone().text().catch(() => null);
+              const text = await res
+                .clone()
+                .text()
+                .catch(() => null);
               if (text === null || hasPersonalizedSaves(text)) return;
             }
             await cache.put(req, res);
@@ -168,12 +171,20 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          if (response.ok && response.type === "basic" && !isPrivateOrNoStore(response) && !hasSensitiveVary(response)) {
+          if (
+            response.ok &&
+            response.type === "basic" &&
+            !isPrivateOrNoStore(response) &&
+            !hasSensitiveVary(response)
+          ) {
             const copy = response.clone();
             event.waitUntil(
               (async () => {
                 if (isScannableMarkup(copy)) {
-                  const text = await copy.clone().text().catch(() => null);
+                  const text = await copy
+                    .clone()
+                    .text()
+                    .catch(() => null);
                   if (text === null || hasPersonalizedSaves(text)) return;
                 }
                 const cache = await caches.open(SHELL_CACHE);
@@ -203,7 +214,12 @@ self.addEventListener("fetch", (event) => {
         const cached = await cache.match(request);
         const update = fetch(request)
           .then((response) => {
-            if (response.ok && response.type === "basic" && !isPrivateOrNoStore(response) && !hasSensitiveVary(response)) {
+            if (
+              response.ok &&
+              response.type === "basic" &&
+              !isPrivateOrNoStore(response) &&
+              !hasSensitiveVary(response)
+            ) {
               cache.put(request, response.clone());
             }
             return response;
