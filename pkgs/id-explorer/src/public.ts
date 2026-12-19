@@ -459,11 +459,41 @@ export class PublicLaunchpad {
   }
   // Bound write attempts before hashing, storage or remote I/O. An expired
   // window is reusable even after hibernation. Quotas remain provisional.
-  admitGraph(actor: string, max = 30) {
+  admitGraph(actor: string, max = 30, bytes?: number, maxBytes?: number) {
+    if (!Number.isSafeInteger(max) || max < 1) return false;
     const sql = this.state.storage.sql;
+    const minute = Math.floor(Date.now() / 60000);
+    if (bytes !== undefined || maxBytes !== undefined) {
+      if (
+        !Number.isSafeInteger(bytes) ||
+        (bytes as number) < 0 ||
+        !Number.isSafeInteger(maxBytes) ||
+        (maxBytes as number) < 0 ||
+        (bytes as number) > (maxBytes as number)
+      ) {
+        return false;
+      }
+      sql.exec(
+        "CREATE TABLE IF NOT EXISTS graph_byte_limits(actor TEXT PRIMARY KEY, window_start INTEGER, n INTEGER, bytes INTEGER)",
+      );
+      sql.exec("CREATE INDEX IF NOT EXISTS graph_byte_limits_window ON graph_byte_limits(window_start)");
+      sql.exec("DELETE FROM graph_byte_limits WHERE window_start < ?", minute);
+      return (
+        sql
+          .exec(
+            `INSERT INTO graph_byte_limits VALUES(?,?,1,?)
+      ON CONFLICT(actor) DO UPDATE SET n=n+1, bytes=bytes+excluded.bytes WHERE n<? AND bytes+excluded.bytes<=? RETURNING n`,
+            actor,
+            minute,
+            bytes,
+            max,
+            maxBytes,
+          )
+          .toArray().length === 1
+      );
+    }
     sql.exec("CREATE TABLE IF NOT EXISTS graph_limits(actor TEXT PRIMARY KEY, window_start INTEGER, n INTEGER)");
     sql.exec("CREATE INDEX IF NOT EXISTS graph_limits_window ON graph_limits(window_start)");
-    const minute = Math.floor(Date.now() / 60000);
     sql.exec("DELETE FROM graph_limits WHERE window_start < ?", minute);
     return (
       sql
@@ -600,7 +630,7 @@ export class PublicLaunchpad {
         request,
         this.env,
         await this.accounts.actor(request),
-        (id: string) => this.admitGraph(id),
+        (id: string, max?: number, bytes?: number, maxBytes?: number) => this.admitGraph(id, max, bytes, maxBytes),
         (room: string) => this.state.waitUntil(notifyChat(this.env.STORE, room)),
       );
     }
@@ -874,14 +904,41 @@ export default {
       if (url.pathname === savePath) {
         const command = request.headers.get("x-id-save");
         if (command && command.length <= 8192) headers.set("x-id-save", command);
+        if (request.headers.get("sec-fetch-site") === "same-origin") {
+          headers.set("sec-fetch-site", "same-origin");
+        }
+        if (request.headers.has("range")) {
+          const range = request.headers.get("range")!;
+          headers.set("range", range.length <= 256 ? range : "invalid");
+        }
+        if (request.headers.has("if-range")) {
+          const ifRange = request.headers.get("if-range")!;
+          headers.set("if-range", ifRange.length <= 256 ? ifRange : "invalid");
+        }
       }
       if (url.pathname === sessionPath) {
         const client = Math.floor(Date.now() / 60000) + ":" + (request.headers.get("cf-connecting-ip") || "local");
         const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(client));
         headers.set("x-save-admission", Array.from(new Uint8Array(hash, 0, 12)).join("."));
       }
-      if (url.pathname === "/try/graph/api" && request.method === "POST" && request.headers.has("x-id-viewer")) {
-        headers.set("x-id-viewer", request.headers.get("x-id-viewer")!);
+      if (url.pathname === "/try/graph/api") {
+        if (request.method === "POST" && request.headers.has("x-id-viewer")) {
+          headers.set("x-id-viewer", request.headers.get("x-id-viewer")!);
+        }
+        if (request.method === "GET" || request.method === "HEAD") {
+          if (request.headers.has("range")) {
+            const range = request.headers.get("range")!;
+            headers.set("range", range.length <= 256 ? range : "invalid");
+          }
+          if (request.headers.has("if-range")) {
+            const ifRange = request.headers.get("if-range")!;
+            headers.set("if-range", ifRange.length <= 256 ? ifRange : "invalid");
+          }
+        }
+        if (request.headers.has("x-graph-epoch")) {
+          const epoch = request.headers.get("x-graph-epoch")!;
+          headers.set("x-graph-epoch", epoch.length <= 64 ? epoch : "invalid");
+        }
       }
       if (url.pathname === "/try/haven/api") {
         const view = request.headers.get("x-haven-view");
