@@ -306,6 +306,27 @@ primary = "alternate"
             choose_declared_asset(&app, "undeclared", None, &observations),
             None
         );
+
+        // The alternate still has a valid measurement, but it cannot
+        // substitute for missing evidence about the primary slot.
+        observations.remove("primary");
+        assert_eq!(
+            choose_declared_asset(&app, "primary", None, &observations),
+            None
+        );
+        observations.insert("primary".to_owned(), MeasuredAssetCost::default());
+        assert_eq!(
+            choose_declared_asset(&app, "primary", None, &observations),
+            Some(AssetChoice::NoQualifiedAsset {
+                primary: AssetFit::Unmeasured(BudgetDimension::BlobBytes),
+                fallback: None,
+            })
+        );
+        observations.insert("primary".to_owned(), cost(120));
+        assert_eq!(
+            choose_declared_asset(&app, "primary", None, &observations),
+            Some(AssetChoice::Primary)
+        );
         Ok(())
     }
 
