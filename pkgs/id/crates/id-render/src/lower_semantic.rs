@@ -805,16 +805,23 @@ fn lower_html_v2(
                 v2::format_number(hi),
                 v2::format_number(last)
             );
+            let value_header = if unit.is_empty() {
+                "Value".to_owned()
+            } else {
+                format!("Value ({})", unit.trim_start())
+            };
             let _ = write!(
                 out,
                 "<figure class=\"id-sparkline\"><figcaption>{}</figcaption>\
                  <svg role=\"img\" aria-label=\"{}\" viewBox=\"0 0 100 20\" \
                  preserveAspectRatio=\"none\" width=\"100\" height=\"20\">\
                  <polyline fill=\"none\" stroke=\"currentColor\" points=\"{}\"/></svg>\
-                 <details><summary>Data</summary><table><tr><th>#</th><th>Value</th></tr>",
+                 <details><summary>Data for {}</summary><table><tr><th scope=\"col\">#</th><th scope=\"col\">{}</th></tr>",
                 escape_html(title),
                 escape_html(&summary),
                 sparkline_polyline(&points, lo, hi),
+                escape_html(title),
+                escape_html(&value_header),
             );
             for (i, v) in points.iter().enumerate() {
                 let _ = write!(
@@ -1950,6 +1957,21 @@ mod tests {
             cell.split_once("</td>").unwrap().0.parse::<f64>().unwrap().to_bits()
         }).collect();
         assert_eq!(actual, expected, "{html}");
+    }
+
+    #[test]
+    fn html_sparkline_disclosures_keep_their_titles_and_units() {
+        let doc = SemanticDoc {
+            title: "Trends".into(),
+            actions: vec![],
+            root: v2_el("page", &[], None, vec![
+                v2_el("sparkline", &[("title", "Requests & retries"), ("unit", " ms <1 "), ("points", "1,2")], None, vec![]),
+                v2_el("sparkline", &[("title", "Errors"), ("points", "0,1")], None, vec![]),
+            ]),
+        };
+        let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        assert!(html.contains(r#"<summary>Data for Requests &amp; retries</summary><table><tr><th scope="col">#</th><th scope="col">Value (ms &lt;1)</th></tr>"#), "{html}");
+        assert!(html.contains(r#"<summary>Data for Errors</summary><table><tr><th scope="col">#</th><th scope="col">Value</th></tr>"#), "{html}");
     }
 
     #[test]
