@@ -28,7 +28,6 @@ const doors=[
   ['warehouse','back',0,220],
   ['back','arcade',-72,1310],
   ['arcade','atrium',-764,1840],
-  ['atrium','reception',-696,2640],
   ['atrium','hall',928,2260],
   ['reception','hall',928,3280],
   ['bar','hall',928,3792],

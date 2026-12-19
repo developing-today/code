@@ -53,7 +53,7 @@ export function floor(api) {
   wall(60,220,3072,220)
   wall(-72,220,-72,1250)
   wall(-72,1370,-72,1840)
-  shutter('arcade',-72,1310,20,120)
+  shutter('breakroom',-72,1310,20,120)
   wall(72,220,72,780)
   wall(72,780,840,780)
   wall(840,220,840,1840)
@@ -61,8 +61,7 @@ export function floor(api) {
   wall(-348,1840,840,1840)
   shutter('arcade',-764,1840,832,20)
   place('button',-304,1880,32,24,'Shutter',{key:'arcade'})
-  wall(-1460,2640,-824,2640)
-  wall(-564,2640,762,2640)
+  wall(-1460,2640,840,2640)
   wall(-1460,3792,840,3792)
   wall(1900,220,1900,1300)
   wall(1900,1300,2030,1300)
@@ -73,16 +72,16 @@ export function floor(api) {
   wall(2630,570,3072,570)
   place('locked',2800,585,72,14,'Locked')
   for(const x of [-1090,-480,240,1140,1630,2130,2630]) place('window',x,5306,230,20)
-  for(const [x,y] of [[948,2870],[2940,3000],[2940,4710],[1990,410]]) place('fire',x,y,122,58)
+  for(const [x,y] of [[1450,259],[3001,3000],[3001,4710],[1971,410]]) place('fire',x,y,122,58)
 
-  const seat=(x,y,tone='wine',extra={})=>place('chair',x,y,46,38,'Sit',{tone,...extra})
-  const couch=(x,y,tone)=>[-46,0,46].forEach(d=>seat(x+d,y,tone))
+  const seat=(x,y,tone='wine',extra={})=>place('chair',x,y,46,38,'Sit',{tone,facing:'s',...extra})
+  const couch=(x,y,tone,facing='s')=>[-46,0,46].forEach(d=>seat(x+d,y,tone,{facing}))
   function lounge(x,y,tone='wine',kind='table',booth) {
     const first=objects.length
-    couch(x,y-84,tone)
+    couch(x,y-84,tone,'s')
     place(kind,x,y,116,54,kind==='cards'?'Cards':'')
-    seat(x-84,y+72,tone)
-    seat(x+84,y+72,tone)
+    seat(x-84,y+72,tone,{facing:'e'})
+    seat(x+84,y+72,tone,{facing:'w'})
     if(booth)for(const o of objects.slice(first)){
       o.booth=booth
       if(o.kind==='table')o.label='Dress table'
@@ -102,12 +101,12 @@ export function floor(api) {
   lounge(-1130,3120,'teal','cards')
   lounge(-250,3390)
   lounge(368,3010,'teal')
-  couch(-932,3618,'wine')
+  couch(-932,3618,'wine','n')
   plant(-1054,3618)
   lamp(-807,3618)
-  couch(464,3580,'teal')
+  couch(464,3580,'teal','n')
   place('bar',-100,4000,556,78,'Bar')
-  for(let x=-310;x<=110;x+=84) seat(x,4084,'teal')
+  for(let x=-310;x<=110;x+=84) seat(x,4084,'teal',{facing:'n'})
   place('shop',-1310,4580,184,108,'Shop')
   place('jukebox',-1140,3950,88,64,'Jukebox')
   for(const [i,x] of [-865,-278,294].entries()) {
@@ -123,21 +122,21 @@ export function floor(api) {
     if(x!==-1230 && x!==-278) plant(x,1930,.94)
   }
   place('music',-1200,1910,176,58,'Compose')
-  couch(-966,2030,'teal')
-  couch(276,2080,'teal')
-  place('pool',538,1310,122,226,'Pool')
+  couch(-966,2030,'teal','s')
+  couch(276,2080,'teal','s')
+  place('pool',538,1200,122,226,'Pool')
   place('chess',550,1540,82,76,'Chess')
-  seat(550,1468,'metal',{activity:'chess'})
-  seat(550,1612,'metal',{activity:'chess'})
+  seat(550,1468,'metal',{activity:'chess',facing:'s'})
+  seat(550,1612,'metal',{activity:'chess',facing:'n'})
   place('crt',730,870,134,60,'Computer')
-  seat(730,936,'metal',{activity:'crt'})
+  seat(730,936,'metal',{activity:'crt',facing:'n'})
   place('shelf',726,1796,206,62)
   place('shelf',792,1698,72,136)
   place('sink',552,1796,132,62,'Sink')
   place('shelf',422,1796,124,62)
   place('fridge',792,1540,76,78,'Fridge')
-  seat(346,1662,'metal')
-  seat(278,1662,'metal')
+  seat(346,1662,'metal',{facing:'n'})
+  seat(278,1662,'metal',{facing:'n'})
   let slot=0
   for(const [y,groups,count] of [[1450,[-1110,-445],3],[978,[-1210,-785,-360],2]]) {
     for(const cx of groups) for(const dy of [0,154]) for(let i=0;i<count;i++) {
@@ -146,18 +145,18 @@ export function floor(api) {
       place('cabinet',cx+156*(i-(count-1)/2),y+dy,62,48,game?.title??'Cabinet',{game,slot:slot++,facing:dy?'south':'north'})
     }
   }
-  couch(-1300,490,'plum')
-  couch(-254,490,'plum')
+  couch(-1300,490,'plum','s')
+  couch(-254,490,'plum','s')
   lounge(1350,3060,'teal','table','booth6')
   lounge(2500,3170,'wine','table','booth7')
   lounge(2470,4700,'teal','table','booth8')
   for(const [x,y] of [[2050,830],[2860,802]]) lounge(x,y,'plum')
   for(const y of [550,910,2480,3780,4250,5090]) {
-    couch(y<1300?1120:2850,y,'teal')
+    couch(y<1300?1120:2850,y,'teal',y<1300?'e':'w')
     plant(y<1300?1240:2730,y)
   }
-  for(const x of [1210,1700,2190]) couch(x,5120,'wine')
-  for(const x of [2130,2320,2510]) seat(x,370,'plum')
+  for(const x of [1210,1700,2190]) couch(x,5120,'wine','n')
+  for(const x of [2130,2320,2510]) seat(x,370,'plum',{facing:'s'})
   for(const x of [2030,2620,2890]) plant(x,1140)
 
   pitches.forEach(({x,y,w,h},i)=>{
@@ -304,10 +303,14 @@ export function floor(api) {
       case 'wall': {
         if(w<h)block(a,b,w,h,23,p.stone,p.dark,p.metal)
         else {
+          const ml=x-w/2<=-1460?10:0,mr=x+w/2>=3072?10:0
+          const mw=Math.max(0,w-ml-mr)
           block(a,b,w,h,54,p.stone,p.dark,p.metal)
-          rect(a,b-27,w,3,p.maple)
-          rect(a,b+7,w,6,p.wood)
-          for(let i=a+20;i<a+w-12;i+=94)rect(i,b-23,7,30,p.stone)
+          if(mw>0){
+            rect(a+ml,b-27,mw,3,p.maple)
+            rect(a+ml,b+7,mw,6,p.wood)
+          }
+          for(let i=a+ml+20;i<a+w-mr-12;i+=94)rect(i,b-23,7,30,p.stone)
         }
         break
       }
@@ -343,10 +346,29 @@ export function floor(api) {
         break
       case 'chair': {
         const color=p[boothTone(api,o,0,o.tone)]
-        block(a+2,b+2,w-4,h-4,14,color,p.dark,color)
-        block(a,b-4,w,11,33,color,color,p[o.tone==='metal'?'ivory':o.tone==='teal'?'mint':'rose'])
-        rect(a+5,b+3,w-10,4,'#0002')
-        rect(a+5,b+8,w-10,12,'#ffedcf27')
+        const rim=p[o.tone==='metal'?'ivory':o.tone==='teal'?'mint':'rose']
+        const facing=o.facing||'s'
+        if(facing==='n'){
+          block(a+2,b+2,w-4,h-4,14,color,p.dark,color)
+          block(a,b+h-7,w,11,33,color,color,rim)
+          rect(a+5,b+h-11,w-10,4,'#0002')
+          rect(a+5,b+h-30,w-10,12,'#ffedcf27')
+        }else if(facing==='e'){
+          block(a+2,b+2,w-4,h-4,14,color,p.dark,color)
+          block(a-2,b,11,h,33,color,color,rim)
+          rect(a+9,b+4,4,h-8,'#0002')
+          rect(a+1,b-22,5,h-8,'#ffedcf27')
+        }else if(facing==='w'){
+          block(a+2,b+2,w-4,h-4,14,color,p.dark,color)
+          block(a+w-9,b,11,h,33,color,color,rim)
+          rect(a+w-13,b+4,4,h-8,'#0002')
+          rect(a+w-6,b-22,5,h-8,'#ffedcf27')
+        }else{
+          block(a+2,b+2,w-4,h-4,14,color,p.dark,color)
+          block(a,b-4,w,11,33,color,color,rim)
+          rect(a+5,b+3,w-10,4,'#0002')
+          rect(a+5,b+8,w-10,12,'#ffedcf27')
+        }
         break
       }
       case 'lamp':
@@ -447,17 +469,17 @@ export function floor(api) {
         }else{
           rect(a,-24,w,5,p.stone);rect(a+9,-15,6,33,p.ivory)
         }
-        // Wall outlet & plugged-in cord on the visible room-facing flank (world x=730..754, y=1420..1464; clear of east wall x=830..850 and open door world x=732..754, y=1474..1586).
-        rect(-62,-120,16,22,p.ivory);rect(-58,-115,3,5,p.ink);rect(-51,-115,3,5,p.ink)
-        rect(-58,-108,8,8,p.dark);rect(-55,-100,3,24,p.ink);rect(-55,-79,17,3,p.ink)
+        // Wall outlet anchored flush onto the east wall (world x=814..830, y=1385..1407) above the fridge top and open door sweep, with cord dropping into the fridge.
+        rect(22,-155,16,22,p.ivory);rect(26,-150,3,5,p.ink);rect(33,-150,3,5,p.ink)
+        rect(26,-143,8,8,p.dark);rect(29,-135,3,12,p.ink)
         break
       }
       case 'crt':
         counter(28,p.metal,p.dark,p.ivory)
-        // Wall outlet (two stacked vertical grounded slot pairs) & unplugged dangling cord/plug on the LEFT (matching backroom.mjs:610-658).
-        rect(-94,-60,16,26,p.ivory)
-        rect(-90,-55,2,5,p.ink);rect(-84,-55,2,5,p.ink)
-        rect(-90,-45,2,5,p.ink);rect(-84,-45,2,5,p.ink)
+        // Wall outlet anchored flush on the Backroom north wall (world y=764..790) with two stacked vertical grounded slot pairs & unplugged dangling cord/plug on the LEFT (matching backroom.mjs:610-658).
+        rect(-94,-106,16,26,p.ivory)
+        rect(-90,-101,2,5,p.ink);rect(-84,-101,2,5,p.ink)
+        rect(-90,-91,2,5,p.ink);rect(-84,-91,2,5,p.ink)
         rect(-68,-12,14,3,p.ink);rect(-68,-12,3,26,p.ink);rect(-82,11,17,3,p.ink)
         rect(-92,8,10,9,p.dark);rect(-96,10,4,2,p.metal);rect(-96,14,4,2,p.metal)
         // Cream desktop tower, CRT monitor, keyboard, and right-side mousepad/ball mouse.
@@ -467,10 +489,10 @@ export function floor(api) {
         rect(-50,-19,74,17,p.ivory)
         for(let i=0;i<11;i++)for(let j=0;j<3;j++)rect(-47+i*6,-17+j*5,4,3,p.metal)
         rect(32,-28,27,24,p.pine);oval(45,-17,6,9,p.ivory)
-        // Tapered steel wastebasket on the RIGHT (world x=800..824, strictly west of east Backroom wall left face x=830).
-        oval(82,6,11,6,p.metal)
-        c.fillStyle=p.metal;c.beginPath();c.moveTo(70,-20);c.lineTo(94,-20);c.lineTo(91,6);c.lineTo(73,6);c.closePath();c.fill()
-        oval(82,-20,12,6,p.stone)
+        // Tapered steel wastebasket on the LEFT of the CRT desk (world x=606..630, strictly west of deskLeft=663 and dangling plug x=634).
+        oval(-112,6,11,6,p.metal)
+        c.fillStyle=p.metal;c.beginPath();c.moveTo(-124,-20);c.lineTo(-100,-20);c.lineTo(-103,6);c.lineTo(-121,6);c.closePath();c.fill()
+        oval(-112,-20,12,6,p.stone)
         break
       case 'window':
         block(a,b,w,h,72,p.wood,p.pine,p.maple)
