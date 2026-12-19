@@ -982,6 +982,10 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
     let mut builder = id_core::connectivity::public_builder(relay_policy).secret_key(key.clone());
     // An operator-selected relay must not silently fall back to n0.
     let custom_relay = std::env::var_os("ID_PUBLIC_RELAY");
+    ensure!(
+        !dht || std::env::var_os("ID_DHT_BOOTSTRAP").is_none() || custom_relay.is_some(),
+        "custom Mainline seeds require ID_PUBLIC_RELAY to avoid public address lookup"
+    );
     if let Some(url) = &custom_relay {
         ensure!(!relays_disabled, "ID_PUBLIC_RELAY conflicts with disabled relays");
         let relay = url.to_str().context("invalid ID_PUBLIC_RELAY")?.parse()?;

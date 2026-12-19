@@ -71,6 +71,10 @@ impl Transport {
         if self.dht {
             // Reject malformed DHT configuration before opening a public endpoint.
             let _ = directory::network()?;
+            ensure!(
+                std::env::var_os("ID_DHT_BOOTSTRAP").is_none() || self.relay.is_some(),
+                "custom Mainline seeds require --relay to avoid public address lookup"
+            );
         }
         if let Some(relay) = &self.relay {
             return directory::custom_relay(minimal, relay);
@@ -154,7 +158,7 @@ async fn main() -> Result<()> {
             let key = SecretKey::generate();
             let mut builder = transport.builder(true)?.secret_key(key.clone());
             if let Some(addr) = listen {
-                builder = builder.bind_addr(addr)?;
+                builder = builder.clear_ip_transports().bind_addr(addr)?;
             }
             let endpoint = builder.bind().await?;
             let (router, _renewal) = directory

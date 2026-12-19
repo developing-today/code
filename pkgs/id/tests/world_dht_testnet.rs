@@ -275,7 +275,9 @@ async fn reader_fetches_a_blob_from_the_resolved_holder() {
 async fn test_public_directory_local_mainline_and_live_probe() {
     // Oracle: the directory's exact publisher identity comes back from an
     // independent DHT reader and authenticates its service on the Iroh dial.
-    // The loopback transport is supplied out of band, as in the blob test.
+    // Only a configured relay is available. Disable direct transports.
+    // The test-local relay uses a self-signed fixture. Production never
+    // overrides TLS certificate verification.
     use id::dht::directory::{self, Directory};
     use id::world_dht::Network;
     let testnet = Testnet::new(3).await.unwrap();
@@ -290,18 +292,27 @@ async fn test_public_directory_local_mainline_and_live_probe() {
     let directory = Directory::new(vec![topic.to_owned()]).unwrap();
     let key = SecretKey::generate();
     let publisher = directory.publish(&key, &network).await.unwrap();
-    let server = Endpoint::builder(presets::Minimal)
-        .relay_mode(RelayMode::Disabled)
-        .secret_key(key)
-        .bind()
+    let (_map, url, _relay) = iroh::test_utils::run_relay_server_with(false)
         .await
         .unwrap();
+    let relay_only = || {
+        directory::custom_relay(
+            Endpoint::builder(presets::Minimal)
+                .clear_ip_transports()
+                .ca_tls_config(iroh::tls::CaTlsConfig::insecure_skip_verify()),
+            &url,
+        )
+        .unwrap()
+    };
+    let server = relay_only().secret_key(key).bind().await.unwrap();
     let router = Router::builder(server.clone())
         .accept(directory::ALPN, directory)
         .spawn();
-    let client = Endpoint::builder(presets::Minimal)
-        .relay_mode(RelayMode::Disabled)
-        .bind()
+    let client = relay_only().bind().await.unwrap();
+    tokio::time::timeout(RESOLVE_LIMIT, server.online())
+        .await
+        .unwrap();
+    tokio::time::timeout(RESOLVE_LIMIT, client.online())
         .await
         .unwrap();
     tokio::time::timeout(RESOLVE_LIMIT, publisher.sink().wait_published())
@@ -323,8 +334,7 @@ async fn test_public_directory_local_mainline_and_live_probe() {
     .await
     .unwrap();
     assert_eq!(id, server.id());
-    let mut target = server.addr();
-    target.id = id;
+    let target = iroh::EndpointAddr::from(id).with_relay_url(url.clone());
     let hint = directory::probe(&client, target, topic)
         .await
         .unwrap()

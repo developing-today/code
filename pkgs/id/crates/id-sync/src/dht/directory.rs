@@ -104,6 +104,10 @@ impl Directory {
         key: &SecretKey,
         dht: bool,
     ) -> Result<(RouterBuilder, Announcements)> {
+        ensure!(
+            router.endpoint().id() == key.public(),
+            "directory and endpoint keys differ"
+        );
         #[cfg(feature = "dht")]
         let announcements = if dht {
             Some(self.publish(key, &network()?).await?)
@@ -310,6 +314,7 @@ mod tests {
     async fn local() -> Endpoint {
         Endpoint::builder(presets::Minimal)
             .relay_mode(RelayMode::Disabled)
+            .clear_ip_transports()
             .bind_addr("127.0.0.1:0".parse::<std::net::SocketAddr>().unwrap())
             .unwrap()
             .bind()
