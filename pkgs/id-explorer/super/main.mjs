@@ -13,7 +13,7 @@ import {watchInsets,cameraFrame} from './camera.mjs'
 import {movement,near,catalog,gap} from './play.mjs'
 import {options,settings,tapTarget} from './controls.mjs'
 import {cabinetURL,cabinetView} from './cabinet.mjs'
-import {clickWalk} from './walk.mjs'
+import {clickWalk,destinations} from './walk.mjs'
 import {touchControls} from './touch.mjs'
 import {art,seatedActor} from './art.mjs'
 import {warehouse} from './tube.mjs'
@@ -740,6 +740,17 @@ if (HAS_DOM) {
     const root=panel((api.rooms.current()?.name||'Super')+' · '+player.name)
     button(root,'Rooms',()=>rooms(api))
     api.contacts.protect()
+    if(preferences.tapWalk&&player.y>=220&&!api.validating()&&!tube.riding())
+      button(root,'Walk to…',()=>{
+        const list=panel('Walk to')
+        add(list,'p','Use a place or play a game on arrival. Steer to cancel.')
+        let section
+        for(const entry of destinations(api)){
+          if(section!==entry.section)add(list,'h3',section=entry.section)
+          button(list,entry.label,()=>{close();entry.go(walker)})
+        }
+        if(api.read('arcade',false))add(list,'p','The arcade is closed for a change of games.')
+      })
     button(root,'Read the room (R)',readRoom)
     for(const [id,label] of choices)button(root,label,()=>express(id))
     if(api.online()&&player.id.startsWith('u-')&&api.rallyScores?.().some(r=>r.tag===player.id.slice(-6)))

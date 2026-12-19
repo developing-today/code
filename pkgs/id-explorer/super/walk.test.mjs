@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {floor,spawn} from './floor.mjs'
 import {catalog,gap,movement} from './play.mjs'
 import {warehouse} from './tube.mjs'
-import {clickWalk} from './walk.mjs'
+import {clickWalk,destinations} from './walk.mjs'
 import {obstacleMap,validateTrace} from './world.mjs'
 
 function hotel(start=spawn){
@@ -210,4 +210,30 @@ test('a manual override or a changed deal at a later cabinet cancels the entire 
     assert.equal(h.log.at(-1)[1].phase,'cancel')
     assert.deepEqual(h.actions,[])
   }
+})
+
+test('every directory entry walks from reception to the selected public fixture',()=>{
+  const list=destinations(hotel().api)
+  assert.equal(list.length,29)
+  for(const [i,entry] of list.entries()){
+    const h=hotel()
+    assert.ok(destinations(h.api)[i].go(h.nav),entry.label)
+    h.finish(true)
+    assert.equal(h.actions.length,1,entry.label)
+    const [o]=h.actions
+    if(i<5)assert.equal(o.kind,['desk','music','bar','jukebox','shop'][i])
+    else assert.equal(o.slot,i-5,entry.label)
+  }
+})
+
+test('a shutter or a new game invalidates a directory selection before departure',()=>{
+  const h=hotel(),game=destinations(h.api)[5]
+  h.states.arcade=true
+  assert.equal(destinations(h.api).length,5)
+  assert.equal(game.go(h.nav),false)
+  h.states.arcade=false
+  h.api.objects.find(o=>o.kind==='cabinet').game={id:'other'}
+  assert.equal(game.go(h.nav),false)
+  assert.ok(!h.nav.active())
+  assert.deepEqual(h.actions,[])
 })

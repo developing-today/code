@@ -207,6 +207,17 @@ async function noticeWalk(browser,url){
     assert.ok(Math.hypot(feet[0]+725,feet[1]-3050)<4,'tap missed the pressed tile')
     assert.ok(Math.hypot(before.x-after.x,before.y-after.y)<=1,'the notice moved the camera')
     console.log('PASS • steady reception through hint expiry and held floor tap')
+    await page.locator('#menu').tap()
+    await page.getByRole('button',{name:'Walk to…',exact:true}).tap()
+    const directory=page.locator('#content')
+    assert.equal(await directory.locator('button').count(),29)
+    await directory.getByRole('button',{name:'Shop',exact:true}).tap()
+    await page.locator('#world[data-motion="walking"]').waitFor()
+    await page.keyboard.down('ArrowRight')
+    try{await page.locator('#world[data-motion="moving"]').waitFor()}
+    finally{await page.keyboard.up('ArrowRight')}
+    await page.locator('#world[data-motion="idle"]').waitFor()
+    console.log('PASS • 29 public walk destinations and manual takeover')
   }finally{await context.close()}
 }
 

@@ -2,6 +2,8 @@
 
 Enable click-to-walk in Super’s controls. Tap open floor to walk to a location. Tap a chair or a cabinet to approach it and use it once. The path is dotted and the ring marks the intended stopping point. A new destination replaces the previous one. Use the stick or arrow keys to take over at any time. Run speeds up an approach. Open a gate before requesting a route through it.
 
+With click-to-walk enabled, open the menu and choose **Walk to…** to find reception, the music desk, bar, jukebox, shop or a game by cabinet number and title. Use the pad or keyboard to interrupt a walk. On arrival the selected fixture opens automatically. A closed arcade disappears from the list, and a changed game cancels the trip. The directory only lists public hotel amenities.
+
 ## Integration contract
 
 [walk.mjs](walk.mjs) accepts a point in world coordinates. Transform the pointer with the camera that drew the frame. Only submit a primary tap, excluding pinch, drag, canceled and HUD gestures. Clear any pending walk on blur, manual actions, menus, chat, travel, route validation or changes to the setting.

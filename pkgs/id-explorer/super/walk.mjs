@@ -355,3 +355,28 @@ export function clickWalk(api,tube,interact){
   }
   return {go,steer,cancel,draw,active:()=>!!route}
 }
+
+// Only advertise public fixtures. Discovery of service spaces stays in-world.
+export function destinations(api){
+  const entries=[]
+  for(const kind of ['desk','music','bar','jukebox','shop','cabinet']){
+    for(const o of api.objects){
+      if(o.kind!==kind)continue
+      const machine=kind==='cabinet'
+      if(machine&&(!o.game||api.read('arcade',false)))continue
+      const deal={game:o.game?.id,seed:o.game?.seed,launch:o.game?.launch}
+      entries.push({
+        section:machine?'Arcade':'Hotel',
+        label:machine?(o.slot+1)+' · '+o.game.title:o.label,
+        go(walker){
+          if(!api.objects.includes(o)||!sameGame(o,deal)||(machine&&api.read('arcade',false))){
+            api.say('The floor has changed. Choose again.')
+            return false
+          }
+          return walker.go(o)
+        }
+      })
+    }
+  }
+  return entries
+}
