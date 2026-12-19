@@ -1945,9 +1945,9 @@ async function start() {
       current:()=>app, instantiate,
       showDraft() { $("records").textContent=JSON.stringify({status:"Draft · Run all for results."}); },
       replace(candidate) {
-        if (replayActive) return;
+        if (replayActive) throw new Error("Exit Replay Mode before replacing the notebook.");
         $("records").textContent=candidate.recordsRaw();
-        app=candidate;
+        app=instrumentApp(candidate);
         activity?.save();
         progress?.changed();
       },

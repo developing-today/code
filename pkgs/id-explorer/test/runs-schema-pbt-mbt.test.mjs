@@ -847,3 +847,236 @@ test("Oracle: Iteration 4 regressions (LIVE-Attack-C, R3-MED-1/LIVE-Attack-F sum
   assert.equal(fromV1Res.ok, true, fromV1Res.error);
   assert.equal(fromV1Res.verified, true);
 });
+
+test("Oracle: Iteration 5 regressions (R4-HIGH-1 exports, summary.records.metric, R4-MED-1/2 __idRunRaw & actorType, R4-LOW-2/3, fromSuperSdkV1 __idRunRaw)", async () => {
+  const wasmBytes = buildSyntheticRocWasmBytes();
+  const sha = await computeWasmSha256(wasmBytes);
+
+  // R4-HIGH-1: exportRunJson / exportRunPack / exportStandaloneReplayHtml -> reimportRunBundle on real rally (30 ticks)
+  const sRally30 = new RunSession({
+    appId: "rally",
+    buildSha256: "rally-1",
+    seed: 11n,
+    settings: { hz: 60 },
+    guest: rallyGame,
+  });
+  sRally30.start();
+  const t0 = sRally30.header.startedAt;
+  sRally30.input({ direction: 1 }, { nowMs: t0 + 1 });
+  for (let i = 1; i <= 30; i++) {
+    sRally30.tick({ interval: 16, mode: "play", now: t0 + i * 16 });
+  }
+  sRally30.end({ nowMs: t0 + 30 * 16 + 10 });
+  for (const [name, fn] of [
+    ["json", exportRunJson],
+    ["pack", exportRunPack],
+    ["html", exportStandaloneReplayHtml],
+  ]) {
+    const rt = reimportRunBundle(fn(sRally30.exportBundle()));
+    assert.equal(rt.bundle.summary.trust, undefined, `${name} trust`);
+    assert.equal(rt.bundle.summary.replayed, undefined, `${name} replayed`);
+    assert.equal(rt.bundle.summary.records?.score, undefined, `${name} unbacked records.score stripped`);
+    const vr = await verifyRunTranscript(rt.bundle, { createGuest: () => rallyGame, expectedBuildSha256: "rally-1" });
+    assert.equal(vr.ok, true, `${name} verify failed: ${vr.error}`);
+    assert.equal(vr.verified, true, `${name} verified`);
+  }
+
+  // R4-HIGH-1: custom records().score = 42 & records().metric = "pts" export & reimport cleanly
+  const sCustom = new RunSession({
+    appId: "custom-rec",
+    buildSha256: sha,
+    seed: 3n,
+    getRecords: () => ({ score: 42, metric: "pts" }),
+  });
+  sCustom.start();
+  sCustom.end();
+  for (const fn of [exportRunJson, exportRunPack, exportStandaloneReplayHtml]) {
+    const rt = reimportRunBundle(fn(sCustom.exportBundle()));
+    assert.equal(rt.bundle.summary.records?.score, undefined);
+    assert.equal(rt.bundle.summary.records?.metric, undefined);
+    assert.equal(rt.bundle.summary.trust, undefined);
+  }
+
+  // R4-HIGH-1: pool and super-backroom-pool s.exportBundle() with records.score/metric export cleanly
+  for (const poolId of ["pool", "super-backroom-pool"]) {
+    const sPool = new RunSession({
+      appId: poolId,
+      buildSha256: sha,
+      seed: 4n,
+      getRecords: () => ({ score: 0, metric: "pts" }),
+    });
+    sPool.start();
+    sPool.end();
+    for (const fn of [exportRunJson, exportRunPack, exportStandaloneReplayHtml]) {
+      const rt = reimportRunBundle(fn(sPool.exportBundle()));
+      assert.equal(rt.bundle.summary.records?.score, undefined);
+      assert.equal(rt.bundle.summary.records?.metric, undefined);
+    }
+  }
+
+  // summary.records.metric: forged rejected on non-pool w/o endMetric and on pool/super-backroom-pool
+  const base = new RunSession({ appId: "synth-wasm", buildSha256: sha, seed: 5n, startedAt: 2000 });
+  base.start({ nowMs: 2000 });
+  base.end({ nowMs: 2020 });
+  const signCore = (header, frames, summary) => {
+    const core = { header, frames, ...(summary !== undefined ? { summary } : {}) };
+    return JSON.stringify({
+      envelope: "id.run.export/v1",
+      format: RUN_FORMAT,
+      sha256: sha256HexSync(canonicalRunJson(core)),
+      ...core,
+    });
+  };
+  assert.throws(
+    () => reimportRunBundle(signCore(base.header, base.frames, { records: { metric: "fake" } })),
+    /records metric mismatch/i,
+  );
+  assert.throws(
+    () => reimportRunBundle(signCore(base.header, base.frames, { records: { metric: "" } })),
+    /records metric mismatch/i,
+  );
+  for (const poolId of ["pool", "super-backroom-pool"]) {
+    const poolHdr = { ...base.header, appId: poolId };
+    assert.throws(
+      () => reimportRunBundle(JSON.stringify({ format: RUN_FORMAT, header: poolHdr, frames: base.frames, summary: { records: { metric: "pts" } } })),
+      /Pool cannot carry summary records metric/i,
+    );
+  }
+
+  // R4-MED-1: non-SDK plain objects with BOTH own __idRunRaw and string text verify identically
+  const makeLogGuest = () => {
+    const log = [];
+    return {
+      update(_seat, val) { log.push(val); },
+      snapshot() { return JSON.stringify(log); },
+    };
+  };
+  for (const rawInput of [
+    { __idRunRaw: "string", text: "hi" },
+    { __idRunRaw: "value", text: "hi" },
+    { __idRunRaw: "foo", text: "hi" },
+    { __idRunRaw: "object", text: "hi" },
+  ]) {
+    const sRaw = new RunSession({ appId: "non-sdk-r4m1", buildSha256: sha, seed: 1n, checkpointStride: 1, guest: makeLogGuest() });
+    sRaw.start();
+    sRaw.input(rawInput);
+    sRaw.end();
+    const res = await verifyRunTranscript(sRaw.exportBundle(), { createGuest: makeLogGuest, expectedBuildSha256: sha });
+    assert.equal(res.ok, true, `${JSON.stringify(rawInput)}: ${res.error}`);
+    assert.equal(res.verified, true, JSON.stringify(rawInput));
+  }
+  const strOnlyGuest = {
+    last: "",
+    update(_seat, val) {
+      if (typeof val !== "string") throw new Error("expected string got " + typeof val);
+      this.last = val;
+    },
+    snapshot() { return JSON.stringify(this.last); },
+  };
+  const sStrOnly = new RunSession({ appId: "str-only", buildSha256: sha, seed: 1n, checkpointStride: 1, guest: strOnlyGuest });
+  sStrOnly.start();
+  assert.throws(() => sStrOnly.input({ __idRunRaw: "string", text: "hi" }), /expected string got object/);
+  assert.equal(sStrOnly.summary.updates, 0);
+
+  // R4-MED-2: options-arg actorType/aiMode never pollutes plain-object guest payloads
+  const sRallyActor = new RunSession({ appId: "rally", buildSha256: "rally-1", seed: 7n, guest: rallyGame });
+  sRallyActor.start();
+  const ta = sRallyActor.header.startedAt;
+  sRallyActor.input({ direction: 1 }, { actorType: "human", aiMode: "local", nowMs: ta + 1 });
+  sRallyActor.tick({ interval: 16, mode: "play", now: ta + 16 });
+  sRallyActor.end({ nowMs: ta + 32 });
+  const rActorRes = await verifyRunTranscript(sRallyActor.exportBundle(), { createGuest: () => rallyGame, expectedBuildSha256: "rally-1" });
+  assert.equal(rActorRes.ok, true, rActorRes.error);
+  assert.equal(rActorRes.verified, true);
+
+  const permissiveReducer = {
+    id: "perm-sdk-r4",
+    build: "1",
+    version: 1,
+    init: () => ({ seen: [] }),
+    step: (st, inp) => ({ seen: [...st.seen, inp] }),
+    finished: () => false,
+  };
+  const sSdkActor = new RunSession({ appId: "perm-sdk-r4", buildSha256: "perm-sdk-r4-1", seed: 1n, checkpointStride: 1, guest: permissiveReducer });
+  sSdkActor.start();
+  const ts = sSdkActor.header.startedAt;
+  const sdkCases = [
+    [{ move: "up" }, { actorType: "human", aiMode: "easy" }],
+    [{ a: 1, actorType: "ai" }, { actorType: "human" }],
+    [{ text: "hello" }, { actorType: "human" }],
+    [{ __idRunRaw: "string", text: "lit" }, { actorType: "human" }],
+  ];
+  sdkCases.forEach(([inp, opts], idx) => {
+    sSdkActor.input(inp, { ...opts, nowMs: ts + idx * 20 + 1 });
+    sSdkActor.tick({ interval: 16, mode: "play", now: ts + idx * 20 + 16 });
+  });
+  sSdkActor.end({ nowMs: ts + sdkCases.length * 20 + 20 });
+  const sdkActorRes = await verifyRunTranscript(sSdkActor.exportBundle(), { createGuest: () => permissiveReducer });
+  assert.equal(sdkActorRes.ok, true, sdkActorRes.error);
+  assert.equal(sdkActorRes.verified, true);
+
+  const sNonSdkActor = new RunSession({ appId: "non-sdk-actor", buildSha256: sha, seed: 1n, checkpointStride: 1, guest: makeLogGuest() });
+  sNonSdkActor.start();
+  sNonSdkActor.input({ value: 42 }, { actorType: "human" });
+  sNonSdkActor.input({ a: 1 }, { actorType: "human" });
+  sNonSdkActor.input({ a: 1, actorType: "ai" }, { actorType: "human", aiMode: "club" });
+  sNonSdkActor.input({ __idRunRaw: "value", text: "hi", value: 99 }, { actorType: "human" });
+  sNonSdkActor.end();
+  const nonSdkActorRes = await verifyRunTranscript(sNonSdkActor.exportBundle(), { createGuest: makeLogGuest, expectedBuildSha256: sha });
+  assert.equal(nonSdkActorRes.ok, true, nonSdkActorRes.error);
+  assert.equal(nonSdkActorRes.verified, true);
+  // Ensure literal actorType: "ai" was preserved on replay without overwrite
+  assert.equal(sNonSdkActor.frames[3].payload.__idRunRaw, "object");
+  assert.equal(sNonSdkActor.frames[3].payload.value.actorType, "ai");
+  assert.equal(sNonSdkActor.frames[3].payload.actorType, "human");
+  assert.equal(sNonSdkActor.frames[3].payload.aiMode, "club");
+
+  // Close auditor survivor (R3-MED-2-fromSuperSdkV1-escape): own-__idRunRaw objects in fromSuperSdkV1
+  const sdkEsc = createRun(permissiveReducer, { id: "perm-esc-v1", seed: 1, settings: {} });
+  sdkEsc.input({ __idRunRaw: "string", text: "fake" });
+  sdkEsc.tick();
+  sdkEsc.input({ __idRunRaw: "value", value: 999 });
+  sdkEsc.tick();
+  sdkEsc.end();
+  const convertedEsc = fromSuperSdkV1(sdkEsc.export());
+  assert.equal(convertedEsc.frames[1].payload.__idRunRaw, "object");
+  assert.deepEqual(convertedEsc.frames[1].payload.value, { __idRunRaw: "string", text: "fake" });
+  const escRes = await verifyRunTranscript(convertedEsc, { createGuest: () => permissiveReducer });
+  assert.equal(escRes.ok, true, escRes.error);
+  assert.equal(escRes.verified, true);
+
+  // R4-LOW-2: invalid input(undefined, { apply: false }) throws BEFORE incrementing updates/frames
+  const sLow2 = new RunSession({ appId: "synth-wasm", buildSha256: sha, seed: 1n, startedAt: 1000 });
+  sLow2.start({ nowMs: 1000 });
+  assert.throws(() => sLow2.input(undefined, { apply: false }), /Expected plain JSON data/);
+  assert.equal(sLow2.summary.updates, 0);
+  assert.equal(sLow2.frames.length, 1);
+  assert.equal(sLow2.frames.filter((f) => f.kind === "input").length, 0);
+
+  // R4-LOW-3: malformed __idRunRaw tags rejected on reimport; valid metadata wrappers accepted
+  const makeInputBundle = (payload) => {
+    const start = base.frames[0];
+    const inputFrame = { seq: 2, kind: "input", dtMs: 10, nowMs: 2010, seat: 1, offline: false, payload };
+    const end = { ...base.frames[1], seq: 3, dtMs: 10, nowMs: 2020 };
+    return JSON.stringify({ format: RUN_FORMAT, header: base.header, frames: [start, inputFrame, end] });
+  };
+  for (const badPayload of [
+    { __idRunRaw: "value" },
+    { __idRunRaw: "value", value: 99, extra: 1 },
+    { __idRunRaw: "string", text: 123 },
+    { __idRunRaw: "object", value: 42 },
+    { __idRunRaw: "object", value: {}, extra: 1 },
+    { __idRunRaw: "bogus" },
+    { __idRunRaw: "value", value: 1, actorType: 123 },
+    { __idRunRaw: "string", text: "ok", aiMode: 9 },
+  ]) {
+    assert.throws(
+      () => reimportRunBundle(makeInputBundle(badPayload)),
+      /__idRunRaw/i,
+      `Expected reject for ${JSON.stringify(badPayload)}`,
+    );
+  }
+  assert.ok(reimportRunBundle(makeInputBundle({ __idRunRaw: "value", value: 99, actorType: "human", aiMode: "local" })));
+  assert.ok(reimportRunBundle(makeInputBundle({ __idRunRaw: "string", text: "ok", actorType: "human" })));
+  assert.ok(reimportRunBundle(makeInputBundle({ __idRunRaw: "object", value: { k: 1 }, aiMode: "club" })));
+});

@@ -1039,7 +1039,7 @@ export function mountReplayPanel({
         options.push({ kind: "live", id: cur.header.runId, label: `Current live run (${cur.frames.length} frames)`, bundle: cur });
       }
     }
-    const locals = await runStore.listRuns({ appId, limit: 30 }).catch(() => []);
+    const locals = runStore ? await runStore.listRuns({ appId, limit: 30 }).catch(() => []) : [];
     if (rev !== listRevision) return;
     for (const item of locals) {
       if (options.some((o) => o.id === item.runId)) continue;
@@ -1162,7 +1162,7 @@ export function mountReplayPanel({
     const resolvedDeps = await resolveDeps(deps);
     const structural = await resolvedDeps.verifyRunTranscript(bundle, { yieldAsync: false });
     if (!structural.ok) {
-      statusEl.dataset.verifyState = "error";
+      if (!inReplayMode || !controller) statusEl.dataset.verifyState = "error";
       statusEl.textContent = "Could not open replay: " + (structural.error || structural.status);
       return structural;
     }
@@ -1320,7 +1320,7 @@ export function mountReplayPanel({
       const bundle = await requireExportBundle();
       downloadBlob(doc, `${bundle.header.appId}-${bundle.header.runId}.idrun.json`, resolvedDeps.exportRunJson(bundle), "application/json");
     } catch (err) {
-      statusEl.dataset.verifyState = "error";
+      if (!inReplayMode || !controller) statusEl.dataset.verifyState = "error";
       statusEl.textContent = err.message;
     }
   };
@@ -1330,7 +1330,7 @@ export function mountReplayPanel({
       const bundle = await requireExportBundle();
       downloadBlob(doc, `${bundle.header.appId}-${bundle.header.runId}.idpack`, resolvedDeps.exportRunPack(bundle), "application/octet-stream");
     } catch (err) {
-      statusEl.dataset.verifyState = "error";
+      if (!inReplayMode || !controller) statusEl.dataset.verifyState = "error";
       statusEl.textContent = err.message;
     }
   };
@@ -1340,7 +1340,7 @@ export function mountReplayPanel({
       const bundle = await requireExportBundle();
       downloadBlob(doc, `${bundle.header.appId}-${bundle.header.runId}.bundle.html`, resolvedDeps.exportStandaloneReplayHtml(bundle), "text/html");
     } catch (err) {
-      statusEl.dataset.verifyState = "error";
+      if (!inReplayMode || !controller) statusEl.dataset.verifyState = "error";
       statusEl.textContent = err.message;
     }
   };

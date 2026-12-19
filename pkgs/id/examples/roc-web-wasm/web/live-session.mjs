@@ -888,23 +888,27 @@ export class RunSession {
   input(data, { seat = 1, playerId = undefined, actorType = undefined, aiMode = undefined, apply = true, nowMs = undefined } = {}) {
     checkRun(this._lifecycle === "playing" || this._lifecycle === "paused", "Run has not started or has ended");
     checkRun(Number.isInteger(seat) && seat >= 1 && seat <= 16, "Invalid input seat");
+    const clonedData = canonicalClone(data);
+    const isSdkObj = Boolean(this._guest?._sdkObjectInput);
+    const isNonSdkTextObj = !isSdkObj && isPlainObj(clonedData) && !Object.hasOwn(clonedData, "__idRunRaw") && typeof clonedData.text === "string";
     if (apply && this._guest) {
-      if (this._guest._sdkObjectInput) this._guest.update(seat, canonicalClone(data));
-      else if (typeof data === "string") this._guest.update(seat, data);
-      else if (isPlainObj(data) && typeof data.text === "string") this._guest.update(seat, data.text);
-      else this._guest.update(seat, canonicalClone(data));
+      if (isSdkObj) this._guest.update(seat, canonicalClone(clonedData));
+      else if (typeof clonedData === "string") this._guest.update(seat, clonedData);
+      else if (isNonSdkTextObj) this._guest.update(seat, clonedData.text);
+      else this._guest.update(seat, canonicalClone(clonedData));
     }
     this._updates++;
     const { dtMs, nowMs: ts } = this._advanceClock(nowMs);
+    const hasActorMeta = Boolean(actorType || aiMode);
     let basePayload;
-    if (typeof data === "string") {
-      basePayload = this._guest?._sdkObjectInput ? { __idRunRaw: "string", text: data } : { text: data };
-    } else if (isPlainObj(data)) {
-      basePayload = Object.hasOwn(data, "__idRunRaw")
-        ? { __idRunRaw: "object", value: { ...data } }
-        : { ...data };
+    if (typeof clonedData === "string") {
+      basePayload = isSdkObj ? { __idRunRaw: "string", text: clonedData } : { text: clonedData };
+    } else if (isPlainObj(clonedData)) {
+      basePayload = Object.hasOwn(clonedData, "__idRunRaw") || (hasActorMeta && !isNonSdkTextObj)
+        ? { __idRunRaw: "object", value: { ...clonedData } }
+        : { ...clonedData };
     } else {
-      basePayload = { __idRunRaw: "value", value: data };
+      basePayload = { __idRunRaw: "value", value: clonedData };
     }
     if (actorType) basePayload.actorType = String(actorType);
     if (aiMode) basePayload.aiMode = String(aiMode);
@@ -1948,6 +1952,22 @@ function validateImportedFrames(frames, header = null) {
         checkRun(hashSettingsSync(f.payload.settings) === f.payload.settingsHash, "Setting hash mismatch");
       } else if (f.kind === "restart") {
         lifecycle = f.payload?.paused ? "paused" : "playing";
+      } else if (f.kind === "input" && Object.hasOwn(f.payload, "__idRunRaw")) {
+        const p = f.payload;
+        const keys = Object.getOwnPropertyNames(p);
+        const tag = p.__idRunRaw;
+        if (tag === "value" || tag === "object") {
+          const allowed = new Set(["__idRunRaw", "value", "actorType", "aiMode"]);
+          checkRun(keys.every((k) => allowed.has(k)) && Object.hasOwn(p, "value"), "Invalid __idRunRaw input wrapper");
+          if (tag === "object") checkRun(isPlainObj(p.value), "Invalid __idRunRaw object value");
+        } else if (tag === "string") {
+          const allowed = new Set(["__idRunRaw", "text", "actorType", "aiMode"]);
+          checkRun(keys.every((k) => allowed.has(k)) && typeof p.text === "string", "Invalid __idRunRaw string wrapper");
+        } else {
+          checkRun(false, "Invalid __idRunRaw input tag");
+        }
+        if (p.actorType !== undefined) checkRun(typeof p.actorType === "string", "Invalid __idRunRaw actorType");
+        if (p.aiMode !== undefined) checkRun(typeof p.aiMode === "string", "Invalid __idRunRaw aiMode");
       } else if (f.kind === "end") {
         lifecycle = "ended";
       }
@@ -2075,6 +2095,15 @@ function validateBundleSummary(header, frames, summary, { allowServerClaims = fa
       if (isPool) checkRun(false, "Pool cannot carry summary records score");
       checkRun(endScore !== undefined && recScore === endScore, "Summary records score mismatch");
     }
+    const recMetric = summary.records?.metric;
+    if (recMetric !== undefined && recMetric !== null) {
+      if (isPool) checkRun(false, "Pool cannot carry summary records metric");
+      if (!allowServerClaims) {
+        checkRun(endMetric !== undefined && recMetric === endMetric, "Summary records metric mismatch");
+      } else if (endMetric !== undefined) {
+        checkRun(recMetric === endMetric, "Summary records metric mismatch");
+      }
+    }
     const recAppMetric = summary.records?.app_result?.metric;
     if (recAppMetric !== undefined && recAppMetric !== null) {
       if (isPool) checkRun(false, "Pool cannot carry summary records metric");
@@ -2104,28 +2133,28 @@ function validateBundleSummary(header, frames, summary, { allowServerClaims = fa
 
 function sanitizeExportSummary(summary, frames) {
   const clean = canonicalClone(summary);
-  const wasServerClaim = clean.replayed === true || clean.trust === "verified";
   if (clean.replayed === true) clean.replayed = false;
   if (clean.trust === "verified") clean.trust = clean.offline ? "offline" : "self_reported";
   const endRes = frames.at(-1)?.kind === "end" ? frames.at(-1)?.payload?.app_result : undefined;
-  if (wasServerClaim) {
-    if (clean.score !== undefined && clean.score !== null && endRes?.score === undefined) {
-      delete clean.score;
+  if (clean.score !== undefined && clean.score !== null && endRes?.score === undefined) {
+    delete clean.score;
+  }
+  if (clean.metric !== undefined && clean.metric !== null && endRes?.metric === undefined) {
+    delete clean.metric;
+  }
+  if (isPlainObj(clean.records)) {
+    if (clean.records.score !== undefined && clean.records.score !== null && endRes?.score === undefined) {
+      delete clean.records.score;
     }
-    if (clean.metric !== undefined && clean.metric !== null && endRes?.metric === undefined) {
-      delete clean.metric;
+    if (clean.records.metric !== undefined && clean.records.metric !== null && endRes?.metric === undefined) {
+      delete clean.records.metric;
     }
-    if (isPlainObj(clean.records)) {
-      if (clean.records.score !== undefined && clean.records.score !== null && endRes?.score === undefined) {
-        delete clean.records.score;
+    if (isPlainObj(clean.records.app_result)) {
+      if (clean.records.app_result.score !== undefined && clean.records.app_result.score !== null && endRes?.score === undefined) {
+        delete clean.records.app_result.score;
       }
-      if (isPlainObj(clean.records.app_result)) {
-        if (clean.records.app_result.score !== undefined && clean.records.app_result.score !== null && endRes?.score === undefined) {
-          delete clean.records.app_result.score;
-        }
-        if (clean.records.app_result.metric !== undefined && clean.records.app_result.metric !== null && endRes?.metric === undefined) {
-          delete clean.records.app_result.metric;
-        }
+      if (clean.records.app_result.metric !== undefined && clean.records.app_result.metric !== null && endRes?.metric === undefined) {
+        delete clean.records.app_result.metric;
       }
     }
   }

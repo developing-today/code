@@ -682,7 +682,7 @@ test("Oracle: Iteration 4 regressions (R3-BUG-1 withSuppressedHook, R3-GAP-1/2 &
   assert.match(playerSrc, /send:key=>\{\s*if \(replayActive\) return;\s*if \(key==="restart"\) paused=awaitingStart=false;/, "R3-GAP-2: asteroids installFlight send must guard replayActive");
   assert.match(playerSrc, /forget\.onclick = \(\)=>\{\s*if \(replayActive\) return;/, "R3-NOTE-6: gameShelf forget.onclick must guard replayActive");
   assert.match(playerSrc, /if \(replayActive \|\| restoring \|\| original !== app\) throw Error\(/, "R3-NOTE-6: checklistHost.commit must guard replayActive");
-  assert.match(playerSrc, /replace\(candidate\) \{\s*if \(replayActive\) return;/, "R3-NOTE-6: notebookEditor.replace must guard replayActive");
+  assert.match(playerSrc, /replace\(candidate\) \{\s*if \(replayActive\) throw new Error\("Exit Replay Mode before replacing the notebook\."\);\s*\$\("records"\)\.textContent=candidate\.recordsRaw\(\);\s*app=instrumentApp\(candidate\);/, "R3-NOTE-6/R4-CHAL2-MED-1: notebookEditor.replace must throw during replayActive and instrument replacement");
 
   // replay-viewer.mjs:1303: failed file import preserves active verified replay's verifyState (and sets error when closed)
   const doc = createStrictMockDocument();
@@ -736,5 +736,122 @@ test("Oracle: Iteration 4 regressions (R3-BUG-1 withSuppressedHook, R3-GAP-1/2 &
   assert.equal(panel.isReplaying(), true);
   assert.equal(statusEl.dataset.verifyState, "verified");
   assert.match(statusEl.textContent, /Could not open replay file:/);
+  panel.exitReplay();
+});
+
+test("Oracle: Iteration 5 replay-viewer regressions (openBundle, loadBtn, export catches preserve verifyState; omitted runStore safe)", async () => {
+  const doc = createStrictMockDocument();
+  const controlsRoot = doc.createElement("div");
+  controlsRoot.id = "controls";
+  const surface = doc.createElement("div");
+  surface.id = "surface";
+  doc.body.append(surface, controlsRoot);
+
+  const wasmBytes = buildSyntheticRocWasmBytes();
+  const sha = await runtimeApi.computeWasmSha256(wasmBytes);
+  const guest = await runtimeApi.WebWasmApp.instantiate(wasmBytes, 88n);
+  const session = new liveSessionApi.RunSession({
+    appId: "synth-wasm",
+    buildSha256: sha,
+    seed: 88n,
+    guest,
+    checkpointStride: 1,
+  });
+  session.start();
+  session.input("go");
+  session.end();
+  const validBundle = session.exportBundle();
+
+  // Omitting runStore must NOT trigger an unhandled rejection
+  const rejections = [];
+  const onReject = (err) => rejections.push(err);
+  process.on("unhandledRejection", onReject);
+  try {
+    const noStorePanel = mountReplayPanel({
+      doc,
+      controlsRoot: doc.createElement("div"),
+      surface: doc.createElement("div"),
+      bannerParent: doc.body,
+      appId: "synth-wasm",
+      deps: { ...runtimeApi, ...rendererApi, ...liveSessionApi },
+      getActiveBundle: () => null,
+    });
+    await noStorePanel.refreshRunList();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(rejections.length, 0, `Unexpected unhandled rejection: ${rejections[0]}`);
+  } finally {
+    process.off("unhandledRejection", onReject);
+  }
+
+  let failExport = false;
+  const wrappedDeps = {
+    ...runtimeApi,
+    ...rendererApi,
+    ...liveSessionApi,
+    exportRunJson: (b) => { if (failExport) throw new Error("json export boom"); return liveSessionApi.exportRunJson(b); },
+    exportRunPack: (b) => { if (failExport) throw new Error("pack export boom"); return liveSessionApi.exportRunPack(b); },
+    exportStandaloneReplayHtml: (b) => { if (failExport) throw new Error("html export boom"); return liveSessionApi.exportStandaloneReplayHtml(b); },
+  };
+  const syncClient = {
+    listRuns: async () => ({ items: [{ runId: "bad-remote", appId: "synth-wasm", frameCount: 0, trust: "self_reported" }] }),
+    fetchRun: async () => { throw new Error("remote 500"); },
+  };
+  const panel = mountReplayPanel({
+    doc,
+    controlsRoot,
+    surface,
+    bannerParent: doc.body,
+    appId: "synth-wasm",
+    hosted: true,
+    canSync: () => true,
+    syncClient,
+    deps: wrappedDeps,
+    runStore: createLocalRunStore({ idb: null }),
+    getActiveBundle: () => validBundle,
+    getCreateGuest: () => (s) => runtimeApi.WebWasmApp.instantiate(wasmBytes, s),
+    getExpectedBuildSha256: () => sha,
+  });
+  await panel.refreshRunList();
+  const statusEl = doc.getElementById("replay-verify-status");
+  const sourceSelect = doc.getElementById("replay-source");
+  const loadBtn = doc.getElementById("replay-load");
+  const dlJsonBtn = doc.getElementById("replay-export-json");
+  const dlPackBtn = doc.getElementById("replay-export-pack");
+  const dlHtmlBtn = doc.getElementById("replay-export-html");
+
+  // When NO replay is open, structural error sets verifyState = "error"
+  await panel.openBundle({ format: "id.run/v1", header: { runId: "bad" }, frames: [] });
+  assert.equal(statusEl.dataset.verifyState, "error");
+
+  // Open a verified replay
+  await panel.openBundle(validBundle);
+  assert.equal(panel.isReplaying(), true);
+  assert.equal(statusEl.dataset.verifyState, "verified");
+
+  // openBundle(!structural.ok) preserves verifyState === "verified" while replay is open
+  await panel.openBundle({ format: "id.run/v1", header: { runId: "bad" }, frames: [] });
+  assert.equal(panel.isReplaying(), true);
+  assert.equal(statusEl.dataset.verifyState, "verified");
+  assert.match(statusEl.textContent, /Could not open replay:/);
+
+  // loadBtn error preserves verifyState === "verified" while replay is open
+  sourceSelect.value = "bad-remote";
+  await loadBtn.onclick();
+  assert.equal(panel.isReplaying(), true);
+  assert.equal(statusEl.dataset.verifyState, "verified");
+  assert.match(statusEl.textContent, /remote 500/);
+
+  // Export button errors preserve verifyState === "verified" while replay is open
+  failExport = true;
+  for (const [btn, label] of [
+    [dlJsonBtn, /json export boom/],
+    [dlPackBtn, /pack export boom/],
+    [dlHtmlBtn, /html export boom/],
+  ]) {
+    await btn.onclick();
+    assert.equal(panel.isReplaying(), true);
+    assert.equal(statusEl.dataset.verifyState, "verified");
+    assert.match(statusEl.textContent, label);
+  }
   panel.exitReplay();
 });
