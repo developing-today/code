@@ -27,9 +27,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::str::FromStr;
 
+use ed25519_dalek::{Signature, Signer as _, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 
-use crate::program_bundle::{ProgramIdentity, check_identity};
+use crate::program_bundle::{ProgramBundle, ProgramIdentity, check_identity};
+use crate::world_session::{decode_hex, encode_hex};
 
 /// Longest public note on one transparency entry, in bytes.
 pub const MAX_NOTE_BYTES: usize = 500;
@@ -46,6 +48,13 @@ pub const TRANSPARENCY_FILE: &str = "transparency.jsonl";
 
 /// File, under the operator directory, holding the approved content hashes.
 pub const APPROVED_FILE: &str = "approved.json";
+
+/// Domain separator for signed program tombstones (v2 ecosystem design).
+pub const TOMBSTONE_DOMAIN: &[u8] = b"developing-today/id-program-tombstone/v1\0";
+
+/// File, under the operator directory, holding verified signed tombstones as
+/// one JSON object per line.
+pub const TOMBSTONES_FILE: &str = "tombstones.jsonl";
 
 /// Why the operator stopped listing a record (G6). The classes are coarse
 /// on purpose: the list is auditable without publishing the details of an
@@ -150,6 +159,11 @@ pub struct AdmissionConfig {
     /// A class without an entry has no stated commitment.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub response_hours: BTreeMap<ReasonClass, u32>,
+    /// Ed25519 verifying keys (64-char lower-case hex) authorized to issue
+    /// [`TombstoneRole::Operator`] tombstones. Empty means fail-closed: only
+    /// author-signed tombstones are accepted.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub trusted_tombstone_keys: BTreeSet<String>,
 }
 
 /// What an operator did to a record's listing.
@@ -224,6 +238,9 @@ pub enum AdmissionError {
     /// Reading or writing admission data failed.
     #[error("admission storage: {0}")]
     Storage(String),
+    /// The record has a verified authoritative tombstone and cannot be reinstated or approved.
+    #[error("bundle {0} is tombstoned and cannot be listed again")]
+    Tombstoned(String),
 }
 
 /// The append-only public record of admission decisions.
@@ -697,6 +714,380 @@ fn append_line_with_parent_sync(
 
 fn storage(path: &Path, error: &std::io::Error) -> AdmissionError {
     AdmissionError::Storage(format!("{}: {error}", path.display()))
+}
+
+/// Who issued a signed [`ProgramTombstone`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TombstoneRole {
+    /// The program's own author key (`issuer == record.author`).
+    Author,
+    /// A gallery operator key listed in [`AdmissionConfig::trusted_tombstone_keys`].
+    Operator,
+}
+
+/// The signed payload of a permanent, authoritative delisting tombstone.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProgramTombstone {
+    /// The exact program identity (`author`, `name`, `version`, `content_hash`).
+    pub record: ProgramIdentity,
+    /// Whether this tombstone is author speech or operator policy.
+    pub role: TombstoneRole,
+    /// 64-char lower-case hex Ed25519 verifying key that signed this tombstone.
+    pub issuer: String,
+    /// Monotonic sequence number per `(content_hash, issuer)`, starting at 1.
+    pub seq: u64,
+    /// Unix seconds when the tombstone was issued.
+    pub issued_at: u64,
+    /// Coarse reason class.
+    pub reason: ReasonClass,
+    /// Optional short public note (at most [`MAX_NOTE_BYTES`] bytes).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// Wire wrapper holding the exact canonical JSON string that was signed and its
+/// 128-char lower-case hex Ed25519 signature over
+/// `TOMBSTONE_DOMAIN || blake3(tombstone.as_bytes())`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SignedProgramTombstone {
+    /// Exact JSON text covered by `signature`.
+    pub tombstone: String,
+    /// 128-char lower-case hex Ed25519 signature.
+    pub signature: String,
+}
+
+/// Why a tombstone was refused or could not be loaded/saved.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum TombstoneError {
+    /// The tombstone JSON, fields, sequence, or identity are malformed.
+    #[error("invalid tombstone: {0}")]
+    Invalid(String),
+    /// The Ed25519 signature or key encoding did not verify strictly.
+    #[error("tombstone signature verification failed")]
+    Signature,
+    /// The issuer is not authorized for the tombstone's role.
+    #[error("unauthorized tombstone issuer: {0}")]
+    Unauthorized(String),
+    /// Two different tombstones share the same `(content_hash, issuer, seq)`.
+    #[error("conflicting tombstone equivocation for {content_hash} by {issuer} at seq {seq}")]
+    Equivocation {
+        /// The tombstoned content hash.
+        content_hash: String,
+        /// The issuer key.
+        issuer: String,
+        /// The conflicting sequence number.
+        seq: u64,
+    },
+    /// The tombstone note exceeds [`MAX_NOTE_BYTES`].
+    #[error("a tombstone note is at most {MAX_NOTE_BYTES} bytes")]
+    Note,
+    /// The bundle matches an active tombstone and cannot be installed or published.
+    #[error("bundle {0} is tombstoned")]
+    Tombstoned(String),
+    /// Reading or writing `operator/tombstones.jsonl` failed.
+    #[error("tombstone storage: {0}")]
+    Storage(String),
+}
+
+impl TombstoneError {
+    /// A stable short code for wire protocols and logs.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::Invalid(_) => "invalid_tombstone",
+            Self::Signature => "tombstone_signature",
+            Self::Unauthorized(_) => "tombstone_unauthorized",
+            Self::Equivocation { .. } => "tombstone_equivocation",
+            Self::Note => "tombstone_note_too_long",
+            Self::Tombstoned(_) => "tombstoned",
+            Self::Storage(_) => "tombstone_storage",
+        }
+    }
+}
+
+fn tombstone_message(tombstone_json: &str) -> Vec<u8> {
+    let mut message = TOMBSTONE_DOMAIN.to_vec();
+    message.extend_from_slice(blake3::hash(tombstone_json.as_bytes()).as_bytes());
+    message
+}
+
+fn is_lower_hex_of_len(text: &str, bytes: usize) -> bool {
+    text.len() == bytes * 2
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn check_tombstone_fields(tombstone: &ProgramTombstone) -> Result<(), TombstoneError> {
+    if tombstone.seq < 1 {
+        return Err(TombstoneError::Invalid("seq must be >= 1".to_owned()));
+    }
+    if tombstone
+        .note
+        .as_ref()
+        .is_some_and(|n| n.len() > MAX_NOTE_BYTES)
+    {
+        return Err(TombstoneError::Note);
+    }
+    check_identity(&tombstone.record).map_err(|e| TombstoneError::Invalid(e.to_string()))?;
+    if !is_lower_hex_of_len(&tombstone.issuer, 32) {
+        return Err(TombstoneError::Invalid(
+            "issuer must be 64 lower-case hex characters".to_owned(),
+        ));
+    }
+    if tombstone.role == TombstoneRole::Author && tombstone.issuer != tombstone.record.author {
+        return Err(TombstoneError::Unauthorized(
+            "author tombstone issuer must equal record.author".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+impl SignedProgramTombstone {
+    /// Sign `tombstone` with `signing_key`.
+    ///
+    /// # Errors
+    ///
+    /// Fields are invalid or `signing_key` does not match `tombstone.issuer`
+    /// (or `record.author` for [`TombstoneRole::Author`]).
+    pub fn sign(
+        tombstone: &ProgramTombstone,
+        signing_key: &SigningKey,
+    ) -> Result<Self, TombstoneError> {
+        check_tombstone_fields(tombstone)?;
+        let expected_issuer = encode_hex(&signing_key.verifying_key().to_bytes());
+        if tombstone.issuer != expected_issuer {
+            return Err(TombstoneError::Unauthorized(
+                "signing key does not match tombstone issuer".to_owned(),
+            ));
+        }
+        let json = serde_json::to_string(tombstone)
+            .map_err(|e| TombstoneError::Invalid(e.to_string()))?;
+        let signature = signing_key.sign(&tombstone_message(&json));
+        Ok(Self {
+            tombstone: json,
+            signature: encode_hex(&signature.to_bytes()),
+        })
+    }
+
+    /// Parse (rejecting duplicate JSON keys) and strictly verify the Ed25519
+    /// signature and structural/author-role invariants.
+    ///
+    /// # Errors
+    ///
+    /// Malformed JSON, duplicate keys, bad fields, invalid signature, or an
+    /// author-role tombstone signed by someone other than `record.author`.
+    pub fn verify(&self) -> Result<ProgramTombstone, TombstoneError> {
+        let parsed: ProgramTombstone =
+            id_core::json_unique::from_slice_without_duplicate_keys(self.tombstone.as_bytes())
+                .map_err(|e| TombstoneError::Invalid(e.to_string()))?;
+        check_tombstone_fields(&parsed)?;
+        if !is_lower_hex_of_len(&self.signature, 64) {
+            return Err(TombstoneError::Signature);
+        }
+        let issuer_bytes: [u8; 32] = decode_hex(&parsed.issuer)
+            .and_then(|v| v.try_into().ok())
+            .ok_or(TombstoneError::Signature)?;
+        let sig_bytes: [u8; 64] = decode_hex(&self.signature)
+            .and_then(|v| v.try_into().ok())
+            .ok_or(TombstoneError::Signature)?;
+        let verifying_key =
+            VerifyingKey::from_bytes(&issuer_bytes).map_err(|_| TombstoneError::Signature)?;
+        let signature = Signature::from_bytes(&sig_bytes);
+        verifying_key
+            .verify_strict(&tombstone_message(&self.tombstone), &signature)
+            .map_err(|_| TombstoneError::Signature)?;
+        Ok(parsed)
+    }
+
+    /// Verify cryptographically AND check role authorization against
+    /// `trusted_operators` (fail-closed when empty for operator tombstones).
+    ///
+    /// # Errors
+    ///
+    /// Fails if [`Self::verify`] fails or if an operator tombstone's issuer is
+    /// not in `trusted_operators`.
+    pub fn verify_authorized(
+        &self,
+        trusted_operators: &BTreeSet<String>,
+    ) -> Result<ProgramTombstone, TombstoneError> {
+        let parsed = self.verify()?;
+        if parsed.role == TombstoneRole::Operator && !trusted_operators.contains(&parsed.issuer) {
+            return Err(TombstoneError::Unauthorized(format!(
+                "operator key {} is not trusted",
+                parsed.issuer
+            )));
+        }
+        Ok(parsed)
+    }
+}
+
+/// Convergent, monotonic set of verified signed program tombstones keyed by
+/// `(content_hash, issuer)`.
+///
+/// Joining two valid non-equivocating sets is commutative, associative, and
+/// idempotent (max `seq` wins per `(content_hash, issuer)`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TombstoneSet {
+    entries: BTreeMap<(String, String), SignedProgramTombstone>,
+}
+
+impl TombstoneSet {
+    /// Verify and apply one signed tombstone.
+    ///
+    /// Returns `Ok(true)` if the tombstone was newly inserted or superseded an
+    /// older `seq`, `Ok(false)` on idempotent duplicate or stale lower `seq`,
+    /// and `Err(TombstoneError::Equivocation)` if a different tombstone shares
+    /// the same `(content_hash, issuer, seq)`.
+    pub fn apply(
+        &mut self,
+        signed: SignedProgramTombstone,
+        trusted_operators: &BTreeSet<String>,
+    ) -> Result<bool, TombstoneError> {
+        let parsed = signed.verify_authorized(trusted_operators)?;
+        let key = (parsed.record.content_hash.clone(), parsed.issuer.clone());
+        if let Some(existing) = self.entries.get(&key) {
+            let existing_parsed = existing.verify_authorized(trusted_operators)?;
+            if parsed.seq < existing_parsed.seq {
+                return Ok(false);
+            }
+            if parsed.seq == existing_parsed.seq {
+                if *existing == signed {
+                    return Ok(false);
+                }
+                return Err(TombstoneError::Equivocation {
+                    content_hash: parsed.record.content_hash,
+                    issuer: parsed.issuer,
+                    seq: parsed.seq,
+                });
+            }
+        }
+        self.entries.insert(key, signed);
+        Ok(true)
+    }
+
+    /// Merge all tombstones from `other` into `self`, verifying each against
+    /// `trusted_operators`. Returns the number of entries inserted or updated.
+    pub fn merge(
+        &mut self,
+        other: &Self,
+        trusted_operators: &BTreeSet<String>,
+    ) -> Result<usize, TombstoneError> {
+        let mut changed = 0_usize;
+        for signed in other.entries.values() {
+            if self.apply(signed.clone(), trusted_operators)? {
+                changed += 1;
+            }
+        }
+        Ok(changed)
+    }
+
+    /// Whether any authoritative tombstone covers `content_hash`.
+    #[must_use]
+    pub fn is_tombstoned(&self, content_hash: &str) -> bool {
+        self.tombstone_for(content_hash).is_some()
+    }
+
+    /// The deterministic tombstone covering `content_hash`, if any.
+    #[must_use]
+    pub fn tombstone_for(&self, content_hash: &str) -> Option<&SignedProgramTombstone> {
+        self.entries
+            .iter()
+            .find(|((hash, _), _)| hash == content_hash)
+            .map(|(_, signed)| signed)
+    }
+
+    /// Refuse installing or accepting a bundle whose `content_hash` is tombstoned.
+    pub fn check_install_allowed(&self, bundle: &ProgramBundle) -> Result<(), TombstoneError> {
+        let hash = &bundle.manifest().content_hash;
+        if self.is_tombstoned(hash) {
+            return Err(TombstoneError::Tombstoned(hash.clone()));
+        }
+        Ok(())
+    }
+
+    /// All tombstones in deterministic `(content_hash, issuer)` order.
+    pub fn iter(&self) -> impl Iterator<Item = &SignedProgramTombstone> {
+        self.entries.values()
+    }
+
+    /// Snapshot all tombstones as a `Vec`.
+    #[must_use]
+    pub fn entries_vec(&self) -> Vec<SignedProgramTombstone> {
+        self.entries.values().cloned().collect()
+    }
+
+    /// Number of distinct `(content_hash, issuer)` tombstones stored.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Whether no tombstones are stored.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Load and fail-closed re-verify `operator/tombstones.jsonl`.
+    pub fn load(
+        operator_dir: &Path,
+        trusted_operators: &BTreeSet<String>,
+    ) -> Result<Self, TombstoneError> {
+        let path = operator_dir.join(TOMBSTONES_FILE);
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(e) => {
+                return Err(TombstoneError::Storage(format!("{}: {e}", path.display())));
+            }
+        };
+        let mut set = Self::default();
+        for (idx, line) in text.lines().enumerate() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let signed: SignedProgramTombstone =
+                id_core::json_unique::from_slice_without_duplicate_keys(line.as_bytes()).map_err(
+                    |e| TombstoneError::Invalid(format!("{}:{}: {e}", path.display(), idx + 1)),
+                )?;
+            set.apply(signed, trusted_operators)?;
+        }
+        Ok(set)
+    }
+
+    /// Atomically persist the compacted tombstone set to `operator/tombstones.jsonl`
+    /// with file `sync_all`, rename, and parent directory `sync_all`.
+    pub fn save(&self, operator_dir: &Path) -> Result<(), TombstoneError> {
+        let path = operator_dir.join(TOMBSTONES_FILE);
+        std::fs::create_dir_all(operator_dir)
+            .map_err(|e| TombstoneError::Storage(format!("{}: {e}", operator_dir.display())))?;
+        let mut buf = Vec::new();
+        for signed in self.entries.values() {
+            let line = serde_json::to_vec(signed)
+                .map_err(|e| TombstoneError::Storage(e.to_string()))?;
+            buf.extend_from_slice(&line);
+            buf.push(b'\n');
+        }
+        let mut staged = tempfile::NamedTempFile::new_in(operator_dir)
+            .map_err(|e| TombstoneError::Storage(format!("{}: {e}", operator_dir.display())))?;
+        std::io::Write::write_all(&mut staged, &buf)
+            .map_err(|e| TombstoneError::Storage(format!("{}: {e}", path.display())))?;
+        staged
+            .as_file()
+            .sync_all()
+            .map_err(|e| TombstoneError::Storage(format!("{}: {e}", path.display())))?;
+        staged
+            .persist(&path)
+            .map_err(|e| TombstoneError::Storage(format!("{}: {}", path.display(), e.error)))?;
+        std::fs::File::open(operator_dir)
+            .and_then(|dir| dir.sync_all())
+            .map_err(|e| TombstoneError::Storage(format!("{}: {e}", operator_dir.display())))?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]

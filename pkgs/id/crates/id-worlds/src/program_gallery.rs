@@ -20,11 +20,12 @@
 //! refusal and reinstatement goes on the public transparency list. A
 //! removed record keeps its bundle file here and keeps verifying elsewhere.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use crate::program_bundle::{BundleManifest, BundleRecord};
+use crate::program_bundle::{BundleManifest, BundleRecord, ProgramBundle};
 use crate::program_gallery_admission::{
-    Admission, AdmissionConfig, AdmissionError, ReasonClass, TransparencyEntry,
+    Admission, AdmissionConfig, AdmissionError, ReasonClass, SignedProgramTombstone,
+    TombstoneError, TombstoneSet, TransparencyEntry,
 };
 use crate::program_gallery_operator::{
     AuthorPage, OPERATOR_DIR, OperatorData, OperatorError, OperatorOverlay, SignedCollection,
@@ -215,6 +216,7 @@ pub struct Gallery {
     index: SearchIndex,
     operator: OperatorData,
     admission: Admission,
+    tombstones: TombstoneSet,
     dir: Option<std::path::PathBuf>,
 }
 
@@ -229,29 +231,36 @@ impl Gallery {
             index,
             operator: OperatorData::default(),
             admission: Admission::default(),
+            tombstones: TombstoneSet::default(),
             dir: None,
         }
     }
 
     /// Open the gallery stored in `dir`: its bundles (verified as
     /// [`Registry::open_dir`] does), its operator data (verified as
-    /// [`OperatorData::load`] does) and its admission state (checked as
-    /// [`Admission::load`] does).
+    /// [`OperatorData::load`] does), its admission state (checked as
+    /// [`Admission::load`] does), and its signed tombstones (re-verified
+    /// fail-closed as [`TombstoneSet::load`] does).
     ///
     /// # Errors
     ///
-    /// The registry or the operator data does not load.
+    /// The registry, operator data, admission state, or tombstones do not load
+    /// or fail verification.
     pub fn open_dir(
         dir: impl Into<std::path::PathBuf>,
         policy: impl AdmissionPolicy + 'static,
     ) -> anyhow::Result<Self> {
         let dir = dir.into();
+        let operator_dir = dir.join(OPERATOR_DIR);
         let registry = Registry::open_dir(&dir, policy)?;
         let operator = OperatorData::load(&dir)?;
-        let admission = Admission::load(&dir.join(OPERATOR_DIR))?;
+        let admission = Admission::load(&operator_dir)?;
+        let tombstones =
+            TombstoneSet::load(&operator_dir, &admission.config().trusted_tombstone_keys)?;
         let mut gallery = Self::new(registry);
         gallery.operator = operator;
         gallery.admission = admission;
+        gallery.tombstones = tombstones;
         gallery.dir = Some(dir);
         gallery.rebuild_index();
         Ok(gallery)
@@ -364,10 +373,15 @@ impl Gallery {
     ///
     /// Whatever [`Registry::publish`] refuses.
     pub fn publish(&mut self, bytes: &[u8]) -> Result<BundleRecord, RegistryError> {
+        let bundle = ProgramBundle::decode(bytes)?;
+        let hash = &bundle.manifest().content_hash;
+        if self.tombstones.is_tombstoned(hash) {
+            return Err(RegistryError::Tombstoned(hash.clone()));
+        }
         let record = self.registry.publish(bytes)?;
         if record
             .verify()
-            .is_ok_and(|manifest| self.admission.lists(&manifest.content_hash))
+            .is_ok_and(|manifest| self.is_listed_hash(&manifest.content_hash))
         {
             self.index.insert(record.clone());
         }
@@ -446,6 +460,9 @@ impl Gallery {
         at: u64,
         note: Option<String>,
     ) -> Result<TransparencyEntry, AdmissionError> {
+        if self.tombstones.is_tombstoned(content_hash) {
+            return Err(AdmissionError::Tombstoned(content_hash.to_owned()));
+        }
         let operator_dir = self.operator_dir();
         let entry = self
             .admission
@@ -460,8 +477,12 @@ impl Gallery {
     ///
     /// # Errors
     ///
-    /// No such bundle is held or pending, or the approval cannot be stored.
+    /// No such bundle is held or pending, the record is tombstoned, or the
+    /// approval cannot be stored.
     pub fn approve(&mut self, content_hash: &str) -> Result<BundleRecord, AdmissionError> {
+        if self.tombstones.is_tombstoned(content_hash) {
+            return Err(AdmissionError::Tombstoned(content_hash.to_owned()));
+        }
         let (record, _) = self.held(content_hash)?;
         let operator_dir = self.operator_dir();
         self.admission
@@ -470,11 +491,12 @@ impl Gallery {
         Ok(record)
     }
 
-    /// The records waiting for review, in list order.
+    /// The records waiting for review, in list order (excluding tombstoned records).
     #[must_use]
     pub fn pending(&self) -> Vec<BundleRecord> {
         self.registry.list_where(&ListQuery::default(), |manifest| {
-            self.admission.is_pending(&manifest.content_hash)
+            !self.tombstones.is_tombstoned(&manifest.content_hash)
+                && self.admission.is_pending(&manifest.content_hash)
         })
     }
 
@@ -507,26 +529,86 @@ impl Gallery {
             .filter(|entry| entry.hides())
     }
 
+    /// The operator keys trusted to sign `TombstoneRole::Operator` tombstones.
+    #[must_use]
+    pub const fn trusted_tombstone_keys(&self) -> &BTreeSet<String> {
+        &self.admission.config().trusted_tombstone_keys
+    }
+
+    /// The verified tombstone set held by this gallery.
+    #[must_use]
+    pub const fn tombstones(&self) -> &TombstoneSet {
+        &self.tombstones
+    }
+
+    /// Whether `content_hash` is covered by an authoritative tombstone.
+    #[must_use]
+    pub fn is_tombstoned(&self, content_hash: &str) -> bool {
+        self.tombstones.is_tombstoned(content_hash)
+    }
+
+    /// The authoritative tombstone covering `content_hash`, if any.
+    #[must_use]
+    pub fn tombstone_for(&self, content_hash: &str) -> Option<&SignedProgramTombstone> {
+        self.tombstones.tombstone_for(content_hash)
+    }
+
+    /// Verify and apply one signed tombstone, persisting atomically to
+    /// `operator/tombstones.jsonl` when backed by a directory and evicting the
+    /// record from the search index.
+    pub fn apply_tombstone(
+        &mut self,
+        signed: SignedProgramTombstone,
+    ) -> Result<bool, TombstoneError> {
+        let trusted = self.admission.config().trusted_tombstone_keys.clone();
+        let parsed = signed.verify_authorized(&trusted)?;
+        let updated = self.tombstones.apply(signed, &trusted)?;
+        if updated {
+            if let Some(dir) = self.operator_dir() {
+                self.tombstones.save(&dir)?;
+            }
+            self.index.remove(&parsed.record.content_hash);
+        }
+        Ok(updated)
+    }
+
+    /// Merge tombstones from another gallery/node into this one (CRDT join),
+    /// persisting atomically and rebuilding the index when anything changed.
+    pub fn sync_tombstones(&mut self, other: &TombstoneSet) -> Result<usize, TombstoneError> {
+        let trusted = self.admission.config().trusted_tombstone_keys.clone();
+        let changed = self.tombstones.merge(other, &trusted)?;
+        if changed > 0 {
+            if let Some(dir) = self.operator_dir() {
+                self.tombstones.save(&dir)?;
+            }
+            self.rebuild_index();
+        }
+        Ok(changed)
+    }
+
+    fn is_listed_hash(&self, content_hash: &str) -> bool {
+        !self.tombstones.is_tombstoned(content_hash) && self.admission.lists(content_hash)
+    }
+
     /// The listed records matching `query`: the registry's list operation,
-    /// narrowed to what the admission state lists.
+    /// narrowed to what the admission state lists and not tombstoned.
     #[must_use]
     pub fn list(&self, query: &ListQuery) -> Vec<BundleRecord> {
-        self.registry.list_where(query, |manifest| {
-            self.admission.lists(&manifest.content_hash)
-        })
+        self.registry
+            .list_where(query, |manifest| self.is_listed_hash(&manifest.content_hash))
     }
 
-    /// Whether this gallery lists the record with `content_hash`: it
-    /// holds the bundle and the admission state lists it.
+    /// Whether this gallery lists the record with `content_hash`: it holds the
+    /// bundle, is not tombstoned, and the admission state lists it.
     #[must_use]
     pub fn lists(&self, content_hash: &str) -> bool {
-        self.admission.lists(content_hash) && self.registry.get(content_hash).is_some()
+        self.is_listed_hash(content_hash) && self.registry.get(content_hash).is_some()
     }
 
-    /// The registry's fetch operation, for listed records only.
+    /// The registry's fetch operation, for listed non-tombstoned records only.
     #[must_use]
     pub fn fetch(&self, content_hash: &str) -> Option<Vec<u8>> {
-        if !self.admission.lists(content_hash) {
+        if !self.is_listed_hash(content_hash) {
             return None;
         }
         self.registry.fetch(content_hash)
@@ -545,13 +627,19 @@ impl Gallery {
         self.dir.as_ref().map(|dir| dir.join(OPERATOR_DIR))
     }
 
-    /// Search the index.
+    /// Search the index (excluding any tombstoned records).
     ///
     /// # Errors
     ///
     /// The query text is too long.
     pub fn search(&self, query: &SearchQuery) -> Result<Vec<BundleRecord>, SearchError> {
-        self.index.search(query)
+        let mut hits = self.index.search(query)?;
+        hits.retain(|record| {
+            record
+                .verify()
+                .is_ok_and(|manifest| !self.tombstones.is_tombstoned(&manifest.content_hash))
+        });
+        Ok(hits)
     }
 }
 

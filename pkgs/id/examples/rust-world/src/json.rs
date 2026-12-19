@@ -6,6 +6,7 @@
 //! lexemes instead of emitting malformed JSON.
 
 pub const MAX_DECODE_BYTES: usize = 65_536;
+pub const MAX_OUTPUT_BYTES: usize = 65_536;
 pub const MAX_DEPTH: usize = 64;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -302,46 +303,58 @@ pub fn decode(text: &str) -> Result<Value, String> {
 }
 
 /// Encode, validating number lexemes (an invalid one is an error, as in
-/// RocJson, rather than malformed output).
+/// RocJson, rather than malformed output) and enforcing `MAX_OUTPUT_BYTES`.
 pub fn encode(value: &Value) -> Result<String, String> {
     let mut out = String::new();
     encode_into(value, &mut out)?;
     Ok(out)
 }
 
+fn push_str_bounded(out: &mut String, s: &str) -> Result<(), String> {
+    if out.len().saturating_add(s.len()) > MAX_OUTPUT_BYTES {
+        return Err("json: output longer than 65536 bytes".into());
+    }
+    out.push_str(s);
+    Ok(())
+}
+
 fn encode_into(value: &Value, out: &mut String) -> Result<(), String> {
     match value {
-        Value::Null => out.push_str("null"),
-        Value::Bool(true) => out.push_str("true"),
-        Value::Bool(false) => out.push_str("false"),
+        Value::Null => push_str_bounded(out, "null")?,
+        Value::Bool(true) => push_str_bounded(out, "true")?,
+        Value::Bool(false) => push_str_bounded(out, "false")?,
         Value::Number(lexeme) => {
             if !valid_number_lexeme(lexeme) {
                 return Err(format!("json: invalid number lexeme {lexeme:?}"));
             }
-            out.push_str(lexeme);
+            push_str_bounded(out, lexeme)?;
         }
-        Value::Str(s) => out.push_str(&quote(s)),
+        Value::Str(s) => {
+            let quoted = quote(s);
+            push_str_bounded(out, &quoted)?;
+        }
         Value::Array(items) => {
-            out.push('[');
+            push_str_bounded(out, "[")?;
             for (i, item) in items.iter().enumerate() {
                 if i > 0 {
-                    out.push(',');
+                    push_str_bounded(out, ",")?;
                 }
                 encode_into(item, out)?;
             }
-            out.push(']');
+            push_str_bounded(out, "]")?;
         }
         Value::Object(pairs) => {
-            out.push('{');
+            push_str_bounded(out, "{")?;
             for (i, (key, val)) in pairs.iter().enumerate() {
                 if i > 0 {
-                    out.push(',');
+                    push_str_bounded(out, ",")?;
                 }
-                out.push_str(&quote(key));
-                out.push(':');
+                let quoted = quote(key);
+                push_str_bounded(out, &quoted)?;
+                push_str_bounded(out, ":")?;
                 encode_into(val, out)?;
             }
-            out.push('}');
+            push_str_bounded(out, "}")?;
         }
     }
     Ok(())
@@ -399,5 +412,14 @@ mod tests {
         assert!(decode(&deep).is_err());
         assert!(decode("{").is_err());
         assert!(decode("1 2").is_err());
+    }
+
+    #[test]
+    fn encode_output_bounds_are_explicit_errors() {
+        // Oracle: zig-sdk/src/json.zig enforces max_output_bytes = 65536.
+        let exact = Value::Str("a".repeat(MAX_OUTPUT_BYTES - 2));
+        assert_eq!(encode(&exact).unwrap().len(), MAX_OUTPUT_BYTES);
+        let over = Value::Str("a".repeat(MAX_OUTPUT_BYTES - 1));
+        assert!(encode(&over).is_err());
     }
 }

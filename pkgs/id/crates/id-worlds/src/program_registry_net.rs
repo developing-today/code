@@ -34,7 +34,9 @@ use tokio::task::JoinSet;
 use crate::frames::{read_frame, write_frame};
 use crate::program_bundle::{BundleRecord, MAX_MANIFEST_BYTES, ProgramBundle};
 use crate::program_gallery::Gallery;
-use crate::program_gallery_admission::TransparencyEntry;
+use crate::program_gallery_admission::{
+    SignedProgramTombstone, TombstoneSet, TransparencyEntry,
+};
 use crate::program_registry::ListQuery;
 
 /// ALPN for the program registry protocol.
@@ -92,6 +94,13 @@ pub enum RegistryRequest {
         /// [`crate::program_registry::sign_unpublish`]).
         signature: String,
     },
+    /// Fetch all verified signed tombstones held by this registry.
+    Tombstones,
+    /// Submit a signed tombstone to be verified and persisted.
+    ApplyTombstone {
+        /// The signed program tombstone.
+        tombstone: SignedProgramTombstone,
+    },
 }
 
 /// One response header.
@@ -125,6 +134,18 @@ pub enum RegistryResponse {
     Unlisted {
         /// The removal or refusal, as it stands on the transparency list.
         unlisted_by: TransparencyEntry,
+    },
+    /// `count` signed tombstone frames follow.
+    Tombstones {
+        /// How many tombstone frames follow.
+        count: u64,
+    },
+    /// A signed tombstone was verified and applied (or was already present).
+    TombstoneApplied {
+        /// The verified tombstone.
+        tombstone: SignedProgramTombstone,
+        /// Whether this tombstone was newly added or superseded an older `seq`.
+        updated: bool,
     },
     /// The request was refused.
     Error {
@@ -236,32 +257,41 @@ impl RegistryProtocol {
             }
             RegistryRequest::Fetch { content_hash } => {
                 let _ = recv.stop(0_u32.into());
-                let (bytes, unlisted_by) = {
+                let (tombstoned, bytes, unlisted_by) = {
                     let gallery = self.read()?;
                     (
+                        gallery.is_tombstoned(&content_hash),
                         gallery.fetch(&content_hash),
                         gallery.unlisted_by(&content_hash).cloned(),
                     )
                 };
-                match (bytes, unlisted_by) {
-                    (Some(bytes), _) => {
-                        respond(
-                            &mut send,
-                            &RegistryResponse::Bundle {
-                                length: bytes.len() as u64,
-                            },
-                        )
-                        .await?;
-                        tokio::time::timeout(BODY_TIMEOUT, send.write_all(&bytes))
-                            .await
-                            .context("timed out sending a bundle")??;
-                    }
-                    (None, Some(unlisted_by)) => {
-                        respond(&mut send, &RegistryResponse::Unlisted { unlisted_by }).await?;
-                    }
-                    (None, None) => {
-                        respond(&mut send, &refused("not_found", "no such bundle is listed"))
+                if tombstoned {
+                    respond(
+                        &mut send,
+                        &refused("tombstoned", "this bundle has been tombstoned"),
+                    )
+                    .await?;
+                } else {
+                    match (bytes, unlisted_by) {
+                        (Some(bytes), _) => {
+                            respond(
+                                &mut send,
+                                &RegistryResponse::Bundle {
+                                    length: bytes.len() as u64,
+                                },
+                            )
                             .await?;
+                            tokio::time::timeout(BODY_TIMEOUT, send.write_all(&bytes))
+                                .await
+                                .context("timed out sending a bundle")??;
+                        }
+                        (None, Some(unlisted_by)) => {
+                            respond(&mut send, &RegistryResponse::Unlisted { unlisted_by }).await?;
+                        }
+                        (None, None) => {
+                            respond(&mut send, &refused("not_found", "no such bundle is listed"))
+                                .await?;
+                        }
                     }
                 }
             }
@@ -284,7 +314,8 @@ impl RegistryProtocol {
                     match gallery.publish(&bytes) {
                         Ok(record) => {
                             let listed = record.verify().is_ok_and(|manifest| {
-                                gallery.admission().lists(&manifest.content_hash)
+                                !gallery.is_tombstoned(&manifest.content_hash)
+                                    && gallery.admission().lists(&manifest.content_hash)
                             });
                             RegistryResponse::Published { record, listed }
                         }
@@ -301,6 +332,29 @@ impl RegistryProtocol {
                 let outcome = self.write()?.unpublish(&content_hash, &signature);
                 let response = match outcome {
                     Ok(record) => RegistryResponse::Unpublished { record },
+                    Err(error) => refused(error.code(), &error.to_string()),
+                };
+                respond(&mut send, &response).await?;
+            }
+            RegistryRequest::Tombstones => {
+                let _ = recv.stop(0_u32.into());
+                let entries = self.read()?.tombstones().entries_vec();
+                respond(
+                    &mut send,
+                    &RegistryResponse::Tombstones {
+                        count: entries.len() as u64,
+                    },
+                )
+                .await?;
+                for tombstone in &entries {
+                    write_frame(&mut send, &serde_json::to_vec(tombstone)?).await?;
+                }
+            }
+            RegistryRequest::ApplyTombstone { tombstone } => {
+                let _ = recv.stop(0_u32.into());
+                let outcome = self.write()?.apply_tombstone(tombstone.clone());
+                let response = match outcome {
+                    Ok(updated) => RegistryResponse::TombstoneApplied { tombstone, updated },
                     Err(error) => refused(error.code(), &error.to_string()),
                 };
                 respond(&mut send, &response).await?;
@@ -539,6 +593,84 @@ pub async fn unpublish(
         RegistryResponse::Unpublished { record } => Ok(record),
         response => Err(unexpected(&response)),
     }
+}
+
+/// Fetch all signed tombstones advertised by the registry at `addr`, verifying
+/// each signature and structure locally.
+pub async fn tombstones(
+    endpoint: &iroh::Endpoint,
+    addr: EndpointAddr,
+) -> Result<Vec<SignedProgramTombstone>, RegistryNetError> {
+    let (response, mut recv) =
+        request(endpoint, addr, &RegistryRequest::Tombstones, None).await?;
+    let RegistryResponse::Tombstones { count } = response else {
+        return Err(unexpected(&response));
+    };
+    let count = usize::try_from(count)
+        .ok()
+        .filter(|&count| count <= MAX_LIST_RECORDS)
+        .ok_or_else(|| RegistryNetError::Invalid(format!("{count} tombstones is too many")))?;
+    let mut out = Vec::with_capacity(count.min(1024));
+    for _ in 0..count {
+        let frame = tokio::time::timeout(FRAME_TIMEOUT, read_frame(&mut recv))
+            .await
+            .context("timed out reading a tombstone")??
+            .ok_or_else(|| RegistryNetError::Invalid("the tombstone list ended early".to_owned()))?;
+        let signed: SignedProgramTombstone =
+            id_core::json_unique::from_slice_without_duplicate_keys(&frame)
+                .map_err(|e| RegistryNetError::Invalid(format!("tombstone: {e}")))?;
+        signed
+            .verify()
+            .map_err(|e| RegistryNetError::Invalid(e.to_string()))?;
+        out.push(signed);
+    }
+    Ok(out)
+}
+
+/// Submit a signed tombstone to the registry at `addr`. Returns whether the
+/// registry inserted it or superseded an older sequence.
+pub async fn apply_tombstone(
+    endpoint: &iroh::Endpoint,
+    addr: EndpointAddr,
+    tombstone: &SignedProgramTombstone,
+) -> Result<bool, RegistryNetError> {
+    let (response, _) = request(
+        endpoint,
+        addr,
+        &RegistryRequest::ApplyTombstone {
+            tombstone: tombstone.clone(),
+        },
+        None,
+    )
+    .await?;
+    match response {
+        RegistryResponse::TombstoneApplied { updated, .. } => Ok(updated),
+        response => Err(unexpected(&response)),
+    }
+}
+
+/// Fetch and verify a bundle, refusing it locally if `tombstones` marks its
+/// content hash delisted (checked both before fetching and after decoding).
+pub async fn fetch_checked(
+    endpoint: &iroh::Endpoint,
+    addr: EndpointAddr,
+    content_hash: &str,
+    tombstones: &TombstoneSet,
+) -> Result<ProgramBundle, RegistryNetError> {
+    if tombstones.is_tombstoned(content_hash) {
+        return Err(RegistryNetError::Refused {
+            code: "tombstoned".to_owned(),
+            message: format!("bundle {content_hash} is tombstoned"),
+        });
+    }
+    let bundle = fetch(endpoint, addr, content_hash).await?;
+    tombstones
+        .check_install_allowed(&bundle)
+        .map_err(|e| RegistryNetError::Refused {
+            code: e.code().to_owned(),
+            message: e.to_string(),
+        })?;
+    Ok(bundle)
 }
 
 #[cfg(test)]

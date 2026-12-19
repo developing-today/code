@@ -4,7 +4,10 @@ use anyhow::{Context as _, bail};
 use serde::Serialize;
 
 use id_worlds::program_gallery::Gallery;
-use id_worlds::program_gallery_admission::AdmissionConfig;
+use id_worlds::program_gallery_admission::{
+    AdmissionConfig, SignedProgramTombstone, TombstoneSet,
+};
+use id_worlds::program_gallery_operator::OPERATOR_DIR;
 use id_worlds::program_registry::AdmitAll;
 
 use crate::cli::{GalleryArgs, GalleryCommand};
@@ -73,6 +76,23 @@ pub fn cmd_gallery(args: GalleryArgs) -> anyhow::Result<()> {
             }
             gallery.set_overlay(overlay)?;
             print(gallery.overlay())
+        }
+        GalleryCommand::Tombstone { file } => {
+            let bytes = std::fs::read(&file)
+                .with_context(|| format!("reading tombstone {}", file.display()))?;
+            let signed: SignedProgramTombstone =
+                id_core::json_unique::from_slice_without_duplicate_keys(&bytes)
+                    .with_context(|| format!("parsing tombstone {}", file.display()))?;
+            let updated = gallery.apply_tombstone(signed.clone())?;
+            print(&serde_json::json!({ "updated": updated, "tombstone": signed }))
+        }
+        GalleryCommand::Tombstones => print(&gallery.tombstones().entries_vec()),
+        GalleryCommand::SyncTombstones { from_dir } => {
+            let trusted = gallery.trusted_tombstone_keys().clone();
+            let other = TombstoneSet::load(&from_dir.join(OPERATOR_DIR), &trusted)
+                .with_context(|| format!("loading tombstones from {}", from_dir.display()))?;
+            let changed = gallery.sync_tombstones(&other)?;
+            print(&serde_json::json!({ "synced": changed }))
         }
     }
 }

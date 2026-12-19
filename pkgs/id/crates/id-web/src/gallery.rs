@@ -47,7 +47,8 @@ use serde::{Deserialize, Serialize};
 use id_worlds::program_bundle::BundleRecord;
 use id_worlds::program_gallery::{Gallery, SearchQuery};
 use id_worlds::program_gallery_admission::{
-    AdmissionPosture, MAX_TRANSPARENCY_PAGE, ReasonClass, TransparencyEntry,
+    AdmissionPosture, MAX_TRANSPARENCY_PAGE, ReasonClass, SignedProgramTombstone,
+    TransparencyEntry,
 };
 use id_worlds::program_gallery_operator::SignedCollection;
 use id_worlds::program_registry::ListQuery;
@@ -78,6 +79,7 @@ pub fn gallery_routes() -> Router<Option<SharedGallery>> {
             get(collection_handler),
         )
         .route("/api/gallery/transparency", get(transparency_handler))
+        .route("/api/gallery/tombstones", get(tombstones_handler))
 }
 
 /// A list or search answer.
@@ -144,6 +146,13 @@ pub struct UnlistedAnswer {
     pub unlisted_by: TransparencyEntry,
 }
 
+/// The answer to a fetch of a record delisted by a signed tombstone.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct TombstonedAnswer {
+    /// The authoritative signed tombstone proof.
+    pub tombstone: SignedProgramTombstone,
+}
+
 #[derive(Debug, Deserialize)]
 struct TransparencyParams {
     #[serde(default)]
@@ -208,13 +217,22 @@ async fn bundle_handler(
         )
             .into_response();
     }
-    let (bytes, unlisted_by) = match gallery.read() {
+    let (tombstone, bytes, unlisted_by) = match gallery.read() {
         Ok(gallery) => (
+            gallery.tombstone_for(&content_hash).cloned(),
             gallery.fetch(&content_hash),
             gallery.unlisted_by(&content_hash).cloned(),
         ),
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     };
+    if let Some(tombstone) = tombstone {
+        let mut response = Json(TombstonedAnswer { tombstone }).into_response();
+        *response.status_mut() = StatusCode::GONE;
+        response
+            .headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        return response;
+    }
     let Some(bytes) = bytes else {
         return unlisted_by.map_or_else(
             || StatusCode::NOT_FOUND.into_response(),
@@ -238,6 +256,21 @@ async fn bundle_handler(
     if let Ok(etag) = HeaderValue::from_str(&format!("\"{content_hash}\"")) {
         headers.insert(header::ETAG, etag);
     }
+    response
+}
+
+async fn tombstones_handler(State(gallery): State<Option<SharedGallery>>) -> Response {
+    let Some(gallery) = gallery else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let entries = match gallery.read() {
+        Ok(gallery) => gallery.tombstones().entries_vec(),
+        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    };
+    let mut response = Json(entries).into_response();
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response
 }
 
@@ -653,5 +686,64 @@ mod tests {
         assert_eq!(page.entries[0].action, AdmissionAction::Reinstated);
         assert_eq!(page.entries[0].reverses, Some(1));
         assert_eq!(page.next_after, None);
+    }
+
+    #[tokio::test]
+    async fn tombstones_return_410_no_store_and_verified_list() {
+        // Oracle: tombstoned bundles serve 410 Gone with Cache-Control: no-store
+        // and the signed tombstone; /api/gallery/tombstones serves the list with
+        // Cache-Control: no-store.
+        use id_worlds::program_gallery_admission::{ProgramTombstone, TombstoneRole};
+        use id_worlds::world_session::encode_hex;
+
+        let author = alice();
+        let chess = bundle("chess", 1, &["board"], &author);
+        let hash = chess.manifest().content_hash.clone();
+        let (app, gallery) = router();
+        gallery
+            .write()
+            .unwrap()
+            .publish(&chess.to_bytes())
+            .unwrap();
+        let tomb = SignedProgramTombstone::sign(
+            &ProgramTombstone {
+                record: chess.identity(),
+                role: TombstoneRole::Author,
+                issuer: encode_hex(&author.verifying_key().to_bytes()),
+                seq: 1,
+                issued_at: 1_800_000_001,
+                reason: ReasonClass::Malware,
+                note: Some("withdrawn".to_owned()),
+            },
+            &author,
+        )
+        .unwrap();
+        gallery
+            .write()
+            .unwrap()
+            .apply_tombstone(tomb.clone())
+            .unwrap();
+
+        let (status, headers, body) = get(&app, &format!("/api/gallery/bundles/{hash}")).await;
+        assert_eq!(status, StatusCode::GONE);
+        assert_eq!(
+            headers
+                .get(header::CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok()),
+            Some("no-store")
+        );
+        let answered: TombstonedAnswer = serde_json::from_slice(&body).unwrap();
+        assert_eq!(answered.tombstone, tomb);
+
+        let (status, headers, body) = get(&app, "/api/gallery/tombstones").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            headers
+                .get(header::CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok()),
+            Some("no-store")
+        );
+        let list: Vec<SignedProgramTombstone> = serde_json::from_slice(&body).unwrap();
+        assert_eq!(list, vec![tomb]);
     }
 }
