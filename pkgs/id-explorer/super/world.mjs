@@ -42,18 +42,102 @@ const sessionAge=15*60*1000
 const expired=(a,now)=>a.user&&now-(a.opened??a.at)>=sessionAge
 const isJsonResponse=res=>String(res?.headers?.get?.('content-type')??'').split(';')[0].trim().toLowerCase()==='application/json'
 const distance = (a,b) => Math.hypot(a.x-b.x,a.y-b.y)
-const CTRL_RE = /[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g
-const NAMED_ENTITY_RE = /&(amp|lt|gt|quot|apos|colon);/gi
-const NAMED_ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", colon: ':' }
+const CTRL_RE = /[\x00-\x1f\x7f-\x9f\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g
+const NAMED_ENTITY_RE = /&(amp|lt|gt|quot|apos|colon|tab|newline|sol)(?:;|(?![a-z0-9=]))/gi
+const NAMED_ENTITIES = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  colon: ':',
+  tab: '\t',
+  newline: '\n',
+  sol: '/',
+}
 const HEX_ENTITY_RE = /&#x([0-9a-f]+);?/gi
 const DEC_ENTITY_RE = /&#([0-9]+);?/g
-const SCRIPT_STYLE_RE = /<(script|style)\b[^>]*>[\s\S]*?<\/\1[^>]*>/gi
-const UNCLOSED_SCRIPT_STYLE_RE = /<(script|style)\b[\s\S]*$/gi
-const TAG_RE = /<[^>]*>/g
-const UNCLOSED_TAG_RE = /<[a-z!/][^>]*$/gi
-const DANGEROUS_SCHEME_RE = /\b(?:java\s*script|vb\s*script)\s*:|\bdata\s*:\s*text\s*\/\s*html\b/gi
-const EVENT_ATTR_RE = /\bon(?:abort|auxclick|beforeinput|beforetoggle|beforeunload|blur|canplay\w*|change|click|contextmenu|copy|cut|dblclick|drag\w*|drop|ended|error|focus\w*|formdata|hashchange|input|invalid|key\w+|load\w*|message|mouse\w+|offline|online|pagehide|pageshow|paste|play\w*|pointer\w+|popstate|progress|ratechange|reset|resize|scroll\w*|securitypolicyviolation|seek\w*|select|slotchange|stalled|storage|submit|suspend|timeupdate|toggle|touch\w+|transition\w*|unload|volumechange|waiting|wheel)\s*=/gi
-const RESIDUAL_ANGLE_ENTITY_RE = /&(?:amp;)*(?:lt|gt|#0*6[02]|#x0*3[ce]);?/i
+const DANGEROUS_SCHEME_RE = /\b(?:javascript|vbscript)\s*:|\bdata\s*:\s*(?:text\s*\/\s*(?:html|javascript)|application\s*\/\s*(?:xhtml\+xml|javascript)|image\s*\/\s*svg\+xml)\b/gi
+const EVENT_ATTR_RE = /\b(?:srcdoc|formaction|on(?:abort|animation(?:cancel|end|iteration|start)|auxclick|beforeinput|beforematch|beforetoggle|beforeunload|begin|blur|canplay\w*|change|click|contentvisibilityautostatechange|contextmenu|copy|cut|dblclick|drag\w*|drop|ended|end|error|focus\w*|formdata|fullscreen(?:change|error)|hashchange|input|invalid|key\w+|load\w*|message|mouse\w+|offline|online|pagehide|pageshow|paste|play\w*|pointer\w+|popstate|progress|ratechange|rejectionhandled|repeat|reset|resize|scroll\w*|securitypolicyviolation|seek\w*|select|slotchange|stalled|storage|submit|suspend|timeupdate|toggle|touch\w+|transition\w*|unhandledrejection|unload|visibilitychange|volumechange|waiting|webkit(?:animation(?:end|iteration|start)|transitionend)|wheel))\s*=/gi
+const RESIDUAL_ANGLE_ENTITY_RE = /&(?:amp;|#0*38;|#x0*26;)*(?:(?:lt|gt)(?:;|(?![a-z0-9=]))|#0*6[02];?|#x0*3[ce];?)/i
+const isWs = ch => ch===' '||ch==='\t'||ch==='\n'||ch==='\r'||ch==='\f'||ch==='\v'
+const isTagBoundary = ch => ch===undefined||isWs(ch)||ch==='>'||ch==='/'
+const isTagStartChar = ch => ch!==undefined&&((ch>='a'&&ch<='z')||(ch>='A'&&ch<='Z')||ch==='/'||ch==='!'||ch==='?')
+function matchesAsciiLower(str,pos,needle) {
+  if(pos+needle.length>str.length)return false
+  for(let i=0;i<needle.length;i++) {
+    let code=str.charCodeAt(pos+i)
+    if(code>=65&&code<=90)code+=32
+    if(code!==needle.charCodeAt(i))return false
+  }
+  return true
+}
+function stripRawTextBlock(str,tagName) {
+  let out='',emit=0,pos=0
+  while(pos<str.length) {
+    const lt=str.indexOf('<',pos)
+    if(lt===-1)break
+    if(!matchesAsciiLower(str,lt+1,tagName)||!isTagBoundary(str[lt+1+tagName.length])) {
+      pos=lt+1
+      continue
+    }
+    if(lt>emit)out+=str.slice(emit,lt)
+    let search=lt+1+tagName.length
+    let closedEnd=-1
+    while(search<str.length) {
+      const closeLt=str.indexOf('</',search)
+      if(closeLt===-1)break
+      let afterClose=closeLt+2+tagName.length
+      if(!matchesAsciiLower(str,closeLt+2,tagName)||!isTagBoundary(str[afterClose])) {
+        search=closeLt+2
+        continue
+      }
+      while(afterClose<str.length&&isWs(str[afterClose]))afterClose++
+      if(afterClose>=str.length) {
+        closedEnd=str.length
+        break
+      }
+      if(str[afterClose]==='>'||str[afterClose]==='/') {
+        const gt=str.indexOf('>',afterClose)
+        closedEnd=gt===-1?str.length:gt+1
+        break
+      }
+      search=afterClose
+    }
+    if(closedEnd===-1)return out
+    emit=closedEnd
+    pos=closedEnd
+  }
+  return emit===0?str:out+str.slice(emit)
+}
+function stripHtmlTags(str) {
+  let out='',emit=0,pos=0,cachedGt=-2,cachedLt=-2
+  while(pos<str.length) {
+    const lt=str.indexOf('<',pos)
+    if(lt===-1)break
+    if(lt>emit)out+=str.slice(emit,lt)
+    if(isTagStartChar(str[lt+1])) {
+      if(cachedGt!==-1&&cachedGt<=lt)cachedGt=str.indexOf('>',lt+1)
+      if(cachedLt!==-1&&cachedLt<=lt)cachedLt=str.indexOf('<',lt+1)
+      const gt=cachedGt,nextLt=cachedLt
+      if(nextLt!==-1&&(gt===-1||nextLt<gt)) {
+        emit=nextLt
+        pos=nextLt
+        continue
+      }
+      if(gt!==-1) {
+        emit=gt+1
+        pos=gt+1
+        continue
+      }
+      return out.replace(/[<>]/g,'')
+    }
+    // Non-tag '<' (e.g., "2 < 3", "I <3 you", "<<<"): drop only the single '<'.
+    emit=lt+1
+    pos=lt+1
+  }
+  return (emit===0?str:out+str.slice(emit)).replace(/[<>]/g,'')
+}
 const decodeCodePoint = (raw, radix) => {
   const cp = parseInt(raw, radix)
   return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff)
@@ -64,7 +148,7 @@ export function safe(s,n) {
   if(typeof s!=='string')return ''
   const limit=Number.isFinite(n)&&n>0?Math.floor(n):0
   if(!limit)return ''
-  const maxPasses=6
+  const maxPasses=6,maxBlockPasses=8
   let out=s.slice(0,Math.max(limit*8,2048))
   for(let i=0;i<maxPasses;i++) {
     const prev=out
@@ -76,16 +160,12 @@ export function safe(s,n) {
       .replace(CTRL_RE,'')
     // Strip closed script/style blocks iteratively before generic tags so nested
     // payloads like <scr<script></script>ipt>alert(1)</scr<script></script>ipt> collapse cleanly.
-    let blockPrev
-    do {
-      blockPrev=out
-      out=out.replace(SCRIPT_STYLE_RE,'')
-    } while(out!==blockPrev)
-    out=out
-      .replace(UNCLOSED_SCRIPT_STYLE_RE,'')
-      .replace(TAG_RE,'')
-      .replace(UNCLOSED_TAG_RE,'')
-      .replace(/[<>]/g,'')
+    for(let b=0;b<maxBlockPasses;b++) {
+      const blockPrev=out
+      out=stripRawTextBlock(stripRawTextBlock(out,'script'),'style')
+      if(out===blockPrev)break
+    }
+    out=stripHtmlTags(out)
       .replace(DANGEROUS_SCHEME_RE,'')
       .replace(EVENT_ATTR_RE,'')
     if(out===prev)break
@@ -110,9 +190,10 @@ export function allowedEdit(key,value,base,revision,people) {
   return ''
 }
 function profile(p,anchor,controls) {
+  const emote=safe(p.emote,32)
   const result={
     name:safe(p.name,32)||'Visitor',color:typeof p.color==='string'&&/^#[a-f0-9]{6}$/i.test(p.color)?p.color:'#85daca',
-    view:safe(p.view,200),game:safe(p.game,100),emote:safe(p.emote,32)==='trophy'?'':safe(p.emote,32),
+    view:safe(p.view,200),game:safe(p.game,100),emote:emote==='trophy'?'':emote,
     drunk:Number.isFinite(p.drunk)?Math.max(0,Math.min(1,p.drunk)):0,
     jump:Number.isFinite(p.jump)?Math.max(0,Math.min(128,p.jump)):0,
     scaleClass:typeof p.scaleClass==='string'&&SCALE_CLASSES.has(p.scaleClass)?p.scaleClass:'medium',

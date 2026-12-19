@@ -126,13 +126,33 @@ test("publisher API tokens authenticate Bearer requests, enforce scopes, and sup
   })).then((r) => r.text());
   assert.equal(dl, "payload-v1");
 
-  // Revoke token immediately blocks subsequent requests
+  // Non-canonical whitespace / scheme casing with a REAL active token must be rejected 401 with nosniff.
+  for (const [label, auth] of [
+    ["double space real token", "Bearer  " + rbToken.token],
+    ["tab real token", "Bearer\t" + rbToken.token],
+    ["lowercase bearer real token", "bearer " + rbToken.token],
+  ]) {
+    const res = await mf.dispatchFetch(storeApi, {
+      method: "POST",
+      headers: { Authorization: auth, "Content-Type": "application/json" },
+      body: JSON.stringify({ op: "releases", id: pubRes.id }),
+    });
+    assert.equal(res.status, 401, label);
+    assert.equal(res.headers.get("cache-control"), "private, no-store", label);
+    assert.equal(res.headers.get("x-content-type-options"), "nosniff", label);
+    assert.equal((await res.json()).error, "Invalid publisher token.", label);
+  }
+
+  // Revoke token immediately blocks subsequent requests with nosniff
   await withCookie({ op: "token_revoke", prefix: pubToken.prefix });
-  assert.equal((await mf.dispatchFetch(storeApi, {
+  const revokedRes = await mf.dispatchFetch(storeApi, {
     method: "POST",
     headers: { Authorization: "Bearer " + pubToken.token, "Content-Type": "application/json" },
     body: JSON.stringify({ op: "releases", id: pubRes.id }),
-  })).status, 401);
+  });
+  assert.equal(revokedRes.status, 401);
+  assert.equal(revokedRes.headers.get("cache-control"), "private, no-store");
+  assert.equal(revokedRes.headers.get("x-content-type-options"), "nosniff");
 });
 
 test("wasm-preview validates minimal WASM module header and exports cleanly", async () => {
@@ -213,17 +233,22 @@ test("Worker ingress enforces 401 on malformed/blank/oversized Authorization (#2
   const guestRes = await mf.dispatchFetch(storeApi, { method: "GET" });
   assert.equal(guestRes.status, 200);
 
-  // Unknown well-formed Bearer token -> 401.
+  // Unknown well-formed Bearer token -> DO 401 with nosniff.
   const unknownRes = await mf.dispatchFetch(storeApi, {
     method: "GET",
     headers: { Authorization: "Bearer idp_" + "f".repeat(64) },
   });
   assert.equal(unknownRes.status, 401);
   assert.equal(unknownRes.headers.get("cache-control"), "private, no-store");
+  assert.equal(unknownRes.headers.get("x-content-type-options"), "nosniff");
 
-  // Malformed, wrong-scheme, and oversized Authorization headers -> 401 via Miniflare.
+  // Malformed, wrong-scheme, non-canonical Bearer whitespace/case, and oversized Authorization headers -> 401 via Miniflare.
+  const validShape = "idp_" + "f".repeat(64);
   for (const [label, auth] of [
     ["malformed bearer", "Bearer not-a-valid-token"],
+    ["double space bearer", "Bearer  " + validShape],
+    ["tab bearer", "Bearer\t" + validShape],
+    ["lowercase bearer", "bearer " + validShape],
     ["basic scheme", "Basic Zm9vOmJhcg=="],
     ["oversized", "Bearer " + "a".repeat(520)],
   ]) {
@@ -233,11 +258,12 @@ test("Worker ingress enforces 401 on malformed/blank/oversized Authorization (#2
     });
     assert.equal(res.status, 401, label);
     assert.equal(res.headers.get("cache-control"), "private, no-store", label);
+    assert.equal(res.headers.get("x-content-type-options"), "nosniff", label);
     const body = await res.json();
     assert.equal(body.error, "Invalid publisher token.", label);
   }
 
-  // Blank/whitespace Authorization headers (omitted by undici/dispatchFetch before transport)
+  // Blank/whitespace/NBSP Authorization headers (omitted or rejected by undici/dispatchFetch before transport)
   // are rejected with 401 directly at public.ts ingress when present on the incoming Request.
   const { build } = await import("esbuild");
   const bundled = await build({
@@ -259,10 +285,29 @@ test("Worker ingress enforces 401 on malformed/blank/oversized Authorization (#2
     STARTER: { fetch: () => new Response("ok") },
     STORE: { idFromName: (x) => x, get: () => ({ fetch: () => Response.json({ guest: true }) }) },
   };
-  for (const [label, auth] of [["blank", ""], ["whitespace", "   "]]) {
-    const res = await pubMod.default.fetch(new Request(storeApi, { headers: { Authorization: auth } }), stubEnv);
+  for (const [label, auth] of [
+    ["blank", ""],
+    ["whitespace", "   "],
+    ["double space", "Bearer  " + validShape],
+    ["tab", "Bearer\t" + validShape],
+    ["nbsp", "Bearer\u00a0" + validShape],
+    ["lowercase bearer", "bearer " + validShape],
+  ]) {
+    const req = new Request(storeApi);
+    if (auth === "Bearer\u00a0" + validShape) {
+      Object.defineProperty(req, "headers", {
+        value: {
+          has: (k) => k.toLowerCase() === "authorization",
+          get: (k) => (k.toLowerCase() === "authorization" ? auth : null),
+        },
+      });
+    } else {
+      req.headers.set("Authorization", auth);
+    }
+    const res = await pubMod.default.fetch(req, stubEnv);
     assert.equal(res.status, 401, label);
     assert.equal(res.headers.get("cache-control"), "private, no-store", label);
+    assert.equal(res.headers.get("x-content-type-options"), "nosniff", label);
     assert.equal((await res.json()).error, "Invalid publisher token.", label);
   }
   const directGuest = await pubMod.default.fetch(new Request(storeApi), stubEnv);
@@ -281,6 +326,7 @@ test("Worker ingress enforces 401 on malformed/blank/oversized Authorization (#2
     body: JSON.stringify({ op: "token_list" }),
   });
   assert.equal(cookiePlusBadAuth.status, 401);
+  assert.equal(cookiePlusBadAuth.headers.get("x-content-type-options"), "nosniff");
 
   // Favicon GET/HEAD -> 204, POST -> never 204.
   for (const path of ["/favicon.ico", "/try/super/favicon.ico", "/try/player/favicon.ico"]) {

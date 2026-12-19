@@ -655,7 +655,10 @@ export class PublicLaunchpad {
       } catch (error: any) {
         return Response.json(
           { error: error?.message || "Invalid publisher token." },
-          { status: error?.status || 401, headers: { "cache-control": "private, no-store" } },
+          {
+            status: error?.status || 401,
+            headers: { "cache-control": "private, no-store", "x-content-type-options": "nosniff" },
+          },
         );
       }
     } else {
@@ -927,7 +930,7 @@ export default {
       }
       if (url.pathname === "/try/store/api" && request.headers.has("authorization")) {
         const auth = request.headers.get("authorization");
-        if (!auth || !auth.trim() || auth.length > 512) {
+        if (!auth || !/^Bearer idp_[a-f0-9]{64}$/.test(auth)) {
           return Response.json(
             { error: "Invalid publisher token." },
             { status: 401, headers: { "cache-control": "private, no-store", "x-content-type-options": "nosniff" } },

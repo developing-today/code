@@ -1245,6 +1245,11 @@ test('Wave 2 world hardening oracle (#27962) • openRegistration isActiveGuest,
 test('XSS neutralization oracle (#28235) • safe() and WS chat drop pure XSS, strip nested/encoded payloads, and preserve normal text',async t=>{
   // Oracle: decoded/stripped chat strings never contain raw angle brackets, script/style tags,
   // HTML-encoded tag remnants, inline event handler attributes, or dangerous URI schemes.
+  const encodeLayers=(seed,layers,amp)=>{
+    let p=seed
+    for(let i=0;i<layers;i++)p=p.replaceAll('&',amp).replaceAll('<','&lt;').replaceAll('>','&gt;')
+    return p
+  }
   const dropVectors=[
     '<script>alert(1)</script>',
     '<SCRIPT SRC=//evil.example/x.js></SCRIPT>',
@@ -1258,39 +1263,109 @@ test('XSS neutralization oracle (#28235) • safe() and WS chat drop pure XSS, s
     '&#60;img src=x onerror=alert(1)&#62;',
     '&#x3c;svg onload=alert(1)&#x3e;',
     '&amp;lt;script&amp;gt;alert(1)&amp;lt;/script&amp;gt;',
-    (() => { let p = '<script>alert(1)</script>'; for (let i = 0; i < 7; i++) p = p.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;'); return p })(),
+    encodeLayers('<script>alert(1)</script>',7,'&amp;'),
+    encodeLayers('<script>alert(1)</script>',8,'&#38;'),
+    encodeLayers('<script>alert(1)</script>',10,'&#38;'),
+    encodeLayers('<script>alert(1)</script>',8,'&#x26;'),
+    encodeLayers('<script>alert(1)</script>',10,'&#x26;'),
+    (() => { let p='&#x3c;script&#x3e;alert(1)&#x3c;/script&#x3e;'; for(let i=0;i<7;i++)p=p.replaceAll('&','&#x26;'); return p })(),
     '<img src="x" onerror="alert(1)"',
     'javascript:',
     'vbscript:',
     'data:text/html',
+    'data:text/javascript',
+    'data:application/xhtml+xml',
+    'data:application/javascript',
+    'data:image/svg+xml',
     '&#x202e;',
+    '\u061c\u200b\u200c\u200d\u200e\u200f\u2060\u00ad\ufeff',
+    ' '.repeat(2000)+'<script>alert(1)</script>',
   ]
   for(const payload of dropVectors){
-    assert.equal(safe(payload,240),'','expected empty drop for '+payload)
+    assert.equal(safe(payload,240),'','expected empty drop for '+payload.slice(0,80))
   }
   const mixedVectors=[
     ['hi <script>alert(1)</script> world', s=>!s.includes('<')&&!s.includes('>')&&!s.includes('script')&&!s.includes('alert')],
+    ['İ<script>alert(1)</script>ok', s=>s==='İok'],
     ['click javascript:alert(1)', s=>!/javascript\s*:/i.test(s)],
     ['run vbscript:msgbox(1)', s=>!/vbscript\s*:/i.test(s)],
     ['java\tscript:alert(1)', s=>!/javascript\s*:/i.test(s)],
     ['j&#x09;avascript&colon;alert(1)', s=>!/javascript\s*:/i.test(s)],
+    ['java&NewLine;script&colon;alert(1)', s=>!/javascript\s*:/i.test(s)],
+    ['java&Tab;script&colon;alert(1)', s=>!/javascript\s*:/i.test(s)],
+    ['java\u200bscript:alert(1)', s=>!/javascript\s*:/i.test(s)],
+    ['java\u00adscript:alert(1)', s=>!/javascript\s*:/i.test(s)],
     ['data:text/html,<script>alert(1)</script>', s=>!/data\s*:\s*text\/html/i.test(s)&&!s.includes('script')],
+    ['data:image/svg+xml,<svg onload=alert(1)>', s=>!/data\s*:\s*image\/svg\+xml/i.test(s)&&!/onload/i.test(s)&&!s.includes('<')],
+    ['data:image/svg+xml;base64,PHN2Zz4=', s=>!/data\s*:\s*image\/svg\+xml/i.test(s)],
+    ['data:text/javascript,alert(1)', s=>!/data\s*:\s*text\/javascript/i.test(s)],
+    ['data&colon;image&sol;svg+xml,<svg onload=alert(1)>', s=>!/data\s*:\s*image\/svg\+xml/i.test(s)&&!/onload/i.test(s)],
     ['note onerror=alert(1)', s=>!/\bonerror\s*=/i.test(s)],
+    ['x srcdoc="<script>alert(1)</script>"', s=>!/\bsrcdoc\s*=/i.test(s)&&!s.includes('script')],
+    ['x formaction="javascript:alert(1)"', s=>!/\bformaction\s*=/i.test(s)&&!/javascript\s*:/i.test(s)],
     ['x <img src="1>2" onerror=alert(1)> y', s=>!s.includes('<')&&!s.includes('>')&&!/\bonerror\s*=/i.test(s)],
     ['&#x202e;safe &#x26;#60;script&#x26;#62;bad&#x26;#60;/script&#x26;#62;', s=>s==='safe'],
+    ['a\u061cb\u200ec\u200fd\u200be\u00adf\u2060g\ufeffh', s=>s==='abcdefgh'],
+    ['a'.repeat(2000)+'<script>alert(1)</script>', s=>!s.includes('<')&&!s.includes('script')&&s.length===240],
   ]
+  for(const attr of [
+    'srcdoc','formaction','onanimationstart','onanimationend','onanimationiteration',
+    'onanimationcancel','onbeforematch','onbegin','oncontentvisibilityautostatechange',
+    'onend','onfullscreenchange','onfullscreenerror','onrejectionhandled','onrepeat',
+    'onunhandledrejection','onvisibilitychange','onwebkitanimationstart',
+    'onwebkitanimationend','onwebkitanimationiteration','onwebkittransitionend',
+    'onpointerrawupdate',
+  ]){
+    mixedVectors.push([`x ${attr}=alert(1)`, s=>!new RegExp(`\\b${attr}\\s*=`,'i').test(s)])
+  }
   for(const [payload,check] of mixedVectors){
     const cleaned=safe(payload,240)
-    assert.ok(check(cleaned),'unexpected sanitized output for '+payload+': '+JSON.stringify(cleaned))
+    assert.ok(check(cleaned),'unexpected sanitized output for '+payload.slice(0,80)+': '+JSON.stringify(cleaned))
   }
-  // Normal text, punctuation, emoji, JSON, and portrait codes survive intact.
+  // Normal text, URL query params, math inequalities, prose, punctuation, stickers, JSON, and portrait codes survive intact.
   assert.equal(safe('hello',240),'hello')
   assert.equal(safe('  hello\u202e there  ',240),'hello there')
   assert.equal(safe("Meet me at Jack's bar — 5:30! (a & b)",240),"Meet me at Jack's bar — 5:30! (a & b)")
-  assert.equal(safe('♥',32),'♥')
+  assert.equal(safe('https://example.com/x?a=1&copy=2&reg=3&lt=4',240),'https://example.com/x?a=1&copy=2&reg=3&lt=4')
+  assert.equal(safe('2 < 3 and 5 > 4',240),'2  3 and 5  4')
+  assert.equal(safe('I <3 you',240),'I 3 you')
+  for(const prose of [
+    'only = 1',
+    'action = jump',
+    'connection=ok',
+    'once=1 and one=2 and onset=3',
+    'online=true offline=false',
+    'click=fast load=low',
+  ]){
+    assert.equal(safe(prose,240),prose,'harmless prose altered: '+prose)
+  }
+  for(const sticker of ['♥','★','☕','♫','⚽','🥂','✦']){
+    assert.equal(safe(sticker,32),sticker)
+  }
   assert.equal(safe(JSON.stringify([1,2,3]),200),'[1,2,3]')
   assert.equal(safe('p2:abc/def=123',192),'p2:abc/def=123')
   assert.equal(safe('<script>alert(1)</script>',32),'')
+
+  // Linear-time O(n) ReDoS regression guard: pathological angle/tag repetitions finish quickly.
+  for(const [label,input,lim] of [
+    ['lt-2048','<'.repeat(2048),240],
+    ['lt-10000','<'.repeat(10000),240],
+    ['script-5000','<script>'.repeat(5000),5000],
+    ['style-2000','<style>'.repeat(2000),2000],
+    ['unclosed-a-5000','<a'.repeat(5000),5000],
+  ]){
+    const start=performance.now()
+    const out=safe(input,lim)
+    const elapsed=performance.now()-start
+    assert.equal(out,'',label)
+    assert.ok(elapsed<50,`${label} took ${elapsed.toFixed(2)}ms (expected <50ms)`)
+  }
+
+  // Verify profile() caches safe(p.emote, 32) instead of calling it twice per pose.
+  const {readFileSync}=await import('node:fs')
+  const worldSrc=readFileSync(new URL('./world.mjs',import.meta.url),'utf8')
+  const profileBody=worldSrc.slice(worldSrc.indexOf('function profile('),worldSrc.indexOf('\nfunction parseInterest('))
+  assert.equal((profileBody.match(/safe\(p\.emote/g)??[]).length,1,'profile() must call safe(p.emote, 32) only once')
 
   // Real SuperWorld WS chat drops pure XSS and never broadcasts/records it.
   const {DatabaseSync}=await import('node:sqlite')
@@ -1326,6 +1401,14 @@ test('XSS neutralization oracle (#28235) • safe() and WS chat drop pure XSS, s
   await world.webSocketMessage(alice,JSON.stringify({type:'chat',text:"Jack's bar — 5:30! (a & b)"}))
   const seen=bob.packets.find(m=>m.type==='chat')
   assert.equal(seen?.text,"Jack's bar — 5:30! (a & b)")
+  // Pathological WS pose with '<'.repeat(2048) in all 5 text fields completes rapidly.
+  const bomb='<'.repeat(2048)
+  const poseStart=performance.now()
+  await world.webSocketMessage(alice,JSON.stringify({
+    type:'pose',points:[{x:spawn.x+2,y:spawn.y,n:1,ms:200}],
+    name:bomb,view:bomb,game:bomb,emote:bomb,avatar:bomb,
+  }))
+  assert.ok(performance.now()-poseStart<50,'pathological WS pose took too long')
 })
 
 test('solid furniture obstacleMap & occluderMap oracle (#28236) • WS pose rejects solid props, allows chairs/open floor, reachable() reaches props',async t=>{
