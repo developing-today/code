@@ -12,18 +12,18 @@
 
 Each row exposes ten columns describing the context's identity, tree placement, and byte/block accounting:
 
-| Column | Type | Semantics |
-| --- | --- | --- |
-| `name` | `text` | Name of the memory context (e.g., `TopMemoryContext`, `CacheMemoryContext`). |
-| `ident` | `text` | Context identification string, truncated at 1024 bytes. |
-| `type` | `text` | Allocator/context type name. |
-| `level` | `int4` | 1-based depth in the memory context tree; matches the context's index in `path`. |
-| `path` | `int4[]` | Array of transient numeric IDs from `TopMemoryContext` (element 1) through intermediate parents to the current context. |
-| `total_bytes` | `int8` | Total bytes allocated for this context. |
-| `total_nblocks` | `int8` | Total number of memory blocks allocated for this context. |
-| `free_bytes` | `int8` | Free space in bytes within allocated blocks. |
-| `free_chunks` | `int8` | Total number of free chunks. |
-| `used_bytes` | `int8` | Used space in bytes. |
+| Column          | Type     | Semantics                                                                                                               |
+| --------------- | -------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `name`          | `text`   | Name of the memory context (e.g., `TopMemoryContext`, `CacheMemoryContext`).                                            |
+| `ident`         | `text`   | Context identification string, truncated at 1024 bytes.                                                                 |
+| `type`          | `text`   | Allocator/context type name.                                                                                            |
+| `level`         | `int4`   | 1-based depth in the memory context tree; matches the context's index in `path`.                                        |
+| `path`          | `int4[]` | Array of transient numeric IDs from `TopMemoryContext` (element 1) through intermediate parents to the current context. |
+| `total_bytes`   | `int8`   | Total bytes allocated for this context.                                                                                 |
+| `total_nblocks` | `int8`   | Total number of memory blocks allocated for this context.                                                               |
+| `free_bytes`    | `int8`   | Free space in bytes within allocated blocks.                                                                            |
+| `free_chunks`   | `int8`   | Total number of free chunks.                                                                                            |
+| `used_bytes`    | `int8`   | Used space in bytes.                                                                                                    |
 
 ## 3. Access Control and Transient ID Consistency
 

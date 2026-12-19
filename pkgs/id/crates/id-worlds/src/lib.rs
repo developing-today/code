@@ -163,6 +163,7 @@ pub mod world_memo;
 pub mod world_native;
 pub mod world_net;
 pub mod world_owner_report;
+pub mod world_profile;
 pub mod world_records;
 pub mod world_replication_net;
 pub mod world_session;

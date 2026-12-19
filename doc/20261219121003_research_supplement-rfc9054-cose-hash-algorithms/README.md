@@ -6,6 +6,7 @@
 ## 1. Registered Hash Families
 
 RFC 9054 registers COSE algorithm identifiers in the IANA "COSE Algorithms" registry for identifying objects (such as X.509 certificates in COSE-x509) and detached payloads:
+
 - **SHA-1** (Table 1): Retained strictly for legacy/non-cryptographic filtering contexts.
 - **SHA-2 Family** (Table 2): `SHA-256/64` (truncated 64-bit digest for compact non-cryptographic certificate selection), `SHA-256` (32-bit friendly), `SHA-384` and `SHA-512` (64-bit friendly), and `SHA-512/256` (64-bit speed at 256-bit security level).
 - **SHAKE Family** (Table 3, FIPS 202): `SHAKE-128` (fixed 256-bit stored output) and `SHAKE-256` (fixed 512-bit stored output); no shorter truncated identifiers are defined.

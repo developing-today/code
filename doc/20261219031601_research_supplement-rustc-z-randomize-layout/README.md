@@ -3,8 +3,8 @@
 - **Story**: `Refs #21513` (`Refs #18437`, `Refs #20785`)
 - **Batch / Cells**: `21513-b376` / `I496-I498` (Track I)
 - **Primary Sources**:
-  - The Rust Unstable Book, *randomize-layout* (tracking issue `#106764`): https://doc.rust-lang.org/beta/unstable-book/compiler-flags/randomize-layout.html
-  - Rust Compiler Team Major Change Proposal `#457`, *Add the `-Z randomize-layout` flag*: https://github.com/rust-lang/compiler-team/issues/457
+  - The Rust Unstable Book, _randomize-layout_ (tracking issue `#106764`): https://doc.rust-lang.org/beta/unstable-book/compiler-flags/randomize-layout.html
+  - Rust Compiler Team Major Change Proposal `#457`, _Add the `-Z randomize-layout` flag_: https://github.com/rust-lang/compiler-team/issues/457
 
 ## 1. Purpose and Scope
 

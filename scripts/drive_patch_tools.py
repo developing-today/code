@@ -337,21 +337,33 @@ def canonicalize_url(url: str) -> str:
 
 def extract_urls_from_text(text: str) -> set[str]:
     urls: set[str] = set()
+    keywords = (
+        "primary source",
+        "canonical",
+        "source url",
+        "url:",
+        "sources",
+        "source:",
+    )
+    in_source_list = False
     for line in text.splitlines():
-        low = line.lower()
-        if any(
-            k in low
-            for k in (
-                "primary source",
-                "canonical",
-                "source url",
-                "url:",
-                "sources",
-                "source:",
-            )
-        ):
+        stripped = line.strip()
+        if not stripped:
+            in_source_list = False
+            continue
+        low = stripped.lower()
+        is_indented = line.startswith((" ", "\t"))
+        if any(k in low for k in keywords):
             for u in URL_RE.findall(line):
                 urls.add(canonicalize_url(u))
+            in_source_list = stripped.endswith(":")
+            continue
+        if in_source_list:
+            if is_indented:
+                for u in URL_RE.findall(line):
+                    urls.add(canonicalize_url(u))
+                continue
+            in_source_list = False
     m_src = re.search(r"##\s*\d*\.?\s*(?:Primary )?Sources?(.*)", text, re.S | re.I)
     if m_src:
         for u in URL_RE.findall(m_src.group(1)[:1500]):

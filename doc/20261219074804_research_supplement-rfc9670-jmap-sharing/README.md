@@ -2,7 +2,7 @@
 
 - Track: Track C (`C511-C513`)
 - Batch: `21513-b385`
-- Primary Source: Neil Jenkins, Ed., *JSON Meta Application Protocol (JMAP) Sharing*, IETF RFC 9670 (Proposed Standard, November 2024).
+- Primary Source: Neil Jenkins, Ed., _JSON Meta Application Protocol (JMAP) Sharing_, IETF RFC 9670 (Proposed Standard, November 2024).
 - Reference URL: https://www.rfc-editor.org/info/rfc9670/
 
 ## 1. Purpose and Architectural Model

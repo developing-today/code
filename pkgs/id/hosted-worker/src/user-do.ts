@@ -388,9 +388,27 @@ export class UserDO {
   private liveSessions = new Map<WsSocketLike, HibernatingTransport>();
 
   private env: Env;
+  /** Serializes mutating storage writes across async boundaries so concurrent
+   * PUTs cannot race past USER_CEILING_BYTES. */
+  private writeGate: Promise<void> = Promise.resolve();
   /** The per-tenant D1 reference record, schema ensured once per
    * instance; null when no TENANT_DB is bound. */
   private tenantRefs: Promise<D1BlobRefStore> | null = null;
+
+  private async serializedWrite<T>(fn: () => Promise<T>): Promise<T> {
+    let release!: () => void;
+    const next = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const prev = this.writeGate;
+    this.writeGate = next;
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
+  }
 
   constructor(state: DOState, env: Env) {
     this.state = state;
@@ -1627,6 +1645,24 @@ export class UserDO {
       closeQuietly(ws, 1009, "frame_too_large");
       return;
     }
+    const cap = this.requestCap();
+    if (cap !== null) {
+      try {
+        this.admitRequest(cap, this.sourceFence() === null);
+      } catch (e) {
+        if (e instanceof RetryableRefusal) {
+          try {
+            ws.send(sessionErrorFrame(e.code, e.message));
+          } catch {
+            // Socket may already be closing.
+          }
+          this.endBridgeSocket(ws);
+          closeQuietly(ws, 1008, e.code);
+          return;
+        }
+        throw e;
+      }
+    }
     const transport = this.bridgeSessionFor(ws);
     if (!transport) return;
     await transport.deliver(new Uint8Array(message));
@@ -1857,18 +1893,21 @@ export class UserDO {
       // names this binding, a monotonic sequence and a validity
       // window, and replaces the tenant's projection in one write.
       if (url.pathname === "/v1/bridge/b02-snapshot" && req.method === "POST") {
-        const irohHex = this.requireIroh(req);
-        const body = await readBytesUpTo(req, B02_SNAPSHOT_MAX_BYTES);
-        if (body === null) throw bodyTooLarge(B02_SNAPSHOT_MAX_BYTES);
-        await this.bridgeProof(req, bindingId, irohHex, "b02-snapshot", body);
-        const snapshot = parseB02SnapshotWire(body);
-        this.commitPoint();
-        const result = new BridgeRevocationRegistry(this.bridgeStore()).install(snapshot, bindingId, Date.now());
-        return json({
-          installed: result.installed,
-          sequence: result.sequence,
-          records: snapshot.records.length,
-          expires_at_ms: snapshot.expiresAtMs,
+        return await this.serializedWrite(async () => {
+          const irohHex = this.requireIroh(req);
+          const body = await readBytesUpTo(req, B02_SNAPSHOT_MAX_BYTES);
+          if (body === null) throw bodyTooLarge(B02_SNAPSHOT_MAX_BYTES);
+          await this.bridgeProof(req, bindingId, irohHex, "b02-snapshot", body);
+          const snapshot = parseB02SnapshotWire(body);
+          await this.admitWrite("journal_append", body.byteLength);
+          this.commitPoint();
+          const result = new BridgeRevocationRegistry(this.bridgeStore()).install(snapshot, bindingId, Date.now());
+          return json({
+            installed: result.installed,
+            sequence: result.sequence,
+            records: snapshot.records.length,
+            expires_at_ms: snapshot.expiresAtMs,
+          });
         });
       }
       if (url.pathname === "/v1/bridge/heads" && req.method === "GET") {
@@ -1877,58 +1916,60 @@ export class UserDO {
         return json({ heads: await this.eventLog().store.heads() });
       }
       if (url.pathname === "/v1/bridge/push" && req.method === "POST") {
-        const irohHex = this.requireIroh(req);
-        const body = await readBytesUpTo(req, DEFAULT_BRIDGE_LIMITS.maxBatchBytes);
-        if (body === null) {
-          throw new FailClosed(
-            413,
-            "batch_too_large",
-            `push body is larger than the ${DEFAULT_BRIDGE_LIMITS.maxBatchBytes}-byte batch bound`,
-          );
-        }
-        const peer = await this.bridgeProof(req, bindingId, irohHex, "push", body);
-        const store: SyncEventStore = this.eventLog().store;
-        const rawEvents = decodeBatch(body, DEFAULT_BRIDGE_LIMITS);
-        const receipt = mintVerifiedBridgeBatch(peer, body);
-        const admission = await admitHostedBridgeBatch({
-          journal: this.bridgeStore(),
-          eventStore: store,
-          receipt,
-          bindingId,
-          topic: "push",
-          wireBatch: body,
-          rawEvents,
-          nowMs: Date.now(),
-          currentTimeMs: () => Date.now(),
-          prepareHooks: this.env.BRIDGE_PREPARE_HOOKS,
-          outboxHooks: this.env.BRIDGE_OUTBOX_HOOKS,
-          preflight: async (events) => {
-            // The storage ceiling is checked after strict whole-batch
-            // decode, still before prepare hooks or any retained write.
-            let newBytes = 0;
-            for (const event of events) {
-              if (!(await store.heldEvent(event.id))) newBytes += event.bytes.length;
-            }
-            await this.admitEventLogWrite(newBytes);
-          },
-          beforeCommit: () => this.commitPoint(),
-          afterCommit: (committed) => {
-            if (
-              committed.some(
-                (outcome) => outcome.kind === "accepted" || outcome.kind === "waiting" || outcome.kind === "fork",
-              )
-            ) {
-              this.commit();
-            }
-          },
-        });
-        const outcomes = admission.outcomes;
-        // Fork proofs remain stored as evidence and are returned as
-        // durable conflict reports; this path never selects a branch.
-        return json({
-          outcomes: outcomes.map(serializeOutcome),
-          heads: await store.heads(),
-          conflicts: await store.conflictReports(),
+        return await this.serializedWrite(async () => {
+          const irohHex = this.requireIroh(req);
+          const body = await readBytesUpTo(req, DEFAULT_BRIDGE_LIMITS.maxBatchBytes);
+          if (body === null) {
+            throw new FailClosed(
+              413,
+              "batch_too_large",
+              `push body is larger than the ${DEFAULT_BRIDGE_LIMITS.maxBatchBytes}-byte batch bound`,
+            );
+          }
+          const peer = await this.bridgeProof(req, bindingId, irohHex, "push", body);
+          const store: SyncEventStore = this.eventLog().store;
+          const rawEvents = decodeBatch(body, DEFAULT_BRIDGE_LIMITS);
+          const receipt = mintVerifiedBridgeBatch(peer, body);
+          const admission = await admitHostedBridgeBatch({
+            journal: this.bridgeStore(),
+            eventStore: store,
+            receipt,
+            bindingId,
+            topic: "push",
+            wireBatch: body,
+            rawEvents,
+            nowMs: Date.now(),
+            currentTimeMs: () => Date.now(),
+            prepareHooks: this.env.BRIDGE_PREPARE_HOOKS,
+            outboxHooks: this.env.BRIDGE_OUTBOX_HOOKS,
+            preflight: async (events) => {
+              // The storage ceiling is checked after strict whole-batch
+              // decode, still before prepare hooks or any retained write.
+              let newBytes = 0;
+              for (const event of events) {
+                if (!(await store.heldEvent(event.id))) newBytes += event.bytes.length;
+              }
+              await this.admitEventLogWrite(newBytes);
+            },
+            beforeCommit: () => this.commitPoint(),
+            afterCommit: (committed) => {
+              if (
+                committed.some(
+                  (outcome) => outcome.kind === "accepted" || outcome.kind === "waiting" || outcome.kind === "fork",
+                )
+              ) {
+                this.commit();
+              }
+            },
+          });
+          const outcomes = admission.outcomes;
+          // Fork proofs remain stored as evidence and are returned as
+          // durable conflict reports; this path never selects a branch.
+          return json({
+            outcomes: outcomes.map(serializeOutcome),
+            heads: await store.heads(),
+            conflicts: await store.conflictReports(),
+          });
         });
       }
       if (url.pathname === "/v1/bridge/pull" && req.method === "POST") {
@@ -2098,61 +2139,65 @@ export class UserDO {
       }
       const blobHashMatch = url.pathname.match(/^\/v1\/blobs\/([0-9a-f]{64})$/);
       if (url.pathname === "/v1/blobs" && req.method === "PUT") {
-        // Bounded read (#11337): a blob larger than the whole
-        // ceiling can never fit, so the ceiling bounds the read too.
-        const limit = requestBodyLimit(this.env.USER_CEILING_BYTES);
-        const tooLarge = (requested: number) =>
-          this.ceilingBytes() === null ? bodyTooLarge(limit) : this.headroomRefusal(limit, requested);
-        const declared = req.headers.get("content-length");
-        if (declared !== null && Number(declared) > limit) throw tooLarge(Number(declared));
-        const bytes = await readBytesUpTo(req, limit);
-        if (bytes === null) throw tooLarge(limit + 1);
-        const digest = await crypto.subtle.digest("SHA-256", bytes);
-        const hash = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
-        const bucket = blobsBindingFor(this.env, jurisdiction as Jurisdiction);
-        // Content-addressed dedup, scoped by the §7 choice
-        // (blobObjectKey): plaintext bytes are stored once,
-        // whoever uploads them; client-encrypted bytes are stored
-        // once per binding. Either way the reference row below is
-        // what grants THIS user access.
-        const priorRef = this.state.storage.sql.exec("SELECT hash FROM blobs WHERE hash = ?", hash).toArray();
-        await this.admitWrite("write", priorRef.length === 0 ? bytes.byteLength : 0);
-        const key = blobObjectKey(bindingId, hash, clientSideEncryption);
-        const existing = await bucket.head(key);
-        if (!existing) await bucket.put(key, bytes);
-        const createdAt = new Date().toISOString();
-        // #15538: the tenant's D1 record is authoritative, so it is
-        // written first. If it fails, no serving row is added and the
-        // bytes stay invisible to this user, as below. If the serving
-        // row then fails (a freeze), the record holds a reference the
-        // index lacks, which reconcileServingIndex adds back.
-        const refs = await this.tenantBlobRefs();
-        if (refs !== null) {
-          this.assertNotFenced();
-          try {
-            await refs.record({ hash, size: bytes.byteLength, owner: bindingId, created_at: createdAt });
-          } catch {
-            throw tenantDbUnavailable();
+        return await this.serializedWrite(async () => {
+          // Bounded read (#11337): a blob larger than the whole
+          // ceiling can never fit, so the ceiling bounds the read too.
+          const limit = requestBodyLimit(this.env.USER_CEILING_BYTES);
+          const tooLarge = (requested: number) =>
+            this.ceilingBytes() === null ? bodyTooLarge(limit) : this.headroomRefusal(limit, requested);
+          const declared = req.headers.get("content-length");
+          if (declared !== null && Number(declared) > limit) throw tooLarge(Number(declared));
+          const bytes = await readBytesUpTo(req, limit);
+          if (bytes === null) throw tooLarge(limit + 1);
+          const digest = await crypto.subtle.digest("SHA-256", bytes);
+          const hash = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+          const bucket = blobsBindingFor(this.env, jurisdiction as Jurisdiction);
+          // Content-addressed dedup, scoped by the §7 choice
+          // (blobObjectKey): plaintext bytes are stored once,
+          // whoever uploads them; client-encrypted bytes are stored
+          // once per binding. Either way the reference row below is
+          // what grants THIS user access. The reported `deduped` flag
+          // stays tenant-local so callers cannot probe another user's
+          // plaintext blob hash.
+          const priorRef = this.state.storage.sql.exec("SELECT hash FROM blobs WHERE hash = ?", hash).toArray();
+          await this.admitWrite("write", priorRef.length === 0 ? bytes.byteLength : 0);
+          const key = blobObjectKey(bindingId, hash, clientSideEncryption);
+          const existing = await bucket.head(key);
+          if (!existing) await bucket.put(key, bytes);
+          const createdAt = new Date().toISOString();
+          // #15538: the tenant's D1 record is authoritative, so it is
+          // written first. If it fails, no serving row is added and the
+          // bytes stay invisible to this user, as below. If the serving
+          // row then fails (a freeze), the record holds a reference the
+          // index lacks, which reconcileServingIndex adds back.
+          const refs = await this.tenantBlobRefs();
+          if (refs !== null) {
+            this.assertNotFenced();
+            try {
+              await refs.record({ hash, size: bytes.byteLength, owner: bindingId, created_at: createdAt });
+            } catch {
+              throw tenantDbUnavailable();
+            }
           }
-        }
-        // Re-checked after the R2 awaits: a freeze may have landed
-        // while they ran. Bytes put above with no reference row stay
-        // invisible to this user and are left to the safe GC.
-        this.commitPoint();
-        this.state.storage.sql.exec(
-          "INSERT INTO blobs (hash, size, owner, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(hash) DO NOTHING",
-          hash,
-          bytes.byteLength,
-          bindingId,
-          createdAt,
-        );
-        if (priorRef.length === 0) this.commit();
-        return json({
-          hash,
-          size: bytes.byteLength,
-          stored: true,
-          deduped: !!existing,
-          client_side_encryption: clientSideEncryption,
+          // Re-checked after the R2 awaits: a freeze may have landed
+          // while they ran. Bytes put above with no reference row stay
+          // invisible to this user and are left to the safe GC.
+          this.commitPoint();
+          this.state.storage.sql.exec(
+            "INSERT INTO blobs (hash, size, owner, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(hash) DO NOTHING",
+            hash,
+            bytes.byteLength,
+            bindingId,
+            createdAt,
+          );
+          if (priorRef.length === 0) this.commit();
+          return json({
+            hash,
+            size: bytes.byteLength,
+            stored: true,
+            deduped: priorRef.length > 0,
+            client_side_encryption: clientSideEncryption,
+          });
         });
       }
       if (blobHashMatch && req.method === "GET") {
@@ -2175,70 +2220,74 @@ export class UserDO {
         });
       }
       if (blobHashMatch && req.method === "DELETE") {
-        const hash = blobHashMatch[1];
-        const rows = this.state.storage.sql.exec("SELECT hash FROM blobs WHERE hash = ?", hash).toArray();
-        if (rows.length === 0) return json({ error: "not_found" }, 404);
-        // #15538: remove from the authoritative D1 record first. If
-        // that fails the serving row stays and the delete is refused;
-        // if the serving delete then fails, reconcile drops the row.
-        const refs = await this.tenantBlobRefs();
-        if (refs !== null) {
-          this.assertNotFenced();
-          try {
-            await refs.remove(hash);
-          } catch {
-            throw tenantDbUnavailable();
+        return await this.serializedWrite(async () => {
+          const hash = blobHashMatch[1];
+          const rows = this.state.storage.sql.exec("SELECT hash FROM blobs WHERE hash = ?", hash).toArray();
+          if (rows.length === 0) return json({ error: "not_found" }, 404);
+          // #15538: remove from the authoritative D1 record first. If
+          // that fails the serving row stays and the delete is refused;
+          // if the serving delete then fails, reconcile drops the row.
+          const refs = await this.tenantBlobRefs();
+          if (refs !== null) {
+            this.assertNotFenced();
+            try {
+              await refs.remove(hash);
+            } catch {
+              throw tenantDbUnavailable();
+            }
           }
-        }
-        this.commitPoint();
-        this.state.storage.sql.exec("DELETE FROM blobs WHERE hash = ?", hash);
-        this.commit();
-        // The reference is gone, so this user can no longer reach
-        // the bytes. The R2 object itself is deliberately NOT
-        // deleted here: identical content may be referenced by
-        // other users' objects, whose references this DO cannot
-        // see, and deleting shared bytes would break their reads.
-        // Byte reclamation is the GC work (#9935 family), never a
-        // side effect of one user's delete.
-        return json({ hash, deleted: true });
+          this.commitPoint();
+          this.state.storage.sql.exec("DELETE FROM blobs WHERE hash = ?", hash);
+          this.commit();
+          // The reference is gone, so this user can no longer reach
+          // the bytes. The R2 object itself is deliberately NOT
+          // deleted here: identical content may be referenced by
+          // other users' objects, whose references this DO cannot
+          // see, and deleting shared bytes would break their reads.
+          // Byte reclamation is the GC work (#9935 family), never a
+          // side effect of one user's delete.
+          return json({ hash, deleted: true });
+        });
       }
       const kvMatch = url.pathname.match(/^\/v1\/kv\/([A-Za-z0-9._-]{1,128})$/);
       if (kvMatch && req.method === "PUT") {
-        const prior = this.state.storage.sql
-          .exec("SELECT LENGTH(CAST(value AS BLOB)) AS n FROM kv WHERE key = ?", kvMatch[1])
-          .toArray();
-        const priorBytes = prior.length === 0 ? 0 : Number(prior[0].n);
-        if (prior.length === 0) {
-          const keyCount = Number(
-            this.state.storage.sql.exec("SELECT COUNT(*) AS n FROM kv").toArray()[0]?.n ?? 0,
-          );
-          if (keyCount >= 65536) {
-            throw new FailClosed(409, "kv_key_limit", "maximum KV key count (65536) reached");
+        return await this.serializedWrite(async () => {
+          const prior = this.state.storage.sql
+            .exec("SELECT LENGTH(CAST(value AS BLOB)) AS n FROM kv WHERE key = ?", kvMatch[1])
+            .toArray();
+          const priorBytes = prior.length === 0 ? 0 : Number(prior[0].n);
+          if (prior.length === 0) {
+            const keyCount = Number(
+              this.state.storage.sql.exec("SELECT COUNT(*) AS n FROM kv").toArray()[0]?.n ?? 0,
+            );
+            if (keyCount >= 65536) {
+              throw new FailClosed(409, "kv_key_limit", "maximum KV key count (65536) reached");
+            }
           }
-        }
-        const headroom = this.kvHeadroom(priorBytes);
-        let value: string | null;
-        if (headroom === null) {
-          const limit = requestBodyLimit(this.env.USER_CEILING_BYTES);
-          const declared = req.headers.get("content-length");
-          if (declared !== null && Number(declared) > limit) throw bodyTooLarge(limit);
-          value = await readTextUpTo(req, limit);
-          if (value === null) throw bodyTooLarge(limit);
-        } else {
-          const declared = req.headers.get("content-length");
-          if (declared !== null && Number(declared) > headroom) throw this.headroomRefusal(headroom, Number(declared));
-          value = await readTextUpTo(req, headroom);
-          if (value === null) throw this.headroomRefusal(headroom, headroom + 1);
-        }
-        await this.admitWrite("write", new TextEncoder().encode(value).byteLength - priorBytes);
-        this.commitPoint();
-        this.state.storage.sql.exec(
-          "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-          kvMatch[1],
-          value,
-        );
-        this.commit();
-        return json({ key: kvMatch[1], stored: true });
+          const headroom = this.kvHeadroom(priorBytes);
+          let value: string | null;
+          if (headroom === null) {
+            const limit = requestBodyLimit(this.env.USER_CEILING_BYTES);
+            const declared = req.headers.get("content-length");
+            if (declared !== null && Number(declared) > limit) throw bodyTooLarge(limit);
+            value = await readTextUpTo(req, limit);
+            if (value === null) throw bodyTooLarge(limit);
+          } else {
+            const declared = req.headers.get("content-length");
+            if (declared !== null && Number(declared) > headroom) throw this.headroomRefusal(headroom, Number(declared));
+            value = await readTextUpTo(req, headroom);
+            if (value === null) throw this.headroomRefusal(headroom, headroom + 1);
+          }
+          await this.admitWrite("write", new TextEncoder().encode(value).byteLength - priorBytes);
+          this.commitPoint();
+          this.state.storage.sql.exec(
+            "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            kvMatch[1],
+            value,
+          );
+          this.commit();
+          return json({ key: kvMatch[1], stored: true });
+        });
       }
       if (kvMatch && req.method === "GET") {
         const rows = this.state.storage.sql.exec("SELECT value FROM kv WHERE key = ?", kvMatch[1]).toArray();
@@ -2246,14 +2295,16 @@ export class UserDO {
         return json({ key: kvMatch[1], value: String(rows[0].value) });
       }
       if (kvMatch && req.method === "DELETE") {
-        // Deletes only shrink usage, so they stay available at
-        // cap — they are how a capped user recovers headroom.
-        const rows = this.state.storage.sql.exec("SELECT key FROM kv WHERE key = ?", kvMatch[1]).toArray();
-        if (rows.length === 0) return json({ error: "not_found" }, 404);
-        this.commitPoint();
-        this.state.storage.sql.exec("DELETE FROM kv WHERE key = ?", kvMatch[1]);
-        this.commit();
-        return json({ key: kvMatch[1], deleted: true });
+        return await this.serializedWrite(async () => {
+          // Deletes only shrink usage, so they stay available at
+          // cap — they are how a capped user recovers headroom.
+          const rows = this.state.storage.sql.exec("SELECT key FROM kv WHERE key = ?", kvMatch[1]).toArray();
+          if (rows.length === 0) return json({ error: "not_found" }, 404);
+          this.commitPoint();
+          this.state.storage.sql.exec("DELETE FROM kv WHERE key = ?", kvMatch[1]);
+          this.commit();
+          return json({ key: kvMatch[1], deleted: true });
+        });
       }
       return json({ error: "not_found" }, 404);
     } catch (e) {

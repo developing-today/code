@@ -2,7 +2,7 @@
 
 - **Batch**: `21513-b392` (Track A, cells `A520-A522`)
 - **Primary Sources**:
-  - S. J. Mullender, G. van Rossum, A. S. Tanenbaum, R. van Renesse, and H. van Staveren, "Amoeba: A Distributed Operating System for the 1990s," *IEEE Computer*, vol. 23, no. 5, pp. 44-53, May 1990 (<https://www.computer.org/csdl/magazine/co/1990/05/r5044/13rRUyYjK7e>)
+  - S. J. Mullender, G. van Rossum, A. S. Tanenbaum, R. van Renesse, and H. van Staveren, "Amoeba: A Distributed Operating System for the 1990s," _IEEE Computer_, vol. 23, no. 5, pp. 44-53, May 1990 (<https://www.computer.org/csdl/magazine/co/1990/05/r5044/13rRUyYjK7e>)
   - Author PDF mirror (Cornell CS): <https://www.cs.cornell.edu/home/rvr/papers/Amoeba1990s.pdf>
 
 ## 1. Architecture and Processor Pool Model

@@ -3,9 +3,9 @@
 - **Story**: `Refs #21513` (`Refs #18437`, `Refs #20785`)
 - **Batch / Cells**: `21513-b378` / `I499-I501` (Track I)
 - **Primary Sources**:
-  - The Rust Unstable Book, *mir-opt-level*: https://doc.rust-lang.org/beta/unstable-book/compiler-flags/mir-opt-level.html
-  - Rust Compiler Development Guide, *The MIR (Mid-level IR)*: https://rustc-dev-guide.rust-lang.org/mir/index.html
-  - Rust Compiler Team Major Change Proposal `#319`, *`-Zmir-opt-level` Reform*: https://github.com/rust-lang/compiler-team/issues/319
+  - The Rust Unstable Book, _mir-opt-level_: https://doc.rust-lang.org/beta/unstable-book/compiler-flags/mir-opt-level.html
+  - Rust Compiler Development Guide, _The MIR (Mid-level IR)_: https://rustc-dev-guide.rust-lang.org/mir/index.html
+  - Rust Compiler Team Major Change Proposal `#319`, _`-Zmir-opt-level` Reform_: https://github.com/rust-lang/compiler-team/issues/319
 
 ## 1. MIR Structure (RFC 1211)
 

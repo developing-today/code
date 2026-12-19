@@ -3,9 +3,9 @@
 - **Story**: `Refs #21513` (`Refs #18437`, `Refs #20785`)
 - **Batch / Cells**: `21513-b381` / `D505-D507` (Track D)
 - **Primary Sources**:
-  - The Rust Reference, *Field access expressions*: https://doc.rust-lang.org/reference/expressions/field-expr.html
-  - The Rust Reference, *Expressions (Place and Value Contexts)*: https://doc.rust-lang.org/reference/expressions.html
-  - The Rust Reference, *Call expressions*: https://doc.rust-lang.org/reference/expressions/call-expr.html
+  - The Rust Reference, _Field access expressions_: https://doc.rust-lang.org/reference/expressions/field-expr.html
+  - The Rust Reference, _Expressions (Place and Value Contexts)_: https://doc.rust-lang.org/reference/expressions.html
+  - The Rust Reference, _Call expressions_: https://doc.rust-lang.org/reference/expressions/call-expr.html
 
 ## 1. Place Expression Semantics and Mutability Propagation
 

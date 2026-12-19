@@ -258,3 +258,129 @@ test("R2ObjectPlaneAdapter.readStream enforces maxBytes on non-ranged fallback d
     (err: { status?: number; code?: string }) => err.status === 413 && err.code === "object_too_large",
   );
 });
+
+test("TenantOpsDO enforces signed, single-use, binding-scoped DoorProof on identity-links", async () => {
+  const { mintDoorProof } = await import("../src/tenant-ops.ts");
+  const secret = "wave19-proof-secret-key-0123456789";
+
+  // Missing key fails closed with 503
+  const dbNoKey = makeTenancyDb();
+  seedActiveBinding(dbNoKey, ALICE, "2".repeat(64));
+  const opsNoKey = makeOps(dbNoKey);
+  assert.equal(
+    (await callOps(opsNoKey, "/v1/tenant/identity-links", "owner", { proof: { door: "github", providerSub: "gh-1" } })).status,
+    503,
+  );
+
+  // With key configured
+  const db = makeTenancyDb();
+  seedActiveBinding(db, ALICE, "2".repeat(64));
+  const ops = makeOps(db, { IDENTITY_LINK_PROOF_KEY: secret });
+
+  // Raw unsigned proof rejected (403)
+  assert.equal(
+    (await callOps(ops, "/v1/tenant/identity-links", "owner", { proof: { door: "github", providerSub: "gh-1" } })).status,
+    403,
+  );
+
+  // Cross-binding proof rejected (403)
+  const bobProof = await mintDoorProof(secret, { bindingId: BOB, door: "github", providerSub: "gh-1" });
+  assert.equal(
+    (await callOps(ops, "/v1/tenant/identity-links", "owner", { proof: bobProof })).status,
+    403,
+  );
+
+  // Expired proof rejected (403)
+  const expiredProof = await mintDoorProof(secret, {
+    bindingId: ALICE,
+    door: "github",
+    providerSub: "gh-1",
+    expiresAt: "2020-01-01T00:00:00.000Z",
+  });
+  assert.equal(
+    (await callOps(ops, "/v1/tenant/identity-links", "owner", { proof: expiredProof })).status,
+    403,
+  );
+
+  // Valid proof succeeds (200) and replay is rejected (403 door_proof_replayed)
+  const validProof = await mintDoorProof(secret, { bindingId: ALICE, door: "github", providerSub: "gh-1" });
+  assert.equal(
+    (await callOps(ops, "/v1/tenant/identity-links", "owner", { proof: validProof })).status,
+    200,
+  );
+  const replay = await callOps(ops, "/v1/tenant/identity-links", "owner", { proof: validProof });
+  assert.equal(replay.status, 403);
+  assert.equal(((await replay.json()) as { error?: string }).error, "door_proof_replayed");
+});
+
+test("bridge-auth expires verified-peer receipts and prunes resume tokens; parseSessionSnapshot bounds heads", async () => {
+  const { BRIDGE_SCHEMA, BridgeStore } = await import("../src/bridge-store.ts");
+  const { issueResumeToken, checkResumeToken, restoreVerifiedBridgePeer, MAX_META_SESSIONS_PER_PREFIX } = await import(
+    "../src/bridge-auth.ts"
+  );
+  const { MAX_ANNOUNCED_HEADS, parseSessionSnapshot } = await import("../src/bridge-session.ts");
+
+  const db = new DatabaseSync(":memory:");
+  const sql = sqlAdapter(db);
+  for (const stmt of BRIDGE_SCHEMA) sql.exec(stmt);
+  const store = new BridgeStore(sql as never);
+
+  const now = 1_700_000_000_000;
+  // Prunes & caps resume tokens at MAX_META_SESSIONS_PER_PREFIX
+  let lastToken = "";
+  for (let i = 0; i < MAX_META_SESSIONS_PER_PREFIX + 10; i++) {
+    lastToken = issueResumeToken(store, ALICE, now + i);
+  }
+  const resumeCount = Number(
+    sql.exec("SELECT COUNT(*) AS n FROM bridge_meta WHERE key LIKE 'bridge:resume:%'").toArray()[0]?.n ?? 0,
+  );
+  assert.equal(resumeCount, MAX_META_SESSIONS_PER_PREFIX);
+  assert.equal(checkResumeToken(store, lastToken, ALICE, now + MAX_META_SESSIONS_PER_PREFIX + 10), true);
+  assert.equal(checkResumeToken(store, lastToken, ALICE, now + 48 * 3600 * 1000), false);
+
+  // Expired verified-peer receipt is deleted and refused
+  store.metaSet(
+    "bridge:verified-peer:deadbeef",
+    JSON.stringify({
+      bindingId: ALICE,
+      peerId: "1".repeat(64),
+      topic: "ws",
+      nonce: "0".repeat(64),
+      signatureHex: "0".repeat(128),
+      expiresAt: now - 1,
+    }),
+  );
+  assert.equal(await restoreVerifiedBridgePeer(store, "deadbeef", ALICE, "1".repeat(64), "ws", now), null);
+  assert.equal(store.metaGet("bridge:verified-peer:deadbeef"), null);
+
+  // parseSessionSnapshot rejects > MAX_ANNOUNCED_HEADS and invalid head shape
+  const tooMany = Array.from({ length: MAX_ANNOUNCED_HEADS + 1 }, (_, i) => ({
+    author: `a${i}`,
+    next_seq: 0,
+    head: null,
+  }));
+  assert.throws(() =>
+    parseSessionSnapshot({
+      v: 1,
+      authed: true,
+      announced: tooMany,
+      learned: [],
+      rangeFlight: [],
+      spent: 0,
+      closed: false,
+      tokenIssued: false,
+    }),
+  );
+  assert.throws(() =>
+    parseSessionSnapshot({
+      v: 1,
+      authed: true,
+      announced: [{ author: "", next_seq: -1, head: null }],
+      learned: [],
+      rangeFlight: [],
+      spent: 0,
+      closed: false,
+      tokenIssued: false,
+    }),
+  );
+});

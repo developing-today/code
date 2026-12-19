@@ -3,9 +3,9 @@
 - **Story**: `Refs #21513` (`Refs #18437`, `Refs #20785`)
 - **Batch / Cells**: `21513-b375` / `F496-F498` (Track F)
 - **Primary Sources**:
-  - Kubernetes Reference Documentation, *Authorization*: https://kubernetes.io/docs/reference/access-authn-authz/authorization/
-  - Kubernetes Blog (v1.30), *Multi-Webhook and Modular Authorization Made Much Easier* (KEP-3221): https://kubernetes.io/blog/2024/04/26/multi-webhook-and-modular-authorization-made-much-easier/
-  - Kubernetes API Reference, *kube-apiserver Configuration (v1beta1)*: https://kubernetes.io/docs/reference/config-api/apiserver-config.v1beta1/
+  - Kubernetes Reference Documentation, _Authorization_: https://kubernetes.io/docs/reference/access-authn-authz/authorization/
+  - Kubernetes Blog (v1.30), _Multi-Webhook and Modular Authorization Made Much Easier_ (KEP-3221): https://kubernetes.io/blog/2024/04/26/multi-webhook-and-modular-authorization-made-much-easier/
+  - Kubernetes API Reference, _kube-apiserver Configuration (v1beta1)_: https://kubernetes.io/docs/reference/config-api/apiserver-config.v1beta1/
 
 ## 1. Motivation and Configuration Model
 

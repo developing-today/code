@@ -2,8 +2,8 @@
 
 - **Batch**: `21513-b388` (Track F, cells `F514-F516`)
 - **Primary Sources**:
-  - Kubernetes Documentation, *StatefulSets* (`persistentVolumeClaimRetentionPolicy`): <https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/>
-  - Kubernetes API Reference, *StatefulSet v1 apps*: <https://kubernetes.io/docs/reference/kubernetes-api/apps/stateful-set-v1/>
+  - Kubernetes Documentation, _StatefulSets_ (`persistentVolumeClaimRetentionPolicy`): <https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/>
+  - Kubernetes API Reference, _StatefulSet v1 apps_: <https://kubernetes.io/docs/reference/kubernetes-api/apps/stateful-set-v1/>
 
 ## 1. Problem Addressed
 

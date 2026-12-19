@@ -3,7 +3,7 @@
 - **Story**: `Refs #21513` (`Refs #18437`, `Refs #20785`)
 - **Batch / Cells**: `21513-b379` / `C502-C504` (Track C)
 - **Primary Sources**:
-  - K. Murchison, *A JSON Meta Application Protocol (JMAP) Subprotocol for WebSocket*, RFC 8887 (Proposed Standard, August 2020): https://www.rfc-editor.org/info/rfc8887/
+  - K. Murchison, _A JSON Meta Application Protocol (JMAP) Subprotocol for WebSocket_, RFC 8887 (Proposed Standard, August 2020): https://www.rfc-editor.org/info/rfc8887/
   - IETF Datatracker (`draft-ietf-jmap-websocket-07`): https://datatracker.ietf.org/doc/draft-ietf-jmap-websocket/07/
 
 ## 1. Subprotocol Registration and Transport Binding

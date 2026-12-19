@@ -3,8 +3,8 @@
 - **Story**: `Refs #21513` (`Refs #18437`, `Refs #20785`)
 - **Batch / Cells**: `21513-b382` / `I505-I507` (Track I)
 - **Primary Sources**:
-  - Rust Blog, *Enabling the next-generation trait solver on nightly* (August 21, 2026): https://blog.rust-lang.org/2026/08/21/enabling-next-solver-on-nightly/
-  - Rust Compiler Development Guide, *Next-gen trait solving*: https://rustc-dev-guide.rust-lang.org/solve/trait-solving.html
+  - Rust Blog, _Enabling the next-generation trait solver on nightly_ (August 21, 2026): https://blog.rust-lang.org/2026/08/21/enabling-next-solver-on-nightly/
+  - Rust Compiler Development Guide, _Next-gen trait solving_: https://rustc-dev-guide.rust-lang.org/solve/trait-solving.html
   - Rust Nightly Compiler Docs, `rustc_next_trait_solver::solve`: https://doc.rust-lang.org/stable/nightly-rustc/rustc_next_trait_solver/solve/index.html
   - Rust Nightly Compiler Docs, `rustc_type_ir`: https://doc.rust-lang.org/beta/nightly-rustc/rustc_type_ir/index.html
 

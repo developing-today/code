@@ -1,7 +1,7 @@
 # Research Supplement: The Rust Reference -- Array and Index Expressions
 
 - **Batch**: `21513-b390` (Track D, cells `D517-D519`)
-- **Primary Source**: The Rust Reference, *Array and index expressions* (`[expr.array]`): <https://doc.rust-lang.org/reference/expressions/array-expr.html>
+- **Primary Source**: The Rust Reference, _Array and index expressions_ (`[expr.array]`): <https://doc.rust-lang.org/reference/expressions/array-expr.html>
 
 ## 1. Array Constructor Forms
 

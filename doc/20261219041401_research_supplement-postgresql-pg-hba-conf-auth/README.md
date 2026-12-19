@@ -3,7 +3,7 @@
 - **Story**: `Refs #21513` (`Refs #18437`, `Refs #20785`)
 - **Batch / Cells**: `21513-b378` / `H499-H501` (Track H)
 - **Primary Sources**:
-  - PostgreSQL Documentation, *Chapter 20.1: The `pg_hba.conf` File*: https://www.postgresql.org/docs/current/auth-pg-hba-conf.html
+  - PostgreSQL Documentation, _Chapter 20.1: The `pg_hba.conf` File_: https://www.postgresql.org/docs/current/auth-pg-hba-conf.html
 
 ## 1. Record Format and Connection Types
 

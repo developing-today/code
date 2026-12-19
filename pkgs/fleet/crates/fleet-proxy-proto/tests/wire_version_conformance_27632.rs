@@ -59,16 +59,25 @@ fn proto_too_old_frame_envelope_round_trips_and_avoids_underflow() {
 #[test]
 fn read_frame_rejects_eof_truncation_oversize_and_invalid_json() {
     // Empty stream -> Closed
-    assert!(matches!(read_frame(&mut Cursor::new(Vec::<u8>::new())), Err(ProtoError::Closed)));
+    assert!(matches!(
+        read_frame(&mut Cursor::new(Vec::<u8>::new())),
+        Err(ProtoError::Closed)
+    ));
 
     // Truncated length prefix (7 bytes instead of 8) -> Closed
-    assert!(matches!(read_frame(&mut Cursor::new(vec![0u8; 7])), Err(ProtoError::Closed)));
+    assert!(matches!(
+        read_frame(&mut Cursor::new(vec![0u8; 7])),
+        Err(ProtoError::Closed)
+    ));
 
     // Truncated payload (declared 10 bytes, only 4 available) -> Closed
     let mut short_body = Vec::new();
     short_body.extend_from_slice(&10u64.to_be_bytes());
     short_body.extend_from_slice(b"{\"a\"");
-    assert!(matches!(read_frame(&mut Cursor::new(short_body)), Err(ProtoError::Closed)));
+    assert!(matches!(
+        read_frame(&mut Cursor::new(short_body)),
+        Err(ProtoError::Closed)
+    ));
 
     // Oversize length prefixes (exact boundary +1 and u64::MAX saturation)
     for bad_len in [(MAX_FRAME_BYTES as u64) + 1, u64::MAX] {
@@ -88,7 +97,10 @@ fn read_frame_rejects_eof_truncation_oversize_and_invalid_json() {
         frame.extend_from_slice(&(raw.len() as u64).to_be_bytes());
         frame.extend_from_slice(raw);
         assert!(
-            matches!(read_frame(&mut Cursor::new(frame)), Err(ProtoError::BadFrame(_))),
+            matches!(
+                read_frame(&mut Cursor::new(frame)),
+                Err(ProtoError::BadFrame(_))
+            ),
             "expected BadFrame for payload {raw:?}"
         );
     }
@@ -118,7 +130,10 @@ fn typed_decode_and_hello_unwrap_reject_shape_mismatches() {
     assert!(matches!(wrong, Err(ProtoError::BadFrame(_))));
 
     // Hello unwrap rejects missing key or non-object payload
-    assert!(matches!(unwrap_hello::<Request>(&json!({"status": 200})), Err(ProtoError::BadFrame(_))));
+    assert!(matches!(
+        unwrap_hello::<Request>(&json!({"status": 200})),
+        Err(ProtoError::BadFrame(_))
+    ));
     assert!(!is_hello_frame(&json!({"hello": "not-an-object"})));
     assert!(!is_hello_frame(&json!({"hello": [1, 2, 3]})));
 }

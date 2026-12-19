@@ -3,9 +3,9 @@
 - **Story**: `Refs #21513` (`Refs #18437`, `Refs #20785`)
 - **Batch / Cells**: `21513-b378` / `B502-B504` (Track B)
 - **Primary Sources**:
-  - IETF RFC 9580, *OpenPGP* (July 2024; obsoletes RFC 4880, RFC 5581, RFC 6637): https://www.rfc-editor.org/info/rfc9580/
+  - IETF RFC 9580, _OpenPGP_ (July 2024; obsoletes RFC 4880, RFC 5581, RFC 6637): https://www.rfc-editor.org/info/rfc9580/
   - IETF Datatracker Document and History for RFC 9580: https://datatracker.ietf.org/doc/rfc9580/ and https://datatracker.ietf.org/doc/rfc9580/history/
-  - Follow-on Extension, IETF RFC 9980, *Post-Quantum Cryptography in OpenPGP*: https://www.rfc-editor.org/info/rfc9980/
+  - Follow-on Extension, IETF RFC 9980, _Post-Quantum Cryptography in OpenPGP_: https://www.rfc-editor.org/info/rfc9980/
 
 ## 1. Packet Framing and Cryptographic Composition
 

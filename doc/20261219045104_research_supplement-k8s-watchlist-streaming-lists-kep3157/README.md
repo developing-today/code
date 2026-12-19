@@ -3,9 +3,9 @@
 - **Story**: `Refs #21513` (`Refs #18437`, `Refs #20785`)
 - **Batch / Cells**: `21513-b379` / `F502-F504` (Track F)
 - **Primary Sources**:
-  - Kubernetes Documentation, *Kubernetes API Concepts (Streaming Lists / WatchList)*: https://kubernetes.io/docs/reference/using-api/api-concepts/
-  - Kubernetes Blog, *Enhancing Kubernetes API Server Efficiency with API Streaming* (December 17, 2024): https://kubernetes.io/blog/2024/12/17/kube-apiserver-api-streaming/
-  - Kubernetes API Reference, *Event (`sendInitialEvents` / `k8s.io/initial-events-end`)*: https://kubernetes.io/docs/reference/kubernetes-api/core/event-v1/
+  - Kubernetes Documentation, _Kubernetes API Concepts (Streaming Lists / WatchList)_: https://kubernetes.io/docs/reference/using-api/api-concepts/
+  - Kubernetes Blog, _Enhancing Kubernetes API Server Efficiency with API Streaming_ (December 17, 2024): https://kubernetes.io/blog/2024/12/17/kube-apiserver-api-streaming/
+  - Kubernetes API Reference, _Event (`sendInitialEvents` / `k8s.io/initial-events-end`)_: https://kubernetes.io/docs/reference/kubernetes-api/core/event-v1/
 
 ## 1. Problem: Memory Spikes in Traditional `LIST + WATCH`
 

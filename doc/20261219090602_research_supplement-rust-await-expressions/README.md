@@ -2,8 +2,8 @@
 
 - **Batch**: `21513-b388` (Track D, cells `D514-D516`)
 - **Primary Sources**:
-  - The Rust Reference, *Await expressions* (`[expr.await]`): <https://doc.rust-lang.org/reference/expressions/await-expr.html>
-  - The Rust Reference, *Block expressions -- async blocks*: <https://doc.rust-lang.org/reference/expressions/block-expr.html>
+  - The Rust Reference, _Await expressions_ (`[expr.await]`): <https://doc.rust-lang.org/reference/expressions/await-expr.html>
+  - The Rust Reference, _Block expressions -- async blocks_: <https://doc.rust-lang.org/reference/expressions/block-expr.html>
 
 ## 1. Syntax and Context Restrictions
 

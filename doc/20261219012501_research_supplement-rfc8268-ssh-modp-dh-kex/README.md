@@ -2,7 +2,7 @@
 
 - **Batch**: `21513-b372` (`code-producer-seat`)
 - **Refs**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: M. Baushke, *More Modular Exponentiation (MODP) Diffie-Hellman (DH) Key Exchange (KEX) Groups for Secure Shell (SSH)*, RFC 8268 (Standards Track, December 2017; updates RFC 4250 and RFC 4253), https://www.rfc-editor.org/info/rfc8268/
+- **Primary Source**: M. Baushke, _More Modular Exponentiation (MODP) Diffie-Hellman (DH) Key Exchange (KEX) Groups for Secure Shell (SSH)_, RFC 8268 (Standards Track, December 2017; updates RFC 4250 and RFC 4253), https://www.rfc-editor.org/info/rfc8268/
 
 ## 1. Motivation and RFC Updates
 
@@ -15,10 +15,10 @@ Produced by the IETF CURDLE working group, RFC 8268 updates RFC 4250 (SSH Assign
 
 RFC 4253 Section 8 point 3 contained an off-by-one boundary error when specifying the valid range for client public key `e` and server public key `f`:
 
-| Specification | Peer Public Key Rule | Security Consequence |
-| --- | --- | --- |
-| RFC 4253 Section 8 (erroneous) | Closed interval `[1, p - 1]` | Permitted `e = 1` or `e = p - 1`, allowing a malicious peer to force the shared secret into the trivial two-element subgroup `{1, p - 1}`. |
-| RFC 8268 Section 4 (amended) | Strict open interval `1 < e < p - 1` and `1 < f < p - 1` | Excludes both endpoints; values outside these bounds MUST NOT be sent or accepted, and any violation MUST fail the key exchange immediately. |
+| Specification                  | Peer Public Key Rule                                     | Security Consequence                                                                                                                         |
+| ------------------------------ | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| RFC 4253 Section 8 (erroneous) | Closed interval `[1, p - 1]`                             | Permitted `e = 1` or `e = p - 1`, allowing a malicious peer to force the shared secret into the trivial two-element subgroup `{1, p - 1}`.   |
+| RFC 8268 Section 4 (amended)   | Strict open interval `1 < e < p - 1` and `1 < f < p - 1` | Excludes both endpoints; values outside these bounds MUST NOT be sent or accepted, and any violation MUST fail the key exchange immediately. |
 
 ## 3. Implementation Takeaways for SSH and Cryptographic Protocol Engines
 

@@ -3,7 +3,7 @@
 - **Story**: `Refs #21513` (`Refs #18437`, `Refs #20785`)
 - **Batch / Cells**: `21513-b378` / `A502-A504` (Track A)
 - **Primary Sources**:
-  - Kenneth P. Birman and Thomas A. Joseph, *Exploiting Virtual Synchrony in Distributed Systems*, Proceedings of the 11th ACM Symposium on Operating Systems Principles (SOSP '87), December 1987, pp. 123-138: https://www.cs.cornell.edu/home/rvr/sys/p123-birman.pdf
+  - Kenneth P. Birman and Thomas A. Joseph, _Exploiting Virtual Synchrony in Distributed Systems_, Proceedings of the 11th ACM Symposium on Operating Systems Principles (SOSP '87), December 1987, pp. 123-138: https://www.cs.cornell.edu/home/rvr/sys/p123-birman.pdf
   - DBLP Record (`SOSP 1987`): https://dblp.org/db/conf/sosp/sosp87
 
 ## 1. System Model and the Virtual Synchrony Abstraction

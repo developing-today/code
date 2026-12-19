@@ -2,7 +2,8 @@
 //! download (`GET`/`HEAD /blob/{hash}`) handlers.
 
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::net::SocketAddr;
+use std::path::{Path as FsPath, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -10,7 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use axum::{
     Json,
     body::{Body, Bytes},
-    extract::{FromRequest, Multipart, Path, Query, Request, State},
+    extract::{ConnectInfo, FromRequest, Multipart, Path, Query, Request, State},
     http::{HeaderMap, Method, StatusCode, header, response::Builder},
     response::{IntoResponse, Response},
 };
@@ -19,6 +20,7 @@ use iroh_blobs::api::blobs::ImportMode;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncWriteExt as _, BufWriter};
 
+use crate::BlobUploadReject;
 use super::{
     AppState, BlobQuery,
     file_handlers::{name_rejection_response, register_uploaded_blob},
@@ -633,12 +635,21 @@ struct UploadStageFile {
 }
 
 impl UploadStageFile {
-    fn create() -> std::io::Result<(Self, std::fs::File)> {
+    fn create_in(stage_dir: Option<&FsPath>) -> std::io::Result<(Self, std::fs::File)> {
         #[cfg(unix)]
-        use std::os::unix::fs::OpenOptionsExt as _;
+        use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 
         static NEXT_STAGE_ID: AtomicU64 = AtomicU64::new(0);
-        let dir = std::env::temp_dir();
+        let dir = if let Some(custom_dir) = stage_dir {
+            let mut builder = std::fs::DirBuilder::new();
+            builder.recursive(true);
+            #[cfg(unix)]
+            builder.mode(0o700);
+            builder.create(custom_dir)?;
+            custom_dir.to_path_buf()
+        } else {
+            std::env::temp_dir()
+        };
         loop {
             let seq = NEXT_STAGE_ID.fetch_add(1, Ordering::Relaxed);
             let path = dir.join(format!(
@@ -679,7 +690,7 @@ impl Drop for UploadStageFile {
     }
 }
 
-enum StagedUpload {
+enum StagedUploadStorage {
     Memory(Vec<u8>),
     File {
         guard: UploadStageFile,
@@ -687,43 +698,72 @@ enum StagedUpload {
     },
 }
 
+struct StagedUpload {
+    stage_dir: Option<PathBuf>,
+    max_bytes: Option<u64>,
+    written: u64,
+    storage: StagedUploadStorage,
+}
+
 impl StagedUpload {
-    fn new() -> Self {
-        Self::Memory(Vec::new())
+    fn new(stage_dir: Option<PathBuf>, max_bytes: Option<u64>) -> Self {
+        Self {
+            stage_dir,
+            max_bytes,
+            written: 0,
+            storage: StagedUploadStorage::Memory(Vec::new()),
+        }
     }
 
-    async fn push_chunk(&mut self, chunk: &[u8]) -> std::io::Result<()> {
+    async fn push_chunk(&mut self, chunk: &[u8]) -> Result<(), UploadStageError> {
         if chunk.is_empty() {
             return Ok(());
         }
-        match self {
-            Self::Memory(buf) if buf.len().saturating_add(chunk.len()) <= UPLOAD_IN_MEMORY_CAP_BYTES => {
+        let next_total = self.written.saturating_add(chunk.len() as u64);
+        if let Some(limit) = self.max_bytes
+            && next_total > limit
+        {
+            return Err(UploadStageError::PayloadTooLarge(limit));
+        }
+        match &mut self.storage {
+            StagedUploadStorage::Memory(buf)
+                if buf.len().saturating_add(chunk.len()) <= UPLOAD_IN_MEMORY_CAP_BYTES =>
+            {
                 buf.extend_from_slice(chunk);
-                Ok(())
             }
-            Self::Memory(buf) => {
-                let (guard, std_file) = UploadStageFile::create()?;
-                let mut writer =
-                    BufWriter::with_capacity(UPLOAD_IN_MEMORY_CAP_BYTES, tokio::fs::File::from_std(std_file));
+            StagedUploadStorage::Memory(buf) => {
+                let (guard, std_file) = UploadStageFile::create_in(self.stage_dir.as_deref())
+                    .map_err(UploadStageError::Server)?;
+                let mut writer = BufWriter::with_capacity(
+                    UPLOAD_IN_MEMORY_CAP_BYTES,
+                    tokio::fs::File::from_std(std_file),
+                );
                 if let Err(err) = writer.write_all(buf).await {
                     drop(writer);
                     drop(guard);
-                    return Err(err);
+                    return Err(UploadStageError::Server(err));
                 }
                 if let Err(err) = writer.write_all(chunk).await {
                     drop(writer);
                     drop(guard);
-                    return Err(err);
+                    return Err(UploadStageError::Server(err));
                 }
-                *self = Self::File { guard, writer };
-                Ok(())
+                self.storage = StagedUploadStorage::File { guard, writer };
             }
-            Self::File { writer, .. } => writer.write_all(chunk).await,
+            StagedUploadStorage::File { writer, .. } => {
+                writer
+                    .write_all(chunk)
+                    .await
+                    .map_err(UploadStageError::Server)?;
+            }
         }
+        self.written = next_total;
+        Ok(())
     }
 }
 
 enum UploadStageError {
+    PayloadTooLarge(u64),
     Client(String),
     Server(std::io::Error),
 }
@@ -755,9 +795,9 @@ async fn import_staged_blob(
     blobs: &iroh_blobs::api::blobs::Blobs,
     staged: StagedUpload,
 ) -> anyhow::Result<iroh_blobs::api::TempTag> {
-    match staged {
-        StagedUpload::Memory(bytes) => Ok(blobs.add_bytes(bytes).temp_tag().await?),
-        StagedUpload::File { mut guard, mut writer } => {
+    match staged.storage {
+        StagedUploadStorage::Memory(bytes) => Ok(blobs.add_bytes(bytes).temp_tag().await?),
+        StagedUploadStorage::File { mut guard, mut writer } => {
             writer.flush().await?;
             drop(writer);
             let res = id_store::store::add_path_temp(blobs, &guard.path, ImportMode::Copy).await;
@@ -771,6 +811,50 @@ async fn import_staged_blob(
     }
 }
 
+fn payload_too_large_response(max_bytes: u64) -> Response {
+    (
+        StatusCode::PAYLOAD_TOO_LARGE,
+        Json(serde_json::json!({
+            "error": "upload_too_large",
+            "detail": format!("Upload exceeds maximum allowed size of {max_bytes} bytes."),
+            "reason": "payload_too_large",
+            "max_upload_bytes": max_bytes,
+        })),
+    )
+        .into_response()
+}
+
+fn upload_limit_rejected_response(reject: BlobUploadReject) -> Response {
+    match reject {
+        BlobUploadReject::ConcurrencyLimit { max_in_flight } => (
+            StatusCode::TOO_MANY_REQUESTS,
+            [(header::RETRY_AFTER, "1".to_owned())],
+            Json(serde_json::json!({
+                "error": "upload_concurrency_limited",
+                "detail": format!("Too many concurrent uploads in progress (limit {max_in_flight}). Try again shortly."),
+                "reason": "concurrency_limited",
+                "retry_after_ms": 1_000_u64,
+            })),
+        )
+            .into_response(),
+        BlobUploadReject::RateLimited { retry_after } => {
+            #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
+            let secs = (retry_after.as_secs_f64().ceil() as u64).max(1);
+            (
+                StatusCode::TOO_MANY_REQUESTS,
+                [(header::RETRY_AFTER, secs.to_string())],
+                Json(serde_json::json!({
+                    "error": "upload_rate_limited",
+                    "detail": format!("Too many uploads from this source. Try again in {secs}s."),
+                    "reason": "rate_limited",
+                    "retry_after_ms": secs.saturating_mul(1_000),
+                })),
+            )
+                .into_response()
+        }
+    }
+}
+
 async fn import_and_register(
     state: &AppState,
     intended_name: &str,
@@ -779,6 +863,9 @@ async fn import_and_register(
 ) -> Response {
     let (staged, streamed_bytes) = match stage_res {
         Ok(pair) => pair,
+        Err(UploadStageError::PayloadTooLarge(limit)) => {
+            return payload_too_large_response(limit);
+        }
         Err(UploadStageError::Client(msg)) => {
             return (StatusCode::BAD_REQUEST, msg).into_response();
         }
@@ -840,6 +927,19 @@ pub(super) async fn blob_upload_handler(
     Query(query): Query<BlobUploadQuery>,
     req: Request,
 ) -> Response {
+    // Source key comes strictly from listener ConnectInfo (never client-spoofable
+    // forwarded headers; security.rs doctrine). Unit tests calling oneshot()
+    // without ConnectInfo share the `"local"` key.
+    let source = req
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map_or_else(|| "local".to_owned(), |ci| ci.0.ip().to_string());
+    let _upload_permit = match state.blob_upload_limiter.acquire(&source).await {
+        Ok(permit) => permit,
+        Err(reject) => return upload_limit_rejected_response(reject),
+    };
+    let max_upload_bytes = state.blob_upload_limiter.max_upload_bytes;
+
     let raw_ct = req
         .headers()
         .get(header::CONTENT_TYPE)
@@ -888,39 +988,50 @@ pub(super) async fn blob_upload_handler(
             Ok(name) => name,
             Err(resp) => return resp,
         };
-        // Stage the entire client upload into bounded RAM or an RAII temp file before
-        // invoking iroh-blobs so aborted client streams never trigger iroh-blobs 0.103.1's
+        // Stage the entire client upload into bounded RAM or an RAII temp file
+        // (on the store's filesystem volume when configured) before invoking
+        // iroh-blobs so aborted client streams never trigger iroh-blobs 0.103.1's
         // temp-file leak (import.rs:322-351) and backend errors always surface as 500.
-        let mut staged = StagedUpload::new();
+        let mut staged = StagedUpload::new(state.upload_stage_dir.clone(), max_upload_bytes);
         let stage_res = async {
-            let mut total = 0_u64;
             while let Some(chunk) = field
                 .chunk()
                 .await
                 .map_err(|err| UploadStageError::Client(format!("Failed to read multipart upload stream: {err}")))?
             {
-                total = total.saturating_add(chunk.len() as u64);
-                staged.push_chunk(&chunk).await.map_err(UploadStageError::Server)?;
+                staged.push_chunk(&chunk).await?;
             }
+            let total = staged.written;
             Ok((staged, total))
         }
         .await;
         import_and_register(&state, &intended_name, &declared_type, stage_res).await
     } else {
+        // Fast-path Content-Length check avoids touching disk when a raw upload
+        // declares a payload larger than the configured maximum.
+        if let Some(limit) = max_upload_bytes
+            && let Some(declared) = req
+                .headers()
+                .get(header::CONTENT_LENGTH)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.trim().parse::<u64>().ok())
+            && declared > limit
+        {
+            return payload_too_large_response(limit);
+        }
         let header_filename = extract_content_disposition_filename(req.headers());
         let intended_name = match resolve_upload_filename(query.filename.as_deref(), header_filename.as_deref(), &base_mime) {
             Ok(name) => name,
             Err(resp) => return resp,
         };
         let mut data_stream = req.into_body().into_data_stream();
-        let mut staged = StagedUpload::new();
+        let mut staged = StagedUpload::new(state.upload_stage_dir.clone(), max_upload_bytes);
         let stage_res = async {
-            let mut total = 0_u64;
             while let Some(item) = data_stream.next().await {
                 let chunk = item.map_err(|err| UploadStageError::Client(format!("Failed to read upload body: {err}")))?;
-                total = total.saturating_add(chunk.len() as u64);
-                staged.push_chunk(&chunk).await.map_err(UploadStageError::Server)?;
+                staged.push_chunk(&chunk).await?;
             }
+            let total = staged.written;
             Ok((staged, total))
         }
         .await;

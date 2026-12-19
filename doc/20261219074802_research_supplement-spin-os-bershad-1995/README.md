@@ -2,7 +2,7 @@
 
 - Track: Track A (`A511-A513`)
 - Batch: `21513-b385`
-- Primary Source: Brian N. Bershad, Stefan Savage, Przemyslaw Pardyak, Emin Gun Sirer, David Becker, Marc Fiuczynski, Craig Chambers, and Susan Eggers, "Extensibility, Safety and Performance in the SPIN Operating System," *Proceedings of the Fifteenth ACM Symposium on Operating Systems Principles (SOSP '95)*, December 1995, Copper Mountain, Colorado, USA, pp. 267-284.
+- Primary Source: Brian N. Bershad, Stefan Savage, Przemyslaw Pardyak, Emin Gun Sirer, David Becker, Marc Fiuczynski, Craig Chambers, and Susan Eggers, "Extensibility, Safety and Performance in the SPIN Operating System," _Proceedings of the Fifteenth ACM Symposium on Operating Systems Principles (SOSP '95)_, December 1995, Copper Mountain, Colorado, USA, pp. 267-284.
 - Reference URL: https://cseweb.ucsd.edu/~savage/papers/Sosp95.pdf
 - Project Archive: https://www-spin.cs.washington.edu/papers/index.html
 

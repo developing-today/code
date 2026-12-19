@@ -3,7 +3,7 @@
 - **Story**: `Refs #21513` (`Refs #18437`, `Refs #20785`)
 - **Batch / Cells**: `21513-b376` / `C499-C501` (Track C)
 - **Primary Sources**:
-  - IETF RFC 8620, *The JSON Meta Application Protocol (JMAP)* (July 2019): https://www.rfc-editor.org/info/rfc8620/
+  - IETF RFC 8620, _The JSON Meta Application Protocol (JMAP)_ (July 2019): https://www.rfc-editor.org/info/rfc8620/
   - IETF Datatracker History for RFC 8620: https://datatracker.ietf.org/doc/rfc8620/history/
 
 ## 1. Data Model, I-JSON Foundation, and Session Discovery

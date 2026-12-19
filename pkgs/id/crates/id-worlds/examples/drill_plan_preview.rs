@@ -2,7 +2,8 @@
 //!
 //! Usage: cargo run -p id-worlds --example drill_plan_preview -- FIXTURE.json
 //! The fixture names `now_secs`, `worlds`, `records` (drill receipt objects),
-//! and optional positive `max_per_run`. This never opens a host data root.
+//! and optional positive `max_per_run`. `next_run_at_secs` is a recommendation,
+//! or JSON null with nothing to schedule. This never opens a host data root.
 
 use std::fs::File;
 use std::io::Read as _;
@@ -55,6 +56,11 @@ fn main() -> Result<()> {
     );
     let cadence = DrillCadence { max_per_run: fixture.max_per_run, ..DrillCadence::default() };
     let plan = plan_drills(&fixture.records, &fixture.worlds, fixture.now_secs, &cadence);
-    println!("{}", json!({ "mode": "plan_only", "drills_started": 0, "plan": plan }));
+    println!("{}", json!({
+        "mode": "plan_only",
+        "drills_started": 0,
+        "next_run_at_secs": plan.next_run_at_secs(),
+        "plan": plan,
+    }));
     Ok(())
 }

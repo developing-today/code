@@ -14,7 +14,10 @@ fn backoff_retryability_truth_table_covers_code_field_edge_cases() {
     let cases = [
         // Retryable exact code matches
         (r#"HTTP 500: {"code":"57014","message":"timeout"}"#, true),
-        (r#"HTTP 503: {"code": "PGRST002", "message": "schema"}"#, true),
+        (
+            r#"HTTP 503: {"code": "PGRST002", "message": "schema"}"#,
+            true,
+        ),
         // Skip malformed earlier candidate and honor later valid code
         (r#"{"code": 123, "code":"57014"}"#, true),
         (r#"{"code" "missing_colon", "code":"PGRST002"}"#, true),
@@ -108,7 +111,14 @@ fn workflow_lifecycle_full_8x8_transition_matrix_conformance() {
 
 #[test]
 fn queue_state_rejects_unratified_and_case_drifted_spellings() {
-    for bad in ["in_progress", "QUEUED", "Claimed", "completed", "pending", ""] {
+    for bad in [
+        "in_progress",
+        "QUEUED",
+        "Claimed",
+        "completed",
+        "pending",
+        "",
+    ] {
         assert_eq!(
             QueueState::from_stored(bad),
             None,
