@@ -65,7 +65,7 @@ Run `roc test tests/package.roc` from the package folder with the pinned compile
 
 ## Pure games with optional live services
 
-[Trio Drop](../../apps/trio-drop/game/Game.roc) keeps movement, score and
+[Trio Drop](https://github.com/developing-today/code/blob/main/pkgs/id/apps/trio-drop/game/Game.roc) keeps movement, score and
 snapshots independent of the player. The same guest works without a network.
 
 ```roc
