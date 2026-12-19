@@ -32,6 +32,7 @@ function ensurePlacesSchema(sql){
   if(!cols.has('name'))sql.exec("ALTER TABLE places ADD COLUMN name TEXT NOT NULL DEFAULT 'Side room'")
   if(!cols.has('transferred_to'))sql.exec('ALTER TABLE places ADD COLUMN transferred_to TEXT')
   if(!cols.has('transfer_token'))sql.exec('ALTER TABLE places ADD COLUMN transfer_token TEXT')
+  if(!cols.has('committed_transfer_token'))sql.exec('ALTER TABLE places ADD COLUMN committed_transfer_token TEXT')
   sql.exec('CREATE TABLE IF NOT EXISTS place_lookup_rates(actor TEXT PRIMARY KEY, window_start INTEGER NOT NULL, count INTEGER NOT NULL)')
 }
 
@@ -135,8 +136,8 @@ export function directory(sql,request,opts={}){
     if(conflict?.transfer_token!=null)return new Response('Place transfer in progress.',{status:409})
     if(conflict)return new Response('Target already owns a place',{status:409})
     // Tombstone oldOwner so reconnect never resurrects the transferred room.
-    sql.exec("UPDATE places SET status='transferred',transferred_to=?,transfer_token=?,updated_at=?,rev=rev+1 WHERE owner=?",target,token,now,owner)
-    sql.exec("INSERT INTO places(owner,created_at,updated_at,status,rev,deleted_at,name,transferred_to,transfer_token) VALUES(?,?,?,'active',0,NULL,?,NULL,?)",
+    sql.exec("UPDATE places SET status='transferred',transferred_to=?,transfer_token=?,committed_transfer_token=NULL,updated_at=?,rev=rev+1 WHERE owner=?",target,token,now,owner)
+    sql.exec("INSERT INTO places(owner,created_at,updated_at,status,rev,deleted_at,name,transferred_to,transfer_token,committed_transfer_token) VALUES(?,?,?,'active',0,NULL,?,NULL,?,NULL)",
       target,now,now,existing.name??'Side room',token)
     return Response.json({status:'transferred',from:owner,to:target})
   }
@@ -146,10 +147,17 @@ export function directory(sql,request,opts={}){
     if(!address(target)||target===owner)return new Response('Invalid target',{status:400})
     const token=request.headers.get('X-Super-Transfer-Token')
     if(!validTransferToken(token))return new Response('Transfer token mismatch',{status:409})
-    const [oldRow]=sql.exec('SELECT owner,status,transferred_to,transfer_token FROM places WHERE owner=?',owner)
-    if(!oldRow||oldRow.status!=='transferred'||oldRow.transferred_to!==target||!oldRow.transfer_token||oldRow.transfer_token!==token)
+    const [oldRow]=sql.exec('SELECT owner,status,transferred_to,transfer_token,committed_transfer_token FROM places WHERE owner=?',owner)
+    if(!oldRow||oldRow.status!=='transferred'||oldRow.transferred_to!==target)
       return new Response('Transfer token mismatch',{status:409})
-    sql.exec('UPDATE places SET transfer_token=NULL WHERE owner=? AND transfer_token=?',owner,token)
+    if(oldRow.transfer_token===null&&oldRow.committed_transfer_token===token)
+      return Response.json({status:'committed',from:owner,to:target})
+    if(!oldRow.transfer_token||oldRow.transfer_token!==token)
+      return new Response('Transfer token mismatch',{status:409})
+    const [tgtRow]=sql.exec('SELECT transfer_token FROM places WHERE owner=?',target)
+    if(!tgtRow||tgtRow.transfer_token!==token)
+      return new Response('Transfer token mismatch',{status:409})
+    sql.exec('UPDATE places SET transfer_token=NULL,committed_transfer_token=? WHERE owner=? AND transfer_token=?',token,owner,token)
     sql.exec('UPDATE places SET transfer_token=NULL WHERE owner=? AND transfer_token=?',target,token)
     return Response.json({status:'committed',from:owner,to:target})
   }
@@ -168,7 +176,7 @@ export function directory(sql,request,opts={}){
         return new Response('Target room already modified',{status:409})
       sql.exec('DELETE FROM places WHERE owner=?',target)
     }
-    sql.exec("UPDATE places SET status='active',transferred_to=NULL,transfer_token=NULL,updated_at=?,rev=rev+1 WHERE owner=?",now,owner)
+    sql.exec("UPDATE places SET status='active',transferred_to=NULL,transfer_token=NULL,committed_transfer_token=NULL,updated_at=?,rev=rev+1 WHERE owner=?",now,owner)
     return Response.json({status:'rolled_back',from:owner,to:target})
   }
   return DENIED_RESPONSE()

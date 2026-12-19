@@ -634,40 +634,53 @@ export class SuperWorld {
     })
     return !this._rollbackGuard()
   }
-  _pendingTransferCommit(){
-    this.sql.exec('CREATE TABLE IF NOT EXISTS pending_transfer_commit(id INTEGER PRIMARY KEY CHECK(id=1), from_owner TEXT NOT NULL, to_owner TEXT NOT NULL, token TEXT NOT NULL, at INTEGER NOT NULL)')
-    return [...this.sql.exec('SELECT from_owner, to_owner, token, at FROM pending_transfer_commit WHERE id=1')][0]??null
+  _pendingTransferCommitBackoff(attempts){
+    return Math.min(60_000,1000*2**Math.min(Math.max(0,attempts),6))
   }
-  async _flushPendingTransferCommit(){
+  _ensurePendingTransferCommitSchema(){
+    this.sql.exec('CREATE TABLE IF NOT EXISTS pending_transfer_commit(id INTEGER PRIMARY KEY CHECK(id=1), from_owner TEXT NOT NULL, to_owner TEXT NOT NULL, token TEXT NOT NULL, at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0)')
+    const cols=new Set([...this.sql.exec('PRAGMA table_info(pending_transfer_commit)')].map(c=>c.name))
+    if(!cols.has('attempts'))this.sql.exec('ALTER TABLE pending_transfer_commit ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0')
+  }
+  _pendingTransferCommit(){
+    this._ensurePendingTransferCommitSchema()
+    return [...this.sql.exec('SELECT from_owner, to_owner, token, at, attempts FROM pending_transfer_commit WHERE id=1')][0]??null
+  }
+  async _flushPendingTransferCommit({scheduleAlarm=true}={}){
     if(this._pendingCommitFlight)return this._pendingCommitFlight
     const task=(async()=>{
       const row=this._pendingTransferCommit()
       if(!row)return true
-      if(!this.env?.SUPER_WORLD){
-        try{await this.ctx.storage.setAlarm?.(Date.now()+1000)}catch{}
-        return false
+      if(this.env?.SUPER_WORLD){
+        for(let attempt=0;attempt<2;attempt++){
+          try{
+            const hub=this.env.SUPER_WORLD.get(this.env.SUPER_WORLD.idFromName('places-v1'))
+            const commitRes=await hub.fetch(new Request('https://super.internal/transfer/commit',{
+              method:'POST',
+              headers:{
+                'X-Super-Place':row.from_owner,
+                'X-Super-Actor':row.from_owner,
+                'X-Super-Target':row.to_owner,
+                'X-Super-Transfer-Token':row.token,
+              },
+            }))
+            let commitBody=null
+            if((commitRes.headers?.get?.('content-type')??'').toLowerCase().includes('application/json')){
+              try{commitBody=await commitRes.json()}catch{}
+            }
+            if(commitRes.status===200&&commitBody?.status==='committed'&&commitBody?.from===row.from_owner&&commitBody?.to===row.to_owner){
+              this.sql.exec('DELETE FROM pending_transfer_commit WHERE id=1 AND token=?',row.token)
+              return true
+            }
+          }catch{}
+        }
       }
-      const hub=this.env.SUPER_WORLD.get(this.env.SUPER_WORLD.idFromName('places-v1'))
-      for(let attempt=0;attempt<2;attempt++){
-        try{
-          const commitRes=await hub.fetch(new Request('https://super.internal/transfer/commit',{
-            method:'POST',
-            headers:{
-              'X-Super-Place':row.from_owner,
-              'X-Super-Actor':row.from_owner,
-              'X-Super-Target':row.to_owner,
-              'X-Super-Transfer-Token':row.token,
-            },
-          }))
-          let commitBody=null
-          try{commitBody=await commitRes.json()}catch{}
-          if(commitRes.status===200&&commitBody?.status==='committed'&&commitBody?.from===row.from_owner&&commitBody?.to===row.to_owner){
-            this.sql.exec('DELETE FROM pending_transfer_commit WHERE id=1 AND token=?',row.token)
-            return true
-          }
-        }catch{}
+      this.sql.exec('UPDATE pending_transfer_commit SET attempts=attempts+1 WHERE id=1 AND token=?',row.token)
+      const [updated]=this.sql.exec('SELECT attempts FROM pending_transfer_commit WHERE id=1 AND token=?',row.token)
+      if(scheduleAlarm&&updated){
+        const delayMs=this._pendingTransferCommitBackoff(Math.max(0,updated.attempts-1))
+        try{await this.ctx.storage.setAlarm?.(Date.now()+delayMs)}catch{}
       }
-      try{await this.ctx.storage.setAlarm?.(Date.now()+1000)}catch{}
       return false
     })()
     this._pendingCommitFlight=task
@@ -817,7 +830,7 @@ export class SuperWorld {
   }
   async alarm() {
     this.flushPoses()
-    await this._flushPendingTransferCommit()
+    await this._flushPendingTransferCommit({scheduleAlarm:false})
     const now=Date.now()
     for(const ws of this.ctx.getWebSockets()) {
       const a=ws.deserializeAttachment()
@@ -826,11 +839,13 @@ export class SuperWorld {
     }
     const due=this.postcards.expire(now)
     const shopDue=this.shop.expire(now)
+    const pending=this._pendingTransferCommit()
+    const pendingDue=pending?now+this._pendingTransferCommitBackoff(Math.max(0,pending.attempts-1)):Infinity
     const next=Math.min(
       due??Infinity,
       this.safety.expire(now)??Infinity,
       shopDue??Infinity,
-      this._pendingTransferCommit()?now+1000:Infinity,
+      pendingDue,
       this.ctx.getWebSockets().length?now+30000:Infinity
     )
     if(Number.isFinite(next))try{await this.ctx.storage.setAlarm?.(next)}catch{}
@@ -1148,6 +1163,7 @@ export class SuperWorld {
       let finalizeFailed=false
       if(destRolledBack&&hubCleared&&transferToken){
         let finalized=false
+        let retryCanBeAbsent=false
         const dest=this.env.SUPER_WORLD.get(this.env.SUPER_WORLD.idFromName('place-v1:'+m.nextOwner))
         for(let attempt=0;attempt<2;attempt++){
           try{
@@ -1160,13 +1176,18 @@ export class SuperWorld {
               },
             }))
             let finBody=null
-            try{finBody=await finRes.json()}catch{}
+            if((finRes.headers?.get?.('content-type')??'').toLowerCase().includes('application/json')){
+              try{finBody=await finRes.json()}catch{}
+            }
             if((finRes.status===200&&finBody?.status==='finalized'&&finBody?.owner===m.nextOwner)||
-              (attempt>0&&finRes.status===404&&finBody?.status==='absent'&&finBody?.owner===m.nextOwner)){
+              (attempt>0&&retryCanBeAbsent&&finRes.status===404&&finBody?.status==='absent'&&finBody?.owner===m.nextOwner)){
               finalized=true
               break
             }
-          }catch{}
+            if(attempt===0&&finRes.status>=500)retryCanBeAbsent=true
+          }catch{
+            if(attempt===0)retryCanBeAbsent=true
+          }
         }
         finalizeFailed=!finalized
       }
@@ -1256,7 +1277,8 @@ export class SuperWorld {
     }
 
     this.flushPoses()
-    if(ws.readyState!==1||ws.deserializeAttachment().player?.id!==a.user){
+    const liveAfter=ws.deserializeAttachment()
+    if(ws.readyState!==1||!liveAfter||liveAfter.denied||liveAfter.player?.id!==a.user){
       if(dirTransferred)await rollbackTransfer()
       return
     }
@@ -1278,8 +1300,8 @@ export class SuperWorld {
         if(res.next){
           this.record(a.user,'place',{op:m.op,rev:res.next.rev})
           if(res.next.status==='transferred'&&dirTransferred&&transferToken&&this.env?.SUPER_WORLD){
-            this.sql.exec('CREATE TABLE IF NOT EXISTS pending_transfer_commit(id INTEGER PRIMARY KEY CHECK(id=1), from_owner TEXT NOT NULL, to_owner TEXT NOT NULL, token TEXT NOT NULL, at INTEGER NOT NULL)')
-            this.sql.exec('INSERT OR REPLACE INTO pending_transfer_commit(id,from_owner,to_owner,token,at) VALUES(1,?,?,?,?)',a.place,m.nextOwner,transferToken,Date.now())
+            this._ensurePendingTransferCommitSchema()
+            this.sql.exec('INSERT OR REPLACE INTO pending_transfer_commit(id,from_owner,to_owner,token,at,attempts) VALUES(1,?,?,?,?,0)',a.place,m.nextOwner,transferToken,Date.now())
           }
         }
         return res
@@ -1303,15 +1325,16 @@ export class SuperWorld {
       (m.op==='setPassword'||m.op==='clearPassword'||pwChanged)?'password_changed':'Place unavailable'
     const removed=[]
     for(const peer of this.others(ws)){
-      const member=peer.deserializeAttachment()
-      if(!member.player)continue
+      let member
+      try{member=peer.deserializeAttachment()}catch{continue}
+      if(!member?.player)continue
       const rf=remoteFriendMap?remoteFriendMap.get(member.user)??false:null
       const re=remoteEntMap?remoteEntMap.get(member.user)??{coins:0,achievements:{},titles:{}}:null
       const ent={...this._entitlementContext(next.owner,Date.now(),rf,re),pwEpoch:member.pwEpoch??0}
       if(permits(next,member.user,member.ticket,ent))continue
       // Remove authority first. Never depend on a delayed close handshake to
       // hide new chat, personal inboxes, movement or fixture updates.
-      peer.serializeAttachment({denied:true,tokens:0,at:Date.now()})
+      try{peer.serializeAttachment({denied:true,tokens:0,at:Date.now()})}catch{ /* peer closing */ }
       removed.push(member.player)
       try {peer.close(4004,reason)} catch { /* already closed */ }
     }
@@ -1321,7 +1344,7 @@ export class SuperWorld {
     }
     this.publish({type:'place',place:visible(next,null)},ws)
     if(next.status==='transferred'){
-      ws.serializeAttachment({denied:true,tokens:0,at:Date.now()})
+      try{ws.serializeAttachment({denied:true,tokens:0,at:Date.now()})}catch{ /* socket closing */ }
       let committed=true
       if(dirTransferred&&transferToken&&this.env?.SUPER_WORLD){
         committed=await this._flushPendingTransferCommit()
@@ -1395,6 +1418,7 @@ export class SuperWorld {
           this.flushPoses()
           const postReg=ws.deserializeAttachment()
           if(ws.readyState!==1||!postReg||postReg.player||postReg.denied)return
+          if(expired(postReg,Date.now()))return ws.close(4003,'Renew session')
           if(this._rollbackGuard()){
             if(m.reasons===1)send(ws,{type:'denied',reason:'place_rollback'})
             return ws.close(4004,'place_rollback')
