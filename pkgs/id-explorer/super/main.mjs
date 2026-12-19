@@ -974,6 +974,7 @@ if (HAS_DOM) {
       api.validating()?1:0,
       Math.round(player.x),Math.round(player.y),Math.round(player.jump||0),player.emote,player.game,
       Math.round((player.drunk||0)*100),
+      player.color??'',player.hue??'',player.palette??'',
       atmo?.night?.()?1:0,
       atmo?.stage?.()?.style??'',
       skySig,
@@ -1229,7 +1230,7 @@ if (HAS_DOM) {
     }
     session=journal(api)
     api.skin=skin(api);if(api.skin&&!api.skin.overrides)api.skin.overrides={};api.palette=api.skin.palette
-    sprites=art(api);api.cabinet=sprites.cabinet;api.avatar=sprites.avatar
+    sprites=art(api,wake);api.cabinet=sprites.cabinet;api.avatar=sprites.avatar
     hotel=floor(api);api.objects=hotel.objects;api.room=hotel.room
     for(const o of hotel.objects)if(api.skin.labels[o.kind])o.label=api.skin.labels[o.kind]
     tube=warehouse(api);atmo=atmosphere(api);travel=movement(player,api)

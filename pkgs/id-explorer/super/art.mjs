@@ -88,7 +88,7 @@ function fallback(c,n,primary,trim,t,outline=ink) {
   } else glint(c,-9,-37,trim)
 }
 
-export function art(api) {
+export function art(api,onReady) {
   const neon=api.skin?.neon?.length?api.skin.neon:defaultNeon
   const overrides=api.skin?.overrides&&typeof api.skin.overrides==='object'?api.skin.overrides:{}
   const coatOverride=typeof overrides.coat==='string'&&overrides.coat?overrides.coat:null
@@ -118,20 +118,26 @@ export function art(api) {
       const nextRetries=failed?retries+1:retries
       const ready=!!head || (!failed && !!profiles) || nextRetries>=5
       sprite={head,n,primary,trim,ready,retries:nextRetries,nextRetryAt:failed?now+1000:0}
-      if(head && typeof head==='object' && 'onerror' in head) {
+      if(portraits.size>=192) portraits.delete(portraits.keys().next().value)
+      portraits.set(key,sprite)
+      if(head && typeof head==='object' && ('onerror' in head || 'onload' in head)) {
         const ref=sprite
-        let handled=false
-        head.onerror=()=>{
-          if(handled || ref.head!==head) return
-          handled=true
+        let settled=false
+        if('onerror' in head) head.onerror=()=>{
+          if(settled || ref.head!==head || portraits.get(key)!==ref) return
+          settled=true
           ref.head=null
           ref.retries+=1
           ref.ready=ref.retries>=5
           ref.nextRetryAt=Date.now()+1000
         }
+        if('onload' in head) head.onload=()=>{
+          if(settled || ref.head!==head || portraits.get(key)!==ref) return
+          settled=true
+          const notify=typeof onReady==='function'?onReady:api?.wake
+          if(typeof notify==='function') notify()
+        }
       }
-      if(portraits.size>=192) portraits.delete(portraits.keys().next().value)
-      portraits.set(key,sprite)
     }
     const {head,n}=sprite
     const syncState=p.syncState??'live', isStale=syncState!=='live'

@@ -359,4 +359,95 @@ test('HUD insets, chat timestamps, reduced-motion badge & Warehouse ball gate or
   assert.match(mainSrc,/\n\s*atmo\.draw\(\.\.\.scene\)/)
   assert.match(mainSrc,/if\(y\+h\/2>=220\)atmo\.effects\(\.\.\.scene\)/)
   assert.match(mainSrc,/p\.hue\?\?'',p\.palette\?\?''/)
+  assert.match(mainSrc,/player\.color\?\?'',player\.hue\?\?'',player\.palette\?\?''/)
+})
+
+test('faceImage onload wake oracle • falls back while decoding, wakes once on load (2nd arg & api.wake), ignores duplicate/stale/evicted/replaced & load/error races',t=>{
+  let clock=1000
+  const images=[]
+  t.mock.method(Date,'now',()=>clock)
+  const descriptors=['DOMParser','XMLSerializer','Image'].map(k=>[k,Object.getOwnPropertyDescriptor(globalThis,k)])
+  t.after(()=>{for(const [k,d] of descriptors){if(d)Object.defineProperty(globalThis,k,d);else delete globalThis[k]}})
+  globalThis.DOMParser=class{
+    parseFromString(){
+      return {documentElement:{
+        querySelector:()=>({previousElementSibling:{localName:'g',hasAttribute:()=>true}}),
+        replaceChildren(){},setAttribute(){},
+      }}
+    }
+  }
+  globalThis.XMLSerializer=class{serializeToString(){return '<svg></svg>'}}
+  globalThis.Image=class{complete=false;naturalWidth=0;src='';onerror=null;onload=null;constructor(){images.push(this)}}
+  const profiles={
+    decodePortrait:()=>null,
+    portraitFor:()=>({}),
+    portraitSVG:()=>'<svg></svg>',
+  }
+  // 1) Explicit onReady callback (2nd arg): fallback until onload, wakes once, ignores duplicates & late onerror.
+  let wakes=0,drawn=0
+  const {avatar}=art({player:{id:'me'},profiles,online:()=>true},()=>{wakes++})
+  const make=()=>recorder({drawImage:()=>drawn++})
+  avatar(make().c,{id:'u-load',hue:40,palette:'soft',x:0,y:0})
+  assert.equal(images.length,1)
+  assert.equal(drawn,0,'incomplete Image must paint fallback instead of drawImage')
+  assert.equal(wakes,0)
+  const first=images[0]
+  first.complete=true;first.naturalWidth=96
+  first.onload()
+  assert.equal(wakes,1,'head.onload must wake scheduler once')
+  first.onload()
+  assert.equal(wakes,1,'duplicate head.onload must be ignored')
+  avatar(make().c,{id:'u-load',hue:40,palette:'soft',x:0,y:0})
+  assert.equal(drawn,1,'subsequent repaint after onload must drawImage')
+  // Late onerror after onload must not evict head or trigger retries after cooldown.
+  first.onerror()
+  clock+=2000
+  avatar(make().c,{id:'u-load',hue:40,palette:'soft',x:0,y:0})
+  assert.equal(images.length,1,'late onerror after onload must be ignored')
+  assert.equal(drawn,2)
+
+  // 2) onerror followed by late onload must NOT invoke onReady; retry replacement invalidates old head.
+  avatar(make().c,{id:'u-race',hue:40,palette:'soft',x:0,y:0})
+  const raced=images[1]
+  raced.onerror()
+  raced.complete=true;raced.naturalWidth=96
+  raced.onload()
+  assert.equal(wakes,1,'late onload after onerror must not wake scheduler')
+  clock+=1500
+  avatar(make().c,{id:'u-race',hue:40,palette:'soft',x:0,y:0})
+  const retried=images[2]
+  assert.notEqual(retried,raced)
+  raced.onload()
+  assert.equal(wakes,1,'replaced Image onload must not wake scheduler')
+  retried.complete=true;retried.naturalWidth=96
+  retried.onload()
+  assert.equal(wakes,2,'active retried Image onload must wake scheduler once')
+
+  // 3) Evicted (and same-key replaced) Image with settled===false firing onload later must NOT invoke onReady.
+  avatar(make().c,{id:'u-evict',hue:10,palette:'soft',x:0,y:0})
+  const evicted=images[3]
+  for(let i=0;i<192;i++) avatar(make().c,{id:'filler-'+i,x:0,y:0})
+  evicted.complete=true;evicted.naturalWidth=96
+  evicted.onload()
+  assert.equal(wakes,2,'evicted Image onload must not wake scheduler')
+  const beforeRecreate=images.length
+  avatar(make().c,{id:'u-evict',hue:10,palette:'soft',x:0,y:0})
+  const recreated=images[beforeRecreate]
+  assert.notEqual(recreated,evicted)
+  evicted.onload()
+  assert.equal(wakes,2,'old same-key Image onload must not wake scheduler')
+  recreated.complete=true;recreated.naturalWidth=96
+  recreated.onload()
+  assert.equal(wakes,3,'new active same-key Image onload must wake scheduler once')
+
+  // 4) Backward-compatible 1-arg api.wake fallback.
+  let apiWakes=0
+  const before=images.length
+  const compat=art({player:{id:'me'},profiles,online:()=>true,wake:()=>{apiWakes++}})
+  compat.avatar(make().c,{id:'u-compat',hue:90,palette:'bold',x:0,y:0})
+  const compatImg=images[before]
+  compatImg.complete=true;compatImg.naturalWidth=96
+  compatImg.onload()
+  compatImg.onload()
+  assert.equal(apiWakes,1,'1-arg art({wake}) must wake once on head.onload')
 })
