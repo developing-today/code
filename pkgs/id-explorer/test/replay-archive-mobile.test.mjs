@@ -6,14 +6,20 @@ import { join } from "node:path";
 import test from "node:test";
 import { build } from "esbuild";
 import { WebWasmApp, computeWasmSha256 } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
-import { RunSession } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
+import { RunSession, canonicalRunJson, sha256HexSync } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
 import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
 import { cdpConnect, chromePath, launchChrome } from "./replay-browser.mjs";
 
 test("Oracle: mobile Chromium replays an archived binary with a broken current build, steps, detects missing and corrupt IDs",
   { skip: !chromePath, timeout: 60000 }, async t => {
     const stage = mkdtempSync(join(tmpdir(), "replay-phone-"));
-    t.after(() => rmSync(stage, { recursive: true, force: true }));
+    let browser, page, chrome, server;
+    t.after(async () => {
+      page?.close(); browser?.close();
+      await chrome?.close();
+      server?.close();
+      rmSync(stage, { recursive: true, force: true });
+    });
     const files = new Map();
     const requests = [];
     const bytes = process.env.REPLAY_OLD_WASM ? readFileSync(process.env.REPLAY_OLD_WASM) : buildSyntheticRocWasmBytes();
@@ -24,6 +30,25 @@ test("Oracle: mobile Chromium replays an archived binary with a broken current b
     run.input("a");
     run.end();
     const bundle = run.exportBundle();
+    const algorithm = "Ed25519";
+    const keys = await crypto.subtle.generateKey(algorithm, true, ["sign", "verify"]);
+    const rawKey = await crypto.subtle.exportKey("raw", keys.publicKey);
+    const publicKey = Buffer.from(rawKey).toString("hex");
+    const keyId = sha256HexSync(rawKey);
+    const issuer = "https://id-launchpad.developing-today.workers.dev";
+    const revision = "a".repeat(40);
+    const details = {
+      format: "id.run.receipt/v1", issuer, runId: bundle.header.runId, appId: bundle.header.appId,
+      mode: "replay", receivedAt: bundle.frames.at(-1).nowMs, revision, abi: "id.roc-web-wasm/v1",
+      buildSha256: digest, validatorSha256: digest,
+      evidenceSha256: sha256HexSync(canonicalRunJson({ header: bundle.header, frames: bundle.frames })),
+    };
+    const signed = { ...details, resultId: sha256HexSync(canonicalRunJson(details)) };
+    const sig = await crypto.subtle.sign(algorithm, keys.privateKey,
+      new TextEncoder().encode("id.run.receipt/v1\n" + canonicalRunJson(signed)));
+    bundle.summary.receipt = { ...signed, signature: { algorithm, keyId, signature: Buffer.from(sig).toString("hex") } };
+    files.set("/.well-known/id-run-keys.json", JSON.stringify({ issuer, keys: [{ algorithm, publicKey, keyId }] }));
+    files.set("/try/player/club/score-proof.mjs", readFileSync("player/club/score-proof.mjs"));
     const archive = "/try/validators/v1/sha256/";
     files.set(archive + digest + ".wasm", bytes);
     files.set(archive + "1".repeat(64) + ".wasm", bytes);
@@ -41,12 +66,13 @@ test("Oracle: mobile Chromium replays an archived binary with a broken current b
       files.set("/try/player/" + file, readFileSync(src));
     }
     for (const file of ["replay.css", "replay-viewer.mjs"]) files.set("/try/player/" + file, readFileSync("player/" + file));
-    for (const file of ["player/replay-worker.mjs", "player/club/app-services.mjs", "community/target.mjs"]) {
+    for (const file of ["player/replay-worker.mjs", "player/club/app-services.mjs", "player/club/score-proof.mjs", "community/target.mjs"]) {
       cpSync(file, join(stage, file));
     }
     const built = await build({ entryPoints: [join(player, "replay-worker.mjs")], bundle: true, format: "esm", write: false });
-    files.set("/try/player/replay-worker.mjs", built.outputFiles[0].contents);
-    const server = createServer((req, res) => {
+    const archivedWorker = "/try/validators/v1/release/" + revision + "/player/replay-worker.mjs";
+    files.set(archivedWorker, built.outputFiles[0].contents);
+    server = createServer((req, res) => {
       requests.push(req.url);
       if (!files.has(req.url)) return res.writeHead(404).end();
       const mime = req.url === "/" ? "text/html" : req.url.endsWith(".mjs") ? "text/javascript" :
@@ -58,13 +84,7 @@ test("Oracle: mobile Chromium replays an archived binary with a broken current b
       res.end(files.get(req.url));
     });
     await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
-    const chrome = launchChrome(join(stage, "profile"));
-    let browser, page;
-    t.after(async () => {
-      page?.close(); browser?.close();
-      await chrome.close();
-      server.close();
-    });
+    chrome = launchChrome(join(stage, "profile"));
     const ws = await chrome.ready;
     browser = await cdpConnect(ws);
     const { targetInfos } = await browser.call("Target.getTargets");
@@ -88,6 +108,8 @@ test("Oracle: mobile Chromium replays an archived binary with a broken current b
     }
     await waitStatus(/^Verified/);
     assert.ok(requests.includes(archive + digest + ".wasm"));
+    assert.ok(requests.includes(archivedWorker));
+    assert.ok(!requests.includes("/try/player/replay-worker.mjs"));
     assert.ok(!requests.includes("/try/player/apps/bricks-web.wasm"));
     assert.ok(await evaluate('document.querySelector("#replay-stage").textContent.length > 0'));
     assert.ok(await evaluate('document.querySelector("#replay-validator").getBoundingClientRect().right <= innerWidth'));
