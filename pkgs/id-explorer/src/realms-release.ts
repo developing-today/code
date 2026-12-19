@@ -25,15 +25,19 @@ const modules = new Map<string, WebAssembly.Module>([
 
 function withVerification(state: DurableObjectState, env: ConstructorParameters<typeof Catalog>[1]) {
   if (state.id.toString() !== env.STORE.idFromName("catalog").toString()) return env;
-  const validators = Object.fromEntries([...modules].map(([appId, module]) => {
-    const hash = catalog.find(entry => entry.id === appId)?.wasmSha256;
-    if (!hash || !/^[0-9a-f]{64}$/.test(hash)) throw Error("Missing validator for " + appId);
-    return [appId, { module, buildSha256: hash, validatorSha256: hash,
-      revision: env.VERSION, abi: "id.roc-web-wasm/v1" }];
-  }));
+  const validators = Object.fromEntries(
+    [...modules].map(([appId, module]) => {
+      const hash = catalog.find((entry) => entry.id === appId)?.wasmSha256;
+      if (!hash || !/^[0-9a-f]{64}$/.test(hash)) throw Error("Missing validator for " + appId);
+      return [
+        appId,
+        { module, buildSha256: hash, validatorSha256: hash, revision: env.VERSION, abi: "id.roc-web-wasm/v1" },
+      ];
+    }),
+  );
   return {
     ...env,
-    ...runServices(state.storage, env.PACKAGES, "https://id-launchpad.developing-today.workers.dev"),
+    RUN_SERVICES: runServices(state.storage, env.PACKAGES, env.RUN_ISSUER_ORIGIN),
     RUN_VALIDATORS: validators,
   };
 }

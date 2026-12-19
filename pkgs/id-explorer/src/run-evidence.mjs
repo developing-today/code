@@ -1,5 +1,6 @@
 // The release injects this capability into the catalog actor only. There
 // is no network signing route. WebCrypto and DO storage are the trust root.
+import { matchesRunIssuer } from "../player/club/score-proof.mjs";
 const encoder = new TextEncoder();
 const utf8 = s => encoder.encode(s);
 const hex = bytes => Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, "0")).join("");
@@ -12,11 +13,14 @@ const prefix = "replay-objects/v1/";
 export const evidencePath = "/try/" + prefix;
 export const keysPath = "/.well-known/id-run-keys.json";
 const algorithm = "Ed25519";
-const keySlot = "id.run.signer/v1";
+// Preserve the original deployment's durable key. An origin change must
+// never carry the previous issuer's authority over signed replay objects.
+const legacyIssuer = "https://id-launchpad.developing-today.workers.dev";
 const noStore = { "cache-control": "private, no-store", "x-content-type-options": "nosniff" };
 const fail = status => new Response(null, { status, headers: noStore });
 
-async function openKey(storage) {
+async function openKey(storage, issuer) {
+  const keySlot = issuer === legacyIssuer ? "id.run.signer/v1" : "id.run.signer/v1/" + issuer;
   let saved = await storage.get(keySlot);
   if (!saved) {
     const pair = await crypto.subtle.generateKey(algorithm, true, ["sign", "verify"]);
@@ -55,9 +59,15 @@ function base64(bytes) {
   return btoa(parts.join(""));
 }
 
+// The catalog can serve several aliases. Only the configured origin gets
+// signing, local proof verification and access to the issuer key endpoint.
+export function runEnvironment({ RUN_SERVICES, ...env }, origin) {
+  return matchesRunIssuer(RUN_SERVICES?.RUN_ISSUER, origin) ? { ...env, ...RUN_SERVICES } : env;
+}
+
 export function runServices(storage, bucket, issuer) {
   let pending;
-  const signer = () => pending ??= openKey(storage).catch(e => { pending = undefined; throw e; });
+  const signer = () => pending ??= openKey(storage, issuer).catch(e => { pending = undefined; throw e; });
   return {
     RUN_ISSUER: issuer,
     async runKey() { return (await signer()).key; },

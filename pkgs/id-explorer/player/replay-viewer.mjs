@@ -615,13 +615,15 @@ async function readGraphPack(root, signal) {
   return loadPack(root, true, (url, init) => fetch(url, { ...init, signal }));
 }
 
+const proofModulePath = "/try/player/club/score-proof.mjs";
 async function replayKeys(signal) {
   const res = await fetch("/.well-known/id-run-keys.json", {
     mode: "same-origin", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", signal,
   });
   if (!res.ok) throw Error("Receipt key unavailable.");
   const keys = await res.json();
-  if (keys.issuer !== "https://id-launchpad.developing-today.workers.dev") throw Error("Unsupported issuer.");
+  const { matchesRunIssuer } = await import(proofModulePath);
+  if (!matchesRunIssuer(keys?.issuer, globalThis.location?.origin)) throw Error("Unsupported issuer.");
   return keys;
 }
 
@@ -726,8 +728,7 @@ export async function replayReceiptStatus(bundle, deps, signal) {
       receipt.evidenceSha256 !== sha256HexSync(canonicalRunJson({ header, frames }))) {
     throw Error("Receipt does not match this replay.");
   }
-  const modulePath = "/try/player/club/score-proof.mjs";
-  const { verifyScoreReceipt } = await import(modulePath);
+  const { verifyScoreReceipt } = await import(proofModulePath);
   if (!await verifyScoreReceipt(receipt, await replayKeys(signal), canonicalRunJson)) {
     throw Error("Invalid receipt signature or unknown key.");
   }

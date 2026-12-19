@@ -35,7 +35,19 @@ test("Oracle: mobile Chromium replays an archived binary with a broken current b
     const rawKey = await crypto.subtle.exportKey("raw", keys.publicKey);
     const publicKey = Buffer.from(rawKey).toString("hex");
     const keyId = sha256HexSync(rawKey);
-    const issuer = "https://id-launchpad.developing-today.workers.dev";
+    server = createServer((req, res) => {
+      requests.push(req.url);
+      if (!files.has(req.url)) return res.writeHead(404).end();
+      const mime = req.url === "/" ? "text/html" : req.url.endsWith(".mjs") ? "text/javascript" :
+        req.url.endsWith(".css") ? "text/css" : req.url.endsWith(".wasm") ? "application/wasm" : "application/json";
+      res.writeHead(200, { "Content-Type": mime,
+        "Content-Security-Policy": req.url.endsWith("worker.mjs") ?
+          "default-src 'none'; script-src 'wasm-unsafe-eval'; connect-src 'none'; worker-src 'none'" :
+          "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'" });
+      res.end(files.get(req.url));
+    });
+    await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+    const issuer = "http://127.0.0.1:" + server.address().port;
     const revision = "a".repeat(40);
     const details = {
       format: "id.run.receipt/v1", issuer, runId: bundle.header.runId, appId: bundle.header.appId,
@@ -72,18 +84,6 @@ test("Oracle: mobile Chromium replays an archived binary with a broken current b
     const built = await build({ entryPoints: [join(player, "replay-worker.mjs")], bundle: true, format: "esm", write: false });
     const archivedWorker = "/try/validators/v1/release/" + revision + "/player/replay-worker.mjs";
     files.set(archivedWorker, built.outputFiles[0].contents);
-    server = createServer((req, res) => {
-      requests.push(req.url);
-      if (!files.has(req.url)) return res.writeHead(404).end();
-      const mime = req.url === "/" ? "text/html" : req.url.endsWith(".mjs") ? "text/javascript" :
-        req.url.endsWith(".css") ? "text/css" : req.url.endsWith(".wasm") ? "application/wasm" : "application/json";
-      res.writeHead(200, { "Content-Type": mime,
-        "Content-Security-Policy": req.url.endsWith("worker.mjs") ?
-          "default-src 'none'; script-src 'wasm-unsafe-eval'; connect-src 'none'; worker-src 'none'" :
-          "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'" });
-      res.end(files.get(req.url));
-    });
-    await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
     chrome = launchChrome(join(stage, "profile"));
     const ws = await chrome.ready;
     browser = await cdpConnect(ws);
@@ -91,7 +91,7 @@ test("Oracle: mobile Chromium replays an archived binary with a broken current b
     const tab = targetInfos.find(target => target.type === "page");
     page = await cdpConnect(ws.replace(/\/devtools\/browser\/.*$/, "/devtools/page/" + tab.targetId));
     await page.call("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
-    await page.call("Page.navigate", { url: "http://127.0.0.1:" + server.address().port + "/" });
+    await page.call("Page.navigate", { url: issuer + "/" });
     async function evaluate(expression) {
       const { result, exceptionDetails } = await page.call("Runtime.evaluate", { expression, returnByValue: true });
       assert.ok(!exceptionDetails, JSON.stringify(exceptionDetails));

@@ -115,6 +115,19 @@ export function publicLiveFrame(header,raw,index) {
   return frame;
 }
 
+// The operator binding and browser location must each name the exact
+// origin. Allow HTTP only for local development, including test servers.
+export function matchesRunIssuer(issuer, origin) {
+  if (typeof issuer !== "string" || issuer !== origin) return false;
+  try {
+    const url = new URL(issuer);
+    return url.origin === issuer && (url.protocol === "https:" ||
+      url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname));
+  } catch {
+    return false;
+  }
+}
+
 // Use the host's id.run/v1 serializer for both identity and signing. Keys
 // come from the active site's HTTPS endpoint, never from a result or peer.
 const bytes = text => new TextEncoder().encode(text);
@@ -126,7 +139,7 @@ async function digest(data) {
 export async function verifyScoreReceipt(receipt, keyset, canonicalRunJson) {
   try {
     const {signature,...signed}=receipt, {resultId,...result}=signed;
-    if (signed.format!=="id.run.receipt/v1" || signed.issuer!=="https://id-launchpad.developing-today.workers.dev" || signed.issuer!==keyset.issuer ||
+    if (signed.format!=="id.run.receipt/v1" || !matchesRunIssuer(signed.issuer,globalThis.location?.origin) || signed.issuer!==keyset.issuer ||
         signature.algorithm!=="Ed25519" || !hash(signature.keyId) ||
         typeof signature.signature!=="string" || !/^[a-f0-9]{128}$/.test(signature.signature) ||
         !hash(resultId) || !hash(signed.evidenceSha256)) return false;

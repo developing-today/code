@@ -34,7 +34,7 @@ async function launch(t) {
   const options = { cf: {}, workers: [{
     name: "launchpad", compatibilityDate: "2026-10-01", compatibilityFlags: ["nodejs_compat"],
     modules: [{ type: "ESModule", path: "release.mjs", contents: outputFiles[0].text }, ...wasm],
-    bindings: { VERSION: revision },
+    bindings: { VERSION: revision, RUN_ISSUER_ORIGIN: origin },
     durableObjects: { STORE: { className: "PublicLaunchpad", useSQLite: true } },
     d1Databases: { GRAPH: "graph-test" }, r2Buckets: ["PACKAGES", "GRAPH_BLOBS"],
     serviceBindings: { STARTER: () => new Response("Unavailable", { status: 404 }) },
@@ -105,6 +105,13 @@ async function connect(t, mf, account) {
 test("Release oracle: Chromium publishes a real Bricks loss, authenticates both modes and replays the ranked proof",
   { timeout: 90000 }, async t => {
     const { mf, account } = await launch(t);
+    const keyPath = "/.well-known/id-run-keys.json";
+    const registry = await (await mf.dispatchFetch(origin + keyPath)).json();
+    assert.equal(registry.issuer, origin);
+    const alias = await mf.dispatchFetch("https://alias.test" + keyPath, {
+      headers: { origin, "x-forwarded-host": new URL(origin).host },
+    });
+    assert.equal(alias.status, 503);
     const { page, calls, errors, receipts } = await connect(t, mf, account);
     try {
       await page.evaluate(async hash => {
@@ -151,6 +158,7 @@ test("Release oracle: Chromium publishes a real Bricks loss, authenticates both 
       await rows.getByText(/Replay checked/).waitFor();
       const [offline] = receipts;
       assert.equal(offline.evidenceSha256, sha256HexSync(canonicalRunJson(preview)));
+      assert.equal(offline.issuer, origin);
       assert.equal(offline.mode, "replay");
       assert.equal(offline.score, 50);
       assert.match(offline.objectId, /^[a-f0-9]{64}$/);
@@ -160,6 +168,7 @@ test("Release oracle: Chromium publishes a real Bricks loss, authenticates both 
       await page.evaluate(() => window.finish());
       await page.getByText(/Live witnessed · 50/).waitFor();
       const live = receipts[1];
+      assert.equal(live.issuer, origin);
       assert.equal(live.mode, "live");
       assert.equal(live.playerId, account.actor);
       assert.equal(live.score, 50);
