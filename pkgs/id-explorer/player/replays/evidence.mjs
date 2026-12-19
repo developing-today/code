@@ -33,3 +33,32 @@ export async function openEvidence(selected, key, inspect, fetchById) {
   return { format: run.header.format, header: run.header, frames: run.frames,
     summary: receipt ? { receipt } : {} };
 }
+
+// A peer file can only resolve its links from this selection. Never use a URL
+// embedded in the envelope, including when the second object is missing.
+export async function openPeerFiles(files, publicKey, inspect) {
+  if (!hex64.test(publicKey)) throw Error("Enter a 64-character public key you trust.");
+  if (files.length < 1 || files.length > 2) throw Error("Choose a run and optionally its receipt.");
+  const selected = new Map();
+  let receipt, run;
+  for (const file of files) {
+    if (!file.size || file.size > 4194304) throw Error("Each object must be between 1 byte and 4 MiB.");
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const id = await digest(bytes);
+    const item = { id, bytes };
+    const object = await verifiedEnvelope(item, { publicKey }, inspect);
+    if (object.kind === "receipt") {
+      if (receipt) throw Error("Select only one receipt.");
+      receipt = item;
+    } else {
+      if (run) throw Error("Select only one run.");
+      run = item;
+    }
+    selected.set(id, bytes);
+  }
+  if (!run) throw Error("Choose the run object alongside its receipt.");
+  return openEvidence(receipt || run, { publicKey }, inspect, id => {
+    if (!selected.has(id)) throw Error("This receipt references a different run.");
+    return selected.get(id);
+  });
+}

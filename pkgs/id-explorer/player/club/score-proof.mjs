@@ -137,9 +137,22 @@ async function digest(data) {
   return Array.from(new Uint8Array(sum),byte=>byte.toString(16).padStart(2,"0")).join("");
 }
 export async function verifyScoreReceipt(receipt, keyset, canonicalRunJson) {
+  if (!matchesRunIssuer(receipt?.issuer,globalThis.location?.origin)) return false;
+  return verifyWithRegistry(receipt, keyset, canonicalRunJson);
+}
+
+// For local playback only. A peer's assertion about its origin is not a
+// registry. This function only attributes a receipt to the user's chosen key.
+export async function verifyPeerReceipt(receipt, publicKey, canonicalRunJson) {
+  if (!hash(publicKey) || !matchesRunIssuer(receipt?.issuer,receipt?.issuer)) return false;
+  const key = { algorithm: "Ed25519", publicKey, keyId: await digest(unhex(publicKey)) };
+  return verifyWithRegistry(receipt, { issuer: receipt.issuer, keys: [key] }, canonicalRunJson);
+}
+
+async function verifyWithRegistry(receipt, keyset, canonicalRunJson) {
   try {
     const {signature,...signed}=receipt, {resultId,...result}=signed;
-    if (signed.format!=="id.run.receipt/v1" || !matchesRunIssuer(signed.issuer,globalThis.location?.origin) || signed.issuer!==keyset.issuer ||
+    if (signed.format!=="id.run.receipt/v1" || signed.issuer!==keyset.issuer ||
         signature.algorithm!=="Ed25519" || !hash(signature.keyId) ||
         typeof signature.signature!=="string" || !/^[a-f0-9]{128}$/.test(signature.signature) ||
         !hash(resultId) || !hash(signed.evidenceSha256)) return false;
