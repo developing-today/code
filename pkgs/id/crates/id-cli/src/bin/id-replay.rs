@@ -1,0 +1,304 @@
+//! Opt-in public replay replication. Never opens an ID account or private graph.
+
+use std::{
+    io::{Read, Write},
+    net::SocketAddr,
+    path::{Path, PathBuf},
+};
+
+use anyhow::{Result, ensure};
+use clap::{Args, Parser, Subcommand};
+use id_sync::dht::directory::{self, Directory};
+use id_sync::replay::{self, Evidence, MAX_BYTES, ReplayGraph, Replica, Trust};
+use iroh::{
+    Endpoint, EndpointAddr, EndpointId, RelayUrl, SecretKey, TransportAddr,
+    endpoint::{RelayMode, presets},
+    protocol::Router,
+};
+
+#[derive(Parser)]
+#[command(about = "Exchange public replay evidence. A pinned signature does not verify a score.")]
+struct Cli {
+    /// Directory dedicated to this public replica.
+    #[arg(long)]
+    store: PathBuf,
+    /// Trusted Ed25519 issuer as lowercase hex. Repeat for rotations.
+    #[arg(long)]
+    pin: Vec<String>,
+    /// WARNING: expose quarantined data. Never execute it or use it for scoring.
+    #[arg(long)]
+    include_untrusted: bool,
+    /// Explicit Iroh relay. By default only direct addresses are used.
+    #[arg(long)]
+    relay: Option<RelayUrl>,
+    #[command(subcommand)]
+    action: Action,
+}
+
+#[derive(Args)]
+struct Target {
+    #[arg(long)]
+    peer: EndpointId,
+    #[arg(long)]
+    addr: Option<SocketAddr>,
+}
+
+impl Target {
+    fn address(self, relay: Option<RelayUrl>) -> Result<EndpointAddr> {
+        ensure!(
+            self.addr.is_some() || relay.is_some(),
+            "supply --addr or --relay"
+        );
+        let addrs = self
+            .addr
+            .map(TransportAddr::Ip)
+            .into_iter()
+            .chain(relay.map(TransportAddr::Relay));
+        Ok(EndpointAddr::from_parts(self.peer, addrs))
+    }
+}
+
+#[derive(Subcommand)]
+enum Action {
+    /// Print the public endpoint ID for a private Iroh key without connecting.
+    Identity {
+        #[arg(long)]
+        key_file: PathBuf,
+    },
+    /// Import an already public, canonical JSON envelope into this replica.
+    Import {
+        #[arg(long)]
+        file: PathBuf,
+        /// Confirm this envelope is safe to serve publicly.
+        #[arg(long, required = true)]
+        public: bool,
+    },
+    /// Print one exact local envelope to stdout, diagnostics to stderr.
+    Show {
+        #[arg(long)]
+        id: String,
+    },
+    /// Enumerate a local page of IDs.
+    List {
+        #[arg(long)]
+        after: Option<String>,
+    },
+    /// Explicit HTTPS retrieval. No redirect or fallback.
+    Fetch {
+        #[arg(long)]
+        origin: String,
+        #[arg(long)]
+        id: String,
+    },
+    /// Start a public read service. With no allowlist, deposits are disabled.
+    Serve {
+        /// Private Iroh identity file (hex seed).
+        #[arg(long)]
+        key_file: PathBuf,
+        #[arg(long)]
+        listen: Option<SocketAddr>,
+        #[arg(long)]
+        allow_deposit: Vec<EndpointId>,
+        /// Explicit public replay service, for example replay:arcade. Repeatable.
+        #[arg(long)]
+        advertise: Vec<String>,
+        /// Announce public replay selectors on Mainline. Requires --relay.
+        #[arg(long, requires = "advertise")]
+        dht: bool,
+    },
+    /// Send one public envelope using an authorized endpoint identity.
+    Deposit {
+        #[command(flatten)]
+        target: Target,
+        #[arg(long)]
+        key_file: PathBuf,
+        #[arg(long)]
+        id: String,
+        /// Confirm publication of the selected object to the named peer.
+        #[arg(long, required = true)]
+        public: bool,
+    },
+    /// Fetch one ID or mirror one page. Resume with --after NEXT.
+    Pull {
+        #[command(flatten)]
+        target: Target,
+        #[arg(long, required_unless_present = "mirror", conflicts_with = "mirror")]
+        id: Option<String>,
+        #[arg(long)]
+        mirror: bool,
+        #[arg(long, requires = "mirror")]
+        after: Option<String>,
+    },
+}
+
+fn read_key(path: &Path) -> Result<SecretKey> {
+    let value = std::fs::read_to_string(path)?;
+    ensure!(value.trim().len() == 64, "expected hex Iroh key");
+    Ok(value.trim().parse()?)
+}
+
+fn builder(relay: Option<RelayUrl>) -> Result<iroh::endpoint::Builder> {
+    let builder = Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Disabled);
+    match relay {
+        Some(url) => directory::custom_relay(builder, &url),
+        None => Ok(builder),
+    }
+}
+
+fn report(e: &Evidence) -> Result<()> {
+    if e.trust != Trust::Pinned {
+        eprintln!("WARNING: QUARANTINED evidence. Never execute or score it.");
+    }
+    eprintln!("{}", serde_json::to_string(e)?);
+    Ok(())
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let cli = Cli::parse();
+    let include = cli.include_untrusted;
+    if include {
+        eprintln!("WARNING: untrusted evidence enabled. Do not execute or score it.");
+    }
+    if let Action::Identity { ref key_file } = cli.action {
+        println!("{}", read_key(key_file)?.public());
+        return Ok(());
+    }
+    if let Action::Serve {
+        key_file,
+        listen,
+        allow_deposit,
+        advertise,
+        dht,
+    } = cli.action
+    {
+        ensure!(
+            !dht || cli.relay.is_some(),
+            "Mainline replay discovery requires an explicit --relay"
+        );
+        ensure!(
+            advertise.iter().all(|s| s.starts_with("replay:")),
+            "only replay: selectors may be advertised"
+        );
+        let services = (!advertise.is_empty())
+            .then(|| Directory::new(advertise))
+            .transpose()?;
+        let key = read_key(&key_file)?;
+        let mut builder = builder(cli.relay.clone())?.secret_key(key.clone());
+        if let Some(addr) = listen {
+            builder = builder.clear_ip_transports().bind_addr(addr)?;
+        }
+        let replica = Replica::open(&cli.store, &cli.pin, &allow_deposit)?;
+        let endpoint = builder.bind().await?;
+        let router_builder = Router::builder(endpoint.clone()).accept(replay::ALPN, replica);
+        let (router_builder, _announcements) = match services {
+            Some(services) => services.attach(router_builder, &key, dht).await?,
+            None => (router_builder, directory::Announcements::default()),
+        };
+        let router = router_builder.spawn();
+        if cli.relay.is_some() {
+            id_core::connectivity::await_home_relay(
+                &endpoint,
+                id_core::connectivity::HOME_RELAY_DEADLINE,
+            )
+            .await?;
+        }
+        println!(
+            "peer={} sockets={:?}",
+            endpoint.id(),
+            endpoint.bound_sockets()
+        );
+        tokio::signal::ctrl_c().await?;
+        router.shutdown().await?;
+        return Ok(());
+    }
+    let graph = ReplayGraph::open(&cli.store, &cli.pin)?;
+    match cli.action {
+        Action::Import { file, public: true } => {
+            let mut bytes = Vec::new();
+            std::fs::File::open(file)?
+                .take(MAX_BYTES as u64 + 1)
+                .read_to_end(&mut bytes)?;
+            let e = graph.put(&bytes, None)?;
+            report(&e)?;
+            println!("{}", e.id);
+        }
+        Action::Show { id } => {
+            let (e, bytes) = graph.get(&id, include)?;
+            report(&e)?;
+            std::io::stdout().write_all(&bytes)?;
+        }
+        Action::List { after } => println!(
+            "{}",
+            serde_json::to_string(&graph.page(after.as_deref(), include)?)?
+        ),
+        Action::Fetch { origin, id } => {
+            report(&replay::fetch_https(&graph, &origin, &id, include).await?)?
+        }
+        Action::Deposit {
+            target,
+            key_file,
+            id,
+            public: true,
+        } => {
+            let peer = target.address(cli.relay.clone())?;
+            let endpoint = builder(cli.relay)?
+                .secret_key(read_key(&key_file)?)
+                .bind()
+                .await?;
+            replay::deposit(&graph, &endpoint, peer, &id, include).await?;
+            println!("{id}");
+        }
+        Action::Pull {
+            target, id, after, ..
+        } => {
+            let peer = target.address(cli.relay.clone())?;
+            let endpoint = builder(cli.relay)?.bind().await?;
+            if let Some(id) = id {
+                report(&replay::pull(&graph, &endpoint, peer, &id, include).await?)?;
+            } else {
+                let step =
+                    replay::mirror_page(&graph, &endpoint, peer, after.as_deref(), include).await?;
+                if step.quarantined > 0 {
+                    eprintln!("WARNING: quarantined evidence retained");
+                }
+                println!("{}", serde_json::to_string(&step)?);
+            }
+        }
+        _ => anyhow::bail!("publication requires explicit consent"),
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Oracle: a deposit or query cannot implicitly opt a server into advertisements.
+    #[test]
+    fn test_public_directory_replay_arguments() {
+        let base = ["id-replay", "--store", "db", "serve", "--key-file", "key"];
+        assert!(Cli::try_parse_from(base.into_iter().chain(["--dht"])).is_err());
+        assert!(
+            Cli::try_parse_from(base.into_iter().chain(["--advertise", "replay:arcade"])).is_ok()
+        );
+    }
+
+    // Oracle: CLI requires publication consent and exactly one replication scope.
+    #[test]
+    fn test_replay_arguments() {
+        let parse = |args: &[&str]| {
+            Cli::try_parse_from(
+                ["id-replay", "--store", "db"]
+                    .into_iter()
+                    .chain(args.iter().copied()),
+            )
+        };
+        assert!(parse(&["import", "--file", "obj"]).is_err());
+        assert!(parse(&["import", "--file", "obj", "--public"]).is_ok());
+        let peer = SecretKey::from_bytes(&[1; 32]).public().to_string();
+        assert!(parse(&["pull", "--peer", &peer]).is_err());
+        assert!(parse(&["pull", "--peer", &peer, "--mirror", "--id", "x"]).is_err());
+        assert!(parse(&["pull", "--peer", &peer, "--mirror"]).is_ok());
+    }
+}
