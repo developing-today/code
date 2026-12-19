@@ -19,8 +19,9 @@
 // NEVER publish by blind completion: publish() hashes every streamed
 // part and aborts the multipart upload before complete() on any size
 // or SHA-256 mismatch. Range reads honor server-side R2 slicing when
-// the bucket returns `range`, and fall back to verified full-object
-// slicing for legacy mocks.
+// the bucket returns `range` (verifying range metadata and exact byte
+// length only, pending Bao outboard sidecars #22901/#23062), and fall
+// back to SHA-256-verified full-object slicing for legacy mocks.
 
 import { FailClosed, type R2BucketLike } from "./routing.ts";
 import { parseContentId } from "./references.ts";
@@ -109,8 +110,8 @@ export const R2_CAPABILITY_MATRIX: AdapterCapabilityMatrix = {
   notes: [
     "Multipart uploads stream fixed-size parts in bounded memory; publish() verifies SHA-256 and size across all streamed parts and calls abort() before complete() on any mismatch.",
     "Staging receipts live in .receipt.json sidecars; unknown-hash streaming uploads stage to tmp_<id> and promote via bounded-memory range copy once finalized.",
-    "Server-side byte-range reads forward R2GetOptions { range: { offset, length } } and verify returned range metadata; legacy mocks fall back to verified full-object slicing.",
-    "Head sizes are advisory; read verifies bytes against the content ID on every serve.",
+    "Server-side byte-range reads forward R2GetOptions { range: { offset, length } } and verify returned range metadata and exact byte length only (cannot verify full-object SHA-256 without reading the whole object, pending Bao outboard sidecars #22901/#23062); full-object reads and legacy non-range fallback reads verify SHA-256 against the content ID.",
+    "Head sizes are advisory; full-object reads and legacy non-range fallback reads verify bytes against the content ID on every serve.",
   ],
 };
 
@@ -248,19 +249,42 @@ async function* iterateByteChunks(source: ReadableStream<Uint8Array> | AsyncIter
   }
 }
 
+function concatChunks(chunks: Uint8Array[], totalLength: number): Uint8Array {
+  if (chunks.length === 1 && chunks[0].length === totalLength) return chunks[0];
+  const out = new Uint8Array(totalLength);
+  let off = 0;
+  for (const c of chunks) {
+    out.set(c, off);
+    off += c.length;
+  }
+  return out;
+}
+
 async function* chunkStreamIntoParts(source: ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>, partSizeBytes: number): AsyncGenerator<Uint8Array> {
-  let acc = new Uint8Array(partSizeBytes);
+  let pending: Uint8Array[] = [];
   let filled = 0;
   for await (const chunk of iterateByteChunks(source)) {
     let off = 0;
     while (off < chunk.length) {
-      const n = Math.min(partSizeBytes - filled, chunk.length - off);
-      acc.set(chunk.subarray(off, off + n), filled);
-      filled += n; off += n;
-      if (filled === partSizeBytes) { yield acc; acc = new Uint8Array(partSizeBytes); filled = 0; }
+      const avail = chunk.length - off;
+      if (filled === 0 && avail >= partSizeBytes) {
+        yield chunk.subarray(off, off + partSizeBytes);
+        off += partSizeBytes;
+        continue;
+      }
+      const n = Math.min(partSizeBytes - filled, avail);
+      // Copy slice so deferred buffers remain valid even if a producer reuses its scratch array.
+      pending.push(chunk.slice(off, off + n));
+      filled += n;
+      off += n;
+      if (filled === partSizeBytes) {
+        yield concatChunks(pending, partSizeBytes);
+        pending = [];
+        filled = 0;
+      }
     }
   }
-  if (filled > 0) yield acc.subarray(0, filled);
+  if (filled > 0) yield concatChunks(pending, filled);
 }
 
 async function readAllBytes(body: ReadableStream): Promise<Uint8Array> {
@@ -281,7 +305,7 @@ async function readCappedBody(body: ReadableStream<Uint8Array>, size: number): P
       if (done) return offset === size ? bytes : null;
       const chunk = toUint8Array(value);
       if (chunk.length > size - offset) {
-        await reader.cancel();
+        await reader.cancel().catch(() => {});
         return null;
       }
       bytes.set(chunk, offset);
@@ -320,6 +344,7 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
     if (opts.capabilityKey.length === 0) {
       throw new FailClosed(500, "object_plane_misconfigured", "capability key must not be empty");
     }
+    // Values below R2_MIN_PART_BYTES (5 MiB) are permitted for unit tests; real R2 rejects non-final parts < 5 MiB.
     const partSizeBytes = opts.partSizeBytes ?? R2_DEFAULT_PART_BYTES;
     if (!Number.isSafeInteger(partSizeBytes) || partSizeBytes <= 0 || partSizeBytes > R2_MAX_PART_BYTES) {
       throw new FailClosed(500, "object_plane_misconfigured", "partSizeBytes must be a positive integer <= R2_MAX_PART_BYTES");
@@ -340,8 +365,12 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
   }
 
   capabilities(): AdapterCapabilityMatrix {
+    const hasMultipart = typeof this.primary.createMultipartUpload === "function";
     return {
       ...R2_CAPABILITY_MATRIX,
+      multipart: hasMultipart
+        ? { supported: true, maxPartBytes: R2_MAX_PART_BYTES, maxParts: this.maxParts }
+        : { supported: false },
       stagingTtlSeconds: this.stagingTtlSeconds,
       notes: [...R2_CAPABILITY_MATRIX.notes],
     };
@@ -360,8 +389,17 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
   }
 
   resumeMultipartUpload(key: string, uploadId: string): R2MultipartUploadLike {
-    const ok = key.startsWith(`staging/${this.partition.jurisdiction}/${this.partition.tier}/`)
-      || key.startsWith(`objects/${this.partition.jurisdiction}/${this.partition.tier}/`);
+    const stagingPrefix = `staging/${this.partition.jurisdiction}/${this.partition.tier}/`;
+    const objectPrefix = `objects/${this.partition.jurisdiction}/${this.partition.tier}/`;
+    const hasUnsafeChars = /[\u0000-\u001f\u007f\\]/.test(key) || key.includes("..") || key.includes("//") || key.endsWith(".receipt.json");
+    let ok = false;
+    if (!hasUnsafeChars && key.startsWith(stagingPrefix)) {
+      const suffix = key.slice(stagingPrefix.length);
+      ok = suffix.length > 0 && !suffix.includes("/") && (STAGING_ID_RE.test(suffix) || TMP_STAGING_ID_RE.test(suffix));
+    } else if (!hasUnsafeChars && key.startsWith(objectPrefix)) {
+      const suffix = key.slice(objectPrefix.length);
+      ok = HEX64_RE.test(suffix);
+    }
     if (!ok) throw new FailClosed(403, "capability_wrong_partition", "multipart key is outside adapter partition");
     if (typeof this.primary.resumeMultipartUpload !== "function") {
       throw new FailClosed(501, "multipart_unsupported", "bucket binding does not support resumeMultipartUpload");
@@ -413,73 +451,114 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
       throw new FailClosed(400, "invalid_expected_size", "expectedSizeBytes must be a non-negative safe integer");
     }
     const stagedAt = opts?.now ?? new Date().toISOString();
+    const expectedSizeBytes = opts?.expectedSizeBytes;
+    const directTarget = opts?.expectedSha256 !== undefined;
     const hasher = new Sha256();
     let totalBytes = 0;
-    const partIter = chunkStreamIntoParts(source, this.partSizeBytes)[Symbol.asyncIterator]();
-    try {
-      const first = await partIter.next();
-      if (first.done) {
-        const sha = hasher.digestHex();
-        this.assertExpectedDigest(sha, 0, opts?.expectedSha256, opts?.expectedSizeBytes);
-        return await this.writeSinglePartStaging(sha, new Uint8Array(0), stagedAt);
-      }
-      const firstPart = first.value;
-      hasher.update(firstPart);
-      totalBytes += firstPart.length;
-      if (opts?.expectedSizeBytes !== undefined && totalBytes > opts.expectedSizeBytes) {
+    let pending: Uint8Array[] = [];
+    let pendingLen = 0;
+    let upload: R2MultipartUploadLike | undefined;
+    let uploadKey = "";
+    let tmpReceipt = "";
+    let wroteTmpReceipt = false;
+    let completedUpload = false;
+    const uploadedParts: R2UploadedPartLike[] = [];
+    let nextPartNumber = 1;
+
+    const assertWithinExpected = (nextLen: number) => {
+      if (expectedSizeBytes !== undefined && nextLen > expectedSizeBytes) {
         throw new FailClosed(409, "staged_checksum_mismatch", "stream exceeded expectedSizeBytes");
       }
-      const second = await partIter.next();
-      if (second.done) {
-        const sha = hasher.digestHex();
-        this.assertExpectedDigest(sha, totalBytes, opts?.expectedSha256, opts?.expectedSizeBytes);
-        return await this.writeSinglePartStaging(sha, firstPart, stagedAt);
+    };
+    const ensureMultipart = async () => {
+      if (upload) return upload;
+      if (this.maxParts < 2) {
+        throw new FailClosed(413, "object_too_large", `stream exceeded maximum multipart count (${this.maxParts})`);
       }
       if (typeof this.primary.createMultipartUpload !== "function") {
         throw new FailClosed(501, "multipart_unsupported", "bucket binding does not support createMultipartUpload for multi-part streaming");
       }
-      const directTarget = opts?.expectedSha256 !== undefined;
-      const targetId = directTarget ? `stg_${opts.expectedSha256 as string}` : `tmp_${this.newId()}`;
-      const uploadKey = stagingKey(this.partition, targetId);
-      const tmpReceipt = receiptKey(this.partition, targetId);
-      if (!directTarget) await this.primary.put(tmpReceipt, new TextEncoder().encode(JSON.stringify({ stagedAt })));
-
-      const upload = await this.primary.createMultipartUpload(uploadKey, { customMetadata: { stagedAt } });
-      const uploadedParts: R2UploadedPartLike[] = [];
-      let completedUpload = false;
-      try {
-        uploadedParts.push(await upload.uploadPart(1, firstPart));
-        let partNumber = 2;
-        let nextChunk: Uint8Array | undefined = second.value;
-        while (nextChunk !== undefined) {
-          if (partNumber > this.maxParts) throw new FailClosed(413, "object_too_large", `stream exceeded maximum multipart count (${this.maxParts})`);
-          hasher.update(nextChunk);
-          totalBytes += nextChunk.length;
-          if (opts?.expectedSizeBytes !== undefined && totalBytes > opts.expectedSizeBytes) {
-            throw new FailClosed(409, "staged_checksum_mismatch", "stream exceeded expectedSizeBytes");
-          }
-          uploadedParts.push(await upload.uploadPart(partNumber++, nextChunk));
-          const nxt = await partIter.next();
-          nextChunk = nxt.done ? undefined : nxt.value;
-        }
-        const sha = hasher.digestHex();
-        this.assertExpectedDigest(sha, totalBytes, opts?.expectedSha256, opts?.expectedSizeBytes);
-        await upload.complete(uploadedParts);
-        completedUpload = true;
-        const finalId = `stg_${sha}`;
-        if (!directTarget) {
-          try { await this.promoteTempStagedToCanonical(uploadKey, finalId, totalBytes, stagedAt); }
-          finally { await this.primary.delete(uploadKey).catch(() => {}); await this.primary.delete(tmpReceipt).catch(() => {}); }
-        }
-        await this.primary.put(receiptKey(this.partition, finalId), new TextEncoder().encode(JSON.stringify({ stagedAt })));
-        return { stagingId: finalId, contentId: sha, sizeBytes: totalBytes, sha256: sha, stagedAt };
-      } catch (err) {
-        if (!completedUpload) await upload.abort().catch(() => {});
-        if (!directTarget) { await this.primary.delete(uploadKey).catch(() => {}); await this.primary.delete(tmpReceipt).catch(() => {}); }
-        throw err;
+      const targetId = directTarget ? `stg_${opts!.expectedSha256 as string}` : `tmp_${this.newId()}`;
+      uploadKey = stagingKey(this.partition, targetId);
+      tmpReceipt = receiptKey(this.partition, targetId);
+      upload = await this.primary.createMultipartUpload(uploadKey, { customMetadata: { stagedAt } });
+      if (!directTarget) {
+        await this.primary.put(tmpReceipt, new TextEncoder().encode(JSON.stringify({ stagedAt })));
+        wroteTmpReceipt = true;
       }
-    } finally {
-      if (typeof partIter.return === "function") await partIter.return(undefined).catch(() => {});
+      return upload;
+    };
+    const flushFullPart = async (part: Uint8Array) => {
+      const mp = await ensureMultipart();
+      if (nextPartNumber > this.maxParts) {
+        throw new FailClosed(413, "object_too_large", `stream exceeded maximum multipart count (${this.maxParts})`);
+      }
+      uploadedParts.push(await mp.uploadPart(nextPartNumber++, part));
+    };
+
+    try {
+      for await (const chunk of iterateByteChunks(source)) {
+        assertWithinExpected(totalBytes + chunk.length);
+        let off = 0;
+        while (off < chunk.length) {
+          // Only flush the full pending part once more bytes are confirmed to follow,
+          // keeping tiny/<=partSizeBytes uploads single-part and peak RAM <= 1 part + 1 chunk.
+          if (pendingLen === this.partSizeBytes) {
+            const part = concatChunks(pending, this.partSizeBytes);
+            pending = [];
+            pendingLen = 0;
+            await flushFullPart(part);
+          }
+          const avail = chunk.length - off;
+          if (pendingLen === 0 && avail > this.partSizeBytes) {
+            const part = chunk.subarray(off, off + this.partSizeBytes);
+            hasher.update(part);
+            totalBytes += part.length;
+            off += part.length;
+            await flushFullPart(part);
+            continue;
+          }
+          const take = Math.min(this.partSizeBytes - pendingLen, avail);
+          const slice = chunk.slice(off, off + take);
+          hasher.update(slice);
+          totalBytes += slice.length;
+          pending.push(slice);
+          pendingLen += slice.length;
+          off += take;
+        }
+      }
+
+      const sha = hasher.digestHex();
+      this.assertExpectedDigest(sha, totalBytes, opts?.expectedSha256, expectedSizeBytes);
+
+      if (!upload) {
+        const single = pendingLen === 0 ? new Uint8Array(0) : concatChunks(pending, pendingLen);
+        return await this.writeSinglePartStaging(sha, single, stagedAt);
+      }
+
+      if (pendingLen > 0) {
+        await flushFullPart(concatChunks(pending, pendingLen));
+        pending = [];
+        pendingLen = 0;
+      }
+
+      await upload.complete(uploadedParts);
+      completedUpload = true;
+      const finalId = `stg_${sha}`;
+      if (!directTarget) {
+        try { await this.promoteTempStagedToCanonical(uploadKey, finalId, totalBytes, stagedAt); }
+        finally {
+          await this.primary.delete(uploadKey).catch(() => {});
+          await this.primary.delete(tmpReceipt).catch(() => {});
+        }
+      }
+      await this.primary.put(receiptKey(this.partition, finalId), new TextEncoder().encode(JSON.stringify({ stagedAt })));
+      return { stagingId: finalId, contentId: sha, sizeBytes: totalBytes, sha256: sha, stagedAt };
+    } catch (err) {
+      if (upload && !completedUpload) await upload.abort().catch(() => {});
+      if (!directTarget && uploadKey) await this.primary.delete(uploadKey).catch(() => {});
+      if (!directTarget && wroteTmpReceipt) await this.primary.delete(tmpReceipt).catch(() => {});
+      throw err;
     }
   }
 
@@ -512,7 +591,11 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
       const firstLen = Math.min(this.partSizeBytes, totalBytes);
       const firstObj = await this.primary.get(tmpKey, { range: { offset: 0, length: firstLen } });
       if (!firstObj) throw new FailClosed(404, "staged_not_found", "temporary staged object disappeared before promotion");
-      if (firstObj.range && matchesExactRange(firstObj.range, 0, firstLen)) {
+      if (firstObj.range !== undefined) {
+        if (!matchesExactRange(firstObj.range, 0, firstLen)) {
+          await cancelBody(firstObj.body);
+          throw new FailClosed(502, "staged_copy_failed", "range read mismatch while promoting temporary staging object");
+        }
         const firstBytes = await readCappedBody(firstObj.body, firstLen);
         if (firstBytes === null) throw new FailClosed(502, "staged_copy_failed", "truncated range while promoting staged object");
         parts.push(await upload.uploadPart(partNumber++, firstBytes));
@@ -529,7 +612,20 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
           offset += len;
         }
       } else {
-        for await (const part of chunkStreamIntoParts(firstObj.body, this.partSizeBytes)) parts.push(await upload.uploadPart(partNumber++, part));
+        let copiedBytes = 0;
+        for await (const part of chunkStreamIntoParts(firstObj.body, this.partSizeBytes)) {
+          if (partNumber > this.maxParts) {
+            throw new FailClosed(413, "object_too_large", `staged object exceeded maximum multipart count (${this.maxParts})`);
+          }
+          copiedBytes += part.length;
+          if (copiedBytes > totalBytes) {
+            throw new FailClosed(502, "staged_copy_failed", "temporary staged object exceeded expected size during promotion");
+          }
+          parts.push(await upload.uploadPart(partNumber++, part));
+        }
+        if (copiedBytes !== totalBytes) {
+          throw new FailClosed(502, "staged_copy_failed", `temporary staged object size ${copiedBytes} disagreed with expected ${totalBytes}`);
+        }
       }
       await upload.complete(parts);
     } catch (err) { await upload.abort().catch(() => {}); throw err; }
@@ -564,7 +660,11 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
     }
     const pubKey = publishedKey(this.partition, id);
     let publishedSize = 0;
-    if (staged.size > this.partSizeBytes && typeof this.primary.createMultipartUpload === "function") {
+    if (staged.size > this.partSizeBytes) {
+      if (typeof this.primary.createMultipartUpload !== "function") {
+        await cancelBody(staged.body);
+        throw new FailClosed(501, "multipart_unsupported", "bucket binding does not support createMultipartUpload for multi-part publish");
+      }
       const expectedParts = Math.ceil(staged.size / this.partSizeBytes);
       if (expectedParts > this.maxParts) {
         await cancelBody(staged.body);
@@ -578,8 +678,11 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
         let partNumber = 1;
         for await (const part of chunkStreamIntoParts(staged.body, this.partSizeBytes)) {
           if (partNumber > this.maxParts) throw new FailClosed(413, "object_too_large", `multipart upload exceeded max ${this.maxParts} parts`);
-          hasher.update(part);
           publishedSize += part.length;
+          if (publishedSize > staged.size) {
+            throw new FailClosed(409, "publish_unverified", "staged bytes fail checksum/size verification; nothing was published");
+          }
+          hasher.update(part);
           parts.push(await upload.uploadPart(partNumber++, part));
         }
         if (hasher.digestHex() !== id || publishedSize !== staged.size) {
@@ -589,7 +692,14 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
         completed = true;
       } catch (err) { if (!completed) await upload.abort().catch(() => {}); throw err; }
     } else {
-      const bytes = await readAllBytes(staged.body);
+      const bytes = await readCappedBody(staged.body, staged.size);
+      if (bytes === null) {
+        throw new FailClosed(
+          409,
+          "publish_unverified",
+          "staged bytes fail checksum/size verification; nothing was published",
+        );
+      }
       const sha = await sha256Hex(bytes);
       if (sha !== id || bytes.length !== staged.size) {
         throw new FailClosed(
@@ -680,25 +790,47 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
   private createBoundedSliceStream(source: ReadableStream<Uint8Array>, expectedLength: number): ReadableStream<Uint8Array> {
     const reader = source.getReader();
     let seen = 0;
+    let released = false;
+    const release = () => { if (!released) { released = true; reader.releaseLock(); } };
     return new ReadableStream<Uint8Array>({
       async pull(controller) {
-        const { value, done } = await reader.read();
+        let readResult: ReadableStreamReadResult<Uint8Array>;
+        try {
+          readResult = await reader.read();
+        } catch (err) {
+          release();
+          controller.error(err);
+          return;
+        }
+        const { value, done } = readResult;
         if (done) {
-          reader.releaseLock();
+          release();
           if (seen !== expectedLength) controller.error(new FailClosed(502, "truncated_range_read", `range read ended at ${seen} of ${expectedLength} bytes`));
           else controller.close();
           return;
         }
-        const chunk = toUint8Array(value);
+        let chunk: Uint8Array;
+        try {
+          chunk = toUint8Array(value);
+        } catch (err) {
+          await reader.cancel().catch(() => {});
+          release();
+          controller.error(err);
+          return;
+        }
         seen += chunk.length;
         if (seen > expectedLength) {
-          await reader.cancel().catch(() => {}); reader.releaseLock();
+          await reader.cancel().catch(() => {});
+          release();
           controller.error(new FailClosed(502, "overlong_range_read", `range read exceeded expected ${expectedLength} bytes`));
           return;
         }
         if (chunk.length > 0) controller.enqueue(chunk);
       },
-      async cancel() { await reader.cancel().catch(() => {}); reader.releaseLock(); },
+      async cancel() {
+        await reader.cancel().catch(() => {});
+        release();
+      },
     });
   }
 
@@ -708,12 +840,22 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
     const reader = source.getReader();
     const hasher = new Sha256();
     let pos = 0;
+    let released = false;
+    const release = () => { if (!released) { released = true; reader.releaseLock(); } };
     return new ReadableStream<Uint8Array>({
       async pull(controller) {
         for (;;) {
-          const { value, done } = await reader.read();
+          let readResult: ReadableStreamReadResult<Uint8Array>;
+          try {
+            readResult = await reader.read();
+          } catch (err) {
+            release();
+            controller.error(err);
+            return;
+          }
+          const { value, done } = readResult;
           if (done) {
-            reader.releaseLock();
+            release();
             if (pos !== expectedSize || hasher.digestHex() !== expectedId) {
               controller.error(new FailClosed(502, "corrupt_object_stream", "streamed object failed SHA-256 verification"));
               return;
@@ -721,13 +863,22 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
             controller.close();
             return;
           }
-          const chunk = toUint8Array(value);
+          let chunk: Uint8Array;
+          try {
+            chunk = toUint8Array(value);
+          } catch (err) {
+            await reader.cancel().catch(() => {});
+            release();
+            controller.error(err);
+            return;
+          }
           if (chunk.length === 0) continue;
           const chunkStart = pos;
           const chunkEnd = pos + chunk.length;
           pos = chunkEnd;
           if (rangeStart === undefined && maxBytes !== undefined && pos > maxBytes) {
-            await reader.cancel().catch(() => {}); reader.releaseLock();
+            await reader.cancel().catch(() => {});
+            release();
             controller.error(new FailClosed(413, "object_too_large", "object exceeds the remaining byte limit"));
             return;
           }
@@ -739,7 +890,10 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
           }
         }
       },
-      async cancel() { await reader.cancel().catch(() => {}); reader.releaseLock(); },
+      async cancel() {
+        await reader.cancel().catch(() => {});
+        release();
+      },
     });
   }
 
@@ -780,7 +934,7 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
         }
       }
       if (maxBytes !== undefined && (!Number.isSafeInteger(found.size) || found.size < 0 || found.size > maxBytes)) {
-        await found.body.cancel();
+        await cancelBody(found.body);
         overLimit ||= found.size > maxBytes;
         continue;
       }
@@ -859,14 +1013,26 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
     const prefix = `staging/${this.partition.jurisdiction}/${this.partition.tier}/`;
     let reaped = 0;
     for await (const key of this.stagingKeys(prefix)) {
-      if (key.endsWith(".receipt.json") || !key.startsWith(prefix)) continue;
+      if (!key.startsWith(prefix)) continue;
+      if (key.endsWith(".receipt.json")) {
+        const stagingId = key.slice(prefix.length, -".receipt.json".length);
+        if (!TMP_STAGING_ID_RE.test(stagingId)) continue;
+        const dataKey = stagingKey(this.partition, stagingId);
+        if ((await this.primary.head(dataKey)) !== null) continue;
+        const sidecar = await readJson(this.primary, key);
+        const stagedAt = typeof sidecar?.stagedAt === "string" ? sidecar.stagedAt : null;
+        if (stagedAt === null || Date.parse(stagedAt) < cutoffMs) {
+          await this.primary.delete(key);
+          reaped++;
+        }
+        continue;
+      }
       const stagingId = key.slice(prefix.length);
       if (!STAGING_ID_RE.test(stagingId) && !TMP_STAGING_ID_RE.test(stagingId)) continue;
       const sidecar = await readJson(this.primary, receiptKey(this.partition, stagingId));
       const stagedAt = typeof sidecar?.stagedAt === "string" ? sidecar.stagedAt : null;
-      // A staged copy with no receipt sidecar is corrupt staging:
-      // it can never publish (publish re-reads through verify/publish),
-      // so reaping it is safe.
+      // A staged copy with no receipt sidecar is incomplete/corrupt staging
+      // (verify() rejects it with staging_receipt_missing), so reaping it is safe.
       if (stagedAt === null || Date.parse(stagedAt) < cutoffMs) {
         await this.primary.delete(key);
         await this.primary.delete(receiptKey(this.partition, stagingId));

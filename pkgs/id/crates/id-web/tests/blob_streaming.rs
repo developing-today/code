@@ -114,12 +114,15 @@ fn parse_multipart_byteranges(content_type: &str, body: &[u8]) -> Vec<(String, S
     parts
 }
 
-fn read_vm_rss_kib() -> Option<u64> {
+fn read_proc_status_kib(field: &str) -> Option<u64> {
     std::fs::read_to_string("/proc/self/status").ok()?
         .lines()
-        .find_map(|l| l.strip_prefix("VmRSS:"))?
+        .find_map(|l| l.strip_prefix(field))?
         .split_whitespace().next()?.parse().ok()
 }
+
+fn read_vm_rss_kib() -> Option<u64> { read_proc_status_kib("VmRSS:") }
+fn read_vm_hwm_kib() -> Option<u64> { read_proc_status_kib("VmHWM:") }
 
 fn find_files_recursive(root: &std::path::Path, out: &mut Vec<PathBuf>) {
     if let Ok(entries) = std::fs::read_dir(root) {
@@ -226,6 +229,8 @@ async fn blob_range_downloads_headers_and_security_over_mem_and_fs_stores() {
         let (mst, mhdrs, mbody) = send_req(&h.router, "GET", &format!("/blob/{hex}"), &[("range", "bytes=0-9, 16380-16390, -5")]).await;
         assert_eq!(mst, StatusCode::PARTIAL_CONTENT);
         let mct = mhdrs[header::CONTENT_TYPE].to_str().unwrap();
+        let boundary = mct.split("boundary=").nth(1).unwrap().trim().trim_matches('"');
+        assert!(boundary.len() <= 70, "RFC 2046 boundary exceeds 70 chars: {} ({})", boundary.len(), boundary);
         let parts = parse_multipart_byteranges(mct, &mbody);
         assert_eq!(parts, vec![
             ("video/mp4".to_owned(), "bytes 0-9/50000".to_owned(), payload[0..=9].to_vec()),
@@ -239,6 +244,10 @@ async fn blob_range_downloads_headers_and_security_over_mem_and_fs_stores() {
             assert_eq!((ir_st, ir_b.len()), (StatusCode::OK, 50_000));
         }
         assert_eq!(send_req(&h.router, "GET", &format!("/blob/{hex}"), &[("if-none-match", &etag)]).await.0, StatusCode::NOT_MODIFIED);
+        // RFC 9110 §13.2.2: If-None-Match takes precedence over Range/If-Range.
+        assert_eq!(send_req(&h.router, "GET", &format!("/blob/{hex}"), &[("if-none-match", &etag), ("range", "bytes=0-1")]).await.0, StatusCode::NOT_MODIFIED);
+        assert_eq!(send_req(&h.router, "GET", &format!("/blob/{hex}"), &[("if-none-match", &etag), ("range", "bytes=999999-")]).await.0, StatusCode::NOT_MODIFIED);
+        assert_eq!(send_req(&h.router, "GET", &format!("/blob/{hex}"), &[("if-none-match", "*"), ("range", "bytes=0-1")]).await.0, StatusCode::NOT_MODIFIED);
         for bad_r in ["bytes=50000-", "bytes=20-10", "bytes=-0", "bytes=nope"] {
             let (bst, bhdrs, _) = send_req(&h.router, "GET", &format!("/blob/{hex}"), &[("range", bad_r)]).await;
             assert_eq!((bst, bhdrs[header::CONTENT_RANGE].to_str().unwrap()), (StatusCode::RANGE_NOT_SATISFIABLE, "bytes */50000"));
@@ -334,11 +343,13 @@ async fn real_tcp_fs_store_streaming_upload_and_range_bounded_rss() {
     assert_eq!((json["hash"].as_str(), json["size"].as_u64()), (Some(hex.as_str()), Some(TOTAL as u64)));
     if let (Some(b), Some(a)) = (rss_before, read_vm_rss_kib()) {
         let delta_kib = a.saturating_sub(b);
+        let hwm_kib = read_vm_hwm_kib().unwrap_or(0);
         eprintln!(
-            "[m1b-rss] total_bytes={TOTAL} rss_before_kib={b} rss_after_kib={a} rss_delta_kib={delta_kib} rss_delta_mib={:.2}",
-            delta_kib as f64 / 1024.0
+            "[m1b-rss] total_bytes={TOTAL} rss_before_kib={b} rss_after_kib={a} rss_delta_kib={delta_kib} rss_delta_mib={:.2} vm_hwm_kib={hwm_kib} vm_hwm_mib={:.2}",
+            delta_kib as f64 / 1024.0,
+            hwm_kib as f64 / 1024.0
         );
-        assert!(delta_kib / 1024 < 64, "RSS delta too large: {} MiB", delta_kib / 1024);
+        assert!(delta_kib < 64 * 1024, "RSS delta too large: {:.2} MiB", delta_kib as f64 / 1024.0);
     }
 
     let mut gs = TcpStream::connect(addr).await.unwrap();
@@ -391,4 +402,106 @@ fn prop_http_blob_range_matches_slice_oracle() {
         })
         .unwrap();
     rt.block_on(h.endpoint.close());
+}
+
+fn count_stage_files_for_pid() -> usize {
+    let prefix = format!(".id-upload-stage.{}.", std::process::id());
+    std::fs::read_dir(std::env::temp_dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_str().is_some_and(|n| n.starts_with(&prefix)))
+        .count()
+}
+
+#[tokio::test]
+async fn multipart_bounds_metadata_skip_and_backend_500() {
+    // Oracle: oversized preamble/unterminated header reject 400 immediately; non-file field skipped; shut-down store yields 500 (not 400).
+    let _rss_guard = RSS_ISOLATION_GATE.read().await;
+    let h = Harness::mem().await;
+
+    // F1: 4 MiB preamble without boundary rejected 400.
+    let mut pre = Vec::with_capacity(4 * 1024 * 1024);
+    pre.resize(4 * 1024 * 1024, b'A');
+    let r_pre = h.router.clone().oneshot(
+        Request::builder().method("POST").uri("/api/blobs/upload")
+            .header(header::CONTENT_TYPE, "multipart/form-data; boundary=NEVERFOUND")
+            .body(Body::from(pre)).unwrap(),
+    ).await.unwrap();
+    assert_eq!(r_pre.status(), StatusCode::BAD_REQUEST);
+
+    // F1: 4 MiB unterminated header rejected 400.
+    let mut hdr = b"--BND\r\nContent-Disposition: form-data; name=\"a".to_vec();
+    hdr.resize(hdr.len() + 4 * 1024 * 1024, b'B');
+    let r_hdr = h.router.clone().oneshot(
+        Request::builder().method("POST").uri("/api/blobs/upload")
+            .header(header::CONTENT_TYPE, "multipart/form-data; boundary=BND")
+            .body(Body::from(hdr)).unwrap(),
+    ).await.unwrap();
+    assert_eq!(r_hdr.status(), StatusCode::BAD_REQUEST);
+
+    // L3: non-file metadata field before file field selects the file field.
+    let mut body = Vec::new();
+    body.extend_from_slice(format!("--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"description\"\r\n\r\nNOT_A_FILE\r\n").as_bytes());
+    body.extend_from_slice(format!("--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"real.bin\"\r\nContent-Type: application/octet-stream; charset=binary\r\n\r\nREAL_PAYLOAD\r\n--{BOUNDARY}--\r\n").as_bytes());
+    let r_skip = h.router.clone().oneshot(
+        Request::builder().method("POST").uri("/api/blobs/upload")
+            .header(header::CONTENT_TYPE, format!("multipart/form-data; boundary={BOUNDARY}"))
+            .body(Body::from(body)).unwrap(),
+    ).await.unwrap();
+    assert_eq!(r_skip.status(), StatusCode::OK);
+    let sj: serde_json::Value = serde_json::from_slice(&to_bytes(r_skip.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(sj["hash"], Hash::new(b"REAL_PAYLOAD").to_hex());
+    assert_eq!(sj["name"], "real.bin");
+
+    // F3: shut-down backing store fails with 500 Internal Server Error, never masked as 400.
+    let h_down = Harness::fs().await;
+    h_down.fs_store.as_ref().unwrap().shutdown().await.unwrap();
+    let r_down = h_down.router.clone().oneshot(
+        Request::builder().method("POST").uri("/api/blobs/upload?filename=fail.bin")
+            .header(header::CONTENT_TYPE, "application/octet-stream")
+            .body(Body::from(b"backend-error-payload".as_slice())).unwrap(),
+    ).await.unwrap();
+    assert_eq!(r_down.status(), StatusCode::INTERNAL_SERVER_ERROR);
+
+    h_down.endpoint.close().await;
+    h.endpoint.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn aborted_raw_and_multipart_uploads_leak_zero_temp_files() {
+    // Oracle: 5 raw + 2 multipart 1 MiB aborted uploads leave 0 files in <blobs>/temp/ and 0 stage files.
+    let _rss_exclusive = RSS_ISOLATION_GATE.write().await;
+    let h = Harness::fs().await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn({ let router = h.router.clone(); async move { axum::serve(listener, router).await.unwrap(); } });
+
+    let stage_before = count_stage_files_for_pid();
+    let chunk = vec![0x5a_u8; 64 * 1024];
+
+    for _ in 0..5 {
+        let mut s = TcpStream::connect(addr).await.unwrap();
+        s.write_all(format!("POST /api/blobs/upload?filename=abort.bin HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/octet-stream\r\nContent-Length: 10485760\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
+        for _ in 0..16 { s.write_all(&chunk).await.unwrap(); }
+        s.flush().await.unwrap();
+        drop(s);
+    }
+    for _ in 0..2 {
+        let mut s = TcpStream::connect(addr).await.unwrap();
+        let prefix = format!("--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"abort.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n");
+        s.write_all(format!("POST /api/blobs/upload HTTP/1.1\r\nHost: {addr}\r\nContent-Type: multipart/form-data; boundary={BOUNDARY}\r\nContent-Length: 10485760\r\nConnection: close\r\n\r\n{prefix}").as_bytes()).await.unwrap();
+        for _ in 0..16 { s.write_all(&chunk).await.unwrap(); }
+        s.flush().await.unwrap();
+        drop(s);
+    }
+
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let mut temp_files = Vec::new();
+    find_files_recursive(&h._dir.path().join("blobs").join("temp"), &mut temp_files);
+    assert_eq!(temp_files.len(), 0, "leaked files in <blobs>/temp/: {temp_files:?}");
+    assert_eq!(count_stage_files_for_pid(), stage_before, "leaked .id-upload-stage files");
+
+    server.abort();
+    h.endpoint.close().await;
 }

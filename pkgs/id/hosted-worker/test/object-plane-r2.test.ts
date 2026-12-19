@@ -123,10 +123,19 @@ test("R2 capability matrix records the binding's honest limits", () => {
   assert.equal(matrix.provider, "r2");
   assert.equal(matrix.conditionalWrite, "none");
   assert.equal(matrix.rangeReads, "server");
-  assert.deepEqual(matrix.multipart, { supported: true, maxPartBytes: R2_MAX_PART_BYTES, maxParts: R2_MAX_PARTS });
+  assert.deepEqual(matrix.multipart, { supported: false });
   assert.equal(matrix.cdnEligible, false);
   assert.equal(matrix.readAfterWrite, true);
   assert.ok(matrix.stagingTtlSeconds > 0);
+  assert.ok(matrix.notes.some((n) => n.includes("range metadata and exact byte length only")));
+
+  const mpR2 = new RichMemoryR2();
+  const mpAdapter = new R2ObjectPlaneAdapter({ bucket: mpR2.asBucket(), partition: US_PRIVATE, capabilityKey: KEY });
+  assert.deepEqual(mpAdapter.capabilities().multipart, {
+    supported: true,
+    maxPartBytes: R2_MAX_PART_BYTES,
+    maxParts: R2_MAX_PARTS,
+  });
 });
 
 test("R2 keys carry the partition prefix and partitions are isolated in one bucket", async () => {
@@ -435,4 +444,168 @@ test("multipart abort-on-failure, maxParts 413, resumeMultipartUpload, legacy fa
   const lCap = await legacyPlane.mintCapability({ contentId: lRec.contentId, expiresAt: FUTURE, rangeStart: 100, rangeEnd: 250 });
   assert.deepEqual((await legacyPlane.read(lRec.contentId, lCap, { now: NOW })).bytes, lPayload.subarray(100, 250));
   assert.deepEqual(await readStreamAll((await legacyPlane.readStream(lRec.contentId, lCap, { now: NOW })).body), lPayload.subarray(100, 250));
+});
+
+test("regression: H1 tmpReceipt cleanup, H2 promote bounds, H3 tiny alloc, M1 traversal, M3 pre-check, M4 publish cap, M5 lock release, L1 cancelBody", async () => {
+  // Oracle: adversarial edge cases fail closed without orphaned receipts, corruption, 8 MiB eager allocs, locked streams, or masked errors.
+  const payload = Uint8Array.from({ length: 300 }, (_, i) => (i * 11 + 5) & 0xff);
+  const sha = await sha256Hex(payload);
+
+  // H1: createMultipartUpload failure leaves zero tmp_*.receipt.json orphans, and reapStaging cleans orphaned expired tmp receipts.
+  const r2H1 = new RichMemoryR2();
+  const bH1 = r2H1.asBucket();
+  bH1.createMultipartUpload = async () => { throw new Error("create_multipart_fail"); };
+  const pH1 = new R2ObjectPlaneAdapter({ bucket: bH1, partition: US_PRIVATE, capabilityKey: KEY, partSizeBytes: 128, newId: () => "leak01" });
+  await assert.rejects(pH1.putStagedStream(streamOf(payload, 64), { now: NOW }), /create_multipart_fail/);
+  assert.deepEqual([...r2H1.backend.objects.keys()], []);
+  await r2H1.backend.put("staging/us/tenant-private/tmp_orphan.receipt.json", new TextEncoder().encode(JSON.stringify({ stagedAt: NOW })));
+  assert.deepEqual(await pH1.reapStaging(FUTURE), { reaped: 1 });
+  assert.deepEqual([...r2H1.backend.objects.keys()], []);
+
+  // H2a: promoteTempStagedToCanonical rejects mismatched firstObj.range instead of silently publishing truncated data.
+  const r2H2a = new RichMemoryR2();
+  const bH2a = r2H2a.asBucket();
+  const origGetH2a = bH2a.get.bind(bH2a);
+  let cancelledH2a = 0;
+  bH2a.get = async (key, options) => {
+    if (key.includes("/tmp_")) {
+      const s = new ReadableStream<Uint8Array>({
+        start(c) { c.enqueue(payload.subarray(0, 10)); c.close(); },
+        cancel() { cancelledH2a++; },
+      });
+      return { body: s, size: payload.length, range: { offset: 0, length: 10 } };
+    }
+    return origGetH2a(key, options);
+  };
+  const pH2a = new R2ObjectPlaneAdapter({ bucket: bH2a, partition: US_PRIVATE, capabilityKey: KEY, partSizeBytes: 128, newId: () => "h2a" });
+  await assert.rejects(pH2a.putStagedStream(streamOf(payload, 64), { now: NOW }), (e: unknown) => e instanceof FailClosed && e.status === 502 && e.code === "staged_copy_failed");
+  assert.equal(cancelledH2a, 1);
+  assert.equal(r2H2a.activeUploadCount(), 0);
+  assert.equal(await r2H2a.backend.head(`staging/us/tenant-private/stg_${sha}`), null);
+
+  // H2b: promoteTempStagedToCanonical no-range fallback enforces totalBytes and aborts before exceeding maxParts.
+  const r2H2b = new RichMemoryR2({ omitServerRange: true });
+  const bH2b = r2H2b.asBucket();
+  let h2bUploadedParts = 0;
+  const origGetH2b = bH2b.get.bind(bH2b);
+  const origCreateH2b = bH2b.createMultipartUpload!.bind(bH2b);
+  bH2b.createMultipartUpload = async (k, o) => {
+    const mp = await origCreateH2b(k, o);
+    if (k.includes("/stg_")) {
+      const origUp = mp.uploadPart.bind(mp);
+      mp.uploadPart = async (n, v) => { h2bUploadedParts++; return origUp(n, v); };
+    }
+    return mp;
+  };
+  bH2b.get = async (key, options) => {
+    if (key.includes("/tmp_")) {
+      return { body: streamOf(new Uint8Array(600), 128), size: 600 };
+    }
+    return origGetH2b(key, options);
+  };
+  const pH2b = new R2ObjectPlaneAdapter({ bucket: bH2b, partition: US_PRIVATE, capabilityKey: KEY, partSizeBytes: 128, maxParts: 3, newId: () => "h2b" });
+  await assert.rejects(pH2b.putStagedStream(streamOf(payload, 64), { now: NOW }), (e: unknown) => e instanceof FailClosed && e.status === 502 && e.code === "staged_copy_failed");
+  assert.ok(h2bUploadedParts <= 2, `promotion uploaded too many parts: ${h2bUploadedParts}`);
+  assert.equal(r2H2b.activeUploadCount(), 0);
+
+  // H3: tiny 10-byte upload with default 8 MiB partSizeBytes does not eagerly allocate an 8 MiB ArrayBuffer.
+  const r2H3 = new RichMemoryR2();
+  const pH3 = new R2ObjectPlaneAdapter({ bucket: r2H3.asBucket(), partition: US_PRIVATE, capabilityKey: KEY });
+  const tiny = new TextEncoder().encode("0123456789");
+  await pH3.putStagedStream(streamOf(tiny, 5), { now: NOW });
+  const beforeMem = process.memoryUsage().arrayBuffers;
+  await pH3.putStagedStream(streamOf(tiny, 5), { now: NOW });
+  const afterMem = process.memoryUsage().arrayBuffers;
+  assert.ok(afterMem - beforeMem < 1024 * 1024, `unexpected arrayBuffers growth: ${afterMem - beforeMem}`);
+
+  // M1: resumeMultipartUpload rejects traversal, backslashes, control chars, .receipt.json, empty suffix, and wrong prefixes.
+  for (const badKey of [
+    "staging/us/tenant-private/../eu/other/tmp_x",
+    "staging/us/tenant-private/tmp_x.receipt.json",
+    "staging/us/tenant-private/",
+    "staging/us/tenant-private/tmp_a\\b",
+    "staging/us/tenant-private/tmp_a\nb",
+    "staging/us/tenant-private//tmp_x",
+    "staging/us/tenant-private/sub/tmp_x",
+    "objects/us/tenant-private/not-a-hex-id",
+  ]) {
+    assert.throws(() => pH1.resumeMultipartUpload(badKey, "u_1"), (e: unknown) => e instanceof FailClosed && e.status === 403, badKey);
+  }
+
+  // M3: expectedSizeBytes and maxParts=1 reject before createMultipartUpload or uploadPart(1).
+  const r2M3 = new RichMemoryR2();
+  let uploadPartCalls = 0;
+  const bM3 = r2M3.asBucket();
+  const origCreateM3 = bM3.createMultipartUpload!.bind(bM3);
+  bM3.createMultipartUpload = async (k, o) => {
+    const mp = await origCreateM3(k, o);
+    const origUp = mp.uploadPart.bind(mp);
+    mp.uploadPart = async (n, v) => { uploadPartCalls++; return origUp(n, v); };
+    return mp;
+  };
+  const pM3 = new R2ObjectPlaneAdapter({ bucket: bM3, partition: US_PRIVATE, capabilityKey: KEY, partSizeBytes: 512 });
+  await assert.rejects(pM3.putStagedStream(streamOf(new Uint8Array(600), 64), { now: NOW, expectedSizeBytes: 512 }), (e: unknown) => e instanceof FailClosed && e.status === 409);
+  assert.equal(r2M3.multipartCreates, 0);
+  assert.equal(uploadPartCalls, 0);
+
+  const pM3Max1 = new R2ObjectPlaneAdapter({ bucket: bM3, partition: US_PRIVATE, capabilityKey: KEY, partSizeBytes: 128, maxParts: 1 });
+  await assert.rejects(pM3Max1.putStagedStream(streamOf(new Uint8Array(129), 64), { now: NOW }), (e: unknown) => e instanceof FailClosed && e.status === 413);
+  assert.equal(r2M3.multipartCreates, 0);
+  assert.equal(uploadPartCalls, 0);
+
+  // M4: publish() caps single-part reads at staged.size and fails closed (501) when size > partSizeBytes without multipart.
+  const r2M4 = new RichMemoryR2({ omitMultipart: true });
+  let pulledM4 = 0;
+  const bM4 = r2M4.asBucket();
+  const lyingBytes = new Uint8Array(10);
+  const lyingSha = await sha256Hex(lyingBytes);
+  bM4.get = async () => ({
+    size: 10,
+    body: new ReadableStream<Uint8Array>({
+      pull(c) {
+        if (pulledM4 >= 5000) { c.close(); return; }
+        const chunk = new Uint8Array(100);
+        pulledM4 += chunk.length;
+        c.enqueue(chunk);
+      },
+    }),
+  });
+  const pM4 = new R2ObjectPlaneAdapter({ bucket: bM4, partition: US_PRIVATE, capabilityKey: KEY, partSizeBytes: 128 });
+  await assert.rejects(pM4.publish(`stg_${lyingSha}`, lyingSha, { now: NOW }), (e: unknown) => e instanceof FailClosed && e.status === 409);
+  assert.ok(pulledM4 <= 200, `publish pulled unbounded bytes: ${pulledM4}`);
+
+  bM4.get = async () => ({ size: 500, body: streamOf(new Uint8Array(500), 100) });
+  await assert.rejects(pM4.publish(`stg_${lyingSha}`, lyingSha, { now: NOW }), (e: unknown) => e instanceof FailClosed && e.status === 501);
+
+  // M5: createBoundedSliceStream and createVerifiedStream release source lock when reader.read() rejects.
+  for (const omitRange of [false, true]) {
+    const r2M5 = new RichMemoryR2({ omitServerRange: omitRange });
+    const bM5 = r2M5.asBucket();
+    let errStream!: ReadableStream<Uint8Array>;
+    bM5.get = async () => {
+      errStream = new ReadableStream<Uint8Array>({ pull() { return Promise.reject(new Error("boom_read")); } });
+      return omitRange
+        ? { body: errStream, size: payload.length }
+        : { body: errStream, size: payload.length, range: { offset: 0, length: 10 } };
+    };
+    const pM5 = new R2ObjectPlaneAdapter({ bucket: bM5, partition: US_PRIVATE, capabilityKey: KEY });
+    const capM5 = await pM5.mintCapability({ contentId: sha, expiresAt: FUTURE, rangeStart: 0, rangeEnd: 10 });
+    const rs = await pM5.readStream(sha, capM5, { now: NOW });
+    await assert.rejects(readStreamAll(rs.body), /boom_read/);
+    assert.equal(errStream.locked, false, `source stream remained locked (omitRange=${omitRange})`);
+  }
+
+  // L1: readBounded does not let a throwing body.cancel() mask FailClosed(413, "object_too_large").
+  const r2L1 = new RichMemoryR2();
+  const bL1 = r2L1.asBucket();
+  bL1.get = async () => ({
+    size: 500,
+    body: new ReadableStream<Uint8Array>({
+      start() {},
+      cancel() { throw new Error("cancel_boom"); },
+    }),
+  });
+  const pL1 = new R2ObjectPlaneAdapter({ bucket: bL1, partition: US_PRIVATE, capabilityKey: KEY });
+  const capL1 = await pL1.mintCapability({ contentId: sha, expiresAt: FUTURE });
+  await assert.rejects(pL1.readBounded(sha, capL1, 50), (e: unknown) => e instanceof FailClosed && e.status === 413 && e.code === "object_too_large");
 });

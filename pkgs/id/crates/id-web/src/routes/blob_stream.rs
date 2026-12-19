@@ -2,7 +2,9 @@
 //! download (`GET`/`HEAD /blob/{hash}`) handlers.
 
 use std::collections::VecDeque;
+use std::path::PathBuf;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::{
@@ -13,7 +15,9 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use futures_lite::{Stream, StreamExt as _};
+use iroh_blobs::api::blobs::ImportMode;
 use serde::{Deserialize, Serialize};
+use tokio::io::{AsyncWriteExt as _, BufWriter};
 
 use super::{
     AppState, BlobQuery,
@@ -22,8 +26,13 @@ use super::{
 };
 use id_sync::fileops::FileOps;
 
-const STREAM_CHANNEL_CAPACITY: usize = 16;
+const UPLOAD_IN_MEMORY_CAP_BYTES: usize = 64 * 1024;
 const MAX_MULTIPART_RANGES: usize = 64;
+const MAX_MULTIPART_BOUNDARY_LEN: usize = 200;
+const MAX_MULTIPART_PREAMBLE_BYTES: usize = 64 * 1024;
+const MAX_MULTIPART_HEADER_BYTES: usize = 64 * 1024;
+const MAX_MULTIPART_EPILOGUE_BYTES: usize = 64 * 1024;
+const MAX_BOUNDARY_TRAILING_SPACES: usize = 256;
 
 #[derive(Debug, Deserialize, Default)]
 pub(super) struct BlobUploadQuery {
@@ -43,16 +52,23 @@ pub(super) struct BlobUploadResponse {
     url: String,
 }
 
+/// Resolved inclusive byte range `[start, end_inclusive]` within a blob.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ByteRangeSpec {
+    /// Zero-based inclusive start offset.
     pub start: u64,
+    /// Zero-based inclusive end offset (`>= start` and `< total_size`).
     pub end_inclusive: u64,
 }
 
+/// Result of parsing an HTTP `Range` request header.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParsedByteRange {
+    /// Range unit is not `bytes` and must be ignored per RFC 9110 §14.1.2.
     IgnoreUnit,
+    /// Syntactically valid `bytes` ranges (may be empty if all unsatisfiable).
     Ranges(Vec<ByteRangeSpec>),
+    /// Malformed or oversized `bytes` range header (`416`).
     Malformed,
 }
 
@@ -151,19 +167,460 @@ fn if_none_match_matches(headers: &HeaderMap, strong_etag: &str) -> bool {
     })
 }
 
+/// Split semicolon-delimited HTTP header parameters while respecting quoted values and `\` escapes.
+fn split_header_params(raw: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let bytes = raw.as_bytes();
+    let mut start = 0usize;
+    let mut in_quotes = false;
+    let mut escaped = false;
+    for (idx, &b) in bytes.iter().enumerate() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if in_quotes && b == b'\\' {
+            escaped = true;
+        } else if b == b'"' {
+            in_quotes = !in_quotes;
+        } else if b == b';' && !in_quotes {
+            parts.push(&raw[start..idx]);
+            start = idx + 1;
+        }
+    }
+    parts.push(&raw[start..]);
+    parts
+}
+
+fn unquote_header_value(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Some(inner) = trimmed.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+        let mut out = String::with_capacity(inner.len());
+        let mut chars = inner.chars();
+        while let Some(ch) = chars.next() {
+            if ch == '\\' {
+                if let Some(next) = chars.next() {
+                    out.push(next);
+                }
+            } else {
+                out.push(ch);
+            }
+        }
+        out
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn decode_rfc5987_value(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let (charset, rest) = trimmed.split_once('\'')?;
+    let (_lang, encoded) = rest.split_once('\'')?;
+    if !charset.eq_ignore_ascii_case("utf-8") && !charset.eq_ignore_ascii_case("utf8") {
+        return None;
+    }
+    let decoded = urlencoding::decode(encoded).ok()?.into_owned();
+    let trimmed_decoded = decoded.trim();
+    (!trimmed_decoded.is_empty()).then(|| trimmed_decoded.to_owned())
+}
+
 fn extract_content_disposition_filename(headers: &HeaderMap) -> Option<String> {
     let raw = headers.get(header::CONTENT_DISPOSITION)?.to_str().ok()?;
-    for part in raw.split(';').skip(1) {
-        if let Some((key, val)) = part.trim().split_once('=')
-            && key.trim().eq_ignore_ascii_case("filename")
-        {
-            let unquoted = val.trim().trim_matches('"').trim();
-            if !unquoted.is_empty() {
-                return Some(unquoted.to_owned());
+    let mut filename = None;
+    let mut filename_star = None;
+    for part in split_header_params(raw).into_iter().skip(1) {
+        let Some((key, val)) = part.trim().split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        if key.eq_ignore_ascii_case("filename*") {
+            if let Some(decoded) = decode_rfc5987_value(val) {
+                filename_star = Some(decoded);
+            }
+        } else if key.eq_ignore_ascii_case("filename") {
+            let unquoted = unquote_header_value(val);
+            let candidate = unquoted.trim();
+            if !candidate.is_empty() {
+                filename = Some(candidate.to_owned());
             }
         }
     }
+    filename_star.or(filename)
+}
+
+fn extract_multipart_boundary(content_type: &str) -> Option<String> {
+    for part in split_header_params(content_type).into_iter().skip(1) {
+        let Some((key, val)) = part.trim().split_once('=') else {
+            continue;
+        };
+        if key.trim().eq_ignore_ascii_case("boundary") {
+            let unquoted = unquote_header_value(val);
+            let boundary = unquoted.trim();
+            if boundary.is_empty()
+                || boundary.len() > MAX_MULTIPART_BOUNDARY_LEN
+                || boundary.bytes().any(|b| matches!(b, b'\r' | b'\n' | b'\0'))
+            {
+                return None;
+            }
+            return Some(boundary.to_owned());
+        }
+    }
     None
+}
+
+#[derive(Debug, Clone, Copy)]
+enum AfterBoundaryPhase {
+    Start,
+    OneDash,
+    Spaces,
+    AwaitLf,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum GuardState {
+    Preamble {
+        count: usize,
+        match_pos: usize,
+    },
+    AfterBoundary {
+        from_body: bool,
+        phase: AfterBoundaryPhase,
+        spaces: usize,
+        preamble_count: usize,
+    },
+    Headers {
+        count: usize,
+        line_has_non_cr: bool,
+    },
+    Body {
+        match_pos: usize,
+    },
+    Epilogue {
+        count: usize,
+    },
+}
+
+/// Streaming byte guard preventing unbounded preamble, part header, and epilogue
+/// buffering in `multer` while passing arbitrarily large part bodies in O(1) RAM.
+#[derive(Debug)]
+struct MultipartEnvelopeGuard {
+    pattern: Vec<u8>,
+    lps: Vec<usize>,
+    state: GuardState,
+}
+
+impl MultipartEnvelopeGuard {
+    fn new(boundary: &str) -> Self {
+        let mut pattern = Vec::with_capacity(boundary.len() + 3);
+        pattern.extend_from_slice(b"\n--");
+        pattern.extend_from_slice(boundary.as_bytes());
+        let mut lps = vec![0usize; pattern.len()];
+        let mut len = 0usize;
+        for i in 1..pattern.len() {
+            while len > 0 && pattern[i] != pattern[len] {
+                len = lps[len - 1];
+            }
+            if pattern[i] == pattern[len] {
+                len += 1;
+                lps[i] = len;
+            }
+        }
+        Self {
+            pattern,
+            lps,
+            // Seed virtual leading '\n' so a boundary at byte offset 0 matches.
+            state: GuardState::Preamble {
+                count: 0,
+                match_pos: 1,
+            },
+        }
+    }
+
+    fn advance_match(&self, mut pos: usize, b: u8) -> usize {
+        while pos > 0 && b != self.pattern[pos] {
+            pos = self.lps[pos - 1];
+        }
+        if b == self.pattern[pos] {
+            pos + 1
+        } else {
+            0
+        }
+    }
+
+    fn fallback_after_boundary(
+        from_body: bool,
+        preamble_count: usize,
+        b: u8,
+    ) -> std::io::Result<GuardState> {
+        let next_pos = usize::from(b == b'\n');
+        if from_body {
+            Ok(GuardState::Body {
+                match_pos: next_pos,
+            })
+        } else {
+            let count = preamble_count.saturating_add(1);
+            if count > MAX_MULTIPART_PREAMBLE_BYTES {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "Multipart preamble exceeds limit",
+                ));
+            }
+            Ok(GuardState::Preamble {
+                count,
+                match_pos: next_pos,
+            })
+        }
+    }
+
+    fn feed(&mut self, data: &[u8]) -> std::io::Result<()> {
+        let mut i = 0usize;
+        while i < data.len() {
+            if let GuardState::Body { match_pos: 0 } = self.state {
+                if let Some(rel) = data[i..].iter().position(|&b| b == b'\n') {
+                    i += rel + 1;
+                    self.state = GuardState::Body { match_pos: 1 };
+                    continue;
+                }
+                return Ok(());
+            }
+            let b = data[i];
+            i += 1;
+            self.state = match self.state {
+                GuardState::Preamble { count, match_pos } => {
+                    let next_count = count.saturating_add(1);
+                    if next_count > MAX_MULTIPART_PREAMBLE_BYTES {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::InvalidData,
+                            "Multipart preamble exceeds limit",
+                        ));
+                    }
+                    let next_pos = self.advance_match(match_pos, b);
+                    if next_pos == self.pattern.len() {
+                        GuardState::AfterBoundary {
+                            from_body: false,
+                            phase: AfterBoundaryPhase::Start,
+                            spaces: 0,
+                            preamble_count: next_count,
+                        }
+                    } else {
+                        GuardState::Preamble {
+                            count: next_count,
+                            match_pos: next_pos,
+                        }
+                    }
+                }
+                GuardState::AfterBoundary {
+                    from_body,
+                    phase,
+                    spaces,
+                    preamble_count,
+                } => match (phase, b) {
+                    (AfterBoundaryPhase::Start, b'-') => GuardState::AfterBoundary {
+                        from_body,
+                        phase: AfterBoundaryPhase::OneDash,
+                        spaces,
+                        preamble_count,
+                    },
+                    (AfterBoundaryPhase::Start, b' ' | b'\t') => GuardState::AfterBoundary {
+                        from_body,
+                        phase: AfterBoundaryPhase::Spaces,
+                        spaces: 1,
+                        preamble_count,
+                    },
+                    (AfterBoundaryPhase::Start | AfterBoundaryPhase::Spaces, b'\r') => {
+                        GuardState::AfterBoundary {
+                            from_body,
+                            phase: AfterBoundaryPhase::AwaitLf,
+                            spaces,
+                            preamble_count,
+                        }
+                    }
+                    (
+                        AfterBoundaryPhase::Start
+                        | AfterBoundaryPhase::Spaces
+                        | AfterBoundaryPhase::AwaitLf,
+                        b'\n',
+                    ) => GuardState::Headers {
+                        count: 0,
+                        line_has_non_cr: false,
+                    },
+                    (AfterBoundaryPhase::Spaces, b' ' | b'\t') => {
+                        let next_spaces = spaces.saturating_add(1);
+                        if next_spaces > MAX_BOUNDARY_TRAILING_SPACES {
+                            return Err(std::io::Error::new(
+                                std::io::ErrorKind::InvalidData,
+                                "Multipart boundary line exceeds limit",
+                            ));
+                        }
+                        GuardState::AfterBoundary {
+                            from_body,
+                            phase: AfterBoundaryPhase::Spaces,
+                            spaces: next_spaces,
+                            preamble_count,
+                        }
+                    }
+                    (AfterBoundaryPhase::OneDash, b'-') => GuardState::Epilogue { count: 0 },
+                    _ => Self::fallback_after_boundary(from_body, preamble_count, b)?,
+                },
+                GuardState::Headers {
+                    count,
+                    line_has_non_cr,
+                } => {
+                    let next_count = count.saturating_add(1);
+                    if next_count > MAX_MULTIPART_HEADER_BYTES {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::InvalidData,
+                            "Multipart part headers exceed limit",
+                        ));
+                    }
+                    match b {
+                        b'\n' if !line_has_non_cr => GuardState::Body { match_pos: 1 },
+                        b'\n' => GuardState::Headers {
+                            count: next_count,
+                            line_has_non_cr: false,
+                        },
+                        b'\r' => GuardState::Headers {
+                            count: next_count,
+                            line_has_non_cr,
+                        },
+                        _ => GuardState::Headers {
+                            count: next_count,
+                            line_has_non_cr: true,
+                        },
+                    }
+                }
+                GuardState::Body { match_pos } => {
+                    let next_pos = self.advance_match(match_pos, b);
+                    if next_pos == self.pattern.len() {
+                        GuardState::AfterBoundary {
+                            from_body: true,
+                            phase: AfterBoundaryPhase::Start,
+                            spaces: 0,
+                            preamble_count: 0,
+                        }
+                    } else {
+                        GuardState::Body {
+                            match_pos: next_pos,
+                        }
+                    }
+                }
+                GuardState::Epilogue { count } => {
+                    let next_count = count.saturating_add(1);
+                    if next_count > MAX_MULTIPART_EPILOGUE_BYTES {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::InvalidData,
+                            "Multipart epilogue exceeds limit",
+                        ));
+                    }
+                    GuardState::Epilogue { count: next_count }
+                }
+            };
+        }
+        Ok(())
+    }
+}
+
+/// Private RAII staging file that deletes itself on drop so aborted client
+/// uploads never leak temporary files in `iroh-blobs`'s `<blobs>/temp/`.
+struct UploadStageFile {
+    path: PathBuf,
+    armed: bool,
+}
+
+impl UploadStageFile {
+    fn create() -> std::io::Result<(Self, std::fs::File)> {
+        #[cfg(unix)]
+        use std::os::unix::fs::OpenOptionsExt as _;
+
+        static NEXT_STAGE_ID: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir();
+        loop {
+            let seq = NEXT_STAGE_ID.fetch_add(1, Ordering::Relaxed);
+            let path = dir.join(format!(
+                ".id-upload-stage.{}.{}.tmp",
+                std::process::id(),
+                seq
+            ));
+            let mut opts = std::fs::OpenOptions::new();
+            opts.read(true).write(true).create_new(true);
+            #[cfg(unix)]
+            opts.mode(0o600);
+            match opts.open(&path) {
+                Ok(file) => {
+                    return Ok((
+                        Self {
+                            path,
+                            armed: true,
+                        },
+                        file,
+                    ));
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(err) => return Err(err),
+            }
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for UploadStageFile {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+enum StagedUpload {
+    Memory(Vec<u8>),
+    File {
+        guard: UploadStageFile,
+        writer: BufWriter<tokio::fs::File>,
+    },
+}
+
+impl StagedUpload {
+    fn new() -> Self {
+        Self::Memory(Vec::new())
+    }
+
+    async fn push_chunk(&mut self, chunk: &[u8]) -> std::io::Result<()> {
+        if chunk.is_empty() {
+            return Ok(());
+        }
+        match self {
+            Self::Memory(buf) if buf.len().saturating_add(chunk.len()) <= UPLOAD_IN_MEMORY_CAP_BYTES => {
+                buf.extend_from_slice(chunk);
+                Ok(())
+            }
+            Self::Memory(buf) => {
+                let (guard, std_file) = UploadStageFile::create()?;
+                let mut writer =
+                    BufWriter::with_capacity(UPLOAD_IN_MEMORY_CAP_BYTES, tokio::fs::File::from_std(std_file));
+                if let Err(err) = writer.write_all(buf).await {
+                    drop(writer);
+                    drop(guard);
+                    return Err(err);
+                }
+                if let Err(err) = writer.write_all(chunk).await {
+                    drop(writer);
+                    drop(guard);
+                    return Err(err);
+                }
+                *self = Self::File { guard, writer };
+                Ok(())
+            }
+            Self::File { writer, .. } => writer.write_all(chunk).await,
+        }
+    }
+}
+
+enum UploadStageError {
+    Client(String),
+    Server(std::io::Error),
 }
 
 fn resolve_upload_filename(
@@ -189,36 +646,40 @@ fn resolve_upload_filename(
     Ok(format!("blob-{ts}.{}", mime_to_extension(content_type)))
 }
 
-async fn stream_chunks_and_register<F, Fut>(
+async fn import_staged_blob(
+    blobs: &iroh_blobs::api::blobs::Blobs,
+    staged: StagedUpload,
+) -> anyhow::Result<iroh_blobs::api::TempTag> {
+    match staged {
+        StagedUpload::Memory(bytes) => Ok(blobs.add_bytes(bytes).temp_tag().await?),
+        StagedUpload::File { mut guard, mut writer } => {
+            writer.flush().await?;
+            drop(writer);
+            let res = id_store::store::add_path_temp(blobs, &guard.path, ImportMode::Copy).await;
+            let _ = tokio::fs::remove_file(&guard.path).await;
+            guard.disarm();
+            res
+        }
+    }
+}
+
+async fn import_and_register(
     state: &AppState,
     intended_name: &str,
     content_type: &str,
-    produce: F,
-) -> Response
-where
-    F: FnOnce(tokio::sync::mpsc::Sender<std::io::Result<Bytes>>) -> Fut,
-    Fut: Future<Output = Result<u64, String>>,
-{
-    let (tx, rx) = tokio::sync::mpsc::channel::<std::io::Result<Bytes>>(STREAM_CHANNEL_CAPACITY);
-    let stream = futures_lite::stream::unfold(rx, |mut rx| async move {
-        rx.recv().await.map(|item| (item, rx))
-    });
-    let store = state.store.clone();
-    let ingest_fut = async move { store.blobs().add_stream(stream).await.temp_tag().await };
-    let prod_fut = async move {
-        let res = produce(tx.clone()).await;
-        if let Err(ref msg) = res {
-            let _ = tx.send(Err(std::io::Error::other(msg.clone()))).await;
+    stage_res: Result<(StagedUpload, u64), UploadStageError>,
+) -> Response {
+    let (staged, streamed_bytes) = match stage_res {
+        Ok(pair) => pair,
+        Err(UploadStageError::Client(msg)) => {
+            return (StatusCode::BAD_REQUEST, msg).into_response();
         }
-        drop(tx);
-        res
+        Err(UploadStageError::Server(err)) => {
+            tracing::error!("[routes] Failed to stage streamed upload blob: {err}");
+            return (StatusCode::INTERNAL_SERVER_ERROR, "Failed to store file").into_response();
+        }
     };
-    let (prod_res, add_res) = tokio::join!(prod_fut, ingest_fut);
-    let streamed_bytes = match prod_res {
-        Ok(n) => n,
-        Err(msg) => return (StatusCode::BAD_REQUEST, msg).into_response(),
-    };
-    let temp_tag = match add_res {
+    let temp_tag = match import_staged_blob(state.store.blobs(), staged).await {
         Ok(tag) => tag,
         Err(err) => {
             tracing::error!("[routes] Failed to store streamed upload blob: {err}");
@@ -230,11 +691,15 @@ where
     let hash_str = hash.to_string();
     let bao_root = hash.to_hex();
     let content_id = id_store::content_id::from_iroh_hash(&hash).to_string();
-    let size = id_store::store::blob_size(state.store.blobs(), hash)
-        .await
-        .ok()
-        .flatten()
-        .unwrap_or(streamed_bytes);
+    let size = match id_store::store::blob_size(state.store.blobs(), hash).await {
+        Ok(Some(n)) => n,
+        Ok(None) => streamed_bytes,
+        Err(err) => {
+            drop(temp_tag);
+            tracing::error!("[routes] Failed to stat stored upload blob {hash}: {err}");
+            return (StatusCode::INTERNAL_SERVER_ERROR, "Failed to store file").into_response();
+        }
+    };
 
     let (stored_name, url) =
         match register_uploaded_blob(state, hash, intended_name, content_type).await {
@@ -257,18 +722,8 @@ where
     .into_response()
 }
 
-async fn forward_chunk(
-    tx: &tokio::sync::mpsc::Sender<std::io::Result<Bytes>>,
-    total: &mut u64,
-    chunk: Bytes,
-) -> Result<(), String> {
-    if !chunk.is_empty() {
-        *total = total.saturating_add(chunk.len() as u64);
-        if tx.send(Ok(chunk)).await.is_err() {
-            return Err("Blob ingest terminated early".to_owned());
-        }
-    }
-    Ok(())
+fn strip_mime_params(raw: &str) -> String {
+    raw.split(';').next().unwrap_or("application/octet-stream").trim().to_owned()
 }
 
 /// Generic streaming upload endpoint (`POST /api/blobs/upload`).
@@ -277,32 +732,72 @@ pub(super) async fn blob_upload_handler(
     Query(query): Query<BlobUploadQuery>,
     req: Request,
 ) -> Response {
-    let raw_ct = req.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("application/octet-stream");
-    let base_mime = raw_ct.split(';').next().unwrap_or("application/octet-stream").trim().to_owned();
+    let raw_ct = req
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("application/octet-stream")
+        .to_owned();
+    let base_mime = strip_mime_params(&raw_ct);
 
     if base_mime.eq_ignore_ascii_case("multipart/form-data") {
-        let mut multipart = match Multipart::from_request(req, &state).await {
+        let Some(boundary) = extract_multipart_boundary(&raw_ct) else {
+            return (StatusCode::BAD_REQUEST, "Invalid multipart request: missing or invalid boundary").into_response();
+        };
+        let (parts, body) = req.into_parts();
+        let data_stream = body.into_data_stream();
+        let guarded_stream = futures_lite::stream::unfold(
+            (data_stream, MultipartEnvelopeGuard::new(&boundary)),
+            |(mut stream, mut guard)| async move {
+                let item = stream.next().await?;
+                let res = item
+                    .map_err(|err| std::io::Error::other(err.to_string()))
+                    .and_then(|chunk| {
+                        guard.feed(&chunk)?;
+                        Ok(chunk)
+                    });
+                Some((res, (stream, guard)))
+            },
+        );
+        let guarded_req = Request::from_parts(parts, Body::from_stream(guarded_stream));
+        let mut multipart = match Multipart::from_request(guarded_req, &state).await {
             Ok(mp) => mp,
             Err(err) => return (StatusCode::BAD_REQUEST, format!("Invalid multipart request: {err}")).into_response(),
         };
-        let mut field = match multipart.next_field().await {
-            Ok(Some(field)) => field,
-            Ok(None) => return (StatusCode::BAD_REQUEST, "No file field in upload").into_response(),
-            Err(err) => return (StatusCode::BAD_REQUEST, format!("Invalid multipart data: {err}")).into_response(),
+        let mut field = loop {
+            match multipart.next_field().await {
+                Ok(Some(candidate)) => {
+                    if candidate.file_name().is_some() || candidate.name() == Some("file") {
+                        break candidate;
+                    }
+                }
+                Ok(None) => return (StatusCode::BAD_REQUEST, "No file field in upload").into_response(),
+                Err(err) => return (StatusCode::BAD_REQUEST, format!("Invalid multipart data: {err}")).into_response(),
+            }
         };
-        let declared_type = field.content_type().unwrap_or("application/octet-stream").to_owned();
+        let declared_type = strip_mime_params(field.content_type().unwrap_or("application/octet-stream"));
         let intended_name = match resolve_upload_filename(query.filename.as_deref(), field.file_name(), &declared_type) {
             Ok(name) => name,
             Err(resp) => return resp,
         };
-        stream_chunks_and_register(&state, &intended_name, &declared_type, |tx| async move {
+        // Stage the entire client upload into bounded RAM or an RAII temp file before
+        // invoking iroh-blobs so aborted client streams never trigger iroh-blobs 0.103.1's
+        // temp-file leak (import.rs:322-351) and backend errors always surface as 500.
+        let mut staged = StagedUpload::new();
+        let stage_res = async {
             let mut total = 0_u64;
-            while let Some(chunk) = field.chunk().await.map_err(|err| format!("Failed to read multipart upload stream: {err}"))? {
-                forward_chunk(&tx, &mut total, chunk).await?;
+            while let Some(chunk) = field
+                .chunk()
+                .await
+                .map_err(|err| UploadStageError::Client(format!("Failed to read multipart upload stream: {err}")))?
+            {
+                total = total.saturating_add(chunk.len() as u64);
+                staged.push_chunk(&chunk).await.map_err(UploadStageError::Server)?;
             }
-            Ok(total)
-        })
-        .await
+            Ok((staged, total))
+        }
+        .await;
+        import_and_register(&state, &intended_name, &declared_type, stage_res).await
     } else {
         let header_filename = extract_content_disposition_filename(req.headers());
         let intended_name = match resolve_upload_filename(query.filename.as_deref(), header_filename.as_deref(), &base_mime) {
@@ -310,15 +805,18 @@ pub(super) async fn blob_upload_handler(
             Err(resp) => return resp,
         };
         let mut data_stream = req.into_body().into_data_stream();
-        stream_chunks_and_register(&state, &intended_name, &base_mime, |tx| async move {
+        let mut staged = StagedUpload::new();
+        let stage_res = async {
             let mut total = 0_u64;
             while let Some(item) = data_stream.next().await {
-                let chunk = item.map_err(|err| format!("Failed to read upload body: {err}"))?;
-                forward_chunk(&tx, &mut total, chunk).await?;
+                let chunk = item.map_err(|err| UploadStageError::Client(format!("Failed to read upload body: {err}")))?;
+                total = total.saturating_add(chunk.len() as u64);
+                staged.push_chunk(&chunk).await.map_err(UploadStageError::Server)?;
             }
-            Ok(total)
-        })
-        .await
+            Ok((staged, total))
+        }
+        .await;
+        import_and_register(&state, &intended_name, &base_mime, stage_res).await
     }
 }
 
@@ -352,12 +850,27 @@ fn multipart_byteranges_stream(
         parts: VecDeque<(String, ByteRangeSpec)>,
         closing: Option<String>,
         current: Option<Pin<Box<dyn Stream<Item = std::io::Result<Bytes>> + Send + 'static>>>,
+        errored: bool,
     }
-    let init = MultipartState { blobs, hash, parts, closing: Some(closing), current: None };
+    let init = MultipartState {
+        blobs,
+        hash,
+        parts,
+        closing: Some(closing),
+        current: None,
+        errored: false,
+    };
     let stream = futures_lite::stream::unfold(init, |mut st| async move {
+        if st.errored {
+            return None;
+        }
         loop {
             if let Some(cur) = st.current.as_mut() {
                 if let Some(item) = cur.next().await {
+                    if item.is_err() {
+                        st.errored = true;
+                        st.current = None;
+                    }
                     return Some((item, st));
                 }
                 st.current = None;
@@ -408,9 +921,13 @@ pub(super) async fn blob_handler(
     let Ok(parsed_hash) = id_core::iroh_hash::parse_hash(&hash) else {
         return (StatusCode::BAD_REQUEST, "Invalid hash format").into_response();
     };
-    let Ok(Some(total_size)) = id_store::store::blob_size(state.store.blobs(), parsed_hash).await
-    else {
-        return (StatusCode::NOT_FOUND, "File not found").into_response();
+    let total_size = match id_store::store::blob_size(state.store.blobs(), parsed_hash).await {
+        Ok(Some(size)) => size,
+        Ok(None) => return (StatusCode::NOT_FOUND, "File not found").into_response(),
+        Err(err) => {
+            tracing::error!("[routes] Failed to stat blob {parsed_hash}: {err}");
+            return (StatusCode::INTERNAL_SERVER_ERROR, "Failed to read file metadata").into_response();
+        }
     };
     let filename = match query.filename {
         Some(name) => name,
@@ -419,6 +936,14 @@ pub(super) async fn blob_handler(
     let (content_type, inline) = safe_blob_content_type(&filename);
     let etag = format!("\"{parsed_hash}\"");
     let is_head = method == Method::HEAD;
+
+    // RFC 9110 §13.2.2: evaluate If-None-Match (step 3) before If-Range (step 4) and Range (step 5).
+    if if_none_match_matches(&headers, &etag) {
+        return finish_blob_response(
+            common_blob_headers(StatusCode::NOT_MODIFIED, &etag, inline),
+            Body::empty(),
+        );
+    }
 
     if let Some(range_val) = headers.get(header::RANGE).filter(|_| if_range_allows(&headers, &etag)) {
         let parsed = range_val
@@ -452,7 +977,8 @@ pub(super) async fn blob_handler(
                 return finish_blob_response(builder, body);
             }
             ParsedByteRange::Ranges(ranges) => {
-                let boundary = format!("id-byteranges-{parsed_hash}");
+                // RFC 2046 §5.1.1 caps boundary length at 70 chars (38 chars here).
+                let boundary = format!("id-br-{}", &parsed_hash.to_hex()[..32]);
                 let (content_length, stream) = multipart_byteranges_stream(
                     state.store.blobs().clone(),
                     parsed_hash,
@@ -468,13 +994,6 @@ pub(super) async fn blob_handler(
                 return finish_blob_response(builder, body);
             }
         }
-    }
-
-    if if_none_match_matches(&headers, &etag) {
-        return finish_blob_response(
-            common_blob_headers(StatusCode::NOT_MODIFIED, &etag, true),
-            Body::empty(),
-        );
     }
 
     let builder = common_blob_headers(StatusCode::OK, &etag, inline)
@@ -533,13 +1052,42 @@ mod tests {
     }
 
     #[test]
-    fn content_disposition_filename_parses_quoted_and_unquoted() {
-        // Oracle: RFC 6266 quoted and unquoted filename parameter extraction.
+    fn content_disposition_filename_parses_quoted_escaped_and_rfc5987() {
+        // Oracle: RFC 6266 / RFC 5987 quoted, escaped, semicolon, case-insensitive, and filename* extraction.
         let mut h = HeaderMap::new();
         h.insert(header::CONTENT_DISPOSITION, "attachment; filename=\"report final.pdf\"".parse().unwrap());
         assert_eq!(extract_content_disposition_filename(&h).as_deref(), Some("report final.pdf"));
         h.insert(header::CONTENT_DISPOSITION, "inline; filename=plain.bin".parse().unwrap());
         assert_eq!(extract_content_disposition_filename(&h).as_deref(), Some("plain.bin"));
+        h.insert(header::CONTENT_DISPOSITION, "attachment; filename=\"a;b.txt\"".parse().unwrap());
+        assert_eq!(extract_content_disposition_filename(&h).as_deref(), Some("a;b.txt"));
+        h.insert(header::CONTENT_DISPOSITION, "attachment; filename=\"foo\\\"bar.txt\"".parse().unwrap());
+        assert_eq!(extract_content_disposition_filename(&h).as_deref(), Some("foo\"bar.txt"));
+        h.insert(header::CONTENT_DISPOSITION, "attachment; filename*=UTF-8''hello%20world.txt".parse().unwrap());
+        assert_eq!(extract_content_disposition_filename(&h).as_deref(), Some("hello world.txt"));
+        h.insert(header::CONTENT_DISPOSITION, "attachment; FILENAME=\"upper.txt\"".parse().unwrap());
+        assert_eq!(extract_content_disposition_filename(&h).as_deref(), Some("upper.txt"));
+    }
+
+    #[test]
+    fn multipart_envelope_guard_caps_preamble_headers_epilogue_and_allows_split_boundaries() {
+        // Oracle: preamble/headers/epilogue > 64 KiB reject; valid split boundaries pass in 1-byte chunks.
+        let mut g_pre = MultipartEnvelopeGuard::new("BND");
+        assert!(g_pre.feed(&vec![b'A'; MAX_MULTIPART_PREAMBLE_BYTES + 1]).is_err());
+
+        let mut g_hdr = MultipartEnvelopeGuard::new("BND");
+        assert!(g_hdr.feed(b"--BND\r\nContent-Disposition: form-data; name=\"a").is_ok());
+        assert!(g_hdr.feed(&vec![b'B'; MAX_MULTIPART_HEADER_BYTES + 1]).is_err());
+
+        let mut g_epi = MultipartEnvelopeGuard::new("BND");
+        assert!(g_epi.feed(b"--BND\r\n\r\nbody\r\n--BND--\r\n").is_ok());
+        assert!(g_epi.feed(&vec![b'Z'; MAX_MULTIPART_EPILOGUE_BYTES + 1]).is_err());
+
+        let msg = b"intro\r\n--BND\r\nContent-Disposition: form-data; name=\"file\"; filename=\"x.bin\"\r\n\r\nhello world\r\n--BND--\r\n";
+        let mut g_split = MultipartEnvelopeGuard::new("BND");
+        for byte in msg.chunks(1) {
+            assert!(g_split.feed(byte).is_ok());
+        }
     }
 
     proptest! {

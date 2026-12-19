@@ -203,6 +203,11 @@ where
         written = written.saturating_add(bytes.len() as u64);
     }
     writer.flush().await?;
+    if written != size {
+        anyhow::bail!(
+            "blob export length mismatch for {hash}: wrote {written} bytes, expected {size}"
+        );
+    }
     Ok(written)
 }
 
@@ -319,6 +324,50 @@ mod streaming_export_tests {
                 .await
                 .is_err()
         );
+        // Zero-byte blob exports cleanly as 0 bytes.
+        let empty_tag = store_type
+            .add_reader_temp(std::io::Cursor::new(Vec::<u8>::new()))
+            .await
+            .unwrap();
+        let mut empty_sink = Vec::new();
+        assert_eq!(
+            export_blob_to_writer(&store_type.as_store(), empty_tag.hash(), &mut empty_sink)
+                .await
+                .unwrap(),
+            0
+        );
+        assert!(empty_sink.is_empty());
+        drop(empty_tag);
+
+        // Failing writer (e.g. broken pipe) surfaces as Err.
+        struct BrokenPipeWriter;
+        impl tokio::io::AsyncWrite for BrokenPipeWriter {
+            fn poll_write(
+                self: std::pin::Pin<&mut Self>,
+                _cx: &mut std::task::Context<'_>,
+                _buf: &[u8],
+            ) -> std::task::Poll<std::io::Result<usize>> {
+                std::task::Poll::Ready(Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe)))
+            }
+            fn poll_flush(
+                self: std::pin::Pin<&mut Self>,
+                _cx: &mut std::task::Context<'_>,
+            ) -> std::task::Poll<std::io::Result<()>> {
+                std::task::Poll::Ready(Ok(()))
+            }
+            fn poll_shutdown(
+                self: std::pin::Pin<&mut Self>,
+                _cx: &mut std::task::Context<'_>,
+            ) -> std::task::Poll<std::io::Result<()>> {
+                std::task::Poll::Ready(Ok(()))
+            }
+        }
+        assert!(
+            export_blob_to_writer(&store_type.as_store(), tag.hash(), BrokenPipeWriter)
+                .await
+                .is_err()
+        );
+
         drop(tag);
         store_type.shutdown().await.unwrap();
     }
