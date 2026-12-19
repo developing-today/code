@@ -165,6 +165,7 @@ export const GC_SCHEMA_STATEMENTS: readonly string[] = [
   updated_at  TEXT NOT NULL,
   CHECK (state IN ('candidate','live','fenced','deleted'))
 )`,
+  `CREATE INDEX IF NOT EXISTS idx_gc_candidate_state ON gc_candidate (state, content_id)`,
   `CREATE TABLE IF NOT EXISTS gc_sequence (
   id  INTEGER PRIMARY KEY,
   seq INTEGER NOT NULL,
@@ -327,6 +328,13 @@ export class GcSweeper {
     return this.sql.exec("SELECT * FROM gc_candidate ORDER BY content_id").toArray().map(toCandidate);
   }
 
+  private activeCandidates(): CandidateRow[] {
+    return this.sql
+      .exec("SELECT * FROM gc_candidate WHERE state = 'candidate' ORDER BY content_id")
+      .toArray()
+      .map(toCandidate);
+  }
+
   auditLog(): GcAuditRow[] {
     return this.sql.exec("SELECT * FROM gc_audit ORDER BY audit_id").toArray().map(toAudit);
   }
@@ -366,8 +374,7 @@ export class GcSweeper {
     const graceUntil = new Date(nowMs + this.policy.graceMs).toISOString();
 
     const cleared: string[] = [];
-    for (const c of this.candidates()) {
-      if (c.state !== "candidate") continue;
+    for (const c of this.activeCandidates()) {
       if (this.index.lookup(c.contentId).referencingDbs.length > 0) {
         this.setState(c.contentId, "live", now);
         cleared.push(c.contentId);
@@ -500,8 +507,7 @@ export class GcSweeper {
     const now = opts.now ?? new Date().toISOString();
     const nowMs = parseTime(now, "now");
     const result: SweepResult = { rescued: [], deleted: [], waiting: [] };
-    for (const c of this.candidates()) {
-      if (c.state !== "candidate") continue;
+    for (const c of this.activeCandidates()) {
       if (parseTime(c.graceUntil, "grace deadline") > nowMs) {
         result.waiting.push(c.contentId);
         continue;

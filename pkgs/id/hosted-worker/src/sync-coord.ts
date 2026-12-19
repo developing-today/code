@@ -72,6 +72,26 @@ export class SyncCoord {
     // A newly owned session resumes from the database's last durable
     // watermark. Only advance() may replace that point after progress.
     const durableWatermark = prior && !sameSession ? prior.watermark : watermark;
+    return this.persistActive(peerId, sessionId, durableWatermark, started, now);
+  }
+
+  /** Advance the durable resume point after an accepted sync message. */
+  advance(peerId: string, sessionId: string, watermark: SyncWatermark[]): SyncCoordRow {
+    const prior = this.get(peerId);
+    if (!prior || prior.session_id !== sessionId || prior.state !== "active") {
+      throw new SyncCoordConflict();
+    }
+    return this.persistActive(peerId, sessionId, watermark, prior.started_ms, this.now());
+  }
+
+  private persistActive(
+    peerId: string,
+    sessionId: string,
+    watermark: SyncWatermark[],
+    started: number,
+    now: number,
+  ): SyncCoordRow {
+    const canonical = canonicalWatermark(watermark);
     this.sql.exec(
       `INSERT INTO sync_coord (tenant_id, peer_id, session_id, state, watermark, started_ms, updated_ms)
        VALUES (?, ?, ?, 'active', ?, ?, ?)
@@ -84,20 +104,19 @@ export class SyncCoord {
       this.tenantId,
       peerId,
       sessionId,
-      JSON.stringify(canonicalWatermark(durableWatermark)),
+      JSON.stringify(canonical),
       started,
       now,
     );
-    return this.get(peerId)!;
-  }
-
-  /** Advance the durable resume point after an accepted sync message. */
-  advance(peerId: string, sessionId: string, watermark: SyncWatermark[]): SyncCoordRow {
-    const prior = this.get(peerId);
-    if (!prior || prior.session_id !== sessionId || prior.state !== "active") {
-      throw new SyncCoordConflict();
-    }
-    return this.own(peerId, sessionId, watermark);
+    return {
+      tenant_id: this.tenantId,
+      peer_id: peerId,
+      session_id: sessionId,
+      state: "active",
+      watermark: canonical,
+      started_ms: started,
+      updated_ms: now,
+    };
   }
 
   /** End only the caller's session, preserving its last agreed watermark. */
