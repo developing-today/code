@@ -190,3 +190,17 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    xml = "<rss><channel><image><url>/logo.png</url><title>Logo label</title><link>/</link></image><title>Éditions</title><item><title>Article</title><guid>one</guid></item></channel></rss>"
+    App.parse_feed(xml) == {
+        title: "Éditions",
+        entries: [{ title: "Article", id: "one", link: "", summary: "" }],
+    }
+}
+
+expect {
+    xml = "<rss><channel><image><title>Logo only</title></image><item><guid>one</guid></item></channel></rss>"
+    result = App.parse_feed(xml)
+    result.title == "" and List.map(result.entries, |entry| entry.id) == ["one"]
+}

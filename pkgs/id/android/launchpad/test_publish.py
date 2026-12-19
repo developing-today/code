@@ -11,6 +11,7 @@ from unittest.mock import patch
 import zipfile
 
 import publish as pub
+import verify_offline
 
 SHA = "a" * 40
 HERE = Path(__file__).resolve().parent
@@ -185,3 +186,54 @@ class SigningTests(unittest.TestCase):
             self.assertEqual(plan(404, {}, "refs/heads/dev", "workflow_dispatch"), (True, "android=false"))
             self.assertEqual(plan(503, {}), (False, ""))
             self.assertEqual(plan(200, {}), (False, ""))
+
+
+class OfflineBundleTests(unittest.TestCase):
+    """Oracle: the full manifest plus a digest of each exact Worker binary."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.player = Path(tmp.name)
+        self.apk = self.player / "candidate.apk"
+        self.roster = [{"id": "demo", "title": "Demo"}, {"id": "api", "service": True}]
+        self.module = b"\0asm\1\0\0\0"
+        (self.player / "apps").mkdir()
+        (self.player / "apps/demo-web.wasm").write_bytes(self.module)
+        self.entry = dict(self.roster[0], wasmSha256=hashlib.sha256(self.module).hexdigest())
+
+    def stage(self, entries, *, apk_catalog=None, apk_module=None):
+        (self.player / "catalog.json").write_text(json.dumps(entries))
+        with zipfile.ZipFile(self.apk, "w") as apk:
+            apk.writestr("assets/packaged.json", json.dumps(self.roster))
+            catalog = entries if apk_catalog is None else apk_catalog
+            apk.writestr("assets/try/player/catalog.json", json.dumps(catalog))
+            apk.writestr("assets/try/player/apps/demo-web.wasm",
+                         self.module if apk_module is None else apk_module)
+
+    def test_exact_digest_augmented_catalog_excludes_services(self):
+        self.stage([self.entry])
+        self.assertEqual(verify_offline.verify(self.apk, self.player), 1)
+
+    def test_absent_or_incorrect_digest_and_manifest_drift_fail(self):
+        for bad in [self.roster[0], dict(self.entry, wasmSha256="0" * 64),
+                    dict(self.entry, title="Other"), dict(self.entry, extra=True)]:
+            with self.subTest(entry=bad):
+                self.stage([bad])
+                with self.assertRaisesRegex(ValueError, "metadata or module digest"):
+                    verify_offline.verify(self.apk, self.player)
+
+    def test_empty_incomplete_or_extra_catalog_fails(self):
+        for entries in [[], [self.entry, self.entry]]:
+            with self.subTest(entries=entries):
+                self.stage(entries)
+                with self.assertRaisesRegex(ValueError, "catalog sizes"):
+                    verify_offline.verify(self.apk, self.player)
+
+    def test_different_apk_catalog_or_binary_fails(self):
+        self.stage([self.entry], apk_catalog=[])
+        with self.assertRaisesRegex(ValueError, "Worker catalog"):
+            verify_offline.verify(self.apk, self.player)
+        self.stage([self.entry], apk_module=self.module + b"!")
+        with self.assertRaisesRegex(ValueError, "different offline module"):
+            verify_offline.verify(self.apk, self.player)

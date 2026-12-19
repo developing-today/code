@@ -1,0 +1,35 @@
+"""Check the release APK against the Worker build before signing."""
+
+import hashlib
+import json
+from pathlib import Path
+import sys
+import zipfile
+
+
+def verify(apk_path, player):
+    with zipfile.ZipFile(apk_path) as apk:
+        roster = json.loads(apk.read("assets/packaged.json"))
+        apps = [app for app in roster if not app.get("service")]
+        catalog = json.loads((player / "catalog.json").read_bytes())
+        if not apps or len(catalog) != len(apps):
+            raise ValueError("Android and Worker catalog sizes disagree")
+        if json.loads(apk.read("assets/try/player/catalog.json")) != catalog:
+            raise ValueError("APK does not contain the Worker catalog")
+        for app, entry in zip(apps, catalog):
+            path = "apps/" + app["id"] + "-web.wasm"
+            data = (player / path).read_bytes()
+            if not data.startswith(b"\0asm") or apk.read("assets/try/player/" + path) != data:
+                raise ValueError("Missing or different offline module " + path)
+            # build-starter.sh adds this field after compiling each browser module.
+            expected = dict(app, wasmSha256=hashlib.sha256(data).hexdigest())
+            if entry != expected:
+                raise ValueError("Catalog metadata or module digest mismatch for " + app["id"])
+        return len(apps)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3:
+        sys.exit("Usage: verify_offline.py APK PLAYER_DIRECTORY")
+    count = verify(Path(sys.argv[1]), Path(sys.argv[2]))
+    print(f"Verified {count} offline apps against the Worker build.")
