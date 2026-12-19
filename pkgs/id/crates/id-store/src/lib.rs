@@ -78,6 +78,7 @@ pub mod name_candidates;
 pub mod name_lens;
 pub mod namespace_binding_resolution;
 pub mod namespace_registry;
+pub mod namespace_stack;
 pub mod note_blocks;
 pub mod note_checkpoints;
 pub mod note_links;

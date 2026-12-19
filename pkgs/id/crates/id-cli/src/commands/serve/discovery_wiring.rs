@@ -10,7 +10,7 @@
 //! - When mDNS is enabled, discovered LAN [`EndpointId`]s are fed directly
 //!   into the gossip topic via `join_peers` and cancelled cleanly on shutdown.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::ffi::OsStr;
 
 use anyhow::{Result, bail};
@@ -430,6 +430,310 @@ pub(crate) fn spawn_mdns_gossip_bridge(
         stop_tx: Some(stop_tx),
         task,
     }
+}
+
+/// Hard upper bound on recursive DHT neighbor-discovery hop depth.
+pub(crate) const MAX_DHT_TRAVERSAL_DEPTH: usize = 8;
+/// Hard upper bound on neighbors pulled per node during recursive DHT discovery.
+pub(crate) const MAX_DHT_FANOUT: usize = 64;
+/// Hard upper bound on total unique peers retained in a DHT traversal `visited` set.
+pub(crate) const MAX_DHT_VISITED_PEERS: usize = 4_096;
+
+/// Sensitivity scope of an object considered for public-node replication or serving.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)]
+pub(crate) enum ReplicationScope {
+    /// Publicly addressable content eligible for public-node replication.
+    Public,
+    /// Private user note — excluded from public replication and serving by default.
+    PrivateNote,
+}
+
+/// Verification status of an object received from peers or upstream mirrors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)]
+pub(crate) enum ObjectTrust {
+    /// Validly signed by an accepted authority.
+    VerifiedOfficial,
+    /// Invalid signature or unsigned payload; replicated into quarantine and hidden by default.
+    InvalidOrUnsigned,
+}
+
+/// Action taken when replicating an object onto a public node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)]
+pub(crate) enum ReplicationDisposition {
+    /// Store and replicate in the official/public set.
+    ReplicateOfficial,
+    /// Retain in the isolated quarantine store (never silently dropped, never official).
+    ReplicateQuarantine,
+    /// Refuse replication because private user notes are excluded on public nodes.
+    ExcludePrivate,
+}
+
+/// Serving visibility for a stored object on a public-node read path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)]
+pub(crate) enum ReadVisibility {
+    /// Returned to callers normally.
+    Visible,
+    /// Retained in quarantine and hidden unless untrusted inspection is explicitly enabled.
+    HiddenQuarantine,
+    /// Excluded from public serving because private notes are disallowed.
+    ExcludedPrivate,
+}
+
+/// Flags supplied by a remote neighbor pull request. Remote requests can narrow
+/// policy but can never widen privacy or quarantine guards.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[allow(dead_code)]
+pub(crate) struct NeighborReplicationRequest {
+    /// Whether the neighbor asked to receive private user notes (denied when local policy is false).
+    pub requested_private_notes: bool,
+    /// Whether the neighbor asked to surface quarantined/unsigned objects (denied when local policy is false).
+    pub requested_untrusted: bool,
+}
+
+/// Deterministic result of a bounded, cycle-guarded recursive DHT neighbor walk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(dead_code)]
+pub(crate) struct DhtTraversalResult<P> {
+    /// Unique discovered peers in deterministic breadth-first order (excluding `self_peer`).
+    pub visited: Vec<P>,
+    /// True when depth, per-node fanout, or total visited budget stopped expansion.
+    pub truncated_by_budget: bool,
+}
+
+/// Policy configuration for public-node replication, recursive DHT neighbor
+/// discovery, optional Cloudflare upstream fallback, privacy isolation, and
+/// quarantine handling (`#28275`).
+///
+/// Defaults are strictly fail-closed for safety:
+/// - `allow_private_notes: false` — private user notes are never replicated or
+///   served on public nodes, and neighbor requests cannot widen this flag.
+/// - `include_untrusted: false` — invalid or unsigned objects are replicated
+///   into quarantine rather than silently dropped, but remain hidden by default
+///   and are never surfaced as official content.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(dead_code)]
+pub(crate) struct PublicNodeReplicationPolicy {
+    /// Maximum hop depth for recursive DHT neighbor expansion (`<= MAX_DHT_TRAVERSAL_DEPTH`).
+    pub max_dht_depth: usize,
+    /// Maximum neighbors expanded per visited peer (`<= MAX_DHT_FANOUT`).
+    pub max_dht_fanout: usize,
+    /// Maximum unique peers collected per traversal (`<= MAX_DHT_VISITED_PEERS`).
+    pub max_dht_visited: usize,
+    /// Optional Cloudflare upstream fallback origin URL (`None` disables fallback cleanly).
+    pub cloudflare_upstream_url: Option<String>,
+    /// Whether private user notes may be replicated or served (`false` by default).
+    pub allow_private_notes: bool,
+    /// Whether quarantined invalid/unsigned objects are surfaced on reads (`false` by default).
+    pub include_untrusted: bool,
+}
+
+impl Default for PublicNodeReplicationPolicy {
+    fn default() -> Self {
+        Self {
+            max_dht_depth: 3,
+            max_dht_fanout: 8,
+            max_dht_visited: 256,
+            cloudflare_upstream_url: None,
+            allow_private_notes: false,
+            include_untrusted: false,
+        }
+    }
+}
+
+#[allow(dead_code)]
+impl PublicNodeReplicationPolicy {
+    /// Validate traversal bounds and the optional Cloudflare upstream fallback URL.
+    pub(crate) fn validate(&self) -> Result<()> {
+        if self.max_dht_depth > MAX_DHT_TRAVERSAL_DEPTH {
+            bail!(
+                "max_dht_depth {} exceeds hard bound {MAX_DHT_TRAVERSAL_DEPTH}",
+                self.max_dht_depth
+            );
+        }
+        if self.max_dht_fanout > MAX_DHT_FANOUT {
+            bail!(
+                "max_dht_fanout {} exceeds hard bound {MAX_DHT_FANOUT}",
+                self.max_dht_fanout
+            );
+        }
+        if self.max_dht_visited > MAX_DHT_VISITED_PEERS {
+            bail!(
+                "max_dht_visited {} exceeds hard bound {MAX_DHT_VISITED_PEERS}",
+                self.max_dht_visited
+            );
+        }
+        if let Some(url) = &self.cloudflare_upstream_url {
+            validate_cloudflare_upstream_url(url)?;
+        }
+        Ok(())
+    }
+
+    /// Configure an optional Cloudflare upstream fallback URL from CLI/env input.
+    /// Passing `None` or an empty string cleanly disables upstream fallback.
+    pub(crate) fn with_cloudflare_upstream(mut self, raw: Option<&OsStr>) -> Result<Self> {
+        let Some(raw) = raw else {
+            self.cloudflare_upstream_url = None;
+            return Ok(self);
+        };
+        let text = raw
+            .to_str()
+            .ok_or_else(|| anyhow::anyhow!("invalid Cloudflare upstream URL: non-UTF-8"))?
+            .trim();
+        if text.is_empty() {
+            self.cloudflare_upstream_url = None;
+            return Ok(self);
+        }
+        validate_cloudflare_upstream_url(text)?;
+        self.cloudflare_upstream_url = Some(text.to_owned());
+        Ok(self)
+    }
+
+    /// Return the active Cloudflare upstream fallback URL, or `None` when unset
+    /// or currently offline.
+    pub(crate) fn active_cloudflare_upstream(&self, upstream_online: bool) -> Option<&str> {
+        if !upstream_online {
+            return None;
+        }
+        self.cloudflare_upstream_url.as_deref()
+    }
+
+    /// Clamp a neighbor's requested replication flags against local policy.
+    /// A neighbor request can **never** widen `allow_private_notes` or
+    /// `include_untrusted` beyond what this node already permits.
+    pub(crate) fn effective_policy_for_neighbor(
+        &self,
+        request: NeighborReplicationRequest,
+    ) -> Self {
+        Self {
+            allow_private_notes: self.allow_private_notes && request.requested_private_notes,
+            include_untrusted: self.include_untrusted && request.requested_untrusted,
+            ..self.clone()
+        }
+    }
+
+    /// Decide how an object should be replicated on a public node.
+    ///
+    /// - Private notes are strictly excluded unless `allow_private_notes` is set.
+    /// - Invalid or unsigned objects are replicated into quarantine (never
+    ///   silently dropped and never promoted to official).
+    pub(crate) const fn classify_for_replication(
+        &self,
+        scope: ReplicationScope,
+        trust: ObjectTrust,
+    ) -> ReplicationDisposition {
+        match (scope, trust) {
+            (ReplicationScope::PrivateNote, _) if !self.allow_private_notes => {
+                ReplicationDisposition::ExcludePrivate
+            }
+            (_, ObjectTrust::InvalidOrUnsigned) => ReplicationDisposition::ReplicateQuarantine,
+            (_, ObjectTrust::VerifiedOfficial) => ReplicationDisposition::ReplicateOfficial,
+        }
+    }
+
+    /// Decide whether a stored object is visible on a public read path.
+    pub(crate) const fn classify_for_read(
+        &self,
+        scope: ReplicationScope,
+        trust: ObjectTrust,
+    ) -> ReadVisibility {
+        match (scope, trust) {
+            (ReplicationScope::PrivateNote, _) if !self.allow_private_notes => {
+                ReadVisibility::ExcludedPrivate
+            }
+            (_, ObjectTrust::InvalidOrUnsigned) if !self.include_untrusted => {
+                ReadVisibility::HiddenQuarantine
+            }
+            _ => ReadVisibility::Visible,
+        }
+    }
+
+    /// Perform a bounded, cycle-guarded breadth-first DHT neighbor walk.
+    ///
+    /// Pre-seeds `visited` with `self_peer` so self-loops and neighbor cycles
+    /// (`A -> B -> A`) never loop. Enforces `max_dht_depth`, per-node
+    /// `max_dht_fanout`, and total `max_dht_visited` budgets.
+    pub(crate) fn traverse_dht_neighbors<P, F>(
+        &self,
+        self_peer: &P,
+        seeds: &[P],
+        mut fetch_neighbors: F,
+    ) -> DhtTraversalResult<P>
+    where
+        P: Ord + Clone,
+        F: FnMut(&P) -> Vec<P>,
+    {
+        let mut seen = BTreeSet::new();
+        seen.insert(self_peer.clone());
+
+        let mut visited = Vec::new();
+        let mut queue = VecDeque::new();
+        let mut truncated_by_budget = false;
+
+        for seed in seeds {
+            if seen.contains(seed) {
+                continue;
+            }
+            if visited.len() >= self.max_dht_visited {
+                truncated_by_budget = true;
+                break;
+            }
+            seen.insert(seed.clone());
+            visited.push(seed.clone());
+            queue.push_back((seed.clone(), 1usize));
+        }
+
+        while let Some((peer, depth)) = queue.pop_front() {
+            if depth >= self.max_dht_depth {
+                if !fetch_neighbors(&peer).is_empty() {
+                    truncated_by_budget = true;
+                }
+                continue;
+            }
+            let neighbors = fetch_neighbors(&peer);
+            let mut accepted_from_peer = 0usize;
+            for neighbor in neighbors {
+                if accepted_from_peer >= self.max_dht_fanout {
+                    truncated_by_budget = true;
+                    break;
+                }
+                if seen.contains(&neighbor) {
+                    continue;
+                }
+                if visited.len() >= self.max_dht_visited {
+                    truncated_by_budget = true;
+                    break;
+                }
+                seen.insert(neighbor.clone());
+                visited.push(neighbor.clone());
+                queue.push_back((neighbor, depth + 1));
+                accepted_from_peer += 1;
+            }
+        }
+
+        DhtTraversalResult {
+            visited,
+            truncated_by_budget,
+        }
+    }
+}
+
+fn validate_cloudflare_upstream_url(url: &str) -> Result<()> {
+    if url.is_empty() || url.chars().any(|ch| ch.is_whitespace() || ch.is_control()) {
+        bail!("invalid Cloudflare upstream URL: must not be empty or contain whitespace/controls");
+    }
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .ok_or_else(|| anyhow::anyhow!("invalid Cloudflare upstream URL: scheme must be https:// or http://"))?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') || authority.starts_with(':') {
+        bail!("invalid Cloudflare upstream URL: missing valid host or unexpected credentials");
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -857,5 +1161,179 @@ mod tests {
         drop((tx_a, tx_b, rx_b));
         router_a.shutdown().await.unwrap();
         router_b.shutdown().await.unwrap();
+    }
+
+    /// Oracle: bounded recursive DHT neighbor discovery handles self-loops and
+    /// cycles (`a -> b -> c -> a`) without looping and enforces depth, fanout,
+    /// and total visited budgets cleanly.
+    #[test]
+    fn oracle_recursive_dht_traversal_guards_cycles_and_bounds() {
+        let policy = PublicNodeReplicationPolicy {
+            max_dht_depth: 2,
+            max_dht_fanout: 2,
+            max_dht_visited: 4,
+            ..PublicNodeReplicationPolicy::default()
+        };
+        policy.validate().unwrap();
+
+        let result = policy.traverse_dht_neighbors(&"self", &["self", "a", "b"], |peer| match *peer {
+            "a" => vec!["self", "b", "c", "d", "e"],
+            "b" => vec!["a", "f"],
+            "c" => vec!["a", "g"],
+            _ => vec![],
+        });
+        assert!(!result.visited.contains(&"self"));
+        assert_eq!(result.visited, vec!["a", "b", "c", "d"]);
+        assert!(result.truncated_by_budget);
+
+        // Over-limit bounds fail closed during validation.
+        assert!(
+            PublicNodeReplicationPolicy {
+                max_dht_depth: MAX_DHT_TRAVERSAL_DEPTH + 1,
+                ..PublicNodeReplicationPolicy::default()
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            PublicNodeReplicationPolicy {
+                max_dht_fanout: MAX_DHT_FANOUT + 1,
+                ..PublicNodeReplicationPolicy::default()
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            PublicNodeReplicationPolicy {
+                max_dht_visited: MAX_DHT_VISITED_PEERS + 1,
+                ..PublicNodeReplicationPolicy::default()
+            }
+            .validate()
+            .is_err()
+        );
+    }
+
+    /// Oracle: private user notes are strictly excluded by default and neighbor
+    /// pull requests cannot widen `allow_private_notes` or `include_untrusted`.
+    #[test]
+    fn oracle_private_notes_excluded_and_neighbor_requests_cannot_widen_policy() {
+        let default_policy = PublicNodeReplicationPolicy::default();
+        assert!(!default_policy.allow_private_notes);
+        assert!(!default_policy.include_untrusted);
+
+        let widened = default_policy.effective_policy_for_neighbor(NeighborReplicationRequest {
+            requested_private_notes: true,
+            requested_untrusted: true,
+        });
+        assert!(!widened.allow_private_notes);
+        assert!(!widened.include_untrusted);
+
+        assert_eq!(
+            widened.classify_for_replication(
+                ReplicationScope::PrivateNote,
+                ObjectTrust::VerifiedOfficial
+            ),
+            ReplicationDisposition::ExcludePrivate
+        );
+        assert_eq!(
+            widened.classify_for_replication(
+                ReplicationScope::PrivateNote,
+                ObjectTrust::InvalidOrUnsigned
+            ),
+            ReplicationDisposition::ExcludePrivate
+        );
+        assert_eq!(
+            widened.classify_for_read(
+                ReplicationScope::PrivateNote,
+                ObjectTrust::VerifiedOfficial
+            ),
+            ReadVisibility::ExcludedPrivate
+        );
+    }
+
+    /// Oracle: invalid/unsigned public objects are replicated into quarantine
+    /// (never silently dropped) and hidden by default on read paths (never
+    /// surfaced as official).
+    #[test]
+    fn oracle_untrusted_objects_replicated_to_quarantine_and_hidden_by_default() {
+        let policy = PublicNodeReplicationPolicy::default();
+        assert_eq!(
+            policy.classify_for_replication(
+                ReplicationScope::Public,
+                ObjectTrust::VerifiedOfficial
+            ),
+            ReplicationDisposition::ReplicateOfficial
+        );
+        assert_eq!(
+            policy.classify_for_replication(
+                ReplicationScope::Public,
+                ObjectTrust::InvalidOrUnsigned
+            ),
+            ReplicationDisposition::ReplicateQuarantine
+        );
+        assert_eq!(
+            policy.classify_for_read(ReplicationScope::Public, ObjectTrust::VerifiedOfficial),
+            ReadVisibility::Visible
+        );
+        assert_eq!(
+            policy.classify_for_read(ReplicationScope::Public, ObjectTrust::InvalidOrUnsigned),
+            ReadVisibility::HiddenQuarantine
+        );
+
+        let inspect_policy = PublicNodeReplicationPolicy {
+            include_untrusted: true,
+            ..PublicNodeReplicationPolicy::default()
+        };
+        assert_eq!(
+            inspect_policy
+                .classify_for_read(ReplicationScope::Public, ObjectTrust::InvalidOrUnsigned),
+            ReadVisibility::Visible
+        );
+        assert_eq!(
+            inspect_policy.classify_for_replication(
+                ReplicationScope::Public,
+                ObjectTrust::InvalidOrUnsigned
+            ),
+            ReplicationDisposition::ReplicateQuarantine
+        );
+    }
+
+    /// Oracle: optional Cloudflare upstream fallback is cleanly disabled when
+    /// unset, blank, or offline, and rejects malformed or credentialed URLs.
+    #[test]
+    fn oracle_cloudflare_upstream_fallback_validation() {
+        let unset = PublicNodeReplicationPolicy::default()
+            .with_cloudflare_upstream(None)
+            .unwrap();
+        assert_eq!(unset.active_cloudflare_upstream(true), None);
+
+        let blank = PublicNodeReplicationPolicy::default()
+            .with_cloudflare_upstream(Some(OsStr::new("   ")))
+            .unwrap();
+        assert_eq!(blank.active_cloudflare_upstream(true), None);
+
+        let configured = PublicNodeReplicationPolicy::default()
+            .with_cloudflare_upstream(Some(OsStr::new("https://origin.example.workers.dev/id")))
+            .unwrap();
+        configured.validate().unwrap();
+        assert_eq!(
+            configured.active_cloudflare_upstream(true),
+            Some("https://origin.example.workers.dev/id")
+        );
+        assert_eq!(configured.active_cloudflare_upstream(false), None);
+
+        for bad in [
+            "ftp://origin.example.com",
+            "https://user:pass@origin.example.com",
+            "https://",
+            "https://origin.example.com/bad path",
+        ] {
+            assert!(
+                PublicNodeReplicationPolicy::default()
+                    .with_cloudflare_upstream(Some(OsStr::new(bad)))
+                    .is_err(),
+                "expected invalid Cloudflare upstream URL to fail: {bad}"
+            );
+        }
     }
 }
