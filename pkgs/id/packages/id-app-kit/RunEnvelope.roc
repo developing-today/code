@@ -108,7 +108,7 @@ RunEnvelope := {}.{
             { key: "cohort", value: RocJson.String(result.cohort) },
             { key: "provenance", value: RocJson.String(provenance_label(result.provenance)) },
             { key: "leaderboard_eligible", value: RocJson.Bool(eligible) },
-            { key: "players", value: RocJson.Array(List.map(result.players, RocJson.String)) },
+            { key: "players", value: RocJson.Array(List.map(result.players, |item| RocJson.String(item))) },
             { key: "outcome", value: RocJson.String(result.outcome) },
             { key: "summary", value: RocJson.String(result.summary) },
         ]
@@ -244,7 +244,7 @@ RunEnvelope := {}.{
             { key: "app_id", value: RocJson.String(data.app_id) },
             { key: "message", value: RocJson.String(data.message) },
             { key: "ok", value: RocJson.Bool(data.ok) },
-            { key: "lines", value: RocJson.Array(List.map(data.lines, RocJson.String)) },
+            { key: "lines", value: RocJson.Array(List.map(data.lines, |item| RocJson.String(item))) },
             { key: "input", value: input },
             { key: "seed", value: RocJson.Number(U64.to_str(seed)) },
             { key: "seed_used", value: RocJson.Bool(Bool.False) },
@@ -267,7 +267,7 @@ RunEnvelope := {}.{
         if List.is_empty(subs3) {
             "{}"
         } else {
-            obj = RocJson.Object([{ key: "subscribe", value: RocJson.Array(List.map(subs3, RocJson.String)) }])
+            obj = RocJson.Object([{ key: "subscribe", value: RocJson.Array(List.map(subs3, |item| RocJson.String(item))) }])
             match RocJson.encode(obj) {
                 Ok(json) => json
                 Err(_) => "{}"
