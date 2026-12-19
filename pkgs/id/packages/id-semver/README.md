@@ -4,6 +4,8 @@ Pure Roc parsing and precedence for exact [Semantic Versioning 2.0.0](https://se
 
 - `Semver.parse("1.2.3-rc.1+build.7")` validates the complete string and returns its precedence fields. Build metadata is not retained.
 - `Semver.compare("1.2.3-rc.1", "1.2.3")` returns `Ok(Older)`. The result distinguishes malformed left and right operands.
+- `Semver.format(version)` renders a parsed `Version` back to its canonical core and prerelease string (without build metadata).
+- `Semver.is_prerelease(version)` and `Semver.is_stable(version)` classify parsed versions (`is_stable` requires `major != "0"` and no prerelease identifiers).
 - Numeric components are compared without integer conversion, including components larger than a machine integer. Each operand is limited to 512 UTF-8 bytes.
 
 The exact parser does not permit loose prefixes, partial versions, or whitespace.

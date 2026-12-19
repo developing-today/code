@@ -39,3 +39,33 @@ expect {
     over_limit = Str.concat(at_limit, "a")
     Semver.compare(at_limit, "1.2.3") == Ok(Same) and Semver.compare(over_limit, "1.2.3") == Err(InvalidLeft)
 }
+
+expect {
+    match Semver.parse("1.2.3-alpha.1+build.42") {
+        Ok(v) =>
+            Semver.format(v) == "1.2.3-alpha.1"
+                and Semver.is_prerelease(v)
+                and !Semver.is_stable(v)
+        Err(_) => Bool.False
+    }
+}
+
+expect {
+    match Semver.parse("0.9.4") {
+        Ok(v) =>
+            Semver.format(v) == "0.9.4"
+                and !Semver.is_prerelease(v)
+                and !Semver.is_stable(v)
+        Err(_) => Bool.False
+    }
+}
+
+expect {
+    match Semver.parse("2.0.0+meta.7") {
+        Ok(v) =>
+            Semver.format(v) == "2.0.0"
+                and !Semver.is_prerelease(v)
+                and Semver.is_stable(v)
+        Err(_) => Bool.False
+    }
+}

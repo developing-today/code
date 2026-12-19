@@ -324,3 +324,19 @@ expect {
         RunEnvelope.score_plan({ ..m, adjusted: Bool.True }, final) == PrivateOnly and
         Str.contains(RunEnvelope.encode_run_records(m, { ..final, cohort: "fast" }, []), "\"ranked\":false")
 }
+
+expect {
+    empty_data : Panel.Data
+    empty_data = { app_id: "count", title: "Count", lines: [], ok: Bool.True, message: "Ready" }
+    filled_data : Panel.Data
+    filled_data = { app_id: "count", title: "Count", lines: ["42"], ok: Bool.True, message: "Done" }
+    extra_action : Panel.Action
+    extra_action = { id: "share", action: "share", label: "Share result" }
+    custom_ui = Panel.with_actions(filled_data, "Try sample", [extra_action])
+    !Panel.has_results(empty_data) and
+        Panel.has_results(filled_data) and
+        Panel.with_actions(filled_data, "Try sample", []) == Panel.standard(filled_data, "Try sample") and
+        Str.contains(custom_ui, "Try sample") and
+        Str.contains(custom_ui, "Start over") and
+        Str.contains(custom_ui, "Share result")
+}

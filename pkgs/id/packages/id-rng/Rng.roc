@@ -213,6 +213,20 @@ Rng := {}.{
         }
     }
 
+    ## Deal every card in the deck without replacement using balanced
+    ## rejection sampling. Matches `balanced_deal_prefix(state, deck, List.len(deck))`
+    ## without returning an always-empty survivor list. An empty deck preserves
+    ## even a raw zero state.
+    balanced_deal_order : U64, List(a) -> Try({ state : U64, cards : List(a) }, [TooManyCards, RejectionLimitAt(U64)])
+    balanced_deal_order = |state, deck| {
+        match balanced_deal_prefix(state, deck, List.len(deck)) {
+            Ok(result) => Ok({ state: result.state, cards: result.cards })
+            Err(TooManyCards) => Err(TooManyCards)
+            Err(TooManyDraws) => Err(TooManyCards)
+            Err(RejectionLimitAt(index)) => Err(RejectionLimitAt(index))
+        }
+    }
+
     draw_legacy_prefix : U64, List(a), U64 -> { state : U64, cards : List(a), left : List(a) }
     draw_legacy_prefix = |state, deck, count| {
         List.fold(List.take_first(deck, count), { state, left: deck, cards: List.with_capacity(count) }, |acc, fallback| {
