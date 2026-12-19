@@ -31,7 +31,17 @@ export function watchInsets(doc){
     if(motion&&motion.top>=H*.45)bottom=Math.max(bottom,H-motion.top+4)
     if(hint&&hint.top<H*.45)top=Math.max(top,hint.bottom+4)
     if(hint&&hint.top>=H*.45)bottom=Math.max(bottom,H-hint.top+4)
-    if(!short)top=Math.max(top,112)
+    if(!short){
+      top=Math.max(top,112)
+      // A short-lived notice wraps at phone widths. Keep the same space
+      // when it changes to a one-line action or disappears entirely.
+      if(W<=520&&elements[6]&&doc.defaultView?.getComputedStyle){
+        const css=doc.defaultView.getComputedStyle(elements[6])
+        const reserve=parseFloat(css.top)+2*parseFloat(css.lineHeight)+
+          parseFloat(css.paddingTop)+parseFloat(css.paddingBottom)+4
+        if(Number.isFinite(reserve))top=Math.max(top,Math.ceil(reserve))
+      }
+    }
     return last={W,H,side,top,bottom}
   }
 }

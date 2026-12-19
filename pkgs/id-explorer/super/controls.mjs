@@ -53,23 +53,27 @@ export function settings(api,prefs,update){
 }
 
 // A release, not a drag or cancelled pointer, commits the action.
-export function tapTarget(canvas,enabled,commit){
+export function tapTarget(canvas,enabled,commit,project=e=>e){
   let point
   const clear=()=>{point=null}
   canvas.oncontextmenu=e=>e.preventDefault()
   canvas.onpointerdown=e=>{
     if(!enabled()||!e.isPrimary||e.button!==0)return clear()
-    point={id:e.pointerId,x:e.clientX,y:e.clientY}
+    // The camera can move while a finger is down. Capture the floor point
+    // now, but wait for the owner to release before starting any action.
+    point={id:e.pointerId,x:e.clientX,y:e.clientY,target:project(e)}
     canvas.setPointerCapture(e.pointerId)
   }
-  canvas.onpointercancel=canvas.onlostpointercapture=clear
+  canvas.onpointercancel=canvas.onlostpointercapture=e=>{
+    if(point?.id===e.pointerId)clear()
+  }
   canvas.onpointermove=e=>{
     if(point?.id===e.pointerId&&Math.hypot(e.clientX-point.x,e.clientY-point.y)>12)clear()
   }
   canvas.onpointerup=e=>{
     if(point?.id!==e.pointerId)return
     const start=point;clear()
-    if(enabled()&&Math.hypot(e.clientX-start.x,e.clientY-start.y)<=12)commit(e)
+    if(enabled()&&Math.hypot(e.clientX-start.x,e.clientY-start.y)<=12)commit(start.target)
   }
   return clear
 }

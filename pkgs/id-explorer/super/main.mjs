@@ -13,7 +13,7 @@ import {watchInsets,cameraFrame} from './camera.mjs'
 import {movement,near,catalog,gap} from './play.mjs'
 import {options,settings,tapTarget} from './controls.mjs'
 import {cabinetURL,cabinetView} from './cabinet.mjs'
-import {clickWalk} from './walk.mjs'
+import {clickWalk,destinations} from './walk.mjs'
 import {touchControls} from './touch.mjs'
 import {art,seatedActor} from './art.mjs'
 import {warehouse} from './tube.mjs'
@@ -820,6 +820,17 @@ if (HAS_DOM) {
     const root=panel((api.rooms.current()?.name||'Super')+' · '+player.name)
     button(root,'Rooms',()=>rooms(api))
     api.contacts.protect()
+    if(preferences.tapWalk&&player.y>=220&&!api.validating()&&!tube.riding())
+      button(root,'Walk to…',()=>{
+        const list=panel('Walk to')
+        add(list,'p','Use a place or play a game on arrival. Steer to cancel.')
+        let section
+        for(const entry of destinations(api)){
+          if(section!==entry.section)add(list,'h3',section=entry.section)
+          button(list,entry.label,()=>{close();entry.go(walker)})
+        }
+        if(api.read('arcade',false))add(list,'p','The arcade is closed for a change of games.')
+      })
     button(root,'Read the room (R)',readRoom)
     for(const [id,label] of choices)button(root,label,()=>express(id))
     if(api.online()&&player.id.startsWith('u-')&&api.rallyScores?.().some(r=>r.tag===player.id.slice(-6)))
@@ -927,8 +938,14 @@ if (HAS_DOM) {
   }
   const colors=['#ff8059','#58c6f7','#ad96ff','#74f3c5','#ffc456','#f588cf','#97ce64']
   function startInput(){
-    function talk(){if(!dialog.open){release();compose.hidden=false;field.focus();wake()}}
-    function dismiss(){compose.hidden=true;field.value='';canvas.focus();wake()}
+    // The general HUD is hidden while the composer has focus.
+    const sendError=add(compose,'small','')
+    sendError.setAttribute('role','alert')
+    sendError.hidden=true
+    function clearError(){sendError.hidden=true;sendError.textContent=''}
+    field.addEventListener('input',clearError)
+    function talk(){if(!dialog.open){release();clearError();compose.hidden=false;field.focus();wake()}}
+    function dismiss(){clearError();compose.hidden=true;field.value='';canvas.focus();wake()}
     $('settings').onclick=showSettings
     $('talk').onclick=talk;$('menu').onclick=menu;$('cancel').onclick=dismiss
     compose.onsubmit=e=>{
@@ -943,6 +960,8 @@ if (HAS_DOM) {
       chatTiming.markSubmit(submitKey,submitTs)
       if(api.chat(text)){log('chat',{action:'send'});dismiss()}
       else{
+        sendError.hidden=false
+        sendError.textContent=api.online()?'Could not send. Try again.':'Offline · message not sent'
         const idx=pendingSubmitQueue.findIndex(item=>item.key===submitKey)
         if(idx>=0)pendingSubmitQueue.splice(idx,1)
       }
@@ -994,21 +1013,23 @@ if (HAS_DOM) {
     })
     const enabled=()=>!dialog.open&&compose.hidden&&!api.validating()
     touch=touchControls({joy,log:(...args)=>{log(...args);wake()},jump,act:()=>interact(),enabled,settings:preferences})
-    clearTap=tapTarget(canvas,()=>enabled()&&!tube.riding(),e=>{
-      wake()
+    const pressPoint=e=>{
       const r=canvas.getBoundingClientRect()
-      const pos=screenToWorld(e.clientX,e.clientY,cam,zoom,{
+      return screenToWorld(e.clientX,e.clientY,cam,zoom,{
         rectLeft:r.left,rectTop:r.top,rectWidth:r.width,rectHeight:r.height,
         offsetWidth:canvas.offsetWidth,offsetHeight:canvas.offsetHeight,
         clientWidth:canvas.clientWidth,clientHeight:canvas.clientHeight,
         clientLeft:canvas.clientLeft,clientTop:canvas.clientTop,
         viewportWidth:innerWidth,viewportHeight:innerHeight,
       })
+    }
+    clearTap=tapTarget(canvas,()=>enabled()&&!tube.riding(),pos=>{
       if(!pos)return
+      wake()
       if(preferences.tapWalk&&player.emote!=='fall')return walker.go(pos)
       const o=near(pos,nearby.filter(o=>gap(player,o)<88))
       if(o&&gap(pos,o)<48)interact(o)
-    })
+    },pressPoint)
     return ()=>({x:joy.x+Number(keyOwners.has('d'))-Number(keyOwners.has('a')),y:joy.y+Number(keyOwners.has('s'))-Number(keyOwners.has('w')),fast:fast()})
   }
 

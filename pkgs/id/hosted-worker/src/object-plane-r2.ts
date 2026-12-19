@@ -798,6 +798,7 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
           if (!matchesExactRange(found.range, rangeStart, rangeLength)) { await cancelBody(found.body); continue; }
           return { id, size: found.size, servedFromReplica: i, body: found.body, isRanged, rangeStart, rangeEnd, rangeLength, serverSliced: true };
         }
+        if (maxBytes !== undefined && found.size > maxBytes) { await cancelBody(found.body); overLimit = true; continue; }
         return { id, size: found.size, servedFromReplica: i, body: found.body, isRanged, rangeStart, rangeEnd, rangeLength, serverSliced: false };
       }
       if (maxBytes !== undefined && found.size > maxBytes) { await cancelBody(found.body); overLimit = true; continue; }
@@ -896,7 +897,7 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
           const chunkStart = pos;
           const chunkEnd = pos + chunk.length;
           pos = chunkEnd;
-          if (rangeStart === undefined && maxBytes !== undefined && pos > maxBytes) {
+          if (maxBytes !== undefined && pos > maxBytes) {
             await reader.cancel().catch(() => {});
             release();
             controller.error(new FailClosed(413, "object_too_large", "object exceeds the remaining byte limit"));

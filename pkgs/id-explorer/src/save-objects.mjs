@@ -101,6 +101,7 @@ function command(header) {
     if (!Number.isSafeInteger(c.totalSize) || c.totalSize < 0 || c.totalSize > maxChunkedObject) return;
     const cb = c.chunkBytes ?? defaultChunkBytes;
     if (!Number.isSafeInteger(cb) || cb < 1024 || cb > maxChunkBytes) return;
+    if (Math.ceil(c.totalSize / cb) > 2048) return;
     if (!validSha256(c.hash) && !validBlake3(c.hash)) return;
     if (c.format !== undefined && !["raw", "id.blob/v1", "id.file-tree/v1"].includes(c.format)) return;
     return { ...c, chunkBytes: cb };
@@ -643,6 +644,10 @@ async function handleChunkedOp(state, bucket, request, c, size) {
       return json({ uploadId: c.uploadId, idx: c.idx, offset, size, sha256: partSha });
     }
 
+    const retired = sql.exec("SELECT count(*) n, coalesce(sum(size),0) bytes FROM save_retired_chunks").toArray()[0];
+    if (retired.n >= 256 || retired.bytes + size > 256 * MiB) {
+      return fail(429, "Finishing previous chunk deletions. Retry shortly.");
+    }
     const chunkKey = chunkObjectKey(state, crypto.randomUUID());
     const sha256Buf = Uint8Array.from(partSha.match(/../g), b => parseInt(b, 16)).buffer;
     const putBody = partBytes ?? (size ? request.body : new Uint8Array(0));

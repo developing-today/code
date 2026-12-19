@@ -188,6 +188,8 @@ async function tenantOpsFetch(
   headers.delete(HDR_ACTOR_ROLE);
   headers.delete(HDR_ACTOR_ID);
   headers.delete(HDR_TRIGGER);
+  headers.delete("x-hosted-front-door");
+  headers.set("x-hosted-front-door", "1");
   headers.set(HDR_ACTOR_ROLE, "owner");
   headers.set(HDR_ACTOR_ID, bindingId);
   const forwarded = new Request(req.url, {
@@ -479,7 +481,12 @@ export default {
         // bound memory for chunked bodies too.
         const limit = requestBodyLimit(env.USER_CEILING_BYTES);
         const declared = req.headers.get("content-length");
-        if (declared !== null && Number(declared) > limit) throw bodyTooLarge(limit);
+        if (declared !== null) {
+          if (!/^\d+$/.test(declared.trim())) {
+            throw new FailClosed(400, "invalid_content_length", "content-length must be a non-negative integer");
+          }
+          if (Number(declared.trim()) > limit) throw bodyTooLarge(limit);
+        }
       }
       // Owner-scoped tenancy routes ride the same authenticated
       // edge: the registry check above already gated them, and the
@@ -551,7 +558,8 @@ export default {
       // closed on it.
       headers.delete("x-iroh-id");
       headers.delete(HDR_IROH);
-      if (caller.irohId !== undefined) headers.set(HDR_IROH, caller.irohId);
+      const effectiveIrohId = binding.irohId ?? caller.irohId;
+      if (effectiveIrohId !== undefined) headers.set(HDR_IROH, effectiveIrohId);
       // The binding's client-side-encryption choice (§7 of the
       // #2258 spec): resolved from the authenticated caller record
       // like the ID key (#15479) — the record is its source —

@@ -102,3 +102,20 @@ test('measure both thumb zones once and reserve their center corridor in either 
     assert.ok(reads>count)
   }
 })
+
+test('notice oracle • wrapped, short and empty hints keep the same portrait projection',()=>{
+  for(const W of [320,390,480])for(const safe of [0,32]){
+    const top=75+safe
+    const projectHint=height=>{
+      const hint={getBoundingClientRect:()=>({height,top,bottom:top+height})}
+      const doc={querySelector:s=>s==='#hint'?hint:null,defaultView:{getComputedStyle:()=>({
+        top:top+'px',lineHeight:'19.6px',paddingTop:'7px',paddingBottom:'7px'
+      })}}
+      const insets=watchInsets(doc)(W,844)
+      assert.ok(insets.top>=top+53)
+      return frame(spawn,{W,H:844,insets},null,{zoom:.8}).dy
+    }
+    assert.equal(projectHint(53.2),projectHint(33.6))
+    assert.equal(projectHint(53.2),projectHint(0))
+  }
+})
