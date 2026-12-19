@@ -1269,6 +1269,14 @@ test('XSS neutralization oracle (#28235) • safe() and WS chat drop pure XSS, s
     encodeLayers('<script>alert(1)</script>',8,'&#x26;'),
     encodeLayers('<script>alert(1)</script>',10,'&#x26;'),
     (() => { let p='&#x3c;script&#x3e;alert(1)&#x3c;/script&#x3e;'; for(let i=0;i<7;i++)p=p.replaceAll('&','&#x26;'); return p })(),
+    '&'+'amp;'.repeat(7)+'#38lt;script&'+'amp;'.repeat(7)+'#38gt;',
+    '&'+'amp;'.repeat(7)+'#x26lt;script&'+'amp;'.repeat(7)+'#x26gt;',
+    '&'+'amp;'.repeat(7)+'#00038lt;',
+    '&'+'amp;'.repeat(7)+'#38#60;script#62;',
+    '&'+'amp;'.repeat(7)+'#x26#x3c;script',
+    '&a&'+'amp;'.repeat(7)+'#109;p;lt;script&gt;',
+    '&'+'amp;'.repeat(12)+'#38lt;script&'+'amp;'.repeat(12)+'#38gt;',
+    '&'+'amp;'.repeat(20)+'#38lt;script&'+'amp;'.repeat(20)+'#38gt;',
     '<img src="x" onerror="alert(1)"',
     'javascript:',
     'vbscript:',
@@ -1282,7 +1290,9 @@ test('XSS neutralization oracle (#28235) • safe() and WS chat drop pure XSS, s
     ' '.repeat(2000)+'<script>alert(1)</script>',
   ]
   for(const payload of dropVectors){
-    assert.equal(safe(payload,240),'','expected empty drop for '+payload.slice(0,80))
+    const cleaned=safe(payload,240)
+    assert.equal(cleaned,'','expected empty drop for '+payload.slice(0,80))
+    assert.equal(safe(cleaned,240),cleaned,'expected idempotence for '+payload.slice(0,80))
   }
   const mixedVectors=[
     ['hi <script>alert(1)</script> world', s=>!s.includes('<')&&!s.includes('>')&&!s.includes('script')&&!s.includes('alert')],
@@ -1297,9 +1307,21 @@ test('XSS neutralization oracle (#28235) • safe() and WS chat drop pure XSS, s
     ['java\u00adscript:alert(1)', s=>!/javascript\s*:/i.test(s)],
     ['data:text/html,<script>alert(1)</script>', s=>!/data\s*:\s*text\/html/i.test(s)&&!s.includes('script')],
     ['data:image/svg+xml,<svg onload=alert(1)>', s=>!/data\s*:\s*image\/svg\+xml/i.test(s)&&!/onload/i.test(s)&&!s.includes('<')],
+    ['data:image/svg + xml,<svg onload=alert(1)>', s=>!/data\s*:\s*image\/svg\s*\+\s*xml/i.test(s)&&!/onload/i.test(s)&&!s.includes('<')],
     ['data:image/svg+xml;base64,PHN2Zz4=', s=>!/data\s*:\s*image\/svg\+xml/i.test(s)],
     ['data:text/javascript,alert(1)', s=>!/data\s*:\s*text\/javascript/i.test(s)],
     ['data&colon;image&sol;svg+xml,<svg onload=alert(1)>', s=>!/data\s*:\s*image\/svg\+xml/i.test(s)&&!/onload/i.test(s)],
+    ['data&colon;image&sol;svg&plus;xml,<svg onload=alert(1)>', s=>!/data\s*:\s*image\/svg\s*\+\s*xml/i.test(s)&&!/onload/i.test(s)&&!/&plus;/i.test(s)],
+    ['a<script\nx>alert(1)</script\n>c', s=>s==='ac'],
+    ['a<script\tx>alert(1)</script\t>c', s=>s==='ac'],
+    ['a<script\rx>alert(1)</script\r>c', s=>s==='ac'],
+    ['a<script\fx>alert(1)</script\f>c', s=>s==='ac'],
+    ['a<script\vx>alert(1)</script\v>c', s=>s==='ac'],
+    ['a<style\nx>body{display:none}</style\n>c', s=>s==='ac'],
+    ['<script>alert(1)</script\tbar>ok', s=>s==='ok'],
+    ['a<sc\x00ript>alert(1)</script>c', s=>s==='ac'],
+    ['a<script&#10;x>alert(1)</script&#10;>c', s=>s==='ac'],
+    ['a<sc&#x00;ript>alert(1)</script>c', s=>s==='ac'],
     ['note onerror=alert(1)', s=>!/\bonerror\s*=/i.test(s)],
     ['x srcdoc="<script>alert(1)</script>"', s=>!/\bsrcdoc\s*=/i.test(s)&&!s.includes('script')],
     ['x formaction="javascript:alert(1)"', s=>!/\bformaction\s*=/i.test(s)&&!/javascript\s*:/i.test(s)],
@@ -1321,12 +1343,18 @@ test('XSS neutralization oracle (#28235) • safe() and WS chat drop pure XSS, s
   for(const [payload,check] of mixedVectors){
     const cleaned=safe(payload,240)
     assert.ok(check(cleaned),'unexpected sanitized output for '+payload.slice(0,80)+': '+JSON.stringify(cleaned))
+    assert.equal(safe(cleaned,240),cleaned,'expected idempotence for '+payload.slice(0,80))
   }
   // Normal text, URL query params, math inequalities, prose, punctuation, stickers, JSON, and portrait codes survive intact.
   assert.equal(safe('hello',240),'hello')
   assert.equal(safe('  hello\u202e there  ',240),'hello there')
   assert.equal(safe("Meet me at Jack's bar — 5:30! (a & b)",240),"Meet me at Jack's bar — 5:30! (a & b)")
   assert.equal(safe('https://example.com/x?a=1&copy=2&reg=3&lt=4',240),'https://example.com/x?a=1&copy=2&reg=3&lt=4')
+  assert.equal(safe('https://example.com/x?a=1&plus=2',240),'https://example.com/x?a=1&plus=2')
+  const ampLtEq='&'+'amp;'.repeat(7)+'lt='
+  const cleanedAmpLtEq=safe(ampLtEq,240)
+  assert.equal(cleanedAmpLtEq,'&lt=')
+  assert.equal(safe(cleanedAmpLtEq,240),cleanedAmpLtEq)
   assert.equal(safe('2 < 3 and 5 > 4',240),'2  3 and 5  4')
   assert.equal(safe('I <3 you',240),'I 3 you')
   for(const prose of [
@@ -1346,18 +1374,19 @@ test('XSS neutralization oracle (#28235) • safe() and WS chat drop pure XSS, s
   assert.equal(safe('p2:abc/def=123',192),'p2:abc/def=123')
   assert.equal(safe('<script>alert(1)</script>',32),'')
 
-  // Linear-time O(n) ReDoS regression guard: pathological angle/tag repetitions finish quickly.
-  for(const [label,input,lim] of [
-    ['lt-2048','<'.repeat(2048),240],
-    ['lt-10000','<'.repeat(10000),240],
-    ['script-5000','<script>'.repeat(5000),5000],
-    ['style-2000','<style>'.repeat(2000),2000],
-    ['unclosed-a-5000','<a'.repeat(5000),5000],
+  // Linear-time O(n) ReDoS regression guard: pathological angle/tag/entity repetitions finish quickly.
+  for(const [label,input,lim,expected] of [
+    ['lt-2048','<'.repeat(2048),240,''],
+    ['lt-10000','<'.repeat(10000),240,''],
+    ['script-5000','<script>'.repeat(5000),5000,''],
+    ['style-2000','<style>'.repeat(2000),2000,''],
+    ['unclosed-a-5000','<a'.repeat(5000),5000,''],
+    ['amp-5000','&amp;'.repeat(5000),240,'&'.repeat(240)],
   ]){
     const start=performance.now()
     const out=safe(input,lim)
     const elapsed=performance.now()-start
-    assert.equal(out,'',label)
+    assert.equal(out,expected,label)
     assert.ok(elapsed<50,`${label} took ${elapsed.toFixed(2)}ms (expected <50ms)`)
   }
 

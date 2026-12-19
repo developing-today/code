@@ -42,8 +42,9 @@ const sessionAge=15*60*1000
 const expired=(a,now)=>a.user&&now-(a.opened??a.at)>=sessionAge
 const isJsonResponse=res=>String(res?.headers?.get?.('content-type')??'').split(';')[0].trim().toLowerCase()==='application/json'
 const distance = (a,b) => Math.hypot(a.x-b.x,a.y-b.y)
+const NON_WS_CTRL_RE = /[\x00-\x08\x0e-\x1f\x7f-\x9f\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g
 const CTRL_RE = /[\x00-\x1f\x7f-\x9f\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g
-const NAMED_ENTITY_RE = /&(amp|lt|gt|quot|apos|colon|tab|newline|sol)(?:;|(?![a-z0-9=]))/gi
+const NAMED_ENTITY_RE = /&(amp|lt|gt|quot|apos|colon|tab|newline|sol|plus)(?:;|(?![a-z0-9=]))/gi
 const NAMED_ENTITIES = {
   amp: '&',
   lt: '<',
@@ -54,12 +55,13 @@ const NAMED_ENTITIES = {
   tab: '\t',
   newline: '\n',
   sol: '/',
+  plus: '+',
 }
 const HEX_ENTITY_RE = /&#x([0-9a-f]+);?/gi
 const DEC_ENTITY_RE = /&#([0-9]+);?/g
-const DANGEROUS_SCHEME_RE = /\b(?:javascript|vbscript)\s*:|\bdata\s*:\s*(?:text\s*\/\s*(?:html|javascript)|application\s*\/\s*(?:xhtml\+xml|javascript)|image\s*\/\s*svg\+xml)\b/gi
+const DANGEROUS_SCHEME_RE = /\b(?:javascript|vbscript)\s*:|\bdata\s*:\s*(?:text\s*\/\s*(?:html|javascript)|application\s*\/\s*(?:xhtml\+xml|javascript)|image\s*\/\s*svg\s*\+\s*xml)\b/gi
 const EVENT_ATTR_RE = /\b(?:srcdoc|formaction|on(?:abort|animation(?:cancel|end|iteration|start)|auxclick|beforeinput|beforematch|beforetoggle|beforeunload|begin|blur|canplay\w*|change|click|contentvisibilityautostatechange|contextmenu|copy|cut|dblclick|drag\w*|drop|ended|end|error|focus\w*|formdata|fullscreen(?:change|error)|hashchange|input|invalid|key\w+|load\w*|message|mouse\w+|offline|online|pagehide|pageshow|paste|play\w*|pointer\w+|popstate|progress|ratechange|rejectionhandled|repeat|reset|resize|scroll\w*|securitypolicyviolation|seek\w*|select|slotchange|stalled|storage|submit|suspend|timeupdate|toggle|touch\w+|transition\w*|unhandledrejection|unload|visibilitychange|volumechange|waiting|webkit(?:animation(?:end|iteration|start)|transitionend)|wheel))\s*=/gi
-const RESIDUAL_ANGLE_ENTITY_RE = /&(?:amp;|#0*38;|#x0*26;)*(?:(?:lt|gt)(?:;|(?![a-z0-9=]))|#0*6[02];?|#x0*3[ce];?)/i
+const RESIDUAL_ANGLE_ENTITY_RE = /&(?:amp(?:;|(?![a-z0-9=]))|#0*38;?|#x0*26;?)*(?:(?:lt|gt)(?:;|(?![a-z0-9=]))|#0*6[02];?|#x0*3[ce];?)/i
 const isWs = ch => ch===' '||ch==='\t'||ch==='\n'||ch==='\r'||ch==='\f'||ch==='\v'
 const isTagBoundary = ch => ch===undefined||isWs(ch)||ch==='>'||ch==='/'
 const isTagStartChar = ch => ch!==undefined&&((ch>='a'&&ch<='z')||(ch>='A'&&ch<='Z')||ch==='/'||ch==='!'||ch==='?')
@@ -87,22 +89,14 @@ function stripRawTextBlock(str,tagName) {
     while(search<str.length) {
       const closeLt=str.indexOf('</',search)
       if(closeLt===-1)break
-      let afterClose=closeLt+2+tagName.length
+      const afterClose=closeLt+2+tagName.length
       if(!matchesAsciiLower(str,closeLt+2,tagName)||!isTagBoundary(str[afterClose])) {
         search=closeLt+2
         continue
       }
-      while(afterClose<str.length&&isWs(str[afterClose]))afterClose++
-      if(afterClose>=str.length) {
-        closedEnd=str.length
-        break
-      }
-      if(str[afterClose]==='>'||str[afterClose]==='/') {
-        const gt=str.indexOf('>',afterClose)
-        closedEnd=gt===-1?str.length:gt+1
-        break
-      }
-      search=afterClose
+      const gt=str.indexOf('>',afterClose)
+      closedEnd=gt===-1?str.length:gt+1
+      break
     }
     if(closedEnd===-1)return out
     emit=closedEnd
@@ -148,16 +142,16 @@ export function safe(s,n) {
   if(typeof s!=='string')return ''
   const limit=Number.isFinite(n)&&n>0?Math.floor(n):0
   if(!limit)return ''
-  const maxPasses=6,maxBlockPasses=8
+  const maxPasses=12,maxBlockPasses=8
   let out=s.slice(0,Math.max(limit*8,2048))
   for(let i=0;i<maxPasses;i++) {
     const prev=out
     out=out
-      .replace(CTRL_RE,'')
+      .replace(NON_WS_CTRL_RE,'')
       .replace(NAMED_ENTITY_RE,(_,name)=>NAMED_ENTITIES[name.toLowerCase()]??'')
       .replace(HEX_ENTITY_RE,(_,hex)=>decodeCodePoint(hex,16))
       .replace(DEC_ENTITY_RE,(_,dec)=>decodeCodePoint(dec,10))
-      .replace(CTRL_RE,'')
+      .replace(NON_WS_CTRL_RE,'')
     // Strip closed script/style blocks iteratively before generic tags so nested
     // payloads like <scr<script></script>ipt>alert(1)</scr<script></script>ipt> collapse cleanly.
     for(let b=0;b<maxBlockPasses;b++) {
@@ -166,6 +160,7 @@ export function safe(s,n) {
       if(out===blockPrev)break
     }
     out=stripHtmlTags(out)
+      .replace(CTRL_RE,'')
       .replace(DANGEROUS_SCHEME_RE,'')
       .replace(EVENT_ATTR_RE,'')
     if(out===prev)break
