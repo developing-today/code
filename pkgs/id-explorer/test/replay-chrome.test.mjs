@@ -180,6 +180,12 @@ test("Oracle: real Chrome drives staged player.mjs, #step next_tick, playable #r
 
     server = http.createServer(async (req, res) => {
       try {
+        // Simulate the separate archive binding at this exact content address.
+        if (req.url === "/try/validators/v1/sha256/" + wasmSha + ".wasm") {
+          res.writeHead(200, { "content-type": "application/wasm" });
+          res.end(wasmBytes);
+          return;
+        }
         const chunks = [];
         for await (const ch of req) chunks.push(ch);
         const body = chunks.length ? Buffer.concat(chunks) : undefined;
@@ -419,7 +425,9 @@ test("Oracle: real Chrome drives staged player.mjs, #step next_tick, playable #r
     assert.equal(alarmDiag.controlsHidden, false, `R3-BUG-1: #controls must remain visible (${JSON.stringify(alarmDiag)})`);
     assert.doesNotMatch(alarmDiag.status, /Invalid input seat/);
 
-    // 6. Navigate to /try/runs/:id?format=html in real Chrome
+    // 6. The current app has since changed. The standalone viewer must load
+    // the original digest without using a mutable app path.
+    writeFileSync(join(playerDir, "apps/switchback-web.wasm"), Buffer.from("not the archived release"));
     await page.call("Page.navigate", { url: `${base}/try/runs/${uploadedRunId}?format=html` });
     await waitFor('document.getElementById("replay-verify-status")?.dataset?.verifyState === "verified"');
     const standaloneMsg = await evalJs('document.getElementById("replay-verify-status").textContent');
