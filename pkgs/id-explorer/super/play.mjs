@@ -9,6 +9,19 @@ export function near(p,objects){
   }
   return best
 }
+// Only a seat's center travels with the pose. Keep collision, movement receipts
+// and the standing-up point anchored to the visitor's actual footsteps.
+export function chairAt(actor,objects,requested){
+  let best,range=88 // also covers the touch selection radius
+  for(const o of objects){
+    if(o.kind!=='chair')continue
+    // A legacy pose has no seat field. Only then infer the closest chair.
+    if(requested!==undefined&&(requested?.x!==o.x||requested?.y!==o.y))continue
+    const d=gap(actor,o)
+    if(d<range){range=d;best=o}
+  }
+  return best
+}
 export function movement(p,api){
   let air=0,fall=0,seated=null,perch=null,jumpingFast=false
   function jump(fast){
@@ -17,10 +30,14 @@ export function movement(p,api){
   }
   function sit(o){
     if(seated){stand();return}
-    if(air||fall)return
+    if(air||fall||o?.kind!=='chair'||!(gap(p,o)<88))return
     seated=o;perch=null;p.moving=false;p.emote='sit'
+    p.seat={x:o.x,y:o.y}
   }
-  function stand(){if(seated)p.emote='';seated=null}
+  function stand(){
+    if(!seated)return
+    p.emote='';delete p.seat;seated=null
+  }
   function trip(){
     // An impact ends the jump. Never resume a half-finished arc on recovery.
     air=0;fall=.72;perch=null
@@ -32,7 +49,8 @@ export function movement(p,api){
     const buzz=p.drunk||0
     let x=input.x+Math.sin(performance.now()/250)*buzz*.28,y=input.y+Math.cos(performance.now()/360)*buzz*.17
     if(seated){
-      if(!input.x&&!input.y)return
+      // A server correction can move the anchor away from the old seat.
+      if(!input.x&&!input.y&&gap(p,seated)<88)return
       stand()
     }
     const length=Math.max(1,Math.hypot(x,y)), speed=(input.fast?278:155)*dt/length

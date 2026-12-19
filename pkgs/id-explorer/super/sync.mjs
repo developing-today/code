@@ -252,7 +252,8 @@ export function connect(api,route=null) {
   const profile=()=>({
     name:p.name,color:p.color,avatar:typeof p.avatar==='string'?p.avatar:undefined,
     hue:p.hue,palette:p.palette,face:p.face,moving:p.moving,game:p.game?.id??p.game,
-    view:p.view,emote:p.emote,drunk:Math.round((p.drunk||0)*10)/10,jump:Math.round(p.jump||0)
+    view:p.view,emote:p.emote,seat:p.emote==='sit'?p.seat:undefined,
+    drunk:Math.round((p.drunk||0)*10)/10,jump:Math.round(p.jump||0)
   })
   function pose() {
     if(riding||recovering||closed||restoring) return

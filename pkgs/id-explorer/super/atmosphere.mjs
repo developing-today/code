@@ -691,6 +691,7 @@ export function atmosphere(api) {
       }
     }
   }
+  const canKick=()=>balls.some(o=>o.b.z<=60&&distance(api.player,o.b)<46)
   function kick(lob=false) {
     const ball=balls.filter(o=>o.b.z<=60 && distance(api.player,o.b)<46)
       .sort((p,q)=>distance(api.player,p.b)-distance(api.player,q.b))[0]
@@ -915,5 +916,5 @@ export function atmosphere(api) {
       mute.textContent=a.muted()?'Sound on':'Mute'
     })
   }
-  return {settings,stage:()=>stage,night:()=>weather.night,sound:a.sound,step,draw,effects,act,kick,drunk,mute:a.mute,muted:a.muted}
+  return {settings,stage:()=>stage,night:()=>weather.night,sound:a.sound,step,draw,effects,act,kick,canKick,drunk,mute:a.mute,muted:a.muted}
 }

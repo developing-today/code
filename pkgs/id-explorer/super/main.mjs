@@ -9,8 +9,13 @@ import {arcadeRefresh} from './curation.mjs'
 import {encodePortrait,portraitFor} from '../community/portraits.mjs'
 import {decorate} from './events.mjs'
 import {floor,spawn} from './floor.mjs'
+import {watchInsets,cameraFrame} from './camera.mjs'
 import {movement,near,catalog,gap} from './play.mjs'
-import {art} from './art.mjs'
+import {options,settings,tapTarget} from './controls.mjs'
+import {cabinetURL,cabinetView} from './cabinet.mjs'
+import {clickWalk} from './walk.mjs'
+import {touchControls} from './touch.mjs'
+import {art,seatedActor} from './art.mjs'
 import {warehouse} from './tube.mjs'
 import {atmosphere} from './atmosphere.mjs'
 import {backroom} from './backroom.mjs'
@@ -35,7 +40,18 @@ let exits=[], scope='guest', till=0, notice='', active, emoteUntil=0, hide=false
 function local(k,fallback){try{return JSON.parse(localStorage.getItem(storageKey(scope,place,k)))??fallback}catch{return fallback}}
 function save(k,v){try{localStorage.setItem(storageKey(scope,place,k),JSON.stringify(v))}catch{say('Device storage full')}}
 function say(text){notice=text;till=performance.now()+2700}
-function release(){held.clear();joy.x=joy.y=0;$('stick').firstElementChild.style.transform='';$('run').classList.remove('active')}
+let touch,walker,clearTap
+const preferences=options()
+function release(){held.clear();touch?.release();clearTap?.();walker?.cancel()}
+function showSettings(){
+  settings(api,preferences,next=>{
+    Object.assign(preferences,next)
+    save('controls',preferences)
+    log('settings',{...preferences})
+    touch.configure(preferences)
+    walker.cancel()
+  })
+}
 function clean(){for(const fn of exits.splice(0))fn();$('content').replaceChildren();release()}
 function close(){clean();dialog.close();canvas.focus({preventScroll:true})}
 function panel(title){
@@ -60,6 +76,7 @@ function clearSpeaker(id){
   if(chat.at(-1)?.id===id)$('spoken').textContent=''
 }
 function recover(fn){
+  release()
   tube?.cancel()
   const b=$('recover');b.hidden=false
   b.onclick=()=>{
@@ -119,21 +136,25 @@ function express(value){
 function launch(game,watch=false){
   if(!game)return
   log('launch',{game:game.id,phase:watch?'watch':'play'})
-  if(game.id==='lanterns')return lanterns(api,game.mirror)
-  if(game.id==='rally'){rally(api,watch,game.seed);return}
+  if(game.id==='lanterns'||game.id==='rally'){
+    if(game.id==='lanterns')lanterns(api,game.mirror)
+    else rally(api,watch,game.seed)
+    cabinetView(api,dialog,null,preferences)
+    return
+  }
   const root=panel(game.title+(api.online()?'':' *'))
-  if(!game.launch)return
-  const url=new URL(game.launch,location.origin)
-  if(url.origin!==location.origin||!url.pathname.startsWith('/try/'))return
+  const url=game.launch&&cabinetURL(game,location.origin)
+  if(!url){add(root,'p','This machine is unavailable.');return}
   player.game=game.id;api.pose()
   const frame=add(root,'iframe','')
   frame.title=game.title;frame.allow='fullscreen; gamepad';frame.src=url.href
-  link(root,'Open full page ↗',url.href)
+  if(game.id!=='irc')cabinetView(api,dialog,frame,preferences)
   api.onClose(()=>{log('end',{game:game.id});player.game='';player.view='';api.pose()})
 }
 function readRoom(){openRoomText(api,()=>({nearby,active,seated:!!travel.seat(),riding:tube.riding()}))}
 function menu(){
   const root=panel((api.rooms.current()?.name||'Super')+' · '+player.name)
+  button(root,'Settings',showSettings)
   button(root,'Rooms',()=>rooms(api))
   api.contacts.protect()
   button(root,'Read the room (R)',readRoom)
@@ -194,10 +215,11 @@ function cards(table){
   button(root,'Shuffle',shuffle)
   if(table.booth)button(root,'Dress booth',()=>decorate(api,table,hotel))
 }
-function interact(o=active){
+function interact(o=active,direct=false){
+  walker?.cancel()
   if(dialog.open||!compose.hidden||tube.riding())return
   log('input',{action:'interact',key:o?.kind})
-  if(atmo.kick(player.jump>0))return
+  if(!direct&&atmo.kick(player.jump>0))return
   if(travel.seat()){travel.stand();return}
   if(!o){say('Move a little closer');return}
   if(o.station&&tube.act(o))return
@@ -233,14 +255,15 @@ const colors=['#ff8059','#58c6f7','#ad96ff','#74f3c5','#ffc456','#f588cf','#97ce
 function startInput(){
   function talk(){if(!dialog.open){release();compose.hidden=false;field.focus()}}
   function dismiss(){compose.hidden=true;field.value='';canvas.focus()}
+  $('settings').onclick=showSettings
   $('talk').onclick=talk;$('menu').onclick=menu;$('cancel').onclick=dismiss
   compose.onsubmit=e=>{
     e.preventDefault()
     const text=field.value.trim()
     if(text&&api.chat(text)){log('chat',{action:'send'});dismiss()}
   }
-  const fast=()=>held.has('shift')
-  const jump=()=>{travel.jump(fast());log('input',{action:'jump'})}
+  const fast=()=>held.has('shift')||touch?.running()===true
+  const jump=()=>{walker?.cancel();travel.jump(fast());log('input',{action:'jump'})}
   const mappings={arrowup:'w',arrowdown:'s',arrowleft:'a',arrowright:'d'}
   function key(e){const k=e.key.toLowerCase();return mappings[k]||k}
   addEventListener('keydown',e=>{
@@ -262,37 +285,21 @@ function startInput(){
   addEventListener('keyup',e=>{const k=key(e);if(held.delete(k))log('input',{key:k,phase:'up'})})
   addEventListener('blur',release)
   document.addEventListener('visibilitychange',()=>{release();log(document.hidden?'pause':'resume',{action:'visibility'})})
-  function pointer(el,start,end){
-    el.oncontextmenu=e=>e.preventDefault()
-    el.onpointerdown=e=>{e.preventDefault();el.setPointerCapture(e.pointerId);start(e)}
-    el.onlostpointercapture=end
-  }
-  $('act').onclick=()=>interact()
-  $('jump').onclick=()=>{if(!tube.riding())jump()}
-  pointer($('run'),()=>{held.add('shift');log('input',{key:'shift',phase:'down'});$('run').classList.add('active')},()=>{held.delete('shift');log('input',{key:'shift',phase:'up'});$('run').classList.remove('active')})
-  const stick=$('stick')
-  function steer(e){
-    if(!stick.hasPointerCapture(e.pointerId))return
-    const r=stick.getBoundingClientRect(),x=e.clientX-r.x-r.width/2,y=e.clientY-r.y-r.height/2
-    const scale=Math.max(36,Math.hypot(x,y))
-    joy.x=x/scale;joy.y=y/scale
-    stick.firstElementChild.style.transform='translate('+joy.x*32+'px,'+joy.y*32+'px)'
-    log('input',{action:'stick',x:joy.x,y:joy.y})
-  }
-  pointer(stick,steer,()=>{joy.x=joy.y=0;stick.firstElementChild.style.transform='';log('input',{action:'stick',x:0,y:0})})
-  stick.onpointermove=steer
-  canvas.onpointerdown=e=>{
-    if(!compose.hidden||tube.riding())return
-    const pos={x:cam.x+(e.clientX-innerWidth/2)/zoom,y:cam.y+(e.clientY-innerHeight/2)/zoom}
+  const enabled=()=>!dialog.open&&compose.hidden&&!tube.riding()&&!api.validating()
+  touch=touchControls({joy,log,jump,act:()=>interact(),enabled:()=>!dialog.open&&compose.hidden&&!api.validating(),settings:preferences})
+  clearTap=tapTarget(canvas,enabled,e=>{
+    const rect=canvas.getBoundingClientRect()
+    const pos={x:cam.x+(e.clientX-rect.left-rect.width/2)/zoom,y:cam.y+(e.clientY-rect.top-rect.height/2)/zoom}
+    if(preferences.tapWalk)return walker.go(pos)
     const o=near(pos,nearby.filter(o=>gap(player,o)<88))
     if(o&&gap(pos,o)<48)interact(o)
-  }
+  })
   return ()=>({x:joy.x+Number(held.has('d'))-Number(held.has('a')),y:joy.y+Number(held.has('s'))-Number(held.has('w')),fast:fast()})
 }
 
 let refreshArcade
 let cam={...spawn},zoom=1,nearby=[],previous=0,lastPose=0,lastSample='',lastRoom='',directions,hotel,sprites
-const within=(v,l,r)=>l>r?(l+r)/2:Math.min(r,Math.max(l,v))
+const insets=watchInsets(document)
 const placed=[],wraps=new Map()
 let labelView,marks,chrome
 const staticMarks=matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -326,46 +333,35 @@ function tag(p,t,offset,accent){
 function render(dt){
   const dpr=Math.min(2,devicePixelRatio||1),W=innerWidth,H=innerHeight
   if(canvas.width!==Math.round(W*dpr)||canvas.height!==Math.round(H*dpr)){canvas.width=Math.round(W*dpr);canvas.height=Math.round(H*dpr)}
-  zoom=within(Math.min(W/660,H/530),.88,1.56)
-  const w=W/zoom,h=H/zoom,warehouse=player.y<220
-  let x=player.x,y=player.y
-  if(!warehouse){
-    const b=hotel.bounds(x,y)
-    x=within(x,b.left+w/2,b.right-w/2);y=within(y,b.top+h/2,b.bottom-h/2)
-    // Keep the full silhouette visible on the near side of a door.
-    x=within(x,player.x-w/2+55,player.x+w/2-55)
-    y=within(y,player.y-h/2+50,player.y+h/2-Math.min(195,h*.46))
-  }
-  const snap=tube.riding()||Math.hypot(x-cam.x,y-cam.y)>1300
-  const weight=snap?1:1-Math.exp(-dt*9)
-  cam.x+=(x-cam.x)*weight;cam.y+=(y-cam.y)*weight
-  x=cam.x;y=cam.y
-  const scale=dpr*zoom
-  ctx.setTransform(scale,0,0,scale,Math.round((w/2-x)*scale),Math.round((h/2-y)*scale))
+  cam=cameraFrame(cam,player,hotel,{W,H,dpr,dt,riding:tube.riding(),reduced:staticMarks,
+    zoom:preferences.cameraZoom,focus:travel.seat(),insets:insets(W,H)})
+  zoom=cam.zoom
+  const {x,y,w,h,scale,dx,dy}=cam
+  ctx.setTransform(scale,0,0,scale,dx,dy)
   ctx.imageSmoothingEnabled=false;ctx.fillStyle='#130e22';ctx.fillRect(x-w/2-2,y-h/2-2,w+4,h+4)
   const scene=[ctx,x,y,w,h]
   if(y+h/2>=220)hotel.draw(...scene)
   if(y-h/2<=220&&x+w/2> -544)tube.draw(...scene)
   const visible=o=>Math.abs(x-o.x)<w/2+(o.w||0)/2+110&&Math.abs(y-o.y)<h/2+(o.h||0)/2+160
-  const actors=[...(!api.online()&&hide?[]:api.people().filter(visible)),player]
+  const actors=[...(!api.online()&&hide?[]:api.people().filter(visible)),player].map(o=>seatedActor(o,hotel.objects))
   const drawables=y+h/2>=180?hotel.objects.filter(visible):[]
   if(y+h/2>=220)atmo.draw(...scene)
+  walker.draw(ctx)
   for(const o of [...drawables,...actors].sort((a,b)=>a.y-b.y)){
     if(o.kind){hotel.paint(ctx,o);continue}
-    if(o===player&&tube.riding())continue
+    if(o.id===player.id&&tube.riding())continue
     ctx.save()
-    if(o!==player&&!api.online())ctx.filter='grayscale(1)'
-    if(o!==player&&o.ride){tube.drawRemote(ctx,o,sprites.avatar);ctx.restore();continue}
-    const chair=o===player&&travel.seat()
-    sprites.avatar(ctx,chair?{...o,x:chair.x,y:chair.y}:o);ctx.restore()
+    if(o.id!==player.id&&!api.online())ctx.filter='grayscale(1)'
+    if(o.id!==player.id&&o.ride){tube.drawRemote(ctx,o,sprites.avatar);ctx.restore();continue}
+    sprites.avatar(ctx,o);ctx.restore()
   }
   if(tube.riding())tube.drawRide(ctx,(c,x,y)=>sprites.avatar(c,{...player,x,y}))
   if(y+h/2>=220)atmo.effects(...scene)
   placed.length=0
-  labelView={left:x-w/2+6,right:x+w/2-6,top:y-h/2+4,bottom:y+h/2}
+  labelView=cam.labels
   const time=performance.now(),visibleActors=[]
   for(const p of actors.reverse()){
-    if((p===player&&tube.riding())||p.ride)continue
+    if((p.id===player.id&&tube.riding())||p.ride)continue
     if(Math.abs(p.x-x)>w/2+14)continue
     tag(p,api.contacts.label(p,true),66,false)
     visibleActors.push(p)
@@ -382,12 +378,14 @@ function render(dt){
     const box=placeLabel(p.x,p.y-(p.jump||0)-81,trophy?112:30,trophy?45:40,labelView,placed)
     if(!box)continue
     ctx.save()
-    const frozen=p!==player&&!api.online()
+    const frozen=p.id!==player.id&&!api.online()
     if(frozen)ctx.filter='grayscale(1)'
     marks.drawMark(ctx,p,box,time,staticMarks||frozen)
     ctx.restore()
   }
   canvas.dataset.x=Math.round(player.x);canvas.dataset.y=Math.round(player.y)
+  const mode=tube.riding()?'riding':travel.seat()?'seated':walker.active()?'walking':player.jump?'jumping':player.moving?'moving':'idle'
+  if(canvas.dataset.motion!==mode)canvas.dataset.motion=mode
 }
 function frame(t){
   if(roomClosed)return
@@ -396,13 +394,18 @@ function frame(t){
   atmo.step(dt);player.drunk=atmo.drunk()
   const p=player
   nearby=p.y<220?tube.objects(p.x,p.y):hotel.objects.filter(o=>Math.abs(p.x-o.x)<o.w/2+170&&Math.abs(p.y-o.y)<o.h/2+170)
-  if(!tube.step(dt,input)&&!api.validating()&&!dialog.open&&compose.hidden)travel.step(dt,input,nearby)
-  else p.moving=false
+  if(!tube.step(dt,input)&&!api.validating()&&!dialog.open&&compose.hidden){
+    const motion=walker.steer(dt,input)
+    if(!dialog.open&&!tube.riding())travel.step(dt,motion,nearby)
+    else p.moving=false
+  }else{walker.cancel();p.moving=false}
   if(p.emote==='fall'||p.emote==='sit')emoteUntil=0
   else if((emoteUntil&&t>=emoteUntil)||interrupt(p.emote,p.moving,p.jump>0)||tube.riding()){
     p.emote='';emoteUntil=0
   }
   active=near(p,nearby)
+  const kick=atmo.canKick()
+  touch.context(active,!!travel.seat(),tube.riding(),kick)
   if(t-lastPose>=150){
     api.contacts.poll()
     refreshArcade()
@@ -416,7 +419,7 @@ function frame(t){
     $('room').textContent=zone
     $('status').textContent=api.validating()?'Checking route…':api.online()?'● Online · '+(api.people().length+1):'○ Offline *'
   }
-  const hint=t<till?notice:tube.riding()?'':travel.seat()?'X · Stand':active?'X · '+active.label:''
+  const hint=t<till?notice:tube.riding()?'':kick?'X · Kick':travel.seat()?'X · Stand':active?'X · '+active.label:''
   if(hint!==$('hint').textContent)$('hint').textContent=hint
   if(ctx)render(dt)
   requestAnimationFrame(frame)
@@ -465,11 +468,13 @@ async function boot(){
   hotel=floor(api);api.objects=hotel.objects;api.room=hotel.room
   for(const o of hotel.objects)if(api.skin.labels[o.kind])o.label=api.skin.labels[o.kind]
   tube=warehouse(api);atmo=atmosphere(api);travel=movement(player,api)
+  Object.assign(preferences,options(local('controls',{})))
+  walker=clickWalk(api,tube,o=>{travel.stand();interact(o,true)})
   cam={x:player.x,y:player.y}
   refreshArcade=arcadeRefresh(api,available.filter(o=>o.featured===true).map(o=>o.id))
   refreshArcade()
   directions=startInput()
-  log('start',{game:'super'});log('settings',{sound:!atmo.muted()})
+  log('start',{game:'super'});log('settings',{sound:!atmo.muted(),...preferences})
   say((api.rooms.current()?.name||'Public room')+' · Chat and movement are recorded')
   requestAnimationFrame(t=>{
     if(roomClosed)return

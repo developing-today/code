@@ -4,6 +4,7 @@ import {openPostcards} from './postcards.mjs'
 import {lineupKey,rotateArcade} from './curation.mjs'
 import {applyBatch,finishTurn,openScores,ownsTurn,snapshot,startTurn} from './scores.mjs'
 import {floor,pitches,spawn as home} from "./floor.mjs"
+import {chairAt} from './play.mjs'
 import {isDecor,serves,validDecor} from './events.mjs'
 import {trajectory} from './atmosphere.mjs'
 import {tableTransition} from './table-authority.mjs'
@@ -33,7 +34,7 @@ export function allowedEdit(key,value,base,revision,people) {
   if(!validFixture(key,value)||size(JSON.stringify(value))>8192) return 'Invalid fixture'
   return ''
 }
-function profile(p) {
+function profile(p,anchor,controls) {
   const result={
     name:safe(p.name,32)||'Visitor',color:typeof p.color==='string'&&/^#[a-f0-9]{6}$/i.test(p.color)?p.color:'#85daca',
     view:safe(p.view,200),game:safe(p.game,100),emote:safe(p.emote,32)==='trophy'?'':safe(p.emote,32),
@@ -42,6 +43,14 @@ function profile(p) {
   }
   result.face=p.face===-1?-1:1
   result.moving=p.moving===true
+  if(result.emote==='sit'){
+    const seat=controls.seat(anchor,p.seat)
+    if(seat){
+      result.seat=seat
+      result.jump=0
+      result.moving=false
+    } else result.emote=''
+  }
   if(typeof p.avatar==='string') result.avatar=safe(p.avatar,192)
   if(Number.isFinite(p.hue)) result.hue=Math.max(0,Math.min(360,p.hue))
   if(typeof p.palette==='string'&&/^[a-z0-9_-]{1,32}$/i.test(p.palette)) result.palette=p.palette
@@ -175,6 +184,7 @@ const ballMask=['arcade','den','rails1','gate1w','gate1s','gate1e','rails2','gat
 const props={fridge:'fridge',chess:'chess',pool:'pool',cards:'cards',music:'jukebox',tune:'music'}
 export function controls(read) {
   const objects=fixtures(read)
+  const chairs=objects.filter(o=>o.kind==='chair')
   const switches=objects.filter(o=>['button','gate','shutter'].includes(o.kind))
   const barriers=objects.filter(o=>['gate','rail','shutter'].includes(o.kind))
   const blocked=obstacleMap(read,objects)
@@ -213,6 +223,10 @@ export function controls(read) {
   }
   return {
     blocked,
+    seat(actor,requested) {
+      const o=chairAt(actor,chairs,requested)
+      return o&&reachable(actor,o)?{x:o.x,y:o.y}:null
+    },
     interaction(key,actor,value,previous,now) {
       if(/^ball[0-2]$/.test(key)) {
         const next=kick(key,actor,value,previous,now)
@@ -488,7 +502,7 @@ export class SuperWorld {
         other.close(4001,'Another window joined')
       const [anchor]=this.sql.exec('SELECT * FROM anchors WHERE id=?',id)
       const {x,y,n,updated}=anchor&&!this.blocked(anchor)?anchor:{...home,n:0,updated:now}
-      a.player={...profile(m),id,x,y,view:''}
+      a.player={...profile(m,{x,y},this.controls),id,x,y,view:''}
       if(m.batch===1)a.batch=1
       if(a.batch===1&&m.commit===1)a.commit=1
       a.n=n
@@ -677,7 +691,8 @@ export class SuperWorld {
     a.time=now
     a.credit=result.credit
     a.n=result.n
-    Object.assign(p,profile(m),{x:result.x,y:result.y})
+    delete p.seat
+    Object.assign(p,profile(m,result,this.controls),{x:result.x,y:result.y})
     if(m.emote==='trophy'&&a.user===p.id&&this.scores.has(p.id))p.emote='trophy'
     if(p.game==='rally') {
       p.view=ownsTurn(a.rally,this.state.rally?.value,p.id,now)

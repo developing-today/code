@@ -63,6 +63,13 @@ const surface = $("surface");
 const game = midway.get(id);
 const classic = classics.get(id);
 const playable = game || classic;
+// A cabinet is a presentation choice, separate from the offline edition.
+// Keep normal links, invitations and explicit peer destinations untouched.
+const presentation = new URL(location.href).searchParams;
+const immersive = window.parent !== window && presentation.get("cabinet")==="1" &&
+  presentation.getAll("cabinet").length===1 && !hasOverride(presentation) &&
+  id===queryId && !["irc","phpbb","midway","launchpad"].includes(id);
+if (immersive) document.body.dataset.cabinet="play";
 const motion = playable ? createMotion(id) : null;
 const drawClassic = classic ? atlas(id,input) : null;
 let pair, profile, notebook, notebookSource, progress, checklistFactory;
@@ -1449,11 +1456,53 @@ function checklistHost() {
   };
 }
 
+function cabinetTools() {
+  const tools=document.createElement("button");
+  tools.type="button";
+  tools.id="cabinet-tools";
+  tools.textContent="Options";
+  tools.setAttribute("aria-expanded","false");
+  tools.setAttribute("aria-controls","controls midway status autosave");
+  const header=$("title").parentElement;
+  header.prepend(tools);
+  $("midway").before(header);
+  if (cabinet) {
+    const mark=document.createElement("span");
+    mark.className="cabinet-offline";
+    mark.textContent="* Offline";
+    mark.title="Temporary game on this device";
+    header.append(mark);
+  }
+  function switchView(open) {
+    if (locked || restoring) return;
+    cancelHold();
+    // Never suspend another player's turn. A local pause must be resumed
+    // deliberately, just like the normal pause key, including in the log.
+    if (open && !pair?.live && !paused && !$("pause").hidden) $("pause").click();
+    document.body.dataset.cabinet=open ? "tools" : "play";
+    tools.setAttribute("aria-expanded",String(open));
+    tools.textContent=open ? "Back to game" : "Options";
+    window.scrollTo(0,0);
+    if (open) tools.focus({preventScroll:true});
+    else {
+      paint(true);
+      surface.focus({preventScroll:true});
+    }
+  }
+  tools.onclick=()=>switchView(document.body.dataset.cabinet==="play");
+  document.addEventListener("keydown",event=>{
+    if (event.key!=="Escape" || event.isComposing || event.defaultPrevented ||
+        document.body.dataset.cabinet!=="tools" || document.querySelector("dialog[open]")) return;
+    event.preventDefault();
+    switchView(false);
+  },true);
+}
+
 async function start() {
   if (id==="garden" && !edition) {
     const main=document.querySelector("main");
     await mountGarden(main);
-    if(!hasOverride(new URL(location.href).searchParams)) identity(main,id);
+    if(!immersive && !hasOverride(new URL(location.href).searchParams)) identity(main,id);
     return;
   }
   if (id==="midway" && !edition) {
@@ -1636,7 +1685,7 @@ async function start() {
   // Shared starting links open a fresh isolated run. Never autosave over
   // the player’s normal ongoing game, or resume it instead of these inputs.
   if (!replay && !cabinet) await enableRecovery(instantiate,challenge && /^\d{1,16}$/.test(challenge) ? challenge : null);
-  if(classic && id!=="asteroids" && !paused && parseTickIntervals(app.wants()).length) awaitingStart=paused=true;
+  if((immersive && playable || classic && id!=="asteroids") && !paused && parseTickIntervals(app.wants()).length) awaitingStart=paused=true;
   if ($("graphics")) {
     $("graphics").onclick = ()=>{
       illustrated = !illustrated;
@@ -1675,7 +1724,8 @@ async function start() {
     $("restart").textContent="New run";
     $("restart").onclick=()=>newPacifismRun(arena.newEvent());
   }
-  if (playable && !arena) {
+  if (immersive) cabinetTools();
+  if (!immersive && playable && !arena) {
     const focus = $("focus-game");
     focus.hidden = false;
     focus.onclick = ()=>{

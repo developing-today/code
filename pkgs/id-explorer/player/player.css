@@ -2120,3 +2120,160 @@ body:has(#game-dialog[open]) {
     min-height: 44px;
   }
 }
+
+/* Super supplies a game title and a way back outside this iframe. Keep the
+   playfield and immediate controls together here, even after rotation.
+   Session, identity, saves and replay are available through Options. */
+body[data-cabinet] :is(#browse, #games, #offline, #focus-game, #midway a, [data-public-room]),
+body[data-cabinet] .bc :is(.bc-back, .bc-banner),
+body[data-cabinet="play"] main:not(.bc) > header > :not(#pause, #step, #cabinet-tools, .cabinet-offline),
+body[data-cabinet="play"] main:not(.bc) > :is(#midway, #player-card, #autosave),
+body[data-cabinet="tools"] #surface {
+  display: none;
+}
+body[data-cabinet] main:not(.bc) > header {
+  margin: 0;
+  gap: 4px;
+}
+body[data-cabinet] main:not(.bc) > header button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 4px 10px;
+  font-size: 0.88rem;
+}
+body[data-cabinet] #cabinet-tools {
+  margin-right: auto;
+  color: var(--accent);
+}
+body[data-cabinet] .cabinet-offline {
+  color: #ffd792;
+  font-size: 0.78rem;
+}
+body[data-cabinet] #pause {
+  background: var(--accent);
+  color: #09271e;
+}
+body[data-cabinet="tools"] main:not(.bc) > header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  padding-block: 4px;
+  background: var(--bg);
+}
+body[data-cabinet="tools"] :is(#pause, #step, #keys, #session-tabs) {
+  display: none;
+}
+body[data-cabinet="tools"] #midway {
+  display: flex;
+  flex-flow: row wrap;
+}
+body[data-cabinet="play"][data-state="ready"] main:not(.bc) {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: none;
+  height: 100vh;
+  height: 100dvh;
+  padding: 4px;
+  display: grid;
+  grid-template-areas: "bar" "field" "pad";
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  align-items: stretch;
+  gap: 4px;
+}
+body[data-cabinet="play"][data-state="ready"] main:not(.bc) > :not(header, #surface, #controls, #audio-caption),
+body[data-cabinet="play"] #controls > :not(#keys, #line),
+body[data-cabinet="play"][data-midway]:not([data-midway="loomdeep"]) #controls:has(#keys > button) #line,
+body[data-cabinet="play"][data-midway="pacifism"] #keys > :not(.flight-deck),
+body[data-cabinet="play"] #keys button::before {
+  display: none;
+}
+body[data-cabinet="play"] main:not(.bc) > header {
+  grid-area: bar;
+  flex-wrap: nowrap;
+}
+body[data-cabinet="play"] main:not(.bc) > #audio-caption {
+  position: fixed;
+  top: 50px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  max-width: 90%;
+  pointer-events: none;
+}
+body[data-cabinet="play"] main > #surface {
+  grid-area: field;
+  align-self: stretch;
+  margin: 0;
+  min-width: 0;
+  min-height: 0;
+  max-height: none;
+  overscroll-behavior: contain;
+  padding: 2px;
+  container-type: size;
+}
+body[data-cabinet="play"] #surface .midway-scene {
+  display: block;
+  margin: auto;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  max-height: 100cqh;
+  object-fit: contain;
+}
+body[data-cabinet="play"] #surface > .atlas-art:first-child {
+  height: 100%;
+}
+body[data-cabinet="play"] #surface .board-session {
+  width: min(100%, max(210px, calc(100cqh - 118px)), 34rem);
+}
+body[data-cabinet="play"] main > #controls {
+  grid-area: pad;
+  min-width: 0;
+  min-height: 0;
+  max-height: 38dvh;
+  margin: 0;
+  align-self: stretch;
+  align-content: start;
+  overflow: auto;
+  overscroll-behavior: contain;
+  gap: 4px;
+}
+body[data-cabinet="play"] #controls #keys {
+  gap: 4px;
+}
+body[data-cabinet="play"] #controls #keys button {
+  min-width: 0;
+  min-height: 46px;
+  padding: 4px 2px;
+  font-size: clamp(0.81rem, 2.6vw, 1rem);
+  line-height: 1.12;
+}
+body[data-cabinet="play"] #controls #keys .direction-pad button {
+  min-height: 0;
+}
+@media (min-aspect-ratio: 5 / 4) and (min-width: 480px) {
+  body[data-cabinet="play"][data-state="ready"] main:not(.bc) {
+    grid-template-areas: "field bar" "field pad";
+    grid-template-columns: minmax(0, 1fr) clamp(240px, 34vw, 380px);
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 4px 8px;
+  }
+  body[data-cabinet="play"] main > #controls {
+    max-height: none;
+  }
+  body[data-cabinet="play"] main:not(.bc) > header button {
+    padding: 4px;
+    font-size: 0.81rem;
+  }
+  body[data-cabinet="play"] #controls #keys button {
+    font-size: 0.81rem;
+  }
+}
+body[data-cabinet="play"][data-midway="bricks"] #controls #keys {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+body[data-cabinet="play"][data-midway="bricks"] #controls #keys button {
+  min-height: clamp(50px, 11dvh, 78px);
+  font-size: 1.4rem;
+}

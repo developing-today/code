@@ -1,6 +1,7 @@
 import {lanternScreen} from './lanterns.mjs'
 import {poseClock} from './expressions.mjs'
 import {stitch} from './wardrobe.mjs'
+import {chairAt} from './play.mjs'
 
 // Super • original hotel sprites. Identity modules are optional during cold offline starts.
 const defaultNeon=['#78f0bd','#ff8194','#ffcf63','#9d9aff','#72ddeb','#fb98e6']
@@ -86,6 +87,35 @@ function fallback(c,n,primary,trim,t) {
   } else glint(c,-9,-37,trim)
 }
 
+// Resolve before painter sorting and labels. Never use coordinates sent by
+// another visitor as a draw position without matching the actual furniture.
+export function seatedActor(p,objects){
+  if(p.emote!=='sit'||p.ride)return p
+  const chair=chairAt(p,objects,p.seat)
+  if(!chair)return {...p,emote:''}
+  return {...p,x:chair.x,y:chair.y,moving:false,jump:0}
+}
+
+// The cushion top ends at local y=3 and its front face extends to y=17.
+// Place the hips on it, knees over the edge and feet below the cushion.
+function foldedLegs(c,trim){
+  box(c,-10,-17,20,9,ink)
+  for(const side of [-1,1]){
+    c.save()
+    c.scale(side,1)
+    box(c,2,-14,10,11,ink)
+    box(c,4,-12,6,8,slate)
+    box(c,5,-10,8,18,ink)
+    box(c,7,-5,4,10,slate)
+    box(c,6,-9,6,4,'#736886')
+    box(c,5,5,11,10,ink)
+    box(c,7,6,6,4,trim)
+    box(c,9,8,5,3,ivory)
+    box(c,6,12,9,1,slate)
+    c.restore()
+  }
+}
+
 export function art(api) {
   const neon=api.skin?.neon?.length?api.skin.neon:defaultNeon
   const media=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')
@@ -115,8 +145,8 @@ export function art(api) {
     const pose=motion(id,p.emote,now,still)
     const dance=p.emote==='dance'||p.emote==='dance_rave'
     const oneArm=p.emote==='tip_hat'||p.emote==='wave'
-    const seat=p.emote==='sit'||p.emote==='sleep',fall=p.emote==='fall'
-    const jump=Math.max(0,p.jump||0),buzz=p.drunk||0
+    const seat=p.emote==='sit',fall=p.emote==='fall'
+    const jump=seat?0:Math.max(0,p.jump||0),buzz=p.drunk||0
     const beat=pose?.waveSin??Math.sin(ms/124)
     const swing=(dance||p.moving)&&!still?beat:0
     const bounce=still?0:Math.round(pose?.bobPx??(p.moving?Math.abs(beat)*2:Math.sin(ms/382)*.7))
@@ -124,22 +154,23 @@ export function art(api) {
     c.translate(Math.round(p.x),Math.round(p.y))
     c.fillStyle='#100e205e'
     c.beginPath()
-    c.ellipse(0,0,fall?22:13,5,0,0,Math.PI*2)
+    c.ellipse(0,seat?-7:0,fall?22:seat?18:13,5,0,0,Math.PI*2)
     c.fill()
     c.scale(p.face===-1?-1:1,1)
-    c.translate(0,seat?-8:-Math.round(jump))
+    if(seat)foldedLegs(c,trim)
+    c.translate(0,seat||p.emote==='sleep'?-8:-Math.round(jump))
     if(fall) {c.translate(-19,-3);c.rotate(Math.PI*.46)}
     else if(!still)c.rotate((pose?.tiltRad??0)+buzz*.19*Math.sin(ms/250))
-    for(const side of [-1,1]) {
+    if(!seat)for(const side of [-1,1]) {
       const x=side*5-4+Math.round(swing*side*3)
-      const y=seat?0:jump?(side===1?-6:-3):Math.round(-4*Math.max(0,side*swing))
+      const y=jump?(side===1?-6:-3):Math.round(-4*Math.max(0,side*swing))
       box(c,x,-11+y,8,11,ink)
       box(c,x+2,-9+y,4,6,slate)
       box(c,x,-5+y,10,5,ink)
       box(c,x+2,-5+y,6,3,trim)
       box(c,x+5,-4+y,3,2,ivory)
     }
-    c.translate(0,-bounce)
+    if(!seat)c.translate(0,-bounce)
     // Reversible coat, contrasting cuffs, double-stitched hem, ID pin.
     box(c,-10,-22,20,16,ink)
     box(c,-8,-21,16,13,primary)
@@ -155,6 +186,17 @@ export function art(api) {
     for(const side of [-1,1]) {
       c.save()
       c.translate(side*9,-18)
+      if(seat){
+        // Sleeves relax by the sides and both hands rest on the lap.
+        c.scale(side,1)
+        box(c,-2,-1,8,16,ink)
+        box(c,0,1,4,10,primary)
+        box(c,-6,10,11,9,ink)
+        box(c,-1,11,4,5,trim)
+        box(c,-4,13,4,4,ivory)
+        c.restore()
+        continue
+      }
       const angle=jump>9?2.42+.48*beat*side:pose&&(!oneArm||side===1)
         ?pose.armAngle+(dance?side*.34*pose.armSwing:0):.14+swing*.46*side
       c.rotate(-side*angle)
