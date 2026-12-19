@@ -724,16 +724,20 @@ fn lower_html_v2(
                 .map(|u| format!(" {u}"))
                 .unwrap_or_default();
             if let Some((min, value, max)) = v2::meter_values(attrs) {
-                let shown = format!(
-                    "{}/{}{unit} ({}%)",
-                    v2::meter_number(value),
-                    v2::meter_number(max),
-                    v2::meter_percent(min, value, max)
-                );
+                let reading = v2::meter_number(value);
+                let maximum = v2::meter_number(max);
+                let percent = v2::meter_percent(min, value, max);
+                let shown = format!("{reading}/{maximum}{unit} ({percent}%)");
+                let accessible_value = if unit.is_empty() {
+                    String::new()
+                } else {
+                    let value_text = format!("{reading}{unit} of {maximum}{unit} ({percent}%)");
+                    format!(r#" aria-valuetext="{}""#, escape_html(&value_text))
+                };
                 let _ = write!(
                     out,
                     "<p class=\"id-meter\"><span>{label}</span> \
-                     <meter min=\"{min}\" max=\"{max}\" value=\"{value}\" aria-label=\"{label}\">{shown}</meter> \
+                     <meter min=\"{min}\" max=\"{max}\" value=\"{value}\" aria-label=\"{label}\"{accessible_value}>{shown}</meter> \
                      <span>{shown}</span></p>",
                     label = escape_html(label),
                     shown = escape_html(&shown),
@@ -1771,7 +1775,7 @@ mod tests {
             ),
         };
         let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
-        assert!(html.contains(r#"<meter min="0.00001" max="0.00003" value="0.00002" aria-label="Signal">"#), "{html}");
+        assert!(html.contains(r#"<meter min="0.00001" max="0.00003" value="0.00002" aria-label="Signal" aria-valuetext="2e-5 V of 3e-5 V (50%)">"#), "{html}");
         assert!(html.contains("2e-5/3e-5 V"), "{html}");
         assert!(!html.contains("0/0"), "{html}");
     }
@@ -1834,7 +1838,7 @@ mod tests {
             },
         );
         assert!(
-            html.contains("<meter min=\"0\" max=\"10\" value=\"3\" aria-label=\"Disk\">"),
+            html.contains(r#"<meter min="0" max="10" value="3" aria-label="Disk" aria-valuetext="3 GB of 10 GB (30%)">"#),
             "{html}"
         );
         assert!(html.contains("3/10 GB (30%)"), "{html}");
@@ -1908,6 +1912,21 @@ mod tests {
         assert!(gemini.contains("[error] Sync failed"), "{gemini}");
         assert!(gemini.contains("Load: ▁▄▂█"), "{gemini}");
         assert!(gemini.contains("main.rs"), "{gemini}");
+    }
+
+    #[test]
+    fn html_meter_keeps_authored_units_in_accessible_value() {
+        let doc = SemanticDoc {
+            title: "Readings".into(),
+            actions: vec![],
+            root: v2_el("page", &[], None, vec![
+                v2_el("meter", &[("label", "Used"), ("min", "0"), ("max", "8"), ("value", "2"), ("unit", "A & B")], None, vec![]),
+                v2_el("meter", &[("label", "Count"), ("min", "0"), ("max", "8"), ("value", "2"), ("unit", " ")], None, vec![]),
+            ]),
+        };
+        let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        assert!(html.contains(r#"aria-valuetext="2 A &amp; B of 8 A &amp; B (25%)""#), "{html}");
+        assert!(html.contains(r#"value="2" aria-label="Count">"#), "{html}");
     }
 
     #[test]
