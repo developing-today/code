@@ -324,3 +324,27 @@ expect {
         RunEnvelope.score_plan({ ..m, adjusted: Bool.True }, final) == PrivateOnly and
         Str.contains(RunEnvelope.encode_run_records(m, { ..final, cohort: "fast" }, []), "\"ranked\":false")
 }
+
+## Oracle: Settings.reset_field, changed_from_defaults, is_default, and diff_entries
+## operate deterministically in schema order and reject undeclared keys.
+expect {
+    d = Settings.defaults(sample_schema)
+    match Settings.apply_patch(sample_schema, d, "mode=endurance theme=tide") {
+        Ok(modified) =>
+            Settings.is_default(sample_schema, d) and
+            !Settings.is_default(sample_schema, modified) and
+            List.len(Settings.changed_from_defaults(sample_schema, modified)) == 2 and
+            Settings.diff_entries(sample_schema, d, modified) == Settings.changed_from_defaults(sample_schema, modified) and
+            Settings.diff_entries(sample_schema, modified, modified) == [] and
+            match Settings.reset_field(sample_schema, modified, "mode") {
+                Ok(after_reset) =>
+                    Settings.get_str(after_reset, "mode", "") == "standard" and
+                    Settings.get_str(after_reset, "theme", "") == "tide" and
+                    List.len(Settings.changed_from_defaults(sample_schema, after_reset)) == 1 and
+                    Settings.diff_entries(sample_schema, modified, after_reset) == [{ key: "mode", value: StrVal("standard") }]
+                Err(_) => Bool.False
+            } and
+            Settings.reset_field(sample_schema, modified, "missing") == Err(UnknownField("missing"))
+        Err(_) => Bool.False
+    }
+}

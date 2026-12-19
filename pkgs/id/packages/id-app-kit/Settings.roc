@@ -106,6 +106,41 @@ Settings := {}.{
         Ok({ key: _, value: StrVal(s) }) => s
         _ => fallback
     }
+
+    ## Reset one declared setting back to its schema default, preserving all other fields.
+    reset_field : List(Field), List(Entry), Str -> Try(List(Entry), [UnknownField(Str)])
+    reset_field = |schema, current, key| {
+        baseline = sync_with_schema(schema, current)
+        match find_field(schema, key) {
+            Err(_) => Err(UnknownField(key))
+            Ok(field) => Ok(upsert_entry(baseline, key, default_value(field.kind)))
+        }
+    }
+
+    ## Return schema-ordered entries whose current value differs from the schema default.
+    changed_from_defaults : List(Field), List(Entry) -> List(Entry)
+    changed_from_defaults = |schema, entries| {
+        current = sync_with_schema(schema, entries)
+        List.keep_if(current, |entry| match find_field(schema, entry.key) {
+            Ok(field) => entry.value != default_value(field.kind)
+            Err(_) => Bool.False
+        })
+    }
+
+    ## True when every declared setting currently equals its schema default.
+    is_default : List(Field), List(Entry) -> Bool
+    is_default = |schema, entries| List.is_empty(changed_from_defaults(schema, entries))
+
+    ## Return schema-ordered entries from `after` whose value differs from `before`.
+    diff_entries : List(Field), List(Entry), List(Entry) -> List(Entry)
+    diff_entries = |schema, before, after| {
+        left = sync_with_schema(schema, before)
+        right = sync_with_schema(schema, after)
+        List.keep_if(right, |entry| match find_entry(left, entry.key) {
+            Ok(prev) => prev.value != entry.value
+            Err(_) => Bool.True
+        })
+    }
 }
 
 default_value : Settings.FieldKind -> Settings.SettingValue
