@@ -136,7 +136,7 @@ test('camera follows the seat and tube instead of the old walking position',()=>
   const standing=frame(spawn,screen)
   const seated=frame(spawn,screen,standing,{focus:chair})
   close(project(seated,chair).x,screen.W/2,.26)
-  const far={x:1088*2147483647,y:-896*2147483647}
+  const far={x:2176*2147483647,y:-1792*2147483647}
   const flight=frame(far,screen,seated,{riding:true})
   close(project(flight,far).x,screen.W/2,.26)
   const arrival=frame(spawn,screen,flight)

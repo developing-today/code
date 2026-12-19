@@ -299,7 +299,7 @@ async function chess(desktop,phone) {
 }
 async function kitchen(desktop,phone) {
   await both(async u=>{
-    await route(u,[['x',450],['y',1680],['x',702],['y',1540]])
+    await route(u,[['x',450],['y',1680],['x',446],['y',1715]])
     await enter(u,'Fridge','Fridge')
     assert.equal(await button(u,'Refrigerator').getAttribute('aria-expanded'),'false')
   })
@@ -325,7 +325,7 @@ async function kitchen(desktop,phone) {
   await desktop.page.keyboard.press('x')
   await hint(desktop,'The tap drips.')
   assert.equal(await desktop.page.locator('#panel').isVisible(),false)
-  await route(desktop,[['y',1680],['x',702]])
+  await both(u=>route(u,[['y',1680],['x',702]]))
 }
 async function desk(desktop,phone){
   const before=clients.map(u=>u.edits.length)

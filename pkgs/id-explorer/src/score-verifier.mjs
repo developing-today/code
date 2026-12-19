@@ -7,8 +7,116 @@ import { hasSoloBoard, scoreSimulation } from "../player/club/app-services.mjs";
 import { publicScoreRun } from "../player/club/score-proof.mjs";
 
 const digest = value => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+const validIdToken = (value, max = 128) =>
+  typeof value === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$/.test(value) && value.length <= max;
+const isPlainObj = value =>
+  value !== null && typeof value === "object" && !Array.isArray(value) &&
+  [Object.prototype, null].includes(Object.getPrototypeOf(value));
+const onlyKeys = (obj, allowed) =>
+  isPlainObj(obj) && Object.keys(obj).every(key => allowed.includes(key));
 const hash = data => sha256HexSync(canonicalRunJson(data));
 export const scoreGame = id => id === "pacifism" || hasSoloBoard(id);
+
+const EFFECT_FRAME_KEYS = ["seq", "kind", "dtMs", "nowMs", "seat", "offline", "payload", "stateHash"];
+const ISSUE_EFFECT_KEYS = ["op", "stream", "id", "tick", "order", "request"];
+const DONE_EFFECT_KEYS = ["op", "stream", "id", "tick", "order"];
+const RESULT_EVENT_KEYS = ["cap", "id", "ok", "value"];
+const DONE_OPS = new Set(["resolve", "reject", "cancel"]);
+
+// Validate paired pure-mocked external effect frames matching live-session.mjs's
+// effectMark / resultEvent schema. Any unpaired, undeclared, non-result, or
+// out-of-order effect frame fails closed so the caller rejects as ineligible_practice.
+export function inspectMockedEffects(frames) {
+  const fail = reason => ({ ok: false, reason, count: 0, streams: [], allSameTick: false, coreFrames: [] });
+  if (!Array.isArray(frames) || !frames.length) return fail("empty");
+  try {
+    const pending = new Map();
+    const streams = new Set();
+    const coreFrames = [];
+    let ticks = 0;
+    let order = 0;
+    let count = 0;
+    let allSameTick = true;
+
+    for (let i = 0; i < frames.length; i++) {
+      const f = frames[i];
+      if (!isPlainObj(f) || f.seq !== i + 1) return fail("invalid_seq");
+      if (f.payload?.bootstrap?.some(b => b?.hostEvent)) return fail("bootstrap_host_event");
+      if (f.payload?.preInputs?.length > 8) return fail("pre_inputs_limit");
+
+      if (f.kind === "checkpoint") {
+        if (!onlyKeys(f, EFFECT_FRAME_KEYS) || ![0, 1].includes(f.seat) ||
+            !Number.isSafeInteger(f.dtMs) || f.dtMs < 0 ||
+            !Number.isSafeInteger(f.nowMs) || f.nowMs < 0 ||
+            typeof f.offline !== "boolean" ||
+            (f.stateHash !== undefined && !digest(f.stateHash)) ||
+            !onlyKeys(f.payload, ["effect"])) {
+          return fail("undeclared_checkpoint");
+        }
+        const eff = f.payload.effect;
+        if (!onlyKeys(eff, ISSUE_EFFECT_KEYS) || eff.op !== "issue" ||
+            !validIdToken(eff.stream) || !validIdToken(eff.id) ||
+            !Number.isSafeInteger(eff.tick) || eff.tick !== ticks ||
+            !Number.isSafeInteger(eff.order) || eff.order !== order ||
+            !isPlainObj(eff.request) || eff.request.id !== eff.id || eff.request.cap !== eff.stream ||
+            pending.has(eff.id)) {
+          return fail("invalid_effect_issue");
+        }
+        canonicalRunJson(eff.request);
+        pending.set(eff.id, { stream: eff.stream, tick: eff.tick });
+        streams.add(eff.stream);
+        order++;
+        continue;
+      }
+
+      if (f.kind === "host_event") {
+        if (!onlyKeys(f, EFFECT_FRAME_KEYS) || ![0, 1].includes(f.seat) ||
+            !Number.isSafeInteger(f.dtMs) || f.dtMs < 0 ||
+            !Number.isSafeInteger(f.nowMs) || f.nowMs < 0 ||
+            typeof f.offline !== "boolean" ||
+            (f.stateHash !== undefined && !digest(f.stateHash)) ||
+            !onlyKeys(f.payload, ["effect", "event"])) {
+          return fail("live_only_host_event");
+        }
+        const eff = f.payload.effect;
+        const ev = f.payload.event;
+        if (!onlyKeys(eff, DONE_EFFECT_KEYS) || !DONE_OPS.has(eff.op) ||
+            !validIdToken(eff.stream) || !validIdToken(eff.id) ||
+            !Number.isSafeInteger(eff.tick) || eff.tick !== ticks ||
+            !Number.isSafeInteger(eff.order) || eff.order !== order) {
+          return fail("invalid_effect_completion");
+        }
+        const entry = pending.get(eff.id);
+        if (!entry || entry.stream !== eff.stream) return fail("unpaired_effect_completion");
+        if (!onlyKeys(ev, RESULT_EVENT_KEYS) || ev.cap !== "result" || ev.id !== eff.id ||
+            ev.ok !== (eff.op === "resolve") || !Object.hasOwn(ev, "value")) {
+          return fail("invalid_result_event");
+        }
+        if (eff.op === "cancel" && canonicalRunJson(ev.value) !== canonicalRunJson({ cancelled: true })) {
+          return fail("invalid_cancel_value");
+        }
+        canonicalRunJson(ev.value);
+        pending.delete(eff.id);
+        if (entry.tick !== eff.tick) allSameTick = false;
+        count++;
+        order++;
+        continue;
+      }
+
+      if (f.payload?.effect !== undefined) return fail("misplaced_effect");
+      if (f.kind === "tick") {
+        ticks++;
+        order = 0;
+      }
+      coreFrames.push({ ...f, seq: coreFrames.length + 1 });
+    }
+
+    if (pending.size > 0) return fail("unpaired_effect_issue");
+    return { ok: true, count, streams: [...streams].sort(), allSameTick, coreFrames };
+  } catch {
+    return fail("malformed_effect");
+  }
+}
 
 // Rotate the challenge inside the same SQLite transaction as each contiguous
 // batch. A missed window or missing challenge permanently ends live candidacy.
@@ -56,19 +164,40 @@ export async function verifyScore(bundle, env, context = null) {
   const id = header.appId;
   const release = env?.RUN_VALIDATORS?.[id];
   if (!release?.module || !digest(release.buildSha256) || !digest(release.validatorSha256) ||
-      release.abi !== "id.roc-web-wasm/v1" || !/^[0-9a-f]{40}$/.test(release.revision))
+      release.abi !== "id.roc-web-wasm/v1" || !/^[0-9a-f]{40}$/.test(release.revision) ||
+      WebAssembly.Module.imports(release.module).length > 0)
     return reject("unsupported");
   if (release.buildSha256 !== header.buildSha256) return reject("build_mismatch", 422);
   if (!frames?.length || frames.at(-1)?.kind !== "end" || !digest(frames.at(-1).stateHash) ||
       !digest(frames[0].stateHash)) return reject("missing_evidence", 422);
   if (frames.length > 4096 || bundle.row?.total_bytes > 2 * 1024 * 1024)
     return reject("partial_budget");
-  // Apply the public input grammar to private runs too. The real consent
-  // below, never this shape check, controls publication and replication.
-  if (!publicScoreRun({ header: { ...header, consent: { ...header.consent, publicGraph: true } }, frames }) ||
-      frames.some(f => f.payload?.effect || f.kind === "host_event" ||
-        f.payload?.bootstrap?.some(b => b.hostEvent) || f.payload?.preInputs?.length > 8))
+
+  const mocked = inspectMockedEffects(frames);
+  if (!mocked.ok) return reject("ineligible_practice");
+
+  // Validate non-effect frames against the public input grammar (private runs
+  // too; real consent controls publication and replication). When a run only
+  // contains start + paired mocked effects + end, check start/end via a
+  // synthetic inert pause frame so publicScoreRun's >=3 frame rule still applies.
+  const grammarFrames = mocked.coreFrames.length === 2 && mocked.count > 0
+    ? [
+        mocked.coreFrames[0],
+        { seq: 2, kind: "pause", dtMs: 0, nowMs: mocked.coreFrames[0].nowMs, seat: 0, offline: false, payload: {} },
+        { ...mocked.coreFrames[1], seq: 3 },
+      ]
+    : mocked.coreFrames;
+  if (!publicScoreRun({ header: { ...header, consent: { ...header.consent, publicGraph: true } }, frames: grammarFrames }))
     return reject("ineligible_practice");
+
+  const validatorId = release.validatorId ?? release.validatorObjectId ?? release.validatorSha256;
+  const effectProvenance = mocked.count > 0 ? {
+    mockedEffects: true,
+    mockedEffectCount: mocked.count,
+    mockedEffectStreams: mocked.streams,
+    sameTickMockResponses: true,
+    allSameLogicalTick: mocked.allSameTick,
+  } : {};
 
   // v1 engines only understand the original two consent flags. Bind the full
   // immutable header (including the replication permission) in evidence below.
@@ -82,8 +211,12 @@ export async function verifyScore(bundle, env, context = null) {
   if (!replay.ok) return reject("divergent", 422, { reason: replay.status });
   if (!replay.verified || !replay.ended || replay.status !== "verified") return reject(replay.status);
   const score = scoreSimulation(header, replay);
-  if (score === null) return reject("ineligible_practice", 200, { replayed: true });
-  if (!context || !env.RUN_ISSUER || !env.signRunReceipt) return reject("issuer_unavailable", 200, { replayed: true });
+  if (score === null) return reject("ineligible_practice", 200, {
+    replayed: true, validatorId, revision: release.revision, ...effectProvenance,
+  });
+  if (!context || !env.RUN_ISSUER || !env.signRunReceipt) return reject("issuer_unavailable", 200, {
+    replayed: true, validatorId, revision: release.revision, ...effectProvenance,
+  });
 
   const { owner, witness, receivedAt } = context;
   const live = !replay.offline && !header.offline && witness?.tickDue && witness.count >= 3 &&
@@ -94,11 +227,13 @@ export async function verifyScore(bundle, env, context = null) {
     format: "id.run.receipt/v1", issuer: env.RUN_ISSUER, mode: live ? "live" : "replay",
     runId: header.runId, appId: id, playerId: owner, receivedAt, startedAt: header.startedAt,
     buildSha256: release.buildSha256, validatorSha256: release.validatorSha256,
-    revision: release.revision, abi: release.abi, settings: header.settings, settingsHash: header.settingsHash,
+    validatorId, revision: release.revision, abi: release.abi,
+    settings: header.settings, settingsHash: header.settingsHash,
     gameMode: id === "pacifism" ? replay.records.mode : "solo",
     elapsedMs: frames.at(-1).nowMs - header.startedAt, score, metric: "points",
     seed: header.seed, initialStateHash: frames[0].stateHash, finalStateHash: replay.finalStateHash,
     evidenceSha256: hash(evidence), replayUrl: "/try/runs/" + header.runId + "?format=html",
+    ...effectProvenance,
     ...(live ? { observation: { from: witness.start, to: witness.last, batches: witness.count, chain: witness.chain } } : {}),
   };
   try {
@@ -120,7 +255,8 @@ export async function verifyScore(bundle, env, context = null) {
     }
     return { statusCode: 200, result: {
       ok: true, verified: true, replayed: true, status: "verified", trust: live ? "audited" : "verified",
-      score, metric: "points", finalStateHash: replay.finalStateHash, offline: replay.offline, ...proof,
+      score, metric: "points", finalStateHash: replay.finalStateHash, offline: replay.offline,
+      validatorId, revision: release.revision, ...effectProvenance, ...proof,
     } };
   } catch {
     return reject("issuer_unavailable", 503);

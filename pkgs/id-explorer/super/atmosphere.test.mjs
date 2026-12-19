@@ -468,11 +468,11 @@ test('audio cues & live setSkin oracle • click/key exist in defaultCues and se
   env.dispose()
 })
 
-test('Warehouse ball western boundary oracle (#27723) • kicking west north of y=220 clamps at x >= -544 and rebounds east',()=>{
-  const path=trajectory({x:-520,y:120,z:0,vx:-620,vy:0,vz:54},[])
+test('Warehouse ball western boundary oracle (#27723) • kicking west north of y=220 clamps at x >= -1088 and rebounds east',()=>{
+  const path=trajectory({x:-1060,y:120,z:0,vx:-620,vy:0,vz:54},[])
   assert.ok(path.frames.length>1)
-  assert.ok(path.frames.every(f=>f.y>=220||f.x>=-544),'every Warehouse frame must satisfy x >= -544')
-  assert.ok(path.frames.some(f=>f.x===-544&&f.vx>0),'ball hitting western Warehouse bound must rebound east')
+  assert.ok(path.frames.every(f=>f.y>=220||f.x>=-1088),'every Warehouse frame must satisfy x >= -1088')
+  assert.ok(path.frames.some(f=>f.x===-1088&&f.vx>0),'ball hitting western Warehouse bound must rebound east')
   // Legal lobbed Arcade kick flying north over the Arcade wall clears y < 220 smoothly without teleporting east (R1).
   const objects=floor({catalog:[],read:(_k,d)=>d}).objects
   const lob=trajectory({x:-780,y:320,z:59,vx:0,vy:-480,vz:325},objects)
@@ -482,14 +482,108 @@ test('Warehouse ball western boundary oracle (#27723) • kicking west north of 
     assert.ok(Math.abs(cur.x-prev.x)<20,`unexpected x jump at frame ${i}: ${prev.x} -> ${cur.x}`)
   }
   assert.ok(lob.frames.filter(f=>f.y<220).every(f=>f.x<-700),'airborne Arcade lob must stay on Arcade x lane')
-  // Diagonal NW exit from inside Warehouse still clamps at x >= -544 north of y=220 and rebounds east.
-  const diag=trajectory({x:-520,y:225,z:0,vx:-300,vy:-100,vz:0},[])
+  // Diagonal NW exit from inside Warehouse still clamps at x >= -1088 north of y=220 and rebounds east.
+  const diag=trajectory({x:-1060,y:225,z:0,vx:-300,vy:-100,vz:0},[])
   assert.ok(diag.frames.some(f=>f.y<220),'expected diagonal NW kick to enter y < 220')
-  assert.ok(diag.frames.every(f=>f.y>=220||f.x>=-544),'diagonal NW exit from Warehouse must clamp x >= -544')
-  assert.ok(diag.frames.some(f=>f.x===-544&&f.vx>0),'diagonal NW exit must rebound east at x=-544')
+  assert.ok(diag.frames.every(f=>f.y>=220||f.x>=-1088),'diagonal NW exit from Warehouse must clamp x >= -1088')
+  assert.ok(diag.frames.some(f=>f.x===-1088&&f.vx>0),'diagonal NW exit must rebound east at x=-1088')
   // Open doorway lobby at x=0, y=120 remains playable without distortion.
   const open=trajectory({x:0,y:120,z:0,vx:0,vy:-200,vz:0},[])
   assert.equal(open.frames[0].x,0)
   assert.equal(open.frames[0].y,120)
   assert.ok(open.frames.at(-1).y<120)
 })
+
+test('auto-close oracle (#28270) • open breakroom door and soccer gate close after ~1s once threshold is clear',()=>{
+  const state={breakroom:false,rails1:true,gate1s:false}
+  const writes=[]
+  const nowRef={t:1_000_000}
+  const origNow=Date.now
+  Date.now=()=>nowRef.t
+  try{
+    const hotel=floor({read:(k,f)=>state[k]??f,catalog:[]})
+    const player={x:-72,y:1310} // standing directly inside breakroom doorway threshold
+    const env=atmosphere({
+      player,
+      people:()=>[],
+      objects:hotel.objects,
+      room:hotel.room,
+      online:()=>false,
+      read:(k,f)=>state[k]??f,
+      local:(_k,d)=>d,
+      save(){},
+      say(){},
+      write:(k,v)=>{state[k]=v;writes.push([k,v]);return true},
+    })
+    env.step(0.05)
+    nowRef.t+=1500
+    env.step(0.05)
+    assert.deepEqual(writes,[['gate1s',true]],'clear gate1s closes after 1s while occupied breakroom stays open')
+    assert.equal(state.breakroom,false)
+    // Move actor clear of breakroom threshold; breakroom now auto-closes after ~1s.
+    player.x=0;player.y=1310
+    env.step(0.05)
+    assert.equal(state.breakroom,false,'timer starts on first clear step')
+    nowRef.t+=900
+    env.step(0.05)
+    assert.equal(state.breakroom,false,'must stay open before 1000ms')
+    nowRef.t+=150
+    env.step(0.05)
+    assert.equal(state.breakroom,true,'breakroom closes after 1000ms clear')
+  }finally{
+    Date.now=origNow
+  }
+})
+
+test('gate alarm & lockout oracle (#28270) • closing occupied Arcade escalates alarm, locks breakroom from Backroom side, allows exit from Arcade, dims to black, and fires onRoomEmptyReload',()=>{
+  const state={arcade:false,den:false,breakroom:true}
+  const notices=[],reloads=[],writes=[]
+  const hotel=floor({read:(k,f)=>state[k]??f,catalog:[]})
+  const player={x:0,y:1310} // inside Backroom
+  const occupant={x:-400,y:1200} // inside Arcade
+  const env=atmosphere({
+    player,
+    people:()=>[occupant],
+    objects:hotel.objects,
+    room:hotel.room,
+    online:()=>false,
+    read:(k,f)=>state[k]??f,
+    local:(_k,d)=>d,
+    save(){},
+    say:msg=>notices.push(msg),
+    onRoomEmptyReload:room=>reloads.push(room),
+    write:(k,v)=>{state[k]=v;writes.push([k,v]);return true},
+  })
+  const arcadeBtn=hotel.objects.find(o=>o.kind==='button'&&o.key==='arcade')
+  const breakroomDoor=hotel.objects.find(o=>o.kind==='shutter'&&o.key==='breakroom')
+  assert.equal(env.act(arcadeBtn),true)
+  assert.equal(env.alarmState().active,true)
+  assert.equal(env.alarmState().arcade.active,true)
+  const initialIntensity=env.alarmState().intensity
+  env.step(2)
+  assert.ok(env.alarmState().intensity>initialIntensity,'alarm intensity must escalate while occupied')
+  assert.equal(state.arcade,false,'arcade must remain open while occupied')
+
+  // Breakroom side cannot open breakroom door while alarm is active
+  env.act(breakroomDoor)
+  assert.equal(state.breakroom,true,'breakroom door must stay locked from Backroom side during alarm')
+  assert.ok(notices.some(n=>/locked/i.test(n)))
+
+  // Exiting from inside Arcade side IS allowed during alarm
+  player.x=-200;player.y=1310
+  env.act(breakroomDoor)
+  assert.equal(state.breakroom,false,'breakroom door must allow exiting from Arcade side during alarm')
+
+  // Clear Arcade (both player and occupant exit) -> gate shuts, lights dim smoothly to pitch black, onRoomEmptyReload fires once
+  player.x=0;player.y=1310
+  occupant.x=-550;occupant.y=2950
+  env.step(0.05)
+  assert.equal(state.arcade,true,'arcade gate shuts once empty')
+  assert.equal(env.alarmState().active,false)
+  env.step(0.15)
+  assert.ok(env.roomLightLevel('arcade')<1,'lights must begin dimming')
+  for(let i=0;i<10;i++)env.step(0.15)
+  assert.equal(env.roomLightLevel('arcade'),0,'room lights must reach pitch black')
+  assert.deepEqual(reloads,['Arcade'])
+})
+

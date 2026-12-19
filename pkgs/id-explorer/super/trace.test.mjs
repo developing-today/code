@@ -212,7 +212,7 @@ test('Transit oracle • a predicted tube arrival never replaces the confirmed c
   const origin={x:0,y:0,n:9}
   await d.join(origin)
   sync.transit({phase:'start'})
-  player.x=1088
+  player.x=2176
   sync.transit({phase:'finish'})
   d.emit('pagehide')
   assert.deepEqual(d.cache().anchor,origin)
