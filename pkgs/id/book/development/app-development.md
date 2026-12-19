@@ -62,6 +62,30 @@ realm. Keep portable replication decisions in
 [id-sync](../../packages/id-sync/README.md) so the same logic can run on
 other hosts.
 
+## Reuse the core, then add a host service
+
+Start with one command the offline guest can finish. Search for the rule or
+data structure before adding it to your app. For example, ask for an exact
+member of the runtime kit or a pure simulation helper:
+
+```sh
+python3 scripts/roc-kit.py list --json --matched-signatures runtime.History.undo
+python3 scripts/roc-kit.py list --all --json --matched-signatures id-sim-sdk.MotionBatch.replay
+```
+
+The first lookup is from the bundled kit. The second is source discovery:
+do not assume it ships in a generated project. Open the package's public
+consumer fixture and test the same import on the pinned Fleet toolchain.
+A catalogue hit tells you what you can look up, not what a host can run.
+
+Keep the game or app rules in the pure core. For a score table, let the core
+produce a final score from recorded inputs. Put submission, identity, retry,
+and the service's acceptance result in the host wrapper. Treat chat the same
+way: it can run next to the game without making network access a requirement
+for offline play. An unavailable provider should not erase the finished run
+or prevent a local replay. Use a local baseline and a separate host test for
+permission refusal and retry before calling the connected feature ready.
+
 ## Run a live app
 
 Use the Driftline template for a simulation that keeps moving between
