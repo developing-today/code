@@ -28,7 +28,7 @@ decode_next = |bytes, index, prior| match List.get(bytes, index) {
         low = U8.to_u64(byte % 128)
         if index == 9 and (more or low > 1) { Err(Varint.Failure.Overflow) }
         else {
-            value = prior + U64.shl_wrap(low, index * 7)
+            value = prior + U64.shl_wrap(low, U64.to_u8_wrap(index * 7))
             if more { decode_next(bytes, index + 1, value) }
             else if index > 0 and low == 0 { Err(Varint.Failure.NonCanonical) }
             else { Ok({ value, consumed: index + 1 }) }
