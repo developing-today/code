@@ -175,6 +175,14 @@ try{
   }
   stage='waiting for the fresh shell worker'
   await second.page.waitForFunction(()=>navigator.serviceWorker?.controller?.scriptURL===location.origin+'/try/super/sw.mjs')
+  // No movement while connected. Only change local control preferences in
+  // this new guest profile and check that the cached shell can restore them.
+  stage='setting up mobile controls'
+  const phone=second.page
+  await phone.locator('#settings').tap()
+  for(const [key,value] of [['runMode','toggle'],['cameraZoom','0.8'],['tapWalk','true']])
+    await phone.locator('#pref-'+key).selectOption(value)
+  await phone.locator('#exit').tap()
   stage='verifying offline departure'
   second.goingOffline=true
   await second.context.setOffline(true)
@@ -186,6 +194,29 @@ try{
   await second.page.waitForFunction(()=>document.getElementById('status')?.textContent.includes('Offline')&&
     document.querySelector('#world')?.dataset.x==='-550'&&document.getElementById('room')?.textContent==='Reception',
     null,{timeout:12000})
+  stage='verifying offline mobile controls'
+  await phone.locator('#controls[data-mode=toggle]').waitFor()
+  for(const active of [true,false]){
+    await phone.locator('#run').tap()
+    await phone.locator('#run[aria-pressed="'+active+'"]').waitFor()
+  }
+  for(const [x,y,seated] of [[-725,3050,false],[-920,3040,false],[-1084,3036,true]]){
+    await phone.waitForTimeout(450)
+    const point=await phone.locator('#world').evaluate((c,[x,y])=>{
+      const m=c.getContext('2d').getTransform()
+      const X=(m.a*x+m.e)*c.clientWidth/c.width,Y=(m.d*y+m.f)*c.clientHeight/c.height
+      return document.elementFromPoint(X,Y)===c?[X,Y]:null
+    },[x,y])
+    requireCheck(point,'Target behind phone controls')
+    await phone.touchscreen.tap(...point)
+    await phone.waitForFunction(([x,y,seated])=>{
+      const state=document.querySelector('#world').dataset
+      return seated?state.motion==='seated':state.motion==='idle'&&Math.hypot(+state.x-x,+state.y-y)<4
+    },[x,y,seated],{timeout:9000})
+  }
+  await phone.locator('#act').tap()
+  await phone.locator('#world[data-motion=idle]').waitFor()
+  console.log('PASS • public settings, offline reload, sprint toggle, tap walking, sit and stand')
   requireCheck(second.connections===1,'Unexpected reconnect while offline')
   await second.context.close()
   requireCheck(!faults.size,'Client errors during release check')

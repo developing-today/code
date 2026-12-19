@@ -91,19 +91,19 @@ Settings := {}.{
 
     get_bool : List(Entry), Str, Bool -> Bool
     get_bool = |entries, key, fallback| match find_entry(entries, key) {
-        Ok({ value: BoolVal(b) }) => b
+        Ok({ key: _, value: BoolVal(b) }) => b
         _ => fallback
     }
 
     get_int : List(Entry), Str, I64 -> I64
     get_int = |entries, key, fallback| match find_entry(entries, key) {
-        Ok({ value: IntVal(v) }) => v
+        Ok({ key: _, value: IntVal(v) }) => v
         _ => fallback
     }
 
     get_str : List(Entry), Str, Str -> Str
     get_str = |entries, key, fallback| match find_entry(entries, key) {
-        Ok({ value: StrVal(s) }) => s
+        Ok({ key: _, value: StrVal(s) }) => s
         _ => fallback
     }
 }
@@ -150,7 +150,7 @@ encode_field_json = |field| {
         EnumField(spec) => [
             { key: "type", value: RocJson.String("enum") },
             { key: "default", value: RocJson.String(spec.default) },
-            { key: "options", value: RocJson.Array(List.map(spec.options, RocJson.String)) },
+            { key: "options", value: RocJson.Array(List.map(spec.options, |option| RocJson.String(option))) },
         ]
         TextField(spec) => [
             { key: "type", value: RocJson.String("text") },

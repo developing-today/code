@@ -55,11 +55,57 @@ try {
   page.setDefaultTimeout(20000);
   const frame=page.frameLocator("iframe");
   const ready=id=>frame.locator('body[data-state="ready"][data-midway="'+id+'"]').waitFor({state:"attached"});
-  const open=id=>page.locator("iframe").evaluate((f,id)=>{f.src="/try/player/?app="+id},id);
+  const open=(id,suffix="")=>page.locator("iframe").evaluate((f,params)=>{f.src="/try/player/?app="+params},id+suffix);
+  const fit=async(width,height)=>{
+    await page.locator("iframe").evaluate((f,[w,h])=>{f.width=w;f.height=h},[width,height]);
+    await frame.locator("#surface").evaluate(()=>new Promise(resolve=>
+      requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+    const result=await frame.locator("body").evaluate(body=>{
+      const visible=id=>!!document.querySelector(id)?.getClientRects().length;
+      const rect=id=>document.querySelector(id).getBoundingClientRect();
+      const field=rect("#surface"),pad=rect("#controls");
+      const onScreen=selector=>{
+        const b=rect(selector);
+        return b.left>=0 && b.top>=0 && b.right<=innerWidth+1 && b.bottom<=innerHeight+1 && b.height>=44;
+      };
+      return {mode:body.dataset.cabinet,
+        chrome:["#midway","#player-card","#session-tabs","#autosave","#status","#hint","[data-public-room]"].filter(visible),
+        overlap:!(field.bottom<=pad.top || field.right<=pad.left),
+        field:field.height>innerHeight*.45 && field.width>innerWidth*.5 && field.bottom<=innerHeight,
+        controls:["#cabinet-tools","#pause","#step","#keys button:first-child","#keys button:last-child"].every(onScreen),
+        scroll:document.documentElement.scrollHeight>innerHeight+1 || document.documentElement.scrollWidth>innerWidth+1};
+    });
+    assert.deepEqual(result,{mode:"play",chrome:[],overlap:false,field:true,controls:true,scroll:false});
+  };
   const button=name=>frame.getByRole("button",{name,exact:true});
   await page.goto(url+"/try/super/");
   await ready("switchback");
   assert.equal(downloads,0);
+  assert.equal(await frame.locator("#cabinet-tools").count(),0);
+  await open("bricks","&cabinet=1");
+  await ready("bricks");
+  await fit(320,490);
+  await fit(740,275);
+  await fit(390,790);
+  assert.equal(await frame.locator("#pause").textContent(),"Start");
+  await frame.locator("#pause").click();
+  assert.equal(await frame.locator("#pause").textContent(),"Pause");
+  await frame.locator("#cabinet-tools").click();
+  await button("Back to game").waitFor();
+  await button("Keep games offline").waitFor();
+  await frame.locator("#replay-panel > summary").click();
+  await frame.locator("#replay-load").click();
+  await frame.locator('body[data-cabinet="replay"] #replay-banner').waitFor();
+  assert.equal(await frame.locator("#surface").isVisible(),true);
+  assert.equal(await frame.locator("#keys").isVisible(),false);
+  await frame.locator("#replay-exit").click();
+  await frame.locator('body[data-cabinet="tools"] #cabinet-tools').waitFor();
+  assert.equal(downloads,0);
+  await button("Back to game").click();
+  assert.equal(await frame.locator("#pause").textContent(),"Resume");
+  assert.equal(await frame.locator("#surface").evaluate(e=>e===document.activeElement),true);
+  await frame.locator("#cabinet-tools").click();
+  console.log("PASS: cabinet controls stay in view in portrait and short landscape, options pause and restore focus");
   await page.evaluate(()=>localStorage.setItem("sentinel","private"));
   await button("Keep games offline").click();
   await button("Remove offline games").waitFor();
@@ -68,8 +114,10 @@ try {
   assert.deepEqual(await page.evaluate(()=>caches.keys()),[cacheName]);
   offline=true;
   await context.setOffline(true);
-  await open("bricks");
+  await open("bricks","&cabinet=1");
   await ready("bricks");
+  await frame.locator(".cabinet-offline").waitFor();
+  await fit(320,490);
   assert.match(await frame.locator("#status").textContent(),/^\* Offline/);
   assert.equal(await frame.locator("body[data-sentinel]").count(),0);
   assert.equal(await frame.locator("body").evaluate(()=>{
@@ -79,10 +127,24 @@ try {
   const before=await tick();
   await frame.locator("#step").click();
   assert.equal(await tick(),before+1);
-  offline=false;
+  // Keep the loopback server unavailable while the device reports a link.
+  // Network fetch fails, so the same opaque cached edition must still mark
+  // this new run as offline, even before any input has reached the game.
   await context.setOffline(false);
+  await open("switchback","&cabinet=1");
+  await ready("switchback");
+  assert.equal(await frame.locator("body").evaluate(()=>navigator.onLine),true);
+  await frame.locator(".cabinet-offline").waitFor();
+  await frame.locator("#cabinet-tools").click();
+  await frame.locator("#replay-panel > summary").click();
+  await frame.locator("#replay-load").click();
+  await frame.locator('#replay-timeline .replay-event span').first().waitFor();
+  assert.match(await frame.locator('#replay-timeline .replay-event span').first().textContent(),/\*$/);
+  console.log("PASS: offline replay provenance with a network link and unreachable server");
+  offline=false;
   await open("switchback");
   await ready("switchback");
+  assert.equal(await frame.locator("#cabinet-tools").count(),0);
   await button("Remove offline games").click();
   await button("Keep games offline").waitFor();
   assert.equal(await page.evaluate(n=>caches.has(n),cacheName),false);

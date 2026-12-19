@@ -254,3 +254,21 @@ expect {
         _ => Bool.False
     }
 }
+
+wrapped_cell_read_matches_rows = |grid, edge| {
+    DenseGrid.get_wrapped(grid, 2, 1) == Ok(5) and
+        DenseGrid.get_wrapped(grid, 3, 0) == Ok(0) and
+        DenseGrid.get_wrapped(grid, 4, 2) == Ok(1) and
+        DenseGrid.get_wrapped(grid, edge, edge) == Ok(3) and
+        dense_outside(DenseGrid.get(grid, 3, 0))
+}
+
+expect match DenseGrid.from_cells(3, 2, 6, [0, 1, 2, 3, 4, 5]) {
+    Err(_) => Bool.False
+    Ok(grid) => wrapped_cell_read_matches_rows(grid, 18446744073709551615)
+}
+
+expect match DenseGrid.filled(1, 1, 1, "only tile") {
+    Err(_) => Bool.False
+    Ok(grid) => DenseGrid.get_wrapped(grid, 18446744073709551615, 17) == Ok("only tile")
+}

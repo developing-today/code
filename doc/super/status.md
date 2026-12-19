@@ -1,5 +1,7 @@
 # Super delivery review
 
+[Phone controls, cabinet and seating review](phone.md) · Added after the counts below.
+
 18 December 2026 · [Epic #27657](https://github.com/developing-today/code/issues/27657) · [Acceptance ledger](README.md) · [Release evidence](verification.md) · [Tests and original criteria](granular-breakdown.md)
 
 **Review through [#27818](https://github.com/developing-today/code/pull/27818)** · [Play](https://id-launchpad.developing-today.workers.dev/try/super/) · [Current version](https://id-launchpad.developing-today.workers.dev/version) · [Write a cabinet](../../pkgs/id-explorer/super/new-cabinet.md) · [Optional rooms](../../pkgs/id-explorer/super/places.md) · [Capacity](capacity.md)

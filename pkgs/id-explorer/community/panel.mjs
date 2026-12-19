@@ -1111,7 +1111,14 @@ function mount(room,embed) {
     }
   }
   window.addEventListener("focus",resume,{signal});
-  window.addEventListener("online",()=>{if(panel.open && !busy)load();},{signal});
+  window.addEventListener("online",()=>{
+    if (!panel.open) return;
+    // A foreground reload replaces the log with only the newest page.
+    // Resume from the last visible sequence instead, including when a
+    // foreground request is still holding the reader lock.
+    if (chat && contextLoaded) invalidate();
+    else if (!busy) load();
+  },{signal});
   document.addEventListener("visibilitychange",resume,{signal});
   // Recheck the publisher when coming back to an unfinished message.
   // A page restored by the browser must not flash the previous user's text.

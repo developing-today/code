@@ -3,7 +3,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 [--print] <core|cli|web|tui|render|netsim|reach|book|roster> [...]" >&2
+  echo "usage: $0 [--print] <core|cli|web|tui|render|netsim|roc-catalog|reach|book|roster> [...]" >&2
   exit 2
 }
 
@@ -16,7 +16,7 @@ fi
 seen=:
 for check in "$@"; do
   case "$check" in
-  core | cli | web | tui | render | netsim | reach | book | roster) ;;
+  core | cli | web | tui | render | netsim | roc-catalog | reach | book | roster) ;;
   *) usage ;;
   esac
   [[ $seen != *":$check:"* ]] || usage
@@ -66,6 +66,7 @@ for check in "$@"; do
   tui) run_test id-tui-shell --test capability_statement "" ;;
   render) run_test id-render --test pipeline "" ;;
   netsim) run . bash pkgs/id/examples/id-netsim/verify.sh tests::adjacent_trace_windows_reconstruct_seeded_replay ;;
+  roc-catalog) run . python3 -B pkgs/id/scripts/test_roc_kit_catalog.py -v ;;
   reach) run . bash .github/scripts/check-rust-module-reach.sh . pkgs/id ;;
   book) run . python3 -B scripts/docs-check/check_books.py --book id ;;
   roster) run . python3 -B pkgs/id/scripts/app_roster.py --check ;;
