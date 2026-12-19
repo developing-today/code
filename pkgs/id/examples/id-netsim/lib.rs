@@ -157,6 +157,15 @@ impl Plan {
         Ok(())
     }
 
+    /// Restore the default timing for future sends in this direction.
+    /// Returns true when an override was removed, freeing one timing slot.
+    /// Queued sends and timing in the reverse direction are unchanged.
+    pub fn clear_link_timing(&mut self, direction: Direction) -> bool {
+        let old_len = self.links.len();
+        self.links.retain(|link| link.direction != direction);
+        self.links.len() != old_len
+    }
+
     pub fn send(
         &mut self,
         at: u64,
@@ -671,6 +680,32 @@ mod tests {
                 .iter()
                 .filter(|e| e.direction == B_TO_A)
                 .all(|e| e.arrival == 4)
+        );
+    }
+
+    #[test]
+    fn clearing_timing_restores_default_only_for_future_sends() {
+        let mut plan = Plan::new(0, 1, 0).unwrap();
+        let forward = Direction { from: 1, to: 2 };
+        let reverse = Direction { from: 2, to: 1 };
+        plan.set_link_timing(forward, 9, 0).unwrap();
+        plan.set_link_timing(reverse, 4, 0).unwrap();
+        for from in 0..(MAX_LINK_TIMINGS - 2) as u16 {
+            plan.set_link_timing(Direction { from, to: 999 }, 5, 0)
+                .unwrap();
+        }
+        let extra = Direction { from: 600, to: 999 };
+        assert_eq!(plan.set_link_timing(extra, 2, 0), Err(PlanError::TooManyLinkTimings));
+        plan.send(0, forward, 1).unwrap();
+        assert!(plan.clear_link_timing(forward));
+        assert!(!plan.clear_link_timing(forward));
+        plan.set_link_timing(extra, 2, 0).unwrap();
+        plan.send(0, forward, 2).unwrap();
+        plan.send(0, reverse, 3).unwrap();
+        plan.send(0, extra, 4).unwrap();
+        assert_eq!(
+            plan.trace().iter().map(|event| (event.message_id, event.arrival)).collect::<Vec<_>>(),
+            [(2, 1), (4, 2), (3, 4), (1, 9)]
         );
     }
 
