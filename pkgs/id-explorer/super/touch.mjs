@@ -74,6 +74,7 @@ export function touchControls({joy,log,jump,act,enabled,settings,doc=document}){
     footer.dataset.pad=['off','on'].includes(p.showPad)?p.showPad:'auto'
     footer.dataset.hand=p.leftHanded===true?'left':'right'
     footer.dataset.mode=mode
+    run.hidden=mode==='edge'
     run.title=mode==='toggle'?'Tap to toggle running':mode==='edge'?'Drag to the rim or hold to run':'Hold to run, slide onto Jump to leap'
     stick.setAttribute('aria-label',mode==='edge'?'Drag to move. Drag to the outer rim to run.':'Drag to move')
   }
