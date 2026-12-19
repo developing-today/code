@@ -188,6 +188,13 @@ function decodeStored(raw: string): StoredSnapshot {
  * `reason`, `recorded_at`, in milliseconds) inside a tenant-bound,
  * sequenced, time-boxed envelope. */
 export function parseB02SnapshotWire(body: Uint8Array): B02Snapshot {
+  if (body.byteLength > B02_SNAPSHOT_MAX_BYTES) {
+    throw new FailClosed(
+      413,
+      "bridge_revocation_snapshot_too_large",
+      `B02 snapshot exceeds the ${B02_SNAPSHOT_MAX_BYTES}-byte limit`,
+    );
+  }
   let value: Record<string, unknown>;
   try {
     value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body)) as Record<string, unknown>;
@@ -381,9 +388,11 @@ export class BridgeRevocationRegistry {
         "the Bridge peer is disabled or its key is revoked at admission time",
       );
     }
+    const authorKeySet = new Set(authorKeys);
     if (
+      authorKeySet.size > 0 &&
       records.some(
-        (record) => record.subject.kind === "key" && authorKeys.includes(record.subject.value) && active(record),
+        (record) => record.subject.kind === "key" && authorKeySet.has(record.subject.value) && active(record),
       )
     ) {
       throw new FailClosed(403, "bridge_author_revoked", "an event-author key is revoked at admission time");

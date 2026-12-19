@@ -165,3 +165,30 @@ test("rehome leaves record rows the index lacks for reconcile to add", async () 
   assert.deepEqual(await rehomeBlobRefs([ref(H1)], record), { recorded: 1, present: 0 });
   assert.deepEqual(reconcileServingIndex(await record.list(), [ref(H1)]).add, [ref(H3, 4)]);
 });
+
+test("record and remove each execute in a single D1 statement", async () => {
+  const inner = fakeD1Binding();
+  let prepared = 0;
+  const counted: D1Binding = {
+    prepare(query: string) {
+      prepared++;
+      return inner.prepare(query);
+    },
+    batch: inner.batch,
+  };
+  const s = new D1BlobRefStore(counted);
+  await s.ensureSchema();
+  prepared = 0;
+
+  assert.deepEqual(await s.record(ref(H1)), { created: true });
+  assert.equal(prepared, 1);
+
+  assert.deepEqual(await s.record(ref(H1, 99)), { created: false });
+  assert.equal(prepared, 2);
+
+  assert.deepEqual(await s.remove(H1), { removed: true });
+  assert.equal(prepared, 3);
+
+  assert.deepEqual(await s.remove(H1), { removed: false });
+  assert.equal(prepared, 4);
+});
