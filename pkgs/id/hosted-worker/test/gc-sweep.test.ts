@@ -357,3 +357,27 @@ test("erasure is refused outside tenant-restricted and when the policy does not 
   const off = setup(US_RESTRICTED);
   await rejectsCode(off.gc.requestErasure(C1, WRITER, [restricted], { now: T0 }), "erasure_not_enabled");
 });
+
+test("mark and sweep query only active candidate rows via idx_gc_candidate_state", async () => {
+  const { index, plane, gc } = setup();
+  const store = makeStore("db-indexed-scan");
+
+  // Create and sweep C1 so a historical 'deleted' row stays in gc_candidate.
+  orphan(store, index, plane, C1);
+  gc.mark({ now: T0 });
+  const firstSweep = await gc.sweep([store], { now: at(DEFAULT_GRACE_MS["tenant-private"] + 1) });
+  assert.deepEqual(firstSweep.deleted, [C1]);
+
+  // Now orphan C2 and verify subsequent mark/sweep ignores historical deleted C1.
+  orphan(store, index, plane, C2);
+  const secondMark = gc.mark({ now: at(DEFAULT_GRACE_MS["tenant-private"] + 2) });
+  assert.deepEqual(secondMark.marked, [C2]);
+  assert.deepEqual(secondMark.cleared, []);
+
+  const secondSweep = await gc.sweep([store], { now: at(2 * DEFAULT_GRACE_MS["tenant-private"] + 3) });
+  assert.deepEqual(secondSweep.deleted, [C2]);
+  assert.deepEqual(secondSweep.rescued, []);
+  assert.deepEqual(secondSweep.waiting, []);
+  assert.equal(gc.candidate(C1)?.state, "deleted");
+  assert.equal(gc.candidate(C2)?.state, "deleted");
+});

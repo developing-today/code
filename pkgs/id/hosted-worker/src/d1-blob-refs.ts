@@ -89,16 +89,16 @@ export class D1BlobRefStore {
 
   /** Record a reference. Content-addressed: a second record of the same
    * hash keeps the first row, as the UserDO insert does, and reports
-   * whether this call created it. */
+   * whether this call created it atomically in a single D1 round-trip. */
   async record(ref: BlobRef): Promise<{ created: boolean }> {
     checkRef(ref);
-    const prior = await this.get(ref.hash);
-    if (prior !== null) return { created: false };
-    await this.db
-      .prepare("INSERT INTO blob_refs (hash, size, owner, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(hash) DO NOTHING")
+    const inserted = await this.db
+      .prepare(
+        "INSERT INTO blob_refs (hash, size, owner, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(hash) DO NOTHING RETURNING hash",
+      )
       .bind(ref.hash, ref.size, ref.owner, ref.created_at)
-      .run();
-    return { created: true };
+      .first<{ hash: string }>();
+    return { created: inserted !== null };
   }
 
   async get(hash: string): Promise<BlobRef | null> {
@@ -109,12 +109,15 @@ export class D1BlobRefStore {
     return row === null ? null : rowToRef(row);
   }
 
-  /** Remove a reference. The R2 bytes are untouched: other tenants may
-   * reference the same content, and reclamation is the GC's job. */
+  /** Remove a reference atomically in a single D1 round-trip. The R2
+   * bytes are untouched: other tenants may reference the same content,
+   * and reclamation is the GC's job. */
   async remove(hash: string): Promise<{ removed: boolean }> {
-    if ((await this.get(hash)) === null) return { removed: false };
-    await this.db.prepare("DELETE FROM blob_refs WHERE hash = ?").bind(hash).run();
-    return { removed: true };
+    const deleted = await this.db
+      .prepare("DELETE FROM blob_refs WHERE hash = ? RETURNING hash")
+      .bind(hash)
+      .first<{ hash: string }>();
+    return { removed: deleted !== null };
   }
 
   /** Every reference, ordered by hash. */
