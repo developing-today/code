@@ -991,6 +991,7 @@ fn run_release_or_pre(args: &[String], prerelease_only: bool) -> i32 {
     let clock = SystemClock;
     let now = clock.now();
     let known = enrollment.enrolled.clone();
+    let gh_repo_empty = common.gh_repo_is_empty();
     let git = GitCli::new(common.repo_dir, common.remote, known);
     let gh = GhCli::new(common.gh_repo.unwrap_or_default());
     let grand = default_grandfathered();
@@ -1002,7 +1003,7 @@ fn run_release_or_pre(args: &[String], prerelease_only: bool) -> i32 {
             max_attempts: common.max_attempts,
             ledger_ref: common.ledger_ref,
             dry_run: common.dry_run,
-            github_sync: !no_github && !common.gh_repo_is_empty(),
+            github_sync: !no_github && !gh_repo_empty,
             ..EngineConfig::default()
         },
         grandfathered: &grand,
