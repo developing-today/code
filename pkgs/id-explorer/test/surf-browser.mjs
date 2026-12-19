@@ -214,6 +214,21 @@ async function voyage() {
       for(const k of ["stage","lap","seed","gear","score","x","y","hull","frame"])
         assert.equal(retry[k],prior[k],"retry changed "+k);
       assert.equal(retry.practice,"true");
+      await click("#surfRecords");
+      const paused=await state();
+      assert.equal(paused.mode,"paused");
+      await page.locator("#surfFile").setInputFiles(saved);
+      await page.waitForSelector("#surfReplay canvas");
+      await page.evaluate(()=>{
+        const controller={axes:[0,0],buttons:Array.from({length:16},(_,i)=>({pressed:i===9}))};
+        Object.defineProperty(navigator,"getGamepads",{value:()=>[controller],configurable:true});
+        window.advance(1);
+        window.advance(6);
+        delete navigator.getGamepads;
+      });
+      assert.deepEqual(await state(),paused,"gamepad Start cannot resume a voyage under a replay");
+      await page.keyboard.press("Escape");
+      await click("#surfResume");
       await drive(commands,true);
       assert.equal((await state()).score,end.score);
       assert.equal(await page.evaluate(()=>window.finishes.at(-1).practice),true);

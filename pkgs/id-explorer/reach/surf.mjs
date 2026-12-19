@@ -437,7 +437,8 @@ export function mountSurf(game,freshGuest) {
   let lastRunFrame=-1;
   function animate(now) {
     requestAnimationFrame(animate);
-    if(document.hidden)return;
+    // A controller Start press must not resume a paused voyage underneath the viewer.
+    if(document.hidden || $("surfReplay")?.open)return;
     pollGamepad();
     if(mode==="playing") {
       if(previous)accum+=Math.min(200,Math.max(0,now-previous));
