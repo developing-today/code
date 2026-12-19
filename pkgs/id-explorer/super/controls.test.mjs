@@ -28,3 +28,15 @@ test('a cabinet identifies the game and keeps the guest on this origin',()=>{
   assert.equal(url('/try/live/?seed=11'),'https://example.org/try/live/?seed=11&cabinet=1')
   assert.equal(url('/try/player/?app=irc&room=links','irc'),'https://example.org/try/player/?app=irc&room=links')
 })
+
+import {sample} from './history.mjs'
+test('journal keeps exact settings and the selected seat without unrelated text',()=>{
+  const point={x:-1050,y:3020}
+  const data={...defaults,tapWalk:true,leftHanded:true,showPad:'off',runMode:'edge',cameraZoom:.8,controlSize:'large'}
+  const write=(type,payload)=>sample(type,payload,point,3,5,true)
+  assert.deepEqual(write('settings',{...data,extra:'private'}),{...point,...data,seq:3,at:5,type:'settings',offline:false})
+  assert.equal(write('settings',{showPad:'private'}).showPad,undefined)
+  assert.equal(write('chat',data).tapWalk,undefined)
+  const pose=write('pose',{emote:'sit',seat:{x:-1084,y:3036}})
+  assert.deepEqual([pose.x,pose.y,pose.seatX,pose.seatY],[-1050,3020,-1084,3036])
+})

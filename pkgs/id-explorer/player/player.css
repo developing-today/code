@@ -2277,3 +2277,41 @@ body[data-cabinet="play"][data-midway="bricks"] #controls #keys button {
   min-height: clamp(50px, 11dvh, 78px);
   font-size: 1.4rem;
 }
+/* Compatibility for hotel tabs still using ?embed=cabinet. */
+
+body[data-embed="cabinet"] {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+body[data-embed="cabinet"] main {
+  max-width: none;
+  width: 100%;
+  min-height: 100dvh;
+  padding: max(4px, env(safe-area-inset-top)) max(4px, env(safe-area-inset-right)) max(4px, env(safe-area-inset-bottom))
+    max(4px, env(safe-area-inset-left));
+  gap: 4px;
+}
+body[data-embed="cabinet"] nav#midway,
+body[data-embed="cabinet"] [data-public-room],
+body[data-embed="cabinet"] #player-card,
+body[data-embed="cabinet"] #autosave,
+body[data-embed="cabinet"] #recovery,
+body[data-embed="cabinet"] #copies,
+body[data-embed="cabinet"] #deal,
+body[data-embed="cabinet"] #manage-slots,
+body[data-embed="cabinet"] #progress,
+body[data-embed="cabinet"] #session-tabs,
+body[data-embed="cabinet"] details:not(#scorebook) {
+  display: none !important;
+}
+body[data-embed="cabinet"] header {
+  margin: 0;
+  gap: 6px;
+}
+body[data-embed="cabinet"] header h1 {
+  font-size: 1rem;
+  margin: 0 auto 0 0;
+}
+body[data-embed="cabinet"] #surface {
+  max-height: calc(100dvh - 116px);
+}

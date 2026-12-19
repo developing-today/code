@@ -304,6 +304,29 @@ export class SuperWorld {
   people(ws) {
     return this.others(ws).map(s=>presence(s.deserializeAttachment())).filter(Boolean)
   }
+  // The live attachment owns the seat, so closing or evicting the socket
+  // releases it even across hibernation. No extra scan on ordinary movement.
+  claimSeat(ws,p,m,now){
+    if(!p.seat)return m.emote==='sit'?'unavailable':''
+    for(const other of this.others(ws)){
+      // Pending changes must count before the common 2ms commit. In particular
+      // a queued stand supersedes a previously committed seated attachment.
+      const a=this.commits?.moves.get(other)?.a??other.deserializeAttachment()
+      const q=a?.player
+      if(!q||a.denied||a.trip||q.emote!=='sit'||q.id===p.id)continue
+      // Recover older hibernated sockets that only carried the sit emote.
+      const seat=q.seat??this.controls.seat(q)
+      if(seat?.x!==p.seat.x||seat.y!==p.seat.y)continue
+      if(expired(a,now)||now-a.at>90000){
+        other.close(expired(a,now)?4003:1001,'Renew session')
+        continue
+      }
+      delete p.seat
+      p.emote=''
+      return 'occupied'
+    }
+    return ''
+  }
   publish(packet,except,excluded) {
     this.flushPoses()
     const data=JSON.stringify(packet)
@@ -503,6 +526,7 @@ export class SuperWorld {
       const [anchor]=this.sql.exec('SELECT * FROM anchors WHERE id=?',id)
       const {x,y,n,updated}=anchor&&!this.blocked(anchor)?anchor:{...home,n:0,updated:now}
       a.player={...profile(m,{x,y},this.controls),id,x,y,view:''}
+      const refusal=this.claimSeat(ws,a.player,m,Date.now())
       if(m.batch===1)a.batch=1
       if(a.batch===1&&m.commit===1)a.commit=1
       a.n=n
@@ -514,6 +538,8 @@ export class SuperWorld {
       send(ws,{type:'welcome',player:a.player,n,state:this.state,people:this.people(ws),at:now,commit:a.commit,
         place,blocks:this.safety.list(id,now),freight:a.registry===1?{actor:id,...stops}:undefined})
       this.save(ws,a,'join',a.player)
+      if(refusal&&Number.isSafeInteger(m.seatRequest))
+        send(ws,{type:'seat-denied',request:m.seatRequest,reason:refusal})
       return
     }
     const p=a.player
@@ -673,6 +699,10 @@ export class SuperWorld {
           const stops=this.registry.restore(p.id,null,now)
           if(!stops.entries.length)return reject()
         }
+        // Never carry a pre-upgrade attachment's seat through a ride, even
+        // if the ride is canceled and the visitor returns to its origin.
+        if(p.emote==='sit')p.emote=''
+        delete p.seat
         a.trip=[now,source.x,source.y,target.x,target.y,m.returning?1:0]
       } else if(m.phase==='finish'&&a.trip) {
         // Older hibernated sockets can still be carrying {time,target}.
@@ -693,12 +723,15 @@ export class SuperWorld {
     a.n=result.n
     delete p.seat
     Object.assign(p,profile(m,result,this.controls),{x:result.x,y:result.y})
+    const refusal=this.claimSeat(ws,p,m,now)
     if(m.emote==='trophy'&&a.user===p.id&&this.scores.has(p.id))p.emote='trophy'
     if(p.game==='rally') {
       p.view=ownsTurn(a.rally,this.state.rally?.value,p.id,now)
         ?snapshot(a.rally.state,a.rally.paused):''
     }
     this.save(ws,a,'pose',{player:p,points:m.points.map(({x,y,n,ms})=>({x,y,n,ms}))})
+    if(refusal&&Number.isSafeInteger(m.seatRequest))
+      send(ws,{type:'seat-denied',request:m.seatRequest,reason:refusal})
   }
   webSocketClose(ws,code) {
     this.flushPoses()

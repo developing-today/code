@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {floor} from './floor.mjs'
-import {movement} from './play.mjs'
+import {movement,createTapWalk,gap} from './play.mjs'
 
 // Exercise the game's actual footprint sizes and live gate getters, isolating
 // one obstacle so surrounding chairs cannot accidentally make a table pass.
@@ -168,4 +168,52 @@ test('Table oracle • every face of a lounge, card, chess or pool table blocks 
       assert.equal(p.jump,0)
     }
   }
+})
+
+test('Tap-to-walk oracle • reaches floor spots, stops at fixture edges, cancels on obstacles or manual input',()=>{
+  // 1. Open floor walk reaches target and clears cleanly.
+  const open=driver(1100,2700,[])
+  const walkOpen=createTapWalk(open.p)
+  walkOpen.set({x:1260,y:2700})
+  for(let i=0;i<90&&walkOpen.target();i++){
+    const dir=walkOpen.steer(1/60,idle)
+    open.step(1,dir)
+    walkOpen.afterStep(1/60,open.p.moving)
+  }
+  assert.equal(walkOpen.target(),null)
+  assert.ok(Math.hypot(open.p.x-1260,open.p.y-2700)<=14)
+
+  // 2. Fixture walk stops at usable edge (gap < 76) and invokes onArrive once.
+  const fixture=objects.find(o=>o.kind==='chair'&&o.activity==='chess')
+  const toFixture=driver(fixture.x-220,fixture.y,[fixture])
+  const walkFix=createTapWalk(toFixture.p)
+  let arrivedObj=null
+  walkFix.set({x:fixture.x,y:fixture.y},fixture,obj=>{arrivedObj=obj})
+  for(let i=0;i<150&&walkFix.target();i++){
+    const dir=walkFix.steer(1/60,idle)
+    toFixture.step(1,dir)
+    walkFix.afterStep(1/60,toFixture.p.moving)
+  }
+  assert.equal(arrivedObj,fixture)
+  assert.ok(gap(toFixture.p,fixture)<76)
+
+  // 3. Solid rail cancels auto-walk cleanly without passing through.
+  const blocked=driver(rail.x,rail.y-90,[rail])
+  const walkBlocked=createTapWalk(blocked.p)
+  walkBlocked.set({x:rail.x,y:rail.y+120})
+  for(let i=0;i<120&&walkBlocked.target();i++){
+    const dir=walkBlocked.steer(1/60,idle)
+    blocked.step(1,dir)
+    walkBlocked.afterStep(1/60,blocked.p.moving)
+  }
+  assert.equal(walkBlocked.target(),null)
+  assert.ok(blocked.p.y<=rail.y-15)
+
+  // 4. Manual steering immediately cancels active auto-walk.
+  const manual=driver(1100,2700,[])
+  const walkManual=createTapWalk(manual.p)
+  walkManual.set({x:1400,y:2700})
+  const overridden=walkManual.steer(1/60,{x:-1,y:0,fast:false})
+  assert.equal(overridden.x,-1)
+  assert.equal(walkManual.target(),null)
 })

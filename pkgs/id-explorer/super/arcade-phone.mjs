@@ -1,4 +1,6 @@
 // Run from pkgs/id-explorer with node super/arcade-phone.mjs and CHROME_BIN.
+// For real Bricks play, set MIDWAY_STAGE=starter-stage.cabinet after running
+// node player/fixture-midway.mjs.
 // Isolated smoke server follows smoke.mjs. Exercise actual mobile input and
 // hit testing with a guest profile, no live sockets and no privileged actions.
 import assert from 'node:assert/strict'
@@ -10,16 +12,32 @@ import { chromium } from 'playwright-core'
 
 if (process.argv.length !== 2) throw new Error('Usage: node super/arcade-phone.mjs')
 const root=process.cwd()
+const player=process.env.MIDWAY_STAGE&&resolve(process.env.MIDWAY_STAGE,'try')
 const out=resolve(root,'../../target/fleet-output')
 const contentTypes={
   '.mjs':'text/javascript','.js':'text/javascript','.css':'text/css',
-  '.html':'text/html','.svg':'image/svg+xml','.png':'image/png','.json':'application/json',
+  '.html':'text/html','.svg':'image/svg+xml','.wasm':'application/wasm','.png':'image/png','.json':'application/json',
 }
 const server=createServer(async(req,res)=>{
   const path=new URL(req.url,'http://localhost').pathname
   if (path==='/try/store/api') {
     res.writeHead(200,{'content-type':'application/json','cache-control':'private, no-store'})
     return res.end(JSON.stringify({actor:{guest:true},listings:[]}))
+  }
+  if(player&&/^\/try\/(player|community)\//.test(path)&&req.method==='GET'){
+    if(path==='/try/player/profile'){
+      res.writeHead(200,{'content-type':'application/json'})
+      return res.end('{"id":null}')
+    }
+    const entry=path==='/try/player/'
+    const file=resolve(player,entry?'player/index.html':path.slice(5))
+    const type=contentTypes[extname(file)]
+    if(type&&file.startsWith(player+sep))try{
+      const data=await readFile(file)
+      res.writeHead(200,{'content-type':type})
+      return res.end(entry?data.toString().replace('<body>','<body data-launchpad>'):data)
+    }catch{}
+    res.writeHead(404);return res.end()
   }
   if(path==='/try/player/'){
     res.writeHead(200,{'content-type':'text/html'})
@@ -39,8 +57,7 @@ const server=createServer(async(req,res)=>{
   res.writeHead(404)
   res.end()
 })
-// Use actual screen taps and observe the current canvas transform. The guest
-// document is a placeholder here. Player startup is in cabinet-smoke.mjs.
+// Observe the transform after the camera settles and tap in screen space.
 await mkdir(out,{recursive:true})
 server.listen(0,'127.0.0.1')
 await once(server,'listening')
@@ -101,11 +118,22 @@ try{
   await motion('idle')
   // Walk around reception, through the corridor, into the arcade.
   for(const point of [[-740,2675],[-725,2360],[-725,2060],[-725,1760],[-725,1320],[-545,1310]])await tap(...point)
-  await tap(-445,1450,'game')
+  if(player)await tap(-375,1310)
+  await capture('arcade-approach')
+  await tap(player?-289:-445,1450,'game')
   const iframe=page.locator('#panel iframe')
   const addr=new URL(await iframe.getAttribute('src'))
   assert.equal(addr.searchParams.get('cabinet'),'1')
-  assert.equal(addr.searchParams.get('app'),'cave-copter')
+  assert.equal(addr.searchParams.get('app'),player?'bricks':'cave-copter')
+  const child=page.frameLocator('#panel iframe')
+  if(player){
+    await child.locator('body[data-state="ready"][data-midway="bricks"][data-cabinet="play"]').waitFor({state:'attached'})
+    await child.locator('#pause').tap()
+    assert.equal(await child.locator('#pause').textContent(),'Pause')
+    await child.locator('#pause').tap()
+    assert.equal(await child.locator('#pause').textContent(),'Resume')
+    await child.locator('#step').tap()
+  }
   const before=await state()
   for(const [width,height] of [[390,844],[740,320]]){
     await page.setViewportSize({width,height})
@@ -113,6 +141,10 @@ try{
     const rect=await iframe.boundingBox()
     assert.ok(rect.width>=width-1&&rect.height>=height-46,JSON.stringify(rect))
     assert.equal(await page.locator('#content a').count(),0)
+    if(player){
+      assert.equal(await child.locator('#session-tabs:visible,#midway:visible,#player-card:visible').count(),0)
+      await capture('bricks-'+width)
+    }
   }
   await page.locator('#exit').tap()
   await motion('idle')

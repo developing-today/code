@@ -220,12 +220,12 @@ function interact(o=active,direct=false){
   if(dialog.open||!compose.hidden||tube.riding())return
   log('input',{action:'interact',key:o?.kind})
   if(!direct&&atmo.kick(player.jump>0))return
-  if(travel.seat()){travel.stand();return}
+  if(travel.seat()){travel.stand();api.pose();return}
   if(!o){say('Move a little closer');return}
   if(o.station&&tube.act(o))return
   api.sound('click')
   const kind=o.activity||o.kind
-  if(o.kind==='chair'){travel.sit(o);emoteUntil=0}
+  if(o.kind==='chair'){travel.sit(o);emoteUntil=0;api.pose()}
   if(['crt','fridge','pool','chess'].includes(kind))return backroom(kind,api)
   if(atmo.act(o))return
   switch(kind){
@@ -411,7 +411,7 @@ function frame(t){
     refreshArcade()
     api.pose();lastPose=t
     session.capture(t,p,api.people(),api.online())
-    const pose={x:Math.round(p.x),y:Math.round(p.y),jump:Math.round(p.jump),emote:p.emote,game:p.game}
+    const pose={x:Math.round(p.x),y:Math.round(p.y),jump:Math.round(p.jump),emote:p.emote,game:p.game,seat:p.seat}
     const s=JSON.stringify(pose)
     if(s!==lastSample){log('pose',pose);lastSample=s}
     const zone=api.room(p.x,p.y)
@@ -468,7 +468,8 @@ async function boot(){
   hotel=floor(api);api.objects=hotel.objects;api.room=hotel.room
   for(const o of hotel.objects)if(api.skin.labels[o.kind])o.label=api.skin.labels[o.kind]
   tube=warehouse(api);atmo=atmosphere(api);travel=movement(player,api)
-  Object.assign(preferences,options(local('controls',{})))
+  api.stand=travel.stand
+  Object.assign(preferences,options(local('controls',{tapWalk:local('tapWalk',false)})))
   walker=clickWalk(api,tube,o=>{travel.stand();interact(o,true)})
   cam={x:player.x,y:player.y}
   refreshArcade=arcadeRefresh(api,available.filter(o=>o.featured===true).map(o=>o.id))
