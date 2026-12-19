@@ -20,6 +20,9 @@ from typing import Any
 from urllib.parse import urlparse, urlunparse
 
 ALLOWED_MANIFEST_STATUSES = {"ready", "landed", "superseded"}
+DEFAULT_LANDED_FOLDER_ID = "1y76qyhTzQhU_SbAQu5JiK9ynIIojqJu3"
+DEFAULT_SUPERSEDED_FOLDER_ID = "17MjwOPQMoosxtanzQZAdjxp7ZOEqmAVm"
+ALLOWED_ARCHIVE_DISPOSITIONS = {"landed", "superseded", "duplicate"}
 HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 DIFF_FILE_RE = re.compile(r"^\+\+\+ b/(.+)$")
 URL_RE = re.compile(r'https?://[^\s\)\]>"]+')
@@ -677,15 +680,150 @@ def cmd_verify_batch(args: argparse.Namespace) -> int:
     return 0 if not errors else 1
 
 
-def cmd_check_sheet_ops(args: argparse.Namespace) -> int:
-    formulas_raw = json.loads(Path(args.formulas_json).read_text(encoding="utf-8"))
+def _load_formulas_map(
+    formulas_path: Path, default_sheet: str
+) -> dict[str, list[list[Any]]]:
+    formulas_raw = json.loads(formulas_path.read_text(encoding="utf-8"))
     if isinstance(formulas_raw, list):
-        formulas_by_sheet = {args.sheet_name: formulas_raw}
-    elif "values" in formulas_raw and isinstance(formulas_raw["values"], list):
-        formulas_by_sheet = {args.sheet_name: formulas_raw["values"]}
-    else:
-        formulas_by_sheet = formulas_raw
+        return {default_sheet: formulas_raw}
+    if "values" in formulas_raw and isinstance(formulas_raw["values"], list):
+        return {default_sheet: formulas_raw["values"]}
+    return formulas_raw
 
+
+def plan_drive_archive(
+    entries: list[dict[str, Any]],
+    *,
+    repo_root: Path,
+    main_ref: str = "origin/main",
+    landed_folder_id: str = DEFAULT_LANDED_FOLDER_ID,
+    superseded_folder_id: str = DEFAULT_SUPERSEDED_FOLDER_ID,
+    ancestor_checker: Any | None = None,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Build non-destructive Drive folder moves and verify landed SHAs are ancestors of main_ref."""
+    moves: list[dict[str, Any]] = []
+    errors: list[str] = []
+
+    def default_is_ancestor(sha: str) -> bool:
+        res = subprocess.run(
+            ["git", "merge-base", "--is-ancestor", sha, main_ref],
+            cwd=repo_root,
+            text=True,
+            capture_output=True,
+        )
+        return res.returncode == 0
+
+    check_ancestor = ancestor_checker or default_is_ancestor
+    for idx, entry in enumerate(entries):
+        folder_id = str(entry.get("folder_id", "")).strip()
+        folder_name = str(entry.get("folder_name", "")).strip() or folder_id
+        disposition = str(entry.get("disposition", "")).strip().lower()
+        merge_sha = str(entry.get("merge_sha", "") or "").strip()
+
+        if not folder_id:
+            errors.append(f"entry[{idx}] ({folder_name}): missing folder_id")
+            continue
+        if disposition not in ALLOWED_ARCHIVE_DISPOSITIONS:
+            errors.append(
+                f"entry[{idx}] ({folder_name}): invalid disposition {disposition!r} "
+                f"(expected one of {sorted(ALLOWED_ARCHIVE_DISPOSITIONS)})"
+            )
+            continue
+
+        if disposition == "landed":
+            if not merge_sha:
+                errors.append(
+                    f"entry[{idx}] ({folder_name}): landed disposition requires merge_sha"
+                )
+                continue
+            if not check_ancestor(merge_sha):
+                errors.append(
+                    f"entry[{idx}] ({folder_name}): merge_sha {merge_sha} is not an ancestor of {main_ref}"
+                )
+                continue
+            dest = landed_folder_id
+        else:
+            dest = superseded_folder_id
+
+        moves.append(
+            {
+                "folder_id": folder_id,
+                "folder_name": folder_name,
+                "disposition": disposition,
+                "merge_sha": merge_sha or None,
+                "dest_folder_id": dest,
+            }
+        )
+    return moves, errors
+
+
+def cmd_archive(args: argparse.Namespace) -> int:
+    raw = json.loads(Path(args.disposition_json).read_text(encoding="utf-8"))
+    entries = (
+        raw if isinstance(raw, list) else raw.get("entries", raw.get("folders", []))
+    )
+    if not isinstance(entries, list):
+        print(
+            "ERROR: disposition JSON must be a list or contain an 'entries'/'folders' list"
+        )
+        return 1
+
+    moves, errors = plan_drive_archive(
+        entries,
+        repo_root=Path(args.repo_root),
+        main_ref=args.main_ref,
+        landed_folder_id=args.landed_folder_id,
+        superseded_folder_id=args.superseded_folder_id,
+    )
+
+    sheet_ops_checked = 0
+    if bool(args.formulas_json) != bool(args.ops_json):
+        errors.append("both --formulas-json and --ops-json must be supplied together")
+    elif args.formulas_json and args.ops_json:
+        formulas_map = _load_formulas_map(Path(args.formulas_json), args.sheet_name)
+        ops = json.loads(Path(args.ops_json).read_text(encoding="utf-8"))
+        sheet_ops_checked = len(ops)
+        errors.extend(check_sheet_ops_against_formulas(formulas_map, ops))
+
+    executed = 0
+    if args.execute and not errors:
+        for mv in moves:
+            res = subprocess.run(
+                ["gdrive", "mutate", "mv", mv["folder_id"], mv["dest_folder_id"]],
+                text=True,
+                capture_output=True,
+            )
+            if res.returncode != 0:
+                errors.append(
+                    f"gdrive mutate mv failed for {mv['folder_name']} ({mv['folder_id']}): "
+                    f"{res.stderr.strip() or res.stdout.strip()}"
+                )
+            else:
+                executed += 1
+
+    payload = {
+        "ok": len(errors) == 0,
+        "mode": "execute" if args.execute else "dry-run",
+        "planned_moves": moves,
+        "executed_moves": executed,
+        "sheet_ops_checked": sheet_ops_checked,
+        "errors": errors,
+    }
+    if args.json:
+        print(json.dumps(payload, indent=2))
+    else:
+        for e in errors:
+            print(f"ERROR: {e}")
+        print(
+            f"archive ({payload['mode']}): {'OK' if not errors else 'BLOCKED'} "
+            f"({len(moves)} planned, {executed} moved, {sheet_ops_checked} sheet ops checked, "
+            f"{len(errors)} errors)"
+        )
+    return 0 if not errors else 1
+
+
+def cmd_check_sheet_ops(args: argparse.Namespace) -> int:
+    formulas_by_sheet = _load_formulas_map(Path(args.formulas_json), args.sheet_name)
     ops = json.loads(Path(args.ops_json).read_text(encoding="utf-8"))
     errors = check_sheet_ops_against_formulas(formulas_by_sheet, ops)
     payload = {"ok": len(errors) == 0, "ops_checked": len(ops), "errors": errors}
@@ -750,6 +888,26 @@ def build_parser() -> argparse.ArgumentParser:
     ps.add_argument("--sheet-name", default="Summary & Census")
     ps.add_argument("--json", action="store_true")
     ps.set_defaults(func=cmd_check_sheet_ops)
+
+    par = sub.add_parser(
+        "archive",
+        help="Verify landed merge SHAs and move Drive published/ folders to landed/ or superseded/ (dry-run by default).",
+    )
+    par.add_argument("--disposition-json", required=True)
+    par.add_argument("--repo-root", default=".")
+    par.add_argument("--main-ref", default="origin/main")
+    par.add_argument("--landed-folder-id", default=DEFAULT_LANDED_FOLDER_ID)
+    par.add_argument("--superseded-folder-id", default=DEFAULT_SUPERSEDED_FOLDER_ID)
+    par.add_argument("--formulas-json")
+    par.add_argument("--ops-json")
+    par.add_argument("--sheet-name", default="Summary & Census")
+    par.add_argument(
+        "--execute",
+        action="store_true",
+        help="Actually run gdrive mutate mv (default is dry-run).",
+    )
+    par.add_argument("--json", action="store_true")
+    par.set_defaults(func=cmd_archive)
     return p
 
 
