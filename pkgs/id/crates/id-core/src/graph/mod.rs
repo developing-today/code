@@ -23,6 +23,7 @@ pub mod datalog;
 pub mod delegation;
 pub mod delete_policy;
 pub mod deletion;
+pub mod external_write;
 pub mod federated_delete;
 pub mod feed_cursor;
 pub mod graphql_guard;
