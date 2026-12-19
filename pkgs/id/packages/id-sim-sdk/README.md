@@ -15,3 +15,5 @@ Use `BitBoard.reachable_within(seeds, passable, moves)` for bounded cardinal rea
 `SimSnapshot` provides zero-dependency 64-bit FNV-1a checksums (`fnv1a64`, `checksum_u64s`, `checksum_fixed`), deterministic seed mixing (`mix_seed`), and self-verifying snapshot envelopes (`encode_envelope`, `decode_envelope`, `verify_envelope`).
 
 Multi-component ECS queries, scheduling, and host integration are out of scope.
+
+Use `ComponentWorld.put_rows` for a bounded atomic edit of one component column. Use live handles from the same world in increasing entity-ID order. A duplicate, stale handle, or capacity failure returns no partial world. The caller budget and 256-row SDK limit both apply.
