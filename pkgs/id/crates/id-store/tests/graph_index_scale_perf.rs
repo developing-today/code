@@ -711,9 +711,9 @@ fn test_unavailable_and_corrupt_diagnostics_preserved_without_precheck() {
 }
 
 /// Oracle: **reference** (exact in-memory `BTreeSet` and `GraphFrontier` model
-/// covering `0x00`/`0xFF`/alternating/shared-31-byte-prefix graph IDs, empty
-/// and truncated tuple prefixes in `seek_after`/`prefix_exists`, and
-/// cross-graph whole-record and per-assertion tombstones).
+/// covering `0x00`/`0xFF`/alternating/both-direction shared-31-byte-prefix
+/// graph IDs, empty and truncated tuple prefixes in `seek_after`/`prefix_exists`,
+/// and cross-graph whole-record and per-assertion tombstones).
 #[test]
 fn leading_graph_escape_and_prefix_boundary_cases() {
     let g_zero = [0x00_u8; 32];
@@ -726,7 +726,12 @@ fn leading_graph_escape_and_prefix_boundary_cases() {
     g_pfx0[31] = 0x00;
     let mut g_pfx1 = [0x42_u8; 32];
     g_pfx1[31] = 0x01;
-    let edge_graphs = [g_zero, g_ff, g_alt, g_pfx0, g_pfx1];
+    let mut g_pfx2 = [0x43_u8; 32];
+    g_pfx2[31] = 0x00;
+    let mut g_pfx3 = [0x43_u8; 32];
+    g_pfx3[31] = 0x01;
+    let g_noise = [0x77_u8; 32];
+    let edge_graphs = [g_zero, g_ff, g_alt, g_pfx0, g_pfx1, g_pfx2, g_pfx3, g_noise];
 
     let mut triples = Vec::new();
     for (gi, &g) in edge_graphs.iter().enumerate() {
@@ -742,8 +747,10 @@ fn leading_graph_escape_and_prefix_boundary_cases() {
     target_whole[..8].copy_from_slice(&1_u64.to_be_bytes());
     let mut target_one = [0x00_u8; 32];
     target_one[..8].copy_from_slice(&2_u64.to_be_bytes());
-    // Retract whole record 1 in g_zero and assertion (2, 0) in g_pfx0;
-    // also emit a non-matching tombstone on g_alt for record 99.
+    // Retract whole record 1 in g_zero and assertion (2, 0) in g_pfx0 and g_pfx3.
+    // Keep g_alt clean (so raw unescaped g_zero_pfx[1..33] == g_alt is absent
+    // from RETRACTIONS) and keep g_pfx2 clean (symmetric to g_pfx1) while
+    // placing the non-matching tombstone on unrelated g_noise.
     let retractions = vec![
         RetractionEntry::whole_record(g_zero, target_whole, rrec),
         RetractionEntry::assertion(
@@ -757,11 +764,22 @@ fn leading_graph_escape_and_prefix_boundary_cases() {
                 rrec
             },
         ),
-        RetractionEntry::whole_record(
-            g_alt,
-            [0x99_u8; 32],
+        RetractionEntry::assertion(
+            g_pfx3,
+            AssertionKey {
+                record: target_one,
+                index: 0,
+            },
             {
                 rrec[31] = 0xAC;
+                rrec
+            },
+        ),
+        RetractionEntry::whole_record(
+            g_noise,
+            [0x99_u8; 32],
+            {
+                rrec[31] = 0xAD;
                 rrec
             },
         ),
@@ -769,11 +787,13 @@ fn leading_graph_escape_and_prefix_boundary_cases() {
 
     let is_hidden = |t: &IndexedTriple| {
         (t.graph == g_zero && t.key.record == target_whole)
-            || (t.graph == g_pfx0 && t.key.record == target_one && t.key.index == 0)
+            || ((t.graph == g_pfx0 || t.graph == g_pfx3)
+                && t.key.record == target_one
+                && t.key.index == 0)
     };
 
     let scratch = tempfile::tempdir().unwrap();
-    let idx = GraphIndex::open(&scratch.path().join("escape-boundaries.redb")).unwrap();
+    let idx = GraphIndex::open(scratch.path().join("escape-boundaries.redb")).unwrap();
     idx.rebuild_all(IndexBatch {
         triples: triples.clone(),
         retractions,
@@ -809,35 +829,53 @@ fn leading_graph_escape_and_prefix_boundary_cases() {
     let g_alt_pfx = TupleEncoder::new().bytes(&g_alt).build();
     let g_pfx0_pfx = TupleEncoder::new().bytes(&g_pfx0).build();
     let g_pfx1_pfx = TupleEncoder::new().bytes(&g_pfx1).build();
+    let g_pfx2_pfx = TupleEncoder::new().bytes(&g_pfx2).build();
+    let g_pfx3_pfx = TupleEncoder::new().bytes(&g_pfx3).build();
+    let g_noise_pfx = TupleEncoder::new().bytes(&g_noise).build();
     let g_ff_pfx = TupleEncoder::new().bytes(&g_ff).build();
     let shared_31_raw = TupleEncoder::new().bytes_prefix(&g_pfx0[..31]).build();
+    let shared_31_rev = TupleEncoder::new().bytes_prefix(&g_pfx2[..31]).build();
     let probes: Vec<&[u8]> = vec![
         b"",
         &[0x01],
         &g_zero_pfx[..10],
         &g_zero_pfx[..g_zero_pfx.len() - 1],
         &g_alt_pfx[..g_alt_pfx.len() - 2],
+        &g_pfx2_pfx[..10],
         &shared_31_raw,
+        &shared_31_rev,
         &g_zero_pfx,
         &g_ff_pfx,
         &g_alt_pfx,
         &g_pfx0_pfx,
         &g_pfx1_pfx,
+        &g_pfx2_pfx,
+        &g_pfx3_pfx,
+        &g_noise_pfx,
     ];
-    for pfx in probes {
+    for (pi, pfx) in probes.into_iter().enumerate() {
         let want: BTreeSet<Vec<u8>> = active_keys
             .iter()
             .filter(|k| k.starts_with(pfx))
             .cloned()
             .collect();
         let (exists, _) = session.prefix_exists(Order::Spo, pfx).unwrap();
-        assert_eq!(exists, !want.is_empty(), "prefix_exists mismatch for len={}", pfx.len());
+        assert_eq!(
+            exists,
+            !want.is_empty(),
+            "prefix_exists mismatch for probe {pi} (len={})",
+            pfx.len()
+        );
         let (pairs, more, _) = session
             .seek_after(Order::Spo, pfx, Bound::Included(pfx), ROW_CEILING)
             .unwrap();
         assert!(!more);
         let got: BTreeSet<Vec<u8>> = pairs.iter().map(|(_, r)| row_key(r, Order::Spo)).collect();
-        assert_eq!(got, want, "seek_after mismatch for len={}", pfx.len());
+        assert_eq!(
+            got, want,
+            "seek_after mismatch for probe {pi} (len={})",
+            pfx.len()
+        );
     }
 }
 
