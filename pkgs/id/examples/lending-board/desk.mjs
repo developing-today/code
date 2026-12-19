@@ -67,10 +67,11 @@ async function start() {
     const member = $("person").value;
     const filter = $("availability").value;
     const visible = equipment.filter(row => filter === "all" || row.available === (filter === "available"));
+    const visibleCount = "Showing " + visible.length + " of " + equipment.length + " items.";
+    if ($("filter-count").textContent !== visibleCount) $("filter-count").textContent = visibleCount;
     $("list").replaceChildren();
     if (!visible.length) {
       const empty = make("p", "No equipment matches this filter.");
-      empty.setAttribute("role", "status");
       $("list").append(empty);
     }
     for (const row of visible) {
