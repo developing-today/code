@@ -41,7 +41,7 @@ function fixture(){
   }
   function start(version=name){
     const listeners={}
-    const self={location:new URL('sw.mjs',root),clients:{claim(){state.claims++}},
+    const self={registration:{get active(){return state.claims>0}},location:new URL('sw.mjs',root),clients:{claim(){state.claims++}},
       addEventListener:(key,fn)=>listeners[key]=fn}
     const fetch=request=>{
       state.requests.push(request)
@@ -154,4 +154,40 @@ test('Fetch oracle • refuse denied pages, bypass overrides, never persist a ru
   state.blockStorage=false
   assert.equal(await (await app.visit()).text(),page+'installed')
   assert.equal(await (await app.visit('controls.mjs')).text(),'installed')
+})
+
+test('installation drains earlier responses before waiting for all response headers',async()=>{
+  const {start,state,stores}=fixture()
+  let release
+  const later=new Promise(resolve=>{release=resolve})
+  let requests=0
+  state.network=async req=>{
+    if(++requests>4)await later
+    return asset(req.url,'installed')
+  }
+  const old=start(previous)
+  const network=state.network
+  state.network=req=>asset(req.url,'previous')
+  await old.install()
+  await old.activate()
+  state.network=network
+  const pending=start().install()
+  await new Promise(resolve=>setImmediate(resolve))
+  const streamed=stores.get(name)?.has(root+'main.mjs')
+  state.network=disconnected
+  assert.equal(await (await old.visit('main.mjs')).text(),'previous')
+  release()
+  await pending
+  assert.ok(streamed,'a queued response cannot depend on all later requests')
+  assert.equal(stores.get(name).size,requests)
+})
+
+test('a changed worker cannot write over the active cache under the same name',async()=>{
+  const {start,state}=fixture()
+  const old=start()
+  await old.install()
+  await old.activate()
+  await assert.rejects(start().install(),/new cache generation/)
+  state.network=disconnected
+  assert.equal(await (await old.visit('main.mjs')).text(),'installed')
 })

@@ -15,12 +15,16 @@ async function asset(url){
   const expected=url.endsWith('.mjs')?/^(application|text)\/(java|ecma)script$/.test(type):
     url.endsWith('.css')?type==='text/css':type==='text/html'
   if(response.status!==200||response.redirected||response.url!==url||!expected||
-    vary.split(',').some(key=>/^(cookie|authorization|\*)$/i.test(key.trim())))
+    vary.split(',').some(key=>/^(cookie|authorization|\*)$/i.test(key.trim()))){
+    void response.body?.cancel().catch(()=>{})
     throw Error('Unexpected Super shell response')
+  }
   if(type==='text/html'){
     const html=await response.clone().text()
-    if(!html.includes('id="world"')||!html.includes('src="./main.mjs"')||!html.includes('href="./hotel.css"'))
+    if(!html.includes('id="world"')||!html.includes('src="./main.mjs"')||!html.includes('href="./hotel.css"')){
+      void response.body?.cancel().catch(()=>{})
       throw Error('Missing Super shell')
+    }
   }
   return {request,response}
 }
@@ -30,6 +34,8 @@ async function install(){
   // browser may stall further requests while earlier bodies are unread.
   // This worker cannot activate until all writes succeed. On failure,
   // wait for every sibling before dropping the incomplete generation.
+  if(self.registration?.active&&(await caches.keys()).includes(cacheName))
+    throw Error('Super shell update needs a new cache generation')
   const cache=await caches.open(cacheName)
   const writes=await Promise.allSettled([...urls].map(async url=>{
     const {request,response}=await asset(url)
