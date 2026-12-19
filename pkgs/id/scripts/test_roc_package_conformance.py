@@ -229,6 +229,27 @@ class Conformance(unittest.TestCase):
                     self.assertIn(diagnostic, errors.getvalue())
                     source.assert_not_called()
 
+    def test_cli_reports_deep_evidence_without_traceback(self):
+        depth = sys.getrecursionlimit() + 100
+        overscoped = b"[" * depth + b"null" + b"]" * depth
+        with TemporaryDirectory() as tmp:
+            receipt = Path(tmp) / "receipt.json"
+            receipt.write_bytes(overscoped)
+            for action in ("check", "render", "combine"):
+                with (
+                    self.subTest(action=action),
+                    patch("roc_package_conformance.identity") as source,
+                    redirect_stdout(StringIO()) as output,
+                    redirect_stderr(StringIO()) as errors,
+                ):
+                    self.assertEqual(main([action, str(receipt)]), 2)
+                    self.assertEqual(output.getvalue(), "")
+                    self.assertEqual(
+                        errors.getvalue().strip(),
+                        "conformance JSON evidence is nested too deeply",
+                    )
+                    source.assert_not_called()
+
     def test_check_requires_exact_record_and_nullable_package_fields(self):
         data, _ = self.record()
         changed = deepcopy(data)
