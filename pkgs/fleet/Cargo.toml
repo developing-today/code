@@ -33,6 +33,7 @@ members = [
   "crates/fleet-kv",
   "crates/fleet-cert",
   "crates/fleet-orgs",
+  "crates/fleet-release",
   "crates/fleet-units",
   "crates/fleet",
 ]
@@ -47,6 +48,7 @@ license = "MIT OR Apache-2.0"
 [workspace.dependencies]
 fleet-pool = { path = "crates/fleet-pool" }
 fleet-registry = { path = "crates/fleet-registry" }
+fleet-release = { path = "crates/fleet-release" }
 fleet-config = { path = "crates/fleet-config" }
 fleet-secrets = { path = "crates/fleet-secrets" }
 fleet-proxy-proto = { path = "crates/fleet-proxy-proto" }

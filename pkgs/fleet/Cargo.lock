@@ -1748,6 +1748,7 @@ dependencies = [
  "fleet-proxy-proto",
  "fleet-queue",
  "fleet-registry",
+ "fleet-release",
  "fleet-search",
  "fleet-secrets",
  "fleet-units",
@@ -1942,6 +1943,15 @@ dependencies = [
 [[package]]
 name = "fleet-registry"
 version = "0.1.0"
+
+[[package]]
+name = "fleet-release"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "fleet-search"
