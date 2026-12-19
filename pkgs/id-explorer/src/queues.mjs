@@ -44,7 +44,17 @@ export const QUEUE_KINDS = Object.freeze([
 const KIND_SET = new Set(QUEUE_KINDS);
 const ALLOWED_ENVELOPE_KEYS = new Set(["version", "kind", "dedupKey", "payload", "enqueuedAt", "traceId"]);
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
-const POOL_APP_IDS = new Set(["pool", "super-backroom-pool"]);
+const POOL_APP_IDS = new Set([
+  "pool",
+  "super-backroom-pool",
+  "backroom-pool",
+  "super-pool",
+  "pool-table",
+  "backroom-pool-table",
+  "super-pool-table",
+  "super-backroom-pool-table",
+]);
+const POOL_APP_IDS_FLAT = new Set([...POOL_APP_IDS].map((id) => id.replace(/-/g, "")));
 const VALID_RUN_ID = /^[a-zA-Z0-9_-]{8,128}$/;
 const VALID_APP_ID = /^[a-z0-9][a-z0-9_-]{0,79}$/;
 const VALID_OWNER_ID = /^u-[a-f0-9]{64}$/;
@@ -68,7 +78,8 @@ export class QueueJobError extends Error {
 
 export function isPoolAppId(appId) {
   if (typeof appId !== "string") return false;
-  return POOL_APP_IDS.has(appId.trim().toLowerCase());
+  const norm = appId.trim().toLowerCase().replace(/[\s_]+/g, "-");
+  return POOL_APP_IDS.has(norm) || POOL_APP_IDS_FLAT.has(norm.replace(/-/g, ""));
 }
 
 function isPlainObject(value) {
@@ -916,8 +927,8 @@ export function createDefaultQueueHandlers(env, deps = {}) {
           code: "invalid_board",
         });
       }
-      if (typeof score !== "number" || !Number.isFinite(score)) {
-        throw new QueueJobError("leaderboard_materialization requires a finite numeric score.", {
+      if (typeof score !== "number" || !Number.isFinite(score) || score < 0 || score > 1e12) {
+        throw new QueueJobError("leaderboard_materialization requires a finite score between 0 and 1e12.", {
           retryable: false,
           code: "invalid_score",
         });
@@ -934,21 +945,24 @@ export function createDefaultQueueHandlers(env, deps = {}) {
         typeof payload.achievedAt === "number" && Number.isFinite(payload.achievedAt) && payload.achievedAt > 0
           ? Math.floor(payload.achievedAt)
           : ctx.nowMs;
-      await env.GRAPH.prepare(
+      const res = await env.GRAPH.prepare(
         `INSERT INTO leaderboard_snapshots(run_id, app_id, board, owner, score, metric, trust, achieved_at, updated_at)
          VALUES(?, ?, ?, ?, ?, ?, 'verified', ?, ?)
          ON CONFLICT(run_id) DO UPDATE SET
-           app_id = excluded.app_id,
            board = excluded.board,
-           owner = excluded.owner,
            score = excluded.score,
            metric = excluded.metric,
            trust = 'verified',
            achieved_at = excluded.achieved_at,
-           updated_at = excluded.updated_at`,
+           updated_at = excluded.updated_at
+         WHERE leaderboard_snapshots.owner = excluded.owner
+           AND leaderboard_snapshots.app_id = excluded.app_id`,
       )
         .bind(runId, appId, board, owner, score, metric, achievedAt, ctx.nowMs)
         .run();
+      if ((res?.meta?.changes ?? 1) === 0) {
+        return { materialized: false, skipped: true, reason: "run_id_owner_conflict", runId };
+      }
       return { materialized: true, runId, appId, board, score, trust: "verified" };
     },
 
