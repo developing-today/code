@@ -909,9 +909,9 @@ function tick(ms, modeOrManual = "play") {
 // from guest records after a load, tab switch, or return from the shelf.
 function syncComputer() {
   clearTimeout(cpuTimer);
-  if (!game?.playhouse || pair?.live || restoring || replayActive || browsing || document.hidden || !app.records().cpu) return;
+  if (!game?.playhouse || paused || locked || pair?.live || restoring || replayActive || browsing || document.hidden || !app.records().cpu) return;
   cpuTimer=setTimeout(()=>{
-    if (document.hidden || browsing || replayActive || !app.records().cpu) return;
+    if (!game?.playhouse || paused || locked || pair?.live || restoring || replayActive || browsing || document.hidden || !app.records().cpu) return;
     const before=app.snapshot();
     input("c");
     if (app.snapshot()===before) {

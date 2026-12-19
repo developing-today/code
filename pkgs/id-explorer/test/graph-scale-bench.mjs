@@ -270,8 +270,13 @@ async function populateMixedTier(file, rowCount, { withFts = false, compact = fa
       CASE WHEN room='maps' THEN 'quantum maps beacon '||seq ELSE 'quantum telemetry forum '||seq END
     FROM events WHERE seq%20=0 OR room='maps'`);
   if (withFts) {
-    sqlite.exec(`INSERT INTO objects_fts(oid,body,preview)
-      SELECT o.id, o.body, COALESCE(c.preview,'') FROM objects o LEFT JOIN post_context c ON c.seq=o.seq`);
+    sqlite.exec(`INSERT INTO objects_fts(rowid,oid,room_tok,body,preview)
+      SELECT o.seq, o.id,
+        COALESCE('r' || replace(replace(replace(e.room, 'z', 'zz'), '_', 'z0'), '-', 'z1'), ''),
+        o.body, COALESCE(c.preview,'')
+      FROM objects o
+      LEFT JOIN events e ON e.seq=o.seq
+      LEFT JOIN post_context c ON c.seq=o.seq`);
   }
   const indexMs = performance.now() - tIdxStart;
   const totalMs = loadMs + indexMs;
@@ -339,7 +344,7 @@ async function measureQueries(sqlite, db, rowCount, hubNode, samples, { withFts 
     adjStats = pcts(adjTimes);
   }
 
-  let ftsStats = null, likeStats = null;
+  let ftsStats = null, ftsRecentStats = null, likeStats = null;
   if (withFts) {
     const ftsTimes = [];
     for (let i = 0; i < Math.min(samples, 20); i++) {
@@ -350,6 +355,17 @@ async function measureQueries(sqlite, db, rowCount, hubNode, samples, { withFts 
       assert.ok(res.next != null && !String(res.next).startsWith("like:"),
         `Expected real FTS5 cursor (non-like:), got ${res.next}`);
     }
+    const ftsRecentTimes = [];
+    let recentCursor = null;
+    for (let i = 0; i < Math.min(samples, 20); i++) {
+      const t0 = performance.now();
+      const res = await searchGraph(db, "quantum", { room: "maps", limit: 20, sort: "recent", cursor: recentCursor });
+      ftsRecentTimes.push(performance.now() - t0);
+      assert.equal(res.items.length, 20);
+      assert.ok(res.next != null && String(res.next).startsWith("recent:"),
+        `Expected FTS5 recent: cursor, got ${res.next}`);
+      recentCursor = i % 4 === 3 ? null : res.next;
+    }
     const likeTimes = [];
     for (let i = 0; i < 5; i++) {
       const t0 = performance.now();
@@ -359,6 +375,7 @@ async function measureQueries(sqlite, db, rowCount, hubNode, samples, { withFts 
       assert.ok(res.next == null || String(res.next).startsWith("like:"));
     }
     ftsStats = pcts(ftsTimes);
+    ftsRecentStats = pcts(ftsRecentTimes);
     likeStats = pcts(likeTimes);
   }
 
@@ -368,6 +385,7 @@ async function measureQueries(sqlite, db, rowCount, hubNode, samples, { withFts 
     hub_1hop_ms: adjStats,
     hub_2hop_ms: twoHopStats,
     fts5_room_search_ms: ftsStats,
+    fts5_room_recent_ms: ftsRecentStats,
     like_fallback_ms: likeStats,
   };
 }

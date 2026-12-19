@@ -13,7 +13,7 @@ function launchChrome(userData) {
     "--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage",
     "--no-first-run", "--no-default-browser-check", "--disable-background-networking",
     "--remote-debugging-port=0", "--user-data-dir=" + userData, "about:blank",
-  ], { stdio: ["ignore", "pipe", "pipe"] });
+  ], { stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32" });
   const exited = new Promise(resolve => {
     child.once("exit", resolve);
     child.once("error", resolve);
@@ -53,7 +53,13 @@ function launchChrome(userData) {
   return {
     ready,
     async close() {
-      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      if (child.exitCode === null && child.signalCode === null) {
+        if (process.platform !== "win32" && child.pid) {
+          try { process.kill(-child.pid, "SIGKILL"); } catch { child.kill("SIGKILL"); }
+        } else {
+          child.kill("SIGKILL");
+        }
+      }
       await exited;
     },
   };

@@ -230,6 +230,67 @@ interface Env extends TenantWorkerUploadEnv {
    * opaque token value). Unset keeps credential issuance failing
    * closed; revocation does not need it. */
   TENANT_TOKEN_ISSUER?: TenantTokenIssuer;
+  /** Dedicated HMAC-SHA256 key used to verify server-minted,
+   * single-use OIDC callback proofs for /v1/tenant/identity-links*.
+   * Unset keeps identity-link mutations failing closed (503). */
+  IDENTITY_LINK_PROOF_KEY?: string;
+}
+
+export interface SignedDoorProof extends DoorProof {
+  nonce: string;
+  expiresAt: string;
+  mac: string;
+}
+
+const DOOR_PROOF_VERSION = "id.door-proof.v1";
+const DOOR_PROOF_DEFAULT_TTL_MS = 5 * 60 * 1000;
+const DOOR_PROOF_MAX_TTL_MS = 15 * 60 * 1000;
+const DOOR_PROOF_NONCE_RE = /^[A-Za-z0-9_-]{16,128}$/;
+const DOOR_PROOF_MAC_RE = /^[0-9a-f]{64}$/;
+
+async function doorProofMacHex(
+  secret: string,
+  bindingId: string,
+  door: string,
+  providerSub: string,
+  nonce: string,
+  expiresAt: string,
+): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret) as BufferSource,
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const message = `${DOOR_PROOF_VERSION}|${bindingId}|${door}|${providerSub}|${nonce}|${expiresAt}`;
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(message) as BufferSource);
+  return Array.from(new Uint8Array(sig), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function timingSafeEqualHex(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+export async function mintDoorProof(
+  key: string,
+  input: {
+    bindingId: string;
+    door: string;
+    providerSub: string;
+    nonce?: string;
+    expiresAt?: string;
+  },
+): Promise<SignedDoorProof> {
+  const nonce =
+    input.nonce ??
+    Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+  const expiresAt = input.expiresAt ?? new Date(Date.now() + DOOR_PROOF_DEFAULT_TTL_MS).toISOString();
+  const mac = await doorProofMacHex(key, input.bindingId, input.door, input.providerSub, nonce, expiresAt);
+  return { door: input.door, providerSub: input.providerSub, nonce, expiresAt, mac };
 }
 
 async function transferControlCall(
@@ -397,6 +458,9 @@ export class TenantOpsDO {
       sql.exec("CREATE TABLE IF NOT EXISTS ops_meta (name TEXT PRIMARY KEY, value TEXT NOT NULL)");
       sql.exec(
         "CREATE TABLE IF NOT EXISTS ops_journal (seq INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, event TEXT NOT NULL, from_state TEXT, to_state TEXT, actor_role TEXT NOT NULL, actor_id TEXT NOT NULL, detail TEXT)",
+      );
+      sql.exec(
+        "CREATE TABLE IF NOT EXISTS consumed_door_proofs (nonce TEXT PRIMARY KEY, expires_at_ms INTEGER NOT NULL)",
       );
       const found = sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'tenant_db'").toArray();
       this.schemaPresent = found.length > 0;
@@ -1279,15 +1343,47 @@ export class TenantOpsDO {
     return json({ links: listIdentityLinks(this.tenancySql(), session.accountId) });
   }
 
-  private proof(body: Record<string, unknown>, field: string): DoorProof {
+  private async proof(body: Record<string, unknown>, field: string): Promise<DoorProof> {
     const raw = body[field];
     if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
       throw new FailClosed(400, "invalid_body", `${field} must be an object naming a door and its subject`);
     }
-    const { door, providerSub } = raw as Record<string, unknown>;
+    const { door, providerSub, nonce, expiresAt, mac } = raw as Record<string, unknown>;
     if (typeof door !== "string" || door === "" || typeof providerSub !== "string" || providerSub === "") {
       throw new FailClosed(400, "invalid_body", `${field}.door and ${field}.providerSub must be non-empty strings`);
     }
+    const secret = this.env.IDENTITY_LINK_PROOF_KEY;
+    if (typeof secret !== "string" || secret.length === 0) {
+      throw new FailClosed(
+        503,
+        "door_proof_unavailable",
+        "IDENTITY_LINK_PROOF_KEY is not configured; identity-link mutations fail closed",
+      );
+    }
+    if (
+      typeof nonce !== "string" ||
+      !DOOR_PROOF_NONCE_RE.test(nonce) ||
+      typeof expiresAt !== "string" ||
+      typeof mac !== "string" ||
+      !DOOR_PROOF_MAC_RE.test(mac)
+    ) {
+      throw new FailClosed(403, "door_proof_invalid", `${field} is missing a valid signed callback proof`);
+    }
+    const nowMs = Date.now();
+    const expiresMs = Date.parse(expiresAt);
+    if (!Number.isFinite(expiresMs) || nowMs >= expiresMs || expiresMs - nowMs > DOOR_PROOF_MAX_TTL_MS) {
+      throw new FailClosed(403, "door_proof_invalid", `${field} proof is expired or outside the allowed lifetime`);
+    }
+    const expected = await doorProofMacHex(secret, this.tenantId!, door, providerSub, nonce, expiresAt);
+    if (!timingSafeEqualHex(mac, expected)) {
+      throw new FailClosed(403, "door_proof_invalid", `${field} proof signature did not verify for this binding`);
+    }
+    this.sql().exec("DELETE FROM consumed_door_proofs WHERE expires_at_ms <= ?", nowMs);
+    const seen = this.sql().exec("SELECT nonce FROM consumed_door_proofs WHERE nonce = ?", nonce).toArray();
+    if (seen.length > 0) {
+      throw new FailClosed(403, "door_proof_replayed", `${field} proof nonce has already been consumed`);
+    }
+    this.sql().exec("INSERT INTO consumed_door_proofs (nonce, expires_at_ms) VALUES (?, ?)", nonce, expiresMs);
     return { door, providerSub };
   }
 
@@ -1299,7 +1395,7 @@ export class TenantOpsDO {
     const actor = this.actor(req);
     this.requireActor(actor, ["owner"], "identity link");
     const body = await this.body(req);
-    const proof = this.proof(body, "proof");
+    const proof = await this.proof(body, "proof");
     const result = linkDoor(this.tenancySql(), this.linkSession("identity link"), proof);
     if (!result.ok) {
       const status =
@@ -1326,7 +1422,7 @@ export class TenantOpsDO {
     if (typeof body.door !== "string" || body.door === "") {
       throw new FailClosed(400, "invalid_body", "door must be a non-empty string");
     }
-    const replacement = body.replacement === undefined ? undefined : this.proof(body, "replacement");
+    const replacement = body.replacement === undefined ? undefined : await this.proof(body, "replacement");
     const result = unlinkDoor(this.tenancySql(), this.linkSession("identity unlink"), body.door, {}, replacement);
     if (!result.ok) {
       const status =

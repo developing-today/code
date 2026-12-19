@@ -314,7 +314,7 @@ build forgot. The registered domains are `fleet queue`, `fleet serve`,
 `fleet proxy`, `fleet dispatch`, `fleet dispatch-test`,
 `fleet secrets`, `fleet gh`, `fleet bridge`, `fleet agent`,
 `fleet shell`, `fleet search`, `fleet laptop-agent`, `fleet cert`,
-`fleet actions`, `fleet host`, `fleet orgs`, `fleet kv`, `fleet id`,
+`fleet actions`, `fleet host`, `fleet orgs`, `fleet kv`, `fleet deploy`, `fleet id`,
 the pass-1 tool adapters `fleet opencode`, `fleet openchamber` and
 `fleet mcpx` (#10390), `fleet mcp` (#10405), `fleet remote` (#10393), and the
 laptop route forms (#13717): `fleet laptop` (tier T0, the generic
