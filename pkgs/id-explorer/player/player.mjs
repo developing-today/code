@@ -954,28 +954,46 @@ function schedule(id,at) {
 // Only local clocks are fulfilled, and only when declared in the package.
 // Timer requests can be chained, so cap the number resolved in one paint.
 function settle() {
+  if (!runSession || !runSession.recordsGuest(app) || pair?.live || restoring) return;
   const answered = new Set();
-  for (let i=0;i<64;i++) {
-    const r = app.wants().requests.find(request=>request &&
-      ["time.now","schedule.at","schedule.cancel"].includes(request.cap) &&
-      meta.permissions?.includes(request.cap) && !answered.has(request.id));
-    if (!r) return;
-    answered.add(r.id);
-    let value;
-    if (r.cap === "time.now") value = {now:Date.now()};
-    else if (typeof r.args?.id === "string") {
-      const {id,at} = r.args;
-      if (r.cap === "schedule.cancel") {
-        clearTimeout(alarms.get(id));
-        alarms.delete(id);
-        deadlines.delete(id);
-        value = {id};
-      } else if (Number.isSafeInteger(at) && at > 0 && (alarms.has(id) || alarms.size < 256)) {
-        schedule(id,at);
-        value = {id,fires_at:at};
+  const permitted = r => ["time.now", "schedule.at", "schedule.cancel"].includes(r.cap) &&
+    meta.permissions?.includes(r.cap) && !answered.has(r.id) && answered.size < 64 &&
+    Object.keys(r).every(k => ["cap", "id", "args"].includes(k)) &&
+    Object.keys(r.args ?? {}).every(k => r.cap !== "time.now" && (k === "id" || k === "at"));
+  while (answered.size < 64) {
+    const calls = runSession.issueEffects(r => {
+      if (!permitted(r)) return false;
+      answered.add(r.id);
+      return true;
+    });
+    if (!calls.length) return;
+    for (const call of calls) {
+      const r = call.request;
+      let value;
+      if (r.cap === "time.now") value = {now:Date.now()};
+      else if (typeof r.args?.id === "string") {
+        const {id,at} = r.args;
+        if (r.cap === "schedule.cancel") {
+          clearTimeout(alarms.get(id));
+          alarms.delete(id);
+          deadlines.delete(id);
+          value = {id};
+        } else if (Number.isSafeInteger(at) && at > 0 && (alarms.has(id) || alarms.size < 256)) {
+          schedule(id,at);
+          value = {id,fires_at:at};
+        }
+      }
+      // The effect handle appends the annotated result itself. Suppress
+      // the ordinary host-event hook for this one synchronous delivery.
+      const before = suppressAppHook;
+      suppressAppHook = true;
+      try {
+        if (value) call.resolve(value);
+        else call.reject({});
+      } finally {
+        suppressAppHook = before;
       }
     }
-    app.sendHostEvent({cap:"result",id:r.id,ok:!!value,value:value??{}});
   }
 }
 
@@ -2169,11 +2187,16 @@ async function start() {
       scorebook=mountScorebook({
         id, game:game ?? classic ?? {name:"Pacifism"}, host:$("scorebook"), redraw:()=>{ paint(true); activity?.save(); },
         services:createAppServices({
+          canonicalRunJson:liveSessionApi.canonicalRunJson,
           id, hosted:!edition && document.body.dataset.league==="1" && !replay,
           params:new URL(location.href).searchParams, request:globalThis.fetch.bind(globalThis),
           active:()=>!locked && !pair?.live && !replayActive,
         }),
         eligible:()=>eligibleRun(runSession,restoredSessions.has(runSession)),
+        exportRun:()=>runSession?.exportBundle(),
+        getStoredRun:async runId=>runStore?.getRun(runId),
+        listStoredRuns:async ()=>runStore?.listRuns({appId:id}) ?? [],
+        getRunSync:()=>runSync,
         ...(!game ? {storage:()=>globalThis.idSaveStorage ?? manualStorage()} : {}),
       });
     }
@@ -2232,6 +2255,14 @@ async function start() {
   gridCanvas = (!game?.family && !classic && !table && !rhythmView && id !== "loomdeep" && id !== "cloud-cobbler")
     ? createGridCanvas(id, input)
     : null;
+  // Timer requests from the first render need a recorder too.
+  startFreshRunSession({
+    seed: currentSeed,
+    paused,
+    bootstrap: runBootstrap,
+    payload: bootedFromSnapshot ? { restoredActivity: true, restoredFromSnapshot: true } : undefined,
+  });
+  runBootstrap = [];
   const kind = paint();
   controls(kind);
   if (id === "basalt-borough") {
@@ -2308,13 +2339,6 @@ async function start() {
        replay ? "Starting link · Save manually" : challenge && !$("deal").hidden && String(seed)===challenge ? "Fixed deal" : "",notes].filter(Boolean).join(" · ")
     : notebook ? "Notes and calculations · Runs Roclet locally, without a Python kernel." : notes;
   if (cabinet) $("status").textContent="* Offline · Temporary game · "+$("status").textContent;
-  startFreshRunSession({
-    seed: currentSeed,
-    paused,
-    bootstrap: runBootstrap,
-    payload: bootedFromSnapshot ? { restoredActivity: true, restoredFromSnapshot: true } : undefined,
-  });
-  runBootstrap = [];
   runStore = createLocalRunStore();
   runSync = createRunSyncClient({
     enabled: () => isRunHosted(),
@@ -2335,6 +2359,7 @@ async function start() {
     canSync: () => isRunHosted() && Boolean(recoveryOwner && /^u-[a-f0-9]{64}$/.test(recoveryOwner)),
     getActiveBundle: () => runSession?.exportBundle() ?? null,
     getCreateGuest: (header) => (currentWasmBytes && header?.appId === id ? (s) => WebWasmApp.instantiate(currentWasmBytes, s) : null),
+    getWasmBytes: (header) => header?.appId === id ? currentWasmBytes : null,
     getExpectedBuildSha256: (header) => (header?.appId === id ? currentBuildSha256 : null),
     onBeforeClearCache: () => activity?.prepareClearCache?.(),
     onAfterClearCache: ({ activityCleared }) => activity?.clearCacheSync?.(activityCleared),
