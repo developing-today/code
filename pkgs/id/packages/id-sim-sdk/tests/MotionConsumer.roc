@@ -122,3 +122,38 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    entity = fresh_body_id(motion_world())
+    seeded = place_body(entity.world, entity.handle, resting_body(7, -9))
+    idle = { controls: [], duration: Fixed.from_raw(0) }
+    match (
+        MotionBatch.replay(seeded, List.repeat(idle, 256), 256, 0),
+        MotionBatch.replay(seeded, List.repeat(idle, 257), 257, 0),
+    ) {
+        (Ok(replayed), Err(MotionBatch.ReplayFailure.OverBudget)) =>
+            position_is(replayed, entity.handle, 7, -9)
+        _ => Bool.False
+    }
+}
+
+replay_budget_precedes_frame_validation = || {
+    entity = fresh_body_id(motion_world())
+    row = { handle: entity.handle, acceleration: motion_vec(0, 0) }
+    invalid = { controls: List.repeat(row, 4096), duration: Fixed.from_raw(-1) }
+    extra = { controls: [row], duration: Fixed.from_raw(0) }
+    frames = [invalid, invalid, invalid, invalid]
+    match (
+        MotionBatch.replay(entity.world, frames, 5, 16384),
+        MotionBatch.replay(entity.world, [invalid, invalid, invalid, invalid, extra], 5, 16385),
+    ) {
+        (Err(MotionBatch.ReplayFailure.InvalidFrame(details)), Err(MotionBatch.ReplayFailure.OverBudget)) =>
+            match details.reason {
+                MotionBatch.Failure.NegativeDuration => details.index == 0
+                _ => Bool.False
+            }
+        _ => Bool.False
+    }
+}
+
+expect replay_budget_precedes_frame_validation()
