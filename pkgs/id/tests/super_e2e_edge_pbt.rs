@@ -381,6 +381,48 @@ async fn a2_01_all_real_app_manifests_reachable_via_http() {
     // and check nonexistent + traversal names return 404/400.
     let mut ok_count = 0usize;
     for name in &app_names {
+        let manifest_raw = std::fs::read_to_string(apps_dir.join(name).join("app.toml")).unwrap();
+        let manifest_toml: toml::Value = toml::from_str(&manifest_raw).unwrap();
+        let expected_id = manifest_toml
+            .get("app")
+            .and_then(|v| v.get("id"))
+            .and_then(toml::Value::as_str)
+            .unwrap();
+        let expected_version = manifest_toml
+            .get("app")
+            .and_then(|v| v.get("version"))
+            .and_then(toml::Value::as_str)
+            .unwrap();
+        let web_tbl = manifest_toml.get("interfaces").and_then(|v| v.get("web"));
+        let expected_client_side: Vec<Value> = web_tbl
+            .and_then(|v| v.get("assets"))
+            .and_then(toml::Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .map(|item| Value::String(item.as_str().unwrap().to_owned()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let expected_pages = match web_tbl
+            .and_then(|v| v.get("pages"))
+            .and_then(toml::Value::as_str)
+        {
+            Some("single") => "single",
+            _ => "multi",
+        };
+        let expected_required_caps: Vec<Value> = manifest_toml
+            .get("capabilities")
+            .and_then(|v| v.get("request"))
+            .and_then(toml::Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .map(|item| Value::String(item.as_str().unwrap().to_owned()))
+                    .collect()
+            })
+            .unwrap_or_default();
+
         let resp = client
             .get(format!("{}/v1/apps/{name}/manifest", srv.base_url()))
             .send()
@@ -391,8 +433,42 @@ async fn a2_01_all_real_app_manifests_reachable_via_http() {
         let body: Value = resp.json().await.unwrap();
         assert_eq!(
             body.get("app").and_then(Value::as_str),
-            Some(name.as_str()),
+            Some(expected_id),
             "manifest for `{name}` must report matching app id, got {body}"
+        );
+        assert_eq!(expected_id, name.as_str(), "app.toml id must match dir `{name}`");
+        assert_eq!(
+            body.get("version").and_then(Value::as_str),
+            Some(expected_version),
+            "manifest for `{name}` version mismatch against app.toml, got {body}"
+        );
+        assert_eq!(
+            body.get("client_side").and_then(Value::as_array),
+            Some(&expected_client_side),
+            "manifest for `{name}` client_side mismatch against app.toml, got {body}"
+        );
+        assert_eq!(
+            body.get("pages").and_then(Value::as_str),
+            Some(expected_pages),
+            "manifest for `{name}` pages mismatch against app.toml, got {body}"
+        );
+        assert_eq!(
+            body.get("capabilities")
+                .and_then(|v| v.get("required"))
+                .and_then(Value::as_array),
+            Some(&expected_required_caps),
+            "manifest for `{name}` required capabilities mismatch against app.toml, got {body}"
+        );
+        assert_eq!(
+            body.get("capabilities")
+                .and_then(|v| v.get("optional"))
+                .and_then(Value::as_array),
+            Some(&Vec::<Value>::new()),
+            "manifest for `{name}` optional capabilities must be empty, got {body}"
+        );
+        assert!(
+            body.get("assets").and_then(Value::as_array).is_some(),
+            "manifest for `{name}` must include assets array, got {body}"
         );
         ok_count += 1;
     }

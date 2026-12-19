@@ -15,7 +15,7 @@ use std::process::Command;
 
 use ed25519_dalek::SigningKey;
 use id_caps::world_caps::parse_wants;
-use id_core::graph::live_query::QueryFeed;
+use id_core::graph::live_query::{QueryFeed, decode_row_key};
 use id_core::graph::live_sub::{DeltaOp, EndReason, HostConfig};
 use id_core::graph::live_sub_wire::HostFrame;
 use id_core::graph::query::{DisclosureProfile, GraphReadPolicy, Profile, Query, TermPattern, TriplePattern, Variable};
@@ -1015,11 +1015,35 @@ fn pairwise_sharded_graph_index_live_adapter_journal_and_wants() {
     let HostFrame::Registered { sub_id } = reg[0] else {
         panic!("expected Registered, got {reg:?}");
     };
-    let reg_debug = format!("{reg:?}");
-    assert!(
-        !reg_debug.contains(&format!("{:?}", graph_term("bob").to_bytes().unwrap()))
-            && !reg_debug.contains(&format!("{:?}", graph_term("go").to_bytes().unwrap())),
-        "adapter initial registration must not bleed shard_b (g2/bob/go): {reg_debug}"
+    let mut snapshot_pages = 0usize;
+    let mut saw_complete = false;
+    let mut snapshot_keys = Vec::new();
+    for frame in &reg[1..] {
+        match frame {
+            HostFrame::SnapshotPage {
+                sub_id: page_sub_id,
+                rows,
+                complete,
+                ..
+            } => {
+                assert_eq!(*page_sub_id, sub_id, "snapshot page sub_id mismatch");
+                snapshot_pages += 1;
+                if *complete {
+                    saw_complete = true;
+                }
+                for row in rows {
+                    snapshot_keys.push(decode_row_key(&row.key).unwrap());
+                }
+            }
+            other => panic!("unexpected frame in initial registration response: {other:?}"),
+        }
+    }
+    assert!(snapshot_pages >= 1, "expected at least one SnapshotPage, got {reg:?}");
+    assert!(saw_complete, "expected final SnapshotPage with complete=true, got {reg:?}");
+    assert_eq!(
+        snapshot_keys,
+        vec![vec![graph_term("chess")]],
+        "adapter initial snapshot must contain only projected g1 object 'chess', got {reg:?}"
     );
     let add = shard_a
         .commit_batch(
@@ -1031,11 +1055,23 @@ fn pairwise_sharded_graph_index_live_adapter_journal_and_wants() {
         )
         .unwrap();
     let add_frames = adapter.on_index_commit(&shard_a, &add).unwrap();
-    assert!(matches!(
-        &add_frames.frames[0].1[0],
-        HostFrame::Delta { batch, .. }
-            if matches!(batch.ops.as_slice(), [DeltaOp::Insert { .. }])
-    ));
+    let HostFrame::Delta {
+        sub_id: add_sub_id,
+        batch: add_batch,
+        ..
+    } = &add_frames.frames[0].1[0]
+    else {
+        panic!("expected Delta frame on insert, got {:?}", add_frames.frames);
+    };
+    assert_eq!(*add_sub_id, sub_id, "insert delta sub_id mismatch");
+    let [DeltaOp::Insert { key: add_key, .. }] = add_batch.ops.as_slice() else {
+        panic!("expected single Insert delta, got {:?}", add_batch.ops);
+    };
+    assert_eq!(
+        decode_row_key(add_key).unwrap(),
+        vec![graph_term("tetris")],
+        "insert delta key must decode to projected object 'tetris'"
+    );
     let a_g1_after_add = shard_a.scan(&pat_g1, None, 16).unwrap();
     assert_eq!(a_g1_after_add.rows.len(), 2);
     assert_eq!(shard_a.scan(&pat_g2, None, 16).unwrap().rows, []);
@@ -1056,11 +1092,23 @@ fn pairwise_sharded_graph_index_live_adapter_journal_and_wants() {
         )
         .unwrap();
     let ret_frames = adapter.on_index_commit(&shard_a, &ret).unwrap();
-    assert!(matches!(
-        &ret_frames.frames[0].1[0],
-        HostFrame::Delta { batch, .. }
-            if matches!(batch.ops.as_slice(), [DeltaOp::Retract { .. }])
-    ));
+    let HostFrame::Delta {
+        sub_id: ret_sub_id,
+        batch: ret_batch,
+        ..
+    } = &ret_frames.frames[0].1[0]
+    else {
+        panic!("expected Delta frame on retract, got {:?}", ret_frames.frames);
+    };
+    assert_eq!(*ret_sub_id, sub_id, "retract delta sub_id mismatch");
+    let [DeltaOp::Retract { key: ret_key, .. }] = ret_batch.ops.as_slice() else {
+        panic!("expected single Retract delta, got {:?}", ret_batch.ops);
+    };
+    assert_eq!(
+        decode_row_key(ret_key).unwrap(),
+        vec![graph_term("tetris")],
+        "retract delta key must decode to projected object 'tetris'"
+    );
     let vis_key = QueryFeed::new(&[7; 32], query, 100).vis_key();
     let revoked = adapter.revoke_vis_key(&vis_key);
     assert!(matches!(

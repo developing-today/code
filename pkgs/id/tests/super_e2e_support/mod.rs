@@ -517,7 +517,7 @@ fn validate_child_pid(pid: u32) -> Result<(), String> {
 fn parse_proc_status_kib_field(status_text: &str, field: &str) -> Result<u64, String> {
     let prefix = format!("{field}:");
     let mut found: Option<u64> = None;
-    for line in status_text.lines() {
+    for line in status_text.split('\n') {
         if let Some(rest) = line.strip_prefix(&prefix) {
             if found.is_some() {
                 return Err(format!("duplicate {field} line in /proc status"));
@@ -525,6 +525,11 @@ fn parse_proc_status_kib_field(status_text: &str, field: &str) -> Result<u64, St
             if !rest.starts_with([' ', '\t']) {
                 return Err(format!(
                     "missing whitespace after ':' on {field} line: {line:?}"
+                ));
+            }
+            if rest.ends_with(|c: char| c.is_whitespace()) {
+                return Err(format!(
+                    "unexpected trailing whitespace on {field} line: {line:?}"
                 ));
             }
             let mut parts = rest.split_ascii_whitespace();
@@ -582,7 +587,7 @@ pub fn read_child_status_rss(pid: u32) -> Result<(u64, Option<u64>), String> {
         let text = std::fs::read_to_string(&path)
             .map_err(|err| format!("read {path} failed: {err}"))?;
         let vm_hwm = parse_proc_status_vm_hwm_kib(&text)?;
-        let vm_rss = if text.lines().any(|line| line.starts_with("VmRSS:")) {
+        let vm_rss = if text.split('\n').any(|line| line.starts_with("VmRSS:")) {
             Some(parse_proc_status_vm_rss_kib(&text)?)
         } else {
             None
@@ -745,24 +750,55 @@ pub fn run_child_with_peak_rss(
     let wait_res: Result<ChildWaitOutcome, String> = {
         #[cfg(target_os = "linux")]
         {
+            const MAX_MISSING_HWM_POLLS: u32 = 50;
+            let status_path = format!("/proc/{pid}/status");
             let mut last_rss: Option<(u64, Option<u64>)> = None;
+            let mut missing_hwm_polls: u32 = 0;
             loop {
-                match read_child_status_rss(pid) {
-                    Ok(sample) => last_rss = Some(sample),
-                    Err(err) if err.starts_with("read /proc/") => {}
-                    Err(err) if err == "missing VmHWM: line in /proc status" => {
-                        let exiting = std::fs::read_to_string(format!("/proc/{pid}/status"))
-                            .is_ok_and(|s| {
-                                s.lines().any(|l| {
-                                    l.starts_with("State:")
-                                        && (l.contains("Z (zombie)") || l.contains("X (dead)"))
-                                })
-                            });
-                        if !exiting {
+                if let Ok(text) = std::fs::read_to_string(&status_path) {
+                    let has_hwm = text.split('\n').any(|l| l.starts_with("VmHWM:"));
+                    let has_rss = text.split('\n').any(|l| l.starts_with("VmRSS:"));
+                    if has_hwm {
+                        let vm_hwm = match parse_proc_status_vm_hwm_kib(&text) {
+                            Ok(v) => v,
+                            Err(err) => break Err(err),
+                        };
+                        let vm_rss = if has_rss {
+                            match parse_proc_status_vm_rss_kib(&text) {
+                                Ok(v) => Some(v),
+                                Err(err) => break Err(err),
+                            }
+                        } else {
+                            None
+                        };
+                        last_rss = Some((vm_hwm, vm_rss));
+                        missing_hwm_polls = 0;
+                    } else {
+                        if has_rss
+                            && let Err(err) = parse_proc_status_vm_rss_kib(&text)
+                        {
                             break Err(err);
                         }
+                        let is_zombie_or_dead = text.split('\n').any(|l| {
+                            l.starts_with("State:")
+                                && (l.contains("Z (zombie)") || l.contains("X (dead)"))
+                        });
+                        if !is_zombie_or_dead {
+                            // Kernel exit_mm() drops VmHWM before exit_notify() marks Z (zombie).
+                            missing_hwm_polls = missing_hwm_polls.saturating_add(1);
+                            if missing_hwm_polls >= MAX_MISSING_HWM_POLLS {
+                                match try_wait4_child_ru_maxrss_kib(pid) {
+                                    Ok(Some((exit_code, ru_maxrss_kib))) => {
+                                        break Ok((exit_code, ru_maxrss_kib, last_rss));
+                                    }
+                                    Ok(None) => {
+                                        break Err("missing VmHWM: line in /proc status".to_owned());
+                                    }
+                                    Err(err) => break Err(err),
+                                }
+                            }
+                        }
                     }
-                    Err(err) => break Err(err),
                 }
                 match try_wait4_child_ru_maxrss_kib(pid) {
                     Ok(Some((exit_code, ru_maxrss_kib))) => {
