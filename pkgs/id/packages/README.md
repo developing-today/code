@@ -14,8 +14,14 @@ app's host still owns I/O, time, permissions and durable storage.
 | [id-sync](id-sync/README.md) | Track remote events, resume streams, replay writes and resolve edits | LogicalClock, Register, Cursor, Outbox, Reconcile, OrderedLog |
 | [id-live](id-live/README.md) | Schedule simulation/snapshots, capture taps, order peer inputs, smooth motion, seed PRNG, and track play vs `next_tick` | Frame, Controls, Sequence, Interpolate, Seed, TickLoop |
 | [id-app-kit](id-app-kit/README.md) | Reuse commands, settings schemas, `id.run/v1` envelopes, and results across UI, text, and JSON | Commands, Panel, Settings, RunEnvelope |
+| [id-rpg-core](id-rpg-core/README.md) | Health/lives/status, capacity-bounded inventory & equipment, NPCs, quest DAGs, boss/duel/team combat | Health, Inventory, Npc, Quest, Combat |
+| [id-economy](id-economy/README.md) | Multi-currency accounts, atomic two-phase escrow trades, auction house with buyout & outbid refunds | Currency, Trade, Auction |
+| [id-social](id-social/README.md) | Character/user creation, multi-channel chat & DMs, parties/guilds/lobbies with roles & ready checks | Identity, Chat, Group |
+| [id-roguelike](id-roguelike/README.md) | Persistent attempt history, death telemetry & ghosts, meta-progression unlocks, seeded encounters | RunHistory, Progression |
+| [id-replay-overlay](id-replay-overlay/README.md) | Simultaneous multi-attempt replay timeline engine, failure markers, speed/scrub/loop playback | Overlay |
+| [id-utility-kit](id-utility-kit/README.md) | Shared tool workspace: presets, history ring-buffer, A/B comparison, undo/redo, CSV/MD/JSON/graph export | Workspace |
 
-The first six packages have no external imports (and [id-sim-sdk](id-sim-sdk/README.md) is likewise `zero-dependency`). The app kit adds the pure
+The core portable packages and the six domain libraries above have no external imports (and [id-sim-sdk](id-sim-sdk/README.md) is likewise `zero-dependency`). The app kit adds the pure
 [roc-world](../examples/roc-world/package.roc) helpers and foundation. Existing
 specialized packages still cover [simulation data structures & snapshots](id-sim-sdk/README.md), [graph proposals & run/leaderboard claims](id-graph/README.md), [sprites & theme packs](id-sprites/README.md), [layout](id-layout/Layout.roc),
 [recurrence](id-calendar-recurrence/package.roc), [QR](id-qr/README.md),

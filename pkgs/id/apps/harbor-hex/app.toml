@@ -8,8 +8,13 @@ description = "A pure route model for an original two-seat hex-channel connectio
 kind = "roc-world"
 source = "program/"
 
+[interfaces.web]
+mode = "adapter"
+route = "/harbor-hex"
+
 [platforms]
-supported = ["roc-world"]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
 default_surface = "text"
+wasm_bundle = "web/harbor-hex-web.wasm"
 purity = "pure"
 permissions = []

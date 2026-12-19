@@ -17,6 +17,7 @@ import sys
 # no external imports. Additional packages opt in through their header prose.
 ZERO_DEPENDENCY_KIT = frozenset({
     "id-foundation", "id-interaction", "id-runtime", "id-scene", "id-sync", "id-live",
+    "id-rpg-core", "id-economy", "id-social", "id-roguelike", "id-replay-overlay", "id-utility-kit",
 })
 REQUIRED_ZERO_DEPENDENCY = frozenset({"id-sim-sdk"})
 ZERO_DEPENDENCY = re.compile(r"\bzero[- ]dependenc(?:y|ies)\b", re.I)

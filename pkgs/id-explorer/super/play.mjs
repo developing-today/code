@@ -1,5 +1,6 @@
 // One collision model for both touch and keyboard. Footprints stay in world pixels.
 import {WAREHOUSE_W,WAREHOUSE_H,WAREHOUSE_HALF_W} from './tube.mjs'
+import {CABINET_REGISTRY} from './cabinet-registry.mjs'
 export const SCALE_FACTORS = Object.freeze({ small: 0.82, medium: 1.0, large: 1.28 })
 export const AVATAR_RADIUS_RATIO = Object.freeze({ small: 0.29 / 0.35, medium: 1, large: 0.45 / 0.35 })
 export const SOCCER_GATE_SPEED_FACTOR = 0.72
@@ -408,5 +409,7 @@ export function catalog(listings){
     const place={driftline:'live','aurora-reach':'reach','sky-courier':'haven'}[id]
     items.set(id,{id,title:id.replaceAll('-',' '),launch:place?'/try/'+place+'/':'/try/player/?app='+id})
   }
-  return [...new Set([...first,...items.keys()])].map(id=>items.get(id)).filter(Boolean)
+  // Immutable pinned order keeps every existing cabinet at its permanent coordinates.
+  const extras=[...items.keys()].filter(id=>!CABINET_REGISTRY.includes(id)).sort()
+  return [...new Set([...first,...CABINET_REGISTRY,...extras])].map(id=>items.get(id)).filter(Boolean)
 }

@@ -154,9 +154,9 @@ test("oracle: every checked-in app.toml agrees 100% with roc-kit.py matrix acros
     assert.equal(byId.get(unsetId).purity, null, `${unsetId}.purity`);
     assert.equal(byId.get(unsetId).hosts.world.purity, null, `${unsetId}.hosts.world.purity`);
   }
-  for (const worldOnlyId of ["eights", "harbor-hex"]) {
-    assert.equal(byId.get(worldOnlyId).hosts.web.route, null, `${worldOnlyId}.hosts.web.route`);
-    assert.equal(byId.get(worldOnlyId).hosts.web.declarationSource, "omits:roc-web-wasm", `${worldOnlyId}.hosts.web.declarationSource`);
+  for (const adaptedId of ["eights", "harbor-hex"]) {
+    assert.equal(byId.get(adaptedId).hosts.web.status, "supported", `${adaptedId}.hosts.web.status`);
+    assert.equal(byId.get(adaptedId).hosts.stdio.status, "supported", `${adaptedId}.hosts.stdio.status`);
   }
   for (const completionId of ["ant-colony-sim", "burrow", "cells", "chip8", "colony", "cloud-cobbler"]) {
     assert.equal(byId.get(completionId).runSupport.resultKind, "completion", completionId);
@@ -248,7 +248,8 @@ test("oracle (MBT): 1,000-step ?discovery=1 state-machine driver preserves model
   const admin = await storeActor("issuer/subject", "owner@example.org", "owner@example.org", "artist@example.org");
 
   const initLegacy = await (await storeResponse(new Request("https://id.test/try/store/api"), db, actor)).json();
-  assert.equal(initLegacy.listings.some(x => x.id === "eights" || x.id === "super-backroom-pool"), false);
+  assert.equal(initLegacy.listings.some(x => x.id === "super-backroom-pool"), false);
+  assert.equal(initLegacy.listings.some(x => x.id === "eights"), true);
   const baselineIds = new Set(initLegacy.listings.map(x => x.id));
 
   // Reference model tracking published releases, hidden state, and custom aliases.
@@ -346,7 +347,7 @@ test("oracle (MBT): 1,000-step ?discovery=1 state-machine driver preserves model
       const res = await storeResponse(new Request("https://id.test/try/store/api"), db, actor);
       assert.equal(res.status, 200);
       const legacy = await res.json();
-      assert.equal(legacy.listings.some(x => x.id === "eights" || x.id === "harbor-hex" || x.id === "super-backroom-pool"), false);
+      assert.equal(legacy.listings.some(x => x.id === "super-backroom-pool"), false);
       assert.equal(legacy.listings.some(x => Object.hasOwn(x, "runSupport") || Object.hasOwn(x, "hosts")), false);
       for (const [id, info] of modelReleases) {
         assert.equal(legacy.listings.some(x => x.id === id), !info.hidden);

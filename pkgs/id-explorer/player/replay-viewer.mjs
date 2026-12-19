@@ -3,6 +3,8 @@
 // Zero inline styles/scripts; works embedded in player.mjs, in /try/runs/:id?format=html,
 // inside ID-Midway.html (offline), and in pure Node test harnesses with injected deps.
 
+import { mountReplayOverlay } from "./replay-overlay.mjs";
+
 const RUN_CACHE_DB = "id-runs-v1";
 const RUN_CACHE_STORE = "runs";
 const ACTIVITY_DB = "id-activity-v1";
@@ -1261,7 +1263,39 @@ export function mountReplayPanel({
   const dlHtmlBtn = el(doc, "button", "", "Export bundle.html");
   dlHtmlBtn.type = "button";
   dlHtmlBtn.id = "replay-export-html";
-  exportRow.append(dlJsonBtn, dlPackBtn, dlHtmlBtn);
+  const overlayBtn = el(doc, "button", "", "Overlay all runs");
+  overlayBtn.type = "button";
+  overlayBtn.id = "replay-overlay-toggle";
+  overlayBtn.setAttribute("aria-expanded", "false");
+  const overlayHost = el(doc, "div", "overlay-host");
+  overlayHost.id = "replay-overlay-host";
+  overlayHost.hidden = true;
+  let mountedOverlay = null;
+  overlayBtn.onclick = async () => {
+    if (mountedOverlay) {
+      mountedOverlay.destroy();
+      mountedOverlay = null;
+      overlayHost.hidden = true;
+      overlayBtn.setAttribute("aria-expanded", "false");
+      return;
+    }
+    const stored = await (runStore?.listRuns?.({ limit: 50 }) ?? Promise.resolve([]));
+    const traces = (stored || []).map((r, i) => ({
+      attemptId: r.runId ?? `run-${i + 1}`,
+      playerId: r.actorId ?? "local",
+      label: r.label ?? `#${i + 1}`,
+      seed: r.seed ?? 0,
+      events: r.frames ?? r.events ?? [],
+      outcome: r.cleared ? "cleared" : "failed",
+      cause: r.cause ?? "attempt",
+    }));
+    overlayHost.hidden = false;
+    overlayBtn.setAttribute("aria-expanded", "true");
+    mountedOverlay = mountReplayOverlay(overlayHost, traces, {
+      title: "Simultaneous attempts overlay",
+    });
+  };
+  exportRow.append(dlJsonBtn, dlPackBtn, dlHtmlBtn, overlayBtn);
 
   const timelineEl = el(doc, "div", "replay-timeline");
   timelineEl.id = "replay-timeline";
@@ -1290,6 +1324,7 @@ export function mountReplayPanel({
     comparison,
     provenance,
     exportRow,
+    overlayHost,
     timelineEl,
     frameDetailEl,
   );

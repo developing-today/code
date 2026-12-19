@@ -153,31 +153,47 @@ def audit_app(roc: str, app_dir: Path) -> dict[str, Any]:
         for tname in ("program", "web", "stdio"):
             tpath = app_dir / tname / "main.roc"
             targets[tname] = check_roc_target(roc, tpath, app_dir)
-        # Prefer testing game/Game.roc or core/App.roc (or main.roc) for speed and full coverage.
+        # Prefer testing package entrypoint (game/main.roc or core/main.roc) so
+        # package aliases like `lib.RocJson` resolve under the new Roc compiler.
         preferred: list[Path] = []
         for cand in [
-            app_dir / "game" / "Game.roc",
-            app_dir / "core" / "App.roc",
             app_dir / "game" / "main.roc",
             app_dir / "core" / "main.roc",
+            app_dir / "game" / "Game.roc",
+            app_dir / "core" / "App.roc",
         ]:
-            if cand.is_file() and EXPECT_RE.search(cand.read_text(encoding="utf-8", errors="replace")):
+            if cand.is_file():
                 preferred.append(cand)
                 break
         if not preferred and test_candidates:
             preferred = [test_candidates[0]]
-        if preferred:
+        if preferred and has_expect:
             t_res = run_cmd([roc, "test", str(preferred[0])], cwd=app_dir, timeout=120)
             pm = TESTS_PASSED_RE.search(t_res["output_tail"])
             fm = TESTS_FAILED_RE.search(t_res["output_tail"])
+            tail = t_res["output_tail"]
+            has_comp_err = "compiler error" in tail.lower() or "compilation failed" in tail.lower()
+            failed_n = int(fm.group(1)) if fm else 0
+            if (not t_res["ok"] or has_comp_err or failed_n > 0) and "(cached)" in tail:
+                t_res = run_cmd([roc, "test", "--no-cache", str(preferred[0])], cwd=app_dir, timeout=120)
+                pm = TESTS_PASSED_RE.search(t_res["output_tail"])
+                fm = TESTS_FAILED_RE.search(t_res["output_tail"])
+                tail = t_res["output_tail"]
+                has_comp_err = "compiler error" in tail.lower() or "compilation failed" in tail.lower()
+                failed_n = int(fm.group(1)) if fm else 0
+            passed_n = int(pm.group(1)) if pm else 0
+            all_passed_m = re.search(r"All \((\d+)\) tests passed", tail, re.IGNORECASE)
+            if all_passed_m:
+                passed_n = int(all_passed_m.group(1))
+            test_ok = t_res["ok"] and not has_comp_err and failed_n == 0
             tests_res = {
                 "present": True,
-                "file": str(preferred[0].relative_to(REPO_ROOT)),
-                "ok": t_res["ok"],
+                "file": str(preferred[0].resolve().relative_to(REPO_ROOT.resolve())),
+                "ok": test_ok,
                 "code": t_res["code"],
-                "passed": int(pm.group(1)) if pm else 0,
-                "failed": int(fm.group(1)) if fm else 0,
-                "output_tail": t_res["output_tail"],
+                "passed": passed_n,
+                "failed": failed_n,
+                "output_tail": tail,
             }
         elif has_expect:
             tests_res = {"present": True, "ok": True, "code": 0, "passed": 0, "failed": 0, "output_tail": "expects only outside main/Game/App"}

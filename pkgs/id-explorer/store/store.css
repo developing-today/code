@@ -519,7 +519,7 @@ dialog::backdrop {
   width: 100%;
   height: 75vh;
   border: 0;
-  background: white;
+  background: var(--id-bg, #0b111c);
 }
 #external {
   padding: 25px;
