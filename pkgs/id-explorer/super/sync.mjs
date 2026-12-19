@@ -525,7 +525,7 @@ export function connect(api,route=null) {
     // alone advance the local anchor. Apply repeated peer updates in order.
     if(m.type==='poses'&&Array.isArray(m.players))for(const q of m.players)if(q&&typeof q==='object'&&typeof q.id==='string'&&q.id!==attached)members.set(q.id,sanitizePeer(q))
     if(m.type==='leave') members.delete(m.id)
-    if(m.type==='chat'&&online()&&m.player&&typeof m.player==='object'&&typeof m.player.id==='string'&&m.player.id.length>0&&!safety.hidden(m.player.id)) api.message(m.player,m.text,m.seq,m.proof)
+    if(m.type==='chat'&&online()&&m.player&&typeof m.player==='object'&&typeof m.player.id==='string'&&m.player.id.length>0&&!safety.hidden(m.player.id)) api.message(m.player,m.text,m.seq,m.proof,m.channel)
     if(m.type==='edit') {
       optimistic.delete(m.key)
       state[m.key]={rev:m.rev,value:m.value,...(VALID_SYNC.has(m.syncState)?{syncState:m.syncState}:{})}

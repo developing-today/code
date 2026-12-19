@@ -3,6 +3,7 @@ import { tools } from "./everyday.mjs";
 import { bundled } from "./bundled.mjs";
 import packagedApps from "./packaged.json" with { type: "json" };
 import { MAX_PACKAGE, collectRetired, getPackage, putPackage, reserve, scheduleSweep } from "./r2.mjs";
+import { POOL_EXCLUDED_IDS, isPoolExcluded } from "./pool-id.mjs";
 
 const seeds = [
   ["flight", "Flight Simulator", "Steer live flocks of birds. Drag their starting points, route or orbit centers, and save your flight. Open Flight Recorder for playback.", "/try/flight/", "Simulation enthusiasts", ["Canvas"], "/try/flight.download"],
@@ -53,7 +54,7 @@ function url(value, label) {
   return u.href;
 }
 export const HOST_TARGETS = ["web", "world", "stdio", "native", "android"];
-export const EXCLUDED_LEADERBOARD_IDS = new Set(["pool", "super-backroom-pool"]);
+export const EXCLUDED_LEADERBOARD_IDS = new Set(POOL_EXCLUDED_IDS);
 
 const KNOWN_PLATFORMS = new Set([
   "roc-world", "roc-stdio", "roc-web-wasm", "roc-html",
@@ -297,8 +298,7 @@ function isSafeWebPath(raw) {
 }
 
 export function isLeaderboardExcluded(appId) {
-  if (typeof appId !== "string") return false;
-  return EXCLUDED_LEADERBOARD_IDS.has(appId.trim().toLowerCase());
+  return isPoolExcluded(appId);
 }
 
 export function isWorldOnlyManifest(raw) {

@@ -48,6 +48,13 @@ function googleButton() {
 function changed() {
   try { localStorage.setItem("id.launchpad.auth-changed",crypto.randomUUID()); } catch {}
 }
+async function clearShellCache() {
+  if (typeof caches === "undefined" || typeof caches.keys !== "function") return;
+  try {
+    const keys = await caches.keys();
+    await Promise.all(keys.filter((k) => /^id-launchpad-shell-v\d+$/.test(k)).map((k) => caches.delete(k)));
+  } catch {}
+}
 async function signedIn(id,ticket) {
   // Verify the session in the same cookie jar the player will use. A
   // successful credential exchange alone does not prove cookie acceptance.
@@ -65,7 +72,10 @@ async function auth(command) {
     headers:{"content-type":"application/json"},body:JSON.stringify(command)});
   const value = await res.json();
   if (!res.ok) throw new Error(value.error || "Could not sign in.");
-  if (["logout","switch","unlink"].includes(command.op)) changed();
+  if (["logout","switch","unlink"].includes(command.op)) {
+    changed();
+    await clearShellCache();
+  }
   return value;
 }
 export function accountDialog({androidApproval="",browser=false,switchFrom}={}) {
@@ -237,6 +247,7 @@ function proof(step,owner,approval,androidApproval=false,verified,switchFrom) {
 }
 export async function signOut() {
   await auth({op:"logout"});
+  await clearShellCache();
   location.reload();
 }
 

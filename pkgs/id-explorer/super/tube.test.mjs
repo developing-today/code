@@ -610,9 +610,12 @@ test('ORA-TUBE-STEP-CLEAR • #28269 step() handles NaN/negative dt safely and a
   floor.step(NaN)
   floor.step(-5)
   assert.ok(Number.isFinite(player.x)&&Number.isFinite(player.y))
-  // Advancing past 5.1s always terminates riding() cleanly at target iris.
+  // Large single dt spikes are clamped to 0.1s so rides cannot be skipped prematurely (RT-13).
   floor.step(0.01) // finish zero-length approach -> r.t = 0
-  floor.step(5.1)
+  floor.step(10)
+  assert.equal(floor.riding(),true)
+  // Advancing past 5.1s in bounded ticks always terminates riding() cleanly at target iris.
+  for(let i=0;i<52;i++)floor.step(0.1)
   assert.equal(floor.riding(),false)
   assert.deepEqual(player,{x:WAREHOUSE_W,y:0})
 })

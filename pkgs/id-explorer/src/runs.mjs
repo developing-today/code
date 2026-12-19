@@ -19,6 +19,7 @@ import {
 import { rallyGame } from "../super/rally.mjs";
 import { advanceWitness, beginWitness, scoreGame, verifyScore } from "./score-verifier.mjs";
 import { graphResponse } from "./graph.mjs";
+import { isPoolExcluded as isPoolApp } from "./pool-id.mjs";
 
 export const runsPath = "/try/runs";
 export const runsInternal = "/internal/player-runs";
@@ -35,22 +36,6 @@ const hashPattern = /^[0-9a-f]{64}$/;
 const validOwner = (id) => typeof id === "string" && /^u-[a-f0-9]{64}$/.test(id) && id !== "u-" + "0".repeat(64);
 const validRunId = (id) => typeof id === "string" && /^[a-zA-Z0-9_-]{8,128}$/.test(id);
 const validAppId = (id) => typeof id === "string" && /^[a-z0-9][a-z0-9_-]{0,79}$/.test(id);
-const POOL_APP_IDS = new Set([
-  "pool",
-  "super-backroom-pool",
-  "backroom-pool",
-  "super-pool",
-  "pool-table",
-  "backroom-pool-table",
-  "super-pool-table",
-  "super-backroom-pool-table",
-]);
-const POOL_APP_IDS_FLAT = new Set([...POOL_APP_IDS].map((id) => id.replace(/-/g, "")));
-const isPoolApp = (appId) => {
-  if (typeof appId !== "string") return false;
-  const norm = appId.trim().toLowerCase().replace(/[\s_]+/g, "-");
-  return POOL_APP_IDS.has(norm) || POOL_APP_IDS_FLAT.has(norm.replace(/-/g, ""));
-};
 const poolGuard = (appId) => (isPoolApp(appId) ? { disabled: true, reason: "pool_has_no_score" } : null);
 
 const tenantId = (store, owner) => store.idFromName("player-runs-v1-" + owner);

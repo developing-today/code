@@ -1020,6 +1020,9 @@ export default {
             headers.set("Content-Type", "text/javascript");
             headers.set("Cache-Control", "no-cache");
             headers.set("Service-Worker-Allowed", "/try/");
+          } else if (url.pathname === "/try/player/cabinet-sw.js") {
+            headers.set("Content-Type", "text/javascript");
+            headers.set("Cache-Control", "no-cache");
           } else if (url.pathname === "/try/store/manifest.webmanifest") {
             headers.set("Content-Type", "application/manifest+json");
             headers.set("Cache-Control", "public, max-age=300, stale-while-revalidate=86400");

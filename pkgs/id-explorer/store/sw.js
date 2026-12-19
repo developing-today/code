@@ -1,6 +1,6 @@
 // Offline shell and stale-while-revalidate asset cache for ID Launchpad.
 // Never intercept APIs, authentication, downloads, WebSockets, or override targets.
-const SHELL_CACHE = "id-launchpad-shell-v2";
+const SHELL_CACHE = "id-launchpad-shell-v3";
 const ASSET_CACHE = "id-launchpad-assets-v1";
 
 const PRECACHE_URLS = [
@@ -9,8 +9,11 @@ const PRECACHE_URLS = [
   "/try/",
   "/try/community/appearance.css",
   "/try/community/appearance.mjs",
+  "/try/community/audio.css",
   "/try/community/audio.mjs",
+  "/try/community/follow.css",
   "/try/community/palette.mjs",
+  "/try/community/panel.css",
   "/try/community/target.mjs",
   "/try/store/manifest.webmanifest",
   "/try/store/icon.svg",
@@ -44,6 +47,11 @@ const STATIC_ASSET_RE = /\.(?:mjs|js|css|wasm|json|svg|png|webmanifest)$/i;
 
 function isStaticAsset(pathname) {
   return pathname !== "/try/store/sw.js" && STATIC_ASSET_RE.test(pathname);
+}
+
+function isPrivateOrNoStore(response) {
+  const cc = (response.headers.get("cache-control") || "").toLowerCase();
+  return /(?:^|[,\s])(?:no-store|private)(?:$|[=,\s])/.test(cc);
 }
 
 function isBypassed(request, url) {
@@ -99,14 +107,26 @@ self.addEventListener("fetch", (event) => {
   // The hosted player injects account-specific save namespaces. Never serve
   // an earlier ID's shell. Offline games have their own opt-in worker.
   if (url.pathname === "/try/player" || url.pathname.startsWith("/try/player/")) return;
+  // Super manages its own unpersonalized shell cache (id-super-shell-*).
+  if (url.pathname === "/try/super" || url.pathname.startsWith("/try/super/")) return;
 
   if (request.mode === "navigate") {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          if (response.ok && response.type === "basic") {
+          if (response.ok && response.type === "basic" && !isPrivateOrNoStore(response)) {
             const copy = response.clone();
-            event.waitUntil(caches.open(SHELL_CACHE).then((cache) => cache.put(request, copy)));
+            event.waitUntil(
+              (async () => {
+                const ct = (copy.headers.get("content-type") || "").toLowerCase();
+                if (ct.includes("text/html") || !ct) {
+                  const text = await copy.clone().text().catch(() => null);
+                  if (text === null || /data-private-saves\s*=\s*["']?u-/i.test(text)) return;
+                }
+                const cache = await caches.open(SHELL_CACHE);
+                await cache.put(request, copy);
+              })(),
+            );
           }
           return response;
         })
@@ -130,7 +150,7 @@ self.addEventListener("fetch", (event) => {
         const cached = await cache.match(request);
         const update = fetch(request)
           .then((response) => {
-            if (response.ok && response.type === "basic") {
+            if (response.ok && response.type === "basic" && !isPrivateOrNoStore(response)) {
               cache.put(request, response.clone());
             }
             return response;

@@ -15,6 +15,8 @@
 //   - max sendBatch: 100 messages AND 256 KiB (262,144 bytes)
 //   - max retry delay: 43,200 s (12 hours)
 
+import { POOL_SQL_EXCLUDED_LIST, isPoolExcluded } from "./pool-id.mjs";
+
 export const QUEUE_ENVELOPE_VERSION = "id.queue/v1";
 export const QUEUE_DLQ_VERSION = "id.queue-dlq/v1";
 
@@ -44,17 +46,6 @@ export const QUEUE_KINDS = Object.freeze([
 const KIND_SET = new Set(QUEUE_KINDS);
 const ALLOWED_ENVELOPE_KEYS = new Set(["version", "kind", "dedupKey", "payload", "enqueuedAt", "traceId"]);
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
-const POOL_APP_IDS = new Set([
-  "pool",
-  "super-backroom-pool",
-  "backroom-pool",
-  "super-pool",
-  "pool-table",
-  "backroom-pool-table",
-  "super-pool-table",
-  "super-backroom-pool-table",
-]);
-const POOL_APP_IDS_FLAT = new Set([...POOL_APP_IDS].map((id) => id.replace(/-/g, "")));
 const VALID_RUN_ID = /^[a-zA-Z0-9_-]{8,128}$/;
 const VALID_APP_ID = /^[a-z0-9][a-z0-9_-]{0,79}$/;
 const VALID_OWNER_ID = /^u-[a-f0-9]{64}$/;
@@ -80,9 +71,7 @@ export class QueueJobError extends Error {
 }
 
 export function isPoolAppId(appId) {
-  if (typeof appId !== "string") return false;
-  const norm = appId.trim().toLowerCase().replace(/[\s_]+/g, "-");
-  return POOL_APP_IDS.has(norm) || POOL_APP_IDS_FLAT.has(norm.replace(/-/g, ""));
+  return isPoolExcluded(appId);
 }
 
 function isPlainObject(value) {
@@ -835,16 +824,17 @@ async function ensureProjectionSchema(db) {
       )`,
     )
     .run();
+  // Existing D1 deployments require rebuilding leaderboard_snapshots to widen CHECK constraints.
   await db
     .prepare(
       `CREATE TABLE IF NOT EXISTS leaderboard_snapshots (
         run_id TEXT PRIMARY KEY,
-        app_id TEXT NOT NULL CHECK(app_id NOT IN ('pool', 'super-backroom-pool')),
+        app_id TEXT NOT NULL CHECK(app_id NOT IN (${POOL_SQL_EXCLUDED_LIST})),
         board TEXT NOT NULL,
         owner TEXT NOT NULL,
         score REAL NOT NULL,
         metric TEXT,
-        trust TEXT NOT NULL CHECK(trust = 'verified'),
+        trust TEXT NOT NULL CHECK(trust IN ('verified', 'audited')),
         achieved_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       )`,
@@ -904,7 +894,7 @@ export function createDefaultQueueHandlers(env, deps = {}) {
       if (isPoolAppId(appId)) {
         return { materialized: false, skipped: true, reason: "pool_has_no_score", appId };
       }
-      if (payload.trust !== "verified") {
+      if (payload.trust !== "verified" && payload.trust !== "audited") {
         return {
           materialized: false,
           skipped: true,

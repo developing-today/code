@@ -63,7 +63,7 @@ function short(id) {
 }
 
 
-async function roomRequest(guard, signal, room, filters, post) {
+export async function roomRequest(guard, signal, room, filters, post) {
   if (!guard()) {
     throw new Error("Public room disconnected.");
   }
@@ -76,6 +76,7 @@ async function roomRequest(guard, signal, room, filters, post) {
   signal.throwIfAborted();
   if (!response.ok) {
     const error = new Error(data.error || "Unable to reach the public room.");
+    error.status = response.status;
     error.retryAfterMs = retryAfter(response);
     error.accountChanged = post && (response.status===401 || response.status===409);
     throw error;
