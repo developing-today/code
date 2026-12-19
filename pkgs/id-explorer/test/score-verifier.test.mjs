@@ -65,7 +65,7 @@ function harness(t) {
     assert.equal(res.status, expected, JSON.stringify(result));
     return result;
   };
-  const board = async () => (await leagueResponse(new Request(origin + "/try/league/api?scope=bricks&cohort=all"),
+  const board = async (extra = "") => (await leagueResponse(new Request(origin + "/try/league/api?scope=bricks&cohort=all" + extra),
     league, null, () => true, env)).json();
   return { post, env, db, board, published };
 }
@@ -197,4 +197,31 @@ if (process.env.ID_BRICKS_WASM) test("Release oracle: real Bricks loss yields te
   assert.deepEqual((await board()).rows[0]?.receipt, result.receipt);
   console.log("Release Bricks", JSON.stringify({ buildSha256, points, ticks, elapsedMs: result.receipt.elapsedMs,
     resultId: result.receipt.resultId, evidenceSha256: result.receipt.evidenceSha256 }));
+});
+
+
+test("Historical scores require a matching release and filter on signed server time before ranking", async t => {
+  const { post, env, board } = harness(t);
+  const { header, frames } = await run("historical-score", true);
+  await post("start", header);
+  await post("historical-score/frames", { frames });
+  const { receipt } = await post("historical-score/verify", {});
+  assert.equal(receipt.score, 30);
+  env.RUN_VALIDATORS.bricks = { ...release, buildSha256: "d".repeat(64), validatorSha256: "d".repeat(64) };
+  let reads = 0;
+  env.PACKAGES = { async get(path) {
+    assert.equal(path, "validators-v1-release-" + receipt.revision + ".json");
+    reads++;
+    return Response.json({ schema: "id.validator.release/v1", revision: receipt.revision, abi: release.abi,
+      apps: [{ appId: "bricks", buildSha256, validatorSha256: buildSha256 }] });
+  }};
+  const exact = "&revision=" + receipt.revision + "&build=" + buildSha256 +
+    "&since=" + receipt.receivedAt + "&until=" + receipt.receivedAt;
+  assert.deepEqual((await board(exact)).rows[0]?.receipt, receipt);
+  for (const query of ["&since=" + (receipt.receivedAt + 1), "&until=" + (receipt.receivedAt - 1),
+      "&revision=" + "a".repeat(40), "&build=" + "f".repeat(64), "&trust=audited"])
+    assert.deepEqual((await board(query)).rows, []);
+  assert.equal(reads, 1);
+  for (const query of ["&since=1&until=0", "&revision=bad", "&build=bad", "&until=0.1", "&since=0&trust=all"])
+    assert.ok(!(await board(query)).rows);
 });
