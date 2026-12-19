@@ -821,7 +821,7 @@ fn lower_html_v2(
                     out,
                     "<tr><td>{}</td><td>{}</td></tr>",
                     i + 1,
-                    v2::format_number(*v)
+                    v2::format_sparkline_point(*v)
                 );
             }
             out.push_str("</table></details></figure>");
@@ -1927,6 +1927,29 @@ mod tests {
         let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
         assert!(html.contains(r#"aria-valuetext="2 A &amp; B of 8 A &amp; B (25%)""#), "{html}");
         assert!(html.contains(r#"value="2" aria-label="Count">"#), "{html}");
+    }
+
+    #[test]
+    fn html_sparkline_table_keeps_raw_point_values() {
+        let encoded = "0.00004,-0,1.23456789,-1e308,5e-324";
+        let doc = SemanticDoc {
+            title: "Trend".into(),
+            actions: vec![],
+            root: v2_el("page", &[], None, vec![
+                v2_el("sparkline", &[("points", encoded)], None, vec![]),
+            ]),
+        };
+        let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        let table = html.split_once("<table>").unwrap().1.split_once("</table>").unwrap().0;
+        let expected: Vec<_> = encoded.split(',')
+            .map(|value| value.parse::<f64>().unwrap().to_bits())
+            .collect();
+        let actual: Vec<_> = table.split("<tr><td>").skip(1).enumerate().map(|(index, row)| {
+            let (number, cell) = row.split_once("</td><td>").unwrap();
+            assert_eq!(number.parse::<usize>().unwrap(), index + 1);
+            cell.split_once("</td>").unwrap().0.parse::<f64>().unwrap().to_bits()
+        }).collect();
+        assert_eq!(actual, expected, "{html}");
     }
 
     #[test]
