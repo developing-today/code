@@ -76,6 +76,33 @@ test('round-trip: agent-supplied fields read back byte-identical', () => {
   assert.equal(entry.pwd, '/nonexistent-dir');
 });
 
+test('appendLine retries short writes until one complete JSONL line is parseable', () => {
+  const target = tmpTarget();
+  const expected = { kind: 'short-write', payload: 'complete record' };
+  const bytes = Buffer.from(`${JSON.stringify(expected)}\n`);
+  let calls = 0;
+
+  appendLine(target, JSON.stringify(expected), {
+    writeSync(fd, buffer, offset, length, position) {
+      calls += 1;
+      return fs.writeSync(fd, buffer, offset, Math.min(length, 3), position);
+    }
+  });
+
+  const stored = fs.readFileSync(target);
+  assert.ok(calls > 1, 'injected writer must force multiple partial writes');
+  assert.deepEqual(stored, bytes, 'append must write every record byte and one newline');
+  assert.deepEqual(JSON.parse(stored.toString('utf8')), expected, 'complete line must parse to the original record');
+});
+
+test('appendLine surfaces permanent write failure instead of reporting success', () => {
+  const target = tmpTarget();
+  assert.throws(
+    () => appendLine(target, '{"kind":"failed"}', { writeSync: () => { throw new Error('disk unavailable'); } }),
+    /disk unavailable/
+  );
+});
+
 test('record/replay preserve exact numeric lexemes without JavaScript number coercion', () => {
   const target = tmpTarget();
   const raw = '{"kind":"numeric-fidelity","large":9007199254740993,"overflow":1e400,"ordinary":1.5}';
