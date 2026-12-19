@@ -16,6 +16,8 @@ At the reception desk, signed-in visitors can open Postcards. Pick a contact and
 
 Try the Rally machine in the first bank. Practice is local. The shared match has six alternating turns. Another visitor can watch the active player from the menu. Pausing a practice run allows one-tick steps. The personal record book separates these from ordinary play. Shared turns are scored by the server. Signed-in players can opt into the court top ten and remove their listing. Cloud replay backup requires a signed-in account and explicit opt-in.
 
+At a Launchpad cabinet like **Comet Rally**, walk up until its **X** prompt names the game, then press **X** or tap the cabinet. Comet Rally opens the shared Launchpad player; start with **Throttle** (W) and steer with **Left** or **Right** (A or D). This is a separate game from the hotel's shared Rally match. Choose **Close game and return to hotel** (×) to resume walking in the arcade without reloading the hotel. On touch screens, see [Super on a phone](../../../doc/super/phone.md) for tap-to-walk and full-screen controls.
+
 Across the center aisle, play Lanterns with F and J or tap the two pads. Drift is slower than Rush. You can retry the same chart, watch a replay or step through the actions. The record is personal.
 
 In the Launchpad player, eligible solo games have an optional recording control. Bricks, Paddle Ball, Pacifism and Asteroids provide board views. Other supported games show events. See [solo replay limits](../player/run-trail.md).

@@ -3,6 +3,8 @@
 //! Results contain selected IDs and status codes only. They never carry
 //! record values, denial reasons, or metadata from unselected records.
 
+use std::io::{self, Write};
+
 use serde::{Deserialize, Serialize};
 
 /// One app-declared bounded request. ID order also determines budget order.
@@ -107,9 +109,11 @@ pub fn observations_from_selected_response(
                 SelectedStatus::OverBudget => Authorization::OverBudget,
             };
             let bytes = match live_records.get(&item.id) {
-                Some(value) => serde_json::to_vec(value)
-                    .map_err(|error| error.to_string())?
-                    .len(),
+                Some(value) => {
+                    let mut count = EncodedByteCount::default();
+                    serde_json::to_writer(&mut count, value).map_err(|error| error.to_string())?;
+                    count.0
+                }
                 None => 0,
             };
             Ok(Observation {
@@ -122,6 +126,24 @@ pub fn observations_from_selected_response(
             })
         })
         .collect()
+}
+
+// Preserve serde_json's exact compact encoding without storing its output.
+#[derive(Default)]
+struct EncodedByteCount(usize);
+
+impl Write for EncodedByteCount {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0 = self
+            .0
+            .checked_add(bytes.len())
+            .ok_or_else(|| io::Error::other("encoded JSON byte count overflow"))?;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 fn valid_selected_request(request: &Request) -> bool {

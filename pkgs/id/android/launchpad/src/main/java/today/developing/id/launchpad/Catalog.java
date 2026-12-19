@@ -229,7 +229,8 @@ final class Catalog {
     /** Publisher uploads and multi-shard releases must be reviewed in the store. */
     static String destination(JSONObject x, String room) {
         String id = x.optString("id"), path = x.optString("launch");
-        boolean flagship = path.equals("/try/live/") || path.equals("/try/reach/")
+        boolean flagship = ("super".equals(id) && path.equals("/try/super/"))
+                || path.equals("/try/live/") || path.equals("/try/reach/")
                 || path.equals("/try/haven/") || path.equals("/try/sprites/")
                 || path.equals("/try/realms/") || path.equals("/try/realms/hollow.html")
                 || path.equals("/try/realms/expedition.html") || path.equals("/try/tables/")

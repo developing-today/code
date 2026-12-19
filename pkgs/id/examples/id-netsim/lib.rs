@@ -247,20 +247,36 @@ impl Plan {
         Ok(self.trace())
     }
 
+    /// Inspect an inclusive arrival window without cloning or consuming the plan.
+    /// Copies only matching events; final order and outcomes match `trace_between`.
+    pub fn observe_between(&self, first: u64, last: u64) -> Result<Vec<Observation>, PlanError> {
+        if first > last {
+            return Err(PlanError::InvalidTraceWindow);
+        }
+        let mut events: Vec<_> = self.pending.iter().copied()
+            .filter(|event| first <= event.arrival && event.arrival <= last)
+            .collect();
+        resolve_trace(&mut events, &self.partitions);
+        Ok(events)
+    }
+
     /// Stable (arrival tick, insertion sequence) order. Loss does not enqueue a retry.
     pub fn trace(mut self) -> Vec<Observation> {
+        resolve_trace(&mut self.pending, &self.partitions);
         self.pending
-            .sort_unstable_by_key(|event| (event.arrival, event.sequence));
-        for event in &mut self.pending {
-            if self.partitions.iter().any(|window| {
-                window.direction == event.direction
-                    && window.start <= event.arrival
-                    && event.arrival < window.end
-            }) {
-                event.outcome = Outcome::Partitioned;
-            }
+    }
+}
+
+fn resolve_trace(events: &mut [Observation], partitions: &[Partition]) {
+    events.sort_unstable_by_key(|event| (event.arrival, event.sequence));
+    for event in events {
+        if partitions.iter().any(|window| {
+            window.direction == event.direction
+                && window.start <= event.arrival
+                && event.arrival < window.end
+        }) {
+            event.outcome = Outcome::Partitioned;
         }
-        self.pending
     }
 }
 
@@ -296,6 +312,30 @@ mod tests {
         assert_eq!(plan.fork().trace_through(0), prefix[..1]);
         let full = plan.fork().trace();
         assert_eq!(plan.trace_through(u64::MAX), full);
+    }
+
+    #[test]
+    fn borrowed_window_keeps_the_queued_plan_and_jitter() {
+        let mut live = Plan::new(13, 2, 3).unwrap();
+        live.set_link_timing(A_TO_B, 1, 0).unwrap();
+        live.partition(A_TO_B, 5, 6).unwrap();
+        live.send(10, B_TO_A, 9).unwrap();
+        live.send_with_duplicate(4, A_TO_B, 10, 1).unwrap();
+        live.send(4, A_TO_B, 11).unwrap();
+        let mut reference = live.fork();
+
+        let selected = live.observe_between(5, 6).unwrap();
+        assert_eq!(
+            selected.iter().map(|row| (row.arrival, row.sequence, row.outcome)).collect::<Vec<_>>(),
+            [(5, 1, Outcome::Partitioned), (5, 3, Outcome::Partitioned), (6, 2, Outcome::Delivered)]
+        );
+        assert_eq!(selected, reference.fork().trace_between(5, 6).unwrap());
+        assert_eq!(live.observe_between(6, 5), Err(PlanError::InvalidTraceWindow));
+        assert!(live.observe_between(100, u64::MAX).unwrap().is_empty());
+
+        live.send(8, B_TO_A, 12).unwrap();
+        reference.send(8, B_TO_A, 12).unwrap();
+        assert_eq!(live.trace(), reference.trace());
     }
 
     #[test]

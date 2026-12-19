@@ -1,3 +1,4 @@
+import { canonicalRunJson, sha256HexSync } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { performance } from "node:perf_hooks";
@@ -56,10 +57,34 @@ async function read(pending, status = 200) {
   return result;
 }
 
+// Synthetic releases isolate ranking invariants from signing and replay
+// (the end-to-end suite uses real Ed25519 and a precompiled Wasm fixture).
+const release = { buildSha256: "a".repeat(64), validatorSha256: "a".repeat(64) };
+const proofEnv = {
+  RUN_ISSUER: "https://id.test",
+  RUN_VALIDATORS: new Proxy({}, { get: () => release }),
+  verifyRunReceipt: async (_, signature) => signature === "fixture",
+};
+function receiptFor(row) {
+  const claims = {
+    format: "id.run.receipt/v1", issuer: proofEnv.RUN_ISSUER, mode: "replay",
+    appId: row.app_id, playerId: row.owner, runId: row.run_id, score: row.score,
+    settingsHash: row.settings_hash, finalStateHash: row.final_state_hash, ...release,
+  };
+  return { receipt: { ...claims, resultId: sha256HexSync(canonicalRunJson(claims)), signature: "fixture" } };
+}
+
+function withReceipt(row) {
+  row.build_sha256 = release.buildSha256;
+  row.final_state_hash = "c".repeat(64);
+  row.proof_json = JSON.stringify(receiptFor(row));
+}
+
 function d1Shim() {
   const db = new DatabaseSync(":memory:");
   for (const stmt of runsPublicSchemaSql) db.exec(stmt);
   const env = {
+    ...proofEnv,
     GRAPH: {
       prepare(sql) {
         const make = args => ({
@@ -109,6 +134,8 @@ function d1Shim() {
       updated_at: 2000,
     };
     const r = { ...defaults, ...row };
+    if (r.trust === "verified" && r.offline === 0 && r.replayed === 1 && !row.header_json)
+      r.header_json = JSON.stringify({ scoreProof: receiptFor(r) });
     db.prepare(`INSERT OR REPLACE INTO runs_public(
       run_id, owner, app_id, app_version, build_sha256, mode_root, world_id, cabinet_id, instance_id,
       seed, settings_hash, started_at, ended_at, status, frame_count, total_bytes, ticks, rounds,
@@ -837,6 +864,8 @@ test("R2 remediation oracle: VETO-1 D1 outage 503, VETO-2/HIGH-1 mode x trust & 
   ins.run("r_neg_score", actor(25).id, "checkers", "default", 1, 2, "ended", -5, "points", "verified", 1, 0, 0, 0, 0, 10);
   ins.run("r_big_score", actor(26).id, "checkers", "default", 1, 2, "ended", 1e15, "points", "verified", 1, 0, 0, 0, 0, 10);
   ins.run("r_null_off", actor(27).id, "checkers", "default", 1, 2, "ended", 500, "points", "verified", 1, null, 0, 0, 0, 10);
+  for (const name of ["build_sha256", "final_state_hash", "header_json"])
+    h2Db.exec(`ALTER TABLE runs_public ADD COLUMN ${name} TEXT`);
   const h2Env = { GRAPH: { prepare: sql => ({ bind(...a) { return { async all() { return { results: h2Db.prepare(sql).all(...a) }; } }; }, async all() { return { results: h2Db.prepare(sql).all() }; } }) } };
   const h2Def = await read(leagueResponse(new Request(endpoint + "scope=checkers"), storage, null, () => true, h2Env), 200);
   assert.deepEqual(h2Def.rows, []);
@@ -1109,7 +1138,9 @@ test("R3 regression oracle: R2-H1 offlineStepMap, R2-M4 watermark ended_at/updat
     { run_id: "r_wm_neg_upd", owner: wmUser.id, app_id: "mancala", settings_hash: "default", started_at: cutoff + 100, ended_at: cutoff + 200, status: "ended", score: 800, metric: "points", trust: "verified", replayed: 1, offline: 0, next_tick_assisted: 0, settings_changed: 0, restarted: 0, updated_at: -1 },
     { run_id: "r_wm_post_ok", owner: wmUser.id, app_id: "mancala", settings_hash: "default", started_at: cutoff + 100, ended_at: cutoff + 200, status: "ended", score: 50, metric: "points", trust: "verified", replayed: 1, offline: 0, next_tick_assisted: 0, settings_changed: 0, restarted: 0, updated_at: cutoff + 200 },
   ];
+  wmRows.forEach(withReceipt);
   const wmEnv = {
+    ...proofEnv,
     GRAPH: {
       prepare: sql => ({
         bind() { return { async all() { return { results: sql.includes("sqlite_master") ? [{ ok: 1 }] : wmRows }; } }; },
@@ -1183,10 +1214,10 @@ test("R3 regression oracle: R2-H1 offlineStepMap, R2-M4 watermark ended_at/updat
     },
   };
   const corruptRes = await read(leagueResponse(new Request(endpoint + "scope=checkers"), storage, null, () => true, corruptEnv), 200);
-  assert.equal(corruptRes.rows[0].metric, null);
-  assert.equal("runId" in corruptRes.rows[0], false);
-  assert.equal(corruptRes.rows[1].metric, "points");
-  assert.equal(corruptRes.rows[1].runId, "ok_run_1");
+  assert.equal(corruptRes.selfReportedRows[0].metric, null);
+  assert.equal("runId" in corruptRes.selfReportedRows[0], false);
+  assert.equal(corruptRes.selfReportedRows[1].metric, "points");
+  assert.equal(corruptRes.selfReportedRows[1].runId, "ok_run_1");
 
   // R2-L2: tighter d1TableExists, POST charset validation, runId status/next_tick_assisted/moderation checks.
   const makeErrEnv = msg => ({
@@ -1291,7 +1322,9 @@ test("R3 regression oracle: R2-H1 offlineStepMap, R2-M4 watermark ended_at/updat
     { run_id: "r_nowm_inverted", owner: alice.id, app_id: "go", settings_hash: "default", started_at: 300, ended_at: 200, status: "ended", score: 680, metric: "points", trust: "verified", replayed: 1, offline: 0, next_tick_assisted: 0, settings_changed: 0, restarted: 0, updated_at: 400 },
     { run_id: "r_nowm_ok", owner: bob.id, app_id: "go", settings_hash: "default", started_at: 100, ended_at: 200, status: "ended", score: 42, metric: "points", trust: "verified", replayed: 1, offline: 0, next_tick_assisted: 0, settings_changed: 0, restarted: 0, updated_at: 200 },
   ];
+  wmRowsR4.forEach(withReceipt);
   const wmEnvR4 = {
+    ...proofEnv,
     GRAPH: {
       prepare: sql => {
         const exec = async () => ({ results: sql.includes("sqlite_master") ? [{ ok: 1 }] : wmRowsR4 });

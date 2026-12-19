@@ -45,7 +45,7 @@ export const midway = new Map([
     [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["h","Across"],["u","Upright"],["r","Up-right"],["l","Up-left"],["x","Send truck"]], ["time.tick"])],
   ["window-tax", playhouse("puzzles","Window Tax",
     "Shutter rooms to match each row and column count; shutters never share a wall. A tenant's number counts its diagonals that reach the sky, and a shutter blocks any diagonal through it.",
-    [["w","Up"],["a","Left"],["s","Down"],["d","Right"],["x","Shutter"],["z","Dot"],["v","Level"]])],
+    [["w","Up"],["a","Left"],["s","Down"],["d","Right"],["x","Shutter"],["z","Dot"]])],
   ["lantern-logic", playhouse("puzzles","Lantern Logic",
     "Light a lantern on every hidden switch. Row and column numbers count the switches, switches never touch, and windows count the switches around them.",
     [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["x","Lantern"],["z","Dot"]])],

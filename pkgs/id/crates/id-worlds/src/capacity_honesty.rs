@@ -193,7 +193,7 @@ pub struct MeasuredForecast {
     pub used_permille: u32,
     /// When the newest value was measured.
     pub measured_at_unix: u64,
-    /// How many samples the trend rests on.
+    /// How many distinct timestamp/value samples the trend rests on.
     pub samples_used: usize,
     /// The trend; `None` when fewer than two instants were measured.
     pub trend: Option<Trend>,
@@ -309,6 +309,8 @@ pub fn capacity_report(
 /// Forecast one curve at `now` (unix seconds).
 ///
 /// Samples after `now` (clock skew) and before the window are ignored.
+/// Exact timestamp/value repeats are one observation for trend fitting;
+/// distinct values at a shared timestamp remain distinct observations.
 /// Several samples at the newest instant are read as one: the largest
 /// value is taken as current, so a burst is never hidden by a lower
 /// reading at the same second.
@@ -337,6 +339,7 @@ pub fn forecast(
         .copied()
         .collect();
     samples.sort_by_key(|sample| (sample.at_unix, sample.value));
+    samples.dedup();
     let Some(latest) = samples.last().copied() else {
         return unavailable(UnavailableReason::NoSamples, None);
     };
@@ -639,6 +642,26 @@ mod tests {
         assert_eq!(measured.samples_used, 2);
         assert_eq!(measured.trend, None);
         assert_eq!(measured.eta_secs, None);
+    }
+
+    #[test]
+    fn exact_retries_do_not_reweight_the_capacity_forecast() {
+        let baseline = curve(
+            CapacityDimension::Members,
+            1000,
+            &[(0, 800), (DAY, 300), (2 * DAY, 350), (DAY, 500)],
+        );
+        let mut retried = baseline.clone();
+        for _ in 0..200 {
+            retried.samples.push(baseline.samples[1]);
+        }
+        retried.samples.reverse();
+        let thresholds = HonestyThresholds::default();
+        let expected = forecast(&baseline, NOW, &thresholds);
+        let actual = forecast(&retried, NOW, &thresholds);
+        assert_eq!(actual, expected);
+        assert_eq!(measured(&actual).samples_used, 4);
+        assert!(measured(&actual).eta_secs.is_some());
     }
 
     #[test]

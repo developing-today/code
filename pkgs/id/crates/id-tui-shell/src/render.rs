@@ -28,6 +28,7 @@ use ratatui::layout::{Constraint, Layout, Position, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, Paragraph, Wrap};
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::present::{Panels, escape_free};
 
@@ -157,16 +158,66 @@ fn help(focus: Focus, width: u16) -> &'static str {
     }
 }
 
-/// Chat height in lines after the border, not counting the prompt.
-pub(crate) fn chat_rows(area: Rect, focus: Focus) -> usize {
-    usize::from(focused_areas(area, focus).chat.height.saturating_sub(2))
+/// Chat content dimensions, using its own compact layout even while
+/// another panel temporarily has focus.
+pub(crate) fn chat_dimensions(area: Rect) -> (u16, usize) {
+    let chat = focused_areas(area, Focus::Chat).chat;
+    (chat.width.saturating_sub(2), usize::from(chat.height.saturating_sub(2)))
 }
 
-/// The lines ending `offset` above the live tail, clamped to the oldest
-/// full viewport when the window grows or history is trimmed.
-fn chat_window(lines: &[String], height: usize, offset: usize) -> &[String] {
-    let end = lines.len() - offset.min(lines.len().saturating_sub(height));
-    &lines[end.saturating_sub(height)..end]
+/// Wrap one projected line by cells, never through a grapheme. A glyph
+/// wider than the entire viewport uses one replacement cell until resize.
+pub(crate) fn wrap_chat_line(line: &str, cells: u16) -> Vec<&str> {
+    if cells == 0 {
+        return Vec::new();
+    }
+    let cells = usize::from(cells);
+    if Span::raw(line).width() <= cells {
+        return vec![line];
+    }
+    let mut rows = Vec::new();
+    let mut start = 0;
+    let mut used = 0;
+    for (index, cluster) in line.grapheme_indices(true) {
+        let width = Span::raw(cluster).width();
+        if width > cells {
+            if start < index {
+                rows.push(&line[start..index]);
+            }
+            rows.push("\u{FFFD}");
+            start = index + cluster.len();
+            used = 0;
+        } else {
+            if used + width > cells {
+                rows.push(&line[start..index]);
+                start = index;
+                used = 0;
+            }
+            used += width;
+        }
+    }
+    if start < line.len() {
+        rows.push(&line[start..]);
+    }
+    rows
+}
+
+/// Work from the live tail and stop once enough physical rows are found
+/// for the visible slice and requested scrollback.
+fn chat_window(lines: &[String], cells: u16, height: usize, offset: usize) -> Vec<Line<'_>> {
+    if height == 0 || cells == 0 {
+        return Vec::new();
+    }
+    let needed = offset.saturating_add(height);
+    let mut tail = Vec::new();
+    for line in lines.iter().rev() {
+        tail.extend(wrap_chat_line(line, cells).into_iter().rev());
+        if tail.len() >= needed {
+            break;
+        }
+    }
+    let offset = offset.min(tail.len().saturating_sub(height));
+    tail.iter().skip(offset).take(height).rev().map(|text| Line::raw(*text)).collect()
 }
 
 /// Draw the panels and the input line into `frame`, and place the
@@ -196,7 +247,9 @@ pub(crate) fn draw_with_chat_offset(
     );
     let chat_rows = usize::from(areas.chat.height.saturating_sub(2));
     frame.render_widget(
-        Paragraph::new(text(chat_window(&panels.chat, chat_rows, chat_offset)))
+        Paragraph::new(Text::from(chat_window(
+            &panels.chat, areas.chat.width.saturating_sub(2), chat_rows, chat_offset,
+        )))
             .block(block(CHAT_TITLE, prompt.focus == Focus::Chat)),
         areas.chat,
     );

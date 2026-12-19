@@ -6,6 +6,7 @@ unaccounted or malformed inputs exit with status 2.
 """
 
 import argparse
+import json
 import os
 from pathlib import Path
 import re
@@ -55,6 +56,8 @@ def main(argv=None):
     parser.add_argument("--limit-bytes", type=budget_value, default=EXCLUSIVE_DEFAULT,
                         help="exclusive ceiling (default: 400000 bytes)")
     parser.add_argument("--override-reason", help="required for a ceiling over the default")
+    parser.add_argument("--json", action="store_true",
+                        help="emit machine-readable JSON metrics for CI/cloud dashboards")
     args = parser.parse_args(argv)
     if not args.app.strip() or "\x00" in args.app:
         parser.error("--app must not be empty")
@@ -69,6 +72,19 @@ def main(argv=None):
         print(f"{app}: cannot measure Wasm artifact: {safe_label(str(error))}", file=sys.stderr)
         return 2
     within = size < args.limit_bytes
+    headroom_bytes = (args.limit_bytes - 1) - size
+    if args.json:
+        payload = {
+            "app": args.app.strip(),
+            "size_bytes": size,
+            "limit_bytes": args.limit_bytes,
+            "headroom_bytes": headroom_bytes,
+            "within_budget": within,
+        }
+        if args.limit_bytes > EXCLUSIVE_DEFAULT:
+            payload["override_reason"] = args.override_reason.strip()
+        print(json.dumps(payload, sort_keys=True), file=sys.stdout if within else sys.stderr)
+        return 0 if within else 1
     result = "within budget" if within else "over budget or at exclusive ceiling"
     details = f"{app}: {size} bytes; must be below {args.limit_bytes} bytes ({result})"
     if args.limit_bytes > EXCLUSIVE_DEFAULT:

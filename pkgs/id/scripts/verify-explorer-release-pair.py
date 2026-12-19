@@ -60,13 +60,19 @@ def inspect(expected_sha, expected_image, expected_catalog, observed):
             "scope": "supplied_readback_only"}
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def nonempty_path(raw):
+    if not raw or not raw.strip() or "\x00" in raw:
+        raise argparse.ArgumentTypeError("readback path must not be empty")
+    return Path(raw)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("source_commit")
     parser.add_argument("image_digest")
     parser.add_argument("catalog_digest")
-    parser.add_argument("readback", type=Path)
-    args = parser.parse_args()
+    parser.add_argument("readback", type=nonempty_path)
+    args = parser.parse_args(argv)
     try:
         if not stat.S_ISREG(args.readback.lstat().st_mode):
             raise ValueError("readback must be a regular local file")
