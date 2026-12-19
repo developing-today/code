@@ -2325,7 +2325,7 @@ body[data-cabinet="1"] #surf:is([data-mode="playing"], [data-mode="paused"]) .wa
     max-width: 580px;
   }
   body[data-cabinet="1"] .wakeWater {
-    width: min(100%, max(168px, calc(97dvh - 225px)));
+    width: min(100%, max(168px, calc(97dvh - 255px)));
   }
   body[data-cabinet="1"] .wakeBrand svg {
     display: none;

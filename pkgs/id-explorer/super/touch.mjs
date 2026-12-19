@@ -6,7 +6,7 @@ export function stickVector(dx,dy,radius,wasFast=false){
   const length=Math.hypot(dx,dy),distance=length/radius
   if(distance<=.115)return {x:0,y:0,edge:false}
   const scale=Math.min(1,(distance-.115)/.53)/length
-  return {x:dx*scale,y:dy*scale,edge:distance>=(wasFast?.71:.86)}
+  return {x:dx*scale,y:dy*scale,edge:distance>=(wasFast ? .71 : .86)}
 }
 
 export function actionLabel(active,seated,riding,kick){
@@ -14,7 +14,7 @@ export function actionLabel(active,seated,riding,kick){
   if(kick)return 'Kick'
   if(seated)return 'Stand'
   if(!active)return 'Action'
-  if(active.station)return active.label==='Map'?'Map':'Use'
+  if(active.kind==='terminal')return 'Map'
   switch(active.activity||active.kind){
     case 'chair':return 'Sit'
     case 'cabinet':case 'pool':case 'cards':case 'chess':return 'Play'
@@ -51,7 +51,7 @@ export function touchControls({joy,log,jump,act,enabled,settings,doc=document}){
   function move(e){
     const rect=stick.getBoundingClientRect()
     const v=stickVector(e.clientX-rect.left-rect.width/2,e.clientY-rect.top-rect.height/2,rect.width/2,edge)
-    edge=mode==='edge'&&v.edge
+    edge=!riding&&mode==='edge'&&v.edge
     steer(v.x,v.y)
     update()
   }
@@ -82,22 +82,25 @@ export function touchControls({joy,log,jump,act,enabled,settings,doc=document}){
     if(verb.textContent!==text)verb.textContent=text
     if(riding===onRide)return
     riding=onRide
-    if(riding)release()
+    release()
+    footer.dataset.ride=String(riding)
     use.disabled=leap.disabled=run.disabled=riding
   }
   // Keep the native click path for keyboard and assistive technology. Pointer
   // handlers also work for secondary touches, which receive no browser click.
   function bind(el,down,drag,up){
+    // Steering can still interrupt the approach to an automatic tube ride.
+    const canPress=el===stick?enabled:available
     el.oncontextmenu=e=>e.preventDefault()
     el.onpointerdown=e=>{
-      if(e.button!==0||!available()||owners.has(el))return
+      if(e.button!==0||!canPress()||owners.has(el))return
       e.preventDefault()
       el.setPointerCapture(e.pointerId)
       owners.set(el,e.pointerId)
       down(e)
     }
     if(drag)el.onpointermove=e=>{
-      if(owners.get(el)===e.pointerId&&available())drag(e)
+      if(owners.get(el)===e.pointerId&&canPress())drag(e)
     }
     el.onpointerup=el.onlostpointercapture=el.onpointercancel=e=>{
       if(owners.get(el)!==e.pointerId)return

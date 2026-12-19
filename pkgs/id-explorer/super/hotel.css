@@ -324,10 +324,10 @@ small {
   color: #ded3f2;
   white-space: nowrap;
 }
-#controls[data-pad="off"] {
+#controls[data-pad="off"]:not([data-ride="true"]) {
   justify-content: flex-end;
 }
-#controls[data-pad="off"] #stick,
+#controls[data-pad="off"]:not([data-ride="true"]) #stick,
 #controls[data-pad="on"] + #keys,
 body:has(#compose:not([hidden])) :is(#controls, #keys, #hint) {
   display: none;
