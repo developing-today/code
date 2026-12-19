@@ -140,8 +140,17 @@ export function createAppServices({ id, hosted = false, params = new URLSearchPa
         label, href:"/try/player/?" + new URLSearchParams({ app, room:id }),
       }));
     },
-    async verifiedStandings(friends=false) {
-      const query=new URLSearchParams({scope:id,cohort:"all",filter:friends?"friends":"global",trust:"verified_tier"});
+    async verifiedStandings(friends=false,filters={}) {
+      const {build,revision,since,until,trust="verified_tier"}=filters;
+      if (!["verified_tier","verified","audited"].includes(trust) ||
+          build && !/^[0-9a-f]{64}$/.test(build) || revision && !/^[0-9a-f]{40}$/.test(revision) ||
+          [since,until].some(n=>n!==undefined && (!Number.isSafeInteger(n) || n<0 || n>8640000000000000)) ||
+          since>until) throw Error("Invalid release or date filter.");
+      const query=new URLSearchParams({scope:id,cohort:"all",filter:friends?"friends":"global",trust});
+      if (build) query.set("build",build);
+      if (revision) query.set("revision",revision);
+      if (since!==undefined) query.set("since",String(since));
+      if (until!==undefined) query.set("until",String(until));
       const board=await send("/try/league/api?"+query);
       if (board.format!=="id.leaderboard/v1" || board.scope!==id || board.disabled || !Array.isArray(board.rows))
         throw Error("Verified standings unavailable on this host.");
@@ -152,6 +161,8 @@ export function createAppServices({ id, hosted = false, params = new URLSearchPa
       if (supported) {
         const checked=await Promise.all(board.rows.slice(0,100).map(async row=>
           row?.trust===(row?.receipt?.mode==="live"?"audited":"verified") && !row.adjusted && !row.nextTickAssisted &&
+          (trust==="verified_tier" || row.trust===trust) && (!build || row.receipt?.buildSha256===build) &&
+          (!revision || row.receipt?.revision===revision) && !(row.receipt?.receivedAt<since || row.receipt?.receivedAt>until) &&
           row.score===row.receipt?.score && await matches(row.receipt,row.runId,row.playerId,keys)));
         checked.forEach((ok,i)=>{ if (ok) rows.push(board.rows[i]); });
       }

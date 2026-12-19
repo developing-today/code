@@ -143,3 +143,28 @@ test("a missing challenge permanently downgrades subsequent requests to replay",
   assert.ok(!Object.hasOwn(batches[1],"witnessToken"));
   assert.doesNotMatch(JSON.stringify(batches),/private|app_result/);
 });
+
+test("history pins signed receipt values and accepts only release, time and mode filters",async()=>{
+  const {keys,sign}=await signer();
+  const receipt=await sign(await previewScoreRun(id,recorded(),viewer,false,canonicalRunJson));
+  let query;
+  const request=async path=>{
+    if (path.endsWith(".json")) return Response.json(keys);
+    query=new URL(path,"https://id.test").searchParams;
+    return Response.json({format:"id.leaderboard/v1",scope:id,viewer,
+      rows:[{receipt,score:5,playerId:viewer,runId:receipt.runId,trust:"verified"}]});
+  };
+  const svc=createAppServices({id,hosted:true,canonicalRunJson,request});
+  const filters={trust:"verified",build,revision:receipt.revision,since:receipt.receivedAt,until:receipt.receivedAt};
+  const valid=await svc.verifiedStandings(false,{...filters,private:"secret"});
+  assert.equal(valid.rows.length,1);
+  assert.deepEqual(Object.fromEntries(query),{scope:id,cohort:"all",filter:"global",...filters,
+    since:String(receipt.receivedAt),until:String(receipt.receivedAt)});
+  for (const changed of [{trust:"audited"},{build:"a".repeat(64)},{revision:"a".repeat(40)},
+    {since:receipt.receivedAt+1},{until:receipt.receivedAt-1}]) {
+    assert.equal((await svc.verifiedStandings(false,changed)).rows.length,0);
+  }
+  for (const bad of [{trust:"all"},{build:"../x"},{revision:"ff"},{since:3,until:2},{until:-1}]) {
+    await assert.rejects(svc.verifiedStandings(false,bad),/Invalid/);
+  }
+});
