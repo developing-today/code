@@ -120,7 +120,7 @@ try{
   const middle=await position()
   assert.ok(middle.x>0 && middle.x<101*2176)
   await capture('crossing')
-  await hint('101.2')
+  await hint('101. 2.')
   assert.deepEqual(await position(),{x:101*2176,y:-2*1792})
   await capture('iris')
 
@@ -128,7 +128,7 @@ try{
   const entries=map.locator('nav button')
   await entries.first().waitFor()
   assert.equal(await entries.count(),1)
-  assert.match(await entries.first().innerText(),/0\.0/)
+  assert.match(await entries.first().innerText(),/0\. 0\./)
   await entries.first().click()
   await control('Go').click()
   await hint('Tube')
