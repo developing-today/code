@@ -459,6 +459,7 @@ export function mountTrail({id,after,source,scope,illustrate,suspend,device}){
   }
   refresh();
   return {
+    get recording(){return clip.recording},
     frame,clock,restart,clear,accept:clip.accept,
     sourceChanged(app){if(clip.recording&&owner!==app)stop("restore")},
     paired(on){if(on){invalidate();stop("interrupted")}host.hidden=on},
