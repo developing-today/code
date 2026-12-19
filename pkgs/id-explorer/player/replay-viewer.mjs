@@ -718,7 +718,7 @@ export function runReplayWorker(payload, signal, WorkerClass = globalThis.Worker
   });
 }
 
-export async function replayReceiptStatus(bundle, deps, signal) {
+export async function replayReceiptStatus(bundle, deps, signal, peerPin = null) {
   const { header, frames, summary } = bundle;
   const receipt = summary?.receipt;
   if (!receipt) return { message: "No signed receipt. Using the current ABI v1 replay host." };
@@ -728,15 +728,18 @@ export async function replayReceiptStatus(bundle, deps, signal) {
       receipt.evidenceSha256 !== sha256HexSync(canonicalRunJson({ header, frames }))) {
     throw Error("Receipt does not match this replay.");
   }
-  const { verifyScoreReceipt } = await import(proofModulePath);
-  if (!await verifyScoreReceipt(receipt, await replayKeys(signal), canonicalRunJson)) {
+  const { verifyScoreReceipt, verifyPeerReceipt } = await import(proofModulePath);
+  const valid = peerPin
+    ? await verifyPeerReceipt(receipt, peerPin, canonicalRunJson)
+    : await verifyScoreReceipt(receipt, await replayKeys(signal), canonicalRunJson);
+  if (!valid) {
     throw Error("Invalid receipt signature or unknown key.");
   }
   if (receipt.abi !== "id.roc-web-wasm/v1" || !/^[a-f0-9]{40}$/.test(receipt.revision)) {
     throw Error("Unsupported or missing runtime revision.");
   }
   return { revision: receipt.revision,
-    message: "Signature checked against this host’s key · " + receipt.issuer + " · " + receipt.mode +
+    message: (peerPin ? "Peer signature checked · claimed host " : "Signature checked against this host’s key · ") + receipt.issuer + " · " + receipt.mode +
       " · received " + new Date(receipt.receivedAt).toLocaleString() + " · score " + receipt.score +
       " · runtime " + receipt.revision };
 }
@@ -1402,7 +1405,7 @@ export function mountReplayPanel({
     resolvedDeps.renderSurface(targetSurface, parsed, { preserveFormState: false });
   }
 
-  async function openBundle(bundle, { enterPlayerReplay = !standaloneRoot, autoVerify = true } = {}) {
+  async function openBundle(bundle, { enterPlayerReplay = !standaloneRoot, autoVerify = true, peerPin = null, compareRuntime = false } = {}) {
     const resolvedDeps = await resolveDeps(deps);
     const structural = await resolvedDeps.verifyRunTranscript(bundle, { yieldAsync: false });
     if (!structural.ok) {
@@ -1435,7 +1438,7 @@ export function mountReplayPanel({
     const simulate = async signal => {
       const source = validator.value;
       const timeout = AbortSignal.any([signal, AbortSignal.timeout(15000)]);
-      const proof = await replayReceiptStatus(bundle, resolvedDeps, timeout);
+      const proof = await replayReceiptStatus(bundle, resolvedDeps, timeout, peerPin);
       signal.throwIfAborted();
       receiptStatus.textContent = proof.message;
       const resolved = await resolveReplayValidator({
@@ -1444,7 +1447,14 @@ export function mountReplayPanel({
         computeWasmSha256: resolvedDeps.computeWasmSha256,
         signal: timeout,
       });
-      return runReplayWorker({ bundle, ...resolved }, signal, globalThis.Worker, proof.revision);
+      const comparison = peerPin && compareRuntime && proof.revision;
+      const result = await runReplayWorker({ bundle, ...resolved }, signal, globalThis.Worker,
+        comparison ? null : proof.revision);
+      if (comparison && result.verification?.verified) {
+        result.verification = { ...result.verification, verified: false, status: "comparison" };
+        receiptStatus.textContent += " · compared with this player’s current runtime";
+      }
+      return result;
     };
 
     controller = createReplayController(bundle, {

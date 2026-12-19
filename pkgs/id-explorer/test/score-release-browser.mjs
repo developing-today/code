@@ -9,6 +9,7 @@ import { build } from "esbuild";
 import { chromium } from "playwright-core";
 import { canonicalRunJson, sha256HexSync } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
 import { launchRelease, revision } from "./score-release-fixture.mjs";
+import { runServices } from "../src/run-evidence.mjs";
 import { origin } from "./launchpad-fixture.mjs";
 
 const game = readFileSync("built/try/player/apps/bricks-web.wasm");
@@ -52,6 +53,13 @@ async function connect(t, mf, account) {
     if (path === "/") return route.fulfill({ contentType: "text/html", body:
       '<meta name="viewport" content="width=device-width,initial-scale=1">' +
       '<link rel="stylesheet" href="/try/player/player.css"><div id="status"></div><details id="scorebook"></details>' });
+    if (path === "/try/player/replays/") return route.fulfill({
+      contentType: "text/html", body: readFileSync("player/replays/index.html"),
+    });
+    if (path === "/try/player/replay-library.mjs" || path === "/try/player/replay-inspect.mjs") {
+      return route.fulfill({ contentType: "text/javascript", body: readFileSync(
+        path.endsWith("library.mjs") ? "src/replay-library.mjs" : "src/run-evidence.mjs") });
+    }
     if (path === "/try/player/apps/bricks-web.wasm") return route.fulfill({ body: game, contentType: "application/wasm" });
     if (/^\/try\/(player|community)\/[a-z0-9./-]+\.(mjs|css)$/.test(path) && !path.includes("..")) {
       const file = /^\/try\/player\/((runtime|renderer|live-session)\.mjs|styles\.css)$/.test(path)
@@ -162,6 +170,40 @@ test("Release oracle: Chromium publishes a real Bricks loss, authenticates both 
       await page.goto(origin + href);
       await page.locator("#replay-verify-status").filter({ hasText: /^Verified/ }).waitFor();
       assert.ok(calls.some(c => c.path === "/try/validators/v1/release/" + revision + "/player/replay-worker.mjs"));
+      // Independently signed copies from a different issuer. This peer is
+      // unreachable to the client and has no key in the hosted registry.
+      const files = [];
+      const store = { get: () => null, transaction: callback => callback(store), put() {} };
+      const issuer = "https://other.invalid";
+      const peer = runServices(store, { put(name, bytes) {
+        files.push({ name: basename(name) + ".json", mimeType: "application/json", buffer: Buffer.from(bytes) });
+      } }, issuer);
+      const pin = (await peer.runKey()).publicKey;
+      const run = await peer.publishRunEvidence({ kind: "run", data: preview });
+      const { resultId, signature, ...result } = offline;
+      Object.assign(result, { issuer, objectId: run.id });
+      const signed = { ...result, resultId: sha256HexSync(canonicalRunJson(result)) };
+      const data = { ...signed, signature: await peer.signRunReceipt(canonicalRunJson(signed)) };
+      await peer.publishRunEvidence({ kind: "receipt", previous: run.id, data });
+      const copies = process.env.ID_REPLAY_BIN
+        ? await (await import("./peer-handoff.mjs")).relayFiles(files, pin, process.env.ID_REPLAY_BIN)
+        : files;
+      await page.goto(origin + "/try/player/replays/");
+      await page.locator("#local summary").tap();
+      await page.locator("#peer-files").setInputFiles(copies.reverse());
+      await page.locator("#pin").fill(registry.keys[0].publicKey);
+      await tap("Open locally");
+      await page.locator("#peer-notice").filter({ hasText: /Could not open/ }).waitFor();
+      await page.locator("#pin").fill(pin);
+      const before = calls.length;
+      await tap("Open locally");
+      await page.locator("#peer-notice").filter({ hasText: /Peer envelopes checked/ }).waitFor();
+      await page.locator("#replay-verify").tap();
+      await page.locator("#replay-verify-status").filter({ hasText: /^Verified/ }).waitFor();
+      assert.match(await page.locator("#check").textContent(), /Peer signature checked · claimed host https:\/\/other.invalid/);
+      assert.match(await page.locator("#check").textContent(), /Computed score 50/);
+      assert.ok(calls.slice(before).every(c => c.method === "GET" && c.path.startsWith("/try/validators/")));
+      console.log("Peer replay checked locally with foreign pin and historical validator");
       assert.deepEqual(errors, []);
       console.log("Release Bricks", digest, "accepted offline and live, 50 points,", live.observation.batches,
         "witness batches, filtered by build and revision, anonymous replay verified");
