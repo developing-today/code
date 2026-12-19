@@ -1,0 +1,76 @@
+# Super on a phone
+
+18 December 2026 · [Epic #27657](https://github.com/developing-today/code/issues/27657) · [Acceptance plan](../../pkgs/id-explorer/super/phone.md) · [Implementation #27933](https://github.com/developing-today/code/pull/27933) · [Play](https://id-launchpad.developing-today.workers.dev/try/super/)
+
+At reception open the gear and turn on **Click or tap to walk**. Try **Wide** to see more of the route around the desk. Tap a cushion, then press **Stand**. To cancel an approach, move the stick or use a direction key. To jump while sprinting, hold Run and slide onto Jump while steering with the other thumb. The Run menu also offers a toggle or automatic running at the edge of the stick.
+
+Walk north to the arcade. A cabinet opens its own game. Use **Options** for supported game settings, replay and offline controls. **×** returns to the same place. The viewport fills even if the browser keeps its system bars. A direct tap on **Full screen** requests native full screen where available. A game opened after an automatic walk may need this extra tap.
+
+## Review record
+
+The [first integrated run](https://github.com/dezren39/fleet/actions/runs/50422615105) and [final run](https://github.com/dezren39/fleet/actions/runs/50422954676) each passed 362 automated checks plus the browser scenarios. The final run exercised the code at [88a24934](https://github.com/developing-today/code/commit/88a249342ed93d9de84c4863ad6b133a5c900b49) merged as [5e496e5b](https://github.com/developing-today/code/commit/5e496e5bca652c3d8869f049d435c4e6b0a9c6fb). Separate these results from the production checks below.
+
+| Case                   | Evidence                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | Limit of the result                                                                                                                                     |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| P1 · #27926            | [Projection checks](../../pkgs/id-explorer/super/camera.test.mjs) cover fixed north, wall constraints, doorway transitions, seated and tube focus, resizing and zoom. Compare [portrait](phone/super-phone-320x568.png) and [landscape](phone/super-phone-740x320.png).                                                                                                                                                                                                                                                                                     | Player visibility takes precedence over a hard wall stop. Reduced motion snaps to the subject.                                                          |
+| P2 · #27927            | [Settings](phone/super-settings.png) and [mirrored large controls](phone/super-phone-390x844.png). [Touch tests](../../pkgs/id-explorer/super/phone-smoke.mjs) check non-overlap and 44 px minimum targets, both hands, saved options, simultaneous pointers, cancellation, pad hiding, sprint modes and reset.                                                                                                                                                                                                                                             | Emulated Chromium at 320, 390 and 740 CSS pixels wide. Physical Android WebView, iOS, assistive technology and gamepad feel still need a hardware pass. |
+| P3 · #27928            | [Walk tests](../../pkgs/id-explorer/super/walk.test.mjs) verify detours, movement trace validation, closing gates, retargeting and one action on arrival. The [phone journey](../../pkgs/id-explorer/super/arcade-phone.mjs) visits a chosen chair and [approaches Bricks](phone/super-arcade-approach.png).                                                                                                                                                                                                                                                | [Bounded local routes](../../pkgs/id-explorer/super/walk.md) may need a waypoint. #27935 tracks longer paths.                                           |
+| P4 · #27929            | Bricks in [portrait](phone/super-bricks-390.png) and [landscape](phone/super-bricks-740.png). The browser starts, pauses, single-steps, rotates and returns to the same coordinates and canvas focus. [Player checks](../../pkgs/id-explorer/player/cabinet-smoke.mjs) enter and leave replay, exercise the isolated offline edition, and remove it. [Direct games](../../pkgs/id-explorer/test/direct-cabinet-smoke.mjs) exercise three sizes each for Wake Rush, Sky Courier and Driftline. Native Rally and Lanterns were exercised separately in Super. | The game keeps its original aspect ratio. This does not certify every game ending or every private save.                                                |
+| P5 · #27930 and #27936 | [Seated pose](phone/super-chair.png), [late join and art](../../pkgs/id-explorer/super/seat-art.test.mjs) and [seat competition](../../pkgs/id-explorer/super/seat-lease.test.mjs). The server checks distance, batches, competing and neighboring claims, release and expiration. A delayed denial cannot cancel a later retry.                                                                                                                                                                                                                            | Competition was tested using worker logic and SQLite. Offline seats are provisional.                                                                    |
+
+## Findings and corrections
+
+- The [first pass](https://github.com/developing-today-forks/fleet/actions/runs/50419798264) clipped the joystick at the bottom of a short portrait frame. [Wake Rush at 320 × 490](phone/cabinet-reach-320.png) now fits both controls (#27944). The impact tests now distinguish falling from sitting out of range.
+- A [later run](https://github.com/developing-today-forks/fleet/actions/runs/50421002176) missed Run on a mirrored layout. Hit tests now go to the button itself, independent of its inner icon. The test repeats the gesture on a fresh page.
+- Route journaling now preserves the new settings and both the standing anchor and seat coordinates. The [allowlist checks](../../pkgs/id-explorer/super/controls.test.mjs) exclude unrelated text (#27943).
+- Cached editions keep offline provenance even when the OS reports an active link. The final run brought the browser online while leaving the fixture server unreachable. It verified a starred event in a second game's replay (#27954). An existing offline collection may need removal and a fresh download.
+- Integrated #27939, #27946 and #27950. Earlier tap preferences and legacy cabinet links are preserved. A failed partial checkout was recovered with a sparse worktree and a fast-forward push (#27957).
+
+These five cases extend the [original review](status.md). Its counts are historical. Global capacity, complete audited replays across the catalog, device coverage and the other partial or open cases still require their own evidence.
+
+## Timing baseline
+
+[Benchmark source](bench/mobile-route.mjs) · [Run 50423743156](https://github.com/dezren39/fleet/actions/runs/50423743156) on 5e496e5b, Node v24.24.0 and a Xeon Platinum 8573C. Each row has 250 samples after 30 warm-ups. Camera values divide 100 calls per sample. Timings are milliseconds, rounded.
+
+| Operation          |    p50 |    p95 |    p99 | Maximum |
+| ------------------ | -----: | -----: | -----: | ------: |
+| Short floor route  |  0.048 |  0.107 |  0.226 |   0.266 |
+| Desk detour        |  0.238 |  0.473 |  0.625 |   0.726 |
+| Reception to Rally |  0.689 |  0.937 |  1.411 |   1.652 |
+| Camera projection  | 0.0004 | 0.0010 | 0.0020 |  0.0024 |
+
+These are synchronous CPU measurements. The route measurement includes planning, basic checks and cancellation. A real phone adds touch handling, rendering, display and potentially transport latency. Profile input to first painted marker on slow devices. For the arcade path above 1 ms p99, cache the parts of the obstacle map that stay fixed and invalidate changed gates only. For ten times the reach, route over doors and lanes and refine one visible section at a time (#27935).
+
+## Reproduce on Fleet
+
+Use Node 24 with Playwright 1.55 Chromium and CHROME_BIN set to the headless shell. Run the timing file at the repository root. Run the following from pkgs/id-explorer in a fresh target with its npm dependencies. Fixtures read the public game binaries. Browser state and the two test accounts in the simulated room stay isolated.
+
+```sh
+node_modules/.bin/esbuild super/marks.mjs --bundle --minify --format=esm --outfile=/tmp/marks.mjs
+node --test super/*.test.mjs test/super*.test.mjs test/cabinet-cache.test.mjs player/run-trail.test.mjs test/replay-cache-ui.test.mjs test/replay-chrome.test.mjs
+node super/phone-smoke.mjs
+node super/smoke.mjs
+node super/online-smoke.mjs
+node player/fixture-midway.mjs
+MIDWAY_STAGE=starter-stage.cabinet node super/arcade-phone.mjs
+MIDWAY_STAGE=starter-stage.cabinet node player/cabinet-smoke.mjs
+node test/direct-cabinet-smoke.mjs
+```
+
+After publication run `node super/release-smoke.mjs` and `node super/cabinets-smoke.mjs --immersive`. The first uses two temporary guests and checks walking after going offline. The second blocks writes, sockets and cross-site traffic. Each player needs a rendered surface or garden plot. Direct titles need a loaded shell with no site navigation. Their actual game controls are tested separately.
+
+## Checking the integrated release
+
+- The [broader Explorer suite](https://github.com/dezren39/fleet/actions/runs/50424816899) on the merge commit passed 570 tests with six skips and no failures. It overlaps the targeted suites, so the counts cannot be added.
+- [Retesting after #27958](https://github.com/developing-today-forks/fleet/actions/runs/50424029824) passed 373 tests and all the phone, cabinet and room scenarios on 6d46f78b. This includes the app services and league checks.
+- [Two isolated Chromium phones](https://github.com/dezren39/fleet/actions/runs/50424785480) used the actual hotel UI, two guest identities, a local Worker and SQLite. Lilac sat first. Fern saw the [occupied notice](phone/super-online-seat-taken.png). After Lilac stood, Fern took the [same cushion](phone/super-online-seat-transfer.png). Only the winning pose reached the observer before release. These are generated identities in the fixture.
+- To reproduce [the additional scenario](bench/two-phones.mjs), use the same Fleet setup in pkgs/id-explorer. The following creates a disposable copy of the browser harness that loads the scenario before the standard guest checks.
+
+```sh
+sed '/^  const a=await joinVisitor/i\  await (await import("../../../doc/super/bench/two-phones.mjs")).phones({joinVisitor,until,capture,count,errors})' super/online-smoke.mjs >super/phone-guests.mjs
+node super/phone-guests.mjs
+```
+
+## Release tracking
+
+[Deployment 50423555505](https://github.com/developing-today/code/actions/runs/50423555505) follows merge 5e496e5b. The public release must serve that revision or a descendant and pass both release probes. Track publication delay in #27967 and cold start latency in #27731. See [the epic](https://github.com/developing-today/code/issues/27657) for the latest production result.
