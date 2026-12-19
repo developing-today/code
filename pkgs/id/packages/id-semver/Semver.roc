@@ -9,6 +9,29 @@ Semver := {}.{
     parse : Str -> Try(Version, [InvalidVersion])
     parse = |text| parse_version(text)
 
+    ## Format a validated Version back into canonical SemVer 2.0.0 text (without build metadata).
+    format : Version -> Str
+    format = |version| {
+        core = Str.join_with([version.major, version.minor, version.patch], ".")
+        if List.is_empty(version.prerelease) {
+            core
+        } else {
+            Str.concat(Str.concat(core, "-"), Str.join_with(version.prerelease, "."))
+        }
+    }
+
+    ## Report whether a parsed version carries prerelease identifiers.
+    is_prerelease : Version -> Bool
+    is_prerelease = |version| !List.is_empty(version.prerelease)
+
+    ## Report whether a parsed version is a stable release (major != 0 and no prerelease).
+    is_stable : Version -> Bool
+    is_stable = |version| version.major != "0" and List.is_empty(version.prerelease)
+
+    ## Report whether two parsed versions share the same major component.
+    same_major : Version, Version -> Bool
+    same_major = |left, right| left.major == right.major
+
     ## Compare fields already validated by parse; no string reparsing.
     ## Use compare for unvalidated version strings.
     compare_parsed : Version, Version -> Precedence
