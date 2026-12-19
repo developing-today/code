@@ -41,6 +41,7 @@ function profile(p,anchor,controls) {
     drunk:Number.isFinite(p.drunk)?Math.max(0,Math.min(1,p.drunk)):0,
     jump:Number.isFinite(p.jump)?Math.max(0,Math.min(128,p.jump)):0
   }
+  result.syncState='live'
   result.face=p.face===-1?-1:1
   result.moving=p.moving===true
   if(result.emote==='sit'){
@@ -713,6 +714,7 @@ export class SuperWorld {
         a.time=now
       } else if(m.phase==='cancel') a.trip=null
       else return reject()
+      p.syncState='live'
       return this.save(ws,a,'trip',{phase:m.phase,x:p.x,y:p.y,trip:a.trip})
     }
     if(m.type!=='pose'||a.trip) return reject()
@@ -723,6 +725,9 @@ export class SuperWorld {
     a.n=result.n
     delete p.seat
     Object.assign(p,profile(m,result,this.controls),{x:result.x,y:result.y})
+    // Only label buffered movement after validating the complete trace.
+    // This hint never grants authority, admission, score eligibility or credit.
+    if(m.catchUp===true&&m.points.length)p.syncState='offline-authored*'
     const refusal=this.claimSeat(ws,p,m,now)
     if(m.emote==='trophy'&&a.user===p.id&&this.scores.has(p.id))p.emote='trophy'
     if(p.game==='rally') {
