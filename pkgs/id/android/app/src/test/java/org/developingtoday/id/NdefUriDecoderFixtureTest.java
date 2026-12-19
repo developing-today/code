@@ -1,6 +1,7 @@
 package org.developingtoday.id;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 import java.util.List;
 
 /** SDK-free fixture oracles for the reader-independent NDEF URI decoder. */
@@ -15,6 +16,7 @@ public final class NdefUriDecoderFixtureTest {
         rejectsNonIdAndMalformedAddresses();
         rejectsOversizedAndMalformedUtf8Payloads();
         previewOmitsExtrasAndBoundsUntrustedText();
+        handlesNullInputsBoundaryLengthsAndEmptyNamespaces();
         System.out.println("PASS: Android NDEF URI fixtures");
     }
 
@@ -35,7 +37,10 @@ public final class NdefUriDecoderFixtureTest {
     private static void rejectsNoRecordAndMultipleRecords() {
         // Oracle: a scan must resolve one record, never an empty or
         // multi-record message whose target is ambiguous.
+        expectRejected(NdefUriDecoder.Rejection.NO_RECORD, NdefUriDecoder.decode(null));
         expectRejected(NdefUriDecoder.Rejection.NO_RECORD, NdefUriDecoder.decode(List.of()));
+        expectRejected(NdefUriDecoder.Rejection.UNSUPPORTED_RECORD,
+                NdefUriDecoder.decode(Collections.singletonList(null)));
         NdefUriDecoder.Record one = uriRecord((byte) 0, bytes("id://example.test/ns/object"));
         NdefUriDecoder.Record two = uriRecord((byte) 0, bytes("id://example.test/ns/other"));
         expectRejected(NdefUriDecoder.Rejection.MULTIPLE_RECORDS,
@@ -71,12 +76,29 @@ public final class NdefUriDecoderFixtureTest {
                 NdefUriDecoder.decode(List.of(uriRecord((byte) 0, bytes("id://example.test")))));
         expectRejected(NdefUriDecoder.Rejection.NOT_ID_URI,
                 NdefUriDecoder.decode(List.of(uriRecord((byte) 0, bytes("id://example.test/")))));
+        expectRejected(NdefUriDecoder.Rejection.NOT_ID_URI,
+                NdefUriDecoder.decode(List.of(uriRecord((byte) 0, bytes("id://example.test/?query=1")))));
+        expectRejected(NdefUriDecoder.Rejection.NOT_ID_URI,
+                NdefUriDecoder.decode(List.of(uriRecord((byte) 0, bytes("id://example.test/#frag")))));
+        expectRejected(NdefUriDecoder.Rejection.NOT_ID_URI,
+                NdefUriDecoder.decode(List.of(uriRecord((byte) 0, bytes("id://?host/ns")))));
+        expectRejected(NdefUriDecoder.Rejection.NOT_ID_URI,
+                NdefUriDecoder.decode(List.of(uriRecord((byte) 0, bytes("id://#host/ns")))));
     }
 
     private static void rejectsOversizedAndMalformedUtf8Payloads() {
         // Oracle: the address limit is measured in UTF-8 bytes, matching the
         // existing ID URI parser's 8 KiB bound; malformed UTF-8 is not replaced.
-        byte[] oversized = bytes("id://example.test/ns/" + "x".repeat(NdefUriDecoder.MAX_ID_URI_BYTES));
+        String prefix = "id://example.test/ns/";
+        String exactUri = prefix + "x".repeat(NdefUriDecoder.MAX_ID_URI_BYTES - prefix.length());
+        NdefUriDecoder.Result exactResult = NdefUriDecoder.decode(
+                List.of(uriRecord((byte) 0, bytes(exactUri))));
+        if (!(exactResult instanceof NdefUriDecoder.Candidate exactCandidate)
+                || !exactCandidate.uriText().equals(exactUri)) {
+            throw new AssertionError("exact MAX_ID_URI_BYTES payload should be accepted: " + exactResult);
+        }
+
+        byte[] oversized = bytes(exactUri + "x");
         expectRejected(NdefUriDecoder.Rejection.TOO_LARGE,
                 NdefUriDecoder.decode(List.of(uriRecord((byte) 0, oversized))));
 
@@ -90,6 +112,9 @@ public final class NdefUriDecoderFixtureTest {
     }
 
     private static void previewOmitsExtrasAndBoundsUntrustedText() {
+        if (!NdefUriDecoder.previewText(null).isEmpty()) {
+            throw new AssertionError("null preview input must return empty string");
+        }
         String plain = "id://example.test/ns/item";
         if (!NdefUriDecoder.previewText(plain).equals(plain)
                 || !NdefUriDecoder.previewText(plain + "?key=hidden#fragment").equals(plain)
@@ -100,6 +125,46 @@ public final class NdefUriDecoderFixtureTest {
         String longText = NdefUriDecoder.previewText(plain + "x".repeat(200));
         if (longText.length() != 161 || !longText.endsWith("\u2026")) {
             throw new AssertionError("oversized preview must end in an ellipsis");
+        }
+    }
+
+    private static void handlesNullInputsBoundaryLengthsAndEmptyNamespaces() {
+        expectRejected(NdefUriDecoder.Rejection.NO_RECORD, NdefUriDecoder.decode(null));
+        expectRejected(
+                NdefUriDecoder.Rejection.EMPTY_PAYLOAD,
+                NdefUriDecoder.decode(List.of(new NdefUriDecoder.Record(
+                        NdefUriDecoder.TNF_WELL_KNOWN, NdefUriDecoder.uriRecordType(), null))));
+        expectRejected(
+                NdefUriDecoder.Rejection.EMPTY_PAYLOAD,
+                NdefUriDecoder.decode(List.of(new NdefUriDecoder.Record(
+                        NdefUriDecoder.TNF_WELL_KNOWN, NdefUriDecoder.uriRecordType(), new byte[] {0}))));
+        expectRejected(
+                NdefUriDecoder.Rejection.NOT_ID_URI,
+                NdefUriDecoder.decode(List.of(uriRecord((byte) 0, bytes("id://example.test//item")))));
+        expectRejected(
+                NdefUriDecoder.Rejection.NOT_ID_URI,
+                NdefUriDecoder.decode(List.of(uriRecord((byte) 0, bytes("id://example.test/ns/has space")))));
+
+        String mixedCase = "ID://Example.Test/ns/CasePreserved";
+        NdefUriDecoder.Result mixed = NdefUriDecoder.decode(List.of(uriRecord((byte) 0, bytes(mixedCase))));
+        if (!(mixed instanceof NdefUriDecoder.Candidate candidate)
+                || !candidate.uriText().equals(mixedCase)) {
+            throw new AssertionError("mixed-case id:// scheme must preserve exact spelling: " + mixed);
+        }
+
+        String prefix = "id://example.test/ns/";
+        int pad = NdefUriDecoder.MAX_ID_URI_BYTES - prefix.length();
+        String exactLimit = prefix + "a".repeat(pad);
+        NdefUriDecoder.Result atLimit = NdefUriDecoder.decode(List.of(uriRecord((byte) 0, bytes(exactLimit))));
+        if (!(atLimit instanceof NdefUriDecoder.Candidate)) {
+            throw new AssertionError("exact MAX_ID_URI_BYTES payload must be accepted: " + atLimit);
+        }
+        expectRejected(
+                NdefUriDecoder.Rejection.TOO_LARGE,
+                NdefUriDecoder.decode(List.of(uriRecord((byte) 0, bytes(exactLimit + "b")))));
+
+        if (!NdefUriDecoder.previewText(null).isEmpty()) {
+            throw new AssertionError("previewText(null) must return empty string");
         }
     }
 
