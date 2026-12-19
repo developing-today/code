@@ -3,6 +3,7 @@ import { path as reachPath, routeReach, serveReach } from "./reach.mjs";
 import { routeHaven, serveHaven } from "./haven.mjs";
 import { progressPath, progressInternal, routeProgress, serveProgress } from "./progress.mjs";
 import { routeSaves, savePath, saveInternal, serveSaves, sweepSaves } from "./save-objects.mjs";
+import { runsInternal, runsPath, routeRuns, serveRuns, sweepRuns } from "./runs.mjs";
 import { sessionPath, saveActor, saveSession } from "./save-session.mjs";
 import { leagueResponse } from "./league.mjs";
 import { gardenResponse, gardenShard } from "./garden.mjs";
@@ -17,8 +18,10 @@ import { pairRelayPath, pairRelayInternal, routePairRelay, servePairRelay } from
 import {
   privateStreamPath,
   privateStreamInternal,
+  privateStreamNotifyInternal,
   routePrivateStream,
   servePrivateStream,
+  deliverPrivateNotice,
   notifyPrivateActors,
 } from "./private-stream.mjs";
 import { hasOverride, withTarget } from "../community/target.mjs";
@@ -56,7 +59,7 @@ export class PublicLaunchpad {
   }
   // Bound write attempts before hashing, storage or remote I/O. An expired
   // window is reusable even after hibernation. Quotas remain provisional.
-  admitGraph(actor: string) {
+  admitGraph(actor: string, max = 30) {
     const sql = this.state.storage.sql;
     sql.exec("CREATE TABLE IF NOT EXISTS graph_limits(actor TEXT PRIMARY KEY, window_start INTEGER, n INTEGER)");
     sql.exec("CREATE INDEX IF NOT EXISTS graph_limits_window ON graph_limits(window_start)");
@@ -66,15 +69,17 @@ export class PublicLaunchpad {
       sql
         .exec(
           `INSERT INTO graph_limits VALUES(?,?,1)
-      ON CONFLICT(actor) DO UPDATE SET n=n+1 WHERE n<30 RETURNING n`,
+      ON CONFLICT(actor) DO UPDATE SET n=n+1 WHERE n<? RETURNING n`,
           actor,
           minute,
+          max,
         )
         .toArray().length === 1
     );
   }
   async alarm() {
     if (await sweepSaves(this.state, this.env.GRAPH_BLOBS)) return;
+    if (await sweepRuns(this.state, this.env.GRAPH_BLOBS)) return;
     await sweepPackages(this.state.storage, this.env.PACKAGES);
   }
   // Only chat accepts hibernating sockets. Existing game actors use
@@ -93,7 +98,8 @@ export class PublicLaunchpad {
     if (path === chatInternal) return serveChat(this.state, this.env.STORE, request);
     if (path === livePath) return serveLive(this, request, this.liveModule);
     if (path === pairRelayInternal) return servePairRelay(this, request);
-    if (path === privateStreamInternal) return servePrivateStream(this.state, this.accounts, request);
+    if (path === privateStreamInternal) return servePrivateStream(this.state, request);
+    if (path === privateStreamNotifyInternal) return deliverPrivateNotice(this.state, request);
     if (path === reachPath) return serveReach(this, this.state, request);
     if (path.startsWith("/internal/drift-haven/")) return serveHaven(this.state, this.env.STORE, request);
     if (path === "/try/haven/api") {
@@ -103,7 +109,8 @@ export class PublicLaunchpad {
       return routeHaven(request, this.env.STORE, actor);
     }
     if (path === "/try/garden/api") return gardenShard(request, this.state.storage, this.accounts, this.gardenModule);
-    const notify = (actorIds: string[], event: unknown) => notifyPrivateActors(this.state, actorIds, event);
+    const notify = (actorIds: string[], event: unknown) =>
+      notifyPrivateActors(this.env.STORE, actorIds, event, (p: Promise<unknown>) => this.state.waitUntil(p));
     if (path === pagesPath)
       return pagesResponse(
         request,
@@ -138,6 +145,15 @@ export class PublicLaunchpad {
     if (path === progressInternal)
       return serveProgress(this.state, this.env.STORE, request, () => this.admitGraph("progress"));
     if (path === progressPath) return routeProgress(request, this.env.STORE, await saveActor(request, this.accounts));
+    if (path === runsInternal) return serveRuns(this.state, this.env, request);
+    if (path === runsPath || path.startsWith(runsPath + "/"))
+      return routeRuns(
+        request,
+        this.env,
+        await this.accounts.actor(request),
+        (id: string, max?: number) => this.admitGraph(id, max),
+        { liveModule: this.liveModule, realmModule: this.realmModule, gardenModule: this.gardenModule },
+      );
     if (path === "/try/player/profile") {
       const actor = await this.accounts.actor(request);
       return Response.json(
@@ -283,9 +299,18 @@ export default {
     if (url.pathname === "/try/sprites/kenney.png") return kenneyThumbnail(request, env);
     // Anonymous reads bypass the global catalog actor.
     if (url.pathname === "/try/graph/api" && request.method === "GET" && !signedIn) return graphResponse(request, env);
+    if (
+      request.method === "GET" &&
+      !signedIn &&
+      (url.pathname === runsPath || url.pathname.startsWith(runsPath + "/")) &&
+      url.searchParams.get("mine") !== "1"
+    )
+      return routeRuns(request, env, null);
     if (url.pathname === "/try/haven/api" && !signedIn) return routeHaven(request, env.STORE, null);
     if (url.pathname === "/try/realms/api" && !signedIn) return routeRealm(request, env.STORE, null);
     if (
+      url.pathname === runsPath ||
+      url.pathname.startsWith(runsPath + "/") ||
       [
         progressPath,
         savePath,
@@ -303,9 +328,12 @@ export default {
       ].includes(url.pathname)
     ) {
       const headers = new Headers();
-      for (const key of ["content-type", "content-length", "cookie", "origin"]) {
+      for (const key of ["content-type", "content-length", "cookie", "origin", "accept"]) {
         const value = request.headers.get(key);
         if (value) headers.set(key, value);
+      }
+      if ((url.pathname === runsPath || url.pathname.startsWith(runsPath + "/")) && request.headers.has("x-id-viewer")) {
+        headers.set("x-id-viewer", request.headers.get("x-id-viewer")!);
       }
       if (url.pathname === "/try/store/api") {
         const auth = request.headers.get("authorization");

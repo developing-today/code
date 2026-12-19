@@ -1,6 +1,5 @@
 // Only entries in the build-time catalog can be loaded. The module path, host
 // services, navigation targets and player IDs are all chosen by this host.
-import { WebWasmApp, encodeKeyEvent, parseTickIntervals, parseView, wantsPlayers } from "./runtime.mjs";
 import { drawLoom, loomGuide } from "./loomdeep.mjs";
 import { midway, gameKey, watchControllers, highlightBoard } from "./midway.mjs";
 import { formInput, toolbarForm } from "./forms.mjs";
@@ -29,6 +28,17 @@ import { makeTiles } from "./tiles.mjs";
 import { connectActivity, decodeActivity } from "./activity.mjs";
 import { installSaves, portable, stageCopy } from "./saves.mjs";
 import { installProgress, progressOwner, deviceOwner } from "./progress.mjs";
+import * as runtimeApi from "./runtime.mjs";
+import * as rendererApi from "./renderer.mjs";
+import * as liveSessionApi from "./live-session.mjs";
+import { WebWasmApp, computeWasmSha256, encodeKeyEvent, parseTickIntervals, parseView, wantsPlayers } from "./runtime.mjs";
+import { RunSession } from "./live-session.mjs";
+import {
+  createLocalRunStore,
+  createRunSyncClient,
+  mountReplayPanel,
+  readRunConsent,
+} from "./replay-viewer.mjs";
 import { renderSurface } from "./renderer.mjs";
 import { createPlayerAudio } from "./audio-bridge.mjs";
 import { createRhythmStudio } from "./club/rhythm.mjs";
@@ -40,6 +50,9 @@ const $ = id => document.getElementById(id);
 // repository-built files shipped in the player, with no user content.
 const edition = typeof MIDWAY_EDITION === "undefined" ? null : MIDWAY_EDITION;
 const queryId = new URL(location.href).searchParams.get("app");
+if (new URL(location.href).searchParams.get("embed") === "cabinet" && typeof document !== "undefined") {
+  document.body.dataset.embed = "cabinet";
+}
 const cabinet = edition && location.pathname === "/try/player/" && /^https?:$/.test(location.protocol);
 const selected = location.hash.slice(1) || (cabinet ? queryId : "");
 const aliases = new Map([["chat","irc"],["forums","phpbb"],["vault","obsidian"]]);
@@ -65,14 +78,14 @@ const classic = classics.get(id);
 const playable = game || classic;
 const motion = playable ? createMotion(id) : null;
 const drawClassic = classic ? atlas(id,input) : null;
-let pair, profile, notebook, notebookSource, progress, checklistFactory;
+let pair, profile, notebook, notebookNodes, notebookSource, progress, checklistFactory;
 let browsing = false, trail;
 function moveGuest(seat,key) {
   app.update(seat,key);
   trail?.accept(key);
 }
 function sendKeys(keys) {
-  if (!keys || pair?.input([...keys])) return;
+  if (replayActive || !keys || pair?.input([...keys])) return;
   update(()=>{
     join();
     for (const key of keys) moveGuest(player,key);
@@ -104,11 +117,286 @@ const seatLimit = id==="territory" ? 8 : 4;
 let cancelHold = () => {};
 let pilot, pilotScreen, arcadeControls, arena, gamepadControls;
 let restoring = false;
+let replayActive = false;
 let intervals = [];
 const seated = new Set();
 const clocks = new Map();
-const alarms = new Map(), deadlines = new Map();
+const alarms = new Map(), deadlines = new Map(), deferredAlarms = new Set();
 const localCaps = new Set(["players","time.tick","layout.self","time.now","schedule.at","schedule.cancel"]);
+
+let runSession = null, runStore = null, runSync = null, replayPanel = null;
+let runAckedSeq = 0, runStartedRemote = false, runSyncPromise = Promise.resolve();
+let suppressAppHook = false, lastOpponentMode, currentWasmBytes = null, currentSeed = 0n;
+let currentBuildSha256 = "unpinned", runBootstrap = [], lastRunOutcome = null, bootedFromSnapshot = false;
+
+function isRunHosted() {
+  return !edition && document.body.hasAttribute("data-launchpad") && !hasOverride(new URL(location.href).searchParams);
+}
+
+function collectRunSettings() {
+  const s = { appVersion: meta?.version ?? "1" };
+  if (table) s.opponent = table.mode();
+  if (id === "pacifism" && arena) {
+    const rec = (() => { try { return app?.records(); } catch { return null; } })();
+    s.walls = rec?.initial?.walls ?? "classic";
+    if (rec?.initial?.curve) s.curve = rec.initial.curve;
+    s.feel = arena.response?.() ?? "linear";
+    s.backdrop = arena.backdrop?.() ?? "grid";
+  }
+  return s;
+}
+
+function activeRunConsent() {
+  if (!isRunHosted()) return { privateArchive: false, publicGraph: false };
+  return replayPanel?.getConsent?.() ?? readRunConsent({ prefix: manualPrefix });
+}
+
+async function persistLocalRun(finalized = false) {
+  if (!runStore || !runSession || pair?.live) return;
+  const bundle = runSession.exportBundle();
+  await runStore.putRun({
+    runId: bundle.header.runId,
+    appId: bundle.header.appId,
+    startedAt: bundle.header.startedAt,
+    updatedAt: Date.now(),
+    offline: bundle.summary.offline,
+    synced: false,
+    verified: false,
+    consent: bundle.header.consent,
+    header: bundle.header,
+    frames: bundle.frames,
+    summary: bundle.summary,
+  }).catch(() => null);
+  if (finalized) void replayPanel?.refreshRunList?.();
+  void replayPanel?.refreshCacheMeter?.();
+}
+
+function flushRunToServer({ keepalive = false } = {}) {
+  if (!runSync || !runSession || pair?.live || !isRunHosted()) return Promise.resolve();
+  const consent = activeRunConsent();
+  if (!consent.privateArchive && !consent.publicGraph) return Promise.resolve();
+  runSyncPromise = runSyncPromise.then(async () => {
+    if (!runSession) return;
+    const bundle = runSession.exportBundle();
+    if (!bundle.frames.length) return;
+    if (!runStartedRemote) {
+      const startRes = await runSync.startRun({ ...bundle.header, consent }, { keepalive });
+      if (!startRes.ok) return;
+      runStartedRemote = true;
+    }
+    const pending = bundle.frames.filter((f) => f.seq > runAckedSeq);
+    if (!pending.length) return;
+    const res = await runSync.flushFrames(bundle.header.runId, pending, { keepalive });
+    if (res.ok) {
+      runAckedSeq = pending.at(-1).seq;
+      if (runSession.lifecycle === "ended" && runStore) {
+        const stored = await runStore.getRun(bundle.header.runId).catch(() => null);
+        if (stored) {
+          stored.synced = true;
+          await runStore.putRun(stored).catch(() => null);
+          void replayPanel?.refreshRunList?.();
+          void replayPanel?.refreshCacheMeter?.();
+        }
+      }
+    }
+  }).catch(() => null);
+  return runSyncPromise;
+}
+
+function startFreshRunSession({ seed = currentSeed, paused: initPaused = false, bootstrap = runBootstrap, payload = undefined } = {}) {
+  if (!meta) return;
+  runAckedSeq = 0;
+  runStartedRemote = false;
+  lastRunOutcome = null;
+  lastOpponentMode = table?.mode();
+  const consent = activeRunConsent();
+  const owner = recoveryOwner && /^u-[a-f0-9]{64}$/.test(recoveryOwner) ? recoveryOwner : "local";
+  runSession = new RunSession({
+    appId: id,
+    appVersion: meta.version,
+    buildSha256: currentBuildSha256,
+    modeRoot: "player",
+    seed,
+    settings: collectRunSettings(),
+    participants: [{ seat: player, playerId: owner }],
+    consent,
+    guest: app,
+  });
+  runSession.start({ paused: initPaused, bootstrap: bootstrap?.length ? bootstrap : undefined, payload });
+  void persistLocalRun(true);
+}
+
+function archiveDetachedSession(prevSession, reason) {
+  if (!prevSession || pair?.live) return;
+  if (prevSession.lifecycle !== "ended") {
+    try { prevSession.end({ reason, seat: player }); } catch {}
+  }
+  const bundle = prevSession.exportBundle();
+  const prevAcked = runAckedSeq;
+  const prevStarted = runStartedRemote;
+  if (runStore && bundle.frames.length) {
+    void runStore.putRun({
+      runId: bundle.header.runId,
+      appId: bundle.header.appId,
+      startedAt: bundle.header.startedAt,
+      updatedAt: Date.now(),
+      offline: bundle.summary.offline,
+      synced: false,
+      verified: false,
+      consent: bundle.header.consent,
+      header: bundle.header,
+      frames: bundle.frames,
+      summary: bundle.summary,
+    }).then(() => {
+      void replayPanel?.refreshRunList?.();
+      void replayPanel?.refreshCacheMeter?.();
+    }).catch(() => null);
+  }
+  if (runSync && isRunHosted() && bundle.frames.length) {
+    const consent = activeRunConsent();
+    if (consent.privateArchive || consent.publicGraph) {
+      runSyncPromise = runSyncPromise.then(async () => {
+        let started = prevStarted;
+        if (!started) {
+          const sr = await runSync.startRun({ ...bundle.header, consent });
+          if (!sr.ok) return;
+          started = true;
+        }
+        const pending = bundle.frames.filter((f) => f.seq > prevAcked);
+        if (!pending.length) return;
+        const fr = await runSync.flushFrames(bundle.header.runId, pending);
+        if (fr.ok && runStore) {
+          const stored = await runStore.getRun(bundle.header.runId).catch(() => null);
+          if (stored) {
+            stored.synced = true;
+            await runStore.putRun(stored).catch(() => null);
+            void replayPanel?.refreshRunList?.();
+            void replayPanel?.refreshCacheMeter?.();
+          }
+        }
+      }).catch(() => null);
+    }
+  }
+}
+
+async function finishAndArchiveRun(reason = "finished", { keepalive = false } = {}) {
+  if (!runSession || pair?.live) return;
+  if (runSession.lifecycle !== "ended") {
+    try { runSession.end({ reason, seat: player }); } catch {}
+  }
+  await persistLocalRun(true);
+  await flushRunToServer({ keepalive });
+}
+
+function instrumentApp(rawApp) {
+  if (!rawApp || rawApp.__idRunInstrumented) return rawApp;
+  const origUpdate = rawApp.update.bind(rawApp);
+  const origUpdateBytes = rawApp.updateBytes.bind(rawApp);
+  const origSendHostEvent = rawApp.sendHostEvent.bind(rawApp);
+  const origReset = rawApp.reset.bind(rawApp);
+
+  const withSuppressedHook = (fn) => {
+    const prevSuppress = suppressAppHook;
+    suppressAppHook = true;
+    try {
+      return fn();
+    } finally {
+      suppressAppHook = prevSuppress;
+    }
+  };
+
+  rawApp.update = (participant, text) => {
+    withSuppressedHook(() => origUpdate(participant, text));
+    if (suppressAppHook || pair?.live) return;
+    if (!runSession) {
+      runBootstrap.push({ seat: participant, text });
+      return;
+    }
+    const isRestartToken =
+      (id === "pacifism" && ["r", "R", "restart", "reset"].includes(text)) ||
+      (id === "asteroids" && text === "restart") ||
+      (id === "shogi" && text === "restart") ||
+      (id === "cloud-cobbler" && text === "reset");
+    if (runSession.lifecycle === "ended") {
+      startFreshRunSession({
+        seed: currentSeed,
+        paused: id === "pacifism",
+        bootstrap: isRestartToken ? [{ seat: participant, text }] : undefined,
+        payload: { continuedAfterEnd: true },
+      });
+      if (!isRestartToken) {
+        runSession.input(text, {
+          seat: participant,
+          actorType: table && participant === 2 && table.mode() !== "shared" ? "ai" : "human",
+          aiMode: table?.mode(),
+          apply: false,
+        });
+      }
+      return;
+    }
+    if (isRestartToken) {
+      runSession.restart({
+        mode: "event",
+        text,
+        paused: awaitingStart,
+        seat: participant,
+        apply: false,
+      });
+    } else {
+      runSession.input(text, {
+        seat: participant,
+        actorType: table && participant === 2 && table.mode() !== "shared" ? "ai" : "human",
+        aiMode: table?.mode(),
+        apply: false,
+      });
+    }
+  };
+
+  rawApp.updateBytes = (participant, bytes) => {
+    withSuppressedHook(() => origUpdateBytes(participant, bytes));
+    if (suppressAppHook || pair?.live) return;
+    const text = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+    if (!runSession) {
+      runBootstrap.push({ seat: participant, text });
+      return;
+    }
+    if (runSession.lifecycle !== "ended") {
+      runSession.input(text, { seat: participant, apply: false });
+    }
+  };
+
+  rawApp.sendHostEvent = (eventObj) => {
+    withSuppressedHook(() => origSendHostEvent(eventObj));
+    if (suppressAppHook || pair?.live) return;
+    if (!runSession) {
+      runBootstrap.push({ hostEvent: eventObj });
+      return;
+    }
+    if (runSession.lifecycle === "ended") return;
+    if (eventObj?.cap === "time.tick") {
+      runSession.tick({
+        interval: eventObj.interval ?? 16,
+        mode: paused ? "next_tick" : "play",
+        now: eventObj.now ?? Date.now(),
+        apply: false,
+      });
+    } else {
+      runSession.hostEvent(eventObj, { apply: false });
+    }
+  };
+
+  rawApp.reset = (nextSeed = 0n) => {
+    withSuppressedHook(() => origReset(nextSeed));
+    currentSeed = BigInt.asUintN(64, BigInt(nextSeed));
+    if (suppressAppHook || pair?.live || !runSession) return;
+    if (runSession.lifecycle !== "ended") {
+      runSession.restart({ seed: currentSeed, mode: "reinit", paused, apply: false });
+    }
+  };
+
+  rawApp.__idRunInstrumented = true;
+  return rawApp;
+}
 // Plain-language names for capabilities a local session cannot provide, so
 // the status line never exposes a raw capability name (e.g. "graph.read")
 // or implies the app's local data is unavailable (#25677).
@@ -220,6 +508,7 @@ function controls(kind) {
   // Loading a checkpoint rebuilds the buttons. Dispose old keyboard
   // listeners and pointer owners before mounting the replacement deck.
   arcadeControls?.destroy();
+  arcadeControls = undefined;
   gamepadControls?.destroy();
   gamepadControls = undefined;
   const keys = pad ? pad.keys.map(([key])=>key) : Object.hasOwn(buttons,id) ? buttons[id] : kind === "screen" ? screenKeys : [];
@@ -243,7 +532,7 @@ function controls(kind) {
     for (const [key, title] of [["c","Pilot"],["v","Palette"]]) {
       const b=document.createElement("button");
       b.textContent=title;
-      b.onclick=()=>update(()=>{if(key==="c")cyclePilot();moveGuest(player,key);},false,false,"settings");
+      b.onclick=()=>{ if (replayActive) return; update(()=>{if(key==="c")cyclePilot();moveGuest(player,key);},false,false,"settings"); };
       $("keys").append(b);
     }
     const file=document.createElement("input");
@@ -256,12 +545,12 @@ function controls(kind) {
     file.onchange=async()=>{
       const selected=file.files[0];
       file.value="";
-      if (!selected) return;
+      if (!selected || replayActive) return;
       const generation=++pilotChoice;
       try {
         if (selected.size>24576) throw Error();
         const raw=await selected.text();
-        if (generation!==pilotChoice || !file.isConnected || restoring) return;
+        if (replayActive || generation!==pilotChoice || !file.isConnected || restoring) return;
         const patch=JSON.parse(raw);
         if (patch.v!=="IDSP1" || Object.hasOwn(patch,"cap")) throw Error();
         update(()=>app.update(player,raw),false,false,"settings");
@@ -298,7 +587,7 @@ function controls(kind) {
       let pausedBefore=false;
       const notify=text=>{ $("hint").textContent=text; };
       const apply=(raw,choice)=>{
-        if (restoring || !choose.isConnected || document.body.dataset.state!=="ready") return false;
+        if (replayActive || restoring || !choose.isConnected || document.body.dataset.state!=="ready") return false;
         update(()=>app.update(player,raw),false,false,"settings");
         const accepted=JSON.parse(app.snapshot()).skin_patch===raw;
         if (accepted && choice) clearSharedPilot();
@@ -355,6 +644,7 @@ function controls(kind) {
     $("command").title = "Enter exactly 12 instructions from F M B G S P C J H ? N O V D";
     $("command").spellcheck = false;
     $("command").setAttribute("aria-label","12 instruction program");
+    document.querySelector(".ld-manual")?.remove();
     $("line").after(loomGuide());
   }
   if (game?.playhouse) {
@@ -362,7 +652,7 @@ function controls(kind) {
       (game.mode==="Solo" ? "." : " and Players to set 1–4 people. Computers fill the remaining seats. B auto is for practice in the terminal.");
   }
   if (classic) {
-    const active=()=>!restoring && !browsing && !document.hidden && document.body.dataset.state==="ready";
+    const active=()=>!replayActive && !restoring && !browsing && !document.hidden && document.body.dataset.state==="ready";
     arcadeControls=installArcade({
       id,pad:$("keys"),surface,encode,response:arena?.response,
       begin(){
@@ -371,12 +661,16 @@ function controls(kind) {
         // pause remains a pause and preserves the single-step controls.
         if (awaitingStart) {
           paused=awaitingStart=false;
+          if (runSession && runSession.lifecycle === "paused" && !pair?.live) {
+            runSession.resume({ seat: player, reason: "begin_input" });
+          }
           syncClocks();
         }
         return !paused;
       },
       active:()=>active() && !paused,
       send(key,repeating) {
+        if (replayActive) return;
         if (id==="pacifism") update(()=>moveGuest(1,key),repeating,true);
         else input(key,repeating);
       },
@@ -398,7 +692,7 @@ function controls(kind) {
       held = edges.held;
       // Remember held buttons while a dialog has focus so closing it cannot
       // replay the action in the underlying game.
-      if (!edges.pressed.length || browsing || restoring || document.hidden ||
+      if (!edges.pressed.length || replayActive || browsing || restoring || document.hidden ||
           !document.hasFocus() || document.body.dataset.state !== "ready" ||
           document.querySelector("dialog[open]") ||
           document.activeElement?.closest("input,textarea,select,[contenteditable=true]")) return;
@@ -417,6 +711,7 @@ function clearTimers() {
   clocks.clear();
   alarms.clear();
   deadlines.clear();
+  deferredAlarms.clear();
 }
 function fail(error) {
   clearTimers();
@@ -425,7 +720,7 @@ function fail(error) {
   $("controls").hidden = $("pause").hidden = $("step").hidden = true;
 }
 function update(fn,timer=false,steering=false,kind="input",interval=0) {
-  if (restoring || document.body.dataset.state !== "ready") return;
+  if (replayActive || restoring || document.body.dataset.state !== "ready") return;
   try {
     fn();
     paint(false,steering);
@@ -437,14 +732,33 @@ function update(fn,timer=false,steering=false,kind="input",interval=0) {
     }
     activity?.save(timer);
     if (!pair?.live) progress?.changed(timer);
+    if (runSession && !pair?.live) {
+      if (table && table.mode() !== lastOpponentMode && runSession.lifecycle !== "ended") {
+        lastOpponentMode = table.mode();
+        runSession.setting({ opponent: lastOpponentMode }, { delta: { opponent: lastOpponentMode }, merge: true, seat: player, apply: false });
+      }
+      const rec = (() => { try { return app.records(); } catch { return null; } })();
+      const outcome = rec?.app_result?.outcome && rec.app_result.outcome !== "in_progress"
+        ? rec.app_result.outcome
+        : (rec?.phase === "lost" || rec?.phase === "won" || rec?.phase === "complete") ? rec.phase : null;
+      if (outcome && outcome !== lastRunOutcome) {
+        lastRunOutcome = outcome;
+        if (runSession.lifecycle !== "ended") {
+          void finishAndArchiveRun(String(outcome));
+        }
+      } else if (!timer) {
+        void persistLocalRun(false);
+      }
+    }
   } catch (error) { fail(error); }
 }
 async function newPacifismRun(event) {
-  if (locked || restoring || pair?.live || document.body.dataset.state!=="ready") return;
+  if (replayActive || locked || restoring || pair?.live || document.body.dataset.state!=="ready") return;
   cancelHold();
   restoring=true;
   syncClocks();
   try {
+    await finishAndArchiveRun("new_run");
     if (progress && !await progress.preserveBeforeNewRun(!awaitingStart)) {
       if (!locked) $("status").textContent="Could not keep the current run. Your game is unchanged.";
       return;
@@ -455,11 +769,21 @@ async function newPacifismRun(event) {
   }
   if (locked || pair?.live) return;
   paused=awaitingStart=true;
-  update(()=>app.update(1,event),false,false,"restart");
+  suppressAppHook = true;
+  try {
+    app.update(1, event);
+    startFreshRunSession({ seed: currentSeed, paused: true, bootstrap: [{ seat: 1, text: event }] });
+  } finally {
+    suppressAppHook = false;
+  }
+  paint();
+  trail?.frame("restart", 0);
+  syncClocks();
+  void persistLocalRun(false);
   surface.focus({preventScroll:true});
 }
 function input(text,repeating=false) {
-  if (typeof text !== "string" || pair?.input(text) || table?.busy()) return;
+  if (replayActive || typeof text !== "string" || pair?.input(text) || table?.busy()) return;
   playerAudio?.onInput(text, {
     isCalculator: calculators.has(id),
     isNote: id === "obsidian" || id === "notebook" || id === "checklist",
@@ -512,20 +836,52 @@ function join() {
     seated.add(player);
   }
 }
-function tick(ms,manual=false) {
-  if (pair?.tick(ms)) return;
+function tick(ms, modeOrManual = "play") {
+  const manual = modeOrManual === true || modeOrManual === "next_tick";
+  const tickMode = manual ? "next_tick" : "play";
+  if (replayActive || pair?.tick(ms)) return;
   update(()=>{
-    if (pilot) for (const key of pilot.sample()) moveGuest(player,key);
-    app.sendHostEvent({cap:"time.tick",interval:ms,now:Date.now()});
-  },true,false,manual?"nextTick":"tick",ms);
+    const preInputs = [];
+    suppressAppHook = true;
+    try {
+      const now = runSession ? Math.max(runSession.lastAtMs, Date.now()) : Date.now();
+      if (runSession && runSession.lifecycle !== "ended") {
+        if (tickMode === "next_tick") {
+          awaitingStart = false;
+          paused = true;
+          if (runSession.lifecycle === "playing") runSession.pause({ seat: player, reason: "step_sync", nowMs: now });
+        } else if (runSession.lifecycle === "paused") {
+          runSession.resume({ seat: player, reason: "clock_sync", nowMs: now });
+        }
+      }
+      if (pilot) {
+        for (const key of pilot.sample()) {
+          moveGuest(player, key);
+          preInputs.push({ seat: player, text: key });
+        }
+      }
+      app.sendHostEvent({ cap: "time.tick", interval: ms, now });
+      if (runSession && runSession.lifecycle !== "ended") {
+        runSession.tick({
+          interval: ms,
+          mode: tickMode,
+          now,
+          preInputs: preInputs.length ? preInputs : undefined,
+          apply: false,
+        });
+      }
+    } finally {
+      suppressAppHook = false;
+    }
+  }, true, false, manual ? "nextTick" : "tick", ms);
 }
 // One visible turn per timer lets players watch each opponent. Resume
 // from guest records after a load, tab switch, or return from the shelf.
 function syncComputer() {
   clearTimeout(cpuTimer);
-  if (!game?.playhouse || pair?.live || restoring || browsing || document.hidden || !app.records().cpu) return;
+  if (!game?.playhouse || pair?.live || restoring || replayActive || browsing || document.hidden || !app.records().cpu) return;
   cpuTimer=setTimeout(()=>{
-    if (document.hidden || browsing || !app.records().cpu) return;
+    if (document.hidden || browsing || replayActive || !app.records().cpu) return;
     const before=app.snapshot();
     input("c");
     if (app.snapshot()===before) {
@@ -541,11 +897,11 @@ function syncClocks() {
   if (id === "loomdeep" && !intervals.length) paused = false;
   $("pause").hidden = $("step").hidden = intervals.length === 0;
   $("pause").textContent = paused ? (awaitingStart?"Start":"Resume") : "Pause";
-  motion?.pause(paused || browsing || restoring || document.hidden);
-  playerAudio?.syncPaused(paused || browsing || restoring || document.hidden || Boolean(pair?.guest));
-  rhythmView?.syncPaused(paused || browsing || restoring || document.hidden || Boolean(pair?.guest));
-  trail?.clock(paused || browsing || restoring || document.hidden,awaitingStart);
-  const wanted = paused || browsing || restoring || document.hidden || pair?.guest ? [] : intervals;
+  motion?.pause(paused || browsing || restoring || replayActive || document.hidden);
+  playerAudio?.syncPaused(paused || browsing || restoring || replayActive || document.hidden || Boolean(pair?.guest));
+  rhythmView?.syncPaused(paused || browsing || restoring || replayActive || document.hidden || Boolean(pair?.guest));
+  trail?.clock(paused || browsing || restoring || replayActive || document.hidden, awaitingStart);
+  const wanted = paused || browsing || restoring || replayActive || document.hidden || pair?.guest ? [] : intervals;
   for (const [ms,handle] of clocks) {
     if (!wanted.includes(ms)) {
       clearInterval(handle);
@@ -553,15 +909,20 @@ function syncClocks() {
     }
   }
   for (const ms of wanted) {
-    if (!clocks.has(ms)) clocks.set(ms,setInterval(()=>tick(ms),Math.max(16,Math.min(ms,2147483647))));
+    if (!clocks.has(ms)) clocks.set(ms,setInterval(()=>tick(ms, "play"),Math.max(16,Math.min(ms,2147483647))));
   }
 }
 function schedule(id,at) {
+  deferredAlarms.delete(id);
   deadlines.set(id,at);
   clearTimeout(alarms.get(id));
   alarms.set(id,setTimeout(()=>{
     if (Date.now() < at) return schedule(id,at);
     alarms.delete(id);
+    if (replayActive) {
+      deferredAlarms.add(id);
+      return;
+    }
     deadlines.delete(id);
     playerAudio?.onAlarm(id);
     update(()=>app.sendHostEvent({cap:"schedule",event:"fired",id}),false,false,"alarm");
@@ -699,9 +1060,14 @@ function socialControls() {
   }
 }
 function paint(preserve = false, steering = false) {
+  if (replayActive) return surface.dataset.kind || "text";
   trail?.sourceChanged(app);
   settle();
   if (notebook) {
+    if (notebookNodes?.length && notebookNodes.some((n) => !surface.contains(n))) {
+      surface.classList.add("nb-surface");
+      surface.replaceChildren(...notebookNodes);
+    }
     if (!preserve) {
       notebook.refresh();
       if (notebookSource) notebook.reopen(notebookSource);
@@ -981,6 +1347,7 @@ function gameShelf(instantiate) {
   $("manage-slots").hidden = false;
   const forget = $("forget-slot");
   forget.onclick = ()=>{
+    if (replayActive) return;
     if (!confirm("Remove checkpoint "+slot.value+"? Your open game will stay here.")) return;
     try {
       bank.forget(slot.value);
@@ -1002,7 +1369,7 @@ function gameShelf(instantiate) {
   window.addEventListener("id-saves-restored",e=>{ if (e.detail?.kind==="app" && !slot.disabled) refresh(); });
   refresh();
   async function checkpoint(writing) {
-    if (pair?.live) return;
+    if (replayActive || pair?.live) return;
     cancelHold();
     slot.disabled = save.disabled = load.disabled = forget.disabled = true;
     const name = slot.value;
@@ -1019,9 +1386,10 @@ function gameShelf(instantiate) {
         syncClocks();
         const restored = await bank.load(name,instantiate);
         const previous = app, wasPaused = paused, order=scorebook.seats();
+        const prevSession = runSession;
         try {
           motion?.reset();
-          app = restored.app;
+          app = instrumentApp(restored.app);
           scorebook.restoreSeats(restored.order);
           paused = parseTickIntervals(app.wants()).length > 0;
           paint();
@@ -1032,6 +1400,10 @@ function gameShelf(instantiate) {
           paint();
           throw error;
         }
+        archiveDetachedSession(prevSession, "checkpoint_load");
+        runSession = null;
+        runBootstrap = [];
+        startFreshRunSession({ seed: currentSeed, paused, bootstrap: [], payload: { restoredSlot: name, restoredFromSnapshot: true } });
         if ($("deal-url").value) {
           $("deal").hidden = !restored.seed;
           if (restored.seed) {
@@ -1102,6 +1474,7 @@ function localProgress(instantiate) {
 
   const validSeat = n=>Number.isInteger(n) && n >= 1 && n <= seatLimit;
   async function checkpoint(writing) {
+    if (replayActive || pair?.live) return;
     busy(true);
     try {
       if (notebook && (notebook.busy() || (writing ? !await notebook.prepare() : !notebook.canReplace()))) {
@@ -1148,26 +1521,41 @@ function localProgress(instantiate) {
       } else {
         if (!unchanged() || !unchangedDraft()) return;
         const previous = {app,player,paused,awaitingStart,seats:[...seated],opponent:table?.mode()};
+        const prevSession = runSession;
         try {
+          runSession = null;
+          runBootstrap = [];
           table?.restoreMode(value.opponent);
           awaitingStart=false;
-          app = candidate;
+          app = instrumentApp(candidate);
           seated.clear();
           for (player of value.seats) join();
           player = value.player;
           paused = parseTickIntervals(app.wants()).length > 0;
-          controls(paint());
+          if (game) paint();
+          else controls(paint());
+          archiveDetachedSession(prevSession, "progress_restore");
+          startFreshRunSession({
+            seed: currentSeed,
+            paused,
+            bootstrap: runBootstrap,
+            payload: { restoredLocalProgress: true, restoredFromSnapshot: true },
+          });
+          runBootstrap = [];
           $("seat").value = String(player);
           activity?.save();
           notebook?.saved();
           progress?.manual();
           notice.textContent = paused ? "Progress restored. Tap Resume to continue." : "Progress restored.";
         } catch (error) {
+          runSession = prevSession;
+          runBootstrap = [];
           table?.restoreMode(previous.opponent);
           ({app,player,paused,awaitingStart} = previous);
           seated.clear();
           for (const seat of previous.seats) seated.add(seat);
-          controls(paint());
+          if (game) paint();
+          else controls(paint());
           throw error;
         }
       }
@@ -1182,6 +1570,7 @@ function localProgress(instantiate) {
   save.onclick = ()=>checkpoint(true);
   load.onclick = ()=>checkpoint(false);
   forget.onclick = async ()=>{
+    if (replayActive) return;
     busy(true);
     try {
       await exclusive(()=>{
@@ -1298,7 +1687,7 @@ async function enableRecovery(instantiate,challenge) {
     scope=Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,"0")).join("");
   }
   if (challenge) scope+=".deal-"+challenge;
-  const active=()=>!locked && !pair?.live;
+  const active=()=>!replayActive && !locked && !pair?.live;
   const forgetDrafts=()=>id==="obsidian" ? forgetVaultDrafts(scope) :
     id==="checklist" ? forgetTaskDrafts(scope) : true;
   async function install(data,stillCurrent,initial) {
@@ -1319,13 +1708,16 @@ async function enableRecovery(instantiate,challenge) {
     if (!stillCurrent() || !active() || notebook?.busy()) throw new Error("This session changed.");
     const old={app,player,seats:[...seated],order:scorebook?.seats(),opponent:table?.mode(),
       alarms:[...deadlines],paused,awaitingStart,lastCalculation};
+    const prevSession = runSession;
+    const prevBooted = bootedFromSnapshot;
     const apply=(model,saved)=>{
       cancelHold();
       clearTimers();
       motion?.reset();
       table?.restoreMode(saved.opponent);
       scorebook?.restoreSeats(saved.order);
-      app=model;
+      app=instrumentApp(model);
+      if (initial) runBootstrap = [];
       seated.clear();
       for (const n of saved.seats) seated.add(n);
       player=saved.player;
@@ -1338,8 +1730,19 @@ async function enableRecovery(instantiate,challenge) {
       notebookSource=recovered;
       awaitingStart=false;
       paused=parseTickIntervals(app.wants()).length>0;
+      if (initial && (!calculators.has(id) || Boolean(command))) {
+        bootedFromSnapshot = true;
+      }
       if (!initial) {
-        controls(paint());
+        archiveDetachedSession(prevSession, "activity_restore");
+        startFreshRunSession({
+          seed: currentSeed,
+          paused,
+          bootstrap: [],
+          payload: { restoredActivity: true, restoredFromSnapshot: true },
+        });
+        if (game) paint();
+        else controls(paint());
         $("command").value="";
         progress?.manual();
       }
@@ -1349,10 +1752,14 @@ async function enableRecovery(instantiate,challenge) {
         $("deal-url").value=link.href;
       }
     } catch (error) {
+      bootedFromSnapshot = prevBooted;
       notebookSource=undefined;
       apply(old.app,old);
       ({paused,awaitingStart,lastCalculation}=old);
-      if (!initial) controls(paint());
+      if (!initial) {
+        if (game) paint();
+        else controls(paint());
+      }
       throw error;
     }
   }
@@ -1385,7 +1792,7 @@ function progressHost(instantiate) {
       };
     },
     async replace(value,unchanged) {
-      if (restoring || pair?.live || notebook?.busy() || (notebook && !notebook.canReplace())) throw Error();
+      if (replayActive || restoring || pair?.live || notebook?.busy() || (notebook && !notebook.canReplace())) throw Error();
       if (session) return activity.replace(value.state,unchanged);
       const revision = notebook?.revision();
       cancelHold();
@@ -1396,11 +1803,13 @@ function progressHost(instantiate) {
         if (!unchanged() || pair?.live || notebook?.busy() || notebook?.revision() !== revision) throw Error();
         const previous = {app,player,paused,awaitingStart,seats:[...seated],
           opponent:table?.mode(),order:scorebook?.seats()};
+        const prevSession = runSession;
         function adopt(next) {
           motion?.reset();
           table?.restoreMode(next.opponent);
           scorebook?.restoreSeats(next.order);
           ({app,player,paused,awaitingStart} = next);
+          app = instrumentApp(app);
           seated.clear();
           for (const seat of next.seats) seated.add(seat);
           if (game) paint();
@@ -1413,6 +1822,15 @@ function progressHost(instantiate) {
           adopt(previous);
           throw error;
         }
+        archiveDetachedSession(prevSession, "cloud_restore");
+        runSession = null;
+        runBootstrap = [];
+        startFreshRunSession({
+          seed: currentSeed,
+          paused,
+          bootstrap: [],
+          payload: { restoredCloudProgress: true, restoredFromSnapshot: true },
+        });
         if (game && $("deal-url").value) {
           $("deal").hidden = !value.seed;
           if (value.seed) {
@@ -1439,8 +1857,8 @@ function checklistHost() {
   return {
     instantiate:checklistFactory,meta,player,
     commit(candidate) {
-      if (restoring || original !== app) throw Error("The list changed. Review the import again.");
-      app = candidate;
+      if (replayActive || restoring || original !== app) throw Error("The list changed. Review the import again.");
+      app = instrumentApp(candidate);
       try { paint(); }
       catch (error) { app = original; paint(); throw error; }
       activity?.save();
@@ -1494,8 +1912,17 @@ async function start() {
     if (!response.ok) throw new Error("Could not load the app.");
     bytes = await response.arrayBuffer();
   }
-  const instantiate = () => WebWasmApp.instantiate(bytes,seed);
-  app = await instantiate();
+  if (!edition && !document.querySelector('link[href="./replay.css"]')) {
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = "./replay.css";
+    document.head.append(link);
+  }
+  const instantiate = (customSeed = seed) => WebWasmApp.instantiate(bytes, customSeed);
+  currentWasmBytes = bytes;
+  currentSeed = BigInt.asUintN(64, seed);
+  currentBuildSha256 = (await computeWasmSha256(bytes)) ?? "unpinned";
+  app = instrumentApp(await instantiate(seed));
   await chooseStorage();
   if (id==="pacifism") {
     arena=installPacifism({
@@ -1525,12 +1952,24 @@ async function start() {
       current:()=>app, instantiate,
       showDraft() { $("records").textContent=JSON.stringify({status:"Draft · Run all for results."}); },
       replace(candidate) {
+        if (replayActive) throw new Error("Exit Replay Mode before replacing the notebook.");
         $("records").textContent=candidate.recordsRaw();
-        app=candidate;
+        const prevSession = runSession;
+        app=instrumentApp(candidate);
+        archiveDetachedSession(prevSession, "notebook_replace");
+        runSession = null;
+        runBootstrap = [];
+        startFreshRunSession({
+          seed: currentSeed,
+          paused,
+          bootstrap: [],
+          payload: { restoredFromSnapshot: true, notebookReplace: true },
+        });
         activity?.save();
         progress?.changed();
       },
     });
+    notebookNodes = [...surface.childNodes];
   }
   if (boardGames.has(id)) {
     document.body.dataset.table=id;
@@ -1553,10 +1992,21 @@ async function start() {
       storage:manualStorage, saved:()=>progress?.checkpoint(),
       current:()=>app, instantiate,
       replace(candidate) {
+        if (replayActive) throw Error("Exit replay before loading a save.");
         const previous = app;
-        app = candidate;
+        const prevSession = runSession;
+        app = instrumentApp(candidate);
         try { paint(); }
         catch (error) { app = previous; paint(true); throw error; }
+        archiveDetachedSession(prevSession, "save_import");
+        runSession = null;
+        runBootstrap = [];
+        startFreshRunSession({
+          seed: currentSeed,
+          paused,
+          bootstrap: [],
+          payload: { restoredSaveFile: true, restoredFromSnapshot: true },
+        });
         $("command").value = "";
         activity?.save();
         progress?.manual();
@@ -1573,8 +2023,57 @@ async function start() {
   $("restart").textContent = playable ? "Restart" : "Start over";
   $("restart").disabled = false;
   $("restart").onclick = async ()=>{
-    if (pair?.restart() || notebook?.busy()) return;
+    if (replayActive || pair?.restart() || notebook?.busy() || restoring) return;
+    if (playable && !arena && !portable.has(id) && !trail?.recording) {
+      cancelHold();
+      restoring = true;
+      syncClocks();
+      try {
+        const prevRunId = runSession?.runId;
+        if (progress && !await progress.preserveBeforeNewRun(!awaitingStart)) {
+          if (!locked) $("status").textContent = "Could not keep the current run. Your game is unchanged.";
+          return;
+        }
+        if (activity && !await activity.forget()) {
+          if (!locked) $("status").textContent = "Another tab changed this save. Your game is unchanged.";
+          return;
+        }
+        await finishAndArchiveRun("restart");
+        runSession = null;
+        runBootstrap = [];
+        const nextSeed = challenge && /^\d{1,16}$/.test(challenge) ? BigInt(challenge) : BigInt(Date.now());
+        currentSeed = BigInt.asUintN(64, nextSeed);
+        const fresh = instrumentApp(await instantiate(nextSeed));
+        motion?.reset();
+        table?.restoreMode("shared");
+        app = fresh;
+        seated.clear();
+        join();
+        const freshIntervals = parseTickIntervals(app.wants());
+        awaitingStart = paused = Boolean(classic && id !== "asteroids" && freshIntervals.length > 0);
+        startFreshRunSession({
+          seed: currentSeed,
+          paused,
+          bootstrap: runBootstrap,
+          payload: prevRunId ? { restartedFromRunId: prevRunId } : undefined,
+        });
+        runBootstrap = [];
+        if (!challenge && !$("deal").hidden && $("deal-url").value) {
+          const link = new URL($("deal-url").value);
+          link.searchParams.set("seed", String(currentSeed));
+          $("deal-url").value = link.href;
+          $("deal-copy").textContent = "Copy link";
+        }
+        paint();
+        surface.focus({ preventScroll: true });
+      } finally {
+        restoring = false;
+        syncClocks();
+      }
+      return;
+    }
     if (!activity || activity.reset()) {
+      await finishAndArchiveRun("reset", { keepalive: true });
       await progress?.forget();
       notebook?.discard();
       trail?.restart();
@@ -1624,6 +2123,7 @@ async function start() {
         }
       };
       $("redeal").onclick=async()=>{
+        if (replayActive) return;
         if (!challenge && activity && !activity.reset()) return;
         if (!challenge) await progress?.forget();
         trail?.restart();
@@ -1660,8 +2160,9 @@ async function start() {
   if (id==="asteroids") {
     pilot=installFlight({
       surface,pad:$("keys"),pause:$("pause"),
-      running:()=>!paused && !browsing && !restoring && document.body.dataset.state==="ready",
+      running:()=>!replayActive && !paused && !browsing && !restoring && document.body.dataset.state==="ready",
       send:key=>{
+        if (replayActive) return;
         if (key==="restart") paused=awaitingStart=false;
         input(key);
       },
@@ -1669,7 +2170,7 @@ async function start() {
     cancelHold=pilot.cancel;
   } else if (game) {
     cancelHold = installHold($("keys"),id,input,()=>
-      !paused && !restoring && !browsing && document.body.dataset.state === "ready");
+      !replayActive && !paused && !restoring && !browsing && document.body.dataset.state === "ready");
   }
   if (arena) {
     $("restart").textContent="New run";
@@ -1725,6 +2226,67 @@ async function start() {
        replay ? "Starting link · Save manually" : challenge && !$("deal").hidden && String(seed)===challenge ? "Fixed deal" : "",notes].filter(Boolean).join(" · ")
     : notebook ? "Notes and calculations · Runs Roclet locally, without a Python kernel." : notes;
   if (cabinet) $("status").textContent="* Offline · Temporary game · "+$("status").textContent;
+  startFreshRunSession({
+    seed: currentSeed,
+    paused,
+    bootstrap: runBootstrap,
+    payload: bootedFromSnapshot ? { restoredActivity: true, restoredFromSnapshot: true } : undefined,
+  });
+  runBootstrap = [];
+  runStore = createLocalRunStore();
+  runSync = createRunSyncClient({
+    enabled: () => isRunHosted(),
+    ownerId: () => (recoveryOwner && /^u-[a-f0-9]{64}$/.test(recoveryOwner) ? recoveryOwner : null),
+  });
+  replayPanel = mountReplayPanel({
+    doc: document,
+    controlsRoot: $("controls"),
+    surface,
+    bannerParent: surface.parentElement,
+    appId: id,
+    title: meta.title,
+    deps: { ...runtimeApi, ...rendererApi, ...liveSessionApi },
+    runStore,
+    syncClient: runSync,
+    consentPrefix: manualPrefix,
+    hosted: isRunHosted(),
+    canSync: () => isRunHosted() && Boolean(recoveryOwner && /^u-[a-f0-9]{64}$/.test(recoveryOwner)),
+    getActiveBundle: () => runSession?.exportBundle() ?? null,
+    getCreateGuest: (header) => (currentWasmBytes && header?.appId === id ? (s) => WebWasmApp.instantiate(currentWasmBytes, s) : null),
+    getExpectedBuildSha256: (header) => (header?.appId === id ? currentBuildSha256 : null),
+    onBeforeClearCache: () => activity?.prepareClearCache?.(),
+    onAfterClearCache: ({ activityCleared }) => activity?.clearCacheSync?.(activityCleared),
+    onReplayModeChange(active) {
+      replayActive = active;
+      cancelHold();
+      syncClocks();
+      if (!active && app && !locked && document.body.dataset.state === "ready") {
+        paint(true);
+        const pendingAlarms = [...deferredAlarms];
+        deferredAlarms.clear();
+        for (const alarmId of pendingAlarms) {
+          if (deadlines.has(alarmId)) schedule(alarmId, deadlines.get(alarmId));
+        }
+      }
+    },
+    onRenderReplayView(state) {
+      if (!replayActive || !state.view) return;
+      renderSurface(surface, parseView(state.view), { preserveFormState: false });
+    },
+  });
+  const replayParam = !edition ? new URL(location.href).searchParams.get("replay") : null;
+  if (replayParam && /^[a-zA-Z0-9_-]{8,128}$/.test(replayParam)) {
+    void (async () => {
+      try {
+        const local = await runStore.getRun(replayParam);
+        if (local) return await replayPanel.openBundle({ format: local.format || "id.run/v1", header: local.header, frames: local.frames, summary: local.summary });
+        if (isRunHosted()) {
+          const remote = await runSync.fetchRun(replayParam);
+          await replayPanel.openBundle(remote);
+        }
+      } catch {}
+    })();
+  }
   document.body.dataset.state = "ready";
   if (playable) {
     trail=mountTrail({
@@ -1740,8 +2302,8 @@ async function start() {
           return current;
         },
       }:null,
-      source:()=>({app,seat:player,paused:paused || browsing || restoring || document.hidden,awaitingStart,
-        available:!locked && !pair?.live && document.body.dataset.state==="ready"}),
+      source:()=>({app,seat:player,paused:paused || browsing || restoring || replayActive || document.hidden,awaitingStart,
+        available:!replayActive && !locked && !pair?.live && document.body.dataset.state==="ready"}),
       suspend(on) {
         cancelHold();
         browsing=on;
@@ -1781,10 +2343,17 @@ async function start() {
   }
   if (!document.querySelector("[data-public-room][data-primary]")) surface.focus({preventScroll:true});
 }
-$("seat").onchange = () => update(()=>{cancelHold(); player = Number($("seat").value);join();},false,false,"seat");
-$("leave").onclick = () => update(()=>{cancelHold(); if (seated.delete(player)) presence("left");},false,false,"seat");
+$("seat").onchange = () => {
+  if (replayActive) { $("seat").value = String(player); return; }
+  update(()=>{cancelHold(); player = Number($("seat").value);join();},false,false,"seat");
+};
+$("leave").onclick = () => {
+  if (replayActive) return;
+  update(()=>{cancelHold(); if (seated.delete(player)) presence("left");},false,false,"seat");
+};
 $("line").onsubmit = e=>{
   e.preventDefault();
+  if (replayActive) return;
   const text = $("command").value;
   if (id === "jira" && /^create\s+\S/i.test(text)) {
     const issues = app.records().issues;
@@ -1794,16 +2363,27 @@ $("line").onsubmit = e=>{
   $("command").select();
 };
 $("pause").onclick = () => {
+  if (replayActive) return;
   cancelHold();
   awaitingStart=false;
   paused = !paused;
+  if (runSession && runSession.lifecycle !== "ended" && !pair?.live) {
+    if (paused && runSession.lifecycle === "playing") runSession.pause({ seat: player });
+    else if (!paused && runSession.lifecycle === "paused") runSession.resume({ seat: player });
+    void persistLocalRun(false);
+  }
   syncClocks();
   activity?.flush();
   if (pilot || classic) surface.focus({preventScroll:true});
 };
-$("step").onclick = () => intervals.forEach(ms=>tick(ms,true));
+$("step").onclick = () => {
+  if (replayActive) return;
+  paused = true;
+  awaitingStart = false;
+  intervals.forEach((ms) => tick(ms, "next_tick"));
+};
 surface.onkeydown = e=>{
-  if (pilot || e.defaultPrevented) return; // A held-key controller handled this press.
+  if (replayActive || pilot || e.defaultPrevented) return; // A held-key controller handled this press.
   if (e.target !== surface || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.key === "Tab") return;
   // The vault interprets unstructured key input as a replacement note.
   if (notebook || id==="obsidian" || e.key==="Shift" || game && !gameKey(e.key)) return;
@@ -1822,10 +2402,19 @@ window.addEventListener("resize",()=>{
   });
 });
 document.addEventListener("visibilitychange",()=>{
-  if (document.hidden) activity?.flush();
+  if (document.hidden) {
+    activity?.flush();
+    void persistLocalRun(false);
+    void flushRunToServer({ keepalive: true });
+  }
   if (!locked && app && document.body.dataset.state === "ready") syncClocks();
 });
-window.addEventListener("pagehide",e=>{ activity?.flush(); if (!e.persisted) { playerAudio?.destroy(); table?.cancel(); clearTimers(); } });
+window.addEventListener("pagehide",e=>{
+  activity?.flush();
+  void persistLocalRun(false);
+  void flushRunToServer({ keepalive: true });
+  if (!e.persisted) { playerAudio?.destroy(); table?.cancel(); clearTimers(); }
+});
 for (const tabBtn of document.querySelectorAll("#session-tabs button[data-session-tab]")) {
   tabBtn.onclick = () => {
     const mode = tabBtn.dataset.sessionTab;
