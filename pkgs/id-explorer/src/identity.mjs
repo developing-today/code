@@ -1,5 +1,6 @@
 import { LinkedIDs } from "./linked-ids.mjs";
 import { GoogleSignInError, validClientId, verifyGoogle } from "./google.mjs";
+import { BoundedBodyError, readBoundedJson } from "./bounded-body.mjs";
 import {
   generateRegistrationOptions, verifyRegistrationResponse,
   generateAuthenticationOptions, verifyAuthenticationResponse,
@@ -38,8 +39,15 @@ export class PublisherAccounts {
     this.sql(`CREATE TABLE IF NOT EXISTS android_id_links (
       ticket TEXT PRIMARY KEY, code TEXT, expires INTEGER, app_hash TEXT, app_id TEXT,
       device TEXT, browser_hash TEXT, browser_id TEXT, challenge TEXT)`);
-    for (const table of ["login_nonce","web_sessions","android_grants","android_id_links"]) {
+    this.sql("CREATE TABLE IF NOT EXISTS auth_buckets (bucket TEXT PRIMARY KEY, count INTEGER NOT NULL, expires INTEGER NOT NULL)");
+    for (const table of ["login_nonce","web_sessions","android_grants","android_id_links","auth_buckets"]) {
       this.sql("CREATE INDEX IF NOT EXISTS "+table+"_expiry ON "+table+"(expires)");
+    }
+  }
+  capSessions(publisher, max = 16) {
+    const rows = this.sql("SELECT hash FROM web_sessions WHERE publisher=? ORDER BY expires DESC", publisher);
+    for (const stale of rows.slice(max - 1)) {
+      this.sql("DELETE FROM web_sessions WHERE hash=?", stale.hash);
     }
   }
   async session(request) {
@@ -61,21 +69,44 @@ export class PublisherAccounts {
       WHERE s.hash=? AND s.expires>?`,hash,Date.now())[0];
     return row ? {id:row.id,root:row.root,sessionHash:hash,expires:row.expires} : null;
   }
-  async handle(request) {
+  async handle(request, admit = null, bucket = "") {
     const {origin,hostname:rpID} = new URL(request.url);
     if (request.method !== "POST" || request.headers.get("origin") !== origin ||
         request.headers.get("content-type")?.split(";")[0] !== "application/json") return reply({error:"Same-origin POST required"},403);
-    const size = Number(request.headers.get("content-length"));
-    if (!(size > 0 && size <= 32768)) return reply({error:"Invalid sign-in request size"},413);
+    let body;
     try {
-      const {op,ticket,response,step,owner,peer,approval} = await request.json();
+      body = await readBoundedJson(request, 32768);
+    } catch (err) {
+      if (err instanceof BoundedBodyError && err.status === 413) {
+        return reply({error:"Invalid sign-in request size"},413);
+      }
+      return reply({error:"Sign-in could not be verified. Please start again."},401);
+    }
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return reply({error:"Invalid sign-in request"},400);
+    }
+    try {
+      const {op,ticket,response,step,owner,peer,approval} = body;
       const session = await this.session(request);
       const now = Date.now();
       this.sql("DELETE FROM login_nonce WHERE expires<=?",now);
       this.sql("DELETE FROM web_sessions WHERE expires<=?",now);
       this.sql("DELETE FROM android_grants WHERE expires<=?",now);
       this.sql("DELETE FROM android_id_links WHERE expires<=?",now);
+      this.sql("DELETE FROM auth_buckets WHERE expires<=?",now);
       this.links.cleanup();
+      const consumeBucket = () => {
+        if (typeof admit === "function" && !admit(24)) return false;
+        if (!bucket) return true;
+        const row = this.sql("SELECT count FROM auth_buckets WHERE bucket=?", bucket)[0];
+        const next = (row?.count ?? 0) + 1;
+        if (next > 8) return false;
+        this.sql(
+          "INSERT INTO auth_buckets(bucket,count,expires) VALUES(?,?,?) ON CONFLICT(bucket) DO UPDATE SET count=excluded.count",
+          bucket, next, now + 180000,
+        );
+        return true;
+      };
       const who = this.links.identity(session);
       const changed = ()=>reply({error:"Sign in again with your original ID to continue."},409);
       const original = ()=>who && who.root===who.id && who.root===owner;
@@ -98,7 +129,7 @@ export class PublisherAccounts {
       const grantKey = verifier=>digest(who ? verifier+"\n"+session+"\n"+who.id : verifier);
       if (op==="android-start") {
         if (owner!==who?.id) return changed();
-        if (this.sql("SELECT count(*) AS n FROM android_grants")[0].n>=128)
+        if (!consumeBucket() || this.sql("SELECT count(*) AS n FROM android_grants")[0].n>=128)
           return reply({error:"Please try again in a few minutes."},429);
         const verifier = random();
         const requestId = await grantKey(verifier);
@@ -130,6 +161,7 @@ export class PublisherAccounts {
         this.sql("DELETE FROM android_grants WHERE ticket=?",key);
         const active=this.links.identity(row.session);
         if (active?.root!==row.owner || active.id!==row.owner) return changed();
+        this.capSessions(row.owner);
         this.sql("INSERT INTO web_sessions VALUES(?,?,?)",hash,row.owner,Date.now()+lifetime*1000);
         return reply({id:row.owner},200,{"set-cookie":cookie(token,lifetime)});
       }
@@ -139,7 +171,7 @@ export class PublisherAccounts {
       if (op==="android-link-start") {
         if (!original() || typeof peer!=="string" || !/^u-[0-9a-f]{64}$/.test(peer) || peer===guest.id)
           return changed();
-        if (this.sql("SELECT count(*) AS n FROM android_id_links")[0].n>=128)
+        if (!consumeBucket() || this.sql("SELECT count(*) AS n FROM android_id_links")[0].n>=128)
           return reply({error:"Please try again in a few minutes."},429);
         const verifier=random(), requestId=await digest(verifier);
         const code=String(crypto.getRandomValues(new Uint32Array(1))[0]%1000000).padStart(6,"0");
@@ -243,7 +275,7 @@ export class PublisherAccounts {
         if (step!==undefined && (!original() || !["verify","second"].includes(step) ||
             (step==="verify" && op==="register") ||
             (step==="second" && take(approval,"verified")!==owner))) return changed();
-        if (this.sql("SELECT count(*) AS n FROM login_nonce")[0].n >= 512)
+        if (!consumeBucket() || this.sql("SELECT count(*) AS n FROM login_nonce")[0].n >= 512)
           return reply({error:"Sign-in is busy. Try again in a few minutes."},429);
         let options;
         if (op === "register") options = await generateRegistrationOptions({
@@ -319,6 +351,7 @@ export class PublisherAccounts {
       const hash = await digest(token);
       const previous = await this.session(request);
       this.sql("DELETE FROM web_sessions WHERE hash=?",previous);
+      this.capSessions(publisher);
       this.sql("INSERT INTO web_sessions VALUES(?,?,?)",hash,publisher,Date.now()+lifetime*1000);
       return reply({id:publisher},200,{"set-cookie":cookie(token,lifetime)});
     } catch {

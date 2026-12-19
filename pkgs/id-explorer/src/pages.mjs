@@ -4,6 +4,7 @@
 import { Step } from "prosemirror-transform";
 import { emptyDoc, schema, validateDoc } from "../pages/schema.mjs";
 import { personID } from "../player/club/identity.mjs";
+import { BoundedBodyError, readBoundedJson } from "./bounded-body.mjs";
 
 export const pagesPath = "/try/pages/api";
 const maxRequest = 512 * 1024, maxDoc = 900 * 1024;
@@ -314,10 +315,13 @@ export async function pagesResponse(request, storage, accounts, admit, notify = 
     check(request.method === "POST", "Use POST.", 405);
     check(request.headers.get("origin") === new URL(request.url).origin &&
       request.headers.get("content-type")?.split(";")[0] === "application/json", "Open Pages in Launchpad.", 403);
-    const n = Number(request.headers.get("content-length"));
-    check(n > 0 && n <= maxRequest, "Request exceeds 512 KiB.", 413);
     let data;
-    try { data = await request.json(); } catch { throw new PageError("Invalid JSON.", 400); }
+    try {
+      data = await readBoundedJson(request, maxRequest);
+    } catch (err) {
+      if (err instanceof BoundedBodyError && err.status === 413) throw new PageError("Request exceeds 512 KiB.", 413);
+      throw new PageError("Invalid JSON.", 400);
+    }
     check(data && typeof data === "object" && !Array.isArray(data));
     const actor = await accounts.actor(request);
     if (!actor.guest && personID(actor.id)) viewer = actor.id;

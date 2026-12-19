@@ -145,11 +145,20 @@ export class PairRelayRoom {
   }
 }
 
-export function servePairRelay(owner, request) {
+export function servePairRelay(owner, request, state = null, store = null) {
   const url = new URL(request.url);
   const key = roomKey(url);
-  if (request.method !== "GET" || !upgraded(request) || url.pathname !== pairRelayInternal || !key) {
+  if (
+    request.method !== "GET" ||
+    !upgraded(request) ||
+    url.origin !== "https://pair.internal" ||
+    url.pathname !== pairRelayInternal ||
+    !key
+  ) {
     return reject(400, "Invalid relay upgrade");
+  }
+  if (state && store && state.id?.toString() !== store.idFromName("pair-relay:v1:" + key).toString()) {
+    return reject(404, "Wrong relay shard");
   }
   if (owner.pairRelay?.key && owner.pairRelay.key !== key) return reject(409, "Wrong room");
   if (owner.pairRelay?.members.size >= 2) return reject(409, "Room full");
