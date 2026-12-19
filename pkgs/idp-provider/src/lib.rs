@@ -127,6 +127,7 @@ pub mod panic_abort_catch_unwind_lint;
 
 pub mod passkeys;
 pub mod paxos_faults;
+pub mod pg_event_trigger_lint;
 pub mod pg_migration_lint;
 pub mod pg_replication_slots_lint;
 pub mod pg_stat_wal_lint;
