@@ -53,10 +53,12 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use tokio::sync::{mpsc, watch};
 
+use crate::remote_access::{RemoteDeny, RemoteScope};
 use crate::routes::MAX_JSON_WS_MESSAGE_BYTES;
 use crate::runs::{
     AppGrant, ConnectInfoPeer, EVENT_BUFFER, RunEvent, RunEventData, RunRequest, RunsConfig,
-    StdinFeed, StdinMode, error_response, peer_allowed, sse_event, start_run,
+    StdinFeed, StdinMode, error_response, error_response_with_code, remote_deny_message,
+    request_allowed, sse_event, start_run,
 };
 
 /// Create a session: `POST /v1/sessions`.
@@ -505,10 +507,11 @@ pub(crate) fn session_routes() -> Router<Arc<RunsConfig>> {
         .route(SESSION_SOCKET_PATH, get(socket_handler))
 }
 
-fn refuse_non_local() -> Response {
-    error_response(
+fn refuse_non_local(deny: RemoteDeny) -> Response {
+    error_response_with_code(
         StatusCode::FORBIDDEN,
-        "sessions are served to loopback clients only (#10392 §4.7)",
+        deny.code(),
+        remote_deny_message(deny, "sessions"),
     )
 }
 
@@ -521,8 +524,8 @@ async fn create_handler(
     ConnectInfoPeer(peer): ConnectInfoPeer,
     headers: HeaderMap,
 ) -> Response {
-    if !peer_allowed(peer, &headers) {
-        return refuse_non_local();
+    if let Err(deny) = request_allowed(&config, peer, &headers, RemoteScope::Sessions) {
+        return refuse_non_local(deny);
     }
     let session = config.sessions.create();
     (
@@ -646,8 +649,8 @@ async fn events_handler(
     headers: HeaderMap,
     params: Result<Query<EventsParams>, QueryRejection>,
 ) -> Response {
-    if !peer_allowed(peer, &headers) {
-        return refuse_non_local();
+    if let Err(deny) = request_allowed(&config, peer, &headers, RemoteScope::Sessions) {
+        return refuse_non_local(deny);
     }
     let Ok(Query(params)) = params else {
         return error_response(
@@ -840,8 +843,8 @@ async fn input_handler(
     headers: HeaderMap,
     body: Result<Json<InputFrameBody>, JsonRejection>,
 ) -> Response {
-    if !peer_allowed(peer, &headers) {
-        return refuse_non_local();
+    if let Err(deny) = request_allowed(&config, peer, &headers, RemoteScope::Sessions) {
+        return refuse_non_local(deny);
     }
     let Some(session) = config.sessions.get(&id) else {
         return unknown_session(&id);
@@ -862,8 +865,8 @@ async fn socket_handler(
     params: Result<Query<EventsParams>, QueryRejection>,
     upgrade: WebSocketUpgrade,
 ) -> Response {
-    if !peer_allowed(peer, &headers) {
-        return refuse_non_local();
+    if let Err(deny) = request_allowed(&config, peer, &headers, RemoteScope::Sessions) {
+        return refuse_non_local(deny);
     }
     let Ok(Query(params)) = params else {
         return error_response(

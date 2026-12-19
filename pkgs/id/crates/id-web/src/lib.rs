@@ -63,6 +63,7 @@ mod markdown;
 pub mod presentation;
 pub mod problem;
 pub mod registry;
+pub mod remote_access;
 mod routes;
 pub mod runs;
 mod security;
