@@ -297,7 +297,11 @@ export async function inspectPerson(id,expected,mount=null,expanded=false){
     colors.replaceChildren(el("p","Public name · "+(row.alias||fallback+" (generated)")),
       colorLine("True color · "+trueColor(id),trueColor(id)%360));
     if(row.hue!==null)colors.append(colorLine("Chosen hue · "+row.hue+"°",row.hue));
-    colors.append(el("small","The number and pattern come from the ID. Colors and names can repeat. Compare full IDs to confirm who you are talking to."));
+    const origin=el("details"), number=trueColor(id);
+    origin.append(el("summary","How is true color calculated?"),
+      el("p","The last six digits of this public ID are "+id.slice(-6)+" in hexadecimal. That gives "+number+" in decimal. Dividing by 360 leaves "+(number%360)+", the default hue in degrees."),
+      el("p","A chosen hue or a display palette can change the shade you see. The ID and its true color stay the same."));
+    colors.append(origin,el("small","Colors and names can repeat. Compare the full ID with a copy you trust to confirm who you are talking to."));
   }
   describe();
   const full=el("details"),copy=button("Copy ID",async()=>{
