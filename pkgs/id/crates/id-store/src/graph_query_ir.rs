@@ -1098,7 +1098,8 @@ impl GraphJoinIR {
 
         let (mut rows, mut chosen, mut cost) = (Vec::with_capacity((limit + 1).min(128)), Vec::with_capacity(compiled.len()), ScanCost::default());
         let mut last_refs: Vec<Vec<(AssertionRef, [u8; 32])>> = Vec::with_capacity((limit + 1).min(128));
-        let _ = dfs_join(&session, &compiled, &proj, &readable, policy, resume_bounds.as_deref(), 0, resume_bounds.is_some(), &BTreeMap::new(), &mut chosen, &mut rows, &mut last_refs, limit, profile.max_steps, &mut cost)?;
+        let mut bindings = BTreeMap::new();
+        let _ = dfs_join(&session, &compiled, &proj, &readable, policy, resume_bounds.as_deref(), 0, resume_bounds.is_some(), &mut bindings, &mut chosen, &mut rows, &mut last_refs, limit, profile.max_steps, &mut cost)?;
         let more = rows.len() > limit;
         if more { rows.truncate(limit); last_refs.truncate(limit); }
         let next_cursor = if more {
@@ -1170,11 +1171,43 @@ fn bind_join_pattern(jp: &CompiledJoinPattern, t: &IndexedTriple, b: &mut BTreeM
         && bind_join_pos(jp.object.as_ref(), &t.object, b)
 }
 
+fn bind_join_pos_undo(
+    pos: Option<&Result<Vec<u8>, String>>,
+    val: &[u8],
+    b: &mut BTreeMap<String, Vec<u8>>,
+    inserted: &mut Vec<String>,
+) -> bool {
+    match pos {
+        None => true,
+        Some(Ok(e)) => e.as_slice() == val,
+        Some(Err(n)) => match b.get(n) {
+            Some(ex) => ex.as_slice() == val,
+            None => {
+                b.insert(n.clone(), val.to_vec());
+                inserted.push(n.clone());
+                true
+            }
+        },
+    }
+}
+
+fn bind_join_pattern_undo(
+    jp: &CompiledJoinPattern,
+    t: &IndexedTriple,
+    b: &mut BTreeMap<String, Vec<u8>>,
+    inserted: &mut Vec<String>,
+) -> bool {
+    jp.graph.is_none_or(|g| g == t.graph)
+        && bind_join_pos_undo(jp.subject.as_ref(), &t.subject, b, inserted)
+        && bind_join_pos_undo(jp.predicate.as_ref(), &t.predicate, b, inserted)
+        && bind_join_pos_undo(jp.object.as_ref(), &t.object, b, inserted)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn dfs_join(
     session: &GraphReadSession<'_>, patterns: &[CompiledJoinPattern], projection: &[String],
     readable: &[[u8; 32]], policy: &dyn GraphReadPolicy, resume_bounds: Option<&[([u8; 32], Vec<u8>)]>,
-    depth: usize, tight: bool, bindings: &BTreeMap<String, Vec<u8>>, chosen: &mut Vec<IndexedTriple>,
+    depth: usize, tight: bool, bindings: &mut BTreeMap<String, Vec<u8>>, chosen: &mut Vec<IndexedTriple>,
     out: &mut Vec<CoreRow>, out_refs: &mut Vec<Vec<(AssertionRef, [u8; 32])>>, limit: usize, max_steps: u64, cost: &mut ScanCost,
 ) -> Result<bool, QueryError> {
     if depth == patterns.len() {
@@ -1209,6 +1242,7 @@ fn dfs_join(
         let (order, prefix) = plan(&pattern_for(pattern, graph, bindings));
         let bound_key = bound.filter(|(bg, _)| *bg == graph).map(|(_, k)| k.as_slice());
         let (mut next_start, mut first_chunk) = (None::<Vec<u8>>, true);
+        let mut inserted: Vec<String> = Vec::with_capacity(3);
         loop {
             let lower = if let Some(ref lk) = next_start { Bound::Excluded(lk.as_slice()) }
                 else if first_chunk && let Some(bk) = bound_key { if is_last { Bound::Excluded(bk) } else { Bound::Included(bk) } }
@@ -1227,13 +1261,21 @@ fn dfs_join(
             for (raw_key, triple) in pairs {
                 cost.scanned_rows = cost.scanned_rows.saturating_add(1);
                 if cost.scanned_rows > max_steps { return Err(QueryError::BudgetExceeded { scanned: cost.scanned_rows }); }
-                let mut next_b = bindings.clone();
-                if bind_join_pattern(pattern, &triple, &mut next_b) {
+                inserted.clear();
+                let matched = bind_join_pattern_undo(pattern, &triple, bindings, &mut inserted);
+                if matched {
                     let child_tight = bound_key == Some(raw_key.as_slice());
                     chosen.push(triple);
-                    let done = dfs_join(session, patterns, projection, readable, policy, resume_bounds, depth + 1, child_tight, &next_b, chosen, out, out_refs, limit, max_steps, cost)?;
+                    let res = dfs_join(session, patterns, projection, readable, policy, resume_bounds, depth + 1, child_tight, bindings, chosen, out, out_refs, limit, max_steps, cost);
                     chosen.pop();
-                    if done { return Ok(true); }
+                    for key in inserted.drain(..) {
+                        bindings.remove(&key);
+                    }
+                    if res? { return Ok(true); }
+                } else {
+                    for key in inserted.drain(..) {
+                        bindings.remove(&key);
+                    }
                 }
             }
             if !more || last_key.is_none() { break; }

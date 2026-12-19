@@ -1,11 +1,15 @@
 //! Two real, local backend witnesses for half-open binary ordered ranges.
 //! This is not a production storage port or a process-crash durability test.
 
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::panic)]
+
+use std::time::Duration;
 
 use proptest::prelude::*;
 use redb::{Database, ReadTransaction, ReadableDatabase, ReadableTable, TableDefinition};
 use rusqlite::{Connection, params};
+
+const SQLITE_BUSY_TIMEOUT: Duration = Duration::from_millis(5_000);
 
 const TABLE: TableDefinition<&[u8], i64> = TableDefinition::new("range_witness");
 const BASE: &[(&[u8], i64)] = &[(b"ab", 3), (b"b", 5), (b"a", 1), (b"a\0", 2), (b"\xff", 6)];
@@ -94,6 +98,7 @@ fn sqlite_ordered_range_preserves_snapshot_and_abort() {
     let scratch = tempfile::tempdir().unwrap();
     let path = scratch.path().join("range.sqlite");
     let mut writer = Connection::open(&path).unwrap();
+    writer.busy_timeout(SQLITE_BUSY_TIMEOUT).unwrap();
     let mode: String = writer.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0)).unwrap();
     assert_eq!(mode, "wal");
     writer.execute_batch("CREATE TABLE range_witness (key BLOB PRIMARY KEY, value INTEGER NOT NULL)")
@@ -104,6 +109,7 @@ fn sqlite_ordered_range_preserves_snapshot_and_abort() {
     }
     seed.commit().unwrap();
     let mut reader = Connection::open(&path).unwrap();
+    reader.busy_timeout(SQLITE_BUSY_TIMEOUT).unwrap();
     let read = reader.transaction().unwrap();
     let before = sqlite_rows(&read);
 
@@ -122,13 +128,14 @@ fn sqlite_ordered_range_preserves_snapshot_and_abort() {
     drop(reader);
     drop(writer);
     let reopened = Connection::open(&path).unwrap();
+    reopened.busy_timeout(SQLITE_BUSY_TIMEOUT).unwrap();
     assert_range_history(before, snapshot, fresh, sqlite_rows(&reopened));
 }
 
 fn await_parent_stop(ready: &std::path::Path) -> ! {
     std::fs::write(ready, b"ready").unwrap();
     // The child exits even if a runner interrupts its parent.
-    std::thread::sleep(std::time::Duration::from_secs(20));
+    std::thread::sleep(Duration::from_secs(20));
     panic!("fixture parent did not stop the child");
 }
 
@@ -154,6 +161,7 @@ fn ordered_range_fixture_writer() {
         }
         "sqlite" => {
             let mut db = Connection::open(&path).unwrap();
+            db.busy_timeout(SQLITE_BUSY_TIMEOUT).unwrap();
             let tx = db.transaction().unwrap();
             tx.execute("UPDATE range_witness SET value = 9 WHERE key = ?1", [LOWER]).unwrap();
             tx.execute("INSERT INTO range_witness VALUES (?1, 4)", [b"ay".as_slice()]).unwrap();
@@ -188,6 +196,7 @@ fn ordered_range_recovers_after_writer_process_stop() {
                 seed.commit().unwrap();
             } else {
                 let db = Connection::open(&path).unwrap();
+                db.busy_timeout(SQLITE_BUSY_TIMEOUT).unwrap();
                 let mode: String = db.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0)).unwrap();
                 assert_eq!(mode, "wal");
                 db.execute_batch("CREATE TABLE range_witness (key BLOB PRIMARY KEY, value INTEGER NOT NULL)").unwrap();
@@ -221,7 +230,9 @@ fn ordered_range_recovers_after_writer_process_stop() {
                 let db = Database::open(&path).unwrap();
                 redb_rows(&db.begin_read().unwrap())
             } else {
-                sqlite_rows(&Connection::open(&path).unwrap())
+                let conn = Connection::open(&path).unwrap();
+                conn.busy_timeout(SQLITE_BUSY_TIMEOUT).unwrap();
+                sqlite_rows(&conn)
             };
             let want = if committed {
                 expected(&[(b"a", 9), (b"a\0", 2), (b"ab", 3), (b"ay", 4)])
@@ -281,3 +292,125 @@ proptest! {
         }
     }
 }
+
+/// Cold concurrent WAL reader startup witness (#27774).
+///
+/// Oracle: **reference** (exact committed rows after cold WAL recovery across
+/// every armed reader at concurrency tiers 2, 20, and 200).
+/// Connections are armed serially with `busy_timeout` set before first access,
+/// released simultaneously via `Arc<Barrier>`, and all per-thread errors are
+/// retained explicitly (zero swallowing).
+#[test]
+fn cold_wal_concurrent_readers_2_20_200() {
+    use std::sync::{Arc, Barrier};
+    use std::time::Instant;
+
+    let want = expected(&[(b"a", 9), (b"a\0", 2), (b"ab", 3), (b"ay", 4)]);
+    for clients in [2usize, 20, 200] {
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("cold-wal.sqlite");
+        let ready = scratch.path().join("writer-ready");
+        {
+            let db = Connection::open(&path).unwrap();
+            db.busy_timeout(SQLITE_BUSY_TIMEOUT).unwrap();
+            let mode: String = db.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0)).unwrap();
+            assert_eq!(mode, "wal");
+            db.execute_batch(
+                "CREATE TABLE range_witness (key BLOB PRIMARY KEY, value INTEGER NOT NULL)",
+            )
+            .unwrap();
+            for (key, value) in BASE {
+                db.execute("INSERT INTO range_witness VALUES (?1, ?2)", params![*key, *value])
+                    .unwrap();
+            }
+        }
+        // Commit via a child writer that is SIGKILLed immediately after commit so
+        // the `-wal` file remains uncheckpointed on disk for genuine cold recovery.
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "ordered_range_fixture_writer"])
+            .env("ID_RANGE_FIXTURE_DB", &path)
+            .env("ID_RANGE_FIXTURE_READY", &ready)
+            .env("ID_RANGE_FIXTURE_COMMIT", "yes")
+            .env("ID_RANGE_FIXTURE_BACKEND", "sqlite")
+            .spawn()
+            .unwrap();
+        let until = Instant::now() + Duration::from_secs(10);
+        let published = loop {
+            if std::fs::read(&ready).is_ok_and(|bytes| bytes == b"ready") {
+                break true;
+            }
+            if child.try_wait().unwrap().is_some() || Instant::now() >= until {
+                break false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        let _ = child.kill();
+        let status = child.wait().unwrap();
+        assert!(published && !status.success(), "clients={clients}: writer must stop after commit");
+
+        let arm_start = Instant::now();
+        let mut armed = Vec::with_capacity(clients);
+        for idx in 0..clients {
+            let conn = Connection::open(&path);
+            assert!(conn.is_ok(), "clients={clients} reader={idx} open failed: {:?}", conn.err());
+            let conn = conn.unwrap();
+            let bt = conn.busy_timeout(SQLITE_BUSY_TIMEOUT);
+            assert!(bt.is_ok(), "clients={clients} reader={idx} busy_timeout failed: {:?}", bt.err());
+            armed.push(conn);
+        }
+        let arm_elapsed = arm_start.elapsed();
+
+        let barrier = Arc::new(Barrier::new(clients));
+        let run_start = Instant::now();
+        let handles: Vec<_> = armed
+            .into_iter()
+            .enumerate()
+            .map(|(idx, conn)| {
+                let gate = Arc::clone(&barrier);
+                let want = want.clone();
+                std::thread::spawn(move || -> Result<Duration, String> {
+                    gate.wait();
+                    let t0 = Instant::now();
+                    let cache_ok: i64 = conn
+                        .query_row("PRAGMA cache_size", [], |row| row.get(0))
+                        .map_err(|err| format!("reader={idx} pragma failed: {err}"))?;
+                    if cache_ok == 0 {
+                        return Err(format!("reader={idx} unexpected cache_size=0"));
+                    }
+                    let mut stmt = conn
+                        .prepare("SELECT key, value FROM range_witness WHERE key >= ?1 AND key < ?2 ORDER BY key")
+                        .map_err(|err| format!("reader={idx} prepare failed: {err}"))?;
+                    let observed: Rows = stmt
+                        .query_map(params![LOWER, UPPER], |row| Ok((row.get(0)?, row.get(1)?)))
+                        .map_err(|err| format!("reader={idx} query failed: {err}"))?
+                        .collect::<Result<_, _>>()
+                        .map_err(|err| format!("reader={idx} row failed: {err}"))?;
+                    if observed != want {
+                        return Err(format!("reader={idx} stale/wrong rows: {observed:?}"));
+                    }
+                    Ok(t0.elapsed())
+                })
+            })
+            .collect();
+
+        let mut errors = Vec::new();
+        let mut max_reader_elapsed = Duration::ZERO;
+        for (idx, handle) in handles.into_iter().enumerate() {
+            match handle.join() {
+                Ok(Ok(d)) => max_reader_elapsed = max_reader_elapsed.max(d),
+                Ok(Err(msg)) => errors.push(msg),
+                Err(_) => errors.push(format!("reader={idx} panicked")),
+            }
+        }
+        let wall_elapsed = run_start.elapsed();
+        eprintln!(
+            "cold_wal_recovery clients={clients} arm_ms={:.3} wall_ms={:.3} max_reader_ms={:.3} errors={}",
+            arm_elapsed.as_secs_f64() * 1000.0,
+            wall_elapsed.as_secs_f64() * 1000.0,
+            max_reader_elapsed.as_secs_f64() * 1000.0,
+            errors.len()
+        );
+        assert!(errors.is_empty(), "clients={clients} cold WAL reader errors: {errors:?}");
+    }
+}
+
