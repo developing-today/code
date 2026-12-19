@@ -1,0 +1,82 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { canonicalRunJson, verifyRunTranscript } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
+import { createAppServices } from "../player/club/app-services.mjs";
+import { previewScoreRun, publicScoreRun, verifyScoreReceipt } from "../player/club/score-proof.mjs";
+
+import { guest, recorded, signer, id, build, viewer } from "./score-fixture.mjs";
+
+test("public projection replays offline id.run/v1, removes private metadata and preserves final state",async()=>{
+  const source=recorded(), original=structuredClone(source);
+  const proof=await previewScoreRun(id,source,viewer,false,canonicalRunJson);
+  assert.deepEqual(source,original);
+  assert.ok(publicScoreRun(proof));
+  assert.doesNotMatch(JSON.stringify(proof),/private"|app_result|summary|restartedFromRunId|u-111/);
+  assert.equal(proof.header.offline,true);
+  assert.deepEqual(await previewScoreRun(id,source,viewer,false,canonicalRunJson),proof);
+  const copy=await previewScoreRun(id,source,viewer,true,canonicalRunJson);
+  assert.notEqual(copy.header.runId,proof.header.runId);
+  assert.equal(copy.header.consent.replicate,true);
+  const replay=await verifyRunTranscript({format:"id.run/v1",...proof},{createGuest:()=>guest(),expectedBuildSha256:build});
+  assert.equal(replay.ok,true,JSON.stringify(replay));
+  assert.equal(replay.finalStateHash,source.summary.finalStateHash);
+});
+
+test("disclosure invariant rejects every nested extra field, arbitrary inputs, effects and practice",async()=>{
+  const proof=await previewScoreRun(id,recorded(),viewer,false,canonicalRunJson);
+  function checkObject(obj) {
+    if (!obj || typeof obj!=="object") return;
+    for (const child of Object.values(obj)) checkObject(child);
+    if (!Array.isArray(obj)) {
+      obj.draft="private";
+      assert.equal(publicScoreRun(proof),false);
+      delete obj.draft;
+    }
+  }
+  checkObject(proof.header);
+  checkObject(proof.frames);
+  for (const patch of [{text:"private"},{text:"x",effect:{}},{text:"x",actorType:"ai"}]) {
+    const source=recorded();
+    source.frames[2].payload=patch;
+    await assert.rejects(previewScoreRun(id,source,viewer,false,canonicalRunJson),/private/);
+  }
+  for (const field of ["truncated","nextTickAssisted","restarted","settingsChanged"]) {
+    const source=recorded();
+    source.summary[field]=true;
+    await assert.rejects(previewScoreRun(id,source,viewer,false,canonicalRunJson),/Practice/);
+  }
+  await assert.rejects(previewScoreRun(id,recorded(),"different",false,canonicalRunJson),/another player/);
+});
+
+test("only signed receipts bound to this player, game and replay reach default standings",async()=>{
+  const {keys,sign}=await signer();
+  const proof=await previewScoreRun(id,recorded(),viewer,false,canonicalRunJson);
+  const receipt=await sign(proof), valid={receipt,score:5,playerId:viewer,runId:receipt.runId,trust:"verified"};
+  assert.equal(await verifyScoreReceipt(receipt,keys,canonicalRunJson),true);
+  assert.equal(await verifyScoreReceipt({...receipt,mode:"live"},keys,canonicalRunJson),false);
+  assert.equal(await verifyScoreReceipt(receipt,{...keys,issuer:"untrusted"},canonicalRunJson),false);
+  const rows=[valid,...[{playerId:"other"},{score:99},{runId:"other-run"},{receipt:null},{trust:"self_reported"},
+    {adjusted:true},{receipt:{...receipt,issuer:"untrusted"}}].map(change=>({...valid,...change}))];
+  const request=async path=>Response.json(path.includes("keys")?keys:
+    {format:"id.leaderboard/v1",scope:id,viewer,rows});
+  const result=await createAppServices({hosted:true,id,canonicalRunJson,request}).verifiedStandings();
+  assert.deepEqual(result.rows,[valid]);
+  assert.equal(result.hidden,rows.length-1);
+});
+
+test("review never writes and losing the active host cancels publication",async()=>{
+  let active=true;
+  const posts=[];
+  const svc=createAppServices({id,hosted:true,canonicalRunJson,active:()=>active,request:async(path,options)=>{
+    posts.push(path);
+    assert.equal(options.headers["x-id-viewer"],viewer);
+    active=false;
+    return Response.json({});
+  }});
+  const draft=await svc.review(recorded(),viewer);
+  assert.deepEqual(posts,[]);
+  await assert.rejects(draft.publish(),/Reopen/);
+  assert.deepEqual(posts,["/try/runs/start"]);
+  await assert.rejects(draft.publish(),/unavailable/);
+  assert.equal(posts.length,1);
+});

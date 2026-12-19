@@ -86,3 +86,56 @@ export function publicScoreRun(bundle) {
     return false;
   }
 }
+
+// Use the host's id.run/v1 serializer for both identity and signing. Keys
+// come from the active site's HTTPS endpoint, never from a result or peer.
+const bytes = text => new TextEncoder().encode(text);
+const unhex = hex => Uint8Array.from(hex.match(/../g),pair=>parseInt(pair,16));
+async function digest(data) {
+  const sum=await crypto.subtle.digest("SHA-256",data);
+  return Array.from(new Uint8Array(sum),byte=>byte.toString(16).padStart(2,"0")).join("");
+}
+export async function verifyScoreReceipt(receipt, keyset, canonicalRunJson) {
+  try {
+    const {signature,...signed}=receipt, {resultId,...result}=signed;
+    if (signed.format!=="id.run.receipt/v1" || signed.issuer!=="https://id-launchpad.developing-today.workers.dev" || signed.issuer!==keyset.issuer ||
+        signature.algorithm!=="Ed25519" || !hash(signature.keyId) ||
+        typeof signature.signature!=="string" || !/^[a-f0-9]{128}$/.test(signature.signature) ||
+        !hash(resultId) || !hash(signed.evidenceSha256)) return false;
+    const key=keyset.keys.find(k=>k.algorithm==="Ed25519" && k.keyId===signature.keyId);
+    if (!hash(key?.publicKey) || await digest(unhex(key.publicKey))!==signature.keyId ||
+        await digest(bytes(canonicalRunJson(result)))!==resultId) return false;
+    const imported=await crypto.subtle.importKey("raw",unhex(key.publicKey),"Ed25519",false,["verify"]);
+    return await crypto.subtle.verify("Ed25519",imported,unhex(signature.signature),
+      bytes("id.run.receipt/v1\n"+canonicalRunJson(signed)));
+  } catch {
+    return false;
+  }
+}
+
+// Keep the original (possibly private) run immutable. Repeated reviews of
+// the same evidence and disclosure choice produce the same public run ID.
+export async function previewScoreRun(id, bundle, viewer, replicate, canonicalRunJson) {
+  const {header:h,summary,frames}=bundle ?? {};
+  if (!h || !Array.isArray(frames) || h.appId!==id || summary?.lifecycle!=="ended" ||
+      !hash(frames[0]?.stateHash) || !hash(frames.at(-1)?.stateHash))
+    throw Error("Missing evidence. Finish a recorded game first.");
+  if (summary.truncated || summary.nextTickAssisted || summary.restarted || summary.settingsChanged ||
+      frames[0].payload?.restoredFromSnapshot)
+    throw Error("Practice only. Start a fresh game without assists or restored saves.");
+  if (!viewer || h.participants?.length!==1 || !["local",viewer].includes(h.participants[0]?.playerId))
+    throw Error("This run belongs to another player.");
+  const header={...h,runId:"preview-only",participants:[{seat:1,playerId:"local"}],
+    consent:{privateArchive:true,publicGraph:true,...(replicate===true?{replicate:true}:{})}};
+  const proof=structuredClone({header,frames});
+  delete proof.frames[0].payload.restartedFromRunId;
+  delete proof.frames.at(-1).payload.app_result;
+  if (!publicScoreRun(proof))
+    throw Error("Unsupported or private replay. Only standard game controls can be published.");
+  proof.header.runId="score-"+await digest(bytes(canonicalRunJson({viewer,...proof})));
+  if (proof.frames.length>4096 || bytes(canonicalRunJson(proof)).length>2*1024*1024)
+    throw Error("Replay exceeds this host’s verification limit.");
+  return proof;
+}
+
+export const scoreEvidenceDigest=(proof,canonicalRunJson)=>digest(bytes(canonicalRunJson(proof)));
