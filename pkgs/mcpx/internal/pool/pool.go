@@ -409,6 +409,12 @@ func (p *Pool) Acquire(ctx context.Context, rs config.ResolvedScope) (*Lease, er
 			p.failCount = 0
 			p.lastErr = nil
 			p.cooldownUntil = time.Time{}
+			if p.closed {
+				p.cond.Broadcast()
+				p.mu.Unlock()
+				_ = in.Client.Close()
+				return nil, errClosed
+			}
 			// Another caller may have created this key while the lock was
 			// released; keep theirs and retire the duplicate.
 			if dup := p.findLaneLocked(key, legacy); dup != nil {
