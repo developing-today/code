@@ -2,7 +2,7 @@
 // digest-checked release, Node 24, Playwright Chromium and playwright-core.
 // All account keys, R2 buckets, Durable Objects and D1 ledgers are ephemeral.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { createRequire } from "node:module";
 import test from "node:test";
@@ -79,8 +79,9 @@ async function connect(t, mf, account) {
       '<link rel="stylesheet" href="/try/player/player.css"><div id="status"></div><details id="scorebook"></details>' });
     if (path === "/try/player/apps/bricks-web.wasm") return route.fulfill({ body: game, contentType: "application/wasm" });
     if (/^\/try\/(player|community)\/[a-z0-9./-]+\.(mjs|css)$/.test(path) && !path.includes("..")) {
-      const file = /^\/try\/player\/(runtime|renderer|live-session)\.mjs$/.test(path)
+      const file = /^\/try\/player\/((runtime|renderer|live-session)\.mjs|styles\.css)$/.test(path)
         ? resolve(web, basename(path)) : path.slice(5);
+      if (!existsSync(file)) return route.fulfill({ status: 404, body: "Missing static asset" });
       return route.fulfill({ body: readFileSync(file), contentType: path.endsWith(".css") ? "text/css" : "text/javascript" });
     }
     const headers = await req.allHeaders();
