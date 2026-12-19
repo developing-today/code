@@ -127,7 +127,8 @@ func consumerOps() []Op {
 			Permission: PermissionRun,
 			Command:    "prompt",
 			Summary:    "A request in words, a script back",
-			Description: "Matches a recipe first, deterministically and for nothing. Only " +
+			Description: "By default, matches a recipe first, deterministically and for nothing. " +
+				"With scope=ops, returns a typed plan for a declared operation without executing it. Only " +
 				"when nothing matches does it ask for a script to be written, and " +
 				"it has no model of its own to ask: the request goes out as MCP " +
 				"sampling, through the broker, carrying only the slice of the " +
@@ -141,6 +142,8 @@ func consumerOps() []Op {
 			Params: []Param{
 				{Name: "prompt", In: InBody, Type: "string", Required: true,
 					Desc: "what you want done, in words"},
+				{Name: "scope", In: InBody, Type: "string", Enum: []string{"recipes", "ops"},
+					Desc: "recipes (default) matches saved scripts; ops returns a plan for a declared operation without executing it"},
 				{Name: "autonomy", In: InBody, Type: "string", Enum: []string{"propose", "run"},
 					Desc: "propose returns the program; run executes it; absent means the caller's prompt.autonomy"},
 				{Name: "placeholders", In: InBody, Type: "object",
