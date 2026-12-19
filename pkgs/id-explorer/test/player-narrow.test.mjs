@@ -69,3 +69,35 @@ test("oracle: a max-width 600px guarantee keeps every interactive control at 44p
   const rule = blocks(guarantee.body).find((r) => r.prelude.includes("button"));
   assert.deepEqual(minHeights(rule.body), [44]);
 });
+
+test("oracle: player and vault ship styles in player.css without runtime <style> injection under strict style-src 'self'", () => {
+  const playerJs = readFileSync(new URL("../player/player.mjs", import.meta.url), "utf8");
+  const vaultJs = readFileSync(new URL("../player/vault.mjs", import.meta.url), "utf8");
+  const playerHtml = readFileSync(new URL("../player/index.html", import.meta.url), "utf8");
+  const starterTs = readFileSync(new URL("../src/starter.ts", import.meta.url), "utf8");
+
+  for (const [name, src] of [["player/player.mjs", playerJs], ["player/vault.mjs", vaultJs]]) {
+    assert.doesNotMatch(src, /createElement\(\s*['"]style['"]\s*\)/, `${name} must not inject <style>`);
+    assert.doesNotMatch(src, /<style\b/i, `${name} must not embed <style>`);
+    assert.doesNotMatch(src, /ensureMobileStyles|ensureWikilinkStyle|player-mobile-fixes|vault-wikilink-style/);
+  }
+  assert.doesNotMatch(playerHtml, /<style\b/i);
+  assert.match(playerHtml, /<link\b[^>]*rel=["']stylesheet["'][^>]*href=["'](?:\.\/)?player\.css["']/);
+  assert.match(starterTs, /superPage \? "style-src 'self' 'unsafe-inline'" : "style-src 'self'"/);
+
+  for (const selector of [
+    "#surface .plain-pre.illustrated",
+    "#surface .plain-pre.illustrated .midway-scene",
+    "#surface .grid-footer, #surface .grid-heading",
+    'body[data-utility="1"]',
+    'body[data-non-game-utility="1"]',
+    'body[data-own-header="1"][data-cabinet="play"] header #title',
+    '#keys button[data-emphasis="retry"]',
+    "#hold-mode-toggle",
+    ".vault-ac",
+    '.vault-ac button[aria-selected="true"]',
+    ".vault-ac small",
+  ]) {
+    assert.ok(css.includes(selector), `player.css must include moved selector ${selector}`);
+  }
+});

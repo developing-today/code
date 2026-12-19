@@ -2366,3 +2366,74 @@ body[data-embed="cabinet"] header h1 {
 body[data-embed="cabinet"] #surface {
   max-height: calc(100dvh - 116px);
 }
+
+/* Moved from player/player.mjs (ensureMobileStyles) for strict style-src 'self'. */
+#surface .plain-pre.illustrated {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+#surface .plain-pre.illustrated .midway-scene {
+  display: block;
+  width: 100%;
+  max-width: 480px;
+  height: auto;
+  margin: 0.5rem auto;
+  object-fit: contain;
+}
+#surface .grid-footer, #surface .grid-heading {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+#surface.wrap-lines .plain-pre {
+  white-space: pre-wrap;
+  width: 100%;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+body[data-utility="1"] :is(#audio-toggle, #audio-settings, #restart, #session-tabs, #replay-panel, #line) {
+  display: none !important;
+}
+body[data-non-game-utility="1"] :is(#audio-toggle, #audio-settings, #session-tabs, #replay-panel) {
+  display: none !important;
+}
+body[data-own-header="1"][data-cabinet="play"] header #title,
+body[data-own-header="1"][data-embed="cabinet"] header #title {
+  display: none;
+}
+#keys button[data-emphasis="retry"] {
+  border-color: var(--accent, #80f1c6);
+  background: var(--accent, #80f1c6);
+  color: #09271e;
+}
+#hold-mode-toggle {
+  justify-self: start;
+  min-height: 36px;
+  font-size: 0.82rem;
+  padding: 4px 10px;
+}
+@media (max-width: 600px) {
+  #surface .sem-document, #surface .sem-page {
+    max-width: 100%;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  #line {
+    flex-wrap: nowrap;
+  }
+  #command {
+    min-width: 0;
+  }
+}
+
+/* Moved from player/vault.mjs (ensureWikilinkStyle) for strict style-src 'self'. */
+.vault-ac { display: grid; gap: 2px; margin-top: 4px; padding: 4px; border: 1px solid #49476c; border-radius: 10px; background: #101927; max-height: 12rem; overflow: auto; }
+.vault-ac[hidden] { display: none; }
+.vault-ac button { display: flex; justify-content: space-between; align-items: center; gap: 8px; text-align: left; width: 100%; min-height: 40px; padding: 6px 10px; background: transparent; border-color: transparent; color: #edf4ff; font-size: 14px; }
+.vault-ac button[aria-selected="true"], .vault-ac button:hover { background: #332f56; border-color: #968ace; }
+.vault-ac small { color: #b4c1d6; flex: none; font-size: 12px; }

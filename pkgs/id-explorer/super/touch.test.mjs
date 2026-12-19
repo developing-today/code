@@ -126,7 +126,7 @@ test('touch and keyboard activate once, with no actions after modal or tube take
   assert.equal(actionLabel({kind:'cabinet'},false,false),'Play')
   assert.equal(actionLabel(null,false,false,true),'Kick')
 })
-test('oracle: runMode edge hides the redundant #run button in touch.mjs and index.html CSS and keeps #hint below #hud',async()=>{
+test('oracle: runMode edge hides the redundant #run button in touch.mjs and hotel.css, keeps #hint below #hud, and leaves no inline <style> in index.html',async()=>{
   const {readFileSync}=await import('node:fs')
   const p=pad({runMode:'edge'})
   assert.equal(p.run.hidden,true)
@@ -138,7 +138,17 @@ test('oracle: runMode edge hides the redundant #run button in touch.mjs and inde
   p.configure({runMode:'edge'})
   assert.equal(p.run.hidden,true)
   const html=readFileSync(new URL('./index.html',import.meta.url),'utf8')
-  assert.match(html,/footer\[data-mode="edge"\]\s*#run\s*\{\s*display:\s*none/)
-  assert.match(html,/#hint\s*\{[^}]*top:\s*calc\(max\(12px,\s*env\(safe-area-inset-top\)\)\s*\+\s*60px\)/)
+  const css=readFileSync(new URL('./hotel.css',import.meta.url),'utf8')
+  const sw=readFileSync(new URL('./sw.mjs',import.meta.url),'utf8')
+  assert.doesNotMatch(html,/<style\b/i)
+  assert.match(html,/<link\b[^>]*rel=["']stylesheet["'][^>]*href=["'](?:\.\/)?hotel\.css["']/)
+  assert.ok(sw.includes("'hotel.css'"))
+  assert.doesNotMatch(sw,/shop-server\.mjs/)
+  assert.match(css,/footer\[data-mode="edge"\]\s*#run\s*\{\s*display:\s*none/)
+  assert.match(css,/#hint\s*\{[^}]*top:\s*calc\(max\(12px,\s*env\(safe-area-inset-top\)\)\s*\+\s*60px\)/)
+  const wideHint=css.indexOf('max-width: min(calc(100vw - 24px), 420px);')
+  const touchLand=css.indexOf('@media (orientation: landscape) and (max-height: 520px) and (hover: none) and (pointer: coarse)')
+  assert.ok(wideHint!==-1&&touchLand!==-1&&wideHint<touchLand,'wide #hint max-width must precede touch-landscape cap')
+  assert.equal(css.indexOf('max-width: min(calc(100vw - 24px), 420px);',touchLand),-1,'wide #hint max-width must not appear after touch-landscape cap')
 })
 

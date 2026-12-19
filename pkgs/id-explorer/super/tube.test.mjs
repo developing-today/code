@@ -500,17 +500,20 @@ test('ORA-TUBE-REPLAY-SAFETY • F-R3-2 sparse trip array holes and F-R3-3 extre
   assert.equal(approachFar.y,0)
 })
 
-test('ORA-TUBE-2X-AND-LABELS • #28269 2x tile spacing, clean x.y iris dot labels, and word-boundary fitLabel',()=>{
+test('ORA-TUBE-2X-AND-LABELS • #28269 2x tile spacing, dotted x. y. iris labels (#28303), and word-boundary fitLabel',()=>{
   assert.equal(WAREHOUSE_W,2176)
   assert.equal(WAREHOUSE_H,1792)
-  assert.equal(dot({x:0,y:0}),'0.0')
-  assert.equal(dot({x:0,y:1}),'0.1')
-  assert.equal(dot({x:6,y:2}),'6.2')
-  assert.equal(dot({x:5,y:17}),'5.17')
-  // No spaces or trailing dot.
+  assert.equal(dot({x:0,y:0}),'0. 0.')
+  assert.equal(dot({x:0,y:1}),'0. 1.')
+  assert.equal(dot({x:6,y:2}),'6. 2.')
+  assert.equal(dot({x:5,y:17}),'5. 17.')
+  // Iris locations keep a dot after both x and y (#28303).
   for(const p of [{x:0,y:0},{x:1,y:2},{x:12,y:345}]){
-    assert.match(dot(p),/^\d+\.\d+$/)
+    assert.match(dot(p),/^\d+\. \d+\.$/)
   }
+  assert.equal(dot({x:-1,y:-2}),'-1. -2.')
+  assert.equal(dot({x:1.5,y:2.5}),'1.5. 2.5.')
+  assert.equal(dot({x:-0.5,y:12}),'-0.5. 12.')
   // Smart word-boundary wrapping prevents mid-word chops like "Pinball Tabl".
   assert.deepEqual(fitLabel('Pinball Table',11,2),['Pinball','Table'])
   assert.deepEqual(fitLabel('Asteroids',11,2),['Asteroids'])
