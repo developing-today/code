@@ -70,7 +70,7 @@ async function fetchServedTubeGeometry(target) {
   }
   const src = await res.text();
   const num = (v) => Number(v);
-  const dimMatch = /const\s+W\s*=\s*(\d+)\s*,\s*H\s*=\s*(\d+)/.exec(src);
+  const dimMatch = /const\s+(?:WAREHOUSE_)?W\s*=\s*(\d+)\s*,\s*(?:WAREHOUSE_)?H\s*=\s*(\d+)/.exec(src);
   if (!dimMatch) throw new Error("Missing W/H constants in served tube.mjs");
   const tubeMatch = /add\(\s*['"]tube['"]\s*,\s*['"]Tube['"]\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)/.exec(src);
   if (!tubeMatch) throw new Error("Missing tube pad definition in served tube.mjs");
