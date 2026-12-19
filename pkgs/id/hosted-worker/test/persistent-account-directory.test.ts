@@ -604,3 +604,29 @@ test("hosted README discloses the shared directory residency exception and its l
   assert.match(readme, /request\s+processing/i);
   assert.match(readme, /backup\s+placement/i);
 });
+
+test("acquireLease and leaseHeld fail closed on negative or overflowing timestamps", async () => {
+  const { db, directory } = await createTestDirectory();
+  try {
+    await assert.rejects(
+      directory.acquireLease("subject-lease", "coord-1", -1, 1000),
+      (error: unknown) => error instanceof FailClosed && error.code === "invalid_lease_ttl",
+    );
+    await assert.rejects(
+      directory.acquireLease("subject-lease", "coord-1", Number.MAX_SAFE_INTEGER, 1),
+      (error: unknown) => error instanceof FailClosed && error.code === "invalid_lease_ttl",
+    );
+    const lease = await directory.acquireLease("subject-lease", "coord-1", 1000, 5000);
+    await assert.rejects(
+      directory.leaseHeld("subject-lease", lease, -10),
+      (error: unknown) => error instanceof FailClosed && error.code === "invalid_lease_ttl",
+    );
+    await assert.rejects(
+      directory.leaseHeld("subject-lease", lease, Number.NaN),
+      (error: unknown) => error instanceof FailClosed && error.code === "invalid_lease_ttl",
+    );
+    assert.equal(await directory.leaseHeld("subject-lease", lease, 2000), true);
+  } finally {
+    db.close();
+  }
+});
