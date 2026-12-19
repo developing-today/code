@@ -34,9 +34,9 @@ export async function signer() {
   const key=await crypto.subtle.exportKey("raw",pair.publicKey);
   const keyId=await digest(key), algorithm="Ed25519";
   const keys={issuer,keys:[{keyId,algorithm,publicKey:hex(key)}]};
-  async function sign(proof) {
-    const result={format:"id.run.receipt/v1",appId:id,buildSha256:build,runId:proof.header.runId,issuer,playerId:viewer,mode:"replay",
-      score:5,gameMode:"solo",metric:"points",settings:proof.header.settings,receivedAt:1700000000000,elapsedMs:100,
+  async function sign(proof,observation) {
+    const result={format:"id.run.receipt/v1",appId:id,buildSha256:build,runId:proof.header.runId,issuer,playerId:viewer,mode:observation?"live":"replay",...(observation?{observation}:{}),
+      score:5,gameMode:"solo",metric:"points",revision:"f".repeat(40),settings:proof.header.settings,receivedAt:1700000000000,elapsedMs:100,
       validatorSha256:"c".repeat(64),evidenceSha256:await hash(proof)};
     const signed={...result,resultId:await hash(result)};
     const bytes=encode("id.run.receipt/v1\n"+canonicalRunJson(signed));

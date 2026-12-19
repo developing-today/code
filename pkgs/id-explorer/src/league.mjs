@@ -503,7 +503,7 @@ function parseBoolParam(raw, fallback = false) {
 }
 
 function parseGeneralizedParams(params) {
-  const allowed = new Set(["scope", "cohort", "filter", "includeOffline", "trust", "mode"]);
+  const allowed = new Set(["scope", "cohort", "filter", "includeOffline", "trust", "mode", "build", "revision", "since", "until"]);
   for (const key of params.keys()) {
     check(allowed.has(key) && params.getAll(key).length === 1, "Unexpected league parameters.");
   }
@@ -527,7 +527,22 @@ function parseGeneralizedParams(params) {
         : "continuous"
   );
   const trustFilter = trustParam ?? (mode === "next_tick" ? "step_assisted" : "verified_tier");
-  return { scope, cohort, cohortProvided: cohortRaw != null, filter, includeOffline, mode, modeParam, trustFilter };
+  const build = params.get("build");
+  const revision = params.get("revision");
+  if (build !== null) check(/^[a-f0-9]{64}$/.test(build), "Invalid build digest.");
+  if (revision !== null) check(/^[a-f0-9]{40}$/.test(revision), "Invalid release revision.");
+  const timestamp = name => {
+    if (!params.has(name)) return null;
+    const value = params.get(name);
+    check(/^(0|[1-9][0-9]{0,15})$/.test(value) && Number.isSafeInteger(+value), "Invalid receipt date.");
+    return +value;
+  };
+  const since = timestamp("since"), until = timestamp("until");
+  check(since === null || until === null || since <= until, "Invalid receipt date range.");
+  const windowed = [build, revision, since, until].some(v => v !== null);
+  if (windowed) check(["verified_tier", "verified", "audited"].includes(trustFilter) && mode !== "next_tick",
+    "Release filters require verified standings.");
+  return { build, revision, since, until, windowed, scope, cohort, cohortProvided: cohortRaw != null, filter, includeOffline, mode, modeParam, trustFilter };
 }
 
 function loadModeration(query, scope) {
@@ -599,6 +614,28 @@ function validUpdatedAt(row) {
   return row.updated_at === 0 ? 0 : row.updated_at;
 }
 
+// Host receipts attest to the reviewed build at issuance. Once the
+// installed module changes, require its immutable release descriptor as
+// well. Cache only successful first-party lookups within this actor.
+const releases = new WeakMap();
+async function historicalBuild(env, claims) {
+  if (!env.PACKAGES || !/^[0-9a-f]{40}$/.test(claims.revision)) return false;
+  let cache = releases.get(env);
+  if (!cache) releases.set(env, cache = new Map());
+  let doc = cache.get(claims.revision);
+  if (!doc) {
+    const item = await env.PACKAGES.get("validators-v1-release-" + claims.revision + ".json");
+    if (!item || item.size > 1024 * 1024) return false;
+    doc = await item.json();
+    if (doc.schema !== "id.validator.release/v1" || doc.revision !== claims.revision ||
+        doc.abi !== "id.roc-web-wasm/v1" || !Array.isArray(doc.apps)) return false;
+    if (cache.size >= 16) cache.delete(cache.keys().next().value);
+    cache.set(claims.revision, doc);
+  }
+  return doc.abi === claims.abi && doc.apps.some(app => app.appId === claims.appId &&
+    app.buildSha256 === claims.buildSha256 && app.validatorSha256 === claims.validatorSha256);
+}
+
 async function officialProof(row, env) {
   if (!row.proof_json || !env?.verifyRunReceipt || !env.RUN_ISSUER ||
       !["verified", "audited"].includes(row.trust)) return null;
@@ -607,14 +644,16 @@ async function officialProof(row, env) {
     const { signature, ...signed } = receipt;
     const { resultId, ...claims } = signed;
     const release = env.RUN_VALIDATORS?.[row.app_id];
-    if (!release || claims.issuer !== env.RUN_ISSUER || claims.format !== "id.run.receipt/v1" ||
+    if (claims.issuer !== env.RUN_ISSUER || claims.format !== "id.run.receipt/v1" ||
         claims.mode !== (row.trust === "audited" ? "live" : "replay") ||
         claims.playerId !== row.owner || claims.runId !== row.run_id || claims.appId !== row.app_id ||
         claims.score !== row.score || claims.settingsHash !== row.settings_hash ||
         claims.buildSha256 !== row.build_sha256 || claims.finalStateHash !== row.final_state_hash ||
-        claims.buildSha256 !== release.buildSha256 || claims.validatorSha256 !== release.validatorSha256 ||
         resultId !== sha256HexSync(canonicalRunJson(claims)) ||
         !await env.verifyRunReceipt(canonicalRunJson(signed), signature)) return null;
+    const installed = release && claims.buildSha256 === release.buildSha256 &&
+      claims.validatorSha256 === release.validatorSha256;
+    if (!installed && !await historicalBuild(env, claims)) return null;
     return { receipt, ...(receiptObjectId ? { receiptObjectId } : {}) };
   } catch {
     return null;
@@ -794,6 +833,13 @@ async function generalizedStandings(query, env, viewer, opts) {
 
   // Strictly disjoint bucket routing (zero shared mutable references; offline step-assisted never shadowed).
   const insertClassified = (row) => {
+    if (opts.windowed) {
+      const r = row.receipt;
+      if (!r || (opts.build && r.buildSha256 !== opts.build) ||
+          (opts.revision && r.revision !== opts.revision) || !Number.isSafeInteger(r.receivedAt) ||
+          (opts.since !== null && r.receivedAt < opts.since) ||
+          (opts.until !== null && r.receivedAt > opts.until)) return;
+    }
     if (row.offline) {
       if (includeOffline) pushBest(row.nextTickAssisted ? offlineStepMap : offlineMap, row);
     } else if (row.nextTickAssisted) {
@@ -1241,6 +1287,7 @@ export async function leagueResponse(request, storage, actor, admit, env = null)
 
     if (hasScope) {
       const opts = parseGeneralizedParams(params);
+      check(!write || !opts.windowed, "Release filters apply only to standings.");
       if (opts.filter === "friends" || opts.filter === "mine") {
         check(viewer, "Sign in to see this leaderboard.", 401);
       }
