@@ -256,3 +256,9 @@ expect {
     resumed = park_miller_replay(551494037, 3)
     List.concat(first, resumed) == park_miller_replay(42, 6)
 }
+
+expect Rng.advance_park_miller_steps(42, 6) == Ok(2076553157.U64)
+expect Rng.advance_park_miller_steps(551494037, 3) == Ok(2076553157.U64)
+expect Rng.advance_park_miller_steps(18446744073709551615.U64, 0) == Ok(18446744073709551615.U64)
+expect Rng.advance_park_miller_steps(0, 4096) == Ok(0.U64)
+expect Rng.advance_park_miller_steps(42, 4097) == Err(TooManySteps)
