@@ -151,6 +151,10 @@ def _unique_registry_members(pairs: list[tuple[str, object]]) -> dict[str, objec
     return result
 
 
+def _reject_registry_constant(literal: str) -> object:
+    raise ValueError(f"registry export contains non-JSON numeric literal {literal}")
+
+
 def compare_registry(catalogue: Path, exported: Path) -> dict:
     """Compare known summary fields only, never copy per-target dispositions."""
     validate_catalogue(catalogue)
@@ -184,7 +188,9 @@ def compare_registry(catalogue: Path, exported: Path) -> dict:
         raw = stream.read(MAX_REGISTRY_BYTES + 1)
     if len(raw) > MAX_REGISTRY_BYTES:
         raise ValueError("registry export exceeds 1 MiB")
-    document = json.loads(raw, object_pairs_hook=_unique_registry_members)
+    document = json.loads(
+        raw, object_pairs_hook=_unique_registry_members, parse_constant=_reject_registry_constant
+    )
     if not isinstance(document, dict) or document.get("format") != REGISTRY_FORMAT:
         raise ValueError("unknown registry export format")
     providers = document.get("providers")

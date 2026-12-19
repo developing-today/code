@@ -109,3 +109,77 @@ test('SQLite authority oracle • vacancy before rotation, rejected writes, tail
   assert.equal(reads,1)
   assert.deepEqual(new SuperWorld(ctx).state[lineupKey],next)
 })
+
+function rng(seed) {
+  let a=seed>>>0
+  return ()=>{
+    a=(a+0x6d2b79f5)>>>0
+    let t=Math.imul(a^a>>>15,1|a)
+    t=(t+Math.imul(t^t>>>7,61|t))^t
+    return ((t^t>>>14)>>>0)/4294967296
+  }
+}
+
+test('ORA-CURATION-EQ • arcadeRefresh compares order by content, skips cloned duplicates, detects in-place mutations and treats NaN via Object.is',()=>{
+  const games=[...catalog([]),entry('alpha'),entry('beta')]
+  const objects=Array.from({length:24},(_,slot)=>({kind:'cabinet',slot}))
+  let order=['alpha']
+  const apply=arcadeRefresh({catalog:games,objects,read:()=>order},[])
+  assert.equal(apply(),true)
+  order=['alpha'] // fresh array reference with identical contents
+  assert.equal(apply(),false)
+  order[0]='beta' // in-place mutation of same reference
+  assert.equal(apply(),true)
+  assert.equal(objects[6].game.id,'beta')
+  assert.equal(apply(),false)
+  order=[NaN]
+  assert.equal(apply(),true)
+  order=[NaN]
+  assert.equal(apply(),false,'Object.is treats [NaN] as equal to [NaN]')
+  order=NaN
+  assert.equal(apply(),true)
+  order=NaN
+  assert.equal(apply(),false,'Object.is treats scalar NaN as equal to NaN')
+})
+
+test('ORA-CURATION-PBT • permutation invariance (<=4 titles/visitor), strict per-visitor cap=4, pinned exclusion and maxRows=512 boundary',()=>{
+  // 1. Strict per-visitor cap = 4 (kills perVisitor=99 mutation).
+  const solo=[
+    ...Array.from({length:10},(_,k)=>vote('solo','g'+k)),
+    vote('solo','rally'),
+    vote('solo','lanterns')
+  ]
+  assert.deepEqual(recentGames(solo),['g0','g1','g2','g3'])
+
+  // 2. Permutation invariance when each visitor has <=4 distinct non-pinned titles (plus duplicates & pinned titles).
+  const rand=rng(0xc02a710a)
+  const base=[]
+  for(let v=0;v<40;v++){
+    for(let k=0;k<4;k++) base.push(vote('v'+v,'g'+((v+k)%15)))
+    base.push(vote('v'+v,'g'+(v%15))) // duplicate vote from same visitor
+    base.push(vote('v'+v,v%2===0?'rally':'lanterns')) // pinned games must be excluded non-vacuously
+  }
+  assert.equal(base.length,240)
+  assert.ok(base.some(r=>r.game==='rally')&&base.some(r=>r.game==='lanterns'))
+  const expected=recentGames(base)
+  assert.equal(expected.length,15)
+  assert.ok(expected.every(id=>id!=='rally'&&id!=='lanterns'))
+  for(let t=0;t<25;t++){
+    const copy=base.slice()
+    for(let i=copy.length-1;i>0;i--){
+      const j=Math.floor(rand()*(i+1))
+      ;[copy[i],copy[j]]=[copy[j],copy[i]]
+    }
+    const res=recentGames(copy)
+    assert.deepEqual(res,expected,'shuffle #'+t+' must preserve exact ranking')
+    assert.ok(res.length<=48)
+    assert.ok(JSON.stringify(res).length<=8192)
+    assert.ok(res.every(id=>id!=='rally'&&id!=='lanterns'))
+  }
+
+  // 3. Strict maxRows=512 boundary: row #512 included, row #513 excluded.
+  const atBoundary=[...Array(511).fill(vote('a','')),vote('b','included'),vote('c','excluded')]
+  assert.deepEqual(recentGames(atBoundary),['included'])
+  const padded=[...Array(512).fill(vote('a','')),vote('b','after')]
+  assert.deepEqual(recentGames(padded),[])
+})
