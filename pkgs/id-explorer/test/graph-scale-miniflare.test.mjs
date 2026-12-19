@@ -126,10 +126,24 @@ test("Miniflare workerd: chunked R2 upload, 206 Range/offset/If-Range/416, fail-
   const targetPost = await (await ok(mf.dispatchFetch(api, {
     method: "POST",
     headers: { origin, cookie, "content-type": "application/json" },
-    body: JSON.stringify({ room: "maps", text: "quantum selective room hit", nonce: crypto.randomUUID() }),
+    body: JSON.stringify({ room: "maps", text: "quantum selective room hit one", nonce: crypto.randomUUID() }),
   }))).json();
-  const foundMaps = await (await ok(mf.dispatchFetch(`${api}?q=quantum&room=maps`))).json();
-  assert.deepEqual(foundMaps.items.map((x) => x.id), [targetPost.id]);
+  const targetPost2 = await (await ok(mf.dispatchFetch(api, {
+    method: "POST",
+    headers: { origin, cookie, "content-type": "application/json" },
+    body: JSON.stringify({ room: "maps", text: "quantum selective room hit two", nonce: crypto.randomUUID() }),
+  }))).json();
+  const foundMaps = await (await ok(mf.dispatchFetch(`${api}?q=quantum&room=maps&limit=1`))).json();
+  assert.equal(foundMaps.items.length, 1);
+  assert.ok(foundMaps.next != null && !String(foundMaps.next).startsWith("like:"),
+    `Expected live workerd D1 FTS5 cursor (non-like:), got ${foundMaps.next}`);
+  const foundMaps2 = await (await ok(mf.dispatchFetch(`${api}?q=quantum&room=maps&limit=1&cursor=${encodeURIComponent(foundMaps.next)}`))).json();
+  assert.deepEqual(new Set([...foundMaps.items, ...foundMaps2.items].map((x) => x.id)), new Set([targetPost.id, targetPost2.id]));
+
+  // RFC 9110 length=0 -> 416 with bytes */totalSize inside live workerd.
+  const zeroSlice = await mf.dispatchFetch(`${api}?blob=${encodeURIComponent(done.id)}&offset=10&length=0`);
+  assert.equal(zeroSlice.status, 416);
+  assert.equal(zeroSlice.headers.get("content-range"), `bytes */${totalSize}`);
 
   // 4. 2-hop traversal inside live Miniflare D1 via HTTP GET ?node=...&hops=2.
   const b1 = new TextEncoder().encode("hop-node-1"), b2 = new TextEncoder().encode("hop-node-2"), b3 = new TextEncoder().encode("hop-node-3");
@@ -196,13 +210,15 @@ test("Miniflare workerd: Private Saves >32 MiB chunked upload, 206 Range, quota,
   for (let i = 0; i < 5; i++) partBuf[i] = i + 1;
   const partSha = sha256Hex(partBuf);
 
+  // Per-chunk SHA-256 is verified on upload_part and read(); top-level hash is client-declared metadata for multi-part saves.
+  const declaredHash = sha256Hex(new TextEncoder().encode("forty-mib-flight-declared-id"));
   const init = await (await ok(send({
     op: "upload_init",
     name: "forty-mib-flight",
     base: null,
     totalSize,
     chunkBytes: partSize,
-    hash: partSha,
+    hash: declaredHash,
   }))).json();
 
   for (let idx = 0; idx < 5; idx++) {

@@ -12,21 +12,27 @@ import { DatabaseSync } from "node:sqlite";
 import { parseArgs } from "node:util";
 import { feedQuery, readFeed } from "../src/graph.mjs";
 
-const { values } = parseArgs({
-  options: {
-    rows: { type: "string", default: "100000" },
-    "shard-size": { type: "string", default: "25000" },
-    shards: { type: "string", default: "0" },
-    mixed: { type: "boolean", default: false },
-  },
-  strict: true,
-  allowPositionals: false,
-});
-const rows = Number(values.rows);
-const size = Number(values["shard-size"]);
-const explicitShards = Number(values.shards);
-for (const n of [rows, size]) assert(Number.isSafeInteger(n) && n > 0, "Expected positive integers for --rows and --shard-size");
-assert(Number.isSafeInteger(explicitShards) && explicitShards >= 0, "Expected non-negative integer for --shards");
+let values, rows, size, explicitShards;
+try {
+  ({ values } = parseArgs({
+    options: {
+      rows: { type: "string", default: "100000" },
+      "shard-size": { type: "string", default: "25000" },
+      shards: { type: "string", default: "0" },
+      mixed: { type: "boolean", default: false },
+    },
+    strict: true,
+    allowPositionals: false,
+  }));
+  rows = Number(values.rows);
+  size = Number(values["shard-size"]);
+  explicitShards = Number(values.shards);
+  for (const n of [rows, size]) assert(Number.isSafeInteger(n) && n > 0, "Expected positive integers for --rows and --shard-size");
+  assert(Number.isSafeInteger(explicitShards) && explicitShards >= 0, "Expected non-negative integer for --shards");
+} catch (err) {
+  console.error("Usage error:", err?.message ?? err);
+  process.exit(2);
+}
 
 // Exercise the Worker's own schema initializer, including every event index.
 async function populate(db, first, last, mixed) {

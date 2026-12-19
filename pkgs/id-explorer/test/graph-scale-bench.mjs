@@ -33,32 +33,38 @@ import {
 import { descriptor, digest } from "../graph/pack.mjs";
 import { catalogDb } from "./catalog-db.mjs";
 
-const { values } = parseArgs({
-  options: {
-    tiers: { type: "string", default: "1000000,10000000,100000000" },
-    "large-mib": { type: "string", default: "1056" },
-    shards: { type: "string", default: "10" },
-    samples: { type: "string", default: "200" },
-    "compact-all": { type: "boolean", default: false },
-    "skip-tiers": { type: "boolean", default: false },
-    "skip-100m": { type: "boolean", default: false },
-    "skip-sharded-100m": { type: "boolean", default: false },
-    "skip-tiny": { type: "boolean", default: false },
-    "skip-media": { type: "boolean", default: false },
-    "skip-churn": { type: "boolean", default: false },
-  },
-  strict: true,
-  allowPositionals: false,
-});
+let values, tiers, largeMiB, shardCount, sampleCount;
+try {
+  ({ values } = parseArgs({
+    options: {
+      tiers: { type: "string", default: "1000000,10000000,100000000" },
+      "large-mib": { type: "string", default: "1056" },
+      shards: { type: "string", default: "10" },
+      samples: { type: "string", default: "200" },
+      "compact-all": { type: "boolean", default: false },
+      "skip-tiers": { type: "boolean", default: false }, // also skips 10x10M sharded run
+      "skip-100m": { type: "boolean", default: false },
+      "skip-sharded-100m": { type: "boolean", default: false },
+      "skip-tiny": { type: "boolean", default: false },
+      "skip-media": { type: "boolean", default: false },
+      "skip-churn": { type: "boolean", default: false },
+    },
+    strict: true,
+    allowPositionals: false,
+  }));
 
-const tiers = values.tiers.split(",").map((s) => Number(s.trim()));
-const largeMiB = Number(values["large-mib"]);
-const shardCount = Number(values.shards);
-const sampleCount = Number(values.samples);
-for (const t of tiers) assert(Number.isSafeInteger(t) && t > 0, "Invalid --tiers");
-assert(Number.isSafeInteger(largeMiB) && largeMiB >= 1, "Invalid --large-mib");
-assert(Number.isSafeInteger(shardCount) && shardCount >= 1 && shardCount <= 128, "Invalid --shards");
-assert(Number.isSafeInteger(sampleCount) && sampleCount >= 10 && sampleCount <= 5000, "Invalid --samples");
+  tiers = values.tiers.split(",").map((s) => Number(s.trim()));
+  largeMiB = Number(values["large-mib"]);
+  shardCount = Number(values.shards);
+  sampleCount = Number(values.samples);
+  for (const t of tiers) assert(Number.isSafeInteger(t) && t > 0, "Invalid --tiers");
+  assert(Number.isSafeInteger(largeMiB) && largeMiB >= 1, "Invalid --large-mib");
+  assert(Number.isSafeInteger(shardCount) && shardCount >= 1 && shardCount <= 128, "Invalid --shards");
+  assert(Number.isSafeInteger(sampleCount) && sampleCount >= 10 && sampleCount <= 5000, "Invalid --samples");
+} catch (err) {
+  console.error("Usage error:", err?.message ?? err);
+  process.exit(2);
+}
 
 const utf8 = new TextEncoder();
 const sha256Hex = (b) => createHash("sha256").update(b).digest("hex");
@@ -340,7 +346,9 @@ async function measureQueries(sqlite, db, rowCount, hubNode, samples, { withFts 
       const t0 = performance.now();
       const res = await searchGraph(db, "quantum", { room: "maps", limit: 20 });
       ftsTimes.push(performance.now() - t0);
-      assert.ok(res.items.length > 0);
+      assert.equal(res.items.length, 20);
+      assert.ok(res.next != null && !String(res.next).startsWith("like:"),
+        `Expected real FTS5 cursor (non-like:), got ${res.next}`);
     }
     const likeTimes = [];
     for (let i = 0; i < 5; i++) {
@@ -348,6 +356,7 @@ async function measureQueries(sqlite, db, rowCount, hubNode, samples, { withFts 
       const res = await searchGraph(db, "beacon", { room: "maps", limit: 10, forceLike: true });
       likeTimes.push(performance.now() - t0);
       assert.ok(res.items.length > 0);
+      assert.ok(res.next == null || String(res.next).startsWith("like:"));
     }
     ftsStats = pcts(ftsTimes);
     likeStats = pcts(likeTimes);
@@ -414,7 +423,7 @@ try {
   }
 
   // 2. Horizontal GRAPH_SHARDS 10 x 10M (100M total across 10 shards) k-way merge benchmark
-  if (!values["skip-sharded-100m"] && tiers.includes(10_000_000)) {
+  if (!values["skip-tiers"] && !values["skip-sharded-100m"] && tiers.includes(10_000_000)) {
     const shardedDir = join(rootTemp, "shards-10x10M");
     mkdirSync(shardedDir, { recursive: true });
     const envShards = {};
@@ -576,9 +585,9 @@ try {
       chunkBytes,
       chunkCount: put.chunkCount,
       writeMs: Number(writeMs.toFixed(1)),
-      writeMBps: Number(((totalBytes / (1024 * 1024)) / (writeMs / 1000)).toFixed(2)),
+      writeMiBps: Number(((totalBytes / (1024 * 1024)) / (writeMs / 1000)).toFixed(2)),
       readMs: Number(readMs.toFixed(1)),
-      readMBps: Number(((totalBytes / (1024 * 1024)) / (readMs / 1000)).toFixed(2)),
+      readMiBps: Number(((totalBytes / (1024 * 1024)) / (readMs / 1000)).toFixed(2)),
       range40B_ms: pcts(range40Ms),
       range64KiB_ms: pcts(range64kMs),
       r2Ops: r2.ops,
@@ -587,7 +596,7 @@ try {
       rssPeakKiB: process.resourceUsage().maxRSS,
       rssDeltaMiB: Number(((process.resourceUsage().maxRSS - rssBefore) / 1024).toFixed(2)),
     });
-    console.error(`[M2c-B4 graph BLAKE3] ${largeMiB} MiB: write=${report.largeMediaStreaming[0].writeMBps} MB/s, read=${report.largeMediaStreaming[0].readMBps} MB/s, rssDelta=${report.largeMediaStreaming[0].rssDeltaMiB} MiB`);
+    console.error(`[M2c-B4 graph BLAKE3] ${largeMiB} MiB: write=${report.largeMediaStreaming[0].writeMiBps} MiB/s, read=${report.largeMediaStreaming[0].readMiBps} MiB/s, rssDelta=${report.largeMediaStreaming[0].rssDeltaMiB} MiB`);
     sq.close();
     rmSync(mediaDir, { recursive: true, force: true });
   }
@@ -660,10 +669,10 @@ try {
         chunkBytes: partSize,
         parts: numParts,
         writeMs: Number(saveWriteMs.toFixed(1)),
-        writeMBps: Number(((totalBytes / (1024 * 1024)) / (saveWriteMs / 1000)).toFixed(2)),
+        writeMiBps: Number(((totalBytes / (1024 * 1024)) / (saveWriteMs / 1000)).toFixed(2)),
         range40B_ms: pcts(saveRangeMs),
       };
-      console.error(`[M2c-B4 save-objects SHA-256] ${largeMiB} MiB: write=${report.saveObjectsLargeStreaming.writeMBps} MB/s`);
+      console.error(`[M2c-B4 save-objects SHA-256] ${largeMiB} MiB: write=${report.saveObjectsLargeStreaming.writeMiBps} MiB/s`);
     }
 
     if (!values["skip-churn"]) {

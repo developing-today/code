@@ -83,6 +83,7 @@ function makeR2Mock() {
   let activePuts = 0;
   let maxConcurrentPuts = 0;
   let failDelete = false;
+  let putHook = null;
   const bucket = {
     store,
     get stats() {
@@ -90,6 +91,14 @@ function makeR2Mock() {
     },
     setFailDelete(v) {
       failDelete = v;
+    },
+    setPutHook(fn) {
+      putHook = fn;
+    },
+    async head(k) {
+      const entry = store.get(k);
+      if (!entry) return null;
+      return { key: k, size: entry.size, checksums: entry.checksums };
     },
     async put(k, data, opts = {}) {
       activePuts++;
@@ -100,6 +109,10 @@ function makeR2Mock() {
         else if (data instanceof ArrayBuffer) bytes = new Uint8Array(data);
         else if (data == null) bytes = new Uint8Array(0);
         else bytes = new Uint8Array(await new Response(data).arrayBuffer());
+        if (putHook) {
+          const override = await putHook(k, bytes, opts);
+          if (override !== undefined) return override;
+        }
         await Promise.resolve();
         if (opts?.onlyIf?.etagDoesNotMatch === "*" && store.has(k)) return null;
         const shaBuf = createHash("sha256").update(bytes).digest();
@@ -420,6 +433,74 @@ test("queryTwoHop indexed traversal, cycle protection, and EXPLAIN QUERY PLAN", 
 
   const withCycles = await queryTwoHop(db, A.id, { direction: "out", allowCycles: true, limit: 10 });
   assert.equal(withCycles.items.length, 3);
+
+  // Kill M6d/M6e (relation & relation2), M6h (default direction="out"), and self-loop fake 2-hop.
+  const E = mkNode("node-E");
+  const eEA = { kind: "link", from: E.id, to: A.id, relation: "in-only", note: "" };
+  const eAA = { kind: "link", from: A.id, to: A.id, relation: "self", note: "" };
+  const [symFrom, symTo] = A.id <= B.id ? [A.id, B.id] : [B.id, A.id];
+  const eABsym = { kind: "link", from: symFrom, to: symTo, undirected: true, relation: "sym", note: "" };
+  await putChunkedPack(db, bucket, {
+    objects: new Map([[E.id, E.obj], [descriptor(eEA), eEA], [descriptor(eAA), eAA], [descriptor(eABsym), eABsym]]),
+    blobs: new Map([[E.obj.hash, E.bytes]]),
+  });
+  const rel1 = await queryTwoHop(db, A.id, { relation: "follow", limit: 10 });
+  assert.deepEqual(new Set(rel1.items.map((x) => x.target)), new Set([C.id, D.id]));
+  assert.ok(rel1.items.every((x) => x.firstEdge.object.relation === "follow"));
+  const rel2 = await queryTwoHop(db, A.id, { relation: "follow", relation2: "like", limit: 10 });
+  assert.deepEqual(rel2.items.map((x) => x.target), [D.id]);
+  // Default direction="out" must exclude directed incoming edge E->A and self-loop A->A when allowCycles=false.
+  const defOut = await queryTwoHop(db, A.id, { limit: 50 });
+  assert.ok(defOut.items.every((x) =>
+    (x.firstEdge.object.from === A.id || (x.firstEdge.object.undirected === true && x.firstEdge.object.to === A.id)) &&
+    x.via !== A.id && x.target !== A.id,
+  ));
+  assert.ok(!defOut.items.some((x) => x.firstEdge.object.relation === "in-only"));
+  // allowCycles=true includes A->A->B.
+  const allowSelf = await queryTwoHop(db, A.id, { relation: "self", allowCycles: true, limit: 10 });
+  assert.ok(allowSelf.items.some((x) => x.via === A.id && x.target === B.id));
+
+  // Kill M6a (seen dedup) and M6c (e2.id === e1.id same-edge guard) on direction="both".
+  const both = await queryTwoHop(db, A.id, { direction: "both", limit: 50 });
+  const pairKeys = both.items.map((x) => `${x.firstEdge.id}:${x.secondEdge.id}`);
+  assert.equal(pairKeys.length, new Set(pairKeys).size, "2-hop pairs must be deduplicated");
+  assert.ok(both.items.every((x) => x.firstEdge.id !== x.secondEdge.id), "must not bounce along the same edge");
+
+  // Unsafe-integer cursor must fail 400.
+  await assert.rejects(() => queryTwoHop(db, A.id, { cursor: "999999999999999999999:1" }), (e) => e.status === 400);
+
+  // >256 dead-end hop-1 edges ahead of valid A->M0->Z path must still find Z.
+  const hub = mkNode("hub-start"), midOk = mkNode("mid-ok"), goal = mkNode("goal-z");
+  const deadObjs = new Map([[hub.id, hub.obj], [midOk.id, midOk.obj], [goal.id, goal.obj]]);
+  const deadBlobs = new Map([[hub.obj.hash, hub.bytes], [midOk.obj.hash, midOk.bytes], [goal.obj.hash, goal.bytes]]);
+  const eOk1 = { kind: "link", from: hub.id, to: midOk.id, relation: "ok", note: "" };
+  const eOk2 = { kind: "link", from: midOk.id, to: goal.id, relation: "needle", note: "" };
+  deadObjs.set(descriptor(eOk1), eOk1);
+  deadObjs.set(descriptor(eOk2), eOk2);
+  for (let i = 0; i < 270; i++) {
+    const d = mkNode("dead-" + i);
+    deadObjs.set(d.id, d.obj);
+    deadBlobs.set(d.obj.hash, d.bytes);
+    const ed = { kind: "link", from: hub.id, to: d.id, relation: "dead", note: "" };
+    deadObjs.set(descriptor(ed), ed);
+  }
+  await putChunkedPack(db, bucket, { objects: deadObjs, blobs: deadBlobs });
+  const pastDead = await queryTwoHop(db, hub.id, { direction: "out", limit: 10 });
+  assert.deepEqual(pastDead.items.map((x) => x.target), [goal.id]);
+
+  // >600 hop-2 hay edges ahead of 1 needle edge must still find needle (zero silent truncation).
+  const hayObjs = new Map();
+  const hayBlobs = new Map();
+  for (let i = 0; i < 610; i++) {
+    const h = mkNode("hay-" + i);
+    hayObjs.set(h.id, h.obj);
+    hayBlobs.set(h.obj.hash, h.bytes);
+    const eh = { kind: "link", from: midOk.id, to: h.id, relation: "hay", note: "" };
+    hayObjs.set(descriptor(eh), eh);
+  }
+  await putChunkedPack(db, bucket, { objects: hayObjs, blobs: hayBlobs });
+  const pastHay = await queryTwoHop(db, hub.id, { direction: "out", relation2: "needle", limit: 10 });
+  assert.deepEqual(pastHay.items.map((x) => x.target), [goal.id]);
 });
 
 test("PBT-M2C-03: GRAPH_SHARDS multi-shard k-way feed merge, hubs & GRAPH_LOG_* mirrors vs sorted reference oracle (250 trials)", async (t) => {
@@ -519,17 +600,50 @@ test("PBT-M2C-04: FTS5 selective-room searchGraph (>200 decoys) & cursor paginat
     corpus.push({ id: oid, room: "maps", text });
   }
 
-  // Previously LIMIT 100 dropped ALL 15 matches in room="maps"!
+  // Previously LIMIT 100 dropped ALL 15 matches in room="maps", and min(bm25()) silently fell back to LIKE!
   const allMaps = [];
   let cursor = null;
   do {
     const page = await searchGraph(db, "quantum", { room: "maps", limit: 4, cursor });
+    if (page.next != null) {
+      assert.ok(!String(page.next).startsWith("like:"), `Expected real FTS5 cursor, got ${page.next}`);
+    }
     allMaps.push(...page.items.map((x) => x.id));
     cursor = page.next;
   } while (cursor);
   const expectedMaps = corpus.filter((c) => c.room === "maps" && /\bquantum\b/i.test(c.text)).map((c) => c.id);
   assert.deepEqual(new Set(allMaps), new Set(expectedMaps));
   assert.equal(allMaps.length, 15);
+
+  // Non-FTS5 SQL errors must throw instead of silently degrading to LIKE.
+  const badDb = {
+    prepare(sql) {
+      if (sql.includes("bm25(objects_fts)")) {
+        return { bind() { return { all() { throw new Error("SQLITE_ERROR: deliberate syntax bug"); } }; } };
+      }
+      return db.prepare(sql);
+    },
+    batch: (s) => db.batch(s),
+  };
+  await assert.rejects(() => searchGraph(badDb, "quantum", { room: "maps", limit: 4 }), /deliberate syntax bug/);
+
+  // LIKE room fallback duplicate-event pagination (F8): 9 newer dup-object events ahead of unique-old.
+  const oldBytes = utf8.encode("dupprobe unique-old");
+  const oldObj = { kind: "file", format: "text", label: "old", size: oldBytes.length, hash: digest(oldBytes), sources: [] };
+  const oldId = descriptor(oldObj);
+  const dupBytes = utf8.encode("dupprobe dup-new");
+  const dupObj = { kind: "file", format: "text", label: "dup", size: dupBytes.length, hash: digest(dupBytes), sources: [] };
+  const dupId = descriptor(dupObj);
+  await putChunkedPack(db, bucket, { objects: new Map([[oldId, oldObj], [dupId, dupObj]]), blobs: new Map([[oldObj.hash, oldBytes], [dupObj.hash, dupBytes]]) }, { actor: "u-" + "1".padStart(64, "0"), room: "arcade", created: 9000 });
+  for (let i = 0; i < 9; i++) {
+    await putChunkedPack(db, bucket, { objects: new Map([[dupId, dupObj]]), blobs: new Map([[dupObj.hash, dupBytes]]) }, { actor: "u-" + String(i + 2).padStart(64, "0"), room: "arcade", created: 9100 + i });
+  }
+  const lp1 = await searchGraph(db, "dupprobe", { room: "arcade", limit: 1, forceLike: true });
+  assert.deepEqual(lp1.items.map((x) => x.id), [dupId]);
+  assert.ok(lp1.next && lp1.next.startsWith("like:"));
+  const lp2 = await searchGraph(db, "dupprobe", { room: "arcade", limit: 1, forceLike: true, cursor: lp1.next });
+  assert.deepEqual(lp2.items.map((x) => x.id), [oldId]);
+  assert.equal(lp2.next, null);
 
   // 250 randomized PBT trials over FTS5 + escaped LIKE + Unicode/punctuation/operator combinations.
   for (let trial = 0; trial < 250; trial++) {
@@ -554,7 +668,13 @@ test("PBT-M2C-04: FTS5 selective-room searchGraph (>200 decoys) & cursor paginat
     } else if (tokens.length === 0) {
       assert.deepEqual(res.items, []);
     } else {
-      assert.ok(Array.isArray(res.items));
+      assert.ok(res.next == null || !String(res.next).startsWith("like:"), `Unexpected LIKE fallback on trial ${trial}: ${res.next}`);
+      const expectedIds = new Set(
+        corpus
+          .filter((c) => c.room === filterRoom && tokens.every((t) => c.text.toLowerCase().includes(t)))
+          .map((c) => c.id),
+      );
+      assert.deepEqual(new Set(res.items.map((x) => x.id)), expectedIds);
       for (const item of res.items) assert.equal(item.room, filterRoom);
     }
   }
@@ -621,6 +741,102 @@ test("MBT-M2C-01: resumable chunked upload + R2 GC refcounting state machine vs 
   assert.equal((await call(`?upload=part&id=${initC.uploadId}&part=0`, "POST", actorA, uniqueChunk, { "content-length": "1024" })).status, 200);
   await cleanupExpiredUploads(db, bucket, Date.now() + 31 * 60_000);
   assert.equal(bucket.store.has("public/v1/" + digest(uniqueChunk)), false);
+
+  // Anonymous GET ?upload=status must return 401 before checking existence (no 404/403 leak).
+  assert.equal((await call(`?upload=status&id=${initA.uploadId}`, "GET", null)).status, 401);
+  assert.equal((await call(`?upload=status&id=00000000-0000-4000-8000-000000000000`, "GET", null)).status, 401);
+  // ?room= mismatch vs body.room must reject 400.
+  const mismatchBody = JSON.stringify({ totalSize: 1024, chunkBytes: 1024, room: "forum" });
+  assert.equal((await call("?upload=init&room=chat", "POST", actorA, mismatchBody, { "content-type": "application/json", "content-length": String(mismatchBody.length) })).status, 400);
+
+  // Kill M09 (incomplete complete -> 409) & M10 (mismatched expectedHash -> 400).
+  const badHashBody = JSON.stringify({ totalSize: 2048, chunkBytes: 1024, expectedHash: "content/raw-blake3-256." + "0".repeat(64) });
+  const initBad = await (await call("?upload=init", "POST", actorA, badHashBody, { "content-type": "application/json", "content-length": String(badHashBody.length) })).json();
+  assert.equal((await call(`?upload=part&id=${initBad.uploadId}&part=0`, "POST", actorA, new Uint8Array(1024).fill(1), { "content-length": "1024" })).status, 200);
+  assert.equal((await call(`?upload=complete&id=${initBad.uploadId}`, "POST", actorA)).status, 409, "M09: incomplete upload must 409");
+  assert.equal((await call(`?upload=part&id=${initBad.uploadId}&part=1`, "POST", actorA, new Uint8Array(1024).fill(2), { "content-length": "1024" })).status, 200);
+  assert.equal((await call(`?upload=complete&id=${initBad.uploadId}`, "POST", actorA)).status, 400, "M10: mismatched expectedHash must 400");
+
+  // VETO-2: >64 parts rejects expectedHash at init (400) AND at complete (400), and missing R2 chunk fails closed (503).
+  const big65Body = JSON.stringify({ totalSize: 65 * 1024, chunkBytes: 1024, expectedHash: "content/raw-blake3-256." + "d".repeat(64) });
+  assert.equal((await call("?upload=init", "POST", actorA, big65Body, { "content-type": "application/json", "content-length": String(big65Body.length) })).status, 400);
+  const ok65Body = JSON.stringify({ totalSize: 65 * 1024, chunkBytes: 1024 });
+  const init65 = await (await call("?upload=init", "POST", actorA, ok65Body, { "content-type": "application/json", "content-length": String(ok65Body.length) })).json();
+  for (let i = 0; i < 65; i++) {
+    const ch = new Uint8Array(1024).fill(i & 255);
+    assert.equal((await call(`?upload=part&id=${init65.uploadId}&part=${i}`, "POST", actorA, ch, { "content-length": "1024" })).status, 200);
+  }
+  // Force bogus expected_hash directly in SQLite -> complete MUST still refuse 400!
+  sqlite.prepare("UPDATE graph_uploads SET expected_hash=? WHERE upload_id=?").run("content/raw-blake3-256." + "e".repeat(64), init65.uploadId);
+  assert.equal((await call(`?upload=complete&id=${init65.uploadId}`, "POST", actorA)).status, 400);
+  sqlite.prepare("UPDATE graph_uploads SET expected_hash=NULL WHERE upload_id=?").run(init65.uploadId);
+  // Delete chunk 30 from R2 -> complete MUST fail closed 503 via head() check!
+  const chunk30Key = "public/v1/" + digest(new Uint8Array(1024).fill(30));
+  const saved30 = bucket.store.get(chunk30Key);
+  bucket.store.delete(chunk30Key);
+  assert.equal((await call(`?upload=complete&id=${init65.uploadId}`, "POST", actorA)).status, 503);
+  bucket.store.set(chunk30Key, saved30);
+  const done65 = await (await call(`?upload=complete&id=${init65.uploadId}`, "POST", actorA));
+  assert.equal(done65.status, 200);
+  const done65Json = await done65.json();
+  assert.equal(done65Json.chunkCount, 65);
+
+  // GRAPH_GC_PART_RACE: cleanupExpiredUploads firing during upload=part's bucket.put must NOT delete shared chunk!
+  const raceChunk = new Uint8Array(1024).fill(0x7c);
+  const raceChunkKey = "public/v1/" + digest(raceChunk);
+  const initExp = await (await call("?upload=init", "POST", actorA, JSON.stringify({ totalSize: 1024, chunkBytes: 1024 }), { "content-type": "application/json", "content-length": "33" })).json();
+  sqlite.prepare("UPDATE graph_uploads SET expires = 1 WHERE upload_id = ?").run(initExp.uploadId);
+  sqlite.prepare("INSERT INTO graph_upload_parts(upload_id,part_idx,offset,size,chunk_hash,r2_key) VALUES(?,0,0,1024,?,?)").run(initExp.uploadId, digest(raceChunk), raceChunkKey);
+  await bucket.put(raceChunkKey, raceChunk);
+  const initLive = await (await call("?upload=init", "POST", actorB, JSON.stringify({ totalSize: 1024, chunkBytes: 1024 }), { "content-type": "application/json", "content-length": "33" })).json();
+  let gcRan = false;
+  bucket.setPutHook(async (k) => {
+    if (k === raceChunkKey && !gcRan) {
+      gcRan = true;
+      await cleanupExpiredUploads(db, bucket, Date.now());
+    }
+  });
+  const livePartRes = await call(`?upload=part&id=${initLive.uploadId}&part=0`, "POST", actorB, raceChunk, { "content-length": "1024" });
+  bucket.setPutHook(null);
+  assert.equal(gcRan, true);
+  assert.equal(livePartRes.status, 200);
+  assert.equal(bucket.store.has(raceChunkKey), true, "Shared chunk must survive concurrent GC during upload=part");
+  assert.equal((await call(`?upload=complete&id=${initLive.uploadId}`, "POST", actorB)).status, 200);
+
+  // GRAPH_COMPLETE_NONATOMIC: failing insertChunkRows leaves upload 'uploading' and zero dangling blob_manifests!
+  const initAt = await (await call("?upload=init", "POST", actorA, JSON.stringify({ totalSize: 1024, chunkBytes: 1024 }), { "content-type": "application/json", "content-length": "33" })).json();
+  const atBytes = new Uint8Array(1024).fill(0x9a);
+  assert.equal((await call(`?upload=part&id=${initAt.uploadId}&part=0`, "POST", actorA, atBytes, { "content-length": "1024" })).status, 200);
+  const preManifests = sqlite.prepare("SELECT count(*) n FROM blob_manifests").get().n;
+  const failOnceEnv = {
+    GRAPH: {
+      prepare: (s) => db.prepare(s),
+      batch: (stmts) => {
+        if (stmts.some((s) => s.sql.includes("INTO blob_chunks"))) throw new Error("Injected D1 chunk batch error");
+        return db.batch(stmts);
+      },
+    },
+    GRAPH_BLOBS: bucket,
+  };
+  const failAt = await graphResponse(new Request(`https://id.test/try/graph/api?upload=complete&id=${initAt.uploadId}`, {
+    method: "POST", headers: { origin: "https://id.test" },
+  }), failOnceEnv, actorA, () => true);
+  assert.equal(failAt.status, 503);
+  assert.equal(sqlite.prepare("SELECT status FROM graph_uploads WHERE upload_id=?").get(initAt.uploadId).status, "uploading");
+  assert.equal(sqlite.prepare("SELECT count(*) n FROM blob_manifests").get().n, preManifests);
+  assert.equal((await call(`?upload=complete&id=${initAt.uploadId}`, "POST", actorA)).status, 200, "retry succeeds cleanly");
+
+  // RFC 9110 length=0 -> 416, If-Range on ?offset=&length=, and contiguous chunk check (missing interior chunk -> 503).
+  const emptySliceRes = await call(`?blob=${encodeURIComponent(doneA.id)}&offset=5&length=0`, "GET", null);
+  assert.equal(emptySliceRes.status, 416);
+  assert.equal(emptySliceRes.headers.get("content-range"), "bytes */4608");
+  const staleIfRangeOffset = await call(`?blob=${encodeURIComponent(doneA.id)}&offset=0&length=10`, "GET", null, undefined, { "if-range": '"stale"' });
+  assert.equal(staleIfRangeOffset.status, 200);
+  const bareIfRange = await call(`?blob=${encodeURIComponent(doneA.id)}&offset=0&length=10`, "GET", null, undefined, { "if-range": doneA.contentId });
+  assert.equal(bareIfRange.status, 200, "Unquoted bare If-Range must fall back to 200");
+  // Delete interior chunk row 1 from done65Json.id -> fail closed 503.
+  sqlite.prepare("DELETE FROM blob_chunks WHERE manifest_id=? AND idx=1").run(done65Json.id);
+  await assert.rejects(() => getGraphBlobRange(db, bucket, done65Json.id, { rangeHeader: "bytes=0-3000" }), (e) => e.status === 503);
 });
 
 test("MBT-M2C-02: save-objects.mjs CAS, >32 MiB chunked manifest, 206 Range, 65,536+ churn & tombstone compaction vs KV oracle", async (t) => {
@@ -663,13 +879,14 @@ test("MBT-M2C-02: save-objects.mjs CAS, >32 MiB chunked manifest, 206 Range, 65,
   const chunkBytes = 8 * 1024 * 1024;
   const partA = new Uint8Array(chunkBytes).fill(11);
   const partLast = new Uint8Array(2 * 1024 * 1024).fill(99);
+  // Per-chunk SHA-256 is verified on upload_part and read(); top-level hash is client-declared metadata for multi-part saves.
   const initRes = await (await send({
     op: "upload_init",
     name: "big-world-replay",
     base: null,
     totalSize,
     chunkBytes,
-    hash: sha256Hex(partA),
+    hash: sha256Hex(utf8.encode("big-world-replay-declared-id")),
   })).json();
   assert.ok(initRes.uploadId);
   for (let i = 0; i < 4; i++) {
@@ -691,6 +908,80 @@ test("MBT-M2C-02: save-objects.mjs CAS, >32 MiB chunked manifest, 206 Range, 65,
   assert.equal(boundaryRes.headers.get("content-range"), `bytes ${32 * 1024 * 1024 - 4}-${32 * 1024 * 1024 + 3}/${totalSize}`);
   assert.deepEqual(new Uint8Array(await boundaryRes.arrayBuffer()), Uint8Array.of(11, 11, 11, 11, 99, 99, 99, 99));
 
+  // Kill M20 (If-Range), M21 (suffix range), M22 (corrupt chunk SHA-256), M23 (incomplete upload_commit),
+  // RFC 9110 length=0 -> 416, strict content-length regex, and upload_commit base mismatch -> 409.
+  const sufRes = await send(
+    { op: "read", name: "big-world-replay", rev: committed.item.rev },
+    undefined,
+    { headers: { range: "bytes=-8" } },
+  );
+  assert.equal(sufRes.status, 206);
+  assert.deepEqual(new Uint8Array(await sufRes.arrayBuffer()), new Uint8Array(8).fill(99));
+
+  const staleIfR = await send(
+    { op: "read", name: "big-world-replay", rev: committed.item.rev, offset: 0, length: 8 },
+    undefined,
+    { headers: { "if-range": '"wrong-rev"' } },
+  );
+  assert.equal(staleIfR.status, 200, "M20: stale If-Range on offset/length must return 200");
+  const goodIfR = await send(
+    { op: "read", name: "big-world-replay", rev: committed.item.rev, offset: 0, length: 8 },
+    undefined,
+    { headers: { "if-range": `"${committed.item.rev}"` } },
+  );
+  assert.equal(goodIfR.status, 206);
+  assert.equal((await goodIfR.arrayBuffer()).byteLength, 8);
+  const zeroLenSave = await send({ op: "read", name: "big-world-replay", rev: committed.item.rev, offset: 5, length: 0 });
+  assert.equal(zeroLenSave.status, 416);
+  assert.equal(zeroLenSave.headers.get("content-range"), `bytes */${totalSize}`);
+
+  // M22: corrupt chunk 4 in R2 -> read returns 503.
+  const p4Key = storage.sql.exec("SELECT chunk_key FROM save_parts WHERE rev=? AND idx=4", committed.item.rev).toArray()[0].chunk_key;
+  const savedP4 = bucket.store.get(p4Key).bodyBytes.slice();
+  bucket.store.get(p4Key).bodyBytes[0] ^= 0xff;
+  const corruptRead = await send({ op: "read", name: "big-world-replay", rev: committed.item.rev, range: `bytes=${32 * 1024 * 1024}-${32 * 1024 * 1024 + 7}` });
+  assert.equal(corruptRead.status, 503, "M22: corrupt chunk SHA-256 must fail closed 503");
+  bucket.store.get(p4Key).bodyBytes = savedP4;
+
+  // M23: incomplete upload_commit -> 409, upload_commit base mismatch -> 409, strict content-length "1e2" -> 413.
+  assert.equal((await send({ op: "write", name: "sci-cl", base: null }, utf8.encode("x".repeat(100)), { headers: { "content-length": "1e2" } })).status, 413);
+  const incInit = await (await send({ op: "upload_init", name: "inc-save", base: null, totalSize: 2048, chunkBytes: 1024, hash: sha256Hex(new Uint8Array(2048)) })).json();
+  assert.equal((await send({ op: "upload_part", uploadId: incInit.uploadId, idx: 0 }, new Uint8Array(1024).fill(5))).status, 200);
+  assert.equal((await send({ op: "upload_commit", uploadId: incInit.uploadId, name: "inc-save", base: null })).status, 409, "M23: incomplete upload_commit must 409");
+  assert.equal((await send({ op: "upload_commit", uploadId: incInit.uploadId, name: "inc-save", base: "11111111-1111-4111-8111-111111111111" })).status, 409, "upload_commit base mismatch must 409");
+  assert.equal((await send({ op: "upload_abort", uploadId: incInit.uploadId })).status, 200);
+  await sweepSaves(state, bucket, Date.now()); // drain aborted incInit chunk before capturing preR2Size
+
+  // upload_part checksum/size mismatch leaves zero leaked R2 objects after sweepSaves!
+  const leakInit = await (await send({ op: "upload_init", name: "leak-check", base: null, totalSize: 1024, chunkBytes: 1024, hash: sha256Hex(new Uint8Array(1024)) })).json();
+  const leakBody = new Uint8Array(1024).fill(7);
+  const preR2Size = bucket.store.size;
+  bucket.setPutHook(async (k, bytes) => {
+    bucket.store.set(k, { bodyBytes: bytes, size: 999, checksums: { sha256: new ArrayBuffer(32) } });
+    return { key: k, size: 999, checksums: { sha256: new ArrayBuffer(32) } };
+  });
+  const badPartRes = await send({ op: "upload_part", uploadId: leakInit.uploadId, idx: 0, hash: sha256Hex(leakBody) }, leakBody);
+  bucket.setPutHook(null);
+  assert.equal(badPartRes.status, 503);
+  await sweepSaves(state, bucket, Date.now());
+  assert.equal(bucket.store.size, preR2Size, "failed upload_part must leave zero leaked R2 objects");
+
+  // upload_part vs upload_abort race leaves zero orphan save_parts rows and zero leaked R2 objects!
+  let abortFired = false;
+  bucket.setPutHook(async () => {
+    if (!abortFired) {
+      abortFired = true;
+      await send({ op: "upload_abort", uploadId: leakInit.uploadId });
+    }
+  });
+  const racedPart = await send({ op: "upload_part", uploadId: leakInit.uploadId, idx: 0, hash: sha256Hex(leakBody) }, leakBody);
+  bucket.setPutHook(null);
+  assert.equal(abortFired, true);
+  assert.equal(racedPart.status, 409);
+  assert.equal(storage.sql.exec("SELECT count(*) n FROM save_parts WHERE rev=?", leakInit.uploadId).toArray()[0].n, 0);
+  await sweepSaves(state, bucket, Date.now());
+  assert.equal(bucket.store.size, preR2Size, "aborted upload_part race must leave zero leaked R2 objects");
+
   // 2. Phantom remove (base: null when nonexistent) fails closed 404 without creating a tombstone.
   assert.equal((await send({ op: "remove", name: "never-created", base: null })).status, 404);
 
@@ -699,7 +990,7 @@ test("MBT-M2C-02: save-objects.mjs CAS, >32 MiB chunked manifest, 206 Range, 65,
   assert.equal((await send({ op: "remove", name: "inline-a", base: w1.item.rev })).status, 200);
   assert.ok(alarm !== null, "Inline delete must arm sweep alarm");
 
-  // Seed 65,536 deleted tombstones aged 8 days ago directly in DO SQLite, verify fits() emergency compaction + sweepSaves!
+  // Seed 65,536 deleted tombstones (65,500 aged 8d + 36 fresh) directly in DO SQLite, verify fits() emergency compaction + sweepSaves!
   const agedTs = Date.now() - DEFAULT_TOMBSTONE_GRACE_MS - 60_000;
   const freshTs = Date.now();
   const sql = storage.sql;
@@ -727,10 +1018,14 @@ test("MBT-M2C-02: save-objects.mjs CAS, >32 MiB chunked manifest, 206 Range, 65,
   const qAfter = await (await send({ op: "quota" })).json();
   assert.ok(qAfter.quota.names < 65536);
 
-  // Fresh tombstones (< MIN_REPLAY_GRACE_MS) survive sweepSaves at current time, while aged tombstones compact away!
+  // Kill M17 & M18: pass graceMs: 0 explicitly; aged tombstones compact, ALL 36 fresh tombstones (< MIN_REPLAY_GRACE_MS) survive!
   bucket.setFailDelete(true);
-  await sweepSaves(state, bucket, Date.now()); // Should not crash on R2 failure & continues compacting SQL tombstones safely
+  await sweepSaves(state, bucket, Date.now(), { graceMs: 0 }); // Should not crash on R2 failure & must preserve fresh tombstones!
   bucket.setFailDelete(false);
+  const qFresh = await (await send({ op: "quota" })).json();
+  assert.equal(qFresh.quota.tombstones, 36, "M18: sweepSaves(graceMs:0) must preserve fresh tombstones");
+  const compZero = await (await send({ op: "compact", graceMs: 0 })).json();
+  assert.equal(compZero.reclaimedNames, 0, "M17: compact(graceMs:0) must preserve fresh tombstones");
   await sweepSaves(state, bucket, Date.now() + DEFAULT_TOMBSTONE_GRACE_MS + 10_000);
   const qFinal = await (await send({ op: "quota" })).json();
   assert.equal(qFinal.quota.tombstones, 0);
@@ -918,5 +1213,139 @@ test("Regression #27716: GRAPH_SHARDS federatedFeed preserves ownTarget() (feed=
     { id: alice, guest: false },
   );
   assert.equal(badAfterZero.status, 400);
+
+  // Multi-page after=<N> bound must hold for shards with zero taken items on page 1 (B3/F2) and honor ownTarget sparse budget=256.
+  const pAfter1 = await (await graphResponse(new Request("https://id.test/try/graph/api?feed=mine&target=id:weekly&after=1&limit=1"), env, { id: alice, guest: false })).json();
+  assert.deepEqual(pAfter1.items, []);
+  assert.ok(pAfter1.next);
+  const pAfter2 = await (await graphResponse(new Request("https://id.test/try/graph/api?feed=mine&target=id:weekly&limit=1&cursor=" + encodeURIComponent(pAfter1.next)), env, { id: alice, guest: false })).json();
+  assert.deepEqual(pAfter2.items.map((x) => x.id), ["a-s1-new"]);
+  assert.ok(!pAfter2.items.some((x) => x.id === "a-s0-old"), "a-s0-old (seq=1) must NOT leak on page 2 of after=1");
+  assert.ok(!pAfter2.items.some((x) => x.id === "a-s1-old"), "a-s1-old (seq=1) must NOT leak on page 2 of after=1");
 });
 
+test("M2c Iteration 2 regressions: federatedFeed initial bounds, decodeShardCursor/config strictness, sharded POST/q/node, and >4 MiB putChunkedPack", async (t) => {
+  // Oracle: exact bound filtering, strict validation errors, and contiguous >4 MiB blob retrieval.
+  const db0 = new DatabaseSync(":memory:"), db1 = new DatabaseSync(":memory:");
+  t.after(() => { db0.close(); db1.close(); });
+  const ad0 = makeD1Adapter(db0), ad1 = makeD1Adapter(db1);
+  const bucket = makeR2Mock();
+  await readFeed(ad0, new URLSearchParams("feed=recent"));
+  await readFeed(ad1, new URLSearchParams("feed=recent"));
+
+  const actor = "u-" + "3".repeat(64);
+  const seedEvt = (ad, oid, rm, seq, created, text = "beacon " + oid) => {
+    const bytes = utf8.encode(text);
+    const f = { kind: "file", format: "text", label: oid, size: bytes.length, hash: digest(bytes), sources: [] };
+    const idStr = oid;
+    ad.prepare("INSERT INTO objects(seq,id,body,hash,actor,created) VALUES(?,?,?,?,?,?)").bind(seq, idStr, JSON.stringify(f), f.hash, actor, created).run();
+    ad.prepare("INSERT INTO blobs(hash,size,data) VALUES(?,?,?)").bind(f.hash, bytes.length, bytes).run();
+    ad.prepare("INSERT INTO events(seq,room,id,actor,created) VALUES(?,?,?,?,?)").bind(seq, rm, idStr, actor, created).run();
+  };
+  // Shard 0: seq 1 (created 50) & seq 2 (created 150) — seq 1 excluded by after=1, seq 2 excluded by before=2!
+  seedEvt(ad0, "s0-seq1", "chat", 1, 50, "beacon shared-dup");
+  seedEvt(ad0, "s0-seq2", "chat", 2, 150, "beacon s0-high");
+  // Shard 1: seq 1 (created 60) & seq 2 (created 110)
+  seedEvt(ad1, "s1-seq1", "forum", 1, 60, "beacon s1-low");
+  seedEvt(ad1, "s1-seq2", "forum", 2, 110, "beacon s1-mid");
+  // Duplicate identical object across both shards for ?q= dedup check.
+  seedEvt(ad0, "shared-oid", "chat", 3, 200, "beaconshared unique");
+  seedEvt(ad1, "shared-oid", "forum", 3, 200, "beaconshared unique");
+
+  const env = {
+    GRAPH: ad0,
+    GRAPH_SHARD_1: ad1,
+    GRAPH_BLOBS: bucket,
+    GRAPH_SHARDS: JSON.stringify({
+      epoch: 1,
+      rooms: { chat: "GRAPH", forum: "GRAPH_SHARD_1" },
+      shards: [
+        { id: "s0", binding: "GRAPH", epoch: 1, state: "active" },
+        { id: "s1", binding: "GRAPH_SHARD_1", epoch: 1, state: "active" },
+      ],
+    }),
+  };
+
+  // feed=recent after=1&limit=1 -> page 2+ must NEVER return seq=1 rows from either shard.
+  const a1 = await federatedFeed(env, new URLSearchParams("feed=recent&after=1&limit=1"));
+  assert.ok(a1.next);
+  const a2 = await federatedFeed(env, new URLSearchParams("feed=recent&limit=10&cursor=" + encodeURIComponent(a1.next)));
+  assert.ok(a2.items.every((x) => x.seq > 1), `after=1 leaked seq<=1: ${JSON.stringify(a2.items.map((x) => [x.shardId, x.seq]))}`);
+
+  // feed=recent before=2&limit=1 -> page 2+ must NEVER return seq>=2 rows from either shard.
+  const b1 = await federatedFeed(env, new URLSearchParams("feed=recent&before=2&limit=1"));
+  assert.ok(b1.next);
+  const b2 = await federatedFeed(env, new URLSearchParams("feed=recent&limit=10&cursor=" + encodeURIComponent(b1.next)));
+  assert.ok(b2.items.every((x) => x.seq < 2), `before=2 leaked seq>=2: ${JSON.stringify(b2.items.map((x) => [x.shardId, x.seq]))}`);
+
+  // decodeShardCursor strictness.
+  for (const badCursorObj of [
+    { v: 1, dir: "sideways", watermarks: {} },
+    { v: 1, dir: "before", watermarks: [] },
+    JSON.parse('{"v":1,"dir":"before","watermarks":{"__proto__":1}}'),
+    { v: 1, dir: "before", watermarks: { bogus: 1 } },
+    { v: 1, dir: "before", watermarks: { s0: 0 } },
+  ]) {
+    const encCur = "gs1." + Buffer.from(JSON.stringify(badCursorObj)).toString("base64url");
+    await assert.rejects(() => federatedFeed(env, new URLSearchParams("feed=recent&cursor=" + encCur)), (e) => e.status === 400);
+  }
+
+  // parseShardConfig eager validation of bad rooms binding on ?feed=recent -> 503.
+  const badCfgEnv = { ...env, GRAPH_SHARDS: JSON.stringify({ shards: ["GRAPH"], rooms: { chat: "MISSING" } }) };
+  await assert.rejects(() => federatedFeed(badCfgEnv, new URLSearchParams("feed=recent")), (e) => e.status === 503);
+
+  // GRAPH_SHARDS oversize POST without ?room= rejects 413 with bodyUsed === false.
+  const hugeReq = new Request("https://id.test/try/graph/api", {
+    method: "POST",
+    body: new Uint8Array(1_000_000),
+    headers: { origin: "https://id.test", "content-type": "application/json", "content-length": "1000000" },
+  });
+  const hugeRes = await graphResponse(hugeReq, env, { id: actor, guest: false }, () => true);
+  assert.equal(hugeRes.status, 413);
+  assert.equal(hugeReq.bodyUsed, false);
+
+  // GRAPH_SHARDS POST ?room=chat with JSON body room="forum" rejects 400.
+  const rmBody = JSON.stringify({ room: "forum", text: "mismatch", nonce: "nonce-1234567890" });
+  const rmRes = await graphResponse(new Request("https://id.test/try/graph/api?room=chat", {
+    method: "POST",
+    body: rmBody,
+    headers: { origin: "https://id.test", "content-type": "application/json", "content-length": String(rmBody.length) },
+  }), env, { id: actor, guest: false }, () => true);
+  assert.equal(rmRes.status, 400);
+
+  // Sharded ?q= strict param validation + cross-shard dedup.
+  assert.equal((await graphResponse(new Request("https://id.test/try/graph/api?q=beaconshared&bogus=1"), env)).status, 400);
+  assert.equal((await graphResponse(new Request("https://id.test/try/graph/api?q=beaconshared&cursor=1:1"), env)).status, 400);
+  const qDedup = await (await graphResponse(new Request("https://id.test/try/graph/api?q=beaconshared"), env)).json();
+  assert.equal(qDedup.items.filter((x) => x.id === "shared-oid").length, 1);
+
+  // Sharded ?node=<id> aggregates edges across BOTH shards.
+  const hubId = "content/raw-blake3-256." + "1".repeat(64);
+  const t1 = "content/raw-blake3-256." + "2".repeat(64);
+  const t2 = "content/raw-blake3-256." + "3".repeat(64);
+  const e1 = { kind: "link", from: hubId, to: t1, relation: "r", note: "" };
+  const e2 = { kind: "link", from: hubId, to: t2, relation: "r", note: "" };
+  await putChunkedPack(ad0, bucket, { objects: new Map([[descriptor(e1), e1]]) }, { actor, created: 300 });
+  await putChunkedPack(ad1, bucket, { objects: new Map([[descriptor(e2), e2]]) }, { actor, created: 301 });
+  const nodeRes = await (await graphResponse(new Request(`https://id.test/try/graph/api?node=${encodeURIComponent(hubId)}&direction=out`), env)).json();
+  assert.deepEqual(new Set(nodeRes.items.map((x) => x.id)), new Set([descriptor(e1), descriptor(e2)]));
+
+  // putChunkedPack > 4 MiB: ?blob=<oid> returns 200 and 206, and re-ingest dedupes cleanly.
+  const big = new Uint8Array(4 * 1024 * 1024 + 1024);
+  big[0] = 0x42;
+  big[4 * 1024 * 1024 + 10] = 0x99;
+  const bigHash = digest(big);
+  const bigFile = { kind: "file", format: "bytes", label: "big-pack-file", size: big.length, hash: bigHash, sources: [] };
+  const bigOid = descriptor(bigFile);
+  const firstPut = await putChunkedPack(ad0, bucket, { objects: new Map([[bigOid, bigFile]]), blobs: new Map([[bigHash, big]]) }, { actor, created: 400 });
+  assert.equal(firstPut.dedupedBlobs, 0);
+  const singleEnv = { GRAPH: ad0, GRAPH_BLOBS: bucket };
+  const blob200 = await graphResponse(new Request(`https://id.test/try/graph/api?blob=${encodeURIComponent(bigOid)}`), singleEnv);
+  assert.equal(blob200.status, 200);
+  assert.equal((await blob200.arrayBuffer()).byteLength, big.length);
+  const blob206 = await graphResponse(new Request(`https://id.test/try/graph/api?blob=${encodeURIComponent(bigOid)}&offset=${4 * 1024 * 1024 + 10}&length=1`), singleEnv);
+  assert.equal(blob206.status, 206);
+  assert.deepEqual(new Uint8Array(await blob206.arrayBuffer()), Uint8Array.of(0x99));
+  const secondPut = await putChunkedPack(ad0, bucket, { objects: new Map([[bigOid, bigFile]]), blobs: new Map([[bigHash, big]]) }, { actor, created: 401 });
+  assert.equal(secondPut.dedupedBlobs, 1);
+});
