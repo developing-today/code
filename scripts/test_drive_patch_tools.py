@@ -39,7 +39,9 @@ class DrivePatchToolsTests(unittest.TestCase):
             p = d / "0001-sample.patch"
             p.write_text(GOOD_DOC_PATCH, encoding="utf-8")
             sha = hashlib.sha256(p.read_bytes()).hexdigest()
-            (d / "SHA256SUMS").write_text(f"{sha}  0001-sample.patch\n", encoding="utf-8")
+            (d / "SHA256SUMS").write_text(
+                f"{sha}  0001-sample.patch\n", encoding="utf-8"
+            )
             (d / "MANIFEST.json").write_text(
                 json.dumps(
                     {
@@ -47,7 +49,9 @@ class DrivePatchToolsTests(unittest.TestCase):
                         "status": "ready",
                         "immutable": True,
                         "base_sha": "abcdef1234567",
-                        "patches": [{"order": 1, "filename": "0001-sample.patch", "sha256": sha}],
+                        "patches": [
+                            {"order": 1, "filename": "0001-sample.patch", "sha256": sha}
+                        ],
                         "verification": {"compiled_by_producer": False},
                     }
                 ),
@@ -57,7 +61,9 @@ class DrivePatchToolsTests(unittest.TestCase):
             self.assertEqual(dpt.audit_manifest(d, d / "MANIFEST.json"), [])
 
     def test_audit_patch_rejects_bom_and_corrupt_hunk(self) -> None:
-        bom_errors = dpt.audit_patch_bytes(b"\xef\xbb\xbf" + GOOD_DOC_PATCH.encode("utf-8"), "bom.patch")
+        bom_errors = dpt.audit_patch_bytes(
+            b"\xef\xbb\xbf" + GOOD_DOC_PATCH.encode("utf-8"), "bom.patch"
+        )
         self.assertTrue(any("UTF-8 BOM" in e for e in bom_errors))
 
         corrupt = GOOD_DOC_PATCH.replace(
@@ -65,7 +71,9 @@ class DrivePatchToolsTests(unittest.TestCase):
             "+| Require CRLF (`\n+`) line endings\n`) bad line\n",
         )
         corrupt_errors = dpt.audit_patch_bytes(corrupt.encode("utf-8"), "corrupt.patch")
-        self.assertTrue(any("corrupt hunk line" in e or "mismatch" in e for e in corrupt_errors))
+        self.assertTrue(
+            any("corrupt hunk line" in e or "mismatch" in e for e in corrupt_errors)
+        )
 
     def test_audit_patch_detects_rust_2024_gen_and_allows_safe_uses(self) -> None:
         rs_bad = (
@@ -99,10 +107,15 @@ class DrivePatchToolsTests(unittest.TestCase):
     def test_dedupe_catches_slug_and_canonical_url_collisions(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             repo = Path(td)
-            existing = repo / "doc" / "20261217083101_research_supplement-otel-pprofextension-go-profiling-config"
+            existing = (
+                repo
+                / "doc"
+                / "20261217083101_research_supplement-otel-pprofextension-go-profiling-config"
+            )
             existing.mkdir(parents=True)
             (existing / "README.md").write_text(
-                "# Pprof\n\n## Sources\n- https://example.org/pprof/\n", encoding="utf-8"
+                "# Pprof\n\n## Sources\n- https://example.org/pprof/\n",
+                encoding="utf-8",
             )
             cand_slug = repo / "research-supplement-otel-pprofextension-21513-b353-v1"
             cand_slug.mkdir()
@@ -111,45 +124,87 @@ class DrivePatchToolsTests(unittest.TestCase):
             cand_url = repo / "research-supplement-brand-new-topic-21513-b999-v1"
             cand_url.mkdir()
             (cand_url / "0001.patch").write_text(
-                GOOD_DOC_PATCH.replace("https://example.com/spec/alpha", "http://EXAMPLE.ORG/pprof#sec"),
+                GOOD_DOC_PATCH.replace(
+                    "https://example.com/spec/alpha", "http://EXAMPLE.ORG/pprof#sec"
+                ),
                 encoding="utf-8",
             )
 
-            cand_clean = repo / "research-supplement-completely-unique-rfc9999-21513-b999-v1"
+            cand_clean = (
+                repo / "research-supplement-completely-unique-rfc9999-21513-b999-v1"
+            )
             cand_clean.mkdir()
             (cand_clean / "0001.patch").write_text(
-                GOOD_DOC_PATCH.replace("https://example.com/spec/alpha", "https://example.net/rfc9999"),
+                GOOD_DOC_PATCH.replace(
+                    "https://example.com/spec/alpha", "https://example.net/rfc9999"
+                ),
                 encoding="utf-8",
             )
 
             script = str(Path(__file__).resolve().parent / "drive_patch_tools.py")
             r_slug = subprocess.run(
-                [sys.executable, script, "dedupe", "--repo-root", str(repo), str(cand_slug), "--json"],
-                text=True, capture_output=True,
+                [
+                    sys.executable,
+                    script,
+                    "dedupe",
+                    "--repo-root",
+                    str(repo),
+                    str(cand_slug),
+                    "--json",
+                ],
+                text=True,
+                capture_output=True,
             )
             self.assertNotEqual(r_slug.returncode, 0)
             self.assertTrue(json.loads(r_slug.stdout)["collisions"])
 
             r_url = subprocess.run(
-                [sys.executable, script, "dedupe", "--repo-root", str(repo), str(cand_url), "--json"],
-                text=True, capture_output=True,
+                [
+                    sys.executable,
+                    script,
+                    "dedupe",
+                    "--repo-root",
+                    str(repo),
+                    str(cand_url),
+                    "--json",
+                ],
+                text=True,
+                capture_output=True,
             )
             self.assertNotEqual(r_url.returncode, 0)
-            self.assertTrue(any("url:" in c for c in json.loads(r_url.stdout)["collisions"][0]["collisions"]))
+            self.assertTrue(
+                any(
+                    "url:" in c
+                    for c in json.loads(r_url.stdout)["collisions"][0]["collisions"]
+                )
+            )
 
             r_clean = subprocess.run(
-                [sys.executable, script, "dedupe", "--repo-root", str(repo), str(cand_clean), "--json"],
-                text=True, capture_output=True,
+                [
+                    sys.executable,
+                    script,
+                    "dedupe",
+                    "--repo-root",
+                    str(repo),
+                    str(cand_clean),
+                    "--json",
+                ],
+                text=True,
+                capture_output=True,
             )
             self.assertEqual(r_clean.returncode, 0)
 
     def test_verify_batch_zero_test_guard_and_disjointness(self) -> None:
         self.assertEqual(
-            dpt.parse_cargo_test_output("running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored"),
+            dpt.parse_cargo_test_output(
+                "running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored"
+            ),
             (0, 0, 0),
         )
         self.assertEqual(
-            dpt.parse_cargo_test_output("running 3 tests\n...\ntest result: ok. 3 passed; 0 failed; 0 ignored"),
+            dpt.parse_cargo_test_output(
+                "running 3 tests\n...\ntest result: ok. 3 passed; 0 failed; 0 ignored"
+            ),
             (3, 3, 0),
         )
 
@@ -185,15 +240,27 @@ class DrivePatchToolsTests(unittest.TestCase):
             ],
         }
         bad_ops = [
-            {"op": "write", "range": "'Summary & Census'!B2:B3", "data": [["10"], ["10"]]},
-            {"op": "write", "range": "'Actionable Inventory'!B2:C2", "data": [["x", "landed"]]},
+            {
+                "op": "write",
+                "range": "'Summary & Census'!B2:B3",
+                "data": [["10"], ["10"]],
+            },
+            {
+                "op": "write",
+                "range": "'Actionable Inventory'!B2:C2",
+                "data": [["x", "landed"]],
+            },
         ]
         errs = dpt.check_sheet_ops_against_formulas(formulas, bad_ops)
         self.assertEqual(len(errs), 2)
 
         good_ops = [
             {"op": "write", "range": "'Summary & Census'!B2:B2", "data": [["99"]]},
-            {"op": "write", "range": "'Actionable Inventory'!C2:C2", "data": [["landed"]]},
+            {
+                "op": "write",
+                "range": "'Actionable Inventory'!C2:C2",
+                "data": [["landed"]],
+            },
         ]
         self.assertEqual(dpt.check_sheet_ops_against_formulas(formulas, good_ops), [])
 

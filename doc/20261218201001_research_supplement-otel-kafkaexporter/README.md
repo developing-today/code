@@ -3,7 +3,7 @@
 - **Batch**: `21513-b362` (`code-producer-seat`)
 - **Track / Cells**: Track G (`G478`-`G480`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: OpenTelemetry Collector Contrib, *Kafka Exporter (`exporter/kafkaexporter`)* -- https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/exporter/kafkaexporter/README.md
+- **Primary Source**: OpenTelemetry Collector Contrib, _Kafka Exporter (`exporter/kafkaexporter`)_ -- https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/exporter/kafkaexporter/README.md
 
 ## 1. Synchronous Producer Model, Client Library, and Per-Signal Topics (G478)
 

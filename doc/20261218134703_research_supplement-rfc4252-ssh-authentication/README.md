@@ -3,7 +3,7 @@
 - **Batch**: `21513-b349` (`offset-producer-seat`)
 - **Track / Cells**: Track B (`B463`-`B465`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: T. Ylonen and C. Lonvick, *The Secure Shell (SSH) Authentication Protocol*, RFC 4252, January 2006 -- https://www.rfc-editor.org/rfc/rfc4252
+- **Primary Source**: T. Ylonen and C. Lonvick, _The Secure Shell (SSH) Authentication Protocol_, RFC 4252, January 2006 -- https://www.rfc-editor.org/rfc/rfc4252
 
 ## 1. Service Activation and Core Message State Machine (B463)
 

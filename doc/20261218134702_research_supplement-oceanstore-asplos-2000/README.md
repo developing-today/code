@@ -3,7 +3,7 @@
 - **Batch**: `21513-b349` (`offset-producer-seat`)
 - **Track / Cells**: Track A (`A463`-`A465`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: J. Kubiatowicz et al., *OceanStore: An Architecture for Global-Scale Persistent Storage*, ASPLOS IX, November 2000, pp. 190-201 -- https://doi.org/10.1145/378993.379239
+- **Primary Source**: J. Kubiatowicz et al., _OceanStore: An Architecture for Global-Scale Persistent Storage_, ASPLOS IX, November 2000, pp. 190-201 -- https://doi.org/10.1145/378993.379239
 
 ## 1. Untrusted Infrastructure Model and AGUIDs (A463)
 
@@ -21,6 +21,7 @@ To reconcile strong consistency for writes with massive read scalability across 
 2. **Secondary Tier (Dissemination Tree)**: A large, fluid set of untrusted caching replicas organized into an application-level multicast dissemination tree rooted at the inner ring. Secondary replicas receive signed tentative updates optimistically (for low latency) followed by final BFT-committed heartbeats once the inner ring achieves quorum.
 
 ### Conflict Resolution via Predicated Updates
+
 Updates are expressed as ordered lists of `(predicate, action)` pairs (inspired by Bayou). The inner ring evaluates predicates in order against the latest committed version and executes the first matching action, enabling offline/disconnected clients to submit rich conditional mutations without holding distributed locks.
 
 ## 3. Deep Archival Storage, Introspection, and Spec-Gen Invariants (A465)

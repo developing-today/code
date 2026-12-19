@@ -3,7 +3,7 @@
 - **Batch**: `21513-b347` (`offset-producer-seat`)
 - **Track / Cells**: Track D (`D460`-`D462`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: The Rust Reference, *Use declarations* -- https://doc.rust-lang.org/reference/items/use-declarations.html
+- **Primary Source**: The Rust Reference, _Use declarations_ -- https://doc.rust-lang.org/reference/items/use-declarations.html
 
 ## 1. Use-Tree Grammar and Multi-Namespace Binding (D460)
 
@@ -28,12 +28,15 @@ Key semantic rules from the Rust Reference:
 ## 2. Re-Exports, Underscore Imports, and Glob Precedence (D461)
 
 ### Visibility and Re-Exports (`pub use`)
+
 A `use` declaration defaults to private visibility in its enclosing module. Adding a visibility modifier (`pub use`, `pub(crate) use`, `pub(super) use`) **re-exports** the target item under the new path. The target item itself must be visible at the site of the `use` declaration, and re-exporting a `pub` item through a private module (`mod private { pub struct S; } pub use private::S;`) is legal and commonly used to flatten crate APIs.
 
 ### Unnamed Trait Imports (`use Trait as _;`)
+
 Renaming a trait to `_` (`use std::io::Write as _;`) brings the trait's methods into scope for method resolution **without binding the trait's name** into the type namespace. This prevents name collisions when multiple traits share a name or when only method dispatch is needed. Only traits can be meaningfully imported as `_` (non-trait items imported as `_` bind nothing, though they still check path validity).
 
 ### Glob Imports (`use path::*;`)
+
 A glob import brings all visible items from a module or enum into scope, with strict conflict-resolution precedence:
 
 1. **Explicit items and explicit `use` imports shadow glob imports** in the same module without error.

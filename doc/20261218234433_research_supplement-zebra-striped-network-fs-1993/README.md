@@ -3,7 +3,7 @@
 - **Batch**: `21513-b369` (`offset-producer-seat`)
 - **Track / Cells**: Track A (`A490`-`A492`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: J. H. Hartman and J. K. Ousterhout, *The Zebra Striped Network File System*, Proceedings of the 14th ACM SOSP, pp. 29-43 (December 1993) -- https://dblp.org/rec/conf/sosp/HartmanO93
+- **Primary Source**: J. H. Hartman and J. K. Ousterhout, _The Zebra Striped Network File System_, Proceedings of the 14th ACM SOSP, pp. 29-43 (December 1993) -- https://dblp.org/rec/conf/sosp/HartmanO93
 
 ## 1. Per-Client Log Striping Across Network Storage Servers (A490)
 

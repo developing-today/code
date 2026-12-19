@@ -3,7 +3,7 @@
 - **Batch**: `21513-b367` (`offset-producer-seat`)
 - **Track / Cells**: Track B (`B487`-`B489`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: B. Harris and L. Velvindron, *Ed25519 and Ed448 Public Key Algorithms for the Secure Shell (SSH) Protocol*, RFC 8709 (February 2020; updates RFC 4253) -- https://www.rfc-editor.org/info/rfc8709/
+- **Primary Source**: B. Harris and L. Velvindron, _Ed25519 and Ed448 Public Key Algorithms for the Secure Shell (SSH) Protocol_, RFC 8709 (February 2020; updates RFC 4253) -- https://www.rfc-editor.org/info/rfc8709/
 
 ## 1. Algorithm Identifiers and Wire Encodings (B487)
 

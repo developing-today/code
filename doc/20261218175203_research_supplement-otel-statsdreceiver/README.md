@@ -3,7 +3,7 @@
 - **Batch**: `21513-b357` (`offset-producer-seat`)
 - **Track / Cells**: Track G (`G472`-`G474`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: OpenTelemetry Collector Contrib, *StatsD Receiver (`statsdreceiver`)* -- https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/receiver/statsdreceiver
+- **Primary Source**: OpenTelemetry Collector Contrib, _StatsD Receiver (`statsdreceiver`)_ -- https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/receiver/statsdreceiver
 
 ## 1. Protocol Parsing and Metric Type Mapping (G472)
 

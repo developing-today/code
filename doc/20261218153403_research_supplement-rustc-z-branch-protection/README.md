@@ -3,7 +3,7 @@
 - **Batch**: `21513-b353` (`offset-producer-seat`)
 - **Track / Cells**: Track I (`I466`-`I468`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: The Rust Unstable Book, *branch-protection* -- https://doc.rust-lang.org/beta/unstable-book/compiler-flags/branch-protection.html
+- **Primary Source**: The Rust Unstable Book, _branch-protection_ -- https://doc.rust-lang.org/beta/unstable-book/compiler-flags/branch-protection.html
 
 ## 1. Hardware Control-Flow Mitigations on AArch64 (I466)
 

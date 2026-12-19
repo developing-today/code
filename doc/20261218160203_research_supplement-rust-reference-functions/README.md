@@ -3,7 +3,7 @@
 - **Batch**: `21513-b354` (`code-producer-seat`)
 - **Track / Cells**: Track D (`D469`-`D471`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: The Rust Reference, *Functions* -- https://doc.rust-lang.org/reference/items/functions.html
+- **Primary Source**: The Rust Reference, _Functions_ -- https://doc.rust-lang.org/reference/items/functions.html
 
 ## 1. Function Qualifiers, Signature Grammar, and Zero-Sized Function Item Types (D469)
 

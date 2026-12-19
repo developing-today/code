@@ -3,7 +3,7 @@
 - **Batch**: `21513-b366` (`code-producer-seat`)
 - **Track / Cells**: Track E (`E484`-`E486`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: P. Hoffman and J. Schlyter, *The DNS-Based Authentication of Named Entities (DANE) Transport Layer Security (TLS) Protocol: TLSA*, RFC 6698 (August 2012) -- https://www.rfc-editor.org/info/rfc6698/
+- **Primary Source**: P. Hoffman and J. Schlyter, _The DNS-Based Authentication of Named Entities (DANE) Transport Layer Security (TLS) Protocol: TLSA_, RFC 6698 (August 2012) -- https://www.rfc-editor.org/info/rfc6698/
 
 ## 1. TLSA RRtype, Owner Name Prefixing, and Wire Format (E484)
 
@@ -19,7 +19,7 @@ RFC 6698 defines the DNS `TLSA` resource record (RRtype `52`, class-independent)
 ## 2. Validation Semantics and DNSSEC Trust Coupling (E485)
 
 - **PKIX vs. DANE Modes**:
-  - Usages `0` and `1` require standard PKIX chain validation to a locally trusted CA *in addition* to matching the TLSA record.
+  - Usages `0` and `1` require standard PKIX chain validation to a locally trusted CA _in addition_ to matching the TLSA record.
   - Usages `2` and `3` bypass the local CA store: `DANE-TA` (`2`) uses the matched certificate as the trust anchor for chain validation, while `DANE-EE` (`3`) directly authenticates the server's end-entity certificate or SPKI.
 - **DNSSEC Dependency & Multi-Record Rollover**:
   - Clients MUST only trust TLSA records validated via DNSSEC (`AD` bit from a trusted validating resolver or local validation). Bogus DNSSEC responses MUST cause validation failure.

@@ -3,7 +3,7 @@
 - **Batch**: `21513-b357` (`offset-producer-seat`)
 - **Track / Cells**: Track H (`H472`-`H474`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: PostgreSQL Documentation, *F.38. seg -- a data type for line segments or floating point intervals* -- https://www.postgresql.org/docs/current/seg.html
+- **Primary Source**: PostgreSQL Documentation, _F.38. seg -- a data type for line segments or floating point intervals_ -- https://www.postgresql.org/docs/current/seg.html
 
 ## 1. Data Type Semantics and Significant-Digit Uncertainty (H472)
 

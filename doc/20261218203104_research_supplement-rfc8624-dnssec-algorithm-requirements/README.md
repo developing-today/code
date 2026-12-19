@@ -3,7 +3,7 @@
 - **Batch**: `21513-b363` (`offset-producer-seat`)
 - **Track / Cells**: Track E (`E481`-`E483`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: P. Wouters and O. Sury, *Algorithm Implementation Requirements and Usage Guidance for DNSSEC*, RFC 8624 (June 2019; obsoletes RFC 6944; updated by RFC 9157; obsoleted by RFC 9904) -- https://www.rfc-editor.org/info/rfc8624/
+- **Primary Source**: P. Wouters and O. Sury, _Algorithm Implementation Requirements and Usage Guidance for DNSSEC_, RFC 8624 (June 2019; obsoletes RFC 6944; updated by RFC 9157; obsoleted by RFC 9904) -- https://www.rfc-editor.org/info/rfc8624/
 
 ## 1. Separate Signing vs. Validation Matrix for `DNSKEY` Algorithms (E481)
 

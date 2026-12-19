@@ -3,7 +3,7 @@
 - **Batch**: `21513-b355` (`offset-producer-seat`)
 - **Track / Cells**: Track I (`I469`-`I471`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: The Rust Unstable Book, *fmt-debug* -- https://doc.rust-lang.org/beta/unstable-book/compiler-flags/fmt-debug.html
+- **Primary Source**: The Rust Unstable Book, _fmt-debug_ -- https://doc.rust-lang.org/beta/unstable-book/compiler-flags/fmt-debug.html
 
 ## 1. Purpose and Supported Modes (`full`, `shallow`, `none`) (I469)
 

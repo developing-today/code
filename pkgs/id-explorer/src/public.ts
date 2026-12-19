@@ -332,7 +332,10 @@ export default {
         const value = request.headers.get(key);
         if (value) headers.set(key, value);
       }
-      if ((url.pathname === runsPath || url.pathname.startsWith(runsPath + "/")) && request.headers.has("x-id-viewer")) {
+      if (
+        (url.pathname === runsPath || url.pathname.startsWith(runsPath + "/")) &&
+        request.headers.has("x-id-viewer")
+      ) {
         headers.set("x-id-viewer", request.headers.get("x-id-viewer")!);
       }
       if (url.pathname === "/try/store/api") {

@@ -3,7 +3,7 @@
 - **Batch**: `21513-b350` (`code-producer-seat`)
 - **Track / Cells**: Track E (`E463`-`E465`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: M. Andrews and R. Bellis, *A Common Operational Problem in DNS Servers: Failure to Communicate*, RFC 8906 (BCP 231), September 2020 -- https://www.rfc-editor.org/rfc/rfc8906
+- **Primary Source**: M. Andrews and R. Bellis, _A Common Operational Problem in DNS Servers: Failure to Communicate_, RFC 8906 (BCP 231), September 2020 -- https://www.rfc-editor.org/rfc/rfc8906
 
 ## 1. Core Operational Problem: Silent Drops vs. Explicit RCODEs (E463)
 

@@ -3,7 +3,7 @@
 - **Batch**: `21513-b369` (`offset-producer-seat`)
 - **Track / Cells**: Track H (`H487`-`H489`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: PostgreSQL Documentation, *F.13. dict_xsyn -- example synonym full-text search dictionary* -- https://www.postgresql.org/docs/current/dict-xsyn.html
+- **Primary Source**: PostgreSQL Documentation, _F.13. dict_xsyn -- example synonym full-text search dictionary_ -- https://www.postgresql.org/docs/current/dict-xsyn.html
 
 ## 1. Template, Configuration Options, and Rules File Format (H487)
 

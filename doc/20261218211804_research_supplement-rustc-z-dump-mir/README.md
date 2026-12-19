@@ -3,7 +3,7 @@
 - **Batch**: `21513-b364` (`code-producer-seat`)
 - **Track / Cells**: Track I (`I481`-`I483`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: Rust Compiler Development Guide, *MIR Debugging* -- https://rustc-dev-guide.rust-lang.org/mir/debugging.html
+- **Primary Source**: Rust Compiler Development Guide, _MIR Debugging_ -- https://rustc-dev-guide.rust-lang.org/mir/debugging.html
 
 ## 1. Filter Syntax (`-Z dump-mir=F`) and `mir_dump/` Output Structure (I481)
 

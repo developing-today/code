@@ -12,14 +12,20 @@ Keep the simulation deterministic. Emit records from the guest. Let the host dec
 
 ```js
 const services = createAppServices({
-  id, hosted: publicHost && !offlineEdition,
+  id,
+  hosted: publicHost && !offlineEdition,
   params: new URL(location.href).searchParams,
   request: fetch.bind(globalThis),
   active: () => !locked && !replaying && !inSharedMatch,
 });
 const scores = mountScorebook({
-  id, game, host: details, redraw, storage: () => ownerStorage,
-  services, eligible: () => eligibleRun(session, restored),
+  id,
+  game,
+  host: details,
+  redraw,
+  storage: () => ownerStorage,
+  services,
+  eligible: () => eligibleRun(session, restored),
 });
 // After each update or render, while this solo game is active
 scores.sync(guest.records());

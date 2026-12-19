@@ -3,7 +3,7 @@
 - **Batch**: `21513-b358` (`code-producer-seat`)
 - **Track / Cells**: Track C (`C475`-`C477`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: M. Nottingham and M. Thomson, *Opportunistic Security for HTTP/2*, RFC 8164 -- https://www.rfc-editor.org/rfc/rfc8164
+- **Primary Source**: M. Nottingham and M. Thomson, _Opportunistic Security for HTTP/2_, RFC 8164 -- https://www.rfc-editor.org/rfc/rfc8164
 
 ## 1. Mechanism: `http://` URIs Over TLS via `Alt-Svc` (C475)
 

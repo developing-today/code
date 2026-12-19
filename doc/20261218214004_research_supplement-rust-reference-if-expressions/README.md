@@ -3,7 +3,7 @@
 - **Batch**: `21513-b365` (`offset-producer-seat`)
 - **Track / Cells**: Track D (`D484`-`D486`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: The Rust Reference, *`if` expressions* -- https://doc.rust-lang.org/reference/expressions/if-expr.html
+- **Primary Source**: The Rust Reference, _`if` expressions_ -- https://doc.rust-lang.org/reference/expressions/if-expr.html
 
 ## 1. Syntax, Type Unification, and Divergence Rules (D484)
 
@@ -13,7 +13,7 @@ An `if` expression (`ExpressionWithBlock`) evaluates a condition (`Expression` e
 - **Divergence Semantics (`[expr.if.diverging]`)**: An `if` expression diverges (has type `!`) if EITHER:
   1. The condition expression itself diverges (e.g., `if return { ... }`), OR
   2. **All** arms (including an explicit `else` arm) diverge (e.g., `if cond { loop {} } else { panic!() }`).
-  An `if` without an `else` arm whose condition does not diverge evaluates to `()`, NOT `!`, even if the `then` block diverges.
+     An `if` without an `else` arm whose condition does not diverge evaluates to `()`, NOT `!`, even if the `then` block diverges.
 
 ## 2. `if let`, Or-Patterns, and Edition 2024 `let` Chains (D485)
 

@@ -3,7 +3,7 @@
 - **Batch**: `21513-b355` (`offset-producer-seat`)
 - **Track / Cells**: Track G (`G469`-`G471`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: OpenTelemetry Collector Contrib, *Headers Setter Extension (`headerssetterextension`)* -- https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/extension/headerssetterextension
+- **Primary Source**: OpenTelemetry Collector Contrib, _Headers Setter Extension (`headerssetterextension`)_ -- https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/extension/headerssetterextension
 
 ## 1. Purpose: Dynamic Per-Request Outbound Header Injection (G469)
 

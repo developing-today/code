@@ -2,7 +2,7 @@
 
 - **Batch**: `21513-b371` (`offset-producer-seat`)
 - **Refs**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: PostgreSQL Documentation, *Appendix F: `xml2` -- XPath querying and XSLT functionality*, https://www.postgresql.org/docs/current/xml2.html
+- **Primary Source**: PostgreSQL Documentation, _Appendix F: `xml2` -- XPath querying and XSLT functionality_, https://www.postgresql.org/docs/current/xml2.html
 
 ## 1. Purpose and Deprecation Status
 
@@ -12,14 +12,14 @@ The `xml2` contrib extension (installed via `CREATE EXTENSION xml2;`) provides l
 
 ## 2. Scalar XPath and Well-Formedness Functions
 
-| Function Signature | Return Type | Semantics |
-| --- | --- | --- |
-| `xml_valid(document text)` | `boolean` | Alias for core `xml_is_well_formed()`; checks well-formedness only (not DTD/XSD schema validity). |
-| `xpath_string(document text, query text)` | `text` | Evaluates XPath expression and casts result to `text`. |
-| `xpath_number(document text, query text)` | `real` | Evaluates XPath expression and casts result to `real`. |
-| `xpath_bool(document text, query text)` | `boolean` | Evaluates XPath expression and casts result to `boolean`. |
-| `xpath_nodeset(document text, query text [, toptag text] [, itemtag text])` | `text` | Evaluates XPath and optionally wraps each matched node in `itemtag` and the whole set in `toptag` (empty string omits the tag). |
-| `xpath_list(document text, query text [, sep text])` | `text` | Concatenates multiple XPath values separated by `sep` (default `,`). |
+| Function Signature                                                          | Return Type | Semantics                                                                                                                       |
+| --------------------------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `xml_valid(document text)`                                                  | `boolean`   | Alias for core `xml_is_well_formed()`; checks well-formedness only (not DTD/XSD schema validity).                               |
+| `xpath_string(document text, query text)`                                   | `text`      | Evaluates XPath expression and casts result to `text`.                                                                          |
+| `xpath_number(document text, query text)`                                   | `real`      | Evaluates XPath expression and casts result to `real`.                                                                          |
+| `xpath_bool(document text, query text)`                                     | `boolean`   | Evaluates XPath expression and casts result to `boolean`.                                                                       |
+| `xpath_nodeset(document text, query text [, toptag text] [, itemtag text])` | `text`      | Evaluates XPath and optionally wraps each matched node in `itemtag` and the whole set in `toptag` (empty string omits the tag). |
+| `xpath_list(document text, query text [, sep text])`                        | `text`      | Concatenates multiple XPath values separated by `sep` (default `,`).                                                            |
 
 ## 3. Set-Returning `xpath_table()` and Multivalued Results
 

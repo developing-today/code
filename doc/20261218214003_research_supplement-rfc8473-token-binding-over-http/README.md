@@ -3,7 +3,7 @@
 - **Batch**: `21513-b365` (`offset-producer-seat`)
 - **Track / Cells**: Track C (`C484`-`C486`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: A. Popov, M. Nystroem, D. Balfanz, A. Langley, and J. Hodges, *Token Binding over HTTP*, RFC 8473 (October 2018; companion to RFC 8471 and RFC 8472) -- https://www.rfc-editor.org/rfc/rfc8473
+- **Primary Source**: A. Popov, M. Nystroem, D. Balfanz, A. Langley, and J. Hodges, _Token Binding over HTTP_, RFC 8473 (October 2018; companion to RFC 8471 and RFC 8472) -- https://www.rfc-editor.org/rfc/rfc8473
 
 ## 1. `Sec-Token-Binding` Request Header and Key-Pair Scoping (C484)
 

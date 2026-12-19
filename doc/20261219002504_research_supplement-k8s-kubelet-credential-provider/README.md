@@ -3,9 +3,9 @@
 - **Batch**: `21513-b370` (`code-producer-seat`)
 - **Refs**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - Kubernetes Documentation, *Configure a kubelet image credential provider* (Stable since v1.26), https://kubernetes.io/docs/tasks/administer-cluster/kubelet-credential-provider/
-  - Kubernetes API Reference, *Kubelet Configuration (v1)* (`CredentialProviderConfig`), https://kubernetes.io/docs/reference/config-api/kubelet-config.v1/
-  - Kubernetes API Reference, *Kubelet CredentialProvider (v1)* (`CredentialProviderRequest` / `CredentialProviderResponse`), https://kubernetes.io/docs/reference/config-api/kubelet-credentialprovider.v1/
+  - Kubernetes Documentation, _Configure a kubelet image credential provider_ (Stable since v1.26), https://kubernetes.io/docs/tasks/administer-cluster/kubelet-credential-provider/
+  - Kubernetes API Reference, _Kubelet Configuration (v1)_ (`CredentialProviderConfig`), https://kubernetes.io/docs/reference/config-api/kubelet-config.v1/
+  - Kubernetes API Reference, _Kubelet CredentialProvider (v1)_ (`CredentialProviderRequest` / `CredentialProviderResponse`), https://kubernetes.io/docs/reference/config-api/kubelet-credentialprovider.v1/
 
 ## 1. Architecture and Kubelet Flags
 
@@ -28,12 +28,12 @@ Each provider declares a required `matchImages` list of registry patterns (domai
 
 ## 3. Caching and Service Account Token Injection
 
-| Field | API Object | Behavior |
-| --- | --- | --- |
-| `defaultCacheDuration` | `CredentialProviderConfig` | Fallback in-memory TTL if plugin omits `cacheDuration`. |
-| `cacheDuration` | `CredentialProviderResponse` | Per-response TTL; `null` uses `defaultCacheDuration`; `0` disables caching. |
-| `cacheKeyType` | `CredentialProviderResponse` | Required: `Image`, `Registry`, or `Global`; invalid values cause kubelet to discard the response. |
-| `tokenAttributes` | `CredentialProviderConfig` | Opts into projected pod ServiceAccount tokens (`KubeletServiceAccountTokenForCredentialProviders`, v1.33+): configures non-empty `serviceAccountTokenAudience`, `cacheType` (`Token` for per-token isolation or `ServiceAccount` for shared SA caching), and `requireServiceAccount`. |
+| Field                  | API Object                   | Behavior                                                                                                                                                                                                                                                                              |
+| ---------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `defaultCacheDuration` | `CredentialProviderConfig`   | Fallback in-memory TTL if plugin omits `cacheDuration`.                                                                                                                                                                                                                               |
+| `cacheDuration`        | `CredentialProviderResponse` | Per-response TTL; `null` uses `defaultCacheDuration`; `0` disables caching.                                                                                                                                                                                                           |
+| `cacheKeyType`         | `CredentialProviderResponse` | Required: `Image`, `Registry`, or `Global`; invalid values cause kubelet to discard the response.                                                                                                                                                                                     |
+| `tokenAttributes`      | `CredentialProviderConfig`   | Opts into projected pod ServiceAccount tokens (`KubeletServiceAccountTokenForCredentialProviders`, v1.33+): configures non-empty `serviceAccountTokenAudience`, `cacheType` (`Token` for per-token isolation or `ServiceAccount` for shared SA caching), and `requireServiceAccount`. |
 
 When `ServiceAccountNodeAudienceRestriction` is enabled, the `system:nodes` group must be granted the `request-serviceaccounts-token-audience` RBAC verb for the configured `serviceAccountTokenAudience`, otherwise kubelet will not invoke the plugin.
 

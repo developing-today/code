@@ -3,7 +3,7 @@
 - **Batch**: `21513-b345` (`offset-producer-seat`)
 - **Track / Cells**: Track E (`E457`-`E459`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: S. Cheshire and M. Krochmal, *Special-Use Domain Names*, RFC 6761, February 2013 -- https://www.rfc-editor.org/rfc/rfc6761
+- **Primary Source**: S. Cheshire and M. Krochmal, _Special-Use Domain Names_, RFC 6761, February 2013 -- https://www.rfc-editor.org/rfc/rfc6761
 
 ## 1. Registry Purpose and the Seven-Actor Behavioral Taxonomy (E457)
 

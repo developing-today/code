@@ -3,7 +3,7 @@
 - **Batch**: `21513-b346` (`code-producer-seat`)
 - **Track / Cells**: Track F (`F457`-`F459`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: Kubernetes Documentation, *Ephemeral Volumes* -- https://kubernetes.io/docs/concepts/storage/ephemeral-volumes/
+- **Primary Source**: Kubernetes Documentation, _Ephemeral Volumes_ -- https://kubernetes.io/docs/concepts/storage/ephemeral-volumes/
 
 ## 1. Ephemeral Volume Taxonomy and Lifecycle Binding (F457)
 

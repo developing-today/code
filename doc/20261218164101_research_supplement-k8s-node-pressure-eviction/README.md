@@ -3,7 +3,7 @@
 - **Batch**: `21513-b355` (`offset-producer-seat`)
 - **Track / Cells**: Track F (`F469`-`F471`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: Kubernetes Documentation, *Node-pressure Eviction* -- https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/
+- **Primary Source**: Kubernetes Documentation, _Node-pressure Eviction_ -- https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/
 
 ## 1. Eviction Signals and Soft vs. Hard Thresholds (F469)
 

@@ -3,7 +3,7 @@
 - **Batch**: `21513-b349` (`offset-producer-seat`)
 - **Track / Cells**: Track C (`C463`-`C465`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: J. Reschke, *The Hypertext Transfer Protocol Status Code 308 (Permanent Redirect)*, RFC 7538, April 2015 -- https://www.rfc-editor.org/rfc/rfc7538
+- **Primary Source**: J. Reschke, _The Hypertext Transfer Protocol Status Code 308 (Permanent Redirect)_, RFC 7538, April 2015 -- https://www.rfc-editor.org/rfc/rfc7538
 
 ## 1. Semantics and the Redirect Symmetry Matrix (C463)
 
