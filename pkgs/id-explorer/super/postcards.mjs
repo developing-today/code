@@ -51,13 +51,14 @@ export function openPostcards(ctx,{onSent}={}) {
     const cardLimit=Math.max(1,Math.min(24,Number.isInteger(opts.cardLimit)?opts.cardLimit:24))
     const linkLimit=Math.max(1,Math.min(64,Number.isInteger(opts.linkLimit)?opts.linkLimit:64))
     let cards
-    if(typeof opts.cardCursor==='string'&&opts.cardCursor.includes(':')){
-      const [expStr,id]=opts.cardCursor.split(':')
-      const expNum=/^\d+$/.test(expStr)?Number(expStr):NaN
-      if(Number.isSafeInteger(expNum)&&typeof id==='string'){
-        cards=[...run('SELECT id,sender,alias,body,sent,expires FROM postcards WHERE recipient=? AND expires>? AND (expires<? OR (expires=? AND id>?)) ORDER BY expires DESC,id ASC LIMIT ?',
-          owner,now,expNum,expNum,id,cardLimit+1)]
-      }else cards=[]
+    if(opts.cardCursor!==undefined&&opts.cardCursor!==null){
+      if(typeof opts.cardCursor!=='string')return {error:'Invalid cursor.'}
+      const parts=opts.cardCursor.split(':')
+      if(parts.length!==2||!/^\d+$/.test(parts[0])||!code(parts[1]))return {error:'Invalid cursor.'}
+      const expNum=Number(parts[0])
+      if(!Number.isSafeInteger(expNum))return {error:'Invalid cursor.'}
+      cards=[...run('SELECT id,sender,alias,body,sent,expires FROM postcards WHERE recipient=? AND expires>? AND (expires<? OR (expires=? AND id>?)) ORDER BY expires DESC,id ASC LIMIT ?',
+        owner,now,expNum,expNum,parts[1],cardLimit+1)]
     }else{
       cards=[...run('SELECT id,sender,alias,body,sent,expires FROM postcards WHERE recipient=? AND expires>? ORDER BY expires DESC,id ASC LIMIT ?',
         owner,now,usePage?cardLimit+1:24)]

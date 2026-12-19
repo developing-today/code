@@ -42,7 +42,7 @@ export function openSafety(sql) {
     const only=(...fields)=>Object.keys(m).every(k=>['type','op','request',...fields].includes(k))
     function evidence(){
       if(!Number.isSafeInteger(m.seq)||typeof m.proof!=='string'||m.proof.length!==36)return
-      const row=first("SELECT actor,payload,at FROM events WHERE seq=? AND kind='chat' AND at>?",m.seq,now-15*60000)
+      const row=first("SELECT actor,payload,at FROM events WHERE seq=? AND kind='chat' AND at>? AND at<=?",m.seq,now-15*60000,now)
       if(!row||row.actor===owner)return
       const source=JSON.parse(row.payload)
       if(source.proof===m.proof)return {row,source}

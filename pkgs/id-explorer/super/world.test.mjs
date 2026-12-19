@@ -243,8 +243,8 @@ test('SQLite recovery oracle • two visitors, one revision, chat, restart, stal
   const acks=ws=>ws.packets.filter(m=>m.type==='ack').map(m=>m.n)
   const commits=()=>sql.exec("SELECT actor FROM events WHERE kind='pose' AND actor IN ('g1','g2','g3','g4') ORDER BY seq").map(row=>row.actor)
   // First 3 distinct movers stay below ACTIVE_MOVER_THRESHOLD=4 -> immediate commits
-  // Advance past ACTIVE_MOVER_WINDOW_MS (250 ms) so prior walker move has aged out.
-  clock+=300
+  // Advance past ACTIVE_MOVER_WINDOW_MS (1500 ms) so prior walker move has aged out.
+  clock+=1600
   await move(g1,1)
   await move(g2,1)
   await move(g3,1)
@@ -266,8 +266,7 @@ test('SQLite recovery oracle • two visitors, one revision, chat, restart, stal
   assert.deepEqual(commits(),['g1','g2','g3','g4','g1','g4'])
   assert.equal(sql.exec("SELECT n FROM anchors WHERE id='g1'")[0].n,2)
   assert.deepEqual(observer.packets.slice(-2).map(m=>m.type),['poses','chat'])
-  assert.deepEqual(observer.packets.at(-2).players.map(p=>p.id),['g4'])
-  assert.deepEqual(observer.packets.at(-3).players.map(p=>p.id),['g4','g1'])
+  assert.deepEqual(observer.packets.at(-2).players.map(p=>p.id),['g4','g1','g4'])
   // Fault rollback oracle on grouped commits
   await move(g2,2)
   await move(g3,2)
@@ -279,7 +278,7 @@ test('SQLite recovery oracle • two visitors, one revision, chat, restart, stal
   assert.equal(g3.readyState,3)
 })
 
-test('motion frame oracle • adaptive sparse bypass, 2ms/5ms windows, mixed protocols, barriers, stale timer, bounded order and idle peers',t=>{
+test('motion frame oracle • adaptive sparse bypass, 5ms frame window, mixed protocols, barriers, stale timer, bounded order and idle peers',t=>{
   const timers=[],delays=[]
   t.mock.method(globalThis,'setTimeout',(fn,ms)=>{
     delays.push(ms)
@@ -316,10 +315,10 @@ test('motion frame oracle • adaptive sparse bypass, 2ms/5ms windows, mixed pro
   assert.equal(d.packets.length,3)
   assert.ok(d.packets.every(m=>m.type==='poses'))
   assert.ok(legacy.packets.slice(-3).every(m=>m.type==='pose'))
-  // 4th distinct active mover activates adaptive 2ms window for 4..31 movers.
+  // 4th distinct active mover activates adaptive 5ms frame window (ADAPTIVE_FRAME_MIN_MS=5).
   d.packets.length=0
   world.queuePose(d,{id:'d',x:12})
-  assert.equal(delays.at(-1),2)
+  assert.equal(delays.at(-1),5)
   const first={id:'a',x:3}
   world.queuePose(a,first)
   first.x=4
@@ -960,9 +959,110 @@ test('mid-handshake welcome owner flip & syncState sanitization oracle (#27721, 
     await ws2.onopen()
     ws2.receive({type:'welcome',player:{...spawn,id:ws2.sent[0].expected},n:0,state:{},people:[]})
     ws2.receive({type:'pose',player:{...spawn,id:'p1',syncState:'bogus'}})
-    ws2.receive({type:'poses',players:[{...spawn,id:'p2',syncState:'bogus'}]})
+    ws2.receive({type:'poses',players:[null,'bad',{...spawn,id:'p2',syncState:'bogus'}]})
     assert.equal(revoked2,0)
     assert.equal(sync2.people().find(q=>q.id==='p1').syncState,undefined)
     assert.equal(sync2.people().find(q=>q.id==='p2').syncState,undefined)
   }finally{sync2.stop()}
+})
+
+test('R3 mixed batch:1+batch:0, arcadeLineup/music/arcade AOI & revoked chat badge oracle',async t=>{
+  const sqlite=await import('node:sqlite').catch(()=>null)
+  if(!sqlite)return t.skip('Requires Node with built-in sqlite')
+  let clock=1800000000000
+  t.mock.method(Date,'now',()=>clock)
+  const db=new sqlite.DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  const sql={exec:(q,...args)=>db.prepare(q).all(...args)}
+  const sockets=[]
+  const ctx={storage:{sql,transactionSync:fn=>{db.exec('BEGIN');try{const r=fn();db.exec('COMMIT');return r}catch(e){db.exec('ROLLBACK');throw e}}},
+    getWebSockets:()=>sockets.filter(s=>s.readyState===1)}
+  const world=new SuperWorld(ctx)
+  const mk=(i,user=null)=>{
+    let a={user,tokens:35,at:clock}
+    const ws={readyState:1,packets:[],close:()=>{ws.readyState=3},
+      send:v=>ws.packets.push(JSON.parse(v)),
+      serializeAttachment:v=>a=structuredClone(v),
+      deserializeAttachment:()=>structuredClone(a)}
+    sockets.push(ws)
+    return ws
+  }
+  // Mixed 94 batch:1 + 2 batch:0 room (alternating syncState:1/0)
+  const peers=Array.from({length:96},(_,i)=>mk(i+1))
+  for(let i=0;i<96;i++){
+    const batch=i<94?1:0
+    const syncState=i%2===0?1:0
+    await world.webSocketMessage(peers[i],JSON.stringify({type:'hi',key:i.toString(16).padStart(36,'0'),batch,commit:batch,syncState}))
+  }
+  for(const ws of peers)ws.packets.length=0
+  clock+=2000
+  for(let i=0;i<96;i++){
+    await world.webSocketMessage(peers[i],JSON.stringify({type:'pose',points:[{x:spawn.x+1,y:spawn.y,n:1,ms:200}]}))
+  }
+  world.flushPoses()
+  assert.equal(world.recentMovers.size,96)
+  let batch1PoseFrames=0,syncLeak=0,syncMissing=0
+  for(let i=0;i<94;i++){
+    for(const m of peers[i].packets){
+      if(m.type==='pose')batch1PoseFrames++
+      if(m.type==='poses'){
+        for(const p of m.players){
+          if(i%2===0&&p.syncState!=='live')syncMissing++
+          if(i%2===1&&p.syncState!==undefined)syncLeak++
+        }
+      }
+    }
+  }
+  assert.equal(batch1PoseFrames,0)
+  assert.equal(syncLeak,0)
+  assert.equal(syncMissing,0)
+
+  // Separate world for arcadeLineup, music/arcade/festival AOI & revoked chat badge checks
+  const db2=new sqlite.DatabaseSync(':memory:')
+  t.after(()=>db2.close())
+  const sql2={exec:(q,...args)=>db2.prepare(q).all(...args)}
+  const socks2=[]
+  const world2=new SuperWorld({storage:{sql:sql2,transactionSync:fn=>{db2.exec('BEGIN');try{const r=fn();db2.exec('COMMIT');return r}catch(e){db2.exec('ROLLBACK');throw e}}},getWebSockets:()=>socks2.filter(s=>s.readyState===1)})
+  const mk2=user=>{
+    let a={user,tokens:35,at:clock}
+    const ws={readyState:1,packets:[],close:()=>{ws.readyState=3},
+      send:v=>ws.packets.push(JSON.parse(v)),
+      serializeAttachment:v=>a=structuredClone(v),
+      deserializeAttachment:()=>structuredClone(a)}
+    socks2.push(ws)
+    return ws
+  }
+  const u1='u-'+'1'.repeat(32),u2='u-'+'2'.repeat(32),u3='u-'+'3'.repeat(32),u4='u-'+'4'.repeat(32),u5='u-'+'5'.repeat(32)
+  const actor=mk2(u1),wh=mk2(u2),bar=mk2(u3),br=mk2(u4),arc=mk2(u5)
+  sql2.exec('INSERT INTO anchors VALUES(?,?,?,?,?)',u1,-304,1880,0,clock)
+  await world2.webSocketMessage(actor,JSON.stringify({type:'hi',key:'a'.repeat(36),batch:1}))
+  await world2.webSocketMessage(wh,JSON.stringify({type:'hi',key:'b'.repeat(36),batch:1,interest:{rooms:['Warehouse']}}))
+  await world2.webSocketMessage(bar,JSON.stringify({type:'hi',key:'c'.repeat(36),batch:1,interest:{rooms:['Bar']}}))
+  await world2.webSocketMessage(br,JSON.stringify({type:'hi',key:'d'.repeat(36),batch:1,interest:{rooms:['Backroom']}}))
+  await world2.webSocketMessage(arc,JSON.stringify({type:'hi',key:'e'.repeat(36),batch:1,interest:{rooms:['Arcade']}}))
+  // Seed a game pose so closing arcade shutter triggers arcadeLineup rotation
+  sql2.exec("INSERT INTO events(at,actor,kind,payload) VALUES(?,?,'pose',?)",clock,u2,JSON.stringify({player:{game:'nebula-pinball'}}))
+  const whEditsBefore=wh.packets.length,brEditsBefore=br.packets.length,arcEditsBefore=arc.packets.length
+  await world2.webSocketMessage(actor,JSON.stringify({type:'edit',key:'arcade',rev:0,value:true}))
+  assert.equal(wh.packets.slice(whEditsBefore).filter(m=>m.type==='edit').length,0)
+  assert.ok(br.packets.slice(brEditsBefore).some(m=>m.type==='edit'&&m.key==='arcade'))
+  assert.ok(arc.packets.slice(arcEditsBefore).some(m=>m.type==='edit'&&m.key==='arcadeLineup'))
+  assert.equal(wh.packets.slice(whEditsBefore).some(m=>m.key==='arcadeLineup'),false)
+  // Music (jukebox) edit visible to Bar subscriber, not Warehouse
+  sql2.exec('UPDATE anchors SET x=-1140,y=4020 WHERE id=?',u1)
+  const actorBar=mk2(u1)
+  await world2.webSocketMessage(actorBar,JSON.stringify({type:'hi',key:'a'.repeat(36),batch:1}))
+  const barBefore=bar.packets.length,whBefore2=wh.packets.length
+  await world2.webSocketMessage(actorBar,JSON.stringify({type:'edit',key:'music',rev:0,value:2}))
+  assert.ok(bar.packets.slice(barBefore).some(m=>m.type==='edit'&&m.key==='music'))
+  assert.equal(wh.packets.slice(whBefore2).filter(m=>m.type==='edit').length,0)
+  // Revoked p.badge immediately omitted from chat broadcast before any pose
+  world2.issueAchievement(u1,'shop_artisan',{worldProof:'rcp-test',now:clock})
+  await world2.webSocketMessage(actorBar,JSON.stringify({type:'achievement-display',achievementId:'shop_artisan'}))
+  assert.equal(actorBar.packets.at(-1).badge.id,'shop_artisan')
+  sql2.exec("UPDATE achievements SET revoked=1 WHERE actor=? AND achievement_id='shop_artisan'",u1)
+  await world2.webSocketMessage(actorBar,JSON.stringify({type:'chat',text:'after revoke'}))
+  const chatMsg=actorBar.packets.find(m=>m.type==='chat'&&m.text==='after revoke')
+  assert.ok(chatMsg)
+  assert.equal(chatMsg.player.badge,undefined)
 })

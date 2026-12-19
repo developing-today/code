@@ -141,8 +141,8 @@ export function memoryPages(limit=maxPages,retentionDays=30) {
   return {
     volatile:true,
     configure(nextLimit=cap,nextDays=retentionDays) {
-      cap = Math.max(1,Math.min(2048,Math.round(nextLimit)))
-      maxAgeMs = Math.max(0,Math.round(nextDays)) * 86400000
+      if(Number.isFinite(nextLimit))cap = Math.max(1,Math.min(2048,Math.round(nextLimit)))
+      if(Number.isFinite(nextDays))maxAgeMs = Math.max(0,Math.min(365,Math.round(nextDays))) * 86400000
       return prune()
     },
     add(row) {
@@ -201,7 +201,10 @@ async function database(id) {
     })
   }
   return {
-    configure:(cap=maxPages,days=30)=>prune(Math.max(1,Math.min(2048,Math.round(cap))),Math.max(0,Math.round(days))),
+    configure:(cap=maxPages,days=30)=>prune(
+      Number.isFinite(cap)?Math.max(1,Math.min(2048,Math.round(cap))):maxPages,
+      Number.isFinite(days)?Math.max(0,Math.min(365,Math.round(days))):30
+    ),
     async add(row,cap=maxPages,days=30) {
       const stamped = {...row,at:row.at??Date.now()}
       await use(true, s => s.add(stamped))
@@ -315,6 +318,12 @@ export function history(api) {
       return
     }
     let cancel=false, tick, revision=0
+    const fenceLost=()=>{
+      if(sameOwner())return false
+      clearTimeout(tick);view.replaceChildren();nav.replaceChildren()
+      note.textContent='Account changed · reload Super.'
+      return true
+    }
     api.onClose(()=>{cancel=true;clearTimeout(tick)})
     const node=(parent,tag,label='')=>{
       const el=document.createElement(tag)
@@ -420,8 +429,12 @@ export function history(api) {
         } catch {
           node(view,'p','Skipped a corrupted local page.')
         }
-        if(await db.read(row.key)) button(nav,'Older',()=>localPage(row.key))
+        if(await db.read(row.key)) {
+          if(cancel||revision!==v||fenceLost())return
+          button(nav,'Older',()=>localPage(row.key))
+        }
       }
+      if(cancel||revision!==v||fenceLost())return
       if(before)button(nav,'Latest',()=>localPage())
       if (account(id)) button(nav,'Private archive',()=>cloudPage(prefix))
     }
@@ -443,14 +456,17 @@ export function history(api) {
         const {name,rev}=item
         const line=node(view,'div')
         button(line,new Date(item.updated).toLocaleString(),async()=>{
+          if(fenceLost())return
           const bytes=await privatePage(id,{op:'read',name,rev})
-          if(cancel||revision!==v)return
+          if(cancel||revision!==v||fenceLost())return
           play(decodePage(bytes,name,codec))
           button(nav,'Back to archive',()=>cloudPage(cursor))
         })
         button(line,'Delete',async b=>{
+          if(fenceLost())return
           if(b.textContent!=='Confirm delete') {b.textContent='Confirm delete';return}
           await privatePage(id,{op:'remove',name,base:rev})
+          if(cancel||fenceLost())return
           line.remove()
         })
       }
@@ -466,14 +482,17 @@ export function history(api) {
       if(account(id)) {
         const label=()=>enabled(id)?'Pause private backup':'Back up new routes privately'
         button(tools,label(),async b=>{
+          if(fenceLost())return
           await flush()
+          if(cancel||fenceLost())return
           api.save('history-cloud-'+id,!enabled(id))
           b.textContent=label()
           if(enabled(id))void sync()
         })
       } else node(tools,'small',api.place?'This room has a separate journal on this browser.':'Guest journal on this browser. Open Super signed in for private backups.')
-      button(tools,"Around me",()=>reviewScene(api,scenes.read(performance.now()),show))
+      button(tools,"Around me",()=>{if(fenceLost())return;reviewScene(api,scenes.read(performance.now()),show)})
       const stats=await db.stats?.()??{count:0,bytes:0,pendingCount:0}
+      if(cancel||fenceLost())return
       const usage=node(tools,'small',stats.count+' pages · '+Math.ceil(stats.bytes/1024)+' KB local · '+stats.pendingCount+' pending')
       const ret=retentionOf(id)
       const retDays=node(tools,'input')
@@ -483,11 +502,14 @@ export function history(api) {
       retPages.type='number';retPages.min='1';retPages.max='2048';retPages.value=String(ret.maxPages)
       retPages.setAttribute('aria-label','Maximum local pages')
       button(tools,'Save retention',async()=>{
-        const rawPages=Number(retPages.value)
-        const rawDays=Number(retDays.value)
+        if(fenceLost())return
+        const pagesStr=String(retPages.value??'').trim()
+        const daysStr=String(retDays.value??'').trim()
+        const rawPages=Number(pagesStr)
+        const rawDays=Number(daysStr)
         const next={
-          maxPages:retPages.value!==''&&Number.isFinite(rawPages)?Math.max(1,Math.min(2048,Math.round(rawPages))):maxPages,
-          retentionDays:retDays.value!==''&&Number.isFinite(rawDays)?Math.max(0,Math.min(365,Math.round(rawDays))):30,
+          maxPages:pagesStr!==''&&Number.isFinite(rawPages)?Math.max(1,Math.min(2048,Math.round(rawPages))):maxPages,
+          retentionDays:daysStr!==''&&Number.isFinite(rawDays)?Math.max(0,Math.min(365,Math.round(rawDays))):30,
         }
         retPages.value=String(next.maxPages)
         retDays.value=String(next.retentionDays)
@@ -495,30 +517,38 @@ export function history(api) {
         log('settings',{key:'retention',value:next.retentionDays})
         await db.configure?.(next.maxPages,next.retentionDays)
         const fresh=await db.stats?.()??stats
+        if(cancel||fenceLost())return
         usage.textContent=fresh.count+' pages · '+Math.ceil(fresh.bytes/1024)+' KB local · '+fresh.pendingCount+' pending'
         status='Retention saved ('+next.maxPages+' pages, '+next.retentionDays+'d).'
         await localPage(undefined,false)
       })
       button(tools,'Clear local journal',async b=>{
+        if(fenceLost())return
         if(b.textContent!=='Confirm local clear'){b.textContent='Confirm local clear';return}
         generation++
         scenes.clear()
         events=[]
         await writing
+        if(fenceLost())return
         await db.clear()
+        if(cancel||fenceLost())return
         b.textContent='Clear local journal'
         status='Private archive, contacts and blocks unchanged.'
         await localPage(undefined,false)
       })
       button(tools,'Clear local cache & journal',async b=>{
+        if(fenceLost())return
         if(b.textContent!=='Confirm cache & journal clear (pauses backup)'){b.textContent='Confirm cache & journal clear (pauses backup)';return}
         generation++
         scenes.clear()
         events=[]
         await writing
+        if(fenceLost())return
         await db.clear()
+        if(fenceLost())return
         api.save?.('room.v1',null)
         api.save?.('history-cloud-'+id,false)
+        if(cancel||fenceLost())return
         b.textContent='Clear local cache & journal'
         status='Local cache & journal cleared; automatic cloud backup paused. Cloud archive, contacts and blocks unchanged.'
         await localPage(undefined,false)

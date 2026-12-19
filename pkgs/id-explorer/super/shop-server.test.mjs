@@ -343,13 +343,35 @@ test('Shop PBT + MBT oracle • conservation of items, no zero/negative rows, an
     assert.equal(row.receipt_id,model.get(row.offer_id).receiptId)
     assert.equal(h.sql.exec('SELECT count(*) AS n FROM shop_receipts WHERE offer_id=?',row.offer_id)[0].n,1)
   }
-  // Auditor F6 oracle: tampering shop_offers.maker_items invalidates readReceipt even when terms_digest matches
+  // Auditor F6 + R3 oracle: tampering maker_items, summary, actor_b, issued_at, or malformed JSON invalidates readReceipt without throwing
   if(completedRows.length){
     const sampleRow=completedRows[0]
-    const before=h.shop.readReceipt(model.get(sampleRow.offer_id).maker,sampleRow.receipt_id)
+    const m=model.get(sampleRow.offer_id)
+    const before=h.shop.readReceipt(m.maker,sampleRow.receipt_id)
     assert.equal(before.valid,true)
+    const origReceipt=h.sql.exec('SELECT * FROM shop_receipts WHERE receipt_id=?',sampleRow.receipt_id)[0]
+    const tamperedSummary=JSON.stringify({...JSON.parse(origReceipt.summary),makerItems:[{itemId:'gem.ruby',qty:99}]})
+    h.sql.exec('UPDATE shop_receipts SET summary=? WHERE receipt_id=?',tamperedSummary,sampleRow.receipt_id)
+    assert.equal(h.shop.readReceipt(m.maker,sampleRow.receipt_id).valid,false)
+    h.sql.exec('UPDATE shop_receipts SET summary=? WHERE receipt_id=?',origReceipt.summary,sampleRow.receipt_id)
+    assert.equal(h.shop.readReceipt(m.maker,sampleRow.receipt_id).valid,true)
+    h.sql.exec('UPDATE shop_receipts SET actor_b=? WHERE receipt_id=?',carol===m.taker?alice:carol,sampleRow.receipt_id)
+    assert.equal(h.shop.readReceipt(m.maker,sampleRow.receipt_id).valid,false)
+    h.sql.exec('UPDATE shop_receipts SET actor_b=?,issued_at=? WHERE receipt_id=?',origReceipt.actor_b,origReceipt.issued_at+1,sampleRow.receipt_id)
+    assert.equal(h.shop.readReceipt(m.maker,sampleRow.receipt_id).valid,false)
+    h.sql.exec('UPDATE shop_receipts SET issued_at=?,summary=? WHERE receipt_id=?',origReceipt.issued_at,'{bad-json',sampleRow.receipt_id)
+    assert.equal(h.shop.readReceipt(m.maker,sampleRow.receipt_id).valid,false)
+    assert.equal(h.shop.readReceipt(m.maker,sampleRow.receipt_id).receipt.summary,null)
+    h.sql.exec('UPDATE shop_receipts SET summary=? WHERE receipt_id=?',origReceipt.summary,sampleRow.receipt_id)
     h.sql.exec("UPDATE shop_offers SET maker_items=? WHERE offer_id=?",JSON.stringify([{itemId:'gem.ruby',qty:99}]),sampleRow.offer_id)
-    const after=h.shop.readReceipt(model.get(sampleRow.offer_id).maker,sampleRow.receipt_id)
+    const after=h.shop.readReceipt(m.maker,sampleRow.receipt_id)
     assert.equal(after.valid,false)
   }
+  // Malformed JSON on craft receipt returns valid:false without throwing SyntaxError
+  h.shop.creditItem(alice,'thread.brass',2,h.clock)
+  const craft=await h.callShop(socks.get(alice),'craft',{patternId:'pat.house.brass',idempotencyKey:'craft-bad-json'})
+  h.sql.exec('UPDATE shop_receipts SET summary=? WHERE receipt_id=?','{corrupt',craft.receipt.receiptId)
+  const craftRead=h.shop.readReceipt(alice,craft.receipt.receiptId)
+  assert.equal(craftRead.valid,false)
+  assert.equal(craftRead.receipt.summary,null)
 })

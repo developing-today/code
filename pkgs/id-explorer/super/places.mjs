@@ -45,15 +45,18 @@ function list(text,owner){
 }
 export const ROOM_REFUSAL_LABELS=Object.freeze({
   blocked:'You are blocked from this room.',
+  invalid_actor:'Your account ID is not valid for this room.',
   not_listed:'This room is invite-only.',
   password_required:'A room password is required.',
   password_invalid:'Incorrect room password.',
+  password_changed:'The room password changed. Rejoin with the current password.',
   group_required:'This room is restricted to members of the owner’s group.',
   coins_required:'More coins are required to enter this room.',
   achievement_required:'A required achievement is missing.',
   title_required:'A required title is missing.',
   place_deleted:'This room was deleted by its owner.',
   place_inactive:'This room is currently closed.',
+  place_transferred:'This room was transferred to a new owner.',
   npc_forbidden:'Automated accounts cannot enter private rooms.',
   role_denied:'Access denied for your current role.',
 })

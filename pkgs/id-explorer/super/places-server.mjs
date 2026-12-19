@@ -28,6 +28,7 @@ function ensurePlacesSchema(sql){
   if(!cols.has('rev'))sql.exec('ALTER TABLE places ADD COLUMN rev INTEGER NOT NULL DEFAULT 0')
   if(!cols.has('deleted_at'))sql.exec('ALTER TABLE places ADD COLUMN deleted_at INTEGER')
   if(!cols.has('name'))sql.exec("ALTER TABLE places ADD COLUMN name TEXT NOT NULL DEFAULT 'Side room'")
+  if(!cols.has('transferred_to'))sql.exec('ALTER TABLE places ADD COLUMN transferred_to TEXT')
   sql.exec('CREATE TABLE IF NOT EXISTS place_lookup_rates(actor TEXT PRIMARY KEY, window_start INTEGER NOT NULL, count INTEGER NOT NULL)')
 }
 
@@ -89,15 +90,24 @@ export function directory(sql,request,opts={}){
 
   if(path==='/delete'){
     if(actor!==owner)return DENIED_RESPONSE()
-    const [existing]=sql.exec('SELECT owner FROM places WHERE owner=?',owner)
+    const [existing]=sql.exec('SELECT owner,status FROM places WHERE owner=?',owner)
     if(!existing)return new Response('Place not found',{status:404})
+    if(existing.status==='transferred')return DENIED_RESPONSE()
     sql.exec("UPDATE places SET status='deleted',deleted_at=?,updated_at=?,rev=rev+1 WHERE owner=?",now,now,owner)
     return Response.json({status:'deleted',owner,deletedAt:now})
+  }
+  if(path==='/deactivate'){
+    if(actor!==owner)return DENIED_RESPONSE()
+    const [existing]=sql.exec('SELECT owner,status FROM places WHERE owner=?',owner)
+    if(!existing)return new Response('Place not found',{status:404})
+    if(existing.status==='transferred'||existing.status==='deleted')return DENIED_RESPONSE()
+    sql.exec("UPDATE places SET status='inactive',updated_at=?,rev=rev+1 WHERE owner=?",now,owner)
+    return Response.json({status:'inactive',owner})
   }
   if(path==='/restore'){
     if(actor!==owner)return DENIED_RESPONSE()
     const [existing]=sql.exec('SELECT owner,status FROM places WHERE owner=?',owner)
-    if(!existing||existing.status!=='deleted')return DENIED_RESPONSE()
+    if(!existing||(existing.status!=='deleted'&&existing.status!=='inactive'))return DENIED_RESPONSE()
     sql.exec("UPDATE places SET status='active',deleted_at=NULL,updated_at=?,rev=rev+1 WHERE owner=?",now,owner)
     return Response.json({status:'active',owner})
   }
@@ -110,10 +120,25 @@ export function directory(sql,request,opts={}){
     const [conflict]=sql.exec('SELECT 1 FROM places WHERE owner=?',target)
     if(conflict)return new Response('Target already owns a place',{status:409})
     // Tombstone oldOwner so reconnect never resurrects the transferred room.
-    sql.exec("UPDATE places SET status='transferred',updated_at=?,rev=rev+1 WHERE owner=?",now,owner)
-    sql.exec("INSERT INTO places(owner,created_at,updated_at,status,rev,deleted_at,name) VALUES(?,?,?,'active',0,NULL,?)",
+    sql.exec("UPDATE places SET status='transferred',transferred_to=?,updated_at=?,rev=rev+1 WHERE owner=?",target,now,owner)
+    sql.exec("INSERT INTO places(owner,created_at,updated_at,status,rev,deleted_at,name,transferred_to) VALUES(?,?,?,'active',0,NULL,?,NULL)",
       target,now,now,existing.name??'Side room')
     return Response.json({status:'transferred',from:owner,to:target})
+  }
+  if(path==='/transfer/rollback'){
+    if(actor!==owner)return DENIED_RESPONSE()
+    const target=request.headers.get('X-Super-Target')
+    if(!address(target)||target===owner)return new Response('Invalid target',{status:400})
+    const [oldRow]=sql.exec('SELECT owner,status,transferred_to,updated_at FROM places WHERE owner=?',owner)
+    if(!oldRow||oldRow.status!=='transferred'||oldRow.transferred_to!==target)return DENIED_RESPONSE()
+    const [tgtRow]=sql.exec('SELECT owner,status,rev,created_at,updated_at FROM places WHERE owner=?',target)
+    if(tgtRow){
+      if(tgtRow.status!=='active'||tgtRow.rev!==0||tgtRow.created_at!==oldRow.updated_at||tgtRow.updated_at!==oldRow.updated_at)
+        return new Response('Target room already modified',{status:409})
+      sql.exec('DELETE FROM places WHERE owner=?',target)
+    }
+    sql.exec("UPDATE places SET status='active',transferred_to=NULL,updated_at=?,rev=rev+1 WHERE owner=?",now,owner)
+    return Response.json({status:'rolled_back',from:owner,to:target})
   }
   return DENIED_RESPONSE()
 }
@@ -235,8 +260,10 @@ export function permits(place,actor,ticket,context){
   const baseOk=place.public||place.allow.includes(actor)||(place.hash!==null&&ticket===place.epoch)||
     Boolean(place.groupId&&context?.isGroupMember?.(place.groupId,actor)===true)
   if(!baseOk)return false
-  if(place.passwordHash&&(context?.pwEpoch!==undefined||(place.pwEpoch??0)>0)){
-    if((context?.pwEpoch??-1)!==(place.pwEpoch??0))return false
+  if(context?.pwEpoch!==undefined){
+    if(context.pwEpoch!==(place.pwEpoch??0))return false
+  }else if(place.passwordHash&&(place.pwEpoch??0)>0){
+    return false
   }
   if(place.minCoins>0&&context?.coinBalance&&(Number(context.coinBalance(actor)??0)<place.minCoins))return false
   if(Array.isArray(place.requiredAchievements)&&place.requiredAchievements.length&&context?.hasAchievement){
@@ -293,6 +320,7 @@ export function changePlace(sql,place,actor,m,rotation){
   const {owner,rev}=place
   if(actor!==owner)return {error:'Owner only.'}
   if(m.rev!==rev)return {error:'Settings changed. Check the current settings.'}
+  if(place.status==='transferred')return {error:'Transferred rooms cannot be modified.'}
   const keys=['type','op','request','rev']
   let patch
   if(m.op==='configure'){
@@ -315,7 +343,6 @@ export function changePlace(sql,place,actor,m,rotation){
   }else if(m.op==='deactivate'){
     patch={status:'inactive',public:false}
   }else if(m.op==='restore'){
-    if(place.status==='transferred')return {error:'Transferred rooms cannot be restored.'}
     patch={status:'active',deletedAt:null}
   }else if(m.op==='transfer'){
     keys.push('nextOwner')
@@ -449,31 +476,36 @@ export function openFriends(sql){
   return {isMutualFriend,request,accept,revoke,list,setPetname,listPetnames,exportPetnamesJsonl,importPetnamesJsonl}
 }
 
-export async function friendsRoute(sql,request,now=Date.now()){
+const FRIENDS_OPS=new Set(['is_member','request','accept','revoke','list','set_petname','list_petnames','export_petnames','import_petnames'])
+export async function friendsRoute(sql,request,now=Date.now(),storage=null){
   let parsed
   try{parsed=new URL(request.url)}catch{return DENIED_RESPONSE()}
   if(parsed.origin!==INTERNAL_ORIGIN||!parsed.pathname.startsWith('/friends/'))return DENIED_RESPONSE()
-  const store=openFriends(sql)
   const op=parsed.pathname.slice('/friends/'.length)
+  if(!FRIENDS_OPS.has(op))return DENIED_RESPONSE()
   const actor=request.headers.get('X-Super-Actor')
-  let body={}
-  try{
-    const raw=await request.json()
-    if(raw&&typeof raw==='object'&&!Array.isArray(raw))body=raw
-  }catch{}
-  if(op==='is_member'){
-    const owner=body.owner,peer=body.peer
-    if(!address(owner)||!address(peer))return DENIED_RESPONSE()
-    return Response.json({member:store.isMutualFriend(owner,peer)})
-  }
-  if(!address(actor))return DENIED_RESPONSE()
-  if(op==='request')return Response.json(store.request(actor,body.peer,now))
-  if(op==='accept')return Response.json(store.accept(actor,body.peer,now))
-  if(op==='revoke')return Response.json(store.revoke(actor,body.peer))
-  if(op==='list')return Response.json(store.list(actor,{cursor:body.cursor,limit:body.limit}))
-  if(op==='set_petname')return Response.json(store.setPetname(actor,body.peer,body.pet,now))
-  if(op==='list_petnames')return Response.json(store.listPetnames(actor,{cursor:body.cursor,limit:body.limit}))
-  if(op==='export_petnames')return Response.json(store.exportPetnamesJsonl(actor))
-  if(op==='import_petnames')return Response.json(store.importPetnamesJsonl(actor,body.jsonl,now))
-  return DENIED_RESPONSE()
+  if(op!=='is_member'&&!address(actor))return DENIED_RESPONSE()
+  let raw
+  try{raw=await request.json()}catch{return new Response('Invalid JSON',{status:400})}
+  if(!raw||typeof raw!=='object'||Array.isArray(raw)||Object.getPrototypeOf(raw)!==Object.prototype)
+    return new Response('Invalid JSON object',{status:400})
+  const body=raw
+  const runTx=typeof storage?.transactionSync==='function'?fn=>storage.transactionSync(fn):fn=>fn()
+  return runTx(()=>{
+    const store=openFriends(sql)
+    if(op==='is_member'){
+      const owner=body.owner,peer=body.peer
+      if(!address(owner)||!address(peer))return DENIED_RESPONSE()
+      return Response.json({member:store.isMutualFriend(owner,peer)})
+    }
+    if(op==='request')return Response.json(store.request(actor,body.peer,now))
+    if(op==='accept')return Response.json(store.accept(actor,body.peer,now))
+    if(op==='revoke')return Response.json(store.revoke(actor,body.peer))
+    if(op==='list')return Response.json(store.list(actor,{cursor:body.cursor,limit:body.limit}))
+    if(op==='set_petname')return Response.json(store.setPetname(actor,body.peer,body.pet,now))
+    if(op==='list_petnames')return Response.json(store.listPetnames(actor,{cursor:body.cursor,limit:body.limit}))
+    if(op==='export_petnames')return Response.json(store.exportPetnamesJsonl(actor))
+    if(op==='import_petnames')return Response.json(store.importPetnamesJsonl(actor,body.jsonl,now))
+    return DENIED_RESPONSE()
+  })
 }

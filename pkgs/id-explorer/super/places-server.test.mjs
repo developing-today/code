@@ -313,14 +313,31 @@ test('R2 hardening oracle • roles s- guard, directory /delete 404 & /transfer 
   assert.equal(f.importPetnamesJsonl(owner,badBatch).error,'Malformed JSONL line.')
   assert.equal(f.listPetnames(owner).items.length,0)
   assert.equal(f.importPetnamesJsonl(owner,JSON.stringify({owner:'',peer:friend,pet:'Bad'})).error,'Owner mismatch.')
-  const nullRes=await friendsRoute(h.sql,new Request('https://super.internal/friends/list',{
-    method:'POST',headers:{'content-type':'application/json','X-Super-Actor':owner},body:'null',
-  }))
-  assert.equal(nullRes.status,200)
-  // Single-DO changePlace transfer preserves place.owner so loadPlace never throws
+  // friendsRoute rejects malformed and non-plain JSON bodies with HTTP 400 (never 200 leaking petnames)
+  f.setPetname(owner,friend,'SecretPet')
+  for(const badBody of ['null','[]','123','"str"','','{bad']){
+    const badRes=await friendsRoute(h.sql,new Request('https://super.internal/friends/list_petnames',{
+      method:'POST',headers:{'content-type':'application/json','X-Super-Actor':owner},body:badBody,
+    }))
+    assert.equal(badRes.status,400,`expected 400 for ${JSON.stringify(badBody)}`)
+  }
+  // Single-DO changePlace transfer preserves place.owner so loadPlace never throws and rejects subsequent mutations
   const tRes=await h.command(a,'transfer',3,{nextOwner:other})
   assert.equal(tRes.place.status,'transferred')
   assert.equal(loadPlace(h.sql,owner).owner,owner)
+  assert.equal(directory(dStore.sql,dReq('/delete',owner)).status,403)
+  assert.equal(directory(dStore.sql,dReq('/restore',owner)).status,403)
+  const {changePlace}=await import('./places-server.mjs')
+  for(const mut of [
+    {type:'place',op:'configure',request:1,rev:4,name:'Zombie',public:true,allow:[],block:[]},
+    {type:'place',op:'delete',request:2,rev:4},
+    {type:'place',op:'deactivate',request:3,rev:4},
+    {type:'place',op:'restore',request:4,rev:4},
+    {type:'place',op:'clearPassword',request:5,rev:4},
+    {type:'place',op:'transfer',request:6,rev:4,nextOwner:visitor},
+  ]){
+    assert.equal(changePlace(h.sql,loadPlace(h.sql,owner),owner,mut).error,'Transferred rooms cannot be modified.')
+  }
 })
 
 test('multi-DO E2E oracle (F2, H1-H3, C1-C2) • official-v1 friends/entitlements drive place-v1 gating, rename preserves friends, transfer migrates cleanly',async t=>{
@@ -427,4 +444,204 @@ test('multi-DO E2E oracle (F2, H1-H3, C1-C2) • official-v1 friends/entitlement
   const otherOwnerWs=await connectWS('place-v1:'+other,other,other)
   assert.equal(otherOwnerWs.packets[0].place.name,'VIP Vault')
   assert.equal(otherOwnerWs.packets[0].place.minCoins,50)
+})
+
+test('R3 lifecycle & transfer atomicity oracle • ROOM_REFUSAL_LABELS parity, clearPassword/configure eviction, deactivate/restore, transfer rollback, _adminQueue serialization, late-joiner re-prefetch & friendsRoute transactionSync',async t=>{
+  const sqlite=await import('node:sqlite').catch(()=>null)
+  if(!sqlite)return t.skip('Requires built-in SQLite')
+  const {readFileSync}=await import('node:fs')
+  const {ROOM_REFUSAL_LABELS}=await import('./places.mjs')
+  const {hashPassword,loadPlace}=await import('./places-server.mjs')
+
+  // Parity check: every refusal reason emitted by evaluateAccess() and administer() exists in ROOM_REFUSAL_LABELS
+  const psSrc=readFileSync(new URL('./places-server.mjs',import.meta.url),'utf8')
+  const wSrc=readFileSync(new URL('./world.mjs',import.meta.url),'utf8')
+  const emitted=new Set()
+  for(const m of psSrc.matchAll(/reason:([^,\n}]+)/g)){
+    for(const q of m[1].matchAll(/'([a-z_]+)'/g)){
+      if(q[1]!=='owner'&&q[1]!=='ok')emitted.add(q[1])
+    }
+  }
+  const admBlock=wSrc.slice(wSrc.indexOf('const reason='),wSrc.indexOf('const removed=[]'))
+  for(const m of admBlock.matchAll(/[?:]'([a-z_]+)'/g))emitted.add(m[1])
+  assert.ok(emitted.size>=15,`expected >=15 refusal reasons, got ${emitted.size}`)
+  for(const r of emitted){
+    assert.equal(typeof ROOM_REFUSAL_LABELS[r],'string',`missing ROOM_REFUSAL_LABELS entry for ${r}`)
+  }
+
+  // Multi-DO cluster with real nested SAVEPOINT transactions and optional fault hooks
+  const dos=new Map()
+  const hooks={importHook:null,dirHook:null,friendHook:null}
+  const clock={now:1800000000000}
+  t.mock.method(Date,'now',()=>clock.now)
+  const env={SUPER_WORLD:{
+    idFromName:key=>key,
+    get:key=>({async fetch(req){
+      const url=new URL(req.url)
+      if(key.startsWith('place-v1:')&&url.pathname==='/place/import'&&hooks.importHook){
+        const override=await hooks.importHook(key,req)
+        if(override)return override
+      }
+      if(key==='places-v1'&&hooks.dirHook){
+        const override=await hooks.dirHook(url.pathname,req)
+        if(override)return override
+      }
+      if(key==='friends-v1'&&url.pathname==='/friends/is_member'&&hooks.friendHook){
+        await hooks.friendHook(req)
+      }
+      return getDO(key).world.fetch(req)
+    }}),
+  }}
+  function getDO(key){
+    if(dos.has(key))return dos.get(key)
+    const db=new sqlite.DatabaseSync(':memory:')
+    t.after(()=>db.close())
+    const sql={exec:(q,...args)=>db.prepare(q).all(...args)}
+    const sockets=[]
+    let sp=0
+    const storage={sql,setAlarm:async()=>{},getAlarm:async()=>null,transactionSync(fn){
+      const tag='sp_'+(++sp)
+      db.exec('SAVEPOINT '+tag)
+      try{const r=fn();db.exec('RELEASE '+tag);return r}
+      catch(e){db.exec('ROLLBACK TO '+tag+'; RELEASE '+tag);throw e}
+    }}
+    const ctx={storage,getWebSockets:()=>sockets.filter(s=>s.readyState===1)}
+    const world=new SuperWorld(ctx,env)
+    const entry={world,sql,db,sockets}
+    dos.set(key,entry)
+    return entry
+  }
+  let seq=0
+  async function connectWS(doKey,user,place=null,extra={}){
+    const d=getDO(doKey)
+    let data={user,at:clock.now,tokens:35,...(place?{place}:{})}
+    const ws={readyState:1,packets:[],code:null,reason:null,
+      close(code,reason){ws.code=code;ws.reason=reason;ws.readyState=3},
+      send:raw=>ws.packets.push(JSON.parse(raw)),
+      serializeAttachment:a=>{data=structuredClone(a)},
+      deserializeAttachment:()=>structuredClone(data)}
+    d.sockets.push(ws)
+    clock.now+=50
+    await d.world.webSocketMessage(ws,JSON.stringify({
+      type:'hi',key:'a'.repeat(36),name:'User',expected:user,...(place?{place}:{}),...extra,
+    }))
+    return ws
+  }
+  const send=async(doKey,ws,m)=>{clock.now+=1000;await getDO(doKey).world.webSocketMessage(ws,JSON.stringify(m));return ws.packets.at(-1)}
+
+  // Register owner room
+  const dir=getDO('places-v1')
+  assert.equal((await dir.world.fetch(new Request('https://super.internal/registered',{method:'POST',headers:{'X-Super-Place':owner,'X-Super-Actor':owner}}))).status,204)
+  const a=await connectWS('place-v1:'+owner,owner,owner)
+  await send('place-v1:'+owner,a,{type:'place',request:++seq,op:'configure',rev:0,name:'Lab',public:true,allow:[],block:[]})
+
+  // M1: setPassword -> clearPassword -> configure(passwordHash) all evict connected non-owners with 'password_changed'
+  await send('place-v1:'+owner,a,{type:'place',request:++seq,op:'setPassword',rev:1,password:'alpha-1'})
+  const v1=await connectWS('place-v1:'+owner,friend,owner,{password:'alpha-1'})
+  assert.equal(v1.readyState,1)
+  await send('place-v1:'+owner,a,{type:'place',request:++seq,op:'clearPassword',rev:2})
+  assert.equal(v1.code,4004)
+  assert.equal(v1.reason,'password_changed')
+  const v2=await connectWS('place-v1:'+owner,friend,owner)
+  assert.equal(v2.readyState,1)
+  await send('place-v1:'+owner,a,{type:'place',request:++seq,op:'configure',rev:3,name:'Lab',public:true,allow:[],block:[],passwordHash:hashPassword('beta-2')})
+  assert.equal(v2.code,4004)
+  assert.equal(v2.reason,'password_changed')
+  await send('place-v1:'+owner,a,{type:'place',request:++seq,op:'clearPassword',rev:4})
+
+  // M3: deactivate notifies places-v1 and restore works end-to-end in multi-DO mode; transfer rejected while inactive
+  const deact=await send('place-v1:'+owner,a,{type:'place',request:++seq,op:'deactivate',rev:5})
+  assert.equal(deact.place.status,'inactive')
+  assert.equal(dir.sql.exec('SELECT status FROM places WHERE owner=?',owner)[0].status,'inactive')
+  const xferInactive=await send('place-v1:'+owner,a,{type:'place',request:++seq,op:'transfer',rev:6,nextOwner:other})
+  assert.match(xferInactive.error,/active/)
+  const rest=await send('place-v1:'+owner,a,{type:'place',request:++seq,op:'restore',rev:6})
+  assert.equal(rest.place.status??'active','active')
+  assert.equal(dir.sql.exec('SELECT status FROM places WHERE owner=?',owner)[0].status,'active')
+
+  // H3: failed /place/import (500, 409, throw) rolls back places-v1 completely
+  for(const mode of ['500','409','throw']){
+    hooks.importHook=async()=>{
+      if(mode==='throw')throw Error('boom')
+      return new Response('nope',{status:Number(mode)})
+    }
+    const res=await send('place-v1:'+owner,a,{type:'place',request:++seq,op:'transfer',rev:7,nextOwner:other})
+    assert.equal(res.error,'Transfer failed while migrating room.')
+    assert.equal(dir.sql.exec('SELECT status FROM places WHERE owner=?',owner)[0].status,'active')
+    assert.equal(dir.sql.exec('SELECT count(*) n FROM places WHERE owner=?',other)[0].n,0)
+    assert.equal(a.readyState,1)
+    assert.equal(loadPlace(getDO('place-v1:'+owner).sql,owner).status,'active')
+  }
+  hooks.importHook=null
+
+  // Also verify post-import changePlace rev-mismatch rolls back BOTH place-v1:<other> and places-v1
+  const oldPolicyJson=getDO('place-v1:'+owner).sql.exec('SELECT policy FROM place_settings WHERE id=1')[0].policy
+  hooks.importHook=async()=>{
+    const bumped={...JSON.parse(oldPolicyJson),rev:8}
+    getDO('place-v1:'+owner).sql.exec('INSERT OR REPLACE INTO place_settings VALUES(1,?)',JSON.stringify(bumped))
+    return null
+  }
+  const postImpFail=await send('place-v1:'+owner,a,{type:'place',request:++seq,op:'transfer',rev:7,nextOwner:other})
+  hooks.importHook=null
+  assert.match(postImpFail.error,/Settings changed/)
+  assert.equal(dir.sql.exec('SELECT status FROM places WHERE owner=?',owner)[0].status,'active')
+  assert.equal(dir.sql.exec('SELECT count(*) n FROM places WHERE owner=?',other)[0].n,0)
+  assert.equal(getDO('place-v1:'+other).sql.exec('SELECT count(*) n FROM place_settings')[0].n,0)
+  getDO('place-v1:'+owner).sql.exec('INSERT OR REPLACE INTO place_settings VALUES(1,?)',oldPolicyJson)
+
+  // H4: concurrent transfer + configure serialized by _adminQueue (no split-brain)
+  let releaseDir
+  hooks.dirHook=async path=>{
+    if(path==='/transfer')await new Promise(res=>{releaseDir=res})
+    return null
+  }
+  const a2=await connectWS('place-v1:'+owner,owner,owner)
+  const pXfer=getDO('place-v1:'+owner).world.webSocketMessage(a2,JSON.stringify({type:'place',request:++seq,op:'transfer',rev:7,nextOwner:other}))
+  const pCfg=getDO('place-v1:'+owner).world.webSocketMessage(a2,JSON.stringify({type:'place',request:++seq,op:'configure',rev:7,name:'Race',public:true,allow:[],block:[]}))
+  await new Promise(r=>setTimeout(r,10))
+  releaseDir?.()
+  await Promise.all([pXfer,pCfg])
+  hooks.dirHook=null
+  assert.equal(dir.sql.exec('SELECT status FROM places WHERE owner=?',owner)[0].status,'transferred')
+  assert.equal(dir.sql.exec('SELECT status FROM places WHERE owner=?',other)[0].status,'active')
+  assert.equal(loadPlace(getDO('place-v1:'+owner).sql,owner).status,'transferred')
+  assert.equal(loadPlace(getDO('place-v1:'+other).sql,other).name,'Lab')
+
+  // M2: mutual friend joining mid-prefetch stays connected (re-prefetched before eviction)
+  assert.equal((await dir.world.fetch(new Request('https://super.internal/registered',{method:'POST',headers:{'X-Super-Place':visitor,'X-Super-Actor':visitor}}))).status,204)
+  const f1=await connectWS('official-v1',visitor)
+  const f2=await connectWS('official-v1',friend)
+  await send('official-v1',f1,{type:'friends',request:++seq,op:'request',peer:friend})
+  await send('official-v1',f2,{type:'friends',request:++seq,op:'accept',peer:visitor})
+  const vRoom=await connectWS('place-v1:'+visitor,visitor,visitor)
+  await send('place-v1:'+visitor,vRoom,{type:'place',request:++seq,op:'configure',rev:0,name:'Club',public:false,allow:[],block:[],groupId:'friends'})
+  await send('official-v1',f1,{type:'friends',request:++seq,op:'request',peer:other})
+  const f3=await connectWS('official-v1',other)
+  await send('official-v1',f3,{type:'friends',request:++seq,op:'accept',peer:visitor})
+  await connectWS('place-v1:'+visitor,friend,visitor)
+  let lateJoined=false,lateWs=null
+  hooks.friendHook=async()=>{
+    if(!lateJoined){
+      lateJoined=true
+      lateWs=await connectWS('place-v1:'+visitor,other,visitor)
+    }
+  }
+  await send('place-v1:'+visitor,vRoom,{type:'place',request:++seq,op:'configure',rev:1,name:'Club2',public:false,allow:[],block:[],groupId:'friends'})
+  hooks.friendHook=null
+  assert.ok(lateWs)
+  assert.equal(lateWs.readyState,1)
+
+  // friendsRoute SQL ABORT trigger rolls back atomically via transactionSync
+  const fdo=getDO('friends-v1')
+  fdo.db.exec(`CREATE TRIGGER fail_second_pet BEFORE INSERT ON friend_petnames
+    WHEN NEW.pet='Boom' BEGIN SELECT RAISE(ABORT,'boom'); END`)
+  const batch=[
+    JSON.stringify({owner:visitor,peer:friend,pet:'First'}),
+    JSON.stringify({owner:visitor,peer:other,pet:'Boom'}),
+  ].join('\n')
+  await assert.rejects(()=>fdo.world.fetch(new Request('https://super.internal/friends/import_petnames',{
+    method:'POST',headers:{'content-type':'application/json','X-Super-Actor':visitor},
+    body:JSON.stringify({jsonl:batch}),
+  })))
+  assert.equal(fdo.sql.exec('SELECT count(*) n FROM friend_petnames WHERE owner=?',visitor)[0].n,0)
 })

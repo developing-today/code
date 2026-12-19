@@ -153,6 +153,8 @@ export function openShop(ctx,{reachable,onComplete}={}){
   }
   function formatReceipt(row){
     if(!row)return null
+    let summary=null
+    try{summary=JSON.parse(row.summary)}catch{summary=null}
     return {
       receiptId:row.receipt_id,
       kind:row.kind,
@@ -160,7 +162,7 @@ export function openShop(ctx,{reachable,onComplete}={}){
       actorA:row.actor_a,
       actorB:row.actor_b??null,
       termsDigest:row.terms_digest,
-      summary:JSON.parse(row.summary),
+      summary,
       issuedAt:row.issued_at,
     }
   }
@@ -202,21 +204,37 @@ export function openShop(ctx,{reachable,onComplete}={}){
     if(typeof receiptId!=='string'||!/^rcp-[0-9a-f-]{36}$/.test(receiptId))return {error:'Receipt not found.'}
     const row=first('SELECT * FROM shop_receipts WHERE receipt_id=?',receiptId)
     if(!row||(row.actor_a!==actor&&row.actor_b!==actor))return {error:'Receipt not found.'}
+    let parsedSummary=null
+    try{
+      parsedSummary=JSON.parse(row.summary)
+    }catch{
+      return {valid:false,receipt:formatReceipt(row)}
+    }
+    if(!parsedSummary||typeof parsedSummary!=='object'||Array.isArray(parsedSummary)){
+      return {valid:false,receipt:formatReceipt(row)}
+    }
     let expected=null
     if(row.kind==='trade'&&row.offer_id){
-      const offer=first('SELECT offer_id,maker,taker,maker_items,taker_items,expires_at,terms_digest FROM shop_offers WHERE offer_id=?',row.offer_id)
+      const offer=first('SELECT offer_id,maker,taker,maker_items,taker_items,expires_at,terms_digest,updated_at,receipt_id FROM shop_offers WHERE offer_id=?',row.offer_id)
       if(offer){
         try{
+          const makerItems=JSON.parse(offer.maker_items)
+          const takerItems=JSON.parse(offer.taker_items)
           const recomputed=termsHash({
             offerId:offer.offer_id,maker:offer.maker,taker:offer.taker,
-            makerItems:JSON.parse(offer.maker_items),takerItems:JSON.parse(offer.taker_items),
-            expiresAt:offer.expires_at,
+            makerItems,takerItems,expiresAt:offer.expires_at,
           })
-          if(timingSafeEqualHex(recomputed,offer.terms_digest))expected=recomputed
+          const canonicalSummary=JSON.stringify({maker:offer.maker,taker:offer.taker,makerItems,takerItems})
+          const summaryMatch=timingSafeEqualHex(sha256Hex(row.summary),sha256Hex(canonicalSummary))
+          const boundMatch=row.actor_a===offer.maker&&row.actor_b===offer.taker&&
+            row.issued_at===offer.updated_at&&offer.receipt_id===row.receipt_id
+          if(timingSafeEqualHex(recomputed,offer.terms_digest)&&summaryMatch&&boundMatch)expected=recomputed
         }catch{expected=null}
       }
     }else{
-      expected=receiptHash({kind:row.kind,offerId:row.offer_id,actorA:row.actor_a,actorB:row.actor_b,summary:JSON.parse(row.summary),issuedAt:row.issued_at})
+      try{
+        expected=receiptHash({kind:row.kind,offerId:row.offer_id,actorA:row.actor_a,actorB:row.actor_b,summary:parsedSummary,issuedAt:row.issued_at})
+      }catch{expected=null}
     }
     const valid=typeof expected==='string'&&timingSafeEqualHex(expected,row.terms_digest)
     return {valid,receipt:formatReceipt(row)}

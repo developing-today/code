@@ -279,7 +279,9 @@ test('idempotency & pagination oracle (#27709) • clientNonce deduplicates drop
   assert.equal(page3.nextCardCursor,null)
   const seen=new Set([...page1.cards,...page2.cards,...page3.cards].map(c=>c.id))
   assert.equal(seen.size,5)
-  assert.equal((await mail(b,'list',{cardCursor:':abc',cardLimit:2})).cards.length,0)
+  for(const bad of [':abc','1802592000000:'+page1.cards[0].id+':extra','notacursor','1802592000000:',12345,{}]){
+    assert.equal((await mail(b,'list',{cardCursor:bad,cardLimit:2})).error,'Invalid cursor.')
+  }
   // Receipt expires cleanly on alarm
   clock.now+=postcardLife+1000
   await h.alarm()

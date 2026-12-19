@@ -489,7 +489,7 @@ export function connect(api,route=null) {
     if(m.type==='pose') members.set(m.player.id,peer(m.player,m.at))
     // A shared frame can contain our own movement. Authority acknowledgments
     // alone advance the local anchor. Apply repeated peer updates in order.
-    if(m.type==='poses')for(const q of m.players)if(q.id!==attached)members.set(q.id,sanitizePeer(q))
+    if(m.type==='poses'&&Array.isArray(m.players))for(const q of m.players)if(q&&typeof q==='object'&&typeof q.id==='string'&&q.id!==attached)members.set(q.id,sanitizePeer(q))
     if(m.type==='leave') members.delete(m.id)
     if(m.type==='chat'&&online()&&!safety.hidden(m.player.id)) api.message(m.player,m.text,m.seq,m.proof)
     if(m.type==='edit') {
