@@ -16,6 +16,7 @@ import {
 } from "../src/object-plane-conformance.ts";
 import { mintReadCapability, sha256Hex } from "../src/object-plane.ts";
 import {
+  createIncrementalSha256,
   R2ObjectPlaneAdapter,
   R2_MAX_PART_BYTES,
   R2_MAX_PARTS,
@@ -732,3 +733,288 @@ test("regression R2: reapStaging lex-order/NaN/orphan-stg/undefined-head, publis
   assert.equal(badChunkCancels, 1);
   assert.equal(badChunkStream.locked, false);
 });
+
+test("createIncrementalSha256: DigestStream, node-builtin, and pure-ts backends match crypto.subtle and abort cleanly (#27932)", async () => {
+  const payload = Uint8Array.from({ length: 131_073 }, (_, i) => (i * 37 + (i >> 7)) & 0xff);
+  const expected = await sha256Hex(payload);
+
+  // 1. Default auto-select uses native node-builtin in Node 22 (zero static node:* imports).
+  const autoHasher = createIncrementalSha256();
+  assert.equal(autoHasher.backend, "node-builtin");
+  for (let off = 0; off < payload.length; off += 4093) {
+    await autoHasher.update(payload.subarray(off, Math.min(payload.length, off + 4093)));
+  }
+  assert.equal(await autoHasher.digestHex(), expected);
+
+  // 2. Explicit pure-ts fallback matches crypto.subtle identically.
+  const tsHasher = createIncrementalSha256({ backend: "pure-ts" });
+  assert.equal(tsHasher.backend, "pure-ts");
+  for (let off = 0; off < payload.length; off += 1021) {
+    await tsHasher.update(payload.subarray(off, Math.min(payload.length, off + 1021)));
+  }
+  assert.equal(await tsHasher.digestHex(), expected);
+
+  // 3. Cloudflare Workers crypto.DigestStream feature-detection takes top priority and handles abort without unhandled rejections.
+  let digestStreamAborts = 0;
+  class FakeDigestStream extends WritableStream<BufferSource> {
+    readonly digest: Promise<ArrayBuffer>;
+    constructor(algorithm: string) {
+      assert.equal(algorithm, "SHA-256");
+      const inner = new Sha256();
+      let resolveDigest!: (buf: ArrayBuffer) => void;
+      let rejectDigest!: (err: unknown) => void;
+      const p = new Promise<ArrayBuffer>((res, rej) => { resolveDigest = res; rejectDigest = rej; });
+      super({
+        write(chunk) {
+          const bytes = chunk instanceof Uint8Array
+            ? chunk
+            : chunk instanceof ArrayBuffer
+              ? new Uint8Array(chunk)
+              : new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+          inner.update(bytes);
+        },
+        close() {
+          const out = inner.digest();
+          resolveDigest(out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength));
+        },
+        abort(reason) {
+          digestStreamAborts++;
+          rejectDigest(reason ?? new Error("aborted"));
+        },
+      });
+      this.digest = p;
+    }
+  }
+
+  const cryptoTarget = globalThis.crypto as unknown as { DigestStream?: unknown };
+  const prevDescriptor = Object.getOwnPropertyDescriptor(cryptoTarget, "DigestStream");
+  Object.defineProperty(cryptoTarget, "DigestStream", { value: FakeDigestStream, configurable: true, writable: true });
+  try {
+    const dsHasher = createIncrementalSha256();
+    assert.equal(dsHasher.backend, "digest-stream");
+    for (let off = 0; off < payload.length; off += 8192) {
+      await dsHasher.update(payload.subarray(off, Math.min(payload.length, off + 8192)));
+    }
+    assert.equal(await dsHasher.digestHex(), expected);
+
+    // Abort mid-stream must clean up DigestStream without throwing or leaking an unhandled rejection.
+    const aborted = createIncrementalSha256();
+    await aborted.update(payload.subarray(0, 64));
+    await aborted.abort(new Error("client_disconnected"));
+    assert.equal(digestStreamAborts, 1);
+  } finally {
+    if (prevDescriptor) Object.defineProperty(cryptoTarget, "DigestStream", prevDescriptor);
+    else delete cryptoTarget.DigestStream;
+  }
+});
+
+test("putPublishedStream: single-pass verified direct publish eliminates staging amplification and fails closed on mismatch (#27932)", async () => {
+  const r2 = new RichMemoryR2();
+  const plane = new R2ObjectPlaneAdapter({ bucket: r2.asBucket(), partition: US_PRIVATE, capabilityKey: KEY, partSizeBytes: 512 });
+
+  // Multi-part single-pass verified publish: 1 multipart create, 0 get reads, 0 staging keys.
+  const payload = Uint8Array.from({ length: 2300 }, (_, i) => (i * 23 + 9) & 0xff);
+  const sha = await sha256Hex(payload);
+  const head = await plane.putPublishedStream(streamOf(payload, 193), {
+    expectedSha256: sha,
+    expectedSizeBytes: payload.length,
+    now: NOW,
+  });
+  assert.equal(head.contentId, sha);
+  assert.equal(head.sizeBytes, payload.length);
+  assert.equal(r2.multipartCreates, 1);
+  assert.equal(r2.multipartCompletes, 1);
+  assert.equal(r2.getCalls.length, 0);
+  assert.deepEqual([...r2.backend.objects.keys()], [`objects/us/tenant-private/${sha}`]);
+  const cap = await plane.mintCapability({ contentId: sha, expiresAt: FUTURE });
+  assert.deepEqual((await plane.read(sha, cap, { now: NOW })).bytes, payload);
+
+  // Single-part (<= partSizeBytes) publishes via put() with 0 extra multipart creates.
+  const small = new TextEncoder().encode("single-pass-small");
+  const smallSha = await sha256Hex(small);
+  const smallHead = await plane.putPublishedStream(streamOf(small, 5), { expectedSha256: smallSha, now: NOW });
+  assert.equal(smallHead.sizeBytes, small.length);
+  assert.equal(r2.multipartCreates, 1);
+
+  // Mismatched hash aborts multipart BEFORE complete() and publishes nothing.
+  const wrongSha = "a".repeat(64);
+  const abortsBefore = r2.multipartAborts;
+  const completesBefore = r2.multipartCompletes;
+  await assert.rejects(
+    plane.putPublishedStream(streamOf(payload, 256), { expectedSha256: wrongSha, now: NOW }),
+    (e: unknown) => e instanceof FailClosed && e.status === 409 && e.code === "publish_unverified",
+  );
+  assert.equal(r2.multipartAborts, abortsBefore + 1);
+  assert.equal(r2.multipartCompletes, completesBefore);
+  assert.equal(r2.activeUploadCount(), 0);
+  assert.equal(await plane.head(wrongSha), null);
+
+  // Size overrun fails closed before uploading excess parts.
+  const wrongSizeSha = "b".repeat(64);
+  await assert.rejects(
+    plane.putPublishedStream(streamOf(payload, 256), { expectedSha256: wrongSizeSha, expectedSizeBytes: 600, now: NOW }),
+    (e: unknown) => e instanceof FailClosed && e.status === 409 && e.code === "publish_unverified",
+  );
+  assert.equal(r2.activeUploadCount(), 0);
+  assert.equal(await plane.head(wrongSizeSha), null);
+});
+
+test("server-side copyObject/copyPart and HMAC-bound ifMatch publish eliminate R2 read/write amplification while failing closed on tamper (#27932)", async () => {
+  const payload = Uint8Array.from({ length: 2200 }, (_, i) => (i * 41 + 7) & 0xff);
+  const sha = await sha256Hex(payload);
+
+  // 1. Bucket with copyObject + etag tracking: unknown-hash putStagedStream + publish does 0 data GETs!
+  const r2Copy = new RichMemoryR2();
+  const etags = new Map<string, string>();
+  let etagSeq = 0;
+  let copyObjectCalls = 0;
+  const baseBucket = r2Copy.asBucket();
+  const origPut = baseBucket.put.bind(baseBucket);
+  const origCreate = baseBucket.createMultipartUpload!.bind(baseBucket);
+  const copyBucket: R2ListableBucket = {
+    ...baseBucket,
+    put: async (k, v) => {
+      await origPut(k, v);
+      const etag = `etag-${++etagSeq}`;
+      etags.set(k, etag);
+      return { key: k, size: v instanceof Uint8Array ? v.length : v.byteLength, etag };
+    },
+    createMultipartUpload: async (k, o) => {
+      const mp = await origCreate(k, o);
+      const origComplete = mp.complete.bind(mp);
+      return {
+        ...mp,
+        complete: async (parts) => {
+          const res = await origComplete(parts) as { key: string; size: number };
+          const etag = `etag-${++etagSeq}`;
+          etags.set(k, etag);
+          return { ...res, etag };
+        },
+      };
+    },
+    copyObject: async (src, dst, opts) => {
+      copyObjectCalls++;
+      const found = await r2Copy.backend.get(src);
+      if (!found) return null;
+      if (opts?.ifMatch !== undefined && etags.get(src) !== opts.ifMatch) return null;
+      await r2Copy.backend.put(dst, found.bytes);
+      const etag = `etag-${++etagSeq}`;
+      etags.set(dst, etag);
+      return { etag, size: found.size };
+    },
+  };
+
+  const planeCopy = new R2ObjectPlaneAdapter({
+    bucket: copyBucket,
+    partition: US_PRIVATE,
+    capabilityKey: KEY,
+    partSizeBytes: 512,
+    newId: () => "copy01",
+  });
+  const staged = await planeCopy.putStagedStream(streamOf(payload, 200), { now: NOW });
+  assert.equal(staged.stagingId, `stg_${sha}`);
+  assert.equal(copyObjectCalls, 1, "unknown-hash promotion should use server-side copyObject");
+  assert.equal(r2Copy.getCalls.filter((c) => !c.key.endsWith(".receipt.json")).length, 0, "0 data GETs during promotion");
+
+  const published = await planeCopy.publish(staged.stagingId, staged.contentId, { now: NOW });
+  assert.equal(published.sizeBytes, payload.length);
+  assert.equal(copyObjectCalls, 2, "publish should use conditional ifMatch copyObject");
+  assert.equal(r2Copy.getCalls.filter((c) => !c.key.endsWith(".receipt.json")).length, 0, "0 data GETs during conditional publish");
+
+  const cap = await planeCopy.mintCapability({ contentId: sha, expiresAt: FUTURE });
+  assert.deepEqual((await planeCopy.read(sha, cap, { now: NOW })).bytes, payload);
+
+  // Tamper test: mutating staged bytes rotates R2 etag -> ifMatch fails -> falls back to full SHA-256 -> rejects 409!
+  const staged2 = await planeCopy.putStaged(payload, { now: NOW });
+  const sKey = `staging/us/tenant-private/${staged2.stagingId}`;
+  const tampered = r2Copy.backend.objects.get(sKey)!.slice();
+  tampered[500] ^= 0xff;
+  await copyBucket.put(sKey, tampered);
+  // Delete published object first so publish cannot retry-converge on the old published copy.
+  await r2Copy.backend.delete(`objects/us/tenant-private/${sha}`);
+  await assert.rejects(
+    planeCopy.publish(staged2.stagingId, sha, { now: NOW }),
+    (e: unknown) => e instanceof FailClosed && e.status === 409 && e.code === "publish_unverified",
+  );
+  assert.equal(await planeCopy.head(sha), null);
+
+  // Forged receipt MAC test: forging the new etag in receipt without capabilityKey fails HMAC -> rejects tampered bytes 409!
+  const forgedReceipt = JSON.stringify({
+    stagedAt: NOW,
+    sizeBytes: tampered.length,
+    sha256: sha,
+    etag: etags.get(sKey),
+    mac: "0".repeat(64),
+  });
+  await copyBucket.put(`${sKey}.receipt.json`, new TextEncoder().encode(forgedReceipt));
+  await assert.rejects(
+    planeCopy.publish(staged2.stagingId, sha, { now: NOW }),
+    (e: unknown) => e instanceof FailClosed && e.status === 409 && e.code === "publish_unverified",
+  );
+  assert.equal(await planeCopy.head(sha), null);
+
+  // 2. Bucket with multipart copyPart (without copyObject): unknown-hash promotion does 0 data GETs!
+  const r2CopyPart = new RichMemoryR2();
+  let copyPartCalls = 0;
+  const cpBase = r2CopyPart.asBucket();
+  const cpOrigCreate = cpBase.createMultipartUpload!.bind(cpBase);
+  const cpBucket: R2ListableBucket = {
+    ...cpBase,
+    createMultipartUpload: async (k, o) => {
+      const mp = await cpOrigCreate(k, o);
+      return {
+        ...mp,
+        copyPart: async (partNumber, sourceKey, range) => {
+          copyPartCalls++;
+          const src = await r2CopyPart.backend.get(sourceKey);
+          if (!src) throw new Error(`missing source ${sourceKey}`);
+          const slice = range ? src.bytes.subarray(range.offset, range.offset + range.length) : src.bytes;
+          return mp.uploadPart(partNumber, slice);
+        },
+      };
+    },
+  };
+  const planeCp = new R2ObjectPlaneAdapter({
+    bucket: cpBucket,
+    partition: US_PRIVATE,
+    capabilityKey: KEY,
+    partSizeBytes: 512,
+    newId: () => "cp01",
+  });
+  const cpStaged = await planeCp.putStagedStream(streamOf(payload, 200), { now: NOW });
+  assert.equal(cpStaged.stagingId, `stg_${sha}`);
+  assert.equal(copyPartCalls, Math.ceil(payload.length / 512));
+  assert.equal(r2CopyPart.getCalls.length, 0, "0 data GETs during server-side copyPart promotion");
+  await planeCp.publish(cpStaged.stagingId, cpStaged.contentId, { now: NOW });
+  const cpCap = await planeCp.mintCapability({ contentId: sha, expiresAt: FUTURE });
+  assert.deepEqual((await planeCp.read(sha, cpCap, { now: NOW })).bytes, payload);
+});
+
+test("workerd WebIDL R2Range prototype (suffix: undefined) passes matchesExactRange for ranged read and readStream", async () => {
+  const r2 = new RichMemoryR2();
+  const base = r2.asBucket();
+  const webIdlRangeProto = Object.defineProperty({}, "suffix", {
+    get() { return undefined; },
+    enumerable: false,
+    configurable: true,
+  });
+  const bucket: R2ListableBucket = {
+    ...base,
+    get: async (key, options) => {
+      const res = await base.get(key, options);
+      if (!res || !res.range || "suffix" in res.range) return res;
+      const wrapped = Object.assign(Object.create(webIdlRangeProto), res.range) as R2RangeLike;
+      assert.equal("suffix" in wrapped, true);
+      return { ...res, range: wrapped };
+    },
+  };
+  const plane = new R2ObjectPlaneAdapter({ bucket, partition: US_PRIVATE, capabilityKey: KEY, partSizeBytes: 512 });
+  const payload = Uint8Array.from({ length: 1500 }, (_, i) => (i * 17 + 1) & 0xff);
+  const sha = await sha256Hex(payload);
+  await plane.putPublishedStream(streamOf(payload, 256), { expectedSha256: sha, now: NOW });
+  const cap = await plane.mintCapability({ contentId: sha, expiresAt: FUTURE, rangeStart: 500, rangeEnd: 532 });
+  assert.deepEqual((await plane.read(sha, cap, { now: NOW })).bytes, payload.subarray(500, 532));
+  assert.deepEqual(await readStreamAll((await plane.readStream(sha, cap, { now: NOW })).body), payload.subarray(500, 532));
+});
+
+

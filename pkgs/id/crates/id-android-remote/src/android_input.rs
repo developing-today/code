@@ -12,7 +12,7 @@ pub const MAX_FLING_SAMPLES: usize = 32;
 pub const MAX_FLING_DELTA: i64 = 32;
 
 /// Ordered bridge queue. Contact samples are never converted into scroll.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct AndroidInputQueue {
     samples: VecDeque<TouchInput>,
     contacts: HashSet<u32>,
@@ -85,6 +85,24 @@ impl AndroidInputQueue {
         }
         self.samples.extend(batch);
         true
+    }
+
+    /// Number of currently queued samples awaiting drain.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.samples.len()
+    }
+
+    /// True when no samples are currently queued.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.samples.is_empty()
+    }
+
+    /// True when capacity overflow has latched cancellation until the next drain.
+    #[must_use]
+    pub fn is_overflowed(&self) -> bool {
+        self.overflowed
     }
 
     /// Drain samples in producer order for the gesture translator.

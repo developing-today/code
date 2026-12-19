@@ -232,5 +232,11 @@ public class HostedLinksTest {
         assertFalse(HostedLinks.irohRelayPing(hosted, "http://use1-1.relay.n0.iroh.link/ping"));
         assertFalse(HostedLinks.irohRelayPing(hosted, "https://use1-1.relay.n0.iroh.link/other"));
         assertFalse(HostedLinks.irohRelayPing(hosted, "https://evil.example/ping"));
+        assertFalse(HostedLinks.irohRelayPing(hosted, "https://user@use1-1.relay.n0.iroh.link/ping"));
+        assertFalse(HostedLinks.irohRelayPing(hosted, "https://use1-1.relay.n0.iroh.link:8443/ping"));
+        assertFalse(HostedLinks.irohRelayPing(hosted, "https://use1-1.relay.n0.iroh.link/ping?leak=1"));
+        assertFalse(HostedLinks.irohRelayPing(hosted, "https://use1-1.relay.n0.iroh.link/ping?token=secret"));
+        assertFalse(HostedLinks.irohRelayPing(hosted, "https://use1-1.relay.n0.iroh.link/ping#frag"));
+        assertFalse(HostedLinks.irohRelayPing(hosted, null));
     }
 }

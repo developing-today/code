@@ -3,7 +3,7 @@
 
 //! Headless evidence for initial AccessKit tree shape, not a platform test.
 
-use accesskit::{NodeId, Role, TreeId};
+use accesskit::{Live, NodeId, Role, TreeId};
 use id_render::accesskit_preview::initial_tree;
 use id_render::tooling::{Artefact, TargetOutcome, TargetPlan, preview};
 
@@ -144,4 +144,24 @@ fn accesskit_preview_preserves_authored_heading_hierarchy() {
         (Some("Deep detail"), Some(6)),
     ]);
     assert!(update.nodes.iter().all(|(_, node)| node.role() == Role::Heading || node.level().is_none()));
+}
+
+#[test]
+fn accesskit_preview_preserves_semantic_status_metadata() {
+    let fixture = r#"<document version="1"><page title="Transfer">
+        <status-bar title="Upload status">Waiting for connection</status-bar>
+    </page></document>"#;
+    for target in ["mac", "windows", "gnome"] {
+        let result = preview(fixture, &[TargetPlan::new(target)]).unwrap();
+        let artifact = match result.outcome(target).unwrap() {
+            TargetOutcome::Rendered { artefact: Artefact::Native(artifact), .. } => artifact,
+            other => unreachable!("unexpected result: {other:?}"),
+        };
+        let update = initial_tree(artifact);
+        let statuses = update.nodes.iter().filter(|(_, node)| node.role() == Role::Status)
+            .map(|(_, node)| (node.label(), node.live(), node.is_live_atomic()))
+            .collect::<Vec<_>>();
+        assert_eq!(statuses, [(Some("Upload status"), Some(Live::Polite), true)], "{target}");
+        assert_eq!(update.focus, NodeId(0), "{target}");
+    }
 }

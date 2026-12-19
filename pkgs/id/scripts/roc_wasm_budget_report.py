@@ -22,7 +22,13 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--item", action="append", required=True, nargs=2,
                         metavar=("APP/SURFACE", "ARTIFACT"))
+    parser.add_argument("--exclusive-limit-bytes", type=int, default=EXCLUSIVE_DEFAULT,
+                        help="exclusive upper bound in bytes (must be > 0)")
+    parser.add_argument("--summary", action="store_true",
+                        help="include aggregate status counts and measured total bytes")
     args = parser.parse_args(argv)
+    if args.exclusive_limit_bytes <= 0:
+        parser.error("--exclusive-limit-bytes must be a positive integer")
     names = set()
     for name, artifact in args.item:
         if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,79}/(?:web|program)", name):
@@ -33,6 +39,7 @@ def main(argv=None):
             parser.error(f"duplicate item: {name}")
         names.add(name)
 
+    limit = args.exclusive_limit_bytes
     rows = []
     for name, artifact in sorted(args.item):
         try:
@@ -40,11 +47,19 @@ def main(argv=None):
         except (OSError, ValueError):
             rows.append({"app": name, "bytes": None, "status": "unmeasurable"})
             continue
-        status = "within" if size < EXCLUSIVE_DEFAULT else "over"
+        status = "within" if size < limit else "over"
         rows.append({"app": name, "bytes": size, "status": status})
 
-    print(json.dumps({"schema": 1, "exclusive_limit_bytes": EXCLUSIVE_DEFAULT,
-                      "items": rows}, indent=2))
+    payload = {"schema": 1, "exclusive_limit_bytes": limit, "items": rows}
+    if args.summary:
+        payload["summary"] = {
+            "total": len(rows),
+            "within": sum(1 for row in rows if row["status"] == "within"),
+            "over": sum(1 for row in rows if row["status"] == "over"),
+            "unmeasurable": sum(1 for row in rows if row["status"] == "unmeasurable"),
+            "total_bytes": sum(row["bytes"] for row in rows if row["bytes"] is not None),
+        }
+    print(json.dumps(payload, indent=2))
     statuses = {row["status"] for row in rows}
     return 2 if "unmeasurable" in statuses else int("over" in statuses)
 

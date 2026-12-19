@@ -407,12 +407,14 @@ export function connect(api,route=null) {
     })
   }
   function receive(m) {
+    if(!m||typeof m!=='object')return
     seen=performance.now()
     if(m.type==='seat-denied'){
       if(m.request===seatRequest&&claimedSeat&&p.seat===claimedSeat&&p.emote==='sit'){
         api.stand?.()
         p.emote=''
         delete p.seat
+        claimedSeat=undefined
         api.say(m.reason==='occupied'?'Seat taken · try the next one':'Move closer to the seat')
       }
       return
@@ -427,11 +429,24 @@ export function connect(api,route=null) {
       }
       return
     }
-    if(m.type==='postcard')return mail.receive(m)
-    if(m.type==='shop')return shop.receive(m)
-    if(m.type==='friends')return friendsClient.receive(m)
-    if(m.type==='place')return link.receive(m)
+    if(m.type==='postcard'){
+      if(m.actor!==undefined&&m.actor!==attached)return
+      return mail.receive(m)
+    }
+    if(m.type==='shop'){
+      if(m.actor!==undefined&&m.actor!==attached)return
+      return shop.receive(m)
+    }
+    if(m.type==='friends'){
+      if(m.actor!==undefined&&m.actor!==attached)return
+      return friendsClient.receive(m)
+    }
+    if(m.type==='place'){
+      if(m.actor!==undefined&&m.actor!==attached)return
+      return link.receive(m)
+    }
     if(m.type==='safety'){
+      if(m.actor!==undefined&&m.actor!==attached)return
       if(m.blocks)dirty=true
       return safety.receive(m)
     }
@@ -510,7 +525,7 @@ export function connect(api,route=null) {
     // alone advance the local anchor. Apply repeated peer updates in order.
     if(m.type==='poses'&&Array.isArray(m.players))for(const q of m.players)if(q&&typeof q==='object'&&typeof q.id==='string'&&q.id!==attached)members.set(q.id,sanitizePeer(q))
     if(m.type==='leave') members.delete(m.id)
-    if(m.type==='chat'&&online()&&!safety.hidden(m.player.id)) api.message(m.player,m.text,m.seq,m.proof)
+    if(m.type==='chat'&&online()&&m.player&&typeof m.player==='object'&&typeof m.player.id==='string'&&m.player.id.length>0&&!safety.hidden(m.player.id)) api.message(m.player,m.text,m.seq,m.proof)
     if(m.type==='edit') {
       optimistic.delete(m.key)
       state[m.key]={rev:m.rev,value:m.value,...(VALID_SYNC.has(m.syncState)?{syncState:m.syncState}:{})}
@@ -575,11 +590,17 @@ export function connect(api,route=null) {
         details.emote=''
         delete details.seat
         delete details.seatRequest
+        claimedSeat=undefined
       }
       send({type:'hi',batch:1,registry:1,syncState:1,key,expected,...(currentInterest?{interest:currentInterest}:{}),...link.hello(),...details})
     }
     leaseStart=performance.now()
-    ws.onmessage=e=>{if(ws===socket&&!closed&&ws.readyState===1) receive(JSON.parse(e.data))}
+    ws.onmessage=e=>{
+      if(ws!==socket||closed||ws.readyState!==1)return
+      let data
+      try{data=JSON.parse(e.data)}catch{return}
+      receive(data)
+    }
     ws.onclose=e=>{
       if(ws!==socket) return
       if(e.code===4004||(route&&e.code===4001)||(!admitted&&e.code!==4002))return denyRoom(e.reason)

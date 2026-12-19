@@ -428,7 +428,17 @@ export class SuperWorld {
       onSent:(actor,cardId,now)=>this.issueAchievement(actor,'reception_greeter',{worldProof:cardId,now}),
     })
     this.safety=openSafety(this.sql)
-    this.registry=openRegistration(this.sql)
+    this.registry=openRegistration(this.sql,{
+      isActiveGuest:actor=>{
+        for(const s of this.ctx.getWebSockets()){
+          if(s.readyState!==1)continue
+          let att
+          try{att=s.deserializeAttachment()}catch{continue}
+          if(att?.player?.id===actor&&!att.denied)return true
+        }
+        return false
+      },
+    })
     this.scores=openScores(this.sql)
     this.friends=openFriends(this.sql)
     this.state.rallyScores={rev:0,value:this.scores.read()}
@@ -907,7 +917,8 @@ export class SuperWorld {
     for(const other of this.others(ws)){
       // Pending changes must count before the common 2ms commit. In particular
       // a queued stand supersedes a previously committed seated attachment.
-      const a=this.commits?.moves.get(other)?.a??other.deserializeAttachment()
+      let a
+      try{a=this.commits?.moves.get(other)?.a??other.deserializeAttachment()}catch{continue}
       const q=a?.player
       if(!q||a.denied||a.trip||q.emote!=='sit'||q.id===p.id)continue
       // Recover older hibernated sockets that only carried the sit emote.
@@ -1649,7 +1660,7 @@ export class SuperWorld {
     if(m.type==='ping') return send(ws,{type:'pong'})
     if(m.type==='withdraw-score') {
       if(!a.user||a.user!==p.id||!this.scores.has(a.user)) return send(ws,{type:'score-removed'})
-      const board={rev:this.state.rallyScores.rev+1}
+      const board={rev:(this.state.rallyScores?.rev??0)+1}
       this.ctx.storage.transactionSync(()=>{
         board.value=this.scores.withdraw(a.user)
         this.record(p.id,'withdraw-score',{})
@@ -1738,7 +1749,7 @@ export class SuperWorld {
       })
       if(k==='rally') ws.serializeAttachment(a)
       if(best) {
-        const board={rev:next.rev,value:this.scores.read()}
+        const board={rev:(this.state.rallyScores?.rev??0)+1,value:this.scores.read()}
         this.state.rallyScores=board
         this.publishEdit({type:'edit',key:'rallyScores',...board},undefined,{topic:'scores'})
       }

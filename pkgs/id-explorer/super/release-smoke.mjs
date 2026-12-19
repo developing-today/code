@@ -227,15 +227,35 @@ try{
     const point=await phone.locator('#world').evaluate((c,[x,y])=>{
       const m=c.getContext('2d').getTransform()
       const X=(m.a*x+m.e)*c.clientWidth/c.width,Y=(m.d*y+m.f)*c.clientHeight/c.height
-      return document.elementFromPoint(X,Y)===c?[X,Y]:null
+      if(document.elementFromPoint(X,Y)!==c)return null
+      // Observe the next tap without waiting for a particular camera frame.
+      // Keep only counts and error ranges, never a position or page content.
+      const trace=window.__walkTrace={down:0,up:0,cancel:0,loss:0,started:false}
+      const range=n=>n<2?'near':n<4?'within':'outside'
+      const abort=new AbortController()
+      for(const [name,key] of [['pointerdown','down'],['pointerup','up'],['pointercancel','cancel'],['lostpointercapture','loss']]){
+        c.addEventListener(name,e=>{
+          trace[key]++
+          if(key==='down'||key==='up'){
+            const t=c.getContext('2d').getTransform()
+            const dx=(e.clientX*c.width/c.clientWidth-t.e)/t.a-x
+            const dy=(e.clientY*c.height/c.clientHeight-t.f)/t.d-y
+            trace[key+'Error']=range(Math.hypot(dx,dy))
+          }
+        },{capture:true,signal:abort.signal})
+      }
+      window.__endWalkObservation=()=>abort.abort()
+      return [X,Y]
     },[x,y])
     requireCheck(point,'Target behind phone controls')
     stage='offline approach '+x
     await phone.touchscreen.tap(...point)
     await phone.waitForFunction(([x,y,seated])=>{
       const state=document.querySelector('#world').dataset
+      if(state.motion==='walking'||state.motion==='moving')window.__walkTrace.started=true
       return seated?state.motion==='seated':state.motion==='idle'&&Math.hypot(+state.x-x,+state.y-y)<4
     },[x,y,seated],{timeout:9000})
+    await phone.evaluate(()=>window.__endWalkObservation())
   }
   stage='standing from reception seat'
   await phone.locator('#act').tap()
@@ -251,6 +271,10 @@ try{
       const run=document.getElementById('run'), events=window.__controlEvents
       const box=run?.getBoundingClientRect()
       return {
+        floor:['down','up','cancel','loss','downError','upError','started'].map(k=>{
+          const v=window.__walkTrace?.[k]
+          return Number.isSafeInteger(v)||[true,false,'near','within','outside'].includes(v)?v:null
+        }),
         visible:!!(box?.width&&box.height),
         hit:!!box&&!!run.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)),
         pressed:run?.getAttribute('aria-pressed')==='true',

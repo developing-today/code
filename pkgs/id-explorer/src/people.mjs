@@ -114,7 +114,13 @@ export async function peopleResponse(request,storage,accounts,admit,graph=null,n
         (pet!=="" && !validName(pet))) return problem("Choose another ID and a valid nickname.");
     if (!admit(viewer)) return problem("Please wait a minute before editing again.",429);
     if (pet==="") sql("DELETE FROM private_names WHERE owner=? AND subject=?",viewer,subject);
-    else sql("INSERT INTO private_names VALUES(?,?,?) ON CONFLICT(owner,subject) DO UPDATE SET pet=excluded.pet",viewer,subject,pet);
+    else {
+      const exists=sql("SELECT 1 FROM private_names WHERE owner=? AND subject=?",viewer,subject).length>0;
+      if (!exists && sql("SELECT count(*) AS n FROM private_names WHERE owner=?",viewer)[0].n>=500) {
+        return problem("Contact nickname limit reached. Clear an entry first.",422);
+      }
+      sql("INSERT INTO private_names VALUES(?,?,?) ON CONFLICT(owner,subject) DO UPDATE SET pet=excluded.pet",viewer,subject,pet);
+    }
     targets=[subject];
   }
   const where=targets.map(()=>"?").join(",");

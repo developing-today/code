@@ -97,3 +97,25 @@ test("Store leaves the personalized player shell and its profile to the network"
     listeners.fetch({request,respondWith:()=>assert.fail("personalized HTML intercepted")});
   }
 });
+
+test("oracle (#27706, #27740): cabinet-sw.js activate deletes only older numeric id-player-midway-v<N> caches",async()=>{
+  const baseScript=readFileSync(new URL("../player/cabinet-sw.js",import.meta.url),"utf8");
+  for(const [script,current,deleted] of [
+    [baseScript,"id-player-midway-v1",["id-player-midway-v0"]],
+    [baseScript.replace('const name = "id-player-midway-v1";','const name = "id-player-midway-v2";'),"id-player-midway-v2",["id-player-midway-v0","id-player-midway-v1"]],
+  ]){
+    const keep=[current,"id-player-midway-v9","id-player-midway-v1-preview","id-super-shell-15","id-launchpad-shell-v2","id-launchpad-assets-v1"];
+    const store=new Set([...keep,...deleted]);
+    let activate,done,claimed=0;
+    const self={
+      location:new URL(origin+"/try/player/cabinet-sw.js"),
+      addEventListener:(event,fn)=>{if(event==="activate")activate=fn;},
+      clients:{claim(){claimed++;}},
+    };
+    runInNewContext(script,{self,URL,Number,caches:{keys:async()=>[...store],delete:async k=>store.delete(k)}});
+    activate({waitUntil:p=>done=p});
+    await done;
+    assert.deepEqual([...store],keep);
+    assert.equal(claimed,1);
+  }
+});

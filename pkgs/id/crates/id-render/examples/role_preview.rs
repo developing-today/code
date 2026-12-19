@@ -9,7 +9,7 @@ use std::process::ExitCode;
 use id_render::tooling::{Artefact, TargetOutcome, TargetPlan, compare_web_native_roles, preview};
 
 const MAX_BYTES: u64 = 1_048_576;
-const USAGE: &str = "Usage: role_preview [--check] <mac|windows|gnome|all> <fixture.xml>";
+const USAGE: &str = "Usage: role_preview [--check] [--json] <mac|windows|gnome|all> <fixture.xml>";
 
 fn read_fixture(path: &Path) -> Result<String, String> {
     if !fs::metadata(path).map_err(|e| e.to_string())?.is_file() {
@@ -28,18 +28,22 @@ fn read_fixture(path: &Path) -> Result<String, String> {
 }
 
 fn run() -> Result<(), String> {
-    let mut args = std::env::args_os().skip(1);
-    let target = args.next().ok_or_else(|| USAGE.to_owned())?;
-    if target == "--help" && args.len() == 0 {
+    let mut args = std::env::args_os().skip(1).peekable();
+    if args.peek().is_some_and(|arg| arg == "--help") && args.len() == 1 {
         println!("{USAGE}");
         return Ok(());
     }
-    let check = target == "--check";
-    let target = if check {
-        args.next().ok_or_else(|| USAGE.to_owned())?
-    } else {
-        target
-    };
+    let mut check = false;
+    let mut json = false;
+    while let Some(arg) = args.peek().and_then(|arg| arg.to_str()) {
+        match arg {
+            "--check" if !check => check = true,
+            "--json" if !json => json = true,
+            _ => break,
+        }
+        args.next();
+    }
+    let target = args.next().ok_or_else(|| USAGE.to_owned())?;
     let native_target = target.to_str().ok_or_else(|| USAGE.to_owned())?;
     let native_targets: &[&str] = match native_target {
         "all" => &["mac", "windows", "gnome"],
@@ -62,24 +66,41 @@ fn run() -> Result<(), String> {
     };
     let mut mismatched = false;
     let mut unavailable = Vec::new();
+    let mut comparisons = Vec::new();
     for &native_target in native_targets {
         let outcome = preview.outcome(native_target);
         let Some(TargetOutcome::Rendered { artefact: Artefact::Native(native), .. }) = outcome
         else {
-            unavailable.push(format!("{native_target} preview unavailable: {outcome:?}"));
+            let error = format!("{native_target} preview unavailable: {outcome:?}");
+            if json {
+                comparisons.push(serde_json::json!({ "target": native_target, "error": error }));
+            }
+            unavailable.push(error);
             continue;
         };
         let differences = compare_web_native_roles(web, native);
         mismatched |= !differences.is_empty();
-        println!("Declared roles: web vs {native_target}; {} difference(s)", differences.len());
-        for row in differences {
-            println!(
-                "{}\tweb: {}\t{native_target}: {}",
-                row.path,
-                row.web_role.as_deref().unwrap_or("<not rendered>"),
-                row.native_role.as_deref().unwrap_or("<not rendered>"),
-            );
+        if json {
+            let rows = differences.iter().map(|row| serde_json::json!({
+                "path": row.path,
+                "web_role": row.web_role,
+                "native_role": row.native_role,
+            })).collect::<Vec<_>>();
+            comparisons.push(serde_json::json!({ "target": native_target, "differences": rows }));
+        } else {
+            println!("Declared roles: web vs {native_target}; {} difference(s)", differences.len());
+            for row in differences {
+                println!(
+                    "{}\tweb: {}\t{native_target}: {}",
+                    row.path,
+                    row.web_role.as_deref().unwrap_or("<not rendered>"),
+                    row.native_role.as_deref().unwrap_or("<not rendered>"),
+                );
+            }
         }
+    }
+    if json {
+        println!("{}", serde_json::json!({ "schema": 1, "comparisons": comparisons }));
     }
     if !unavailable.is_empty() {
         return Err(unavailable.join("; "));
