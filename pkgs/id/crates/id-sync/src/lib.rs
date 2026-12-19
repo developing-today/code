@@ -44,6 +44,8 @@ pub mod forwarding_sink;
 pub mod graph_frontier;
 pub(crate) mod hex;
 pub mod host;
+pub mod hosted_graph_sync;
+pub mod lan_ticket;
 pub mod listing;
 pub mod log_sync;
 pub mod meta_client;
