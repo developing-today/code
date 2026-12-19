@@ -1162,7 +1162,7 @@ export function mountReplayPanel({
     const resolvedDeps = await resolveDeps(deps);
     const structural = await resolvedDeps.verifyRunTranscript(bundle, { yieldAsync: false });
     if (!structural.ok) {
-      if (!inReplayMode || !controller) statusEl.dataset.verifyState = "error";
+      if (!controller) statusEl.dataset.verifyState = "error";
       statusEl.textContent = "Could not open replay: " + (structural.error || structural.status);
       return structural;
     }
@@ -1221,7 +1221,10 @@ export function mountReplayPanel({
           statusEl.dataset.verifyState = "";
           statusEl.textContent = `Frame #${f.seq}/${state.total} · ${f.kind}${f.mode ? " (" + f.mode + ")" : ""}`;
         }
-        void renderStageFrame(state, resolvedDeps);
+        void renderStageFrame(state, resolvedDeps).catch((err) => {
+          if (!controller) statusEl.dataset.verifyState = "error";
+          statusEl.textContent = "Could not render replay frame: " + (err?.message || "render error");
+        });
       },
     });
     if (autoVerify) {
@@ -1232,6 +1235,7 @@ export function mountReplayPanel({
   function exitReplay() {
     controller?.close();
     controller = null;
+    activeViewerBundle = null;
     if (inReplayMode) {
       inReplayMode = false;
       if (banner) banner.hidden = true;
@@ -1284,7 +1288,7 @@ export function mountReplayPanel({
         return await openBundle(bundle);
       }
     } catch (err) {
-      if (!inReplayMode || !controller) statusEl.dataset.verifyState = "error";
+      if (!controller) statusEl.dataset.verifyState = "error";
       statusEl.textContent = err?.message || "Failed loading replay.";
     }
   };
@@ -1300,7 +1304,7 @@ export function mountReplayPanel({
       const parsed = resolvedDeps.reimportRunBundle(buf);
       await openBundle(parsed.bundle);
     } catch (err) {
-      if (!inReplayMode || !controller) statusEl.dataset.verifyState = "error";
+      if (!controller) statusEl.dataset.verifyState = "error";
       statusEl.textContent = "Could not open replay file: " + (err?.message || "invalid bundle");
     }
   };
@@ -1320,7 +1324,7 @@ export function mountReplayPanel({
       const bundle = await requireExportBundle();
       downloadBlob(doc, `${bundle.header.appId}-${bundle.header.runId}.idrun.json`, resolvedDeps.exportRunJson(bundle), "application/json");
     } catch (err) {
-      if (!inReplayMode || !controller) statusEl.dataset.verifyState = "error";
+      if (!controller) statusEl.dataset.verifyState = "error";
       statusEl.textContent = err.message;
     }
   };
@@ -1330,7 +1334,7 @@ export function mountReplayPanel({
       const bundle = await requireExportBundle();
       downloadBlob(doc, `${bundle.header.appId}-${bundle.header.runId}.idpack`, resolvedDeps.exportRunPack(bundle), "application/octet-stream");
     } catch (err) {
-      if (!inReplayMode || !controller) statusEl.dataset.verifyState = "error";
+      if (!controller) statusEl.dataset.verifyState = "error";
       statusEl.textContent = err.message;
     }
   };
@@ -1340,7 +1344,7 @@ export function mountReplayPanel({
       const bundle = await requireExportBundle();
       downloadBlob(doc, `${bundle.header.appId}-${bundle.header.runId}.bundle.html`, resolvedDeps.exportStandaloneReplayHtml(bundle), "text/html");
     } catch (err) {
-      if (!inReplayMode || !controller) statusEl.dataset.verifyState = "error";
+      if (!controller) statusEl.dataset.verifyState = "error";
       statusEl.textContent = err.message;
     }
   };

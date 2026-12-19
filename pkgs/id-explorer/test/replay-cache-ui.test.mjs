@@ -682,7 +682,7 @@ test("Oracle: Iteration 4 regressions (R3-BUG-1 withSuppressedHook, R3-GAP-1/2 &
   assert.match(playerSrc, /send:key=>\{\s*if \(replayActive\) return;\s*if \(key==="restart"\) paused=awaitingStart=false;/, "R3-GAP-2: asteroids installFlight send must guard replayActive");
   assert.match(playerSrc, /forget\.onclick = \(\)=>\{\s*if \(replayActive\) return;/, "R3-NOTE-6: gameShelf forget.onclick must guard replayActive");
   assert.match(playerSrc, /if \(replayActive \|\| restoring \|\| original !== app\) throw Error\(/, "R3-NOTE-6: checklistHost.commit must guard replayActive");
-  assert.match(playerSrc, /replace\(candidate\) \{\s*if \(replayActive\) throw new Error\("Exit Replay Mode before replacing the notebook\."\);\s*\$\("records"\)\.textContent=candidate\.recordsRaw\(\);\s*app=instrumentApp\(candidate\);/, "R3-NOTE-6/R4-CHAL2-MED-1: notebookEditor.replace must throw during replayActive and instrument replacement");
+  assert.match(playerSrc, /replace\(candidate\) \{\s*if \(replayActive\) throw new Error\("Exit Replay Mode before replacing the notebook\."\);\s*\$\("records"\)\.textContent=candidate\.recordsRaw\(\);\s*const prevSession = runSession;\s*app=instrumentApp\(candidate\);/, "R3-NOTE-6/R4-CHAL2-MED-1: notebookEditor.replace must throw during replayActive and instrument replacement");
 
   // replay-viewer.mjs:1303: failed file import preserves active verified replay's verifyState (and sets error when closed)
   const doc = createStrictMockDocument();
@@ -855,3 +855,182 @@ test("Oracle: Iteration 5 replay-viewer regressions (openBundle, loadBtn, export
   }
   panel.exitReplay();
 });
+
+test("Oracle: Iteration 6 replay-viewer regressions (R5-CHAL2-STANDALONE-VERIFYSTATE, R5-CHAL2-EXIT-STALE-ACTIVEBUNDLE, R5-CHAL2-UNHANDLED-RENDER, notebook player contracts)", async () => {
+  const doc = createStrictMockDocument();
+  const controlsRoot = doc.createElement("div");
+  controlsRoot.id = "controls";
+  const surface = doc.createElement("div");
+  surface.id = "surface";
+  const standaloneRoot = doc.createElement("div");
+  standaloneRoot.id = "standalone";
+  doc.body.append(surface, controlsRoot, standaloneRoot);
+
+  const wasmBytes = buildSyntheticRocWasmBytes();
+  const sha = await runtimeApi.computeWasmSha256(wasmBytes);
+  const mkBundle = async (seed, inputText) => {
+    const guest = await runtimeApi.WebWasmApp.instantiate(wasmBytes, seed);
+    const s = new liveSessionApi.RunSession({
+      appId: "synth-wasm",
+      buildSha256: sha,
+      seed,
+      guest,
+      checkpointStride: 1,
+    });
+    s.start();
+    s.input(inputText);
+    s.end();
+    return s.exportBundle();
+  };
+  const archivedBundle = await mkBundle(91n, "archived");
+  const liveBundle = await mkBundle(92n, "live");
+
+  // 1. R5-CHAL2-STANDALONE-VERIFYSTATE: all 6 guards check (!controller), not (!inReplayMode || !controller)
+  let failExport = false;
+  const standaloneDeps = {
+    ...runtimeApi,
+    ...rendererApi,
+    ...liveSessionApi,
+    exportRunJson: (b) => { if (failExport) throw new Error("standalone json boom"); return liveSessionApi.exportRunJson(b); },
+    exportRunPack: (b) => { if (failExport) throw new Error("standalone pack boom"); return liveSessionApi.exportRunPack(b); },
+    exportStandaloneReplayHtml: (b) => { if (failExport) throw new Error("standalone html boom"); return liveSessionApi.exportStandaloneReplayHtml(b); },
+  };
+  const standalonePanel = mountReplayPanel({
+    doc,
+    standaloneRoot,
+    appId: "synth-wasm",
+    hosted: true,
+    canSync: () => true,
+    syncClient: {
+      listRuns: async () => ({ items: [{ runId: "standalone-bad", appId: "synth-wasm", frameCount: 0, trust: "self_reported" }] }),
+      fetchRun: async () => { throw new Error("standalone remote 500"); },
+    },
+    deps: standaloneDeps,
+    runStore: createLocalRunStore({ idb: null }),
+    getActiveBundle: () => liveBundle,
+    getCreateGuest: () => (s) => runtimeApi.WebWasmApp.instantiate(wasmBytes, s),
+    getExpectedBuildSha256: () => sha,
+  });
+  await standalonePanel.refreshRunList();
+  const sStatus = doc.getElementById("replay-verify-status");
+  await standalonePanel.openBundle(archivedBundle);
+  assert.equal(standalonePanel.isReplaying(), false, "standalone mode leaves inReplayMode false");
+  assert.equal(sStatus.dataset.verifyState, "verified");
+
+  // :1165 openBundle invalid
+  await standalonePanel.openBundle({ format: "id.run/v1", header: { runId: "bad" }, frames: [] });
+  assert.equal(sStatus.dataset.verifyState, "verified");
+  // :1287 loadBtn fetchRun failure
+  doc.getElementById("replay-source").value = "standalone-bad";
+  await doc.getElementById("replay-load").onclick();
+  assert.equal(sStatus.dataset.verifyState, "verified");
+  // :1303 importFile invalid JSON
+  doc.getElementById("replay-file").files = [{ async arrayBuffer() { return new TextEncoder().encode("not-json").buffer; } }];
+  await doc.getElementById("replay-file").onchange();
+  assert.equal(sStatus.dataset.verifyState, "verified");
+  // :1323, :1333, :1343 export failures
+  failExport = true;
+  for (const id of ["replay-export-json", "replay-export-pack", "replay-export-html"]) {
+    await doc.getElementById(id).onclick();
+    assert.equal(sStatus.dataset.verifyState, "verified", `${id} must preserve verified in standalone mode`);
+  }
+  standalonePanel.exitReplay();
+  await doc.getElementById("replay-export-json").onclick();
+  assert.equal(sStatus.dataset.verifyState, "error", "after exitReplay, failed export sets error");
+
+  // 2. R5-CHAL2-EXIT-STALE-ACTIVEBUNDLE: exitReplay() clears activeViewerBundle so exports & serverVerify use liveBundle
+  const eDoc = createStrictMockDocument();
+  const eControls = eDoc.createElement("div");
+  eControls.id = "controls";
+  const eSurface = eDoc.createElement("div");
+  eSurface.id = "surface";
+  eDoc.body.append(eSurface, eControls);
+  const exportedRunIds = [];
+  const uploadedRunIds = [];
+  const origSetTimeout = globalThis.setTimeout;
+  const origCreateObjectUrl = URL.createObjectURL;
+  URL.createObjectURL = () => "blob:mock-url";
+  globalThis.setTimeout = (fn, ms, ...args) => {
+    const t = origSetTimeout(fn, ms, ...args);
+    t.unref?.();
+    return t;
+  };
+  try {
+    const ePanel = mountReplayPanel({
+      doc: eDoc,
+      controlsRoot: eControls,
+      surface: eSurface,
+      bannerParent: eDoc.body,
+      appId: "synth-wasm",
+      hosted: true,
+      canSync: () => true,
+      syncClient: {
+        listRuns: async () => ({ items: [] }),
+        uploadBundle: async (b) => { uploadedRunIds.push(b.header.runId); return { ok: true, status: 200, data: {} }; },
+        verifyRun: async () => ({ ok: true, status: 200, data: { ok: true, verified: true, status: "verified", trust: "verified" } }),
+      },
+      deps: {
+        ...runtimeApi,
+        ...rendererApi,
+        ...liveSessionApi,
+        exportRunJson: (b) => { exportedRunIds.push(b.header.runId); return liveSessionApi.exportRunJson(b); },
+      },
+      runStore: createLocalRunStore({ idb: null }),
+      getActiveBundle: () => liveBundle,
+      getCreateGuest: () => (s) => runtimeApi.WebWasmApp.instantiate(wasmBytes, s),
+      getExpectedBuildSha256: () => sha,
+    });
+    await ePanel.openBundle(archivedBundle);
+    await eDoc.getElementById("replay-export-json").onclick();
+    assert.equal(exportedRunIds.at(-1), archivedBundle.header.runId);
+    ePanel.exitReplay();
+    await eDoc.getElementById("replay-export-json").onclick();
+    assert.equal(exportedRunIds.at(-1), liveBundle.header.runId, "export after exitReplay must target active live run");
+    await eDoc.getElementById("replay-server-verify").onclick();
+    assert.equal(uploadedRunIds.at(-1), liveBundle.header.runId, "serverVerify after exitReplay must target active live run");
+  } finally {
+    URL.createObjectURL = origCreateObjectUrl;
+    globalThis.setTimeout = origSetTimeout;
+  }
+
+  // 3. R5-CHAL2-UNHANDLED-RENDER: throwing onRenderReplayView never leaks unhandledRejection and preserves verifyState
+  const rDoc = createStrictMockDocument();
+  const rControls = rDoc.createElement("div");
+  rControls.id = "controls";
+  const rSurface = rDoc.createElement("div");
+  rSurface.id = "surface";
+  rDoc.body.append(rSurface, rControls);
+  const rejections = [];
+  const onReject = (err) => rejections.push(err);
+  process.on("unhandledRejection", onReject);
+  try {
+    const rPanel = mountReplayPanel({
+      doc: rDoc,
+      controlsRoot: rControls,
+      surface: rSurface,
+      bannerParent: rDoc.body,
+      appId: "synth-wasm",
+      deps: { ...runtimeApi, ...rendererApi, ...liveSessionApi },
+      runStore: createLocalRunStore({ idb: null }),
+      getActiveBundle: () => liveBundle,
+      getCreateGuest: () => (s) => runtimeApi.WebWasmApp.instantiate(wasmBytes, s),
+      getExpectedBuildSha256: () => sha,
+      onRenderReplayView: async () => { throw new Error("render boom"); },
+    });
+    await rPanel.openBundle(liveBundle);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(rejections.length, 0, `Unexpected unhandledRejection: ${rejections[0]}`);
+    assert.equal(rDoc.getElementById("replay-verify-status").dataset.verifyState, "verified");
+    assert.match(rDoc.getElementById("replay-verify-status").textContent, /render boom/);
+    rPanel.exitReplay();
+  } finally {
+    process.off("unhandledRejection", onReject);
+  }
+
+  // 4. Player notebook source contracts (R5-CHAL2-NB-STALE-GUEST & R5-CHAL2-NB-DOM-LOST)
+  const playerSrc = readFileSync(new URL("../player/player.mjs", import.meta.url), "utf8");
+  assert.match(playerSrc, /notebookNodes = \[\.\.\.surface\.childNodes\];/);
+  assert.match(playerSrc, /if \(notebookNodes\?\.length && notebookNodes\.some\(\(n\) => !surface\.contains\(n\)\)\) \{\s*surface\.classList\.add\("nb-surface"\);\s*surface\.replaceChildren\(\.\.\.notebookNodes\);\s*\}/);
+  assert.match(playerSrc, /archiveDetachedSession\(prevSession, "notebook_replace"\);[\s\S]{0,220}payload: \{ restoredFromSnapshot: true, notebookReplace: true \}/);
+});
+

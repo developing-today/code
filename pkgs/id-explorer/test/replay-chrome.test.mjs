@@ -401,6 +401,272 @@ test("Oracle: real Chrome drives staged player.mjs, #step next_tick, playable #r
     await waitFor('document.getElementById("replay-verify-status")?.dataset?.verifyState === "verified"');
     const standaloneMsg = await evalJs('document.getElementById("replay-verify-status").textContent');
     assert.match(standaloneMsg, /^Verified · \d+ updates/);
+    // R5-CHAL2-STANDALONE-CHROME: failed export on standalone page preserves verifyState === "verified"
+    const standaloneExportErr = await evalJs(`(async () => {
+      const orig = URL.createObjectURL;
+      URL.createObjectURL = () => { throw new Error("standalone export boom"); };
+      try {
+        await document.getElementById("replay-export-json").onclick();
+        const el = document.getElementById("replay-verify-status");
+        return { state: el.dataset.verifyState, text: el.textContent };
+      } finally {
+        URL.createObjectURL = orig;
+      }
+    })()`);
+    assert.equal(standaloneExportErr.state, "verified", `R5-CHAL2-STANDALONE-CHROME: ${JSON.stringify(standaloneExportErr)}`);
+    assert.match(standaloneExportErr.text, /standalone export boom/);
     assert.deepEqual(pageErrors, [], "Zero runtime exceptions in real Chrome");
   },
 );
+
+test("Oracle: real Chrome notebook preserves DOM/draft on #replay-exit (R5-CHAL2-NB-DOM-LOST) and rotates runSession on Run all (R5-CHAL2-NB-STALE-GUEST)",
+  { skip: !chromePath },
+  async (t) => {
+    const stage = mkdtempSync(join(tmpdir(), "m2a-chrome-nb-stage-"));
+    const userData = mkdtempSync(join(tmpdir(), "m2a-chrome-prof-"));
+    let chrome = null;
+    let chromeExited = null;
+    let browser = null;
+    let page = null;
+    let server = null;
+    t.after(async () => {
+      try { page?.close(); } catch {}
+      try { browser?.close(); } catch {}
+      if (chrome && chrome.exitCode === null && chrome.signalCode === null) {
+        try { chrome.kill("SIGKILL"); } catch {}
+        await chromeExited;
+      }
+      try { server?.close(); } catch {}
+      rmSync(stage, { recursive: true, force: true });
+      rmSync(userData, { recursive: true, force: true });
+    });
+
+    const tryRoot = join(stage, "try");
+    const playerDir = join(tryRoot, "player");
+    mkdirSync(join(playerDir, "apps"), { recursive: true });
+    cpSync("player", playerDir, { recursive: true });
+    cpSync("community", join(tryRoot, "community"), { recursive: true });
+    for (const file of ["renderer.mjs", "runtime.mjs", "live-session.mjs", "midway.mjs", "styles.css"]) {
+      cpSync(join("../id/examples/roc-web-wasm/web", file), join(playerDir, file));
+    }
+    // Wrap runtime.mjs only inside the temp stage dir to expose a synthetic NB1 guest
+    // while leaving player.mjs, notebook.mjs, and replay-viewer.mjs 100% unmodified.
+    const realRuntime = readFileSync(join(playerDir, "runtime.mjs"), "utf8");
+    writeFileSync(join(playerDir, "real-runtime.mjs"), realRuntime);
+    writeFileSync(join(playerDir, "runtime.mjs"), `
+export * from "./real-runtime.mjs";
+window.__nbInsts = window.__nbInsts || [];
+function makeNbGuest() {
+  let state = {
+    v: "NB1",
+    mode: "roclet",
+    cells: [{ id: "cell_1", cell_type: "code", source: "1 + 1", deps: [] }],
+    steps: 0,
+    last_reply: "INIT",
+    stdio_lines: ["INIT"],
+  };
+  const inst = {
+    snapshot() { return JSON.stringify(state); },
+    restore(s) { state = JSON.parse(s); },
+    update(_seat, cmd) { state = { ...state, steps: state.steps + 1, last_reply: String(cmd) }; },
+    updateBytes(_seat, bytes) { state = { ...state, steps: state.steps + 1, last_reply: String(bytes?.length ?? 0) }; },
+    sendHostEvent() {},
+    reset() { state = { ...state, steps: 0 }; },
+    configure() {},
+    capabilities() { return []; },
+    tickIntervals() { return []; },
+    players() { return { min: 1, max: 1 }; },
+    abiVersion() { return 1; },
+    lastError() { return ""; },
+    layout() { return this.view(); },
+    wantsRaw() { return '{"subscribe":[],"requests":[]}'; },
+    wants() { return { subscribe: [], requests: [] }; },
+    records() {
+      return {
+        steps: state.steps,
+        cycle_detected: false,
+        cycle_nodes: [],
+        execution_order: state.cells.filter((c) => c.cell_type === "code").map((c) => c.id),
+        cells: state.cells.map((c) => ({ id: c.id, outputs: [] })),
+        last_reply: state.last_reply,
+        stdio_lines: state.stdio_lines,
+      };
+    },
+    recordsRaw() { return JSON.stringify(this.records()); },
+    view() { return JSON.stringify({ kind: "text", text: "nb steps=" + state.steps + " cells=" + state.cells.length }); },
+  };
+  window.__nbInsts.push(inst);
+  return inst;
+}
+export const WebWasmApp = {
+  async instantiate() { return makeNbGuest(); },
+};
+`);
+    const dummyWasm = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+    const wasmSha = await computeWasmSha256(dummyWasm);
+    writeFileSync(join(playerDir, "apps/notebook-web.wasm"), dummyWasm);
+    writeFileSync(
+      join(playerDir, "catalog.json"),
+      JSON.stringify([{ id: "notebook", title: "Notebook", version: "0.1.0", platforms: ["Web"], permissions: [], wasmSha256: wasmSha }]),
+    );
+
+    const mime = {
+      ".html": "text/html; charset=utf-8",
+      ".mjs": "text/javascript; charset=utf-8",
+      ".css": "text/css; charset=utf-8",
+      ".json": "application/json; charset=utf-8",
+      ".wasm": "application/wasm",
+    };
+    server = http.createServer((req, res) => {
+      const p = new URL(req.url, "http://127.0.0.1").pathname;
+      const filePath = join(stage, p.endsWith("/") ? p + "index.html" : p);
+      if (!existsSync(filePath)) {
+        res.writeHead(404);
+        res.end("Not found");
+        return;
+      }
+      const ext = filePath.slice(filePath.lastIndexOf("."));
+      res.writeHead(200, { "content-type": mime[ext] || "application/octet-stream" });
+      res.end(readFileSync(filePath));
+    });
+    await new Promise((r) => server.listen(0, "127.0.0.1", r));
+    const base = `http://127.0.0.1:${server.address().port}`;
+
+    chrome = spawn(chromePath, [
+      "--headless=new",
+      "--no-sandbox",
+      "--disable-gpu",
+      "--disable-dev-shm-usage",
+      "--remote-debugging-port=0",
+      `--user-data-dir=${userData}`,
+      "about:blank",
+    ], { stdio: ["ignore", "ignore", "pipe"] });
+    chromeExited = new Promise((r) => chrome.once("exit", r));
+    const wsUrl = await new Promise((resolve, reject) => {
+      let buf = "";
+      const timer = setTimeout(() => reject(new Error("Chrome DevTools startup timeout")), 15000);
+      chrome.stderr.on("data", (chunk) => {
+        buf += chunk.toString();
+        const m = buf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+        if (m) { clearTimeout(timer); resolve(m[1]); }
+      });
+      chrome.once("exit", (code) => { clearTimeout(timer); reject(new Error("Chrome exited early: " + code)); });
+    });
+
+    browser = await cdpConnect(wsUrl);
+    const { targetId } = await browser.call("Target.createTarget", { url: `${base}/try/player/?app=notebook` });
+    const { result: targets } = await fetch(`http://${new URL(wsUrl).host}/json/list`).then((r) => r.json().then((result) => ({ result })));
+    const pageTarget = targets.find((x) => x.id === targetId);
+    page = await cdpConnect(pageTarget.webSocketDebuggerUrl);
+    await page.call("Runtime.enable");
+    await page.call("Page.enable");
+    await page.call("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+
+    const pageErrors = [];
+    page.events.push = (ev) => {
+      if (ev.method === "Runtime.exceptionThrown") pageErrors.push(ev.params.exceptionDetails?.text || "exception");
+      return Array.prototype.push.call(page.events, ev);
+    };
+    const evalJs = async (expr) => {
+      const { result, exceptionDetails } = await page.call("Runtime.evaluate", {
+        expression: expr,
+        awaitPromise: true,
+        returnByValue: true,
+      });
+      if (exceptionDetails) throw new Error(exceptionDetails.text + ": " + (exceptionDetails.exception?.description || ""));
+      return result?.value;
+    };
+    const waitFor = async (expr, timeoutMs = 15000) => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        try {
+          if (await evalJs(expr)) return;
+        } catch {}
+        await new Promise((r) => setTimeout(r, 80));
+      }
+      const diag = await evalJs('({ state: document.body?.dataset?.state, status: document.getElementById("status")?.textContent })').catch((e) => String(e));
+      throw new Error(`Timed out waiting for: ${expr} (diag=${JSON.stringify(diag)}, errors=${JSON.stringify(pageErrors)})`);
+    };
+
+    await waitFor('document.body?.dataset?.state === "ready" && Boolean(document.querySelector(".nb-editor textarea"))');
+
+    // Edit cell to create unsaved draft before entering Replay Mode
+    await evalJs(`(() => {
+      const ta = document.querySelector(".nb-editor textarea");
+      ta.value = "99 + 1";
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`);
+    assert.equal(await evalJs('document.getElementById("surface").dataset.unsaved'), "true");
+
+    // Enter Replay Mode -> replay view renders onto #surface and detaches .nb-editor
+    await evalJs(`(() => {
+      document.getElementById("replay-panel").open = true;
+      document.getElementById("replay-source").selectedIndex = 0;
+      document.getElementById("replay-load").click();
+    })()`);
+    await waitFor('document.getElementById("replay-banner")?.hidden === false');
+    assert.equal(await evalJs('Boolean(document.querySelector(".nb-editor"))'), false);
+
+    // Exit Replay Mode -> R5-CHAL2-NB-DOM-LOST: .nb-editor re-attaches with unsaved draft intact
+    await evalJs('document.getElementById("replay-exit").click()');
+    await waitFor('Boolean(document.querySelector(".nb-editor textarea"))');
+    const afterExit = await evalJs(`({
+      unsaved: document.getElementById("surface").dataset.unsaved,
+      nbSurface: document.getElementById("surface").classList.contains("nb-surface"),
+      draft: document.querySelector(".nb-editor textarea").value,
+    })`);
+    assert.equal(afterExit.unsaved, "true");
+    assert.equal(afterExit.nbSurface, true);
+    assert.equal(afterExit.draft, "99 + 1");
+
+    // Click Run all (notebookEditor.replace) -> R5-CHAL2-NB-STALE-GUEST: rotates runSession to new guest
+    const beforeInstCount = await evalJs("window.__nbInsts.length");
+    await evalJs('[...document.querySelectorAll(".nb-editor button")].find((b) => b.textContent === "Run all").click()');
+    await waitFor(`window.__nbInsts.length > ${beforeInstCount} && !document.querySelector(".nb-editor")?.classList?.contains("nb-pending")`);
+    const replacedIdx = await evalJs("window.__nbInsts.length - 1");
+
+    // Drive 65 updates through #command so checkpointStride=64 fires on the replaced notebook instance
+    await evalJs(`(() => {
+      for (let i = 0; i < 65; i++) {
+        document.getElementById("command").value = "step-" + i;
+        document.getElementById("line").dispatchEvent(new Event("submit", { cancelable: true }));
+      }
+    })()`);
+    await waitFor(`(async () => {
+      const db = await new Promise((res, rej) => { const r = indexedDB.open("id-runs-v1", 1); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+      const runs = await new Promise((res) => { const tx = db.transaction("runs", "readonly"); const g = tx.objectStore("runs").getAll(); tx.oncomplete = () => { db.close(); res(g.result); }; });
+      const live = runs.filter(r => r.frames?.at(-1)?.kind !== "end").sort((a, b) => b.updatedAt - a.updatedAt)[0];
+      return Boolean(live?.frames?.length >= 66);
+    })()`);
+    const nbAudit = await evalJs(`(async () => {
+      const db = await new Promise((res, rej) => { const r = indexedDB.open("id-runs-v1", 1); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+      const runs = await new Promise((res) => { const tx = db.transaction("runs", "readonly"); const g = tx.objectStore("runs").getAll(); tx.oncomplete = () => { db.close(); res(g.result); }; });
+      const live = runs.filter(r => r.frames?.at(-1)?.kind !== "end").sort((a, b) => b.updatedAt - a.updatedAt)[0];
+      const archived = runs.filter(r => r.frames?.at(-1)?.payload?.reason === "notebook_replace");
+      const out = {
+        livePayload: live?.frames?.[0]?.payload || null,
+        archivedCount: archived.length,
+        archivedEndReason: archived[0]?.frames?.at(-1)?.payload?.reason || null,
+        newInstSteps: window.__nbInsts[${replacedIdx}].records().steps,
+        origInstSteps: window.__nbInsts[0].records().steps,
+      };
+      document.getElementById("replay-panel").open = true;
+      document.getElementById("replay-source").selectedIndex = 0;
+      document.getElementById("replay-load").click();
+      return out;
+    })()`);
+    assert.equal(nbAudit.livePayload?.restoredFromSnapshot, true, JSON.stringify(nbAudit));
+    assert.equal(nbAudit.livePayload?.notebookReplace, true, JSON.stringify(nbAudit));
+    assert.equal(nbAudit.archivedCount >= 1, true, JSON.stringify(nbAudit));
+    assert.equal(nbAudit.origInstSteps, 0);
+    assert.equal(nbAudit.newInstSteps, 66);
+
+    await waitFor('Boolean(document.getElementById("replay-verify-status")?.dataset?.verifyState)');
+    const verifyAfterReplace = await evalJs('({ state: document.getElementById("replay-verify-status").dataset.verifyState, text: document.getElementById("replay-verify-status").textContent })');
+    assert.notEqual(verifyAfterReplace.state, "diverged", JSON.stringify(verifyAfterReplace));
+    assert.equal(verifyAfterReplace.state, "ok", JSON.stringify(verifyAfterReplace));
+    assert.match(verifyAfterReplace.text, /continuation/i);
+    assert.deepEqual(pageErrors, [], "Zero runtime exceptions in real Chrome notebook test");
+  },
+);
+

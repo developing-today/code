@@ -13,6 +13,7 @@ import {
   canonicalSeed,
   hashSettingsSync,
   sha256HexSync,
+  validateRawInputPayload,
   verifyRunTranscript,
 } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
 import { rallyGame } from "../super/rally.mjs";
@@ -337,6 +338,9 @@ function normalizeBatchFrames(rawBody) {
       throw new Error("Frame payload must be a plain object.");
     }
     const payload = raw.payload ?? {};
+    if (kind === "input") {
+      validateRawInputPayload(payload);
+    }
     const stateHash = raw.stateHash;
     if (stateHash !== undefined && (typeof stateHash !== "string" || !hashPattern.test(stateHash))) {
       throw new Error("Invalid frame stateHash.");

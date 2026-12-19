@@ -1079,3 +1079,55 @@ test("Oracle: Iteration 4 server regressions (R3-HIGH-1/R3-BUG-2 direct verifySe
   const reHtml = reimportRunBundle(exportStandaloneReplayHtml(fetched));
   assert.equal(reHtml.bundle.summary.trust, "self_reported");
 });
+
+test("Oracle: Iteration 6 R5-CHAL2-VERIFY-RAW worker /try/runs/:id/frames rejects malformed __idRunRaw wrappers with 400", async (t) => {
+  const wasmBytes = buildSyntheticRocWasmBytes();
+  const mf = await launchWorker(t, wasmBytes);
+  const alice = await signIn(mf);
+  const s = new RunSession({
+    runId: "raw-wrapper-400-001",
+    appId: "rally",
+    buildSha256: "rally-1",
+    seed: 11n,
+    startedAt: 1_700_000_000_000,
+  });
+  s.start({ nowMs: 1_700_000_000_000 });
+  await ok(api(mf, "/try/runs/start", {
+    method: "POST",
+    headers: { origin, cookie: alice.cookie, "content-type": "application/json" },
+    body: JSON.stringify(s.header),
+  }));
+  await ok(api(mf, `/try/runs/${s.runId}/frames`, {
+    method: "POST",
+    headers: { origin, cookie: alice.cookie, "content-type": "application/json" },
+    body: JSON.stringify({ frames: s.frames }),
+  }));
+  for (const badPayload of [
+    { __idRunRaw: "bogus", extra: 1 },
+    { __idRunRaw: "value", value: 1, extra: 2 },
+    { __idRunRaw: "string", text: 99 },
+    { __idRunRaw: "object", value: [] },
+    { __idRunRaw: "value", value: 1, actorType: null },
+    { __idRunRaw: "string", text: "ok", aiMode: 7 },
+  ]) {
+    const res = await api(mf, `/try/runs/${s.runId}/frames`, {
+      method: "POST",
+      headers: { origin, cookie: alice.cookie, "content-type": "application/json" },
+      body: JSON.stringify({
+        frames: [{
+          seq: 2,
+          kind: "input",
+          dtMs: 10,
+          nowMs: 1_700_000_000_010,
+          seat: 1,
+          offline: false,
+          payload: badPayload,
+        }],
+      }),
+    });
+    assert.equal(res.status, 400, `Expected 400 for ${JSON.stringify(badPayload)}, got ${res.status}`);
+    const body = await res.json();
+    assert.match(body.error || "", /__idRunRaw/i);
+  }
+});
+

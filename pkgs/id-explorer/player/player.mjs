@@ -75,7 +75,7 @@ const classic = classics.get(id);
 const playable = game || classic;
 const motion = playable ? createMotion(id) : null;
 const drawClassic = classic ? atlas(id,input) : null;
-let pair, profile, notebook, notebookSource, progress, checklistFactory;
+let pair, profile, notebook, notebookNodes, notebookSource, progress, checklistFactory;
 let browsing = false, trail;
 function moveGuest(seat,key) {
   app.update(seat,key);
@@ -1061,6 +1061,10 @@ function paint(preserve = false, steering = false) {
   trail?.sourceChanged(app);
   settle();
   if (notebook) {
+    if (notebookNodes?.length && notebookNodes.some((n) => !surface.contains(n))) {
+      surface.classList.add("nb-surface");
+      surface.replaceChildren(...notebookNodes);
+    }
     if (!preserve) {
       notebook.refresh();
       if (notebookSource) notebook.reopen(notebookSource);
@@ -1947,11 +1951,22 @@ async function start() {
       replace(candidate) {
         if (replayActive) throw new Error("Exit Replay Mode before replacing the notebook.");
         $("records").textContent=candidate.recordsRaw();
+        const prevSession = runSession;
         app=instrumentApp(candidate);
+        archiveDetachedSession(prevSession, "notebook_replace");
+        runSession = null;
+        runBootstrap = [];
+        startFreshRunSession({
+          seed: currentSeed,
+          paused,
+          bootstrap: [],
+          payload: { restoredFromSnapshot: true, notebookReplace: true },
+        });
         activity?.save();
         progress?.changed();
       },
     });
+    notebookNodes = [...surface.childNodes];
   }
   if (boardGames.has(id)) {
     document.body.dataset.table=id;

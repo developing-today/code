@@ -889,6 +889,13 @@ export class RunSession {
     checkRun(this._lifecycle === "playing" || this._lifecycle === "paused", "Run has not started or has ended");
     checkRun(Number.isInteger(seat) && seat >= 1 && seat <= 16, "Invalid input seat");
     const clonedData = canonicalClone(data);
+    const rawNow = nowMs ?? this._clock();
+    checkRun(Number.isSafeInteger(rawNow) && rawNow >= 0, "Invalid clock timestamp");
+    if (nowMs !== undefined) {
+      checkRun(rawNow >= this._lastAtMs, "Non-monotonic clock timestamp");
+    }
+    const actorTypeStr = actorType ? String(actorType) : undefined;
+    const aiModeStr = aiMode ? String(aiMode) : undefined;
     const isSdkObj = Boolean(this._guest?._sdkObjectInput);
     const isNonSdkTextObj = !isSdkObj && isPlainObj(clonedData) && !Object.hasOwn(clonedData, "__idRunRaw") && typeof clonedData.text === "string";
     if (apply && this._guest) {
@@ -898,8 +905,8 @@ export class RunSession {
       else this._guest.update(seat, canonicalClone(clonedData));
     }
     this._updates++;
-    const { dtMs, nowMs: ts } = this._advanceClock(nowMs);
-    const hasActorMeta = Boolean(actorType || aiMode);
+    const { dtMs, nowMs: ts } = this._advanceClock(rawNow);
+    const hasActorMeta = Boolean(actorTypeStr || aiModeStr);
     let basePayload;
     if (typeof clonedData === "string") {
       basePayload = isSdkObj ? { __idRunRaw: "string", text: clonedData } : { text: clonedData };
@@ -910,8 +917,8 @@ export class RunSession {
     } else {
       basePayload = { __idRunRaw: "value", value: clonedData };
     }
-    if (actorType) basePayload.actorType = String(actorType);
-    if (aiMode) basePayload.aiMode = String(aiMode);
+    if (actorTypeStr) basePayload.actorType = actorTypeStr;
+    if (aiModeStr) basePayload.aiMode = aiModeStr;
     const stateHash = this._updates % this._checkpointStride === 0 ? this._readStateHash() : undefined;
     return this._appendFrame("input", {
       dtMs,
@@ -1288,6 +1295,15 @@ export async function verifyRunTranscript(bundle, options = {}) {
         }
         if (requireCheckpoints && !restoredFromSnapshot && f.stateHash === undefined && f.snapshot === undefined) {
           return fail("missing_checkpoint", "Setting frame missing stateHash checkpoint at frame " + f.seq, { seq: f.seq });
+        }
+      } else if (f.kind === "input") {
+        if (!isPlainObj(f.payload)) {
+          return fail("invalid_payload", "Input frame payload must be a plain object", { seq: f.seq });
+        }
+        try {
+          validateRawInputPayload(f.payload);
+        } catch (err) {
+          return fail("invalid_payload", err.message, { seq: f.seq });
         }
       } else if (f.kind === "restart") {
         restarted = true;
@@ -1884,6 +1900,31 @@ const SUMMARY_ALLOWED_KEYS = new Set([
   "records",
 ]);
 
+const RAW_VALUE_ALLOWED_KEYS = new Set(["__idRunRaw", "value", "actorType", "aiMode"]);
+const RAW_STRING_ALLOWED_KEYS = new Set(["__idRunRaw", "text", "actorType", "aiMode"]);
+
+/**
+ * Validate an `input` frame payload carrying the `__idRunRaw` wrapper tag.
+ * Rejects unknown tags, extra keys, wrong nested value types, non-string actor metadata,
+ * and forbidden JSON keys.
+ */
+export function validateRawInputPayload(payload) {
+  if (!isPlainObj(payload) || !Object.hasOwn(payload, "__idRunRaw")) return;
+  assertNoUnsafeKeys(payload);
+  const keys = Object.getOwnPropertyNames(payload);
+  const tag = payload.__idRunRaw;
+  if (tag === "value" || tag === "object") {
+    checkRun(keys.every((k) => RAW_VALUE_ALLOWED_KEYS.has(k)) && Object.hasOwn(payload, "value"), "Invalid __idRunRaw input wrapper");
+    if (tag === "object") checkRun(isPlainObj(payload.value), "Invalid __idRunRaw object value");
+  } else if (tag === "string") {
+    checkRun(keys.every((k) => RAW_STRING_ALLOWED_KEYS.has(k)) && typeof payload.text === "string", "Invalid __idRunRaw string wrapper");
+  } else {
+    checkRun(false, "Invalid __idRunRaw input tag");
+  }
+  if (payload.actorType !== undefined) checkRun(typeof payload.actorType === "string", "Invalid __idRunRaw actorType");
+  if (payload.aiMode !== undefined) checkRun(typeof payload.aiMode === "string", "Invalid __idRunRaw aiMode");
+}
+
 function validateImportedFrames(frames, header = null) {
   checkRun(Array.isArray(frames) && frames.length >= 1 && frames.length <= RUN_MAX_FRAMES, "Frames must be a non-empty array");
   let lastNowMs = null;
@@ -1952,22 +1993,8 @@ function validateImportedFrames(frames, header = null) {
         checkRun(hashSettingsSync(f.payload.settings) === f.payload.settingsHash, "Setting hash mismatch");
       } else if (f.kind === "restart") {
         lifecycle = f.payload?.paused ? "paused" : "playing";
-      } else if (f.kind === "input" && Object.hasOwn(f.payload, "__idRunRaw")) {
-        const p = f.payload;
-        const keys = Object.getOwnPropertyNames(p);
-        const tag = p.__idRunRaw;
-        if (tag === "value" || tag === "object") {
-          const allowed = new Set(["__idRunRaw", "value", "actorType", "aiMode"]);
-          checkRun(keys.every((k) => allowed.has(k)) && Object.hasOwn(p, "value"), "Invalid __idRunRaw input wrapper");
-          if (tag === "object") checkRun(isPlainObj(p.value), "Invalid __idRunRaw object value");
-        } else if (tag === "string") {
-          const allowed = new Set(["__idRunRaw", "text", "actorType", "aiMode"]);
-          checkRun(keys.every((k) => allowed.has(k)) && typeof p.text === "string", "Invalid __idRunRaw string wrapper");
-        } else {
-          checkRun(false, "Invalid __idRunRaw input tag");
-        }
-        if (p.actorType !== undefined) checkRun(typeof p.actorType === "string", "Invalid __idRunRaw actorType");
-        if (p.aiMode !== undefined) checkRun(typeof p.aiMode === "string", "Invalid __idRunRaw aiMode");
+      } else if (f.kind === "input") {
+        validateRawInputPayload(f.payload);
       } else if (f.kind === "end") {
         lifecycle = "ended";
       }
@@ -2098,6 +2125,7 @@ function validateBundleSummary(header, frames, summary, { allowServerClaims = fa
     const recMetric = summary.records?.metric;
     if (recMetric !== undefined && recMetric !== null) {
       if (isPool) checkRun(false, "Pool cannot carry summary records metric");
+      checkRun(typeof recMetric === "string", "Invalid summary records metric");
       if (!allowServerClaims) {
         checkRun(endMetric !== undefined && recMetric === endMetric, "Summary records metric mismatch");
       } else if (endMetric !== undefined) {
@@ -2107,6 +2135,7 @@ function validateBundleSummary(header, frames, summary, { allowServerClaims = fa
     const recAppMetric = summary.records?.app_result?.metric;
     if (recAppMetric !== undefined && recAppMetric !== null) {
       if (isPool) checkRun(false, "Pool cannot carry summary records metric");
+      checkRun(typeof recAppMetric === "string", "Invalid summary records metric");
       if (!allowServerClaims) {
         checkRun(endMetric !== undefined && recAppMetric === endMetric, "Summary records metric mismatch");
       } else if (endMetric !== undefined) {

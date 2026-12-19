@@ -1080,3 +1080,96 @@ test("Oracle: Iteration 5 regressions (R4-HIGH-1 exports, summary.records.metric
   assert.ok(reimportRunBundle(makeInputBundle({ __idRunRaw: "string", text: "ok", actorType: "human" })));
   assert.ok(reimportRunBundle(makeInputBundle({ __idRunRaw: "object", value: { k: 1 }, aiMode: "club" })));
 });
+
+test("Oracle: Iteration 6 schema regressions (R5-CHAL2-VERIFY-RAW, R5-LOW-1 input pre-validation, R5-LOW-3 records metric typing)", async () => {
+  // R5-CHAL2-VERIFY-RAW: verifyRunTranscript rejects tampered __idRunRaw wrappers even when stateHash matches guest
+  const acceptAnyGuest = () => ({
+    state: [],
+    update(_seat, val) { this.state.push(val); },
+    snapshot() { return JSON.stringify(this.state); },
+  });
+  const mkRawBundle = (payload, withMatchingHash = true) => {
+    const g = acceptAnyGuest();
+    const s = new RunSession({ appId: "raw-chk", buildSha256: "b".repeat(64), seed: 1n, startedAt: 5000, guest: g, checkpointStride: 1 });
+    s.start({ nowMs: 5000 });
+    g.update(1, payload);
+    const snapHash = sha256HexSync(g.snapshot());
+    const start = s.frames[0];
+    const input = { seq: 2, kind: "input", dtMs: 10, nowMs: 5010, seat: 1, offline: false, payload, ...(withMatchingHash ? { stateHash: snapHash } : {}) };
+    const end = { seq: 3, kind: "end", dtMs: 10, nowMs: 5020, seat: 1, offline: false, payload: { reason: "complete" }, ...(withMatchingHash ? { stateHash: snapHash } : {}) };
+    return { format: RUN_FORMAT, header: s.header, frames: [start, input, end] };
+  };
+  for (const badPayload of [
+    { __idRunRaw: "bogus", extra: 1 },
+    { __idRunRaw: "value" },
+    { __idRunRaw: "value", value: 99, extra: 1 },
+    { __idRunRaw: "string", text: 123 },
+    { __idRunRaw: "object", value: null },
+    { __idRunRaw: "object", value: [] },
+    { __idRunRaw: "object", value: {}, extra: 1 },
+    { __idRunRaw: "value", value: 1, actorType: null },
+    { __idRunRaw: "string", text: "ok", aiMode: 9 },
+    null,
+    "not-an-object",
+  ]) {
+    const bundle = mkRawBundle(badPayload);
+    const resDirect = await verifyRunTranscript(bundle, { createGuest: acceptAnyGuest });
+    assert.equal(resDirect.ok, false, `verifyRunTranscript(with guest) must reject ${JSON.stringify(badPayload)}`);
+    assert.equal(resDirect.verified, false);
+    assert.equal(resDirect.status, "invalid_payload");
+    const resStruct = await verifyRunTranscript(bundle);
+    assert.equal(resStruct.ok, false, `verifyRunTranscript(structural) must reject ${JSON.stringify(badPayload)}`);
+    assert.equal(resStruct.status, "invalid_payload");
+  }
+
+  // R5-LOW-1: RunSession.input validates nowMs (safe int, monotonic) and coerces actorType/aiMode before guest.update/_updates/_advanceClock
+  let guestCalls = 0;
+  const spyGuest = {
+    update() { guestCalls++; },
+    snapshot() { return JSON.stringify({ n: guestCalls }); },
+  };
+  const sLow1 = new RunSession({ appId: "low1", buildSha256: "c".repeat(64), seed: 1n, startedAt: 1000, guest: spyGuest });
+  sLow1.start({ nowMs: 1000 });
+  const badInputOpts = [
+    { nowMs: -1 },
+    { nowMs: Number.NaN },
+    { nowMs: 1.5 },
+    { nowMs: Number.POSITIVE_INFINITY },
+    { nowMs: 999 },
+    { actorType: { toString() { throw new Error("bad actorType"); } } },
+    { aiMode: Object.create(null) },
+  ];
+  for (const opts of badInputOpts) {
+    assert.throws(() => sLow1.input("go", opts));
+    assert.equal(guestCalls, 0, `guest.update must not run for ${Object.keys(opts)[0]}`);
+    assert.equal(sLow1.summary.updates, 0);
+    assert.equal(sLow1.frames.length, 1);
+    assert.equal(sLow1._lastAtMs, 1000);
+  }
+  const sBadClock = new RunSession({ appId: "low1-clk", buildSha256: "c".repeat(64), seed: 1n, startedAt: 1000, clock: () => -5, guest: spyGuest });
+  sBadClock.start({ nowMs: 1000 });
+  assert.throws(() => sBadClock.input("go"), /Invalid clock timestamp/);
+  assert.equal(guestCalls, 0);
+  assert.equal(sBadClock.summary.updates, 0);
+  assert.equal(sBadClock.frames.length, 1);
+
+  // R5-LOW-3: validateBundleSummary rejects non-string summary.records.metric and summary.records.app_result.metric
+  const sLow3 = new RunSession({ appId: "rally", buildSha256: "rally-1", seed: 3n, startedAt: 2000, guest: rallyGame });
+  sLow3.start({ nowMs: 2000 });
+  sLow3.tick({ interval: 16, mode: "play", now: 2016 });
+  sLow3.end({ nowMs: 2032 });
+  const baseLow3 = sLow3.exportBundle();
+  for (const badMetric of [123, true, {}, []]) {
+    const withRecMetric = JSON.stringify({
+      ...baseLow3,
+      summary: { ...baseLow3.summary, records: { metric: badMetric } },
+    });
+    assert.throws(() => reimportRunBundle(withRecMetric), /Invalid summary records metric/i);
+    const withRecAppMetric = JSON.stringify({
+      ...baseLow3,
+      summary: { ...baseLow3.summary, records: { app_result: { metric: badMetric } } },
+    });
+    assert.throws(() => reimportRunBundle(withRecAppMetric), /Invalid summary records metric/i);
+  }
+});
+
