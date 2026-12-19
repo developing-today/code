@@ -5,6 +5,7 @@ import {floor,spawn} from './floor.mjs'
 import {near} from './play.mjs'
 import {trajectory} from './atmosphere.mjs'
 import {allowedEdit,controls,SuperWorld} from './world.mjs'
+import {connect} from './sync.mjs'
 
 const read=state=>(k,f)=>state[k]??f
 const catalog=[{id:'birds',title:'Birds'}]
@@ -214,7 +215,7 @@ test('ORA-EVENTS-ISOLATION • #27757 symmetric A/B stores, independent reloads,
   assert.deepEqual(design(mk(storeB),'festival'),[2,3,2])
 })
 
-test('ORA-EVENTS-EDITOR • strict select validation (F1), keep() false/read-back error (F2), submit unlock when offline or !writable (F3), stale base lock (F4) and offline status (F5)',t=>{
+test('ORA-EVENTS-EDITOR • strict select validation (F1), keep() false/read-back error (F2), offline unlock (F3a), online optimistic lock, stale base lock (F4) and offline status (F5)',t=>{
   const nodes=[]
   const previous=Object.getOwnPropertyDescriptor(globalThis,'document')
   t.after(()=>{if(previous)Object.defineProperty(globalThis,'document',previous);else delete globalThis.document})
@@ -291,7 +292,7 @@ test('ORA-EVENTS-EDITOR • strict select validation (F1), keep() false/read-bac
   listener([2,1,0])
   assert.equal(sel2.disabled,false)
   assert.match(status2.textContent,/Connection lost/)
-  // F3b: Submit, then online && !writable -> unlocks immediately without waiting 10s.
+  // F3b (updated to match sync.mjs optimistic-write contract): online && !writable during submit stays locked waiting for server ack.
   online=true;writable=true
   api.close()
   decorate(api,table,make(),true)
@@ -300,9 +301,9 @@ test('ORA-EVENTS-EDITOR • strict select validation (F1), keep() false/read-bac
   nodes.find(n=>n.tag==='button'&&n.textContent==='Share with room').onclick()
   assert.equal(sel3.disabled,true)
   online=true;writable=false
-  listener([2,1,0])
-  assert.equal(sel3.disabled,false)
-  assert.match(status3.textContent,/Cannot share right now/)
+  listener([1,0,0])
+  assert.equal(sel3.disabled,true,'online && !writable reflects in-flight optimistic write and must stay locked')
+  assert.equal(status3.textContent,'Waiting for the room…')
   // F4: Submit conflict -> lock(false) leaves Share with room disabled because base is stale.
   online=true;writable=true
   api.close()
@@ -317,4 +318,145 @@ test('ORA-EVENTS-EDITOR • strict select validation (F1), keep() false/read-bac
   assert.equal(sel4.disabled,false)
   assert.equal(pub4.disabled,true,'Share with room must stay disabled after conflict during submit')
   assert.match(status4.textContent,/Show shared to review/)
+  api.close()
+})
+
+test('ORA-EVENTS-SYNC-OPTIMISTIC • real sync.mjs connect() keeps Share locked during optimistic flight, settles ack/conflict cleanly, and never overwrites synchronous terminal watch callbacks',async t=>{
+  const nodes=[]
+  const savedProps=new Map()
+  const setGlobal=(k,v)=>{
+    savedProps.set(k,Object.getOwnPropertyDescriptor(globalThis,k))
+    Object.defineProperty(globalThis,k,{value:v,configurable:true,writable:true})
+  }
+  const timers=new Map(),cleared=new Set()
+  let nextTimer=1
+  const origSetTimeout=globalThis.setTimeout,origClearTimeout=globalThis.clearTimeout
+  const sockets=[]
+  class FakeWS {
+    constructor(url){this.url=String(url);this.readyState=0;this.bufferedAmount=0;this.sent=[];sockets.push(this)}
+    send(raw){this.sent.push(JSON.parse(raw))}
+    close(){this.readyState=3;this.onclose?.({code:1000})}
+  }
+  setGlobal('document',{hidden:false,createElement(tag){
+    const node={tag,style:{},disabled:false,append(){},setAttribute(){},querySelectorAll:type=>nodes.filter(n=>n.tag===type),getContext:()=>null}
+    nodes.push(node)
+    return node
+  }})
+  setGlobal('window',{addEventListener(){},removeEventListener(){}})
+  setGlobal('location',{href:'https://super.invalid/super/'})
+  setGlobal('navigator',{onLine:true})
+  setGlobal('WebSocket',FakeWS)
+  setGlobal('setTimeout',(fn,ms,...args)=>{
+    if(ms===10000){const id=nextTimer++;timers.set(id,{fn,ms});return id}
+    return origSetTimeout(fn,ms,...args)
+  })
+  setGlobal('clearTimeout',id=>{
+    if(timers.has(id)){cleared.add(id);return}
+    return origClearTimeout(id)
+  })
+  const closes=[],said=[],store={'events.v1':{festival:[2,0,0]}}
+  let conn,closedCount=0
+  t.after(()=>{
+    conn?.stop()
+    for(const fn of closes.splice(0))fn()
+    for(const [k,desc] of savedProps){
+      if(desc)Object.defineProperty(globalThis,k,desc)
+      else delete globalThis[k]
+    }
+  })
+  const player={id:undefined,x:1880,y:3900,name:'Tester',color:'#fff',moving:false}
+  const local=(k,f)=>Object.hasOwn(store,k)?structuredClone(store[k]):f
+  const save=(k,v)=>{store[k]=structuredClone(v)}
+  conn=connect({player,owner:()=>'guest',local,save,onClose:fn=>closes.push(fn),say:m=>said.push(m),message(){},recover(){}})
+  const ws=sockets[0]
+  assert.ok(ws,'expected connect() to open WebSocket')
+  ws.readyState=1
+  await ws.onopen()
+  const hi=ws.sent.find(m=>m.type==='hi')
+  assert.ok(hi,'expected hi packet')
+  ws.onmessage({data:JSON.stringify({type:'welcome',player:{id:hi.expected,x:1880,y:3900},n:0,at:1000,state:{festival:{rev:0,value:[0,0,0]}},people:[]})})
+  const api={
+    panel:()=>{nodes.length=0;const p={tag:'panel',style:{},disabled:false,append(){},setAttribute(){},querySelectorAll:type=>nodes.filter(n=>n.tag===type),getContext:()=>null};return p},
+    onClose:fn=>closes.push(fn),
+    close:()=>{closedCount++;for(const fn of closes.splice(0))fn()},
+    say:m=>said.push(m),
+    online:conn.online,writable:conn.writable,local,save,read:conn.read,watch:conn.watch,write:conn.write
+  }
+  const table=decorated.find(o=>o.booth==='booth8')
+  decorate(api,table,make(),true)
+  const sel=nodes.find(n=>n.tag==='select'),status=nodes.find(n=>n.tag==='p')
+  const pub=nodes.find(n=>n.tag==='button'&&n.textContent==='Share with room')
+  sel.value='1';sel.onchange()
+  pub.onclick()
+  // Real sync.mjs marks optimistic write in-flight (online=true, writable=false) and fires watch synchronously.
+  assert.equal(conn.online(),true)
+  assert.equal(conn.writable('festival'),false)
+  assert.equal(sel.disabled,true,'select must remain locked during in-flight optimistic write')
+  assert.equal(pub.disabled,true)
+  assert.equal(status.textContent,'Waiting for the room…')
+  assert.equal(closedCount,0)
+  assert.deepEqual(said,[])
+  assert.deepEqual(store['events.v1'],{festival:[2,0,0]})
+  assert.equal(timers.size,1)
+  const waitTimer=[...timers.keys()][0]
+  assert.equal(cleared.has(waitTimer),false)
+  const edit=ws.sent.find(m=>m.type==='edit')
+  assert.deepEqual(edit,{type:'edit',key:'festival',rev:0,value:[1,0,0]})
+  // Server ack arrives: timer cleared, personal override removed, panel closed, confirmation spoken.
+  ws.onmessage({data:JSON.stringify({type:'edit',key:'festival',rev:1,value:[1,0,0]})})
+  assert.equal(cleared.has(waitTimer),true,'ack must clear the 10s confirmation timer')
+  assert.equal(closedCount,1)
+  assert.deepEqual(said,['Shared look updated'])
+  assert.equal(store['events.v1'].festival,undefined)
+  assert.doesNotMatch(status.textContent,/The room changed|Cannot share right now/)
+
+  // Real sync.mjs conflict path: server rejects with another player's value.
+  timers.clear();cleared.clear()
+  decorate(api,table,make(),true)
+  const selC=nodes.find(n=>n.tag==='select'),statusC=nodes.find(n=>n.tag==='p')
+  const pubC=nodes.find(n=>n.tag==='button'&&n.textContent==='Share with room')
+  selC.value='2';selC.onchange()
+  pubC.onclick()
+  assert.equal(selC.disabled,true)
+  assert.equal(timers.size,1)
+  const conflictTimer=[...timers.keys()][0]
+  ws.onmessage({data:JSON.stringify({type:'edit',key:'festival',rev:2,value:[3,0,0],error:'Changed by another player'})})
+  assert.equal(cleared.has(conflictTimer),true)
+  assert.equal(selC.disabled,false)
+  assert.equal(pubC.disabled,true)
+  assert.equal(statusC.textContent,'The room changed. Show shared to review.')
+  api.close()
+
+  // Synchronous terminal watch callbacks fired inside api.write() must never be overwritten or leak a 10s timer.
+  for(const scenario of [
+    {name:'sync-ack',nextOnline:true,nextWritable:true,nextValue:[1,0,0],expectClosed:1,expectSaid:['Shared look updated'],avoid:/Waiting for the room/},
+    {name:'sync-offline',nextOnline:false,nextWritable:false,nextValue:[0,0,0],expectClosed:0,expectSaid:[],expectStatus:/Connection lost/},
+    {name:'sync-conflict',nextOnline:true,nextWritable:true,nextValue:[3,0,0],expectClosed:0,expectSaid:[],expectStatus:/Show shared to review/}
+  ]){
+    timers.clear();cleared.clear()
+    let sOnline=true,sWritable=true,sListener,sClosed=0
+    const sSaid=[],sState={festival:[0,0,0]},sCloses=[],sStore={}
+    const sApi={
+      panel:()=>{nodes.length=0;return {tag:'panel',style:{},disabled:false,append(){},setAttribute(){},querySelectorAll:type=>nodes.filter(n=>n.tag===type),getContext:()=>null}},
+      onClose:fn=>sCloses.push(fn),
+      close:()=>{sClosed++;for(const fn of sCloses.splice(0))fn()},
+      say:m=>sSaid.push(m),
+      online:()=>sOnline,writable:()=>sWritable,
+      local:(k,f)=>sStore[k]??f,save:(k,v)=>{sStore[k]=structuredClone(v)},
+      read:read(sState),watch:(_,fn)=>{sListener=fn},
+      write:()=>{sOnline=scenario.nextOnline;sWritable=scenario.nextWritable;sState.festival=scenario.nextValue;sListener(scenario.nextValue);return true}
+    }
+    decorate(sApi,table,make(),true)
+    const sSel=nodes.find(n=>n.tag==='select'),sStatus=nodes.find(n=>n.tag==='p')
+    const sPub=nodes.find(n=>n.tag==='button'&&n.textContent==='Share with room')
+    sSel.value='1';sSel.onchange()
+    sPub.onclick()
+    assert.equal(timers.size,0,scenario.name+' must not arm a 10s timer after synchronous terminal watch')
+    assert.equal(sClosed,scenario.expectClosed,scenario.name+' close count')
+    assert.deepEqual(sSaid,scenario.expectSaid,scenario.name+' spoken text')
+    assert.doesNotMatch(sStatus.textContent,/Waiting for the room/,scenario.name+' must not overwrite terminal status')
+    if(scenario.expectStatus)assert.match(sStatus.textContent,scenario.expectStatus,scenario.name)
+    if(scenario.expectClosed===0)assert.equal(sSel.disabled,false,scenario.name+' must remain unlocked')
+    sApi.close()
+  }
 })

@@ -36,19 +36,30 @@ function flight(from,to,t,still) {
 export function replayTrip(person,now,still=false) {
   if(!person||!Number.isFinite(person.x)||!Number.isFinite(person.y))
     return {x:Number.isFinite(person?.x)?person.x:0,y:Number.isFinite(person?.y)?person.y:0,moving:false,ride:null}
-  if(!Number.isFinite(now)||!Array.isArray(person.trip)||person.trip.length!==6||!person.trip.every(Number.isFinite))return person
+  if(!Number.isFinite(now)||!Array.isArray(person.trip)||person.trip.length!==6)return person
+  for(let i=0;i<6;i++)if(!Object.hasOwn(person.trip,i)||typeof person.trip[i]!=='number'||!Number.isFinite(person.trip[i]))return person
   const [start,x,y,u,v,back]=person.trip
   if(now<start||now-start>120000)return person
+  const fallback=()=>({x:person.x,y:person.y,moving:false,ride:null})
   const from={x,y,kind:back?'iris':'tube'},to={x:u,y:v,kind:back?'tube':'iris'}
+  if(!Number.isFinite(to.x-from.x)||!Number.isFinite(to.y-from.y))return fallback()
   let left=(now-start)*.22,point=person
   for(const next of approach(person,from,back)) {
     const d=dist(next,point)
-    if(left<d)return {...person,x:point.x+(next.x-point.x)*left/d,y:point.y+(next.y-point.y)*left/d,moving:true}
+    if(!Number.isFinite(d))return fallback()
+    if(left<d){
+      const ratio=left/d
+      const nx=point.x+(next.x-point.x)*ratio,ny=point.y+(next.y-point.y)*ratio
+      if(!Number.isFinite(nx)||!Number.isFinite(ny))return fallback()
+      return {...person,x:nx,y:ny,moving:true}
+    }
     left-=d
     point=next
   }
   const t=left/220
-  return {...person,...flight(from,to,t,still),moving:false,ride:t<5.1?{from,to,t,still}:null}
+  const pos=flight(from,to,t,still)
+  if(!Number.isFinite(t)||!Number.isFinite(pos.x)||!Number.isFinite(pos.y))return fallback()
+  return {...person,...pos,moving:false,ride:t<5.1?{from,to,t,still}:null}
 }
 // Mirror of avatars/sprites-25d.mjs SCALE_FACTORS; keep inline until build-starter.sh + sw.mjs stage it.
 const SCALE_FACTORS = Object.freeze({ small: 0.82, medium: 1.0, large: 1.28 })
@@ -335,7 +346,11 @@ export function warehouse(api) {
   function begin(o,target) {
     if(!api.online()) {api.say('Maintenance'); return}
     const returning=o.kind==='iris'
-    if(returning&&!registered()[key(target)]) return
+    if(returning){
+      let stops
+      try{stops=registered()}catch{api.say('Maintenance');return}
+      if(!stops[key(target)]) return
+    }
     const from=get(o.station).find(v=>v.kind===(returning?'iris':'tube'))
     const to=get(target).find(v=>v.kind===(returning?'tube':'iris'))
     if(!from||!to) return
@@ -506,13 +521,18 @@ export function warehouse(api) {
     form.oninput=()=>{ask.hidden=true}
     form.onsubmit=e=>{
       e.preventDefault()
-      try{registered()}catch{}
+      let regFailed=false
+      try{registered()}catch{regFailed=true}
       const p=address(X.value,Y.value)
       if(!allowed(p)) {status.textContent='NOT FOUND';return}
-      if(!api.online()){status.textContent='MAINTENANCE';return}
+      if(!api.online()||(back&&regFailed)){status.textContent='MAINTENANCE';return}
       if(full&&Math.max(p.x,p.y)>100){
-        let remote=null
-        try{remote=api.freight?.()??null}catch{remote=null}
+        let remote=null,freightFailed=false
+        try{remote=api.freight?.()??null}catch{freightFailed=true}
+        if((regFailed||freightFailed)&&!prefs.warned){
+          status.textContent='MAINTENANCE'
+          return
+        }
         if(remote&&!remote.warned){
           let ok
           try{ok=api.registerStation(s,p)}catch{ok=false}
@@ -536,12 +556,14 @@ export function warehouse(api) {
     refresh()
     choose(s,message)
     if(full) {
-      if(api.freight?.()) {
+      let hasFreight=false
+      try{hasFreight=!!api.freight?.()}catch{hasFreight=false}
+      if(hasFreight) {
         let closed=false
         api.onClose(()=>{closed=true})
         api.registerStation(s,undefined,receipt=>{
           if(closed)return
-          registered()
+          try{registered()}catch{status.textContent='MAINTENANCE';return}
           if(receipt.error){status.textContent=receipt.error;return}
           if(status.textContent===message)status.textContent=receipt.greeting
         })

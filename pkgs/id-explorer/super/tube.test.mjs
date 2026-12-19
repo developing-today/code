@@ -370,3 +370,122 @@ test('ORA-TUBE-WARN-AND-NAN • F3 open-panel warning syncs from api.freight(), 
   floor.drawRide(ctx,()=>ops.push(['draw']),{from:{x:0,y:0,kind:'tube'},to:{x:1088,y:0,kind:'iris'},t:NaN,still:false},{x:0,y:0})
   assert.equal(ops.length,0,'drawRide(NaN) must emit zero canvas calls')
 })
+
+test('ORA-TUBE-FREIGHT-FAIL-CLOSED • F-R3-1 throwing api.freight() fails closed in return mode, unwarned map mode, receipt open/callback, and keeps missing api.freight working',t=>{
+  const saved=globalThis.document
+  if(!saved)globalThis.document={createElement:()=>({})}
+  const makeHarness=(freightFn)=>{
+    const storage=new Map(),messages=[],trips=[]
+    let closeFn,receiptCb
+    const [X,Y,star,copy,go]=Array.from({length:5},()=>({}))
+    const slots={div:{},canvas:{getContext:()=>new Proxy({},{get:()=>()=>{}})},form:{elements:[X,Y,star,copy,go]},
+      aside:{children:[{},{}],hidden:true},'[type=search]':{value:''},nav:{rows:[],append(b){this.rows.push(b)},replaceChildren(){this.rows=[]}}}
+    const api={
+      player:{id:'u1',x:1088,y:0},catalog:[],people:()=>[],online:()=>true,
+      local:(k,f)=>structuredClone(storage.get(k)??f),save:(k,v)=>storage.set(k,structuredClone(v)),
+      panel:()=>({querySelector:s=>slots[s.slice(9)]}),onClose:fn=>{closeFn=fn},close:()=>closeFn?.(),
+      say:m=>messages.push(m),sound(){},transit:p=>trips.push(p),
+      registerStation:(p,target,done)=>{if(!target)receiptCb=done;return true}
+    }
+    if(freightFn!==undefined)api.freight=freightFn
+    return {floor:warehouse(api),api,storage,messages,trips,slots,X,Y,getReceiptCb:()=>receiptCb}
+  }
+  t.after(()=>{if(!saved)delete globalThis.document})
+
+  // Return mode: freight throws on submit (both calls).
+  let failMode='none',calls=0
+  const ret=makeHarness(()=>{
+    calls++
+    if(failMode==='all'||(failMode==='second'&&calls===2))throw Error('freight offline during return')
+    return {actor:'u1',entries:[{x:0,y:0}],warned:false}
+  })
+  t.after(()=>ret.api.close())
+  ret.floor.act(ret.floor.objects(1088,0).find(o=>o.kind==='iris'))
+  failMode='all';ret.X.value='0';ret.Y.value='0'
+  assert.doesNotThrow(()=>ret.slots.form.onsubmit({preventDefault(){}}))
+  assert.equal(ret.slots.div.textContent,'MAINTENANCE')
+  assert.equal(ret.trips.length,0)
+  // Return mode: freight succeeds in onsubmit line 509 but throws inside begin() line 338.
+  calls=0;failMode='second'
+  assert.doesNotThrow(()=>ret.slots.form.onsubmit({preventDefault(){}}))
+  assert.equal(ret.messages.at(-1),'Maintenance')
+  assert.equal(ret.trips.length,0)
+
+  // Map mode with prefs.warned === false: freight throws on submit (2nd call) -> fail closed.
+  let mapFail=false,mapCalls=0
+  const mapH=makeHarness(()=>{
+    mapCalls++
+    if(mapFail==='all'||(mapFail==='second'&&mapCalls===2))throw Error('freight offline')
+    return {actor:'u1',entries:[{x:0,y:0}],warned:false}
+  })
+  t.after(()=>mapH.api.close())
+  mapH.api.player.x=114;mapH.api.player.y=73
+  mapH.floor.act(mapH.floor.objects(0,0).find(o=>o.kind==='terminal'))
+  // Throwing freight inside receipt callback must not emit an unhandled exception.
+  mapFail='all'
+  assert.doesNotThrow(()=>mapH.getReceiptCb()({greeting:'WELCOME'}))
+  assert.equal(mapH.slots.div.textContent,'MAINTENANCE')
+  // Throwing freight on 2nd call during unwarned far-coord submit fails closed without setting warned or opening ask.
+  mapH.X.value='105';mapH.Y.value='0'
+  mapFail='second';mapCalls=0
+  assert.doesNotThrow(()=>mapH.slots.form.onsubmit({preventDefault(){}}))
+  assert.equal(mapH.slots.div.textContent,'MAINTENANCE')
+  assert.equal(mapH.storage.get('transit.v1').warned,false)
+  assert.equal(mapH.slots.aside.hidden,true)
+  assert.equal(mapH.trips.length,0)
+  // Throwing freight on 1st call during unwarned far-coord submit also fails closed.
+  mapFail='all';mapCalls=0
+  assert.doesNotThrow(()=>mapH.slots.form.onsubmit({preventDefault(){}}))
+  assert.equal(mapH.slots.div.textContent,'MAINTENANCE')
+  assert.equal(mapH.storage.get('transit.v1').warned,false)
+  assert.equal(mapH.slots.aside.hidden,true)
+  assert.equal(mapH.trips.length,0)
+  // Throwing freight during map() open (line 539, 2nd call after registered() at line 353) must not throw.
+  mapH.api.close()
+  mapFail='second';mapCalls=0
+  assert.doesNotThrow(()=>mapH.floor.act(mapH.floor.objects(0,0).find(o=>o.kind==='terminal')))
+
+  // Missing api.freight (non-throwing mock environment) still warns once and lets OK emit transit.
+  const noFreight=makeHarness(undefined)
+  t.after(()=>noFreight.api.close())
+  noFreight.api.player.x=114;noFreight.api.player.y=73
+  noFreight.floor.act(noFreight.floor.objects(0,0).find(o=>o.kind==='terminal'))
+  noFreight.X.value='105';noFreight.Y.value='0'
+  noFreight.slots.form.onsubmit({preventDefault(){}})
+  assert.equal(noFreight.slots.aside.hidden,false)
+  assert.equal(noFreight.storage.get('transit.v1').warned,true)
+  noFreight.slots.aside.children[0].onclick()
+  assert.equal(noFreight.trips.length,1)
+})
+
+test('ORA-TUBE-REPLAY-SAFETY • F-R3-2 sparse trip array holes and F-R3-3 extreme ±1e308 coordinates never emit NaN or Infinity',()=>{
+  // F-R3-2: Sparse holes must bypass nothing and return the person untouched.
+  const sparse1={x:0,y:0,trip:[1000,,,1088,0,0]}
+  assert.equal(replayTrip(sparse1,1500),sparse1)
+  const sparse2={x:0,y:0,trip:[,0,0,1088,0,0]}
+  assert.equal(replayTrip(sparse2,1500),sparse2)
+  const nonNum={x:0,y:0,trip:['1000',0,0,1088,0,0]}
+  assert.equal(replayTrip(nonNum,1500),nonNum)
+  const shortTrip={x:0,y:0,trip:[1000,0,0,1088,0]}
+  assert.equal(replayTrip(shortTrip,1500),shortTrip)
+  const longTrip={x:0,y:0,trip:[1000,0,0,1088,0,0,1]}
+  assert.equal(replayTrip(longTrip,1500),longTrip)
+
+  // F-R3-3: Extreme finite coords overflowing dist() or flight() fall back to stationary finite person position.
+  for(const [person,now] of [
+    [{x:1e308,y:1e308,trip:[0,-1e308,-1e308,0,0,0]},1000],
+    [{x:-1e308,y:0,trip:[0,-1e308,0,1e308,0,0]},0],
+    [{x:-1e308,y:0,trip:[0,-1e308,0,1e308,0,0]},2000],
+    [{x:0,y:0,trip:[0,-1e308,0,1e308,0,0]},2000]
+  ]){
+    const out=replayTrip(person,now)
+    assert.deepEqual(out,{x:person.x,y:person.y,moving:false,ride:null})
+    assert.ok(Number.isFinite(out.x)&&Number.isFinite(out.y))
+  }
+  // Approach interpolation divides left/d before multiplying so a long finite approach cannot overflow to -Infinity.
+  const approachFar=replayTrip({x:0,y:0,trip:[0,-1e308,0,-1e308+1088,0,0]},2000)
+  assert.equal(approachFar.moving,true)
+  assert.ok(Number.isFinite(approachFar.x)&&Number.isFinite(approachFar.y))
+  assert.equal(approachFar.x,-440)
+  assert.equal(approachFar.y,0)
+})

@@ -290,11 +290,13 @@ export function decorate(api,table,hotel,festival=false) {
       status.textContent='Could not submit. Keep your look on this device.'
       return
     }
-    status.textContent='Waiting for the room…'
-    timer=setTimeout(()=>{
-      lock(false)
-      status.textContent='Update unconfirmed. Check the room or keep this look on your device.'
-    },10000)
+    if(submitting){
+      status.textContent='Waiting for the room…'
+      timer=setTimeout(()=>{
+        lock(false)
+        status.textContent='Update unconfirmed. Check the room or keep this look on your device.'
+      },10000)
+    }
   })
   lock(false)
   if(!api.online())node(panel,'small','Offline · Keep on device remains available.')
@@ -302,13 +304,10 @@ export function decorate(api,table,hotel,festival=false) {
   api.watch(key,value=>{
     const writable=api.writable(key),online=api.online()
     if(submitting) {
+      if(!writable&&online)return
       lock(false)
       if(!online){
         status.textContent='Connection lost. Keep this look on your device or retry when online.'
-        return
-      }
-      if(!writable){
-        status.textContent='Cannot share right now. Move closer or keep this look on your device.'
         return
       }
       if(validDecor(key,value)&&same(value,draft)){
