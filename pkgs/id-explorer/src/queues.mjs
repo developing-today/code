@@ -947,6 +947,38 @@ export function createDefaultQueueHandlers(env, deps = {}) {
         });
       }
       await ensureProjectionSchema(env.GRAPH);
+      let authoritativeTrust = "verified";
+      let pubRow = null;
+      let runsTableExists = true;
+      try {
+        pubRow = await env.GRAPH.prepare(
+          "SELECT owner, app_id, trust, score FROM runs_public WHERE run_id = ?",
+        )
+          .bind(runId)
+          .first();
+      } catch (err) {
+        if (/no such table:\s*runs_public/i.test(readSafeErrorText(err))) {
+          runsTableExists = false;
+        } else {
+          throw err;
+        }
+      }
+      if (pubRow) {
+        if (
+          pubRow.owner !== owner ||
+          pubRow.app_id !== appId ||
+          (pubRow.trust !== "verified" && pubRow.trust !== "audited") ||
+          !Number.isFinite(Number(pubRow.score)) ||
+          Number(pubRow.score) !== score
+        ) {
+          return { materialized: false, skipped: true, reason: "authoritative_run_mismatch", runId };
+        }
+        authoritativeTrust = pubRow.trust;
+      } else if (payload.requireAuthoritativeRun === true && runsTableExists) {
+        return { materialized: false, skipped: true, reason: "authoritative_run_missing", runId };
+      } else if (payload.requireAuthoritativeRun === true) {
+        return { materialized: false, skipped: true, reason: "runs_public_unavailable", runId };
+      }
       const metric = typeof payload.metric === "string" ? payload.metric.slice(0, 64) : null;
       const achievedAt =
         typeof payload.achievedAt === "number" && Number.isFinite(payload.achievedAt) && payload.achievedAt > 0
@@ -954,23 +986,23 @@ export function createDefaultQueueHandlers(env, deps = {}) {
           : ctx.nowMs;
       const res = await env.GRAPH.prepare(
         `INSERT INTO leaderboard_snapshots(run_id, app_id, board, owner, score, metric, trust, achieved_at, updated_at)
-         VALUES(?, ?, ?, ?, ?, ?, 'verified', ?, ?)
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(run_id) DO UPDATE SET
            board = excluded.board,
            score = excluded.score,
            metric = excluded.metric,
-           trust = 'verified',
+           trust = excluded.trust,
            achieved_at = excluded.achieved_at,
            updated_at = excluded.updated_at
          WHERE leaderboard_snapshots.owner = excluded.owner
            AND leaderboard_snapshots.app_id = excluded.app_id`,
       )
-        .bind(runId, appId, board, owner, score, metric, achievedAt, ctx.nowMs)
+        .bind(runId, appId, board, owner, score, metric, authoritativeTrust, achievedAt, ctx.nowMs)
         .run();
       if ((res?.meta?.changes ?? 1) === 0) {
         return { materialized: false, skipped: true, reason: "run_id_owner_conflict", runId };
       }
-      return { materialized: true, runId, appId, board, score, trust: "verified" };
+      return { materialized: true, runId, appId, board, score, trust: authoritativeTrust };
     },
 
     async replay_audit(payload, ctx) {

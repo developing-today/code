@@ -4,9 +4,12 @@
 import { Buffer } from "node:buffer";
 import { normalizeCategory, normalizeTarget } from "../community/discussion.mjs";
 import { decodeRaster } from "./graph-media.mjs";
+import { BoundedBodyError, readBoundedText } from "./bounded-body.mjs";
 
 const imageLimit = 192 * 1024;
 const circleLimit = 32 * 1024 * 1024;
+const accountMediaLimit = 64 * 1024 * 1024;
+const maxPostsPerCircle = 5000;
 const ready = new WeakSet();
 const headers = { "cache-control": "private, no-store", "x-content-type-options": "nosniff",
   "cross-origin-resource-policy": "same-origin" };
@@ -56,15 +59,22 @@ function database(storage) {
 
 async function command(request) {
   check(request.headers.get("content-type")?.split(";")[0] === "application/json", "Expected JSON.", 415);
-  const size = Number(request.headers.get("content-length"));
-  check(size > 0 && size <= 65536 + 4 * Math.ceil(imageLimit / 3), "Missing or oversized request.", 413);
-  const bytes = await request.arrayBuffer();
-  check(bytes.byteLength === size, "Request length mismatch.");
+  const maxAllowed = 65536 + 4 * Math.ceil(imageLimit / 3);
+  const declared = request.headers.get("content-length");
+  let text;
+  try {
+    text = await readBoundedText(request, maxAllowed);
+  } catch (err) {
+    if (err instanceof BoundedBodyError) throw new CircleError("Missing or oversized request.", err.status);
+    throw err;
+  }
+  const actualBytes = new TextEncoder().encode(text).byteLength;
+  if (declared !== null) check(actualBytes === Number(declared.trim()), "Request length mismatch.");
   let data;
-  try { data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); }
+  try { data = JSON.parse(text); }
   catch { throw new CircleError("Invalid JSON.", 400); }
   check(data && typeof data.op === "string", "Select a circle action.");
-  check(size <= 65536 || data.op === "post", "Oversized request.", 413);
+  check(actualBytes <= 65536 || data.op === "post", "Oversized request.", 413);
   return data;
 }
 
@@ -136,6 +146,8 @@ function saveImage(query, circle, viewer, created, image) {
   if (!image || image.id) return image?.id ?? null;
   const { alt, size, width, height, bytes } = image;
   // The quota, bytes, post and links commit together in the caller's transaction.
+  const acctBytes = Number(query("SELECT coalesce(sum(size),0) AS s FROM circle_media WHERE actor=?", viewer)[0]?.s ?? 0);
+  check(acctBytes + size <= accountMediaLimit, "Your account has reached its 64 MiB circle image limit.", 413);
   const usage = query(`INSERT INTO circle_usage VALUES(?,?)
     ON CONFLICT(circle) DO UPDATE SET size=size+excluded.size RETURNING size`, circle, size)[0];
   check(usage.size <= circleLimit, "This group has reached its 32 MiB image limit.", 413);
@@ -190,6 +202,8 @@ function post(query, viewer, data) {
       old.quote_id === quote && sameImage, "This message nonce has already been used.", 409);
     return { id: old.id };
   }
+  const postCount = Number(query("SELECT count(*) AS n FROM circle_posts WHERE circle=?", circle)[0]?.n ?? 0);
+  check(postCount < maxPostsPerCircle, "This circle has reached its 5,000 message limit.", 409);
   const id = crypto.randomUUID(), created = Date.now();
   const imageId = saveImage(query, circle, viewer, created, image);
   // A cursor advances for this circle only. Gaps would disclose activity in other groups.
