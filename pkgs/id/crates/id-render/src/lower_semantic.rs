@@ -828,7 +828,7 @@ fn lower_html_v2(
                     out,
                     "<tr><td>{}</td><td>{}</td></tr>",
                     i + 1,
-                    v2::format_sparkline_point(*v)
+                    v2::format_exact_value(*v)
                 );
             }
             out.push_str("</table></details></figure>");
@@ -899,9 +899,9 @@ fn lower_html_v2(
                 let _ = write!(
                     out,
                     " data-x=\"{}\" data-y=\"{}\" data-z=\"{}\"",
-                    v2::format_number(x),
-                    v2::format_number(y),
-                    v2::format_number(z)
+                    v2::format_exact_value(x),
+                    v2::format_exact_value(y),
+                    v2::format_exact_value(z)
                 );
             }
             let _ = write!(out, ">{}</span>", escape_html(&summary));
@@ -1972,6 +1972,29 @@ mod tests {
         let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
         assert!(html.contains(r#"<summary>Data for Requests &amp; retries</summary><table><tr><th scope="col">#</th><th scope="col">Value (ms &lt;1)</th></tr>"#), "{html}");
         assert!(html.contains(r#"<summary>Data for Errors</summary><table><tr><th scope="col">#</th><th scope="col">Value</th></tr>"#), "{html}");
+    }
+
+    #[test]
+    fn html_spatial_sources_keep_exact_coordinates_in_data_attributes() {
+        let doc = SemanticDoc {
+            title: "Sound".into(),
+            actions: vec![],
+            root: v2_el("page", &[], None, vec![
+                v2_el("spatial-source", &[("caption", "Quiet bell"), ("x", "0.00004"), ("y", "-0"), ("z", "1.23456789")], None, vec![]),
+                v2_el("spatial-source", &[("caption", "No coordinates"), ("x", "12"), ("y", "10001")], None, vec![]),
+            ]),
+        };
+        let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        let mut sources = html.split(r#"data-spatial-source="1""#).skip(1);
+        let first = sources.next().unwrap().split_once('>').unwrap().0;
+        for (axis, expected) in [("x", 0.00004_f64), ("y", -0.0_f64), ("z", 1.23456789_f64)] {
+            let prefix = format!(" data-{axis}=\"");
+            let (actual, _) = first.split_once(prefix.as_str()).unwrap().1.split_once('"').unwrap();
+            assert_eq!(actual.parse::<f64>().unwrap().to_bits(), expected.to_bits());
+        }
+        let invalid = sources.next().unwrap().split_once('>').unwrap().0;
+        assert!(!invalid.contains(" data-"), "{html}");
+        assert!(html.contains("[Spatial: No coordinates]"), "{html}");
     }
 
     #[test]
