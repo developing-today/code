@@ -205,9 +205,12 @@ export function parseCliArgs(argv) {
         markFlag("--json");
         opts.json = true;
         if (inlineVal !== undefined) {
-          if (inlineVal === "") throw new Error("--json= requires a file path");
+          if (inlineVal.trim() === "") throw new Error("--json= requires a non-whitespace file path");
           opts.jsonPath = inlineVal;
-        } else if (argv[i + 1] && !argv[i + 1].startsWith("-")) {
+        } else if (argv[i + 1] !== undefined && !argv[i + 1].startsWith("-")) {
+          if (argv[i + 1].trim() === "") {
+            throw new Error("Flag '--json' requires a non-whitespace file path");
+          }
           opts.jsonPath = argv[++i];
         }
         break;

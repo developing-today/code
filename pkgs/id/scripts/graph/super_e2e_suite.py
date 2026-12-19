@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import argparse
 from collections import defaultdict, deque
-from collections.abc import Collection
 import contextlib
 import io
 import json
@@ -428,8 +427,10 @@ def ref_eval_path(
         raise ValueError(f"max_hops must be a non-negative integer, got {max_hops!r}")
     allowed_relations: set[str] | None = None
     if relations is not None:
-        if isinstance(relations, (str, bytes, bytearray)) or not isinstance(relations, Collection):
-            raise ValueError(f"relations must be a collection of strings, got {type(relations).__name__}")
+        if not isinstance(relations, (list, tuple, set, frozenset)):
+            raise ValueError(
+                f"relations must be a list, tuple, set, or frozenset of strings, got {type(relations).__name__}"
+            )
         allowed_relations = set()
         for rel in relations:
             if not isinstance(rel, str):
@@ -591,6 +592,8 @@ def run_selftest() -> dict:
         lambda: ref_eval_path(objects, ids[0], ids[0], direction="sideways"),
         lambda: ref_eval_path(objects, ids[0], ids[0], relations="pays_extra"),  # type: ignore[arg-type]
         lambda: ref_eval_path(objects, ids[0], ids[0], relations=b"pays"),  # type: ignore[arg-type]
+        lambda: ref_eval_path(objects, ids[0], ids[0], relations={"pays": 1}),  # type: ignore[arg-type]
+        lambda: ref_eval_path(objects, ids[0], ids[0], relations=memoryview(b"pays")),  # type: ignore[arg-type]
         lambda: ref_eval_path(objects, ids[0], ids[0], max_hops=-1),
         lambda: ref_eval_path(objects, ids[0], ids[0], max_hops=True),
         lambda: canonical_json({"bad": float("nan")}),
@@ -607,7 +610,7 @@ def run_selftest() -> dict:
             raise AssertionError("Expected ValueError on invalid JSON/query edge case")
 
     # 2c. Verify --seed safe integer bounds exit 2 via parse_args without Traceback
-    for bad_seed in (str(_MAX_SAFE_INT + 1), str(-(_MAX_SAFE_INT + 1))):
+    for bad_seed in ("-0", str(_MAX_SAFE_INT + 1), str(-(_MAX_SAFE_INT + 1))):
         caught_exit = False
         try:
             with contextlib.redirect_stderr(io.StringIO()):
@@ -822,6 +825,14 @@ def _non_empty_path(raw: str) -> Path:
     return Path(raw)
 
 
+def _parse_seed(raw: str) -> int:
+    text = raw.strip()
+    digits = text[1:] if text.startswith("-") else text
+    if not digits or text == "-0" or not (digits.isascii() and digits.isdigit()):
+        raise argparse.ArgumentTypeError(f"invalid --seed value: {raw!r}")
+    return int(text, 10)
+
+
 class _SingleStoreAction(argparse.Action):
     def __call__(self, parser, namespace, values, option_string=None):
         if getattr(namespace, self.dest, None) is not None:
@@ -855,7 +866,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     p.add_argument(
         "--seed",
         action=_SingleStoreAction,
-        type=int,
+        type=_parse_seed,
         default=None,
         help="Deterministic seed",
     )

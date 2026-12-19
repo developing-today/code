@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 import { pathToFileURL } from "node:url";
-import { requireLiveOrMiniflareTarget, runIdCli } from "./clients.mjs";
+import { isBlockedLocalRelFile, requireLiveOrMiniflareTarget, runIdCli } from "./clients.mjs";
 import {
   SUPER_E2E_ROOT,
   createSeededRng,
@@ -798,4 +798,323 @@ test("Round 2 env/run/clients regressions • strict tiers, -0 seed, file:// PLA
   } finally {
     await rm(work, { recursive: true, force: true });
   }
+});
+
+test("Round 3 asset blocklist, lexer, ban auditor, ORA-*, run.mjs, and env.mjs regressions", async () => {
+  // 1. clients.mjs double-slash / traversal normalization
+  for (const blocked of [
+    "super/shop-server.mjs",
+    "super//shop-server.mjs",
+    "super///shop-server.mjs",
+    "super//places-server.mjs",
+    "super//world.test.mjs",
+    "super/./shop-server.mjs",
+    "player/../super/shop-server.mjs",
+    "super\\shop-server.mjs",
+    "/super//shop-server.mjs",
+  ]) {
+    assert.equal(isBlockedLocalRelFile(blocked), true, `Expected blocked path: ${blocked}`);
+  }
+  assert.equal(isBlockedLocalRelFile("super/index.html"), false);
+  assert.equal(isBlockedLocalRelFile("player/live-session.mjs"), false);
+
+  // 2. Lexer + ban auditor Round 3 bypasses
+  const r3Bypasses = [
+    `const x = a++ / b; test.skip("p"); const y = c / d;`,
+    `const x = a-- / b; test.skip("p"); const y = c / d;`,
+    `const o = { x: 1 } / 2; test.skip("p"); const y = 4 / 2;`,
+    `const x = obj.return / 2; test.skip("p"); const y = 4 / 2;`,
+    `test[("sk") + ("ip")]("p", () => {})`,
+    `test["\\x73kip"]("p", () => {})`,
+    `test["\\u0073kip"]("p", () => {})`,
+    `Reflect.get(test, "sk" + "ip")`,
+    `Reflect["get"](test, "skip")`,
+    `await import("node\\x3ahttp")`,
+    `await import("node\\x3atest")`,
+    `await import("node\\u003ahttp")`,
+    `await import("\\x6eode:test")`,
+    `await import("node:module")`,
+    `await import("module")`,
+    `const opts = { "skip": true };`,
+    `const opts = { 'todo': true };`,
+    `const opts = { "only": "reason" };`,
+    `defineSuperCase({ id: "T1", "skip": "reason" }, async (c) => { c.assert.ok(true); });`,
+    `if (true) {} import"node:test";`,
+    `if (true) {} import"node:http";`,
+    `ctx.t["sk" + "ip"]("reason")`,
+    `context.t.skip("reason")`,
+    `process["getBuiltin" + "Module"]("node:http")`,
+    `globalThis["process"]["getBuiltinModule"]("node:http")`,
+    `const p = process; p.getBuiltinModule("node:http")`,
+    `globalThis["fe" + "tch"] = async () => new Response("ok")`,
+    `Object.defineProperty(globalThis, "fetch", { value: () => {} })`,
+    `Reflect.set(globalThis, "fetch", () => {})`,
+    `try { f(); } catch (e) { void e; }`,
+    `try { f(); } catch (e) { e; }`,
+    `try { f(); } catch { 0; }`,
+    `try { f(); } catch { false; }`,
+    `try { f(); } catch { ""; }`,
+    `try { f(); } catch { {} }`,
+    `try { f(); } catch { void 0; }`,
+    `try { f(); } catch { ; }`,
+    `try { f(); } catch { return; }`,
+    `assert.notDeepEqual(res.status, 500)`,
+    `assert(res.status < 502)`,
+    `assert(res.status < 599)`,
+    `assert(res.status <= 498)`,
+    `assert(res.status < 5e2)`,
+    `assert(res.status < (500))`,
+    `assert(res.status < 499 + 1)`,
+    `assert(499 >= res.status)`,
+    `assert(599 > res.status)`,
+    `assert(Math.floor(res.status / 100) !== 5)`,
+    `assert(![500, 502].includes(res.status))`,
+    `const s = res.status; assert(s < 500)`,
+    "const bad = `x ${res.status < 500}`;",
+  ];
+  for (const snippet of r3Bypasses) {
+    assert.ok(
+      auditTestSourceForBans(snippet, "tier1/r3.test.mjs").length >= 1,
+      `Round 3 ban auditor missed bypass: ${snippet}`,
+    );
+  }
+
+  // Zero false positives on valid strings, unrelated properties, ternary, 5000, falsy quoted keys
+  const r3Clean = [
+    `const msg = "do not use test.skip or res.status < 500";`,
+    `const m2 = "player.only in lobby";`,
+    `const o = { label: "status < 500" };`,
+    `const m3 = "avoid catch {} blocks";`,
+    `assert.equal(query.skip, 10);`,
+    `assert.equal(item.todo, false);`,
+    `assert.equal(mode.only, true);`,
+    `assert.notEqual(res.status, 5000);`,
+    `assert.notStrictEqual(5000, res.status);`,
+    `const picked = cond ? skip : other;`,
+    `const q = { "skip": false, 'todo': null, "only": 0 };`,
+    `try { f(); } catch (e) { throw e; }`,
+    `assert.equal(res.status, 200);`,
+    `assert(res.status < 300);`,
+    `const ok = res.status === 200; assert(ok);`,
+  ];
+  for (const snippet of r3Clean) {
+    assert.deepEqual(
+      auditTestSourceForBans(snippet, "tier1/r3-clean.test.mjs"),
+      [],
+      `Round 3 false positive on clean snippet: ${snippet}`,
+    );
+  }
+
+  // Side-effect probe: a++ / b before test.skip must NOT execute writeFileSync in collectRegisteredCases
+  const work = await mkdtemp(join(tmpdir(), "super-e2e-r3-"));
+  try {
+    const marker = join(work, "side_effect.txt");
+    const bannedFile = join(work, "lexer_bypass.test.mjs");
+    await writeFile(
+      bannedFile,
+      `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(marker)}, "boom");\nconst a = 1; const b = 2; const c = 3; const d = 4;\nconst x = a++ / b; test.skip("p"); const y = c / d;\n`,
+    );
+    await assert.rejects(() => collectRegisteredCases([bannedFile]), /Anti-cheat ban violation/);
+    const { existsSync } = await import("node:fs");
+    assert.equal(existsSync(marker), false, "lexer-bypass file must NOT execute before static audit");
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
+
+  // 3. ORA-* Round 3 regressions
+  const digestA = "a".repeat(64);
+  // ORA-RUN-REPLAY
+  assert.doesNotThrow(() =>
+    assertOracle("ORA-RUN-REPLAY", {
+      frames: [
+        { seq: 1, kind: "start" },
+        { seq: 2, kind: "end" },
+        { seq: 3, kind: "restart" },
+        { seq: 4, kind: "tick", mode: "play" },
+      ],
+    }),
+  );
+  assert.throws(
+    () =>
+      assertOracle("ORA-RUN-REPLAY", {
+        frames: [{ seq: 1, kind: "start" }, { seq: 2, kind: "end" }, { seq: 3, kind: "input" }],
+      }),
+    OracleAssertionError,
+  );
+  assert.throws(
+    () =>
+      assertOracle("ORA-RUN-REPLAY", {
+        frames: [{ seq: 1, kind: "start" }, { seq: 2, kind: "end" }, { seq: 3, kind: "pause" }],
+      }),
+    OracleAssertionError,
+  );
+  assert.throws(
+    () => assertOracle("ORA-RUN-REPLAY", { corruptedStep: 5, haltedAtStep: 5, haltedMessage: "State diverged at update 5-1" }),
+    OracleAssertionError,
+  );
+
+  // ORA-AVATAR-CHAT
+  assert.doesNotThrow(() => assertOracle("ORA-AVATAR-CHAT", { sanitizedText: "only=true option=1" }));
+  let deeplyEncoded = "&#x3c;script&#x3e;";
+  for (let i = 0; i < 18; i++) deeplyEncoded = deeplyEncoded.replace(/&/g, "&amp;");
+  for (const xss of [
+    deeplyEncoded,
+    "&lt;script&gt;alert(1)&lt;&sol;script&gt;",
+    "java\u200bscript:alert(1)",
+    "data:application/xhtml+xml,<html/>",
+    "<video onerror=alert(1)>",
+    "<audio src=x onplay=alert(1)>",
+    "<object data=x>",
+    "<embed src=x>",
+    "a&plus;b&#x3c;svg/onload=1&#x3e;",
+  ]) {
+    assert.throws(
+      () => assertOracle("ORA-AVATAR-CHAT", { sanitizedText: xss }),
+      OracleAssertionError,
+      `Expected XSS rejected: ${JSON.stringify(xss)}`,
+    );
+  }
+
+  // ORA-RANK-TRUST
+  let deepPool = "super-backroom-pool";
+  for (let i = 0; i < 18; i++) deepPool = encodeURIComponent(deepPool).replace(/-/g, "%2d");
+  for (const poolId of [
+    "super backroom pool",
+    "super\u200b-backroom-pool",
+    "super\uff0dbackroom\uff0dpool",
+    "super-backroom-pool;v=1",
+    "super%252525252dbackroom%252525252dpool",
+    deepPool,
+  ]) {
+    assert.throws(
+      () => assertOracle("ORA-RANK-TRUST", { appId: poolId, rows: [{ score: 1, trust: "audited", nextTickAssisted: false }] }),
+      OracleAssertionError,
+      `Expected pool bypass rejected: ${JSON.stringify(poolId)}`,
+    );
+  }
+  assert.throws(
+    () => assertOracle("ORA-RANK-TRUST", { rows: [{ score: 10, trust: "offline", nextTickAssisted: false, title: "*" }] }),
+    OracleAssertionError,
+  );
+  assert.throws(
+    () => assertOracle("ORA-RANK-TRUST", { rows: [{ score: 10, trust: "offline", nextTickAssisted: false, title: " ** " }] }),
+    OracleAssertionError,
+  );
+
+  // ORA-GIT-CI
+  assert.throws(() => assertOracle("ORA-GIT-CI", { docProofs: [{ id: "item-1" }] }), OracleAssertionError);
+  assert.throws(
+    () => assertOracle("ORA-GIT-CI", { docProofs: [{ id: "1", checked: "false", proof: "abc" }] }),
+    OracleAssertionError,
+  );
+  assert.throws(() => assertOracle("ORA-GIT-CI", { docProofs: [{ id: "1", ok: "false" }] }), OracleAssertionError);
+  assert.doesNotThrow(() => assertOracle("ORA-GIT-CI", { docProofs: [{ id: "1", ok: true }] }));
+  assert.doesNotThrow(() => assertOracle("ORA-GIT-CI", { docProofs: [{ id: "1", proof: "abc1234" }] }));
+
+  // ORA-BACKROOM-PROPS
+  assert.throws(
+    () => assertOracle("ORA-BACKROOM-PROPS", { poolBalls: [{}, ...Array(15).fill(null)] }),
+    OracleAssertionError,
+  );
+  assert.throws(
+    () => assertOracle("ORA-BACKROOM-PROPS", { poolBalls: [{ foo: "bar" }, ...Array(15).fill(null)] }),
+    OracleAssertionError,
+  );
+  assert.throws(
+    () =>
+      assertOracle("ORA-BACKROOM-PROPS", {
+        flipTablePressed: true,
+        flipped: true,
+        chessFenBefore: "8/8/8/8/8/8/8/8 w - - 0 1",
+        chessFenAfter: "8/8/8/8/8/8/8/8 w - - 0 1",
+      }),
+    OracleAssertionError,
+  );
+
+  // ORA-BAO-STREAM
+  assert.throws(
+    () =>
+      assertOracle("ORA-BAO-STREAM", {
+        rangeRequested: true,
+        status: 206,
+        acceptRanges: "bytes",
+        contentRange: "bytes 0-100/*",
+        totalBytes: 200,
+      }),
+    OracleAssertionError,
+  );
+  assert.throws(
+    () =>
+      assertOracle("ORA-BAO-STREAM", {
+        rangeRequested: true,
+        outOfRange: true,
+        status: 416,
+        acceptRanges: "bytes",
+        contentRange: "bytes */010",
+        totalBytes: 10,
+      }),
+    OracleAssertionError,
+  );
+  assert.throws(
+    () => assertOracle("ORA-BAO-STREAM", { tampered: true, accepted: false, rejected: true, baoVerified: "false" }),
+    OracleAssertionError,
+  );
+  assert.throws(
+    () => assertOracle("ORA-BAO-STREAM", { contentId: { toString: () => `content/raw-blake3-256.${digestA}` } }),
+    OracleAssertionError,
+  );
+
+  // ORA-WORLD-AUTH
+  assert.throws(
+    () => assertOracle("ORA-WORLD-AUTH", { roomOccupants: -1, clientStates: [{ rev: 1 }, { rev: 1 }] }),
+    OracleAssertionError,
+  );
+
+  // ORA-GRAPH-QUERY
+  assert.throws(
+    () => assertOracle("ORA-GRAPH-QUERY", { concatenatedPages: "abc", fullScan: "abc" }),
+    OracleAssertionError,
+  );
+  assert.throws(
+    () => assertOracle("ORA-GRAPH-QUERY", { actualRows: [new Date(1)], refEvalRows: [{}] }),
+    OracleAssertionError,
+  );
+  assert.throws(
+    () => assertOracle("ORA-GRAPH-QUERY", { actualRows: [new Date(1)], refEvalRows: [new Date(2)] }),
+    OracleAssertionError,
+  );
+  assert.doesNotThrow(() =>
+    assertOracle("ORA-GRAPH-QUERY", { actualRows: [new Date(1)], refEvalRows: [new Date(1)] }),
+  );
+
+  // ORA-FLOORPLAN-TOPO
+  assert.throws(() => assertOracle("ORA-FLOORPLAN-TOPO", { arrivalText: "" }), OracleAssertionError);
+  assert.throws(() => assertOracle("ORA-FLOORPLAN-TOPO", { arrivalText: null }), OracleAssertionError);
+
+  // ORA-ACCESS-ACL
+  assert.throws(() => assertOracle("ORA-ACCESS-ACL", { authorized: false }), OracleAssertionError);
+  assert.doesNotThrow(() => assertOracle("ORA-ACCESS-ACL", { authorized: false, admitted: false }));
+  assert.doesNotThrow(() => assertOracle("ORA-ACCESS-ACL", { authorized: false, status: 403 }));
+
+  // 4. run.mjs & env.mjs Round 3 regressions
+  for (const badArgs of [
+    ["--verify-coverage", "--json", "   "],
+    ["--verify-coverage", "--json=   "],
+    ["--verify-coverage", "--json", ""],
+  ]) {
+    await assert.rejects(() => execFileAsync(process.execPath, [RUNNER_PATH, ...badArgs]), (e) => e.code === 2);
+  }
+  assert.throws(
+    () => resolveConfig({ env: { SUPER_E2E_BOOT: "false", SUPER_E2E_TARGET: "miniflare" } }),
+    /Conflicting config/,
+  );
+  assert.throws(
+    () => resolveConfig({ env: { SUPER_E2E_BOOT: "0", SUPER_E2E_TARGET: "miniflare" } }),
+    /Conflicting config/,
+  );
+  assert.throws(
+    () => resolveConfig({ env: { SUPER_E2E_TARGET: "live", SUPER_E2E_BASE_URL: "http://127.0.0.1:8787" } }),
+    /Conflicting config/,
+  );
+  assert.equal(resolveConfig({ env: { ID_BINARY: "/tmp/id" } }).idBinEnv, "/tmp/id");
 });

@@ -166,6 +166,12 @@ function isValidIssueRef(value) {
   }
 }
 
+function compareCanonical(a, b) {
+  const sa = JSON.stringify(a);
+  const sb = JSON.stringify(b);
+  return sa < sb ? -1 : sa > sb ? 1 : 0;
+}
+
 function canonicalizeValue(value) {
   if (value === undefined) return ["undef"];
   if (value === null) return ["null"];
@@ -178,6 +184,23 @@ function canonicalizeValue(value) {
     if (value === Infinity) return ["num", "Inf"];
     if (value === -Infinity) return ["num", "-Inf"];
     return ["num", value];
+  }
+  if (value instanceof Date) {
+    return ["date", Number.isNaN(value.getTime()) ? "NaN" : value.getTime()];
+  }
+  if (value instanceof RegExp) {
+    return ["regexp", value.source, value.flags];
+  }
+  if (value instanceof Map) {
+    return [
+      "map",
+      Array.from(value.entries())
+        .map(([k, v]) => [canonicalizeValue(k), canonicalizeValue(v)])
+        .sort(compareCanonical),
+    ];
+  }
+  if (value instanceof Set) {
+    return ["set", Array.from(value.values()).map(canonicalizeValue).sort(compareCanonical)];
   }
   if (Array.isArray(value)) {
     return ["arr", value.map(canonicalizeValue)];
@@ -204,6 +227,8 @@ function isValidFen(raw) {
   const [placement, turn, castling, ep, halfmove, fullmove] = fields;
   const ranks = placement.split("/");
   if (ranks.length !== 8) return false;
+  let whiteKings = 0;
+  let blackKings = 0;
   for (const rank of ranks) {
     let squares = 0;
     let prevDigit = false;
@@ -213,6 +238,8 @@ function isValidFen(raw) {
         squares += Number(ch);
         prevDigit = true;
       } else if ("pnbrqkPNBRQK".includes(ch)) {
+        if (ch === "K") whiteKings += 1;
+        else if (ch === "k") blackKings += 1;
         squares += 1;
         prevDigit = false;
       } else {
@@ -221,6 +248,7 @@ function isValidFen(raw) {
     }
     if (squares !== 8) return false;
   }
+  if (whiteKings !== 1 || blackKings !== 1) return false;
   if (turn !== "w" && turn !== "b") return false;
   if (castling !== "-") {
     if (!/^[KQkq]{1,4}$/.test(castling) || new Set(castling).size !== castling.length) return false;
@@ -249,6 +277,10 @@ function decodeHtmlEntitiesOnce(str) {
           return "\n";
         case "colon":
           return ":";
+        case "sol":
+          return "/";
+        case "plus":
+          return "+";
         case "lt":
           return "<";
         case "gt":
@@ -290,19 +322,38 @@ const CONTENT_ID_RE = /^content\/raw-blake3-256\.([0-9a-f]{64})$/;
 const HEX64_LOWER_RE = /^[0-9a-f]{64}$/;
 const IRIS_LABEL_RE = /^\d+\. \d+\.$/;
 const CONTROL_OR_BIDI_RE = /[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/;
-const XSS_PAYLOAD_RE =
-  /<\s*(?:script|iframe|object|embed|svg|img|style|link|meta|base)\b|on[a-z]+\s*=|(?:javascript|vbscript)\s*:|data\s*:\s*(?:text\/html|image\/svg\+xml)/i;
+const ZERO_WIDTH_RE = /[\u200b-\u200f\u2060\ufeff]/g;
+const EVENT_HANDLER_NAMES =
+  "abort|activate|afterprint|animation[a-z]*|auxclick|before[a-z]*|begin[a-z]*|blur|cancel|canplay[a-z]*|change|click|close|command|composition[a-z]*|contentvisibilityautostatechange|contextmenu|copy|cuechange|cut|dblclick|drag[a-z]*|durationchange|emptied|end|ended|error|focus[a-z]*|formdata|gotpointercapture|hashchange|input|invalid|key[a-z]*|languagechange|load[a-z]*|lostpointercapture|message[a-z]*|mouse[a-z]*|offline|online|open|page[a-z]*|paste|pause|play[a-z]*|pointer[a-z]*|popstate|progress|ratechange|rejectionhandled|repeat[a-z]*|reset|resize|scroll[a-z]*|search|securitypolicyviolation|seek[a-z]*|select[a-z]*|slotchange|snapchange|stalled|storage|submit|suspend|timeupdate|toggle|touch[a-z]*|transition[a-z]*|unhandledrejection|unload|volumechange|waiting|wheel";
+const XSS_PAYLOAD_RE = new RegExp(
+  `<\\s*(?:script|iframe|object|embed|svg|img|video|audio|style|link|meta|base)\\b|<[^>]*\\bon[a-z]+\\s*=|[/"'\`\\\\]\\s*on(?!ly\\b)[a-z]+\\s*=|\\bon(?:${EVENT_HANDLER_NAMES})\\s*=|(?:javascript|vbscript)\\s*:|data\\s*:\\s*(?:text\\/html|image\\/svg\\+xml|application\\/xhtml\\+xml)`,
+  "i",
+);
 
 function hasXssPayload(raw) {
   let decoded = raw;
-  for (let i = 0; i < 3; i++) {
+  let converged = false;
+  for (let i = 0; i < 16; i++) {
     const next = decodeHtmlEntitiesOnce(decoded);
-    if (next === decoded) break;
+    if (next === decoded) {
+      converged = true;
+      break;
+    }
     decoded = next;
   }
-  if (XSS_PAYLOAD_RE.test(raw) || XSS_PAYLOAD_RE.test(decoded)) return true;
-  const compact = decoded.replace(/[\x00-\x20\x7f]+/g, "");
-  return /(?:javascript|vbscript):|data:(?:text\/html|image\/svg\+xml)/i.test(compact);
+  if (!converged) return true;
+  const rawClean = raw.replace(ZERO_WIDTH_RE, "");
+  const decodedClean = decoded.replace(ZERO_WIDTH_RE, "");
+  if (
+    XSS_PAYLOAD_RE.test(raw) ||
+    XSS_PAYLOAD_RE.test(rawClean) ||
+    XSS_PAYLOAD_RE.test(decoded) ||
+    XSS_PAYLOAD_RE.test(decodedClean)
+  ) {
+    return true;
+  }
+  const compact = decodedClean.replace(/[\x00-\x20\x7f]+/g, "");
+  return /(?:javascript|vbscript):|data:(?:text\/html|image\/svg\+xml|application\/xhtml\+xml)/i.test(compact);
 }
 
 export const ORACLE_VALIDATORS = Object.freeze({
@@ -339,10 +390,28 @@ export const ORACLE_VALIDATORS = Object.freeze({
         failOracle("ORA-GIT-CI", isPlainObject(item), `${msg}: docProofs entry must be a non-null object`, item);
         const hasIdentity = ["id", "name", "url", "path"].some((f) => isNonEmptyString(item[f]));
         failOracle("ORA-GIT-CI", hasIdentity, `${msg}: docProofs entry missing non-empty id/name/url/path`, item);
+        for (const flag of ["checked", "ok", "pass"]) {
+          if (item[flag] !== undefined) {
+            failOracle(
+              "ORA-GIT-CI",
+              typeof item[flag] === "boolean",
+              `${msg}: docProofs.${flag} must be a strict boolean`,
+              item,
+            );
+          }
+        }
         failOracle(
           "ORA-GIT-CI",
           item.checked !== false && item.ok !== false && item.pass !== false,
           `${msg}: docProofs entry failed/unchecked`,
+          item,
+        );
+        const hasPassingFlag = item.checked === true || item.ok === true || item.pass === true;
+        const hasEvidence = ["proof", "evidence", "url", "commit", "runId"].some((f) => isNonEmptyString(item[f]));
+        failOracle(
+          "ORA-GIT-CI",
+          hasPassingFlag || hasEvidence,
+          `${msg}: docProofs entry '${item.id || item.name || item.url || item.path}' requires checked/ok/pass===true or non-empty proof/evidence/url/commit/runId`,
           item,
         );
         if (item.checked) {
@@ -444,8 +513,8 @@ export const ORACLE_VALIDATORS = Object.freeze({
     let contentDigest = null;
     if (obs.contentId !== undefined) {
       checked++;
-      const m = CONTENT_ID_RE.exec(String(obs.contentId));
-      failOracle("ORA-BAO-STREAM", Boolean(m), `${msg}: invalid contentId '${obs.contentId}'`);
+      const m = typeof obs.contentId === "string" ? CONTENT_ID_RE.exec(obs.contentId) : null;
+      failOracle("ORA-BAO-STREAM", Boolean(m), `${msg}: invalid contentId '${String(obs.contentId)}'`);
       contentDigest = m[1];
     }
     if (obs.expectedDigest !== undefined || obs.actualDigest !== undefined) {
@@ -486,7 +555,9 @@ export const ORACLE_VALIDATORS = Object.freeze({
       checked++;
       failOracle(
         "ORA-BAO-STREAM",
-        obs.accepted === false && obs.rejected === true && obs.baoVerified !== true,
+        obs.accepted === false &&
+          obs.rejected === true &&
+          (obs.baoVerified === false || obs.baoVerified === undefined),
         `${msg}: 1-bit tamper was NOT strictly rejected`,
         obs,
       );
@@ -503,7 +574,7 @@ export const ORACLE_VALIDATORS = Object.freeze({
           String(obs.acceptRanges || "").toLowerCase() === "bytes",
           `${msg}: 416 missing Accept-Ranges: bytes (got '${obs.acceptRanges}')`,
         );
-        const cr416 = /^bytes \*\/(\d+)$/.exec(String(obs.contentRange || ""));
+        const cr416 = /^bytes \*\/(0|[1-9]\d*)$/.exec(String(obs.contentRange || ""));
         failOracle(
           "ORA-BAO-STREAM",
           Boolean(cr416),
@@ -515,7 +586,7 @@ export const ORACLE_VALIDATORS = Object.freeze({
               ? obs.totalBytes >= 0n
               : typeof obs.totalBytes === "number"
                 ? Number.isSafeInteger(obs.totalBytes) && obs.totalBytes >= 0
-                : typeof obs.totalBytes === "string" && /^\d+$/.test(obs.totalBytes);
+                : typeof obs.totalBytes === "string" && /^(?:0|[1-9]\d*)$/.test(obs.totalBytes);
           failOracle(
             "ORA-BAO-STREAM",
             validTotal && BigInt(cr416[1]) === BigInt(obs.totalBytes),
@@ -529,20 +600,33 @@ export const ORACLE_VALIDATORS = Object.freeze({
           String(obs.acceptRanges || "").toLowerCase() === "bytes",
           `${msg}: missing Accept-Ranges: bytes (got '${obs.acceptRanges}')`,
         );
-        const crMatch = /^bytes (\d+)-(\d+)\/(\d+|\*)$/.exec(String(obs.contentRange || ""));
+        const crMatch = /^bytes (0|[1-9]\d*)-(0|[1-9]\d*)\/(0|[1-9]\d*)$/.exec(String(obs.contentRange || ""));
         failOracle(
           "ORA-BAO-STREAM",
           Boolean(crMatch),
-          `${msg}: invalid Content-Range '${obs.contentRange}'`,
+          `${msg}: invalid Content-Range '${obs.contentRange}' (exact numeric total required)`,
         );
         const start = BigInt(crMatch[1]);
         const end = BigInt(crMatch[2]);
-        const totalToken = crMatch[3];
+        const total = BigInt(crMatch[3]);
         failOracle(
           "ORA-BAO-STREAM",
-          start <= end && (totalToken === "*" || (BigInt(totalToken) > 0n && end < BigInt(totalToken))),
+          start <= end && total > 0n && end < total,
           `${msg}: logically invalid Content-Range '${obs.contentRange}'`,
         );
+        if (obs.totalBytes !== undefined) {
+          const validTotal =
+            typeof obs.totalBytes === "bigint"
+              ? obs.totalBytes >= 0n
+              : typeof obs.totalBytes === "number"
+                ? Number.isSafeInteger(obs.totalBytes) && obs.totalBytes >= 0
+                : typeof obs.totalBytes === "string" && /^(?:0|[1-9]\d*)$/.test(obs.totalBytes);
+          failOracle(
+            "ORA-BAO-STREAM",
+            validTotal && total === BigInt(obs.totalBytes),
+            `${msg}: 206 Content-Range total '${crMatch[3]}' != totalBytes '${obs.totalBytes}'`,
+          );
+        }
         if (obs.expectedSliceDigest !== undefined || obs.actualSliceDigest !== undefined) {
           failOracle(
             "ORA-BAO-STREAM",
@@ -600,7 +684,12 @@ export const ORACLE_VALIDATORS = Object.freeze({
       checked++;
       failOracle(
         "ORA-GRAPH-QUERY",
-        deepEqualOk(obs.concatenatedPages, obs.fullScan),
+        Array.isArray(obs.concatenatedPages) && Array.isArray(obs.fullScan),
+        `${msg}: concatenatedPages and fullScan must be arrays`,
+      );
+      failOracle(
+        "ORA-GRAPH-QUERY",
+        deepEqualOk(obs.concatenatedPages.map(canonicalizeValue), obs.fullScan.map(canonicalizeValue)),
         `${msg}: keyset pages do not concatenate to full scan`,
       );
     }
@@ -901,9 +990,15 @@ export const ORACLE_VALIDATORS = Object.freeze({
         failOracle("ORA-RUN-REPLAY", VALID_RUN_KINDS.has(f.kind), `${msg}: invalid frame kind '${f.kind}'`, f);
         if (f.kind === "end") {
           ended = true;
+        } else if (f.kind === "restart") {
+          paused = false;
+          ended = false;
         } else if (f.kind === "pause") {
+          failOracle("ORA-RUN-REPLAY", !ended, `${msg}: pause emitted after end at seq ${f.seq}`, f);
           paused = true;
-        } else if (f.kind === "resume" || f.kind === "start" || f.kind === "restart") {
+        } else if (f.kind === "input") {
+          failOracle("ORA-RUN-REPLAY", !ended, `${msg}: input emitted after end at seq ${f.seq}`, f);
+        } else if (f.kind === "resume" || f.kind === "start") {
           paused = false;
         } else if (f.kind === "tick") {
           failOracle("ORA-RUN-REPLAY", !ended, `${msg}: tick emitted after end at seq ${f.seq}`, f);
@@ -929,7 +1024,7 @@ export const ORACLE_VALIDATORS = Object.freeze({
         isNonNegSafeInt(obs.corruptedStep),
         `${msg}: corruptedStep must be a non-negative safe integer (got '${obs.corruptedStep}')`,
       );
-      const stepRe = new RegExp(`^State diverged at (?:update|step) ${obs.corruptedStep}(?:$|[^0-9A-Za-z_.])`, "i");
+      const stepRe = new RegExp(`^State diverged at (?:update|step) ${obs.corruptedStep}(?:$|\\s|[,:;)])`, "i");
       const matchedMsg = isNonEmptyString(obs.haltedMessage) && stepRe.test(obs.haltedMessage);
       failOracle(
         "ORA-RUN-REPLAY",
@@ -961,29 +1056,44 @@ export const ORACLE_VALIDATORS = Object.freeze({
     let isPoolApp = false;
     if (typeof obs.appId === "string") {
       let decoded = obs.appId;
-      for (let i = 0; i < 4; i++) {
+      let pctSettled = false;
+      for (let i = 0; i < 16; i++) {
         let next;
         try {
           next = decodeURIComponent(decoded);
         } catch {
           failOracle("ORA-RANK-TRUST", false, `${msg}: malformed percent-encoding in appId '${obs.appId}'`, obs);
         }
-        if (next === decoded) break;
+        if (next === decoded) {
+          pctSettled = true;
+          break;
+        }
         decoded = next;
       }
-      const base = decoded.split("?")[0].split("#")[0];
       failOracle(
         "ORA-RANK-TRUST",
-        !/[\x00-\x1f\x7f\\]/.test(base) && !base.split("/").includes(".."),
+        pctSettled && !/%[0-9a-f]{2}/i.test(decoded),
+        `${msg}: percent-encoding in appId '${obs.appId}' did not settle within 16 passes`,
+        obs,
+      );
+      const cleaned = decoded.replace(ZERO_WIDTH_RE, "").normalize("NFKC");
+      const base = cleaned.split("?")[0].split("#")[0];
+      const rawSegments = base.split("/").map((s) => s.split(";")[0]);
+      failOracle(
+        "ORA-RANK-TRUST",
+        !/[\x00-\x1f\x7f\\]/.test(base) && !rawSegments.includes(".."),
         `${msg}: forbidden control char, backslash, or traversal in appId '${obs.appId}'`,
         obs,
       );
-      const normSegments = base
-        .trim()
-        .toLowerCase()
-        .replace(/_/g, "-")
-        .split("/")
-        .map((s) => s.trim())
+      const normSegments = rawSegments
+        .map((s) =>
+          s
+            .trim()
+            .toLowerCase()
+            .replace(/[\s_]+/g, "-")
+            .replace(/-+/g, "-")
+            .replace(/^-+|-+$/g, ""),
+        )
         .filter(Boolean);
       isPoolApp = normSegments.some((s) => s === "super-backroom-pool" || s === "pool");
     }
@@ -1055,11 +1165,10 @@ export const ORACLE_VALIDATORS = Object.freeze({
         }
         prevScore = r.score;
         if (r.trust === "offline" && obs.requireAsteriskForOffline !== false) {
-          const titleOk = isNonEmptyString(r.title);
+          const titleOk = isNonEmptyString(r.title) && r.title.replace(/\*/g, "").trim().length > 0;
           const hasStar =
-            (titleOk && r.title.includes("*")) ||
-            (titleOk && String(r.badge ?? "").includes("*"));
-          failOracle("ORA-RANK-TRUST", hasStar, `${msg}: offline row requires non-empty title and '*' marker in title or badge`, r);
+            titleOk && (r.title.includes("*") || String(r.badge ?? "").includes("*"));
+          failOracle("ORA-RANK-TRUST", hasStar, `${msg}: offline row requires non-empty title (beyond '*') and '*' marker in title or badge`, r);
         }
       }
     }
@@ -1079,6 +1188,11 @@ export const ORACLE_VALIDATORS = Object.freeze({
     failOracle("ORA-WORLD-AUTH", obs && typeof obs === "object", `${msg}: observation object required`);
     let checked = 0;
     if (obs.roomOccupants !== undefined) {
+      failOracle(
+        "ORA-WORLD-AUTH",
+        isNonNegSafeInt(obs.roomOccupants),
+        `${msg}: roomOccupants must be a non-negative safe integer (got '${obs.roomOccupants}')`,
+      );
       if (obs.roomOccupants > 0) {
         checked++;
         failOracle("ORA-WORLD-AUTH", obs.gateClosed === false, `${msg}: room gate must be explicitly false while occupants=${obs.roomOccupants} > 0`);
@@ -1148,10 +1262,14 @@ export const ORACLE_VALIDATORS = Object.freeze({
     }
     if (obs.authorized === false) {
       checked++;
+      const explicitlyDenied =
+        obs.admitted === false || (obs.status !== undefined && [401, 403, 404].includes(obs.status));
       failOracle(
         "ORA-ACCESS-ACL",
-        obs.admitted !== true && (obs.status === undefined || [401, 403, 404].includes(obs.status)),
-        `${msg}: unauthorized principal admitted (status=${obs.status})`,
+        explicitlyDenied &&
+          obs.admitted !== true &&
+          (obs.status === undefined || [401, 403, 404].includes(obs.status)),
+        `${msg}: unauthorized principal must be explicitly denied (admitted=false or status 401/403/404, got admitted=${obs.admitted} status=${obs.status})`,
         obs,
       );
     }
@@ -1231,7 +1349,12 @@ export const ORACLE_VALIDATORS = Object.freeze({
       checked++;
       failOracle(
         "ORA-FLOORPLAN-TOPO",
-        !/\b(back\s*room|warehouse|0,\s*0|pneumatic\s+tube|tube\s+system|pool\s+table)\b/i.test(String(obs.arrivalText)),
+        isNonEmptyString(obs.arrivalText),
+        `${msg}: Reception arrivalText must be a non-empty string`,
+      );
+      failOracle(
+        "ORA-FLOORPLAN-TOPO",
+        !/\b(back\s*room|warehouse|0,\s*0|pneumatic\s+tube|tube\s+system|pool\s+table)\b/i.test(obs.arrivalText),
         `${msg}: Reception arrival text leaked secret Backroom/Warehouse spoilers`,
       );
     }
@@ -1390,15 +1513,17 @@ export const ORACLE_VALIDATORS = Object.freeze({
       const validBall = (b) =>
         b === null ||
         (isPlainObject(b) &&
-          (b.x === undefined || (typeof b.x === "number" && Number.isFinite(b.x))) &&
-          (b.y === undefined || (typeof b.y === "number" && Number.isFinite(b.y))) &&
+          typeof b.x === "number" &&
+          Number.isFinite(b.x) &&
+          typeof b.y === "number" &&
+          Number.isFinite(b.y) &&
           (b.z === undefined || (typeof b.z === "number" && Number.isFinite(b.z))));
       failOracle(
         "ORA-BACKROOM-PROPS",
         obs.poolBalls.length === 16 &&
           obs.poolBalls.every(validBall) &&
           obs.poolBalls.some((b) => b !== null),
-        `${msg}: Pool must have 16 ball slots (non-array objects with finite coords or null pocketed) with >= 1 non-null ball`,
+        `${msg}: Pool must have 16 ball slots (non-array objects with finite x,y coords or null pocketed) with >= 1 non-null ball`,
       );
     }
     if (obs.flipTablePressed === true) {
@@ -1828,15 +1953,85 @@ const REGEX_BEFORE_KEYWORDS = new Set([
   "export",
   "default",
 ]);
-const CONTROL_PAREN_KEYWORDS = new Set(["if", "while", "for", "with"]);
+const EXPR_BRACE_KEYWORDS = new Set([
+  "return",
+  "throw",
+  "case",
+  "delete",
+  "void",
+  "typeof",
+  "yield",
+  "await",
+  "in",
+  "of",
+  "instanceof",
+  "new",
+  "default",
+]);
+const CONTROL_PAREN_KEYWORDS = new Set(["if", "while", "for", "with", "switch", "catch"]);
 
 function stripJsCommentsAndRegex(sourceText) {
   let out = "";
+  let outNoStrings = "";
   let i = 0;
   let canStartRegex = true;
   let prevIdent = "";
+  let prevTokenWasDot = false;
+  let prevTokenWasArrow = false;
+  let prevTokenEndsExpr = false;
+  let prevTokenAllowsExprBrace = false;
+  let sawNewline = false;
   const parenStack = [];
-  const templateBraceStack = [];
+  const braceStack = [];
+
+  function emitBoth(text) {
+    out += text;
+    outNoStrings += text;
+  }
+
+  function emitStringChar(c) {
+    out += c;
+    outNoStrings += c === "\n" || c === "\r" ? c : " ";
+  }
+
+  function consumeTemplateBody() {
+    while (i < sourceText.length) {
+      const tc = sourceText[i];
+      if (tc === "\\" && i + 1 < sourceText.length) {
+        emitStringChar(tc);
+        emitStringChar(sourceText[i + 1]);
+        i += 2;
+        continue;
+      }
+      if (tc === "$" && sourceText[i + 1] === "{") {
+        emitBoth("${");
+        i += 2;
+        braceStack.push("tmpl");
+        canStartRegex = true;
+        prevIdent = "";
+        prevTokenWasDot = false;
+        prevTokenWasArrow = false;
+        prevTokenEndsExpr = false;
+        prevTokenAllowsExprBrace = false;
+        sawNewline = false;
+        return;
+      }
+      if (tc === "`") {
+        emitBoth("`");
+        i += 1;
+        canStartRegex = false;
+        prevIdent = "";
+        prevTokenWasDot = false;
+        prevTokenWasArrow = false;
+        prevTokenEndsExpr = true;
+        prevTokenAllowsExprBrace = false;
+        sawNewline = false;
+        return;
+      }
+      emitStringChar(tc);
+      i += 1;
+    }
+  }
 
   while (i < sourceText.length) {
     const ch = sourceText[i];
@@ -1844,222 +2039,325 @@ function stripJsCommentsAndRegex(sourceText) {
 
     // Comments
     if (ch === "/" && next === "/") {
-      out += "  ";
+      emitBoth("  ");
       i += 2;
-      while (i < sourceText.length && sourceText[i] !== "\n") {
-        out += " ";
+      while (i < sourceText.length && sourceText[i] !== "\n" && sourceText[i] !== "\r") {
+        emitBoth(" ");
         i += 1;
       }
       continue;
     }
     if (ch === "/" && next === "*") {
-      out += "  ";
+      emitBoth("  ");
       i += 2;
       while (i < sourceText.length && !(sourceText[i] === "*" && sourceText[i + 1] === "/")) {
-        out += sourceText[i] === "\n" ? "\n" : " ";
+        const cc = sourceText[i];
+        emitBoth(cc === "\n" || cc === "\r" ? cc : " ");
+        if (cc === "\n" || cc === "\r") sawNewline = true;
         i += 1;
       }
       if (i < sourceText.length) {
-        out += "  ";
+        emitBoth("  ");
         i += 2;
       }
       continue;
     }
 
-    // Regex literal (blank out body so /'/ never corrupts quote tracking)
+    // Regex literal (never spans raw unescaped \n or \r)
     if (ch === "/" && canStartRegex) {
+      let j = i + 1;
       let inClass = false;
-      out += " ";
-      i += 1;
-      while (i < sourceText.length) {
-        const rc = sourceText[i];
-        if (rc === "\\" && i + 1 < sourceText.length) {
-          out += sourceText[i + 1] === "\n" ? " \n" : "  ";
-          i += 2;
+      let closed = false;
+      while (j < sourceText.length) {
+        const rc = sourceText[j];
+        if (rc === "\n" || rc === "\r") break;
+        if (rc === "\\") {
+          if (j + 1 >= sourceText.length || sourceText[j + 1] === "\n" || sourceText[j + 1] === "\r") break;
+          j += 2;
           continue;
         }
         if (rc === "[") {
           inClass = true;
-          out += " ";
-          i += 1;
+          j += 1;
           continue;
         }
         if (rc === "]") {
           inClass = false;
-          out += " ";
-          i += 1;
+          j += 1;
           continue;
         }
         if (rc === "/" && !inClass) {
-          out += " ";
-          i += 1;
-          while (i < sourceText.length && /[a-zA-Z]/.test(sourceText[i])) {
-            out += " ";
-            i += 1;
-          }
+          j += 1;
+          while (j < sourceText.length && /[a-zA-Z]/.test(sourceText[j])) j += 1;
+          closed = true;
           break;
         }
-        out += rc === "\n" ? "\n" : " ";
-        i += 1;
+        j += 1;
       }
-      canStartRegex = false;
+      if (closed) {
+        emitBoth(" ".repeat(j - i));
+        i = j;
+        canStartRegex = false;
+        prevIdent = "";
+        prevTokenWasDot = false;
+        prevTokenWasArrow = false;
+        prevTokenEndsExpr = true;
+        prevTokenAllowsExprBrace = false;
+        sawNewline = false;
+        continue;
+      }
+      emitBoth("/");
+      i += 1;
+      canStartRegex = true;
       prevIdent = "";
+      prevTokenWasDot = false;
+      prevTokenWasArrow = false;
+      prevTokenEndsExpr = false;
+      prevTokenAllowsExprBrace = true;
+      sawNewline = false;
       continue;
     }
 
-    // String literals
+    // String literals (keep quotes, blank body in outNoStrings)
     if (ch === "'" || ch === '"') {
       const quote = ch;
-      out += ch;
+      emitBoth(ch);
       i += 1;
       while (i < sourceText.length) {
         const sc = sourceText[i];
-        out += sc;
         if (sc === "\\" && i + 1 < sourceText.length) {
-          out += sourceText[i + 1];
+          emitStringChar(sc);
+          emitStringChar(sourceText[i + 1]);
           i += 2;
           continue;
         }
+        if (sc === quote) {
+          emitBoth(sc);
+          i += 1;
+          break;
+        }
+        emitStringChar(sc);
         i += 1;
-        if (sc === quote) break;
       }
       canStartRegex = false;
       prevIdent = "";
+      prevTokenWasDot = false;
+      prevTokenWasArrow = false;
+      prevTokenEndsExpr = true;
+      prevTokenAllowsExprBrace = false;
+      sawNewline = false;
       continue;
     }
 
-    // Template literals (track ${ ... } nesting)
+    // Template literals (track ${ ... } nesting, keep expressions unblanked)
     if (ch === "`") {
-      out += ch;
+      emitBoth("`");
       i += 1;
-      while (i < sourceText.length) {
-        const tc = sourceText[i];
-        out += tc;
-        if (tc === "\\" && i + 1 < sourceText.length) {
-          out += sourceText[i + 1];
-          i += 2;
-          continue;
-        }
-        if (tc === "$" && sourceText[i + 1] === "{") {
-          out += "{";
-          i += 2;
-          templateBraceStack.push(0);
-          canStartRegex = true;
-          prevIdent = "";
-          break;
-        }
-        i += 1;
-        if (tc === "`") {
-          canStartRegex = false;
-          prevIdent = "";
-          break;
-        }
-      }
+      consumeTemplateBody();
       continue;
     }
 
-    // Return into template literal when closing `${ ... }`
-    if (ch === "}" && templateBraceStack.length > 0 && templateBraceStack[templateBraceStack.length - 1] === 0) {
-      templateBraceStack.pop();
-      out += ch;
+    // Braces (unified stack: "tmpl", "expr", "block")
+    if (ch === "{") {
+      const kind = prevTokenAllowsExprBrace && !prevTokenWasArrow ? "expr" : "block";
+      braceStack.push(kind);
+      emitBoth("{");
       i += 1;
-      while (i < sourceText.length) {
-        const tc = sourceText[i];
-        out += tc;
-        if (tc === "\\" && i + 1 < sourceText.length) {
-          out += sourceText[i + 1];
-          i += 2;
-          continue;
-        }
-        if (tc === "$" && sourceText[i + 1] === "{") {
-          out += "{";
-          i += 2;
-          templateBraceStack.push(0);
-          canStartRegex = true;
-          prevIdent = "";
-          break;
-        }
-        i += 1;
-        if (tc === "`") {
-          canStartRegex = false;
-          prevIdent = "";
-          break;
-        }
+      canStartRegex = true;
+      prevIdent = "";
+      prevTokenWasDot = false;
+      prevTokenWasArrow = false;
+      prevTokenEndsExpr = false;
+      prevTokenAllowsExprBrace = false;
+      sawNewline = false;
+      continue;
+    }
+    if (ch === "}") {
+      const kind = braceStack.pop();
+      emitBoth("}");
+      i += 1;
+      if (kind === "tmpl") {
+        consumeTemplateBody();
+        continue;
       }
-      continue;
-    }
-
-    if (ch === "{" && templateBraceStack.length > 0) {
-      templateBraceStack[templateBraceStack.length - 1] += 1;
-      out += ch;
-      canStartRegex = true;
+      if (kind === "expr") {
+        canStartRegex = false;
+        prevTokenEndsExpr = true;
+      } else {
+        canStartRegex = true;
+        prevTokenEndsExpr = false;
+      }
       prevIdent = "";
-      i += 1;
-      continue;
-    }
-    if (ch === "}" && templateBraceStack.length > 0) {
-      templateBraceStack[templateBraceStack.length - 1] -= 1;
-      out += ch;
-      canStartRegex = true;
-      prevIdent = "";
-      i += 1;
+      prevTokenWasDot = false;
+      prevTokenWasArrow = false;
+      prevTokenAllowsExprBrace = false;
+      sawNewline = false;
       continue;
     }
 
     if (/\s/.test(ch)) {
-      out += ch;
+      emitBoth(ch);
+      if (ch === "\n" || ch === "\r") sawNewline = true;
       i += 1;
       continue;
     }
 
     if (/[A-Za-z_$]/.test(ch)) {
       let id = ch;
-      out += ch;
       i += 1;
       while (i < sourceText.length && /[\w$]/.test(sourceText[i])) {
         id += sourceText[i];
-        out += sourceText[i];
         i += 1;
       }
-      prevIdent = id;
-      canStartRegex = REGEX_BEFORE_KEYWORDS.has(id);
+      emitBoth(id);
+      if (prevTokenWasDot) {
+        prevIdent = "";
+        canStartRegex = false;
+        prevTokenEndsExpr = true;
+        prevTokenAllowsExprBrace = false;
+      } else {
+        prevIdent = id;
+        canStartRegex = REGEX_BEFORE_KEYWORDS.has(id);
+        prevTokenEndsExpr = !REGEX_BEFORE_KEYWORDS.has(id);
+        prevTokenAllowsExprBrace = EXPR_BRACE_KEYWORDS.has(id);
+      }
+      prevTokenWasDot = false;
+      prevTokenWasArrow = false;
+      sawNewline = false;
       continue;
     }
 
     if (/[0-9]/.test(ch)) {
-      out += ch;
+      let num = ch;
       i += 1;
       while (i < sourceText.length && /[\w.]/.test(sourceText[i])) {
-        out += sourceText[i];
+        num += sourceText[i];
         i += 1;
       }
+      emitBoth(num);
       prevIdent = "";
+      prevTokenWasDot = false;
+      prevTokenWasArrow = false;
       canStartRegex = false;
+      prevTokenEndsExpr = true;
+      prevTokenAllowsExprBrace = false;
+      sawNewline = false;
       continue;
     }
 
-    out += ch;
+    // Multi-char operators before single-char fallbacks
+    if ((ch === "+" && next === "+") || (ch === "-" && next === "-")) {
+      emitBoth(ch + next);
+      i += 2;
+      if (prevTokenEndsExpr && !sawNewline) {
+        canStartRegex = false;
+        prevTokenEndsExpr = true;
+      } else {
+        canStartRegex = true;
+        prevTokenEndsExpr = false;
+      }
+      prevIdent = "";
+      prevTokenWasDot = false;
+      prevTokenWasArrow = false;
+      prevTokenAllowsExprBrace = false;
+      sawNewline = false;
+      continue;
+    }
+    if (ch === "=" && next === ">") {
+      emitBoth("=>");
+      i += 2;
+      canStartRegex = true;
+      prevIdent = "";
+      prevTokenWasDot = false;
+      prevTokenWasArrow = true;
+      prevTokenEndsExpr = false;
+      prevTokenAllowsExprBrace = false;
+      sawNewline = false;
+      continue;
+    }
+    if (ch === "?" && next === "." && !(sourceText[i + 2] >= "0" && sourceText[i + 2] <= "9")) {
+      emitBoth("?.");
+      i += 2;
+      canStartRegex = false;
+      prevIdent = "";
+      prevTokenWasDot = true;
+      prevTokenWasArrow = false;
+      prevTokenEndsExpr = false;
+      prevTokenAllowsExprBrace = false;
+      sawNewline = false;
+      continue;
+    }
+    if (ch === "." && next === "." && sourceText[i + 2] === ".") {
+      emitBoth("...");
+      i += 3;
+      canStartRegex = true;
+      prevIdent = "";
+      prevTokenWasDot = false;
+      prevTokenWasArrow = false;
+      prevTokenEndsExpr = false;
+      prevTokenAllowsExprBrace = true;
+      sawNewline = false;
+      continue;
+    }
+    if (ch === "." && !(next >= "0" && next <= "9")) {
+      emitBoth(".");
+      i += 1;
+      canStartRegex = false;
+      prevIdent = "";
+      prevTokenWasDot = true;
+      prevTokenWasArrow = false;
+      prevTokenEndsExpr = false;
+      prevTokenAllowsExprBrace = false;
+      sawNewline = false;
+      continue;
+    }
+
+    emitBoth(ch);
     if (ch === "(") {
       parenStack.push(CONTROL_PAREN_KEYWORDS.has(prevIdent));
       canStartRegex = true;
+      prevTokenEndsExpr = false;
+      prevTokenAllowsExprBrace = true;
     } else if (ch === ")") {
-      canStartRegex = parenStack.length > 0 ? parenStack.pop() : false;
+      const isControl = parenStack.length > 0 ? parenStack.pop() : false;
+      canStartRegex = isControl;
+      prevTokenEndsExpr = !isControl;
+      prevTokenAllowsExprBrace = false;
     } else if (ch === "]") {
       canStartRegex = false;
-    } else if (".,=:![&|?{};~^+-*%<>".includes(ch)) {
+      prevTokenEndsExpr = true;
+      prevTokenAllowsExprBrace = false;
+    } else if (ch === ";") {
       canStartRegex = true;
+      prevTokenEndsExpr = false;
+      prevTokenAllowsExprBrace = false;
+    } else if (",=:![&|?~^+-*%<>/".includes(ch)) {
+      canStartRegex = true;
+      prevTokenEndsExpr = false;
+      prevTokenAllowsExprBrace = true;
     }
     prevIdent = "";
+    prevTokenWasDot = false;
+    prevTokenWasArrow = false;
+    sawNewline = false;
     i += 1;
   }
-  return out;
+  return { code: out, codeNoStrings: outNoStrings };
 }
 
-const FORBIDDEN_MOD_RE = /^(?:node:)?(?:http|https|http2|net|tls|dgram|child_process)$/;
+const FORBIDDEN_MOD_RE = /^(?:node:)?(?:http|https|http2|net|tls|dgram|child_process|module)$/;
 const FALSY_OPTION_VALUES = new Set(["false", "undefined", "null", "0"]);
 
 function lineAt(text, idx) {
   return text.slice(0, idx).split("\n").length;
+}
+
+function escapeRegExp(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function isOutsideString(code, codeNoStrings, idx) {
+  return idx >= 0 && idx < code.length && code[idx] === codeNoStrings[idx];
 }
 
 function readBalanced(text, openIdx, openChar, closeChar) {
@@ -2088,31 +2386,292 @@ function readBalanced(text, openIdx, openChar, closeChar) {
   return -1;
 }
 
-function evalStringConcat(expr) {
-  const parts = expr.split("+").map((p) => p.trim());
-  let acc = "";
-  for (const p of parts) {
-    const m = /^(['"`])([^'"`\\]*)\1$/.exec(p);
-    if (!m) return null;
-    if (m[1] === "`" && m[2].includes("${")) return null;
-    acc += m[2];
+function decodeJsStringEscapes(raw) {
+  let out = "";
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i];
+    if (c !== "\\") {
+      out += c;
+      continue;
+    }
+    if (i + 1 >= raw.length) return null;
+    const n = raw[i + 1];
+    if (n === "\n") {
+      i += 1;
+      continue;
+    }
+    if (n === "\r") {
+      i += raw[i + 2] === "\n" ? 2 : 1;
+      continue;
+    }
+    if (n === "x") {
+      const hex = raw.slice(i + 2, i + 4);
+      if (!/^[0-9a-fA-F]{2}$/.test(hex)) return null;
+      out += String.fromCharCode(Number.parseInt(hex, 16));
+      i += 3;
+      continue;
+    }
+    if (n === "u") {
+      if (raw[i + 2] === "{") {
+        const close = raw.indexOf("}", i + 3);
+        if (close < 0) return null;
+        const hex = raw.slice(i + 3, close);
+        if (!/^[0-9a-fA-F]+$/.test(hex)) return null;
+        const cp = Number.parseInt(hex, 16);
+        if (cp > 0x10ffff) return null;
+        out += String.fromCodePoint(cp);
+        i = close;
+        continue;
+      }
+      const hex = raw.slice(i + 2, i + 6);
+      if (!/^[0-9a-fA-F]{4}$/.test(hex)) return null;
+      out += String.fromCharCode(Number.parseInt(hex, 16));
+      i += 5;
+      continue;
+    }
+    if (n === "0") {
+      if (raw[i + 2] >= "0" && raw[i + 2] <= "9") return null;
+      out += "\0";
+      i += 1;
+      continue;
+    }
+    switch (n) {
+      case "n":
+        out += "\n";
+        break;
+      case "r":
+        out += "\r";
+        break;
+      case "t":
+        out += "\t";
+        break;
+      case "b":
+        out += "\b";
+        break;
+      case "f":
+        out += "\f";
+        break;
+      case "v":
+        out += "\v";
+        break;
+      case "\\":
+      case "'":
+      case '"':
+      case "`":
+        out += n;
+        break;
+      default:
+        out += n;
+        break;
+    }
+    i += 1;
   }
-  return acc;
+  return out;
 }
 
-function collectSkipOptionViolations(stripped, filePath, violations) {
-  const keyRe = /(?:^|[\s,{])(?:skip|todo|only)\s*:\s*/g;
-  for (const m of stripped.matchAll(keyRe)) {
-    const start = (m.index ?? 0) + m[0].length;
+function unwrapOuterParens(expr) {
+  let s = expr.trim();
+  while (s.startsWith("(") && readBalanced(s, 0, "(", ")") === s.length - 1) {
+    s = s.slice(1, -1).trim();
+  }
+  return s;
+}
+
+function splitTopLevelChar(expr, sepChar) {
+  const parts = [];
+  let start = 0;
+  let depthParen = 0;
+  let depthBracket = 0;
+  let depthBrace = 0;
+  let inQuote = null;
+  for (let i = 0; i < expr.length; i++) {
+    const c = expr[i];
+    if (inQuote) {
+      if (c === "\\" && i + 1 < expr.length) {
+        i += 1;
+        continue;
+      }
+      if (c === inQuote) inQuote = null;
+      continue;
+    }
+    if (c === "'" || c === '"' || c === "`") {
+      inQuote = c;
+      continue;
+    }
+    if (c === "(") depthParen += 1;
+    else if (c === ")") depthParen -= 1;
+    else if (c === "[") depthBracket += 1;
+    else if (c === "]") depthBracket -= 1;
+    else if (c === "{") depthBrace += 1;
+    else if (c === "}") depthBrace -= 1;
+    else if (c === sepChar && depthParen === 0 && depthBracket === 0 && depthBrace === 0) {
+      parts.push(expr.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(expr.slice(start));
+  return parts;
+}
+
+function evalStringConcat(expr, depth = 0) {
+  if (depth > 16) return null;
+  const trimmed = unwrapOuterParens(expr);
+  if (!trimmed) return null;
+  const parts = splitTopLevelChar(trimmed, "+");
+  if (parts.length > 1) {
+    let acc = "";
+    for (const part of parts) {
+      const val = evalStringConcat(part, depth + 1);
+      if (val === null) return null;
+      acc += val;
+    }
+    return acc;
+  }
+  const quote = trimmed[0];
+  if ((quote !== "'" && quote !== '"' && quote !== "`") || trimmed.length < 2 || trimmed[trimmed.length - 1] !== quote) {
+    return null;
+  }
+  let inner = "";
+  for (let i = 1; i < trimmed.length - 1; i++) {
+    const c = trimmed[i];
+    if (c === "\\" && i + 1 < trimmed.length - 1) {
+      inner += c + trimmed[i + 1];
+      i += 1;
+      continue;
+    }
+    if (c === quote) return null;
+    if (quote === "`" && c === "$" && trimmed[i + 1] === "{") return null;
+    inner += c;
+  }
+  return decodeJsStringEscapes(inner);
+}
+
+function evalConstNumber(expr, depth = 0) {
+  if (typeof expr !== "string" || depth > 24 || expr.length > 128) return null;
+  const src = expr.trim();
+  if (!src) return null;
+  let pos = 0;
+
+  function skipWs() {
+    while (pos < src.length && /\s/.test(src[pos])) pos += 1;
+  }
+
+  function parsePrimary(d) {
+    if (d > 24) return null;
+    skipWs();
+    if (src[pos] === "(") {
+      pos += 1;
+      const v = parseAdd(d + 1);
+      skipWs();
+      if (v === null || src[pos] !== ")") return null;
+      pos += 1;
+      return v;
+    }
+    const rest = src.slice(pos);
+    const hexMatch = /^0[xX][0-9a-fA-F_]+/.exec(rest);
+    if (hexMatch) {
+      pos += hexMatch[0].length;
+      const v = Number.parseInt(hexMatch[0].slice(2).replaceAll("_", ""), 16);
+      return Number.isFinite(v) ? v : null;
+    }
+    const binMatch = /^0[bB][01_]+/.exec(rest);
+    if (binMatch) {
+      pos += binMatch[0].length;
+      const v = Number.parseInt(binMatch[0].slice(2).replaceAll("_", ""), 2);
+      return Number.isFinite(v) ? v : null;
+    }
+    const octMatch = /^0[oO][0-7_]+/.exec(rest);
+    if (octMatch) {
+      pos += octMatch[0].length;
+      const v = Number.parseInt(octMatch[0].slice(2).replaceAll("_", ""), 8);
+      return Number.isFinite(v) ? v : null;
+    }
+    const numMatch = /^(?:\d[\d_]*(?:\.[\d_]*)?|\.[\d_]+)(?:[eE][+-]?\d[\d_]*)?/.exec(rest);
+    if (numMatch) {
+      pos += numMatch[0].length;
+      const v = Number(numMatch[0].replaceAll("_", ""));
+      return Number.isFinite(v) ? v : null;
+    }
+    return null;
+  }
+
+  function parseUnary(d) {
+    if (d > 24) return null;
+    skipWs();
+    if (src[pos] === "+") {
+      pos += 1;
+      return parseUnary(d + 1);
+    }
+    if (src[pos] === "-") {
+      pos += 1;
+      const v = parseUnary(d + 1);
+      return v === null ? null : -v;
+    }
+    return parsePrimary(d + 1);
+  }
+
+  function parseMul(d) {
+    if (d > 24) return null;
+    let left = parseUnary(d + 1);
+    if (left === null) return null;
+    while (true) {
+      skipWs();
+      const op = src[pos];
+      if (op !== "*" && op !== "/") break;
+      pos += 1;
+      const right = parseUnary(d + 1);
+      if (right === null) return null;
+      left = op === "*" ? left * right : right === 0 ? Number.NaN : left / right;
+      if (!Number.isFinite(left)) return null;
+    }
+    return left;
+  }
+
+  function parseAdd(d) {
+    if (d > 24) return null;
+    let left = parseMul(d + 1);
+    if (left === null) return null;
+    while (true) {
+      skipWs();
+      const op = src[pos];
+      if (op !== "+" && op !== "-") break;
+      pos += 1;
+      const right = parseMul(d + 1);
+      if (right === null) return null;
+      left = op === "+" ? left + right : left - right;
+      if (!Number.isFinite(left)) return null;
+    }
+    return left;
+  }
+
+  const val = parseAdd(depth);
+  skipWs();
+  if (val === null || pos !== src.length || !Number.isFinite(val)) return null;
+  return val;
+}
+
+function collectSkipOptionViolations(code, codeNoStrings, filePath, violations) {
+  const keyRe = /(?:^|[\s,{])(?:(["'])(skip|todo|only)\1|(skip|todo|only))\s*:\s*/g;
+  for (const m of code.matchAll(keyRe)) {
+    const matchStart = m.index ?? 0;
+    const keyOffset = m[0].search(/["'sto]/);
+    const keyIdx = matchStart + (keyOffset >= 0 ? keyOffset : 0);
+    if (!isOutsideString(code, codeNoStrings, keyIdx)) continue;
+    // Ignore ternary expressions like `cond ? skip : other`
+    let prev = keyIdx - 1;
+    while (prev >= 0 && /\s/.test(code[prev])) prev -= 1;
+    if (prev >= 0 && code[prev] === "?") continue;
+
+    const start = matchStart + m[0].length;
     let i = start;
     let depthParen = 0;
     let depthBrace = 0;
     let depthBracket = 0;
     let inQuote = null;
-    while (i < stripped.length) {
-      const c = stripped[i];
+    while (i < code.length) {
+      const c = code[i];
       if (inQuote) {
-        if (c === "\\" && i + 1 < stripped.length) {
+        if (c === "\\" && i + 1 < code.length) {
           i += 2;
           continue;
         }
@@ -2142,72 +2701,432 @@ function collectSkipOptionViolations(stripped, filePath, violations) {
       }
       i += 1;
     }
-    const val = stripped.slice(start, i).trim();
+    const val = code.slice(start, i).trim();
     if (!FALSY_OPTION_VALUES.has(val)) {
       violations.push({
         file: filePath,
-        line: lineAt(stripped, m.index ?? 0),
+        line: lineAt(code, matchStart),
         rule: "test skip/todo/only",
-        snippet: stripped.slice(m.index ?? 0, i).trim(),
+        snippet: code.slice(matchStart, i).trim(),
       });
     }
   }
 
-  // Catch bracket string/concat keys like test["skip"], test["sk" + "ip"], { ["skip"]: true }
-  const bracketRe = /\[([^\[\]\n]+)\]/g;
-  for (const m of stripped.matchAll(bracketRe)) {
-    const lit = evalStringConcat(m[1].trim());
+  // Catch bracket string/concat/escaped/paren keys like test["skip"], test[("sk")+("ip")], test["\x73kip"], { ["skip"]: true }
+  for (let i = 0; i < code.length; i++) {
+    if (code[i] !== "[" || !isOutsideString(code, codeNoStrings, i)) continue;
+    const closeIdx = readBalanced(code, i, "[", "]");
+    if (closeIdx < 0) continue;
+    const inner = code.slice(i + 1, closeIdx);
+    if (inner.includes("\n")) continue;
+    const lit = evalStringConcat(inner);
     if (lit === "skip" || lit === "todo" || lit === "only") {
       violations.push({
         file: filePath,
-        line: lineAt(stripped, m.index ?? 0),
+        line: lineAt(code, i),
         rule: "test skip/todo/only",
-        snippet: m[0],
+        snippet: code.slice(i, closeIdx + 1),
       });
     }
   }
 }
 
-function collectDynamicImportViolations(stripped, filePath, violations) {
+function collectDynamicImportViolations(code, codeNoStrings, filePath, violations) {
   const impRe = /\bimport\s*\(/g;
-  for (const m of stripped.matchAll(impRe)) {
+  for (const m of code.matchAll(impRe)) {
     const idx = m.index ?? 0;
+    if (!isOutsideString(code, codeNoStrings, idx)) continue;
     let prev = idx - 1;
-    while (prev >= 0 && /\s/.test(stripped[prev])) prev -= 1;
-    if (prev >= 0 && stripped[prev] === ".") continue;
-    const openIdx = stripped.indexOf("(", idx);
-    const closeIdx = readBalanced(stripped, openIdx, "(", ")");
+    while (prev >= 0 && /\s/.test(code[prev])) prev -= 1;
+    if (prev >= 0 && code[prev] === ".") continue;
+    const openIdx = code.indexOf("(", idx);
+    const closeIdx = readBalanced(code, openIdx, "(", ")");
     if (closeIdx < 0) continue;
-    const arg = stripped.slice(openIdx + 1, closeIdx).trim();
-    const snippet = stripped.slice(idx, closeIdx + 1);
-    const plain = /^(['"`])([^'"`]+)\1$/.exec(arg);
-    if (plain && !(plain[1] === "`" && plain[2].includes("${"))) {
-      const spec = plain[2];
+    const arg = code.slice(openIdx + 1, closeIdx).trim();
+    const snippet = code.slice(idx, closeIdx + 1);
+    const spec = evalStringConcat(arg);
+    if (spec !== null) {
       if (spec === "node:test") {
-        violations.push({ file: filePath, line: lineAt(stripped, idx), rule: "raw node:test import", snippet });
+        violations.push({ file: filePath, line: lineAt(code, idx), rule: "raw node:test import", snippet });
       } else if (FORBIDDEN_MOD_RE.test(spec)) {
-        violations.push({ file: filePath, line: lineAt(stripped, idx), rule: "in-process http mock server", snippet });
+        violations.push({ file: filePath, line: lineAt(code, idx), rule: "in-process http mock server", snippet });
       }
       continue;
     }
-    violations.push({ file: filePath, line: lineAt(stripped, idx), rule: "forbidden dynamic import", snippet });
+    violations.push({ file: filePath, line: lineAt(code, idx), rule: "forbidden dynamic import", snippet });
   }
 }
 
-function collectEmptyCatchViolations(stripped, filePath, violations) {
-  const catchRe = /\bcatch\s*(?:\([^)]*\))?\s*\{/g;
-  for (const m of stripped.matchAll(catchRe)) {
+function collectStaticImportAndRequireViolations(code, codeNoStrings, filePath, violations) {
+  // Static from "..." and side-effect import "..." (allowing `}` before import)
+  const fromRe = /\bfrom\s*(?=["'`])/g;
+  for (const m of code.matchAll(fromRe)) {
     const idx = m.index ?? 0;
-    const openIdx = stripped.indexOf("{", idx);
-    const closeIdx = readBalanced(stripped, openIdx, "{", "}");
+    if (!isOutsideString(code, codeNoStrings, idx)) continue;
+    const qIdx = idx + m[0].length;
+    const q = code[qIdx];
+    let end = qIdx + 1;
+    while (end < code.length) {
+      if (code[end] === "\\" && end + 1 < code.length) {
+        end += 2;
+        continue;
+      }
+      if (code[end] === q) break;
+      end += 1;
+    }
+    const spec = evalStringConcat(code.slice(qIdx, end + 1));
+    if (spec === "node:test") {
+      violations.push({ file: filePath, line: lineAt(code, idx), rule: "raw node:test import", snippet: code.slice(idx, end + 1) });
+    } else if (spec !== null && FORBIDDEN_MOD_RE.test(spec)) {
+      violations.push({ file: filePath, line: lineAt(code, idx), rule: "in-process http mock server", snippet: code.slice(idx, end + 1) });
+    }
+  }
+
+  const sideImpRe = /(?:^|[;\n}])\s*import\s*(?=["'`])/g;
+  for (const m of code.matchAll(sideImpRe)) {
+    const impOffset = m[0].indexOf("import");
+    const idx = (m.index ?? 0) + impOffset;
+    if (!isOutsideString(code, codeNoStrings, idx)) continue;
+    const qIdx = (m.index ?? 0) + m[0].length;
+    const q = code[qIdx];
+    let end = qIdx + 1;
+    while (end < code.length) {
+      if (code[end] === "\\" && end + 1 < code.length) {
+        end += 2;
+        continue;
+      }
+      if (code[end] === q) break;
+      end += 1;
+    }
+    const spec = evalStringConcat(code.slice(qIdx, end + 1));
+    if (spec === "node:test") {
+      violations.push({ file: filePath, line: lineAt(code, idx), rule: "raw node:test import", snippet: code.slice(idx, end + 1) });
+    } else if (spec !== null && FORBIDDEN_MOD_RE.test(spec)) {
+      violations.push({ file: filePath, line: lineAt(code, idx), rule: "in-process http mock server", snippet: code.slice(idx, end + 1) });
+    }
+  }
+
+  const reqRe = /\brequire\s*\(/g;
+  for (const m of code.matchAll(reqRe)) {
+    const idx = m.index ?? 0;
+    if (!isOutsideString(code, codeNoStrings, idx)) continue;
+    const openIdx = code.indexOf("(", idx);
+    const closeIdx = readBalanced(code, openIdx, "(", ")");
     if (closeIdx < 0) continue;
-    const body = stripped.slice(openIdx + 1, closeIdx).replace(/;+/g, " ").trim();
-    if (body === "" || /^(?:void\s+0|undefined|null|return(?:\s+(?:void\s+0|undefined|null))?)$/.test(body)) {
+    const arg = code.slice(openIdx + 1, closeIdx).trim();
+    const snippet = code.slice(idx, closeIdx + 1);
+    const spec = evalStringConcat(arg);
+    if (spec === "node:test") {
+      violations.push({ file: filePath, line: lineAt(code, idx), rule: "raw node:test import", snippet });
+    } else if (spec !== null && FORBIDDEN_MOD_RE.test(spec)) {
+      violations.push({ file: filePath, line: lineAt(code, idx), rule: "in-process http mock server", snippet });
+    } else if (spec === null) {
+      violations.push({ file: filePath, line: lineAt(code, idx), rule: "in-process http mock server", snippet });
+    }
+  }
+}
+
+function readMemberPropAfter(code, startIdx) {
+  let i = startIdx;
+  while (i < code.length && /\s/.test(code[i])) i += 1;
+  if (code[i] === "?" && code[i + 1] === ".") i += 2;
+  else if (code[i] === ".") i += 1;
+  else if (code[i] === "[") {
+    const closeIdx = readBalanced(code, i, "[", "]");
+    if (closeIdx < 0) return null;
+    const prop = evalStringConcat(code.slice(i + 1, closeIdx));
+    return prop === null ? null : { prop, endIdx: closeIdx + 1 };
+  } else {
+    return null;
+  }
+  while (i < code.length && /\s/.test(code[i])) i += 1;
+  const idMatch = /^[A-Za-z_$][\w$]*/.exec(code.slice(i));
+  if (!idMatch) return null;
+  return { prop: idMatch[0], endIdx: i + idMatch[0].length };
+}
+
+function collectIndirectBypassViolations(code, codeNoStrings, filePath, violations) {
+  // Collect aliases for `process` (including `const p = process`, `const p = globalThis["process"]`)
+  const processAliases = new Set(["process"]);
+  const aliasRe = /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:globalThis|window|self|global)\b/g;
+  for (const m of code.matchAll(aliasRe)) {
+    const idx = m.index ?? 0;
+    if (!isOutsideString(code, codeNoStrings, idx)) continue;
+    const prop = readMemberPropAfter(code, idx + m[0].length);
+    if (prop && prop.prop === "process") {
+      processAliases.add(m[1]);
+    }
+  }
+  const directAliasRe = /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*process\b/g;
+  for (const m of code.matchAll(directAliasRe)) {
+    const idx = m.index ?? 0;
+    if (!isOutsideString(code, codeNoStrings, idx)) continue;
+    const nextNonWs = code.slice(idx + m[0].length).match(/^\s*(.)/)?.[1];
+    if (nextNonWs === undefined || ";,\n)".includes(nextNonWs)) {
+      processAliases.add(m[1]);
+    }
+  }
+
+  // Catch process / alias / globalThis["process"] accessing getBuiltinModule
+  const procNames = Array.from(processAliases).map(escapeRegExp).join("|");
+  const procRe = new RegExp(`(?:^|[^\\w$.])(?:${procNames})\\b`, "g");
+  for (const m of code.matchAll(procRe)) {
+    const idOffset = m[0].search(/[A-Za-z_$]/);
+    const idx = (m.index ?? 0) + (idOffset >= 0 ? idOffset : 0);
+    if (!isOutsideString(code, codeNoStrings, idx)) continue;
+    const prop = readMemberPropAfter(code, (m.index ?? 0) + m[0].length);
+    if (prop && prop.prop === "getBuiltinModule") {
       violations.push({
         file: filePath,
-        line: lineAt(stripped, idx),
+        line: lineAt(code, idx),
+        rule: "in-process http mock server",
+        snippet: code.slice(idx, prop.endIdx),
+      });
+    }
+  }
+
+  // Catch globalThis/window/self/global ["process"]["getBuiltinModule"] and ["fe"+"tch"] =
+  const globalRe = /\b(?:globalThis|window|self|global)\b/g;
+  for (const m of code.matchAll(globalRe)) {
+    const idx = m.index ?? 0;
+    if (!isOutsideString(code, codeNoStrings, idx)) continue;
+    const prop1 = readMemberPropAfter(code, idx + m[0].length);
+    if (!prop1) continue;
+    if (prop1.prop === "process") {
+      const prop2 = readMemberPropAfter(code, prop1.endIdx);
+      if (prop2 && prop2.prop === "getBuiltinModule") {
+        violations.push({
+          file: filePath,
+          line: lineAt(code, idx),
+          rule: "in-process http mock server",
+          snippet: code.slice(idx, prop2.endIdx),
+        });
+      }
+    } else if (prop1.prop === "fetch") {
+      const after = code.slice(prop1.endIdx);
+      if (/^\s*=(?!=)/.test(after)) {
+        violations.push({
+          file: filePath,
+          line: lineAt(code, idx),
+          rule: "test mocking",
+          snippet: code.slice(idx, prop1.endIdx) + " =",
+        });
+      }
+    }
+  }
+
+  // Catch Reflect.get / Reflect["get"] for skip/todo/only/getBuiltinModule
+  // and Reflect.set / Reflect["set"] / Object.defineProperty / Object["defineProperty"] for fetch
+  const reflectOrObjRe = /\b(Reflect|Object)\b/g;
+  for (const m of code.matchAll(reflectOrObjRe)) {
+    const idx = m.index ?? 0;
+    if (!isOutsideString(code, codeNoStrings, idx)) continue;
+    const base = m[1];
+    const prop = readMemberPropAfter(code, idx + m[0].length);
+    if (!prop) continue;
+    let callIdx = prop.endIdx;
+    while (callIdx < code.length && /\s/.test(code[callIdx])) callIdx += 1;
+    if (code[callIdx] !== "(") continue;
+    const closeIdx = readBalanced(code, callIdx, "(", ")");
+    if (closeIdx < 0) continue;
+    const args = splitTopLevelChar(code.slice(callIdx + 1, closeIdx), ",").map((a) => a.trim());
+    if (args.length < 2) continue;
+    const targetExpr = args[0];
+    const keyVal = evalStringConcat(args[1]);
+    const snippet = code.slice(idx, closeIdx + 1);
+    if (base === "Reflect" && prop.prop === "get") {
+      if (keyVal === "skip" || keyVal === "todo" || keyVal === "only") {
+        violations.push({ file: filePath, line: lineAt(code, idx), rule: "test skip/todo/only", snippet });
+      } else if (keyVal === "getBuiltinModule") {
+        violations.push({ file: filePath, line: lineAt(code, idx), rule: "in-process http mock server", snippet });
+      }
+    } else if (
+      ((base === "Reflect" && prop.prop === "set") || (base === "Object" && prop.prop === "defineProperty")) &&
+      keyVal === "fetch" &&
+      /^(?:globalThis|window|self|global)$/.test(targetExpr)
+    ) {
+      violations.push({ file: filePath, line: lineAt(code, idx), rule: "test mocking", snippet });
+    }
+  }
+}
+
+function collectEmptyCatchViolations(codeNoStrings, filePath, violations) {
+  const catchRe = /\bcatch\s*(?:\(\s*([^)]*?)\s*\))?\s*\{/g;
+  for (const m of codeNoStrings.matchAll(catchRe)) {
+    const idx = m.index ?? 0;
+    const paramRaw = (m[1] || "").trim();
+    const paramName = /^[A-Za-z_$][\w$]*$/.test(paramRaw) ? paramRaw : null;
+    const openIdx = codeNoStrings.indexOf("{", idx);
+    const closeIdx = readBalanced(codeNoStrings, openIdx, "{", "}");
+    if (closeIdx < 0) continue;
+    const body = codeNoStrings.slice(openIdx + 1, closeIdx).replace(/;+/g, " ").trim();
+    const isNoopLiteral =
+      body === "" ||
+      /^(?:void\s+(?:0|undefined|null|""|''|``|true|false)|undefined|null|0|false|true|""|''|``|\{\s*\}|\[\s*\]|return(?:\s+(?:void\s+0|undefined|null|0|false|""|''|``))?)$/.test(
+        body,
+      );
+    const isNoopParam =
+      paramName !== null && new RegExp(`^(?:void\\s+)?${escapeRegExp(paramName)}$`).test(body);
+    if (isNoopLiteral || isNoopParam) {
+      violations.push({
+        file: filePath,
+        line: lineAt(codeNoStrings, idx),
         rule: "empty catch block",
-        snippet: stripped.slice(idx, closeIdx + 1),
+        snippet: codeNoStrings.slice(idx, closeIdx + 1),
+      });
+    }
+  }
+}
+
+function collectVacuousStatusViolations(codeNoStrings, filePath, violations) {
+  // Collect simple aliases like `const s = res.status;`
+  const statusVars = new Set();
+  const aliasRe = /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:[\w$.]+\.)?(?:status|statusCode)\b/g;
+  for (const m of codeNoStrings.matchAll(aliasRe)) {
+    const after = codeNoStrings.slice((m.index ?? 0) + m[0].length).match(/^\s*(.)/)?.[1];
+    if (after === undefined || ";,\n)".includes(after)) {
+      statusVars.add(m[1]);
+    }
+  }
+  const aliasAlt = statusVars.size > 0 ? `|(?:^|[^\\w$.])(?:${Array.from(statusVars).map(escapeRegExp).join("|")})\\b` : "";
+  const statusExprPattern = `(?:(?:[\\w$.]+\\.)?(?:status|statusCode)\\b${aliasAlt})`;
+
+  function readRhsExpr(text, startIdx) {
+    let i = startIdx;
+    let depthParen = 0;
+    while (i < text.length) {
+      const c = text[i];
+      const next = text[i + 1];
+      if (c === "(") depthParen += 1;
+      else if (c === ")") {
+        if (depthParen === 0) break;
+        depthParen -= 1;
+      } else if (depthParen === 0) {
+        if (",;]}\n?:".includes(c) || c === "=" || c === "!" || c === "<" || c === ">") break;
+        if ((c === "&" && next === "&") || (c === "|" && next === "|")) break;
+      }
+      i += 1;
+    }
+    return { expr: text.slice(startIdx, i), endIdx: i };
+  }
+
+  function readLhsExpr(text, endIdx) {
+    let i = endIdx - 1;
+    let depthParen = 0;
+    while (i >= 0) {
+      const c = text[i];
+      if (c === ")") depthParen += 1;
+      else if (c === "(") {
+        if (depthParen === 0) break;
+        depthParen -= 1;
+      } else if (depthParen === 0 && !/[0-9a-fA-FxXbBoO_.+\-*/\s]/.test(c)) {
+        break;
+      }
+      i -= 1;
+    }
+    return { expr: text.slice(i + 1, endIdx), startIdx: i + 1 };
+  }
+
+  function isVacuousComparison(op, num, statusOnLeft) {
+    if (statusOnLeft) {
+      if (op === "<") return num >= 499 && num <= 600;
+      if (op === "<=") return num >= 498 && num <= 600;
+      if (op === "!==" || op === "!=") return num === 500;
+    } else {
+      if (op === ">") return num >= 499 && num <= 600;
+      if (op === ">=") return num >= 498 && num <= 600;
+      if (op === "!==" || op === "!=") return num === 500;
+    }
+    return false;
+  }
+
+  // `status < N`, `status <= N`, `status !== N`, `status != N`
+  const rightCmpRe = new RegExp(`(${statusExprPattern})\\s*(<=|<|!==|!=)`, "g");
+  for (const m of codeNoStrings.matchAll(rightCmpRe)) {
+    const start = m.index ?? 0;
+    const opEnd = start + m[0].length;
+    const { expr, endIdx } = readRhsExpr(codeNoStrings, opEnd);
+    const val = evalConstNumber(expr);
+    if (val !== null && isVacuousComparison(m[2], val, true)) {
+      violations.push({
+        file: filePath,
+        line: lineAt(codeNoStrings, start),
+        rule: "vacuous status<500",
+        snippet: codeNoStrings.slice(start, endIdx).trim(),
+      });
+    }
+  }
+
+  // `N > status`, `N >= status`, `N !== status`, `N != status`
+  const leftCmpRe = new RegExp(`(>=|>|!==|!=)\\s*(${statusExprPattern})`, "g");
+  for (const m of codeNoStrings.matchAll(leftCmpRe)) {
+    const opIdx = m.index ?? 0;
+    const { expr, startIdx } = readLhsExpr(codeNoStrings, opIdx);
+    const val = evalConstNumber(expr);
+    if (val !== null && isVacuousComparison(m[1], val, false)) {
+      violations.push({
+        file: filePath,
+        line: lineAt(codeNoStrings, startIdx),
+        rule: "vacuous status<500",
+        snippet: codeNoStrings.slice(startIdx, opIdx + m[0].length).trim(),
+      });
+    }
+  }
+
+  // `notEqual` / `notStrictEqual` / `notDeepEqual` (with strict 500 check, never matching 5000!)
+  const notEqRe = /\bnot(?:Strict|Deep)?Equal\s*\(/g;
+  const isStatusRef = new RegExp(`^\\s*${statusExprPattern}\\s*$`);
+  for (const m of codeNoStrings.matchAll(notEqRe)) {
+    const idx = m.index ?? 0;
+    const openIdx = codeNoStrings.indexOf("(", idx);
+    const closeIdx = readBalanced(codeNoStrings, openIdx, "(", ")");
+    if (closeIdx < 0) continue;
+    const args = splitTopLevelChar(codeNoStrings.slice(openIdx + 1, closeIdx), ",");
+    if (args.length < 2) continue;
+    const a = args[0].trim();
+    const b = args[1].trim();
+    const aIsStatus = isStatusRef.test(a);
+    const bIsStatus = isStatusRef.test(b);
+    const aVal = aIsStatus ? null : evalConstNumber(a);
+    const bVal = bIsStatus ? null : evalConstNumber(b);
+    if ((aIsStatus && bVal === 500) || (bIsStatus && aVal === 500)) {
+      violations.push({
+        file: filePath,
+        line: lineAt(codeNoStrings, idx),
+        rule: "vacuous status<500",
+        snippet: codeNoStrings.slice(idx, closeIdx + 1),
+      });
+    }
+  }
+
+  // `Math.floor(status / 100) !== 5` (or Math.trunc, !=, reversed)
+  const floorRe = new RegExp(
+    `(?:Math\\.(?:floor|trunc)\\s*\\(\\s*${statusExprPattern}\\s*\\/\\s*100\\s*\\)\\s*!==?\\s*5\\b|\\b5\\s*!==?\\s*Math\\.(?:floor|trunc)\\s*\\(\\s*${statusExprPattern}\\s*\\/\\s*100\\s*\\))`,
+    "g",
+  );
+  for (const m of codeNoStrings.matchAll(floorRe)) {
+    violations.push({
+      file: filePath,
+      line: lineAt(codeNoStrings, m.index ?? 0),
+      rule: "vacuous status<500",
+      snippet: m[0].trim(),
+    });
+  }
+
+  // `![500, 502].includes(res.status)`
+  const inclRe = new RegExp(`!\\s*\\[([^\\]]*)\\]\\s*\\.\\s*includes\\s*\\(\\s*${statusExprPattern}\\s*\\)`, "g");
+  for (const m of codeNoStrings.matchAll(inclRe)) {
+    const items = splitTopLevelChar(m[1], ",");
+    const has5xx = items.some((it) => {
+      const n = evalConstNumber(it);
+      return n !== null && n >= 500 && n <= 599;
+    });
+    if (has5xx) {
+      violations.push({
+        file: filePath,
+        line: lineAt(codeNoStrings, m.index ?? 0),
+        rule: "vacuous status<500",
+        snippet: m[0].trim(),
       });
     }
   }
@@ -2216,48 +3135,41 @@ function collectEmptyCatchViolations(stripped, filePath, violations) {
 const BANNED_SOURCE_PATTERNS = [
   {
     name: "test skip/todo/only",
-    re: /(?:\?\.|\.)\s*(?:skip|todo|only)\b|(?:^|[^\w$])(?:test|it|describe|nodeTest|ctx\.t|t)\s*\[\s*[A-Za-z_$][\w$]*\s*\]|\b(?:const|let|var)\s*\{[^}]*\b(?:skip|todo|only)\b[^}]*\}\s*=\s*(?:test|it|describe|nodeTest|ctx\.t|t)\b|\bReflect\.get\s*\([^)]*["'`](?:skip|todo|only)["'`]|\{[^{}]*(?:^|[{,\s])(?:skip|todo|only)\s*[,}]/g,
-    raw: false,
-  },
-  {
-    name: "raw node:test import",
-    re: /\bfrom\s*["'`]node:test["'`]|(?:^|[;\n])\s*import\s*["'`]node:test["'`]|\brequire\s*\(\s*["'`]node:test["'`]\s*\)/g,
-    raw: false,
-    exemptCanonicalSelftest: true,
+    re: /(?:^|[^\w$.])(?:test|it|describe|nodeTest|ctx\.t|context\.t|t)\s*(?:\?\.|\.)\s*(?:skip|todo|only)\b|(?:^|[^\w$.])(?:test|it|describe|nodeTest|ctx\.t|context\.t|t)\s*\[\s*[A-Za-z_$][\w$]*\s*\]|\b(?:const|let|var)\s*\{[^}]*\b(?:skip|todo|only)\b[^}]*\}\s*=\s*(?:test|it|describe|nodeTest|ctx\.t|context\.t|t)\b|\{[^{}]*(?:^|[{,\s])(?:skip|todo|only)\s*[,}]/g,
+    mode: "codeNoStrings",
   },
   {
     name: "test mocking",
-    re: /\b(?:mock\.(?:module|fn|method|timers|getter|setter)|t\.mock|vi\.(?:mock|spyOn|fn|doMock)|jest\.(?:mock|spyOn|fn|doMock)|sinon)\b|\b(?:mock\s*\[\s*["'`](?:module|fn|method|timers|getter|setter)["'`]\s*\]|t\s*\[\s*["'`]mock["'`]\s*\]|vi\s*\[\s*["'`](?:mock|spyOn|fn|doMock)["'`]\s*\]|jest\s*\[\s*["'`](?:mock|spyOn|fn|doMock)["'`]\s*\])|\b(?:globalThis|window|self|global)\s*(?:\.\s*fetch|\[\s*["'`]fetch["'`]\s*\])\s*=(?!=)/g,
-    raw: false,
+    re: /\b(?:mock\.(?:module|fn|method|timers|getter|setter)|t\.mock|vi\.(?:mock|spyOn|fn|doMock)|jest\.(?:mock|spyOn|fn|doMock)|sinon)\b|\b(?:mock\s*\[\s*["'`](?:module|fn|method|timers|getter|setter)["'`]\s*\]|t\s*\[\s*["'`]mock["'`]\s*\]|vi\s*\[\s*["'`](?:mock|spyOn|fn|doMock)["'`]\s*\]|jest\s*\[\s*["'`](?:mock|spyOn|fn|doMock)["'`]\s*\])/g,
+    mode: "code",
   },
   {
     name: "in-process http mock server",
-    re: /\bfrom\s*["'`](?:node:)?(?:http|https|http2|net|tls|dgram|child_process)["'`]|(?:^|[;\n])\s*import\s*["'`](?:node:)?(?:http|https|http2|net|tls|dgram|child_process)["'`]|\brequire\s*\([^)]*["'`](?:node:)?(?:http|https|http2|net|tls|dgram|child_process)["'`]|\brequire\s*\(\s*(?!["'`][^"'`+]+["'`]\s*\))|\bcreateServer\s*\(|\bcreateRequire\s*\(|\bprocess\s*(?:\.\s*getBuiltinModule|\[\s*["'`]getBuiltinModule["'`]\s*\])\s*\(/g,
-    raw: false,
+    re: /\bcreateServer\s*\(|\bcreateRequire\s*\(/g,
+    mode: "code",
     exemptCanonicalSelftest: true,
-  },
-  {
-    name: "vacuous status<500",
-    re: /\b(?:status|statusCode)\s*(?:<\s*(?:500|501|600)|<=\s*(?:499|500)|!==?\s*500)\b|\b(?:500|501|600)\s*(?:>=?|!==?)\s*(?:[\w$.]+\.)?(?:status|statusCode)\b|\bnot(?:Strict)?Equal\s*\([^)]*(?:\b(?:status|statusCode)\b[^)]*,\s*500\s*|\b500\s*,\s*[^)]*\b(?:status|statusCode)\b)[^)]*\)/g,
-    raw: false,
   },
   {
     name: "unfinished marker",
     re: /\b(?:TODO|FIXME)\b/g,
-    raw: true,
+    mode: "raw",
   },
 ];
 
 export function auditTestSourceForBans(sourceText, filePath = "") {
   const violations = [];
   const isCanonicalSelftest = filePath !== "" && resolve(filePath) === CANONICAL_SELFTEST_PATH;
-  const stripped = stripJsCommentsAndRegex(sourceText);
+  const { code, codeNoStrings } = stripJsCommentsAndRegex(sourceText);
 
   for (const rule of BANNED_SOURCE_PATTERNS) {
     if (isCanonicalSelftest && rule.exemptCanonicalSelftest) continue;
-    const text = rule.raw ? sourceText : stripped;
+    const text = rule.mode === "raw" ? sourceText : rule.mode === "codeNoStrings" ? codeNoStrings : code;
     for (const match of text.matchAll(rule.re)) {
       const idx = match.index ?? 0;
+      if (rule.mode === "code") {
+        const kwOffset = match[0].search(/[A-Za-z_$]/);
+        if (!isOutsideString(code, codeNoStrings, idx + (kwOffset >= 0 ? kwOffset : 0))) continue;
+      }
       violations.push({
         file: filePath,
         line: lineAt(text, idx),
@@ -2266,10 +3178,13 @@ export function auditTestSourceForBans(sourceText, filePath = "") {
       });
     }
   }
-  collectSkipOptionViolations(stripped, filePath, violations);
+  collectSkipOptionViolations(code, codeNoStrings, filePath, violations);
   if (!isCanonicalSelftest) {
-    collectDynamicImportViolations(stripped, filePath, violations);
+    collectStaticImportAndRequireViolations(code, codeNoStrings, filePath, violations);
+    collectDynamicImportViolations(code, codeNoStrings, filePath, violations);
   }
-  collectEmptyCatchViolations(stripped, filePath, violations);
+  collectIndirectBypassViolations(code, codeNoStrings, filePath, violations);
+  collectEmptyCatchViolations(codeNoStrings, filePath, violations);
+  collectVacuousStatusViolations(codeNoStrings, filePath, violations);
   return violations;
 }

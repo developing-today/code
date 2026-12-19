@@ -132,8 +132,9 @@ export function parseSeed(raw) {
 export function resolveConfig(overrides = {}) {
   const env = overrides.env ?? process.env;
   const bootRaw = overrides.boot ?? env.SUPER_E2E_BOOT;
+  const hasExplicitBoot = bootRaw !== undefined && bootRaw !== null && bootRaw !== "";
   let bootNorm = "0";
-  if (bootRaw !== undefined && bootRaw !== null && bootRaw !== "") {
+  if (hasExplicitBoot) {
     if (typeof bootRaw === "string" && bootRaw.trim() === "") {
       throw new Error(`Invalid SUPER_E2E_BOOT '${bootRaw}': cannot be whitespace-only`);
     }
@@ -162,6 +163,17 @@ export function resolveConfig(overrides = {}) {
     target = undefined;
   }
 
+  if (target === "miniflare" && hasExplicitBoot && !bootMiniflare) {
+    throw new Error(
+      `Conflicting config: SUPER_E2E_TARGET=miniflare conflicts with SUPER_E2E_BOOT='${bootRaw}'`,
+    );
+  }
+  if (target === "live" && baseUrl) {
+    throw new Error(
+      `Conflicting config: SUPER_E2E_TARGET=live conflicts with SUPER_E2E_BASE_URL='${baseUrl}' (use SUPER_E2E_LIVE_URL for live targets)`,
+    );
+  }
+
   const liveUrlRaw = overrides.liveUrl ?? env.SUPER_E2E_LIVE_URL ?? DEFAULT_LIVE_URL;
   const liveUrl = validateHttpUrl(liveUrlRaw, "SUPER_E2E_LIVE_URL");
   const explorerUrlRaw = overrides.explorerUrl ?? env.SUPER_E2E_EXPLORER_URL ?? DEFAULT_EXPLORER_URL;
@@ -188,7 +200,7 @@ export function resolveConfig(overrides = {}) {
     filter,
     seed,
     browsers,
-    idBinEnv: overrides.idBin ?? env.ID_BIN ?? env.CARGO_BIN_EXE_id ?? undefined,
+    idBinEnv: overrides.idBin ?? env.ID_BIN ?? env.CARGO_BIN_EXE_id ?? env.ID_BINARY ?? undefined,
     playwrightCore: overrides.playwrightCore ?? env.PLAYWRIGHT_CORE ?? undefined,
     repoRoot: overrides.repoRoot ?? REPO_ROOT,
     packageRoot: overrides.packageRoot ?? ID_EXPLORER_ROOT,

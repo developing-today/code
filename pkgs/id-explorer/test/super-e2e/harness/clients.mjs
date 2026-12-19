@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { extname, join, resolve, sep } from "node:path";
+import { extname, join, posix, relative, resolve, sep } from "node:path";
 import {
   ID_EXPLORER_ROOT,
   REPO_ROOT,
@@ -69,8 +69,11 @@ export function requireLiveOrMiniflareTarget(config) {
   );
 }
 
-function isBlockedLocalRelFile(relFile) {
-  const lower = relFile.toLowerCase();
+export function isBlockedLocalRelFile(relFile) {
+  const normalized = posix
+    .normalize(String(relFile).replaceAll("\\", "/").replace(/\/+/g, "/"))
+    .replace(/^\/+/, "");
+  const lower = normalized.toLowerCase();
   return (
     lower.endsWith(".test.mjs") ||
     lower === "super/shop-server.mjs" ||
@@ -88,7 +91,11 @@ async function resolveLocalAsset(pathname, esbuild, bundleCache) {
   const builtDir = resolve(ID_EXPLORER_ROOT, "built/try");
   if (existsSync(builtDir)) {
     const builtPath = resolve(builtDir, relFile);
-    if (isWithin(builtDir, builtPath) && isRegularFile(builtPath)) {
+    if (
+      isWithin(builtDir, builtPath) &&
+      !isBlockedLocalRelFile(relative(builtDir, builtPath).replaceAll(sep, "/")) &&
+      isRegularFile(builtPath)
+    ) {
       return { body: await readFile(builtPath), ext: extname(builtPath) };
     }
   }
@@ -146,7 +153,11 @@ async function resolveLocalAsset(pathname, esbuild, bundleCache) {
   if (!relFile.includes("/")) {
     const starterDir = resolve(ID_EXPLORER_ROOT, "starter");
     const starterFile = resolve(starterDir, relFile);
-    if (isWithin(starterDir, starterFile) && isRegularFile(starterFile)) {
+    if (
+      isWithin(starterDir, starterFile) &&
+      !isBlockedLocalRelFile(relative(starterDir, starterFile).replaceAll(sep, "/")) &&
+      isRegularFile(starterFile)
+    ) {
       return { body: await readFile(starterFile), ext: extname(starterFile) };
     }
     return null;
@@ -159,7 +170,11 @@ async function resolveLocalAsset(pathname, esbuild, bundleCache) {
   }
   const subdirBase = resolve(ID_EXPLORER_ROOT, topDir);
   const direct = resolve(ID_EXPLORER_ROOT, relFile);
-  if (isWithin(subdirBase, direct) && isRegularFile(direct)) {
+  if (
+    isWithin(subdirBase, direct) &&
+    !isBlockedLocalRelFile(relative(ID_EXPLORER_ROOT, direct).replaceAll(sep, "/")) &&
+    isRegularFile(direct)
+  ) {
     return { body: await readFile(direct), ext: extname(direct) };
   }
   return null;
