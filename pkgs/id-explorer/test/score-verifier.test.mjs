@@ -70,12 +70,12 @@ function harness(t) {
   return { post, env, db, board, published };
 }
 
-function run(runId, offline = false) {
+async function run(runId, offline = false) {
   const session = new RunSession({
     runId, appId: "bricks", appVersion: "1", seed: 1n, settings: { appVersion: "1" },
     buildSha256, modeRoot: "player", startedAt: 1000, offline,
     participants: [{ seat: 1, playerId: "local" }],
-    guest: WebWasmApp.fromModule(release.module, 1n, { buildSha256 }),
+    guest: await WebWasmApp.fromModule(release.module, 1n, { buildSha256 }),
     consent: { publicGraph: true, privateArchive: true },
   });
   session.start();
@@ -89,7 +89,7 @@ function run(runId, offline = false) {
 
 test("Oracle: Ed25519 binds a simulated terminal score, offline replay, and public run to one immutable result", async t => {
   const { post, env, board, db, published } = harness(t);
-  const { header, frames } = run("public-replay", true);
+  const { header, frames } = await run("public-replay", true);
   header.consent.replicate = true;
   await post("start", { ...header, score: 400, liveWitness: true });
   await post("public-replay/frames", { frames: frames.slice(0, 2) });
@@ -118,7 +118,7 @@ test("Oracle: challenge continuity, monotonic arrival time and complete replay a
   const { post, board } = harness(t);
   t.mock.timers.enable({ apis: ["Date"], now: 5000 });
   for (const id of ["continuous", "disconnect"]) {
-    const { header, frames } = run(id);
+    const { header, frames } = await run(id);
     let { witnessToken } = await post("start", { ...header, liveWitness: true });
     for (const frame of frames) {
       t.mock.timers.tick(frame.dtMs || 10);
@@ -134,7 +134,7 @@ test("Oracle: challenge continuity, monotonic arrival time and complete replay a
 test("Oracle: wrong digest, forged result, divergent state and missing consent never award a public score", async t => {
   const { post, env, board, published } = harness(t);
   for (const id of ["wrongversion", "forgedscore", "divergent", "privaterun"]) {
-    const { header, frames } = run(id);
+    const { header, frames } = await run(id);
     if (id === "wrongversion") header.buildSha256 = "0".repeat(64);
     if (id === "forgedscore") frames.at(-1).payload.app_result = { score: 400 };
     if (id === "divergent") frames.at(-1).stateHash = "0".repeat(64);

@@ -13,6 +13,8 @@ export function terminalPoints(id, record, settings) {
   if (id !== "pacifism") return soloPoints(id, record);
   const result = record?.app_result;
   return result?.app_id === id && result.outcome === "game_over" && record.phase === "lost" &&
+    result.result_kind === "score" && result.players?.length === 1 && result.players[0] === "pilot" &&
+    record.score === result.score &&
     ["pacifism", "shepard"].includes(record.mode) && ["classic", "safe"].includes(record.initial?.walls) &&
     record.initial.walls === settings.walls && record.initial.curve === settings.curve &&
     (settings.curve === undefined || settings.curve === "ramp-v1") && validPoints(id, result.score)
@@ -57,18 +59,24 @@ export async function verifyScore(bundle, env, context = null) {
       !digest(frames[0].stateHash)) return reject("missing_evidence", 422);
   if (frames.length > 4096 || bundle.row?.total_bytes > 2 * 1024 * 1024)
     return reject("partial_budget");
+  // Apply the public input grammar to private runs too. The real consent
+  // below, never this shape check, controls publication and replication.
   if (!publicScoreRun({ header: { ...header, consent: { ...header.consent, publicGraph: true } }, frames }) ||
       frames.some(f => f.payload?.effect || f.kind === "host_event" ||
         f.payload?.bootstrap?.some(b => b.hostEvent) || f.payload?.preInputs?.length > 8))
     return reject("ineligible_practice");
 
-  const replay = await verifyRunTranscript({ header, frames, format: header.format }, {
+  // v1 engines only understand the original two consent flags. Bind the full
+  // immutable header (including the replication permission) in evidence below.
+  const { privateArchive, publicGraph } = header.consent;
+  const input = { header: { ...header, consent: { privateArchive, publicGraph } }, frames, format: header.format };
+  const replay = await verifyRunTranscript(input, {
     expectedBuildSha256: release.buildSha256, requireEffects: true,
     createGuest: seed => WebWasmApp.fromModule(release.module, seed, { buildSha256: release.buildSha256 }),
     maxSteps: 4096, maxCpuMs: 100, yieldAsync: false,
   });
   if (!replay.ok) return reject("divergent", 422, { reason: replay.status });
-  if (!replay.verified || replay.status !== "verified") return reject(replay.status);
+  if (!replay.verified || !replay.ended || replay.status !== "verified") return reject(replay.status);
   const score = terminalPoints(id, replay.records, header.settings);
   if (score === null || !replay.updates || replay.nextTickAssisted || replay.settingsChanged ||
       replay.restarted || replay.rounds !== 1 || !digest(replay.finalStateHash))

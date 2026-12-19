@@ -1383,16 +1383,16 @@ export async function serveRuns(state, env, request) {
           payload.runId, crypto.randomUUID(), JSON.stringify(payload.proof));
       }
       sql.exec(
-      "UPDATE run_heads SET trust = ?, replayed = ?, score = ?, metric = ?, final_state_hash = coalesce(?, final_state_hash), graph_action_id = coalesce(?, graph_action_id), updated_at = ? WHERE run_id = ?",
-      payload.trust,
-      Number(isReplayed),
-      nextScore,
-      nextMetric,
-      payload.finalStateHash ?? null,
-      payload.graphActionId ?? null,
-      now,
-      payload.runId,
-    );
+        "UPDATE run_heads SET trust = ?, replayed = ?, score = ?, metric = ?, final_state_hash = coalesce(?, final_state_hash), graph_action_id = coalesce(?, graph_action_id), updated_at = ? WHERE run_id = ?",
+        payload.trust,
+        Number(isReplayed),
+        nextScore,
+        nextMetric,
+        payload.finalStateHash ?? null,
+        payload.graphActionId ?? null,
+        now,
+        payload.runId,
+      );
     });
     const updated = sql.exec("SELECT run_heads.*, proof_json FROM run_heads LEFT JOIN run_attestations USING(run_id) WHERE run_id = ?", payload.runId).toArray()[0];
     return jsonReply({ ok: true, run: summarizeRow(updated), row: updated });
@@ -1416,7 +1416,7 @@ export async function serveRuns(state, env, request) {
       }
       sql.exec("DELETE FROM run_batches WHERE run_id = ?", payload.runId);
       sql.exec("DELETE FROM run_attestations WHERE run_id = ?", payload.runId);
-    sql.exec("DELETE FROM run_heads WHERE run_id = ?", payload.runId);
+      sql.exec("DELETE FROM run_heads WHERE run_id = ?", payload.runId);
       sql.exec("UPDATE run_usage SET runs = max(0, runs - 1), bytes = max(0, bytes - ?) WHERE slot = 1", row.total_bytes);
     });
     if (bucket && r2Rows.length) await sweepRuns(state, bucket);
