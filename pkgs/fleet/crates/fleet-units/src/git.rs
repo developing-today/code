@@ -7,7 +7,7 @@
 //! exact equality with the lowercase 40/64-hex input.
 
 use crate::planner::AncestryState;
-use crate::snapshot::{validate_immutable_sha, ObjectFormat, Snapshot, TreeEntry, MODE_SYMLINK};
+use crate::snapshot::{MODE_SYMLINK, ObjectFormat, Snapshot, TreeEntry, validate_immutable_sha};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::io::Write;
@@ -169,10 +169,13 @@ pub fn parse_ls_tree_z(raw: &[u8]) -> Result<BTreeMap<String, TreeEntry>, GitErr
             continue;
         }
         let Some(tab_pos) = rec.iter().position(|&b| b == b'\t') else {
-            return Err(GitError::MalformedOutput("missing tab delimiter in ls-tree record".to_string()));
+            return Err(GitError::MalformedOutput(
+                "missing tab delimiter in ls-tree record".to_string(),
+            ));
         };
-        let meta = std::str::from_utf8(&rec[..tab_pos])
-            .map_err(|_| GitError::MalformedOutput("non-UTF-8 metadata in ls-tree record".to_string()))?;
+        let meta = std::str::from_utf8(&rec[..tab_pos]).map_err(|_| {
+            GitError::MalformedOutput("non-UTF-8 metadata in ls-tree record".to_string())
+        })?;
         let mut parts = meta.split(' ');
         let mode_str = parts
             .next()
@@ -184,7 +187,9 @@ pub fn parse_ls_tree_z(raw: &[u8]) -> Result<BTreeMap<String, TreeEntry>, GitErr
             .next()
             .ok_or_else(|| GitError::MalformedOutput("missing object id".to_string()))?;
         if parts.next().is_some() {
-            return Err(GitError::MalformedOutput("unexpected extra metadata field".to_string()));
+            return Err(GitError::MalformedOutput(
+                "unexpected extra metadata field".to_string(),
+            ));
         }
         let mode = u32::from_str_radix(mode_str, 8)
             .map_err(|_| GitError::MalformedOutput(format!("invalid octal mode {mode_str:?}")))?;
@@ -268,10 +273,12 @@ fn populate_symlink_targets(
             let _ = writeln!(stdin, "{oid}");
         }
     }
-    let out = child.wait_with_output().map_err(|e| GitError::CommandFailed {
-        args: "cat-file --batch".to_string(),
-        stderr: e.to_string(),
-    })?;
+    let out = child
+        .wait_with_output()
+        .map_err(|e| GitError::CommandFailed {
+            args: "cat-file --batch".to_string(),
+            stderr: e.to_string(),
+        })?;
     if !out.status.success() {
         return Err(GitError::CommandFailed {
             args: "cat-file --batch".to_string(),
@@ -294,7 +301,9 @@ fn populate_symlink_targets(
                 .parse()
                 .map_err(|_| GitError::MalformedOutput(format!("bad blob size in {header:?}")))?;
             if pos + size > buf.len() {
-                return Err(GitError::MalformedOutput("truncated cat-file --batch body".to_string()));
+                return Err(GitError::MalformedOutput(
+                    "truncated cat-file --batch body".to_string(),
+                ));
             }
             if let Ok(target) = std::str::from_utf8(&buf[pos..pos + size]) {
                 targets.insert(parts[0].to_string(), target.to_string());

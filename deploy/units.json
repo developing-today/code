@@ -4,30 +4,13 @@
   "defaults": {
     "unmapped_policy": "conservative",
     "unmapped_scope": "all",
-    "ignored_globs": [
-      "doc/**",
-      "planning/**",
-      "thoughts/**",
-      "*.md",
-      "**/*.md"
-    ],
-    "bot_globs": [
-      "pm-stack/platform/workers.json",
-      "PR_SERIES_MANIFEST.json",
-      "PR_SERIES_MANIFEST.md"
-    ],
-    "mirror_files": [
-      "pm-stack/platform/workers.json"
-    ]
+    "ignored_globs": ["doc/**", "planning/**", "thoughts/**", "*.md", "**/*.md"],
+    "bot_globs": ["pm-stack/platform/workers.json", "PR_SERIES_MANIFEST.json", "PR_SERIES_MANIFEST.md"],
+    "mirror_files": ["pm-stack/platform/workers.json"]
   },
   "shared": {
     "toolchain.rust": {
-      "globs": [
-        "rust-toolchain",
-        "rust-toolchain.toml",
-        "pkgs/fleet/rust-toolchain.toml",
-        "pkgs/rust-toolchain/**"
-      ],
+      "globs": ["rust-toolchain", "rust-toolchain.toml", "pkgs/fleet/rust-toolchain.toml", "pkgs/rust-toolchain/**"],
       "explain": "Rust toolchain pins affect Rust binaries and crates.",
       "affects": "users"
     },
@@ -55,10 +38,7 @@
       "affects": "users"
     },
     "pkgs.cf-wrangler": {
-      "globs": [
-        "pkgs/cf/**",
-        "pkgs/wrangler/**"
-      ],
+      "globs": ["pkgs/cf/**", "pkgs/wrangler/**"],
       "explain": "Pinned Cloudflare CLI and Wrangler packages used by Worker deploys.",
       "affects": "users"
     },
@@ -72,45 +52,27 @@
       "affects": "all"
     },
     "registry.units": {
-      "globs": [
-        "deploy/**"
-      ],
+      "globs": ["deploy/**"],
       "explain": "Deploy unit registry and schema definitions.",
       "affects": "users"
     },
     "pm-stack.shared-schema": {
-      "globs": [
-        "pm-stack/shared-schema/**",
-        "pm-stack/platform/stores.json"
-      ],
+      "globs": ["pm-stack/shared-schema/**", "pm-stack/platform/stores.json"],
       "explain": "Shared PM stack data schemas consumed by PM services and Workers.",
       "affects": "users"
     },
     "fleet.workspace": {
-      "globs": [
-        "pkgs/fleet/Cargo.toml",
-        "pkgs/fleet/Cargo.lock",
-        "pkgs/fleet/crates/**"
-      ],
+      "globs": ["pkgs/fleet/Cargo.toml", "pkgs/fleet/Cargo.lock", "pkgs/fleet/crates/**"],
       "explain": "Fleet Rust workspace manifests and shared crates.",
       "affects": "users"
     },
     "atlas-search.crates": {
-      "globs": [
-        "pkgs/atlas-search/Cargo.toml",
-        "pkgs/atlas-search/Cargo.lock",
-        "pkgs/atlas-search/crates/**"
-      ],
+      "globs": ["pkgs/atlas-search/Cargo.toml", "pkgs/atlas-search/Cargo.lock", "pkgs/atlas-search/crates/**"],
       "explain": "Atlas Search Rust crates linked by path into fleet and the Atlas Worker.",
       "affects": "users"
     },
     "id.core": {
-      "globs": [
-        "pkgs/id/Cargo.toml",
-        "pkgs/id/Cargo.lock",
-        "pkgs/id/crates/**",
-        "pkgs/id/web/**"
-      ],
+      "globs": ["pkgs/id/Cargo.toml", "pkgs/id/Cargo.lock", "pkgs/id/crates/**", "pkgs/id/web/**"],
       "explain": "Core ID Rust workspace and shared web assets.",
       "affects": "users"
     }
@@ -120,9 +82,7 @@
       "id": "agent-inbox",
       "kind": "record-only",
       "owner": "external",
-      "paths": [
-        "pkgs/external-workers/**"
-      ],
+      "paths": ["pkgs/external-workers/**"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
@@ -158,9 +118,7 @@
       },
       "tags": {
         "prefix": "agent-inbox",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "external-source",
@@ -181,22 +139,13 @@
       "id": "atlas-search-pkg",
       "kind": "pkg",
       "owner": "data",
-      "paths": [
-        "pkgs/atlas-search/**"
-      ],
-      "excludes": [
-        "pkgs/atlas-search/worker/**"
-      ],
+      "paths": ["pkgs/atlas-search/**"],
+      "excludes": ["pkgs/atlas-search/worker/**"],
       "keep_ignored": [],
       "mirror_files": [],
       "depends_on": [],
-      "uses_shared": [
-        "toolchain.rust",
-        "nix.flake"
-      ],
-      "lockfiles": [
-        "pkgs/atlas-search/Cargo.lock"
-      ],
+      "uses_shared": ["toolchain.rust", "nix.flake"],
+      "lockfiles": ["pkgs/atlas-search/Cargo.lock"],
       "tooling": [],
       "iac_inputs": [],
       "build": {
@@ -226,9 +175,7 @@
       },
       "tags": {
         "prefix": "atlas-search-pkg",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "not-started",
@@ -243,21 +190,14 @@
       "id": "atlas-search-worker",
       "kind": "worker",
       "owner": "data",
-      "paths": [
-        "pkgs/atlas-search/worker/**"
-      ],
+      "paths": ["pkgs/atlas-search/worker/**"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
       "depends_on": [],
-      "uses_shared": [
-        "atlas-search.crates",
-        "pkgs.cf-wrangler"
-      ],
+      "uses_shared": ["atlas-search.crates", "pkgs.cf-wrangler"],
       "lockfiles": [],
-      "tooling": [
-        ".github/workflows/atlas-search-worker-deploy.yml"
-      ],
+      "tooling": [".github/workflows/atlas-search-worker-deploy.yml"],
       "iac_inputs": [],
       "build": {
         "tool": "wrangler",
@@ -286,18 +226,14 @@
       },
       "tags": {
         "prefix": "atlas-search-worker",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "not-started",
         "issue": 28194,
         "exclusion_reason": null
       },
-      "workflows": [
-        ".github/workflows/atlas-search-worker-deploy.yml"
-      ],
+      "workflows": [".github/workflows/atlas-search-worker-deploy.yml"],
       "services_nix_target": null,
       "live_resources": [
         {
@@ -311,20 +247,14 @@
       "id": "bedside-and-away-backend",
       "kind": "worker",
       "owner": "apps",
-      "paths": [
-        "pkgs/bedside-and-away/**"
-      ],
+      "paths": ["pkgs/bedside-and-away/**"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
       "depends_on": [],
-      "uses_shared": [
-        "pkgs.cf-wrangler"
-      ],
+      "uses_shared": ["pkgs.cf-wrangler"],
       "lockfiles": [],
-      "tooling": [
-        ".github/workflows/bedside-and-away-release.yml"
-      ],
+      "tooling": [".github/workflows/bedside-and-away-release.yml"],
       "iac_inputs": [],
       "build": {
         "tool": "wrangler",
@@ -353,18 +283,14 @@
       },
       "tags": {
         "prefix": "bedside-and-away-backend",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "not-started",
         "issue": 28195,
         "exclusion_reason": null
       },
-      "workflows": [
-        ".github/workflows/bedside-and-away-release.yml"
-      ],
+      "workflows": [".github/workflows/bedside-and-away-release.yml"],
       "services_nix_target": null,
       "live_resources": [
         {
@@ -378,22 +304,14 @@
       "id": "cf-container-hello",
       "kind": "worker",
       "owner": "lab",
-      "paths": [
-        "pkgs/cf-container-hello/**"
-      ],
+      "paths": ["pkgs/cf-container-hello/**"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
       "depends_on": [],
-      "uses_shared": [
-        "ci.worker-release",
-        "pkgs.cf-wrangler"
-      ],
+      "uses_shared": ["ci.worker-release", "pkgs.cf-wrangler"],
       "lockfiles": [],
-      "tooling": [
-        ".github/workflows/cf-container-hello-deploy.yml",
-        ".github/workflows/cf-container-hello.yml"
-      ],
+      "tooling": [".github/workflows/cf-container-hello-deploy.yml", ".github/workflows/cf-container-hello.yml"],
       "iac_inputs": [],
       "build": {
         "tool": "wrangler",
@@ -422,19 +340,14 @@
       },
       "tags": {
         "prefix": "cf-container-hello",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "wrapper",
         "issue": 28193,
         "exclusion_reason": null
       },
-      "workflows": [
-        ".github/workflows/cf-container-hello-deploy.yml",
-        ".github/workflows/cf-container-hello.yml"
-      ],
+      "workflows": [".github/workflows/cf-container-hello-deploy.yml", ".github/workflows/cf-container-hello.yml"],
       "services_nix_target": "cf-container-hello",
       "live_resources": [
         {
@@ -448,9 +361,7 @@
       "id": "cloudflare-dns",
       "kind": "iac",
       "owner": "infra",
-      "paths": [
-        "infra/cloudflare/**"
-      ],
+      "paths": ["infra/cloudflare/**"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
@@ -458,9 +369,7 @@
       "uses_shared": [],
       "lockfiles": [],
       "tooling": [],
-      "iac_inputs": [
-        "infra/cloudflare/*.tf"
-      ],
+      "iac_inputs": ["infra/cloudflare/*.tf"],
       "build": {
         "tool": "tofu",
         "target": "infra/cloudflare",
@@ -488,9 +397,7 @@
       },
       "tags": {
         "prefix": "cloudflare-dns",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "not-started",
@@ -511,17 +418,12 @@
       "id": "cold-store-rehydrator",
       "kind": "worker",
       "owner": "data",
-      "paths": [
-        "pkgs/cold-store-reaper/worker/**"
-      ],
+      "paths": ["pkgs/cold-store-reaper/worker/**"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
       "depends_on": [],
-      "uses_shared": [
-        "ci.worker-release",
-        "pkgs.cf-wrangler"
-      ],
+      "uses_shared": ["ci.worker-release", "pkgs.cf-wrangler"],
       "lockfiles": [],
       "tooling": [
         ".github/workflows/cold-store-rehydrator-deploy.yml",
@@ -557,9 +459,7 @@
       },
       "tags": {
         "prefix": "cold-store-rehydrator",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "wrapper",
@@ -585,20 +485,14 @@
       "id": "d1-gateway",
       "kind": "worker",
       "owner": "data",
-      "paths": [
-        "pkgs/d1-gateway/**"
-      ],
+      "paths": ["pkgs/d1-gateway/**"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
       "depends_on": [],
-      "uses_shared": [
-        "pkgs.cf-wrangler"
-      ],
+      "uses_shared": ["pkgs.cf-wrangler"],
       "lockfiles": [],
-      "tooling": [
-        ".github/workflows/d1-gateway-deploy.yml"
-      ],
+      "tooling": [".github/workflows/d1-gateway-deploy.yml"],
       "iac_inputs": [],
       "build": {
         "tool": "wrangler",
@@ -627,18 +521,14 @@
       },
       "tags": {
         "prefix": "d1-gateway",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "not-started",
         "issue": 28194,
         "exclusion_reason": null
       },
-      "workflows": [
-        ".github/workflows/d1-gateway-deploy.yml"
-      ],
+      "workflows": [".github/workflows/d1-gateway-deploy.yml"],
       "services_nix_target": null,
       "live_resources": [
         {
@@ -652,18 +542,12 @@
       "id": "decision-events",
       "kind": "worker",
       "owner": "pm-stack",
-      "paths": [
-        "pm-stack/decision-events-worker/**"
-      ],
+      "paths": ["pm-stack/decision-events-worker/**"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
-      "depends_on": [
-        "d1-gateway"
-      ],
-      "uses_shared": [
-        "pkgs.cf-wrangler"
-      ],
+      "depends_on": ["d1-gateway"],
+      "uses_shared": ["pkgs.cf-wrangler"],
       "lockfiles": [],
       "tooling": [
         ".github/workflows/decision-events-worker-deploy.yml",
@@ -697,9 +581,7 @@
       },
       "tags": {
         "prefix": "decision-events",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "not-started",
@@ -723,20 +605,14 @@
       "id": "deploy-py",
       "kind": "pkg",
       "owner": "infra",
-      "paths": [
-        "pkgs/deploy/**"
-      ],
+      "paths": ["pkgs/deploy/**"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
       "depends_on": [],
-      "uses_shared": [
-        "nix.flake"
-      ],
+      "uses_shared": ["nix.flake"],
       "lockfiles": [],
-      "tooling": [
-        ".github/workflows/deploy-flake-checks.yml"
-      ],
+      "tooling": [".github/workflows/deploy-flake-checks.yml"],
       "iac_inputs": [],
       "build": {
         "tool": "nix",
@@ -765,18 +641,14 @@
       },
       "tags": {
         "prefix": "deploy-py",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "not-started",
         "issue": null,
         "exclusion_reason": null
       },
-      "workflows": [
-        ".github/workflows/deploy-flake-checks.yml"
-      ],
+      "workflows": [".github/workflows/deploy-flake-checks.yml"],
       "services_nix_target": null,
       "live_resources": []
     },
@@ -784,20 +656,14 @@
       "id": "desktop-commander",
       "kind": "worker",
       "owner": "fleet",
-      "paths": [
-        "pkgs/desktop-commander/**"
-      ],
+      "paths": ["pkgs/desktop-commander/**"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
       "depends_on": [],
-      "uses_shared": [
-        "pkgs.cf-wrangler"
-      ],
+      "uses_shared": ["pkgs.cf-wrangler"],
       "lockfiles": [],
-      "tooling": [
-        ".github/workflows/desktop-commander-auto-release.yml"
-      ],
+      "tooling": [".github/workflows/desktop-commander-auto-release.yml"],
       "iac_inputs": [],
       "build": {
         "tool": "wrangler",
@@ -826,18 +692,14 @@
       },
       "tags": {
         "prefix": "desktop-commander",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "not-started",
         "issue": 28194,
         "exclusion_reason": null
       },
-      "workflows": [
-        ".github/workflows/desktop-commander-auto-release.yml"
-      ],
+      "workflows": [".github/workflows/desktop-commander-auto-release.yml"],
       "services_nix_target": null,
       "live_resources": [
         {
@@ -851,21 +713,14 @@
       "id": "developing-today-backup",
       "kind": "worker",
       "owner": "data",
-      "paths": [
-        "infra/github-backup/worker/**"
-      ],
+      "paths": ["infra/github-backup/worker/**"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
       "depends_on": [],
-      "uses_shared": [
-        "ci.worker-release",
-        "pkgs.cf-wrangler"
-      ],
+      "uses_shared": ["ci.worker-release", "pkgs.cf-wrangler"],
       "lockfiles": [],
-      "tooling": [
-        ".github/workflows/developing-today-backup-deploy.yml"
-      ],
+      "tooling": [".github/workflows/developing-today-backup-deploy.yml"],
       "iac_inputs": [],
       "build": {
         "tool": "wrangler",
@@ -894,18 +749,14 @@
       },
       "tags": {
         "prefix": "developing-today-backup",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "wrapper",
         "issue": 28193,
         "exclusion_reason": null
       },
-      "workflows": [
-        ".github/workflows/developing-today-backup-deploy.yml"
-      ],
+      "workflows": [".github/workflows/developing-today-backup-deploy.yml"],
       "services_nix_target": "developing-today-backup",
       "live_resources": [
         {
@@ -919,23 +770,14 @@
       "id": "drive-door",
       "kind": "worker",
       "owner": "fleet",
-      "paths": [
-        "pkgs/fleet/drive-door/**"
-      ],
+      "paths": ["pkgs/fleet/drive-door/**"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
       "depends_on": [],
-      "uses_shared": [
-        "ci.worker-release",
-        "pkgs.cf-wrangler"
-      ],
-      "lockfiles": [
-        "pkgs/fleet/drive-door/bun.lock"
-      ],
-      "tooling": [
-        ".github/workflows/drive-door-deploy.yml"
-      ],
+      "uses_shared": ["ci.worker-release", "pkgs.cf-wrangler"],
+      "lockfiles": ["pkgs/fleet/drive-door/bun.lock"],
+      "tooling": [".github/workflows/drive-door-deploy.yml"],
       "iac_inputs": [],
       "build": {
         "tool": "wrangler",
@@ -964,18 +806,14 @@
       },
       "tags": {
         "prefix": "drive-door",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "wrapper",
         "issue": 28193,
         "exclusion_reason": null
       },
-      "workflows": [
-        ".github/workflows/drive-door-deploy.yml"
-      ],
+      "workflows": [".github/workflows/drive-door-deploy.yml"],
       "services_nix_target": null,
       "live_resources": [
         {
@@ -989,12 +827,7 @@
       "id": "fleet",
       "kind": "binary",
       "owner": "fleet",
-      "paths": [
-        "pkgs/fleet/**",
-        "scripts/muse/publish-fleet.sh",
-        "scripts/muse/bootstrap.sh",
-        "pkgs/fleet-config/**"
-      ],
+      "paths": ["pkgs/fleet/**", "scripts/muse/publish-fleet.sh", "scripts/muse/bootstrap.sh", "pkgs/fleet-config/**"],
       "excludes": [
         "pkgs/fleet/hosted-worker/**",
         "pkgs/fleet/conductor-hosted/**",
@@ -1004,17 +837,9 @@
       "keep_ignored": [],
       "mirror_files": [],
       "depends_on": [],
-      "uses_shared": [
-        "toolchain.rust",
-        "nix.flake",
-        "atlas-search.crates"
-      ],
-      "lockfiles": [
-        "pkgs/fleet/Cargo.lock"
-      ],
-      "tooling": [
-        ".github/workflows/fleet-static-release.yml"
-      ],
+      "uses_shared": ["toolchain.rust", "nix.flake", "atlas-search.crates"],
+      "lockfiles": ["pkgs/fleet/Cargo.lock"],
+      "tooling": [".github/workflows/fleet-static-release.yml"],
       "iac_inputs": [],
       "build": {
         "tool": "nix",
@@ -1043,19 +868,14 @@
       },
       "tags": {
         "prefix": "fleet",
-        "legacy_ignore": [
-          "fleet-static-*",
-          "v1.*"
-        ]
+        "legacy_ignore": ["fleet-static-*", "v1.*"]
       },
       "migration": {
         "status": "not-started",
         "issue": 28192,
         "exclusion_reason": null
       },
-      "workflows": [
-        ".github/workflows/fleet-static-release.yml"
-      ],
+      "workflows": [".github/workflows/fleet-static-release.yml"],
       "services_nix_target": null,
       "live_resources": []
     },
@@ -1063,23 +883,14 @@
       "id": "fleet-conductor-hosted",
       "kind": "worker",
       "owner": "fleet",
-      "paths": [
-        "pkgs/fleet/conductor-hosted/**"
-      ],
+      "paths": ["pkgs/fleet/conductor-hosted/**"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
       "depends_on": [],
-      "uses_shared": [
-        "ci.worker-release",
-        "pkgs.cf-wrangler"
-      ],
-      "lockfiles": [
-        "pkgs/fleet/conductor-hosted/bun.lock"
-      ],
-      "tooling": [
-        ".github/workflows/fleet-conductor-hosted-deploy.yml"
-      ],
+      "uses_shared": ["ci.worker-release", "pkgs.cf-wrangler"],
+      "lockfiles": ["pkgs/fleet/conductor-hosted/bun.lock"],
+      "tooling": [".github/workflows/fleet-conductor-hosted-deploy.yml"],
       "iac_inputs": [],
       "build": {
         "tool": "wrangler",
@@ -1108,18 +919,14 @@
       },
       "tags": {
         "prefix": "fleet-conductor-hosted",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "wrapper",
         "issue": 28193,
         "exclusion_reason": null
       },
-      "workflows": [
-        ".github/workflows/fleet-conductor-hosted-deploy.yml"
-      ],
+      "workflows": [".github/workflows/fleet-conductor-hosted-deploy.yml"],
       "services_nix_target": null,
       "live_resources": [
         {
@@ -1133,21 +940,14 @@
       "id": "fleet-git-rehost",
       "kind": "worker",
       "owner": "data",
-      "paths": [
-        "infra/github-backup/rehost/worker/**"
-      ],
+      "paths": ["infra/github-backup/rehost/worker/**"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
       "depends_on": [],
-      "uses_shared": [
-        "ci.worker-release",
-        "pkgs.cf-wrangler"
-      ],
+      "uses_shared": ["ci.worker-release", "pkgs.cf-wrangler"],
       "lockfiles": [],
-      "tooling": [
-        ".github/workflows/fleet-git-rehost-deploy.yml"
-      ],
+      "tooling": [".github/workflows/fleet-git-rehost-deploy.yml"],
       "iac_inputs": [],
       "build": {
         "tool": "wrangler",
@@ -1176,18 +976,14 @@
       },
       "tags": {
         "prefix": "fleet-git-rehost",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "wrapper",
         "issue": 28193,
         "exclusion_reason": null
       },
-      "workflows": [
-        ".github/workflows/fleet-git-rehost-deploy.yml"
-      ],
+      "workflows": [".github/workflows/fleet-git-rehost-deploy.yml"],
       "services_nix_target": null,
       "live_resources": [
         {
@@ -1201,25 +997,14 @@
       "id": "fleet-hosted",
       "kind": "worker",
       "owner": "fleet",
-      "paths": [
-        "pkgs/fleet/hosted-worker/**"
-      ],
+      "paths": ["pkgs/fleet/hosted-worker/**"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
-      "depends_on": [
-        "fleet"
-      ],
-      "uses_shared": [
-        "ci.worker-release",
-        "pkgs.cf-wrangler"
-      ],
-      "lockfiles": [
-        "pkgs/fleet/hosted-worker/package-lock.json"
-      ],
-      "tooling": [
-        ".github/workflows/fleet-hosted-deploy.yml"
-      ],
+      "depends_on": ["fleet"],
+      "uses_shared": ["ci.worker-release", "pkgs.cf-wrangler"],
+      "lockfiles": ["pkgs/fleet/hosted-worker/package-lock.json"],
+      "tooling": [".github/workflows/fleet-hosted-deploy.yml"],
       "iac_inputs": [],
       "build": {
         "tool": "wrangler",
@@ -1248,18 +1033,14 @@
       },
       "tags": {
         "prefix": "fleet-hosted",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "wrapper",
         "issue": 28193,
         "exclusion_reason": null
       },
-      "workflows": [
-        ".github/workflows/fleet-hosted-deploy.yml"
-      ],
+      "workflows": [".github/workflows/fleet-hosted-deploy.yml"],
       "services_nix_target": null,
       "live_resources": [
         {
@@ -1273,20 +1054,14 @@
       "id": "generic-containers",
       "kind": "container",
       "owner": "infra",
-      "paths": [
-        "pkgs/generic-containers/**"
-      ],
+      "paths": ["pkgs/generic-containers/**"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
       "depends_on": [],
-      "uses_shared": [
-        "nix.flake"
-      ],
+      "uses_shared": ["nix.flake"],
       "lockfiles": [],
-      "tooling": [
-        ".github/workflows/container-images.yml"
-      ],
+      "tooling": [".github/workflows/container-images.yml"],
       "iac_inputs": [],
       "build": {
         "tool": "docker",
@@ -1315,18 +1090,14 @@
       },
       "tags": {
         "prefix": "generic-containers",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "not-started",
         "issue": 28192,
         "exclusion_reason": null
       },
-      "workflows": [
-        ".github/workflows/container-images.yml"
-      ],
+      "workflows": [".github/workflows/container-images.yml"],
       "services_nix_target": null,
       "live_resources": []
     },
@@ -1334,23 +1105,14 @@
       "id": "github-ci",
       "kind": "worker",
       "owner": "fleet",
-      "paths": [
-        "pkgs/github-ci/worker/**"
-      ],
+      "paths": ["pkgs/github-ci/worker/**"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
-      "depends_on": [
-        "d1-gateway"
-      ],
-      "uses_shared": [
-        "ci.worker-release",
-        "pkgs.cf-wrangler"
-      ],
+      "depends_on": ["d1-gateway"],
+      "uses_shared": ["ci.worker-release", "pkgs.cf-wrangler"],
       "lockfiles": [],
-      "tooling": [
-        ".github/workflows/github-ci-worker-deploy.yml"
-      ],
+      "tooling": [".github/workflows/github-ci-worker-deploy.yml"],
       "iac_inputs": [],
       "build": {
         "tool": "wrangler",
@@ -1379,18 +1141,14 @@
       },
       "tags": {
         "prefix": "github-ci",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "wrapper",
         "issue": 28193,
         "exclusion_reason": null
       },
-      "workflows": [
-        ".github/workflows/github-ci-worker-deploy.yml"
-      ],
+      "workflows": [".github/workflows/github-ci-worker-deploy.yml"],
       "services_nix_target": null,
       "live_resources": [
         {
@@ -1404,23 +1162,14 @@
       "id": "id-explorer",
       "kind": "worker",
       "owner": "id",
-      "paths": [
-        "pkgs/id-explorer/**"
-      ],
+      "paths": ["pkgs/id-explorer/**"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
-      "depends_on": [
-        "id-shells"
-      ],
-      "uses_shared": [
-        "id.core",
-        "pkgs.cf-wrangler"
-      ],
+      "depends_on": ["id-shells"],
+      "uses_shared": ["id.core", "pkgs.cf-wrangler"],
       "lockfiles": [],
-      "tooling": [
-        ".github/workflows/id-explorer-deploy.yml"
-      ],
+      "tooling": [".github/workflows/id-explorer-deploy.yml"],
       "iac_inputs": [],
       "build": {
         "tool": "wrangler",
@@ -1449,18 +1198,14 @@
       },
       "tags": {
         "prefix": "id-explorer",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "not-started",
         "issue": 28194,
         "exclusion_reason": null
       },
-      "workflows": [
-        ".github/workflows/id-explorer-deploy.yml"
-      ],
+      "workflows": [".github/workflows/id-explorer-deploy.yml"],
       "services_nix_target": null,
       "live_resources": [
         {
@@ -1474,21 +1219,14 @@
       "id": "id-launchpad",
       "kind": "android",
       "owner": "id",
-      "paths": [
-        "pkgs/id/android/launchpad/**"
-      ],
+      "paths": ["pkgs/id/android/launchpad/**"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
       "depends_on": [],
-      "uses_shared": [
-        "id.core",
-        "nix.flake"
-      ],
+      "uses_shared": ["id.core", "nix.flake"],
       "lockfiles": [],
-      "tooling": [
-        ".github/workflows/id-launchpad-android-tests.yml"
-      ],
+      "tooling": [".github/workflows/id-launchpad-android-tests.yml"],
       "iac_inputs": [],
       "build": {
         "tool": "gradle",
@@ -1517,20 +1255,14 @@
       },
       "tags": {
         "prefix": "id-launchpad",
-        "legacy_ignore": [
-          "id-launchpad-v*",
-          "id-launchpad-android",
-          "v1.*"
-        ]
+        "legacy_ignore": ["id-launchpad-v*", "id-launchpad-android", "v1.*"]
       },
       "migration": {
         "status": "not-started",
         "issue": 28192,
         "exclusion_reason": null
       },
-      "workflows": [
-        ".github/workflows/id-launchpad-android-tests.yml"
-      ],
+      "workflows": [".github/workflows/id-launchpad-android-tests.yml"],
       "services_nix_target": null,
       "live_resources": []
     },
@@ -1538,23 +1270,14 @@
       "id": "id-launchpad-worker",
       "kind": "worker",
       "owner": "id",
-      "paths": [
-        "pkgs/id-explorer/wrangler.jsonc"
-      ],
+      "paths": ["pkgs/id-explorer/wrangler.jsonc"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
-      "depends_on": [
-        "id-explorer"
-      ],
-      "uses_shared": [
-        "id.core",
-        "pkgs.cf-wrangler"
-      ],
+      "depends_on": ["id-explorer"],
+      "uses_shared": ["id.core", "pkgs.cf-wrangler"],
       "lockfiles": [],
-      "tooling": [
-        ".github/workflows/id-explorer-deploy.yml"
-      ],
+      "tooling": [".github/workflows/id-explorer-deploy.yml"],
       "iac_inputs": [],
       "build": {
         "tool": "wrangler",
@@ -1583,18 +1306,14 @@
       },
       "tags": {
         "prefix": "id-launchpad-worker",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "not-started",
         "issue": 28194,
         "exclusion_reason": null
       },
-      "workflows": [
-        ".github/workflows/id-explorer-deploy.yml"
-      ],
+      "workflows": [".github/workflows/id-explorer-deploy.yml"],
       "services_nix_target": null,
       "live_resources": [
         {
@@ -1608,21 +1327,14 @@
       "id": "id-mail",
       "kind": "worker",
       "owner": "id",
-      "paths": [
-        "nixos/services/id-mail/worker/**"
-      ],
+      "paths": ["nixos/services/id-mail/worker/**"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
       "depends_on": [],
-      "uses_shared": [
-        "pkgs.cf-wrangler"
-      ],
+      "uses_shared": ["pkgs.cf-wrangler"],
       "lockfiles": [],
-      "tooling": [
-        ".github/workflows/id-mail-worker-publish.yml",
-        ".github/workflows/id-mail-worker-promote.yml"
-      ],
+      "tooling": [".github/workflows/id-mail-worker-publish.yml", ".github/workflows/id-mail-worker-promote.yml"],
       "iac_inputs": [],
       "build": {
         "tool": "wrangler",
@@ -1651,19 +1363,14 @@
       },
       "tags": {
         "prefix": "id-mail",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "not-started",
         "issue": 28195,
         "exclusion_reason": null
       },
-      "workflows": [
-        ".github/workflows/id-mail-worker-publish.yml",
-        ".github/workflows/id-mail-worker-promote.yml"
-      ],
+      "workflows": [".github/workflows/id-mail-worker-publish.yml", ".github/workflows/id-mail-worker-promote.yml"],
       "services_nix_target": "id-mail",
       "live_resources": [
         {
@@ -1677,9 +1384,7 @@
       "id": "id-shells",
       "kind": "binary",
       "owner": "id",
-      "paths": [
-        "pkgs/id/**"
-      ],
+      "paths": ["pkgs/id/**"],
       "excludes": [
         "pkgs/id/android/launchpad/**",
         "pkgs/id/hosted-worker/**",
@@ -1689,13 +1394,8 @@
       "keep_ignored": [],
       "mirror_files": [],
       "depends_on": [],
-      "uses_shared": [
-        "toolchain.rust",
-        "nix.flake"
-      ],
-      "lockfiles": [
-        "pkgs/id/Cargo.lock"
-      ],
+      "uses_shared": ["toolchain.rust", "nix.flake"],
+      "lockfiles": ["pkgs/id/Cargo.lock"],
       "tooling": [
         ".github/workflows/id-shell-release.yml",
         ".github/scripts/id-shell-release.sh",
@@ -1729,19 +1429,14 @@
       },
       "tags": {
         "prefix": "id-shells",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "not-started",
         "issue": 28192,
         "exclusion_reason": null
       },
-      "workflows": [
-        ".github/workflows/id-shell-release.yml",
-        ".github/workflows/id-android-tap-demo.yml"
-      ],
+      "workflows": [".github/workflows/id-shell-release.yml", ".github/workflows/id-android-tap-demo.yml"],
       "services_nix_target": null,
       "live_resources": []
     },
@@ -1763,18 +1458,13 @@
         "infra/fleet-paperwork/**",
         "infra/tigerbeetle/**"
       ],
-      "excludes": [
-        "infra/github-backup/worker/**",
-        "infra/github-backup/rehost/worker/**"
-      ],
+      "excludes": ["infra/github-backup/worker/**", "infra/github-backup/rehost/worker/**"],
       "keep_ignored": [],
       "mirror_files": [],
       "depends_on": [],
       "uses_shared": [],
       "lockfiles": [],
-      "tooling": [
-        ".github/workflows/github-backup-hosted-publisher.yml"
-      ],
+      "tooling": [".github/workflows/github-backup-hosted-publisher.yml"],
       "iac_inputs": [],
       "build": {
         "tool": "systemd-install",
@@ -1803,18 +1493,14 @@
       },
       "tags": {
         "prefix": "infra-systemd-sets",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "not-started",
         "issue": 28199,
         "exclusion_reason": null
       },
-      "workflows": [
-        ".github/workflows/github-backup-hosted-publisher.yml"
-      ],
+      "workflows": [".github/workflows/github-backup-hosted-publisher.yml"],
       "services_nix_target": null,
       "live_resources": []
     },
@@ -1822,18 +1508,12 @@
       "id": "iroh-dns-server",
       "kind": "laptop-service",
       "owner": "fleet",
-      "paths": [
-        "pkgs/deploy/services.nix"
-      ],
+      "paths": ["pkgs/deploy/services.nix"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
-      "depends_on": [
-        "deploy-py"
-      ],
-      "uses_shared": [
-        "nix.flake"
-      ],
+      "depends_on": ["deploy-py"],
+      "uses_shared": ["nix.flake"],
       "lockfiles": [],
       "tooling": [],
       "iac_inputs": [],
@@ -1864,9 +1544,7 @@
       },
       "tags": {
         "prefix": "iroh-dns-server",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "not-started",
@@ -1881,18 +1559,12 @@
       "id": "iroh-relay",
       "kind": "laptop-service",
       "owner": "fleet",
-      "paths": [
-        "pkgs/deploy/services.nix"
-      ],
+      "paths": ["pkgs/deploy/services.nix"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
-      "depends_on": [
-        "deploy-py"
-      ],
-      "uses_shared": [
-        "nix.flake"
-      ],
+      "depends_on": ["deploy-py"],
+      "uses_shared": ["nix.flake"],
       "lockfiles": [],
       "tooling": [],
       "iac_inputs": [],
@@ -1923,9 +1595,7 @@
       },
       "tags": {
         "prefix": "iroh-relay",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "not-started",
@@ -1940,21 +1610,14 @@
       "id": "lab-ops-hub",
       "kind": "worker",
       "owner": "lab",
-      "paths": [
-        "pkgs/lab-ops-hub/**"
-      ],
+      "paths": ["pkgs/lab-ops-hub/**"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
       "depends_on": [],
-      "uses_shared": [
-        "ci.worker-release",
-        "pkgs.cf-wrangler"
-      ],
+      "uses_shared": ["ci.worker-release", "pkgs.cf-wrangler"],
       "lockfiles": [],
-      "tooling": [
-        ".github/workflows/lab-ops-hub-deploy.yml"
-      ],
+      "tooling": [".github/workflows/lab-ops-hub-deploy.yml"],
       "iac_inputs": [],
       "build": {
         "tool": "wrangler",
@@ -1983,18 +1646,14 @@
       },
       "tags": {
         "prefix": "lab-ops-hub",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "wrapper",
         "issue": 28193,
         "exclusion_reason": null
       },
-      "workflows": [
-        ".github/workflows/lab-ops-hub-deploy.yml"
-      ],
+      "workflows": [".github/workflows/lab-ops-hub-deploy.yml"],
       "services_nix_target": "lab-ops-hub",
       "live_resources": [
         {
@@ -2008,16 +1667,12 @@
       "id": "laptop-agent",
       "kind": "laptop-service",
       "owner": "fleet",
-      "paths": [
-        "pkgs/laptop-agent/**"
-      ],
+      "paths": ["pkgs/laptop-agent/**"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
       "depends_on": [],
-      "uses_shared": [
-        "nix.flake"
-      ],
+      "uses_shared": ["nix.flake"],
       "lockfiles": [],
       "tooling": [],
       "iac_inputs": [],
@@ -2048,9 +1703,7 @@
       },
       "tags": {
         "prefix": "laptop-agent",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "not-started",
@@ -2065,23 +1718,13 @@
       "id": "mcpx",
       "kind": "binary",
       "owner": "mcpx",
-      "paths": [
-        "pkgs/mcpx/**"
-      ],
-      "excludes": [
-        "pkgs/mcpx/worker/**",
-        "pkgs/mcpx/docs/**",
-        "pkgs/mcpx/daemon/**"
-      ],
+      "paths": ["pkgs/mcpx/**"],
+      "excludes": ["pkgs/mcpx/worker/**", "pkgs/mcpx/docs/**", "pkgs/mcpx/daemon/**"],
       "keep_ignored": [],
       "mirror_files": [],
       "depends_on": [],
-      "uses_shared": [
-        "nix.flake"
-      ],
-      "lockfiles": [
-        "pkgs/mcpx/go.sum"
-      ],
+      "uses_shared": ["nix.flake"],
+      "lockfiles": ["pkgs/mcpx/go.sum"],
       "tooling": [
         ".github/workflows/mcpx-release.yml",
         ".github/workflows/goreleaser.yml",
@@ -2116,9 +1759,7 @@
       },
       "tags": {
         "prefix": "mcpx",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "not-started",
@@ -2137,20 +1778,14 @@
       "id": "mcpx-docs",
       "kind": "pages",
       "owner": "mcpx",
-      "paths": [
-        "pkgs/mcpx/docs/**"
-      ],
+      "paths": ["pkgs/mcpx/docs/**"],
       "excludes": [],
-      "keep_ignored": [
-        "pkgs/mcpx/docs/**/*.md"
-      ],
+      "keep_ignored": ["pkgs/mcpx/docs/**/*.md"],
       "mirror_files": [],
       "depends_on": [],
       "uses_shared": [],
       "lockfiles": [],
-      "tooling": [
-        ".github/workflows/mcpx-docs.yml"
-      ],
+      "tooling": [".github/workflows/mcpx-docs.yml"],
       "iac_inputs": [],
       "build": {
         "tool": "mdbook",
@@ -2179,18 +1814,14 @@
       },
       "tags": {
         "prefix": "mcpx-docs",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "not-started",
         "issue": null,
         "exclusion_reason": null
       },
-      "workflows": [
-        ".github/workflows/mcpx-docs.yml"
-      ],
+      "workflows": [".github/workflows/mcpx-docs.yml"],
       "services_nix_target": null,
       "live_resources": []
     },
@@ -2198,18 +1829,12 @@
       "id": "mcpx-laptop",
       "kind": "laptop-service",
       "owner": "mcpx",
-      "paths": [
-        "pkgs/mcpx/daemon/**"
-      ],
+      "paths": ["pkgs/mcpx/daemon/**"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
-      "depends_on": [
-        "mcpx"
-      ],
-      "uses_shared": [
-        "nix.flake"
-      ],
+      "depends_on": ["mcpx"],
+      "uses_shared": ["nix.flake"],
       "lockfiles": [],
       "tooling": [],
       "iac_inputs": [],
@@ -2240,9 +1865,7 @@
       },
       "tags": {
         "prefix": "mcpx-laptop",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "not-started",
@@ -2257,20 +1880,14 @@
       "id": "mcpx-worker",
       "kind": "worker",
       "owner": "mcpx",
-      "paths": [
-        "pkgs/mcpx/worker/**"
-      ],
+      "paths": ["pkgs/mcpx/worker/**"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
       "depends_on": [],
-      "uses_shared": [
-        "pkgs.cf-wrangler"
-      ],
+      "uses_shared": ["pkgs.cf-wrangler"],
       "lockfiles": [],
-      "tooling": [
-        ".github/workflows/mcpx-auto-release.yml"
-      ],
+      "tooling": [".github/workflows/mcpx-auto-release.yml"],
       "iac_inputs": [],
       "build": {
         "tool": "wrangler",
@@ -2299,18 +1916,14 @@
       },
       "tags": {
         "prefix": "mcpx-worker",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "not-started",
         "issue": 28194,
         "exclusion_reason": null
       },
-      "workflows": [
-        ".github/workflows/mcpx-auto-release.yml"
-      ],
+      "workflows": [".github/workflows/mcpx-auto-release.yml"],
       "services_nix_target": null,
       "live_resources": [
         {
@@ -2324,20 +1937,14 @@
       "id": "message-bridge",
       "kind": "worker",
       "owner": "fleet",
-      "paths": [
-        "pkgs/message-bridge/**"
-      ],
+      "paths": ["pkgs/message-bridge/**"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
       "depends_on": [],
-      "uses_shared": [
-        "pkgs.cf-wrangler"
-      ],
+      "uses_shared": ["pkgs.cf-wrangler"],
       "lockfiles": [],
-      "tooling": [
-        ".github/workflows/message-bridge-deploy.yml"
-      ],
+      "tooling": [".github/workflows/message-bridge-deploy.yml"],
       "iac_inputs": [],
       "build": {
         "tool": "wrangler",
@@ -2366,18 +1973,14 @@
       },
       "tags": {
         "prefix": "message-bridge",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "not-started",
         "issue": 28194,
         "exclusion_reason": null
       },
-      "workflows": [
-        ".github/workflows/message-bridge-deploy.yml"
-      ],
+      "workflows": [".github/workflows/message-bridge-deploy.yml"],
       "services_nix_target": "message-bridge",
       "live_resources": [
         {
@@ -2391,21 +1994,14 @@
       "id": "muse-agent-handoff",
       "kind": "worker",
       "owner": "fleet",
-      "paths": [
-        "scripts/muse/handoff/worker/**"
-      ],
+      "paths": ["scripts/muse/handoff/worker/**"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
       "depends_on": [],
-      "uses_shared": [
-        "pkgs.cf-wrangler"
-      ],
+      "uses_shared": ["pkgs.cf-wrangler"],
       "lockfiles": [],
-      "tooling": [
-        ".github/workflows/muse-handoff-upload.yml",
-        ".github/workflows/muse-handoff-promote.yml"
-      ],
+      "tooling": [".github/workflows/muse-handoff-upload.yml", ".github/workflows/muse-handoff-promote.yml"],
       "iac_inputs": [],
       "build": {
         "tool": "wrangler",
@@ -2434,19 +2030,14 @@
       },
       "tags": {
         "prefix": "muse-agent-handoff",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "not-started",
         "issue": 28194,
         "exclusion_reason": null
       },
-      "workflows": [
-        ".github/workflows/muse-handoff-upload.yml",
-        ".github/workflows/muse-handoff-promote.yml"
-      ],
+      "workflows": [".github/workflows/muse-handoff-upload.yml", ".github/workflows/muse-handoff-promote.yml"],
       "services_nix_target": null,
       "live_resources": [
         {
@@ -2460,21 +2051,12 @@
       "id": "nixos-amd",
       "kind": "systemd-set",
       "owner": "infra",
-      "paths": [
-        "nixos/**",
-        "home/**",
-        "home-manager-users.nix",
-        "nixos-users.nix"
-      ],
-      "excludes": [
-        "nixos/services/id-mail/worker/**"
-      ],
+      "paths": ["nixos/**", "home/**", "home-manager-users.nix", "nixos-users.nix"],
+      "excludes": ["nixos/services/id-mail/worker/**"],
       "keep_ignored": [],
       "mirror_files": [],
       "depends_on": [],
-      "uses_shared": [
-        "nix.flake"
-      ],
+      "uses_shared": ["nix.flake"],
       "lockfiles": [],
       "tooling": [],
       "iac_inputs": [],
@@ -2505,9 +2087,7 @@
       },
       "tags": {
         "prefix": "nixos-amd",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "not-started",
@@ -2522,21 +2102,14 @@
       "id": "pkarr",
       "kind": "worker",
       "owner": "id",
-      "paths": [
-        "pkgs/pkarr-worker/**"
-      ],
+      "paths": ["pkgs/pkarr-worker/**"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
       "depends_on": [],
-      "uses_shared": [
-        "pkgs.cf-wrangler"
-      ],
+      "uses_shared": ["pkgs.cf-wrangler"],
       "lockfiles": [],
-      "tooling": [
-        ".github/workflows/pkarr-worker-auto-release.yml",
-        ".github/workflows/pkarr-worker-deploy.yml"
-      ],
+      "tooling": [".github/workflows/pkarr-worker-auto-release.yml", ".github/workflows/pkarr-worker-deploy.yml"],
       "iac_inputs": [],
       "build": {
         "tool": "wrangler",
@@ -2565,19 +2138,14 @@
       },
       "tags": {
         "prefix": "pkarr",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "not-started",
         "issue": 28194,
         "exclusion_reason": null
       },
-      "workflows": [
-        ".github/workflows/pkarr-worker-auto-release.yml",
-        ".github/workflows/pkarr-worker-deploy.yml"
-      ],
+      "workflows": [".github/workflows/pkarr-worker-auto-release.yml", ".github/workflows/pkarr-worker-deploy.yml"],
       "services_nix_target": "pkarr",
       "live_resources": [
         {
@@ -2591,17 +2159,12 @@
       "id": "pm-aggregator",
       "kind": "laptop-service",
       "owner": "pm-stack",
-      "paths": [
-        "pm-stack/aggregator/**",
-        "pkgs/pm-aggregator/**"
-      ],
+      "paths": ["pm-stack/aggregator/**", "pkgs/pm-aggregator/**"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
       "depends_on": [],
-      "uses_shared": [
-        "nix.flake"
-      ],
+      "uses_shared": ["nix.flake"],
       "lockfiles": [],
       "tooling": [],
       "iac_inputs": [],
@@ -2632,9 +2195,7 @@
       },
       "tags": {
         "prefix": "pm-aggregator",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "not-started",
@@ -2649,18 +2210,14 @@
       "id": "pm-cloudflare",
       "kind": "iac",
       "owner": "pm-stack",
-      "paths": [
-        "infra/pm-cloudflare/**"
-      ],
+      "paths": ["infra/pm-cloudflare/**"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
       "depends_on": [],
       "uses_shared": [],
       "lockfiles": [],
-      "tooling": [
-        ".github/workflows/pm-cloudflare-config.yml"
-      ],
+      "tooling": [".github/workflows/pm-cloudflare-config.yml"],
       "iac_inputs": [],
       "build": {
         "tool": "python-reconciler",
@@ -2689,18 +2246,14 @@
       },
       "tags": {
         "prefix": "pm-cloudflare",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "not-started",
         "issue": 28198,
         "exclusion_reason": null
       },
-      "workflows": [
-        ".github/workflows/pm-cloudflare-config.yml"
-      ],
+      "workflows": [".github/workflows/pm-cloudflare-config.yml"],
       "services_nix_target": null,
       "live_resources": []
     },
@@ -2708,19 +2261,14 @@
       "id": "pm-console-android",
       "kind": "android",
       "owner": "pm-stack",
-      "paths": [
-        "pm-stack/console/android/**"
-      ],
+      "paths": ["pm-stack/console/android/**"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
       "depends_on": [],
       "uses_shared": [],
       "lockfiles": [],
-      "tooling": [
-        ".github/workflows/pm-console-android.yml",
-        ".github/workflows/pm-console-android-offline.yml"
-      ],
+      "tooling": [".github/workflows/pm-console-android.yml", ".github/workflows/pm-console-android-offline.yml"],
       "iac_inputs": [],
       "build": {
         "tool": "gradle",
@@ -2749,21 +2297,14 @@
       },
       "tags": {
         "prefix": "pm-console-android",
-        "legacy_ignore": [
-          "pm-console-android-v*",
-          "pm-console-android",
-          "v1.*"
-        ]
+        "legacy_ignore": ["pm-console-android-v*", "pm-console-android", "v1.*"]
       },
       "migration": {
         "status": "not-started",
         "issue": 28192,
         "exclusion_reason": null
       },
-      "workflows": [
-        ".github/workflows/pm-console-android.yml",
-        ".github/workflows/pm-console-android-offline.yml"
-      ],
+      "workflows": [".github/workflows/pm-console-android.yml", ".github/workflows/pm-console-android-offline.yml"],
       "services_nix_target": null,
       "live_resources": []
     },
@@ -2771,29 +2312,14 @@
       "id": "pm-console-edge",
       "kind": "worker",
       "owner": "pm-stack",
-      "paths": [
-        "pm-stack/console/**"
-      ],
-      "excludes": [
-        "pm-stack/console/android/**",
-        "pm-stack/console/edge/init/**"
-      ],
+      "paths": ["pm-stack/console/**"],
+      "excludes": ["pm-stack/console/android/**", "pm-stack/console/edge/init/**"],
       "keep_ignored": [],
       "mirror_files": [],
-      "depends_on": [
-        "pm-service",
-        "message-bridge",
-        "pm-cloudflare"
-      ],
-      "uses_shared": [
-        "pm-stack.shared-schema",
-        "pkgs.cf-wrangler"
-      ],
+      "depends_on": ["pm-service", "message-bridge", "pm-cloudflare"],
+      "uses_shared": ["pm-stack.shared-schema", "pkgs.cf-wrangler"],
       "lockfiles": [],
-      "tooling": [
-        ".github/workflows/pm-console-edge-deploy.yml",
-        ".github/workflows/pm-console-edge-cf-release.yml"
-      ],
+      "tooling": [".github/workflows/pm-console-edge-deploy.yml", ".github/workflows/pm-console-edge-cf-release.yml"],
       "iac_inputs": [],
       "build": {
         "tool": "wrangler",
@@ -2822,19 +2348,14 @@
       },
       "tags": {
         "prefix": "pm-console-edge",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "not-started",
         "issue": 28194,
         "exclusion_reason": null
       },
-      "workflows": [
-        ".github/workflows/pm-console-edge-deploy.yml",
-        ".github/workflows/pm-console-edge-cf-release.yml"
-      ],
+      "workflows": [".github/workflows/pm-console-edge-deploy.yml", ".github/workflows/pm-console-edge-cf-release.yml"],
       "services_nix_target": null,
       "live_resources": [
         {
@@ -2848,23 +2369,14 @@
       "id": "pm-dispatch-hosted",
       "kind": "worker",
       "owner": "pm-stack",
-      "paths": [
-        "pm-stack/dispatch-hosted/**"
-      ],
+      "paths": ["pm-stack/dispatch-hosted/**"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
       "depends_on": [],
-      "uses_shared": [
-        "ci.worker-release",
-        "pkgs.cf-wrangler"
-      ],
-      "lockfiles": [
-        "pm-stack/dispatch-hosted/bun.lock"
-      ],
-      "tooling": [
-        ".github/workflows/pm-dispatch-hosted-deploy.yml"
-      ],
+      "uses_shared": ["ci.worker-release", "pkgs.cf-wrangler"],
+      "lockfiles": ["pm-stack/dispatch-hosted/bun.lock"],
+      "tooling": [".github/workflows/pm-dispatch-hosted-deploy.yml"],
       "iac_inputs": [],
       "build": {
         "tool": "wrangler",
@@ -2893,18 +2405,14 @@
       },
       "tags": {
         "prefix": "pm-dispatch-hosted",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "wrapper",
         "issue": 28193,
         "exclusion_reason": null
       },
-      "workflows": [
-        ".github/workflows/pm-dispatch-hosted-deploy.yml"
-      ],
+      "workflows": [".github/workflows/pm-dispatch-hosted-deploy.yml"],
       "services_nix_target": null,
       "live_resources": [
         {
@@ -2918,21 +2426,14 @@
       "id": "pm-notify",
       "kind": "worker",
       "owner": "pm-stack",
-      "paths": [
-        "pm-stack/notify-relay/**"
-      ],
+      "paths": ["pm-stack/notify-relay/**"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
       "depends_on": [],
-      "uses_shared": [
-        "ci.worker-release",
-        "pkgs.cf-wrangler"
-      ],
+      "uses_shared": ["ci.worker-release", "pkgs.cf-wrangler"],
       "lockfiles": [],
-      "tooling": [
-        ".github/workflows/pm-notify-deploy.yml"
-      ],
+      "tooling": [".github/workflows/pm-notify-deploy.yml"],
       "iac_inputs": [],
       "build": {
         "tool": "wrangler",
@@ -2961,18 +2462,14 @@
       },
       "tags": {
         "prefix": "pm-notify",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "wrapper",
         "issue": 28193,
         "exclusion_reason": null
       },
-      "workflows": [
-        ".github/workflows/pm-notify-deploy.yml"
-      ],
+      "workflows": [".github/workflows/pm-notify-deploy.yml"],
       "services_nix_target": null,
       "live_resources": [
         {
@@ -2986,17 +2483,12 @@
       "id": "pm-projector",
       "kind": "laptop-service",
       "owner": "pm-stack",
-      "paths": [
-        "pm-stack/projector/**",
-        "pkgs/pm-projector/**"
-      ],
+      "paths": ["pm-stack/projector/**", "pkgs/pm-projector/**"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
       "depends_on": [],
-      "uses_shared": [
-        "nix.flake"
-      ],
+      "uses_shared": ["nix.flake"],
       "lockfiles": [],
       "tooling": [],
       "iac_inputs": [],
@@ -3027,9 +2519,7 @@
       },
       "tags": {
         "prefix": "pm-projector",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "not-started",
@@ -3044,21 +2534,14 @@
       "id": "pm-service",
       "kind": "worker",
       "owner": "pm-stack",
-      "paths": [
-        "pm-stack/pm-service/**"
-      ],
+      "paths": ["pm-stack/pm-service/**"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
       "depends_on": [],
-      "uses_shared": [
-        "pm-stack.shared-schema",
-        "pkgs.cf-wrangler"
-      ],
+      "uses_shared": ["pm-stack.shared-schema", "pkgs.cf-wrangler"],
       "lockfiles": [],
-      "tooling": [
-        ".github/workflows/pm-service-deploy.yml"
-      ],
+      "tooling": [".github/workflows/pm-service-deploy.yml"],
       "iac_inputs": [],
       "build": {
         "tool": "wrangler",
@@ -3087,18 +2570,14 @@
       },
       "tags": {
         "prefix": "pm-service",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "not-started",
         "issue": 28194,
         "exclusion_reason": null
       },
-      "workflows": [
-        ".github/workflows/pm-service-deploy.yml"
-      ],
+      "workflows": [".github/workflows/pm-service-deploy.yml"],
       "services_nix_target": null,
       "live_resources": [
         {
@@ -3182,9 +2661,7 @@
       },
       "tags": {
         "prefix": "pm-stack-systemd-sets",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "not-started",
@@ -3199,16 +2676,12 @@
       "id": "pm-tunnel",
       "kind": "laptop-service",
       "owner": "pm-stack",
-      "paths": [
-        "pm-stack/deploy.sh"
-      ],
+      "paths": ["pm-stack/deploy.sh"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
       "depends_on": [],
-      "uses_shared": [
-        "nix.flake"
-      ],
+      "uses_shared": ["nix.flake"],
       "lockfiles": [],
       "tooling": [],
       "iac_inputs": [],
@@ -3239,9 +2712,7 @@
       },
       "tags": {
         "prefix": "pm-tunnel",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "not-started",
@@ -3256,9 +2727,7 @@
       "id": "porkbun-dns",
       "kind": "iac",
       "owner": "infra",
-      "paths": [
-        "infra/dns/**"
-      ],
+      "paths": ["infra/dns/**"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
@@ -3266,9 +2735,7 @@
       "uses_shared": [],
       "lockfiles": [],
       "tooling": [],
-      "iac_inputs": [
-        "infra/dns/main.tf"
-      ],
+      "iac_inputs": ["infra/dns/main.tf"],
       "build": {
         "tool": "tofu",
         "target": "infra/dns",
@@ -3296,9 +2763,7 @@
       },
       "tags": {
         "prefix": "porkbun-dns",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "not-started",
@@ -3313,18 +2778,12 @@
       "id": "queue-broker",
       "kind": "laptop-service",
       "owner": "fleet",
-      "paths": [
-        "pkgs/fleet/crates/fleet-queue/**"
-      ],
+      "paths": ["pkgs/fleet/crates/fleet-queue/**"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
-      "depends_on": [
-        "fleet"
-      ],
-      "uses_shared": [
-        "nix.flake"
-      ],
+      "depends_on": ["fleet"],
+      "uses_shared": ["nix.flake"],
       "lockfiles": [],
       "tooling": [],
       "iac_inputs": [],
@@ -3355,9 +2814,7 @@
       },
       "tags": {
         "prefix": "queue-broker",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "not-started",
@@ -3372,16 +2829,12 @@
       "id": "quota-recorder",
       "kind": "laptop-service",
       "owner": "fleet",
-      "paths": [
-        "pkgs/fleet/crates/fleet-config/**"
-      ],
+      "paths": ["pkgs/fleet/crates/fleet-config/**"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
       "depends_on": [],
-      "uses_shared": [
-        "nix.flake"
-      ],
+      "uses_shared": ["nix.flake"],
       "lockfiles": [],
       "tooling": [],
       "iac_inputs": [],
@@ -3412,9 +2865,7 @@
       },
       "tags": {
         "prefix": "quota-recorder",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "not-started",
@@ -3429,17 +2880,12 @@
       "id": "ready-for-agent",
       "kind": "laptop-service",
       "owner": "pm-stack",
-      "paths": [
-        "pm-stack/ready-for-agent/**",
-        "pkgs/ready-for-agent/**"
-      ],
+      "paths": ["pm-stack/ready-for-agent/**", "pkgs/ready-for-agent/**"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
       "depends_on": [],
-      "uses_shared": [
-        "nix.flake"
-      ],
+      "uses_shared": ["nix.flake"],
       "lockfiles": [],
       "tooling": [],
       "iac_inputs": [],
@@ -3470,9 +2916,7 @@
       },
       "tags": {
         "prefix": "ready-for-agent",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "not-started",
@@ -3487,9 +2931,7 @@
       "id": "repo-apps",
       "kind": "pkg",
       "owner": "apps",
-      "paths": [
-        "apps/**"
-      ],
+      "paths": ["apps/**"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
@@ -3525,9 +2967,7 @@
       },
       "tags": {
         "prefix": "repo-apps",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "not-started",
@@ -3542,9 +2982,7 @@
       "id": "repo-pkgs-misc",
       "kind": "pkg",
       "owner": "infra",
-      "paths": [
-        "pkgs/**"
-      ],
+      "paths": ["pkgs/**"],
       "excludes": [
         "pkgs/fleet/**",
         "pkgs/fleet-config/**",
@@ -3575,9 +3013,7 @@
       "keep_ignored": [],
       "mirror_files": [],
       "depends_on": [],
-      "uses_shared": [
-        "nix.flake"
-      ],
+      "uses_shared": ["nix.flake"],
       "lockfiles": [],
       "tooling": [],
       "iac_inputs": [],
@@ -3608,9 +3044,7 @@
       },
       "tags": {
         "prefix": "repo-pkgs-misc",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "not-started",
@@ -3625,18 +3059,12 @@
       "id": "route-proxy",
       "kind": "laptop-service",
       "owner": "fleet",
-      "paths": [
-        "pkgs/deploy/services.nix"
-      ],
+      "paths": ["pkgs/deploy/services.nix"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
-      "depends_on": [
-        "deploy-py"
-      ],
-      "uses_shared": [
-        "nix.flake"
-      ],
+      "depends_on": ["deploy-py"],
+      "uses_shared": ["nix.flake"],
       "lockfiles": [],
       "tooling": [],
       "iac_inputs": [],
@@ -3667,9 +3095,7 @@
       },
       "tags": {
         "prefix": "route-proxy",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "not-started",
@@ -3684,16 +3110,12 @@
       "id": "sandbox-drift-census",
       "kind": "laptop-service",
       "owner": "fleet",
-      "paths": [
-        "scripts/drift-census.py"
-      ],
+      "paths": ["scripts/drift-census.py"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
       "depends_on": [],
-      "uses_shared": [
-        "nix.flake"
-      ],
+      "uses_shared": ["nix.flake"],
       "lockfiles": [],
       "tooling": [],
       "iac_inputs": [],
@@ -3724,9 +3146,7 @@
       },
       "tags": {
         "prefix": "sandbox-drift-census",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "not-started",
@@ -3741,18 +3161,12 @@
       "id": "secrets-broker",
       "kind": "laptop-service",
       "owner": "fleet",
-      "paths": [
-        "pkgs/fleet/crates/fleet-secrets/**"
-      ],
+      "paths": ["pkgs/fleet/crates/fleet-secrets/**"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
-      "depends_on": [
-        "fleet"
-      ],
-      "uses_shared": [
-        "nix.flake"
-      ],
+      "depends_on": ["fleet"],
+      "uses_shared": ["nix.flake"],
       "lockfiles": [],
       "tooling": [],
       "iac_inputs": [],
@@ -3783,9 +3197,7 @@
       },
       "tags": {
         "prefix": "secrets-broker",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "not-started",
@@ -3800,18 +3212,12 @@
       "id": "session-proxy",
       "kind": "laptop-service",
       "owner": "fleet",
-      "paths": [
-        "pkgs/fleet/crates/fleet-proxy/**"
-      ],
+      "paths": ["pkgs/fleet/crates/fleet-proxy/**"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
-      "depends_on": [
-        "fleet"
-      ],
-      "uses_shared": [
-        "nix.flake"
-      ],
+      "depends_on": ["fleet"],
+      "uses_shared": ["nix.flake"],
       "lockfiles": [],
       "tooling": [],
       "iac_inputs": [],
@@ -3842,9 +3248,7 @@
       },
       "tags": {
         "prefix": "session-proxy",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "not-started",
@@ -3859,21 +3263,14 @@
       "id": "voice-line",
       "kind": "worker",
       "owner": "pm-stack",
-      "paths": [
-        "pm-stack/voice-line-worker/**"
-      ],
+      "paths": ["pm-stack/voice-line-worker/**"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
       "depends_on": [],
-      "uses_shared": [
-        "pkgs.cf-wrangler"
-      ],
+      "uses_shared": ["pkgs.cf-wrangler"],
       "lockfiles": [],
-      "tooling": [
-        ".github/workflows/voice-line-worker-deploy.yml",
-        ".github/workflows/voice-line-worker-promote.yml"
-      ],
+      "tooling": [".github/workflows/voice-line-worker-deploy.yml", ".github/workflows/voice-line-worker-promote.yml"],
       "iac_inputs": [],
       "build": {
         "tool": "wrangler",
@@ -3902,9 +3299,7 @@
       },
       "tags": {
         "prefix": "voice-line",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "not-started",
@@ -3928,9 +3323,7 @@
       "id": "webhook-gateway",
       "kind": "record-only",
       "owner": "external",
-      "paths": [
-        "pkgs/external-workers/**"
-      ],
+      "paths": ["pkgs/external-workers/**"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
@@ -3966,9 +3359,7 @@
       },
       "tags": {
         "prefix": "webhook-gateway",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "external-source",
@@ -3989,9 +3380,7 @@
       "id": "webhook-gateway-sink",
       "kind": "record-only",
       "owner": "external",
-      "paths": [
-        "pkgs/external-workers/**"
-      ],
+      "paths": ["pkgs/external-workers/**"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
@@ -4027,9 +3416,7 @@
       },
       "tags": {
         "prefix": "webhook-gateway-sink",
-        "legacy_ignore": [
-          "v1.*"
-        ]
+        "legacy_ignore": ["v1.*"]
       },
       "migration": {
         "status": "external-source",
@@ -4051,71 +3438,48 @@
     {
       "id": "id-hosted-worker",
       "reason": "Local-only hosted data plane scaffold; not deployed.",
-      "paths": [
-        "pkgs/id/hosted-worker/**"
-      ],
+      "paths": ["pkgs/id/hosted-worker/**"],
       "review_by": "2027-03-01"
     },
     {
       "id": "id-roc-kit-room-poc",
       "reason": "Example wrangler project; not deployed.",
-      "paths": [
-        "pkgs/id/examples/roc-kit-live/room/**"
-      ],
+      "paths": ["pkgs/id/examples/roc-kit-live/room/**"],
       "review_by": "2027-03-01"
     },
     {
       "id": "id-worker-poc",
       "reason": "Proof of concept worker; not deployed.",
-      "paths": [
-        "pkgs/id/worker-poc/**"
-      ],
+      "paths": ["pkgs/id/worker-poc/**"],
       "review_by": "2027-03-01"
     },
     {
       "id": "pm-console-edge-init",
       "reason": "Initialization helper wrangler config; not a standalone deployed Worker.",
-      "paths": [
-        "pm-stack/console/edge/init/**"
-      ],
+      "paths": ["pm-stack/console/edge/init/**"],
       "review_by": "2027-03-01"
     },
     {
       "id": "private-laptop-bridge-smoke",
       "reason": "Smoke test fixture worker; not a production service.",
-      "paths": [
-        "pm-stack/private-laptop-bridge/**"
-      ],
+      "paths": ["pm-stack/private-laptop-bridge/**"],
       "review_by": "2027-03-01"
     },
     {
       "id": "talos-basement-cluster",
       "reason": "Manual Talos/basement cluster configs; outside Fleet release pipeline.",
-      "paths": [
-        "infra/cluster/**",
-        "infra/talos/**",
-        "infra/basement-cluster/**"
-      ],
+      "paths": ["infra/cluster/**", "infra/talos/**", "infra/basement-cluster/**"],
       "review_by": "2027-03-01"
     }
   ],
   "classified_paths": [
     {
-      "globs": [
-        ".github/**"
-      ],
+      "globs": [".github/**"],
       "class": "ci-only",
       "reason": "GitHub Actions workflows, scripts, and policy files not exclusively owned by a unit."
     },
     {
-      "globs": [
-        ".agents/**",
-        ".opencode/**",
-        ".jules/**",
-        ".lootbox/**",
-        ".zed/**",
-        ".devcontainer/**"
-      ],
+      "globs": [".agents/**", ".opencode/**", ".jules/**", ".lootbox/**", ".zed/**", ".devcontainer/**"],
       "class": "agent-config",
       "reason": "Agent rules, skills, editor, and devcontainer configuration."
     },
@@ -4134,9 +3498,7 @@
       "reason": "Documentation, research packages, and planning artifacts."
     },
     {
-      "globs": [
-        "scripts/**"
-      ],
+      "globs": ["scripts/**"],
       "class": "scripts",
       "reason": "Operator, maintenance, and verification scripts not claimed by a single deployable unit."
     },
@@ -4156,41 +3518,22 @@
       "reason": "Top-level helper binaries, encrypted secrets metadata, patches, and bootstrap scripts."
     },
     {
-      "globs": [
-        "infra/storage-classes.md"
-      ],
+      "globs": ["infra/storage-classes.md"],
       "class": "docs",
       "reason": "Infrastructure documentation."
     },
     {
-      "globs": [
-        "pm-stack/*.md",
-        "pm-stack/.env.example",
-        "pm-stack/.gitignore"
-      ],
+      "globs": ["pm-stack/*.md", "pm-stack/.env.example", "pm-stack/.gitignore"],
       "class": "docs",
       "reason": "PM stack top-level docs and examples."
     },
     {
-      "globs": [
-        "pm-stack/platform/*.test.ts"
-      ],
+      "globs": ["pm-stack/platform/*.test.ts"],
       "class": "tests",
       "reason": "Platform metadata schema tests (non-deployable)."
     },
     {
-      "globs": [
-        ".*",
-        "*",
-        "archive",
-        "documents",
-        "nixpkgs",
-        "packages",
-        "scratch",
-        "script",
-        "sources",
-        "src"
-      ],
+      "globs": [".*", "*", "archive", "documents", "nixpkgs", "packages", "scratch", "script", "sources", "src"],
       "class": "repo-root",
       "reason": "Root-level repository configuration, license, documentation, and Nix helper scripts."
     }

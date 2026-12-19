@@ -34,24 +34,48 @@ def _sample_registry(units: list[dict] | None = None) -> dict:
                 "kind": "binary",
                 "owner": "fleet",
                 "depends_on": [],
-                "destination": {"class": "github-release", "environment": "production", "serialize_key": "alpha/production"},
-                "migration": {"status": "not-started", "issue": 28192, "exclusion_reason": None},
+                "destination": {
+                    "class": "github-release",
+                    "environment": "production",
+                    "serialize_key": "alpha/production",
+                },
+                "migration": {
+                    "status": "not-started",
+                    "issue": 28192,
+                    "exclusion_reason": None,
+                },
             },
             {
                 "id": "beta",
                 "kind": "worker",
                 "owner": "pm-stack",
                 "depends_on": ["alpha"],
-                "destination": {"class": "cloudflare-worker", "environment": "production", "serialize_key": "beta/production"},
-                "migration": {"status": "wrapper", "issue": 28193, "exclusion_reason": None},
+                "destination": {
+                    "class": "cloudflare-worker",
+                    "environment": "production",
+                    "serialize_key": "beta/production",
+                },
+                "migration": {
+                    "status": "wrapper",
+                    "issue": 28193,
+                    "exclusion_reason": None,
+                },
             },
             {
                 "id": "gamma",
                 "kind": "record-only",
                 "owner": "external",
                 "depends_on": [],
-                "destination": {"class": "record-only", "environment": "production", "serialize_key": "gamma/production"},
-                "migration": {"status": "external-source", "issue": 28196, "exclusion_reason": None},
+                "destination": {
+                    "class": "record-only",
+                    "environment": "production",
+                    "serialize_key": "gamma/production",
+                },
+                "migration": {
+                    "status": "external-source",
+                    "issue": 28196,
+                    "exclusion_reason": None,
+                },
             },
         ]
     return {
@@ -73,7 +97,11 @@ def _valid_unit_record(unit: str = "alpha", **overrides) -> dict:
         "artifact_digest": VALID_DIGEST,
         "checks": [{"name": "build-test", "conclusion": "success"}],
         "outcome": "released",
-        "destination": {"type": "github-release", "env": "production", "ref": "alpha/v0.1.0"},
+        "destination": {
+            "type": "github-release",
+            "env": "production",
+            "ref": "alpha/v0.1.0",
+        },
         "live_verify": {"method": "github-release-digest", "agrees": True},
         "timings": {"queue_s": 5, "build_s": 10, "test_s": 4, "deploy_s": 3},
         "disagreements": [],
@@ -126,7 +154,9 @@ class ArgContractTests(unittest.TestCase):
         self.assertIn("extra.md", r.stderr)
 
     def test_out_and_check_mutually_exclusive(self) -> None:
-        r = _run_cli("--registry", str(REAL_REGISTRY), "--out", "a.md", "--check", "b.md")
+        r = _run_cli(
+            "--registry", str(REAL_REGISTRY), "--out", "a.md", "--check", "b.md"
+        )
         self.assertEqual(r.returncode, 2)
         self.assertIn("mutually exclusive", r.stderr)
 
@@ -143,11 +173,15 @@ class ArgContractTests(unittest.TestCase):
             r2 = _run_cli(f"--registry={REAL_REGISTRY}", f"--out={p2}")
             self.assertEqual(r1.returncode, 0, r1.stderr)
             self.assertEqual(r2.returncode, 0, r2.stderr)
-            self.assertEqual(p1.read_text(encoding="utf-8"), p2.read_text(encoding="utf-8"))
+            self.assertEqual(
+                p1.read_text(encoding="utf-8"), p2.read_text(encoding="utf-8")
+            )
 
     def test_help_exits_0_and_help_with_extra_exits_2(self) -> None:
         self.assertEqual(_run_cli("--help").returncode, 0)
-        self.assertEqual(_run_cli("--help", "--registry", str(REAL_REGISTRY)).returncode, 2)
+        self.assertEqual(
+            _run_cli("--help", "--registry", str(REAL_REGISTRY)).returncode, 2
+        )
 
 
 class EvidenceClassificationTests(unittest.TestCase):
@@ -182,9 +216,31 @@ class EvidenceClassificationTests(unittest.TestCase):
             ("empty checks", {"checks": []}),
             ("failed check", {"checks": [{"name": "t", "conclusion": "failure"}]}),
             ("missing live_verify", {"live_verify": None}),
-            ("disagreeing live_verify", {"live_verify": {"method": "http", "agrees": False}}),
-            ("disagreement present", {"disagreements": [{"field": "sha", "claim": "a", "observed": "b", "detail": "x"}]}),
-            ("disagreeing tag attestation", {"tags": [{"name": "alpha/v0.1.0", "annotated": True, "peeled_commit": VALID_SHA, "attestation": {"parsed": True, "agrees": False}}]}),
+            (
+                "disagreeing live_verify",
+                {"live_verify": {"method": "http", "agrees": False}},
+            ),
+            (
+                "disagreement present",
+                {
+                    "disagreements": [
+                        {"field": "sha", "claim": "a", "observed": "b", "detail": "x"}
+                    ]
+                },
+            ),
+            (
+                "disagreeing tag attestation",
+                {
+                    "tags": [
+                        {
+                            "name": "alpha/v0.1.0",
+                            "annotated": True,
+                            "peeled_commit": VALID_SHA,
+                            "attestation": {"parsed": True, "agrees": False},
+                        }
+                    ]
+                },
+            ),
         ]
         unit = _sample_registry()["units"][0]
         for label, overrides in cases:
@@ -235,11 +291,18 @@ class CheckModeAndRealRegistryTests(unittest.TestCase):
             reg_path = Path(td) / "units.json"
             reg_path.write_text(json.dumps(reg), encoding="utf-8")
             out = Path(td) / "checklist.md"
-            self.assertEqual(_run_cli("--registry", str(reg_path), "--out", str(out)).returncode, 0)
+            self.assertEqual(
+                _run_cli("--registry", str(reg_path), "--out", str(out)).returncode, 0
+            )
             base = out.read_text(encoding="utf-8")
 
             # Missing row
-            missing_md = "\n".join(l for l in base.splitlines() if not l.startswith("| `alpha` |")) + "\n"
+            missing_md = (
+                "\n".join(
+                    l for l in base.splitlines() if not l.startswith("| `alpha` |")
+                )
+                + "\n"
+            )
             out.write_text(missing_md, encoding="utf-8")
             r = _run_cli("--check", str(out), "--registry", str(reg_path))
             self.assertEqual(r.returncode, 1)
@@ -275,11 +338,15 @@ class CheckModeAndRealRegistryTests(unittest.TestCase):
         """Oracle: checklist output is invariant under permutation of registry units."""
         rng = random.Random(28200)
         base_units = _sample_registry()["units"]
-        ref_md = dc.render_checklist(_sample_registry(base_units), {}, set(), "u.json", None)
+        ref_md = dc.render_checklist(
+            _sample_registry(base_units), {}, set(), "u.json", None
+        )
         for _ in range(25):
             perm = list(base_units)
             rng.shuffle(perm)
-            got_md = dc.render_checklist(_sample_registry(perm), {}, set(), "u.json", None)
+            got_md = dc.render_checklist(
+                _sample_registry(perm), {}, set(), "u.json", None
+            )
             self.assertEqual(got_md, ref_md)
 
     def test_evidence_cli_end_to_end(self) -> None:
@@ -297,9 +364,12 @@ class CheckModeAndRealRegistryTests(unittest.TestCase):
             ev_path.write_text(json.dumps(ev_doc), encoding="utf-8")
 
             r = _run_cli(
-                "--registry", str(reg_path),
-                "--evidence", str(ev_path),
-                "--out", str(out),
+                "--registry",
+                str(reg_path),
+                "--evidence",
+                str(ev_path),
+                "--out",
+                str(out),
             )
             self.assertEqual(r.returncode, 0, r.stderr)
             text = out.read_text(encoding="utf-8")
@@ -307,19 +377,27 @@ class CheckModeAndRealRegistryTests(unittest.TestCase):
             self.assertIn(VALID_SHA[:7], text)
 
             rc = _run_cli(
-                "--check", str(out),
-                "--registry", str(reg_path),
-                "--evidence", str(ev_path),
+                "--check",
+                str(out),
+                "--registry",
+                str(reg_path),
+                "--evidence",
+                str(ev_path),
             )
             self.assertEqual(rc.returncode, 0, rc.stderr)
 
     def test_invalid_schema_exits_2(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             bad = Path(td) / "bad.json"
-            bad.write_text(json.dumps({"schema": "wrong/v0", "units": []}), encoding="utf-8")
+            bad.write_text(
+                json.dumps({"schema": "wrong/v0", "units": []}), encoding="utf-8"
+            )
             self.assertEqual(_run_cli("--registry", str(bad)).returncode, 2)
             self.assertEqual(
-                _run_cli("--registry", str(REAL_REGISTRY), "--evidence", str(bad)).returncode, 2
+                _run_cli(
+                    "--registry", str(REAL_REGISTRY), "--evidence", str(bad)
+                ).returncode,
+                2,
             )
 
 

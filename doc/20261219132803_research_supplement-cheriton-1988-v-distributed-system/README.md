@@ -2,13 +2,14 @@
 
 - **Batch**: `21513-b396` (Track A, cells `A526-A528`)
 - **Primary Sources**:
-  - D. R. Cheriton, "The V Distributed System," *Communications of the ACM*, vol. 31, no. 3, pp. 314-333, March 1988 (DOI: <https://doi.org/10.1145/42392.42400>)
+  - D. R. Cheriton, "The V Distributed System," _Communications of the ACM_, vol. 31, no. 3, pp. 314-333, March 1988 (DOI: <https://doi.org/10.1145/42392.42400>)
   - University of Wisconsin-Madison CS mirror PDF: <https://research.cs.wisc.edu/areas/os/Qual/papers/v-kernel.pdf>
   - Semantic Scholar record: <https://www.semanticscholar.org/paper/The-V-distributed-system-Cheriton/06e8ce01455933090c8875f8dfea5bc2d411243d>
 
 ## 1. Distributed Microkernel Architecture
 
 Developed at Stanford University for clusters of workstations connected by a high-performance local network, V is structured into four layers:
+
 - **Distributed Kernel**: A relatively small kernel running on each network node; separate kernel copies cooperate to present a single-system abstraction of processes in address spaces communicating through a base set of IPC primitives, keeping machine boundaries largely transparent at the process level.
 - **Service Modules**: Value-added servers built atop kernel primitives (for example, the V file server implementing a UNIX-like filesystem over raw disk access).
 - **Run-Time Libraries & Commands**: Conventional language/OS interfaces (such as C `stdio` and Pascal I/O) allowing programs from non-distributed systems to be ported with little or no source modification by relinking against V libraries.

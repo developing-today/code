@@ -1,7 +1,7 @@
 # Research Supplement: Kubernetes KEP-3902 -- Decouple Taint-Based Pod Eviction from Node Lifecycle Controller
 
 - **Batch**: `21513-b397` (Track F, cells `F526-F528`)
-- **Primary Source**: SIG Scheduling KEP-3902 specification (*Decouple Taint-based Pod Eviction from Node Lifecycle Controller*): <https://github.com/kubernetes/enhancements/blob/master/keps/sig-scheduling/3902-decoupled-taint-manager/README.md>
+- **Primary Source**: SIG Scheduling KEP-3902 specification (_Decouple Taint-based Pod Eviction from Node Lifecycle Controller_): <https://github.com/kubernetes/enhancements/blob/master/keps/sig-scheduling/3902-decoupled-taint-manager/README.md>
 
 ## 1. Architectural Split in `kube-controller-manager`
 

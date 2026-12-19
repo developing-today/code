@@ -474,10 +474,14 @@ fn help_text(surface: &Surface) -> String {
     out.push_str(
         "  session bind   Validate and persist an explicit or inherited session identity\n",
     );
-    out.push_str("  version        Print version, enabled capabilities, and source rev (or query lines)\n");
+    out.push_str(
+        "  version        Print version, enabled capabilities, and source rev (or query lines)\n",
+    );
     out.push_str("  pre-release    Mint -dev.N+meta prerelease tags only (spec §7.2)\n");
     out.push_str("  release        Promote or release verified units with atomic tags + ledger\n");
-    out.push_str("  build          Stamp derived local build version (R-PRE-5; no local compile)\n");
+    out.push_str(
+        "  build          Stamp derived local build version (R-PRE-5; no local compile)\n",
+    );
     out.push_str("  capabilities   Print the registry and this build's capabilities as JSON\n");
     out.push_str("  help [domain]  Show this help, or one domain's help\n\n");
     out.push_str("A domain this invocation cannot use answers with a stub and exit code 69.\n");
@@ -1839,7 +1843,9 @@ fn run_root(surface: &Surface, args: &[String], invoked_as: &str) -> i32 {
             {
                 let _ = surface;
                 let _ = invoked_as;
-                eprintln!("fleet pre-release: unavailable in this build (missing 'release' feature)");
+                eprintln!(
+                    "fleet pre-release: unavailable in this build (missing 'release' feature)"
+                );
                 EXIT_UNAVAILABLE
             }
         }

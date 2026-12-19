@@ -24,7 +24,7 @@ expect_rc() {
   "$@" >"$TMP/out" 2>"$TMP/err"
   local got=$?
   set -e
-  if [[ "$got" -eq "$want" ]]; then
+  if [[ $got -eq $want ]]; then
     pass=$((pass + 1))
   else
     fail=$((fail + 1))
@@ -179,4 +179,4 @@ done
 expect_rc "delete beats require-empty" 3 python3 -I "$GUARD" --plan-json "$TMP/delete.json" --require-empty
 
 printf 'check-tofu-plan-safe.test.sh: %d passed, %d failed\n' "$pass" "$fail"
-[[ "$fail" -eq 0 ]]
+[[ $fail -eq 0 ]]

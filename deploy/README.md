@@ -10,7 +10,7 @@ from `#5766`): every `services.nix` target is cross-referenced here via
 
 - `deploy/units.json` — canonical ownership, dependency, shared-input, lockfile,
   tooling, IaC-input, workflow, and path-classification map (`schema:
-  "deploy-units/v1"`).
+"deploy-units/v1"`).
 - `deploy/units.schema.json` — Draft 2020-12 schema for `deploy/units.json`.
 
 ## Commands

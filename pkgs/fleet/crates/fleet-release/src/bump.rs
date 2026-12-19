@@ -94,7 +94,11 @@ pub fn parse_class_trailers(commit_messages: &[String], unit: &UnitName) -> Vec<
 /// - `None` (⊥) -> `0.1.0` regardless of class
 /// - `Some(c)` + `Feature` -> `0.(minor+1).0`
 /// - `Some(c)` + `Fix` -> `0.minor.(patch+1)`
-pub fn next_version(last_clean: Option<Core>, class: ChangeClass, unit: &UnitName) -> Result<Core, Refusal> {
+pub fn next_version(
+    last_clean: Option<Core>,
+    class: ChangeClass,
+    unit: &UnitName,
+) -> Result<Core, Refusal> {
     match last_clean {
         None => Ok(Core::FIRST),
         Some(core) => match class {
@@ -258,7 +262,9 @@ pub fn derive_kind(
         // unit-release is algebraically a 1-unit standard deploy (§6.1, §11.2).
         let compatible = decl == derived
             || (decl == DeployKind::Standard && derived == DeployKind::UnitRelease)
-            || (decl == DeployKind::UnitRelease && derived == DeployKind::Standard && targets.len() == 1);
+            || (decl == DeployKind::UnitRelease
+                && derived == DeployKind::Standard
+                && targets.len() == 1);
         if !compatible {
             return Err(Refusal::KindMismatch {
                 declared: decl.to_string(),

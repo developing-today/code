@@ -560,9 +560,9 @@ impl<'a, G: TagStore, H: Forge, C: Clock> Engine<'a, G, H, C> {
         };
         match self.git.push_atomic(&self.cfg.ledger_ref, &push_set)? {
             PushResult::Landed { ledger_tip } => Ok(ledger_tip),
-            PushResult::Rejected(_) | PushResult::Unknown(_) => Err(EngineError::CasExhausted {
-                attempts: 1,
-            }),
+            PushResult::Rejected(_) | PushResult::Unknown(_) => {
+                Err(EngineError::CasExhausted { attempts: 1 })
+            }
         }
     }
 
@@ -724,7 +724,10 @@ impl GitCli {
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
     }
 
-    fn write_tree_from_map(&self, files: &BTreeMap<String, Vec<u8>>) -> Result<String, BackendError> {
+    fn write_tree_from_map(
+        &self,
+        files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<String, BackendError> {
         let mut root_entries: BTreeMap<String, Vec<u8>> = BTreeMap::new();
         let mut subdirs: BTreeMap<String, BTreeMap<String, Vec<u8>>> = BTreeMap::new();
         for (path, bytes) in files {
@@ -751,7 +754,10 @@ impl GitCli {
         Ok(oid.trim().to_string())
     }
 
-    fn read_ledger_tree(&self, ledger_ref: &str) -> Result<(Option<String>, BTreeMap<String, Vec<u8>>, LedgerState), BackendError> {
+    fn read_ledger_tree(
+        &self,
+        ledger_ref: &str,
+    ) -> Result<(Option<String>, BTreeMap<String, Vec<u8>>, LedgerState), BackendError> {
         let ls = self.run_git(&["ls-remote", &self.remote, ledger_ref], None)?;
         let tip = ls
             .lines()
@@ -783,8 +789,11 @@ impl TagStore for GitCli {
             .lines()
             .next()
             .and_then(|l| l.split_whitespace().next())
-            .ok_or_else(|| BackendError::InvalidData("remote refs/heads/main missing".to_string()))?;
-        let main_head = Sha::full(main_hex).map_err(|e| BackendError::InvalidData(e.to_string()))?;
+            .ok_or_else(|| {
+                BackendError::InvalidData("remote refs/heads/main missing".to_string())
+            })?;
+        let main_head =
+            Sha::full(main_hex).map_err(|e| BackendError::InvalidData(e.to_string()))?;
 
         let tags_out = self.run_git(&["ls-remote", "--tags", &self.remote, "refs/tags/*"], None)?;
         let rows = parse_ls_remote_lines(&tags_out);
@@ -828,7 +837,10 @@ impl TagStore for GitCli {
             let annotation = if annotated && parse_tag(&name).is_ok() {
                 self.run_git(&["cat-file", "-p", &tag_oid], None)
                     .ok()
-                    .and_then(|raw| raw.split_once("\n\n").map(|(_, body)| body.trim().to_string()))
+                    .and_then(|raw| {
+                        raw.split_once("\n\n")
+                            .map(|(_, body)| body.trim().to_string())
+                    })
             } else {
                 None
             };
@@ -853,9 +865,19 @@ impl TagStore for GitCli {
     }
 
     fn on_main(&self, sha: &Sha) -> Result<Option<bool>, BackendError> {
-        match self.run_git(&["merge-base", "--is-ancestor", sha.as_str(), "refs/remotes/origin/main"], None) {
+        match self.run_git(
+            &[
+                "merge-base",
+                "--is-ancestor",
+                sha.as_str(),
+                "refs/remotes/origin/main",
+            ],
+            None,
+        ) {
             Ok(_) => Ok(Some(true)),
-            Err(BackendError::CommandFailed(msg)) if msg.contains("exited exit status: 1:") => Ok(Some(false)),
+            Err(BackendError::CommandFailed(msg)) if msg.contains("exited exit status: 1:") => {
+                Ok(Some(false))
+            }
             Err(_) => Ok(None),
         }
     }
@@ -864,7 +886,15 @@ impl TagStore for GitCli {
         if older == newer {
             return Ok(Ancestry::Equal);
         }
-        match self.run_git(&["merge-base", "--is-ancestor", older.as_str(), newer.as_str()], None) {
+        match self.run_git(
+            &[
+                "merge-base",
+                "--is-ancestor",
+                older.as_str(),
+                newer.as_str(),
+            ],
+            None,
+        ) {
             Ok(_) => Ok(Ancestry::Ancestor),
             Err(BackendError::CommandFailed(msg)) if msg.contains("exited exit status: 1:") => {
                 Ok(Ancestry::NotAncestor)

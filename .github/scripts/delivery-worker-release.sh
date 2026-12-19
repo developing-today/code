@@ -235,7 +235,7 @@ done
 # Strict validation before any subprocess, network request, or file write.
 [[ -n ${SEEN[--unit]:-} ]] || usage_error "missing required --unit"
 [[ -n ${SEEN[--sha]:-} ]] || usage_error "missing required --sha"
-[[ -n ${SEEN[--artifact-digest]:-} ]] || usage_error "missing required --artifact-digest"
+[[ -n ${SEEN[--artifact - digest]:-} ]] || usage_error "missing required --artifact-digest"
 [[ $UNIT =~ ^[a-z0-9][a-z0-9._-]{0,62}$ ]] || usage_error "invalid --unit: $UNIT"
 [[ $SHA =~ ^[0-9a-f]{40}$ ]] || usage_error "--sha must be a 40-char lowercase hex commit SHA"
 [[ $ARTIFACT_DIGEST =~ ^sha256:[0-9a-f]{64}$ ]] || usage_error "--artifact-digest must match sha256:<64-lowercase-hex>"
@@ -274,16 +274,16 @@ fi
 if [[ ! -f $UNITS_JSON || ! -r $UNITS_JSON ]]; then
   usage_error "--units-json is not a readable regular file: $UNITS_JSON"
 fi
-if [[ -n $CHECKS_FILE && ( ! -f $CHECKS_FILE || -L $CHECKS_FILE ) ]]; then
+if [[ -n $CHECKS_FILE && (! -f $CHECKS_FILE || -L $CHECKS_FILE) ]]; then
   usage_error "--checks-file must be a regular non-symlink file: $CHECKS_FILE"
 fi
-if [[ -n $SECRETS_FILE && ( ! -f $SECRETS_FILE || -L $SECRETS_FILE ) ]]; then
+if [[ -n $SECRETS_FILE && (! -f $SECRETS_FILE || -L $SECRETS_FILE) ]]; then
   usage_error "--secrets-file must be a regular non-symlink file: $SECRETS_FILE"
 fi
-if [[ -n $VERSION_CHECKER && ( ! -f $VERSION_CHECKER || -L $VERSION_CHECKER ) ]]; then
+if [[ -n $VERSION_CHECKER && (! -f $VERSION_CHECKER || -L $VERSION_CHECKER) ]]; then
   usage_error "--version-checker must be a regular non-symlink file: $VERSION_CHECKER"
 fi
-if [[ -n $DEPLOY_CMD && ( ! -f $DEPLOY_CMD || ! -x $DEPLOY_CMD ) ]]; then
+if [[ -n $DEPLOY_CMD && (! -f $DEPLOY_CMD || ! -x $DEPLOY_CMD) ]]; then
   usage_error "--deploy-cmd is not an executable regular file: $DEPLOY_CMD"
 fi
 
@@ -312,7 +312,8 @@ check_output_file "--github-output" "$GITHUB_OUTPUT_FILE"
 [[ -n $NOW_ISO ]] || NOW_ISO="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 # Lookup unit metadata (and default verify.url) from deploy/units.json.
-unit_meta="$(python3 - "$UNITS_JSON" "$UNIT" <<'PY'
+unit_meta="$(
+  python3 - "$UNITS_JSON" "$UNIT" <<'PY'
 import json, sys
 path, unit_id = sys.argv[1], sys.argv[2]
 with open(path, encoding="utf-8") as fh:
@@ -366,7 +367,8 @@ emit_json() {
 emit_error_json() {
   local status="$1" code="$2" detail="$3" observed="${4:-}" guidance="${5:-}" attempt_rec="${6:-false}"
   local payload
-  payload="$(python3 - "$status" "$code" "$UNIT" "$SHA" "$CHANNEL" "$HEALTH_URL" "$detail" "$observed" "$guidance" "$attempt_rec" <<'PY'
+  payload="$(
+    python3 - "$status" "$code" "$UNIT" "$SHA" "$CHANNEL" "$HEALTH_URL" "$detail" "$observed" "$guidance" "$attempt_rec" <<'PY'
 import json, sys
 status, code, unit, sha, channel, url, detail, observed, guidance, attempt_rec = sys.argv[1:]
 obj = {
@@ -388,7 +390,7 @@ if guidance:
     obj["guidance"] = guidance
 print(json.dumps(obj, indent=2))
 PY
-)"
+  )"
   emit_json "$payload"
 }
 
@@ -473,7 +475,8 @@ RELEASE_VERB="release"
 [[ $CHANNEL == "prerelease" ]] && RELEASE_VERB="pre-release"
 
 if [[ $DRY_RUN == true ]]; then
-  payload="$(python3 - "$UNIT" "$WORKER_NAME" "$SHA" "$ARTIFACT_DIGEST" "$CHANNEL" "$ENV_NAME" "$HEALTH_URL" "$SERVING_SHA" "$RELEASE_VERB" <<'PY'
+  payload="$(
+    python3 - "$UNIT" "$WORKER_NAME" "$SHA" "$ARTIFACT_DIGEST" "$CHANNEL" "$ENV_NAME" "$HEALTH_URL" "$SERVING_SHA" "$RELEASE_VERB" <<'PY'
 import json, sys
 unit, worker, sha, digest, channel, env, url, serving, verb = sys.argv[1:]
 print(json.dumps({
@@ -494,7 +497,7 @@ print(json.dumps({
     "tag_minted": False,
 }, indent=2))
 PY
-)"
+  )"
   emit_json "$payload"
   exit 0
 fi
@@ -717,7 +720,8 @@ if [[ $fleet_status -ne 0 ]]; then
 fi
 
 # Validate idempotent ReleaseResult JSON schema strictly.
-payload="$(python3 - "$fleet_stdout" "$UNIT" "$WORKER_NAME" "$SHA" "$CHANNEL" "$HEALTH_URL" "$observed_sha" "$NOW_ISO" "$deployed_version_id" <<'PY'
+payload="$(
+  python3 - "$fleet_stdout" "$UNIT" "$WORKER_NAME" "$SHA" "$CHANNEL" "$HEALTH_URL" "$observed_sha" "$NOW_ISO" "$deployed_version_id" <<'PY'
 import json, sys
 
 fleet_path, unit, worker, sha, channel, url, observed, now_iso, version_id = sys.argv[1:]

@@ -37,33 +37,164 @@ def _make_full_live_snapshot() -> dict:
 
     dns = [
         # developing.today
-        {"id": "t-mx10", "zone_id": z_today, "name": "developing.today", "type": "MX", "content": "monday.mxrouting.net", "priority": 10},
-        {"id": "t-mx20", "zone_id": z_today, "name": "developing.today", "type": "MX", "content": "monday-relay.mxrouting.net", "priority": 20},
-        {"id": "t-spf", "zone_id": z_today, "name": "developing.today", "type": "TXT", "content": '"v=spf1 include:mxlogin.com -all"'},
-        {"id": "t-apex", "zone_id": z_today, "name": "developing.today", "type": "AAAA", "content": "100::"},
-        {"id": "t-www", "zone_id": z_today, "name": "www.developing.today", "type": "AAAA", "content": "100::"},
-        {"id": "t-wild", "zone_id": z_today, "name": "*.developing.today", "type": "AAAA", "content": "100::"},
+        {
+            "id": "t-mx10",
+            "zone_id": z_today,
+            "name": "developing.today",
+            "type": "MX",
+            "content": "monday.mxrouting.net",
+            "priority": 10,
+        },
+        {
+            "id": "t-mx20",
+            "zone_id": z_today,
+            "name": "developing.today",
+            "type": "MX",
+            "content": "monday-relay.mxrouting.net",
+            "priority": 20,
+        },
+        {
+            "id": "t-spf",
+            "zone_id": z_today,
+            "name": "developing.today",
+            "type": "TXT",
+            "content": '"v=spf1 include:mxlogin.com -all"',
+        },
+        {
+            "id": "t-apex",
+            "zone_id": z_today,
+            "name": "developing.today",
+            "type": "AAAA",
+            "content": "100::",
+        },
+        {
+            "id": "t-www",
+            "zone_id": z_today,
+            "name": "www.developing.today",
+            "type": "AAAA",
+            "content": "100::",
+        },
+        {
+            "id": "t-wild",
+            "zone_id": z_today,
+            "name": "*.developing.today",
+            "type": "AAAA",
+            "content": "100::",
+        },
         # developing-today.com
-        {"id": "c-mx10", "zone_id": z_com, "name": "developing-today.com", "type": "MX", "content": "monday.mxrouting.net", "priority": 10},
-        {"id": "c-mx20", "zone_id": z_com, "name": "developing-today.com", "type": "MX", "content": "monday-relay.mxrouting.net", "priority": 20},
-        {"id": "c-spf", "zone_id": z_com, "name": "developing-today.com", "type": "TXT", "content": "v=spf1 include:mxlogin.com -all"},
-        {"id": "c-pcz", "zone_id": z_com, "name": "_github-pages-challenge-developing-today.zettel.developing-today.com", "type": "TXT", "content": "cc887eecc305202ad8c44465de9d1a"},
-        {"id": "c-pca", "zone_id": z_com, "name": "_github-pages-challenge-developing-today.archive.zulip.developing-today.com", "type": "TXT", "content": "cc748fb6c3246405abb50cbdc1fa9b"},
-        {"id": "c-news", "zone_id": z_com, "name": "news.developing-today.com", "type": "CNAME", "content": "dt.smol.pub."},
-        {"id": "c-static", "zone_id": z_com, "name": "static.developing-today.com", "type": "CNAME", "content": "developing-today.github.io"},
-        {"id": "c-zettel", "zone_id": z_com, "name": "zettel.developing-today.com", "type": "CNAME", "content": "developing-today.github.io"},
-        {"id": "c-archive", "zone_id": z_com, "name": "archive.zulip.developing-today.com", "type": "CNAME", "content": "developing-today.github.io"},
-        {"id": "c-pki", "zone_id": z_com, "name": "pki.developing-today.com", "type": "CNAME", "content": "developing-today.github.io"},
+        {
+            "id": "c-mx10",
+            "zone_id": z_com,
+            "name": "developing-today.com",
+            "type": "MX",
+            "content": "monday.mxrouting.net",
+            "priority": 10,
+        },
+        {
+            "id": "c-mx20",
+            "zone_id": z_com,
+            "name": "developing-today.com",
+            "type": "MX",
+            "content": "monday-relay.mxrouting.net",
+            "priority": 20,
+        },
+        {
+            "id": "c-spf",
+            "zone_id": z_com,
+            "name": "developing-today.com",
+            "type": "TXT",
+            "content": "v=spf1 include:mxlogin.com -all",
+        },
+        {
+            "id": "c-pcz",
+            "zone_id": z_com,
+            "name": "_github-pages-challenge-developing-today.zettel.developing-today.com",
+            "type": "TXT",
+            "content": "cc887eecc305202ad8c44465de9d1a",
+        },
+        {
+            "id": "c-pca",
+            "zone_id": z_com,
+            "name": "_github-pages-challenge-developing-today.archive.zulip.developing-today.com",
+            "type": "TXT",
+            "content": "cc748fb6c3246405abb50cbdc1fa9b",
+        },
+        {
+            "id": "c-news",
+            "zone_id": z_com,
+            "name": "news.developing-today.com",
+            "type": "CNAME",
+            "content": "dt.smol.pub.",
+        },
+        {
+            "id": "c-static",
+            "zone_id": z_com,
+            "name": "static.developing-today.com",
+            "type": "CNAME",
+            "content": "developing-today.github.io",
+        },
+        {
+            "id": "c-zettel",
+            "zone_id": z_com,
+            "name": "zettel.developing-today.com",
+            "type": "CNAME",
+            "content": "developing-today.github.io",
+        },
+        {
+            "id": "c-archive",
+            "zone_id": z_com,
+            "name": "archive.zulip.developing-today.com",
+            "type": "CNAME",
+            "content": "developing-today.github.io",
+        },
+        {
+            "id": "c-pki",
+            "zone_id": z_com,
+            "name": "pki.developing-today.com",
+            "type": "CNAME",
+            "content": "developing-today.github.io",
+        },
     ]
-    for label in ["@", "www", "code", "git", "zk", "zulip", "*.code", "*.git", "*.zk", "*.zulip"]:
-        fqdn = "developing-today.com" if label == "@" else f"{label}.developing-today.com"
-        dns.append({"id": f"c-redir-{label}", "zone_id": z_com, "name": fqdn, "type": "AAAA", "content": "100::"})
+    for label in [
+        "@",
+        "www",
+        "code",
+        "git",
+        "zk",
+        "zulip",
+        "*.code",
+        "*.git",
+        "*.zk",
+        "*.zulip",
+    ]:
+        fqdn = (
+            "developing-today.com" if label == "@" else f"{label}.developing-today.com"
+        )
+        dns.append(
+            {
+                "id": f"c-redir-{label}",
+                "zone_id": z_com,
+                "name": fqdn,
+                "type": "AAAA",
+                "content": "100::",
+            }
+        )
 
     return {
         "account_id": acct,
         "zones": [
-            {"id": z_today, "name": "developing.today", "account": {"id": acct}, "type": "full"},
-            {"id": z_com, "name": "developing-today.com", "account": {"id": acct}, "type": "full"},
+            {
+                "id": z_today,
+                "name": "developing.today",
+                "account": {"id": acct},
+                "type": "full",
+            },
+            {
+                "id": z_com,
+                "name": "developing-today.com",
+                "account": {"id": acct},
+                "type": "full",
+            },
         ],
         "dns_records": dns,
         "rulesets": [
@@ -111,8 +242,16 @@ def _assert_no_destroy_statements(testcase: unittest.TestCase, hcl: str) -> None
         stripped = line.strip()
         if stripped.startswith("#"):
             continue
-        for forbidden in ("removed {", "destroy =", "prevent_destroy = false", "force_destroy", "replace_triggered_by"):
-            testcase.assertNotIn(forbidden, stripped, f"forbidden construct found: {stripped!r}")
+        for forbidden in (
+            "removed {",
+            "destroy =",
+            "prevent_destroy = false",
+            "force_destroy",
+            "replace_triggered_by",
+        ):
+            testcase.assertNotIn(
+                forbidden, stripped, f"forbidden construct found: {stripped!r}"
+            )
 
 
 class TestImportInventory(unittest.TestCase):
@@ -137,7 +276,9 @@ class TestImportInventory(unittest.TestCase):
                     text=True,
                     check=False,
                 )
-                self.assertEqual(proc.returncode, 2, f"argv={argv} stderr={proc.stderr!r}")
+                self.assertEqual(
+                    proc.returncode, 2, f"argv={argv} stderr={proc.stderr!r}"
+                )
 
     def test_real_cloudflare_tf_empty_live(self) -> None:
         """Oracle: real infra/cloudflare/*.tf parses cleanly; --empty-live emits zero imports."""
@@ -213,14 +354,20 @@ class TestImportInventory(unittest.TestCase):
             self.assertNotIn("to = cloudflare_zone.developing_today\n", hcl)
             self.assertNotIn("to = cloudflare_zone.developing_today_com\n", hcl)
             # Expanded for_each placeholder must appear with exact bracketed address.
-            self.assertIn('to = cloudflare_dns_record.com_redirect_placeholders["*.code"]', hcl)
-            self.assertIn('to = cloudflare_dns_record.com_redirect_placeholders["@"]', hcl)
+            self.assertIn(
+                'to = cloudflare_dns_record.com_redirect_placeholders["*.code"]', hcl
+            )
+            self.assertIn(
+                'to = cloudflare_dns_record.com_redirect_placeholders["@"]', hcl
+            )
             # Dependent PKI resources resolve zone_id and bucket_name properly.
             self.assertIn(
                 'id = "234b866b99ce2b142d7963d8d139cbfa/pki-artifacts/pki.developing.today"',
                 hcl,
             )
-            self.assertIn('id = "zones/8c2b73848a55fdda0291aabb9fd5d4f5/rs-today-1"', hcl)
+            self.assertIn(
+                'id = "zones/8c2b73848a55fdda0291aabb9fd5d4f5/rs-today-1"', hcl
+            )
 
     def test_ambiguous_matches_exit_3_and_never_guess(self) -> None:
         """Oracle: every ambiguity condition exits 3 and emits zero import for that resource."""
@@ -240,7 +387,11 @@ class TestImportInventory(unittest.TestCase):
         )
         r1 = inv.reconcile(config, s1)
         self.assertEqual(r1["counts"]["ambiguous"], 1)
-        news_entry = next(x for x in r1["resources"] if x["address"] == "cloudflare_dns_record.com_news")
+        news_entry = next(
+            x
+            for x in r1["resources"]
+            if x["address"] == "cloudflare_dns_record.com_news"
+        )
         self.assertEqual(news_entry["status"], "ambiguous")
         self.assertFalse(news_entry["emit_import"])
 
@@ -259,7 +410,15 @@ class TestImportInventory(unittest.TestCase):
             lp = Path(td) / "live.json"
             lp.write_text(json.dumps(s3), encoding="utf-8")
             proc = subprocess.run(
-                [sys.executable, "-I", str(SCRIPT), "--tf-dir", str(HERE), "--live-json", str(lp)],
+                [
+                    sys.executable,
+                    "-I",
+                    str(SCRIPT),
+                    "--tf-dir",
+                    str(HERE),
+                    "--live-json",
+                    str(lp),
+                ],
                 capture_output=True,
                 text=True,
                 check=False,
@@ -296,14 +455,25 @@ class TestImportInventory(unittest.TestCase):
             }
         )
         snapshot["r2_buckets"].append(
-            {"account_id": "234b866b99ce2b142d7963d8d139cbfa", "name": "unmanaged-bucket"}
+            {
+                "account_id": "234b866b99ce2b142d7963d8d139cbfa",
+                "name": "unmanaged-bucket",
+            }
         )
         with tempfile.TemporaryDirectory() as td:
             lp = Path(td) / "live.json"
             lp.write_text(json.dumps(snapshot), encoding="utf-8")
 
             p0 = subprocess.run(
-                [sys.executable, "-I", str(SCRIPT), "--tf-dir", str(HERE), "--live-json", str(lp)],
+                [
+                    sys.executable,
+                    "-I",
+                    str(SCRIPT),
+                    "--tf-dir",
+                    str(HERE),
+                    "--live-json",
+                    str(lp),
+                ],
                 capture_output=True,
                 text=True,
                 check=False,
@@ -369,8 +539,20 @@ resource "cloudflare_origin_ca_certificate" "oc" {
             snapshot = {
                 "account_id": "acct1",
                 "zones": {"result": [{"id": "z1", "name": "example.test"}]},
-                "certificate_packs": {"result": [{"id": "cp1", "zone_id": "z1", "hosts": ["a.example.test", "b.example.test"]}]},
-                "origin_ca_certificates": {"result": [{"id": "oc1", "hostnames": ["*.example.test", "example.test"]}]},
+                "certificate_packs": {
+                    "result": [
+                        {
+                            "id": "cp1",
+                            "zone_id": "z1",
+                            "hosts": ["a.example.test", "b.example.test"],
+                        }
+                    ]
+                },
+                "origin_ca_certificates": {
+                    "result": [
+                        {"id": "oc1", "hostnames": ["*.example.test", "example.test"]}
+                    ]
+                },
             }
             config = inv.load_tf_dir(tfd)
             rep = inv.reconcile(config, snapshot)
@@ -416,7 +598,9 @@ resource "cloudflare_origin_ca_certificate" "oc" {
                 rng.shuffle(permuted[key])
             # Randomly drop a subset of records to also exercise partial live states.
             if trial % 2 == 1:
-                kept = permuted["dns_records"][: rng.randint(0, len(permuted["dns_records"]))]
+                kept = permuted["dns_records"][
+                    : rng.randint(0, len(permuted["dns_records"]))
+                ]
                 permuted["dns_records"] = kept
                 r_a = inv.reconcile(config, permuted)
                 hcl_a = inv.render_imports_tf(r_a)
@@ -431,7 +615,9 @@ resource "cloudflare_origin_ca_certificate" "oc" {
                 self.assertEqual(hcl_a, inv.render_imports_tf(r_b))
             else:
                 rep = inv.reconcile(config, permuted)
-                self.assertEqual(json.dumps(rep, indent=2, sort_keys=True), baseline_json)
+                self.assertEqual(
+                    json.dumps(rep, indent=2, sort_keys=True), baseline_json
+                )
                 self.assertEqual(inv.render_imports_tf(rep), baseline_hcl)
 
     def test_in_process_main_smoke(self) -> None:

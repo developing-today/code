@@ -220,7 +220,7 @@ assert_no_leaks() {
   local label="$1"
   shift
   for f in "$@"; do
-    [[ -f "$f" ]] || continue
+    [[ -f $f ]] || continue
     for s in "$SENTINEL_BWS" "$SENTINEL_OP" "$SENTINEL_VAL"; do
       if grep -qF "$s" "$f"; then
         bad "${label}: sentinel secret leaked in ${f}"
@@ -251,7 +251,7 @@ for desc_args in \
   bash "$SCRIPT" "${argv[@]}" >/dev/null 2>&1
   rc=$?
   set -e
-  if [[ "$rc" -eq 2 ]]; then
+  if [[ $rc -eq 2 ]]; then
     ok "usage error (${desc}) exits 2"
   else
     bad "usage error (${desc}) expected exit 2, got ${rc}"
@@ -275,7 +275,7 @@ env -u BWS_ACCESS_TOKEN -u OP_SERVICE_ACCOUNT_TOKEN \
   --now "2026-12-19T14:00:00Z" >"$TMP/t3.stdout" 2>"$TMP/t3.stderr"
 rc=$?
 set -e
-if [[ "$rc" -eq 0 ]] && jq -e '.status == "blocked-hands" and .ok == false and .anonymous_download.ok == true and (.missing_secrets | length == 2) and (.remediation | any(contains("gh secret set BWS_ACCESS_TOKEN"))) and (.remediation | any(contains("gh secret set OP_SERVICE_ACCOUNT_TOKEN")))' "$out1" >/dev/null; then
+if [[ $rc -eq 0 ]] && jq -e '.status == "blocked-hands" and .ok == false and .anonymous_download.ok == true and (.missing_secrets | length == 2) and (.remediation | any(contains("gh secret set BWS_ACCESS_TOKEN"))) and (.remediation | any(contains("gh secret set OP_SERVICE_ACCOUNT_TOKEN")))' "$out1" >/dev/null; then
   ok "missing both secrets => blocked-hands with remediation"
 else
   bad "missing both secrets test failed (rc=${rc}): $(cat "$out1" 2>/dev/null || true)"
@@ -295,7 +295,7 @@ env -u OP_SERVICE_ACCOUNT_TOKEN \
   --now "2026-12-19T14:00:00Z" >"$TMP/t4.stdout" 2>"$TMP/t4.stderr"
 rc=$?
 set -e
-if [[ "$rc" -eq 0 ]] && jq -e '.status == "blocked-hands" and .ok == false and .secrets.BWS_ACCESS_TOKEN == "present" and .secrets.OP_SERVICE_ACCOUNT_TOKEN == "missing" and .missing_secrets == ["OP_SERVICE_ACCOUNT_TOKEN"]' "$out2" >/dev/null; then
+if [[ $rc -eq 0 ]] && jq -e '.status == "blocked-hands" and .ok == false and .secrets.BWS_ACCESS_TOKEN == "present" and .secrets.OP_SERVICE_ACCOUNT_TOKEN == "missing" and .missing_secrets == ["OP_SERVICE_ACCOUNT_TOKEN"]' "$out2" >/dev/null; then
   ok "missing OP secret only => blocked-hands listing OP only"
 else
   bad "missing OP secret test failed (rc=${rc})"
@@ -324,7 +324,7 @@ BWS_ACCESS_TOKEN="$SENTINEL_BWS" \
   --now "2026-12-19T14:00:00Z" >"$TMP/t5.stdout" 2>"$TMP/t5.stderr"
 rc=$?
 set -e
-if [[ "$rc" -eq 0 ]] && jq -e '.status == "pass" and .ok == true and .bws.ok == true and .bws.secret_count == 2 and .op.ok == true and .fleet_app.order == "app:developing-today" and .fleet_app.releases_read_ok == true and .fleet_app.secrets_boundary_denied == true' "$out3" >/dev/null; then
+if [[ $rc -eq 0 ]] && jq -e '.status == "pass" and .ok == true and .bws.ok == true and .bws.secret_count == 2 and .op.ok == true and .fleet_app.order == "app:developing-today" and .fleet_app.releases_read_ok == true and .fleet_app.secrets_boundary_denied == true' "$out3" >/dev/null; then
   ok "present mocked secrets => pass under clean-room env -i"
 else
   bad "present mocked secrets test failed (rc=${rc}): stderr=$(cat "$TMP/t5.stderr") json=$(cat "$out3" 2>/dev/null || true)"
@@ -343,7 +343,7 @@ BWS_ACCESS_TOKEN="$SENTINEL_BWS" OP_SERVICE_ACCOUNT_TOKEN="$SENTINEL_OP" \
   --out-json "$out4" >"$TMP/t6.stdout" 2>"$TMP/t6.stderr"
 rc=$?
 set -e
-if [[ "$rc" -eq 1 ]] && jq -e '.status == "fail" and .ok == false' "$out4" >/dev/null; then
+if [[ $rc -eq 1 ]] && jq -e '.status == "fail" and .ok == false' "$out4" >/dev/null; then
   ok "tampered binary SHA-256 => exit 1"
 else
   bad "tampered binary test expected exit 1, got ${rc}"
@@ -362,7 +362,7 @@ BWS_ACCESS_TOKEN="$SENTINEL_BWS" OP_SERVICE_ACCOUNT_TOKEN="$SENTINEL_OP" \
   --out-json "$out5" >"$TMP/t7.stdout" 2>"$TMP/t7.stderr"
 rc=$?
 set -e
-if [[ "$rc" -eq 1 ]] && jq -e '.status == "fail" and .ok == false' "$out5" >/dev/null; then
+if [[ $rc -eq 1 ]] && jq -e '.status == "fail" and .ok == false' "$out5" >/dev/null; then
   ok "tampered GitHub API digest => exit 1"
 else
   bad "tampered API digest test expected exit 1, got ${rc}"
@@ -380,7 +380,7 @@ BWS_ACCESS_TOKEN="$SENTINEL_BWS" OP_SERVICE_ACCOUNT_TOKEN="$SENTINEL_OP" \
   --out-json "$out6" >"$TMP/t8.stdout" 2>"$TMP/t8.stderr"
 rc=$?
 set -e
-if [[ "$rc" -eq 1 ]] && grep -q 'boundary violated' "$TMP/t8.stderr"; then
+if [[ $rc -eq 1 ]] && grep -q 'boundary violated' "$TMP/t8.stderr"; then
   ok "secrets boundary violation => exit 1"
 else
   bad "secrets boundary violation test expected exit 1, got ${rc} (stderr=$(cat "$TMP/t8.stderr"))"
@@ -388,4 +388,4 @@ fi
 assert_no_leaks "test8" "$out6" "$TMP/t8.stdout" "$TMP/t8.stderr"
 
 printf '\nSummary: %d passed, %d failed\n' "$PASS" "$FAIL"
-[[ "$FAIL" -eq 0 ]]
+[[ $FAIL -eq 0 ]]
