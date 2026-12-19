@@ -46,6 +46,6 @@ Rle := {}.{
         }
     }
 
-    budget : U64, U64 -> U64
+    budget : U64 -> U64
     budget = |requested| if requested < 65536 { requested } else { 65536 }
 }
