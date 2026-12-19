@@ -2168,6 +2168,11 @@ body:has(#game-dialog[open]) {
   summary {
     min-height: 44px;
   }
+
+  /* The text/graphics toggle can be one pixel narrower than its height. */
+  #graphics {
+    min-inline-size: 44px;
+  }
 }
 
 /* Super supplies a game title and a way back outside this iframe. Keep the
