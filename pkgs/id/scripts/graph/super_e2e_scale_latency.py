@@ -51,10 +51,16 @@ _DEFAULT_SEED = 20261218
 _MAX_STDERR_BYTES = 1024 * 1024
 _VM_HWM_LINE_RE = re.compile(r"VmHWM:[ \t]+[1-9][0-9]* kB", re.ASCII)
 _DISALLOWED_PLAN_STEP_RE = re.compile(
-    r"\bSCAN\b|USE TEMP B-TREE|MATERIALIZE", re.IGNORECASE
+    r"\bSCAN\b|\b(?:USE|USING) TEMP B-TREE\b|\bMATERIALIZE\b", re.IGNORECASE | re.ASCII
 )
 _VIRTUAL_TABLE_INDEX_FULL_RE = re.compile(
-    r"SCAN [A-Za-z0-9_]+ VIRTUAL TABLE INDEX \d+:[A-Za-z0-9_]+"
+    r"SCAN ([A-Za-z0-9_]+) VIRTUAL TABLE INDEX [0-9]+:[A-Za-z0-9_]+", re.ASCII
+)
+_SEARCH_WORD_RE = re.compile(r"\bSEARCH\b", re.IGNORECASE | re.ASCII)
+_AUTOMATIC_WORD_RE = re.compile(r"\bAUTOMATIC\b", re.IGNORECASE | re.ASCII)
+_INDEXED_SEARCH_RE = re.compile(
+    r"SEARCH [A-Za-z0-9_]+ USING (?:COVERING )?INDEX [A-Za-z0-9_]+(?: \([^\n]+\))?(?: LEFT-JOIN)?",
+    re.ASCII,
 )
 
 
@@ -143,30 +149,39 @@ def audit_explain_plan_details(
     label: str,
     *,
     allow_virtual_table_index: bool = False,
+    verified_virtual_tables: frozenset[str] | None = None,
 ) -> list[str]:
     """Validate every EXPLAIN QUERY PLAN detail row independently.
 
-    Rejects empty plans, any case-insensitive `SCAN`, `USE TEMP B-TREE`, or
-    `MATERIALIZE` row (except an exact FTS-style `SCAN <tbl> VIRTUAL TABLE INDEX <n>:<idx>`
-    fullmatch when `allow_virtual_table_index=True`), and plans lacking any
-    allowed index-backed access step.
+    Rejects empty plans, any case-insensitive `SCAN`, `USE TEMP B-TREE`,
+    `USING TEMP B-TREE`, or `MATERIALIZE` row (except an exact ASCII FTS-style
+    `SCAN <tbl> VIRTUAL TABLE INDEX <n>:<idx>` fullmatch when
+    `allow_virtual_table_index=True`, further restricted to `verified_virtual_tables`
+    when provided by `audit_explain_plan`), any bare/automatic/unindexed `SEARCH`
+    row, and plans lacking any validated index-backed access step.
     """
     if not details:
         raise AssertionError(f"{label} returned empty EXPLAIN QUERY PLAN")
+    has_index = False
     for detail in details:
         if _DISALLOWED_PLAN_STEP_RE.search(detail):
-            if allow_virtual_table_index and _VIRTUAL_TABLE_INDEX_FULL_RE.fullmatch(detail):
+            m = (
+                _VIRTUAL_TABLE_INDEX_FULL_RE.fullmatch(detail)
+                if allow_virtual_table_index
+                else None
+            )
+            if m is not None and (
+                verified_virtual_tables is None or m.group(1) in verified_virtual_tables
+            ):
+                has_index = True
                 continue
             raise AssertionError(f"{label} used disallowed plan step: {detail}")
-    has_index = any(
-        "USING INDEX" in d
-        or "USING COVERING INDEX" in d
-        or (
-            allow_virtual_table_index
-            and _VIRTUAL_TABLE_INDEX_FULL_RE.fullmatch(d) is not None
-        )
-        for d in details
-    )
+        if _SEARCH_WORD_RE.search(detail):
+            if _AUTOMATIC_WORD_RE.search(detail) or _INDEXED_SEARCH_RE.fullmatch(detail) is None:
+                raise AssertionError(
+                    f"{label} used unindexed or automatic SEARCH step: {detail}"
+                )
+            has_index = True
     if not has_index:
         raise AssertionError(f"{label} missing expected index usage: {' | '.join(details)}")
     return details
@@ -182,8 +197,27 @@ def audit_explain_plan(
 ) -> list[str]:
     rows = conn.execute(f"EXPLAIN QUERY PLAN {sql}", params).fetchall()
     details = [str(r[3]) for r in rows]
+    verified_virtual_tables: frozenset[str] | None = None
+    if allow_virtual_table_index:
+        vtables: set[str] = set()
+        for detail in details:
+            m = _VIRTUAL_TABLE_INDEX_FULL_RE.fullmatch(detail)
+            if m is not None:
+                tbl = m.group(1)
+                row = conn.execute(
+                    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
+                    (tbl,),
+                ).fetchone()
+                if row is not None and str(row[0] or "").upper().startswith(
+                    "CREATE VIRTUAL TABLE "
+                ):
+                    vtables.add(tbl)
+        verified_virtual_tables = frozenset(vtables)
     return audit_explain_plan_details(
-        details, label, allow_virtual_table_index=allow_virtual_table_index
+        details,
+        label,
+        allow_virtual_table_index=allow_virtual_table_index,
+        verified_virtual_tables=verified_virtual_tables,
     )
 
 
@@ -447,27 +481,41 @@ def run_worker_in_child(config: dict) -> tuple[dict, dict[str, int | None]]:
     env = os.environ.copy()
     env["PYTHONDONTWRITEBYTECODE"] = "1"
 
-    with tempfile.TemporaryDirectory(prefix="super_e2e_sql_") as work_dir:
+    work_dir: str | None = None
+    prev_sigterm = None
+    installed_sigterm = False
+    sigterm_blocked = False
+
+    def _handle_sigterm(_signum: int, _frame: object) -> None:
+        if installed_sigterm:
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        raise SystemExit(143)
+
+    if threading.current_thread() is threading.main_thread():
+        prev_sigterm = signal.getsignal(signal.SIGTERM)
+        signal.signal(signal.SIGTERM, _handle_sigterm)
+        installed_sigterm = True
+        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+        sigterm_blocked = True
+
+    try:
+        # Block SIGTERM only across mkdtemp so it cannot interrupt directory creation
+        # before work_dir is bound for the outermost finally cleanup.
+        work_dir = tempfile.mkdtemp(prefix="super_e2e_sql_")
+        if sigterm_blocked:
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
+            sigterm_blocked = False
+
         child_cfg = dict(config)
         if child_cfg.get("mode") == "scale":
             child_cfg["work_dir"] = work_dir
 
         proc: subprocess.Popen[str] | None = None
         stderr_thread: threading.Thread | None = None
-        prev_sigterm = None
-        installed_sigterm = False
         stderr_chunks: list[str] = []
         stderr_len = 0
 
-        def _handle_sigterm(_signum: int, _frame: object) -> None:
-            raise SystemExit(143)
-
         try:
-            if threading.current_thread() is threading.main_thread():
-                prev_sigterm = signal.getsignal(signal.SIGTERM)
-                signal.signal(signal.SIGTERM, _handle_sigterm)
-                installed_sigterm = True
-
             proc = subprocess.Popen(
                 [sys.executable, "-B", "-u", "-c", bootstrap],
                 stdin=subprocess.PIPE,
@@ -501,7 +549,8 @@ def run_worker_in_child(config: dict) -> tuple[dict, dict[str, int | None]]:
             out_line = proc.stdout.readline()
             if not out_line:
                 proc.wait()
-                stderr_thread.join(timeout=5)
+                if stderr_thread.is_alive():
+                    stderr_thread.join(timeout=5)
                 raise RuntimeError(
                     f"child worker exited without output (rc={proc.returncode}): {''.join(stderr_chunks)}"
                 )
@@ -511,7 +560,8 @@ def run_worker_in_child(config: dict) -> tuple[dict, dict[str, int | None]]:
             proc.stdin.close()
             rc, ru_maxrss_kib = _wait4_ru_maxrss_kib(proc.pid)
             proc.returncode = rc
-            stderr_thread.join(timeout=5)
+            if stderr_thread.is_alive():
+                stderr_thread.join(timeout=5)
             stderr_text = "".join(stderr_chunks)
             if rc != 0:
                 raise RuntimeError(f"child worker failed (exit={rc}): {stderr_text}")
@@ -542,17 +592,29 @@ def run_worker_in_child(config: dict) -> tuple[dict, dict[str, int | None]]:
                     pass
             raise
         finally:
-            if installed_sigterm:
-                signal.signal(signal.SIGTERM, prev_sigterm)
             if proc is not None:
-                for stream in (proc.stdin, proc.stdout, proc.stderr):
+                for stream in (proc.stdin, proc.stdout):
                     if stream is not None and not stream.closed:
                         try:
                             stream.close()
                         except OSError:
                             pass
-            if stderr_thread is not None:
+            if stderr_thread is not None and stderr_thread.is_alive():
                 stderr_thread.join(timeout=5)
+            if proc is not None and proc.stderr is not None and not proc.stderr.closed:
+                try:
+                    proc.stderr.close()
+                except OSError:
+                    pass
+    finally:
+        if installed_sigterm:
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        if work_dir is not None:
+            shutil.rmtree(work_dir, ignore_errors=True)
+        if sigterm_blocked:
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
+        if installed_sigterm and prev_sigterm is not None:
+            signal.signal(signal.SIGTERM, prev_sigterm)
 
 
 def _check_disk_space(min_bytes: int) -> None:
@@ -736,6 +798,37 @@ def run_selftest() -> dict:
             "vtable_index_disallowed_by_default",
             ["SCAN docs_fts VIRTUAL TABLE INDEX 0:M0"],
         ),
+        (
+            "vtable_unicode_digit_default",
+            ["SCAN docs_fts VIRTUAL TABLE INDEX \u0660:M1"],
+        ),
+        (
+            "union_using_temp_btree",
+            ["SEARCH t USING INDEX idx (s=?)", "UNION USING TEMP B-TREE"],
+        ),
+        (
+            "intersect_using_temp_btree",
+            ["SEARCH t USING INDEX idx (s=?)", "INTERSECT USING TEMP B-TREE"],
+        ),
+        (
+            "except_using_temp_btree",
+            ["SEARCH t USING INDEX idx (s=?)", "EXCEPT USING TEMP B-TREE"],
+        ),
+        ("fake_using_index", ["FAKE USING INDEX"]),
+        ("bare_search_u", ["SEARCH u"]),
+        ("lowercase_search_u", ["search u"]),
+        (
+            "mixed_search_then_bare_search_u",
+            ["SEARCH t USING INDEX idx (s=?)", "SEARCH u"],
+        ),
+        (
+            "search_automatic_covering_index",
+            ["SEARCH t USING AUTOMATIC COVERING INDEX (x=?)"],
+        ),
+        (
+            "search_integer_primary_key",
+            ["SEARCH u USING INTEGER PRIMARY KEY (rowid=?)"],
+        ),
     ]
     for mutant_name, mutant_details in negative_plan_mutants:
         try:
@@ -745,6 +838,38 @@ def run_selftest() -> dict:
         else:
             raise AssertionError(f"audit_explain_plan_details accepted bad plan {mutant_name}: {mutant_details!r}")
 
+    allow_vtable_negative_mutants: list[tuple[str, list[str], frozenset[str] | None]] = [
+        (
+            "vtable_unicode_digit_allow",
+            ["SCAN docs_fts VIRTUAL TABLE INDEX \u0660:M1"],
+            None,
+        ),
+        (
+            "vtable_unverified_table_allow",
+            ["SCAN foo VIRTUAL TABLE INDEX 0:M1"],
+            frozenset(),
+        ),
+    ]
+    for mutant_name, mutant_details, verified in allow_vtable_negative_mutants:
+        try:
+            audit_explain_plan_details(
+                mutant_details,
+                f"mutant_{mutant_name}",
+                allow_virtual_table_index=True,
+                verified_virtual_tables=verified,
+            )
+        except AssertionError:
+            pass
+        else:
+            raise AssertionError(
+                f"audit_explain_plan_details accepted bad vtable plan {mutant_name}: {mutant_details!r}"
+            )
+    assert audit_explain_plan_details(
+        ["SCAN docs_fts VIRTUAL TABLE INDEX 0:M1"],
+        "direct_ascii_vtable_ok",
+        allow_virtual_table_index=True,
+    ) == ["SCAN docs_fts VIRTUAL TABLE INDEX 0:M1"]
+
     real_negative_rejected = 0
     with tempfile.TemporaryDirectory(prefix="super_e2e_selftest_") as td:
         td_path = Path(td)
@@ -753,8 +878,10 @@ def run_selftest() -> dict:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.execute("CREATE TABLE triples (s TEXT, p TEXT, o TEXT)")
             conn.execute("CREATE INDEX idx_spo ON triples (s, p, o)")
+            conn.execute("CREATE TABLE u (id INTEGER PRIMARY KEY, x INT)")
             conn.execute('CREATE TABLE "constant row" (x INT)')
             conn.execute('CREATE TABLE "foo VIRTUAL TABLE INDEX" (x INT)')
+            conn.execute('CREATE TABLE "foo VIRTUAL TABLE INDEX 0:M1" (x INT)')
             conn.executemany(
                 "INSERT INTO triples VALUES (?, ?, ?)",
                 [(f"e:{i}", "p", f"v:{i}") for i in range(200)],
@@ -782,6 +909,42 @@ def run_selftest() -> dict:
                 ("real_select_1", "SELECT 1", (), False),
                 ("real_fake_vtable_tbl_default", 'SELECT x FROM "foo VIRTUAL TABLE INDEX"', (), False),
                 ("real_fake_vtable_tbl_allow", 'SELECT x FROM "foo VIRTUAL TABLE INDEX"', (), True),
+                (
+                    "real_fake_vtable_indexed_tbl_default",
+                    'SELECT x FROM "foo VIRTUAL TABLE INDEX 0:M1"',
+                    (),
+                    False,
+                ),
+                (
+                    "real_fake_vtable_indexed_tbl_allow",
+                    'SELECT x FROM "foo VIRTUAL TABLE INDEX 0:M1"',
+                    (),
+                    True,
+                ),
+                (
+                    "real_union_temp_btree",
+                    "SELECT s FROM triples WHERE s = ? AND p = ? UNION SELECT s FROM triples WHERE s = ? AND p = ?",
+                    ("e:1", "p", "e:2", "p"),
+                    False,
+                ),
+                (
+                    "real_intersect_temp_btree",
+                    "SELECT s FROM triples WHERE s = ? AND p = ? INTERSECT SELECT s FROM triples WHERE s = ? AND p = ?",
+                    ("e:1", "p", "e:2", "p"),
+                    False,
+                ),
+                (
+                    "real_except_temp_btree",
+                    "SELECT s FROM triples WHERE s = ? AND p = ? EXCEPT SELECT s FROM triples WHERE s = ? AND p = ?",
+                    ("e:1", "p", "e:2", "p"),
+                    False,
+                ),
+                (
+                    "real_correlated_scalar_subquery_search_u",
+                    "SELECT t1.s, (SELECT u.x FROM u WHERE u.id = t1.o) FROM triples t1 WHERE t1.s = ? AND t1.p = ?",
+                    ("e:1", "p"),
+                    False,
+                ),
             ]:
                 try:
                     audit_explain_plan(
@@ -813,7 +976,11 @@ def run_selftest() -> dict:
         "shard16_max": max(counts),
         "sqlite_point_plan": point_plan,
         "sqlite_fts5_plan": fts_plan,
-        "negative_plan_mutants_rejected": len(negative_plan_mutants) + real_negative_rejected,
+        "negative_plan_mutants_rejected": (
+            len(negative_plan_mutants)
+            + len(allow_vtable_negative_mutants)
+            + real_negative_rejected
+        ),
         "mini_tier_two_hop_rows": mini_tier["two_hop_join"]["total_rows_returned"],
     }
 
@@ -971,4 +1138,14 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    def _cli_sigterm(_signum: int, _frame: object) -> None:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        raise SystemExit(143)
+
+    signal.signal(signal.SIGTERM, _cli_sigterm)
+    try:
+        raise SystemExit(main())
+    except SystemExit as _exc:
+        if _exc.code == 143:
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        raise
