@@ -95,6 +95,7 @@ cp reach/{app,sprint,world,mesh,iroh,protocol,sea,rescue,rescue-sprites,rescue-w
 node stage-iroh.mjs "$dest"
 node portable.mjs "$dest"
 node haven/portable.mjs "$dest"
+node test/catalog-runtime.mjs "$dest"
 # Publish only the allowlisted files, and only after all builds succeed.
 rm -rf -- built/try
 mkdir -p built
