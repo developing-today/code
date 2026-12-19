@@ -12,6 +12,27 @@ Use `BitBoard.reachable_within(seeds, passable, moves)` for bounded cardinal rea
 
 `MotionBatch.step` composes that checked motion with a world of bodies. Give it a bounded list of entity handles and accelerations; it applies at most one control per entity and leaves unselected bodies alone. Invalid handles, duplicate entities, missing components and arithmetic errors fail the whole frame without exposing a partial successor.
 
+### Replay saved motion from a checkpoint
+
+Pass the checkpoint world and the recorded frames in order to
+`MotionBatch.replay(world, frames, max_frames, max_controls)`. Each frame
+stores its controls and fixed-point duration. The caller's limits can be
+smaller than the SDK limits: 256 frames, 16,384 controls in total, and
+4,096 controls in any one frame. Empty frames still count as frames.
+
+Replay checks the whole-tape counts before stepping. If either count
+exceeds its limit, `OverBudget` has no frame index. If applying a frame
+fails (including when it exceeds the per-frame control limit),
+`InvalidFrame` includes the zero-based index in this batch and the
+underlying reason. Neither error returns a partially updated world.
+
+To replay across two segments, feed the first successful world into the
+second call. Add the second segment's starting index to a reported
+frame index to locate the failure in the full recording. For an
+all-or-nothing restore, keep intermediate worlds private and publish
+only the final successful world: the second call cannot undo a world
+already published by the caller.
+
 `SimSnapshot` provides zero-dependency 64-bit FNV-1a checksums (`fnv1a64`, `checksum_u64s`, `checksum_fixed`), deterministic seed mixing (`mix_seed`), and self-verifying snapshot envelopes (`encode_envelope`, `decode_envelope`, `verify_envelope`).
 
 Multi-component ECS queries, scheduling, and host integration are out of scope.
