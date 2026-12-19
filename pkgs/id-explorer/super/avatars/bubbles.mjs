@@ -514,7 +514,11 @@ export function createBubbleManager(opts = {}) {
   }
 
   function flauntAchievement(msg) {
-    if (!msg || typeof msg !== "object" || !isSafeActorId(msg.senderId)) {
+    if (!msg || typeof msg !== "object") {
+      return { ok: false, reason: "invalid_sender" };
+    }
+    const senderId = msg.senderId;
+    if (!isSafeActorId(senderId)) {
       return { ok: false, reason: "invalid_sender" };
     }
     const snap = snapshotPoolFields(msg);
@@ -562,7 +566,7 @@ export function createBubbleManager(opts = {}) {
     const now = clockFn();
     prune(now);
 
-    if (!consumeAchievement(msg.senderId)) {
+    if (!consumeAchievement(senderId)) {
       return { ok: false, reason: "rate_limited" };
     }
 
@@ -574,7 +578,7 @@ export function createBubbleManager(opts = {}) {
       stripPrivateFields({
         id: `ach-${++seq}`,
         kind: "achievement",
-        senderId: msg.senderId,
+        senderId,
         displayName: sanitizeDisplayLabel(msg.displayName, "Guest"),
         achievementId: snap.achievementId,
         title,
@@ -590,7 +594,7 @@ export function createBubbleManager(opts = {}) {
       })
     );
 
-    pushSpeakerBubble(msg.senderId, bubble);
+    pushSpeakerBubble(senderId, bubble);
     pushTranscript(bubble);
     return { ok: true, bubble, entry: bubble };
   }

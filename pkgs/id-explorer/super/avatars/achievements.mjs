@@ -411,7 +411,13 @@ export function createProofStore({ proofs = [], secretKey = null } = {}) {
           if (Array.isArray(a)) throw new TypeError("invalid achievement entry");
           const copy = {};
           for (const k of Object.keys(a)) {
-            copy[k] = Object.hasOwn(aSnap, k) ? aSnap[k] : a[k];
+            if (k === "__proto__") continue;
+            Object.defineProperty(copy, k, {
+              value: Object.hasOwn(aSnap, k) ? aSnap[k] : a[k],
+              enumerable: true,
+              writable: true,
+              configurable: true,
+            });
           }
           return copy;
         }
@@ -423,8 +429,19 @@ export function createProofStore({ proofs = [], secretKey = null } = {}) {
     if (!id) throw new RangeError("proofId required");
     const stored = {};
     for (const k of Object.keys(record)) {
-      if (k === "achievements" && hasOwnAchievements) stored[k] = storedAchievements;
-      else stored[k] = Object.hasOwn(snap, k) ? snap[k] : record[k];
+      if (k === "__proto__") continue;
+      const value =
+        k === "achievements" && hasOwnAchievements
+          ? storedAchievements
+          : Object.hasOwn(snap, k)
+            ? snap[k]
+            : record[k];
+      Object.defineProperty(stored, k, {
+        value,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
     }
     stored.proofId = id;
     records.set(id, stored);
@@ -516,14 +533,19 @@ export function verifyAchievementClaim(claim, proofStore, opts = {}) {
     return fail("proof_not_found");
   }
   const proofAchievements = proof.achievements;
+  let cachedProofAchievements = null;
   if (Array.isArray(proofAchievements)) {
+    cachedProofAchievements = [];
     for (const a of proofAchievements) {
       if (a && typeof a === "object") {
         const aSnap = snapshotPoolFields(a);
         if (isPoolAchievementTainted(aSnap)) return fail("pool_has_no_score");
         if (Array.isArray(a)) return fail("invalid_proof_shape");
+        cachedProofAchievements.push(a);
       } else if (isPoolReference(a)) {
         return fail("pool_has_no_score");
+      } else {
+        cachedProofAchievements.push(a);
       }
     }
   }
@@ -532,7 +554,7 @@ export function verifyAchievementClaim(claim, proofStore, opts = {}) {
   }
   const achievementMatches =
     proofSnap.achievementId === achievementId ||
-    (Array.isArray(proofAchievements) && proofAchievements.includes(achievementId));
+    (cachedProofAchievements !== null && cachedProofAchievements.includes(achievementId));
   if (!achievementMatches) {
     return fail("achievement_mismatch");
   }
@@ -625,8 +647,8 @@ function cleanBadgeText(value, fallback) {
 }
 
 export function drawAchievementBadge(ctx, avatarState, sx, sy, opts = {}) {
-  if (!ctx || !avatarState?.activeAchievement) return null;
-  const ach = avatarState.activeAchievement;
+  if (!ctx) return null;
+  const ach = avatarState?.activeAchievement;
   if (!ach || typeof ach !== "object" || Array.isArray(ach)) return null;
   const snap = snapshotPoolFields(ach);
   if (isPoolAchievementTainted(snap)) return null;
