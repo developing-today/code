@@ -62,6 +62,7 @@ async function signedIn(id,ticket) {
   if (!who.ok || (await who.json()).id!==id)
     throw new Error("Launchpad couldn’t confirm the signed-in ID. Check that cookies are enabled and try again.");
   changed();
+  await clearShellCache();
   if (ticket) location.replace("/try/store/?android="+ticket);
   else if (android && location.pathname==="/try/store/") location.replace("/try/store/?connected=1");
   else location.reload();
@@ -246,8 +247,11 @@ function proof(step,owner,approval,androidApproval=false,verified,switchFrom) {
   if (!modal.open) modal.showModal();
 }
 export async function signOut() {
-  await auth({op:"logout"});
-  await clearShellCache();
+  try {
+    await auth({op:"logout"});
+  } finally {
+    await clearShellCache();
+  }
   location.reload();
 }
 

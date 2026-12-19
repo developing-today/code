@@ -168,6 +168,7 @@ export function connect(api,route=null) {
   }
   const flush=setInterval(persist,2500)
   function read(k,fallback) {return optimistic.get(k)??(frozen?.state??state)[k]?.value??fallback}
+  function readConfirmed(k,fallback) {return (frozen?.state??state)[k]?.value??fallback}
   function syncState(k){
     if(k===undefined)return online()?'live':frozen||!ready?'stale':'offline-authored*'
     if(optimistic.has(k))return 'offline-authored*'
@@ -674,6 +675,6 @@ export function connect(api,route=null) {
     withdrawScore,rallyInput,rallyScores,online,validating,people,read,write,writable,watch,chat,pose,transit,stop,
     // Additive Batch B3 APIs (never break main.mjs or existing 19 keys):
     shop:guarded(shop.request),friends:guarded(friendsClient.request),
-    subscribe,syncState,fixtureStates,achievements,displayAchievement,
+    subscribe,syncState,fixtureStates,achievements,displayAchievement,confirmed:readConfirmed,
   }
 }

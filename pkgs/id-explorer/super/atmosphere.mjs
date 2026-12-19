@@ -1062,9 +1062,10 @@ export function atmosphere(api) {
   }
   function stepAlarms(safeDt){
     const people=actorList()
+    const readConfirmed=(k,f)=>typeof api.confirmed==='function'?api.confirmed(k,f):api.read(k,f)
     for(const [rk,st] of Object.entries(roomAlarms)){
       const target=ROOM_RECTS[rk].name
-      const isClosed=api.read(rk,false)===true
+      const isClosed=readConfirmed(rk,false)===true
       if(st.active){
         st.elapsed+=safeDt
         st.intensity=clamp(0.25+st.elapsed/6*0.75,0.25,1)
@@ -1076,10 +1077,11 @@ export function atmosphere(api) {
             st.closingPending=false
             st.intensity=0
             st.dimming=true
+            a.sound('gate')
           }else if(ms>=st.nextWriteAt&&api.objects.some(o=>o.kind==='button'&&o.key===rk&&canAutoWrite(o))){
             st.nextWriteAt=ms+AUTO_CLOSE_RETRY_MS
             api.write?.(rk,true)
-            if(api.read(rk,false)===true){
+            if(readConfirmed(rk,false)===true){
               st.active=false
               st.closingPending=false
               st.intensity=0

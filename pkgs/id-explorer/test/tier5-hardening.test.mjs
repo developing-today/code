@@ -11,7 +11,7 @@ import esbuild from "esbuild";
 
 import { POOL_EXCLUDED_IDS, isPoolExcluded, normalizePoolToken } from "../src/pool-id.mjs";
 import { isPoolExcluded as leagueIsPoolExcluded, normalizeScopeToken, mergeShardStandings } from "../src/league.mjs";
-import { EXCLUDED_LEADERBOARD_IDS, isLeaderboardExcluded } from "../src/store.mjs";
+import { EXCLUDED_LEADERBOARD_IDS, discoverApp, isLeaderboardExcluded } from "../src/store.mjs";
 import { createD1IdempotencyStore, createDefaultQueueHandlers, consumeQueueBatch, isPoolAppId } from "../src/queues.mjs";
 import { roomRequest } from "../community/panel.mjs";
 import { renderVault } from "../player/vault.mjs";
@@ -21,6 +21,7 @@ import { movement } from "../super/play.mjs";
 import { connect } from "../super/sync.mjs";
 import { tableStart, chessStart, move, legal } from "../super/backroom.mjs";
 import { tableTransition } from "../super/table-authority.mjs";
+import { isValidBadge } from "../super/marks.mjs";
 import { SuperWorld, allowedEdit, controls, validateTrace } from "../super/world.mjs";
 import { evaluateAccessAsync, hashPassword, hashPasswordPbkdf2, verifyPasswordAsync } from "../super/places-server.mjs";
 import { WAREHOUSE_HALF_W } from "../super/tube.mjs";
@@ -103,6 +104,7 @@ function makeQueueMsg(envelope) {
 test("SEC-01/SEC-10 oracle: store/sw.js skips /try/super/*, refuses private/no-store and personalized HTML, precaches community CSS, and account signOut clears shell cache", async () => {
   const swSrc = readFileSync(resolve(PKG_DIR, "store/sw.js"), "utf8");
   assert.match(swSrc, /const SHELL_CACHE = "id-launchpad-shell-v3"/);
+  assert.match(swSrc, /const ASSET_CACHE = "id-launchpad-assets-v2"/);
   for (const css of ["/try/community/audio.css", "/try/community/panel.css", "/try/community/follow.css"]) {
     assert.ok(swSrc.includes(`"${css}"`), `missing precache entry ${css}`);
   }
@@ -139,6 +141,7 @@ test("SEC-01/SEC-10 oracle: store/sw.js skips /try/super/*, refuses private/no-s
   };
 
   let nextResponse = null;
+  let fetchResponder = async () => nextResponse;
   const self = {
     location: { origin: "https://launchpad.test" },
     addEventListener: (k, fn) => listeners.set(k, fn),
@@ -148,7 +151,7 @@ test("SEC-01/SEC-10 oracle: store/sw.js skips /try/super/*, refuses private/no-s
   vm.runInNewContext(swSrc, {
     self,
     caches: cachesMock,
-    fetch: async () => nextResponse,
+    fetch: (req) => fetchResponder(req),
     URL,
     Request,
     Response,
@@ -158,8 +161,13 @@ test("SEC-01/SEC-10 oracle: store/sw.js skips /try/super/*, refuses private/no-s
     Headers,
   });
 
-  // 1) /try/super* bypassed completely
-  for (const path of ["/try/super", "/try/super/", "/try/super/main.mjs"]) {
+  // 1) /try/super* and /try/player* (including %2f) bypassed completely; /try/superfoo & /try/playerfoo unaffected
+  for (const path of [
+    "/try/super", "/try/super/", "/try/super/main.mjs",
+    "/try/super%2f", "/try/super%2ffoo",
+    "/try/player", "/try/player/", "/try/player%2f", "/try/player%2fprofile",
+    "/try/store/%ZZ",
+  ]) {
     let intercepted = false;
     listeners.get("fetch")({
       request: { method: "GET", url: "https://launchpad.test" + path, mode: "navigate", headers: new Headers() },
@@ -168,8 +176,18 @@ test("SEC-01/SEC-10 oracle: store/sw.js skips /try/super/*, refuses private/no-s
     });
     assert.equal(intercepted, false, `store/sw.js must ignore ${path}`);
   }
+  for (const path of ["/try/superfoo", "/try/playerfoo"]) {
+    let intercepted = false;
+    nextResponse = new Response("ok", { status: 200, headers: { "content-type": "text/html", "cache-control": "private, no-store" } });
+    listeners.get("fetch")({
+      request: { method: "GET", url: "https://launchpad.test" + path, mode: "navigate", headers: new Headers() },
+      respondWith: (p) => { intercepted = true; p.catch(() => {}); },
+      waitUntil: () => {},
+    });
+    assert.equal(intercepted, true, `store/sw.js should still handle ${path}`);
+  }
 
-  // 2) Refuse cache.put for private, no-store, or data-private-saves="u-..." HTML
+  // 2) Refuse cache.put for private, no-store, Vary: Cookie/Authorization/*, or personalized HTML/XHTML (including entity-encoded &#117;-)
   const basicRes = (body, hdrs) => {
     const res = new Response(body, { status: 200, headers: hdrs });
     Object.defineProperty(res, "type", { value: "basic" });
@@ -180,6 +198,10 @@ test("SEC-01/SEC-10 oracle: store/sw.js skips /try/super/*, refuses private/no-s
     ["https://launchpad.test/try/store/b", basicRes("<html>ok</html>", { "content-type": "text/html", "cache-control": "no-store" })],
     ["https://launchpad.test/try/store/c", basicRes("<html>ok</html>", { "content-type": "text/html", "cache-control": "private" })],
     ["https://launchpad.test/try/store/d", basicRes('<html data-private-saves="u-deadbeef"></html>', { "content-type": "text/html", "cache-control": "public, max-age=60" })],
+    ["https://launchpad.test/try/store/e", basicRes('<html data-private-saves="&#117;-deadbeef"></html>', { "content-type": "text/html", "cache-control": "public, max-age=60" })],
+    ["https://launchpad.test/try/store/f", basicRes('<html data-private-saves="&#x75;-deadbeef"></html>', { "content-type": "application/xhtml+xml", "cache-control": "public, max-age=60" })],
+    ["https://launchpad.test/try/store/g", basicRes("<html>ok</html>", { "content-type": "text/html", "cache-control": "public, max-age=60", vary: "Cookie" })],
+    ["https://launchpad.test/try/store/h", basicRes("<html>ok</html>", { "content-type": "text/html", "cache-control": "public, max-age=60", vary: "Accept-Encoding, *" })],
   ];
   for (const [url, res] of rejected) {
     nextResponse = res;
@@ -194,6 +216,33 @@ test("SEC-01/SEC-10 oracle: store/sw.js skips /try/super/*, refuses private/no-s
     await Promise.all(waits);
   }
   assert.equal(puts.length, 0, `expected zero cached private/personalized responses, got ${JSON.stringify(puts)}`);
+
+  // 2b) install() uses credentials: "omit" + redirect: "error", rejects personalized/entity-encoded/Vary: Cookie,
+  //     and accepts unpersonalized Cache-Control: private, no-store shell (matching starter.ts:92).
+  const installReqs = [];
+  const installPuts = [];
+  precacheMap.clear();
+  fetchResponder = async (req) => {
+    installReqs.push({ url: req.url, credentials: req.credentials, redirect: req.redirect });
+    if (req.url.endsWith("/try/store/")) return basicRes('<html data-private-saves="u-1234"></html>', { "content-type": "text/html" });
+    if (req.url.endsWith("/try/graph/")) return basicRes('<html data-private-saves="&#117;-1234"></html>', { "content-type": "application/xhtml+xml" });
+    if (req.url.endsWith("/try/")) return basicRes("<html>ok</html>", { "content-type": "text/html", "cache-control": "private, no-store" });
+    if (req.url.endsWith("/try/community/audio.css")) return basicRes("body{}", { "content-type": "text/css", vary: "Cookie" });
+    const badType = new Response("ok", { status: 200, headers: { "content-type": "text/css" } });
+    Object.defineProperty(badType, "type", { value: "cors" });
+    return badType;
+  };
+  let installWait;
+  listeners.get("install")({ waitUntil: (p) => { installWait = p; } });
+  await installWait;
+  for (const r of installReqs) {
+    assert.equal(r.credentials, "omit", `install must omit credentials for ${r.url}`);
+    assert.equal(r.redirect, "error", `install must reject redirects for ${r.url}`);
+  }
+  for (const p of puts) installPuts.push(p.url);
+  assert.deepEqual(installPuts, ["https://launchpad.test/try/"], "only unpersonalized basic response should be precached on install");
+  puts.length = 0;
+  fetchResponder = async () => nextResponse;
 
   // 3) Static asset with private/no-store is never cached either
   nextResponse = basicRes("body{}", { "content-type": "text/css", "cache-control": "private, no-store" });
@@ -219,12 +268,16 @@ test("SEC-01/SEC-10 oracle: store/sw.js skips /try/super/*, refuses private/no-s
   await Promise.all(okWaits);
   assert.equal(puts.length, 1);
 
-  // 5) signOut deletes id-launchpad-shell-v* while preserving Super and unrelated caches
+  // 5) signOut deletes id-launchpad-shell-v* on both 200 and 500 while preserving Super and unrelated caches;
+  //    signedIn also calls clearShellCache().
+  const acctSrc = readFileSync(resolve(PKG_DIR, "store/account.mjs"), "utf8");
+  assert.match(acctSrc, /async function signedIn[\s\S]*?await clearShellCache\(\)/);
   const prevFetch = globalThis.fetch;
   const prevCaches = globalThis.caches;
   const prevLoc = globalThis.location;
   const prevLS = globalThis.localStorage;
   const acctCaches = new Set(["id-launchpad-shell-v2", "id-launchpad-shell-v3", "id-super-shell-21", "other-cache"]);
+  const acctCaches500 = new Set(["id-launchpad-shell-v2", "id-launchpad-shell-v3", "id-super-shell-21", "other-cache"]);
   let reloaded = 0;
   try {
     globalThis.fetch = async () => new Response(JSON.stringify({ ok: true }), { status: 200 });
@@ -236,6 +289,13 @@ test("SEC-01/SEC-10 oracle: store/sw.js skips /try/super/*, refuses private/no-s
     globalThis.localStorage = { setItem() {}, getItem() { return null; } };
     const { signOut } = await import("../store/account.mjs");
     await signOut();
+
+    globalThis.fetch = async () => new Response(JSON.stringify({ error: "boom" }), { status: 500 });
+    globalThis.caches = {
+      keys: async () => [...acctCaches500],
+      delete: async (k) => acctCaches500.delete(k),
+    };
+    await assert.rejects(() => signOut(), /boom/);
   } finally {
     globalThis.fetch = prevFetch;
     globalThis.caches = prevCaches;
@@ -244,15 +304,17 @@ test("SEC-01/SEC-10 oracle: store/sw.js skips /try/super/*, refuses private/no-s
   }
   assert.equal(reloaded, 1);
   assert.deepEqual([...acctCaches].sort(), ["id-super-shell-21", "other-cache"]);
+  assert.deepEqual([...acctCaches500].sort(), ["id-super-shell-21", "other-cache"]);
 });
 
 // --- SEC-02 ---
-test("SEC-02 oracle: leaderboard_materialization stores both verified and audited runs_public rows and refuses uncorroborated audited elevation", async () => {
+test("SEC-02 oracle: leaderboard_materialization stores verified/audited runs_public rows, fails closed when missing by default, and rejects NULL->0 coercion", async () => {
   const db = new DatabaseSync(":memory:");
   try {
-    db.exec(`CREATE TABLE runs_public (run_id TEXT PRIMARY KEY, owner TEXT NOT NULL, app_id TEXT NOT NULL, trust TEXT NOT NULL, score REAL NOT NULL)`);
+    db.exec(`CREATE TABLE runs_public (run_id TEXT PRIMARY KEY, owner TEXT NOT NULL, app_id TEXT NOT NULL, trust TEXT NOT NULL, score REAL)`);
     db.prepare("INSERT INTO runs_public VALUES(?,?,?,?,?)").run("run_verified_01", OWNER_64, "rally", "verified", 100);
     db.prepare("INSERT INTO runs_public VALUES(?,?,?,?,?)").run("run_audited_01", OWNER_64_B, "rally", "audited", 250);
+    db.prepare("INSERT INTO runs_public VALUES(?,?,?,?,?)").run("run_null_01", OWNER_64, "rally", "verified", null);
     const d1 = wrapD1(db);
     const handlers = createDefaultQueueHandlers({ GRAPH: d1 });
     const store = createD1IdempotencyStore(d1);
@@ -263,6 +325,8 @@ test("SEC-02 oracle: leaderboard_materialization stores both verified and audite
           makeQueueMsg({ version: "id.queue/v1", kind: "leaderboard_materialization", dedupKey: "k1", enqueuedAt: now, payload: { runId: "run_verified_01", appId: "rally", board: "classic", owner: OWNER_64, score: 100, trust: "verified" } }),
           makeQueueMsg({ version: "id.queue/v1", kind: "leaderboard_materialization", dedupKey: "k2", enqueuedAt: now, payload: { runId: "run_audited_01", appId: "rally", board: "classic", owner: OWNER_64_B, score: 250, trust: "audited" } }),
           makeQueueMsg({ version: "id.queue/v1", kind: "leaderboard_materialization", dedupKey: "k3", enqueuedAt: now, payload: { runId: "run_uncorr_01", appId: "rally", board: "classic", owner: OWNER_64, score: 50, trust: "audited" } }),
+          makeQueueMsg({ version: "id.queue/v1", kind: "leaderboard_materialization", dedupKey: "k4", enqueuedAt: now, payload: { runId: "run_optout_01", appId: "rally", board: "classic", owner: OWNER_64, score: 50, trust: "audited", requireAuthoritativeRun: false } }),
+          makeQueueMsg({ version: "id.queue/v1", kind: "leaderboard_materialization", dedupKey: "k5", enqueuedAt: now, payload: { runId: "run_null_01", appId: "rally", board: "classic", owner: OWNER_64, score: 0, trust: "verified" } }),
         ],
       },
       { GRAPH: d1 },
@@ -272,7 +336,9 @@ test("SEC-02 oracle: leaderboard_materialization stores both verified and audite
     const rows = new Map(db.prepare("SELECT run_id, trust FROM leaderboard_snapshots").all().map((r) => [r.run_id, r.trust]));
     assert.equal(rows.get("run_verified_01"), "verified");
     assert.equal(rows.get("run_audited_01"), "audited");
-    assert.equal(rows.get("run_uncorr_01"), "verified");
+    assert.equal(rows.has("run_uncorr_01"), false, "missing runs_public row must fail closed by default");
+    assert.equal(rows.get("run_optout_01"), "verified", "explicit requireAuthoritativeRun: false never elevates to audited");
+    assert.equal(rows.has("run_null_01"), false, "NULL runs_public.score must not coerce to 0");
     assert.throws(() =>
       db.prepare("INSERT INTO leaderboard_snapshots VALUES('bad_sr','rally','classic',?,1,NULL,'self_reported',1,1)").run(OWNER_64),
     );
@@ -313,6 +379,12 @@ test("SEC-03/SEC-04 oracle: canonical 8-alias Pool exclusion agrees across pool-
     assert.equal(isLeaderboardExcluded(allowed), false);
     assert.equal(isPoolAppId(allowed), false);
   }
+  // Lone surrogates fail closed; display names containing literal "%" are NOT falsely excluded.
+  assert.equal(isPoolExcluded("pool\ud800"), true);
+  assert.equal(isPoolExcluded("safe\ud800"), true);
+  assert.equal(isPoolExcluded("100% Bricks", { failClosedPercent: false }), false);
+  const hundred = discoverApp({ id: "hundred-bricks", name: "100% Bricks", kind: "app", programKind: "roc-web-wasm", platforms: { supported: ["roc-web-wasm"] } });
+  assert.equal(hundred.leaderboardSupport.excluded, false);
   // Confirm runs.mjs delegates directly to shared pool-id.mjs.
   const runsSrc = readFileSync(resolve(PKG_DIR, "src/runs.mjs"), "utf8");
   assert.match(runsSrc, /import \{ isPoolExcluded as isPoolApp \} from "\.\/pool-id\.mjs"/);
@@ -339,24 +411,28 @@ test("SEC-03/SEC-04 oracle: canonical 8-alias Pool exclusion agrees across pool-
 
 // --- SEC-05 ---
 test("SEC-05 oracle: starterResponse 308-redirects /try/super/index.html and /try/player/index.html preserving query string", async () => {
-  const built = await esbuild.build({
-    entryPoints: [resolve(PKG_DIR, "src/starter.ts")],
-    bundle: true,
-    format: "esm",
-    platform: "browser",
-    write: false,
-  });
-  const modUrl = "data:text/javascript;base64," + Buffer.from(built.outputFiles[0].text).toString("base64");
-  const { starterResponse } = await import(modUrl);
-  const assets = { fetch: async () => new Response("should-not-fetch", { status: 200 }) };
+  try {
+    const built = await esbuild.build({
+      entryPoints: [resolve(PKG_DIR, "src/starter.ts")],
+      bundle: true,
+      format: "esm",
+      platform: "browser",
+      write: false,
+    });
+    const modUrl = "data:text/javascript;base64," + Buffer.from(built.outputFiles[0].text).toString("base64");
+    const { starterResponse } = await import(modUrl);
+    const assets = { fetch: async () => new Response("should-not-fetch", { status: 200 }) };
 
-  for (const [from, to] of [
-    ["https://launch.test/try/super/index.html?place=u-123&foo=bar", "https://launch.test/try/super/?place=u-123&foo=bar"],
-    ["https://launch.test/try/player/index.html?app=bricks&seed=7", "https://launch.test/try/player/?app=bricks&seed=7"],
-  ]) {
-    const res = await starterResponse(new Request(from), assets);
-    assert.equal(res.status, 308);
-    assert.equal(res.headers.get("location"), to);
+    for (const [from, to] of [
+      ["https://launch.test/try/super/index.html?place=u-123&foo=bar", "https://launch.test/try/super/?place=u-123&foo=bar"],
+      ["https://launch.test/try/player/index.html?app=bricks&seed=7", "https://launch.test/try/player/?app=bricks&seed=7"],
+    ]) {
+      const res = await starterResponse(new Request(from), assets);
+      assert.equal(res.status, 308);
+      assert.equal(res.headers.get("location"), to);
+    }
+  } finally {
+    await esbuild.stop();
   }
 });
 
@@ -387,7 +463,32 @@ test("SEC-07 oracle: community/panel.mjs roomRequest attaches HTTP error.status 
   }
   const panelSrc = readFileSync(resolve(PKG_DIR, "community/panel.mjs"), "utf8");
   assert.match(panelSrc, /if \(!sendError\?\.status && !pending\.imageData && !pending\.image\)/);
-  assert.match(panelSrc, /if \(flushErr\?\.status && flushErr\.status >= 400 && flushErr\.status < 500\) dropped\.add/);
+  assert.match(panelSrc, /flushErr\.status !== 408 && flushErr\.status !== 429/);
+
+  // Behavioral check against the production outbox flush block: 429 and 408 stay queued; 400 drops.
+  const flushStart = panelSrc.indexOf('if (viewer && (typeof navigator !== "object" || navigator.onLine !== false)) {');
+  const flushEnd = panelSrc.indexOf('if (!incremental) status.textContent =', flushStart);
+  assert.ok(flushStart > 0 && flushEnd > flushStart);
+  const flushBlock = `(async () => { ${panelSrc.slice(flushStart, flushEnd)} })()`;
+  const runFlush = async (entries, statusByNonce) => {
+    const map = new Map([["id.launchpad.outbox.v1", JSON.stringify(entries)]]);
+    await vm.runInNewContext(flushBlock, {
+      viewer: OWNER_32,
+      room: "chat",
+      posted: false,
+      navigator: { onLine: true },
+      localStorage: { getItem: (k) => map.get(k) ?? null, setItem: (k, v) => map.set(k, String(v)) },
+      request: async (_r, _s, payload) => {
+        const st = statusByNonce[payload.nonce];
+        if (st) throw Object.assign(new Error("err"), { status: st });
+      },
+      Set, Array, JSON,
+    });
+    return JSON.parse(map.get("id.launchpad.outbox.v1") || "[]").map((x) => x.payload.nonce);
+  };
+  const mk = (nonce) => ({ kind: "public", room: "chat", viewer: OWNER_32, payload: { nonce, text: "hi" } });
+  assert.deepEqual(await runFlush([mk("n400"), mk("n429")], { n400: 400, n429: 429 }), ["n429"]);
+  assert.deepEqual(await runFlush([mk("n408"), mk("n400")], { n408: 408, n400: 400 }), ["n408", "n400"]);
 });
 
 // --- SEC-08 ---
@@ -443,6 +544,81 @@ test("SEC-08 oracle: PBKDF2 random salt uniqueness, legacy SHA-256 compat, and D
   await world.webSocketMessage(okWs, JSON.stringify({ type: "hi", key: "d".repeat(36), place: OWNER_32, expected: VISITOR_32, password: "correct-horse", reasons: 1 }));
   assert.equal(okWs.readyState, 1);
   assert.equal(sql.exec("SELECT COUNT(*) AS n FROM place_pw_attempts WHERE place=? AND actor=?", OWNER_32, VISITOR_32)[0].n, 0);
+
+  // Stale rev in setPassword returns error BEFORE invoking PBKDF2 deriveBits.
+  const origDerive = crypto.subtle.deriveBits.bind(crypto.subtle);
+  let deriveCalls = 0;
+  let activeDerives = 0;
+  let maxConcurrentDerives = 0;
+  let onDeriveStart = null;
+  crypto.subtle.deriveBits = async (...args) => {
+    deriveCalls++;
+    activeDerives++;
+    if (activeDerives > maxConcurrentDerives) maxConcurrentDerives = activeDerives;
+    try {
+      if (onDeriveStart) await onDeriveStart();
+      return await origDerive(...args);
+    } finally {
+      activeDerives--;
+    }
+  };
+  try {
+    deriveCalls = 0;
+    await world.webSocketMessage(ownerWs, JSON.stringify({ type: "place", request: 3, op: "setPassword", rev: 0, password: "ignored-password" }));
+    assert.equal(deriveCalls, 0, "stale setPassword rev must not invoke PBKDF2");
+    assert.match(ownerWs.packets.at(-1).error, /Settings changed/);
+
+    // 8 concurrent hi frames for the same (place, actor) allow at most 1 in-flight PBKDF2 derive.
+    deriveCalls = 0;
+    activeDerives = 0;
+    maxConcurrentDerives = 0;
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    onDeriveStart = async () => { onDeriveStart = null; await gate; };
+    const burst = Array.from({ length: 8 }, () => makeSocket(VISITOR_32, OWNER_32));
+    const promises = burst.map((ws, i) =>
+      world.webSocketMessage(ws, JSON.stringify({ type: "hi", key: String(i).repeat(36), place: OWNER_32, expected: VISITOR_32, password: "wrong", reasons: 1 })),
+    );
+    await new Promise((r) => setTimeout(r, 20));
+    release();
+    await Promise.all(promises);
+    assert.equal(maxConcurrentDerives, 1, "at most 1 concurrent PBKDF2 derive per (place, actor)");
+    assert.equal(deriveCalls, 1, "7 extra concurrent hi frames must be denied before await");
+    for (const ws of burst) {
+      assert.equal(ws.code, 4004);
+      assert.equal(ws.packets[0].reason, "password_invalid");
+    }
+    assert.equal(world._pwInFlight.size, 0, "in-flight guard must always clean up in finally");
+    assert.equal(sql.exec("SELECT fails FROM place_pw_attempts WHERE place=? AND actor=?", OWNER_32, VISITOR_32)[0].fails, 1);
+
+    // Non-password policy mutation during PBKDF2 await is enforced synchronously without extra PBKDF2.
+    sql.exec("DELETE FROM place_pw_attempts WHERE place=? AND actor=?", OWNER_32, VISITOR_32);
+    deriveCalls = 0;
+    onDeriveStart = async () => {
+      onDeriveStart = null;
+      const cur = JSON.parse(sql.exec("SELECT policy FROM place_settings WHERE id=1")[0].policy);
+      sql.exec("UPDATE place_settings SET policy=? WHERE id=1", JSON.stringify({ ...cur, block: [VISITOR_32] }));
+    };
+    const toctouWs = makeSocket(VISITOR_32, OWNER_32);
+    await world.webSocketMessage(toctouWs, JSON.stringify({ type: "hi", key: "e".repeat(36), place: OWNER_32, expected: VISITOR_32, password: "correct-horse", reasons: 1 }));
+    assert.equal(deriveCalls, 1, "non-password policy TOCTOU re-check must not re-run PBKDF2");
+    assert.equal(toctouWs.code, 4004);
+    assert.equal(toctouWs.packets[0].reason, "blocked");
+  } finally {
+    crypto.subtle.deriveBits = origDerive;
+  }
+
+  // 257 single-fail sybil actors must NEVER evict an active locked attacker.
+  const now = Date.now();
+  sql.exec("DELETE FROM place_pw_attempts");
+  world._recordPasswordFailure(OWNER_32, VISITOR_32, now);
+  world._recordPasswordFailure(OWNER_32, VISITOR_32, now);
+  world._recordPasswordFailure(OWNER_32, VISITOR_32, now);
+  assert.equal(world._isPasswordLocked(OWNER_32, VISITOR_32, now), true);
+  for (let i = 0; i < 257; i++) {
+    world._recordPasswordFailure(OWNER_32, "u-" + i.toString(16).padStart(32, "0"), now + 1);
+  }
+  assert.equal(world._isPasswordLocked(OWNER_32, VISITOR_32, now + 1), true, "sybil single-fails must never evict active locked attacker");
 });
 
 // --- SEC-09 ---
@@ -494,12 +670,25 @@ test("RT-01 oracle: super/main.mjs badge draw loop invokes marks.drawMark for em
 
   const actor = { id: "a1", x: 0, y: 0, jump: 0, emote: "", badge: { id: "arcade_champion", proofId: "proof-1" } };
   const drawn = [];
-  const resWithMarks = runLoop({ drawMark: (_c, p, box) => drawn.push({ id: p.id, w: box.w, h: box.h }) }, [actor]);
+  const resWithMarks = runLoop({ isValidBadge, drawMark: (_c, p, box) => drawn.push({ id: p.id, w: box.w, h: box.h }) }, [actor]);
   assert.deepEqual(drawn, [{ id: "a1", w: 112, h: 45 }]);
   assert.equal(resWithMarks.tags.length, 0);
 
+  // Invalid badges (whitespace proof, pool proof, unknown id) must NOT allocate a 112x45 box in placed.
+  for (const badBadge of [
+    { id: "arcade_champion", proofId: "   " },
+    { id: "arcade_champion", proofId: "pool-proof-1" },
+    { id: "nonexistent_badge", proofId: "proof-1" },
+  ]) {
+    const resBad = runLoop({ isValidBadge, drawMark() {} }, [{ id: "bad", x: 0, y: 0, jump: 0, emote: "", badge: badBadge }]);
+    assert.equal(resBad.placedBoxes.length, 0, `invalid badge must not allocate label box: ${JSON.stringify(badBadge)}`);
+  }
+
   const resWithoutMarks = runLoop(null, [actor]);
   assert.equal(resWithoutMarks.tags.length, 0, "must not draw blank tag when marks is unavailable and emote is empty");
+
+  const resNoMarksWave = runLoop(null, [{ ...actor, emote: "wave" }]);
+  assert.equal(resNoMarksWave.tags.length, 0, "must not leak non-sticker emote tag when marks is unavailable and badge is present");
 });
 
 // --- RT-02 ---
@@ -548,6 +737,22 @@ test("RT-02 oracle: forged chess history cannot drop prior entries or spoof acto
   assert.equal(stored2.history.length, 2, "forged empty history must never erase prior server entry");
   assert.equal(stored2.history[0].actor, actorId);
   assert.equal(stored2.history[1].actor, actorId);
+
+  // Legacy chess move and reset on a dual table must STILL append attributed history entries.
+  const nf3 = move(e5, legal(e5).find((m) => m.from === 62 && m.to === 45));
+  await world.webSocketMessage(ws, JSON.stringify({ type: "edit", key: "chess", rev: 2, value: nf3 }));
+  const stored3 = JSON.parse(sql.exec("SELECT value FROM fixtures WHERE key='chess'")[0].value);
+  assert.equal(stored3.history.length, 3, "legacy chess move on dual table must append history");
+  assert.equal(stored3.history[2].actor, actorId);
+  assert.equal(stored3.history[2].kind, "move");
+  assert.equal(stored3.history[2].mode, "chess");
+
+  await world.webSocketMessage(ws, JSON.stringify({ type: "edit", key: "chess", rev: 3, value: chessStart() }));
+  const stored4 = JSON.parse(sql.exec("SELECT value FROM fixtures WHERE key='chess'")[0].value);
+  assert.equal(stored4.history.length, 4, "legacy chess reset on dual table must append history");
+  assert.equal(stored4.history[3].actor, actorId);
+  assert.equal(stored4.history[3].kind, "reset");
+  assert.equal(stored4.history[3].mode, "chess");
 });
 
 // --- RT-03 ---
@@ -635,10 +840,16 @@ test("RT-05/06/07 oracle: breakroom ballMask bit 10, airborne Warehouse wall cro
   assert.ok(crossed, "airborne ball must cross -WAREHOUSE_HALF_W while z > 100");
   assert.ok(crossed.vx < 0, "airborne ball must not bounce east off invisible wall above z=100");
 
-  // RT-07: max-speed kick from x=0 stops against wall at x=1120 (within 1750px cull radius)
-  const wall = { kind: "wall", x: 1120, y: 400, w: 20, h: 200, solid: true };
-  const fastFrames = trajectory({ x: 0, y: 400, z: 0, vx: 800, vy: 0, vz: 0, t: now, mask: 0 }, [wall]).frames;
-  assert.ok(fastFrames.every((f) => f.x <= 1120), "ball must not tunnel past wall at x=1120");
+  // RT-07: max-speed lobbed kick from x=0 reaches and stops against wall at x=+/-1120 (within 1750px cull radius)
+  const wallPos = { kind: "wall", x: 1120, y: 400, w: 20, h: 200, solid: true };
+  const fastPos = trajectory({ x: 0, y: 400, z: 0, vx: 800, vy: 0, vz: 325, t: now, mask: 0 }, [wallPos]).frames;
+  const maxX = Math.max(...fastPos.map((f) => f.x));
+  assert.ok(maxX > 1000 && maxX <= 1110, `expected ball to reach and stop at wall x=1120, got maxX=${maxX}`);
+
+  const wallNeg = { kind: "wall", x: -1120, y: 400, w: 20, h: 200, solid: true };
+  const fastNeg = trajectory({ x: 0, y: 400, z: 0, vx: -800, vy: 0, vz: 325, t: now, mask: 0 }, [wallNeg]).frames;
+  const minX = Math.min(...fastNeg.map((f) => f.x));
+  assert.ok(minX < -1000 && minX >= -1110, `expected ball to reach and stop at wall x=-1120, got minX=${minX}`);
 });
 
 // --- RT-08 ---
@@ -702,6 +913,53 @@ test("RT-09/RT-10 oracle: stepAlarms guards online range & unconfirmed write; st
     assert.equal(env.roomLightLevel("arcade"), 1, "unconfirmed close must never dim room");
     assert.deepEqual(reloads, [], "unconfirmed close must never trigger onRoomEmptyReload");
 
+    // RT-09c: sync.mjs-style synchronous optimistic true followed by server rejection -> keeps alarm active & retries after 2500ms;
+    // confirmed true dims room & triggers onRoomEmptyReload.
+    let confirmedArcade = false;
+    let optimisticArcade = null;
+    const optWrites = [];
+    const optReloads = [];
+    const optPlayer = { x: arcadeBtn.x, y: arcadeBtn.y };
+    const optEnv = atmosphere({
+      player: optPlayer,
+      people: () => [],
+      objects,
+      room: floor({ read: (k, f) => (k === "arcade" ? (optimisticArcade ?? confirmedArcade) : f), catalog: [] }).room,
+      online: () => true,
+      read: (k, f) => (k === "arcade" ? (optimisticArcade ?? confirmedArcade) : f),
+      confirmed: (k, f) => (k === "arcade" ? confirmedArcade : f),
+      local: (_k, d) => d,
+      save() {},
+      say() {},
+      onRoomEmptyReload: (r) => optReloads.push(r),
+      write: (k, v) => {
+        if (k === "arcade") optimisticArcade = v;
+        optWrites.push({ k, v, t: fakeNow });
+        return true;
+      },
+    });
+    optEnv.triggerAlarm("arcade");
+    optEnv.step(0.1);
+    assert.equal(optWrites.length, 1);
+    assert.equal(optimisticArcade, true);
+    assert.equal(optEnv.alarmState().arcade.active, true, "optimistic write must not clear alarm before server confirmation");
+    // Server rejects and reverts read() to false.
+    optimisticArcade = null;
+    optEnv.step(0.1);
+    assert.equal(optEnv.alarmState().arcade.active, true);
+    assert.equal(optEnv.roomLightLevel("arcade"), 1);
+    assert.deepEqual(optReloads, []);
+    fakeNow += 2600;
+    optEnv.step(0.1);
+    assert.equal(optWrites.length, 2, "must retry after 2500ms backoff following rejected optimistic write");
+    // Server now confirms true.
+    optimisticArcade = null;
+    confirmedArcade = true;
+    for (let i = 0; i < 15; i++) optEnv.step(0.15);
+    assert.equal(optEnv.alarmState().arcade.active, false);
+    assert.equal(optEnv.roomLightLevel("arcade"), 0);
+    assert.deepEqual(optReloads, ["Arcade"]);
+
     // T4-WT-01 regression: waiting >1s far away must NOT slam breakroom shut immediately upon entering 150px reach.
     const door = objects.find((o) => o.kind === "shutter" && o.key === "breakroom");
     const approachWrites = [];
@@ -759,18 +1017,19 @@ test("RT-09/RT-10 oracle: stepAlarms guards online range & unconfirmed write; st
 });
 
 // --- RT-11 ---
-test("RT-11 oracle: SuperWorld.fetch survives corrupt peer socket deserializeAttachment without returning 500", async (t) => {
+test("RT-11 oracle: 8 corrupt peer sockets cannot lock out visitors, alarm closes them, and webSocketClose survives corrupt attachment", async (t) => {
   const { db, sql, transactionSync } = makeSqliteStorage();
   t.after(() => db.close());
-  const badPeer = {
+  const badPeers = Array.from({ length: 8 }, () => ({
     readyState: 1,
+    code: null,
     deserializeAttachment() { throw new Error("corrupt attachment"); },
     serializeAttachment() {},
-    close() {},
-  };
+    close(code) { this.code = code; this.readyState = 3; },
+  }));
   const world = new SuperWorld({
     storage: { sql, transactionSync, getAlarm: async () => null, setAlarm: async () => {} },
-    getWebSockets: () => [badPeer],
+    getWebSockets: () => badPeers,
     acceptWebSocket() {},
   });
   const prevPair = globalThis.WebSocketPair;
@@ -796,7 +1055,12 @@ test("RT-11 oracle: SuperWorld.fetch survives corrupt peer socket deserializeAtt
     const res = await world.fetch(new Request("https://launch.test/api/super/world", {
       headers: { Upgrade: "websocket", "X-Super-Place": OWNER_32, "X-Super-Actor": VISITOR_32 },
     }));
-    assert.equal(res.status, 101);
+    assert.equal(res.status, 101, "8 corrupt sockets must not lock out visitor with 503 Full");
+    // webSocketClose must survive corrupt attachment without throwing.
+    assert.doesNotThrow(() => world.webSocketClose(badPeers[0], 1000));
+    // alarm must close corrupt sockets cleanly with 1011.
+    await world.alarm();
+    assert.ok(badPeers.every((s) => s.code === 1011), "alarm must close all corrupt sockets with 1011");
   } finally {
     globalThis.WebSocketPair = prevPair;
     globalThis.Response = prevRes;

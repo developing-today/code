@@ -1081,7 +1081,7 @@ function mount(room,embed) {
                   dropped.add(entry.payload?.nonce);
                   posted = true;
                 } catch (flushErr) {
-                  if (flushErr?.status && flushErr.status >= 400 && flushErr.status < 500) dropped.add(entry.payload?.nonce);
+                  if (flushErr?.status && flushErr.status >= 400 && flushErr.status < 500 && flushErr.status !== 408 && flushErr.status !== 429) dropped.add(entry.payload?.nonce);
                   else break;
                 }
               }

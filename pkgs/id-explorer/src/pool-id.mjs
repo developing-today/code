@@ -51,10 +51,13 @@ export function normalizePoolToken(value) {
   return normalizeInternal(value).norm;
 }
 
-export function isPoolExcluded(value) {
+export function isPoolExcluded(value, opts = { failClosedPercent: true }) {
   if (typeof value !== "string") return false;
+  const failClosedPercent = opts?.failClosedPercent !== false;
+  if (typeof value.isWellFormed === "function" && !value.isWellFormed()) return true;
   const { norm, residualPercent } = normalizeInternal(value);
-  // Fail closed when percent signs survive repeated decoding (e.g. >8x or malformed encoding).
-  if (residualPercent) return true;
+  // Fail closed when percent signs survive repeated decoding (e.g. >8x or malformed encoding)
+  // in strict ID/token mode. Human display names pass { failClosedPercent: false }.
+  if (failClosedPercent && residualPercent) return true;
   return POOL_IDS.has(norm) || POOL_IDS_FLAT.has(norm.replace(/-/g, ""));
 }

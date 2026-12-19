@@ -633,6 +633,7 @@ export class SuperWorld {
     })
     this.recentMovers=new Map()
     this._adminQueue=Promise.resolve()
+    this._pwInFlight=new Set()
   }
   _isPasswordLocked(place,actor,now){
     const [row]=this.sql.exec('SELECT fails,locked_until,updated_at FROM place_pw_attempts WHERE place=? AND actor=?',place,actor)
@@ -654,10 +655,18 @@ export class SuperWorld {
     )
     const [cnt]=this.sql.exec('SELECT COUNT(*) AS n FROM place_pw_attempts')
     if((cnt?.n??0)>256){
+      const excess=cnt.n-256
       this.sql.exec(
-        'DELETE FROM place_pw_attempts WHERE rowid IN (SELECT rowid FROM place_pw_attempts ORDER BY updated_at ASC LIMIT ?)',
-        cnt.n-256
+        'DELETE FROM place_pw_attempts WHERE rowid IN (SELECT rowid FROM place_pw_attempts WHERE locked_until<=? ORDER BY fails ASC, updated_at ASC LIMIT ?)',
+        now,excess
       )
+      const [activeCnt]=this.sql.exec('SELECT COUNT(*) AS n FROM place_pw_attempts')
+      if((activeCnt?.n??0)>1024){
+        this.sql.exec(
+          'DELETE FROM place_pw_attempts WHERE rowid IN (SELECT rowid FROM place_pw_attempts ORDER BY updated_at ASC LIMIT ?)',
+          activeCnt.n-1024
+        )
+      }
     }
   }
   _clearPasswordFailures(place,actor){
@@ -1058,8 +1067,8 @@ export class SuperWorld {
     // Reserve owner access. Keep pre-hello sockets outside all room broadcasts.
     if(sockets.length>=LIMIT)return new Response('Full',{status:503})
     if(place&&place!==user){
-      const connected=sockets.map(s=>{try{return s.deserializeAttachment()}catch{return null}})
-      if(connected.filter(a=>a?.user!==place).length>=LIMIT-1||connected.filter(a=>!a?.player).length>=8)
+      const connected=sockets.map(s=>{try{return s.deserializeAttachment()}catch{return null}}).filter(Boolean)
+      if(connected.filter(a=>a.user!==place).length>=LIMIT-1||connected.filter(a=>!a.player).length>=8)
         return new Response('Full',{status:503})
     }
     const [client,ws]=Object.values(new WebSocketPair())
@@ -1077,7 +1086,7 @@ export class SuperWorld {
       const now=Date.now()
       for(const ws of this.ctx.getWebSockets()) {
         let a
-        try{a=ws.deserializeAttachment()}catch{continue}
+        try{a=ws.deserializeAttachment()}catch{try{ws.close(1011,'corrupt')}catch{};continue}
         if(!a)continue
         if(expired(a,now)){try{ws.close(4003,'Renew session')}catch{}}
         else if(now-a.at>(a.player?90000:15000)){try{ws.close(1001,'idle')}catch{}}
@@ -1385,9 +1394,6 @@ export class SuperWorld {
     a=live
     if(!a.place||a.user!==a.place||a.player.id!==a.user)return reply({error:'Owner only.'})
     const now=Date.now()
-    const rotation=m.op==='rotate'?await generate():
-      m.op==='setPassword'?{passwordHash:await hashPasswordPbkdf2(m.password)}:
-      {now}
     if(this._rollbackGuard()){
       const okGuard=await this._tryClearStaleRollbackGuard(a.place,a.user)
       const postGuard=ws.deserializeAttachment()
@@ -1396,9 +1402,21 @@ export class SuperWorld {
       if(!okGuard)return reply({error:'Room rollback in progress.'})
       a=postGuard
     }
-    const current0=loadPlace(this.sql,a.place)
+    let current0=loadPlace(this.sql,a.place)
     if(m.rev!==current0.rev)return reply({error:'Settings changed. Check the current settings.',place:visible(current0,a.user)})
     if(current0.status==='transferred')return reply({error:'Transferred rooms cannot be modified.',place:visible(current0,a.user)})
+    const rotation=m.op==='rotate'?await generate():
+      m.op==='setPassword'?{passwordHash:await hashPasswordPbkdf2(m.password)}:
+      {now}
+    if(m.op==='rotate'||m.op==='setPassword'){
+      const postHash=ws.deserializeAttachment()
+      if(ws.readyState!==1||!postHash?.player||postHash.denied)return
+      if(expired(postHash,Date.now()))return ws.close(4003,'Renew session')
+      a=postHash
+      current0=loadPlace(this.sql,a.place)
+      if(m.rev!==current0.rev)return reply({error:'Settings changed. Check the current settings.',place:visible(current0,a.user)})
+      if(current0.status==='transferred')return reply({error:'Transferred rooms cannot be modified.',place:visible(current0,a.user)})
+    }
     if(current0.rev===0&&a.place&&this.env?.SUPER_WORLD){
       const ok=await this._verifyRegistered(a.place,a.user)
       const postReg=ws.deserializeAttachment()
@@ -1734,26 +1752,66 @@ export class SuperWorld {
         if(policy.passwordHash&&id!==policy.owner&&this._isPasswordLocked(a.place,id,Date.now())){
           decision={allowed:false,ticket:null,reason:'password_invalid'}
         }else if(policy.passwordHash&&id!==policy.owner){
-          const checkedHash=policy.passwordHash
-          decision=await evaluateAccessAsync(policy,id,{inviteHash:invite,password:m.password},ent)
-          this.flushPoses()
-          let postPw
-          try{postPw=ws.deserializeAttachment()}catch{postPw=null}
-          if(ws.readyState!==1||!postPw||postPw.player||postPw.denied)return
-          if(expired(postPw,Date.now()))return ws.close(4003,'Renew session')
-          a=postPw
-          const latestPolicy=loadPlace(this.sql,a.place)
-          if(latestPolicy.passwordHash!==checkedHash){
-            decision=await evaluateAccessAsync(latestPolicy,id,{inviteHash:invite,password:m.password},ent)
-            this.flushPoses()
-            try{postPw=ws.deserializeAttachment()}catch{postPw=null}
-            if(ws.readyState!==1||!postPw||postPw.player||postPw.denied)return
-            if(expired(postPw,Date.now()))return ws.close(4003,'Renew session')
-            a=postPw
-            policy=latestPolicy
+          this._pwInFlight??=new Set()
+          const inflightKey=`${a.place}\0${id}`
+          if(this._pwInFlight.has(inflightKey)){
+            decision={allowed:false,ticket:null,reason:'password_invalid'}
+          }else{
+            this._pwInFlight.add(inflightKey)
+            let skipFailRecord=false
+            try{
+              const checkedHash=policy.passwordHash
+              decision=await evaluateAccessAsync(policy,id,{inviteHash:invite,password:m.password},ent)
+              this.flushPoses()
+              let postPw
+              try{postPw=ws.deserializeAttachment()}catch{postPw=null}
+              if(ws.readyState!==1||!postPw||postPw.player||postPw.denied)return
+              if(expired(postPw,Date.now()))return ws.close(4003,'Renew session')
+              a=postPw
+              const latestPolicy=loadPlace(this.sql,a.place)
+              const pwVerified=decision.allowed||
+                decision.reason==='coins_required'||
+                decision.reason==='achievement_required'||
+                decision.reason==='title_required'
+              if(latestPolicy.passwordHash!==checkedHash){
+                const checkedHash2=latestPolicy.passwordHash
+                decision=await evaluateAccessAsync(latestPolicy,id,{inviteHash:invite,password:m.password},ent)
+                this.flushPoses()
+                try{postPw=ws.deserializeAttachment()}catch{postPw=null}
+                if(ws.readyState!==1||!postPw||postPw.player||postPw.denied)return
+                if(expired(postPw,Date.now()))return ws.close(4003,'Renew session')
+                a=postPw
+                policy=loadPlace(this.sql,a.place)
+                if(policy.passwordHash===checkedHash2){
+                  const pwVerified2=decision.allowed||
+                    decision.reason==='coins_required'||
+                    decision.reason==='achievement_required'||
+                    decision.reason==='title_required'
+                  if(pwVerified2){
+                    decision=evaluateAccess(policy,id,{inviteHash:invite,password:m.password},{...ent,passwordVerified:true})
+                  }else if(decision.reason==='password_invalid'||decision.reason==='password_required'){
+                    const base=evaluateAccess({...policy,passwordHash:null,minCoins:0,requiredAchievements:[],requiredTitles:[]},id,{inviteHash:invite,password:m.password},ent)
+                    if(!base.allowed)decision=base
+                  }
+                }else{
+                  skipFailRecord=true
+                  decision={allowed:false,ticket:null,reason:'password_invalid'}
+                }
+              }else{
+                policy=latestPolicy
+                if(pwVerified){
+                  decision=evaluateAccess(latestPolicy,id,{inviteHash:invite,password:m.password},{...ent,passwordVerified:true})
+                }else if(decision.reason==='password_invalid'||decision.reason==='password_required'){
+                  const base=evaluateAccess({...latestPolicy,passwordHash:null,minCoins:0,requiredAchievements:[],requiredTitles:[]},id,{inviteHash:invite,password:m.password},ent)
+                  if(!base.allowed)decision=base
+                }
+              }
+              if(!skipFailRecord&&decision.reason==='password_invalid')this._recordPasswordFailure(a.place,id,Date.now())
+              else if(decision.allowed)this._clearPasswordFailures(a.place,id)
+            }finally{
+              this._pwInFlight.delete(inflightKey)
+            }
           }
-          if(decision.reason==='password_invalid')this._recordPasswordFailure(a.place,id,Date.now())
-          else if(decision.allowed)this._clearPasswordFailures(a.place,id)
         }else{
           decision=evaluateAccess(policy,id,{inviteHash:invite,password:m.password},ent)
         }
@@ -2104,7 +2162,8 @@ export class SuperWorld {
   webSocketClose(ws,code) {
     this.flushPoses()
     try {ws.close(1000,'left')} catch { /* already closed */ }
-    const p=ws.deserializeAttachment()?.player
+    let p
+    try{p=ws.deserializeAttachment()?.player}catch{return}
     if(!p||this.people(ws).some(q=>q.id===p.id)) return
     this.record(p.id,'leave',{code})
     this.publish({type:'leave',id:p.id},ws,undefined,{pos:p,topic:'leave'})

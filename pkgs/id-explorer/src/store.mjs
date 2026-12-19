@@ -537,7 +537,7 @@ export function hostCompatibility(entry) {
 export function discoverApp(entry) {
   const resolved = resolveKnownEntryDefaults(entry);
   const { id, kind, programKind } = resolved;
-  const excluded = isLeaderboardExcluded(entry.id) || isLeaderboardExcluded(entry.name);
+  const excluded = isLeaderboardExcluded(entry.id) || isPoolExcluded(entry.name, { failClosedPercent: false });
   const isFixture = kind === "fixture" || programKind === "fixture";
   const isPlatform = kind === "platform" || programKind === "platform";
   const isLocalService = programKind === "local-service" || Boolean(entry.service) || SERVICE_IDS.has(id);
@@ -823,7 +823,7 @@ export function manifest(m) {
   check(Array.isArray(pages) && pages.length <= 5,"Up to five pages");
   const name = text(m.name,128,"name",true).normalize("NFC");
   if (
-    (isLeaderboardExcluded(m.id) || isLeaderboardExcluded(name)) &&
+    (isLeaderboardExcluded(m.id) || isPoolExcluded(name, { failClosedPercent: false })) &&
     (m.leaderboardSupport?.eligible === true ||
       m.leaderboardSupport?.supported === true ||
       m.leaderboardSupport?.excluded === false)

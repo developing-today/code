@@ -136,7 +136,14 @@ function chess(previous,next,meta) {
   if(isDualTable(previous)) {
     if(previous.mode!=='chess')return null
     const updated=legacyChess(previous.chess,next)
-    return updated?{mode:'chess',chess:updated,checkers:previous.checkers,history:previous.history}:null
+    if(!updated)return null
+    const fresh={...chessStart(),flipped:previous.chess.flipped}
+    const kind=!!updated.flipped!==!!previous.chess.flipped?'flip':
+      chessMatches(updated,fresh)?'reset':'move'
+    const movePair=kind==='move'?(updated.last??null):null
+    const history=nextDualHistory(previous.history,next.history,kind,'chess',movePair,meta)
+    if(!history)return null
+    return {mode:'chess',chess:updated,checkers:previous.checkers,history}
   }
   return legacyChess(previous,next)
 }

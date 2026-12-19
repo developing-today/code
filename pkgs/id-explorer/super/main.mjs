@@ -1392,10 +1392,10 @@ if (HAS_DOM) {
     for(const p of visibleActors){
       const trophy=p.emote==='trophy'
       const hasSticker=stickers.includes(p.emote)
-      const hasBadge=Boolean(p.badge?.id&&p.badge?.proofId)
+      const hasBadge=Boolean(marks?.isValidBadge?.(p.badge))
       if(!trophy&&!hasSticker&&!hasBadge)continue
       if(!marks){
-        if(!trophy&&!p.emote)continue
+        if(!trophy&&!hasSticker)continue
         tag(p,trophy?'🏆 Court top ten':p.emote,92,true)
         continue
       }

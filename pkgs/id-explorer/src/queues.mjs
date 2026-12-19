@@ -958,13 +958,14 @@ export function createDefaultQueueHandlers(env, deps = {}) {
           pubRow.owner !== owner ||
           pubRow.app_id !== appId ||
           (pubRow.trust !== "verified" && pubRow.trust !== "audited") ||
-          !Number.isFinite(Number(pubRow.score)) ||
-          Number(pubRow.score) !== score
+          typeof pubRow.score !== "number" ||
+          !Number.isFinite(pubRow.score) ||
+          pubRow.score !== score
         ) {
           return { materialized: false, skipped: true, reason: "authoritative_run_mismatch", runId };
         }
         authoritativeTrust = pubRow.trust;
-      } else if (payload.requireAuthoritativeRun === true && runsTableExists) {
+      } else if (runsTableExists && payload.requireAuthoritativeRun !== false) {
         return { materialized: false, skipped: true, reason: "authoritative_run_missing", runId };
       } else if (payload.requireAuthoritativeRun === true) {
         return { materialized: false, skipped: true, reason: "runs_public_unavailable", runId };
