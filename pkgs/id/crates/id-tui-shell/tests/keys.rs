@@ -50,11 +50,17 @@ fn an_empty_or_blank_line_sends_nothing() {
 }
 
 #[test]
-fn a_chat_paste_joins_the_line_without_control_characters() {
+fn a_chat_paste_preserves_words_without_controls() {
     let mut keys = Keys::new(CAPABILITY);
-    keys.handle(Key::Paste("one\ntwo\u{1b}".to_owned()))
-        .unwrap();
-    assert_eq!(keys.prompt.text, "onetwo");
+    assert_eq!(
+        keys.handle(Key::Paste("\ncan\r\nwe\tmeet\n\nmañana\u{1b}".into())).unwrap(),
+        Action::Redraw
+    );
+    assert_eq!(keys.prompt.text, "can we meet mañana");
+    assert_eq!(
+        keys.handle(Key::Enter).unwrap(),
+        Action::Send(frames::chat("can we meet mañana", None).unwrap())
+    );
 }
 
 #[test]
