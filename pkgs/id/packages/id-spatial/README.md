@@ -12,3 +12,12 @@ one sample per major-axis step, not every touched cell. Callers that
 disallow seeing through diagonal corners must check those adjacent cells
 separately. This package does not choose visibility policies, mutate maps,
 or replace fog-of-war or pathfinding.
+
+`Visibility.clear(bounds, start, finish, max_cells, opaque)` adds a simple
+view policy over that trace. Interior opaque tiles stop the view; opaque
+endpoints can be seen. A diagonal step stops the view if both side-adjacent
+tiles are opaque. A single opaque side does not block the gap. Use a pure,
+stable opacity callback over the same tile-map snapshot for both directions.
+The budget limits trace cells, not callback invocations: a diagonal step can
+look at two side tiles in addition to an interior tile. This checks one
+line, not a full field-of-view map.

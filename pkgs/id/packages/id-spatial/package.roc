@@ -1,2 +1,2 @@
 ## Zero-dependency geometry helpers for discrete tile maps.
-package [GridLine] {}
+package [GridLine, Visibility] {}
