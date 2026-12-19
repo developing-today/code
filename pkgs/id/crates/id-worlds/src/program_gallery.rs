@@ -517,14 +517,29 @@ impl Gallery {
         &self.admission
     }
 
-    /// Change the admission configuration (posture and stated response
-    /// times), storing it when the gallery has a directory. What is listed
-    /// changes at once.
+    /// Change the admission configuration (posture, stated response times, and
+    /// trusted operator tombstone keys), storing it when the gallery has a
+    /// directory. What is listed changes at once.
+    ///
+    /// Refuses removing a key from `trusted_tombstone_keys` while it backs an
+    /// active [`TombstoneRole::Operator`] tombstone in this gallery, preserving
+    /// terminal takedowns and guaranteeing `Gallery::open_dir` stays loadable
+    /// without memory/disk split-brain.
     ///
     /// # Errors
     ///
-    /// The configuration cannot be stored.
+    /// The configuration is invalid, removes a trusted key backing an active
+    /// operator tombstone, or cannot be stored.
     pub fn set_admission_config(&mut self, config: AdmissionConfig) -> Result<(), AdmissionError> {
+        config.validate()?;
+        if let Some(key) = self
+            .tombstones
+            .first_untrusted_active_operator_key(&config.trusted_tombstone_keys)
+        {
+            return Err(AdmissionError::Data(format!(
+                "cannot revoke trusted_tombstone_keys entry {key} while it backs an active operator tombstone"
+            )));
+        }
         let operator_dir = self.operator_dir();
         self.admission.set_config(config, operator_dir.as_deref())?;
         self.rebuild_index();
@@ -611,13 +626,14 @@ impl Gallery {
         let trusted = self.admission.config().trusted_tombstone_keys.clone();
         let parsed = signed.verify_authorized(&trusted)?;
         self.check_author_identity_against_registry(&parsed)?;
+        let role = parsed.role;
+        let record = parsed.record.clone();
         let mut next = self.tombstones.clone();
-        let updated = next.apply(signed.clone(), &trusted)?;
+        let updated = next.apply_parsed(signed.clone(), parsed, &trusted)?;
         if updated {
             let mut next_lines = self.tombstone_log_lines;
             if let Some(dir) = self.operator_dir() {
-                let compact = next.len() == self.tombstones.len()
-                    || next_lines >= next.len().saturating_mul(2).max(64);
+                let compact = next_lines >= next.len().saturating_mul(2).max(128);
                 if compact {
                     next.save(&dir)?;
                     next_lines = next.len();
@@ -628,35 +644,43 @@ impl Gallery {
             }
             self.tombstones = next;
             self.tombstone_log_lines = next_lines;
-            if parsed.role == TombstoneRole::Operator
+            if role == TombstoneRole::Operator
                 || self
                     .registry
-                    .get(&parsed.record.content_hash)
-                    .is_some_and(|(_, id)| id == parsed.record)
+                    .get(&record.content_hash)
+                    .is_some_and(|(_, id)| id == record)
             {
-                self.index.remove(&parsed.record.content_hash);
+                self.index.remove(&record.content_hash);
             }
         }
         Ok(updated)
     }
 
     /// Merge tombstones from another gallery/node into this one (CRDT join),
-    /// rejecting author-tombstone identity mismatches against held bundles,
-    /// persisting atomically, and rebuilding the index when anything changed.
+    /// skipping valid author tombstones whose `content_hash` conflicts with a
+    /// held bundle's different [`ProgramIdentity`] (legal via fork) so they
+    /// cannot poison replication of unrelated author or trusted operator
+    /// tombstones. Persists atomically and rebuilds the index when changed.
     ///
     /// # Errors
     ///
-    /// Fails if any entry fails verification, operator authorization,
-    /// held-bundle identity matching, equivocation checks, capacity checks, or
-    /// storage.
+    /// Fails atomically if any entry fails verification, operator
+    /// authorization, equivocation checks, capacity checks, or storage.
     pub fn sync_tombstones(&mut self, other: &TombstoneSet) -> Result<usize, TombstoneError> {
         let trusted = self.admission.config().trusted_tombstone_keys.clone();
+        let mut next = self.tombstones.clone();
+        let mut changed = 0_usize;
         for signed in other.iter() {
             let parsed = signed.verify_authorized(&trusted)?;
-            self.check_author_identity_against_registry(&parsed)?;
+            if let Err(TombstoneError::IdentityMismatch { .. }) =
+                self.check_author_identity_against_registry(&parsed)
+            {
+                continue;
+            }
+            if next.apply_parsed(signed.clone(), parsed, &trusted)? {
+                changed += 1;
+            }
         }
-        let mut next = self.tombstones.clone();
-        let changed = next.merge(other, &trusted)?;
         if changed > 0 {
             if let Some(dir) = self.operator_dir() {
                 next.save(&dir)?;

@@ -302,6 +302,9 @@ impl<'a> Parser<'a> {
             .bytes
             .get(self.pos..end)
             .ok_or("json: bad \\u escape")?;
+        if !hex.iter().all(u8::is_ascii_hexdigit) {
+            return Err("json: bad \\u escape".into());
+        }
         let text = std::str::from_utf8(hex).map_err(|_| "json: bad \\u")?;
         let code = u16::from_str_radix(text, 16).map_err(|_| "json: bad \\u escape")?;
         self.pos = end;
@@ -397,6 +400,9 @@ fn encode_into(value: &Value, out: &mut String, depth: usize) -> Result<(), Stri
         Value::Bool(true) => push_str_bounded(out, "true")?,
         Value::Bool(false) => push_str_bounded(out, "false")?,
         Value::Number(lexeme) => {
+            if out.len().saturating_add(lexeme.len()) > MAX_OUTPUT_BYTES {
+                return Err("json: output longer than 65536 bytes".into());
+            }
             if !valid_number_lexeme(lexeme) {
                 return Err(format!("json: invalid number lexeme {lexeme:?}"));
             }
@@ -500,6 +506,11 @@ mod tests {
         assert!(encode(&escaped_exact).unwrap().len() <= MAX_OUTPUT_BYTES);
         let escaped_over = Value::Str("\u{0001}".repeat(MAX_OUTPUT_BYTES));
         assert!(encode(&escaped_over).is_err());
+        let big_num_err = encode(&Value::Number("x".repeat(MAX_OUTPUT_BYTES + 1))).unwrap_err();
+        assert!(
+            big_num_err.contains("longer than 65536"),
+            "oversized number lexeme must fail length bound before scan: {big_num_err}"
+        );
     }
 
     #[test]
@@ -558,6 +569,8 @@ mod tests {
         assert!(decode(r#""\uDC00""#).is_err());
         assert!(decode(r#""\uD83D\u0041""#).is_err());
         assert!(decode(r#""\uD83Dx""#).is_err());
+        assert!(decode(r#""\u+041""#).is_err());
+        assert!(decode(r#""\u-041""#).is_err());
         for ctrl in [0x00_u8, 0x08, 0x09, 0x0a, 0x0d, 0x1f] {
             let s = format!("\"a{}b\"", ctrl as char);
             assert!(decode(&s).is_err(), "control byte 0x{ctrl:02x} must fail");

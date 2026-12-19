@@ -51,8 +51,7 @@ pub const MAX_BUNDLE_FILE_BYTES: usize =
 /// Most records a client accepts from one list.
 pub const MAX_LIST_RECORDS: usize = 100_000;
 
-/// Most signed tombstones returned in one [`RegistryRequest::Tombstones`] page.
-pub const MAX_TOMBSTONES_PAGE: usize = 128;
+pub use crate::program_gallery_admission::MAX_TOMBSTONES_PAGE;
 
 /// A gallery shared between the serving protocols and whatever administers
 /// it.

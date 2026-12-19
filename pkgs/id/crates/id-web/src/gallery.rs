@@ -47,8 +47,8 @@ use serde::{Deserialize, Serialize};
 use id_worlds::program_bundle::BundleRecord;
 use id_worlds::program_gallery::{Gallery, SearchQuery};
 use id_worlds::program_gallery_admission::{
-    AdmissionPosture, MAX_TOMBSTONES, MAX_TRANSPARENCY_PAGE, ReasonClass, SignedProgramTombstone,
-    TransparencyEntry,
+    AdmissionPosture, MAX_TOMBSTONES_PAGE, MAX_TRANSPARENCY_PAGE, ReasonClass,
+    SignedProgramTombstone, TransparencyEntry,
 };
 use id_worlds::program_gallery_operator::SignedCollection;
 use id_worlds::program_registry::ListQuery;
@@ -277,7 +277,10 @@ async fn tombstones_handler(
     let Some(gallery) = gallery else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let limit = params.limit.unwrap_or(MAX_TOMBSTONES).min(MAX_TOMBSTONES);
+    let limit = params
+        .limit
+        .unwrap_or(MAX_TOMBSTONES_PAGE)
+        .min(MAX_TOMBSTONES_PAGE);
     let entries = match gallery.read() {
         Ok(gallery) => gallery.tombstones().page(params.offset, limit),
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
@@ -864,5 +867,56 @@ mod tests {
         assert_eq!(ans.collections.len(), 1);
         assert_eq!(ans.collections[0].collection, picks);
         assert_eq!(ans.collections[0].tombstoned_hashes, vec![hash]);
+    }
+
+    #[tokio::test]
+    async fn tombstones_endpoint_defaults_and_caps_limit_to_page_size() {
+        // Oracle: GET /api/gallery/tombstones defaults and caps limit at MAX_TOMBSTONES_PAGE (128).
+        use id_worlds::program_gallery_admission::{ProgramTombstone, TombstoneRole};
+        use id_worlds::world_session::encode_hex;
+
+        let author = SigningKey::from_bytes(&[7; 32]);
+        let issuer = encode_hex(&author.verifying_key().to_bytes());
+        let dir = tempfile::tempdir().unwrap();
+        let mut g = Gallery::open_dir(dir.path(), AdmitAll).unwrap();
+        let total = MAX_TOMBSTONES_PAGE + 7;
+        for i in 0..total {
+            let b = bundle(&format!("p{i}"), 1, &format!("Program {i}."), &["game"]);
+            let t = SignedProgramTombstone::sign(
+                &ProgramTombstone {
+                    record: b.identity(),
+                    role: TombstoneRole::Author,
+                    issuer: issuer.clone(),
+                    seq: 1,
+                    issued_at: 1_800_000_000 + i as u64,
+                    reason: ReasonClass::Policy,
+                    note: None,
+                },
+                &author,
+            )
+            .unwrap();
+            g.apply_tombstone(t).unwrap();
+        }
+        let app = app(Some(Arc::new(RwLock::new(g))));
+
+        let (status, _, body) = get(&app, "/api/gallery/tombstones").await;
+        assert_eq!(status, StatusCode::OK);
+        let default_page: Vec<SignedProgramTombstone> = serde_json::from_slice(&body).unwrap();
+        assert_eq!(default_page.len(), MAX_TOMBSTONES_PAGE);
+
+        let (status, _, body) = get(&app, "/api/gallery/tombstones?limit=4096").await;
+        assert_eq!(status, StatusCode::OK);
+        let capped_page: Vec<SignedProgramTombstone> = serde_json::from_slice(&body).unwrap();
+        assert_eq!(capped_page.len(), MAX_TOMBSTONES_PAGE);
+
+        let (status, _, body) = get(&app, "/api/gallery/tombstones?offset=128").await;
+        assert_eq!(status, StatusCode::OK);
+        let tail_page: Vec<SignedProgramTombstone> = serde_json::from_slice(&body).unwrap();
+        assert_eq!(tail_page.len(), 7);
+
+        let (status, _, body) = get(&app, "/api/gallery/tombstones?limit=5").await;
+        assert_eq!(status, StatusCode::OK);
+        let small_page: Vec<SignedProgramTombstone> = serde_json::from_slice(&body).unwrap();
+        assert_eq!(small_page.len(), 5);
     }
 }
