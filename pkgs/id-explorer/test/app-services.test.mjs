@@ -79,3 +79,17 @@ test("host sends only a chosen action, with no save, session or query leakage",a
   await assert.rejects(svc.standings(2,false,{action:"snapshot"}),/Unknown/);
   assert.equal(calls.length,5);
 });
+
+test("solo adapters distinguish a cleared wall and a complete dice scorecard",()=>{
+  const result=(app_id,score)=>({app_id,score,players:["player"],outcome:"finished",result_kind:"score"});
+  const wall={score:400,lives:3,bricks_left:0,app_result:result("bricks",400)};
+  assert.deepEqual(finalScores("bricks",wall),[400]);
+  assert.deepEqual(finalScores("bricks",{...wall,bricks_left:1}),[]);
+  assert.deepEqual(finalScores("bricks",{score:30,lives:0,bricks_left:37,app_result:result("bricks",30)}),[30]);
+  const scores={ones:3,twos:6,threes:9,fours:12,fives:15,sixes:18,three_kind:0,
+    four_kind:0,full_house:0,small_straight:0,large_straight:0,yacht:0,chance:17};
+  const card={scores,total:115,app_result:result("yacht",115)};
+  assert.deepEqual(finalScores("yacht",card),[115]);
+  assert.deepEqual(finalScores("yacht",{...card,total:80}),[]);
+  assert.deepEqual(finalScores("yacht",{...card,scores:{...scores,yacht:null}}),[]);
+});

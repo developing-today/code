@@ -53,7 +53,7 @@ try {
   await host.getByText("Complete a game to save a score.",{exact:true}).waitFor();
   assert.equal(await host.getByRole("button",{name:"Public standings",exact:true}).count(),0);
   assert.deepEqual(requests,[["GET","pacifism","22"],["GET","pacifism","21"]]);
-  for (const id of ["asteroids","space-invaders","trio-drop"]) {
+  for (const id of ["asteroids","space-invaders","trio-drop","bricks","yacht"]) {
     await page.goto("https://id.test/try/player/?app="+id);
     await page.waitForSelector('body[data-state="ready"]');
     await host.locator("summary").tap();

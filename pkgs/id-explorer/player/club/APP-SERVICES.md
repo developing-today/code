@@ -25,7 +25,7 @@ const scores = mountScorebook({
 scores.sync(guest.records());
 ```
 
-The scorebook only records a finished transition. Restored, stepped, offline, truncated or modified runs use a separate private practice best. Unsupported or contradictory results are excluded. The current rules apply to Asteroids, Space Invaders and Trio Drop. Pacifism uses its own eight cohorts and Midway keeps its per-seat rules.
+The scorebook only records a finished transition. Restored, stepped, offline, truncated or modified runs use a separate private practice best. Unsupported or contradictory results are excluded. The current rules apply to Asteroids, Space Invaders, Trio Drop, Bricks and Yacht. Pacifism uses its own eight cohorts and Midway keeps its per-seat rules.
 
 A custom surface can call `services.discussions()` to render per-game chat and forum links. Call `services.standings(2)` to read the default board or pass `true` as the second argument for followed players. The built-in view refreshes every 30 seconds while open and visible. A write requires a separate user gesture and a signed-in account. Never pass a save or a guest-supplied action to the transport. Only a dedicated composer sends a message.
 

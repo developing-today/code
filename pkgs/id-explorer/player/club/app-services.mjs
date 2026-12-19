@@ -2,7 +2,21 @@
 // A new score adapter must describe a *terminal* outcome, not a round win.
 import { hasOverride } from "../../community/target.mjs";
 
+function yachtComplete(record) {
+  const fields=["ones","twos","threes","fours","fives","sixes","three_kind","four_kind",
+    "full_house","small_straight","large_straight","yacht","chance"];
+  const scores=fields.map(name=>record.scores?.[name]);
+  if (!scores.every(n=>Number.isSafeInteger(n) && n>=0)) return false;
+  const sum=(a,b)=>a+b;
+  const bonus=scores.slice(0,6).reduce(sum,0)>=63 ? 35 : 0;
+  return record.total===scores.reduce(sum,bonus);
+}
+
 const solo = new Map([
+  ["bricks", { player:"player", outcome:"finished", max:400,
+    terminal:r=>(r.lives===0 || r.bricks_left===0) && Number.isInteger(r.bricks_left) &&
+      r.score===(40-r.bricks_left)*10 }],
+  ["yacht", { player:"player", outcome:"finished", max:375, terminal:yachtComplete, field:"total" }],
   ["asteroids",      { player:"pilot",  phase:"lost", outcome:"game_over" }],
   ["space-invaders", { player:"player", phase:"lost", outcome:"game_over" }],
   ["trio-drop",      { player:"player", phase:"over", outcome:"finished", max:999999 }],
@@ -10,19 +24,24 @@ const solo = new Map([
 export const hasSoloBoard = id => solo.has(id);
 export const maxPoints = id => solo.get(id)?.max ?? 1e9;
 
+export function validPoints(id, score) {
+  return Number.isSafeInteger(score) && score >= 0 && score <= maxPoints(id) &&
+    (id !== "bricks" || score % 10 === 0);
+}
+
 export function soloFinished(id, record) {
   const rule = solo.get(id), r = record?.app_result;
-  return Boolean(rule && record?.phase === rule.phase && r?.app_id === id && r.outcome === rule.outcome);
+  return Boolean(rule && r?.app_id === id && r.outcome === rule.outcome &&
+    (rule.terminal ? rule.terminal(record) : record.phase === rule.phase));
 }
 
 // Legacy Trio Drop emits only the top-level score. Never downgrade a
 // versioned record to the legacy path if a field is missing or invalid.
 export function soloPoints(id, record) {
   if (!soloFinished(id, record)) return null;
-  const r = record.app_result, score = record.score;
+  const r = record.app_result, score = record[solo.get(id).field ?? "score"];
   if (r.result_kind !== "score" || !Array.isArray(r.players) || r.players.length !== 1 ||
-      r.players[0] !== solo.get(id).player || !Number.isSafeInteger(score) ||
-      score < 0 || score > maxPoints(id)) return null;
+      r.players[0] !== solo.get(id).player || !validPoints(id, score)) return null;
   if ("run_schema" in record) {
     if (record.run_schema !== "id.run/v1" || record.app_id !== id || record.ranked !== true ||
         record.next_tick_assisted !== false || record.offline !== false || record.adjusted !== false ||
