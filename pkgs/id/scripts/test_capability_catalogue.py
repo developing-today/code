@@ -88,6 +88,19 @@ class CatalogueTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid registry kind"):
             validator["compare_registry"](self.path, self.write_registry(row | {"kind": "mystery"}))
 
+    def test_registry_drift_rejects_blank_classifications(self):
+        self.write_history_for_drift("test.provider")
+        original = self.path.read_bytes()
+        row = self.registry_row("test.provider")
+        for classification in ("", " \t\n", "\u00a0", None):
+            with self.subTest(classification=classification):
+                registry = self.write_registry(row | {"class": classification})
+                with self.assertRaisesRegex(ValueError, "missing registry class for test[.]provider"):
+                    validator["compare_registry"](self.path, registry)
+                self.assertEqual(self.path.read_bytes(), original)
+        valid = self.write_registry(row)
+        self.assertEqual(validator["compare_registry"](self.path, valid)["registry_count"], 1)
+
     def test_registry_drift_refuses_case_variant_duplicates(self):
         self.write_history_for_drift("test.provider")
         lower = self.registry_row("test.provider")

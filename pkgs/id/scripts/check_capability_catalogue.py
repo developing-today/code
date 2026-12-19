@@ -207,7 +207,7 @@ def compare_registry(catalogue: Path, exported: Path) -> dict:
             value = row.get(field)
             if not isinstance(value, str) or value not in values:
                 raise ValueError(f"invalid registry {field} for {name}")
-        if not isinstance(row.get("class"), str) or not row["class"]:
+        if not isinstance(row.get("class"), str) or not row["class"].strip():
             raise ValueError(f"missing registry class for {name}")
         current[name] = {field: row[field] for field in SUMMARY_FIELDS}
 
