@@ -836,4 +836,36 @@ export class BridgeStore {
   metaDelete(key: string): void {
     this.sql.exec("DELETE FROM bridge_meta WHERE key = ?", key);
   }
+
+  /** Remove expired JSON records (carrying numeric `expiresAt`) under a
+   * prefix and cap remaining live rows to `maxKeep` (evicting earliest expiry). */
+  pruneMetaByPrefix(prefix: string, nowMs: number, maxKeep = 32): void {
+    const escaped = prefix.replace(/[\\%_]/g, "\\$&");
+    const rows = this.sql
+      .exec("SELECT key, value FROM bridge_meta WHERE key LIKE ? ESCAPE '\\'", `${escaped}%`)
+      .toArray();
+    const live: { key: string; expiresAt: number }[] = [];
+    for (const row of rows) {
+      const key = String(row.key);
+      let expiresAt = Number.NaN;
+      try {
+        const parsed = JSON.parse(String(row.value)) as { expiresAt?: unknown };
+        if (typeof parsed.expiresAt === "number" && Number.isFinite(parsed.expiresAt)) {
+          expiresAt = parsed.expiresAt;
+        }
+      } catch {
+        expiresAt = Number.NaN;
+      }
+      if (!Number.isFinite(expiresAt) || nowMs > expiresAt) {
+        this.metaDelete(key);
+      } else {
+        live.push({ key, expiresAt });
+      }
+    }
+    if (live.length > maxKeep) {
+      live.sort((a, b) => a.expiresAt - b.expiresAt);
+      const drop = live.length - maxKeep;
+      for (let i = 0; i < drop; i++) this.metaDelete(live[i].key);
+    }
+  }
 }
