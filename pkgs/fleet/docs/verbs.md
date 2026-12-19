@@ -696,6 +696,15 @@ carries `FLEET_EXEC_R2_*` credentials, PUTs it to R2 under
 `fleet-exec/<handle>/` with a SigV4 signature. Credential values
 are never printed.
 
+## `deploy` — deployable-unit planning and registry checks
+
+| Command                                                                                                                                                                                            | Purpose                                                                                                                                                  |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fleet deploy plan --sha SHA [--repo DIR] [--registry FILE] [--records FILE] [--base-sha SHA] [--units a,b,...] [--no-dependents] [--force] [--format json\|text] [--explain]`                     | Compute the deterministic `deploy-plan/v1` plan comparing each unit against its own `last_released.input_hash` (`fu-hash/1`) at immutable commit `SHA`.  |
+| `fleet deploy registry check [--repo DIR] [--sha SHA] [--registry FILE] [--format json\|text]`                                                                                                     | Validate `deploy/units.json` (`deploy-units/v1`) and verify snapshot coverage of tracked paths, `wrangler.*`, IaC files, workflows, and `services.nix`.  |
+
+Arguments are parsed strictly before any filesystem read or `git` subprocess (`--opt=value` and `--opt value` are equivalent; unknown flags, duplicates, missing/empty values, non-immutable SHAs, and `--no-dependents` without `--units` exit 2). Exit codes: `0` ok, `2` usage error, `3` plan contains `blocked` or `promote_allowed: false` (plan still written to stdout), `4` invalid registry/records or registry coverage failure. Full build only.
+
 ## Exit and availability
 
 Usage errors generally exit 2. Capability stubs exit 69. Some domains define additional statuses, such as queue transport unavailable or `agent next` having no work. A successful command's exit code and output belong to its handler; preserve both when wrapping Fleet in scripts.

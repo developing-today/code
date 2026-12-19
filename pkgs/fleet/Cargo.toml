@@ -33,6 +33,7 @@ members = [
   "crates/fleet-kv",
   "crates/fleet-cert",
   "crates/fleet-orgs",
+  "crates/fleet-units",
   "crates/fleet",
 ]
 resolver = "2"
@@ -61,6 +62,7 @@ fleet-agent = { path = "crates/fleet-agent" }
 fleet-cert = { path = "crates/fleet-cert" }
 fleet-orgs = { path = "crates/fleet-orgs" }
 fleet-kv = { path = "crates/fleet-kv" }
+fleet-units = { path = "crates/fleet-units" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
