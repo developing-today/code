@@ -385,20 +385,26 @@ expect {
 expect match StepClock.create(100, 40, 5) {
     Err(_) => Bool.False
     Ok(c0) => {
-        refuse_unpaused_step = StepClock.step_next_tick(c0) == Err(NotPaused)
+        refuse_unpaused_step = match StepClock.step_next_tick(c0) {
+            Err(NotPaused) => Bool.True
+            Ok(_) => Bool.False
+        }
         match StepClock.advance_play(c0, 185) {
             Err(_) => Bool.False
             Ok(played) => {
                 c1 = StepClock.pause(played.state)
                 refuse_play_while_paused = match StepClock.advance_play(c1, 240) {
                     Err(Paused) => Bool.True
-                    Ok(_) => Bool.False
+                    _ => Bool.False
                 }
                 match StepClock.step_next_tick(c1) {
                     Err(_) => Bool.False
                     Ok(stepped) => {
-                        round_trip = StepClock.decode_json(StepClock.encode_json(stepped)) == Ok(stepped)
-                        bad_rejected = StepClock.decode_json("{bad}") == Err(InvalidStepClock)
+                        round_trip_ok = stepclock_snapshot_round_trip(stepped)
+                        bad_rejected = match StepClock.decode_json("{bad}") {
+                            Err(InvalidStepClock) => Bool.True
+                            Ok(_) => Bool.False
+                        }
                         match StepClock.resume(stepped, 1000) {
                             Err(_) => Bool.False
                             Ok(resumed) =>
@@ -412,7 +418,7 @@ expect match StepClock.create(100, 40, 5) {
                                 !resumed.paused and
                                 resumed.cursor.sampled_at == 1000 and
                                 resumed.cursor.carry == 0 and
-                                round_trip and
+                                round_trip_ok and
                                 bad_rejected
                         }
                     }
@@ -441,6 +447,14 @@ ClockOracle : {
     play_steps : U64,
 }
 
+stepclock_snapshot_round_trip = |state| {
+    encoded = StepClock.encode_json(state)
+    match StepClock.decode_json(encoded) {
+        Ok(decoded) => StepClock.encode_json(decoded) == encoded
+        Err(_) => Bool.False
+    }
+}
+
 clock_matches_oracle : StepClock.ClockState, ClockOracle -> Bool
 clock_matches_oracle = |actual, model| {
     actual.cursor.sampled_at == model.sampled_at and
@@ -452,7 +466,7 @@ clock_matches_oracle = |actual, model| {
         actual.next_tick_count == model.next_tick_count and
         actual.ticks == model.play_steps + model.next_tick_count and
         actual.cursor.carry < model.period and
-        StepClock.decode_json(StepClock.encode_json(actual)) == Ok(actual)
+        stepclock_snapshot_round_trip(actual)
 }
 
 # Oracle (MBT): 120 pseudo-random transitions verify StepClock tick conservation,
@@ -513,12 +527,13 @@ stepclock_mbt_loop = |state, model, rng, remaining| {
                 }
             }
             _ => {
-                if model.sampled_at > 0 and StepClock.resume(state, model.sampled_at - 1) == Err(TimeWentBackwards) {
-                    Ok({ state, model })
-                } else if model.sampled_at == 0 {
-                    Ok({ state, model })
+                if model.sampled_at > 0 {
+                    match StepClock.resume(state, model.sampled_at - 1) {
+                        Err(TimeWentBackwards) => Ok({ state, model })
+                        Ok(_) => Err(Mismatch)
+                    }
                 } else {
-                    Err(Mismatch)
+                    Ok({ state, model })
                 }
             }
         }

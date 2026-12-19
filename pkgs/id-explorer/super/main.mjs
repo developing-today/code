@@ -574,7 +574,7 @@ export function applySkinState({api,next,hotel,baseLabels,atmo,marks,wraps,wake}
   api.skin={...next,overrides:next.overrides??{}}
   api.palette=api.skin.palette
   hotel?.setPalette?.(api.palette)
-  if(hotel)for(const o of hotel.objects)o.label=api.skin.labels?.[o.kind]??baseLabels?.get(o)??''
+  if(hotel)for(const o of hotel.objects)o.label=api.skin.labels?.[o.kind]??baseLabels?.get(o)??o.label??''
   atmo?.setSkin?.(api.skin)
   let nextChrome
   if(marks){

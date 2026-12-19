@@ -9,20 +9,60 @@ import {SCALE_FACTORS as SPRITE_SCALE_FACTORS} from '../super/avatars/sprites-25
 
 const source=file=>readFileSync(new URL('../'+file,import.meta.url),'utf8')
 function parseJsonc(text){
-  let out='',inString=false,escape=false
-  for(let i=0;i<text.length;i++){
+  let stripped='',i=0,inString=false,escape=false
+  while(i<text.length){
     const ch=text[i],next=text[i+1]
+    if(inString){
+      stripped+=ch
+      if(escape)escape=false
+      else if(ch==='\\')escape=true
+      else if(ch==='"')inString=false
+      i++
+      continue
+    }
+    if(ch==='"'){inString=true;stripped+=ch;i++;continue}
+    if(ch==='/'&&next==='/'){
+      i+=2
+      while(i<text.length&&text[i]!=='\n'&&text[i]!=='\r')i++
+      continue
+    }
+    if(ch==='/'&&next==='*'){
+      i+=2
+      let closed=false
+      while(i<text.length){
+        if(text[i]==='*'&&text[i+1]==='/'){closed=true;i+=2;break}
+        i++
+      }
+      if(!closed)throw new SyntaxError('Unterminated block comment in JSONC')
+      stripped+=' '
+      continue
+    }
+    stripped+=ch
+    i++
+  }
+  let out='',prevNonWs=''
+  inString=false;escape=false
+  for(let j=0;j<stripped.length;j++){
+    const ch=stripped[j]
     if(inString){
       out+=ch
       if(escape)escape=false
       else if(ch==='\\')escape=true
-      else if(ch==='"')inString=false
+      else if(ch==='"'){inString=false;prevNonWs=ch}
       continue
     }
     if(ch==='"'){inString=true;out+=ch;continue}
-    if(ch==='/'&&next==='/'){while(i<text.length&&text[i]!=='\n')i++;out+='\n';continue}
-    if(ch==='/'&&next==='*'){i+=2;while(i<text.length&&!(text[i]==='*'&&text[i+1]==='/'))i++;i++;continue}
+    if(ch===','){
+      let k=j+1
+      while(k<stripped.length&&(stripped[k]===' '||stripped[k]==='\t'||stripped[k]==='\n'||stripped[k]==='\r'))k++
+      const nextNonWs=stripped[k]
+      if((nextNonWs==='}'||nextNonWs===']')&&prevNonWs&&prevNonWs!=='{'&&prevNonWs!=='['&&prevNonWs!==','){
+        out+=' '
+        continue
+      }
+    }
     out+=ch
+    if(ch!==' '&&ch!=='\t'&&ch!=='\n'&&ch!=='\r')prevNonWs=ch
   }
   return JSON.parse(out)
 }
@@ -94,3 +134,35 @@ test('Super SCALE_FACTORS parity oracle • tube.mjs inline copy matches art.mjs
   assert.deepEqual(tubeFactors,{small:0.82,medium:1.0,large:1.28})
 })
 
+test('Super parseJsonc oracle • handles comments, CR/CRLF, trailing commas, and rejects malformed JSONC',()=>{
+  // Valid comments, strings, escapes, CR-only, CRLF, EOF comment, and empty block comment
+  assert.deepEqual(parseJsonc('{"a":"https://example.com//x","b":"/* keep */","c":"q\\"//n","d":"bs\\\\"}//eof'),{
+    a:'https://example.com//x',b:'/* keep */',c:'q"//n',d:'bs\\',
+  })
+  assert.deepEqual(parseJsonc('{"a":1 // c\r}'),{a:1})
+  assert.deepEqual(parseJsonc('{"a":1 // c\r\n}'),{a:1})
+  assert.deepEqual(parseJsonc('{"a":1/**/}'),{a:1})
+  assert.deepEqual(parseJsonc('{"a":"a\\"/*b*/c","b":",}"}'),{a:'a"/*b*/c',b:',}'})
+  // Trailing commas (including across whitespace and comments)
+  assert.deepEqual(parseJsonc('{"a":1,}'),{a:1})
+  assert.deepEqual(parseJsonc('{"a":[1,2,]}'),{a:[1,2]})
+  assert.deepEqual(parseJsonc('{"a":1, /*c*/ }'),{a:1})
+  assert.deepEqual(parseJsonc('{"a":1, //c\n}'),{a:1})
+  assert.deepEqual(parseJsonc('{"a":[1, /*c*/ 2, //c\r\n],}'),{a:[1,2]})
+  assert.deepEqual(parseJsonc('{"a":"str",}'),{a:'str'})
+  // Rejects unclosed block comments, token merging, invalid commas, and non-nesting block comments
+  for(const bad of [
+    '{"a":1}/* unclosed',
+    '{"a":1}/*/',
+    '{"a":1}/**//*/',
+    '{"a":1/*c*/2}',
+    '[1,,]',
+    '[,1]',
+    '[,]',
+    '{,}',
+    '{"a":1, /*c*/ ,}',
+    '/* /* */ */ {}',
+  ]){
+    assert.throws(()=>parseJsonc(bad),SyntaxError,'Expected SyntaxError for: '+bad)
+  }
+})

@@ -467,7 +467,7 @@ export function floor(api) {
         rect(-50,-19,74,17,p.ivory)
         for(let i=0;i<11;i++)for(let j=0;j<3;j++)rect(-47+i*6,-17+j*5,4,3,p.metal)
         rect(32,-28,27,24,p.pine);oval(45,-17,6,9,p.ivory)
-        // Tapered steel wastebasket on the RIGHT (world x=798..826, strictly west of east Backroom wall left face x=830).
+        // Tapered steel wastebasket on the RIGHT (world x=800..824, strictly west of east Backroom wall left face x=830).
         oval(82,6,11,6,p.metal)
         c.fillStyle=p.metal;c.beginPath();c.moveTo(70,-20);c.lineTo(94,-20);c.lineTo(91,6);c.lineTo(73,6);c.closePath();c.fill()
         oval(82,-20,12,6,p.stone)

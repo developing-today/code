@@ -1821,3 +1821,157 @@ test("oracle (#27962): canonical pool exclusion accepts pool-chemistry/carpool/w
   });
   assert.equal(obfAppearance.activeAchievement, null);
 });
+
+test("oracle (Wave 2 F2): all 8 tainted pool fields are blocked consistently across sprites-25d, achievements, and bubbles", () => {
+  const taintedVectors = [
+    ["id", "pool_champ"],
+    ["achievementId", "pool_champ"],
+    ["proofId", "super-backroom-pool"],
+    ["runId", "backroomPool-run"],
+    ["worldProof", "super-backroom-pool"],
+    ["appId", "super-backroom-pool"],
+    ["sourceApp", "backroom-pool"],
+    ["title", "Backroom Pool King"],
+  ];
+
+  // Baseline valid proof/claim for testing tainted claim overrides and tainted stored proofs
+  const cleanStore = createProofStore({ secretKey: "clean-secret" });
+  const { claim: cleanClaim } = cleanStore.issueSignedProof({
+    proofId: "prf-clean-f2",
+    achievementId: "arcade_champion",
+    playerId: VALID_ID_A,
+    runId: "run-clean-f2",
+    worldProof: "wp-clean-f2",
+    issuedAt: 1000,
+    expiresAt: 10000,
+  });
+
+  // Ensure bubbles rate limit never masks pool rejections by creating a fresh manager per vector
+  for (const [field, value] of taintedVectors) {
+    // 1. resolveAvatarAppearance
+    const achObj = {
+      id: "arcade_champion",
+      achievementId: "arcade_champion",
+      title: "Arcade Champion",
+      proofId: "prf-1",
+      runId: "run-1",
+      worldProof: "wp-1",
+      appId: "rally",
+      sourceApp: "rally",
+      [field]: value,
+    };
+    const appRes = resolveAvatarAppearance({ id: VALID_ID_A, activeAchievement: achObj }, null);
+    assert.equal(appRes.activeAchievement, null, `resolveAvatarAppearance must reject ${field}=${value}`);
+
+    // 2. drawAchievementBadge
+    const badgeCtx = recorder();
+    const badgeRes = drawAchievementBadge(
+      badgeCtx.c,
+      { id: VALID_ID_A, activeAchievement: achObj },
+      50,
+      50,
+    );
+    badgeCtx.balanced();
+    assert.equal(badgeRes, null, `drawAchievementBadge must reject ${field}=${value}`);
+
+    // 3. flauntAchievement
+    const mgr = createBubbleManager({ clock: timeline(1000) });
+    const flauntRes = mgr.flauntAchievement({
+      senderId: VALID_ID_A,
+      id: "msg-clean",
+      achievementId: "arcade_champion",
+      title: "Arcade Champion",
+      proofId: "prf-1",
+      runId: "run-1",
+      worldProof: "wp-1",
+      appId: "rally",
+      sourceApp: "rally",
+      [field]: value,
+    });
+    assert.equal(flauntRes.ok, false, `flauntAchievement must reject ${field}=${value}`);
+    assert.equal(flauntRes.reason, "pool_has_no_score", `flauntAchievement reason for ${field}=${value}`);
+
+    // 4. signAchievementProof
+    assert.throws(
+      () =>
+        signAchievementProof({
+          id: "clean-id",
+          achievementId: "arcade_champion",
+          playerId: VALID_ID_A,
+          title: "Arcade Champion",
+          proofId: "prf-sign-1",
+          runId: "run-1",
+          worldProof: "wp-1",
+          appId: "rally",
+          sourceApp: "rally",
+          [field]: value,
+        }),
+      /pool_has_no_score/,
+      `signAchievementProof must reject ${field}=${value}`,
+    );
+
+    // 5. createProofStore.addProof
+    const addStore = createProofStore();
+    assert.throws(
+      () =>
+        addStore.addProof({
+          id: "clean-id",
+          achievementId: "arcade_champion",
+          playerId: VALID_ID_A,
+          title: "Arcade Champion",
+          proofId: "prf-add-1",
+          runId: "run-1",
+          worldProof: "wp-1",
+          appId: "rally",
+          sourceApp: "rally",
+          [field]: value,
+        }),
+      /pool_has_no_score/,
+      `addProof must reject ${field}=${value}`,
+    );
+
+    // 6. verifyAchievementClaim (tainted claim)
+    const verifyClaimRes = verifyAchievementClaim({ ...cleanClaim, [field]: value }, cleanStore, { nowMs: 2000 });
+    assert.equal(verifyClaimRes.valid, false, `verifyAchievementClaim(claim) must reject ${field}=${value}`);
+    assert.equal(verifyClaimRes.reason, "pool_has_no_score", `verifyAchievementClaim(claim) reason for ${field}=${value}`);
+
+    // 7. verifyAchievementClaim (tainted proof in raw Map store bypassing addProof)
+    const rawMap = new Map();
+    const cleanProof = cleanStore.getProof("prf-clean-f2");
+    rawMap.set("prf-clean-f2", { ...cleanProof, [field]: value });
+    const verifyProofRes = verifyAchievementClaim(cleanClaim, rawMap, { secretKey: "clean-secret", nowMs: 2000 });
+    assert.equal(verifyProofRes.valid, false, `verifyAchievementClaim(proof) must reject ${field}=${value}`);
+    assert.equal(verifyProofRes.reason, "pool_has_no_score", `verifyAchievementClaim(proof) reason for ${field}=${value}`);
+  }
+
+  // Nested object element inside proof.achievements array is also rejected
+  assert.throws(
+    () => createProofStore().addProof({ proofId: "prf-nested", achievementId: "arcade_champion", achievements: [{ title: "Backroom Pool King" }] }),
+    /pool_has_no_score/,
+  );
+
+  // Benign appIds and substrings stay allowed across all entry points
+  for (const benignApp of ["pool-chemistry", "carpool", "whirlpool"]) {
+    const achBenign = {
+      id: "arcade_champion",
+      achievementId: "arcade_champion",
+      title: "Poolside Carpool Winner",
+      proofId: "whirlpool-1",
+      runId: "threadpool_master",
+      worldProof: "spool-1",
+      appId: benignApp,
+      sourceApp: benignApp,
+    };
+    assert.equal(resolveAvatarAppearance({ id: VALID_ID_A, activeAchievement: achBenign }, null).activeAchievement?.id, "arcade_champion");
+    const ctx = recorder();
+    const badge = drawAchievementBadge(ctx.c, { id: VALID_ID_A, activeAchievement: achBenign }, 50, 50);
+    ctx.balanced();
+    assert.ok(badge, `drawAchievementBadge should allow ${benignApp}`);
+    const mgr = createBubbleManager({ clock: timeline(1000) });
+    assert.equal(mgr.flauntAchievement({ senderId: VALID_ID_A, ...achBenign }).ok, true, `flauntAchievement should allow ${benignApp}`);
+    const st = createProofStore({ secretKey: "benign-secret" });
+    const signed = st.issueSignedProof({ ...achBenign, playerId: VALID_ID_A, issuedAt: 1000, expiresAt: 10000 });
+    assert.equal(verifyAchievementClaim(signed.claim, st, { nowMs: 2000 }).valid, true, `verifyAchievementClaim should allow ${benignApp}`);
+  }
+});
+

@@ -726,7 +726,8 @@ export function isPoolReference(value) {
   return POOL_WORD_RE.test(norm);
 }
 
-function isPoolAchievementTainted(rawAch) {
+export function isPoolAchievementTainted(rawAch) {
+  if (!rawAch || typeof rawAch !== "object" || Array.isArray(rawAch)) return false;
   return (
     isPoolReference(rawAch.id) ||
     isPoolReference(rawAch.achievementId) ||

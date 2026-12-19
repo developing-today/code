@@ -60,6 +60,7 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
       "/try/pages/",
       "/try/community/",
       "/try/player/",
+      "/try/player/replays/",
       "/try/tables/",
       "/try/realms/",
     ].includes(url.pathname) ||
@@ -88,6 +89,7 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
       ...([
         "/try/super/",
         "/try/player/",
+        "/try/player/replays/",
         "/try/realms/",
         "/try/reach/",
         "/try/live/",

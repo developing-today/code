@@ -1,4 +1,4 @@
-import { SCALE_FACTORS, isPoolAppId, isPoolReference } from "./sprites-25d.mjs";
+import { SCALE_FACTORS, isPoolAchievementTainted, isPoolReference } from "./sprites-25d.mjs";
 
 const encoder = new TextEncoder();
 
@@ -338,14 +338,7 @@ export function computeAchievementHmac(secretKey, digest, proofId) {
 
 export function signAchievementProof(fields, secretKey = null) {
   const achievementId = fields?.achievementId;
-  if (
-    isPoolReference(achievementId) ||
-    isPoolAppId(fields?.appId) ||
-    isPoolAppId(fields?.sourceApp) ||
-    isPoolReference(fields?.proofId) ||
-    isPoolReference(fields?.runId) ||
-    isPoolReference(fields?.worldProof)
-  ) {
+  if (isPoolAchievementTainted(fields)) {
     throw new Error("pool_has_no_score");
   }
   if (!Object.hasOwn(ACHIEVEMENT_CATALOG, achievementId)) {
@@ -399,13 +392,9 @@ export function createProofStore({ proofs = [], secretKey = null } = {}) {
   function addProof(record) {
     if (!record || typeof record !== "object") throw new TypeError("proof record required");
     if (
-      isPoolReference(record.achievementId) ||
-      isPoolAppId(record.appId) ||
-      isPoolAppId(record.sourceApp) ||
-      isPoolReference(record.proofId) ||
-      isPoolReference(record.runId) ||
-      isPoolReference(record.worldProof) ||
-      (Array.isArray(record.achievements) && record.achievements.some(isPoolReference))
+      isPoolAchievementTainted(record) ||
+      (Array.isArray(record.achievements) &&
+        record.achievements.some((a) => isPoolReference(a) || isPoolAchievementTainted(a)))
     ) {
       throw new Error("pool_has_no_score");
     }
@@ -468,14 +457,7 @@ export function verifyAchievementClaim(claim, proofStore, opts = {}) {
     return fail("invalid_claim_fields");
   }
 
-  if (
-    isPoolReference(achievementId) ||
-    isPoolAppId(claim.appId) ||
-    isPoolAppId(claim.sourceApp) ||
-    isPoolReference(claim.proofId) ||
-    isPoolReference(claim.runId) ||
-    isPoolReference(claim.worldProof)
-  ) {
+  if (isPoolAchievementTainted(claim)) {
     return fail("pool_has_no_score");
   }
 
@@ -495,13 +477,9 @@ export function verifyAchievementClaim(claim, proofStore, opts = {}) {
   }
 
   if (
-    isPoolReference(proof.achievementId) ||
-    isPoolAppId(proof.appId) ||
-    isPoolAppId(proof.sourceApp) ||
-    isPoolReference(proof.proofId) ||
-    isPoolReference(proof.runId) ||
-    isPoolReference(proof.worldProof) ||
-    (Array.isArray(proof.achievements) && proof.achievements.some(isPoolReference))
+    isPoolAchievementTainted(proof) ||
+    (Array.isArray(proof.achievements) &&
+      proof.achievements.some((a) => isPoolReference(a) || isPoolAchievementTainted(a)))
   ) {
     return fail("pool_has_no_score");
   }
@@ -605,7 +583,7 @@ function cleanBadgeText(value, fallback) {
 export function drawAchievementBadge(ctx, avatarState, sx, sy, opts = {}) {
   if (!ctx || !avatarState?.activeAchievement) return null;
   const ach = avatarState.activeAchievement;
-  if (isPoolReference(ach.id) || isPoolReference(ach.proofId) || isPoolAppId(ach.appId) || isPoolAppId(ach.sourceApp)) return null;
+  if (isPoolAchievementTainted(ach)) return null;
   const mutedIds = opts.mutedIds instanceof Set ? opts.mutedIds : new Set(opts.mutedIds || []);
   const blockedIds = opts.blockedIds instanceof Set ? opts.blockedIds : new Set(opts.blockedIds || []);
   if (mutedIds.has(avatarState.id) || blockedIds.has(avatarState.id)) return null;

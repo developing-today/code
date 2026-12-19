@@ -135,3 +135,44 @@ expect List.all([1.U64, 2, 3, 4], |interval| {
         })
     })
 })
+
+## Civil table independent from production anniversary projection: each year
+## lists the only candidate for a March 1 fallback from the 2096 leap day.
+mar1_table : List(U64)
+mar1_table = [
+    20960229, 20970301, 20980301, 20990301, 21000301, 21010301,
+    21020301, 21030301, 21040229, 21050301, 21060301, 21070301,
+]
+
+mar1_until_case : U64, U64, Recurrence.Date, U64, U64 -> Bool
+mar1_until_case = |interval, start_year, until, skip_year, limit| {
+    excluded = { year: skip_year, month: 3, day: 1 }
+    rule : Yearly.Rule
+    rule = { start: anchor, interval, feb29: Anniversary.Feb29Policy.Mar1,
+        ending: Yearly.Ending.Until(until), excluded: [excluded] }
+    start = { year: start_year, month: 1, day: 1 }
+    through = { year: 2107, month: 12, day: 31 }
+    expected = List.keep_if(mar1_table, |candidate|
+        (candidate / 10000 - 2096) % interval == 0 and
+            candidate >= key(start) and candidate <= key(until) and candidate != key(excluded)
+    )
+    matches(Yearly.preview(rule, start, through, limit),
+        List.take_first(expected, limit), List.len(expected) > limit)
+}
+
+mar1_until_corpus : List(Recurrence.Date) -> Bool
+mar1_until_corpus = |endings| {
+    List.all([1.U64, 2, 3, 4], |interval|
+        List.all([2096.U64, 2099, 2101], |start_year|
+            List.all(endings, |until|
+                List.all([2099.U64, 2100, 2103], |skip_year|
+                    List.all([1.U64, 2, 12], |limit|
+                        mar1_until_case(interval, start_year, until, skip_year, limit))))))
+}
+
+expect mar1_until_corpus([
+    { year: 2100, month: 2, day: 28 },
+    { year: 2100, month: 3, day: 1 },
+    { year: 2104, month: 2, day: 29 },
+    { year: 2107, month: 3, day: 1 },
+])

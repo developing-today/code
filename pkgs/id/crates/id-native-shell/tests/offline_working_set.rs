@@ -411,3 +411,39 @@ fn explicit_zero_native_budgets_preserve_nonbudget_statuses() {
         assert_eq!(statuses, [first, Status::Missing, Status::Denied]);
     }
 }
+
+#[test]
+fn native_byte_count_matches_compact_json_for_all_value_kinds() {
+    for value in [
+        serde_json::json!(null),
+        serde_json::json!(true),
+        serde_json::json!(-1.25),
+        serde_json::json!("café\n雪"),
+        serde_json::json!([null, 2, "é"]),
+        serde_json::json!({"label": "A \"quote\" and \\ slash", "notes": ["雪", null]}),
+    ] {
+        let expected = serde_json::to_vec(&value).unwrap().len();
+        let request = Request {
+            ids: vec!["saved".to_owned()],
+            max_objects: 1,
+            max_bytes: expected,
+        };
+        let selected = [SelectedOutcome {
+            id: "saved".to_owned(),
+            status: SelectedStatus::Granted,
+        }];
+        let records = std::collections::BTreeMap::from([("saved".to_owned(), value)]);
+        let observations =
+            observations_from_selected_response(&request, &selected, &records, &records).unwrap();
+        assert_eq!(observations[0].bytes, expected);
+        assert_eq!(plan(&request, &observations, false).unwrap().ready_bytes, expected);
+        let below = Request {
+            max_bytes: expected - 1,
+            ..request
+        };
+        assert_eq!(
+            plan(&below, &observations, false).unwrap().items[0].status,
+            id_native_shell::offline_working_set::Status::OverBudget
+        );
+    }
+}
