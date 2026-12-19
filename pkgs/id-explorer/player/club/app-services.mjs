@@ -1,6 +1,6 @@
 // Host policy. No guest code, ambient fetch, storage or DOM at import time.
 // A new score adapter must describe a *terminal* outcome, not a round win.
-import { previewScoreRun, scoreEvidenceDigest, verifyScoreReceipt } from "./score-proof.mjs";
+import { publicLiveHeader, publicLiveFrame, previewScoreRun, scoreEvidenceDigest, verifyScoreReceipt } from "./score-proof.mjs";
 import { hasOverride } from "../../community/target.mjs";
 
 function yachtComplete(record) {
@@ -119,6 +119,19 @@ export function createAppServices({ id, hosted = false, params = new URLSearchPa
       Number.isSafeInteger(receipt.elapsedMs) && receipt.elapsedMs>=0 &&
       await verifyScoreReceipt(receipt,keys,canonicalRunJson);
   }
+  async function authenticate(result,{header,frames},viewer,canBeLive=false) {
+    const receipt=result.receipt ?? result.run?.receipt;
+    if (!receipt) {
+      const status=result.status ?? result.verification?.status ?? result.run?.status;
+      throw Error(verificationError(status) ||
+        "No verified result. The run is unsupported, incomplete or ineligible.");
+    }
+    const keys=await send("/.well-known/id-run-keys.json");
+    if (!await matches(receipt,header.runId,viewer,keys) || receipt.buildSha256!==header.buildSha256 ||
+        (!canBeLive && receipt.mode!=="replay") || receipt.evidenceSha256!==await scoreEvidenceDigest({header,frames},canonicalRunJson))
+      throw Error("Could not authenticate the replay receipt.");
+    return receipt;
+  }
   return {
     get online() { return available(); },
     discussions() {
@@ -127,8 +140,17 @@ export function createAppServices({ id, hosted = false, params = new URLSearchPa
         label, href:"/try/player/?" + new URLSearchParams({ app, room:id }),
       }));
     },
-    async verifiedStandings(friends=false) {
-      const query=new URLSearchParams({scope:id,cohort:"all",filter:friends?"friends":"global",trust:"verified_tier"});
+    async verifiedStandings(friends=false,filters={}) {
+      const {build,revision,since,until,trust="verified_tier"}=filters;
+      if (!["verified_tier","verified","audited"].includes(trust) ||
+          build && !/^[0-9a-f]{64}$/.test(build) || revision && !/^[0-9a-f]{40}$/.test(revision) ||
+          [since,until].some(n=>n!==undefined && (!Number.isSafeInteger(n) || n<0 || n>8640000000000000)) ||
+          since>until) throw Error("Invalid release or date filter.");
+      const query=new URLSearchParams({scope:id,cohort:"all",filter:friends?"friends":"global",trust});
+      if (build) query.set("build",build);
+      if (revision) query.set("revision",revision);
+      if (since!==undefined) query.set("since",String(since));
+      if (until!==undefined) query.set("until",String(until));
       const board=await send("/try/league/api?"+query);
       if (board.format!=="id.leaderboard/v1" || board.scope!==id || board.disabled || !Array.isArray(board.rows))
         throw Error("Verified standings unavailable on this host.");
@@ -139,10 +161,87 @@ export function createAppServices({ id, hosted = false, params = new URLSearchPa
       if (supported) {
         const checked=await Promise.all(board.rows.slice(0,100).map(async row=>
           row?.trust===(row?.receipt?.mode==="live"?"audited":"verified") && !row.adjusted && !row.nextTickAssisted &&
+          (trust==="verified_tier" || row.trust===trust) && (!build || row.receipt?.buildSha256===build) &&
+          (!revision || row.receipt?.revision===revision) && !(row.receipt?.receivedAt<since || row.receipt?.receivedAt>until) &&
           row.score===row.receipt?.score && await matches(row.receipt,row.runId,row.playerId,keys)));
         checked.forEach((ok,i)=>{ if (ok) rows.push(board.rows[i]); });
       }
       return {rows,viewer:board.viewer,supported,hidden:board.rows.length-rows.length};
+    },
+    witness(session,viewer,report) {
+      if (!available() || typeof session?.watch!=="function") throw Error("Live witnessing unavailable.");
+      const header=publicLiveHeader(id,session.header,viewer);
+      const initial=session.frames;
+      if (initial.length!==1 || initial[0].kind!=="start") throw Error("Start a fresh run.");
+      const frames=[publicLiveFrame(header,initial[0],0)];
+      const path="/try/runs/"+header.runId;
+      let stopped=false, ended=false, sent=0, busy=false, token, timer;
+      let size=JSON.stringify({header,frames}).length;
+      function stop(message,receipt) {
+        if (stopped) return;
+        stopped=true;
+        clearTimeout(timer);
+        unsubscribe();
+        report(message,receipt,true);
+      }
+      function failed() {
+        stop("Live sharing stopped. Earlier frames may be public. Review the saved replay to retry.");
+      }
+      // Only one batch can own the current challenge. A missing challenge
+      // permanently removes live eligibility, but leaves replay available.
+      async function flush() {
+        if (stopped || busy || sent===frames.length) return;
+        busy=true;
+        try {
+          if (!sent) {
+            const start=await send("/try/runs/start",{header,liveWitness:true},viewer);
+            if (stopped) return;
+            token=start.witnessToken;
+          }
+          const batch=frames.slice(sent,sent+64);
+          const reply=await send(path+"/frames",{frames:batch,...(token?{witnessToken:token}:{})},viewer);
+          if (stopped) return;
+          sent+=batch.length;
+          const witnessed=!!token;
+          token=token && reply.witnessToken;
+          if (ended && sent===frames.length) {
+            const result=await send(path+"/verify",{},viewer);
+            if (stopped) return;
+            if (frames.some(f=>f.offline)) header.offline=true;
+            const receipt=await authenticate(result,{header,frames},viewer,witnessed && !header.offline);
+            stop(receipt.mode==="live"?"Live witnessed":"Replay checked",receipt);
+          } else {
+            report(token?"Sharing live":"Sharing for replay check only");
+          }
+        } catch {
+          failed();
+        } finally {
+          busy=false;
+          if (!stopped && ended && sent<frames.length) void flush();
+        }
+      }
+      const unsubscribe=session.watch(raw=>{
+        if (stopped || ended) return;
+        try {
+          const frame=publicLiveFrame(header,raw,frames.length);
+          size+=JSON.stringify(frame).length+1;
+          if (size>2*1024*1024 || frames.length>=4096) return failed();
+          frames.push(frame);
+          ended=frame.kind==="end";
+          if (ended || frames.length-sent>=64) {
+            clearTimeout(timer);
+            timer=null;
+            void flush();
+          } else if (!timer) {
+            timer=setTimeout(()=>{ timer=null; void flush(); },550);
+          }
+        } catch {
+          failed();
+        }
+      });
+      report("Starting live sharing…");
+      void flush();
+      return ()=>stop("Sharing stopped. Earlier frames may remain public.");
     },
     async review(bundle,viewer,replicate=false) {
       if (!available()) throw Error("Online publication unavailable.");
@@ -156,17 +255,7 @@ export function createAppServices({ id, hosted = false, params = new URLSearchPa
         await send("/try/runs/start",header,viewer);
         for (let i=0;i<frames.length;i+=64) await send(path+"/frames",{frames:frames.slice(i,i+64)},viewer);
         const result=await send(path+"/verify",{},viewer);
-        const receipt=result.receipt ?? result.run?.receipt;
-        if (!receipt) {
-          const status=result.status ?? result.verification?.status ?? result.run?.status;
-          throw Error(verificationError(status) ||
-            "No verified result. The run is unsupported, incomplete or ineligible.");
-        }
-        const keys=await send("/.well-known/id-run-keys.json");
-        if (!await matches(receipt,runId,viewer,keys) || receipt.buildSha256!==header.buildSha256 ||
-            receipt.mode!=="replay" || receipt.evidenceSha256!==await scoreEvidenceDigest({header,frames},canonicalRunJson))
-          throw Error("Could not authenticate the replay receipt.");
-        return receipt;
+        return authenticate(result,{header,frames},viewer);
       }};
     },
     async standings(level, friends = false, action) {
