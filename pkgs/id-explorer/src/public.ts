@@ -1,3 +1,4 @@
+import { validatorResponse, validatorsPath } from "./validator-archive.mjs";
 import { path as livePath, routeLive, serveLive } from "./live-room.mjs";
 import { path as reachPath, routeReach, serveReach } from "./reach.mjs";
 import { routeHaven, serveHaven } from "./haven.mjs";
@@ -596,6 +597,7 @@ export class PublicLaunchpad {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname.startsWith(validatorsPath)) return validatorResponse(request, env.PACKAGES);
     if (url.pathname === "/.well-known/assetlinks.json" && ["GET", "HEAD"].includes(request.method)) {
       // Only the production application and its pinned signing certificate.
       return Response.json(
