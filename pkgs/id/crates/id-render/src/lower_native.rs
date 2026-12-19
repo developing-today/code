@@ -319,6 +319,8 @@ fn lower_element(
     let base_role = vocabulary::lookup(&el.name).map_or("", |spec| spec.role);
     let role = if el.name == "preference" {
         vocabulary::preference_role(source.attr("kind")).unwrap_or(base_role)
+    } else if el.name == "cell" {
+        vocabulary::cell_role(source.attr("kind")).unwrap_or(base_role)
     } else {
         base_role
     };
