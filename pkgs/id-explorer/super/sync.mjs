@@ -168,7 +168,10 @@ export function connect(api,route=null) {
   }
   const flush=setInterval(persist,2500)
   function read(k,fallback) {return optimistic.get(k)??(frozen?.state??state)[k]?.value??fallback}
-  function readConfirmed(k,fallback) {return (frozen?.state??state)[k]?.value??fallback}
+  function readConfirmed(k,fallback) {
+    const entry=(frozen?.state??state)[k]
+    return entry?.syncState==='offline-authored*'?fallback:entry?.value??fallback
+  }
   function syncState(k){
     if(k===undefined)return online()?'live':frozen||!ready?'stale':'offline-authored*'
     if(optimistic.has(k))return 'offline-authored*'

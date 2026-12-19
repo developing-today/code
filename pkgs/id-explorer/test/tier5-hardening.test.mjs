@@ -271,7 +271,28 @@ test("SEC-01/SEC-10 oracle: store/sw.js skips /try/super/*, refuses private/no-s
   // 5) signOut deletes id-launchpad-shell-v* on both 200 and 500 while preserving Super and unrelated caches;
   //    signedIn also calls clearShellCache().
   const acctSrc = readFileSync(resolve(PKG_DIR, "store/account.mjs"), "utf8");
-  assert.match(acctSrc, /async function signedIn[\s\S]*?await clearShellCache\(\)/);
+  const sigStart = acctSrc.indexOf("async function signedIn(");
+  assert.ok(sigStart >= 0, "signedIn() must exist in store/account.mjs");
+  const bodyOpen = acctSrc.indexOf("{", sigStart);
+  assert.ok(bodyOpen > sigStart);
+  let depth = 0;
+  let bodyEnd = -1;
+  for (let i = bodyOpen; i < acctSrc.length; i++) {
+    if (acctSrc[i] === "{") depth++;
+    else if (acctSrc[i] === "}") {
+      depth--;
+      if (depth === 0) { bodyEnd = i + 1; break; }
+    }
+  }
+  assert.ok(bodyEnd > bodyOpen, "failed to brace-match signedIn()");
+  const signedInBody = acctSrc.slice(sigStart, bodyEnd);
+  assert.equal(signedInBody.includes("async function auth("), false, "signedIn body must stop before auth()");
+  const clearIdx = signedInBody.indexOf("await clearShellCache()");
+  const replaceIdx = signedInBody.indexOf("location.replace");
+  const reloadIdx = signedInBody.indexOf("location.reload");
+  assert.ok(clearIdx > 0, "await clearShellCache() must appear inside signedIn()");
+  assert.ok(replaceIdx > clearIdx, "await clearShellCache() must precede location.replace in signedIn()");
+  assert.ok(reloadIdx > clearIdx, "await clearShellCache() must precede location.reload in signedIn()");
   const prevFetch = globalThis.fetch;
   const prevCaches = globalThis.caches;
   const prevLoc = globalThis.location;
@@ -465,12 +486,12 @@ test("SEC-07 oracle: community/panel.mjs roomRequest attaches HTTP error.status 
   assert.match(panelSrc, /if \(!sendError\?\.status && !pending\.imageData && !pending\.image\)/);
   assert.match(panelSrc, /flushErr\.status !== 408 && flushErr\.status !== 429/);
 
-  // Behavioral check against the production outbox flush block: 429 and 408 stay queued; 400 drops.
+  // Behavioral check against the production outbox flush block: 401/408/429/5xx stay queued; 400 drops; missing nonces never collide.
   const flushStart = panelSrc.indexOf('if (viewer && (typeof navigator !== "object" || navigator.onLine !== false)) {');
   const flushEnd = panelSrc.indexOf('if (!incremental) status.textContent =', flushStart);
   assert.ok(flushStart > 0 && flushEnd > flushStart);
   const flushBlock = `(async () => { ${panelSrc.slice(flushStart, flushEnd)} })()`;
-  const runFlush = async (entries, statusByNonce) => {
+  const runFlush = async (entries, statusFor) => {
     const map = new Map([["id.launchpad.outbox.v1", JSON.stringify(entries)]]);
     await vm.runInNewContext(flushBlock, {
       viewer: OWNER_32,
@@ -479,16 +500,22 @@ test("SEC-07 oracle: community/panel.mjs roomRequest attaches HTTP error.status 
       navigator: { onLine: true },
       localStorage: { getItem: (k) => map.get(k) ?? null, setItem: (k, v) => map.set(k, String(v)) },
       request: async (_r, _s, payload) => {
-        const st = statusByNonce[payload.nonce];
-        if (st) throw Object.assign(new Error("err"), { status: st });
+        const err = typeof statusFor === "function" ? statusFor(payload) : statusFor[payload.nonce];
+        if (!err) return;
+        throw typeof err === "number" ? Object.assign(new Error("err"), { status: err }) : Object.assign(new Error("err"), err);
       },
       Set, Array, JSON,
     });
-    return JSON.parse(map.get("id.launchpad.outbox.v1") || "[]").map((x) => x.payload.nonce);
+    return JSON.parse(map.get("id.launchpad.outbox.v1") || "[]");
   };
-  const mk = (nonce) => ({ kind: "public", room: "chat", viewer: OWNER_32, payload: { nonce, text: "hi" } });
-  assert.deepEqual(await runFlush([mk("n400"), mk("n429")], { n400: 400, n429: 429 }), ["n429"]);
-  assert.deepEqual(await runFlush([mk("n408"), mk("n400")], { n408: 408, n400: 400 }), ["n408", "n400"]);
+  const mk = (nonce, text = "hi") => ({ kind: "public", room: "chat", viewer: OWNER_32, payload: nonce === undefined ? { text } : { nonce, text } });
+  assert.deepEqual((await runFlush([mk("n400"), mk("n429")], { n400: 400, n429: 429 })).map((x) => x.payload.nonce), ["n429"]);
+  assert.deepEqual((await runFlush([mk("n408"), mk("n400")], { n408: 408, n400: 400 })).map((x) => x.payload.nonce), ["n408", "n400"]);
+  assert.deepEqual((await runFlush([mk("n401"), mk("n400")], { n401: { status: 401, accountChanged: true }, n400: 400 })).map((x) => x.payload.nonce), ["n401", "n400"]);
+  assert.deepEqual((await runFlush([mk("n401b"), mk("n400")], { n401b: 401, n400: 400 })).map((x) => x.payload.nonce), ["n401b", "n400"]);
+  // Two entries missing payload.nonce (undefined): 400 drops only the first, 500 keeps the second.
+  const noNonceRem = await runFlush([mk(undefined, "bad-400"), mk(undefined, "retry-500")], (payload) => (payload.text === "bad-400" ? 400 : 500));
+  assert.deepEqual(noNonceRem.map((x) => x.payload.text), ["retry-500"]);
 });
 
 // --- SEC-08 ---
@@ -619,6 +646,64 @@ test("SEC-08 oracle: PBKDF2 random salt uniqueness, legacy SHA-256 compat, and D
     world._recordPasswordFailure(OWNER_32, "u-" + i.toString(16).padStart(32, "0"), now + 1);
   }
   assert.equal(world._isPasswordLocked(OWNER_32, VISITOR_32, now + 1), true, "sybil single-fails must never evict active locked attacker");
+
+  // B1a: 256 locked sybils + actor #257 failing 3x must NOT self-evict; 4th right-password attempt returns 4004.
+  const b1Now = Date.now();
+  sql.exec("DELETE FROM place_pw_attempts");
+  for (let i = 0; i < 256; i++) {
+    sql.exec(
+      "INSERT INTO place_pw_attempts(place,actor,fails,locked_until,updated_at) VALUES(?,?,?,?,?)",
+      OWNER_32, "u-" + (0x1000 + i).toString(16).padStart(32, "0"), 3, b1Now + 60000, b1Now,
+    );
+  }
+  const actor257 = "u-" + "f".repeat(32);
+  for (let i = 0; i < 3; i++) {
+    const ws = makeSocket(actor257, OWNER_32);
+    await world.webSocketMessage(ws, JSON.stringify({ type: "hi", key: "7".repeat(36), place: OWNER_32, expected: actor257, password: "bad-" + i, reasons: 1 }));
+    assert.equal(ws.code, 4004);
+    assert.equal(ws.packets[0].reason, "password_invalid");
+  }
+  assert.equal(world._isPasswordLocked(OWNER_32, actor257, Date.now()), true, "actor #257 must lock after 3 failures despite 256 locked sybils");
+  const actor257Right = makeSocket(actor257, OWNER_32);
+  await world.webSocketMessage(actor257Right, JSON.stringify({ type: "hi", key: "8".repeat(36), place: OWNER_32, expected: actor257, password: "correct-horse", reasons: 1 }));
+  assert.equal(actor257Right.code, 4004);
+  assert.equal(actor257Right.packets[0].reason, "password_invalid");
+
+  // B1b: 255 expired fails=3 rows + 2 fresh fails=1 rows -> expired rows evicted first, both fresh rows kept.
+  sql.exec("DELETE FROM place_pw_attempts");
+  for (let i = 0; i < 255; i++) {
+    sql.exec(
+      "INSERT INTO place_pw_attempts(place,actor,fails,locked_until,updated_at) VALUES(?,?,?,?,?)",
+      OWNER_32, "u-" + (0x2000 + i).toString(16).padStart(32, "0"), 3, b1Now - 3600000, b1Now - 3600001,
+    );
+  }
+  const freshA = "u-" + "d".repeat(32);
+  const freshB = "u-" + "e".repeat(32);
+  world._recordPasswordFailure(OWNER_32, freshA, b1Now);
+  world._recordPasswordFailure(OWNER_32, freshB, b1Now);
+  const freshRows = sql.exec("SELECT actor, fails FROM place_pw_attempts ORDER BY actor ASC");
+  assert.deepEqual(freshRows.map((r) => [r.actor, r.fails]), [[freshA, 1], [freshB, 1]]);
+
+  // B1c: 1,025 locked rows (older 12-fail vs newer 3-fail) -> capped at 1024 and 12-fail remains locked.
+  sql.exec("DELETE FROM place_pw_attempts");
+  const old12 = "u-" + "c".repeat(32);
+  sql.exec(
+    "INSERT INTO place_pw_attempts(place,actor,fails,locked_until,updated_at) VALUES(?,?,?,?,?)",
+    OWNER_32, old12, 12, b1Now + 300000, b1Now - 10000,
+  );
+  for (let i = 0; i < 1023; i++) {
+    sql.exec(
+      "INSERT INTO place_pw_attempts(place,actor,fails,locked_until,updated_at) VALUES(?,?,?,?,?)",
+      OWNER_32, "u-" + (0x3000 + i).toString(16).padStart(32, "0"), 3, b1Now + 1000, b1Now - 1000,
+    );
+  }
+  const newestLocked = "u-" + "9".repeat(32);
+  world._recordPasswordFailure(OWNER_32, newestLocked, b1Now);
+  world._recordPasswordFailure(OWNER_32, newestLocked, b1Now);
+  world._recordPasswordFailure(OWNER_32, newestLocked, b1Now);
+  assert.equal(sql.exec("SELECT COUNT(*) AS n FROM place_pw_attempts")[0].n, 1024);
+  assert.equal(world._isPasswordLocked(OWNER_32, old12, b1Now), true, "older 12-fail lockout must survive >1024 cap eviction");
+  assert.equal(world._isPasswordLocked(OWNER_32, newestLocked, b1Now), true, "newly failing actor must not be self-evicted");
 });
 
 // --- SEC-09 ---
@@ -753,6 +838,14 @@ test("RT-02 oracle: forged chess history cannot drop prior entries or spoof acto
   assert.equal(stored4.history[3].actor, actorId);
   assert.equal(stored4.history[3].kind, "reset");
   assert.equal(stored4.history[3].mode, "chess");
+
+  await world.webSocketMessage(ws, JSON.stringify({ type: "edit", key: "chess", rev: 4, value: { ...chessStart(), flipped: true } }));
+  const stored5 = JSON.parse(sql.exec("SELECT value FROM fixtures WHERE key='chess'")[0].value);
+  assert.equal(stored5.history.length, 5, "legacy chess flip on dual table must append history");
+  assert.equal(stored5.history[4].actor, actorId);
+  assert.equal(stored5.history[4].kind, "flip");
+  assert.equal(stored5.history[4].mode, "chess");
+  assert.equal(stored5.history[4].move, null);
 });
 
 // --- RT-03 ---
@@ -1011,6 +1104,87 @@ test("RT-09/RT-10 oracle: stepAlarms guards online range & unconfirmed write; st
     for (let i = 1; i < autoWrites.length; i++) {
       assert.ok(autoWrites[i].t - autoWrites[i - 1].t >= 2500, "retries must respect 2500ms backoff");
     }
+    // M9: exercise real sync.mjs readConfirmed() across optimistic write, parkEdits() disconnect, and server confirmation.
+    const prevWS = globalThis.WebSocket;
+    const prevWin = globalThis.window;
+    const prevLoc = globalThis.location;
+    const prevNav = globalThis.navigator;
+    let wsInstance = null;
+    class FakeWS {
+      constructor() {
+        this.readyState = 1;
+        wsInstance = this;
+      }
+      send() {}
+      close() { this.readyState = 3; }
+    }
+    globalThis.WebSocket = FakeWS;
+    globalThis.location = { href: "https://launch.test/try/super/", origin: "https://launch.test", protocol: "https:", host: "launch.test", search: "" };
+    globalThis.window = { addEventListener() {}, removeEventListener() {}, location: globalThis.location };
+    Object.defineProperty(globalThis, "navigator", { configurable: true, value: { onLine: true } });
+    let conn1 = null;
+    let conn2 = null;
+    try {
+      conn1 = connect({
+        player: { ...spawn, name: "Confirmer" },
+        owner: () => "guest",
+        local: (k, d) => (k === "visitor.v1" ? "8".repeat(36) : d),
+        save() {},
+        say() {},
+        message() {},
+      });
+      wsInstance.onmessage({
+        data: JSON.stringify({
+          type: "welcome",
+          player: { id: "self", x: spawn.x, y: spawn.y, name: "Confirmer" },
+          n: 0,
+          state: { arcade: { rev: 0, value: false } },
+          people: [],
+          at: fakeNow,
+        }),
+      });
+      assert.equal(conn1.confirmed("arcade", false), false);
+      assert.equal(conn1.write("arcade", true), true);
+      assert.equal(conn1.read("arcade", false), true);
+      assert.equal(conn1.confirmed("arcade", false), false, "optimistic write must not count as confirmed");
+      wsInstance.onclose({ code: 1006 });
+      assert.equal(conn1.read("arcade", false), true);
+      assert.equal(conn1.syncState("arcade"), "offline-authored*");
+      assert.equal(conn1.confirmed("arcade", false), false, "parkEdits() offline-authored* draft must not promote to confirmed");
+      conn1.stop();
+      conn1 = null;
+
+      conn2 = connect({
+        player: { ...spawn, name: "Confirmer" },
+        owner: () => "guest",
+        local: (k, d) => (k === "visitor.v1" ? "8".repeat(36) : d),
+        save() {},
+        say() {},
+        message() {},
+      });
+      wsInstance.onmessage({
+        data: JSON.stringify({
+          type: "welcome",
+          player: { id: "self", x: spawn.x, y: spawn.y, name: "Confirmer" },
+          n: 0,
+          state: { arcade: { rev: 1, value: true } },
+          people: [],
+          at: fakeNow,
+        }),
+      });
+      assert.equal(conn2.confirmed("arcade", false), true, "server-confirmed welcome value must return true");
+      wsInstance.onmessage({
+        data: JSON.stringify({ type: "edit", key: "arcade", rev: 2, value: false }),
+      });
+      assert.equal(conn2.confirmed("arcade", true), false, "server-confirmed edit value must update readConfirmed");
+    } finally {
+      conn1?.stop();
+      conn2?.stop();
+      globalThis.WebSocket = prevWS;
+      globalThis.window = prevWin;
+      globalThis.location = prevLoc;
+      Object.defineProperty(globalThis, "navigator", { configurable: true, value: prevNav });
+    }
   } finally {
     Date.now = prevNow;
   }
@@ -1058,6 +1232,29 @@ test("RT-11 oracle: 8 corrupt peer sockets cannot lock out visitors, alarm close
     assert.equal(res.status, 101, "8 corrupt sockets must not lock out visitor with 503 Full");
     // webSocketClose must survive corrupt attachment without throwing.
     assert.doesNotThrow(() => world.webSocketClose(badPeers[0], 1000));
+    // webSocketMessage must close throwing and null/falsy attachments with 1011 without throwing.
+    const throwMsgWs = {
+      readyState: 1,
+      code: null,
+      reason: null,
+      deserializeAttachment() { throw new Error("corrupt attachment"); },
+      serializeAttachment() {},
+      close(code, reason) { this.code = code; this.reason = reason; this.readyState = 3; },
+    };
+    const nullMsgWs = {
+      readyState: 1,
+      code: null,
+      reason: null,
+      deserializeAttachment() { return null; },
+      serializeAttachment() {},
+      close(code, reason) { this.code = code; this.reason = reason; this.readyState = 3; },
+    };
+    await world.webSocketMessage(throwMsgWs, JSON.stringify({ type: "ping" }));
+    assert.equal(throwMsgWs.code, 1011);
+    assert.equal(throwMsgWs.reason, "corrupt");
+    await world.webSocketMessage(nullMsgWs, JSON.stringify({ type: "ping" }));
+    assert.equal(nullMsgWs.code, 1011);
+    assert.equal(nullMsgWs.reason, "corrupt");
     // alarm must close corrupt sockets cleanly with 1011.
     await world.alarm();
     assert.ok(badPeers.every((s) => s.code === 1011), "alarm must close all corrupt sockets with 1011");

@@ -1078,16 +1078,16 @@ function mount(room,embed) {
               for (const entry of matching) {
                 try {
                   await request(room, null, entry.payload);
-                  dropped.add(entry.payload?.nonce);
+                  dropped.add(entry);
                   posted = true;
                 } catch (flushErr) {
-                  if (flushErr?.status && flushErr.status >= 400 && flushErr.status < 500 && flushErr.status !== 408 && flushErr.status !== 429) dropped.add(entry.payload?.nonce);
+                  if (flushErr?.status && flushErr.status >= 400 && flushErr.status < 500 && flushErr.status !== 401 && flushErr.status !== 408 && flushErr.status !== 429 && !flushErr?.accountChanged) dropped.add(entry);
                   else break;
                 }
               }
               if (dropped.size) {
                 localStorage.setItem("id.launchpad.outbox.v1", JSON.stringify(
-                  allQueued.filter(x => !(x?.kind === "public" && x.room === room && x.viewer === viewer && dropped.has(x.payload?.nonce))).slice(-20),
+                  allQueued.filter(x => !dropped.has(x)).slice(-20),
                 ));
               }
             }

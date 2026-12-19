@@ -655,16 +655,22 @@ export class SuperWorld {
     )
     const [cnt]=this.sql.exec('SELECT COUNT(*) AS n FROM place_pw_attempts')
     if((cnt?.n??0)>256){
-      const excess=cnt.n-256
       this.sql.exec(
-        'DELETE FROM place_pw_attempts WHERE rowid IN (SELECT rowid FROM place_pw_attempts WHERE locked_until<=? ORDER BY fails ASC, updated_at ASC LIMIT ?)',
-        now,excess
+        'DELETE FROM place_pw_attempts WHERE updated_at < ? AND NOT (place = ? AND actor = ?)',
+        now-3600000,place,actor
       )
+      const [cnt2]=this.sql.exec('SELECT COUNT(*) AS n FROM place_pw_attempts')
+      if((cnt2?.n??0)>256){
+        this.sql.exec(
+          'DELETE FROM place_pw_attempts WHERE rowid IN (SELECT rowid FROM place_pw_attempts WHERE locked_until <= ? AND NOT (place = ? AND actor = ?) ORDER BY fails ASC, updated_at ASC LIMIT ?)',
+          now,place,actor,cnt2.n-256
+        )
+      }
       const [activeCnt]=this.sql.exec('SELECT COUNT(*) AS n FROM place_pw_attempts')
       if((activeCnt?.n??0)>1024){
         this.sql.exec(
-          'DELETE FROM place_pw_attempts WHERE rowid IN (SELECT rowid FROM place_pw_attempts ORDER BY updated_at ASC LIMIT ?)',
-          activeCnt.n-1024
+          'DELETE FROM place_pw_attempts WHERE rowid IN (SELECT rowid FROM place_pw_attempts WHERE NOT (place = ? AND actor = ?) ORDER BY locked_until ASC, fails ASC, updated_at ASC LIMIT ?)',
+          place,actor,activeCnt.n-1024
         )
       }
     }
@@ -1681,7 +1687,9 @@ export class SuperWorld {
     try { m=JSON.parse(raw) } catch { return ws.close(1007,'json') }
     if(m?.type!=='pose')this.flushPoses()
     else if(this.commits?.moves.has(ws))this.commitPoses()
-    let a=ws.deserializeAttachment()
+    let a
+    try { a=ws.deserializeAttachment() } catch { try{ws.close(1011,'corrupt')}catch{} return }
+    if(!a) { try{ws.close(1011,'corrupt')}catch{} return }
     const now=Date.now()
     if(a.denied)return ws.close(4004,'Place unavailable')
     // The first attachment's at is the upgrade time. Never slide this lease
