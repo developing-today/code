@@ -43,8 +43,8 @@ Use lowercase 64-digit SHA-256 identifiers. A release manifest at `/try/validato
 
 Graph deposits use `/try/replay-objects/v1/<id>`. Hash the complete canonical UTF-8 JSON envelope, including the signature. Preserve field order as shown. No whitespace, unrecognized fields or duplicate keys. The signature covers the identical serialization without the final signature field. The payload is standard padded Base64.
 
-```json
-{ "schema": "id.replay.public/v1", "namespace": "public/replays", "kind": "run", "previous": null, "issuer": null, "payload": "e30=", "signature": null }
+```text
+{"schema":"id.replay.public/v1","namespace":"public/replays","kind":"run","previous":null,"issuer":null,"payload":"e30=","signature":null}
 ```
 
 The sample is intentionally unsigned. Kinds are run, artifact, receipt and encrypted. The issuer is the raw Ed25519 public key in lowercase hex, or null. A previous ID is an immutable history link, never a mutable alias or proof of authorization. A valid signature only means control of that key. Resolve pinned issuer keys at `/.well-known/id-run-keys.json` and retain trusted keys outside any untrusted peer response. Score receipts are separately domain-separated with `id.run.receipt/v1` followed by a newline and the canonical receipt. Trust in a remote live verdict remains scoped to the remote issuer.
