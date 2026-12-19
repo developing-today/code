@@ -307,3 +307,63 @@ test("Miniflare multi-D1 GRAPH_SHARDS routing & federatedFeed across two isolate
   assert.deepEqual(new Set(recent.items.map((x) => x.id)), new Set([pChat.id, pForum.id]));
   assert.equal((await ok(graphResponse(new Request(api + `?id=${encodeURIComponent(pForum.id)}`), env))).status, 200);
 });
+
+test("Miniflare D1: 8,500 unique pack hashes in two reads, including promoted manifests", async (t) => {
+  const mf = await worker(t);
+  const d1 = await mf.getD1Database("GRAPH");
+  const r2 = await mf.getR2Bucket("GRAPH_BLOBS");
+  let reads = 0, rejectAt = 0;
+  const db = {
+    batch: (batch) => d1.batch(batch),
+    prepare(sql) {
+      const statement = d1.prepare(sql);
+      if (!/^SELECT/i.test(sql.trim())) return statement;
+      return {
+        bind(...args) {
+          const bound = statement.bind(...args);
+          return {
+            async all() {
+              if (++reads === rejectAt) throw Error("interrupted lookup");
+              return bound.all();
+            },
+          };
+        },
+      };
+    },
+  };
+  const blobs = new Map();
+  for (let i = 0; i < 8500; i++) {
+    const bytes = new TextEncoder().encode("tiny-" + i);
+    blobs.set(digest(bytes), bytes);
+  }
+  const entries = [...blobs];
+  const [hash, bytes] = entries[5000];
+  const file = { kind: "file", format: "text", label: "promoted", size: bytes.length, hash, sources: [] };
+  const objects = new Map([[descriptor(file), file]]);
+  // Put a manifest at the first slot of the second page, and inline data
+  // at the end of both pages. A partial lookup must not publish new rows.
+  const manifest = await putLargeGraphBlob(db, r2, bytes);
+  assert.equal(manifest.contentId, hash);
+  await putChunkedPack(db, r2, { objects, blobs: new Map([entries[4999], entries[8499]]) });
+  reads = 0;
+  rejectAt = 2;
+  await assert.rejects(putChunkedPack(db, r2, { objects, blobs }), /interrupted lookup/);
+  assert.equal((await d1.prepare("SELECT count(*) n FROM blobs").first()).n, 2);
+
+  rejectAt = 0;
+  reads = 0;
+  const initial = await putChunkedPack(db, r2, { objects, blobs });
+  assert.equal(reads, 2);
+  assert.equal(initial.dedupedBlobs, 3);
+  assert.equal((await d1.prepare("SELECT count(*) n FROM blobs").first()).n, 8499);
+  assert.equal(await d1.prepare("SELECT 1 FROM blobs WHERE hash = ?").bind(hash).first(), null);
+
+  reads = 0;
+  const replay = await putChunkedPack(db, r2, { objects, blobs });
+  assert.equal(reads, 2);
+  assert.equal(replay.dedupedBlobs, 8500);
+  reads = 0;
+  const forced = await putChunkedPack(db, r2, { objects, blobs: new Map([entries[0]]) }, { dedupeExisting: false });
+  assert.equal(reads, 0);
+  assert.equal(forced.dedupedBlobs, 0);
+});
