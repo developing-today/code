@@ -14,7 +14,7 @@ if SCRIPT_DIR not in sys.path:
 TOOL = ROOT / "scripts/roc-kit.py"
 
 from roc_kit_catalog import (
-    MATRIX_HOSTS, fixture_package_aliases, host_compatibility_matrix,
+    MATRIX_HOSTS, _inspect_roc_support, fixture_package_aliases, host_compatibility_matrix,
     manifest_exports, package_alias,
 )
 
@@ -25,6 +25,12 @@ class Catalog(unittest.TestCase):
                                 text=True, capture_output=True)
         self.assertEqual(result.returncode, status, result.stderr)
         return result
+
+    def test_solo_points_uses_the_existing_result_vocabulary(self):
+        # Oracle: the published Trio Drop guest still emits a score after SDK migration.
+        support = _inspect_roc_support(ROOT / "apps/trio-drop", {})
+        self.assertTrue(support["has_app_result"])
+        self.assertEqual(support["result_kind"], "score")
 
     def test_qualified_members(self):
         # Oracle: each spelling reaches the same package and only the requested method.

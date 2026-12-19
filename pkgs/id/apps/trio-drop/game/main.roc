@@ -1,7 +1,5 @@
-## Platform-agnostic Trio Drop game package.
-##
-## Depends only on the pure shared library package (`roc-world/package.roc`),
-## never on any specific platform. `../program/main.roc` (for `id` /
-## `roc-world`) compiles against this implementation, and other platform
-## entrypoints can share it the way tic-tac-toe's do.
-package [Game] { lib: "../../../examples/roc-world/package.roc" }
+## Pure shared packages only. Every host uses the same game and result policy.
+package [Game] {
+    lib: "../../../examples/roc-world/package.roc",
+    kit: "../../../packages/id-app-kit/package.roc",
+}

@@ -222,7 +222,7 @@ settings_pbt_loop = |entries, rng, remaining| {
                 }
                 _ => Bool.False
             }
-            3 => match Commands.parse_host_control("{\"cmd\":\"settings\",\"speed\":99}") {
+            3 => match Commands.parse_host_control("{\"cmd\":\"settings\",\"speed\":${U64.to_str(spd + 3)}}") {
                 SettingsDelta(delta) => Settings.apply_patch(sample_schema, entries, delta) == Err(InvalidValue("speed"))
                 _ => Bool.False
             }
@@ -303,3 +303,24 @@ run_envelope_pbt_loop = |rng, remaining| {
 }
 
 expect run_envelope_pbt_loop(314159, 100)
+
+## Oracle: the guest can only suggest an offer for a completed, coherent score.
+## Neither a changed cohort nor an offline provenance can bypass the wire gate.
+expect {
+    m = RunEnvelope.solo_run("trio-drop", 1, 0)
+    final = RunEnvelope.solo_points(m, 84, Bool.True, "Finished")
+    ongoing = RunEnvelope.solo_points(m, 84, Bool.False, "Playing")
+    RunEnvelope.score_plan(m, ongoing) == Pending and
+        RunEnvelope.score_plan(m, final) == Offer({ app_id: "trio-drop", metric: "points", cohort: "default", score: 84 }) and
+        RunEnvelope.score_plan(m, { ..final, cohort: "fast" }) == PrivateOnly and
+        RunEnvelope.score_plan(m, { ..final, provenance: Offline }) == PrivateOnly and
+        RunEnvelope.score_plan(m, { ..final, app_id: "another" }) == PrivateOnly and
+        RunEnvelope.score_plan(m, { ..final, result_kind: Completion }) == PrivateOnly and
+        RunEnvelope.score_plan(m, { ..final, excluded_reason: "practice" }) == PrivateOnly and
+        RunEnvelope.score_plan(m, { ..final, metric: "" }) == PrivateOnly and
+        RunEnvelope.score_plan({ ..m, run_schema: "legacy" }, final) == PrivateOnly and
+        RunEnvelope.score_plan({ ..m, next_tick_assisted: Bool.True }, final) == PrivateOnly and
+        RunEnvelope.score_plan({ ..m, offline: Bool.True }, final) == PrivateOnly and
+        RunEnvelope.score_plan({ ..m, adjusted: Bool.True }, final) == PrivateOnly and
+        Str.contains(RunEnvelope.encode_run_records(m, { ..final, cohort: "fast" }, []), "\"ranked\":false")
+}
