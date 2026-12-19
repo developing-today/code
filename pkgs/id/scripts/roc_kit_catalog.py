@@ -82,10 +82,12 @@ def manifest_exports(source, path):
     return modules
 
 
-def catalog(root, include_all=False):
+def catalog(root, include_all=False, *, package=None):
     """Read manifest exports and signatures inside the matching module type."""
     for path, bundled in manifests(root, include_all):
         folder = path.parent
+        if package is not None and folder.name != package:
+            continue
         manifest = path.read_text(encoding="utf-8")
         alias = package_alias(path)
         for module in manifest_exports(manifest, path):
@@ -217,7 +219,7 @@ def matching_members(row, terms):
 
 
 def show(root, args):
-    rows = list(catalog(root, args.all))
+    rows = list(catalog(root, args.all, package=args.package))
     terms = args.query.casefold().split()
     matches = []
     for row in rows:

@@ -89,6 +89,21 @@ class Catalog(unittest.TestCase):
                                  [("id-sim-sdk", module)])
                 self.assertTrue(any(sig.startswith(f"{method} : ") for sig in rows[0]["signatures"]))
 
+    def test_exact_package_scope_respects_portable_discovery(self):
+        rows = json.loads(self.search("--package", "id-runtime", "--json",
+                                      "--matched-signatures", "undo").stdout)
+        self.assertEqual([(row["package"], row["module"]) for row in rows],
+                         [("id-runtime", "History")])
+        self.assertEqual(rows[0]["signatures"], ["undo : State -> State"])
+        self.assertEqual(json.loads(self.search("--package", "id-sim-sdk", "--json",
+                                               "DenseGrid", status=1).stdout), [])
+        sdk = json.loads(self.search("--all", "--package", "id-sim-sdk", "--json",
+                                     "DenseGrid").stdout)
+        self.assertEqual({row["package"] for row in sdk}, {"id-sim-sdk"})
+        self.assertTrue(all(not row["bundled"] for row in sdk))
+        self.assertEqual(json.loads(self.search("--all", "--package", "id-sim", "--json",
+                                               status=1).stdout), [])
+
     def test_repository_scope(self):
         # Oracle: a legacy module is discoverable only by explicit opt-in.
         self.search("Qr.to_svg", status=1)

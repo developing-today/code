@@ -37,6 +37,7 @@ browser's Draft field.
 | Build the Linux terminal executable | `python3 scripts/roc-kit.py build examples/field-notes --target stdio` |
 | Build the ID world module | `python3 scripts/roc-kit.py build examples/field-notes --target program` |
 | Search beyond the seven portable packages | `python3 scripts/roc-kit.py list --all --json Qr.to_svg` |
+| Limit discovery to one named package | `python3 scripts/roc-kit.py list --all --package id-sim-sdk DenseGrid` |
 | Export a package and its local dependencies | `python3 scripts/roc-kit.py bundle portable --package id-app-kit` |
 
 To rebuild all three adapters after editing the core, run
