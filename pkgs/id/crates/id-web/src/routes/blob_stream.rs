@@ -570,7 +570,7 @@ mod tests {
                     Ok(list) => ParsedByteRange::Ranges(list.into_iter().flatten().collect()),
                 }
             };
-            prop_assert_eq!(&actual, &expected, "header={header} total={total_size}");
+            prop_assert_eq!(&actual, &expected, "header={} total={}", header, total_size);
             if let ParsedByteRange::Ranges(resolved) = actual {
                 for spec in resolved {
                     prop_assert!(spec.start <= spec.end_inclusive && spec.end_inclusive < total_size);

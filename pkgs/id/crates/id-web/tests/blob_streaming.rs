@@ -50,7 +50,9 @@ impl Harness {
         };
         let gossip = Gossip::builder().spawn(endpoint.clone());
         let docs = if persistent {
-            Docs::persistent(dir.path().join("docs")).spawn(endpoint.clone(), store.clone(), gossip).await.unwrap()
+            let docs_dir = dir.path().join("docs");
+            std::fs::create_dir_all(&docs_dir).unwrap();
+            Docs::persistent(docs_dir).spawn(endpoint.clone(), store.clone(), gossip).await.unwrap()
         } else {
             Docs::memory().spawn(endpoint.clone(), store.clone(), gossip).await.unwrap()
         };
@@ -162,7 +164,7 @@ async fn blob_upload_streams_multipart_and_raw_with_exact_contract() {
     // Name collision uniquifies; empty blob works; invalid filenames reject 400; legacy /api/upload stays image-only.
     let resp2 = h.router.clone().oneshot(
         Request::builder().method("POST").uri("/api/blobs/upload?filename=notes-v1.txt")
-            .header(header::CONTENT_TYPE, "application/octet-stream").body(Body::from_static(b"other")).unwrap(),
+            .header(header::CONTENT_TYPE, "application/octet-stream").body(Body::from(b"other".as_slice())).unwrap(),
     ).await.unwrap();
     let j2: serde_json::Value = serde_json::from_slice(&to_bytes(resp2.into_body(), usize::MAX).await.unwrap()).unwrap();
     assert_eq!(j2["name"], "notes-v1-1.txt");
@@ -183,7 +185,7 @@ async fn blob_upload_streams_multipart_and_raw_with_exact_contract() {
     for bad in ["..", ".", "bad.archive.123"] {
         let r = h.router.clone().oneshot(
             Request::builder().method("POST").uri(format!("/api/blobs/upload?filename={bad}"))
-                .header(header::CONTENT_TYPE, "application/octet-stream").body(Body::from_static(b"nope")).unwrap(),
+                .header(header::CONTENT_TYPE, "application/octet-stream").body(Body::from(b"nope".as_slice())).unwrap(),
         ).await.unwrap();
         assert_eq!(r.status(), StatusCode::BAD_REQUEST, "{bad}");
         assert!(h.state.store.tags().get(bad).await.unwrap().is_none());
@@ -261,11 +263,11 @@ async fn blob_streaming_routes_enforce_web_security_policy() {
     let security = WebSecurity { token: Some("blob-stream-secret".to_owned()), allowed_hosts: vec!["localhost".to_owned()], cookie_secure: false };
     let h = Harness::mem_with_security(security).await;
 
-    let unauth = h.router.clone().oneshot(Request::builder().method("POST").uri("/api/blobs/upload?filename=g.bin").header(header::HOST, "localhost:3000").body(Body::from_static(b"secret")).unwrap()).await.unwrap();
+    let unauth = h.router.clone().oneshot(Request::builder().method("POST").uri("/api/blobs/upload?filename=g.bin").header(header::HOST, "localhost:3000").body(Body::from(b"secret".as_slice())).unwrap()).await.unwrap();
     assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
-    let xorig = h.router.clone().oneshot(Request::builder().method("POST").uri("/api/blobs/upload?filename=g.bin").header(header::HOST, "localhost:3000").header(header::ORIGIN, "https://evil.example").header(header::AUTHORIZATION, "Bearer blob-stream-secret").body(Body::from_static(b"secret")).unwrap()).await.unwrap();
+    let xorig = h.router.clone().oneshot(Request::builder().method("POST").uri("/api/blobs/upload?filename=g.bin").header(header::HOST, "localhost:3000").header(header::ORIGIN, "https://evil.example").header(header::AUTHORIZATION, "Bearer blob-stream-secret").body(Body::from(b"secret".as_slice())).unwrap()).await.unwrap();
     assert_eq!(xorig.status(), StatusCode::FORBIDDEN);
-    let ok = h.router.clone().oneshot(Request::builder().method("POST").uri("/api/blobs/upload?filename=g.bin").header(header::HOST, "localhost:3000").header(header::AUTHORIZATION, "Bearer blob-stream-secret").body(Body::from_static(b"secret")).unwrap()).await.unwrap();
+    let ok = h.router.clone().oneshot(Request::builder().method("POST").uri("/api/blobs/upload?filename=g.bin").header(header::HOST, "localhost:3000").header(header::AUTHORIZATION, "Bearer blob-stream-secret").body(Body::from(b"secret".as_slice())).unwrap()).await.unwrap();
     assert_eq!(ok.status(), StatusCode::OK);
     let j: serde_json::Value = serde_json::from_slice(&to_bytes(ok.into_body(), usize::MAX).await.unwrap()).unwrap();
     let hash = j["hash"].as_str().unwrap();
@@ -311,9 +313,13 @@ async fn real_tcp_fs_store_streaming_upload_and_range_bounded_rss() {
     const TOTAL: usize = 1024 * 1024 * 1024 + 64 * 1024;
     const CHUNK: usize = 64 * 1024;
     let chunk: Vec<u8> = (0..CHUNK).map(|i| ((i.wrapping_mul(73) ^ (i >> 3)) & 0xff) as u8).collect();
-    let mut hasher = blake3::Hasher::new();
-    for _ in 0..(TOTAL / CHUNK) { hasher.update(&chunk); }
-    let hex = hasher.finalize().to_hex().to_string();
+    let mut hasher = id_core::hash_profile::COMPILED_VERIFIERS
+        .iter()
+        .find(|v| v.profile() == id_core::id_shape::HashProfile::RawBlake3_256)
+        .unwrap()
+        .start();
+    for _ in 0..(TOTAL / CHUNK) { hasher.update(&chunk).unwrap(); }
+    let hex = Hash::from_bytes(hasher.finish().unwrap()).to_hex();
     let rss_before = read_vm_rss_kib();
 
     let mut stream = TcpStream::connect(addr).await.unwrap();
@@ -327,7 +333,12 @@ async fn real_tcp_fs_store_streaming_upload_and_range_bounded_rss() {
     let json: serde_json::Value = serde_json::from_str(body).unwrap();
     assert_eq!((json["hash"].as_str(), json["size"].as_u64()), (Some(hex.as_str()), Some(TOTAL as u64)));
     if let (Some(b), Some(a)) = (rss_before, read_vm_rss_kib()) {
-        assert!(a.saturating_sub(b) / 1024 < 64, "RSS delta too large: {} MiB", a.saturating_sub(b) / 1024);
+        let delta_kib = a.saturating_sub(b);
+        eprintln!(
+            "[m1b-rss] total_bytes={TOTAL} rss_before_kib={b} rss_after_kib={a} rss_delta_kib={delta_kib} rss_delta_mib={:.2}",
+            delta_kib as f64 / 1024.0
+        );
+        assert!(delta_kib / 1024 < 64, "RSS delta too large: {} MiB", delta_kib / 1024);
     }
 
     let mut gs = TcpStream::connect(addr).await.unwrap();
@@ -370,7 +381,7 @@ fn prop_http_blob_range_matches_slice_oracle() {
                     let c_end = end.min(payload.len() - 1);
                     prop_assert_eq!(st, StatusCode::PARTIAL_CONTENT);
                     prop_assert_eq!(hdrs[header::CONTENT_RANGE].to_str().unwrap(), format!("bytes {start}-{c_end}/{}", payload.len()));
-                    prop_assert_eq!(body, payload[start..=c_end]);
+                    prop_assert_eq!(body.as_slice(), &payload[start..=c_end]);
                 } else {
                     prop_assert_eq!(st, StatusCode::RANGE_NOT_SATISFIABLE);
                     prop_assert_eq!(hdrs[header::CONTENT_RANGE].to_str().unwrap(), format!("bytes */{}", payload.len()));
