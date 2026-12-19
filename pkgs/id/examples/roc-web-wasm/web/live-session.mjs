@@ -493,7 +493,7 @@ const HEADER_ALLOWED_KEYS = new Set([
   "consent",
 ]);
 const PARTICIPANT_ALLOWED_KEYS = new Set(["seat", "playerId", "name", "actorType", "aiMode"]);
-const CONSENT_ALLOWED_KEYS = new Set(["privateArchive", "publicGraph"]);
+const CONSENT_ALLOWED_KEYS = new Set(["privateArchive", "publicGraph", "replicate"]);
 
 function normalizeParticipants(list, strict = false) {
   if (list === undefined) return [{ seat: 1, playerId: "local" }];
@@ -520,7 +520,11 @@ function normalizeParticipants(list, strict = false) {
 
 function normalizeHeader(opts, { strict = false } = {}) {
   checkRun(isPlainObj(opts), "Run header must be an object");
+  if (opts.consent?.replicate !== undefined) {
+    checkRun(typeof opts.consent.replicate === "boolean", "Invalid consent.replicate");
+  }
   if (strict) {
+    checkRun(opts.runId != null && opts.startedAt != null, "Missing run identity or start time");
     checkRun(opts.format === RUN_FORMAT, "Expected id.run/v1 header");
     checkRun(Object.getOwnPropertyNames(opts).every((k) => HEADER_ALLOWED_KEYS.has(k)), "Unexpected run header field");
     if (opts.consent !== undefined) {
@@ -572,6 +576,7 @@ function normalizeHeader(opts, { strict = false } = {}) {
     consent: {
       privateArchive: Boolean(opts.consent?.privateArchive),
       publicGraph: Boolean(opts.consent?.publicGraph),
+      ...(opts.consent?.replicate !== undefined ? { replicate: opts.consent.replicate } : {}),
     },
   };
   return canonicalClone(header);
@@ -632,6 +637,86 @@ export function adaptRunGuest(target, seed = 0n, settings = {}) {
   throw new TypeError("Unsupported guest shape for id.run/v1");
 }
 
+// A guest publishes outstanding requests in wants(). The host may dispatch
+// only after issueEffects() has returned. No live handler is held by the
+// verifier. The same request may survive several ticks before a reply.
+function outstanding(guest) {
+  const wants = typeof guest?.wantsRaw === "function" ? JSON.parse(guest.wantsRaw()) : guest?.wants?.();
+  if (wants === undefined && typeof guest?.wants !== "function") return [];
+  checkRun(isPlainObj(wants), "Invalid guest wants");
+  const requests = wants.requests === undefined ? [] : wants.requests;
+  checkRun(Array.isArray(requests) && requests.length <= 256, "Invalid outstanding requests");
+  const ids = new Set();
+  for (const r of requests) {
+    checkRun(isPlainObj(r) && validIdToken(r.id) && validIdToken(r.cap) && !ids.has(r.id),
+      "Invalid or duplicate guest request");
+    ids.add(r.id);
+  }
+  return requests;
+}
+
+function effectMark(op, request, tick, order) {
+  return { op, stream: request.cap, id: request.id, tick, order,
+    ...(op === "issue" ? { request } : {}) };
+}
+
+function resultEvent(op, id, value) {
+  checkRun(["resolve", "reject", "cancel"].includes(op), "Unknown effect completion");
+  return { cap: "result", id, ok: op === "resolve", value: op === "cancel" ? { cancelled: true } : value };
+}
+
+const sameJson = (a, b) => canonicalRunJson(a) === canonicalRunJson(b);
+
+// Consume one frame before applying it. Each request must appear in guest
+// order at its first host boundary, even if it will deliver much later.
+// Never use recorded data to decide which capability to invoke.
+class ReplayEffects {
+  pending = new Map();
+  alarms = new Set();
+  order = 0;
+
+  consume(frame, guest, ticks, strict) {
+    const { kind, payload } = frame;
+    const mark = kind === "host_event" || kind === "checkpoint" ? payload?.effect : undefined;
+    const event = kind === "host_event" ? payload?.event ?? payload : undefined;
+    if (kind === "start" || kind === "restart") {
+      checkRun(!payload?.bootstrap?.some(b => b?.hostEvent && (strict || b.hostEvent.cap === "result")),
+        "Unmatched bootstrap event");
+    }
+    if (kind === "start") return;
+    const requests = outstanding(guest);
+    const current = new Map(requests.map(r => [r.id, r]));
+    for (const [id, r] of this.pending) {
+      checkRun(current.has(id) && sameJson(current.get(id), r), "Pending request changed or disappeared");
+    }
+    const next = requests.find(r => !this.pending.has(r.id));
+    if (next) {
+      checkRun(kind === "checkpoint" && mark && sameJson(mark, effectMark("issue", next, ticks, this.order++)),
+        "Missing or mismatched effect issue");
+      this.pending.set(next.id, canonicalClone(next));
+    } else if (mark !== undefined || event?.cap === "result") {
+      const r = this.pending.get(mark?.id);
+      checkRun(kind === "host_event" && r && event?.cap === "result" && Object.hasOwn(event, "value") &&
+        sameJson(mark, effectMark(mark.op, r, ticks, this.order++)) &&
+        sameJson(event, resultEvent(mark.op, r.id, event.value)) && typeof guest.sendHostEvent === "function",
+        "Missing or mismatched effect completion");
+      this.pending.delete(r.id);
+      if (event.ok && r.cap === "schedule.at") this.alarms.add(r.args?.id);
+      if (event.ok && r.cap === "schedule.cancel") this.alarms.delete(r.args?.id);
+    }
+    if (kind === "restart") this.alarms.clear();
+    if (event?.cap === "schedule") {
+      checkRun(event.event === "fired" && typeof event.id === "string" && this.alarms.delete(event.id),
+        "Unmatched alarm");
+    } else if (strict && kind === "host_event" && !mark) {
+      checkRun(validIdToken(event?.cap) && guest.wants?.().subscribe?.includes(event.cap) === true &&
+        typeof guest.sendHostEvent === "function", "Unsubscribed host event");
+    }
+    if (kind === "tick") this.order = 0;
+    if (kind === "end" || kind === "restart") checkRun(!this.pending.size, "Pending effects at run boundary");
+  }
+}
+
 /**
  * Stateful deterministic full-lifecycle recorder for `id.run/v1`.
  */
@@ -668,6 +753,8 @@ export class RunSession {
     this._nextSeq = 1;
     this._updates = 0;
     this._ticks = 0;
+    this._pending = new Map();
+    this._effectOrder = 0;
     this._rounds = 1;
     this._currentSeed = initialHeader.seed;
     this._currentSettings = canonicalClone(initialHeader.settings);
@@ -686,6 +773,7 @@ export class RunSession {
     this._listeners = new Set();
   }
 
+  recordsGuest(app) { return this._guest === app && this._lifecycle !== "ended"; }
   get lifecycle() { return this._lifecycle; }
   get runId() { return this._header.runId; }
   get lastAtMs() { return this._lastAtMs; }
@@ -954,6 +1042,7 @@ export class RunSession {
     }
     this._updates++;
     this._ticks++;
+    this._effectOrder = 0;
     const { dtMs, nowMs: ts } = this._advanceClock(effectiveNow);
     const shouldHash = mode === "next_tick" || this._updates % this._checkpointStride === 0;
     const stateHash = shouldHash ? this._readStateHash() : undefined;
@@ -976,7 +1065,51 @@ export class RunSession {
     return this.tick({ ...options, mode: "next_tick" });
   }
 
-  hostEvent(eventObj, { apply = true, seat = 0, playerId = undefined, nowMs = undefined } = {}) {
+  /**
+   * Capture permitted requests before contacting any service. Dispatch
+   * these handles in parallel and settle once at the actual delivery point.
+   * The caller selects public-safe data. Never pass credentials, exception
+   * objects, or private storage contents to the recorder. A skipped request
+   * cannot be verified. Use separate sessions for separate guest instances.
+   */
+  issueEffects(allow) {
+    checkRun(this._lifecycle === "playing" || this._lifecycle === "paused", "Run is not active");
+    checkRun(typeof allow === "function" && typeof this._guest?.sendHostEvent === "function",
+      "Effect capture requires a guest and explicit permission filter");
+    const handles = [];
+    for (const r of outstanding(this._guest)) {
+      if (this._pending.has(r.id)) {
+        checkRun(sameJson(this._pending.get(r.id), r), "Pending request changed");
+        continue;
+      }
+      if (allow(canonicalClone(r)) !== true) continue;
+      const request = canonicalClone(r);
+      const issue = effectMark("issue", request, this._ticks, this._effectOrder++);
+      this._pending.set(request.id, request);
+      this._appendFrame("checkpoint", {
+        ...this._advanceClock(), payload: { effect: issue }, stateHash: this._readStateHash(),
+      });
+      const settle = (op, value) => {
+        checkRun(this._pending.get(request.id) === request && this._lifecycle !== "ended",
+          "Stale or duplicate effect completion");
+        const live = outstanding(this._guest).find(item => item.id === request.id);
+        checkRun(live && sameJson(live, request), "Pending request changed or disappeared");
+        const event = canonicalClone(resultEvent(op, request.id, value));
+        this._pending.delete(request.id);
+        const effect = effectMark(op, request, this._ticks, this._effectOrder++);
+        return this.hostEvent(event, { effect });
+      };
+      handles.push({
+        request: canonicalClone(request),
+        resolve: value => settle("resolve", value),
+        reject: error => settle("reject", error),
+        cancel: () => settle("cancel"),
+      });
+    }
+    return handles;
+  }
+
+  hostEvent(eventObj, { apply = true, seat = 0, playerId = undefined, nowMs = undefined, effect = undefined } = {}) {
     checkRun(this._lifecycle === "playing" || this._lifecycle === "paused", "Run has not started or has ended");
     checkRun(isPlainObj(eventObj), "Host event must be a plain object");
     if (apply && this._guest && typeof this._guest.sendHostEvent === "function") {
@@ -990,7 +1123,7 @@ export class RunSession {
       nowMs: ts,
       seat,
       playerId,
-      payload: { event: canonicalClone(eventObj) },
+      payload: { event: canonicalClone(eventObj), ...(effect ? { effect } : {}) },
       stateHash,
     }).frame ?? null;
   }
@@ -1059,6 +1192,7 @@ export class RunSession {
         }
       }
     }
+    this._pending.clear();
     this._currentSeed = nextSeed;
     this._rounds++;
     this._restarted = true;
@@ -1363,7 +1497,8 @@ export async function verifyRunTranscript(bundle, options = {}) {
   let rounds = 1;
   let checkedCount = 0;
   let lastUpdateVerified = true;
-  const startedCpu = Date.now();
+  const effects = new ReplayEffects();
+  const startedCpu = Number.isFinite(maxCpuMs) ? performance.now() : null;
   let lastSnap = null;
   let lastHash = null;
 
@@ -1386,7 +1521,7 @@ export async function verifyRunTranscript(bundle, options = {}) {
 
   for (let i = 0; i < frames.length; i++) {
     const f = frames[i];
-    if (updates >= maxSteps || (i > 0 && i % 16 === 0 && Date.now() - startedCpu > maxCpuMs)) {
+    if (updates >= maxSteps || (i > 0 && i % 16 === 0 && startedCpu !== null && performance.now() - startedCpu > maxCpuMs)) {
       return {
         ok: true,
         verified: false,
@@ -1404,6 +1539,11 @@ export async function verifyRunTranscript(bundle, options = {}) {
       };
     }
 
+    try {
+      effects.consume(f, guest, ticks, options.requireEffects === true);
+    } catch (err) {
+      return fail("effect_mismatch", err.message, { seq: f.seq });
+    }
     try {
       if (f.kind === "start") {
         if (Array.isArray(f.payload?.bootstrap)) {
@@ -1498,6 +1638,7 @@ export async function verifyRunTranscript(bundle, options = {}) {
     }
   }
 
+  if (effects.pending.size) return fail("effect_mismatch", "Unfinished effect calls");
   if (requireCheckpoints && updates > 0 && checkedCount === 0) {
     return fail("missing_checkpoint", "Run transcript has updates without any verified stateHash checkpoint");
   }
@@ -1892,6 +2033,7 @@ const SUMMARY_ALLOWED_KEYS = new Set([
   "truncationBlockedOfficial",
   "trust",
   "replayed",
+  "receipt",
   "score",
   "metric",
   "finalStateHash",
@@ -2005,6 +2147,12 @@ function validateImportedFrames(frames, header = null) {
 function validateBundleSummary(header, frames, summary, { allowServerClaims = false } = {}) {
   checkRun(isPlainObj(summary), "Summary must be a plain object");
   checkRun(Object.getOwnPropertyNames(summary).every((k) => SUMMARY_ALLOWED_KEYS.has(k)), "Unexpected summary field");
+  // Preserve signed evidence as untrusted data. Only a caller with an
+  // independently selected trust anchor can authenticate it.
+  if (summary.receipt != null) {
+    checkRun(isPlainObj(summary.receipt) && utf8.encode(canonicalRunJson(summary.receipt)).length <= 64 * 1024,
+      "Invalid or oversized receipt");
+  }
   if (summary.format !== undefined) checkRun(summary.format === RUN_FORMAT, "Summary format mismatch");
   if (summary.runId !== undefined) checkRun(summary.runId === header.runId, "Summary runId mismatch");
   if (summary.appId !== undefined) checkRun(summary.appId === header.appId, "Summary appId mismatch");
