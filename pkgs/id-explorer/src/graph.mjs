@@ -127,6 +127,9 @@ async function init(db) {
       chunk_hash TEXT NOT NULL, r2_key TEXT NOT NULL, PRIMARY KEY(manifest_id,idx)) WITHOUT ROWID`,
     "CREATE INDEX IF NOT EXISTS blob_chunks_range ON blob_chunks(manifest_id,offset,size)",
     "CREATE INDEX IF NOT EXISTS blob_chunks_hash ON blob_chunks(chunk_hash,manifest_id)",
+    `CREATE TABLE IF NOT EXISTS blob_chunk_verify(
+      chunk_hash TEXT PRIMARY KEY, size INTEGER NOT NULL, sha256 TEXT NOT NULL,
+      leaf_bytes INTEGER NOT NULL, leaf_hashes TEXT) WITHOUT ROWID`,
     `CREATE TABLE IF NOT EXISTS graph_uploads(
       upload_id TEXT PRIMARY KEY, actor TEXT NOT NULL, room TEXT NOT NULL,
       total_size INTEGER NOT NULL, chunk_bytes INTEGER NOT NULL, expected_hash TEXT,
@@ -387,6 +390,52 @@ async function insertChunkRows(db, manifestId, chunks, uploadId = null) {
   await runBatched(db, buildChunkRowStmts(db, manifestId, chunks, uploadId), 50);
 }
 
+export const VERIFY_LEAF_BYTES = 32 * 1024;
+export const VERIFY_LARGE_LEAF_BYTES = 64 * 1024;
+
+async function sha256Hex(bytes) {
+  return toHex(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
+}
+
+async function computeChunkVerify(bytes) {
+  const size = bytes.byteLength;
+  const leafBytes = size > (1 << 20) ? VERIFY_LARGE_LEAF_BYTES : VERIFY_LEAF_BYTES;
+  if (size <= leafBytes) {
+    return { size, sha256: await sha256Hex(bytes), leafBytes: 0, leafHashes: null };
+  }
+  const leafCount = Math.ceil(size / leafBytes);
+  const fullPromise = sha256Hex(bytes);
+  const leafDigests = new Array(leafCount);
+  const batchSize = 8;
+  for (let i = 0; i < leafCount; i += batchSize) {
+    const endIdx = Math.min(leafCount, i + batchSize);
+    const jobs = [];
+    for (let j = i; j < endIdx; j++) {
+      const off = j * leafBytes;
+      jobs.push(sha256Hex(bytes.subarray(off, Math.min(size, off + leafBytes))));
+    }
+    const batch = await Promise.all(jobs);
+    for (let j = 0; j < batch.length; j++) leafDigests[i + j] = batch[j];
+  }
+  return { size, sha256: await fullPromise, leafBytes, leafHashes: leafDigests.join("") };
+}
+
+function buildChunkVerifyStmts(db, entries) {
+  const stmts = [];
+  const rowsPerStmt = 100;
+  for (let i = 0; i < entries.length; i += rowsPerStmt) {
+    const slice = entries.slice(i, i + rowsPerStmt);
+    const payload = JSON.stringify(slice.map(e => [e.chunkHash, e.size, e.sha256, e.leafBytes, e.leafHashes]));
+    stmts.push(db.prepare(
+      `INSERT OR IGNORE INTO blob_chunk_verify(chunk_hash,size,sha256,leaf_bytes,leaf_hashes)
+       SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'),
+              json_extract(value, '$[2]'), json_extract(value, '$[3]'), json_extract(value, '$[4]')
+       FROM json_each(?)`,
+    ).bind(payload));
+  }
+  return stmts;
+}
+
 export async function putLargeGraphBlob(db, bucket, source, options = {}) {
   check(db && bucket, "Public graph unavailable", 503);
   await init(db);
@@ -416,6 +465,7 @@ export async function putLargeGraphBlob(db, bucket, source, options = {}) {
   const hasher = merkle ? null : blake3.create();
   const chunksMeta = [];
   const seenHashes = new Set();
+  const verifyByHash = new Map();
   const inflight = new Set();
   let dedupedChunks = 0;
   let totalBytes = 0;
@@ -474,6 +524,14 @@ export async function putLargeGraphBlob(db, bucket, source, options = {}) {
       const size = chunk.byteLength;
       totalBytes += size;
 
+      const scheduleVerify = () => {
+        if (verifyByHash.has(chunkHash)) return null;
+        verifyByHash.set(chunkHash, null);
+        return computeChunkVerify(chunk).then((v) => {
+          verifyByHash.set(chunkHash, { chunkHash, ...v });
+        });
+      };
+
       if (idx === 0 && canMultipart && size === chunkBytes) {
         // Initialize multipart lazily when first full chunk arrives; single-chunk tiny streams fall back if completed on chunk 0.
         mpuKey = `public/v1/mp-${crypto.randomUUID()}`;
@@ -485,9 +543,13 @@ export async function putLargeGraphBlob(db, bucket, source, options = {}) {
         const partNumber = idx + 1;
         const r2Key = mpuKey;
         chunksMeta.push({ idx, offset, size, chunkHash, r2Key });
-        trackTask(inflight, mpu.uploadPart(partNumber, chunk).then(uploaded => {
-          mpuParts.push({ partNumber, etag: uploaded.etag });
-        }));
+        const verifyPromise = scheduleVerify();
+        trackTask(inflight, Promise.all([
+          mpu.uploadPart(partNumber, chunk).then(uploaded => {
+            mpuParts.push({ partNumber, etag: uploaded.etag });
+          }),
+          verifyPromise,
+        ]));
         if (inflight.size >= concurrency) await Promise.race(inflight);
       } else {
         const r2Key = key(chunkHash);
@@ -496,7 +558,11 @@ export async function putLargeGraphBlob(db, bucket, source, options = {}) {
           dedupedChunks++;
         } else {
           seenHashes.add(chunkHash);
-          trackTask(inflight, bucket.put(r2Key, chunk, { onlyIf: { etagDoesNotMatch: "*" } }));
+          const verifyPromise = scheduleVerify();
+          trackTask(inflight, Promise.all([
+            bucket.put(r2Key, chunk, { onlyIf: { etagDoesNotMatch: "*" } }),
+            verifyPromise,
+          ]));
           if (inflight.size >= concurrency) await Promise.race(inflight);
         }
       }
@@ -604,7 +670,9 @@ export async function putLargeGraphBlob(db, bucket, source, options = {}) {
     headerBatch.push(db.prepare("INSERT INTO events(room,id,actor,created) VALUES(?,?,?,?) ON CONFLICT(room,id,actor) DO NOTHING")
       .bind(targetRoom, manifestId, actor, created));
   }
-  // Insert chunk rows before publishing blob_manifests so partial failures never expose a dangling manifest.
+  // Insert chunk rows and SHA-256 verification metadata before publishing blob_manifests so partial failures never expose a dangling manifest.
+  const verifyRows = [...verifyByHash.values()].filter(Boolean);
+  if (verifyRows.length) await runBatched(db, buildChunkVerifyStmts(db, verifyRows), 50);
   if (chunksMeta.length) await insertChunkRows(db, manifestId, chunksMeta);
   await runBatched(db, headerBatch);
 
@@ -675,13 +743,19 @@ export async function getGraphBlobRange(db, bucket, targetIdOrHash, options = {}
       const firstIdx = Math.floor(start / manifest.chunk_bytes);
       const lastIdx = Math.floor(end / manifest.chunk_bytes);
       chunks = (await db.prepare(
-        `SELECT idx, offset, size, chunk_hash, r2_key FROM blob_chunks
-         WHERE manifest_id = ? AND idx BETWEEN ? AND ? ORDER BY idx ASC`,
+        `SELECT c.idx, c.offset, c.size, c.chunk_hash, c.r2_key,
+                v.sha256 AS verify_sha256, v.leaf_bytes AS verify_leaf_bytes, v.leaf_hashes AS verify_leaf_hashes
+         FROM blob_chunks c
+         LEFT JOIN blob_chunk_verify v ON v.chunk_hash = c.chunk_hash AND v.size = c.size
+         WHERE c.manifest_id = ? AND c.idx BETWEEN ? AND ? ORDER BY c.idx ASC`,
       ).bind(manifest.id, firstIdx, lastIdx).all()).results;
     } else {
       chunks = (await db.prepare(
-        `SELECT idx, offset, size, chunk_hash, r2_key FROM blob_chunks
-         WHERE manifest_id = ? AND offset <= ? AND (offset + size) > ? ORDER BY idx ASC`,
+        `SELECT c.idx, c.offset, c.size, c.chunk_hash, c.r2_key,
+                v.sha256 AS verify_sha256, v.leaf_bytes AS verify_leaf_bytes, v.leaf_hashes AS verify_leaf_hashes
+         FROM blob_chunks c
+         LEFT JOIN blob_chunk_verify v ON v.chunk_hash = c.chunk_hash AND v.size = c.size
+         WHERE c.manifest_id = ? AND c.offset <= ? AND (c.offset + c.size) > ? ORDER BY c.idx ASC`,
       ).bind(manifest.id, end, start).all()).results;
     }
     check(chunks.length > 0, "Content temporarily unavailable", 503);
@@ -694,6 +768,45 @@ export async function getGraphBlobRange(db, bucket, targetIdOrHash, options = {}
 
     const readChunkSlice = async (c) => {
       options.signal?.throwIfAborted?.();
+      const localStart = Math.max(0, start - c.offset);
+      const localEnd = Math.min(c.size, end + 1 - c.offset);
+      const sliceLen = localEnd - localStart;
+      // Fast path 1: verified sub-chunk 206 Range read via native WebCrypto SHA-256 leaves.
+      if (
+        sliceLen < c.size &&
+        c.verify_leaf_bytes > 0 &&
+        typeof c.verify_leaf_hashes === "string" &&
+        c.verify_leaf_hashes.length === Math.ceil(c.size / c.verify_leaf_bytes) * 64
+      ) {
+        const leafBytes = c.verify_leaf_bytes;
+        const firstLeaf = Math.floor(localStart / leafBytes);
+        const lastLeaf = Math.floor((localEnd - 1) / leafBytes);
+        const alignedStart = firstLeaf * leafBytes;
+        const alignedEnd = Math.min(c.size, (lastLeaf + 1) * leafBytes);
+        const alignedLen = alignedEnd - alignedStart;
+        if (alignedLen < c.size) {
+          const baseOffset = manifest.mode === "multipart" ? c.offset : 0;
+          const obj = await bucket.get(c.r2_key, { range: { offset: baseOffset + alignedStart, length: alignedLen } });
+          const buf = obj ? await obj.arrayBuffer() : null;
+          check(buf != null, "Content temporarily unavailable", 503);
+          let aligned = new Uint8Array(buf);
+          if (manifest.mode === "multipart" && aligned.length === totalSize && aligned.length > alignedLen) {
+            aligned = aligned.subarray(baseOffset + alignedStart, baseOffset + alignedEnd);
+          } else if (aligned.length === c.size && aligned.length > alignedLen) {
+            aligned = aligned.subarray(alignedStart, alignedEnd);
+          }
+          check(aligned.length === alignedLen, "Stored content failed verification", 503);
+          for (let li = firstLeaf; li <= lastLeaf; li++) {
+            const leafOff = (li - firstLeaf) * leafBytes;
+            const leafLen = Math.min(leafBytes, alignedLen - leafOff);
+            const expectedHex = c.verify_leaf_hashes.slice(li * 64, (li + 1) * 64);
+            const actualHex = await sha256Hex(aligned.subarray(leafOff, leafOff + leafLen));
+            check(actualHex === expectedHex, "Stored content failed verification", 503);
+          }
+          return aligned.subarray(localStart - alignedStart, localEnd - alignedStart);
+        }
+      }
+
       const getOpts = manifest.mode === "multipart" ? { range: { offset: c.offset, length: c.size } } : undefined;
       const obj = await bucket.get(c.r2_key, getOpts);
       const buf = obj ? await obj.arrayBuffer() : null;
@@ -702,31 +815,50 @@ export async function getGraphBlobRange(db, bucket, targetIdOrHash, options = {}
       if (manifest.mode === "multipart" && bytes.length === totalSize && bytes.length > c.size) {
         bytes = bytes.subarray(c.offset, c.offset + c.size);
       }
-      check(bytes.length === c.size && digest(bytes) === c.chunk_hash, "Stored content failed verification", 503);
-      const localStart = Math.max(0, start - c.offset);
-      const localEnd = Math.min(c.size, end + 1 - c.offset);
+      check(bytes.length === c.size, "Stored content failed verification", 503);
+      // Fast path 2: native WebCrypto SHA-256 full-chunk verification (10x+ faster than pure-JS BLAKE3).
+      if (typeof c.verify_sha256 === "string" && c.verify_sha256.length === 64) {
+        check((await sha256Hex(bytes)) === c.verify_sha256, "Stored content failed verification", 503);
+      } else {
+        check(digest(bytes) === c.chunk_hash, "Stored content failed verification", 503);
+      }
       return bytes.subarray(localStart, localEnd);
     };
 
     // Eagerly verify the first chunk before emitting HTTP headers so bit corruption fails closed with 503.
     const firstSlice = await readChunkSlice(chunks[0]);
     let cursor = 0;
+    let prefetched = null;
+    const startPrefetch = (idx) => {
+      if (idx >= chunks.length) return null;
+      const p = readChunkSlice(chunks[idx]);
+      p.catch(() => {});
+      return p;
+    };
     const stream = new ReadableStream({
       async pull(controller) {
         try {
           if (cursor === 0) {
             cursor = 1;
+            if (chunks.length > 1) prefetched = startPrefetch(1);
             controller.enqueue(firstSlice);
             if (chunks.length === 1) controller.close();
             return;
           }
           if (cursor >= chunks.length) { controller.close(); return; }
-          const slice = await readChunkSlice(chunks[cursor++]);
+          const nextIdx = cursor++;
+          const current = prefetched ?? readChunkSlice(chunks[nextIdx]);
+          prefetched = cursor < chunks.length ? startPrefetch(cursor) : null;
+          const slice = await current;
           controller.enqueue(slice);
           if (cursor >= chunks.length) controller.close();
         } catch (err) {
+          prefetched = null;
           controller.error(err);
         }
+      },
+      cancel() {
+        prefetched = null;
       },
     });
     return {
@@ -1018,8 +1150,17 @@ async function drainRetiredChunks(db, bucket, now = Date.now(), options = {}) {
       deletedChunks++;
     } finally {
       if (deleted) {
-        await db.prepare("DELETE FROM graph_retired_chunks WHERE r2_key = ? AND delete_token = ?")
-          .bind(r2_key, deleteToken).run();
+        await db.batch([
+          db.prepare("DELETE FROM graph_retired_chunks WHERE r2_key = ? AND delete_token = ?")
+            .bind(r2_key, deleteToken),
+          db.prepare(
+            `DELETE FROM blob_chunk_verify
+             WHERE chunk_hash = ?
+               AND NOT EXISTS (SELECT 1 FROM blob_chunks WHERE chunk_hash = ?)
+               AND NOT EXISTS (SELECT 1 FROM graph_upload_parts WHERE chunk_hash = ?)
+               AND NOT EXISTS (SELECT 1 FROM graph_chunk_leases WHERE chunk_hash = ?)`,
+          ).bind(chunk_hash, chunk_hash, chunk_hash, chunk_hash),
+        ]);
       } else {
         await db.prepare(
           "UPDATE graph_retired_chunks SET state = 'pending', delete_token = NULL, lease_expires = 0 WHERE r2_key = ? AND delete_token = ?",
@@ -2453,28 +2594,38 @@ async function handleUploadRoute(request, env, viewer, url) {
     let shouldRetire = false;
     let retireNow = claimNow;
     try {
-      await env.GRAPH_BLOBS.put(r2Key, bytes, { onlyIf: { etagDoesNotMatch: "*" } });
+      const [, verifyMeta] = await Promise.all([
+        env.GRAPH_BLOBS.put(r2Key, bytes, { onlyIf: { etagDoesNotMatch: "*" } }),
+        computeChunkVerify(bytes),
+      ]);
       const commitNow = Date.now();
-      const commitRes = await db.prepare(
-        `INSERT INTO graph_upload_parts(upload_id,part_idx,offset,size,chunk_hash,r2_key,claim_id)
-         SELECT ?,?,?,?,?,?,?
-         WHERE EXISTS (SELECT 1 FROM graph_uploads WHERE upload_id = ? AND status = 'uploading' AND expires > ?)
-           AND EXISTS (SELECT 1 FROM graph_chunk_leases WHERE r2_key = ? AND lease_id = ? AND expires > ?)
-           AND NOT EXISTS (SELECT 1 FROM graph_retired_chunks WHERE r2_key = ? AND state = 'deleting' AND lease_expires > ?)
-         ON CONFLICT(upload_id,part_idx) DO UPDATE SET
-           offset=excluded.offset,size=excluded.size,chunk_hash=excluded.chunk_hash,r2_key=excluded.r2_key,claim_id=excluded.claim_id
-         WHERE EXISTS (SELECT 1 FROM graph_uploads WHERE upload_id = excluded.upload_id AND status = 'uploading' AND expires > ?)
-           AND EXISTS (SELECT 1 FROM graph_chunk_leases WHERE r2_key = excluded.r2_key AND lease_id = excluded.claim_id AND expires > ?)
-           AND NOT EXISTS (SELECT 1 FROM graph_retired_chunks WHERE r2_key = excluded.r2_key AND state = 'deleting' AND lease_expires > ?)`,
-      ).bind(
-        uploadId, partIdx, offset, bytes.byteLength, chunkHash, r2Key, claimId,
-        uploadId, commitNow,
-        r2Key, claimId, commitNow,
-        r2Key, commitNow,
-        commitNow,
-        commitNow,
-        commitNow,
-      ).run();
+      const [commitRes] = await db.batch([
+        db.prepare(
+          `INSERT INTO graph_upload_parts(upload_id,part_idx,offset,size,chunk_hash,r2_key,claim_id)
+           SELECT ?,?,?,?,?,?,?
+           WHERE EXISTS (SELECT 1 FROM graph_uploads WHERE upload_id = ? AND status = 'uploading' AND expires > ?)
+             AND EXISTS (SELECT 1 FROM graph_chunk_leases WHERE r2_key = ? AND lease_id = ? AND expires > ?)
+             AND NOT EXISTS (SELECT 1 FROM graph_retired_chunks WHERE r2_key = ? AND state = 'deleting' AND lease_expires > ?)
+           ON CONFLICT(upload_id,part_idx) DO UPDATE SET
+             offset=excluded.offset,size=excluded.size,chunk_hash=excluded.chunk_hash,r2_key=excluded.r2_key,claim_id=excluded.claim_id
+           WHERE EXISTS (SELECT 1 FROM graph_uploads WHERE upload_id = excluded.upload_id AND status = 'uploading' AND expires > ?)
+             AND EXISTS (SELECT 1 FROM graph_chunk_leases WHERE r2_key = excluded.r2_key AND lease_id = excluded.claim_id AND expires > ?)
+             AND NOT EXISTS (SELECT 1 FROM graph_retired_chunks WHERE r2_key = excluded.r2_key AND state = 'deleting' AND lease_expires > ?)`,
+        ).bind(
+          uploadId, partIdx, offset, bytes.byteLength, chunkHash, r2Key, claimId,
+          uploadId, commitNow,
+          r2Key, claimId, commitNow,
+          r2Key, commitNow,
+          commitNow,
+          commitNow,
+          commitNow,
+        ),
+        db.prepare(
+          `INSERT OR IGNORE INTO blob_chunk_verify(chunk_hash,size,sha256,leaf_bytes,leaf_hashes)
+           SELECT ?,?,?,?,?
+           WHERE EXISTS (SELECT 1 FROM graph_upload_parts WHERE upload_id = ? AND part_idx = ? AND chunk_hash = ?)`,
+        ).bind(chunkHash, verifyMeta.size, verifyMeta.sha256, verifyMeta.leafBytes, verifyMeta.leafHashes, uploadId, partIdx, chunkHash),
+      ]);
       if ((commitRes?.meta?.changes ?? 0) === 0) {
         const stillActive = await db.prepare(
           "SELECT status, expires FROM graph_uploads WHERE upload_id = ?",

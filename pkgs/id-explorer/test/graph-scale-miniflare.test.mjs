@@ -722,3 +722,157 @@ test("PublicLaunchpad.admitGraph enforces both ops/min and 4 GiB/min byte ceilin
   assert.equal(doInstance.admitGraph("u-bytecap"), true);
 });
 
+test("sub-chunk SHA-256 leaf verification bounds R2 range reads, fails closed 503 on bit-flip, and falls back for legacy chunks (#27756)", async (t) => {
+  const mf = await worker(t);
+  const d1 = await mf.getD1Database("GRAPH");
+  const r2 = await mf.getR2Bucket("GRAPH_BLOBS");
+
+  // 1. graph.mjs: 256 KiB chunked blob populates 32 KiB SHA-256 leaves; 40 B Range fetches only 32 KiB.
+  const chunkBytes = 256 * 1024;
+  const payload = new Uint8Array(chunkBytes);
+  for (let i = 0; i < payload.length; i++) payload[i] = (i * 43 + (i >> 8)) & 255;
+
+  const r2GetCalls = [];
+  const spyR2 = {
+    put: (k, v, o) => r2.put(k, v, o),
+    head: (k) => r2.head(k),
+    delete: (k) => r2.delete(k),
+    async get(k, o) {
+      r2GetCalls.push({ key: k, range: o?.range ?? null });
+      return r2.get(k, o);
+    },
+  };
+
+  const { getGraphBlobRange, VERIFY_LEAF_BYTES } = await import("../src/graph.mjs");
+  const put = await putLargeGraphBlob(d1, spyR2, payload, { chunkBytes, multipart: false });
+  const verifyRow = await d1.prepare("SELECT size, sha256, leaf_bytes, length(leaf_hashes) AS lh_len FROM blob_chunk_verify WHERE chunk_hash = ?")
+    .bind(digest(payload)).first();
+  assert.equal(verifyRow.size, chunkBytes);
+  assert.equal(verifyRow.leaf_bytes, VERIFY_LEAF_BYTES);
+  assert.equal(verifyRow.lh_len, (chunkBytes / VERIFY_LEAF_BYTES) * 64);
+
+  // 40 B range inside leaf #3 (offset 3*32KiB + 100) must issue a single 32 KiB R2 range read.
+  r2GetCalls.length = 0;
+  const off = 3 * VERIFY_LEAF_BYTES + 100;
+  const ranged = await getGraphBlobRange(d1, spyR2, put.id, { rangeHeader: `bytes=${off}-${off + 39}` });
+  const got = new Uint8Array(await new Response(ranged.stream).arrayBuffer());
+  assert.deepEqual(got, payload.subarray(off, off + 40));
+  assert.equal(r2GetCalls.length, 1);
+  assert.deepEqual(r2GetCalls[0].range, { offset: 3 * VERIFY_LEAF_BYTES, length: VERIFY_LEAF_BYTES });
+
+  // Corrupt 1 byte inside leaf #3 -> fail closed 503 on range read AND full read!
+  const chunkKey = "public/v1/" + digest(payload);
+  const bad = payload.slice();
+  bad[off + 5] ^= 0xff;
+  await r2.put(chunkKey, bad);
+  await assert.rejects(
+    () => getGraphBlobRange(d1, spyR2, put.id, { rangeHeader: `bytes=${off}-${off + 39}` }),
+    (err) => err?.status === 503,
+  );
+  await assert.rejects(
+    () => getGraphBlobRange(d1, spyR2, put.id),
+    (err) => err?.status === 503,
+  );
+
+  // Restore intact chunk and delete blob_chunk_verify row -> legacy BLAKE3 fallback still succeeds & catches bit-flip.
+  await r2.put(chunkKey, payload);
+  await d1.prepare("DELETE FROM blob_chunk_verify WHERE chunk_hash = ?").bind(digest(payload)).run();
+  const legacyRange = await getGraphBlobRange(d1, spyR2, put.id, { rangeHeader: `bytes=${off}-${off + 39}` });
+  assert.deepEqual(new Uint8Array(await new Response(legacyRange.stream).arrayBuffer()), payload.subarray(off, off + 40));
+  await r2.put(chunkKey, bad);
+  await assert.rejects(
+    () => getGraphBlobRange(d1, spyR2, put.id, { rangeHeader: `bytes=${off}-${off + 39}` }),
+    (err) => err?.status === 503,
+  );
+  await r2.put(chunkKey, payload);
+
+  // 2. save-objects.mjs: 256 KiB chunked save populates 64 KiB SHA-256 leaves; 40 B Range fetches only 64 KiB.
+  const { serveSaves, VERIFY_LEAF_BYTES: SAVE_LEAF_BYTES } = await import("../src/save-objects.mjs");
+  const sqlite = new DatabaseSync(":memory:");
+  const sql = {
+    exec(query, ...params) {
+      const stmt = sqlite.prepare(query);
+      const rows = /^\s*(?:select|with)\b|\breturning\b/i.test(query) ? stmt.all(...params) : (stmt.run(...params), []);
+      return { toArray: () => rows };
+    },
+  };
+  let marker = null;
+  let alarm = null;
+  const storage = {
+    sql,
+    transactionSync: (fn) => fn(),
+    put: async (_k, v) => { marker = v; },
+    get: async () => marker,
+    getAlarm: async () => alarm,
+    setAlarm: async (ts) => { alarm = ts; },
+    deleteAlarm: async () => { alarm = null; },
+  };
+  const owner = "u-" + "c".repeat(64);
+  const state = { id: "private-saves-v1-" + owner, storage };
+  const saveR2Calls = [];
+  const saveR2Map = new Map();
+  const saveR2 = {
+    async put(k, v) {
+      const bytes = v instanceof Uint8Array ? v.slice() : new Uint8Array(await new Response(v).arrayBuffer());
+      saveR2Map.set(k, bytes);
+      const shaBuf = createHash("sha256").update(bytes).digest();
+      return { key: k, size: bytes.byteLength, checksums: { sha256: shaBuf.buffer } };
+    },
+    async get(k, o) {
+      saveR2Calls.push({ key: k, range: o?.range ?? null });
+      const full = saveR2Map.get(k);
+      if (!full) return null;
+      const slice = o?.range ? full.subarray(o.range.offset, o.range.offset + o.range.length) : full;
+      return { size: full.byteLength, body: new Response(slice).body, arrayBuffer: async () => slice.slice().buffer };
+    },
+    async delete(k) { saveR2Map.delete(k); },
+  };
+  const store = {
+    idFromName: (n) => n,
+    get: () => ({ fetch: (u, init) => serveSaves(state, store, new Request(u, { ...init, duplex: "half" }), saveR2) }),
+  };
+  const sendSave = (cmd, body = null) => routeSaves(new Request(origin + savePath, {
+    method: "POST",
+    body,
+    headers: {
+      origin,
+      "content-type": "application/octet-stream",
+      "content-length": String(body ? body.byteLength : 0),
+      "x-id-save": enc({ owner, kind: "flight", ...cmd }),
+    },
+  }), store, { id: owner, guest: false });
+
+  const saveHash = sha256Hex(payload);
+  const sInit = await (await ok(sendSave({
+    op: "upload_init", name: "leaf-verify", base: null, totalSize: chunkBytes, chunkBytes, hash: saveHash,
+  }))).json();
+  await ok(sendSave({ op: "upload_part", uploadId: sInit.uploadId, idx: 0, hash: saveHash }, payload));
+  const sCommit = await (await ok(sendSave({
+    op: "upload_commit", uploadId: sInit.uploadId, name: "leaf-verify", base: null,
+  }))).json();
+
+  assert.equal(sqlite.prepare("SELECT count(*) n FROM save_chunk_leaves").get().n, 1);
+
+  // 40 B Range read inside leaf #2 (offset 2*64KiB + 77) must request ONLY a 64 KiB R2 slice.
+  saveR2Calls.length = 0;
+  const sOff = 2 * SAVE_LEAF_BYTES + 77;
+  const sRangeRes = await sendSave({ op: "read", name: "leaf-verify", rev: sCommit.item.rev, range: `bytes=${sOff}-${sOff + 39}` });
+  assert.equal(sRangeRes.status, 206);
+  assert.deepEqual(new Uint8Array(await sRangeRes.arrayBuffer()), payload.subarray(sOff, sOff + 40));
+  assert.equal(saveR2Calls.length, 1);
+  assert.deepEqual(saveR2Calls[0].range, { offset: 2 * SAVE_LEAF_BYTES, length: SAVE_LEAF_BYTES });
+
+  // Corrupt 1 byte inside leaf #2 in R2 -> fail closed 503!
+  const [savedChunkKey] = [...saveR2Map.keys()];
+  const badSave = saveR2Map.get(savedChunkKey).slice();
+  badSave[sOff + 3] ^= 0xff;
+  saveR2Map.set(savedChunkKey, badSave);
+  const corruptRes = await sendSave({ op: "read", name: "leaf-verify", rev: sCommit.item.rev, range: `bytes=${sOff}-${sOff + 39}` });
+  assert.equal(corruptRes.status, 503);
+
+  // Removing the save reclaims save_chunk_leaves cleanly (zero leaked rows).
+  await ok(sendSave({ op: "remove", name: "leaf-verify", base: sCommit.item.rev }));
+  assert.equal(sqlite.prepare("SELECT count(*) n FROM save_chunk_leaves").get().n, 0);
+});
+
+

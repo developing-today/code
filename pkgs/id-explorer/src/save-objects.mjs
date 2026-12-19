@@ -12,6 +12,7 @@ const GiB = 1024 * MiB;
 const maxObject = 32 * MiB, maxTotal = 512 * MiB, maxNames = 65536, page = 200;
 export const maxChunkBytes = 8 * MiB;
 export const defaultChunkBytes = 4 * MiB;
+export const VERIFY_LEAF_BYTES = 64 * 1024;
 export const maxChunkedObject = 2 * GiB;
 export const maxChunkedTotal = 5 * GiB;
 const maxStagingBytes = 2 * GiB;
@@ -33,6 +34,33 @@ const quota = () => fail(413, "Save space for this ID is full.");
 const utf8 = new TextEncoder();
 const hex = bytes => Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, "0")).join("");
 const sha = async bytes => hex(await crypto.subtle.digest("SHA-256", bytes));
+const toUint8 = v => (v instanceof Uint8Array ? v : v instanceof ArrayBuffer ? new Uint8Array(v) : ArrayBuffer.isView(v) ? new Uint8Array(v.buffer, v.byteOffset, v.byteLength) : null);
+function bytesEqualAt(haystack, offset, needle) {
+  if (offset + needle.length > haystack.length) return false;
+  let diff = 0;
+  for (let i = 0; i < needle.length; i++) diff |= haystack[offset + i] ^ needle[i];
+  return diff === 0;
+}
+async function computeSha256Leaves(bytes, leafBytes = VERIFY_LEAF_BYTES) {
+  if (bytes.byteLength <= leafBytes) return null;
+  const count = Math.ceil(bytes.byteLength / leafBytes);
+  const out = new Uint8Array(count * 32);
+  const batchSize = 8;
+  for (let i = 0; i < count; i += batchSize) {
+    const endIdx = Math.min(count, i + batchSize);
+    const jobs = [];
+    for (let j = i; j < endIdx; j++) {
+      const off = j * leafBytes;
+      const slice = bytes.subarray(off, Math.min(bytes.byteLength, off + leafBytes));
+      jobs.push(crypto.subtle.digest("SHA-256", slice));
+    }
+    const digests = await Promise.all(jobs);
+    for (let j = 0; j < digests.length; j++) {
+      out.set(new Uint8Array(digests[j]), (i + j) * 32);
+    }
+  }
+  return out;
+}
 const validOwner = id => typeof id === "string" && /^u-[a-f0-9]{64}$/.test(id) && id !== "u-" + "0".repeat(64);
 const validName = name => typeof name === "string" && name.length > 0 && name.length <= 512 &&
   !/[\u0000-\u001f\u007f\ud800-\udfff]/u.test(name);
@@ -192,6 +220,7 @@ function createTables(sql) {
     "total_size INTEGER NOT NULL, chunk_bytes INTEGER NOT NULL, hash TEXT NOT NULL, format TEXT, " +
     "created INTEGER NOT NULL, expires INTEGER NOT NULL)");
   sql.exec("CREATE TABLE IF NOT EXISTS save_retired_chunks (chunk_key TEXT PRIMARY KEY, size INTEGER, expires INTEGER)");
+  sql.exec("CREATE TABLE IF NOT EXISTS save_chunk_leaves (chunk_key TEXT PRIMARY KEY, leaf_bytes INTEGER NOT NULL, hashes BLOB NOT NULL)");
 }
 
 function admit(sql, size, isChunkedR2 = false) {
@@ -344,6 +373,40 @@ async function read(state, bucket, row, c, request) {
     if (parts.at(-1).offset + parts.at(-1).size <= end) return unavailable();
 
     const readPartSlice = async (p) => {
+      const localStart = Math.max(0, start - p.offset);
+      const localEnd = Math.min(p.size, end + 1 - p.offset);
+      const sliceLen = localEnd - localStart;
+      if (sliceLen < p.size) {
+        const leafRow = sql.exec("SELECT leaf_bytes, hashes FROM save_chunk_leaves WHERE chunk_key=?", p.chunk_key).toArray()[0];
+        const hashes = leafRow ? toUint8(leafRow.hashes) : null;
+        const leafBytes = leafRow?.leaf_bytes ?? 0;
+        const expectedLeaves = leafBytes > 0 ? Math.ceil(p.size / leafBytes) : 0;
+        if (hashes && expectedLeaves > 0 && hashes.byteLength === expectedLeaves * 32) {
+          const firstLeaf = Math.floor(localStart / leafBytes);
+          const lastLeaf = Math.floor((localEnd - 1) / leafBytes);
+          const alignedStart = firstLeaf * leafBytes;
+          const alignedEnd = Math.min(p.size, (lastLeaf + 1) * leafBytes);
+          const alignedLen = alignedEnd - alignedStart;
+          if (alignedLen < p.size) {
+            const obj = await bucket.get(p.chunk_key, { range: { offset: alignedStart, length: alignedLen } });
+            if (!obj) return null;
+            const rawBuf = obj.body ? await new Response(obj.body).arrayBuffer() : await obj.arrayBuffer?.();
+            if (!rawBuf) return null;
+            let aligned = new Uint8Array(rawBuf);
+            if (aligned.length === p.size && alignedLen < p.size) {
+              aligned = aligned.subarray(alignedStart, alignedEnd);
+            }
+            if (aligned.length !== alignedLen) return null;
+            for (let li = firstLeaf; li <= lastLeaf; li++) {
+              const leafOff = (li - firstLeaf) * leafBytes;
+              const leafLen = Math.min(leafBytes, alignedLen - leafOff);
+              const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", aligned.subarray(leafOff, leafOff + leafLen)));
+              if (!bytesEqualAt(hashes, li * 32, digest)) return null;
+            }
+            return aligned.subarray(localStart - alignedStart, localEnd - alignedStart);
+          }
+        }
+      }
       const obj = await bucket.get(p.chunk_key);
       if (!obj) return null;
       const buf = obj.body ? await new Response(obj.body).arrayBuffer() : await obj.arrayBuffer?.();
@@ -351,8 +414,6 @@ async function read(state, bucket, row, c, request) {
       const actualSha = await sha(buf);
       if (actualSha !== p.sha256) return null;
       const bytes = new Uint8Array(buf);
-      const localStart = Math.max(0, start - p.offset);
-      const localEnd = Math.min(p.size, end + 1 - p.offset);
       return bytes.subarray(localStart, localEnd);
     };
 
@@ -440,6 +501,7 @@ export async function sweepSaves(state, bucket, now = Date.now(), options = {}) 
         const chunk = sql.exec("SELECT size, refcount FROM save_chunks WHERE chunk_key=?", chunk_key).toArray()[0];
         if (chunk && chunk.refcount <= 0) {
           sql.exec("DELETE FROM save_chunks WHERE chunk_key=?", chunk_key);
+          sql.exec("DELETE FROM save_chunk_leaves WHERE chunk_key=?", chunk_key);
           sql.exec("INSERT OR IGNORE INTO save_retired_chunks VALUES(?,?,0)", chunk_key, chunk.size);
         }
       }
@@ -449,6 +511,7 @@ export async function sweepSaves(state, bucket, now = Date.now(), options = {}) 
     "SELECT chunk_key, size FROM save_chunks WHERE refcount<=0 AND expires IS NOT NULL AND expires<=? LIMIT 64", now,
   ).toArray()) {
     sql.exec("DELETE FROM save_chunks WHERE chunk_key=? AND refcount<=0", chunk_key);
+    sql.exec("DELETE FROM save_chunk_leaves WHERE chunk_key=?", chunk_key);
     sql.exec("INSERT OR IGNORE INTO save_retired_chunks VALUES(?,?,0)", chunk_key, size);
   }
   for (const { chunk_key } of sql.exec("SELECT chunk_key FROM save_retired_chunks WHERE expires<=? LIMIT 64", now).toArray()) {
@@ -520,6 +583,7 @@ function retirePreviousRevision(sql, old) {
       const ch = sql.exec("SELECT size, refcount FROM save_chunks WHERE chunk_key=?", chunk_key).toArray()[0];
       if (ch && ch.refcount <= 0) {
         sql.exec("DELETE FROM save_chunks WHERE chunk_key=?", chunk_key);
+        sql.exec("DELETE FROM save_chunk_leaves WHERE chunk_key=?", chunk_key);
         sql.exec("INSERT OR IGNORE INTO save_retired_chunks VALUES(?,?,0)", chunk_key, ch.size);
       }
     }
@@ -596,6 +660,7 @@ async function handleChunkedOp(state, bucket, request, c, size) {
         const ch = sql.exec("SELECT size, refcount FROM save_chunks WHERE chunk_key=?", chunk_key).toArray()[0];
         if (ch && ch.refcount <= 0) {
           sql.exec("DELETE FROM save_chunks WHERE chunk_key=?", chunk_key);
+          sql.exec("DELETE FROM save_chunk_leaves WHERE chunk_key=?", chunk_key);
           sql.exec("INSERT OR IGNORE INTO save_retired_chunks VALUES(?,?,0)", chunk_key, ch.size);
         }
       }
@@ -648,6 +713,11 @@ async function handleChunkedOp(state, bucket, request, c, size) {
     if (retired.n >= 256 || retired.bytes + size > 256 * MiB) {
       return fail(429, "Finishing previous chunk deletions. Retry shortly.");
     }
+    if (!partBytes && size > VERIFY_LEAF_BYTES) {
+      const buf = await request.arrayBuffer();
+      if (buf.byteLength !== size) return invalid();
+      partBytes = new Uint8Array(buf);
+    }
     const chunkKey = chunkObjectKey(state, crypto.randomUUID());
     const sha256Buf = Uint8Array.from(partSha.match(/../g), b => parseInt(b, 16)).buffer;
     const putBody = partBytes ?? (size ? request.body : new Uint8Array(0));
@@ -656,7 +726,10 @@ async function handleChunkedOp(state, bucket, request, c, size) {
     await schedule(storage);
     let committedPart = false;
     try {
-      const obj = await bucket.put(chunkKey, putBody, { sha256: sha256Buf });
+      const [obj, leafHashes] = await Promise.all([
+        bucket.put(chunkKey, putBody, { sha256: sha256Buf }),
+        partBytes && size > VERIFY_LEAF_BYTES ? computeSha256Leaves(partBytes) : Promise.resolve(null),
+      ]);
       if (!obj || obj.size !== size || hex(obj.checksums?.sha256) !== partSha) return unavailable();
 
       return storage.transactionSync(() => {
@@ -670,11 +743,15 @@ async function handleChunkedOp(state, bucket, request, c, size) {
           const oldChunk = sql.exec("SELECT size, refcount FROM save_chunks WHERE chunk_key=?", curPart.chunk_key).toArray()[0];
           if (oldChunk && oldChunk.refcount <= 0) {
             sql.exec("DELETE FROM save_chunks WHERE chunk_key=?", curPart.chunk_key);
+            sql.exec("DELETE FROM save_chunk_leaves WHERE chunk_key=?", curPart.chunk_key);
             sql.exec("INSERT OR IGNORE INTO save_retired_chunks VALUES(?,?,0)", curPart.chunk_key, oldChunk.size);
           }
         }
         sql.exec("DELETE FROM save_retired_chunks WHERE chunk_key=?", chunkKey);
         sql.exec("INSERT INTO save_chunks VALUES(?,?,?,?,0,?)", chunkKey, partSha, c.blake3 ?? null, size, liveUp.expires);
+        if (leafHashes) {
+          sql.exec("INSERT OR REPLACE INTO save_chunk_leaves VALUES(?,?,?)", chunkKey, VERIFY_LEAF_BYTES, leafHashes);
+        }
         sql.exec("INSERT OR REPLACE INTO save_parts VALUES(?,?,?,?,?,?,?)",
           c.uploadId, c.idx, offset, size, partSha, c.blake3 ?? null, chunkKey);
         committedPart = true;
