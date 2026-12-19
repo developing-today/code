@@ -39,3 +39,4 @@ Music and sound effects share a declarative contract from Roc / Rust core surfac
 - Shard high-traffic room and world Durable Objects beyond single-room DO instances (per-actor `/try/community/stream` sharding shipped in `#27937`).
 - Wire native Android JNI (`id-android-remote` / `id-client`) and hardware-accelerated Oboe / `AudioTrack` synthesis beneath `AudioBridge`.
 - Expand Playwright E2E automation covering WebRTC-to-relay `/try/pair/ws` fallback and PWA offline outbox replay.
+- Complete remaining architectural Worker/DO security hardening tracked in [#28161](https://github.com/developing-today/code/issues/28161) (following immediate fixes merged in `#28152`, `#28155`, and `#28160`).
