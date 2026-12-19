@@ -230,14 +230,15 @@ class Conformance(unittest.TestCase):
                     source.assert_not_called()
 
     def test_cli_reports_deep_evidence_without_traceback(self):
-        depth = sys.getrecursionlimit() + 100
-        overscoped = b"[" * depth + b"null" + b"]" * depth
+        # JSON decoder nesting limits vary by interpreter. Exercise its
+        # refusal path directly instead of guessing at a portable threshold.
         with TemporaryDirectory() as tmp:
             receipt = Path(tmp) / "receipt.json"
-            receipt.write_bytes(overscoped)
+            receipt.write_bytes(b"[]")
             for action in ("check", "render", "combine"):
                 with (
                     self.subTest(action=action),
+                    patch("roc_package_conformance.json.loads", side_effect=RecursionError),
                     patch("roc_package_conformance.identity") as source,
                     redirect_stdout(StringIO()) as output,
                     redirect_stderr(StringIO()) as errors,
