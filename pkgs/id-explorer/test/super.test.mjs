@@ -4,8 +4,28 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {bundled} from '../src/bundled.mjs'
 import {catalog} from '../super/play.mjs'
+import {SCALE_FACTORS as ART_SCALE_FACTORS} from '../super/art.mjs'
+import {SCALE_FACTORS as SPRITE_SCALE_FACTORS} from '../super/avatars/sprites-25d.mjs'
 
 const source=file=>readFileSync(new URL('../'+file,import.meta.url),'utf8')
+function parseJsonc(text){
+  let out='',inString=false,escape=false
+  for(let i=0;i<text.length;i++){
+    const ch=text[i],next=text[i+1]
+    if(inString){
+      out+=ch
+      if(escape)escape=false
+      else if(ch==='\\')escape=true
+      else if(ch==='"')inString=false
+      continue
+    }
+    if(ch==='"'){inString=true;out+=ch;continue}
+    if(ch==='/'&&next==='/'){while(i<text.length&&text[i]!=='\n')i++;out+='\n';continue}
+    if(ch==='/'&&next==='*'){i+=2;while(i<text.length&&!(text[i]==='*'&&text[i+1]==='/'))i++;i++;continue}
+    out+=ch
+  }
+  return JSON.parse(out)
+}
 test('Super catalog oracle • a single discoverable world, 24 different curated apps and no recursive launch',()=>{
   const rows=bundled.filter(row=>row.id==='super')
   assert.equal(rows.length,1)
@@ -40,7 +60,7 @@ test('Super release oracle • every local import is staged and cached, server a
   visit('main.mjs')
   assert.deepEqual([...staged].filter(name=>!visited.has(name)).sort(),['hotel.css','index.html','sw.mjs'])
   assert.doesNotMatch(sw,/store\/(?:api|saves|save-session)|world\.mjs/)
-  const config=JSON.parse(source('wrangler.launchpad.jsonc'))
+  const config=parseJsonc(source('wrangler.launchpad.jsonc'))
   assert.ok(config.durable_objects.bindings.some(b=>b.name==='SUPER_WORLD'&&b.class_name==='SuperWorld'))
   assert.ok(config.migrations.some(m=>m.new_sqlite_classes.includes('SuperWorld')))
   assert.match(source('src/realms-release.ts'),/export \{ SuperWorld \}/)
@@ -63,3 +83,14 @@ test('Super cabinet oracle • full-screen arcade mode and tap-to-walk setting s
   assert.match(playerJs,/searchParams\.get\("embed"\) === "cabinet"/)
   assert.match(playerCss,/body\[data-embed="cabinet"\] nav#midway/)
 })
+
+test('Super SCALE_FACTORS parity oracle • tube.mjs inline copy matches art.mjs and avatars/sprites-25d.mjs',()=>{
+  const tubeSource=source('super/tube.mjs')
+  const match=/const SCALE_FACTORS\s*=\s*Object\.freeze\(\{\s*small:\s*([0-9.]+)\s*,\s*medium:\s*([0-9.]+)\s*,\s*large:\s*([0-9.]+)\s*\}\)/.exec(tubeSource)
+  assert.ok(match,'Expected inline SCALE_FACTORS declaration in super/tube.mjs')
+  const tubeFactors={small:Number(match[1]),medium:Number(match[2]),large:Number(match[3])}
+  assert.deepEqual(ART_SCALE_FACTORS,SPRITE_SCALE_FACTORS)
+  assert.deepEqual(tubeFactors,SPRITE_SCALE_FACTORS)
+  assert.deepEqual(tubeFactors,{small:0.82,medium:1.0,large:1.28})
+})
+

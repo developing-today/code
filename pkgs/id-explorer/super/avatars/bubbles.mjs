@@ -1,4 +1,4 @@
-import { SCALE_FACTORS } from "./sprites-25d.mjs";
+import { SCALE_FACTORS, isPoolAppId, isPoolReference } from "./sprites-25d.mjs";
 import { ACHIEVEMENT_CATALOG } from "./achievements.mjs";
 
 export const MAX_CHAT_CODEPOINTS = 180;
@@ -525,9 +525,9 @@ export function createBubbleManager(opts = {}) {
       return { ok: false, reason: "invalid_achievement" };
     }
     if (
-      /pool/i.test(msg.achievementId) ||
-      (typeof msg.appId === "string" && /pool/i.test(msg.appId)) ||
-      (typeof msg.sourceApp === "string" && /pool/i.test(msg.sourceApp))
+      isPoolReference(msg.achievementId) ||
+      isPoolAppId(msg.appId) ||
+      isPoolAppId(msg.sourceApp)
     ) {
       return { ok: false, reason: "pool_has_no_score" };
     }
@@ -537,7 +537,7 @@ export function createBubbleManager(opts = {}) {
       if (!isSafeTokenString(msg.proofId, 128, false)) {
         return { ok: false, reason: "invalid_proof_id" };
       }
-      if (/pool/i.test(msg.proofId)) {
+      if (isPoolReference(msg.proofId)) {
         return { ok: false, reason: "pool_has_no_score" };
       }
       proofId = msg.proofId;

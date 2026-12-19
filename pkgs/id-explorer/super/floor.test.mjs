@@ -183,3 +183,62 @@ test('Oracle • Backroom fridge outlet/cord sits clear of east wall & open door
   openModel.paint(gCtx,vGate)
   assert.ok(gRects.some(r=>r.w===3&&r.h===vGate.h))
 })
+
+test('Oracle • Backroom CRT layout matches backroom.mjs (outlet/cord left, two stacked slot pairs, trash right clear of east wall) and setPalette resets cleanly',()=>{
+  const crt=all('crt')[0]
+  const eastWall=all('wall').filter(w=>w.h>w.w&&w.x>crt.x&&w.y-w.h/2<crt.y&&w.y+w.h/2>crt.y).sort((a,b)=>a.x-b.x)[0]
+  assert.ok(eastWall,'expected east wall east of CRT')
+  const eastWallLeft=eastWall.x-eastWall.w/2
+  const deskLeft=crt.x-crt.w/2
+  const rects=[],ovals=[],polyPts=[]
+  let inPoly=false
+  const ctx=new Proxy({
+    save(){},restore(){},
+    fillRect(x,y,w,h){rects.push({lx:x,ly:y,x:crt.x+x,y:crt.y+y,w,h,fill:this.fillStyle})},
+    ellipse(x,y,rx,ry){ovals.push({lx:x,ly:y,x:crt.x+x,y:crt.y+y,rx,ry,fill:this.fillStyle})},
+    beginPath(){inPoly=true},
+    moveTo(x,y){if(inPoly)polyPts.push({lx:x,ly:y,x:crt.x+x,y:crt.y+y})},
+    lineTo(x,y){if(inPoly)polyPts.push({lx:x,ly:y,x:crt.x+x,y:crt.y+y})},
+    closePath(){inPoly=false},
+  },{get:(o,k)=>o[k]??(()=>{})})
+  const hotel=model()
+  hotel.paint(ctx,crt)
+  // Outlet faceplate sits strictly LEFT of desk with two stacked vertical slot pairs (4 ink rects).
+  const plate=rects.find(r=>r.fill==='#fff0c4'&&r.w>=12&&r.h>=20&&r.x+r.w<deskLeft)
+  assert.ok(plate,'expected ivory outlet faceplate strictly west of CRT desk')
+  const slots=rects.filter(r=>r.fill==='#120f23'&&r.h>r.w&&r.x>=plate.x&&r.x+r.w<=plate.x+plate.w&&r.y>=plate.y&&r.y+r.h<=plate.y+plate.h)
+  assert.equal(slots.length,4,'expected two stacked vertical grounded slot pairs')
+  const distinctYs=[...new Set(slots.map(s=>s.y))].sort((a,b)=>a-b)
+  assert.equal(distinctYs.length,2,'slot pairs must be vertically stacked on two rows')
+  // Unplugged plug sits strictly LEFT of desk with vertical gap below outlet faceplate.
+  const plug=rects.find(r=>r.fill==='#252237'&&r.x+r.w<deskLeft&&r.w>=8&&r.h>=8)
+  assert.ok(plug,'expected dark unplugged plug on left side')
+  assert.ok(plug.y>plate.y+plate.h+10,'unplugged plug must sit visibly separated below outlet faceplate')
+  // Tapered steel wastebasket sits strictly RIGHT of desk and strictly west of east wall left face x=830.
+  const deskRight=crt.x+crt.w/2
+  const rim=ovals.find(o=>o.fill==='#3a3647'&&o.lx>0)
+  assert.ok(rim,'expected wastebasket rim oval on right side')
+  assert.ok(rim.x-rim.rx>deskRight,'wastebasket must sit east of CRT desk')
+  assert.ok(rim.x+rim.rx<eastWallLeft,'wastebasket must stay strictly west of east Backroom wall x='+eastWallLeft)
+  assert.equal(polyPts.length,4,'expected 4-vertex tapered wastebasket cylinder')
+  assert.ok(polyPts.every(pt=>pt.x>deskRight&&pt.x<eastWallLeft),'all wastebasket vertices must clear desk and east wall')
+  const topWidth=Math.abs(polyPts[1].lx-polyPts[0].lx)
+  const botWidth=Math.abs(polyPts[2].lx-polyPts[3].lx)
+  assert.ok(topWidth>botWidth,'wastebasket must taper narrower toward base')
+
+  // setPalette mutates in place (keeps objects ref) and resets cleanly back to base on {}.
+  const refs=hotel.objects
+  const frostRects=[]
+  const fCtx=new Proxy({save(){},restore(){},fillRect(x,y,w,h){frostRects.push({fill:this.fillStyle})}},{get:(o,k)=>o[k]??(()=>{})})
+  hotel.setPalette({ivory:'#eef8ff'})
+  hotel.paint(fCtx,crt)
+  assert.equal(hotel.objects,refs)
+  assert.ok(frostRects.some(r=>r.fill==='#eef8ff'))
+  const resetRects=[]
+  const rCtx=new Proxy({save(){},restore(){},fillRect(x,y,w,h){resetRects.push({fill:this.fillStyle})}},{get:(o,k)=>o[k]??(()=>{})})
+  hotel.setPalette({})
+  hotel.paint(rCtx,crt)
+  assert.ok(resetRects.some(r=>r.fill==='#fff0c4'))
+  assert.ok(!resetRects.some(r=>r.fill==='#eef8ff'))
+})
+

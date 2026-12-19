@@ -454,15 +454,23 @@ export function floor(api) {
       }
       case 'crt':
         counter(28,p.metal,p.dark,p.ivory)
+        // Wall outlet (two stacked vertical grounded slot pairs) & unplugged dangling cord/plug on the LEFT (matching backroom.mjs:610-658).
+        rect(-94,-60,16,26,p.ivory)
+        rect(-90,-55,2,5,p.ink);rect(-84,-55,2,5,p.ink)
+        rect(-90,-45,2,5,p.ink);rect(-84,-45,2,5,p.ink)
+        rect(-68,-12,14,3,p.ink);rect(-68,-12,3,26,p.ink);rect(-82,11,17,3,p.ink)
+        rect(-92,8,10,9,p.dark);rect(-96,10,4,2,p.metal);rect(-96,14,4,2,p.metal)
+        // Cream desktop tower, CRT monitor, keyboard, and right-side mousepad/ball mouse.
         block(-54,-49,73,29,14,p.ivory,'#c6b998',p.ivory)
         block(-50,-58,59,27,44,p.ivory,'#c6b998',p.ivory)
         rect(-45,-72,49,34,p.stone);rect(-42,-69,43,27,p.ink)
         rect(-50,-19,74,17,p.ivory)
         for(let i=0;i<11;i++)for(let j=0;j<3;j++)rect(-47+i*6,-17+j*5,4,3,p.metal)
         rect(32,-28,27,24,p.pine);oval(45,-17,6,9,p.ivory)
-        rect(65,-48,15,19,p.ivory);rect(69,-41,7,4,p.ink)
-        rect(48,0,5,24,p.ink);rect(52,21,22,4,p.ink);rect(70,18,11,10,p.dark)
-        oval(-86,6,16,9,p.metal);rect(-102,-21,32,27,p.metal);oval(-86,-21,16,10,p.stone)
+        // Tapered steel wastebasket on the RIGHT (world x=798..826, strictly west of east Backroom wall left face x=830).
+        oval(82,6,11,6,p.metal)
+        c.fillStyle=p.metal;c.beginPath();c.moveTo(70,-20);c.lineTo(94,-20);c.lineTo(91,6);c.lineTo(73,6);c.closePath();c.fill()
+        oval(82,-20,12,6,p.stone)
         break
       case 'window':
         block(a,b,w,h,72,p.wood,p.pine,p.maple)
@@ -502,5 +510,9 @@ export function floor(api) {
     }
     c.restore()
   }
-  return {objects,room,bounds,draw,paint}
+  function setPalette(nextPalette){
+    for(const k of Object.keys(p))delete p[k]
+    Object.assign(p,base,nextPalette&&typeof nextPalette==='object'?nextPalette:{})
+  }
+  return {objects,room,bounds,draw,paint,setPalette}
 }

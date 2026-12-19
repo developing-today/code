@@ -664,16 +664,78 @@ function resolveBaseAppearance(rawId, rawDisplayName, rawAlias, rawPortrait, raw
   };
 }
 
+// Canonical Backroom Pool Table aliases (aligned with src/league.mjs POOL_IDS;
+// kept local here because marks.mjs bundles avatars/ without server modules).
+const POOL_APP_IDS = new Set([
+  "pool",
+  "super-backroom-pool",
+  "backroom-pool",
+  "super-pool",
+  "pool-table",
+  "backroom-pool-table",
+  "super-pool-table",
+  "super-backroom-pool-table",
+]);
+const POOL_APP_IDS_FLAT = new Set([...POOL_APP_IDS].map((id) => id.replace(/-/g, "")));
+const POOL_FAST_STRIP_RE = /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u200b-\u200f\u202a-\u202e\u2060-\u2069\u2800\u3164\ufeff\uffa0]+/g;
+const POOL_STRIP_RE = /[\p{M}\p{Cc}\p{Cf}\u00ad\u061c\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0]+/gu;
+const POOL_WORD_RE = /(?:^|[^a-z0-9])pool(?:$|[^a-z0-9])/;
+
+function stripPoolChars(text) {
+  return text.replace(POOL_FAST_STRIP_RE, "").replace(POOL_STRIP_RE, "");
+}
+
+function normalizePoolToken(value, { splitCamel = false } = {}) {
+  if (typeof value !== "string") return "";
+  let text = stripPoolChars(value);
+  for (let i = 0; i < 8 && text.includes("%"); i++) {
+    try {
+      const decoded = decodeURIComponent(text);
+      if (decoded === text) break;
+      text = stripPoolChars(decoded);
+    } catch {
+      break;
+    }
+  }
+  text = stripPoolChars(stripPoolChars(text.normalize("NFD")).normalize("NFKC"));
+  if (splitCamel) {
+    text = text.replace(/([a-z0-9])([A-Z])/g, "$1-$2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1-$2");
+  }
+  return text
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_./\\-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+// Strict game/app-ID exclusion: matches canonical Backroom Pool aliases only so
+// non-billiards games like "pool-chemistry", "carpool", "whirlpool", or "threadpool" pass.
+export function isPoolAppId(value) {
+  const norm = normalizePoolToken(value);
+  return POOL_APP_IDS.has(norm) || POOL_APP_IDS_FLAT.has(norm.replace(/-/g, ""));
+}
+
+// Free-form achievement/proof/run/title reference exclusion: checks canonical aliases
+// plus camelCase/separator-delimited "pool" tokens (preserving existing vectors like
+// "pool_champ", "my.pool.game", "backroomPool-run", and "Backroom Pool King" while
+// allowing benign substrings like "carpool", "whirlpool", "threadpool", "spool", "poolside").
+export function isPoolReference(value) {
+  const norm = normalizePoolToken(value, { splitCamel: true });
+  if (!norm) return false;
+  if (POOL_APP_IDS.has(norm) || POOL_APP_IDS_FLAT.has(norm.replace(/-/g, ""))) return true;
+  return POOL_WORD_RE.test(norm);
+}
+
 function isPoolAchievementTainted(rawAch) {
   return (
-    (typeof rawAch.id === "string" && /pool/i.test(rawAch.id)) ||
-    (typeof rawAch.achievementId === "string" && /pool/i.test(rawAch.achievementId)) ||
-    (typeof rawAch.proofId === "string" && /pool/i.test(rawAch.proofId)) ||
-    (typeof rawAch.runId === "string" && /pool/i.test(rawAch.runId)) ||
-    (typeof rawAch.worldProof === "string" && /pool/i.test(rawAch.worldProof)) ||
-    (typeof rawAch.appId === "string" && /pool/i.test(rawAch.appId)) ||
-    (typeof rawAch.sourceApp === "string" && /pool/i.test(rawAch.sourceApp)) ||
-    (typeof rawAch.title === "string" && /pool/i.test(rawAch.title))
+    isPoolReference(rawAch.id) ||
+    isPoolReference(rawAch.achievementId) ||
+    isPoolReference(rawAch.proofId) ||
+    isPoolReference(rawAch.runId) ||
+    isPoolReference(rawAch.worldProof) ||
+    isPoolAppId(rawAch.appId) ||
+    isPoolAppId(rawAch.sourceApp) ||
+    isPoolReference(rawAch.title)
   );
 }
 

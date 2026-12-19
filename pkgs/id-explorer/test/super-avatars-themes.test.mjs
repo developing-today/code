@@ -33,6 +33,8 @@ import {
   computeAvatarGeometry,
   drawAvatar25D,
   drawAvatarMapIcon,
+  isPoolAppId,
+  isPoolReference,
   MAX_CHAT_CODEPOINTS,
   MAX_CHAT_BYTES,
   MAX_BUBBLE_STACK,
@@ -1761,3 +1763,61 @@ test("oracle: spriteOverrides tintColor/tintAlpha/speciesColors register and re-
   assert.equal(appNullB.displayName, "Bob");
 });
 
+test("oracle (#27962): canonical pool exclusion accepts pool-chemistry/carpool/whirlpool/threadpool apps and rejects obfuscated real pool variants", () => {
+  // Non-billiards app IDs must NOT be excluded across achievements, bubbles, and sprites-25d.
+  for (const allowedApp of ["pool-chemistry", "carpool", "whirlpool", "threadpool", "pool-physics", "poolside-sim"]) {
+    assert.equal(isPoolAppId(allowedApp), false, `appId should be allowed: ${allowedApp}`);
+  }
+  // Real billiards app IDs (incl. case, separator, percent-encoded, zero-width, and fullwidth variants) MUST be rejected.
+  for (const blockedApp of [
+    "pool",
+    "POOL",
+    "super-backroom-pool",
+    "backroomPool",
+    "poolTable",
+    "pool_table",
+    "super%252Dbackroom%252Dpool",
+    "p\u200bool",
+    "p\u17b4ool",
+    "ｐｏｏｌ",
+    "super.pool.table",
+  ]) {
+    assert.equal(isPoolAppId(blockedApp), true, `appId should be rejected: ${blockedApp}`);
+    assert.equal(isPoolReference(blockedApp), true, `ref should be rejected: ${blockedApp}`);
+  }
+  // Benign substrings stay allowed on free-form reference checks too.
+  for (const benignRef of ["carpool", "whirlpool-1", "threadpool_master", "spool", "poolside"]) {
+    assert.equal(isPoolReference(benignRef), false, `ref should be allowed: ${benignRef}`);
+  }
+
+  // End-to-end across achievements.mjs, bubbles.mjs, and sprites-25d.mjs.
+  const store = createProofStore({ secretKey: "pool-chem-secret" });
+  const { claim } = store.issueSignedProof({
+    proofId: "chem-proof-1",
+    achievementId: "arcade_debut",
+    appId: "pool-chemistry",
+    sourceApp: "pool-chemistry",
+    playerId: VALID_ID_A,
+    issuedAt: 1000,
+    expiresAt: 10000,
+  });
+  assert.equal(verifyAchievementClaim(claim, store, { nowMs: 2000 }).valid, true);
+  assert.throws(() => store.addProof({ proofId: "p-enc", achievementId: "arcade_debut", appId: "super%252Dbackroom%252Dpool" }), /pool_has_no_score/);
+
+  const clock = timeline(1000);
+  const mgr = createBubbleManager({ clock });
+  assert.equal(mgr.flauntAchievement({ senderId: VALID_ID_A, achievementId: "arcade_debut", appId: "pool-chemistry", proofId: "carpool-1" }).ok, true);
+  assert.equal(mgr.flauntAchievement({ senderId: VALID_ID_A, achievementId: "arcade_debut", appId: "p\u200bool" }).reason, "pool_has_no_score");
+  assert.equal(mgr.flauntAchievement({ senderId: VALID_ID_A, achievementId: "arcade_debut", sourceApp: "backroomPool" }).reason, "pool_has_no_score");
+
+  const chemAppearance = resolveAvatarAppearance({
+    id: VALID_ID_A,
+    activeAchievement: { id: "arcade_debut", title: "Carpool Champ", appId: "pool-chemistry", proofId: "whirlpool-1" },
+  });
+  assert.equal(chemAppearance.activeAchievement?.id, "arcade_debut");
+  const obfAppearance = resolveAvatarAppearance({
+    id: VALID_ID_A,
+    activeAchievement: { id: "arcade_debut", title: "Quarter Up", appId: "super%252Dbackroom%252Dpool", proofId: "prf-ok" },
+  });
+  assert.equal(obfAppearance.activeAchievement, null);
+});

@@ -50,6 +50,9 @@ const VALID_APP_ID = /^[a-z0-9][a-z0-9_-]{0,79}$/;
 const VALID_OWNER_ID = /^u-[a-f0-9]{64}$/;
 const ZERO_OWNER_ID = "u-" + "0".repeat(64);
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+const LONE_SURROGATE_RE = /(?:[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff])/;
+const isWellFormedString = (value) =>
+  typeof value.isWellFormed === "function" ? value.isWellFormed() : !LONE_SURROGATE_RE.test(value);
 const CONTROL_CHAR_GLOBAL_RE = /[\u0000-\u001f\u007f]/g;
 const utf8 = new TextEncoder();
 
@@ -184,9 +187,10 @@ function validateEnvelopeFields(envelope) {
     envelope.dedupKey.length === 0 ||
     envelope.dedupKey.trim() !== envelope.dedupKey ||
     envelope.dedupKey.length > QUEUE_LIMITS.maxDedupKeyLength ||
-    CONTROL_CHAR_RE.test(envelope.dedupKey)
+    CONTROL_CHAR_RE.test(envelope.dedupKey) ||
+    !isWellFormedString(envelope.dedupKey)
   ) {
-    throw new QueueJobError("dedupKey must be a non-empty bounded string without control characters or edge whitespace.", {
+    throw new QueueJobError("dedupKey must be a non-empty bounded well-formed string without control characters or edge whitespace.", {
       retryable: false,
       code: "invalid_dedup_key",
     });
@@ -350,7 +354,10 @@ function sanitizeError(err) {
 function isAcceptedNotifyResult(value) {
   if (!value || typeof value !== "object") return false;
   if (value.ok === true) {
-    return value.status === undefined || (typeof value.status === "number" && value.status >= 200 && value.status < 300);
+    return (
+      value.status === undefined ||
+      (typeof value.status === "number" && Number.isInteger(value.status) && value.status >= 200 && value.status < 300)
+    );
   }
   return value.ok === undefined && value.status === 204;
 }
@@ -973,7 +980,16 @@ export function createDefaultQueueHandlers(env, deps = {}) {
           code: "replay_audit_binding_absent",
         });
       }
-      let owner = typeof payload.owner === "string" && isValidOwnerId(payload.owner) ? payload.owner : null;
+      let owner = null;
+      if (payload.owner !== undefined && payload.owner !== null) {
+        if (!isValidOwnerId(payload.owner)) {
+          throw new QueueJobError("replay_audit payload.owner must be a valid non-zero owner ID.", {
+            retryable: false,
+            code: "invalid_owner",
+          });
+        }
+        owner = payload.owner;
+      }
       if (!owner) {
         if (typeof deps.ensureRunsPublic === "function") {
           await deps.ensureRunsPublic(env.GRAPH);

@@ -104,10 +104,14 @@ self.addEventListener("fetch", (event) => {
           return response;
         })
         .catch(async () => {
-          const cached = await caches.match(request);
+          const cached = await caches.match(request, { cacheName: SHELL_CACHE });
           if (cached) return cached;
           const fallbackPath = url.pathname.startsWith("/try/graph/") ? "/try/graph/" : "/try/store/";
-          return (await caches.match(fallbackPath)) || (await caches.match("/try/")) || Response.error();
+          return (
+            (await caches.match(fallbackPath, { cacheName: SHELL_CACHE })) ||
+            (await caches.match("/try/", { cacheName: SHELL_CACHE })) ||
+            Response.error()
+          );
         }),
     );
     return;

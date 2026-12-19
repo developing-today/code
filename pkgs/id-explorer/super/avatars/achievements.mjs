@@ -1,4 +1,4 @@
-import { SCALE_FACTORS } from "./sprites-25d.mjs";
+import { SCALE_FACTORS, isPoolAppId, isPoolReference } from "./sprites-25d.mjs";
 
 const encoder = new TextEncoder();
 
@@ -143,11 +143,8 @@ export function timingSafeEqualHex(a, b) {
   return diff === 0;
 }
 
-const FORBIDDEN_POOL_RE = /pool/i;
-
-function isPoolReference(value) {
-  return typeof value === "string" && FORBIDDEN_POOL_RE.test(value);
-}
+// Backroom Pool Table has zero achievements and zero leaderboard entries.
+// Canonical app/reference matchers live in sprites-25d.mjs (aligned with src/league.mjs POOL_IDS).
 
 // Backroom Pool Table has ZERO achievements and ZERO leaderboard entries.
 export const ACHIEVEMENT_CATALOG = Object.freeze({
@@ -343,8 +340,8 @@ export function signAchievementProof(fields, secretKey = null) {
   const achievementId = fields?.achievementId;
   if (
     isPoolReference(achievementId) ||
-    isPoolReference(fields?.appId) ||
-    isPoolReference(fields?.sourceApp) ||
+    isPoolAppId(fields?.appId) ||
+    isPoolAppId(fields?.sourceApp) ||
     isPoolReference(fields?.proofId) ||
     isPoolReference(fields?.runId) ||
     isPoolReference(fields?.worldProof)
@@ -403,8 +400,8 @@ export function createProofStore({ proofs = [], secretKey = null } = {}) {
     if (!record || typeof record !== "object") throw new TypeError("proof record required");
     if (
       isPoolReference(record.achievementId) ||
-      isPoolReference(record.appId) ||
-      isPoolReference(record.sourceApp) ||
+      isPoolAppId(record.appId) ||
+      isPoolAppId(record.sourceApp) ||
       isPoolReference(record.proofId) ||
       isPoolReference(record.runId) ||
       isPoolReference(record.worldProof) ||
@@ -473,8 +470,8 @@ export function verifyAchievementClaim(claim, proofStore, opts = {}) {
 
   if (
     isPoolReference(achievementId) ||
-    isPoolReference(claim.appId) ||
-    isPoolReference(claim.sourceApp) ||
+    isPoolAppId(claim.appId) ||
+    isPoolAppId(claim.sourceApp) ||
     isPoolReference(claim.proofId) ||
     isPoolReference(claim.runId) ||
     isPoolReference(claim.worldProof)
@@ -499,8 +496,8 @@ export function verifyAchievementClaim(claim, proofStore, opts = {}) {
 
   if (
     isPoolReference(proof.achievementId) ||
-    isPoolReference(proof.appId) ||
-    isPoolReference(proof.sourceApp) ||
+    isPoolAppId(proof.appId) ||
+    isPoolAppId(proof.sourceApp) ||
     isPoolReference(proof.proofId) ||
     isPoolReference(proof.runId) ||
     isPoolReference(proof.worldProof) ||
@@ -608,7 +605,7 @@ function cleanBadgeText(value, fallback) {
 export function drawAchievementBadge(ctx, avatarState, sx, sy, opts = {}) {
   if (!ctx || !avatarState?.activeAchievement) return null;
   const ach = avatarState.activeAchievement;
-  if (isPoolReference(ach.id) || isPoolReference(ach.proofId)) return null;
+  if (isPoolReference(ach.id) || isPoolReference(ach.proofId) || isPoolAppId(ach.appId) || isPoolAppId(ach.sourceApp)) return null;
   const mutedIds = opts.mutedIds instanceof Set ? opts.mutedIds : new Set(opts.mutedIds || []);
   const blockedIds = opts.blockedIds instanceof Set ? opts.blockedIds : new Set(opts.blockedIds || []);
   if (mutedIds.has(avatarState.id) || blockedIds.has(avatarState.id)) return null;

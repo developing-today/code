@@ -1144,3 +1144,101 @@ test('R4 revoked reception_greeter & malformed pose null-guard oracle',async t=>
   })
   assert.equal(sync.people().length,0)
 })
+
+test('Wave 2 world hardening oracle (#27962) • openRegistration isActiveGuest, claimSeat throw resilience, and strictly monotonic rallyScores.rev',async t=>{
+  const sqlite=await import('node:sqlite').catch(()=>null)
+  if(!sqlite)return t.skip('Requires Node with built-in sqlite')
+  const {advance,idle,over,serve,streamTurn}=await import('./scores.mjs')
+  const db=new sqlite.DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  let clock=1800000000000
+  t.mock.method(Date,'now',()=>clock)
+  const sql={exec:(q,...args)=>db.prepare(q).all(...args)}
+  const sockets=[]
+  const ctx={storage:{sql,transactionSync:fn=>fn()},getWebSockets:()=>sockets.filter(s=>s.readyState===1)}
+  const world=new SuperWorld(ctx)
+
+  // 1. Verify claimSeat survives a peer whose deserializeAttachment() throws.
+  const u1='u-'+'1'.repeat(32)
+  let a1={user:u1,tokens:35,at:clock}
+  const ws1={readyState:1,packets:[],close:()=>{ws1.readyState=3},send:v=>ws1.packets.push(JSON.parse(v)),
+    serializeAttachment:v=>{a1=structuredClone(v)},deserializeAttachment:()=>structuredClone(a1)}
+  const badPeer={readyState:1,packets:[],close:()=>{badPeer.readyState=3},send(){},
+    serializeAttachment(){},deserializeAttachment(){throw new Error('hibernated peer gone')}}
+  sockets.push(ws1,badPeer)
+  await world.webSocketMessage(ws1,JSON.stringify({type:'hi',key:'1'.repeat(36),batch:1}))
+  const seat={x:-550,y:2950}
+  assert.equal(world.claimSeat(ws1,{id:u1,seat,emote:'sit'},{emote:'sit'},clock),'')
+
+  // 2. Verify SuperWorld's real openRegistration isActiveGuest closure protects live non-denied guests
+  // while evicting denied/offline/closed guests and surviving throwing deserializeAttachment() peers.
+  const activeGuest='g-'+'2'.repeat(32),deniedGuest='g-'+'3'.repeat(32),closedGuest='g-'+'4'.repeat(32),newGuest='g-'+'5'.repeat(32)
+  const evictDb=new sqlite.DatabaseSync(':memory:')
+  t.after(()=>evictDb.close())
+  const evictSql={
+    exec:(q,...args)=>{
+      if(q==='SELECT count(*) AS n FROM super_stops_meta WHERE guest=1')return [{n:655360}]
+      return evictDb.prepare(q).all(...args)
+    },
+  }
+  const evictSockets=[
+    badPeer,
+    {readyState:1,deserializeAttachment:()=>({player:{id:activeGuest},denied:false})},
+    {readyState:1,deserializeAttachment:()=>({player:{id:deniedGuest},denied:true})},
+    {readyState:3,deserializeAttachment:()=>({player:{id:closedGuest},denied:false})},
+  ]
+  const evictWorld=new SuperWorld({storage:{sql:evictSql,transactionSync:fn=>fn()},getWebSockets:()=>evictSockets})
+  const stale=clock-90*86400*1000
+  for(const [id,touched] of [[activeGuest,stale-3000],[deniedGuest,stale-2000],[closedGuest,stale-1000]]){
+    evictDb.prepare('INSERT INTO super_stops_meta(actor,guest,initialized,warned,next_seq,stop_count,touched) VALUES(?,1,1,0,0,0,?)').run(id,touched)
+  }
+  assert.ok(evictWorld.registry.register({id:newGuest,x:0,y:0},{x:0,y:0},undefined,clock))
+  const remaining=new Set(evictDb.prepare('SELECT actor FROM super_stops_meta').all().map(r=>r.actor))
+  assert.equal(remaining.has(activeGuest),true,'live non-denied guest must never be evicted')
+  assert.equal(remaining.has(deniedGuest),false,'denied guest is inactive and should be evicted first')
+  assert.equal(remaining.has(closedGuest),true)
+  // Second eviction skips activeGuest again and evicts readyState=3 closedGuest.
+  assert.ok(evictWorld.registry.register({id:'g-'+'6'.repeat(32),x:0,y:0},{x:0,y:0},undefined,clock))
+  const remaining2=new Set(evictDb.prepare('SELECT actor FROM super_stops_meta').all().map(r=>r.actor))
+  assert.equal(remaining2.has(activeGuest),true,'live non-denied guest must remain protected on subsequent evictions')
+  assert.equal(remaining2.has(closedGuest),false,'closed socket guest must be eligible for eviction')
+
+  // 3. rallyScores.rev must strictly increment (0 -> 1 -> 2 -> 3 -> 4) across interleaved rally edits + withdrawals.
+  const playOneRound=async(ws,roundNum,expectedRallyRev,expectedBoardRev)=>{
+    const prev=world.state.rally?.value??idle()
+    const startRoom={...prev,turn:u1,side:prev.side??'a',round:roundNum,until:clock+38000}
+    await world.webSocketMessage(ws,JSON.stringify({type:'edit',key:'rally',rev:expectedRallyRev,value:startRoom}))
+    assert.equal(ws.packets.at(-1)?.error,undefined,'start rally edit failed')
+    let state=serve(17+Math.floor(roundNum/2))
+    const batches=[]
+    const stream=streamTurn({rallyInput:data=>{batches.push({data,at:clock+Math.round(state.tick*1000/60)});return true}},startRoom,true)
+    while(!over(state)){
+      const input={target:Math.round(state.x)}
+      state=advance(state,input)
+      stream.frame(input)
+    }
+    stream.flush()
+    for(const {data,at} of batches){
+      clock=at
+      await world.webSocketMessage(ws,JSON.stringify({type:'rally-input',...data}))
+    }
+    await world.webSocketMessage(ws,JSON.stringify({type:'edit',key:'rally',rev:expectedRallyRev+1,
+      value:{...startRoom,a:startRoom.side==='a'?state.score:startRoom.a,b:startRoom.side==='b'?state.score:startRoom.b,
+        side:startRoom.side==='a'?'b':'a',round:roundNum+1,turn:'',until:0}}))
+    assert.equal(ws.packets.at(-1)?.error,undefined,'finish rally edit failed')
+    assert.equal(world.state.rallyScores.rev,expectedBoardRev,`expected rallyScores.rev=${expectedBoardRev}, got ${world.state.rallyScores.rev}`)
+  }
+
+  assert.equal(world.state.rallyScores.rev,0)
+  await playOneRound(ws1,0,0,1)
+  // Withdraw score -> rev becomes 2 (rally rev is still 2).
+  await world.webSocketMessage(ws1,JSON.stringify({type:'withdraw-score'}))
+  assert.equal(world.state.rallyScores.rev,2)
+  // Finish another round -> previously jumped from 2 to next.rev=4 (skipping 3), or regressed after multiple withdrawals!
+  await playOneRound(ws1,1,2,3)
+  // Withdraw twice? First withdraw moves rev to 4; another round moves rev to 5 (strictly +1, never jumping to rally next.rev=6).
+  await world.webSocketMessage(ws1,JSON.stringify({type:'withdraw-score'}))
+  assert.equal(world.state.rallyScores.rev,4)
+  await playOneRound(ws1,2,4,5)
+})
+
