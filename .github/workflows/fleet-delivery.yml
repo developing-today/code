@@ -195,6 +195,7 @@ jobs:
           EVENT_MSG: ${{ github.event.head_commit.message || '' }}
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          AUTO_PROMOTE: ${{ vars.FLEET_DELIVERY_AUTO_PROMOTE || 'false' }}
         run: |
           set -euo pipefail
           source_ref="${INPUT_SOURCE_REF:-main}"
@@ -206,7 +207,11 @@ jobs:
           batch_window="${INPUT_BATCH_WINDOW:-15}"
           requested_mode="${INPUT_MODE:-}"
           if [[ "$EVENT_NAME" == "push" || "$EVENT_NAME" == "schedule" ]]; then
-            requested_mode="promote"
+            if [[ "$AUTO_PROMOTE" == "true" ]]; then
+              requested_mode="promote"
+            else
+              requested_mode="plan-only"
+            fi
           fi
 
           # For manual/call runs on non-default refs, fetch that ref before resolving.
@@ -375,15 +380,18 @@ jobs:
             exit "$plan_rc"
           fi
 
-          python3 - <<'PY' >>"$GITHUB_OUTPUT"
-          import json
+          UNITS_FILTER="$UNITS_FILTER" python3 - <<'PY' >>"$GITHUB_OUTPUT"
+          import json, os
           from pathlib import Path
           plan = json.loads(Path("plan.json").read_text(encoding="utf-8"))
           selectable_statuses = {"select", "carry-forward", "unmapped-conservative"}
+          units_filter = os.environ.get("UNITS_FILTER", "").strip()
           units = [
               str(u["id"])
               for u in plan.get("units", [])
-              if isinstance(u, dict) and u.get("status") in selectable_statuses
+              if isinstance(u, dict)
+              and u.get("status") in selectable_statuses
+              and (not units_filter or u.get("requested") is True)
           ]
           print(f"selected_units={json.dumps(units)}")
           print(f"has_units={'true' if units else 'false'}")
@@ -412,12 +420,13 @@ jobs:
   build-test:
     name: "build: ${{ matrix.unit }}"
     needs: [gate, bootstrap-fleet, plan]
-    if: ${{ needs.gate.outputs.should_run == 'true' && needs.plan.outputs.has_units == 'true' }}
+    if: ${{ needs.gate.outputs.should_run == 'true' && needs.gate.outputs.mode != 'plan-only' && needs.plan.outputs.has_units == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
-      # Never cancel unrelated units when one unit fails.
+      # Never cancel unrelated units when one unit fails; bound concurrent runner fan-out.
       fail-fast: false
+      max-parallel: 8
       matrix:
         unit: ${{ fromJSON(needs.plan.outputs.selected_units) }}
     steps:
