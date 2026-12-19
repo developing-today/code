@@ -23,8 +23,13 @@ async function run() {
     assert.equal(await page.innerText("#summary"), "3 of 3 available");
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     const row="#DRILL-01 button";
+    const filterCount = page.locator("#filter-count");
+    const originalStatus = await filterCount.elementHandle();
+    assert.equal(await filterCount.getAttribute("role"), "status");
+    assert.equal(await filterCount.innerText(), "Showing 3 of 3 items.");
     await page.selectOption("#availability", "loaned");
     await page.getByText("No equipment matches this filter.").waitFor();
+    assert.equal(await filterCount.innerText(), "Showing 0 of 3 items.");
     await page.selectOption("#availability", "available");
     await click(row);
     assert.equal(await page.locator("#DRILL-01").count(), 0);
@@ -32,6 +37,8 @@ async function run() {
     await page.selectOption("#availability", "loaned");
     assert.equal(await page.locator("#list article").count(), 1);
     assert.equal(await page.innerText("#summary"), "2 of 3 available");
+    assert.equal(await filterCount.innerText(), "Showing 1 of 3 items.");
+    assert.equal(await originalStatus.evaluate(e => e.isConnected), true);
     page.once("dialog", dlg=>dlg.dismiss());
     await click(row);
     assert.equal(await page.innerText(row),"Return");

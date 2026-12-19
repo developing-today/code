@@ -17,7 +17,8 @@ const MAX_TREE_LEAF_BYTES = 1 << 20;
 const MAX_TREE_FANOUT = 32;
 const MAX_R2_CONCURRENCY = 4;
 const MAX_D1_BATCH_STMTS = 80;
-const MAX_D1_PARAMS = 90;
+// id() validates fixed-width ASCII hashes. Keep one JSON list below 450 KiB.
+const MAX_DEDUPE_HASHES = 5_000;
 const UPLOAD_TTL_MS = 30 * 60_000;
 const CHUNK_LEASE_TTL_MS = 60_000;
 const DEFAULT_GRAPH_GC_GRACE_MS = 5 * 60_000;
@@ -863,20 +864,26 @@ export async function putChunkedPack(db, bucket, itemsOrPack, options = {}) {
     }
   }
 
-  // Deduplicate already-persisted blob hashes (and promoted >4 MiB manifests) in <= 90-param IN chunks per D1 C17.
+  // Use one bounded JSON parameter per read. Both probes use existing hash
+  // indexes. Return positions only, even when multiple manifests share a root.
   const existingHashes = new Set();
   if (dedupeExisting && validatedBlobs.size > 0) {
-    const hashes = [...validatedBlobs.keys()];
-    for (let i = 0; i < hashes.length; i += MAX_D1_PARAMS) {
-      const slice = hashes.slice(i, i + MAX_D1_PARAMS);
-      const ph = slice.map(() => "?").join(",");
-      const [{ results: blobRows }, { results: manifestRows }] = await Promise.all([
-        db.prepare(`SELECT hash FROM blobs WHERE hash IN (${ph})`).bind(...slice).all(),
-        db.prepare(`SELECT root_hash AS hash FROM blob_manifests WHERE root_hash IN (${ph})`).bind(...slice).all(),
-      ]);
-      for (const r of blobRows) existingHashes.add(r.hash);
-      for (const r of manifestRows) existingHashes.add(r.hash);
+    const lookup = db.prepare(
+      `SELECT j.key AS slot FROM json_each(?) AS j
+       WHERE EXISTS (SELECT 1 FROM blobs b WHERE b.hash = j.value)
+          OR EXISTS (SELECT 1 FROM blob_manifests m WHERE m.root_hash = j.value)`,
+    );
+    let page = [];
+    async function flush() {
+      const { results } = await lookup.bind(JSON.stringify(page)).all();
+      for (const row of results) existingHashes.add(page[row.slot]);
+      page = [];
     }
+    for (const hash of validatedBlobs.keys()) {
+      page.push(hash);
+      if (page.length === MAX_DEDUPE_HASHES) await flush();
+    }
+    if (page.length) await flush();
   }
 
   const newBlobs = new Map();
@@ -2216,8 +2223,11 @@ export async function searchGraph(db, rawQuery, { room: filterRoom = null, limit
   const parsedCursor = parseSearchCursor(cursor);
   await init(db);
   const tokens = [...q.matchAll(/[\p{L}\p{N}_-]+/gu)].map((m) => m[0]).slice(0, 8);
+  if (!forceLike && !tokens.length && parsedCursor?.kind !== "like") {
+    return { query: q, items: [], next: null };
+  }
   if (!forceLike && tokens.length && parsedCursor?.kind !== "like") {
-    const ftsQuery = tokens.map((t) => `"${t}"*`).join(" ");
+    const ftsQuery = tokens.map((t) => (t.length >= 2 ? `"${t}"*` : `"${t}"`)).join(" ");
     const filters = [];
     if (filterRoom) filters.push("EXISTS (SELECT 1 FROM events e_f WHERE e_f.room = ? AND e_f.id = d.oid)");
     if (parsedCursor?.kind === "fts") filters.push("(d.rank > ? OR (d.rank = ? AND o.seq < ?))");

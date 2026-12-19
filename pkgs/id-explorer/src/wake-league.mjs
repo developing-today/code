@@ -20,7 +20,7 @@ export function wakeBoard(params, check) {
     return { verified, receipt };
   }
   const { difficulty, stage, lap, control, sort } = Object.fromEntries(params);
-  check(/^[0-2]$/.test(difficulty) && /^[0-3]$/.test(stage) && /^(0|[1-9]\d{0,4})$/.test(lap) &&
+  check(/^[0-2]$/.test(difficulty) && /^[0-3]$/.test(stage) && /^(0|[1-9]\d{0,2})$/.test(lap) &&
     (control === "all" || controls.includes(control)) && Object.hasOwn(orders, sort),
     "Choose a valid difficulty, bay, lap and control.");
   return { difficulty: +difficulty, stage: +stage, lap: +lap, control, sort, verified };
@@ -51,6 +51,14 @@ export function submitWake(query, viewer, board, message, check) {
     "Invalid Wake Rush result.");
   check(query("SELECT 1 FROM league_players WHERE id=?", viewer).length,
     "Publish a League name before posting a result.", 409);
+  const existing = query(
+    "SELECT 1 FROM wake_rankings WHERE id=? AND difficulty=? AND stage=? AND lap=? LIMIT 1",
+    viewer, difficulty, stage, lap,
+  ).length > 0;
+  if (!existing) {
+    const count = query("SELECT count(*) AS n FROM wake_rankings WHERE id=?", viewer)[0].n;
+    check(count < 512, "Wake Rush board limit reached for this profile.", 422);
+  }
   const now = Date.now();
   // Each player occupies one place in overall and one in their input class.
   // Keep the fastest crossing independent of the highest-scoring one.

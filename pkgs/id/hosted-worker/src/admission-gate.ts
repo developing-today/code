@@ -67,14 +67,18 @@ export interface AdmissionContext {
   authorizationScope: string;
 }
 
+const TEXT_ENCODER = new TextEncoder();
+const UTF8_FATAL_DECODER = new TextDecoder("utf-8", { fatal: true });
+
 function checkContextField(field: string, text: string): void {
-  const bytes = new TextEncoder().encode(text);
-  const visible = [...text].every((ch) => {
-    const code = ch.codePointAt(0) ?? 0;
-    return code >= 0x21 && code <= 0x7e;
-  });
-  if (bytes.length === 0 || bytes.length > MAX_CONTEXT_BYTES || !visible) {
+  if (text.length === 0 || text.length > MAX_CONTEXT_BYTES) {
     throw malformed(`context field ${field}: is not 1 to 255 visible ASCII characters`);
+  }
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code < 0x21 || code > 0x7e) {
+      throw malformed(`context field ${field}: is not 1 to 255 visible ASCII characters`);
+    }
   }
 }
 
@@ -161,7 +165,7 @@ export interface AdmissionReceipt {
   envelopeDigestHex: string;
 }
 
-const SIGNATURE_DOMAIN_PREFIX = new TextEncoder().encode("id/signed-body/v1\0");
+const SIGNATURE_DOMAIN_PREFIX = TEXT_ENCODER.encode("id/signed-body/v1\0");
 const SUITE_ED25519 = "ed25519";
 const BODY_VERSION = 1n;
 const MAX_LABEL_BYTES = 256;
@@ -216,19 +220,30 @@ function requireUint(value: CborValue | undefined, field: string): bigint {
   return value.value;
 }
 
+const ENVELOPE_FIELDS = new Set(["body", "payload", "signature"]);
+
 function checkLabel(field: string, label: string): void {
-  const bytes = new TextEncoder().encode(label);
+  const bytes = TEXT_ENCODER.encode(label);
   if (bytes.length === 0) throw malformed(`field ${field}: must not be empty`);
   if (bytes.length > MAX_LABEL_BYTES) throw malformed(`field ${field}: is too long`);
 }
 
 function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
   if (a.length !== b.length) return false;
-  return a.every((byte, i) => byte === b[i]);
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= (a[i] ?? 0) ^ (b[i] ?? 0);
+  }
+  return diff === 0;
 }
 
 function toHex(data: Uint8Array): string {
-  return [...data].map((b) => b.toString(16).padStart(2, "0")).join("");
+  let out = "";
+  for (let i = 0; i < data.length; i++) {
+    const b = data[i];
+    out += b < 16 ? `0${b.toString(16)}` : b.toString(16);
+  }
+  return out;
 }
 
 interface ParsedEnvelope {
@@ -249,7 +264,7 @@ interface ParsedEnvelope {
 function parseEnvelope(decoded: CborValue): ParsedEnvelope {
   const envelope = requireMap(decoded, "envelope");
   for (const [key] of envelope) {
-    if (key.kind === "text" && !["body", "payload", "signature"].includes(key.value)) {
+    if (key.kind === "text" && !ENVELOPE_FIELDS.has(key.value)) {
       throw malformed(`envelope: unknown field ${key.value}`);
     }
   }
@@ -291,7 +306,7 @@ function parseEnvelope(decoded: CborValue): ParsedEnvelope {
 /** The exact bytes the body signature covers (mirrors the Rust preimage). */
 function signaturePreimage(bodyValue: CborValue, domain: string): Uint8Array {
   const encoded = encodeCanonical(bodyValue);
-  const domainBytes = new TextEncoder().encode(domain);
+  const domainBytes = TEXT_ENCODER.encode(domain);
   const out = new Uint8Array(SIGNATURE_DOMAIN_PREFIX.length + 4 + domainBytes.length + encoded.length);
   let pos = 0;
   out.set(SIGNATURE_DOMAIN_PREFIX, pos);
@@ -392,6 +407,9 @@ export class AdmissionGate {
       throw new AdmissionRejection("policy", `domain ${JSON.stringify(parsed.domain)} is not admitted by policy`);
     }
     const maxPayload = this.#policy.maxPayloadBytes ?? DEFAULT_MAX_PAYLOAD_BYTES;
+    if (!Number.isSafeInteger(maxPayload) || maxPayload < 0) {
+      throw new AdmissionRejection("policy", `invalid policy maximum payload budget: ${String(maxPayload)}`);
+    }
     if (parsed.payloadLength > BigInt(maxPayload)) {
       throw new AdmissionRejection(
         "policy",
@@ -414,7 +432,7 @@ export class AdmissionGate {
     if (parsed.payloadProfile === PROFILE_ATLAS_SHA256_UTF8) {
       // The atlas profile is defined over UTF-8 text.
       try {
-        new TextDecoder("utf-8", { fatal: true }).decode(parsed.payload);
+        UTF8_FATAL_DECODER.decode(parsed.payload);
       } catch {
         throw new AdmissionRejection("payload", "atlas-chunk-sha256-utf8 is defined over UTF-8 text");
       }
