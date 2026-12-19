@@ -9,12 +9,14 @@ import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.regex.Pattern;
 
 /** Narrow wire contract for the offline Notebook. No paths, arbitrary MIME or URI parameters. */
 final class NotebookDocument {
     static final String PROTOCOL = "id.notebook.files/v1";
     private static final int IMPORT_LIMIT = 256 * 1024;
     private static final int EXPORT_LIMIT = 1024 * 1024;
+    private static final Pattern SAFE_STEM = Pattern.compile("[\\p{L}\\p{N}][\\p{L}\\p{N} _-]{0,79}");
     final int id;
     final String name, mime;
     final byte[] bytes;
@@ -31,6 +33,7 @@ final class NotebookDocument {
     }
 
     static int requestId(JSONObject fields) {
+        if (fields == null) return 0;
         Object value = fields.opt("id");
         return value instanceof Integer && (Integer) value > 0 ? (Integer) value : 0;
     }
@@ -54,7 +57,7 @@ final class NotebookDocument {
         }
         String stem = fields.optString("name", "Notebook");
         if (stem.endsWith("." + format)) stem = stem.substring(0, stem.length() - format.length() - 1);
-        if (!stem.matches("[\\p{L}\\p{N}][\\p{L}\\p{N} _-]{0,79}")) stem = "Notebook";
+        if (!SAFE_STEM.matcher(stem).matches()) stem = "Notebook";
         String text = fields.getString("text");
         if (text.length() > EXPORT_LIMIT) throw new IOException("Export exceeds 1 MiB.");
         ByteBuffer encoded = StandardCharsets.UTF_8.newEncoder().encode(CharBuffer.wrap(text));
@@ -65,6 +68,7 @@ final class NotebookDocument {
     }
 
     static String read(InputStream input) throws IOException {
+        if (input == null) throw new IOException("Invalid input.");
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         byte[] block = new byte[8192];
         int count;

@@ -57,4 +57,10 @@ public class NotebookDocumentTest {
         assertThrows(IOException.class, () -> NotebookDocument.parse(save("roc", text.repeat(4) + "x")));
         assertThrows(IOException.class, () -> NotebookDocument.parse(save("roc", "\ud800")));
     }
+
+    @Test public void nullRequestsAndStreamsFailWithCheckedErrors() {
+        assertEquals(0, NotebookDocument.requestId(null));
+        assertThrows(IOException.class, () -> NotebookDocument.parse(null));
+        assertThrows(IOException.class, () -> NotebookDocument.read(null));
+    }
 }
