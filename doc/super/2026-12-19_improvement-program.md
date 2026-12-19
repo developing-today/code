@@ -61,24 +61,31 @@ Source: `Screenshot_2026-12-19-07-23-44-13_40deb401b9ffe8e1df2f1cc5ba480b12.jpg`
 
 | Track | Scope | Issues | Wave / Status | PR |
 |---|---|---|---|---|
-| **A1** | Super camera hard-clamping, Hotel/Warehouse isolation, floating fireplaces/outlet, NW seam, Reception wall, Backroom trash/chair spacing, chair facing | #28266 (ref #28237) | Wave 1A · `open` | — |
-| **A2** | Super defaults (#44), hide `Run` on `Stick edge`, soccer gate jump (`p.jump > 32`), tier-3 sprint/veer/stun, drag-to-follow, customizable gamepad, backrest sit guard | #28267 | Wave 1B · `open` | — |
-| **A3** | Backroom Pool rAF animation fix, aim raycast, overworld playback export, Computer caption/trash parity, Chess chair orientation + Flip-to-Checkers + history | #28268 | Wave 1C · `open` | — |
-| **A4** | Super `main.mjs`/`world.mjs` wiring: identity fix, Warehouse 2.5D Y-sort occlusion, seated Chess/CRT prompt, gate alarm/flash/lockout/pitch-black reload, auto-close doors/gates, stacked alcohol FX, directional chat channels | #28270, #28267, #28268 | Wave 2A · `open` | — |
-| **A5** | Warehouse 2.5D ceiling tubes, closest walk-in return routing, glitch/stuck-ride fix, distinct walk-in/iris intersections, `6.2` labels, 2x grid scale, spread cabinets, crate/stencil overlap, bigger labels | #28269 | Wave 2B · `open` | — |
-| **A6** | Playable Bar cards, immutable DAG theme undo/history, Animal-Crossing Plant music editor -> inventory -> Jukebox + Iroh-signed managers group, cabinet GUI/Form/CLI previews & leaderboard/replay drawer | #28271 | Wave 2C · `open` | — |
-| **B1** | Blank `Coffee Brew Ratio`/`Race Pace` apps, Sokoban tile scaling/keyboard/touch D-pad, `Rain Diver`/`Comet Rally` Reset button, `Cave Copter`/`Gravity Slalom`/`Driftline`, 23 missing playhouse default sprites, hold-to-move/live-tick/gamepad, Checklist chrome/overflow | #28272 (ref #28037, #28019) | Wave 1D · `open` | — |
-| **B2** | `Vault` `[[` autocomplete & grammar bug, `Forums` chronological reply order, inline thread previews, nesting, cycle-safe cross-board anchors | #28273 | Wave 1D · `open` | — |
-| **C1** | Streamer mode, multiple nicknames/up-names, editable default avatar/name, per-app true-name visibility, obscured instance creation names | #28274 | Wave 2D · `open` | — |
-| **C2** | BM25 `scope=graph` filter (exclude external code/docs), `Pages` `[[` autocomplete & Atlas embeds | #28273 | Wave 2D · `open` | — |
-| **D1** | Pure-mocked impure replay transcript verification in `score-verifier.mjs`, versioned validator picker in `replay-viewer.mjs` | #28275 | Wave 3A · `open` | — |
-| **D2** | Unison-style 3-tier namespace stack (`quote-of-the-day`), `PROSEMIRROR_STEP_CONTRACT.md` sync, relay/DHT/Cloudflare upstream config (quarantine unsigned/invalid by default) | #28275 (ref #28005) | Wave 3B · `open` | — |
-| **D3** | Modern Android Launchpad: native `KeyEvent`/`MotionEvent` gamepad bridge, `OnBackPressedDispatcher` predictive back, edge-to-edge insets (`minSdk = 26`) | #28275, #28041 | Wave 3C · `open` | — |
-| **E1** | Fleet delivery workflow-lint cleanup & offline 9-suite verification audit; track hands-blocked `#28191` & CI-gated Drive PRs `#28154`/`#28159` | #28191, #28192-#28199, #28228 | Wave 3D · `open` | — |
+| **A1** | Super camera hard-clamping, Hotel/Warehouse isolation, floating fireplaces/outlet, NW seam, Reception wall, Backroom trash/chair spacing, chair facing | #28266 (ref #28237) | Wave 1A · `landed` | [#28281](https://github.com/developing-today/code/pull/28281) |
+| **A2** | Super defaults (#44), hide `Run` on `Stick edge`, soccer gate jump (`p.jump > 32`), tier-3 sprint/veer/stun, drag-to-follow, customizable gamepad, backrest sit guard | #28267 | Wave 1B · `landed` | [#28279](https://github.com/developing-today/code/pull/28279) |
+| **A3** | Backroom Pool rAF animation fix, aim raycast, overworld playback export, Computer caption/trash parity, Chess chair orientation + Flip-to-Checkers + history | #28268 | Wave 1C · `landed` | [#28278](https://github.com/developing-today/code/pull/28278) |
+| **A4** | Super `main.mjs`/`world.mjs` wiring: identity fix, Warehouse 2.5D Y-sort occlusion, seated Chess/CRT prompt, gate alarm/flash/lockout/pitch-black reload, auto-close doors/gates, stacked alcohol FX, directional chat channels | #28270, #28267, #28268 | Wave 2A · `landed` | [#28287](https://github.com/developing-today/code/pull/28287) |
+| **A5** | Warehouse 2.5D ceiling tubes, closest walk-in return routing, glitch/stuck-ride fix, distinct walk-in/iris intersections, `6.2` labels, 2x grid scale, spread cabinets, crate/stencil overlap, bigger labels + cross-file constant sync | #28269 | Wave 2B · `landed` | [#28284](https://github.com/developing-today/code/pull/28284) |
+| **A6** | Playable Bar cards, immutable DAG theme undo/history, Animal-Crossing Plant music editor -> inventory -> Jukebox + Iroh-signed managers group, cabinet GUI/Form/CLI previews & leaderboard/replay drawer | #28271 | Wave 2C · `landed` | [#28283](https://github.com/developing-today/code/pull/28283) |
+| **B1** | Blank `Coffee Brew Ratio`/`Race Pace` apps, Sokoban tile scaling/keyboard/touch D-pad, `Rain Diver`/`Comet Rally` Reset button, `Cave Copter`/`Gravity Slalom`/`Driftline`, 23 missing playhouse default sprites, hold-to-move/live-tick/gamepad, Checklist chrome/overflow | #28272 (ref #28037, #28019) | Wave 1D · `landed` | [#28280](https://github.com/developing-today/code/pull/28280) |
+| **B2** | `Vault` `[[` autocomplete & grammar bug, `Forums` chronological reply order, inline thread previews, nesting, cycle-safe cross-board anchors | #28273 | Wave 1D · `landed` | [#28280](https://github.com/developing-today/code/pull/28280) |
+| **C1** | Streamer mode, multiple nicknames/up-names, editable default avatar/name, per-app true-name visibility, obscured instance creation names (with self-contained `super/places.mjs` offline helpers) | #28274 | Wave 2D · `landed` | [#28285](https://github.com/developing-today/code/pull/28285) |
+| **C2** | BM25 `scope=graph` filter (exclude external code/docs), `Pages` `[[` autocomplete & Atlas embeds | #28273 | Wave 2D · `landed` | [#28285](https://github.com/developing-today/code/pull/28285) |
+| **D1** | Pure-mocked impure replay transcript verification in `score-verifier.mjs`, versioned validator picker & `refreshCacheMeter` fix in `replay-viewer.mjs` | #28275 | Wave 3A · `landed` | [#28288](https://github.com/developing-today/code/pull/28288) |
+| **D2** | Unison-style 3-tier namespace stack (`quote-of-the-day`), `PROSEMIRROR_STEP_CONTRACT.md` sync, relay/DHT/Cloudflare upstream config (quarantine unsigned/invalid by default) | #28275 (ref #28005) | Wave 3B · `landed` (Rust unit tests post-merge CI) | [#28290](https://github.com/developing-today/code/pull/28290) |
+| **D3** | Modern Android Launchpad: native `KeyEvent`/`MotionEvent` gamepad bridge, guarded API 33+ predictive back, edge-to-edge/cutout/IME insets (`minSdk = 26`) | #28275, #28041 | Wave 3C · `landed` | [#28289](https://github.com/developing-today/code/pull/28289) |
+| **E1** | Fleet delivery workflow-lint cleanup (`fleet-hosted-kv-nonprod.yml` SC2034/SC2155, `id-explorer-deploy.yml` `queue: max`) & 10/10 offline delivery suites verified | #28191, #28192-#28199, #28228 | Wave 3D · `landed` | [#28286](https://github.com/developing-today/code/pull/28286) |
 
 ---
 
-## Known External / Pre-Existing Holds
+## Known External / Pre-Existing Holds & Follow-Ups
 - **Hands-blocked**: `#28191` (repo missing `BWS_ACCESS_TOKEN` and `OP_SERVICE_ACCOUNT_TOKEN`).
 - **CI-gated Drive PRs**: `#28154` (4 Android `org.json` series, jar absent offline) and `#28159` (23 Roc series, `roc` binary absent offline).
-- **Open Fleet PR**: `#28228` (`fleet-delivery.yml` orchestrator workflow).
+- **Merged prior to Wave 3D**: `#28228` (`fleet-delivery.yml` orchestrator workflow).
+- **Follow-ups for full end-to-end depth**:
+  - Live device/browser QA across Chrome/Android WebView for Super phone/gamepad/audio/alarm feel and signed Android Launchpad APK verification (`#28041`).
+  - Full `id-store` & `id-cli` Rust unit test execution in nightly CI (`#28290` verified `cargo check -p id-store --lib` and `check-rust-module-reach.sh`).
+  - Standalone Pool app in `pkgs/id/apps/` and live `/try/graph/api` persistence wire-up for Chess/Checkers/Pool/Songs/Jukebox managers beyond room fixtures.
+  - Full production embedded `iroh-relay` server crate wiring inside `id serve` (policy/config landed in `discovery_wiring.rs`).
+  - `pkgs/id-explorer/test/player-browser.mjs:702` string update (`and the shared graph workspace`).
+  - Live deployment & public smoke check (`#27686`).
