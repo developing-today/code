@@ -490,9 +490,10 @@ test('CSS/HTML & threshold oracle • 200% zoom lifts #hint above #keys, resets 
   assert.doesNotMatch(css,/#recover\s*\{[^}]*position:\s*absolute/)
   assert.match(css,/#motion-note\s*\{[^}]*--motion-anchor:\s*bottom[^}]*top:\s*auto[^}]*bottom:\s*calc\(82px/)
   assert.match(css,/@media\s*\(max-width:\s*580px\)\s*\{[\s\S]*?#hud:has\(#recover:not\(\[hidden\]\)\)\s*~\s*#hint\s*\{[^}]*top:\s*calc\(116px/)
+  assert.match(css,/#hint\s*\{[^}]*--hint-anchor:\s*top/)
   // Desktop short landscape lifts #hint above #keys and anchors #motion-note to top; touch short landscape keeps bottom: 14px.
   const landBlock=css.match(/@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*520px\)\s*\{([\s\S]*?)\n\}/)?.[1]??''
-  assert.match(landBlock,/#hint[\s\S]*?top:\s*auto[\s\S]*?bottom:\s*calc\(64px/)
+  assert.match(landBlock,/#hint[\s\S]*?--hint-anchor:\s*bottom[\s\S]*?top:\s*auto[\s\S]*?bottom:\s*calc\(64px/)
   assert.match(landBlock,/#motion-note[\s\S]*?--motion-anchor:\s*top[\s\S]*?bottom:\s*auto/)
   assert.match(css,/@media\s*\(max-width:\s*580px\)\s*and\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*520px\)\s*\{[\s\S]*?#hud:has\(#recover:not\(\[hidden\]\)\)\s*~\s*#motion-note\s*\{[^}]*top:\s*calc\(116px/)
   assert.match(css,/@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*520px\)\s*and\s*\(hover:\s*none\)\s*and\s*\(pointer:\s*coarse\)\s*\{[\s\S]*?bottom:\s*calc\(14px/)

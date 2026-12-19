@@ -131,6 +131,7 @@ small {
   text-align: center;
 }
 #hint {
+  --hint-anchor: top;
   top: calc(75px + env(safe-area-inset-top));
   background: #161124e8;
   color: #fff4d6;
@@ -395,6 +396,7 @@ iframe {
 @media (orientation: landscape) and (max-height: 520px) {
   #hint,
   #hud:has(#recover:not([hidden])) ~ #hint {
+    --hint-anchor: bottom;
     top: auto;
     bottom: calc(64px + env(safe-area-inset-bottom));
     max-width: calc(100vw - 24px);

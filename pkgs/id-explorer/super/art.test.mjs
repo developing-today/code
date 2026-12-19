@@ -223,6 +223,9 @@ test('FrameScheduler oracle (#27766, S3.17) • 60->30->60Hz with 0ms recovery, 
     assert.equal(step.effectiveHz,60)
     assert.ok(Math.abs(step.simDtSec-1/60)<1e-12)
   }
+  const capped=createFrameScheduler({drawHz:30,fallbackDrawHz:120})
+  for(let i=1;i<=3;i++)capped.step(100+i*40,25,true)
+  assert.equal(capped.getState().effectiveHz,30,'fallbackDrawHz must never exceed drawHz on slow frames')
 })
 
 test('Camera & shroud oracle (S11.1, S11.10) • edge-pins Backroom, snaps on reduced motion, shrouds Hall/Den viewers & preserves Hall/Den remote labels',()=>{
@@ -292,6 +295,52 @@ test('HUD insets, chat timestamps, reduced-motion badge & Warehouse ball gate or
   })
   assert.equal(insets.top,179)
   assert.equal(insets.bottom,12)
+  // Bottom-anchored #hint in short landscape (touch 844x390 & desktop 640x360) must not poison top inset.
+  const touchLand=computeDomInsets({
+    hudRect:{bottom:56},hintRect:{top:349,bottom:376},hintAnchor:'bottom',
+    motionRect:{top:68,bottom:93,height:25},motionAnchor:'top',
+    footRect:{top:256,height:116},viewportH:390,
+  })
+  assert.equal(touchLand.top,93)
+  assert.equal(touchLand.bottom,134)
+  const touchZ=Math.min(1.56,Math.max(0.88,Math.min(844/660,390/530)))
+  const touchLv=computeLabelView(0,0,844/touchZ,390/touchZ,touchZ,touchLand)
+  assert.ok((touchLv.bottom-touchLv.top)*touchZ>100,'844x390 touch usable label height must stay healthy')
+  const deskLand=computeDomInsets({
+    hudRect:{bottom:56},hintRect:{top:269,bottom:296,height:27},hintAnchor:' bottom ',
+    motionRect:{top:68,bottom:93,height:25},motionAnchor:'top',
+    keysRect:{top:322,height:28},viewportH:360,
+  })
+  assert.equal(deskLand.top,93)
+  assert.equal(deskLand.bottom,91)
+  const deskZ=Math.min(1.56,Math.max(0.88,Math.min(640/660,360/530)))
+  const deskLv=computeLabelView(0,0,640/deskZ,360/deskZ,deskZ,deskLand)
+  assert.ok((deskLv.bottom-deskLv.top)*deskZ>100,'640x360 desktop usable label height must stay healthy')
+  // Explicit hintAnchor:'top' overrides vh/2 fallback; omitted hintAnchor falls back to vh/2; hintStyle is read; hidden zero-height hint ignored.
+  assert.deepEqual(
+    computeDomInsets({hudRect:{bottom:56},hintRect:{top:120,bottom:180,height:60},hintAnchor:'top',viewportH:320}),
+    {top:180,bottom:12,left:6,right:6},
+  )
+  assert.deepEqual(
+    computeDomInsets({hudRect:{bottom:56},hintRect:{top:75,bottom:102,height:27},viewportH:720}),
+    {top:102,bottom:12,left:6,right:6},
+  )
+  assert.deepEqual(
+    computeDomInsets({hudRect:{bottom:56},hintRect:{top:349,bottom:376,height:27},viewportH:390}),
+    {top:56,bottom:41,left:6,right:6},
+  )
+  assert.deepEqual(
+    computeDomInsets({hudRect:{bottom:56},hintRect:{top:349,bottom:376},hintAnchor:'   ',hintStyle:{getPropertyValue:k=>k==='--hint-anchor'?' bottom ':''},viewportH:390}),
+    {top:56,bottom:41,left:6,right:6},
+  )
+  assert.deepEqual(
+    computeDomInsets({hudRect:{bottom:56},hintRect:{top:349,bottom:376,height:0},hintAnchor:'top',viewportH:390}),
+    {top:56,bottom:12,left:6,right:6},
+  )
+  assert.deepEqual(
+    computeDomInsets({hudRect:{bottom:56},hintRect:{top:0,bottom:0},hintAnchor:'top',viewportH:390}),
+    {top:56,bottom:12,left:6,right:6},
+  )
   // bindPointerControl treats missing el.contains as outside on pointerup and exposes isActive().
   const listeners=new Map()
   const el={addEventListener:(k,fn)=>listeners.set(k,fn)}
@@ -309,4 +358,5 @@ test('HUD insets, chat timestamps, reduced-motion badge & Warehouse ball gate or
   const mainSrc=readFileSync(new URL('./main.mjs',import.meta.url),'utf8')
   assert.match(mainSrc,/\n\s*atmo\.draw\(\.\.\.scene\)/)
   assert.match(mainSrc,/if\(y\+h\/2>=220\)atmo\.effects\(\.\.\.scene\)/)
+  assert.match(mainSrc,/p\.hue\?\?'',p\.palette\?\?''/)
 })

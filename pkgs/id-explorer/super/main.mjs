@@ -251,7 +251,7 @@ export function bindPointerControl(el, { onStart, onMove, onEnd } = {}) {
 export function createFrameScheduler(opts = {}) {
   const simHz = Number.isFinite(opts.simHz) && opts.simHz > 0 ? opts.simHz : 60
   const drawHz = Number.isFinite(opts.drawHz) && opts.drawHz > 0 ? opts.drawHz : 60
-  const fallbackDrawHz = Number.isFinite(opts.fallbackDrawHz) && opts.fallbackDrawHz > 0 ? opts.fallbackDrawHz : Math.min(30, drawHz)
+  const fallbackDrawHz = Number.isFinite(opts.fallbackDrawHz) && opts.fallbackDrawHz > 0 ? Math.min(drawHz, opts.fallbackDrawHz) : Math.min(30, drawHz)
   const slowFrameMs = opts.slowFrameMs ?? 18
   const slowStreakThreshold = opts.slowStreakThreshold ?? 3
   const fastRecoverThreshold = opts.fastRecoverThreshold ?? 12
@@ -497,14 +497,30 @@ export function matchPendingSubmit(queue, text, now, ttlMs = 30000) {
   return queue.splice(idx, 1)[0]
 }
 
-export function computeDomInsets({ hudRect, hintRect, motionRect, motionAnchor, motionStyle, footRect, keysRect, viewportH = 0 } = {}) {
+export function computeDomInsets({ hudRect, hintRect, hintAnchor, hintStyle, motionRect, motionAnchor, motionStyle, footRect, keysRect, viewportH = 0 } = {}) {
   const vh = Number.isFinite(viewportH) && viewportH > 0 ? viewportH : 0
-  let top = Math.max(hudRect?.bottom ?? 0, hintRect?.bottom ?? 0, 12)
+  let top = Math.max(hudRect?.bottom ?? 0, 12)
   let bottom = Math.max(
     footRect?.height && vh ? vh - footRect.top : 0,
     keysRect?.height && vh ? vh - keysRect.top : 0,
     12,
   )
+  const hintVisible = Boolean(
+    hintRect && (
+      Number.isFinite(hintRect.height) ? hintRect.height > 0
+        : Number.isFinite(hintRect.top) && Number.isFinite(hintRect.bottom) ? hintRect.bottom > hintRect.top
+        : Number.isFinite(hintRect.bottom) && hintRect.bottom > 0
+    ),
+  )
+  if (hintVisible) {
+    const anchor = (String(hintAnchor ?? '').trim() || String(hintStyle?.getPropertyValue?.('--hint-anchor') ?? '').trim()).toLowerCase()
+    const isTop = anchor === 'top' || (anchor !== 'bottom' && Number.isFinite(hintRect.bottom) && hintRect.bottom <= vh / 2)
+    if (isTop) {
+      if (Number.isFinite(hintRect.bottom)) top = Math.max(top, hintRect.bottom)
+    } else if (vh && Number.isFinite(hintRect.top)) {
+      bottom = Math.max(bottom, vh - hintRect.top)
+    }
+  }
   if (motionRect?.height) {
     const anchor = (motionAnchor ?? motionStyle?.getPropertyValue?.('--motion-anchor') ?? '').trim()
     if (anchor === 'top') top = Math.max(top, motionRect.bottom)
@@ -911,7 +927,7 @@ if (HAS_DOM) {
     }
     stickControl=bindPointerControl(stick,{onStart:applyStick,onMove:applyStick,onEnd:()=>{resetStick();wake()}})
     canvas.onpointerdown=e=>{
-      if(e?.pointerType==='mouse'&&e.button!==undefined&&e.button>0)return
+      if(e?.pointerType==='mouse'&&e.button!==undefined&&e.button!==0)return
       if(!compose.hidden||tube.riding())return
       const r=canvas.getBoundingClientRect()
       const pos=screenToWorld(e.clientX,e.clientY,cam,zoom,{
@@ -935,7 +951,9 @@ if (HAS_DOM) {
   function domInsets(){
     const hudRect=$('hud')?.getBoundingClientRect?.()
     const hintEl=$('hint')
-    const hintRect=hintEl&&hintEl.textContent?hintEl.getBoundingClientRect?.():null
+    const hintStyle=hintEl&&globalThis.getComputedStyle?getComputedStyle(hintEl):null
+    const hintRect=hintEl&&hintEl.textContent&&hintStyle?.display!=='none'?hintEl.getBoundingClientRect?.():null
+    const hintAnchor=hintStyle?.getPropertyValue?.('--hint-anchor')
     const motionEl=$('motion-note')
     const motionRect=motionEl&&!motionEl.hidden&&motionEl.textContent?motionEl.getBoundingClientRect?.():null
     const footEl=document.querySelector('footer')
@@ -945,7 +963,7 @@ if (HAS_DOM) {
     const keysStyle=keysEl&&globalThis.getComputedStyle?getComputedStyle(keysEl):null
     const keysRect=keysEl&&keysStyle?.display!=='none'?keysEl.getBoundingClientRect?.():null
     const motionStyle=motionEl&&globalThis.getComputedStyle?getComputedStyle(motionEl):null
-    return computeDomInsets({hudRect,hintRect,motionRect,motionStyle,footRect,keysRect,viewportH:innerHeight})
+    return computeDomInsets({hudRect,hintRect,hintAnchor,motionRect,motionStyle,footRect,keysRect,viewportH:innerHeight})
   }
   function visualSignature(now){
     const online=api.online()
@@ -969,7 +987,7 @@ if (HAS_DOM) {
       parts.push(
         p.id,Math.round(p.x),Math.round(p.y),Math.round(p.jump||0),
         p.emote||'',p.game||'',p.ride?1:0,resolveSyncState(p,online),
-        p.face??'',p.name??'',p.color??'',p.scaleClass??'',Math.round((p.drunk||0)*100),p.avatar??'',
+        p.face??'',p.name??'',p.color??'',p.scaleClass??'',Math.round((p.drunk||0)*100),p.avatar??'',p.hue??'',p.palette??'',
       )
     }
     for(const id of bubbleSpeakers){
