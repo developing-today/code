@@ -104,6 +104,10 @@ cp reach/{app,sprint,world,mesh,iroh,protocol,sea,rescue,rescue-sprites,rescue-w
 node stage-iroh.mjs "$dest"
 node portable.mjs "$dest"
 node haven/portable.mjs "$dest"
+# Archive the exact hybrid JS simulation alongside the Aurora Reach guest.
+cp reach/wake-worker.mjs "$dest/reach/"
+node_modules/.bin/esbuild "$dest/reach/wake-worker.mjs" --bundle --format=esm --outfile="$stage/wake-validator.mjs"
+mv "$stage/wake-validator.mjs" "$dest/reach/wake-worker.mjs"
 node test/catalog-runtime.mjs "$dest"
 # Publish only the allowlisted files, and only after all builds succeed.
 rm -rf -- built/try

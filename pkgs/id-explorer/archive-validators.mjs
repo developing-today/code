@@ -29,6 +29,7 @@ export function collect(revision, read = name => readFileSync("built/try/" + nam
   for (const [name, path] of Object.entries({
     runtime: "player/runtime", engine: "player/live-session", rally: "super/rally",
     services: "player/club/app-services", worker: "player/replay-worker",
+    wakeWorker: "reach/wake-worker",
   })) {
     try { descriptor[name + "Sha256"] = add(path + ".mjs", "mjs"); }
     catch (e) {

@@ -1,13 +1,14 @@
 export const validatorsPath = "/try/validators/v1/";
 export async function validatorResponse(request, bucket) {
   const path = new URL(request.url).pathname.slice(validatorsPath.length);
-  const worker = /^release\/([a-f0-9]{40})\/player\/replay-worker\.mjs$/.exec(path);
+  const worker = /^release\/([a-f0-9]{40})\/(player\/replay-worker|reach\/wake-worker)\.mjs$/.exec(path);
   if (worker) {
     if (!["GET", "HEAD"].includes(request.method)) return new Response(null, { status: 405 });
     const get = name => validatorResponse(new Request(new URL(validatorsPath + name, request.url)), bucket);
     const release = await get("release/" + worker[1] + ".json");
     if (!release.ok) return release;
-    const { workerSha256 } = await release.json();
+    const manifest = await release.json();
+    const workerSha256 = worker[2] === "reach/wake-worker" ? manifest.wakeWorkerSha256 : manifest.workerSha256;
     if (!/^[0-9a-f]{64}$/.test(workerSha256)) return new Response(null, { status: 404 });
     // Only this first-party, self-contained release entry point is executable.
     // No script from the replication namespace can become a Worker.
