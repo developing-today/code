@@ -68,7 +68,7 @@ test('S12 grid oracle • each district has 15 matching host and browser arrival
       }
       irises++
       if(tube)entries++
-      assert.equal(iris.label,x+'.'+y)
+      assert.equal(iris.label,x+'. '+y+'.')
       assert.ok(Math.hypot(host.x-iris.x,host.y-iris.y)<.001)
       assert.ok(objects.every(o=>!o.solid||gap(iris,o)>20))
       assert.equal(objects.filter(o=>o.game).length,24)
@@ -322,7 +322,7 @@ test('ORA-WH-SPARSE • 200 seeded cells preserve determinism, obstacle clearanc
     assert.equal(!!tube,x%4===0&&y%4===0)
     assert.equal(!!iris,!(x%4===3&&y%4===3))
     if(iris){
-      assert.equal(iris.label,x+'.'+y)
+      assert.equal(iris.label,x+'. '+y+'.')
       for(const o of first) if(o.solid) assert.ok(gap(iris,o)>=20)
     }
     for(const o of first) if(o.solid) assert.ok(Math.abs(o.x-pos.x)-o.w/2>=80)

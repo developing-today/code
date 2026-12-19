@@ -488,20 +488,6 @@ export function renderVault(surface,app,input,preserve=false,scope="local") {
     if (current && !s.query && (stored || s.drafts.has(key))) labelItem(current,key,draft);
     else browse();
   }
-  function ensureWikilinkStyle() {
-    if (typeof document === "undefined" || document.getElementById("vault-wikilink-style")) return;
-    const style = document.createElement("style");
-    style.id = "vault-wikilink-style";
-    style.textContent = `
-      .vault-ac { display: grid; gap: 2px; margin-top: 4px; padding: 4px; border: 1px solid #49476c; border-radius: 10px; background: #101927; max-height: 12rem; overflow: auto; }
-      .vault-ac[hidden] { display: none; }
-      .vault-ac button { display: flex; justify-content: space-between; align-items: center; gap: 8px; text-align: left; width: 100%; min-height: 40px; padding: 6px 10px; background: transparent; border-color: transparent; color: #edf4ff; font-size: 14px; }
-      .vault-ac button[aria-selected="true"], .vault-ac button:hover { background: #332f56; border-color: #968ace; }
-      .vault-ac small { color: #b4c1d6; flex: none; font-size: 12px; }
-    `;
-    document.head?.append(style);
-  }
-  ensureWikilinkStyle();
   const acBox = element("div", "vault-ac");
   acBox.setAttribute("role", "listbox");
   acBox.setAttribute("aria-label", "Link suggestions");

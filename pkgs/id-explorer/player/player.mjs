@@ -94,76 +94,6 @@ const isTouchUI = () => {
   } catch { return false; }
 };
 let holdMode = getHoldMode();
-function ensureMobileStyles() {
-  if (typeof document === "undefined" || document.getElementById("player-mobile-fixes")) return;
-  const style = document.createElement("style");
-  style.id = "player-mobile-fixes";
-  style.textContent = `
-    #surface .plain-pre.illustrated {
-      width: 100%;
-      max-width: 100%;
-      box-sizing: border-box;
-      white-space: pre-wrap;
-      overflow-wrap: anywhere;
-      text-align: center;
-    }
-    #surface .plain-pre.illustrated .midway-scene {
-      display: block;
-      width: 100%;
-      max-width: 480px;
-      height: auto;
-      margin: 0.5rem auto;
-      object-fit: contain;
-    }
-    #surface .grid-footer, #surface .grid-heading {
-      display: block;
-      white-space: pre-wrap;
-      overflow-wrap: anywhere;
-      max-width: 100%;
-    }
-    #surface.wrap-lines .plain-pre {
-      white-space: pre-wrap;
-      width: 100%;
-      max-width: 100%;
-      overflow-wrap: anywhere;
-    }
-    body[data-utility="1"] :is(#audio-toggle, #audio-settings, #restart, #session-tabs, #replay-panel, #line) {
-      display: none !important;
-    }
-    body[data-non-game-utility="1"] :is(#audio-toggle, #audio-settings, #session-tabs, #replay-panel) {
-      display: none !important;
-    }
-    body[data-own-header="1"][data-cabinet="play"] header #title,
-    body[data-own-header="1"][data-embed="cabinet"] header #title {
-      display: none;
-    }
-    #keys button[data-emphasis="retry"] {
-      border-color: var(--accent, #80f1c6);
-      background: var(--accent, #80f1c6);
-      color: #09271e;
-    }
-    #hold-mode-toggle {
-      justify-self: start;
-      min-height: 36px;
-      font-size: 0.82rem;
-      padding: 4px 10px;
-    }
-    @media (max-width: 600px) {
-      #surface .sem-document, #surface .sem-page {
-        max-width: 100%;
-        min-width: 0;
-        overflow-wrap: anywhere;
-      }
-      #line {
-        flex-wrap: nowrap;
-      }
-      #command {
-        min-width: 0;
-      }
-    }
-  `;
-  document.head?.append(style);
-}
 function syncRetryEmphasis() {
   const btn = keyPad?.querySelector?.('[data-key="reset"], [data-key="restart"]');
   if (!btn || !app) return;
@@ -2146,7 +2076,6 @@ async function start() {
   }
   meta = catalog.find(entry=>entry.id === id);
   if (!meta) throw new Error("Unknown app.");
-  ensureMobileStyles();
   if ($("command")) {
     $("command").setAttribute("autocapitalize", "off");
     $("command").setAttribute("autocorrect", "off");

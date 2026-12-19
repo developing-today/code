@@ -6,7 +6,7 @@ const W = WAREHOUSE_W, H = WAREHOUSE_H, HALF_W = WAREHOUSE_HALF_W, HALF_H = WARE
 const BANK = 24, MAX = 2 ** 31 - 1, LEG_SEC = 5.1, LEG_MS = LEG_SEC * 1000
 const MAP_SCALE = 0.15
 const key = ({x,y}) => x + ',' + y
-export const dot = ({x,y}) => x + '.' + y
+export const dot = ({x,y}) => x + '. ' + y + '.'
 const dist = (a,b) => Math.hypot(a.x-b.x,a.y-b.y)
 const clamp = t => Math.min(1,Math.max(0,t))
 const smooth = t => clamp(t)**2 * (3-2*clamp(t))
