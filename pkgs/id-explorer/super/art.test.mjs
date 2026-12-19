@@ -360,6 +360,7 @@ test('HUD insets, chat timestamps, reduced-motion badge & Warehouse ball gate or
   assert.match(mainSrc,/if\(y\+h\/2>=220\)atmo\.effects\(\.\.\.scene\)/)
   assert.match(mainSrc,/p\.hue\?\?'',p\.palette\?\?''/)
   assert.match(mainSrc,/player\.color\?\?'',player\.hue\?\?'',player\.palette\?\?''/)
+  assert.match(mainSrc,/sprites=art\(api,wake\)/)
 })
 
 test('faceImage onload wake oracle • falls back while decoding, wakes once on load (2nd arg & api.wake), ignores duplicate/stale/evicted/replaced & load/error races',t=>{
@@ -434,20 +435,120 @@ test('faceImage onload wake oracle • falls back while decoding, wakes once on 
   avatar(make().c,{id:'u-evict',hue:10,palette:'soft',x:0,y:0})
   const recreated=images[beforeRecreate]
   assert.notEqual(recreated,evicted)
+  // Stale evicted onerror (detached entry) must not wake or clobber replacement or schedule a retry.
+  const beforeEvictErr=images.length
+  evicted.onerror()
+  clock+=2000
+  avatar(make().c,{id:'u-evict',hue:10,palette:'soft',x:0,y:0})
+  assert.equal(images.length,beforeEvictErr,'evicted Image onerror must not trigger retry on replacement')
+  assert.equal(wakes,2,'evicted Image onerror must not wake scheduler')
   evicted.onload()
   assert.equal(wakes,2,'old same-key Image onload must not wake scheduler')
   recreated.complete=true;recreated.naturalWidth=96
   recreated.onload()
   assert.equal(wakes,3,'new active same-key Image onload must wake scheduler once')
 
-  // 4) Backward-compatible 1-arg api.wake fallback.
-  let apiWakes=0
+  // 4) Backward-compatible 1-arg api.wake fallback preserving `this` binding (and non-function 2nd arg).
+  const compatApi={player:{id:'me'},profiles,online:()=>true,woken:0,wake(){this.woken++}}
   const before=images.length
-  const compat=art({player:{id:'me'},profiles,online:()=>true,wake:()=>{apiWakes++}})
+  const compat=art(compatApi)
   compat.avatar(make().c,{id:'u-compat',hue:90,palette:'bold',x:0,y:0})
   const compatImg=images[before]
   compatImg.complete=true;compatImg.naturalWidth=96
+  assert.doesNotThrow(()=>compatImg.onload())
   compatImg.onload()
-  compatImg.onload()
-  assert.equal(apiWakes,1,'1-arg art({wake}) must wake once on head.onload')
+  assert.equal(compatApi.woken,1,'1-arg art({wake}) must preserve this and wake once on head.onload')
+  const compatNonFnApi={player:{id:'me'},profiles,online:()=>true,woken:0,wake(){this.woken++}}
+  const beforeNonFn=images.length
+  const compatNonFn=art(compatNonFnApi,'not-a-fn')
+  compatNonFn.avatar(make().c,{id:'u-compat-2',hue:90,palette:'bold',x:0,y:0})
+  const compatNonFnImg=images[beforeNonFn]
+  compatNonFnImg.complete=true;compatNonFnImg.naturalWidth=96
+  assert.doesNotThrow(()=>compatNonFnImg.onload())
+  assert.equal(compatNonFnApi.woken,1,'non-function 2nd arg must fall back to this-bound api.wake()')
+
+  // 5) Retrying an existing non-oldest key at capacity 192 must NOT evict unrelated live entry k0.
+  const capWakes=[]
+  const capArt=art({player:{id:'me'},profiles,online:()=>true},()=>capWakes.push(1))
+  const capStart=images.length
+  for(let i=0;i<192;i++) capArt.avatar(make().c,{id:'k'+i,x:0,y:0})
+  const k0Img=images[capStart]
+  const k50Old=images[capStart+50]
+  k50Old.onerror()
+  clock+=1500
+  const beforeK50Retry=images.length
+  capArt.avatar(make().c,{id:'k50',x:0,y:0})
+  assert.equal(images.length,beforeK50Retry+1,'k50 must retry after onerror + cooldown')
+  const k50New=images[beforeK50Retry]
+  const drawnBeforeK0=drawn
+  k0Img.complete=true;k0Img.naturalWidth=96
+  capArt.avatar(make().c,{id:'k0',x:0,y:0})
+  assert.equal(images.length,beforeK50Retry+1,'retrying k50 at capacity 192 must NOT evict k0')
+  assert.equal(drawn,drawnBeforeK0+1,'k0 original cached Image instance must remain intact')
+  k0Img.onload()
+  assert.equal(capWakes.length,1,'surviving k0 Image onload must still wake')
+  k50Old.complete=true;k50Old.naturalWidth=96
+  k50Old.onload()
+  k50Old.onerror()
+  assert.equal(capWakes.length,1,'replaced k50 old Image must not wake or clobber replacement')
+  k50New.complete=true;k50New.naturalWidth=96
+  k50New.onload()
+  assert.equal(capWakes.length,2,'active retried k50 Image onload must wake once')
+})
+
+test('live api.skin & overrides oracle • avatar() and cabinet() read mutated, replaced, cleared, and late-assigned api.skin dynamically',()=>{
+  const paintColors=(draw)=>{
+    const rec=recorder()
+    draw(rec.c)
+    rec.balanced()
+    return rec.paints
+  }
+  const hasAll=(paints,colors)=>colors.every(c=>paints.includes(c))
+  const api={
+    player:{id:'me'},
+    people:()=>[],
+    online:()=>true,
+    skin:{neon:['#111111','#121212'],overrides:{coat:'#aa0001',trim:'#aa0002',skinTint:'#aa0003',ink:'#aa0004'}},
+  }
+  const {avatar,cabinet}=art(api)
+  const drawMe=()=>paintColors(c=>avatar(c,{id:'me',x:0,y:0}))
+  const drawCab=()=>paintColors(c=>cabinet(c,{x:0,y:0,game:{id:'g1',title:'Test'},facing:'south'}))
+
+  assert.ok(hasAll(drawMe(),['#aa0001','#aa0002','#aa0003','#aa0004']))
+  assert.ok(drawCab().some(c=>c==='#111111'||c==='#121212'))
+
+  // In-place api.skin.overrides mutation (same cached avatar key).
+  api.skin.overrides.coat='#bb0001'
+  api.skin.overrides.trim='#bb0002'
+  api.skin.overrides.skinTint='#bb0003'
+  api.skin.overrides.ink='#bb0004'
+  assert.ok(hasAll(drawMe(),['#bb0001','#bb0002','#bb0003','#bb0004']))
+
+  // Replaced api.skin.overrides object.
+  api.skin.overrides={coat:'#cc0001',trim:'#cc0002',skinTint:'#cc0003',ink:'#cc0004'}
+  assert.ok(hasAll(drawMe(),['#cc0001','#cc0002','#cc0003','#cc0004']))
+
+  // Replaced api.skin.neon array reflected in cabinet().
+  api.skin.neon=['#33aa11','#33aa22']
+  assert.ok(drawCab().some(c=>c==='#33aa11'||c==='#33aa22'))
+
+  // Replaced api.skin object completely (both avatar() overrides and cabinet() neon).
+  api.skin={neon:['#44bb11','#44bb22'],overrides:{coat:'#dd0001',trim:'#dd0002',skinTint:'#dd0003',ink:'#dd0004'}}
+  assert.ok(hasAll(drawMe(),['#dd0001','#dd0002','#dd0003','#dd0004']))
+  assert.ok(drawCab().some(c=>c==='#44bb11'||c==='#44bb22'))
+
+  // Clearing overrides falls back to live neon (not stale cached sprite.primary/trim).
+  api.skin={neon:['#55cc11','#55cc22']}
+  const cleared=drawMe()
+  assert.ok(!cleared.includes('#dd0001')&&!cleared.includes('#dd0002')&&!cleared.includes('#dd0003'))
+  assert.ok(cleared.some(c=>c==='#55cc11'||c==='#55cc22'))
+
+  // Late api.skin assignment when initially omitted at art(api) construction.
+  const lateApi={player:{id:'late'},people:()=>[],online:()=>true}
+  const late=art(lateApi)
+  const beforeLate=paintColors(c=>late.avatar(c,{id:'late',x:0,y:0}))
+  assert.ok(!beforeLate.includes('#ee0001'))
+  lateApi.skin={neon:['#66dd11','#66dd22'],overrides:{coat:'#ee0001',trim:'#ee0002',skinTint:'#ee0003',ink:'#ee0004'}}
+  assert.ok(hasAll(paintColors(c=>late.avatar(c,{id:'late',x:0,y:0})),['#ee0001','#ee0002','#ee0003','#ee0004']))
+  assert.ok(paintColors(c=>late.cabinet(c,{x:0,y:0,game:{id:'g2',title:'Late'},facing:'south'})).some(c=>c==='#66dd11'||c==='#66dd22'))
 })

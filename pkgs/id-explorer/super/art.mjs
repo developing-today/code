@@ -89,12 +89,19 @@ function fallback(c,n,primary,trim,t,outline=ink) {
 }
 
 export function art(api,onReady) {
-  const neon=api.skin?.neon?.length?api.skin.neon:defaultNeon
-  const overrides=api.skin?.overrides&&typeof api.skin.overrides==='object'?api.skin.overrides:{}
-  const coatOverride=typeof overrides.coat==='string'&&overrides.coat?overrides.coat:null
-  const trimOverride=typeof overrides.trim==='string'&&overrides.trim?overrides.trim:null
-  const skinTint=typeof overrides.skinTint==='string'&&overrides.skinTint?overrides.skinTint:null
-  const inkTone=typeof overrides.ink==='string'&&overrides.ink?overrides.ink:ink
+  const skinState=()=>{
+    const skin=api?.skin
+    const neon=skin?.neon?.length?skin.neon:defaultNeon
+    const overrides=skin?.overrides&&typeof skin.overrides==='object'?skin.overrides:{}
+    return {
+      neon,
+      overrides,
+      coatOverride:typeof overrides.coat==='string'&&overrides.coat?overrides.coat:null,
+      trimOverride:typeof overrides.trim==='string'&&overrides.trim?overrides.trim:null,
+      skinTint:typeof overrides.skinTint==='string'&&overrides.skinTint?overrides.skinTint:null,
+      inkTone:typeof overrides.ink==='string'&&overrides.ink?overrides.ink:ink,
+    }
+  }
   const media=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')
   const reduced=()=>!!(api.stage?.()?.still||media?.matches)
   const portraits=new Map(),motion=poseClock()
@@ -103,6 +110,7 @@ export function art(api,onReady) {
     import('../community/portraits.mjs').then(module=>{profiles=module}).catch(()=>{})
   }
   function avatar(c,p) {
+    const {neon,coatOverride,trimOverride,skinTint,inkTone}=skinState()
     const id=p.id||p.name||'guest', variant=typeof p.avatar==='string'?p.avatar:'', key=[id,variant,p.hue,p.palette,p.color].join('|')
     const now=Date.now()
     let sprite=portraits.get(key)
@@ -118,7 +126,7 @@ export function art(api,onReady) {
       const nextRetries=failed?retries+1:retries
       const ready=!!head || (!failed && !!profiles) || nextRetries>=5
       sprite={head,n,primary,trim,ready,retries:nextRetries,nextRetryAt:failed?now+1000:0}
-      if(portraits.size>=192) portraits.delete(portraits.keys().next().value)
+      if(!portraits.has(key) && portraits.size>=192) portraits.delete(portraits.keys().next().value)
       portraits.set(key,sprite)
       if(head && typeof head==='object' && ('onerror' in head || 'onload' in head)) {
         const ref=sprite
@@ -134,15 +142,15 @@ export function art(api,onReady) {
         if('onload' in head) head.onload=()=>{
           if(settled || ref.head!==head || portraits.get(key)!==ref) return
           settled=true
-          const notify=typeof onReady==='function'?onReady:api?.wake
-          if(typeof notify==='function') notify()
+          if(typeof onReady==='function') onReady()
+          else if(typeof api?.wake==='function') api.wake()
         }
       }
     }
     const {head,n}=sprite
     const syncState=p.syncState??'live', isStale=syncState!=='live'
-    const primary=isStale?'#7f828d':(coatOverride&&!p.color?coatOverride:sprite.primary)
-    const trim=isStale?'#b2b5be':(trimOverride||sprite.trim)
+    const primary=isStale?'#7f828d':(p.color||coatOverride||neon[n%neon.length])
+    const trim=isStale?'#b2b5be':(trimOverride||neon[(n>>>8)%neon.length])
     const online=typeof api.online==='function'?api.online():true
     const still=reduced() || (p.id!==api.player?.id && (!online || isStale))
     const ms=still?1200:now+n%1321
@@ -251,6 +259,7 @@ export function art(api,onReady) {
     }
     const live=active.has(id)
     const t=reduced()?0:Math.floor(now/110)+n%36
+    const {neon}=skinState()
     const color=neon[n%neon.length], accent=neon[((n>>>12)+1)%neon.length]
     const back=o.facing==='north'
     c.save()
