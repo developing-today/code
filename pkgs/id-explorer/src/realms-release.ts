@@ -7,6 +7,7 @@ import compiled from "../built/try/realms/realm.wasm";
 
 import { runServices } from "./run-evidence.mjs";
 import catalog from "../built/try/player/catalog.json";
+import wake from "../built/try/player/apps/aurora-reach-web.wasm";
 import core0 from "../built/try/player/apps/asteroids-web.wasm";
 import core1 from "../built/try/player/apps/space-invaders-web.wasm";
 import core2 from "../built/try/player/apps/trio-drop-web.wasm";
@@ -39,6 +40,13 @@ function withVerification(state: DurableObjectState, env: ConstructorParameters<
     ...env,
     RUN_SERVICES: runServices(state.storage, env.PACKAGES, env.RUN_ISSUER_ORIGIN),
     RUN_VALIDATORS: validators,
+    // Aurora Reach hosts several games. Wake Rush has its own controls and
+    // rules, so do not register this guest as a generic transcript validator.
+    WAKE_VALIDATOR: {
+      module: wake,
+      buildSha256: catalog.find((entry) => entry.id === "aurora-reach")?.wasmSha256,
+      revision: env.VERSION,
+    },
   };
 }
 
