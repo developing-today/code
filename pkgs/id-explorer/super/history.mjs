@@ -19,6 +19,17 @@ export function sample(type, data, player, seq, at, online) {
     if (Number.isFinite(v)) e[k] = v
   }
   if (e.type === 'chat') return e
+  if(e.type==='settings'){
+    for(const k of ['fullScreen','tapWalk','leftHanded'])if(typeof data[k]==='boolean')e[k]=data[k]
+    if([.8,1,1.25].includes(data.cameraZoom))e.cameraZoom=data.cameraZoom
+    if(['compact','normal','large'].includes(data.controlSize))e.controlSize=data.controlSize
+    if(['hold','toggle','edge'].includes(data.runMode))e.runMode=data.runMode
+    if(['auto','off','on'].includes(data.showPad))e.showPad=data.showPad
+  }
+  if(e.type==='pose'&&data.emote==='sit'&&Number.isFinite(data.seat?.x)&&Number.isFinite(data.seat?.y)){
+    e.seatX=data.seat.x
+    e.seatY=data.seat.y
+  }
   if(e.type==='input' && ['down','up'].includes(data.phase) && ['w','a','s','d','x',' ','shift','enter','escape'].includes(data.key))
     e.control=data.key===' '?'space':data.key
   if(e.type==='settings' && ['audio','reducedMotion','hide'].includes(data.key) && typeof data.value==='boolean') {

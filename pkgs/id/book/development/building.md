@@ -103,6 +103,16 @@ this does not run Cargo. For a renderer parser or validation change, send the
 `render` selector to Fleet as described in the
 [Fleet build and test runbook](../../../fleet/doc/agents/remote-build-and-test.md).
 The renderer smoke does not exercise a live browser or desktop widget.
+For a terminal shell contract change, dispatch the `tui` selector on the
+pushed ref. It checks the recorded capability statement against the embedded
+statement and shared frame contract, not a running terminal or native GUI.
+Use `bash .github/scripts/id-smoke-check.sh --print tui` to inspect the plan.
+
+For changes to Roc package discovery, dispatch the `roc-catalog` selector.
+It exercises the developer catalogue CLI against real checked-in packages
+and its compatibility fixtures. It does not compile Roc or prove a host can
+run an app. Inspect the command with `bash .github/scripts/id-smoke-check.sh
+--print roc-catalog`.
 
 For a deterministic simulator smoke check, dispatch the `netsim` selector on
 the pushed ref. It runs one named test: adjacent diagnostic windows recover the

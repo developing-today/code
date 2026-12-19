@@ -31,6 +31,17 @@ fn collect(source: &A11yNode, nodes: &mut Vec<(NodeId, Node)>) -> NodeId {
         "link" => Role::Link,
         "list" => Role::List,
         "item" => Role::ListItem,
+        "table" => Role::Table,
+        "row" => Role::Row,
+        "cell" if source.role == "columnheader" => Role::ColumnHeader,
+        "cell" => Role::Cell,
+        "preference" => match source.role.as_str() {
+            "checkbox" => Role::CheckBox,
+            "combobox" => Role::ComboBox,
+            "textbox" => Role::TextInput,
+            "spinbutton" => Role::SpinButton,
+            _ => Role::Group,
+        },
         "text" => Role::Label,
         _ => Role::Group,
     };

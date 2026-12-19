@@ -62,6 +62,30 @@ realm. Keep portable replication decisions in
 [id-sync](../../packages/id-sync/README.md) so the same logic can run on
 other hosts.
 
+## Reuse the core, then add a host service
+
+Start with one command the offline guest can finish. Search for the rule or
+data structure before adding it to your app. For example, ask for an exact
+member of the runtime kit or a pure simulation helper:
+
+```sh
+python3 scripts/roc-kit.py list --json --matched-signatures runtime.History.undo
+python3 scripts/roc-kit.py list --all --json --matched-signatures id-sim-sdk.MotionBatch.replay
+```
+
+The first lookup is from the bundled kit. The second is source discovery:
+do not assume it ships in a generated project. Open the package's public
+consumer fixture and test the same import on the pinned Fleet toolchain.
+A catalogue hit tells you what you can look up, not what a host can run.
+
+Keep the game or app rules in the pure core. For a score table, let the core
+produce a final score from recorded inputs. Put submission, identity, retry,
+and the service's acceptance result in the host wrapper. Treat chat the same
+way: it can run next to the game without making network access a requirement
+for offline play. An unavailable provider should not erase the finished run
+or prevent a local replay. Use a local baseline and a separate host test for
+permission refusal and retry before calling the connected feature ready.
+
 ## Run a live app
 
 Use the Driftline template for a simulation that keeps moving between
@@ -376,6 +400,15 @@ Further reading for apps that grow beyond a single self-contained model:
 - [Data: store pluralism, graph access patterns, and namespaces](../research/research-data.md) — content-addressed blob objects (`id.blob/v1`), graph-native journals (`id.journal/v1`), and per-namespace store profiles.
 - [Graph access, live query, and OCAP: who may ask the graph what](../research/research-graph-access.md) — live queries, external graph edits, and query capabilities.
 - [Apps: kinds not yet built, a starter library, and fantasy consoles](../research/research-apps.md) — graph-manipulating app kinds, user-supplied assets, and the starter conformance library.
+
+## Minimal-boilerplate run, settings, snapshot, and 5-host discovery contracts
+
+New Roc apps built from `roc-kit.py new` start with a complete `app.toml` validated against `crates/id-cli/src/app_manifest.rs` rules (`[interfaces.web]` + `wasm_bundle` for web targets, `[interfaces.cli]` for terminal-only targets, `[program] kind = "roc-core"` with `supported = []` for core-only scaffolds without host adapters, and `[interfaces.web]`/`wasm_bundle`-free `supported = ["roc-world"]` for world-only apps) alongside shared SDK helpers:
+
+- **Deterministic seeds & play/step lifecycle ([id-live](../../packages/id-live/README.md), [id-scene](../../packages/id-scene/README.md)).** `live.Seed` provides xorshift64 draws, bounded draws, stream splitting, and total JSON codecs. `live.TickLoop` and `scene.StepClock` enforce that continuous `step_play` / `advance_play` run only while unpaused and single-step `step_next_tick` runs only while paused, latching `next_tick_assisted` and preserving settings revisions across restarts.
+- **Declarative settings, cohorts, and `id.run/v1` envelopes ([id-app-kit](../../packages/id-app-kit/README.md)).** `kit.Commands.parse_host_control` decodes plain lines and JSON controls (`pause`, `resume`, `next_tick`, `restart`, `tick`, `settings`, `frame`). `kit.Settings` validates JSON and `key=value` patches and hashes cohort-affecting keys separately from cosmetic themes. `kit.RunEnvelope` emits canonical `records`, `wants`, and total `id.snapshot/v1` payloads while excluding `"pool"` and `"super-backroom-pool"` (`"pool_has_no_score"`) without excluding unrelated apps such as `"pool-chemistry"`.
+- **Zero-dependency simulation snapshots, run/leaderboard graph plans, and theme packs ([id-sim-sdk](../../packages/id-sim-sdk/README.md), [id-graph](../../packages/id-graph/README.md), [id-sprites](../../packages/id-sprites/README.md)).** `id-sim-sdk` is strictly verified `zero-dependency` (`SimSnapshot` adds pure FNV-1a64 checksums and verified `sim1|...` snapshot envelopes). `graph.RunGraph` plans `id.run/v1` headers, frame batches, and `id.leaderboard/v1` claims with pool exclusion. `sprites.Sprites` adds `ThemePack` festival/event slot overrides and slot manifests matched by `resolveThemeManifest` in `packages/id-sprites/web/binding.mjs`.
+- **Five-host compatibility matrix & unified discovery.** Run `python3 -I scripts/roc-kit.py matrix --verify --json` from `pkgs/id` to evaluate every `app.toml` across `web`, `world`, `stdio`, `native`, and `android`, keeping `evidence_basis = "manifest-declaration"` strictly separated from historical task observations in [app-receipts.toml](../reference/app-receipts.toml). Launchpad's `GET /try/store/api?discovery=1` (`pkgs/id-explorer/src/store.mjs`) projects the same 5-host capability and run/leaderboard metadata from `src/packaged.json` and checked-in manifest/Roc inspections—including `roc-world`-only apps (`eights`, `harbor-hex`), JS/DO web apps, and `"pool_has_no_score"` exclusions (by `id` or `name`)—without changing the default `GET /try/store/api` `listings` contract.
 
 ## What changes as the app matures?
 

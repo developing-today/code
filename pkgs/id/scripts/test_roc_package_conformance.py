@@ -2,7 +2,7 @@
 
 from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
-from io import StringIO
+from io import BytesIO, StringIO
 import json
 from pathlib import Path
 import subprocess
@@ -11,8 +11,13 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
+
 from roc_package_conformance import (
-    base_rows, check, combine, generate, main, markdown, record_status, render_checked, verdict,
+    base_rows, check, combine, emit_json, generate, main, markdown, read_record,
+    record_status, render_checked, verdict,
 )
 
 ROOT = Path(".")
@@ -163,7 +168,7 @@ class Conformance(unittest.TestCase):
             with (
                 self.subTest(required=required),
                 patch.object(sys, "argv", ["recorder", "check", "evidence.json", *flags]),
-                patch.object(Path, "read_text", return_value=json.dumps(data)),
+                patch.object(Path, "open", return_value=BytesIO(json.dumps(data).encode("utf-8"))),
                 patch("roc_package_conformance.identity", return_value=SOURCE),
                 patch("roc_package_conformance.base_rows", return_value=iter(ROWS)),
                 patch("roc_package_conformance.generate") as capture,
@@ -186,7 +191,7 @@ class Conformance(unittest.TestCase):
             with (
                 self.subTest(required=required),
                 patch.object(sys, "argv", ["recorder", "render", "evidence.json", *flags]),
-                patch.object(Path, "read_text", return_value=json.dumps(data)),
+                patch.object(Path, "open", return_value=BytesIO(json.dumps(data).encode("utf-8"))),
                 patch("roc_package_conformance.identity", return_value=SOURCE),
                 patch("roc_package_conformance.base_rows", return_value=iter(ROWS)),
                 patch("roc_package_conformance.generate") as capture,
@@ -214,7 +219,7 @@ class Conformance(unittest.TestCase):
                 with (
                     self.subTest(action=action, diagnostic=diagnostic),
                     patch.object(sys, "argv", ["recorder", action, "evidence.json"]),
-                    patch.object(Path, "read_text", return_value=raw),
+                    patch.object(Path, "open", return_value=BytesIO(raw.encode("utf-8"))),
                     patch("roc_package_conformance.identity") as source,
                     redirect_stdout(StringIO()) as output,
                     redirect_stderr(StringIO()) as errors,
@@ -300,8 +305,8 @@ class Conformance(unittest.TestCase):
             with (
                 self.subTest(required=required),
                 patch.object(sys, "argv", ["recorder", "combine", *records, *flags]),
-                patch.object(Path, "read_text", autospec=True,
-                             side_effect=lambda path, **kw: json.dumps(records[path.name])),
+                patch.object(Path, "open", autospec=True,
+                             side_effect=lambda path, mode: BytesIO(json.dumps(records[path.name]).encode("utf-8"))),
                 patch("roc_package_conformance.identity", return_value=SOURCE),
                 patch("roc_package_conformance.base_rows", side_effect=lambda root: iter(ROWS)),
                 patch("roc_package_conformance.generate") as capture,
@@ -340,6 +345,39 @@ class Conformance(unittest.TestCase):
         data["packages"][1]["aggregate_tests"] = 9
         with self.assertRaisesRegex(ValueError, "dedicated fixture"):
             self.verify(data)
+
+    def test_reader_and_writer_share_the_inclusive_byte_limit(self):
+        data, _ = self.record()
+        expected = json.dumps(data, indent=2) + "\n"
+        limit = len(expected.encode("utf-8"))
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "receipt.json"
+            with patch("roc_package_conformance.MAX_RECORD_BYTES", limit):
+                exact = StringIO()
+                with redirect_stdout(exact):
+                    emit_json(data)
+                self.assertEqual(exact.getvalue(), expected)
+                path.write_bytes(expected.encode("utf-8"))
+                self.assertEqual(read_record(path), data)
+                path.write_bytes(expected.encode("utf-8") + b" ")
+                with self.assertRaisesRegex(ValueError, "exceeds the byte limit"):
+                    read_record(path)
+
+            with patch("roc_package_conformance.MAX_RECORD_BYTES", limit - 1):
+                refused = StringIO()
+                with redirect_stdout(refused):
+                    with self.assertRaisesRegex(ValueError, "exceeds the byte limit"):
+                        emit_json(data)
+                self.assertEqual(refused.getvalue(), "")
+
+    def test_cli_3352_rejects_empty_record_paths_before_reading(self):
+        for argv in (["prog", "check", ""], ["prog", "render", "  "], ["prog", "combine", ""]):
+            with self.subTest(argv=argv), patch.object(sys, "argv", argv), \
+                 patch("roc_package_conformance.read_record") as reader, \
+                 redirect_stderr(StringIO()), self.assertRaises(SystemExit) as raised:
+                main()
+            self.assertEqual(raised.exception.code, 2)
+            reader.assert_not_called()
 
 
 if __name__ == "__main__":

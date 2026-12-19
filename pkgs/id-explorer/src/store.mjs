@@ -1,6 +1,7 @@
 import { Catalog } from "./catalog.mjs";
 import { tools } from "./everyday.mjs";
 import { bundled } from "./bundled.mjs";
+import packagedApps from "./packaged.json" with { type: "json" };
 import { MAX_PACKAGE, collectRetired, getPackage, putPackage, reserve, scheduleSweep } from "./r2.mjs";
 
 const seeds = [
@@ -51,6 +52,756 @@ function url(value, label) {
   check(u?.protocol === "https:" && !u.username && !u.password && u.href.length <= 1024, "Use an HTTPS URL for " + label);
   return u.href;
 }
+export const HOST_TARGETS = ["web", "world", "stdio", "native", "android"];
+export const EXCLUDED_LEADERBOARD_IDS = new Set(["pool", "super-backroom-pool"]);
+
+const KNOWN_PLATFORMS = new Set([
+  "roc-world", "roc-stdio", "roc-web-wasm", "roc-html",
+  "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh",
+]);
+const APP_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const RESERVED_PROTO_IDS = new Set(["__proto__", "constructor", "prototype", "toString", "valueOf", "hasOwnProperty"]);
+const PACKAGED_BY_ID = new Map(packagedApps.map(app => [app.id, app]));
+const WEB_APP_IDS = new Set(["super", "garden", "flight", "crew-calls", "signal-loom", "table-workshop", "peers", "graph"]);
+const SERVICE_IDS = new Set(["atlas-notes", "meeting-planner"]);
+const LINE_MODE_FALSE_IDS = new Set([
+  "ant-colony-sim", "asteroids", "atlas-notes", "basalt-borough", "bricks",
+  "harbor-hex", "light-trails", "meeting-planner", "pacifism", "paddle-ball",
+  "rhythm-lanes", "space-invaders", "trio-drop", "twinstick-arena",
+]);
+
+// Exact CLI commands extracted from checked-in pkgs/id/apps/*/app.toml [interfaces.cli].
+const CLI_COMMAND_MAP = new Map([
+  ["atlas-notes", ["reader", "publish", "grant", "revoke", "search", "inspect", "open", "date", "save-date", "cancel-date", "export", "cite", "resolve", "card", "review", "confirm", "cancel", "cards", "reveal", "deck", "copy-answer", "forget"]],
+  ["codenames", ["as", "clue", "guess", "end", "reveal"]],
+  ["meeting-planner", ["plan", "calendar", "draft", "serve"]],
+]);
+
+// Exact per-app result_kind extracted from checked-in Roc sources (app_result definitions).
+const RESULT_KIND_BY_ID = new Map([
+  ...([
+    "ant-colony-sim", "artillery-wind", "atc-sequencing", "bellhop-peak", "binairo",
+    "bridge-builder", "burrow", "burrow-bell", "cave-copter", "cells", "chip8",
+    "cistern-keep", "cloud-cobbler", "colony", "comet-rally", "crank-castle",
+    "cube-drills", "delta-works", "domino-topple", "drift-salvage", "eight-queens",
+    "elevator-dispatch", "emberhold", "epidemic-grid", "faultline", "fillomino",
+    "fish-tank-sim", "fleet-five", "gilded-draw", "glimmer-otter", "honey-run",
+    "knight-tour", "lantern-logic", "marble-roll", "maze-race", "minesweeper",
+    "moon-wheel", "night-ferryman", "nonogram-picross", "orbit-arcade",
+    "orbit-sweep", "pair-paths", "paper-comet", "particle-playground",
+    "peg-solitaire", "pinwheel-pier", "pipe-puzzle", "prism-quay", "pyramid-sun",
+    "rain-diver", "reef-rush", "ribbon-rush", "river-crossing", "rune-caverns",
+    "shikaku", "shutter-nine", "sky-courier", "slitherlink", "sokoban",
+    "summit-dice", "switchback", "tents-and-trees", "tidal-abbey",
+    "tower-defense-grid", "traffic-jam", "twin-banco", "velvet-twenty-one",
+    "volt-vault", "wildfire-spread", "window-tax", "word-search",
+  ].map(id => [id, "completion"])),
+  ...([
+    "backgammon", "battleship", "brass-darts", "bulls-and-cows", "cairn",
+    "checkers", "chess", "citadel-race", "compass-flip", "connect-four",
+    "coral-casino", "crest-tricks", "cribbage", "crown-crossing",
+    "dockyard-dash", "domino-docks", "eights", "euchre-table", "farkle",
+    "galley-rush", "gin-rummy", "glass-orchard", "go", "harbor-auction",
+    "hearts", "holdem", "ice-crown", "lantern-boxes", "lantern-karts",
+    "lantern-lanes", "liars-dice", "light-trails", "loomdeep", "mancala",
+    "mexican-train", "morris-mill", "oh-hell", "orchard-eights", "paddle-ball",
+    "pairs-parlor", "pebble-sow", "pig-picnic", "pinochle", "poker-dice",
+    "quarry-four", "reversi", "rummy-500", "shogi", "skat", "slipstream-sleds",
+    "spades", "summit-bluff", "territory", "tic-tac-toe", "tide-lines",
+    "tide-merge", "twelve-bridges", "vault-dice",
+  ].map(id => [id, "match"])),
+  ...([
+    "asteroids", "bricks", "craps", "fifteen-puzzle", "freecell", "futoshiki",
+    "gravity-slalom", "hanabi", "mastermind", "orbit", "pacifism",
+    "pinball-table", "rhythm-lanes", "set-daily", "space-invaders",
+    "spider-solitaire", "traffic-flow-sim", "trio-drop", "tunnel-digger",
+    "twinstick-arena", "vector-tank", "yacht",
+  ].map(id => [id, "score"])),
+  ["kakuro", "puzzle"],
+  ["masyu", "puzzle"],
+  ["pentomino-tiling", "puzzle"],
+  ["falling-sand-lab", "sandbox"],
+  ["patience", "solo"],
+]);
+
+// Exact seed support extracted from checked-in Roc sources (matches roc_kit_catalog._inspect_roc_support).
+const HAS_SEED_IDS = new Set([
+  "ant-colony-sim", "artillery-wind", "asteroids", "atc-sequencing",
+  "aurora-reach", "backgammon", "binairo", "brass-darts", "bricks", "bridge",
+  "bridge-builder", "bulls-and-cows", "burrow-bell", "cave-copter", "checkers",
+  "chess", "chip8", "cistern-keep", "citadel-race", "codenames", "comet-rally",
+  "compass-flip", "coral-casino", "craps", "crest-tricks", "cribbage",
+  "cube-drills", "default-view", "delta-works", "domino-docks", "domino-topple",
+  "drift-salvage", "eights", "elevator-dispatch", "emberhold", "epidemic-grid",
+  "euchre-table", "falling-sand-lab", "farkle", "faultline", "fifteen-puzzle",
+  "fillomino", "fish-tank-sim", "fleet-five", "freecell", "futoshiki",
+  "galley-rush", "gilded-draw", "gin-rummy", "gravity-slalom", "hanabi",
+  "harbor-auction", "hearts", "holdem", "honey-run", "ice-crown", "kakuro",
+  "knight-tour", "lantern-lanes", "lantern-logic", "liars-dice", "light-trails",
+  "loomdeep", "marble-roll", "mastermind", "masyu", "maze-race", "mexican-train",
+  "minesweeper", "mini-crossword", "moon-wheel", "night-ferryman",
+  "nonogram-picross", "oh-hell", "orbit-arcade", "orbit-sweep",
+  "orchard-eights", "pacifism", "paddle-ball", "pair-paths", "pairs-parlor",
+  "particle-playground", "patience", "peg-solitaire", "pentomino-tiling",
+  "pig-picnic", "pinball-table", "pinochle", "pinwheel-pier", "pipe-puzzle",
+  "poker-dice", "pyramid-sun", "qotd", "quarry-four", "rain-diver", "reef-rush",
+  "rhythm-lanes", "ribbon-rush", "river-crossing", "rummy-500", "rune-caverns",
+  "set-daily", "shikaku", "shogi", "shutter-nine", "skat", "slitherlink",
+  "sokoban", "space-invaders", "spades", "spider-solitaire", "summit-bluff",
+  "summit-dice", "switchback", "tents-and-trees", "tide-merge",
+  "tower-defense-grid", "traffic-flow-sim", "traffic-jam", "trio-drop",
+  "tunnel-digger", "twelve-bridges", "twin-banco", "twinstick-arena",
+  "vault-dice", "vector-tank", "velvet-twenty-one", "volt-vault",
+  "wildfire-spread", "window-tax", "word-search", "yacht",
+]);
+const HAS_SETTINGS_IDS = new Set(["pacifism"]);
+const HAS_PAUSE_NEXT_TICK_IDS = new Set();
+
+// Exact purity declarations extracted from checked-in pkgs/id/**/app.toml [platforms].purity.
+const IMPURE_IDS = new Set([
+  "ant-colony-sim", "asteroids", "bellhop-peak", "bricks", "bridge-builder",
+  "burrow-bell", "cal-personal", "cave-copter", "checkers", "chess",
+  "comet-rally", "core-graph", "crank-castle", "dockyard-dash", "domino-topple",
+  "drift-salvage", "falling-sand-lab", "file-explorer", "fish-tank-sim",
+  "gemini-viewer", "glass-orchard", "gopher-viewer", "gravity-slalom",
+  "honey-run", "html-viewer", "instagram", "irc", "jira", "lantern-karts",
+  "light-trails", "loomdeep", "lounge", "marble-roll", "maze-race",
+  "night-ferryman", "notebook", "notion", "obsidian", "orbit-arcade",
+  "orbit-sweep", "pacifism", "paddle-ball", "paper-comet",
+  "particle-playground", "phpbb", "pinball-table", "pinwheel-pier",
+  "pipe-puzzle", "rain-diver", "rhythm-lanes", "ribbon-rush", "river-crossing",
+  "sheets", "space-invaders", "sprite-studio", "ssh-viewer", "sticky-didit",
+  "switchback", "telnet-viewer", "territory", "tide-lines", "timers",
+  "tower-defense-grid", "traffic-flow-sim", "trio-drop", "tunnel-digger",
+  "twinstick-arena", "twitter", "vector-tank", "volt-vault",
+]);
+const UNSET_PURITY_IDS = new Set(["atlas-notes", "meeting-planner"]);
+
+export const WORLD_ONLY_APPS = [
+  {
+    id: "eights",
+    namespace: "id",
+    name: "eights",
+    title: "Crazy Eights",
+    description: "A two-to-four seat Roc world Crazy Eights shedding game with per-viewer hands, a committed shuffle and a reveal journal.",
+    version: "0.1.0",
+    kind: "app",
+    programKind: "roc-world",
+    worldOnly: true,
+    platforms: ["World"],
+    supportedPlatforms: ["roc-world"],
+    surface: "text",
+    lineMode: true,
+    purity: "pure",
+    permissions: [],
+    required: [],
+    optional: ["Network"],
+    degraded: "Open through a native or remote ID world host; no standalone browser Wasm bundle is shipped.",
+    topology: "local",
+    shards: 1,
+    capacity: 4,
+    launch: "",
+    asset: null,
+    filename: null,
+    hasAppResult: true,
+    resultKind: "match",
+    hasSeed: true,
+    hasSettings: false,
+    hasPauseNextTick: false,
+    hasSnapshotRestore: true,
+  },
+  {
+    id: "harbor-hex",
+    namespace: "id",
+    name: "harbor-hex",
+    title: "Harbor Hex",
+    description: "A pure route model for an original two-seat hex-channel connection game.",
+    version: "0.1.0",
+    kind: "app",
+    programKind: "roc-world",
+    worldOnly: true,
+    platforms: ["World"],
+    supportedPlatforms: ["roc-world"],
+    surface: "text",
+    lineMode: false,
+    purity: "pure",
+    permissions: [],
+    required: [],
+    optional: ["Network"],
+    degraded: "Open through a native or remote ID world host; no standalone browser Wasm bundle is shipped.",
+    topology: "local",
+    shards: 1,
+    capacity: 2,
+    launch: "",
+    asset: null,
+    filename: null,
+    hasAppResult: false,
+    resultKind: null,
+    hasSeed: false,
+    hasSettings: false,
+    hasPauseNextTick: false,
+    hasSnapshotRestore: true,
+  },
+];
+
+export const POOL_FIXTURES = [
+  {
+    id: "super-backroom-pool",
+    namespace: "id",
+    name: "super-backroom-pool",
+    title: "Backroom Pool Table",
+    description: "Shared physics table prop inside Super Backroom; scoreless multiplayer fixture without ranked leaderboards.",
+    version: "1",
+    kind: "fixture",
+    programKind: "fixture",
+    worldOnly: false,
+    platforms: ["Web"],
+    supportedPlatforms: [],
+    hasWebInterface: true,
+    hasCliInterface: false,
+    surface: "canvas",
+    lineMode: false,
+    purity: "pure",
+    permissions: [],
+    required: ["Canvas"],
+    optional: ["Network"],
+    degraded: "Shared room fixture inside Super Backroom; no ranked score.",
+    topology: "global",
+    shards: 1,
+    capacity: 16,
+    launch: "/try/super/",
+    asset: null,
+    filename: null,
+    hasAppResult: false,
+    resultKind: null,
+    hasSeed: false,
+    hasSettings: false,
+    hasPauseNextTick: false,
+    hasSnapshotRestore: false,
+    excludedReason: "pool_has_no_score",
+  },
+];
+
+const isPlainObject = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value) &&
+  (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
+
+function isConfinedRelativePath(raw) {
+  if (typeof raw !== "string" || !raw || raw.trim() !== raw || raw.includes("\0")) return false;
+  if (raw.startsWith("/") || raw.includes("\\")) return false;
+  return raw.split("/").every(seg => seg.length > 0 && seg !== "." && seg !== "..");
+}
+
+function isSafeWebPath(raw) {
+  if (typeof raw !== "string" || !raw.startsWith("/") || /[\s?#\0]/.test(raw)) return false;
+  return raw.split("/").slice(1).every(seg => seg.length > 0 && seg !== "." && seg !== "..");
+}
+
+export function isLeaderboardExcluded(appId) {
+  if (typeof appId !== "string") return false;
+  return EXCLUDED_LEADERBOARD_IDS.has(appId.trim().toLowerCase());
+}
+
+export function isWorldOnlyManifest(raw) {
+  if (!isPlainObject(raw)) return false;
+  const supported = raw.platforms?.supported;
+  const wasmBundle = raw.platforms?.wasm_bundle;
+  const web = raw.interfaces?.web;
+  const cli = raw.interfaces?.cli;
+  return raw.program?.kind === "roc-world" &&
+    Array.isArray(supported) && supported.length === 1 && supported[0] === "roc-world" &&
+    wasmBundle === undefined &&
+    web === undefined &&
+    cli === undefined;
+}
+
+function resolveKnownEntryDefaults(entry) {
+  const id = entry.id ?? entry.name;
+  const kind = entry.kind ?? "app";
+  if (entry.fromManifest) {
+    const programKind = entry.programKind ?? "roc-world";
+    return {
+      id,
+      kind,
+      programKind,
+      supportedPlatforms: entry.supportedPlatforms ?? [],
+      hasWebInterface: entry.hasWebInterface,
+      hasCliInterface: entry.hasCliInterface,
+      cliCommands: entry.cliCommands ?? [],
+      lineMode: entry.lineMode,
+      surface: entry.surface ?? (programKind === "local-service" ? "html" : "text"),
+      purity: entry.purity ?? null,
+      permissions: entry.permissions ?? [],
+    };
+  }
+  const pkg = typeof id === "string" ? PACKAGED_BY_ID.get(id) : undefined;
+  if (pkg) {
+    const pkgSupported = pkg.platforms.filter(p => p !== "Web");
+    const hasCli = CLI_COMMAND_MAP.has(id);
+    const programKind = entry.programKind ?? (
+      pkg.service ? "local-service" : (pkgSupported.includes("roc-world") ? "roc-world" : "roc-web-wasm")
+    );
+    const purity = entry.purity !== undefined
+      ? entry.purity
+      : UNSET_PURITY_IDS.has(id)
+        ? null
+        : IMPURE_IDS.has(id)
+          ? "impure"
+          : "pure";
+    return {
+      id,
+      kind,
+      programKind,
+      supportedPlatforms: entry.supportedPlatforms ?? pkgSupported,
+      hasWebInterface: entry.hasWebInterface ?? true,
+      hasCliInterface: entry.hasCliInterface ?? hasCli,
+      cliCommands: entry.cliCommands ?? CLI_COMMAND_MAP.get(id) ?? [],
+      lineMode: entry.lineMode ?? !LINE_MODE_FALSE_IDS.has(id),
+      surface: entry.surface ?? pkg.surface ?? (pkg.service ? "html" : "text"),
+      purity,
+      permissions: entry.permissions ?? pkg.permissions ?? [],
+    };
+  }
+  if (id === "driftline" && kind === "app") {
+    return {
+      id,
+      kind,
+      programKind: entry.programKind ?? "roc-world",
+      supportedPlatforms: entry.supportedPlatforms ?? ["roc-world", "roc-web-wasm", "roc-stdio"],
+      hasWebInterface: entry.hasWebInterface ?? true,
+      hasCliInterface: entry.hasCliInterface ?? false,
+      cliCommands: entry.cliCommands ?? [],
+      lineMode: entry.lineMode ?? true,
+      surface: entry.surface ?? "screen",
+      purity: entry.purity ?? "impure",
+      permissions: entry.permissions ?? ["time.tick", "players"],
+    };
+  }
+  if (kind === "platform") {
+    return {
+      id,
+      kind,
+      programKind: entry.programKind ?? "platform",
+      supportedPlatforms: entry.supportedPlatforms ?? [],
+      hasWebInterface: entry.hasWebInterface ?? true,
+      hasCliInterface: entry.hasCliInterface ?? false,
+      cliCommands: entry.cliCommands ?? [],
+      lineMode: entry.lineMode ?? false,
+      surface: entry.surface ?? "library",
+      purity: entry.purity ?? null,
+      permissions: entry.permissions ?? [],
+    };
+  }
+  if (kind === "fixture" || entry.programKind === "fixture") {
+    return {
+      id,
+      kind,
+      programKind: "fixture",
+      supportedPlatforms: entry.supportedPlatforms ?? [],
+      hasWebInterface: entry.hasWebInterface ?? true,
+      hasCliInterface: entry.hasCliInterface ?? false,
+      cliCommands: entry.cliCommands ?? [],
+      lineMode: entry.lineMode ?? false,
+      surface: entry.surface ?? "canvas",
+      purity: entry.purity ?? null,
+      permissions: entry.permissions ?? [],
+    };
+  }
+  if (typeof id === "string" && WEB_APP_IDS.has(id)) {
+    const hasCanvas = Array.isArray(entry.required) && entry.required.includes("Canvas");
+    return {
+      id,
+      kind,
+      programKind: entry.programKind ?? "web-app",
+      supportedPlatforms: entry.supportedPlatforms ?? [],
+      hasWebInterface: entry.hasWebInterface ?? true,
+      hasCliInterface: entry.hasCliInterface ?? false,
+      cliCommands: entry.cliCommands ?? [],
+      lineMode: entry.lineMode ?? false,
+      surface: entry.surface ?? (hasCanvas ? "canvas" : "html"),
+      purity: entry.purity ?? null,
+      permissions: entry.permissions ?? [],
+    };
+  }
+  const programKind = entry.programKind ?? (SERVICE_IDS.has(id) ? "local-service" : "web-app");
+  return {
+    id,
+    kind,
+    programKind,
+    supportedPlatforms: entry.supportedPlatforms ?? [],
+    hasWebInterface: entry.hasWebInterface ?? (Boolean(entry.launch) || (Array.isArray(entry.platforms) && entry.platforms.includes("Web"))),
+    hasCliInterface: entry.hasCliInterface ?? false,
+    cliCommands: entry.cliCommands ?? [],
+    lineMode: entry.lineMode ?? false,
+    surface: entry.surface ?? entry.defaultSurface ?? (programKind === "local-service" ? "html" : "html"),
+    purity: entry.purity ?? null,
+    permissions: entry.permissions ?? [],
+  };
+}
+
+export function hostCompatibility(entry) {
+  const resolved = resolveKnownEntryDefaults(entry);
+  const { id, kind, programKind, supportedPlatforms, cliCommands } = resolved;
+  const supportedSet = new Set(supportedPlatforms);
+  const isLocalService = programKind === "local-service" || Boolean(entry.service);
+  const isFixture = kind === "fixture" || programKind === "fixture";
+  const isWebApp = programKind === "web-app" || programKind === "js";
+  const isWorldOnly = Boolean(entry.worldOnly) || (
+    programKind === "roc-world" && supportedSet.size === 1 && supportedSet.has("roc-world") &&
+    (entry.wasmBundle === undefined || entry.wasmBundle === null) &&
+    !resolved.hasWebInterface && !resolved.hasCliInterface
+  );
+  const hasWeb = resolved.hasWebInterface ?? (
+    isWorldOnly ? false :
+    (supportedSet.has("roc-web-wasm") || Boolean(entry.launch) || isLocalService || isWebApp)
+  );
+  const hasWebWasm = supportedSet.has("roc-web-wasm") || programKind === "roc-web-wasm";
+  const hasWorld = !isLocalService && !isFixture && !isWebApp && kind !== "platform" &&
+    (isWorldOnly || supportedSet.has("roc-world") || programKind === "roc-world");
+  const hasStdio = entry.hasStdio ?? (
+    Boolean(resolved.hasCliInterface) || cliCommands.length > 0 ||
+    supportedSet.has("roc-stdio") || programKind === "roc-stdio"
+  );
+  const webRefused = ["pinch", "multi_touch"];
+  if (entry.webContextMenu !== "app") webRefused.push("secondary_press");
+
+  const web = {
+    host: "web",
+    declared: Boolean(hasWeb),
+    supported: Boolean(hasWeb),
+    status: hasWeb ? "supported" : "unsupported",
+    declarationSource: hasWebWasm ? "platforms.supported:roc-web-wasm" : hasWeb ? "interfaces.web" : "omits:roc-web-wasm",
+    route: entry.route || (hasWeb && entry.launch ? entry.launch : null),
+    offlineHtml: Boolean(entry.asset),
+    inputCapabilities: { declared: entry.inputCapabilities?.web ?? [], refused: webRefused },
+    evidenceBasis: "manifest-declaration",
+  };
+  const world = {
+    host: "world",
+    declared: Boolean(hasWorld),
+    supported: Boolean(hasWorld),
+    status: hasWorld ? "supported" : "unsupported",
+    declarationSource: hasWorld ? "platforms.supported:roc-world" : `program.kind:${programKind}`,
+    permissions: resolved.permissions,
+    purity: resolved.purity ?? null,
+    inputCapabilities: { declared: entry.inputCapabilities?.native ?? [], refused: ["pinch", "multi_touch"] },
+    evidenceBasis: "manifest-declaration",
+  };
+  const stdio = {
+    host: "stdio",
+    declared: Boolean(hasStdio),
+    supported: Boolean(hasStdio),
+    status: hasStdio ? "supported" : "unsupported",
+    declarationSource: hasStdio
+      ? (supportedSet.has("roc-stdio") ? "platforms.supported:roc-stdio" : "interfaces.cli")
+      : "omits:roc-stdio",
+    lineMode: Boolean(resolved.lineMode),
+    cliCommands,
+    inputCapabilities: { declared: entry.inputCapabilities?.tui ?? [], refused: ["long_press", "pinch", "multi_touch"] },
+    evidenceBasis: "manifest-declaration",
+  };
+  const native = {
+    host: "native",
+    declared: Boolean(hasWorld),
+    supported: Boolean(hasWorld),
+    status: hasWorld ? "supported" : "unsupported",
+    declarationSource: hasWorld ? "shell:id-native-shell(/id-world/1)" : "requires:roc-world",
+    transport: hasWorld ? "/id-world/1" : null,
+    inputCapabilities: { declared: entry.inputCapabilities?.native ?? [], refused: ["pinch", "multi_touch"] },
+    evidenceBasis: "manifest-declaration",
+  };
+  const offlineApk = Boolean(hasWebWasm && hasWeb);
+  const remoteWorld = Boolean(hasWorld);
+  const androidStatus = (offlineApk && (remoteWorld || programKind === "roc-web-wasm"))
+    ? "supported" : remoteWorld ? "degraded" : "unsupported";
+  const android = {
+    host: "android",
+    declared: offlineApk || remoteWorld,
+    supported: androidStatus !== "unsupported",
+    status: androidStatus,
+    declarationSource: androidStatus === "supported"
+      ? ("apk:offline-wasm" + (remoteWorld ? "+remote:/id-world/1" : ""))
+      : androidStatus === "degraded"
+        ? "shell:id-android-remote(/id-world/1);no-offline-apk"
+        : "requires:roc-web-wasm|roc-world",
+    offlineApk,
+    remoteWorld,
+    inputCapabilities: {
+      declared: entry.inputCapabilities?.android ?? [],
+      refused: ["hover_enter", "hover_leave", "hover_move", "secondary_press", "pinch", "multi_touch"],
+    },
+    evidenceBasis: "manifest-declaration",
+  };
+  return { web, world, stdio, native, android };
+}
+
+export function discoverApp(entry) {
+  const resolved = resolveKnownEntryDefaults(entry);
+  const { id, kind, programKind } = resolved;
+  const excluded = isLeaderboardExcluded(entry.id) || isLeaderboardExcluded(entry.name);
+  const isFixture = kind === "fixture" || programKind === "fixture";
+  const isPlatform = kind === "platform" || programKind === "platform";
+  const isLocalService = programKind === "local-service" || Boolean(entry.service) || SERVICE_IDS.has(id);
+  const isWebApp = programKind === "web-app" || programKind === "js";
+  const hasKnownRocMeta = typeof id === "string" && (PACKAGED_BY_ID.has(id) || id === "eights" || id === "harbor-hex");
+  const isDriftline = id === "driftline" && !entry.fromManifest;
+
+  const hasAppResult = entry.hasAppResult ?? (
+    excluded || isFixture || isPlatform || isLocalService || isWebApp
+      ? false
+      : isDriftline ? true
+      : RESULT_KIND_BY_ID.has(id)
+  );
+  const resultKind = entry.resultKind !== undefined
+    ? (excluded || !hasAppResult ? null : entry.resultKind)
+    : (excluded || !hasAppResult ? null : isDriftline ? "score" : (RESULT_KIND_BY_ID.get(id) ?? null));
+  const hasSeed = entry.hasSeed ?? (
+    excluded || isFixture || isPlatform || isLocalService || isWebApp
+      ? false
+      : isDriftline ? true
+      : HAS_SEED_IDS.has(id)
+  );
+  const hasSettings = entry.hasSettings ?? (
+    excluded || isFixture || isPlatform || isLocalService || isWebApp
+      ? false
+      : isDriftline ? true
+      : HAS_SETTINGS_IDS.has(id)
+  );
+  const hasPauseNextTick = entry.hasPauseNextTick ?? (
+    excluded || isFixture || isPlatform || isLocalService || isWebApp
+      ? false
+      : isDriftline ? true
+      : HAS_PAUSE_NEXT_TICK_IDS.has(id)
+  );
+  const hasSnapshotRestore = entry.hasSnapshotRestore ?? (
+    excluded || isFixture || isPlatform || isLocalService || isWebApp
+      ? false
+      : (isDriftline || hasKnownRocMeta || programKind.startsWith("roc-"))
+  );
+
+  const hosts = hostCompatibility({ ...entry, ...resolved });
+  const excludedReason = excluded ? "pool_has_no_score" :
+    isFixture ? (entry.excludedReason ?? "fixture") :
+    isPlatform ? "platform" :
+    isLocalService ? "local_service" :
+    !hasAppResult ? "no_app_result" : null;
+  const leaderboardEligible = !excluded && !isFixture && !isPlatform && !isLocalService && !isWebApp && hasAppResult;
+
+  return {
+    id,
+    namespace: entry.namespace ?? "id",
+    name: entry.name ?? id,
+    title: entry.title ?? id,
+    description: entry.description ?? "",
+    version: entry.version ?? "0.1.0",
+    kind,
+    programKind,
+    worldOnly: Boolean(entry.worldOnly) || (!hosts.web.supported && hosts.world.supported && !hosts.stdio.supported),
+    launch: entry.launch ?? "",
+    asset: entry.asset ?? null,
+    filename: entry.filename ?? null,
+    surface: resolved.surface,
+    purity: resolved.purity ?? null,
+    permissions: resolved.permissions,
+    capabilities: {
+      required: entry.required ?? [],
+      optional: entry.optional ?? [],
+      permissions: resolved.permissions,
+    },
+    runSchema: "id.run/v1",
+    runSupport: {
+      hasAppResult,
+      resultKind,
+      hasSeed,
+      hasSettings,
+      hasPauseNextTick,
+      hasSnapshotRestore,
+    },
+    leaderboardSupport: {
+      excluded,
+      eligible: leaderboardEligible,
+      reason: excludedReason,
+      provenance: ["audited", "verified", "self_reported", "offline"],
+    },
+    evidenceBasis: "manifest-declaration",
+    hosts,
+  };
+}
+
+export function discoverManifest(rawManifest, hints = {}) {
+  check(isPlainObject(rawManifest), "Invalid manifest");
+  check(isPlainObject(rawManifest.app), "Invalid app");
+  const app = rawManifest.app;
+  const rawId = text(app.id, 128, "app.id", true);
+  check(APP_ID_PATTERN.test(rawId) && !RESERVED_PROTO_IDS.has(rawId), "Invalid app.id");
+  const id = rawId;
+  const title = text(app.name, 100, "app.name", true).trim();
+  const version = text(app.version ?? "0.1.0", 40, "app.version", true).trim();
+  const description = text(app.description ?? title, 2000, "app.description", true);
+  if (rawManifest.program !== undefined) check(isPlainObject(rawManifest.program), "Invalid program");
+  const program = rawManifest.program ?? {};
+  const programKind = text(program.kind ?? "", 64, "program.kind", true).trim();
+  if (rawManifest.platforms !== undefined) check(isPlainObject(rawManifest.platforms), "Invalid platforms");
+  const platforms = rawManifest.platforms ?? {};
+  let supportedPlatforms = [];
+  if (platforms.supported !== undefined) {
+    check(Array.isArray(platforms.supported) && platforms.supported.length <= 32, "Invalid platforms.supported");
+    for (const plat of platforms.supported) {
+      check(typeof plat === "string" && KNOWN_PLATFORMS.has(plat), "Unknown platform in platforms.supported");
+    }
+    check(new Set(platforms.supported).size === platforms.supported.length, "Duplicate platforms in platforms.supported");
+    supportedPlatforms = [...platforms.supported];
+  }
+  if (app.purity !== undefined) {
+    check(app.purity === "pure" || app.purity === "impure", "Invalid app.purity");
+  }
+  let wasmBundle = null;
+  if (platforms.wasm_bundle !== undefined) {
+    check(isConfinedRelativePath(platforms.wasm_bundle), "Invalid platforms.wasm_bundle");
+    wasmBundle = platforms.wasm_bundle;
+  }
+  if (platforms.default_surface !== undefined) {
+    check(["screen", "semantic", "text"].includes(platforms.default_surface), "Invalid platforms.default_surface");
+  }
+  if (platforms.purity !== undefined) {
+    check(platforms.purity === "pure" || platforms.purity === "impure", "Invalid platforms.purity");
+  }
+  if (platforms.line_mode !== undefined) {
+    check(typeof platforms.line_mode === "boolean", "Invalid platforms.line_mode");
+  }
+  const lineMode = platforms.line_mode ?? false;
+  let permissions = [];
+  if (platforms.permissions !== undefined) {
+    check(Array.isArray(platforms.permissions) && platforms.permissions.length <= 64, "Invalid platforms.permissions");
+    for (const perm of platforms.permissions) {
+      check(
+        typeof perm === "string" && perm.length > 0 && perm.trim() === perm &&
+        !perm.includes("\0") && !perm.includes("\n") && !perm.includes("\r"),
+        "Invalid permission in platforms.permissions",
+      );
+    }
+    check(new Set(platforms.permissions).size === platforms.permissions.length, "Duplicate permission in platforms.permissions");
+    permissions = [...platforms.permissions];
+  }
+
+  if (rawManifest.interfaces !== undefined) check(isPlainObject(rawManifest.interfaces), "Invalid interfaces");
+  const interfaces = rawManifest.interfaces ?? {};
+  const hasWeb = interfaces.web !== undefined;
+  const hasCli = interfaces.cli !== undefined;
+  if (hasWeb) {
+    check(isPlainObject(interfaces.web), "Invalid interfaces.web");
+    check(["adapter", "direct"].includes(interfaces.web.mode), "Invalid interfaces.web.mode");
+    check(isSafeWebPath(interfaces.web.route), "Invalid interfaces.web.route");
+  }
+  let cliCommands = [];
+  if (hasCli) {
+    check(isPlainObject(interfaces.cli), "Invalid interfaces.cli");
+    const cmds = interfaces.cli.commands;
+    check(Array.isArray(cmds) && cmds.length > 0 && cmds.length <= 128, "Invalid interfaces.cli.commands");
+    for (const cmd of cmds) {
+      check(
+        typeof cmd === "string" && cmd.trim() === cmd && cmd.length > 0 &&
+        !cmd.includes("\0") && !cmd.includes("\n") && !cmd.includes("\r"),
+        "Invalid command in interfaces.cli.commands",
+      );
+    }
+    check(new Set(cmds).size === cmds.length, "Duplicate command in interfaces.cli.commands");
+    cliCommands = [...cmds];
+  }
+  const inputCapabilities = Object.create(null);
+  if (interfaces.input !== undefined) {
+    check(isPlainObject(interfaces.input), "Invalid interfaces.input");
+    for (const [key, value] of Object.entries(interfaces.input)) {
+      check(!RESERVED_PROTO_IDS.has(key), "Invalid key in interfaces.input");
+      check(Array.isArray(value) && value.length <= 64, "Invalid interfaces.input entry");
+      for (const item of value) {
+        check(
+          typeof item === "string" && !item.includes("\0") && !item.includes("\n") && !item.includes("\r"),
+          "Invalid interfaces.input value",
+        );
+      }
+      inputCapabilities[key] = [...value];
+    }
+  }
+
+  const worldOnly = isWorldOnlyManifest(rawManifest);
+  check(worldOnly || hasCli || hasWeb,
+    "at least one [interfaces.cli] or [interfaces.web] section is required");
+  return discoverApp({
+    id,
+    namespace: hints.namespace ?? "id",
+    name: id,
+    title,
+    description,
+    version,
+    kind: hints.kind ?? "app",
+    programKind,
+    fromManifest: true,
+    worldOnly,
+    supportedPlatforms,
+    wasmBundle,
+    hasWebInterface: hasWeb,
+    hasCliInterface: hasCli,
+    webContextMenu: interfaces.web?.context_menu ?? null,
+    route: interfaces.web?.route ?? null,
+    launch: interfaces.web?.route ?? "",
+    cliCommands,
+    lineMode,
+    surface: platforms.default_surface ?? (programKind === "local-service" ? "html" : "text"),
+    purity: platforms.purity ?? app.purity ?? null,
+    permissions,
+    inputCapabilities,
+    hasAppResult: hints.hasAppResult,
+    resultKind: hints.resultKind,
+    hasSeed: hints.hasSeed,
+    hasSettings: hints.hasSettings,
+    hasPauseNextTick: hints.hasPauseNextTick,
+    hasSnapshotRestore: hints.hasSnapshotRestore,
+  });
+}
+
+export function discoverCatalog(options = {}) {
+  const {
+    listings = seeds,
+    manifests = [],
+    host,
+    includeWorldOnly = true,
+    includeFixtures = true,
+  } = options;
+  if (host !== undefined && host !== null) {
+    check(HOST_TARGETS.includes(host), "Unknown host filter");
+  }
+  const byId = new Map();
+  for (const item of listings) {
+    const entry = discoverApp(item);
+    byId.set(entry.id, entry);
+  }
+  if (includeWorldOnly) {
+    for (const item of WORLD_ONLY_APPS) {
+      if (!byId.has(item.id)) byId.set(item.id, discoverApp(item));
+    }
+  }
+  if (includeFixtures) {
+    for (const item of POOL_FIXTURES) {
+      if (!byId.has(item.id)) byId.set(item.id, discoverApp(item));
+    }
+  }
+  for (const raw of manifests) {
+    const entry = discoverManifest(raw);
+    byId.set(entry.id, entry);
+  }
+  let apps = [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
+  if (host) {
+    apps = apps.filter(app => app.hosts[host]?.supported);
+  }
+  return {
+    schema: "id.store-discovery/v1",
+    hosts: [...HOST_TARGETS],
+    excludedLeaderboards: [...EXCLUDED_LEADERBOARD_IDS].sort(),
+    appCount: apps.length,
+    apps,
+  };
+}
+
 export function manifest(m) {
   check(m && ["app","platform"].includes(m.kind), "Choose app or platform");
   check(["local","global","sharded"].includes(m.topology), "Invalid topology");
@@ -71,6 +822,14 @@ export function manifest(m) {
   const pages = m.pages ?? [];
   check(Array.isArray(pages) && pages.length <= 5,"Up to five pages");
   const name = text(m.name,128,"name",true).normalize("NFC");
+  if (
+    (isLeaderboardExcluded(m.id) || isLeaderboardExcluded(name)) &&
+    (m.leaderboardSupport?.eligible === true ||
+      m.leaderboardSupport?.supported === true ||
+      m.leaderboardSupport?.excluded === false)
+  ) {
+    check(false, "Pool tables have no ranked leaderboard.");
+  }
   return {
     namespace:text(m.namespace,66,"namespace",true), name,
     title:text(m.title,100,"title").trim() || Array.from(name).slice(0,100).join(""),
@@ -166,6 +925,15 @@ export async function storeResponse(request, storage, actor, assets, bucket) {
     }
     if (request.method === "GET") {
       checkTokenScope(actor, "GET");
+      const reqUrl = new URL(request.url);
+      if (reqUrl.searchParams.get("discovery") === "1") {
+        const host = reqUrl.searchParams.get("host");
+        const snapshot = catalog.read(actor);
+        return Response.json(discoverCatalog({
+          listings: snapshot.listings,
+          host: host ?? undefined,
+        }), { headers });
+      }
       const maxPackageBytes = bucket ? MAX_PACKAGE : 1048576;
       return new Response(catalog.responseBody(actor, maxPackageBytes), {
         headers:{...headers, "content-type":"application/json"},

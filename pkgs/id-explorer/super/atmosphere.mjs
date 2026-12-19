@@ -1,12 +1,24 @@
 // Super • Hotel time, environmental audio and free play
 import { pitches } from './floor.mjs'
 
+export const MAX_BALL_SPEED = 800
+export const MAX_SUBSTEPS = 256
+const BARRIER_CELL = 512
 const clamp = (x, min=0, max=1) => Math.max(min, Math.min(max, x))
 const distance = (p, q) => Math.hypot(p.x-q.x, p.y-q.y)
 const inside = (p, o, r=0) => Math.abs(p.x-o.x)<o.w/2+r && Math.abs(p.y-o.y)<o.h/2+r
 const tau = 2*Math.PI, tick = 1/120, radius = 9
 const day = 86400000
 const random = n => ((Math.imul(n ^ n>>>16, 2654435761) >>> 0) / 4294967296)
+
+export function reducedMotionIndicator(drunkDegree=0, prefersReducedMotion=false) {
+  if(!prefersReducedMotion) return null
+  const d = Number.isFinite(drunkDegree) ? clamp(drunkDegree, 0, 1) : 0
+  if(d <= 0.01) return null
+  const tellLevel = d >= 0.7 ? 3 : d >= 0.35 ? 2 : d >= 0.08 ? 1 : 0
+  const label = d >= 0.65 ? 'heavy_intoxication' : d >= 0.25 ? 'tipsy' : 'mild'
+  return { level: Number(d.toFixed(2)), label, tellLevel }
+}
 
 export function sky(ms) {
   const hour = ((ms/day - .25)%1+1)%1*24 // hotel clock UTC−6
@@ -50,9 +62,34 @@ function solidAtKick(o,mask) {
   const closed=k=>(mask&(1<<dynamicKeys.indexOf(k)))!==0
   return closed(o.key) && (!o.gateKey || closed(o.gateKey))
 }
+function sanitizeBall(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {}
+  const b = {
+    x: Number.isFinite(src.x) ? src.x : 0,
+    y: Number.isFinite(src.y) ? src.y : 0,
+    z: Number.isFinite(src.z) ? Math.max(0, src.z) : 0,
+    vx: Number.isFinite(src.vx) ? src.vx : 0,
+    vy: Number.isFinite(src.vy) ? src.vy : 0,
+    vz: clamp(Number.isFinite(src.vz) ? src.vz : 0, -MAX_BALL_SPEED, MAX_BALL_SPEED),
+  }
+  if (Number.isInteger(src.mask)) b.mask = src.mask
+  if (Number.isFinite(src.t)) b.t = src.t
+  const speed = Math.hypot(b.vx, b.vy)
+  if (!Number.isFinite(speed)) {
+    b.vx = 0
+    b.vy = 0
+  } else if (speed > MAX_BALL_SPEED) {
+    const scale = MAX_BALL_SPEED / speed
+    b.vx *= scale
+    b.vy *= scale
+  }
+  return b
+}
 function nearby(start, objects) {
   const solids=[]
+  if(!Array.isArray(objects)) return solids
   for(const o of objects) {
+    if(!o || !Number.isFinite(o.x) || !Number.isFinite(o.y) || !Number.isFinite(o.w) || !Number.isFinite(o.h)) continue
     if(!inside(start,o,1050)) continue
     if(o.kind==='net') {
       const field=pitches.find(p=>inside(o,p,55))
@@ -65,24 +102,32 @@ function nearby(start, objects) {
 }
 
 export function trajectory(start, objects) {
-  const obstacles=nearby(start,objects)
-  const frames=[{...start}]
-  const b={...start}
+  const b=sanitizeBall(start)
+  const obstacles=nearby(b,objects)
+  const frames=[{...b}]
   let goal=-1
   for(let i=1;i<=720;i++) {
     const previous=b.x
-    b.x+=b.vx*tick
-    b.y+=b.vy*tick
-    b.z+=b.vz*tick
-    b.vz-=860*tick
-    if(b.z<=0) {
-      b.z=0
-      b.vz=b.vz< -45 ? -b.vz*.48 : 0
+    const stepDist=Math.hypot(b.vx*tick,b.vy*tick)
+    // MAX_BALL_SPEED=800 at tick=1/120 yields <=6.67px/step (<7.5), keeping substeps=1
+    // (collide() before drag differs by at most 1 ULP ~2.8e-14 vs aaac1bfa on bounce frames;
+    // world.mjs:197 shares this exact trajectory() implementation).
+    const substeps=Number.isFinite(stepDist)?Math.min(MAX_SUBSTEPS,Math.max(1,Math.ceil(stepDist/7.5))):1
+    const subDt=tick/substeps
+    for(let s=0;s<substeps;s++) {
+      b.x+=b.vx*subDt
+      b.y+=b.vy*subDt
+      b.z+=b.vz*subDt
+      b.vz-=860*subDt
+      if(b.z<=0) {
+        b.z=0
+        b.vz=b.vz< -45 ? -b.vz*.48 : 0
+      }
+      for (const o of obstacles) collide(b,o)
     }
     const drag=b.z>0?.996:.989
     b.vx*=drag
     b.vy*=drag
-    for (const o of obstacles) collide(b,o)
     if(goal<0 && b.z<58) {
       for(const p of pitches) {
         if(Math.abs(previous-p.x)<p.w/2 && Math.abs(b.x-p.x)>=p.w/2 && Math.abs(b.y-p.y)<68-radius) goal=i
@@ -148,30 +193,205 @@ const absorption=new Map([
   ['cabinet',.71],['shelf',.74],['fridge',.68],['bar',.82],['desk',.82],
   ['chair',.94],['table',.91],['cards',.91],['pool',.87],['rail',.94]
 ])
-export function audible(listener,source,barriers) {
+const MAX_CACHE_SPAN = 256
+const barrierInternals = new WeakMap()
+export function createBarrierCache(objects=[], cellSize=BARRIER_CELL) {
+  const size = Number.isFinite(cellSize) && cellSize > 0 ? cellSize : BARRIER_CELL
+  let ref = objects
+  let stateVersion = 0
+  let lastLen = 0
+  let lastItems = []
+  let allKinds = []
+  let snapX = [], snapY = [], snapW = [], snapH = [], snapSolid = [], snapKind = []
+  let grid = new Map()
+  let all = []
+  let solids = []
+  let oversized = []
+  function sameNum(a, b) { return a === b || (a !== a && b !== b) }
+  function isBarrierKind(kind) { return absorption.has(kind) || kind === 'wall' || kind === 'shutter' || kind === 'gate' || kind === 'rail' }
+  function rebuild(list) {
+    ref = list
+    const safe = Array.isArray(list) ? list : []
+    lastLen = safe.length
+    lastItems = safe.slice()
+    allKinds = safe.map(o => o?.kind)
+    all = safe.filter(o => o && isBarrierKind(o.kind))
+    solids = []
+    oversized = []
+    snapX = new Array(all.length)
+    snapY = new Array(all.length)
+    snapW = new Array(all.length)
+    snapH = new Array(all.length)
+    snapSolid = new Array(all.length)
+    snapKind = new Array(all.length)
+    grid = new Map()
+    for (let i = 0; i < all.length; i++) {
+      const o = all[i]
+      const sol = Boolean(o.solid)
+      snapX[i] = o.x
+      snapY[i] = o.y
+      snapW[i] = o.w
+      snapH[i] = o.h
+      snapSolid[i] = sol
+      snapKind[i] = o.kind
+      if (!sol) continue
+      solids.push(o)
+      const w = Number.isFinite(o.w) ? Math.max(0, o.w) : 0
+      const h = Number.isFinite(o.h) ? Math.max(0, o.h) : 0
+      if (!Number.isFinite(o.x) || !Number.isFinite(o.y)) continue
+      const x0 = Math.floor((o.x - w / 2) / size)
+      const x1 = Math.floor((o.x + w / 2) / size)
+      const y0 = Math.floor((o.y - h / 2) / size)
+      const y1 = Math.floor((o.y + h / 2) / size)
+      const nx = x1 - x0 + 1, ny = y1 - y0 + 1
+      if (!Number.isFinite(nx) || !Number.isFinite(ny) || nx <= 0 || ny <= 0 || nx > MAX_CACHE_SPAN || ny > MAX_CACHE_SPAN || nx * ny > MAX_CACHE_SPAN) {
+        oversized.push(o)
+        continue
+      }
+      for (let gx = x0; gx <= x1; gx++) {
+        for (let gy = y0; gy <= y1; gy++) {
+          const k = gx + ',' + gy
+          let bucket = grid.get(k)
+          if (!bucket) { bucket = []; grid.set(k, bucket) }
+          bucket.push(o)
+        }
+      }
+    }
+    stateVersion += 1
+  }
+  function isStale(target) {
+    if (target !== ref) return true
+    const safe = Array.isArray(target) ? target : []
+    if (safe.length !== lastLen) return true
+    for (let i = 0; i < lastLen; i++) {
+      if (safe[i] !== lastItems[i] || safe[i]?.kind !== allKinds[i]) return true
+    }
+    for (let i = 0; i < all.length; i++) {
+      const o = all[i]
+      if (!sameNum(o.x, snapX[i]) || !sameNum(o.y, snapY[i]) || !sameNum(o.w, snapW[i]) || !sameNum(o.h, snapH[i]) || Boolean(o.solid) !== snapSolid[i] || o.kind !== snapKind[i]) {
+        return true
+      }
+    }
+    return false
+  }
+  function sync(nextObjects) {
+    const target = nextObjects !== undefined ? nextObjects : ref
+    if (isStale(target)) rebuild(target)
+  }
+  rebuild(objects)
+  const pairCache = new Map()
+  let cachedVersion = stateVersion
+  function lookup(listener, source, copy) {
+    if (cachedVersion !== stateVersion) {
+      pairCache.clear()
+      cachedVersion = stateVersion
+    }
+    if (!Number.isFinite(listener?.x) || !Number.isFinite(listener?.y) ||
+        !Number.isFinite(source?.x) || !Number.isFinite(source?.y)) {
+      return []
+    }
+    const x0 = Math.floor(Math.min(listener.x, source.x) / size)
+    const x1 = Math.floor(Math.max(listener.x, source.x) / size)
+    const y0 = Math.floor(Math.min(listener.y, source.y) / size)
+    const y1 = Math.floor(Math.max(listener.y, source.y) / size)
+    const nx = x1 - x0 + 1, ny = y1 - y0 + 1
+    if (!Number.isFinite(nx) || !Number.isFinite(ny) || nx <= 0 || ny <= 0 || nx > MAX_CACHE_SPAN || ny > MAX_CACHE_SPAN || nx * ny > MAX_CACHE_SPAN) {
+      return copy ? solids.slice() : solids
+    }
+    if (x0 === x1 && y0 === y1) {
+      const bucket = grid.get(x0 + ',' + y0)
+      if (!oversized.length) return bucket ? (copy ? bucket.slice() : bucket) : []
+      const seen = new Set(bucket ?? [])
+      const out = bucket ? bucket.slice() : []
+      for (const o of oversized) if (!seen.has(o)) { seen.add(o); out.push(o) }
+      return out
+    }
+    const spanKey = x0 + ',' + y0 + ':' + x1 + ',' + y1
+    let cached = pairCache.get(spanKey)
+    if (cached) return copy ? cached.slice() : cached
+    const seen = new Set()
+    cached = []
+    for (let gx = x0; gx <= x1; gx++) {
+      for (let gy = y0; gy <= y1; gy++) {
+        const bucket = grid.get(gx + ',' + gy)
+        if (!bucket) continue
+        for (const o of bucket) {
+          if (!seen.has(o)) { seen.add(o); cached.push(o) }
+        }
+      }
+    }
+    for (const o of oversized) {
+      if (!seen.has(o)) { seen.add(o); cached.push(o) }
+    }
+    if (pairCache.size >= 512) pairCache.delete(pairCache.keys().next().value)
+    pairCache.set(spanKey, cached)
+    return copy ? cached.slice() : cached
+  }
+  function candidates(listener, source, nextObjects) {
+    sync(nextObjects)
+    return lookup(listener, source, true)
+  }
+  const api = {
+    candidates,
+    invalidate(nextObjects) { rebuild(nextObjects !== undefined ? nextObjects : ref); pairCache.clear(); cachedVersion = stateVersion },
+    version: () => { sync(); return stateVersion },
+    all: () => { sync(); return all.slice() },
+  }
+  barrierInternals.set(api, { sync, lookup })
+  return api
+}
+
+function audibleWithList(listener,source,list) {
+  if(!Number.isFinite(listener?.x)||!Number.isFinite(listener?.y)||
+     !Number.isFinite(source?.x)||!Number.isFinite(source?.y))return 0
   const d=distance(listener,source)
-  if(d>=1750)return 0
+  if(!Number.isFinite(d)||d>=1750)return 0
   let level=clamp((1750-d)/300)/(1+(d/390)**2)
-  for(const o of barriers) {
-    if(o===source||!crosses(listener,source,o)||!o.solid)continue
+  if(!Array.isArray(list))return level
+  for(const o of list) {
+    if(!o||o===source||!crosses(listener,source,o)||!o.solid)continue
     level*=absorption.get(o.kind)??.34
   }
   return level
+}
+
+export function audible(listener,source,barriers) {
+  if(!Number.isFinite(listener?.x)||!Number.isFinite(listener?.y)||
+     !Number.isFinite(source?.x)||!Number.isFinite(source?.y))return 0
+  const d=distance(listener,source)
+  if(!Number.isFinite(d)||d>=1750)return 0
+  const internal=barriers&&barrierInternals.get(barriers)
+  let list
+  if(internal){internal.sync();list=internal.lookup(listener,source,false)}
+  else list=barriers&&typeof barriers.candidates==='function'?barriers.candidates(listener,source):barriers
+  return audibleWithList(listener,source,list)
 }
 
 // Duck quieter sources in a crowded sound field. Direct actions and local
 // previews use dedicated gains and never participate in room masking.
 export function soundField(listener,sources,barriers,gain=()=>1) {
   const audibleSources=new Map()
+  if(!Number.isFinite(listener?.x)||!Number.isFinite(listener?.y)||!Array.isArray(sources))return audibleSources
+  const internal=barriers&&barrierInternals.get(barriers)
+  if(internal)internal.sync()
   let power=0
+  const gains=new Map()
   for(const source of sources){
-    const direct=audible(listener,source,barriers)
+    const direct=internal
+      ? audibleWithList(listener,source,internal.lookup(listener,source,false))
+      : audible(listener,source,barriers)
     if(direct<.006)continue
-    power+=(direct*gain(source))**2
+    const rawG=gain(source)
+    const g=Number.isFinite(rawG)?Math.max(0,Math.min(1e6,rawG)):0
+    gains.set(source,g)
+    power+=(direct*g)**2
     audibleSources.set(source,direct)
   }
+  if(!Number.isFinite(power))power=0
   for(const [source,direct] of audibleSources){
-    const others=Math.max(0,power-(direct*gain(source))**2)
+    const g=gains.get(source)??0
+    const weighted=(direct*g)**2
+    const others=Number.isFinite(weighted)?Math.max(0,power-weighted):0
     audibleSources.set(source,direct/Math.sqrt(1+others*(1.7-direct)))
   }
   return audibleSources
@@ -267,6 +487,12 @@ function audio(api) {
     window.addEventListener('pointerdown',unlock)
     window.addEventListener('keydown',unlock)
   }
+  const dispose=()=>{
+    if(typeof window!=='undefined') {
+      window.removeEventListener('pointerdown',unlock)
+      window.removeEventListener('keydown',unlock)
+    }
+  }
   const voice=(hz,duration,volume,wave='sine',delay=0,slide=1,channel='actions',pan=0)=>{
     if(!context || failed || muted || context.state!=='running' || volume<.0006 || !Number.isFinite(hz) || hz<20 || hz>12000) return
     const t=context.currentTime+delay, osc=context.createOscillator(), env=context.createGain()
@@ -290,21 +516,23 @@ function audio(api) {
   const sound=(name,vol=1)=>(Array.isArray(cues[name])?cues[name].slice(0,8):[392]).forEach((f,i)=>voice(f,.18,vol*.12,'triangle',i*.068))
   const sources=api.objects.filter(o=>['music','jukebox','fire','desk','fridge','window'].includes(o.kind))
   sources.push(...garden,{kind:'den',x:2480,y:770},{kind:'arcade',x:-764,y:1390})
-  const barriers=api.objects.filter(o=>absorption.has(o.kind)||['wall','shutter','gate'].includes(o.kind))
+  const barrierCache=createBarrierCache(api.objects)
   const beats=new Map()
-  let field=new Map(),lastMix=-Infinity
+  let field=new Map(),lastMix=-Infinity,lastBarrierVersion=barrierCache.version()
   function channel(o){return ['music','den','jukebox'].includes(o.kind)?'music':'ambience'}
   function play(ms,s,stage) {
     if(!context || failed || muted || context.state!=='running') return
-    if(ms<lastMix||ms-lastMix>=80){
+    const currentVersion=barrierCache.version()
+    if(ms<lastMix||ms-lastMix>=80||currentVersion!==lastBarrierVersion){
       const playing=sources.filter(o=>{
         if(!prefs[channel(o)]||distance(api.player,o)>1750)return false
         if(o.kind==='music')return !!api.read('tune',null)
         if(o.kind==='songbird'||o.kind==='window')return !!birdPose(o,ms,s,stage.still)||o.kind==='window'&&s.rain>0
         return true
       })
-      field=soundField(api.player,playing,barriers,o=>prefs[channel(o)])
+      field=soundField(api.player,playing,barrierCache,o=>prefs[channel(o)])
       lastMix=ms
+      lastBarrierVersion=currentVersion
     }
     for(const [o,level] of field) {
       const bus=channel(o)
@@ -364,7 +592,7 @@ function audio(api) {
     const openings=[...sources.filter(o=>o.kind==='window'),...skylights.map(([x,y])=>({x,y}))]
     let best=0,pan=0
     for(const o of openings){
-      const direct=audible(api.player,o,barriers)
+      const direct=audible(api.player,o,barrierCache)
       if(direct>best){
         best=direct
         pan=clamp((o.x-api.player.x)/950,-.5,.5)
@@ -374,7 +602,7 @@ function audio(api) {
     voice(67,2,v,'triangle',.35,.42,'ambience',pan)
     voice(104,1.2,v*.5,'sine',.62,.46,'ambience',-pan)
   }
-  return {play,sound,voice,records,prefs,gentle,change,thunder,unavailable:()=>failed||!globalThis.AudioContext,muted:()=>muted,mute(){
+  return {play,sound,voice,records,prefs,gentle,change,thunder,barrierCache,dispose,unavailable:()=>failed||!globalThis.AudioContext,muted:()=>muted,mute(){
     muted=!muted
     api.save('muted',muted)
     unlock()
@@ -649,16 +877,22 @@ function ballSprite(c,b,goalTime,reduced) {
 export function atmosphere(api) {
   const a=audio(api)
 
-  let ms=Date.now(), weather=sky(ms), expiry=api.local('buzz',0), lastThunder=0
+  let clockOffsetMs=Number.isFinite(api?.clockOffsetMs)?api.clockOffsetMs:0
+  const serverNow=()=>Date.now()+clockOffsetMs
+  function setClockOffset(offsetMs) {
+    if(Number.isFinite(offsetMs)) clockOffsetMs=offsetMs
+    return clockOffsetMs
+  }
+  let ms=serverNow(), weather=sky(ms), expiry=api.local('buzz',0), lastThunder=0
   const clock=()=>denTime(ms,a.records[weather.night?3:2].beat,weather.night,a.gentle())
   let stage=clock()
-  const drunk=()=>strength(expiry,Date.now())
+  const drunk=()=>strength(expiry,serverNow())
   const balls=pitches.map(({x,y},i)=>({key:'ball'+i,home:{x,y,z:0},b:{x,y,z:0},goalTime:-1}))
   const glass=api.objects.filter(o=>o.kind==='window')
   const lamps=api.objects.filter(o=>['lamp','fire','jukebox','music','pool','desk','bar'].includes(o.kind))
   const cabinets=api.objects.filter(o=>o.kind==='cabinet')
   function step() {
-    ms=Date.now()
+    ms=serverNow()
     weather=sky(ms)
     stage=clock()
     a.play(ms,weather,stage)
@@ -691,15 +925,17 @@ export function atmosphere(api) {
       }
     }
   }
+  const canKick=()=>balls.some(o=>o.b.z<=60&&distance(api.player,o.b)<46)
   function kick(lob=false) {
     const ball=balls.filter(o=>o.b.z<=60 && distance(api.player,o.b)<46)
       .sort((p,q)=>distance(api.player,p.b)-distance(api.player,q.b))[0]
     if(!ball) return false
+    if(!Number.isFinite(api.player?.x)||!Number.isFinite(api.player?.y)) return false
     const {x,y,z}=ball.b
     const angle=Math.atan2(y-api.player.y,x-api.player.x), speed=lob?480:620
     let mask=0
     dynamicKeys.forEach((k,i)=>{if(api.read(k,i>=2)) mask|=1<<i})
-    api.write(ball.key,{x,y,z,vx:speed*Math.cos(angle),vy:speed*Math.sin(angle),vz:lob?325:54,t:Date.now(),mask})
+    api.write(ball.key,{x,y,z,vx:speed*Math.cos(angle),vy:speed*Math.sin(angle),vz:lob?325:54,t:serverNow(),mask})
     a.sound('kick')
     return true
   }
@@ -713,7 +949,7 @@ export function atmosphere(api) {
         const drinks=api.skin?.drinks
         for(const [label,amount] of [[(drinks?.[0]??'Seltzer')+' • clear',0],[(drinks?.[1]??'Amber ale')+' • mild',.28],[(drinks?.[2]??'Moonlit punch')+' • strong',.65]]) {
           button(panel,label,()=>{
-            expiry=Date.now()+(amount?clamp(drunk()+amount):0)*120000
+            expiry=serverNow()+(amount?clamp(drunk()+amount):0)*120000
             api.save('buzz',expiry)
             a.sound('glass')
             api.close()
@@ -915,5 +1151,35 @@ export function atmosphere(api) {
       mute.textContent=a.muted()?'Sound on':'Mute'
     })
   }
-  return {settings,stage:()=>stage,night:()=>weather.night,sound:a.sound,step,draw,effects,act,kick,drunk,mute:a.mute,muted:a.muted}
+  function ballSignature(){
+    let moving=false
+    const parts=[]
+    for(const ball of balls){
+      const b=ball.b
+      const x=Math.round(b.x*2)/2
+      const y=Math.round(b.y*2)/2
+      const z=Math.round(b.z*2)/2
+      const inFlight=Boolean(ball.path&&(Math.abs(b.vx)>0||Math.abs(b.vy)>0||Math.abs(b.vz)>0||b.z>0))
+      if(inFlight)moving=true
+      parts.push(x+','+y+','+z+','+(ball.goalTime>=0&&ball.goalTime<.85?1:0))
+    }
+    return (moving?1:0)+':'+parts.join(';')
+  }
+  function skySummary(){
+    return {
+      night:weather.night,
+      storm:weather.storm,
+      rain:Math.round(weather.rain*100)/100,
+      cloud:Math.round(weather.cloud*100)/100,
+      light:Math.round(weather.light*100)/100,
+      sun:Math.round(weather.sun*100)/100,
+    }
+  }
+  return {
+    settings,stage:()=>stage,night:()=>weather.night,weather:skySummary,ballSignature,sound:a.sound,step,draw,effects,act,kick,canKick,drunk,
+    mute:a.mute,muted:a.muted,
+    reducedMotionIndicator:()=>reducedMotionIndicator(drunk(),a.gentle()),
+    setClockOffset,clockOffset:()=>clockOffsetMs,
+    barrierCache:a.barrierCache,prefs:a.prefs,dispose:a.dispose,
+  }
 }

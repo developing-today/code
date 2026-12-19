@@ -1,0 +1,236 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import vm from "node:vm";
+import { readFileSync } from "node:fs";
+
+function loadServiceWorker({ online = true, precached = new Map() } = {}) {
+  const listeners = new Map();
+  const stores = new Map();
+  const ensureStore = (name) => {
+    if (!stores.has(name)) stores.set(name, new Map());
+    return stores.get(name);
+  };
+  const shell = ensureStore("id-launchpad-shell-v2");
+  for (const [k, v] of precached) shell.set(k, v);
+
+  const caches = {
+    async open(name) {
+      const m = ensureStore(name);
+      return {
+        async add(req) {
+          const url = typeof req === "string" ? req : req.url;
+          m.set(url, new Response("cached:" + url, { status: 200 }));
+        },
+        async match(req) {
+          const url = typeof req === "string" ? req : req.url;
+          return m.get(url) ?? undefined;
+        },
+        async put(req, res) {
+          const url = typeof req === "string" ? req : req.url;
+          m.set(url, res);
+        },
+      };
+    },
+    async match(req) {
+      const raw = typeof req === "string" ? req : req.url;
+      const url = new URL(raw, "https://launchpad.test").href;
+      for (const m of stores.values()) {
+        if (m.has(url)) return m.get(url);
+        if (m.has(raw)) return m.get(raw);
+      }
+      return undefined;
+    },
+    async keys() { return [...stores.keys()]; },
+    async delete(k) { return stores.delete(k); },
+  };
+
+  const fetchCalls = [];
+  const mockFetch = async (req) => {
+    const url = typeof req === "string" ? req : req.url;
+    fetchCalls.push(url);
+    if (!online) throw new TypeError("Network offline");
+    return new Response("live:" + url, { status: 200 });
+  };
+
+  const self = {
+    location: { origin: "https://launchpad.test" },
+    addEventListener: (type, fn) => listeners.set(type, fn),
+    skipWaiting: () => Promise.resolve(),
+    clients: { claim: () => Promise.resolve() },
+  };
+
+  const code = readFileSync(new URL("../store/sw.js", import.meta.url), "utf8");
+  vm.runInNewContext(code, { self, caches, fetch: mockFetch, URL, Request, Response, Promise, Set, Number });
+
+  return { listeners, stores, fetchCalls };
+}
+
+test("store/sw.js bypasses APIs, player, downloads, upgrades, non-GET, and override queries", () => {
+  const { listeners } = loadServiceWorker();
+  const bypassCases = [
+    ["GET", "https://launchpad.test/try/graph/api?q=hello", {}],
+    ["GET", "https://launchpad.test/try/community/stream", { upgrade: "websocket" }],
+    ["GET", "https://launchpad.test/try/store/api", {}],
+    ["GET", "https://launchpad.test/try/player/?app=chess", {}],
+    ["GET", "https://launchpad.test/try/midway.download", {}],
+    ["GET", "https://launchpad.test/try/store/?iroh_id=abc", {}],
+    ["POST", "https://launchpad.test/try/store/", {}],
+    ["GET", "https://other.test/try/store/", {}],
+  ];
+  for (const [method, url, hdrs] of bypassCases) {
+    let intercepted = false;
+    listeners.get("fetch")({
+      request: { method, url, mode: "navigate", headers: new Headers(hdrs) },
+      respondWith: () => { intercepted = true; },
+      waitUntil: () => {},
+    });
+    assert.equal(intercepted, false, `Expected bypass for ${method} ${url}`);
+  }
+});
+
+test("store/sw.js uses offline fallback for navigations and stale-while-revalidate for static assets", async () => {
+  const offlineMap = new Map([
+    ["https://launchpad.test/try/store/", new Response("cached-store", { status: 200 })],
+    ["https://launchpad.test/try/graph/", new Response("cached-graph", { status: 200 })],
+  ]);
+  const { listeners } = loadServiceWorker({ online: false, precached: offlineMap });
+
+  let storeResp;
+  listeners.get("fetch")({
+    request: { method: "GET", url: "https://launchpad.test/try/store/some-page", mode: "navigate", headers: new Headers() },
+    respondWith: (p) => { storeResp = p; },
+    waitUntil: () => {},
+  });
+  assert.equal(await (await storeResp).text(), "cached-store");
+
+  let graphResp;
+  listeners.get("fetch")({
+    request: { method: "GET", url: "https://launchpad.test/try/graph/nodes", mode: "navigate", headers: new Headers() },
+    respondWith: (p) => { graphResp = p; },
+    waitUntil: () => {},
+  });
+  assert.equal(await (await graphResp).text(), "cached-graph");
+
+  // Online static asset caches and serves fresh response, then serves cached response on second call.
+  const onlineSw = loadServiceWorker({ online: true });
+  const bgTasks = [];
+  let firstAsset, secondAsset;
+  const assetReq = { method: "GET", url: "https://launchpad.test/try/community/audio.mjs", mode: "cors", headers: new Headers() };
+  onlineSw.listeners.get("fetch")({ request: assetReq, respondWith: (p) => { firstAsset = p; }, waitUntil: (p) => bgTasks.push(p) });
+  assert.equal(await (await firstAsset).text(), "live:https://launchpad.test/try/community/audio.mjs");
+
+  onlineSw.listeners.get("fetch")({ request: assetReq, respondWith: (p) => { secondAsset = p; }, waitUntil: (p) => bgTasks.push(p) });
+  await Promise.all(bgTasks);
+  assert.equal(await (await secondAsset).text(), "live:https://launchpad.test/try/community/audio.mjs");
+  assert.ok(onlineSw.fetchCalls.length >= 2);
+});
+
+test("store/sw.js activate deletes only older owned caches", async () => {
+  const { listeners, stores } = loadServiceWorker();
+  stores.set("id-launchpad-shell-v1", new Map());
+  stores.set("id-launchpad-shell-v2", new Map());
+  stores.set("id-launchpad-assets-v1", new Map());
+  stores.set("other-app-cache-v1", new Map());
+
+  let wait;
+  listeners.get("activate")({ waitUntil: (p) => { wait = p; } });
+  await wait;
+
+  assert.equal(stores.has("id-launchpad-shell-v1"), false);
+  assert.equal(stores.has("id-launchpad-shell-v2"), true);
+  assert.equal(stores.has("id-launchpad-assets-v1"), true);
+  assert.equal(stores.has("other-app-cache-v1"), true);
+});
+
+test("community social offline DM outbox flushes on ready, drops 4xx, and keeps transient errors", async () => {
+  const storageMap = new Map();
+  const prevLS = globalThis.localStorage;
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevNav = globalThis.navigator;
+  const prevWS = globalThis.WebSocket;
+
+  const makeEl = (tag) => {
+    const el = {
+      tagName: tag.toUpperCase(),
+      textContent: "",
+      className: "",
+      children: [],
+      isConnected: true,
+      attributes: new Map(),
+      append(...nodes) { this.children.push(...nodes); },
+      replaceChildren(...nodes) { this.children = [...nodes]; },
+      setAttribute(k, v) { this.attributes.set(k, v); },
+    };
+    return el;
+  };
+
+  let wsInstance = null;
+  globalThis.localStorage = {
+    getItem: (k) => storageMap.get(k) ?? null,
+    setItem: (k, v) => storageMap.set(k, String(v)),
+    removeItem: (k) => storageMap.delete(k),
+  };
+  globalThis.document = {
+    hidden: false,
+    createElement: makeEl,
+    addEventListener: () => {},
+  };
+  globalThis.window = {
+    addEventListener: () => {},
+    dispatchEvent: () => {},
+  };
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { onLine: true } });
+  globalThis.WebSocket = class StubStream {
+    constructor() { wsInstance = this; }
+    close() {}
+  };
+  const prevLoc = globalThis.location;
+  globalThis.location = { protocol: "https:", host: "launchpad.test", search: "" };
+
+  try {
+    const { socialPanel } = await import("../community/social.mjs");
+    const viewer = "u-" + "1".repeat(64);
+    const peerA = "u-" + "2".repeat(64);
+    const peerB = "u-" + "3".repeat(64);
+    const peerC = "u-" + "4".repeat(64);
+    storageMap.set("id.launchpad.outbox.v1", JSON.stringify([
+      { kind: "dm", viewer, subject: peerA, ticket: "t1", text: "ok", nonce: "n1" },
+      { kind: "dm", viewer, subject: peerB, ticket: "t2", text: "bad", nonce: "n2" },
+      { kind: "dm", viewer, subject: peerC, ticket: "t3", text: "retry", nonce: "n3" },
+    ]));
+
+    const sent = [];
+    socialPanel({
+      viewer,
+      subject: viewer,
+      expanded: false,
+      active: () => true,
+      personBadge: () => makeEl("span"),
+      openProfile: () => {},
+      command: async (payload) => {
+        if (payload.action === "send") {
+          sent.push(payload.nonce);
+          if (payload.nonce === "n2") throw Object.assign(new Error("forbidden"), { status: 403 });
+          if (payload.nonce === "n3") throw Object.assign(new Error("down"), { status: 503 });
+        }
+        return { viewer, subject: payload.subject, edges: [], pairs: [] };
+      },
+    });
+
+    assert.ok(wsInstance, "private stream opened");
+    wsInstance.onmessage({ data: JSON.stringify({ type: "ready", actor: viewer }) });
+    await new Promise((r) => setTimeout(r, 25));
+
+    assert.deepEqual(sent, ["n1", "n2", "n3"]);
+    const remaining = JSON.parse(storageMap.get("id.launchpad.outbox.v1") || "[]");
+    assert.deepEqual(remaining.map((x) => x.nonce), ["n3"]);
+  } finally {
+    globalThis.localStorage = prevLS;
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    Object.defineProperty(globalThis, "navigator", { configurable: true, value: prevNav });
+    globalThis.WebSocket = prevWS;
+    globalThis.location = prevLoc;
+  }
+});

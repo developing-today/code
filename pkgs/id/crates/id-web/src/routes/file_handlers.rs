@@ -3,7 +3,7 @@
 use super::*;
 
 /// Response for a file name refused by the canonical-name rule.
-fn name_rejection_response(err: &FileOpError) -> Response {
+pub(super) fn name_rejection_response(err: &FileOpError) -> Response {
     match err {
         FileOpError::EmptyName => {
             (StatusCode::BAD_REQUEST, "File name cannot be empty").into_response()
@@ -514,7 +514,7 @@ pub(super) async fn upload_handler(
     mut multipart: Multipart,
 ) -> Response {
     // Read the first field from the multipart body
-    let field = match multipart.next_field().await {
+    let mut field = match multipart.next_field().await {
         Ok(Some(field)) => field,
         Ok(None) => {
             return (StatusCode::BAD_REQUEST, "No file field in upload").into_response();
@@ -570,31 +570,33 @@ pub(super) async fn upload_handler(
         }
     };
 
-    // Read the file bytes
-    let data = match field.bytes().await {
-        Ok(bytes) => bytes,
-        Err(err) => {
-            tracing::error!("[routes] Failed to read upload bytes: {}", err);
-            if is_body_limit_error(&err) {
-                return image_too_large_response();
+    // Read the file bytes incrementally so an oversized upload fails 413
+    // before buffering beyond MAX_IMAGE_SIZE (#716).
+    let mut data = Vec::new();
+    loop {
+        match field.chunk().await {
+            Ok(Some(chunk)) => {
+                let next_len = data.len().saturating_add(chunk.len());
+                if next_len > MAX_IMAGE_SIZE {
+                    return (
+                        StatusCode::PAYLOAD_TOO_LARGE,
+                        format!(
+                            "Image too large: {next_len} bytes exceeds the maximum image size of {MAX_IMAGE_SIZE} bytes (10 MiB)"
+                        ),
+                    )
+                        .into_response();
+                }
+                data.extend_from_slice(&chunk);
             }
-            return (StatusCode::BAD_REQUEST, "Failed to read file data").into_response();
+            Ok(None) => break,
+            Err(err) => {
+                tracing::error!("[routes] Failed to read upload bytes: {}", err);
+                if is_body_limit_error(&err) {
+                    return image_too_large_response();
+                }
+                return (StatusCode::BAD_REQUEST, "Failed to read file data").into_response();
+            }
         }
-    };
-
-    // The route body limit leaves room for the multipart envelope, so the
-    // file itself must be checked against the advertised file limit here —
-    // with a clear size error, not a generic multipart/body failure (#716).
-    if data.len() > MAX_IMAGE_SIZE {
-        return (
-            StatusCode::PAYLOAD_TOO_LARGE,
-            format!(
-                "Image too large: {} bytes exceeds the maximum image size of {} bytes (10 MiB)",
-                data.len(),
-                MAX_IMAGE_SIZE
-            ),
-        )
-            .into_response();
     }
 
     if data.is_empty() {
@@ -621,7 +623,7 @@ pub(super) async fn upload_handler(
     );
 
     // Store blob
-    let outcome = match state.store.blobs().add_bytes(data.to_vec()).await {
+    let outcome = match state.store.blobs().add_bytes(data).await {
         Ok(outcome) => outcome,
         Err(err) => {
             tracing::error!("[routes] Failed to add upload blob: {}", err);
@@ -629,6 +631,30 @@ pub(super) async fn upload_handler(
         }
     };
     let hash = outcome.hash;
+    let hash_str = hash.to_string();
+
+    let (filename, url) =
+        match register_uploaded_blob(&state, hash, &filename, &content_type).await {
+            Ok(registered) => registered,
+            Err(response) => return response,
+        };
+
+    Json(UploadResponse {
+        hash: hash_str,
+        name: filename,
+        url,
+    })
+    .into_response()
+}
+
+/// Atomically claim a unique tag name for `hash`, set the blob tag, and record
+/// `created`, `origin`, `modified`, and `content-type` metadata tags.
+pub(super) async fn register_uploaded_blob(
+    state: &AppState,
+    hash: iroh_blobs::Hash,
+    intended_filename: &str,
+    content_type: &str,
+) -> Result<(String, String), Response> {
     let hash_str = hash.to_string();
 
     // #2363: Keep the check, unconditional tag set and filename-keyed
@@ -640,19 +666,17 @@ pub(super) async fn upload_handler(
     // #1549: resolve the stored name before tagging anything. The
     // intended name is kept when free or already naming this blob; a
     // name owned by a different blob is uniquified (stem-N.ext), and
-    // the nameless paste-{ts} fallback passes through the same
-    // uniquifier, so two uploads can never land on the same stored
-    // name. The tag, the filename-keyed metadata, and the response
-    // below all use the stored name.
-    let filename = match uniquify_upload_name(&state.store, &filename, hash).await {
+    // the nameless fallback passes through the same uniquifier, so two
+    // uploads can never land on the same stored name.
+    let filename = match uniquify_upload_name(&state.store, intended_filename, hash).await {
         Ok(name) => name,
         Err(err) => {
             tracing::error!("[routes] Failed to resolve upload name: {}", err);
-            return (
+            return Err((
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Failed to resolve file name",
             )
-                .into_response();
+                .into_response());
         }
     };
 
@@ -660,7 +684,7 @@ pub(super) async fn upload_handler(
     let tag = iroh_blobs::api::Tag::from(filename.clone());
     if let Err(err) = state.store.tags().set(tag, hash).await {
         tracing::error!("[routes] Failed to set upload tag: {}", err);
-        return (StatusCode::INTERNAL_SERVER_ERROR, "Failed to set file name").into_response();
+        return Err((StatusCode::INTERNAL_SERVER_ERROR, "Failed to set file name").into_response());
     }
 
     // Set metadata tags (created, modified, content-type)
@@ -735,13 +759,7 @@ pub(super) async fn upload_handler(
         "/blob/{hash_str}?filename={}",
         urlencoding::encode(&filename)
     );
-
-    Json(UploadResponse {
-        hash: hash_str,
-        name: filename,
-        url,
-    })
-    .into_response()
+    Ok((filename, url))
 }
 
 /// Map independent image-list lookups concurrently while preserving input

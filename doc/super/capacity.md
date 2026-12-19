@@ -48,3 +48,20 @@ Keep one official hotel. Distribute reads before splitting players. Tenant bindi
 For 1B score properties compare one larger host against 16 and 256 directory partitions. Keep full digests. Pin the ranking generation, snapshot the moving board, catch up a per-board change log and switch ownership with a conditional update. Refuse stale writes and retain old views until cursor expiry. Test missing copies, corruption, abort, loss of a coordinator and restart under concurrent writes. Track #27807, #27811 and #27817.
 
 Rehearse 2, 8, 32 and 96 guests in an isolated deployment. Test 960 and 9,600 after accounting for projected fanout. Include slow readers, idle connections, reconnect storms and a busy doorway. Capture p50, p95, p99, bytes, wakeups, backlog, lost and reordered messages and duplicates with a fixed offered load. Roll back on private disclosure, divergence, missing durable actions or a budget violation. Keep admission unchanged until host, clients and cost pass together.
+
+## Compact graph retest on December 18
+
+[Single file](https://github.com/dezren39/fleet/actions/runs/50426961455) and [ten files](https://github.com/developing-today-forks/fleet/actions/runs/50427845018) used the same code at 33a3f7fd with Node 24.24.0 on different Fleet hosts. Both measured local SQLite. Neither measured Cloudflare network or production throughput. See #27811.
+
+- [One file](bench/graph-capacity.json) held 100,050,000 objects including hub edges. It took 248.55 seconds to build and index at 402,538 rows/s. At 184.1 bytes per row it occupied 17.151 GiB, above the project’s 10 GB D1 budget. Feed p99 in milliseconds was 0.939 for recent, 0.634 for forum, 0.084 for mine and 1.096 for target. Compact mode omits two-hop and full-text search measurements.
+- [Ten files](bench/graph-shards.json) held 10 million base rows apiece plus synthetic edges and averaged 1.648 GiB each. Sequential construction took 367.65 seconds. Room reads took 0.266, 0.356 and 0.656 ms at p50, p95 and p99. Merging recent activity took 2.553, 4.151 and 13.411 ms. The fixture reuses IDs across shards. It cannot prove global identity or count unique visitors. The merge loop caps samples at 40, so a single slow call can dominate the tail.
+
+Repeat on Fleet from pkgs/id-explorer with dependencies installed and at least 32 GB scratch for these runs.
+
+```sh
+node --test test/graph-scale-miniflare.test.mjs test/graph-pbt-mbt.test.mjs
+node test/graph-scale-bench.mjs --tiers 100000000 --compact-all --skip-sharded-100m --skip-media --skip-tiny --skip-churn --samples 50
+node test/graph-scale-bench.mjs --tiers 10000000 --shards 10 --compact-all --skip-media --skip-tiny --skip-churn --samples 50
+```
+
+For a billion objects compare one dedicated volume with 100 partitions of ten million each. Allow about 184 GB at the observed single-file density before headroom, replicas and additional indexes. Try integer local keys with a digest dictionary and selective indexes. Test disjoint IDs and skew, a lost shard and a stale directory. To reduce merge p99 below 10 ms, maintain ordered per-shard heads by generation, then compare a shared incremental top-K against direct fanout for sub-millisecond cached reads. Check cursor continuity and freshness under simultaneous writes before serving cached results.

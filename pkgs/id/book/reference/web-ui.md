@@ -194,7 +194,18 @@ A file's content mode is decided from its extension, and for text modes from its
 
 Editable modes: Rich, Markdown, Plain, Raw. Toolbar modes: Rich, Markdown, Plain. `get_content_type` maps extensions to MIME types and defaults to `application/octet-stream`.
 
-The frontend ships exactly three DaisyUI themes, all on a `#000000` background: `sneak` (default, blue `#00aaff`), `arch` (green `#00ff00`) and `mech` (orange `#ff6600`). The choice is stored in the `localStorage` key `id-theme`, applied as the `data-theme` attribute, cycled with Alt+T, and announced with a `theme:change` CustomEvent.
+The Explorer web shell offers three DaisyUI themes, all with a black
+(`#000000`) background: `sneak` (default, blue `#00aaff`), `arch` (green
+`#00ff00`), and `mech` (orange `#ff6600`). This list describes the Explorer
+shell, not the public Launchpad or themes offered by individual apps.
+
+Alt+T cycles the theme this tab is actually displaying, even if another tab
+has already changed the saved preference. The shell applies the choice via
+`data-theme`, reflects it in the theme buttons, and emits a `theme:change`
+event. When browser storage is available, `localStorage` key `id-theme`
+saves the preference for a fresh load. If the browser or embedded WebView
+blocks storage, the switch still works in the current tab; a fresh load
+falls back to `sneak`.
 
 ## Assets: how they are built and served
 

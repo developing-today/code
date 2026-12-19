@@ -52,3 +52,71 @@ fn accesskit_preview_preserves_list_structure_and_item_order() {
     assert_eq!(entries[1].1.role(), Role::ListItem);
     assert_eq!(entries[1].1.label(), Some("Check battery"));
 }
+
+#[test]
+fn accesskit_preview_preserves_table_and_header_roles() {
+    use id_render::tooling::compare_web_native_roles;
+
+    let fixture = r#"<document version="1"><page title="Inventory">
+        <table title="Counts">
+            <row><cell kind="header">Item</cell></row>
+            <row><cell kind="data">Radio</cell></row>
+        </table>
+    </page></document>"#;
+    let result = preview(fixture, &[TargetPlan::new("mac"), TargetPlan::new("web")]).unwrap();
+    let native = match result.outcome("mac").unwrap() {
+        TargetOutcome::Rendered { artefact: Artefact::Native(artifact), .. } => artifact,
+        other => unreachable!("unexpected result: {other:?}"),
+    };
+    let web = match result.outcome("web").unwrap() {
+        TargetOutcome::Rendered { artefact: Artefact::Web(artifact), .. } => artifact,
+        other => unreachable!("unexpected result: {other:?}"),
+    };
+    assert!(compare_web_native_roles(web, native).is_empty());
+    let update = initial_tree(native);
+    assert_eq!(update.nodes[2].1.role(), Role::Table);
+    assert_eq!(update.nodes[2].1.label(), Some("Counts"));
+    assert_eq!(update.nodes[2].1.children(), [NodeId(3), NodeId(5)]);
+    assert_eq!(update.nodes[3].1.role(), Role::Row);
+    assert_eq!(update.nodes[4].1.role(), Role::ColumnHeader);
+    assert_eq!(update.nodes[4].1.label(), Some("Item"));
+    assert_eq!(update.nodes[5].1.role(), Role::Row);
+    assert_eq!(update.nodes[6].1.role(), Role::Cell);
+    assert_eq!(update.nodes[6].1.label(), Some("Radio"));
+}
+
+#[test]
+fn accesskit_preview_preserves_preference_roles_and_labels() {
+    let fixture = r#"<document version="1"><page title="Preferences"><settings title="Display">
+        <preference kind="toggle" label="Grid" bind="grid"></preference>
+        <preference kind="choice" label="Theme" bind="theme" options="themeOptions"></preference>
+        <preference kind="text" label="Name" bind="name"></preference>
+        <preference kind="number" label="Width" bind="width"></preference>
+    </settings></page></document>"#;
+    let result = preview(fixture, &[TargetPlan::new("mac"), TargetPlan::new("web")]).unwrap();
+    let native = match result.outcome("mac").unwrap() {
+        TargetOutcome::Rendered { artefact: Artefact::Native(artifact), .. } => artifact,
+        other => unreachable!("unexpected result: {other:?}"),
+    };
+    let web = match result.outcome("web").unwrap() {
+        TargetOutcome::Rendered { artefact: Artefact::Web(artifact), .. } => artifact,
+        other => unreachable!("unexpected result: {other:?}"),
+    };
+    assert!(id_render::tooling::compare_web_native_roles(web, native).is_empty());
+
+    let update = initial_tree(native);
+    let controls = update.nodes.iter().filter_map(|(_, node)| {
+        match node.role() {
+            Role::CheckBox | Role::ComboBox | Role::TextInput | Role::SpinButton => {
+                Some((node.role(), node.label()))
+            }
+            _ => None,
+        }
+    }).collect::<Vec<_>>();
+    assert_eq!(controls, [
+        (Role::CheckBox, Some("Grid")),
+        (Role::ComboBox, Some("Theme")),
+        (Role::TextInput, Some("Name")),
+        (Role::SpinButton, Some("Width")),
+    ]);
+}

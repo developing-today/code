@@ -34,7 +34,7 @@ cp super/contacts.mjs "$dest/super/"
 cp super/places.mjs "$dest/super/"
 cp super/room-text.mjs "$dest/super/"
 node_modules/.bin/esbuild super/marks.mjs --bundle --minify --format=esm --outfile="$dest/super/marks.mjs"
-cp super/{index.html,hotel.css,sw.mjs,main.mjs,art.mjs,boards.mjs,wardrobe.mjs,atmosphere.mjs,backroom.mjs,curation.mjs,events.mjs,floor.mjs,history.mjs,labels.mjs,play.mjs,postcards.mjs,rally.mjs,lanterns.mjs,scores.mjs,sdk.mjs,segments.mjs,safety.mjs,sync.mjs,tube.mjs} "$dest/super/"
+cp super/{index.html,hotel.css,sw.mjs,main.mjs,camera.mjs,controls.mjs,touch.mjs,walk.mjs,cabinet.mjs,art.mjs,boards.mjs,wardrobe.mjs,atmosphere.mjs,backroom.mjs,curation.mjs,events.mjs,floor.mjs,history.mjs,labels.mjs,play.mjs,postcards.mjs,rally.mjs,lanterns.mjs,scores.mjs,sdk.mjs,segments.mjs,safety.mjs,sync.mjs,tube.mjs} "$dest/super/"
 mkdir -p "$dest/store"
 cp store/{index.html,store.mjs,showcase.mjs,account.mjs,device-id.mjs,google.mjs,google-android.png,store.css,publish.mjs,publish.css,sw.js,manifest.webmanifest,icon.svg,wasm-preview.mjs} "$dest/store/"
 cp "$dest/runtime.mjs" "$dest/store/"
@@ -62,20 +62,23 @@ cp "$wall/notes-wall-web.wasm" "$web/web/apps/"
 mkdir -p "$dest/player/apps"
 cp player/{index.html,player.mjs,loomdeep.mjs,forms.mjs,commands.mjs,borough.mjs,tiles.mjs,player.css} "$dest/player/"
 mkdir -p "$dest/player/club"
-cp player/club/{gallery,view,tap,boards,board-engine,casino,cards,dice,arcade,console,playhouse,scores,atlas,parlor,retro,flight,expedition,checker,garden,grid-canvas,classics,motion,profile,identity,pacifism,pair,peers,rhythm}.mjs "$dest/player/club/"
+cp player/club/{gallery,view,tap,boards,board-engine,casino,cards,dice,arcade,console,playhouse,scores,app-services,atlas,parlor,retro,flight,expedition,checker,garden,grid-canvas,classics,motion,profile,identity,pacifism,pair,peers,rhythm}.mjs "$dest/player/club/"
 cp player/club/{garden,pair}.css "$dest/player/club/"
 cp player/notebook-library.mjs "$dest/player/"
-cp "$web/web/"{renderer.mjs,runtime.mjs,midway.mjs,styles.css} "$dest/player/"
-cp player/{saves,checkpoints,progress,hold,boards,board-bot,checklist,cloud,vault,notebook,activity,audio-bridge,run-trail}.mjs "$dest/player/"
-cp player/{boards,checklist,vault}.css "$dest/player/"
+cp "$web/web/"{renderer.mjs,runtime.mjs,live-session.mjs,midway.mjs,styles.css} "$dest/player/"
+cp player/{saves,checkpoints,progress,hold,boards,board-bot,checklist,cloud,vault,notebook,activity,audio-bridge,run-trail,replay-viewer}.mjs "$dest/player/"
+cp player/{boards,checklist,vault,replay}.css "$dest/player/"
 node --input-type=module - "$dest/player" <<'JS'
+import { createHash } from "node:crypto";
 import { readFileSync, copyFileSync, writeFileSync } from "node:fs";
 import { everyday } from "./src/everyday.mjs";
 const target = process.argv[2];
 const entries = JSON.parse(readFileSync("src/packaged.json","utf8")).filter(x=>!x.service);
-for (const {id} of entries) {
-  const wasm = id+"-web.wasm";
-  copyFileSync("../id/examples/roc-web-wasm/web/apps/"+wasm, target+"/apps/"+wasm);
+for (const entry of entries) {
+  const wasm = entry.id+"-web.wasm";
+  const src = "../id/examples/roc-web-wasm/web/apps/"+wasm;
+  copyFileSync(src, target+"/apps/"+wasm);
+  entry.wasmSha256 = createHash("sha256").update(readFileSync(src)).digest("hex");
 }
 writeFileSync(target+"/catalog.json", JSON.stringify(entries));
 for (const id of everyday) copyFileSync(target+"/apps/"+id+"-web.wasm",target+"/../"+id+".wasm");
@@ -92,6 +95,7 @@ cp reach/{app,sprint,world,mesh,iroh,protocol,sea,rescue,rescue-sprites,rescue-w
 node stage-iroh.mjs "$dest"
 node portable.mjs "$dest"
 node haven/portable.mjs "$dest"
+node test/catalog-runtime.mjs "$dest"
 # Publish only the allowlisted files, and only after all builds succeed.
 rm -rf -- built/try
 mkdir -p built
