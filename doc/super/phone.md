@@ -74,3 +74,14 @@ node super/phone-guests.mjs
 ## Release tracking
 
 [Deployment 50423555505](https://github.com/developing-today/code/actions/runs/50423555505) follows merge 5e496e5b. The public release must serve that revision or a descendant and pass both release probes. Track publication delay in #27967 and cold start latency in #27731. See [the epic](https://github.com/developing-today/code/issues/27657) for the latest production result.
+
+## Public phone results on December 18
+
+[Publication 50423834207](https://github.com/developing-today/code/actions/runs/50423834207) served 6d46f78b, a descendant of the phone merge. The web and Android jobs have separate outcomes. See #27979 for Android.
+
+The [first probe](https://github.com/dezren39/fleet/actions/runs/50427578211) passed the cabinet checks but timed out during offline control testing. An [instrumented run](https://github.com/dezren39/fleet/actions/runs/50427951855) and [three unchanged repetitions](https://github.com/dezren39/fleet/actions/runs/50428208295) passed. Keep #27981 open until the cause is understood.
+
+- Two temporary visitors saw one another. The phone saw reception and received a server acknowledgement in 826, 929 and 603 ms. Three observations cannot establish a latency percentile.
+- The desktop saw the phone depart. The offline phone reloaded through the service worker, retained Wide, tap walking and toggle settings, switched Run on and off, walked to a seat, sat and stood.
+- All 22 cabinets passed the immersive startup check. The probe checks 18 game surfaces, a garden and three hosted shells. It does not play through each title.
+- [Three Chrome runs](https://github.com/dezren39/fleet/actions/runs/50428539716) exercised manual stepping, restart, replay, cache clearing and notebook state on the successor code. Keep device testing separate from Chromium automation.
