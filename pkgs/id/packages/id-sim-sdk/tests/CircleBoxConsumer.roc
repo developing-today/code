@@ -58,3 +58,10 @@ expect match (Kinematics.box_intersection(point(0, 0), point(2, 2), point(3, 0),
     (Ok(Disjoint), Err(InvalidBounds)) => Bool.True
     _ => Bool.False
 }
+
+expect Kinematics.box_contains_point(point(7, 0), point(-9, -8), point(9, 8)) == Ok(Bool.True)
+expect Kinematics.box_contains_point(point(-9, 8), point(-9, -8), point(9, 8)) == Ok(Bool.True)
+expect Kinematics.box_contains_point(point(-10, 8), point(-9, -8), point(9, 8)) == Ok(Bool.False)
+expect Kinematics.box_contains_point(point(3, -5), point(3, -5), point(3, -5)) == Ok(Bool.True)
+expect Kinematics.box_contains_point(point(2147483647, -2147483648), point(-2147483648, -2147483648), point(2147483647, 2147483647)) == Ok(Bool.True)
+expect Kinematics.box_contains_point(point(0, 0), point(-2, 5), point(2, 4)) == Err(InvalidBounds)

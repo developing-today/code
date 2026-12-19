@@ -145,6 +145,15 @@ Kinematics := {}.{
         }
     }
 
+    ## Exact closed-box hit test, including corners and degenerate boxes.
+    ## Reuse checked bounds and compare raw axes without subtracting extremes.
+    box_contains_point : Vec2, Vec2, Vec2 -> Try(Bool, [InvalidBounds])
+    box_contains_point = |point, lower, upper| match nearest_box_point(point, lower, upper) {
+        Err(InvalidBounds) => Err(InvalidBounds)
+        Ok(nearest) => Ok(Fixed.to_raw(nearest.x) == Fixed.to_raw(point.x) and
+            Fixed.to_raw(nearest.y) == Fixed.to_raw(point.y))
+    }
+
     ## Inclusive circle intersection with an axis-aligned closed box.
     ## Bounds are validated before the radius; clamp before any subtraction.
     circle_intersects_box : Vec2, Fixed, Vec2, Vec2 -> Try(Bool, [InvalidBounds, NegativeRadius])
