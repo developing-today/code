@@ -352,6 +352,32 @@ mod tests {
         assert_eq!(graph.page(None, true).unwrap().len(), 4);
     }
 
+    // Oracle: string caps in the browser are UTF-16 code-unit limits.
+    #[test]
+    fn test_replay_quarantine_bounds() {
+        let dir = tempdir().unwrap();
+        let graph = ReplayGraph::open(dir.path(), &pins()).unwrap();
+        for (field, cap) in [("issuer", 256), ("signature", 512)] {
+            let prefix = format!(r#""{field}":""#);
+            let start = FIXTURE.find(&prefix).unwrap() + prefix.len();
+            let end = start + FIXTURE[start..].find('"').unwrap();
+            let limited = FIXTURE.replace(&FIXTURE[start..end], &"🟡".repeat(cap / 2));
+            let oversized = limited.replace(&prefix, &format!("{prefix}x"));
+            assert_eq!(
+                graph.put(limited.as_bytes(), None).unwrap().trust,
+                Trust::Invalid
+            );
+            assert!(graph.put(oversized.as_bytes(), None).is_err());
+        }
+        let (duplicate, _) = crate::checked_json::with_duplicated_first_key(FIXTURE.as_bytes());
+        assert!(graph.put(&duplicate, None).is_err());
+        assert!(
+            graph
+                .put(FIXTURE.replace("e30=", "e30").as_bytes(), None)
+                .is_err()
+        );
+    }
+
     proptest! {
         // Oracle: valid pages are strictly increasing, bounded and exclude the cursor.
         #[test]

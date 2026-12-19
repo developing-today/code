@@ -142,6 +142,18 @@ fn inspect(bytes: &[u8], pins: &BTreeSet<String>) -> Result<(Evidence, Option<Su
         ),
         "unsupported replay kind"
     );
+    // Match the Launchpad string limits, including supplementary Unicode.
+    ensure!(
+        object
+            .issuer
+            .as_deref()
+            .is_none_or(|s| s.encode_utf16().count() <= 256)
+            && object
+                .signature
+                .as_deref()
+                .is_none_or(|s| s.encode_utf16().count() <= 512),
+        "malformed signing material exceeds budget"
+    );
     ensure!(
         serde_json::to_vec(&object)? == bytes,
         "expected canonical replay JSON"

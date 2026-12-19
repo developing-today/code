@@ -60,6 +60,11 @@ impl Target {
 
 #[derive(Subcommand)]
 enum Action {
+    /// Print the public endpoint ID for a private Iroh key without connecting.
+    Identity {
+        #[arg(long)]
+        key_file: PathBuf,
+    },
     /// Import an already public, canonical JSON envelope into this replica.
     Import {
         #[arg(long)]
@@ -154,6 +159,10 @@ async fn main() -> Result<()> {
     let include = cli.include_untrusted;
     if include {
         eprintln!("WARNING: untrusted evidence enabled. Do not execute or score it.");
+    }
+    if let Action::Identity { ref key_file } = cli.action {
+        println!("{}", read_key(key_file)?.public());
+        return Ok(());
     }
     if let Action::Serve {
         key_file,
