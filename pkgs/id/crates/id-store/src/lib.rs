@@ -95,6 +95,7 @@ pub mod read_authority;
 pub mod recommendation_object;
 pub mod recommendation_store;
 pub mod recommendation_turso_store;
+pub mod replay_graph;
 pub mod reference_generation;
 pub mod related_links;
 pub mod removal_visibility;
