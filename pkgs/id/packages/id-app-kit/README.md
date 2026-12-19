@@ -38,7 +38,7 @@ during sanitization, so use `read` for pasted input.
 
 ## Results
 
-`Panel.render` accepts a custom action list. `Panel.standard` supplies example
+`Panel.render` accepts a custom action list. `Panel.with_actions` appends app-specific actions after the standard example/reset controls, and `Panel.has_results` reports whether `lines` is non-empty. `Panel.standard` supplies example
 and reset. `Panel.with_help` starts with those two actions and adds **How to
 use** when there are results or an error. Handle its `help` action via
 `Commands.read`.
