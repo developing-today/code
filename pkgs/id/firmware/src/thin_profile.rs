@@ -249,13 +249,27 @@ impl fmt::Display for ThinError {
 
 impl std::error::Error for ThinError {}
 
+fn is_forbidden_id_char(ch: char) -> bool {
+    ch.is_control()
+        || matches!(
+            ch,
+            '\u{061c}'
+                | '\u{200b}'
+                | '\u{200e}'
+                | '\u{200f}'
+                | '\u{202a}'..='\u{202e}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{feff}'
+        )
+}
+
 fn validate_room_id(room_id: &str) -> Result<(), ThinError> {
     if room_id.is_empty() || room_id.len() > THIN_MAX_ROOM_ID_BYTES {
         return Err(ThinError::Invalid("room_id length out of bounds"));
     }
     if room_id
         .chars()
-        .any(|ch| ch.is_control() || ch.is_whitespace())
+        .any(|ch| is_forbidden_id_char(ch) || ch.is_whitespace())
     {
         return Err(ThinError::Invalid("room_id has invalid characters"));
     }
@@ -266,8 +280,8 @@ fn validate_label(label: &str) -> Result<(), ThinError> {
     if label.is_empty() || label.len() > THIN_MAX_LABEL_BYTES {
         return Err(ThinError::Invalid("label length out of bounds"));
     }
-    if label.chars().any(char::is_control) {
-        return Err(ThinError::Invalid("label has control chars"));
+    if label.chars().any(is_forbidden_id_char) {
+        return Err(ThinError::Invalid("label has invalid chars"));
     }
     Ok(())
 }
@@ -335,6 +349,9 @@ fn validate_message(msg: &ThinMessage) -> Result<(), ThinError> {
         } => {
             if *strip_count == 0 || *strip_index >= *strip_count {
                 return Err(ThinError::Invalid("invalid strip index/count"));
+            }
+            if *width == 0 || *height == 0 || rgb565_bytes.is_empty() {
+                return Err(ThinError::Invalid("display strip must be non-empty"));
             }
             if rgb565_bytes.len() > THIN_MAX_DISPLAY_STRIP_BYTES {
                 return Err(ThinError::Oversized(rgb565_bytes.len()));
@@ -717,12 +734,22 @@ pub fn decode_thin_frame(bytes: &[u8]) -> Result<ThinFrame, ThinError> {
     let mut qos = None;
     let mut sync_state = None;
     let mut interest_room = None;
+    let mut total_tlv_bytes = 0_usize;
+    let mut prev_key: Option<u16> = None;
     for _ in 0..ext_count {
         let key = u16::try_from(c.take_varint(16)?).map_err(|_| ThinError::Invalid("ext key"))?;
         if key == 0 {
             return Err(ThinError::Invalid("reserved extension 0x0000"));
         }
+        if prev_key.is_some_and(|prev| key <= prev) {
+            return Err(ThinError::Invalid("extensions must be sorted and unique"));
+        }
+        prev_key = Some(key);
         let val = c.take_bytes(256)?;
+        total_tlv_bytes = total_tlv_bytes.saturating_add(val.len());
+        if total_tlv_bytes > 256 {
+            return Err(ThinError::Invalid("total Thin TLV bytes exceed 256"));
+        }
         match key {
             EXT_WIRE_PROFILE => {
                 if profile.is_some() || val.len() != 1 || val[0] != 0 {
@@ -847,7 +874,7 @@ impl ThinClient {
             sender,
             recipient: None,
             stream_id: 1,
-            sequence: self.next_correlation_seq + 1,
+            sequence: self.next_correlation_seq.saturating_add(1),
             timestamp_ms,
             qos: ThinQos::ControlCritical,
             sync_state: ThinSyncState::Live,
@@ -876,7 +903,7 @@ impl ThinClient {
             sender,
             recipient: None,
             stream_id: 1,
-            sequence: self.next_correlation_seq + 1,
+            sequence: self.next_correlation_seq.saturating_add(1),
             timestamp_ms,
             qos: ThinQos::ControlCritical,
             sync_state: ThinSyncState::Live,
@@ -914,7 +941,7 @@ impl ThinClient {
             sender,
             recipient: None,
             stream_id: 1,
-            sequence: self.next_correlation_seq + 1,
+            sequence: self.next_correlation_seq.saturating_add(1),
             timestamp_ms: now_ms,
             qos: ThinQos::PresenceBestEffort,
             sync_state: ThinSyncState::Live,
@@ -980,7 +1007,7 @@ impl ThinClient {
                 resume_token,
                 ..
             } => {
-                if *epoch < self.epoch {
+                if *epoch < self.epoch || (*epoch == self.epoch && *head_seq < self.head_seq) {
                     return Err(ThinError::SequenceRegression);
                 }
                 self.epoch = *epoch;
@@ -995,28 +1022,46 @@ impl ThinClient {
                 seq,
                 joined,
                 left,
+                sync_state,
                 ..
             } => {
+                let Some(msg_sync) = ThinSyncState::from_wire(*sync_state) else {
+                    return Err(ThinError::Invalid("unknown sync_state"));
+                };
+                if msg_sync != frame.sync_state {
+                    return Err(ThinError::Invalid("sync_state mismatch"));
+                }
                 if *epoch < self.epoch || (*epoch == self.epoch && *seq < self.head_seq) {
                     return Err(ThinError::SequenceRegression);
                 }
+                let mut next_presence = self.presence.clone();
                 for name in left {
-                    self.presence.remove(name);
+                    next_presence.remove(name);
                 }
                 for name in joined {
-                    if !self.presence.contains(name)
-                        && self.presence.len() >= THIN_MAX_PRESENCE_ITEMS
+                    if !next_presence.contains(name)
+                        && next_presence.len() >= THIN_MAX_PRESENCE_ITEMS
                     {
                         return Err(ThinError::PresenceFull);
                     }
-                    self.presence.insert(name.clone());
+                    next_presence.insert(name.clone());
                 }
+                self.presence = next_presence;
                 self.epoch = *epoch;
                 self.head_seq = *seq;
             }
             ThinMessage::JournalHead {
-                epoch, head_seq, ..
+                epoch,
+                head_seq,
+                sync_state,
+                ..
             } => {
+                let Some(msg_sync) = ThinSyncState::from_wire(*sync_state) else {
+                    return Err(ThinError::Invalid("unknown sync_state"));
+                };
+                if msg_sync != frame.sync_state {
+                    return Err(ThinError::Invalid("sync_state mismatch"));
+                }
                 if *epoch < self.epoch || (*epoch == self.epoch && *head_seq < self.head_seq) {
                     return Err(ThinError::SequenceRegression);
                 }
@@ -1201,5 +1246,310 @@ mod tests {
                 "expected overflow error for 10th varint byte {bad:#04x}"
             );
         }
+    }
+
+    /// Oracle: kills surviving firmware decode/client mutants — literal 1025-byte
+    /// reject, non-canonical/overlong varints, trailing byte, duplicate 0x0020 TLV,
+    /// width-overflow varints, InterestScope room mismatch, WrongRoom, JournalHead
+    /// SequenceRegression, ESP32 9.6 KiB strip budget exhaustion, atomic PresenceFull,
+    /// SnapshotJoin same-epoch regression, sync_state mismatch, zero-dim strip,
+    /// BiDi/ZWSP/BOM chars, and correlation seq saturation.
+    #[test]
+    fn firmware_thin_r2_hardening_and_mutant_killers() {
+        assert_eq!(
+            decode_thin_frame(&vec![0_u8; 1025]),
+            Err(ThinError::Oversized(1025))
+        );
+        for overlong in [[0x80_u8, 0x00], [0x81_u8, 0x00]] {
+            let mut cur = Cursor::new(&overlong);
+            assert_eq!(cur.take_varint(64), Err(ThinError::NonCanonical));
+        }
+        let mut c8 = Cursor::new(&[0x80, 0x02]);
+        assert_eq!(c8.take_varint(8), Err(ThinError::Invalid("varint exceeds field width")));
+        let mut c16 = Cursor::new(&[0x80, 0x80, 0x04]);
+        assert_eq!(c16.take_varint(16), Err(ThinError::Invalid("varint exceeds field width")));
+        let mut c32 = Cursor::new(&[0x80, 0x80, 0x80, 0x80, 0x10]);
+        assert_eq!(c32.take_varint(32), Err(ThinError::Invalid("varint exceeds field width")));
+
+        let valid = encode_thin_frame(&ThinFrame {
+            sender: [0x11; 32],
+            recipient: None,
+            stream_id: 1,
+            sequence: 1,
+            timestamp_ms: 1_700_000_000_000,
+            qos: ThinQos::ControlCritical,
+            sync_state: ThinSyncState::Live,
+            message: ThinMessage::UnsubscribeRoom {
+                room_id: "lobby".to_owned(),
+            },
+        })
+        .unwrap();
+        let mut non_canon = valid.clone();
+        assert_eq!(non_canon[37], 0x01);
+        non_canon.splice(37..38, [0x81, 0x00]);
+        assert_eq!(decode_thin_frame(&non_canon), Err(ThinError::NonCanonical));
+
+        let mut trailing = valid.clone();
+        trailing.push(0x00);
+        assert_eq!(decode_thin_frame(&trailing), Err(ThinError::Trailing(1)));
+
+        let mut dup_tlv = Vec::new();
+        push_varint(1, &mut dup_tlv);
+        push_varint(0, &mut dup_tlv);
+        push_varint(2, &mut dup_tlv);
+        dup_tlv.push(0);
+        dup_tlv.extend_from_slice(&[0x11; 32]);
+        dup_tlv.push(0);
+        push_varint(1, &mut dup_tlv);
+        push_varint(1, &mut dup_tlv);
+        push_varint(0, &mut dup_tlv);
+        push_varint(5, &mut dup_tlv);
+        push_varint(u64::from(EXT_WIRE_PROFILE), &mut dup_tlv);
+        push_bytes(&[0], &mut dup_tlv);
+        push_varint(u64::from(EXT_WIRE_PROFILE), &mut dup_tlv);
+        push_bytes(&[0], &mut dup_tlv);
+        push_varint(u64::from(EXT_QOS_TIER), &mut dup_tlv);
+        push_bytes(&[0], &mut dup_tlv);
+        push_varint(u64::from(EXT_SYNC_STATE), &mut dup_tlv);
+        push_bytes(&[0], &mut dup_tlv);
+        push_varint(u64::from(EXT_INTEREST_SCOPE), &mut dup_tlv);
+        push_bytes(&[0, 5, b'l', b'o', b'b', b'b', b'y'], &mut dup_tlv);
+        push_bytes(&[1, 5, b'l', b'o', b'b', b'b', b'y'], &mut dup_tlv);
+        assert!(matches!(decode_thin_frame(&dup_tlv), Err(ThinError::Invalid(_))));
+
+        let mut mismatch = valid.clone();
+        let pos = mismatch.windows(5).position(|w| w == b"lobby").unwrap();
+        mismatch[pos..pos + 5].copy_from_slice(b"other");
+        assert!(matches!(decode_thin_frame(&mismatch), Err(ThinError::Invalid(_))));
+
+        for (w, h, bytes) in [(0, 0, vec![]), (0, 2, vec![])] {
+            let err = encode_thin_frame(&ThinFrame {
+                sender: [0x22; 32],
+                recipient: None,
+                stream_id: 1,
+                sequence: 1,
+                timestamp_ms: 1,
+                qos: ThinQos::PresenceBestEffort,
+                sync_state: ThinSyncState::Live,
+                message: ThinMessage::DisplayStrip {
+                    room_id: "lobby".to_owned(),
+                    frame_id: 1,
+                    strip_index: 0,
+                    strip_count: 1,
+                    y_offset: 0,
+                    width: w,
+                    height: h,
+                    rgb565_bytes: bytes,
+                },
+            });
+            assert!(matches!(err, Err(ThinError::Invalid(_))));
+        }
+
+        for ch in ['\x07', '\u{061c}', '\u{200b}', '\u{200e}', '\u{200f}', '\u{202e}', '\u{2066}', '\u{2069}', '\u{feff}'] {
+            let bad = format!("a{ch}b");
+            assert!(validate_room_id(&bad).is_err(), "room_id allowed {ch:?}");
+            assert!(validate_label(&bad).is_err(), "label allowed {ch:?}");
+        }
+
+        let mut client = ThinClient::new();
+        client.subscribe([1; 32], "lobby", 1_000).unwrap();
+
+        // WrongRoom in apply_frame.
+        let wrong = encode_thin_frame(&ThinFrame {
+            sender: [2; 32],
+            recipient: None,
+            stream_id: 1,
+            sequence: 2,
+            timestamp_ms: 1_001,
+            qos: ThinQos::StateReliable,
+            sync_state: ThinSyncState::Live,
+            message: ThinMessage::JournalHead {
+                room_id: "other".to_owned(),
+                epoch: 2,
+                head_seq: 1,
+                sync_state: ThinSyncState::Live as u8,
+            },
+        })
+        .unwrap();
+        assert_eq!(client.apply_frame(&wrong), Err(ThinError::WrongRoom));
+
+        let initial_users: Vec<String> = (0..THIN_MAX_PRESENCE_ITEMS)
+            .map(|i| format!("u{i:02}"))
+            .collect();
+        let snap = encode_thin_frame(&ThinFrame {
+            sender: [2; 32],
+            recipient: None,
+            stream_id: 1,
+            sequence: 3,
+            timestamp_ms: 1_002,
+            qos: ThinQos::StateReliable,
+            sync_state: ThinSyncState::Live,
+            message: ThinMessage::SnapshotJoin {
+                room_id: "lobby".to_owned(),
+                epoch: 2,
+                head_seq: 10,
+                presence: initial_users,
+                resume_token: vec![1],
+            },
+        })
+        .unwrap();
+        client.apply_frame(&snap).unwrap();
+
+        // JournalHead SequenceRegression (same-epoch lower head and lower epoch).
+        let reg_head = encode_thin_frame(&ThinFrame {
+            sender: [2; 32],
+            recipient: None,
+            stream_id: 1,
+            sequence: 4,
+            timestamp_ms: 1_003,
+            qos: ThinQos::StateReliable,
+            sync_state: ThinSyncState::Live,
+            message: ThinMessage::JournalHead {
+                room_id: "lobby".to_owned(),
+                epoch: 2,
+                head_seq: 9,
+                sync_state: ThinSyncState::Live as u8,
+            },
+        })
+        .unwrap();
+        assert_eq!(client.apply_frame(&reg_head), Err(ThinError::SequenceRegression));
+
+        // Same-epoch SnapshotJoin regression.
+        let reg_snap = encode_thin_frame(&ThinFrame {
+            sender: [2; 32],
+            recipient: None,
+            stream_id: 1,
+            sequence: 5,
+            timestamp_ms: 1_004,
+            qos: ThinQos::StateReliable,
+            sync_state: ThinSyncState::Live,
+            message: ThinMessage::SnapshotJoin {
+                room_id: "lobby".to_owned(),
+                epoch: 2,
+                head_seq: 9,
+                presence: vec![],
+                resume_token: vec![2],
+            },
+        })
+        .unwrap();
+        assert_eq!(client.apply_frame(&reg_snap), Err(ThinError::SequenceRegression));
+
+        // Atomic PresenceFull.
+        let delta_full = encode_thin_frame(&ThinFrame {
+            sender: [2; 32],
+            recipient: None,
+            stream_id: 1,
+            sequence: 6,
+            timestamp_ms: 1_005,
+            qos: ThinQos::StateReliable,
+            sync_state: ThinSyncState::Live,
+            message: ThinMessage::PresenceDelta {
+                room_id: "lobby".to_owned(),
+                epoch: 2,
+                seq: 11,
+                joined: vec!["n01".to_owned(), "n02".to_owned()],
+                left: vec!["u00".to_owned()],
+                sync_state: ThinSyncState::Live as u8,
+            },
+        })
+        .unwrap();
+        assert_eq!(client.apply_frame(&delta_full), Err(ThinError::PresenceFull));
+        assert!(client.presence.contains("u00"));
+        assert!(!client.presence.contains("n01"));
+        assert!(!client.presence.contains("n02"));
+        assert_eq!(client.head_seq(), 10);
+
+        // sync_state mismatch on JournalHead & PresenceDelta.
+        let bad_head_sync = encode_thin_frame(&ThinFrame {
+            sender: [2; 32],
+            recipient: None,
+            stream_id: 1,
+            sequence: 7,
+            timestamp_ms: 1_006,
+            qos: ThinQos::StateReliable,
+            sync_state: ThinSyncState::Live,
+            message: ThinMessage::JournalHead {
+                room_id: "lobby".to_owned(),
+                epoch: 2,
+                head_seq: 12,
+                sync_state: ThinSyncState::Stale as u8,
+            },
+        })
+        .unwrap();
+        assert!(matches!(client.apply_frame(&bad_head_sync), Err(ThinError::Invalid(_))));
+        let bad_delta_sync = encode_thin_frame(&ThinFrame {
+            sender: [2; 32],
+            recipient: None,
+            stream_id: 1,
+            sequence: 8,
+            timestamp_ms: 1_007,
+            qos: ThinQos::StateReliable,
+            sync_state: ThinSyncState::Live,
+            message: ThinMessage::PresenceDelta {
+                room_id: "lobby".to_owned(),
+                epoch: 2,
+                seq: 12,
+                joined: vec![],
+                left: vec![],
+                sync_state: ThinSyncState::OfflineAuthored as u8,
+            },
+        })
+        .unwrap();
+        assert!(matches!(client.apply_frame(&bad_delta_sync), Err(ThinError::Invalid(_))));
+
+        // ESP32_MAX_FRAME_RAM_STRIP_BYTES budget exhaustion (12 * 768 ok, 13th rejected).
+        for idx in 0_u16..12 {
+            let strip = encode_thin_frame(&ThinFrame {
+                sender: [2; 32],
+                recipient: None,
+                stream_id: 1,
+                sequence: 10 + u64::from(idx),
+                timestamp_ms: 1_010,
+                qos: ThinQos::PresenceBestEffort,
+                sync_state: ThinSyncState::Live,
+                message: ThinMessage::DisplayStrip {
+                    room_id: "lobby".to_owned(),
+                    frame_id: 7,
+                    strip_index: idx,
+                    strip_count: 13,
+                    y_offset: idx,
+                    width: 384,
+                    height: 1,
+                    rgb565_bytes: vec![0xAA; 768],
+                },
+            })
+            .unwrap();
+            client.apply_frame(&strip).unwrap();
+        }
+        let overflow_strip = encode_thin_frame(&ThinFrame {
+            sender: [2; 32],
+            recipient: None,
+            stream_id: 1,
+            sequence: 30,
+            timestamp_ms: 1_011,
+            qos: ThinQos::PresenceBestEffort,
+            sync_state: ThinSyncState::Live,
+            message: ThinMessage::DisplayStrip {
+                room_id: "lobby".to_owned(),
+                frame_id: 7,
+                strip_index: 12,
+                strip_count: 13,
+                y_offset: 12,
+                width: 384,
+                height: 1,
+                rgb565_bytes: vec![0xBB; 768],
+            },
+        })
+        .unwrap();
+        assert_eq!(
+            client.apply_frame(&overflow_strip),
+            Err(ThinError::DisplayBudgetExceeded)
+        );
+
+        // next_correlation_seq saturates cleanly on tick, unsubscribe, subscribe.
+        client.next_correlation_seq = u64::MAX;
+        assert!(client.build_tick_frame([1; 32], 5_000).is_ok());
+        assert!(client.unsubscribe([1; 32], "lobby", 5_001).is_ok());
+        assert!(client.subscribe([1; 32], "lobby", 5_002).is_ok());
     }
 }

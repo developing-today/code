@@ -8,7 +8,7 @@
 //! stays byte-for-byte intact.
 //!
 //! Profile, QoS, sync-state, and interest-scope metadata live in reserved
-//! non-colliding TLV extension keys (`0x0020..=0x0023`). Negotiation runs
+//! non-colliding TLV extension keys (`0x0020..=0x0024`). Negotiation runs
 //! inside [`FrameKind::CapabilityNegotiation`] (`kind = 0`) using canonical
 //! postcard payloads with downgrade guards, nonce binding, and fail-closed
 //! state transitions.
@@ -354,8 +354,24 @@ impl InterestScope {
     }
 }
 
+/// Returns true if `ch` is an ASCII/Unicode control, BiDi override/isolate,
+/// zero-width space, or BOM character forbidden in wire identifiers.
+pub(crate) fn is_forbidden_id_char(ch: char) -> bool {
+    ch.is_control()
+        || matches!(
+            ch,
+            '\u{061c}'
+                | '\u{200b}'
+                | '\u{200e}'
+                | '\u{200f}'
+                | '\u{202a}'..='\u{202e}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{feff}'
+        )
+}
+
 /// Validates a room identifier for bounded length and safe characters.
-pub(crate) fn validate_room_id(room_id: &str) -> Result<(), NegotiationError> {
+pub fn validate_room_id(room_id: &str) -> Result<(), NegotiationError> {
     if room_id.is_empty() {
         return Err(NegotiationError::InterestViolation(
             "room_id must not be empty".to_owned(),
@@ -369,10 +385,10 @@ pub(crate) fn validate_room_id(room_id: &str) -> Result<(), NegotiationError> {
     }
     if room_id
         .chars()
-        .any(|ch| ch.is_control() || ch.is_whitespace())
+        .any(|ch| is_forbidden_id_char(ch) || ch.is_whitespace())
     {
         return Err(NegotiationError::InterestViolation(
-            "room_id must not contain control or whitespace characters".to_owned(),
+            "room_id must not contain control, BiDi, or whitespace characters".to_owned(),
         ));
     }
     Ok(())
@@ -552,6 +568,15 @@ impl NegotiationConfig {
                 ));
             }
         }
+        if !self
+            .offered_profiles
+            .iter()
+            .any(|p| *p >= self.required_min_profile)
+        {
+            return Err(NegotiationError::InvalidConfig(
+                "no offered profile satisfies required_min_profile".to_owned(),
+            ));
+        }
         if self.min_frame_bytes == 0 || self.min_frame_bytes > self.max_frame_bytes {
             return Err(NegotiationError::InvalidConfig(
                 "invalid min_frame_bytes/max_frame_bytes range".to_owned(),
@@ -668,6 +693,16 @@ impl NegotiationMessage {
         }
         if frame.endpoint_kind()? != FrameKind::CapabilityNegotiation {
             return Err(NegotiationError::UnexpectedFrameKind(frame.kind));
+        }
+        if frame.flags != 0 {
+            return Err(NegotiationError::Malformed(
+                "negotiation frame must have flags == 0".to_owned(),
+            ));
+        }
+        if !frame.extensions.is_empty() {
+            return Err(NegotiationError::Malformed(
+                "negotiation frame must not carry extension TLVs".to_owned(),
+            ));
         }
         if frame.payload.len() > MAX_NEGOTIATION_PAYLOAD_BYTES {
             return Err(NegotiationError::OversizedNegotiation(frame.payload.len()));
@@ -943,9 +978,23 @@ impl NegotiatedSession {
                 limits.max_extensions
             )));
         }
-        for (key, value) in &frame.extensions {
+        let mut total_tlv_bytes = 0_usize;
+        for (i, (key, value)) in frame.extensions.iter().enumerate() {
             if *key == 0 {
                 return Err(NegotiationError::Frame(FrameError::ReservedExtension));
+            }
+            if frame.extensions[..i].iter().any(|(prev, _)| prev == key) {
+                return Err(NegotiationError::Frame(FrameError::Malformed(format!(
+                    "extension {key:#06x} appears more than once"
+                ))));
+            }
+            if self.profile == WireProfile::Thin
+                && !matches!(*key, EXT_WIRE_PROFILE..=EXT_INTEREST_SCOPE)
+            {
+                return Err(NegotiationError::FeatureDisallowed {
+                    profile: WireProfile::Thin,
+                    feature: "non_thin_extension_tlv",
+                });
             }
             if value.len() > limits.max_tlv_bytes {
                 return Err(NegotiationError::ExtensionLimit(format!(
@@ -954,6 +1003,13 @@ impl NegotiatedSession {
                     limits.max_tlv_bytes
                 )));
             }
+            total_tlv_bytes = total_tlv_bytes.saturating_add(value.len());
+        }
+        if self.profile == WireProfile::Thin && total_tlv_bytes > limits.max_tlv_bytes {
+            return Err(NegotiationError::ExtensionLimit(format!(
+                "total Thin TLV bytes {total_tlv_bytes} exceeds limit {}",
+                limits.max_tlv_bytes
+            )));
         }
         let meta = FrameMetadata::from_frame(frame)?.ok_or(NegotiationError::MissingProfileMetadata)?;
         if meta.profile != self.profile {
@@ -968,7 +1024,18 @@ impl NegotiatedSession {
                 feature: "bulk_backfill_qos",
             });
         }
-        if let Some(interest) = &meta.interest {
+        if self.profile == WireProfile::Thin {
+            match &meta.interest {
+                Some(scope @ InterestScope::SingleRoom(_)) => {
+                    scope.validate_for_profile(WireProfile::Thin)?;
+                }
+                _ => {
+                    return Err(NegotiationError::InterestViolation(
+                        "thin profile requires SingleRoom InterestScope TLV".to_owned(),
+                    ));
+                }
+            }
+        } else if let Some(interest) = &meta.interest {
             interest.validate_for_profile(self.profile)?;
         }
         Ok(meta)
@@ -1163,6 +1230,11 @@ impl ProfileSession {
                 got: hello.schema_major,
             });
         }
+        if frame.minor != hello.schema_minor {
+            return Err(NegotiationError::Malformed(
+                "frame minor disagrees with CapabilityHello schema_minor".to_owned(),
+            ));
+        }
         if hello.min_schema_minor > hello.schema_minor {
             return Err(NegotiationError::Malformed(
                 "hello min_schema_minor exceeds schema_minor".to_owned(),
@@ -1297,6 +1369,11 @@ impl ProfileSession {
                         got: accept.schema_major,
                     });
                 }
+                if frame.minor != accept.schema_minor {
+                    return Err(NegotiationError::Malformed(
+                        "frame minor disagrees with CapabilityAccept schema_minor".to_owned(),
+                    ));
+                }
                 if accept.schema_minor < self.config.min_schema_minor
                     || accept.schema_minor > self.config.schema_minor
                 {
@@ -1395,8 +1472,10 @@ impl ProfileSession {
                         feature: "fragmentation",
                     });
                 }
-                if FrameMetadata::from_frame(&frame)?.is_some() {
-                    // Never allow pre-negotiation profile escalation via TLVs.
+                if FrameMetadata::from_frame(&frame)?.is_some()
+                    || frame.extension(EXT_CHUNK_META)?.is_some()
+                {
+                    // Never allow pre-negotiation profile escalation or chunk metadata via TLVs.
                     return Err(NegotiationError::NotNegotiated);
                 }
                 Ok(ReceivedFrame::LegacyStandard { frame })

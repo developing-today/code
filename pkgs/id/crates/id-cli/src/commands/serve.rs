@@ -57,7 +57,7 @@ use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{Context as _, Result};
+use anyhow::Result;
 use anyhow::ensure;
 use futures_lite::StreamExt;
 use iroh::{
@@ -981,21 +981,13 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
     let discovery_mode = discovery_wiring::resolve_discovery_mode(dht, no_mdns, gossip_enabled)?;
     let dht_policy = discovery_mode.dht_policy.clone();
     let mut builder = id_core::connectivity::public_builder(relay_policy).secret_key(key.clone());
-    // An operator-selected relay must not silently fall back to n0.
-    let custom_relay = std::env::var_os("ID_PUBLIC_RELAY");
-    ensure!(
-        !dht || std::env::var_os("ID_DHT_BOOTSTRAP").is_none() || custom_relay.is_some(),
-        "custom Mainline seeds require ID_PUBLIC_RELAY to avoid public address lookup"
-    );
-    if let Some(url) = &custom_relay {
-        ensure!(!relays_disabled, "ID_PUBLIC_RELAY conflicts with disabled relays");
-        let relay = url.to_str().context("invalid ID_PUBLIC_RELAY")?.parse()?;
-        builder = id_sync::dht::directory::custom_relay(builder.clear_address_lookup(), &relay)?;
-    }
-    #[cfg(feature = "dht")]
-    if dht_policy.is_on() && custom_relay.is_none() {
-        builder = id_sync::dht::with_lookup(&dht_policy, builder, id_sync::dht::mainline());
-    }
+    let relay_dht_guard = discovery_wiring::resolve_relay_and_dht_guard(
+        &dht_policy,
+        relays_disabled,
+        std::env::var_os("ID_PUBLIC_RELAY").as_deref(),
+        std::env::var_os("ID_DHT_BOOTSTRAP").as_deref(),
+    )?;
+    builder = discovery_wiring::apply_relay_and_dht_guard(builder, &dht_policy, &relay_dht_guard)?;
     if iroh_port != 0 {
         builder = builder.bind_addr(std::net::SocketAddrV4::new(
             Ipv4Addr::UNSPECIFIED,
@@ -1004,7 +996,7 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
     }
     let endpoint = builder.bind().await?;
     let mdns_handle = if discovery_mode.mdns_enabled {
-        Some(discovery_wiring::attach_mdns_lookup(&endpoint)?)
+        Some(discovery_wiring::attach_mdns_lookup(&endpoint).await?)
     } else {
         None
     };
@@ -1709,18 +1701,13 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
             .collect();
         // Avoid leaking queries to DTT's hardcoded public Mainline seeds when
         // an operator pinned ID_PUBLIC_RELAY (directory::install still uses dht_policy).
-        let gossip_dht_policy = if custom_relay.is_some() {
-            id_sync::dht::DhtPolicy::Off
-        } else {
-            dht_policy.clone()
-        };
         let (sender, receiver, backend) = discovery_wiring::subscribe_gossip_with_policy(
             &gossip,
             &config.topic,
             &config.topic_secret,
             dalek_signing_key,
             bootstrap_node_ids,
-            &gossip_dht_policy,
+            &relay_dht_guard.gossip_dht_policy,
         )
         .await?;
         let bridge = mdns_handle.map(|mdns| {
@@ -1869,6 +1856,14 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
     }
     if !gossip_enabled {
         status!("peers: disabled");
+        status!(
+            "dht: {}",
+            if dht_policy.is_on() {
+                "enabled"
+            } else {
+                "disabled"
+            }
+        );
     }
     if no_mdns {
         status!("mdns: disabled");

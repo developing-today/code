@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use id_sync::profile_negotiation::SyncState;
+use id_sync::profile_negotiation::{SyncState, validate_room_id};
 use id_sync::rich_profile::{
     AssetDescriptor, InterpolationCadence, MAX_PREFETCH_CABINETS, MAX_PREFETCH_ROOMS,
     PrefetchHint, RichProfileError, RichReplicaEnvelope,
@@ -32,6 +32,9 @@ pub enum WorldProfileError {
         /// Room identifier carried by the incoming envelope.
         got: String,
     },
+    /// Invalid room identifier supplied to tracker constructor.
+    #[error("invalid room_id: {0}")]
+    InvalidRoomId(String),
     /// Epoch regressed relative to the current replica.
     #[error("epoch regression: current {current}, got {got}")]
     EpochRegression {
@@ -40,15 +43,26 @@ pub enum WorldProfileError {
         /// Incoming envelope epoch.
         got: u64,
     },
+    /// Delta jumped forward to a newer epoch without a baseline snapshot.
+    #[error("delta epoch jump: current {current}, got {got}")]
+    EpochJump {
+        /// Current committed epoch.
+        current: u64,
+        /// Incoming delta epoch.
+        got: u64,
+    },
     /// Snapshot or delta sequence regressed or skipped.
     #[error("sequence error: {0}")]
     Sequence(&'static str),
     /// Delta arrived before any baseline snapshot.
     #[error("delta received before initial snapshot")]
     NoSnapshot,
-    /// Immutable asset identifier attempted to rebind to a different digest.
-    #[error("immutable asset `{0}` digest mismatch")]
+    /// Immutable asset identifier attempted to change digest or downgrade immutability.
+    #[error("immutable asset `{0}` conflict")]
     ImmutableAssetConflict(String),
+    /// Asset cache is completely full of immutable descriptors and cannot evict.
+    #[error("asset cache is full of immutable entries")]
+    AssetCacheFull,
 }
 
 /// One queued prefetch item with deterministic eviction priority.
@@ -79,6 +93,8 @@ pub struct RichReplicaTracker {
     prefetch_cabinets: Vec<PrefetchEntry>,
     next_prefetch_order: u64,
     asset_cache: BTreeMap<String, AssetDescriptor>,
+    asset_insert_order: BTreeMap<String, u64>,
+    next_asset_order: u64,
 }
 
 impl RichReplicaTracker {
@@ -87,6 +103,8 @@ impl RichReplicaTracker {
         room_id: String,
         interpolation: InterpolationCadence,
     ) -> Result<Self, WorldProfileError> {
+        validate_room_id(&room_id)
+            .map_err(|err| WorldProfileError::InvalidRoomId(err.to_string()))?;
         interpolation.validate()?;
         Ok(Self {
             room_id,
@@ -103,6 +121,8 @@ impl RichReplicaTracker {
             prefetch_cabinets: Vec::new(),
             next_prefetch_order: 0,
             asset_cache: BTreeMap::new(),
+            asset_insert_order: BTreeMap::new(),
+            next_asset_order: 0,
         })
     }
 
@@ -212,11 +232,22 @@ impl RichReplicaTracker {
         if !self.has_snapshot {
             return Err(WorldProfileError::NoSnapshot);
         }
-        if env.epoch != self.epoch {
+        if env.epoch > self.epoch {
+            return Err(WorldProfileError::EpochJump {
+                current: self.epoch,
+                got: env.epoch,
+            });
+        }
+        if env.epoch < self.epoch {
             return Err(WorldProfileError::EpochRegression {
                 current: self.epoch,
                 got: env.epoch,
             });
+        }
+        if env.head_seq <= env.base_seq {
+            return Err(WorldProfileError::Sequence(
+                "delta head_seq must advance past base_seq",
+            ));
         }
         if env.base_seq != self.head_seq {
             return Err(WorldProfileError::Sequence("delta base_seq is non-contiguous"));
@@ -261,20 +292,37 @@ impl RichReplicaTracker {
         Ok(())
     }
 
-    /// Validate and cache an R2/CDN [`AssetDescriptor`], rejecting immutable digest changes.
+    /// Validate and cache an R2/CDN [`AssetDescriptor`], rejecting immutable digest
+    /// changes, immutability downgrades, and eviction of immutable entries at capacity.
     pub fn register_asset(&mut self, asset: AssetDescriptor) -> Result<(), WorldProfileError> {
         asset.validate()?;
-        if let Some(existing) = self.asset_cache.get(&asset.asset_id)
-            && (existing.immutable || asset.immutable)
-            && existing.blake3_digest != asset.blake3_digest
-        {
-            return Err(WorldProfileError::ImmutableAssetConflict(asset.asset_id));
+        if let Some(existing) = self.asset_cache.get(&asset.asset_id) {
+            if (existing.immutable && !asset.immutable)
+                || ((existing.immutable || asset.immutable)
+                    && existing.blake3_digest != asset.blake3_digest)
+            {
+                return Err(WorldProfileError::ImmutableAssetConflict(asset.asset_id));
+            }
         }
-        if !self.asset_cache.contains_key(&asset.asset_id)
-            && self.asset_cache.len() >= MAX_CACHED_ASSETS
-            && let Some(first_key) = self.asset_cache.keys().next().cloned()
-        {
-            self.asset_cache.remove(&first_key);
+        let is_new = !self.asset_cache.contains_key(&asset.asset_id);
+        if is_new && self.asset_cache.len() >= MAX_CACHED_ASSETS {
+            let victim = self
+                .asset_cache
+                .iter()
+                .filter(|(_, desc)| !desc.immutable)
+                .min_by_key(|(key, _)| self.asset_insert_order.get(*key).copied().unwrap_or(0))
+                .map(|(key, _)| key.clone());
+            let Some(evict_key) = victim else {
+                return Err(WorldProfileError::AssetCacheFull);
+            };
+            self.asset_cache.remove(&evict_key);
+            self.asset_insert_order.remove(&evict_key);
+        }
+        if is_new {
+            let order = self.next_asset_order;
+            self.next_asset_order = self.next_asset_order.saturating_add(1);
+            self.asset_insert_order
+                .insert(asset.asset_id.clone(), order);
         }
         self.asset_cache.insert(asset.asset_id.clone(), asset);
         Ok(())

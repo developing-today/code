@@ -9,8 +9,9 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::profile_negotiation::{
-    FrameMetadata, InterestScope, NegotiatedSession, NegotiationError, QosTier, SyncState,
-    WireProfile, validate_room_id,
+    CAP_ASSET_DESCRIPTORS, CAP_FULL_REPLICA, CAP_PREFETCH_HINTS, FrameMetadata, InterestScope,
+    NegotiatedSession, NegotiationError, QosTier, SyncState, WireProfile, is_forbidden_id_char,
+    validate_room_id,
 };
 use crate::wire_frame::{FrameKind, FrameV1};
 
@@ -254,9 +255,12 @@ fn validate_unique_ids(ids: &[String], field: &str) -> Result<(), RichProfileErr
                 id.len()
             )));
         }
-        if id.chars().any(|ch| ch.is_control() || ch.is_whitespace()) {
+        if id
+            .chars()
+            .any(|ch| is_forbidden_id_char(ch) || ch.is_whitespace())
+        {
             return Err(RichProfileError::InvalidPrefetch(format!(
-                "{field} contains control or whitespace characters"
+                "{field} contains control, BiDi, or whitespace characters"
             )));
         }
         if ids[..i].iter().any(|prev| prev == id) {
@@ -296,10 +300,10 @@ impl AssetDescriptor {
         if self
             .asset_id
             .chars()
-            .any(|ch| ch.is_control() || ch.is_whitespace())
+            .any(|ch| is_forbidden_id_char(ch) || ch.is_whitespace())
         {
             return Err(RichProfileError::InvalidAsset(
-                "asset_id contains control or whitespace characters".to_owned(),
+                "asset_id contains control, BiDi, or whitespace characters".to_owned(),
             ));
         }
         if self.byte_len == 0 || self.byte_len > MAX_ASSET_BYTES {
@@ -323,7 +327,12 @@ fn validate_https_url(url: &str) -> Result<(), RichProfileError> {
     }
     if url.chars().any(is_forbidden_url_char) {
         return Err(RichProfileError::InvalidAsset(
-            "url contains whitespace, control, or BiDi character".to_owned(),
+            "url contains whitespace, backslash, control, or BiDi/invisible character".to_owned(),
+        ));
+    }
+    if has_forbidden_percent_escape(url) {
+        return Err(RichProfileError::InvalidAsset(
+            "url contains percent-encoded CR, LF, or NUL".to_owned(),
         ));
     }
     let Some(rest) = url.strip_prefix("https://") else {
@@ -340,6 +349,11 @@ fn validate_https_url(url: &str) -> Result<(), RichProfileError> {
     if authority.contains('@') {
         return Err(RichProfileError::InvalidAsset(
             "asset url must not contain userinfo".to_owned(),
+        ));
+    }
+    if authority.contains('%') {
+        return Err(RichProfileError::InvalidAsset(
+            "asset url authority must not contain percent-encoding".to_owned(),
         ));
     }
     let host = if authority.starts_with('[') {
@@ -386,6 +400,11 @@ fn validate_port(suffix: &str) -> Result<(), RichProfileError> {
             "malformed IPv6 authority suffix".to_owned(),
         ));
     };
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(RichProfileError::InvalidAsset(
+            "malformed url port".to_owned(),
+        ));
+    }
     let port: u16 = digits
         .parse()
         .map_err(|_| RichProfileError::InvalidAsset("invalid url port".to_owned()))?;
@@ -397,13 +416,25 @@ fn validate_port(suffix: &str) -> Result<(), RichProfileError> {
     Ok(())
 }
 
+fn has_forbidden_percent_escape(url: &str) -> bool {
+    let bytes = url.as_bytes();
+    for win in bytes.windows(3) {
+        if win[0] == b'%' {
+            let h1 = win[1].to_ascii_lowercase();
+            let h2 = win[2].to_ascii_lowercase();
+            if h1 == b'0' && matches!(h2, b'0' | b'a' | b'd') {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn is_forbidden_url_char(ch: char) -> bool {
-    ch.is_control()
+    ch == '\\'
+        || is_forbidden_id_char(ch)
         || ch.is_whitespace()
-        || matches!(
-            ch,
-            '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
-        )
+        || matches!(ch, '\u{200c}' | '\u{200d}')
 }
 
 fn validate_mime_type(mime: &str) -> Result<(), RichProfileError> {
@@ -453,6 +484,14 @@ impl RichMessage {
     }
 }
 
+fn required_capability(msg: &RichMessage) -> (u32, &'static str) {
+    match msg {
+        RichMessage::Replica(_) => (CAP_FULL_REPLICA, "full_replica"),
+        RichMessage::Prefetch(_) => (CAP_PREFETCH_HINTS, "prefetch_hints"),
+        RichMessage::Asset(_) => (CAP_ASSET_DESCRIPTORS, "asset_descriptors"),
+    }
+}
+
 /// Encode a [`RichMessage`] into a negotiated [`FrameV1`] (`Rich` or `Server` only).
 pub fn encode_rich_frame(
     session: &NegotiatedSession,
@@ -468,6 +507,15 @@ pub fn encode_rich_frame(
 ) -> Result<Vec<u8>, RichProfileError> {
     if session.profile() < WireProfile::Rich {
         return Err(RichProfileError::ProfileDisallowed(session.profile()));
+    }
+    let (cap, feature) = required_capability(msg);
+    if !session.has_capability(cap) {
+        return Err(RichProfileError::Negotiation(
+            NegotiationError::FeatureDisallowed {
+                profile: session.profile(),
+                feature,
+            },
+        ));
     }
     msg.validate()?;
     let payload =
@@ -503,6 +551,11 @@ pub fn decode_rich_frame(
         return Err(RichProfileError::ProfileDisallowed(session.profile()));
     }
     let (frame, meta) = session.decode_frame(bytes)?;
+    if frame.flags != 0 {
+        return Err(RichProfileError::InvalidReplica(
+            "rich frame must have flags == 0".to_owned(),
+        ));
+    }
     let (msg, rest) = postcard::take_from_bytes::<RichMessage>(&frame.payload)
         .map_err(|err| RichProfileError::Malformed(err.to_string()))?;
     if !rest.is_empty() {
@@ -512,6 +565,15 @@ pub fn decode_rich_frame(
         postcard::to_allocvec(&msg).map_err(|err| RichProfileError::Malformed(err.to_string()))?;
     if reencoded != frame.payload {
         return Err(RichProfileError::NonCanonical);
+    }
+    let (cap, feature) = required_capability(&msg);
+    if !session.has_capability(cap) {
+        return Err(RichProfileError::Negotiation(
+            NegotiationError::FeatureDisallowed {
+                profile: session.profile(),
+                feature,
+            },
+        ));
     }
     msg.validate()?;
     Ok((frame, meta, msg))

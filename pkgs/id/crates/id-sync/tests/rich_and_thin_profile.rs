@@ -346,3 +346,211 @@ proptest! {
         prop_assert_eq!(out, msg);
     }
 }
+
+/// Oracle: closes RICH-URL smuggling vectors, flags!=0, missing CAP_* bits,
+/// thin_codec TLV allowlist/order/total-byte limits, zero-dimension strip, and
+/// BiDi/ZWSP/BOM identifiers.
+#[test]
+fn rich_and_thin_r2_regression_guards() {
+    use id_sync::profile_negotiation::{CAP_PREFETCH_HINTS, EXT_CHUNK_META, EXT_INTEREST_SCOPE, EXT_QOS_TIER, EXT_SYNC_STATE, EXT_WIRE_PROFILE};
+    use id_sync::wire_frame::{FLAG_COMPRESSED, FrameKind, FrameV1, SCHEMA_MAJOR};
+
+    let good_asset = AssetDescriptor {
+        asset_id: "asset-ok".to_owned(),
+        blake3_digest: [0x55; 32],
+        url: "https://cdn.example.com/assets/ok.png".to_owned(),
+        byte_len: 128,
+        content_type: "image/png".to_owned(),
+        immutable: true,
+    };
+    for smuggled in [
+        "https://[::1]:+443/a.png",
+        "https://evil.com\\cdn.example.com/a.png",
+        "https://cdn.example.com/a\\b.png",
+        "https://cdn.example.com/a\u{061c}.png",
+        "https://cdn.example.com/a\u{200b}.png",
+        "https://cdn.example.com/a\u{200c}.png",
+        "https://cdn.example.com/a\u{200d}.png",
+        "https://cdn.example.com/a\u{feff}.png",
+        "https://cdn.example.com/a%0d%0aX-Inject:1",
+        "https://cdn.example.com/a%0DX-Inject:1",
+        "https://cdn.example.com/a%00.png",
+        "https://%61%62%63.example.com/a.png",
+    ] {
+        let mut a = good_asset.clone();
+        a.url = smuggled.to_owned();
+        assert!(a.validate().is_err(), "expected URL rejection for {smuggled:?}");
+    }
+
+    // Rich decode rejects flags != 0.
+    let rich = negotiate(WireProfile::Rich);
+    let msg = RichMessage::Asset(good_asset.clone());
+    let encoded = encode_rich_frame(
+        &rich,
+        [1; 32],
+        None,
+        1,
+        1,
+        1,
+        QosTier::StateReliable,
+        SyncState::Live,
+        None,
+        &msg,
+    )
+    .unwrap();
+    let mut bad_flags = FrameV1::decode(&encoded).unwrap();
+    bad_flags.flags = FLAG_COMPRESSED;
+    assert!(matches!(
+        decode_rich_frame(&rich, &bad_flags.encode().unwrap()),
+        Err(RichProfileError::InvalidReplica(_))
+    ));
+
+    // Rich encode rejects message whose CAP_* bit was not negotiated.
+    let mut cfg = NegotiationConfig::for_profile(WireProfile::Rich);
+    cfg.capabilities &= !CAP_PREFETCH_HINTS;
+    let mut cli_no_prefetch = ProfileSession::new(SessionRole::Initiator, cfg, false).unwrap();
+    let mut srv = ProfileSession::new(
+        SessionRole::Responder,
+        NegotiationConfig::server_all_profiles(),
+        false,
+    )
+    .unwrap();
+    let hello = cli_no_prefetch.start_hello([1; 32], None, 1, [0x44; 16]).unwrap();
+    let (no_prefetch_sess, _) = srv.accept_hello_frame(&hello, [2; 32], None, 2).unwrap();
+    assert!(encode_rich_frame(
+        &no_prefetch_sess,
+        [1; 32],
+        None,
+        1,
+        1,
+        1,
+        QosTier::StateReliable,
+        SyncState::Live,
+        None,
+        &RichMessage::Prefetch(PrefetchHint {
+            room_ids: vec!["lobby".to_owned()],
+            cabinet_ids: vec![],
+            priority: 1,
+        }),
+    )
+    .is_err());
+
+    // thin_codec rejects zero-dim/empty DisplayStrip.
+    for (w, h, bytes) in [(0, 0, vec![]), (0, 2, vec![])] {
+        assert!(encode_thin_frame(
+            [1; 32],
+            1,
+            1,
+            1,
+            QosTier::PresenceBestEffort,
+            SyncState::Live,
+            &ThinMessage::DisplayStrip {
+                room_id: "lobby".to_owned(),
+                frame_id: 1,
+                strip_index: 0,
+                strip_count: 1,
+                y_offset: 0,
+                width: w,
+                height: h,
+                rgb565_bytes: bytes,
+            },
+        )
+        .is_err());
+    }
+
+    // thin_codec rejects BiDi, ZWSP, BOM, and control chars in room_id, form_id, action_id.
+    for ch in ['\x07', '\u{061c}', '\u{200b}', '\u{200e}', '\u{200f}', '\u{202e}', '\u{2066}', '\u{2069}', '\u{feff}'] {
+        let bad = format!("x{ch}y");
+        assert!(encode_thin_frame(
+            [1; 32],
+            1,
+            1,
+            1,
+            QosTier::ControlCritical,
+            SyncState::Live,
+            &ThinMessage::ConfirmAct {
+                room_id: bad.clone(),
+                correlation_seq: 1,
+                form_id: "f".to_owned(),
+                action_id: "a".to_owned(),
+            },
+        )
+        .is_err());
+        assert!(encode_thin_frame(
+            [1; 32],
+            1,
+            1,
+            1,
+            QosTier::ControlCritical,
+            SyncState::Live,
+            &ThinMessage::ConfirmAct {
+                room_id: "lobby".to_owned(),
+                correlation_seq: 1,
+                form_id: bad.clone(),
+                action_id: "a".to_owned(),
+            },
+        )
+        .is_err());
+        assert!(encode_thin_frame(
+            [1; 32],
+            1,
+            1,
+            1,
+            QosTier::ControlCritical,
+            SyncState::Live,
+            &ThinMessage::ConfirmAct {
+                room_id: "lobby".to_owned(),
+                correlation_seq: 1,
+                form_id: "f".to_owned(),
+                action_id: bad,
+            },
+        )
+        .is_err());
+    }
+
+    // thin_codec::decode_thin_frame rejects 0x0024, unknown 0x0099, and unsorted TLVs.
+    let base_thin = encode_thin_frame(
+        [1; 32],
+        1,
+        1,
+        1,
+        QosTier::ControlCritical,
+        SyncState::Live,
+        &ThinMessage::UnsubscribeRoom {
+            room_id: "lobby".to_owned(),
+        },
+    )
+    .unwrap();
+    for extra_key in [EXT_CHUNK_META, 0x0099] {
+        let mut f = FrameV1::decode(&base_thin).unwrap();
+        f.extensions.push((extra_key, vec![1]));
+        assert!(decode_thin_frame(&f.encode().unwrap()).is_err());
+    }
+    let mut unsorted = FrameV1::decode(&base_thin).unwrap();
+    unsorted.extensions.swap(0, 1);
+    assert!(decode_thin_frame(&unsorted.encode().unwrap()).is_err());
+
+    // Sanity check TLV order constants match WireProfile::Thin requirements.
+    let f_ok = FrameV1 {
+        major: SCHEMA_MAJOR,
+        minor: 0,
+        kind: FrameKind::Direct.wire(),
+        flags: 0,
+        sender: [1; 32],
+        recipient: None,
+        stream_id: 1,
+        sequence: 1,
+        timestamp_ms: 1,
+        extensions: vec![
+            (EXT_WIRE_PROFILE, vec![0]),
+            (EXT_QOS_TIER, vec![0]),
+            (EXT_SYNC_STATE, vec![0]),
+            (EXT_INTEREST_SCOPE, vec![0, 5, b'l', b'o', b'b', b'b', b'y']),
+        ],
+        payload: postcard::to_allocvec(&ThinMessage::UnsubscribeRoom {
+            room_id: "lobby".to_owned(),
+        })
+        .unwrap(),
+    };
+    assert!(decode_thin_frame(&f_ok.encode().unwrap()).is_ok());
+}

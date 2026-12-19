@@ -34,6 +34,10 @@ pub const MAX_ALLOWED_CHUNK_BYTES: usize = 960 * 1024;
 pub const DEFAULT_MAX_CONCURRENT_STREAMS: usize = 16;
 /// Default maximum byte length of a single reassembled bulk payload (16 MiB).
 pub const DEFAULT_MAX_SINGLE_STREAM_BYTES: u64 = 16 * 1024 * 1024;
+/// Default maximum chunks permitted in one reassembly stream.
+pub const DEFAULT_MAX_CHUNKS_PER_STREAM: u32 = 4_096;
+/// Conservative per-chunk metadata overhead charged against `max_total_buffered_bytes`.
+pub const CHUNK_METADATA_OVERHEAD_BYTES: usize = 128;
 /// Default aggregate buffered memory across all in-flight streams (32 MiB).
 pub const DEFAULT_MAX_TOTAL_BUFFERED_BYTES: usize = 32 * 1024 * 1024;
 /// Default idle eviction timeout for incomplete streams (30 s).
@@ -242,7 +246,9 @@ pub struct ReassemblerLimits {
     pub max_concurrent_streams: usize,
     /// Maximum total byte size of any single stream.
     pub max_single_stream_bytes: u64,
-    /// Maximum aggregate buffered bytes across all open streams.
+    /// Maximum chunks permitted in any single stream.
+    pub max_chunks_per_stream: u32,
+    /// Maximum aggregate buffered bytes (payload + per-chunk overhead) across all open streams.
     pub max_total_buffered_bytes: usize,
     /// Evict incomplete streams idle for at least this many milliseconds.
     pub stream_timeout_ms: u64,
@@ -253,6 +259,7 @@ impl Default for ReassemblerLimits {
         Self {
             max_concurrent_streams: DEFAULT_MAX_CONCURRENT_STREAMS,
             max_single_stream_bytes: DEFAULT_MAX_SINGLE_STREAM_BYTES,
+            max_chunks_per_stream: DEFAULT_MAX_CHUNKS_PER_STREAM,
             max_total_buffered_bytes: DEFAULT_MAX_TOTAL_BUFFERED_BYTES,
             stream_timeout_ms: DEFAULT_STREAM_TIMEOUT_MS,
         }
@@ -279,14 +286,17 @@ struct PendingStream {
     full_blake3: [u8; 32],
     chunks: BTreeMap<u32, Vec<u8>>,
     received_bytes: usize,
+    accounted_bytes: usize,
     last_seen_ms: u64,
 }
+
+type StreamKey = ([u8; 32], u64);
 
 /// Bounded, fail-closed reassembler for `FLAG_FRAGMENTED` chunk streams.
 #[derive(Debug)]
 pub struct ChunkReassembler {
     limits: ReassemblerLimits,
-    streams: HashMap<u64, PendingStream>,
+    streams: HashMap<StreamKey, PendingStream>,
     buffered_bytes: usize,
 }
 
@@ -320,7 +330,7 @@ impl ChunkReassembler {
         let mut freed = 0_usize;
         self.streams.retain(|_, stream| {
             if now_ms.saturating_sub(stream.last_seen_ms) >= timeout {
-                freed = freed.saturating_add(stream.received_bytes);
+                freed = freed.saturating_add(stream.accounted_bytes);
                 evicted += 1;
                 false
             } else {
@@ -341,6 +351,11 @@ impl ChunkReassembler {
         now_ms: u64,
     ) -> Result<Option<ReassembledStream>, ServerProfileError> {
         self.evict_expired(now_ms);
+        if frame.major != SCHEMA_MAJOR {
+            return Err(ServerProfileError::Frame(FrameError::UnsupportedMajor(
+                frame.major,
+            )));
+        }
         if (frame.flags & FLAG_FRAGMENTED) == 0 {
             return Err(ServerProfileError::InvalidChunkHeader(
                 "frame lacks FLAG_FRAGMENTED".to_owned(),
@@ -360,6 +375,12 @@ impl ChunkReassembler {
                 "total_chunks must be >= 1".to_owned(),
             ));
         }
+        if header.total_chunks > self.limits.max_chunks_per_stream {
+            return Err(ServerProfileError::ReassemblyRejected(format!(
+                "total_chunks {} exceeds max_chunks_per_stream {}",
+                header.total_chunks, self.limits.max_chunks_per_stream
+            )));
+        }
         if header.chunk_index >= header.total_chunks {
             return Err(ServerProfileError::ReassemblyRejected(format!(
                 "chunk_index {} >= total_chunks {}",
@@ -369,6 +390,11 @@ impl ChunkReassembler {
         if header.total_bytes == 0 {
             return Err(ServerProfileError::ReassemblyRejected(
                 "total_bytes must be >= 1".to_owned(),
+            ));
+        }
+        if u64::from(header.total_chunks) > header.total_bytes {
+            return Err(ServerProfileError::ReassemblyRejected(
+                "total_chunks exceeds total_bytes".to_owned(),
             ));
         }
         if header.total_bytes > self.limits.max_single_stream_bytes {
@@ -392,14 +418,18 @@ impl ChunkReassembler {
         if chunk_digest != header.chunk_blake3 {
             return Err(ServerProfileError::DigestMismatch("chunk"));
         }
+        let chunk_cost = chunk_len
+            .checked_add(CHUNK_METADATA_OVERHEAD_BYTES)
+            .ok_or_else(|| ServerProfileError::ReassemblyRejected("buffer overflow".to_owned()))?;
+        let stream_key = (frame.sender, header.stream_id);
 
-        if let Some(existing) = self.streams.get_mut(&header.stream_id) {
+        if let Some(existing) = self.streams.get_mut(&stream_key) {
             if existing.total_chunks != header.total_chunks
                 || existing.total_bytes != header.total_bytes
                 || existing.full_blake3 != header.full_blake3
             {
-                let freed = existing.received_bytes;
-                self.streams.remove(&header.stream_id);
+                let freed = existing.accounted_bytes;
+                self.streams.remove(&stream_key);
                 self.buffered_bytes = self.buffered_bytes.saturating_sub(freed);
                 return Err(ServerProfileError::ReassemblyRejected(
                     "inconsistent ChunkHeader mid-stream".to_owned(),
@@ -410,8 +440,8 @@ impl ChunkReassembler {
                     existing.last_seen_ms = now_ms;
                     return Ok(None);
                 }
-                let freed = existing.received_bytes;
-                self.streams.remove(&header.stream_id);
+                let freed = existing.accounted_bytes;
+                self.streams.remove(&stream_key);
                 self.buffered_bytes = self.buffered_bytes.saturating_sub(freed);
                 return Err(ServerProfileError::ReassemblyRejected(
                     "conflicting duplicate chunk bytes".to_owned(),
@@ -422,16 +452,20 @@ impl ChunkReassembler {
                 .checked_add(chunk_len)
                 .ok_or_else(|| ServerProfileError::ReassemblyRejected("byte overflow".to_owned()))?;
             if u64::try_from(new_stream_bytes).unwrap_or(u64::MAX) > existing.total_bytes {
-                let freed = existing.received_bytes;
-                self.streams.remove(&header.stream_id);
+                let freed = existing.accounted_bytes;
+                self.streams.remove(&stream_key);
                 self.buffered_bytes = self.buffered_bytes.saturating_sub(freed);
                 return Err(ServerProfileError::ReassemblyRejected(
                     "received bytes exceed declared total_bytes".to_owned(),
                 ));
             }
+            let new_accounted = existing
+                .accounted_bytes
+                .checked_add(chunk_cost)
+                .ok_or_else(|| ServerProfileError::ReassemblyRejected("buffer overflow".to_owned()))?;
             let new_total = self
                 .buffered_bytes
-                .checked_add(chunk_len)
+                .checked_add(chunk_cost)
                 .ok_or_else(|| ServerProfileError::ReassemblyRejected("buffer overflow".to_owned()))?;
             if new_total > self.limits.max_total_buffered_bytes {
                 return Err(ServerProfileError::ReassemblyRejected(
@@ -440,6 +474,7 @@ impl ChunkReassembler {
             }
             existing.chunks.insert(header.chunk_index, frame.payload.clone());
             existing.received_bytes = new_stream_bytes;
+            existing.accounted_bytes = new_accounted;
             existing.last_seen_ms = now_ms;
             self.buffered_bytes = new_total;
         } else {
@@ -450,7 +485,7 @@ impl ChunkReassembler {
             }
             let new_total = self
                 .buffered_bytes
-                .checked_add(chunk_len)
+                .checked_add(chunk_cost)
                 .ok_or_else(|| ServerProfileError::ReassemblyRejected("buffer overflow".to_owned()))?;
             if new_total > self.limits.max_total_buffered_bytes {
                 return Err(ServerProfileError::ReassemblyRejected(
@@ -460,29 +495,30 @@ impl ChunkReassembler {
             let mut chunks = BTreeMap::new();
             chunks.insert(header.chunk_index, frame.payload.clone());
             self.streams.insert(
-                header.stream_id,
+                stream_key,
                 PendingStream {
                     total_chunks: header.total_chunks,
                     total_bytes: header.total_bytes,
                     full_blake3: header.full_blake3,
                     chunks,
                     received_bytes: chunk_len,
+                    accounted_bytes: chunk_cost,
                     last_seen_ms: now_ms,
                 },
             );
             self.buffered_bytes = new_total;
         }
 
-        let complete = self.streams.get(&header.stream_id).is_some_and(|s| {
+        let complete = self.streams.get(&stream_key).is_some_and(|s| {
             u32::try_from(s.chunks.len()).ok() == Some(s.total_chunks)
         });
         if !complete {
             return Ok(None);
         }
-        let Some(stream) = self.streams.remove(&header.stream_id) else {
+        let Some(stream) = self.streams.remove(&stream_key) else {
             return Ok(None);
         };
-        self.buffered_bytes = self.buffered_bytes.saturating_sub(stream.received_bytes);
+        self.buffered_bytes = self.buffered_bytes.saturating_sub(stream.accounted_bytes);
 
         if u64::try_from(stream.received_bytes).unwrap_or(u64::MAX) != stream.total_bytes {
             return Err(ServerProfileError::ReassemblyRejected(
@@ -591,8 +627,14 @@ impl FlowController {
                 self.max_window_bytes
             )));
         }
+        let next_granted = self
+            .total_granted
+            .checked_add(credit.grant_bytes)
+            .ok_or_else(|| {
+                ServerProfileError::InvalidBackpressure("total_granted overflow".to_owned())
+            })?;
         self.available_credit = next;
-        self.total_granted = self.total_granted.saturating_add(credit.grant_bytes);
+        self.total_granted = next_granted;
         self.paused = credit.pause;
         Ok(())
     }
@@ -611,8 +653,11 @@ impl FlowController {
                 available: self.available_credit,
             });
         }
+        let next_consumed = self.total_consumed.checked_add(bytes).ok_or_else(|| {
+            ServerProfileError::InvalidBackpressure("total_consumed overflow".to_owned())
+        })?;
         self.available_credit -= bytes;
-        self.total_consumed = self.total_consumed.saturating_add(bytes);
+        self.total_consumed = next_consumed;
         Ok(())
     }
 }
@@ -725,6 +770,9 @@ impl BulkSyncSession {
                     "snapshot regressed epoch or head_seq".to_owned(),
                 ));
             }
+            if epoch > cur_epoch {
+                self.cursors.clear();
+            }
         }
         self.state = BulkSyncState::Synced { epoch, head_seq };
         Ok(())
@@ -807,6 +855,21 @@ impl BulkSyncSession {
             .ok_or_else(|| ServerProfileError::BulkSync("unknown or expired cursor".to_owned()))?;
         if cursor.token != token {
             return Err(ServerProfileError::BulkSync("cursor token mismatch".to_owned()));
+        }
+        if offset > total_items {
+            return Err(ServerProfileError::BulkSync(
+                "cursor offset exceeds total_items".to_owned(),
+            ));
+        }
+        if cursor.offset > total_items {
+            return Err(ServerProfileError::BulkSync(
+                "stored cursor offset exceeds total_items".to_owned(),
+            ));
+        }
+        if offset < cursor.offset {
+            return Err(ServerProfileError::BulkSync(
+                "cursor offset regressed".to_owned(),
+            ));
         }
         if offset != cursor.offset {
             return Err(ServerProfileError::BulkSync(

@@ -130,7 +130,7 @@ pub async fn cmd_peers(node: Option<String>, options: PeersOptions) -> Result<()
             options.depth
         );
     }
-    let _dht_policy = super::serve::discovery_wiring::build_dht_policy(options.dht)?;
+    let dht_policy = super::serve::discovery_wiring::build_dht_policy(options.dht)?;
 
     if options.abuse {
         if options.gossip {
@@ -158,7 +158,7 @@ pub async fn cmd_peers(node: Option<String>, options: PeersOptions) -> Result<()
     if use_rpc {
         let rpc_peers = if let Some(ref node_str) = node {
             // Query specific remote node
-            query_remote_peers(node_str, options.no_relay, options.no_mdns).await?
+            query_remote_peers(node_str, options.no_relay, options.no_mdns, &dht_policy).await?
         } else {
             // Try local serve
             match query_local_peers().await {
@@ -190,6 +190,7 @@ pub async fn cmd_peers(node: Option<String>, options: PeersOptions) -> Result<()
                 options.timeout_secs,
                 options.no_relay,
                 options.no_mdns,
+                &dht_policy,
             )
             .await?;
             merge_capped(&mut all_peers, crawled, options.max_peers, "crawl results");
@@ -434,16 +435,23 @@ async fn query_remote_peers(
     node_str: &str,
     no_relay: bool,
     no_mdns: bool,
+    dht_policy: &id_sync::dht::DhtPolicy,
 ) -> Result<Vec<PeerAnnouncement>> {
     if !is_node_id(node_str) {
         bail!("invalid node ID: must be 64 hex characters");
     }
     let node_id: EndpointId = node_str.parse()?;
     let client_key = load_or_create_keypair(CLIENT_KEY_FILE).await?;
-    let mut builder = id_core::connectivity::public_builder(
-        id_core::connectivity::RelayPolicy::from_no_relay(no_relay),
-    )
-    .secret_key(client_key);
+    let relay_policy = id_core::connectivity::RelayPolicy::from_no_relay(no_relay);
+    let relays_disabled = relay_policy == id_core::connectivity::RelayPolicy::Disabled;
+    let guard = super::serve::discovery_wiring::resolve_relay_and_dht_guard(
+        dht_policy,
+        relays_disabled,
+        std::env::var_os("ID_PUBLIC_RELAY").as_deref(),
+        std::env::var_os("ID_DHT_BOOTSTRAP").as_deref(),
+    )?;
+    let mut builder = id_core::connectivity::public_builder(relay_policy).secret_key(client_key);
+    builder = super::serve::discovery_wiring::apply_relay_and_dht_guard(builder, dht_policy, &guard)?;
     if !no_mdns {
         builder = builder.address_lookup(MdnsAddressLookup::builder());
     }
@@ -480,6 +488,7 @@ async fn crawl_peers(
     timeout_secs: u64,
     no_relay: bool,
     no_mdns: bool,
+    dht_policy: &id_sync::dht::DhtPolicy,
 ) -> Result<Vec<PeerAnnouncement>> {
     if depth < 0 {
         bail!("peer crawl depth must be non-negative, got {depth}");
@@ -532,8 +541,11 @@ async fn crawl_peers(
 
             // Try to query this peer with timeout
             let peer_id_str = peer_id.to_string();
-            match tokio::time::timeout(timeout, query_remote_peers(&peer_id_str, no_relay, no_mdns))
-                .await
+            match tokio::time::timeout(
+                timeout,
+                query_remote_peers(&peer_id_str, no_relay, no_mdns, dht_policy),
+            )
+            .await
             {
                 Ok(Ok(peers)) => {
                     let mut capped = false;
@@ -590,17 +602,24 @@ async fn discover_via_gossip(
 
     let dht_policy = super::serve::discovery_wiring::build_dht_policy(options.dht)?;
     let client_key = load_or_create_keypair(CLIENT_KEY_FILE).await?;
-    let mut builder = id_core::connectivity::public_builder(
-        id_core::connectivity::RelayPolicy::from_no_relay(options.no_relay),
-    )
-    .secret_key(client_key.clone());
-    #[cfg(feature = "dht")]
-    if dht_policy.is_on() {
-        builder = id_sync::dht::with_lookup(&dht_policy, builder, id_sync::dht::mainline());
-    }
+    let relay_policy = id_core::connectivity::RelayPolicy::from_no_relay(options.no_relay);
+    let relays_disabled = relay_policy == id_core::connectivity::RelayPolicy::Disabled;
+    let relay_dht_guard = super::serve::discovery_wiring::resolve_relay_and_dht_guard(
+        &dht_policy,
+        relays_disabled,
+        std::env::var_os("ID_PUBLIC_RELAY").as_deref(),
+        std::env::var_os("ID_DHT_BOOTSTRAP").as_deref(),
+    )?;
+    let mut builder = id_core::connectivity::public_builder(relay_policy)
+        .secret_key(client_key.clone());
+    builder = super::serve::discovery_wiring::apply_relay_and_dht_guard(
+        builder,
+        &dht_policy,
+        &relay_dht_guard,
+    )?;
     let endpoint = builder.bind().await?;
     let mdns_handle = if !options.no_mdns {
-        Some(super::serve::discovery_wiring::attach_mdns_lookup(&endpoint)?)
+        Some(super::serve::discovery_wiring::attach_mdns_lookup(&endpoint).await?)
     } else {
         None
     };
@@ -642,7 +661,7 @@ async fn discover_via_gossip(
             &config.topic_secret,
             dalek_signing_key,
             bootstrap_ids,
-            &dht_policy,
+            &relay_dht_guard.gossip_dht_policy,
         )
         .await?;
     let mdns_bridge = mdns_handle.map(|mdns| {
@@ -757,7 +776,7 @@ mod tests {
 
     #[tokio::test]
     async fn crawl_peers_refuses_negative_depth_before_networking() {
-        let err = crawl_peers(&[], -1, 1000, 30, false, false)
+        let err = crawl_peers(&[], -1, 1000, 30, false, false, &id_sync::dht::DhtPolicy::Off)
             .await
             .unwrap_err();
         assert!(err.to_string().contains("depth must be non-negative"));
@@ -1256,15 +1275,15 @@ mod tests {
         // Depth 0 performs no network queries; the returned set is the
         // seed set, which the cap must bound (#1765).
         let seeds: Vec<PeerAnnouncement> = (1..=5u8).map(|b| announcement(b, None)).collect();
-        let crawled = crawl_peers(&seeds, 0, 3, 1, true, true)
+        let crawled = crawl_peers(&seeds, 0, 3, 1, true, true, &id_sync::dht::DhtPolicy::Off)
             .await
             .expect("crawl succeeds");
         assert_eq!(crawled.len(), 3);
-        let uncapped = crawl_peers(&seeds, 0, 1000, 1, true, true)
+        let uncapped = crawl_peers(&seeds, 0, 1000, 1, true, true, &id_sync::dht::DhtPolicy::Off)
             .await
             .expect("crawl succeeds");
         assert_eq!(uncapped.len(), 5);
-        let zero = crawl_peers(&seeds, 0, 0, 1, true, true)
+        let zero = crawl_peers(&seeds, 0, 0, 1, true, true, &id_sync::dht::DhtPolicy::Off)
             .await
             .expect("crawl succeeds");
         assert_eq!(zero, [] as [id_core::discovery::PeerAnnouncement; 0]);

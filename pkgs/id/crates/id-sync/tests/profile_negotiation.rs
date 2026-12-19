@@ -5,9 +5,9 @@
 
 use id_sync::profile_negotiation::{
     CAP_FULL_REPLICA, CAP_GPU_COMMITS, CAP_KNOWN_MASK, CAP_QOS_METADATA, CAP_SYNC_STATE,
-    EXT_INTEREST_SCOPE, EXT_QOS_TIER, EXT_SYNC_STATE, EXT_WIRE_PROFILE, FrameMetadata,
-    InterestScope, NegotiationConfig, NegotiationError, NegotiationMessage, ProfileSession,
-    QosTier, ReceivedFrame, SessionRole, SessionState, SyncState, WireProfile,
+    EXT_CHUNK_META, EXT_INTEREST_SCOPE, EXT_QOS_TIER, EXT_SYNC_STATE, EXT_WIRE_PROFILE,
+    FrameMetadata, InterestScope, NegotiationConfig, NegotiationError, NegotiationMessage,
+    ProfileSession, QosTier, ReceivedFrame, SessionRole, SessionState, SyncState, WireProfile,
 };
 use id_sync::wire_frame::{FLAG_FRAGMENTED, FrameKind, FrameV1, MAX_FRAME_BYTES, SCHEMA_MAJOR};
 use proptest::prelude::*;
@@ -465,12 +465,19 @@ proptest! {
             sync_state,
             interest: Some(InterestScope::SingleRoom(room)),
         };
-        let encoded = session.encode_frame(FrameKind::Direct, 0, [0xA; 32], None, 7, 9, 123, &meta, vec![(0x0010, vec![1, 2, 3])], payload.clone()).unwrap();
+        let extra = if profile == WireProfile::Thin {
+            vec![]
+        } else {
+            vec![(0x0010, vec![1, 2, 3])]
+        };
+        let encoded = session.encode_frame(FrameKind::Direct, 0, [0xA; 32], None, 7, 9, 123, &meta, extra, payload.clone()).unwrap();
         let (frame, decoded_meta) = session.decode_frame(&encoded).unwrap();
         prop_assert_eq!(decoded_meta, meta);
         prop_assert_eq!(&frame.payload, &payload);
-        // Existing EXT_REPLY_ROUTE (0x0010) must be preserved untouched.
-        prop_assert_eq!(frame.extension(0x0010).unwrap(), Some(&[1, 2, 3][..]));
+        // Existing EXT_REPLY_ROUTE (0x0010) must be preserved untouched on non-Thin profiles.
+        if profile != WireProfile::Thin {
+            prop_assert_eq!(frame.extension(0x0010).unwrap(), Some(&[1, 2, 3][..]));
+        }
     }
 
     /// Oracle: arbitrary malformed byte safety — decoding arbitrary bytes must
@@ -483,4 +490,189 @@ proptest! {
         let _ = cli.start_hello([1; 32], None, 0, [2; 16]).unwrap();
         let _ = cli.handle_response_bytes(&raw);
     }
+}
+
+/// Oracle: NEG-1/2/3/CFG, Thin TLV allowlist & required InterestScope, and
+/// duplicate-key rejection for unknown TLVs across all profiles.
+#[test]
+fn negotiation_r2_regression_guards() {
+    // NEG-CFG: contradictory config where no offered profile >= required_min_profile.
+    let bad_cfg = NegotiationConfig {
+        schema_minor: 0,
+        min_schema_minor: 0,
+        offered_profiles: vec![WireProfile::Thin, WireProfile::Standard],
+        required_min_profile: WireProfile::Rich,
+        capabilities: CAP_KNOWN_MASK,
+        max_frame_bytes: 65_536,
+        min_frame_bytes: 256,
+    };
+    assert!(matches!(
+        bad_cfg.validate(),
+        Err(NegotiationError::InvalidConfig(_))
+    ));
+    assert!(matches!(
+        ProfileSession::new(SessionRole::Initiator, bad_cfg, false),
+        Err(NegotiationError::InvalidConfig(_))
+    ));
+
+    // NEG-1: allow_legacy_v1 rejects EXT_CHUNK_META (0x0024).
+    let legacy = ProfileSession::new(
+        SessionRole::Responder,
+        NegotiationConfig::server_all_profiles(),
+        true,
+    )
+    .unwrap();
+    let chunk_legacy = FrameV1 {
+        major: SCHEMA_MAJOR,
+        minor: 0,
+        kind: FrameKind::Direct.wire(),
+        flags: 0,
+        sender: [1; 32],
+        recipient: None,
+        stream_id: 1,
+        sequence: 1,
+        timestamp_ms: 1,
+        extensions: vec![(EXT_CHUNK_META, vec![0x01])],
+        payload: b"legacy".to_vec(),
+    };
+    assert_eq!(
+        legacy.receive_data_bytes(&chunk_legacy.encode().unwrap()),
+        Err(NegotiationError::NotNegotiated)
+    );
+
+    // NEG-2: NegotiationMessage::from_frame rejects flags != 0 and non-empty extensions.
+    let mut cli = ProfileSession::new(
+        SessionRole::Initiator,
+        NegotiationConfig::for_profile(WireProfile::Rich),
+        false,
+    )
+    .unwrap();
+    let hello = cli.start_hello([1; 32], None, 10, [0x55; 16]).unwrap();
+    let mut bad_flags = hello.clone();
+    bad_flags.flags = FLAG_FRAGMENTED;
+    assert!(matches!(
+        NegotiationMessage::from_frame(&bad_flags),
+        Err(NegotiationError::Malformed(_))
+    ));
+    let mut bad_ext = hello.clone();
+    bad_ext.extensions.push((0x0099, vec![1]));
+    assert!(matches!(
+        NegotiationMessage::from_frame(&bad_ext),
+        Err(NegotiationError::Malformed(_))
+    ));
+
+    // NEG-3: frame.minor mismatch rejected on Hello and Accept.
+    let mut bad_hello_minor = hello.clone();
+    bad_hello_minor.minor = 1;
+    let mut srv_minor = ProfileSession::new(
+        SessionRole::Responder,
+        NegotiationConfig::server_all_profiles(),
+        false,
+    )
+    .unwrap();
+    assert!(matches!(
+        srv_minor.accept_hello_frame(&bad_hello_minor, [2; 32], None, 11),
+        Err(NegotiationError::Malformed(_))
+    ));
+    let mut srv_ok = ProfileSession::new(
+        SessionRole::Responder,
+        NegotiationConfig::server_all_profiles(),
+        false,
+    )
+    .unwrap();
+    let (_, mut accept) = srv_ok.accept_hello_frame(&hello, [2; 32], None, 11).unwrap();
+    accept.minor = 1;
+    assert!(matches!(
+        cli.handle_response_frame(&accept),
+        Err(NegotiationError::Malformed(_))
+    ));
+
+    // Thin session rejects missing InterestScope, 0x0024, and unknown TLV 0x0099.
+    let mut thin_srv = ProfileSession::new(
+        SessionRole::Responder,
+        NegotiationConfig::server_all_profiles(),
+        false,
+    )
+    .unwrap();
+    let mut thin_cli = ProfileSession::new(
+        SessionRole::Initiator,
+        NegotiationConfig::for_profile(WireProfile::Thin),
+        false,
+    )
+    .unwrap();
+    let thin_hello = thin_cli.start_hello([1; 32], None, 1, [7; 16]).unwrap();
+    let (thin_sess, _) = thin_srv.accept_hello_frame(&thin_hello, [2; 32], None, 2).unwrap();
+
+    let no_interest = FrameMetadata {
+        profile: WireProfile::Thin,
+        qos: QosTier::ControlCritical,
+        sync_state: SyncState::Live,
+        interest: None,
+    };
+    assert!(matches!(
+        thin_sess.encode_frame(FrameKind::Direct, 0, [1; 32], None, 1, 1, 1, &no_interest, vec![], vec![]),
+        Err(NegotiationError::InterestViolation(_))
+    ));
+
+    let ok_thin = FrameMetadata {
+        interest: Some(InterestScope::SingleRoom("lobby".to_owned())),
+        ..no_interest
+    };
+    for forbidden_key in [EXT_CHUNK_META, 0x0099, 0x0010] {
+        assert!(matches!(
+            thin_sess.encode_frame(
+                FrameKind::Direct,
+                0,
+                [1; 32],
+                None,
+                1,
+                1,
+                1,
+                &ok_thin,
+                vec![(forbidden_key, vec![1])],
+                vec![],
+            ),
+            Err(NegotiationError::FeatureDisallowed {
+                profile: WireProfile::Thin,
+                feature: "non_thin_extension_tlv",
+            })
+        ));
+    }
+
+    // All profiles reject duplicate unknown TLV keys (e.g. two 0x0099 entries).
+    let mut rich_srv = ProfileSession::new(
+        SessionRole::Responder,
+        NegotiationConfig::server_all_profiles(),
+        false,
+    )
+    .unwrap();
+    let mut rich_cli = ProfileSession::new(
+        SessionRole::Initiator,
+        NegotiationConfig::for_profile(WireProfile::Rich),
+        false,
+    )
+    .unwrap();
+    let rich_hello = rich_cli.start_hello([1; 32], None, 1, [9; 16]).unwrap();
+    let (rich_sess, _) = rich_srv.accept_hello_frame(&rich_hello, [2; 32], None, 2).unwrap();
+    let rich_meta = FrameMetadata {
+        profile: WireProfile::Rich,
+        qos: QosTier::StateReliable,
+        sync_state: SyncState::Live,
+        interest: Some(InterestScope::SingleRoom("arcade".to_owned())),
+    };
+    assert!(matches!(
+        rich_sess.encode_frame(
+            FrameKind::Direct,
+            0,
+            [1; 32],
+            None,
+            1,
+            1,
+            1,
+            &rich_meta,
+            vec![(0x0099, vec![1]), (0x0099, vec![2])],
+            vec![],
+        ),
+        Err(NegotiationError::Frame(_))
+    ));
 }

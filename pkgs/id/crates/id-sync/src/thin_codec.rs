@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::profile_negotiation::{
-    FrameMetadata, InterestScope, NegotiationError, QosTier, SyncState, WireProfile,
-    validate_room_id,
+    EXT_INTEREST_SCOPE, EXT_WIRE_PROFILE, FrameMetadata, InterestScope, NegotiationError, QosTier,
+    SyncState, WireProfile, is_forbidden_id_char, validate_room_id,
 };
 use crate::wire_frame::{FrameError, FrameKind, FrameV1, SCHEMA_MAJOR};
 
@@ -205,6 +205,11 @@ impl ThinMessage {
                 if *strip_count == 0 || *strip_index >= *strip_count {
                     return Err(ThinCodecError::Invalid("invalid strip index/count".to_owned()));
                 }
+                if *width == 0 || *height == 0 || rgb565_bytes.is_empty() {
+                    return Err(ThinCodecError::Invalid(
+                        "display strip dimensions and bytes must be non-zero".to_owned(),
+                    ));
+                }
                 if rgb565_bytes.len() > THIN_MAX_DISPLAY_STRIP_BYTES {
                     return Err(ThinCodecError::Oversized(rgb565_bytes.len()));
                 }
@@ -230,9 +235,9 @@ fn validate_label(label: &str, field: &str) -> Result<(), ThinCodecError> {
             label.len()
         )));
     }
-    if label.chars().any(char::is_control) {
+    if label.chars().any(is_forbidden_id_char) {
         return Err(ThinCodecError::Invalid(format!(
-            "{field} contains control characters"
+            "{field} contains control, BiDi, or invisible characters"
         )));
     }
     Ok(())
@@ -320,6 +325,34 @@ pub fn decode_thin_frame(
     }
     if frame.flags != 0 {
         return Err(ThinCodecError::Invalid("thin frame must have flags == 0".to_owned()));
+    }
+    let thin_limits = WireProfile::Thin.limits();
+    if frame.extensions.len() > thin_limits.max_extensions {
+        return Err(ThinCodecError::Invalid(
+            "too many extensions for Thin profile".to_owned(),
+        ));
+    }
+    let mut total_tlv_bytes = 0_usize;
+    let mut prev_key: Option<u16> = None;
+    for (key, value) in &frame.extensions {
+        if !matches!(*key, EXT_WIRE_PROFILE..=EXT_INTEREST_SCOPE) {
+            return Err(ThinCodecError::Invalid(format!(
+                "unexpected extension TLV {key:#06x} on Thin frame"
+            )));
+        }
+        if prev_key.is_some_and(|prev| *key <= prev) {
+            return Err(ThinCodecError::Invalid(
+                "Thin extension TLVs must be strictly sorted and unique".to_owned(),
+            ));
+        }
+        prev_key = Some(*key);
+        total_tlv_bytes = total_tlv_bytes.saturating_add(value.len());
+    }
+    if total_tlv_bytes > thin_limits.max_tlv_bytes {
+        return Err(ThinCodecError::Invalid(format!(
+            "total Thin TLV bytes {total_tlv_bytes} exceeds {}",
+            thin_limits.max_tlv_bytes
+        )));
     }
     let meta = FrameMetadata::from_frame(&frame)?
         .ok_or_else(|| ThinCodecError::Invalid("missing thin metadata TLVs".to_owned()))?;

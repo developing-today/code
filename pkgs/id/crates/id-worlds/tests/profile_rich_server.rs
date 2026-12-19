@@ -293,3 +293,154 @@ fn server_profile_4mib_chunk_transfer_backpressure_cursor_and_gpu_commit() {
     tampered.result_seq = 2;
     assert!(ledger.admit(&tampered).is_err());
 }
+
+/// Oracle: `RichReplicaTracker` rejects invalid room IDs, distinguishes forward
+/// delta epoch jumps from regressions, rejects zero-progress deltas, forbids
+/// immutable->mutable downgrades (even with identical digest), preserves pinned
+/// immutable assets under mutable eviction, and refuses eviction when all 256
+/// slots hold immutable assets.
+#[test]
+fn rich_replica_tracker_r2_regression_guards() {
+    let cadence = InterpolationCadence {
+        target_hz: 60,
+        tick_rate_hz: 20,
+        max_extrapolation_ms: 100,
+        jitter_buffer_frames: 2,
+    };
+
+    // Empty and BiDi/control room IDs rejected on construction.
+    assert!(matches!(
+        RichReplicaTracker::new(String::new(), cadence),
+        Err(WorldProfileError::InvalidRoomId(_))
+    ));
+    assert!(matches!(
+        RichReplicaTracker::new("bad\u{202e}room".to_owned(), cadence),
+        Err(WorldProfileError::InvalidRoomId(_))
+    ));
+
+    let mut tracker = RichReplicaTracker::new("vault".to_owned(), cadence).unwrap();
+    let snap = RichReplicaEnvelope::new(
+        "vault".to_owned(),
+        1,
+        0,
+        10,
+        true,
+        SyncState::Live,
+        cadence,
+        1,
+        b"base".to_vec(),
+    )
+    .unwrap();
+    tracker.apply_replica(snap).unwrap();
+
+    // Forward delta epoch jump returns distinct EpochJump error.
+    let forward = RichReplicaEnvelope::new(
+        "vault".to_owned(),
+        2,
+        10,
+        11,
+        false,
+        SyncState::Live,
+        cadence,
+        1,
+        b"jump".to_vec(),
+    )
+    .unwrap();
+    assert_eq!(
+        tracker.apply_replica(forward),
+        Err(WorldProfileError::EpochJump { current: 1, got: 2 })
+    );
+
+    // Zero-progress delta (base_seq == head_seq) rejected.
+    let zero_prog = RichReplicaEnvelope::new(
+        "vault".to_owned(),
+        1,
+        10,
+        10,
+        false,
+        SyncState::Live,
+        cadence,
+        1,
+        b"noop".to_vec(),
+    )
+    .unwrap();
+    assert_eq!(
+        tracker.apply_replica(zero_prog),
+        Err(WorldProfileError::Sequence("delta head_seq must advance past base_seq"))
+    );
+
+    // 2-step immutability downgrade rejected even with identical digest.
+    let pinned = AssetDescriptor {
+        asset_id: "000-pinned".to_owned(),
+        blake3_digest: [0x11; 32],
+        url: "https://cdn.example.com/pinned.bin".to_owned(),
+        byte_len: 128,
+        content_type: "application/octet-stream".to_owned(),
+        immutable: true,
+    };
+    tracker.register_asset(pinned.clone()).unwrap();
+    let mut downgrade = pinned.clone();
+    downgrade.immutable = false;
+    assert_eq!(
+        tracker.register_asset(downgrade),
+        Err(WorldProfileError::ImmutableAssetConflict("000-pinned".to_owned()))
+    );
+
+    // Fill remaining 255 slots with mutable entries, then insert 256th mutable entry:
+    // "000-pinned" must survive while oldest mutable entry ("m-000") is evicted.
+    for i in 0..255_u32 {
+        tracker
+            .register_asset(AssetDescriptor {
+                asset_id: format!("m-{i:03}"),
+                blake3_digest: [0x22; 32],
+                url: format!("https://cdn.example.com/m-{i:03}.bin"),
+                byte_len: 64,
+                content_type: "application/octet-stream".to_owned(),
+                immutable: false,
+            })
+            .unwrap();
+    }
+    assert_eq!(tracker.asset_cache().len(), 256);
+    tracker
+        .register_asset(AssetDescriptor {
+            asset_id: "m-255".to_owned(),
+            blake3_digest: [0x22; 32],
+            url: "https://cdn.example.com/m-255.bin".to_owned(),
+            byte_len: 64,
+            content_type: "application/octet-stream".to_owned(),
+            immutable: false,
+        })
+        .unwrap();
+    assert_eq!(tracker.asset_cache().len(), 256);
+    assert!(tracker.asset_cache().contains_key("000-pinned"));
+    assert!(!tracker.asset_cache().contains_key("m-000"));
+    assert!(tracker.asset_cache().contains_key("m-255"));
+
+    // All-immutable capacity refusal: fill 256 slots with immutable entries, 257th refused.
+    let mut full_imm = RichReplicaTracker::new("imm".to_owned(), cadence).unwrap();
+    for i in 0..256_u32 {
+        full_imm
+            .register_asset(AssetDescriptor {
+                asset_id: format!("imm-{i:03}"),
+                blake3_digest: [0x33; 32],
+                url: format!("https://cdn.example.com/imm-{i:03}.bin"),
+                byte_len: 64,
+                content_type: "application/octet-stream".to_owned(),
+                immutable: true,
+            })
+            .unwrap();
+    }
+    assert_eq!(
+        full_imm.register_asset(AssetDescriptor {
+            asset_id: "imm-overflow".to_owned(),
+            blake3_digest: [0x44; 32],
+            url: "https://cdn.example.com/overflow.bin".to_owned(),
+            byte_len: 64,
+            content_type: "application/octet-stream".to_owned(),
+            immutable: true,
+        }),
+        Err(WorldProfileError::AssetCacheFull)
+    );
+    assert_eq!(full_imm.asset_cache().len(), 256);
+    assert!(full_imm.asset_cache().contains_key("imm-000"));
+}
