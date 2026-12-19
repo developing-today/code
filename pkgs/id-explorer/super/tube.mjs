@@ -34,23 +34,60 @@ function flight(from,to,t,still) {
   }
 }
 export function replayTrip(person,now,still=false) {
-  if(!Array.isArray(person.trip)||person.trip.length!==6||!person.trip.every(Number.isFinite))return person
+  if(!person||!Number.isFinite(person.x)||!Number.isFinite(person.y))
+    return {x:Number.isFinite(person?.x)?person.x:0,y:Number.isFinite(person?.y)?person.y:0,moving:false,ride:null}
+  if(!Number.isFinite(now)||!Array.isArray(person.trip)||person.trip.length!==6)return person
+  for(let i=0;i<6;i++)if(!Object.hasOwn(person.trip,i)||typeof person.trip[i]!=='number'||!Number.isFinite(person.trip[i]))return person
   const [start,x,y,u,v,back]=person.trip
   if(now<start||now-start>120000)return person
+  const fallback=()=>({x:person.x,y:person.y,moving:false,ride:null})
   const from={x,y,kind:back?'iris':'tube'},to={x:u,y:v,kind:back?'tube':'iris'}
+  if(!Number.isFinite(to.x-from.x)||!Number.isFinite(to.y-from.y))return fallback()
   let left=(now-start)*.22,point=person
   for(const next of approach(person,from,back)) {
     const d=dist(next,point)
-    if(left<d)return {...person,x:point.x+(next.x-point.x)*left/d,y:point.y+(next.y-point.y)*left/d,moving:true}
+    if(!Number.isFinite(d))return fallback()
+    if(left<d){
+      const ratio=left/d
+      const nx=point.x+(next.x-point.x)*ratio,ny=point.y+(next.y-point.y)*ratio
+      if(!Number.isFinite(nx)||!Number.isFinite(ny))return fallback()
+      return {...person,x:nx,y:ny,moving:true}
+    }
     left-=d
     point=next
   }
   const t=left/220
-  return {...person,...flight(from,to,t,still),moving:false,ride:t<5.1?{from,to,t,still}:null}
+  const pos=flight(from,to,t,still)
+  if(!Number.isFinite(t)||!Number.isFinite(pos.x)||!Number.isFinite(pos.y))return fallback()
+  return {...person,...pos,moving:false,ride:t<5.1?{from,to,t,still}:null}
+}
+// Mirror of avatars/sprites-25d.mjs SCALE_FACTORS; keep inline until build-starter.sh + sw.mjs stage it.
+const SCALE_FACTORS = Object.freeze({ small: 0.82, medium: 1.0, large: 1.28 })
+export function smooshScale(scaleClass='medium',squash=0) {
+  const s=clamp(Number.isFinite(squash)?squash:0)
+  const kind=typeof scaleClass==='string'&&Object.hasOwn(SCALE_FACTORS,scaleClass)?scaleClass:'medium'
+  const factor=SCALE_FACTORS[kind]
+  if(factor<=1||s===0)return {x:1,y:1}
+  return {x:1+(1/factor-1)*s,y:1+(factor-1)*0.64*s}
+}
+export function rideStage(t) {
+  if(t<0)return 'approach'
+  if(t<0.36)return 'seal'
+  if(t<0.96)return 'lift'
+  if(t<1.17)return 'turn_in'
+  if(t<2.62)return 'cruise'
+  if(t<2.71)return 'turn_out'
+  if(t<3.39)return 'plunge'
+  if(t<3.6)return 'underground'
+  if(t<3.86)return 'iris_open'
+  if(t<4.1)return 'delay'
+  if(t<5.1)return 'rise'
+  return 'done'
 }
 export function address(x,y) {
   if (![x,y].every(n => /^-?\d+$/.test(n) && +n>=0 && +n<=MAX)) return null
-  return x%4===3 && y%4===3 ? null : {x:+x,y:+y}
+  const nx=+x||0, ny=+y||0
+  return nx%4===3 && ny%4===3 ? null : {x:nx,y:ny}
 }
 // Square shells over 4×4 districts preserve locality. No 2-D catalogue materialization.
 export function directory(index) {
@@ -222,6 +259,7 @@ export function warehouse(api) {
       if(prefs.actor!==remote.actor){
         if(prefs.actor||!remote.legacy)prefs=blank()
         prefs.actor=remote.actor
+        taps=0;last=0
       }
       lastStops=remote
       for(const p of remote.entries)prefs.entries[key(p)]=p
@@ -308,7 +346,11 @@ export function warehouse(api) {
   function begin(o,target) {
     if(!api.online()) {api.say('Maintenance'); return}
     const returning=o.kind==='iris'
-    if(returning&&!registered()[key(target)]) return
+    if(returning){
+      let stops
+      try{stops=registered()}catch{api.say('Maintenance');return}
+      if(!stops[key(target)]) return
+    }
     const from=get(o.station).find(v=>v.kind===(returning?'iris':'tube'))
     const to=get(target).find(v=>v.kind===(returning?'tube':'iris'))
     if(!from||!to) return
@@ -322,6 +364,7 @@ export function warehouse(api) {
 
   function map(o,mode) {
     const s=o.station, k=key(s), back=mode==='return', full=mode==='map'
+    if(full){taps=0;last=0}
     const confirmed=registered()
     let message='WELCOME'
     if(full&&!confirmed[k]&&!prefs.entries[k]){
@@ -350,7 +393,7 @@ export function warehouse(api) {
     <section class="freight">
     <div role="status" aria-live="polite"></div>
     <canvas width="620" height="508" aria-label="Cabinet and visitor positions"></canvas>
-    <form><input aria-label="X" inputmode="numeric" maxlength="12" required>.<input aria-label="Y" inputmode="numeric" maxlength="12" required>.
+    <form><input aria-label="X" type="text" inputmode="text" autocomplete="off" spellcheck="false" required>.<input aria-label="Y" type="text" inputmode="text" autocomplete="off" spellcheck="false" required>.
     <button type="button" aria-label="Bookmark">☆</button><button type="button">Copy</button><button>Go</button></form>
     <aside hidden>Great distance. <button>OK</button><button>Cancel</button></aside>
     <input type="search" aria-label="Find" placeholder="Search">
@@ -478,17 +521,33 @@ export function warehouse(api) {
     form.oninput=()=>{ask.hidden=true}
     form.onsubmit=e=>{
       e.preventDefault()
+      let regFailed=false
+      try{registered()}catch{regFailed=true}
       const p=address(X.value,Y.value)
       if(!allowed(p)) {status.textContent='NOT FOUND';return}
-      if(!api.online()){status.textContent='MAINTENANCE';return}
+      if(!api.online()||(back&&regFailed)){status.textContent='MAINTENANCE';return}
       if(full&&Math.max(p.x,p.y)>100){
-        if(api.freight?.()&&!api.freight().warned)api.registerStation(s,p)
-        if(!prefs.warned) {
+        let remote=null,freightFailed=false
+        try{remote=api.freight?.()??null}catch{freightFailed=true}
+        if((regFailed||freightFailed)&&!prefs.warned){
+          status.textContent='MAINTENANCE'
+          return
+        }
+        if(remote&&!remote.warned){
+          let ok
+          try{ok=api.registerStation(s,p)}catch{ok=false}
+          if(ok===false){
+            status.textContent='MAINTENANCE'
+            return
+          }
+        }
+        if(!prefs.warned&&!remote?.warned) {
           prefs.warned=true;save();ask.hidden=false
           ask.children[0].onclick=()=>begin(o,p)
           ask.children[1].onclick=()=>{ask.hidden=true}
           return
         }
+        if(remote?.warned&&!prefs.warned){prefs.warned=true;save()}
         api.say('Alrighty')
       }
       begin(o,p)
@@ -497,14 +556,16 @@ export function warehouse(api) {
     refresh()
     choose(s,message)
     if(full) {
-      if(api.freight?.()) {
+      let hasFreight=false
+      try{hasFreight=!!api.freight?.()}catch{hasFreight=false}
+      if(hasFreight) {
         let closed=false
         api.onClose(()=>{closed=true})
         api.registerStation(s,undefined,receipt=>{
           if(closed)return
-          registered()
+          try{registered()}catch{status.textContent='MAINTENANCE';return}
           if(receipt.error){status.textContent=receipt.error;return}
-          if(status.textContent===message&&receipt.greeting!=='INITIALIZED')status.textContent=receipt.greeting
+          if(status.textContent===message)status.textContent=receipt.greeting
         })
       }
       const timer=setInterval(paint,500)
@@ -581,7 +642,8 @@ export function warehouse(api) {
     return true
   }
   function drawRide(c,drawPlayer,ride=trip,subject=player) {
-    if(!ride)return
+    if(!ride||!Number.isFinite(ride.t)||!ride.from||!ride.to)return
+    if(!Number.isFinite(subject?.x)||!Number.isFinite(subject?.y))return
     const {t,from,to}=ride
     if(ride.still) {
       drawPlayer(c,subject.x,subject.y)
@@ -600,8 +662,17 @@ export function warehouse(api) {
       }
     }
     if(t>3.39&&t<4.1){
-      oval(c,0,-3,15,9,'#94ffd655')
-      oval(c,0,-3,5,3,'#94ffda')
+      // Subterranean strata + pipe cutaway and progressive iris glow; never call drawPlayer here.
+      const progress=clamp((t-3.39)/0.71)
+      box(c,-96,-34,192,68,'#131d24d8')
+      box(c,-92,-24,184,12,'#26343d')
+      box(c,-92,-12,184,14,'#1c2730')
+      box(c,-92,2,184,18,'#10171d')
+      box(c,-86,-10,172,12,'#34515c')
+      box(c,-86,-8,172,8,'#0a1d24')
+      oval(c,-direction*70*(1-progress),-4,8,4,'#7bf8c0a8')
+      oval(c,0,-3,15+progress*12,9+progress*6,'#94ffd644')
+      oval(c,0,-3,5+progress*10,3+progress*6,'#94ffdacc')
     } else {
       const squash=smooth(t/.28)*(1-smooth((t-.55)/.55))
       const rise=smooth((t-4.1)/.85)
@@ -613,7 +684,8 @@ export function warehouse(api) {
       }
       c.translate(0,-24)
       c.rotate(direction*Math.PI/2*(smooth((t-.96)/.45)+smooth((t-2.62)/.45))*(t<3.4?1:0))
-      c.scale(1-.25*squash,1-.12*squash)
+      const scale=smooshScale(subject?.scaleClass,squash)
+      c.scale(scale.x,scale.y)
       drawPlayer(c,0,24)
     }
     c.restore()

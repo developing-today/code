@@ -127,6 +127,26 @@ class CatalogueTests(unittest.TestCase):
         registry.write_text(clean, encoding="utf-8")
         self.assertEqual(validator["compare_registry"](self.path, registry)["registry_count"], 1)
 
+    def test_registry_drift_refuses_non_json_literals_in_ignored_fields(self):
+        self.write_history_for_drift("test.provider")
+        before = self.path.read_bytes()
+        row = self.registry_row("test.provider") | {"notes": {"weight": 1.25}}
+        registry = self.write_registry(row)
+        clean = registry.read_text(encoding="utf-8")
+        self.assertIn('"weight": 1.25', clean)
+        for literal in ("NaN", "Infinity", "-Infinity"):
+            with self.subTest(literal=literal):
+                dirty = clean.replace('"weight": 1.25', f'"weight": {literal}')
+                registry.write_text(dirty, encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, f"non-JSON numeric literal {literal}"):
+                    validator["compare_registry"](self.path, registry)
+                self.assertEqual(self.path.read_bytes(), before)
+                self.assertEqual(registry.read_text(encoding="utf-8"), dirty)
+        registry.write_text(clean, encoding="utf-8")
+        result = validator["compare_registry"](self.path, registry)
+        self.assertEqual(result["registry_count"], 1)
+        self.assertEqual(result["changed_summary_fields"], {})
+
     def test_checked_in_snapshot(self):
         self.assertGreater(validate_catalogue(validator["DEFAULT_CATALOGUE"]), 0)
 

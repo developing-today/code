@@ -130,3 +130,117 @@ test('Personal records oracle • opt-in only, separate tempo groups, no records
   assert.ok(record(api,lanternGame,play(createRun(lanternGame,options('rush')))).retained)
   assert.deepEqual(personal(api).map(group=>group[0].mode).sort(),['drift','rush'])
 })
+
+function rng(seed) {
+  let a=seed>>>0
+  return ()=>{
+    a=(a+0x6d2b79f5)>>>0
+    let t=Math.imul(a^a>>>15,1|a)
+    t=(t+Math.imul(t^t>>>7,61|t))^t
+    return ((t^t>>>14)>>>0)/4294967296
+  }
+}
+
+test('ORA-LANTERNS-ADJACENT • #27724 all 5 adjacent pairs for drift (w=9) and rush (w=6), mirror seed=1, and faults on miss tick',()=>{
+  for(const mode of ['drift','rush']){
+    const w=windowTicks(mode)
+    for(const seed of [0,1]){
+      const notes=chart(mode,seed)
+      const pairs=[]
+      for(let j=1;j<notes.length;j++){
+        if(notes[j].at-notes[j-1].at===2*w+1) pairs.push(j)
+      }
+      assert.equal(pairs.length,5,`${mode} seed=${seed} should have 5 adjacent pairs`)
+      for(const j of pairs){
+        const at=notes[j].at-w
+        const state={...init(mode,seed),tick:at-1,next:j-1,chain:5,best:5}
+        const okInput={lane:notes[j].lane,count:1,at}
+        const ok=strike(state,okInput)
+        assert.deepEqual([ok.next,ok.miss,ok.good,ok.chain,ok.best,ok.score],[j+1,1,1,1,5,55])
+        assert.equal(lanternGameV1.step(state,okInput).next,j,'v1 preserves legacy miss-only behavior')
+        const wrongLane=strike(state,{lane:1-notes[j].lane,count:1,at})
+        assert.deepEqual([wrongLane.next,wrongLane.miss,wrongLane.faults,wrongLane.score],[j,1,1,0])
+        const dup=strike(state,{lane:notes[j].lane,count:2,at})
+        assert.deepEqual([dup.next,dup.miss,dup.faults,dup.score],[j,1,1,0])
+      }
+    }
+  }
+})
+
+test('ORA-LANTERNS-DIFF-PBT • 200 seeded runs match v1 and v2 identically except on adjacent miss+tap ticks',()=>{
+  const rand=rng(0x1a47e245)
+  let divergences=0
+  for(let trial=0;trial<200;trial++){
+    const mode=trial%2?'rush':'drift'
+    const seed=(trial>>1)&1
+    const notes=chart(mode,seed),w=windowTicks(mode)
+    let v1=init(mode,seed),v2=init(mode,seed)
+    while(!finished(v2)){
+      const tick=v2.tick+1
+      const nextNote=notes[v2.next]
+      let input={}
+      if(nextNote&&rand()<0.25){
+        input={at:tick,lane:rand()<0.85?nextNote.lane:1-nextNote.lane,count:rand()<0.95?1:2}
+      }
+      const n1=lanternGameV1.step(v1,input)
+      const n2=lanternGame.step(v2,input)
+      const coincided=notes[v2.next]&&tick-notes[v2.next].at>w&&notes[v2.next+1]&&notes[v2.next+1].at-tick<=w
+      if(coincided&&input.at===tick){
+        divergences++
+        assert.equal(n1.next,v2.next+1)
+        v1=n2
+      } else {
+        assert.deepEqual(n2,n1)
+        v1=n1
+      }
+      v2=n2
+    }
+  }
+  assert.ok(divergences>0,'PBT should exercise adjacent miss+tap divergence ticks')
+})
+
+import {lanterns} from './lanterns.mjs'
+
+test('ORA-LANTERNS-RAF • idle boot pauses 60 Hz RAF, play starts RAF, pause stops it and resume wakes it',t=>{
+  const oldDoc=Object.getOwnPropertyDescriptor(globalThis,'document')
+  const oldWin=Object.getOwnPropertyDescriptor(globalThis,'window')
+  const oldMM=Object.getOwnPropertyDescriptor(globalThis,'matchMedia')
+  const oldRAF=Object.getOwnPropertyDescriptor(globalThis,'requestAnimationFrame')
+  const oldCAF=Object.getOwnPropertyDescriptor(globalThis,'cancelAnimationFrame')
+  const makeEl=()=>{
+    const el={style:{},textContent:'',hidden:false,children:[],className:'',innerHTML:'',
+      append(...a){this.children.push(...a)},focus(){},getBoundingClientRect:()=>({left:0,top:0,width:480,height:480}),
+      getContext:()=>new Proxy({createLinearGradient:()=>({addColorStop(){}}),createRadialGradient:()=>({addColorStop(){}})},{get:(o,k)=>o[k]??(()=>{})})}
+    return el
+  }
+  const slots={}
+  const root=makeEl()
+  const startBtn={dataset:{start:'drift'},hidden:false}
+  root.querySelector=s=>slots[s]??=(s==='.pair'?{hidden:false,children:[]}:makeEl())
+  root.querySelectorAll=s=>s==='[data-start]'?[startBtn]:[]
+  const rafQueue=[]
+  let nextId=1,closeFn
+  Object.defineProperty(globalThis,'document',{value:{hidden:false,createElement:()=>slots.__rootUsed?makeEl():(slots.__rootUsed=1,root),addEventListener(){},removeEventListener(){}},configurable:true})
+  Object.defineProperty(globalThis,'window',{value:{addEventListener(){},removeEventListener(){}},configurable:true})
+  Object.defineProperty(globalThis,'matchMedia',{value:()=>({matches:true}),configurable:true})
+  Object.defineProperty(globalThis,'requestAnimationFrame',{value:fn=>{rafQueue.push(fn);return nextId++},configurable:true})
+  Object.defineProperty(globalThis,'cancelAnimationFrame',{value(){},configurable:true})
+  t.after(()=>{
+    for(const [k,d] of [['document',oldDoc],['window',oldWin],['matchMedia',oldMM],['requestAnimationFrame',oldRAF],['cancelAnimationFrame',oldCAF]]){
+      if(d)Object.defineProperty(globalThis,k,d);else delete globalThis[k]
+    }
+  })
+  const api={player:{game:''},online:()=>true,local:(_,f)=>f,save(){},panel:()=>makeEl(),onClose:fn=>{closeFn=fn}}
+  lanterns(api,false)
+  assert.equal(rafQueue.length,0,'idle boot schedules zero RAF ticks')
+  startBtn.onclick()
+  assert.equal(rafQueue.length,1,'playing schedules RAF')
+  // Pause via pause button stops rescheduling on next frame.
+  slots['[data-pause]'].onclick()
+  rafQueue.shift()(performance.now())
+  assert.equal(rafQueue.length,0,'paused stops RAF')
+  // Resume wakes RAF immediately.
+  slots['[data-pause]'].onclick()
+  assert.equal(rafQueue.length,1,'resume restarts RAF')
+  closeFn?.()
+})

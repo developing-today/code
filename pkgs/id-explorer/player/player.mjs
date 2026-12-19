@@ -40,6 +40,9 @@ const $ = id => document.getElementById(id);
 // repository-built files shipped in the player, with no user content.
 const edition = typeof MIDWAY_EDITION === "undefined" ? null : MIDWAY_EDITION;
 const queryId = new URL(location.href).searchParams.get("app");
+if (new URL(location.href).searchParams.get("embed") === "cabinet" && typeof document !== "undefined") {
+  document.body.dataset.embed = "cabinet";
+}
 const cabinet = edition && location.pathname === "/try/player/" && /^https?:$/.test(location.protocol);
 const selected = location.hash.slice(1) || (cabinet ? queryId : "");
 const aliases = new Map([["chat","irc"],["forums","phpbb"],["vault","obsidian"]]);

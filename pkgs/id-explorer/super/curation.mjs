@@ -1,6 +1,8 @@
 // The authority sends only a bounded list of IDs. Labels, routes and featured
 // flags always come from the local Launchpad catalog, never from a room pose.
 export const lineupKey='arcadeLineup'
+// Operational limits: maxRows=512, horizon=2048 (counts all event kinds, so
+// bursts of chat/edits can narrow the pose window), perVisitor=4, shortlist=48, 24 slots.
 const maxRows=512, horizon=2048, shortlist=48, perVisitor=4
 const valid=id=>typeof id==='string' && /^[a-z0-9][a-z0-9_-]{0,99}$/.test(id) &&
   !['super','constructor','prototype'].includes(id)
@@ -80,19 +82,25 @@ export function selectGames(catalog,order,featured=[]) {
 
 // Call at boot and on the existing pose cadence. World watches are scoped to
 // modal panels, whereas cabinet selection must survive every panel close.
+const sameOrder=(a,b)=>{
+  if(Object.is(a,b)) return true
+  if(!Array.isArray(a)||!Array.isArray(b)||a.length!==b.length) return false
+  for(let i=0;i<a.length;i++) if(!Object.is(a[i],b[i])) return false
+  return true
+}
 export function arcadeRefresh(api,featured) {
   const cabinets=api.objects.filter(o=>o.kind==='cabinet')
   let last,initialized=false
   return ()=>{
     const order=api.read(lineupKey,null)
-    if(initialized&&order===last) return false
+    if(initialized&&sameOrder(order,last)) return false
     const games=selectGames(api.catalog,order,featured)
     if(!games.length) return false
     for(const o of cabinets) {
       o.game=games[o.slot%games.length]
       o.label=api.skin?.labels?.cabinet||o.game.title
     }
-    last=order
+    last=Array.isArray(order)?[...order]:order
     initialized=true
     return true
   }

@@ -118,9 +118,13 @@ export class PairRelayRoom {
       this.drop(peer, 1000, "Peer left");
     }
     if (!this.members.size) {
-      clearTimeout(this.timer);
-      this.timer = null;
-      this.onEmpty();
+      if (this.timer) {
+        clearTimeout(this.timer);
+        this.timer = null;
+      }
+      const done = this.onEmpty;
+      this.onEmpty = null;
+      if (typeof done === "function") done();
     }
   }
 

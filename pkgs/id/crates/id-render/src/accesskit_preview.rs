@@ -31,6 +31,10 @@ fn collect(source: &A11yNode, nodes: &mut Vec<(NodeId, Node)>) -> NodeId {
         "link" => Role::Link,
         "list" => Role::List,
         "item" => Role::ListItem,
+        "table" => Role::Table,
+        "row" => Role::Row,
+        "cell" if source.role == "columnheader" => Role::ColumnHeader,
+        "cell" => Role::Cell,
         "text" => Role::Label,
         _ => Role::Group,
     };

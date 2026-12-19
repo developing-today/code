@@ -202,6 +202,41 @@ export function movement(p, api = {}) {
   }
   return { step, jump, sit, stand, seat: () => seated, rngSeed: () => rngSeed, simTimeSec: () => simTimeSec }
 }
+export function createTapWalk(p){
+  let target=null,stuckTime=0,lastX=p.x,lastY=p.y
+  function cancel(){target=null;stuckTime=0}
+  function set(pos,object=null,onArrive=null){
+    if(!pos||!Number.isFinite(pos.x)||!Number.isFinite(pos.y)){cancel();return false}
+    target={x:pos.x,y:pos.y,object,onArrive}
+    stuckTime=0;lastX=p.x;lastY=p.y
+    return true
+  }
+  function steer(dt,manual){
+    if(!target)return manual
+    if(Math.abs(manual.x)>.05||Math.abs(manual.y)>.05){cancel();return manual}
+    const arrived=target.object
+      ? gap(p,target.object)<76
+      : Math.hypot(target.x-p.x,target.y-p.y)<=14
+    if(arrived){
+      const done=target
+      cancel()
+      done.onArrive?.(done.object)
+      return {x:0,y:0,fast:false}
+    }
+    const dx=target.x-p.x,dy=target.y-p.y,dist=Math.hypot(dx,dy)
+    return {x:dx/dist,y:dy/dist,fast:false}
+  }
+  function afterStep(dt,moved){
+    if(!target)return
+    const delta=Math.hypot(p.x-lastX,p.y-lastY)
+    lastX=p.x;lastY=p.y
+    if(!moved||delta<.25){
+      stuckTime+=dt
+      if(stuckTime>=.14)cancel()
+    }else stuckTime=0
+  }
+  return {set,cancel,steer,afterStep,target:()=>target}
+}
 export function catalog(listings){
   const first='rally driftline aurora-reach sky-courier asteroids comet-rally cave-copter bricks brass-darts artillery-wind checkers chess backgammon bridge battleship crank-castle burrow-bell dockyard-dash domino-topple falling-sand-lab garden freecell connect-four ant-colony-sim'.split(' ')
   const items=new Map([['rally',{id:'rally',title:'Rally'}]])

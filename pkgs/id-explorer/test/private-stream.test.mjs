@@ -56,18 +56,45 @@ async function until(condition, label) {
   assert.fail("Timeout waiting for " + label);
 }
 
-test("private stream admission requires GET, WebSocket upgrade, same origin, and valid session cookie", () => {
-  const store = { idFromName: (n) => n, get: (id) => ({ fetch: (url, init) => ({ id, url, init }) }) };
+test("private stream admission requires GET, WebSocket upgrade, same origin, and valid session cookie", async () => {
+  const actorId = "u-" + "1".repeat(64);
+  let profileReply = () => Response.json({ id: actorId });
+  const calls = [];
+  const store = {
+    idFromName: (n) => n,
+    get: (id) => ({
+      fetch: async (urlOrReq, init) => {
+        const reqUrl = typeof urlOrReq === "string" ? urlOrReq : urlOrReq.url;
+        calls.push({ id, url: reqUrl, init });
+        if (id === "catalog" && reqUrl.endsWith("/try/player/profile")) {
+          return profileReply();
+        }
+        return { id, url: reqUrl, init };
+      },
+    }),
+  };
   const base = origin + privateStreamPath;
   const goodHeaders = { Origin: origin, Upgrade: "websocket", Cookie: "__Host-launchpad=" + "a".repeat(64) };
-  assert.equal(routePrivateStream(new Request(base, { method: "POST", headers: goodHeaders }), store).status, 405);
-  assert.equal(routePrivateStream(new Request(base, { headers: { Origin: origin, Cookie: goodHeaders.Cookie } }), store).status, 426);
-  assert.equal(routePrivateStream(new Request(base, { headers: { ...goodHeaders, Origin: "https://other.test" } }), store).status, 403);
-  assert.equal(routePrivateStream(new Request(base + "?x=1", { headers: goodHeaders }), store).status, 400);
-  assert.equal(routePrivateStream(new Request(base, { headers: { Origin: origin, Upgrade: "websocket" } }), store).status, 401);
-  const forwarded = routePrivateStream(new Request(base, { headers: { ...goodHeaders, Authorization: "Bearer secret" } }), store);
-  assert.equal(forwarded.id, "catalog");
+  assert.equal((await routePrivateStream(new Request(base, { method: "POST", headers: goodHeaders }), store)).status, 405);
+  assert.equal((await routePrivateStream(new Request(base, { headers: { Origin: origin, Cookie: goodHeaders.Cookie } }), store)).status, 426);
+  assert.equal((await routePrivateStream(new Request(base, { headers: { ...goodHeaders, Origin: "https://other.test" } }), store)).status, 403);
+  assert.equal((await routePrivateStream(new Request(base + "?x=1", { headers: goodHeaders }), store)).status, 400);
+  assert.equal((await routePrivateStream(new Request(base, { headers: { Origin: origin, Upgrade: "websocket" } }), store)).status, 401);
+  assert.equal(calls.length, 0);
+
+  // Guest/null profile must be refused before reaching any actor shard.
+  profileReply = () => Response.json({ id: null });
+  assert.equal((await routePrivateStream(new Request(base, { headers: goodHeaders }), store)).status, 401);
+  assert.ok(!calls.some((c) => c.id.startsWith("private-stream:v1:")));
+
+  // Authenticated actor is forwarded to its dedicated shard with cookies/Authorization stripped.
+  calls.length = 0;
+  profileReply = () => Response.json({ id: actorId });
+  const forwarded = await routePrivateStream(new Request(base, { headers: { ...goodHeaders, Authorization: "Bearer secret" } }), store);
+  assert.equal(forwarded.id, "private-stream:v1:" + actorId);
   assert.equal(forwarded.init.headers.Authorization, undefined);
+  assert.equal(forwarded.init.headers.Cookie, undefined);
+  assert.equal(forwarded.init.headers["X-Private-Actor"], actorId);
 });
 
 test("pair relay validates room codes, admits two seats, relays frames, and rejects a third", async (t) => {
@@ -187,6 +214,31 @@ test("private stream delivers live DM, circle, and page updates to affected sess
     steps: [{ stepType: "replace", from: 1, to: 1, slice: { content: [{ type: "text", text: "Hello" }] } }],
   });
   await until(() => sAlice.msgs.some((m) => m.type === "page" && m.page === page.id && m.op === "sync"), "alice page sync notice");
+
+  // External edge requests must never reach internal private-stream endpoints.
+  const directInternal = await mf.dispatchFetch(origin + "/internal/private-stream/notify", {
+    method: "POST",
+    headers: { Origin: origin, "Content-Type": "application/json", "X-Private-Actor": alice.actor },
+    body: JSON.stringify({ type: "spoof" }),
+  });
+  assert.notEqual(directInternal.status, 204);
+
+  // Per-actor shard caps at 16 concurrent sockets without affecting other actors.
+  const extraSockets = [sAlice.ws];
+  t.after(() => { for (const ws of extraSockets) { try { ws.close(); } catch {} } });
+  for (let i = 1; i < 16; i++) {
+    const s = await openStream(alice.cookie);
+    extraSockets.push(s.ws);
+  }
+  const seventeenth = await mf.dispatchFetch(origin + privateStreamPath, {
+    headers: { Origin: origin, Upgrade: "websocket", Cookie: alice.cookie },
+  });
+  assert.equal(seventeenth.status, 429);
+
+  // Bob's separate per-actor shard remains unaffected and can still open tabs.
+  const bobSecond = await openStream(bob.cookie);
+  extraSockets.push(bobSecond.ws);
+  assert.equal(bobSecond.msgs[0].actor, bob.actor);
 });
 
 test("public worker sets SW/manifest/asset headers, store CSP directives, and palette script", async (t) => {

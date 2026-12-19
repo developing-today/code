@@ -254,6 +254,8 @@ fn lower_element(
             attributes.push(("aria-label".to_string(), label.to_string()));
         }
         vocabulary::preference_role(variant).unwrap_or(base_role)
+    } else if el.name == "cell" {
+        vocabulary::cell_role(variant).unwrap_or(base_role)
     } else {
         base_role
     };
