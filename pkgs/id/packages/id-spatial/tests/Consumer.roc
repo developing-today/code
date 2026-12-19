@@ -1,0 +1,43 @@
+import spatial.GridLine
+
+Consumer := {}.{}
+
+cell : U64, U64 -> GridLine.Cell
+cell = |x, y| { x, y }
+
+coords : List(GridLine.Cell) -> List((U64, U64))
+coords = |cells| List.map(cells, |p| (p.x, p.y))
+
+bounds = { columns: 5, rows: 5 }
+
+expect match (
+    GridLine.trace(bounds, cell(0, 0), cell(2, 1), 3),
+    GridLine.trace(bounds, cell(2, 1), cell(0, 0), 3),
+    GridLine.trace(bounds, cell(3, 4), cell(3, 4), 1),
+) {
+    (Ok(fwd), Ok(back), Ok(one)) =>
+        coords(fwd) == [(0, 0), (1, 1), (2, 1)] and coords(back) == [(2, 1), (1, 1), (0, 0)] and coords(one) == [(3, 4)]
+    _ => Bool.False
+}
+
+expect match (
+    GridLine.trace(bounds, cell(0, 0), cell(2, 1), 2),
+    GridLine.trace(bounds, cell(0, 0), cell(0, 0), 0),
+    GridLine.trace(bounds, cell(5, 0), cell(0, 0), 99),
+    GridLine.trace({ columns: 4097, rows: 1 }, cell(0, 0), cell(0, 0), 99),
+    GridLine.trace({ columns: 4096, rows: 1 }, cell(0, 0), cell(4095, 0), 4096),
+) {
+    (Err(GridLine.Failure.OverCellBudget), Err(GridLine.Failure.OverCellBudget), Err(GridLine.Failure.Outside),
+        Err(GridLine.Failure.InvalidBounds), Ok(full)) => List.len(full) == 4096
+    _ => Bool.False
+}
+
+expect {
+    tiles = List.map_with_index(List.repeat(0.U64, 25), |_, i| cell(i % 5, i / 5))
+    List.all(tiles, |a| List.all(tiles, |b|
+        match (GridLine.trace(bounds, a, b, 5), GridLine.trace(bounds, b, a, 5)) {
+            (Ok(fwd), Ok(back)) => coords(fwd) == List.reverse(coords(back))
+            _ => Bool.False
+        }
+    ))
+}
