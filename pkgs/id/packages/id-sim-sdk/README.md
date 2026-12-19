@@ -21,3 +21,5 @@ Use `ComponentWorld.put_rows` for a bounded atomic edit of one component column.
 Use `get_wrapped_signed` or `wrapped_window_signed` if world or camera origins can go below zero. Each axis wraps independently and the viewport keeps the same caller-provided cell budget.
 
 Use `Kinematics.box_enclosure` for a dirty region or a coarse box containing two placements. It preserves exact endpoints and refuses inverted inputs; the enclosed region is not a collision verdict.
+
+For a non-wrapping viewport with a signed origin, DenseGrid.clipped_window_signed returns the visible cells and the number of columns and rows skipped from the requested origin. Its budget counts only copied cells; use wrapped_window_signed when edges should wrap instead.

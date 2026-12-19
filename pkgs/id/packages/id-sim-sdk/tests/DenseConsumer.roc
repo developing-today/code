@@ -331,3 +331,33 @@ clipped_paste_fixture = |board, patch| match (
     _ => Bool.False
 }
 expect clipped_paste_fixture(copy_fixture, clipped_patch)
+
+expect {
+    match DenseGrid.clipped_window_signed(copy_fixture, -1, -1, 3, 3, 4) {
+        Ok(view) => view.skip_columns == 1 and view.skip_rows == 1
+            and DenseGrid.dimensions(view.grid) == { columns: 2, rows: 2 }
+            and DenseGrid.values(view.grid) == [0, 1, 4, 5]
+            and DenseGrid.values(copy_fixture) == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+        Err(_) => Bool.False
+    }
+}
+
+expect {
+    match DenseGrid.clipped_window_signed(copy_fixture, -9223372036854775808, 2, 9223372036854775809, 18446744073709551615, 1) {
+        Ok(view) => view.skip_columns == 9223372036854775808 and view.skip_rows == 0
+            and DenseGrid.values(view.grid) == [8]
+        Err(_) => Bool.False
+    }
+}
+
+expect {
+    match (
+        DenseGrid.clipped_window_signed(copy_fixture, -1, -1, 3, 3, 3),
+        DenseGrid.clipped_window_signed(copy_fixture, -9223372036854775808, 0, 9223372036854775808, 1, 1),
+        DenseGrid.clipped_window_signed(copy_fixture, 9223372036854775807, 0, 1, 1, 1),
+        DenseGrid.clipped_window_signed(copy_fixture, 0, 0, 0, 1, 1),
+    ) {
+        (Err(OverCellBudget), Err(Outside), Err(Outside), Err(Empty)) => Bool.True
+        _ => Bool.False
+    }
+}
