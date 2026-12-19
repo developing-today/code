@@ -5,6 +5,7 @@ import { Catalog } from "./catalog.mjs";
 const MiB = 1048576;
 export const MAX_PACKAGE = 64 * MiB;
 const TTL = 30 * 60_000;
+const READY_TTL = 2 * 60_000;
 const objectKey = token => "launchpad/v1/" + token;
 const active = new Set();
 
@@ -72,7 +73,7 @@ export function reserve(catalog, actor, command, now = Date.now()) {
   const upload = crypto.randomUUID();
   catalog.rows(`INSERT INTO package_objects(token, actor, namespace, name, size, phase, expires, metadata)
     VALUES (?, ?, ?, ?, ?, 'ready', ?, ?)`,
-    upload, actor.id, namespace, name, size, now + TTL, JSON.stringify(command));
+    upload, actor.id, namespace, name, size, now + READY_TTL, JSON.stringify(command));
   return { upload };
 }
 
