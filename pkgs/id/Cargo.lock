@@ -5691,6 +5691,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "id-pcap"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "id-core",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "id-pg"
 version = "0.1.0"
 dependencies = [
