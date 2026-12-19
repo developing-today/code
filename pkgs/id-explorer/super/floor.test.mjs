@@ -23,7 +23,9 @@ test('Oracle • floor drawing, first room, unobstructed east sight line, three 
   const clear=(x,y)=>objects.every(o=>!o.solid || Math.abs(o.x-x)>=o.w/2+11 || Math.abs(o.y-y)>=o.h/2+11)
   for(let x=-330;x<440;x++)assert.ok(clear(x,1310))
   for(let y=220;y<=1310;y++)assert.ok(clear(0,y))
-  for(let y=1740;y<=2780;y++)assert.ok(clear(-710,y))
+  for(let y=1740;y<=2600;y++)assert.ok(clear(-710,y))
+  assert.ok(!clear(-710,2640),'Reception-to-Atrium wall at y=2640 must be solid')
+  for(let y=2400;y<=2900;y++)assert.ok(clear(900,y))
   assert.equal(all('net').length,pitches.length*2)
   assert.equal(all('gate').length,6)
   const cabinets=all('cabinet')
@@ -208,11 +210,8 @@ test('Oracle • Backroom fridge sits on South wall immediately west of sink wit
   assert.ok(gRects.some(r=>r.w===3&&r.h===vGate.h))
 })
 
-test('Oracle • Backroom CRT layout matches backroom.mjs (outlet/cord left, two stacked slot pairs, trash right clear of east wall) and setPalette resets cleanly',()=>{
+test('Oracle • Backroom CRT layout has outlet on north wall, cord/plug left, trash LEFT of desk, and setPalette resets cleanly',()=>{
   const crt=all('crt')[0]
-  const eastWall=all('wall').filter(w=>w.h>w.w&&w.x>crt.x&&w.y-w.h/2<crt.y&&w.y+w.h/2>crt.y).sort((a,b)=>a.x-b.x)[0]
-  assert.ok(eastWall,'expected east wall east of CRT')
-  const eastWallLeft=eastWall.x-eastWall.w/2
   const deskLeft=crt.x-crt.w/2
   const rects=[],ovals=[],polyPts=[]
   let inPoly=false
@@ -227,9 +226,10 @@ test('Oracle • Backroom CRT layout matches backroom.mjs (outlet/cord left, two
   },{get:(o,k)=>o[k]??(()=>{})})
   const hotel=model()
   hotel.paint(ctx,crt)
-  // Outlet faceplate sits strictly LEFT of desk with two stacked vertical slot pairs (4 ink rects).
+  // Outlet faceplate sits strictly LEFT of desk anchored onto the north Backroom wall face (y=716..790).
   const plate=rects.find(r=>r.fill==='#fff0c4'&&r.w>=12&&r.h>=20&&r.x+r.w<deskLeft)
   assert.ok(plate,'expected ivory outlet faceplate strictly west of CRT desk')
+  assert.ok(plate.y>=716&&plate.y+plate.h<=790,'CRT outlet faceplate must sit on the actual north wall (y=716..790)')
   const slots=rects.filter(r=>r.fill==='#120f23'&&r.h>r.w&&r.x>=plate.x&&r.x+r.w<=plate.x+plate.w&&r.y>=plate.y&&r.y+r.h<=plate.y+plate.h)
   assert.equal(slots.length,4,'expected two stacked vertical grounded slot pairs')
   const distinctYs=[...new Set(slots.map(s=>s.y))].sort((a,b)=>a-b)
@@ -238,14 +238,14 @@ test('Oracle • Backroom CRT layout matches backroom.mjs (outlet/cord left, two
   const plug=rects.find(r=>r.fill==='#252237'&&r.x+r.w<deskLeft&&r.w>=8&&r.h>=8)
   assert.ok(plug,'expected dark unplugged plug on left side')
   assert.ok(plug.y>plate.y+plate.h+10,'unplugged plug must sit visibly separated below outlet faceplate')
-  // Tapered steel wastebasket sits strictly RIGHT of desk and strictly west of east wall left face x=830.
-  const deskRight=crt.x+crt.w/2
-  const rim=ovals.find(o=>o.fill==='#3a3647'&&o.lx>0)
-  assert.ok(rim,'expected wastebasket rim oval on right side')
-  assert.ok(rim.x-rim.rx>deskRight,'wastebasket must sit east of CRT desk')
-  assert.ok(rim.x+rim.rx<eastWallLeft,'wastebasket must stay strictly west of east Backroom wall x='+eastWallLeft)
+  // Tapered steel wastebasket sits strictly LEFT of desk, clear of dangling plug/cord.
+  const rim=ovals.find(o=>o.fill==='#3a3647'&&o.lx<0)
+  assert.ok(rim,'expected wastebasket rim oval on left side of CRT desk')
+  assert.ok(rim.x+rim.rx<deskLeft,'wastebasket must sit strictly west of CRT desk')
   assert.equal(polyPts.length,4,'expected 4-vertex tapered wastebasket cylinder')
-  assert.ok(polyPts.every(pt=>pt.x>deskRight&&pt.x<eastWallLeft),'all wastebasket vertices must clear desk and east wall')
+  assert.ok(polyPts.every(pt=>pt.x<deskLeft),'all wastebasket vertices must sit left of CRT desk')
+  const maxBasketX=Math.max(...polyPts.map(pt=>pt.x))
+  assert.ok(maxBasketX<plug.x-4,'wastebasket must clear the dangling plug')
   const topWidth=Math.abs(polyPts[1].lx-polyPts[0].lx)
   const botWidth=Math.abs(polyPts[2].lx-polyPts[3].lx)
   assert.ok(topWidth>botWidth,'wastebasket must taper narrower toward base')
@@ -286,5 +286,75 @@ test('Oracle • Backroom CRT layout matches backroom.mjs (outlet/cord left, two
   hotel.paint(bCtx,bar)
   assert.ok(!barFills.includes(undefined),'setPalette({wood:undefined}) must not leak undefined fillStyle')
   assert.ok(barFills.includes('#783c3c'),'setPalette({wood:undefined}) must preserve base.wood')
+})
+
+test('oracle: fireplaces flush to solid walls, NW/NE wall molding trimmed, Reception wall closed, chess-pool spaced, chair facings rendered, and breakroom shutter separated',()=>{
+  const walls=all('wall').filter(w=>w.solid)
+  const fires=all('fire')
+  assert.equal(fires.length,4)
+  for(const f of fires){
+    const fl=f.x-f.w/2,fr=f.x+f.w/2,ft=f.y-f.h/2,fb=f.y+f.h/2
+    const touchesWall=walls.some(w=>{
+      const wl=w.x-w.w/2,wr=w.x+w.w/2,wt=w.y-w.h/2,wb=w.y+w.h/2
+      const overlapX=Math.min(fr,wr)-Math.max(fl,wl)
+      const overlapY=Math.min(fb,wb)-Math.max(ft,wt)
+      const touchesH=overlapX>0&&(Math.abs(ft-wb)<=1||Math.abs(fb-wt)<=1)
+      const touchesV=overlapY>0&&(Math.abs(fl-wr)<=1||Math.abs(fr-wl)<=1)
+      return touchesH||touchesV
+    })
+    assert.ok(touchesWall,`fireplace at (${f.x},${f.y}) must sit flush against a solid wall`)
+  }
+  // Exterior horizontal wall molding/wainscot must stop strictly inside vertical walls (-1450..3062).
+  const nwWall=walls.find(w=>w.w>w.h&&w.y===220&&w.x-w.w/2===-1460)
+  const neWall=walls.find(w=>w.w>w.h&&w.y===220&&w.x+w.w/2===3072)
+  for(const [wallObj,checkEdge] of [[nwWall,'west'],[neWall,'east']]){
+    assert.ok(wallObj)
+    const rects=[]
+    const ctx=new Proxy({save(){},restore(){},fillRect(x,y,w,h){rects.push({x:wallObj.x+x,y:wallObj.y+y,w,h,fill:this.fillStyle})}},{get:(o,k)=>o[k]??(()=>{})})
+    model().paint(ctx,wallObj)
+    const trims=rects.filter(r=>r.fill==='#c26b45'||r.fill==='#783c3c')
+    assert.ok(trims.length>=2)
+    if(checkEdge==='west')assert.ok(trims.every(r=>r.x>=-1450),'NW molding must not extend past west wall inner face')
+    if(checkEdge==='east')assert.ok(trims.every(r=>r.x+r.w<=3062),'NE molding must not extend past east wall inner face')
+  }
+  // Reception-to-Atrium wall at y=2640 is one continuous solid segment from -1460 to 840.
+  const recWalls=walls.filter(w=>w.w>w.h&&w.y===2640)
+  assert.equal(recWalls.length,1)
+  assert.equal(recWalls[0].x-recWalls[0].w/2,-1460)
+  assert.equal(recWalls[0].x+recWalls[0].w/2,840)
+  // Backroom north chess chair has ample walkway clearance south of the pool rail.
+  const pool=all('pool')[0]
+  const northChessChair=all('chair').filter(c=>c.activity==='chess').sort((a,b)=>a.y-b.y)[0]
+  assert.ok(northChessChair.y-northChessChair.h/2-(pool.y+pool.h/2)>=100,'north chess chair must clear pool rail')
+  // Every chair declares an explicit facing in n/s/e/w and renders backrest on opposite edge.
+  const chairs=all('chair')
+  const validFacings=new Set(['n','s','e','w'])
+  assert.ok(chairs.every(c=>validFacings.has(c.facing)),'every chair must have explicit facing n/s/e/w')
+  for(const f of ['n','s','e','w'])assert.ok(chairs.some(c=>c.facing===f),'expected chair facing '+f)
+  const backrestRim='#fff0c4' // metal tone rim
+  const paintChair=facing=>{
+    const rects=[]
+    const ctx=new Proxy({save(){},restore(){},fillRect(x,y,w,h){rects.push({x,y,w,h,fill:this.fillStyle})}},{get:(o,k)=>o[k]??(()=>{})})
+    model().paint(ctx,{kind:'chair',tone:'metal',facing,x:0,y:0,w:46,h:38})
+    return rects.find(r=>r.fill===backrestRim&&r.h===3)
+  }
+  const backN=paintChair('n'),backS=paintChair('s'),backE=paintChair('e'),backW=paintChair('w')
+  assert.ok(backN.y>backS.y,'north-facing backrest sits on south edge')
+  assert.ok(backE.x<backW.x,'east-facing backrest sits on west edge')
+  assert.ok(backE.w<20&&backW.w<20&&backN.w>30&&backS.w>30,'e/w backrests are narrow vertical slabs, n/s are wide horizontal slabs')
+  // Backroom-Arcade door uses independent 'breakroom' key from main 'arcade' shutter.
+  const state={}
+  const m=model(state)
+  const brDoor=m.objects.find(o=>o.kind==='shutter'&&o.x===-72&&o.y===1310)
+  const mainGate=m.objects.find(o=>o.kind==='shutter'&&o.x===-764&&o.y===1840)
+  assert.equal(brDoor.key,'breakroom')
+  assert.equal(mainGate.key,'arcade')
+  state.breakroom=true
+  assert.equal(brDoor.solid,true)
+  assert.equal(mainGate.solid,false)
+  state.breakroom=false
+  state.arcade=true
+  assert.equal(brDoor.solid,false)
+  assert.equal(mainGate.solid,true)
 })
 

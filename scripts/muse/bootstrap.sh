@@ -40,8 +40,8 @@
 set -euo pipefail
 
 # ---- Fleet's independent release pin (non-Fleet pins: pinned-binaries.tsv) ----
-FLEET_URL="${FLEET_URL:-https://github.com/developing-today/code/releases/download/fleet-static-21b528b/fleet-x86_64-linux-musl}"
-FLEET_SHA256="${FLEET_SHA256:-4870e3b563fbfd5f8539c1b1b4c3b397e47ad8e6ca04392615c4deb4cf5ced7f}"
+FLEET_URL="${FLEET_URL:-https://github.com/developing-today/code/releases/download/fleet-static-89c26ff/fleet-x86_64-linux-musl}"
+FLEET_SHA256="${FLEET_SHA256:-e8e9fd6433fcf71f72670c43f3c020a30f3e7fe40df9913ffbdd7cceff4c545a}"
 
 R2_BASE="s3:https://234b866b99ce2b142d7963d8d139cbfa.r2.cloudflarestorage.com/supabase-backups"
 SANDBOX_HOME=/home/hatch # the old sandbox's home; the restored tools hard-code it

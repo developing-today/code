@@ -95,7 +95,15 @@ export function seatedActor(p,objects){
   if(p.emote!=='sit'||p.ride)return p
   const chair=chairAt(p,objects,p.seat)
   if(!chair)return {...p,emote:''}
-  return {...p,x:chair.x,y:chair.y,moving:false,jump:0}
+  const facing=chair.facing||p.seat?.facing
+  return {
+    ...p,
+    x:chair.x,
+    y:chair.y,
+    moving:false,
+    jump:0,
+    ...(facing?{seat:{...(p.seat||{x:chair.x,y:chair.y}),x:chair.x,y:chair.y,facing}}:{}),
+  }
 }
 
 // The cushion top ends at local y=3 and its front face extends to y=17.
@@ -116,6 +124,70 @@ function foldedLegs(c,trim,inkTone){
     box(c,14,8,4,3,ivory)
     box(c,10,12,9,1,slate)
     c.restore()
+  }
+}
+
+function backLegs(c,trim,inkTone){
+  box(c,-10,-9,20,10,inkTone)
+  for(const side of [-1,1]){
+    c.save()
+    c.scale(side,1)
+    box(c,2,-2,8,10,inkTone)
+    box(c,4,0,4,6,slate)
+    box(c,3,6,7,5,inkTone)
+    box(c,4,7,5,2,trim)
+    c.restore()
+  }
+}
+
+function sideLegs(c,trim,inkTone){
+  box(c,-8,-10,19,12,inkTone)
+  box(c,-4,-8,14,8,slate)
+  box(c,4,-3,10,12,inkTone)
+  box(c,6,-1,6,8,slate)
+  box(c,5,-2,6,3,'#998ba8')
+  box(c,5,6,12,7,inkTone)
+  box(c,7,7,7,4,trim)
+  box(c,11,8,4,3,ivory)
+}
+
+function backHead(c,n,primary,trim,outline=ink){
+  const ears=n%4, fur=['#f0a35b','#e79485','#d6ecfc','#cc8a6c','#9ae4c9',primary][(n>>>5)%6]
+  for(const side of [-1,1]) {
+    c.save()
+    c.scale(side,1)
+    if(ears===0) {
+      box(c,4,-47,7,13,outline)
+      box(c,6,-45,3,12,fur)
+    } else if(ears===1) {
+      box(c,4,-42,9,8,outline)
+      box(c,6,-44,5,12,outline)
+      box(c,6,-41,5,7,fur)
+    } else if(ears===2) {
+      box(c,7,-42,5,9,outline)
+      box(c,5,-40,6,8,outline)
+      box(c,7,-39,3,6,fur)
+    } else {
+      box(c,7,-36,8,8,outline)
+      box(c,8,-34,5,4,trim)
+    }
+    c.restore()
+  }
+  box(c,-10,-40,20,19,outline)
+  box(c,-13,-36,26,12,outline)
+  box(c,-7,-42,14,23,outline)
+  box(c,-8,-38,16,15,fur)
+  box(c,-11,-35,22,10,fur)
+  box(c,-6,-40,12,18,fur)
+  box(c,-8,-23,16,2,'#12163544')
+  if(n%3===0) {
+    box(c,-11,-39,23,4,primary)
+    box(c,-7,-43,15,5,primary)
+    box(c,-5,-41,10,2,trim)
+  } else if(n%3===1) {
+    box(c,-1,-46,2,6,outline)
+    box(c,0,-47,6,3,'#89dd99')
+    box(c,-6,-44,5,3,'#60be85')
   }
 }
 
@@ -189,6 +261,9 @@ export function art(api,onReady) {
     const dance=p.emote==='dance'||p.emote==='dance_rave'
     const oneArm=p.emote==='tip_hat'||p.emote==='wave'
     const seat=p.emote==='sit',fall=p.emote==='fall'
+    const seatFacing=seat&&['n','s','e','w'].includes(p.seat?.facing)?p.seat.facing:'s'
+    const seatBack=seat&&seatFacing==='n'
+    const seatSide=seat&&(seatFacing==='e'||seatFacing==='w')
     const jump=seat?0:Math.max(0,p.jump||0),buzz=p.drunk||0
     const beat=pose?.waveSin??Math.sin(ms/124)
     const swing=(dance||p.moving)&&!still?beat:0
@@ -207,8 +282,13 @@ export function art(api,onReady) {
     c.beginPath()
     c.ellipse(0,seat?-7*s:0,(fall?22:seat?18:13)*s,5*s,0,0,Math.PI*2)
     c.fill()
-    c.scale((p.face===-1?-1:1)*s,s)
-    if(seat)foldedLegs(c,trim,inkTone)
+    const faceSign=seatSide?(seatFacing==='w'?-1:1):seatBack?1:(p.face===-1?-1:1)
+    c.scale(faceSign*s,s)
+    if(seat){
+      if(seatBack)backLegs(c,trim,inkTone)
+      else if(seatSide)sideLegs(c,trim,inkTone)
+      else foldedLegs(c,trim,inkTone)
+    }
     c.translate(0,seat?3:p.emote==='sleep'?-8:-Math.round(jump))
     if(fall) {c.translate(-19,-3);c.rotate(Math.PI*.46)}
     else if(!still)c.rotate((pose?.tiltRad??0)+buzz*.19*Math.sin(ms/250))
@@ -223,28 +303,52 @@ export function art(api,onReady) {
     }
     if(!seat)c.translate(0,-bounce)
     // Reversible coat, contrasting cuffs, double-stitched hem, ID pin.
-    box(c,-10,-22,20,16,inkTone)
-    box(c,-8,-21,16,13,primary)
-    box(c,-8,-12,16,4,'#12163566')
-    box(c,-8,-18,16,2,trim)
-    if(n%3===1) box(c,-2,-18,4,9,ivory)
-    else if(n%3===2) {
-      box(c,-6,-17,3,6,slate)
-      box(c,4,-17,3,6,slate)
-      box(c,-6,-13,13,5,slate)
-    } else box(c,1,-16,2,8,inkTone)
-    if(!stitch(c,primary))dot(c,4,-15,ivory)
-    for(const side of [-1,1]) {
+    if(seatSide){
+      box(c,-8,-22,16,16,inkTone)
+      box(c,-6,-21,12,13,primary)
+      box(c,-6,-12,12,4,'#12163566')
+      box(c,-6,-18,12,2,trim)
+    } else {
+      box(c,-10,-22,20,16,inkTone)
+      box(c,-8,-21,16,13,primary)
+      box(c,-8,-12,16,4,'#12163566')
+      box(c,-8,-18,16,2,trim)
+    }
+    if(seatBack){
+      box(c,-1,-19,2,11,'#12163555')
+    } else if(!seatSide){
+      if(n%3===1) box(c,-2,-18,4,9,ivory)
+      else if(n%3===2) {
+        box(c,-6,-17,3,6,slate)
+        box(c,4,-17,3,6,slate)
+        box(c,-6,-13,13,5,slate)
+      } else box(c,1,-16,2,8,inkTone)
+      if(!stitch(c,primary))dot(c,4,-15,ivory)
+    }
+    for(const side of (seatSide?[1]:[-1,1])) {
       c.save()
-      c.translate(side*9,-18)
+      c.translate(seatSide?1:side*9,-18)
       if(seat){
-        // Sleeves relax by the sides and both hands rest on the lap.
-        c.scale(side,1)
-        box(c,-2,-1,8,13,inkTone)
-        box(c,0,1,4,8,primary)
-        box(c,-7,7,12,8,inkTone)
-        box(c,-1,8,4,5,trim)
-        box(c,-5,9,4,4,ivory)
+        if(seatSide){
+          box(c,-3,-1,8,10,inkTone)
+          box(c,-1,1,4,6,primary)
+          box(c,1,6,11,7,inkTone)
+          box(c,2,7,4,5,trim)
+          box(c,6,8,4,4,ivory)
+        } else if(seatBack){
+          c.scale(side,1)
+          box(c,-3,-1,7,12,inkTone)
+          box(c,-1,1,3,8,primary)
+          box(c,-1,8,4,4,trim)
+        } else {
+          // Sleeves relax by the sides and both hands rest on the lap.
+          c.scale(side,1)
+          box(c,-2,-1,8,13,inkTone)
+          box(c,0,1,4,8,primary)
+          box(c,-7,7,12,8,inkTone)
+          box(c,-1,8,4,5,trim)
+          box(c,-5,9,4,4,ivory)
+        }
         c.restore()
         continue
       }
@@ -257,8 +361,9 @@ export function art(api,onReady) {
       box(c,-2,6,4,3,ivory)
       c.restore()
     }
-    c.translate(1,-1)
-    if(head?.complete && head.naturalWidth) {
+    c.translate(seatSide?2:1,-1)
+    if(seatBack) backHead(c,n,primary,trim,inkTone)
+    else if(head?.complete && head.naturalWidth) {
       c.imageSmoothingEnabled=true
       c.drawImage(head,-20,-49,40,40)
     } else fallback(c,n,primary,trim,ms,inkTone)
@@ -276,7 +381,7 @@ export function art(api,onReady) {
       }
       c.restore()
     }
-    if(buzz>.03) {
+    if(!seatBack&&buzz>.03) {
       box(c,-9,-25,5,2,'#ff6e78')
       box(c,5,-25,5,2,'#ff6e78')
       if(buzz>.45) glint(c,14,-40+Math.round(beat*3),'#ffe883')

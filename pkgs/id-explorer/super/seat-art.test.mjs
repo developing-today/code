@@ -9,14 +9,14 @@ import {SuperWorld} from './world.mjs'
 const read=(key,fallback)=>fallback
 const {objects}=floor({read,catalog:[{id:'rally',title:'Rally'}]})
 const center={x:-1130,y:3036},right={x:-1084,y:3036}
-const origin={x:-1130,y:2980}
+const origin={x:-1130,y:3074}
 const chair=objects.find(o=>o.kind==='chair'&&o.x===right.x&&o.y===right.y)
 const point=({x,y})=>({x,y})
 
 test('chair position is visual only, including when choosing a non-nearest cushion',()=>{
   const p={...origin},m=movement(p,{read})
   m.sit(chair)
-  assert.deepEqual(p.seat,right)
+  assert.deepEqual(p.seat,{...right,facing:'s'})
   assert.deepEqual(point(seatedActor(p,objects)),right)
   assert.deepEqual(point(p),origin)
   assert.deepEqual(point(seatedActor({...p,seat:undefined},objects)),center)

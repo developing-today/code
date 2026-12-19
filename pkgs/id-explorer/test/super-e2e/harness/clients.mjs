@@ -72,12 +72,14 @@ export function requireLiveOrMiniflareTarget(config) {
 export function isBlockedLocalRelFile(relFile) {
   const normalized = posix
     .normalize(String(relFile).replaceAll("\\", "/").replace(/\/+/g, "/"))
-    .replace(/^\/+/, "");
+    .replace(/^\/+/, "")
+    .replace(/\/+$/, "");
   const lower = normalized.toLowerCase();
   return (
     lower.endsWith(".test.mjs") ||
     lower === "super/shop-server.mjs" ||
-    lower === "super/places-server.mjs"
+    lower === "super/places-server.mjs" ||
+    lower === "super/world.mjs"
   );
 }
 
@@ -700,13 +702,31 @@ export async function openBrowserSession(target, opts = {}) {
 }
 
 export async function runIdCli(args, opts = {}) {
-  const bin = opts.bin || resolveIdBinary(opts.repoRoot || REPO_ROOT);
+  const effectiveEnv = opts.env ? { ...process.env, ...opts.env } : process.env;
+  let bin;
+  if (opts.bin !== undefined) {
+    if (typeof opts.bin !== "string" || !opts.bin.trim()) {
+      throw new Error("Explicit opts.bin must be a non-empty string");
+    }
+    bin = opts.bin;
+  } else {
+    bin = resolveIdBinary(opts.repoRoot || REPO_ROOT, effectiveEnv);
+  }
+  if (
+    opts.stdin !== undefined &&
+    opts.stdin !== null &&
+    typeof opts.stdin !== "string" &&
+    !(opts.stdin instanceof Uint8Array) &&
+    !Buffer.isBuffer(opts.stdin)
+  ) {
+    throw new TypeError("opts.stdin must be a string, Uint8Array, Buffer, null, or undefined");
+  }
   const timeoutMs = opts.timeoutMs ?? 30_000;
   return new Promise((resolveRun, rejectRun) => {
     const t0 = performance.now();
     const child = spawn(bin, args, {
       cwd: opts.cwd || REPO_ROOT,
-      env: opts.env ? { ...process.env, ...opts.env } : process.env,
+      env: effectiveEnv,
       stdio: ["pipe", "pipe", "pipe"],
     });
     const stdoutChunks = [];
@@ -751,9 +771,16 @@ export async function runIdCli(args, opts = {}) {
       });
     });
 
-    if (opts.stdin !== undefined && opts.stdin !== null) {
-      child.stdin.write(opts.stdin);
+    try {
+      if (opts.stdin !== undefined && opts.stdin !== null) {
+        child.stdin.write(opts.stdin);
+      }
+      child.stdin.end();
+    } catch (err) {
+      killed = true;
+      clearTimeout(timer);
+      child.kill("SIGKILL");
+      rejectRun(err);
     }
-    child.stdin.end();
   });
 }

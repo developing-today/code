@@ -1526,7 +1526,7 @@ test('solid furniture obstacleMap & occluderMap oracle (#28236) • WS pose reje
   const solidTargets=[
     ['desk',-550,2840],
     ['cards',-1130,3120],
-    ['pool',538,1310],
+    ['pool',538,1200],
     ['fridge',446,1788],
     ['sink',552,1796],
     ['crt',730,870],
