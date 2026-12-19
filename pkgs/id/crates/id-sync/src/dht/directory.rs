@@ -1,0 +1,373 @@
+//! Opt-in public service discovery. Mainline supplies candidates only.
+//! Authenticated Iroh answers describe the answering endpoint and nothing else.
+//! This module never reads the ID data store, a world or a contact list.
+
+use std::{
+    collections::BTreeSet,
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use anyhow::{Context, Result, ensure};
+use iroh::{
+    Endpoint, EndpointAddr, RelayConfig, RelayMap, RelayMode, RelayUrl, SecretKey,
+    endpoint::{Builder, Connection},
+    protocol::{AcceptError, ProtocolHandler, RouterBuilder},
+};
+use serde::Serialize;
+#[cfg(feature = "dht")]
+use std::net::SocketAddrV4;
+use tokio::{sync::Semaphore, time::timeout};
+
+/// One bidirectional stream per query. The request is the selector in ASCII.
+/// The reply is the expiry as big-endian Unix seconds, or zero for absent.
+/// No response is valid off the originating authenticated stream.
+pub const ALPN: &[u8] = b"/id/public-services/1";
+const MAX_SELECTOR: usize = 80;
+const TTL: u64 = 60;
+const DEADLINE: Duration = Duration::from_secs(10);
+/// Upper bound on the number of peers probed for one query.
+pub const MAX_PEERS: usize = 32;
+
+/// Validate a public topic before any network activity. No free text, paths,
+/// URLs, contact addresses, arbitrary metadata or wildcard searches.
+pub fn validate(selector: &str) -> Result<()> {
+    let (kind, name) = selector
+        .split_once(':')
+        .context("expected kind:public-name")?;
+    ensure!(
+        matches!(
+            kind,
+            "room" | "server" | "peer" | "presence" | "board" | "replay"
+        ),
+        "unknown public service kind"
+    );
+    ensure!(
+        (1..=64).contains(&name.len())
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_')),
+        "expected a public name of 1–64 lowercase ASCII letters, digits, hyphens or underscores"
+    );
+    Ok(())
+}
+
+fn now() -> Result<u64> {
+    Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())
+}
+
+/// An explicit public allowlist. Restart without the selector to withdraw.
+/// Dropping the publisher stops renewal, while old Mainline entries age out.
+#[derive(Debug)]
+pub struct Directory {
+    services: BTreeSet<String>,
+    slots: Semaphore,
+}
+
+impl Directory {
+    /// Each entry is an independent operator declaration. Never derive these
+    /// from world names or automatically register a private world.
+    pub fn new(services: Vec<String>) -> Result<Self> {
+        ensure!(
+            (1..=32).contains(&services.len()),
+            "expected 1–32 explicit public services"
+        );
+        for service in &services {
+            validate(service)?;
+        }
+        Ok(Self {
+            services: services.into_iter().collect(),
+            slots: Semaphore::new(64),
+        })
+    }
+
+    async fn reply(&self, connection: Connection) -> Result<()> {
+        let (mut send, mut recv) = connection.accept_bi().await?;
+        let request = recv.read_to_end(MAX_SELECTOR).await?;
+        let service = std::str::from_utf8(&request)?;
+        validate(service)?;
+        let expiry = if self.services.contains(service) {
+            now()?.saturating_add(TTL)
+        } else {
+            0
+        };
+        send.write_all(&expiry.to_be_bytes()).await?;
+        send.finish()?;
+        let _ = send.stopped().await;
+        Ok(())
+    }
+
+    /// Keep the returned guard alive with the router.
+    pub async fn attach(
+        self,
+        router: RouterBuilder,
+        key: &SecretKey,
+        dht: bool,
+    ) -> Result<(RouterBuilder, Announcements)> {
+        ensure!(
+            router.endpoint().id() == key.public(),
+            "directory and endpoint keys differ"
+        );
+        #[cfg(feature = "dht")]
+        let announcements = if dht {
+            Some(self.publish(key, &network()?).await?)
+        } else {
+            None
+        };
+        #[cfg(not(feature = "dht"))]
+        {
+            let _ = key;
+            ensure!(!dht, "public DHT services require the dht feature");
+        }
+        tracing::info!(count = self.services.len(), dht, "public directory enabled");
+        Ok((
+            router.accept(ALPN, self),
+            Announcements {
+                #[cfg(feature = "dht")]
+                _publisher: announcements,
+            },
+        ))
+    }
+
+    /// Publish only validated, explicitly opted-in public service selectors.
+    #[cfg(feature = "dht")]
+    pub async fn publish(
+        &self,
+        key: &SecretKey,
+        network: &crate::world_dht::Network,
+    ) -> Result<crate::world_dht::WorldAnnouncer> {
+        let mut publisher = timeout(DEADLINE, network.announcer(key.clone())).await??;
+        let policy = super::DhtPolicy::from_worlds(self.services.iter().cloned());
+        publisher.sync(&policy, &self.services, |s| self.services.contains(s));
+        Ok(publisher)
+    }
+}
+
+impl ProtocolHandler for Directory {
+    async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
+        if let Ok(_slot) = self.slots.try_acquire() {
+            let _ = timeout(DEADLINE, self.reply(connection)).await;
+        }
+        Ok(())
+    }
+}
+
+/// Owns renewal until the serving router exits.
+#[derive(Debug, Default)]
+pub struct Announcements {
+    #[cfg(feature = "dht")]
+    _publisher: Option<crate::world_dht::WorldAnnouncer>,
+}
+
+/// Install a directory only when an operator explicitly requested one.
+/// Enabling address lookup alone does not opt the server into service ads.
+pub async fn install(
+    router: RouterBuilder,
+    key: &SecretKey,
+    dht: bool,
+) -> Result<(RouterBuilder, Announcements)> {
+    let Some(value) = std::env::var_os("ID_PUBLIC_SERVICES") else {
+        return Ok((router, Announcements::default()));
+    };
+    let services = value
+        .to_str()
+        .context("non-UTF8 public services")?
+        .split(',')
+        .map(str::to_owned)
+        .collect();
+    Directory::new(services)?.attach(router, key, dht).await
+}
+
+/// A short-lived hint, authenticated only as a statement by this endpoint.
+/// Never infer ownership, player identity, official status or score validity.
+#[derive(Debug, Serialize)]
+pub struct Hint {
+    /// Iroh identity of the responding endpoint.
+    pub endpoint: String,
+    /// Exact requested public selector.
+    pub service: String,
+    /// Unix seconds after which the hint must be discarded.
+    pub expires_at: u64,
+}
+
+fn check_expiry(expiry: u64, at: u64) -> Result<bool> {
+    if expiry == 0 {
+        return Ok(false);
+    }
+    ensure!(
+        expiry > at && expiry <= at.saturating_add(TTL),
+        "invalid service expiry"
+    );
+    Ok(true)
+}
+
+/// Probe exactly one peer. A silent, stale or unavailable candidate is
+/// never returned. The caller selects the endpoint's transport policy.
+pub async fn probe(endpoint: &Endpoint, peer: EndpointAddr, service: &str) -> Result<Option<Hint>> {
+    validate(service)?;
+    timeout(DEADLINE, async {
+        let expected = peer.id;
+        let connection = id_core::connectivity::connect(endpoint, peer, ALPN).await?;
+        let remote = connection.remote_id();
+        ensure!(remote == expected, "unexpected discovery endpoint");
+        let (mut send, mut recv) = connection.open_bi().await?;
+        send.write_all(service.as_bytes()).await?;
+        send.finish()?;
+        let bytes = recv.read_to_end(8).await?;
+        let expiry = u64::from_be_bytes(bytes.as_slice().try_into()?);
+        Ok(check_expiry(expiry, now()?)?.then(|| Hint {
+            endpoint: remote.to_string(),
+            service: service.to_owned(),
+            expires_at: expiry,
+        }))
+    })
+    .await
+    .context("service probe timed out")?
+}
+
+/// Use just the specified TLS relay, including behind an HTTP tunnel without
+/// UDP address discovery. Reject embedded credentials and query parameters.
+pub fn custom_relay(builder: Builder, relay: &RelayUrl) -> Result<Builder> {
+    ensure!(
+        relay.scheme() == "https"
+            && relay.host_str().is_some()
+            && relay.username().is_empty()
+            && relay.password().is_none()
+            && relay.query().is_none()
+            && relay.fragment().is_none()
+            && relay.path() == "/",
+        "expected a bare HTTPS relay origin"
+    );
+    let map = RelayMap::empty();
+    map.insert(
+        relay.clone(),
+        Arc::new(RelayConfig::new(relay.clone(), None)),
+    );
+    Ok(builder.relay_mode(RelayMode::Custom(map)))
+}
+
+#[cfg(feature = "dht")]
+fn addresses(name: &str) -> Result<Vec<SocketAddrV4>> {
+    match std::env::var(name) {
+        Ok(list) => list
+            .split(',')
+            .map(|addr| addr.parse().context("expected IPv4:port"))
+            .collect(),
+        Err(std::env::VarError::NotPresent) => Ok(Vec::new()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Optional explicit Mainline seed and UDP address-index servers.
+#[cfg(feature = "dht")]
+pub fn network() -> Result<crate::world_dht::Network> {
+    crate::world_dht::Network::new(addresses("ID_DHT_BOOTSTRAP")?, addresses("ID_DHT_INDEX")?)
+}
+
+/// Query without advertising this client's address on Mainline.
+#[cfg(feature = "dht")]
+pub fn read_only_lookup(builder: Builder) -> Builder {
+    builder.address_lookup(iroh_mainline_address_lookup::DhtAddressLookup::builder().no_publish())
+}
+
+/// Resolve a validated topic under a deadline, bounding subsequent dial fanout.
+#[cfg(feature = "dht")]
+pub async fn candidates(service: &str) -> Result<Vec<iroh::EndpointId>> {
+    validate(service)?;
+    let resolver = timeout(DEADLINE, network()?.resolver()).await??;
+    resolver.resolve_bounded(service, DEADLINE, MAX_PEERS).await
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use iroh::{endpoint::presets, protocol::Router};
+    use proptest::prelude::*;
+
+    use super::*;
+
+    proptest! {
+        // Oracle: the sole accepted interval is the next 60 seconds.
+        #[test]
+        fn test_public_directory_expiry(at in 1u64..u64::MAX-300, offset in 0..300u64) {
+            let expiry = at + offset;
+            prop_assert_eq!(check_expiry(expiry, at).ok(), (1..=TTL).contains(&offset).then_some(true));
+            prop_assert_eq!(check_expiry(0, at).ok(), Some(false));
+        }
+
+        // Oracle: invalid namespaces and free text never become public topics.
+        #[test]
+        fn test_public_directory_names(name in "[a-z0-9_-]{1,64}") {
+            for kind in ["server","presence","room","board","replay","peer"] {
+                let valid = format!("{kind}:{name}");
+                prop_assert!(validate(&valid).is_ok());
+                for suffix in [":secret", "/", "?", "@", "\n", " "] {
+                    let invalid = format!("{valid}{suffix}");
+                    prop_assert!(validate(&invalid).is_err());
+                }
+            }
+            let private = format!("private:{name}");
+            prop_assert!(validate(&private).is_err());
+        }
+    }
+
+    async fn local() -> Endpoint {
+        Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .clear_ip_transports()
+            .bind_addr("127.0.0.1:0".parse::<std::net::SocketAddr>().unwrap())
+            .unwrap()
+            .bind()
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn test_public_directory_independent_peers() {
+        // Oracle: only an exact opt-in on the requested endpoint answers.
+        let client = local().await;
+        let first = local().await;
+        let second = local().await;
+        let a = Router::builder(first.clone())
+            .accept(
+                ALPN,
+                Directory::new(vec!["room:arcade".into(), "board:arcade".into()]).unwrap(),
+            )
+            .spawn();
+        let b = Router::builder(second.clone())
+            .accept(
+                ALPN,
+                Directory::new(vec!["room:arcade".into(), "replay:arcade".into()]).unwrap(),
+            )
+            .spawn();
+        for server in [&first, &second] {
+            let hint = probe(&client, server.addr(), "room:arcade")
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(hint.endpoint, server.id().to_string());
+            assert_eq!(hint.service, "room:arcade");
+            assert!(
+                probe(&client, server.addr(), "presence:arcade")
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        assert!(
+            probe(&client, first.addr(), "replay:arcade")
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            probe(&client, second.addr(), "replay:arcade")
+                .await
+                .unwrap()
+                .is_some()
+        );
+        a.shutdown().await.unwrap();
+        b.shutdown().await.unwrap();
+        client.close().await;
+    }
+}

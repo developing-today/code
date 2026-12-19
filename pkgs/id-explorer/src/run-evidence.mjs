@@ -90,16 +90,23 @@ export function runServices(storage, bucket, issuer) {
       const bytes = utf8(JSON.stringify({ ...body, signature }));
       if (bytes.length > limit) throw Error("Public evidence exceeds 4 MiB");
       const id = await digest(bytes);
-      await retain(bucket, id, bytes, "official", key.keyId);
+      const appId = kind === "receipt" ? data.appId : data.header?.appId;
+      const label = { kind };
+      if (/^[a-z0-9_-]{1,100}$/.test(appId ?? "")) label.appId = appId;
+      if (kind === "receipt" && Number.isSafeInteger(data.score) && Number.isSafeInteger(data.receivedAt)) {
+        label.score = String(data.score);
+        label.receivedAt = String(data.receivedAt);
+      }
+      await retain(bucket, id, bytes, "official", key.keyId, label);
       return { id, href: evidencePath + id };
     },
   };
 }
 
-async function retain(bucket, id, bytes, trust, keyId) {
+async function retain(bucket, id, bytes, trust, keyId, label = {}) {
   await bucket.put(prefix + id, bytes, {
     onlyIf: { etagDoesNotMatch: "*" },
-    customMetadata: { trust, keyId },
+    customMetadata: { ...label, trust, keyId },
     httpMetadata: { contentType: "application/octet-stream" },
   });
 }
@@ -161,8 +168,11 @@ export async function evidenceResponse(request, env, actor, admit) {
       const candidate = object.key.slice(prefix.length);
       if (!idPattern.test(candidate)) continue;
       const trust = object.customMetadata?.keyId === key.keyId ? object.customMetadata.trust : "untrusted";
-      if (trust === "official" || include)
-        objects.push({ id: candidate, trust, warning: trust !== "official" });
+      if (trust === "official") {
+        const { kind, appId, score, receivedAt } = object.customMetadata;
+        objects.push({ id: candidate, trust, warning: false, kind, appId,
+          ...(score && receivedAt ? { score: Number(score), receivedAt: Number(receivedAt) } : {}) });
+      } else if (include) objects.push({ id: candidate, trust, warning: true });
     }
     return Response.json({ objects, cursor: page.truncated ? page.cursor : null }, { headers: noStore });
   }

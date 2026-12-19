@@ -279,6 +279,20 @@ async function exercise() {
     assert.equal((await records()).app_result.app_id,id);
     assert.ok(await surface.evaluate(el=>el.scrollWidth <= el.clientWidth+1), id+" horizontal scrolling");
     assert.ok(await page.locator("#keys button").evaluateAll(nodes=>nodes.every(n=>n.offsetHeight>=44)),id);
+    if (id==="window-tax") {
+      const level=page.locator('#keys button[data-key="v"]');
+      assert.equal(await level.count(),1);
+      assert.ok(await level.isVisible() && await level.isEnabled());
+      assert.equal(await level.getAttribute("aria-keyshortcuts"),"v");
+      assert.equal((await records()).difficulty,3); // The loop tapped V once from Normal.
+      await page.tap('#keys [data-key="d"]'); // Moving alone locks Level, even before a mark.
+      assert.ok(await level.isDisabled());
+      await page.keyboard.press("v");
+      assert.equal((await records()).difficulty,3);
+      await page.tap("#restart");
+      await page.waitForSelector('#keys [data-key="v"]:enabled');
+      assert.equal((await records()).difficulty,2);
+    }
     console.log("Midway touch OK",id);
   }
   // Exercise each new table with the real touch controls. First keep all
