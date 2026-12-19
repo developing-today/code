@@ -18,16 +18,24 @@ This is a target specification. The delivery record is [#28052](https://github.c
 
 ### Run lifecycle
 
-| Event | Durable fact | Meaning |
-| --- | --- | --- |
-| Start | Manifest hash, seed, initial state, policy, actor and random run ID | Host can begin observing now |
-| Input or effect | Sequence, tick, order, stream, request or matching completion | Playback can compare causal order |
-| Finish | Terminal guest state, transcript hash, cohort and elapsed simulation ticks | A claimed result until verified |
-| Validate | Recomputed score, immutable run and validator references, host and time | A verdict for this exact replay |
-| Publish | Consented public evidence and issuer receipt | Eligible for the issuer's named board |
-| Recheck | Local verdict and chosen validator ID | Does not overwrite the issuer's result |
+| Event           | Durable fact                                                               | Meaning                                |
+| --------------- | -------------------------------------------------------------------------- | -------------------------------------- |
+| Start           | Manifest hash, seed, initial state, policy, actor and random run ID        | Host can begin observing now           |
+| Input or effect | Sequence, tick, order, stream, request or matching completion              | Playback can compare causal order      |
+| Finish          | Terminal guest state, transcript hash, cohort and elapsed simulation ticks | A claimed result until verified        |
+| Validate        | Recomputed score, immutable run and validator references, host and time    | A verdict for this exact replay        |
+| Publish         | Consented public evidence and issuer receipt                               | Eligible for the issuer's named board  |
+| Recheck         | Local verdict and chosen validator ID                                      | Does not overwrite the issuer's result |
 
 Do not confer a live badge for connectivity alone. A trusted host has to observe the relevant sequence and independently validate the run. A future validator can disagree with a retained verdict. Keep both verdicts with their own code IDs. Only explicitly equivalent rule sets may share a competition.
+
+### Hosting a score issuer
+
+Set `vars.RUN_ISSUER_ORIGIN` in `wrangler.launchpad.jsonc` to the canonical HTTPS origin of your deployment, for example `https://games.example.org`. Include a non-default port if needed. Omit credentials, path, trailing slash, query and fragment. For local tests, HTTP works on `localhost`, `127.0.0.1` and `[::1]`.
+
+Check `/.well-known/id-run-keys.json` on that origin. Its `issuer` must match the site origin exactly. Missing or invalid configuration and other host aliases get no signing or key service. The catalog keeps a separate signing key for each origin and retains the original production key. Moving a deployment to another origin starts a distinct issuer. Prior signatures remain attributable to their original host.
+
+The browser loads keys only from the current origin, refuses redirects and requires both the signed issuer and the key registry to match that origin. A remote host can attest to its own scores. Its receipts grant no standing on another server.
 
 ### Public object transport
 
@@ -36,7 +44,7 @@ Use lowercase 64-digit SHA-256 identifiers. A release manifest at `/try/validato
 Graph deposits use `/try/replay-objects/v1/<id>`. Hash the complete canonical UTF-8 JSON envelope, including the signature. Preserve field order as shown. No whitespace, unrecognized fields or duplicate keys. The signature covers the identical serialization without the final signature field. The payload is standard padded Base64.
 
 ```json
-{"schema":"id.replay.public/v1","namespace":"public/replays","kind":"run","previous":null,"issuer":null,"payload":"e30=","signature":null}
+{ "schema": "id.replay.public/v1", "namespace": "public/replays", "kind": "run", "previous": null, "issuer": null, "payload": "e30=", "signature": null }
 ```
 
 The sample is intentionally unsigned. Kinds are run, artifact, receipt and encrypted. The issuer is the raw Ed25519 public key in lowercase hex, or null. A previous ID is an immutable history link, never a mutable alias or proof of authorization. A valid signature only means control of that key. Resolve pinned issuer keys at `/.well-known/id-run-keys.json` and retain trusted keys outside any untrusted peer response. Score receipts are separately domain-separated with `id.run.receipt/v1` followed by a newline and the canonical receipt. Trust in a remote live verdict remains scoped to the remote issuer.

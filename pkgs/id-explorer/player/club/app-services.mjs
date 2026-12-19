@@ -1,6 +1,6 @@
 // Host policy. No guest code, ambient fetch, storage or DOM at import time.
 // A new score adapter must describe a *terminal* outcome, not a round win.
-import { publicLiveHeader, publicLiveFrame, previewScoreRun, scoreEvidenceDigest, verifyScoreReceipt } from "./score-proof.mjs";
+import { matchesRunIssuer, publicLiveHeader, publicLiveFrame, previewScoreRun, scoreEvidenceDigest, verifyScoreReceipt } from "./score-proof.mjs";
 import { hasOverride } from "../../community/target.mjs";
 
 function yachtComplete(record) {
@@ -155,7 +155,7 @@ export function createAppServices({ id, hosted = false, params = new URLSearchPa
       if (board.format!=="id.leaderboard/v1" || board.scope!==id || board.disabled || !Array.isArray(board.rows))
         throw Error("Verified standings unavailable on this host.");
       const keys=await send("/.well-known/id-run-keys.json").catch(()=>null);
-      const supported=keys?.issuer==="https://id-launchpad.developing-today.workers.dev" &&
+      const supported=matchesRunIssuer(keys?.issuer,globalThis.location?.origin) &&
         Array.isArray(keys.keys) && keys.keys.length>0 && typeof canonicalRunJson==="function" && !!globalThis.crypto?.subtle;
       const rows=[];
       if (supported) {

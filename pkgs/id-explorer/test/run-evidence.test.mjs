@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { digest, evidencePath, evidenceResponse, inspect, keysPath, runServices } from "../src/run-evidence.mjs";
+import { digest, evidencePath, evidenceResponse, inspect, keysPath, runEnvironment, runServices } from "../src/run-evidence.mjs";
 
 const issuer = "https://example.com";
 const actor = { id: "u-" + "1".repeat(64) };
@@ -75,4 +75,37 @@ test("Iroh fixture and invalid evidence are retained only through explicit depos
   assert.equal((await (await handle(evidencePath + "?includeUntrusted=1")).json()).objects.length, 4);
   for (const bad of [fixture + " ", fixture.replace("{", '{"kind":"run",'), fixture.replace("e30=", "..")])
     assert.equal(await inspect(raw(bad), await env.runKey()), null);
+});
+
+test("Oracle: only the exact configured secure origin has catalog signing capabilities", async () => {
+  const { storage, bucket } = setup();
+  const official = "https://id-launchpad.developing-today.workers.dev";
+  const origins = [official, issuer, issuer + ":8443", "http://localhost:8080", "http://127.0.0.1:9123", "http://[::1]"];
+  const invalid = [undefined, "", "null", "http://example.com", "http://localhost.evil", "https://user@example.com",
+    "https://EXAMPLE.com", issuer + ":443", issuer + "/", issuer + "/path", issuer + "?a", issuer + "#hash"];
+  const ids = new Set();
+  for (const configured of [...origins, ...invalid]) {
+    const env = { PACKAGES: bucket, RUN_SERVICES: runServices(storage, bucket, configured) };
+    for (const origin of [...origins, configured]) {
+      const scoped = runEnvironment(env, origin);
+      const expected = origins.includes(configured) && configured === origin;
+      for (const name of ["runKey", "signRunReceipt", "verifyRunReceipt", "publishRunEvidence"])
+        assert.equal(typeof scoped[name] === "function", expected, configured + " at " + origin);
+      assert.ok(!("RUN_SERVICES" in scoped));
+      if (!origins.includes(origin)) continue;
+      const response = await evidenceResponse(new Request(origin + keysPath), scoped);
+      assert.equal(response.status, expected ? 200 : 503);
+      if (expected) {
+        const registry = await response.json();
+        assert.equal(registry.issuer, origin);
+        ids.add(registry.keys[0].keyId);
+      }
+    }
+  }
+  assert.equal(ids.size, origins.length);
+  const production = runServices(storage, bucket, official);
+  assert.equal((await production.runKey()).publicKey, storage.get("id.run.signer/v1").publicKey);
+  const published = await production.publishRunEvidence({ kind: "run", data: {} });
+  const external = { PACKAGES: bucket, ...runServices(storage, bucket, issuer) };
+  assert.equal((await evidenceResponse(new Request(issuer + published.href), external)).status, 404);
 });
