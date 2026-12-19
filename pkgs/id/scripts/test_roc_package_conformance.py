@@ -2,7 +2,7 @@
 
 from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
-from io import StringIO
+from io import BytesIO, StringIO
 import json
 from pathlib import Path
 import subprocess
@@ -168,7 +168,7 @@ class Conformance(unittest.TestCase):
             with (
                 self.subTest(required=required),
                 patch.object(sys, "argv", ["recorder", "check", "evidence.json", *flags]),
-                patch.object(Path, "read_text", return_value=json.dumps(data)),
+                patch.object(Path, "open", return_value=BytesIO(json.dumps(data).encode("utf-8"))),
                 patch("roc_package_conformance.identity", return_value=SOURCE),
                 patch("roc_package_conformance.base_rows", return_value=iter(ROWS)),
                 patch("roc_package_conformance.generate") as capture,
@@ -191,7 +191,7 @@ class Conformance(unittest.TestCase):
             with (
                 self.subTest(required=required),
                 patch.object(sys, "argv", ["recorder", "render", "evidence.json", *flags]),
-                patch.object(Path, "read_text", return_value=json.dumps(data)),
+                patch.object(Path, "open", return_value=BytesIO(json.dumps(data).encode("utf-8"))),
                 patch("roc_package_conformance.identity", return_value=SOURCE),
                 patch("roc_package_conformance.base_rows", return_value=iter(ROWS)),
                 patch("roc_package_conformance.generate") as capture,
@@ -219,7 +219,7 @@ class Conformance(unittest.TestCase):
                 with (
                     self.subTest(action=action, diagnostic=diagnostic),
                     patch.object(sys, "argv", ["recorder", action, "evidence.json"]),
-                    patch.object(Path, "read_text", return_value=raw),
+                    patch.object(Path, "open", return_value=BytesIO(raw.encode("utf-8"))),
                     patch("roc_package_conformance.identity") as source,
                     redirect_stdout(StringIO()) as output,
                     redirect_stderr(StringIO()) as errors,
@@ -305,8 +305,8 @@ class Conformance(unittest.TestCase):
             with (
                 self.subTest(required=required),
                 patch.object(sys, "argv", ["recorder", "combine", *records, *flags]),
-                patch.object(Path, "read_text", autospec=True,
-                             side_effect=lambda path, **kw: json.dumps(records[path.name])),
+                patch.object(Path, "open", autospec=True,
+                             side_effect=lambda path, mode: BytesIO(json.dumps(records[path.name]).encode("utf-8"))),
                 patch("roc_package_conformance.identity", return_value=SOURCE),
                 patch("roc_package_conformance.base_rows", side_effect=lambda root: iter(ROWS)),
                 patch("roc_package_conformance.generate") as capture,
