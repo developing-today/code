@@ -369,7 +369,7 @@ struct RateWindow {
 /// record frames the cap ("per reader identity-or-address").
 #[derive(Debug, Default)]
 pub struct RateLimiter {
-    windows: HashMap<(String, String), RateWindow>,
+    windows: HashMap<String, HashMap<String, RateWindow>>,
 }
 
 impl RateLimiter {
@@ -383,7 +383,8 @@ impl RateLimiter {
     /// [`ServingRefusal::RateLimited`] and the delay until the
     /// reader's window opens. Admitted requests are counted; refused
     /// ones are not (a refused reader cannot extend its own window
-    /// by retrying).
+    /// by retrying, nor allocate state for an unseen key under a
+    /// zero cap).
     pub fn check(
         &mut self,
         share: &str,
@@ -391,26 +392,52 @@ impl RateLimiter {
         limits: &ShareServingLimits,
         now_ms: u64,
     ) -> Result<(), ServingRefusal> {
-        let window = self
+        if let Some(window) = self
             .windows
-            .entry((share.to_owned(), reader.to_owned()))
-            .or_insert(RateWindow {
-                start_ms: now_ms,
-                count: 0,
-            });
-        if now_ms >= window.start_ms.saturating_add(RATE_WINDOW_MS) {
-            window.start_ms = now_ms;
-            window.count = 0;
+            .get_mut(share)
+            .and_then(|readers| readers.get_mut(reader))
+        {
+            if now_ms >= window.start_ms.saturating_add(RATE_WINDOW_MS) {
+                window.start_ms = now_ms;
+                window.count = 0;
+            }
+            if window.count >= limits.max_requests_per_minute {
+                return Err(ServingRefusal::RateLimited {
+                    retry_after_ms: window
+                        .start_ms
+                        .saturating_add(RATE_WINDOW_MS)
+                        .saturating_sub(now_ms),
+                });
+            }
+            window.count += 1;
+            return Ok(());
         }
-        if window.count >= limits.max_requests_per_minute {
+
+        if limits.max_requests_per_minute == 0 {
             return Err(ServingRefusal::RateLimited {
-                retry_after_ms: window
-                    .start_ms
-                    .saturating_add(RATE_WINDOW_MS)
-                    .saturating_sub(now_ms),
+                retry_after_ms: RATE_WINDOW_MS,
             });
         }
-        window.count += 1;
+
+        if let Some(readers) = self.windows.get_mut(share) {
+            readers.insert(
+                reader.to_owned(),
+                RateWindow {
+                    start_ms: now_ms,
+                    count: 1,
+                },
+            );
+        } else {
+            let mut readers = HashMap::new();
+            readers.insert(
+                reader.to_owned(),
+                RateWindow {
+                    start_ms: now_ms,
+                    count: 1,
+                },
+            );
+            self.windows.insert(share.to_owned(), readers);
+        }
         Ok(())
     }
 
@@ -430,7 +457,8 @@ impl RateLimiter {
     ) -> Result<(), ServingRefusal> {
         let live = self
             .windows
-            .get(&(share.to_owned(), reader.to_owned()))
+            .get(share)
+            .and_then(|readers| readers.get(reader))
             .filter(|w| now_ms < w.start_ms.saturating_add(RATE_WINDOW_MS));
         match live {
             Some(window) => {
@@ -463,8 +491,10 @@ impl RateLimiter {
     /// indistinguishable from a never-seen key, so this changes no
     /// admission decision; it only bounds retained state.
     pub fn prune(&mut self, now_ms: u64) {
-        self.windows
-            .retain(|_, w| now_ms < w.start_ms.saturating_add(RATE_WINDOW_MS));
+        self.windows.retain(|_, readers| {
+            readers.retain(|_, w| now_ms < w.start_ms.saturating_add(RATE_WINDOW_MS));
+            !readers.is_empty()
+        });
     }
 }
 
@@ -506,24 +536,10 @@ impl OwnerAggregateTracker {
         &self.limits
     }
 
-    fn window_mut(&mut self, owner: &str, now_ms: u64) -> &mut OwnerWindow {
-        let window = self.windows.entry(owner.to_owned()).or_insert(OwnerWindow {
-            start_ms: now_ms,
-            objects: 0,
-            bytes: 0,
-        });
-        if now_ms >= window.start_ms.saturating_add(self.limits.window_ms) {
-            window.start_ms = now_ms;
-            window.objects = 0;
-            window.bytes = 0;
-        }
-        window
-    }
-
     /// Charge one served fetch against the owner's aggregate budget.
     /// Refuses with [`ServingRefusal::OwnerAggregateExceeded`] —
-    /// applying nothing — when the charge would cross the window's
-    /// object or byte ceiling.
+    /// applying nothing and inserting no state for an unseen owner —
+    /// when the charge would cross the window's object or byte ceiling.
     pub fn charge(
         &mut self,
         owner: &str,
@@ -532,14 +548,35 @@ impl OwnerAggregateTracker {
         now_ms: u64,
     ) -> Result<(), ServingRefusal> {
         let limits = self.limits;
-        let window = self.window_mut(owner, now_ms);
-        if window.objects.saturating_add(objects) > limits.max_objects_per_window
-            || window.bytes.saturating_add(bytes) > limits.max_bytes_per_window
-        {
+        if let Some(window) = self.windows.get_mut(owner) {
+            if now_ms >= window.start_ms.saturating_add(limits.window_ms) {
+                window.start_ms = now_ms;
+                window.objects = 0;
+                window.bytes = 0;
+            }
+            let next_objects = window.objects.saturating_add(objects);
+            let next_bytes = window.bytes.saturating_add(bytes);
+            if next_objects > limits.max_objects_per_window
+                || next_bytes > limits.max_bytes_per_window
+            {
+                return Err(ServingRefusal::OwnerAggregateExceeded);
+            }
+            window.objects = next_objects;
+            window.bytes = next_bytes;
+            return Ok(());
+        }
+
+        if objects > limits.max_objects_per_window || bytes > limits.max_bytes_per_window {
             return Err(ServingRefusal::OwnerAggregateExceeded);
         }
-        window.objects += objects;
-        window.bytes += bytes;
+        self.windows.insert(
+            owner.to_owned(),
+            OwnerWindow {
+                start_ms: now_ms,
+                objects,
+                bytes,
+            },
+        );
         Ok(())
     }
 
@@ -548,11 +585,17 @@ impl OwnerAggregateTracker {
     /// concurrent-fetch ceiling is reached. Pair every admission
     /// with [`OwnerAggregateTracker::end_fetch`].
     pub fn begin_fetch(&mut self, owner: &str) -> Result<(), ServingRefusal> {
-        let count = self.in_flight.entry(owner.to_owned()).or_insert(0);
-        if *count >= self.limits.max_concurrent_fetches {
+        if self.limits.max_concurrent_fetches == 0 {
             return Err(ServingRefusal::OwnerConcurrencyExceeded);
         }
-        *count += 1;
+        if let Some(count) = self.in_flight.get_mut(owner) {
+            if *count >= self.limits.max_concurrent_fetches {
+                return Err(ServingRefusal::OwnerConcurrencyExceeded);
+            }
+            *count += 1;
+            return Ok(());
+        }
+        self.in_flight.insert(owner.to_owned(), 1);
         Ok(())
     }
 
@@ -578,7 +621,8 @@ impl OwnerAggregateTracker {
         let window_ms = self.limits.window_ms;
         let in_flight = &self.in_flight;
         self.windows.retain(|owner, w| {
-            now_ms < w.start_ms.saturating_add(window_ms) || in_flight.contains_key(owner)
+            now_ms < w.start_ms.saturating_add(window_ms)
+                || in_flight.get(owner).copied().unwrap_or(0) > 0
         });
     }
 }
@@ -1018,5 +1062,50 @@ mod tests {
             serde_json::to_string(&FetchCap::Bytes).unwrap(),
             "\"bytes\""
         );
+    }
+
+    #[test]
+    fn zero_rate_limit_refusal_does_not_pollute_rate_limiter_map() {
+        let mut limiter = RateLimiter::new();
+        let zero_rate = limits(10, 100, 0);
+        let err = limiter.check("share-a", "reader-1", &zero_rate, 1_000);
+        assert_eq!(
+            err,
+            Err(ServingRefusal::RateLimited {
+                retry_after_ms: RATE_WINDOW_MS,
+            })
+        );
+        assert!(limiter.windows.is_empty());
+    }
+
+    #[test]
+    fn rate_limiter_prune_drops_empty_share_buckets() {
+        let mut limiter = RateLimiter::new();
+        let lim = limits(10, 100, 5);
+        assert_eq!(limiter.check("share-a", "reader-1", &lim, 1_000), Ok(()));
+        assert_eq!(limiter.windows.len(), 1);
+        limiter.prune(1_000 + RATE_WINDOW_MS);
+        assert!(limiter.windows.is_empty());
+    }
+
+    #[test]
+    fn refused_aggregate_charge_does_not_pollute_owner_windows() {
+        let mut tracker = OwnerAggregateTracker::new(owner_limits(5, 100, 2));
+        let err = tracker.charge("owner-a", 6, 50, 1_000);
+        assert_eq!(err, Err(ServingRefusal::OwnerAggregateExceeded));
+        assert!(tracker.windows.is_empty());
+    }
+
+    #[test]
+    fn zero_concurrency_limit_does_not_leak_in_flight_or_block_prune() {
+        let mut tracker = OwnerAggregateTracker::new(owner_limits(10, 1_000, 0));
+        assert_eq!(tracker.charge("owner-a", 1, 10, 1_000), Ok(()));
+        assert_eq!(
+            tracker.begin_fetch("owner-a"),
+            Err(ServingRefusal::OwnerConcurrencyExceeded)
+        );
+        assert!(tracker.in_flight.is_empty());
+        tracker.prune(1_000 + 60_000);
+        assert!(tracker.windows.is_empty());
     }
 }
