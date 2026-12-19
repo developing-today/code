@@ -14,22 +14,31 @@ const labels = ['game','action','room','phase','emote','kind','direction','theme
 // Partial legacy events must not invent defaults, especially for reverse seeks.
 function controls(data) {
   const values={}
-  for(const k of ['fullScreen','tapWalk','leftHanded'])if(typeof data?.[k]==='boolean')values[k]=data[k]
+  for(const k of ['fullScreen','tapWalk','leftHanded','dragWalk'])if(typeof data?.[k]==='boolean')values[k]=data[k]
   if([.8,1,1.25].includes(data?.cameraZoom))values.cameraZoom=data.cameraZoom
   if(['compact','normal','large'].includes(data?.controlSize))values.controlSize=data.controlSize
   if(['hold','toggle','edge'].includes(data?.runMode))values.runMode=data.runMode
   if(['auto','off','on'].includes(data?.showPad))values.showPad=data.showPad
+  if([.1,.15,.2,.25,.35].includes(data?.gamepadDeadzone))values.gamepadDeadzone=data.gamepadDeadzone
+  if([.75,1,1.25,1.5].includes(data?.gamepadSensitivity))values.gamepadSensitivity=data.gamepadSensitivity
+  for(const k of ['gamepadAction','gamepadJump','gamepadRun'])if(Number.isInteger(data?.[k])&&data[k]>=0&&data[k]<=7)values[k]=data[k]
   return values
 }
 function describeControls(c){
   const text=[]
   if(c.cameraZoom!==undefined)text.push('Camera '+({'0.8':'Wide',1:'Auto','1.25':'Close'})[c.cameraZoom])
   if(c.tapWalk!==undefined)text.push(c.tapWalk?'Tap walking on':'Tap walking off')
+  if(c.dragWalk!==undefined)text.push(c.dragWalk?'Drag walking on':'Drag walking off')
   if(c.leftHanded!==undefined)text.push(c.leftHanded?'Move with right hand':'Move with left hand')
   if(c.controlSize)text.push(c.controlSize+' buttons')
   if(c.showPad)text.push('Pad '+c.showPad)
   if(c.runMode)text.push('Run '+c.runMode)
   if(c.fullScreen!==undefined)text.push(c.fullScreen?'Full screen requested':'Keep browser bars')
+  if(c.gamepadDeadzone!==undefined)text.push('Gamepad deadzone '+Math.round(c.gamepadDeadzone*100)+'%')
+  if(c.gamepadSensitivity!==undefined)text.push('Gamepad sensitivity '+c.gamepadSensitivity+'×')
+  if(c.gamepadAction!==undefined)text.push('Gamepad action '+c.gamepadAction)
+  if(c.gamepadJump!==undefined)text.push('Gamepad jump '+c.gamepadJump)
+  if(c.gamepadRun!==undefined)text.push('Gamepad run '+c.gamepadRun)
   return text.join(' · ')
 }
 // A seat is a visual offset from the authenticated walking position. Never
@@ -143,9 +152,17 @@ export function decodeReplay(bytes,name,graph) {
 }
 
 const options = {method:'POST',mode:'same-origin',redirect:'error',cache:'no-store',credentials:'same-origin',referrerPolicy:'origin'}
+function sameOriginParent() {
+  if (window.parent === window) return true
+  try {
+    return Boolean(window.parent?.location?.origin) && window.parent.location.origin === location.origin
+  } catch {
+    return false
+  }
+}
 export async function owner() {
   // Never fall back to the public host when a different destination was requested.
-  if (location.search || window.parent !== window) return 'guest'
+  if (location.search || !sameOriginParent()) return 'guest'
   try {
     const res = await fetch('/try/store/save-session',{...options,headers:{'content-type':'application/json'},
       signal:AbortSignal.timeout(5000),body:'{"op":"status"}'})
