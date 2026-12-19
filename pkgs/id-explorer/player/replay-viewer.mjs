@@ -613,6 +613,33 @@ async function readGraphPack(root, signal) {
   return loadPack(root, true, (url, init) => fetch(url, { ...init, signal }));
 }
 
+async function replayKeys(signal) {
+  const res = await fetch("/.well-known/id-run-keys.json", {
+    mode: "same-origin", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", signal,
+  });
+  if (!res.ok) throw Error("Receipt key unavailable.");
+  const keys = await res.json();
+  if (keys.issuer !== "https://id-launchpad.developing-today.workers.dev") throw Error("Unsupported issuer.");
+  return keys;
+}
+
+async function readSignedArtifact(id, signal, hash) {
+  if (!wasmDigest.test(id)) throw Error("Enter a replay object SHA-256 ID.");
+  const response = await fetch("/try/replay-objects/v1/" + id, {
+    mode: "same-origin", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", signal,
+  });
+  const bytes = await archiveBytes(response);
+  if (await hash(bytes) !== id) throw Error("Replay object digest mismatch.");
+  const object = JSON.parse(new TextDecoder().decode(bytes));
+  if (object.kind !== "artifact") throw Error("This object is not a validator.");
+  const modulePath = "/try/player/replay-inspect.mjs";
+  const { inspect } = await import(modulePath);
+  const { keys } = await replayKeys(signal);
+  const key = keys.find(k => k.algorithm === "Ed25519" && k.publicKey === object.issuer);
+  if (!key || await inspect(bytes, key) !== "official") throw Error("Untrusted artifact signature.");
+  return Uint8Array.from(atob(object.payload), ch => ch.charCodeAt(0));
+}
+
 export async function resolveReplayValidator({
   header, source = "original", id = "", currentBytes, file, packId, signal,
   computeWasmSha256, fetchFn = globalThis.fetch, graph = readGraphPack,
@@ -627,6 +654,8 @@ export async function resolveReplayValidator({
     if (!file) throw Error("Choose a local Wasm file.");
     if (file.size > maxValidatorSize) throw Error("Validator exceeds 16 MiB.");
     bytes = new Uint8Array(await file.arrayBuffer());
+  } else if (source === "artifact") {
+    bytes = await readSignedArtifact(packId, signal, computeWasmSha256);
   } else if (source === "graph") {
     const pack = await graph(packId, signal);
     for (const candidate of pack.blobs.values()) {
@@ -656,11 +685,15 @@ export async function resolveReplayValidator({
   return { bytes, digest };
 }
 
-export function runReplayWorker(payload, signal, WorkerClass = globalThis.Worker) {
+export function runReplayWorker(payload, signal, WorkerClass = globalThis.Worker, revision = null) {
   return new Promise((resolve, reject) => {
     if (!WorkerClass) throw Error("Isolated replay is unavailable on this browser.");
     signal.throwIfAborted();
-    const worker = new WorkerClass("/try/player/replay-worker.mjs", { type: "module" });
+    if (revision !== null && (typeof revision !== "string" || !/^[a-f0-9]{40}$/.test(revision))) {
+      throw Error("Unsupported validator revision.");
+    }
+    const path = revision ? "/try/validators/v1/release/" + revision : "/try";
+    const worker = new WorkerClass(path + "/player/replay-worker.mjs", { type: "module" });
     const fail = () => finish(null, "Isolated replay stopped or timed out.");
     function finish(output, error) {
       clearTimeout(timer);
@@ -671,7 +704,7 @@ export function runReplayWorker(payload, signal, WorkerClass = globalThis.Worker
     }
     const timer = setTimeout(fail, 15000);
     signal.addEventListener("abort", fail, { once: true });
-    worker.onerror = worker.onmessageerror = () => finish(null, "Replay worker unavailable.");
+    worker.onerror = worker.onmessageerror = () => finish(null, revision ? "Missing archived runtime for " + revision : "Replay worker unavailable.");
     worker.onmessage = ({ data }) => finish(data, data.error);
     try {
       worker.postMessage(payload);
@@ -681,25 +714,28 @@ export function runReplayWorker(payload, signal, WorkerClass = globalThis.Worker
   });
 }
 
-export async function replayReceiptStatus(bundle, deps) {
+export async function replayReceiptStatus(bundle, deps, signal) {
   const { header, frames, summary } = bundle;
   const receipt = summary?.receipt;
-  if (!receipt) return "No signed receipt supplied.";
+  if (!receipt) return { message: "No signed receipt. Using the current ABI v1 replay host." };
   const { canonicalRunJson, sha256HexSync } = deps;
   if (receipt.appId !== header.appId || receipt.runId !== header.runId ||
       receipt.buildSha256 !== header.buildSha256 || receipt.validatorSha256 !== header.buildSha256 ||
       receipt.evidenceSha256 !== sha256HexSync(canonicalRunJson({ header, frames }))) {
-    return "Receipt does not match this replay.";
+    throw Error("Receipt does not match this replay.");
   }
   const modulePath = "/try/player/club/score-proof.mjs";
   const { verifyScoreReceipt } = await import(modulePath);
-  const res = await fetch("/.well-known/id-run-keys.json", {
-    mode: "same-origin", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer",
-  });
-  if (!res.ok) return "Receipt key unavailable.";
-  if (!await verifyScoreReceipt(receipt, await res.json(), canonicalRunJson)) return "Invalid receipt signature or unknown key.";
-  return "Signature checked against this host’s key · " + receipt.issuer + " · " + receipt.mode +
-    " · received " + new Date(receipt.receivedAt).toLocaleString() + " · score " + receipt.score;
+  if (!await verifyScoreReceipt(receipt, await replayKeys(signal), canonicalRunJson)) {
+    throw Error("Invalid receipt signature or unknown key.");
+  }
+  if (receipt.abi !== "id.roc-web-wasm/v1" || !/^[a-f0-9]{40}$/.test(receipt.revision)) {
+    throw Error("Unsupported or missing runtime revision.");
+  }
+  return { revision: receipt.revision,
+    message: "Signature checked against this host’s key · " + receipt.issuer + " · " + receipt.mode +
+      " · received " + new Date(receipt.receivedAt).toLocaleString() + " · score " + receipt.score +
+      " · runtime " + receipt.revision };
 }
 
 function replayDetails({ header, frames, summary }) {
@@ -710,7 +746,8 @@ function replayDetails({ header, frames, summary }) {
     "Build " + header.buildSha256,
     "Original validator " + (summary?.receipt?.validatorSha256 ?? header.buildSha256),
     "Recorded score " + (summary?.receipt?.score ?? summary?.score ?? "unavailable"),
-    "Elapsed " + elapsed + " ms",
+    "Mode " + (summary?.receipt?.gameMode ?? header.modeRoot ?? "unspecified"),
+    "Elapsed " + (summary?.receipt?.elapsedMs ?? elapsed) + " ms",
     "Settings " + JSON.stringify(header.settings),
   ].join("\n");
 }
@@ -1007,6 +1044,7 @@ export function mountReplayPanel({
     ["original", "Original build"],
     ["archive", "Archive by SHA-256"],
     ["graph", "Public graph pack"],
+    ["artifact", "Signed replay object"],
     ["file", "Local Wasm file"],
   ]) {
     const option = el(doc, "option", "", label);
@@ -1028,8 +1066,10 @@ export function mountReplayPanel({
   wasmFile.accept = ".wasm";
   wasmFile.setAttribute("aria-label", "Local validator Wasm file");
   validator.onchange = () => {
-    digestInput.hidden = !["graph", "archive"].includes(validator.value);
-    packInput.hidden = validator.value !== "graph";
+    digestInput.hidden = !["graph", "archive", "artifact"].includes(validator.value);
+    packInput.hidden = !["graph", "artifact"].includes(validator.value);
+    packInput.placeholder = validator.value === "artifact" ? "Signed object SHA-256" : "Graph pack ID · content/raw-blake3-256.…";
+    packInput.setAttribute("aria-label", packInput.placeholder);
     wasmFile.hidden = validator.value !== "file";
   };
   validator.onchange();
@@ -1391,12 +1431,6 @@ export function mountReplayPanel({
 
     evidence.textContent = replayDetails(bundle);
     receiptStatus.textContent = "";
-    if (hosted && bundle.summary?.receipt) {
-      receiptStatus.textContent = "Checking receipt…";
-      void replayReceiptStatus(bundle, resolvedDeps).catch(() => "Could not check the receipt.").then(text => {
-        if (activeViewerBundle === bundle) receiptStatus.textContent = text;
-      });
-    }
     // Loading another run never reuses an alternative validator implicitly.
     validator.value = "original";
     wasmFile.value = digestInput.value = packInput.value = "";
@@ -1404,17 +1438,17 @@ export function mountReplayPanel({
     const isolated = hosted && (getWasmBytes || !getCreateGuest);
     const simulate = async signal => {
       const source = validator.value;
-      if (source === "original" && bundle.summary?.receipt &&
-          bundle.summary.receipt.validatorSha256 !== bundle.header.buildSha256) {
-        throw Error("Unsupported original validator. The receipt specifies a different Wasm build.");
-      }
+      const timeout = AbortSignal.any([signal, AbortSignal.timeout(15000)]);
+      const proof = await replayReceiptStatus(bundle, resolvedDeps, timeout);
+      signal.throwIfAborted();
+      receiptStatus.textContent = proof.message;
       const resolved = await resolveReplayValidator({
         header: bundle.header, source, currentBytes: getWasmBytes?.(bundle.header),
         file: wasmFile.files?.[0], id: digestInput.value.trim(), packId: packInput.value.trim(),
         computeWasmSha256: resolvedDeps.computeWasmSha256,
-        signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+        signal: timeout,
       });
-      return runReplayWorker({ bundle, ...resolved }, signal);
+      return runReplayWorker({ bundle, ...resolved }, signal, globalThis.Worker, proof.revision);
     };
 
     controller = createReplayController(bundle, {
@@ -1443,6 +1477,7 @@ export function mountReplayPanel({
           if (v.status === "checking") {
             statusEl.dataset.verifyState = "";
             statusEl.textContent = "Checking in isolation…";
+            (stageEl || surface)?.replaceChildren();
           } else if (v.status === "comparison") {
             statusEl.dataset.verifyState = "ok";
             statusEl.textContent = "Alternative matched all recorded checkpoints. Comparison only.";

@@ -4,11 +4,16 @@ import { WebWasmApp, computeWasmSha256, parseView } from "./runtime.mjs";
 import { verifyRunTranscript } from "./live-session.mjs";
 import { soloPoints, validPoints } from "./club/app-services.mjs";
 
-function terminalPoints(id, record) {
+function terminalPoints(id, record, settings) {
   if (id !== "pacifism") return soloPoints(id, record);
   const result = record?.app_result;
-  return record?.phase === "lost" && result?.app_id === id && result.outcome === "game_over" &&
-    validPoints(id, result.score) ? result.score : null;
+  return result?.app_id === id && result.outcome === "game_over" && record.phase === "lost" &&
+    result.result_kind === "score" && result.players?.length === 1 && result.players[0] === "pilot" &&
+    record.score === result.score &&
+    ["pacifism", "shepard"].includes(record.mode) && ["classic", "safe"].includes(record.initial?.walls) &&
+    record.initial.walls === settings.walls && record.initial.curve === settings.curve &&
+    (settings.curve === undefined || settings.curve === "ramp-v1") && validPoints(id, result.score)
+    ? result.score : null;
 }
 
 // Media, links and forms can trigger external effects even without guest imports.
@@ -45,7 +50,7 @@ export async function checkArchivedRun({ bundle, bytes, digest }) {
       views.push(passiveView(raw));
     },
   });
-  const score = result.verified ? terminalPoints(bundle.header.appId, result.records) : null;
+  const score = result.verified ? terminalPoints(bundle.header.appId, result.records, bundle.header.settings) : null;
   const recorded = bundle.summary?.receipt?.score ?? bundle.summary?.score;
   const disagrees = result.verified && recorded != null && recorded !== score;
   // No guest-controlled record or snapshot is forwarded to a live player.
