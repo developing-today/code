@@ -34,7 +34,7 @@ try {
   const open=async query=>{
     await page.goto("https://id.test/try/player/?app=pacifism"+query);
     await page.waitForSelector('body[data-state="ready"] #surface canvas');
-    await host.locator("summary").tap();
+    await host.locator(":scope > summary").tap();
   };
   await open("");
   const select=host.getByRole("combobox",{name:"Pacifism leaderboard"});
@@ -53,6 +53,43 @@ try {
   await host.getByText("Complete a game to save a score.",{exact:true}).waitFor();
   assert.equal(await host.getByRole("button",{name:"Public standings",exact:true}).count(),0);
   assert.deepEqual(requests,[["GET","pacifism","22"],["GET","pacifism","21"]]);
+  for (const id of ["asteroids","space-invaders","trio-drop","bricks","yacht"]) {
+    await page.goto("https://id.test/try/player/?app="+id);
+    await page.waitForSelector('body[data-state="ready"]');
+    await host.locator(":scope > summary").tap();
+    assert.equal(await host.locator("form").count(),1);
+    const before=requests.length;
+    if (id==="trio-drop") {
+      // Drive the actual game to a loss. Consecutive drops in one column
+      // eventually block the spawn area, regardless of the seed.
+      for (let i=0;i<24;i++) {
+        await page.locator('#keys [data-key="x"]').tap();
+        if ((await host.locator(":scope > summary").textContent()).includes("P1 best")) break;
+      }
+      assert.match(await host.locator(":scope > summary").textContent(),/P1 best \d+/);
+      await host.getByText(/^My scores ·/).tap();
+      const history=host.getByRole("combobox",{name:"Personal score history"});
+      const rows=host.locator("details strong");
+      await rows.first().waitFor();
+      assert.equal(await rows.count(),1);
+      await history.selectOption("top");
+      assert.equal(await rows.count(),1);
+      await host.getByText(/^My scores ·/).tap();
+    }
+    assert.equal(requests.length,before);
+    await host.getByRole("button",{name:"Public standings",exact:true}).tap();
+    await host.getByText("Classic pilot",{exact:true}).waitFor();
+    assert.deepEqual(requests.slice(before),[["GET",id,"2"]]);
+    for (const [name,app] of [["Live chat","irc"],["Forum","phpbb"]]) {
+      assert.equal(await host.getByRole("link",{name,exact:true}).getAttribute("href"),
+        "/try/player/?app="+app+"&room="+id);
+    }
+    await page.goto("https://id.test/try/player/?app="+id+"&private=1");
+    await page.waitForSelector('body[data-state="ready"]');
+    await host.locator(":scope > summary").tap();
+    assert.equal(await host.locator("a").count(),0);
+    assert.equal(await host.getByRole("button",{name:"Public standings",exact:true}).count(),0);
+  }
   assert.deepEqual(errors,[]);
-  console.log("Verified Pacifism phone board picker, separate public queries, opt-in publishing and offline personal bests");
+  console.log("Verified solo game services, Pacifism phone board picker, separate public queries, opt-in publishing and offline personal bests");
 } finally { await browser.close(); }

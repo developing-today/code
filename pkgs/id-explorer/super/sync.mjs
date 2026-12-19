@@ -249,10 +249,20 @@ export function connect(api,route=null) {
     if(!online()) {api.say('Offline · message not sent');return false}
     return send({type:'chat',text})
   }
+  // A fresh seat object distinguishes a retry on the same cushion from a
+  // delayed denial for an earlier attempt. Never put this counter in a pose
+  // broadcast, movement trace or durable reservation table.
+  let claimedSeat,seatRequest=0
+  function claim(){
+    if(!p.seat||p.emote!=='sit')return
+    if(claimedSeat!==p.seat){claimedSeat=p.seat;seatRequest++}
+    return seatRequest
+  }
   const profile=()=>({
     name:p.name,color:p.color,avatar:typeof p.avatar==='string'?p.avatar:undefined,
     hue:p.hue,palette:p.palette,face:p.face,moving:p.moving,game:p.game?.id??p.game,
-    view:p.view,emote:p.emote,drunk:Math.round((p.drunk||0)*10)/10,jump:Math.round(p.jump||0)
+    view:p.view,emote:p.emote,seat:p.emote==='sit'?p.seat:undefined,seatRequest:claim(),
+    drunk:Math.round((p.drunk||0)*10)/10,jump:Math.round(p.jump||0)
   })
   function pose() {
     if(riding||recovering||closed||restoring) return
@@ -326,6 +336,15 @@ export function connect(api,route=null) {
   }
   function receive(m) {
     seen=performance.now()
+    if(m.type==='seat-denied'){
+      if(m.request===seatRequest&&claimedSeat&&p.seat===claimedSeat&&p.emote==='sit'){
+        api.stand?.()
+        p.emote=''
+        delete p.seat
+        api.say(m.reason==='occupied'?'Seat taken · try the next one':'Move closer to the seat')
+      }
+      return
+    }
     if(m.type==='freight'){
       if(m.actor!==attached||m.actor!==p.id||!privateStops)return
       if(m.data)privateStops={...m.data,actor:attached,legacy:privateStops.legacy}
@@ -456,7 +475,15 @@ export function connect(api,route=null) {
       }
       if(ws!==socket||closed||ws.readyState!==1)return
       attached=expected
-      send({type:'hi',batch:1,registry:1,key,expected,...link.hello(),...(recovering?{}:profile())})
+      const details=recovering?{}:profile()
+      // A pending offline walk can end at a seat far from the last admitted
+      // position. Claim it with the verified pose, never at the old anchor.
+      if(details.emote==='sit'&&pending.length){
+        details.emote=''
+        delete details.seat
+        delete details.seatRequest
+      }
+      send({type:'hi',batch:1,registry:1,key,expected,...link.hello(),...details})
     }
     leaseStart=performance.now()
     ws.onmessage=e=>{if(ws===socket&&!closed&&ws.readyState===1) receive(JSON.parse(e.data))}

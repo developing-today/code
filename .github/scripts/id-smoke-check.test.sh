@@ -13,6 +13,8 @@ CARGO_INCREMENTAL=0 [cwd=.] python3 -B pkgs/id/scripts/app_roster.py --check'
 [[ "$(bash "$script" --print tui)" == 'CARGO_INCREMENTAL=0 [cwd=pkgs/id] cargo test --locked -p id-tui-shell --test capability_statement' ]]
 [[ "$(bash "$script" --print netsim)" == 'CARGO_INCREMENTAL=0 [cwd=.] bash pkgs/id/examples/id-netsim/verify.sh tests::adjacent_trace_windows_reconstruct_seeded_replay' ]]
 if GITHUB_ACTIONS=false bash "$script" netsim >/dev/null 2>&1; then exit 1; fi
+[[ "$(bash "$script" --print roc-catalog)" == 'CARGO_INCREMENTAL=0 [cwd=.] python3 -B pkgs/id/scripts/test_roc_kit_catalog.py -v' ]]
+if GITHUB_ACTIONS=false bash "$script" roc-catalog >/dev/null 2>&1; then exit 1; fi
 if bash "$script" --print core anything >/dev/null 2>&1; then exit 1; fi
 if bash "$script" --print reach reach >/dev/null 2>&1; then exit 1; fi
 if bash "$script" --print >/dev/null 2>&1; then exit 1; fi
