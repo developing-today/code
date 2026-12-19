@@ -145,8 +145,10 @@ expect_exit() {
   local rc=0
   "$@" >"$TMP/last.out" 2>"$TMP/last.err" || rc=$?
   if [[ $rc -ne $expected ]]; then
-    echo "STDOUT:"; cat "$TMP/last.out" >&2
-    echo "STDERR:"; cat "$TMP/last.err" >&2
+    echo "STDOUT:"
+    cat "$TMP/last.out" >&2
+    echo "STDERR:"
+    cat "$TMP/last.err" >&2
     fail "$desc: expected exit $expected, got $rc"
   fi
 }

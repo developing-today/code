@@ -318,17 +318,29 @@ def load_non_deployable_patterns(path: str) -> list[str]:
         data = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         _fail_usage(f"failed to parse --non-deployable-patterns ({path!r}): {exc}")
-    if not isinstance(data, list) or not all(isinstance(x, str) and x.strip() for x in data):
-        _fail_usage("--non-deployable-patterns must be a JSON array of non-empty strings")
+    if not isinstance(data, list) or not all(
+        isinstance(x, str) and x.strip() for x in data
+    ):
+        _fail_usage(
+            "--non-deployable-patterns must be a JSON array of non-empty strings"
+        )
     return [x.strip() for x in data]
 
 
-def load_changed_files(args: argparse.Namespace, batch_sha: str, processed_sha: str) -> list[str] | None:
+def load_changed_files(
+    args: argparse.Namespace, batch_sha: str, processed_sha: str
+) -> list[str] | None:
     if args.changed_files_file:
         p = Path(args.changed_files_file)
         if not p.is_file():
-            _fail_usage(f"--changed-files-file is not a readable file: {args.changed_files_file!r}")
-        lines = [line.strip() for line in p.read_text(encoding="utf-8").splitlines() if line.strip()]
+            _fail_usage(
+                f"--changed-files-file is not a readable file: {args.changed_files_file!r}"
+            )
+        lines = [
+            line.strip()
+            for line in p.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
         return lines
 
     if args.event_name in ("workflow_dispatch", "workflow_call"):
@@ -343,7 +355,15 @@ def load_changed_files(args: argparse.Namespace, batch_sha: str, processed_sha: 
         else:
             out = run_git(
                 args.repo_dir,
-                ["diff-tree", "--no-commit-id", "--name-only", "-r", "-m", "--first-parent", batch_sha],
+                [
+                    "diff-tree",
+                    "--no-commit-id",
+                    "--name-only",
+                    "-r",
+                    "-m",
+                    "--first-parent",
+                    batch_sha,
+                ],
             )
     except RuntimeError:
         return None
@@ -409,7 +429,9 @@ def main(argv: list[str] | None = None) -> int:
         else now_dt
     )
 
-    non_deployable_patterns = load_non_deployable_patterns(args.non_deployable_patterns.strip())
+    non_deployable_patterns = load_non_deployable_patterns(
+        args.non_deployable_patterns.strip()
+    )
 
     # Resolve immutable SHAs (only after all argument validation passed).
     if args.main_head_sha.strip():
@@ -459,7 +481,9 @@ def main(argv: list[str] | None = None) -> int:
     deployable_changed: list[str] = []
     if changed_files is not None:
         deployable_changed = [
-            f for f in changed_files if not is_non_deployable(f, non_deployable_patterns)
+            f
+            for f in changed_files
+            if not is_non_deployable(f, non_deployable_patterns)
         ]
 
     # Production guard: never quietly promote a non-main ref or unverified SHA to production.
@@ -483,8 +507,14 @@ def main(argv: list[str] | None = None) -> int:
             should_run = False
             skip_reason = "superseded-by-newer-main"
             superseded_by = main_head_sha
-        elif changed_files is not None and len(changed_files) > 0 and len(deployable_changed) == 0:
-            if args.actor.strip() in BOT_ACTORS or RECORD_COMMIT_RE.search(commit_msg or ""):
+        elif (
+            changed_files is not None
+            and len(changed_files) > 0
+            and len(deployable_changed) == 0
+        ):
+            if args.actor.strip() in BOT_ACTORS or RECORD_COMMIT_RE.search(
+                commit_msg or ""
+            ):
                 should_run = False
                 bot_only = True
                 skip_reason = "bot-record-commit"
@@ -529,7 +559,9 @@ def main(argv: list[str] | None = None) -> int:
         "batch_wait_s": queue_delay_s,
         "within_batch_window": within_batch_window,
         "changed_count": changed_count,
-        "deployable_changed_count": len(deployable_changed) if changed_files is not None else -1,
+        "deployable_changed_count": len(deployable_changed)
+        if changed_files is not None
+        else -1,
         "deployable_sample": deployable_changed[:20],
         "recovery_note": (
             "Missed push events are recovered by the scheduled fallback run and "
@@ -562,7 +594,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.output_json:
         out_p = Path(args.output_json)
         out_p.parent.mkdir(parents=True, exist_ok=True)
-        out_p.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        out_p.write_text(
+            json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
 
     if args.github_output:
         gh_p = Path(args.github_output)
@@ -574,7 +608,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.step_summary:
         sum_p = Path(args.step_summary)
         sum_p.parent.mkdir(parents=True, exist_ok=True)
-        status_word = "BLOCKED" if blocked else ("RUN" if should_run else f"SKIP ({skip_reason})")
+        status_word = (
+            "BLOCKED" if blocked else ("RUN" if should_run else f"SKIP ({skip_reason})")
+        )
         md = (
             "### fleet-delivery gate\n\n"
             "| Field | Value |\n"

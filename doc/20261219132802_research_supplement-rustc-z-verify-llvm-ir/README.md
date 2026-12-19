@@ -13,6 +13,7 @@
 ## 2. LLVM Backend Debugging Workflow
 
 In `rustc` backend debugging workflows, `-Z verify-llvm-ir` pairs with companion inspection and isolation flags:
+
 - **`--emit=llvm-ir`** and **`-C save-temps`**: Dump textual `.ll` or intermediate `.bc` bitcode artifacts for standalone reproduction in `opt` or `llc`.
 - **`-C no-prepopulate-passes`**: Inspect unoptimized LLVM IR emitted directly by `rustc` before LLVM's optimization pipeline runs (historically, `rust-lang/rust#95874` fixed a bug in `LLVMRustOptimizeWithNewPassManager` where `-Z verify-llvm-ir=yes` was skipped when `-C no-prepopulate-passes` was also passed).
 - **`-Z print-llvm-passes`** and **`-C llvm-args=-opt-bisect-limit=<index>`**: Identify and bisect specific LLVM optimization passes when IR verification fails mid-pipeline.

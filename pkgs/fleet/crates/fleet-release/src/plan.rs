@@ -12,8 +12,8 @@ use crate::attest::{
     AttestStage, Attestation, DEFAULT_GATE_ID, Evidence, GateRun, compute_deploy_id,
 };
 use crate::bump::{
-    ChangeClass, ClassEvidence, DeployKind, Enrollment, RefKind, VersionFileUpdate,
-    derive_kind, next_version, plan_version_file_updates, repo_bump, resolve_class,
+    ChangeClass, ClassEvidence, DeployKind, Enrollment, RefKind, VersionFileUpdate, derive_kind,
+    next_version, plan_version_file_updates, repo_bump, resolve_class,
 };
 use crate::grammar::{Digest, Sha, Slug, UnitName, UtcStamp, format_tag, parse_tag};
 use crate::grandfather::{GrandfatherEntry, is_grandfathered};
@@ -141,7 +141,12 @@ impl Refusal {
 
 impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: {}", self.code(), serde_json::to_string(self).unwrap_or_default())
+        write!(
+            f,
+            "{}: {}",
+            self.code(),
+            serde_json::to_string(self).unwrap_or_default()
+        )
     }
 }
 
@@ -194,7 +199,9 @@ impl TagState {
         let mut state = Self::default();
         let mut diags = Vec::new();
         for (name, raw) in &snap.tags {
-            state.all_raw_commits.insert(name.clone(), raw.commit.clone());
+            state
+                .all_raw_commits
+                .insert(name.clone(), raw.commit.clone());
             let parsed = match parse_tag(name) {
                 Ok(t) => t,
                 Err(_) => continue, // R-DOM-3: silently ignore non-conforming tags
@@ -578,7 +585,8 @@ pub fn plan(
             });
             continue;
         }
-        if let Err(r) = reject_dirty_artifact(&ureq.unit, ureq.evidence.reported_version.as_deref()) {
+        if let Err(r) = reject_dirty_artifact(&ureq.unit, ureq.evidence.reported_version.as_deref())
+        {
             refusals.push(r);
         }
         match ureq.evidence.validate(&ureq.unit, &req.sha, &ureq.artifact) {
@@ -591,7 +599,12 @@ pub fn plan(
     }
 
     // (2) Main-branch requirement & kind derivation.
-    let kind = match derive_kind(&req.ref_kind, &target_set, &req.enrollment, req.declared_kind) {
+    let kind = match derive_kind(
+        &req.ref_kind,
+        &target_set,
+        &req.enrollment,
+        req.declared_kind,
+    ) {
         Ok(k) => k,
         Err(r) => {
             refusals.push(r);
@@ -781,7 +794,13 @@ pub fn plan(
         let existing_repo_tag = ts
             .at_commit(&repo_unit, &req.sha)
             .into_iter()
-            .find(|(v, _)| if mint_clean { v.is_clean() } else { !v.is_clean() })
+            .find(|(v, _)| {
+                if mint_clean {
+                    v.is_clean()
+                } else {
+                    !v.is_clean()
+                }
+            })
             .map(|(_, t)| t.tag_name.clone());
 
         let mut gh = Vec::new();
@@ -1133,10 +1152,7 @@ pub fn plan(
         github.push(GhReleaseSpec {
             tag_name: repo_pre_tag_name.clone(),
             name: repo_pre_tag_name.clone(),
-            body: format!(
-                "Prerelease `{deploy_id}` ({kind}) at `{}`",
-                req.sha
-            ),
+            body: format!("Prerelease `{deploy_id}` ({kind}) at `{}`", req.sha),
             prerelease: true,
             make_latest: false,
             commit: req.sha.clone(),
@@ -1275,7 +1291,9 @@ fn plan_promote(
             _ => {
                 refusals.push(Refusal::PromoteSourceInvalid {
                     tag: from_tag.to_string(),
-                    reason: format!("listed unit tag '{unit_pre_name}' is not a valid unit prerelease"),
+                    reason: format!(
+                        "listed unit tag '{unit_pre_name}' is not a valid unit prerelease"
+                    ),
                 });
                 continue;
             }

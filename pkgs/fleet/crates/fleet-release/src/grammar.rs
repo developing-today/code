@@ -205,7 +205,11 @@ pub struct Sha(String);
 
 impl Sha {
     pub fn full(raw: &str) -> Result<Self, TagParseError> {
-        if raw.len() != 40 || !raw.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
+        if raw.len() != 40
+            || !raw
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        {
             return Err(TagParseError::InvalidSha(raw.to_string()));
         }
         Ok(Self(raw.to_string()))
@@ -213,7 +217,9 @@ impl Sha {
 
     pub fn abbrev_or_full(raw: &str) -> Result<Self, TagParseError> {
         if !(7..=40).contains(&raw.len())
-            || !raw.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            || !raw
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
         {
             return Err(TagParseError::InvalidSha(raw.to_string()));
         }
@@ -250,7 +256,11 @@ impl Digest {
         let hex = raw
             .strip_prefix("sha256:")
             .ok_or_else(|| TagParseError::InvalidDigest(raw.to_string()))?;
-        if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
+        if hex.len() != 64
+            || !hex
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        {
             return Err(TagParseError::InvalidDigest(raw.to_string()));
         }
         Ok(Self(raw.to_string()))
@@ -349,9 +359,7 @@ impl UtcStamp {
         let d = doy - (153 * mp + 2) / 5 + 1;
         let m = if mp < 10 { mp + 3 } else { mp - 9 };
         let y = if m <= 2 { y + 1 } else { y };
-        Self(format!(
-            "{y:04}{m:02}{d:02}T{hour:02}{min:02}{sec:02}Z"
-        ))
+        Self(format!("{y:04}{m:02}{d:02}T{hour:02}{min:02}{sec:02}Z"))
     }
 
     pub fn to_rfc3339(&self) -> String {
@@ -457,7 +465,9 @@ pub fn parse_core(s: &str) -> Result<Core, TagParseError> {
 /// are rejected (R-META-1).
 pub fn parse_build_meta(meta: &str) -> Result<BuildMeta, TagParseError> {
     if meta.is_empty() {
-        return Err(TagParseError::InvalidBuildMeta("empty metadata".to_string()));
+        return Err(TagParseError::InvalidBuildMeta(
+            "empty metadata".to_string(),
+        ));
     }
     if meta.contains('+') {
         return Err(TagParseError::MultiplePlus);
@@ -465,7 +475,10 @@ pub fn parse_build_meta(meta: &str) -> Result<BuildMeta, TagParseError> {
     if meta.chars().any(char::is_whitespace) {
         return Err(TagParseError::Whitespace);
     }
-    if meta.bytes().any(|b| b.is_ascii_uppercase() && b != b'T' && b != b'Z') {
+    if meta
+        .bytes()
+        .any(|b| b.is_ascii_uppercase() && b != b'T' && b != b'Z')
+    {
         return Err(TagParseError::Uppercase);
     }
     let fields: Vec<&str> = meta.split('.').collect();
@@ -482,18 +495,18 @@ pub fn parse_build_meta(meta: &str) -> Result<BuildMeta, TagParseError> {
     let branch = Slug::parse_strict(fields[0])?;
 
     // Field 2: g<sha> (7..=40 lowercase hex)
-    let sha_str = fields[1]
-        .strip_prefix('g')
-        .ok_or_else(|| TagParseError::InvalidBuildMeta(format!("expected g<sha>, got '{}'", fields[1])))?;
+    let sha_str = fields[1].strip_prefix('g').ok_or_else(|| {
+        TagParseError::InvalidBuildMeta(format!("expected g<sha>, got '{}'", fields[1]))
+    })?;
     let sha = Sha::abbrev_or_full(sha_str)?;
 
     // Field 3: actor slug
     let actor = Slug::parse_strict(fields[2])?;
 
     // Field 4: dt<YYYYMMDDTHHMMSSZ>
-    let dt_str = fields[3]
-        .strip_prefix("dt")
-        .ok_or_else(|| TagParseError::InvalidBuildMeta(format!("expected dt<timestamp>, got '{}'", fields[3])))?;
+    let dt_str = fields[3].strip_prefix("dt").ok_or_else(|| {
+        TagParseError::InvalidBuildMeta(format!("expected dt<timestamp>, got '{}'", fields[3]))
+    })?;
     let datetime = UtcStamp::parse_compact(dt_str)?;
 
     let mut idx = 4;
@@ -511,8 +524,9 @@ pub fn parse_build_meta(meta: &str) -> Result<BuildMeta, TagParseError> {
             .strip_prefix('a')
             .ok_or_else(|| TagParseError::OutOfOrderMetaField("a<attempt>"))?;
         let att_u64 = parse_nat(att_digits)?;
-        let attempt = u32::try_from(att_u64)
-            .map_err(|_| TagParseError::InvalidBuildMeta(format!("attempt out of range: '{att_u64}'")))?;
+        let attempt = u32::try_from(att_u64).map_err(|_| {
+            TagParseError::InvalidBuildMeta(format!("attempt out of range: '{att_u64}'"))
+        })?;
         if attempt == 0 {
             return Err(TagParseError::InvalidBuildMeta(
                 "run attempt must be >= 1".to_string(),
@@ -520,7 +534,11 @@ pub fn parse_build_meta(meta: &str) -> Result<BuildMeta, TagParseError> {
         }
         run = Some((run_id, attempt));
         idx += 1;
-    } else if idx < fields.len() && fields[idx].starts_with('a') && fields[idx].len() > 1 && fields[idx][1..].bytes().all(|b| b.is_ascii_digit()) {
+    } else if idx < fields.len()
+        && fields[idx].starts_with('a')
+        && fields[idx].len() > 1
+        && fields[idx][1..].bytes().all(|b| b.is_ascii_digit())
+    {
         return Err(TagParseError::MissingMetaField("run<runid>"));
     }
 

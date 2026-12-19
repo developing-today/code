@@ -202,8 +202,8 @@ done
 # Strict validation before any subprocess, network, or file write.
 [[ -n ${SEEN[--unit]:-} ]] || usage_error "missing required --unit"
 [[ -n ${SEEN[--sha]:-} ]] || usage_error "missing required --sha"
-[[ -n ${SEEN[--artifact-file]:-} ]] || usage_error "missing required --artifact-file"
-[[ -n ${SEEN[--sha256-file]:-} ]] || usage_error "missing required --sha256-file"
+[[ -n ${SEEN[--artifact - file]:-} ]] || usage_error "missing required --artifact-file"
+[[ -n ${SEEN[--sha256 - file]:-} ]] || usage_error "missing required --sha256-file"
 [[ $UNIT =~ ^[a-z0-9][a-z0-9._-]{0,62}$ ]] || usage_error "invalid --unit: $UNIT"
 [[ $SHA =~ ^[0-9a-f]{40}$ ]] || usage_error "--sha must be a 40-char lowercase hex commit SHA"
 [[ $CHANNEL == "production" || $CHANNEL == "prerelease" ]] || usage_error "--channel must be production|prerelease"
@@ -240,7 +240,7 @@ if [[ $NO_GITHUB == false && $DRY_RUN == false && -z $GH_REPO ]]; then
 fi
 [[ -d $REPO_DIR ]] || usage_error "--repo-dir does not exist or is not a directory: $REPO_DIR"
 [[ -f $UNITS_JSON && -r $UNITS_JSON ]] || usage_error "--units-json is not a readable regular file: $UNITS_JSON"
-if [[ -n $CHECKS_FILE && ( ! -f $CHECKS_FILE || -L $CHECKS_FILE ) ]]; then
+if [[ -n $CHECKS_FILE && (! -f $CHECKS_FILE || -L $CHECKS_FILE) ]]; then
   usage_error "--checks-file must be a regular non-symlink file: $CHECKS_FILE"
 fi
 
@@ -279,7 +279,8 @@ emit_json() {
 emit_refusal() {
   local code="$1" detail="$2" digest="${3:-}" tag="${4:-}"
   local payload
-  payload="$(python3 - "$code" "$UNIT" "$SHA" "$CHANNEL" "$ASSET_NAME" "$detail" "$digest" "$tag" <<'PY'
+  payload="$(
+    python3 - "$code" "$UNIT" "$SHA" "$CHANNEL" "$ASSET_NAME" "$detail" "$digest" "$tag" <<'PY'
 import json, sys
 code, unit, sha, channel, asset, detail, digest, tag = sys.argv[1:]
 print(json.dumps({
@@ -297,7 +298,7 @@ print(json.dumps({
     "install_performed": False,
 }, indent=2))
 PY
-)"
+  )"
   emit_json "$payload"
 }
 
@@ -311,7 +312,8 @@ if [[ ! $actual_hex =~ ^[0-9a-f]{64}$ ]]; then
   exit 3
 fi
 
-sidecar_parse="$(python3 - "$SHA256_FILE" <<'PY'
+sidecar_parse="$(
+  python3 - "$SHA256_FILE" <<'PY'
 import re, sys
 with open(sys.argv[1], encoding="utf-8", errors="replace") as fh:
     lines = [ln.strip() for ln in fh.read().splitlines() if ln.strip()]
@@ -369,7 +371,8 @@ RELEASE_VERB="release"
 [[ $CHANNEL == "prerelease" ]] && RELEASE_VERB="pre-release"
 
 if [[ $DRY_RUN == true ]]; then
-  payload="$(python3 - "$UNIT" "$SHA" "$ASSET_NAME" "$ARTIFACT_DIGEST" "$CHANNEL" "$ENV_NAME" "$RELEASE_VERB" <<'PY'
+  payload="$(
+    python3 - "$UNIT" "$SHA" "$ASSET_NAME" "$ARTIFACT_DIGEST" "$CHANNEL" "$ENV_NAME" "$RELEASE_VERB" <<'PY'
 import json, sys
 unit, sha, asset, digest, channel, env, verb = sys.argv[1:]
 print(json.dumps({
@@ -387,7 +390,7 @@ print(json.dumps({
     "install_performed": False,
 }, indent=2))
 PY
-)"
+  )"
   emit_json "$payload"
   exit 0
 fi
@@ -502,7 +505,8 @@ if [[ $fleet_status -ne 0 ]]; then
   exit "$fleet_status"
 fi
 
-tag="$(python3 - "$fleet_stdout" "$UNIT" "$SHA" <<'PY'
+tag="$(
+  python3 - "$fleet_stdout" "$UNIT" "$SHA" <<'PY'
 import json, sys
 path, unit, sha = sys.argv[1:]
 with open(path, encoding="utf-8") as fh:
@@ -544,7 +548,8 @@ if [[ $NO_GITHUB == false ]]; then
     fi
   fi
 
-  asset_check="$(python3 - "$rel_json" "$ASSET_NAME" "$ARTIFACT_DIGEST" <<'PY'
+  asset_check="$(
+    python3 - "$rel_json" "$ASSET_NAME" "$ARTIFACT_DIGEST" <<'PY'
 import json, sys
 path, asset_name, expected = sys.argv[1:]
 with open(path, encoding="utf-8") as fh:
@@ -562,7 +567,7 @@ else:
     else:
         print(f"CONFLICT:{dig}")
 PY
-)"
+  )"
 
   case "$asset_check" in
   CONFLICT:*)
@@ -605,7 +610,8 @@ PY
     echo "delivery-binary-release: post-upload release metadata lookup failed for $tag" >&2
     exit 1
   fi
-  verified_api_digest="$(python3 - "$rel_verify" "$ASSET_NAME" "$ARTIFACT_DIGEST" <<'PY'
+  verified_api_digest="$(
+    python3 - "$rel_verify" "$ASSET_NAME" "$ARTIFACT_DIGEST" <<'PY'
 import json, sys
 path, asset_name, expected = sys.argv[1:]
 with open(path, encoding="utf-8") as fh:
@@ -621,7 +627,7 @@ if dig != expected:
     sys.exit(0)
 print(f"OK:{dig}")
 PY
-)"
+  )"
   if [[ $verified_api_digest != OK:* ]]; then
     echo "delivery-binary-release: ${verified_api_digest#FAIL:}" >&2
     exit 1
@@ -629,7 +635,8 @@ PY
   verified_api_digest="${verified_api_digest#OK:}"
 fi
 
-payload="$(python3 - "$fleet_stdout" "$UNIT" "$SHA" "$tag" "$ASSET_NAME" "$ARTIFACT_DIGEST" "$verified_api_digest" "$upload_action" <<'PY'
+payload="$(
+  python3 - "$fleet_stdout" "$UNIT" "$SHA" "$tag" "$ASSET_NAME" "$ARTIFACT_DIGEST" "$verified_api_digest" "$upload_action" <<'PY'
 import json, sys
 fleet_path, unit, sha, tag, asset, digest, api_dig, action = sys.argv[1:]
 with open(fleet_path, encoding="utf-8") as fh:

@@ -79,72 +79,72 @@ while [[ $# -gt 0 ]]; do
     exit 0
     ;;
   --repo)
-    require_val "$arg" "${2-}" "$(( $# >= 2 ))"
+    require_val "$arg" "${2-}" "$(($# >= 2))"
     REPO="$2"
     shift 2
     ;;
   --fleet-tag)
-    require_val "$arg" "${2-}" "$(( $# >= 2 ))"
+    require_val "$arg" "${2-}" "$(($# >= 2))"
     FLEET_TAG="$2"
     shift 2
     ;;
   --asset-name)
-    require_val "$arg" "${2-}" "$(( $# >= 2 ))"
+    require_val "$arg" "${2-}" "$(($# >= 2))"
     ASSET_NAME="$2"
     shift 2
     ;;
   --expected-sha256)
-    require_val "$arg" "${2-}" "$(( $# >= 2 ))"
+    require_val "$arg" "${2-}" "$(($# >= 2))"
     EXPECTED_SHA256="$2"
     shift 2
     ;;
   --api-base)
-    require_val "$arg" "${2-}" "$(( $# >= 2 ))"
+    require_val "$arg" "${2-}" "$(($# >= 2))"
     API_BASE="$2"
     shift 2
     ;;
   --out-json)
-    require_val "$arg" "${2-}" "$(( $# >= 2 ))"
+    require_val "$arg" "${2-}" "$(($# >= 2))"
     OUT_JSON="$2"
     shift 2
     ;;
   --step-summary)
-    require_val "$arg" "${2-}" "$(( $# >= 2 ))"
+    require_val "$arg" "${2-}" "$(($# >= 2))"
     STEP_SUMMARY_FILE="$2"
     shift 2
     ;;
   --github-output)
-    require_val "$arg" "${2-}" "$(( $# >= 2 ))"
+    require_val "$arg" "${2-}" "$(($# >= 2))"
     GITHUB_OUTPUT_FILE="$2"
     shift 2
     ;;
   --work-dir)
-    require_val "$arg" "${2-}" "$(( $# >= 2 ))"
+    require_val "$arg" "${2-}" "$(($# >= 2))"
     WORK_DIR="$2"
     shift 2
     ;;
   --curl-bin)
-    require_val "$arg" "${2-}" "$(( $# >= 2 ))"
+    require_val "$arg" "${2-}" "$(($# >= 2))"
     CURL_BIN="$2"
     shift 2
     ;;
   --sha256-bin)
-    require_val "$arg" "${2-}" "$(( $# >= 2 ))"
+    require_val "$arg" "${2-}" "$(($# >= 2))"
     SHA256_BIN="$2"
     shift 2
     ;;
   --bws-bin)
-    require_val "$arg" "${2-}" "$(( $# >= 2 ))"
+    require_val "$arg" "${2-}" "$(($# >= 2))"
     BWS_BIN="$2"
     shift 2
     ;;
   --op-bin)
-    require_val "$arg" "${2-}" "$(( $# >= 2 ))"
+    require_val "$arg" "${2-}" "$(($# >= 2))"
     OP_BIN="$2"
     shift 2
     ;;
   --now)
-    require_val "$arg" "${2-}" "$(( $# >= 2 ))"
+    require_val "$arg" "${2-}" "$(($# >= 2))"
     NOW_ISO="$2"
     shift 2
     ;;
@@ -310,12 +310,12 @@ anon_curl() {
 }
 
 if [[ -n $FLEET_TAG ]]; then
-  rel_meta_json="$(anon_curl "${API_BASE}/repos/${REPO}/releases/tags/${FLEET_TAG}")" || \
+  rel_meta_json="$(anon_curl "${API_BASE}/repos/${REPO}/releases/tags/${FLEET_TAG}")" ||
     fail_proof "anonymous release lookup failed for tag ${FLEET_TAG}" "$FLEET_TAG"
   RESOLVED_TAG="$FLEET_TAG"
 else
   releases_file="${CLEAN_TMP}/releases.json"
-  anon_curl "${API_BASE}/repos/${REPO}/releases?per_page=100" >"$releases_file" || \
+  anon_curl "${API_BASE}/repos/${REPO}/releases?per_page=100" >"$releases_file" ||
     fail_proof "anonymous release list lookup failed for ${REPO}"
   RESOLVED_TAG="$(
     RELEASES_FILE="$releases_file" ASSET_NAME="$ASSET_NAME" SIDECAR_NAME="$SIDECAR_NAME" \
@@ -349,7 +349,7 @@ else:
 PY
   )" || fail_proof "no non-draft release with ${ASSET_NAME} and ${SIDECAR_NAME} found in ${REPO}"
   rel_meta_file="${CLEAN_TMP}/release-meta.json"
-  anon_curl "${API_BASE}/repos/${REPO}/releases/tags/${RESOLVED_TAG}" >"$rel_meta_file" || \
+  anon_curl "${API_BASE}/repos/${REPO}/releases/tags/${RESOLVED_TAG}" >"$rel_meta_file" ||
     fail_proof "anonymous release lookup failed for tag ${RESOLVED_TAG}" "$RESOLVED_TAG"
 fi
 

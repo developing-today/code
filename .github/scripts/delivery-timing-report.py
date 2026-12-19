@@ -158,8 +158,16 @@ def main(argv: list[str] | None = None) -> int:
         if args.now.strip()
         else dt.datetime.now(tz=dt.timezone.utc)
     )
-    event_dt = parse_iso8601(args.event_timestamp, "--event-timestamp") if args.event_timestamp.strip() else None
-    gate_dt = parse_iso8601(args.gate_started_at, "--gate-started-at") if args.gate_started_at.strip() else None
+    event_dt = (
+        parse_iso8601(args.event_timestamp, "--event-timestamp")
+        if args.event_timestamp.strip()
+        else None
+    )
+    gate_dt = (
+        parse_iso8601(args.gate_started_at, "--gate-started-at")
+        if args.gate_started_at.strip()
+        else None
+    )
 
     queue_delay_s: int | None = None
     if args.queue_delay_s.strip():
@@ -168,8 +176,16 @@ def main(argv: list[str] | None = None) -> int:
         queue_delay_s = max(0, int((gate_dt - event_dt).total_seconds()))
 
     # Load optional inputs.
-    plan_data = load_json_file(args.plan_json, "--plan-json") if args.plan_json.strip() else None
-    bootstrap_data = load_json_file(args.bootstrap_json, "--bootstrap-json") if args.bootstrap_json.strip() else None
+    plan_data = (
+        load_json_file(args.plan_json, "--plan-json")
+        if args.plan_json.strip()
+        else None
+    )
+    bootstrap_data = (
+        load_json_file(args.bootstrap_json, "--bootstrap-json")
+        if args.bootstrap_json.strip()
+        else None
+    )
 
     job_queue_s = 0
     buckets: dict[str, int] = {
@@ -188,12 +204,16 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.jobs_json.strip():
         jobs_payload = load_json_file(args.jobs_json, "--jobs-json")
-        if isinstance(jobs_payload, dict) and isinstance(jobs_payload.get("jobs"), list):
+        if isinstance(jobs_payload, dict) and isinstance(
+            jobs_payload.get("jobs"), list
+        ):
             jobs_list = jobs_payload["jobs"]
         elif isinstance(jobs_payload, list):
             jobs_list = jobs_payload
         else:
-            _fail_usage("--jobs-json must be a JSON array or object containing 'jobs' array")
+            _fail_usage(
+                "--jobs-json must be a JSON array or object containing 'jobs' array"
+            )
         for job in jobs_list:
             if not isinstance(job, dict):
                 continue
@@ -248,7 +268,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.unit_results_dir.strip():
         rdir = Path(args.unit_results_dir)
         if not rdir.is_dir():
-            _fail_usage(f"--unit-results-dir is not a directory: {args.unit_results_dir!r}")
+            _fail_usage(
+                f"--unit-results-dir is not a directory: {args.unit_results_dir!r}"
+            )
         for f in sorted(rdir.glob("*.json")):
             try:
                 rec = json.loads(f.read_text(encoding="utf-8"))
@@ -266,7 +288,11 @@ def main(argv: list[str] | None = None) -> int:
             unit_deploy_s += max(0, u_deploy)
             unit_verify_s += max(0, u_verify)
             checks = rec.get("checks") if isinstance(rec.get("checks"), list) else []
-            dest = rec.get("destination") if isinstance(rec.get("destination"), dict) else {}
+            dest = (
+                rec.get("destination")
+                if isinstance(rec.get("destination"), dict)
+                else {}
+            )
             units_out.append(
                 {
                     "unit": rec.get("unit", f.stem),
@@ -274,7 +300,9 @@ def main(argv: list[str] | None = None) -> int:
                     "artifact_digest": rec.get("artifact_digest", ""),
                     "checks_total": len(checks),
                     "checks_passed": sum(
-                        1 for c in checks if isinstance(c, dict) and c.get("conclusion") == "success"
+                        1
+                        for c in checks
+                        if isinstance(c, dict) and c.get("conclusion") == "success"
                     ),
                     "outcome": rec.get("outcome", "unknown"),
                     "noop": bool(rec.get("noop", False)),
@@ -304,7 +332,15 @@ def main(argv: list[str] | None = None) -> int:
     elif event_dt is not None:
         wall_s = max(0, int((now_dt - event_dt).total_seconds()))
     else:
-        wall_s = buckets["gate"] + buckets["plan"] + total_build_s + total_test_s + total_deploy_s + total_verify_s + buckets["record"]
+        wall_s = (
+            buckets["gate"]
+            + buckets["plan"]
+            + total_build_s
+            + total_test_s
+            + total_deploy_s
+            + total_verify_s
+            + buckets["record"]
+        )
 
     report: dict[str, Any] = {
         "schema": "fleet-delivery-timings/v1",
@@ -314,9 +350,15 @@ def main(argv: list[str] | None = None) -> int:
         "batch_sha": batch_sha,
         "generated_at": format_iso8601(now_dt),
         "fleet": {
-            "version": bootstrap_data.get("version", "") if isinstance(bootstrap_data, dict) else "",
-            "sha256": bootstrap_data.get("sha256", "") if isinstance(bootstrap_data, dict) else "",
-            "mode": bootstrap_data.get("mode", "") if isinstance(bootstrap_data, dict) else "",
+            "version": bootstrap_data.get("version", "")
+            if isinstance(bootstrap_data, dict)
+            else "",
+            "sha256": bootstrap_data.get("sha256", "")
+            if isinstance(bootstrap_data, dict)
+            else "",
+            "mode": bootstrap_data.get("mode", "")
+            if isinstance(bootstrap_data, dict)
+            else "",
         },
         "timings": {
             "batch_wait_s": batch_wait_s,
@@ -334,13 +376,17 @@ def main(argv: list[str] | None = None) -> int:
             "sla_15min_met": sla_met,
         },
         "unclassified_jobs": sorted(unclassified_jobs),
-        "plan_summary": plan_data.get("summary", {}) if isinstance(plan_data, dict) else {},
+        "plan_summary": plan_data.get("summary", {})
+        if isinstance(plan_data, dict)
+        else {},
         "units": sorted(units_out, key=lambda u: str(u.get("unit", ""))),
     }
 
     out_p = Path(args.out_json)
     out_p.parent.mkdir(parents=True, exist_ok=True)
-    out_p.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    out_p.write_text(
+        json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
 
     if args.out_manifest:
         man_p = Path(args.out_manifest)
@@ -353,7 +399,9 @@ def main(argv: list[str] | None = None) -> int:
             "batch_sha": batch_sha,
             "jobs": manifest_jobs,
         }
-        man_p.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        man_p.write_text(
+            json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
 
     if args.step_summary:
         sum_p = Path(args.step_summary)
@@ -377,7 +425,9 @@ def main(argv: list[str] | None = None) -> int:
             "",
         ]
         if unclassified_jobs:
-            lines.append(f"**Unclassified jobs:** {', '.join(f'`{j}`' for j in sorted(unclassified_jobs))}")
+            lines.append(
+                f"**Unclassified jobs:** {', '.join(f'`{j}`' for j in sorted(unclassified_jobs))}"
+            )
             lines.append("")
         if units_out:
             lines.extend(

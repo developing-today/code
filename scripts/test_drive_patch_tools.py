@@ -217,7 +217,9 @@ class DrivePatchToolsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             repo = Path(td)
             existing = (
-                repo / "doc" / "20261219124658_research_supplement-rust-closure-expressions"
+                repo
+                / "doc"
+                / "20261219124658_research_supplement-rust-closure-expressions"
             )
             existing.mkdir(parents=True)
             (existing / "README.md").write_text(sample, encoding="utf-8")
@@ -233,7 +235,15 @@ class DrivePatchToolsTests(unittest.TestCase):
             )
             script = str(Path(__file__).resolve().parent / "drive_patch_tools.py")
             res = subprocess.run(
-                [sys.executable, script, "dedupe", "--repo-root", str(repo), str(cand), "--json"],
+                [
+                    sys.executable,
+                    script,
+                    "dedupe",
+                    "--repo-root",
+                    str(repo),
+                    str(cand),
+                    "--json",
+                ],
                 text=True,
                 capture_output=True,
             )

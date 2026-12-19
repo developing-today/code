@@ -5,15 +5,7 @@
   "description": "Versioned deployable-unit ownership, dependency, and path-classification registry consumed by `fleet deploy plan` and `fleet deploy registry check`.",
   "type": "object",
   "additionalProperties": false,
-  "required": [
-    "schema",
-    "map_version",
-    "defaults",
-    "shared",
-    "units",
-    "exclusions",
-    "classified_paths"
-  ],
+  "required": ["schema", "map_version", "defaults", "shared", "units", "exclusions", "classified_paths"],
   "properties": {
     "schema": {
       "const": "deploy-units/v1"

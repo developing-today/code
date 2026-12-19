@@ -180,9 +180,7 @@ impl Version {
                 (Self::Clean(_), Self::Clean(_)) => Ordering::Equal,
                 (Self::Clean(_), Self::Pre { .. }) => Ordering::Greater,
                 (Self::Pre { .. }, Self::Clean(_)) => Ordering::Less,
-                (Self::Pre { pre: a, .. }, Self::Pre { pre: b, .. }) => {
-                    a.counter.cmp(&b.counter)
-                }
+                (Self::Pre { pre: a, .. }, Self::Pre { pre: b, .. }) => a.counter.cmp(&b.counter),
             },
             ord => ord,
         }

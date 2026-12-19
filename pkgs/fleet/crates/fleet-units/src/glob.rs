@@ -38,7 +38,10 @@ enum Token {
     Lit(u8),
     AnyChar,
     Star,
-    Class { negated: bool, ranges: Vec<(u8, u8)> },
+    Class {
+        negated: bool,
+        ranges: Vec<(u8, u8)>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -352,7 +355,9 @@ fn match_tokens(tokens: &[Token], text: &[u8]) -> bool {
                     continue;
                 }
                 Token::Class { negated, ranges } => {
-                    let hit = ranges.iter().any(|(lo, hi)| text[xi] >= *lo && text[xi] <= *hi);
+                    let hit = ranges
+                        .iter()
+                        .any(|(lo, hi)| text[xi] >= *lo && text[xi] <= *hi);
                     if hit != *negated {
                         ti += 1;
                         xi += 1;
@@ -417,20 +422,8 @@ mod tests {
     #[test]
     fn rejects_invalid_patterns() {
         for bad in [
-            "",
-            "/abs",
-            "dir/",
-            "!neg",
-            "a//b",
-            "./a",
-            "a/../b",
-            "a\\b",
-            "a/{b,c}",
-            "a/**b",
-            "a/[abc",
-            "a/[z-a]",
-            "a/[]",
-            "a/\0b",
+            "", "/abs", "dir/", "!neg", "a//b", "./a", "a/../b", "a\\b", "a/{b,c}", "a/**b",
+            "a/[abc", "a/[z-a]", "a/[]", "a/\0b",
         ] {
             assert!(Glob::compile(bad).is_err(), "expected error for {bad:?}");
         }
@@ -439,7 +432,13 @@ mod tests {
     #[test]
     fn candidate_range_is_sound() {
         let paths = vec![
-            "a/1", "b/1", "pkgs/a/1", "pkgs/fleet/1", "pkgs/fleet/x/2", "pkgs/fleet2/1", "z/1",
+            "a/1",
+            "b/1",
+            "pkgs/a/1",
+            "pkgs/fleet/1",
+            "pkgs/fleet/x/2",
+            "pkgs/fleet2/1",
+            "z/1",
         ];
         let g = Glob::compile("pkgs/fleet/**").unwrap();
         let (s, e) = g.candidate_range(&paths);

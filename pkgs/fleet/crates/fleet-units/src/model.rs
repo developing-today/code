@@ -19,9 +19,15 @@ pub const HASH_ALGO: &str = "fu-hash/1";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParseError {
     InvalidJson(String),
-    WrongSchema { expected: &'static str, found: String },
+    WrongSchema {
+        expected: &'static str,
+        found: String,
+    },
     DuplicateUnitRecord(String),
-    InvalidRecord { unit: String, detail: String },
+    InvalidRecord {
+        unit: String,
+        detail: String,
+    },
 }
 
 impl fmt::Display for ParseError {
@@ -60,8 +66,8 @@ pub struct Registry {
 
 impl Registry {
     pub fn from_json_str(raw: &str) -> Result<Self, ParseError> {
-        let reg: Self = serde_json::from_str(raw)
-            .map_err(|e| ParseError::InvalidJson(e.to_string()))?;
+        let reg: Self =
+            serde_json::from_str(raw).map_err(|e| ParseError::InvalidJson(e.to_string()))?;
         if reg.schema != REGISTRY_SCHEMA {
             return Err(ParseError::WrongSchema {
                 expected: REGISTRY_SCHEMA,
@@ -300,8 +306,8 @@ impl Default for Records {
 
 impl Records {
     pub fn from_json_str(raw: &str) -> Result<Self, ParseError> {
-        let records: Self = serde_json::from_str(raw)
-            .map_err(|e| ParseError::InvalidJson(e.to_string()))?;
+        let records: Self =
+            serde_json::from_str(raw).map_err(|e| ParseError::InvalidJson(e.to_string()))?;
         if records.schema != RECORDS_SCHEMA {
             return Err(ParseError::WrongSchema {
                 expected: RECORDS_SCHEMA,
@@ -318,7 +324,10 @@ impl Records {
                 if !is_valid_oid(&rel.sha) {
                     return Err(ParseError::InvalidRecord {
                         unit: unit.clone(),
-                        detail: format!("last_released.sha {:?} is not a 40/64-hex commit OID", rel.sha),
+                        detail: format!(
+                            "last_released.sha {:?} is not a 40/64-hex commit OID",
+                            rel.sha
+                        ),
                     });
                 }
                 if let Some(h) = &rel.input_hash
@@ -326,7 +335,9 @@ impl Records {
                 {
                     return Err(ParseError::InvalidRecord {
                         unit: unit.clone(),
-                        detail: format!("last_released.input_hash {h:?} is not valid hex or sha256:<hex>"),
+                        detail: format!(
+                            "last_released.input_hash {h:?} is not valid hex or sha256:<hex>"
+                        ),
                     });
                 }
                 if let Some(h) = &rel.own_hash
@@ -334,7 +345,9 @@ impl Records {
                 {
                     return Err(ParseError::InvalidRecord {
                         unit: unit.clone(),
-                        detail: format!("last_released.own_hash {h:?} is not valid hex or sha256:<hex>"),
+                        detail: format!(
+                            "last_released.own_hash {h:?} is not valid hex or sha256:<hex>"
+                        ),
                     });
                 }
             }
@@ -342,7 +355,10 @@ impl Records {
                 if !is_valid_oid(&att.sha) {
                     return Err(ParseError::InvalidRecord {
                         unit: unit.clone(),
-                        detail: format!("last_attempt.sha {:?} is not a 40/64-hex commit OID", att.sha),
+                        detail: format!(
+                            "last_attempt.sha {:?} is not a 40/64-hex commit OID",
+                            att.sha
+                        ),
                     });
                 }
                 if let Some(h) = &att.input_hash
@@ -350,7 +366,9 @@ impl Records {
                 {
                     return Err(ParseError::InvalidRecord {
                         unit: unit.clone(),
-                        detail: format!("last_attempt.input_hash {h:?} is not valid hex or sha256:<hex>"),
+                        detail: format!(
+                            "last_attempt.input_hash {h:?} is not valid hex or sha256:<hex>"
+                        ),
                     });
                 }
             }
@@ -411,13 +429,17 @@ pub fn normalize_hash(h: &str) -> &str {
 
 pub fn is_valid_oid(s: &str) -> bool {
     (s.len() == 40 || s.len() == 64)
-        && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
         && !s.bytes().all(|b| b == b'0')
 }
 
 pub fn is_valid_hash_ref(s: &str) -> bool {
     let bare = normalize_hash(s);
-    bare.len() == 64 && bare.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    bare.len() == 64
+        && bare
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 fn deserialize_unique_unit_records<'de, D>(

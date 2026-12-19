@@ -11,7 +11,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::bump::{ChangeClass, DeployKind};
-use crate::grammar::{Digest, Sha, Slug, TagParseError, UnitName, UtcStamp, format_version, parse_version};
+use crate::grammar::{
+    Digest, Sha, Slug, TagParseError, UnitName, UtcStamp, format_version, parse_version,
+};
 use crate::plan::Refusal;
 use crate::prerelease::is_dirty_version_string;
 use crate::version::{Tag, Version};
@@ -271,7 +273,11 @@ impl Attestation {
         };
         let deploy_id = match fields.get("deploy") {
             Some(v) => {
-                if v.len() != 16 || !v.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
+                if v.len() != 16
+                    || !v
+                        .bytes()
+                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                {
                     return None;
                 }
                 Some((*v).to_string())
@@ -458,7 +464,12 @@ pub struct EvidenceSet {
 impl Evidence {
     /// Validate evidence strictly against the requested `(unit, sha, artifact)`.
     /// Fail closed: returns all refusals discovered.
-    pub fn validate(&self, unit: &UnitName, sha: &Sha, artifact: &Digest) -> Result<Vec<GateRun>, Vec<Refusal>> {
+    pub fn validate(
+        &self,
+        unit: &UnitName,
+        sha: &Sha,
+        artifact: &Digest,
+    ) -> Result<Vec<GateRun>, Vec<Refusal>> {
         let mut refusals = Vec::new();
         if self.schema != EVIDENCE_SCHEMA {
             refusals.push(Refusal::EvidenceMismatch {
@@ -528,7 +539,8 @@ impl Evidence {
         }
         // Destination live verification requirement:
         // required unless class is `release-asset` or `none`.
-        let needs_live_verify = self.destination.class != "release-asset" && self.destination.class != "none";
+        let needs_live_verify =
+            self.destination.class != "release-asset" && self.destination.class != "none";
         if needs_live_verify {
             match &self.live_verify {
                 Some(lv) if lv.ok => {}
@@ -545,7 +557,8 @@ impl Evidence {
         }
 
         // Validate required checks.
-        let required_checks: Vec<&EvidenceCheck> = self.checks.iter().filter(|c| c.required).collect();
+        let required_checks: Vec<&EvidenceCheck> =
+            self.checks.iter().filter(|c| c.required).collect();
         if required_checks.is_empty() {
             refusals.push(Refusal::GateNotGreen {
                 unit: unit.to_string(),
@@ -580,7 +593,12 @@ impl Evidence {
                 });
                 continue;
             }
-            let name = check.name.replace('\n', " ").replace('\r', " ").trim().to_string();
+            let name = check
+                .name
+                .replace('\n', " ")
+                .replace('\r', " ")
+                .trim()
+                .to_string();
             if name.is_empty() {
                 refusals.push(Refusal::EvidenceMismatch {
                     unit: unit.to_string(),
@@ -631,7 +649,8 @@ impl Evidence {
     /// Parse either a single `fleet-release-evidence/v1` or a
     /// `fleet-release-evidence-set/v1` JSON string.
     pub fn parse_single_or_set(raw: &str) -> Result<Vec<Self>, String> {
-        let val: Value = serde_json::from_str(raw).map_err(|e| format!("invalid evidence JSON: {e}"))?;
+        let val: Value =
+            serde_json::from_str(raw).map_err(|e| format!("invalid evidence JSON: {e}"))?;
         let schema = val
             .get("schema")
             .and_then(Value::as_str)
@@ -719,8 +738,8 @@ const SHA256_K: [u32; 64] = [
 /// Compute SHA-256 of `data` as 32 raw bytes.
 pub fn sha256_bytes(data: &[u8]) -> [u8; 32] {
     let mut h: [u32; 8] = [
-        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
-        0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+        0x5be0cd19,
     ];
     let bit_len = (data.len() as u64).wrapping_mul(8);
     let mut msg = data.to_vec();

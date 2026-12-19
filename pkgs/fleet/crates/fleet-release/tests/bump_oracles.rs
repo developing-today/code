@@ -10,11 +10,9 @@ use fleet_release::bump::{
     ChangeClass, ClassEvidence, DeployKind, Enrollment, RefKind, derive_kind, next_version,
     parse_class_trailers, plan_version_file_updates, repo_bump, resolve_class,
 };
-use fleet_release::grammar::{is_bare_clean_version};
+use fleet_release::grammar::is_bare_clean_version;
 use fleet_release::model::{MemBackend, MemWorld};
-use fleet_release::plan::{
-    Ancestry, Facts, Refusal, Stage, TagState, TxPlan, plan,
-};
+use fleet_release::plan::{Ancestry, Facts, Refusal, Stage, TagState, TxPlan, plan};
 use fleet_release::store::{Engine, EngineConfig, EngineError, TagStore};
 use fleet_release::version::Core;
 use proptest::prelude::*;
@@ -178,7 +176,13 @@ fn oracle_feature_deploy_no_clean_tags() {
         grandfathered: &[],
     };
     let enr = common::enrollment(&["pm"]);
-    let ureq = common::make_unit_req("pm", &feat_c, &common::det_digest("feat"), None, Some(ChangeClass::Feature));
+    let ureq = common::make_unit_req(
+        "pm",
+        &feat_c,
+        &common::det_digest("feat"),
+        None,
+        Some(ChangeClass::Feature),
+    );
     let req = common::make_release_req(
         &feat_c,
         RefKind::Other(common::slug("feat/flags-ui")),
@@ -197,9 +201,20 @@ fn oracle_feature_deploy_no_clean_tags() {
             .filter(|k| fleet_release::is_clean_tag(k))
             .cloned()
             .collect();
-        assert_eq!(before_clean, after_clean, "oracle: feature-deploy-no-clean-tags");
-        assert!(w.tags.keys().any(|k| k.starts_with("pm/v0.1.0-dev.1+feat-flags-ui.")));
-        assert!(w.tags.keys().any(|k| k.starts_with("repo/v0.0.5-dev.1+feat-flags-ui.")));
+        assert_eq!(
+            before_clean, after_clean,
+            "oracle: feature-deploy-no-clean-tags"
+        );
+        assert!(
+            w.tags
+                .keys()
+                .any(|k| k.starts_with("pm/v0.1.0-dev.1+feat-flags-ui."))
+        );
+        assert!(
+            w.tags
+                .keys()
+                .any(|k| k.starts_with("repo/v0.0.5-dev.1+feat-flags-ui."))
+        );
     });
 }
 
@@ -212,7 +227,14 @@ fn oracle_changed_units_only() {
     let ih_old = common::det_digest("old-input");
     let ih_new = common::det_digest("new-input");
     common::insert_attested_clean(&mut world, "pm", Core::new(5, 1), &c1, 1, Some(ih_old));
-    common::insert_attested_clean(&mut world, "fleet", Core::new(7, 3), &c1, 1, Some(ih_same.clone()));
+    common::insert_attested_clean(
+        &mut world,
+        "fleet",
+        Core::new(7, 3),
+        &c1,
+        1,
+        Some(ih_same.clone()),
+    );
     common::insert_attested_clean(&mut world, "repo", Core::new(3, 2), &c1, 1, None);
 
     let backend = MemBackend::new(world);
@@ -224,13 +246,38 @@ fn oracle_changed_units_only() {
         grandfathered: &[],
     };
     let enr = common::enrollment(&["pm", "fleet"]);
-    let u_pm = common::make_unit_req("pm", &c2, &common::det_digest("pm2"), Some(ih_new), Some(ChangeClass::Feature));
-    let u_fleet = common::make_unit_req("fleet", &c2, &common::det_digest("fl2"), Some(ih_same), Some(ChangeClass::Fix));
-    let req = common::make_release_req(&c2, RefKind::Main, vec![u_pm, u_fleet], enr, Stage::OneGo, 1_766_000_300);
+    let u_pm = common::make_unit_req(
+        "pm",
+        &c2,
+        &common::det_digest("pm2"),
+        Some(ih_new),
+        Some(ChangeClass::Feature),
+    );
+    let u_fleet = common::make_unit_req(
+        "fleet",
+        &c2,
+        &common::det_digest("fl2"),
+        Some(ih_same),
+        Some(ChangeClass::Fix),
+    );
+    let req = common::make_release_req(
+        &c2,
+        RefKind::Main,
+        vec![u_pm, u_fleet],
+        enr,
+        Stage::OneGo,
+        1_766_000_300,
+    );
     let res = engine.release(&req).expect("release succeeds");
     assert_eq!(res.repo_tag.as_deref(), Some("repo/v0.4.0"));
-    assert_eq!(res.unit_tags.get("pm").map(String::as_str), Some("pm/v0.6.0"));
-    assert!(!res.unit_tags.contains_key("fleet"), "oracle: changed-units-only");
+    assert_eq!(
+        res.unit_tags.get("pm").map(String::as_str),
+        Some("pm/v0.6.0")
+    );
+    assert!(
+        !res.unit_tags.contains_key("fleet"),
+        "oracle: changed-units-only"
+    );
     assert_eq!(res.skipped_unchanged, vec!["fleet".to_string()]);
 }
 
@@ -241,10 +288,31 @@ fn worked_examples_e1_e2_e4_e5_e7() {
     let c1 = world.commit_on_main("e1-base");
     let c2 = world.commit_on_main("e1-deploy");
     common::insert_attested_clean(&mut world, "repo", Core::new(3, 2), &c1, 1, None);
-    common::insert_attested_clean(&mut world, "pm", Core::new(5, 1), &c1, 1, Some(common::det_digest("pm1")));
-    common::insert_attested_clean(&mut world, "id", Core::new(2, 0), &c1, 1, Some(common::det_digest("id1")));
+    common::insert_attested_clean(
+        &mut world,
+        "pm",
+        Core::new(5, 1),
+        &c1,
+        1,
+        Some(common::det_digest("pm1")),
+    );
+    common::insert_attested_clean(
+        &mut world,
+        "id",
+        Core::new(2, 0),
+        &c1,
+        1,
+        Some(common::det_digest("id1")),
+    );
     let ih_fleet = common::det_digest("fleet-unchanged");
-    common::insert_attested_clean(&mut world, "fleet", Core::new(7, 3), &c1, 1, Some(ih_fleet.clone()));
+    common::insert_attested_clean(
+        &mut world,
+        "fleet",
+        Core::new(7, 3),
+        &c1,
+        1,
+        Some(ih_fleet.clone()),
+    );
 
     let backend = MemBackend::new(world);
     let engine = Engine {
@@ -260,9 +328,27 @@ fn worked_examples_e1_e2_e4_e5_e7() {
             &c2,
             RefKind::Main,
             vec![
-                common::make_unit_req("pm", &c2, &common::det_digest("e1-pm"), Some(common::det_digest("pm2")), Some(ChangeClass::Feature)),
-                common::make_unit_req("id", &c2, &common::det_digest("e1-id"), Some(common::det_digest("id2")), Some(ChangeClass::Fix)),
-                common::make_unit_req("fleet", &c2, &common::det_digest("e1-fl"), Some(ih_fleet), Some(ChangeClass::Fix)),
+                common::make_unit_req(
+                    "pm",
+                    &c2,
+                    &common::det_digest("e1-pm"),
+                    Some(common::det_digest("pm2")),
+                    Some(ChangeClass::Feature),
+                ),
+                common::make_unit_req(
+                    "id",
+                    &c2,
+                    &common::det_digest("e1-id"),
+                    Some(common::det_digest("id2")),
+                    Some(ChangeClass::Fix),
+                ),
+                common::make_unit_req(
+                    "fleet",
+                    &c2,
+                    &common::det_digest("e1-fl"),
+                    Some(ih_fleet),
+                    Some(ChangeClass::Fix),
+                ),
             ],
             enr.clone(),
             Stage::OneGo,
@@ -270,8 +356,14 @@ fn worked_examples_e1_e2_e4_e5_e7() {
         ))
         .expect("E1");
     assert_eq!(r1.repo_tag.as_deref(), Some("repo/v0.4.0"));
-    assert_eq!(r1.unit_tags.get("pm").map(String::as_str), Some("pm/v0.6.0"));
-    assert_eq!(r1.unit_tags.get("id").map(String::as_str), Some("id/v0.2.1"));
+    assert_eq!(
+        r1.unit_tags.get("pm").map(String::as_str),
+        Some("pm/v0.6.0")
+    );
+    assert_eq!(
+        r1.unit_tags.get("id").map(String::as_str),
+        Some("id/v0.2.1")
+    );
     assert!(!r1.unit_tags.contains_key("fleet"));
 
     // E2: Single-unit standard deploy of pm (fix).
@@ -280,24 +372,41 @@ fn worked_examples_e1_e2_e4_e5_e7() {
         .release(&common::make_release_req(
             &c3,
             RefKind::Main,
-            vec![common::make_unit_req("pm", &c3, &common::det_digest("e2-pm"), Some(common::det_digest("pm3")), Some(ChangeClass::Fix))],
+            vec![common::make_unit_req(
+                "pm",
+                &c3,
+                &common::det_digest("e2-pm"),
+                Some(common::det_digest("pm3")),
+                Some(ChangeClass::Fix),
+            )],
             enr.clone(),
             Stage::OneGo,
             1_766_000_200,
         ))
         .expect("E2");
     assert_eq!(r2.repo_tag.as_deref(), Some("repo/v0.4.1"));
-    assert_eq!(r2.unit_tags.get("pm").map(String::as_str), Some("pm/v0.6.1"));
+    assert_eq!(
+        r2.unit_tags.get("pm").map(String::as_str),
+        Some("pm/v0.6.1")
+    );
 
     // E4: Hotfix maps to standard (patch).
     let c4 = backend.with_world_mut(|w| w.commit_on_main("e4"));
     let mut hotfix_enr = enr.clone();
     hotfix_enr.enrolled.insert(common::unit("ledger-svc"));
-    backend.with_world_mut(|w| common::insert_attested_clean(w, "ledger-svc", Core::new(1, 4), &c3, 3, None));
+    backend.with_world_mut(|w| {
+        common::insert_attested_clean(w, "ledger-svc", Core::new(1, 4), &c3, 3, None)
+    });
     let mut req4 = common::make_release_req(
         &c4,
         RefKind::Main,
-        vec![common::make_unit_req("ledger-svc", &c4, &common::det_digest("e4"), None, Some(ChangeClass::Fix))],
+        vec![common::make_unit_req(
+            "ledger-svc",
+            &c4,
+            &common::det_digest("e4"),
+            None,
+            Some(ChangeClass::Fix),
+        )],
         hotfix_enr,
         Stage::OneGo,
         1_766_000_300,
@@ -306,14 +415,23 @@ fn worked_examples_e1_e2_e4_e5_e7() {
     let r4 = engine.release(&req4).expect("E4 hotfix");
     assert_eq!(r4.kind, DeployKind::Standard);
     assert_eq!(r4.repo_tag.as_deref(), Some("repo/v0.4.2"));
-    assert_eq!(r4.unit_tags.get("ledger-svc").map(String::as_str), Some("ledger-svc/v0.1.5"));
+    assert_eq!(
+        r4.unit_tags.get("ledger-svc").map(String::as_str),
+        Some("ledger-svc/v0.1.5")
+    );
 
     // E5: Unit-release still bumps repo patch.
     let c5 = backend.with_world_mut(|w| w.commit_on_main("e5"));
     let mut req5 = common::make_release_req(
         &c5,
         RefKind::Main,
-        vec![common::make_unit_req("id", &c5, &common::det_digest("e5"), None, Some(ChangeClass::Feature))],
+        vec![common::make_unit_req(
+            "id",
+            &c5,
+            &common::det_digest("e5"),
+            None,
+            Some(ChangeClass::Feature),
+        )],
         enr.clone(),
         Stage::OneGo,
         1_766_000_400,
@@ -321,11 +439,20 @@ fn worked_examples_e1_e2_e4_e5_e7() {
     req5.declared_kind = Some(DeployKind::UnitRelease);
     let r5 = engine.release(&req5).expect("E5 unit-release");
     assert_eq!(r5.repo_tag.as_deref(), Some("repo/v0.4.3"));
-    assert_eq!(r5.unit_tags.get("id").map(String::as_str), Some("id/v0.3.0"));
+    assert_eq!(
+        r5.unit_tags.get("id").map(String::as_str),
+        Some("id/v0.3.0")
+    );
 
     // E7: Retag attempt refuses (NotExactlyNext / TagTaken).
     let c6 = backend.with_world_mut(|w| w.commit_on_main("e7"));
-    let mut bad_unit = common::make_unit_req("pm", &c6, &common::det_digest("e7"), None, Some(ChangeClass::Fix));
+    let mut bad_unit = common::make_unit_req(
+        "pm",
+        &c6,
+        &common::det_digest("e7"),
+        None,
+        Some(ChangeClass::Fix),
+    );
     bad_unit.requested_core = Some(Core::new(6, 1));
     let err = engine
         .release(&common::make_release_req(
@@ -337,7 +464,9 @@ fn worked_examples_e1_e2_e4_e5_e7() {
             1_766_000_500,
         ))
         .expect_err("E7 must refuse retag");
-    assert!(matches!(err, EngineError::Refused(rs) if rs.iter().any(|r| matches!(r, Refusal::NotExactlyNext { .. }))));
+    assert!(
+        matches!(err, EngineError::Refused(rs) if rs.iter().any(|r| matches!(r, Refusal::NotExactlyNext { .. })))
+    );
 }
 
 #[test]
@@ -355,7 +484,10 @@ fn class_trailers_parse_unit_and_generic() {
         }),
         ChangeClass::Feature
     );
-    assert_eq!(next_version(None, ChangeClass::Feature, &common::unit("pm")).unwrap(), Core::FIRST);
+    assert_eq!(
+        next_version(None, ChangeClass::Feature, &common::unit("pm")).unwrap(),
+        Core::FIRST
+    );
 }
 
 #[test]

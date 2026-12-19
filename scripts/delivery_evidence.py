@@ -87,9 +87,28 @@ ALLOWED_LIGHT_RUNNERS = frozenset(
 OPERATOR_SECRET_NAMES = frozenset({"BWS_ACCESS_TOKEN", "OP_SERVICE_ACCOUNT_TOKEN"})
 
 ALL_PROOF_IDS = (
-    "P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8",
-    "X1", "X2", "X3", "X4", "X5", "X6", "X7", "X8",
-    "X9", "X10", "X11", "X12", "X13", "X14",
+    "P1",
+    "P2",
+    "P3",
+    "P4",
+    "P5",
+    "P6",
+    "P7",
+    "P8",
+    "X1",
+    "X2",
+    "X3",
+    "X4",
+    "X5",
+    "X6",
+    "X7",
+    "X8",
+    "X9",
+    "X10",
+    "X11",
+    "X12",
+    "X13",
+    "X14",
 )
 
 PROOF_TITLES = {
@@ -158,15 +177,22 @@ SECRET_PATTERNS = (
     ("slack_token", re.compile(r"xox[abprs]-[A-Za-z0-9-]{10,}")),
     ("private_key_pem", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
     ("bearer_token", re.compile(r"Bearer\s+[A-Za-z0-9._~+/=-]{16,}")),
-    ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b")),
+    (
+        "jwt",
+        re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"),
+    ),
     ("bws_or_op_token", re.compile(r"\b(?:bws|ops)_[A-Za-z0-9_]{16,}\b")),
     ("op_ref_with_value", re.compile(r"op://[^\s\"']+[?=][^\s\"']+")),
     (
         "url_secret_query",
-        re.compile(r"[?&](?:token|sig|signature|key|secret|access_token|api_key)=[^&#\s\"']+"),
+        re.compile(
+            r"[?&](?:token|sig|signature|key|secret|access_token|api_key)=[^&#\s\"']+"
+        ),
     ),
 )
-SECRET_ENV_NAME_RE = re.compile(r"(TOKEN|SECRET|KEY|PASSWORD|PASSWD|CREDENTIAL)", re.IGNORECASE)
+SECRET_ENV_NAME_RE = re.compile(
+    r"(TOKEN|SECRET|KEY|PASSWORD|PASSWD|CREDENTIAL)", re.IGNORECASE
+)
 
 RATE_LIMIT_RE = re.compile(
     r"API rate limit exceeded|secondary rate limit|HTTP\s+429|HTTP\s+50[234]|"
@@ -206,30 +232,34 @@ class CommandSpec:
 
 COMMAND_SPECS = {
     "collect": CommandSpec(
-        value_flags=frozenset({
-            "--manifest",
-            "--snapshot-dir",
-            "--repo",
-            "--gh-bin",
-            "--git-bin",
-            "--settle-seconds",
-            "--deadline-seconds",
-            "--max-requests",
-            "--now",
-        }),
+        value_flags=frozenset(
+            {
+                "--manifest",
+                "--snapshot-dir",
+                "--repo",
+                "--gh-bin",
+                "--git-bin",
+                "--settle-seconds",
+                "--deadline-seconds",
+                "--max-requests",
+                "--now",
+            }
+        ),
         repeatable_flags=frozenset(),
         bool_flags=frozenset({"--probe-live", "--recompute-asset-digests"}),
         required_flags=frozenset({"--manifest", "--snapshot-dir"}),
     ),
     "evaluate": CommandSpec(
-        value_flags=frozenset({
-            "--manifest",
-            "--snapshot-dir",
-            "--out",
-            "--sla-seconds",
-            "--gate-budget-seconds",
-            "--tolerance-seconds",
-        }),
+        value_flags=frozenset(
+            {
+                "--manifest",
+                "--snapshot-dir",
+                "--out",
+                "--sla-seconds",
+                "--gate-budget-seconds",
+                "--tolerance-seconds",
+            }
+        ),
         repeatable_flags=frozenset({"--only"}),
         bool_flags=frozenset(),
         required_flags=frozenset({"--manifest", "--snapshot-dir", "--out"}),
@@ -241,7 +271,9 @@ COMMAND_SPECS = {
         required_flags=frozenset({"--evidence", "--out"}),
     ),
     "check": CommandSpec(
-        value_flags=frozenset({"--evidence", "--snapshot-dir", "--rendered", "--schema"}),
+        value_flags=frozenset(
+            {"--evidence", "--snapshot-dir", "--rendered", "--schema"}
+        ),
         repeatable_flags=frozenset(),
         bool_flags=frozenset(),
         required_flags=frozenset({"--evidence"}),
@@ -264,7 +296,9 @@ def parse_iso8601(value: str) -> datetime:
     return dt.astimezone(timezone.utc)
 
 
-def _parse_non_negative_number(opt: str, raw: str, *, integer: bool = False) -> int | float:
+def _parse_non_negative_number(
+    opt: str, raw: str, *, integer: bool = False
+) -> int | float:
     try:
         num: int | float = int(raw) if integer else float(raw)
     except ValueError as exc:
@@ -282,7 +316,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         )
     command = argv[0]
     if command not in COMMAND_SPECS:
-        raise UsageError(f"unknown subcommand: {command!r} (expected one of {sorted(COMMAND_SPECS)})")
+        raise UsageError(
+            f"unknown subcommand: {command!r} (expected one of {sorted(COMMAND_SPECS)})"
+        )
 
     spec = COMMAND_SPECS[command]
     rest = argv[1:]
@@ -298,7 +334,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     while i < len(rest):
         tok = rest[i]
         if tok in ("-h", "--help"):
-            raise UsageError(f"usage: delivery_evidence.py {command} (see module docstring)")
+            raise UsageError(
+                f"usage: delivery_evidence.py {command} (see module docstring)"
+            )
         if tok.startswith("--") and "=" in tok:
             raise UsageError(
                 f"inline --opt=value form is refused; use separate flag and value: {tok!r}"
@@ -340,7 +378,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         ns.snapshot_dir = values["--snapshot-dir"]
         ns.repo = values.get("--repo")
         if ns.repo is not None and not REPO_RE.fullmatch(ns.repo):
-            raise UsageError(f"invalid --repo format (expected OWNER/REPO): {ns.repo!r}")
+            raise UsageError(
+                f"invalid --repo format (expected OWNER/REPO): {ns.repo!r}"
+            )
         ns.gh_bin = values.get("--gh-bin", "gh")
         ns.git_bin = values.get("--git-bin", "git")
         ns.settle_seconds = _parse_non_negative_number(
@@ -413,7 +453,9 @@ def scan_for_secrets(text: str, env: dict[str, str] | None = None) -> list[str]:
     return sorted(set(findings))
 
 
-def assert_no_secrets(text: str, context: str, env: dict[str, str] | None = None) -> None:
+def assert_no_secrets(
+    text: str, context: str, env: dict[str, str] | None = None
+) -> None:
     findings = scan_for_secrets(text, env=env)
     if findings:
         raise RedactionError(
@@ -422,7 +464,11 @@ def assert_no_secrets(text: str, context: str, env: dict[str, str] | None = None
 
 
 def atomic_write_text(
-    path: Path, text: str, *, env: dict[str, str] | None = None, context: str | None = None
+    path: Path,
+    text: str,
+    *,
+    env: dict[str, str] | None = None,
+    context: str | None = None,
 ) -> None:
     """Scan `text` for secrets BEFORE touching disk; write atomically on success."""
     assert_no_secrets(text, context or str(path), env=env)
@@ -453,7 +499,11 @@ def sha256_hex(data: bytes | str) -> str:
 
 def compute_index_sha256(evidence: dict[str, Any]) -> str:
     """Self-hash over canonical JSON excluding `index_sha256` and `observation_meta`."""
-    body = {k: v for k, v in evidence.items() if k not in ("index_sha256", "observation_meta")}
+    body = {
+        k: v
+        for k, v in evidence.items()
+        if k not in ("index_sha256", "observation_meta")
+    }
     return sha256_hex(canonical_json(body, pretty=False))
 
 
@@ -513,7 +563,9 @@ def validate_schema(
             if not validate_schema(instance, branch, root_schema=root, path=path):
                 branch_matches += 1
         if branch_matches != 1:
-            errors.append(f"{path}: matched {branch_matches} oneOf branches (expected 1)")
+            errors.append(
+                f"{path}: matched {branch_matches} oneOf branches (expected 1)"
+            )
         return errors
 
     if "const" in schema and instance != schema["const"]:
@@ -527,14 +579,20 @@ def validate_schema(
     if "type" in schema:
         types = schema["type"] if isinstance(schema["type"], list) else [schema["type"]]
         if not any(_json_type_matches(instance, t) for t in types):
-            errors.append(f"{path}: expected type {types}, got {type(instance).__name__}")
+            errors.append(
+                f"{path}: expected type {types}, got {type(instance).__name__}"
+            )
             return errors
 
     if isinstance(instance, str):
         if "minLength" in schema and len(instance) < schema["minLength"]:
-            errors.append(f"{path}: string shorter than minLength {schema['minLength']}")
+            errors.append(
+                f"{path}: string shorter than minLength {schema['minLength']}"
+            )
         if "pattern" in schema and re.search(schema["pattern"], instance) is None:
-            errors.append(f"{path}: string {instance!r} does not match pattern {schema['pattern']!r}")
+            errors.append(
+                f"{path}: string {instance!r} does not match pattern {schema['pattern']!r}"
+            )
 
     if isinstance(instance, (int, float)) and not isinstance(instance, bool):
         if "minimum" in schema and instance < schema["minimum"]:
@@ -543,7 +601,11 @@ def validate_schema(
     if isinstance(instance, list) and "items" in schema:
         item_schema = schema["items"]
         for idx, item in enumerate(instance):
-            errors.extend(validate_schema(item, item_schema, root_schema=root, path=f"{path}[{idx}]"))
+            errors.extend(
+                validate_schema(
+                    item, item_schema, root_schema=root, path=f"{path}[{idx}]"
+                )
+            )
 
     if isinstance(instance, dict):
         props = schema.get("properties", {})
@@ -553,11 +615,15 @@ def validate_schema(
         addl = schema.get("additionalProperties", True)
         for k, v in instance.items():
             if k in props:
-                errors.extend(validate_schema(v, props[k], root_schema=root, path=f"{path}.{k}"))
+                errors.extend(
+                    validate_schema(v, props[k], root_schema=root, path=f"{path}.{k}")
+                )
             elif addl is False:
                 errors.append(f"{path}: unexpected additional property {k!r}")
             elif isinstance(addl, dict):
-                errors.extend(validate_schema(v, addl, root_schema=root, path=f"{path}.{k}"))
+                errors.extend(
+                    validate_schema(v, addl, root_schema=root, path=f"{path}.{k}")
+                )
     return errors
 
 
@@ -566,33 +632,62 @@ def validate_schema(
 # ---------------------------------------------------------------------------
 
 
-_FORBIDDEN_GH_PREFIXES = ("-X", "--method", "-f", "--field", "-F", "--raw-field", "--input")
+_FORBIDDEN_GH_PREFIXES = (
+    "-X",
+    "--method",
+    "-f",
+    "--field",
+    "-F",
+    "--raw-field",
+    "--input",
+)
 
 
 def validate_gh_readonly_args(args: list[str]) -> None:
     """Allow only `gh api <endpoint>` GET calls; refuse any write/body override."""
     if not args or args[0] != "api":
-        raise ReadOnlyGuardError(f"only `gh api` GET calls are permitted, got: {args[:2]!r}")
+        raise ReadOnlyGuardError(
+            f"only `gh api` GET calls are permitted, got: {args[:2]!r}"
+        )
     for arg in args[1:]:
         if arg in ("-X", "--method", "-f", "--field", "-F", "--raw-field", "--input"):
-            raise ReadOnlyGuardError(f"write/body override refused in read-only gh call: {arg!r}")
+            raise ReadOnlyGuardError(
+                f"write/body override refused in read-only gh call: {arg!r}"
+            )
         for pref in _FORBIDDEN_GH_PREFIXES:
-            if arg.startswith(pref + "=") or (pref in ("-X", "-f", "-F") and arg.startswith(pref)):
-                raise ReadOnlyGuardError(f"write/body override refused in read-only gh call: {arg!r}")
+            if arg.startswith(pref + "=") or (
+                pref in ("-X", "-f", "-F") and arg.startswith(pref)
+            ):
+                raise ReadOnlyGuardError(
+                    f"write/body override refused in read-only gh call: {arg!r}"
+                )
         if "/logs" in arg or arg.endswith("/zip"):
-            raise ReadOnlyGuardError(f"fetching Actions logs or artifact zips is forbidden: {arg!r}")
+            raise ReadOnlyGuardError(
+                f"fetching Actions logs or artifact zips is forbidden: {arg!r}"
+            )
 
 
 def validate_git_readonly_args(args: list[str]) -> None:
     """Allow only `git ls-remote ...` calls."""
     if not args or args[0] != "ls-remote":
-        raise ReadOnlyGuardError(f"only `git ls-remote` is permitted, got: {args[:2]!r}")
+        raise ReadOnlyGuardError(
+            f"only `git ls-remote` is permitted, got: {args[:2]!r}"
+        )
 
 
 def minimal_child_env(base_env: dict[str, str] | None = None) -> dict[str, str]:
     """Minimal environment for child gh/git processes."""
     src = os.environ if base_env is None else base_env
-    keep = ("PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "GH_TOKEN", "GITHUB_TOKEN", "GH_HOST")
+    keep = (
+        "PATH",
+        "HOME",
+        "TMPDIR",
+        "LANG",
+        "LC_ALL",
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+        "GH_HOST",
+    )
     out = {k: src[k] for k in keep if k in src}
     out["GIT_TERMINAL_PROMPT"] = "0"
     return out
@@ -614,7 +709,9 @@ def _is_retryable_read_error(returncode: int, stderr: str) -> bool:
     return bool(RATE_LIMIT_RE.search(stderr))
 
 
-def _default_runner(cmd: list[str], env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+def _default_runner(
+    cmd: list[str], env: dict[str, str]
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(cmd, env=env, capture_output=True, text=True, check=False)
 
 
@@ -622,7 +719,9 @@ def fetch_with_retry(
     cmd: list[str],
     *,
     is_git: bool = False,
-    runner: Callable[[list[str], dict[str, str]], subprocess.CompletedProcess[str]] = _default_runner,
+    runner: Callable[
+        [list[str], dict[str, str]], subprocess.CompletedProcess[str]
+    ] = _default_runner,
     sleep_fn: Callable[[float], None] = time.sleep,
     clock_fn: Callable[[], float] = time.monotonic,
     rng: random.Random | None = None,
@@ -703,14 +802,30 @@ def collect_settled(
             prev_hash = None
 
         elapsed = clock_fn() - start
-        wait = backoff if reads == 1 else min(max(backoff, 1.0) * (1.5 ** (reads - 1)), 30.0)
+        wait = (
+            backoff
+            if reads == 1
+            else min(max(backoff, 1.0) * (1.5 ** (reads - 1)), 30.0)
+        )
         if reads > 1 and wait > 0:
             wait += r.uniform(0.0, min(1.0, wait * 0.25))
-        if elapsed + wait > deadline_seconds or (reads >= 2 and settle_seconds == 0 and not is_terminal):
+        if elapsed + wait > deadline_seconds or (
+            reads >= 2 and settle_seconds == 0 and not is_terminal
+        ):
             if reads >= 2 and status == 200 and is_terminal and prev_hash is not None:
                 # One final check exceeded deadline -> inconclusive.
-                return last_payload, False, reads, "deadline exceeded before two matching terminal reads"
-            return last_payload, False, reads, last_err or "deadline exceeded before settling"
+                return (
+                    last_payload,
+                    False,
+                    reads,
+                    "deadline exceeded before two matching terminal reads",
+                )
+            return (
+                last_payload,
+                False,
+                reads,
+                last_err or "deadline exceeded before settling",
+            )
         sleep_fn(wait)
 
 
@@ -752,7 +867,9 @@ def project_run(raw: dict[str, Any]) -> dict[str, Any]:
         out["triggering_actor"] = actor
     if isinstance(raw.get("referenced_workflows"), list):
         out["referenced_workflows"] = [
-            _pick(rw, ("path", "sha", "ref")) for rw in raw["referenced_workflows"] if isinstance(rw, dict)
+            _pick(rw, ("path", "sha", "ref"))
+            for rw in raw["referenced_workflows"]
+            if isinstance(rw, dict)
         ]
     return out
 
@@ -784,7 +901,17 @@ def project_job(raw: dict[str, Any]) -> dict[str, Any]:
             out["check_run_id"] = int(m.group(1))
     if isinstance(raw.get("steps"), list):
         out["steps"] = [
-            _pick(s, ("name", "status", "conclusion", "number", "started_at", "completed_at"))
+            _pick(
+                s,
+                (
+                    "name",
+                    "status",
+                    "conclusion",
+                    "number",
+                    "started_at",
+                    "completed_at",
+                ),
+            )
             for s in raw["steps"]
             if isinstance(s, dict)
         ]
@@ -792,7 +919,18 @@ def project_job(raw: dict[str, Any]) -> dict[str, Any]:
 
 
 def project_artifact(raw: dict[str, Any]) -> dict[str, Any]:
-    out = _pick(raw, ("id", "name", "size_in_bytes", "expired", "created_at", "updated_at", "digest"))
+    out = _pick(
+        raw,
+        (
+            "id",
+            "name",
+            "size_in_bytes",
+            "expired",
+            "created_at",
+            "updated_at",
+            "digest",
+        ),
+    )
     wr = raw.get("workflow_run")
     if isinstance(wr, dict):
         out["workflow_run"] = _pick(wr, ("id", "head_sha", "head_branch"))
@@ -842,7 +980,18 @@ def project_tag_object(raw: dict[str, Any]) -> dict[str, Any]:
 
 
 def project_check_run(raw: dict[str, Any]) -> dict[str, Any]:
-    out = _pick(raw, ("id", "name", "status", "conclusion", "started_at", "completed_at", "details_url"))
+    out = _pick(
+        raw,
+        (
+            "id",
+            "name",
+            "status",
+            "conclusion",
+            "started_at",
+            "completed_at",
+            "details_url",
+        ),
+    )
     app = raw.get("app")
     if isinstance(app, dict) and "slug" in app:
         out["app_slug"] = app["slug"]
@@ -857,7 +1006,18 @@ def project_deployment(raw: dict[str, Any]) -> dict[str, Any]:
 
 
 def project_deployment_status(raw: dict[str, Any]) -> dict[str, Any]:
-    return _pick(raw, ("id", "state", "environment", "environment_url", "log_url", "created_at", "description"))
+    return _pick(
+        raw,
+        (
+            "id",
+            "state",
+            "environment",
+            "environment_url",
+            "log_url",
+            "created_at",
+            "description",
+        ),
+    )
 
 
 def project_compare(raw: dict[str, Any]) -> dict[str, Any]:
@@ -874,7 +1034,11 @@ def project_branch(raw: dict[str, Any]) -> dict[str, Any]:
 
 def project_secret_names(raw: dict[str, Any]) -> dict[str, Any]:
     secrets = raw.get("secrets", [])
-    names = sorted(s["name"] for s in secrets if isinstance(s, dict) and isinstance(s.get("name"), str))
+    names = sorted(
+        s["name"]
+        for s in secrets
+        if isinstance(s, dict) and isinstance(s.get("name"), str)
+    )
     return {"names": names}
 
 
@@ -886,17 +1050,29 @@ def strip_url_userinfo_and_query(url: str) -> str:
     return urllib.parse.urlunsplit((parsed.scheme, host, parsed.path, "", ""))
 
 
-def probe_live_endpoint(url: str, allowed_hosts: set[str], timeout: float = 10.0) -> dict[str, Any]:
+def probe_live_endpoint(
+    url: str, allowed_hosts: set[str], timeout: float = 10.0
+) -> dict[str, Any]:
     """Optional unauthenticated GET probe with no redirects and host allowlist."""
     parsed = urllib.parse.urlsplit(url)
     if parsed.scheme not in ("https", "http"):
-        return {"error": f"unsupported scheme: {parsed.scheme}", "http_status": None, "observed": None}
+        return {
+            "error": f"unsupported scheme: {parsed.scheme}",
+            "http_status": None,
+            "observed": None,
+        }
     if parsed.hostname not in allowed_hosts:
-        return {"error": f"host not allowlisted: {parsed.hostname}", "http_status": None, "observed": None}
+        return {
+            "error": f"host not allowlisted: {parsed.hostname}",
+            "http_status": None,
+            "observed": None,
+        }
     clean_url = strip_url_userinfo_and_query(url)
 
     class _NoRedirect(urllib.request.HTTPRedirectHandler):
-        def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> Any:
+        def redirect_request(
+            self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str
+        ) -> Any:
             return None
 
     opener = urllib.request.build_opener(_NoRedirect)
@@ -904,11 +1080,27 @@ def probe_live_endpoint(url: str, allowed_hosts: set[str], timeout: float = 10.0
     try:
         with opener.open(req, timeout=timeout) as resp:
             body = resp.read(4096).decode("utf-8", errors="replace").strip()
-            return {"url": clean_url, "http_status": resp.status, "observed": body[:256], "probe": "generator"}
+            return {
+                "url": clean_url,
+                "http_status": resp.status,
+                "observed": body[:256],
+                "probe": "generator",
+            }
     except urllib.error.HTTPError as exc:
-        return {"url": clean_url, "http_status": exc.code, "observed": None, "probe": "generator"}
+        return {
+            "url": clean_url,
+            "http_status": exc.code,
+            "observed": None,
+            "probe": "generator",
+        }
     except Exception as exc:
-        return {"url": clean_url, "http_status": None, "observed": None, "error": type(exc).__name__, "probe": "generator"}
+        return {
+            "url": clean_url,
+            "http_status": None,
+            "observed": None,
+            "error": type(exc).__name__,
+            "probe": "generator",
+        }
 
 
 # ---------------------------------------------------------------------------
@@ -966,7 +1158,7 @@ def parse_ls_remote_tags(text: str) -> dict[str, dict[str, Any]]:
             continue
         if not ref.startswith("refs/tags/"):
             continue
-        name = ref[len("refs/tags/"):]
+        name = ref[len("refs/tags/") :]
         if name.endswith("^{}"):
             base = name[:-3]
             raw_peeled.setdefault(base, []).append(sha)
@@ -1025,9 +1217,9 @@ def parse_attestation(message: str | None) -> dict[str, Any] | None:
         return None
     fields: dict[str, str] = {}
     runs: list[tuple[str, str, str, str]] = []
-    for line in lines[start + 1:]:
+    for line in lines[start + 1 :]:
         if line.startswith("run: "):
-            parts = line[len("run: "):].rsplit(" ", 3)
+            parts = line[len("run: ") :].rsplit(" ", 3)
             if len(parts) != 4:
                 return None
             runs.append((parts[0], parts[1], parts[2], parts[3]))
@@ -1103,12 +1295,20 @@ def compute_timing_buckets(
         runner_id = job.get("runner_id")
         if runner_id is None:
             continue
-        c_raw, s_raw, e_raw = job.get("created_at"), job.get("started_at"), job.get("completed_at")
+        c_raw, s_raw, e_raw = (
+            job.get("created_at"),
+            job.get("started_at"),
+            job.get("completed_at"),
+        )
         if not c_raw or not s_raw or not e_raw:
             violations.append(f"missing timestamps on runner-assigned job {name!r}")
             continue
         try:
-            c_dt, s_dt, e_dt = parse_iso8601(c_raw), parse_iso8601(s_raw), parse_iso8601(e_raw)
+            c_dt, s_dt, e_dt = (
+                parse_iso8601(c_raw),
+                parse_iso8601(s_raw),
+                parse_iso8601(e_raw),
+            )
         except UsageError:
             violations.append(f"invalid ISO-8601 timestamp on job {name!r}")
             continue
@@ -1138,7 +1338,14 @@ def compute_timing_buckets(
         if target and kind in ("build", "test", "promote", "verify"):
             unit_key = target.split()[0]
             ub = per_unit.setdefault(
-                unit_key, {"queue_s": 0.0, "build_s": 0.0, "test_s": 0.0, "deploy_s": 0.0, "verify_s": 0.0}
+                unit_key,
+                {
+                    "queue_s": 0.0,
+                    "build_s": 0.0,
+                    "test_s": 0.0,
+                    "deploy_s": 0.0,
+                    "verify_s": 0.0,
+                },
             )
             ub["queue_s"] += jq
             bkey = "deploy_s" if kind == "promote" else f"{kind}_s"
@@ -1163,7 +1370,9 @@ def compute_timing_buckets(
     wall_s: float | None = None
     if run_created_at and run_updated_at:
         try:
-            wall_dt = (parse_iso8601(run_updated_at) - parse_iso8601(run_created_at)).total_seconds()
+            wall_dt = (
+                parse_iso8601(run_updated_at) - parse_iso8601(run_created_at)
+            ).total_seconds()
             wall_s = round(max(0.0, wall_dt), 3)
         except UsageError:
             violations.append("invalid run_created_at or run_updated_at")
@@ -1173,9 +1382,14 @@ def compute_timing_buckets(
     # when checking single-chain runs, and check total_sum invariant against summed wall
     # or explicit flag. For single-job or serial runs Σ <= wall_s + tolerance.
     # Always report rounded exact numbers.
-    if wall_s is not None and len([j for j in jobs if j.get("runner_id") is not None]) <= 1:
+    if (
+        wall_s is not None
+        and len([j for j in jobs if j.get("runner_id") is not None]) <= 1
+    ):
         if total_sum > wall_s + tolerance_seconds:
-            violations.append(f"sum of buckets ({total_sum:.2f}s) exceeds wall ({wall_s:.2f}s)")
+            violations.append(
+                f"sum of buckets ({total_sum:.2f}s) exceeds wall ({wall_s:.2f}s)"
+            )
 
     return {
         "batch_wait_s": batch_wait_s,
@@ -1215,12 +1429,16 @@ def check_no_heavy_runner(
             labels = set(j.get("labels") or [])
             if kind != "gate":
                 non_gate_runner_jobs += 1
-                violations.append(f"run {run_id}: non-gate job {name!r} allocated runner_id={j.get('runner_id')}")
+                violations.append(
+                    f"run {run_id}: non-gate job {name!r} allocated runner_id={j.get('runner_id')}"
+                )
                 continue
             gate_in_run += 1
             gate_runner_jobs += 1
             if labels and not labels.issubset(light_runner_labels):
-                violations.append(f"run {run_id}: gate job {name!r} used non-light labels {sorted(labels)}")
+                violations.append(
+                    f"run {run_id}: gate job {name!r} used non-light labels {sorted(labels)}"
+                )
             s_raw, e_raw = j.get("started_at"), j.get("completed_at")
             if s_raw and e_raw:
                 try:
@@ -1230,9 +1448,13 @@ def check_no_heavy_runner(
                             f"run {run_id}: gate job {name!r} duration {dur:.1f}s > budget {gate_budget_seconds:.1f}s"
                         )
                 except UsageError:
-                    violations.append(f"run {run_id}: gate job {name!r} has invalid timestamps")
+                    violations.append(
+                        f"run {run_id}: gate job {name!r} has invalid timestamps"
+                    )
         if gate_in_run > 1:
-            violations.append(f"run {run_id}: {gate_in_run} gate runner jobs allocated (max 1)")
+            violations.append(
+                f"run {run_id}: {gate_in_run} gate runner jobs allocated (max 1)"
+            )
     return {
         "ok": len(violations) == 0 and non_gate_runner_jobs == 0,
         "gate_runner_jobs": gate_runner_jobs,
@@ -1248,10 +1470,10 @@ def _match_glob(path: str, pattern: str) -> bool:
     regex_parts = []
     i = 0
     while i < len(p):
-        if p[i:i + 3] == "**/":
+        if p[i : i + 3] == "**/":
             regex_parts.append("(?:.*/)?")
             i += 3
-        elif p[i:i + 2] == "**":
+        elif p[i : i + 2] == "**":
             regex_parts.append(".*")
             i += 2
         elif p[i] == "*":
@@ -1297,7 +1519,9 @@ def compute_expected_closure(
 
     selected = set(directly_hit.keys())
     queue = list(selected)
-    reasons: dict[str, list[str]] = {uid: list(paths) for uid, paths in directly_hit.items()}
+    reasons: dict[str, list[str]] = {
+        uid: list(paths) for uid, paths in directly_hit.items()
+    }
     while queue:
         cur = queue.pop(0)
         for nxt in sorted(rev_deps.get(cur, set())):
@@ -1328,7 +1552,7 @@ def parse_workflow_static(text: str) -> dict[str, Any]:
         if indent == 0:
             if stripped == "permissions:" or stripped.startswith("permissions:"):
                 in_perms = True
-                val = stripped[len("permissions:"):].strip()
+                val = stripped[len("permissions:") :].strip()
                 if val in ("read-all", "write-all"):
                     top_perms["*"] = val
                     in_perms = False
@@ -1341,7 +1565,9 @@ def parse_workflow_static(text: str) -> dict[str, Any]:
             k, v = stripped.split(":", 1)
             top_perms[k.strip()] = v.strip().strip("\"'")
 
-    secrets_refs = sorted(set(re.findall(r"\bsecrets\.([A-Za-z_][A-Za-z0-9_]*)\b", text)))
+    secrets_refs = sorted(
+        set(re.findall(r"\bsecrets\.([A-Za-z_][A-Za-z0-9_]*)\b", text))
+    )
     has_prt = bool(re.search(r"^\s*pull_request_target\s*:", text, re.MULTILINE))
     schedule_crons = re.findall(r"cron:\s*[\"']([^\"']+)[\"']", text)
     return {
@@ -1352,7 +1578,9 @@ def parse_workflow_static(text: str) -> dict[str, Any]:
     }
 
 
-def intervals_overlap(a_start: str | None, a_end: str | None, b_start: str | None, b_end: str | None) -> bool:
+def intervals_overlap(
+    a_start: str | None, a_end: str | None, b_start: str | None, b_end: str | None
+) -> bool:
     if not (a_start and a_end and b_start and b_end):
         return False
     as_dt, ae_dt = parse_iso8601(a_start), parse_iso8601(a_end)
@@ -1377,7 +1605,9 @@ def _make_assertion(
     }
 
 
-def _aggregate_verdict(assertions: list[dict[str, Any]], disagreements: list[dict[str, Any]]) -> str:
+def _aggregate_verdict(
+    assertions: list[dict[str, Any]], disagreements: list[dict[str, Any]]
+) -> str:
     if any(a["verdict"] == "fail" for a in assertions) or disagreements:
         return "fail"
     if not assertions or any(a["verdict"] == "inconclusive" for a in assertions):
@@ -1395,7 +1625,9 @@ def _empty_unit_record(
     ref: str | None = None,
 ) -> dict[str, Any]:
     if outcome not in ALLOWED_OUTCOMES:
-        raise ValueError(f"outcome {outcome!r} not in closed vocabulary {ALLOWED_OUTCOMES}")
+        raise ValueError(
+            f"outcome {outcome!r} not in closed vocabulary {ALLOWED_OUTCOMES}"
+        )
     return {
         "schema": EVIDENCE_SCHEMA_VERSION,
         "proof": proof_id,
@@ -1431,19 +1663,23 @@ def _empty_unit_record(
 
 def _checks_from_jobs(jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     out = []
-    for j in sorted(jobs, key=lambda x: (str(x.get("name", "")), int(x.get("id") or 0))):
-        out.append({
-            "name": str(j.get("name", "")),
-            "check_run_id": j.get("check_run_id", j.get("id")),
-            "job_id": j.get("id"),
-            "run_id": j.get("run_id"),
-            "attempt": j.get("run_attempt"),
-            "conclusion": j.get("conclusion"),
-            "runner_id": j.get("runner_id"),
-            "started_at": j.get("started_at"),
-            "completed_at": j.get("completed_at"),
-            "url": j.get("html_url"),
-        })
+    for j in sorted(
+        jobs, key=lambda x: (str(x.get("name", "")), int(x.get("id") or 0))
+    ):
+        out.append(
+            {
+                "name": str(j.get("name", "")),
+                "check_run_id": j.get("check_run_id", j.get("id")),
+                "job_id": j.get("id"),
+                "run_id": j.get("run_id"),
+                "attempt": j.get("run_attempt"),
+                "conclusion": j.get("conclusion"),
+                "runner_id": j.get("runner_id"),
+                "started_at": j.get("started_at"),
+                "completed_at": j.get("completed_at"),
+                "url": j.get("html_url"),
+            }
+        )
     return out
 
 
@@ -1468,7 +1704,9 @@ def _tags_dict(raw: Any) -> dict[str, dict[str, Any]]:
     return {}
 
 
-def _release_asset_digest(release: dict[str, Any] | None, *, skip_sidecar: bool = True) -> str | None:
+def _release_asset_digest(
+    release: dict[str, Any] | None, *, skip_sidecar: bool = True
+) -> str | None:
     if not isinstance(release, dict):
         return None
     for a in release.get("assets", []) or []:
@@ -1500,7 +1738,9 @@ def _sidecar_digest(release: dict[str, Any] | None) -> str | None:
 # ---------------------------------------------------------------------------
 
 
-def _eval_p1(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
+def _eval_p1(
+    spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]
+) -> dict[str, Any]:
     pid = "P1"
     assertions: list[dict[str, Any]] = []
     disagreements: list[dict[str, Any]] = []
@@ -1508,75 +1748,139 @@ def _eval_p1(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) ->
     noop_runs = _snap_get(snap, f"{prefix}/runs")
     control_runs = _snap_get(snap, f"{prefix}/control_runs")
     if noop_runs is None:
-        assertions.append(_make_assertion("P1.no-heavy", "inconclusive", "predicate-definition", "missing noop runs in snapshot"))
-        return _finish_proof(pid, spec, assertions, disagreements, [], {}, None, ["missing snapshot data"])
+        assertions.append(
+            _make_assertion(
+                "P1.no-heavy",
+                "inconclusive",
+                "predicate-definition",
+                "missing noop runs in snapshot",
+            )
+        )
+        return _finish_proof(
+            pid,
+            spec,
+            assertions,
+            disagreements,
+            [],
+            {},
+            None,
+            ["missing snapshot data"],
+        )
 
     pairs = [(r, r.get("jobs", [])) for r in noop_runs]
     pred = check_no_heavy_runner(pairs, gate_budget_seconds=cfg["gate_budget_seconds"])
-    assertions.append(_make_assertion(
-        "P1.no-heavy",
-        "pass" if pred["ok"] else "fail",
-        "predicate-definition",
-        "no heavy runner allocated" if pred["ok"] else "; ".join(pred["violations"]),
-        [f"run:{r.get('id')}" for r in noop_runs],
-    ))
-    assertions.append(_make_assertion(
-        "P1.gate-light",
-        "pass" if pred["ok"] and pred["gate_runner_jobs"] <= len(noop_runs) else "fail",
-        "predicate-definition",
-        f"gate_runner_jobs={pred['gate_runner_jobs']} across {len(noop_runs)} run(s)",
-    ))
-    assertions.append(_make_assertion(
-        "P1.no-delivery-run-builds",
-        "pass" if pred["non_gate_runner_jobs"] == 0 else "fail",
-        "predicate-definition",
-        f"non_gate_runner_jobs={pred['non_gate_runner_jobs']}",
-    ))
+    assertions.append(
+        _make_assertion(
+            "P1.no-heavy",
+            "pass" if pred["ok"] else "fail",
+            "predicate-definition",
+            "no heavy runner allocated"
+            if pred["ok"]
+            else "; ".join(pred["violations"]),
+            [f"run:{r.get('id')}" for r in noop_runs],
+        )
+    )
+    assertions.append(
+        _make_assertion(
+            "P1.gate-light",
+            "pass"
+            if pred["ok"] and pred["gate_runner_jobs"] <= len(noop_runs)
+            else "fail",
+            "predicate-definition",
+            f"gate_runner_jobs={pred['gate_runner_jobs']} across {len(noop_runs)} run(s)",
+        )
+    )
+    assertions.append(
+        _make_assertion(
+            "P1.no-delivery-run-builds",
+            "pass" if pred["non_gate_runner_jobs"] == 0 else "fail",
+            "predicate-definition",
+            f"non_gate_runner_jobs={pred['non_gate_runner_jobs']}",
+        )
+    )
 
     if control_runs is None:
-        assertions.append(_make_assertion("P1.control-nonvacuous", "inconclusive", "control-nonvacuous", "missing control_runs in snapshot"))
+        assertions.append(
+            _make_assertion(
+                "P1.control-nonvacuous",
+                "inconclusive",
+                "control-nonvacuous",
+                "missing control_runs in snapshot",
+            )
+        )
     else:
         has_ctrl_build = any(
-            classify_job(str(j.get("name", "")))[0] == "build" and j.get("runner_id") is not None
+            classify_job(str(j.get("name", "")))[0] == "build"
+            and j.get("runner_id") is not None
             for r in control_runs
             for j in r.get("jobs", [])
         )
-        assertions.append(_make_assertion(
-            "P1.control-nonvacuous",
-            "pass" if has_ctrl_build else "fail",
-            "control-nonvacuous",
-            "paired deployable control allocated build runner" if has_ctrl_build else "control run lacked build runner job",
-        ))
+        assertions.append(
+            _make_assertion(
+                "P1.control-nonvacuous",
+                "pass" if has_ctrl_build else "fail",
+                "control-nonvacuous",
+                "paired deployable control allocated build runner"
+                if has_ctrl_build
+                else "control run lacked build runner job",
+            )
+        )
 
-    tb, ta = _snap_get(snap, f"{prefix}/tags_before"), _snap_get(snap, f"{prefix}/tags_after")
-    rb, ra = _snap_get(snap, f"{prefix}/releases_before"), _snap_get(snap, f"{prefix}/releases_after")
-    db, da = _snap_get(snap, f"{prefix}/deployments_before"), _snap_get(snap, f"{prefix}/deployments_after")
+    tb, ta = (
+        _snap_get(snap, f"{prefix}/tags_before"),
+        _snap_get(snap, f"{prefix}/tags_after"),
+    )
+    rb, ra = (
+        _snap_get(snap, f"{prefix}/releases_before"),
+        _snap_get(snap, f"{prefix}/releases_after"),
+    )
+    db, da = (
+        _snap_get(snap, f"{prefix}/deployments_before"),
+        _snap_get(snap, f"{prefix}/deployments_after"),
+    )
     if tb is None or ta is None or rb is None or ra is None or db is None or da is None:
-        assertions.append(_make_assertion("P1.no-tags", "inconclusive", "snapshot-diff-empty", "missing before/after snapshot"))
+        assertions.append(
+            _make_assertion(
+                "P1.no-tags",
+                "inconclusive",
+                "snapshot-diff-empty",
+                "missing before/after snapshot",
+            )
+        )
     else:
         unchanged = (
             _tags_dict(tb) == _tags_dict(ta)
             and sorted(r.get("id") for r in rb) == sorted(r.get("id") for r in ra)
             and sorted(d.get("id") for d in db) == sorted(d.get("id") for d in da)
         )
-        assertions.append(_make_assertion(
-            "P1.no-tags",
-            "pass" if unchanged else "fail",
-            "snapshot-diff-empty",
-            "tag/release/deployment sets unchanged" if unchanged else "unexpected tag/release/deployment delta on no-op",
-        ))
+        assertions.append(
+            _make_assertion(
+                "P1.no-tags",
+                "pass" if unchanged else "fail",
+                "snapshot-diff-empty",
+                "tag/release/deployment sets unchanged"
+                if unchanged
+                else "unexpected tag/release/deployment delta on no-op",
+            )
+        )
 
     return _finish_proof(pid, spec, assertions, disagreements, [], {}, None, [])
 
 
-def _eval_p2(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
+def _eval_p2(
+    spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]
+) -> dict[str, Any]:
     pid = "P2"
     prefix = f"proof/{pid}"
     assertions: list[dict[str, Any]] = []
     disagreements: list[dict[str, Any]] = []
     runs = _snap_get(snap, f"{prefix}/runs")
     if not runs:
-        assertions.append(_make_assertion("P2.on-main", "inconclusive", "ancestry-main", "missing runs"))
+        assertions.append(
+            _make_assertion(
+                "P2.on-main", "inconclusive", "ancestry-main", "missing runs"
+            )
+        )
         return _finish_proof(pid, spec, assertions, disagreements, [], {}, None, [])
 
     run = runs[0]
@@ -1586,12 +1890,14 @@ def _eval_p2(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) ->
     cmp_info = _snap_get(snap, f"{prefix}/compare", {})
     cmp_status = cmp_info.get("status") if isinstance(cmp_info, dict) else None
     on_main = run.get("head_branch") == "main" and cmp_status in ("identical", "behind")
-    assertions.append(_make_assertion(
-        "P2.on-main",
-        "pass" if on_main else ("inconclusive" if cmp_status is None else "fail"),
-        "ancestry-main",
-        f"head_branch={run.get('head_branch')}, compare.status={cmp_status}",
-    ))
+    assertions.append(
+        _make_assertion(
+            "P2.on-main",
+            "pass" if on_main else ("inconclusive" if cmp_status is None else "fail"),
+            "ancestry-main",
+            f"head_branch={run.get('head_branch')}, compare.status={cmp_status}",
+        )
+    )
 
     chain_order = ["plan", "build", "test", "promote", "verify"]
     chain_jobs: list[dict[str, Any] | None] = []
@@ -1600,7 +1906,11 @@ def _eval_p2(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) ->
         chain_jobs.append(matched[0] if matched else None)
     if any(j is None for j in chain_jobs):
         missing = [chain_order[i] for i, j in enumerate(chain_jobs) if j is None]
-        assertions.append(_make_assertion("P2.chain", "fail", "stage-order", f"missing stage jobs: {missing}"))
+        assertions.append(
+            _make_assertion(
+                "P2.chain", "fail", "stage-order", f"missing stage jobs: {missing}"
+            )
+        )
     else:
         ok = all(j.get("conclusion") == "success" for j in chain_jobs if j is not None)
         ordered = True
@@ -1609,18 +1919,29 @@ def _eval_p2(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) ->
             if a and b and a.get("completed_at") and b.get("started_at"):
                 if parse_iso8601(b["started_at"]) < parse_iso8601(a["completed_at"]):
                     ordered = False
-        assertions.append(_make_assertion(
-            "P2.chain",
-            "pass" if (ok and ordered) else "fail",
-            "stage-order",
-            "plan->build->test->promote->verify all success and ordered" if (ok and ordered) else f"ok={ok}, ordered={ordered}",
-        ))
+        assertions.append(
+            _make_assertion(
+                "P2.chain",
+                "pass" if (ok and ordered) else "fail",
+                "stage-order",
+                "plan->build->test->promote->verify all success and ordered"
+                if (ok and ordered)
+                else f"ok={ok}, ordered={ordered}",
+            )
+        )
 
-    tb, ta = _tags_dict(_snap_get(snap, f"{prefix}/tags_before")), _tags_dict(_snap_get(snap, f"{prefix}/tags_after"))
+    tb, ta = (
+        _tags_dict(_snap_get(snap, f"{prefix}/tags_before")),
+        _tags_dict(_snap_get(snap, f"{prefix}/tags_after")),
+    )
     tag_objs = _snap_get(snap, f"{prefix}/tag_objects", {})
     new_tags = sorted(set(ta) - set(tb))
     unit_new_tags = [t for t in new_tags if t.startswith(f"{unit}/v")]
-    bystander_tags = [t for t in new_tags if not t.startswith(f"{unit}/v") and not t.startswith("repo/v")]
+    bystander_tags = [
+        t
+        for t in new_tags
+        if not t.startswith(f"{unit}/v") and not t.startswith("repo/v")
+    ]
 
     tag_ok = False
     tag_records: list[dict[str, Any]] = []
@@ -1629,45 +1950,59 @@ def _eval_p2(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) ->
         ti = ta[tname]
         tobj = tag_objs.get(tname, {})
         att = parse_attestation(tobj.get("message"))
-        ver = tname[len(f"{unit}/v"):]
+        ver = tname[len(f"{unit}/v") :]
         att_agrees = (
             att is not None
             and att["app"] == unit
             and att["version"] == ver
             and att["commit"] == sha
         )
-        tag_ok = bool(ti.get("annotated")) and ti.get("peeled_commit") == sha and att_agrees
+        tag_ok = (
+            bool(ti.get("annotated")) and ti.get("peeled_commit") == sha and att_agrees
+        )
         if att is not None and not att_agrees:
-            disagreements.append({
-                "proof": pid,
-                "unit": unit,
-                "field": "attestation",
-                "claim": {"app": att["app"], "version": att["version"], "commit": att["commit"]},
-                "observed": {"app": unit, "version": ver, "commit": sha},
-                "detail": "tag attestation disagrees with tag name/peeled commit",
-            })
-        tag_records.append({
-            "name": tname,
-            "annotated": bool(ti.get("annotated")),
-            "tag_object": ti.get("tag_object"),
-            "peeled_commit": ti.get("peeled_commit"),
-            "attestation": {
-                "parsed": att is not None,
-                "agrees": att_agrees,
-                "app": att["app"] if att else None,
-                "version": att["version"] if att else None,
-                "commit": att["commit"] if att else None,
-            },
-        })
-    assertions.append(_make_assertion(
-        "P2.tag",
-        "pass" if tag_ok else "fail",
-        "peel-rule",
-        f"new unit tags={unit_new_tags}, ok={tag_ok}",
-    ))
+            disagreements.append(
+                {
+                    "proof": pid,
+                    "unit": unit,
+                    "field": "attestation",
+                    "claim": {
+                        "app": att["app"],
+                        "version": att["version"],
+                        "commit": att["commit"],
+                    },
+                    "observed": {"app": unit, "version": ver, "commit": sha},
+                    "detail": "tag attestation disagrees with tag name/peeled commit",
+                }
+            )
+        tag_records.append(
+            {
+                "name": tname,
+                "annotated": bool(ti.get("annotated")),
+                "tag_object": ti.get("tag_object"),
+                "peeled_commit": ti.get("peeled_commit"),
+                "attestation": {
+                    "parsed": att is not None,
+                    "agrees": att_agrees,
+                    "app": att["app"] if att else None,
+                    "version": att["version"] if att else None,
+                    "commit": att["commit"] if att else None,
+                },
+            }
+        )
+    assertions.append(
+        _make_assertion(
+            "P2.tag",
+            "pass" if tag_ok else "fail",
+            "peel-rule",
+            f"new unit tags={unit_new_tags}, ok={tag_ok}",
+        )
+    )
 
     releases = _snap_get(snap, f"{prefix}/releases_after", [])
-    matched_rels = [r for r in releases if unit_new_tags and r.get("tag_name") == unit_new_tags[0]]
+    matched_rels = [
+        r for r in releases if unit_new_tags and r.get("tag_name") == unit_new_tags[0]
+    ]
     arts = run.get("artifacts", [])
     art_digest = arts[0].get("digest") if arts else None
     rel = matched_rels[0] if len(matched_rels) == 1 else None
@@ -1680,33 +2015,47 @@ def _eval_p2(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) ->
         and rel_digest == art_digest
     )
     if art_digest and rel_digest and art_digest != rel_digest:
-        disagreements.append({
-            "proof": pid,
-            "unit": unit,
-            "field": "artifact_digest",
-            "claim": art_digest,
-            "observed": rel_digest,
-            "detail": "release asset digest differs from run artifact digest",
-        })
-    assertions.append(_make_assertion(
-        "P2.release",
-        "pass" if rel_ok else "fail",
-        "digest-equality",
-        f"rel_count={len(matched_rels)}, rel_digest={rel_digest}, art_digest={art_digest}",
-    ))
+        disagreements.append(
+            {
+                "proof": pid,
+                "unit": unit,
+                "field": "artifact_digest",
+                "claim": art_digest,
+                "observed": rel_digest,
+                "detail": "release asset digest differs from run artifact digest",
+            }
+        )
+    assertions.append(
+        _make_assertion(
+            "P2.release",
+            "pass" if rel_ok else "fail",
+            "digest-equality",
+            f"rel_count={len(matched_rels)}, rel_digest={rel_digest}, art_digest={art_digest}",
+        )
+    )
 
     lv_map = _snap_get(snap, f"{prefix}/live_verify", {})
     lv = lv_map.get(unit)
     if lv is None:
-        assertions.append(_make_assertion("P2.live", "inconclusive", "live-verify", "missing live_verify record"))
+        assertions.append(
+            _make_assertion(
+                "P2.live", "inconclusive", "live-verify", "missing live_verify record"
+            )
+        )
     else:
-        lv_ok = lv.get("expected") is not None and lv.get("observed") == lv.get("expected") and lv.get("http_status", 200) == 200
-        assertions.append(_make_assertion(
-            "P2.live",
-            "pass" if lv_ok else "fail",
-            "live-verify",
-            f"expected={lv.get('expected')}, observed={lv.get('observed')}",
-        ))
+        lv_ok = (
+            lv.get("expected") is not None
+            and lv.get("observed") == lv.get("expected")
+            and lv.get("http_status", 200) == 200
+        )
+        assertions.append(
+            _make_assertion(
+                "P2.live",
+                "pass" if lv_ok else "fail",
+                "live-verify",
+                f"expected={lv.get('expected')}, observed={lv.get('observed')}",
+            )
+        )
 
     bystander_jobs = [
         j.get("name")
@@ -1715,12 +2064,14 @@ def _eval_p2(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) ->
         and classify_job(str(j.get("name", "")))[1] not in (unit, None)
         and j.get("runner_id") is not None
     ]
-    assertions.append(_make_assertion(
-        "P2.no-bystanders",
-        "pass" if (not bystander_tags and not bystander_jobs) else "fail",
-        "no-bystanders",
-        f"bystander_tags={bystander_tags}, bystander_jobs={bystander_jobs}",
-    ))
+    assertions.append(
+        _make_assertion(
+            "P2.no-bystanders",
+            "pass" if (not bystander_tags and not bystander_jobs) else "fail",
+            "no-bystanders",
+            f"bystander_tags={bystander_tags}, bystander_jobs={bystander_jobs}",
+        )
+    )
 
     timings = compute_timing_buckets(
         jobs,
@@ -1732,7 +2083,9 @@ def _eval_p2(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) ->
         tolerance_seconds=cfg["tolerance_seconds"],
     )
     urec = _empty_unit_record(
-        pid, unit, sha,
+        pid,
+        unit,
+        sha,
         outcome="released" if (tag_ok and rel_ok) else "failed",
         ref=rel.get("html_url") if rel else None,
     )
@@ -1747,14 +2100,27 @@ def _eval_p2(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) ->
             "observed": lv.get("observed"),
             "http_status": lv.get("http_status"),
             "at": lv.get("at"),
-            "probe": lv.get("probe", "workflow") if lv.get("probe") in ("workflow", "generator", "none") else "workflow",
+            "probe": lv.get("probe", "workflow")
+            if lv.get("probe") in ("workflow", "generator", "none")
+            else "workflow",
             "agrees": bool(lv.get("observed") == lv.get("expected")),
         }
     urec["timings"] = {k: timings[k] for k in urec["timings"]}
-    return _finish_proof(pid, spec, assertions, disagreements, [urec], {"run": str(run.get("html_url") or "")}, urec["timings"], [])
+    return _finish_proof(
+        pid,
+        spec,
+        assertions,
+        disagreements,
+        [urec],
+        {"run": str(run.get("html_url") or "")},
+        urec["timings"],
+        [],
+    )
 
 
-def _eval_p3(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
+def _eval_p3(
+    spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]
+) -> dict[str, Any]:
     pid = "P3"
     prefix = f"proof/{pid}"
     assertions: list[dict[str, Any]] = []
@@ -1762,7 +2128,14 @@ def _eval_p3(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) ->
     plan = _snap_get(snap, f"{prefix}/plan")
     runs = _snap_get(snap, f"{prefix}/runs", [])
     if not isinstance(plan, dict) or not runs:
-        assertions.append(_make_assertion("P3.selected-set", "inconclusive", "protocol-model", "missing plan or runs"))
+        assertions.append(
+            _make_assertion(
+                "P3.selected-set",
+                "inconclusive",
+                "protocol-model",
+                "missing plan or runs",
+            )
+        )
         return _finish_proof(pid, spec, assertions, disagreements, [], {}, None, [])
 
     dep_map = plan.get("dependency_map", {})
@@ -1770,64 +2143,88 @@ def _eval_p3(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) ->
     expected = compute_expected_closure(dep_map, changed_paths)
     actual_sel = sorted(set(plan.get("selected", [])))
     exp_sel = expected["selected"]
-    assertions.append(_make_assertion(
-        "P3.selected-set",
-        "pass" if actual_sel == exp_sel else "fail",
-        "reference-closure",
-        f"actual={actual_sel}, expected={exp_sel}",
-    ))
+    assertions.append(
+        _make_assertion(
+            "P3.selected-set",
+            "pass" if actual_sel == exp_sel else "fail",
+            "reference-closure",
+            f"actual={actual_sel}, expected={exp_sel}",
+        )
+    )
     if actual_sel != exp_sel:
-        disagreements.append({
-            "proof": pid,
-            "unit": None,
-            "field": "selected_units",
-            "claim": actual_sel,
-            "observed": exp_sel,
-            "detail": "planner selected set differs from independent reference transitive closure",
-        })
+        disagreements.append(
+            {
+                "proof": pid,
+                "unit": None,
+                "field": "selected_units",
+                "claim": actual_sel,
+                "observed": exp_sel,
+                "detail": "planner selected set differs from independent reference transitive closure",
+            }
+        )
 
     reasons = plan.get("affected_reasons", {})
     reasons_ok = all(
-        bool(reasons.get(u)) and any(tok in str(reasons.get(u)) for tok in expected["reasons"].get(u, []))
+        bool(reasons.get(u))
+        and any(tok in str(reasons.get(u)) for tok in expected["reasons"].get(u, []))
         for u in exp_sel
     )
-    assertions.append(_make_assertion(
-        "P3.reason",
-        "pass" if reasons_ok else "fail",
-        "reference-closure",
-        "every selected unit cites matching path/glob/dep" if reasons_ok else f"reasons={reasons}",
-    ))
+    assertions.append(
+        _make_assertion(
+            "P3.reason",
+            "pass" if reasons_ok else "fail",
+            "reference-closure",
+            "every selected unit cites matching path/glob/dep"
+            if reasons_ok
+            else f"reasons={reasons}",
+        )
+    )
 
     jobs = runs[0].get("jobs", [])
-    built = sorted({
-        classify_job(str(j.get("name", "")))[1]
-        for j in jobs
-        if classify_job(str(j.get("name", "")))[0] == "build" and j.get("runner_id") is not None
-    })
-    assertions.append(_make_assertion(
-        "P3.jobs-match-plan",
-        "pass" if built == actual_sel else "fail",
-        "plan-jobs-equality",
-        f"built={built}, selected={actual_sel}",
-    ))
+    built = sorted(
+        {
+            classify_job(str(j.get("name", "")))[1]
+            for j in jobs
+            if classify_job(str(j.get("name", "")))[0] == "build"
+            and j.get("runner_id") is not None
+        }
+    )
+    assertions.append(
+        _make_assertion(
+            "P3.jobs-match-plan",
+            "pass" if built == actual_sel else "fail",
+            "plan-jobs-equality",
+            f"built={built}, selected={actual_sel}",
+        )
+    )
 
     all_units = set(dep_map.get("units", {}).keys())
     non_deps = all_units - set(exp_sel)
-    tb, ta = _tags_dict(_snap_get(snap, f"{prefix}/tags_before")), _tags_dict(_snap_get(snap, f"{prefix}/tags_after"))
+    tb, ta = (
+        _tags_dict(_snap_get(snap, f"{prefix}/tags_before")),
+        _tags_dict(_snap_get(snap, f"{prefix}/tags_after")),
+    )
     touched_non_deps = sorted(
-        u for u in non_deps
+        u
+        for u in non_deps
         if u in built or any(t.startswith(f"{u}/v") for t in set(ta) - set(tb))
     )
-    assertions.append(_make_assertion(
-        "P3.non-dependents-untouched",
-        "pass" if not touched_non_deps else "fail",
-        "no-bystanders",
-        "no non-dependents built or tagged" if not touched_non_deps else f"touched={touched_non_deps}",
-    ))
+    assertions.append(
+        _make_assertion(
+            "P3.non-dependents-untouched",
+            "pass" if not touched_non_deps else "fail",
+            "no-bystanders",
+            "no non-dependents built or tagged"
+            if not touched_non_deps
+            else f"touched={touched_non_deps}",
+        )
+    )
     return _finish_proof(pid, spec, assertions, disagreements, [], {}, None, [])
 
 
-def _eval_p4(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
+def _eval_p4(
+    spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]
+) -> dict[str, Any]:
     pid = "P4"
     prefix = f"proof/{pid}"
     assertions: list[dict[str, Any]] = []
@@ -1835,7 +2232,11 @@ def _eval_p4(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) ->
     runs = _snap_get(snap, f"{prefix}/runs", [])
     plan = _snap_get(snap, f"{prefix}/plan", {})
     if not runs:
-        assertions.append(_make_assertion("P4.failed-unit", "inconclusive", "protocol-model", "missing runs"))
+        assertions.append(
+            _make_assertion(
+                "P4.failed-unit", "inconclusive", "protocol-model", "missing runs"
+            )
+        )
         return _finish_proof(pid, spec, assertions, disagreements, [], {}, None, [])
 
     run = runs[0]
@@ -1844,27 +2245,40 @@ def _eval_p4(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) ->
     d_unit = spec.get("dependent_unit", "app-c")
     i_unit = spec.get("independent_unit", "solo")
     sha = spec.get("batch_sha") or run.get("head_sha", "")
-    tb, ta = _tags_dict(_snap_get(snap, f"{prefix}/tags_before")), _tags_dict(_snap_get(snap, f"{prefix}/tags_after"))
+    tb, ta = (
+        _tags_dict(_snap_get(snap, f"{prefix}/tags_before")),
+        _tags_dict(_snap_get(snap, f"{prefix}/tags_after")),
+    )
     new_tags = set(ta) - set(tb)
     rels = _snap_get(snap, f"{prefix}/releases_after", [])
     check_runs = _snap_get(snap, f"{prefix}/check_runs", [])
 
     f_test_fail = any(
-        classify_job(str(j.get("name", ""))) == ("test", f_unit) and j.get("conclusion") == "failure"
+        classify_job(str(j.get("name", ""))) == ("test", f_unit)
+        and j.get("conclusion") == "failure"
         for j in jobs
     )
     f_no_rel = not any(t.startswith(f"{f_unit}/v") for t in new_tags) and not any(
-        str(r.get("tag_name", "")).startswith(f"{f_unit}/v") and r.get("target_commitish") == sha for r in rels
+        str(r.get("tag_name", "")).startswith(f"{f_unit}/v")
+        and r.get("target_commitish") == sha
+        for r in rels
     )
-    assertions.append(_make_assertion(
-        "P4.failed-unit",
-        "pass" if (f_test_fail and f_no_rel) else "fail",
-        "failure-isolation",
-        f"f={f_unit}, test_fail={f_test_fail}, no_release={f_no_rel}",
-    ))
+    assertions.append(
+        _make_assertion(
+            "P4.failed-unit",
+            "pass" if (f_test_fail and f_no_rel) else "fail",
+            "failure-isolation",
+            f"f={f_unit}, test_fail={f_test_fail}, no_release={f_no_rel}",
+        )
+    )
 
-    d_promote = [j for j in jobs if classify_job(str(j.get("name", ""))) == ("promote", d_unit)]
-    d_skipped = bool(d_promote) and all(j.get("runner_id") is None and j.get("conclusion") == "skipped" for j in d_promote)
+    d_promote = [
+        j for j in jobs if classify_job(str(j.get("name", ""))) == ("promote", d_unit)
+    ]
+    d_skipped = bool(d_promote) and all(
+        j.get("runner_id") is None and j.get("conclusion") == "skipped"
+        for j in d_promote
+    )
     blocked_map = plan.get("blocked", {}) if isinstance(plan, dict) else {}
     d_blocked_by = f_unit in blocked_map.get(d_unit, [])
     summary_names_both = any(
@@ -1872,30 +2286,40 @@ def _eval_p4(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) ->
         and d_unit in str((cr.get("output") or {}).get("summary", ""))
         for cr in check_runs
     )
-    assertions.append(_make_assertion(
-        "P4.dependents-blocked",
-        "pass" if (d_skipped and d_blocked_by and summary_names_both) else "fail",
-        "failure-isolation",
-        f"d_skipped={d_skipped}, blocked_by={d_blocked_by}, summary_names_both={summary_names_both}",
-    ))
+    assertions.append(
+        _make_assertion(
+            "P4.dependents-blocked",
+            "pass" if (d_skipped and d_blocked_by and summary_names_both) else "fail",
+            "failure-isolation",
+            f"d_skipped={d_skipped}, blocked_by={d_blocked_by}, summary_names_both={summary_names_both}",
+        )
+    )
 
-    i_tagged = any(t.startswith(f"{i_unit}/v") and ta[t].get("peeled_commit") == sha for t in new_tags)
+    i_tagged = any(
+        t.startswith(f"{i_unit}/v") and ta[t].get("peeled_commit") == sha
+        for t in new_tags
+    )
     i_verify_ok = any(
-        classify_job(str(j.get("name", ""))) == ("verify", i_unit) and j.get("conclusion") == "success"
+        classify_job(str(j.get("name", ""))) == ("verify", i_unit)
+        and j.get("conclusion") == "success"
         for j in jobs
     )
-    assertions.append(_make_assertion(
-        "P4.independent-released",
-        "pass" if (i_tagged and i_verify_ok) else "fail",
-        "failure-isolation",
-        f"i={i_unit}, tagged={i_tagged}, verify_ok={i_verify_ok}",
-    ))
-    assertions.append(_make_assertion(
-        "P4.run-conclusion",
-        "pass" if run.get("conclusion") == "failure" else "fail",
-        "non-green-on-partial-failure",
-        f"run.conclusion={run.get('conclusion')}",
-    ))
+    assertions.append(
+        _make_assertion(
+            "P4.independent-released",
+            "pass" if (i_tagged and i_verify_ok) else "fail",
+            "failure-isolation",
+            f"i={i_unit}, tagged={i_tagged}, verify_ok={i_verify_ok}",
+        )
+    )
+    assertions.append(
+        _make_assertion(
+            "P4.run-conclusion",
+            "pass" if run.get("conclusion") == "failure" else "fail",
+            "non-green-on-partial-failure",
+            f"run.conclusion={run.get('conclusion')}",
+        )
+    )
 
     outcomes = {
         f_unit: "failed" if (f_test_fail and f_no_rel) else "released",
@@ -1903,17 +2327,23 @@ def _eval_p4(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) ->
         i_unit: "released" if (i_tagged and i_verify_ok) else "failed",
     }
     expected_outcomes = {f_unit: "failed", d_unit: "blocked", i_unit: "released"}
-    assertions.append(_make_assertion(
-        "P4.outcome",
-        "pass" if outcomes == expected_outcomes else "fail",
-        "protocol-model",
-        f"outcomes={outcomes}",
-    ))
-    units = [_empty_unit_record(pid, u, sha, outcome=o) for u, o in sorted(outcomes.items())]
+    assertions.append(
+        _make_assertion(
+            "P4.outcome",
+            "pass" if outcomes == expected_outcomes else "fail",
+            "protocol-model",
+            f"outcomes={outcomes}",
+        )
+    )
+    units = [
+        _empty_unit_record(pid, u, sha, outcome=o) for u, o in sorted(outcomes.items())
+    ]
     return _finish_proof(pid, spec, assertions, disagreements, units, {}, None, [])
 
 
-def _eval_p5(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
+def _eval_p5(
+    spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]
+) -> dict[str, Any]:
     pid = "P5"
     prefix = f"proof/{pid}"
     assertions: list[dict[str, Any]] = []
@@ -1921,7 +2351,14 @@ def _eval_p5(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) ->
     plan = _snap_get(snap, f"{prefix}/plan")
     runs = _snap_get(snap, f"{prefix}/runs", [])
     if not isinstance(plan, dict) or not runs:
-        assertions.append(_make_assertion("P5.carry-forward", "inconclusive", "protocol-model", "missing plan or runs"))
+        assertions.append(
+            _make_assertion(
+                "P5.carry-forward",
+                "inconclusive",
+                "protocol-model",
+                "missing plan or runs",
+            )
+        )
         return _finish_proof(pid, spec, assertions, disagreements, [], {}, None, [])
 
     f_unit = spec.get("failing_unit", "app-a")
@@ -1936,36 +2373,56 @@ def _eval_p5(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) ->
         and f_plan.get("base_inputs_ref") == f_last_rel_sha
         and f_plan.get("base_inputs_ref") != prev_batch_sha
     )
-    assertions.append(_make_assertion(
-        "P5.carry-forward",
-        "pass" if carry_ok else "fail",
-        "carry-forward-baseline",
-        f"f_plan={f_plan}, expected_base={f_last_rel_sha}, prev_batch={prev_batch_sha}",
-    ))
+    assertions.append(
+        _make_assertion(
+            "P5.carry-forward",
+            "pass" if carry_ok else "fail",
+            "carry-forward-baseline",
+            f"f_plan={f_plan}, expected_base={f_last_rel_sha}, prev_batch={prev_batch_sha}",
+        )
+    )
 
-    tb, ta = _tags_dict(_snap_get(snap, f"{prefix}/tags_before")), _tags_dict(_snap_get(snap, f"{prefix}/tags_after"))
+    tb, ta = (
+        _tags_dict(_snap_get(snap, f"{prefix}/tags_before")),
+        _tags_dict(_snap_get(snap, f"{prefix}/tags_after")),
+    )
     new_tags = set(ta) - set(tb)
-    f_rel_now = any(t.startswith(f"{f_unit}/v") and ta[t].get("peeled_commit") == b2_sha for t in new_tags)
-    assertions.append(_make_assertion(
-        "P5.released-now",
-        "pass" if f_rel_now else "fail",
-        "peel-rule",
-        f"f_unit={f_unit} tagged at b2_sha={b2_sha}: {f_rel_now}",
-    ))
+    f_rel_now = any(
+        t.startswith(f"{f_unit}/v") and ta[t].get("peeled_commit") == b2_sha
+        for t in new_tags
+    )
+    assertions.append(
+        _make_assertion(
+            "P5.released-now",
+            "pass" if f_rel_now else "fail",
+            "peel-rule",
+            f"f_unit={f_unit} tagged at b2_sha={b2_sha}: {f_rel_now}",
+        )
+    )
 
     jobs = runs[0].get("jobs", [])
-    i_built = any(classify_job(str(j.get("name", ""))) == ("build", i_unit) and j.get("runner_id") is not None for j in jobs)
+    i_built = any(
+        classify_job(str(j.get("name", ""))) == ("build", i_unit)
+        and j.get("runner_id") is not None
+        for j in jobs
+    )
     i_tagged = any(t.startswith(f"{i_unit}/v") for t in new_tags)
-    assertions.append(_make_assertion(
-        "P5.no-rebuild-of-I",
-        "pass" if (not i_built and not i_tagged and i_unit not in plan.get("selected", [])) else "fail",
-        "carry-forward-baseline",
-        f"i_unit={i_unit}, built={i_built}, tagged={i_tagged}",
-    ))
+    assertions.append(
+        _make_assertion(
+            "P5.no-rebuild-of-I",
+            "pass"
+            if (not i_built and not i_tagged and i_unit not in plan.get("selected", []))
+            else "fail",
+            "carry-forward-baseline",
+            f"i_unit={i_unit}, built={i_built}, tagged={i_tagged}",
+        )
+    )
     return _finish_proof(pid, spec, assertions, disagreements, [], {}, None, [])
 
 
-def _eval_p6(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
+def _eval_p6(
+    spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]
+) -> dict[str, Any]:
     pid = "P6"
     prefix = f"proof/{pid}"
     assertions: list[dict[str, Any]] = []
@@ -1973,191 +2430,297 @@ def _eval_p6(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) ->
     run_a = _snap_get(snap, f"{prefix}/run_a")
     run_b = _snap_get(snap, f"{prefix}/run_b")
     if not isinstance(run_a, dict) or not isinstance(run_b, dict):
-        assertions.append(_make_assertion("P6.ancestry", "inconclusive", "concurrent-deploys-serialize", "missing run_a/run_b"))
+        assertions.append(
+            _make_assertion(
+                "P6.ancestry",
+                "inconclusive",
+                "concurrent-deploys-serialize",
+                "missing run_a/run_b",
+            )
+        )
         return _finish_proof(pid, spec, assertions, disagreements, [], {}, None, [])
 
     unit = (spec.get("units") or ["wrk"])[0]
     cmp_ab = _snap_get(snap, f"{prefix}/compare", {})
-    assertions.append(_make_assertion(
-        "P6.ancestry",
-        "pass" if cmp_ab.get("status") == "ahead" else "fail",
-        "ancestry-order",
-        f"compare a...b status={cmp_ab.get('status')}",
-    ))
+    assertions.append(
+        _make_assertion(
+            "P6.ancestry",
+            "pass" if cmp_ab.get("status") == "ahead" else "fail",
+            "ancestry-order",
+            f"compare a...b status={cmp_ab.get('status')}",
+        )
+    )
 
     jobs_a = run_a.get("jobs", [])
     jobs_b = run_b.get("jobs", [])
-    a_bt = [j for j in jobs_a if classify_job(str(j.get("name", "")))[0] in ("build", "test")]
-    b_bt = [j for j in jobs_b if classify_job(str(j.get("name", "")))[0] in ("build", "test")]
+    a_bt = [
+        j
+        for j in jobs_a
+        if classify_job(str(j.get("name", "")))[0] in ("build", "test")
+    ]
+    b_bt = [
+        j
+        for j in jobs_b
+        if classify_job(str(j.get("name", "")))[0] in ("build", "test")
+    ]
     ov = any(
-        intervals_overlap(ja.get("started_at"), ja.get("completed_at"), jb.get("started_at"), jb.get("completed_at"))
+        intervals_overlap(
+            ja.get("started_at"),
+            ja.get("completed_at"),
+            jb.get("started_at"),
+            jb.get("completed_at"),
+        )
         for ja in a_bt
         for jb in b_bt
     )
-    no_cancel = run_a.get("conclusion") != "cancelled" and run_b.get("conclusion") != "cancelled"
-    assertions.append(_make_assertion(
-        "P6.overlap",
-        "pass" if (ov and no_cancel) else "fail",
-        "concurrent-deploys-serialize",
-        f"build_test_overlap={ov}, no_cancel={no_cancel}",
-    ))
+    no_cancel = (
+        run_a.get("conclusion") != "cancelled"
+        and run_b.get("conclusion") != "cancelled"
+    )
+    assertions.append(
+        _make_assertion(
+            "P6.overlap",
+            "pass" if (ov and no_cancel) else "fail",
+            "concurrent-deploys-serialize",
+            f"build_test_overlap={ov}, no_cancel={no_cancel}",
+        )
+    )
 
     pa = [j for j in jobs_a if classify_job(str(j.get("name", "")))[0] == "promote"]
     pb = [j for j in jobs_b if classify_job(str(j.get("name", "")))[0] == "promote"]
     b_first = False
     if pa and pb and pa[0].get("started_at") and pb[0].get("started_at"):
-        b_first = parse_iso8601(pb[0]["started_at"]) < parse_iso8601(pa[0]["started_at"])
-    assertions.append(_make_assertion(
-        "P6.b-first",
-        "pass" if b_first else "fail",
-        "concurrent-deploys-serialize",
-        f"b_promote_before_a={b_first}",
-    ))
+        b_first = parse_iso8601(pb[0]["started_at"]) < parse_iso8601(
+            pa[0]["started_at"]
+        )
+    assertions.append(
+        _make_assertion(
+            "P6.b-first",
+            "pass" if b_first else "fail",
+            "concurrent-deploys-serialize",
+            f"b_promote_before_a={b_first}",
+        )
+    )
 
     ta = _tags_dict(_snap_get(snap, f"{prefix}/tags_after"))
     sha_a = run_a.get("head_sha")
     sha_b = run_b.get("head_sha")
     a_refused = bool(pa) and pa[0].get("conclusion") in ("skipped", "failure")
-    a_no_tag = not any(t.startswith(f"{unit}/v") and v.get("peeled_commit") == sha_a for t, v in ta.items())
-    assertions.append(_make_assertion(
-        "P6.a-refused",
-        "pass" if (a_refused and a_no_tag) else "fail",
-        "stale-promote-refused",
-        f"a_conclusion={pa[0].get('conclusion') if pa else None}, a_no_tag={a_no_tag}",
-    ))
+    a_no_tag = not any(
+        t.startswith(f"{unit}/v") and v.get("peeled_commit") == sha_a
+        for t, v in ta.items()
+    )
+    assertions.append(
+        _make_assertion(
+            "P6.a-refused",
+            "pass" if (a_refused and a_no_tag) else "fail",
+            "stale-promote-refused",
+            f"a_conclusion={pa[0].get('conclusion') if pa else None}, a_no_tag={a_no_tag}",
+        )
+    )
 
     lv = (_snap_get(snap, f"{prefix}/live_verify") or {}).get(unit, {})
-    final_ok = lv.get("observed") == spec.get("expected_b_version", sha_b) and lv.get("observed") is not None
-    assertions.append(_make_assertion(
-        "P6.final-state",
-        "pass" if final_ok else "fail",
-        "live-verify",
-        f"final observed={lv.get('observed')}, expected={spec.get('expected_b_version', sha_b)}",
-    ))
+    final_ok = (
+        lv.get("observed") == spec.get("expected_b_version", sha_b)
+        and lv.get("observed") is not None
+    )
+    assertions.append(
+        _make_assertion(
+            "P6.final-state",
+            "pass" if final_ok else "fail",
+            "live-verify",
+            f"final observed={lv.get('observed')}, expected={spec.get('expected_b_version', sha_b)}",
+        )
+    )
 
     # Monotonic version order: no tag at sha_a with higher version than tag at sha_b.
-    a_vers = [t[len(f"{unit}/v"):] for t, v in ta.items() if t.startswith(f"{unit}/v") and v.get("peeled_commit") == sha_a]
-    b_vers = [t[len(f"{unit}/v"):] for t, v in ta.items() if t.startswith(f"{unit}/v") and v.get("peeled_commit") == sha_b]
+    a_vers = [
+        t[len(f"{unit}/v") :]
+        for t, v in ta.items()
+        if t.startswith(f"{unit}/v") and v.get("peeled_commit") == sha_a
+    ]
+    b_vers = [
+        t[len(f"{unit}/v") :]
+        for t, v in ta.items()
+        if t.startswith(f"{unit}/v") and v.get("peeled_commit") == sha_b
+    ]
     mono = bool(b_vers) and not any(semver_gt(av, bv) for av in a_vers for bv in b_vers)
-    assertions.append(_make_assertion(
-        "P6.monotonic",
-        "pass" if mono else "fail",
-        "version-monotonic",
-        f"a_vers={a_vers}, b_vers={b_vers}",
-    ))
+    assertions.append(
+        _make_assertion(
+            "P6.monotonic",
+            "pass" if mono else "fail",
+            "version-monotonic",
+            f"a_vers={a_vers}, b_vers={b_vers}",
+        )
+    )
 
     # Serialized: promote intervals for same (unit, env) are disjoint.
     same_unit_overlap = False
-    if pa and pb and pa[0].get("runner_id") is not None and pb[0].get("runner_id") is not None:
+    if (
+        pa
+        and pb
+        and pa[0].get("runner_id") is not None
+        and pb[0].get("runner_id") is not None
+    ):
         same_unit_overlap = intervals_overlap(
-            pa[0].get("started_at"), pa[0].get("completed_at"),
-            pb[0].get("started_at"), pb[0].get("completed_at"),
+            pa[0].get("started_at"),
+            pa[0].get("completed_at"),
+            pb[0].get("started_at"),
+            pb[0].get("completed_at"),
         )
-    assertions.append(_make_assertion(
-        "P6.serialized",
-        "pass" if not same_unit_overlap else "fail",
-        "concurrent-deploys-serialize",
-        f"same_unit_promote_overlap={same_unit_overlap}",
-    ))
+    assertions.append(
+        _make_assertion(
+            "P6.serialized",
+            "pass" if not same_unit_overlap else "fail",
+            "concurrent-deploys-serialize",
+            f"same_unit_promote_overlap={same_unit_overlap}",
+        )
+    )
     return _finish_proof(pid, spec, assertions, disagreements, [], {}, None, [])
 
 
-def _eval_p7(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
+def _eval_p7(
+    spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]
+) -> dict[str, Any]:
     pid = "P7"
     prefix = f"proof/{pid}"
     assertions: list[dict[str, Any]] = []
     disagreements: list[dict[str, Any]] = []
     runs = _snap_get(snap, f"{prefix}/runs", [])
     if not runs:
-        assertions.append(_make_assertion("P7.attempts", "inconclusive", "redeploy-idempotent", "missing runs"))
+        assertions.append(
+            _make_assertion(
+                "P7.attempts", "inconclusive", "redeploy-idempotent", "missing runs"
+            )
+        )
         return _finish_proof(pid, spec, assertions, disagreements, [], {}, None, [])
 
     run = runs[0]
     claim = _snap_get(snap, f"{prefix}/evidence_claim", {})
     noop_reported = bool(claim.get("noop"))
-    attempts_ok = int(run.get("run_attempt") or 0) >= 2 and bool(run.get("previous_attempt_url")) and noop_reported
-    assertions.append(_make_assertion(
-        "P7.attempts",
-        "pass" if attempts_ok else "fail",
-        "redeploy-idempotent",
-        f"run_attempt={run.get('run_attempt')}, noop={noop_reported}",
-    ))
+    attempts_ok = (
+        int(run.get("run_attempt") or 0) >= 2
+        and bool(run.get("previous_attempt_url"))
+        and noop_reported
+    )
+    assertions.append(
+        _make_assertion(
+            "P7.attempts",
+            "pass" if attempts_ok else "fail",
+            "redeploy-idempotent",
+            f"run_attempt={run.get('run_attempt')}, noop={noop_reported}",
+        )
+    )
 
-    tb, ta = _tags_dict(_snap_get(snap, f"{prefix}/tags_before")), _tags_dict(_snap_get(snap, f"{prefix}/tags_after"))
+    tb, ta = (
+        _tags_dict(_snap_get(snap, f"{prefix}/tags_before")),
+        _tags_dict(_snap_get(snap, f"{prefix}/tags_after")),
+    )
     tag_name = spec.get("expected_tag") or (sorted(ta)[0] if ta else "")
     one_tag = (
         tag_name in ta
         and not ta[tag_name].get("duplicate")
         and ta[tag_name].get("count", 1) == 1
-        and (tag_name not in tb or tb[tag_name].get("tag_object") == ta[tag_name].get("tag_object"))
+        and (
+            tag_name not in tb
+            or tb[tag_name].get("tag_object") == ta[tag_name].get("tag_object")
+        )
     )
-    assertions.append(_make_assertion(
-        "P7.one-tag",
-        "pass" if one_tag else "fail",
-        "redeploy-idempotent",
-        f"tag={tag_name}, one_tag={one_tag}",
-    ))
+    assertions.append(
+        _make_assertion(
+            "P7.one-tag",
+            "pass" if one_tag else "fail",
+            "redeploy-idempotent",
+            f"tag={tag_name}, one_tag={one_tag}",
+        )
+    )
 
     rb = _snap_get(snap, f"{prefix}/releases_before", [])
     ra = _snap_get(snap, f"{prefix}/releases_after", [])
     ra_match = [r for r in ra if r.get("tag_name") == tag_name]
     rb_match = [r for r in rb if r.get("tag_name") == tag_name]
     one_rel = len(ra_match) == 1 and (
-        not rb_match or (
+        not rb_match
+        or (
             rb_match[0].get("id") == ra_match[0].get("id")
             and _release_asset_digest(rb_match[0]) == _release_asset_digest(ra_match[0])
         )
     )
-    assertions.append(_make_assertion(
-        "P7.one-release",
-        "pass" if one_rel else "fail",
-        "redeploy-idempotent",
-        f"releases_after_count={len(ra_match)}, one_rel={one_rel}",
-    ))
+    assertions.append(
+        _make_assertion(
+            "P7.one-release",
+            "pass" if one_rel else "fail",
+            "redeploy-idempotent",
+            f"releases_after_count={len(ra_match)}, one_rel={one_rel}",
+        )
+    )
 
     ledger = _snap_get(snap, f"{prefix}/ledger", [])
     keys = [(e.get("unit"), e.get("version")) for e in ledger]
     one_ledger = bool(keys) and len(keys) == len(set(keys))
-    assertions.append(_make_assertion(
-        "P7.one-ledger",
-        "pass" if one_ledger else "fail",
-        "ledger-mirrors-tags",
-        f"ledger_entries={len(keys)}, unique={len(set(keys))}",
-    ))
+    assertions.append(
+        _make_assertion(
+            "P7.one-ledger",
+            "pass" if one_ledger else "fail",
+            "ledger-mirrors-tags",
+            f"ledger_entries={len(keys)}, unique={len(set(keys))}",
+        )
+    )
 
     fault_heals = spec.get("fault_variant", False)
     if fault_heals:
         peeled = ta.get(tag_name, {}).get("peeled_commit")
-        healed = len(ra_match) == 1 and ra_match[0].get("target_commitish") == spec.get("batch_sha") and peeled == spec.get("batch_sha")
-        assertions.append(_make_assertion(
-            "P7.fault-heals",
-            "pass" if healed else "fail",
-            "redeploy-idempotent",
-            f"fault_heals={healed}",
-        ))
+        healed = (
+            len(ra_match) == 1
+            and ra_match[0].get("target_commitish") == spec.get("batch_sha")
+            and peeled == spec.get("batch_sha")
+        )
+        assertions.append(
+            _make_assertion(
+                "P7.fault-heals",
+                "pass" if healed else "fail",
+                "redeploy-idempotent",
+                f"fault_heals={healed}",
+            )
+        )
     else:
-        assertions.append(_make_assertion(
-            "P7.fault-heals",
-            "pass" if one_rel else "fail",
-            "redeploy-idempotent",
-            "release matches tag without duplicate (no fault injected)",
-        ))
+        assertions.append(
+            _make_assertion(
+                "P7.fault-heals",
+                "pass" if one_rel else "fail",
+                "redeploy-idempotent",
+                "release matches tag without duplicate (no fault injected)",
+            )
+        )
 
     dup_dispatch_tags = _snap_get(snap, f"{prefix}/tags_after_redispatch")
     if dup_dispatch_tags is None:
-        assertions.append(_make_assertion("P7.new-dispatch-idem", "inconclusive", "redeploy-idempotent", "missing tags_after_redispatch"))
+        assertions.append(
+            _make_assertion(
+                "P7.new-dispatch-idem",
+                "inconclusive",
+                "redeploy-idempotent",
+                "missing tags_after_redispatch",
+            )
+        )
     else:
         idem = _tags_dict(dup_dispatch_tags) == ta
-        assertions.append(_make_assertion(
-            "P7.new-dispatch-idem",
-            "pass" if idem else "fail",
-            "redeploy-idempotent",
-            "redispatch yielded no new version/tag" if idem else "redispatch mutated tag set",
-        ))
+        assertions.append(
+            _make_assertion(
+                "P7.new-dispatch-idem",
+                "pass" if idem else "fail",
+                "redeploy-idempotent",
+                "redispatch yielded no new version/tag"
+                if idem
+                else "redispatch mutated tag set",
+            )
+        )
     return _finish_proof(pid, spec, assertions, disagreements, [], {}, None, [])
 
 
-def _eval_p8(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
+def _eval_p8(
+    spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]
+) -> dict[str, Any]:
     pid = "P8"
     prefix = f"proof/{pid}"
     assertions: list[dict[str, Any]] = []
@@ -2165,7 +2728,14 @@ def _eval_p8(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) ->
     runs = _snap_get(snap, f"{prefix}/runs", [])
     claim = _snap_get(snap, f"{prefix}/evidence_claim", {})
     if not runs:
-        assertions.append(_make_assertion("P8.bootstrap-published-before", "inconclusive", "bootstrap-chain", "missing runs"))
+        assertions.append(
+            _make_assertion(
+                "P8.bootstrap-published-before",
+                "inconclusive",
+                "bootstrap-chain",
+                "missing runs",
+            )
+        )
         return _finish_proof(pid, spec, assertions, disagreements, [], {}, None, [])
 
     run = runs[0]
@@ -2181,31 +2751,47 @@ def _eval_p8(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) ->
     for r in rels_before:
         rd = _release_asset_digest(r)
         pub = parse_iso8601(r["published_at"]) if r.get("published_at") else None
-        if rd == bs_digest and pub is not None and run_created is not None and pub < run_created:
+        if (
+            rd == bs_digest
+            and pub is not None
+            and run_created is not None
+            and pub < run_created
+        ):
             bs_prior_ok = True
             break
-    assertions.append(_make_assertion(
-        "P8.bootstrap-published-before",
-        "pass" if bs_prior_ok else "fail",
-        "bootstrap-chain",
-        f"bootstrap={bs_ver} ({bs_digest}) published before run created_at={run.get('created_at')}",
-    ))
+    assertions.append(
+        _make_assertion(
+            "P8.bootstrap-published-before",
+            "pass" if bs_prior_ok else "fail",
+            "bootstrap-chain",
+            f"bootstrap={bs_ver} ({bs_digest}) published before run created_at={run.get('created_at')}",
+        )
+    )
 
-    tb, ta = _tags_dict(_snap_get(snap, f"{prefix}/tags_before")), _tags_dict(_snap_get(snap, f"{prefix}/tags_after"))
+    tb, ta = (
+        _tags_dict(_snap_get(snap, f"{prefix}/tags_before")),
+        _tags_dict(_snap_get(snap, f"{prefix}/tags_after")),
+    )
     new_fleet_tags = sorted(t for t in set(ta) - set(tb) if t.startswith("fleet/v"))
     sha = spec.get("batch_sha") or run.get("head_sha", "")
     bs_num_ver = bs_ver.split("/v")[-1] if isinstance(bs_ver, str) else ""
     new_tag_ok = False
     new_tag_name = new_fleet_tags[0] if len(new_fleet_tags) == 1 else ""
     if new_tag_name:
-        nv = new_tag_name[len("fleet/v"):]
-        new_tag_ok = bool(ta[new_tag_name].get("annotated")) and ta[new_tag_name].get("peeled_commit") == sha and semver_gt(nv, bs_num_ver)
-    assertions.append(_make_assertion(
-        "P8.new-tag",
-        "pass" if new_tag_ok else "fail",
-        "peel-rule",
-        f"new_fleet_tags={new_fleet_tags}, gt_bootstrap={new_tag_ok}",
-    ))
+        nv = new_tag_name[len("fleet/v") :]
+        new_tag_ok = (
+            bool(ta[new_tag_name].get("annotated"))
+            and ta[new_tag_name].get("peeled_commit") == sha
+            and semver_gt(nv, bs_num_ver)
+        )
+    assertions.append(
+        _make_assertion(
+            "P8.new-tag",
+            "pass" if new_tag_ok else "fail",
+            "peel-rule",
+            f"new_fleet_tags={new_fleet_tags}, gt_bootstrap={new_tag_ok}",
+        )
+    )
 
     new_rel = next((r for r in rels_after if r.get("tag_name") == new_tag_name), None)
     rel_digest = _release_asset_digest(new_rel)
@@ -2219,53 +2805,72 @@ def _eval_p8(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) ->
         and rel_digest == art_digest
         and (recomp is None or recomp == rel_digest)
     )
-    assertions.append(_make_assertion(
-        "P8.asset",
-        "pass" if asset_ok else "fail",
-        "digest-equality",
-        f"rel={rel_digest}, sidecar={sidecar}, artifact={art_digest}, recomputed={recomp}",
-    ))
+    assertions.append(
+        _make_assertion(
+            "P8.asset",
+            "pass" if asset_ok else "fail",
+            "digest-equality",
+            f"rel={rel_digest}, sidecar={sidecar}, artifact={art_digest}, recomputed={recomp}",
+        )
+    )
 
     diff_ok = (
         rel_digest is not None
         and bs_digest is not None
         and (rel_digest != bs_digest or bool(claim.get("source_identical")))
     )
-    assertions.append(_make_assertion(
-        "P8.digest-differs-or-explained",
-        "pass" if diff_ok else "fail",
-        "bootstrap-chain",
-        f"new_digest==bootstrap_digest: {rel_digest == bs_digest}, source_identical={claim.get('source_identical')}",
-    ))
+    assertions.append(
+        _make_assertion(
+            "P8.digest-differs-or-explained",
+            "pass" if diff_ok else "fail",
+            "bootstrap-chain",
+            f"new_digest==bootstrap_digest: {rel_digest == bs_digest}, source_identical={claim.get('source_identical')}",
+        )
+    )
 
     ev_fleet = claim.get("recorded_fleet", {})
-    rec_ok = bool(bs_ver and bs_digest) and ev_fleet.get("version") == bs_ver and ev_fleet.get("digest") == bs_digest
-    assertions.append(_make_assertion(
-        "P8.recorded",
-        "pass" if rec_ok else "fail",
-        "evidence-complete",
-        f"recorded_fleet={ev_fleet}, bootstrap={bs}",
-    ))
+    rec_ok = (
+        bool(bs_ver and bs_digest)
+        and ev_fleet.get("version") == bs_ver
+        and ev_fleet.get("digest") == bs_digest
+    )
+    assertions.append(
+        _make_assertion(
+            "P8.recorded",
+            "pass" if rec_ok else "fail",
+            "evidence-complete",
+            f"recorded_fleet={ev_fleet}, bootstrap={bs}",
+        )
+    )
 
-    bs_job = next((j for j in jobs if "bootstrap" in str(j.get("name", "")).lower()), None)
-    build_job = next((j for j in jobs if classify_job(str(j.get("name", "")))[0] == "build"), None)
+    bs_job = next(
+        (j for j in jobs if "bootstrap" in str(j.get("name", "")).lower()), None
+    )
+    build_job = next(
+        (j for j in jobs if classify_job(str(j.get("name", "")))[0] == "build"), None
+    )
     order_ok = (
         bs_job is not None
         and build_job is not None
         and bs_job.get("completed_at") is not None
         and build_job.get("started_at") is not None
-        and parse_iso8601(bs_job["completed_at"]) <= parse_iso8601(build_job["started_at"])
+        and parse_iso8601(bs_job["completed_at"])
+        <= parse_iso8601(build_job["started_at"])
     )
-    assertions.append(_make_assertion(
-        "P8.job-order",
-        "pass" if order_ok else "fail",
-        "stage-order",
-        f"bootstrap_completed_before_build={order_ok}",
-    ))
+    assertions.append(
+        _make_assertion(
+            "P8.job-order",
+            "pass" if order_ok else "fail",
+            "stage-order",
+            f"bootstrap_completed_before_build={order_ok}",
+        )
+    )
     return _finish_proof(pid, spec, assertions, disagreements, [], {}, None, [])
 
 
-def _eval_x1(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
+def _eval_x1(
+    spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]
+) -> dict[str, Any]:
     pid = "X1"
     prefix = f"proof/{pid}"
     assertions: list[dict[str, Any]] = []
@@ -2273,36 +2878,53 @@ def _eval_x1(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) ->
     runs = _snap_get(snap, f"{prefix}/runs", [])
     rels = _snap_get(snap, f"{prefix}/releases_after", [])
     if not runs or not rels:
-        assertions.append(_make_assertion("X1.published", "inconclusive", "binary-only-release", "missing runs/releases"))
+        assertions.append(
+            _make_assertion(
+                "X1.published",
+                "inconclusive",
+                "binary-only-release",
+                "missing runs/releases",
+            )
+        )
         return _finish_proof(pid, spec, assertions, disagreements, [], {}, None, [])
 
     run = runs[0]
     rel = rels[0]
     want_pre = bool(spec.get("prerelease", True))
     pub_ok = not rel.get("draft") and bool(rel.get("prerelease")) == want_pre
-    assertions.append(_make_assertion(
-        "X1.published",
-        "pass" if pub_ok else "fail",
-        "binary-only-release",
-        f"draft={rel.get('draft')}, prerelease={rel.get('prerelease')} (expected {want_pre})",
-    ))
+    assertions.append(
+        _make_assertion(
+            "X1.published",
+            "pass" if pub_ok else "fail",
+            "binary-only-release",
+            f"draft={rel.get('draft')}, prerelease={rel.get('prerelease')} (expected {want_pre})",
+        )
+    )
     rel_d = _release_asset_digest(rel)
     sc_d = _sidecar_digest(rel)
     art_d = (run.get("artifacts") or [{}])[0].get("digest")
-    assertions.append(_make_assertion(
-        "X1.digest",
-        "pass" if (rel_d is not None and rel_d == sc_d and rel_d == art_d) else "fail",
-        "digest-equality",
-        f"rel={rel_d}, sidecar={sc_d}, art={art_d}",
-    ))
+    assertions.append(
+        _make_assertion(
+            "X1.digest",
+            "pass"
+            if (rel_d is not None and rel_d == sc_d and rel_d == art_d)
+            else "fail",
+            "digest-equality",
+            f"rel={rel_d}, sidecar={sc_d}, art={art_d}",
+        )
+    )
     jobs = run.get("jobs", [])
-    checks_ok = bool(jobs) and all(j.get("conclusion") == "success" for j in jobs if j.get("runner_id") is not None)
-    assertions.append(_make_assertion(
-        "X1.verified",
-        "pass" if checks_ok else "fail",
-        "all-checks-success",
-        f"runner_jobs_all_success={checks_ok}",
-    ))
+    checks_ok = bool(jobs) and all(
+        j.get("conclusion") == "success" for j in jobs if j.get("runner_id") is not None
+    )
+    assertions.append(
+        _make_assertion(
+            "X1.verified",
+            "pass" if checks_ok else "fail",
+            "all-checks-success",
+            f"runner_jobs_all_success={checks_ok}",
+        )
+    )
     promote_steps = [
         str(s.get("name", ""))
         for j in jobs
@@ -2311,16 +2933,20 @@ def _eval_x1(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) ->
     ]
     bad_steps = [s for s in promote_steps if INSTALL_STEP_RE.search(s)]
     dest_type = spec.get("destination_type", "github-release")
-    assertions.append(_make_assertion(
-        "X1.dest-type",
-        "pass" if (dest_type == "github-release" and not bad_steps) else "fail",
-        "publish-not-install",
-        f"dest_type={dest_type}, install_steps={bad_steps}",
-    ))
+    assertions.append(
+        _make_assertion(
+            "X1.dest-type",
+            "pass" if (dest_type == "github-release" and not bad_steps) else "fail",
+            "publish-not-install",
+            f"dest_type={dest_type}, install_steps={bad_steps}",
+        )
+    )
     return _finish_proof(pid, spec, assertions, disagreements, [], {}, None, [])
 
 
-def _eval_x2(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
+def _eval_x2(
+    spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]
+) -> dict[str, Any]:
     pid = "X2"
     prefix = f"proof/{pid}"
     assertions: list[dict[str, Any]] = []
@@ -2329,56 +2955,84 @@ def _eval_x2(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) ->
     iac = claim.get("iac_summary")
     runs = _snap_get(snap, f"{prefix}/runs", [])
     if not isinstance(iac, dict) or not runs:
-        assertions.append(_make_assertion("X2.plan-reuse", "inconclusive", "iac-contract", "missing iac_summary or runs"))
+        assertions.append(
+            _make_assertion(
+                "X2.plan-reuse",
+                "inconclusive",
+                "iac-contract",
+                "missing iac_summary or runs",
+            )
+        )
         return _finish_proof(pid, spec, assertions, disagreements, [], {}, None, [])
 
     run = runs[0]
     plan_art_d = next(
-        (a.get("digest") for a in run.get("artifacts", []) if "plan" in str(a.get("name", "")).lower()),
+        (
+            a.get("digest")
+            for a in run.get("artifacts", [])
+            if "plan" in str(a.get("name", "")).lower()
+        ),
         None,
     )
     reuse_ok = plan_art_d is not None and iac.get("applied_plan_digest") == plan_art_d
-    assertions.append(_make_assertion(
-        "X2.plan-reuse",
-        "pass" if reuse_ok else "fail",
-        "digest-equality",
-        f"applied_plan_digest={iac.get('applied_plan_digest')}, artifact={plan_art_d}",
-    ))
-    assertions.append(_make_assertion(
-        "X2.no-destroy",
-        "pass" if iac.get("destroy") == 0 else "fail",
-        "iac-no-destroy",
-        f"destroy={iac.get('destroy')}",
-    ))
+    assertions.append(
+        _make_assertion(
+            "X2.plan-reuse",
+            "pass" if reuse_ok else "fail",
+            "digest-equality",
+            f"applied_plan_digest={iac.get('applied_plan_digest')}, artifact={plan_art_d}",
+        )
+    )
+    assertions.append(
+        _make_assertion(
+            "X2.no-destroy",
+            "pass" if iac.get("destroy") == 0 else "fail",
+            "iac-no-destroy",
+            f"destroy={iac.get('destroy')}",
+        )
+    )
     sha = spec.get("batch_sha") or run.get("head_sha", "")
     serial_inc = (
         iac.get("serial_before") is not None
         and iac.get("serial_after") == iac.get("serial_before") + 1
         and iac.get("deployed_sha") == sha
     )
-    assertions.append(_make_assertion(
-        "X2.state",
-        "pass" if serial_inc else "fail",
-        "iac-state-serial",
-        f"serial={iac.get('serial_before')}->{iac.get('serial_after')}, deployed_sha={iac.get('deployed_sha')}",
-    ))
-    assertions.append(_make_assertion(
-        "X2.no-drift",
-        "pass" if iac.get("post_apply_plan_exit_code") == 0 else "fail",
-        "iac-zero-drift",
-        f"post_apply_plan_exit_code={iac.get('post_apply_plan_exit_code')}",
-    ))
+    assertions.append(
+        _make_assertion(
+            "X2.state",
+            "pass" if serial_inc else "fail",
+            "iac-state-serial",
+            f"serial={iac.get('serial_before')}->{iac.get('serial_after')}, deployed_sha={iac.get('deployed_sha')}",
+        )
+    )
+    assertions.append(
+        _make_assertion(
+            "X2.no-drift",
+            "pass" if iac.get("post_apply_plan_exit_code") == 0 else "fail",
+            "iac-zero-drift",
+            f"post_apply_plan_exit_code={iac.get('post_apply_plan_exit_code')}",
+        )
+    )
     cmp_status = (_snap_get(snap, f"{prefix}/compare") or {}).get("status")
-    assertions.append(_make_assertion(
-        "X2.on-main",
-        "pass" if (run.get("head_branch") == "main" and cmp_status in ("identical", "behind")) else "fail",
-        "ancestry-main",
-        f"head_branch={run.get('head_branch')}, compare={cmp_status}",
-    ))
+    assertions.append(
+        _make_assertion(
+            "X2.on-main",
+            "pass"
+            if (
+                run.get("head_branch") == "main"
+                and cmp_status in ("identical", "behind")
+            )
+            else "fail",
+            "ancestry-main",
+            f"head_branch={run.get('head_branch')}, compare={cmp_status}",
+        )
+    )
     return _finish_proof(pid, spec, assertions, disagreements, [], {}, None, [])
 
 
-def _eval_x3(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
+def _eval_x3(
+    spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]
+) -> dict[str, Any]:
     pid = "X3"
     prefix = f"proof/{pid}"
     assertions: list[dict[str, Any]] = []
@@ -2386,97 +3040,157 @@ def _eval_x3(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) ->
     runs = _snap_get(snap, f"{prefix}/runs", [])
     branch_main = _snap_get(snap, "repo/branch/main", {})
     if not runs:
-        assertions.append(_make_assertion("X3.refused", "inconclusive", "main-only-guard", "missing runs"))
+        assertions.append(
+            _make_assertion(
+                "X3.refused", "inconclusive", "main-only-guard", "missing runs"
+            )
+        )
         return _finish_proof(pid, spec, assertions, disagreements, [], {}, None, [])
 
     run = runs[0]
     jobs = run.get("jobs", [])
-    gate_failed = any(classify_job(str(j.get("name", "")))[0] == "gate" and j.get("conclusion") == "failure" for j in jobs)
-    assertions.append(_make_assertion(
-        "X3.refused",
-        "pass" if (run.get("conclusion") == "failure" and gate_failed and run.get("head_branch") != "main") else "fail",
-        "main-only-guard",
-        f"branch={run.get('head_branch')}, run={run.get('conclusion')}, gate_failed={gate_failed}",
-    ))
+    gate_failed = any(
+        classify_job(str(j.get("name", "")))[0] == "gate"
+        and j.get("conclusion") == "failure"
+        for j in jobs
+    )
+    assertions.append(
+        _make_assertion(
+            "X3.refused",
+            "pass"
+            if (
+                run.get("conclusion") == "failure"
+                and gate_failed
+                and run.get("head_branch") != "main"
+            )
+            else "fail",
+            "main-only-guard",
+            f"branch={run.get('head_branch')}, run={run.get('conclusion')}, gate_failed={gate_failed}",
+        )
+    )
     post_guard = [
         j.get("name")
         for j in jobs
-        if classify_job(str(j.get("name", "")))[0] in ("build", "promote") and j.get("runner_id") is not None
+        if classify_job(str(j.get("name", "")))[0] in ("build", "promote")
+        and j.get("runner_id") is not None
     ]
-    assertions.append(_make_assertion(
-        "X3.no-runner-after-guard",
-        "pass" if not post_guard else "fail",
-        "predicate-definition",
-        f"post_guard_runner_jobs={post_guard}",
-    ))
-    tb, ta = _tags_dict(_snap_get(snap, f"{prefix}/tags_before")), _tags_dict(_snap_get(snap, f"{prefix}/tags_after"))
-    rb, ra = _snap_get(snap, f"{prefix}/releases_before", []), _snap_get(snap, f"{prefix}/releases_after", [])
-    unchanged = tb == ta and sorted(r.get("id") for r in rb) == sorted(r.get("id") for r in ra)
-    assertions.append(_make_assertion(
-        "X3.no-side-effects",
-        "pass" if unchanged else "fail",
-        "snapshot-diff-empty",
-        "no tags or releases minted" if unchanged else "unexpected tag/release delta",
-    ))
+    assertions.append(
+        _make_assertion(
+            "X3.no-runner-after-guard",
+            "pass" if not post_guard else "fail",
+            "predicate-definition",
+            f"post_guard_runner_jobs={post_guard}",
+        )
+    )
+    tb, ta = (
+        _tags_dict(_snap_get(snap, f"{prefix}/tags_before")),
+        _tags_dict(_snap_get(snap, f"{prefix}/tags_after")),
+    )
+    rb, ra = (
+        _snap_get(snap, f"{prefix}/releases_before", []),
+        _snap_get(snap, f"{prefix}/releases_after", []),
+    )
+    unchanged = tb == ta and sorted(r.get("id") for r in rb) == sorted(
+        r.get("id") for r in ra
+    )
+    assertions.append(
+        _make_assertion(
+            "X3.no-side-effects",
+            "pass" if unchanged else "fail",
+            "snapshot-diff-empty",
+            "no tags or releases minted"
+            if unchanged
+            else "unexpected tag/release delta",
+        )
+    )
     if "protected" in branch_main:
-        assertions.append(_make_assertion(
-            "X3.branch-protection",
-            "pass" if branch_main.get("protected") is True else "fail",
-            "branch-protection-enabled",
-            f"main.protected={branch_main.get('protected')}",
-        ))
+        assertions.append(
+            _make_assertion(
+                "X3.branch-protection",
+                "pass" if branch_main.get("protected") is True else "fail",
+                "branch-protection-enabled",
+                f"main.protected={branch_main.get('protected')}",
+            )
+        )
     else:
-        assertions.append(_make_assertion(
-            "X3.branch-protection",
-            "inconclusive",
-            "branch-protection-enabled",
-            "missing repo/branch/main snapshot",
-        ))
+        assertions.append(
+            _make_assertion(
+                "X3.branch-protection",
+                "inconclusive",
+                "branch-protection-enabled",
+                "missing repo/branch/main snapshot",
+            )
+        )
     return _finish_proof(pid, spec, assertions, disagreements, [], {}, None, [])
 
 
-def _eval_x4(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
+def _eval_x4(
+    spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]
+) -> dict[str, Any]:
     pid = "X4"
     prefix = f"proof/{pid}"
     assertions: list[dict[str, Any]] = []
     disagreements: list[dict[str, Any]] = []
     runs = _snap_get(snap, f"{prefix}/runs", [])
     if not runs:
-        assertions.append(_make_assertion("X4.only-plan", "inconclusive", "plan-only", "missing runs"))
+        assertions.append(
+            _make_assertion("X4.only-plan", "inconclusive", "plan-only", "missing runs")
+        )
         return _finish_proof(pid, spec, assertions, disagreements, [], {}, None, [])
     run = runs[0]
     jobs = run.get("jobs", [])
     bad_jobs = [
         j.get("name")
         for j in jobs
-        if j.get("runner_id") is not None and classify_job(str(j.get("name", "")))[0] not in ("gate", "plan")
+        if j.get("runner_id") is not None
+        and classify_job(str(j.get("name", "")))[0] not in ("gate", "plan")
     ]
-    assertions.append(_make_assertion(
-        "X4.only-plan",
-        "pass" if not bad_jobs else "fail",
-        "predicate-definition",
-        f"non_plan_runner_jobs={bad_jobs}",
-    ))
-    has_plan_art = any("plan" in str(a.get("name", "")).lower() for a in run.get("artifacts", []))
-    assertions.append(_make_assertion(
-        "X4.plan-artifact",
-        "pass" if has_plan_art else "fail",
-        "artifact-present",
-        f"plan_artifact_present={has_plan_art}",
-    ))
-    tb, ta = _tags_dict(_snap_get(snap, f"{prefix}/tags_before")), _tags_dict(_snap_get(snap, f"{prefix}/tags_after"))
-    rb, ra = _snap_get(snap, f"{prefix}/releases_before", []), _snap_get(snap, f"{prefix}/releases_after", [])
-    no_mint = tb == ta and sorted(r.get("id") for r in rb) == sorted(r.get("id") for r in ra) and run.get("conclusion") == "success"
-    assertions.append(_make_assertion(
-        "X4.no-mint",
-        "pass" if no_mint else "fail",
-        "snapshot-diff-empty",
-        f"no_mint={no_mint}, conclusion={run.get('conclusion')}",
-    ))
+    assertions.append(
+        _make_assertion(
+            "X4.only-plan",
+            "pass" if not bad_jobs else "fail",
+            "predicate-definition",
+            f"non_plan_runner_jobs={bad_jobs}",
+        )
+    )
+    has_plan_art = any(
+        "plan" in str(a.get("name", "")).lower() for a in run.get("artifacts", [])
+    )
+    assertions.append(
+        _make_assertion(
+            "X4.plan-artifact",
+            "pass" if has_plan_art else "fail",
+            "artifact-present",
+            f"plan_artifact_present={has_plan_art}",
+        )
+    )
+    tb, ta = (
+        _tags_dict(_snap_get(snap, f"{prefix}/tags_before")),
+        _tags_dict(_snap_get(snap, f"{prefix}/tags_after")),
+    )
+    rb, ra = (
+        _snap_get(snap, f"{prefix}/releases_before", []),
+        _snap_get(snap, f"{prefix}/releases_after", []),
+    )
+    no_mint = (
+        tb == ta
+        and sorted(r.get("id") for r in rb) == sorted(r.get("id") for r in ra)
+        and run.get("conclusion") == "success"
+    )
+    assertions.append(
+        _make_assertion(
+            "X4.no-mint",
+            "pass" if no_mint else "fail",
+            "snapshot-diff-empty",
+            f"no_mint={no_mint}, conclusion={run.get('conclusion')}",
+        )
+    )
     return _finish_proof(pid, spec, assertions, disagreements, [], {}, None, [])
 
 
-def _eval_x5(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
+def _eval_x5(
+    spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]
+) -> dict[str, Any]:
     pid = "X5"
     prefix = f"proof/{pid}"
     assertions: list[dict[str, Any]] = []
@@ -2484,85 +3198,139 @@ def _eval_x5(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) ->
     plan = _snap_get(snap, f"{prefix}/plan")
     runs = _snap_get(snap, f"{prefix}/runs", [])
     if not isinstance(plan, dict) or not runs:
-        assertions.append(_make_assertion("X5.explicit", "inconclusive", "unmapped-explicit", "missing plan or runs"))
+        assertions.append(
+            _make_assertion(
+                "X5.explicit",
+                "inconclusive",
+                "unmapped-explicit",
+                "missing plan or runs",
+            )
+        )
         return _finish_proof(pid, spec, assertions, disagreements, [], {}, None, [])
 
     run = runs[0]
     unmapped = plan.get("unmapped", [])
     policy = plan.get("unmapped_policy")
     msg = str(plan.get("message", ""))
-    explicit = bool(unmapped) and policy in ("conservative", "block") and all(p in msg for p in unmapped)
-    assertions.append(_make_assertion(
-        "X5.explicit",
-        "pass" if explicit else "fail",
-        "unmapped-explicit",
-        f"unmapped={unmapped}, policy={policy}",
-    ))
+    explicit = (
+        bool(unmapped)
+        and policy in ("conservative", "block")
+        and all(p in msg for p in unmapped)
+    )
+    assertions.append(
+        _make_assertion(
+            "X5.explicit",
+            "pass" if explicit else "fail",
+            "unmapped-explicit",
+            f"unmapped={unmapped}, policy={policy}",
+        )
+    )
     jobs = run.get("jobs", [])
-    built = sorted({
-        classify_job(str(j.get("name", "")))[1]
-        for j in jobs
-        if classify_job(str(j.get("name", "")))[0] == "build" and j.get("runner_id") is not None
-    })
-    silent = run.get("conclusion") == "success" and len(plan.get("selected", [])) == 0 and len(built) == 0
-    assertions.append(_make_assertion(
-        "X5.not-silent",
-        "pass" if not silent else "fail",
-        "unmapped-explicit",
-        "not a silent skip" if not silent else "SILENT SKIP: success with 0 units and 0 builds",
-    ))
+    built = sorted(
+        {
+            classify_job(str(j.get("name", "")))[1]
+            for j in jobs
+            if classify_job(str(j.get("name", "")))[0] == "build"
+            and j.get("runner_id") is not None
+        }
+    )
+    silent = (
+        run.get("conclusion") == "success"
+        and len(plan.get("selected", [])) == 0
+        and len(built) == 0
+    )
+    assertions.append(
+        _make_assertion(
+            "X5.not-silent",
+            "pass" if not silent else "fail",
+            "unmapped-explicit",
+            "not a silent skip"
+            if not silent
+            else "SILENT SKIP: success with 0 units and 0 builds",
+        )
+    )
     if policy == "block":
         consistent = len(built) == 0 and run.get("conclusion") == "failure"
     elif policy == "conservative":
         consistent = built == sorted(plan.get("selected", [])) and len(built) > 0
     else:
         consistent = False
-    assertions.append(_make_assertion(
-        "X5.jobs-consistent",
-        "pass" if consistent else "fail",
-        "plan-jobs-equality",
-        f"policy={policy}, built={built}, selected={plan.get('selected')}",
-    ))
+    assertions.append(
+        _make_assertion(
+            "X5.jobs-consistent",
+            "pass" if consistent else "fail",
+            "plan-jobs-equality",
+            f"policy={policy}, built={built}, selected={plan.get('selected')}",
+        )
+    )
     return _finish_proof(pid, spec, assertions, disagreements, [], {}, None, [])
 
 
-def _eval_x6(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
+def _eval_x6(
+    spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]
+) -> dict[str, Any]:
     pid = "X6"
     prefix = f"proof/{pid}"
     assertions: list[dict[str, Any]] = []
     disagreements: list[dict[str, Any]] = []
     runs = _snap_get(snap, f"{prefix}/runs", [])
     if not runs:
-        assertions.append(_make_assertion("X6.refused", "inconclusive", "missing-stale-refused", "missing runs"))
+        assertions.append(
+            _make_assertion(
+                "X6.refused", "inconclusive", "missing-stale-refused", "missing runs"
+            )
+        )
         return _finish_proof(pid, spec, assertions, disagreements, [], {}, None, [])
 
     run = runs[0]
     jobs = run.get("jobs", [])
     check_runs = _snap_get(snap, f"{prefix}/check_runs", [])
-    prom_fail = any(classify_job(str(j.get("name", "")))[0] == "promote" and j.get("conclusion") == "failure" for j in jobs)
+    prom_fail = any(
+        classify_job(str(j.get("name", "")))[0] == "promote"
+        and j.get("conclusion") == "failure"
+        for j in jobs
+    )
     summary_says = any(
-        re.search(r"\bevidence\b.*\b(missing|stale)\b|\b(missing|stale)\b.*\bevidence\b", str((cr.get("output") or {}).get("summary", "")), re.IGNORECASE)
+        re.search(
+            r"\bevidence\b.*\b(missing|stale)\b|\b(missing|stale)\b.*\bevidence\b",
+            str((cr.get("output") or {}).get("summary", "")),
+            re.IGNORECASE,
+        )
         for cr in check_runs
     )
-    assertions.append(_make_assertion(
-        "X6.refused",
-        "pass" if (prom_fail and summary_says) else "fail",
-        "missing-stale-refused",
-        f"promote_failed={prom_fail}, summary_mentions_missing_or_stale={summary_says}",
-    ))
-    tb, ta = _tags_dict(_snap_get(snap, f"{prefix}/tags_before")), _tags_dict(_snap_get(snap, f"{prefix}/tags_after"))
-    rb, ra = _snap_get(snap, f"{prefix}/releases_before", []), _snap_get(snap, f"{prefix}/releases_after", [])
-    nothing = tb == ta and sorted(r.get("id") for r in rb) == sorted(r.get("id") for r in ra)
-    assertions.append(_make_assertion(
-        "X6.nothing-minted",
-        "pass" if nothing else "fail",
-        "snapshot-diff-empty",
-        "no tag or release created" if nothing else "unexpected tag/release delta",
-    ))
+    assertions.append(
+        _make_assertion(
+            "X6.refused",
+            "pass" if (prom_fail and summary_says) else "fail",
+            "missing-stale-refused",
+            f"promote_failed={prom_fail}, summary_mentions_missing_or_stale={summary_says}",
+        )
+    )
+    tb, ta = (
+        _tags_dict(_snap_get(snap, f"{prefix}/tags_before")),
+        _tags_dict(_snap_get(snap, f"{prefix}/tags_after")),
+    )
+    rb, ra = (
+        _snap_get(snap, f"{prefix}/releases_before", []),
+        _snap_get(snap, f"{prefix}/releases_after", []),
+    )
+    nothing = tb == ta and sorted(r.get("id") for r in rb) == sorted(
+        r.get("id") for r in ra
+    )
+    assertions.append(
+        _make_assertion(
+            "X6.nothing-minted",
+            "pass" if nothing else "fail",
+            "snapshot-diff-empty",
+            "no tag or release created" if nothing else "unexpected tag/release delta",
+        )
+    )
     return _finish_proof(pid, spec, assertions, disagreements, [], {}, None, [])
 
 
-def _eval_x7(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
+def _eval_x7(
+    spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]
+) -> dict[str, Any]:
     pid = "X7"
     prefix = f"proof/{pid}"
     assertions: list[dict[str, Any]] = []
@@ -2571,38 +3339,61 @@ def _eval_x7(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) ->
     deps = _snap_get(snap, f"{prefix}/deployments_after", [])
     ledger = _snap_get(snap, f"{prefix}/ledger", [])
     if not runs:
-        assertions.append(_make_assertion("X7.not-successful", "inconclusive", "verify-failure-red", "missing runs"))
+        assertions.append(
+            _make_assertion(
+                "X7.not-successful",
+                "inconclusive",
+                "verify-failure-red",
+                "missing runs",
+            )
+        )
         return _finish_proof(pid, spec, assertions, disagreements, [], {}, None, [])
 
     run = runs[0]
     dep_fail = any(
-        any(st.get("state") == "failure" for st in d.get("statuses", []))
-        for d in deps
+        any(st.get("state") == "failure" for st in d.get("statuses", [])) for d in deps
     )
     led_fail = any(e.get("status") == "verify_failed" for e in ledger)
     not_ok = run.get("conclusion") == "failure" and dep_fail and led_fail
-    assertions.append(_make_assertion(
-        "X7.not-successful",
-        "pass" if not_ok else "fail",
-        "verify-failure-red",
-        f"run={run.get('conclusion')}, dep_failure={dep_fail}, ledger_verify_failed={led_fail}",
-    ))
+    assertions.append(
+        _make_assertion(
+            "X7.not-successful",
+            "pass" if not_ok else "fail",
+            "verify-failure-red",
+            f"run={run.get('conclusion')}, dep_failure={dep_fail}, ledger_verify_failed={led_fail}",
+        )
+    )
     ff = _snap_get(snap, f"{prefix}/fix_forward")
     if ff is None:
-        assertions.append(_make_assertion("X7.fix-forward", "inconclusive", "fix-forward-linked", "missing fix_forward record"))
+        assertions.append(
+            _make_assertion(
+                "X7.fix-forward",
+                "inconclusive",
+                "fix-forward-linked",
+                "missing fix_forward record",
+            )
+        )
     else:
         fv, nv = ff.get("failed_version", ""), ff.get("fixed_version", "")
-        ff_ok = semver_gt(nv, fv) and bool(ff.get("verified")) and ff.get("retagged_failed") is False
-        assertions.append(_make_assertion(
-            "X7.fix-forward",
-            "pass" if ff_ok else "fail",
-            "fix-forward-linked",
-            f"failed={fv}, fixed={nv}, verified={ff.get('verified')}, retagged_failed={ff.get('retagged_failed')}",
-        ))
+        ff_ok = (
+            semver_gt(nv, fv)
+            and bool(ff.get("verified"))
+            and ff.get("retagged_failed") is False
+        )
+        assertions.append(
+            _make_assertion(
+                "X7.fix-forward",
+                "pass" if ff_ok else "fail",
+                "fix-forward-linked",
+                f"failed={fv}, fixed={nv}, verified={ff.get('verified')}, retagged_failed={ff.get('retagged_failed')}",
+            )
+        )
     return _finish_proof(pid, spec, assertions, disagreements, [], {}, None, [])
 
 
-def _eval_x8(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
+def _eval_x8(
+    spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]
+) -> dict[str, Any]:
     pid = "X8"
     prefix = f"proof/{pid}"
     assertions: list[dict[str, Any]] = []
@@ -2610,7 +3401,11 @@ def _eval_x8(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) ->
     runs = _snap_get(snap, f"{prefix}/runs", [])
     claim = _snap_get(snap, f"{prefix}/evidence_claim", {})
     if not runs:
-        assertions.append(_make_assertion("X8.recomputed", "inconclusive", "interval-reference", "missing runs"))
+        assertions.append(
+            _make_assertion(
+                "X8.recomputed", "inconclusive", "interval-reference", "missing runs"
+            )
+        )
         return _finish_proof(pid, spec, assertions, disagreements, [], {}, None, [])
 
     run = runs[0]
@@ -2632,60 +3427,89 @@ def _eval_x8(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) ->
             continue
         if abs(float(claimed_t[key]) - float(computed[key])) > tol:
             recomp_ok = False
-            disagreements.append({
-                "proof": pid,
-                "unit": None,
-                "field": f"timings.{key}",
-                "claim": claimed_t[key],
-                "observed": computed[key],
-                "detail": f"workflow timing differs from API-computed timing beyond tolerance {tol}s",
-            })
-    assertions.append(_make_assertion(
-        "X8.recomputed",
-        "pass" if recomp_ok else "fail",
-        "interval-reference",
-        "claimed timings agree with API-derived buckets" if recomp_ok else "timing mismatch vs API",
-    ))
-    separate_ok = all(k in computed for k in ("batch_wait_s", "queue_s", "build_s", "test_s", "deploy_s")) and (
-        computed["batch_wait_s"] is not None
+            disagreements.append(
+                {
+                    "proof": pid,
+                    "unit": None,
+                    "field": f"timings.{key}",
+                    "claim": claimed_t[key],
+                    "observed": computed[key],
+                    "detail": f"workflow timing differs from API-computed timing beyond tolerance {tol}s",
+                }
+            )
+    assertions.append(
+        _make_assertion(
+            "X8.recomputed",
+            "pass" if recomp_ok else "fail",
+            "interval-reference",
+            "claimed timings agree with API-derived buckets"
+            if recomp_ok
+            else "timing mismatch vs API",
+        )
     )
-    assertions.append(_make_assertion(
-        "X8.separate",
-        "pass" if separate_ok else "fail",
-        "interval-reference",
-        f"batch_wait_s={computed['batch_wait_s']}, queue_s={computed['queue_s']}, build_s={computed['build_s']}, test_s={computed['test_s']}, deploy_s={computed['deploy_s']}",
-    ))
-    assertions.append(_make_assertion(
-        "X8.partition",
-        "pass" if not computed["violations"] else "fail",
-        "interval-reference",
-        "timing invariants hold" if not computed["violations"] else "; ".join(computed["violations"]),
-    ))
-    assertions.append(_make_assertion(
-        "X8.classified",
-        "pass" if not computed["unclassified_jobs"] else "fail",
-        "job-name-contract",
-        "all runner jobs classified" if not computed["unclassified_jobs"] else f"unclassified={computed['unclassified_jobs']}",
-    ))
+    separate_ok = all(
+        k in computed
+        for k in ("batch_wait_s", "queue_s", "build_s", "test_s", "deploy_s")
+    ) and (computed["batch_wait_s"] is not None)
+    assertions.append(
+        _make_assertion(
+            "X8.separate",
+            "pass" if separate_ok else "fail",
+            "interval-reference",
+            f"batch_wait_s={computed['batch_wait_s']}, queue_s={computed['queue_s']}, build_s={computed['build_s']}, test_s={computed['test_s']}, deploy_s={computed['deploy_s']}",
+        )
+    )
+    assertions.append(
+        _make_assertion(
+            "X8.partition",
+            "pass" if not computed["violations"] else "fail",
+            "interval-reference",
+            "timing invariants hold"
+            if not computed["violations"]
+            else "; ".join(computed["violations"]),
+        )
+    )
+    assertions.append(
+        _make_assertion(
+            "X8.classified",
+            "pass" if not computed["unclassified_jobs"] else "fail",
+            "job-name-contract",
+            "all runner jobs classified"
+            if not computed["unclassified_jobs"]
+            else f"unclassified={computed['unclassified_jobs']}",
+        )
+    )
     return _finish_proof(pid, spec, assertions, disagreements, [], {}, computed, [])
 
 
-def _eval_x9(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
+def _eval_x9(
+    spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]
+) -> dict[str, Any]:
     pid = "X9"
     prefix = f"proof/{pid}"
     assertions: list[dict[str, Any]] = []
     disagreements: list[dict[str, Any]] = []
 
     if spec.get("blocked_hands") or not _snap_has(snap, "repo/actions/secrets"):
-        assertions.append(_make_assertion(
-            "X9.secret-names",
-            "inconclusive",
-            "two-secret-set",
-            "blocked-hands: operator-provided BWS_ACCESS_TOKEN and OP_SERVICE_ACCOUNT_TOKEN not present in clean env",
-        ))
+        assertions.append(
+            _make_assertion(
+                "X9.secret-names",
+                "inconclusive",
+                "two-secret-set",
+                "blocked-hands: operator-provided BWS_ACCESS_TOKEN and OP_SERVICE_ACCOUNT_TOKEN not present in clean env",
+            )
+        )
         return _finish_proof(
-            pid, spec, assertions, disagreements, [], {}, None,
-            ["blocked-hands: requires operator-provided BWS_ACCESS_TOKEN and OP_SERVICE_ACCOUNT_TOKEN"],
+            pid,
+            spec,
+            assertions,
+            disagreements,
+            [],
+            {},
+            None,
+            [
+                "blocked-hands: requires operator-provided BWS_ACCESS_TOKEN and OP_SERVICE_ACCOUNT_TOKEN"
+            ],
             status_override="blocked-hands",
         )
 
@@ -2696,47 +3520,59 @@ def _eval_x9(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) ->
         env_secs.update(e.get("secrets", []))
     all_secs = repo_secs | org_secs | env_secs
     exact_ok = all_secs == OPERATOR_SECRET_NAMES
-    assertions.append(_make_assertion(
-        "X9.secret-names",
-        "pass" if exact_ok else "fail",
-        "two-secret-set",
-        f"observed_secret_names={sorted(all_secs)}, expected={sorted(OPERATOR_SECRET_NAMES)}",
-    ))
+    assertions.append(
+        _make_assertion(
+            "X9.secret-names",
+            "pass" if exact_ok else "fail",
+            "two-secret-set",
+            f"observed_secret_names={sorted(all_secs)}, expected={sorted(OPERATOR_SECRET_NAMES)}",
+        )
+    )
 
     runs = _snap_get(snap, f"{prefix}/runs", [])
     run = runs[0] if runs else None
-    assertions.append(_make_assertion(
-        "X9.run-success",
-        "pass" if (run and run.get("conclusion") == "success") else "fail",
-        "clean-env-run",
-        f"conclusion={run.get('conclusion') if run else None}",
-    ))
+    assertions.append(
+        _make_assertion(
+            "X9.run-success",
+            "pass" if (run and run.get("conclusion") == "success") else "fail",
+            "clean-env-run",
+            f"conclusion={run.get('conclusion') if run else None}",
+        )
+    )
     jobs = run.get("jobs", []) if run else []
     fleet_step_ok = any(
         "app" in str(s.get("name", "")).lower() and s.get("conclusion") == "success"
         for j in jobs
         for s in j.get("steps", [])
     )
-    assertions.append(_make_assertion(
-        "X9.creds-via-fleet",
-        "pass" if fleet_step_ok else "fail",
-        "creds-via-fleet",
-        f"fleet_app_token_step_success={fleet_step_ok}",
-    ))
+    assertions.append(
+        _make_assertion(
+            "X9.creds-via-fleet",
+            "pass" if fleet_step_ok else "fail",
+            "creds-via-fleet",
+            f"fleet_app_token_step_success={fleet_step_ok}",
+        )
+    )
     wf_text = (_snap_get(snap, f"{prefix}/workflow_text") or {}).get("text", "")
     wf_scan = parse_workflow_static(wf_text)
     allowed_refs = OPERATOR_SECRET_NAMES | {"GITHUB_TOKEN"}
     extra_refs = sorted(set(wf_scan["secrets_referenced"]) - allowed_refs)
-    assertions.append(_make_assertion(
-        "X9.no-extra-secrets-referenced",
-        "pass" if (bool(wf_text) and not extra_refs) else ("inconclusive" if not wf_text else "fail"),
-        "static-workflow-scan",
-        f"extra_secret_refs={extra_refs}",
-    ))
+    assertions.append(
+        _make_assertion(
+            "X9.no-extra-secrets-referenced",
+            "pass"
+            if (bool(wf_text) and not extra_refs)
+            else ("inconclusive" if not wf_text else "fail"),
+            "static-workflow-scan",
+            f"extra_secret_refs={extra_refs}",
+        )
+    )
     return _finish_proof(pid, spec, assertions, disagreements, [], {}, None, [])
 
 
-def _eval_x10(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
+def _eval_x10(
+    spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]
+) -> dict[str, Any]:
     pid = "X10"
     prefix = f"proof/{pid}"
     assertions: list[dict[str, Any]] = []
@@ -2745,70 +3581,106 @@ def _eval_x10(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) -
     next_run = _snap_get(snap, f"{prefix}/next_batch_run")
     commit_shas = spec.get("coalesced_shas", [])
     if not runs:
-        assertions.append(_make_assertion("X10.one-run", "inconclusive", "batch-coalescing", "missing runs"))
+        assertions.append(
+            _make_assertion(
+                "X10.one-run", "inconclusive", "batch-coalescing", "missing runs"
+            )
+        )
         return _finish_proof(pid, spec, assertions, disagreements, [], {}, None, [])
 
     last_sha = commit_shas[-1] if commit_shas else runs[0].get("head_sha")
     one_run_ok = len(runs) == 1 and runs[0].get("head_sha") == last_sha
-    assertions.append(_make_assertion(
-        "X10.one-run",
-        "pass" if one_run_ok else "fail",
-        "batch-coalescing",
-        f"delivery_runs={len(runs)}, batch_sha={runs[0].get('head_sha')}, expected_last={last_sha}",
-    ))
+    assertions.append(
+        _make_assertion(
+            "X10.one-run",
+            "pass" if one_run_ok else "fail",
+            "batch-coalescing",
+            f"delivery_runs={len(runs)}, batch_sha={runs[0].get('head_sha')}, expected_last={last_sha}",
+        )
+    )
 
     run = runs[0]
     t0 = spec.get("t0_push_at")
     bw = None
     if t0 and run.get("created_at"):
         bw = (parse_iso8601(run["created_at"]) - parse_iso8601(t0)).total_seconds()
-    assertions.append(_make_assertion(
-        "X10.sla",
-        "pass" if (bw is not None and 0 <= bw <= cfg["sla_seconds"]) else ("inconclusive" if bw is None else "fail"),
-        "batch-sla-15min",
-        f"batch_wait_s={bw}, sla_seconds={cfg['sla_seconds']}",
-    ))
+    assertions.append(
+        _make_assertion(
+            "X10.sla",
+            "pass"
+            if (bw is not None and 0 <= bw <= cfg["sla_seconds"])
+            else ("inconclusive" if bw is None else "fail"),
+            "batch-sla-15min",
+            f"batch_wait_s={bw}, sla_seconds={cfg['sla_seconds']}",
+        )
+    )
 
     if isinstance(next_run, dict):
-        next_builds = [j for j in next_run.get("jobs", []) if classify_job(str(j.get("name", "")))[0] == "build"]
+        next_builds = [
+            j
+            for j in next_run.get("jobs", [])
+            if classify_job(str(j.get("name", "")))[0] == "build"
+        ]
         first_end = run.get("updated_at")
-        ov = bool(next_builds) and bool(first_end) and bool(next_builds[0].get("started_at")) and (
-            parse_iso8601(next_builds[0]["started_at"]) < parse_iso8601(first_end)
+        ov = (
+            bool(next_builds)
+            and bool(first_end)
+            and bool(next_builds[0].get("started_at"))
+            and (parse_iso8601(next_builds[0]["started_at"]) < parse_iso8601(first_end))
         )
-        assertions.append(_make_assertion(
-            "X10.next-batch-overlaps",
-            "pass" if ov else "fail",
-            "batch-overlap",
-            f"next_batch_started_before_first_end={ov}",
-        ))
-        no_cancel = run.get("conclusion") != "cancelled" and next_run.get("conclusion") != "cancelled"
+        assertions.append(
+            _make_assertion(
+                "X10.next-batch-overlaps",
+                "pass" if ov else "fail",
+                "batch-overlap",
+                f"next_batch_started_before_first_end={ov}",
+            )
+        )
+        no_cancel = (
+            run.get("conclusion") != "cancelled"
+            and next_run.get("conclusion") != "cancelled"
+        )
     else:
-        assertions.append(_make_assertion("X10.next-batch-overlaps", "inconclusive", "batch-overlap", "missing next_batch_run"))
+        assertions.append(
+            _make_assertion(
+                "X10.next-batch-overlaps",
+                "inconclusive",
+                "batch-overlap",
+                "missing next_batch_run",
+            )
+        )
         no_cancel = run.get("conclusion") != "cancelled"
 
-    assertions.append(_make_assertion(
-        "X10.no-cancel",
-        "pass" if no_cancel else "fail",
-        "no-cancellation",
-        f"no_cancel={no_cancel}",
-    ))
+    assertions.append(
+        _make_assertion(
+            "X10.no-cancel",
+            "pass" if no_cancel else "fail",
+            "no-cancellation",
+            f"no_cancel={no_cancel}",
+        )
+    )
     inter_runs = _snap_get(snap, f"{prefix}/intermediate_runs", [])
     inter_builds = [
         j.get("name")
         for r in inter_runs
         for j in r.get("jobs", [])
-        if classify_job(str(j.get("name", "")))[0] == "build" and j.get("runner_id") is not None
+        if classify_job(str(j.get("name", "")))[0] == "build"
+        and j.get("runner_id") is not None
     ]
-    assertions.append(_make_assertion(
-        "X10.no-per-commit-build",
-        "pass" if not inter_builds else "fail",
-        "predicate-definition",
-        f"intermediate_build_jobs={inter_builds}",
-    ))
+    assertions.append(
+        _make_assertion(
+            "X10.no-per-commit-build",
+            "pass" if not inter_builds else "fail",
+            "predicate-definition",
+            f"intermediate_build_jobs={inter_builds}",
+        )
+    )
     return _finish_proof(pid, spec, assertions, disagreements, [], {}, None, [])
 
 
-def _eval_x11(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
+def _eval_x11(
+    spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]
+) -> dict[str, Any]:
     pid = "X11"
     prefix = f"proof/{pid}"
     assertions: list[dict[str, Any]] = []
@@ -2820,33 +3692,59 @@ def _eval_x11(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) -
         notes.append("surrogate workflow_dispatch used for scheduled fallback path")
 
     if not nc_runs:
-        assertions.append(_make_assertion("X11.no-change-light", "inconclusive", "predicate-definition", "missing no_change_runs"))
+        assertions.append(
+            _make_assertion(
+                "X11.no-change-light",
+                "inconclusive",
+                "predicate-definition",
+                "missing no_change_runs",
+            )
+        )
     else:
-        pred = check_no_heavy_runner([(r, r.get("jobs", [])) for r in nc_runs], gate_budget_seconds=cfg["gate_budget_seconds"])
-        assertions.append(_make_assertion(
-            "X11.no-change-light",
-            "pass" if pred["ok"] else "fail",
-            "predicate-definition",
-            "fallback no-change exited before build runners" if pred["ok"] else "; ".join(pred["violations"]),
-        ))
+        pred = check_no_heavy_runner(
+            [(r, r.get("jobs", [])) for r in nc_runs],
+            gate_budget_seconds=cfg["gate_budget_seconds"],
+        )
+        assertions.append(
+            _make_assertion(
+                "X11.no-change-light",
+                "pass" if pred["ok"] else "fail",
+                "predicate-definition",
+                "fallback no-change exited before build runners"
+                if pred["ok"]
+                else "; ".join(pred["violations"]),
+            )
+        )
     if not rec_runs:
-        assertions.append(_make_assertion("X11.recovery", "inconclusive", "fallback-recovery", "missing recovery_runs"))
+        assertions.append(
+            _make_assertion(
+                "X11.recovery",
+                "inconclusive",
+                "fallback-recovery",
+                "missing recovery_runs",
+            )
+        )
     else:
         selected_build = any(
-            classify_job(str(j.get("name", "")))[0] == "build" and j.get("conclusion") == "success"
+            classify_job(str(j.get("name", "")))[0] == "build"
+            and j.get("conclusion") == "success"
             for r in rec_runs
             for j in r.get("jobs", [])
         )
-        assertions.append(_make_assertion(
-            "X11.recovery",
-            "pass" if selected_build else "fail",
-            "fallback-recovery",
-            f"pending_change_selected_and_built={selected_build}",
-        ))
+        assertions.append(
+            _make_assertion(
+                "X11.recovery",
+                "pass" if selected_build else "fail",
+                "fallback-recovery",
+                f"pending_change_selected_and_built={selected_build}",
+            )
+        )
     return _finish_proof(pid, spec, assertions, disagreements, [], {}, None, notes)
 
 
-def _eval_x12(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
+def _eval_x12(
+    spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]
+) -> dict[str, Any]:
     pid = "X12"
     prefix = f"proof/{pid}"
     assertions: list[dict[str, Any]] = []
@@ -2855,58 +3753,88 @@ def _eval_x12(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) -
     rels = _snap_get(snap, f"{prefix}/releases_after", [])
     claim = _snap_get(snap, f"{prefix}/evidence_claim", {})
     if not runs:
-        assertions.append(_make_assertion("X12.digest-equal", "inconclusive", "digest-equality", "missing runs"))
+        assertions.append(
+            _make_assertion(
+                "X12.digest-equal", "inconclusive", "digest-equality", "missing runs"
+            )
+        )
         return _finish_proof(pid, spec, assertions, disagreements, [], {}, None, [])
 
     run = runs[0]
     art_name = claim.get("artifact_name")
-    arts = [a for a in run.get("artifacts", []) if not art_name or a.get("name") == art_name]
+    arts = [
+        a for a in run.get("artifacts", []) if not art_name or a.get("name") == art_name
+    ]
     art = arts[0] if len(arts) == 1 else None
     art_d = art.get("digest") if art else None
     prom_d = claim.get("promote_input_digest")
     rel_d = _release_asset_digest(rels[0]) if rels else None
-    dig_ok = art is not None and art_d is not None and art_d == prom_d and art_d == rel_d
-    assertions.append(_make_assertion(
-        "X12.digest-equal",
-        "pass" if dig_ok else "fail",
-        "digest-equality",
-        f"art_count={len(arts)}, art={art_d}, promote_in={prom_d}, release={rel_d}",
-    ))
+    dig_ok = (
+        art is not None and art_d is not None and art_d == prom_d and art_d == rel_d
+    )
+    assertions.append(
+        _make_assertion(
+            "X12.digest-equal",
+            "pass" if dig_ok else "fail",
+            "digest-equality",
+            f"art_count={len(arts)}, art={art_d}, promote_in={prom_d}, release={rel_d}",
+        )
+    )
 
     jobs = run.get("jobs", [])
-    test_job = next((j for j in jobs if classify_job(str(j.get("name", "")))[0] == "test"), None)
-    prom_job = next((j for j in jobs if classify_job(str(j.get("name", "")))[0] == "promote"), None)
+    test_job = next(
+        (j for j in jobs if classify_job(str(j.get("name", "")))[0] == "test"), None
+    )
+    prom_job = next(
+        (j for j in jobs if classify_job(str(j.get("name", "")))[0] == "promote"), None
+    )
     bad_steps = [
         str(s.get("name", ""))
         for s in (prom_job.get("steps", []) if prom_job else [])
         if BUILD_STEP_RE.search(str(s.get("name", "")))
     ]
     time_ok = False
-    if art and test_job and prom_job and art.get("created_at") and test_job.get("completed_at") and prom_job.get("started_at"):
+    if (
+        art
+        and test_job
+        and prom_job
+        and art.get("created_at")
+        and test_job.get("completed_at")
+        and prom_job.get("started_at")
+    ):
         time_ok = (
             parse_iso8601(art["created_at"])
             <= parse_iso8601(test_job["completed_at"])
             <= parse_iso8601(prom_job["started_at"])
         )
-    assertions.append(_make_assertion(
-        "X12.no-rebuild",
-        "pass" if (not bad_steps and time_ok) else "fail",
-        "artifact-reuse-order",
-        f"rebuild_steps={bad_steps}, time_order_ok={time_ok}",
-    ))
+    assertions.append(
+        _make_assertion(
+            "X12.no-rebuild",
+            "pass" if (not bad_steps and time_ok) else "fail",
+            "artifact-reuse-order",
+            f"rebuild_steps={bad_steps}, time_order_ok={time_ok}",
+        )
+    )
     attested_run_id = claim.get("attested_reuse_run_id")
     wr_id = ((art or {}).get("workflow_run") or {}).get("id")
-    same_run = art is not None and (wr_id == run.get("id") or (attested_run_id is not None and wr_id == attested_run_id))
-    assertions.append(_make_assertion(
-        "X12.same-run-or-attested",
-        "pass" if same_run else "fail",
-        "artifact-provenance",
-        f"artifact.workflow_run.id={wr_id}, run.id={run.get('id')}, attested={attested_run_id}",
-    ))
+    same_run = art is not None and (
+        wr_id == run.get("id")
+        or (attested_run_id is not None and wr_id == attested_run_id)
+    )
+    assertions.append(
+        _make_assertion(
+            "X12.same-run-or-attested",
+            "pass" if same_run else "fail",
+            "artifact-provenance",
+            f"artifact.workflow_run.id={wr_id}, run.id={run.get('id')}, attested={attested_run_id}",
+        )
+    )
     return _finish_proof(pid, spec, assertions, disagreements, [], {}, None, [])
 
 
-def _eval_x13(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
+def _eval_x13(
+    spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]
+) -> dict[str, Any]:
     pid = "X13"
     prefix = f"proof/{pid}"
     assertions: list[dict[str, Any]] = []
@@ -2919,42 +3847,65 @@ def _eval_x13(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) -
     sha = spec.get("batch_sha", "")
 
     if not repo_tag or repo_tag not in tags or not unit_tags:
-        assertions.append(_make_assertion("X13.same-commit", "inconclusive", "peel-rule", "missing repo_tag or unit_tags"))
+        assertions.append(
+            _make_assertion(
+                "X13.same-commit",
+                "inconclusive",
+                "peel-rule",
+                "missing repo_tag or unit_tags",
+            )
+        )
         return _finish_proof(pid, spec, assertions, disagreements, [], {}, None, [])
 
     all_checked = [repo_tag] + list(unit_tags)
     same_ok = all(
-        t in tags and bool(tags[t].get("annotated")) and tags[t].get("peeled_commit") == sha
+        t in tags
+        and bool(tags[t].get("annotated"))
+        and tags[t].get("peeled_commit") == sha
         for t in all_checked
     )
-    assertions.append(_make_assertion(
-        "X13.same-commit",
-        "pass" if same_ok else "fail",
-        "peel-rule",
-        f"all_tags_annotated_and_peel_to_{sha}: {same_ok}",
-    ))
+    assertions.append(
+        _make_assertion(
+            "X13.same-commit",
+            "pass" if same_ok else "fail",
+            "peel-rule",
+            f"all_tags_annotated_and_peel_to_{sha}: {same_ok}",
+        )
+    )
 
     att = parse_attestation((tag_objs.get(repo_tag) or {}).get("message"))
     listed = att.get("unit_tags", []) if att else []
-    lists_ok = bool(listed) and all(t in tags for t in listed) and set(listed) == set(unit_tags)
-    assertions.append(_make_assertion(
-        "X13.lists-resolve",
-        "pass" if lists_ok else "fail",
-        "deploy-tag-set-atomic",
-        f"listed={listed}, expected={unit_tags}",
-    ))
+    lists_ok = (
+        bool(listed)
+        and all(t in tags for t in listed)
+        and set(listed) == set(unit_tags)
+    )
+    assertions.append(
+        _make_assertion(
+            "X13.lists-resolve",
+            "pass" if lists_ok else "fail",
+            "deploy-tag-set-atomic",
+            f"listed={listed}, expected={unit_tags}",
+        )
+    )
     listed_units = {t.split("/v")[0] for t in listed}
-    only_passing = bool(listed_units) and (not passing_units or listed_units == passing_units)
-    assertions.append(_make_assertion(
-        "X13.only-passing",
-        "pass" if only_passing else "fail",
-        "deploy-tag-set-atomic",
-        f"listed_units={sorted(listed_units)}, passing_units={sorted(passing_units)}",
-    ))
+    only_passing = bool(listed_units) and (
+        not passing_units or listed_units == passing_units
+    )
+    assertions.append(
+        _make_assertion(
+            "X13.only-passing",
+            "pass" if only_passing else "fail",
+            "deploy-tag-set-atomic",
+            f"listed_units={sorted(listed_units)}, passing_units={sorted(passing_units)}",
+        )
+    )
     return _finish_proof(pid, spec, assertions, disagreements, [], {}, None, [])
 
 
-def _eval_x14(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
+def _eval_x14(
+    spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]
+) -> dict[str, Any]:
     pid = "X14"
     prefix = f"proof/{pid}"
     assertions: list[dict[str, Any]] = []
@@ -2965,52 +3916,90 @@ def _eval_x14(spec: dict[str, Any], snap: dict[str, Any], cfg: dict[str, Any]) -
     runs = _snap_get(snap, f"{prefix}/runs", [])
 
     def_read = perms_api.get("default_workflow_permissions") == "read"
-    assertions.append(_make_assertion(
-        "X14.default-read",
-        "pass" if def_read else ("inconclusive" if not perms_api else "fail"),
-        "permissions-least-privilege",
-        f"default_workflow_permissions={perms_api.get('default_workflow_permissions')}",
-    ))
+    assertions.append(
+        _make_assertion(
+            "X14.default-read",
+            "pass" if def_read else ("inconclusive" if not perms_api else "fail"),
+            "permissions-least-privilege",
+            f"default_workflow_permissions={perms_api.get('default_workflow_permissions')}",
+        )
+    )
 
     wf_scan = parse_workflow_static(wf_text) if wf_text else None
     if wf_scan is None:
-        assertions.append(_make_assertion("X14.top-level-read", "inconclusive", "permissions-least-privilege", "missing workflow_text"))
-        assertions.append(_make_assertion("X14.no-pull-request-target", "inconclusive", "permissions-least-privilege", "missing workflow_text"))
+        assertions.append(
+            _make_assertion(
+                "X14.top-level-read",
+                "inconclusive",
+                "permissions-least-privilege",
+                "missing workflow_text",
+            )
+        )
+        assertions.append(
+            _make_assertion(
+                "X14.no-pull-request-target",
+                "inconclusive",
+                "permissions-least-privilege",
+                "missing workflow_text",
+            )
+        )
     else:
         tp = wf_scan["top_level_permissions"]
-        tp_ok = bool(tp) and tp.get("*") != "write-all" and all(
-            v in ("read", "none") for v in tp.values()
+        tp_ok = (
+            bool(tp)
+            and tp.get("*") != "write-all"
+            and all(v in ("read", "none") for v in tp.values())
         )
-        assertions.append(_make_assertion(
-            "X14.top-level-read",
-            "pass" if tp_ok else "fail",
-            "permissions-least-privilege",
-            f"top_level_permissions={tp}",
-        ))
-        assertions.append(_make_assertion(
-            "X14.no-pull-request-target",
-            "pass" if not wf_scan["has_pull_request_target"] else "fail",
-            "permissions-least-privilege",
-            f"has_pull_request_target={wf_scan['has_pull_request_target']}",
-        ))
+        assertions.append(
+            _make_assertion(
+                "X14.top-level-read",
+                "pass" if tp_ok else "fail",
+                "permissions-least-privilege",
+                f"top_level_permissions={tp}",
+            )
+        )
+        assertions.append(
+            _make_assertion(
+                "X14.no-pull-request-target",
+                "pass" if not wf_scan["has_pull_request_target"] else "fail",
+                "permissions-least-privilege",
+                f"has_pull_request_target={wf_scan['has_pull_request_target']}",
+            )
+        )
 
     app_author = str(spec.get("expected_app_author", "developing-today-fleet[bot]"))
     author = rels[0].get("author") if rels else None
-    assertions.append(_make_assertion(
-        "X14.app-authored",
-        "pass" if (author == app_author and author != "github-actions[bot]") else ("inconclusive" if not rels else "fail"),
-        "app-token-authorship",
-        f"release.author={author}, expected={app_author}",
-    ))
+    assertions.append(
+        _make_assertion(
+            "X14.app-authored",
+            "pass"
+            if (author == app_author and author != "github-actions[bot]")
+            else ("inconclusive" if not rels else "fail"),
+            "app-token-authorship",
+            f"release.author={author}, expected={app_author}",
+        )
+    )
 
     jobs = runs[0].get("jobs", []) if runs else []
-    probe = next((j for j in jobs if "token-denied" in str(j.get("name", "")).lower() or "probe" in str(j.get("name", "")).lower()), None)
-    assertions.append(_make_assertion(
-        "X14.default-token-denied",
-        "pass" if (probe is not None and probe.get("conclusion") == "success") else ("inconclusive" if not runs else "fail"),
-        "negative-permission-probe",
-        f"probe_job={probe.get('name') if probe else None}, conclusion={probe.get('conclusion') if probe else None}",
-    ))
+    probe = next(
+        (
+            j
+            for j in jobs
+            if "token-denied" in str(j.get("name", "")).lower()
+            or "probe" in str(j.get("name", "")).lower()
+        ),
+        None,
+    )
+    assertions.append(
+        _make_assertion(
+            "X14.default-token-denied",
+            "pass"
+            if (probe is not None and probe.get("conclusion") == "success")
+            else ("inconclusive" if not runs else "fail"),
+            "negative-permission-probe",
+            f"probe_job={probe.get('name') if probe else None}, conclusion={probe.get('conclusion') if probe else None}",
+        )
+    )
     return _finish_proof(pid, spec, assertions, disagreements, [], {}, None, [])
 
 
@@ -3054,7 +4043,10 @@ def _finish_proof(
         "base_sha": spec.get("base_sha"),
         "batch_sha": spec.get("batch_sha"),
         "assertions": sorted(assertions, key=lambda a: a["id"]),
-        "disagreements": sorted(disagreements, key=lambda d: (str(d.get("proof")), str(d.get("unit")), d["field"])),
+        "disagreements": sorted(
+            disagreements,
+            key=lambda d: (str(d.get("proof")), str(d.get("unit")), d["field"]),
+        ),
         "timings": clean_timings,
         "units": sorted(units, key=lambda u: (u["proof"], u["unit"], u["sha"])),
         "links": dict(sorted((k, v) for k, v in links.items() if v)),
@@ -3062,7 +4054,9 @@ def _finish_proof(
     }
 
 
-EVALUATORS: dict[str, Callable[[dict[str, Any], dict[str, Any], dict[str, Any]], dict[str, Any]]] = {
+EVALUATORS: dict[
+    str, Callable[[dict[str, Any], dict[str, Any], dict[str, Any]], dict[str, Any]]
+] = {
     "P1": _eval_p1,
     "P2": _eval_p2,
     "P3": _eval_p3,
@@ -3111,12 +4105,14 @@ def evaluate_evidence(
     repo = manifest.get("repo") or snapshot.get("repo") or "developing-today/code"
     only_set = set(only)
     proof_specs = [
-        p for p in manifest.get("proofs", [])
-        if not only_set or p.get("id") in only_set
+        p for p in manifest.get("proofs", []) if not only_set or p.get("id") in only_set
     ]
     # Stable ordering by proof ID.
     order = {pid: i for i, pid in enumerate(ALL_PROOF_IDS)}
-    proof_specs = sorted(proof_specs, key=lambda p: (order.get(p.get("id", ""), 999), str(p.get("id", ""))))
+    proof_specs = sorted(
+        proof_specs,
+        key=lambda p: (order.get(p.get("id", ""), 999), str(p.get("id", ""))),
+    )
 
     proof_results: list[dict[str, Any]] = []
     all_units: list[dict[str, Any]] = []
@@ -3167,14 +4163,19 @@ def evaluate_evidence(
         },
         "proofs": proof_results,
         "units": sorted(all_units, key=lambda u: (u["proof"], u["unit"], u["sha"])),
-        "disagreements": sorted(all_disagreements, key=lambda d: (str(d.get("proof")), str(d.get("unit")), d["field"])),
+        "disagreements": sorted(
+            all_disagreements,
+            key=lambda d: (str(d.get("proof")), str(d.get("unit")), d["field"]),
+        ),
     }
     evidence["index_sha256"] = compute_index_sha256(evidence)
     return evidence
 
 
 def _md_cell(value: Any) -> str:
-    return str(value if value is not None else "—").replace("|", "\\|").replace("\n", " ")
+    return (
+        str(value if value is not None else "—").replace("|", "\\|").replace("\n", " ")
+    )
 
 
 def render_markdown(evidence: dict[str, Any], *, link_base: str = "") -> str:
@@ -3327,7 +4328,9 @@ def verify_markdown_links(md_text: str, base_dir: Path) -> list[str]:
             if table_cols is None:
                 table_cols = cols
             elif cols != table_cols:
-                errors.append(f"line {idx}: inconsistent table column count ({cols} != {table_cols})")
+                errors.append(
+                    f"line {idx}: inconsistent table column count ({cols} != {table_cols})"
+                )
         else:
             table_cols = None
 
@@ -3351,11 +4354,15 @@ def verify_markdown_links(md_text: str, base_dir: Path) -> list[str]:
         if frag:
             lm = re.fullmatch(r"L(\d+)(?:-L(\d+))?", frag)
             if lm and full.is_file():
-                line_count = len(full.read_text(encoding="utf-8", errors="replace").splitlines())
+                line_count = len(
+                    full.read_text(encoding="utf-8", errors="replace").splitlines()
+                )
                 start_l = int(lm.group(1))
                 end_l = int(lm.group(2) or start_l)
                 if start_l < 1 or end_l > line_count or start_l > end_l:
-                    errors.append(f"out-of-range line anchor in {target} (file has {line_count} lines)")
+                    errors.append(
+                        f"out-of-range line anchor in {target} (file has {line_count} lines)"
+                    )
     return errors
 
 
@@ -3388,7 +4395,9 @@ def load_snapshot(snapshot_dir: Path) -> dict[str, Any]:
             try:
                 raw = fpath.read_text(encoding="utf-8")
             except OSError as exc:
-                raise UsageError(f"cannot read snapshot entry file {fpath}: {exc}") from exc
+                raise UsageError(
+                    f"cannot read snapshot entry file {fpath}: {exc}"
+                ) from exc
             if entry.get("data_sha256"):
                 actual = sha256_hex(raw)
                 if actual != entry["data_sha256"]:
@@ -3451,7 +4460,9 @@ def _run_gh_json(
     if paginate:
         args.append("--paginate")
     args.append(endpoint)
-    rc, out, err, attempts = fetch_with_retry(args, is_git=False, deadline_seconds=deadline_seconds)
+    rc, out, err, attempts = fetch_with_retry(
+        args, is_git=False, deadline_seconds=deadline_seconds
+    )
     if rc != 0:
         return rc, None, err.strip(), attempts
     try:
@@ -3466,7 +4477,9 @@ def cmd_collect(ns: argparse.Namespace) -> int:
         raise UsageError("manifest must be a JSON object")
     repo = ns.repo or manifest.get("repo")
     if not repo or not REPO_RE.fullmatch(repo):
-        raise UsageError("missing or invalid repo (pass --repo OWNER/REPO or set repo in manifest)")
+        raise UsageError(
+            "missing or invalid repo (pass --repo OWNER/REPO or set repo in manifest)"
+        )
 
     observed_at = ns.now or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     snap_dir = Path(ns.snapshot_dir)
@@ -3495,7 +4508,10 @@ def cmd_collect(ns: argparse.Namespace) -> int:
             if not budget_ok():
                 return 429, None, False, "request budget exhausted"
             rc, raw, err, att = _run_gh_json(
-                ns.gh_bin, endpoint, paginate=paginate, deadline_seconds=ns.deadline_seconds
+                ns.gh_bin,
+                endpoint,
+                paginate=paginate,
+                deadline_seconds=ns.deadline_seconds,
             )
             requests_made += att
             if rc != 200:
@@ -3529,10 +4545,17 @@ def cmd_collect(ns: argparse.Namespace) -> int:
     record_api(
         "repo/actions/permissions/workflow",
         f"repos/{repo}/actions/permissions/workflow",
-        lambda r: _pick(r, ("default_workflow_permissions", "can_approve_pull_request_reviews"))
-        if isinstance(r, dict) else {},
+        lambda r: (
+            _pick(
+                r, ("default_workflow_permissions", "can_approve_pull_request_reviews")
+            )
+            if isinstance(r, dict)
+            else {}
+        ),
     )
-    record_api("repo/actions/secrets", f"repos/{repo}/actions/secrets", project_secret_names)
+    record_api(
+        "repo/actions/secrets", f"repos/{repo}/actions/secrets", project_secret_names
+    )
 
     for pspec in manifest.get("proofs", []):
         pid = pspec.get("id")
@@ -3554,13 +4577,19 @@ def cmd_collect(ns: argparse.Namespace) -> int:
                 jobs_res = record_api(
                     f"run/{rid}/jobs",
                     f"repos/{repo}/actions/runs/{rid}/jobs?filter=all&per_page=100",
-                    lambda r: [project_job(j) for j in (r.get("jobs", []) if isinstance(r, dict) else [])],
+                    lambda r: [
+                        project_job(j)
+                        for j in (r.get("jobs", []) if isinstance(r, dict) else [])
+                    ],
                     lambda js: all(j.get("status") == "completed" for j in js),
                 )
                 arts_res = record_api(
                     f"run/{rid}/artifacts",
                     f"repos/{repo}/actions/runs/{rid}/artifacts?per_page=100",
-                    lambda r: [project_artifact(a) for a in (r.get("artifacts", []) if isinstance(r, dict) else [])],
+                    lambda r: [
+                        project_artifact(a)
+                        for a in (r.get("artifacts", []) if isinstance(r, dict) else [])
+                    ],
                 )
                 r_obj = dict(r_obj)
                 r_obj["jobs"] = jobs_res or []
@@ -3568,7 +4597,8 @@ def cmd_collect(ns: argparse.Namespace) -> int:
                 run_objs.append(r_obj)
         if run_objs:
             _store_snapshot_entry(
-                snap_dir, entries,
+                snap_dir,
+                entries,
                 key=f"{prefix}/runs",
                 query=f"proof:{pid}:runs",
                 kind="api",
@@ -3588,7 +4618,8 @@ def cmd_collect(ns: argparse.Namespace) -> int:
             requests_made += att
             if rc == 0:
                 _store_snapshot_entry(
-                    snap_dir, entries,
+                    snap_dir,
+                    entries,
                     key=f"{prefix}/tags_after",
                     query=f"git ls-remote --tags {repo}",
                     kind="git",
@@ -3606,7 +4637,10 @@ def cmd_collect(ns: argparse.Namespace) -> int:
                 f"{prefix}/release/{rtag}",
                 f"repos/{repo}/releases/tags/{urllib.parse.quote(rtag, safe='')}",
                 project_release,
-                lambda r: isinstance(r, dict) and all(a.get("state") == "uploaded" for a in r.get("assets", [])),
+                lambda r: (
+                    isinstance(r, dict)
+                    and all(a.get("state") == "uploaded" for a in r.get("assets", []))
+                ),
             )
             if isinstance(rel, dict):
                 existing = entries.get(f"{prefix}/releases_after")
@@ -3615,7 +4649,8 @@ def cmd_collect(ns: argparse.Namespace) -> int:
                     rels_list = load_json_file(snap_dir / existing["file"])
                 rels_list.append(rel)
                 _store_snapshot_entry(
-                    snap_dir, entries,
+                    snap_dir,
+                    entries,
                     key=f"{prefix}/releases_after",
                     query=f"proof:{pid}:releases_after",
                     kind="api",
@@ -3633,11 +4668,18 @@ def cmd_collect(ns: argparse.Namespace) -> int:
                     for asset in rel.get("assets", []):
                         aid = asset.get("id")
                         aname = str(asset.get("name", ""))
-                        if aid is None or not aname or aname.endswith(".sha256") or not budget_ok():
+                        if (
+                            aid is None
+                            or not aname
+                            or aname.endswith(".sha256")
+                            or not budget_ok()
+                        ):
                             continue
                         asset_cmd = [
-                            ns.gh_bin, "api",
-                            "-H", "Accept: application/octet-stream",
+                            ns.gh_bin,
+                            "api",
+                            "-H",
+                            "Accept: application/octet-stream",
                             f"repos/{repo}/releases/assets/{aid}",
                         ]
                         validate_gh_readonly_args(asset_cmd[1:])
@@ -3661,7 +4703,8 @@ def cmd_collect(ns: argparse.Namespace) -> int:
                             incomplete.append(f"{prefix}/recomputed_digests/{aname}")
                     if recomputed:
                         _store_snapshot_entry(
-                            snap_dir, entries,
+                            snap_dir,
+                            entries,
                             key=f"{prefix}/recomputed_digests",
                             query=f"proof:{pid}:recomputed_digests",
                             kind="api",
@@ -3679,7 +4722,8 @@ def cmd_collect(ns: argparse.Namespace) -> int:
             if hurl and allowed:
                 probe_res = probe_live_endpoint(hurl, allowed)
                 _store_snapshot_entry(
-                    snap_dir, entries,
+                    snap_dir,
+                    entries,
                     key=f"{prefix}/live_verify",
                     query=strip_url_userinfo_and_query(hurl),
                     kind="live",
@@ -3700,7 +4744,11 @@ def cmd_collect(ns: argparse.Namespace) -> int:
         "budget_max": ns.max_requests,
         "entries": dict(sorted(entries.items())),
     }
-    atomic_write_text(snap_dir / "snapshot.json", canonical_json(index, pretty=True), context="snapshot.json")
+    atomic_write_text(
+        snap_dir / "snapshot.json",
+        canonical_json(index, pretty=True),
+        context="snapshot.json",
+    )
     return EXIT_OK if not incomplete else EXIT_INCONCLUSIVE
 
 
@@ -3715,7 +4763,11 @@ def cmd_evaluate(ns: argparse.Namespace) -> int:
         gate_budget_seconds=ns.gate_budget_seconds,
         tolerance_seconds=ns.tolerance_seconds,
     )
-    atomic_write_text(Path(ns.out), canonical_json(evidence, pretty=True), context=f"evidence:{ns.out}")
+    atomic_write_text(
+        Path(ns.out),
+        canonical_json(evidence, pretty=True),
+        context=f"evidence:{ns.out}",
+    )
     if evidence["overall_verdict"] == "pass":
         return EXIT_OK
     if evidence["overall_verdict"] == "fail":

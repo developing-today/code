@@ -10,8 +10,8 @@
 
 use crate::glob::{any_match, compile_all};
 use crate::hash::sha256_hex;
-use crate::model::{Registry, REGISTRY_CHECK_SCHEMA};
-use crate::planner::{classify_snapshot_paths, PathClass, MAX_UNMAPPED_PATHS};
+use crate::model::{REGISTRY_CHECK_SCHEMA, Registry};
+use crate::planner::{MAX_UNMAPPED_PATHS, PathClass, classify_snapshot_paths};
 use crate::snapshot::Snapshot;
 use crate::validate::validate_registry;
 use serde::Serialize;
@@ -116,7 +116,8 @@ pub fn check_registry(
         {
             uncovered_wrangler_configs.push(path.clone());
         }
-        if (path.ends_with(".tf") || path.ends_with(".tofu")) && !any_match(&unit_path_globs, path) {
+        if (path.ends_with(".tf") || path.ends_with(".tofu")) && !any_match(&unit_path_globs, path)
+        {
             uncovered_iac_files.push(path.clone());
         }
         if is_deploy_workflow(path)
@@ -231,7 +232,11 @@ pub fn format_check_text(report: &RegistryCheckReport) -> String {
     let mut out = String::new();
     out.push_str(&format!(
         "deploy-registry-check/v1 ok={} map_version={} units={} shared={} exclusions={}\n",
-        report.ok, report.map_version, report.unit_count, report.shared_count, report.exclusion_count
+        report.ok,
+        report.map_version,
+        report.unit_count,
+        report.shared_count,
+        report.exclusion_count
     ));
     out.push_str(&format!(
         "paths: owned={} classified={} ignored={} mirror={} unmapped={}\n",
@@ -268,7 +273,11 @@ mod tests {
 
     #[test]
     fn parses_services_nix_targets() {
-        let sample = "{\n  queue-broker = {\n    ports = [ 4801 ];\n  };\n  pm-tunnel = {\n  };\n}\n";
-        assert_eq!(parse_services_nix_targets(sample), vec!["pm-tunnel", "queue-broker"]);
+        let sample =
+            "{\n  queue-broker = {\n    ports = [ 4801 ];\n  };\n  pm-tunnel = {\n  };\n}\n";
+        assert_eq!(
+            parse_services_nix_targets(sample),
+            vec!["pm-tunnel", "queue-broker"]
+        );
     }
 }
