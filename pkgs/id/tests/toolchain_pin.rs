@@ -96,8 +96,9 @@ fn test_roc_examples_and_nix_package_share_the_compiler_pin() {
     let roc_nix = fs::read_to_string(root.join("nix/roc.nix")).unwrap();
     assert!(
         roc_nix.contains("tag = lib.removeSuffix \"\\n\" (builtins.readFile ./roc-version);")
-            && roc_nix.contains("lib.removePrefix \"nightly-\" tag"),
-        "nix/roc.nix must derive its download tag from nix/roc-version"
+            && roc_nix.contains("roc-linux_x86_64-${tag}.tar.gz")
+            && roc_nix.contains("roc-linux_arm64-${tag}.tar.gz"),
+        "nix/roc.nix must use released Roc archive names derived from nix/roc-version"
     );
 
     for build_script in ROC_EXAMPLE_BUILDS {
