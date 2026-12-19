@@ -98,6 +98,9 @@ test("blob round-trip via reference indirection", async () => {
 
   const get = await doA.fetch(routed("/v1/blobs/" + putBody.hash, A));
   assert.equal(get.status, 200);
+  assert.equal(get.headers.get("cache-control"), "private, no-store");
+  assert.equal(get.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(get.headers.get("referrer-policy"), "no-referrer");
   assert.equal(get.headers.get("x-blob-size"), String(bytes.byteLength));
   assert.deepEqual(new Uint8Array(await get.arrayBuffer()), bytes);
 });
@@ -112,6 +115,9 @@ test("user B cannot read user A's blob by hash; dedup grants B its own reference
 
   const stolen = await doB.fetch(routed("/v1/blobs/" + hash, B));
   assert.equal(stolen.status, 404, "B has no reference row, so A's blob is invisible by hash");
+  assert.equal(stolen.headers.get("cache-control"), "private, no-store");
+  assert.equal(stolen.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(stolen.headers.get("referrer-policy"), "no-referrer");
 
   const putB = await doB.fetch(routed("/v1/blobs", B, { method: "PUT", body: bytes }));
   const putBBody = (await putB.json()) as { hash: string; deduped: boolean };
@@ -145,11 +151,19 @@ test("blob routes stay behind the identity guard; schema is v3", async () => {
   const doA = makeDO(A, bucket);
   const unrouted = new Request("https://do/v1/blobs", { method: "PUT", body: "x" });
   assert.equal((await doA.fetch(unrouted)).status, 403);
+  const unroutedGet = await doA.fetch(new Request("https://do/v1/blobs/" + "a".repeat(64)));
+  assert.equal(unroutedGet.status, 403);
+  assert.equal(unroutedGet.headers.get("cache-control"), "private, no-store");
+  assert.equal(unroutedGet.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(unroutedGet.headers.get("referrer-policy"), "no-referrer");
   const state = await doA.fetch(routed("/v1/state", A));
   const body = (await state.json()) as { schema_version: number };
   assert.equal(body.schema_version, 3);
   const badHash = await doA.fetch(routed("/v1/blobs/not-a-hash", A));
   assert.equal(badHash.status, 404);
+  assert.equal(badHash.headers.get("cache-control"), "private, no-store");
+  assert.equal(badHash.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(badHash.headers.get("referrer-policy"), "no-referrer");
 });
 
 test("blobs are jurisdiction-local: same bytes in us and eu land in different buckets", async () => {

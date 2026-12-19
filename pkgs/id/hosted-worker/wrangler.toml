@@ -1,7 +1,7 @@
 # Hosted data-plane scaffold (#5199). LOCAL ONLY: this config is for
 # wrangler dev / tests. No account-level deployment, production binding,
-# or billable resource is authorized by this package — deployment and the
-# real-account jurisdiction canary are gated on #2285 / #3403.
+# or billable resource is authorized by this package — #2285 and #3403
+# are closed; real-account provisioning is tracked under #27686.
 name = "id-hosted-worker"
 main = "src/worker.ts"
 compatibility_date = "2025-06-01"
@@ -51,8 +51,8 @@ new_sqlite_classes = ["PublicPlaneDO"]
 # GC sweep schedule (#12807): one sweep epoch per jurisdiction's
 # public plane every six hours, ending in the CDN epoch advance.
 # Declared for the local scaffold; it becomes a live trigger only
-# when this Worker deploys (gates #2285 / #3403), at which point it
-# is registered as a Surface 7 schedule in
+# when this Worker deploys (#2285 / #3403 closed; tracked under #27686),
+# at which point it is registered as a Surface 7 schedule in
 # doc/fleet-schedule-registry.md in the same pass.
 [triggers]
 crons = ["23 */6 * * *"]
@@ -69,8 +69,8 @@ migrations_dir = "tenancy/migrations"
 # Slice A of #3811 (#9954) + #3401: local blob bytes use one immutable
 # bucket per supported jurisdiction. The routing module chooses the
 # binding from authoritative jurisdiction and fails closed if it is
-# missing. No production bucket is provisioned by this config (account
-# gates #2285 / #3403 stay untouched).
+# missing. No production bucket is provisioned by this config (#2285 /
+# #3403 closed; real-account provisioning is tracked under #27686).
 [[r2_buckets]]
 binding = "BLOBS_US"
 bucket_name = "id-hosted-blobs-us"

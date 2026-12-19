@@ -350,12 +350,31 @@ export class PublicPlaneDO {
   private async read(req: Request, contentId: string): Promise<Response> {
     const { publication } = this.plane();
     const result = await publication.readPublished(contentId);
+    const etag = `"${result.head.contentId}"`;
+    // Publications are revocable/unpublishable by contentId, so avoid immutable
+    // 1-year caching here; epoch-gated immutable delivery awaits a CDN-eligible adapter.
+    const headers: Record<string, string> = {
+      "cache-control": "public, max-age=60, must-revalidate",
+      "x-content-type-options": "nosniff",
+      etag,
+      "x-content-id": result.head.contentId,
+      "x-size-bytes": String(result.head.sizeBytes),
+    };
+    const ifNoneMatch = req.headers.get("if-none-match");
+    if (ifNoneMatch) {
+      const matched = ifNoneMatch
+        .split(",")
+        .map((tag) => tag.trim())
+        .some((tag) => tag === "*" || tag === etag || tag === `W/${etag}`);
+      if (matched) {
+        return new Response(null, { status: 304, headers });
+      }
+    }
     return new Response(result.bytes as BodyInit, {
       status: 200,
       headers: {
         "content-type": "application/octet-stream",
-        "x-content-id": result.head.contentId,
-        "x-size-bytes": String(result.head.sizeBytes),
+        ...headers,
       },
     });
   }
