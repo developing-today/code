@@ -136,7 +136,7 @@ These 7 paths are merged into the main router always. Every one of them answers 
 | Method | Path                                         | Purpose                                                                                                         |
 | ------ | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
 | GET    | `/api/gallery/records`                       | Signed bundle records list. Filters: `?author=` and `?name=`.                                                   |
-| GET    | `/api/gallery/bundles/{content_hash}`        | Bundle bytes, immutable cache. Answers `410 Gone`, with a transparency entry, when the bundle is unlisted here. |
+| GET    | `/api/gallery/bundles/{content_hash}`        | Bundle bytes as `attachment` with `nosniff`, immutable cache, and a safe ASCII filename derived from the content hash. Answers `410 Gone`, with a transparency entry, when the bundle is unlisted here. |
 | GET    | `/api/gallery/search`                        | Search with `?q=`, `?category=`, `?limit=`. Result order: exact-name, then category, then most-recent-version.  |
 | GET    | `/api/gallery/authors/{author}`              | Author page by key.                                                                                             |
 | GET    | `/api/gallery/collections`                   | Operator-signed featured collections.                                                                           |

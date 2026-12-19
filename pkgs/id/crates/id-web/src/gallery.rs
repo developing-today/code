@@ -231,6 +231,17 @@ async fn bundle_handler(
         header::CONTENT_TYPE,
         HeaderValue::from_static("application/octet-stream"),
     );
+    let content_disposition = match HeaderValue::from_str(&format!(
+        "attachment; filename=\"id-gallery-bundle-{content_hash}.bundle\""
+    )) {
+        Ok(value) => value,
+        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    };
+    headers.insert(header::CONTENT_DISPOSITION, content_disposition);
+    headers.insert(
+        "x-content-type-options",
+        HeaderValue::from_static("nosniff"),
+    );
     headers.insert(
         header::CACHE_CONTROL,
         HeaderValue::from_static(BUNDLE_CACHE),
@@ -466,6 +477,11 @@ mod tests {
         );
         assert_eq!(headers[header::CACHE_CONTROL], BUNDLE_CACHE);
         assert_eq!(headers[header::ETAG], format!("\"{hash}\"").as_str());
+        assert_eq!(
+            headers[header::CONTENT_DISPOSITION],
+            format!("attachment; filename=\"id-bundle-{hash}.idbundle\"").as_str()
+        );
+        assert_eq!(headers["x-content-type-options"], "nosniff");
 
         let missing = "0".repeat(64);
         let (status, _, _) = get(&app, &format!("/api/gallery/bundles/{missing}")).await;
