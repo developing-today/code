@@ -184,7 +184,12 @@ export class PublicationService {
   async publish(input: PublishInput): Promise<PublishResult> {
     const contentId = parseContentId(input.contentId);
     const now = input.now ?? new Date().toISOString();
-    const access = checkAccess({ contentId, partition: this.partition, authorizedDbs: input.authorizedDbs });
+    const access = checkAccess({
+      contentId,
+      partition: this.partition,
+      authorizedDbs: input.authorizedDbs,
+      owner: input.publisher,
+    });
     if (!access.allowed || access.via !== "reference") {
       throw new FailClosed(
         403,

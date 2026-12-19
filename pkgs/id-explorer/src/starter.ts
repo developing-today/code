@@ -124,7 +124,6 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
     ].join("; "),
   );
   // Static host MIME tables differ on .mjs across releases.
-  if (result.ok && url.pathname === "/try/super/sw.js") headers.set("Content-Type", "text/javascript");
   if (result.ok && url.pathname.endsWith(".wasm")) headers.set("Content-Type", "application/wasm");
   if (result.ok && url.pathname.endsWith(".mjs")) headers.set("Content-Type", "text/javascript");
   const downloads: Record<string, string> = {

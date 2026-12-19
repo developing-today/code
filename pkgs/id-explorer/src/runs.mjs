@@ -35,7 +35,22 @@ const hashPattern = /^[0-9a-f]{64}$/;
 const validOwner = (id) => typeof id === "string" && /^u-[a-f0-9]{64}$/.test(id) && id !== "u-" + "0".repeat(64);
 const validRunId = (id) => typeof id === "string" && /^[a-zA-Z0-9_-]{8,128}$/.test(id);
 const validAppId = (id) => typeof id === "string" && /^[a-z0-9][a-z0-9_-]{0,79}$/.test(id);
-const isPoolApp = (appId) => appId === "pool" || appId === "super-backroom-pool";
+const POOL_APP_IDS = new Set([
+  "pool",
+  "super-backroom-pool",
+  "backroom-pool",
+  "super-pool",
+  "pool-table",
+  "backroom-pool-table",
+  "super-pool-table",
+  "super-backroom-pool-table",
+]);
+const POOL_APP_IDS_FLAT = new Set([...POOL_APP_IDS].map((id) => id.replace(/-/g, "")));
+const isPoolApp = (appId) => {
+  if (typeof appId !== "string") return false;
+  const norm = appId.trim().toLowerCase().replace(/[\s_]+/g, "-");
+  return POOL_APP_IDS.has(norm) || POOL_APP_IDS_FLAT.has(norm.replace(/-/g, ""));
+};
 const poolGuard = (appId) => (isPoolApp(appId) ? { disabled: true, reason: "pool_has_no_score" } : null);
 
 const tenantId = (store, owner) => store.idFromName("player-runs-v1-" + owner);
@@ -200,7 +215,12 @@ export async function sweepRuns(state, bucket, now = Date.now()) {
   if (!(await storage.get("player-runs-tenant"))) return false;
   const sql = storage.sql;
   await storage.setAlarm(now + 60000);
-  for (const { r2_key: key } of sql.exec("SELECT r2_key FROM run_retired WHERE expires <= ? LIMIT 64", now).toArray()) {
+  for (const { r2_key: key } of sql.exec(
+    `SELECT r2_key FROM run_retired
+     WHERE expires <= ? AND NOT EXISTS (SELECT 1 FROM run_batches WHERE r2_key = run_retired.r2_key)
+     LIMIT 64`,
+    now,
+  ).toArray()) {
     try {
       await bucket.delete(key);
       sql.exec("DELETE FROM run_retired WHERE r2_key = ?", key);
@@ -208,6 +228,7 @@ export async function sweepRuns(state, bucket, now = Date.now()) {
       break;
     }
   }
+  sql.exec("DELETE FROM run_retired WHERE EXISTS (SELECT 1 FROM run_batches WHERE r2_key = run_retired.r2_key)");
   if (!sql.exec("SELECT 1 FROM run_retired LIMIT 1").toArray().length) {
     await storage.deleteAlarm();
   }
@@ -249,7 +270,9 @@ function validateStartHeader(body) {
     throw new Error("settingsHash does not match settings.");
   }
   const startedAt = raw.startedAt ?? Date.now();
-  if (!Number.isSafeInteger(startedAt) || startedAt < 0) throw new Error("Invalid startedAt.");
+  if (!Number.isSafeInteger(startedAt) || startedAt < 0 || startedAt > Date.now() + 5 * 60_000) {
+    throw new Error("Invalid startedAt.");
+  }
   const participants = Array.isArray(raw.participants) ? raw.participants : [{ seat: 1, playerId: "local" }];
   if (participants.length < 1 || participants.length > 16) throw new Error("Invalid participants count.");
   if (raw.consent !== undefined) {
@@ -624,7 +647,7 @@ async function syncPublicD1(env, owner, row, graphActionId = null) {
   if (!env.GRAPH || !row.public_graph || (scoreGame(row.app_id) && !row.proof_json)) return;
   await initD1(env.GRAPH);
   const effectiveActionId = graphActionId ?? row.graph_action_id ?? null;
-  await env.GRAPH.prepare(`
+  const result = await env.GRAPH.prepare(`
     INSERT INTO runs_public(
       run_id, owner, app_id, app_version, build_sha256, mode_root, world_id, cabinet_id, instance_id,
       seed, settings_hash, started_at, ended_at, status, frame_count, total_bytes, ticks, rounds,
@@ -692,6 +715,11 @@ async function syncPublicD1(env, owner, row, graphActionId = null) {
       row.updated_at,
     )
     .run();
+  if ((result?.meta?.changes ?? 1) === 0) {
+    const existing = await env.GRAPH.prepare("SELECT owner FROM runs_public WHERE run_id = ?").bind(row.run_id).first();
+    if (existing && existing.owner !== owner) return { conflict: true };
+  }
+  return { conflict: false };
 }
 
 async function publishGraphRunAction(requestOrigin, env, actor, row, suffix = "") {
@@ -1204,6 +1232,7 @@ export async function serveRuns(state, env, request) {
             .exec("SELECT end_seq, sha256 FROM run_batches WHERE run_id = ? AND start_seq = ?", runId, startSeq)
             .toArray()[0];
           if (prior && prior.end_seq === endSeq && prior.sha256 === batch.sha256) {
+            if (useR2 && r2Key) sql.exec("DELETE FROM run_retired WHERE r2_key = ?", r2Key);
             return { ok: true, duplicate: true, nextSeq: head.next_seq, run: summarizeRow(head), row: head };
           }
           return { failStatus: 409, failMsg: "Concurrent frames conflict.", failExtra: { expectedSeq: head.next_seq } };
@@ -1509,6 +1538,41 @@ function viewerHtmlPage(runId) {
   );
 }
 
+async function readBoundedText(request, maxBytes, tooLargeMsg) {
+  const clHeader = request.headers.get("content-length");
+  if (clHeader !== null) {
+    if (!/^\d+$/.test(clHeader.trim())) return { error: fail(400, "Invalid Content-Length.") };
+    if (Number(clHeader.trim()) > maxBytes) return { error: fail(413, tooLargeMsg) };
+  }
+  if (!request.body || typeof request.body.getReader !== "function") {
+    const text = await request.text();
+    const len = utf8.encode(text).length;
+    if (len > maxBytes) return { error: fail(413, tooLargeMsg) };
+    return { text, bytes: len };
+  }
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        try { await reader.cancel(); } catch { /* ignore */ }
+        return { error: fail(413, tooLargeMsg) };
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return { error: fail(400, "Unable to read request body.") };
+  }
+  const merged = new Uint8Array(total);
+  let off = 0;
+  for (const ch of chunks) { merged.set(ch, off); off += ch.byteLength; }
+  return { text: new TextDecoder("utf-8").decode(merged), bytes: total };
+}
+
 export async function routeRuns(request, env, actor = null, admit = null, verifyContext = {}) {
   const url = new URL(request.url);
   const path = url.pathname;
@@ -1528,17 +1592,15 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
     }
 
     if (path === `${runsPath}/start`) {
-      const clen = Number(request.headers.get("content-length") ?? 0);
-      if (clen > MAX_HEADER_REQUEST_BYTES) return fail(413, "Run header exceeds 64 KiB limit.");
-      const rawText = await request.text();
-      if (utf8.encode(rawText).length > MAX_HEADER_REQUEST_BYTES) return fail(413, "Run header exceeds 64 KiB limit.");
+      const read = await readBoundedText(request, MAX_HEADER_REQUEST_BYTES, "Run header exceeds 64 KiB limit.");
+      if (read.error) return read.error;
       let body;
-      try { body = JSON.parse(rawText); } catch { return fail(400, "Invalid JSON."); }
+      try { body = JSON.parse(read.text); } catch { return fail(400, "Invalid JSON."); }
 
       const res = await env.STORE.get(tenantId(env.STORE, viewer)).fetch("https://runs.internal" + runsInternal, {
         method: "POST",
         headers: { "x-runs-owner": viewer },
-        body: JSON.stringify({ op: "start", headerBytes: utf8.encode(rawText).length, body }),
+        body: JSON.stringify({ op: "start", headerBytes: read.bytes, body }),
       });
       const data = await res.json();
       if (!res.ok) return jsonReply(data, res.status);
@@ -1546,7 +1608,8 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
         await deletePublicRuns(env, viewer, data.evictedRunIds);
       }
       if (data.row?.public_graph && !scoreGame(data.row.app_id)) {
-        await syncPublicD1(env, viewer, data.row);
+        const synced = await syncPublicD1(env, viewer, data.row);
+        if (synced?.conflict) return fail(409, "Run ID is already published by another account.");
       }
       return jsonReply({
         ok: true,
@@ -1560,12 +1623,10 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
     const framesMatch = path.match(/^\/try\/runs\/([a-zA-Z0-9_-]{8,128})\/frames$/);
     if (framesMatch) {
       const runId = framesMatch[1];
-      const clen = Number(request.headers.get("content-length") ?? 0);
-      if (clen > MAX_BATCH_REQUEST_BYTES) return fail(413, "Batch exceeds 1 MiB limit.");
-      const rawText = await request.text();
-      if (utf8.encode(rawText).length > MAX_BATCH_REQUEST_BYTES) return fail(413, "Batch exceeds 1 MiB limit.");
+      const read = await readBoundedText(request, MAX_BATCH_REQUEST_BYTES, "Batch exceeds 1 MiB limit.");
+      if (read.error) return read.error;
       let body;
-      try { body = JSON.parse(rawText); } catch { return fail(400, "Invalid JSON."); }
+      try { body = JSON.parse(read.text); } catch { return fail(400, "Invalid JSON."); }
 
       const res = await env.STORE.get(tenantId(env.STORE, viewer)).fetch("https://runs.internal" + runsInternal, {
         method: "POST",

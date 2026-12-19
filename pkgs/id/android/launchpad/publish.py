@@ -85,7 +85,11 @@ def trusted(run, artifact):
 
 def version_at(sha):
     data = api(f"contents/{PROPERTIES}?ref={sha}")
-    props = base64.b64decode(data["content"]).decode("ascii")
+    try:
+        raw_content = data["content"]
+        props = base64.b64decode(raw_content, validate=False).decode("ascii")
+    except (KeyError, TypeError, ValueError, UnicodeDecodeError) as exc:
+        raise ValueError("Invalid release.properties") from exc
     match = re.fullmatch(r"versionCode=([1-9][0-9]{0,9})\nversionName=(" + VERSION + r")\n?", props)
     require(match and int(match[1]) <= 2100000000, "Invalid release.properties")
     return int(match[1]), match[2]
@@ -116,11 +120,19 @@ def read_channel(info):
         f"repos/{REPO}/releases/assets/{meta['id']}",
     ])
     require("sha256:" + hashlib.sha256(raw).hexdigest() == meta["digest"], "Bad channel digest")
-    value = json.loads(raw)
+    try:
+        value = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError("Invalid channel") from exc
     require(
-        value["schema"] == 1 and value["package"] == PACKAGE
-        and type(value["versionCode"]) is int and 0 < value["versionCode"] <= 2100000000
+        isinstance(value, dict)
+        and value.get("schema") == 1
+        and value.get("package") == PACKAGE
+        and type(value.get("versionCode")) is int
+        and 0 < value["versionCode"] <= 2100000000
+        and isinstance(value.get("versionName"), str)
         and re.fullmatch(VERSION, value["versionName"])
+        and isinstance(value.get("commit"), str)
         and re.fullmatch(SHA, value["commit"]),
         "Invalid channel",
     )

@@ -697,7 +697,7 @@ func (c *Client) EnsureDaemon(ctx context.Context) error {
 		// daemon to a grandchild that is still starting — so with no
 		// new log output the wait runs to the deadline as before.
 		if !daemon.ProcessAlive(pid) {
-			if tail := c.logTailSince(logPath, logOffset); tail != "" {
+			if tail := c.logTailSince(logPath, logOffset); tail != "" && !strings.Contains(tail, "a daemon is already listening on") {
 				return fmt.Errorf("daemon did not become ready; see %s\n%s", logPath, tail)
 			}
 		}

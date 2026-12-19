@@ -49,7 +49,7 @@ export class PairRelayRoom {
     const seat = usedSeats.has(1) ? 2 : 1;
     const message = (event) => this.onMessage(socket, event.data);
     const closed = () => this.drop(socket, 1000, "Peer left");
-    const entry = { seat, message, closed };
+    const entry = { seat, message, closed, tokens: 40, lastRefill: Date.now() };
     this.members.set(socket, entry);
     socket.addEventListener("message", message);
     socket.addEventListener("close", closed);
@@ -59,10 +59,22 @@ export class PairRelayRoom {
       const openFrame = JSON.stringify({ type: "open" });
       for (const ws of [...this.members.keys()]) this.send(ws, openFrame);
     }
-    return true;
+    return this.members.has(socket);
   }
 
   onMessage(socket, data) {
+    const member = this.members.get(socket);
+    if (!member) return;
+    const now = Date.now();
+    const elapsed = Math.max(0, now - member.lastRefill);
+    if (elapsed > 0) {
+      member.tokens = Math.min(40, member.tokens + (elapsed * 20) / 1000);
+      member.lastRefill = now;
+    }
+    if (member.tokens < 1) {
+      return this.drop(socket, 4008, "Rate limit exceeded");
+    }
+    member.tokens -= 1;
     if (typeof data !== "string" || data.length > maxEnvelopeBytes || encoder.encode(data).length > maxEnvelopeBytes) {
       return this.drop(socket, 4000, "Invalid frame");
     }

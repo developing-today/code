@@ -1003,6 +1003,16 @@ func (w requestIDTrackingWriter) Write(frame []byte) (int, error) {
 	return n, nil
 }
 
+// stdinWriteError marks a failure while writing a complete frame to the child's
+// stdin pipe. Only a write failure can leave a partial prefix in the pipe and
+// contaminate it; read errors on a detaching daemon's socket (EOF, ECONNRESET,
+// net.ErrClosed when stdout detaches first) or rejected oversized frames occur
+// strictly in attachment-local memory before any byte reaches the child pipe.
+type stdinWriteError struct{ err error }
+
+func (e stdinWriteError) Error() string { return e.err.Error() }
+func (e stdinWriteError) Unwrap() error { return e.err }
+
 func copyStdinFrames(dst io.Writer, src io.Reader, maxLine int) error {
 	r := bufio.NewReader(src)
 	var pending []byte
@@ -1023,10 +1033,10 @@ func copyStdinFrames(dst io.Writer, src io.Reader, maxLine int) error {
 		}
 		n, werr := dst.Write(pending)
 		if werr != nil {
-			return werr
+			return stdinWriteError{err: werr}
 		}
 		if n != len(pending) {
-			return io.ErrShortWrite
+			return stdinWriteError{err: io.ErrShortWrite}
 		}
 		pending = pending[:0]
 	}
@@ -1039,10 +1049,12 @@ func (s *supervisor) pumpStdin(w *connWriter, r io.Reader, stdin *os.File, timeo
 	}
 	err := copyStdinFrames(dst, r, int(defaults.StdioMaxLine))
 	_ = stdin.SetWriteDeadline(time.Time{})
+	var werr stdinWriteError
 	s.mu.Lock()
-	// On failure an arbitrary prefix may already be in the child pipe. A
-	// new daemon must not append to it. Only restartChild clears this bit.
-	if err != nil {
+	// On a child-pipe write failure an arbitrary prefix may already be in the
+	// child pipe. A new daemon must not append to it. Only restartChild clears
+	// this bit.
+	if errors.As(err, &werr) {
 		s.stdinDirty = true
 	}
 	s.stdinPumping = false

@@ -1,4 +1,4 @@
-import { SCALE_FACTORS } from "./sprites-25d.mjs";
+import { SCALE_FACTORS, isPoolAchievementTainted, snapshotPoolFields } from "./sprites-25d.mjs";
 import { ACHIEVEMENT_CATALOG } from "./achievements.mjs";
 
 export const MAX_CHAT_CODEPOINTS = 180;
@@ -514,46 +514,50 @@ export function createBubbleManager(opts = {}) {
   }
 
   function flauntAchievement(msg) {
-    if (!msg || typeof msg !== "object" || !isSafeActorId(msg.senderId)) {
+    if (!msg || typeof msg !== "object") {
       return { ok: false, reason: "invalid_sender" };
     }
+    const senderId = msg.senderId;
+    if (!isSafeActorId(senderId)) {
+      return { ok: false, reason: "invalid_sender" };
+    }
+    const snap = snapshotPoolFields(msg);
     if (
-      typeof msg.achievementId !== "string" ||
-      !ACHIEVEMENT_ID_RE.test(msg.achievementId) ||
-      FORBIDDEN_IDS.has(msg.achievementId)
+      typeof snap.achievementId !== "string" ||
+      !ACHIEVEMENT_ID_RE.test(snap.achievementId) ||
+      FORBIDDEN_IDS.has(snap.achievementId)
     ) {
       return { ok: false, reason: "invalid_achievement" };
     }
-    if (
-      /pool/i.test(msg.achievementId) ||
-      (typeof msg.appId === "string" && /pool/i.test(msg.appId)) ||
-      (typeof msg.sourceApp === "string" && /pool/i.test(msg.sourceApp))
-    ) {
+    if (isPoolAchievementTainted(Object.assign(Object.create(null), snap, { proofId: undefined }))) {
       return { ok: false, reason: "pool_has_no_score" };
+    }
+    if (Array.isArray(msg)) {
+      return { ok: false, reason: isPoolAchievementTainted(snap) ? "pool_has_no_score" : "invalid_achievement" };
     }
 
     let proofId = "";
-    if (msg.proofId !== undefined && msg.proofId !== null && msg.proofId !== "") {
-      if (!isSafeTokenString(msg.proofId, 128, false)) {
+    if (snap.proofId !== undefined && snap.proofId !== null && snap.proofId !== "") {
+      if (!isSafeTokenString(snap.proofId, 128, false)) {
         return { ok: false, reason: "invalid_proof_id" };
       }
-      if (/pool/i.test(msg.proofId)) {
-        return { ok: false, reason: "pool_has_no_score" };
-      }
-      proofId = msg.proofId;
+      proofId = snap.proofId;
+    }
+    if (isPoolAchievementTainted(snap)) {
+      return { ok: false, reason: "pool_has_no_score" };
     }
 
     let title;
-    if (msg.title !== undefined && msg.title !== null) {
-      title = typeof msg.title === "string" ? sanitizeChat(msg.title, 64, 512) : "";
+    if (snap.title !== undefined && snap.title !== null) {
+      title = typeof snap.title === "string" ? sanitizeChat(snap.title, 64, 512) : "";
       if (!title) {
         return { ok: false, reason: "invalid_achievement_title" };
       }
     } else {
-      const catalogEntry = Object.hasOwn(ACHIEVEMENT_CATALOG, msg.achievementId)
-        ? ACHIEVEMENT_CATALOG[msg.achievementId]
+      const catalogEntry = Object.hasOwn(ACHIEVEMENT_CATALOG, snap.achievementId)
+        ? ACHIEVEMENT_CATALOG[snap.achievementId]
         : null;
-      title = catalogEntry ? catalogEntry.title : sanitizeChat(msg.achievementId, 64, 512);
+      title = catalogEntry ? catalogEntry.title : sanitizeChat(snap.achievementId, 64, 512);
       if (!title) {
         return { ok: false, reason: "invalid_achievement_title" };
       }
@@ -562,7 +566,7 @@ export function createBubbleManager(opts = {}) {
     const now = clockFn();
     prune(now);
 
-    if (!consumeAchievement(msg.senderId)) {
+    if (!consumeAchievement(senderId)) {
       return { ok: false, reason: "rate_limited" };
     }
 
@@ -574,9 +578,9 @@ export function createBubbleManager(opts = {}) {
       stripPrivateFields({
         id: `ach-${++seq}`,
         kind: "achievement",
-        senderId: msg.senderId,
+        senderId,
         displayName: sanitizeDisplayLabel(msg.displayName, "Guest"),
-        achievementId: msg.achievementId,
+        achievementId: snap.achievementId,
         title,
         proofId,
         badgeGlyph: glyph,
@@ -590,7 +594,7 @@ export function createBubbleManager(opts = {}) {
       })
     );
 
-    pushSpeakerBubble(msg.senderId, bubble);
+    pushSpeakerBubble(senderId, bubble);
     pushTranscript(bubble);
     return { ok: true, bubble, entry: bubble };
   }

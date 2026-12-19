@@ -25,9 +25,10 @@ async function verifyDevice(response,challenge) {
 }
 
 export class PublisherAccounts {
-  constructor(storage,googleClientId,androidClientId) {
+  constructor(storage,googleClientId,androidClientId,onRevoke=null) {
     this.androidClientId = androidClientId; // Validated against the signed azp in verifyGoogle.
     this.clientId = validClientId(googleClientId) ? googleClientId : null;
+    this.onRevoke = typeof onRevoke === "function" ? onRevoke : null;
     this.links = new LinkedIDs(storage);
     this.sql = (query,...params)=>storage.sql.exec(query,...params).toArray();
     this.sql("CREATE TABLE IF NOT EXISTS login_nonce (ticket TEXT PRIMARY KEY, challenge TEXT, flow TEXT, expires INTEGER)");
@@ -49,7 +50,16 @@ export class PublisherAccounts {
     const hash = await this.session(request);
     if (!hash) return guest;
     const row = this.links.identity(hash);
-    return row ? {id:row.id,admin:false,guest:false} : guest;
+    return row ? {id:row.id,root:row.root,switched:row.id!==row.root,admin:false,guest:false} : guest;
+  }
+  async sessionInfo(request) {
+    const hash = await this.session(request);
+    if (!hash) return null;
+    const row = this.sql(`SELECT s.publisher AS root, coalesce(l.peer,s.publisher) AS id, s.expires
+      FROM web_sessions s LEFT JOIN active_ids a ON a.hash=s.hash
+      LEFT JOIN id_links l ON l.owner=s.publisher AND l.peer=a.chosen
+      WHERE s.hash=? AND s.expires>?`,hash,Date.now())[0];
+    return row ? {id:row.id,root:row.root,sessionHash:hash,expires:row.expires} : null;
   }
   async handle(request) {
     const {origin,hostname:rpID} = new URL(request.url);
@@ -194,10 +204,25 @@ export class PublisherAccounts {
       if (op==="switch") {
         if (!who || who.id!==owner || typeof peer!=="string" || !this.links.choose(session,who.root,peer))
           return changed();
+        if (this.onRevoke && who.id !== peer) {
+          try { this.onRevoke(who.id, [session]); } catch { /* Best-effort stream revocation. */ }
+        }
         return reply({id:peer});
       }
       if (op==="unlink") {
-        if (!original() || typeof peer!=="string" || !this.links.unlink(owner,peer)) return changed();
+        if (!original() || typeof peer!=="string") return changed();
+        const result = this.links.unlinkWithSessions(owner,peer);
+        if (!result.ok) return changed();
+        if (this.onRevoke && result.revoked.length) {
+          const byActor = new Map();
+          for (const row of result.revoked) {
+            if (!byActor.has(row.actor)) byActor.set(row.actor, []);
+            byActor.get(row.actor).push(row.hash);
+          }
+          for (const [actorId, hashes] of byActor) {
+            try { this.onRevoke(actorId, hashes); } catch { /* Best-effort stream revocation. */ }
+          }
+        }
         return reply({id:owner});
       }
       if (op==="connect") {
@@ -206,7 +231,11 @@ export class PublisherAccounts {
         return reply({id:owner});
       }
       if (op === "logout") {
-        this.sql("DELETE FROM web_sessions WHERE hash=?",await this.session(request));
+        const hash = await this.session(request);
+        this.sql("DELETE FROM web_sessions WHERE hash=?",hash);
+        if (this.onRevoke && hash && who?.id) {
+          try { this.onRevoke(who.id, [hash]); } catch { /* Best-effort stream revocation. */ }
+        }
         return reply({ok:true},200,{"set-cookie":cookie("",0)});
       }
       if (["register","login","key","google"].includes(op)) {

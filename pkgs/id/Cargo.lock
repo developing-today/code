@@ -5747,6 +5747,7 @@ name = "id-render"
 version = "0.1.0"
 dependencies = [
  "accesskit",
+ "serde_json",
 ]
 
 [[package]]

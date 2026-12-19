@@ -505,7 +505,7 @@ test('CSS/HTML & threshold oracle • 200% zoom lifts #hint above #keys, resets 
   assert.match(css,/@media\s*\(max-width:\s*580px\)\s*and\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*520px\)\s*\{[\s\S]*?#hud:has\(#recover:not\(\[hidden\]\)\)\s*~\s*#motion-note\s*\{[^}]*top:\s*calc\(116px/)
   assert.match(css,/@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*520px\)\s*and\s*\(hover:\s*none\)\s*and\s*\(pointer:\s*coarse\)\s*\{[\s\S]*?bottom:\s*calc\(14px/)
   assert.match(css,/#keys\s*\{[^}]*width:\s*max-content/)
-  assert.match(html,/R · Read room/)
+  assert.match(html,/<div id="keys">[^<]*R\s+·\s+Read\s+room\s*<\/div>/)
   const tubeCab={kind:'cabinet',x:0,y:156,w:50,h:48,label:'TubeCab'}
   const dupCab={kind:'cabinet',x:0,y:156,w:50,h:48,label:'TubeCab2'}
   const hotelProp={kind:'desk',x:0,y:250,w:40,h:40,label:'HotelProp'}
