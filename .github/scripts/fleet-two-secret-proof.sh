@@ -414,6 +414,10 @@ if [[ -n $EXPECTED_SHA256 && $ACTUAL_SHA != "$EXPECTED_SHA256" ]]; then
   fail_proof "sha256 mismatch against --expected-sha256 pin for ${RESOLVED_TAG}: expected ${EXPECTED_SHA256}, got ${ACTUAL_SHA}" "$RESOLVED_TAG" "$ACTUAL_SHA"
 fi
 chmod +x "$FLEET_BIN"
+# Fleet is a multicall binary that dispatches on argv[0]; invoke via a 'fleet' symlink.
+FLEET_EXEC="$DL_DIR/fleet"
+ln -sf "$(readlink -f "$FLEET_BIN")" "$FLEET_EXEC"
+FLEET_BIN="$FLEET_EXEC"
 
 VERIFIED_FROM="anonymous-https:${REPO}@${RESOLVED_TAG}+sidecar"
 if [[ -n $API_DIGEST ]]; then
