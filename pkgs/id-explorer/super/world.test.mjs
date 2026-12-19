@@ -1250,6 +1250,19 @@ test('XSS neutralization oracle (#28235) • safe() and WS chat drop pure XSS, s
     for(let i=0;i<layers;i++)p=p.replaceAll('&',amp).replaceAll('<','&lt;').replaceAll('>','&gt;')
     return p
   }
+  const buildDeepEntity=(code,depth,pad='')=>
+    '&#'.repeat(depth)+`${pad}0;`.repeat(depth-1)+`${pad}${code};`
+  const deepEntityDropVectors=[
+    buildDeepEntity(109,64),
+    buildDeepEntity(58,64),
+    buildDeepEntity(61,64),
+    buildDeepEntity(115,64),
+    buildDeepEntity(97,64),
+    buildDeepEntity(60,65),
+    buildDeepEntity(60,66),
+    buildDeepEntity(60,100),
+    buildDeepEntity(60,66,'00'),
+  ]
   const dropVectors=[
     '<script>alert(1)</script>',
     '<SCRIPT SRC=//evil.example/x.js></SCRIPT>',
@@ -1295,7 +1308,10 @@ test('XSS neutralization oracle (#28235) • safe() and WS chat drop pure XSS, s
     '&#x202e;',
     '\u061c\u200b\u200c\u200d\u200e\u200f\u2060\u00ad\ufeff',
     ' '.repeat(2000)+'<script>alert(1)</script>',
+    ...deepEntityDropVectors,
   ]
+  // Confirm buildDeepEntity hits the exact 64-pass convergence boundary (depth 63 converges).
+  assert.equal(safe(buildDeepEntity(109,63),240),'m')
   for(const payload of dropVectors){
     const cleaned=safe(payload,240)
     assert.equal(cleaned,'','expected empty drop for '+payload.slice(0,80))
@@ -1376,10 +1392,41 @@ test('XSS neutralization oracle (#28235) • safe() and WS chat drop pure XSS, s
     ['&#x26a;','ɪ'],
     ['a'.repeat(239)+' b','a'.repeat(239)],
     ['a'.repeat(239)+' <b>x</b>','a'.repeat(239)],
+    ['a'.repeat(237)+'&lt=','a'.repeat(237)],
+    ['a'.repeat(237)+'&amp;lt=','a'.repeat(237)],
+    ['a'.repeat(237)+'&amp;gt=','a'.repeat(237)],
+    ['https://example.com/'+'a'.repeat(217)+'&lt=4','https://example.com/'+'a'.repeat(217)],
   ]){
     const cleaned=safe(input,240)
     assert.equal(cleaned,expected,'unexpected output for '+input.slice(0,40))
     assert.equal(safe(cleaned,240),cleaned,'expected idempotence for '+input.slice(0,40))
+  }
+  const namedBoundaryCases=[
+    ['&lt','a'.repeat(237)],
+    ['&gt','a'.repeat(237)],
+    ['&amp','a'.repeat(236)+'&'],
+    ['&quot','a'.repeat(235)+'"'],
+    ['&apos','a'.repeat(235)+"'"],
+    ['&colon','a'.repeat(234)+':'],
+    ['&tab','a'.repeat(236)],
+    ['&newline','a'.repeat(232)],
+    ['&sol','a'.repeat(236)+'/'],
+    ['&plus','a'.repeat(235)+'+'],
+  ]
+  for(const [ent,expectedExact] of namedBoundaryCases){
+    const exact='a'.repeat(240-ent.length)+ent+'='
+    const outExact=safe(exact,240)
+    assert.equal(outExact,expectedExact,'slice-boundary exact output for '+ent)
+    assert.equal(safe(outExact,240),outExact,'slice-boundary exact idempotence for '+ent)
+    const shifted='a'.repeat(240-ent.length+1)+ent+'='
+    const outShifted=safe(shifted,240)
+    assert.equal(safe(outShifted,240),outShifted,'slice-boundary +1 idempotence for '+ent)
+  }
+  {
+    const fuzzIn='0lt&#0038;&</style>amp&#48;<style>'
+    const fuzzOut=safe(fuzzIn,8)
+    assert.equal(fuzzOut,'0lt&&')
+    assert.equal(safe(fuzzOut,8),fuzzOut)
   }
   assert.equal(safe('2 < 3 and 5 > 4',240),'2  3 and 5  4')
   assert.equal(safe('I <3 you',240),'I 3 you')
@@ -1411,6 +1458,7 @@ test('XSS neutralization oracle (#28235) • safe() and WS chat drop pure XSS, s
     ['amp-chain-2000','&'+'amp;'.repeat(2000),240,'&'],
     ['dec38-chain-2000','&#38;'+'#38;'.repeat(2000),240,'&'],
     ['amp13-script-500',('&a&'+'amp;'.repeat(13)+'#109;p;lt;script&gt;').repeat(500),240,''],
+    ['deep66',buildDeepEntity(60,66),240,''],
   ]){
     const start=performance.now()
     const out=safe(input,lim)

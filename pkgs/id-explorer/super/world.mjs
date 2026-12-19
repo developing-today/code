@@ -139,12 +139,9 @@ const decodeCodePoint = (raw, radix) => {
     ? String.fromCodePoint(cp)
     : ''
 }
-export function safe(s,n) {
-  if(typeof s!=='string')return ''
-  const limit=Number.isFinite(n)&&n>0?Math.floor(n):0
-  if(!limit)return ''
+function sanitizeToFixedPoint(input) {
   const maxPasses=64,maxBlockPasses=8
-  let out=s.slice(0,Math.max(limit*8,2048))
+  let out=input,converged=false
   for(let i=0;i<maxPasses;i++) {
     const prev=out
     out=out
@@ -165,10 +162,28 @@ export function safe(s,n) {
       .replace(CTRL_RE,'')
       .replace(DANGEROUS_SCHEME_RE,'')
       .replace(EVENT_ATTR_RE,'')
-    if(out===prev)break
+    if(out===prev) {
+      converged=true
+      break
+    }
   }
-  if(RESIDUAL_ANGLE_ENTITY_RE.test(out))return ''
-  return out.trim().slice(0,limit).trim()
+  if(!converged||RESIDUAL_ANGLE_ENTITY_RE.test(out))return null
+  return out
+}
+export function safe(s,n) {
+  const limit=Number.isFinite(n)&&n>0?Math.floor(n):0
+  if(typeof s!=='string'||limit===0)return ''
+  let out=s.slice(0,Math.max(limit*8,2048))
+  for(let round=0;round<8;round++) {
+    const clean=sanitizeToFixedPoint(out)
+    if(clean===null)return ''
+    const trimmed=clean.trim()
+    if(trimmed.length===0)return ''
+    if(trimmed.length<=limit)return trimmed
+    out=trimmed.slice(0,limit).trim()
+    if(out.length===0)return ''
+  }
+  return ''
 }
 const size = s => new TextEncoder().encode(s).length
 const inside = (p,x1,y1,x2,y2) => p.x>=x1 && p.x<=x2 && p.y>=y1 && p.y<=y2
