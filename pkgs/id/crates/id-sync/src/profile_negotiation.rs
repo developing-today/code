@@ -694,7 +694,12 @@ pub enum NegotiationError {
     Frame(#[from] FrameError),
     /// Schema major version did not match [`SCHEMA_MAJOR`].
     #[error("schema major mismatch: expected {expected}, got {got}")]
-    MajorMismatch { expected: u16, got: u16 },
+    MajorMismatch {
+        /// Locally expected schema major version.
+        expected: u16,
+        /// Remote peer's schema major version.
+        got: u16,
+    },
     /// No minor version satisfies both peers' downgrade floors.
     #[error("no common schema minor version")]
     NoCommonMinor,
@@ -721,7 +726,12 @@ pub enum NegotiationError {
     OversizedNegotiation(usize),
     /// Encoded or raw frame exceeded negotiated `max_frame_bytes`.
     #[error("frame of {actual} bytes exceeds negotiated limit {limit}")]
-    FrameExceedsProfileLimit { actual: usize, limit: usize },
+    FrameExceedsProfileLimit {
+        /// Actual encoded or received frame size in bytes.
+        actual: usize,
+        /// Negotiated maximum frame size in bytes.
+        limit: usize,
+    },
     /// Unexpected `FrameKind` for this state or operation.
     #[error("unexpected frame kind {0}")]
     UnexpectedFrameKind(u16),
@@ -734,7 +744,9 @@ pub enum NegotiationError {
     /// Frame metadata profile disagreed with the negotiated session profile.
     #[error("frame profile {got:?} disagrees with negotiated profile {expected:?}")]
     ProfileMismatch {
+        /// Negotiated session wire profile.
         expected: WireProfile,
+        /// Wire profile declared on the frame.
         got: WireProfile,
     },
     /// Required profile metadata TLV was missing on a negotiated frame.
@@ -749,7 +761,9 @@ pub enum NegotiationError {
     /// Feature flag (fragmentation, bulk QoS, etc.) disallowed by active profile.
     #[error("feature disallowed under profile {profile:?}: {feature}")]
     FeatureDisallowed {
+        /// Negotiated wire profile.
         profile: WireProfile,
+        /// Name of the disallowed feature.
         feature: &'static str,
     },
     /// TLV count or value size exceeded profile limits.
@@ -769,7 +783,12 @@ pub enum NegotiationError {
     InvalidConfig(String),
     /// Responder explicitly rejected the handshake.
     #[error("remote rejected negotiation (code {code:#04x}): {reason}")]
-    RemoteRejected { code: u8, reason: String },
+    RemoteRejected {
+        /// Wire error code returned by the responder.
+        code: u8,
+        /// Human-readable rejection reason.
+        reason: String,
+    },
 }
 
 impl NegotiationError {

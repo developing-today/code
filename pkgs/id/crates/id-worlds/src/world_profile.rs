@@ -26,10 +26,20 @@ pub enum WorldProfileError {
     Rich(#[from] RichProfileError),
     /// Envelope targeted a different room than this tracker.
     #[error("room mismatch: expected `{expected}`, got `{got}`")]
-    RoomMismatch { expected: String, got: String },
+    RoomMismatch {
+        /// Room identifier tracked by this replica.
+        expected: String,
+        /// Room identifier carried by the incoming envelope.
+        got: String,
+    },
     /// Epoch regressed relative to the current replica.
     #[error("epoch regression: current {current}, got {got}")]
-    EpochRegression { current: u64, got: u64 },
+    EpochRegression {
+        /// Current committed epoch.
+        current: u64,
+        /// Incoming envelope epoch.
+        got: u64,
+    },
     /// Snapshot or delta sequence regressed or skipped.
     #[error("sequence error: {0}")]
     Sequence(&'static str),

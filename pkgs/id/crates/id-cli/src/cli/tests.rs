@@ -975,6 +975,7 @@ fn test_cli_parse_peers_default() {
             no_default_topic,
             no_relay,
             no_mdns,
+            dht,
             node,
             abuse,
         }) => {
@@ -990,6 +991,7 @@ fn test_cli_parse_peers_default() {
             assert!(!no_default_topic);
             assert!(!no_relay);
             assert!(!no_mdns);
+            assert!(!dht);
             assert!(node.is_none());
             assert!(!abuse);
         }

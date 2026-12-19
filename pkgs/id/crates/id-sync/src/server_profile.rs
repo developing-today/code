@@ -72,12 +72,18 @@ pub enum ServerProfileError {
     DigestMismatch(&'static str),
     /// Sender attempted to transmit while paused by receiver.
     #[error("stream {stream_id} is paused by receiver backpressure")]
-    Paused { stream_id: u64 },
+    Paused {
+        /// Paused stream identifier.
+        stream_id: u64,
+    },
     /// Sender attempted to exceed granted backpressure byte credits.
     #[error("stream {stream_id} window exhausted: need {needed}, have {available}")]
     WindowExhausted {
+        /// Stream identifier whose credit window is exhausted.
         stream_id: u64,
+        /// Bytes required for the attempted send.
         needed: u64,
+        /// Remaining granted byte credits.
         available: u64,
     },
     /// Invalid credit grant or consumption update.
@@ -682,7 +688,12 @@ pub enum BulkSyncState {
     /// No snapshot has been committed yet; delta batches are refused.
     AwaitingSnapshot,
     /// Snapshot committed; contiguous deltas and cursors are accepted.
-    Synced { epoch: u64, head_seq: u64 },
+    Synced {
+        /// Current committed epoch.
+        epoch: u64,
+        /// Latest applied durable sequence within `epoch`.
+        head_seq: u64,
+    },
 }
 
 impl BulkSyncSession {

@@ -163,7 +163,7 @@ impl UnifiedGossipReceiver {
 pub(crate) async fn subscribe_gossip_with_policy(
     gossip: &Gossip,
     topic_name: &str,
-    topic_secret: &str,
+    topic_secret: &[u8],
     signing_key: ed25519_dalek::SigningKey,
     bootstrap_peers: Vec<EndpointId>,
     dht_policy: &DhtPolicy,
@@ -190,7 +190,7 @@ pub(crate) async fn subscribe_gossip_with_policy(
                 dtt_topic_id,
                 signing_key,
                 None,
-                topic_secret.to_owned(),
+                topic_secret.to_vec(),
                 distributed_topic_tracker::Config::default(),
             );
             let gossip_topic = gossip
@@ -376,7 +376,7 @@ mod tests {
         let (tx_a, mut rx_a, mode_a) = subscribe_gossip_with_policy(
             &gossip_a,
             "s5-16-cli-loopback",
-            "secret",
+            b"secret",
             key_a.clone(),
             vec![ep_b.id()],
             &DhtPolicy::Off,
@@ -386,7 +386,7 @@ mod tests {
         let (tx_b, mut rx_b, mode_b) = subscribe_gossip_with_policy(
             &gossip_b,
             "s5-16-cli-loopback",
-            "secret",
+            b"secret",
             key_b,
             vec![ep_a.id()],
             &DhtPolicy::Off,
@@ -406,7 +406,19 @@ mod tests {
             &key_a,
         )
         .unwrap();
-        tokio::time::sleep(Duration::from_millis(250)).await;
+        tokio::time::timeout(Duration::from_secs(10), async {
+            if let (UnifiedGossipReceiver::Local(a), UnifiedGossipReceiver::Local(b)) =
+                (&mut rx_a, &mut rx_b)
+            {
+                let (ja, jb) = tokio::join!(a.joined(), b.joined());
+                ja.unwrap();
+                jb.unwrap();
+            } else {
+                panic!("expected LocalAndBootstrapOnly gossip receivers when DHT is off");
+            }
+        })
+        .await
+        .expect("two loopback gossip nodes failed to join");
         tx_a.broadcast(ann_a.encode_frame().unwrap()).await.unwrap();
 
         let found = tokio::time::timeout(Duration::from_secs(8), async {

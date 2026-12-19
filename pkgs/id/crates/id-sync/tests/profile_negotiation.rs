@@ -432,8 +432,8 @@ proptest! {
                 let cb = ib.handle_response_bytes(&acc2.encode().unwrap()).unwrap();
                 prop_assert_eq!(sa.profile(), prof);
                 prop_assert_eq!(sb.profile(), prof);
-                prop_assert_eq!(ca, sa);
-                prop_assert_eq!(cb, sb);
+                prop_assert_eq!(&ca, &sa);
+                prop_assert_eq!(&cb, &sb);
                 prop_assert_eq!(sa.capabilities(), caps_a & caps_b & prof.capabilities_mask() & CAP_KNOWN_MASK);
                 prop_assert_eq!(sb.capabilities(), sa.capabilities());
             }
@@ -468,7 +468,7 @@ proptest! {
         let encoded = session.encode_frame(FrameKind::Direct, 0, [0xA; 32], None, 7, 9, 123, &meta, vec![(0x0010, vec![1, 2, 3])], payload.clone()).unwrap();
         let (frame, decoded_meta) = session.decode_frame(&encoded).unwrap();
         prop_assert_eq!(decoded_meta, meta);
-        prop_assert_eq!(frame.payload, payload);
+        prop_assert_eq!(&frame.payload, &payload);
         // Existing EXT_REPLY_ROUTE (0x0010) must be preserved untouched.
         prop_assert_eq!(frame.extension(0x0010).unwrap(), Some(&[1, 2, 3][..]));
     }

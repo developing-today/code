@@ -41,12 +41,22 @@ fn negotiate(profile: WireProfile) -> id_sync::profile_negotiation::NegotiatedSe
     srv.accept_hello_frame(&hello, [2; 32], None, 2).unwrap().0
 }
 
+const THIN_VEC_SUBSCRIBE: &str = "01000200111111111111111111111111111111111111111111111111111111111111111100010180d095ffbc3104200100210100220100230700056c6f6262790b00056c6f6262790102aabb";
+const THIN_VEC_CONFIRM: &str = "010002001111111111111111111111111111111111111111111111111111111111111111000102e8d795ffbc3104200100210100220102230700056c6f6262791205056c6f6262790704646f6f72046f70656e";
+const THIN_VEC_HEAD: &str = "010002002222222222222222222222222222222222222222222222222222222222222222000103d0df95ffbc3104200100210101220100230700056c6f6262790a04056c6f626279022a00";
+const THIN_VEC_STRIP: &str = "010002002222222222222222222222222222222222222222222222222222222222222222000104b8e795ffbc3104200100210102220101230700056c6f6262792e06056c6f62627909001000080220f800f800f800f800f800f800f800f800f800f800f800f800f800f800f800f800";
+
 /// Oracle: cross-crate golden wire vectors for `ThinMessage` inside `FrameV1`.
-/// The exact same hex strings are pinned in `id-hw-shell/src/thin_profile.rs`
-/// and `pkgs/id/firmware/src/thin_profile.rs` to prove byte-for-byte identity
-/// without requiring a root `Cargo.toml` / `Cargo.lock` edit.
+/// The exact same hex strings are pinned and asserted in
+/// `id-hw-shell/src/thin_profile.rs` and `pkgs/id/firmware/src/thin_profile.rs`
+/// to prove byte-for-byte identity without requiring a root `Cargo.toml` /
+/// `Cargo.lock` edit.
 #[test]
-fn thin_golden_vectors_are_bounded_and_printed_for_cross_crate_pinning() {
+fn thin_golden_vectors_match_pinned_cross_crate_hex() {
+    let subscribe_msg = ThinMessage::SubscribeRoom {
+        room_id: "lobby".to_owned(),
+        resume_token: Some(vec![0xAA, 0xBB]),
+    };
     let subscribe = encode_thin_frame(
         [0x11; 32],
         1,
@@ -54,12 +64,15 @@ fn thin_golden_vectors_are_bounded_and_printed_for_cross_crate_pinning() {
         1_700_000_000_000,
         QosTier::ControlCritical,
         SyncState::Live,
-        &ThinMessage::SubscribeRoom {
-            room_id: "lobby".to_owned(),
-            resume_token: Some(vec![0xAA, 0xBB]),
-        },
+        &subscribe_msg,
     )
     .unwrap();
+    let confirm_msg = ThinMessage::ConfirmAct {
+        room_id: "lobby".to_owned(),
+        correlation_seq: 7,
+        form_id: "door".to_owned(),
+        action_id: "open".to_owned(),
+    };
     let confirm = encode_thin_frame(
         [0x11; 32],
         1,
@@ -67,14 +80,15 @@ fn thin_golden_vectors_are_bounded_and_printed_for_cross_crate_pinning() {
         1_700_000_001_000,
         QosTier::ControlCritical,
         SyncState::OfflineAuthored,
-        &ThinMessage::ConfirmAct {
-            room_id: "lobby".to_owned(),
-            correlation_seq: 7,
-            form_id: "door".to_owned(),
-            action_id: "open".to_owned(),
-        },
+        &confirm_msg,
     )
     .unwrap();
+    let head_msg = ThinMessage::JournalHead {
+        room_id: "lobby".to_owned(),
+        epoch: 2,
+        head_seq: 42,
+        sync_state: SyncState::Live.wire(),
+    };
     let head = encode_thin_frame(
         [0x22; 32],
         1,
@@ -82,14 +96,19 @@ fn thin_golden_vectors_are_bounded_and_printed_for_cross_crate_pinning() {
         1_700_000_002_000,
         QosTier::StateReliable,
         SyncState::Live,
-        &ThinMessage::JournalHead {
-            room_id: "lobby".to_owned(),
-            epoch: 2,
-            head_seq: 42,
-            sync_state: SyncState::Live.wire(),
-        },
+        &head_msg,
     )
     .unwrap();
+    let strip_msg = ThinMessage::DisplayStrip {
+        room_id: "lobby".to_owned(),
+        frame_id: 9,
+        strip_index: 0,
+        strip_count: 16,
+        y_offset: 0,
+        width: 8,
+        height: 2,
+        rgb565_bytes: vec![0xF8, 0x00].repeat(16),
+    };
     let strip = encode_thin_frame(
         [0x22; 32],
         1,
@@ -97,28 +116,20 @@ fn thin_golden_vectors_are_bounded_and_printed_for_cross_crate_pinning() {
         1_700_000_003_000,
         QosTier::PresenceBestEffort,
         SyncState::Stale,
-        &ThinMessage::DisplayStrip {
-            room_id: "lobby".to_owned(),
-            frame_id: 9,
-            strip_index: 0,
-            strip_count: 16,
-            y_offset: 0,
-            width: 8,
-            height: 2,
-            rgb565_bytes: vec![0xF8, 0x00].repeat(16),
-        },
+        &strip_msg,
     )
     .unwrap();
 
-    for (name, bytes) in [
-        ("THIN_VEC_SUBSCRIBE", &subscribe),
-        ("THIN_VEC_CONFIRM", &confirm),
-        ("THIN_VEC_HEAD", &head),
-        ("THIN_VEC_STRIP", &strip),
+    for (name, bytes, expected_hex, expected_msg) in [
+        ("THIN_VEC_SUBSCRIBE", &subscribe, THIN_VEC_SUBSCRIBE, &subscribe_msg),
+        ("THIN_VEC_CONFIRM", &confirm, THIN_VEC_CONFIRM, &confirm_msg),
+        ("THIN_VEC_HEAD", &head, THIN_VEC_HEAD, &head_msg),
+        ("THIN_VEC_STRIP", &strip, THIN_VEC_STRIP, &strip_msg),
     ] {
-        assert!(bytes.len() <= THIN_MAX_FRAME_BYTES);
-        let (_, _, _) = decode_thin_frame(bytes).unwrap();
-        eprintln!("{name}={} (len={})", hex(bytes), bytes.len());
+        assert!(bytes.len() <= THIN_MAX_FRAME_BYTES, "{name} exceeded limit");
+        assert_eq!(hex(bytes), expected_hex, "{name} encoded hex drifted");
+        let (_, _, decoded) = decode_thin_frame(bytes).unwrap();
+        assert_eq!(&decoded, expected_msg, "{name} decoded message drifted");
     }
     assert_eq!(THIN_MAX_DISPLAY_STRIP_BYTES, 768);
     assert_eq!(ESP32_MAX_FRAME_RAM_STRIP_BYTES, 9_600);

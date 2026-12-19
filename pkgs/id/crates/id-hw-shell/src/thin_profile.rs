@@ -3,7 +3,12 @@
 //!
 //! Avoids pulling `id-sync` (`tokio`/`iroh`/`reqwest`) into `id-hw-shell` while
 //! maintaining byte-for-byte identity with `id_sync::thin_codec` and `FrameV1`,
-//! verified by identical pinned golden hex vectors.
+//! verified by identical pinned golden hex vectors in unit tests.
+//!
+//! Note: this module currently uses `std` (`String`, `Vec`, `BTreeSet`,
+//! `std::error::Error`) pending future extraction of a shared `#![no_std]` /
+//! `alloc` crate, and is a standalone codec/client state machine not yet wired
+//! over an embedded radio, serial, or live iroh transport.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -551,6 +556,9 @@ impl<'a> Cursor<'a> {
                 return Err(ThinError::NonCanonical);
             }
             if shift >= max_bits {
+                return Err(ThinError::Invalid("varint overflow"));
+            }
+            if max_bits == 64 && shift == 63 && b > 0x01 {
                 return Err(ThinError::Invalid("varint overflow"));
             }
             let part = low.checked_shl(shift).ok_or(ThinError::Invalid("varint shift"))?;
@@ -1235,5 +1243,134 @@ mod tests {
             decode_thin_frame(&vec![0_u8; THIN_MAX_FRAME_BYTES + 1]),
             Err(ThinError::Oversized(THIN_MAX_FRAME_BYTES + 1))
         );
+    }
+
+    fn hex(bytes: &[u8]) -> String {
+        use std::fmt::Write as _;
+        bytes.iter().fold(String::new(), |mut out, b| {
+            let _ = write!(out, "{b:02x}");
+            out
+        })
+    }
+
+    const THIN_VEC_SUBSCRIBE: &str = "01000200111111111111111111111111111111111111111111111111111111111111111100010180d095ffbc3104200100210100220100230700056c6f6262790b00056c6f6262790102aabb";
+    const THIN_VEC_CONFIRM: &str = "010002001111111111111111111111111111111111111111111111111111111111111111000102e8d795ffbc3104200100210100220102230700056c6f6262791205056c6f6262790704646f6f72046f70656e";
+    const THIN_VEC_HEAD: &str = "010002002222222222222222222222222222222222222222222222222222222222222222000103d0df95ffbc3104200100210101220100230700056c6f6262790a04056c6f626279022a00";
+    const THIN_VEC_STRIP: &str = "010002002222222222222222222222222222222222222222222222222222222222222222000104b8e795ffbc3104200100210102220101230700056c6f6262792e06056c6f62627909001000080220f800f800f800f800f800f800f800f800f800f800f800f800f800f800f800f800";
+
+    /// Oracle: cross-crate canonical postcard-v1 golden vectors pinned identically
+    /// to `id-sync/tests/rich_and_thin_profile.rs` and `firmware/src/thin_profile.rs`.
+    #[test]
+    fn thin_golden_vectors_match_id_sync_byte_for_byte() {
+        let cases = [
+            (
+                "THIN_VEC_SUBSCRIBE",
+                THIN_VEC_SUBSCRIBE,
+                ThinFrame {
+                    sender: [0x11; 32],
+                    recipient: None,
+                    stream_id: 1,
+                    sequence: 1,
+                    timestamp_ms: 1_700_000_000_000,
+                    qos: ThinQos::ControlCritical,
+                    sync_state: ThinSyncState::Live,
+                    message: ThinMessage::SubscribeRoom {
+                        room_id: "lobby".to_owned(),
+                        resume_token: Some(vec![0xAA, 0xBB]),
+                    },
+                },
+            ),
+            (
+                "THIN_VEC_CONFIRM",
+                THIN_VEC_CONFIRM,
+                ThinFrame {
+                    sender: [0x11; 32],
+                    recipient: None,
+                    stream_id: 1,
+                    sequence: 2,
+                    timestamp_ms: 1_700_000_001_000,
+                    qos: ThinQos::ControlCritical,
+                    sync_state: ThinSyncState::OfflineAuthored,
+                    message: ThinMessage::ConfirmAct {
+                        room_id: "lobby".to_owned(),
+                        correlation_seq: 7,
+                        form_id: "door".to_owned(),
+                        action_id: "open".to_owned(),
+                    },
+                },
+            ),
+            (
+                "THIN_VEC_HEAD",
+                THIN_VEC_HEAD,
+                ThinFrame {
+                    sender: [0x22; 32],
+                    recipient: None,
+                    stream_id: 1,
+                    sequence: 3,
+                    timestamp_ms: 1_700_000_002_000,
+                    qos: ThinQos::StateReliable,
+                    sync_state: ThinSyncState::Live,
+                    message: ThinMessage::JournalHead {
+                        room_id: "lobby".to_owned(),
+                        epoch: 2,
+                        head_seq: 42,
+                        sync_state: ThinSyncState::Live as u8,
+                    },
+                },
+            ),
+            (
+                "THIN_VEC_STRIP",
+                THIN_VEC_STRIP,
+                ThinFrame {
+                    sender: [0x22; 32],
+                    recipient: None,
+                    stream_id: 1,
+                    sequence: 4,
+                    timestamp_ms: 1_700_000_003_000,
+                    qos: ThinQos::PresenceBestEffort,
+                    sync_state: ThinSyncState::Stale,
+                    message: ThinMessage::DisplayStrip {
+                        room_id: "lobby".to_owned(),
+                        frame_id: 9,
+                        strip_index: 0,
+                        strip_count: 16,
+                        y_offset: 0,
+                        width: 8,
+                        height: 2,
+                        rgb565_bytes: vec![0xF8, 0x00].repeat(16),
+                    },
+                },
+            ),
+        ];
+
+        for (name, expected_hex, frame) in cases {
+            let encoded = encode_thin_frame(&frame).unwrap();
+            assert_eq!(hex(&encoded), expected_hex, "{name} encode mismatch");
+            let decoded = decode_thin_frame(&encoded).unwrap();
+            assert_eq!(decoded, frame, "{name} decode mismatch");
+        }
+    }
+
+    /// Oracle: 64-bit varint decoder rejects any overflowed or non-terminated
+    /// 10th byte (`0x02`, `0x7f`, `0x80`, `0x81`) without silent bit wrap,
+    /// while accepting canonical `u64::MAX` (`0x01`).
+    #[test]
+    fn take_varint_rejects_overflowed_tenth_byte() {
+        let mut max_bytes = [0xFF_u8; 10];
+        max_bytes[9] = 0x01;
+        let mut c = Cursor::new(&max_bytes);
+        assert_eq!(c.take_varint(64), Ok(u64::MAX));
+        assert_eq!(c.remaining(), 0);
+
+        for bad in [0x02_u8, 0x7f, 0x80, 0x81] {
+            let mut buf = [0xFF_u8; 10];
+            buf[9] = bad;
+            let mut cur = Cursor::new(&buf);
+            assert_eq!(
+                cur.take_varint(64),
+                Err(ThinError::Invalid("varint overflow")),
+                "expected overflow error for 10th varint byte {bad:#04x}"
+            );
+        }
     }
 }
