@@ -353,7 +353,7 @@ export function lanterns(api,mirror=false) {
   const audio=bells(api),gentle=api.local('sound-light',{})?.gentle||matchMedia('(prefers-reduced-motion: reduce)').matches
   const slot='lanterns.latest'
   let saved=api.local(slot,null),run,viewer,off=false,state=initial(0,{mode:'drift'})
-  let frame,last=0,accumulator=0,pending=0,noteText='',closed=false,replayOffline=false
+  let frame,rafRunning=false,last=0,accumulator=0,pending=0,noteText='',closed=false,replayOffline=false
   const online=()=>api.online()
   api.player.game='lanterns'
   api.pose?.()
@@ -423,6 +423,7 @@ export function lanterns(api,mirror=false) {
     noteText=''
     canvas.focus({preventScroll:true})
     ui()
+    wake()
   }
   function hold(){
     if(viewer){viewer.pause();ui();return}
@@ -435,6 +436,9 @@ export function lanterns(api,mirror=false) {
     } else if(held()){
       audio.unlock();run.resume()
       last=performance.now();accumulator=0
+      ui()
+      wake()
+      return
     } else return hold()
     ui()
   }
@@ -456,7 +460,13 @@ export function lanterns(api,mirror=false) {
     state=s
     if(finished(s))finish()
   }
+  function wake() {
+    if(closed||rafRunning)return
+    rafRunning=true
+    frame=requestAnimationFrame(draw)
+  }
   function draw(t) {
+    rafRunning=false
     if(closed)return
     if(playing()){
       const dt=t-last
@@ -471,8 +481,8 @@ export function lanterns(api,mirror=false) {
         if(off&&!info.textContent.includes('*'))ui()
         else show()
       }
+      if(playing())wake()
     }
-    frame=requestAnimationFrame(draw)
   }
   function tap(lane) {
     if((!playing()&&!held())||pending>=8)return
@@ -546,6 +556,7 @@ export function lanterns(api,mirror=false) {
   document.addEventListener('visibilitychange',hide)
   api.onClose(()=>{
     closed=true
+    rafRunning=false
     if(playing()||held())run.end()
     viewer?.close()
     cancelAnimationFrame(frame)
@@ -557,5 +568,4 @@ export function lanterns(api,mirror=false) {
     audio.close()
   })
   ui()
-  frame=requestAnimationFrame(draw)
 }

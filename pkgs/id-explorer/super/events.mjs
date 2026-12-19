@@ -49,13 +49,16 @@ export function design(api,key){
 }
 export function keep(api,key,value){
   if(!isDecor(key)||value!==null&&!validDecor(key,value))return false
-  const view=preferences(api)
-  const local=new Map(view.local)
-  if(value===null)local.delete(key)
-  else local.set(key,[...value])
-  const data=Object.fromEntries(local)
-  api.save('events.v1',data)
-  if(JSON.stringify(api.local('events.v1',null))!==JSON.stringify(data))return false
+  let view,local
+  try{
+    view=preferences(api)
+    local=new Map(view.local)
+    if(value===null)local.delete(key)
+    else local.set(key,[...value])
+    const data=Object.fromEntries(local)
+    if(api.save('events.v1',data)===false)return false
+    if(JSON.stringify(api.local('events.v1',null))!==JSON.stringify(data))return false
+  }catch{return false}
   view.local=local
   view.preview.delete(key)
   return true
@@ -223,7 +226,18 @@ export function decorate(api,table,hotel,festival=false) {
     labels.forEach((s,i)=>{node(select,'option',s).value=String(i)})
     select.value=String(draft[index])
     select.onchange=()=>{
-      draft[index]=Number(select.value)
+      const raw=select.value
+      if(typeof raw!=='string'||!/^\d+$/.test(raw)){
+        select.value=String(draft[index])
+        return
+      }
+      const next=[...draft]
+      next[index]=Number(raw)
+      if(!validDecor(key,next)){
+        select.value=String(draft[index])
+        return
+      }
+      draft=next
       view.preview.set(key,[...draft])
       preview()
       status.textContent='Preview only. Close to discard.'
@@ -246,19 +260,23 @@ export function decorate(api,table,hotel,festival=false) {
   }
   btn('Preview house',()=>{reset(fallback(key));status.textContent='House preview. Save or share to apply.'})
   btn('Keep on device',()=>{
-    if(!keep(api,key,draft))return
+    if(!keep(api,key,draft)){
+      status.textContent='Could not save on this device. Check browser storage.'
+      return
+    }
     api.close()
     api.say('Personal look saved')
   })
   btn('Show shared',()=>{
     if(keep(api,key,null))api.close()
+    else status.textContent='Could not save on this device. Check browser storage.'
   })
   function lock(active) {
     clearTimeout(timer)
     submitting=active
     for(const input of group.querySelectorAll('select'))input.disabled=active
     for(const b of panel.querySelectorAll('button'))b.disabled=active
-    publish.disabled=active||!api.writable(key)
+    publish.disabled=active||!api.writable(key)||!same(base,shared(api,key))
   }
   const publish=btn('Share with room',()=>{
     if(!api.writable(key))return
@@ -272,19 +290,26 @@ export function decorate(api,table,hotel,festival=false) {
       status.textContent='Could not submit. Keep your look on this device.'
       return
     }
-    status.textContent='Waiting for the room…'
-    timer=setTimeout(()=>{
-      lock(false)
-      status.textContent='Update unconfirmed. Check the room or keep this look on your device.'
-    },10000)
+    if(submitting){
+      status.textContent='Waiting for the room…'
+      timer=setTimeout(()=>{
+        lock(false)
+        status.textContent='Update unconfirmed. Check the room or keep this look on your device.'
+      },10000)
+    }
   })
   lock(false)
   if(!api.online())node(panel,'small','Offline · Keep on device remains available.')
   if(hall(table.booth))btn(festival?'Dress this table':'Festival hall',()=>decorate(api,table,hotel,!festival))
   api.watch(key,value=>{
-    if(!api.writable(key))return
+    const writable=api.writable(key),online=api.online()
     if(submitting) {
+      if(!writable&&online)return
       lock(false)
+      if(!online){
+        status.textContent='Connection lost. Keep this look on your device or retry when online.'
+        return
+      }
       if(validDecor(key,value)&&same(value,draft)){
         if(view.local.has(key)&&!keep(api,key,null)){
           status.textContent='Shared look updated. Could not remove the personal override.'
@@ -294,8 +319,11 @@ export function decorate(api,table,hotel,festival=false) {
         api.say('Shared look updated')
       }else status.textContent='The room changed. Show shared to review.'
     }else{
-      publish.disabled=false
-      status.textContent='The room changed. Show shared to review.'
+      publish.disabled=!writable||!same(base,shared(api,key))
+      if(!online)status.textContent='Offline · Keep on device remains available.'
+      else if(!same(base,shared(api,key)))status.textContent='The room changed. Show shared to review.'
+      else if(!writable)status.textContent='Cannot share right now. Keep on device remains available.'
+      else status.textContent=view.preview.has(key)?'Preview only. Close to discard.':view.local.has(key)?'You have a personal look here.':'You are seeing the shared look.'
     }
   })
   api.onClose(()=>{clearTimeout(timer);view.preview.delete(key)})
