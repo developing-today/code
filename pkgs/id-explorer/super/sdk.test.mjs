@@ -343,3 +343,30 @@ test('Archive cleanup • late delivery of a timed-out segment cannot orphan a p
   await assert.rejects(late(),/Revision changed/)
   assert.equal(f.files.size,0)
 })
+
+test('Pool exclusion oracle • verifyRun keeps replay valid but disables scoring and assessScore never calls authorize',async()=>{
+  const forbid=()=>{throw Error('Authority must not be called for Pool')}
+  for(const id of ['pool','super-backroom-pool','  BACKROOM_POOL  ','\uff50\uff4f\uff4f\uff4c','super/backroom/pool','pool\u200btable','  _super - backroom - pool_  ']){
+    const poolGame={...game,id}
+    const rec=session()
+    const r=createRun(poolGame,{...options,id:'pool-run'})
+    r.tick();r.input({d:-1});r.tick();r.end()
+    const out=r.export()
+    const checked=verifyRun(poolGame,out)
+    assert.equal(checked.ok,true,`replay stays valid for ${id}`)
+    assert.equal(checked.candidate,false)
+    assert.equal(checked.eligible,false)
+    assert.deepEqual(checked.leaderboard,{disabled:true,reason:'pool_has_no_score'})
+    assert.equal((await assessScore(poolGame,out,forbid)).eligible,false)
+    void rec
+  }
+  const chemGame={...game,id:'pool-chemistry'}
+  const chemRun=createRun(chemGame,{...options,id:'chem-run'})
+  chemRun.tick();chemRun.input({d:-1});chemRun.tick();chemRun.end()
+  const chemChecked=verifyRun(chemGame,chemRun.export())
+  assert.equal(chemChecked.ok,true)
+  assert.equal(chemChecked.candidate,true)
+  assert.equal(Object.hasOwn(chemChecked,'leaderboard'),false)
+  assert.equal((await assessScore(chemGame,chemRun.export(),async()=>true)).eligible,true)
+})
+

@@ -93,3 +93,136 @@ test('Signature oracle • only a fresh issuer-bound page is admissible and ties
     {rows:[rows[0],rows[0]]},{expires:302000}])
     await assert.rejects(signedStandings(source,await sign(changes),1500))
 })
+
+test('Pool exclusion oracle • normalized aliases vetoed, pool-chemistry allowed, personal storage drops tainted aliases',()=>{
+  const api=device()
+  api.save('records.enabled.v1',true)
+  const valid=run(7)
+  const excluded=[
+    'pool','super-backroom-pool','backroom-pool','super-pool','pool-table','super-backroom-pool-table',
+    '  Super-Backroom-Pool  ','BACKROOM_POOL','super/backroom/pool','\uff50\uff4f\uff4f\uff4c',
+    'pool\u200b','\u202esuper-backroom-pool\u202c','%70%6f%6f%6c','%2570%256f%256f%256c',
+    '  _pool / table_  ',
+    '  _super - backroom - pool_  ',
+    'pool\u200btable',
+    'super\u200bbackroom\u200bpool',
+  ]
+  for(const id of excluded){
+    const res=record(api,{...game,id},valid)
+    assert.equal(res.ok,false,`expected ${JSON.stringify(id)} rejected`)
+    assert.equal(res.disabled,true)
+    assert.equal(res.reason,'pool_has_no_score')
+  }
+  const runFor=(g,seed,opts={})=>{
+    const r=createRun(g,{id:'run-'+g.id+'-'+seed,clock:()=>500,seed,settings:{mode:opts.mode??'easy'},online:()=>!opts.offline})
+    r.tick();r.tick();r.end()
+    return r.export()
+  }
+  const chemGame={...game,id:'pool-chemistry'}
+  const chem=runFor(chemGame,9)
+  assert.equal(record(api,chemGame,chem).ok,true)
+  const tainted=personal(api)[0][0]
+  api.save('records.personal.v1',[
+    {...tainted,game:'pool'},
+    {...tainted,game:'super-backroom-pool'},
+    {...tainted,game:'backroom-pool'},
+    tainted,
+  ])
+  assert.deepEqual(personal(api).flat().map(r=>r.game),['pool-chemistry'])
+})
+
+test('Signed standings hardening oracle • rejects Pool aliases, UTF-8 >64KB, proto keys and invalid trust/avatarP2/nextTickAssisted',async()=>{
+  const pair=await crypto.subtle.generateKey('Ed25519',false,['sign','verify'])
+  async function signRaw(body){
+    const sig=await crypto.subtle.sign('Ed25519',pair.privateKey,new TextEncoder().encode('super-board/v1\n'+body))
+    return {body,signature:new Uint8Array(sig)}
+  }
+  const base={game:'pool-chemistry',build:'a',mode:'easy',season:'winter'}
+  const src={...base,key:pair.publicKey}
+  const goodRow={id:'a',name:'Chem',score:42,avatarP2:'p2:00000000',trust:'verified',nextTickAssisted:false}
+  const okBody=JSON.stringify({...base,issued:1000,expires:2000,rows:[goodRow]})
+  const verified=await signedStandings(src,await signRaw(okBody),1500)
+  assert.equal(verified.game,'pool-chemistry')
+  assert.equal(verified.rows[0].avatarP2,'p2:00000000')
+  assert.equal(verified.rows[0].trust,'verified')
+  assert.equal(verified.rows[0].nextTickAssisted,false)
+  for(const badGame of ['pool','super-backroom-pool','SUPER_BACKROOM_POOL','\uff50\uff4f\uff4f\uff4c']){
+    const b=JSON.stringify({...base,game:badGame,issued:1000,expires:2000,rows:[]})
+    await assert.rejects(signedStandings({...base,game:badGame,key:pair.publicKey},await signRaw(b),1500))
+  }
+  const multiByte=JSON.stringify({...base,issued:1000,expires:2000,rows:[],pad:'\u{1F600}'.repeat(17000)})
+  assert.ok(multiByte.length<65536)
+  assert.ok(new TextEncoder().encode(multiByte).byteLength>65536)
+  await assert.rejects(signedStandings(src,await signRaw(multiByte),1500))
+  const protoBody='{"game":"pool-chemistry","build":"a","mode":"easy","season":"winter","issued":1000,"expires":2000,"rows":[],"__proto__":{"evil":true}}'
+  await assert.rejects(signedStandings(src,await signRaw(protoBody),1500))
+  for(const bad of [
+    {avatarP2:'p2:zzzzzzzz'},
+    {avatarP2:'p2:0000000g'},
+    {avatarP2:'fox'},
+    {trust:'official'},
+    {trust:'personal'},
+    {nextTickAssisted:'false'},
+  ]){
+    const b=JSON.stringify({...base,issued:1000,expires:2000,rows:[{...goodRow,...bad}]})
+    await assert.rejects(signedStandings(src,await signRaw(b),1500))
+  }
+})
+
+test('Boards UI oracle • Pool hides save & boardSource, non-pool labels Self-reported/Offline *, and guards mismatched boardSource',async()=>{
+  const {boards}=await import('./boards.mjs')
+  function makeEl(tag){
+    const el={
+      tagName:tag.toUpperCase(),children:[],textContent:'',hidden:false,className:'',style:{},dataset:{},
+      attributes:{},open:false,onclick:null,
+      append(...nodes){this.children.push(...nodes)},
+      replaceChildren(...nodes){this.children=[...nodes]},
+      setAttribute(k,v){this.attributes[k]=v},
+    }
+    return el
+  }
+  const prevDoc=globalThis.document
+  globalThis.document={createElement:makeEl}
+  try {
+    const collect=el=>[el,...el.children.flatMap(collect)]
+    let loaded=0
+    const makeApi=source=>{
+      const api=device()
+      api.save('records.enabled.v1',true)
+      const root=makeEl('div')
+      api.panel=()=>root
+      api.onClose=()=>{}
+      api.boardSource=source
+      return {api,root}
+    }
+    const poolSrc={game:'super-backroom-pool',build:'a',mode:'easy',season:'s1',load:async()=>{loaded++;return {}}}
+    const poolEnv=makeApi(poolSrc)
+    boards(poolEnv.api,{...game,id:'super-backroom-pool'},run(5))
+    const poolNodes=collect(poolEnv.root)
+    assert.ok(poolNodes.some(n=>n.textContent==='Pool has no score or leaderboard.'))
+    assert.equal(poolNodes.find(n=>n.textContent==='Add last round').hidden,true)
+    assert.equal(poolNodes.some(n=>n.textContent==='View official scores'),false)
+    assert.equal(loaded,0)
+
+    const mismatchEnv=makeApi({game:'other',build:'a',mode:'easy',season:'s1',load:async()=>{loaded++;return {}}})
+    boards(mismatchEnv.api,{...game,id:'pool-chemistry'},run(5))
+    assert.equal(collect(mismatchEnv.root).some(n=>n.textContent==='View official scores'),false)
+
+    const chemGame={...game,id:'pool-chemistry'}
+    const runFor=(g,seed,offline)=>{
+      const r=createRun(g,{id:'ui-'+seed,clock:()=>500,seed,settings:{mode:'easy'},online:()=>!offline})
+      r.tick();r.tick();r.end()
+      return r.export()
+    }
+    const normalEnv=makeApi(null)
+    record(normalEnv.api,chemGame,runFor(chemGame,4,false))
+    record(normalEnv.api,chemGame,runFor(chemGame,6,true))
+    boards(normalEnv.api,chemGame,runFor(chemGame,8,false))
+    const smallTexts=collect(normalEnv.root).filter(n=>n.tagName==='SMALL').map(n=>n.textContent)
+    assert.ok(smallTexts.some(t=>t.includes('Self-reported')&&!t.includes('Online')))
+    assert.ok(smallTexts.some(t=>t.includes('Offline *')))
+  } finally {
+    globalThis.document=prevDoc
+  }
+})
+

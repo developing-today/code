@@ -5,6 +5,17 @@ const limit=16*1024*1024, maxFrames=32768
 const check=(ok,reason)=>{if(!ok) throw Error(reason)}
 const uint=n=>Number.isSafeInteger(n)&&n>=0
 const key=n=>typeof n==='string'&&n.length>0&&n.length<=128
+const POOL_IDS=new Set(['pool','super-backroom-pool','backroom-pool','super-pool','pool-table','super-backroom-pool-table'])
+const POOL_IDS_FLAT=new Set([...POOL_IDS].map(id=>id.replace(/-/g,'')))
+function isExcludedPool(v) {
+  if (typeof v!=='string') return false
+  let s=v
+  for (let i=0;i<2 && s.includes('%');i++) {
+    try { const d=decodeURIComponent(s); if (d===s) break; s=d } catch { break }
+  }
+  const norm=s.normalize('NFKC').replace(/\p{Cf}/gu,'').trim().toLowerCase().replace(/[\s_/-]+/g,'-').replace(/^-+|-+$/g,'')
+  return POOL_IDS.has(norm)||POOL_IDS_FLAT.has(norm.replace(/-/g,''))
+}
 function json(value) {
   let budget=500000
   function visit(v,depth) {
@@ -173,8 +184,11 @@ export function verifyRun(game,record) {
     const finished=prev.mode==='ended'&&game.finished?.(clone(prev.state))===true
     const score=game.score?game.score(clone(prev.state)):null
     check(score===null||Number.isFinite(score),'Invalid score')
-    const candidate=finished&&prev.tick>0&&score!==null&&!assisted&&!offline&&!adjusted&&game.ranked===true
-    return {ok:true,frames:seq,finished,score,offline,assisted,adjusted,candidate,eligible:false}
+    const poolExcluded=isExcludedPool(game.id)
+    const candidate=!poolExcluded&&finished&&prev.tick>0&&score!==null&&!assisted&&!offline&&!adjusted&&game.ranked===true
+    const out={ok:true,frames:seq,finished,score,offline,assisted,adjusted,candidate,eligible:false}
+    if(poolExcluded)out.leaderboard={disabled:true,reason:'pool_has_no_score'}
+    return out
   } catch(error) {
     return {ok:false,seq,error:error.message,candidate:false,eligible:false}
   }

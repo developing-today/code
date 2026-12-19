@@ -3,7 +3,34 @@ import {verifyRun} from './sdk.mjs'
 // api.local and api.save are scoped by the host's active Launchpad profile.
 // Never use the transient room connection ID as a durable account identity.
 const enabledKey='records.enabled.v1', dataKey='records.personal.v1'
-const gameId=v=>typeof v==='string' && /^[a-z0-9_-]{1,48}$/.test(v) && v!=='pool'
+const POOL_IDS=new Set(['pool','super-backroom-pool','backroom-pool','super-pool','pool-table','super-backroom-pool-table'])
+const POOL_IDS_FLAT=new Set([...POOL_IDS].map(id=>id.replace(/-/g,'')))
+const PROTO_KEYS=new Set(['__proto__','constructor','prototype'])
+const TRUST_VALUES=new Set(['audited','verified','self_reported','offline'])
+const PORTRAIT_LIMITS=[36,16,12,12,8,8,10,16]
+function normPoolToken(v) {
+  if (typeof v!=='string') return ''
+  let s=v
+  for (let i=0;i<2 && s.includes('%');i++) {
+    try { const d=decodeURIComponent(s); if (d===s) break; s=d } catch { break }
+  }
+  return s.normalize('NFKC').replace(/\p{Cf}/gu,'').trim().toLowerCase().replace(/[\s_/-]+/g,'-').replace(/^-+|-+$/g,'')
+}
+export const isPoolGame=v=>{
+  const norm=normPoolToken(v)
+  return POOL_IDS.has(norm)||POOL_IDS_FLAT.has(norm.replace(/-/g,''))
+}
+const validPortraitCode=v=>typeof v==='string' && /^p2:[0-9a-z]{8}$/.test(v) &&
+  PORTRAIT_LIMITS.every((max,i)=>parseInt(v[i+3],36)<max)
+function hasProtoKey(value,depth=0) {
+  if (!value||typeof value!=='object'||depth>16) return false
+  for (const k of Object.getOwnPropertyNames(value)) {
+    if (PROTO_KEYS.has(k)) return true
+  }
+  if (Array.isArray(value)) return value.some(item=>hasProtoKey(item,depth+1))
+  return Object.values(value).some(item=>hasProtoKey(item,depth+1))
+}
+const gameId=v=>typeof v==='string' && /^[a-z0-9_-]{1,48}$/.test(v) && !isPoolGame(v)
 const label=v=>typeof v==='string' && /^[a-zA-Z0-9 _./:-]{1,64}$/.test(v)
 const positive=n=>Number.isSafeInteger(n)&&n>0
 const safeScore=n=>Number.isSafeInteger(n)&&Math.abs(n)<1e12
@@ -52,6 +79,7 @@ function best(rows) {
 
 export function record(api,game,transcript) {
   try {
+    if (isPoolGame(game?.id)) return {ok:false,disabled:true,reason:'pool_has_no_score'}
     if (!enabled(api)) return {ok:false,reason:'Opt in to save personal records'}
     if (!gameId(game?.id))return {ok:false,reason:'No board for this game'}
     const result=verifyRun(game,transcript)
@@ -82,27 +110,38 @@ export function record(api,game,transcript) {
 // than a re-encoded JSON object. The body contains no trusted key or URL.
 const reject=()=>{throw Error('Official results could not be verified')}
 export async function signedStandings(source,envelope,now=Date.now()) {
+  if (!source||typeof source!=='object')reject()
   const {key,game,build,mode,season}=source
   const body=envelope?.body, signature=envelope?.signature
   if (key?.type!=='public'||key.algorithm?.name!=='Ed25519'||!gameId(game)||
-      ![build,mode,season].every(label)||typeof body!=='string'||body.length>65536||
+      ![build,mode,season].every(label)||typeof body!=='string'||
       !(signature instanceof Uint8Array)||signature.length!==64)reject()
-  const bytes=new TextEncoder().encode('super-board/v1\n'+body)
+  const enc=new TextEncoder()
+  if (enc.encode(body).byteLength>65536)reject()
+  const bytes=enc.encode('super-board/v1\n'+body)
   if (!await crypto.subtle.verify('Ed25519',key,signature,bytes))reject()
   const b=JSON.parse(body)
-  if (b?.game!==game||b.build!==build||b.mode!==mode||b.season!==season||
+  if (!b||typeof b!=='object'||Array.isArray(b)||hasProtoKey(b))reject()
+  if (b.game!==game||b.build!==build||b.mode!==mode||b.season!==season||
       !positive(b.issued)||!positive(b.expires)||b.issued>now||b.expires<=now||
       b.expires-b.issued>300000||!Array.isArray(b.rows)||b.rows.length>100)reject()
   const seen=new Set()
   let prev=Infinity,place=0
   const rows=b.rows.map((r,i)=>{
-    if (!label(r?.id)||seen.has(r.id)||!safeScore(r.score)||r.score>prev||
+    if (!r||typeof r!=='object'||!label(r.id)||seen.has(r.id)||!safeScore(r.score)||r.score>prev||
         typeof r.name!=='string'||r.name.length>40||!r.name.trim()||
         /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/.test(r.name))reject()
+    if (Object.hasOwn(r,'avatarP2') && !validPortraitCode(r.avatarP2))reject()
+    if (Object.hasOwn(r,'trust') && !TRUST_VALUES.has(r.trust))reject()
+    if (Object.hasOwn(r,'nextTickAssisted') && typeof r.nextTickAssisted!=='boolean')reject()
     seen.add(r.id)
     if (r.score!==prev)place=i+1
     prev=r.score
-    return {place,id:r.id,name:r.name,score:r.score}
+    const out={place,id:r.id,name:r.name,score:r.score}
+    if (Object.hasOwn(r,'avatarP2')) out.avatarP2=r.avatarP2
+    if (Object.hasOwn(r,'trust')) out.trust=r.trust
+    if (Object.hasOwn(r,'nextTickAssisted')) out.nextTickAssisted=r.nextTickAssisted
+    return out
   })
   return {game,build,mode,season,rows,expires:b.expires}
 }
@@ -141,7 +180,8 @@ export function boards(api,game,transcript) {
   `)
   const controls=add(panel,'div')
   controls.className='br-records'
-  const info=add(panel,'p','Only completed rounds count. Times use the game clock.')
+  const poolGame=isPoolGame(game?.id)
+  const info=add(panel,'p',poolGame?'Pool has no score or leaderboard.':'Only completed rounds count. Times use the game clock.')
   info.setAttribute('role','status')
   if (['rally','lanterns'].includes(game?.id) && api.launch) {
     const back=add(controls,'button',game.id==='rally'?'← Rally':'← Lanterns')
@@ -186,7 +226,7 @@ export function boards(api,game,transcript) {
     clear.textContent='Clear records'
     toggle.textContent=enabled(api)?'Pause recording':'Save future results'
     toggle.className=enabled(api)?'':'br-enable'
-    save.hidden=!game||!transcript||!enabled(api)
+    save.hidden=poolGame||!game||!transcript||!enabled(api)
     clear.hidden=!groups.length
     list.replaceChildren()
     if(!groups.length)add(list,'p',enabled(api)?'Finish a round to set your first personal best.':'Turn on saving to keep your best scores on this device.')
@@ -197,7 +237,7 @@ export function boards(api,game,transcript) {
       box.style.cssText='padding:12px;margin:12px 0;background:#16112a;border-radius:14px'
       const summary=add(box,'summary',title(r.game)+' · '+title(r.mode)+' · '+r.score+' pts'+(r.offline?' *':'')+(r.assisted?' · Single-step':''))
       summary.style.cssText='color:#7bf6d1;font-weight:bold;cursor:pointer'
-      const badges=['Personal',r.offline?'Offline *':'Online',r.assisted?'Single-step':'Continuous']
+      const badges=['Personal',r.offline?'Offline *':'Self-reported',r.assisted?'Single-step':'Continuous']
       if(r.adjusted)badges.push('Changed settings or restarted')
       add(box,'small',badges.join(' · ')+' · Build '+r.build)
       const longest=group.reduce((a,b)=>a.ticks>=b.ticks?a:b)
@@ -220,7 +260,7 @@ export function boards(api,game,transcript) {
   }
   render()
   const source=api.boardSource
-  if(!source)return
+  if(poolGame||!source||isPoolGame(source.game)||(game?.id&&source.game!==game.id))return
   const official=add(panel,'section')
   const abort=new AbortController()
   let timer
@@ -233,7 +273,13 @@ export function boards(api,game,transcript) {
       clearTimeout(timer)
       official.replaceChildren()
       add(official,'h3','Official · '+data.game+' · '+data.mode+' · '+data.season)
-      for(const row of data.rows)add(official,'p',row.place+'. '+row.name+' · '+row.score)
+      for(const row of data.rows){
+        const parts=[row.place+'. '+row.name+' · '+row.score]
+        if(row.trust)parts.push(row.trust==='offline'?'offline *':row.trust)
+        if(row.nextTickAssisted===true)parts.push('step-assisted')
+        const line=add(official,'p',parts.join(' · '))
+        if(row.avatarP2)line.dataset.avatarP2=row.avatarP2
+      }
       if(!data.rows.length)add(official,'p','No results yet.')
       timer=setTimeout(()=>{official.textContent='Results expired. Refresh to check again.'},data.expires-Date.now())
     } catch {

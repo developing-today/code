@@ -87,6 +87,7 @@ test('Ranking oracle • one personal best per actor, deterministic ties, bounde
   assert.equal(rows[1].name,'Blue')
   assert.equal(rows[1].tag,'bbbbbb')
   assert.equal(rows[1].actor,undefined)
+  assert.equal(rows.every(r=>r.trust==='audited'),true)
   assert.equal(sql.exec('SELECT count(*) AS n FROM rally_best_v1')[0].n,10)
 })
 
