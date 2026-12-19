@@ -76,6 +76,23 @@ export function near(p, objects) {
   return best
 }
 
+// Only the seat center travels with the pose. Movement receipts stay
+// anchored to the visitor's actual footsteps.
+const seatReach = 88
+const hasPosition = p => Number.isFinite(p?.x) && Number.isFinite(p?.y)
+export function chairAt(actor, objects, requested) {
+  if (!hasPosition(actor) || !Array.isArray(objects)) return undefined
+  let best, range = seatReach
+  for (const o of objects) {
+    if (o?.kind !== 'chair' || !hasPosition(o)) continue
+    // Only infer the closest chair for legacy poses that omit the seat.
+    if (requested !== undefined && (requested?.x !== o.x || requested?.y !== o.y)) continue
+    const d = gap(actor, o)
+    if (d < range) { range = d; best = o }
+  }
+  return best
+}
+
 export function movement(p, api = {}) {
   let air = 0, fall = 0, seated = null, perch = null, jumpingFast = false, jumpRun = false, pendingTakeoff = false
   let simTimeSec = Number.isFinite(api?.simTimeSec) ? api.simTimeSec : 0
@@ -98,10 +115,14 @@ export function movement(p, api = {}) {
   }
   function sit(o) {
     if (seated) { stand(); return }
-    if (air || fall) return
+    if (air || fall || !chairAt(p, [o])) return
     seated = o; perch = null; p.moving = false; p.emote = 'sit'
+    p.seat = { x: o.x, y: o.y }
   }
-  function stand() { if (seated) p.emote = ''; seated = null }
+  function stand() {
+    if (!seated) return
+    p.emote = ''; delete p.seat; seated = null
+  }
   function trip() {
     // An impact ends the jump. Never resume a half-finished arc on recovery.
     air = 0; fall = .72; perch = null; pendingTakeoff = false; jumpRun = false; jumpingFast = false
@@ -133,7 +154,8 @@ export function movement(p, api = {}) {
     const x = inX + Math.sin(simTimeSec * 4) * buzz * .28
     const y = inY + Math.cos(simTimeSec * (1000 / 360)) * buzz * .17
     if (seated) {
-      if (!inX && !inY) return
+      // A server correction can move the anchor away from the old seat.
+      if (!inX && !inY && gap(p, seated) < seatReach) return
       stand()
     }
     const r = avatarRadiusPx(p.scaleClass)

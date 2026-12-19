@@ -46,7 +46,7 @@ self.addEventListener("fetch", event => {
   if (request.method !== "GET" || request.mode !== "navigate") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin || url.pathname !== "/try/player/") return;
-  const id = /^\?app=([a-z0-9-]+)$/.exec(url.search)?.[1];
+  const id = /^\?app=([a-z0-9-]+)(?:&cabinet=1)?$/.exec(url.search)?.[1];
   if (!id || !release.games.includes(id)) return;
   // HTTP errors, including access revocations, always win over the cache.
   event.respondWith(fetch(request).catch(()=>offline(id)));

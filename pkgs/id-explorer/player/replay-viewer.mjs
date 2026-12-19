@@ -169,7 +169,7 @@ function createMemoryRunStore({ maxBytes = RUN_CACHE_MAX_BYTES, maxRuns = RUN_CA
  * Bounded IndexedDB run store (`id-runs-v1`) with FIFO eviction (synced first, then oldest unsynced).
  */
 export function createLocalRunStore({
-  idb = globalThis.indexedDB,
+  idb = safeStorage(() => globalThis.indexedDB),
   maxBytes = RUN_CACHE_MAX_BYTES,
   maxRuns = RUN_CACHE_MAX_RUNS,
 } = {}) {
@@ -316,7 +316,7 @@ export function createLocalRunStore({
  * and unsent id-player-progress rows. Never touches id-launchpad-device or manual saves.
  */
 export async function measureLocalCache({
-  idb = globalThis.indexedDB,
+  idb = safeStorage(() => globalThis.indexedDB),
   storage = safeStorage(),
   runStore = null,
 } = {}) {
@@ -399,7 +399,7 @@ export async function measureLocalCache({
  * NEVER touches id-launchpad-device, notebooks, manual saves, or id-player-progress.
  */
 export async function clearLocalCache({
-  idb = globalThis.indexedDB,
+  idb = safeStorage(() => globalThis.indexedDB),
   storage = safeStorage(),
   runStore = null,
   includeActivity = true,

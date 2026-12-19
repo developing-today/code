@@ -2,9 +2,11 @@
 // From pkgs/id-explorer run node super/cabinets-smoke.mjs with CHROME_BIN.
 import {chromium} from 'playwright-core'
 import assert from 'node:assert/strict'
+import {cabinetURL} from './cabinet.mjs'
 import {catalog} from './play.mjs'
 import {selectGames} from './curation.mjs'
 
+const immersive=process.argv.includes('--immersive')
 const origin='https://id-launchpad.developing-today.workers.dev'
 const browser=await chromium.launch({executablePath:process.env.CHROME_BIN,headless:true})
 const failed=[]
@@ -58,7 +60,8 @@ try{
         ()=>({status:res.status(),revision:null})
       ))
     })
-    const url=new URL(game.launch,origin)
+    const url=immersive?cabinetURL(game,origin):new URL(game.launch,origin)
+    if(immersive)assert.equal(url.searchParams.get('cabinet'),'1')
     assert.equal(url.origin,origin)
     const player=url.pathname==='/try/player/'
     if(player)assert.equal(url.searchParams.get('app'),game.id)
@@ -75,6 +78,13 @@ try{
         document.body.appendChild(frame)
       },url.href)
       const child=page.frameLocator('iframe')
+      if(immersive){
+        phase='cabinet presentation'
+        const body=child.locator(player?'body[data-cabinet="play"]':'body[data-cabinet="1"]')
+        await body.waitFor({state:'attached'})
+        assert.equal(await child.locator('script[src="/try/community/dock.mjs"], script[src="/try/community/palette.mjs"], script[src="/try/community/panel.mjs"]').count(),0)
+        assert.equal(await child.locator('a[href="/try/store/"]:visible').count(),0)
+      }
       phase='ready'
       if(player){
         await child.locator('body[data-state="ready"]').waitFor({state:'attached'})
@@ -153,7 +163,8 @@ try{
         console.log('PASS shell',game.id,'no live session')
       }
       passed++
-    }catch{
+    }catch(err){
+      console.log(String(err).slice(0,230))
       failed.push(game.id)
       console.log('FAIL frame',game.id,phase,'page errors',errors)
     }finally{await page.close()}

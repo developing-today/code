@@ -1,6 +1,7 @@
 import {lanternScreen} from './lanterns.mjs'
 import {poseClock} from './expressions.mjs'
 import {stitch} from './wardrobe.mjs'
+import {chairAt} from './play.mjs'
 
 // Super • original hotel sprites. Identity modules are optional during cold offline starts.
 export const SCALE_FACTORS = Object.freeze({ small: 0.82, medium: 1.0, large: 1.28 })
@@ -88,6 +89,36 @@ function fallback(c,n,primary,trim,t,outline=ink) {
   } else glint(c,-9,-37,trim)
 }
 
+// Resolve before painter sorting and labels. Never use coordinates sent by
+// another visitor as a draw position without matching the actual furniture.
+export function seatedActor(p,objects){
+  if(p.emote!=='sit'||p.ride)return p
+  const chair=chairAt(p,objects,p.seat)
+  if(!chair)return {...p,emote:''}
+  return {...p,x:chair.x,y:chair.y,moving:false,jump:0}
+}
+
+// The cushion top ends at local y=3 and its front face extends to y=17.
+// Place the hips on it, knees over the edge and feet below the cushion.
+function foldedLegs(c,trim,inkTone){
+  box(c,-11,-11,22,13,inkTone)
+  for(const side of [-1,1]){
+    c.save()
+    c.scale(side,1)
+    // Foreshorten the thigh toward the viewer. The near edge catches light.
+    box(c,1,-9,14,12,inkTone)
+    box(c,5,-7,8,9,slate)
+    box(c,7,-4,10,13,inkTone)
+    box(c,9,-2,6,9,slate)
+    box(c,8,-3,7,4,'#998ba8')
+    box(c,9,6,11,8,inkTone)
+    box(c,11,7,6,4,trim)
+    box(c,14,8,4,3,ivory)
+    box(c,10,12,9,1,slate)
+    c.restore()
+  }
+}
+
 export function art(api,onReady) {
   const skinState=()=>{
     const skin=api?.skin
@@ -157,8 +188,8 @@ export function art(api,onReady) {
     const pose=motion(id,p.emote,now,still)
     const dance=p.emote==='dance'||p.emote==='dance_rave'
     const oneArm=p.emote==='tip_hat'||p.emote==='wave'
-    const seat=p.emote==='sit'||p.emote==='sleep',fall=p.emote==='fall'
-    const jump=Math.max(0,p.jump||0),buzz=p.drunk||0
+    const seat=p.emote==='sit',fall=p.emote==='fall'
+    const jump=seat?0:Math.max(0,p.jump||0),buzz=p.drunk||0
     const beat=pose?.waveSin??Math.sin(ms/124)
     const swing=(dance||p.moving)&&!still?beat:0
     const bounce=still?0:Math.round(pose?.bobPx??(p.moving?Math.abs(beat)*2:Math.sin(ms/382)*.7))
@@ -174,22 +205,23 @@ export function art(api,onReady) {
     c.translate(Math.round(p.x),Math.round(p.y))
     c.fillStyle='#100e205e'
     c.beginPath()
-    c.ellipse(0,0,(fall?22:13)*s,5*s,0,0,Math.PI*2)
+    c.ellipse(0,seat?-7*s:0,(fall?22:seat?18:13)*s,5*s,0,0,Math.PI*2)
     c.fill()
     c.scale((p.face===-1?-1:1)*s,s)
-    c.translate(0,seat?-8:-Math.round(jump))
+    if(seat)foldedLegs(c,trim,inkTone)
+    c.translate(0,seat?3:p.emote==='sleep'?-8:-Math.round(jump))
     if(fall) {c.translate(-19,-3);c.rotate(Math.PI*.46)}
     else if(!still)c.rotate((pose?.tiltRad??0)+buzz*.19*Math.sin(ms/250))
-    for(const side of [-1,1]) {
+    if(!seat)for(const side of [-1,1]) {
       const x=side*5-4+Math.round(swing*side*3)
-      const y=seat?0:jump?(side===1?-6:-3):Math.round(-4*Math.max(0,side*swing))
+      const y=p.emote==='sleep'?0:jump?(side===1?-6:-3):Math.round(-4*Math.max(0,side*swing))
       box(c,x,-11+y,8,11,inkTone)
       box(c,x+2,-9+y,4,6,slate)
       box(c,x,-5+y,10,5,inkTone)
       box(c,x+2,-5+y,6,3,trim)
       box(c,x+5,-4+y,3,2,ivory)
     }
-    c.translate(0,-bounce)
+    if(!seat)c.translate(0,-bounce)
     // Reversible coat, contrasting cuffs, double-stitched hem, ID pin.
     box(c,-10,-22,20,16,inkTone)
     box(c,-8,-21,16,13,primary)
@@ -205,6 +237,17 @@ export function art(api,onReady) {
     for(const side of [-1,1]) {
       c.save()
       c.translate(side*9,-18)
+      if(seat){
+        // Sleeves relax by the sides and both hands rest on the lap.
+        c.scale(side,1)
+        box(c,-2,-1,8,13,inkTone)
+        box(c,0,1,4,8,primary)
+        box(c,-7,7,12,8,inkTone)
+        box(c,-1,8,4,5,trim)
+        box(c,-5,9,4,4,ivory)
+        c.restore()
+        continue
+      }
       const angle=jump>9?2.42+.48*beat*side:pose&&(!oneArm||side===1)
         ?pose.armAngle+(dance?side*.34*pose.armSwing:0):.14+swing*.46*side
       c.rotate(-side*angle)
