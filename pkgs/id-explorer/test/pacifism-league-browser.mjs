@@ -34,7 +34,7 @@ try {
   const open=async query=>{
     await page.goto("https://id.test/try/player/?app=pacifism"+query);
     await page.waitForSelector('body[data-state="ready"] #surface canvas');
-    await host.locator("summary").tap();
+    await host.locator(":scope > summary").tap();
   };
   await open("");
   const select=host.getByRole("combobox",{name:"Pacifism leaderboard"});
@@ -56,7 +56,7 @@ try {
   for (const id of ["asteroids","space-invaders","trio-drop","bricks","yacht"]) {
     await page.goto("https://id.test/try/player/?app="+id);
     await page.waitForSelector('body[data-state="ready"]');
-    await host.locator("summary").tap();
+    await host.locator(":scope > summary").tap();
     assert.equal(await host.locator("form").count(),1);
     const before=requests.length;
     if (id==="trio-drop") {
@@ -64,9 +64,17 @@ try {
       // eventually block the spawn area, regardless of the seed.
       for (let i=0;i<24;i++) {
         await page.locator('#keys [data-key="x"]').tap();
-        if ((await host.locator("summary").textContent()).includes("P1 best")) break;
+        if ((await host.locator(":scope > summary").textContent()).includes("P1 best")) break;
       }
-      assert.match(await host.locator("summary").textContent(),/P1 best \d+/);
+      assert.match(await host.locator(":scope > summary").textContent(),/P1 best \d+/);
+      await host.getByText(/^My scores ·/).tap();
+      const history=host.getByRole("combobox",{name:"Personal score history"});
+      const rows=host.locator("details strong");
+      await rows.first().waitFor();
+      assert.equal(await rows.count(),1);
+      await history.selectOption("top");
+      assert.equal(await rows.count(),1);
+      await host.getByText(/^My scores ·/).tap();
     }
     assert.equal(requests.length,before);
     await host.getByRole("button",{name:"Public standings",exact:true}).tap();
@@ -78,7 +86,7 @@ try {
     }
     await page.goto("https://id.test/try/player/?app="+id+"&private=1");
     await page.waitForSelector('body[data-state="ready"]');
-    await host.locator("summary").tap();
+    await host.locator(":scope > summary").tap();
     assert.equal(await host.locator("a").count(),0);
     assert.equal(await host.getByRole("button",{name:"Public standings",exact:true}).count(),0);
   }
