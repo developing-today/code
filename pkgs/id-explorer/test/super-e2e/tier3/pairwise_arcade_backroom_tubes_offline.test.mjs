@@ -243,8 +243,8 @@ async function getBackroomActors(target) {
       const bWs = await connectWorld(target, bob, { name: "BrB" });
       const oWs = await connectWorld(target, outsider, { name: "HallOut" });
       await Promise.all([
-        walkWaypoints(aWs, [...ROUTE_TO_BACKROOM, { x: 420, y: 1460 }]),
-        walkWaypoints(bWs, [...ROUTE_TO_BACKROOM, { x: 660, y: 1460 }]),
+        walkWaypoints(aWs, [...ROUTE_TO_BACKROOM, { x: 420, y: 1400 }]),
+        walkWaypoints(bWs, [...ROUTE_TO_BACKROOM, { x: 660, y: 1400 }]),
         walkWaypoints(oWs, [{ x: -550, y: 3200 }, { x: 1040, y: 3200 }, { x: 1040, y: 1540 }]),
       ]);
       aWs.ws.close(1000, "parked");
@@ -560,7 +560,8 @@ defineSuperCase(
       const wallDeny = await waitEditReply(oWs, "fridge");
       ctx.assert.equal(wallDeny.error, "Move closer to the fixture");
 
-      // Inside Backroom succeeds & broadcasts
+      // Inside Backroom walks to South-wall Fridge (#28237), toggles & broadcasts
+      await walkWaypoints(bWs, [{ x: 446, y: 1400 }, { x: 446, y: 1710 }]);
       bWs.ws.sendJson({ type: "edit", key: "fridge", rev, value: { open: wantOpen } });
       const okB = await waitEditReply(bWs, "fridge");
       ctx.assert.equal(okB.error, undefined);

@@ -1038,6 +1038,10 @@ defineSuperCase(
         await page.locator("[data-flip]").click();
         await sleep(220);
       }
+      ctx.assert.equal(await page.locator("[data-flip]").getAttribute("aria-pressed"), "true");
+      await page.locator("[data-flip]").click();
+      await sleep(220);
+      ctx.assert.equal(await page.locator("[data-flip]").getAttribute("aria-pressed"), "false");
       const afterFlip = await readBoard();
       ctx.assert.match(afterFlip.e4, /White Pawn/);
       ctx.assert.match(afterFlip.e2, /empty/);

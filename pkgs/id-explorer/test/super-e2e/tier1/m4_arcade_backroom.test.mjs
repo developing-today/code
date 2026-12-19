@@ -585,18 +585,18 @@ defineSuperCase(
     const backSouth = byY.get(orderedYs[1]).sort((a, b) => a.x - b.x);
     const backNorth = byY.get(orderedYs[0]).sort((a, b) => b.x - a.x);
     const visitOrder = [
-      { x: -1360, y: frontSouth[0].y + 40, transit: true },
-      { x: -1360, y: frontNorth[0].y + 40, transit: true },
-      ...frontNorth.map((c) => ({ x: c.x, y: c.y + 40 })),
-      { x: -180, y: frontNorth[0].y + 40, transit: true },
-      { x: -180, y: frontSouth[0].y + 40, transit: true },
-      ...frontSouth.map((c) => ({ x: c.x, y: c.y + 40 })),
-      { x: -1360, y: frontSouth[0].y + 40, transit: true },
-      { x: -1360, y: backSouth[0].y + 40, transit: true },
-      ...backSouth.map((c) => ({ x: c.x, y: c.y + 40 })),
-      { x: -180, y: backSouth[0].y + 40, transit: true },
-      { x: -180, y: backNorth[0].y + 40, transit: true },
-      ...backNorth.map((c) => ({ x: c.x, y: c.y + 40 })),
+      { x: -1360, y: frontSouth[0].y + 52, transit: true },
+      { x: -1360, y: frontNorth[0].y - 52, transit: true },
+      ...frontNorth.map((c) => ({ x: c.x, y: c.y - 52 })),
+      { x: -180, y: frontNorth[0].y - 52, transit: true },
+      { x: -180, y: frontSouth[0].y + 52, transit: true },
+      ...frontSouth.map((c) => ({ x: c.x, y: c.y + 52 })),
+      { x: -1360, y: frontSouth[0].y + 52, transit: true },
+      { x: -1360, y: backSouth[0].y + 52, transit: true },
+      ...backSouth.map((c) => ({ x: c.x, y: c.y + 52 })),
+      { x: -180, y: backSouth[0].y + 52, transit: true },
+      { x: -180, y: backNorth[0].y - 52, transit: true },
+      ...backNorth.map((c) => ({ x: c.x, y: c.y - 52 })),
     ];
 
     const seenBays = [];
@@ -608,10 +608,10 @@ defineSuperCase(
       for (const stop of visitOrder) {
         const pos = await moveBrowserToward(page, stop.x, stop.y, 10000);
         if (stop.transit) continue;
-        if (stop.y === frontSouth[0].y + 40 && screenYBefore === null) {
+        if (stop.y === frontSouth[0].y + 52 && screenYBefore === null) {
           screenYBefore = pos.y;
         }
-        if (stop.y === backNorth[0].y + 40) {
+        if (stop.y === backNorth[0].y - 52) {
           screenYAfter = pos.y;
         }
         const h = await waitHint(page, (s) => s.startsWith("X · "), 4000);
@@ -1694,8 +1694,11 @@ defineSuperCase(
     const peerActor = await getActor(target, "chess-ws-2");
     const peer = await joinWorld(target, peerActor, { name: "C2" });
     try {
-      const beforeState = peer.welcome.state.chess.value;
-      const beforeFen = stateToFen(beforeState);
+      const beforeRaw = peer.welcome.state.chess.value;
+      const beforeMode = beforeRaw.mode ?? "chess";
+      const beforeChess = beforeRaw.chess ?? beforeRaw;
+      const beforeFen = stateToFen(beforeChess);
+      const wantMode = beforeMode === "checkers" ? "chess" : "checkers";
       await withActorContext(target, uiActor, async (page) => {
         await waitOnline(page);
         await waitHint(page, "X · Chess", 6000);
@@ -1704,16 +1707,18 @@ defineSuperCase(
         ctx.assert.equal(await page.locator("#title").textContent(), "Chess");
         const count = await page.locator(".br-board [data-coord]").count();
         ctx.assert.equal(count, 64);
-        const firstBefore = await page.locator(".br-board [data-coord]").first().getAttribute("data-coord");
-        await page.locator("[data-flip]").click();
+        const flipBtn = page.locator("[data-flip]");
+        ctx.assert.equal(await flipBtn.getAttribute("aria-pressed"), String(beforeMode === "checkers"));
+        await flipBtn.click();
         const flipMsg = await peer.ws.nextJson((m) => m.type === "edit" && m.key === "chess", 6000);
-        const firstAfter = await page.locator(".br-board [data-coord]").first().getAttribute("data-coord");
-        ctx.assert.notEqual(firstAfter, firstBefore);
-        ctx.assert.equal(flipMsg.value.flipped, !beforeState.flipped);
-        const afterFen = stateToFen(flipMsg.value);
+        ctx.assert.equal(flipMsg.value.mode, wantMode);
+        ctx.assert.equal(await flipBtn.getAttribute("aria-pressed"), String(wantMode === "checkers"));
+        ctx.assert.match((await flipBtn.getAttribute("aria-label")) || "", wantMode === "checkers" ? /to chess/i : /to checkers/i);
+        const afterFen = stateToFen(flipMsg.value.chess);
+        ctx.assert.equal(afterFen, beforeFen);
         ctx.assertOracle("ORA-BACKROOM-PROPS", {
           flipTablePressed: true,
-          flipped: flipMsg.value.flipped !== beforeState.flipped,
+          flipped: flipMsg.value.mode !== beforeMode,
           chessFenBefore: beforeFen,
           chessFenAfter: afterFen,
         });
@@ -1722,12 +1727,12 @@ defineSuperCase(
         await waitHint(page, "X · Chess", 6000);
         await page.keyboard.press("KeyX");
         await page.locator("#panel[open]").waitFor({ state: "visible" });
-        const persistedFirst = await page.locator(".br-board [data-coord]").first().getAttribute("data-coord");
-        ctx.assert.equal(persistedFirst, firstAfter);
+        const persistedPressed = await page.locator("[data-flip]").getAttribute("aria-pressed");
+        ctx.assert.equal(persistedPressed, String(wantMode === "checkers"));
         ctx.assertOracle("ORA-WORLD-AUTH", {
           reconnected: true,
-          restoredState: { firstSquare: persistedFirst },
-          expectedState: { firstSquare: firstAfter },
+          restoredState: { mode: persistedPressed === "true" ? "checkers" : "chess" },
+          expectedState: { mode: wantMode },
         });
       });
     } finally {
@@ -1743,7 +1748,7 @@ defineSuperCase(
     tier: 1,
     milestone: "m4",
     oracle: ["ORA-WORLD-AUTH"],
-    title: "Playwright Chess New game uses 2-step confirmation and keeps flipped orientation",
+    title: "Playwright Chess New game uses 2-step confirmation and preserves flipped dual-table mode",
   },
   async (ctx) => {
     const target = await getTarget();
@@ -1751,24 +1756,31 @@ defineSuperCase(
     const peerActor = await getActor(target, "chess-ws-2");
     const peer = await joinWorld(target, peerActor, { name: "C2" });
     try {
-      const flippedBefore = peer.welcome.state.chess.value.flipped;
+      const beforeRaw = peer.welcome.state.chess.value;
+      const beforeMode = beforeRaw.mode ?? "chess";
       await withActorContext(target, uiActor, async (page) => {
         await waitOnline(page);
         await waitHint(page, "X · Chess", 6000);
         await page.keyboard.press("KeyX");
         await page.locator("#panel[open]").waitFor({ state: "visible" });
+        // Ensure Chess mode is active before confirming Chess board reset (#28268).
+        if (beforeMode === "checkers") {
+          await page.locator("[data-flip]").click();
+          const flippedBack = await peer.ws.nextJson((m) => m.type === "edit" && m.key === "chess", 6000);
+          ctx.assert.equal(flippedBack.value.mode, "chess");
+        }
         const resetBtn = page.locator("[data-reset]");
         ctx.assert.equal(await resetBtn.textContent(), "New game");
         await resetBtn.click();
         ctx.assert.equal(await resetBtn.textContent(), "Reset board?");
         await resetBtn.click();
         const resetMsg = await peer.ws.nextJson((m) => m.type === "edit" && m.key === "chess", 6000);
-        ctx.assert.equal(stateToFen(resetMsg.value), CHESS_START_FEN);
-        ctx.assert.equal(resetMsg.value.flipped, flippedBefore);
+        ctx.assert.equal(resetMsg.value.mode, "chess");
+        ctx.assert.equal(stateToFen(resetMsg.value.chess), CHESS_START_FEN);
         ctx.assertOracle("ORA-WORLD-AUTH", {
           clientStates: [
-            { fen: stateToFen(resetMsg.value), flipped: resetMsg.value.flipped },
-            { fen: CHESS_START_FEN, flipped: flippedBefore },
+            { fen: stateToFen(resetMsg.value.chess), mode: resetMsg.value.mode },
+            { fen: CHESS_START_FEN, mode: "chess" },
           ],
         });
       });
@@ -1795,7 +1807,7 @@ defineSuperCase(
     const target = await getTarget();
     const { actor: a1 } = await walkFreshActorTo(target, "fridge-ws-1", [
       ...WAYPOINTS_ARCADE_TO_POOL,
-      { x: 700, y: 1540 },
+      { x: 446, y: 1710 },
     ]);
     const a2 = await getActor(target, "pool-ws-2");
     const s1 = await joinWorld(target, a1, { name: "F1" });
@@ -1853,7 +1865,7 @@ defineSuperCase(
     const target = await getTarget();
     const { actor: uiActor } = await walkFreshActorTo(target, "fridge-ui", [
       ...WAYPOINTS_ARCADE_TO_POOL,
-      { x: 700, y: 1540 },
+      { x: 446, y: 1710 },
     ]);
     await withActorContext(target, uiActor, async (page) => {
       await waitOnline(page);
@@ -1922,7 +1934,8 @@ defineSuperCase(
     const target = await getTarget();
     const { actor: uiActor } = await walkFreshActorTo(target, "crt-ui", [
       ...WAYPOINTS_ARCADE_TO_POOL,
-      { x: 645, y: 1180 },
+      { x: 440, y: 1000 },
+      { x: 645, y: 1000 },
       { x: 645, y: 880 },
     ]);
     await withActorContext(target, uiActor, async (page) => {

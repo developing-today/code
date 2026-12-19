@@ -703,19 +703,35 @@ defineSuperCase(
     secondActor.id = bobId;
 
     // Walk Bob from Reception (-550,2950) east past closed y=2640 wall -> Arcade (-764,1310) -> Backroom (-10,1310) -> Warehouse (0,0).
-    const waypoints = [
+    const preBreakroom = [
       { x: -550, y: 2950 },
       { x: -550, y: 3200 },
       { x: 920, y: 3200 },
       { x: 920, y: 2240 },
       { x: -764, y: 2240 },
       { x: -764, y: 1310 },
-      { x: -10, y: 1310 },
-      { x: 0, y: 0 },
     ];
-    for (let i = 1; i < waypoints.length; i += 1) {
-      const ack = await stepPoints(bobWs, waypoints[i - 1], waypoints[i], n, { name: "BobLarge", scaleClass: "large" });
+    for (let i = 1; i < preBreakroom.length; i += 1) {
+      const ack = await stepPoints(bobWs, preBreakroom[i - 1], preBreakroom[i], n, { name: "BobLarge", scaleClass: "large" });
       ctx.assert.equal(ack.type, "ack", `Expected ack on leg ${i}, got ${JSON.stringify(ack)}`);
+      n = ack.n;
+    }
+    let postPos = preBreakroom[preBreakroom.length - 1];
+    // stepAutoClose() (atmosphere.mjs:1101) may have closed the breakroom shutter after T4-WT-01 passed through.
+    if (welcome.state?.breakroom?.value === true) {
+      const doorApproach = { x: -110, y: 1310 };
+      const approachAck = await stepPoints(bobWs, postPos, doorApproach, n, { name: "BobLarge", scaleClass: "large" });
+      ctx.assert.equal(approachAck.type, "ack", `Expected ack approaching breakroom door, got ${JSON.stringify(approachAck)}`);
+      n = approachAck.n;
+      postPos = doorApproach;
+      bobWs.sendJson({ type: "edit", key: "breakroom", rev: welcome.state.breakroom.rev ?? 0, value: false });
+      const openAck = await bobWs.nextJson((m) => m.type === "edit" && m.key === "breakroom");
+      ctx.assert.equal(openAck.error, undefined, `Failed to open breakroom shutter: ${openAck.error}`);
+    }
+    const postBreakroom = [postPos, { x: -10, y: 1310 }, { x: 0, y: 0 }];
+    for (let i = 1; i < postBreakroom.length; i += 1) {
+      const ack = await stepPoints(bobWs, postBreakroom[i - 1], postBreakroom[i], n, { name: "BobLarge", scaleClass: "large" });
+      ctx.assert.equal(ack.type, "ack", `Expected ack on post-door leg ${i}, got ${JSON.stringify(ack)}`);
       n = ack.n;
     }
 

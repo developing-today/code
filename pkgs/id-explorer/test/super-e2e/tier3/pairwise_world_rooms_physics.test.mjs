@@ -1317,7 +1317,7 @@ defineSuperCase(
     const target = await getTarget();
     const alice = await signInLaunchpad(target);
     const aWs = await connectWorld(target, alice, { name: "DJ" });
-    const toJuke = [{ x: -550, y: 3200 }, { x: 1040, y: 3200 }, { x: 1040, y: 4080 }, { x: -1020, y: 3950 }];
+    const toJuke = [{ x: -550, y: 3200 }, { x: 1040, y: 3200 }, { x: 1040, y: 4180 }, { x: -1020, y: 4180 }, { x: -1020, y: 3950 }];
     await walkWaypoints(aWs, toJuke);
     try {
       const curRev = aWs.welcome.state.music?.rev ?? 0;
@@ -1501,7 +1501,7 @@ defineSuperCase(
     const offWs = await connectWorld(target, owner, { name: "DecorOff" });
     const placeWs = await connectWorld(target, owner, { place: ownerId, name: "DecorPlace" });
     try {
-      const toBooth0 = [{ x: -550, y: 3200 }, { x: 1040, y: 3200 }, { x: 1040, y: 4480 }, { x: -740, y: 4480 }];
+      const toBooth0 = [{ x: -550, y: 3200 }, { x: 1040, y: 3200 }, { x: 1040, y: 4180 }, { x: -740, y: 4180 }, { x: -740, y: 4480 }];
       await Promise.all([
         walkWaypoints(offWs, toBooth0),
         walkWaypoints(placeWs, toBooth0),
