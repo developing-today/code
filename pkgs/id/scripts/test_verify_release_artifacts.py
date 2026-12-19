@@ -177,5 +177,15 @@ class VerifyReleaseArtifactsTest(unittest.TestCase):
         self.assertIn("artifact digest mismatch: helper", result.stderr)
 
 
+
+    def test_abbreviated_receipt_flag_is_rejected(self):
+        # Operator script argument contract (#3352): allow_abbrev=False rejects
+        # partial flag prefixes such as --rec with exit code 2 and empty stdout.
+        result = self.call("--rec")
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("unrecognized arguments: --rec", result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
