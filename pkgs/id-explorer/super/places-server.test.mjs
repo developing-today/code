@@ -1668,3 +1668,315 @@ test('R7 pending-transfer isolation, 404-gap block, finalize_rollback retry/reco
   assert.equal(throwWs.reason,'place_rollback')
   assert.match(throwWs.packets.at(-1).error,/rolled back/)
 })
+
+test('R8 durable pending_transfer_commit alarm retry, finalize_rollback lost-response 404 retry & cleared-guard _verifyRegistered TOCTOU oracle',async t=>{
+  const sqlite=await import('node:sqlite').catch(()=>null)
+  if(!sqlite)return t.skip('Requires built-in SQLite')
+  const {routePlace}=await import('./places-server.mjs')
+  const {spawn}=await import('./floor.mjs')
+
+  const dos=new Map()
+  const hooks={commitHook:null,importHook:null,finalizeHook:null,checkOnlyHook:null}
+  let commitCalls=0,finalizeCalls=0,lastToken=null,checkOnlyCalls=0
+  const clock={now:1800000000000}
+  t.mock.method(Date,'now',()=>clock.now)
+  const env={SUPER_WORLD:{
+    idFromName:key=>key,
+    get:key=>({async fetch(req){
+      const url=new URL(req.url)
+      if(key==='places-v1'&&url.pathname==='/transfer'){
+        lastToken=req.headers.get('X-Super-Transfer-Token')
+      }
+      if(key==='places-v1'&&url.pathname==='/transfer/commit'){
+        commitCalls++
+        if(hooks.commitHook){
+          const override=await hooks.commitHook(req,commitCalls)
+          if(override)return override
+        }
+      }
+      if(key==='places-v1'&&url.pathname==='/registered'&&req.headers.get('X-Super-Check-Only')==='1'){
+        checkOnlyCalls++
+        if(hooks.checkOnlyHook){
+          const override=await hooks.checkOnlyHook(req,checkOnlyCalls)
+          if(override)return override
+        }
+      }
+      if(key.startsWith('place-v1:')&&url.pathname==='/place/import'&&hooks.importHook){
+        const override=await hooks.importHook(key,req)
+        if(override)return override
+      }
+      if(key.startsWith('place-v1:')&&url.pathname==='/place/import/finalize_rollback'){
+        finalizeCalls++
+        if(hooks.finalizeHook){
+          const override=await hooks.finalizeHook(key,req,finalizeCalls)
+          if(override)return override
+        }
+      }
+      if(key.startsWith('place-v1:')&&req.method==='GET'){
+        return {status:101,place:req.headers.get('X-Super-Place')}
+      }
+      return getDO(key).world.fetch(req)
+    }}),
+  }}
+  function getDO(key){
+    if(dos.has(key))return dos.get(key)
+    const db=new sqlite.DatabaseSync(':memory:')
+    t.after(()=>db.close())
+    const sql={exec:(q,...args)=>db.prepare(q).all(...args)}
+    const sockets=[]
+    const alarms=[]
+    let sp=0
+    const storage={sql,setAlarm:async ts=>{alarms.push(ts)},getAlarm:async()=>alarms.at(-1)??null,transactionSync(fn){
+      const tag='sp_'+(++sp)
+      db.exec('SAVEPOINT '+tag)
+      try{const r=fn();db.exec('RELEASE '+tag);return r}
+      catch(e){db.exec('ROLLBACK TO '+tag+'; RELEASE '+tag);throw e}
+    }}
+    const ctx={storage,getWebSockets:()=>sockets.filter(s=>s.readyState===1)}
+    const world=new SuperWorld(ctx,env)
+    const entry={world,sql,db,sockets,alarms,storage}
+    dos.set(key,entry)
+    return entry
+  }
+  function openRawWS(doKey,user,place=null){
+    const d=getDO(doKey)
+    let data={user,at:clock.now,tokens:35,...(place?{place}:{})}
+    const ws={readyState:1,packets:[],code:null,reason:null,
+      close(code,reason){ws.code=code;ws.reason=reason;ws.readyState=3},
+      send:raw=>ws.packets.push(JSON.parse(raw)),
+      serializeAttachment:a=>{data=structuredClone(a)},
+      deserializeAttachment:()=>structuredClone(data)}
+    d.sockets.push(ws)
+    return ws
+  }
+  let seq=0
+  async function connectWS(doKey,user,place=null,extra={}){
+    const ws=openRawWS(doKey,user,place)
+    clock.now+=50
+    await getDO(doKey).world.webSocketMessage(ws,JSON.stringify({
+      type:'hi',key:'a'.repeat(36),name:'User',expected:user,...(place?{place}:{}),...extra,
+    }))
+    return ws
+  }
+  const send=async(doKey,ws,m,dt=1000)=>{clock.now+=dt;await getDO(doKey).world.webSocketMessage(ws,JSON.stringify(m));return ws.packets.at(-1)}
+  const hubReq=(path,place,actor,extra={})=>getDO('places-v1').world.fetch(new Request('https://super.internal'+path,{
+    method:'POST',headers:{'X-Super-Place':place,'X-Super-Actor':actor,...extra},
+  }))
+
+  const dir=getDO('places-v1')
+  const ownerDo=getDO('place-v1:'+owner)
+  const destDo=getDO('place-v1:'+other)
+  assert.equal((await hubReq('/registered',owner,owner)).status,204)
+  const seedWs=await connectWS('place-v1:'+owner,owner,owner)
+  await send('place-v1:'+owner,seedWs,{type:'place',request:++seq,op:'configure',rev:0,name:'Vault',public:true,allow:[],block:[]})
+  const baseOwnerPolicy=ownerDo.sql.exec('SELECT policy FROM place_settings WHERE id=1')[0].policy
+  const resetCluster=()=>{
+    hooks.commitHook=null
+    hooks.importHook=null
+    hooks.finalizeHook=null
+    hooks.checkOnlyHook=null
+    commitCalls=0
+    finalizeCalls=0
+    checkOnlyCalls=0
+    lastToken=null
+    ownerDo.sockets.length=0
+    ownerDo.alarms.length=0
+    destDo.sockets.length=0
+    destDo.alarms.length=0
+    dir.sql.exec('DELETE FROM places WHERE owner!=?',owner)
+    dir.sql.exec("UPDATE places SET status='active',transferred_to=NULL,transfer_token=NULL,rev=0 WHERE owner=?",owner)
+    ownerDo.sql.exec('INSERT OR REPLACE INTO place_settings VALUES(1,?)',baseOwnerPolicy)
+    ownerDo.sql.exec('CREATE TABLE IF NOT EXISTS pending_transfer_commit(id INTEGER PRIMARY KEY CHECK(id=1), from_owner TEXT NOT NULL, to_owner TEXT NOT NULL, token TEXT NOT NULL, at INTEGER NOT NULL)')
+    ownerDo.sql.exec('DELETE FROM pending_transfer_commit')
+    destDo.sql.exec('CREATE TABLE IF NOT EXISTS place_settings(id INTEGER PRIMARY KEY CHECK(id=1), policy TEXT NOT NULL)')
+    destDo.sql.exec('DELETE FROM place_settings')
+    destDo.sql.exec('CREATE TABLE IF NOT EXISTS place_rollback_guard(id INTEGER PRIMARY KEY CHECK(id=1), token TEXT NOT NULL, at INTEGER NOT NULL)')
+    destDo.sql.exec('DELETE FROM place_rollback_guard')
+    destDo.sql.exec('DELETE FROM events')
+    destDo.sql.exec('DELETE FROM anchors')
+  }
+
+  // 1. Happy-path transfer clears pending_transfer_commit with 0 stray alarms and no pendingCommit flag
+  resetCluster()
+  const happyAlice=await connectWS('place-v1:'+owner,owner,owner)
+  const happyReply=await send('place-v1:'+owner,happyAlice,{type:'place',request:++seq,op:'transfer',rev:1,nextOwner:other})
+  assert.equal(happyReply.transferredTo,other)
+  assert.equal(happyReply.pendingCommit,undefined)
+  assert.equal(commitCalls,1)
+  assert.equal(ownerDo.sql.exec('SELECT count(*) n FROM pending_transfer_commit')[0].n,0)
+  assert.equal(ownerDo.alarms.length,0)
+  assert.equal(dir.sql.exec('SELECT transfer_token FROM places WHERE owner=?',other)[0].transfer_token,null)
+
+  // 2. P2o_COMMIT_FAIL_LOCKOUT / R7-COMMIT-FAIL-PERMANENT-LOCKOUT: 500x2, throwx2, forged 200x2
+  for(const [label,makeRes] of [
+    ['500x2',()=>new Response('down',{status:500})],
+    ['throwx2',()=>{throw Error('hub down')}],
+    ['forged 200x2',()=>Response.json({status:'ok',from:owner,to:other},{status:200})],
+  ]){
+    resetCluster()
+    const aliceWs=await connectWS('place-v1:'+owner,owner,owner)
+    hooks.commitHook=async()=>makeRes()
+    const res=await send('place-v1:'+owner,aliceWs,{type:'place',request:++seq,op:'transfer',rev:1,nextOwner:other})
+    assert.equal(res.transferredTo,other,label)
+    assert.equal(res.pendingCommit,true,label)
+    assert.equal(commitCalls,2,label)
+    const pendingRows=ownerDo.sql.exec('SELECT from_owner,to_owner,token FROM pending_transfer_commit')
+    assert.equal(pendingRows.length,1,label)
+    assert.equal(pendingRows[0].from_owner,owner,label)
+    assert.equal(pendingRows[0].to_owner,other,label)
+    assert.equal(pendingRows[0].token,lastToken,label)
+    assert.equal(ownerDo.alarms.length,1,label)
+    assert.equal(ownerDo.alarms[0],clock.now+1000,label)
+    // Bob stays locked out until alarm() completes /transfer/commit
+    assert.equal((await hubReq('/registered',other,other)).status,409,label)
+    assert.equal((await routePlace(new URL(origin+'/api/super/world?place='+other),env.SUPER_WORLD,new Headers({'X-Super-Actor':other}),ids[3])).status,403,label)
+    // Recover hub and fire alarm() with 0 open sockets
+    hooks.commitHook=null
+    ownerDo.sockets.length=0
+    ownerDo.alarms.length=0
+    await ownerDo.world.alarm()
+    assert.equal(commitCalls,3,label)
+    assert.equal(ownerDo.sql.exec('SELECT count(*) n FROM pending_transfer_commit')[0].n,0,label)
+    assert.equal(ownerDo.alarms.length,0,`${label} schedules no stray alarm after clearing pending commit`)
+    assert.equal(dir.sql.exec('SELECT transfer_token FROM places WHERE owner=?',owner)[0].transfer_token,null,label)
+    assert.equal(dir.sql.exec('SELECT transfer_token FROM places WHERE owner=?',other)[0].transfer_token,null,label)
+    // Bob immediately passes routePlace (101) and receives welcome
+    assert.equal((await routePlace(new URL(origin+'/api/super/world?place='+other),env.SUPER_WORLD,new Headers({'X-Super-Actor':other}),ids[3])).status,101,label)
+    const bobWs=await connectWS('place-v1:'+other,other,other)
+    assert.equal(bobWs.packets[0].type,'welcome',label)
+  }
+
+  // Mock ctx.storage without setAlarm does not throw on commit failure
+  resetCluster()
+  const origSetAlarm=ownerDo.storage.setAlarm
+  delete ownerDo.storage.setAlarm
+  try{
+    const aliceNoAlarm=await connectWS('place-v1:'+owner,owner,owner)
+    hooks.commitHook=async()=>new Response('down',{status:500})
+    const noAlarmRes=await send('place-v1:'+owner,aliceNoAlarm,{type:'place',request:++seq,op:'transfer',rev:1,nextOwner:other})
+    assert.equal(noAlarmRes.pendingCommit,true)
+    assert.equal(ownerDo.sql.exec('SELECT count(*) n FROM pending_transfer_commit')[0].n,1)
+  }finally{
+    ownerDo.storage.setAlarm=origSetAlarm
+  }
+
+  // 3. P2p_FINALIZE_LOST_RESPONSE: attempt 1 deletes guard and drops response -> attempt 2 receives 404 {status:'absent',owner}
+  resetCluster()
+  const aliceFinOk=await connectWS('place-v1:'+owner,owner,owner)
+  hooks.importHook=async(key,req)=>{
+    await getDO(key).world.fetch(req)
+    throw Error('import response lost after commit')
+  }
+  hooks.finalizeHook=async(key,req,n)=>{
+    if(n===1){
+      const res=await getDO(key).world.fetch(req)
+      assert.equal(res.status,200)
+      throw Error('finalize response dropped after delete')
+    }
+    return null
+  }
+  const lostFinRes=await send('place-v1:'+owner,aliceFinOk,{type:'place',request:++seq,op:'transfer',rev:1,nextOwner:other})
+  assert.equal(lostFinRes.error,'Transfer failed while migrating room.')
+  assert.equal(finalizeCalls,2)
+  assert.equal(destDo.sql.exec('SELECT count(*) n FROM place_rollback_guard')[0].n,0)
+
+  // Attempt 1 returns 404 {status:'absent',owner} -> rejected on attempt 0 (still retries attempt 2)
+  resetCluster()
+  const aliceFin404First=await connectWS('place-v1:'+owner,owner,owner)
+  hooks.importHook=async(key,req)=>{
+    await getDO(key).world.fetch(req)
+    throw Error('import response lost')
+  }
+  hooks.finalizeHook=async(_key,_req,n)=>n===1
+    ?Response.json({status:'absent',owner:other},{status:404})
+    :new Response('still down',{status:500})
+  const first404Fail=await send('place-v1:'+owner,aliceFin404First,{type:'place',request:++seq,op:'transfer',rev:1,nextOwner:other})
+  assert.equal(first404Fail.error,'Transfer rollback incomplete: reconciliation needed.')
+  assert.equal(finalizeCalls,2)
+
+  // Forged plain-text 404 and forged 200 on attempt 2 STILL return reconciliation error
+  for(const [label,makeAttempt2] of [
+    ['plain-text 404',()=>new Response('not found',{status:404})],
+    ['wrong-owner 404',()=>Response.json({status:'absent',owner:visitor},{status:404})],
+    ['forged 200',()=>Response.json({status:'ok',owner:other},{status:200})],
+  ]){
+    resetCluster()
+    const aliceForged=await connectWS('place-v1:'+owner,owner,owner)
+    hooks.importHook=async(key,req)=>{
+      await getDO(key).world.fetch(req)
+      throw Error('import response lost')
+    }
+    hooks.finalizeHook=async(key,req,n)=>{
+      if(n===1){
+        await getDO(key).world.fetch(req)
+        throw Error('finalize response dropped')
+      }
+      return makeAttempt2()
+    }
+    const forgedFinRes=await send('place-v1:'+owner,aliceForged,{type:'place',request:++seq,op:'transfer',rev:1,nextOwner:other})
+    assert.equal(forgedFinRes.error,'Transfer rollback incomplete: reconciliation needed.',label)
+    assert.equal(finalizeCalls,2,label)
+  }
+
+  // 4. R7-CLEARED-GUARD-HI-TOCTOU & R7-CLEARED-GUARD-ADMIN-SPLIT-BRAIN
+  // Bob is independently registered (rev=0, transfer_token=null) with a stale guard; during
+  // _tryClearStaleRollbackGuard's check-only await, a concurrent transfer bob->charlie starts.
+  const staleToken='44444444-4444-4444-8444-444444444444'
+  const raceToken='55555555-5555-4555-8555-555555555555'
+  for(const mode of ['hi','admin']){
+    resetCluster()
+    assert.equal((await hubReq('/registered',other,other)).status,204)
+    destDo.sql.exec('INSERT OR REPLACE INTO place_rollback_guard(id,token,at) VALUES(1,?,?)',staleToken,clock.now)
+    hooks.checkOnlyHook=async(req,n)=>{
+      if(n===1){
+        const res=await dir.world.fetch(req)
+        assert.equal(res.status,204)
+        assert.equal(res.headers.get('X-Super-Independent'),'1')
+        // Start bob -> visitor transfer after check-only returned X-Super-Independent:1
+        const xfer=await hubReq('/transfer',other,other,{'X-Super-Target':visitor,'X-Super-Transfer-Token':raceToken})
+        assert.equal(xfer.status,200)
+        return res
+      }
+      return null
+    }
+    if(mode==='hi'){
+      const racedBob=await connectWS('place-v1:'+other,other,other,{reasons:1})
+      assert.equal(checkOnlyCalls,2)
+      assert.equal(racedBob.code,4004)
+      assert.equal(racedBob.reason,'place_rollback')
+      assert.equal(racedBob.packets[0].reason,'place_rollback')
+    }else{
+      const racedBob=openRawWS('place-v1:'+other,other,other)
+      racedBob.serializeAttachment({user:other,place:other,at:clock.now,tokens:35,player:{id:other,x:spawn.x,y:spawn.y,name:'Bob'}})
+      await send('place-v1:'+other,racedBob,{type:'place',request:++seq,op:'configure',rev:0,name:'Split Brain',public:true,allow:[],block:[]})
+      assert.equal(checkOnlyCalls,2)
+      assert.equal(racedBob.code,4004)
+      assert.equal(racedBob.reason,'place_rollback')
+      assert.match(racedBob.packets.at(-1).error,/rolled back/)
+    }
+    assert.equal(destDo.sql.exec('SELECT count(*) n FROM place_rollback_guard')[0].n,0,mode)
+    assert.equal(destDo.sql.exec('SELECT count(*) n FROM place_settings')[0].n,0,mode)
+  }
+
+  // 5. R7-HI-POSTGUARD-NULL-TYPEERROR: null attachment after _tryClearStaleRollbackGuard and _verifyRegistered
+  for(const stage of ['postGuard','postReg']){
+    resetCluster()
+    assert.equal((await hubReq('/registered',other,other)).status,204)
+    if(stage==='postGuard'){
+      destDo.sql.exec('INSERT OR REPLACE INTO place_rollback_guard(id,token,at) VALUES(1,?,?)',staleToken,clock.now)
+    }
+    let reads=0
+    let data={user:other,place:other,at:clock.now,tokens:35}
+    const nullAfterAwaitWs={readyState:1,packets:[],code:null,reason:null,
+      close(code,reason){this.code=code;this.reason=reason;this.readyState=3},
+      send(raw){this.packets.push(JSON.parse(raw))},
+      serializeAttachment(a){data=structuredClone(a)},
+      deserializeAttachment(){reads++;return reads>=3?null:structuredClone(data)}}
+    destDo.sockets.push(nullAfterAwaitWs)
+    await destDo.world.webSocketMessage(nullAfterAwaitWs,JSON.stringify({
+      type:'hi',key:'a'.repeat(36),name:'Bob',expected:other,place:other,reasons:1,
+    }))
+    assert.equal(destDo.sql.exec('SELECT count(*) n FROM place_settings')[0].n,0,stage)
+    assert.equal(nullAfterAwaitWs.packets.length,0,stage)
+  }
+})
