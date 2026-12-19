@@ -10,7 +10,7 @@ function pad(settings={}){
     items[id]={
       dataset:{},classes,captures,firstElementChild:{style:{}},lastElementChild:{},
       setAttribute(k,v){this[k]=v},
-      classList:{remove:k=>classes.delete(k),toggle:(k,v)=>v?classes.add(k):classes.delete(k)},
+      classList:{add:k=>classes.add(k),remove:k=>classes.delete(k),toggle:(k,v)=>v?classes.add(k):classes.delete(k)},
       getBoundingClientRect:()=>({left:x,top:y,right:x+100,bottom:y+100,width:100,height:100}),
       hasPointerCapture:n=>captures.has(n),setPointerCapture:n=>captures.add(n),
       releasePointerCapture:n=>captures.delete(n),

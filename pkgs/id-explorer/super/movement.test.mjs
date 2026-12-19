@@ -71,11 +71,14 @@ test('Impact oracle • early and late attempts fall on the near side, remain gr
     assert.equal(p.jump,0)
     assert.equal(p.moving,false)
     const y=p.y
+    // Keep the chair within reach for both attempts. Otherwise the range check
+    // alone would prevent sitting during the fall.
+    const nearby={...chair,x:p.x+44,y:p.y}
     step(71,run)
     assert.equal(p.y,y)
     assert.equal(p.emote,'fall')
     player.jump(true)
-    player.sit(chair)
+    player.sit(nearby)
     assert.equal(player.seat(),null)
     assert.deepEqual(sounds,['jump','click'])
     step(2,run)
@@ -83,7 +86,9 @@ test('Impact oracle • early and late attempts fall on the near side, remain gr
     assert.equal(p.jump,0)
     assert.ok(p.y<=rail.y-15)
     player.sit(chair)
-    assert.equal(player.seat(),chair)
+    assert.equal(player.seat(),null,'a distant seat is still out of reach')
+    player.sit(nearby)
+    assert.equal(player.seat(),nearby)
     player.stand()
     player.jump(false)
     step()
