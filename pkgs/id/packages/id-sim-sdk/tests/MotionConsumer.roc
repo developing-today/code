@@ -137,15 +137,15 @@ expect {
     }
 }
 
-replay_budget_precedes_frame_validation = || {
+replay_budget_precedes_frame_validation = |controls_per_frame, exact_budget| {
     entity = fresh_body_id(motion_world())
     row = { handle: entity.handle, acceleration: motion_vec(0, 0) }
-    invalid = { controls: List.repeat(row, 4096), duration: Fixed.from_raw(-1) }
+    invalid = { controls: List.repeat(row, controls_per_frame), duration: Fixed.from_raw(-1) }
     extra = { controls: [row], duration: Fixed.from_raw(0) }
     frames = [invalid, invalid, invalid, invalid]
     match (
-        MotionBatch.replay(entity.world, frames, 5, 16384),
-        MotionBatch.replay(entity.world, [invalid, invalid, invalid, invalid, extra], 5, 16385),
+        MotionBatch.replay(entity.world, frames, 5, exact_budget),
+        MotionBatch.replay(entity.world, [invalid, invalid, invalid, invalid, extra], 5, exact_budget + 1),
     ) {
         (Err(MotionBatch.ReplayFailure.InvalidFrame(details)), Err(MotionBatch.ReplayFailure.OverBudget)) =>
             match details.reason {
@@ -156,4 +156,4 @@ replay_budget_precedes_frame_validation = || {
     }
 }
 
-expect replay_budget_precedes_frame_validation()
+expect replay_budget_precedes_frame_validation(4096, 16384)
