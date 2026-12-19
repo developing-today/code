@@ -1,0 +1,13 @@
+# ID circuits
+
+`Divider.unloaded(input_mv, upper_r, lower_r)` calculates the ideal unloaded
+output across the lower resistor. The two positive resistances must use
+the same unit; supply is in millivolts. The result is a reduced fraction
+`{ numerator, denominator }` in millivolts. For example, 9,000 mV across
+two equal resistors gives `4500/1` mV; 1,000 mV across a 2:1 divider gives
+`1000/3` mV, without rounding.
+
+The helper checks the resistance sum and reduces before multiplying; if
+the result still cannot fit in the integer representation, it returns
+`Overflow`. It does not model loads, tolerance, temperature, ratings,
+or safe installation. Existing calculator code is unchanged.
