@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
-import {SuperWorld,rallyTurn,superRequest,validateTrace,destination,allowedEdit,obstacleMap,controls} from './world.mjs'
-import {spawn} from './floor.mjs'
+import {SuperWorld,rallyTurn,superRequest,validateTrace,destination,allowedEdit,obstacleMap,occluderMap,controls,safe} from './world.mjs'
+import {floor,spawn} from './floor.mjs'
 
 test('origin and upgrade oracle • no cross-site or HTTP admission',async()=>{
   const url='https://hotel.example/api/super/world'
@@ -71,13 +71,13 @@ test('control oracle • shutters require reach and pitch gates cannot close on 
 test('interaction oracle • each shared prop requires proximity on the correct side of walls',()=>{
   const controlsHere=controls((k,f)=>f)
   for(const [key,x,y] of [
-    ['cards',-1030,3118],['cards',-865,4530],['fridge',704,1540],
+    ['cards',-1030,3118],['cards',-865,4530],['fridge',446,1715],
     ['pool',407,1310],['chess',550,1700],['music',-1010,3950],['tune',-1100,1980],
   ]) {
     assert.ok(controlsHere.interaction(key,spawn,{}).error,key)
     assert.equal(controlsHere.interaction(key,{x,y},{}).error,undefined,key)
   }
-  assert.ok(controlsHere.interaction('fridge',{x:885,y:1540},{}).error)
+  assert.ok(controlsHere.interaction('fridge',{x:446,y:1870},{}).error)
   assert.ok(controlsHere.interaction('music',{x:-1100,y:1980},1).error)
   assert.ok(allowedEdit('crt',{key:'a'},0,0,[]))
 })
@@ -905,11 +905,11 @@ test('S3.20 fixtureMeta, F1 reception_greeter, F5 revoked badge & #27723 non-fin
   await world.webSocketMessage(wh,JSON.stringify({type:'subscribe',rooms:['Warehouse']}))
   const whBefore=wh.packets.length,farBefore=far.packets.length
   // Place a in Atrium to edit tune, then Bar for booth0/cards
-  sql.exec('UPDATE anchors SET x=-1200,y=1910 WHERE id=?',u1)
+  sql.exec('UPDATE anchors SET x=-1100,y=1980 WHERE id=?',u1)
   const a2=mk(u1);await world.webSocketMessage(a2,JSON.stringify({type:'hi',key:'a'.repeat(36),batch:1}))
   await world.webSocketMessage(a2,JSON.stringify({type:'edit',key:'tune',rev:0,value:'1...............'}))
   assert.equal(world.state.tune?.value,'1...............')
-  sql.exec('UPDATE anchors SET x=792,y=1600 WHERE id=?',u1)
+  sql.exec('UPDATE anchors SET x=446,y=1715 WHERE id=?',u1)
   const a3=mk(u1);await world.webSocketMessage(a3,JSON.stringify({type:'hi',key:'a'.repeat(36),batch:1}))
   await world.webSocketMessage(a3,JSON.stringify({type:'edit',key:'fridge',rev:0,value:{open:true}}))
   assert.equal(world.state.fridge?.value?.open,true)
@@ -1043,7 +1043,7 @@ test('R3 mixed batch:1+batch:0, arcadeLineup/music/arcade AOI & revoked chat bad
   }
   const u1='u-'+'1'.repeat(32),u2='u-'+'2'.repeat(32),u3='u-'+'3'.repeat(32),u4='u-'+'4'.repeat(32),u5='u-'+'5'.repeat(32)
   const actor=mk2(u1),wh=mk2(u2),bar=mk2(u3),br=mk2(u4),arc=mk2(u5)
-  sql2.exec('INSERT INTO anchors VALUES(?,?,?,?,?)',u1,-304,1880,0,clock)
+  sql2.exec('INSERT INTO anchors VALUES(?,?,?,?,?)',u1,-304,1905,0,clock)
   await world2.webSocketMessage(actor,JSON.stringify({type:'hi',key:'a'.repeat(36),batch:1}))
   await world2.webSocketMessage(wh,JSON.stringify({type:'hi',key:'b'.repeat(36),batch:1,interest:{rooms:['Warehouse']}}))
   await world2.webSocketMessage(bar,JSON.stringify({type:'hi',key:'c'.repeat(36),batch:1,interest:{rooms:['Bar']}}))
@@ -1240,5 +1240,173 @@ test('Wave 2 world hardening oracle (#27962) • openRegistration isActiveGuest,
   await world.webSocketMessage(ws1,JSON.stringify({type:'withdraw-score'}))
   assert.equal(world.state.rallyScores.rev,4)
   await playOneRound(ws1,2,4,5)
+})
+
+test('XSS neutralization oracle (#28235) • safe() and WS chat drop pure XSS, strip nested/encoded payloads, and preserve normal text',async t=>{
+  // Oracle: decoded/stripped chat strings never contain raw angle brackets, script/style tags,
+  // HTML-encoded tag remnants, inline event handler attributes, or dangerous URI schemes.
+  const dropVectors=[
+    '<script>alert(1)</script>',
+    '<SCRIPT SRC=//evil.example/x.js></SCRIPT>',
+    '<style>body{display:none}</style>',
+    '<script>alert(1)',
+    '<img src=x onerror=alert(1)>',
+    '<svg/onload=alert(1)>',
+    '<scr<script></script>ipt>alert(1)</scr<script></script>ipt>',
+    '<scr<script>ipt>alert(1)</scr</script>ipt>',
+    '&lt;script&gt;alert(1)&lt;/script&gt;',
+    '&#60;img src=x onerror=alert(1)&#62;',
+    '&#x3c;svg onload=alert(1)&#x3e;',
+    '&amp;lt;script&amp;gt;alert(1)&amp;lt;/script&amp;gt;',
+    (() => { let p = '<script>alert(1)</script>'; for (let i = 0; i < 7; i++) p = p.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;'); return p })(),
+    '<img src="x" onerror="alert(1)"',
+    'javascript:',
+    'vbscript:',
+    'data:text/html',
+    '&#x202e;',
+  ]
+  for(const payload of dropVectors){
+    assert.equal(safe(payload,240),'','expected empty drop for '+payload)
+  }
+  const mixedVectors=[
+    ['hi <script>alert(1)</script> world', s=>!s.includes('<')&&!s.includes('>')&&!s.includes('script')&&!s.includes('alert')],
+    ['click javascript:alert(1)', s=>!/javascript\s*:/i.test(s)],
+    ['run vbscript:msgbox(1)', s=>!/vbscript\s*:/i.test(s)],
+    ['java\tscript:alert(1)', s=>!/javascript\s*:/i.test(s)],
+    ['j&#x09;avascript&colon;alert(1)', s=>!/javascript\s*:/i.test(s)],
+    ['data:text/html,<script>alert(1)</script>', s=>!/data\s*:\s*text\/html/i.test(s)&&!s.includes('script')],
+    ['note onerror=alert(1)', s=>!/\bonerror\s*=/i.test(s)],
+    ['x <img src="1>2" onerror=alert(1)> y', s=>!s.includes('<')&&!s.includes('>')&&!/\bonerror\s*=/i.test(s)],
+    ['&#x202e;safe &#x26;#60;script&#x26;#62;bad&#x26;#60;/script&#x26;#62;', s=>s==='safe'],
+  ]
+  for(const [payload,check] of mixedVectors){
+    const cleaned=safe(payload,240)
+    assert.ok(check(cleaned),'unexpected sanitized output for '+payload+': '+JSON.stringify(cleaned))
+  }
+  // Normal text, punctuation, emoji, JSON, and portrait codes survive intact.
+  assert.equal(safe('hello',240),'hello')
+  assert.equal(safe('  hello\u202e there  ',240),'hello there')
+  assert.equal(safe("Meet me at Jack's bar — 5:30! (a & b)",240),"Meet me at Jack's bar — 5:30! (a & b)")
+  assert.equal(safe('♥',32),'♥')
+  assert.equal(safe(JSON.stringify([1,2,3]),200),'[1,2,3]')
+  assert.equal(safe('p2:abc/def=123',192),'p2:abc/def=123')
+  assert.equal(safe('<script>alert(1)</script>',32),'')
+
+  // Real SuperWorld WS chat drops pure XSS and never broadcasts/records it.
+  const {DatabaseSync}=await import('node:sqlite')
+  const db=new DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  let clock=1800000000000
+  t.mock.method(Date,'now',()=>clock)
+  const sql={exec:(q,...args)=>db.prepare(q).all(...args)}
+  const sockets=[]
+  const ctx={getWebSockets:()=>sockets.filter(s=>s.readyState===1),storage:{sql,transactionSync:fn=>fn(),setAlarm:async()=>{}}}
+  const world=new SuperWorld(ctx)
+  const mkWs=(user)=>{
+    let att={user,tokens:35,at:clock}
+    const ws={readyState:1,packets:[],close:()=>{ws.readyState=3},send:raw=>ws.packets.push(JSON.parse(raw)),
+      serializeAttachment:v=>att=structuredClone(v),deserializeAttachment:()=>structuredClone(att)}
+    sockets.push(ws)
+    return ws
+  }
+  const alice=mkWs('u-'+'1'.repeat(32)),bob=mkWs('u-'+'2'.repeat(32))
+  await world.webSocketMessage(alice,JSON.stringify({type:'hi',key:'1'.repeat(36),name:'<script>x</script>'}))
+  await world.webSocketMessage(bob,JSON.stringify({type:'hi',key:'2'.repeat(36),name:'Bob'}))
+  assert.equal(alice.packets[0].player.name,'Visitor')
+  const beforeBob=bob.packets.length
+  const beforeEvents=sql.exec("SELECT count(*) AS n FROM events WHERE kind='chat'")[0].n
+  for(const payload of dropVectors){
+    clock+=1000
+    await world.webSocketMessage(alice,JSON.stringify({type:'chat',text:payload}))
+  }
+  assert.equal(bob.packets.slice(beforeBob).filter(m=>m.type==='chat').length,0)
+  assert.equal(sql.exec("SELECT count(*) AS n FROM events WHERE kind='chat'")[0].n,beforeEvents)
+  // Valid plain chat still broadcasts intact.
+  clock+=1000
+  await world.webSocketMessage(alice,JSON.stringify({type:'chat',text:"Jack's bar — 5:30! (a & b)"}))
+  const seen=bob.packets.find(m=>m.type==='chat')
+  assert.equal(seen?.text,"Jack's bar — 5:30! (a & b)")
+})
+
+test('solid furniture obstacleMap & occluderMap oracle (#28236) • WS pose rejects solid props, allows chairs/open floor, reachable() reaches props',async t=>{
+  // Oracle: obstacleMap blocks every non-jumpable solid fixture kind from floor.mjs while excluding chair/rail/gate/net;
+  // occluderMap blocks only wall/shutter/locked so controls.reachable() continues to reach clickable solid props.
+  const objects=floor({read:(_,d)=>d,catalog:[]}).objects
+  const blocked=obstacleMap((_,d)=>d,objects)
+  const occluded=occluderMap((_,d)=>d,objects)
+  const solidTargets=[
+    ['desk',-550,2840],
+    ['cards',-1130,3120],
+    ['pool',538,1310],
+    ['fridge',446,1788],
+    ['sink',552,1796],
+    ['crt',730,870],
+    ['bar',-100,4000],
+    ['shelf',726,1796],
+    ['cabinet',objects.find(o=>o.kind==='cabinet').x,objects.find(o=>o.kind==='cabinet').y],
+  ]
+  for(const [kind,x,y] of solidTargets){
+    assert.equal(blocked({x,y}),true,kind+' footprint must be blocked in obstacleMap')
+    assert.equal(occluded({x,y}),false,kind+' footprint must not occlude line-of-sight')
+  }
+  const chair=objects.find(o=>o.kind==='chair')
+  const rail=objects.find(o=>o.kind==='rail'&&o.solid)
+  const gate=objects.find(o=>o.kind==='gate'&&o.solid)
+  const net=objects.find(o=>o.kind==='net')
+  for(const [kind,o] of [['chair',chair],['rail',rail],['gate',gate],['net',net]]){
+    assert.equal(blocked({x:o.x,y:o.y}),false,kind+' must remain excluded from obstacleMap')
+  }
+  // controls.reachable() still reaches clickable solid props from adjacent open floor.
+  const ctl=controls((_,d)=>d)
+  for(const [kind,dx,dy] of [
+    ['shop',0,90],['desk',0,70],['cards',0,60],['pool',-95,0],
+    ['chess',0,70],['fridge',0,-73],['jukebox',85,0],['music',100,70],
+  ]){
+    const o=objects.find(item=>item.kind===kind)
+    assert.equal(ctl.reachable({x:o.x+dx,y:o.y+dy},{x:o.x,y:o.y}),true,'reachable must reach '+kind)
+  }
+
+  // Real SuperWorld WS pose onto Reception desk, card table, pool, fridge, sink, CRT, bar, cabinet returns recover.
+  const {DatabaseSync}=await import('node:sqlite')
+  const db=new DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  let clock=1800000000000
+  t.mock.method(Date,'now',()=>clock)
+  const sql={exec:(q,...args)=>db.prepare(q).all(...args)}
+  const sockets=[]
+  const ctx={getWebSockets:()=>sockets.filter(s=>s.readyState===1),storage:{sql,transactionSync:fn=>fn(),setAlarm:async()=>{}}}
+  const world=new SuperWorld(ctx)
+  for(const [i,[kind,tx,ty]] of solidTargets.entries()){
+    const id='u-'+String(i+10).padStart(32,'0')
+    // Start on open floor near each prop so distance/time budgets pass and only obstacleMap rejects.
+    const o=objects.find(item=>item.kind===kind&&item.x===tx&&item.y===ty)
+    const sx=o.x, sy=kind==='crt'||kind==='fridge'||kind==='sink'||kind==='shelf'?o.y-o.h/2-20:o.y+o.h/2+20
+    sql.exec('INSERT OR REPLACE INTO anchors VALUES(?,?,?,?,?)',id,sx,sy,0,clock)
+    let att={user:id,tokens:35,at:clock}
+    const ws={readyState:1,packets:[],close:()=>{ws.readyState=3},send:raw=>ws.packets.push(JSON.parse(raw)),
+      serializeAttachment:v=>att=structuredClone(v),deserializeAttachment:()=>structuredClone(att)}
+    sockets.push(ws)
+    await world.webSocketMessage(ws,JSON.stringify({type:'hi',key:String(i+10).padStart(36,'0')}))
+    clock+=500
+    await world.webSocketMessage(ws,JSON.stringify({type:'pose',points:[{x:tx,y:ty,n:1,ms:500}]}))
+    assert.equal(ws.packets.at(-1)?.type,'recover',kind+' WS pose must return recover')
+    // Open-floor step beside the same prop is accepted without recover.
+    const beforeLen=ws.packets.length
+    clock+=500
+    await world.webSocketMessage(ws,JSON.stringify({type:'pose',points:[{x:sx+10,y:sy,n:1,ms:500}]}))
+    assert.equal(ws.packets.slice(beforeLen).some(m=>m.type==='recover'),false,kind+' open-floor WS pose must be accepted')
+  }
+  // Stepping onto a chair footprint is accepted (client allows jumping onto chairs).
+  const chId='u-'+'c'.repeat(32)
+  sql.exec('INSERT OR REPLACE INTO anchors VALUES(?,?,?,?,?)',chId,chair.x,chair.y+chair.h/2+15,0,clock)
+  let cAtt={user:chId,tokens:35,at:clock}
+  const cWs={readyState:1,packets:[],close:()=>{cWs.readyState=3},send:raw=>cWs.packets.push(JSON.parse(raw)),
+    serializeAttachment:v=>cAtt=structuredClone(v),deserializeAttachment:()=>structuredClone(cAtt)}
+  sockets.push(cWs)
+  await world.webSocketMessage(cWs,JSON.stringify({type:'hi',key:'c'.repeat(36)}))
+  const cBefore=cWs.packets.length
+  clock+=500
+  await world.webSocketMessage(cWs,JSON.stringify({type:'pose',points:[{x:chair.x,y:chair.y,n:1,ms:500}]}))
+  assert.equal(cWs.packets.slice(cBefore).some(m=>m.type==='recover'),false,'chair WS pose must be accepted')
 })
 

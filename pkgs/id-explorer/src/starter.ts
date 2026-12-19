@@ -13,6 +13,16 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
     return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
   }
   const url = new URL(request.url);
+  if (["/favicon.ico", "/try/super/favicon.ico", "/try/player/favicon.ico"].includes(url.pathname)) {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        "cache-control": "public, max-age=86400",
+        "referrer-policy": "no-referrer",
+        "x-content-type-options": "nosniff",
+      },
+    });
+  }
 
   if (
     [

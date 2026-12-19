@@ -1385,3 +1385,55 @@ test("R3 regression oracle: R2-H1 offlineStepMap, R2-M4 watermark ended_at/updat
     [alice.id, Number.MAX_SAFE_INTEGER],
   ]);
 });
+
+test("Unicode dash pool scope normalization oracle (#28234) • GET 200 disabled and POST 403 for all Unicode dash variants", async (t) => {
+  // Oracle: Unicode Dash_Punctuation (\p{Pd}), hyphen bullet (\u2043), and minus sign (\u2212)
+  // collapse to ASCII '-' identically to '-', so pool exclusion cannot be bypassed raw or percent-encoded.
+  const storage = catalogDb();
+  t.after(() => storage.close());
+  const dashes = ["\u2010", "\u2011", "\u2012", "\u2013", "\u2014", "\u2015", "\u2043", "\u2212", "\ufe63", "\uff0d"];
+  for (const ch of dashes) {
+    const raw = `super${ch}backroom${ch}pool`;
+    const enc1 = encodeURIComponent(raw);
+    const enc2 = encodeURIComponent(enc1);
+    for (const variant of [raw, enc1, enc2]) {
+      assert.equal(normalizeScopeToken(variant), "super-backroom-pool", `dash U+${ch.codePointAt(0).toString(16)}`);
+      assert.equal(isPoolExcluded(variant), true, `excluded U+${ch.codePointAt(0).toString(16)}`);
+    }
+    const expectedDisabled = {
+      format: "id.leaderboard/v1",
+      scope: "super-backroom-pool",
+      disabled: true,
+      reason: "pool_has_no_score",
+      rows: [],
+      selfReportedRows: [],
+      stepAssistedRows: [],
+      offlineRows: [],
+    };
+    // GET returns 200 disabled with empty rows.
+    const getRes = await read(
+      leagueResponse(new Request(endpoint + "scope=" + enc1), storage, null, () => true, null),
+      200,
+    );
+    assert.deepEqual(getRes, expectedDisabled);
+    // Double-encoded GET also returns 200 disabled.
+    const getRes2 = await read(
+      leagueResponse(new Request(endpoint + "scope=" + enc2), storage, null, () => true, null),
+      200,
+    );
+    assert.deepEqual(getRes2, expectedDisabled);
+    // POST returns 403 disabled.
+    const postRes = await read(
+      leagueResponse(new Request(endpoint + "scope=" + enc1, send({ action: "score", score: 42 })), storage, actor(7), () => true, null),
+      403,
+    );
+    assert.equal(postRes.disabled, true);
+    assert.equal(postRes.reason, "pool_has_no_score");
+  }
+  // Normal scope tokens remain completely unaffected.
+  assert.equal(normalizeScopeToken("midway"), "midway");
+  assert.equal(normalizeScopeToken("asteroids-web"), "asteroids-web");
+  assert.equal(normalizeScopeToken("super-backroom-pool"), "super-backroom-pool");
+  assert.equal(isPoolExcluded("midway"), false);
+  assert.equal(isPoolExcluded("asteroids-web"), false);
+});

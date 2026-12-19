@@ -134,8 +134,7 @@ export function floor(api) {
   place('shelf',726,1796,206,62)
   place('shelf',792,1698,72,136)
   place('sink',552,1796,132,62,'Sink')
-  place('shelf',422,1796,124,62)
-  place('fridge',792,1540,76,78,'Fridge')
+  place('fridge',446,1788,76,78,'Fridge')
   seat(346,1662,'metal')
   seat(278,1662,'metal')
   let slot=0
@@ -440,6 +439,9 @@ export function floor(api) {
         break
       case 'fridge': {
         block(a,b,w,h,94,p.ivory,p.metal,p.ivory)
+        // Wall outlet & plugged-in cord on the South wall immediately west of the fridge (world x=366..408, y=1748..1772; clear of open door world x=386..408, y=1722..1834, chair x=323..369 y=1643..1681, and South wall rim y=1774).
+        rect(-80,-40,16,22,p.ivory);rect(-76,-35,3,5,p.ink);rect(-69,-35,3,5,p.ink)
+        rect(-76,-28,8,8,p.dark);rect(-73,-20,3,4,p.ink);rect(-73,-19,35,3,p.ink)
         if(api.read('fridge',{}).open) {
           rect(a+6,-49,w-12,84,p.stone)
           for(let i=-26;i<=25;i+=24)rect(a+6,i,w-12,4,p.ivory)
@@ -447,9 +449,6 @@ export function floor(api) {
         }else{
           rect(a,-24,w,5,p.stone);rect(a+9,-15,6,33,p.ivory)
         }
-        // Wall outlet & plugged-in cord on the visible room-facing flank (world x=730..754, y=1420..1464; clear of east wall x=830..850 and open door world x=732..754, y=1474..1586).
-        rect(-62,-120,16,22,p.ivory);rect(-58,-115,3,5,p.ink);rect(-51,-115,3,5,p.ink)
-        rect(-58,-108,8,8,p.dark);rect(-55,-100,3,24,p.ink);rect(-55,-79,17,3,p.ink)
         break
       }
       case 'crt':

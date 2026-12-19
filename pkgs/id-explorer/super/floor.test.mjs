@@ -18,7 +18,8 @@ test('Oracle • floor drawing, first room, unobstructed east sight line, three 
   assert.ok(pool.x>0)
   assert.ok(all('chess')[0].y>pool.y)
   assert.ok(all('crt')[0].y<pool.y)
-  assert.ok(all('fridge')[0].x>pool.x)
+  assert.ok(all('fridge')[0].x<all('sink')[0].x)
+  assert.ok(all('fridge')[0].y>pool.y)
   const clear=(x,y)=>objects.every(o=>!o.solid || Math.abs(o.x-x)>=o.w/2+11 || Math.abs(o.y-y)>=o.h/2+11)
   for(let x=-330;x<440;x++)assert.ok(clear(x,1310))
   for(let y=220;y<=1310;y++)assert.ok(clear(0,y))
@@ -131,13 +132,30 @@ test('Oracle • dynamic Arcade aisle widths derived from floor().objects accomm
   }
 })
 
-test('Oracle • Backroom fridge outlet/cord sits clear of east wall & open door, SW corner stays open, upper bounds & empty catalog hold',()=>{
+test('Oracle • Backroom fridge sits on South wall immediately west of sink with grounded outlet/cord clear of open door, chair & SW corner (#28237)',()=>{
   const fridge=all('fridge')[0]
-  const eastWall=all('wall').filter(w=>w.h>w.w&&w.x>fridge.x&&w.y-w.h/2<fridge.y&&w.y+w.h/2>fridge.y).sort((a,b)=>a.x-b.x)[0]
-  assert.ok(eastWall,'expected east wall behind fridge')
-  const eastWallLeft=eastWall.x-eastWall.w/2
-  const doorWorld={left:fridge.x-fridge.w/2-22,right:fridge.x-fridge.w/2,top:fridge.y-66,bottom:fridge.y+46}
+  const sink=all('sink')[0]
+  const southWall=all('wall').filter(w=>w.w>w.h&&w.y>fridge.y&&w.x-w.w/2<fridge.x&&w.x+w.w/2>fridge.x).sort((a,b)=>a.y-b.y)[0]
+  assert.ok(southWall,'expected South wall behind fridge')
+  const southWallInner=southWall.y-southWall.h/2
+  const southWallRim=southWallInner-54-2
   const fridgeLeft=fridge.x-fridge.w/2
+  const fridgeRight=fridge.x+fridge.w/2
+  const fridgeTop=fridge.y-fridge.h/2
+  const fridgeBottom=fridge.y+fridge.h/2
+  const sinkLeft=sink.x-sink.w/2
+  const sinkBottom=sink.y+sink.h/2
+  // Immediately west of sink, flush with sink south edge and clear of South wall inner face.
+  assert.ok(fridgeRight<sinkLeft,'fridge must sit strictly west of sink')
+  assert.ok(sinkLeft-fridgeRight<=10,'fridge must sit immediately west of sink')
+  assert.equal(fridgeBottom,sinkBottom,'fridge south edge must align flush with sink/counter')
+  assert.ok(fridgeBottom<southWallInner&&southWallInner-fridgeBottom<=5,'fridge must sit flush against South wall without overlapping it')
+  // Zero overlap with any other solid wall, sink, or chair (notably nearby chair at 346,1662).
+  for(const other of objects.filter(o=>o!==fridge&&o.solid&&['wall','sink','shelf','chair','pool','chess'].includes(o.kind))){
+    const overlap=fridgeLeft<other.x+other.w/2&&fridgeRight>other.x-other.w/2&&fridgeTop<other.y+other.h/2&&fridgeBottom>other.y-other.h/2
+    assert.equal(overlap,false,'fridge must not overlap '+other.kind+' at '+other.x+','+other.y)
+  }
+  const doorWorld={left:fridgeLeft-22,right:fridgeLeft,top:fridge.y-66,bottom:fridge.y+46}
   const paintFridge=open=>{
     const rects=[]
     const ctx=new Proxy({
@@ -150,19 +168,25 @@ test('Oracle • Backroom fridge outlet/cord sits clear of east wall & open door
   const rectOverlaps=(a,b)=>a.x<b.right&&a.x+a.w>b.left&&a.y<b.bottom&&a.y+a.h>b.top
   for(const open of [false,true]){
     const rects=paintFridge(open)
-    const plates=rects.filter(r=>r.fill==='#fff0c4'&&r.w>=12&&r.h>=16&&r.x<fridgeLeft-2&&r.y<doorWorld.top)
-    assert.equal(plates.length,1,'expected ivory outlet faceplate on west flank above open door sweep (open='+open+')')
+    const plates=rects.filter(r=>r.fill==='#fff0c4'&&r.w>=12&&r.h>=16&&r.x+r.w<doorWorld.left)
+    assert.equal(plates.length,1,'expected ivory outlet faceplate on South wall immediately west of fridge & open door (open='+open+')')
     const plate=plates[0]
-    assert.ok(plate.x+plate.w<eastWallLeft,'outlet faceplate must sit strictly west of east wall')
-    assert.ok(!rectOverlaps(plate,doorWorld),'outlet faceplate must clear open door sweep')
+    assert.ok(plate.x+plate.w<doorWorld.left,'outlet faceplate must clear open door sweep')
+    assert.ok(plate.y+plate.h<=southWallRim,'outlet faceplate must stay visible above South wall rim')
+    assert.ok(southWallRim-(plate.y+plate.h)<=8,'outlet faceplate must be grounded at South wall rim, not floating mid-floor')
     const sockets=rects.filter(r=>r.fill==='#120f23'&&r.w===3&&r.h===5&&r.x>=plate.x&&r.x+r.w<=plate.x+plate.w&&r.y>=plate.y&&r.y+r.h<=plate.y+plate.h)
     assert.equal(sockets.length,2,'expected two socket slots inside outlet faceplate (open='+open+')')
-    const outletAndCord=rects.filter(r=>r.x<fridgeLeft-2&&r.y<doorWorld.top)
-    assert.ok(outletAndCord.length>=6,'expected faceplate, sockets, plug and cord above open door sweep (open='+open+')')
-    assert.ok(outletAndCord.every(r=>r.x+r.w<eastWallLeft),'no outlet/cord rect may sit behind east wall')
-    assert.ok(outletAndCord.every(r=>r.y+r.h<=doorWorld.top),'no outlet/cord rect may overlap open door sweep')
-    // No ivory plate may sneak behind the east wall even lower on the fridge body.
-    assert.equal(rects.filter(r=>r.fill==='#fff0c4'&&r.x+r.w>eastWallLeft).length,0,'ivory rect behind east wall (open='+open+')')
+    // Plugged cord must visibly connect outlet faceplate to fridge left edge above South wall rim.
+    const cordRun=rects.find(r=>r.fill==='#120f23'&&r.w>=20&&r.h===3&&r.x>=plate.x&&r.x<=plate.x+plate.w)
+    assert.ok(cordRun,'expected horizontal cord connecting outlet to fridge (open='+open+')')
+    assert.equal(cordRun.x+cordRun.w,fridgeLeft,'cord must reach fridge left edge (open='+open+')')
+    assert.ok(cordRun.y+cordRun.h<=southWallRim,'cord must stay visible above South wall rim (open='+open+')')
+    assert.equal(rects.filter(r=>r.fill==='#fff0c4'&&r.x<fridgeLeft&&r.w>=12&&r.h>=16&&r.h<=30&&rectOverlaps(r,doorWorld)).length,0,'no ivory outlet plate behind open door sweep (open='+open+')')
+    for(const ch of all('chair')){
+      const cb={left:ch.x-ch.w/2,right:ch.x+ch.w/2,top:ch.y-ch.h/2,bottom:ch.y+ch.h/2}
+      assert.equal(rectOverlaps(plate,cb),false,'outlet must clear chair at '+ch.x+','+ch.y)
+      assert.equal(rectOverlaps(doorWorld,cb),false,'open fridge door must clear chair at '+ch.x+','+ch.y)
+    }
   }
   // Unused SW Backroom corner (x=100..220, y=1480..1700) remains open walkable floor.
   for(let x=100;x<=220;x+=40)for(let y=1480;y<=1700;y+=40){

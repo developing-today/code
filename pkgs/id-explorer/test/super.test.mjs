@@ -169,3 +169,24 @@ test('Super parseJsonc oracle • handles comments, CR/CRLF, trailing commas, an
     assert.throws(()=>parseJsonc(bad),SyntaxError,'Expected SyntaxError for: '+bad)
   }
 })
+
+test('Super favicon oracle (#28231) • inline SVG in super/index.html and starterResponse returns 204 on GET/HEAD only',async()=>{
+  // Oracle: super/index.html uses a data:image/svg+xml icon without adding a static asset inside super/,
+  // and starterResponse serves 204 No Content with cache/security headers for GET/HEAD favicon paths.
+  const html=source('super/index.html')
+  assert.match(html,/<link[^>]+rel="icon"[^>]+type="image\/svg\+xml"[^>]+href="data:image\/svg\+xml,[^"]+"/s)
+  const {starterResponse}=await import('../src/starter.ts')
+  const dummyAssets={fetch:()=>{throw new Error('assets.fetch must not be called for favicon routes')}}
+  for(const path of ['/favicon.ico','/try/super/favicon.ico','/try/player/favicon.ico']){
+    for(const method of ['GET','HEAD']){
+      const res=await starterResponse(new Request('https://launchpad.test'+path,{method}),dummyAssets)
+      assert.equal(res.status,204,method+' '+path)
+      assert.equal(res.headers.get('cache-control'),'public, max-age=86400')
+      assert.equal(res.headers.get('x-content-type-options'),'nosniff')
+      assert.equal(res.headers.get('referrer-policy'),'no-referrer')
+    }
+    const postRes=await starterResponse(new Request('https://launchpad.test'+path,{method:'POST'}),dummyAssets)
+    assert.notEqual(postRes.status,204,'POST '+path+' must not match 204 favicon route')
+    assert.equal(postRes.status,405,'POST '+path)
+  }
+})

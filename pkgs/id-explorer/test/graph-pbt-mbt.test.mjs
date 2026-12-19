@@ -217,9 +217,13 @@ test("parseHttpRange RFC 9110 oracle", () => {
   assert.deepEqual(parseHttpRange("bytes=-16", 100), { start: 84, end: 99 });
   assert.deepEqual(parseHttpRange("bytes=-500", 100), { start: 0, end: 99 });
   for (const bad of ["bytes=100-101", "bytes=100-", "bytes=-0", "bytes=50-40", "bytes=0-0,1-1"]) {
-    assert.throws(() => parseHttpRange(bad, 100), (e) => e.status === 416);
+    assert.throws(() => parseHttpRange(bad, 100), (e) => e.status === 416
+      && e.headers?.["accept-ranges"] === "bytes"
+      && e.headers?.["content-range"] === "bytes */100");
   }
-  assert.throws(() => parseHttpRange("bytes=0-0", 0), (e) => e.status === 416);
+  assert.throws(() => parseHttpRange("bytes=0-0", 0), (e) => e.status === 416
+    && e.headers?.["accept-ranges"] === "bytes"
+    && e.headers?.["content-range"] === "bytes */0");
   for (const malformed of ["items=0-5", "bytes=-", "bytes=abc-def", "bytes="]) {
     assert.throws(() => parseHttpRange(malformed, 100), (e) => e.status === 400);
   }
@@ -871,6 +875,7 @@ test("MBT-M2C-01: resumable chunked upload + R2 GC refcounting state machine vs 
   // RFC 9110 length=0 -> 416, If-Range on ?offset=&length=, and contiguous chunk check (missing interior chunk -> 503).
   const emptySliceRes = await call(`?blob=${encodeURIComponent(doneA.id)}&offset=5&length=0`, "GET", null);
   assert.equal(emptySliceRes.status, 416);
+  assert.equal(emptySliceRes.headers.get("accept-ranges"), "bytes");
   assert.equal(emptySliceRes.headers.get("content-range"), "bytes */4608");
   const staleIfRangeOffset = await call(`?blob=${encodeURIComponent(doneA.id)}&offset=0&length=10`, "GET", null, undefined, { "if-range": '"stale"' });
   assert.equal(staleIfRangeOffset.status, 200);
@@ -2309,5 +2314,57 @@ test("FTS5 room-indexed dense-term adaptive recency pagination, zero-dup trigger
   assert.equal(upgraded.items.length, 1);
   const cols = legacySql.prepare("PRAGMA table_info(objects_fts)").all().map((c) => c.name);
   assert.ok(cols.includes("room_tok"), "Small legacy 3-column objects_fts should auto-upgrade to include room_tok");
+});
+
+test("RFC 9110 416 Accept-Ranges oracle (#28233) • all 10 416 branches emit accept-ranges: bytes and content-range", async (t) => {
+  // Oracle: RFC 9110 §15.5.17 / §14.1.2 — every 416 response from parseHttpRange, chunked manifest range,
+  // single-object range, and HTTP graphResponse carries accept-ranges: bytes and content-range: bytes */<total>.
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  const db = makeD1Adapter(sqlite);
+  const bucket = makeR2Mock();
+  const env = { GRAPH: db, GRAPH_BLOBS: bucket };
+  const owner = { id: "u-" + "c".repeat(64) };
+
+  // Seed a single-object blob (42 bytes) and a chunked manifest blob (9000 bytes, chunkBytes=4096).
+  const smallPayload = new Uint8Array(42).fill(7);
+  const putSmall = await putLargeGraphBlob(db, bucket, smallPayload, { actor: owner.id, chunkBytes: 4096, forceManifest: false });
+  const chunkPayload = new Uint8Array(9000).fill(9);
+  const putChunked = await putLargeGraphBlob(db, bucket, chunkPayload, { actor: owner.id, chunkBytes: 4096 });
+
+  const assert416 = (e, total) => e.status === 416
+    && e.headers?.["accept-ranges"] === "bytes"
+    && e.headers?.["content-range"] === `bytes */${total}`;
+
+  // All 3 chunked manifest branches (length=0, off>=totalSize, start>end).
+  for (const opts of [
+    { offset: 0, length: 0 },
+    { offset: chunkPayload.length, length: 10 },
+    { start: 50, end: 10 },
+  ]) {
+    await assert.rejects(() => getGraphBlobRange(db, bucket, putChunked.id, opts), (e) => assert416(e, chunkPayload.length));
+  }
+  // All 3 single-object branches (length=0, off>=totalSize, start>end).
+  for (const opts of [
+    { offset: 0, length: 0 },
+    { offset: smallPayload.length, length: 10 },
+    { start: 20, end: 10 },
+  ]) {
+    await assert.rejects(() => getGraphBlobRange(db, bucket, putSmall.id, opts), (e) => assert416(e, smallPayload.length));
+  }
+  // HTTP graphResponse forwards both headers on multi-range, suffix 0, start>=total, and start>end.
+  for (const [id, total] of [[putSmall.id, smallPayload.length], [putChunked.id, chunkPayload.length]]) {
+    for (const range of ["bytes=0-1,2-3", "bytes=-0", `bytes=${total}-`, "bytes=10-5"]) {
+      const res = await graphResponse(
+        new Request(`https://id.test/try/graph/api?blob=${encodeURIComponent(id)}`, { headers: { range } }),
+        env,
+        null,
+        () => true,
+      );
+      assert.equal(res.status, 416, `${id} ${range}`);
+      assert.equal(res.headers.get("accept-ranges"), "bytes", `${id} ${range}`);
+      assert.equal(res.headers.get("content-range"), `bytes */${total}`, `${id} ${range}`);
+    }
+  }
 });
 

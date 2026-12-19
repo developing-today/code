@@ -384,10 +384,10 @@ test('Occlusion near() oracle • blocks through solid walls/locked doors, ignor
   assert.equal(near({x:30,y:100},[prop,openGate]),prop)
   assert.equal(near({x:30,y:100},[prop,unlockedDoor]),prop)
   assert.equal(near({x:100,y:130},[selfLocked]),selfLocked)
-  // Live Backroom fridge reachable from west (Backroom), occluded from east (Hall behind x=840 wall).
+  // Live Backroom fridge reachable from north (Backroom), occluded from south (Atrium behind y=1840 wall).
   const fridge=objects.find(o=>o.kind==='fridge')
-  assert.equal(near({x:fridge.x-58,y:fridge.y},objects),fridge)
-  assert.equal(near({x:872,y:fridge.y},objects),undefined)
+  assert.equal(near({x:fridge.x,y:fridge.y-fridge.h/2-34},objects),fridge)
+  assert.equal(near({x:fridge.x,y:1872},objects),undefined)
   for(const [kind,dx,dy] of [['desk',0,55],['pool',-85,0],['chess',-60,0],['crt',-85,0],['cabinet',0,50]]){
     const o=objects.find(x=>x.kind===kind)
     assert.equal(near({x:o.x+dx,y:o.y+dy},objects),o,kind+' should be reachable')

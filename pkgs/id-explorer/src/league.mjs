@@ -69,6 +69,8 @@ function stripPoolChars(text) {
   return text.replace(POOL_FAST_STRIP_RE, "").replace(POOL_STRIP_RE, "");
 }
 
+const SCOPE_SEP_RE = /[\s_./\\\-\p{Pd}\u2043\u2212]+/gu;
+
 export function normalizeScopeToken(value) {
   if (typeof value !== "string") return "";
   let text = stripPoolChars(value);
@@ -81,11 +83,11 @@ export function normalizeScopeToken(value) {
       break;
     }
   }
-  text = text.replace(/[\s_./\\-]+/g, "-").replace(/^-+|-+$/g, "");
+  text = text.replace(SCOPE_SEP_RE, "-").replace(/^-+|-+$/g, "");
   return stripPoolChars(stripPoolChars(text.normalize("NFD")).normalize("NFKC"))
     .trim()
     .toLowerCase()
-    .replace(/[\s_./\\-]+/g, "-")
+    .replace(SCOPE_SEP_RE, "-")
     .replace(/^-+|-+$/g, "");
 }
 

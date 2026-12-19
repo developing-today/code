@@ -718,6 +718,19 @@ export default {
       if (request.method !== "GET") return new Response(null, { status: 405 });
       if (!signedIn) return Response.json({ id: null }, { headers: { "cache-control": "no-store" } });
     }
+    if (
+      ["GET", "HEAD"].includes(request.method) &&
+      ["/favicon.ico", "/try/super/favicon.ico", "/try/player/favicon.ico"].includes(url.pathname)
+    ) {
+      return new Response(null, {
+        status: 204,
+        headers: {
+          "cache-control": "public, max-age=86400",
+          "referrer-policy": "no-referrer",
+          "x-content-type-options": "nosniff",
+        },
+      });
+    }
     if (url.pathname === "/") return Response.redirect(new URL("/try/store/" + url.search, url), 302);
     if (url.pathname === "/version") return Response.json({ version: env.VERSION || "local" });
     if (url.pathname === "/.well-known/id-graph" && request.method === "GET")
@@ -912,9 +925,15 @@ export default {
       ) {
         headers.set("x-id-viewer", request.headers.get("x-id-viewer")!);
       }
-      if (url.pathname === "/try/store/api") {
+      if (url.pathname === "/try/store/api" && request.headers.has("authorization")) {
         const auth = request.headers.get("authorization");
-        if (auth && /^Bearer idp_[a-f0-9]{64}$/.test(auth)) headers.set("authorization", auth);
+        if (!auth || !auth.trim() || auth.length > 512) {
+          return Response.json(
+            { error: "Invalid publisher token." },
+            { status: 401, headers: { "cache-control": "private, no-store", "x-content-type-options": "nosniff" } },
+          );
+        }
+        headers.set("authorization", auth);
       }
       if (url.pathname === savePath) {
         const command = request.headers.get("x-id-save");

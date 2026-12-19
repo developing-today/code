@@ -42,7 +42,57 @@ const sessionAge=15*60*1000
 const expired=(a,now)=>a.user&&now-(a.opened??a.at)>=sessionAge
 const isJsonResponse=res=>String(res?.headers?.get?.('content-type')??'').split(';')[0].trim().toLowerCase()==='application/json'
 const distance = (a,b) => Math.hypot(a.x-b.x,a.y-b.y)
-const safe = (s,n) => typeof s === 'string' ? s.replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g,'').trim().slice(0,n) : ''
+const CTRL_RE = /[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g
+const NAMED_ENTITY_RE = /&(amp|lt|gt|quot|apos|colon);/gi
+const NAMED_ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", colon: ':' }
+const HEX_ENTITY_RE = /&#x([0-9a-f]+);?/gi
+const DEC_ENTITY_RE = /&#([0-9]+);?/g
+const SCRIPT_STYLE_RE = /<(script|style)\b[^>]*>[\s\S]*?<\/\1[^>]*>/gi
+const UNCLOSED_SCRIPT_STYLE_RE = /<(script|style)\b[\s\S]*$/gi
+const TAG_RE = /<[^>]*>/g
+const UNCLOSED_TAG_RE = /<[a-z!/][^>]*$/gi
+const DANGEROUS_SCHEME_RE = /\b(?:java\s*script|vb\s*script)\s*:|\bdata\s*:\s*text\s*\/\s*html\b/gi
+const EVENT_ATTR_RE = /\bon(?:abort|auxclick|beforeinput|beforetoggle|beforeunload|blur|canplay\w*|change|click|contextmenu|copy|cut|dblclick|drag\w*|drop|ended|error|focus\w*|formdata|hashchange|input|invalid|key\w+|load\w*|message|mouse\w+|offline|online|pagehide|pageshow|paste|play\w*|pointer\w+|popstate|progress|ratechange|reset|resize|scroll\w*|securitypolicyviolation|seek\w*|select|slotchange|stalled|storage|submit|suspend|timeupdate|toggle|touch\w+|transition\w*|unload|volumechange|waiting|wheel)\s*=/gi
+const RESIDUAL_ANGLE_ENTITY_RE = /&(?:amp;)*(?:lt|gt|#0*6[02]|#x0*3[ce]);?/i
+const decodeCodePoint = (raw, radix) => {
+  const cp = parseInt(raw, radix)
+  return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff)
+    ? String.fromCodePoint(cp)
+    : ''
+}
+export function safe(s,n) {
+  if(typeof s!=='string')return ''
+  const limit=Number.isFinite(n)&&n>0?Math.floor(n):0
+  if(!limit)return ''
+  const maxPasses=6
+  let out=s.slice(0,Math.max(limit*8,2048))
+  for(let i=0;i<maxPasses;i++) {
+    const prev=out
+    out=out
+      .replace(CTRL_RE,'')
+      .replace(NAMED_ENTITY_RE,(_,name)=>NAMED_ENTITIES[name.toLowerCase()]??'')
+      .replace(HEX_ENTITY_RE,(_,hex)=>decodeCodePoint(hex,16))
+      .replace(DEC_ENTITY_RE,(_,dec)=>decodeCodePoint(dec,10))
+      .replace(CTRL_RE,'')
+    // Strip closed script/style blocks iteratively before generic tags so nested
+    // payloads like <scr<script></script>ipt>alert(1)</scr<script></script>ipt> collapse cleanly.
+    let blockPrev
+    do {
+      blockPrev=out
+      out=out.replace(SCRIPT_STYLE_RE,'')
+    } while(out!==blockPrev)
+    out=out
+      .replace(UNCLOSED_SCRIPT_STYLE_RE,'')
+      .replace(TAG_RE,'')
+      .replace(UNCLOSED_TAG_RE,'')
+      .replace(/[<>]/g,'')
+      .replace(DANGEROUS_SCHEME_RE,'')
+      .replace(EVENT_ATTR_RE,'')
+    if(out===prev)break
+  }
+  if(RESIDUAL_ANGLE_ENTITY_RE.test(out))return ''
+  return out.trim().slice(0,limit)
+}
 const size = s => new TextEncoder().encode(s).length
 const inside = (p,x1,y1,x2,y2) => p.x>=x1 && p.x<=x2 && p.y>=y1 && p.y<=y2
 const bounds = p => p && Number.isFinite(p.x) && Number.isFinite(p.y) && (
@@ -133,7 +183,7 @@ const FIXTURE_META={
   den:{topic:'edit',room:'Den',pos:{x:2430,y:1300}},
   pool:{topic:'edit',room:'Backroom',pos:{x:538,y:1310}},
   chess:{topic:'edit',room:'Backroom',pos:{x:550,y:1540}},
-  fridge:{topic:'edit',room:'Backroom',pos:{x:792,y:1540}},
+  fridge:{topic:'edit',room:'Backroom',pos:{x:446,y:1788}},
   music:{topic:'edit',rooms:['Atrium','Bar'],positions:[{x:-1200,y:1910},{x:-1140,y:3950}]},
   tune:{topic:'edit',room:'Atrium',pos:{x:-1200,y:1910}},
   jukebox:{topic:'edit',room:'Bar',pos:{x:-1140,y:3950}},
@@ -300,8 +350,13 @@ function presence(a,withSync=false) {
   return withSync?{...base,syncState:'live'}:base
 }
 const fixtures=read=>floor({read,catalog:[{id:'',title:''}]}).objects
-export function obstacleMap(read,objects=fixtures(read)) {
-  const obstacles=objects.filter(o=>['wall','shutter'].includes(o.kind))
+const OCCLUDER_KINDS=new Set(['wall','shutter','locked'])
+const OBSTACLE_KINDS=new Set([
+  'wall','shutter','locked','desk','table','cards','bar','pool','chess','fridge',
+  'crt','cabinet','shelf','sink','shop','jukebox','music','button','fire','lamp','plant','window',
+])
+function spatialMap(read,objects,kindSet) {
+  const obstacles=objects.filter(o=>kindSet.has(o.kind))
   return p=>{
     if(!p||!Number.isFinite(p.x)||!Number.isFinite(p.y))return true
     // North face of the y=220 hotel divider wall spans y=[210, 220) outside the [-60, 60] passage.
@@ -313,6 +368,12 @@ export function obstacleMap(read,objects=fixtures(read)) {
     )
   }
 }
+export function occluderMap(read,objects=fixtures(read)) {
+  return spatialMap(read,objects,OCCLUDER_KINDS)
+}
+export function obstacleMap(read,objects=fixtures(read)) {
+  return spatialMap(read,objects,OBSTACLE_KINDS)
+}
 const gap=(p,o)=>Math.hypot(Math.max(0,Math.abs(p.x-o.x)-o.w/2),Math.max(0,Math.abs(p.y-o.y)-o.h/2))
 const ballMask=['arcade','den','rails1','gate1w','gate1s','gate1e','rails2','gate2w','gate2s','gate2e']
 const props={fridge:'fridge',chess:'chess',pool:'pool',cards:'cards',music:'jukebox',tune:'music'}
@@ -322,6 +383,7 @@ export function controls(read) {
   const switches=objects.filter(o=>['button','gate','shutter'].includes(o.kind))
   const barriers=objects.filter(o=>['gate','rail','shutter'].includes(o.kind))
   const blocked=obstacleMap(read,objects)
+  const occluded=occluderMap(read,objects)
   const paths=new WeakMap()
   function reachable(actor,target) {
     if(!actor||!target||![actor.x,actor.y,target.x,target.y].every(Number.isFinite))return false
@@ -335,10 +397,10 @@ export function controls(read) {
     }
     const d=distance(actor,target)
     if(!Number.isFinite(d))return false
-    // Reject reaching through walls, including from the hall behind the fridge.
+    // Reject reaching through walls, including from the atrium south of the fridge.
     const steps=Math.ceil(d/8)
     for(let i=1;i<steps;i++) {
-      if(blocked({x:actor.x+(target.x-actor.x)*i/steps,y:actor.y+(target.y-actor.y)*i/steps})) return false
+      if(occluded({x:actor.x+(target.x-actor.x)*i/steps,y:actor.y+(target.y-actor.y)*i/steps})) return false
     }
     return true
   }
