@@ -20,10 +20,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use fleet_release::{
-    AttemptRequest, ChangeClass, ClassEvidence, DEFAULT_LEDGER_REF, DeployKind, Digest, Engine,
-    EngineConfig, EngineError, Enrollment, Evidence, GhCli, GitCli, RefKind, ReleaseRequest,
-    ReleaseResult, Sha, Slug, Stage, SystemClock, TagState, TagStore, UnitName, UnitRequest,
-    default_grandfathered, derive_version, DeriveBranch,
+    AttemptRequest, ChangeClass, ClassEvidence, Clock, DEFAULT_LEDGER_REF, DeployKind, Digest,
+    Engine, EngineConfig, EngineError, Enrollment, Evidence, GhCli, GitCli, RefKind,
+    ReleaseRequest, ReleaseResult, Sha, Slug, Stage, SystemClock, TagState, TagStore, UnitName,
+    UnitRequest, default_grandfathered, derive_version, DeriveBranch,
 };
 use serde_json::{Value, json};
 
@@ -428,7 +428,7 @@ fn run_records(args: &[String]) -> i32 {
 
     let mut i = 0;
     while i < args.len() {
-        let (flag, val_opt, step) = split_flag(args, i);
+        let (flag, val_opt, _step) = split_flag(args, i);
         match flag {
             "-h" | "--help" => {
                 println!("{RELEASE_USAGE}");
