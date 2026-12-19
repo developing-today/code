@@ -2,22 +2,25 @@
 //! Run the example through Fleet; it does not open a browser or a native UI.
 
 use std::fs::{self, File};
-use std::io::Read as _;
+use std::io::{self, Read};
 use std::path::Path;
 use std::process::ExitCode;
 
 use id_render::tooling::{Artefact, TargetOutcome, TargetPlan, compare_web_native_roles, preview};
 
 const MAX_BYTES: u64 = 1_048_576;
-const USAGE: &str = "Usage: role_preview [--check] [--json] <mac|windows|gnome|all> <fixture.xml>";
+const USAGE: &str = "Usage: role_preview [--check] [--json] <mac|windows|gnome|all> <fixture.xml|-> (use - to read standard input)";
 
 fn read_fixture(path: &Path) -> Result<String, String> {
     if !fs::metadata(path).map_err(|e| e.to_string())?.is_file() {
         return Err("fixture must be a regular file".to_owned());
     }
+    read_source(File::open(path).map_err(|e| e.to_string())?)
+}
+
+fn read_source(reader: impl Read) -> Result<String, String> {
     let mut bytes = Vec::new();
-    File::open(path)
-        .map_err(|e| e.to_string())?
+    reader
         .take(MAX_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
@@ -54,7 +57,11 @@ fn run() -> Result<(), String> {
     if args.next().is_some() {
         return Err(USAGE.to_owned());
     }
-    let source = read_fixture(Path::new(&path))?;
+    let source = if path == "-" {
+        read_source(io::stdin().lock())?
+    } else {
+        read_fixture(Path::new(&path))?
+    };
     let mut plans = vec![TargetPlan::new("web")];
     plans.extend(native_targets.iter().map(|target| TargetPlan::new(*target)));
     let preview = preview(&source, &plans)
