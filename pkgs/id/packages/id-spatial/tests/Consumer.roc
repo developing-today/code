@@ -36,7 +36,7 @@ expect {
     tiles = List.map_with_index(List.repeat(0.U64, 25), |_, i| cell(i % 5, i / 5))
     List.all(tiles, |a| List.all(tiles, |b|
         match (GridLine.trace(bounds, a, b, 5), GridLine.trace(bounds, b, a, 5)) {
-            (Ok(fwd), Ok(back)) => coords(fwd) == List.reverse(coords(back))
+            (Ok(fwd), Ok(back)) => coords(fwd) == List.fold(coords(back), [], |reversed, point| List.concat([point], reversed))
             _ => Bool.False
         }
     ))
