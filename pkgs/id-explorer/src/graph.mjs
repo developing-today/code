@@ -2223,8 +2223,11 @@ export async function searchGraph(db, rawQuery, { room: filterRoom = null, limit
   const parsedCursor = parseSearchCursor(cursor);
   await init(db);
   const tokens = [...q.matchAll(/[\p{L}\p{N}_-]+/gu)].map((m) => m[0]).slice(0, 8);
+  if (!forceLike && !tokens.length && parsedCursor?.kind !== "like") {
+    return { query: q, items: [], next: null };
+  }
   if (!forceLike && tokens.length && parsedCursor?.kind !== "like") {
-    const ftsQuery = tokens.map((t) => `"${t}"*`).join(" ");
+    const ftsQuery = tokens.map((t) => (t.length >= 2 ? `"${t}"*` : `"${t}"`)).join(" ");
     const filters = [];
     if (filterRoom) filters.push("EXISTS (SELECT 1 FROM events e_f WHERE e_f.room = ? AND e_f.id = d.oid)");
     if (parsedCursor?.kind === "fts") filters.push("(d.rank > ? OR (d.rank = ? AND o.seq < ?))");
