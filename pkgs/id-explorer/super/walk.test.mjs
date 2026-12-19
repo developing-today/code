@@ -36,7 +36,7 @@ function hotel(start=spawn){
   return {p,states,actions,messages,nav,api,points,frame,finish,tube,feet,blocked,log}
 }
 
-test('walk around reception using ordinary inputs, pass the plant opening, and replay the sampled route',()=>{
+test('walk around reception using ordinary inputs, route east via Hall into Atrium, and replay the sampled route',()=>{
   const h=hotel(),goal={x:-700,y:2310}
   assert.ok(h.nav.go(goal))
   assert.deepEqual(h.log,[['input',{action:'walk',phase:'start',dx:goal.x-spawn.x,dy:goal.y-spawn.y,kind:undefined}]])
@@ -44,7 +44,8 @@ test('walk around reception using ordinary inputs, pass the plant opening, and r
   assert.equal(h.log.at(-1)[1].phase,'arrive')
   assert.ok(Math.hypot(h.p.x-goal.x,h.p.y-goal.y)<=1)
   assert.deepEqual(h.actions,[])
-  assert.ok(h.points.some(p=>p.y<2850&&p.y>2820&&p.x< -724))
+  // Reception-to-Atrium wall at y=2640 is solid, so route bypasses east through Hall.
+  assert.ok(h.points.some(p=>p.x>=840&&p.y<2640))
   const trace=h.points.filter((_,i)=>i%3===2).map(p=>({...p,ms:150}))
   assert.ok(validateTrace({...spawn,n:0},trace,h.points.length*50,h.blocked))
 })
