@@ -9,7 +9,7 @@ use std::process::ExitCode;
 use id_render::tooling::{Artefact, TargetOutcome, TargetPlan, compare_web_native_roles, preview};
 
 const MAX_BYTES: u64 = 1_048_576;
-const USAGE: &str = "Usage: role_preview [--check] <mac|windows|gnome> <fixture.xml>";
+const USAGE: &str = "Usage: role_preview [--check] <mac|windows|gnome|all> <fixture.xml>";
 
 fn read_fixture(path: &Path) -> Result<String, String> {
     if !fs::metadata(path).map_err(|e| e.to_string())?.is_file() {
@@ -41,40 +41,50 @@ fn run() -> Result<(), String> {
         target
     };
     let native_target = target.to_str().ok_or_else(|| USAGE.to_owned())?;
-    if !matches!(native_target, "mac" | "windows" | "gnome") {
-        return Err(USAGE.to_owned());
-    }
+    let native_targets: &[&str] = match native_target {
+        "all" => &["mac", "windows", "gnome"],
+        "mac" | "windows" | "gnome" => std::slice::from_ref(&native_target),
+        _ => return Err(USAGE.to_owned()),
+    };
     let path = args.next().ok_or_else(|| USAGE.to_owned())?;
     if args.next().is_some() {
         return Err(USAGE.to_owned());
     }
     let source = read_fixture(Path::new(&path))?;
-    let preview = preview(&source, &[TargetPlan::new("web"), TargetPlan::new(native_target)])
+    let mut plans = vec![TargetPlan::new("web")];
+    plans.extend(native_targets.iter().map(|target| TargetPlan::new(*target)));
+    let preview = preview(&source, &plans)
         .map_err(|errors| format!("fixture could not be parsed: {errors:?}"))?;
     let Some(TargetOutcome::Rendered { artefact: Artefact::Web(web), .. }) =
         preview.outcome("web")
     else {
         return Err(format!("web preview unavailable: {:?}", preview.outcome("web")));
     };
-    let Some(TargetOutcome::Rendered { artefact: Artefact::Native(native), .. }) =
-        preview.outcome(native_target)
-    else {
-        return Err(format!(
-            "{native_target} preview unavailable: {:?}",
-            preview.outcome(native_target)
-        ));
-    };
-    let differences = compare_web_native_roles(web, native);
-    println!("Declared roles: web vs {native_target}; {} difference(s)", differences.len());
-    for row in &differences {
-        println!(
-            "{}\tweb: {}\t{native_target}: {}",
-            row.path,
-            row.web_role.as_deref().unwrap_or("<not rendered>"),
-            row.native_role.as_deref().unwrap_or("<not rendered>"),
-        );
+    let mut mismatched = false;
+    let mut unavailable = Vec::new();
+    for &native_target in native_targets {
+        let outcome = preview.outcome(native_target);
+        let Some(TargetOutcome::Rendered { artefact: Artefact::Native(native), .. }) = outcome
+        else {
+            unavailable.push(format!("{native_target} preview unavailable: {outcome:?}"));
+            continue;
+        };
+        let differences = compare_web_native_roles(web, native);
+        mismatched |= !differences.is_empty();
+        println!("Declared roles: web vs {native_target}; {} difference(s)", differences.len());
+        for row in differences {
+            println!(
+                "{}\tweb: {}\t{native_target}: {}",
+                row.path,
+                row.web_role.as_deref().unwrap_or("<not rendered>"),
+                row.native_role.as_deref().unwrap_or("<not rendered>"),
+            );
+        }
     }
-    if check && !differences.is_empty() {
+    if !unavailable.is_empty() {
+        return Err(unavailable.join("; "));
+    }
+    if check && mismatched {
         return Err("declared role differences found".to_owned());
     }
     Ok(())
