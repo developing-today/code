@@ -15,11 +15,11 @@ FieldOfView := {}.{
         else { match GridLine.trace(bounds, origin, origin, 1) {
             Err(reason) => Err(Failure.TraceFailure(reason))
             Ok(_) => {
-                targets = neighborhood(bounds, origin, radius)
-                cost = List.fold(targets, 0, |sum, p| sum + trace_cost(origin, p))
+                candidates = neighborhood(bounds, origin, radius)
+                cost = List.fold(candidates, 0, |sum, p| sum + trace_cost(origin, p))
                 if cost > max_trace_cells { Err(Failure.OverTraceBudget) }
                 else {
-                    scan_result = List.fold_until(targets, Ok([]), |progress, p| match progress {
+                    scan_result = List.fold_until(candidates, Ok([]), |progress, p| match progress {
                         Err(reason) => Break(Err(reason))
                         Ok(visible) => match Visibility.clear(bounds, origin, p, trace_cost(origin, p), opaque) {
                             Err(reason) => Break(Err(Failure.TraceFailure(reason)))
@@ -58,5 +58,8 @@ neighborhood = |bounds, origin, radius| {
     points = List.map_with_index(List.repeat(Bool.True, width * height), |_, i|
         { x: left + i % width, y: top + i / width }
     )
-    List.filter(points, |p| distance(p.x, origin.x) + distance(p.y, origin.y) <= radius)
+    List.fold(points, [], |cells, p| {
+        if distance(p.x, origin.x) + distance(p.y, origin.y) <= radius { List.append(cells, p) }
+        else { cells }
+    })
 }
