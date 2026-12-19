@@ -16,6 +16,10 @@
       fetchpriority="high"
     />
     <link rel="modulepreload" href="./main.mjs" fetchpriority="high" />
+    <link rel="modulepreload" href="./camera.mjs" />
+    <link rel="modulepreload" href="./controls.mjs" />
+    <link rel="modulepreload" href="./walk.mjs" />
+    <link rel="modulepreload" href="./cabinet.mjs" />
     <link rel="modulepreload" href="./expressions.mjs" />
     <link rel="modulepreload" href="./avatars/actions.mjs" />
     <link rel="modulepreload" href="./labels.mjs" />
@@ -28,6 +32,7 @@
     <link rel="modulepreload" href="../community/portraits.mjs" />
     <link rel="modulepreload" href="./floor.mjs" />
     <link rel="modulepreload" href="./play.mjs" />
+    <link rel="modulepreload" href="./touch.mjs" />
     <link rel="modulepreload" href="./art.mjs" />
     <link rel="modulepreload" href="./tube.mjs" />
     <link rel="modulepreload" href="./atmosphere.mjs" />
@@ -58,18 +63,51 @@
           ><small id="status">Arriving…</small>
         </div>
       </div>
-      <button id="recover" hidden>Go back online</button
-      ><button id="talk">Chat</button
-      ><button id="menu" aria-label="Hotel menu">☰</button>
+      <button id="recover" hidden>Go back online</button>
+      <button id="talk" aria-label="Chat">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 4h16v12H10l-6 5zM8 8h8m-8 4h5" />
+        </svg>
+        <span>Chat</span>
+      </button>
+      <button id="settings" aria-label="Settings" title="Settings">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            d="M10 2h4l.7 3 2 .9 2.7-1.4 2 3.5-2.3 2v4l2.3 2-2 3.5-2.7-1.4-2 .9-.7 3h-4l-.7-3-2-.9-2.7 1.4-2-3.5 2.3-2v-4L2.6 8l2-3.5 2.7 1.4 2-.9z"
+          />
+          <circle cx="12" cy="12" r="3" />
+        </svg>
+      </button>
+      <button id="menu" aria-label="Hotel menu" title="Hotel menu">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 6h16M4 12h16M4 18h16" />
+        </svg>
+      </button>
     </header>
     <div id="hint" role="status"></div>
     <div id="motion-note" role="status" aria-live="polite" hidden></div>
     <div id="spoken" role="log" aria-live="polite" aria-atomic="true"></div>
-    <footer>
-      <div id="stick" role="group" aria-label="Drag to move"><i></i></div>
-      <div id="commands">
-        <button id="run">Run</button><button id="jump">Jump</button
-        ><button id="act">X</button>
+    <footer id="controls" aria-label="Movement and actions">
+      <div id="stick" role="group" aria-label="Drag to move">
+        <i aria-hidden="true"></i>
+        <svg viewBox="0 0 100 100" aria-hidden="true">
+          <path d="M45 12l5-5 5 5M45 88l5 5 5-5M12 45l-5 5 5 5M88 45l5 5-5 5" />
+        </svg>
+      </div>
+      <div id="commands" role="group" aria-label="Actions">
+        <button id="run" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M5 5l7 7-7 7m8-14 7 7-7 7" />
+          </svg>
+          Run
+        </button>
+        <button id="jump">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M6 10l6-6 6 6m-6-5v12M5 21h14" />
+          </svg>
+          Jump
+        </button>
+        <button id="act"><b>X</b><span>Action</span></button>
       </div>
     </footer>
     <div id="keys">
