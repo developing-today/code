@@ -93,17 +93,18 @@ roc test packages/id-hash/tests/package.roc
 echo "=== JSON text: format, members and string escapes (#26061) ==="
 roc test packages/id-json/package.roc
 roc test packages/id-json/tests/package.roc
-echo "=== Shared pure kits: codec, color contrast and ASCII text tools ==="
+echo "=== Shared pure kits: codec, color, text and ratio recipe ==="
 roc test packages/id-codec/tests/package.roc
 roc test packages/id-color/tests/package.roc
 roc test packages/id-text-tools/tests/package.roc
+roc test packages/id-ratio-recipe/tests/package.roc
 echo "=== Portable Roc libraries, starter and relocated consumer imports ==="
 python3 scripts/test_roc_kit.py
 python3 scripts/test_roc_kit_catalog.py
 python3 scripts/test_roc_package_conformance.py
 echo "=== Roc package inventory and documented zero-dependency guard ==="
 python3 scripts/test_roc_package_import_policy.py
-python3 scripts/roc_package_import_policy.py --require-zero-dependency id-sim-sdk --require-zero-dependency id-codec --require-zero-dependency id-color --require-zero-dependency id-text-tools
+python3 scripts/roc_package_import_policy.py --require-zero-dependency id-sim-sdk --require-zero-dependency id-codec --require-zero-dependency id-color --require-zero-dependency id-text-tools --require-zero-dependency id-ratio-recipe
 echo "=== 5-host app compatibility matrix guard ==="
 python3 -I scripts/roc-kit.py matrix --verify --json >/dev/null
 echo "=== Generated Roc host ABI drift gate ==="
