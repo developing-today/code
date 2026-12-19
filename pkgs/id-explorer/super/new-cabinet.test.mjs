@@ -28,6 +28,8 @@ test('S1.3 • scaffold a working local cabinet, preserve edits and reject inval
   assert.deepEqual(readdirSync(app).sort(),['game.mjs','game.test.mjs','index.html','play.mjs'])
   assert.match(readFileSync(join(app,'game.mjs'),'utf8'),/id:'my-slug'/)
   assert.match(readFileSync(join(app,'index.html'),'utf8'),/src="\.\/play.mjs"/)
+  const playSrc=readFileSync(join(app,'play.mjs'),'utf8')
+  assert.match(playSrc,/save\(k,value\)\{try\{localStorage\.setItem\(key\(k\),JSON\.stringify\(value\)\)\}catch\{\}\}/)
   success(node('--check','super/my-slug/play.mjs'))
   const suite=node('--test','--test-reporter=tap','super/my-slug/game.test.mjs')
   success(suite)

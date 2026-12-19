@@ -19,6 +19,7 @@
 //! Human shells send no `screen_revision`; that token is for agents.
 
 use serde_json::Value;
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::frames::{self, FrameError};
 use crate::render::{Focus, Prompt};
@@ -149,7 +150,9 @@ impl Keys {
                 .text
                 .extend(text.chars().filter(|c| !c.is_control())),
             Key::Backspace => {
-                self.prompt.text.pop();
+                if let Some((start, _)) = self.prompt.text.grapheme_indices(true).next_back() {
+                    self.prompt.text.truncate(start);
+                }
             }
             Key::Enter => {
                 let text = self.prompt.text.trim();

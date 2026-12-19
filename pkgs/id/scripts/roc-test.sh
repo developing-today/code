@@ -99,7 +99,9 @@ python3 scripts/test_roc_kit_catalog.py
 python3 scripts/test_roc_package_conformance.py
 echo "=== Roc package inventory and documented zero-dependency guard ==="
 python3 scripts/test_roc_package_import_policy.py
-python3 scripts/roc_package_import_policy.py
+python3 scripts/roc_package_import_policy.py --require-zero-dependency id-sim-sdk
+echo "=== 5-host app compatibility matrix guard ==="
+python3 -I scripts/roc-kit.py matrix --verify --json >/dev/null
 echo "=== Generated Roc host ABI drift gate ==="
 python3 scripts/test_roc_abi_check.py
 python3 scripts/roc_abi_check.py

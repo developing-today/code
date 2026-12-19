@@ -215,3 +215,62 @@ test('Table authority • a rejected impulse leaves no footprint and a corrected
   assert.deepEqual(h.log(),[{actor:'bob',key:'pool',rev:1,value}])
   await h.recover(1,value)
 })
+
+test('ORA-TABLE-RESTART • #27752/S13.10 rejected pool edits, shots and score field leave zero rows across restart',async t=>{
+  const h=await hotel(t,'pool')
+  const {balls:from}=rack()
+  const twoBall=place(place(from,1,150,110),2,210,110)
+  const pocketed=from.slice(); pocketed[1]=null
+  const overlap=from.slice(); overlap[1]=[190,190]
+  const oob=from.slice(); oob[1]=[53,200]
+  const oobShape=from.slice(); oobShape[1]=[51,200]
+  const fakeRack={balls:place(from,1,150,110),racked:true}
+  const staleFrom=place(from,3,101,151)
+  const missingCue=[null,...from.slice(1)]
+  const rejected=[
+    [{balls:twoBall},'Illegal pool update'],
+    [{balls:pocketed},'Illegal pool update'],
+    [{balls:overlap},'Illegal pool update'],
+    [{balls:oob},'Illegal pool update'],
+    [{balls:oobShape},'Invalid fixture'],
+    [fakeRack,'Illegal pool update'],
+    [{balls:from,shot:{from:staleFrom,angle:0,power:.5}},'Illegal pool update'],
+    [{balls:from,shot:{from,angle:0,power:0}},'Illegal pool update'],
+    [{balls:missingCue,shot:{from:missingCue,angle:0,power:.5}},'Illegal pool update'],
+    [{balls:from,score:100},'Invalid fixture']
+  ]
+  for(const [i,[payload,err]] of rejected.entries()){
+    const actor=await h.joinRoom('tester-'+i,stations.pool[0])
+    const beforeLen=actor.packets.length
+    const count=h.spectator.packets.length
+    await h.edit(actor,0,payload)
+    assert.equal(actor.packets.length,beforeLen+1,'rejection '+i+' must reply explicitly')
+    assert.equal(h.last(actor).error,err,'rejection '+i)
+    assert.equal(h.spectator.packets.length,count)
+    assert.deepEqual(h.log(),[])
+    assert.equal(h.fixture(),undefined)
+  }
+  const valid={id:'ok',balls:place(from,1,150,110)}
+  await h.edit(h.b,0,valid)
+  await h.recover(1,valid)
+})
+
+test('ORA-TABLE-RESTART • #27752 rejected chess turn, promotion, castle, rights and flip+reset leave zero rows across restart',async t=>{
+  const h=await hotel(t,'chess')
+  const opening=play(chessStart(),52,36)
+  await h.edit(h.a,0,opening)
+  const count=h.spectator.packets.length
+  const previous=h.log()
+  const wrongTurn=move({...opening,turn:'w'},{from:51,to:35})
+  const forgedPromo={...opening,board:opening.board.replace('P','Q')}
+  const badCastle={...opening,board:move(opening,{from:4,to:6}).board}
+  const forgedRights={...opening,rights:'q'}
+  const flipAndReset={...chessStart(),flipped:true}
+  for(const bad of [wrongTurn,forgedPromo,badCastle,forgedRights,flipAndReset]){
+    await h.edit(h.b,1,bad)
+    assert.equal(h.last(h.b).error,'Illegal board update')
+    assert.equal(h.spectator.packets.length,count)
+    assert.deepEqual(h.log(),previous)
+  }
+  await h.recover(1,opening)
+})

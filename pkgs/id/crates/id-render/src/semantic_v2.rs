@@ -151,12 +151,15 @@ fn text_element(kind: &str, text: String) -> SemanticDocNode {
     element(kind, BTreeMap::new(), Some(text), Vec::new())
 }
 
-fn tree_title_attrs(attrs: &BTreeMap<String, String>) -> BTreeMap<String, String> {
-    let title = attrs
+pub(crate) fn tree_title(attrs: &BTreeMap<String, String>) -> Option<String> {
+    attrs
         .get("label")
         .and_then(|label| one_line_text(label))
-        .or_else(|| attrs.get("title").and_then(|title| one_line_text(title)));
-    title.map_or_else(BTreeMap::new, |title| {
+        .or_else(|| attrs.get("title").and_then(|title| one_line_text(title)))
+}
+
+fn tree_title_attrs(attrs: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    tree_title(attrs).map_or_else(BTreeMap::new, |title| {
         BTreeMap::from([("title".to_owned(), title)])
     })
 }
@@ -238,7 +241,7 @@ pub fn meter_values(attrs: &BTreeMap<String, String>) -> Option<(f64, f64, f64)>
 
 // Finite endpoints of opposite sign can have an infinite difference.
 // Halve all three inputs only in that case, preserving the normal fast path.
-fn finite_range_fraction(value: f64, min: f64, max: f64) -> f64 {
+pub(crate) fn finite_range_fraction(value: f64, min: f64, max: f64) -> f64 {
     let span = max - min;
     if span.is_finite() {
         (value - min) / span
