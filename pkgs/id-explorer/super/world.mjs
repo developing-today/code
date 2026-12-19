@@ -10,7 +10,7 @@ import {trajectory} from './atmosphere.mjs'
 import {tableTransition} from './table-authority.mjs'
 import {
   address,changePlace,directory,evaluateAccess,friendsRoute,generate,hashPassword,
-  loadPlace,openFriends,permits,proof,routePlace,visible,
+  loadPlace,openFriends,permits,proof,routePlace,TRANSFER_TOKEN_RE,visible,
 } from './places-server.mjs'
 import {
   ACHIEVEMENT_CATALOG,signAchievementProof,verifyAchievementClaim,
@@ -462,7 +462,7 @@ export class SuperWorld {
     if(!address(actor)||!Object.hasOwn(ACHIEVEMENT_CATALOG,achievementId))return null
     if(/pool/i.test(achievementId)||/pool/i.test(runId)||/pool/i.test(worldProof))return null
     const [existing]=this.sql.exec('SELECT * FROM achievements WHERE actor=? AND achievement_id=?',actor,achievementId)
-    if(existing?.revoked===1)return null
+    if(existing&&existing.revoked!==0)return null
     if(existing&&(existing.expires_at==null||existing.expires_at>now))return existing
     const proofId='ach-'+crypto.randomUUID()
     const {proof:signed}=signAchievementProof({achievementId,playerId:actor,runId,worldProof,issuedAt:now,expiresAt,proofId,offline:false,verified:true},this.achievementSecret)
@@ -475,7 +475,7 @@ export class SuperWorld {
     const record={
       proofId:row.proof_id,achievementId:row.achievement_id,playerId:row.actor,
       runId:row.run_id,worldProof:row.world_proof,issuedAt:row.issued_at,
-      expiresAt:row.expires_at,revoked:row.revoked===1,offline:false,verified:true,
+      expiresAt:row.expires_at,revoked:row.revoked!==0,offline:false,verified:true,
       digest:row.digest,hmac:row.hmac,
     }
     const res=verifyAchievementClaim(record,{getProof:id=>id===record.proofId?record:null,secretKey:this.achievementSecret},{nowMs:now})
@@ -613,7 +613,7 @@ export class SuperWorld {
       ...(Number.isSafeInteger(policy.minCoins)&&policy.minCoins>0?{minCoins:policy.minCoins}:{}),
       ...(Array.isArray(policy.requiredAchievements)?{requiredAchievements:policy.requiredAchievements.filter(id=>typeof id==='string').slice(0,8)}:{}),
       ...(Array.isArray(policy.requiredTitles)?{requiredTitles:policy.requiredTitles.filter(t=>typeof t==='string').slice(0,8)}:{}),
-      ...(typeof body.transferToken==='string'&&/^[0-9a-f-]{36}$/.test(body.transferToken)?{transferToken:body.transferToken}:{}),
+      ...(typeof body.transferToken==='string'&&TRANSFER_TOKEN_RE.test(body.transferToken)?{transferToken:body.transferToken}:{}),
       status:'active',
       rev:Math.max(1,Number.isSafeInteger(policy.rev)?policy.rev:1),
     }
@@ -636,7 +636,7 @@ export class SuperWorld {
       if(!raw||typeof raw!=='object'||Array.isArray(raw))return new Response('Invalid JSON object',{status:400})
       body=raw
     }catch{return new Response('Invalid JSON',{status:400})}
-    if(typeof body.transferToken!=='string'||!/^[0-9a-f-]{36}$/.test(body.transferToken))
+    if(typeof body.transferToken!=='string'||!TRANSFER_TOKEN_RE.test(body.transferToken))
       return new Response('Invalid token',{status:400})
     return this.ctx.storage.transactionSync(()=>{
       this.sql.exec('CREATE TABLE IF NOT EXISTS place_settings(id INTEGER PRIMARY KEY CHECK(id=1), policy TEXT NOT NULL)')
@@ -647,6 +647,11 @@ export class SuperWorld {
         return Response.json({status:'modified',owner},{status:409})
       this.sql.exec('DELETE FROM place_settings WHERE id=1')
       this.record(actor,'place',{op:'transfer_rollback',from:actor,rev:existing.rev})
+      const at=Date.now()
+      for(const ws of this.ctx.getWebSockets()){
+        try{ws.serializeAttachment({denied:true,tokens:0,at})}catch{}
+        try{ws.close(4004,'place_rollback')}catch{}
+      }
       return Response.json({status:'rolled_back',owner})
     })
   }
@@ -954,7 +959,7 @@ export class SuperWorld {
     const current0=loadPlace(this.sql,a.place)
     if(m.rev!==current0.rev)return reply({error:'Settings changed. Check the current settings.',place:visible(current0,a.user)})
     if(current0.status==='transferred')return reply({error:'Transferred rooms cannot be modified.',place:visible(current0,a.user)})
-    let transferToken=null,dirTransferred=false,destAttempted=false,destPreCommitRefused=false,importedRev=current0.rev+1
+    let transferToken=null,dirTransferred=false,destAttempted=false,destPreCommitRefused=false,importedRev=current0.rev+1,rollbackError=null
     const rollbackTransfer=async()=>{
       let destCleared=!destAttempted||destPreCommitRefused
       if(destAttempted&&!destPreCommitRefused&&transferToken){
@@ -965,13 +970,17 @@ export class SuperWorld {
             headers:{'content-type':'application/json','X-Super-Place':m.nextOwner,'X-Super-Actor':a.user},
             body:JSON.stringify({transferToken,rev:importedRev}),
           }))
-          destCleared=rbRes.status===200||rbRes.status===404
+          let rbBody=null
+          try{rbBody=await rbRes.json()}catch{}
+          destCleared=(rbRes.status===200&&rbBody?.status==='rolled_back'&&rbBody?.owner===m.nextOwner)||
+            (rbRes.status===404&&rbBody?.status==='absent'&&rbBody?.owner===m.nextOwner)
         }catch{destCleared=false}
       }
+      let hubCleared=!dirTransferred
       if(dirTransferred&&destCleared){
         try{
           const hub=this.env.SUPER_WORLD.get(this.env.SUPER_WORLD.idFromName('places-v1'))
-          await hub.fetch(new Request('https://super.internal/transfer/rollback',{
+          const hubRes=await hub.fetch(new Request('https://super.internal/transfer/rollback',{
             method:'POST',
             headers:{
               'X-Super-Place':a.place,
@@ -980,9 +989,13 @@ export class SuperWorld {
               ...(transferToken?{'X-Super-Transfer-Token':transferToken}:{}),
             },
           }))
-        }catch{}
+          hubCleared=hubRes.ok
+        }catch{hubCleared=false}
       }
-      return !destAttempted||destCleared
+      rollbackError=!destCleared?'Transfer rollback blocked: target room changed.':
+        !hubCleared?'Transfer rollback incomplete: reconciliation needed.':
+        null
+      return (!destAttempted||destCleared)&&hubCleared
     }
     // Perform cross-DO directory/migration and remote entitlement prefetches BEFORE
     // entering the synchronous revision-check -> commit -> evict critical section.
@@ -1031,12 +1044,12 @@ export class SuperWorld {
           }))
         }catch{
           const rbOk=await rollbackTransfer()
-          return reply({error:rbOk?'Transfer failed while migrating room.':'Transfer rollback blocked: target room changed.',place:visible(current0,a.user)})
+          return reply({error:rbOk?'Transfer failed while migrating room.':rollbackError,place:visible(current0,a.user)})
         }
         if(!impRes.ok){
           if(impRes.status===409)destPreCommitRefused=true
           const rbOk=await rollbackTransfer()
-          return reply({error:rbOk?'Transfer failed while migrating room.':'Transfer rollback blocked: target room changed.',place:visible(current0,a.user)})
+          return reply({error:rbOk?'Transfer failed while migrating room.':rollbackError,place:visible(current0,a.user)})
         }
       }
     }
@@ -1089,7 +1102,7 @@ export class SuperWorld {
     if(error){
       if(dirTransferred){
         const rbOk=await rollbackTransfer()
-        if(!rbOk)return reply({error:'Transfer rollback blocked: target room changed.',place:visible(current,a.user)})
+        if(!rbOk)return reply({error:rollbackError,place:visible(current,a.user)})
       }
       return reply({error,place:visible(current,a.user)})
     }

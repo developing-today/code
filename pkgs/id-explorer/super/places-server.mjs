@@ -9,7 +9,7 @@ const LOOKUP_WINDOW_MS=60000
 const PLACE_ID_RE=/^[a-z0-9_-]{1,32}$/
 const ACHIEVEMENT_ID_RE=/^[a-z][a-z0-9_]{1,47}$/
 const HEX64_RE=/^[a-f0-9]{64}$/
-const TRANSFER_TOKEN_RE=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+export const TRANSFER_TOKEN_RE=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const validTransferToken=t=>typeof t==='string'&&TRANSFER_TOKEN_RE.test(t)
 const DENIED_RESPONSE=()=>new Response('Place unavailable',{status:403})
 const INTERNAL_ORIGIN='https://super.internal'
