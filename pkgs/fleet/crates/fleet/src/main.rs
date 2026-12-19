@@ -55,6 +55,8 @@ mod gh;
 mod actions;
 #[cfg(feature = "commander")]
 mod commander;
+#[cfg(feature = "deploy")]
+mod deploy_cmd;
 #[cfg(any(
     feature = "commander",
     feature = "http",
@@ -153,6 +155,9 @@ fn compiled_capabilities() -> CapabilitySet {
     }
     if cfg!(feature = "kv") {
         caps.insert(Capability::Kv);
+    }
+    if cfg!(feature = "deploy") {
+        caps.insert(Capability::Deploy);
     }
     if cfg!(feature = "mcp-serve") {
         caps.insert(Capability::McpServe);
@@ -1149,6 +1154,10 @@ fn run_domain_with_initializer(
             #[cfg(feature = "kv")]
             if d.name == "kv" {
                 return kv::run(args);
+            }
+            #[cfg(feature = "deploy")]
+            if d.name == "deploy" {
+                return deploy_cmd::run(args);
             }
             // Design #10405 D1, slice S1: fleet itself as a stdio MCP
             // server over this invocation's effective domain set; its
