@@ -739,3 +739,124 @@ test("ORA-R2-WAVE2-REGRESSIONS: invisible/control secrets fail closed 503, inval
   const loneHeaders = new Headers(r2CacheHeaders({ visibility: "private", filename: "lone\ud800.bin" }));
   assert.equal(loneHeaders.get("content-disposition"), 'attachment; filename="lone_.bin"');
 });
+
+test("ORA-R2-H1-SECRET: Default_Ignorable_Code_Point, U+2800, lone surrogates, and C1 controls fail closed 503; BMP sweep has zero leaks", async () => {
+  const {
+    default: worker,
+    buildR2CdnManifest,
+    mintSignedR2Url,
+    verifySignedR2Request,
+  } = await workerModPromise;
+  const key = "launchpad-private/v1/owner_123456/11111111-2222-4333-8444-555555555555";
+  const bucket = makeFakeR2({ [key]: "TOP_SECRET" });
+  const now = Math.floor(Date.now() / 1000);
+
+  const badSecrets = [
+    "\u034f",
+    "\u115f",
+    "\u1160",
+    "\u17b4",
+    "\u17b5",
+    "\u180b",
+    "\u180f",
+    "\u2065",
+    "\u3164",
+    "\ufe0f",
+    "\uffa0",
+    "\ufff0",
+    "\u{e0100}",
+    "\u2800",
+    "\ud800",
+    "\udc00",
+    "valid\u0085",
+    "valid\u0080",
+    "valid\u009f",
+    "valid\ud800",
+    "valid\udc00",
+    "\ud800valid",
+    "\ud800\ud800",
+    "\udc00\ud800",
+    "\ud83d\ude00\ud800",
+    "\ud83d\ude00\udc00",
+    " \u2800 ",
+    "\u034f\u200b\ufe0f",
+  ];
+
+  for (const badSecret of badSecrets) {
+    assert.equal(
+      buildR2CdnManifest({ R2_SIGNED_URL_SECRET: badSecret }).signedUrlsConfigured,
+      false,
+      `manifest must reject ${JSON.stringify(badSecret)}`,
+    );
+    await assert.rejects(
+      () => mintSignedR2Url({ kind: "blob", key, secret: badSecret, ttlSeconds: 60, nowSeconds: now }),
+      (err) => err?.status === 503 && err?.code === "signed_urls_unconfigured",
+      `mint must reject ${JSON.stringify(badSecret)}`,
+    );
+    const req = new Request(`https://id-launchpad.example/try/r2/signed/blob/${key}?exp=${now + 60}&sig=${"a".repeat(64)}`);
+    assert.deepEqual(await verifySignedR2Request(req, badSecret, now), {
+      ok: false,
+      status: 503,
+      error: "signed_urls_unconfigured",
+    });
+    const res = await worker.fetch(req, { R2_SIGNED_URL_SECRET: badSecret, GRAPH_BLOBS: bucket });
+    assert.equal(res.status, 503, `fetch must return 503 for ${JSON.stringify(badSecret)}`);
+  }
+
+  // Full BMP sweep (0x0000..0xFFFF): zero Default_Ignorable_Code_Point / Cc / Cf / Zl / Zp / Zs / U+2800 / lone surrogate single-char secrets pass
+  const invisibleRe = /^[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Zs}\p{Default_Ignorable_Code_Point}\u2800]$/u;
+  let checked = 0;
+  const leaks = [];
+  for (let cp = 0; cp <= 0xffff; cp++) {
+    const isSurrogate = cp >= 0xd800 && cp <= 0xdfff;
+    const ch = String.fromCharCode(cp);
+    if (!isSurrogate && !invisibleRe.test(ch)) continue;
+    checked++;
+    if (buildR2CdnManifest({ R2_SIGNED_URL_SECRET: ch }).signedUrlsConfigured) {
+      leaks.push(`U+${cp.toString(16).toUpperCase().padStart(4, "0")}`);
+    }
+  }
+  assert.ok(checked > 2000, `expected BMP sweep to check >2000 code points, got ${checked}`);
+  assert.deepEqual(leaks, [], `BMP invisible/control/surrogate secret leaks: ${leaks.join(", ")}`);
+
+  // Untrimmed valid secret keeps exact whitespace semantics (exact=200, trimmed=403)
+  const paddedSecret = "  valid  ";
+  assert.equal(buildR2CdnManifest({ R2_SIGNED_URL_SECRET: paddedSecret }).signedUrlsConfigured, true);
+  const minted = await mintSignedR2Url({
+    baseUrl: "https://id-launchpad.example",
+    kind: "blob",
+    key,
+    secret: paddedSecret,
+    ttlSeconds: 60,
+    nowSeconds: now,
+  });
+  const exactRes = await worker.fetch(new Request(minted.url), {
+    R2_SIGNED_URL_SECRET: paddedSecret,
+    GRAPH_BLOBS: bucket,
+  });
+  assert.equal(exactRes.status, 200);
+  assert.equal(await exactRes.text(), "TOP_SECRET");
+  const trimmedRes = await worker.fetch(new Request(minted.url), {
+    R2_SIGNED_URL_SECRET: "valid",
+    GRAPH_BLOBS: bucket,
+  });
+  assert.equal(trimmedRes.status, 403);
+
+  // Valid astral surrogate pair remains accepted
+  const emojiSecret = "valid-😀";
+  assert.equal(buildR2CdnManifest({ R2_SIGNED_URL_SECRET: emojiSecret }).signedUrlsConfigured, true);
+  const emojiMinted = await mintSignedR2Url({
+    baseUrl: "https://id-launchpad.example",
+    kind: "blob",
+    key,
+    secret: emojiSecret,
+    ttlSeconds: 60,
+    nowSeconds: now,
+  });
+  const emojiRes = await worker.fetch(new Request(emojiMinted.url), {
+    R2_SIGNED_URL_SECRET: emojiSecret,
+    GRAPH_BLOBS: bucket,
+  });
+  assert.equal(emojiRes.status, 200);
+  assert.equal(await emojiRes.text(), "TOP_SECRET");
+});

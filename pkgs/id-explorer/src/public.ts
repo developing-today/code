@@ -78,12 +78,27 @@ const R2_KEY_PATTERNS: Record<string, RegExp[]> = {
 const r2Utf8 = new TextEncoder();
 const runsPublicReady = new WeakSet<D1Database>();
 
+function hasLoneSurrogate(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < value.length ? value.charCodeAt(i + 1) : 0;
+      if (next < 0xdc00 || next > 0xdfff) return true;
+      i++;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function isConfiguredSecret(secret: unknown): secret is string {
   return (
     typeof secret === "string" &&
     secret.length > 0 &&
-    !/[\u0000-\u001f\u007f]/.test(secret) &&
-    /[^\s\p{Cf}\p{Cc}]/u.test(secret)
+    !/\p{Cc}/u.test(secret) &&
+    !hasLoneSurrogate(secret) &&
+    /[^\s\p{Cf}\p{Cc}\p{Default_Ignorable_Code_Point}\u2800]/u.test(secret)
   );
 }
 
