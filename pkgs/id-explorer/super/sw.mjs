@@ -26,11 +26,15 @@ async function asset(url){
 }
 
 async function install(){
-  // No shell writes until every route passes. A failed new generation cannot
-  // take over from the previous worker. Wait for sibling writes before cleanup.
-  const entries=await Promise.all([...urls].map(asset))
+  // Drain each validated response into the new generation immediately. A
+  // browser may stall further requests while earlier bodies are unread.
+  // This worker cannot activate until all writes succeed. On failure,
+  // wait for every sibling before dropping the incomplete generation.
   const cache=await caches.open(cacheName)
-  const writes=await Promise.allSettled(entries.map(({request,response})=>cache.put(request,response)))
+  const writes=await Promise.allSettled([...urls].map(async url=>{
+    const {request,response}=await asset(url)
+    await cache.put(request,response)
+  }))
   const failure=writes.find(item=>item.status==='rejected')
   if(failure){
     await caches.delete(cacheName)

@@ -227,7 +227,10 @@ function find(api,p,q,target,objects){
       const next=point(j)
       if(!available(api,next)){closed[j]=1;continue}
       cost[j]=g;via[j]=i
-      push(j,g+distance(next,q))
+      // With eight movement directions, octile distance avoids exploring
+      // wide bands of near-ties along a long diagonal approach.
+      const dx=Math.abs(next.x-q.x),dy=Math.abs(next.y-q.y)
+      push(j,g+Math.max(dx,dy)+(Math.SQRT2-1)*Math.min(dx,dy))
     }
   }
   return null
