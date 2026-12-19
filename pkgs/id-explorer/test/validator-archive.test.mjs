@@ -36,6 +36,15 @@ test("archive immutable releases, deduplicate, reject catalog drift and serve on
   const doc = await validatorResponse(request("release/" + revision + ".json"), bucket);
   assert.deepEqual(await doc.json(), descriptor);
   assert.equal((await validatorResponse(request("last-complete.json"), bucket)).status, 404);
+  const workerPath = "release/" + revision + "/player/replay-worker.mjs";
+  const worker = await validatorResponse(request(workerPath), bucket);
+  assert.equal(worker.headers.get("content-type"), "text/javascript");
+  assert.match(worker.headers.get("content-security-policy"), /connect-src 'none'/);
+  assert.equal(worker.headers.get("x-id-object-sha256"), descriptor.workerSha256);
+  const direct = await validatorResponse(request("sha256/" + descriptor.workerSha256 + ".mjs"), bucket);
+  assert.equal(direct.headers.get("content-type"), "text/plain");
+  memory.set("sha256/" + descriptor.workerSha256 + ".mjs", Buffer.from("wrong code"));
+  assert.equal((await validatorResponse(request(workerPath), bucket)).status, 502);
   memory.set(path, Buffer.from("tampered"));
   assert.equal((await validatorResponse(request(path), bucket)).status, 502);
 });
