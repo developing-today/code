@@ -9,6 +9,8 @@ const LOOKUP_WINDOW_MS=60000
 const PLACE_ID_RE=/^[a-z0-9_-]{1,32}$/
 const ACHIEVEMENT_ID_RE=/^[a-z][a-z0-9_]{1,47}$/
 const HEX64_RE=/^[a-f0-9]{64}$/
+const TRANSFER_TOKEN_RE=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+const validTransferToken=t=>typeof t==='string'&&TRANSFER_TOKEN_RE.test(t)
 const DENIED_RESPONSE=()=>new Response('Place unavailable',{status:403})
 const INTERNAL_ORIGIN='https://super.internal'
 const INTERNAL_REGISTERED=INTERNAL_ORIGIN+'/registered'
@@ -29,6 +31,7 @@ function ensurePlacesSchema(sql){
   if(!cols.has('deleted_at'))sql.exec('ALTER TABLE places ADD COLUMN deleted_at INTEGER')
   if(!cols.has('name'))sql.exec("ALTER TABLE places ADD COLUMN name TEXT NOT NULL DEFAULT 'Side room'")
   if(!cols.has('transferred_to'))sql.exec('ALTER TABLE places ADD COLUMN transferred_to TEXT')
+  if(!cols.has('transfer_token'))sql.exec('ALTER TABLE places ADD COLUMN transfer_token TEXT')
   sql.exec('CREATE TABLE IF NOT EXISTS place_lookup_rates(actor TEXT PRIMARY KEY, window_start INTEGER NOT NULL, count INTEGER NOT NULL)')
 }
 
@@ -115,29 +118,47 @@ export function directory(sql,request,opts={}){
     if(actor!==owner)return DENIED_RESPONSE()
     const target=request.headers.get('X-Super-Target')
     if(!address(target)||target===owner)return new Response('Invalid target',{status:400})
+    const token=request.headers.get('X-Super-Transfer-Token')
+    if(token!==null&&!validTransferToken(token))return new Response('Invalid transfer token',{status:400})
     const [existing]=sql.exec('SELECT * FROM places WHERE owner=?',owner)
     if(!existing||existing.status!=='active')return DENIED_RESPONSE()
     const [conflict]=sql.exec('SELECT 1 FROM places WHERE owner=?',target)
     if(conflict)return new Response('Target already owns a place',{status:409})
     // Tombstone oldOwner so reconnect never resurrects the transferred room.
-    sql.exec("UPDATE places SET status='transferred',transferred_to=?,updated_at=?,rev=rev+1 WHERE owner=?",target,now,owner)
-    sql.exec("INSERT INTO places(owner,created_at,updated_at,status,rev,deleted_at,name,transferred_to) VALUES(?,?,?,'active',0,NULL,?,NULL)",
-      target,now,now,existing.name??'Side room')
+    sql.exec("UPDATE places SET status='transferred',transferred_to=?,transfer_token=?,updated_at=?,rev=rev+1 WHERE owner=?",target,token,now,owner)
+    sql.exec("INSERT INTO places(owner,created_at,updated_at,status,rev,deleted_at,name,transferred_to,transfer_token) VALUES(?,?,?,'active',0,NULL,?,NULL,?)",
+      target,now,now,existing.name??'Side room',token)
     return Response.json({status:'transferred',from:owner,to:target})
+  }
+  if(path==='/transfer/commit'){
+    if(actor!==owner)return DENIED_RESPONSE()
+    const target=request.headers.get('X-Super-Target')
+    if(!address(target)||target===owner)return new Response('Invalid target',{status:400})
+    const token=request.headers.get('X-Super-Transfer-Token')
+    if(!validTransferToken(token))return new Response('Transfer token mismatch',{status:409})
+    const [oldRow]=sql.exec('SELECT owner,status,transferred_to,transfer_token FROM places WHERE owner=?',owner)
+    if(!oldRow||oldRow.status!=='transferred'||oldRow.transferred_to!==target||!oldRow.transfer_token||oldRow.transfer_token!==token)
+      return new Response('Transfer token mismatch',{status:409})
+    sql.exec('UPDATE places SET transfer_token=NULL WHERE owner=? AND transfer_token=?',owner,token)
+    sql.exec('UPDATE places SET transfer_token=NULL WHERE owner=? AND transfer_token=?',target,token)
+    return Response.json({status:'committed',from:owner,to:target})
   }
   if(path==='/transfer/rollback'){
     if(actor!==owner)return DENIED_RESPONSE()
     const target=request.headers.get('X-Super-Target')
     if(!address(target)||target===owner)return new Response('Invalid target',{status:400})
-    const [oldRow]=sql.exec('SELECT owner,status,transferred_to,updated_at FROM places WHERE owner=?',owner)
+    const token=request.headers.get('X-Super-Transfer-Token')
+    const [oldRow]=sql.exec('SELECT owner,status,transferred_to,updated_at,transfer_token FROM places WHERE owner=?',owner)
     if(!oldRow||oldRow.status!=='transferred'||oldRow.transferred_to!==target)return DENIED_RESPONSE()
-    const [tgtRow]=sql.exec('SELECT owner,status,rev,created_at,updated_at FROM places WHERE owner=?',target)
+    if(!validTransferToken(token)||!oldRow.transfer_token||oldRow.transfer_token!==token)
+      return new Response('Transfer rollback blocked',{status:409})
+    const [tgtRow]=sql.exec('SELECT owner,status,rev,created_at,updated_at,transfer_token FROM places WHERE owner=?',target)
     if(tgtRow){
-      if(tgtRow.status!=='active'||tgtRow.rev!==0||tgtRow.created_at!==oldRow.updated_at||tgtRow.updated_at!==oldRow.updated_at)
+      if(tgtRow.status!=='active'||tgtRow.rev!==0||tgtRow.created_at!==oldRow.updated_at||tgtRow.updated_at!==oldRow.updated_at||tgtRow.transfer_token!==token)
         return new Response('Target room already modified',{status:409})
       sql.exec('DELETE FROM places WHERE owner=?',target)
     }
-    sql.exec("UPDATE places SET status='active',transferred_to=NULL,updated_at=?,rev=rev+1 WHERE owner=?",now,owner)
+    sql.exec("UPDATE places SET status='active',transferred_to=NULL,transfer_token=NULL,updated_at=?,rev=rev+1 WHERE owner=?",now,owner)
     return Response.json({status:'rolled_back',from:owner,to:target})
   }
   return DENIED_RESPONSE()

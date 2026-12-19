@@ -461,7 +461,8 @@ export class SuperWorld {
   issueAchievement(actor,achievementId,{runId='',worldProof='',now=Date.now(),expiresAt=null}={}){
     if(!address(actor)||!Object.hasOwn(ACHIEVEMENT_CATALOG,achievementId))return null
     if(/pool/i.test(achievementId)||/pool/i.test(runId)||/pool/i.test(worldProof))return null
-    const [existing]=this.sql.exec('SELECT * FROM achievements WHERE actor=? AND achievement_id=? AND revoked=0',actor,achievementId)
+    const [existing]=this.sql.exec('SELECT * FROM achievements WHERE actor=? AND achievement_id=?',actor,achievementId)
+    if(existing?.revoked===1)return null
     if(existing&&(existing.expires_at==null||existing.expires_at>now))return existing
     const proofId='ach-'+crypto.randomUUID()
     const {proof:signed}=signAchievementProof({achievementId,playerId:actor,runId,worldProof,issuedAt:now,expiresAt,proofId,offline:false,verified:true},this.achievementSecret)
@@ -638,9 +639,12 @@ export class SuperWorld {
     if(typeof body.transferToken!=='string'||!/^[0-9a-f-]{36}$/.test(body.transferToken))
       return new Response('Invalid token',{status:400})
     return this.ctx.storage.transactionSync(()=>{
-      const existing=loadPlace(this.sql,owner)
-      if(existing.transferToken!==body.transferToken||existing.rev!==body.rev||existing.status!=='active')
-        return new Response('Place already modified',{status:409})
+      this.sql.exec('CREATE TABLE IF NOT EXISTS place_settings(id INTEGER PRIMARY KEY CHECK(id=1), policy TEXT NOT NULL)')
+      const [row]=this.sql.exec('SELECT policy FROM place_settings WHERE id=1')
+      if(!row)return Response.json({status:'absent',owner},{status:404})
+      const existing=JSON.parse(row.policy)
+      if(existing.owner!==owner||existing.transferToken!==body.transferToken||existing.rev!==body.rev||existing.status!=='active')
+        return Response.json({status:'modified',owner},{status:409})
       this.sql.exec('DELETE FROM place_settings WHERE id=1')
       this.record(actor,'place',{op:'transfer_rollback',from:actor,rev:existing.rev})
       return Response.json({status:'rolled_back',owner})
@@ -667,7 +671,7 @@ export class SuperWorld {
       if(pathname==='/entitlements')return this._entitlementsRoute(request)
       if(pathname==='/place/import')return this._importPlaceRoute(request)
       if(pathname==='/place/import/rollback')return this._importRollbackRoute(request)
-      if(['/registered','/delete','/deactivate','/restore','/transfer','/transfer/rollback','/quota','/lookup'].includes(pathname))
+      if(['/registered','/delete','/deactivate','/restore','/transfer','/transfer/commit','/transfer/rollback','/quota','/lookup'].includes(pathname))
         return this.ctx.storage.transactionSync(()=>directory(this.sql,request,{quota:this.env?.PLACE_DIRECTORY_QUOTA}))
       return new Response('Place unavailable',{status:403})
     }
@@ -950,27 +954,35 @@ export class SuperWorld {
     const current0=loadPlace(this.sql,a.place)
     if(m.rev!==current0.rev)return reply({error:'Settings changed. Check the current settings.',place:visible(current0,a.user)})
     if(current0.status==='transferred')return reply({error:'Transferred rooms cannot be modified.',place:visible(current0,a.user)})
-    let transferToken=null,dirTransferred=false,importedOk=false,importedRev=current0.rev+1
+    let transferToken=null,dirTransferred=false,destAttempted=false,destPreCommitRefused=false,importedRev=current0.rev+1
     const rollbackTransfer=async()=>{
-      if(importedOk&&transferToken){
+      let destCleared=!destAttempted||destPreCommitRefused
+      if(destAttempted&&!destPreCommitRefused&&transferToken){
         try{
           const dest=this.env.SUPER_WORLD.get(this.env.SUPER_WORLD.idFromName('place-v1:'+m.nextOwner))
-          await dest.fetch(new Request('https://super.internal/place/import/rollback',{
+          const rbRes=await dest.fetch(new Request('https://super.internal/place/import/rollback',{
             method:'POST',
             headers:{'content-type':'application/json','X-Super-Place':m.nextOwner,'X-Super-Actor':a.user},
             body:JSON.stringify({transferToken,rev:importedRev}),
           }))
-        }catch{}
+          destCleared=rbRes.status===200||rbRes.status===404
+        }catch{destCleared=false}
       }
-      if(dirTransferred){
+      if(dirTransferred&&destCleared){
         try{
           const hub=this.env.SUPER_WORLD.get(this.env.SUPER_WORLD.idFromName('places-v1'))
           await hub.fetch(new Request('https://super.internal/transfer/rollback',{
             method:'POST',
-            headers:{'X-Super-Place':a.place,'X-Super-Actor':a.user,'X-Super-Target':m.nextOwner},
+            headers:{
+              'X-Super-Place':a.place,
+              'X-Super-Actor':a.user,
+              'X-Super-Target':m.nextOwner,
+              ...(transferToken?{'X-Super-Transfer-Token':transferToken}:{}),
+            },
           }))
         }catch{}
       }
+      return !destAttempted||destCleared
     }
     // Perform cross-DO directory/migration and remote entitlement prefetches BEFORE
     // entering the synchronous revision-check -> commit -> evict critical section.
@@ -990,7 +1002,11 @@ export class SuperWorld {
       try{
         const hub=this.env.SUPER_WORLD.get(this.env.SUPER_WORLD.idFromName('places-v1'))
         const headers=new Headers({'X-Super-Place':a.place,'X-Super-Actor':a.user})
-        if(m.op==='transfer')headers.set('X-Super-Target',m.nextOwner)
+        if(m.op==='transfer'){
+          transferToken=crypto.randomUUID()
+          headers.set('X-Super-Target',m.nextOwner)
+          headers.set('X-Super-Transfer-Token',transferToken)
+        }
         dirRes=await hub.fetch(new Request('https://super.internal/'+m.op,{method:'POST',headers}))
       }catch{return reply({error:'Directory unavailable.',place:visible(current0,a.user)})}
       if(!dirRes.ok){
@@ -1001,7 +1017,7 @@ export class SuperWorld {
       }
       if(m.op==='transfer'){
         dirTransferred=true
-        transferToken=crypto.randomUUID()
+        destAttempted=true
         let impRes
         try{
           const dest=this.env.SUPER_WORLD.get(this.env.SUPER_WORLD.idFromName('place-v1:'+m.nextOwner))
@@ -1014,14 +1030,14 @@ export class SuperWorld {
             }),
           }))
         }catch{
-          await rollbackTransfer()
-          return reply({error:'Transfer failed while migrating room.',place:visible(current0,a.user)})
+          const rbOk=await rollbackTransfer()
+          return reply({error:rbOk?'Transfer failed while migrating room.':'Transfer rollback blocked: target room changed.',place:visible(current0,a.user)})
         }
         if(!impRes.ok){
-          await rollbackTransfer()
-          return reply({error:'Transfer failed while migrating room.',place:visible(current0,a.user)})
+          if(impRes.status===409)destPreCommitRefused=true
+          const rbOk=await rollbackTransfer()
+          return reply({error:rbOk?'Transfer failed while migrating room.':'Transfer rollback blocked: target room changed.',place:visible(current0,a.user)})
         }
-        importedOk=true
       }
     }
     const skipPrefetch=['delete','deactivate','transfer'].includes(m.op)
@@ -1071,7 +1087,10 @@ export class SuperWorld {
     }
     const {next,invite,error}=result
     if(error){
-      if(dirTransferred)await rollbackTransfer()
+      if(dirTransferred){
+        const rbOk=await rollbackTransfer()
+        if(!rbOk)return reply({error:'Transfer rollback blocked: target room changed.',place:visible(current,a.user)})
+      }
       return reply({error,place:visible(current,a.user)})
     }
     const pwChanged=(next.pwEpoch??0)!==(current.pwEpoch??0)
@@ -1102,6 +1121,20 @@ export class SuperWorld {
     if(next.status==='transferred'){
       ws.serializeAttachment({denied:true,tokens:0,at:Date.now()})
       try{ws.close(4004,'place_transferred')}catch{}
+      if(dirTransferred&&transferToken&&this.env?.SUPER_WORLD){
+        try{
+          const hub=this.env.SUPER_WORLD.get(this.env.SUPER_WORLD.idFromName('places-v1'))
+          await hub.fetch(new Request('https://super.internal/transfer/commit',{
+            method:'POST',
+            headers:{
+              'X-Super-Place':a.place,
+              'X-Super-Actor':a.user,
+              'X-Super-Target':m.nextOwner,
+              'X-Super-Transfer-Token':transferToken,
+            },
+          }))
+        }catch{}
+      }
     }
   }
   async webSocketMessage(ws,raw) {

@@ -645,3 +645,155 @@ test('R3 lifecycle & transfer atomicity oracle • ROOM_REFUSAL_LABELS parity, c
   })))
   assert.equal(fdo.sql.exec('SELECT count(*) n FROM friend_petnames WHERE owner=?',visitor)[0].n,0)
 })
+
+test('R4 transfer commit barrier & rollback safety oracle • throw-after-commit rolls back cleanly, mutated target 409 blocks /transfer/rollback, committed transfer rejects /transfer/rollback with 409',async t=>{
+  const sqlite=await import('node:sqlite').catch(()=>null)
+  if(!sqlite)return t.skip('Requires built-in SQLite')
+  const {loadPlace}=await import('./places-server.mjs')
+  const dos=new Map()
+  const hooks={importAfter:null}
+  const capturedTokens=[]
+  let transferRollbackCalls=0
+  const clock={now:1800000000000}
+  t.mock.method(Date,'now',()=>clock.now)
+  const env={SUPER_WORLD:{
+    idFromName:key=>key,
+    get:key=>({async fetch(req){
+      const url=new URL(req.url)
+      if(key==='places-v1'&&url.pathname==='/transfer'){
+        const tok=req.headers.get('X-Super-Transfer-Token')
+        if(tok)capturedTokens.push(tok)
+      }
+      if(key==='places-v1'&&url.pathname==='/transfer/rollback')transferRollbackCalls++
+      const res=await getDO(key).world.fetch(req)
+      if(key.startsWith('place-v1:')&&url.pathname==='/place/import'&&hooks.importAfter){
+        await hooks.importAfter(key,req,res)
+      }
+      return res
+    }}),
+  }}
+  function getDO(key){
+    if(dos.has(key))return dos.get(key)
+    const db=new sqlite.DatabaseSync(':memory:')
+    t.after(()=>db.close())
+    const sql={exec:(q,...args)=>db.prepare(q).all(...args)}
+    const sockets=[]
+    let sp=0
+    const storage={sql,setAlarm:async()=>{},getAlarm:async()=>null,transactionSync(fn){
+      const tag='sp_'+(++sp)
+      db.exec('SAVEPOINT '+tag)
+      try{const r=fn();db.exec('RELEASE '+tag);return r}
+      catch(e){db.exec('ROLLBACK TO '+tag+'; RELEASE '+tag);throw e}
+    }}
+    const ctx={storage,getWebSockets:()=>sockets.filter(s=>s.readyState===1)}
+    const world=new SuperWorld(ctx,env)
+    const entry={world,sql,db,sockets}
+    dos.set(key,entry)
+    return entry
+  }
+  let seq=0
+  async function connectWS(doKey,user,place=null,extra={}){
+    const d=getDO(doKey)
+    let data={user,at:clock.now,tokens:35,...(place?{place}:{})}
+    const ws={readyState:1,packets:[],code:null,reason:null,
+      close(code,reason){ws.code=code;ws.reason=reason;ws.readyState=3},
+      send:raw=>ws.packets.push(JSON.parse(raw)),
+      serializeAttachment:a=>{data=structuredClone(a)},
+      deserializeAttachment:()=>structuredClone(data)}
+    d.sockets.push(ws)
+    clock.now+=50
+    await d.world.webSocketMessage(ws,JSON.stringify({
+      type:'hi',key:'a'.repeat(36),name:'User',expected:user,...(place?{place}:{}),...extra,
+    }))
+    return ws
+  }
+  const send=async(doKey,ws,m)=>{clock.now+=1000;await getDO(doKey).world.webSocketMessage(ws,JSON.stringify(m));return ws.packets.at(-1)}
+
+  // Legacy DB migration check: pre-existing places table without transfer_token gets migrated idempotently
+  const legacy=await dbFor(t)
+  legacy.sql.exec("CREATE TABLE places(owner TEXT PRIMARY KEY, created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'active', rev INTEGER NOT NULL DEFAULT 0, deleted_at INTEGER, name TEXT NOT NULL DEFAULT 'Side room', transferred_to TEXT)")
+  legacy.sql.exec('INSERT INTO places(owner) VALUES(?)',owner)
+  assert.equal(directory(legacy.sql,new Request('https://super.internal/quota',{method:'POST'})).status,200)
+  const cols=new Set([...legacy.sql.exec('PRAGMA table_info(places)')].map(c=>c.name))
+  assert.equal(cols.has('transfer_token'),true)
+
+  // Register owner room & check /place/import/rollback 404 when target row is absent
+  const dir=getDO('places-v1')
+  assert.equal((await dir.world.fetch(new Request('https://super.internal/registered',{method:'POST',headers:{'X-Super-Place':owner,'X-Super-Actor':owner}}))).status,204)
+  const absentRes=await getDO('place-v1:'+other).world.fetch(new Request('https://super.internal/place/import/rollback',{
+    method:'POST',headers:{'content-type':'application/json','X-Super-Place':other,'X-Super-Actor':owner},
+    body:JSON.stringify({transferToken:'11111111-1111-4111-8111-111111111111',rev:1}),
+  }))
+  assert.equal(absentRes.status,404)
+  assert.equal((await absentRes.json()).status,'absent')
+
+  const aliceWs=await connectWS('place-v1:'+owner,owner,owner)
+  await send('place-v1:'+owner,aliceWs,{type:'place',request:++seq,op:'configure',rev:0,name:'Vault',public:true,allow:[],block:[]})
+
+  // Case 1: throw-after-commit on /place/import -> rollbackTransfer deletes target row and rolls back places-v1
+  transferRollbackCalls=0
+  hooks.importAfter=async key=>{
+    // Confirm row actually committed before throwing!
+    assert.equal(getDO(key).sql.exec('SELECT count(*) n FROM place_settings')[0].n,1)
+    throw Error('dropped response after commit')
+  }
+  const throwAfter=await send('place-v1:'+owner,aliceWs,{type:'place',request:++seq,op:'transfer',rev:1,nextOwner:other})
+  hooks.importAfter=null
+  assert.equal(throwAfter.error,'Transfer failed while migrating room.')
+  assert.equal(transferRollbackCalls,1)
+  assert.equal(getDO('place-v1:'+other).sql.exec('SELECT count(*) n FROM place_settings')[0].n,0)
+  assert.equal(dir.sql.exec('SELECT status,transfer_token FROM places WHERE owner=?',owner)[0].status,'active')
+  assert.equal(dir.sql.exec('SELECT status,transfer_token FROM places WHERE owner=?',owner)[0].transfer_token,null)
+  assert.equal(dir.sql.exec('SELECT count(*) n FROM places WHERE owner=?',other)[0].n,0)
+
+  // Case 2: target mutated mid-window (rev bumped via configure) -> /place/import/rollback returns 409 -> /transfer/rollback NOT called
+  transferRollbackCalls=0
+  const oldPolicyJson=getDO('place-v1:'+owner).sql.exec('SELECT policy FROM place_settings WHERE id=1')[0].policy
+  hooks.importAfter=async()=>{
+    // Simulate owner revision conflict on oldOwner AND target owner mutating target room before rollbackTransfer runs
+    const oldBumped={...JSON.parse(oldPolicyJson),rev:2}
+    getDO('place-v1:'+owner).sql.exec('INSERT OR REPLACE INTO place_settings VALUES(1,?)',JSON.stringify(oldBumped))
+    const otherWs=await connectWS('place-v1:'+other,other,other)
+    const mutated=await send('place-v1:'+other,otherWs,{type:'place',request:++seq,op:'configure',rev:2,name:'Hijacked',public:false,allow:[],block:[]})
+    assert.equal(mutated.place.rev,3)
+  }
+  const blockedRb=await send('place-v1:'+owner,aliceWs,{type:'place',request:++seq,op:'transfer',rev:1,nextOwner:other})
+  hooks.importAfter=null
+  assert.equal(blockedRb.error,'Transfer rollback blocked: target room changed.')
+  assert.equal(transferRollbackCalls,0)
+  assert.equal(dir.sql.exec('SELECT status FROM places WHERE owner=?',other)[0].status,'active')
+  assert.equal(loadPlace(getDO('place-v1:'+other).sql,other).name,'Hijacked')
+  assert.equal(loadPlace(getDO('place-v1:'+other).sql,other).rev,3)
+
+  // Case 3: fresh transfer(alice->visitor) commits and clears transfer_token -> direct POST /transfer/rollback returns 409
+  getDO('place-v1:'+owner).sql.exec('INSERT OR REPLACE INTO place_settings VALUES(1,?)',oldPolicyJson)
+  assert.equal((await dir.world.fetch(new Request('https://super.internal/registered',{method:'POST',headers:{'X-Super-Place':owner,'X-Super-Actor':owner}}))).status,403)
+  // Reset alice to active in places-v1 and transfer to a fresh target (visitor)
+  dir.sql.exec("UPDATE places SET status='active',transferred_to=NULL,transfer_token=NULL WHERE owner=?",owner)
+  const tokStart=capturedTokens.length
+  const committed=await send('place-v1:'+owner,aliceWs,{type:'place',request:++seq,op:'transfer',rev:1,nextOwner:visitor})
+  assert.equal(committed.place.status,'transferred')
+  assert.equal(committed.transferredTo,visitor)
+  const commitToken=capturedTokens[tokStart]
+  assert.ok(commitToken)
+  assert.equal(dir.sql.exec('SELECT transfer_token FROM places WHERE owner=?',owner)[0].transfer_token,null)
+  assert.equal(dir.sql.exec('SELECT transfer_token FROM places WHERE owner=?',visitor)[0].transfer_token,null)
+
+  // Direct /transfer/rollback with same token, empty token, missing header, and bogus token all return 409
+  for(const tok of [commitToken,'','99999999-9999-4999-8999-999999999999',null]){
+    const headers={'X-Super-Place':owner,'X-Super-Actor':owner,'X-Super-Target':visitor}
+    if(tok!==null)headers['X-Super-Transfer-Token']=tok
+    const res=await dir.world.fetch(new Request('https://super.internal/transfer/rollback',{method:'POST',headers}))
+    assert.equal(res.status,409,`expected 409 for token=${JSON.stringify(tok)}`)
+  }
+  // Direct /transfer/commit with non-internal origin is 403 and replay with same token is 409
+  assert.equal((await dir.world.fetch(new Request('https://evil.example/transfer/commit',{
+    method:'POST',headers:{'X-Super-Place':owner,'X-Super-Actor':owner,'X-Super-Target':visitor,'X-Super-Transfer-Token':commitToken},
+  }))).status,403)
+  assert.equal((await dir.world.fetch(new Request('https://super.internal/transfer/commit',{
+    method:'POST',headers:{'X-Super-Place':owner,'X-Super-Actor':owner,'X-Super-Target':visitor,'X-Super-Transfer-Token':commitToken},
+  }))).status,409)
+  assert.equal(dir.sql.exec('SELECT status FROM places WHERE owner=?',owner)[0].status,'transferred')
+  assert.equal(dir.sql.exec('SELECT status FROM places WHERE owner=?',visitor)[0].status,'active')
+  assert.equal(dir.sql.exec('SELECT count(*) n FROM places WHERE owner=?',other)[0].n,1)
+})

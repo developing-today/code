@@ -1066,3 +1066,72 @@ test('R3 mixed batch:1+batch:0, arcadeLineup/music/arcade AOI & revoked chat bad
   assert.ok(chatMsg)
   assert.equal(chatMsg.player.badge,undefined)
 })
+
+test('R4 revoked reception_greeter & malformed pose null-guard oracle',async t=>{
+  const sqlite=await import('node:sqlite').catch(()=>null)
+  if(!sqlite)return t.skip('Requires Node with built-in sqlite')
+  let clock=1800000000000
+  t.mock.method(Date,'now',()=>clock)
+  const db=new sqlite.DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  const sql={exec:(q,...args)=>db.prepare(q).all(...args)}
+  const sockets=[]
+  const world=new SuperWorld({
+    storage:{sql,transactionSync:fn=>{db.exec('BEGIN');try{const r=fn();db.exec('COMMIT');return r}catch(e){db.exec('ROLLBACK');throw e}}},
+    getWebSockets:()=>sockets.filter(s=>s.readyState===1),
+  })
+  const u1='u-'+'a'.repeat(32)
+  let att={user:u1,tokens:35,at:clock}
+  const ws={readyState:1,packets:[],close:()=>{ws.readyState=3},
+    send:v=>ws.packets.push(JSON.parse(v)),
+    serializeAttachment:v=>att=structuredClone(v),
+    deserializeAttachment:()=>structuredClone(att)}
+  sockets.push(ws)
+  await world.webSocketMessage(ws,JSON.stringify({type:'hi',key:'a'.repeat(36),batch:1}))
+  const issued=world.issueAchievement(u1,'reception_greeter',{worldProof:'chat:seed',now:clock})
+  assert.ok(issued?.proofId)
+  await world.webSocketMessage(ws,JSON.stringify({type:'achievement-display',achievementId:'reception_greeter'}))
+  assert.equal(ws.packets.at(-1).badge.id,'reception_greeter')
+  sql.exec("UPDATE achievements SET revoked=1 WHERE actor=? AND achievement_id='reception_greeter'",u1)
+  clock+=2000
+  assert.equal(world.issueAchievement(u1,'reception_greeter',{worldProof:'chat:retry',now:clock}),null)
+  await world.webSocketMessage(ws,JSON.stringify({type:'chat',text:'hello reception'}))
+  assert.equal(world.hasAchievement(u1,'reception_greeter',clock),false)
+  const [row]=sql.exec("SELECT proof_id,revoked FROM achievements WHERE actor=? AND achievement_id='reception_greeter'",u1)
+  assert.equal(row.revoked,1)
+  assert.equal(row.proof_id,issued.proofId)
+  const chatMsg=ws.packets.find(m=>m.type==='chat'&&m.text==='hello reception')
+  assert.ok(chatMsg)
+  assert.equal(chatMsg.player.badge,undefined)
+  assert.equal(att.player.badge,undefined)
+
+  // sync.mjs:489 guards {type:'pose', player:null} and other malformed payloads without throwing TypeError
+  const {connect}=await import('./sync.mjs')
+  const browser=new EventTarget(),clientSockets=[]
+  class Socket{
+    constructor(){this.sent=[];this.readyState=1;clientSockets.push(this)}
+    send(raw){this.sent.push(JSON.parse(raw))}
+    close(){this.readyState=3;this.onclose?.({code:1000})}
+    receive(data){this.onmessage({data:JSON.stringify(data)})}
+  }
+  const originals={}
+  for(const [k,v] of Object.entries({window:browser,location:{href:'https://hotel.example/super'},navigator:{onLine:true},WebSocket:Socket})){
+    originals[k]=Object.getOwnPropertyDescriptor(globalThis,k)
+    Object.defineProperty(globalThis,k,{configurable:true,value:v})
+  }
+  const sync=connect({player:{...spawn,name:'Guard'},owner:()=>'guest',local:(k,d)=>k==='visitor.v1'?'d'.repeat(36):d,save(){},say(){},onClose(){},accountChanged(){},recover(){}})
+  t.after(()=>{
+    sync.stop()
+    for(const [k,d] of Object.entries(originals))if(d)Object.defineProperty(globalThis,k,d);else delete globalThis[k]
+  })
+  const cws=clientSockets[0]
+  await cws.onopen()
+  cws.receive({type:'welcome',player:{...spawn,id:cws.sent[0].expected},n:0,state:{},people:[]})
+  assert.doesNotThrow(()=>{
+    cws.receive({type:'pose',player:null})
+    cws.receive({type:'pose'})
+    cws.receive({type:'pose',player:'bad'})
+    cws.receive({type:'pose',player:{}})
+  })
+  assert.equal(sync.people().length,0)
+})
