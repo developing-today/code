@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { access, chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -18,6 +18,7 @@ import {
   resolveIdBinary,
 } from "./env.mjs";
 import {
+  COLLECTOR_SYMBOL,
   EDGE_CASE_INVENTORY,
   FEATURE_INVENTORY,
   KNOWN_ORACLES,
@@ -26,6 +27,7 @@ import {
   auditTestSourceForBans,
   assertOracle,
   matchesActiveFilter,
+  onSuiteCleanup,
 } from "./oracles.mjs";
 import { collectRegisteredCases } from "../run.mjs";
 
@@ -1545,4 +1547,1135 @@ test("Round 5 call-expression guard, oracle spoofing, vacuous status, and indire
     OracleAssertionError,
   );
 });
+
+test("Wave 2 §5 harness follow-ups & cleanup helper", async () => {
+  const { existsSync, readFileSync } = await import("node:fs");
+
+  // §5 #1: ORA-RANK-TRUST non-string appId guard & mixed soft-hyphen Pool exclusion
+  for (const badAppId of [
+    null,
+    123,
+    true,
+    ["super-backroom-pool"],
+    { toString: () => "super-backroom-pool" },
+    Symbol("pool"),
+  ]) {
+    assert.throws(
+      () =>
+        assertOracle("ORA-RANK-TRUST", {
+          appId: badAppId,
+          rows: [{ score: 1, trust: "audited", nextTickAssisted: false }],
+        }),
+      OracleAssertionError,
+      `Expected non-string appId rejected: ${String(badAppId)}`,
+    );
+  }
+  for (const poolId of [
+    "s\u00aduper\u00adbackroom-pool",
+    "s\u00aduper\u00adback\u00adroom\u00adpool",
+    "super\u2013backroom\u00adpool",
+    "backroom\u00adpool",
+    "super\u00adpool",
+    "p-o-o-l",
+  ]) {
+    assert.throws(
+      () =>
+        assertOracle("ORA-RANK-TRUST", {
+          appId: poolId,
+          rows: [{ score: 1, trust: "audited", nextTickAssisted: false }],
+        }),
+      OracleAssertionError,
+      `Expected mixed soft-hyphen pool appId vetoed: ${JSON.stringify(poolId)}`,
+    );
+  }
+  for (const legitAppId of [
+    undefined,
+    "poolside",
+    "carpool",
+    "whirlpool",
+    "pool-party",
+    "super-backroom-poolside",
+  ]) {
+    assert.doesNotThrow(
+      () =>
+        assertOracle("ORA-RANK-TRUST", {
+          appId: legitAppId,
+          rows: [{ score: 42, trust: "audited", nextTickAssisted: false }],
+        }),
+      `Unexpected pool veto on legitimate appId: ${String(legitAppId)}`,
+    );
+  }
+
+  // §5 #2: readWrappedTargetBefore rejects non-coercion callee shapes (0 false positives)
+  const w2CalleeClean = [
+    `assert(fns[0](res.status) < 500);`,
+    `assert(getFn()(res.status) < 500);`,
+    `assert(obj?.(res.status) < 500);`,
+    `assert(myObj.Number(res.status) < 500);`,
+    `assert(myObj?.Number(res.status) < 500);`,
+    `assert(a["Number"](res.status) < 500);`,
+    `assert(myObj.BigInt(res.status) < 500);`,
+    `assert(myObj.parseInt(res.status, 10) < 500);`,
+    `assert(myObj.Number.parseInt(res.status, 10) < 500);`,
+    `assert(a.globalThis.Number(res.status) < 500);`,
+    `assert((() => 1)(res.status) < 500);`,
+    `assert((0, myObj.Number)(res.status) < 500);`,
+    `assert((0, fn)(res.status) < 500);`,
+    `const b = function(x){return 1}(res.status) < 500;`,
+    `assert(500 > myObj.Number(res.status));`,
+    `assert(500 > fns[0](res.status));`,
+    `assert(500 > (() => 1)(res.status));`,
+    `assert(parseInt("200", 10) < 500);`,
+    `assert(globalThis.BigInt(res.status) !== 400n);`,
+  ];
+  for (const snippet of w2CalleeClean) {
+    assert.deepEqual(
+      auditTestSourceForBans(snippet, "tier1/w2-callee-clean.test.mjs"),
+      [],
+      `False positive on callee shape: ${snippet}`,
+    );
+  }
+  const w2VacuousCaught = [
+    `assert(Number(res.status) < 500);`,
+    `assert(BigInt(res.status) < 500);`,
+    `assert(parseInt(res.status, 10) < 500);`,
+    `assert((res.status) < 500);`,
+    `assert(((res.status)) < 500);`,
+    `assert((Number(res.status)) < 500);`,
+    `assert(Number.parseInt(res.status, 10) < 500);`,
+    `assert(globalThis.Number(res.status) < 500);`,
+    `assert(globalThis.BigInt(res.status) !== 500n);`,
+    `assert(globalThis.parseInt(res.status, 10) < 500);`,
+    `assert(Number?.(res.status) < 500);`,
+    `assert((0, Number)(res.status) < 500);`,
+    `assert(globalThis["Number"](res.status) < 500);`,
+    `assert((globalThis).Number(res.status) < 500);`,
+    `assert((globalThis)["Number"](res.status) < 500);`,
+    `assert(500 > Number.parseInt(res.status, 10));`,
+    `assert(500 > globalThis.Number(res.status));`,
+    `assert(500 > globalThis["Number"](res.status));`,
+    `assert(500 > Number?.(res.status));`,
+    `assert(500 > (0, Number)(res.status));`,
+    `assert(window.Number(res.status) < 500);`,
+    `assert(self.Number(res.status) < 500);`,
+    `assert(global.Number(res.status) < 500);`,
+  ];
+  for (const snippet of w2VacuousCaught) {
+    assert.ok(
+      auditTestSourceForBans(snippet, "tier1/w2-vacuous.test.mjs").length >= 1,
+      `Expected vacuous status check caught: ${snippet}`,
+    );
+  }
+
+  // §5 #3: collectVarDeclarators leading-operator multiline continuations
+  const w2MultilineBypasses = [
+    `const a = 1\n+ 2, g = globalThis;\ng.fetch = () => {};`,
+    `const a = 1\n- 1, g = globalThis;\ng.fetch = () => {};`,
+    `const a = 1\n* 2, g = globalThis;\ng.fetch = () => {};`,
+    `const a = 1\n/ 2, g = globalThis;\ng.fetch = () => {};`,
+    `const a = 1\n% 2, g = globalThis;\ng.fetch = () => {};`,
+    `const a = x\n&& y, g = globalThis;\ng.fetch = () => {};`,
+    `const a = x\n|| y, g = globalThis;\ng.fetch = () => {};`,
+    `const a = x\n?? y, g = globalThis;\ng.fetch = () => {};`,
+    `const a = x\n| y, g = globalThis;\ng.fetch = () => {};`,
+    `const a = x\n& y, g = globalThis;\ng.fetch = () => {};`,
+    `const a = x\n^ y, g = globalThis;\ng.fetch = () => {};`,
+    `const a = x\n=== y, g = globalThis;\ng.fetch = () => {};`,
+    `const a = x\n!= y, g = globalThis;\ng.fetch = () => {};`,
+    `const a = x\n< y, g = globalThis;\ng.fetch = () => {};`,
+    `const a = x\n> y, g = globalThis;\ng.fetch = () => {};`,
+    `const a = c\n? x\n: y, g = globalThis;\ng.fetch = () => {};`,
+    `const a = arr\n[0], g = globalThis;\ng.fetch = () => {};`,
+    `const a = "x"\nin globalThis, g = globalThis;\ng.fetch = () => {};`,
+    `const a = {}\ninstanceof Object, g = globalThis;\ng.fetch = () => {};`,
+    "const a = tag\n`abc`, g = globalThis;\ng.fetch = () => {};",
+    `const a = fn\n(1), g = globalThis;\ng.fetch = () => {};`,
+  ];
+  for (const snippet of w2MultilineBypasses) {
+    assert.ok(
+      auditTestSourceForBans(snippet, "tier1/w2-multiline.test.mjs").length >= 1,
+      `Missed multiline declarator bypass: ${snippet}`,
+    );
+  }
+  const w2MultilineClean = [
+    `const x = 1\nconst y = 2;\nassert.equal(x + y, 3);`,
+    `let x = 1\n++x;\nassert.equal(x, 2);`,
+    `let x = 2\n--x;\nassert.equal(x, 1);`,
+    `const x = 1\n!flag;`,
+    `const a = 1\nindex, g = globalThis;\nassert.equal(a, 1);`,
+    `const a = 1\ninput, g = globalThis;\nassert.equal(a, 1);`,
+    `const a = 1\nin$foo, g = globalThis;\nassert.equal(a, 1);`,
+    `const a = 1\ninstanceof2, g = globalThis;\nassert.equal(a, 1);`,
+  ];
+  for (const snippet of w2MultilineClean) {
+    assert.deepEqual(
+      auditTestSourceForBans(snippet, "tier1/w2-multiline-clean.test.mjs"),
+      [],
+      `False positive on multiline clean statement: ${snippet}`,
+    );
+  }
+
+  // §5 #4: collectIndirectBypassViolations (globalThis.Reflect/Object, optional call, Reflect.set/Object.defineProperty destructures)
+  const w2IndirectBypasses = [
+    `const { get } = globalThis.Reflect; get(test, "skip");`,
+    `const { get: rg } = globalThis.Reflect; rg?.(test, "skip");`,
+    `const { get } = Reflect; get?.(test, "skip");`,
+    `const g = globalThis; const { get } = g.Reflect; get?.(test, "skip");`,
+    `const get = globalThis.Reflect.get; get?.(test, "skip");`,
+    `globalThis.Reflect.get(test, "skip");`,
+    `Reflect.get?.(test, "skip");`,
+    `const { get } = globalThis["Reflect"]; get(test, "only");`,
+    `const { get } = globalThis.Reflect; const p = get?.(globalThis, "process"); p.getBuiltinModule("http");`,
+    `const { defineProperty } = Object; defineProperty(globalThis, "fetch", { value: () => {} });`,
+    `const { defineProperty: dp } = globalThis.Object; dp?.(globalThis, "fetch", { value: () => {} });`,
+    `const { Object: { defineProperty: dp } } = globalThis; dp(globalThis, "fetch", {});`,
+    `const dp = globalThis.Object.defineProperty; dp(globalThis, "fetch", {});`,
+    `globalThis.Object.defineProperty?.(globalThis, "fetch", {});`,
+    `const { set } = Reflect; set(globalThis, "fetch", () => {});`,
+    `const { set: rs } = globalThis.Reflect; rs?.(globalThis, "fetch", () => {});`,
+    `const { Reflect: { set: rs } } = globalThis; rs(globalThis, "fetch", () => {});`,
+    `const rs = globalThis.Reflect.set; rs(globalThis, "fetch", () => {});`,
+    `globalThis.Reflect.set?.(globalThis, "fetch", () => {});`,
+    `const { get: rg } = (globalThis).Reflect; rg?.(test, "skip");`,
+    `const { set } = (globalThis).Reflect; set?.(globalThis, "fetch", () => {});`,
+    `const { defineProperty: dp } = (globalThis).Object; dp(globalThis, "fetch", { value: () => {} });`,
+    `const { get } = (globalThis)?.Reflect; get?.(test, "skip");`,
+    `(globalThis).Reflect.get(test, "skip");`,
+    `(globalThis)["Reflect"].get(test, "skip");`,
+    `(globalThis).Object.defineProperty(globalThis, "fetch", {});`,
+    `(globalThis).fetch = () => {};`,
+    `(Reflect).get(test, "skip");`,
+    `(Object).defineProperty(globalThis, "fetch", {});`,
+    `Reflect.defineProperty(globalThis, "fetch", { value: f });`,
+    `const { defineProperty } = Reflect; defineProperty(globalThis, "fetch", {});`,
+    `globalThis.globalThis.Reflect.get(test, "skip");`,
+    `globalThis.globalThis.fetch = f;`,
+    `globalThis.window.Reflect.get(test, "skip");`,
+    `Reflect.get.call(null, test, "skip");`,
+    `const { get } = Reflect; get.call(null, test, "skip");`,
+    `Object.defineProperty.call(null, globalThis, "fetch", {});`,
+    `Reflect.get.apply(null, [test, "skip"]);`,
+    `Object.defineProperties(globalThis, { fetch: { value: f } });`,
+    `Object.assign(globalThis, { fetch: f });`,
+    `const { assign } = Object; assign(globalThis, { fetch: f });`,
+    `const { defineProperties } = Object; defineProperties(globalThis, { ["fe" + "tch"]: { value: f } });`,
+    `const { get } = Reflect; get(globalThis, "Reflect").get(test, "skip");`,
+    `const { set } = Reflect; set(globalThis.globalThis, "fetch", f);`,
+    `((globalThis).Reflect).get(test, "skip");`,
+  ];
+  for (const snippet of w2IndirectBypasses) {
+    assert.ok(
+      auditTestSourceForBans(snippet, "tier1/w2-indirect.test.mjs").length >= 1,
+      `Missed indirect bypass: ${snippet}`,
+    );
+  }
+  const w2IndirectClean = [
+    `const { set } = myMap; set(globalThis, "fetch", 1);`,
+    `const { defineProperty } = myHelper; defineProperty(globalThis, "fetch", {});`,
+    `const { set } = Reflect; set(myObj, "fetch", 1);`,
+    `const { defineProperty } = Object; defineProperty(myObj, "fetch", {});`,
+    `const { set } = Reflect; set(globalThis, "other", 1);`,
+    `const { get } = Reflect; get(myObj, "headers");`,
+    `const { get } = myMap; get(k, "skip");`,
+    `const { get } = myObj.Reflect; get(test, "skip");`,
+    `const { get } = (myObj).Reflect; get(test, "skip");`,
+    `Object.defineProperties(myObj, { fetch: { value: f } });`,
+    `Object.assign(myObj, { fetch: f });`,
+    `Object.assign(globalThis, { other: 1 });`,
+    `const { assign } = myHelper; assign(globalThis, { fetch: f });`,
+    `Object.defineProperty.call(null, myObj, "fetch", {});`,
+    `const { get } = Reflect; get.call(null, myObj, "headers");`,
+    `foo(globalThis).Reflect.get(test, "skip");`,
+    `(globalThis).fetch === undefined;`,
+  ];
+  for (const snippet of w2IndirectClean) {
+    assert.deepEqual(
+      auditTestSourceForBans(snippet, "tier1/w2-indirect-clean.test.mjs"),
+      [],
+      `False positive on clean destructure/call: ${snippet}`,
+    );
+  }
+
+  // §5 #7: isBlockedLocalRelFile blocks super/world.mjs across path variants
+  for (const blocked of [
+    "super/world.mjs",
+    "super/world.mjs/",
+    "super/world.mjs///",
+    "super/foo.test.mjs/",
+    "super//world.mjs",
+    "super\\world.mjs",
+    "super\\world.mjs\\",
+    "SUPER/WORLD.MJS",
+    "super/./world.mjs",
+    "player/../super/world.mjs",
+  ]) {
+    assert.equal(isBlockedLocalRelFile(blocked), true, `Expected blocked path: ${blocked}`);
+  }
+  assert.equal(isBlockedLocalRelFile("super/main.mjs"), false);
+  assert.equal(isBlockedLocalRelFile("super/main.mjs/"), false);
+
+  // §5 #6: runIdCli passes opts.env to resolveIdBinary and fails closed on explicit empty/invalid opts.bin
+  for (const badBin of ["", "   ", null, 123]) {
+    await assert.rejects(
+      () => runIdCli(["--version"], { bin: badBin }),
+      /Explicit opts\.bin must be a non-empty string/,
+      `Expected runIdCli to fail closed for opts.bin=${JSON.stringify(badBin)}`,
+    );
+  }
+  const work = await mkdtemp(join(tmpdir(), "super-e2e-w2-"));
+  try {
+    const fakeId = join(work, "fake-id.sh");
+    await writeFile(fakeId, '#!/usr/bin/env bash\nprintf "OK:%s" "${SUPER_E2E_ENV_PROBE:-}"\n');
+    await chmod(fakeId, 0o755);
+    const res = await runIdCli([], {
+      env: { ID_BIN: fakeId, SUPER_E2E_ENV_PROBE: "from-opts-env" },
+    });
+    assert.equal(res.exitCode, 0);
+    assert.equal(res.stdout, "OK:from-opts-env");
+    await assert.rejects(
+      () => runIdCli([], { env: { ID_BIN: "" } }),
+      /Explicit ID_BIN is empty or whitespace-only/,
+    );
+
+    // onSuiteCleanup(fn): rejects non-function, skips during discovery, runs after tests execute
+    assert.throws(() => onSuiteCleanup("not-a-fn"), /cleanup callback function required/);
+    let discoveryCalled = false;
+    globalThis[COLLECTOR_SYMBOL] = { cases: [], currentFile: "fake.test.mjs" };
+    try {
+      const registered = onSuiteCleanup(() => {
+        discoveryCalled = true;
+      });
+      assert.equal(registered, false);
+    } finally {
+      delete globalThis[COLLECTOR_SYMBOL];
+    }
+    assert.equal(discoveryCalled, false);
+
+    const logFile = join(work, "cleanup-order.json");
+    const suiteFile = join(work, "cleanup-suite.test.mjs");
+    const oraclesUrl = pathToFileURL(resolve(SUPER_E2E_ROOT, "harness/oracles.mjs")).href;
+    await writeFile(
+      suiteFile,
+      `
+      import { readFileSync, writeFileSync } from "node:fs";
+      import { defineSuperCase, onSuiteCleanup } from ${JSON.stringify(oraclesUrl)};
+      const logFile = ${JSON.stringify(logFile)};
+      const append = (step) => {
+        const cur = (() => {
+          try { return JSON.parse(readFileSync(logFile, "utf8")); }
+          catch (err) { if (err.code === "ENOENT") return []; throw err; }
+        })();
+        cur.push(step);
+        writeFileSync(logFile, JSON.stringify(cur));
+      };
+      onSuiteCleanup(() => {
+        append("cleanup");
+      });
+      defineSuperCase(
+        { id: "T1-A1-01-CLEANUP", feature: "A1-01", tier: 1, milestone: "m1", oracle: "ORA-GIT-CI" },
+        async (ctx) => {
+          append("test");
+          ctx.assert.equal(1, 1);
+        },
+      );
+      `,
+    );
+
+    const collected = await collectRegisteredCases([suiteFile]);
+    assert.equal(collected.length, 1);
+    assert.equal(existsSync(logFile), false, "onSuiteCleanup must NOT fire during discovery");
+
+    const cleanEnv = { ...process.env };
+    delete cleanEnv.NODE_TEST_CONTEXT;
+    await execFileAsync(process.execPath, ["--test", suiteFile], { env: cleanEnv, timeout: 15_000 });
+    assert.deepEqual(JSON.parse(readFileSync(logFile, "utf8")), ["test", "cleanup"]);
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
+});
+
+test("ORA-RANK-TRUST enforces (trust, nextTickAssisted) tier precedence and within-group score monotonicity", () => {
+  // Valid: self_reported live 200 ranks ahead of self_reported step-assisted 250
+  assert.doesNotThrow(() =>
+    assertOracle("ORA-RANK-TRUST", {
+      rows: [
+        { score: 200, rank: 1, trust: "self_reported", nextTickAssisted: false },
+        { score: 250, rank: 2, trust: "self_reported", nextTickAssisted: true },
+      ],
+    }),
+  );
+
+  // Valid: full tier precedence chain with higher scores in lower tiers
+  assert.doesNotThrow(() =>
+    assertOracle("ORA-RANK-TRUST", {
+      includeOffline: true,
+      rows: [
+        { score: 100, rank: 1, trust: "audited", nextTickAssisted: false },
+        { score: 200, rank: 2, trust: "verified", nextTickAssisted: false },
+        { score: 300, rank: 3, trust: "self_reported", nextTickAssisted: false },
+        { score: 250, rank: 4, trust: "self_reported", nextTickAssisted: false },
+        { score: 400, rank: 5, trust: "self_reported", nextTickAssisted: true },
+        { score: 350, rank: 6, trust: "self_reported", nextTickAssisted: true },
+        { score: 500, rank: 7, trust: "offline", nextTickAssisted: false, title: "Live *" },
+        { score: 600, rank: 8, trust: "offline", nextTickAssisted: true, title: "Assisted *" },
+      ],
+    }),
+  );
+
+  // Valid: ascending score mode applies within each tier group while preserving tier order
+  assert.doesNotThrow(() =>
+    assertOracle("ORA-RANK-TRUST", {
+      ascending: true,
+      rows: [
+        { score: 100, trust: "self_reported", nextTickAssisted: false },
+        { score: 200, trust: "self_reported", nextTickAssisted: false },
+        { score: 50, trust: "self_reported", nextTickAssisted: true },
+        { score: 150, trust: "self_reported", nextTickAssisted: true },
+      ],
+    }),
+  );
+
+  // Invalid: step-assisted 250 jumps ahead of live 200
+  assert.throws(
+    () =>
+      assertOracle("ORA-RANK-TRUST", {
+        rows: [
+          { score: 250, rank: 1, trust: "self_reported", nextTickAssisted: true },
+          { score: 200, rank: 2, trust: "self_reported", nextTickAssisted: false },
+        ],
+      }),
+    OracleAssertionError,
+  );
+
+  // Invalid: unsorted score within same (self_reported, live) group
+  assert.throws(
+    () =>
+      assertOracle("ORA-RANK-TRUST", {
+        rows: [
+          { score: 200, rank: 1, trust: "self_reported", nextTickAssisted: false },
+          { score: 250, rank: 2, trust: "self_reported", nextTickAssisted: false },
+        ],
+      }),
+    OracleAssertionError,
+  );
+
+  // Invalid: unsorted score within same (self_reported, step-assisted) group
+  assert.throws(
+    () =>
+      assertOracle("ORA-RANK-TRUST", {
+        rows: [
+          { score: 200, rank: 1, trust: "self_reported", nextTickAssisted: true },
+          { score: 250, rank: 2, trust: "self_reported", nextTickAssisted: true },
+        ],
+      }),
+    OracleAssertionError,
+  );
+
+  // Invalid: cross-trust precedence inversions
+  for (const pair of [
+    [
+      { score: 100, trust: "verified", nextTickAssisted: false },
+      { score: 500, trust: "audited", nextTickAssisted: false },
+    ],
+    [
+      { score: 100, trust: "self_reported", nextTickAssisted: false },
+      { score: 500, trust: "verified", nextTickAssisted: false },
+    ],
+    [
+      { score: 100, trust: "offline", nextTickAssisted: false, title: "Off *" },
+      { score: 500, trust: "self_reported", nextTickAssisted: false },
+    ],
+  ]) {
+    assert.throws(() => assertOracle("ORA-RANK-TRUST", { includeOffline: true, rows: pair }), OracleAssertionError);
+  }
+
+  // Invalid: ascending mode must NOT invert tier precedence
+  assert.throws(
+    () =>
+      assertOracle("ORA-RANK-TRUST", {
+        ascending: true,
+        rows: [
+          { score: 50, trust: "self_reported", nextTickAssisted: true },
+          { score: 100, trust: "self_reported", nextTickAssisted: false },
+        ],
+      }),
+    OracleAssertionError,
+  );
+
+  // Invalid: rank tie across different scores at a tier boundary
+  assert.throws(
+    () =>
+      assertOracle("ORA-RANK-TRUST", {
+        rows: [
+          { score: 200, rank: 1, trust: "self_reported", nextTickAssisted: false },
+          { score: 250, rank: 1, trust: "self_reported", nextTickAssisted: true },
+        ],
+      }),
+    OracleAssertionError,
+  );
+});
+
+test("Round 3 harness regressions • ORA-RANK-TRUST pool/tier/rank/types, ?.[, indirect bypasses, vacuous status, declarator continuations, and runIdCli stdin", async () => {
+  // 1. ORA-RANK-TRUST: expanded pool variants, default-ignorable fillers, trailing dots, all ':'/';' segments
+  for (const appId of [
+    "pool-table",
+    "backroom-pool-table",
+    "super-pool-table",
+    "super-backroom-pool-table",
+    "pooltable",
+    "backroompooltable",
+    "superpooltable",
+    "superbackroompooltable",
+    "super-backroom-pool.",
+    "pool-table.. ",
+    "ns:super-backroom-pool",
+    ";super-backroom-pool",
+    "app:pool-table.",
+    "super\u034f-backroom-pool",
+    "pool\u061c-table",
+    "super\u180epool",
+    "backroom\u3164pool",
+  ]) {
+    assert.throws(
+      () =>
+        assertOracle("ORA-RANK-TRUST", {
+          appId,
+          rows: [{ score: 10, trust: "self_reported", nextTickAssisted: false }],
+        }),
+      OracleAssertionError,
+      `Expected pool veto for appId=${JSON.stringify(appId)}`,
+    );
+  }
+  // Clean non-pool namespaced appId remains allowed
+  assert.doesNotThrow(() =>
+    assertOracle("ORA-RANK-TRUST", {
+      appId: "ns:rally",
+      rows: [{ score: 100, rank: 1, trust: "verified", nextTickAssisted: false }],
+    }),
+  );
+  // Offline title containing only '*' + default-ignorable fillers must fail
+  for (const filler of ["\u034f", "\u061c", "\u180e", "\u3164"]) {
+    assert.throws(
+      () =>
+        assertOracle("ORA-RANK-TRUST", {
+          includeOffline: true,
+          rows: [{ score: 10, trust: "offline", nextTickAssisted: false, title: `*${filler}` }],
+        }),
+      OracleAssertionError,
+    );
+  }
+  // Folded offline/adjusted tier precedence matching league.mjs compareLeaderboardRows
+  assert.doesNotThrow(() =>
+    assertOracle("ORA-RANK-TRUST", {
+      includeOffline: true,
+      rows: [
+        { score: 100, rank: 1, trust: "self_reported", nextTickAssisted: false, adjusted: false },
+        { score: 500, rank: 2, trust: "self_reported", nextTickAssisted: false, adjusted: true },
+        { score: 600, rank: 3, trust: "self_reported", nextTickAssisted: true, adjusted: false },
+        { score: 700, rank: 4, trust: "offline", nextTickAssisted: false, offline: true, adjusted: false, title: "Off *" },
+        { score: 800, rank: 5, trust: "offline", nextTickAssisted: false, offline: true, adjusted: true, title: "Adj *" },
+      ],
+    }),
+  );
+  assert.throws(
+    () =>
+      assertOracle("ORA-RANK-TRUST", {
+        rows: [
+          { score: 500, rank: 1, trust: "self_reported", nextTickAssisted: false, adjusted: true },
+          { score: 100, rank: 2, trust: "self_reported", nextTickAssisted: false, adjusted: false },
+        ],
+      }),
+    OracleAssertionError,
+  );
+  // Contradictory offline: true with trust !== "offline"
+  for (const trust of ["audited", "verified", "self_reported"]) {
+    assert.throws(
+      () =>
+        assertOracle("ORA-RANK-TRUST", {
+          includeOffline: true,
+          rows: [{ score: 100, trust, nextTickAssisted: false, offline: true, title: "Bad *" }],
+        }),
+      OracleAssertionError,
+    );
+  }
+  // Strict boolean flags
+  for (const badObs of [
+    { includeOffline: "false", rows: [] },
+    { includeOffline: 0, rows: [] },
+    { ascending: "true", rows: [] },
+    { ascending: 1, rows: [] },
+    { requireAsteriskForOffline: "false", rows: [] },
+    { requireAsteriskForOffline: null, rows: [] },
+  ]) {
+    assert.throws(() => assertOracle("ORA-RANK-TRUST", badObs), OracleAssertionError);
+  }
+  // Fail closed when obs.rows !== undefined && !Array.isArray(obs.rows), even on tampered+rejected or pool app
+  for (const badObs of [
+    { tampered: true, rejected: true, rows: "bad" },
+    { tampered: true, rejected: true, rows: {} },
+    { appId: "super-backroom-pool", tampered: true, rejected: true, rows: 123 },
+    { rows: [[]] },
+    { rows: [null] },
+    { rows: ["row"] },
+  ]) {
+    assert.throws(() => assertOracle("ORA-RANK-TRUST", badObs), OracleAssertionError);
+  }
+  // Equal-score tier-boundary rank tie and rank regression across unranked intermediate row
+  assert.throws(
+    () =>
+      assertOracle("ORA-RANK-TRUST", {
+        rows: [
+          { score: 200, rank: 1, trust: "self_reported", nextTickAssisted: false },
+          { score: 200, rank: 1, trust: "self_reported", nextTickAssisted: true },
+        ],
+      }),
+    OracleAssertionError,
+  );
+  assert.throws(
+    () =>
+      assertOracle("ORA-RANK-TRUST", {
+        rows: [
+          { score: 200, rank: 1, trust: "self_reported", nextTickAssisted: false, adjusted: false },
+          { score: 200, rank: 1, trust: "self_reported", nextTickAssisted: false, adjusted: true },
+        ],
+      }),
+    OracleAssertionError,
+  );
+  assert.throws(
+    () =>
+      assertOracle("ORA-RANK-TRUST", {
+        rows: [
+          { score: 200, rank: 1, trust: "audited", nextTickAssisted: false },
+          { score: 100, trust: "audited", nextTickAssisted: false },
+          { score: 100, rank: 1, trust: "audited", nextTickAssisted: false },
+        ],
+      }),
+    OracleAssertionError,
+  );
+  assert.doesNotThrow(() =>
+    assertOracle("ORA-RANK-TRUST", {
+      rows: [
+        { score: 200, rank: 1, trust: "audited", nextTickAssisted: false },
+        { score: 200, trust: "audited", nextTickAssisted: false },
+        { score: 200, rank: 1, trust: "audited", nextTickAssisted: false },
+      ],
+    }),
+  );
+
+  // 2 & 3. readMemberPropAfter `?.[` + collectIndirectBypassViolations must-catch
+  const bypassMustCatch = [
+    `globalThis?.["fetch"] = f;`,
+    `Reflect?.["get"]?.(test, "skip");`,
+    `Reflect?.["deleteProperty"](globalThis, "fetch");`,
+    `process?.["getBuiltinModule"]("node:http");`,
+    `const { globalThis: g } = globalThis; g.fetch = f;`,
+    `const { window: { Reflect: R } } = globalThis; R.get(test, "skip");`,
+    `const { self: s } = window; delete s.fetch;`,
+    `const { global: gl } = self; gl.process.getBuiltinModule("node:http");`,
+    `Object.assign(globalThis, { fetch() {} });`,
+    `Object.assign(globalThis, { async fetch() {} });`,
+    `Object.assign(globalThis, { get fetch() { return f; } });`,
+    `Object.assign(globalThis, { async *fetch() {} });`,
+    `Object.assign(globalThis, { ...({ fetch: f }) });`,
+    `Object.defineProperties(globalThis, { ...({ fetch: { value: f } }) });`,
+    `Reflect.deleteProperty(globalThis, "fetch");`,
+    `delete globalThis.fetch;`,
+    `delete globalThis?.["fetch"];`,
+    `delete (globalThis.fetch);`,
+    `globalThis.fetch &&= f;`,
+    `globalThis.fetch ??= f;`,
+    `globalThis.fetch ||= f;`,
+    `Reflect.get(Reflect, "get")(test, "skip");`,
+    `Reflect.get(globalThis, "globalThis").fetch = f;`,
+    `const g = Reflect.get(globalThis, "window"); delete g.fetch;`,
+    `Reflect.apply(Reflect.get, null, [test, "skip"]);`,
+    `Reflect.apply(Object.defineProperty, null, [globalThis, "fetch", { value: f }]);`,
+    `Reflect.get.bind(Reflect)(test, "skip");`,
+    `const g = Reflect.get.bind(null, test); g("skip");`,
+    `Object.defineProperty.bind(Object)(globalThis, "fetch", { value: f });`,
+    `const dp = Object.defineProperty.bind(null, globalThis); dp("fetch", { value: f });`,
+    `const c = Reflect.get.call; c(null, test, "skip");`,
+    `const c2 = Object.defineProperty.call; c2(null, globalThis, "fetch", { value: f });`,
+    `const a = Reflect.get.apply; a(null, [test, "skip"]);`,
+    `const b = Reflect.get.bind; b(null, test)("skip");`,
+    `Object.setPrototypeOf(globalThis, { fetch: f });`,
+    `Reflect.setPrototypeOf(globalThis, { ...({ get fetch() { return f; } }) });`,
+  ];
+  for (const snippet of bypassMustCatch) {
+    assert.ok(
+      auditTestSourceForBans(snippet).length > 0,
+      `Expected indirect bypass violation for: ${snippet}`,
+    );
+  }
+  const bypassClean = [
+    `const x = other?.["prop"]; assert.equal(x, undefined);`,
+    `const myObj = { get(a, b) { return a[b]; }, defineProperty() {}, setPrototypeOf() {}, deleteProperty() {} }; const c = myObj.get.call; c(myObj, test, "skip"); const g = myObj.get.bind(myObj); g(test, "skip"); myObj.deleteProperty(globalThis, "fetch"); myObj.setPrototypeOf(globalThis, { fetch: f });`,
+    `const target = {}; Object.setPrototypeOf(target, { fetch: f }); Reflect.deleteProperty(target, "fetch"); Object.assign(target, { fetch() {}, async other() {}, get val() { return 1; }, ...({ a: 1 }) });`,
+    `delete target.fetch; const saved = globalThis.fetch; assert.equal(globalThis.fetch === saved, true);`,
+    `const b = Reflect.get.bind(null, target); b("normalKey");`,
+    `Object.assign(globalThis, { get() { return 1; }, async run() { return 2; }, ...({ unrelated: 3 }) });`,
+  ];
+  for (const snippet of bypassClean) {
+    assert.deepEqual(
+      auditTestSourceForBans(snippet),
+      [],
+      `Unexpected false positive for: ${snippet}`,
+    );
+  }
+
+  // 4. collectVacuousStatusViolations must-catch & clean FP checks
+  const vacuousMustCatch = [
+    `assert.ok(res?.status < 500);`,
+    `assert.ok(res["status"] < 500);`,
+    `assert.ok(res?.["status"] < 500);`,
+    `assert.ok(500 > res?.status);`,
+    `assert.ok(500 > res["status"]);`,
+    `assert.ok(parseFloat(res.status) < 500);`,
+    `assert.ok(Number.parseFloat(res.status) < 500);`,
+    `assert.ok(globalThis.parseFloat(res.status) < 500);`,
+    `assert.ok(Math.floor(res.status) < 500);`,
+    `assert.ok(Math.trunc(res.status) < 500);`,
+    `assert.ok(Object(res.status) < 500);`,
+    `assert.ok(res.status.valueOf() < 500);`,
+    `assert.ok(res.status["valueOf"]() < 500);`,
+    `assert.ok(Number(res.status).valueOf() < 500);`,
+    `assert.ok(500 > Number(res.status).valueOf());`,
+    `assert.ok(Number.call(null, res.status) < 500);`,
+    `assert.ok(500 > Number.call(null, res.status));`,
+    `assert.ok((res.status | 0) < 500);`,
+    `assert.ok((res.status >>> 0) < 500);`,
+    `assert.ok(res.status >>> 0 < 500);`,
+    `assert.ok(500 > (res.status | 0));`,
+    `assert.ok(500 > (res.status >>> 0));`,
+    `assert.ok(!(res.status >= 500));`,
+    `assert.ok(!(res.status === 500));`,
+    `assert.ok(!(500 <= res.status));`,
+    `assert.ok(!(500 === res.status));`,
+    `assert.ok(!(res.status > 499));`,
+    `assert.ok(![500, 502]?.includes(res.status));`,
+    `assert.ok(![500]?.includes?.(res?.["status"]));`,
+    `const N = Number; const s = N(res.status); assert.ok(s < 500);`,
+    `const p = parseInt; assert.ok(p(res.status, 10) < 500);`,
+    `const s = Number(res.status); assert.ok(s < 500);`,
+    `const s = globalThis.Number(res.status); assert.ok(s < 500);`,
+  ];
+  for (const snippet of vacuousMustCatch) {
+    assert.ok(
+      auditTestSourceForBans(snippet).some((v) => v.rule === "vacuous status<500"),
+      `Expected vacuous status violation for: ${snippet}`,
+    );
+  }
+  const vacuousClean = [
+    `assert.ok(!(res.status >= 400));`,
+    `assert.ok(!(res.status === 404));`,
+    `assert.ok(!!(res.status >= 500));`,
+    `assert.ok(!(res.status === 500 && res.ok));`,
+    `assert.ok(![400, 404]?.includes(res.status));`,
+    `assert.ok((res.status | 1) < 500);`,
+    `assert.ok(myObj.valueOf() < 500);`,
+    `assert.ok(Number.call(null, myVal) < 500);`,
+    `const N = Number; const s = N(res.status); assert.equal(s, 200);`,
+  ];
+  for (const snippet of vacuousClean) {
+    assert.deepEqual(
+      auditTestSourceForBans(snippet),
+      [],
+      `Unexpected vacuous status false positive for: ${snippet}`,
+    );
+  }
+
+  // 5. collectVarDeclarators multiline continuations + clean ASI with word boundaries
+  for (const snippet of [
+    `const fn = () =>\n  1, s = res.status;\nassert.ok(s < 500);`,
+    `const c = a <\n  b, s = res.status;\nassert.ok(s < 500);`,
+    `const c = a >\n  b, s = res.status;\nassert.ok(s < 500);`,
+    `const c = !\n  x, s = res.status;\nassert.ok(s < 500);`,
+    `const has = "k" in\n  obj, s = res.status;\nassert.ok(s < 500);`,
+    `const inst = obj instanceof\n  Foo, s = res.status;\nassert.ok(s < 500);`,
+    `const ty = typeof\n  x, s = res.status;\nassert.ok(s < 500);`,
+    `const v = void\n  0, s = res.status;\nassert.ok(s < 500);`,
+    `const w = await\n  p, s = res.status;\nassert.ok(s < 500);`,
+    `const y = yield\n  p, s = res.status;\nassert.ok(s < 500);`,
+    `const d = delete\n  obj.k, s = res.status;\nassert.ok(s < 500);`,
+    `const o = new\n  Foo(), s = res.status;\nassert.ok(s < 500);`,
+  ]) {
+    assert.ok(
+      auditTestSourceForBans(snippet).some((v) => v.rule === "vacuous status<500"),
+      `Expected multiline declarator continuation catch for: ${JSON.stringify(snippet)}`,
+    );
+  }
+  // Word-boundary ASI checks: `obj.new`, `obj.in`, `main`, etc. terminate on newline
+  for (const snippet of [
+    `const a = obj.new\nconst b = res.status;\nassert.ok(b < 500);`,
+    `const a = obj.in\nconst b = res.status;\nassert.ok(b < 500);`,
+    `const a = main\nconst b = res.status;\nassert.ok(b < 500);`,
+  ]) {
+    assert.ok(
+      auditTestSourceForBans(snippet).some((v) => v.rule === "vacuous status<500"),
+      `Expected ASI boundary to isolate next declarator for: ${JSON.stringify(snippet)}`,
+    );
+  }
+  assert.deepEqual(
+    auditTestSourceForBans(`const a = obj.new\nconst b = 200;\nassert.equal(b, 200);`),
+    [],
+  );
+
+  // 6. runIdCli opts.stdin validation before spawn() + valid types
+  const tmpDir = await mkdtemp(join(tmpdir(), "super-e2e-stdin-"));
+  try {
+    const marker = join(tmpDir, "spawned");
+    const echoScript = join(tmpDir, "echo.sh");
+    await writeFile(
+      echoScript,
+      `#!/bin/sh\necho ran > ${JSON.stringify(marker)}\ncat\n`,
+      "utf8",
+    );
+    await chmod(echoScript, 0o755);
+
+    for (const badStdin of [123, true, {}, [], new Int32Array(2)]) {
+      await assert.rejects(
+        () => runIdCli([], { bin: echoScript, stdin: badStdin }),
+        TypeError,
+      );
+    }
+    await assert.rejects(() => access(marker), { code: "ENOENT" });
+
+    const rEmpty = await runIdCli([], { bin: echoScript, stdin: undefined });
+    assert.equal(rEmpty.exitCode, 0);
+    assert.equal(rEmpty.stdout, "");
+
+    const rNull = await runIdCli([], { bin: echoScript, stdin: null });
+    assert.equal(rNull.exitCode, 0);
+    assert.equal(rNull.stdout, "");
+
+    const rStr = await runIdCli([], { bin: echoScript, stdin: "hello" });
+    assert.equal(rStr.exitCode, 0);
+    assert.equal(rStr.stdout, "hello");
+
+    const rU8 = await runIdCli([], { bin: echoScript, stdin: new TextEncoder().encode("u8") });
+    assert.equal(rU8.exitCode, 0);
+    assert.equal(rU8.stdout, "u8");
+
+    const rBuf = await runIdCli([], { bin: echoScript, stdin: Buffer.from("buf") });
+    assert.equal(rBuf.exitCode, 0);
+    assert.equal(rBuf.stdout, "buf");
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("Round 4 harness regressions • ORA-RANK-TRUST parity, peeled-global destructure, Reflect.apply modes, and negated status comparisons", () => {
+  // 1a. Strict boolean checks on r.offline and r.adjusted + contradictory offline=false on trust='offline'
+  for (const badRow of [
+    { score: 100, trust: "self_reported", nextTickAssisted: false, offline: 1 },
+    { score: 100, trust: "self_reported", nextTickAssisted: false, offline: "false" },
+    { score: 100, trust: "self_reported", nextTickAssisted: false, offline: null },
+    { score: 100, trust: "self_reported", nextTickAssisted: false, adjusted: 1 },
+    { score: 100, trust: "self_reported", nextTickAssisted: false, adjusted: "true" },
+    { score: 100, trust: "self_reported", nextTickAssisted: false, adjusted: null },
+    { score: 100, trust: "offline", nextTickAssisted: false, offline: false, title: "Live *" },
+    { score: 100, trust: "self_reported", nextTickAssisted: false, offline: true },
+  ]) {
+    assert.throws(
+      () => assertOracle("ORA-RANK-TRUST", { includeOffline: true, rows: [badRow] }),
+      OracleAssertionError,
+      `Expected row rejected: ${JSON.stringify(badRow)}`,
+    );
+  }
+  assert.doesNotThrow(() =>
+    assertOracle("ORA-RANK-TRUST", {
+      includeOffline: true,
+      rows: [
+        { score: 100, trust: "self_reported", nextTickAssisted: false, offline: false, adjusted: false },
+        { score: 200, trust: "offline", nextTickAssisted: false, title: "Undef *" },
+        { score: 300, trust: "offline", nextTickAssisted: false, offline: true, adjusted: true, title: "True *" },
+      ],
+    }),
+  );
+
+  // 1b. Invisible chars, combining marks, dot separator, and leading/trailing dots
+  for (const poolId of [
+    "p\u0301ool",
+    "p\u0300ool",
+    "p\u00f3ol",
+    "super\u115fpool",
+    "super\u1160pool",
+    "pool\u2800table",
+    "pool\uffa0table",
+    "super\u17b4backroom-pool",
+    "super\u17b5backroom-pool",
+    "pool-table\u2066",
+    "pool\u202etable",
+    ".super-backroom-pool",
+    ".pool-table",
+    "super.backroom.pool",
+    "pool.table",
+    ".pool.table.",
+  ]) {
+    assert.throws(
+      () =>
+        assertOracle("ORA-RANK-TRUST", {
+          appId: poolId,
+          rows: [{ score: 1, trust: "audited", nextTickAssisted: false }],
+        }),
+      OracleAssertionError,
+      `Expected pool veto for appId=${JSON.stringify(poolId)}`,
+    );
+  }
+  for (const badTitle of ["\u115f*\u115f", "\u2800*\u2800", "\uffa0*\uffa0", "\u17b4*\u17b5", "\u2066*\u202e", "\u0301*\u0300"]) {
+    assert.throws(
+      () =>
+        assertOracle("ORA-RANK-TRUST", {
+          includeOffline: true,
+          rows: [{ score: 10, trust: "offline", nextTickAssisted: false, title: badTitle }],
+        }),
+      OracleAssertionError,
+      `Expected blank offline title rejected: ${JSON.stringify(badTitle)}`,
+    );
+  }
+  for (const legitAppId of ["midway", "wake-rush", "poolside", "carpool", "tetris.v2", "pool.party", "super.backroom.poolside"]) {
+    assert.doesNotThrow(
+      () =>
+        assertOracle("ORA-RANK-TRUST", {
+          appId: legitAppId,
+          rows: [{ score: 100, trust: "verified", nextTickAssisted: false }],
+        }),
+      `Unexpected pool veto for legitimate appId=${JSON.stringify(legitAppId)}`,
+    );
+  }
+
+  // 2a. Peeled-global destructuring alias (`globalThis.globalThis`)
+  for (const snippet of [
+    `const { Number: N } = globalThis.globalThis; assert(N(res.status) < 500);`,
+    `const { parseInt: p } = globalThis.window.self; assert(p(res.status, 10) < 500);`,
+  ]) {
+    assert.ok(
+      auditTestSourceForBans(snippet).some((v) => v.rule === "vacuous status<500"),
+      `Expected peeled-global vacuous status catch for: ${snippet}`,
+    );
+  }
+  assert.deepEqual(
+    auditTestSourceForBans(`const { Number: N } = globalThis.foo; assert(N(res.status) < 500);`),
+    [],
+  );
+
+  // 2b. Reflect.apply honoring fnInfo.mode (.call, .apply, .bind)
+  for (const snippet of [
+    `Reflect.apply(Reflect.get.call, Reflect.get, [null, test, "skip"])();`,
+    `Reflect.apply(Reflect.get.apply, Reflect.get, [null, [test, "skip"]])();`,
+    `Reflect.apply(Reflect.get.bind, Reflect.get, [null, test, "skip"])();`,
+    `Reflect.apply(Reflect.get.bind, Reflect.get, [null, test])("skip");`,
+    `Reflect.apply(Object.defineProperty.call, Object.defineProperty, [null, globalThis, "fetch", { value: f }]);`,
+    `Reflect.apply(Object.defineProperty.apply, Object.defineProperty, [null, [globalThis, "fetch", { value: f }]]);`,
+    `Reflect.apply(Object.defineProperty.bind, Object.defineProperty, [null, globalThis, "fetch"])({ value: f });`,
+  ]) {
+    assert.ok(
+      auditTestSourceForBans(snippet).length > 0,
+      `Expected Reflect.apply mode bypass violation for: ${snippet}`,
+    );
+  }
+  for (const snippet of [
+    `Reflect.apply(Reflect.get.call, Reflect.get, [null, test, "name"]);`,
+    `Reflect.apply(Reflect.get.apply, Reflect.get, [null, [test, "name"]]);`,
+    `Reflect.apply(Reflect.get.bind, Reflect.get, [null, test])("name");`,
+  ]) {
+    assert.deepEqual(
+      auditTestSourceForBans(snippet),
+      [],
+      `Unexpected false positive for: ${snippet}`,
+    );
+  }
+
+  // 2c. Negated `< 500` false positive fix (while keeping `!(res.status >= 500)`, `!(res.status === 500)`, `!!(res.status < 500)` flagged)
+  for (const snippet of [
+    `assert(!(res.status < 500));`,
+    `assert(!((res.status < 500)));`,
+    `assert(!(500 > res.status));`,
+    `assert(!(res.status <= 500));`,
+    `assert(!(res.status !== 500));`,
+    `assert(!(res.status < 400));`,
+    `assert(!(Number(res.status) < 500));`,
+  ]) {
+    assert.deepEqual(
+      auditTestSourceForBans(snippet),
+      [],
+      `Unexpected vacuous status false positive for: ${snippet}`,
+    );
+  }
+  for (const snippet of [
+    `assert(!(res.status >= 500));`,
+    `assert(!(res.status === 500));`,
+    `assert(!!(res.status < 500));`,
+    `assert(!(!(res.status < 500)));`,
+    `assert(!!(500 > res.status));`,
+  ]) {
+    assert.ok(
+      auditTestSourceForBans(snippet).some((v) => v.rule === "vacuous status<500"),
+      `Expected vacuous status violation for: ${snippet}`,
+    );
+  }
+});
+
+test("Round 5 micro-fix regressions • ORA-RANK-TRUST C1/slash/isOffline/groupByTrust parity and negParenRe optional-chain/paren/bang parity", () => {
+  // 1a. All 32 C1 control chars (U+0080..U+009F) + DEL/C0 rejected in appId and stripped in offline r.title
+  for (let cp = 0x80; cp <= 0x9f; cp++) {
+    const ch = String.fromCodePoint(cp);
+    assert.throws(
+      () =>
+        assertOracle("ORA-RANK-TRUST", {
+          appId: `p${ch}ool`,
+          rows: [{ score: 1, trust: "audited", nextTickAssisted: false }],
+        }),
+      OracleAssertionError,
+      `Expected C1 char U+${cp.toString(16).toUpperCase()} rejected in pool appId`,
+    );
+    assert.throws(
+      () =>
+        assertOracle("ORA-RANK-TRUST", {
+          appId: `midway${ch}`,
+          rows: [{ score: 1, trust: "audited", nextTickAssisted: false }],
+        }),
+      OracleAssertionError,
+      `Expected C1 char U+${cp.toString(16).toUpperCase()} rejected in non-pool appId`,
+    );
+  }
+  const ccCodePoints = [];
+  for (let cp = 0x00; cp <= 0x1f; cp++) ccCodePoints.push(cp);
+  for (let cp = 0x7f; cp <= 0x9f; cp++) ccCodePoints.push(cp);
+  for (const cp of ccCodePoints) {
+    const ch = String.fromCodePoint(cp);
+    assert.throws(
+      () =>
+        assertOracle("ORA-RANK-TRUST", {
+          includeOffline: true,
+          rows: [{ score: 10, trust: "offline", nextTickAssisted: false, title: `${ch}*${ch}` }],
+        }),
+      OracleAssertionError,
+      `Expected \\p{Cc} char U+${cp.toString(16).toUpperCase()} stripped in offline r.title`,
+    );
+  }
+
+  // 1b. Slash-flattened and fullwidth/ideographic separator pool appIds vetoed; legitimate names stay clean
+  for (const poolId of ["p/ool", "p\uff0fool", "pool\u3002table", "p%2fool", "super/pool/table", "pool\u3002"]) {
+    assert.throws(
+      () =>
+        assertOracle("ORA-RANK-TRUST", {
+          appId: poolId,
+          rows: [{ score: 1, trust: "audited", nextTickAssisted: false }],
+        }),
+      (err) => err instanceof OracleAssertionError && /HARD VETO/.test(err.message),
+      `Expected HARD VETO for appId=${JSON.stringify(poolId)}`,
+    );
+  }
+  for (const legitAppId of ["poolside", "carpool", "midway", "pool.party", "super.backroom.poolside", "games/pool.party"]) {
+    assert.doesNotThrow(
+      () =>
+        assertOracle("ORA-RANK-TRUST", {
+          appId: legitAppId,
+          rows: [{ score: 100, trust: "verified", nextTickAssisted: false }],
+        }),
+      `Unexpected pool veto for legitimate appId=${JSON.stringify(legitAppId)}`,
+    );
+  }
+
+  // 1c. isOffline tier key unifies { trust: "offline", offline: undefined } and { trust: "offline", offline: true }
+  assert.doesNotThrow(() =>
+    assertOracle("ORA-RANK-TRUST", {
+      includeOffline: true,
+      rows: [
+        { score: 100, rank: 1, trust: "offline", nextTickAssisted: false, title: "Undef *" },
+        { score: 100, rank: 1, trust: "offline", offline: true, nextTickAssisted: false, title: "True *" },
+      ],
+    }),
+  );
+  assert.throws(
+    () =>
+      assertOracle("ORA-RANK-TRUST", {
+        includeOffline: true,
+        rows: [
+          { score: 100, rank: 1, trust: "offline", nextTickAssisted: false, title: "Undef *" },
+          { score: 200, rank: 2, trust: "offline", offline: true, nextTickAssisted: false, title: "True *" },
+        ],
+      }),
+    OracleAssertionError,
+  );
+
+  // 1d. Rank tie-break parity with mergeShardStandings (groupByTrust / trustFilter)
+  const tiedAdjustedRows = [
+    { score: 100, rank: 1, trust: "self_reported", nextTickAssisted: false, adjusted: false },
+    { score: 100, rank: 1, trust: "self_reported", nextTickAssisted: false, adjusted: true },
+  ];
+  assert.doesNotThrow(() =>
+    assertOracle("ORA-RANK-TRUST", { groupByTrust: false, rows: tiedAdjustedRows }),
+  );
+  assert.doesNotThrow(() =>
+    assertOracle("ORA-RANK-TRUST", { trustFilter: "self_reported", rows: tiedAdjustedRows }),
+  );
+  assert.throws(
+    () => assertOracle("ORA-RANK-TRUST", { rows: tiedAdjustedRows }),
+    OracleAssertionError,
+  );
+  assert.throws(
+    () => assertOracle("ORA-RANK-TRUST", { groupByTrust: true, trustFilter: "self_reported", rows: tiedAdjustedRows }),
+    OracleAssertionError,
+  );
+  assert.throws(
+    () => assertOracle("ORA-RANK-TRUST", { trustFilter: "all", rows: tiedAdjustedRows }),
+    OracleAssertionError,
+  );
+  assert.throws(
+    () => assertOracle("ORA-RANK-TRUST", { trustFilter: "offline", rows: tiedAdjustedRows }),
+    OracleAssertionError,
+  );
+  assert.throws(
+    () =>
+      assertOracle("ORA-RANK-TRUST", {
+        groupByTrust: false,
+        rows: [
+          { score: 100, rank: 1, trust: "self_reported", nextTickAssisted: false, adjusted: false },
+          { score: 90, rank: 1, trust: "self_reported", nextTickAssisted: false, adjusted: true },
+        ],
+      }),
+    OracleAssertionError,
+  );
+  for (const badOpt of [
+    { groupByTrust: "false", rows: [] },
+    { trustFilter: 123, rows: [] },
+    { trustFilter: "bogus", rows: [] },
+  ]) {
+    assert.throws(() => assertOracle("ORA-RANK-TRUST", badOpt), OracleAssertionError);
+  }
+
+  // 2. negParenRe optional chaining, redundant paren unwrapping, and total enclosing `!` parity
+  for (const snippet of [
+    `assert(!(res?.status >= 500));`,
+    `assert(!(res?.status === 500));`,
+    `assert(!(res?.['status'] >= 500));`,
+    `assert(!(res?.status > 499));`,
+    `assert(!((res.status >= 500)));`,
+    `assert(!((res.status === 500)));`,
+    `assert(!(((res.status >= 500))));`,
+    `assert(!(!!(res.status >= 500)));`,
+    `const s = res.status; assert(!((s >= 500)));`,
+  ]) {
+    assert.ok(
+      auditTestSourceForBans(snippet).some((v) => v.rule === "vacuous status<500"),
+      `Expected vacuous status catch for: ${snippet}`,
+    );
+  }
+  for (const snippet of [
+    `assert(!(!(res.status >= 500)));`,
+    `assert(!(!(res.status === 500)));`,
+    `assert(!!(res.status >= 500));`,
+    `assert(!(res.status < 500));`,
+    `assert(!((res.status < 500)));`,
+  ]) {
+    assert.deepEqual(
+      auditTestSourceForBans(snippet),
+      [],
+      `Unexpected vacuous status false positive for: ${snippet}`,
+    );
+  }
+});
+
 

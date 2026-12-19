@@ -1,6 +1,6 @@
 import nodeAssert from "node:assert/strict";
 import { resolve } from "node:path";
-import { test as nodeTest } from "node:test";
+import { after as nodeAfter, test as nodeTest } from "node:test";
 import { SUPER_E2E_ROOT, normalizeMilestones, normalizeTiers } from "./env.mjs";
 
 export const COLLECTOR_SYMBOL = Symbol.for("super-e2e.collector");
@@ -321,12 +321,30 @@ const VALID_RUN_KINDS = new Set([
   "end",
 ]);
 const VALID_TRUST_LEVELS = new Set(["audited", "verified", "self_reported", "offline"]);
+const VALID_TRUST_FILTERS = new Set(["verified_tier", "verified", "audited", "self_reported", "offline", "step_assisted", "all"]);
+const TRUST_RANK_ORDER = Object.assign(Object.create(null), {
+  audited: 0,
+  verified: 1,
+  self_reported: 2,
+  offline: 3,
+});
 const VALID_TUBE_BANNERS = new Set(["INITIALIZED", "REGISTERED", "WELCOME"]);
 const CONTENT_ID_RE = /^content\/raw-blake3-256\.([0-9a-f]{64})$/;
 const HEX64_LOWER_RE = /^[0-9a-f]{64}$/;
 const IRIS_LABEL_RE = /^\d+\. \d+\.$/;
 const CONTROL_OR_BIDI_RE = /[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/;
-const ZERO_WIDTH_RE = /[\u200b-\u200f\u2060\ufeff]/g;
+const ZERO_WIDTH_RE =
+  /[\p{Cc}\p{Cf}\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2069\u2800\u3164\ufeff\uffa0]/gu;
+function stripInvisibleAndMarks(text) {
+  return text
+    .replace(ZERO_WIDTH_RE, "")
+    .normalize("NFKC")
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .replace(ZERO_WIDTH_RE, "")
+    .normalize("NFKC")
+    .replace(ZERO_WIDTH_RE, "");
+}
 const EVENT_HANDLER_NAMES =
   "abort|activate|afterprint|animation[a-z]*|auxclick|before[a-z]*|begin[a-z]*|blur|cancel|canplay[a-z]*|change|click|close|command|composition[a-z]*|contentvisibilityautostatechange|contextmenu|copy|cuechange|cut|dblclick|drag[a-z]*|durationchange|emptied|end|ended|error|focus[a-z]*|formdata|gotpointercapture|hashchange|input|invalid|key[a-z]*|languagechange|load[a-z]*|lostpointercapture|message[a-z]*|mouse[a-z]*|offline|online|open|page[a-z]*|paste|pause|play[a-z]*|pointer[a-z]*|popstate|progress|ratechange|rejectionhandled|repeat[a-z]*|reset|resize|scroll[a-z]*|search|securitypolicyviolation|seek[a-z]*|select[a-z]*|slotchange|snapchange|stalled|start|storage|submit|suspend|timeupdate|toggle|touch[a-z]*|transition[a-z]*|unhandledrejection|unload|volumechange|waiting|wheel";
 const XSS_PAYLOAD_RE = new RegExp(
@@ -1076,11 +1094,46 @@ export const ORACLE_VALIDATORS = Object.freeze({
 
   "ORA-RANK-TRUST"(obs = {}, msg = "Leaderboard ranking, provenance or Pool exclusion violated") {
     failOracle("ORA-RANK-TRUST", obs && typeof obs === "object", `${msg}: observation object required`);
+    if (obs.includeOffline !== undefined) {
+      failOracle("ORA-RANK-TRUST", typeof obs.includeOffline === "boolean", `${msg}: includeOffline must be boolean`, obs);
+    }
+    if (obs.ascending !== undefined) {
+      failOracle("ORA-RANK-TRUST", typeof obs.ascending === "boolean", `${msg}: ascending must be boolean`, obs);
+    }
+    if (obs.requireAsteriskForOffline !== undefined) {
+      failOracle(
+        "ORA-RANK-TRUST",
+        typeof obs.requireAsteriskForOffline === "boolean",
+        `${msg}: requireAsteriskForOffline must be boolean`,
+        obs,
+      );
+    }
+    if (obs.groupByTrust !== undefined) {
+      failOracle("ORA-RANK-TRUST", typeof obs.groupByTrust === "boolean", `${msg}: groupByTrust must be boolean`, obs);
+    }
+    if (obs.trustFilter !== undefined) {
+      failOracle(
+        "ORA-RANK-TRUST",
+        obs.trustFilter === null || obs.trustFilter === "" || VALID_TRUST_FILTERS.has(obs.trustFilter),
+        `${msg}: invalid trustFilter '${obs.trustFilter}'`,
+        obs,
+      );
+    }
+    if (obs.rows !== undefined) {
+      failOracle("ORA-RANK-TRUST", Array.isArray(obs.rows), `${msg}: rows must be an array`, obs.rows);
+    }
+    const groupByTrust =
+      obs.groupByTrust !== undefined
+        ? obs.groupByTrust
+        : obs.trustFilter !== undefined
+          ? !obs.trustFilter || obs.trustFilter === "all" || obs.trustFilter === "offline"
+          : true;
     let checked = 0;
 
     // HARD VETO: Backroom Pool Table has NO score and NO leaderboard (normalized against encoding/traversal/case/query)
     let isPoolApp = false;
-    if (typeof obs.appId === "string") {
+    if (obs.appId !== undefined) {
+      failOracle("ORA-RANK-TRUST", typeof obs.appId === "string", `${msg}: appId must be a string`, obs);
       let decoded = obs.appId;
       let pctSettled = false;
       for (let i = 0; i < 16; i++) {
@@ -1102,35 +1155,65 @@ export const ORACLE_VALIDATORS = Object.freeze({
         `${msg}: percent-encoding in appId '${obs.appId}' did not settle within 16 passes`,
         obs,
       );
+      const decodedBase = decoded.split("?")[0].split("#")[0];
+      failOracle(
+        "ORA-RANK-TRUST",
+        !/[\x00-\x1f\x7f-\x9f\\]/.test(decodedBase),
+        `${msg}: forbidden control char, backslash, or traversal in appId '${obs.appId}'`,
+        obs,
+      );
       const normalizeAppSegments = (raw) => {
         const base = raw.split("?")[0].split("#")[0];
-        const rawSegments = base.split("/").map((s) => s.split(";")[0].split(":")[0]);
+        const pathSegments = base.split("/");
+        const rawSegments = pathSegments.flatMap((s) => s.split(/[;:]/));
         failOracle(
           "ORA-RANK-TRUST",
-          !/[\x00-\x1f\x7f\\]/.test(base) && !rawSegments.includes(".."),
+          !/[\x00-\x1f\x7f-\x9f\\]/.test(base) && !pathSegments.includes("..") && !rawSegments.includes(".."),
           `${msg}: forbidden control char, backslash, or traversal in appId '${obs.appId}'`,
           obs,
         );
-        return rawSegments
-          .map((s) =>
-            s
-              .trim()
-              .toLowerCase()
-              .replace(/[\s_]+/g, "-")
-              .replace(/-+/g, "-")
-              .replace(/^-+|-+$/g, ""),
-          )
-          .filter(Boolean);
+        const normSeg = (s) =>
+          s
+            .trim()
+            .replace(/^\.+|\.+$/g, "")
+            .trim()
+            .toLowerCase()
+            .replace(/[\s_.]+/g, "-")
+            .replace(/-+/g, "-")
+            .replace(/^-+|-+$/g, "");
+        const segments = rawSegments.map(normSeg).filter(Boolean);
+        const flattened = normSeg(base.replace(/[/\\\uff0f]+/g, "-"));
+        if (flattened) segments.push(flattened);
+        return segments;
       };
-      const baseCleaned = decoded.replace(ZERO_WIDTH_RE, "").normalize("NFKC");
-      const cleanedWithHyphen = baseCleaned.replace(/[\u00ad\u2010-\u2015\u2212\ufe58\ufe63\uff0d]/g, "-");
-      const cleanedStripped = baseCleaned
-        .replace(/\u00ad/g, "")
-        .replace(/[\u2010-\u2015\u2212\ufe58\ufe63\uff0d]/g, "-");
-      const isPoolSegments = (segs) => segs.some((s) => s === "super-backroom-pool" || s === "pool");
-      isPoolApp =
-        isPoolSegments(normalizeAppSegments(cleanedWithHyphen)) ||
-        isPoolSegments(normalizeAppSegments(cleanedStripped));
+      const baseCleaned = stripInvisibleAndMarks(decoded);
+      const cleaned = baseCleaned
+        .replace(/[\u2010-\u2015\u2212\ufe58\ufe63\uff0d]/g, "-")
+        .replace(/\uff0f/g, "/")
+        .replace(/\u3002/g, ".");
+      const isPoolSegments = (segs) =>
+        segs.some((s) => {
+          const flat = s.replaceAll("-", "");
+          return (
+            s === "super-backroom-pool" ||
+            s === "backroom-pool" ||
+            s === "super-pool" ||
+            s === "pool" ||
+            s === "pool-table" ||
+            s === "backroom-pool-table" ||
+            s === "super-pool-table" ||
+            s === "super-backroom-pool-table" ||
+            flat === "superbackroompool" ||
+            flat === "backroompool" ||
+            flat === "superpool" ||
+            flat === "pool" ||
+            flat === "pooltable" ||
+            flat === "backroompooltable" ||
+            flat === "superpooltable" ||
+            flat === "superbackroompooltable"
+          );
+        });
+      isPoolApp = isPoolSegments(normalizeAppSegments(cleaned));
     }
     if (isPoolApp) {
       let poolChecked = 0;
@@ -1147,8 +1230,8 @@ export const ORACLE_VALIDATORS = Object.freeze({
         poolChecked++;
         failOracle(
           "ORA-RANK-TRUST",
-          Array.isArray(obs.rows) && obs.rows.length === 0,
-          `${msg}: HARD VETO — super-backroom-pool leaked ${obs.rows?.length} leaderboard rows`,
+          obs.rows.length === 0,
+          `${msg}: HARD VETO — super-backroom-pool leaked ${obs.rows.length} leaderboard rows`,
           obs.rows,
         );
       }
@@ -1177,10 +1260,37 @@ export const ORACLE_VALIDATORS = Object.freeze({
       checked++;
       let prevScore = null;
       let prevRank = 0;
+      let prevTier = null;
+      let prevRankedScore = null;
+      let prevRankedTier = null;
       for (const r of obs.rows) {
-        failOracle("ORA-RANK-TRUST", r && typeof r === "object", `${msg}: row must be an object`, r);
+        failOracle("ORA-RANK-TRUST", isPlainObject(r), `${msg}: row must be a plain object`, r);
         failOracle("ORA-RANK-TRUST", VALID_TRUST_LEVELS.has(r.trust), `${msg}: invalid trust '${r.trust}'`, r);
         failOracle("ORA-RANK-TRUST", typeof r.nextTickAssisted === "boolean", `${msg}: nextTickAssisted must be boolean`, r);
+        failOracle(
+          "ORA-RANK-TRUST",
+          r.offline === undefined || typeof r.offline === "boolean",
+          `${msg}: offline must be boolean when provided`,
+          r,
+        );
+        failOracle(
+          "ORA-RANK-TRUST",
+          r.adjusted === undefined || typeof r.adjusted === "boolean",
+          `${msg}: adjusted must be boolean when provided`,
+          r,
+        );
+        failOracle(
+          "ORA-RANK-TRUST",
+          !(r.offline === true && r.trust !== "offline"),
+          `${msg}: contradictory offline=true on non-offline trust '${r.trust}'`,
+          r,
+        );
+        failOracle(
+          "ORA-RANK-TRUST",
+          !(r.offline === false && r.trust === "offline"),
+          `${msg}: contradictory offline=false on offline trust`,
+          r,
+        );
         failOracle("ORA-RANK-TRUST", typeof r.score === "number" && Number.isFinite(r.score), `${msg}: score must be a finite number`, r);
         if (obs.includeOffline === false) {
           failOracle("ORA-RANK-TRUST", r.trust !== "offline", `${msg}: offline row leaked when includeOffline=false`, r);
@@ -1188,21 +1298,49 @@ export const ORACLE_VALIDATORS = Object.freeze({
         if (obs.queryCohort) {
           failOracle("ORA-RANK-TRUST", r.cohort === obs.queryCohort, `${msg}: cohort mismatch '${r.cohort}' != '${obs.queryCohort}'`, r);
         }
-        if (prevScore !== null) {
-          const scoreOk = obs.ascending ? r.score >= prevScore : r.score <= prevScore;
-          failOracle("ORA-RANK-TRUST", scoreOk, `${msg}: unsorted score ${r.score} after ${prevScore}`, r);
+        const isOffline = r.trust === "offline" || r.offline === true;
+        const tier =
+          TRUST_RANK_ORDER[r.trust] * 8 +
+          (r.nextTickAssisted ? 4 : 0) +
+          (isOffline ? 2 : 0) +
+          (r.adjusted === true ? 1 : 0);
+        if (prevTier !== null) {
+          failOracle(
+            "ORA-RANK-TRUST",
+            tier >= prevTier,
+            `${msg}: tier precedence violated (${r.trust}, nextTickAssisted=${r.nextTickAssisted}, offline=${r.offline}, adjusted=${r.adjusted}, tier=${tier}) after tier=${prevTier}`,
+            r,
+          );
+          if (tier === prevTier) {
+            const scoreOk = obs.ascending ? r.score >= prevScore : r.score <= prevScore;
+            failOracle(
+              "ORA-RANK-TRUST",
+              scoreOk,
+              `${msg}: unsorted score ${r.score} after ${prevScore} within (${r.trust}, nextTickAssisted=${r.nextTickAssisted}, offline=${r.offline}, adjusted=${r.adjusted})`,
+              r,
+            );
+          }
         }
         if (r.rank !== undefined) {
-          const strictBreak = prevScore !== null && r.score !== prevScore;
+          const strictBreak =
+            prevRank > 0 && (r.score !== prevRankedScore || (groupByTrust && tier !== prevRankedTier));
           const rankOk = Number.isInteger(r.rank) && r.rank >= 1 && (strictBreak ? r.rank > prevRank : r.rank >= prevRank);
-          failOracle("ORA-RANK-TRUST", rankOk, `${msg}: invalid rank ${r.rank} after rank=${prevRank} (prevScore=${prevScore}, score=${r.score})`, r);
+          failOracle(
+            "ORA-RANK-TRUST",
+            rankOk,
+            `${msg}: invalid rank ${r.rank} after rank=${prevRank} (prevRankedScore=${prevRankedScore}, score=${r.score}, prevRankedTier=${prevRankedTier}, tier=${tier})`,
+            r,
+          );
           prevRank = r.rank;
+          prevRankedScore = r.score;
+          prevRankedTier = tier;
         }
+        prevTier = tier;
         prevScore = r.score;
         if (r.trust === "offline" && obs.requireAsteriskForOffline !== false) {
           const titleOk =
             isNonEmptyString(r.title) &&
-            r.title.replace(/[\u200b-\u200f\u2060\ufeff\u00ad]/g, "").replace(/\*/g, "").trim().length > 0;
+            stripInvisibleAndMarks(r.title).replace(/\*/g, "").trim().length > 0;
           const badgeHasStar = typeof r.badge === "string" && r.badge.includes("*");
           const hasStar = titleOk && (r.title.includes("*") || badgeHasStar);
           failOracle("ORA-RANK-TRUST", hasStar, `${msg}: offline row requires non-empty title (beyond '*') and '*' marker in title or badge`, r);
@@ -1987,6 +2125,18 @@ export function registerSuperCases(entries) {
     registered.push(defineSuperCase(spec, fn));
   }
   return registered;
+}
+
+export function onSuiteCleanup(fn) {
+  if (typeof fn !== "function") {
+    throw new Error("onSuiteCleanup: cleanup callback function required");
+  }
+  const collector = globalThis[COLLECTOR_SYMBOL];
+  if (collector && Array.isArray(collector.cases)) {
+    return false;
+  }
+  nodeAfter(fn);
+  return true;
 }
 
 const REGEX_BEFORE_KEYWORDS = new Set([
@@ -2953,9 +3103,13 @@ function collectStaticImportAndRequireViolations(code, codeNoStrings, filePath, 
 function readMemberPropAfter(code, startIdx) {
   let i = startIdx;
   while (i < code.length && /\s/.test(code[i])) i += 1;
-  if (code[i] === "?" && code[i + 1] === ".") i += 2;
-  else if (code[i] === ".") i += 1;
-  else if (code[i] === "[") {
+  let isOptional = false;
+  if (code[i] === "?" && code[i + 1] === ".") {
+    isOptional = true;
+    i += 2;
+  } else if (code[i] === ".") {
+    i += 1;
+  } else if (code[i] === "[") {
     const closeIdx = readBalanced(code, i, "[", "]");
     if (closeIdx < 0) return null;
     const prop = evalStringConcat(code.slice(i + 1, closeIdx));
@@ -2964,6 +3118,12 @@ function readMemberPropAfter(code, startIdx) {
     return null;
   }
   while (i < code.length && /\s/.test(code[i])) i += 1;
+  if (isOptional && code[i] === "[") {
+    const closeIdx = readBalanced(code, i, "[", "]");
+    if (closeIdx < 0) return null;
+    const prop = evalStringConcat(code.slice(i + 1, closeIdx));
+    return prop === null ? null : { prop, endIdx: closeIdx + 1 };
+  }
   const idMatch = /^[A-Za-z_$][\w$]*/.exec(code.slice(i));
   if (!idMatch) return null;
   return { prop: idMatch[0], endIdx: i + idMatch[0].length };
@@ -3032,11 +3192,23 @@ function collectVarDeclarators(code, codeNoStrings) {
               const prevCh = prev >= rhsStart ? codeNoStrings[prev] : "";
               const prevPrevCh = prev > rhsStart ? codeNoStrings[prev - 1] : "";
               const nextCh = next < codeNoStrings.length ? codeNoStrings[next] : "";
+              const nextNextCh = next + 1 < codeNoStrings.length ? codeNoStrings[next + 1] : "";
+              const prevWordSlice = prev >= rhsStart ? codeNoStrings.slice(rhsStart, prev + 1) : "";
+              const prevKwContinues =
+                /(?<![\w$.])(?:in|instanceof|typeof|void|await|yield|delete|new)$/.test(prevWordSlice);
               const prevContinues =
-                "=,.:?*/%&|^~".includes(prevCh) ||
+                "=,.:?*/%&|^~<>!".includes(prevCh) ||
                 (prevCh === "+" && prevPrevCh !== "+") ||
-                (prevCh === "-" && prevPrevCh !== "-");
-              if (!prevContinues && !",.?".includes(nextCh)) {
+                (prevCh === "-" && prevPrevCh !== "-") ||
+                prevKwContinues;
+              const nextContinues =
+                ",.?:*/%&|^<>[`(".includes(nextCh) ||
+                (nextCh === "+" && nextNextCh !== "+") ||
+                (nextCh === "-" && nextNextCh !== "-") ||
+                (nextCh === "=" && nextNextCh === "=") ||
+                (nextCh === "!" && nextNextCh === "=") ||
+                /^(?:in|instanceof)(?![\w$])/.test(codeNoStrings.slice(next, next + 12));
+              if (!prevContinues && !nextContinues) {
                 break;
               }
             }
@@ -3103,53 +3275,443 @@ function parseDestructureEntries(patternBody) {
 }
 
 function collectIndirectBypassViolations(code, codeNoStrings, filePath, violations) {
+  const STD_GLOBAL_PROPS = new Set(["globalThis", "window", "self", "global"]);
   const globalAliases = new Set(["globalThis", "window", "self", "global"]);
   const processAliases = new Set(["process"]);
   const reflectAliases = new Set(["Reflect"]);
   const objectAliases = new Set(["Object"]);
   const reflectGetAliases = new Set();
+  const reflectSetAliases = new Set();
+  const reflectDeletePropertyAliases = new Set();
+  const reflectApplyAliases = new Set();
+  const definePropertyAliases = new Set();
+  const objectDefinePropertiesAliases = new Set();
+  const objectAssignAliases = new Set();
+  const setPrototypeOfAliases = new Set();
+  // Tracks detached/bound method aliases: name -> { kind, mode: "direct"|"call"|"apply"|"bind", partialArgs: string[] }
+  const fnAliases = new Map();
+  const KIND_TO_SET = {
+    reflectGet: reflectGetAliases,
+    reflectSet: reflectSetAliases,
+    reflectDeleteProperty: reflectDeletePropertyAliases,
+    reflectApply: reflectApplyAliases,
+    defineProperty: definePropertyAliases,
+    defineProperties: objectDefinePropertiesAliases,
+    assign: objectAssignAliases,
+    setPrototypeOf: setPrototypeOfAliases,
+  };
 
-  function isMemberChainOf(expr, baseSet, expectedProp) {
-    const s = unwrapOuterParens(expr);
-    const idMatch = /^([A-Za-z_$][\w$]*)/.exec(s);
-    if (!idMatch || !baseSet.has(idMatch[1])) return false;
-    const prop = readMemberPropAfter(s, idMatch[0].length);
-    return Boolean(prop && prop.prop === expectedProp && s.slice(prop.endIdx).trim() === "");
+  function readCallOpenAfter(text, startIdx) {
+    let i = startIdx;
+    while (i < text.length && /\s/.test(text[i])) i += 1;
+    if (text[i] === "?" && text[i + 1] === ".") {
+      i += 2;
+      while (i < text.length && /\s/.test(text[i])) i += 1;
+    }
+    return text[i] === "(" ? i : -1;
   }
 
-  function isReflectGetProcessExpr(expr) {
-    const s = unwrapOuterParens(expr);
-    const idMatch = /^([A-Za-z_$][\w$]*)/.exec(s);
-    if (!idMatch) return false;
-    let callIdx;
-    if (reflectAliases.has(idMatch[1])) {
-      const prop = readMemberPropAfter(s, idMatch[0].length);
-      if (!prop || prop.prop !== "get") return false;
-      callIdx = prop.endIdx;
-    } else if (reflectGetAliases.has(idMatch[1])) {
-      callIdx = idMatch[0].length;
-    } else {
-      return false;
+  function skipEnclosingCloseParens(text, startIdx, endIdx) {
+    let left = startIdx;
+    let right = endIdx;
+    for (let depth = 0; depth < 8; depth++) {
+      let l = left - 1;
+      while (l >= 0 && /\s/.test(text[l])) l -= 1;
+      let r = right;
+      while (r < text.length && /\s/.test(text[r])) r += 1;
+      if (l >= 0 && text[l] === "(" && r < text.length && text[r] === ")") {
+        let beforeOpen = l - 1;
+        while (beforeOpen >= 0 && /\s/.test(text[beforeOpen])) beforeOpen -= 1;
+        if (beforeOpen >= 0 && /[\w$)\]]/.test(text[beforeOpen])) {
+          let bk = beforeOpen;
+          while (bk >= 0 && /[\w$]/.test(text[bk])) bk -= 1;
+          const prevWord = text.slice(bk + 1, beforeOpen + 1);
+          const isKeyword =
+            prevWord === "return" ||
+            prevWord === "throw" ||
+            prevWord === "await" ||
+            prevWord === "yield" ||
+            prevWord === "void" ||
+            prevWord === "typeof" ||
+            prevWord === "delete" ||
+            prevWord === "case" ||
+            prevWord === "in" ||
+            prevWord === "of" ||
+            prevWord === "instanceof" ||
+            prevWord === "new";
+          if (!isKeyword) break;
+        }
+        left = l;
+        right = r + 1;
+        continue;
+      }
+      break;
     }
-    while (callIdx < s.length && /\s/.test(s[callIdx])) callIdx += 1;
-    if (s[callIdx] !== "(") return false;
-    const closeIdx = readBalanced(s, callIdx, "(", ")");
-    if (closeIdx < 0 || s.slice(closeIdx + 1).trim() !== "") return false;
-    const args = splitTopLevelChar(s.slice(callIdx + 1, closeIdx), ",").map((a) => a.trim());
+    return { startIdx: left, endIdx: right };
+  }
+
+  function parseMemberProps(expr) {
+    const s = unwrapOuterParens(expr);
+    if (!s) return null;
+    let i = 0;
+    let root;
+    let props;
+    if (s[0] === "(") {
+      const closeIdx = readBalanced(s, 0, "(", ")");
+      if (closeIdx < 0) return null;
+      const inner = parseMemberProps(s.slice(1, closeIdx));
+      if (!inner) return null;
+      root = inner.root;
+      props = inner.props;
+      i = closeIdx + 1;
+    } else {
+      const idMatch = /^([A-Za-z_$][\w$]*)/.exec(s);
+      if (!idMatch) return null;
+      root = idMatch[1];
+      props = [];
+      i = idMatch[0].length;
+    }
+    while (i < s.length) {
+      while (i < s.length && /\s/.test(s[i])) i += 1;
+      if (i >= s.length) break;
+      const prop = readMemberPropAfter(s, i);
+      if (!prop) return null;
+      props.push(prop.prop);
+      i = prop.endIdx;
+    }
+    return { root, props };
+  }
+
+  function peelGlobalPrefix(parsed) {
+    if (!parsed || !globalAliases.has(parsed.root)) return null;
+    let idx = 0;
+    while (idx < parsed.props.length && STD_GLOBAL_PROPS.has(parsed.props[idx])) idx += 1;
+    return parsed.props.slice(idx);
+  }
+
+  function isMemberChainOf(expr, baseSet, expectedProp) {
+    const p = parseMemberProps(expr);
+    if (!p) return false;
+    if (baseSet === globalAliases) {
+      const rest = peelGlobalPrefix(p);
+      return Boolean(rest && rest.length === 1 && rest[0] === expectedProp);
+    }
+    return baseSet.has(p.root) && p.props.length === 1 && p.props[0] === expectedProp;
+  }
+
+  function isTwoStepMemberOf(expr, baseSet, midProp, leafProp) {
+    const p = parseMemberProps(expr);
+    if (!p) return false;
+    if (baseSet === globalAliases) {
+      const rest = peelGlobalPrefix(p);
+      return Boolean(rest && rest.length === 2 && rest[0] === midProp && rest[1] === leafProp);
+    }
+    return baseSet.has(p.root) && p.props.length === 2 && p.props[0] === midProp && p.props[1] === leafProp;
+  }
+
+  function findMatchingOpenParenForLast(s) {
+    if (!s.endsWith(")")) return -1;
+    const stack = [];
+    let inQuote = null;
+    for (let i = 0; i < s.length; i++) {
+      const c = s[i];
+      if (inQuote) {
+        if (c === "\\" && i + 1 < s.length) {
+          i += 1;
+          continue;
+        }
+        if (c === inQuote) inQuote = null;
+        continue;
+      }
+      if (c === "'" || c === '"' || c === "`") {
+        inQuote = c;
+        continue;
+      }
+      if (c === "(") stack.push(i);
+      else if (c === ")") {
+        const open = stack.pop() ?? -1;
+        if (i === s.length - 1) return open;
+      }
+    }
+    return -1;
+  }
+
+  function readCallArgsAfter(text, propEndIdx, allowBindPartial = false) {
+    const maybeCall = readMemberPropAfter(text, propEndIdx);
+    if (maybeCall && (maybeCall.prop === "call" || maybeCall.prop === "apply" || maybeCall.prop === "bind")) {
+      const callIdx = readCallOpenAfter(text, maybeCall.endIdx);
+      if (callIdx >= 0) {
+        const closeIdx = readBalanced(text, callIdx, "(", ")");
+        if (closeIdx >= 0) {
+          const rawArgs = splitTopLevelChar(text.slice(callIdx + 1, closeIdx), ",").map((a) => a.trim());
+          if (maybeCall.prop === "call") {
+            return { args: rawArgs.slice(1), closeIdx };
+          }
+          if (maybeCall.prop === "apply") {
+            if (rawArgs.length >= 2) {
+              const arrStr = unwrapOuterParens(rawArgs[1]);
+              if (arrStr.startsWith("[") && readBalanced(arrStr, 0, "[", "]") === arrStr.length - 1) {
+                return { args: splitTopLevelChar(arrStr.slice(1, -1), ",").map((a) => a.trim()), closeIdx };
+              }
+            }
+            return null;
+          }
+          const partialArgs = rawArgs.slice(1).filter(Boolean);
+          const afterBind = skipEnclosingCloseParens(text, propEndIdx, closeIdx + 1);
+          const chained = readCallArgsAfter(text, afterBind.endIdx, true);
+          if (chained) {
+            return { args: [...partialArgs, ...chained.args], closeIdx: chained.closeIdx };
+          }
+          return allowBindPartial ? { args: partialArgs, closeIdx, isBindOnly: true } : null;
+        }
+      }
+    }
+    const callIdx = readCallOpenAfter(text, propEndIdx);
+    if (callIdx < 0) return null;
+    const closeIdx = readBalanced(text, callIdx, "(", ")");
+    if (closeIdx < 0) return null;
+    const rawInside = text.slice(callIdx + 1, closeIdx).trim();
+    return {
+      args: rawInside === "" ? [] : splitTopLevelChar(rawInside, ",").map((a) => a.trim()),
+      closeIdx,
+    };
+  }
+
+  function findFirstTopLevelOpenParen(str) {
+    let depthBracket = 0;
+    let depthBrace = 0;
+    let inQuote = null;
+    for (let i = 0; i < str.length; i++) {
+      const c = str[i];
+      if (inQuote) {
+        if (c === "\\" && i + 1 < str.length) {
+          i += 1;
+          continue;
+        }
+        if (c === inQuote) inQuote = null;
+        continue;
+      }
+      if (c === "'" || c === '"' || c === "`") {
+        inQuote = c;
+        continue;
+      }
+      if (c === "[") depthBracket += 1;
+      else if (c === "]") depthBracket = Math.max(0, depthBracket - 1);
+      else if (c === "{") depthBrace += 1;
+      else if (c === "}") depthBrace = Math.max(0, depthBrace - 1);
+      else if (c === "(" && depthBracket === 0 && depthBrace === 0) return i;
+    }
+    return -1;
+  }
+
+  function objectLiteralHasKey(expr, targetKey, depth = 0) {
+    if (depth > 8) return false;
+    const s = unwrapOuterParens(expr);
+    if (!s.startsWith("{") || readBalanced(s, 0, "{", "}") !== s.length - 1) return false;
+    for (const rawEntry of splitTopLevelChar(s.slice(1, -1), ",")) {
+      const trimmed = rawEntry.trim();
+      if (!trimmed) continue;
+      if (trimmed.startsWith("...")) {
+        if (objectLiteralHasKey(trimmed.slice(3).trim(), targetKey, depth + 1)) return true;
+        continue;
+      }
+      const colonParts = splitTopLevelChar(trimmed, ":");
+      let keyRaw;
+      if (colonParts.length >= 2) {
+        keyRaw = colonParts[0].trim();
+      } else {
+        const parenIdx = findFirstTopLevelOpenParen(trimmed);
+        if (parenIdx >= 0) {
+          let header = trimmed.slice(0, parenIdx).trim();
+          header = header.replace(/^async(?=\s|\*)/, "").trim();
+          header = header.replace(/^\*/, "").trim();
+          if (/^(?:get|set)(?=\s|[\["'`])/.test(header)) {
+            header = header.slice(3).trim();
+          }
+          keyRaw = header;
+        } else {
+          keyRaw = trimmed;
+        }
+      }
+      let keyName = null;
+      if (/^[A-Za-z_$][\w$]*$/.test(keyRaw)) {
+        keyName = keyRaw;
+      } else if (keyRaw.startsWith("[") && readBalanced(keyRaw, 0, "[", "]") === keyRaw.length - 1) {
+        keyName = evalStringConcat(keyRaw.slice(1, -1));
+      } else {
+        keyName = evalStringConcat(keyRaw);
+      }
+      if (keyName === targetKey) return true;
+    }
+    return false;
+  }
+
+  function isGlobalExpr(expr, depth = 0) {
+    if (depth > 8) return false;
+    const p = parseMemberProps(expr);
+    const rest = peelGlobalPrefix(p);
+    if (rest && rest.length === 0) return true;
+    const rg = parseReflectGetCall(expr, depth + 1);
+    return Boolean(rg && STD_GLOBAL_PROPS.has(rg.keyVal) && isGlobalExpr(rg.targetExpr, depth + 1));
+  }
+
+  function kindForMember(isReflect, isObject, propName) {
+    if (isReflect) {
+      if (propName === "get") return "reflectGet";
+      if (propName === "set") return "reflectSet";
+      if (propName === "deleteProperty") return "reflectDeleteProperty";
+      if (propName === "defineProperty") return "defineProperty";
+      if (propName === "apply") return "reflectApply";
+      if (propName === "setPrototypeOf") return "setPrototypeOf";
+    }
+    if (isObject) {
+      if (propName === "defineProperty") return "defineProperty";
+      if (propName === "defineProperties") return "defineProperties";
+      if (propName === "assign") return "assign";
+      if (propName === "setPrototypeOf") return "setPrototypeOf";
+    }
+    return null;
+  }
+
+  function classifyBaseFn(root, props, depth = 0) {
+    if (depth > 8) return null;
+    if (props.length === 0) {
+      for (const [kind, set] of Object.entries(KIND_TO_SET)) {
+        if (set.has(root)) return { kind, mode: "direct", partialArgs: [] };
+      }
+      if (fnAliases.has(root)) return fnAliases.get(root);
+      return null;
+    }
+    if (props.length === 1) {
+      const k = kindForMember(reflectAliases.has(root), objectAliases.has(root), props[0]);
+      if (k) return { kind: k, mode: "direct", partialArgs: [] };
+    }
+    if (globalAliases.has(root)) {
+      const rest = peelGlobalPrefix({ root, props });
+      if (rest && rest.length === 2) {
+        const k = kindForMember(rest[0] === "Reflect", rest[0] === "Object", rest[1]);
+        if (k) return { kind: k, mode: "direct", partialArgs: [] };
+      }
+    }
+    return null;
+  }
+
+  function parseReflectGetCall(expr, depth = 0) {
+    if (depth > 8) return null;
+    const s = unwrapOuterParens(expr);
+    const callIdx = findMatchingOpenParenForLast(s);
+    if (callIdx <= 0) return null;
+    let calleeEnd = callIdx;
+    let p = calleeEnd - 1;
+    while (p >= 0 && /\s/.test(s[p])) p -= 1;
+    if (p >= 1 && s[p] === "." && s[p - 1] === "?") calleeEnd = p - 1;
+    const calleeInfo = classifyFnExpr(s.slice(0, calleeEnd), depth + 1);
+    if (!calleeInfo || calleeInfo.kind !== "reflectGet") return null;
+    const rawInside = s.slice(callIdx + 1, -1).trim();
+    const rawArgs = rawInside === "" ? [] : splitTopLevelChar(rawInside, ",").map((a) => a.trim());
+    let args = rawArgs;
+    if (calleeInfo.mode === "call") {
+      args = [...calleeInfo.partialArgs, ...rawArgs.slice(1)];
+    } else if (calleeInfo.mode === "apply") {
+      if (rawArgs.length < 2) return null;
+      const arrStr = unwrapOuterParens(rawArgs[1]);
+      if (!arrStr.startsWith("[") || readBalanced(arrStr, 0, "[", "]") !== arrStr.length - 1) return null;
+      args = [...calleeInfo.partialArgs, ...splitTopLevelChar(arrStr.slice(1, -1), ",").map((a) => a.trim())];
+    } else if (calleeInfo.mode === "bind") {
+      return null;
+    } else {
+      args = [...calleeInfo.partialArgs, ...rawArgs];
+    }
+    if (args.length < 2) return null;
+    const keyVal = evalStringConcat(args[1]);
+    if (keyVal === null) return null;
+    return { targetExpr: unwrapOuterParens(args[0]), keyVal };
+  }
+
+  function classifyFnExpr(expr, depth = 0) {
+    if (depth > 8) return null;
+    const s = unwrapOuterParens(expr);
+    if (!s) return null;
+    const callIdx = findMatchingOpenParenForLast(s);
+    if (callIdx > 0) {
+      let calleeEnd = callIdx;
+      let p = calleeEnd - 1;
+      while (p >= 0 && /\s/.test(s[p])) p -= 1;
+      if (p >= 1 && s[p] === "." && s[p - 1] === "?") calleeEnd = p - 1;
+      const calleeStr = s.slice(0, calleeEnd);
+      const calleeInfo = classifyFnExpr(calleeStr, depth + 1);
+      if (calleeInfo && calleeInfo.mode === "bind") {
+        const rawInside = s.slice(callIdx + 1, -1).trim();
+        const rawArgs = rawInside === "" ? [] : splitTopLevelChar(rawInside, ",").map((a) => a.trim());
+        return {
+          kind: calleeInfo.kind,
+          mode: "direct",
+          partialArgs: [...calleeInfo.partialArgs, ...rawArgs.slice(1).filter(Boolean)],
+        };
+      }
+      const rg = parseReflectGetCall(s, depth + 1);
+      if (rg) {
+        if (isReflectExpr(rg.targetExpr, depth + 1)) {
+          const k = kindForMember(true, false, rg.keyVal);
+          if (k) return { kind: k, mode: "direct", partialArgs: [] };
+        }
+        if (isObjectExpr(rg.targetExpr, depth + 1)) {
+          const k = kindForMember(false, true, rg.keyVal);
+          if (k) return { kind: k, mode: "direct", partialArgs: [] };
+        }
+      }
+      return null;
+    }
+    const parsed = parseMemberProps(s);
+    if (!parsed) return null;
+    const direct = classifyBaseFn(parsed.root, parsed.props, depth + 1);
+    if (direct) return direct;
+    if (parsed.props.length >= 1) {
+      const last = parsed.props[parsed.props.length - 1];
+      if (last === "call" || last === "apply" || last === "bind") {
+        const base = classifyBaseFn(parsed.root, parsed.props.slice(0, -1), depth + 1);
+        if (base && base.mode === "direct") {
+          return { kind: base.kind, mode: last, partialArgs: base.partialArgs };
+        }
+      }
+    }
+    return null;
+  }
+
+  function isReflectGetKeyExpr(expr, expectedKey, depth = 0) {
+    if (depth > 8) return false;
+    const rg = parseReflectGetCall(expr, depth + 1);
+    return Boolean(rg && isGlobalExpr(rg.targetExpr, depth + 1) && rg.keyVal === expectedKey);
+  }
+
+  function isReflectExpr(expr, depth = 0) {
+    if (depth > 8) return false;
+    const s = unwrapOuterParens(expr);
     return (
-      args.length >= 2 &&
-      globalAliases.has(unwrapOuterParens(args[0])) &&
-      evalStringConcat(args[1]) === "process"
+      reflectAliases.has(s) ||
+      isMemberChainOf(s, globalAliases, "Reflect") ||
+      isReflectGetKeyExpr(s, "Reflect", depth + 1)
     );
   }
 
-  function isGlobalExpr(expr) {
-    return globalAliases.has(unwrapOuterParens(expr));
+  function isObjectExpr(expr, depth = 0) {
+    if (depth > 8) return false;
+    const s = unwrapOuterParens(expr);
+    return (
+      objectAliases.has(s) ||
+      isMemberChainOf(s, globalAliases, "Object") ||
+      isReflectGetKeyExpr(s, "Object", depth + 1)
+    );
   }
 
-  function isProcessExpr(expr) {
+  function isProcessExpr(expr, depth = 0) {
+    if (depth > 8) return false;
     const s = unwrapOuterParens(expr);
-    return processAliases.has(s) || isMemberChainOf(s, globalAliases, "process") || isReflectGetProcessExpr(s);
+    return (
+      processAliases.has(s) ||
+      isMemberChainOf(s, globalAliases, "process") ||
+      isReflectGetKeyExpr(s, "process", depth + 1)
+    );
   }
 
   const allDecls = collectVarDeclarators(code, codeNoStrings);
@@ -3163,12 +3725,71 @@ function collectIndirectBypassViolations(code, codeNoStrings, filePath, violatio
       endIdx: d.endIdx,
     }));
 
-  // Fixed-point alias collection (handles multi-declarator, chained aliases, and destructuring)
+  function recordGlobalDestrAliases(patternBody, depth = 0) {
+    if (depth > 8) return false;
+    let changed = false;
+    for (const entry of parseDestructureEntries(patternBody)) {
+      if (/^[A-Za-z_$][\w$]*$/.test(entry.bindingRaw)) {
+        const targetSet = STD_GLOBAL_PROPS.has(entry.keyName)
+          ? globalAliases
+          : entry.keyName === "process"
+            ? processAliases
+            : entry.keyName === "Reflect"
+              ? reflectAliases
+              : entry.keyName === "Object"
+                ? objectAliases
+                : null;
+        if (targetSet && !targetSet.has(entry.bindingRaw)) {
+          targetSet.add(entry.bindingRaw);
+          changed = true;
+        }
+      } else if (
+        STD_GLOBAL_PROPS.has(entry.keyName) &&
+        entry.bindingRaw.startsWith("{") &&
+        readBalanced(entry.bindingRaw, 0, "{", "}") === entry.bindingRaw.length - 1
+      ) {
+        if (recordGlobalDestrAliases(entry.bindingRaw.slice(1, -1), depth + 1)) {
+          changed = true;
+        }
+      } else if (
+        entry.keyName === "Reflect" &&
+        entry.bindingRaw.startsWith("{") &&
+        readBalanced(entry.bindingRaw, 0, "{", "}") === entry.bindingRaw.length - 1
+      ) {
+        for (const sub of parseDestructureEntries(entry.bindingRaw.slice(1, -1))) {
+          if (!/^[A-Za-z_$][\w$]*$/.test(sub.bindingRaw)) continue;
+          const k = kindForMember(true, false, sub.keyName);
+          const targetSet = k ? KIND_TO_SET[k] : null;
+          if (targetSet && !targetSet.has(sub.bindingRaw)) {
+            targetSet.add(sub.bindingRaw);
+            changed = true;
+          }
+        }
+      } else if (
+        entry.keyName === "Object" &&
+        entry.bindingRaw.startsWith("{") &&
+        readBalanced(entry.bindingRaw, 0, "{", "}") === entry.bindingRaw.length - 1
+      ) {
+        for (const sub of parseDestructureEntries(entry.bindingRaw.slice(1, -1))) {
+          if (!/^[A-Za-z_$][\w$]*$/.test(sub.bindingRaw)) continue;
+          const k = kindForMember(false, true, sub.keyName);
+          const targetSet = k ? KIND_TO_SET[k] : null;
+          if (targetSet && !targetSet.has(sub.bindingRaw)) {
+            targetSet.add(sub.bindingRaw);
+            changed = true;
+          }
+        }
+      }
+    }
+    return changed;
+  }
+
+  // Fixed-point alias collection (handles multi-declarator, chained aliases, destructuring, and .call/.apply/.bind)
   for (let pass = 0; pass < 12; pass++) {
     let changed = false;
     for (const d of simpleDecls) {
       const rhs = unwrapOuterParens(d.rhs);
-      if (globalAliases.has(rhs) && !globalAliases.has(d.lhs)) {
+      if (isGlobalExpr(rhs) && !globalAliases.has(d.lhs)) {
         globalAliases.add(d.lhs);
         changed = true;
       }
@@ -3184,71 +3805,71 @@ function collectIndirectBypassViolations(code, codeNoStrings, filePath, violatio
         objectAliases.add(d.lhs);
         changed = true;
       }
-      if (reflectGetAliases.has(rhs) && !reflectGetAliases.has(d.lhs)) {
-        reflectGetAliases.add(d.lhs);
+      if (
+        (isMemberChainOf(rhs, globalAliases, "process") || isReflectGetKeyExpr(rhs, "process")) &&
+        !processAliases.has(d.lhs)
+      ) {
+        processAliases.add(d.lhs);
         changed = true;
       }
-      if (isMemberChainOf(rhs, globalAliases, "process") || isReflectGetProcessExpr(rhs)) {
-        if (!processAliases.has(d.lhs)) {
-          processAliases.add(d.lhs);
-          changed = true;
-        }
-      }
-      if (isMemberChainOf(rhs, globalAliases, "Reflect") && !reflectAliases.has(d.lhs)) {
+      if (
+        (isMemberChainOf(rhs, globalAliases, "Reflect") || isReflectGetKeyExpr(rhs, "Reflect")) &&
+        !reflectAliases.has(d.lhs)
+      ) {
         reflectAliases.add(d.lhs);
         changed = true;
       }
-      if (isMemberChainOf(rhs, globalAliases, "Object") && !objectAliases.has(d.lhs)) {
+      if (
+        (isMemberChainOf(rhs, globalAliases, "Object") || isReflectGetKeyExpr(rhs, "Object")) &&
+        !objectAliases.has(d.lhs)
+      ) {
         objectAliases.add(d.lhs);
         changed = true;
       }
-      if (isMemberChainOf(rhs, reflectAliases, "get") && !reflectGetAliases.has(d.lhs)) {
-        reflectGetAliases.add(d.lhs);
-        changed = true;
+      const fnInfo = classifyFnExpr(rhs);
+      if (fnInfo) {
+        if (fnInfo.mode === "direct" && fnInfo.partialArgs.length === 0) {
+          const targetSet = KIND_TO_SET[fnInfo.kind];
+          if (targetSet && !targetSet.has(d.lhs)) {
+            targetSet.add(d.lhs);
+            changed = true;
+          }
+        } else {
+          const prev = fnAliases.get(d.lhs);
+          const same =
+            prev &&
+            prev.kind === fnInfo.kind &&
+            prev.mode === fnInfo.mode &&
+            prev.partialArgs.length === fnInfo.partialArgs.length &&
+            prev.partialArgs.every((a, idx) => a === fnInfo.partialArgs[idx]);
+          if (!same) {
+            fnAliases.set(d.lhs, fnInfo);
+            changed = true;
+          }
+        }
       }
     }
 
     for (const d of destrMatches) {
       if (isGlobalExpr(d.rhsExpr)) {
+        if (recordGlobalDestrAliases(d.patternBody)) changed = true;
+      } else if (isReflectExpr(d.rhsExpr)) {
         for (const entry of parseDestructureEntries(d.patternBody)) {
-          if (/^[A-Za-z_$][\w$]*$/.test(entry.bindingRaw)) {
-            const targetSet =
-              entry.keyName === "process"
-                ? processAliases
-                : entry.keyName === "Reflect"
-                  ? reflectAliases
-                  : entry.keyName === "Object"
-                    ? objectAliases
-                    : null;
-            if (targetSet && !targetSet.has(entry.bindingRaw)) {
-              targetSet.add(entry.bindingRaw);
-              changed = true;
-            }
-          } else if (
-            entry.keyName === "Reflect" &&
-            entry.bindingRaw.startsWith("{") &&
-            readBalanced(entry.bindingRaw, 0, "{", "}") === entry.bindingRaw.length - 1
-          ) {
-            for (const sub of parseDestructureEntries(entry.bindingRaw.slice(1, -1))) {
-              if (
-                sub.keyName === "get" &&
-                /^[A-Za-z_$][\w$]*$/.test(sub.bindingRaw) &&
-                !reflectGetAliases.has(sub.bindingRaw)
-              ) {
-                reflectGetAliases.add(sub.bindingRaw);
-                changed = true;
-              }
-            }
+          if (!/^[A-Za-z_$][\w$]*$/.test(entry.bindingRaw)) continue;
+          const k = kindForMember(true, false, entry.keyName);
+          const targetSet = k ? KIND_TO_SET[k] : null;
+          if (targetSet && !targetSet.has(entry.bindingRaw)) {
+            targetSet.add(entry.bindingRaw);
+            changed = true;
           }
         }
-      } else if (reflectAliases.has(unwrapOuterParens(d.rhsExpr))) {
+      } else if (isObjectExpr(d.rhsExpr)) {
         for (const entry of parseDestructureEntries(d.patternBody)) {
-          if (
-            entry.keyName === "get" &&
-            /^[A-Za-z_$][\w$]*$/.test(entry.bindingRaw) &&
-            !reflectGetAliases.has(entry.bindingRaw)
-          ) {
-            reflectGetAliases.add(entry.bindingRaw);
+          if (!/^[A-Za-z_$][\w$]*$/.test(entry.bindingRaw)) continue;
+          const k = kindForMember(false, true, entry.keyName);
+          const targetSet = k ? KIND_TO_SET[k] : null;
+          if (targetSet && !targetSet.has(entry.bindingRaw)) {
+            targetSet.add(entry.bindingRaw);
             changed = true;
           }
         }
@@ -3256,6 +3877,158 @@ function collectIndirectBypassViolations(code, codeNoStrings, filePath, violatio
     }
 
     if (!changed) break;
+  }
+
+  function checkGlobalMemberAccess(originIdx, objStartIdx, objEndIdx) {
+    let span = skipEnclosingCloseParens(code, objStartIdx, objEndIdx);
+    let prop1 = readMemberPropAfter(code, span.endIdx);
+    for (let steps = 0; steps < 16 && prop1 && STD_GLOBAL_PROPS.has(prop1.prop); steps++) {
+      span = skipEnclosingCloseParens(code, span.startIdx, prop1.endIdx);
+      prop1 = readMemberPropAfter(code, span.endIdx);
+    }
+    if (!prop1) return;
+    if (prop1.prop === "process") {
+      const prop1Span = skipEnclosingCloseParens(code, span.startIdx, prop1.endIdx);
+      const prop2 = readMemberPropAfter(code, prop1Span.endIdx);
+      if (prop2 && prop2.prop === "getBuiltinModule") {
+        violations.push({
+          file: filePath,
+          line: lineAt(code, originIdx),
+          rule: "in-process http mock server",
+          snippet: code.slice(span.startIdx, prop2.endIdx),
+        });
+      }
+    } else if (prop1.prop === "fetch") {
+      const prop1Span = skipEnclosingCloseParens(code, span.startIdx, prop1.endIdx);
+      const before = code.slice(0, prop1Span.startIdx);
+      const after = code.slice(prop1Span.endIdx);
+      if (/(?<![\w$.])delete\s*$/.test(before)) {
+        violations.push({
+          file: filePath,
+          line: lineAt(code, originIdx),
+          rule: "test mocking",
+          snippet: "delete " + code.slice(prop1Span.startIdx, prop1Span.endIdx),
+        });
+      } else if (/^\s*(?:&&|\|\||\?\?)?=(?!=)/.test(after)) {
+        violations.push({
+          file: filePath,
+          line: lineAt(code, originIdx),
+          rule: "test mocking",
+          snippet: code.slice(prop1Span.startIdx, prop1Span.endIdx) + " =",
+        });
+      }
+    } else if (prop1.prop === "Reflect" || prop1.prop === "Object") {
+      const prop1Span = skipEnclosingCloseParens(code, span.startIdx, prop1.endIdx);
+      const prop2 = readMemberPropAfter(code, prop1Span.endIdx);
+      if (prop2) {
+        const k = kindForMember(prop1.prop === "Reflect", prop1.prop === "Object", prop2.prop);
+        if (k) checkKindCallAfterProp(span.startIdx, k, prop2.endIdx);
+      }
+    }
+  }
+
+  function checkKindCall(idx, kind, args, closeIdx, depth = 0) {
+    if (depth > 8 || !kind) return;
+    const snippet = code.slice(idx, closeIdx + 1);
+    if (kind === "reflectApply") {
+      if (args.length < 3) return;
+      const fnInfo = classifyFnExpr(args[0], depth + 1);
+      if (!fnInfo) return;
+      const arrStr = unwrapOuterParens(args[2]);
+      if (!arrStr.startsWith("[") || readBalanced(arrStr, 0, "[", "]") !== arrStr.length - 1) return;
+      const rawInside = arrStr.slice(1, -1).trim();
+      const unpacked = rawInside === "" ? [] : splitTopLevelChar(rawInside, ",").map((a) => a.trim());
+      if (fnInfo.mode === "call") {
+        checkKindCall(idx, fnInfo.kind, [...fnInfo.partialArgs, ...unpacked.slice(1)], closeIdx, depth + 1);
+      } else if (fnInfo.mode === "apply") {
+        if (unpacked.length < 2) return;
+        const innerArrStr = unwrapOuterParens(unpacked[1]);
+        if (!innerArrStr.startsWith("[") || readBalanced(innerArrStr, 0, "[", "]") !== innerArrStr.length - 1) return;
+        const innerRaw = innerArrStr.slice(1, -1).trim();
+        const innerArgs = innerRaw === "" ? [] : splitTopLevelChar(innerRaw, ",").map((a) => a.trim());
+        checkKindCall(idx, fnInfo.kind, [...fnInfo.partialArgs, ...innerArgs], closeIdx, depth + 1);
+      } else if (fnInfo.mode === "bind") {
+        const bound = [...fnInfo.partialArgs, ...unpacked.slice(1).filter(Boolean)];
+        const afterBind = skipEnclosingCloseParens(code, idx, closeIdx + 1);
+        const chained = readCallArgsAfter(code, afterBind.endIdx, true);
+        if (chained) {
+          checkKindCall(idx, fnInfo.kind, [...bound, ...chained.args], chained.closeIdx, depth + 1);
+        } else if (bound.length >= 2) {
+          checkKindCall(idx, fnInfo.kind, bound, closeIdx, depth + 1);
+        }
+      } else {
+        checkKindCall(idx, fnInfo.kind, [...fnInfo.partialArgs, ...unpacked], closeIdx, depth + 1);
+      }
+      return;
+    }
+    if (args.length < 2) return;
+    const targetExpr = unwrapOuterParens(args[0]);
+    if (kind === "defineProperties" || kind === "assign") {
+      if (isGlobalExpr(targetExpr, depth + 1)) {
+        const sourceArgs = kind === "defineProperties" ? [args[1]] : args.slice(1);
+        if (sourceArgs.some((a) => objectLiteralHasKey(a, "fetch"))) {
+          violations.push({ file: filePath, line: lineAt(code, idx), rule: "test mocking", snippet });
+        }
+      }
+      return;
+    }
+    if (kind === "setPrototypeOf") {
+      if (isGlobalExpr(targetExpr, depth + 1) && objectLiteralHasKey(args[1], "fetch")) {
+        violations.push({ file: filePath, line: lineAt(code, idx), rule: "test mocking", snippet });
+      }
+      return;
+    }
+    const keyVal = evalStringConcat(args[1]);
+    if (kind === "reflectGet") {
+      if (keyVal === "skip" || keyVal === "todo" || keyVal === "only") {
+        violations.push({ file: filePath, line: lineAt(code, idx), rule: "test skip/todo/only", snippet });
+      } else if (keyVal === "getBuiltinModule") {
+        violations.push({ file: filePath, line: lineAt(code, idx), rule: "in-process http mock server", snippet });
+      } else if (isGlobalExpr(targetExpr, depth + 1)) {
+        if (keyVal === "process") {
+          const afterCall = skipEnclosingCloseParens(code, idx, closeIdx + 1);
+          const chained = readMemberPropAfter(code, afterCall.endIdx);
+          if (chained && chained.prop === "getBuiltinModule") {
+            violations.push({
+              file: filePath,
+              line: lineAt(code, idx),
+              rule: "in-process http mock server",
+              snippet: code.slice(idx, chained.endIdx),
+            });
+          }
+        } else if (keyVal === "Reflect" || keyVal === "Object") {
+          const afterCall = skipEnclosingCloseParens(code, idx, closeIdx + 1);
+          const chained = readMemberPropAfter(code, afterCall.endIdx);
+          if (chained) {
+            const k = kindForMember(keyVal === "Reflect", keyVal === "Object", chained.prop);
+            if (k) checkKindCallAfterProp(idx, k, chained.endIdx, depth + 1);
+          }
+        } else if (STD_GLOBAL_PROPS.has(keyVal)) {
+          checkGlobalMemberAccess(idx, idx, closeIdx + 1);
+        }
+      } else if (isReflectExpr(targetExpr, depth + 1)) {
+        const targetKind = kindForMember(true, false, keyVal);
+        if (targetKind) checkKindCallAfterProp(idx, targetKind, closeIdx + 1, depth + 1);
+      } else if (isObjectExpr(targetExpr, depth + 1)) {
+        const targetKind = kindForMember(false, true, keyVal);
+        if (targetKind) checkKindCallAfterProp(idx, targetKind, closeIdx + 1, depth + 1);
+      }
+    } else if (
+      (kind === "reflectSet" || kind === "reflectDeleteProperty" || kind === "defineProperty") &&
+      keyVal === "fetch" &&
+      isGlobalExpr(targetExpr, depth + 1)
+    ) {
+      violations.push({ file: filePath, line: lineAt(code, idx), rule: "test mocking", snippet });
+    }
+  }
+
+  function checkKindCallAfterProp(idx, kind, propEndIdx, depth = 0) {
+    if (depth > 8 || !kind) return;
+    const afterProp = skipEnclosingCloseParens(code, idx, propEndIdx);
+    const call = readCallArgsAfter(code, afterProp.endIdx, true);
+    if (!call) return;
+    if (call.isBindOnly && call.args.length < 2) return;
+    checkKindCall(idx, kind, call.args, call.closeIdx, depth);
   }
 
   // Emit destructuring violations once aliases converge
@@ -3271,19 +4044,29 @@ function collectIndirectBypassViolations(code, codeNoStrings, filePath, violatio
       }
     }
   }
+  function inspectGlobalDestructureForProcess(patternBody, idx, endIdx, depth = 0) {
+    if (depth > 8) return;
+    for (const entry of parseDestructureEntries(patternBody)) {
+      if (
+        entry.keyName === "process" &&
+        entry.bindingRaw.startsWith("{") &&
+        readBalanced(entry.bindingRaw, 0, "{", "}") === entry.bindingRaw.length - 1
+      ) {
+        inspectProcessDestructure(entry.bindingRaw.slice(1, -1), idx, endIdx);
+      } else if (
+        STD_GLOBAL_PROPS.has(entry.keyName) &&
+        entry.bindingRaw.startsWith("{") &&
+        readBalanced(entry.bindingRaw, 0, "{", "}") === entry.bindingRaw.length - 1
+      ) {
+        inspectGlobalDestructureForProcess(entry.bindingRaw.slice(1, -1), idx, endIdx, depth + 1);
+      }
+    }
+  }
   for (const d of destrMatches) {
     if (isProcessExpr(d.rhsExpr)) {
       inspectProcessDestructure(d.patternBody, d.idx, d.endIdx);
     } else if (isGlobalExpr(d.rhsExpr)) {
-      for (const entry of parseDestructureEntries(d.patternBody)) {
-        if (
-          entry.keyName === "process" &&
-          entry.bindingRaw.startsWith("{") &&
-          readBalanced(entry.bindingRaw, 0, "{", "}") === entry.bindingRaw.length - 1
-        ) {
-          inspectProcessDestructure(entry.bindingRaw.slice(1, -1), d.idx, d.endIdx);
-        }
-      }
+      inspectGlobalDestructureForProcess(d.patternBody, d.idx, d.endIdx);
     }
   }
 
@@ -3293,128 +4076,101 @@ function collectIndirectBypassViolations(code, codeNoStrings, filePath, violatio
   for (const m of code.matchAll(procRe)) {
     const idx = m.index ?? 0;
     if (!isOutsideString(code, codeNoStrings, idx)) continue;
-    const prop = readMemberPropAfter(code, idx + m[0].length);
+    const span = skipEnclosingCloseParens(code, idx, idx + m[0].length);
+    const prop = readMemberPropAfter(code, span.endIdx);
     if (prop && prop.prop === "getBuiltinModule") {
       violations.push({
         file: filePath,
         line: lineAt(code, idx),
         rule: "in-process http mock server",
-        snippet: code.slice(idx, prop.endIdx),
+        snippet: code.slice(span.startIdx, prop.endIdx),
       });
     }
   }
 
-  // Catch globalThis/window/self/global (and aliases) ["process"]["getBuiltinModule"] and ["fe"+"tch"] =
+  // Catch globalThis/window/self/global (and aliases, incl. parenthesized & chained self-props)
+  // ["process"]["getBuiltinModule"], ["fe"+"tch"] =/&&=/??=/delete, and Reflect/Object calls
   const globalNames = Array.from(globalAliases).map(escapeRegExp).join("|");
   const globalRe = new RegExp(`(?<![\\w$.])(?:${globalNames})\\b`, "g");
   for (const m of code.matchAll(globalRe)) {
     const idx = m.index ?? 0;
     if (!isOutsideString(code, codeNoStrings, idx)) continue;
-    const prop1 = readMemberPropAfter(code, idx + m[0].length);
-    if (!prop1) continue;
-    if (prop1.prop === "process") {
-      const prop2 = readMemberPropAfter(code, prop1.endIdx);
-      if (prop2 && prop2.prop === "getBuiltinModule") {
-        violations.push({
-          file: filePath,
-          line: lineAt(code, idx),
-          rule: "in-process http mock server",
-          snippet: code.slice(idx, prop2.endIdx),
-        });
-      }
-    } else if (prop1.prop === "fetch") {
-      const after = code.slice(prop1.endIdx);
-      if (/^\s*=(?!=)/.test(after)) {
-        violations.push({
-          file: filePath,
-          line: lineAt(code, idx),
-          rule: "test mocking",
-          snippet: code.slice(idx, prop1.endIdx) + " =",
-        });
-      }
-    }
+    checkGlobalMemberAccess(idx, idx, idx + m[0].length);
   }
 
-  // Catch Reflect.get / Reflect["get"] (and aliases) for skip/todo/only/getBuiltinModule
-  // and Reflect.get(globalThis, "process").getBuiltinModule(...),
-  // and Reflect.set / Object.defineProperty (and aliases) for fetch on globalThis/aliases
+  // Catch Reflect.* / Object.* (and aliases, incl. parenthesized & .call/.apply/.bind)
   const roNames = Array.from(new Set([...reflectAliases, ...objectAliases])).map(escapeRegExp).join("|");
   const reflectOrObjRe = new RegExp(`(?<![\\w$.])(${roNames})\\b`, "g");
   for (const m of code.matchAll(reflectOrObjRe)) {
     const idx = m.index ?? 0;
     if (!isOutsideString(code, codeNoStrings, idx)) continue;
     const base = m[1];
-    const isReflect = reflectAliases.has(base);
-    const isObject = objectAliases.has(base);
-    const prop = readMemberPropAfter(code, idx + m[0].length);
+    const span = skipEnclosingCloseParens(code, idx, idx + m[0].length);
+    const prop = readMemberPropAfter(code, span.endIdx);
     if (!prop) continue;
-    let callIdx = prop.endIdx;
-    while (callIdx < code.length && /\s/.test(code[callIdx])) callIdx += 1;
-    if (code[callIdx] !== "(") continue;
-    const closeIdx = readBalanced(code, callIdx, "(", ")");
-    if (closeIdx < 0) continue;
-    const args = splitTopLevelChar(code.slice(callIdx + 1, closeIdx), ",").map((a) => a.trim());
-    if (args.length < 2) continue;
-    const targetExpr = unwrapOuterParens(args[0]);
-    const keyVal = evalStringConcat(args[1]);
-    const snippet = code.slice(idx, closeIdx + 1);
-    if (isReflect && prop.prop === "get") {
-      if (keyVal === "skip" || keyVal === "todo" || keyVal === "only") {
-        violations.push({ file: filePath, line: lineAt(code, idx), rule: "test skip/todo/only", snippet });
-      } else if (keyVal === "getBuiltinModule") {
-        violations.push({ file: filePath, line: lineAt(code, idx), rule: "in-process http mock server", snippet });
-      } else if (keyVal === "process" && globalAliases.has(targetExpr)) {
-        const chained = readMemberPropAfter(code, closeIdx + 1);
-        if (chained && chained.prop === "getBuiltinModule") {
-          violations.push({
-            file: filePath,
-            line: lineAt(code, idx),
-            rule: "in-process http mock server",
-            snippet: code.slice(idx, chained.endIdx),
-          });
-        }
+    const k = kindForMember(reflectAliases.has(base), objectAliases.has(base), prop.prop);
+    if (k) checkKindCallAfterProp(span.startIdx, k, prop.endIdx);
+  }
+
+  // Catch destructured/aliased direct Reflect/Object functions
+  const directFnNames = new Set();
+  for (const set of Object.values(KIND_TO_SET)) {
+    for (const name of set) directFnNames.add(name);
+  }
+  if (directFnNames.size > 0) {
+    const namesPat = Array.from(directFnNames).map(escapeRegExp).join("|");
+    const fnRe = new RegExp(`(?<![\\w$.])(${namesPat})\\b`, "g");
+    for (const m of code.matchAll(fnRe)) {
+      const idx = m.index ?? 0;
+      if (!isOutsideString(code, codeNoStrings, idx)) continue;
+      const name = m[1];
+      const span = skipEnclosingCloseParens(code, idx, idx + m[0].length);
+      const call = readCallArgsAfter(code, span.endIdx, true);
+      if (!call) continue;
+      if (call.isBindOnly && call.args.length < 2) continue;
+      for (const [kind, set] of Object.entries(KIND_TO_SET)) {
+        if (set.has(name)) checkKindCall(span.startIdx, kind, call.args, call.closeIdx);
       }
-    } else if (
-      ((isReflect && prop.prop === "set") || (isObject && prop.prop === "defineProperty")) &&
-      keyVal === "fetch" &&
-      globalAliases.has(targetExpr)
-    ) {
-      violations.push({ file: filePath, line: lineAt(code, idx), rule: "test mocking", snippet });
     }
   }
 
-  // Catch destructured/aliased Reflect.get (e.g. `const { get } = Reflect; get(test, "skip");`)
-  if (reflectGetAliases.size > 0) {
-    const getNames = Array.from(reflectGetAliases).map(escapeRegExp).join("|");
-    const getRe = new RegExp(`(?<![\\w$.])(?:${getNames})\\b`, "g");
-    for (const m of code.matchAll(getRe)) {
+  // Catch detached .call/.apply/.bind and partial .bind() aliases of Reflect/Object methods
+  if (fnAliases.size > 0) {
+    const aliasPat = Array.from(fnAliases.keys()).map(escapeRegExp).join("|");
+    const aliasRe = new RegExp(`(?<![\\w$.])(${aliasPat})\\b`, "g");
+    for (const m of code.matchAll(aliasRe)) {
       const idx = m.index ?? 0;
       if (!isOutsideString(code, codeNoStrings, idx)) continue;
-      let callIdx = idx + m[0].length;
-      while (callIdx < code.length && /\s/.test(code[callIdx])) callIdx += 1;
-      if (code[callIdx] !== "(") continue;
-      const closeIdx = readBalanced(code, callIdx, "(", ")");
-      if (closeIdx < 0) continue;
-      const args = splitTopLevelChar(code.slice(callIdx + 1, closeIdx), ",").map((a) => a.trim());
-      if (args.length < 2) continue;
-      const targetExpr = unwrapOuterParens(args[0]);
-      const keyVal = evalStringConcat(args[1]);
-      const snippet = code.slice(idx, closeIdx + 1);
-      if (keyVal === "skip" || keyVal === "todo" || keyVal === "only") {
-        violations.push({ file: filePath, line: lineAt(code, idx), rule: "test skip/todo/only", snippet });
-      } else if (keyVal === "getBuiltinModule") {
-        violations.push({ file: filePath, line: lineAt(code, idx), rule: "in-process http mock server", snippet });
-      } else if (keyVal === "process" && globalAliases.has(targetExpr)) {
-        const chained = readMemberPropAfter(code, closeIdx + 1);
-        if (chained && chained.prop === "getBuiltinModule") {
-          violations.push({
-            file: filePath,
-            line: lineAt(code, idx),
-            rule: "in-process http mock server",
-            snippet: code.slice(idx, chained.endIdx),
-          });
+      const info = fnAliases.get(m[1]);
+      if (!info) continue;
+      const span = skipEnclosingCloseParens(code, idx, idx + m[0].length);
+      const call = readCallArgsAfter(code, span.endIdx, info.mode === "bind");
+      if (!call) continue;
+      let effectiveArgs = call.args;
+      if (info.mode === "call") {
+        effectiveArgs = [...info.partialArgs, ...call.args.slice(1)];
+      } else if (info.mode === "apply") {
+        if (call.args.length < 2) continue;
+        const arrStr = unwrapOuterParens(call.args[1]);
+        if (!arrStr.startsWith("[") || readBalanced(arrStr, 0, "[", "]") !== arrStr.length - 1) continue;
+        const rawInside = arrStr.slice(1, -1).trim();
+        const unpacked = rawInside === "" ? [] : splitTopLevelChar(rawInside, ",").map((a) => a.trim());
+        effectiveArgs = [...info.partialArgs, ...unpacked];
+      } else if (info.mode === "bind") {
+        const bound = [...info.partialArgs, ...call.args.slice(1).filter(Boolean)];
+        const afterBind = skipEnclosingCloseParens(code, span.startIdx, call.closeIdx + 1);
+        const chained = readCallArgsAfter(code, afterBind.endIdx, true);
+        if (chained) {
+          checkKindCall(span.startIdx, info.kind, [...bound, ...chained.args], chained.closeIdx);
+        } else if (bound.length >= 2) {
+          checkKindCall(span.startIdx, info.kind, bound, call.closeIdx);
         }
+        continue;
+      } else {
+        effectiveArgs = [...info.partialArgs, ...call.args];
       }
+      if (call.isBindOnly && effectiveArgs.length < 2) continue;
+      checkKindCall(span.startIdx, info.kind, effectiveArgs, call.closeIdx);
     }
   }
 }
@@ -3483,77 +4239,11 @@ function collectEmptyCatchViolations(codeNoStrings, filePath, violations) {
   }
 }
 
-function collectVacuousStatusViolations(codeNoStrings, filePath, violations) {
-  // Collect simple & destructured status aliases (including multi-declarator statements)
+function collectVacuousStatusViolations(codeNoStrings, filePath, violations, code = codeNoStrings) {
   const statusVars = new Set();
-  for (const d of collectVarDeclarators(codeNoStrings, codeNoStrings)) {
-    if (/^[A-Za-z_$][\w$]*$/.test(d.lhs)) {
-      const rhs = unwrapOuterParens(d.rhs);
-      if (/^(?:[\w$.]+\.)?(?:status|statusCode)$/.test(rhs)) {
-        statusVars.add(d.lhs);
-      }
-    } else if (d.lhs.startsWith("{") && d.lhs.endsWith("}")) {
-      for (const entry of parseDestructureEntries(d.lhs.slice(1, -1))) {
-        if (
-          (entry.keyName === "status" || entry.keyName === "statusCode") &&
-          /^[A-Za-z_$][\w$]*$/.test(entry.bindingRaw)
-        ) {
-          statusVars.add(entry.bindingRaw);
-        }
-      }
-    }
-  }
-  const aliasAlt =
-    statusVars.size > 0
-      ? `|(?<![\\w$.])(?:${Array.from(statusVars).map(escapeRegExp).join("|")})\\b`
-      : "";
-  const statusExprPattern = `(?:(?<![\\w$.])(?:[\\w$.]+\\.)?(?:status|statusCode)\\b${aliasAlt})`;
-  const isBaseStatusRef = new RegExp(`^\\s*${statusExprPattern}\\s*$`);
-
-  function isWrappedStatusExpr(expr) {
-    let s = expr.trim();
-    for (let depth = 0; depth < 6; depth++) {
-      if (isBaseStatusRef.test(s)) return true;
-      if (s.startsWith("(") && readBalanced(s, 0, "(", ")") === s.length - 1) {
-        const inner = s.slice(1, -1).trim();
-        const seq = splitTopLevelChar(inner, ",");
-        s = seq[seq.length - 1].trim();
-        continue;
-      }
-      if (s.startsWith("+") && !s.startsWith("++")) {
-        s = s.slice(1).trim();
-        continue;
-      }
-      const fnMatch = /^(?:Number|BigInt|parseInt)\s*\(/.exec(s);
-      if (fnMatch) {
-        const openIdx = s.indexOf("(");
-        if (readBalanced(s, openIdx, "(", ")") === s.length - 1) {
-          const args = splitTopLevelChar(s.slice(openIdx + 1, -1), ",");
-          if (args.length >= 1) {
-            s = args[0].trim();
-            continue;
-          }
-        }
-      }
-      break;
-    }
-    return false;
-  }
-
-  function findMatchingOpenParen(text, closeIdx) {
-    let depth = 0;
-    for (let i = closeIdx; i >= 0; i--) {
-      const c = text[i];
-      if (c === ")") depth += 1;
-      else if (c === "(") {
-        depth -= 1;
-        if (depth === 0) return i;
-      }
-    }
-    return -1;
-  }
-
-  const COERCION_WRAPPERS = new Set(["Number", "BigInt", "parseInt"]);
+  const coercionFnAliases = new Set();
+  const COERCION_WRAPPERS = new Set(["Number", "BigInt", "parseInt", "parseFloat", "Object"]);
+  const GLOBAL_ROOTS = new Set(["globalThis", "window", "self", "global"]);
   const PAREN_PREFIX_KEYWORDS = new Set([
     "return",
     "throw",
@@ -3569,59 +4259,543 @@ function collectVacuousStatusViolations(codeNoStrings, filePath, violations) {
     "new",
   ]);
 
-  function readWrappedTargetBefore(text, endIdx) {
-    let i = endIdx - 1;
-    while (i >= 0 && /\s/.test(text[i])) i -= 1;
-    if (i < 0) return { expr: "", startIdx: endIdx };
-    if (text[i] === ")") {
-      const openIdx = findMatchingOpenParen(text, i);
-      if (openIdx < 0) return { expr: "", startIdx: endIdx };
-      let startIdx = openIdx;
-      let j = openIdx - 1;
-      while (j >= 0 && /\s/.test(text[j])) j -= 1;
-      let k = j;
-      while (k >= 0 && /[\w$]/.test(text[k])) k -= 1;
-      const ident = text.slice(k + 1, j + 1);
-      if (COERCION_WRAPPERS.has(ident)) {
-        startIdx = k + 1;
-      } else if (ident && !PAREN_PREFIX_KEYWORDS.has(ident)) {
-        return { expr: "", startIdx: endIdx };
-      }
-      return { expr: text.slice(startIdx, i + 1), startIdx };
-    }
-    const end = i + 1;
-    while (i >= 0 && /[\w$.]/.test(text[i])) i -= 1;
-    return { expr: text.slice(i + 1, end), startIdx: i + 1 };
+  function trimSlice(noStr, raw) {
+    let l = 0;
+    let r = noStr.length;
+    while (l < r && /\s/.test(noStr[l])) l += 1;
+    while (r > l && /\s/.test(noStr[r - 1])) r -= 1;
+    return [noStr.slice(l, r), raw.slice(l, r)];
   }
 
-  function readWrappedTargetAfter(text, startIdx) {
-    let i = startIdx;
-    while (i < text.length && /\s/.test(text[i])) i += 1;
-    if (i >= text.length) return { expr: "", endIdx: startIdx };
-    if (text[i] === "+" && text[i + 1] !== "+") {
-      const inner = readWrappedTargetAfter(text, i + 1);
-      return { expr: inner.expr ? text.slice(i, inner.endIdx) : "", endIdx: inner.endIdx };
+  function findMatchingOpenChar(text, closeIdx, openCh, closeCh) {
+    let depth = 0;
+    for (let i = closeIdx; i >= 0; i--) {
+      const c = text[i];
+      if (c === closeCh) depth += 1;
+      else if (c === openCh) {
+        depth -= 1;
+        if (depth === 0) return i;
+      }
     }
-    if (text[i] === "(") {
-      const closeIdx = readBalanced(text, i, "(", ")");
-      if (closeIdx < 0) return { expr: "", endIdx: startIdx };
-      return { expr: text.slice(i, closeIdx + 1), endIdx: closeIdx + 1 };
+    return -1;
+  }
+
+  function findMatchingOpenParen(text, closeIdx) {
+    return findMatchingOpenChar(text, closeIdx, "(", ")");
+  }
+
+  function findMatchingOpenBracket(text, closeIdx) {
+    return findMatchingOpenChar(text, closeIdx, "[", "]");
+  }
+
+  function parseCoercionMemberChain(noStr, raw) {
+    const [ns, rs] = trimSlice(noStr, raw);
+    let i = 0;
+    let root;
+    let props;
+    if (ns[0] === "(") {
+      const close = readBalanced(rs, 0, "(", ")");
+      if (close < 0) return null;
+      const inner = parseCoercionMemberChain(ns.slice(1, close), rs.slice(1, close));
+      if (!inner) return null;
+      root = inner.root;
+      props = inner.props;
+      i = close + 1;
+    } else {
+      const idMatch = /^([A-Za-z_$][\w$]*)/.exec(ns);
+      if (!idMatch) return null;
+      root = idMatch[1];
+      props = [];
+      i = idMatch[0].length;
     }
-    const start = i;
-    while (i < text.length && /[\w$.]/.test(text[i])) i += 1;
-    const ident = text.slice(start, i);
-    if (!ident) return { expr: "", endIdx: startIdx };
-    if (ident === "Number" || ident === "BigInt" || ident === "parseInt") {
-      let p = i;
-      while (p < text.length && /\s/.test(text[p])) p += 1;
-      if (text[p] === "(") {
-        const closeIdx = readBalanced(text, p, "(", ")");
-        if (closeIdx >= 0) {
-          return { expr: text.slice(start, closeIdx + 1), endIdx: closeIdx + 1 };
+    while (i < ns.length) {
+      while (i < ns.length && /\s/.test(ns[i])) i += 1;
+      if (i >= ns.length) break;
+      if (ns[i] === "?" && ns[i + 1] === ".") {
+        i += 2;
+        while (i < ns.length && /\s/.test(ns[i])) i += 1;
+        if (ns[i] === "[") {
+          const close = readBalanced(rs, i, "[", "]");
+          if (close < 0) return null;
+          const key = evalStringConcat(rs.slice(i + 1, close));
+          if (key === null) return null;
+          props.push(key);
+          i = close + 1;
+          continue;
+        }
+        const m = /^([A-Za-z_$][\w$]*)/.exec(ns.slice(i));
+        if (!m) return null;
+        props.push(m[1]);
+        i += m[0].length;
+      } else if (ns[i] === ".") {
+        i += 1;
+        while (i < ns.length && /\s/.test(ns[i])) i += 1;
+        const m = /^([A-Za-z_$][\w$]*)/.exec(ns.slice(i));
+        if (!m) return null;
+        props.push(m[1]);
+        i += m[0].length;
+      } else if (ns[i] === "[") {
+        const close = readBalanced(rs, i, "[", "]");
+        if (close < 0) return null;
+        const key = evalStringConcat(rs.slice(i + 1, close));
+        if (key === null) return null;
+        props.push(key);
+        i = close + 1;
+      } else {
+        return null;
+      }
+    }
+    return { root, props };
+  }
+
+  function isBaseStatusExpr(noStr, raw = noStr) {
+    const [ns, rs] = trimSlice(noStr, raw);
+    if (!ns) return false;
+    const chain = parseCoercionMemberChain(ns, rs);
+    if (!chain) return false;
+    if (chain.props.length === 0) return statusVars.has(chain.root);
+    const last = chain.props[chain.props.length - 1];
+    return last === "status" || last === "statusCode";
+  }
+
+  function isCoercionCallee(noStr, raw, depth = 0) {
+    if (depth > 8) return null;
+    const [ns, rs] = trimSlice(noStr, raw);
+    if (!ns) return null;
+    if (ns.startsWith("(") && readBalanced(rs, 0, "(", ")") === rs.length - 1) {
+      const innerNs = ns.slice(1, -1);
+      const innerRs = rs.slice(1, -1);
+      const seqNs = splitTopLevelChar(innerNs, ",");
+      if (seqNs.length > 1) {
+        const seqRs = splitTopLevelChar(innerRs, ",");
+        return isCoercionCallee(seqNs[seqNs.length - 1], seqRs[seqRs.length - 1], depth + 1);
+      }
+      return isCoercionCallee(innerNs, innerRs, depth + 1);
+    }
+    const chain = parseCoercionMemberChain(ns, rs);
+    if (!chain) return null;
+    let { root, props } = chain;
+    if (GLOBAL_ROOTS.has(root)) {
+      let idx = 0;
+      while (idx < props.length && GLOBAL_ROOTS.has(props[idx])) idx += 1;
+      if (idx >= props.length) return null;
+      root = props[idx];
+      props = props.slice(idx + 1);
+    }
+    let callMode = "direct";
+    if (props.length >= 1 && (props[props.length - 1] === "call" || props[props.length - 1] === "apply")) {
+      callMode = props[props.length - 1];
+      props = props.slice(0, -1);
+    }
+    if (props.length === 0 && (COERCION_WRAPPERS.has(root) || coercionFnAliases.has(root))) {
+      return callMode;
+    }
+    if (props.length === 1 && root === "Number" && (props[0] === "parseInt" || props[0] === "parseFloat")) {
+      return callMode;
+    }
+    if (props.length === 1 && root === "Math" && (props[0] === "floor" || props[0] === "trunc")) {
+      return callMode;
+    }
+    return null;
+  }
+
+  function splitTopLevelBitwiseZero(ns, rs) {
+    let depthParen = 0;
+    let depthBracket = 0;
+    let depthBrace = 0;
+    for (let i = ns.length - 1; i >= 0; i--) {
+      const c = ns[i];
+      if (c === ")") depthParen += 1;
+      else if (c === "(") depthParen -= 1;
+      else if (c === "]") depthBracket += 1;
+      else if (c === "[") depthBracket -= 1;
+      else if (c === "}") depthBrace += 1;
+      else if (c === "{") depthBrace -= 1;
+      else if (depthParen === 0 && depthBracket === 0 && depthBrace === 0) {
+        if (c === "|" && ns[i - 1] !== "|" && ns[i + 1] !== "|") {
+          const rhsNs = ns.slice(i + 1);
+          if (evalConstNumber(rhsNs) === 0) return [ns.slice(0, i), rs.slice(0, i)];
+        } else if (c === ">" && ns[i - 1] === ">" && ns[i - 2] === ">" && ns[i - 3] !== ">" && ns[i + 1] !== ">") {
+          const rhsNs = ns.slice(i + 1);
+          if (evalConstNumber(rhsNs) === 0) return [ns.slice(0, i - 2), rs.slice(0, i - 2)];
         }
       }
     }
-    return { expr: ident, endIdx: i };
+    return null;
+  }
+
+  function isValueOfMember(ns, rs) {
+    const [tns, trs] = trimSlice(ns, rs);
+    const chain = parseCoercionMemberChain(tns, trs);
+    if (chain && chain.props.length >= 1 && chain.props[chain.props.length - 1] === "valueOf") {
+      return true;
+    }
+    return /^(?:\?\.|\.)\s*valueOf$/.test(tns);
+  }
+
+  function isWrappedStatusExpr(exprNoStrings, exprCode = exprNoStrings) {
+    let [ns, rs] = trimSlice(exprNoStrings, exprCode);
+    for (let depth = 0; depth < 8; depth++) {
+      if (isBaseStatusExpr(ns, rs)) return true;
+      if (ns.startsWith("(") && readBalanced(rs, 0, "(", ")") === rs.length - 1) {
+        const innerNs = ns.slice(1, -1);
+        const innerRs = rs.slice(1, -1);
+        const seqNs = splitTopLevelChar(innerNs, ",");
+        const seqRs = splitTopLevelChar(innerRs, ",");
+        [ns, rs] = trimSlice(seqNs[seqNs.length - 1], seqRs[seqRs.length - 1]);
+        continue;
+      }
+      if (ns.startsWith("+") && !ns.startsWith("++")) {
+        [ns, rs] = trimSlice(ns.slice(1), rs.slice(1));
+        continue;
+      }
+      const bw = splitTopLevelBitwiseZero(ns, rs);
+      if (bw) {
+        [ns, rs] = trimSlice(bw[0], bw[1]);
+        continue;
+      }
+      if (ns.endsWith(")")) {
+        const openIdx = findMatchingOpenParen(ns, ns.length - 1);
+        if (openIdx > 0) {
+          let calleeEnd = openIdx;
+          let p = calleeEnd - 1;
+          while (p >= 0 && /\s/.test(ns[p])) p -= 1;
+          if (p >= 1 && ns[p] === "." && ns[p - 1] === "?") calleeEnd = p - 1;
+          const calleeNs = ns.slice(0, calleeEnd);
+          const calleeRs = rs.slice(0, calleeEnd);
+          const innerArgNs = ns.slice(openIdx + 1, -1).trim();
+          if (innerArgNs === "") {
+            const valM = /(?:\?\.|\.)\s*valueOf\s*$/.exec(calleeNs);
+            const brkM = /(?:\?\.)?\s*\[\s*["'`]valueOf["'`]\s*\]\s*$/.exec(calleeRs);
+            const cutLen = valM ? valM[0].length : brkM ? brkM[0].length : 0;
+            if (cutLen > 0) {
+              const recvEnd = calleeRs.length - cutLen;
+              [ns, rs] = trimSlice(calleeNs.slice(0, recvEnd), calleeRs.slice(0, recvEnd));
+              continue;
+            }
+          }
+          const callMode = isCoercionCallee(calleeNs, calleeRs);
+          if (callMode) {
+            const argsNs = splitTopLevelChar(ns.slice(openIdx + 1, -1), ",");
+            const argsRs = splitTopLevelChar(rs.slice(openIdx + 1, -1), ",");
+            if (callMode === "direct" && argsNs.length >= 1) {
+              [ns, rs] = trimSlice(argsNs[0], argsRs[0]);
+              continue;
+            }
+            if (callMode === "call" && argsNs.length >= 2) {
+              [ns, rs] = trimSlice(argsNs[1], argsRs[1]);
+              continue;
+            }
+            if (callMode === "apply" && argsNs.length >= 2) {
+              const [arrNs, arrRs] = trimSlice(argsNs[1], argsRs[1]);
+              if (arrNs.startsWith("[") && readBalanced(arrRs, 0, "[", "]") === arrRs.length - 1) {
+                const itemsNs = splitTopLevelChar(arrNs.slice(1, -1), ",");
+                const itemsRs = splitTopLevelChar(arrRs.slice(1, -1), ",");
+                if (itemsNs.length >= 1) {
+                  [ns, rs] = trimSlice(itemsNs[0], itemsRs[0]);
+                  continue;
+                }
+              }
+            }
+          }
+        }
+      }
+      break;
+    }
+    return false;
+  }
+
+  // Collect coercion function aliases, coerced status vars, and destructured status aliases (fixed-point)
+  const declarators = collectVarDeclarators(code, codeNoStrings);
+  for (let pass = 0; pass < 6; pass++) {
+    let changed = false;
+    for (const d of declarators) {
+      if (/^[A-Za-z_$][\w$]*$/.test(d.lhs)) {
+        if (isCoercionCallee(d.rhsNoStrings, d.rhs) === "direct" && !coercionFnAliases.has(d.lhs)) {
+          coercionFnAliases.add(d.lhs);
+          changed = true;
+        }
+        if (isWrappedStatusExpr(d.rhsNoStrings, d.rhs) && !statusVars.has(d.lhs)) {
+          statusVars.add(d.lhs);
+          changed = true;
+        }
+      } else if (d.lhs.startsWith("{") && d.lhs.endsWith("}")) {
+        const rhsChain = parseCoercionMemberChain(d.rhsNoStrings, d.rhs);
+        let rhsRoot = rhsChain ? rhsChain.root : null;
+        let rhsProps = rhsChain ? rhsChain.props : [];
+        if (rhsRoot && GLOBAL_ROOTS.has(rhsRoot)) {
+          let gIdx = 0;
+          while (gIdx < rhsProps.length && GLOBAL_ROOTS.has(rhsProps[gIdx])) gIdx += 1;
+          rhsRoot = gIdx < rhsProps.length ? rhsProps[gIdx] : null;
+          rhsProps = gIdx < rhsProps.length ? rhsProps.slice(gIdx + 1) : [];
+        }
+        for (const entry of parseDestructureEntries(d.lhs.slice(1, -1))) {
+          if (!/^[A-Za-z_$][\w$]*$/.test(entry.bindingRaw)) continue;
+          if (
+            (entry.keyName === "status" || entry.keyName === "statusCode") &&
+            !statusVars.has(entry.bindingRaw)
+          ) {
+            statusVars.add(entry.bindingRaw);
+            changed = true;
+          } else if (
+            rhsProps.length === 0 &&
+            ((rhsRoot === "Number" && (entry.keyName === "parseInt" || entry.keyName === "parseFloat")) ||
+              (rhsRoot === "Math" && (entry.keyName === "floor" || entry.keyName === "trunc")) ||
+              (rhsChain && GLOBAL_ROOTS.has(rhsChain.root) && rhsRoot === null && rhsProps.length === 0 && COERCION_WRAPPERS.has(entry.keyName))) &&
+            !coercionFnAliases.has(entry.bindingRaw)
+          ) {
+            coercionFnAliases.add(entry.bindingRaw);
+            changed = true;
+          }
+        }
+      }
+    }
+    if (!changed) break;
+  }
+
+  function findMemberChainStart(textNoStrings, endPos) {
+    let pos = endPos;
+    let segments = 0;
+    while (pos > 0) {
+      let j = pos - 1;
+      while (j >= 0 && /\s/.test(textNoStrings[j])) j -= 1;
+      if (j < 0) break;
+      const wasBracket = textNoStrings[j] === "]";
+      let segStart = -1;
+      if (wasBracket) {
+        segStart = findMatchingOpenBracket(textNoStrings, j);
+        if (segStart < 0) return -2;
+      } else if (textNoStrings[j] === ")") {
+        segStart = findMatchingOpenParen(textNoStrings, j);
+        if (segStart < 0) return -2;
+        let p = segStart - 1;
+        while (p >= 0 && /\s/.test(textNoStrings[p])) p -= 1;
+        if (
+          p >= 0 &&
+          (textNoStrings[p] === "]" ||
+            textNoStrings[p] === ")" ||
+            textNoStrings[p] === "}" ||
+            textNoStrings[p] === ".")
+        ) {
+          return -2;
+        }
+        if (p >= 0 && /[\w$]/.test(textNoStrings[p])) {
+          let pk = p;
+          while (pk >= 0 && /[\w$]/.test(textNoStrings[pk])) pk -= 1;
+          const prevIdent = textNoStrings.slice(pk + 1, p + 1);
+          if (prevIdent && !PAREN_PREFIX_KEYWORDS.has(prevIdent)) return -2;
+        }
+      } else if (/[\w$]/.test(textNoStrings[j])) {
+        let k = j;
+        while (k >= 0 && /[\w$]/.test(textNoStrings[k])) k -= 1;
+        segStart = k + 1;
+      } else {
+        return segments > 0 ? -2 : -1;
+      }
+      segments += 1;
+      pos = segStart;
+      let m = pos - 1;
+      while (m >= 0 && /\s/.test(textNoStrings[m])) m -= 1;
+      if (m >= 1 && textNoStrings[m] === "." && textNoStrings[m - 1] === "?") {
+        pos = m - 1;
+        continue;
+      }
+      if (m >= 0 && textNoStrings[m] === ".") {
+        pos = m;
+        continue;
+      }
+      if (wasBracket && m >= 0 && /[\w$)\]]/.test(textNoStrings[m])) {
+        pos = m + 1;
+        continue;
+      }
+      break;
+    }
+    return segments > 0 ? pos : -1;
+  }
+
+  function readWrappedTargetBefore(textNoStrings, textRaw, endIdx, depth = 0) {
+    if (depth > 6) return { expr: "", rawExpr: "", startIdx: endIdx };
+    let i = endIdx - 1;
+    while (i >= 0 && /\s/.test(textNoStrings[i])) i -= 1;
+    if (i < 0) return { expr: "", rawExpr: "", startIdx: endIdx };
+    if (textNoStrings[i] === ")") {
+      const openIdx = findMatchingOpenParen(textNoStrings, i);
+      if (openIdx < 0) return { expr: "", rawExpr: "", startIdx: endIdx };
+      const innerEmpty = textNoStrings.slice(openIdx + 1, i).trim() === "";
+      let startIdx = openIdx;
+      let j = openIdx - 1;
+      while (j >= 0 && /\s/.test(textNoStrings[j])) j -= 1;
+      let hasOptCall = false;
+      let calleeEnd = j + 1;
+      if (j >= 1 && textNoStrings[j] === "." && textNoStrings[j - 1] === "?") {
+        hasOptCall = true;
+        j -= 2;
+        while (j >= 0 && /\s/.test(textNoStrings[j])) j -= 1;
+        calleeEnd = j + 1;
+      }
+      if (innerEmpty) {
+        const prefixRs = textRaw.slice(0, calleeEnd);
+        const prefixNs = textNoStrings.slice(0, calleeEnd);
+        const valM = /(?:\?\.|\.)\s*valueOf\s*$/.exec(prefixNs);
+        const brkM = /(?:\?\.)?\s*\[\s*["'`]valueOf["'`]\s*\]\s*$/.exec(prefixRs);
+        const cut = valM ? valM[0].length : brkM ? brkM[0].length : 0;
+        if (cut > 0) {
+          const recv = readWrappedTargetBefore(textNoStrings, textRaw, calleeEnd - cut, depth + 1);
+          if (recv.expr) {
+            return {
+              expr: textNoStrings.slice(recv.startIdx, i + 1),
+              rawExpr: textRaw.slice(recv.startIdx, i + 1),
+              startIdx: recv.startIdx,
+            };
+          }
+        }
+      }
+      const calleeStart = findMemberChainStart(textNoStrings, calleeEnd);
+      if (calleeStart >= 0) {
+        const calleeNs = textNoStrings.slice(calleeStart, calleeEnd);
+        const calleeRs = textRaw.slice(calleeStart, calleeEnd);
+        if (isCoercionCallee(calleeNs, calleeRs) || isValueOfMember(calleeNs, calleeRs)) {
+          startIdx = calleeStart;
+        } else if (hasOptCall || !PAREN_PREFIX_KEYWORDS.has(calleeNs.trim())) {
+          return { expr: "", rawExpr: "", startIdx: endIdx };
+        }
+      } else if (
+        calleeStart === -2 ||
+        hasOptCall ||
+        (j >= 0 &&
+          (textNoStrings[j] === "]" ||
+            textNoStrings[j] === ")" ||
+            textNoStrings[j] === "}" ||
+            textNoStrings[j] === "."))
+      ) {
+        return { expr: "", rawExpr: "", startIdx: endIdx };
+      }
+      return {
+        expr: textNoStrings.slice(startIdx, i + 1),
+        rawExpr: textRaw.slice(startIdx, i + 1),
+        startIdx,
+      };
+    }
+    const chainStart = findMemberChainStart(textNoStrings, i + 1);
+    if (chainStart >= 0) {
+      const exprNs = textNoStrings.slice(chainStart, i + 1);
+      if (evalConstNumber(exprNs) === 0) {
+        let k = chainStart - 1;
+        while (k >= 0 && /\s/.test(textNoStrings[k])) k -= 1;
+        if (
+          k >= 2 &&
+          textNoStrings[k] === ">" &&
+          textNoStrings[k - 1] === ">" &&
+          textNoStrings[k - 2] === ">" &&
+          textNoStrings[k - 3] !== ">"
+        ) {
+          const lhsTarget = readWrappedTargetBefore(textNoStrings, textRaw, k - 2, depth + 1);
+          if (lhsTarget.expr) {
+            return {
+              expr: textNoStrings.slice(lhsTarget.startIdx, i + 1),
+              rawExpr: textRaw.slice(lhsTarget.startIdx, i + 1),
+              startIdx: lhsTarget.startIdx,
+            };
+          }
+        }
+      }
+      return {
+        expr: exprNs,
+        rawExpr: textRaw.slice(chainStart, i + 1),
+        startIdx: chainStart,
+      };
+    }
+    return { expr: "", rawExpr: "", startIdx: endIdx };
+  }
+
+  function readWrappedTargetAfter(textNoStrings, textRaw, startIdx) {
+    let i = startIdx;
+    while (i < textNoStrings.length && /\s/.test(textNoStrings[i])) i += 1;
+    if (i >= textNoStrings.length) return { expr: "", rawExpr: "", endIdx: startIdx };
+    if (textNoStrings[i] === "+" && textNoStrings[i + 1] !== "+") {
+      const inner = readWrappedTargetAfter(textNoStrings, textRaw, i + 1);
+      return {
+        expr: inner.expr ? textNoStrings.slice(i, inner.endIdx) : "",
+        rawExpr: inner.rawExpr ? textRaw.slice(i, inner.endIdx) : "",
+        endIdx: inner.endIdx,
+      };
+    }
+    let p = i;
+    if (textNoStrings[p] === "(") {
+      const closeIdx = readBalanced(textNoStrings, p, "(", ")");
+      if (closeIdx < 0) return { expr: "", rawExpr: "", endIdx: startIdx };
+      p = closeIdx + 1;
+    } else if (/[\w$]/.test(textNoStrings[p])) {
+      while (p < textNoStrings.length && /[\w$]/.test(textNoStrings[p])) p += 1;
+    } else {
+      return { expr: "", rawExpr: "", endIdx: startIdx };
+    }
+    while (p < textNoStrings.length) {
+      let q = p;
+      while (q < textNoStrings.length && /\s/.test(textNoStrings[q])) q += 1;
+      if (textNoStrings[q] === "?" && textNoStrings[q + 1] === ".") {
+        q += 2;
+        while (q < textNoStrings.length && /\s/.test(textNoStrings[q])) q += 1;
+        if (textNoStrings[q] === "(") break;
+        if (textNoStrings[q] === "[") {
+          const closeB = readBalanced(textNoStrings, q, "[", "]");
+          if (closeB < 0) break;
+          p = closeB + 1;
+          continue;
+        }
+        const m = /^[A-Za-z_$][\w$]*/.exec(textNoStrings.slice(q));
+        if (!m) break;
+        p = q + m[0].length;
+      } else if (textNoStrings[q] === ".") {
+        q += 1;
+        while (q < textNoStrings.length && /\s/.test(textNoStrings[q])) q += 1;
+        const m = /^[A-Za-z_$][\w$]*/.exec(textNoStrings.slice(q));
+        if (!m) break;
+        p = q + m[0].length;
+      } else if (textNoStrings[q] === "[") {
+        const closeB = readBalanced(textNoStrings, q, "[", "]");
+        if (closeB < 0) break;
+        p = closeB + 1;
+      } else {
+        break;
+      }
+    }
+    let callOpen = p;
+    while (callOpen < textNoStrings.length && /\s/.test(textNoStrings[callOpen])) callOpen += 1;
+    let isCall = false;
+    if (textNoStrings[callOpen] === "?" && textNoStrings[callOpen + 1] === ".") {
+      let afterOpt = callOpen + 2;
+      while (afterOpt < textNoStrings.length && /\s/.test(textNoStrings[afterOpt])) afterOpt += 1;
+      if (textNoStrings[afterOpt] === "(") {
+        callOpen = afterOpt;
+        isCall = true;
+      }
+    } else if (textNoStrings[callOpen] === "(") {
+      isCall = true;
+    }
+    let endIdx = p;
+    if (isCall) {
+      const closeCall = readBalanced(textNoStrings, callOpen, "(", ")");
+      if (closeCall >= 0) endIdx = closeCall + 1;
+    }
+    // Absorb chained .valueOf() / ?.valueOf() / ["valueOf"]() calls
+    for (let step = 0; step < 4; step++) {
+      const restNs = textNoStrings.slice(endIdx);
+      const restRs = textRaw.slice(endIdx);
+      const valM = /^\s*(?:\?\.|\.)\s*valueOf\s*(?:\?\.)?\(\s*\)/.exec(restNs);
+      const brkM = /^\s*(?:\?\.)?\s*\[\s*["'`]valueOf["'`]\s*\]\s*(?:\?\.)?\(\s*\)/.exec(restRs);
+      if (valM) endIdx += valM[0].length;
+      else if (brkM) endIdx += brkM[0].length;
+      else break;
+    }
+    // Absorb unparenthesized `>>> 0` since `>>>` binds tighter than `<`, `<=`, `>`, `>=`, `!=`, `!==`
+    const shiftM = /^\s*>>>\s*(0(?:[n])?|0x0+|0b0+|0o0+)(?![\w$])/.exec(textNoStrings.slice(endIdx));
+    if (shiftM) endIdx += shiftM[0].length;
+    return {
+      expr: textNoStrings.slice(i, endIdx),
+      rawExpr: textRaw.slice(i, endIdx),
+      endIdx,
+    };
   }
 
   function readRhsExpr(text, startIdx) {
@@ -3688,6 +4862,33 @@ function collectVacuousStatusViolations(codeNoStrings, filePath, violations) {
     return false;
   }
 
+  function isSoleNegatedComparison(text, compStart, compEnd) {
+    let s = compStart;
+    let e = compEnd;
+    let totalBangs = 0;
+    while (true) {
+      let left = s - 1;
+      while (left >= 0 && /\s/.test(text[left])) left -= 1;
+      if (left < 0 || text[left] !== "(") return totalBangs % 2 === 1;
+      const close = readBalanced(text, left, "(", ")");
+      if (close < 0) return totalBangs % 2 === 1;
+      let right = e;
+      while (right < text.length && /\s/.test(text[right])) right += 1;
+      if (right !== close) return totalBangs % 2 === 1;
+      let bangIdx = left - 1;
+      let nextStart = left;
+      while (bangIdx >= 0 && (text[bangIdx] === "!" || /\s/.test(text[bangIdx]))) {
+        if (text[bangIdx] === "!") {
+          totalBangs += 1;
+          nextStart = bangIdx;
+        }
+        bangIdx -= 1;
+      }
+      s = nextStart;
+      e = close + 1;
+    }
+  }
+
   // `status < N`, `status <= N`, `status !== N`, `status != N` (including wrapped targets)
   const rightOpRe = /!==|!=|<=|</g;
   for (const m of codeNoStrings.matchAll(rightOpRe)) {
@@ -3697,16 +4898,17 @@ function collectVacuousStatusViolations(codeNoStrings, filePath, violations) {
     if (op === "<" && (codeNoStrings[opIdx - 1] === "<" || codeNoStrings[opEnd] === "<" || codeNoStrings[opEnd] === "=")) {
       continue;
     }
-    const lhs = readWrappedTargetBefore(codeNoStrings, opIdx);
-    if (!lhs.expr || !isWrappedStatusExpr(lhs.expr)) continue;
+    const lhs = readWrappedTargetBefore(codeNoStrings, code, opIdx);
+    if (!lhs.expr || !isWrappedStatusExpr(lhs.expr, lhs.rawExpr)) continue;
     const rhs = readRhsExpr(codeNoStrings, opEnd);
     const val = evalConstNumber(rhs.expr);
     if (val !== null && isVacuousComparison(op, val, true)) {
+      if (isSoleNegatedComparison(codeNoStrings, lhs.startIdx, rhs.endIdx)) continue;
       violations.push({
         file: filePath,
         line: lineAt(codeNoStrings, lhs.startIdx),
         rule: "vacuous status<500",
-        snippet: codeNoStrings.slice(lhs.startIdx, rhs.endIdx).trim(),
+        snippet: code.slice(lhs.startIdx, rhs.endIdx).trim(),
       });
     }
   }
@@ -3726,17 +4928,181 @@ function collectVacuousStatusViolations(codeNoStrings, filePath, violations) {
     ) {
       continue;
     }
-    const rhs = readWrappedTargetAfter(codeNoStrings, opEnd);
-    if (!rhs.expr || !isWrappedStatusExpr(rhs.expr)) continue;
+    const rhs = readWrappedTargetAfter(codeNoStrings, code, opEnd);
+    if (!rhs.expr || !isWrappedStatusExpr(rhs.expr, rhs.rawExpr)) continue;
     const lhs = readLhsExpr(codeNoStrings, opIdx);
     const val = evalConstNumber(lhs.expr);
     if (val !== null && isVacuousComparison(op, val, false)) {
+      if (isSoleNegatedComparison(codeNoStrings, lhs.startIdx, rhs.endIdx)) continue;
       violations.push({
         file: filePath,
         line: lineAt(codeNoStrings, lhs.startIdx),
         rule: "vacuous status<500",
-        snippet: codeNoStrings.slice(lhs.startIdx, rhs.endIdx).trim(),
+        snippet: code.slice(lhs.startIdx, rhs.endIdx).trim(),
       });
+    }
+  }
+
+  // `!(res.status >= 500)`, `!(res.status === 500)`, `!(500 <= res.status)`, `!(res.status > 499)`, etc.
+  const negParenSeen = new Set();
+  const negParenRe = /!\s*\(/g;
+  for (const m of codeNoStrings.matchAll(negParenRe)) {
+    const idx = m.index ?? 0;
+    const openIdx = codeNoStrings.indexOf("(", idx);
+    const closeIdx = readBalanced(codeNoStrings, openIdx, "(", ")");
+    if (closeIdx < 0) continue;
+    // Walk outward across enclosing sole-operand parens counting total `!` parity (mirrors isSoleNegatedComparison)
+    let totalBangs = 0;
+    let s = openIdx;
+    let e = closeIdx + 1;
+    let outerStart = idx;
+    let outerEnd = closeIdx + 1;
+    let outerBangIdx = idx;
+    while (outerBangIdx >= 0 && (codeNoStrings[outerBangIdx] === "!" || /\s/.test(codeNoStrings[outerBangIdx]))) {
+      if (codeNoStrings[outerBangIdx] === "!") {
+        totalBangs += 1;
+        s = outerBangIdx;
+        outerStart = outerBangIdx;
+      }
+      outerBangIdx -= 1;
+    }
+    while (true) {
+      let left = s - 1;
+      while (left >= 0 && /\s/.test(codeNoStrings[left])) left -= 1;
+      if (left < 0 || codeNoStrings[left] !== "(") break;
+      const encClose = readBalanced(codeNoStrings, left, "(", ")");
+      if (encClose < 0) break;
+      let right = e;
+      while (right < codeNoStrings.length && /\s/.test(codeNoStrings[right])) right += 1;
+      if (right !== encClose) break;
+      let bangIdx = left - 1;
+      let nextStart = left;
+      while (bangIdx >= 0 && (codeNoStrings[bangIdx] === "!" || /\s/.test(codeNoStrings[bangIdx]))) {
+        if (codeNoStrings[bangIdx] === "!") {
+          totalBangs += 1;
+          nextStart = bangIdx;
+        }
+        bangIdx -= 1;
+      }
+      s = nextStart;
+      e = encClose + 1;
+      outerStart = nextStart;
+      outerEnd = encClose + 1;
+    }
+    // Unwrap redundant inner sole-operand parens and leading `!` wrapping a sole-operand paren group
+    let innerStart = openIdx + 1;
+    let innerEnd = closeIdx;
+    let innerBangs = 0;
+    while (innerStart < innerEnd) {
+      while (innerStart < innerEnd && /\s/.test(codeNoStrings[innerStart])) innerStart += 1;
+      while (innerEnd > innerStart && /\s/.test(codeNoStrings[innerEnd - 1])) innerEnd -= 1;
+      if (codeNoStrings[innerStart] === "!") {
+        let p = innerStart;
+        let runBangs = 0;
+        while (p < innerEnd && (codeNoStrings[p] === "!" || /\s/.test(codeNoStrings[p]))) {
+          if (codeNoStrings[p] === "!") runBangs += 1;
+          p += 1;
+        }
+        if (p < innerEnd && codeNoStrings[p] === "(" && readBalanced(codeNoStrings, p, "(", ")") === innerEnd - 1) {
+          innerBangs += runBangs;
+          innerStart = p + 1;
+          innerEnd -= 1;
+          continue;
+        }
+        break;
+      }
+      if (
+        codeNoStrings[innerStart] === "(" &&
+        readBalanced(codeNoStrings, innerStart, "(", ")") === innerEnd - 1
+      ) {
+        innerStart += 1;
+        innerEnd -= 1;
+        continue;
+      }
+      break;
+    }
+    if ((totalBangs + innerBangs) % 2 === 0) continue;
+    const spanKey = `${innerStart}:${innerEnd}`;
+    if (negParenSeen.has(spanKey)) continue;
+    const [innerNs, innerRs] = trimSlice(codeNoStrings.slice(innerStart, innerEnd), code.slice(innerStart, innerEnd));
+    if (!innerNs) continue;
+    let depthP = 0;
+    let depthB = 0;
+    let depthC = 0;
+    let hasLogical = false;
+    let found = null;
+    for (let i = 0; i < innerNs.length; i++) {
+      const c = innerNs[i];
+      if (c === "(") depthP += 1;
+      else if (c === ")") depthP -= 1;
+      else if (c === "[") depthB += 1;
+      else if (c === "]") depthB -= 1;
+      else if (c === "{") depthC += 1;
+      else if (c === "}") depthC -= 1;
+      else if (depthP === 0 && depthB === 0 && depthC === 0) {
+        if (
+          (c === "&" && innerNs[i + 1] === "&") ||
+          (c === "|" && innerNs[i + 1] === "|") ||
+          (c === "?" && innerNs[i + 1] !== ".") ||
+          c === ","
+        ) {
+          hasLogical = true;
+          break;
+        }
+        if (innerNs.startsWith("===", i)) {
+          found = { op: "===", start: i, end: i + 3 };
+          break;
+        }
+        if (innerNs.startsWith("==", i) && innerNs[i - 1] !== "=") {
+          found = { op: "==", start: i, end: i + 2 };
+          break;
+        }
+        if (innerNs.startsWith(">=", i)) {
+          found = { op: ">=", start: i, end: i + 2 };
+          break;
+        }
+        if (innerNs.startsWith("<=", i)) {
+          found = { op: "<=", start: i, end: i + 2 };
+          break;
+        }
+        if (c === ">" && innerNs[i - 1] !== ">" && innerNs[i + 1] !== ">" && innerNs[i - 1] !== "=") {
+          found = { op: ">", start: i, end: i + 1 };
+          break;
+        }
+        if (c === "<" && innerNs[i - 1] !== "<" && innerNs[i + 1] !== "<") {
+          found = { op: "<", start: i, end: i + 1 };
+          break;
+        }
+      }
+    }
+    if (hasLogical || !found) continue;
+    negParenSeen.add(spanKey);
+    const [aNs, aRs] = trimSlice(innerNs.slice(0, found.start), innerRs.slice(0, found.start));
+    const [bNs, bRs] = trimSlice(innerNs.slice(found.end), innerRs.slice(found.end));
+    const aIsStatus = isWrappedStatusExpr(aNs, aRs);
+    const bIsStatus = isWrappedStatusExpr(bNs, bRs);
+    const negOpMap = { "===": "!==", "==": "!=", ">=": "<", ">": "<=", "<=": ">", "<": ">=" };
+    const negOp = negOpMap[found.op];
+    if (aIsStatus) {
+      const val = evalConstNumber(bNs);
+      if (val !== null && isVacuousComparison(negOp, val, true)) {
+        violations.push({
+          file: filePath,
+          line: lineAt(codeNoStrings, outerStart),
+          rule: "vacuous status<500",
+          snippet: code.slice(outerStart, outerEnd).trim(),
+        });
+      }
+    } else if (bIsStatus) {
+      const val = evalConstNumber(aNs);
+      if (val !== null && isVacuousComparison(negOp, val, false)) {
+        violations.push({
+          file: filePath,
+          line: lineAt(codeNoStrings, outerStart),
+          rule: "vacuous status<500",
+          snippet: code.slice(outerStart, outerEnd).trim(),
+        });
+      }
     }
   }
 
@@ -3747,12 +5113,15 @@ function collectVacuousStatusViolations(codeNoStrings, filePath, violations) {
     const openIdx = codeNoStrings.indexOf("(", idx);
     const closeIdx = readBalanced(codeNoStrings, openIdx, "(", ")");
     if (closeIdx < 0) continue;
-    const args = splitTopLevelChar(codeNoStrings.slice(openIdx + 1, closeIdx), ",");
-    if (args.length < 2) continue;
-    const a = args[0].trim();
-    const b = args[1].trim();
-    const aIsStatus = isWrappedStatusExpr(a);
-    const bIsStatus = isWrappedStatusExpr(b);
+    const argsNs = splitTopLevelChar(codeNoStrings.slice(openIdx + 1, closeIdx), ",");
+    const argsRs = splitTopLevelChar(code.slice(openIdx + 1, closeIdx), ",");
+    if (argsNs.length < 2) continue;
+    const a = argsNs[0].trim();
+    const b = argsNs[1].trim();
+    const aRaw = argsRs[0].trim();
+    const bRaw = argsRs[1].trim();
+    const aIsStatus = isWrappedStatusExpr(a, aRaw);
+    const bIsStatus = isWrappedStatusExpr(b, bRaw);
     const aVal = aIsStatus ? null : evalConstNumber(a);
     const bVal = bIsStatus ? null : evalConstNumber(b);
     if ((aIsStatus && bVal === 500) || (bIsStatus && aVal === 500)) {
@@ -3760,7 +5129,7 @@ function collectVacuousStatusViolations(codeNoStrings, filePath, violations) {
         file: filePath,
         line: lineAt(codeNoStrings, idx),
         rule: "vacuous status<500",
-        snippet: codeNoStrings.slice(idx, closeIdx + 1),
+        snippet: code.slice(idx, closeIdx + 1),
       });
     }
   }
@@ -3772,12 +5141,13 @@ function collectVacuousStatusViolations(codeNoStrings, filePath, violations) {
     const openIdx = codeNoStrings.indexOf("(", idx);
     const closeIdx = readBalanced(codeNoStrings, openIdx, "(", ")");
     if (closeIdx < 0) continue;
-    const inner = codeNoStrings.slice(openIdx + 1, closeIdx);
-    const slashIdx = inner.lastIndexOf("/");
+    const innerNs = codeNoStrings.slice(openIdx + 1, closeIdx);
+    const innerRs = code.slice(openIdx + 1, closeIdx);
+    const slashIdx = innerNs.lastIndexOf("/");
     if (slashIdx < 0) continue;
-    const denom = inner.slice(slashIdx + 1).trim();
+    const denom = innerNs.slice(slashIdx + 1).trim();
     if (evalConstNumber(denom) !== 100) continue;
-    if (!isWrappedStatusExpr(inner.slice(0, slashIdx))) continue;
+    if (!isWrappedStatusExpr(innerNs.slice(0, slashIdx), innerRs.slice(0, slashIdx))) continue;
     const after = codeNoStrings.slice(closeIdx + 1);
     const before = codeNoStrings.slice(0, idx);
     if (/^\s*!==?\s*5\b/.test(after) || /\b5\s*!==?\s*$/.test(before)) {
@@ -3785,26 +5155,32 @@ function collectVacuousStatusViolations(codeNoStrings, filePath, violations) {
         file: filePath,
         line: lineAt(codeNoStrings, idx),
         rule: "vacuous status<500",
-        snippet: codeNoStrings.slice(idx, closeIdx + 1),
+        snippet: code.slice(idx, closeIdx + 1),
       });
     }
   }
 
-  // `![500, 502].includes(res.status)` (including aliases and wrapped targets)
+  // `![500, 502].includes(res.status)` and `![500, 502]?.includes?.(res?.["status"])`
   const inclRe = /!\s*\[/g;
   for (const m of codeNoStrings.matchAll(inclRe)) {
     const idx = m.index ?? 0;
     const arrOpen = codeNoStrings.indexOf("[", idx);
     const arrClose = readBalanced(codeNoStrings, arrOpen, "[", "]");
     if (arrClose < 0) continue;
-    const afterArr = codeNoStrings.slice(arrClose + 1);
-    const callMatch = /^\s*\.\s*includes\s*\(/.exec(afterArr);
-    if (!callMatch) continue;
-    const callOpen = arrClose + 1 + callMatch[0].length - 1;
+    const prop = readMemberPropAfter(code, arrClose + 1);
+    if (!prop || prop.prop !== "includes") continue;
+    let callOpen = prop.endIdx;
+    while (callOpen < codeNoStrings.length && /\s/.test(codeNoStrings[callOpen])) callOpen += 1;
+    if (codeNoStrings[callOpen] === "?" && codeNoStrings[callOpen + 1] === ".") {
+      callOpen += 2;
+      while (callOpen < codeNoStrings.length && /\s/.test(codeNoStrings[callOpen])) callOpen += 1;
+    }
+    if (codeNoStrings[callOpen] !== "(") continue;
     const callClose = readBalanced(codeNoStrings, callOpen, "(", ")");
     if (callClose < 0) continue;
-    const arg = codeNoStrings.slice(callOpen + 1, callClose);
-    if (!isWrappedStatusExpr(arg)) continue;
+    const argNs = codeNoStrings.slice(callOpen + 1, callClose);
+    const argRs = code.slice(callOpen + 1, callClose);
+    if (!isWrappedStatusExpr(argNs, argRs)) continue;
     const items = splitTopLevelChar(codeNoStrings.slice(arrOpen + 1, arrClose), ",");
     const has5xx = items.some((it) => {
       const n = evalConstNumber(it);
@@ -3815,7 +5191,7 @@ function collectVacuousStatusViolations(codeNoStrings, filePath, violations) {
         file: filePath,
         line: lineAt(codeNoStrings, idx),
         rule: "vacuous status<500",
-        snippet: codeNoStrings.slice(idx, callClose + 1).trim(),
+        snippet: code.slice(idx, callClose + 1).trim(),
       });
     }
   }
@@ -3874,6 +5250,6 @@ export function auditTestSourceForBans(sourceText, filePath = "") {
   }
   collectIndirectBypassViolations(code, codeNoStrings, filePath, violations);
   collectEmptyCatchViolations(codeNoStrings, filePath, violations);
-  collectVacuousStatusViolations(codeNoStrings, filePath, violations);
+  collectVacuousStatusViolations(codeNoStrings, filePath, violations, code);
   return violations;
 }
