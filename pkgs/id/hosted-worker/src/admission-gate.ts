@@ -319,16 +319,36 @@ function signaturePreimage(bodyValue: CborValue, domain: string): Uint8Array {
   return out;
 }
 
+const DEFAULT_MAX_KEY_CACHE_SIZE = 256;
+
+/** Optional runtime tuning for {@link AdmissionGate}. */
+export interface AdmissionGateOptions {
+  /** Maximum number of imported Ed25519 CryptoKeys cached per gate instance (0 disables caching). */
+  maxKeyCacheSize?: number;
+}
+
 /** The admission gate. One gate, every path. */
 export class AdmissionGate {
   readonly #policy: GatePolicy;
   readonly #directory: SignerDirectory;
   readonly #authorizer: AdmissionAuthorizer;
+  readonly #maxKeyCacheSize: number;
+  readonly #keyCache = new Map<string, CryptoKey>();
 
-  constructor(policy: GatePolicy, directory: SignerDirectory, authorizer: AdmissionAuthorizer) {
+  constructor(
+    policy: GatePolicy,
+    directory: SignerDirectory,
+    authorizer: AdmissionAuthorizer,
+    options?: AdmissionGateOptions,
+  ) {
     this.#policy = policy;
     this.#directory = directory;
     this.#authorizer = authorizer;
+    const maxKeyCacheSize = options?.maxKeyCacheSize ?? DEFAULT_MAX_KEY_CACHE_SIZE;
+    if (!Number.isSafeInteger(maxKeyCacheSize) || maxKeyCacheSize < 0) {
+      throw new RangeError(`invalid maxKeyCacheSize: ${String(maxKeyCacheSize)}`);
+    }
+    this.#maxKeyCacheSize = maxKeyCacheSize;
   }
 
   /**
@@ -448,14 +468,30 @@ export class AdmissionGate {
   }
 
   async #verifySignature(parsed: ParsedEnvelope): Promise<void> {
-    let key: CryptoKey;
-    try {
-      key = await crypto.subtle.importKey("raw", parsed.key as BufferSource, "Ed25519", false, ["verify"]);
-    } catch {
-      throw new AdmissionRejection(
-        "signer_binding",
-        `signer ${JSON.stringify(parsed.signerId)}: the body key is not a valid Ed25519 public key`,
-      );
+    const cacheKey = toHex(parsed.key);
+    let key = this.#keyCache.get(cacheKey);
+    if (key !== undefined) {
+      // Refresh LRU order on cache hit.
+      this.#keyCache.delete(cacheKey);
+      this.#keyCache.set(cacheKey, key);
+    } else {
+      try {
+        key = await crypto.subtle.importKey("raw", parsed.key as BufferSource, "Ed25519", false, ["verify"]);
+      } catch {
+        throw new AdmissionRejection(
+          "signer_binding",
+          `signer ${JSON.stringify(parsed.signerId)}: the body key is not a valid Ed25519 public key`,
+        );
+      }
+      if (this.#maxKeyCacheSize > 0) {
+        if (this.#keyCache.has(cacheKey)) {
+          this.#keyCache.delete(cacheKey);
+        } else if (this.#keyCache.size >= this.#maxKeyCacheSize) {
+          const oldest = this.#keyCache.keys().next().value;
+          if (oldest !== undefined) this.#keyCache.delete(oldest);
+        }
+        this.#keyCache.set(cacheKey, key);
+      }
     }
     const ok = await crypto.subtle.verify(
       "Ed25519",
