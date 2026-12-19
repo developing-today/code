@@ -386,8 +386,8 @@ defineSuperCase(
     try {
       // Walk both Owner (in official-v1 & place-v1) to Arcade shutter button (-304, 1880),
       // and Visitor (official-v1) inside Arcade (-764, 1500) in parallel!
-      const toButton = [{ x: -700, y: 2950 }, { x: -700, y: 2200 }, { x: -304, y: 1920 }];
-      const toInsideArcade = [{ x: -700, y: 2950 }, { x: -700, y: 2200 }, { x: -764, y: 1500 }];
+      const toButton = [{ x: -550, y: 3200 }, { x: 920, y: 3200 }, { x: 920, y: 2200 }, { x: -700, y: 2200 }, { x: -304, y: 1920 }];
+      const toInsideArcade = [{ x: -550, y: 3200 }, { x: 920, y: 3200 }, { x: 920, y: 2200 }, { x: -700, y: 2200 }, { x: -764, y: 1500 }];
       await Promise.all([
         walkWaypoints(officialA, toButton),
         walkWaypoints(placeA, toButton),
@@ -701,7 +701,7 @@ defineSuperCase(
 
       // Walk Alice to Atrium music wall (-1200, 1960) and Bob to Reception->Hall for festival booth6 (1350, 3060)
       await Promise.all([
-        walkWaypoints(aWs, [{ x: -700, y: 2950 }, { x: -700, y: 2250 }, { x: -1200, y: 2020 }]),
+        walkWaypoints(aWs, [{ x: -550, y: 3200 }, { x: 920, y: 3200 }, { x: 920, y: 2250 }, { x: -700, y: 2250 }, { x: -1200, y: 2020 }]),
         walkWaypoints(bWs, [{ x: -550, y: 3200 }, { x: 1040, y: 3200 }, { x: 1220, y: 3060 }]),
       ]);
 
@@ -1063,7 +1063,8 @@ defineSuperCase(
           { x: -550, y: 3200 },
           { x: 1040, y: 3200 },
           { x: 1040, y: 2200 },
-          { x: 2022, y: 2114 },
+          { x: 1950, y: 2200 },
+          { x: 2022, y: 2150 },
         ]),
       ]);
 
@@ -1227,8 +1228,20 @@ defineSuperCase(
         await page.locator("#status").filter({ hasText: /● Online · \d+/ }).waitFor({ timeout: 15000 });
 
         const payload = `<img src=x onerror="window.__xss=1">`;
+        const sentinel = "sentinel-wrp14-clean";
         sender.ws.sendJson({ type: "chat", text: payload });
-        await page.locator("#spoken").filter({ hasText: payload }).waitFor({ timeout: 8000 });
+        sender.ws.sendJson({ type: "chat", text: sentinel });
+        await page.locator("#spoken").filter({ hasText: sentinel }).waitFor({ timeout: 8000 });
+        ctx.assert.equal(
+          wsChatTexts.some((t) => /<img|onerror|__xss/i.test(t)),
+          false,
+          `Pure XSS payload must be dropped before sentinel; saw ${JSON.stringify(wsChatTexts)}`,
+        );
+
+        await new Promise((r) => setTimeout(r, 1000));
+        const mixedPayload = `hi ${payload} bye`;
+        sender.ws.sendJson({ type: "chat", text: mixedPayload });
+        await page.locator("#spoken").filter({ hasText: /hi.*bye/i }).waitFor({ timeout: 8000 });
 
         const check = await page.evaluate(() => ({
           xssFlag: Boolean(window.__xss),
@@ -1238,12 +1251,14 @@ defineSuperCase(
         }));
         ctx.assert.equal(check.xssFlag, false);
         ctx.assert.equal(check.injectedImgs, 0);
-        ctx.assert.equal(check.spokenText.includes("<img"), true);
+        ctx.assert.match(check.spokenText, /\bhi\b.*\bbye\b/i);
+        ctx.assert.doesNotMatch(check.spokenText, /<img|onerror|__xss/i);
         ctx.assert.deepEqual(pageErrors, []);
 
-        const receivedRawText = wsChatTexts.find((t) => t.includes("<img")) ?? check.spokenText;
+        const mixedRawText = wsChatTexts.find((t) => /\bhi\b.*\bbye\b/i.test(t)) ?? check.spokenText;
+        ctx.assert.doesNotMatch(mixedRawText, /<img|onerror|__xss/i);
         ctx.assertOracle("ORA-A11Y-MOBILE", { landmarksCount: check.landmarksCount, controlsVisible: !check.xssFlag }, "chat UI XSS safety failed");
-        ctx.assertOracle("ORA-AVATAR-CHAT", { sanitizedText: receivedRawText }, "XSS payload survived server sanitization (#28235)");
+        ctx.assertOracle("ORA-AVATAR-CHAT", { sanitizedText: mixedRawText }, "XSS payload survived server sanitization (#28235)");
       });
     } finally {
       sender.ws.close(1000, "done");
@@ -1302,7 +1317,7 @@ defineSuperCase(
     const target = await getTarget();
     const alice = await signInLaunchpad(target);
     const aWs = await connectWorld(target, alice, { name: "DJ" });
-    const toJuke = [{ x: -550, y: 3200 }, { x: 1040, y: 3200 }, { x: 1040, y: 4080 }, { x: -1020, y: 3950 }];
+    const toJuke = [{ x: -550, y: 3200 }, { x: 1040, y: 3200 }, { x: 1040, y: 4180 }, { x: -1020, y: 4180 }, { x: -1020, y: 3950 }];
     await walkWaypoints(aWs, toJuke);
     try {
       const curRev = aWs.welcome.state.music?.rev ?? 0;
@@ -1486,7 +1501,7 @@ defineSuperCase(
     const offWs = await connectWorld(target, owner, { name: "DecorOff" });
     const placeWs = await connectWorld(target, owner, { place: ownerId, name: "DecorPlace" });
     try {
-      const toBooth0 = [{ x: -550, y: 3200 }, { x: 1040, y: 3200 }, { x: 1040, y: 4480 }, { x: -740, y: 4480 }];
+      const toBooth0 = [{ x: -550, y: 3200 }, { x: 1040, y: 3200 }, { x: 1040, y: 4180 }, { x: -740, y: 4180 }, { x: -740, y: 4480 }];
       await Promise.all([
         walkWaypoints(offWs, toBooth0),
         walkWaypoints(placeWs, toBooth0),

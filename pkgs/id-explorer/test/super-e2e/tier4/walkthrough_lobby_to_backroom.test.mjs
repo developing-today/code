@@ -603,14 +603,14 @@ defineSuperCase(
     const inBackroom = (x, y) => x >= bounds.left && x <= bounds.right && y >= bounds.top && y <= bounds.bottom;
 
     let arcadeDoor = null;
-    for (const m of floorSrc.matchAll(/shutter\(\s*'arcade'\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*\)/g)) {
+    for (const m of floorSrc.matchAll(/shutter\(\s*'breakroom'\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*\)/g)) {
       const x = Number(m[1]);
       const y = Number(m[2]);
       if (Math.abs(x - bounds.left) < 1 && y >= bounds.top && y <= bounds.bottom) {
         arcadeDoor = { x, y };
       }
     }
-    ctx.assert.ok(arcadeDoor, "Failed to parse Backroom arcadeDoor shutter from /try/super/floor.mjs");
+    ctx.assert.ok(arcadeDoor, "Failed to parse Backroom breakroom shutter from /try/super/floor.mjs");
 
     const backroomProps = [];
     for (const m of floorSrc.matchAll(/place\(\s*'([^']+)'\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,/g)) {
@@ -755,7 +755,8 @@ defineSuperCase(
     );
     await j.page.locator("#panel [data-flip]").click();
     const flipEdit = await waitForEdit(j, "chess", flipStart);
-    ctx.assert.equal(flipEdit.value.flipped, true);
+    ctx.assert.equal(flipEdit.value.mode, "checkers");
+    ctx.assert.equal(await j.page.locator("#panel [data-flip]").getAttribute("aria-pressed"), "true");
     const boardToFen = (s) => {
       const ranks = [];
       for (let r = 0; r < 8; r += 1) {
@@ -775,12 +776,18 @@ defineSuperCase(
       const ep = s.ep >= 0 ? "abcdefgh"[s.ep % 8] + (8 - (s.ep >> 3)) : "-";
       return `${ranks.join("/")} ${s.turn} ${s.rights || "-"} ${ep} 0 1`;
     };
-    const fenAfterFlip = boardToFen(flipEdit.value);
+    const fenAfterFlip = boardToFen(flipEdit.value.chess);
     ctx.assert.equal(fenAfterFlip, INITIAL_CHESS_FEN);
     const afterLabels = await j.page.locator("#panel .br-board button").evaluateAll((btns) =>
       btns.map((b) => b.getAttribute("aria-label") || ""),
     );
     ctx.assert.notEqual(afterLabels[0], beforeLabels[0]);
+
+    // Flip back to Chess so the opening move e2 -> e4 executes on the preserved Chess state (#28268).
+    const flipBackStart = j.wsRecv.length;
+    await j.page.locator("#panel [data-flip]").click();
+    const flipBackEdit = await waitForEdit(j, "chess", flipBackStart);
+    ctx.assert.equal(flipBackEdit.value.mode, "chess");
 
     // First click on New game must only prompt "Reset board?", never wipe the board.
     const resetBtn = j.page.locator("#panel [data-reset]");
@@ -793,13 +800,14 @@ defineSuperCase(
     await j.page.locator('#panel .br-board button[data-coord="e2"]').click();
     await j.page.locator('#panel .br-board button[data-coord="e4"]').click();
     const moveEdit = await waitForEdit(j, "chess", moveStart);
-    ctx.assert.equal(moveEdit.value.turn, "b");
+    ctx.assert.equal(moveEdit.value.mode, "chess");
+    ctx.assert.equal(moveEdit.value.chess.turn, "b");
     ctx.assert.equal(await resetBtn.textContent(), "New game");
     ctx.assert.match((await j.page.locator("#panel output").textContent()) || "", /Black to play/);
 
     ctx.assertOracle("ORA-BACKROOM-PROPS", {
       flipTablePressed: true,
-      flipped: flipEdit.value.flipped,
+      flipped: flipEdit.value.mode === "checkers",
       chessFenBefore: INITIAL_CHESS_FEN,
       chessFenAfter: fenAfterFlip,
     });
@@ -818,9 +826,8 @@ defineSuperCase(
   },
   async (ctx) => {
     const j = await ensureJourney();
-    await walkAxis(j.page, "y", 1670);
-    await walkAxis(j.page, "x", 710);
-    await walkAxis(j.page, "y", 1540);
+    await walkAxis(j.page, "x", 446);
+    await walkAxis(j.page, "y", 1715);
     await openNearbyPanel(j.page, "Fridge", "Fridge");
 
     const toggle = j.page.locator("#panel [data-toggle]");
@@ -861,7 +868,9 @@ defineSuperCase(
   async (ctx) => {
     const j = await ensureJourney();
     await walkAxis(j.page, "y", 990);
-    await openNearbyPanel(j.page, "Sit", "Computer");
+    await walkAxis(j.page, "x", 645);
+    await walkAxis(j.page, "y", 880);
+    await openNearbyPanel(j.page, "Computer", "Computer");
 
     const note = j.page.locator("#panel .br-prop-note");
     const clickProp = async (propId, expectedRegex) => {
@@ -924,13 +933,13 @@ defineSuperCase(
     }
     ctx.assert.ok(welcome, "Expected welcome packet after reload");
     ctx.assert.equal(welcome.state?.music?.value, 1);
-    ctx.assert.equal(welcome.state?.chess?.value?.turn, "b");
-    ctx.assert.equal(welcome.state?.chess?.value?.flipped, true);
+    ctx.assert.equal(welcome.state?.chess?.value?.mode, "chess");
+    ctx.assert.equal(welcome.state?.chess?.value?.chess?.turn, "b");
     ctx.assert.equal(welcome.state?.pool?.value?.balls?.length, 16);
 
     ctx.assertOracle("ORA-WORLD-AUTH", {
       reconnected: true,
-      restoredState: { music: welcome.state.music.value, chessTurn: welcome.state.chess.value.turn },
+      restoredState: { music: welcome.state.music.value, chessTurn: welcome.state.chess.value.chess.turn },
       expectedState: { music: 1, chessTurn: "b" },
     });
   },

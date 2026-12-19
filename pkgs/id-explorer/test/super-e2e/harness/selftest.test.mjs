@@ -141,10 +141,10 @@ test("ORA-* mutant rejection • every single one of the 20 oracles passes valid
         arrivalText: "Welcome to Reception",
         backroom: {
           arcadeDoor: { x: -72, y: 1310 },
-          pool: { x: 538, y: 1310 },
+          pool: { x: 538, y: 1200 },
           chess: { x: 550, y: 1540 },
           chessChairs: 2,
-          fridge: { x: 422, y: 1796 },
+          fridge: { x: 446, y: 1788 },
           sink: { x: 552, y: 1796 },
           crtDesk: { x: 730, y: 870 },
           swCornerEmpty: true,

@@ -312,10 +312,16 @@ defineSuperCase(
     // Bob enters Arcade; Alice stands at Arcade shutter button (-304, 1880).
     await Promise.all([
       (async () => {
+        await walkAxis(bob.page, "y", 3200);
+        await walkAxis(bob.page, "x", 920);
+        await walkAxis(bob.page, "y", 2240);
         await walkAxis(bob.page, "x", -795);
         await walkAxis(bob.page, "y", 1560);
       })(),
       (async () => {
+        await walkAxis(alice.page, "y", 3200);
+        await walkAxis(alice.page, "x", 920);
+        await walkAxis(alice.page, "y", 2240);
         await walkAxis(alice.page, "x", -795);
         await walkAxis(alice.page, "y", 2020);
         await walkAxis(alice.page, "x", -304);
@@ -335,7 +341,7 @@ defineSuperCase(
     const blockedIdx = alice.wsRecv.length;
     await alice.page.keyboard.press("x");
 
-    await alice.page.locator("#hint").filter({ hasText: /Space occupied|Room in use/i }).waitFor({ state: "visible", timeout: 5000 });
+    await alice.page.locator("#hint").filter({ hasText: /Arcade closing · exit room/i }).waitFor({ state: "visible", timeout: 5000 });
     const closedWhileOccupied = alice.wsRecv
       .slice(blockedIdx)
       .some((m) => m.type === "edit" && m.key === "arcade" && m.value === true && !m.error);
@@ -364,14 +370,13 @@ defineSuperCase(
       rotationApplied: lineupAfter !== lineupBefore,
     });
 
-    // Bob exits Arcade into Atrium; Alice closes then reopens shutter.
+    // Bob exits Arcade into Atrium; #28270 alarm auto-closes shutter once empty, then Alice reopens it.
+    const closeIdx = alice.wsRecv.length;
     await walkAxis(bob.page, "y", 1950);
     ctx.assert.equal((await getPos(bob.page)).room, "Atrium");
 
-    const closeIdx = alice.wsRecv.length;
-    await alice.page.keyboard.press("x");
     const closeMsg = await waitForWsMatch(alice, closeIdx, (m) => m.type === "edit" && m.key === "arcade" && !m.error);
-    ctx.assert.ok(closeMsg, "Shutter should close once Bob leaves Arcade");
+    ctx.assert.ok(closeMsg, "Shutter should auto-close once Bob leaves Arcade");
     ctx.assert.equal(closeMsg.value, true);
 
     const openIdx = alice.wsRecv.length;
@@ -700,6 +705,9 @@ defineSuperCase(
     try {
       await client.page.goto(`${target.origin}/try/super/`, { waitUntil: "domcontentloaded" });
       await client.page.locator("#status").filter({ hasText: /Online/ }).waitFor({ state: "visible", timeout: 25000 });
+      await walkAxis(client.page, "y", 3200);
+      await walkAxis(client.page, "x", 920);
+      await walkAxis(client.page, "y", 2240);
       await walkAxis(client.page, "x", -795);
       await walkAxis(client.page, "y", 1310);
       await walkAxis(client.page, "x", -10);

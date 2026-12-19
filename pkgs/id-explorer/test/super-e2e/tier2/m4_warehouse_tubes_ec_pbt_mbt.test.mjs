@@ -8,8 +8,8 @@ import { createSeededRng } from "../harness/env.mjs";
 import { defineSuperCase, onSuiteCleanup } from "../harness/oracles.mjs";
 
 const SPEED_PX_PER_SEC = 390;
-const W = 1088;
-const H = 896;
+const W = 2176;
+const H = 1792;
 
 let targetPromise = null;
 let sharedBrowserPromise = null;
@@ -101,7 +101,10 @@ async function stepTo(client, targetX, targetY) {
 
 async function walkToWarehouseOrigin(client, endX = 0, endY = 0) {
   for (const [wx, wy] of [
-    [-650, 2600],
+    [-550, 3200],
+    [920, 3200],
+    [920, 2240],
+    [-650, 2240],
     [-650, 1310],
     [0, 1310],
     [0, 240],

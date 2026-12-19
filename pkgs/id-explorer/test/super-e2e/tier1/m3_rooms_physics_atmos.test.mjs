@@ -29,16 +29,18 @@ const PATHS = Object.freeze({
   recCards: [SPAWN, { x: -550, y: 3120 }, REC_CARDS_NEAR],
   musicWall: [
     SPAWN,
-    { x: -790, y: 2950 },
-    { x: -790, y: 2640 },
+    { x: -550, y: 3200 },
+    { x: 920, y: 3200 },
+    { x: 920, y: 2240 },
     ATRIUM_POS,
     { x: -1200, y: 2240 },
     MUSIC_WALL_NEAR,
   ],
   arcadePitch: [
     SPAWN,
-    { x: -790, y: 2950 },
-    { x: -790, y: 2640 },
+    { x: -550, y: 3200 },
+    { x: 920, y: 3200 },
+    { x: 920, y: 2240 },
     ATRIUM_POS,
     { x: -780, y: 1840 },
     { x: -780, y: 1200 },
@@ -48,8 +50,9 @@ const PATHS = Object.freeze({
   ],
   backroom: [
     SPAWN,
-    { x: -790, y: 2950 },
-    { x: -790, y: 2640 },
+    { x: -550, y: 3200 },
+    { x: 920, y: 3200 },
+    { x: 920, y: 2240 },
     ATRIUM_POS,
     { x: -780, y: 1840 },
     { x: -780, y: 1310 },
@@ -434,15 +437,30 @@ defineSuperCase(
       });
       const yStart = Number(await page.locator("#world").getAttribute("data-y"));
       await page.locator("#world").focus();
-      // Shift west into the Reception-Atrium doorway corridor (x ~ -790), then run north across y=2640.
-      await page.keyboard.down("ShiftLeft");
-      await page.keyboard.down("ArrowLeft");
-      await sleep(950);
-      await page.keyboard.up("ArrowLeft");
-      await page.keyboard.down("ArrowUp");
-      await sleep(1600);
-      await page.keyboard.up("ArrowUp");
-      await page.keyboard.up("ShiftLeft");
+      const holdUntil = async (key, pred, timeoutMs = 8000) => {
+        const deadline = Date.now() + timeoutMs;
+        await page.keyboard.down("ShiftLeft");
+        await page.keyboard.down(key);
+        try {
+          while (Date.now() < deadline) {
+            const coords = await page.evaluate(() => ({
+              x: Number(document.getElementById("world")?.getAttribute("data-x")),
+              y: Number(document.getElementById("world")?.getAttribute("data-y")),
+            }));
+            if (pred(coords)) return coords;
+            await sleep(40);
+          }
+          throw new Error(`Timed out holding ${key}`);
+        } finally {
+          await page.keyboard.up(key);
+          await page.keyboard.up("ShiftLeft");
+        }
+      };
+      // Walk around the closed Reception-Atrium wall (y=2640, x=-1460..840) via Hall (x>840).
+      await holdUntil("ArrowDown", (c) => c.y >= 3200);
+      await holdUntil("ArrowRight", (c) => c.x >= 920);
+      await holdUntil("ArrowUp", (c) => c.y <= 2240);
+      await holdUntil("ArrowLeft", (c) => c.x <= 700);
       await page.waitForFunction(() => document.getElementById("room")?.textContent === "Atrium", null, {
         timeout: 6000,
       });
@@ -453,7 +471,7 @@ defineSuperCase(
       ctx.assertOracle(
         "ORA-FLOORPLAN-TOPO",
         { movedNorth: true, screenYBefore: yStart, screenYAfter: yNow },
-        "Walking north through doorway must enter Atrium",
+        "Walking east around Reception wall and north into Atrium must transition #room",
       );
     });
   },
@@ -1611,8 +1629,23 @@ defineSuperCase(
       await page.waitForFunction(() => document.getElementById("status")?.textContent?.includes("Online"), null, {
         timeout: 15000,
       });
+      // Default touch mode is 'edge': #stick integrates rim sprint and #run is hidden (#28267).
+      ctx.assert.equal(await page.locator("#controls").getAttribute("data-mode"), "edge");
+      ctx.assert.equal(await page.locator("#run").isVisible(), false);
+      ctx.assert.match(await page.locator("#stick").getAttribute("aria-label") || "", /outer rim to run/i);
+      for (const id of ["#stick", "#jump", "#act"]) {
+        const box = await page.locator(id).boundingBox();
+        ctx.assert.equal(Boolean(box && box.width >= 44 && box.height >= 44), true, `${id} must be >=44px in edge mode`);
+      }
+      // Switch Run mode to 'hold' via Settings and verify #run operates and meets >=44px target.
+      await page.locator("#settings").click();
+      await page.locator("#pref-runMode").selectOption("hold");
+      await page.locator("#panel").getByRole("button", { name: "Done", exact: true }).click();
+      await page.locator("#panel").waitFor({ state: "hidden" });
+      ctx.assert.equal(await page.locator("#controls").getAttribute("data-mode"), "hold");
       const runBox = await page.locator("#run").boundingBox();
       ctx.assert.notEqual(runBox, null);
+      ctx.assert.equal(runBox.width >= 44 && runBox.height >= 44, true);
       await page.mouse.move(runBox.x + runBox.width / 2, runBox.y + runBox.height / 2);
       await page.mouse.down();
       ctx.assert.equal(await page.locator("#run").getAttribute("aria-pressed"), "true");
@@ -2130,7 +2163,7 @@ defineSuperCase(
       const gwOff = await obs.ws.nextJson((m) => m.type === "edit" && m.key === "gate1w" && !m.error, 6000);
       ctx.assert.equal(gwOff.value, false);
 
-      await walkConnection(hall.conn, [{ x: 1950, y: 2114 }, { x: 2470, y: 2114 }]);
+      await walkConnection(hall.conn, [{ x: 1950, y: 2150 }, { x: 2470, y: 2150 }, { x: 2470, y: 2114 }]);
       const rs = obs.welcome.state.gate1s?.rev ?? 0;
       hall.conn.ws.sendJson({ type: "edit", key: "gate1s", rev: rs, value: false });
       const gsOff = await obs.ws.nextJson((m) => m.type === "edit" && m.key === "gate1s" && !m.error, 6000);
@@ -2142,18 +2175,18 @@ defineSuperCase(
       const occErr = await hall.conn.ws.nextJson((m) => m.type === "edit" && m.key === "gate1s" && Boolean(m.error), 6000);
       ctx.assert.equal(occErr.error, "Space occupied");
 
-      await walkConnection(hall.conn, [{ x: 2470, y: 2114 }]);
+      await walkConnection(hall.conn, [{ x: 2470, y: 2150 }]);
       hall.conn.ws.sendJson({ type: "edit", key: "gate1s", rev: gsOff.rev, value: true });
       const gsOn = await obs.ws.nextJson((m) => m.type === "edit" && m.key === "gate1s" && !m.error, 6000);
       ctx.assert.equal(gsOn.value, true);
 
-      await walkConnection(hall.conn, [{ x: 2920, y: 2114 }, { x: 2920, y: 1950 }]);
+      await walkConnection(hall.conn, [{ x: 2920, y: 2150 }, { x: 2920, y: 1950 }]);
       const re = obs.welcome.state.gate1e?.rev ?? 0;
       hall.conn.ws.sendJson({ type: "edit", key: "gate1e", rev: re, value: false });
       const geOff = await obs.ws.nextJson((m) => m.type === "edit" && m.key === "gate1e" && !m.error, 6000);
       ctx.assert.equal(geOff.value, false);
 
-      await walkConnection(hall.conn, [{ x: 2920, y: 2114 }, HALL_PITCH1_BTN]);
+      await walkConnection(hall.conn, [{ x: 2920, y: 2150 }, { x: 1950, y: 2150 }, HALL_PITCH1_BTN]);
 
       const toggledCount = [gwOff, gsOff, geOff].filter((g) => g && !g.error && g.value === false).length;
       ctx.assertOracle("ORA-FLOORPLAN-TOPO", { soccerGateCount: toggledCount }, "Pitch 1 exposes 3 gates (w, s, e)");

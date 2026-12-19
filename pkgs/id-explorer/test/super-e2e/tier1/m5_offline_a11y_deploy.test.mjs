@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import {
   acquireTarget,
   httpFetch,
@@ -15,7 +17,10 @@ const walkedActorPromises = new Map();
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const WAYPOINTS_WAREHOUSE_ORIGIN = [
-  { x: -694, y: 2640 },
+  { x: -550, y: 3200 },
+  { x: 920, y: 3200 },
+  { x: 920, y: 2240 },
+  { x: -694, y: 2240 },
   { x: -694, y: 1840 },
   { x: -694, y: 1310 },
   { x: 0, y: 1310 },
@@ -1021,7 +1026,7 @@ defineSuperCase(
     tier: 1,
     milestone: "m5",
     oracle: ["ORA-LIVE-DEPLOY"],
-    title: "/try/super/sw.mjs serves JS with cacheName 'id-super-shell-16'",
+    title: "/try/super/sw.mjs serves JS with cacheName 'id-super-shell-N' (N >= 18, matching disk)",
   },
   async (ctx) => {
     const target = await getTarget();
@@ -1029,7 +1034,14 @@ defineSuperCase(
     ctx.assert.equal(res.status, 200);
     ctx.assert.match(res.headers.get("content-type") || "", /^(application|text)\/javascript/i);
     const body = await res.text();
-    ctx.assert.match(body, /const\s+cacheName\s*=\s*['"]id-super-shell-16['"]/);
+    const servedMatch = /const\s+cacheName\s*=\s*['"](id-super-shell-(\d+))['"]/.exec(body);
+    ctx.assert.ok(servedMatch, "Expected const cacheName = 'id-super-shell-N' in served /try/super/sw.mjs");
+    ctx.assert.equal(Number(servedMatch[2]) >= 18, true, `Expected shell cache >= 18, got ${servedMatch[1]}`);
+    const diskPath = resolve(new URL("../../../super/sw.mjs", import.meta.url).pathname);
+    const diskBody = readFileSync(diskPath, "utf8");
+    const diskMatch = /const\s+cacheName\s*=\s*['"](id-super-shell-(\d+))['"]/.exec(diskBody);
+    ctx.assert.ok(diskMatch, "Expected const cacheName = 'id-super-shell-N' in on-disk super/sw.mjs");
+    ctx.assert.equal(servedMatch[1], diskMatch[1], "Served sw.mjs cacheName must match on-disk super/sw.mjs");
     ctx.assertOracle("ORA-LIVE-DEPLOY", { pageStatus: res.status });
   },
 );
@@ -1290,11 +1302,26 @@ defineSuperCase(
               padSel.dispatchEvent(new Event("change", { bubbles: true }));
             }
           });
-          await page.locator('#panel button:has-text("Save")').click();
+          await page.locator("#panel").getByRole("button", { name: "Done", exact: true }).click();
           await page.locator("#panel").waitFor({ state: "hidden" });
         }
-        const ids = ["#stick", "#run", "#jump", "#act"];
+        // Verify default 'edge' mode (#stick/#jump/#act >= 44px, #run hidden, rim sprint advertised).
+        ctx.assert.equal(await page.locator("#controls").getAttribute("data-mode"), "edge");
+        ctx.assert.equal(await page.locator("#run").isVisible(), false);
+        ctx.assert.match(await page.locator("#stick").getAttribute("aria-label") || "", /outer rim to run/i);
         let allOk = true;
+        for (const id of ["#stick", "#jump", "#act"]) {
+          const box = await page.locator(id).boundingBox();
+          if (!box || box.width < 44 || box.height < 44) allOk = false;
+        }
+        ctx.assert.equal(allOk, true);
+        // Switch Run mode to 'hold' and confirm #run is also >= 44px.
+        await page.locator("#settings").click();
+        await page.locator("#pref-runMode").selectOption("hold");
+        await page.locator("#panel").getByRole("button", { name: "Done", exact: true }).click();
+        await page.locator("#panel").waitFor({ state: "hidden" });
+        ctx.assert.equal(await page.locator("#controls").getAttribute("data-mode"), "hold");
+        const ids = ["#stick", "#run", "#jump", "#act"];
         for (const id of ids) {
           const box = await page.locator(id).boundingBox();
           if (!box || box.width < 44 || box.height < 44) allOk = false;

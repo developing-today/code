@@ -124,23 +124,120 @@ async function joinWorld(target, actor, extra = {}) {
   return { ws, welcome, pos: { x: initAck.x, y: initAck.y, n: initAck.n } };
 }
 
-async function walkSession(session, waypoints, extraFields = {}) {
-  const { points, totalDist } = buildTrace(session.pos, waypoints, session.pos.n);
-  if (points.length === 0) return session.pos;
-  const waitMs = Math.max(0, Math.ceil(((totalDist - 120) / 395) * 1000) + 180);
-  if (waitMs > 0) await sleep(waitMs);
-  session.ws.sendJson({
-    type: "pose",
-    name: extraFields.name ?? "Tester",
-    color: extraFields.color ?? "#74f3c5",
-    points,
-    ...extraFields,
-  });
-  const reply = await session.ws.nextJson((m) => m.type === "ack" || m.type === "recover", 8000);
-  if (reply.type !== "ack") {
-    throw new Error(`walkSession rejected with recover at (${reply.x}, ${reply.y}, n=${reply.n})`);
+const BREAKROOM_SHUTTER = Object.freeze({ x: -72, y: 1310, w: 20, h: 120 });
+const BREAKROOM_DOOR_APPROACH_WEST = Object.freeze({ x: -110, y: 1310 });
+const BREAKROOM_DOOR_EXIT_EAST = Object.freeze({ x: -10, y: 1310 });
+const BREAKROOM_DOOR_APPROACH_EAST = Object.freeze({ x: -34, y: 1310 });
+const BREAKROOM_DOOR_EXIT_WEST = Object.freeze({ x: -134, y: 1310 });
+
+function crossesBreakroomShutter(from, to) {
+  const minX = BREAKROOM_SHUTTER.x - BREAKROOM_SHUTTER.w / 2;
+  const maxX = BREAKROOM_SHUTTER.x + BREAKROOM_SHUTTER.w / 2;
+  const minY = BREAKROOM_SHUTTER.y - BREAKROOM_SHUTTER.h / 2 - 15;
+  const maxY = BREAKROOM_SHUTTER.y + BREAKROOM_SHUTTER.h / 2 + 15;
+  if (Math.max(from.x, to.x) < minX || Math.min(from.x, to.x) > maxX) return false;
+  if (Math.abs(to.x - from.x) < 0.01) {
+    return Math.max(from.y, to.y) >= minY && Math.min(from.y, to.y) <= maxY;
   }
-  session.pos = { x: reply.x, y: reply.y, n: reply.n };
+  for (const edgeX of [minX, BREAKROOM_SHUTTER.x, maxX]) {
+    const t = (edgeX - from.x) / (to.x - from.x);
+    if (t < 0 || t > 1) continue;
+    const yAt = from.y + (to.y - from.y) * t;
+    if (yAt >= minY && yAt <= maxY) return true;
+  }
+  return false;
+}
+
+function latestBreakroomState(session) {
+  let state = session.welcome?.state?.breakroom ?? { rev: 0, value: false };
+  for (const f of session.ws.frames) {
+    const m = f.json;
+    if (m?.type === "edit" && m.key === "breakroom" && typeof m.rev === "number" && m.error === undefined) {
+      if (m.rev >= (state.rev ?? 0)) {
+        state = { rev: m.rev, value: m.value };
+      }
+    }
+  }
+  return state;
+}
+
+async function ensureBreakroomOpen(session) {
+  let cur = latestBreakroomState(session);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const latest = latestBreakroomState(session);
+    if ((latest.rev ?? 0) >= (cur.rev ?? 0)) cur = latest;
+    if (cur.value !== true) return;
+    const sentAt = performance.now();
+    session.ws.sendJson({
+      type: "edit",
+      key: "breakroom",
+      rev: cur.rev ?? 0,
+      value: false,
+    });
+    const frame = await session.ws.nextFrame(
+      (f) =>
+        f.receivedAt >= sentAt &&
+        f.json?.type === "edit" &&
+        f.json?.key === "breakroom" &&
+        (f.json.error !== undefined || f.json.rev > (cur.rev ?? 0)),
+      6000,
+    );
+    const reply = frame.json;
+    if (reply.error === undefined && reply.value === false) return;
+    if (reply.error === "Changed by another player") {
+      if (reply.value === false) return;
+      if (typeof reply.rev === "number" && reply.rev >= (cur.rev ?? 0)) {
+        cur = { rev: reply.rev, value: reply.value };
+      }
+      continue;
+    }
+    throw new Error(`Failed to open breakroom shutter: ${reply.error ?? JSON.stringify(reply)}`);
+  }
+  throw new Error("Failed to open breakroom shutter after 3 retries");
+}
+
+async function walkSession(session, waypoints, extraFields = {}) {
+  let cursor = session.pos;
+  let pending = [];
+  const flush = async () => {
+    if (pending.length === 0) return;
+    const { points, totalDist } = buildTrace(session.pos, pending, session.pos.n);
+    pending = [];
+    if (points.length === 0) return;
+    const waitMs = Math.max(0, Math.ceil(((totalDist - 120) / 395) * 1000) + 180);
+    if (waitMs > 0) await sleep(waitMs);
+    session.ws.sendJson({
+      type: "pose",
+      name: extraFields.name ?? "Tester",
+      color: extraFields.color ?? "#74f3c5",
+      points,
+      ...extraFields,
+    });
+    const reply = await session.ws.nextJson((m) => m.type === "ack" || m.type === "recover", 8000);
+    if (reply.type !== "ack") {
+      throw new Error(`walkSession rejected with recover at (${reply.x}, ${reply.y}, n=${reply.n})`);
+    }
+    session.pos = { x: reply.x, y: reply.y, n: reply.n };
+    cursor = session.pos;
+  };
+  for (const wp of waypoints) {
+    if (crossesBreakroomShutter(cursor, wp)) {
+      const eastbound = wp.x >= cursor.x;
+      const approach = eastbound ? BREAKROOM_DOOR_APPROACH_WEST : BREAKROOM_DOOR_APPROACH_EAST;
+      const exit = eastbound ? BREAKROOM_DOOR_EXIT_EAST : BREAKROOM_DOOR_EXIT_WEST;
+      pending.push(approach);
+      await flush();
+      await ensureBreakroomOpen(session);
+      pending.push(exit);
+      await flush();
+      pending.push(wp);
+      cursor = wp;
+    } else {
+      pending.push(wp);
+      cursor = wp;
+    }
+  }
+  await flush();
   return session.pos;
 }
 
@@ -287,7 +384,7 @@ async function fetchServedFloorLayout(target) {
   };
 
   let arcadeDoor = null;
-  for (const m of src.matchAll(/shutter\(\s*['"]arcade['"]\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*\)/g)) {
+  for (const m of src.matchAll(/shutter\(\s*['"]breakroom['"]\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*\)/g)) {
     const w = num(m[3]);
     const h = num(m[4]);
     if (w < h) {
@@ -295,7 +392,7 @@ async function fetchServedFloorLayout(target) {
       break;
     }
   }
-  if (!arcadeDoor) throw new Error("Missing vertical East Arcade shutter in served floor.mjs");
+  if (!arcadeDoor) throw new Error("Missing vertical breakroom shutter in served floor.mjs");
 
   const placed = [];
   for (const m of src.matchAll(/place\(\s*['"]([a-z]+)['"]\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/g)) {
@@ -382,16 +479,26 @@ onSuiteCleanup(async () => {
 
 // Pre-walk shared paths cleanly using valid Waypoints
 const WAYPOINTS_ARCADE_BTN = [
-  { x: -694, y: 2640 },
-  { x: -304, y: 1880 },
+  { x: -550, y: 3200 },
+  { x: 920, y: 3200 },
+  { x: 920, y: 2240 },
+  { x: -304, y: 2240 },
+  { x: -304, y: 1920 },
 ];
 const WAYPOINTS_ARCADE_CAB = [
-  { x: -694, y: 2640 },
-  { x: -694, y: 1840 },
-  { x: -1110, y: 1490 },
+  { x: -550, y: 3200 },
+  { x: 920, y: 3200 },
+  { x: 920, y: 2240 },
+  { x: -694, y: 2240 },
+  { x: -694, y: 1700 },
+  { x: -1110, y: 1700 },
+  { x: -1110, y: 1655 },
 ];
 const WAYPOINTS_ARCADE_TO_POOL = [
-  { x: -694, y: 2640 },
+  { x: -550, y: 3200 },
+  { x: 920, y: 3200 },
+  { x: 920, y: 2240 },
+  { x: -694, y: 2240 },
   { x: -694, y: 1840 },
   { x: -694, y: 1310 },
   { x: 440, y: 1310 },
@@ -571,20 +678,23 @@ defineSuperCase(
     }
     const orderedYs = [...byY.keys()].sort((a, b) => a - b); // north to south
     const frontNorth = byY.get(orderedYs[2]).sort((a, b) => a.x - b.x);
-    const frontSouth = byY.get(orderedYs[3]).sort((a, b) => b.x - a.x);
+    const frontSouth = byY.get(orderedYs[3]).sort((a, b) => a.x - b.x);
     const backSouth = byY.get(orderedYs[1]).sort((a, b) => a.x - b.x);
-    const backNorth = byY.get(orderedYs[0]).sort((a, b) => b.x - a.x);
+    const backNorth = byY.get(orderedYs[0]).sort((a, b) => a.x - b.x);
+    // Keep all row transits on the west aisle (x=-1360) so gap to breakroom shutter (-72, 1310) stays >= 208.89px (> 150px auto-close reach).
     const visitOrder = [
-      ...frontNorth.map((c) => ({ x: c.x, y: c.y + 40 })),
-      { x: -180, y: frontNorth[0].y + 40, transit: true },
-      { x: -180, y: frontSouth[0].y + 40, transit: true },
-      ...frontSouth.map((c) => ({ x: c.x, y: c.y + 40 })),
-      { x: -1360, y: frontSouth[0].y + 40, transit: true },
-      { x: -1360, y: backSouth[0].y + 40, transit: true },
-      ...backSouth.map((c) => ({ x: c.x, y: c.y + 40 })),
-      { x: -180, y: backSouth[0].y + 40, transit: true },
-      { x: -180, y: backNorth[0].y + 40, transit: true },
-      ...backNorth.map((c) => ({ x: c.x, y: c.y + 40 })),
+      { x: -1360, y: frontSouth[0].y + 52, transit: true },
+      { x: -1360, y: frontNorth[0].y - 52, transit: true },
+      ...frontNorth.map((c) => ({ x: c.x, y: c.y - 52 })),
+      { x: -1360, y: frontNorth[0].y - 52, transit: true },
+      { x: -1360, y: frontSouth[0].y + 52, transit: true },
+      ...frontSouth.map((c) => ({ x: c.x, y: c.y + 52 })),
+      { x: -1360, y: frontSouth[0].y + 52, transit: true },
+      { x: -1360, y: backSouth[0].y + 52, transit: true },
+      ...backSouth.map((c) => ({ x: c.x, y: c.y + 52 })),
+      { x: -1360, y: backSouth[0].y + 52, transit: true },
+      { x: -1360, y: backNorth[0].y - 52, transit: true },
+      ...backNorth.map((c) => ({ x: c.x, y: c.y - 52 })),
     ];
 
     const seenBays = [];
@@ -596,10 +706,10 @@ defineSuperCase(
       for (const stop of visitOrder) {
         const pos = await moveBrowserToward(page, stop.x, stop.y, 10000);
         if (stop.transit) continue;
-        if (stop.y === frontSouth[0].y + 40 && screenYBefore === null) {
+        if (stop.y === frontSouth[0].y + 52 && screenYBefore === null) {
           screenYBefore = pos.y;
         }
-        if (stop.y === backNorth[0].y + 40) {
+        if (stop.y === backNorth[0].y - 52) {
           screenYAfter = pos.y;
         }
         const h = await waitHint(page, (s) => s.startsWith("X · "), 4000);
@@ -1306,25 +1416,25 @@ defineSuperCase(
       const sinkHint = await waitHint(page, "X · Sink", 5000);
       ctx.assert.equal(sinkHint, "X · Sink");
 
-      // Walk to Fridge & observe hint
-      await moveBrowserToward(page, 680, 1710, 5000);
-      await moveBrowserToward(page, 700, layout.fridge.y, 6000);
+      // Walk to South-wall Fridge & observe hint (#28237)
+      await moveBrowserToward(page, layout.fridge.x, 1710, 6000);
       const fridgeHint = await waitHint(page, "X · Fridge", 5000);
       ctx.assert.equal(fridgeHint, "X · Fridge");
 
-      // Walk to CRT desk & observe hint
-      await moveBrowserToward(page, 660, 1200, 6000);
-      await moveBrowserToward(page, 645, 880, 7000);
+      // Walk to CRT desk & observe hint via west lane (clears Chess & Pool tables, matching T1-A4-B05-01 / M4-BR-24/25)
+      await moveBrowserToward(page, 440, 1000, 7000);
+      await moveBrowserToward(page, 645, 1000, 6000);
+      await moveBrowserToward(page, 645, 880, 6000);
       const crtHint = await waitHint(page, "X · Computer", 5000);
       ctx.assert.equal(crtHint, "X · Computer");
 
-      // Verify SW corner is blank/empty
+      // Verify SW corner is blank/empty (clear Pool corner (538, 1200) via (440, 1000))
+      await moveBrowserToward(page, 440, 1000, 7000);
       await moveBrowserToward(page, 440, 1200, 6000);
       await moveBrowserToward(page, 100, 1700, 9000);
       const swHint = await waitHint(page, "", 4000);
 
-      // Strict ORA-FLOORPLAN-TOPO check using real served coordinates from GET /try/super/floor.mjs
-      // (zero magic offsets; honestly fails on #28237 where fridge.x=792 > sink.x=552).
+      // Strict ORA-FLOORPLAN-TOPO check using real served coordinates from GET /try/super/floor.mjs.
       ctx.assertOracle("ORA-FLOORPLAN-TOPO", {
         backroom: {
           arcadeDoor: layout.arcadeDoor,
@@ -1684,8 +1794,11 @@ defineSuperCase(
     const peerActor = await getActor(target, "chess-ws-2");
     const peer = await joinWorld(target, peerActor, { name: "C2" });
     try {
-      const beforeState = peer.welcome.state.chess.value;
-      const beforeFen = stateToFen(beforeState);
+      const beforeRaw = peer.welcome.state.chess.value;
+      const beforeMode = beforeRaw.mode ?? "chess";
+      const beforeChess = beforeRaw.chess ?? beforeRaw;
+      const beforeFen = stateToFen(beforeChess);
+      const wantMode = beforeMode === "checkers" ? "chess" : "checkers";
       await withActorContext(target, uiActor, async (page) => {
         await waitOnline(page);
         await waitHint(page, "X · Chess", 6000);
@@ -1694,16 +1807,18 @@ defineSuperCase(
         ctx.assert.equal(await page.locator("#title").textContent(), "Chess");
         const count = await page.locator(".br-board [data-coord]").count();
         ctx.assert.equal(count, 64);
-        const firstBefore = await page.locator(".br-board [data-coord]").first().getAttribute("data-coord");
-        await page.locator("[data-flip]").click();
+        const flipBtn = page.locator("[data-flip]");
+        ctx.assert.equal(await flipBtn.getAttribute("aria-pressed"), String(beforeMode === "checkers"));
+        await flipBtn.click();
         const flipMsg = await peer.ws.nextJson((m) => m.type === "edit" && m.key === "chess", 6000);
-        const firstAfter = await page.locator(".br-board [data-coord]").first().getAttribute("data-coord");
-        ctx.assert.notEqual(firstAfter, firstBefore);
-        ctx.assert.equal(flipMsg.value.flipped, !beforeState.flipped);
-        const afterFen = stateToFen(flipMsg.value);
+        ctx.assert.equal(flipMsg.value.mode, wantMode);
+        ctx.assert.equal(await flipBtn.getAttribute("aria-pressed"), String(wantMode === "checkers"));
+        ctx.assert.match((await flipBtn.getAttribute("aria-label")) || "", wantMode === "checkers" ? /to chess/i : /to checkers/i);
+        const afterFen = stateToFen(flipMsg.value.chess);
+        ctx.assert.equal(afterFen, beforeFen);
         ctx.assertOracle("ORA-BACKROOM-PROPS", {
           flipTablePressed: true,
-          flipped: flipMsg.value.flipped !== beforeState.flipped,
+          flipped: flipMsg.value.mode !== beforeMode,
           chessFenBefore: beforeFen,
           chessFenAfter: afterFen,
         });
@@ -1712,12 +1827,12 @@ defineSuperCase(
         await waitHint(page, "X · Chess", 6000);
         await page.keyboard.press("KeyX");
         await page.locator("#panel[open]").waitFor({ state: "visible" });
-        const persistedFirst = await page.locator(".br-board [data-coord]").first().getAttribute("data-coord");
-        ctx.assert.equal(persistedFirst, firstAfter);
+        const persistedPressed = await page.locator("[data-flip]").getAttribute("aria-pressed");
+        ctx.assert.equal(persistedPressed, String(wantMode === "checkers"));
         ctx.assertOracle("ORA-WORLD-AUTH", {
           reconnected: true,
-          restoredState: { firstSquare: persistedFirst },
-          expectedState: { firstSquare: firstAfter },
+          restoredState: { mode: persistedPressed === "true" ? "checkers" : "chess" },
+          expectedState: { mode: wantMode },
         });
       });
     } finally {
@@ -1733,7 +1848,7 @@ defineSuperCase(
     tier: 1,
     milestone: "m4",
     oracle: ["ORA-WORLD-AUTH"],
-    title: "Playwright Chess New game uses 2-step confirmation and keeps flipped orientation",
+    title: "Playwright active chess-mode New game uses 2-step confirmation and restores CHESS_START_FEN",
   },
   async (ctx) => {
     const target = await getTarget();
@@ -1741,24 +1856,31 @@ defineSuperCase(
     const peerActor = await getActor(target, "chess-ws-2");
     const peer = await joinWorld(target, peerActor, { name: "C2" });
     try {
-      const flippedBefore = peer.welcome.state.chess.value.flipped;
+      const beforeRaw = peer.welcome.state.chess.value;
+      const beforeMode = beforeRaw.mode ?? "chess";
       await withActorContext(target, uiActor, async (page) => {
         await waitOnline(page);
         await waitHint(page, "X · Chess", 6000);
         await page.keyboard.press("KeyX");
         await page.locator("#panel[open]").waitFor({ state: "visible" });
+        // Ensure Chess mode is active before confirming Chess board reset (#28268).
+        if (beforeMode === "checkers") {
+          await page.locator("[data-flip]").click();
+          const flippedBack = await peer.ws.nextJson((m) => m.type === "edit" && m.key === "chess", 6000);
+          ctx.assert.equal(flippedBack.value.mode, "chess");
+        }
         const resetBtn = page.locator("[data-reset]");
         ctx.assert.equal(await resetBtn.textContent(), "New game");
         await resetBtn.click();
         ctx.assert.equal(await resetBtn.textContent(), "Reset board?");
         await resetBtn.click();
         const resetMsg = await peer.ws.nextJson((m) => m.type === "edit" && m.key === "chess", 6000);
-        ctx.assert.equal(stateToFen(resetMsg.value), CHESS_START_FEN);
-        ctx.assert.equal(resetMsg.value.flipped, flippedBefore);
+        ctx.assert.equal(resetMsg.value.mode, "chess");
+        ctx.assert.equal(stateToFen(resetMsg.value.chess), CHESS_START_FEN);
         ctx.assertOracle("ORA-WORLD-AUTH", {
           clientStates: [
-            { fen: stateToFen(resetMsg.value), flipped: resetMsg.value.flipped },
-            { fen: CHESS_START_FEN, flipped: flippedBefore },
+            { fen: stateToFen(resetMsg.value.chess), mode: resetMsg.value.mode },
+            { fen: CHESS_START_FEN, mode: "chess" },
           ],
         });
       });
@@ -1785,7 +1907,7 @@ defineSuperCase(
     const target = await getTarget();
     const { actor: a1 } = await walkFreshActorTo(target, "fridge-ws-1", [
       ...WAYPOINTS_ARCADE_TO_POOL,
-      { x: 700, y: 1540 },
+      { x: 446, y: 1710 },
     ]);
     const a2 = await getActor(target, "pool-ws-2");
     const s1 = await joinWorld(target, a1, { name: "F1" });
@@ -1843,7 +1965,7 @@ defineSuperCase(
     const target = await getTarget();
     const { actor: uiActor } = await walkFreshActorTo(target, "fridge-ui", [
       ...WAYPOINTS_ARCADE_TO_POOL,
-      { x: 700, y: 1540 },
+      { x: 446, y: 1710 },
     ]);
     await withActorContext(target, uiActor, async (page) => {
       await waitOnline(page);
@@ -1912,7 +2034,8 @@ defineSuperCase(
     const target = await getTarget();
     const { actor: uiActor } = await walkFreshActorTo(target, "crt-ui", [
       ...WAYPOINTS_ARCADE_TO_POOL,
-      { x: 645, y: 1180 },
+      { x: 440, y: 1000 },
+      { x: 645, y: 1000 },
       { x: 645, y: 880 },
     ]);
     await withActorContext(target, uiActor, async (page) => {
