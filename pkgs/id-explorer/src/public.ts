@@ -437,6 +437,18 @@ export default {
       // Decide the namespace on the server before any synchronous game reads.
       // Skip static, redirected, public graph, peer and explicitly local pages.
       const noOverride = !hasOverride(url.searchParams);
+      // Only trim the surrounding launcher in the dedicated arcade view.
+      // Keep saves, socket policies, league scoring and identity unchanged.
+      const cabinet =
+        noOverride &&
+        url.searchParams.get("cabinet") === "1" &&
+        /^\/try\/(?:player|live|reach|haven|realms|flight|tables|crew|signal)\/(?:index\.html)?$/.test(url.pathname);
+      if (cabinet)
+        rewrite.on("body", {
+          element(el) {
+            el.setAttribute("data-cabinet", "1");
+          },
+        });
       const saves =
         noOverride &&
         /^\/try\/(?:(?:store|sprites|player|flight|tables|crew|signal|live|reach|haven|realms)\/(?:index\.html)?|realms\/(?:hollow|expedition)(?:\.html)?|index\.html)?$/.test(
@@ -545,7 +557,7 @@ export default {
             );
           },
         });
-      if (room === "player" && url.searchParams.get("app") === "loomdeep" && !hasOverride(url.searchParams))
+      if (!cabinet && room === "player" && url.searchParams.get("app") === "loomdeep" && !hasOverride(url.searchParams))
         rewrite.on("#midway", {
           element(el) {
             el.prepend(
@@ -585,6 +597,7 @@ export default {
         result.headers.set("content-security-policy", policy);
         rewrite.on("head", {
           element(el) {
+            if (cabinet) return;
             el.append('<link rel="stylesheet" href="/try/community/palette.css">', { html: true });
             if (room === "store")
               el.append('<link rel="manifest" href="/try/store/manifest.webmanifest">', { html: true });
@@ -592,7 +605,7 @@ export default {
         });
         rewrite.on("body", {
           element(el) {
-            if (localOnly) return;
+            if (localOnly || cabinet) return;
             el.append('<script type="module" src="/try/community/palette.mjs"></script>', { html: true });
           },
         });
@@ -644,12 +657,12 @@ export default {
       if (room !== "tables" && (discussionHost || room === "store") && !hasOverride(url.searchParams))
         rewrite.on("body", {
           element(el) {
-            if (localOnly) return;
+            if (localOnly || cabinet) return;
             el.setAttribute("data-graph-room", room);
             el.append('<script type="module" src="/try/community/dock.mjs"></script>', { html: true });
           },
         });
-      if (discussionHost && !hasOverride(url.searchParams)) {
+      if (!cabinet && discussionHost && !hasOverride(url.searchParams)) {
         rewrite.on(discussionHost, {
           element(el) {
             el.append(
@@ -664,7 +677,7 @@ export default {
       if (!["store", "live", "pages", "community"].includes(room) && !discussionHost)
         rewrite.on("body", {
           element(el) {
-            if (localOnly) return;
+            if (localOnly || cabinet) return;
             if (room && room !== "player" && /^[a-z0-9_-]+$/.test(room)) el.setAttribute("data-graph-room", room);
             el.append('<script type="module" src="/try/community/panel.mjs"></script>', { html: true });
           },

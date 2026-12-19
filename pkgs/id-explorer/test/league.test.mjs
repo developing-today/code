@@ -193,3 +193,21 @@ test("Pacifism scores partition by wall rule, pace and play mode", async t => {
   await ask(player,{...points(999),snapshot:"private"},cohort(21),400);
   await ask(player,points(999),"game=euchre-table&difficulty=21",400);
 });
+
+test("solo boards isolate titles, enforce one ruleset and preserve the best",async t=>{
+  const ask=local(t), player=actor(42);
+  await ask(player,profile("Pilot"));
+  for (const id of ["asteroids","space-invaders","trio-drop","bricks","yacht"]) {
+    const board="game="+id+"&difficulty=";
+    assert.deepEqual((await ask(null,undefined,board+2)).rows,[]);
+    assert.equal((await ask(player,points(80),board+2)).best,80);
+    assert.equal((await ask(player,points(0),board+2)).best,80);
+    for (const level of [1,3,21]) await ask(player,points(99),board+level,400);
+    await ask(null,points(42),board+2,401);
+    await ask(player,{...points(42),snapshot:"secret"},board+2,400);
+  }
+  await ask(player,points(401),"game=bricks&difficulty=2",400);
+  await ask(player,points(99),"game=bricks&difficulty=2",400);
+  await ask(player,points(376),"game=yacht&difficulty=2",400);
+  await ask(player,points(1000000),"game=trio-drop&difficulty=2",400);
+});

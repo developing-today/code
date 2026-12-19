@@ -11,6 +11,7 @@ import { boardGames, boardHints, createTable } from "./boards.mjs";
 import { boroughTools, renderBorough } from "./borough.mjs";
 import { commandPad, commands, gamepadEdges } from "./commands.mjs";
 import { gallery, modeOf, populatePicker } from "./club/gallery.mjs";
+import { createAppServices, eligibleRun, hasSoloBoard, soloFinished } from "./club/app-services.mjs";
 import { mountScorebook } from "./club/scores.mjs";
 import { clubBoard } from "./club/view.mjs";
 import { identity } from "./club/profile.mjs";
@@ -76,6 +77,13 @@ const surface = $("surface");
 const game = midway.get(id);
 const classic = classics.get(id);
 const playable = game || classic;
+// A cabinet is a presentation choice, separate from the offline edition.
+// Keep normal links, invitations and explicit peer destinations untouched.
+const presentation = new URL(location.href).searchParams;
+const immersive = window.parent !== window && presentation.get("cabinet")==="1" &&
+  presentation.getAll("cabinet").length===1 && !hasOverride(presentation) &&
+  id===queryId && !["irc","phpbb","midway","launchpad"].includes(id);
+if (immersive) document.body.dataset.cabinet="play";
 const motion = playable ? createMotion(id) : null;
 const drawClassic = classic ? atlas(id,input) : null;
 let pair, profile, notebook, notebookNodes, notebookSource, progress, checklistFactory;
@@ -124,6 +132,7 @@ const clocks = new Map();
 const alarms = new Map(), deadlines = new Map(), deferredAlarms = new Set();
 const localCaps = new Set(["players","time.tick","layout.self","time.now","schedule.at","schedule.cancel"]);
 
+const restoredSessions = new WeakSet();
 let runSession = null, runStore = null, runSync = null, replayPanel = null;
 let runAckedSeq = 0, runStartedRemote = false, runSyncPromise = Promise.resolve();
 let suppressAppHook = false, lastOpponentMode, currentWasmBytes = null, currentSeed = 0n;
@@ -216,12 +225,16 @@ function startFreshRunSession({ seed = currentSeed, paused: initPaused = false, 
     appVersion: meta.version,
     buildSha256: currentBuildSha256,
     modeRoot: "player",
+    // A navigation error can select the cached edition even while the
+    // system reports network access. Preserve that origin throughout replay.
+    offline: Boolean(edition),
     seed,
     settings: collectRunSettings(),
     participants: [{ seat: player, playerId: owner }],
     consent,
     guest: app,
   });
+  if (payload?.restoredFromSnapshot) restoredSessions.add(runSession);
   runSession.start({ paused: initPaused, bootstrap: bootstrap?.length ? bootstrap : undefined, payload });
   void persistLocalRun(true);
 }
@@ -738,7 +751,8 @@ function update(fn,timer=false,steering=false,kind="input",interval=0) {
         runSession.setting({ opponent: lastOpponentMode }, { delta: { opponent: lastOpponentMode }, merge: true, seat: player, apply: false });
       }
       const rec = (() => { try { return app.records(); } catch { return null; } })();
-      const outcome = rec?.app_result?.outcome && rec.app_result.outcome !== "in_progress"
+      const outcome = hasSoloBoard(id) ? (soloFinished(id,rec) ? rec.app_result.outcome : null) :
+        rec?.app_result?.outcome && rec.app_result.outcome !== "in_progress"
         ? rec.app_result.outcome
         : (rec?.phase === "lost" || rec?.phase === "won" || rec?.phase === "complete") ? rec.phase : null;
       if (outcome && outcome !== lastRunOutcome) {
@@ -1114,7 +1128,7 @@ function paint(preserve = false, steering = false) {
       if (!steering) syncClocks();
       if (!steering || state.phase==="lost") {
         profile?.finished(state.app_result);
-        if (id==="pacifism" && !pair?.live) scorebook?.sync(state);
+        if (!pair?.live) scorebook?.sync(state);
       }
       return "screen";
     }
@@ -1867,11 +1881,53 @@ function checklistHost() {
   };
 }
 
+function cabinetTools() {
+  const tools=document.createElement("button");
+  tools.type="button";
+  tools.id="cabinet-tools";
+  tools.textContent="Options";
+  tools.setAttribute("aria-expanded","false");
+  tools.setAttribute("aria-controls","controls midway status autosave");
+  const header=$("title").parentElement;
+  header.prepend(tools);
+  $("midway").before(header);
+  if (cabinet) {
+    const mark=document.createElement("span");
+    mark.className="cabinet-offline";
+    mark.textContent="* Offline";
+    mark.title="Temporary game on this device";
+    header.append(mark);
+  }
+  function switchView(open) {
+    if (locked || restoring) return;
+    cancelHold();
+    // Never suspend another player's turn. A local pause must be resumed
+    // deliberately, just like the normal pause key, including in the log.
+    if (open && !pair?.live && !paused && !$("pause").hidden) $("pause").click();
+    document.body.dataset.cabinet=open ? "tools" : "play";
+    tools.setAttribute("aria-expanded",String(open));
+    tools.textContent=open ? "Back to game" : "Options";
+    window.scrollTo(0,0);
+    if (open) tools.focus({preventScroll:true});
+    else {
+      paint(true);
+      surface.focus({preventScroll:true});
+    }
+  }
+  tools.onclick=()=>switchView(document.body.dataset.cabinet==="play");
+  document.addEventListener("keydown",event=>{
+    if (event.key!=="Escape" || event.isComposing || event.defaultPrevented ||
+        document.body.dataset.cabinet!=="tools" || document.querySelector("dialog[open]")) return;
+    event.preventDefault();
+    switchView(false);
+  },true);
+}
+
 async function start() {
   if (id==="garden" && !edition) {
     const main=document.querySelector("main");
     await mountGarden(main);
-    if(!hasOverride(new URL(location.href).searchParams)) identity(main,id);
+    if(!immersive && !hasOverride(new URL(location.href).searchParams)) identity(main,id);
     return;
   }
   if (id==="midway" && !edition) {
@@ -2089,11 +2145,16 @@ async function start() {
     profile=identity($("player-card"),id);
     document.body.dataset.midway = id;
     if (game) watchControllers(surface,id,input);
-    if (game || id==="pacifism" && !replay) {
+    if (game || (id==="pacifism" || hasSoloBoard(id)) && !replay) {
       scorebook=mountScorebook({
-        id, game:game ?? {name:"Pacifism"}, host:$("scorebook"), redraw:()=>{ paint(true); activity?.save(); },
-        online:!edition && document.body.dataset.league==="1" && !hasOverride(new URL(location.href).searchParams),
-        ...(id==="pacifism" ? {storage:()=>globalThis.idSaveStorage ?? manualStorage()} : {}),
+        id, game:game ?? classic ?? {name:"Pacifism"}, host:$("scorebook"), redraw:()=>{ paint(true); activity?.save(); },
+        services:createAppServices({
+          id, hosted:!edition && document.body.dataset.league==="1" && !replay,
+          params:new URL(location.href).searchParams, request:globalThis.fetch.bind(globalThis),
+          active:()=>!locked && !pair?.live && !replayActive,
+        }),
+        eligible:()=>eligibleRun(runSession,restoredSessions.has(runSession)),
+        ...(!game ? {storage:()=>globalThis.idSaveStorage ?? manualStorage()} : {}),
       });
     }
     gameShelf(instantiate);
@@ -2136,7 +2197,7 @@ async function start() {
   // Shared starting links open a fresh isolated run. Never autosave over
   // the player’s normal ongoing game, or resume it instead of these inputs.
   if (!replay && !cabinet) await enableRecovery(instantiate,challenge && /^\d{1,16}$/.test(challenge) ? challenge : null);
-  if(classic && id!=="asteroids" && !paused && parseTickIntervals(app.wants()).length) awaitingStart=paused=true;
+  if((immersive && playable || classic && id!=="asteroids") && !paused && parseTickIntervals(app.wants()).length) awaitingStart=paused=true;
   if ($("graphics")) {
     $("graphics").onclick = ()=>{
       illustrated = !illustrated;
@@ -2176,7 +2237,8 @@ async function start() {
     $("restart").textContent="New run";
     $("restart").onclick=()=>newPacifismRun(arena.newEvent());
   }
-  if (playable && !arena) {
+  if (immersive) cabinetTools();
+  if (!immersive && playable && !arena) {
     const focus = $("focus-game");
     focus.hidden = false;
     focus.onclick = ()=>{
@@ -2258,6 +2320,15 @@ async function start() {
     onAfterClearCache: ({ activityCleared }) => activity?.clearCacheSync?.(activityCleared),
     onReplayModeChange(active) {
       replayActive = active;
+      if (immersive) {
+        // Options hides the surface, while play hides the replay panel.
+        // Give the viewer both and keep live input off the screen.
+        document.body.dataset.cabinet = active ? "replay" :
+          $("cabinet-tools").getAttribute("aria-expanded") === "true" ? "tools" : "play";
+        if (active) $("replay-panel").open = true;
+        window.scrollTo(0, 0);
+        (active ? surface : $("cabinet-tools")).focus({ preventScroll: true });
+      }
       cancelHold();
       syncClocks();
       if (!active && app && !locked && document.body.dataset.state === "ready") {

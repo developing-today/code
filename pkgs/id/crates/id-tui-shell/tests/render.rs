@@ -285,3 +285,32 @@ fn a_live_resize_preserves_the_draft_and_reflows_the_chat_tail() {
         Action::Send(frames::chat("meet at 7", None).unwrap())
     );
 }
+
+#[test]
+fn deleting_a_clipped_grapheme_preserves_the_wire_draft() {
+    let panels = Panels::default();
+    let mut keys = Keys::new("tui-capability");
+    let emoji = "👩\u{200D}💻";
+    for c in "hello".chars().chain(emoji.chars()) {
+        assert_eq!(keys.handle(Key::Char(c)).unwrap(), Action::Redraw);
+    }
+    let mut terminal = draw(8, 10, &panels, &keys.prompt);
+    assert!(shows(terminal.backend().buffer(), emoji));
+
+    terminal.backend_mut().resize(6, 10);
+    let resized = term::key(&Event::Resize(6, 10)).unwrap();
+    assert_eq!(keys.handle(resized).unwrap(), Action::Send(frames::resize(6, 10).unwrap()));
+    terminal.draw(|frame| render::draw(frame, &panels, &keys.prompt)).unwrap();
+    assert!(!shows(terminal.backend().buffer(), "👩"));
+    assert!(!shows(terminal.backend().buffer(), "💻"));
+    assert_eq!(keys.prompt.text, format!("hello{emoji}"));
+
+    assert_eq!(keys.handle(Key::Backspace).unwrap(), Action::Redraw);
+    terminal.draw(|frame| render::draw(frame, &panels, &keys.prompt)).unwrap();
+    let cursor = terminal.get_cursor_position().unwrap();
+    let buffer = terminal.backend().buffer();
+    assert_eq!(cursor, Position::new(4, 8));
+    assert_eq!(buffer.cell(Position::new(3, 8)).unwrap().symbol(), "o");
+    assert_eq!(buffer.cell(cursor).unwrap().symbol(), " ");
+    assert_eq!(keys.handle(Key::Enter).unwrap(), Action::Send(frames::chat("hello", None).unwrap()));
+}

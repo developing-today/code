@@ -9,8 +9,13 @@ import {arcadeRefresh} from './curation.mjs'
 import {encodePortrait,portraitFor} from '../community/portraits.mjs'
 import {decorate} from './events.mjs'
 import {floor,spawn} from './floor.mjs'
-import {movement,near,catalog,gap,createTapWalk} from './play.mjs'
-import {art} from './art.mjs'
+import {watchInsets,cameraFrame} from './camera.mjs'
+import {movement,near,catalog,gap} from './play.mjs'
+import {options,settings,tapTarget} from './controls.mjs'
+import {cabinetURL,cabinetView} from './cabinet.mjs'
+import {clickWalk} from './walk.mjs'
+import {touchControls} from './touch.mjs'
+import {art,seatedActor} from './art.mjs'
 import {warehouse} from './tube.mjs'
 import {atmosphere} from './atmosphere.mjs'
 import {backroom} from './backroom.mjs'
@@ -558,7 +563,9 @@ if (HAS_DOM) {
   const $=id=>document.getElementById(id), canvas=$('world'), ctx=canvas.getContext?.('2d',{alpha:false})
   const dialog=$('panel'), compose=$('compose'), field=compose.querySelector('input')
   const player={...spawn,face:1,emote:'',jump:0,game:'',view:''}
-  const tapWalk=createTapWalk(player)
+  let touch,walker,clearTap
+  const preferences=options()
+  const insets=watchInsets(document)
   const keyOwners=createKeyOwners(), joy={x:0,y:0}, bubbles=speech(), chat=[]
   const chatTiming=createChatTimestamps()
   const pendingSubmitQueue=[], bubbleSpeakers=new Set()
@@ -569,9 +576,8 @@ if (HAS_DOM) {
     'arcadeLineup','music','tune','rally','lineup',
   ]
   const IDLE_POLL_MS=150
-  let submitSeq=0, stickFast=false
-  let exits=[], scope='guest', till=0, notice='', active, emoteUntil=0, hide=false, tapToWalk=false, atmo, tube, travel, session
-  let stickControl=null, runControl=null, actControl=null, jumpControl=null
+  let submitSeq=0
+  let exits=[], scope='guest', till=0, notice='', active, emoteUntil=0, hide=false, atmo, tube, travel, session
   let rafId=0, idleTimer=0, scheduler=null, lastWorkMs=null, lastIdleVisualSig=''
   const motionMedia=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')
   let mediaReduced=Boolean(motionMedia?.matches)
@@ -598,23 +604,22 @@ if (HAS_DOM) {
     scheduler?.markDirty()
     scheduleFrame()
   }
-  function resetStick(){
-    const had=joy.x!==0||joy.y!==0||stickFast
-    joy.x=joy.y=0;stickFast=false
-    const thumb=$('stick')?.firstElementChild
-    if(thumb)thumb.style.transform=''
-    if(had)log('input',{action:'stick',x:0,y:0})
+  function showSettings(){
+    settings(api,preferences,next=>{
+      Object.assign(preferences,next)
+      save('controls',preferences)
+      log('settings',{...preferences})
+      touch.configure(preferences)
+      walker.cancel();wake()
+    })
   }
   function say(text){notice=text;till=performance.now()+2700;wake()}
   function release(){
-    tapWalk.cancel()
+    touch?.release();clearTap?.();walker?.cancel()
     const cleared=keyOwners.clear()
     for(const k of cleared)log('input',{key:k,phase:'up'})
-    resetStick()
-    $('run')?.classList.remove('active')
-    stickControl?.reset();runControl?.reset();actControl?.reset();jumpControl?.reset()
   }
-  function clean(){for(const fn of exits.splice(0))fn();dialog.classList.remove('cabinet-mode');$('content').replaceChildren();release()}
+  function clean(){for(const fn of exits.splice(0))fn();$('content').replaceChildren();release()}
   function close(){clean();dialog.close();canvas.focus({preventScroll:true});wake()}
   function panel(title){
     clean();compose.hidden=true;$('title').textContent=title
@@ -710,24 +715,20 @@ if (HAS_DOM) {
   }
   function launch(game,watch=false){
     if(!game)return
-    tapWalk.cancel()
     log('launch',{game:game.id,phase:watch?'watch':'play'})
-    if(game.id==='lanterns')return lanterns(api,game.mirror)
-    if(game.id==='rally'){rally(api,watch,game.seed);return}
-    const root=panel(game.title+(api.online()?'':' *'))
-    if(!game.launch)return
-    const url=new URL(game.launch,location.origin)
-    if(url.origin!==location.origin||!url.pathname.startsWith('/try/'))return
-    const isCabinet=game.id!=='irc'&&url.pathname==='/try/player/'
-    if(isCabinet){
-      dialog.classList.add('cabinet-mode')
-      url.searchParams.set('embed','cabinet')
+    if(game.id==='lanterns'||game.id==='rally'){
+      if(game.id==='lanterns')lanterns(api,game.mirror)
+      else rally(api,watch,game.seed)
+      cabinetView(api,dialog,null,preferences)
+      return
     }
+    const root=panel(game.title+(api.online()?'':' *'))
+    const url=game.launch&&cabinetURL(game,location.origin)
+    if(!url){add(root,'p','This machine is unavailable.');return}
     player.game=game.id;api.pose()
-    const frameEl=add(root,'iframe','')
-    frameEl.title=game.title;frameEl.allow='fullscreen; gamepad';frameEl.src=url.href
-    frameEl.onload=()=>{if(dialog.open)frameEl.focus()}
-    if(!isCabinet)link(root,'Open full page ↗',url.href)
+    const frame=add(root,'iframe','')
+    frame.title=game.title;frame.allow='fullscreen; gamepad';frame.src=url.href
+    if(game.id!=='irc')cabinetView(api,dialog,frame,preferences)
     api.onClose(()=>{log('end',{game:game.id});player.game='';player.view='';api.pose()})
   }
   function readRoom(){openRoomText(api,()=>({nearby,active,seated:!!travel.seat(),riding:tube.riding()}))}
@@ -742,7 +743,7 @@ if (HAS_DOM) {
     add(root,'p','Walk with the pad or WASD. X interacts. Shift runs. Space jumps. Enter chats. R reads the room. Tap a nearby object to use it.')
     button(root,atmo.muted()?'Sound on':'Mute',()=>{atmo.mute();log('settings',{key:'audio',value:!atmo.muted()});menu()})
     button(root,'Sound & light',()=>atmo.settings())
-    button(root,'Tap to walk: '+(tapToWalk?'On':'Off'),()=>{tapToWalk=!tapToWalk;if(!tapToWalk)tapWalk.cancel();save('tapWalk',tapToWalk);log('settings',{key:'tapWalk',value:tapToWalk});menu()})
+    button(root,'Settings',showSettings)
     button(root,'Route journal',()=>session.show())
     button(root,'Change name',()=>{
       const rootPanel=panel('Public display name')
@@ -803,17 +804,18 @@ if (HAS_DOM) {
     button(root,'Shuffle',shuffle)
     if(table.booth)button(root,'Dress booth',()=>decorate(api,table,hotel))
   }
-  function interact(o=active){
+  function interact(o=active,direct=false){
+    walker?.cancel()
     if(dialog.open||!compose.hidden||tube.riding())return
     wake()
     log('input',{action:'interact',key:o?.kind})
-    if(atmo.kick(player.jump>0))return
-    if(travel.seat()){travel.stand();return}
+    if(!direct&&atmo.kick(player.jump>0))return
+    if(travel.seat()){travel.stand();api.pose();return}
     if(!o){say('Move a little closer');return}
     if(o.station&&tube.act(o))return
     api.sound('click')
     const kind=o.activity||o.kind
-    if(o.kind==='chair'){travel.sit(o);emoteUntil=0}
+    if(o.kind==='chair'){travel.sit(o);emoteUntil=0;api.pose()}
     if(['crt','fridge','pool','chess'].includes(kind))return backroom(kind,api)
     if(atmo.act(o))return
     switch(kind){
@@ -843,6 +845,7 @@ if (HAS_DOM) {
   function startInput(){
     function talk(){if(!dialog.open){release();compose.hidden=false;field.focus();wake()}}
     function dismiss(){compose.hidden=true;field.value='';canvas.focus();wake()}
+    $('settings').onclick=showSettings
     $('talk').onclick=talk;$('menu').onclick=menu;$('cancel').onclick=dismiss
     compose.onsubmit=e=>{
       e.preventDefault()
@@ -860,8 +863,8 @@ if (HAS_DOM) {
         if(idx>=0)pendingSubmitQueue.splice(idx,1)
       }
     }
-    const fast=()=>keyOwners.has('shift')||stickFast
-    const jump=()=>{travel.jump(fast());log('input',{action:'jump'});wake()}
+    const fast=()=>keyOwners.has('shift')||touch?.running()===true
+    const jump=()=>{walker.cancel();travel.jump(fast());log('input',{action:'jump'});wake()}
     addEventListener('keydown',e=>{
       if(dialog.open)return
       if(!compose.hidden){if(e.key==='Escape')dismiss();return}
@@ -885,9 +888,6 @@ if (HAS_DOM) {
     addEventListener('keyup',e=>{
       const released=keyOwners.release(e)
       if(released){
-        if(released.action==='shift'&&!keyOwners.has('shift')&&!runControl?.isActive?.()){
-          $('run')?.classList.remove('active')
-        }
         log('input',{key:released.action,phase:'up'})
         wake()
       }
@@ -908,37 +908,10 @@ if (HAS_DOM) {
       scheduler?.setReducedMotion(lastReduced)
       wake()
     })
-    const actEl=$('act'), jumpEl=$('jump')
-    actControl=bindPointerControl(actEl,{onStart:()=>interact()})
-    actEl.onclick=e=>{if(e.detail>0&&actControl.consumeHandled())return;interact()}
-    jumpControl=bindPointerControl(jumpEl,{onStart:()=>{if(!tube.riding())jump()}})
-    jumpEl.onclick=e=>{if(e.detail>0&&jumpControl.consumeHandled())return;if(!tube.riding())jump()}
-    runControl=bindPointerControl($('run'),{
-      onStart:(_e,pid)=>{keyOwners.pressSource(`ptr:${pid}:run`,'shift');log('input',{key:'shift',phase:'down'});$('run').classList.add('active');wake()},
-      onEnd:(_e,pid)=>{
-        const released=keyOwners.releaseSource(`ptr:${pid}:run`)
-        if(released&&!keyOwners.has('shift')){
-          log('input',{key:'shift',phase:'up'})
-          $('run').classList.remove('active')
-        }
-        wake()
-      },
-    })
-    const stick=$('stick')
-    function applyStick(e){
-      const r=stick.getBoundingClientRect()
-      const dx=e.clientX-r.x-r.width/2, dy=e.clientY-r.y-r.height/2
-      const out=computeStick(dx,dy)
-      if(!out.active){resetStick();wake();return}
-      joy.x=out.x;joy.y=out.y;stickFast=out.fast
-      stick.firstElementChild.style.transform='translate('+joy.x*32+'px,'+joy.y*32+'px)'
-      log('input',{action:'stick',x:joy.x,y:joy.y})
+    const enabled=()=>!dialog.open&&compose.hidden&&!api.validating()
+    touch=touchControls({joy,log:(...args)=>{log(...args);wake()},jump,act:()=>interact(),enabled,settings:preferences})
+    clearTap=tapTarget(canvas,()=>enabled()&&!tube.riding(),e=>{
       wake()
-    }
-    stickControl=bindPointerControl(stick,{onStart:applyStick,onMove:applyStick,onEnd:()=>{resetStick();wake()}})
-    canvas.onpointerdown=e=>{
-      if(e?.pointerType==='mouse'&&e.button!==undefined&&e.button!==0)return
-      if(dialog.open||!compose.hidden||tube.riding())return
       const r=canvas.getBoundingClientRect()
       const pos=screenToWorld(e.clientX,e.clientY,cam,zoom,{
         rectLeft:r.left,rectTop:r.top,rectWidth:r.width,rectHeight:r.height,
@@ -948,15 +921,10 @@ if (HAS_DOM) {
         viewportWidth:innerWidth,viewportHeight:innerHeight,
       })
       if(!pos)return
+      if(preferences.tapWalk&&player.emote!=='fall')return walker.go(pos)
       const o=near(pos,nearby.filter(o=>gap(player,o)<88))
-      if(o&&gap(pos,o)<48){tapWalk.cancel();interact(o);return}
-      if(tapToWalk&&!api.validating()&&player.emote!=='fall'){
-        const visibleObjs=gatherNearby(pos,tube.objects(pos.x,pos.y),hotel.objects)
-        const tappedObj=near(pos,visibleObjs)
-        const hit=tappedObj&&gap(pos,tappedObj)<48?tappedObj:null
-        if(tapWalk.set(hit?{x:hit.x,y:hit.y}:pos,hit,hit?obj=>interact(obj):null))wake()
-      }
-    }
+      if(o&&gap(pos,o)<48)interact(o)
+    })
     return ()=>({x:joy.x+Number(keyOwners.has('d'))-Number(keyOwners.has('a')),y:joy.y+Number(keyOwners.has('s'))-Number(keyOwners.has('w')),fast:fast()})
   }
 
@@ -964,23 +932,6 @@ if (HAS_DOM) {
   let cam={...spawn},zoom=1,nearby=[],previous=0,lastPose=0,lastSample='',lastRoom='',directions,hotel,sprites
   const placed=[],wraps=new Map()
   let labelView,marks,chrome
-  function domInsets(){
-    const hudRect=$('hud')?.getBoundingClientRect?.()
-    const hintEl=$('hint')
-    const hintStyle=hintEl&&globalThis.getComputedStyle?getComputedStyle(hintEl):null
-    const hintRect=hintEl&&hintEl.textContent&&hintStyle?.display!=='none'?hintEl.getBoundingClientRect?.():null
-    const hintAnchor=hintStyle?.getPropertyValue?.('--hint-anchor')
-    const motionEl=$('motion-note')
-    const motionRect=motionEl&&!motionEl.hidden&&motionEl.textContent?motionEl.getBoundingClientRect?.():null
-    const footEl=document.querySelector('footer')
-    const footStyle=footEl&&globalThis.getComputedStyle?getComputedStyle(footEl):null
-    const footRect=footEl&&footStyle?.display!=='none'?footEl.getBoundingClientRect?.():null
-    const keysEl=$('keys')
-    const keysStyle=keysEl&&globalThis.getComputedStyle?getComputedStyle(keysEl):null
-    const keysRect=keysEl&&keysStyle?.display!=='none'?keysEl.getBoundingClientRect?.():null
-    const motionStyle=motionEl&&globalThis.getComputedStyle?getComputedStyle(motionEl):null
-    return computeDomInsets({hudRect,hintRect,hintAnchor,motionRect,motionStyle,footRect,keysRect,viewportH:innerHeight})
-  }
   function visualSignature(now){
     const online=api.online()
     let skySig=''
@@ -1003,7 +954,7 @@ if (HAS_DOM) {
     for(const p of api.people()){
       parts.push(
         p.id,Math.round(p.x),Math.round(p.y),Math.round(p.jump||0),
-        p.emote||'',p.game||'',p.ride?1:0,resolveSyncState(p,online),
+        p.emote||'',p.seat?.x??'',p.seat?.y??'',p.game||'',p.ride?1:0,resolveSyncState(p,online),
         p.face??'',p.name??'',p.color??'',p.scaleClass??'',Math.round((p.drunk||0)*100),p.avatar??'',p.hue??'',p.palette??'',
       )
     }
@@ -1056,34 +1007,30 @@ if (HAS_DOM) {
     const dpr=Math.min(2,devicePixelRatio||1)
     if(canvas.width!==Math.round(W*dpr)||canvas.height!==Math.round(H*dpr)){canvas.width=Math.round(W*dpr);canvas.height=Math.round(H*dpr)}
     const reduced=isReduced()
-    const bounds=player.y<220?null:hotel.bounds(player.x,player.y)
-    const nextCam=computeCamera({player,cam,viewportW:W,viewportH:H,bounds,riding:tube.riding(),reducedMotion:reduced,dt})
-    if(!nextCam.valid)return
-    zoom=nextCam.zoom
-    const w=nextCam.w,h=nextCam.h
-    cam.x=nextCam.x;cam.y=nextCam.y
-    const x=cam.x,y=cam.y
-    const scale=dpr*zoom
-    ctx.setTransform(scale,0,0,scale,Math.round((w/2-x)*scale),Math.round((h/2-y)*scale))
+    cam=cameraFrame(cam,player,hotel,{W,H,dpr,dt,riding:tube.riding(),reduced,
+      zoom:preferences.cameraZoom,focus:travel.seat(),insets:insets(W,H)})
+    zoom=cam.zoom
+    const {x,y,w,h,scale,dx,dy}=cam
+    ctx.setTransform(scale,0,0,scale,dx,dy)
     ctx.imageSmoothingEnabled=false;ctx.fillStyle='#130e22';ctx.fillRect(x-w/2-2,y-h/2-2,w+4,h+4)
     const scene=[ctx,x,y,w,h]
     if(y+h/2>=220)hotel.draw(...scene)
     if(y-h/2<=220&&x+w/2> -544)tube.draw(...scene)
     const visible=o=>Math.abs(x-o.x)<w/2+(o.w||0)/2+110&&Math.abs(y-o.y)<h/2+(o.h||0)/2+160
-    const actors=[...(!api.online()&&hide?[]:api.people().filter(visible)),player]
+    const actors=[...(!api.online()&&hide?[]:api.people().filter(visible)),player].map(o=>seatedActor(o,hotel.objects))
     const drawables=y+h/2>=180?hotel.objects.filter(visible):[]
     // Always draw atmo.draw() so loose soccer balls north of y=220 render in the Warehouse (#27723).
     // Skylights, weather, and indoor light stay strictly behind y>=220 in atmo.effects().
     atmo.draw(...scene)
+    walker.draw(ctx)
     for(const o of [...drawables,...actors].sort((a,b)=>a.y-b.y)){
       if(o.kind){hotel.paint(ctx,o);continue}
-      if(o===player&&tube.riding())continue
-      const syncState=o===player?'live':resolveSyncState(o,api.online())
+      if(o.id===player.id&&tube.riding())continue
+      const syncState=o.id===player.id?'live':resolveSyncState(o,api.online())
       ctx.save()
       if(syncState!=='live')applyGrayscale(ctx)
-      if(o!==player&&o.ride){tube.drawRemote(ctx,o,sprites.avatar);ctx.restore();continue}
-      const chair=o===player&&travel.seat()
-      sprites.avatar(ctx,chair?{...o,x:chair.x,y:chair.y,syncState}:{...o,syncState});ctx.restore()
+      if(o.id!==player.id&&o.ride){tube.drawRemote(ctx,o,sprites.avatar);ctx.restore();continue}
+      sprites.avatar(ctx,{...o,syncState});ctx.restore()
     }
     const shroudAlpha=backroomShroudAlpha({playerX:player.x,playerY:player.y,camX:x,viewW:w,reducedMotion:reduced})
     if(shroudAlpha>0&&x+w/2>-62&&x-w/2<830&&y+h/2>230&&y-h/2<1830){
@@ -1096,16 +1043,16 @@ if (HAS_DOM) {
     if(tube.riding())tube.drawRide(ctx,(c,px,py)=>sprites.avatar(c,{...player,x:px,y:py}))
     if(y+h/2>=220)atmo.effects(...scene)
     placed.length=0
-    labelView=computeLabelView(x,y,w,h,zoom,domInsets())
+    labelView=cam.labels
     const time=performance.now(),visibleActors=[]
     for(const p of actors.reverse()){
-      if((p===player&&tube.riding())||p.ride)continue
+      if((p.id===player.id&&tube.riding())||p.ride)continue
       if(Math.abs(p.x-x)>w/2+14)continue
-      if(p!==player&&isBackroomShrouded(p,shroudAlpha))continue
-      const syncState=p===player?'live':resolveSyncState(p,api.online())
+      if(p.id!==player.id&&isBackroomShrouded(p,shroudAlpha))continue
+      const syncState=p.id===player.id?'live':resolveSyncState(p,api.online())
       const baseLabel=api.contacts.label(p,true)
       const label=syncState==='offline-authored*'?baseLabel+' *':syncState==='stale'?baseLabel+' · stale':baseLabel
-      tag(p,label,66,false)
+      tag(p,label,p.emote==='sit'?58:66,false)
       visibleActors.push(p)
     }
     // Give every visible speaker a turn before placing older bubbles.
@@ -1141,21 +1088,14 @@ if (HAS_DOM) {
       const box=placeLabel(p.x,p.y-(p.jump||0)-81,trophy?112:30,trophy?45:40,labelView,placed)
       if(!box)continue
       ctx.save()
-      const frozen=p!==player&&resolveSyncState(p,api.online())!=='live'
+      const frozen=p.id!==player.id&&resolveSyncState(p,api.online())!=='live'
       if(frozen)applyGrayscale(ctx)
       marks.drawMark(ctx,p,box,time,reduced||frozen)
       ctx.restore()
     }
-    const dest=tapWalk.target()
-    if(dest){
-      const pulse=reduced?11:11+Math.sin(time/140)*3
-      ctx.save()
-      ctx.strokeStyle='#7bf6d1'
-      ctx.lineWidth=2
-      ctx.beginPath();ctx.ellipse(dest.x,dest.y,pulse,pulse*.55,0,0,Math.PI*2);ctx.stroke()
-      ctx.restore()
-    }
     canvas.dataset.x=Math.round(player.x);canvas.dataset.y=Math.round(player.y)
+    const mode=tube.riding()?'riding':travel.seat()?'seated':walker.active()?'walking':player.jump?'jumping':player.moving?'moving':'idle'
+    if(canvas.dataset.motion!==mode)canvas.dataset.motion=mode
   }
   let lastReduced=mediaReduced
   function frame(t){
@@ -1170,26 +1110,26 @@ if (HAS_DOM) {
     const input=directions()
     atmo.step(dt);player.drunk=atmo.drunk()
     const p=player
-    nearby=gatherNearby(p,tube.objects(p.x,p.y),hotel.objects)
+    nearby=gatherNearby(p,p.y<310?tube.objects(p.x,p.y):[],hotel.objects)
     const canMove=!api.validating()&&!dialog.open&&compose.hidden&&!tube.riding()&&p.emote!=='fall'
-    if(!canMove)tapWalk.cancel()
-    const effectiveInput=canMove?tapWalk.steer(dt,input):input
-    if(!tube.step(dt,effectiveInput)&&!api.validating()&&!dialog.open&&compose.hidden){
+    if(!canMove)walker.cancel()
+    const effectiveInput=canMove?walker.steer(dt,input):input
+    if(!tube.step(dt,effectiveInput)&&!tube.riding()&&!api.validating()&&!dialog.open&&compose.hidden){
       travel.step(dt,effectiveInput,nearby)
-      if(canMove)tapWalk.afterStep(dt,p.moving)
-    }
-    else p.moving=false
+    }else p.moving=false
     if(p.emote==='fall'||p.emote==='sit')emoteUntil=0
     else if((emoteUntil&&now>=emoteUntil)||interrupt(p.emote,p.moving,p.jump>0)||tube.riding()){
       p.emote='';emoteUntil=0
     }
     active=near(p,nearby)
+    const kick=atmo.canKick()
+    touch.context(active,!!travel.seat(),tube.riding(),kick)
     if(now-lastPose>=150||now<lastPose){
       api.contacts.poll()
       refreshArcade()
       api.pose();lastPose=now
       session.capture(now,p,api.people(),api.online())
-      const pose={x:Math.round(p.x),y:Math.round(p.y),jump:Math.round(p.jump),emote:p.emote,game:p.game}
+      const pose={x:Math.round(p.x),y:Math.round(p.y),jump:Math.round(p.jump),emote:p.emote,game:p.game,seat:p.seat}
       const s=JSON.stringify(pose)
       if(s!==lastSample){log('pose',pose);lastSample=s}
       const zone=api.room(p.x,p.y)
@@ -1198,7 +1138,7 @@ if (HAS_DOM) {
       $('status').textContent=api.validating()?'Checking route…':api.online()?'● Online · '+(api.people().length+1):'○ Offline *'
     }
     if(till&&now>=till){notice='';till=0}
-    const hint=now<till?notice:tube.riding()?'':travel.seat()?'X · Stand':active?'X · '+active.label:''
+    const hint=now<till?notice:tube.riding()?'':kick?'X · Kick':travel.seat()?'X · Stand':active?'X · '+active.label:''
     if(hint!==$('hint').textContent)$('hint').textContent=hint
     const motionEl=$('motion-note')
     if(motionEl){
@@ -1206,7 +1146,7 @@ if (HAS_DOM) {
       motionEl.textContent=motionText
       motionEl.hidden=!motionText
     }
-    const movingInput=Boolean(effectiveInput.x||effectiveInput.y||tapWalk.target()||p.moving||p.jump>0||tube.riding())
+    const movingInput=Boolean(effectiveInput.x||effectiveInput.y||walker.active()||p.moving||p.jump>0||tube.riding())
     const activeAnim=Boolean((emoteUntil&&now<emoteUntil)||p.emote==='fall'||p.drunk>0||(!curReduced))
     const sig=curReduced?visualSignature(now):''
     if(curReduced&&sig!==lastIdleVisualSig)scheduler?.markDirty()
@@ -1237,7 +1177,6 @@ if (HAS_DOM) {
     const n=parseInt(id.slice(-6),16)||101
     Object.assign(player,{id,name:local('name',store?.actor?.alias||defaultAlias(n)),color:local('color',colors[n%colors.length]),avatar:store?.actor?.avatar||encodePortrait(portraitFor(id)),hue:n%360})
     hide=local('hide',false)
-    tapToWalk=local('tapWalk',false)
     Object.assign(api,connect(api,destination))
     api.contacts=contacts(api,()=>{$('spoken').textContent=''})
     addEventListener('storage',api.contacts.storage)
@@ -1266,12 +1205,15 @@ if (HAS_DOM) {
     hotel=floor(api);api.objects=hotel.objects;api.room=hotel.room
     for(const o of hotel.objects)if(api.skin.labels[o.kind])o.label=api.skin.labels[o.kind]
     tube=warehouse(api);atmo=atmosphere(api);travel=movement(player,api)
+    api.stand=travel.stand
+    Object.assign(preferences,options(local('controls',{tapWalk:local('tapWalk',false)})))
+    walker=clickWalk(api,tube,o=>{travel.stand();interact(o,true)})
     cam={x:player.x,y:player.y}
     refreshArcade=arcadeRefresh(api,available.filter(o=>o.featured===true).map(o=>o.id))
     refreshArcade()
     directions=startInput()
     scheduler=createFrameScheduler({prefersReducedMotion:isReduced()})
-    log('start',{game:'super'});log('settings',{sound:!atmo.muted()})
+    log('start',{game:'super'});log('settings',{sound:!atmo.muted(),...preferences})
     say((api.rooms.current()?.name||'Public room')+' · Chat and movement are recorded')
     rafId=requestAnimationFrame(t=>{
       if(roomClosed)return
