@@ -110,7 +110,8 @@ export function trajectory(start, objects) {
     const previous=b.x
     const stepDist=Math.hypot(b.vx*tick,b.vy*tick)
     // MAX_BALL_SPEED=800 at tick=1/120 yields <=6.67px/step (<7.5), keeping substeps=1
-    // for bit-for-bit parity with world.mjs:191 while staying bounded for direct callers.
+    // (collide() before drag differs by at most 1 ULP ~2.8e-14 vs aaac1bfa on bounce frames;
+    // world.mjs:197 shares this exact trajectory() implementation).
     const substeps=Number.isFinite(stepDist)?Math.min(MAX_SUBSTEPS,Math.max(1,Math.ceil(stepDist/7.5))):1
     const subDt=tick/substeps
     for(let s=0;s<substeps;s++) {
@@ -200,6 +201,7 @@ export function createBarrierCache(objects=[], cellSize=BARRIER_CELL) {
   let stateVersion = 0
   let lastLen = 0
   let lastItems = []
+  let allKinds = []
   let snapX = [], snapY = [], snapW = [], snapH = [], snapSolid = [], snapKind = []
   let grid = new Map()
   let all = []
@@ -212,6 +214,7 @@ export function createBarrierCache(objects=[], cellSize=BARRIER_CELL) {
     const safe = Array.isArray(list) ? list : []
     lastLen = safe.length
     lastItems = safe.slice()
+    allKinds = safe.map(o => o?.kind)
     all = safe.filter(o => o && isBarrierKind(o.kind))
     solids = []
     oversized = []
@@ -261,7 +264,7 @@ export function createBarrierCache(objects=[], cellSize=BARRIER_CELL) {
     const safe = Array.isArray(target) ? target : []
     if (safe.length !== lastLen) return true
     for (let i = 0; i < lastLen; i++) {
-      if (safe[i] !== lastItems[i]) return true
+      if (safe[i] !== lastItems[i] || safe[i]?.kind !== allKinds[i]) return true
     }
     for (let i = 0; i < all.length; i++) {
       const o = all[i]
@@ -372,20 +375,23 @@ export function soundField(listener,sources,barriers,gain=()=>1) {
   const internal=barriers&&barrierInternals.get(barriers)
   if(internal)internal.sync()
   let power=0
+  const gains=new Map()
   for(const source of sources){
     const direct=internal
       ? audibleWithList(listener,source,internal.lookup(listener,source,false))
       : audible(listener,source,barriers)
     if(direct<.006)continue
     const rawG=gain(source)
-    const g=Number.isFinite(rawG)?rawG:0
+    const g=Number.isFinite(rawG)?Math.max(0,Math.min(1e6,rawG)):0
+    gains.set(source,g)
     power+=(direct*g)**2
     audibleSources.set(source,direct)
   }
+  if(!Number.isFinite(power))power=0
   for(const [source,direct] of audibleSources){
-    const rawG=gain(source)
-    const g=Number.isFinite(rawG)?rawG:0
-    const others=Math.max(0,power-(direct*g)**2)
+    const g=gains.get(source)??0
+    const weighted=(direct*g)**2
+    const others=Number.isFinite(weighted)?Math.max(0,power-weighted):0
     audibleSources.set(source,direct/Math.sqrt(1+others*(1.7-direct)))
   }
   return audibleSources
@@ -1144,8 +1150,32 @@ export function atmosphere(api) {
       mute.textContent=a.muted()?'Sound on':'Mute'
     })
   }
+  function ballSignature(){
+    let moving=false
+    const parts=[]
+    for(const ball of balls){
+      const b=ball.b
+      const x=Math.round(b.x*2)/2
+      const y=Math.round(b.y*2)/2
+      const z=Math.round(b.z*2)/2
+      const inFlight=Boolean(ball.path&&(Math.abs(b.vx)>0||Math.abs(b.vy)>0||Math.abs(b.vz)>0||b.z>0))
+      if(inFlight)moving=true
+      parts.push(x+','+y+','+z+','+(ball.goalTime>=0&&ball.goalTime<.85?1:0))
+    }
+    return (moving?1:0)+':'+parts.join(';')
+  }
+  function skySummary(){
+    return {
+      night:weather.night,
+      storm:weather.storm,
+      rain:Math.round(weather.rain*100)/100,
+      cloud:Math.round(weather.cloud*100)/100,
+      light:Math.round(weather.light*100)/100,
+      sun:Math.round(weather.sun*100)/100,
+    }
+  }
   return {
-    settings,stage:()=>stage,night:()=>weather.night,sound:a.sound,step,draw,effects,act,kick,drunk,
+    settings,stage:()=>stage,night:()=>weather.night,weather:skySummary,ballSignature,sound:a.sound,step,draw,effects,act,kick,drunk,
     mute:a.mute,muted:a.muted,
     reducedMotionIndicator:()=>reducedMotionIndicator(drunk(),a.gentle()),
     setClockOffset,clockOffset:()=>clockOffsetMs,

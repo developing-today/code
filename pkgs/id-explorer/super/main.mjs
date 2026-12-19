@@ -225,7 +225,7 @@ export function bindPointerControl(el, { onStart, onMove, onEnd } = {}) {
     if (activePointer === null || pid !== activePointer) return
     activePointer = null
     unbindFallback()
-    const outside = Boolean(e?.target && el && e.target !== el && typeof el.contains === 'function' && !el.contains(e.target))
+    const outside = Boolean(e?.target && el && e.target !== el && (typeof el.contains !== 'function' || !el.contains(e.target)))
     if (cancelled || outside) pointerHandled = false
     try {
       if (el?.hasPointerCapture?.(pid)) el.releasePointerCapture?.(pid)
@@ -241,6 +241,7 @@ export function bindPointerControl(el, { onStart, onMove, onEnd } = {}) {
   }
   return {
     isHandled: () => pointerHandled,
+    isActive: () => activePointer !== null,
     consumeHandled: () => { const v = pointerHandled; pointerHandled = false; return v },
     activePointer: () => activePointer,
     reset() { activePointer = null; pointerHandled = false; unbindFallback() },
@@ -248,9 +249,9 @@ export function bindPointerControl(el, { onStart, onMove, onEnd } = {}) {
 }
 
 export function createFrameScheduler(opts = {}) {
-  const simHz = opts.simHz ?? 60
-  const drawHz = opts.drawHz ?? 60
-  const fallbackDrawHz = opts.fallbackDrawHz ?? 30
+  const simHz = Number.isFinite(opts.simHz) && opts.simHz > 0 ? opts.simHz : 60
+  const drawHz = Number.isFinite(opts.drawHz) && opts.drawHz > 0 ? opts.drawHz : 60
+  const fallbackDrawHz = Number.isFinite(opts.fallbackDrawHz) && opts.fallbackDrawHz > 0 ? opts.fallbackDrawHz : Math.min(30, drawHz)
   const slowFrameMs = opts.slowFrameMs ?? 18
   const slowStreakThreshold = opts.slowStreakThreshold ?? 3
   const fastRecoverThreshold = opts.fastRecoverThreshold ?? 12
@@ -378,7 +379,7 @@ export function screenToWorld(clientX, clientY, cam, zoom, metrics = {}) {
 }
 
 export function backroomShroudAlpha({ playerX = 0, playerY = 0, camX = 0, viewW = 0, reducedMotion = false, panSpan = 160 } = {}) {
-  if (playerY < 220) return 0
+  if (playerY < 220) return playerX >= BACKROOM_MIN_X && playerX <= 72 ? 0 : 1
   const inBackroom = playerX >= BACKROOM_MIN_X && playerX < BACKROOM_MAX_X && playerY >= 220 && playerY < 1840
   if (!inBackroom) return 1
   if (reducedMotion) return 0
@@ -389,7 +390,7 @@ export function backroomShroudAlpha({ playerX = 0, playerY = 0, camX = 0, viewW 
 }
 
 export function isBackroomShrouded(p, shroudAlpha) {
-  return Boolean(p && shroudAlpha > 0.5 && p.x >= -62 && p.x < 830 && p.y >= 220 && p.y < 1840)
+  return Boolean(p && shroudAlpha > 0.5 && p.x >= -62 && p.x < 830 && p.y >= 230 && p.y < 1830)
 }
 
 export function gatherNearby(p, tubeObjects = [], hotelObjects = []) {
@@ -470,7 +471,7 @@ export function createChatTimestamps(clock = () => performance.now()) {
       const rec = order.length ? entries.get(order[order.length - 1]) : null
       if (!rec) return null
       return {
-        key: rec.key.length > 64 ? rec.key.slice(0, 64) : rec.key,
+        key: rec.key.length > 64 ? Array.from(rec.key).slice(0, 64).join('') : rec.key,
         submitToEchoMs: rec.submitTs != null && rec.echoTs != null ? Number((rec.echoTs - rec.submitTs).toFixed(2)) : null,
         echoToPaintMs: rec.echoTs != null && rec.paintTs != null ? Number((rec.paintTs - rec.echoTs).toFixed(2)) : null,
         submitToPaintMs: rec.submitTs != null && rec.paintTs != null ? Number((rec.paintTs - rec.submitTs).toFixed(2)) : null,
@@ -478,6 +479,46 @@ export function createChatTimestamps(clock = () => performance.now()) {
     },
     flush: () => { entries.clear(); order.length = 0 },
   }
+}
+
+export function prunePendingSubmits(queue, now, ttlMs = 30000) {
+  if (!Array.isArray(queue) || !Number.isFinite(now)) return
+  for (let i = queue.length - 1; i >= 0; i--) {
+    const item = queue[i]
+    if (!item || (Number.isFinite(item.submitTs) && now - item.submitTs > ttlMs)) queue.splice(i, 1)
+  }
+}
+
+export function matchPendingSubmit(queue, text, now, ttlMs = 30000) {
+  if (!Array.isArray(queue) || !queue.length) return null
+  prunePendingSubmits(queue, now, ttlMs)
+  const idx = queue.findIndex(item => item.text === text)
+  if (idx < 0) return null
+  return queue.splice(idx, 1)[0]
+}
+
+export function computeDomInsets({ hudRect, hintRect, motionRect, motionAnchor, motionStyle, footRect, keysRect, viewportH = 0 } = {}) {
+  const vh = Number.isFinite(viewportH) && viewportH > 0 ? viewportH : 0
+  let top = Math.max(hudRect?.bottom ?? 0, hintRect?.bottom ?? 0, 12)
+  let bottom = Math.max(
+    footRect?.height && vh ? vh - footRect.top : 0,
+    keysRect?.height && vh ? vh - keysRect.top : 0,
+    12,
+  )
+  if (motionRect?.height) {
+    const anchor = (motionAnchor ?? motionStyle?.getPropertyValue?.('--motion-anchor') ?? '').trim()
+    if (anchor === 'top') top = Math.max(top, motionRect.bottom)
+    else if (anchor === 'bottom') bottom = Math.max(bottom, vh - motionRect.top)
+    else if (motionRect.bottom <= vh / 2) top = Math.max(top, motionRect.bottom)
+    else bottom = Math.max(bottom, vh - motionRect.top)
+  }
+  return { top, bottom, left: 6, right: 6 }
+}
+
+export function applyGrayscale(c) {
+  try {
+    if (typeof c?.filter === 'string') c.filter = 'grayscale(1)'
+  } catch { /* readonly, throwing getter, or unsupported filter */ }
 }
 
 export const resolveSyncState = (entity, online) => entity?.syncState ?? (online ? 'live' : 'stale')
@@ -504,7 +545,12 @@ if (HAS_DOM) {
   const keyOwners=createKeyOwners(), joy={x:0,y:0}, bubbles=speech(), chat=[]
   const chatTiming=createChatTimestamps()
   const pendingSubmitQueue=[], bubbleSpeakers=new Set()
-  const SHARED_STATE_KEYS=['arcade','den','rails1','gate1w','gate1s','gate1e','rails2','gate2w','gate2s','gate2e','fridge','pool','chess','ball0','ball1','ball2','cards']
+  const SHARED_STATE_KEYS=[
+    'arcade','den','rails1','gate1w','gate1s','gate1e','rails2','gate2w','gate2s','gate2e',
+    'fridge','pool','chess','ball0','ball1','ball2','cards',
+    'festival','booth0','booth1','booth2','booth3','booth4','booth5','booth6','booth7','booth8',
+    'arcadeLineup','music','tune','rally','lineup',
+  ]
   const IDLE_POLL_MS=150
   let submitSeq=0, stickFast=false
   let exits=[], scope='guest', till=0, notice='', active, emoteUntil=0, hide=false, atmo, tube, travel, session
@@ -569,12 +615,10 @@ if (HAS_DOM) {
     const now=performance.now()
     bubbles.push(p.id,text,now)
     bubbleSpeakers.add(p.id)
-    const pendingKey=p.id===player.id&&pendingSubmitQueue.length?pendingSubmitQueue.shift():null
+    const pendingItem=p.id===player.id?matchPendingSubmit(pendingSubmitQueue,text,now):null
+    const pendingKey=pendingItem?.key??null
     const key=seq!=null?'seq:'+seq:(pendingKey??('msg:'+(++submitSeq)))
-    if(pendingKey){
-      const pending=chatTiming.get(pendingKey)
-      if(pending&&key!==pendingKey)chatTiming.markSubmit(key,pending.submitTs)
-    }
+    if(pendingItem&&key!==pendingKey)chatTiming.markSubmit(key,pendingItem.submitTs)
     chatTiming.markEcho(key,now)
     $('spoken').textContent=api.contacts.label(p)+' · '+text
     chat.push({id:p.id,name:p.name,text,seq,proof,timingKey:key});if(chat.length>40)chat.shift()
@@ -778,13 +822,15 @@ if (HAS_DOM) {
       e.preventDefault()
       const text=field.value.trim()
       if(!text)return
+      const submitTs=performance.now()
       const submitKey='local:'+(++submitSeq)
-      pendingSubmitQueue.push(submitKey)
+      prunePendingSubmits(pendingSubmitQueue,submitTs)
+      pendingSubmitQueue.push({key:submitKey,text,submitTs})
       if(pendingSubmitQueue.length>64)pendingSubmitQueue.shift()
-      chatTiming.markSubmit(submitKey,performance.now())
+      chatTiming.markSubmit(submitKey,submitTs)
       if(api.chat(text)){log('chat',{action:'send'});dismiss()}
       else{
-        const idx=pendingSubmitQueue.indexOf(submitKey)
+        const idx=pendingSubmitQueue.findIndex(item=>item.key===submitKey)
         if(idx>=0)pendingSubmitQueue.splice(idx,1)
       }
     }
@@ -812,10 +858,17 @@ if (HAS_DOM) {
     })
     addEventListener('keyup',e=>{
       const released=keyOwners.release(e)
-      if(released){log('input',{key:released.action,phase:'up'});wake()}
+      if(released){
+        if(released.action==='shift'&&!keyOwners.has('shift')&&!runControl?.isActive?.()){
+          $('run')?.classList.remove('active')
+        }
+        log('input',{key:released.action,phase:'up'})
+        wake()
+      }
     })
     addEventListener('blur',()=>{release();wake()})
-    addEventListener('pagehide',e=>{clearIdlePoll();release();if(!e.persisted){clean();atmo?.dispose?.();log('end',{game:'super'});session?.stop();api.stop?.()}})
+    addEventListener('pagehide',e=>{clearIdlePoll();release();if(!e.persisted){roomClosed=true;clean();atmo?.dispose?.();log('end',{game:'super'});session?.stop();api.stop?.()}})
+    addEventListener('pageshow',e=>{if(e.persisted&&!document.hidden&&!roomClosed)wake()})
     addEventListener('resize',wake)
     document.addEventListener('visibilitychange',()=>{
       release()
@@ -825,7 +878,8 @@ if (HAS_DOM) {
     })
     motionMedia?.addEventListener?.('change',e=>{
       mediaReduced=Boolean(e.matches)
-      scheduler?.setReducedMotion(isReduced())
+      lastReduced=isReduced()
+      scheduler?.setReducedMotion(lastReduced)
       wake()
     })
     const actEl=$('act'), jumpEl=$('jump')
@@ -857,6 +911,7 @@ if (HAS_DOM) {
     }
     stickControl=bindPointerControl(stick,{onStart:applyStick,onMove:applyStick,onEnd:()=>{resetStick();wake()}})
     canvas.onpointerdown=e=>{
+      if(e?.pointerType==='mouse'&&e.button!==undefined&&e.button>0)return
       if(!compose.hidden||tube.riding())return
       const r=canvas.getBoundingClientRect()
       const pos=screenToWorld(e.clientX,e.clientY,cam,zoom,{
@@ -889,33 +944,33 @@ if (HAS_DOM) {
     const keysEl=$('keys')
     const keysStyle=keysEl&&globalThis.getComputedStyle?getComputedStyle(keysEl):null
     const keysRect=keysEl&&keysStyle?.display!=='none'?keysEl.getBoundingClientRect?.():null
-    let top=Math.max(hudRect?.bottom??0,hintRect?.bottom??0,12)
-    let bottom=Math.max(footRect?.height?innerHeight-footRect.top:0,keysRect?.height?innerHeight-keysRect.top:0,12)
-    if(motionRect?.height){
-      if(motionRect.bottom<=innerHeight/2)top=Math.max(top,motionRect.bottom)
-      else bottom=Math.max(bottom,innerHeight-motionRect.top)
-    }
-    return {top,bottom,left:6,right:6}
-  }
-  function applyGrayscale(c){
-    if(typeof c?.filter==='string'){
-      try{c.filter='grayscale(1)'}catch{ /* readonly or unsupported filter */ }
-    }
+    const motionStyle=motionEl&&globalThis.getComputedStyle?getComputedStyle(motionEl):null
+    return computeDomInsets({hudRect,hintRect,motionRect,motionStyle,footRect,keysRect,viewportH:innerHeight})
   }
   function visualSignature(now){
     const online=api.online()
+    let skySig=''
+    try{skySig=atmo?.weather?JSON.stringify(atmo.weather()):''}catch{skySig=''}
     const parts=[
       online?1:0,
       api.validating()?1:0,
       Math.round(player.x),Math.round(player.y),Math.round(player.jump||0),player.emote,player.game,
       Math.round((player.drunk||0)*100),
+      atmo?.night?.()?1:0,
+      atmo?.stage?.()?.style??'',
+      skySig,
+      atmo?.ballSignature?.()??'',
       $('hint')?.textContent??'',
       $('motion-note')?.hidden?'':($('motion-note')?.textContent??''),
       $('room')?.textContent??'',
       $('status')?.textContent??'',
     ]
     for(const p of api.people()){
-      parts.push(p.id,Math.round(p.x),Math.round(p.y),Math.round(p.jump||0),p.emote||'',p.game||'',p.ride?1:0,resolveSyncState(p,online))
+      parts.push(
+        p.id,Math.round(p.x),Math.round(p.y),Math.round(p.jump||0),
+        p.emote||'',p.game||'',p.ride?1:0,resolveSyncState(p,online),
+        p.face??'',p.name??'',p.color??'',p.scaleClass??'',Math.round((p.drunk||0)*100),p.avatar??'',
+      )
     }
     for(const id of bubbleSpeakers){
       const lines=bubbles.lines(id,now)
@@ -924,15 +979,19 @@ if (HAS_DOM) {
     }
     for(const k of SHARED_STATE_KEYS){
       const v=api.read(k,undefined)
-      if(v!==undefined)parts.push(k+'='+JSON.stringify(v))
+      if(v!==undefined){
+        let encoded=''
+        try{encoded=JSON.stringify(v)}catch{encoded=String(v)}
+        parts.push(k+'='+encoded)
+      }
     }
     return parts.join('|')
   }
   function tag(p,t,offset,accent){
-    if(!t)return
+    if(!t)return false
     ctx.font='bold 13px system-ui';ctx.textAlign='center';ctx.textBaseline='middle'
     const width=Math.min(224,Math.floor(labelView.right-labelView.left)-20)
-    if(width<10)return
+    if(width<10)return false
     const key=width+'|'+accent+'|'+t
     let shape=wraps.get(key)
     if(!shape){
@@ -944,7 +1003,7 @@ if (HAS_DOM) {
     }
     const {w,h,lines}=shape
     const box=placeLabel(p.x,p.y-(p.jump||0)-offset+11,w,h,labelView,placed)
-    if(!box)return
+    if(!box)return false
     ctx.fillStyle=accent?(chrome?.badgeText??'#fff2cf'):(chrome?.badgeBg??'#171126e6')
     ctx.beginPath();ctx.roundRect(box.left,box.top,w,h,7);ctx.fill()
     if(accent){
@@ -954,6 +1013,7 @@ if (HAS_DOM) {
     }
     ctx.fillStyle=accent?(chrome?.badgeBg??'#161124'):(chrome?.badgeText??'#fff1da')
     for(let i=0;i<lines.length;i++)ctx.fillText(lines[i],box.x,box.top+11+16*i)
+    return true
   }
   function render(dt){
     const W=innerWidth,H=innerHeight
@@ -1014,14 +1074,20 @@ if (HAS_DOM) {
       visibleActors.push(p)
     }
     // Give every visible speaker a turn before placing older bubbles.
+    const usedChatIdx=new Set()
     for(let i=0;i<3;i++)for(const p of visibleActors){
       const line=bubbles.lines(p.id,time)[i]
       if(line){
-        tag(p,line.text,92,true)
+        if(!tag(p,line.text,92,true))continue
         let timingKey=null
         for(let cIdx=chat.length-1;cIdx>=0;cIdx--){
+          if(usedChatIdx.has(cIdx))continue
           const m=chat[cIdx]
-          if(m.id===p.id&&m.text===line.text&&m.timingKey){timingKey=m.timingKey;break}
+          if(m.id===p.id&&m.text===line.text&&m.timingKey){
+            timingKey=m.timingKey
+            usedChatIdx.add(cIdx)
+            break
+          }
         }
         if(timingKey){
           const prev=chatTiming.get(timingKey)?.paintTs ?? null
@@ -1068,7 +1134,7 @@ if (HAS_DOM) {
       p.emote='';emoteUntil=0
     }
     active=near(p,nearby)
-    if(now-lastPose>=150){
+    if(now-lastPose>=150||now<lastPose){
       api.contacts.poll()
       refreshArcade()
       api.pose();lastPose=now
@@ -1091,7 +1157,7 @@ if (HAS_DOM) {
       motionEl.hidden=!motionText
     }
     const movingInput=Boolean(input.x||input.y||p.moving||p.jump>0||tube.riding())
-    const activeAnim=Boolean((emoteUntil&&now<emoteUntil)||p.drunk>0||(!curReduced))
+    const activeAnim=Boolean((emoteUntil&&now<emoteUntil)||p.emote==='fall'||p.drunk>0||(!curReduced))
     const sig=curReduced?visualSignature(now):''
     if(curReduced&&sig!==lastIdleVisualSig)scheduler?.markDirty()
     const plan=scheduler?scheduler.step(now,lastWorkMs,movingInput||activeAnim):{shouldDraw:true,requestIdleStop:false}

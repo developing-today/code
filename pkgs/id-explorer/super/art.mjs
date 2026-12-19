@@ -120,7 +120,10 @@ export function art(api) {
       sprite={head,n,primary,trim,ready,retries:nextRetries,nextRetryAt:failed?now+1000:0}
       if(head && typeof head==='object' && 'onerror' in head) {
         const ref=sprite
+        let handled=false
         head.onerror=()=>{
+          if(handled || ref.head!==head) return
+          handled=true
           ref.head=null
           ref.retries+=1
           ref.ready=ref.retries>=5
@@ -149,9 +152,9 @@ export function art(api) {
     c.save()
     if(isStale) {
       let filtered=false
-      if(typeof c.filter==='string') {
-        try { c.filter='grayscale(1)'; filtered=true } catch { filtered=false }
-      }
+      try {
+        if(typeof c?.filter==='string') { c.filter='grayscale(1)'; filtered=true }
+      } catch { filtered=false }
       if(!filtered) c.globalAlpha=(typeof c.globalAlpha==='number'?c.globalAlpha:1)*.78
     }
     c.translate(Math.round(p.x),Math.round(p.y))

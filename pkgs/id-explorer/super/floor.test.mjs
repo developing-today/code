@@ -133,7 +133,7 @@ test('Oracle • dynamic Arcade aisle widths derived from floor().objects accomm
 
 test('Oracle • Backroom fridge outlet/cord sits clear of east wall & open door, SW corner stays open, upper bounds & empty catalog hold',()=>{
   const fridge=all('fridge')[0]
-  const eastWall=all('wall').find(w=>w.h>w.w&&w.x>fridge.x&&w.y-w.h/2<fridge.y&&w.y+w.h/2>fridge.y)
+  const eastWall=all('wall').filter(w=>w.h>w.w&&w.x>fridge.x&&w.y-w.h/2<fridge.y&&w.y+w.h/2>fridge.y).sort((a,b)=>a.x-b.x)[0]
   assert.ok(eastWall,'expected east wall behind fridge')
   const eastWallLeft=eastWall.x-eastWall.w/2
   const doorWorld={left:fridge.x-fridge.w/2-22,right:fridge.x-fridge.w/2,top:fridge.y-66,bottom:fridge.y+46}

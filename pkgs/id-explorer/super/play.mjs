@@ -173,6 +173,7 @@ export function movement(p, api = {}) {
           if (o.kind === 'chair' && (inside || p.jump > 18)) continue
           if (o.kind === 'rail' || o.kind === 'gate') {
             if (inside || (jumpRun && p.jump > 32)) continue
+            // Intentional parity with aaac1bfa & movement.test.mjs:262-295: mid-air Shift press trips even after walk takeoff.
             if (air && (jumpRun || wantsFast) && Math.abs(delta) > 0) {
               p.x = stepStartX
               p.y = stepStartY

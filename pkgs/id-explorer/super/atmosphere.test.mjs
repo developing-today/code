@@ -366,3 +366,61 @@ test('atmosphere dispose oracle • removes pointerdown and keydown audio unlock
   window.dispatchEvent(new Event('keydown'))
   assert.equal(audioCtorCalls,0)
 })
+
+test('barrier cache & soundField iter3 oracle • standalone rail toggle, non-barrier kind->wall mutation, gain clamping 1e200 & -10',()=>{
+  let railSolid=true
+  const standaloneRail={kind:'rail',x:200,y:0,w:20,h:100}
+  Object.defineProperty(standaloneRail,'solid',{enumerable:true,get:()=>railSolid})
+  const rc=createBarrierCache([standaloneRail])
+  const through=audible({x:0,y:0},{x:400,y:0},rc)
+  railSolid=false
+  const open=audible({x:0,y:0},{x:400,y:0},rc)
+  assert.ok(open>through,'standalone rail toggle with no sibling gate must invalidate cache')
+  // Non-barrier object mutated in-place to 'wall' and back to 'plant'.
+  const plant={kind:'plant',x:200,y:0,w:20,h:100,solid:true}
+  const kc=createBarrierCache([plant])
+  const clearAud=audible({x:0,y:0},{x:400,y:0},kc)
+  plant.kind='wall'
+  const blockedAud=audible({x:0,y:0},{x:400,y:0},kc)
+  assert.ok(blockedAud<clearAud,'in-place plant->wall .kind mutation must invalidate cache')
+  plant.kind='plant'
+  assert.equal(audible({x:0,y:0},{x:400,y:0},kc),clearAud,'in-place wall->plant .kind mutation must invalidate cache')
+  // soundField gain clamping prevents Infinity - Infinity = NaN and negative-gain attenuation.
+  const srcs=[{kind:'jukebox',x:50,y:0},{kind:'fire',x:80,y:0}]
+  const huge=soundField({x:0,y:0},srcs,createBarrierCache([]),()=>1e200)
+  for(const v of huge.values())assert.ok(Number.isFinite(v),'1e200 gain must stay finite, not NaN')
+  const neg=soundField({x:0,y:0},srcs,createBarrierCache([]),()=>-10)
+  const zero=soundField({x:0,y:0},srcs,createBarrierCache([]),()=>0)
+  for(const s of srcs){
+    assert.ok(Number.isFinite(neg.get(s)))
+    assert.equal(neg.get(s),zero.get(s),'negative gain must clamp to 0')
+  }
+})
+
+test('ballSignature & weather oracle • exposes rounded live ball coords and moving state while in flight',t=>{
+  let clock=1000
+  t.mock.method(Date,'now',()=>clock)
+  const launch={x:pitches[0].x,y:pitches[0].y,z:0,vx:400,vy:0,vz:120,t:clock,mask:0}
+  const env=atmosphere({
+    player:{x:pitches[0].x,y:pitches[0].y},objects:[],local:(k,d)=>d,
+    read:(k,d)=>k==='ball0'?launch:d,
+  })
+  env.step()
+  const sig0=env.ballSignature()
+  assert.ok(sig0.startsWith('1:'),'expected moving flag 1 while ball0 is in flight: '+sig0)
+  clock+=150
+  env.step()
+  const sig1=env.ballSignature()
+  assert.ok(sig1.startsWith('1:'))
+  assert.notEqual(sig1,sig0,'ballSignature must advance with live ball.b coords during flight')
+  clock+=10000
+  env.step()
+  const sigRest=env.ballSignature()
+  assert.ok(sigRest.startsWith('0:'),'expected moving flag 0 once ball0 comes to rest: '+sigRest)
+  const w=env.weather()
+  for(const k of ['night','storm','rain','cloud','light','sun'])assert.ok(k in w,'missing weather field: '+k)
+  assert.equal(typeof w.night,'boolean')
+  assert.equal(typeof w.storm,'boolean')
+  assert.ok(Number.isFinite(w.light)&&Number.isFinite(w.sun))
+})
+

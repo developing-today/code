@@ -488,18 +488,15 @@ test('CSS/HTML & threshold oracle • 200% zoom lifts #hint above #keys, resets 
   assert.match(css,/@media\s*\(hover:\s*hover\),\s*\(pointer:\s*fine\)\s*\{\s*footer\s*\{\s*display:\s*none/)
   assert.doesNotMatch(css,/max-width:\s*849px|min-width:\s*850px/)
   assert.doesNotMatch(css,/#recover\s*\{[^}]*position:\s*absolute/)
-  assert.match(css,/#hud:has\(#recover:not\(\[hidden\]\)\)\s*~\s*#hint/)
-  // Desktop short landscape lifts #hint above #keys; touch short landscape keeps bottom: 14px.
+  assert.match(css,/#motion-note\s*\{[^}]*--motion-anchor:\s*bottom[^}]*top:\s*auto[^}]*bottom:\s*calc\(82px/)
+  assert.match(css,/@media\s*\(max-width:\s*580px\)\s*\{[\s\S]*?#hud:has\(#recover:not\(\[hidden\]\)\)\s*~\s*#hint\s*\{[^}]*top:\s*calc\(116px/)
+  // Desktop short landscape lifts #hint above #keys and anchors #motion-note to top; touch short landscape keeps bottom: 14px.
   const landBlock=css.match(/@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*520px\)\s*\{([\s\S]*?)\n\}/)?.[1]??''
-  assert.match(landBlock,/#hint\s*\{[^}]*bottom:\s*calc\(64px/)
-  assert.match(landBlock,/#motion-note[\s\S]*?bottom:\s*auto/)
+  assert.match(landBlock,/#hint[\s\S]*?top:\s*auto[\s\S]*?bottom:\s*calc\(64px/)
+  assert.match(landBlock,/#motion-note[\s\S]*?--motion-anchor:\s*top[\s\S]*?bottom:\s*auto/)
+  assert.match(css,/@media\s*\(max-width:\s*580px\)\s*and\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*520px\)\s*\{[\s\S]*?#hud:has\(#recover:not\(\[hidden\]\)\)\s*~\s*#motion-note\s*\{[^}]*top:\s*calc\(116px/)
   assert.match(css,/@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*520px\)\s*and\s*\(hover:\s*none\)\s*and\s*\(pointer:\s*coarse\)\s*\{[\s\S]*?bottom:\s*calc\(14px/)
-  const narrowLand=css.match(/@media\s*\(max-width:\s*570px\)\s*and\s*\(orientation:\s*landscape\)\s*\{([\s\S]*?)\n\}/)?.[1]??''
-  assert.match(narrowLand,/#hud:has\(#recover:not\(\[hidden\]\)\)\s*~\s*#hint\s*\{[^}]*top:\s*calc\(116px/)
-  assert.match(narrowLand,/#hint:not\(:empty\)\s*~\s*#motion-note\s*\{[^}]*top:\s*calc\(100px/)
-  assert.match(narrowLand,/#hud:has\(#recover:not\(\[hidden\]\)\)\s*~\s*#hint:not\(:empty\)\s*~\s*#motion-note\s*\{[^}]*top:\s*calc\(154px/)
-  assert.match(narrowLand,/#motion-note[\s\S]*?bottom:\s*auto/)
-  assert.match(css,/@media\s*\(min-width:\s*501px\)\s*and\s*\(max-width:\s*960px\)\s*and\s*\(min-height:\s*521px\)\s*\{[\s\S]*?#hint:not\(:empty\)\s*~\s*#motion-note/)
+  assert.match(css,/#keys\s*\{[^}]*width:\s*max-content/)
   assert.match(html,/R · Read room/)
   const tubeCab={kind:'cabinet',x:0,y:156,w:50,h:48,label:'TubeCab'}
   const dupCab={kind:'cabinet',x:0,y:156,w:50,h:48,label:'TubeCab2'}

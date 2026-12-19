@@ -2,7 +2,7 @@ import {readFileSync} from 'node:fs'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {art,SCALE_FACTORS} from './art.mjs'
-import {backroomShroudAlpha,BACKROOM_MAX_X,BACKROOM_MIN_X,computeCamera,computeLabelView,createChatTimestamps,createFrameScheduler,formatReducedMotionIndicator,isBackroomShrouded,resolveSyncState} from './main.mjs'
+import {applyGrayscale,backroomShroudAlpha,BACKROOM_MAX_X,BACKROOM_MIN_X,bindPointerControl,computeCamera,computeDomInsets,computeLabelView,createChatTimestamps,createFrameScheduler,formatReducedMotionIndicator,isBackroomShrouded,matchPendingSubmit,resolveSyncState} from './main.mjs'
 
 function recorder(extra={}) {
   let depth=0
@@ -82,6 +82,11 @@ test('skin.overrides & syncState oracle • applies optional overrides, renders 
   Object.defineProperty(throwing,'filter',{get:()=>'none',set(){throw new TypeError('readonly filter')}})
   avatar(throwing,{id:'peerThrow',x:0,y:0,syncState:'stale'})
   assert.ok(throwing.globalAlpha<1,'throwing filter must fall back to reduced alpha')
+  const throwingGetter={save(){},restore(){},fillRect(){},beginPath(){},ellipse(){},fill(){},translate(){},scale(){},rotate(){},globalAlpha:1}
+  Object.defineProperty(throwingGetter,'filter',{get(){throw new TypeError('filter getter exploded')},set(){}})
+  assert.doesNotThrow(()=>avatar(throwingGetter,{id:'peerThrowGet',x:0,y:0,syncState:'stale'}))
+  assert.ok(throwingGetter.globalAlpha<1,'throwing filter getter must fall back to reduced alpha')
+  assert.doesNotThrow(()=>applyGrayscale(throwingGetter),'main.mjs applyGrayscale must catch throwing getter')
   const noFilterCtx=recorder()
   avatar(noFilterCtx.c,{id:'peer2',x:0,y:0,syncState:'offline-authored*'})
   noFilterCtx.balanced()
@@ -163,8 +168,13 @@ test('faceImage onerror & retry cap oracle • executes head.onerror() branch an
   avatar(make().c,{id:'u-err',x:0,y:0})
   assert.equal(calls,1)
   assert.equal(typeof images[0].onerror,'function')
-  // Trigger async onerror failures 5 times with cooldown elapsed.
-  for(let i=0;i<5;i++){
+  // Repeated onerror fires on the SAME Image must only consume 1 retry attempt.
+  for(let r=0;r<5;r++)images[0].onerror()
+  clock+=1500
+  avatar(make().c,{id:'u-err',x:0,y:0})
+  assert.equal(calls,2,'repeated onerror on one Image must count as only 1 retry')
+  // Trigger remaining distinct Image onerror failures until the cap of 5 is reached.
+  for(let i=1;i<5;i++){
     images[i].onerror()
     clock+=1500
     avatar(make().c,{id:'u-err',x:0,y:0})
@@ -207,6 +217,12 @@ test('FrameScheduler oracle (#27766, S3.17) • 60->30->60Hz with 0ms recovery, 
   idleSched.markDirty()
   assert.equal(idleSched.step(33.4,0,false).shouldDraw,true)
   assert.equal(idleSched.step(50.1,0,false).requestIdleStop,true)
+  for(const bad of [{drawHz:0,simHz:0},{drawHz:-5,simHz:-5},{drawHz:NaN,simHz:Infinity}]){
+    const s=createFrameScheduler(bad)
+    const step=s.step(0,0,true)
+    assert.equal(step.effectiveHz,60)
+    assert.ok(Math.abs(step.simDtSec-1/60)<1e-12)
+  }
 })
 
 test('Camera & shroud oracle (S11.1, S11.10) • edge-pins Backroom, snaps on reduced motion, shrouds Hall/Den viewers & preserves Hall/Den remote labels',()=>{
@@ -225,10 +241,17 @@ test('Camera & shroud oracle (S11.1, S11.10) • edge-pins Backroom, snaps on re
   assert.ok(mid>0&&mid<1)
   assert.equal(backroomShroudAlpha({playerX:-60,playerY:1310,camX:-292,viewW:600,reducedMotion:true}),0)
   assert.equal(backroomShroudAlpha({playerX:0,playerY:100,camX:0,viewW:600}),0)
-  // Remote label shroud predicate matches fillRect(-62, 230, 892, 1600) => x in [-62, 830).
+  assert.equal(backroomShroudAlpha({playerX:0,playerY:150,camX:0,viewW:600}),0)
+  assert.equal(backroomShroudAlpha({playerX:400,playerY:150,camX:400,viewW:600}),1,'Warehouse behind north wall must stay shrouded')
+  assert.equal(backroomShroudAlpha({playerX:-400,playerY:150,camX:-400,viewW:600}),1,'Warehouse west of corridor must stay shrouded')
+  // Remote label shroud predicate matches fillRect(-62, 230, 892, 1600) => x in [-62, 830), y in [230, 1830).
   assert.equal(isBackroomShrouded({x:100,y:1310},1),true)
   assert.equal(isBackroomShrouded({x:829,y:1310},1),true)
   assert.equal(isBackroomShrouded({x:830,y:1310},1),false)
+  assert.equal(isBackroomShrouded({x:100,y:225},1),false,'y=225 is above fillRect y=230')
+  assert.equal(isBackroomShrouded({x:100,y:230},1),true)
+  assert.equal(isBackroomShrouded({x:100,y:1829},1),true)
+  assert.equal(isBackroomShrouded({x:100,y:1835},1),false,'y=1835 is below fillRect bottom y=1830')
   assert.equal(isBackroomShrouded({x:1450,y:1830},1),false,'Hall Pitch 0 peer must remain visible')
   assert.equal(isBackroomShrouded({x:2480,y:770},1),false,'Den peer must remain visible')
   assert.equal(isBackroomShrouded({x:100,y:1310},0.4),false)
@@ -251,6 +274,35 @@ test('HUD insets, chat timestamps, reduced-motion badge & Warehouse ball gate or
   assert.deepEqual(tracker.summary(),{key:'m1',submitToEchoMs:2,echoToPaintMs:6,submitToPaintMs:8})
   tracker.markSubmit('x'.repeat(200),1)
   assert.equal(tracker.summary().key.length,64)
+  tracker.markSubmit('a'.repeat(63)+'😀',2)
+  const emojiKey=tracker.summary().key
+  assert.ok(emojiKey.endsWith('😀'),'surrogate pair must not be split at 64-code-point cap')
+  assert.equal(Array.from(emojiKey).length,64)
+  // Pending submit FIFO matches by text and prunes expired dropped messages.
+  const queue=[{key:'local:1',text:'lost',submitTs:100},{key:'local:2',text:'real',submitTs:600}]
+  assert.equal(matchPendingSubmit(queue,'real',620)?.key,'local:2')
+  assert.equal(matchPendingSubmit(queue,'lost',35000),null,'expired message must be pruned after TTL')
+  const dup=[{key:'local:3',text:'hi',submitTs:1000},{key:'local:4',text:'hi',submitTs:1010}]
+  assert.equal(matchPendingSubmit(dup,'hi',1030)?.key,'local:3')
+  assert.equal(matchPendingSubmit(dup,'hi',1040)?.key,'local:4')
+  // Top-anchored #motion-note extending below vh/2 stays a top inset in computeDomInsets.
+  const insets=computeDomInsets({
+    hudRect:{bottom:106},motionRect:{top:116,bottom:179,height:63},
+    motionAnchor:'top',viewportH:320,
+  })
+  assert.equal(insets.top,179)
+  assert.equal(insets.bottom,12)
+  // bindPointerControl treats missing el.contains as outside on pointerup and exposes isActive().
+  const listeners=new Map()
+  const el={addEventListener:(k,fn)=>listeners.set(k,fn)}
+  const ctrl=bindPointerControl(el)
+  assert.equal(ctrl.isActive(),false)
+  listeners.get('pointerdown')({pointerId:7,pointerType:'touch',target:el})
+  assert.equal(ctrl.isActive(),true)
+  assert.equal(ctrl.isHandled(),true)
+  listeners.get('pointerup')({pointerId:7,target:{other:true}})
+  assert.equal(ctrl.isActive(),false)
+  assert.equal(ctrl.isHandled(),false,'missing el.contains with different target must clear pointerHandled')
   assert.equal(formatReducedMotionIndicator(null),'')
   assert.equal(formatReducedMotionIndicator({}),'')
   assert.match(formatReducedMotionIndicator({label:'heavy_intoxication'}),/heavy/i)

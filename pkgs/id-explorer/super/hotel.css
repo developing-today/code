@@ -145,10 +145,12 @@ small {
   display: none;
 }
 #motion-note {
+  --motion-anchor: bottom;
   position: fixed;
   z-index: 2;
   right: max(12px, env(safe-area-inset-right));
-  top: calc(68px + env(safe-area-inset-top));
+  top: auto;
+  bottom: calc(82px + env(safe-area-inset-bottom));
   pointer-events: none;
   background: #201933e8;
   border: 1px solid #72618c;
@@ -224,6 +226,7 @@ footer {
   bottom: 15px;
   font-size: 13px;
   color: #ded3f2;
+  width: max-content;
   max-width: calc(100vw - 24px);
   white-space: normal;
   line-height: 1.3;
@@ -236,6 +239,9 @@ footer {
 @media (hover: none) and (pointer: coarse) {
   #keys {
     display: none;
+  }
+  #motion-note {
+    bottom: calc(146px + env(safe-area-inset-bottom));
   }
 }
 @media (max-width: 500px) {
@@ -263,8 +269,8 @@ footer {
   #hud:has(#recover:not([hidden])) ~ #hint {
     top: calc(116px + env(safe-area-inset-top));
   }
-  #motion-note,
-  #hud:has(#recover:not([hidden])) ~ #motion-note {
+  #motion-note {
+    --motion-anchor: bottom;
     top: auto;
     left: 50%;
     right: auto;
@@ -363,13 +369,32 @@ iframe {
   border-top: 1px solid #554261;
 }
 
-@media (min-width: 501px) and (max-width: 960px) and (min-height: 521px) {
-  #hint:not(:empty) ~ #motion-note {
-    top: calc(122px + env(safe-area-inset-top));
+@media (max-width: 580px) {
+  #hud:has(#recover:not([hidden])) {
+    gap: 4px;
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+  #hud:has(#recover:not([hidden])) .sign {
+    gap: 7px;
+    padding: 7px;
+    min-width: 0;
+  }
+  #hud:has(#recover:not([hidden])) #recover {
+    position: static;
+    order: 3;
+    flex: 1 1 100%;
+    min-height: 40px;
+    padding: 6px 12px;
+    font-size: 14px;
+  }
+  #hud:has(#recover:not([hidden])) ~ #hint {
+    top: calc(116px + env(safe-area-inset-top));
   }
 }
 @media (orientation: landscape) and (max-height: 520px) {
-  #hint {
+  #hint,
+  #hud:has(#recover:not([hidden])) ~ #hint {
     top: auto;
     bottom: calc(64px + env(safe-area-inset-bottom));
     max-width: calc(100vw - 24px);
@@ -381,8 +406,8 @@ iframe {
     font-size: 12px;
     padding: 5px 10px;
   }
-  #motion-note,
-  #hud:has(#recover:not([hidden])) ~ #motion-note {
+  #motion-note {
+    --motion-anchor: top;
     top: calc(68px + env(safe-area-inset-top));
     bottom: auto;
     left: auto;
@@ -393,39 +418,16 @@ iframe {
     font-size: 11px;
   }
 }
-@media (orientation: landscape) and (max-height: 520px) and (hover: none) and (pointer: coarse) {
-  #hint {
-    bottom: calc(14px + env(safe-area-inset-bottom));
-    max-width: calc(100vw - 320px);
+@media (max-width: 580px) and (orientation: landscape) and (max-height: 520px) {
+  #hud:has(#recover:not([hidden])) ~ #motion-note {
+    top: calc(116px + env(safe-area-inset-top));
   }
 }
-@media (max-width: 570px) and (orientation: landscape) {
-  #hint {
-    top: calc(62px + env(safe-area-inset-top));
-    bottom: auto;
-    max-width: calc(100vw - 24px);
-  }
+@media (orientation: landscape) and (max-height: 520px) and (hover: none) and (pointer: coarse) {
+  #hint,
   #hud:has(#recover:not([hidden])) ~ #hint {
-    top: calc(116px + env(safe-area-inset-top));
-  }
-  #motion-note,
-  #hud:has(#recover:not([hidden])) ~ #motion-note {
-    top: calc(62px + env(safe-area-inset-top));
-    bottom: auto;
-    left: auto;
-    right: max(12px, env(safe-area-inset-right));
-    translate: none;
-    font-size: 11px;
-    max-width: calc(100vw - 24px);
-  }
-  #hud:has(#recover:not([hidden])) ~ #motion-note {
-    top: calc(116px + env(safe-area-inset-top));
-  }
-  #hint:not(:empty) ~ #motion-note {
-    top: calc(100px + env(safe-area-inset-top));
-  }
-  #hud:has(#recover:not([hidden])) ~ #hint:not(:empty) ~ #motion-note {
-    top: calc(154px + env(safe-area-inset-top));
+    bottom: calc(14px + env(safe-area-inset-bottom));
+    max-width: calc(100vw - 320px);
   }
 }
 @media (max-width: 480px) {
