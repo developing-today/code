@@ -3,7 +3,7 @@
 - **Batch**: `21513-b356` (`code-producer-seat`)
 - **Track / Cells**: Track A (`A472`-`A474`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: T. E. Anderson, M. D. Dahlin, J. M. Neefe, D. A. Patterson, D. S. Roselli, and R. Y. Wang, *Serverless Network File Systems*, SOSP 1995 / ACM TOCS 1996 -- https://dl.acm.org/doi/10.1145/224056.224066
+- **Primary Source**: T. E. Anderson, M. D. Dahlin, J. M. Neefe, D. A. Patterson, D. S. Roselli, and R. Y. Wang, _Serverless Network File Systems_, SOSP 1995 / ACM TOCS 1996 -- https://dl.acm.org/doi/10.1145/224056.224066
 
 ## 1. Serverless Architecture and Distributed Roles (A472)
 

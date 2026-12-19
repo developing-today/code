@@ -87,7 +87,9 @@ def audit_patch_bytes(
     """Audit one raw `.patch` byte payload and return a list of errors."""
     errors: list[str] = []
     if raw.startswith(b"\xef\xbb\xbf"):
-        errors.append(f"{label}: contains UTF-8 BOM (likely Google Docs MIME conversion)")
+        errors.append(
+            f"{label}: contains UTF-8 BOM (likely Google Docs MIME conversion)"
+        )
         raw = raw[3:]
 
     try:
@@ -137,8 +139,12 @@ def audit_patch_bytes(
                 continue
             m_hunk = HUNK_RE.match(line)
             if m_hunk:
-                expected_old = int(m_hunk.group(2)) if m_hunk.group(2) is not None else 1
-                expected_new = int(m_hunk.group(4)) if m_hunk.group(4) is not None else 1
+                expected_old = (
+                    int(m_hunk.group(2)) if m_hunk.group(2) is not None else 1
+                )
+                expected_new = (
+                    int(m_hunk.group(4)) if m_hunk.group(4) is not None else 1
+                )
                 seen_old = 0
                 seen_new = 0
                 hunk_header_line = lineno
@@ -154,8 +160,12 @@ def audit_patch_bytes(
             finalize_hunk()
             m_hunk = HUNK_RE.match(line)
             if m_hunk:
-                expected_old = int(m_hunk.group(2)) if m_hunk.group(2) is not None else 1
-                expected_new = int(m_hunk.group(4)) if m_hunk.group(4) is not None else 1
+                expected_old = (
+                    int(m_hunk.group(2)) if m_hunk.group(2) is not None else 1
+                )
+                expected_new = (
+                    int(m_hunk.group(4)) if m_hunk.group(4) is not None else 1
+                )
                 seen_old = 0
                 seen_new = 0
                 hunk_header_line = lineno
@@ -228,7 +238,14 @@ def audit_manifest(series_dir: Path, manifest_path: Path) -> list[str]:
         errors.append(f"{manifest_path}: invalid JSON: {exc}")
         return errors
 
-    for key in ("schema_version", "status", "immutable", "base_sha", "patches", "verification"):
+    for key in (
+        "schema_version",
+        "status",
+        "immutable",
+        "base_sha",
+        "patches",
+        "verification",
+    ):
         if key not in data:
             errors.append(f"{manifest_path}: missing required key '{key}'")
     if data.get("status") not in ALLOWED_MANIFEST_STATUSES:
@@ -239,7 +256,9 @@ def audit_manifest(series_dir: Path, manifest_path: Path) -> list[str]:
         errors.append(f"{manifest_path}: invalid base_sha {data.get('base_sha')!r}")
     ver = data.get("verification")
     if isinstance(ver, dict) and not isinstance(ver.get("compiled_by_producer"), bool):
-        errors.append(f"{manifest_path}: verification.compiled_by_producer must be boolean")
+        errors.append(
+            f"{manifest_path}: verification.compiled_by_producer must be boolean"
+        )
 
     disk_patches = sorted(p.name for p in series_dir.glob("*.patch"))
     man_patches = data.get("patches")
@@ -287,7 +306,11 @@ def normalize_slug(value: str) -> str:
     s = Path(value).name.lower()
     if s.endswith(".patch"):
         s = s[:-6]
-    s = re.sub(r"^\d{4}-?\d{2}-?\d{2}(?:t\d{2}-\d{2}-\d{2}z|\d{6})?_research_supplement[-_]", "", s)
+    s = re.sub(
+        r"^\d{4}-?\d{2}-?\d{2}(?:t\d{2}-\d{2}-\d{2}z|\d{6})?_research_supplement[-_]",
+        "",
+        s,
+    )
     s = re.sub(r"^research-supplement-", "", s)
     s = re.sub(r"^21513-b\d+-[a-z]\d+-[a-z]\d+-", "", s)
     s = re.sub(r"-21513-b\d+-v\d+$", "", s)
@@ -301,7 +324,9 @@ def canonicalize_url(url: str) -> str:
     parsed = urlparse(raw)
     if not parsed.scheme or not parsed.netloc:
         return raw.lower()
-    scheme = "https" if parsed.scheme.lower() in ("http", "https") else parsed.scheme.lower()
+    scheme = (
+        "https" if parsed.scheme.lower() in ("http", "https") else parsed.scheme.lower()
+    )
     netloc = parsed.netloc.lower()
     path = parsed.path.rstrip("/")
     return urlunparse((scheme, netloc, path, parsed.params, parsed.query, ""))
@@ -311,7 +336,17 @@ def extract_urls_from_text(text: str) -> set[str]:
     urls: set[str] = set()
     for line in text.splitlines():
         low = line.lower()
-        if any(k in low for k in ("primary source", "canonical", "source url", "url:", "sources", "source:")):
+        if any(
+            k in low
+            for k in (
+                "primary source",
+                "canonical",
+                "source url",
+                "url:",
+                "sources",
+                "source:",
+            )
+        ):
             for u in URL_RE.findall(line):
                 urls.add(canonicalize_url(u))
     m_src = re.search(r"##\s*\d*\.?\s*(?:Primary )?Sources?(.*)", text, re.S | re.I)
@@ -351,7 +386,9 @@ def parse_cargo_test_output(output: str) -> tuple[int, int, int]:
     runs = [int(m.group(1)) for m in re.finditer(r"running (\d+) tests?", output)]
     results = [
         (int(m.group(1)), int(m.group(2)))
-        for m in re.finditer(r"test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed", output)
+        for m in re.finditer(
+            r"test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed", output
+        )
     ]
     total_run = sum(runs)
     total_passed = sum(p for p, _ in results)
@@ -434,12 +471,20 @@ def cmd_audit_patch(args: argparse.Namespace) -> int:
             for p in patches:
                 checked += 1
                 errors.extend(
-                    audit_patch_bytes(p.read_bytes(), str(p), check_clippy_deny=not args.no_clippy_deny)
+                    audit_patch_bytes(
+                        p.read_bytes(),
+                        str(p),
+                        check_clippy_deny=not args.no_clippy_deny,
+                    )
                 )
         else:
             checked += 1
             errors.extend(
-                audit_patch_bytes(path.read_bytes(), str(path), check_clippy_deny=not args.no_clippy_deny)
+                audit_patch_bytes(
+                    path.read_bytes(),
+                    str(path),
+                    check_clippy_deny=not args.no_clippy_deny,
+                )
             )
             if args.manifest:
                 errors.extend(audit_manifest(path.parent, Path(args.manifest)))
@@ -450,7 +495,9 @@ def cmd_audit_patch(args: argparse.Namespace) -> int:
     else:
         for e in errors:
             print(f"ERROR: {e}")
-        print(f"audit-patch: {'OK' if not errors else 'FAILED'} ({checked} patches, {len(errors)} errors)")
+        print(
+            f"audit-patch: {'OK' if not errors else 'FAILED'} ({checked} patches, {len(errors)} errors)"
+        )
     return 0 if not errors else 1
 
 
@@ -472,10 +519,15 @@ def cmd_dedupe(args: argparse.Namespace) -> int:
                     norm_to_sources.setdefault(ns, []).append(f"doc/{entry.name}")
                 readme = entry / "README.md"
                 if readme.exists():
-                    for u in extract_urls_from_text(readme.read_text(encoding="utf-8-sig", errors="replace")):
+                    for u in extract_urls_from_text(
+                        readme.read_text(encoding="utf-8-sig", errors="replace")
+                    ):
                         url_to_sources.setdefault(u, []).append(f"doc/{entry.name}")
 
-    for test_root in [repo / "pkgs/id/tests", *sorted((repo / "pkgs/id/crates").glob("*/tests"))]:
+    for test_root in [
+        repo / "pkgs/id/tests",
+        *sorted((repo / "pkgs/id/crates").glob("*/tests")),
+    ]:
         if test_root.is_dir():
             for tf in test_root.glob("*.rs"):
                 ns = normalize_slug(tf.stem)
@@ -503,7 +555,9 @@ def cmd_dedupe(args: argparse.Namespace) -> int:
             hits.extend(f"exact_slug:{src}" for src in norm_to_sources[c_norm][:3])
         elif len(c_norm) >= 12:
             for existing_norm, srcs in norm_to_sources.items():
-                if len(existing_norm) >= 12 and (c_norm in existing_norm or existing_norm in c_norm):
+                if len(existing_norm) >= 12 and (
+                    c_norm in existing_norm or existing_norm in c_norm
+                ):
                     if srcs[0] != f"published/{cname}":
                         hits.append(f"partial_slug:{srcs[0]}")
                         break
@@ -517,7 +571,8 @@ def cmd_dedupe(args: argparse.Namespace) -> int:
                     if td in existing_doc_dirs:
                         hits.append(f"doc_dir:{td}")
                 added_lines = "\n".join(
-                    line[1:] for line in txt.splitlines()
+                    line[1:]
+                    for line in txt.splitlines()
                     if line.startswith("+") and not line.startswith("+++")
                 )
                 for u in extract_urls_from_text(added_lines):
@@ -536,13 +591,19 @@ def cmd_dedupe(args: argparse.Namespace) -> int:
         if hits:
             collisions.append({"candidate": cname, "collisions": hits})
 
-    payload = {"ok": len(collisions) == 0, "checked": len(args.candidates), "collisions": collisions}
+    payload = {
+        "ok": len(collisions) == 0,
+        "checked": len(args.candidates),
+        "collisions": collisions,
+    }
     if args.json:
         print(json.dumps(payload, indent=2))
     else:
         for col in collisions:
             print(f"COLLISION: {col['candidate']} -> {', '.join(col['collisions'])}")
-        print(f"dedupe: {'OK' if not collisions else 'COLLISIONS FOUND'} ({len(args.candidates)} checked, {len(collisions)} collisions)")
+        print(
+            f"dedupe: {'OK' if not collisions else 'COLLISIONS FOUND'} ({len(args.candidates)} checked, {len(collisions)} collisions)"
+        )
     return 0 if not collisions else 1
 
 
@@ -553,9 +614,16 @@ def cmd_verify_batch(args: argparse.Namespace) -> int:
         for pdir in pdirs:
             sums = pdir / "SHA256SUMS"
             if pdir.is_dir() and sums.exists():
-                res = subprocess.run(["sha256sum", "-c", "SHA256SUMS"], cwd=pdir, text=True, capture_output=True)
+                res = subprocess.run(
+                    ["sha256sum", "-c", "SHA256SUMS"],
+                    cwd=pdir,
+                    text=True,
+                    capture_output=True,
+                )
                 if res.returncode != 0:
-                    errors.append(f"{pdir}: SHA256SUMS failed: {res.stderr.strip() or res.stdout.strip()}")
+                    errors.append(
+                        f"{pdir}: SHA256SUMS failed: {res.stderr.strip() or res.stdout.strip()}"
+                    )
         errors.extend(check_disjoint_series(pdirs))
 
     target_results: list[dict[str, Any]] = []
@@ -565,16 +633,35 @@ def cmd_verify_batch(args: argparse.Namespace) -> int:
     for spec in args.target or []:
         if "::" in spec:
             crate, tgt = spec.split("::", 1)
-            cmd = ["cargo", "test", "-p", crate, "--lib"] if tgt == "--lib" else ["cargo", "test", "-p", crate, "--test", tgt]
+            cmd = (
+                ["cargo", "test", "-p", crate, "--lib"]
+                if tgt == "--lib"
+                else ["cargo", "test", "-p", crate, "--test", tgt]
+            )
         else:
             cmd = ["cargo", "test", "-p", spec, "--lib"]
-        proc = subprocess.run(cmd, cwd=cargo_cwd, env=env, text=True, capture_output=True)
+        proc = subprocess.run(
+            cmd, cwd=cargo_cwd, env=env, text=True, capture_output=True
+        )
         out = proc.stdout + "\n" + proc.stderr
         n_run, n_pass, n_fail = parse_cargo_test_output(out)
         ok = proc.returncode == 0 and n_run > 0 and n_fail == 0 and n_pass == n_run
-        target_results.append({"target": spec, "rc": proc.returncode, "run": n_run, "passed": n_pass, "failed": n_fail, "ok": ok})
+        target_results.append(
+            {
+                "target": spec,
+                "rc": proc.returncode,
+                "run": n_run,
+                "passed": n_pass,
+                "failed": n_fail,
+                "ok": ok,
+            }
+        )
         if not ok:
-            reason = "zero tests executed" if (proc.returncode == 0 and n_run == 0) else f"rc={proc.returncode} failed={n_fail}"
+            reason = (
+                "zero tests executed"
+                if (proc.returncode == 0 and n_run == 0)
+                else f"rc={proc.returncode} failed={n_fail}"
+            )
             errors.append(f"{spec}: {reason}")
 
     payload = {"ok": len(errors) == 0, "targets": target_results, "errors": errors}
@@ -582,7 +669,9 @@ def cmd_verify_batch(args: argparse.Namespace) -> int:
         print(json.dumps(payload, indent=2))
     else:
         for t in target_results:
-            print(f"{'PASS' if t['ok'] else 'FAIL'} {t['target']}: {t['passed']}/{t['run']} (failed={t['failed']})")
+            print(
+                f"{'PASS' if t['ok'] else 'FAIL'} {t['target']}: {t['passed']}/{t['run']} (failed={t['failed']})"
+            )
         for e in errors:
             print(f"ERROR: {e}")
     return 0 if not errors else 1
@@ -605,31 +694,46 @@ def cmd_check_sheet_ops(args: argparse.Namespace) -> int:
     else:
         for e in errors:
             print(f"ERROR: {e}")
-        print(f"check-sheet-ops: {'OK' if not errors else 'BLOCKED'} ({len(ops)} ops, {len(errors)} formula conflicts)")
+        print(
+            f"check-sheet-ops: {'OK' if not errors else 'BLOCKED'} ({len(ops)} ops, {len(errors)} formula conflicts)"
+        )
     return 0 if not errors else 1
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="Drive patch-series exchange audit, dedupe, and landing guardrails.")
+    p = argparse.ArgumentParser(
+        description="Drive patch-series exchange audit, dedupe, and landing guardrails."
+    )
     sub = p.add_subparsers(dest="command", required=True)
 
-    pa = sub.add_parser("audit-patch", help="Audit .patch files and optional MANIFEST.json/SHA256SUMS.")
+    pa = sub.add_parser(
+        "audit-patch", help="Audit .patch files and optional MANIFEST.json/SHA256SUMS."
+    )
     pa.add_argument("paths", nargs="+")
-    pa.add_argument("--manifest", help="Explicit MANIFEST.json path for single-patch audit.")
+    pa.add_argument(
+        "--manifest", help="Explicit MANIFEST.json path for single-patch audit."
+    )
     pa.add_argument("--require-manifest", action="store_true")
     pa.add_argument("--no-clippy-deny", action="store_true")
     pa.add_argument("--json", action="store_true")
     pa.set_defaults(func=cmd_audit_patch)
 
-    pd = sub.add_parser("dedupe", help="Check candidates for slug, doc/ dir, and URL collisions.")
+    pd = sub.add_parser(
+        "dedupe", help="Check candidates for slug, doc/ dir, and URL collisions."
+    )
     pd.add_argument("--repo-root", default=".")
-    pd.add_argument("--published-json", help="Optional cached Drive published/ JSON listing.")
+    pd.add_argument(
+        "--published-json", help="Optional cached Drive published/ JSON listing."
+    )
     pd.add_argument("--allow-supersede", action="store_true")
     pd.add_argument("--json", action="store_true")
     pd.add_argument("candidates", nargs="+")
     pd.set_defaults(func=cmd_dedupe)
 
-    pv = sub.add_parser("verify-batch", help="Verify disjoint patches, SHA256SUMS, and cargo test targets (>0 tests).")
+    pv = sub.add_parser(
+        "verify-batch",
+        help="Verify disjoint patches, SHA256SUMS, and cargo test targets (>0 tests).",
+    )
     pv.add_argument("--repo-root", default=".")
     pv.add_argument("--cargo-cwd")
     pv.add_argument("--patches", nargs="*", default=[])
@@ -637,7 +741,10 @@ def build_parser() -> argparse.ArgumentParser:
     pv.add_argument("--json", action="store_true")
     pv.set_defaults(func=cmd_verify_batch)
 
-    ps = sub.add_parser("check-sheet-ops", help="Ensure gsheets mutate batch ops never overwrite formula cells.")
+    ps = sub.add_parser(
+        "check-sheet-ops",
+        help="Ensure gsheets mutate batch ops never overwrite formula cells.",
+    )
     ps.add_argument("--formulas-json", required=True)
     ps.add_argument("--ops-json", required=True)
     ps.add_argument("--sheet-name", default="Summary & Census")

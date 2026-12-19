@@ -181,9 +181,18 @@ function validateTileOverrides(raw, warnings) {
     const trim = sanitizeColor(val.trim);
     if (trim) tile.trim = trim;
     if (typeof val.pattern === "string" && TILE_PATTERNS.has(val.pattern)) tile.pattern = val.pattern;
-    if (Number.isFinite(val.tileW) && val.tileW > 0 && val.tileW <= 512) tile.tileW = val.tileW;
-    if (Number.isFinite(val.tileH) && val.tileH > 0 && val.tileH <= 512) tile.tileH = val.tileH;
-    if (Number.isFinite(val.alpha) && val.alpha >= 0 && val.alpha <= 1) tile.alpha = val.alpha;
+    if (val.tileW !== undefined) {
+      if (Number.isFinite(val.tileW) && val.tileW > 0 && val.tileW <= 512) tile.tileW = val.tileW;
+      else warnings.push(`tilesheetOverrides.${key}.tileW: invalid dimension`);
+    }
+    if (val.tileH !== undefined) {
+      if (Number.isFinite(val.tileH) && val.tileH > 0 && val.tileH <= 512) tile.tileH = val.tileH;
+      else warnings.push(`tilesheetOverrides.${key}.tileH: invalid dimension`);
+    }
+    if (val.alpha !== undefined) {
+      if (Number.isFinite(val.alpha) && val.alpha >= 0 && val.alpha <= 1) tile.alpha = val.alpha;
+      else warnings.push(`tilesheetOverrides.${key}.alpha: invalid alpha`);
+    }
     out[key] = tile;
   }
   return out;
@@ -259,10 +268,7 @@ function validateSpriteOverrides(raw, warnings) {
       else warnings.push(`spriteOverrides.${key}.${cKey}: invalid color`);
     }
 
-    if (key !== "avatarTrim" && !sprite.primary) {
-      if (!Object.hasOwn(val, "primary") || val.primary === undefined) {
-        warnings.push(`spriteOverrides.${key}: invalid primary color`);
-      }
+    if (key !== "avatarTrim" && Object.hasOwn(val, "primary") && val.primary !== undefined && !sprite.primary) {
       continue;
     }
 
@@ -289,7 +295,12 @@ function validateSpriteOverrides(raw, warnings) {
       }
     }
     if (Array.isArray(val.neonPalette)) {
-      const palette = val.neonPalette.slice(0, 12).map(sanitizeColor).filter(Boolean);
+      const palette = [];
+      for (const item of val.neonPalette.slice(0, 12)) {
+        const c = sanitizeColor(item);
+        if (c) palette.push(c);
+        else warnings.push(`spriteOverrides.${key}.neonPalette: invalid color`);
+      }
       if (palette.length) sprite.neonPalette = palette;
     }
     if (Object.hasOwn(val, "speciesColors") && val.speciesColors !== undefined) {
@@ -322,12 +333,19 @@ function validateAudioStems(raw, warnings) {
       continue;
     }
     const stem = { baseTheme };
-    if (Number.isFinite(val.tempoBpm) && val.tempoBpm >= 40 && val.tempoBpm <= 220) {
-      stem.tempoBpm = Math.round(val.tempoBpm);
+    if (val.tempoBpm !== undefined) {
+      if (Number.isFinite(val.tempoBpm) && val.tempoBpm >= 40 && val.tempoBpm <= 220) {
+        stem.tempoBpm = Math.round(val.tempoBpm);
+      } else {
+        warnings.push(`audioStems.${key}.tempoBpm: invalid tempo`);
+      }
     }
     if (typeof val.notes === "string" && STEP_PATTERN_RE.test(val.notes)) stem.notes = val.notes;
     if (typeof val.bass === "string" && STEP_PATTERN_RE.test(val.bass)) stem.bass = val.bass;
-    if (Number.isFinite(val.volume) && val.volume >= 0 && val.volume <= 1) stem.volume = val.volume;
+    if (val.volume !== undefined) {
+      if (Number.isFinite(val.volume) && val.volume >= 0 && val.volume <= 1) stem.volume = val.volume;
+      else warnings.push(`audioStems.${key}.volume: invalid volume`);
+    }
     const caption = sanitizeThemeText(val.caption, 64);
     if (caption) stem.caption = caption;
     out[key] = stem;
@@ -352,10 +370,17 @@ function validateSfxOverrides(raw, warnings) {
       if (freqs.length) sfx.freqs = freqs;
     }
     if (typeof val.wave === "string" && AUDIO_WAVES.has(val.wave)) sfx.wave = val.wave;
-    if (Number.isFinite(val.duration) && val.duration >= 0.01 && val.duration <= 2.5) {
-      sfx.duration = val.duration;
+    if (val.duration !== undefined) {
+      if (Number.isFinite(val.duration) && val.duration >= 0.01 && val.duration <= 2.5) {
+        sfx.duration = val.duration;
+      } else {
+        warnings.push(`sfxOverrides.${key}.duration: invalid duration`);
+      }
     }
-    if (Number.isFinite(val.gain) && val.gain >= 0.001 && val.gain <= 1) sfx.gain = val.gain;
+    if (val.gain !== undefined) {
+      if (Number.isFinite(val.gain) && val.gain >= 0.001 && val.gain <= 1) sfx.gain = val.gain;
+      else warnings.push(`sfxOverrides.${key}.gain: invalid gain`);
+    }
     const caption = sanitizeThemeText(val.caption, 64);
     if (caption) sfx.caption = caption;
     if (Object.keys(sfx).length > 0) out[key] = sfx;
@@ -516,24 +541,21 @@ export function createThemeRegistry({ presets = THEME_PRESETS, initialThemeId = 
         ? { ...base.sfxOverrides[cueKey], ...override }
         : { ...override };
     }
-    const mergedSprites = { ...base.spriteOverrides, ...active.spriteOverrides };
-    if (base.spriteOverrides.avatarTrim && active.spriteOverrides.avatarTrim) {
-      mergedSprites.avatarTrim = {
-        ...base.spriteOverrides.avatarTrim,
-        ...active.spriteOverrides.avatarTrim,
-      };
-    }
-    if (base.spriteOverrides.speciesColors && active.spriteOverrides.speciesColors) {
-      mergedSprites.speciesColors = {
-        ...base.spriteOverrides.speciesColors,
-        ...active.spriteOverrides.speciesColors,
-      };
-    }
-    if (base.spriteOverrides.outfitColors && active.spriteOverrides.outfitColors) {
-      mergedSprites.outfitColors = {
-        ...base.spriteOverrides.outfitColors,
-        ...active.spriteOverrides.outfitColors,
-      };
+    const mergedSprites = { ...base.spriteOverrides };
+    for (const [spriteKey, override] of Object.entries(active.spriteOverrides)) {
+      const baseEntry = Object.hasOwn(base.spriteOverrides, spriteKey) ? base.spriteOverrides[spriteKey] : null;
+      if (isPlainObject(baseEntry) && isPlainObject(override)) {
+        const next = { ...baseEntry, ...override };
+        if (isPlainObject(baseEntry.speciesColors) && isPlainObject(override.speciesColors)) {
+          next.speciesColors = { ...baseEntry.speciesColors, ...override.speciesColors };
+        }
+        if (isPlainObject(baseEntry.outfitColors) && isPlainObject(override.outfitColors)) {
+          next.outfitColors = { ...baseEntry.outfitColors, ...override.outfitColors };
+        }
+        mergedSprites[spriteKey] = next;
+      } else {
+        mergedSprites[spriteKey] = isPlainObject(override) ? { ...override } : override;
+      }
     }
     return deepFreeze({
       themeId: active.themeId,

@@ -3,7 +3,7 @@
 - **Batch**: `21513-b352` (`code-producer-seat`)
 - **Track / Cells**: Track D (`D466`-`D468`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: The Rust Reference, *Modules* -- https://doc.rust-lang.org/reference/items/modules.html
+- **Primary Source**: The Rust Reference, _Modules_ -- https://doc.rust-lang.org/reference/items/modules.html
 
 ## 1. Inline vs. Out-of-Line Module Declarations and File Resolution (D466)
 

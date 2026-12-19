@@ -3,7 +3,7 @@
 - **Batch**: `21513-b351` (`offset-producer-seat`)
 - **Track / Cells**: Track I (`I463`-`I465`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: The Rust Unstable Book, *location-detail* -- https://doc.rust-lang.org/beta/unstable-book/compiler-flags/location-detail.html
+- **Primary Source**: The Rust Unstable Book, _location-detail_ -- https://doc.rust-lang.org/beta/unstable-book/compiler-flags/location-detail.html
 
 ## 1. Purpose, Grammar, and Supported Values (I463)
 

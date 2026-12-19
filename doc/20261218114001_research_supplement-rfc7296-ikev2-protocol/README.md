@@ -3,7 +3,7 @@
 - **Batch**: `21513-b345` (`offset-producer-seat`)
 - **Track / Cells**: Track B (`B457`-`B459`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: C. Kaufman, P. Hoffman, Y. Nir, P. Eronen, T. Kivinen, *Internet Key Exchange Protocol Version 2 (IKEv2)*, RFC 7296, October 2014 -- https://www.rfc-editor.org/rfc/rfc7296
+- **Primary Source**: C. Kaufman, P. Hoffman, Y. Nir, P. Eronen, T. Kivinen, _Internet Key Exchange Protocol Version 2 (IKEv2)_, RFC 7296, October 2014 -- https://www.rfc-editor.org/rfc/rfc7296
 - **Scope Note**: Focuses on the core RFC 7296 exchange state machine, framing, NAT traversal, and rekeying semantics; distinct from RFC 9370 multiple key exchanges (`21513-b241`).
 
 ## 1. Exchange Architecture and Framing (B457)
@@ -26,9 +26,11 @@ Every payload begins with a 4-octet generic header (`Next Payload`, 1-bit `Criti
 ## 2. Key Derivation, Cryptographic Negotiation, and NAT-T (B458)
 
 ### Cryptographic Suite Negotiation (`SA` Payload)
+
 The `SA` payload contains one or more `Proposal` substructures, each holding `Transform` substructures across five transform types: Encryption Algorithm (`ENCR`), Pseudorandom Function (`PRF`), Integrity Algorithm (`INTEG`), Diffie-Hellman Group (`D-H`), and Extended Sequence Numbers (`ESN`). For AEAD ciphers (such as AES-GCM), `INTEG` must be omitted or set to `NONE`.
 
 ### Key Hierarchy (`SKEYSEED` and `prf+`)
+
 Upon completing `IKE_SA_INIT`, both peers compute:
 
 - `SKEYSEED = prf(Ni | Nr, g^ir)`
@@ -37,6 +39,7 @@ Upon completing `IKE_SA_INIT`, both peers compute:
 where `SK_d` derives subsequent Child SA keys (`KEYMAT = prf+(SK_d, [g^ir (new) |] Ni | Nr)`), `SK_ei`/`SK_er` and `SK_ai`/`SK_ar` protect encrypted `SK` payloads in each direction, and `SK_pi`/`SK_pr` bind peer authentication payloads to the handshake transcript.
 
 ### NAT Traversal (Section 2.23)
+
 Peers exchange `NAT_DETECTION_SOURCE_IP` and `NAT_DETECTION_DESTINATION_IP` notifications in `IKE_SA_INIT`, each computed as `SHA-1(SPIi | SPIr | IP | Port)`. A mismatch indicates an intervening NAT:
 
 - The initiator floats to UDP port 4500 for `IKE_AUTH` and prepends a 4-octet non-ESP marker (`0x00000000`) to all IKE messages on port 4500 to multiplex with UDP-encapsulated ESP packets.

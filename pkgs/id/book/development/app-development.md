@@ -37,6 +37,7 @@ browser's Draft field.
 | Build the Linux terminal executable | `python3 scripts/roc-kit.py build examples/field-notes --target stdio` |
 | Build the ID world module | `python3 scripts/roc-kit.py build examples/field-notes --target program` |
 | Search beyond the seven portable packages | `python3 scripts/roc-kit.py list --all --json Qr.to_svg` |
+| Limit discovery to one named package | `python3 scripts/roc-kit.py list --all --package id-sim-sdk DenseGrid` |
 | Export a package and its local dependencies | `python3 scripts/roc-kit.py bundle portable --package id-app-kit` |
 
 To rebuild all three adapters after editing the core, run
@@ -61,6 +62,30 @@ for polling, cancellation and ordered presence updates within one JavaScript
 realm. Keep portable replication decisions in
 [id-sync](../../packages/id-sync/README.md) so the same logic can run on
 other hosts.
+
+## Reuse the core, then add a host service
+
+Start with one command the offline guest can finish. Search for the rule or
+data structure before adding it to your app. For example, ask for an exact
+member of the runtime kit or a pure simulation helper:
+
+```sh
+python3 scripts/roc-kit.py list --json --matched-signatures runtime.History.undo
+python3 scripts/roc-kit.py list --all --json --matched-signatures id-sim-sdk.MotionBatch.replay
+```
+
+The first lookup is from the bundled kit. The second is source discovery:
+do not assume it ships in a generated project. Open the package's public
+consumer fixture and test the same import on the pinned Fleet toolchain.
+A catalogue hit tells you what you can look up, not what a host can run.
+
+Keep the game or app rules in the pure core. For a score table, let the core
+produce a final score from recorded inputs. Put submission, identity, retry,
+and the service's acceptance result in the host wrapper. Treat chat the same
+way: it can run next to the game without making network access a requirement
+for offline play. An unavailable provider should not erase the finished run
+or prevent a local replay. Use a local baseline and a separate host test for
+permission refusal and retry before calling the connected feature ready.
 
 ## Run a live app
 
@@ -152,6 +177,28 @@ The level is a set of input classes, not a ladder. Add a class when a rerun need
 An empty derived capability level does not mean there is nothing to record for an interactive replay: the counter has no capability requests, but replaying a session still needs the ordered participant inputs.
 
 Do not reissue a provider request just to replay a historical result. Supply the recorded event through the same update path. Also distinguish a deterministic model from a single-user model: two participants can send the same input against shared state, so a replay must preserve event order and participant identity where the guest uses it.
+
+### Resume a bounded arcade tape
+
+Pong and Brick Breaker provide pure checkpoint continuations:
+`PongText.resume_bounded` and `BreakerText.resume_bounded`. Give the helper a
+trusted game state, the next text inputs in order, and a caller-selected work
+limit. Both adapters also cap a tape at 512 inputs. The next rejected input
+is numbered on the existing game clock, not from the start of this chunk.
+
+Keep the last accepted checkpoint until the chunk succeeds. If the helper
+refuses the chunk or its sequence cannot advance, report that result before
+saving a replacement. A locally replayed finish does not count as a public
+leaderboard submission; the host handles identities and acceptance separately.
+
+From `pkgs/id`, dispatch the two existing public consumer suites to Fleet on
+your pushed commit. They cover continuing a checkpoint and refusal without
+running a browser or posting a score:
+
+```sh
+roc test packages/id-pong/tests/package.roc
+roc test packages/id-brick-breaker/tests/package.roc
+```
 
 ## First exercise: a plain-text counter
 

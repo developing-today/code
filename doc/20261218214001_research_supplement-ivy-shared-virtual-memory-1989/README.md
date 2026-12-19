@@ -3,7 +3,7 @@
 - **Batch**: `21513-b365` (`offset-producer-seat`)
 - **Track / Cells**: Track A (`A484`-`A486`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: K. Li and P. Hudak, *Memory Coherence in Shared Virtual Memory Systems*, ACM Transactions on Computer Systems 7(4):321-359 (November 1989) -- https://web.eecs.umich.edu/~mosharaf/Readings/Memory-Coherence.pdf
+- **Primary Source**: K. Li and P. Hudak, _Memory Coherence in Shared Virtual Memory Systems_, ACM Transactions on Computer Systems 7(4):321-359 (November 1989) -- https://web.eecs.umich.edu/~mosharaf/Readings/Memory-Coherence.pdf
 
 ## 1. Page-Based Distributed Shared Memory and Strict Coherence (A484)
 

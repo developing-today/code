@@ -3,7 +3,7 @@
 - **Batch**: `21513-b359` (`offset-producer-seat`)
 - **Track / Cells**: Track E (`E475`-`E477`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: S. Huque, P. Aras, J. Dickinson, J. Vcelak, and D. Blacka, *Multi-Signer DNSSEC Models*, RFC 8901 -- https://www.rfc-editor.org/rfc/rfc8901
+- **Primary Source**: S. Huque, P. Aras, J. Dickinson, J. Vcelak, and D. Blacka, _Multi-Signer DNSSEC Models_, RFC 8901 -- https://www.rfc-editor.org/rfc/rfc8901
 
 ## 1. The Multi-Provider DNSSEC Validation Problem (E475)
 

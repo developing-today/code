@@ -3,7 +3,7 @@
 - **Batch**: `21513-b359` (`offset-producer-seat`)
 - **Track / Cells**: Track F (`F475`-`F477`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: Kubernetes Documentation, *Sidecar Containers* -- https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/
+- **Primary Source**: Kubernetes Documentation, _Sidecar Containers_ -- https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/
 
 ## 1. Declaration and Startup Ordering (`initContainers` + `restartPolicy: Always`) (F475)
 

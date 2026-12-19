@@ -3,7 +3,7 @@
 - **Batch**: `21513-b348` (`code-producer-seat`)
 - **Track / Cells**: Track H (`H460`-`H462`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: PostgreSQL Documentation, *F.21. isn -- data types for international standard numbers (ISBN, ISMN, ISSN, EAN13, UPC)* -- https://www.postgresql.org/docs/current/isn.html
+- **Primary Source**: PostgreSQL Documentation, _F.21. isn -- data types for international standard numbers (ISBN, ISMN, ISSN, EAN13, UPC)_ -- https://www.postgresql.org/docs/current/isn.html
 
 ## 1. Compact Data Types and Unified EAN13 Storage Model (H460)
 
@@ -20,11 +20,13 @@ Because all eight types share the underlying 8-byte storage format, they are sig
 ## 2. Check-Digit Validation, Wildcard Completion, and Weak Mode (H461)
 
 ### Strict Input Validation & `?` Auto-Check-Digit
+
 By default (`isn_weak()` is `false`), `isn` validates the mathematical check digit of every input literal (Mod-10 weighted checksum for EAN13/UPC/ISBN13, Mod-11 with `X` for ISBN-10/ISSN-8) and rejects invalid numbers with an error.
 
 - **Wildcard `?` Input**: Passing `?` in the check-digit position (e.g., `'0-393-04002-?'::isbn`) automatically computes and fills in the valid check digit on input.
 
 ### Weak Input Mode (`isn_weak(boolean)`)
+
 Real-world catalogs frequently contain historical misprinted barcodes with invalid check digits. Calling `SELECT isn_weak(true);` switches the current session into **weak mode**:
 
 - Invalid check digits are accepted and stored with an internal **invalid-flag bit** set, formatted on output with a trailing `!` (e.g., `0-11-000322-5!`).

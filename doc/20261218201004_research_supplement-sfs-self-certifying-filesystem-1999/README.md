@@ -3,7 +3,7 @@
 - **Batch**: `21513-b362` (`code-producer-seat`)
 - **Track / Cells**: Track A (`A481`-`A483`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: D. Mazieres, M. Kaminsky, M. F. Kaashoek, and E. Witchel, *Separating Key Management from File System Security*, 17th ACM SOSP (1999), Operating Systems Review 34(5):124-139 -- https://pdos.csail.mit.edu/papers/sfs:sosp99.pdf
+- **Primary Source**: D. Mazieres, M. Kaminsky, M. F. Kaashoek, and E. Witchel, _Separating Key Management from File System Security_, 17th ACM SOSP (1999), Operating Systems Review 34(5):124-139 -- https://pdos.csail.mit.edu/papers/sfs:sosp99.pdf
 
 ## 1. Self-Certifying Pathnames and Global Namespace (A481)
 

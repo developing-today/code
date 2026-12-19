@@ -89,6 +89,55 @@ class OfflineStudyReceipt(unittest.TestCase):
             self.assertEqual(call("progress"), progress)
             self.assertEqual(study.path.read_bytes(), persisted)
 
+    def test_two_offline_readers_keep_independent_receipts(self):
+        notebook = Notebook()
+        record = citation.create(notebook.doc, {"type": citation.SELECTOR, "exact": "secret"})
+        unavailable = {"kind": "unavailable"}
+
+        with TemporaryDirectory() as scratch:
+            path = Path(scratch) / "study"
+            study = Study(path, lambda: 0)
+
+            def call(reader, operation, **fields):
+                return study.handle({"op": operation, "session": reader, **fields}, notebook)
+
+            keys, attempts, receipts, progress = {}, {}, {}, {}
+            for reader, mark, box in (("first", "remember", 1), ("second", "miss", 0)):
+                card = call(reader, "preview", citation=record, question="What is the word?")["id"]
+                self.assertEqual(call(reader, "confirm", id=card), {"kind": "saved", "id": card})
+                attempt = call(reader, "reveal", id=card)["attempt"]
+                receipt = call(reader, "grade", id=card, attempt=attempt, mark=mark)
+                self.assertEqual(receipt, {
+                    "kind": "graded", "card_id": card, "box": box, "interval": 1, "due_day": 1,
+                })
+                keys[reader], attempts[reader], receipts[reader] = card, attempt, receipt
+                progress[reader] = call(reader, "progress")
+
+            self.assertNotEqual(keys["first"], keys["second"])
+            self.assertNotEqual(attempts["first"], attempts["second"])
+            persisted = study.path.read_bytes()
+            self.assertNotIn(b"secret", persisted)
+            for attempt in attempts.values():
+                self.assertNotIn(attempt.encode(), persisted)
+
+            notebook.allow = False
+            study = Study(path, lambda: 0)
+            for reader, other, mark in (("first", "second", "remember"), ("second", "first", "miss")):
+                self.assertEqual(call(other, "grade", id=keys[reader], attempt=attempts[reader], mark=mark),
+                                 unavailable)
+                self.assertEqual(call(other, "forget", id=keys[reader]), unavailable)
+                self.assertEqual(call(reader, "grade", id=keys[reader], attempt=attempts[reader], mark=mark),
+                                 receipts[reader])
+                self.assertEqual(call(reader, "progress"), progress[reader])
+            self.assertEqual(study.path.read_bytes(), persisted)
+
+            self.assertEqual(call("first", "forget", id=keys["first"])["kind"], "forgotten")
+            study = Study(path, lambda: 0)
+            self.assertEqual(call("first", "progress")["reviews"], [])
+            self.assertEqual(call("second", "progress"), progress["second"])
+            self.assertEqual(call("second", "grade", id=keys["second"], attempt=attempts["second"], mark="miss"),
+                             receipts["second"])
+
 
 if __name__ == "__main__":
     unittest.main()

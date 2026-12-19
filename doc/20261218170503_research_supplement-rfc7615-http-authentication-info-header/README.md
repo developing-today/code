@@ -3,7 +3,7 @@
 - **Batch**: `21513-b356` (`code-producer-seat`)
 - **Track / Cells**: Track C (`C472`-`C474`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: J. Reschke, *HTTP Authentication-Info and Proxy-Authentication-Info Response Header Fields*, RFC 7615 -- https://www.rfc-editor.org/rfc/rfc7615
+- **Primary Source**: J. Reschke, _HTTP Authentication-Info and Proxy-Authentication-Info Response Header Fields_, RFC 7615 -- https://www.rfc-editor.org/rfc/rfc7615
 
 ## 1. Purpose and Decoupling from Digest Auth (C472)
 

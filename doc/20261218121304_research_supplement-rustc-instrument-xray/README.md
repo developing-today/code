@@ -3,7 +3,7 @@
 - **Batch**: `21513-b346` (`code-producer-seat`)
 - **Track / Cells**: Track I (`I457`-`I459`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: The Rust Unstable Book, *`instrument-xray`* -- https://doc.rust-lang.org/beta/unstable-book/compiler-flags/instrument-xray.html
+- **Primary Source**: The Rust Unstable Book, _`instrument-xray`_ -- https://doc.rust-lang.org/beta/unstable-book/compiler-flags/instrument-xray.html
 
 ## 1. Mechanism and Zero-Overhead Runtime Patching (I457)
 

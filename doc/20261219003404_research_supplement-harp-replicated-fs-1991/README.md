@@ -2,7 +2,7 @@
 
 - **Batch**: `21513-b371` (`offset-producer-seat`)
 - **Refs**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: B. Liskov, S. Ghemawat, R. Gruber, P. Johnson, L. Shrira, & M. Williams, *Replication in the Harp File System*, Proceedings of the 13th ACM Symposium on Operating Systems Principles (SOSP 1991), pp. 226-238, https://www.cs.cornell.edu/courses/cs614/2003sp/papers/LGG91.pdf
+- **Primary Source**: B. Liskov, S. Ghemawat, R. Gruber, P. Johnson, L. Shrira, & M. Williams, _Replication in the Harp File System_, Proceedings of the 13th ACM Symposium on Operating Systems Principles (SOSP 1991), pp. 226-238, https://www.cs.cornell.edu/courses/cs614/2003sp/papers/LGG91.pdf
 
 ## 1. Core Architectural Idea: Trading Disk Accesses for Network Communication
 
@@ -16,13 +16,13 @@ Harp is a replicated Unix file system accessed via the VFS interface (deployed u
 
 Harp extends Viewstamped Replication with an ordered in-memory operation log to support concurrent/overlapped client operations and large on-disk file system state. Five monotonically advancing pointers track each record's lifecycle:
 
-| Pointer | Meaning | Why the Gap Exists |
-| --- | --- | --- |
-| `FP` (First/Front Pointer) | Most recent client modification received by the primary. | `FP - CP` gap allows the primary to pipeline/overlap multiple concurrent operations without blocking on prior backup ACKs. |
-| `CP` (Commit Point) | Highest operation committed (acknowledged by backups; latest known commit on backups). | `CP - AP` gap decouples committing to clients from asynchronously applying operations to the local Unix file system. |
-| `AP` (Application Pointer) | Highest record dispatched to the local file system / disk on this node. | `AP - LB` gap allows batching and asynchronous disk write scheduling before durability completes. |
-| `LB` (Local Bottom / Disk Pointer) | Highest record whose effects are confirmed safely on local disk. | `LB - GLB` gap prevents discarding log entries while another replica still needs them to catch up. |
-| `GLB` (Global Bottom) | Highest record confirmed on disk at *all* replicas. | Log records at or below `GLB` can be garbage-collected safely. |
+| Pointer                            | Meaning                                                                                | Why the Gap Exists                                                                                                         |
+| ---------------------------------- | -------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `FP` (First/Front Pointer)         | Most recent client modification received by the primary.                               | `FP - CP` gap allows the primary to pipeline/overlap multiple concurrent operations without blocking on prior backup ACKs. |
+| `CP` (Commit Point)                | Highest operation committed (acknowledged by backups; latest known commit on backups). | `CP - AP` gap decouples committing to clients from asynchronously applying operations to the local Unix file system.       |
+| `AP` (Application Pointer)         | Highest record dispatched to the local file system / disk on this node.                | `AP - LB` gap allows batching and asynchronous disk write scheduling before durability completes.                          |
+| `LB` (Local Bottom / Disk Pointer) | Highest record whose effects are confirmed safely on local disk.                       | `LB - GLB` gap prevents discarding log entries while another replica still needs them to catch up.                         |
+| `GLB` (Global Bottom)              | Highest record confirmed on disk at _all_ replicas.                                    | Log records at or below `GLB` can be garbage-collected safely.                                                             |
 
 ## 3. Failover, Recovery, and Engineering Takeaways
 

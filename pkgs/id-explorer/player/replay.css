@@ -196,3 +196,25 @@ main[data-run-viewer] {
     flex: 1 1 auto;
   }
 }
+
+.replay-validator {
+  margin: 0;
+  padding: 0.6rem;
+  border: 1px solid var(--border, #314054);
+  border-radius: 8px;
+  min-width: 0;
+}
+
+.replay-validator :is(input, select) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  margin-block: 0.2rem;
+}
+
+.replay-provenance p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.85rem;
+}

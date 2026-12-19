@@ -3,7 +3,7 @@
 - **Batch**: `21513-b358` (`code-producer-seat`)
 - **Track / Cells**: Track A (`A475`-`A477`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: P. Keleher, A. L. Cox, S. Dwarkadas, and W. Zwaenepoel, *TreadMarks: Distributed Shared Memory on Standard Workstations and Operating Systems*, USENIX Winter 1994 -- https://www.usenix.org/conference/usenix-winter-1994-technical-conference/treadmarks-distributed-shared-memory-standard
+- **Primary Source**: P. Keleher, A. L. Cox, S. Dwarkadas, and W. Zwaenepoel, _TreadMarks: Distributed Shared Memory on Standard Workstations and Operating Systems_, USENIX Winter 1994 -- https://www.usenix.org/conference/usenix-winter-1994-technical-conference/treadmarks-distributed-shared-memory-standard
 
 ## 1. Lazy Release Consistency (LRC) and Vector Timestamps (A475)
 

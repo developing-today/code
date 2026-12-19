@@ -3,7 +3,7 @@
 - **Batch**: `21513-b367` (`offset-producer-seat`)
 - **Track / Cells**: Track C (`C487`-`C489`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: P. Saint-Andre, D. Crocker, and M. Nottingham, *Deprecating the "X-" Prefix and Similar Constructs in Application Protocols*, RFC 6648 / BCP 178 (June 2012) -- https://www.rfc-editor.org/info/rfc6648/
+- **Primary Source**: P. Saint-Andre, D. Crocker, and M. Nottingham, _Deprecating the "X-" Prefix and Similar Constructs in Application Protocols_, RFC 6648 / BCP 178 (June 2012) -- https://www.rfc-editor.org/info/rfc6648/
 
 ## 1. Why the `X-` Experimental Namespace Convention Failed (C487)
 

@@ -3,7 +3,7 @@
 - **Batch**: `21513-b357` (`offset-producer-seat`)
 - **Track / Cells**: Track F (`F472`-`F474`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: Kubernetes Documentation, *Container Lifecycle Hooks* -- https://kubernetes.io/docs/concepts/containers/container-lifecycle-hooks/
+- **Primary Source**: Kubernetes Documentation, _Container Lifecycle Hooks_ -- https://kubernetes.io/docs/concepts/containers/container-lifecycle-hooks/
 
 ## 1. Hook Types (`PostStart` and `PreStop`) and Handler Mechanisms (F472)
 

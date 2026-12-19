@@ -14,6 +14,7 @@ try {
     if (url.origin!=="https://id.test" || !url.pathname.startsWith("/try/")) return route.abort();
     if (url.pathname==="/try/league/api") {
       const params=url.searchParams;
+      if (params.has("scope")) return route.fulfill({status:503,json:{}});
       requests.push([request.method(),params.get("game"),params.get("difficulty")]);
       const safe=params.get("difficulty")==="22";
       return route.fulfill({json:{
@@ -42,11 +43,13 @@ try {
   await host.getByText("Complete a game to save a score.",{exact:true}).waitFor();
   await select.selectOption("22");
   await host.getByRole("button",{name:"Public standings",exact:true}).tap();
+  await host.getByRole("button",{name:"Legacy scores",exact:true}).tap();
   await host.getByText("Safe pilot",{exact:true}).waitFor();
   await host.getByText(/Self-reported scores/).waitFor();
   assert.equal(await host.getByText("Classic pilot",{exact:true}).count(),0);
   await select.selectOption("21");
   await host.getByRole("button",{name:"Public standings",exact:true}).tap();
+  await host.getByRole("button",{name:"Legacy scores",exact:true}).tap();
   await host.getByText("Classic pilot",{exact:true}).waitFor();
   assert.equal(await host.getByText("Safe pilot",{exact:true}).count(),0);
   await open("&offline=1");
@@ -78,11 +81,27 @@ try {
     }
     assert.equal(requests.length,before);
     await host.getByRole("button",{name:"Public standings",exact:true}).tap();
+    await host.getByRole("button",{name:"Legacy scores",exact:true}).tap();
     await host.getByText("Classic pilot",{exact:true}).waitFor();
     assert.deepEqual(requests.slice(before),[["GET",id,"2"]]);
     for (const [name,app] of [["Live chat","irc"],["Forum","phpbb"]]) {
       assert.equal(await host.getByRole("link",{name,exact:true}).getAttribute("href"),
         "/try/player/?app="+app+"&room="+id);
+    }
+    if (id==="trio-drop") {
+      // Oracle: restarting a finished guest keeps its exact prior position,
+      // even when the new game stays on the start screen without input.
+      const finished=JSON.parse(await page.textContent("#records"));
+      assert.equal(finished.phase,"over");
+      await page.tap("#restart");
+      await page.waitForFunction(()=>JSON.parse(document.querySelector("#records").textContent).phase==="play");
+      assert.equal(JSON.parse(await page.textContent("#records")).score,0);
+      const panel=page.locator("#autosave");
+      if (!await panel.evaluate(el=>el.open)) await panel.locator("summary").tap();
+      page.once("dialog",dialog=>dialog.accept());
+      await page.tap("#auto-previous");
+      await page.waitForFunction(()=>JSON.parse(document.querySelector("#records").textContent).phase==="over");
+      assert.deepEqual(JSON.parse(await page.textContent("#records")),finished);
     }
     await page.goto("https://id.test/try/player/?app="+id+"&private=1");
     await page.waitForSelector('body[data-state="ready"]');

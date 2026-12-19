@@ -17,14 +17,25 @@ ImportAccept := {}.{
 
     Applied := { state : Journal.State, added_ids : List(Str) }.{}
 
+    AcceptedEdits := { state : Journal.State, added_ids : List(Str), edits : List(Journal.Edit) }.{}
+
     accept : Journal.State, Str, List(Journal.Event) -> Try(Applied, Failure)
-    accept = |current, wire, selected| {
+    accept = |current, wire, selected| match accept_edits(current, wire, selected) {
+        Err(reason) => Err(reason)
+        Ok(result) => Ok({ state: result.state, added_ids: result.added_ids })
+    }
+
+    ## Produce exactly the additions actually applied, in wire order.
+    ## Replaying those edits on the trusted starting journal recreates state.
+    ## This does not persist a log or publish a receipt on its own.
+    accept_edits : Journal.State, Str, List(Journal.Event) -> Try(AcceptedEdits, Failure)
+    accept_edits = |current, wire, selected| {
         if List.len(selected) > 128 { Err(Failure.TooManySelections) }
         else { match ImportPreview.preview(current, wire) {
             Err(reason) => Err(Failure.InvalidWire(reason))
             Ok(fresh) => match validate(fresh.proposed_additions, selected, 0, []) {
                 Err(reason) => Err(reason)
-                Ok(ids) => apply_selected(current, fresh.proposed_additions, ids, 0, [])
+                Ok(ids) => apply_selected(current, fresh.proposed_additions, ids, 0, [], [])
             }
         } }
     }
@@ -66,16 +77,19 @@ validate = |fresh, selected, index, seen| match List.get(selected, index) {
         } }
 }
 
-apply_selected : Journal.State, List(Journal.Edit), List(Str), U64, List(Str) -> Try(ImportAccept.Applied, ImportAccept.Failure)
-apply_selected = |state, fresh, picks, index, applied| match List.get(fresh, index) {
-    Err(_) => Ok({ state, added_ids: applied })
+apply_selected : Journal.State, List(Journal.Edit), List(Str), U64, List(Str), List(Journal.Edit) -> Try(ImportAccept.AcceptedEdits, ImportAccept.Failure)
+apply_selected = |state, fresh, picks, index, applied, edits| match List.get(fresh, index) {
+    Err(_) => Ok({ state, added_ids: applied, edits })
     Ok(Journal.Edit.Add(event)) =>
-        if !contains_id(picks, event.id) { apply_selected(state, fresh, picks, index + 1, applied) }
-        else { match Journal.apply(state, Journal.Edit.Add(event)) {
-            Err(reason) => Err(ImportAccept.Failure.JournalRefused({ id: event.id, reason }))
-            Ok(next) => apply_selected(next, fresh, picks, index + 1, List.append(applied, event.id))
-        } }
-    Ok(_) => apply_selected(state, fresh, picks, index + 1, applied)
+        if !contains_id(picks, event.id) { apply_selected(state, fresh, picks, index + 1, applied, edits) }
+        else {
+            edit = Journal.Edit.Add(event)
+            match Journal.apply(state, edit) {
+                Err(reason) => Err(ImportAccept.Failure.JournalRefused({ id: event.id, reason }))
+                Ok(next) => apply_selected(next, fresh, picks, index + 1, List.append(applied, event.id), List.append(edits, edit))
+            }
+        }
+    Ok(_) => apply_selected(state, fresh, picks, index + 1, applied, edits)
 }
 
 fixture_date : Recurrence.Date

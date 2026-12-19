@@ -3,8 +3,8 @@
 - **Batch**: `21513-b371` (`offset-producer-seat`)
 - **Refs**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - Rust Compiler Development Guide, *Errors and lints*, https://rustc-dev-guide.rust-lang.org/diagnostics.html
-  - Rust Compiler Development Guide, *Debugging the compiler*, https://rustc-dev-guide.rust-lang.org/compiler-debugging.html
+  - Rust Compiler Development Guide, _Errors and lints_, https://rustc-dev-guide.rust-lang.org/diagnostics.html
+  - Rust Compiler Development Guide, _Debugging the compiler_, https://rustc-dev-guide.rust-lang.org/compiler-debugging.html
   - `rust-lang/rust`, `compiler/rustc_errors/src/lib.rs`, https://github.com/rust-lang/rust/blob/master/compiler/rustc_errors/src/lib.rs
 
 ## 1. Purpose and Mechanism (`#[track_caller]`)
@@ -21,12 +21,12 @@
 
 `DiagCtxt` in `compiler/rustc_errors/src/lib.rs` coordinates several orthogonal debugging knobs used together when investigating compiler diagnostics or ICEs:
 
-| Flag | `DiagCtxt` Field / Behavior | Debugging Use Case |
-| --- | --- | --- |
-| `-Z track-diagnostics` | Attaches `#[track_caller]` creation location to every emitted diagnostic. | Quickly jump to the exact `rustc_*` crate and line constructing a confusing error or lint. |
-| `-Z deduplicate-diagnostics=no` | Controls `deduplicate_diagnostics: bool` (default `true`). | Reveals suppressed duplicate diagnostics with a note (`duplicate diagnostic emitted due to -Z deduplicate-diagnostics=no`) when hunting redundant emission sites. |
-| `-Z treat-err-as-bug[=N]` | Calls `panic_if_treat_err_as_bug()` after the `N`-th error. | Forces an intentional ICE with a full Rust backtrace at the exact error emission site. |
-| `-Z macro-backtrace` | Controls `macro_backtrace: bool`. | Expands full macro invocation chains alongside the tracked compiler emission site. |
+| Flag                            | `DiagCtxt` Field / Behavior                                               | Debugging Use Case                                                                                                                                                |
+| ------------------------------- | ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `-Z track-diagnostics`          | Attaches `#[track_caller]` creation location to every emitted diagnostic. | Quickly jump to the exact `rustc_*` crate and line constructing a confusing error or lint.                                                                        |
+| `-Z deduplicate-diagnostics=no` | Controls `deduplicate_diagnostics: bool` (default `true`).                | Reveals suppressed duplicate diagnostics with a note (`duplicate diagnostic emitted due to -Z deduplicate-diagnostics=no`) when hunting redundant emission sites. |
+| `-Z treat-err-as-bug[=N]`       | Calls `panic_if_treat_err_as_bug()` after the `N`-th error.               | Forces an intentional ICE with a full Rust backtrace at the exact error emission site.                                                                            |
+| `-Z macro-backtrace`            | Controls `macro_backtrace: bool`.                                         | Expands full macro invocation chains alongside the tracked compiler emission site.                                                                                |
 
 ## 3. `DiagCtxt` Guarantees and Delayed Bugs
 

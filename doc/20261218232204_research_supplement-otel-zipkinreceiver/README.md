@@ -3,7 +3,7 @@
 - **Batch**: `21513-b368` (`code-producer-seat`)
 - **Track / Cells**: Track G (`G487`-`G489`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: OpenTelemetry Collector Contrib, *Zipkin Receiver (`zipkinreceiver`)* -- https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/receiver/zipkinreceiver/README.md
+- **Primary Source**: OpenTelemetry Collector Contrib, _Zipkin Receiver (`zipkinreceiver`)_ -- https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/receiver/zipkinreceiver/README.md
 
 ## 1. Ingestion Endpoint, Wire Formats, and HTTP Configuration (G487)
 

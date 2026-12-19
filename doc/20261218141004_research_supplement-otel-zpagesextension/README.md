@@ -3,7 +3,7 @@
 - **Batch**: `21513-b350` (`code-producer-seat`)
 - **Track / Cells**: Track G (`G463`-`G465`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: OpenTelemetry Collector Core, *zPages Extension (`zpagesextension`)* -- https://github.com/open-telemetry/opentelemetry-collector/tree/main/extension/zpagesextension
+- **Primary Source**: OpenTelemetry Collector Core, _zPages Extension (`zpagesextension`)_ -- https://github.com/open-telemetry/opentelemetry-collector/tree/main/extension/zpagesextension
 
 ## 1. Architecture, Default Binding, and Diagnostic Endpoints (G463)
 

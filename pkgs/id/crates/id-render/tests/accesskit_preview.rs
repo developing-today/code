@@ -120,3 +120,28 @@ fn accesskit_preview_preserves_preference_roles_and_labels() {
         (Role::SpinButton, Some("Width")),
     ]);
 }
+
+#[test]
+fn accesskit_preview_preserves_authored_heading_hierarchy() {
+    let fixture = r#"<document version="1"><page title="Outline">
+        <heading level="1">Title</heading>
+        <heading level="3">Detail</heading>
+        <heading level="6">Deep detail</heading>
+        <form action="save"><button action="save">Save</button></form>
+    </page></document>"#;
+    let result = preview(fixture, &[TargetPlan::new("mac")]).unwrap();
+    let artifact = match result.outcome("mac").unwrap() {
+        TargetOutcome::Rendered { artefact: Artefact::Native(artifact), .. } => artifact,
+        other => unreachable!("unexpected result: {other:?}"),
+    };
+    let update = initial_tree(artifact);
+    let headings = update.nodes.iter().filter_map(|(_, node)| {
+        (node.role() == Role::Heading).then(|| (node.label(), node.level()))
+    }).collect::<Vec<_>>();
+    assert_eq!(headings, [
+        (Some("Title"), Some(1)),
+        (Some("Detail"), Some(3)),
+        (Some("Deep detail"), Some(6)),
+    ]);
+    assert!(update.nodes.iter().all(|(_, node)| node.role() == Role::Heading || node.level().is_none()));
+}

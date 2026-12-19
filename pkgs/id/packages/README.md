@@ -46,6 +46,23 @@ external consumer manifests (including the cross-package starter witness), run `
 `unclassified` is not a capability or purity verdict. The presence of a
 consumer manifest is a source inventory, not proof of a passing test.
 
+## Check a reusable package's dependency claim
+
+When a pure app core depends on a package documented as zero-dependency, make
+that expectation explicit in the Fleet check. From `pkgs/id`:
+
+```sh
+python3 -B scripts/roc_package_import_policy.py \
+  --require-zero-dependency id-sim-sdk \
+  --require-zero-dependency id-runtime
+```
+
+The named gate fails if a package is missing, unclassified, or contradicts its
+documented claim. Use `--json` to keep the same check in a machine-readable
+report. This inspects manifests and imports; it does not prove runtime purity,
+grant capabilities, or run the public consumer suites. Treat a later host
+adapter's effects as a separate contract.
+
 ## Record package conformance
 
 Run this on a Fleet Linux runner from a clean, pushed checkout with pinned Roc,
@@ -184,9 +201,29 @@ these checks and all fourteen migrated utility cores. After building their web
 modules, run `node examples/roc-web-wasm/test/roc-kit.mjs` and
 `node examples/roc-web-wasm/test/portions.mjs` to exercise the web ABI.
 
-For a full adapter check, run `bash scripts/roc-kit-hosts-test.sh` in the same
-Linux toolchain with Node.js and Zig. It builds a new app in a temporary
-directory, compares browser and world output after each event, and checks the native transcript.
+### Check adapter parity before shipping
+
+From `pkgs/id`, run the starter host smoke test in the same Linux toolchain
+with Node.js and Zig:
+
+```sh
+bash scripts/roc-kit-hosts-test.sh
+```
+
+The test generates Field Notes in a temporary directory and builds all three
+adapters. The browser Wasm and ID world module must agree on decoded records
+and views and on the exact snapshot after each checked transition, including
+Unicode input, rejection and restore. The native executable has a separate
+plain-text edit/undo transcript check; it is not expected to emit browser
+records or snapshots.
+
+For your own app, build all three targets in one go with
+`python3 scripts/roc-kit.py build APP --target all`. Use the same logical
+actions on each host and compare the results that host exposes. Include one
+invalid input that preserves state and, where supported, a save/reopen case.
+Keep the fixture in the app or shared package tests so another host can replay
+it. A passing starter smoke test does not exercise your app, Android WebView,
+or the hosted room deployment.
 
 Run `python3 scripts/test_roc_kit_catalog.py` for qualified names, source-only
 discovery and JSON error behavior. For browser checks, build all three HTML

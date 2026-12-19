@@ -89,6 +89,34 @@ class Catalog(unittest.TestCase):
                                  [("id-sim-sdk", module)])
                 self.assertTrue(any(sig.startswith(f"{method} : ") for sig in rows[0]["signatures"]))
 
+    def test_exact_package_scope_respects_portable_discovery(self):
+        rows = json.loads(self.search("--package", "id-runtime", "--json",
+                                      "--matched-signatures", "undo").stdout)
+        self.assertEqual([(row["package"], row["module"]) for row in rows],
+                         [("id-runtime", "History")])
+        self.assertEqual(rows[0]["signatures"], ["undo : State -> State"])
+        self.assertEqual(json.loads(self.search("--package", "id-sim-sdk", "--json",
+                                               "DenseGrid", status=1).stdout), [])
+        sdk = json.loads(self.search("--all", "--package", "id-sim-sdk", "--json",
+                                     "DenseGrid").stdout)
+        self.assertEqual({row["package"] for row in sdk}, {"id-sim-sdk"})
+        self.assertTrue(all(not row["bundled"] for row in sdk))
+        self.assertEqual(json.loads(self.search("--all", "--package", "id-sim", "--json",
+                                               status=1).stdout), [])
+
+    def test_package_misses_explain_scope_without_changing_json(self):
+        for package, query, diagnostic in (
+            ("id-sim-sdk", "DenseGrid", "is source only. Use --all"),
+            ("id-runtim", "History", "Unknown Roc package 'id-runtim'. Try 'id-runtime'"),
+            ("id-runtime", "unknown-signature", "in 'id-runtime'"),
+        ):
+            with self.subTest(package=package):
+                result = self.search("--json", "--package", package, query, status=1)
+                self.assertEqual(json.loads(result.stdout), [])
+                self.assertIn(diagnostic, result.stderr)
+                if package == "id-runtime":
+                    self.assertNotIn("--all", result.stderr)
+
     def test_repository_scope(self):
         # Oracle: a legacy module is discoverable only by explicit opt-in.
         self.search("Qr.to_svg", status=1)
@@ -215,6 +243,21 @@ package [Consumer] {
         for row in inventory:
             for consumer in row["consumer_manifests"]:
                 self.assertTrue((ROOT / consumer).is_file(), consumer)
+
+    def test_scoped_inventory_keeps_row_shape_and_refuses_an_unknown_package(self):
+        command = [sys.executable, str(TOOL), "packages", "--json"]
+        full = subprocess.run(command, capture_output=True, text=True, check=True)
+        expected = next(row for row in json.loads(full.stdout) if row["package"] == "id-feed-reader")
+        scoped = subprocess.run(command + ["--package", "id-feed-reader"],
+                                capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(scoped.stdout), [expected])
+        self.assertEqual(scoped.stderr, "")
+        unknown = subprocess.run(command + ["--package", "id-feed-reade"],
+                                 capture_output=True, text=True)
+        self.assertEqual(unknown.returncode, 1)
+        self.assertEqual(json.loads(unknown.stdout), [])
+        self.assertIn("Unknown Roc package", unknown.stderr)
+        self.assertIn("id-feed-reader", unknown.stderr)
 
     def test_host_compatibility_matrix_covers_all_manifests_and_five_hosts(self):
         # Oracle: every checked-in manifest yields explicit 5-host compatibility rows

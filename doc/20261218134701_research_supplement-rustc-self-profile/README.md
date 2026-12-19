@@ -3,7 +3,7 @@
 - **Batch**: `21513-b349` (`offset-producer-seat`)
 - **Track / Cells**: Track I (`I460`-`I462`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: The Rust Unstable Book, *`self-profile`* -- https://doc.rust-lang.org/beta/unstable-book/compiler-flags/self-profile.html
+- **Primary Source**: The Rust Unstable Book, _`self-profile`_ -- https://doc.rust-lang.org/beta/unstable-book/compiler-flags/self-profile.html
 
 ## 1. Compiler Query-System Profiling Architecture (I460)
 

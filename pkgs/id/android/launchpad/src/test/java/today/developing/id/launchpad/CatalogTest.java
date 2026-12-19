@@ -110,6 +110,18 @@ public class CatalogTest {
                 Catalog.destination(listing("bill-split").put("launch", "/try/#bill-split"), null));
     }
 
+    @Test public void superUsesItsCanonicalHostedRouteAndNeverOffersOffline() throws JSONException {
+        JSONObject superApp = listing("super").put("launch", "/try/super/").put("shards", 1);
+        Catalog.LaunchOptions options = new Catalog.LaunchOptions(superApp, null, true);
+        assertEquals(Catalog.ORIGIN + "/try/super/", options.primaryUrl);
+        assertEquals("Launch", options.primaryLabel);
+        assertNull(options.offlineId);
+        assertEquals(Catalog.listingUrl("super"), Catalog.destination(superApp.put("shards", 2), null));
+        assertEquals(Catalog.listingUrl("super"),
+                Catalog.destination(superApp.put("shards", 1).put("namespace", "g-studio"), null));
+        assertEquals(Catalog.listingUrl("chess"), Catalog.destination(listing("chess").put("launch", "/try/super/"), null));
+    }
+
     @Test public void rejectsAmbiguousAndForeignShares() throws JSONException {
         JSONObject seed = Catalog.bundled(new JSONArray().put(listing("irc")).put(listing("chess")));
         String host = Catalog.ORIGIN;

@@ -127,6 +127,24 @@ Kinematics := {}.{
             }))
     }
 
+    ## Smallest closed axis-aligned box containing both input boxes.
+    ## This is an enclosure, not an intersection or a collision decision.
+    ## Select input endpoints directly, including at fixed-point extremes.
+    box_enclosure : Vec2, Vec2, Vec2, Vec2 -> Try({ lower : Vec2, upper : Vec2 }, [InvalidBounds])
+    box_enclosure = |a_lower, a_upper, b_lower, b_upper| match boxes_overlap(a_lower, a_upper, b_lower, b_upper) {
+        Err(InvalidBounds) => Err(InvalidBounds)
+        Ok(_) => Ok({
+            lower: {
+                x: if Fixed.to_raw(a_lower.x) <= Fixed.to_raw(b_lower.x) { a_lower.x } else { b_lower.x },
+                y: if Fixed.to_raw(a_lower.y) <= Fixed.to_raw(b_lower.y) { a_lower.y } else { b_lower.y },
+            },
+            upper: {
+                x: if Fixed.to_raw(a_upper.x) >= Fixed.to_raw(b_upper.x) { a_upper.x } else { b_upper.x },
+                y: if Fixed.to_raw(a_upper.y) >= Fixed.to_raw(b_upper.y) { a_upper.y } else { b_upper.y },
+            },
+        })
+    }
+
     ## Nearest point in a closed box, keeping interior points unchanged.
     ## Degenerate boxes are valid; inverted bounds are never normalized.
     nearest_box_point : Vec2, Vec2, Vec2 -> Try(Vec2, [InvalidBounds])
@@ -143,6 +161,15 @@ Kinematics := {}.{
                 y: Fixed.from_raw(clamp_raw(Fixed.to_raw(point.y), lo_y, hi_y)),
             })
         }
+    }
+
+    ## Exact closed-box hit test, including corners and degenerate boxes.
+    ## Reuse checked bounds and compare raw axes without subtracting extremes.
+    box_contains_point : Vec2, Vec2, Vec2 -> Try(Bool, [InvalidBounds])
+    box_contains_point = |point, lower, upper| match nearest_box_point(point, lower, upper) {
+        Err(InvalidBounds) => Err(InvalidBounds)
+        Ok(nearest) => Ok(Fixed.to_raw(nearest.x) == Fixed.to_raw(point.x) and
+            Fixed.to_raw(nearest.y) == Fixed.to_raw(point.y))
     }
 
     ## Inclusive circle intersection with an axis-aligned closed box.

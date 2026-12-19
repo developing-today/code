@@ -3,7 +3,7 @@
 - **Batch**: `21513-b363` (`offset-producer-seat`)
 - **Track / Cells**: Track B (`B481`-`B483`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: D. Bider, *Use of RSA Keys with SHA-256 and SHA-512 in the Secure Shell (SSH) Protocol*, RFC 8332 -- https://www.rfc-editor.org/rfc/rfc8332.html
+- **Primary Source**: D. Bider, _Use of RSA Keys with SHA-256 and SHA-512 in the Secure Shell (SSH) Protocol_, RFC 8332 -- https://www.rfc-editor.org/rfc/rfc8332.html
 
 ## 1. Public Key Format vs. Signature Algorithm Decoupling (B481)
 

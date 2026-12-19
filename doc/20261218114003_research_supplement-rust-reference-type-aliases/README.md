@@ -3,7 +3,7 @@
 - **Batch**: `21513-b345` (`offset-producer-seat`)
 - **Track / Cells**: Track D (`D457`-`D459`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: The Rust Reference, *Type aliases* -- https://doc.rust-lang.org/reference/items/type-aliases.html
+- **Primary Source**: The Rust Reference, _Type aliases_ -- https://doc.rust-lang.org/reference/items/type-aliases.html
 
 ## 1. Transparent Aliasing and Grammar (D457)
 
@@ -25,12 +25,14 @@ Key semantic properties from the Rust Reference:
 ## 2. Generic Parameters, Unchecked Bounds, and Constructor Resolution (D458)
 
 ### Generic Parameters and Non-Enforced Bounds
+
 Free type aliases may declare generic lifetime, type, and const parameters (e.g., `type Result<T> = std::result::Result<T, MyError>;`). However, the Rust Reference specifies a critical rule:
 
 - **Bounds on free type alias parameters and `where` clauses are not enforced at use sites** (only well-formedness of the expanded aliased type is checked where used). Consequently, `rustc` emits the `type_alias_bounds` warn-by-default lint when bounds appear on a free type alias, because callers can instantiate the alias without satisfying those bounds unless the underlying type itself requires them.
 - Default generic arguments on free type aliases are permitted in syntax, though `rustc` checks type-parameter defaults carefully during expansion.
 
 ### Value-Namespace vs. Type-Namespace Resolution
+
 A type alias introduces a binding **only in the type namespace**, not in the value namespace, with specific consequences for constructors:
 
 - **Enum Variants**: `type MyOpt<T> = Option<T>;` allows `MyOpt::Some(1)` and `MyOpt::None` in both expressions and patterns because variant paths resolve through the type namespace.

@@ -3,7 +3,7 @@
 - **Batch**: `21513-b352` (`code-producer-seat`)
 - **Track / Cells**: Track E (`E466`-`E468`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: D. Eastlake 3rd and M. Andrews, *Domain Name System (DNS) Cookies*, RFC 7873, May 2016 -- https://www.rfc-editor.org/rfc/rfc7873
+- **Primary Source**: D. Eastlake 3rd and M. Andrews, _Domain Name System (DNS) Cookies_, RFC 7873, May 2016 -- https://www.rfc-editor.org/rfc/rfc7873
 
 ## 1. Threat Model and EDNS0 `COOKIE` Option Wire Format (E466)
 
@@ -13,6 +13,7 @@ RFC 7873 introduces **DNS Cookies**, a lightweight, stateless-on-server EDNS0 me
 2. **UDP Reflection / Amplification DoS**: Allows a DNS server to distinguish return-routable clients (which echo a valid Server Cookie) from spoofed source-IP traffic, letting the server rate-limit or reject unauthenticated large UDP replies.
 
 ### EDNS0 Option 10 Wire Format
+
 - **Client-only request (first contact)**: `OPTION-CODE = 10`, `OPTION-LENGTH = 8`, payload = `Client Cookie` (8 bytes, pseudorandom function of client secret + server IP).
 - **Request with Server Cookie / Server response**: `OPTION-CODE = 10`, `OPTION-LENGTH = 16..40` (typically `16` bytes: 8-byte `Client Cookie` + 8-byte `Server Cookie`; RFC 7873 allows Server Cookie lengths of 8 to 32 bytes, refined to fixed 8 bytes in RFC 9018).
 - **Malformed Lengths**: Any `OPTION-LENGTH` other than `8` or `16..40` MUST be rejected with `FORMERR` (`RCODE = 1`).

@@ -3,7 +3,7 @@
 - **Batch**: `21513-b354` (`code-producer-seat`)
 - **Track / Cells**: Track C (`C469`-`C471`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: A. Hutton, J. Uberti, and M. Thomson, *The ALPN HTTP Header Field*, RFC 7639, August 2015 -- https://www.rfc-editor.org/rfc/rfc7639
+- **Primary Source**: A. Hutton, J. Uberti, and M. Thomson, _The ALPN HTTP Header Field_, RFC 7639, August 2015 -- https://www.rfc-editor.org/rfc/rfc7639
 
 ## 1. Purpose: Signaling Tunnel Protocols to HTTP `CONNECT` Proxies (C469)
 

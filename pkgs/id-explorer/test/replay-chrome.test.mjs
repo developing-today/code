@@ -1,7 +1,7 @@
 // Real headless Google Chrome (CDP over Node 22 WebSocket) browser test
 // against staged player/, replay-viewer.mjs, replay.css, and Miniflare workerd /try/runs/*.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { chromePath, launchChrome, cdpConnect } from "./replay-browser.mjs";
 import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { createRequire } from "node:module";
@@ -15,45 +15,12 @@ import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
 const require = createRequire(import.meta.url);
 const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
 
-const chromePath = [process.env.CHROME_BIN, "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser"]
-  .find((p) => p && existsSync(p));
-
-async function cdpConnect(wsUrl) {
-  const ws = new WebSocket(wsUrl);
-  await new Promise((resolve, reject) => {
-    ws.addEventListener("open", resolve, { once: true });
-    ws.addEventListener("error", reject, { once: true });
-  });
-  let seq = 0;
-  const pending = new Map();
-  const events = [];
-  ws.addEventListener("message", (msg) => {
-    const data = JSON.parse(msg.data);
-    if (data.id && pending.has(data.id)) {
-      const { resolve, reject } = pending.get(data.id);
-      pending.delete(data.id);
-      if (data.error) reject(new Error(data.error.message));
-      else resolve(data.result);
-    } else if (data.method) {
-      events.push(data);
-    }
-  });
-  const call = (method, params = {}) =>
-    new Promise((resolve, reject) => {
-      const id = ++seq;
-      pending.set(id, { resolve, reject });
-      ws.send(JSON.stringify({ id, method, params }));
-    });
-  return { call, events, close: () => ws.close() };
-}
-
 test("Oracle: real Chrome drives staged player.mjs, #step next_tick, playable #restart, Replay Viewer, Clear Cache, and /try/runs/:id?format=html",
   { skip: !chromePath },
   async (t) => {
     const stage = mkdtempSync(join(tmpdir(), "m2a-chrome-stage-"));
     const userData = mkdtempSync(join(tmpdir(), "m2a-chrome-prof-"));
     let chrome = null;
-    let chromeExited = null;
     let browser = null;
     let page = null;
     let server = null;
@@ -61,10 +28,7 @@ test("Oracle: real Chrome drives staged player.mjs, #step next_tick, playable #r
     t.after(async () => {
       try { page?.close(); } catch {}
       try { browser?.close(); } catch {}
-      if (chrome && chrome.exitCode === null && chrome.signalCode === null) {
-        try { chrome.kill("SIGKILL"); } catch {}
-        await chromeExited;
-      }
+      await chrome?.close();
       try { server?.close(); } catch {}
       try { await mf?.dispose(); } catch {}
       rmSync(stage, { recursive: true, force: true });
@@ -130,6 +94,12 @@ test("Oracle: real Chrome drives staged player.mjs, #step next_tick, playable #r
 
     server = http.createServer(async (req, res) => {
       try {
+        // Simulate the separate archive binding at this exact content address.
+        if (req.url === "/try/validators/v1/sha256/" + wasmSha + ".wasm") {
+          res.writeHead(200, { "content-type": "application/wasm" });
+          res.end(wasmBytes);
+          return;
+        }
         const chunks = [];
         for await (const ch of req) chunks.push(ch);
         const body = chunks.length ? Buffer.concat(chunks) : undefined;
@@ -157,35 +127,8 @@ test("Oracle: real Chrome drives staged player.mjs, #step next_tick, playable #r
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
     const base = `http://127.0.0.1:${server.address().port}`;
 
-    chrome = spawn(chromePath, [
-      "--headless=new",
-      "--no-sandbox",
-      "--disable-gpu",
-      "--remote-debugging-port=0",
-      `--user-data-dir=${userData}`,
-      "about:blank",
-    ], { stdio: ["ignore", "pipe", "pipe"] });
-    chromeExited = new Promise((resolve) => {
-      if (chrome.exitCode !== null || chrome.signalCode !== null) return resolve();
-      chrome.once("exit", resolve);
-      chrome.once("error", resolve);
-    });
-
-    const wsUrl = await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("Chrome CDP timeout")), 10000);
-      let buf = "";
-      const onData = (chunk) => {
-        buf += chunk.toString();
-        const m = buf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
-        if (m) {
-          clearTimeout(timer);
-          resolve(m[1]);
-        }
-      };
-      chrome.stderr.on("data", onData);
-      chrome.stdout.on("data", onData);
-    });
-
+    chrome = launchChrome(userData);
+    const wsUrl = await chrome.ready;
     browser = await cdpConnect(wsUrl);
     const { targetInfos } = await browser.call("Target.getTargets");
     const pageTarget = targetInfos.find((i) => i.type === "page") ?? targetInfos[0];
@@ -396,7 +339,9 @@ test("Oracle: real Chrome drives staged player.mjs, #step next_tick, playable #r
     assert.equal(alarmDiag.controlsHidden, false, `R3-BUG-1: #controls must remain visible (${JSON.stringify(alarmDiag)})`);
     assert.doesNotMatch(alarmDiag.status, /Invalid input seat/);
 
-    // 6. Navigate to /try/runs/:id?format=html in real Chrome
+    // 6. The current app has since changed. The standalone viewer must load
+    // the original digest without using a mutable app path.
+    writeFileSync(join(playerDir, "apps/switchback-web.wasm"), Buffer.from("not the archived release"));
     await page.call("Page.navigate", { url: `${base}/try/runs/${uploadedRunId}?format=html` });
     await waitFor('document.getElementById("replay-verify-status")?.dataset?.verifyState === "verified"');
     const standaloneMsg = await evalJs('document.getElementById("replay-verify-status").textContent');
@@ -425,17 +370,13 @@ test("Oracle: real Chrome notebook preserves DOM/draft on #replay-exit (R5-CHAL2
     const stage = mkdtempSync(join(tmpdir(), "m2a-chrome-nb-stage-"));
     const userData = mkdtempSync(join(tmpdir(), "m2a-chrome-prof-"));
     let chrome = null;
-    let chromeExited = null;
     let browser = null;
     let page = null;
     let server = null;
     t.after(async () => {
       try { page?.close(); } catch {}
       try { browser?.close(); } catch {}
-      if (chrome && chrome.exitCode === null && chrome.signalCode === null) {
-        try { chrome.kill("SIGKILL"); } catch {}
-        await chromeExited;
-      }
+      await chrome?.close();
       try { server?.close(); } catch {}
       rmSync(stage, { recursive: true, force: true });
       rmSync(userData, { recursive: true, force: true });
@@ -532,27 +473,8 @@ export const WebWasmApp = {
     await new Promise((r) => server.listen(0, "127.0.0.1", r));
     const base = `http://127.0.0.1:${server.address().port}`;
 
-    chrome = spawn(chromePath, [
-      "--headless=new",
-      "--no-sandbox",
-      "--disable-gpu",
-      "--disable-dev-shm-usage",
-      "--remote-debugging-port=0",
-      `--user-data-dir=${userData}`,
-      "about:blank",
-    ], { stdio: ["ignore", "ignore", "pipe"] });
-    chromeExited = new Promise((r) => chrome.once("exit", r));
-    const wsUrl = await new Promise((resolve, reject) => {
-      let buf = "";
-      const timer = setTimeout(() => reject(new Error("Chrome DevTools startup timeout")), 15000);
-      chrome.stderr.on("data", (chunk) => {
-        buf += chunk.toString();
-        const m = buf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
-        if (m) { clearTimeout(timer); resolve(m[1]); }
-      });
-      chrome.once("exit", (code) => { clearTimeout(timer); reject(new Error("Chrome exited early: " + code)); });
-    });
-
+    chrome = launchChrome(userData);
+    const wsUrl = await chrome.ready;
     browser = await cdpConnect(wsUrl);
     const { targetId } = await browser.call("Target.createTarget", { url: `${base}/try/player/?app=notebook` });
     const { result: targets } = await fetch(`http://${new URL(wsUrl).host}/json/list`).then((r) => r.json().then((result) => ({ result })));

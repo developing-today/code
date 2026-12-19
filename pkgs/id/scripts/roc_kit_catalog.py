@@ -82,10 +82,12 @@ def manifest_exports(source, path):
     return modules
 
 
-def catalog(root, include_all=False):
+def catalog(root, include_all=False, *, package=None):
     """Read manifest exports and signatures inside the matching module type."""
     for path, bundled in manifests(root, include_all):
         folder = path.parent
+        if package is not None and folder.name != package:
+            continue
         manifest = path.read_text(encoding="utf-8")
         alias = package_alias(path)
         for module in manifest_exports(manifest, path):
@@ -182,6 +184,17 @@ def package_inventory(root):
 
 def show_packages(root, args):
     rows = package_inventory(root)
+    if args.package:
+        selected = [row for row in rows if row["package"] == args.package]
+        if not selected:
+            if args.json:
+                print("[]")
+            near = get_close_matches(args.package, [row["package"] for row in rows], n=1)
+            suggestion = f" Try {near[0]!r}." if near else ""
+            print(f"Unknown Roc package {args.package!r}.{suggestion} Use `roc-kit packages` to list packages.",
+                  file=sys.stderr)
+            return 1
+        rows = selected
     if args.json:
         print(json.dumps(rows, indent=2))
     else:
@@ -217,7 +230,7 @@ def matching_members(row, terms):
 
 
 def show(root, args):
-    rows = list(catalog(root, args.all))
+    rows = list(catalog(root, args.all, package=args.package))
     terms = args.query.casefold().split()
     matches = []
     for row in rows:
@@ -236,12 +249,30 @@ def show(root, args):
         print(json.dumps(matches, indent=2))
     if matches:
         return 0
+    if args.package and not rows:
+        packages = {path.parent.name: bundled for path, bundled in manifests(root, True)
+                    if path.is_file()}
+        if args.package in packages:
+            if not args.all and not packages[args.package]:
+                print(f"Roc package {args.package!r} is source only. Use --all to include it.",
+                      file=sys.stderr)
+            else:
+                print(f"No public Roc modules found in package {args.package!r}.", file=sys.stderr)
+        else:
+            near = get_close_matches(args.package, sorted(packages), n=1)
+            suggestion = f" Try {near[0]!r}." if near else ""
+            print(f"Unknown Roc package {args.package!r}.{suggestion} Use `roc-kit packages` to list packages.",
+                  file=sys.stderr)
+        return 1
     choices = {row["module"].casefold(): row["module"] for row in rows}
     near = get_close_matches(args.query.casefold(), choices, n=1)
     hint = f"Try {choices[near[0]]}." if near else "Try a shorter search."
-    if not args.all:
-        hint += " Use --all to search other ID packages."
-    print(f"No Roc modules matched {args.query!r}. {hint}", file=sys.stderr)
+    if args.package:
+        print(f"No Roc modules matched {args.query!r} in {args.package!r}. {hint}", file=sys.stderr)
+    else:
+        if not args.all:
+            hint += " Use --all to search other ID packages."
+        print(f"No Roc modules matched {args.query!r}. {hint}", file=sys.stderr)
     return 1
 
 

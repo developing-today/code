@@ -724,16 +724,20 @@ fn lower_html_v2(
                 .map(|u| format!(" {u}"))
                 .unwrap_or_default();
             if let Some((min, value, max)) = v2::meter_values(attrs) {
-                let shown = format!(
-                    "{}/{}{unit} ({}%)",
-                    v2::meter_number(value),
-                    v2::meter_number(max),
-                    v2::meter_percent(min, value, max)
-                );
+                let reading = v2::meter_number(value);
+                let maximum = v2::meter_number(max);
+                let percent = v2::meter_percent(min, value, max);
+                let shown = format!("{reading}/{maximum}{unit} ({percent}%)");
+                let accessible_value = if unit.is_empty() {
+                    String::new()
+                } else {
+                    let value_text = format!("{reading}{unit} of {maximum}{unit} ({percent}%)");
+                    format!(r#" aria-valuetext="{}""#, escape_html(&value_text))
+                };
                 let _ = write!(
                     out,
                     "<p class=\"id-meter\"><span>{label}</span> \
-                     <meter min=\"{min}\" max=\"{max}\" value=\"{value}\" aria-label=\"{label}\">{shown}</meter> \
+                     <meter min=\"{min}\" max=\"{max}\" value=\"{value}\" aria-label=\"{label}\"{accessible_value}>{shown}</meter> \
                      <span>{shown}</span></p>",
                     label = escape_html(label),
                     shown = escape_html(&shown),
@@ -801,23 +805,30 @@ fn lower_html_v2(
                 v2::format_number(hi),
                 v2::format_number(last)
             );
+            let value_header = if unit.is_empty() {
+                "Value".to_owned()
+            } else {
+                format!("Value ({})", unit.trim_start())
+            };
             let _ = write!(
                 out,
                 "<figure class=\"id-sparkline\"><figcaption>{}</figcaption>\
                  <svg role=\"img\" aria-label=\"{}\" viewBox=\"0 0 100 20\" \
                  preserveAspectRatio=\"none\" width=\"100\" height=\"20\">\
                  <polyline fill=\"none\" stroke=\"currentColor\" points=\"{}\"/></svg>\
-                 <details><summary>Data</summary><table><tr><th>#</th><th>Value</th></tr>",
+                 <details><summary>Data for {}</summary><table><tr><th scope=\"col\">#</th><th scope=\"col\">{}</th></tr>",
                 escape_html(title),
                 escape_html(&summary),
                 sparkline_polyline(&points, lo, hi),
+                escape_html(title),
+                escape_html(&value_header),
             );
             for (i, v) in points.iter().enumerate() {
                 let _ = write!(
                     out,
                     "<tr><td>{}</td><td>{}</td></tr>",
                     i + 1,
-                    v2::format_number(*v)
+                    v2::format_exact_value(*v)
                 );
             }
             out.push_str("</table></details></figure>");
@@ -888,9 +899,9 @@ fn lower_html_v2(
                 let _ = write!(
                     out,
                     " data-x=\"{}\" data-y=\"{}\" data-z=\"{}\"",
-                    v2::format_number(x),
-                    v2::format_number(y),
-                    v2::format_number(z)
+                    v2::format_exact_value(x),
+                    v2::format_exact_value(y),
+                    v2::format_exact_value(z)
                 );
             }
             let _ = write!(out, ">{}</span>", escape_html(&summary));
@@ -1771,7 +1782,7 @@ mod tests {
             ),
         };
         let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
-        assert!(html.contains(r#"<meter min="0.00001" max="0.00003" value="0.00002" aria-label="Signal">"#), "{html}");
+        assert!(html.contains(r#"<meter min="0.00001" max="0.00003" value="0.00002" aria-label="Signal" aria-valuetext="2e-5 V of 3e-5 V (50%)">"#), "{html}");
         assert!(html.contains("2e-5/3e-5 V"), "{html}");
         assert!(!html.contains("0/0"), "{html}");
     }
@@ -1834,7 +1845,7 @@ mod tests {
             },
         );
         assert!(
-            html.contains("<meter min=\"0\" max=\"10\" value=\"3\" aria-label=\"Disk\">"),
+            html.contains(r#"<meter min="0" max="10" value="3" aria-label="Disk" aria-valuetext="3 GB of 10 GB (30%)">"#),
             "{html}"
         );
         assert!(html.contains("3/10 GB (30%)"), "{html}");
@@ -1908,6 +1919,82 @@ mod tests {
         assert!(gemini.contains("[error] Sync failed"), "{gemini}");
         assert!(gemini.contains("Load: ▁▄▂█"), "{gemini}");
         assert!(gemini.contains("main.rs"), "{gemini}");
+    }
+
+    #[test]
+    fn html_meter_keeps_authored_units_in_accessible_value() {
+        let doc = SemanticDoc {
+            title: "Readings".into(),
+            actions: vec![],
+            root: v2_el("page", &[], None, vec![
+                v2_el("meter", &[("label", "Used"), ("min", "0"), ("max", "8"), ("value", "2"), ("unit", "A & B")], None, vec![]),
+                v2_el("meter", &[("label", "Count"), ("min", "0"), ("max", "8"), ("value", "2"), ("unit", " ")], None, vec![]),
+            ]),
+        };
+        let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        assert!(html.contains(r#"aria-valuetext="2 A &amp; B of 8 A &amp; B (25%)""#), "{html}");
+        assert!(html.contains(r#"value="2" aria-label="Count">"#), "{html}");
+    }
+
+    #[test]
+    fn html_sparkline_table_keeps_raw_point_values() {
+        let encoded = "0.00004,-0,1.23456789,-1e308,5e-324";
+        let doc = SemanticDoc {
+            title: "Trend".into(),
+            actions: vec![],
+            root: v2_el("page", &[], None, vec![
+                v2_el("sparkline", &[("points", encoded)], None, vec![]),
+            ]),
+        };
+        let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        let table = html.split_once("<table>").unwrap().1.split_once("</table>").unwrap().0;
+        let expected: Vec<_> = encoded.split(',')
+            .map(|value| value.parse::<f64>().unwrap().to_bits())
+            .collect();
+        let actual: Vec<_> = table.split("<tr><td>").skip(1).enumerate().map(|(index, row)| {
+            let (number, cell) = row.split_once("</td><td>").unwrap();
+            assert_eq!(number.parse::<usize>().unwrap(), index + 1);
+            cell.split_once("</td>").unwrap().0.parse::<f64>().unwrap().to_bits()
+        }).collect();
+        assert_eq!(actual, expected, "{html}");
+    }
+
+    #[test]
+    fn html_sparkline_disclosures_keep_their_titles_and_units() {
+        let doc = SemanticDoc {
+            title: "Trends".into(),
+            actions: vec![],
+            root: v2_el("page", &[], None, vec![
+                v2_el("sparkline", &[("title", "Requests & retries"), ("unit", " ms <1 "), ("points", "1,2")], None, vec![]),
+                v2_el("sparkline", &[("title", "Errors"), ("points", "0,1")], None, vec![]),
+            ]),
+        };
+        let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        assert!(html.contains(r#"<summary>Data for Requests &amp; retries</summary><table><tr><th scope="col">#</th><th scope="col">Value (ms &lt;1)</th></tr>"#), "{html}");
+        assert!(html.contains(r#"<summary>Data for Errors</summary><table><tr><th scope="col">#</th><th scope="col">Value</th></tr>"#), "{html}");
+    }
+
+    #[test]
+    fn html_spatial_sources_keep_exact_coordinates_in_data_attributes() {
+        let doc = SemanticDoc {
+            title: "Sound".into(),
+            actions: vec![],
+            root: v2_el("page", &[], None, vec![
+                v2_el("spatial-source", &[("caption", "Quiet bell"), ("x", "0.00004"), ("y", "-0"), ("z", "1.23456789")], None, vec![]),
+                v2_el("spatial-source", &[("caption", "No coordinates"), ("x", "12"), ("y", "10001")], None, vec![]),
+            ]),
+        };
+        let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        let mut sources = html.split(r#"data-spatial-source="1""#).skip(1);
+        let first = sources.next().unwrap().split_once('>').unwrap().0;
+        for (axis, expected) in [("x", 0.00004_f64), ("y", -0.0_f64), ("z", 1.23456789_f64)] {
+            let prefix = format!(" data-{axis}=\"");
+            let (actual, _) = first.split_once(prefix.as_str()).unwrap().1.split_once('"').unwrap();
+            assert_eq!(actual.parse::<f64>().unwrap().to_bits(), expected.to_bits());
+        }
+        let invalid = sources.next().unwrap().split_once('>').unwrap().0;
+        assert!(!invalid.contains(" data-"), "{html}");
+        assert!(html.contains("[Spatial: No coordinates]"), "{html}");
     }
 
     #[test]

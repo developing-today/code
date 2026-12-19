@@ -3,7 +3,7 @@
 - **Batch**: `21513-b347` (`offset-producer-seat`)
 - **Track / Cells**: Track C (`C460`-`C462`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: H. Thompson and C. Lilley, *XML Media Types*, RFC 7303, July 2014 -- https://www.rfc-editor.org/rfc/rfc7303
+- **Primary Source**: H. Thompson and C. Lilley, _XML Media Types_, RFC 7303, July 2014 -- https://www.rfc-editor.org/rfc/rfc7303
 
 ## 1. Media Type Family and Alignment of `text/xml` with `application/xml` (C460)
 

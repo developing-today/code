@@ -3,7 +3,7 @@
 - **Batch**: `21513-b367` (`offset-producer-seat`)
 - **Track / Cells**: Track I (`I484`-`I486`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: The Cargo Book, *`cargo rustc` (`-Z print-type-sizes`)* -- https://doc.rust-lang.org/cargo/commands/cargo-rustc.html (see also The Rust Unstable Book, `#[rustc_dump_layout]` -- https://doc.rust-lang.org/beta/unstable-book/language-features/rustc-attrs.html)
+- **Primary Source**: The Cargo Book, _`cargo rustc` (`-Z print-type-sizes`)_ -- https://doc.rust-lang.org/cargo/commands/cargo-rustc.html (see also The Rust Unstable Book, `#[rustc_dump_layout]` -- https://doc.rust-lang.org/beta/unstable-book/language-features/rustc-attrs.html)
 
 ## 1. Purpose, Invocation, and Output Structure (I484)
 

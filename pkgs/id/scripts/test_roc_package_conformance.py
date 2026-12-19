@@ -2,7 +2,7 @@
 
 from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
-from io import StringIO
+from io import BytesIO, StringIO
 import json
 from pathlib import Path
 import subprocess
@@ -16,7 +16,8 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
 from roc_package_conformance import (
-    base_rows, check, combine, generate, main, markdown, record_status, render_checked, verdict,
+    base_rows, check, combine, emit_json, generate, main, markdown, read_record,
+    record_status, render_checked, verdict,
 )
 
 ROOT = Path(".")
@@ -167,7 +168,7 @@ class Conformance(unittest.TestCase):
             with (
                 self.subTest(required=required),
                 patch.object(sys, "argv", ["recorder", "check", "evidence.json", *flags]),
-                patch.object(Path, "read_text", return_value=json.dumps(data)),
+                patch.object(Path, "open", return_value=BytesIO(json.dumps(data).encode("utf-8"))),
                 patch("roc_package_conformance.identity", return_value=SOURCE),
                 patch("roc_package_conformance.base_rows", return_value=iter(ROWS)),
                 patch("roc_package_conformance.generate") as capture,
@@ -190,7 +191,7 @@ class Conformance(unittest.TestCase):
             with (
                 self.subTest(required=required),
                 patch.object(sys, "argv", ["recorder", "render", "evidence.json", *flags]),
-                patch.object(Path, "read_text", return_value=json.dumps(data)),
+                patch.object(Path, "open", return_value=BytesIO(json.dumps(data).encode("utf-8"))),
                 patch("roc_package_conformance.identity", return_value=SOURCE),
                 patch("roc_package_conformance.base_rows", return_value=iter(ROWS)),
                 patch("roc_package_conformance.generate") as capture,
@@ -218,7 +219,7 @@ class Conformance(unittest.TestCase):
                 with (
                     self.subTest(action=action, diagnostic=diagnostic),
                     patch.object(sys, "argv", ["recorder", action, "evidence.json"]),
-                    patch.object(Path, "read_text", return_value=raw),
+                    patch.object(Path, "open", return_value=BytesIO(raw.encode("utf-8"))),
                     patch("roc_package_conformance.identity") as source,
                     redirect_stdout(StringIO()) as output,
                     redirect_stderr(StringIO()) as errors,
@@ -227,6 +228,48 @@ class Conformance(unittest.TestCase):
                     self.assertEqual(output.getvalue(), "")
                     self.assertIn(diagnostic, errors.getvalue())
                     source.assert_not_called()
+
+    def test_cli_reports_deep_evidence_without_traceback(self):
+        # JSON decoder nesting limits vary by interpreter. Exercise its
+        # refusal path directly instead of guessing at a portable threshold.
+        with TemporaryDirectory() as tmp:
+            receipt = Path(tmp) / "receipt.json"
+            receipt.write_bytes(b"[]")
+            for action in ("check", "render", "combine"):
+                with (
+                    self.subTest(action=action),
+                    patch("roc_package_conformance.json.loads", side_effect=RecursionError),
+                    patch("roc_package_conformance.identity") as source,
+                    redirect_stdout(StringIO()) as output,
+                    redirect_stderr(StringIO()) as errors,
+                ):
+                    self.assertEqual(main([action, str(receipt)]), 2)
+                    self.assertEqual(output.getvalue(), "")
+                    self.assertEqual(
+                        errors.getvalue().strip(),
+                        f"{str(receipt)!r}: conformance JSON evidence is nested too deeply",
+                    )
+                    source.assert_not_called()
+
+    def test_combine_names_the_unreadable_evidence_input(self):
+        data, _ = self.record()
+        with TemporaryDirectory() as tmp:
+            first = Path(tmp) / "good evidence.json"
+            second = Path(tmp) / "damaged evidence.json"
+            first.write_text(json.dumps(data), encoding="utf-8")
+            second.write_text("{", encoding="utf-8")
+            with (
+                patch("roc_package_conformance.identity", return_value=SOURCE),
+                patch("roc_package_conformance.base_rows", side_effect=lambda _: iter(ROWS)),
+                patch("roc_package_conformance.generate") as capture,
+                redirect_stdout(StringIO()) as output,
+                redirect_stderr(StringIO()) as errors,
+            ):
+                self.assertEqual(main(["combine", str(first), str(second)]), 2)
+            capture.assert_not_called()
+            self.assertEqual(output.getvalue(), "")
+            self.assertTrue(errors.getvalue().startswith(f"{str(second)!r}: "))
+            self.assertNotIn(first.name, errors.getvalue())
 
     def test_check_requires_exact_record_and_nullable_package_fields(self):
         data, _ = self.record()
@@ -304,8 +347,8 @@ class Conformance(unittest.TestCase):
             with (
                 self.subTest(required=required),
                 patch.object(sys, "argv", ["recorder", "combine", *records, *flags]),
-                patch.object(Path, "read_text", autospec=True,
-                             side_effect=lambda path, **kw: json.dumps(records[path.name])),
+                patch.object(Path, "open", autospec=True,
+                             side_effect=lambda path, mode: BytesIO(json.dumps(records[path.name]).encode("utf-8"))),
                 patch("roc_package_conformance.identity", return_value=SOURCE),
                 patch("roc_package_conformance.base_rows", side_effect=lambda root: iter(ROWS)),
                 patch("roc_package_conformance.generate") as capture,
@@ -344,6 +387,30 @@ class Conformance(unittest.TestCase):
         data["packages"][1]["aggregate_tests"] = 9
         with self.assertRaisesRegex(ValueError, "dedicated fixture"):
             self.verify(data)
+
+    def test_reader_and_writer_share_the_inclusive_byte_limit(self):
+        data, _ = self.record()
+        expected = json.dumps(data, indent=2) + "\n"
+        limit = len(expected.encode("utf-8"))
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "receipt.json"
+            with patch("roc_package_conformance.MAX_RECORD_BYTES", limit):
+                exact = StringIO()
+                with redirect_stdout(exact):
+                    emit_json(data)
+                self.assertEqual(exact.getvalue(), expected)
+                path.write_bytes(expected.encode("utf-8"))
+                self.assertEqual(read_record(path), data)
+                path.write_bytes(expected.encode("utf-8") + b" ")
+                with self.assertRaisesRegex(ValueError, "exceeds the byte limit"):
+                    read_record(path)
+
+            with patch("roc_package_conformance.MAX_RECORD_BYTES", limit - 1):
+                refused = StringIO()
+                with redirect_stdout(refused):
+                    with self.assertRaisesRegex(ValueError, "exceeds the byte limit"):
+                        emit_json(data)
+                self.assertEqual(refused.getvalue(), "")
 
     def test_cli_3352_rejects_empty_record_paths_before_reading(self):
         for argv in (["prog", "check", ""], ["prog", "render", "  "], ["prog", "combine", ""]):

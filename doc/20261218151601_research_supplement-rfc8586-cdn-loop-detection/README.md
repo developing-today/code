@@ -3,7 +3,7 @@
 - **Batch**: `21513-b352` (`code-producer-seat`)
 - **Track / Cells**: Track C (`C466`-`C468`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: S. Ludin, M. Nottingham, and N. Sullivan, *Loop Detection in Content Delivery Networks (CDNs)*, RFC 8586, April 2019 -- https://www.rfc-editor.org/rfc/rfc8586
+- **Primary Source**: S. Ludin, M. Nottingham, and N. Sullivan, _Loop Detection in Content Delivery Networks (CDNs)_, RFC 8586, April 2019 -- https://www.rfc-editor.org/rfc/rfc8586
 
 ## 1. Motivation and `CDN-Loop` Header Grammar (C466)
 

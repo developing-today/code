@@ -128,6 +128,7 @@ async function join(mobile) {
         }
         if(m.type==='ack'&&m.x===-550&&m.y===2950)probe.ack=true
         if(m.type==='pose')probe.peers.add(m.player.id)
+        if(m.type==='poses')for(const p of m.players)if(p.id!==probe.id)probe.peers.add(p.id)
         if(m.type==='leave'){probe.peers.delete(m.id);probe.left.add(m.id)}
         if(m.type==='recover')faults.add('Unexpected position correction')
       }catch{faults.add('Unexpected server frame')}
@@ -188,19 +189,40 @@ try{
   await second.context.setOffline(true)
   await checkSoon(()=>first.left.has(second.id)&&!first.peers.has(second.id),'Missing leave notification')
   requireCheck(await first.page.locator('#status').innerText().then(t=>t.includes('Online')),'Remaining visitor disconnected')
-  stage='reloading the phone offline'
-  const reload=await second.page.reload({waitUntil:'domcontentloaded',timeout:18000})
-  requireCheck(reload?.fromServiceWorker()&&reload.status()===200,'No offline shell response')
-  await second.page.waitForFunction(()=>document.getElementById('status')?.textContent.includes('Offline')&&
-    document.querySelector('#world')?.dataset.x==='-550'&&document.getElementById('room')?.textContent==='Reception',
-    null,{timeout:12000})
-  stage='verifying offline mobile controls'
-  await phone.locator('#controls[data-mode=toggle]').waitFor()
-  for(const active of [true,false]){
-    await phone.locator('#run').tap()
-    await phone.locator('#run[aria-pressed="'+active+'"]').waitFor()
+  // The initial offline reload and a warm one share the same fresh guest.
+  // Keep just counters. Error text, DOM, raw input and storage may be private.
+  await phone.addInitScript(()=>{
+    const counts=window.__controlEvents={down:0,up:0,cancel:0,blur:0,resize:0}
+    for(const type of ['blur','resize'])addEventListener(type,()=>counts[type]++)
+    for(const type of ['down','up','cancel'])addEventListener('pointer'+type,e=>{
+      if(e.target?.closest?.('#run'))counts[type]++
+    },true)
+  })
+  for(const pass of ['first','warm']){
+    stage=pass+' offline reload'
+    const reload=await phone.reload({waitUntil:'domcontentloaded',timeout:18000})
+    requireCheck(reload?.fromServiceWorker()&&reload.status()===200,'No offline shell response')
+    stage=pass+' offline reception'
+    await phone.waitForFunction(()=>document.getElementById('status')?.textContent.includes('Offline')&&
+      document.querySelector('#world')?.dataset.x==='-550'&&document.getElementById('room')?.textContent==='Reception',
+      null,{timeout:12000})
+    stage=pass+' saved controls'
+    requireCheck(await phone.evaluate(()=>{
+      const prefs=JSON.parse(localStorage.getItem('super.guest.controls'))
+      return prefs?.tapWalk===true&&prefs.runMode==='toggle'&&prefs.cameraZoom===0.8
+    }),'Unexpected guest preferences')
+    stage=pass+' visible controls'
+    await phone.locator('#controls[data-mode=toggle]').waitFor()
+    for(const active of [true,false]){
+      stage=pass+' run tap '+active
+      await phone.locator('#run').tap()
+      stage=pass+' run latch '+active
+      await phone.locator('#run[aria-pressed="'+active+'"]').waitFor()
+    }
+    console.log('PASS •',pass,'offline reload, saved settings and Run')
   }
   for(const [x,y,seated] of [[-725,3050,false],[-920,3040,false],[-1084,3036,true]]){
+    stage='locating offline target '+x
     await phone.waitForTimeout(450)
     const point=await phone.locator('#world').evaluate((c,[x,y])=>{
       const m=c.getContext('2d').getTransform()
@@ -208,12 +230,14 @@ try{
       return document.elementFromPoint(X,Y)===c?[X,Y]:null
     },[x,y])
     requireCheck(point,'Target behind phone controls')
+    stage='offline approach '+x
     await phone.touchscreen.tap(...point)
     await phone.waitForFunction(([x,y,seated])=>{
       const state=document.querySelector('#world').dataset
       return seated?state.motion==='seated':state.motion==='idle'&&Math.hypot(+state.x-x,+state.y-y)<4
     },[x,y,seated],{timeout:9000})
   }
+  stage='standing from reception seat'
   await phone.locator('#act').tap()
   await phone.locator('#world[data-motion=idle]').waitFor()
   console.log('PASS • public settings, offline reload, sprint toggle, tap walking, sit and stand')
@@ -222,6 +246,21 @@ try{
   requireCheck(!faults.size,'Client errors during release check')
   console.log('PASS • Super release, two distinct online guests, reciprocal presence, departure and offline worker reload')
 }catch{
+  if(probes[1]?.goingOffline){
+    const snapshot=await probes[1].page.evaluate(()=>{
+      const run=document.getElementById('run'), events=window.__controlEvents
+      const box=run?.getBoundingClientRect()
+      return {
+        visible:!!(box?.width&&box.height),
+        hit:!!box&&!!run.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)),
+        pressed:run?.getAttribute('aria-pressed')==='true',
+        toggle:document.getElementById('controls')?.dataset.mode==='toggle',
+        seated:document.getElementById('world')?.dataset.motion==='seated',
+        counts:['down','up','cancel','blur','resize'].map(k=>Number.isSafeInteger(events?.[k])?events[k]:null)
+      }
+    }).catch(()=>null)
+    console.error('Offline phone (down/up/cancel/blur/resize)',snapshot)
+  }
   console.error('FAIL •',stage,[...faults].join(', ')||'Timeout or transport failure')
   process.exitCode=1
 }finally{

@@ -254,3 +254,80 @@ expect {
         _ => Bool.False
     }
 }
+
+wrapped_cell_read_matches_rows = |grid, edge| {
+    DenseGrid.get_wrapped(grid, 2, 1) == Ok(5) and
+        DenseGrid.get_wrapped(grid, 3, 0) == Ok(0) and
+        DenseGrid.get_wrapped(grid, 4, 2) == Ok(1) and
+        DenseGrid.get_wrapped(grid, edge, edge) == Ok(3) and
+        dense_outside(DenseGrid.get(grid, 3, 0))
+}
+
+expect match DenseGrid.from_cells(3, 2, 6, [0, 1, 2, 3, 4, 5]) {
+    Err(_) => Bool.False
+    Ok(grid) => wrapped_cell_read_matches_rows(grid, 18446744073709551615)
+}
+
+expect match DenseGrid.filled(1, 1, 1, "only tile") {
+    Err(_) => Bool.False
+    Ok(grid) => DenseGrid.get_wrapped(grid, 18446744073709551615, 17) == Ok("only tile")
+}
+
+# Compare a one-column stripe at the right edge and a whole-map replacement
+# with independent expected row-major values, without consuming the source.
+expect match (
+    DenseGrid.fill_rectangle(copy_fixture, 3, 0, 1, 3, 3, 77),
+    DenseGrid.fill_rectangle(copy_fixture, 0, 0, 4, 3, 12, 55),
+) {
+    (Ok(stripe), Ok(whole)) =>
+        DenseGrid.values(stripe) == [0, 1, 2, 77, 4, 5, 6, 77, 8, 9, 10, 77]
+        and DenseGrid.values(whole) == [55, 55, 55, 55, 55, 55, 55, 55, 55, 55, 55, 55]
+        and DenseGrid.get(copy_fixture, 3, 2) == Ok(11)
+    _ => Bool.False
+}
+
+expect {
+    patch = DenseGrid.filled(2, 2, 4, 99) ?? crash "exact fill oracle"
+    match (DenseGrid.fill_rectangle(copy_fixture, 1, 1, 2, 2, 4, 99), DenseGrid.paste(copy_fixture, 1, 1, 4, patch)) {
+        (Ok(filled), Ok(pasted)) => DenseGrid.values(filled) == DenseGrid.values(pasted)
+            and DenseGrid.values(filled) == [0, 1, 2, 3, 4, 99, 99, 7, 8, 99, 99, 11]
+        _ => Bool.False
+    }
+}
+
+expect DenseGrid.get_wrapped_signed(copy_fixture, -1, -1) == Ok(11) and
+    DenseGrid.get_wrapped_signed(copy_fixture, -4, -3) == Ok(0) and
+    DenseGrid.get_wrapped_signed(copy_fixture, -9223372036854775808, 9223372036854775807) == Ok(4) and
+    DenseGrid.get_wrapped_signed(copy_fixture, 9223372036854775807, -9223372036854775808) == Ok(7)
+
+expect match (
+    DenseGrid.wrapped_window_signed(copy_fixture, -1, -1, 2, 2, 4),
+    DenseGrid.wrapped_window_signed(copy_fixture, -1, -1, 2, 2, 3),
+    DenseGrid.wrapped_window_signed(copy_fixture, -1, -1, 0, 2, 4),
+) {
+    (Ok(view), Err(OverCellBudget), Err(Empty)) =>
+        DenseGrid.dimensions(view) == { columns: 2, rows: 2 }
+        and DenseGrid.values(view) == [11, 8, 3, 0]
+        and DenseGrid.get(copy_fixture, 3, 2) == Ok(11)
+    _ => Bool.False
+}
+
+
+clipped_patch : DenseGrid(U64)
+clipped_patch = DenseGrid.from_cells(3, 2, 6, [20, 21, 22, 23, 24, 25]) ?? crash "clipped paste fixture"
+
+clipped_paste_fixture : DenseGrid(U64), DenseGrid(U64) -> Bool
+clipped_paste_fixture = |board, patch| match (
+    DenseGrid.paste_clipped(board, -1, -1, 2, patch),
+    DenseGrid.paste_clipped(board, 3, 2, 1, patch),
+    DenseGrid.paste_clipped(board, -1, -1, 1, patch),
+    DenseGrid.paste_clipped(board, -9223372036854775808, 0, 12, patch),
+    DenseGrid.paste_clipped(board, 0, 9223372036854775807, 12, patch),
+) {
+    (Ok(top_left), Ok(bottom_right), Err(OverCellBudget), Err(Outside), Err(Outside)) =>
+        DenseGrid.values(top_left) == [24, 25, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] and
+        DenseGrid.values(bottom_right) == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 20] and
+        DenseGrid.get(board, 0, 0) == Ok(0) and DenseGrid.get(patch, 2, 1) == Ok(25)
+    _ => Bool.False
+}
+expect clipped_paste_fixture(copy_fixture, clipped_patch)

@@ -101,3 +101,96 @@ test('Private receipt oracle • changed actor, stale revision, quota and malfor
   await privatePage(actor,{op:'write',base:null,name,owner:'other',kind:'sprite'},encodePage(data),send)
   assert.equal(calls,2)
 })
+
+test('Retention & stats oracle (S5.18) • configure maxPages and retentionDays without key-gap leaks and report accurate usage',()=>{
+  const db=memoryPages(10,7)
+  const now=1800000000000
+  const bytes=new Uint8Array(128)
+  db.add({name:'old',bytes,at:now-8*86400000,pending:1})
+  db.add({name:'fresh1',bytes,at:now-1000,pending:1})
+  db.add({name:'fresh2',bytes,at:now,pending:0})
+  // Aged row (>7d) pruned automatically even below maxPages
+  assert.deepEqual(db.stats(),{count:2,bytes:256,pendingCount:1})
+  // Lowering cap prunes oldest remaining page
+  assert.equal(db.configure(1,7),1)
+  assert.deepEqual(db.stats(),{count:1,bytes:128,pendingCount:0})
+  assert.equal(sample('settings',{key:'retention',value:14},p,1,now,true).kind,'retention')
+  assert.equal(sample('settings',{key:'retention',value:14},p,1,now,true).ms,14)
+  // Out-of-order clock jump: fresh row 0 must not block pruning aged row 1
+  const origNow=Date.now
+  Date.now=()=>now
+  try{
+    const skewed=memoryPages(10,1)
+    skewed.add({name:'fresh',bytes,at:now,pending:0})
+    skewed.add({name:'aged-after-fresh',bytes,at:now-2*86400000,pending:1})
+    skewed.configure(10,1)
+    assert.deepEqual(skewed.stats(),{count:1,bytes:128,pendingCount:0})
+  }finally{Date.now=origNow}
+  // NaN configure() must preserve existing finite cap instead of disabling pruning
+  const guarded=memoryPages(2,7)
+  guarded.add({name:'a',bytes,at:now,pending:0})
+  guarded.add({name:'b',bytes,at:now,pending:0})
+  guarded.configure(NaN,NaN)
+  guarded.add({name:'c',bytes,at:now,pending:0})
+  assert.equal(guarded.stats().count,2)
+})
+
+test('R3 sameOwner() post-render UI fence & whitespace retention oracle (S5.18)',async t=>{
+  const {history}=await import('./history.mjs')
+  const makeEl=tag=>({
+    tag,textContent:'',value:'',style:{},children:[],onclick:null,disabled:false,
+    append(...nodes){this.children.push(...nodes)},
+    replaceChildren(...nodes){this.children=nodes},
+    setAttribute(){},remove(){},get childElementCount(){return this.children.length},
+  })
+  const origDoc=globalThis.document
+  const origLoc=globalThis.location
+  const origWin=globalThis.window
+  const origFetch=globalThis.fetch
+  const origIDB=globalThis.indexedDB
+  const panel=makeEl('section')
+  globalThis.document={hidden:false,createElement:makeEl,addEventListener(){},removeEventListener(){}}
+  globalThis.location={search:''}
+  globalThis.window={parent:null}
+  globalThis.window.parent=globalThis.window
+  globalThis.fetch=async()=>Response.json({account:actor})
+  globalThis.indexedDB=undefined
+  t.after(()=>{
+    globalThis.document=origDoc;globalThis.location=origLoc;globalThis.window=origWin
+    globalThis.fetch=origFetch;globalThis.indexedDB=origIDB
+  })
+  let currentOwner=actor
+  const saved=new Map([['room.v1',{keep:true}],['history-cloud-'+actor,true]])
+  const h=history({
+    owner:()=>currentOwner,online:()=>false,player:{x:0,y:0},say(){},onClose(){},
+    panel:()=>{panel.replaceChildren();return panel},
+    local:(k,d)=>saved.has(k)?saved.get(k):d,
+    save:(k,v)=>saved.set(k,v),
+  })
+  try{
+    h.show()
+    await new Promise(r=>setTimeout(r,20))
+    const findBtn=text=>{
+      const stack=[panel]
+      while(stack.length){
+        const n=stack.shift()
+        if(n.tag==='button'&&n.textContent===text)return n
+        stack.push(...(n.children??[]))
+      }
+      return null
+    }
+    const findInput=()=>panel.children[1].children.filter(c=>c.tag==='input')
+    const [retDays,retPages]=findInput()
+    retDays.value='   '
+    retPages.value='   '
+    await findBtn('Save retention').onclick()
+    assert.deepEqual(saved.get('history-retention-'+actor),{maxPages:256,retentionDays:30})
+    // Flip owner AFTER render -> all destructive post-render buttons refuse mutation
+    currentOwner='guest'
+    const clearBtn=findBtn('Clear local cache & journal')
+    await clearBtn.onclick()
+    await clearBtn.onclick()
+    assert.deepEqual(saved.get('room.v1'),{keep:true})
+    assert.equal(saved.get('history-cloud-'+actor),true)
+  }finally{await h.stop()}
+})

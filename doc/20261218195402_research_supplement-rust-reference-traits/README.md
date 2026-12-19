@@ -3,7 +3,7 @@
 - **Batch**: `21513-b361` (`offset-producer-seat`)
 - **Track / Cells**: Track D (`D478`-`D480`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: The Rust Reference, *Traits* -- https://doc.rust-lang.org/reference/items/traits.html
+- **Primary Source**: The Rust Reference, _Traits_ -- https://doc.rust-lang.org/reference/items/traits.html
 
 ## 1. Trait Items, Implicit `Self: ?Sized`, and Default Definitions (D478)
 

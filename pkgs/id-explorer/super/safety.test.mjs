@@ -167,3 +167,32 @@ test('quota oracle • per-owner and global report caps, bounded physical cleanu
   assert.equal(sql.exec('SELECT count(*) n FROM room_reports')[0].n,768)
   assert.equal(clock.next,clock.now+100)
 })
+
+test('departure block availability oracle (#27783) • live vs receipt-backed vs departed-without-receipt states',async()=>{
+  const {blockAvailability}=await import('./safety.mjs')
+  const now=1800000000000
+  const proof='11111111-1111-4111-8111-111111111111'
+  assert.equal(blockAvailability({people:()=>[{id:bob}]},{id:bob},now).mode,'live')
+  assert.equal(blockAvailability({people:()=>[]},{id:bob},now).canBlock,false)
+  assert.equal(blockAvailability({people:()=>[]},{id:bob,seq:7,proof,at:now-60000},now).mode,'receipt')
+  assert.equal(blockAvailability({people:()=>[]},{id:bob,seq:7,proof,at:now-899999},now).canBlock,true)
+  assert.equal(blockAvailability({people:()=>[]},{id:bob,seq:7,proof,at:now-900000},now).canBlock,false)
+  assert.equal(blockAvailability({people:()=>[]},{id:bob,seq:7,proof,at:now-900001},now).canBlock,false)
+  assert.equal(blockAvailability({people:()=>[]},{id:bob,seq:7,proof},now).canBlock,false)
+  assert.equal(blockAvailability({people:()=>[]},{id:bob,seq:7,proof,at:NaN},now).canBlock,false)
+  assert.equal(blockAvailability({people:()=>[]},{id:bob,seq:7,proof,at:now+1000},now).canBlock,false)
+})
+
+test('server evidence negative-age parity oracle (#27783) • future-timestamped chat rejected identically to client blockAvailability',async t=>{
+  const h=await hotel(t)
+  if(!h)return
+  const {a,b,chat,request,clock}=h
+  await chat(b,'clock skew')
+  const {seq,proof}=a.packets.at(-1)
+  b.close()
+  clock.now-=2000
+  assert.match((await request(a,{op:'report',seq,proof,reason:'Other'})).error,/unavailable or expired/)
+  assert.match((await request(a,{op:'block',peer:bob,seq,proof})).error,/unavailable/)
+  clock.now+=500
+  assert.equal((await request(a,{op:'report',seq,proof,reason:'Other'})).filed,true)
+})

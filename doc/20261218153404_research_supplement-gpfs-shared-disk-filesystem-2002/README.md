@@ -3,7 +3,7 @@
 - **Batch**: `21513-b353` (`offset-producer-seat`)
 - **Track / Cells**: Track A (`A469`-`A471`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: F. Schmuck and R. Haskin, *GPFS: A Shared-Disk File System for Large Computing Clusters*, Proceedings of the 1st USENIX Conference on File and Storage Technologies (FAST '02), January 2002 -- https://www.usenix.org/conference/fast-02/gpfs-shared-disk-file-system-large-computing-clusters
+- **Primary Source**: F. Schmuck and R. Haskin, _GPFS: A Shared-Disk File System for Large Computing Clusters_, Proceedings of the 1st USENIX Conference on File and Storage Technologies (FAST '02), January 2002 -- https://www.usenix.org/conference/fast-02/gpfs-shared-disk-file-system-large-computing-clusters
 
 ## 1. Shared-Disk Striping and Symmetric Architecture (A469)
 
