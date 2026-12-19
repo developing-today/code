@@ -3,7 +3,7 @@ import test from "node:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkGuest, checkLaunch } from "./catalog-runtime.mjs";
+import { checkGuest, checkLaunch, checkScripts } from "./catalog-runtime.mjs";
 
 test("launch oracle: valid local script and module required for the advertised player ID", async t => {
   const root = await mkdtemp(join(tmpdir(), "catalog-check-"));
@@ -16,9 +16,15 @@ test("launch oracle: valid local script and module required for the advertised p
   await writeFile(join(root,"player/chess.wasm"), "");
   await assert.rejects(checkLaunch(root,entry), /empty/);
   await writeFile(join(root,"player/chess.wasm"), "fixture");
-  await checkLaunch(root,entry);
+  const scripts = await checkLaunch(root,entry);
+  await writeFile(scripts[0], 'import {run} from "/try/guest.mjs"; run();');
+  await assert.rejects(checkScripts(root,scripts), /guest\.mjs/);
+  await writeFile(join(root,"guest.mjs"), 'export function run() {}');
+  await checkScripts(root,scripts);
+  await writeFile(join(root,"guest.mjs"), 'export const unrelated = 1;');
+  await assert.rejects(checkScripts(root,scripts), /run/);
   for (const launch of ["/try/player/?app=checkers", "/try/player/?app=chess&app=checkers",
-    "/try/../private/", "https://elsewhere.invalid/try/", "/try/#unrelated"]) {
+    "/try/platforms/?id=other", "/try/../private/", "https://elsewhere.invalid/try/", "/try/#unrelated"]) {
     await assert.rejects(checkLaunch(root,{...entry,launch}), /target|route|outside|wrong Everyday/);
   }
 });

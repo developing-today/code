@@ -3,7 +3,7 @@
 // Checked-in apps only. Never fetch or execute user-uploaded packages.
 import assert from "node:assert/strict";
 import { readFile, readdir, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const base = "https://id.test/try/";
@@ -19,6 +19,9 @@ export async function checkLaunch(root, entry) {
   if (page.pathname === "/try/player/") {
     assert.deepEqual(page.searchParams.getAll("app"), [id], "wrong player target");
   }
+  if (page.pathname === "/try/platforms/") {
+    assert.deepEqual(page.searchParams.getAll("id"), [id], "wrong platform target");
+  }
   if (page.pathname === "/try/" && page.hash) {
     assert.equal(page.hash, "#" + id, "wrong Everyday tool");
   }
@@ -28,11 +31,36 @@ export async function checkLaunch(root, entry) {
   // the Worker's self-only script policy. Check each script, not only HTML.
   const scripts = [...html.matchAll(/<script\b[^>]*?\ssrc\s*=\s*["']([^"']+)["']/gi)];
   assert.ok(scripts.length, "missing script entry point");
-  for (const src of [...scripts.map(match => match[1]), ...(asset ? [asset] : [])]) {
-    const file = localFile(new URL(src, page));
+  const entries = scripts.map(match => localFile(new URL(match[1], page)));
+  for (const file of asset ? [...entries, localFile(new URL(asset, page))] : entries) {
     const info = await stat(file);
-    assert.ok(info.isFile() && info.size > 0, "empty or non-file asset: " + src);
+    assert.ok(info.isFile() && info.size > 0, "empty or non-file asset: " + file);
   }
+  return entries;
+}
+
+// Link the staged modules together without running them or producing files.
+// Only resolve actual browser paths so an unstaged import cannot silently
+// resolve to a dependency or a neighbouring file from the build checkout.
+export async function checkScripts(root, entries) {
+  const { build } = await import("esbuild");
+  const dir = resolve(root);
+  await build({
+    entryPoints: [...entries], bundle: true, write: false, logLevel: "silent",
+    format: "esm", outbase: dir, outdir: join(dir, "output"),
+    plugins: [{
+      name: "staged-imports",
+      setup(build) {
+        build.onResolve({ filter: /.*/ }, ({ kind, path, resolveDir }) => {
+          if (kind === "entry-point") return;
+          const file = path.startsWith("/try/") ? resolve(dir, path.slice(5))
+            : /^\.{1,2}\//.test(path) ? resolve(resolveDir, path) : "";
+          assert.ok(file.startsWith(dir + sep), "unstaged module import: " + path);
+          return { path: file };
+        });
+      },
+    }],
+  });
 }
 
 export function checkGuest(app) {
@@ -66,10 +94,13 @@ export async function checkCatalog(root) {
   const ids = new Set(apps.map(app => app.id));
   for (const app of roster) assert.ok(ids.has(app.id), "not discoverable: " + app.id);
   const failures = [];
+  const entries = new Set();
   for (const entry of apps) {
-    try { await checkLaunch(root, entry); }
+    try { for (const file of await checkLaunch(root, entry)) entries.add(file); }
     catch (error) { failures.push(entry.id + " launch: " + error.message); }
   }
+  try { await checkScripts(root, entries); }
+  catch (error) { failures.push("script imports: " + error.message); }
   for (const {id} of catalog) {
     try {
       const bytes = await readFile(join(player, "apps", id + "-web.wasm"));
@@ -79,7 +110,7 @@ export async function checkCatalog(root) {
     }
   }
   if (failures.length) throw Error("Catalog conformance failed:\n" + failures.join("\n"));
-  return { launches: apps.length, modules: catalog.length, services: roster.length - catalog.length };
+  return { launches: apps.length, scripts: entries.size, modules: catalog.length, services: roster.length - catalog.length };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
