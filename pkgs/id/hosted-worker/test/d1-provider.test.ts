@@ -202,3 +202,51 @@ test("the env builder needs both bindings and a real account id", () => {
       CloudflareD1Provider,
   );
 });
+
+test("findDatabase follows multi-page result_info, normalizes apiBase slashes, and validates timeoutMs", async () => {
+  const seenSignals: Array<AbortSignal | null | undefined> = [];
+  const seenUrls: string[] = [];
+  const paginatedFetch = async (input: string, init?: RequestInit): Promise<Response> => {
+    seenUrls.push(input);
+    seenSignals.push(init?.signal);
+    const url = new URL(input);
+    const page = Number(url.searchParams.get("page") ?? "1");
+    if (page === 1) {
+      return new Response(
+        JSON.stringify({
+          success: true,
+          result: [{ uuid: "near-1", name: `${NAME}-suffix` }],
+          result_info: { page: 1, total_pages: 2 },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        success: true,
+        result: [{ uuid: "page2-uuid", name: NAME }],
+        result_info: { page: 2, total_pages: 2 },
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  };
+
+  assert.throws(
+    () => new CloudflareD1Provider({ accountId: ACCOUNT, apiToken: TOKEN, timeoutMs: 0 }),
+    /timeoutMs/,
+  );
+
+  const p = new CloudflareD1Provider({
+    accountId: ACCOUNT,
+    apiToken: TOKEN,
+    apiBase: "https://api.cloudflare.com/client/v4///",
+    timeoutMs: 5_000,
+    fetch: paginatedFetch,
+  });
+  const found = await p.findDatabase(REQUEST);
+  assert.deepEqual(found, { dbId: "page2-uuid" });
+  assert.equal(seenUrls.length, 2);
+  assert.ok(!seenUrls[0].includes("//accounts/"), "trailing slashes on apiBase are stripped");
+  assert.ok(seenUrls[1].includes("&page=2"));
+  assert.ok(seenSignals[0] instanceof AbortSignal);
+});

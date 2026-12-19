@@ -52,10 +52,14 @@ export interface CloudflareD1ProviderConfig {
   apiToken: string;
   fetch?: FetchLike;
   apiBase?: string;
+  /** Optional per-request timeout in milliseconds for Cloudflare D1 API calls. */
+  timeoutMs?: number;
 }
 
 const ACCOUNT_ID = /^[0-9a-f]{32}$/;
 const REQUEST_ID = /^tenant-db:([0-9a-z]{1,64})$/;
+const DB_ID = /^[0-9a-f-]{1,64}$/i;
+const MAX_LOOKUP_PAGES = 20;
 
 /** The D1 database name for a provisioning request id: deterministic,
  * so a retry in any process names the same database. */
@@ -72,9 +76,15 @@ interface D1Database {
   name?: unknown;
 }
 
+interface ResultInfo {
+  page?: unknown;
+  total_pages?: unknown;
+}
+
 interface Envelope {
   success?: unknown;
   result?: unknown;
+  result_info?: ResultInfo;
 }
 
 function retryableStatus(status: number): boolean {
@@ -86,6 +96,7 @@ export class CloudflareD1Provider implements TenantDatabaseProvider {
   private readonly apiToken: string;
   private readonly fetchFn: FetchLike;
   private readonly apiBase: string;
+  private readonly timeoutMs?: number;
 
   constructor(config: CloudflareD1ProviderConfig) {
     if (!ACCOUNT_ID.test(config.accountId)) {
@@ -94,10 +105,14 @@ export class CloudflareD1Provider implements TenantDatabaseProvider {
     if (config.apiToken === "") {
       throw new Error("D1 provider: no API token is bound");
     }
+    if (config.timeoutMs !== undefined && (!Number.isSafeInteger(config.timeoutMs) || config.timeoutMs <= 0)) {
+      throw new Error("D1 provider: timeoutMs must be a positive safe integer");
+    }
     this.accountId = config.accountId;
     this.apiToken = config.apiToken;
     this.fetchFn = config.fetch ?? ((input, init) => fetch(input, init));
-    this.apiBase = config.apiBase ?? CLOUDFLARE_API_BASE;
+    this.apiBase = (config.apiBase ?? CLOUDFLARE_API_BASE).replace(/\/+$/, "");
+    this.timeoutMs = config.timeoutMs;
   }
 
   private databasesUrl(): string {
@@ -114,6 +129,10 @@ export class CloudflareD1Provider implements TenantDatabaseProvider {
   ): Promise<{ ok: true; envelope: Envelope } | { ok: false; status: number }> {
     let res: Response;
     try {
+      const signal =
+        this.timeoutMs !== undefined && typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+          ? AbortSignal.timeout(this.timeoutMs)
+          : undefined;
       res = await this.fetchFn(url, {
         method: init.method,
         headers: {
@@ -121,6 +140,7 @@ export class CloudflareD1Provider implements TenantDatabaseProvider {
           ...(init.body === undefined ? {} : { "content-type": "application/json" }),
         },
         body: init.body === undefined ? undefined : JSON.stringify(init.body),
+        ...(signal === undefined ? {} : { signal }),
       });
     } catch {
       throw new ProviderError(`D1 ${what}: the Cloudflare API could not be reached`, true);
@@ -170,32 +190,49 @@ export class CloudflareD1Provider implements TenantDatabaseProvider {
 
   async findDatabase(requestId: string): Promise<TenantDatabaseHandle | null> {
     const name = tenantDatabaseName(requestId);
-    const url = `${this.databasesUrl()}?name=${encodeURIComponent(name)}&per_page=100`;
-    const answer = await this.call("lookup", url, { method: "GET" });
-    if (!answer.ok) {
-      throw new ProviderError(
-        `D1 lookup: the Cloudflare API refused with HTTP ${answer.status}`,
-        retryableStatus(answer.status),
-      );
+    const baseQuery = `${this.databasesUrl()}?name=${encodeURIComponent(name)}&per_page=100`;
+    const matches: D1Database[] = [];
+    let page = 1;
+    let totalPages = 1;
+    for (;;) {
+      const url = page === 1 ? baseQuery : `${baseQuery}&page=${page}`;
+      const answer = await this.call("lookup", url, { method: "GET" });
+      if (!answer.ok) {
+        throw new ProviderError(
+          `D1 lookup: the Cloudflare API refused with HTTP ${answer.status}`,
+          retryableStatus(answer.status),
+        );
+      }
+      const result = answer.envelope.result;
+      if (!Array.isArray(result)) {
+        throw new ProviderError("D1 lookup: the answer carries no database list", true);
+      }
+      // The API's name filter is a search, not an equality test: only an
+      // exact name is this request's database.
+      for (const db of result as D1Database[]) {
+        if (db.name === name) matches.push(db);
+      }
+      if (matches.length > 1) {
+        // Names are unique within an account; two answers means the
+        // lookup cannot be trusted, so nothing is adopted on a guess.
+        throw new ProviderError("D1 lookup: more than one database carries this tenant's name", false);
+      }
+      const reportedPages = answer.envelope.result_info?.total_pages;
+      if (typeof reportedPages === "number" && Number.isSafeInteger(reportedPages) && reportedPages > totalPages) {
+        totalPages = reportedPages;
+      }
+      if (page >= totalPages) break;
+      if (page >= MAX_LOOKUP_PAGES) {
+        throw new ProviderError("D1 lookup: search exceeded maximum pagination bound", true);
+      }
+      page++;
     }
-    const result = answer.envelope.result;
-    if (!Array.isArray(result)) {
-      throw new ProviderError("D1 lookup: the answer carries no database list", true);
-    }
-    // The API's name filter is a search, not an equality test: only an
-    // exact name is this request's database.
-    const matches = (result as D1Database[]).filter((db) => db.name === name);
     if (matches.length === 0) return null;
-    if (matches.length > 1) {
-      // Names are unique within an account; two answers means the
-      // lookup cannot be trusted, so nothing is adopted on a guess.
-      throw new ProviderError("D1 lookup: more than one database carries this tenant's name", false);
-    }
     return CloudflareD1Provider.handle(matches[0], "lookup");
   }
 
   async dropDatabase(dbId: string): Promise<void> {
-    if (!/^[0-9a-f-]{1,64}$/i.test(dbId)) {
+    if (!DB_ID.test(dbId)) {
       throw new ProviderError("D1 drop: the database id is not a D1 database id", false);
     }
     const answer = await this.call("drop", `${this.databasesUrl()}/${dbId}`, { method: "DELETE" });
