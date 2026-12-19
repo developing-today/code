@@ -218,11 +218,31 @@ function pool(root,api) {
   const hit=find('[data-hit]'), editButton=find('[data-edit]'), rackButton=find('[data-rack]')
   const range=find('input'), select=find('select')
   for (let i=0;i<16;i++) select.add(new Option(i ? 'Ball '+i : 'Cue',String(i)))
-  let angle=0, edit=false, rolling=false, drag=null, picked=-1, job=0, last=null
+  let angle=0, edit=false, rolling=false, drag=null, activePointer=null, picked=-1, job=0, last=null
   let balls=rack().balls
+  const hostWindow=globalThis.window
   const draw=(layout=balls,racking=false)=>drawPool(ctx,layout,angle,+range.value/100,edit,+select.value,rolling,racking)
-  const orient=()=>{
+  const finishDrag=()=>{
     drag=null
+    activePointer=null
+    hostWindow?.removeEventListener?.('pointerup',onWindowUp)
+    hostWindow?.removeEventListener?.('pointercancel',onWindowCancel)
+    hostWindow?.removeEventListener?.('blur',onWindowCancel)
+  }
+  const onWindowUp=e=>{
+    if (drag && (activePointer===null || e?.pointerId===activePointer || (e?.pointerId===undefined && e?.isPrimary))) {
+      finishDrag()
+      if (!rolling) draw()
+    }
+  }
+  const onWindowCancel=e=>{
+    if (drag && (!e || e.type==='blur' || activePointer===null || e.pointerId===activePointer)) {
+      finishDrag()
+      if (!rolling) draw()
+    }
+  }
+  const orient=()=>{
+    finishDrag()
     el.classList.toggle('br-tall',portrait.matches)
     el.width=portrait.matches ? 848 : 1360
     el.height=portrait.matches ? 1360 : 848
@@ -235,7 +255,7 @@ function pool(root,api) {
   const accept=(s,localFrames)=>{
     if (!validBalls(s?.balls) || s.id && last===s.id) return
     last=s.id
-    drag=null
+    finishDrag()
     cancelAnimationFrame(job)
     let frames=localFrames || []
     if (!localFrames && validBalls(s.shot?.from)) frames=shoot(s.shot.from,s.shot.angle,s.shot.power)
@@ -261,7 +281,7 @@ function pool(root,api) {
   const saved=api.read('pool',rack())
   if (validBalls(saved?.balls)) { balls=saved.balls; last=saved.id }
   api.watch('pool',s=>accept(s??rack()))
-  api.onClose(()=>cancelAnimationFrame(job))
+  api.onClose(()=>{finishDrag();cancelAnimationFrame(job)})
   function save(s,frames) {
     s.id=crypto.randomUUID()
     accept(s,frames)
@@ -297,7 +317,11 @@ function pool(root,api) {
   el.oncontextmenu=e=>e.preventDefault()
   el.onpointerdown=e=>{
     if (rolling || drag || !e.isPrimary || e.button!==0) return
-    el.setPointerCapture(e.pointerId)
+    activePointer=e.pointerId
+    hostWindow?.addEventListener?.('pointerup',onWindowUp)
+    hostWindow?.addEventListener?.('pointercancel',onWindowCancel)
+    hostWindow?.addEventListener?.('blur',onWindowCancel)
+    try { el.setPointerCapture(e.pointerId) } catch {}
     const p=point(e)
     drag=p
     if (edit) {
@@ -310,7 +334,8 @@ function pool(root,api) {
     }
   }
   el.onpointermove=e=>{
-    if (!e.isPrimary || !drag || rolling) return
+    if (!e.isPrimary || !drag || rolling || (activePointer!==null && e.pointerId!==activePointer)) return
+    if (e.buttons===0) { finishDrag(); draw(); return }
     const p=point(e)
     if (edit) {
       if (picked===-1 || dist(drag,p)>7) relocate(...p,false)
@@ -322,7 +347,7 @@ function pool(root,api) {
     }
   }
   el.onpointerup=e=>{
-    if (!drag || !e.isPrimary) return
+    if (!drag || !e.isPrimary || (activePointer!==null && e.pointerId!==activePointer)) return
     const p=point(e)
     if (edit && p[1]<354 && (picked===-1 || dist(drag,p)>7)) relocate(...p,true)
     else if (!edit && dist(p,drag)>7) {
@@ -331,9 +356,14 @@ function pool(root,api) {
       strike()
     }
     else draw()
-    drag=null
+    finishDrag()
   }
-  el.onpointercancel=()=>{ drag=null; if (!rolling) draw() }
+  el.onpointercancel=e=>{
+    if (!e || activePointer===null || e.pointerId===activePointer) {
+      finishDrag()
+      if (!rolling) draw()
+    }
+  }
   el.onkeydown=e=>{
     if (rolling || (!e.key.startsWith('Arrow') && e.code!=='Space')) return
     e.preventDefault()
@@ -577,7 +607,19 @@ function fridge(root,api) {
   api.watch('fridge',s=>accept(s??{open:false}))
 }
 
+export const CRT_PROPS = Object.freeze([
+  Object.freeze({id:'outlet',x:34,y:98,w:47,h:68,label:'Wall outlet',text:'Two grounded slots. Empty.'}),
+  Object.freeze({id:'cord',x:34,y:168,w:88,h:54,label:'Power cord',text:'Unplugged. The prongs lie beside the outlet.'}),
+  Object.freeze({id:'trash',x:542,y:160,w:74,h:102,label:'Steel wastebasket',text:'Empty steel wastebasket.'}),
+  Object.freeze({id:'monitor',x:156,y:12,w:248,h:172,label:'CRT monitor',text:'Dark glass. No power.'}),
+  Object.freeze({id:'tower',x:124,y:194,w:313,h:74,label:'Desktop tower',text:'Cream tower. Still unplugged.'}),
+  Object.freeze({id:'desk',x:442,y:208,w:94,h:68,label:'Folding poker table',text:'Folding poker table. Slightly wobbly.'}),
+  Object.freeze({id:'pad',x:438,y:284,w:95,h:97,label:'Mousepad',text:'Frayed foam mousepad.'}),
+  Object.freeze({id:'chair',x:544,y:336,w:72,h:62,label:'Folding chair',text:'Cold metal folding chair.'})
+])
+
 function computer(root,api) {
+  const hits=CRT_PROPS.map(p=>`<g role="button" tabindex="0" data-prop="${p.id}" aria-label="${p.label}"><rect x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" fill="transparent" stroke="none"/></g>`).join('')
   root.innerHTML=`<div class="br-desk"><div class="br-monitor">
     <svg viewBox="0 0 620 398" role="img" aria-label="Dark CRT on its cream desktop tower. A loose plug lies beside a wall socket and a steel wastebasket.">
       <defs>
@@ -588,7 +630,12 @@ function computer(root,api) {
       </defs>
       <path fill="#455456" d="M0 0H620V398H0Z"/>
       <path fill="#2b3338" d="M0 172H620V398H0Z"/>
-      <path fill="#706759" d="M0 398L39 208H529L572 398Z"/>
+      <path fill="#3b3630" d="M0 398L39 208H529L572 398Z"/>
+      <path fill="#706759" d="M10 388L45 214H521L561 388Z"/>
+      <path fill="none" stroke="#4f483e" stroke-width="5" d="M6 392L42 211H525L566 392Z"/>
+      <path fill="none" stroke="#22272c" stroke-width="4" d="M554 398l4-34q4-20 26-22l32 4"/>
+      <path fill="#3a4248" stroke="#151d22" stroke-width="2" d="M551 398l6-30q4-17 24-18h35v48Z"/>
+      <path fill="none" stroke="#859096" stroke-width="2" d="M559 369q4-12 21-13h32"/>
       <g fill="#d6cfb8" stroke="#151d22" stroke-width="3">
         <rect x="39" y="103" width="37" height="60" rx="6"/>
         <path d="M53 115v9m9-9v9m-9 12v9m9-9v9"/>
@@ -609,10 +656,12 @@ function computer(root,api) {
         <path d="M181 172h21m151-3v6m8-6v6m8-6v6m8-6v6"/>
         <rect x="438" y="284" width="95" height="97" rx="10" fill="#506e7a"/>
       </g>
+      ${hits}
     </svg>
     <button class="br-mouse" aria-label="Ball mouse"></button></div><div class="br-keys"></div></div>
-    <div class="br-tools"><button aria-pressed="false">Enlarge keyboard</button></div>`
+    <div class="br-tools"><button aria-pressed="false">Enlarge keyboard</button><output class="br-prop-note" aria-live="polite"></output></div>`
   const keys=root.querySelector('.br-keys')
+  const note=root.querySelector('.br-prop-note')
   const rows=[
     'Esc F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12',
     '~ 1 2 3 4 5 6 7 8 9 0 - = ⌫',
@@ -643,6 +692,21 @@ function computer(root,api) {
       api.sound('key')
       if (!matchMedia('(prefers-reduced-motion: reduce)').matches)
         button.animate?.([{transform:'translateY(2px)'},{transform:'translateY(0)'}],120)
+    }
+  })
+  const propsById=new Map(CRT_PROPS.map(p=>[p.id,p]))
+  root.querySelectorAll('[data-prop]').forEach(target=>{
+    const inspect=()=>{
+      const prop=propsById.get(target.dataset?.prop??target.getAttribute?.('data-prop'))
+      if (!prop) return
+      note.textContent=prop.text
+      api.sound('click')
+    }
+    target.onclick=inspect
+    target.onkeydown=e=>{
+      if (e.key!=='Enter' && e.key!==' ' && e.code!=='Space') return
+      e.preventDefault()
+      inspect()
     }
   })
 }
@@ -688,6 +752,9 @@ const style=`
 .br-desk .br-mouse{position:absolute;top:76%;left:75%;width:7%;height:15%;border-radius:26%;background:linear-gradient(90deg,#ada291,#f1e8d5);border:2px solid #4e4942}
 .br-mouse:after{content:'';position:absolute;inset:0 48% 68% 0;border-right:1px solid #50433a;border-bottom:1px solid #50433a}
 .br-desk button:active{transform:translateY(2px);box-shadow:inset 0 2px #635b51}
+.br-desk [data-prop]{cursor:pointer;touch-action:manipulation;outline:none}
+.br-desk [data-prop]:focus-visible rect{stroke:#94e4c7;stroke-width:2;stroke-dasharray:5 3}
+.br-prop-note{flex-basis:100%;min-height:1.4em;color:#cfe7e0;font-weight:500}
 @container (max-width:440px){
   .br-pool .br-tools label{width:100%;order:-1}
   .br-pool .br-tools input{width:70%}

@@ -52,3 +52,35 @@ fn accesskit_preview_preserves_list_structure_and_item_order() {
     assert_eq!(entries[1].1.role(), Role::ListItem);
     assert_eq!(entries[1].1.label(), Some("Check battery"));
 }
+
+#[test]
+fn accesskit_preview_preserves_table_and_header_roles() {
+    use id_render::tooling::compare_web_native_roles;
+
+    let fixture = r#"<document version="1"><page title="Inventory">
+        <table title="Counts">
+            <row><cell kind="header">Item</cell></row>
+            <row><cell kind="data">Radio</cell></row>
+        </table>
+    </page></document>"#;
+    let result = preview(fixture, &[TargetPlan::new("mac"), TargetPlan::new("web")]).unwrap();
+    let native = match result.outcome("mac").unwrap() {
+        TargetOutcome::Rendered { artefact: Artefact::Native(artifact), .. } => artifact,
+        other => unreachable!("unexpected result: {other:?}"),
+    };
+    let web = match result.outcome("web").unwrap() {
+        TargetOutcome::Rendered { artefact: Artefact::Web(artifact), .. } => artifact,
+        other => unreachable!("unexpected result: {other:?}"),
+    };
+    assert!(compare_web_native_roles(web, native).is_empty());
+    let update = initial_tree(native);
+    assert_eq!(update.nodes[2].1.role(), Role::Table);
+    assert_eq!(update.nodes[2].1.label(), Some("Counts"));
+    assert_eq!(update.nodes[2].1.children(), [NodeId(3), NodeId(5)]);
+    assert_eq!(update.nodes[3].1.role(), Role::Row);
+    assert_eq!(update.nodes[4].1.role(), Role::ColumnHeader);
+    assert_eq!(update.nodes[4].1.label(), Some("Item"));
+    assert_eq!(update.nodes[5].1.role(), Role::Row);
+    assert_eq!(update.nodes[6].1.role(), Role::Cell);
+    assert_eq!(update.nodes[6].1.label(), Some("Radio"));
+}

@@ -10,10 +10,10 @@ The pre-release Launchpad deployment runs on Cloudflare Workers (`https://id-lau
 
 - **Progressive Web App & offline caching**: `store/sw.js` and `store/manifest.webmanifest` provide offline shell caching and installable app metadata for `/try/store/`, `/try/player/`, and `/try/graph/`.
 - **Graph full-text search & discovery**: `GET /try/graph/api?q=<query>` queries SQLite FTS5 indexes over packaged apps, metadata, and public graph nodes; `/.well-known/id-graph` exposes the node's public graph descriptor; `Cmd/Ctrl+K` opens the interactive command and graph search palette across desktop and mobile.
-- **Peer-to-peer rooms & relay fallback**: Direct WebRTC data channels upgrade cleanly with `PairRelayRoom` WebSocket relay fallback (`/try/pair/ws`, encoded invite/room tokens `c1.<game>.<hex>`), enabling two browser or mobile peers to exchange board moves, chat, and session events across NATs.
-- **Private event stream & offline outbox**: `/try/community/stream` maintains a hibernating Durable Object WebSocket paired with client-side offline outbox queueing so posts and social updates flush automatically once connectivity returns.
+- **Peer-to-peer rooms & relay fallback**: Direct WebRTC data channels upgrade cleanly with `PairRelayRoom` WebSocket relay fallback (`/try/pair/ws`, encoded invite/room tokens `c1.<game>.<hex>`), enabling two browser or mobile peers to exchange board moves, chat, and session events across NATs. Recursive peer teardown fires `onEmpty` exactly once (`#27937`, covered by `test/pair-relay.test.mjs`).
+- **Per-actor private event stream & offline outbox**: `/try/community/stream` shards hibernating Durable Object WebSockets per actor (`private-stream:v1:<actorId>`) via async profile lookup with a 16-tab cap per actor, edge-isolated `POST /internal/private-stream/notify`, and `waitUntil` notify fan-out (`#27937`, covered by `test/private-stream.test.mjs` and `test/outbox-and-sw.test.mjs`), paired with client-side offline outbox queueing so posts and social updates flush automatically once connectivity returns.
 - **Publisher workflow & safe rollbacks**: SHA-256-hashed `idp_` publisher tokens authorize app updates (`scripts/launchpad-publish.mjs`) while preserving a 10-entry `release_history` table for instant version rollback.
-- **Responsive session ergonomics**: Mobile viewports use `#session-tabs` for fast switching between active game cabinets, Store browse (`Examples & Fixtures` vs `Games`), community activity, and live room panes.
+- **Responsive session ergonomics & ID Super cabinets**: Mobile viewports use `#session-tabs` for fast switching between active game cabinets, Store browse (`Examples & Fixtures` vs `Games`), community activity, and live room panes. ID Super adds an optional persisted `Tap to walk` setting (`createTapWalk`, `#27928`) and edge-to-edge `#panel[open].cabinet-mode` + `?embed=cabinet` arcade launches (`#27929`, `#27939`).
 
 ## Launchpad Android shell (`pkgs/id/android/launchpad/`)
 
@@ -32,9 +32,10 @@ Music and sound effects share a declarative contract from Roc / Rust core surfac
 1. **Semantic schema (`id-render` v2 & `id-core`)**: `AudioSurface` extends semantic v2 with `"music-score"`, `"ambient-loop"`, and `"spatial-source"` elements alongside `AudioBus` routing and `Midi`/`Mml` sequence codecs verified across `id-render` (`153` tests) and `id-platform-html` (`8` tests).
 2. **Browser & WebView synthesis (`community/audio.mjs`, `player/audio-bridge.mjs`)**: A shared Web Audio synthesizer renders chiptune/procedural SFX (button taps, legal moves, captures, victories, tempo clicks) and background score loops across `reach/`, `realms/`, Store, and Player cabinets without requiring external audio codecs.
 3. **Sample-accurate timing (`player/club/rhythm.mjs`)**: Rhythm-driven apps schedule audio clicks via `AudioContext.currentTime` lookahead scheduling decoupled from DOM repaint jitter.
+4. **Native Android synthesis (`LaunchpadAudio.java`)**: Synthesizes 25 cues and 4 ambient themes (`harbor`, `arcade`, `cavern`, `parlor`) including a gentle fifth-harmonic pad voice (`phaseC`), with package-private `cueNames`/`synthesizeCue`/`synthesizeSpec`/`synthesizeMusicFrame`/`encodeWav` helpers covered by pure JUnit `LaunchpadAudioTest.java` (`#27941`).
 
 ## Next native & scale enhancements
 
-- Shard high-traffic rooms and streams per actor/world beyond global/single-room DO instances.
+- Shard high-traffic room and world Durable Objects beyond single-room DO instances (per-actor `/try/community/stream` sharding shipped in `#27937`).
 - Wire native Android JNI (`id-android-remote` / `id-client`) and hardware-accelerated Oboe / `AudioTrack` synthesis beneath `AudioBridge`.
 - Expand Playwright E2E automation covering WebRTC-to-relay `/try/pair/ws` fallback and PWA offline outbox replay.

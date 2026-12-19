@@ -58,3 +58,7 @@ an untrusted app. The host must authorize writes separately.
 
 See [Core Graph](../../apps/core-graph/README.md) for a pure projection
 of public parent relationships.
+
+## Run records and leaderboards (`RunGraph`)
+
+`RunGraph` builds pure `id.run/v1` headers (`plan_run_header`), bounded frame batches (`plan_run_frames`), and `id.leaderboard/v1` claims (`plan_leaderboard_entry`). `plan_leaderboard_entry` enforces `is_leaderboard_excluded` (refusing `"pool"` and `"super-backroom-pool"` with `LeaderboardExcluded` while allowing `"pool-chemistry"`), rejects `next_tick_assisted` runs (`AssistedRun`), and validates provenance labels before constructing any graph plan.

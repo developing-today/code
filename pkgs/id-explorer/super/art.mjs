@@ -3,7 +3,9 @@ import {poseClock} from './expressions.mjs'
 import {stitch} from './wardrobe.mjs'
 
 // Super • original hotel sprites. Identity modules are optional during cold offline starts.
+export const SCALE_FACTORS = Object.freeze({ small: 0.82, medium: 1.0, large: 1.28 })
 const defaultNeon=['#78f0bd','#ff8194','#ffcf63','#9d9aff','#72ddeb','#fb98e6']
+const scaleFor=p=>SCALE_FACTORS[Object.hasOwn(SCALE_FACTORS,p?.scaleClass)?p.scaleClass:'medium']
 function seed(value) {
   const text=String(value)
   let h=2166136261
@@ -34,60 +36,72 @@ function faceImage(profiles,id,variant,hue,palette) {
   return img
 }
 
-function fallback(c,n,primary,trim,t) {
+function fallback(c,n,primary,trim,t,outline=ink) {
   const ears=n%4, fur=['#f0a35b','#e79485','#d6ecfc','#cc8a6c','#9ae4c9',primary][(n>>>5)%6]
   const blink=t%3600<105
   for(const side of [-1,1]) {
     c.save()
     c.scale(side,1)
     if(ears===0) {
-      box(c,4,-47,7,13,ink)
+      box(c,4,-47,7,13,outline)
       box(c,6,-45,3,12,fur)
       box(c,6,-42,2,7,'#fa8e94')
     } else if(ears===1) {
-      box(c,4,-42,9,8,ink)
-      box(c,6,-44,5,12,ink)
+      box(c,4,-42,9,8,outline)
+      box(c,6,-44,5,12,outline)
       box(c,6,-41,5,7,fur)
       box(c,7,-40,3,5,'#ff8497')
     } else if(ears===2) {
-      box(c,7,-42,5,9,ink)
-      box(c,5,-40,6,8,ink)
+      box(c,7,-42,5,9,outline)
+      box(c,5,-40,6,8,outline)
       box(c,7,-39,3,6,fur)
     } else {
-      box(c,7,-36,8,8,ink)
+      box(c,7,-36,8,8,outline)
       box(c,8,-34,5,4,trim)
     }
     c.restore()
   }
-  box(c,-10,-40,20,19,ink)
-  box(c,-13,-36,26,12,ink)
-  box(c,-7,-42,14,23,ink)
+  box(c,-10,-40,20,19,outline)
+  box(c,-13,-36,26,12,outline)
+  box(c,-7,-42,14,23,outline)
   box(c,-8,-38,16,15,fur)
   box(c,-11,-35,22,10,fur)
   box(c,-6,-40,12,18,fur)
   box(c,-8,-27,16,3,ivory)
   box(c,-6,-25,12,4,ivory)
   for(const x of [-6,4]) {
-    box(c,x,blink?-29:-32,3,blink?1:5,ink)
+    box(c,x,blink?-29:-32,3,blink?1:5,outline)
     if(!blink) box(c,x,-32,1,2,ivory)
     box(c,x-1,-27,4,2,'#ff917e')
   }
-  box(c,-1,-27,4,2,ink)
-  dot(c,0,-25,ink)
+  box(c,-1,-27,4,2,outline)
+  dot(c,0,-25,outline)
   if(n%3===0) {
     box(c,-11,-39,23,3,primary)
     box(c,-7,-43,15,4,primary)
     box(c,1,-45,5,3,trim)
-    box(c,5,-38,10,2,ink)
+    box(c,5,-38,10,2,outline)
   } else if(n%3===1) {
-    box(c,-1,-46,2,6,ink)
+    box(c,-1,-46,2,6,outline)
     box(c,0,-47,6,3,'#89dd99')
     box(c,-6,-44,5,3,'#60be85')
   } else glint(c,-9,-37,trim)
 }
 
-export function art(api) {
-  const neon=api.skin?.neon?.length?api.skin.neon:defaultNeon
+export function art(api,onReady) {
+  const skinState=()=>{
+    const skin=api?.skin
+    const neon=skin?.neon?.length?skin.neon:defaultNeon
+    const overrides=skin?.overrides&&typeof skin.overrides==='object'?skin.overrides:{}
+    return {
+      neon,
+      overrides,
+      coatOverride:typeof overrides.coat==='string'&&overrides.coat?overrides.coat:null,
+      trimOverride:typeof overrides.trim==='string'&&overrides.trim?overrides.trim:null,
+      skinTint:typeof overrides.skinTint==='string'&&overrides.skinTint?overrides.skinTint:null,
+      inkTone:typeof overrides.ink==='string'&&overrides.ink?overrides.ink:ink,
+    }
+  }
   const media=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')
   const reduced=()=>!!(api.stage?.()?.still||media?.matches)
   const portraits=new Map(),motion=poseClock()
@@ -96,22 +110,50 @@ export function art(api) {
     import('../community/portraits.mjs').then(module=>{profiles=module}).catch(()=>{})
   }
   function avatar(c,p) {
+    const {neon,coatOverride,trimOverride,skinTint,inkTone}=skinState()
     const id=p.id||p.name||'guest', variant=typeof p.avatar==='string'?p.avatar:'', key=[id,variant,p.hue,p.palette,p.color].join('|')
+    const now=Date.now()
     let sprite=portraits.get(key)
-    if(!sprite || (profiles && !sprite.ready)) {
-      const n=seed(id)
-      let head=null
+    const shouldRetry=sprite && !sprite.ready && profiles && now>=sprite.nextRetryAt
+    if(!sprite || shouldRetry) {
+      const n=sprite?.n??seed(id)
+      const retries=sprite?.retries??0
+      let head=null,failed=false
       if(profiles && (!variant || variant.startsWith('p2:'))) {
-        try { head=faceImage(profiles,id,variant,p.hue,p.palette) } catch { /* use pixel face */ }
+        try { head=faceImage(profiles,id,variant,p.hue,p.palette); if(!head) failed=true } catch { failed=true }
       }
-      const primary=p.color||neon[n%neon.length],trim=neon[(n>>>8)%neon.length]
-      sprite={head,n,primary,trim,ready:!!profiles}
-      if(portraits.size>=192) portraits.delete(portraits.keys().next().value)
+      const primary=p.color||coatOverride||neon[n%neon.length],trim=trimOverride||neon[(n>>>8)%neon.length]
+      const nextRetries=failed?retries+1:retries
+      const ready=!!head || (!failed && !!profiles) || nextRetries>=5
+      sprite={head,n,primary,trim,ready,retries:nextRetries,nextRetryAt:failed?now+1000:0}
+      if(!portraits.has(key) && portraits.size>=192) portraits.delete(portraits.keys().next().value)
       portraits.set(key,sprite)
+      if(head && typeof head==='object' && ('onerror' in head || 'onload' in head)) {
+        const ref=sprite
+        let settled=false
+        if('onerror' in head) head.onerror=()=>{
+          if(settled || ref.head!==head || portraits.get(key)!==ref) return
+          settled=true
+          ref.head=null
+          ref.retries+=1
+          ref.ready=ref.retries>=5
+          ref.nextRetryAt=Date.now()+1000
+        }
+        if('onload' in head) head.onload=()=>{
+          if(settled || ref.head!==head || portraits.get(key)!==ref) return
+          settled=true
+          if(typeof onReady==='function') onReady()
+          else if(typeof api?.wake==='function') api.wake()
+        }
+      }
     }
-    const {head,n,primary,trim}=sprite
-    const still=reduced() || (p.id!==api.player?.id && !api.online())
-    const now=Date.now(),ms=still?1200:now+n%1321
+    const {head,n}=sprite
+    const syncState=p.syncState??'live', isStale=syncState!=='live'
+    const primary=isStale?'#7f828d':(p.color||coatOverride||neon[n%neon.length])
+    const trim=isStale?'#b2b5be':(trimOverride||neon[(n>>>8)%neon.length])
+    const online=typeof api.online==='function'?api.online():true
+    const still=reduced() || (p.id!==api.player?.id && (!online || isStale))
+    const ms=still?1200:now+n%1321
     const pose=motion(id,p.emote,now,still)
     const dance=p.emote==='dance'||p.emote==='dance_rave'
     const oneArm=p.emote==='tip_hat'||p.emote==='wave'
@@ -120,28 +162,36 @@ export function art(api) {
     const beat=pose?.waveSin??Math.sin(ms/124)
     const swing=(dance||p.moving)&&!still?beat:0
     const bounce=still?0:Math.round(pose?.bobPx??(p.moving?Math.abs(beat)*2:Math.sin(ms/382)*.7))
+    const s=scaleFor(p)
     c.save()
+    if(isStale) {
+      let filtered=false
+      try {
+        if(typeof c?.filter==='string') { c.filter='grayscale(1)'; filtered=true }
+      } catch { filtered=false }
+      if(!filtered) c.globalAlpha=(typeof c.globalAlpha==='number'?c.globalAlpha:1)*.78
+    }
     c.translate(Math.round(p.x),Math.round(p.y))
     c.fillStyle='#100e205e'
     c.beginPath()
-    c.ellipse(0,0,fall?22:13,5,0,0,Math.PI*2)
+    c.ellipse(0,0,(fall?22:13)*s,5*s,0,0,Math.PI*2)
     c.fill()
-    c.scale(p.face===-1?-1:1,1)
+    c.scale((p.face===-1?-1:1)*s,s)
     c.translate(0,seat?-8:-Math.round(jump))
     if(fall) {c.translate(-19,-3);c.rotate(Math.PI*.46)}
     else if(!still)c.rotate((pose?.tiltRad??0)+buzz*.19*Math.sin(ms/250))
     for(const side of [-1,1]) {
       const x=side*5-4+Math.round(swing*side*3)
       const y=seat?0:jump?(side===1?-6:-3):Math.round(-4*Math.max(0,side*swing))
-      box(c,x,-11+y,8,11,ink)
+      box(c,x,-11+y,8,11,inkTone)
       box(c,x+2,-9+y,4,6,slate)
-      box(c,x,-5+y,10,5,ink)
+      box(c,x,-5+y,10,5,inkTone)
       box(c,x+2,-5+y,6,3,trim)
       box(c,x+5,-4+y,3,2,ivory)
     }
     c.translate(0,-bounce)
     // Reversible coat, contrasting cuffs, double-stitched hem, ID pin.
-    box(c,-10,-22,20,16,ink)
+    box(c,-10,-22,20,16,inkTone)
     box(c,-8,-21,16,13,primary)
     box(c,-8,-12,16,4,'#12163566')
     box(c,-8,-18,16,2,trim)
@@ -150,7 +200,7 @@ export function art(api) {
       box(c,-6,-17,3,6,slate)
       box(c,4,-17,3,6,slate)
       box(c,-6,-13,13,5,slate)
-    } else box(c,1,-16,2,8,ink)
+    } else box(c,1,-16,2,8,inkTone)
     if(!stitch(c,primary))dot(c,4,-15,ivory)
     for(const side of [-1,1]) {
       c.save()
@@ -158,7 +208,7 @@ export function art(api) {
       const angle=jump>9?2.42+.48*beat*side:pose&&(!oneArm||side===1)
         ?pose.armAngle+(dance?side*.34*pose.armSwing:0):.14+swing*.46*side
       c.rotate(-side*angle)
-      box(c,-4,-1,8,12,ink)
+      box(c,-4,-1,8,12,inkTone)
       box(c,-2,0,4,6,primary)
       box(c,-3,4,6,2,trim)
       box(c,-2,6,4,3,ivory)
@@ -168,7 +218,21 @@ export function art(api) {
     if(head?.complete && head.naturalWidth) {
       c.imageSmoothingEnabled=true
       c.drawImage(head,-20,-49,40,40)
-    } else fallback(c,n,primary,trim,ms)
+    } else fallback(c,n,primary,trim,ms,inkTone)
+    if(skinTint) {
+      c.save()
+      c.beginPath()
+      c.ellipse(0,-30,10,10,0,0,Math.PI*2)
+      c.globalAlpha=.18
+      if(typeof c.clip==='function') {
+        c.clip()
+        box(c,-10,-40,20,20,skinTint)
+      } else {
+        c.fillStyle=skinTint
+        c.fill()
+      }
+      c.restore()
+    }
     if(buzz>.03) {
       box(c,-9,-25,5,2,'#ff6e78')
       box(c,5,-25,5,2,'#ff6e78')
@@ -195,6 +259,7 @@ export function art(api) {
     }
     const live=active.has(id)
     const t=reduced()?0:Math.floor(now/110)+n%36
+    const {neon}=skinState()
     const color=neon[n%neon.length], accent=neon[((n>>>12)+1)%neon.length]
     const back=o.facing==='north'
     c.save()

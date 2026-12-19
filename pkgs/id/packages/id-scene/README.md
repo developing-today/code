@@ -31,7 +31,7 @@ pick_tile = |pixel| match Viewport.fit({ width: 8, height: 6 }, { width: 640, he
 | `Viewport` | Fit a logical canvas into the surface using the largest whole-number scale. Pass the returned fit unchanged to `project` and `pick`. Ignore margin clicks. Downscaling returns `TooSmall`. |
 | `Camera` | Call `follow(extent, window, target)` on each axis. Intervals are half-open. Use `tiles` to bound draw loops and `clip` to intersect dirty regions. |
 | `Grid` | Coordinates start at the top left, increasing right and down. `at` and `index` map row-major offsets. `step` can stop or wrap at an edge. |
-| `StepClock` | Call `advance(period, budget, carry, elapsed)` with zero initial carry. Run exactly `steps` updates, record `dropped` and keep the next `carry`. A zero budget drops every whole step. Choose a sufficiently high budget when dropping ticks would break replay. |
+| `StepClock` | Call `advance(period, budget, carry, elapsed)` for stateless steps, or `create(now, period, budget)` + `pause` / `resume` / `step_next_tick` / `advance_play` / `encode_json` / `decode_json` for pause-aware play vs single-step sessions. |
 | `Animation` | `sample(frames, duration, mode, elapsed)` uses total elapsed time from the start of the clip. Frames are zero-based. Ping-pong playback visits each endpoint once per reversal. |
 
 All quantities use U64. Durations and elapsed values must share a unit.

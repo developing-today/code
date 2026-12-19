@@ -12,12 +12,12 @@ app's host still owns I/O, time, permissions and durable storage.
 | [id-runtime](id-runtime/README.md) | Reject late results, coalesce edits, schedule work, undo changes | Request, Backoff, Debounce, Agenda, History |
 | [id-scene](id-scene/README.md) | Convert pointer coordinates, cull tiles and sample animations on a fixed clock | Viewport, Camera, Grid, StepClock, Animation |
 | [id-sync](id-sync/README.md) | Track remote events, resume streams, replay writes and resolve edits | LogicalClock, Register, Cursor, Outbox, Reconcile, OrderedLog |
-| [id-live](id-live/README.md) | Schedule simulation and snapshot updates, capture short taps, order peer inputs and smooth motion | Frame, Controls, Sequence, Interpolate |
-| [id-app-kit](id-app-kit/README.md) | Reuse the same commands and results across semantic UI, text and JSON | Commands, Panel |
+| [id-live](id-live/README.md) | Schedule simulation/snapshots, capture taps, order peer inputs, smooth motion, seed PRNG, and track play vs `next_tick` | Frame, Controls, Sequence, Interpolate, Seed, TickLoop |
+| [id-app-kit](id-app-kit/README.md) | Reuse commands, settings schemas, `id.run/v1` envelopes, and results across UI, text, and JSON | Commands, Panel, Settings, RunEnvelope |
 
-The first six packages have no external imports. The app kit adds the pure
+The first six packages have no external imports (and [id-sim-sdk](id-sim-sdk/README.md) is likewise `zero-dependency`). The app kit adds the pure
 [roc-world](../examples/roc-world/package.roc) helpers and foundation. Existing
-specialized packages still cover [layout](id-layout/Layout.roc),
+specialized packages still cover [simulation data structures & snapshots](id-sim-sdk/README.md), [graph proposals & run/leaderboard claims](id-graph/README.md), [sprites & theme packs](id-sprites/README.md), [layout](id-layout/Layout.roc),
 [recurrence](id-calendar-recurrence/package.roc), [QR](id-qr/README.md),
 [PDF](id-pdf/README.md), [journal records](id-journal/README.md),
 [base encodings](id-encoding/README.md), [hashes](id-hash/README.md),
@@ -41,8 +41,8 @@ python3 scripts/roc-kit.py list --json U64
 ```
 
 To see one row per package, including the exported module names and existing
-external consumer manifests (including the cross-package starter witness), run `python3 scripts/roc-kit.py packages`
-(or add `--json`). The import policy reports documented zero-dependency claims;
+external consumer manifests (including the cross-package starter witness), run `python3 -I scripts/roc-kit.py packages`
+(or add `--json`). To inspect the 5-host (`web`, `world`, `stdio`, `native`, `android`) compatibility matrix derived from `app.toml` and `app-receipts.toml`, run `python3 -I scripts/roc-kit.py matrix --verify --json`. The import policy reports documented zero-dependency claims;
 `unclassified` is not a capability or purity verdict. The presence of a
 consumer manifest is a source inventory, not proof of a passing test.
 
