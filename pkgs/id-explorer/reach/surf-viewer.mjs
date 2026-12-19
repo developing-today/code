@@ -14,13 +14,18 @@ function action(label,click) {
 
 // This viewer has its own guest, canvas and clock. It never mounts the
 // game's input, audio, save, notification, result or League handlers.
-export async function viewReplay(fresh,source,row) {
+export async function viewReplay(fresh,source,row,receipt) {
   const dialog=node("dialog"),status=node("p"),title=node("h2","Wake Rush replay");
   dialog.id="surfReplay";
   dialog.setAttribute("aria-label",title.textContent);
   status.setAttribute("role","status");
   status.textContent="Checking locally…";
   dialog.append(title,status,action("Close",()=>dialog.close()));
+  if(receipt) {
+    const proof=node("details");
+    proof.append(node("summary","Signed replay receipt"),node("code",JSON.stringify(receipt)));
+    dialog.append(proof);
+  }
   document.body.append(dialog);
   dialog.showModal();
   let raf;
@@ -36,7 +41,7 @@ export async function viewReplay(fresh,source,row) {
     if(!dialog.open)return;
     const result=verifyReplay(game,file,row);
     const outcome={won:"Lap complete",upgrade:"Bay complete",lost:"Incomplete"}[result.status];
-    status.textContent="Locally checked · "+outcome+" · "+["Calm","Arcade","Storm"][result.level]+
+    status.textContent=(receipt?"Signature and replay checked · ":"Locally checked · ")+outcome+" · "+["Calm","Arcade","Storm"][result.level]+
       " · "+result.score+" pts · "+(result.frames/60).toFixed(2)+"s total";
     const canvas=node("canvas"),counter=node("p"),controls=node("div");
     canvas.width=880;canvas.height=720;
@@ -89,6 +94,7 @@ export async function viewReplay(fresh,source,row) {
     draw();
     if(!reduced)run(true);
   } catch(error) {
-    status.textContent="Unable to verify. "+error.message;
+    status.textContent=(receipt?"The signed replay passed verification. Playback unavailable in this edition. ":
+      "Unable to verify. ")+error.message;
   }
 }
