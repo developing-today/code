@@ -403,3 +403,31 @@ expect List.all([-3, -1, 0, 2, 3, 4], |x|
         )
     )
 )
+
+expect {
+    grid = DenseGrid.from_cells(4, 3, 12, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]) ?? crash "rectangular grid"
+    match (
+        DenseGrid.fill_rectangle_clipped(grid, -2, -1, 4, 3, 4, 99),
+        DenseGrid.fill_rectangle_clipped(grid, 3, 2, 18446744073709551615, 8, 1, 77),
+        DenseGrid.fill_rectangle_clipped(grid, -2, -1, 4, 3, 3, 99),
+        DenseGrid.fill_rectangle_clipped(grid, -9223372036854775808, 0, 2, 1, 12, 6),
+        DenseGrid.fill_rectangle_clipped(grid, 1, 1, 0, 9, 0, 6),
+    ) {
+        (Ok(top), Ok(bottom), Err(OverCellBudget), Err(Outside), Err(Empty)) =>
+            DenseGrid.values(top) == [99, 99, 2, 3, 99, 99, 6, 7, 8, 9, 10, 11]
+            and DenseGrid.values(bottom) == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 77]
+            and DenseGrid.values(grid) == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+        _ => Bool.False
+    }
+}
+
+expect {
+    grid = DenseGrid.filled(2, 2, 4, 0) ?? crash "four cells"
+    match (
+        DenseGrid.fill_rectangle_clipped(grid, -9223372036854775808, -9223372036854775808, 18446744073709551615, 18446744073709551615, 4, 8),
+        DenseGrid.fill_rectangle_clipped(grid, -1, -1, 2, 2, 0, 0),
+    ) {
+        (Ok(filled), Err(OverCellBudget)) => DenseGrid.values(filled) == [8, 8, 8, 8]
+        _ => Bool.False
+    }
+}
