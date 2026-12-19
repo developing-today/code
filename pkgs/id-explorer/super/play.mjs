@@ -398,18 +398,22 @@ export function createTapWalk(p){
   }
   return {set,cancel,steer,afterStep,target:()=>target}
 }
+const CATALOG_META_FIELDS = ['qualityScore','qualityTier','hasReplayOverlay','hasProgression','graphIntegrated','featured','verified','playable','degraded','cabinetIcon','genres','category']
 export function catalog(listings){
   const first='rally driftline aurora-reach sky-courier asteroids comet-rally cave-copter bricks brass-darts artillery-wind checkers chess backgammon bridge battleship crank-castle burrow-bell dockyard-dash domino-topple falling-sand-lab garden freecell connect-four ant-colony-sim'.split(' ')
   const items=new Map([['rally',{id:'rally',title:'Rally'}]])
   for(const o of listings){
-    if(o.namespace==='id'&&!o.hidden&&o.id!=='rally'&&o.id!=='super'&&/^\/try\/(?:(?:player|reach|live|haven|realms|sprites|services|platforms|tables|crew|signal|flight|graph|peers)\/|#[a-z0-9-]+$|$)/.test(o.launch))
-      items.set(o.id,{id:o.id,title:o.title,launch:o.launch})
+    if(o.namespace==='id'&&!o.hidden&&o.id!=='rally'&&o.id!=='super'&&/^\/try\/(?:(?:player|reach|live|haven|realms|sprites|services|platforms|tables|crew|signal|flight|graph|peers)\/|#[a-z0-9-]+$|$)/.test(o.launch)){
+      const item={id:o.id,title:o.title,launch:o.launch}
+      for(const field of CATALOG_META_FIELDS) if(o[field]!==undefined) item[field]=o[field]
+      items.set(o.id,item)
+    }
   }
   if(items.size===1)for(const id of first.slice(1)){
     const place={driftline:'live','aurora-reach':'reach','sky-courier':'haven'}[id]
     items.set(id,{id,title:id.replaceAll('-',' '),launch:place?'/try/'+place+'/':'/try/player/?app='+id})
   }
   // Immutable pinned order keeps every existing cabinet at its permanent coordinates.
-  const extras=[...items.keys()].filter(id=>!CABINET_REGISTRY.includes(id)).sort()
+  const extras=[...items.keys()].filter(id=>!CABINET_REGISTRY.includes(id))
   return [...new Set([...first,...CABINET_REGISTRY,...extras])].map(id=>items.get(id)).filter(Boolean)
 }

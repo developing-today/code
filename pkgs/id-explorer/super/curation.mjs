@@ -24,7 +24,8 @@ export function richnessScore(game) {
   const prog=game?.hasProgression===true?10:0
   const graph=game?.graphIntegrated===true?8:0
   const quality=Number.isFinite(Number(game?.qualityScore))?Math.max(0,Math.min(50,Math.round(Number(game.qualityScore)/2))):0
-  return {kind:meta.kind,base,verified,playable,featured,healthy,replay,prog,graph,quality,total:base+verified+playable+featured+healthy+replay+prog+graph+quality}
+  const tier=game?.qualityTier==='flagship'?40:0
+  return {kind:meta.kind,base,verified,playable,featured,healthy,replay,prog,graph,quality,tier,total:base+verified+playable+featured+healthy+replay+prog+graph+quality+tier}
 }
 
 // Count distinct recent player votes with the same per-visitor cap as recentGames,
@@ -119,15 +120,20 @@ function cabinetGame(item) {
 // order the other games by recent audience and fall back to the default list.
 export function selectGames(catalog,order,featured=[]) {
   const available=new Map()
+  const rawById=new Map()
   for(const raw of catalog) {
     const game=cabinetGame(raw)
-    if(game&&!available.has(game.id)) available.set(game.id,game)
+    if(game&&!available.has(game.id)) {
+      available.set(game.id,game)
+      rawById.set(game.id,raw)
+    }
   }
   const chosen=[]
   function use(id) {
     if(chosen.length>=24||!available.has(id)) return
     chosen.push(available.get(id))
     available.delete(id)
+    rawById.delete(id)
   }
   for(const id of core) use(id)
   if(Array.isArray(order)&&order.length) {
@@ -135,12 +141,12 @@ export function selectGames(catalog,order,featured=[]) {
     for(const id of picks.slice(0,3)) use(id)
     for(const id of order.slice(0,shortlist)) if(valid(id)) use(id)
   }
-  const hasEnriched=[...available.values()].some(g=>g.qualityScore!==undefined||g.hasReplayOverlay||g.hasProgression||g.graphIntegrated)
+  const hasEnriched=[...rawById.values()].some(g=>g?.qualityScore!==undefined||g?.qualityTier==='flagship'||g?.hasReplayOverlay||g?.hasProgression||g?.graphIntegrated)
   if((Array.isArray(order)&&order.length)||hasEnriched) {
     const remaining=[...available.entries()].map(([id,game],idx)=>({
       id,
       idx,
-      score:richnessScore(game).total,
+      score:richnessScore({...rawById.get(id),...game}).total,
     }))
     remaining.sort((a,b)=>b.score-a.score||a.idx-b.idx)
     for(const item of remaining) {

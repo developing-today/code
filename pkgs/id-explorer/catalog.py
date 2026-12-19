@@ -63,6 +63,26 @@ for path in sorted(manifests, key=lambda p: p.parent.name):
             surface=p.get("default_surface", "html"),
         )
     )
+metadata_path = root / "src/app-metadata.json"
+metadata = {}
+if metadata_path.is_file():
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    icon_dir = root / "store/cabinet-icons"
+    for row in rows:
+        meta = metadata.get(row["id"])
+        if not meta:
+            raise ValueError(f"missing app-metadata.json entry for {row['id']}")
+        icon_file = icon_dir / f"{row['id']}.svg"
+        if icon_dir.is_dir() and not icon_file.is_file():
+            raise ValueError(f"missing cabinet icon SVG for {row['id']}: {icon_file}")
+        for field in (
+            "category", "genres", "tags", "playStyle", "era", "players",
+            "mechanics", "hasReplayOverlay", "hasProgression",
+            "graphIntegrated", "qualityTier", "qualityScore",
+            "cabinetIcon", "screenshot",
+        ):
+            if field in meta:
+                row[field] = meta[field]
 if not rows:
     raise ValueError("No packaged apps found")
 out = root / "src/packaged.json"
