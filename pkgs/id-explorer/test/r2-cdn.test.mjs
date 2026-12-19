@@ -9,8 +9,60 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { build } from "esbuild";
 
-function stripJsonc(text) {
-  return text.replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$|(?<=[^:])\/\/.*$/gm, "");
+function stripJsonc(input) {
+  let out = "";
+  let inString = false;
+  let escaped = false;
+  let inLine = false;
+  let inBlock = false;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    const next = input[i + 1];
+    if (inLine) {
+      if (ch === "\n") { inLine = false; out += ch; }
+      continue;
+    }
+    if (inBlock) {
+      if (ch === "*" && next === "/") { inBlock = false; i++; }
+      else if (ch === "\n") { out += ch; }
+      continue;
+    }
+    if (inString) {
+      out += ch;
+      if (escaped) { escaped = false; }
+      else if (ch === "\\") { escaped = true; }
+      else if (ch === "\"") { inString = false; }
+      continue;
+    }
+    if (ch === "\"") { inString = true; out += ch; continue; }
+    if (ch === "/" && next === "/") { inLine = true; i++; continue; }
+    if (ch === "/" && next === "*") { inBlock = true; i++; continue; }
+    out += ch;
+  }
+  if (inString || inBlock) {
+    throw new SyntaxError("Unterminated string or block comment in JSONC");
+  }
+  let clean = "";
+  inString = false;
+  escaped = false;
+  for (let i = 0; i < out.length; i++) {
+    const ch = out[i];
+    if (inString) {
+      clean += ch;
+      if (escaped) { escaped = false; }
+      else if (ch === "\\") { escaped = true; }
+      else if (ch === "\"") { inString = false; }
+      continue;
+    }
+    if (ch === "\"") { inString = true; clean += ch; continue; }
+    if (ch === ",") {
+      let j = i + 1;
+      while (j < out.length && /\s/.test(out[j])) j++;
+      if (out[j] === "}" || out[j] === "]") continue;
+    }
+    clean += ch;
+  }
+  return clean;
 }
 
 function walkFiles(dir, out = []) {
@@ -607,4 +659,83 @@ test("ORA-R2-FILENAME-AND-QUEUE-E2E: r2CacheHeaders strips control chars; bundle
   await worker.queue({ messages: [mPoison] }, {});
   assert.equal(mPoison.actions[0][0], "retry");
   d1db.close();
+});
+
+test("ORA-R2-WAVE2-REGRESSIONS: invisible/control secrets fail closed 503, invalid nowSeconds fails closed 400, Unicode filenames emit RFC 5987 headers", async () => {
+  const {
+    default: worker,
+    buildR2CdnManifest,
+    mintSignedR2Url,
+    verifySignedR2Request,
+    r2CacheHeaders,
+  } = await workerModPromise;
+  const key = "launchpad-private/v1/owner_123456/11111111-2222-4333-8444-555555555555";
+  const bucket = makeFakeR2({ [key]: "TOP_SECRET" });
+  const now = 1_766_100_000;
+
+  // G1) All empty, whitespace, invisible format, and control-char secrets fail closed (503)
+  for (const badSecret of [
+    "",
+    " ",
+    "\t\n",
+    "\r\n",
+    "\u00a0",
+    "\u2003",
+    "\ufeff",
+    "\u200b",
+    " \u200b ",
+    "\u200c",
+    "\u200d",
+    "\u180e",
+    "\u0000",
+    "\u0007",
+    "\u007f",
+    "\u0085",
+  ]) {
+    assert.equal(buildR2CdnManifest({ R2_SIGNED_URL_SECRET: badSecret }).signedUrlsConfigured, false);
+    await assert.rejects(
+      () => mintSignedR2Url({ kind: "blob", key, secret: badSecret, ttlSeconds: 60, nowSeconds: now }),
+      (err) => err?.status === 503,
+    );
+    const req = new Request(`https://id-launchpad.example/try/r2/signed/blob/${key}?exp=${now + 60}&sig=${"a".repeat(64)}`);
+    const v = await verifySignedR2Request(req, badSecret, now);
+    assert.equal(v.ok, false);
+    assert.equal(v.status, 503);
+    const res = await worker.fetch(req, { R2_SIGNED_URL_SECRET: badSecret, GRAPH_BLOBS: bucket });
+    assert.equal(res.status, 503);
+  }
+  // Valid secret with leading/trailing spaces stays untrimmed and works strictly with exact whitespace
+  const paddedSecret = "  valid  ";
+  assert.equal(buildR2CdnManifest({ R2_SIGNED_URL_SECRET: paddedSecret }).signedUrlsConfigured, true);
+  const minted = await mintSignedR2Url({
+    baseUrl: "https://id-launchpad.example",
+    kind: "blob",
+    key,
+    secret: paddedSecret,
+    ttlSeconds: 60,
+    nowSeconds: now,
+  });
+  assert.equal((await verifySignedR2Request(new Request(minted.url), paddedSecret, now)).ok, true);
+  assert.equal((await verifySignedR2Request(new Request(minted.url), "valid", now)).status, 403);
+
+  // G2) Invalid nowSeconds (NaN, -1, Infinity, -Infinity, 1e13) fail closed 400 invalid_now
+  for (const badNow of [NaN, -1, Infinity, -Infinity, 1e13, 1_000_000_000_000, null]) {
+    const v = await verifySignedR2Request(new Request(minted.url), paddedSecret, badNow);
+    assert.equal(v.ok, false, `nowSeconds=${String(badNow)} must fail closed`);
+    assert.equal(v.status, 400);
+    assert.equal(v.error, "invalid_now");
+  }
+
+  // G3) Non-ASCII/Unicode filenames produce valid Headers with RFC 5987 filename* and ASCII-only fallback
+  for (const filename of ["文件.bin", "game😀.bin", "a\u2028b.bin", "café'()*.bin"]) {
+    const headersObj = r2CacheHeaders({ visibility: "private", filename });
+    const h = new Headers(headersObj);
+    const cd = h.get("content-disposition");
+    assert.ok(cd, `content-disposition missing for ${filename}`);
+    const match = cd.match(/^attachment; filename="([\x20-\x21\x23-\x5b\x5d-\x7e]*)"; filename\*=UTF-8''([A-Za-z0-9%._~-]+)$/);
+    assert.ok(match, `unexpected content-disposition for ${filename}: ${cd}`);
+    assert.equal(decodeURIComponent(match[2]), filename);
+  }
+  const loneHeaders = new Headers(r2CacheHeaders({ visibility: "private", filename: "lone\ud800.bin" }));
+  assert.equal(loneHeaders.get("content-disposition"), 'attachment; filename="lone_.bin"');
 });

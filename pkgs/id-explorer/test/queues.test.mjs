@@ -659,8 +659,8 @@ test("ORA-QUEUE-NOTIFY-REAL: wired notifyPrivateActors retries on throw/500/503 
   assert.equal(s1.retried, 1);
   assert.equal(s1.acked, 0);
   assert.equal(await storePartial.hasReceipt("notify-partial-1"), false);
-  assert.equal(await storePartial.hasReceipt(`notify-partial-1:notify:${OWNER}`), true);
-  assert.equal(await storePartial.hasReceipt(`notify-partial-1:notify:${OWNER_2}`), false);
+  assert.equal(await storePartial.hasNotifyReceipt("notify-partial-1", OWNER), true);
+  assert.equal(await storePartial.hasNotifyReceipt("notify-partial-1", OWNER_2), false);
 
   attempt = 2;
   const msg2 = makeMsg(envJob, 2);
@@ -971,4 +971,294 @@ test("ORA-QUEUE-ADVERSARIAL: gc skipped/nowMs, empty-env DLQ retry, hostile gett
       (err) => err?.code === "forbidden_key",
     );
   }
+});
+
+test("ORA-QUEUE-WAVE2-REGRESSIONS: notify receipt isolation, zero owner rejection, strict verifier envelopes, hostile errors, DLQ sanitize, contradictory notify results, single-DELETE prune", async () => {
+  const ZERO_OWNER = "u-" + "0".repeat(64);
+
+  // F1) queue_notify_receipts isolates notification actor receipts from top-level job dedupKeys in BOTH directions
+  // across memory, DO SQLite, D1, and legacy custom store fallback.
+  for (const [label, makeStore] of [
+    ["memory", () => ({ store: createMemoryIdempotencyStore(), close: () => {} })],
+    [
+      "sqlite",
+      () => {
+        const db = new DatabaseSync(":memory:");
+        const sql = wrapStrictDoSql(db);
+        return { store: createSqliteIdempotencyStore(sql), close: () => { sql.assertClean(); db.close(); } };
+      },
+    ],
+    [
+      "d1",
+      () => {
+        const db = new DatabaseSync(":memory:");
+        return { store: createD1IdempotencyStore(wrapD1FromSqlite(db)), close: () => db.close() };
+      },
+    ],
+    [
+      "legacy-fallback",
+      () => {
+        const mem = createMemoryIdempotencyStore();
+        return {
+          store: {
+            hasReceipt: (k) => mem.hasReceipt(k),
+            recordReceipt: (k, kind, ts, res) => mem.recordReceipt(k, kind, ts, res),
+          },
+          close: () => {},
+        };
+      },
+    ],
+  ]) {
+    const { store, close } = makeStore();
+    const deliveredTo = [];
+    let gcRan = 0;
+    const notifyEnv = {
+      STORE: {
+        idFromName: (n) => ({ toString: () => n }),
+        get: (id) => ({
+          async fetch() {
+            deliveredTo.push(id.toString());
+            return new Response(null, { status: 204 });
+          },
+        }),
+      },
+    };
+    const handlers = {
+      ...createDefaultQueueHandlers(notifyEnv, { notifyActors: notifyPrivateActors }),
+      gc: async () => {
+        gcRan++;
+        return { ok: true };
+      },
+    };
+    // Direction A: unrelated job with dedupKey "job1:notify:<OWNER>" must NOT suppress notification "job1" to OWNER
+    await consumeQueueBatch(
+      {
+        messages: [
+          makeMsg(validEnvelope("gc", { dedupKey: `job1:notify:${OWNER}`, payload: {} })),
+          makeMsg(validEnvelope("notification", { dedupKey: "job1", payload: { actorIds: [OWNER], event: { t: 1 } } })),
+        ],
+      },
+      notifyEnv,
+      handlers,
+      { store },
+    );
+    assert.equal(gcRan, 1, `${label} dir A: gc should run`);
+    assert.deepEqual(deliveredTo, [`private-stream:v1:${OWNER}`], `${label} dir A: notification must deliver`);
+
+    // Direction B: notification "job2" to OWNER must NOT suppress unrelated job "job2:notify:<OWNER>"
+    await consumeQueueBatch(
+      {
+        messages: [
+          makeMsg(validEnvelope("notification", { dedupKey: "job2", payload: { actorIds: [OWNER], event: { t: 2 } } })),
+          makeMsg(validEnvelope("gc", { dedupKey: `job2:notify:${OWNER}`, payload: {} })),
+        ],
+      },
+      notifyEnv,
+      handlers,
+      { store },
+    );
+    assert.equal(gcRan, 2, `${label} dir B: unrelated job must not be suppressed`);
+    assert.equal(deliveredTo.length, 2, `${label} dir B: notification must deliver`);
+    close();
+  }
+
+  // F2) ZERO_OWNER ("u-" + "0".repeat(64)) rejected cleanly in notification, replay_audit, and leaderboard_materialization
+  const hits = new Map();
+  const f2Env = {
+    GRAPH: wrapD1FromSqlite(new DatabaseSync(":memory:")),
+    STORE: {
+      idFromName: (n) => ({ toString: () => n }),
+      get: (id) => ({
+        async fetch() {
+          const name = id.toString();
+          hits.set(name, (hits.get(name) ?? 0) + 1);
+          return new Response(null, { status: 204 });
+        },
+      }),
+    },
+  };
+  const f2Dlq = [];
+  const f2Handlers = createDefaultQueueHandlers(f2Env, {
+    notifyActors: notifyPrivateActors,
+    verifyRun: async () => ({ statusCode: 200, result: { ok: true, verified: true } }),
+  });
+  const sMix = await consumeQueueBatch(
+    {
+      messages: [
+        makeMsg(validEnvelope("notification", { dedupKey: "zero-mix", payload: { actorIds: [OWNER, ZERO_OWNER], event: { t: 1 } } })),
+        makeMsg(validEnvelope("notification", { dedupKey: "zero-only", payload: { actorIds: [ZERO_OWNER], event: { t: 1 } } })),
+        makeMsg(validEnvelope("leaderboard_materialization", { dedupKey: "zero-lb", payload: { runId: "run_lb_0001", appId: "rally", owner: ZERO_OWNER, board: "main", score: 10, trust: "verified" } })),
+        makeMsg(validEnvelope("replay_audit", { dedupKey: "zero-ra", payload: { runId: "run_ra_0001", owner: ZERO_OWNER } })),
+      ],
+    },
+    f2Env,
+    f2Handlers,
+    { onDeadLetter: async (r) => f2Dlq.push(r) },
+  );
+  assert.equal(sMix.acked, 1);
+  assert.equal(sMix.deadLettered, 3);
+  assert.equal(sMix.retried, 0);
+  assert.equal(hits.get(`private-stream:v1:${OWNER}`), 1, "co-recipient must be notified exactly once");
+  assert.equal(hits.has(`private-stream:v1:${ZERO_OWNER}`), false, "zero owner shard must never be hit");
+  assert.equal(hits.has(`player-runs-v1-${ZERO_OWNER}`), false, "zero owner runs shard must never be hit");
+
+  // F3) Strict verifyServerRun envelope validation + missing stored.row rejection
+  const f3Db = new DatabaseSync(":memory:");
+  const f3D1 = wrapD1FromSqlite(f3Db);
+  const makeBundleStore = (storedObj) => ({
+    idFromName: (n) => ({ toString: () => n }),
+    get: () => ({ async fetch() { return Response.json(storedObj, { status: 200 }); } }),
+  });
+  const endedBundle = { row: { status: "ended" }, bundle: { header: { appId: "rally" } } };
+  for (const [label, outcome, expectRetry] of [
+    ["500-null", { statusCode: 500, result: null }, true],
+    ["429-no-result", { statusCode: 429 }, true],
+    ["422-str", { statusCode: 422, result: "bad" }, false],
+    ["array", [], false],
+    ["nan-status", { statusCode: NaN, result: { ok: true } }, false],
+    ["float-status", { statusCode: 200.5, result: { ok: true } }, false],
+    ["200-ok-zero", { statusCode: 200, result: { ok: 0 } }, false],
+    ["200-ok-false", { statusCode: 200, result: { ok: false, reason: "mismatch" } }, false],
+    ["302-redirect", { statusCode: 302, result: { ok: true } }, false],
+    ["missing-status", { verified: true }, false],
+  ]) {
+    const dlq = [];
+    const h = createDefaultQueueHandlers(
+      { GRAPH: f3D1, STORE: makeBundleStore(endedBundle) },
+      { verifyRun: async () => outcome },
+    );
+    const st = await consumeQueueBatch(
+      { messages: [makeMsg(validEnvelope("replay_audit", { dedupKey: `f3-${label}`, payload: { runId: "run_env_0001", owner: OWNER } }))] },
+      { GRAPH: f3D1 },
+      h,
+      { onDeadLetter: async (r) => dlq.push(r) },
+    );
+    assert.equal(st.acked, 0, `${label} must never ACK`);
+    assert.equal(st.retried, expectRetry ? 1 : 0, `${label} retry mismatch`);
+    assert.equal(st.deadLettered, expectRetry ? 0 : 1, `${label} DLQ mismatch`);
+  }
+  // Missing stored.row must not bypass ended check
+  let verifyCalled = false;
+  const hNoRow = createDefaultQueueHandlers(
+    { GRAPH: f3D1, STORE: makeBundleStore({ bundle: { header: { appId: "rally" } } }) },
+    { verifyRun: async () => { verifyCalled = true; return { statusCode: 200, result: { ok: true } }; } },
+  );
+  const stNoRow = await consumeQueueBatch(
+    { messages: [makeMsg(validEnvelope("replay_audit", { dedupKey: "f3-norow", payload: { runId: "run_norow_001", owner: OWNER } }))] },
+    { GRAPH: f3D1 },
+    hNoRow,
+    { onDeadLetter: async () => {} },
+  );
+  assert.equal(verifyCalled, false);
+  assert.equal(stNoRow.deadLettered, 1);
+  f3Db.close();
+
+  // F4 & F5) Hostile throwing Error .message / .code / .retryable / .toString() never abort batch; DLQ fields sanitized
+  const hostileMsgErr = new Error("ignored");
+  Object.defineProperty(hostileMsgErr, "message", { get() { throw new Error("MSG_BOOM"); } });
+  const hostileCodeErr = {};
+  Object.defineProperty(hostileCodeErr, "code", { get() { throw new Error("CODE_BOOM"); } });
+  Object.defineProperty(hostileCodeErr, "retryable", { get() { throw new Error("RET_BOOM"); } });
+  const hostileStrErr = { toString() { throw new Error("STR_BOOM"); } };
+  const badMetaMsg = makeMsg({ version: "bad", kind: "gc\r\n\u001b[31m", dedupKey: "dk\r\n\u0000" }, 1);
+  const badCodeErr = { code: "evil\r\n\u001b[31m", retryable: false };
+  const hostileDlq = [];
+  const f4Stats = await consumeQueueBatch(
+    {
+      messages: [
+        makeMsg(validEnvelope("gc", { dedupKey: "h-msg" }), 5),
+        makeMsg(validEnvelope("gc", { dedupKey: "h-code" }), 5),
+        makeMsg(validEnvelope("gc", { dedupKey: "h-str" }), 5),
+        badMetaMsg,
+        makeMsg({ version: "bad" }, 1),
+        makeMsg(validEnvelope("gc", { dedupKey: "h-victim" }), 1),
+      ],
+    },
+    {},
+    {
+      gc: async (_p, ctx) => {
+        if (ctx.envelope.dedupKey === "h-msg") throw hostileMsgErr;
+        if (ctx.envelope.dedupKey === "h-code") throw hostileCodeErr;
+        if (ctx.envelope.dedupKey === "h-str") throw hostileStrErr;
+        return { ok: true };
+      },
+    },
+    { maxRetries: 5, onDeadLetter: async (r) => hostileDlq.push(r) },
+  );
+  assert.equal(f4Stats.deadLettered, 5);
+  assert.equal(f4Stats.acked, 1);
+  for (const rec of hostileDlq) {
+    assert.equal(/[\u0000-\u001f\u007f]/.test(rec.reason), false);
+    assert.equal(/[\u0000-\u001f\u007f]/.test(rec.error), false);
+    if (rec.kind !== null) assert.equal(/[\u0000-\u001f\u007f]/.test(rec.kind), false);
+    if (rec.dedupKey !== null) assert.equal(/[\u0000-\u001f\u007f]/.test(rec.dedupKey), false);
+  }
+  const hostileThrowBody = {
+    get body() {
+      throw badCodeErr;
+    },
+    attempts: 1,
+    actions: [],
+    ack() { this.actions.push("ack"); },
+    retry(o) { this.actions.push(["retry", o]); },
+  };
+  const badCodeDlq = [];
+  await consumeQueueBatch({ messages: [hostileThrowBody] }, {}, {}, { onDeadLetter: async (r) => badCodeDlq.push(r) });
+  assert.equal(/[\u0000-\u001f\u007f]/.test(badCodeDlq[0].reason), false);
+
+  // F6) Contradictory notifyActors delivery responses { ok: true, status: 500 } and { ok: false, status: 204 } retry
+  for (const [label, value] of [
+    ["ok-true-500", { ok: true, status: 500 }],
+    ["ok-false-204", { ok: false, status: 204 }],
+    ["ok-true-str-status", { ok: true, status: "200" }],
+  ]) {
+    const h = createDefaultQueueHandlers(
+      { STORE: { idFromName: (n) => n, get: () => ({ fetch: async () => new Response(null, { status: 204 }) }) } },
+      { notifyActors: async () => [{ status: "fulfilled", value }] },
+    );
+    const st = await consumeQueueBatch(
+      { messages: [makeMsg(validEnvelope("notification", { dedupKey: `f6-${label}`, payload: { actorIds: [OWNER], event: { t: 1 } } }))] },
+      {},
+      h,
+      { store: createMemoryIdempotencyStore() },
+    );
+    assert.equal(st.acked, 0, `${label} must not ACK`);
+    assert.equal(st.retried, 1, `${label} must retry`);
+  }
+
+  // F7) pruneReceipts rejects negative/NaN maxAgeMs identically across all 3 stores and prunes notify receipts too
+  const pDb = new DatabaseSync(":memory:");
+  const pSql = wrapStrictDoSql(pDb);
+  const pD1Db = new DatabaseSync(":memory:");
+  let sqlDeleteCalls = 0;
+  const countingSql = {
+    exec(query, ...params) {
+      if (/^\s*SELECT COUNT/i.test(query)) sqlDeleteCalls = -999;
+      if (/^\s*DELETE FROM queue_receipts\b/i.test(query)) sqlDeleteCalls++;
+      return pSql.exec(query, ...params);
+    },
+  };
+  const stores = [
+    createMemoryIdempotencyStore(),
+    createSqliteIdempotencyStore(countingSql),
+    createD1IdempotencyStore(wrapD1FromSqlite(pD1Db)),
+  ];
+  for (const s of stores) {
+    await assert.rejects(() => s.pruneReceipts(10_000, -5000), (err) => err?.code === "invalid_prune_args");
+    await assert.rejects(() => s.pruneReceipts(10_000, NaN), (err) => err?.code === "invalid_prune_args");
+    await assert.rejects(() => s.pruneReceipts(NaN, 1000), (err) => err?.code === "invalid_prune_args");
+    await s.recordReceipt("old-job", "gc", 1000, { ok: true });
+    await s.recordReceipt("new-job", "gc", 9000, { ok: true });
+    await s.recordNotifyReceipt("old-n", OWNER, 1000);
+    await s.recordNotifyReceipt("new-n", OWNER, 9000);
+    assert.equal(await s.pruneReceipts(10_000, 5000), 2);
+    assert.equal(await s.hasReceipt("old-job"), false);
+    assert.equal(await s.hasReceipt("new-job"), true);
+    assert.equal(await s.hasNotifyReceipt("old-n", OWNER), false);
+    assert.equal(await s.hasNotifyReceipt("new-n", OWNER), true);
+  }
+  assert.equal(sqlDeleteCalls, 1, "sqlite pruneReceipts must use a single DELETE without SELECT COUNT(*)");
+  pSql.assertClean();
+  pDb.close();
+  pD1Db.close();
 });

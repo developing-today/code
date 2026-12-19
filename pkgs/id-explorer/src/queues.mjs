@@ -48,9 +48,14 @@ const POOL_APP_IDS = new Set(["pool", "super-backroom-pool"]);
 const VALID_RUN_ID = /^[a-zA-Z0-9_-]{8,128}$/;
 const VALID_APP_ID = /^[a-z0-9][a-z0-9_-]{0,79}$/;
 const VALID_OWNER_ID = /^u-[a-f0-9]{64}$/;
+const ZERO_OWNER_ID = "u-" + "0".repeat(64);
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
 const CONTROL_CHAR_GLOBAL_RE = /[\u0000-\u001f\u007f]/g;
 const utf8 = new TextEncoder();
+
+function isValidOwnerId(id) {
+  return typeof id === "string" && VALID_OWNER_ID.test(id) && id !== ZERO_OWNER_ID;
+}
 
 export class QueueJobError extends Error {
   constructor(message, { retryable = true, code = "queue_job_error" } = {}) {
@@ -253,9 +258,21 @@ function buildEnvelope(kind, payload, opts = {}) {
 
 function defaultDedupKey(kind, payload, enqueuedAt) {
   if (isPlainObject(payload)) {
-    if (typeof payload.dedupKey === "string" && payload.dedupKey.trim()) return payload.dedupKey.trim();
-    if (typeof payload.runId === "string" && payload.runId.trim()) return `${kind}:run:${payload.runId.trim()}`;
-    if (typeof payload.entityId === "string" && payload.entityId.trim()) return `${kind}:entity:${payload.entityId.trim()}`;
+    const explicitKey = payload.dedupKey;
+    if (typeof explicitKey === "string") {
+      const trimmed = explicitKey.trim();
+      if (trimmed) return trimmed;
+    }
+    const runId = payload.runId;
+    if (typeof runId === "string") {
+      const trimmed = runId.trim();
+      if (trimmed) return `${kind}:run:${trimmed}`;
+    }
+    const entityId = payload.entityId;
+    if (typeof entityId === "string") {
+      const trimmed = entityId.trim();
+      if (trimmed) return `${kind}:entity:${trimmed}`;
+    }
   }
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return `${kind}:${enqueuedAt}:${crypto.randomUUID()}`;
@@ -284,11 +301,74 @@ function normalizeDeadLetterLimit(limit) {
   return Math.max(1, Math.min(200, Math.floor(limit)));
 }
 
-function sanitizeError(err) {
-  const raw = err instanceof Error ? err.message : String(err ?? "unknown error");
+function sanitizeText(value, fallback = "", maxLen = QUEUE_LIMITS.maxErrorLength) {
+  let raw;
+  try {
+    if (value === null || value === undefined) return fallback;
+    raw = typeof value === "string" ? value : String(value);
+  } catch {
+    return fallback;
+  }
   const clean = raw.replace(CONTROL_CHAR_GLOBAL_RE, " ").trim();
-  if (!clean) return "unknown error";
-  return clean.length > QUEUE_LIMITS.maxErrorLength ? clean.slice(0, QUEUE_LIMITS.maxErrorLength) : clean;
+  if (!clean) return fallback;
+  return clean.length > maxLen ? clean.slice(0, maxLen) : clean;
+}
+
+function readSafeErrorText(err) {
+  try {
+    if (err instanceof Error) {
+      const msg = err.message;
+      return typeof msg === "string" ? msg : String(msg ?? "unknown error");
+    }
+    return String(err ?? "unknown error");
+  } catch {
+    return "unknown error";
+  }
+}
+
+function readSafeErrorCode(err, fallback = "invalid_envelope") {
+  try {
+    const code = err?.code;
+    return typeof code === "string" && code.length > 0 ? sanitizeText(code, fallback, 128) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function readSafeErrorRetryable(err) {
+  try {
+    return err?.retryable !== false;
+  } catch {
+    return true;
+  }
+}
+
+function sanitizeError(err) {
+  return sanitizeText(readSafeErrorText(err), "unknown error", QUEUE_LIMITS.maxErrorLength);
+}
+
+function isAcceptedNotifyResult(value) {
+  if (!value || typeof value !== "object") return false;
+  if (value.ok === true) {
+    return value.status === undefined || (typeof value.status === "number" && value.status >= 200 && value.status < 300);
+  }
+  return value.ok === undefined && value.status === 204;
+}
+
+function resolvePruneCutoff(nowMs, maxAgeMs) {
+  if (typeof nowMs !== "number" || !Number.isFinite(nowMs)) {
+    throw new QueueJobError("pruneReceipts requires a finite numeric nowMs.", {
+      retryable: false,
+      code: "invalid_prune_args",
+    });
+  }
+  if (typeof maxAgeMs !== "number" || !Number.isFinite(maxAgeMs) || maxAgeMs < 0) {
+    throw new QueueJobError("pruneReceipts requires a finite non-negative maxAgeMs.", {
+      retryable: false,
+      code: "invalid_prune_args",
+    });
+  }
+  return nowMs - maxAgeMs;
 }
 
 export function computeBackoffSeconds(attempts, opts = {}) {
@@ -416,6 +496,14 @@ export function createSqliteIdempotencyStore(sql) {
   function execRows(query, ...params) {
     return drainCursor(sql.exec(query, ...params));
   }
+  function execDeleteCount(query, ...params) {
+    const cursor = sql.exec(query, ...params);
+    const rows = drainCursor(cursor);
+    if (typeof cursor?.changes === "number" && Number.isFinite(cursor.changes)) {
+      return Math.max(0, Math.floor(cursor.changes));
+    }
+    return rows.length;
+  }
   function init() {
     if (initialized) return;
     execRows(
@@ -427,6 +515,15 @@ export function createSqliteIdempotencyStore(sql) {
       )`,
     );
     execRows("CREATE INDEX IF NOT EXISTS queue_receipts_processed_at ON queue_receipts(processed_at)");
+    execRows(
+      `CREATE TABLE IF NOT EXISTS queue_notify_receipts (
+        dedup_key TEXT NOT NULL,
+        actor_id TEXT NOT NULL,
+        recorded_at INTEGER NOT NULL,
+        PRIMARY KEY (dedup_key, actor_id)
+      )`,
+    );
+    execRows("CREATE INDEX IF NOT EXISTS queue_notify_receipts_recorded_at ON queue_notify_receipts(recorded_at)");
     execRows(
       `CREATE TABLE IF NOT EXISTS queue_dlq (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -461,12 +558,36 @@ export function createSqliteIdempotencyStore(sql) {
         safeResultJson(result),
       );
     },
+    async hasNotifyReceipt(dedupKey, actorId) {
+      init();
+      return (
+        execRows(
+          "SELECT 1 AS hit FROM queue_notify_receipts WHERE dedup_key = ? AND actor_id = ?",
+          dedupKey,
+          actorId,
+        ).length > 0
+      );
+    },
+    async recordNotifyReceipt(dedupKey, actorId, recordedAt = Date.now()) {
+      init();
+      execRows(
+        `INSERT INTO queue_notify_receipts(dedup_key, actor_id, recorded_at)
+         VALUES(?, ?, ?)
+         ON CONFLICT(dedup_key, actor_id) DO NOTHING`,
+        dedupKey,
+        actorId,
+        recordedAt,
+      );
+    },
     async pruneReceipts(nowMs = Date.now(), maxAgeMs = QUEUE_LIMITS.defaultReceiptMaxAgeMs) {
       init();
-      const cutoff = nowMs - Math.max(0, maxAgeMs);
-      const before = execRows("SELECT COUNT(*) AS n FROM queue_receipts WHERE processed_at < ?", cutoff)[0]?.n ?? 0;
-      execRows("DELETE FROM queue_receipts WHERE processed_at < ?", cutoff);
-      return Number(before);
+      const cutoff = resolvePruneCutoff(nowMs, maxAgeMs);
+      const mainPruned = execDeleteCount("DELETE FROM queue_receipts WHERE processed_at < ? RETURNING 1", cutoff);
+      const notifyPruned = execDeleteCount(
+        "DELETE FROM queue_notify_receipts WHERE recorded_at < ? RETURNING 1",
+        cutoff,
+      );
+      return mainPruned + notifyPruned;
     },
     async recordDeadLetter(record) {
       init();
@@ -514,6 +635,17 @@ export function createD1IdempotencyStore(db) {
     ).run();
     await db.prepare("CREATE INDEX IF NOT EXISTS queue_receipts_processed_at ON queue_receipts(processed_at)").run();
     await db.prepare(
+      `CREATE TABLE IF NOT EXISTS queue_notify_receipts (
+        dedup_key TEXT NOT NULL,
+        actor_id TEXT NOT NULL,
+        recorded_at INTEGER NOT NULL,
+        PRIMARY KEY (dedup_key, actor_id)
+      )`,
+    ).run();
+    await db
+      .prepare("CREATE INDEX IF NOT EXISTS queue_notify_receipts_recorded_at ON queue_notify_receipts(recorded_at)")
+      .run();
+    await db.prepare(
       `CREATE TABLE IF NOT EXISTS queue_dlq (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         dedup_key TEXT,
@@ -549,14 +681,42 @@ export function createD1IdempotencyStore(db) {
         .bind(dedupKey, kind, processedAt, safeResultJson(result))
         .run();
     },
+    async hasNotifyReceipt(dedupKey, actorId) {
+      await init();
+      const row = await db
+        .prepare("SELECT 1 AS hit FROM queue_notify_receipts WHERE dedup_key = ? AND actor_id = ?")
+        .bind(dedupKey, actorId)
+        .first();
+      return Boolean(row);
+    },
+    async recordNotifyReceipt(dedupKey, actorId, recordedAt = Date.now()) {
+      await init();
+      await db
+        .prepare(
+          `INSERT INTO queue_notify_receipts(dedup_key, actor_id, recorded_at)
+           VALUES(?, ?, ?)
+           ON CONFLICT(dedup_key, actor_id) DO NOTHING`,
+        )
+        .bind(dedupKey, actorId, recordedAt)
+        .run();
+    },
     async pruneReceipts(nowMs = Date.now(), maxAgeMs = QUEUE_LIMITS.defaultReceiptMaxAgeMs) {
       await init();
-      const cutoff = nowMs - Math.max(0, maxAgeMs);
+      const cutoff = resolvePruneCutoff(nowMs, maxAgeMs);
       const del = await db.prepare("DELETE FROM queue_receipts WHERE processed_at < ?").bind(cutoff).run();
-      if (typeof del?.meta?.changes === "number" && Number.isFinite(del.meta.changes)) {
-        return Math.max(0, Math.floor(del.meta.changes));
-      }
-      return 0;
+      const delNotify = await db
+        .prepare("DELETE FROM queue_notify_receipts WHERE recorded_at < ?")
+        .bind(cutoff)
+        .run();
+      const mainChanges =
+        typeof del?.meta?.changes === "number" && Number.isFinite(del.meta.changes)
+          ? Math.max(0, Math.floor(del.meta.changes))
+          : 0;
+      const notifyChanges =
+        typeof delNotify?.meta?.changes === "number" && Number.isFinite(delNotify.meta.changes)
+          ? Math.max(0, Math.floor(delNotify.meta.changes))
+          : 0;
+      return mainChanges + notifyChanges;
     },
     async recordDeadLetter(record) {
       await init();
@@ -592,9 +752,11 @@ export function createD1IdempotencyStore(db) {
 
 export function createMemoryIdempotencyStore() {
   const receipts = new Map();
+  const notifyReceipts = new Map();
   const deadLetters = [];
   return {
     receipts,
+    notifyReceipts,
     deadLetters,
     async hasReceipt(dedupKey) {
       return receipts.has(dedupKey);
@@ -604,12 +766,27 @@ export function createMemoryIdempotencyStore() {
         receipts.set(dedupKey, { dedupKey, kind, processedAt, result });
       }
     },
+    async hasNotifyReceipt(dedupKey, actorId) {
+      return notifyReceipts.has(JSON.stringify([dedupKey, actorId]));
+    },
+    async recordNotifyReceipt(dedupKey, actorId, recordedAt = Date.now()) {
+      const key = JSON.stringify([dedupKey, actorId]);
+      if (!notifyReceipts.has(key)) {
+        notifyReceipts.set(key, { dedupKey, actorId, recordedAt });
+      }
+    },
     async pruneReceipts(nowMs = Date.now(), maxAgeMs = QUEUE_LIMITS.defaultReceiptMaxAgeMs) {
-      const cutoff = nowMs - Math.max(0, maxAgeMs);
+      const cutoff = resolvePruneCutoff(nowMs, maxAgeMs);
       let pruned = 0;
       for (const [key, entry] of receipts) {
         if (entry.processedAt < cutoff) {
           receipts.delete(key);
+          pruned++;
+        }
+      }
+      for (const [key, entry] of notifyReceipts) {
+        if (entry.recordedAt < cutoff) {
+          notifyReceipts.delete(key);
           pruned++;
         }
       }
@@ -727,7 +904,7 @@ export function createDefaultQueueHandlers(env, deps = {}) {
           code: "invalid_run_id",
         });
       }
-      if (!VALID_OWNER_ID.test(owner)) {
+      if (!isValidOwnerId(owner)) {
         throw new QueueJobError("leaderboard_materialization requires a valid owner id.", {
           retryable: false,
           code: "invalid_owner",
@@ -796,7 +973,7 @@ export function createDefaultQueueHandlers(env, deps = {}) {
           code: "replay_audit_binding_absent",
         });
       }
-      let owner = typeof payload.owner === "string" && VALID_OWNER_ID.test(payload.owner) ? payload.owner : null;
+      let owner = typeof payload.owner === "string" && isValidOwnerId(payload.owner) ? payload.owner : null;
       if (!owner) {
         if (typeof deps.ensureRunsPublic === "function") {
           await deps.ensureRunsPublic(env.GRAPH);
@@ -805,7 +982,7 @@ export function createDefaultQueueHandlers(env, deps = {}) {
         try {
           pubRow = await env.GRAPH.prepare("SELECT owner FROM runs_public WHERE run_id = ?").bind(runId).first();
         } catch (err) {
-          if (/no such table:\s*runs_public/i.test(String(err?.message ?? err))) {
+          if (/no such table:\s*runs_public/i.test(readSafeErrorText(err))) {
             throw new QueueJobError(`Public run ${runId} not found for audit.`, {
               retryable: false,
               code: "run_not_found",
@@ -813,7 +990,7 @@ export function createDefaultQueueHandlers(env, deps = {}) {
           }
           throw err;
         }
-        if (!pubRow || !VALID_OWNER_ID.test(pubRow.owner)) {
+        if (!pubRow || !isValidOwnerId(pubRow.owner)) {
           throw new QueueJobError(`Public run ${runId} not found for audit.`, {
             retryable: false,
             code: "run_not_found",
@@ -842,7 +1019,13 @@ export function createDefaultQueueHandlers(env, deps = {}) {
         });
       }
       const stored = await res.json();
-      if (stored?.row && stored.row.status !== "ended") {
+      if (!isPlainObject(stored) || !isPlainObject(stored.row)) {
+        throw new QueueJobError(`Run ${runId} is missing metadata row for audit.`, {
+          retryable: false,
+          code: !isPlainObject(stored) || stored.row == null ? "run_not_found" : "run_not_ended",
+        });
+      }
+      if (stored.row.status !== "ended") {
         throw new QueueJobError(`Only ended runs can be audited (status=${sanitizeError(stored.row.status)}).`, {
           retryable: false,
           code: "run_not_ended",
@@ -853,22 +1036,39 @@ export function createDefaultQueueHandlers(env, deps = {}) {
       // supplies them, so WASM apps honestly report unverified_wasm_worker_limit.
       // Audit verdicts are persisted in queue_receipts.result_json in v1.
       const outcome = await verifyRun(stored.bundle ?? stored, env, deps.verifyContext ?? {});
-      if (!outcome || typeof outcome !== "object") {
-        throw new QueueJobError(`Verifier returned empty outcome for run ${runId}.`, {
+      if (!isPlainObject(outcome)) {
+        throw new QueueJobError(`Verifier returned invalid outcome for run ${runId}.`, {
           retryable: false,
           code: "replay_verification_failed",
         });
       }
-      const isEnvelope = typeof outcome.statusCode === "number" && isPlainObject(outcome.result);
-      const statusCode = isEnvelope ? outcome.statusCode : 200;
-      const result = isEnvelope ? outcome.result : outcome;
+      if (!Number.isInteger(outcome.statusCode) || !isPlainObject(outcome.result)) {
+        const rawStatus = outcome.statusCode;
+        if (Number.isInteger(rawStatus) && (rawStatus >= 500 || rawStatus === 429)) {
+          throw new QueueJobError(`Replay verification transiently failed for run ${runId} (HTTP ${rawStatus}).`, {
+            retryable: true,
+            code: "replay_verification_unavailable",
+          });
+        }
+        throw new QueueJobError(`Verifier returned malformed envelope for run ${runId}.`, {
+          retryable: false,
+          code: "replay_verification_failed",
+        });
+      }
+      const { statusCode, result } = outcome;
       if (statusCode >= 500 || statusCode === 429) {
         throw new QueueJobError(`Replay verification transiently failed for run ${runId} (HTTP ${statusCode}).`, {
           retryable: true,
           code: "replay_verification_unavailable",
         });
       }
-      if (statusCode >= 400 || result.ok === false) {
+      if (Object.hasOwn(result, "ok") && typeof result.ok !== "boolean") {
+        throw new QueueJobError(`Verifier returned non-boolean ok field for run ${runId}.`, {
+          retryable: false,
+          code: "replay_verification_failed",
+        });
+      }
+      if (statusCode < 200 || statusCode >= 300 || result.ok === false) {
         const detail = result.reason ?? result.error ?? result.status ?? `HTTP ${statusCode}`;
         throw new QueueJobError(
           `Replay verification failed for run ${runId} (HTTP ${statusCode}): ${sanitizeError(detail)}`,
@@ -879,7 +1079,7 @@ export function createDefaultQueueHandlers(env, deps = {}) {
         audited: true,
         runId,
         statusCode,
-        ok: result.ok !== false,
+        ok: true,
         verified: Boolean(result.verified),
         trust: typeof result.trust === "string" ? result.trust : "unverified",
         replayed: Boolean(result.replayed),
@@ -901,7 +1101,7 @@ export function createDefaultQueueHandlers(env, deps = {}) {
           code: "invalid_event",
         });
       }
-      const uniqueActors = [...new Set(payload.actorIds.filter((a) => typeof a === "string" && VALID_OWNER_ID.test(a)))];
+      const uniqueActors = [...new Set(payload.actorIds.filter((a) => isValidOwnerId(a)))];
       if (uniqueActors.length === 0) {
         throw new QueueJobError("notification contains no valid actorIds.", {
           retryable: false,
@@ -930,10 +1130,32 @@ export function createDefaultQueueHandlers(env, deps = {}) {
       const dedupKey = ctx?.envelope?.dedupKey ?? null;
       const store = ctx?.store ?? null;
       const nowMs = ctx?.nowMs ?? Date.now();
+      const useDedicatedNotifyTable =
+        typeof store?.hasNotifyReceipt === "function" && typeof store?.recordNotifyReceipt === "function";
+      const hasActorReceipt = async (actorId) => {
+        if (!dedupKey || !store) return false;
+        if (useDedicatedNotifyTable) {
+          return Boolean(await store.hasNotifyReceipt(dedupKey, actorId));
+        }
+        if (typeof store.hasReceipt === "function") {
+          return Boolean(await store.hasReceipt(`\u0000notify\u0000${dedupKey}\u0000${actorId}`));
+        }
+        return false;
+      };
+      const recordActorReceipt = async (actorId) => {
+        if (!dedupKey || !store) return;
+        if (useDedicatedNotifyTable) {
+          await store.recordNotifyReceipt(dedupKey, actorId, nowMs);
+        } else if (typeof store.recordReceipt === "function") {
+          await store.recordReceipt(`\u0000notify\u0000${dedupKey}\u0000${actorId}`, "notification:actor", nowMs, {
+            delivered: true,
+          });
+        }
+      };
       const pendingActors = [];
       let alreadyDelivered = 0;
       for (const actorId of uniqueActors) {
-        if (dedupKey && typeof store?.hasReceipt === "function" && (await store.hasReceipt(`${dedupKey}:notify:${actorId}`))) {
+        if (await hasActorReceipt(actorId)) {
           alreadyDelivered++;
         } else {
           pendingActors.push(actorId);
@@ -955,7 +1177,7 @@ export function createDefaultQueueHandlers(env, deps = {}) {
         for (let i = 0; i < pendingActors.length; i++) {
           const actorId = pendingActors[i];
           const entry = settled[i];
-          if (entry?.status === "fulfilled" && (entry.value?.ok === true || entry.value?.status === 204)) {
+          if (entry?.status === "fulfilled" && isAcceptedNotifyResult(entry.value)) {
             succeededActors.push(actorId);
           } else {
             failedActors.push(actorId);
@@ -978,7 +1200,7 @@ export function createDefaultQueueHandlers(env, deps = {}) {
                 body: frame,
               },
             );
-            if (res?.ok === true || res?.status === 204) succeededActors.push(actorId);
+            if (isAcceptedNotifyResult(res)) succeededActors.push(actorId);
             else {
               failedActors.push(actorId);
               lastFailure = `HTTP ${res?.status ?? "unknown"}`;
@@ -989,10 +1211,8 @@ export function createDefaultQueueHandlers(env, deps = {}) {
           }
         }
       }
-      if (dedupKey && typeof store?.recordReceipt === "function") {
-        for (const actorId of succeededActors) {
-          await store.recordReceipt(`${dedupKey}:notify:${actorId}`, "notification:actor", nowMs, { delivered: true });
-        }
+      for (const actorId of succeededActors) {
+        await recordActorReceipt(actorId);
       }
       const delivered = alreadyDelivered + succeededActors.length;
       if (failedActors.length > 0) {
@@ -1180,12 +1400,16 @@ export async function consumeQueueBatch(batch, env, handlers = null, opts = {}) 
     };
 
     const deadLetterOrRetry = async (reason, err, meta = {}) => {
+      const cleanReason = sanitizeText(reason, "unknown_error", 128);
+      const cleanKind = meta.kind == null ? null : sanitizeText(meta.kind, "", 64) || null;
+      const cleanDedupKey =
+        meta.dedupKey == null ? null : sanitizeText(meta.dedupKey, "", QUEUE_LIMITS.maxDedupKeyLength) || null;
       const record = {
         version: QUEUE_DLQ_VERSION,
-        reason,
+        reason: cleanReason,
         error: sanitizeError(err),
-        kind: meta.kind ?? null,
-        dedupKey: meta.dedupKey ?? null,
+        kind: cleanKind,
+        dedupKey: cleanDedupKey,
         attempts,
         bodySha256,
         deadLetteredAt: nowMs,
@@ -1208,7 +1432,7 @@ export async function consumeQueueBatch(batch, env, handlers = null, opts = {}) 
       await computeBodyDigest(validated.serialized);
     } catch (err) {
       await computeBodyDigest(safeSerializeBody(msg));
-      await deadLetterOrRetry(err?.code ?? "invalid_envelope", err, readSafeBodyMeta(msg));
+      await deadLetterOrRetry(readSafeErrorCode(err, "invalid_envelope"), err, readSafeBodyMeta(msg));
       continue;
     }
 
@@ -1244,7 +1468,7 @@ export async function consumeQueueBatch(batch, env, handlers = null, opts = {}) 
       msg.ack();
       stats.acked++;
     } catch (err) {
-      const retryable = err?.retryable !== false;
+      const retryable = readSafeErrorRetryable(err);
       if (!retryable || attemptsExhausted || attempts >= maxRetries) {
         await deadLetterOrRetry(retryable ? "retries_exhausted" : "permanent_error", err, { kind, dedupKey });
       } else {

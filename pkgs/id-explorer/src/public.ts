@@ -79,7 +79,12 @@ const r2Utf8 = new TextEncoder();
 const runsPublicReady = new WeakSet<D1Database>();
 
 function isConfiguredSecret(secret: unknown): secret is string {
-  return typeof secret === "string" && secret.trim().length > 0;
+  return (
+    typeof secret === "string" &&
+    secret.length > 0 &&
+    !/[\u0000-\u001f\u007f]/.test(secret) &&
+    /[^\s\p{Cf}\p{Cc}]/u.test(secret)
+  );
 }
 
 async function ensureRunsPublicSchema(db: D1Database): Promise<void> {
@@ -196,8 +201,19 @@ export function r2CacheHeaders(opts: {
   };
   if (opts.contentType) headers["content-type"] = opts.contentType;
   if (opts.filename) {
-    const safeName = opts.filename.replace(/[\u0000-\u001f\u007f"\\]/g, "_");
-    headers["content-disposition"] = `attachment; filename="${safeName}"`;
+    const cleaned = opts.filename
+      .replace(/(?:[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff])/g, "_")
+      .replace(/[\u0000-\u001f\u007f"\\]/g, "_");
+    const asciiFallback = cleaned.replace(/[^\x20-\x21\x23-\x5b\x5d-\x7e]/g, "_");
+    if (cleaned !== asciiFallback) {
+      const encoded = encodeURIComponent(cleaned).replace(
+        /['()*]/g,
+        (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`,
+      );
+      headers["content-disposition"] = `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`;
+    } else {
+      headers["content-disposition"] = `attachment; filename="${asciiFallback}"`;
+    }
   }
   if (opts.visibility === "public" && opts.immutable && opts.contentId) {
     headers["cache-control"] = "public, max-age=31536000, immutable";
@@ -290,6 +306,14 @@ export async function verifySignedR2Request(
   }
   if (!isConfiguredSecret(secret)) {
     return { ok: false, status: 503, error: "signed_urls_unconfigured" };
+  }
+  if (
+    typeof nowSeconds !== "number" ||
+    !Number.isFinite(nowSeconds) ||
+    nowSeconds < 0 ||
+    nowSeconds > 999_999_999_999
+  ) {
+    return { ok: false, status: 400, error: "invalid_now" };
   }
   const rawPath = rawPathnameFromUrl(request.url);
   if (
