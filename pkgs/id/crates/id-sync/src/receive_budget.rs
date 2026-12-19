@@ -7,7 +7,9 @@
 /// Which local cap would be exceeded by the next complete unit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReceivePause {
+    /// The next unit would exceed the remaining object allowance.
     ObjectLimit,
+    /// The next unit would exceed the remaining byte allowance.
     ByteLimit,
 }
 
@@ -19,12 +21,31 @@ pub struct ReceiveBudget {
 }
 
 impl ReceiveBudget {
+    /// Creates a new receiving-side budget with the given object and byte caps.
     #[must_use]
     pub const fn new(max_objects: u64, max_bytes: u64) -> Self {
         Self {
             remaining_objects: max_objects,
             remaining_bytes: max_bytes,
         }
+    }
+
+    /// Returns the remaining object allowance for this transfer.
+    #[must_use]
+    pub const fn remaining_objects(&self) -> u64 {
+        self.remaining_objects
+    }
+
+    /// Returns the remaining byte allowance for this transfer.
+    #[must_use]
+    pub const fn remaining_bytes(&self) -> u64 {
+        self.remaining_bytes
+    }
+
+    /// Returns `true` when either the object or byte allowance has reached zero.
+    #[must_use]
+    pub const fn is_exhausted(&self) -> bool {
+        self.remaining_objects == 0 || self.remaining_bytes == 0
     }
 
     /// Charges the complete unit or leaves the budget unchanged.
@@ -80,5 +101,30 @@ mod tests {
         assert_eq!(budget.accept(u64::MAX, 1), Err(ReceivePause::ByteLimit));
         assert_eq!(budget.accept(u64::MAX, 0), Ok(()));
         assert_eq!(budget, ReceiveBudget::new(0, 0));
+    }
+
+    #[test]
+    fn accessors_report_remaining_headroom_and_exhaustion() {
+        let mut budget = ReceiveBudget::new(3, 128);
+        assert_eq!(budget.remaining_objects(), 3);
+        assert_eq!(budget.remaining_bytes(), 128);
+        assert!(!budget.is_exhausted());
+
+        assert_eq!(budget.accept(1, 28), Ok(()));
+        assert_eq!(budget.remaining_objects(), 2);
+        assert_eq!(budget.remaining_bytes(), 100);
+        assert!(!budget.is_exhausted());
+
+        // A denied unit leaves headroom unchanged.
+        assert_eq!(budget.accept(0, 101), Err(ReceivePause::ByteLimit));
+        assert_eq!(budget.remaining_objects(), 2);
+        assert_eq!(budget.remaining_bytes(), 100);
+        assert!(!budget.is_exhausted());
+
+        // Exhausting bytes alone marks the budget exhausted for non-empty chunks.
+        assert_eq!(budget.accept(1, 100), Ok(()));
+        assert_eq!(budget.remaining_objects(), 1);
+        assert_eq!(budget.remaining_bytes(), 0);
+        assert!(budget.is_exhausted());
     }
 }
