@@ -22,6 +22,21 @@ Semver := {}.{
             Ok(b) => Ok(order(a, b))
         }
     }
+
+    ## Format a parsed Version back into canonical SemVer 2.0.0 text (without build metadata).
+    format : Version -> Str
+    format = |version| {
+        core = Str.join_with([version.major, version.minor, version.patch], ".")
+        if List.is_empty(version.prerelease) {
+            core
+        } else {
+            Str.concat(Str.concat(core, "-"), Str.join_with(version.prerelease, "."))
+        }
+    }
+
+    ## Whether the version carries one or more pre-release identifiers.
+    is_prerelease : Version -> Bool
+    is_prerelease = |version| !List.is_empty(version.prerelease)
 }
 
 digit : U8 -> Bool
@@ -143,3 +158,17 @@ order = |a, b| match number_order(a.major, b.major) {
     }
     major => major
 }
+
+expect match Semver.parse("1.2.3-alpha.1+build.42") {
+    Ok(v) => Semver.format(v) == "1.2.3-alpha.1" and Semver.is_prerelease(v)
+    Err(_) => Bool.False
+}
+
+expect match Semver.parse("2.0.0") {
+    Ok(v) => Semver.format(v) == "2.0.0" and !Semver.is_prerelease(v)
+    Err(_) => Bool.False
+}
+
+expect Semver.compare("1.0.0-alpha.1", "1.0.0-alpha.beta") == Ok(Older)
+expect Semver.compare("1.0.0-rc.1", "1.0.0") == Ok(Older)
+expect Semver.compare("1.0.0+build.1", "1.0.0+build.2") == Ok(Same)
