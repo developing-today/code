@@ -36,6 +36,13 @@ struct Transport {
 
 #[derive(Debug, Subcommand)]
 enum Action {
+    /// Serve only signed Iroh endpoint records on one explicit IPv4 socket.
+    #[cfg(feature = "dht")]
+    Index {
+        /// Exact UDP socket. Wildcard addresses are refused.
+        #[arg(long, default_value = "127.0.0.1:6882")]
+        listen: std::net::SocketAddrV4,
+    },
     /// Run a temporary, independently keyed, discovery-only CLI peer.
     Announce {
         /// Explicit public selector. Repeat for additional services.
@@ -202,6 +209,21 @@ async fn seek(
 #[tokio::main]
 async fn main() -> Result<()> {
     match Cli::parse().action {
+        #[cfg(feature = "dht")]
+        Action::Index { listen } => {
+            ensure!(
+                !listen.ip().is_unspecified()
+                    && !listen.ip().is_multicast()
+                    && !listen.ip().is_broadcast(),
+                "bind the index to one explicit IPv4 address"
+            );
+            let socket = tokio::net::UdpSocket::bind(listen).await?;
+            println!("{}", serde_json::json!({"index": socket.local_addr()?}));
+            tokio::select! {
+                result = id_sync::world_dht::index::serve(socket) => result,
+                signal = tokio::signal::ctrl_c() => Ok(signal?),
+            }
+        }
         Action::Seek {
             service,
             peer,

@@ -45,6 +45,9 @@ use n0_mainline::{Dht, Id};
 
 use crate::dht::DhtPolicy;
 
+pub mod index;
+mod pkarr_fallback;
+
 /// Configuration for the Mainline service index, separate from Iroh address
 /// lookup. An explicit bootstrap list replaces the default Mainline seeds.
 #[derive(Debug, Clone, Default)]
@@ -79,9 +82,7 @@ impl Network {
         }
         let node = builder.build()?;
         let index = if self.indexes.is_empty() {
-            AddrIndex::discover(node.clone())
-                .await
-                .map_err(|err| anyhow::anyhow!("discover address index: {err}"))?
+            pkarr_fallback::discover(node.clone()).await?
         } else {
             index_with_servers(node.clone(), &self.indexes).await?
         };

@@ -165,7 +165,7 @@ fn register(
 // n0 can spend thirty seconds resolving its signed UDP address-index list.
 // Network bootstrap and an individual live probe have different deadlines.
 #[cfg(feature = "dht")]
-const BOOTSTRAP: Duration = Duration::from_secs(45);
+const BOOTSTRAP: Duration = Duration::from_secs(60);
 
 #[cfg(feature = "dht")]
 async fn retry_bootstrap<T, F, Fut>(mut start: F) -> T
