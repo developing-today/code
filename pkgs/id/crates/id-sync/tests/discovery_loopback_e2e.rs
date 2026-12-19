@@ -55,8 +55,9 @@ fn signed_announcement(seed: u8, name: &str, node_id: [u8; 32]) -> Vec<u8> {
         issued_at: 1_700_000_000,
         expires_at: 1_700_003_600,
         seq: 1,
+        facts_hash: None,
     };
-    SignedAnnouncement::sign(ann, &key).unwrap().to_bytes().unwrap()
+    SignedAnnouncement::sign(&key, ann).unwrap().to_bytes().unwrap()
 }
 
 /// Oracle: two real loopback `iroh::Endpoint`s with `RelayMode::Disabled`,
@@ -133,7 +134,9 @@ async fn two_node_loopback_gossip_discovers_peers_without_dht() {
         let mut saw_forged_rejected = false;
         while let Some(evt) = rx_b.next().await {
             if let Ok(Event::Received(msg)) = evt {
-                match SignedAnnouncement::from_bytes_verified(&msg.content) {
+                match SignedAnnouncement::from_bytes(&msg.content)
+                    .and_then(|signed| signed.verify().map(|()| signed))
+                {
                     Ok(verified) if verified.announcement.name == "node-a" => {
                         assert_eq!(
                             verified.announcement.subject,
@@ -158,7 +161,8 @@ async fn two_node_loopback_gossip_discovers_peers_without_dht() {
     let saw_b_on_a = tokio::time::timeout(Duration::from_secs(10), async {
         while let Some(evt) = rx_a.next().await {
             if let Ok(Event::Received(msg)) = evt
-                && let Ok(verified) = SignedAnnouncement::from_bytes_verified(&msg.content)
+                && let Ok(verified) = SignedAnnouncement::from_bytes(&msg.content)
+                    .and_then(|signed| signed.verify().map(|()| signed))
                 && verified.announcement.name == "node-b"
             {
                 assert_eq!(

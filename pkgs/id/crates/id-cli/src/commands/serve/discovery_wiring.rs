@@ -116,7 +116,7 @@ impl UnifiedGossipSender {
     pub(crate) async fn broadcast(&self, message: Vec<u8>) -> Result<()> {
         match self {
             Self::Local(sender) => sender.broadcast(message.into()).await.map_err(Into::into),
-            Self::Dtt(sender) => sender.broadcast(message.into()).await,
+            Self::Dtt(sender) => sender.broadcast(message).await,
         }
     }
 
@@ -149,7 +149,7 @@ impl UnifiedGossipReceiver {
                 Some(Err(err)) => Err(err.into()),
                 None => bail!("gossip receiver closed"),
             },
-            Self::Dtt(rx) => rx.next().await,
+            Self::Dtt(rx) => rx.next().await.map_err(Into::into),
         }
     }
 }
