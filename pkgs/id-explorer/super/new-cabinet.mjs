@@ -94,7 +94,7 @@ mail.setAttribute('aria-hidden','true')
 const key=k=>'local-demo.'+game.id+'.'+k
 const api={
   local(k,fallback){try{return JSON.parse(localStorage.getItem(key(k)))??fallback}catch{return fallback}},
-  save(k,value){localStorage.setItem(key(k),JSON.stringify(value))},
+  save(k,value){try{localStorage.setItem(key(k),JSON.stringify(value))}catch{}},
   panel(){const root=dialog.querySelector('div');root.replaceChildren();return root}
 }
 let run,viewer,last
@@ -168,6 +168,7 @@ function advance(manual){
     (saved.retained?'Personal score saved':'Outside your top scores'):saved.reason)
 }
 el('step').onclick=()=>advance(true)
+// Intentional 10 Hz Moonmail simulation tick (game.tickHz === 10).
 setInterval(()=>{if(run?.mode==='playing')advance(false)},1000/game.tickHz)
 el('replay').onclick=()=>{
   if(viewer)return closeReplay()
