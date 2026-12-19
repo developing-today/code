@@ -38,6 +38,9 @@ use thiserror::Error;
 /// Domain prefix of a delta batch digest.
 pub const BATCH_DIGEST_DOMAIN: &[u8] = b"id/graph-sub/v1/batch\0";
 
+/// Domain prefix for advancing a view's head digest when clearing it.
+pub const CLEAR_VIEW_DIGEST_DOMAIN: &[u8] = b"id/graph-sub/v1/clear-view\0";
+
 /// The hash of a visibility scope (capability scope, writer set and
 /// policy). Subscribers share a view only under the identical key.
 pub type VisKey = [u8; 32];
@@ -646,6 +649,41 @@ impl LiveSubHost {
             return;
         }
         view.history.clear();
+        for id in &view.subscribers {
+            if let Some(sub) = self.subs.get_mut(id)
+                && !matches!(sub.phase, Phase::Ended(_))
+            {
+                sub.ring.clear();
+                sub.resumed = None;
+                sub.phase = Phase::Gap(GapReason::PolicyEpoch);
+            }
+        }
+    }
+
+    /// Clears a view's materialized rows and retained history while keeping its
+    /// sequence counter monotonic.
+    ///
+    /// Called when a visibility key's feed is revoked or unregistered so later
+    /// re-registration starts from empty view state (preventing stale rows from
+    /// leaking across revocations or epochs) and pre-revocation resume cursors
+    /// cannot silently resume across the clear boundary, even if the next seed
+    /// is empty at the same policy epoch. Any non-ended subscribers still
+    /// attached to the view are put into [`GapReason::PolicyEpoch`].
+    pub fn clear_view(&mut self, vis_key: &VisKey) {
+        let Some(view) = self.views.get_mut(vis_key) else {
+            return;
+        };
+        view.rows.clear();
+        view.history.clear();
+        view.policy_epoch = view.policy_epoch.saturating_add(1);
+        view.head_seq = view.head_seq.saturating_add(1);
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(CLEAR_VIEW_DIGEST_DOMAIN);
+        hasher.update(vis_key);
+        hasher.update(&view.head_seq.to_le_bytes());
+        hasher.update(&view.head_digest);
+        hasher.update(&view.policy_epoch.to_le_bytes());
+        view.head_digest = *hasher.finalize().as_bytes();
         for id in &view.subscribers {
             if let Some(sub) = self.subs.get_mut(id)
                 && !matches!(sub.phase, Phase::Ended(_))
@@ -1395,5 +1433,48 @@ mod tests {
         assert_eq!(batch.digest().unwrap(), batch.digest().unwrap());
         let decoded: DeltaBatch = postcard::from_bytes(&bytes).unwrap();
         assert_eq!(decoded, batch);
+    }
+
+    #[test]
+    fn clear_view_wipes_rows_and_history_and_advances_watermark() {
+        let mut host = LiveSubHost::new(config());
+        let id = host.register(reg(KEY_A, 10)).unwrap();
+        snapshot(&mut host, id);
+        host.commit(KEY_A, vec![assert_row("secret", "1", 1)]).unwrap();
+        let before = host.head(&KEY_A);
+
+        host.clear_view(&KEY_A);
+        let after = host.head(&KEY_A);
+        assert!(after.log_seq > before.log_seq);
+        assert_ne!(after.prev_delta_digest, before.prev_delta_digest);
+        assert_eq!(after.policy_epoch, before.policy_epoch + 1);
+        assert_eq!(
+            host.poll(id).unwrap(),
+            SubEvent::GapReset {
+                reason: GapReason::PolicyEpoch
+            }
+        );
+
+        // Pre-clear cursor at same policy epoch with empty view must reset, never resume.
+        host.sync_policy_epoch(&KEY_A, before.policy_epoch);
+        let reopened = host
+            .register(Registration {
+                resume: Some(before),
+                ..reg(KEY_A, 10)
+            })
+            .unwrap();
+        let (rows, watermark, reset) = snapshot(&mut host, reopened);
+        assert!(rows.is_empty());
+        assert!(reset);
+        assert_eq!(watermark.log_seq, after.log_seq);
+        assert_eq!(watermark.prev_delta_digest, after.prev_delta_digest);
+        assert_eq!(watermark.policy_epoch, before.policy_epoch);
+
+        // Subsequent commit chains cleanly from the cleared watermark.
+        let mut tracker = CursorTracker::new(watermark);
+        host.commit(KEY_A, vec![assert_row("fresh", "2", 2)]).unwrap();
+        let delta = next_delta(&mut host, reopened);
+        assert_eq!(delta.seq, after.log_seq + 1);
+        tracker.accept(&delta).unwrap();
     }
 }

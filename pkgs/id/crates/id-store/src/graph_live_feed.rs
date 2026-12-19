@@ -311,6 +311,7 @@ impl GraphIndexLiveAdapter {
             if let Some((sid, frames)) = self.revoke_sub(id) && !frames.is_empty() { by_s.entry(sid).or_default().extend(frames); }
         }
         self.driver.unregister(vis_key);
+        self.host.clear_view(vis_key);
         self.vis_subs.remove(vis_key);
         self.pending_pumps.remove(vis_key);
         by_s.into_iter().collect()
@@ -839,5 +840,140 @@ mod tests {
 
         drop(index);
         let _ = std::fs::remove_file(path);
+    }
+
+    /// Regression test (Wave 3 Challenger 2 W3-FAIL-1): `revoke_vis_key` must clear
+    /// `LiveSubHost` view rows and history so re-registration cannot leak unauthorized-graph
+    /// or retracted rows across epochs or same-epoch reseeds, and pre-revocation resume
+    /// cursors never silently resume across a revocation boundary.
+    #[test]
+    fn revoke_vis_key_clears_host_view_and_prevents_cross_epoch_leak() {
+        use id_core::graph::live_query::decode_row_key;
+        use id_core::graph::live_sub::{CausalWatermark, CursorTracker};
+
+        fn decode_subj(key: &[u8]) -> String {
+            match &decode_row_key(key).unwrap()[0] {
+                Term::Typed { bytes, .. } => String::from_utf8(bytes.clone()).unwrap(),
+                other => panic!("expected typed term, got {other:?}"),
+            }
+        }
+        fn snap_rows(frames: &[HostFrame]) -> (Vec<String>, CausalWatermark, bool) {
+            match frames {
+                [HostFrame::Registered { .. }, HostFrame::SnapshotPage { rows, watermark, complete: true, reset, .. }] => {
+                    (rows.iter().map(|r| decode_subj(&r.key)).collect(), *watermark, *reset)
+                }
+                other => panic!("expected Registered + SnapshotPage, got {other:?}"),
+            }
+        }
+
+        let (g1, g2) = ([1u8; 32], [2u8; 32]);
+        let scope = [0x71u8; 32];
+        let x = Variable::new("x").unwrap();
+        let query = Query {
+            patterns: vec![TriplePattern {
+                graph: None,
+                subject: Some(TermPattern::Var(x.clone())),
+                predicate: Some(TermPattern::Exact(term("p"))),
+                object: None,
+            }],
+            projection: vec![x],
+            limit: None,
+            cursor: None,
+        };
+        let qir = SubQuerySpec::new(query.clone()).encode().unwrap();
+        let vk = QueryFeed::new(&scope, query.clone(), 100).vis_key();
+        let mk = |rec: u8, g: [u8; 32], s: &str| idx(rec, g, s, "p", "v");
+
+        // 1. Cross-epoch unauthorized graph leak ({g1, g2} epoch 4 -> revoke -> {g1} epoch 5 -> retract g1).
+        let p1 = std::env::temp_dir().join(format!("id-live-feed-rev1-{}-{}.redb", std::process::id(), NEXT_PATH.fetch_add(1, Ordering::Relaxed)));
+        let i1 = GraphIndex::open(&p1).unwrap();
+        i1.rebuild([mk(1, g1, "public_g1"), mk(2, g2, "secret_g2")]).unwrap();
+        let mut ad1 = GraphIndexLiveAdapter::new(HostConfig { store_epoch: 1, retention: 16, ring_cap: 8 });
+        let (s1, s2, s3) = (ad1.open_session(), ad1.open_session(), ad1.open_session());
+        let auth_both = FnAuth(move |_: &SubQuerySpec, _: &[u8]| Some(AuthorizedSubscription { scope, policy: Box::new(P(BTreeSet::from([g1, g2]), 4)), profile: Profile::INITIAL, max_rows: 100 }));
+        let auth_g1_e5 = FnAuth(move |_: &SubQuerySpec, _: &[u8]| Some(AuthorizedSubscription { scope, policy: Box::new(P(BTreeSet::from([g1]), 5)), profile: Profile::INITIAL, max_rows: 100 }));
+        let f1 = ad1.handle_client_frame(s1, &i1, &auth_both, ClientFrame::Register(SubRegister { query_ir: qir.clone(), cap_proof: vec![], resume: None, initial_credits: 8, page_rows: 16 })).unwrap();
+        let (w1, wm1, _) = snap_rows(&f1);
+        assert_eq!(w1, vec!["public_g1", "secret_g2"]);
+        let revoked = ad1.revoke_vis_key(&vk);
+        assert!(matches!(revoked.as_slice(), [(sid, frames)] if *sid == s1 && matches!(frames.as_slice(), [HostFrame::Terminated { reason: EndReason::Revoked, .. }])));
+        assert!(ad1.head(&vk).log_seq > wm1.log_seq);
+
+        let f2 = ad1.handle_client_frame(s2, &i1, &auth_g1_e5, ClientFrame::Register(SubRegister { query_ir: qir.clone(), cap_proof: vec![], resume: None, initial_credits: 8, page_rows: 16 })).unwrap();
+        let (w2, wm2, reset2) = snap_rows(&f2);
+        let feed2: Vec<_> = ad1.driver().feed(&vk).unwrap().rows().into_iter().map(|(k, _)| decode_subj(&k)).collect();
+        assert_eq!(feed2, vec!["public_g1"]);
+        assert_eq!(w2, vec!["public_g1"]);
+        assert!(!reset2);
+        assert_eq!(wm2.policy_epoch, 5);
+        assert!(wm2.log_seq > wm1.log_seq);
+
+        let ret_pub = i1.commit_batch(IndexBatch { retractions: vec![RetractionEntry::assertion(g1, AssertionKey { record: [1; 32], index: 0 }, [50; 32])], ..IndexBatch::default() }, IndexDurability::Immediate).unwrap();
+        let disp = ad1.on_index_commit(&i1, &ret_pub).unwrap();
+        let mut tracker = CursorTracker::new(wm2);
+        match &disp.frames[0].1[0] {
+            HostFrame::Delta { batch, .. } => tracker.accept(batch).unwrap(),
+            other => panic!("expected Delta, got {other:?}"),
+        }
+        let f3 = ad1.handle_client_frame(s3, &i1, &auth_g1_e5, ClientFrame::Register(SubRegister { query_ir: qir.clone(), cap_proof: vec![], resume: None, initial_credits: 8, page_rows: 16 })).unwrap();
+        let (w3, _, _) = snap_rows(&f3);
+        assert!(ad1.driver().feed(&vk).unwrap().rows().is_empty());
+        assert!(w3.is_empty());
+
+        // Pre-revocation cursor from epoch 4 must re-snapshot (never resume) at epoch 5.
+        let s4 = ad1.open_session();
+        let f4 = ad1.handle_client_frame(s4, &i1, &auth_g1_e5, ClientFrame::Register(SubRegister { query_ir: qir.clone(), cap_proof: vec![], resume: Some(wm1), initial_credits: 8, page_rows: 16 })).unwrap();
+        let (w4, _, reset4) = snap_rows(&f4);
+        assert!(w4.is_empty());
+        assert!(reset4);
+        drop(i1);
+        let _ = std::fs::remove_file(p1);
+
+        // 2. Same-epoch retracted-row leak + bumped-epoch retracted-row leak + pre-revocation resume cursor (non-empty and empty).
+        let p2 = std::env::temp_dir().join(format!("id-live-feed-rev2-{}-{}.redb", std::process::id(), NEXT_PATH.fetch_add(1, Ordering::Relaxed)));
+        let i2 = GraphIndex::open(&p2).unwrap();
+        i2.rebuild([mk(1, g1, "r1"), mk(2, g1, "r2")]).unwrap();
+        let mut ad2 = GraphIndexLiveAdapter::new(HostConfig { store_epoch: 1, retention: 16, ring_cap: 8 });
+        let auth_e4 = FnAuth(move |_: &SubQuerySpec, _: &[u8]| Some(AuthorizedSubscription { scope, policy: Box::new(P(BTreeSet::from([g1]), 4)), profile: Profile::INITIAL, max_rows: 100 }));
+        let auth_e5 = FnAuth(move |_: &SubQuerySpec, _: &[u8]| Some(AuthorizedSubscription { scope, policy: Box::new(P(BTreeSet::from([g1]), 5)), profile: Profile::INITIAL, max_rows: 100 }));
+        let (a1, a2, a3, a4) = (ad2.open_session(), ad2.open_session(), ad2.open_session(), ad2.open_session());
+        let fa1 = ad2.handle_client_frame(a1, &i2, &auth_e4, ClientFrame::Register(SubRegister { query_ir: qir.clone(), cap_proof: vec![], resume: None, initial_credits: 8, page_rows: 16 })).unwrap();
+        let (wa1, wma1, _) = snap_rows(&fa1);
+        assert_eq!(wa1, vec!["r1", "r2"]);
+        let _ = ad2.revoke_vis_key(&vk);
+        let _ = i2.commit_batch(IndexBatch { retractions: vec![RetractionEntry::assertion(g1, AssertionKey { record: [2; 32], index: 0 }, [51; 32])], ..IndexBatch::default() }, IndexDurability::Immediate).unwrap();
+
+        // Same-epoch (4) re-registration with pre-revocation cursor must reset and emit strictly ["r1"].
+        let fa2 = ad2.handle_client_frame(a2, &i2, &auth_e4, ClientFrame::Register(SubRegister { query_ir: qir.clone(), cap_proof: vec![], resume: Some(wma1), initial_credits: 8, page_rows: 16 })).unwrap();
+        let (wa2, _, reset_a2) = snap_rows(&fa2);
+        let feed_a2: Vec<_> = ad2.driver().feed(&vk).unwrap().rows().into_iter().map(|(k, _)| decode_subj(&k)).collect();
+        assert_eq!(feed_a2, vec!["r1"]);
+        assert_eq!(wa2, vec!["r1"]);
+        assert!(reset_a2);
+
+        // Bumped-epoch (5) re-registration after revoke + retract must emit strictly ["r1"].
+        let _ = ad2.revoke_vis_key(&vk);
+        let fa3 = ad2.handle_client_frame(a3, &i2, &auth_e5, ClientFrame::Register(SubRegister { query_ir: qir.clone(), cap_proof: vec![], resume: None, initial_credits: 8, page_rows: 16 })).unwrap();
+        let (wa3, wma3, _) = snap_rows(&fa3);
+        let feed_a3: Vec<_> = ad2.driver().feed(&vk).unwrap().rows().into_iter().map(|(k, _)| decode_subj(&k)).collect();
+        assert_eq!(feed_a3, vec!["r1"]);
+        assert_eq!(wa3, vec!["r1"]);
+
+        // Same-epoch (5) re-registration when ALL rows are retracted and pre-revocation cursor is passed must reset (never Resumed).
+        let _ = ad2.revoke_vis_key(&vk);
+        let cleared_head = ad2.head(&vk);
+        let _ = i2.commit_batch(IndexBatch { retractions: vec![RetractionEntry::assertion(g1, AssertionKey { record: [1; 32], index: 0 }, [52; 32])], ..IndexBatch::default() }, IndexDurability::Immediate).unwrap();
+        let forged = CausalWatermark { store_epoch: 1, log_seq: cleared_head.log_seq, prev_delta_digest: wma3.prev_delta_digest, policy_epoch: 5 };
+        let f_forged = ad2.handle_client_frame(a4, &i2, &auth_e5, ClientFrame::Register(SubRegister { query_ir: qir.clone(), cap_proof: vec![], resume: Some(forged), initial_credits: 8, page_rows: 16 })).unwrap();
+        assert!(matches!(f_forged.as_slice(), [HostFrame::Refused { sub_id: None, refusal: Refusal::CursorMismatch(seq) }] if *seq == cleared_head.log_seq), "got: {f_forged:?}");
+        let fa4 = ad2.handle_client_frame(a4, &i2, &auth_e5, ClientFrame::Register(SubRegister { query_ir: qir, cap_proof: vec![], resume: Some(wma3), initial_credits: 8, page_rows: 16 })).unwrap();
+        let (wa4, wma4, reset_a4) = snap_rows(&fa4);
+        assert!(ad2.driver().feed(&vk).unwrap().rows().is_empty());
+        assert!(wa4.is_empty());
+        assert!(reset_a4);
+        assert_eq!(wma4.log_seq, cleared_head.log_seq);
+        assert_eq!(wma4.policy_epoch, 5);
+        drop(i2);
+        let _ = std::fs::remove_file(p2);
     }
 }

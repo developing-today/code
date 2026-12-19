@@ -762,7 +762,9 @@ impl SyncFeedDriver {
         }
         vis_key
     }
-    /// Unregisters `vis_key`. Returns `true` if removed.
+    /// Unregisters `vis_key`. Returns `true` if removed. Callers sharing a
+    /// [`LiveSubHost`] must also call [`LiveSubHost::clear_view`] to drop
+    /// materialized rows and history for `vis_key`.
     pub fn unregister(&mut self, vis_key: &VisKey) -> bool {
         let n = self.feeds.len();
         self.feeds.retain(|d| d.feed.vis_key() != *vis_key);
