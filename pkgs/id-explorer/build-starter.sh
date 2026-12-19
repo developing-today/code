@@ -60,6 +60,8 @@ wall=../id/examples/tutorials/notes-wall/web
 bash "$wall/build.sh"
 cp "$wall/notes-wall-web.wasm" "$web/web/apps/"
 mkdir -p "$dest/player/apps"
+node_modules/.bin/esbuild graph/remote.mjs --bundle --format=esm --outfile="$dest/player/replay-graph.mjs"
+if [[ -f player/replay-worker.mjs ]]; then cp player/replay-worker.mjs "$dest/player/"; fi
 cp player/{index.html,player.mjs,loomdeep.mjs,forms.mjs,commands.mjs,borough.mjs,tiles.mjs,player.css} "$dest/player/"
 mkdir -p "$dest/player/club"
 cp player/club/{gallery,view,tap,boards,board-engine,casino,cards,dice,arcade,console,playhouse,scores,app-services,atlas,parlor,retro,flight,expedition,checker,garden,grid-canvas,classics,motion,profile,identity,pacifism,pair,peers,rhythm}.mjs "$dest/player/club/"
