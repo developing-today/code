@@ -90,3 +90,91 @@ test("concurrent writers converge, rebase cursor offsets and acknowledge duplica
   assert.ok(receive(partial.next, second, a).next.doc.eq(savedA.next.doc));
   assert.throws(() => receive(draftA, {...first, version:2}, a));
 });
+
+test("oracle: Pages [[ and ![[ autocomplete query parsing, local ranking, graph-only filtering, and completion", async () => {
+  const {
+    applyWikilinkCompletion,
+    filterGraphWikilinkResults,
+    findWikilinkQuery,
+    rankLocalPageTitles,
+  } = await import("../pages/editor.mjs");
+
+  const match = findWikilinkQuery("See [[Squir", 11);
+  assert.deepEqual(match, { start: 4, end: 11, query: "Squir", embed: false });
+  const embedMatch = findWikilinkQuery("Embed ![[abc", 12);
+  assert.deepEqual(embedMatch, { start: 6, end: 12, query: "abc", embed: true });
+  assert.equal(findWikilinkQuery("Closed [[note]] here", 20), null);
+  assert.equal(findWikilinkQuery("Line1 [[note\nLine2", 18), null);
+
+  const local = rankLocalPageTitles([
+    { id: "p1", title: "Field Notes" },
+    { id: "p2", title: "Squirrel" },
+    { id: "p3", title: "Squirrel Cache" },
+  ], "squir", 8);
+  assert.deepEqual(local.map(x => x.label), ["Squirrel", "Squirrel Cache"]);
+
+  const graphId = "content/raw-blake3-256." + "a".repeat(64);
+  const filtered = filterGraphWikilinkResults([
+    { id: graphId, object: { kind: "file", label: "Graph Note" }, room: "forum" },
+    { id: "id:code", object: { kind: "external_code", label: "Code Blob" } },
+    { id: "id:doc", object: { kind: "external_doc", label: "Doc Blob" } },
+    { id: "id:pack", object: { kind: "pack", label: "Pack" } },
+    { id: "id:rcode", object: { kind: "file", label: "Code Room" }, room: "code" },
+  ], 8);
+  assert.deepEqual(filtered.map(x => x.id), [graphId]);
+
+  const applied = applyWikilinkCompletion("See [[Squir", match, graphId);
+  assert.equal(applied.value, `See [[${graphId}]]`);
+  assert.equal(applied.cursor, applied.value.length);
+  const appliedEmbed = applyWikilinkCompletion("Embed ![[abc", embedMatch, graphId);
+  assert.equal(appliedEmbed.value, `Embed ![[${graphId}]]`);
+});
+
+test("oracle: Atlas embed parsing and rendering handle id.atlas-quote.v1 and ![[graph-id]] with zero XSS", async () => {
+  const {
+    extractAtlasEmbedsFromDoc,
+    parseAtlasEmbed,
+    renderAtlasEmbedHTML,
+  } = await import("../pages/editor.mjs");
+
+  const graphId = "content/raw-blake3-256." + "b".repeat(64);
+  const quoteJson = JSON.stringify({
+    format: "id.atlas-quote.v1",
+    source: { source_id: graphId, revision_id: "r2" },
+    provenance_id: "pub-1",
+    sha256: "c".repeat(64),
+    selector: {
+      type: "TextQuoteSelector",
+      exact: "<script>alert('xss')</script>",
+      prefix: "<b>pre</b> ",
+      suffix: " <i>suf</i>",
+    },
+  });
+  const parsedQuote = parseAtlasEmbed(quoteJson);
+  assert.equal(parsedQuote.kind, "atlas-quote");
+  assert.equal(parsedQuote.sourceId, graphId);
+  assert.equal(parsedQuote.revisionId, "r2");
+  const quoteHtml = renderAtlasEmbedHTML(parsedQuote);
+  assert.ok(!quoteHtml.includes("<script>"));
+  assert.ok(quoteHtml.includes("&lt;script&gt;alert(&#39;xss&#39;)&lt;/script&gt;"));
+  assert.ok(quoteHtml.includes(`/try/graph/?id=${encodeURIComponent(graphId)}`));
+
+  const parsedTransclusion = parseAtlasEmbed(`![[${graphId}]]`);
+  assert.deepEqual(parsedTransclusion, { kind: "transclusion", ref: graphId });
+  const offlineHtml = renderAtlasEmbedHTML(parsedTransclusion, null);
+  assert.ok(offlineHtml.includes("unavailable offline"));
+  assert.equal(parseAtlasEmbed("![[<script>bad</script>]]"), null);
+
+  const liveHtml = renderAtlasEmbedHTML(parsedTransclusion, { text: "<img src=x onerror=alert(1)>" });
+  assert.ok(!liveHtml.includes("<img "));
+  assert.ok(liveHtml.includes("&lt;img src=x onerror=alert(1)&gt;"));
+
+  const docJson = {
+    type: "doc",
+    content: [
+      { type: "paragraph", content: [{ type: "text", text: `Look at ![[${graphId}]]` }] },
+      { type: "code_block", content: [{ type: "text", text: quoteJson }] },
+    ],
+  };
+  assert.equal(extractAtlasEmbedsFromDoc(docJson).length, 2);
+});

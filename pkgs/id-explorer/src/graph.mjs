@@ -2450,13 +2450,76 @@ function parseSearchCursor(cursor) {
   return { kind: "fts", rank, seq };
 }
 
-export async function searchGraph(db, rawQuery, { room: filterRoom = null, limit = 20, forceLike = false, cursor = null, sort = "auto" } = {}) {
+export const DEFAULT_GRAPH_EXCLUDED_KINDS = Object.freeze([
+  "pack",
+  "code",
+  "source",
+  "submission",
+  "external_code",
+  "external_doc",
+  "blob",
+]);
+
+const GRAPH_EXCLUDED_LABELS = Object.freeze([
+  "id.blob/v1",
+  "id.file-tree/v1",
+  "id.file-slice/v1",
+  "id.public-action/v1",
+]);
+
+const GRAPH_EXCLUDED_ROOMS = Object.freeze(["code", "docs"]);
+
+export function parseSearchScope(scope = "all", excludeKinds = null) {
+  const normalizedScope = scope == null || scope === "" ? "all" : String(scope).toLowerCase();
+  check(normalizedScope === "all" || normalizedScope === "graph", "Invalid search scope");
+  const extra = [];
+  if (excludeKinds != null && excludeKinds !== "") {
+    const rawList = Array.isArray(excludeKinds) ? excludeKinds : String(excludeKinds).split(",");
+    check(rawList.length <= 16, "Too many excluded kinds");
+    for (const item of rawList) {
+      const kind = String(item).trim().toLowerCase();
+      if (!kind) continue;
+      check(/^[a-z0-9_-]{1,32}$/.test(kind), "Invalid excludeKinds parameter");
+      extra.push(kind);
+    }
+  }
+  const merged = normalizedScope === "graph"
+    ? [...new Set([...DEFAULT_GRAPH_EXCLUDED_KINDS, ...extra])]
+    : [...new Set(extra)];
+  return { scope: normalizedScope, excludeKinds: merged };
+}
+
+function buildSearchScopeFilter(alias, { scope, excludeKinds }) {
+  const clauses = [];
+  const args = [];
+  if (excludeKinds.length) {
+    clauses.push(`lower(COALESCE(json_extract(${alias}.body, '$.kind'), '')) NOT IN (${excludeKinds.map(() => "?").join(",")})`);
+    args.push(...excludeKinds);
+  }
+  if (scope === "graph") {
+    clauses.push(`lower(COALESCE(json_extract(${alias}.body, '$.format'), '')) != 'bytes'`);
+    clauses.push(`COALESCE(json_extract(${alias}.body, '$.external'), 0) != 1`);
+    clauses.push(`COALESCE(json_extract(${alias}.body, '$.label'), '') NOT IN (${GRAPH_EXCLUDED_LABELS.map(() => "?").join(",")})`);
+    args.push(...GRAPH_EXCLUDED_LABELS);
+    clauses.push(`lower(COALESCE(json_extract(${alias}.body, '$.mime'), '')) NOT LIKE 'application/octet-stream%'`);
+    clauses.push(`lower(COALESCE(json_extract(${alias}.body, '$.mime'), '')) NOT LIKE 'application/javascript%'`);
+    clauses.push(`lower(COALESCE(json_extract(${alias}.body, '$.mime'), '')) NOT LIKE 'text/javascript%'`);
+    clauses.push(`lower(COALESCE(json_extract(${alias}.body, '$.mime'), '')) NOT LIKE 'text/x-%'`);
+    clauses.push(`NOT EXISTS (SELECT 1 FROM events e_ex WHERE e_ex.id = ${alias}.id AND e_ex.room IN (${GRAPH_EXCLUDED_ROOMS.map(() => "?").join(",")}))`);
+    args.push(...GRAPH_EXCLUDED_ROOMS);
+  }
+  return { clauses, args };
+}
+
+export async function searchGraph(db, rawQuery, { room: filterRoom = null, limit = 20, forceLike = false, cursor = null, sort = "auto", scope = "all", excludeKinds = null } = {}) {
   check(typeof rawQuery === "string", "Enter a search query.");
   const q = rawQuery.trim().normalize("NFC");
   check(q.length >= 1 && q.length <= 128 && !/[\0\ud800-\udfff]/u.test(q), "Search query must be 1–128 characters.");
   if (filterRoom != null) room(filterRoom);
   const sortMode = sort == null ? "auto" : String(sort);
   check(sortMode === "auto" || sortMode === "recent" || sortMode === "relevance", "Invalid search sort");
+  const scopeFilter = parseSearchScope(scope, excludeKinds);
+  const hasScopeFilter = scopeFilter.scope === "graph" || scopeFilter.excludeKinds.length > 0;
   const boundedLimit = Math.min(Math.max(1, Number(limit) || 20), 50);
   const parsedCursor = parseSearchCursor(cursor);
   check(!(sortMode === "relevance" && parsedCursor?.kind === "recent"), "Invalid search cursor");
@@ -2474,16 +2537,23 @@ export async function searchGraph(db, rawQuery, { room: filterRoom = null, limit
         const exactFts = roomFilter + tokens.map((t) => `{body preview}:"${t}"`).join(" ");
         const prefixFts = roomFilter + tokens.map((t) => (t.length >= 2 ? `{body preview}:"${t}"*` : `{body preview}:"${t}"`)).join(" ");
         const hasPrefixDiff = prefixFts !== exactFts;
+        const ftsScope = buildSearchScopeFilter("o_f", scopeFilter);
 
         const runRecentQuery = async (matchExpr, beforeSeq, cursorTag) => {
+          const innerJoin = hasScopeFilter ? "JOIN objects o_f ON o_f.seq = objects_fts.rowid " : "";
+          const innerWhere = [
+            "objects_fts MATCH ?",
+            ...(beforeSeq != null ? ["objects_fts.rowid < ?"] : []),
+            ...ftsScope.clauses,
+          ].join(" AND ");
           const sql = `SELECT o.seq, o.id, o.body, b.data, b.size,
               COALESCE(e.actor, o.actor) AS actor, COALESCE(e.created, o.created) AS created,
               e.room, e.reply, c.preview
             FROM (
-              SELECT rowid AS seq
+              SELECT objects_fts.rowid AS seq
               FROM objects_fts
-              WHERE objects_fts MATCH ?${beforeSeq != null ? " AND rowid < ?" : ""}
-              ORDER BY rowid DESC
+              ${innerJoin}WHERE ${innerWhere}
+              ORDER BY objects_fts.rowid DESC
               LIMIT ?
             ) hit
             JOIN objects o ON o.seq = hit.seq
@@ -2493,7 +2563,7 @@ export async function searchGraph(db, rawQuery, { room: filterRoom = null, limit
             ORDER BY o.seq DESC`;
           const args = [matchExpr];
           if (beforeSeq != null) args.push(beforeSeq);
-          args.push(boundedLimit + 1);
+          args.push(...ftsScope.args, boundedLimit + 1);
           if (filterRoom) args.push(filterRoom);
           const { results } = await db.prepare(sql).bind(...args).all();
           const pageRows = results.slice(0, boundedLimit);
@@ -2553,7 +2623,8 @@ export async function searchGraph(db, rawQuery, { room: filterRoom = null, limit
         }
 
         // 2. Adaptive mode (default): single-RPC bounded probe detects dense tokens (>64 hits) and avoids full-corpus BM25 scans.
-        if (sortMode === "auto" && parsedCursor == null) {
+        // Skip dense recent shortcut when scope/excludeKinds filtering is active so BM25 ranking stays strict.
+        if (sortMode === "auto" && parsedCursor == null && !hasScopeFilter) {
           const denseExact = await tryDenseRecent(exactFts, "recent");
           if (denseExact) return denseExact;
           if (hasPrefixDiff) {
@@ -2563,7 +2634,11 @@ export async function searchGraph(db, rawQuery, { room: filterRoom = null, limit
         }
 
         // 3. Sparse auto / explicit relevance / BM25 cursor: single-row-per-object deduplicated BM25 (no GROUP BY or EXISTS).
-        const cursorFilter = parsedCursor?.kind === "fts" ? "WHERE (rank > ? OR (rank = ? AND seq < ?)) " : "";
+        const filterClauses = [];
+        if (parsedCursor?.kind === "fts") filterClauses.push("(h.rank > ? OR (h.rank = ? AND h.seq < ?))");
+        if (hasScopeFilter) filterClauses.push(...ftsScope.clauses);
+        const filterJoin = hasScopeFilter ? "JOIN objects o_f ON o_f.seq = h.seq " : "";
+        const cursorFilter = filterClauses.length ? `WHERE ${filterClauses.join(" AND ")} ` : "";
         const sql = `WITH fts_hits AS (
             SELECT rowid AS seq, bm25(objects_fts) AS rank
             FROM objects_fts
@@ -2573,9 +2648,9 @@ export async function searchGraph(db, rawQuery, { room: filterRoom = null, limit
             COALESCE(e.actor, o.actor) AS actor, COALESCE(e.created, o.created) AS created,
             e.room, e.reply, c.preview, hit.rank
           FROM (
-            SELECT seq, rank
-            FROM fts_hits
-            ${cursorFilter}ORDER BY rank ASC, seq DESC
+            SELECT h.seq, h.rank
+            FROM fts_hits h
+            ${filterJoin}${cursorFilter}ORDER BY h.rank ASC, h.seq DESC
             LIMIT ?
           ) hit
           JOIN objects o ON o.seq = hit.seq
@@ -2585,6 +2660,7 @@ export async function searchGraph(db, rawQuery, { room: filterRoom = null, limit
           ORDER BY hit.rank ASC, o.seq DESC`;
         const args = [prefixFts];
         if (parsedCursor?.kind === "fts") args.push(parsedCursor.rank, parsedCursor.rank, parsedCursor.seq);
+        if (hasScopeFilter) args.push(...ftsScope.args);
         args.push(boundedLimit + 1);
         if (filterRoom) args.push(filterRoom);
         const { results } = await db.prepare(sql).bind(...args).all();
@@ -2596,8 +2672,10 @@ export async function searchGraph(db, rawQuery, { room: filterRoom = null, limit
 
       // Legacy 3-column objects_fts fallback (pre-existing large DBs without room_tok).
       const ftsQuery = tokens.map((t) => (t.length >= 2 ? `"${t}"*` : `"${t}"`)).join(" ");
+      const legacyScope = buildSearchScopeFilter("o", scopeFilter);
       const filters = [];
       if (filterRoom) filters.push("EXISTS (SELECT 1 FROM events e_f WHERE e_f.room = ? AND e_f.id = d.oid)");
+      if (hasScopeFilter) filters.push(...legacyScope.clauses);
       const wantRecentLegacy = sortMode === "recent" || parsedCursor?.kind === "recent";
       if (parsedCursor?.kind === "fts") filters.push("(d.rank > ? OR (d.rank = ? AND o.seq < ?))");
       if (parsedCursor?.kind === "recent") filters.push("o.seq < ?");
@@ -2632,6 +2710,7 @@ export async function searchGraph(db, rawQuery, { room: filterRoom = null, limit
         ORDER BY ${outerOrder}`;
       const args = [ftsQuery];
       if (filterRoom) args.push(filterRoom);
+      if (hasScopeFilter) args.push(...legacyScope.args);
       if (parsedCursor?.kind === "fts") args.push(parsedCursor.rank, parsedCursor.rank, parsedCursor.seq);
       if (parsedCursor?.kind === "recent") args.push(parsedCursor.seq);
       args.push(boundedLimit + 1);
@@ -2650,6 +2729,8 @@ export async function searchGraph(db, rawQuery, { room: filterRoom = null, limit
     }
   }
   const terms = tokens.length ? tokens : [q];
+  const likeScope = buildSearchScopeFilter("o", scopeFilter);
+  const likeScopeClause = likeScope.clauses.length ? `AND ${likeScope.clauses.join(" AND ")} ` : "";
   const termClauses = terms.map(() => `(lower(o.body) LIKE ? ESCAPE '\\' OR lower(COALESCE(c.preview,'')) LIKE ? ESCAPE '\\' OR lower(CASE WHEN b.data IS NOT NULL AND json_extract(o.body, '$.format') IN ('text', 'json') THEN CAST(b.data AS TEXT) ELSE '' END) LIKE ? ESCAPE '\\')`);
   const likeCursorClause = parsedCursor ? (filterRoom ? "AND e.seq < ? " : "AND o.seq < ? ") : "";
   const sql = filterRoom
@@ -2659,7 +2740,7 @@ export async function searchGraph(db, rawQuery, { room: filterRoom = null, limit
         JOIN objects o ON o.id = e.id
         LEFT JOIN blobs b ON o.hash = b.hash
         LEFT JOIN post_context c ON c.seq = e.seq
-        WHERE e.room = ? AND (${termClauses.join(" AND ")}) ${likeCursorClause}
+        WHERE e.room = ? AND (${termClauses.join(" AND ")}) ${likeScopeClause}${likeCursorClause}
           AND NOT EXISTS (SELECT 1 FROM events e2 WHERE e2.room = e.room AND e2.id = e.id AND e2.seq > e.seq)
         ORDER BY e.seq DESC LIMIT ?`
     : `SELECT o.seq AS cursor_seq, o.seq, o.id, o.body, b.data, b.size,
@@ -2669,13 +2750,14 @@ export async function searchGraph(db, rawQuery, { room: filterRoom = null, limit
         LEFT JOIN blobs b ON o.hash = b.hash
         LEFT JOIN events e ON e.seq = (SELECT seq FROM events WHERE id = o.id ORDER BY seq LIMIT 1)
         LEFT JOIN post_context c ON c.seq = e.seq
-        WHERE ${termClauses.join(" AND ")} ${likeCursorClause}ORDER BY o.seq DESC LIMIT ?`;
+        WHERE ${termClauses.join(" AND ")} ${likeScopeClause}${likeCursorClause}ORDER BY o.seq DESC LIMIT ?`;
   const args = [];
   if (filterRoom) args.push(filterRoom);
   for (const term of terms) {
     const pattern = "%" + escapeLike(term.toLowerCase()) + "%";
     args.push(pattern, pattern, pattern);
   }
+  if (likeScope.args.length) args.push(...likeScope.args);
   if (parsedCursor) args.push(parsedCursor.seq);
   args.push(boundedLimit + 1);
   const { results } = await db.prepare(sql).bind(...args).all();
@@ -3009,11 +3091,14 @@ async function read(db,bucket,p,viewer,request=null,queryBudget=null) {
   const modes=keys.filter(k=>p.has(k));
   if (hasSearch) {
     check(modes.length===0 || (modes.length===1 && modes[0]==="room"),"Choose one graph query");
-    for (const key of ["q","room","limit","cursor","sort"]) check(p.getAll(key).length<=1,"Duplicate page parameter");
-    for (const key of p.keys()) check(["q","room","limit","cursor","sort"].includes(key),"Unexpected search parameter");
+    for (const key of ["q","room","limit","cursor","sort","scope","excludeKinds"]) check(p.getAll(key).length<=1,"Duplicate page parameter");
+    for (const key of p.keys()) check(["q","room","limit","cursor","sort","scope","excludeKinds"].includes(key),"Unexpected search parameter");
     const filterRoom=p.has("room")?room(p.get("room")):null;
     const limit=number(p.get("limit")??"20",50);
-    return json(await searchGraph(db,p.get("q")??"",{room:filterRoom,limit,cursor:p.get("cursor"),sort:p.get("sort")??"auto"}));
+    return json(await searchGraph(db,p.get("q")??"",{
+      room:filterRoom,limit,cursor:p.get("cursor"),sort:p.get("sort")??"auto",
+      scope:p.get("scope")??"all",excludeKinds:p.get("excludeKinds"),
+    }));
   }
   check(modes.length<=1,"Choose one graph query");
   const mode=modes[0]??"room";
@@ -3285,16 +3370,18 @@ export async function graphResponse(request,env,actor=null,admit=null,committed=
       const p = url.searchParams;
       const modes = ["pull","actionsFor","pack","blob","image","id","node","hash","room","subject","member"].filter(k => p.has(k));
       check(modes.length === 0 || (modes.length === 1 && modes[0] === "room"), "Choose one graph query");
-      for (const k of ["q","room","limit","cursor","sort"]) check(p.getAll(k).length <= 1, "Duplicate page parameter");
-      for (const k of p.keys()) check(["q","room","limit","cursor","sort"].includes(k), "Unexpected search parameter");
+      for (const k of ["q","room","limit","cursor","sort","scope","excludeKinds"]) check(p.getAll(k).length <= 1, "Duplicate page parameter");
+      for (const k of p.keys()) check(["q","room","limit","cursor","sort","scope","excludeKinds"].includes(k), "Unexpected search parameter");
       check(!p.has("cursor"), "Cursor pagination requires a single room shard");
       const q = p.get("q") ?? "";
       const limit = number(p.get("limit") ?? "20", 50);
       const sort = p.get("sort") ?? "auto";
+      const scope = p.get("scope") ?? "all";
+      const excludeKinds = p.get("excludeKinds");
       const byId = new Map();
       await putPool(candidates, MAX_R2_CONCURRENCY, async (db) => {
         await init(db);
-        const res = await searchGraph(db, q, { limit, sort });
+        const res = await searchGraph(db, q, { limit, sort, scope, excludeKinds });
         for (const row of res.items) {
           if (!byId.has(row.id)) byId.set(row.id, row);
         }
