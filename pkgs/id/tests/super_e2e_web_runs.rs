@@ -43,7 +43,7 @@ async fn live_web_v1_runs_argv_parity_ora_multi_host() {
             .unwrap();
         assert_eq!(resp.status().as_u16(), 200);
         let body: Value = resp.json().await.unwrap();
-        assert_eq!(body["exit_code"].as_i64(), cli.exit_code.into());
+        assert_eq!(body["exit_code"].as_i64(), Some(i64::from(cli.exit_code)));
         assert_eq!(body["stdout"]["data"].as_str(), Some(cli.stdout.as_str()));
         assert_eq!(body["stderr"]["data"].as_str(), Some(cli.stderr.as_str()));
         tracker.record_assertion();
@@ -65,7 +65,7 @@ async fn live_web_v1_sessions_input_and_ws_replay_ora_ws_binary() {
         .send()
         .await
         .unwrap();
-    assert_eq!(sess_res.status().as_u16(), 200);
+    assert_eq!(sess_res.status().as_u16(), 201);
     let sess_json: Value = sess_res.json().await.unwrap();
     let sid = sess_json["id"].as_str().unwrap().to_owned();
     tracker.record_assertion();
@@ -211,10 +211,8 @@ async fn live_web_world_preflight_and_ws_subprotocols_ora_ws_binary() {
 }
 
 /// Oracle (`ORA-BAO-STREAM`): M1 streaming blob upload (`POST /api/blobs/upload`) must stream
-/// multi-chunk payloads with bounded memory and verify BLAKE3 content-address digest.
-///
-/// NOTE: On unpatched `origin/main` before M1B lands, this test is EXPECTED to fail genuinely
-/// against the live binary because `/api/blobs/upload` does not yet exist.
+/// multi-chunk payloads with bounded memory, return camelCase `{ hash, contentId, size, baoRoot, name, url }`,
+/// and verify BLAKE3 content-address digest.
 #[tokio::test]
 async fn m1_streaming_blob_upload_ora_bao_stream() {
     let mut tracker = OracleTracker::new("T1-A2-04-STREAM-UPLOAD", OracleId::OraBaoStream);
@@ -230,32 +228,46 @@ async fn m1_streaming_blob_upload_ora_bao_stream() {
         .send()
         .await
         .unwrap();
-    assert_eq!(
-        res.status().as_u16(),
-        200,
-        "POST /api/blobs/upload must return 200 (fails on pre-M1B origin/main until implemented)"
-    );
+    assert_eq!(res.status().as_u16(), 200, "POST /api/blobs/upload must return 200");
     let body: Value = res.json().await.unwrap();
     let expected_hex = blake3::hash(&payload).to_hex().to_string();
-    let returned_id = body["content_id"]
+    let expected_size = u64::try_from(payload.len()).unwrap();
+
+    assert!(
+        body.get("content_id").is_none(),
+        "POST /api/blobs/upload must emit camelCase contentId, not snake_case content_id: {body}"
+    );
+    assert!(
+        body.get("bao_root").is_none(),
+        "POST /api/blobs/upload must emit camelCase baoRoot, not snake_case bao_root: {body}"
+    );
+
+    let content_id = body["contentId"]
         .as_str()
-        .or_else(|| body["hash"].as_str())
-        .expect("upload JSON must return content_id or hash");
-    if returned_id.starts_with("content/") {
-        tracker.assert_content_id(&payload, returned_id);
-    } else {
-        assert_eq!(returned_id, expected_hex);
-        tracker.record_assertion();
-    }
+        .expect("upload JSON must return camelCase contentId");
+    tracker.assert_content_id(&payload, content_id);
+
+    assert_eq!(body["hash"].as_str(), Some(expected_hex.as_str()));
+    assert_eq!(body["size"].as_u64(), Some(expected_size));
+    assert_eq!(body["baoRoot"].as_str(), Some(expected_hex.as_str()));
+    let name = body["name"]
+        .as_str()
+        .expect("upload JSON must return string name");
+    assert!(!name.is_empty(), "upload JSON name must be non-empty");
+    let url = body["url"]
+        .as_str()
+        .expect("upload JSON must return string url");
+    assert!(
+        url.starts_with(&format!("/blob/{expected_hex}")),
+        "upload JSON url must reference /blob/{expected_hex}, got {url}"
+    );
+    tracker.record_assertion();
     tracker.finish();
 }
 
 /// Oracle (`ORA-BAO-STREAM`): M1 HTTP `GET /blob/{hash}` must honor `Range: bytes=...`
 /// returning `206 Partial Content`, `Accept-Ranges: bytes`, `Content-Range`, exact slice BLAKE3,
 /// and `416 Range Not Satisfiable` on out-of-range offsets.
-///
-/// NOTE: On unpatched `origin/main` before M1B lands, this test is EXPECTED to fail genuinely
-/// because `blob_handler` currently serves `200 OK` full bytes without range handling.
 #[tokio::test]
 async fn m1_blob_byte_range_206_and_416_ora_bao_stream() {
     let mut tracker = OracleTracker::new("T1-A2-04-HTTP-206", OracleId::OraBaoStream);
