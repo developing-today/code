@@ -363,7 +363,7 @@ function render(dt){
   for(const p of actors.reverse()){
     if((p.id===player.id&&tube.riding())||p.ride)continue
     if(Math.abs(p.x-x)>w/2+14)continue
-    tag(p,api.contacts.label(p,true),66,false)
+    tag(p,api.contacts.label(p,true),p.emote==='sit'?58:66,false)
     visibleActors.push(p)
   }
   // Give every visible speaker a turn before placing older bubbles.

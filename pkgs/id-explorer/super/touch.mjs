@@ -103,6 +103,7 @@ export function touchControls({joy,log,jump,act,enabled,settings,doc=document}){
       if(owners.get(el)===e.pointerId&&canPress())drag(e)
     }
     el.onpointerup=el.onlostpointercapture=el.onpointercancel=e=>{
+      if(e.type==='lostpointercapture'&&e.target&&e.target!==el)return
       if(owners.get(el)!==e.pointerId)return
       owners.delete(el)
       up(e,e.type==='pointerup'&&available())
@@ -136,7 +137,7 @@ export function touchControls({joy,log,jump,act,enabled,settings,doc=document}){
     if(ok&&inside(use,e))act()
   })
   for(const [button,invoke] of [[run,()=>{latch=!latch;update()}],[leap,jump],[use,act]]){
-    button.onclick=e=>{if(e.detail===0&&available())invoke()}
+    button.onclick=e=>{if(e.detail===0&&!e.pointerType&&available())invoke()}
   }
   configure(settings)
   doc.defaultView?.addEventListener('resize',release)

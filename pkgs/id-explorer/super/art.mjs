@@ -99,19 +99,20 @@ export function seatedActor(p,objects){
 // The cushion top ends at local y=3 and its front face extends to y=17.
 // Place the hips on it, knees over the edge and feet below the cushion.
 function foldedLegs(c,trim){
-  box(c,-10,-17,20,9,ink)
+  box(c,-11,-11,22,13,ink)
   for(const side of [-1,1]){
     c.save()
     c.scale(side,1)
-    box(c,2,-14,10,11,ink)
-    box(c,4,-12,6,8,slate)
-    box(c,5,-10,8,18,ink)
-    box(c,7,-5,4,10,slate)
-    box(c,6,-9,6,4,'#736886')
-    box(c,5,5,11,10,ink)
-    box(c,7,6,6,4,trim)
-    box(c,9,8,5,3,ivory)
-    box(c,6,12,9,1,slate)
+    // Foreshorten the thigh toward the viewer. The near edge catches light.
+    box(c,1,-9,14,12,ink)
+    box(c,5,-7,8,9,slate)
+    box(c,7,-4,10,13,ink)
+    box(c,9,-2,6,9,slate)
+    box(c,8,-3,7,4,'#998ba8')
+    box(c,9,6,11,8,ink)
+    box(c,11,7,6,4,trim)
+    box(c,14,8,4,3,ivory)
+    box(c,10,12,9,1,slate)
     c.restore()
   }
 }
@@ -158,7 +159,7 @@ export function art(api) {
     c.fill()
     c.scale(p.face===-1?-1:1,1)
     if(seat)foldedLegs(c,trim)
-    c.translate(0,seat||p.emote==='sleep'?-8:-Math.round(jump))
+    c.translate(0,seat?3:p.emote==='sleep'?-8:-Math.round(jump))
     if(fall) {c.translate(-19,-3);c.rotate(Math.PI*.46)}
     else if(!still)c.rotate((pose?.tiltRad??0)+buzz*.19*Math.sin(ms/250))
     if(!seat)for(const side of [-1,1]) {
@@ -189,11 +190,11 @@ export function art(api) {
       if(seat){
         // Sleeves relax by the sides and both hands rest on the lap.
         c.scale(side,1)
-        box(c,-2,-1,8,16,ink)
-        box(c,0,1,4,10,primary)
-        box(c,-6,10,11,9,ink)
-        box(c,-1,11,4,5,trim)
-        box(c,-4,13,4,4,ivory)
+        box(c,-2,-1,8,13,ink)
+        box(c,0,1,4,8,primary)
+        box(c,-7,7,12,8,ink)
+        box(c,-1,8,4,5,trim)
+        box(c,-5,9,4,4,ivory)
         c.restore()
         continue
       }

@@ -244,6 +244,10 @@ small {
   font-size: 12px;
   gap: 2px;
 }
+#commands button > *,
+#stick > * {
+  pointer-events: none;
+}
 #commands svg {
   width: calc(var(--key) * 0.33);
   height: calc(var(--key) * 0.33);

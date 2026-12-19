@@ -44,6 +44,15 @@ async function verify(browser,url){
   page.on('pageerror',e=>errors.push(e.message))
   await page.addInitScript(()=>{
     Object.defineProperty(navigator,'onLine',{value:false})
+    window.controlEvents=[]
+    for(const name of ['pointerdown','pointerup','pointercancel','lostpointercapture','click','resize','blur']){
+      addEventListener(name,e=>{
+        const button=document.getElementById('run')
+        const r=button?.getBoundingClientRect()
+        window.controlEvents.push([name,e.target.id||e.target.tagName,e.clientX,e.clientY,e.detail,e.pointerType,e.pointerId,e.button,r?.x,r?.y,button?.getAttribute('aria-pressed')])
+        if(window.controlEvents.length>15)window.controlEvents.shift()
+      },true)
+    }
     window.WebSocket=class { constructor(){throw Error('Phone test offline')} }
   })
   const send=(type,...touchPoints)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints})
@@ -152,6 +161,7 @@ async function verify(browser,url){
     console.log('PASS phone • 320, 390 and 740px, targets and hand swap, movement pad, toggle/hold/edge, simultaneous sprint jump and cancellation')
   }catch(error){
     console.error('Phone state',await page.evaluate(()=>({
+      events:window.controlEvents,status:document.getElementById('status').innerText,
       controls:document.getElementById('controls')?.dataset,
       motion:document.getElementById('world')?.dataset,
       title:document.getElementById('title')?.textContent,
