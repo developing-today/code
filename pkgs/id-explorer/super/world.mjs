@@ -606,16 +606,33 @@ export class SuperWorld {
       try{ws.close(4004,'place_rollback')}catch{}
     }
   }
-  async _verifyRegistered(place,actor){
-    if(!this.env?.SUPER_WORLD)return true
+  async _checkRegistered(place,actor){
+    if(!this.env?.SUPER_WORLD)return {ok:true,independent:false}
     try{
       const hub=this.env.SUPER_WORLD.get(this.env.SUPER_WORLD.idFromName('places-v1'))
       const res=await hub.fetch(new Request('https://super.internal/registered',{
         method:'POST',
         headers:{'X-Super-Place':place,'X-Super-Actor':actor,'X-Super-Check-Only':'1'},
       }))
-      return res.status===204
-    }catch{return false}
+      return {
+        ok:res.status===204,
+        independent:res.status===204&&res.headers.get('X-Super-Independent')==='1',
+      }
+    }catch{return {ok:false,independent:false}}
+  }
+  async _verifyRegistered(place,actor){
+    return (await this._checkRegistered(place,actor)).ok
+  }
+  async _tryClearStaleRollbackGuard(place,actor){
+    const guard=this._rollbackGuard()
+    if(!guard)return true
+    if(!this.env?.SUPER_WORLD)return false
+    const check=await this._checkRegistered(place,actor)
+    if(!check.independent)return false
+    this.ctx.storage.transactionSync(()=>{
+      this.sql.exec('DELETE FROM place_rollback_guard WHERE id=1 AND token=?',guard.token)
+    })
+    return !this._rollbackGuard()
   }
   async _importPlaceRoute(request){
     let parsed
@@ -634,14 +651,14 @@ export class SuperWorld {
       return new Response('Invalid policy',{status:400})
     const validToken=typeof body.transferToken==='string'&&TRANSFER_TOKEN_RE.test(body.transferToken)
     return this.ctx.storage.transactionSync(()=>{
+      const existing=loadPlace(this.sql,owner)
+      if(existing.rev>0||existing.status==='transferred')return new Response('Place already initialized',{status:409})
       const guard=this._rollbackGuard()
       if(guard){
         if(!validToken||body.transferToken===guard.token)
           return new Response('Place rollback in progress',{status:409})
         this.sql.exec('DELETE FROM place_rollback_guard WHERE id=1')
       }
-      const existing=loadPlace(this.sql,owner)
-      if(existing.rev>0||existing.status==='transferred')return new Response('Place already initialized',{status:409})
       const imported={
         owner,
         name:typeof policy.name==='string'&&policy.name.trim()?policy.name.trim().slice(0,40):'Side room',
@@ -938,7 +955,7 @@ export class SuperWorld {
     for(const [ws,entry] of group.moves){
       let cur
       try{cur=ws.deserializeAttachment()}catch{continue}
-      if(cur?.denied||ws.readyState!==1)continue
+      if(!cur?.player||cur.denied||ws.readyState!==1)continue
       live.push([ws,entry])
     }
     if(!live.length)return
@@ -969,7 +986,7 @@ export class SuperWorld {
     for(const [ws,{a}] of live) {
       let cur
       try{cur=ws.deserializeAttachment()}catch{continue}
-      if(cur?.denied||ws.readyState!==1)continue
+      if(!cur?.player||cur.denied||ws.readyState!==1)continue
       try {ws.serializeAttachment(a)}
       catch {try{ws.close(1011,'Session failed')}catch{}}
       if(ws.readyState===1)send(ws,{type:'ack',x:a.player.x,y:a.player.y,n:a.n})
@@ -1028,18 +1045,27 @@ export class SuperWorld {
     const rotation=m.op==='rotate'?await generate():
       m.op==='setPassword'?{passwordHash:hashPassword(m.password)}:
       {now}
-    if(this._rollbackGuard())return reply({error:'Room rollback in progress.'})
+    let clearedGuard=false
+    if(this._rollbackGuard()){
+      const okGuard=await this._tryClearStaleRollbackGuard(a.place,a.user)
+      const postGuard=ws.deserializeAttachment()
+      if(ws.readyState!==1||!postGuard?.player||postGuard.denied)return
+      if(expired(postGuard,Date.now()))return ws.close(4003,'Renew session')
+      if(!okGuard)return reply({error:'Room rollback in progress.'})
+      a=postGuard
+      clearedGuard=true
+    }
     const current0=loadPlace(this.sql,a.place)
     if(m.rev!==current0.rev)return reply({error:'Settings changed. Check the current settings.',place:visible(current0,a.user)})
     if(current0.status==='transferred')return reply({error:'Transferred rooms cannot be modified.',place:visible(current0,a.user)})
-    if(current0.rev===0&&a.place&&this.env?.SUPER_WORLD){
+    if(!clearedGuard&&current0.rev===0&&a.place&&this.env?.SUPER_WORLD){
       const ok=await this._verifyRegistered(a.place,a.user)
       const postReg=ws.deserializeAttachment()
       if(ws.readyState!==1||!postReg?.player||postReg.denied)return
       if(this._rollbackGuard())return reply({error:'Room rollback in progress.'})
       if(!ok){
         reply({error:'This room transfer was rolled back. Please reconnect.'})
-        ws.serializeAttachment({denied:true,tokens:0,at:Date.now()})
+        try{ws.serializeAttachment({denied:true,tokens:0,at:Date.now()})}catch{}
         try{ws.close(4004,'place_rollback')}catch{}
         return
       }
@@ -1080,23 +1106,34 @@ export class SuperWorld {
           hubCleared=hubRes.status===200&&hubBody?.status==='rolled_back'&&hubBody?.from===a.place&&hubBody?.to===m.nextOwner
         }catch{hubCleared=false}
       }
+      let finalizeFailed=false
       if(destRolledBack&&hubCleared&&transferToken){
-        try{
-          const dest=this.env.SUPER_WORLD.get(this.env.SUPER_WORLD.idFromName('place-v1:'+m.nextOwner))
-          await dest.fetch(new Request('https://super.internal/place/import/finalize_rollback',{
-            method:'POST',
-            headers:{
-              'X-Super-Place':m.nextOwner,
-              'X-Super-Actor':a.user,
-              'X-Super-Transfer-Token':transferToken,
-            },
-          }))
-        }catch{}
+        let finalized=false
+        const dest=this.env.SUPER_WORLD.get(this.env.SUPER_WORLD.idFromName('place-v1:'+m.nextOwner))
+        for(let attempt=0;attempt<2;attempt++){
+          try{
+            const finRes=await dest.fetch(new Request('https://super.internal/place/import/finalize_rollback',{
+              method:'POST',
+              headers:{
+                'X-Super-Place':m.nextOwner,
+                'X-Super-Actor':a.user,
+                'X-Super-Transfer-Token':transferToken,
+              },
+            }))
+            let finBody=null
+            try{finBody=await finRes.json()}catch{}
+            if(finRes.status===200&&finBody?.status==='finalized'&&finBody?.owner===m.nextOwner){
+              finalized=true
+              break
+            }
+          }catch{}
+        }
+        finalizeFailed=!finalized
       }
       rollbackError=!destCleared?'Transfer rollback blocked: target room changed.':
-        !hubCleared?'Transfer rollback incomplete: reconciliation needed.':
+        (!hubCleared||finalizeFailed)?'Transfer rollback incomplete: reconciliation needed.':
         null
-      return (!destAttempted||destCleared)&&hubCleared
+      return (!destAttempted||destCleared)&&hubCleared&&!finalizeFailed
     }
     // Perform cross-DO directory/migration and remote entitlement prefetches BEFORE
     // entering the synchronous revision-check -> commit -> evict critical section.
@@ -1124,7 +1161,8 @@ export class SuperWorld {
         dirRes=await hub.fetch(new Request('https://super.internal/'+m.op,{method:'POST',headers}))
       }catch{return reply({error:'Directory unavailable.',place:visible(current0,a.user)})}
       if(!dirRes.ok){
-        const msg=dirRes.status===409?'Target already owns a place.':
+        const errText=dirRes.status===409?await dirRes.text().catch(()=>''):''
+        const msg=dirRes.status===409?(errText==='Place transfer in progress.'?errText:'Target already owns a place.'):
           dirRes.status===404?'Place not found.':
           'Directory unavailable.'
         return reply({error:msg,place:visible(current0,a.user)})
@@ -1241,18 +1279,23 @@ export class SuperWorld {
       ws.serializeAttachment({denied:true,tokens:0,at:Date.now()})
       try{ws.close(4004,'place_transferred')}catch{}
       if(dirTransferred&&transferToken&&this.env?.SUPER_WORLD){
-        try{
-          const hub=this.env.SUPER_WORLD.get(this.env.SUPER_WORLD.idFromName('places-v1'))
-          await hub.fetch(new Request('https://super.internal/transfer/commit',{
-            method:'POST',
-            headers:{
-              'X-Super-Place':a.place,
-              'X-Super-Actor':a.user,
-              'X-Super-Target':m.nextOwner,
-              'X-Super-Transfer-Token':transferToken,
-            },
-          }))
-        }catch{}
+        const hub=this.env.SUPER_WORLD.get(this.env.SUPER_WORLD.idFromName('places-v1'))
+        for(let attempt=0;attempt<2;attempt++){
+          try{
+            const commitRes=await hub.fetch(new Request('https://super.internal/transfer/commit',{
+              method:'POST',
+              headers:{
+                'X-Super-Place':a.place,
+                'X-Super-Actor':a.user,
+                'X-Super-Target':m.nextOwner,
+                'X-Super-Transfer-Token':transferToken,
+              },
+            }))
+            let commitBody=null
+            try{commitBody=await commitRes.json()}catch{}
+            if(commitRes.status===200&&commitBody?.status==='committed'&&commitBody?.from===a.place&&commitBody?.to===m.nextOwner)break
+          }catch{}
+        }
       }
     }
   }
@@ -1262,7 +1305,8 @@ export class SuperWorld {
     try { m=JSON.parse(raw) } catch { return ws.close(1007,'json') }
     if(m?.type!=='pose')this.flushPoses()
     else if(this.commits?.moves.has(ws))this.commitPoses()
-    const a=ws.deserializeAttachment(),now=Date.now()
+    let a=ws.deserializeAttachment()
+    const now=Date.now()
     if(a.denied)return ws.close(4004,'Place unavailable')
     // The first attachment's at is the upgrade time. Never slide this lease
     // on heartbeat, including for sockets opened before this migration.
@@ -1293,14 +1337,24 @@ export class SuperWorld {
       if(a.place) {
         if(m.place!==a.place||m.expected!==a.user||id!==a.user||expired(a,Date.now()))
           return ws.close(4004,'Place unavailable')
+        let clearedGuard=false
         if(this._rollbackGuard()){
-          if(m.reasons===1)send(ws,{type:'denied',reason:'place_rollback'})
-          return ws.close(4004,'place_rollback')
+          const okGuard=await this._tryClearStaleRollbackGuard(a.place,a.user)
+          this.flushPoses()
+          const postGuard=ws.deserializeAttachment()
+          if(ws.readyState!==1||postGuard.player||postGuard.denied)return
+          if(expired(postGuard,Date.now()))return ws.close(4003,'Renew session')
+          if(!okGuard){
+            if(m.reasons===1)send(ws,{type:'denied',reason:'place_rollback'})
+            return ws.close(4004,'place_rollback')
+          }
+          a=postGuard
+          clearedGuard=true
         }
         // Load after hashing. A rotation while this hello yielded wins.
         let policy=loadPlace(this.sql,a.place)
         const hasRow=Boolean([...this.sql.exec('SELECT 1 FROM place_settings WHERE id=1')][0])
-        if(this.env?.SUPER_WORLD&&policy.rev===0&&!hasRow){
+        if(!clearedGuard&&this.env?.SUPER_WORLD&&policy.rev===0&&!hasRow){
           const ok=await this._verifyRegistered(a.place,a.user)
           this.flushPoses()
           const postReg=ws.deserializeAttachment()
@@ -1310,7 +1364,7 @@ export class SuperWorld {
             return ws.close(4004,'place_rollback')
           }
           if(!ok){
-            ws.serializeAttachment({denied:true,tokens:0,at:Date.now()})
+            try{ws.serializeAttachment({denied:true,tokens:0,at:Date.now()})}catch{}
             if(m.reasons===1)send(ws,{type:'denied',reason:'place_rollback'})
             return ws.close(4004,'place_rollback')
           }

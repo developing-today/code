@@ -72,7 +72,8 @@ export function directory(sql,request,opts={}){
 
   if(path==='/registered'||path==='/lookup'){
     if(actor!==owner&&!checkLookupRate(sql,actor,now,lookupLimit))return new Response('Rate limited',{status:429})
-    const [existing]=sql.exec('SELECT owner,status,rev,created_at,updated_at,deleted_at,name FROM places WHERE owner=?',owner)
+    const [existing]=sql.exec('SELECT owner,status,rev,created_at,updated_at,deleted_at,name,transfer_token FROM places WHERE owner=?',owner)
+    if(existing?.transfer_token!=null)return new Response('Place transfer in progress.',{status:409})
     if(existing?.status==='transferred')return DENIED_RESPONSE()
     if(actor===owner){
       if(!existing){
@@ -85,6 +86,8 @@ export function directory(sql,request,opts={}){
         const [row]=sql.exec('SELECT owner,status,rev,created_at,updated_at,deleted_at,name FROM places WHERE owner=?',owner)
         return Response.json({place:row})
       }
+      if(request.headers.get('X-Super-Check-Only')==='1'&&existing?.status==='active'&&existing.rev===0&&existing.transfer_token===null)
+        return new Response(null,{status:204,headers:{'X-Super-Independent':'1'}})
       return new Response(null,{status:204})
     }
     if(!existing||existing.status==='deleted')return DENIED_RESPONSE()
@@ -94,24 +97,28 @@ export function directory(sql,request,opts={}){
 
   if(path==='/delete'){
     if(actor!==owner)return DENIED_RESPONSE()
-    const [existing]=sql.exec('SELECT owner,status FROM places WHERE owner=?',owner)
+    const [existing]=sql.exec('SELECT owner,status,transfer_token FROM places WHERE owner=?',owner)
     if(!existing)return new Response('Place not found',{status:404})
+    if(existing.transfer_token!=null)return new Response('Place transfer in progress.',{status:409})
     if(existing.status==='transferred')return DENIED_RESPONSE()
     sql.exec("UPDATE places SET status='deleted',deleted_at=?,updated_at=?,rev=rev+1 WHERE owner=?",now,now,owner)
     return Response.json({status:'deleted',owner,deletedAt:now})
   }
   if(path==='/deactivate'){
     if(actor!==owner)return DENIED_RESPONSE()
-    const [existing]=sql.exec('SELECT owner,status FROM places WHERE owner=?',owner)
+    const [existing]=sql.exec('SELECT owner,status,transfer_token FROM places WHERE owner=?',owner)
     if(!existing)return new Response('Place not found',{status:404})
+    if(existing.transfer_token!=null)return new Response('Place transfer in progress.',{status:409})
     if(existing.status==='transferred'||existing.status==='deleted')return DENIED_RESPONSE()
     sql.exec("UPDATE places SET status='inactive',updated_at=?,rev=rev+1 WHERE owner=?",now,owner)
     return Response.json({status:'inactive',owner})
   }
   if(path==='/restore'){
     if(actor!==owner)return DENIED_RESPONSE()
-    const [existing]=sql.exec('SELECT owner,status FROM places WHERE owner=?',owner)
-    if(!existing||(existing.status!=='deleted'&&existing.status!=='inactive'))return DENIED_RESPONSE()
+    const [existing]=sql.exec('SELECT owner,status,transfer_token FROM places WHERE owner=?',owner)
+    if(!existing)return DENIED_RESPONSE()
+    if(existing.transfer_token!=null)return new Response('Place transfer in progress.',{status:409})
+    if(existing.status!=='deleted'&&existing.status!=='inactive')return DENIED_RESPONSE()
     sql.exec("UPDATE places SET status='active',deleted_at=NULL,updated_at=?,rev=rev+1 WHERE owner=?",now,owner)
     return Response.json({status:'active',owner})
   }
@@ -122,8 +129,10 @@ export function directory(sql,request,opts={}){
     const token=request.headers.get('X-Super-Transfer-Token')
     if(token!==null&&!validTransferToken(token))return new Response('Invalid transfer token',{status:400})
     const [existing]=sql.exec('SELECT * FROM places WHERE owner=?',owner)
+    if(existing?.transfer_token!=null)return new Response('Place transfer in progress.',{status:409})
     if(!existing||existing.status!=='active')return DENIED_RESPONSE()
-    const [conflict]=sql.exec('SELECT 1 FROM places WHERE owner=?',target)
+    const [conflict]=sql.exec('SELECT transfer_token FROM places WHERE owner=?',target)
+    if(conflict?.transfer_token!=null)return new Response('Place transfer in progress.',{status:409})
     if(conflict)return new Response('Target already owns a place',{status:409})
     // Tombstone oldOwner so reconnect never resurrects the transferred room.
     sql.exec("UPDATE places SET status='transferred',transferred_to=?,transfer_token=?,updated_at=?,rev=rev+1 WHERE owner=?",target,token,now,owner)
