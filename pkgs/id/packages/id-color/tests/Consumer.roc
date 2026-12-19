@@ -14,7 +14,9 @@ expect {
     black_on_white = Contrast.evaluate(grey(0), grey(255))
     white_on_black = Contrast.evaluate(grey(255), grey(0))
     same = Contrast.evaluate(grey(128), grey(128))
-    black_on_white == white_on_black and black_on_white.ratio_hundredths == 2100
+    black_on_white.ratio_hundredths == 2100 and white_on_black.ratio_hundredths == 2100
+        and white_on_black.aa_normal and white_on_black.aa_large
+        and white_on_black.aaa_normal and white_on_black.aaa_large
         and black_on_white.aa_normal and black_on_white.aa_large
         and black_on_white.aaa_normal and black_on_white.aaa_large
         and same.ratio_hundredths == 100 and !same.aa_large
