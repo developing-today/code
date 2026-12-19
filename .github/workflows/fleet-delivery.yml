@@ -345,13 +345,11 @@ jobs:
           FLEET_BIN="fleet-in/fleet-bootstrap/fleet-x86_64-linux-musl"
           chmod +x "$FLEET_BIN"
 
-          # Fetch deploy records if the Fleet release verb supports it; missing ledger starts empty.
-          RECORDS_ARGS=()
-          if "$FLEET_BIN" release records --format deploy-records/v1 >deploy-records.json 2>/dev/null; then
-            RECORDS_ARGS=(--records "deploy-records.json")
-          else
+          # Fetch deploy records via M2 (`fleet release records --format json` emits deploy-records/v1).
+          # Missing ledger or older bootstrap binary falls back to an empty deploy-records/v1 document.
+          RECORDS_ARGS=(--records "deploy-records.json")
+          if ! "$FLEET_BIN" release records --format json --repo-dir "." >deploy-records.json 2>/dev/null; then
             echo '{"schema":"deploy-records/v1","units":{}}' >deploy-records.json
-            RECORDS_ARGS=(--records "deploy-records.json")
           fi
 
           PLAN_ARGS=(
@@ -441,7 +439,12 @@ jobs:
         env:
           UNIT: ${{ matrix.unit }}
           BATCH_SHA: ${{ needs.gate.outputs.batch_sha }}
+          BATCH_ID: ${{ needs.gate.outputs.batch_id }}
+          ENV_NAME: ${{ needs.gate.outputs.environment }}
+          FLEET_VERSION: ${{ needs.bootstrap-fleet.outputs.fleet_version }}
+          ACTOR: ${{ github.actor }}
           RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
@@ -449,67 +452,242 @@ jobs:
           FLEET_BIN="fleet-in/fleet-bootstrap/fleet-x86_64-linux-musl"
           chmod +x "$FLEET_BIN"
 
+          unit_meta="$(jq -c --arg u "$UNIT" '.units[] | select(.id == $u)' plan-in/plan.json)"
+          if [[ -z "$unit_meta" || "$unit_meta" == "null" ]]; then
+            echo "::error::unit ${UNIT} not found in plan-in/plan.json"
+            exit 3
+          fi
+          input_hash="$(printf '%s' "$unit_meta" | jq -r '.input_hash // ""')"
+          build_tool="$(printf '%s' "$unit_meta" | jq -r '.build.tool // ""')"
+          build_target="$(printf '%s' "$unit_meta" | jq -r '.build.target // ""')"
+          build_remote_only="$(printf '%s' "$unit_meta" | jq -r '.build.remote_only // true')"
+          test_suite="$(printf '%s' "$unit_meta" | jq -r '.test.suite // ""')"
+          test_registry="$(printf '%s' "$unit_meta" | jq -r '.test.registry // ""')"
+          artifact_type="$(printf '%s' "$unit_meta" | jq -r '.artifact.type // "binary"')"
+          artifact_name="$(printf '%s' "$unit_meta" | jq -r --arg u "$UNIT" '.artifact.name // $u')"
+          dest_class="$(printf '%s' "$unit_meta" | jq -r '.destination.class // "none"')"
+          dest_env="$(printf '%s' "$unit_meta" | jq -r --arg e "$ENV_NAME" '.destination.environment // $e')"
+          dest_channel="$(printf '%s' "$unit_meta" | jq -r '.destination.channel // ""')"
+
           t_build_0="$(date +%s)"
-          # Build once via Fleet using the exact immutable batch SHA.
-          "$FLEET_BIN" build --unit "$UNIT" --commit >"out/${UNIT}/build.out"
+          # Always run Fleet derived version stamp / dirty-tree check (R-PRE-5).
+          derived_version=""
+          build_mode="stamp-only"
+          build_conclusion="skipped"
+          built_file=""
+          set +e
+          "$FLEET_BIN" build --unit "$UNIT" --commit --format json >"out/${UNIT}/build-version.json" 2>"out/${UNIT}/build-version.err"
+          stamp_rc=$?
+          set -e
+          if [[ "$stamp_rc" -ne 0 ]]; then
+            cat "out/${UNIT}/build-version.err" >&2
+            build_mode="version-stamp-failed"
+            build_conclusion="failure"
+          else
+            derived_version="$(jq -r '.version // ""' "out/${UNIT}/build-version.json" 2>/dev/null || true)"
+            # Execute the unit's declared build tool/target from plan.json when available on this runner.
+            if [[ -n "$build_tool" && -n "$build_target" ]]; then
+              case "$build_tool" in
+                nix)
+                  if command -v nix >/dev/null 2>&1; then
+                    build_mode="nix-build"
+                    if nix build "$build_target" --out-link "out/${UNIT}/nix-result" >"out/${UNIT}/build.log" 2>&1; then
+                      build_conclusion="success"
+                      if [[ -f "out/${UNIT}/nix-result" ]]; then
+                        built_file="out/${UNIT}/${artifact_name}"
+                        cp "out/${UNIT}/nix-result" "$built_file"
+                      elif [[ -f "out/${UNIT}/nix-result/bin/${artifact_name}" ]]; then
+                        built_file="out/${UNIT}/${artifact_name}"
+                        cp "out/${UNIT}/nix-result/bin/${artifact_name}" "$built_file"
+                      fi
+                    else
+                      build_conclusion="failure"
+                    fi
+                  else
+                    build_mode="tool-unavailable:nix"
+                    echo "::warning::unit ${UNIT} declares build.tool=nix target=${build_target} (remote_only=${build_remote_only}), but nix is not installed on this runner; marking build check skipped (fail-closed for promote)"
+                  fi
+                  ;;
+                go)
+                  if command -v go >/dev/null 2>&1; then
+                    build_mode="go-build"
+                    if go build -o "out/${UNIT}/${artifact_name}" "$build_target" >"out/${UNIT}/build.log" 2>&1; then
+                      build_conclusion="success"
+                      built_file="out/${UNIT}/${artifact_name}"
+                    else
+                      build_conclusion="failure"
+                    fi
+                  else
+                    build_mode="tool-unavailable:go"
+                    echo "::warning::unit ${UNIT} declares build.tool=go target=${build_target}, but go is not installed on this runner; marking build check skipped (fail-closed for promote)"
+                  fi
+                  ;;
+                *)
+                  build_mode="declared-tool:${build_tool}"
+                  echo "::warning::unit ${UNIT} declares build.tool=${build_tool} target=${build_target} (remote_only=${build_remote_only}); no runner builder wired in build-test yet, marking build check skipped (fail-closed for promote)"
+                  ;;
+              esac
+            else
+              build_mode="no-target:${build_tool:-none}"
+              echo "::warning::unit ${UNIT} has no build.target in plan.json (tool=${build_tool:-none}, remote_only=${build_remote_only}); marking build check skipped (fail-closed for promote)"
+            fi
+          fi
           t_build_1="$(date +%s)"
           build_s=$((t_build_1 - t_build_0))
 
-          # Package unit artifact manifest + build output (reused verbatim in promote).
-          artifact_file="out/${UNIT}/${UNIT}-${BATCH_SHA:0:12}.artifact"
-          cp "out/${UNIT}/build.out" "$artifact_file"
+          # Capture SHA-256 of the actual produced artifact when built; otherwise write a manifest artifact.
+          if [[ -n "$built_file" && -f "$built_file" ]]; then
+            artifact_file="$built_file"
+          else
+            artifact_file="out/${UNIT}/${UNIT}-${BATCH_SHA:0:12}.artifact"
+            UNIT="$UNIT" BATCH_SHA="$BATCH_SHA" INPUT_HASH="$input_hash" \
+              DERIVED_VERSION="$derived_version" BUILD_TOOL="$build_tool" \
+              BUILD_TARGET="$build_target" BUILD_MODE="$build_mode" \
+              BUILD_CONC="$build_conclusion" \
+              python3 - <<'PY' >"$artifact_file"
+          import json, os
+          print(json.dumps({
+              "schema": "fleet-unit-build-manifest/v1",
+              "unit": os.environ["UNIT"],
+              "sha": os.environ["BATCH_SHA"],
+              "input_hash": os.environ["INPUT_HASH"] or None,
+              "derived_version": os.environ["DERIVED_VERSION"] or None,
+              "build_tool": os.environ["BUILD_TOOL"] or None,
+              "build_target": os.environ["BUILD_TARGET"] or None,
+              "build_mode": os.environ["BUILD_MODE"],
+              "build_conclusion": os.environ["BUILD_CONC"],
+          }, indent=2, sort_keys=True))
+          PY
+          fi
           digest_hex="$(sha256sum "$artifact_file" | awk '{print $1}')"
           digest="sha256:${digest_hex}"
           printf '%s  %s\n' "$digest_hex" "$(basename "$artifact_file")" >"${artifact_file}.sha256"
 
           t_test_0="$(date +%s)"
-          input_hash="$(jq -r --arg u "$UNIT" '.units[] | select(.id == $u) | .input_hash // ""' plan-in/plan.json)"
+          test_mode="registry-check"
           test_conclusion="success"
-          if ! "$FLEET_BIN" deploy registry check --registry deploy/units.json >/dev/null 2>&1; then
+          if ! "$FLEET_BIN" deploy registry check --registry deploy/units.json >"out/${UNIT}/registry-check.out" 2>&1; then
             test_conclusion="failure"
+          elif [[ -n "$test_suite" && -n "$test_registry" && -f "$test_registry" ]]; then
+            suite_cmd="$(jq -r --arg s "$test_suite" '(.suites[]? | select(.id == $s or .name == $s) | .invocation) // ""' "$test_registry" 2>/dev/null || true)"
+            if [[ -z "$suite_cmd" ]]; then
+              test_mode="suite-missing:${test_suite}"
+              test_conclusion="skipped"
+              echo "::warning::unit ${UNIT} references test suite ${test_suite} in ${test_registry}, but no invocation was found"
+            else
+              suite_bin="$(printf '%s' "$suite_cmd" | awk '{print $1}')"
+              if command -v "$suite_bin" >/dev/null 2>&1; then
+                test_mode="suite:${test_suite}"
+                if ! bash -euo pipefail -c "$suite_cmd" >"out/${UNIT}/test.log" 2>&1; then
+                  test_conclusion="failure"
+                fi
+              else
+                test_mode="tool-unavailable:${suite_bin}"
+                test_conclusion="skipped"
+                echo "::warning::unit ${UNIT} test suite ${test_suite} requires ${suite_bin}, which is not installed on this runner; marking test check skipped (fail-closed for promote)"
+              fi
+            fi
           fi
           t_test_1="$(date +%s)"
           test_s=$((t_test_1 - t_test_0))
-          status="pass"
-          if [[ "$test_conclusion" != "success" ]]; then
-            status="fail"
-          fi
 
-          UNIT="$UNIT" BATCH_SHA="$BATCH_SHA" INPUT_HASH="$input_hash" \
-            DIGEST="$digest" ARTIFACT_FILE="$artifact_file" STATUS="$status" \
-            TEST_CONC="$test_conclusion" BUILD_S="$build_s" TEST_S="$test_s" \
-            RUN_URL="$RUN_URL" \
+          if [[ "$build_conclusion" == "failure" || "$test_conclusion" == "failure" ]]; then
+            status="fail"
+            ev_outcome="failure"
+          elif [[ "$build_conclusion" == "success" && "$test_conclusion" == "success" ]]; then
+            status="pass"
+            ev_outcome="success"
+          else
+            status="skipped"
+            ev_outcome="skipped"
+          fi
+          now_iso="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+
+          UNIT="$UNIT" BATCH_SHA="$BATCH_SHA" BATCH_ID="$BATCH_ID" \
+            INPUT_HASH="$input_hash" DIGEST="$digest" ARTIFACT_FILE="$artifact_file" \
+            ARTIFACT_TYPE="$artifact_type" DERIVED_VERSION="$derived_version" \
+            STATUS="$status" EV_OUTCOME="$ev_outcome" \
+            BUILD_CONC="$build_conclusion" TEST_CONC="$test_conclusion" \
+            BUILD_MODE="$build_mode" TEST_MODE="$test_mode" \
+            BUILD_S="$build_s" TEST_S="$test_s" \
+            DEST_CLASS="$dest_class" DEST_ENV="$dest_env" DEST_CHANNEL="$dest_channel" \
+            ACTOR="$ACTOR" FLEET_VERSION="$FLEET_VERSION" NOW_ISO="$now_iso" \
+            RUN_ID="$RUN_ID" RUN_ATTEMPT="$RUN_ATTEMPT" RUN_URL="$RUN_URL" \
             python3 - <<'PY' >"out/${UNIT}/${UNIT}.json"
           import json, os
+
+          run_id_raw = os.environ["RUN_ID"]
+          run_id = int(run_id_raw) if run_id_raw.isdigit() else 0
+          run_attempt_raw = os.environ["RUN_ATTEMPT"]
+          run_attempt = int(run_attempt_raw) if run_attempt_raw.isdigit() else 1
+          input_hash = os.environ["INPUT_HASH"].strip()
+          if input_hash and not input_hash.startswith("sha256:"):
+              input_hash = f"sha256:{input_hash}"
+
           rec = {
+              "schema": "fleet-release-evidence/v1",
               "unit": os.environ["UNIT"],
               "sha": os.environ["BATCH_SHA"],
-              "input_hash": os.environ["INPUT_HASH"],
-              "artifact_file": os.environ["ARTIFACT_FILE"],
+              "batch": os.environ["BATCH_ID"] or None,
+              "input_hash": input_hash or None,
               "artifact_digest": os.environ["DIGEST"],
+              "artifact_kind": os.environ["ARTIFACT_TYPE"] or "binary",
+              "version": os.environ["DERIVED_VERSION"] or None,
+              "reported_version": None,
+              "tag": None,
+              "artifact_file": os.environ["ARTIFACT_FILE"],
               "status": os.environ["STATUS"],
+              "build_mode": os.environ["BUILD_MODE"],
+              "test_mode": os.environ["TEST_MODE"],
               "build_s": int(os.environ["BUILD_S"]),
               "test_s": int(os.environ["TEST_S"]),
               "checks": [
                   {
                       "name": f"build: {os.environ['UNIT']}",
+                      "kind": "build",
+                      "run_id": run_id,
                       "run_url": os.environ["RUN_URL"],
-                      "conclusion": "success",
+                      "conclusion": os.environ["BUILD_CONC"],
                       "head_sha": os.environ["BATCH_SHA"],
+                      "required": True,
                   },
                   {
                       "name": f"test: {os.environ['UNIT']}",
+                      "kind": "test",
+                      "run_id": run_id,
                       "run_url": os.environ["RUN_URL"],
                       "conclusion": os.environ["TEST_CONC"],
                       "head_sha": os.environ["BATCH_SHA"],
+                      "required": True,
                   },
               ],
+              "outcome": os.environ["EV_OUTCOME"],
+              "destination": {
+                  "class": os.environ["DEST_CLASS"] or "none",
+                  "env": os.environ["DEST_ENV"] or None,
+                  "channel": os.environ["DEST_CHANNEL"] or None,
+              },
+              "live_verify": None,
+              "timings": {
+                  "queue_s": 0,
+                  "build_s": int(os.environ["BUILD_S"]),
+                  "test_s": int(os.environ["TEST_S"]),
+                  "deploy_s": 0,
+              },
+              "actor": os.environ["ACTOR"],
+              "tool": f"fleet:{os.environ['FLEET_VERSION']}",
+              "at": os.environ["NOW_ISO"],
+              "run": {
+                  "id": run_id,
+                  "attempt": run_attempt,
+                  "url": os.environ["RUN_URL"],
+              },
           }
           print(json.dumps(rec, indent=2, sort_keys=True))
           PY
 
-          if [[ "$status" != "pass" ]]; then
-            echo "::error::unit ${UNIT} failed verification checks"
+          if [[ "$status" == "fail" ]]; then
+            echo "::error::unit ${UNIT} failed build/test checks (build=${build_conclusion}, test=${test_conclusion})"
             exit 1
           fi
       - name: Upload built unit artifact and evidence
@@ -601,6 +779,10 @@ jobs:
           test_s="$(jq -r '.test_s // 0' "$ev_file")"
           last_sha="$(jq -r --arg u "$UNIT" '.units[$u].last_released.sha // ""' plan-in/deploy-records.json)"
           kind="$(jq -r --arg u "$UNIT" '.units[] | select(.id == $u) | .kind // "binary"' plan-in/plan.json)"
+          dest_class="$(jq -r --arg u "$UNIT" '.units[] | select(.id == $u) | .destination.class // ""' plan-in/plan.json)"
+          dest_channel="$(jq -r --arg u "$UNIT" '.units[] | select(.id == $u) | .destination.channel // ""' plan-in/plan.json)"
+          artifact_type="$(jq -r --arg u "$UNIT" '.units[] | select(.id == $u) | .artifact.type // ""' plan-in/plan.json)"
+          verify_kind="$(jq -r --arg u "$UNIT" '.units[] | select(.id == $u) | .verify.kind // ""' plan-in/plan.json)"
           verify_url="$(jq -r --arg u "$UNIT" '.units[] | select(.id == $u) | .verify.url // ""' plan-in/plan.json)"
           verify_expect="$(jq -r --arg u "$UNIT" '.units[] | select(.id == $u) | .verify.expect // ""' plan-in/plan.json)"
 
@@ -633,6 +815,18 @@ jobs:
             --out-json "results/${UNIT}.json"
             --step-summary "$GITHUB_STEP_SUMMARY"
           )
+          if [[ -n "$dest_class" ]]; then
+            args+=(--dest-class "$dest_class")
+          fi
+          if [[ -n "$dest_channel" ]]; then
+            args+=(--channel "$dest_channel")
+          fi
+          if [[ -n "$artifact_type" ]]; then
+            args+=(--artifact-type "$artifact_type")
+          fi
+          if [[ -n "$verify_kind" ]]; then
+            args+=(--verify-kind "$verify_kind")
+          fi
           if [[ -n "$last_sha" ]]; then
             args+=(--last-deployed-sha "$last_sha")
           fi
@@ -698,7 +892,7 @@ jobs:
         run: |
           set -euo pipefail
           printf '%s\n' "$NEEDS_JSON" >evidence-out/needs.json
-          sla_s=$((WINDOW_MIN * 60))
+          sla_s=$(( ${WINDOW_MIN:-15} * 60 ))
           args=(
             --run-id "$RUN_ID"
             --run-attempt "$RUN_ATTEMPT"

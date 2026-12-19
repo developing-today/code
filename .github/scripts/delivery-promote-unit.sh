@@ -59,6 +59,10 @@ FLEET_VERSION="unknown"
 FLEET_SHA256=""
 REPO="developing-today/code"
 KIND="binary"
+DEST_CLASS=""
+CHANNEL=""
+ARTIFACT_TYPE=""
+VERIFY_KIND=""
 BATCH_ID=""
 RUN_ID=""
 RUN_ATTEMPT="1"
@@ -137,6 +141,10 @@ while [[ $# -gt 0 ]]; do
   --fleet-sha256) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; FLEET_SHA256="$2"; shift 2 ;;
   --repo) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; REPO="$2"; shift 2 ;;
   --kind) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; KIND="$2"; shift 2 ;;
+  --dest-class) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; DEST_CLASS="$2"; shift 2 ;;
+  --channel) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; CHANNEL="$2"; shift 2 ;;
+  --artifact-type) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; ARTIFACT_TYPE="$2"; shift 2 ;;
+  --verify-kind) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; VERIFY_KIND="$2"; shift 2 ;;
   --batch-id) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; BATCH_ID="$2"; shift 2 ;;
   --run-id) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; RUN_ID="$2"; shift 2 ;;
   --run-attempt) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; RUN_ATTEMPT="$2"; shift 2 ;;
@@ -236,7 +244,8 @@ write_result() {
   local doc
   doc="$(
     UNIT="$UNIT" SHA="$SHA" INPUT_HASH="$INPUT_HASH" ARTIFACT_DIGEST="$ARTIFACT_DIGEST" \
-      KIND="$KIND" RELEASE_TAG="$RELEASE_TAG" REPO_TAG="$REPO_TAG" \
+      KIND="$KIND" DEST_CLASS="$DEST_CLASS" CHANNEL="$CHANNEL" ARTIFACT_TYPE="$ARTIFACT_TYPE" \
+      RELEASE_TAG="$RELEASE_TAG" REPO_TAG="$REPO_TAG" \
       CHECKS_JSON="$CHECKS_JSON" OUTCOME="$outcome" ENVIRONMENT="$ENVIRONMENT" \
       RELEASE_URL="$RELEASE_URL" LEDGER_REF="$LEDGER_REF" LIVE_VERIFY_JSON="$LIVE_VERIFY_JSON" \
       BUILD_S="$BUILD_S" TEST_S="$TEST_S" DEPLOY_S="$DEPLOY_S" VERIFY_S="$VERIFY_S" \
@@ -253,23 +262,40 @@ def load_or(raw, default):
     except Exception:
         return default
 
+run_id_raw = os.environ["RUN_ID"].strip()
+run_obj = (
+    {
+        "id": int(run_id_raw),
+        "attempt": int(os.environ["RUN_ATTEMPT"] or "1"),
+        "url": os.environ["RUN_URL"] or None,
+    }
+    if run_id_raw.isdigit()
+    else None
+)
+dest_class = os.environ["DEST_CLASS"] or os.environ["KIND"]
+artifact_kind = os.environ["ARTIFACT_TYPE"] or os.environ["KIND"]
+input_hash = os.environ["INPUT_HASH"].strip()
+if input_hash and not input_hash.startswith("sha256:"):
+    input_hash = f"sha256:{input_hash}"
+
 rec = {
     "schema": "fleet-release-evidence/v1",
     "unit": os.environ["UNIT"],
     "sha": os.environ["SHA"],
-    "input_hash": os.environ["INPUT_HASH"],
+    "input_hash": input_hash or None,
     "artifact_digest": os.environ["ARTIFACT_DIGEST"],
-    "artifact_kind": os.environ["KIND"],
-    "version": os.environ["RELEASE_TAG"],
-    "tag": os.environ["RELEASE_TAG"],
+    "artifact_kind": artifact_kind,
+    "version": os.environ["RELEASE_TAG"] or None,
+    "tag": os.environ["RELEASE_TAG"] or None,
     "repo_tag": os.environ["REPO_TAG"],
     "checks": load_or(os.environ["CHECKS_JSON"], []),
     "outcome": os.environ["OUTCOME"],
     "noop": os.environ["NOOP"] == "true",
     "idempotency_key": os.environ["IDEMPOTENCY_KEY"],
     "destination": {
-        "class": os.environ["KIND"],
-        "environment": os.environ["ENVIRONMENT"],
+        "class": dest_class,
+        "env": os.environ["ENVIRONMENT"],
+        "channel": os.environ["CHANNEL"] or None,
         "ref": os.environ["RELEASE_URL"],
     },
     "evidence_ledger_ref": os.environ["LEDGER_REF"],
@@ -284,12 +310,8 @@ rec = {
     "actor": os.environ["ACTOR"],
     "tool": f"fleet:{os.environ['FLEET_VERSION']}" + (f" ({os.environ['FLEET_SHA256'][:12]})" if os.environ["FLEET_SHA256"] else ""),
     "at": os.environ["NOW_ISO"],
-    "batch": os.environ["BATCH_ID"],
-    "run": {
-        "id": os.environ["RUN_ID"],
-        "attempt": int(os.environ["RUN_ATTEMPT"] or "1"),
-        "url": os.environ["RUN_URL"],
-    },
+    "batch": os.environ["BATCH_ID"] or None,
+    "run": run_obj,
     "refusal_reason": os.environ["REFUSAL_REASON"],
     "fix_forward": os.environ["FIX_FORWARD_NOTE"],
 }
@@ -417,18 +439,32 @@ if ev_digest and not ev_digest.startswith("sha256:"):
 if ev_digest != want_digest:
     print(f"evidence artifact_digest mismatch: got {ev_digest!r}, expected {want_digest!r}")
     sys.exit(3)
-if ev.get("status") != "pass":
-    print(f"evidence status is not pass (got {ev.get('status')!r})")
+ev_status = ev.get("status")
+ev_outcome = ev.get("outcome")
+if ev_status is not None:
+    if ev_status != "pass":
+        print(f"evidence status is not pass (got {ev_status!r})")
+        sys.exit(3)
+elif ev.get("schema") == "fleet-release-evidence/v1":
+    if ev_outcome != "success":
+        print(f"evidence outcome is not success (got {ev_outcome!r})")
+        sys.exit(3)
+else:
+    print(f"evidence status is not pass (got {ev_status!r})")
     sys.exit(3)
 checks = ev.get("checks")
 if not isinstance(checks, list) or not checks:
     print("evidence checks[] missing or empty")
     sys.exit(3)
 for c in checks:
-    if not isinstance(c, dict) or c.get("conclusion") != "success":
+    if not isinstance(c, dict):
+        print(f"evidence check is invalid: {c!r}")
+        sys.exit(3)
+    if c.get("required", True) and c.get("conclusion") != "success":
         print(f"evidence check did not succeed: {c!r}")
         sys.exit(3)
-print(json.dumps({"input_hash": str(ev.get("input_hash", "")), "checks": checks}))
+input_hash = ev.get("input_hash")
+print(json.dumps({"input_hash": str(input_hash) if input_hash else "", "checks": checks}))
 PY
 )" || write_result "refused" "evidence-guard: $ev_check" 3
 
@@ -510,20 +546,152 @@ update_gh_deployment_status() {
 
 create_gh_deployment
 
+# Helper: best-effort ledger attempt recording on failed promotion/verification.
+record_failed_attempt() {
+  local reason="$1"
+  if [[ $DRY_RUN -eq 1 ]]; then return 0; fi
+  local attempt_args=(
+    release attempt
+    --unit "$UNIT"
+    --sha "$SHA"
+    --outcome failed
+    --repo-dir "$REPO_DIR"
+    --repo "$REPO"
+    --format json
+    --reason "$reason"
+  )
+  if [[ -n $BATCH_ID ]]; then
+    attempt_args+=(--batch "$BATCH_ID")
+  fi
+  "$FLEET_BIN" "${attempt_args[@]}" >/dev/null 2>&1 || true
+}
+
+# Build a normalized fleet-release-evidence/v1 envelope matching M2's attest.rs.
+# Never fabricates live_verify.ok=true: only release-asset / none skip pre-tag
+# live_verify in M2; units requiring live verification pass through ev.live_verify.
+RELEASE_EVIDENCE="$(mktemp)"
+trap 'rm -f "$RELEASE_EVIDENCE"' EXIT
+UNIT="$UNIT" SHA="$SHA" INPUT_HASH="$INPUT_HASH" ARTIFACT_DIGEST="$ARTIFACT_DIGEST" \
+  EVIDENCE="$EVIDENCE" KIND="$KIND" DEST_CLASS="$DEST_CLASS" CHANNEL="$CHANNEL" \
+  ARTIFACT_TYPE="$ARTIFACT_TYPE" VERIFY_KIND="$VERIFY_KIND" VERIFY_URL="$VERIFY_URL" \
+  VERIFY_CMD="$VERIFY_CMD" ENVIRONMENT="$ENVIRONMENT" ACTOR="$ACTOR" \
+  FLEET_VERSION="$FLEET_VERSION" NOW_ISO="$NOW_ISO" BATCH_ID="$BATCH_ID" \
+  RUN_ID="$RUN_ID" RUN_ATTEMPT="$RUN_ATTEMPT" RUN_URL="$RUN_URL" \
+  BUILD_S="$BUILD_S" TEST_S="$TEST_S" \
+  python3 - <<'PY' >"$RELEASE_EVIDENCE"
+import json, os
+from pathlib import Path
+
+src = json.loads(Path(os.environ["EVIDENCE"]).read_text(encoding="utf-8"))
+dest_class = os.environ["DEST_CLASS"] or (
+    (src.get("destination") or {}).get("class") if isinstance(src.get("destination"), dict) else ""
+) or os.environ["KIND"]
+artifact_type = os.environ["ARTIFACT_TYPE"] or str(src.get("artifact_kind") or os.environ["KIND"])
+verify_kind = os.environ["VERIFY_KIND"]
+# M2 attest.rs skips pre-tag live_verify ONLY for destination.class in {"release-asset", "none"}.
+if dest_class == "github-release" and artifact_type == "release-asset":
+    ev_dest_class = "release-asset"
+elif verify_kind == "none" and not os.environ["VERIFY_URL"] and not os.environ["VERIFY_CMD"]:
+    ev_dest_class = "none"
+else:
+    ev_dest_class = dest_class
+
+run_id_raw = os.environ["RUN_ID"].strip()
+run_obj = src.get("run") if isinstance(src.get("run"), dict) and isinstance(src["run"].get("id"), int) else (
+    {
+        "id": int(run_id_raw),
+        "attempt": int(os.environ["RUN_ATTEMPT"] or "1"),
+        "url": os.environ["RUN_URL"] or None,
+    }
+    if run_id_raw.isdigit()
+    else None
+)
+
+input_hash = os.environ["INPUT_HASH"].strip()
+if input_hash and not input_hash.startswith("sha256:"):
+    input_hash = f"sha256:{input_hash}"
+
+checks_out = []
+for c in src.get("checks", []):
+    if not isinstance(c, dict):
+        continue
+    cid = c.get("run_id")
+    checks_out.append({
+        "name": str(c.get("name", "")),
+        "kind": c.get("kind"),
+        "run_id": cid if isinstance(cid, int) else (int(run_id_raw) if run_id_raw.isdigit() else None),
+        "run_url": c.get("run_url") or os.environ["RUN_URL"] or None,
+        "conclusion": str(c.get("conclusion", "")),
+        "head_sha": str(c.get("head_sha", os.environ["SHA"])),
+        "required": bool(c.get("required", True)),
+    })
+
+timings_src = src.get("timings") if isinstance(src.get("timings"), dict) else {}
+env_val = os.environ["ENVIRONMENT"] or None
+channel_val = os.environ["CHANNEL"] or (
+    (src.get("destination") or {}).get("channel") if isinstance(src.get("destination"), dict) else None
+)
+
+doc = {
+    "schema": "fleet-release-evidence/v1",
+    "unit": os.environ["UNIT"],
+    "sha": os.environ["SHA"],
+    "batch": src.get("batch") or os.environ["BATCH_ID"] or None,
+    "input_hash": input_hash or None,
+    "artifact_digest": os.environ["ARTIFACT_DIGEST"],
+    "artifact_kind": artifact_type,
+    "version": src.get("version") or None,
+    "reported_version": src.get("reported_version") or None,
+    "tag": src.get("tag") or None,
+    "checks": checks_out,
+    "outcome": "success",
+    "destination": {
+        "class": ev_dest_class,
+        "env": env_val,
+        "channel": channel_val,
+    },
+    "live_verify": src.get("live_verify") if isinstance(src.get("live_verify"), dict) else None,
+    "timings": {
+        "queue_s": float(timings_src.get("queue_s", 0) or 0),
+        "build_s": float(timings_src.get("build_s", os.environ["BUILD_S"]) or 0),
+        "test_s": float(timings_src.get("test_s", os.environ["TEST_S"]) or 0),
+        "deploy_s": float(timings_src.get("deploy_s", 0) or 0),
+    },
+    "actor": str(src.get("actor") or os.environ["ACTOR"]),
+    "tool": str(src.get("tool") or f"fleet:{os.environ['FLEET_VERSION']}"),
+    "at": str(src.get("at") or os.environ["NOW_ISO"]),
+    "run": run_obj,
+}
+print(json.dumps(doc, indent=2, sort_keys=True))
+PY
+
 # --- Step 6: Promote via Fleet release engine (retry ONLY exit code 4) ---
 deploy_t0="$(date +%s)"
+fleet_verb="release"
+if [[ $ENVIRONMENT == "prerelease" ]]; then
+  fleet_verb="pre-release"
+fi
 fleet_args=(
-  release
+  "$fleet_verb"
   --unit "$UNIT"
   --sha "$SHA"
   --artifact "$ARTIFACT_DIGEST"
-  --evidence "$EVIDENCE"
+  --evidence "$RELEASE_EVIDENCE"
+  --ref "$SOURCE_REF"
   --env "$ENVIRONMENT"
   --format json
   --repo "$REPO"
+  --repo-dir "$REPO_DIR"
 )
+if [[ -n $CHANNEL ]]; then
+  fleet_args+=(--channel "$CHANNEL")
+fi
 if [[ -n $INPUT_HASH ]]; then
-  fleet_args+=(--input-hash "$INPUT_HASH")
+  input_hash_arg="$INPUT_HASH"
+  if [[ $input_hash_arg =~ ^[0-9a-fA-F]{64}$ ]]; then
+    input_hash_arg="sha256:${input_hash_arg,,}"
+  fi
+  fleet_args+=(--input-hash "$input_hash_arg")
 fi
 if [[ $DRY_RUN -eq 1 ]]; then
   fleet_args+=(--dry-run)
@@ -540,7 +708,7 @@ for attempt in $(seq 1 "$MAX_ATTEMPTS"); do
     break
   elif [[ $fleet_rc -eq 4 && $attempt -lt $MAX_ATTEMPTS ]]; then
     sleep_s=$((attempt * RETRY_BASE_SECONDS))
-    printf 'delivery-promote-unit: retryable fleet release exit 4 (attempt %d/%d); sleeping %ds\n' "$attempt" "$MAX_ATTEMPTS" "$sleep_s" >&2
+    printf 'delivery-promote-unit: retryable fleet %s exit 4 (attempt %d/%d); sleeping %ds\n' "$fleet_verb" "$attempt" "$MAX_ATTEMPTS" "$sleep_s" >&2
     if (( sleep_s > 0 )); then sleep "$sleep_s"; fi
     continue
   else
@@ -551,11 +719,13 @@ deploy_t1="$(date +%s)"
 DEPLOY_S=$((deploy_t1 - deploy_t0))
 
 if [[ $fleet_rc -eq 3 ]]; then
+  record_failed_attempt "fleet ${fleet_verb} refused (exit 3)"
   update_gh_deployment_status "failure" ""
-  write_result "refused" "fleet release refused (exit 3)" 3
+  write_result "refused" "fleet ${fleet_verb} refused (exit 3)" 3
 elif [[ $fleet_rc -ne 0 ]]; then
+  record_failed_attempt "fleet ${fleet_verb} failed (exit ${fleet_rc})"
   update_gh_deployment_status "failure" ""
-  write_result "failed" "fleet release failed (exit $fleet_rc)" 1
+  write_result "failed" "fleet ${fleet_verb} failed (exit $fleet_rc)" 1
 fi
 
 parsed_rel="$(
@@ -567,19 +737,30 @@ try:
 except Exception:
     print("INVALID")
     raise SystemExit(1)
+unit = os.environ["UNIT"]
 unit_tags = d.get("unit_tags") if isinstance(d.get("unit_tags"), dict) else {}
-utag = unit_tags.get(os.environ["UNIT"]) or d.get("repo_tag") or ""
+pre_tags = d.get("prerelease_tags") if isinstance(d.get("prerelease_tags"), dict) else {}
+utag = unit_tags.get(unit) or pre_tags.get(unit) or d.get("repo_tag") or ""
+release_urls = d.get("release_urls") if isinstance(d.get("release_urls"), dict) else {}
+rurl = (
+    release_urls.get(utag)
+    or release_urls.get(unit)
+    or (next(iter(release_urls.values()), "") if release_urls else "")
+    or str(d.get("release_url") or "")
+)
+ledger_ref = str(d.get("evidence_ledger_ref") or d.get("ledger_tip") or "")
 print(json.dumps({
     "noop": bool(d.get("noop", False)),
     "repo_tag": str(d.get("repo_tag") or ""),
     "unit_tag": str(utag),
-    "release_url": str(d.get("release_url") or ""),
-    "evidence_ledger_ref": str(d.get("evidence_ledger_ref") or ""),
+    "release_url": str(rurl),
+    "evidence_ledger_ref": ledger_ref,
 }))
 PY
 )" || {
+  record_failed_attempt "fleet ${fleet_verb} returned non-JSON output"
   update_gh_deployment_status "failure" ""
-  write_result "failed" "fleet release returned non-JSON output" 1
+  write_result "failed" "fleet ${fleet_verb} returned non-JSON output" 1
 }
 
 NOOP="$(printf '%s' "$parsed_rel" | python3 -c 'import json,sys; print("true" if json.load(sys.stdin)["noop"] else "false")')"
@@ -593,7 +774,11 @@ verify_t0="$(date +%s)"
 verify_ok=1
 verify_kind="release-check"
 verify_observed=""
-verify_expect_eff="${VERIFY_EXPECT:-$SHA}"
+if [[ -z $VERIFY_EXPECT || $VERIFY_EXPECT == "source_sha" ]]; then
+  verify_expect_eff="$SHA"
+else
+  verify_expect_eff="$VERIFY_EXPECT"
+fi
 
 if [[ $DRY_RUN -eq 1 ]]; then
   verify_kind="dry-run-skipped"
@@ -649,6 +834,7 @@ if [[ $verify_ok -ne 1 ]]; then
   if [[ $FIX_FORWARD -eq 1 ]]; then
     FIX_FORWARD_NOTE="Fix-forward required: do NOT re-tag ${RELEASE_TAG:-failed version}. Land a new patch commit on main and promote a new SemVer tag linked to this failed attempt (${RUN_ID:-manual})."
   fi
+  record_failed_attempt "live verification failed (${verify_kind})"
   update_gh_deployment_status "failure" "${VERIFY_URL:-$RELEASE_URL}"
   write_result "verify-failed" "live verification failed (${verify_kind})" 1
 fi

@@ -373,12 +373,27 @@ cat >"$BRES/dep-fail.json" <<EOF
 EOF
 
 FLEET_CALL_LOG="$TMP/fleet.calls"
+FLEET_ATTEMPT_LOG="$TMP/fleet.attempt_calls"
+FLEET_EV_COPY="$TMP/fleet.last_ev.json"
 FLEET_ATTEMPT_FILE="$TMP/fleet.attempts"
 echo "0" >"$FLEET_ATTEMPT_FILE"
 cat >"$MOCK_DIR/bin/fake-fleet" <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
 echo "\$*" >>"$FLEET_CALL_LOG"
+if [[ "\${1:-}" == "release" && "\${2:-}" == "attempt" ]]; then
+  echo "\$*" >>"$FLEET_ATTEMPT_LOG"
+  printf '{"ok":true,"ledger_tip":"deadbeef"}\n'
+  exit 0
+fi
+# Capture normalized --evidence JSON passed to fleet release / pre-release.
+prev=""
+for tok in "\$@"; do
+  if [[ "\$prev" == "--evidence" && -f "\$tok" ]]; then
+    cp "\$tok" "$FLEET_EV_COPY"
+  fi
+  prev="\$tok"
+done
 count="\$(cat "$FLEET_ATTEMPT_FILE")"
 count=\$((count + 1))
 echo "\$count" >"$FLEET_ATTEMPT_FILE"
@@ -388,7 +403,11 @@ fi
 if [[ -n "\${FAKE_FLEET_EXIT:-}" ]]; then
   exit "\$FAKE_FLEET_EXIT"
 fi
-printf '{"schema":"fleet-release-result/v1","noop":false,"repo_tag":"repo/v0.1.0","unit_tags":{"unit-a":"unit-a/v0.1.0"},"sha":"%s","release_url":"https://github.com/developing-today/code/releases/tag/unit-a/v0.1.0","evidence_ledger_ref":"refs/fleet/ledger/unit-a","attempts":%d}\n' "${SHA_B}" "\$count"
+if [[ "\${1:-}" == "pre-release" ]]; then
+  printf '{"schema":"fleet-release-result/v1","noop":false,"dry_run":false,"kind":"feature","sha":"%s","deploy_id":"0123456789abcdef","seq":1,"repo_tag":"repo/v0.1.0-dev.1+%s","unit_tags":{},"prerelease_tags":{"unit-a":"unit-a/v0.1.0-dev.1+%s"},"skipped_unchanged":[],"already_released":{},"release_urls":{"unit-a/v0.1.0-dev.1+%s":"https://github.com/developing-today/code/releases/tag/unit-a/v0.1.0-dev.1"},"ledger_tip":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","attempts":%d,"tags_landed":true,"github_converged":true}\n' "${SHA_B}" "${SHA_B:0:7}" "${SHA_B:0:7}" "${SHA_B:0:7}" "\$count"
+else
+  printf '{"schema":"fleet-release-result/v1","noop":false,"dry_run":false,"kind":"standard","sha":"%s","deploy_id":"0123456789abcdef","seq":1,"repo_tag":"repo/v0.1.0","unit_tags":{"unit-a":"unit-a/v0.1.0"},"prerelease_tags":{},"skipped_unchanged":[],"already_released":{},"release_urls":{"unit-a/v0.1.0":"https://github.com/developing-today/code/releases/tag/unit-a/v0.1.0"},"ledger_tip":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","attempts":%d,"tags_landed":true,"github_converged":true}\n' "${SHA_B}" "\$count"
+fi
 EOF
 chmod +x "$MOCK_DIR/bin/fake-fleet"
 
@@ -544,6 +563,85 @@ expect_exit 0 "promote dry-run succeeds" \
 grep -q -- "--dry-run" "$FLEET_CALL_LOG" || fail "expected --dry-run forwarded to fleet"
 pass "delivery-promote-unit honours --dry-run on every path"
 
+# Oracle: M2 alignment — normalized fleet-release-evidence/v1 envelope, github-release/release-asset mapping, release_urls/ledger_tip parsing, and integer run.id.
+echo "0" >"$FLEET_ATTEMPT_FILE"
+: >"$FLEET_CALL_LOG"
+: >"$FLEET_ATTEMPT_LOG"
+rm -f "$FLEET_EV_COPY"
+expect_exit 0 "promote emits M2 fleet-release-evidence/v1 and parses release_urls/ledger_tip" \
+  bash "$PROMOTE" --unit unit-a --sha "$SHA_B" --environment production \
+  --source-ref main --main-head-sha "$SHA_B" --repo-dir "$REPO" \
+  --dest-class github-release --artifact-type release-asset --verify-kind asset-sha \
+  --run-id 12345 --run-attempt 2 --run-url "https://example/run/12345" \
+  --artifact "$ART" --artifact-digest "$ART_DIGEST" --evidence "$EV_PASS" \
+  --fleet-bin "$MOCK_DIR/bin/fake-fleet" --out-json "$TMP/res-m2.json"
+python3 - <<'PY' "$FLEET_EV_COPY" "$TMP/res-m2.json" "$SHA_B"
+import json, sys
+ev = json.load(open(sys.argv[1]))
+res = json.load(open(sys.argv[2]))
+assert ev["schema"] == "fleet-release-evidence/v1", ev
+assert ev["outcome"] == "success", ev
+assert ev["destination"] == {"class": "release-asset", "env": "production", "channel": None}, ev
+assert ev["run"] == {"id": 12345, "attempt": 2, "url": "https://example/run/12345"}, ev
+assert ev["checks"][0]["required"] is True, ev
+assert ev["live_verify"] is None, ev
+assert res["destination"]["env"] == "production", res
+assert res["run"]["id"] == 12345, res
+assert res["evidence_ledger_ref"] == "a" * 40, res
+assert res["destination"]["ref"].endswith("/releases/tag/unit-a/v0.1.0"), res
+PY
+pass "delivery-promote-unit emits M2 fleet-release-evidence/v1 & parses release_urls/ledger_tip"
+
+# Oracle: M2 alignment — cloudflare-worker keeps destination.class without fabricating live_verify.ok=true.
+echo "0" >"$FLEET_ATTEMPT_FILE"
+rm -f "$FLEET_EV_COPY"
+expect_exit 0 "promote preserves cloudflare-worker class without fabricating live_verify" \
+  bash "$PROMOTE" --unit unit-a --sha "$SHA_B" --environment staging \
+  --dest-class cloudflare-worker --artifact-type worker-version --verify-kind http-version \
+  --verify-expect source_sha \
+  --verify-cmd "echo verified-$SHA_B" \
+  --artifact "$ART" --artifact-digest "$ART_DIGEST" --evidence "$EV_PASS" \
+  --fleet-bin "$MOCK_DIR/bin/fake-fleet" --out-json "$TMP/res-worker.json"
+python3 - <<'PY' "$FLEET_EV_COPY" "$TMP/res-worker.json" "$SHA_B"
+import json, sys
+ev = json.load(open(sys.argv[1]))
+res = json.load(open(sys.argv[2]))
+assert ev["destination"]["class"] == "cloudflare-worker", ev
+assert ev["live_verify"] is None, ev
+assert res["live_verify"]["expect"] == sys.argv[3], res
+PY
+pass "delivery-promote-unit never fabricates live_verify & resolves source_sha"
+
+# Oracle: M2 alignment — prerelease environment invokes `fleet pre-release` and records prerelease_tags.
+echo "0" >"$FLEET_ATTEMPT_FILE"
+: >"$FLEET_CALL_LOG"
+expect_exit 0 "promote prerelease invokes fleet pre-release" \
+  bash "$PROMOTE" --unit unit-a --sha "$SHA_B" --environment prerelease \
+  --channel prerelease --dest-class github-release --artifact-type release-asset \
+  --artifact "$ART" --artifact-digest "$ART_DIGEST" --evidence "$EV_PASS" \
+  --fleet-bin "$MOCK_DIR/bin/fake-fleet" --out-json "$TMP/res-pre.json"
+grep -q "^pre-release " "$FLEET_CALL_LOG" || fail "expected fleet pre-release invocation"
+python3 - <<'PY' "$TMP/res-pre.json"
+import json, sys
+res = json.load(open(sys.argv[1]))
+assert res["tag"].startswith("unit-a/v0.1.0-dev.1+"), res
+assert res["destination"]["channel"] == "prerelease", res
+PY
+pass "delivery-promote-unit invokes fleet pre-release for prerelease env"
+
+# Oracle: M2 alignment — verify failure records failed attempt via `fleet release attempt`.
+echo "0" >"$FLEET_ATTEMPT_FILE"
+: >"$FLEET_ATTEMPT_LOG"
+expect_exit 1 "promote records failed attempt on verify failure" \
+  bash "$PROMOTE" --unit unit-a --sha "$SHA_B" --environment production \
+  --source-ref main --main-head-sha "$SHA_B" --batch-id "batch-1" \
+  --artifact "$ART" --artifact-digest "$ART_DIGEST" --evidence "$EV_PASS" \
+  --fleet-bin "$MOCK_DIR/bin/fake-fleet" \
+  --verify-cmd "exit 1"
+grep -q "^release attempt --unit unit-a --sha ${SHA_B} --outcome failed " "$FLEET_ATTEMPT_LOG" || fail "expected fleet release attempt on verify failure"
+grep -q -- "--batch batch-1" "$FLEET_ATTEMPT_LOG" || fail "expected --batch on fleet release attempt"
+pass "delivery-promote-unit records failed attempt via M2 fleet release attempt"
+
 # =========================================================================
 # 4. delivery-timing-report.py tests
 # =========================================================================
@@ -583,6 +681,7 @@ assert d["timings"]["sla_15min_met"] is True, d
 assert d["unclassified_jobs"] == ["weird-unclassified-job"], d
 md = open(sys.argv[2]).read()
 assert "unit-a" in md and "Queue delay" in md and "weird-unclassified-job" in md, md
+assert "binary:production" in md, md
 PY
 pass "delivery-timing-report separates queue/build/test/deploy/verify & flags unclassified jobs"
 
@@ -620,6 +719,12 @@ for trig in ("push:", "schedule:", "workflow_call:", "workflow_dispatch:"):
 # Oracle: fail-fast: false on matrices so one failure never cancels unrelated units.
 assert text.count("fail-fast: false") >= 2, "matrices must set fail-fast: false"
 
+# Oracle: M1/M2 CLI alignment invariants.
+assert "release records --format json" in text, "must invoke M2 release records with --format json"
+assert "--format deploy-records/v1" not in text, "must not pass removed --format deploy-records/v1 flag"
+assert "${WINDOW_MIN:-15}" in text, "timing-summary must guard empty WINDOW_MIN"
+assert '"schema": "fleet-release-evidence/v1"' in text, "build-test must emit fleet-release-evidence/v1"
+
 # Oracle: valid YAML if PyYAML is installed.
 try:
     import yaml
@@ -628,6 +733,6 @@ try:
 except ImportError:
     pass
 PY
-pass "fleet-delivery.yml static contract (read-only perms, SHA pins, triggers, non-cancel, fail-fast: false)"
+pass "fleet-delivery.yml static contract (read-only perms, SHA pins, triggers, non-cancel, fail-fast: false, M1/M2 alignment)"
 
 printf '\nALL %d delivery script & workflow contract tests passed!\n' "$PASS"

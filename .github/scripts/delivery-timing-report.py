@@ -389,7 +389,7 @@ def main(argv: list[str] | None = None) -> int:
             for u in sorted(units_out, key=lambda item: str(item.get("unit", ""))):
                 t = u["timings"]
                 dest = u["destination"]
-                dest_str = f"{dest.get('class', '')}:{dest.get('environment', dest.get('channel', ''))}"
+                dest_str = f"{dest.get('class', '')}:{dest.get('env', dest.get('environment', dest.get('channel', '')))}"
                 digest_short = str(u["artifact_digest"])[:23]
                 lines.append(
                     f"| `{u['unit']}` | `{str(u['sha'])[:12]}` | `{digest_short}` "
