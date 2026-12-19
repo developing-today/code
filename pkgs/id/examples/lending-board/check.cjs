@@ -23,7 +23,14 @@ async function run() {
     assert.equal(await page.innerText("#summary"), "3 of 3 available");
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     const row="#DRILL-01 button";
+    await page.selectOption("#availability", "loaned");
+    await page.getByText("No equipment matches this filter.").waitFor();
+    await page.selectOption("#availability", "available");
     await click(row);
+    assert.equal(await page.locator("#DRILL-01").count(), 0);
+    assert.equal(await page.evaluate(() => document.activeElement.id), "availability");
+    await page.selectOption("#availability", "loaned");
+    assert.equal(await page.locator("#list article").count(), 1);
     assert.equal(await page.innerText("#summary"), "2 of 3 available");
     page.once("dialog", dlg=>dlg.dismiss());
     await click(row);
@@ -45,6 +52,9 @@ async function run() {
     page.once("dialog", dlg=>dlg.accept());
     await click(row);
     assert.equal(await page.innerText("#summary"),"3 of 3 available");
+    await page.getByText("No equipment matches this filter.").waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement.id), "availability");
+    await page.selectOption("#availability", "all");
     assert.equal(await card.locator("strong").first().textContent(),"On loan");
     await click(row);
     const [privateFile] = await Promise.all([page.waitForEvent("download"), click("#save-desk")]);
