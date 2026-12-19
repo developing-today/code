@@ -6,10 +6,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-const css = readFileSync(new URL("../player/player.css", import.meta.url), "utf8").replace(
-  /\/\*[\s\S]*?\*\//g,
-  "",
-);
+function stripComments(source) {
+  return source.replace(/\/\*[\s\S]*?\*\//g, "");
+}
+
+const css = stripComments(readFileSync(new URL("../player/player.css", import.meta.url), "utf8"));
 
 /** Split a stylesheet into {prelude, body} blocks at one nesting level. */
 function blocks(source) {
@@ -29,6 +30,21 @@ function blocks(source) {
     i = j;
   }
   return out;
+}
+
+function normalizePrelude(prelude) {
+  return prelude.replace(/\s+/g, " ").replace(/\s*,\s*/g, ", ").trim();
+}
+
+function findRule(parsedBlocks, selector) {
+  const target = normalizePrelude(selector);
+  return parsedBlocks.find((b) => normalizePrelude(b.prelude) === target);
+}
+
+function hasDeclaration(body, prop, value) {
+  const escapedProp = prop.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const escapedValue = value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
+  return new RegExp(`(?:^|;)\\s*${escapedProp}\\s*:\\s*${escapedValue}\\s*(?:;|$)`).test(body);
 }
 
 const INTERACTIVE = /(^|,)\s*(button|input|textarea|select|summary|\[data-midway\][^{,]*button|#\w+ button|[\w.#-]*button)\b/;
@@ -89,13 +105,24 @@ test("oracle: player and vault ship styles in player.css without runtime <style>
   const vaultCssIdx = playerHtml.indexOf("vault.css");
   assert.ok(playerCssIdx !== -1 && vaultCssIdx !== -1 && playerCssIdx < vaultCssIdx, "vault.css loads after player.css");
 
-  const vaultAcRule = blocks(css).find((b) => b.prelude === ".vault-ac button, .vault-shell .vault-ac button");
-  assert.ok(vaultAcRule, "player.css must raise .vault-ac button specificity via .vault-shell .vault-ac button");
+  const playerBlocks = blocks(css);
+  const vaultAcBaseIdx = playerBlocks.findIndex(
+    (b) => normalizePrelude(b.prelude) === ".vault-ac button, .vault-shell .vault-ac button",
+  );
+  assert.ok(vaultAcBaseIdx !== -1, "player.css must raise .vault-ac button specificity via .vault-shell .vault-ac button");
+  const vaultAcRule = playerBlocks[vaultAcBaseIdx];
   assert.match(vaultAcRule.body, /min-height:\s*40px\b/);
   assert.match(vaultAcRule.body, /padding:\s*6px 10px\b/);
-  const vaultAcBasePos = css.indexOf(".vault-ac button, .vault-shell .vault-ac button");
-  const vaultAcActivePos = css.indexOf('.vault-ac button[aria-selected="true"], .vault-ac button:hover');
-  assert.ok(vaultAcActivePos > vaultAcBasePos, "selected/hover .vault-ac button rule must follow .vault-shell .vault-ac button");
+  const vaultAcActiveIdx = playerBlocks.findIndex(
+    (b) => normalizePrelude(b.prelude) === '.vault-ac button[aria-selected="true"], .vault-ac button:hover',
+  );
+  assert.ok(
+    vaultAcActiveIdx > vaultAcBaseIdx,
+    "selected/hover .vault-ac button rule block must follow .vault-shell .vault-ac button",
+  );
+  const vaultAcActiveRule = playerBlocks[vaultAcActiveIdx];
+  assert.ok(hasDeclaration(vaultAcActiveRule.body, "background", "#332f56"), "selected/hover .vault-ac button must set background: #332f56");
+  assert.ok(hasDeclaration(vaultAcActiveRule.body, "border-color", "#968ace"), "selected/hover .vault-ac button must set border-color: #968ace");
 
   for (const selector of [
     "#surface .plain-pre.illustrated",
@@ -132,6 +159,7 @@ test("oracle: community panel and audio ship styles in external CSS without runt
   assert.match(audioJs, /\/try\/community\/audio\.css/);
   assert.match(buildSh, /cp -r community\/\. "\$dest\/community\/"/);
 
+  const panelBlocks = blocks(stripComments(panelCss));
   for (const selector of [
     'button[aria-current="true"], button[aria-pressed="true"]',
     ".thread-reply-nested",
@@ -141,9 +169,17 @@ test("oracle: community panel and audio ship styles in external CSS without runt
     ".thread-preview-item",
     ".cycle-anchor",
   ]) {
-    assert.ok(panelCss.includes(selector), `community/panel.css must include moved selector ${selector}`);
+    const rule = findRule(panelBlocks, selector);
+    assert.ok(rule, `community/panel.css must define exact rule block ${selector}`);
+    assert.ok(rule.body.trim().length > 0, `community/panel.css rule block ${selector} must not be empty`);
   }
+  const nestedReplyRule = findRule(panelBlocks, ".thread-reply-nested");
+  assert.ok(
+    hasDeclaration(nestedReplyRule.body, "border-left", "2px solid rgba(128, 241, 198, 0.35)"),
+    "community/panel.css .thread-reply-nested must declare border-left: 2px solid rgba(128, 241, 198, 0.35)",
+  );
 
+  const audioBlocks = blocks(stripComments(audioCss));
   for (const selector of [
     "#id-audio-dialog",
     "#id-audio-dialog::backdrop",
@@ -156,14 +192,41 @@ test("oracle: community panel and audio ship styles in external CSS without runt
     "#id-audio-dialog button",
     "#id-audio-dialog button.primary",
   ]) {
-    assert.ok(audioCss.includes(selector), `community/audio.css must include moved selector ${selector}`);
+    const rule = findRule(audioBlocks, selector);
+    assert.ok(rule, `community/audio.css must define exact rule block ${selector}`);
+    assert.ok(rule.body.trim().length > 0, `community/audio.css rule block ${selector} must not be empty`);
   }
+  const audioDialogRule = findRule(audioBlocks, "#id-audio-dialog");
+  assert.ok(
+    hasDeclaration(audioDialogRule.body, "padding", "18px 20px"),
+    "community/audio.css #id-audio-dialog must declare padding: 18px 20px",
+  );
+  assert.ok(
+    hasDeclaration(audioDialogRule.body, "background", "var(--id-panel, var(--surface, #151e2c))"),
+    "community/audio.css #id-audio-dialog must declare background: var(--id-panel, var(--surface, #151e2c))",
+  );
 
   const { getSharedAudio, resetSharedAudioForTests } = await import("../community/audio.mjs");
   const byId = new Map();
   const created = [];
-  const head = { append(el) { if (el.id) byId.set(el.id, el); } };
-  const body = { append(el) { if (el.id) byId.set(el.id, el); } };
+  const head = {
+    children: [],
+    append(...els) {
+      for (const el of els) {
+        this.children.push(el);
+        if (el.id) byId.set(el.id, el);
+      }
+    },
+  };
+  const body = {
+    children: [],
+    append(...els) {
+      for (const el of els) {
+        this.children.push(el);
+        if (el.id) byId.set(el.id, el);
+      }
+    },
+  };
   const makeNode = (tag) => {
     created.push(tag);
     return {
@@ -191,13 +254,25 @@ test("oracle: community panel and audio ship styles in external CSS without runt
     const audio = getSharedAudio();
     audio.openSettingsDialog();
     audio.openSettingsDialog();
+    const firstDialog = byId.get("id-audio-dialog");
+    assert.ok(firstDialog, "openSettingsDialog must attach #id-audio-dialog");
+    byId.delete("id-audio-dialog");
+    body.children = body.children.filter((el) => el !== firstDialog);
+    audio.openSettingsDialog();
     assert.equal(created.includes("style"), false, "openSettingsDialog must never create a <style> element");
+    const recreatedDialog = byId.get("id-audio-dialog");
+    assert.ok(recreatedDialog && recreatedDialog !== firstDialog, "openSettingsDialog must recreate removed #id-audio-dialog");
     const link = byId.get("id-audio-settings-css");
     assert.ok(link, "openSettingsDialog must attach #id-audio-settings-css link");
     assert.equal(link.tag, "link");
     assert.equal(link.rel, "stylesheet");
     assert.equal(link.href, "/try/community/audio.css");
-    assert.equal(created.filter((t) => t === "link").length, 1, "stylesheet link must be attached only once");
+    assert.equal(created.filter((t) => t === "link").length, 1, "stylesheet link must be created only once");
+    assert.equal(
+      head.children.filter((el) => el.id === "id-audio-settings-css").length,
+      1,
+      "#id-audio-settings-css link must be appended to head only once",
+    );
   } finally {
     resetSharedAudioForTests();
     if (prevDoc === undefined) delete globalThis.document;
