@@ -11,3 +11,18 @@ each maximal sequence of equal bytes. Empty data is valid at budget zero.
 This is an in-memory representation, not a wire format. RLE is useful for
 repeated tile values; storing the run records can cost more for varied input.
 There are no host calls or external dependencies.
+
+## Unsigned varints
+
+`Varint.encode(value)` encodes a `U64` as a minimal unsigned base-128 byte
+sequence: `0` is `[0]`, `128` is `[128, 1]`, and `624485` is
+`[229, 142, 38]`. The byte layout follows the unsigned groups described in
+[WebAssembly's binary values reference](https://webassembly.github.io/spec/core/binary/values.html);
+this API additionally requires a shortest encoding.
+
+`Varint.decode_prefix(bytes)` returns the value and the number of bytes
+consumed, leaving any suffix for the caller. Require the reported
+`consumed` to equal the buffer length when decoding a standalone field.
+The decoder checks at most ten bytes and distinguishes truncated, out-of-range,
+and noncanonical encodings. It is unsigned only; this is not an existing app
+or replay wire migration.
