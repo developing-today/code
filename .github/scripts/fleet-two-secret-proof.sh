@@ -314,13 +314,15 @@ if [[ -n $FLEET_TAG ]]; then
     fail_proof "anonymous release lookup failed for tag ${FLEET_TAG}" "$FLEET_TAG"
   RESOLVED_TAG="$FLEET_TAG"
 else
-  releases_json="$(anon_curl "${API_BASE}/repos/${REPO}/releases?per_page=100")" || \
+  releases_file="${CLEAN_TMP}/releases.json"
+  anon_curl "${API_BASE}/repos/${REPO}/releases?per_page=100" >"$releases_file" || \
     fail_proof "anonymous release list lookup failed for ${REPO}"
   RESOLVED_TAG="$(
-    RELEASES_JSON="$releases_json" ASSET_NAME="$ASSET_NAME" SIDECAR_NAME="$SIDECAR_NAME" \
+    RELEASES_FILE="$releases_file" ASSET_NAME="$ASSET_NAME" SIDECAR_NAME="$SIDECAR_NAME" \
       python3 - <<'PY'
 import json, os, sys
-items = json.loads(os.environ["RELEASES_JSON"])
+with open(os.environ["RELEASES_FILE"], "r", encoding="utf-8") as fh:
+    items = json.load(fh)
 asset = os.environ["ASSET_NAME"]
 sidecar = os.environ["SIDECAR_NAME"]
 semver, static = [], []
@@ -346,15 +348,22 @@ else:
     sys.exit(1)
 PY
   )" || fail_proof "no non-draft release with ${ASSET_NAME} and ${SIDECAR_NAME} found in ${REPO}"
-  rel_meta_json="$(anon_curl "${API_BASE}/repos/${REPO}/releases/tags/${RESOLVED_TAG}")" || \
+  rel_meta_file="${CLEAN_TMP}/release-meta.json"
+  anon_curl "${API_BASE}/repos/${REPO}/releases/tags/${RESOLVED_TAG}" >"$rel_meta_file" || \
     fail_proof "anonymous release lookup failed for tag ${RESOLVED_TAG}" "$RESOLVED_TAG"
 fi
 
+if [[ -z ${rel_meta_file:-} ]]; then
+  rel_meta_file="${CLEAN_TMP}/release-meta.json"
+  printf '%s' "${rel_meta_json:-}" >"$rel_meta_file"
+fi
+
 parsed_meta="$(
-  REL_JSON="$rel_meta_json" ASSET_NAME="$ASSET_NAME" SIDECAR_NAME="$SIDECAR_NAME" \
+  REL_FILE="$rel_meta_file" ASSET_NAME="$ASSET_NAME" SIDECAR_NAME="$SIDECAR_NAME" \
     python3 - <<'PY'
 import json, os, sys
-data = json.loads(os.environ["REL_JSON"])
+with open(os.environ["REL_FILE"], "r", encoding="utf-8") as fh:
+    data = json.load(fh)
 if data.get("draft"):
     print("DRAFT", file=sys.stderr)
     sys.exit(1)

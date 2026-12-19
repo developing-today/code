@@ -701,7 +701,7 @@ jobs:
           sidecar_sha="${sidecar_sha,,}"
           actual_sha="$(sha256sum "$BIN" | awk '{print $1}')"
           actual_sha="${actual_sha,,}"
-          if [[ "$actual_sha" != "$sidecar_sha" || "$actual_sha" != "${BUILD_SHA256,,}" ]]; then
+          if ! { [[ "$actual_sha" == "$sidecar_sha" ]] && [[ "$actual_sha" == "${BUILD_SHA256,,}" ]]; }; then
             echo "::error::candidate sha256 mismatch: build=${BUILD_SHA256} sidecar=${sidecar_sha} actual=${actual_sha}"
             exit 3
           fi
@@ -954,7 +954,7 @@ jobs:
 
           sidecar_sha="$(awk '{print $1; exit}' "$CAND_SIDE")"
           cand_actual="$(sha256sum "$CAND_BIN" | awk '{print $1}')"
-          if [[ "${cand_actual,,}" != "${sidecar_sha,,}" || "${cand_actual,,}" != "${BUILD_SHA256,,}" || "${cand_actual,,}" != "${TEST_SHA256,,}" ]]; then
+          if ! { [[ "${cand_actual,,}" == "${sidecar_sha,,}" ]] && [[ "${cand_actual,,}" == "${BUILD_SHA256,,}" ]] && [[ "${cand_actual,,}" == "${TEST_SHA256,,}" ]]; }; then
             echo "::error::candidate digest mismatch: build=${BUILD_SHA256} test=${TEST_SHA256} sidecar=${sidecar_sha} actual=${cand_actual}"
             exit 3
           fi
