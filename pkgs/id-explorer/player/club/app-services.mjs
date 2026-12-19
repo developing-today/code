@@ -59,6 +59,35 @@ export function soloPoints(id, record) {
   return score;
 }
 
+// Only the trusted application supplies a score function. Pass the result
+// of local simulation, never a verification object decoded from an upload.
+export function createScoreAdapter(points, { max = Number.MAX_SAFE_INTEGER } = {}) {
+  if (typeof points !== "function" || !Number.isSafeInteger(max) || max < 0)
+    throw TypeError("A terminal score function and nonnegative maximum are required.");
+  return function score(header, replay) {
+    if (!header || !replay?.ok || !replay.verified || !replay.ended || replay.status !== "verified" ||
+        !Number.isSafeInteger(replay.updates) || replay.updates < 1 || replay.nextTickAssisted ||
+        replay.settingsChanged || replay.restarted || replay.rounds !== 1 ||
+        typeof replay.finalStateHash !== "string" || !/^[a-f0-9]{64}$/.test(replay.finalStateHash)) return null;
+    const value = points(header.appId, replay.records, header.settings);
+    return Number.isSafeInteger(value) && value >= 0 && value <= max ? value : null;
+  };
+}
+
+export function terminalPoints(id, record, settings = {}) {
+  if (id !== "pacifism") return soloPoints(id, record);
+  const result = record?.app_result;
+  return result?.app_id === id && result.outcome === "game_over" && record.phase === "lost" &&
+    result.result_kind === "score" && result.players?.length === 1 && result.players[0] === "pilot" &&
+    record.score === result.score &&
+    ["pacifism", "shepard"].includes(record.mode) && ["classic", "safe"].includes(record.initial?.walls) &&
+    record.initial.walls === settings.walls && record.initial.curve === settings.curve &&
+    (settings.curve === undefined || settings.curve === "ramp-v1") && validPoints(id, result.score)
+    ? result.score : null;
+}
+
+export const scoreSimulation = createScoreAdapter(terminalPoints);
+
 export function eligibleRun(session, restored) {
   return Boolean(session && !restored && session.offline === false && session.nextTickAssisted === false &&
     session.settingsChanged === false && session.truncated === false);
