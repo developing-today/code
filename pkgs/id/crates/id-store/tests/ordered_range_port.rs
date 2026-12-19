@@ -3,6 +3,7 @@
 
 #![allow(clippy::unwrap_used)]
 
+use proptest::prelude::*;
 use redb::{Database, ReadTransaction, ReadableDatabase, ReadableTable, TableDefinition};
 use rusqlite::{Connection, params};
 
@@ -26,8 +27,12 @@ fn assert_range_history(before: Rows, snapshot: Rows, fresh: Rows, reopened: Row
 }
 
 fn redb_rows(read: &ReadTransaction) -> Rows {
+    redb_range(read, LOWER, UPPER)
+}
+
+fn redb_range(read: &ReadTransaction, lower: &[u8], upper: &[u8]) -> Rows {
     let table = read.open_table(TABLE).unwrap();
-    table.range(LOWER..UPPER).unwrap().map(|row| {
+    table.range(lower..upper).unwrap().map(|row| {
         let (key, value) = row.unwrap();
         (key.value().to_vec(), value.value())
     }).collect()
@@ -73,10 +78,14 @@ fn redb_ordered_range_preserves_snapshot_and_abort() {
 }
 
 fn sqlite_rows(connection: &Connection) -> Rows {
+    sqlite_range(connection, LOWER, UPPER)
+}
+
+fn sqlite_range(connection: &Connection, lower: &[u8], upper: &[u8]) -> Rows {
     let mut statement = connection
         .prepare("SELECT key, value FROM range_witness WHERE key >= ?1 AND key < ?2 ORDER BY key")
         .unwrap();
-    statement.query_map(params![LOWER, UPPER], |row| Ok((row.get(0)?, row.get(1)?)))
+    statement.query_map(params![lower, upper], |row| Ok((row.get(0)?, row.get(1)?)))
         .unwrap().collect::<Result<_, _>>().unwrap()
 }
 
@@ -220,6 +229,55 @@ fn ordered_range_recovers_after_writer_process_stop() {
                 expected(&[(b"a", 1), (b"a\0", 2), (b"ab", 3)])
             };
             assert_eq!(observed, want, "{backend}: commit returned = {committed}");
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(24))]
+
+    #[test]
+    fn generated_binary_ranges_match_a_sorted_model(
+        extra in proptest::collection::vec((proptest::collection::vec(any::<u8>(), 0..5), -40i64..40), 0..24),
+        left in proptest::collection::vec(any::<u8>(), 0..5),
+        right in proptest::collection::vec(any::<u8>(), 0..5),
+    ) {
+        let mut writes = expected(BASE);
+        writes.extend([(b"a".to_vec(), 19), (vec![], -1), (vec![255, 0], 20)]);
+        writes.extend(extra);
+        let scratch = tempfile::tempdir().unwrap();
+        let redb = Database::create(scratch.path().join("range-prop.redb")).unwrap();
+        let redb_tx = redb.begin_write().unwrap();
+        let mut sqlite = Connection::open_in_memory().unwrap();
+        sqlite.execute_batch("CREATE TABLE range_witness (key BLOB PRIMARY KEY, value INTEGER NOT NULL)").unwrap();
+        let sqlite_tx = sqlite.transaction().unwrap();
+        {
+            let mut table = redb_tx.open_table(TABLE).unwrap();
+            for (key, value) in &writes {
+                table.insert(key.as_slice(), *value).unwrap();
+                sqlite_tx.execute(
+                    "INSERT INTO range_witness VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    params![key, value],
+                ).unwrap();
+            }
+        }
+        redb_tx.commit().unwrap();
+        sqlite_tx.commit().unwrap();
+        let snapshot = redb.begin_read().unwrap();
+        let model: std::collections::BTreeMap<_, _> = writes.iter().cloned().collect();
+        let (lower, upper) = if left <= right { (left, right) } else { (right, left) };
+        for (lo, hi) in [
+            (lower.as_slice(), upper.as_slice()),
+            (b"".as_slice(), b"\xff".as_slice()),
+            (b"a".as_slice(), b"b".as_slice()),
+            (b"a\0".as_slice(), b"a\0".as_slice()),
+        ] {
+            let expected: Rows = model.iter()
+                .filter(|(key, _)| key.as_slice() >= lo && key.as_slice() < hi)
+                .map(|(key, value)| (key.clone(), *value))
+                .collect();
+            prop_assert_eq!(redb_range(&snapshot, lo, hi), expected.clone());
+            prop_assert_eq!(sqlite_range(&sqlite, lo, hi), expected);
         }
     }
 }
