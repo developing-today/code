@@ -186,6 +186,8 @@ export const GC_SCHEMA_STATEMENTS: readonly string[] = [
   CHECK (existed IN (0, 1)),
   CHECK (reason IN ('grace','erasure'))
 )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS gc_audit_fence_seq
+  ON gc_audit (fence_seq)`,
   `CREATE TABLE IF NOT EXISTS gc_erasure_note (
   note_id         INTEGER PRIMARY KEY AUTOINCREMENT,
   content_id      TEXT NOT NULL,
@@ -441,18 +443,17 @@ export class GcSweeper {
     return { action: "proceed", seq };
   }
 
-  /** Authoritative re-verify (step 3): live references to the content
-   *  in this partition across the given databases. */
-  private liveReferences(contentId: string, stores: ReferenceStore[]): { dbId: string; createdBy: string }[] {
-    const live: { dbId: string; createdBy: string }[] = [];
+  /** Short-circuiting authoritative re-verify (step 3): returns true on
+   *  the first live reference found in this partition across `stores`. */
+  private hasLiveReference(contentId: string, stores: ReferenceStore[]): boolean {
     for (const store of stores) {
       for (const row of store.referencesFor(contentId)) {
         if (row.tombstoned_at !== null) continue;
         if (row.jurisdiction !== this.partition.jurisdiction || row.sensitivity_tier !== this.partition.tier) continue;
-        live.push({ dbId: store.dbId, createdBy: row.created_by });
+        return true;
       }
     }
-    return live;
+    return false;
   }
 
   /** Step 4 and 5: fence, delete through the adapter, audit, and note
@@ -512,7 +513,7 @@ export class GcSweeper {
         result.waiting.push(c.contentId);
         continue;
       }
-      if (this.liveReferences(c.contentId, stores).length > 0) {
+      if (this.hasLiveReference(c.contentId, stores)) {
         this.setState(c.contentId, "live", now);
         result.rescued.push(c.contentId);
         continue;
@@ -551,30 +552,33 @@ export class GcSweeper {
     const now = opts.now ?? new Date().toISOString();
     parseTime(now, "now");
 
-    const everReferenced = stores.some((s) =>
-      s
-        .referencesFor(id)
-        .some(
-          (r) =>
-            r.created_by === who &&
-            r.jurisdiction === this.partition.jurisdiction &&
-            r.sensitivity_tier === this.partition.tier,
-        ),
-    );
+    let everReferenced = false;
+    let requesterStillLive = false;
+    let otherLiveRefs = 0;
+    for (const store of stores) {
+      for (const row of store.referencesFor(id)) {
+        if (row.jurisdiction !== this.partition.jurisdiction || row.sensitivity_tier !== this.partition.tier) continue;
+        if (row.created_by === who) {
+          everReferenced = true;
+          if (row.tombstoned_at === null) requesterStillLive = true;
+        } else if (row.tombstoned_at === null) {
+          otherLiveRefs += 1;
+        }
+      }
+    }
     if (!everReferenced) {
       throw new FailClosed(403, "erasure_not_a_referencer", "the requester holds no reference to this content");
     }
-    const live = this.liveReferences(id, stores);
-    if (live.some((r) => r.createdBy === who)) {
+    if (requesterStillLive) {
       throw new FailClosed(409, "erasure_reference_still_live", "remove the requester's own reference before erasure");
     }
-    if (live.length > 0) {
+    if (otherLiveRefs > 0) {
       this.sql.exec(
         "INSERT INTO gc_erasure_note (content_id, requester, noted_at, other_live_refs) VALUES (?, ?, ?, ?)",
         id,
         who,
         now,
-        live.length,
+        otherLiveRefs,
       );
       return { erased: false, outcome: "shared", audit: null };
     }
