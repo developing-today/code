@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { createRequire } from "node:module";
 import { build } from "esbuild";
-import { signIn } from "./launchpad-fixture.mjs";
+import { origin, signIn } from "./launchpad-fixture.mjs";
 
 const require = createRequire(import.meta.url);
 const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
@@ -25,7 +25,7 @@ export async function launchRelease(t) {
   const options = { cf: {}, workers: [{
     name: "launchpad", compatibilityDate: "2026-10-01", compatibilityFlags: ["nodejs_compat"],
     modules: [{ type: "ESModule", path: "release.mjs", contents: outputFiles[0].text }, ...wasm],
-    bindings: { VERSION: revision },
+    bindings: { VERSION: revision, RUN_ISSUER_ORIGIN: origin },
     durableObjects: { STORE: { className: "PublicLaunchpad", useSQLite: true } },
     d1Databases: { GRAPH: "graph-test" }, r2Buckets: ["PACKAGES", "GRAPH_BLOBS"],
     serviceBindings: { STARTER: () => new Response("Unavailable", { status: 404 }) },

@@ -2,7 +2,6 @@ import { RunSession, canonicalRunJson } from "../../id/examples/roc-web-wasm/web
 
 export const viewer="u-"+"1".repeat(64);
 export const id="trio-drop", build="d".repeat(64);
-export const issuer="https://id-launchpad.developing-today.workers.dev";
 const hex=bytes=>Buffer.from(bytes).toString("hex");
 const digest=async bytes=>hex(await crypto.subtle.digest("SHA-256",bytes));
 const encode=value=>new TextEncoder().encode(value);
@@ -29,7 +28,7 @@ export function recorded() {
   return run.exportBundle();
 }
 
-export async function signer() {
+export async function signer(issuer = "https://id.test") {
   const pair=await crypto.subtle.generateKey("Ed25519",true,["sign","verify"]);
   const key=await crypto.subtle.exportKey("raw",pair.publicKey);
   const keyId=await digest(key), algorithm="Ed25519";

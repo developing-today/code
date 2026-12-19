@@ -77,6 +77,8 @@ async function play(id) {
 }
 
 test("Published games produce signed replay scores from terminal records", async t => {
+  globalThis.location = { origin };
+  t.after(() => { delete globalThis.location; });
   const { mf, account } = await launchRelease(t);
   const request = (path, { method, body, headers }) => mf.dispatchFetch(origin + path, {
     method, body, headers: { ...headers, origin, cookie: account.cookie },
@@ -88,6 +90,7 @@ test("Published games produce signed replay scores from terminal records", async
       const review = await client.review(bundle, account.actor);
       assert.equal(JSON.parse(review.json).frames.at(-1).payload.app_result, undefined);
       const receipt = await review.publish();
+      assert.equal(receipt.issuer, origin);
       assert.equal(receipt.mode, "replay");
       assert.equal(receipt.score, score);
       assert.equal(receipt.buildSha256, wasmSha256);

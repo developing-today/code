@@ -6,6 +6,11 @@ import { previewScoreRun, publicScoreRun, verifyScoreReceipt } from "../player/c
 
 import { guest, recorded, signer, id, build, viewer } from "./score-fixture.mjs";
 
+test.beforeEach(t => {
+  globalThis.location={origin:"https://id.test"};
+  t.after(()=>{ delete globalThis.location; });
+});
+
 test("public projection replays offline id.run/v1, removes private metadata and preserves final state",async()=>{
   const source=recorded(), original=structuredClone(source);
   const proof=await previewScoreRun(id,source,viewer,false,canonicalRunJson);
@@ -166,5 +171,31 @@ test("history pins signed receipt values and accepts only release, time and mode
   }
   for (const bad of [{trust:"all"},{build:"../x"},{revision:"ff"},{since:3,until:2},{until:-1}]) {
     await assert.rejects(svc.verifiedStandings(false,bad),/Invalid/);
+  }
+});
+
+test("Oracle: even a valid live receipt and matching keyset cannot cross browser origins", async()=>{
+  const proof=await previewScoreRun(id,recorded(),viewer,false,canonicalRunJson);
+  const origins=["https://id-launchpad.developing-today.workers.dev","https://id.test","https://id.test:9443"];
+  for (const issuer of origins) {
+    const {keys,sign}=await signer(issuer);
+    const receipt=await sign(proof,{from:1,to:3,batches:3});
+    const row={receipt,score:5,playerId:viewer,runId:receipt.runId,trust:"audited"};
+    const paths=[];
+    const request=async (path,options)=>{
+      paths.push(path.split("?")[0]);
+      assert.equal(options.mode,"same-origin");
+      assert.equal(options.redirect,"error");
+      return Response.json(path.includes("keys")?keys:{format:"id.leaderboard/v1",scope:id,viewer,rows:[row]});
+    };
+    const service=createAppServices({id,hosted:true,canonicalRunJson,request});
+    for (const origin of [...origins,"http://id.test","null",undefined]) {
+      globalThis.location={origin};
+      assert.equal(await verifyScoreReceipt(receipt,keys,canonicalRunJson),issuer===origin);
+      const {supported,rows}=await service.verifiedStandings();
+      assert.equal(supported,issuer===origin);
+      assert.deepEqual(rows,issuer===origin?[row]:[]);
+      assert.deepEqual(paths.splice(0),["/try/league/api","/.well-known/id-run-keys.json"]);
+    }
   }
 });
