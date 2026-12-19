@@ -125,3 +125,30 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    twos = Scorecard.record(Scorecard.empty, Scorecard.Category.Twos, [2, 2, 2, 2, 2]) ?? crash "open twos"
+    threes = Scorecard.record(twos, Scorecard.Category.Threes, [3, 3, 3, 3, 3]) ?? crash "open threes"
+    fours = Scorecard.record(threes, Scorecard.Category.Fours, [4, 4, 4, 4, 4]) ?? crash "open fours"
+    prior = Scorecard.record(fours, Scorecard.Category.Fives, [5, 5, 5, 1, 1]) ?? crash "open fives"
+    hand = [6, 1, 1, 1, 1]
+    next = Scorecard.record(prior, Scorecard.Category.Sixes, hand) ?? crash "crosses bonus threshold"
+    match (Scorecard.preview_totals(prior, hand), Scorecard.preview_totals(next, hand)) {
+        (Ok(choices), Ok(after)) => match (List.get(choices, 0), List.get(choices, 1), List.first(after)) {
+            (Ok(ones), Ok(sixes), Ok(already_paid)) => match (ones.slot.category, sixes.slot.category, already_paid.slot.category) {
+                (Scorecard.Category.Ones, Scorecard.Category.Sixes, Scorecard.Category.Ones) =>
+                    ones.slot.points == 4 and ones.resulting.total == 99 and ones.bonus_added == 35
+                    and sixes.slot.points == 6 and sixes.resulting.total == 101 and sixes.bonus_added == 35
+                    and already_paid.resulting.total == 105 and already_paid.bonus_added == 0
+                    and Scorecard.totals(prior).total == 60
+                    and List.all(choices, |choice| match Scorecard.record(prior, choice.slot.category, hand) {
+                        Ok(applied) => Scorecard.totals(applied).total == choice.resulting.total
+                        Err(_) => Bool.False
+                    })
+                _ => Bool.False
+            }
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+}
