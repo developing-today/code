@@ -23,6 +23,7 @@ async function start() {
     : "Browsing public replays. Sign in to deposit a copy.";
   let panel, selection = 0;
   mountReplayLibrary(document.querySelector("#objects"), {
+    initialId: new URL(location.href).searchParams.get("id"),
     viewerId: profile?.id ?? null, pins: [key.publicKey], inspect,
     async onSelect(item) {
       const current = ++selection;
