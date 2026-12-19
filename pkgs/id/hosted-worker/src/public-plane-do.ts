@@ -330,6 +330,7 @@ export class PublicPlaneDO {
   }
 
   private async mint(req: Request): Promise<Response> {
+    this.publisher(req);
     const { publication } = this.plane();
     const body = await bodyObject(req);
     exactKeys(body, ["content_id"]);
@@ -348,17 +349,16 @@ export class PublicPlaneDO {
   }
 
   private async read(req: Request, contentId: string): Promise<Response> {
+    this.publisher(req);
     const { publication } = this.plane();
-    const result = await publication.readPublished(contentId);
-    const etag = `"${result.head.contentId}"`;
+    const etag = `"${contentId}"`;
     // Publications are revocable/unpublishable by contentId, so avoid immutable
     // 1-year caching here; epoch-gated immutable delivery awaits a CDN-eligible adapter.
     const headers: Record<string, string> = {
       "cache-control": "public, max-age=60, must-revalidate",
       "x-content-type-options": "nosniff",
       etag,
-      "x-content-id": result.head.contentId,
-      "x-size-bytes": String(result.head.sizeBytes),
+      "x-content-id": contentId,
     };
     const ifNoneMatch = req.headers.get("if-none-match");
     if (ifNoneMatch) {
@@ -367,9 +367,13 @@ export class PublicPlaneDO {
         .map((tag) => tag.trim())
         .some((tag) => tag === "*" || tag === etag || tag === `W/${etag}`);
       if (matched) {
+        // Confirm publication is still live without reading object bytes from R2.
+        await publication.mintPublicCapability({ contentId });
         return new Response(null, { status: 304, headers });
       }
     }
+    const result = await publication.readPublished(contentId);
+    headers["x-size-bytes"] = String(result.head.sizeBytes);
     return new Response(result.bytes as BodyInit, {
       status: 200,
       headers: {
@@ -380,6 +384,7 @@ export class PublicPlaneDO {
   }
 
   private async cdnPath(req: Request): Promise<Response> {
+    this.publisher(req);
     const { publication } = this.plane();
     const body = await bodyObject(req);
     exactKeys(body, ["content_id"]);
@@ -393,6 +398,7 @@ export class PublicPlaneDO {
   }
 
   private async verifyCdn(req: Request): Promise<Response> {
+    this.publisher(req);
     const { publication } = this.plane();
     const body = await bodyObject(req);
     exactKeys(body, ["url"]);

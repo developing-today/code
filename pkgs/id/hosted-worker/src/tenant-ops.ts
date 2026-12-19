@@ -588,7 +588,44 @@ export class TenantOpsDO {
   }
 
   private async body(req: Request): Promise<Record<string, unknown>> {
-    const text = await req.text();
+    const maxBytes = 16 * 1024;
+    const declared = req.headers.get("content-length");
+    if (declared !== null) {
+      if (!/^\d+$/.test(declared.trim())) {
+        throw new FailClosed(400, "invalid_body", "content-length must be a non-negative integer");
+      }
+      if (Number(declared.trim()) > maxBytes) {
+        throw new FailClosed(413, "body_too_large", "request body exceeds 16 KiB limit");
+      }
+    }
+    let text: string;
+    if (req.body && typeof req.body.getReader === "function") {
+      const reader = req.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => {});
+          throw new FailClosed(413, "body_too_large", "request body exceeds 16 KiB limit");
+        }
+        chunks.push(value);
+      }
+      const merged = new Uint8Array(total);
+      let off = 0;
+      for (const ch of chunks) {
+        merged.set(ch, off);
+        off += ch.byteLength;
+      }
+      text = new TextDecoder().decode(merged);
+    } else {
+      text = await req.text();
+      if (new TextEncoder().encode(text).byteLength > maxBytes) {
+        throw new FailClosed(413, "body_too_large", "request body exceeds 16 KiB limit");
+      }
+    }
     if (text === "") return {};
     try {
       const parsed: unknown = JSON.parse(text);
@@ -603,9 +640,12 @@ export class TenantOpsDO {
   }
 
   /** Caller-supplied internal clock (the tenancy Worker's), so
-   * time-bearing steps are deterministic under test; defaults to
-   * the object's own clock. */
-  private at(body: Record<string, unknown>): string {
+   * time-bearing steps are deterministic under test; ignored for
+   * external front-door requests so owners cannot bypass cooling-off. */
+  private at(body: Record<string, unknown>, req?: Request): string {
+    if (req?.headers.get("x-hosted-front-door") === "1") {
+      return new Date().toISOString();
+    }
     const raw = body.at;
     if (raw === undefined) return new Date().toISOString();
     if (typeof raw !== "string" || Number.isNaN(Date.parse(raw))) {
@@ -650,21 +690,28 @@ export class TenantOpsDO {
     const actor = this.actor(req);
     this.requireActor(actor, ["owner"], "tenant request");
     const body = await this.body(req);
-    const at = this.at(body);
+    const at = this.at(body, req);
     const existing = this.row();
     if (existing !== null) return json(rowView(existing));
 
+    const fromFrontDoor = req.headers.get("x-hosted-front-door") === "1";
     const jurisdiction = this.requestJurisdiction(body);
     const participantKind = body.participantKind ?? "user_hosted";
     if (!(PARTICIPANT_KINDS as readonly unknown[]).includes(participantKind)) {
       throw new FailClosed(400, "invalid_body", `participantKind must be one of ${PARTICIPANT_KINDS.join(" | ")}`);
     }
+    if (fromFrontDoor && participantKind !== "user_hosted") {
+      throw new FailClosed(403, "participant_kind_not_permitted", "owners may only request user_hosted tenants");
+    }
     // d1 is the default: the owner ruling of 2026-11-26 (#15538)
     // supersedes Turso targets, tenant data included. The older
-    // backends stay accepted when a caller names them.
+    // backends stay accepted when a caller names them internally.
     const backend = body.backend ?? "d1";
     if (!(TENANT_BACKENDS as readonly unknown[]).includes(backend)) {
       throw new FailClosed(400, "invalid_body", `backend must be one of ${TENANT_BACKENDS.join(" | ")}`);
+    }
+    if (fromFrontDoor && backend !== "d1") {
+      throw new FailClosed(403, "backend_not_permitted", "owners may only request d1 tenants");
     }
     // Intent first: the row, carrying the deterministic request
     // id's inputs (tenant, jurisdiction), exists before any
@@ -970,11 +1017,18 @@ export class TenantOpsDO {
         "export-only: §4 names the ceiling trigger here, not abuse; failing closed",
       );
     }
-    const at = this.at(await this.body(req));
+    const at = this.at(await this.body(req), req);
     let row = this.requireRow("export-only");
     if (row.state === "export_only") {
       await this.publishGate(row);
       return json(rowView(row));
+    }
+    if (actor.role === "owner" && row.state === "suspended") {
+      throw new FailClosed(
+        403,
+        "actor_not_permitted",
+        "export-only: owners cannot self-transition a suspended tenant to export_only",
+      );
     }
     this.requireState(row, ["active", "suspended"], "export-only");
     const from = row.state;
@@ -994,7 +1048,7 @@ export class TenantOpsDO {
   private async delete(req: Request): Promise<Response> {
     const actor = this.actor(req);
     const body = await this.body(req);
-    const at = this.at(body);
+    const at = this.at(body, req);
     let row = this.requireRow("deletion");
     if (row.state === "deleted") {
       await this.publishGate(row);
@@ -1005,12 +1059,15 @@ export class TenantOpsDO {
       this.requireState(row, ["export_only"], "deletion");
       // The door refuses the tenant before anything here moves.
       await this.publishGate(row, "deleting");
-      // Phase 1: revocation first, before anything irreversible.
-      this.sql().exec(
-        "UPDATE credential SET revoked_at = ? WHERE tenant_id = ? AND revoked_at IS NULL",
-        at,
-        row.tenant_id,
-      );
+      // Phase 1: revoke every live credential through revokeCredential() so
+      // any configured upstream TokenIssuer also revokes its jti.
+      const liveCreds = this.sql()
+        .exec("SELECT credential_id FROM credential WHERE tenant_id = ? AND revoked_at IS NULL", row.tenant_id)
+        .toArray();
+      const revokeAt = new Date(at);
+      for (const cred of liveCreds) {
+        await revokeCredential(this.tenancySql(), String(cred.credential_id), this.env.TENANT_TOKEN_ISSUER, revokeAt);
+      }
       this.setMeta("deletion_requested_at", at);
       row = this.setState(row, "deleting");
       this.journal(at, "deleting", "export_only", "deleting", actor, { phase: "revoked" });

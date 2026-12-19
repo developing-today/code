@@ -1378,6 +1378,9 @@ export class UserDO {
     if (!peer) {
       throw new FailClosed(403, "bridge_proof_invalid", "the ID-key proof did not verify");
     }
+    if (context !== "b02-snapshot" && store.metaGet("bridge:b02:revocations:v1") !== null) {
+      new BridgeRevocationRegistry(store).check(irohHex, [], Date.now(), bindingId);
+    }
     return peer;
   }
 
@@ -1541,6 +1544,22 @@ export class UserDO {
   private forgetBridgeSession(socket: WsSocketLike, sid: string | null): void {
     this.liveSessions.delete(socket);
     if (sid !== null) {
+      const stateRows = this.state.storage.sql
+        .exec("SELECT state FROM bridge_ws_sessions WHERE sid = ?", sid)
+        .toArray();
+      if (stateRows.length > 0) {
+        try {
+          const parsed = JSON.parse(String(stateRows[0].state)) as { peerReceiptId?: unknown };
+          if (typeof parsed.peerReceiptId === "string" && parsed.peerReceiptId.length > 0) {
+            this.state.storage.sql.exec(
+              "DELETE FROM bridge_meta WHERE key = ?",
+              `bridge:verified-peer:${parsed.peerReceiptId}`,
+            );
+          }
+        } catch {
+          /* Ignore unreadable snapshot during cleanup. */
+        }
+      }
       const rows = this.state.storage.sql
         .exec("SELECT tenant_id, peer_id FROM sync_coord WHERE session_id = ? AND state = 'active'", sid)
         .toArray();
@@ -1581,6 +1600,20 @@ export class UserDO {
       closeQuietly(socket, 1011, "session_lost");
       return null;
     }
+    if (this.bridgeStore().metaGet("bridge:b02:revocations:v1") !== null) {
+      try {
+        new BridgeRevocationRegistry(this.bridgeStore()).check(
+          attachment.irohHex,
+          [],
+          Date.now(),
+          attachment.bindingId,
+        );
+      } catch {
+        this.forgetBridgeSession(socket, attachment.sid);
+        closeQuietly(socket, 1008, "bridge_peer_revoked");
+        return null;
+      }
+    }
     return this.openBridgeSession(socket, attachment, snapshot);
   }
 
@@ -1589,6 +1622,11 @@ export class UserDO {
     await this.ready;
     // Binary frames only: the bridge has no text frames.
     if (typeof message === "string") return;
+    if (message.byteLength > DEFAULT_BRIDGE_LIMITS.maxBatchBytes + 1) {
+      this.endBridgeSocket(ws);
+      closeQuietly(ws, 1009, "frame_too_large");
+      return;
+    }
     const transport = this.bridgeSessionFor(ws);
     if (!transport) return;
     await transport.deliver(new Uint8Array(message));
@@ -1895,23 +1933,43 @@ export class UserDO {
       }
       if (url.pathname === "/v1/bridge/pull" && req.method === "POST") {
         const irohHex = this.requireIroh(req);
-        const text = await readTextUpTo(req, 64 * 1024);
-        if (text === null) throw bodyTooLarge(64 * 1024);
-        await this.bridgeProof(req, bindingId, irohHex, "pull", new TextEncoder().encode(text));
+        const rawBytes = await readBytesUpTo(req, 64 * 1024);
+        if (rawBytes === null) throw bodyTooLarge(64 * 1024);
+        await this.bridgeProof(req, bindingId, irohHex, "pull", rawBytes);
         const store: SyncEventStore = this.eventLog().store;
         let positions = new Map<string, number>();
         let maxEvents = DEFAULT_BRIDGE_LIMITS.maxBatchEvents;
         try {
-          const parsed = JSON.parse(text) as {
-            positions?: { author: string; next_seq: number }[];
-            max_events?: number;
-          };
-          for (const p of parsed.positions ?? []) positions.set(p.author, p.next_seq);
-          if (parsed.max_events !== undefined) {
-            maxEvents = Math.max(1, Math.min(512, Math.floor(parsed.max_events)));
+          const text = new TextDecoder("utf-8", { fatal: true }).decode(rawBytes);
+          const parsed: unknown = JSON.parse(text);
+          if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+            throw new Error("pull body must be object");
+          }
+          const body = parsed as { positions?: unknown; max_events?: unknown };
+          if (body.positions !== undefined) {
+            if (!Array.isArray(body.positions)) throw new Error("positions must be array");
+            for (const p of body.positions) {
+              if (
+                typeof p !== "object" ||
+                p === null ||
+                typeof (p as { author?: unknown }).author !== "string" ||
+                typeof (p as { next_seq?: unknown }).next_seq !== "number" ||
+                !Number.isSafeInteger((p as { next_seq: number }).next_seq) ||
+                (p as { next_seq: number }).next_seq < 0
+              ) {
+                throw new Error("invalid position");
+              }
+              positions.set((p as { author: string }).author, (p as { next_seq: number }).next_seq);
+            }
+          }
+          if (body.max_events !== undefined) {
+            if (typeof body.max_events !== "number" || !Number.isFinite(body.max_events) || !Number.isSafeInteger(body.max_events)) {
+              throw new Error("max_events must be finite integer");
+            }
+            maxEvents = Math.max(1, Math.min(512, body.max_events));
           }
         } catch {
-          throw new FailClosed(400, "invalid_pull", "pull body must be JSON positions");
+          throw new FailClosed(400, "invalid_pull", "pull body must be valid JSON positions");
         }
         // The sync set beyond the caller's per-author frontiers, in
         // key order, bounded in count and bytes. Positions are the
@@ -2150,6 +2208,14 @@ export class UserDO {
           .exec("SELECT LENGTH(CAST(value AS BLOB)) AS n FROM kv WHERE key = ?", kvMatch[1])
           .toArray();
         const priorBytes = prior.length === 0 ? 0 : Number(prior[0].n);
+        if (prior.length === 0) {
+          const keyCount = Number(
+            this.state.storage.sql.exec("SELECT COUNT(*) AS n FROM kv").toArray()[0]?.n ?? 0,
+          );
+          if (keyCount >= 65536) {
+            throw new FailClosed(409, "kv_key_limit", "maximum KV key count (65536) reached");
+          }
+        }
         const headroom = this.kvHeadroom(priorBytes);
         let value: string | null;
         if (headroom === null) {
