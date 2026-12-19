@@ -42,7 +42,7 @@ export function openSafety(sql) {
     const only=(...fields)=>Object.keys(m).every(k=>['type','op','request',...fields].includes(k))
     function evidence(){
       if(!Number.isSafeInteger(m.seq)||typeof m.proof!=='string'||m.proof.length!==36)return
-      const row=first("SELECT actor,payload,at FROM events WHERE seq=? AND kind='chat' AND at>?",m.seq,now-15*60000)
+      const row=first("SELECT actor,payload,at FROM events WHERE seq=? AND kind='chat' AND at>? AND at<=?",m.seq,now-15*60000,now)
       if(!row||row.actor===owner)return
       const source=JSON.parse(row.payload)
       if(source.proof===m.proof)return {row,source}
@@ -111,6 +111,18 @@ export function safetyLink(online,send,say,clearSpeaker) {
   return {clear,restore,hidden,blocked,receive,request}
 }
 
+export function blockAvailability(api,target,nowMs=Date.now()){
+  if(!target||!address(target.id))return {canBlock:false,mode:'none',reason:'Visitor unavailable.'}
+  if(api.people?.().some(p=>p.id===target.id))
+    return {canBlock:true,mode:'live',reason:'Visitor is currently in the room (live block).'}
+  const hasReceipt=Number.isSafeInteger(target.seq)&&typeof target.proof==='string'&&target.proof.length===36
+  const age=Number.isFinite(target.at)?nowMs-target.at:NaN
+  const fresh=Number.isFinite(age)&&age>=0&&age<15*60000
+  if(hasReceipt&&fresh)
+    return {canBlock:true,mode:'receipt',reason:'Visitor departed · receipt-backed block available.'}
+  return {canBlock:false,mode:'none',reason:'Visitor departed and message receipt is unavailable or expired.'}
+}
+
 // Everything displayed here, including message evidence, is literal text.
 export function roomSafety(api,back,visitor,message) {
   const root=api.panel(message?'Report chat':visitor?'Block in Super':'Room safety')
@@ -133,6 +145,10 @@ export function roomSafety(api,back,visitor,message) {
   let busy=false
   async function apply(command,success){
     if(busy)return
+    if(command.op==='block'){
+      const check=blockAvailability(api,{id:command.peer,seq:command.seq,proof:command.proof,at:visitor?.at??message?.at})
+      if(!check.canBlock){status.textContent=check.reason;return}
+    }
     busy=true
     status.textContent='Waiting for confirmation…'
     const reply=await api.safety.request(command)
@@ -141,12 +157,16 @@ export function roomSafety(api,back,visitor,message) {
     if(reply.error){status.textContent=reply.error;return}
     root.replaceChildren(status)
     status.textContent=success
-    if(message&&!api.safety.hidden(message.id))
-      button('Block sender',()=>roomSafety(api,back,message))
+    if(message&&!api.safety.hidden(message.id)){
+      const avail=blockAvailability(api,message)
+      if(avail.canBlock)button('Block sender',()=>roomSafety(api,back,message))
+      else add('small',avail.reason)
+    }
     button('Back to hotel menu',back)
   }
   if(message){
     add('p',label(message.name,message.id)+' · '+message.text)
+    const avail=blockAvailability(api,message)
     if(!api.player.id?.startsWith('u-'))add('p','Sign in to report messages you receive while signed in. You can block this visitor now.')
     else {
       add('p','Send this recorded message, both room IDs and a reason to private server storage for seven days. Review is not guaranteed. No one is automatically penalized.')
@@ -159,13 +179,19 @@ export function roomSafety(api,back,visitor,message) {
       }
       button('Submit report',()=>apply({op:'report',seq:message.seq,proof:message.proof,reason:select.value},'Report stored privately.'))
     }
-    button('Block sender',()=>roomSafety(api,back,message))
+    const blockBtn=button('Block sender',()=>roomSafety(api,back,message))
+    if(!avail.canBlock)blockBtn.disabled=true
+    add('small',avail.reason)
   } else {
     add('p','A 30-day block stops room chat both ways and hides that avatar on your screen. They can still see you in the public room. Manage postcards separately at reception.')
     add('small','Guest IDs can change. To report a recent message, select Report beside it before blocking.')
     if(visitor){
+      const avail=blockAvailability(api,visitor)
       add('p',label(visitor.name,visitor.id))
-      button('Confirm block',()=>apply({op:'block',peer:visitor.id,seq:visitor.seq,proof:visitor.proof},'Room block saved.'))
+      add('small',avail.reason)
+      const confirmBtn=button(avail.mode==='receipt'?'Confirm receipt-backed block':'Confirm block',
+        ()=>apply({op:'block',peer:visitor.id,seq:visitor.seq,proof:visitor.proof},'Room block saved.'))
+      if(!avail.canBlock)confirmBtn.disabled=true
     } else {
       const rows=api.safety.blocked()
       if(!rows.length)add('p','No room blocks.')

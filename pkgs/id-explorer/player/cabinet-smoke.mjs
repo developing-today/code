@@ -12,7 +12,7 @@ const path="/try/midway.download";
 const cacheName="id-player-midway-v1";
 const types={".js":"text/javascript",".mjs":"text/javascript",".wasm":"application/wasm",
   ".json":"application/json",".css":"text/css",".html":"text/html",".download":"application/octet-stream"};
-let offline=false,downloads=0,leaked=false;
+let broken=false,offline=false,downloads=0,leaked=false;
 const server=createServer(async(req,res)=>{
   if(offline)return req.socket.destroy();
   const url=new URL(req.url,"http://localhost"),key=url.pathname;
@@ -26,7 +26,11 @@ const server=createServer(async(req,res)=>{
   if(key==="/try/player/profile"){
     res.setHeader("Content-Type","application/json");res.end('{"id":null}');return;
   }
-  if(key===path){downloads++;leaked ||= !!(req.headers.cookie || req.headers.referer)}
+  if(key===path){
+    downloads++;
+    leaked ||= !!(req.headers.cookie || req.headers.referer);
+    if(broken){res.end("incomplete bundle");return}
+  }
   const relative=key==="/try/player/"?"player/index.html":key.slice(5);
   if(!types[extname(relative)]||!/^(?:player\/|community\/|midway\.download$)/.test(relative)){
     res.writeHead(404);res.end();return;
@@ -112,6 +116,25 @@ try {
   assert.equal(downloads,1);
   assert.equal(leaked,false);
   assert.deepEqual(await page.evaluate(()=>caches.keys()),[cacheName]);
+  // Model an older cache entry with just Bricks in its game manifest.
+  // A bad release must leave that entry usable without network access.
+  await page.evaluate(async([name,key])=>{
+    const cache=await caches.open(name), saved=await cache.match(key);
+    const headers=new Headers(saved.headers);
+    headers.set("X-Games","bricks");
+    await cache.put(key,new Response(saved.body,{headers}));
+  },[cacheName,path]);
+  const cachedGames=()=>page.evaluate(async([cacheName,key])=>
+    (await caches.match(key,{cacheName})).headers.get("X-Games").split(","),[cacheName,path]);
+  const update=async()=>{
+    await button("Update offline games").click();
+    await frame.locator("#refresh-games:enabled").waitFor();
+  };
+  broken=true;
+  await update();
+  assert.equal(downloads,2);
+  assert.deepEqual(await cachedGames(),["bricks"]);
+  broken=false;
   offline=true;
   await context.setOffline(true);
   await open("bricks","&cabinet=1");
@@ -128,6 +151,17 @@ try {
   await frame.locator("#step").click();
   assert.equal(await tick(),before+1);
   // Keep the loopback server unavailable while the device reports a link.
+  offline=false;
+  await context.setOffline(false);
+  await open("bricks","&cabinet=1");
+  await ready("bricks");
+  await frame.locator("#cabinet-tools").click();
+  await update();
+  assert.equal(downloads,3);
+  assert.equal(leaked,false);
+  assert.ok((await cachedGames()).includes("switchback"));
+  console.log("PASS: corrupt refresh retains playable Bricks, retry updates the collection in place");
+  offline=true;
   // Network fetch fails, so the same opaque cached edition must still mark
   // this new run as offline, even before any input has reached the game.
   await context.setOffline(false);
@@ -148,6 +182,7 @@ try {
   await button("Remove offline games").click();
   await button("Keep games offline").waitFor();
   assert.equal(await page.evaluate(n=>caches.has(n),cacheName),false);
+  assert.equal(await button("Update offline games").isVisible(),false);
   assert.equal(await page.evaluate(()=>localStorage.getItem("sentinel")),"private");
   assert.deepEqual(errors,[]);
   console.log("PASS: optional anonymous collection, offline Bricks frame, one step, opaque storage, reconnect and remove");

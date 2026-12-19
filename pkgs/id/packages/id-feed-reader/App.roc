@@ -113,7 +113,9 @@ parse_feed_impl = |xml| {
             Ok(entry) => entry.start
         }
         header = Str.from_utf8_lossy(List.take_first(bytes, first_entry))
-        { title: element_text(header, "title"), entries: collect_entries(bytes, first_entry, open, close, is_atom, []) }
+        # An optional RSS channel image has its own title.
+        feed_header = if is_rss { without_metadata_element(header, "image") } else { header }
+        { title: element_text(feed_header, "title"), entries: collect_entries(bytes, first_entry, open, close, is_atom, []) }
     } else {
         empty_feed
     }
@@ -174,13 +176,13 @@ collect_entries = |bytes, cursor, open, close, is_atom, acc| {
 # Atom permits one optional source block carrying metadata about a
 # different feed. Its title, ID and links do not describe this entry.
 # Skip that block but leave the original text elsewhere untouched.
-without_atom_source : Str -> Str
-without_atom_source = |xml| {
+without_metadata_element : Str, Str -> Str
+without_metadata_element = |xml, tag| {
     bytes = Str.to_utf8(xml)
-    match find_element_open(bytes, Str.to_utf8("<source"), 0) {
+    match find_element_open(bytes, Str.to_utf8("<${tag}"), 0) {
         Err(NoEntry) => xml
         Ok(source) => {
-            close = Str.to_utf8("</source>")
+            close = Str.to_utf8("</${tag}>")
             end = find_markup_bytes(bytes, close, source.body)
             prefix = List.take_first(bytes, source.start)
             if end >= List.len(bytes) {
@@ -194,7 +196,7 @@ without_atom_source = |xml| {
 
 parse_entry : Str, Bool -> Entry
 parse_entry = |xml, is_atom| {
-    own = if is_atom { without_atom_source(xml) } else { xml }
+    own = if is_atom { without_metadata_element(xml, "source") } else { xml }
     title = element_text(own, "title")
     summary = if is_atom { element_text(own, "summary") } else { element_text(own, "description") }
     raw_link = if is_atom { atom_link(own) } else { element_text(own, "link") }
