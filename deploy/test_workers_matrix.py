@@ -16,6 +16,7 @@ Checks:
 Oracle: deploy/units.json, pm-stack/platform/workers.json, git ls-files,
 and the repo filesystem.
 """
+
 from __future__ import annotations
 
 import json
@@ -97,7 +98,9 @@ class TestWorkersMigrationMatrix(unittest.TestCase):
         dupes = [uid for uid, c in counts.items() if c > 1]
         self.assertEqual(dupes, [], f"Duplicate unit_ids in matrix: {dupes}")
         missing = sorted(set(expected) - set(entry_ids))
-        self.assertEqual(missing, [], f"Missing units.json worker/record-only ids: {missing}")
+        self.assertEqual(
+            missing, [], f"Missing units.json worker/record-only ids: {missing}"
+        )
 
         for u in self.units_json["units"]:
             if u["kind"] in ("worker", "record-only"):
@@ -139,12 +142,13 @@ class TestWorkersMigrationMatrix(unittest.TestCase):
             text=True,
         ).splitlines()
         wrangler_cfgs = {
-            f for f in tracked
+            f
+            for f in tracked
             if not f.startswith(("doc/", "pkgs/wrangler/", "pkgs/cf/"))
         }
-        covered = {e["wrangler_config"] for e in self.entries if e["wrangler_config"]} | {
-            c["path"] for c in self.matrix.get("companion_configs", [])
-        }
+        covered = {
+            e["wrangler_config"] for e in self.entries if e["wrangler_config"]
+        } | {c["path"] for c in self.matrix.get("companion_configs", [])}
         uncovered = sorted(wrangler_cfgs - covered)
         self.assertEqual(uncovered, [], f"Uncovered wrangler configs: {uncovered}")
 
@@ -163,7 +167,9 @@ class TestWorkersMigrationMatrix(unittest.TestCase):
             for s in e["secrets_referenced"]:
                 self.assertIsInstance(s, str, uid)
                 self.assertRegex(s, SECRET_NAME_RE, f"{uid}: invalid secret name {s!r}")
-                self.assertNotIn("=", s, f"{uid}: secret name contains assignment: {s!r}")
+                self.assertNotIn(
+                    "=", s, f"{uid}: secret name contains assignment: {s!r}"
+                )
                 self.assertNotIn(":", s, f"{uid}: secret name contains colon: {s!r}")
                 union_secrets.add(s)
 
@@ -178,7 +184,9 @@ class TestWorkersMigrationMatrix(unittest.TestCase):
         self.assertEqual(ids, sorted(ids), "units must be sorted by unit_id")
 
         comp_paths = [c["path"] for c in self.matrix.get("companion_configs", [])]
-        self.assertEqual(comp_paths, sorted(comp_paths), "companion_configs must be sorted by path")
+        self.assertEqual(
+            comp_paths, sorted(comp_paths), "companion_configs must be sorted by path"
+        )
 
         for list_key in ("baseline_missing_unit_ids", "distinct_secret_names"):
             vals = self.matrix.get(list_key, [])
@@ -218,7 +226,9 @@ class TestWorkersMigrationMatrix(unittest.TestCase):
             counts["census_live_only"],
             sum(1 for e in self.entries if e["source_kind"] == "census-live-only"),
         )
-        self.assertEqual(counts["companion_configs"], len(self.matrix["companion_configs"]))
+        self.assertEqual(
+            counts["companion_configs"], len(self.matrix["companion_configs"])
+        )
         self.assertEqual(
             counts["distinct_secret_names"],
             len(self.matrix["distinct_secret_names"]),
@@ -238,9 +248,13 @@ class TestWorkersMigrationMatrix(unittest.TestCase):
             uid = e["unit_id"]
             missing_keys = REQUIRED_KEYS - set(e.keys())
             self.assertEqual(missing_keys, set(), f"{uid}: missing keys {missing_keys}")
-            self.assertIn(e["family"], VALID_FAMILIES, f"{uid}: invalid family {e['family']!r}")
+            self.assertIn(
+                e["family"], VALID_FAMILIES, f"{uid}: invalid family {e['family']!r}"
+            )
             for sf in e.get("secondary_families", []):
-                self.assertIn(sf, VALID_FAMILIES, f"{uid}: invalid secondary family {sf!r}")
+                self.assertIn(
+                    sf, VALID_FAMILIES, f"{uid}: invalid secondary family {sf!r}"
+                )
             self.assertIsInstance(e["uses_versions_api"], bool, uid)
             self.assertIsInstance(e["migration_issue"], int, uid)
             if e["last_deployed_commit"] is not None:

@@ -8,6 +8,7 @@
 ## 1. Capability and Account Limits (`urn:ietf:params:jmap:blob`)
 
 RFC 9404 extends JMAP (RFC 8620) under the capability URI `urn:ietf:params:jmap:blob` so clients can create, read, and reverse-lookup binary blobs inline within standard JMAP method call chains rather than always requiring separate HTTP upload/download round trips. Account capability metadata advertises:
+
 - **`maxSizeBlobSet`**: Maximum blob size in octets allowed during creation (or `null` if no limit is advertised).
 - **`maxDataSources`**: Maximum number of data-source entries per `Blob/upload` creation object.
 - **`supportedTypeNames`**: Data type names supported for reverse lookups via `Blob/lookup`.

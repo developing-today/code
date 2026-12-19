@@ -137,8 +137,8 @@ pub fn derive_version(
             format!("{next}-dev.{distance}{meta_part}")
         }
         None => {
-            let has_non_dirty_meta = hash.is_some_and(|h| !h.is_empty())
-                || matches!(branch, DeriveBranch::Feature(_));
+            let has_non_dirty_meta =
+                hash.is_some_and(|h| !h.is_empty()) || matches!(branch, DeriveBranch::Feature(_));
             if distance == 0 && meta.is_empty() {
                 format!("{}-dev", Core::FIRST)
             } else if distance == 0 && !has_non_dirty_meta {
@@ -160,7 +160,10 @@ pub fn is_dirty_version_string(s: &str) -> bool {
 }
 
 /// Refuse if an artifact string carries `.dirty` (R-PRE-5, §11 item 7).
-pub fn reject_dirty_artifact(unit: &UnitName, reported_version: Option<&str>) -> Result<(), Refusal> {
+pub fn reject_dirty_artifact(
+    unit: &UnitName,
+    reported_version: Option<&str>,
+) -> Result<(), Refusal> {
     if let Some(ver) = reported_version
         && is_dirty_version_string(ver)
     {

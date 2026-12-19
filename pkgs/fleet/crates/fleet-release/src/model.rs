@@ -316,7 +316,9 @@ impl Forge for MemBackend {
         let mut w = self.world.borrow_mut();
         if w.fail_gh_remaining > 0 {
             w.fail_gh_remaining -= 1;
-            return Err(BackendError::CommandFailed("injected GH failure".to_string()));
+            return Err(BackendError::CommandFailed(
+                "injected GH failure".to_string(),
+            ));
         }
         if let Some(existing) = w.releases.get(&spec.tag_name) {
             return Ok(existing.clone());
@@ -326,7 +328,10 @@ impl Forge for MemBackend {
         let rel = GhRelease {
             id,
             tag_name: spec.tag_name.clone(),
-            html_url: format!("https://github.com/developing-today/code/releases/tag/{}", spec.tag_name),
+            html_url: format!(
+                "https://github.com/developing-today/code/releases/tag/{}",
+                spec.tag_name
+            ),
             prerelease: spec.prerelease,
             make_latest: spec.make_latest && !spec.prerelease,
             body: spec.body.clone(),

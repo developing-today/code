@@ -13,7 +13,7 @@
 //! Oracle: `validator-rejects` and `topological-order` in `tests/planner_properties.rs`.
 
 use crate::glob::Glob;
-use crate::model::{Registry, UnitKind, REGISTRY_SCHEMA};
+use crate::model::{REGISTRY_SCHEMA, Registry, UnitKind};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -65,7 +65,10 @@ pub fn validate_registry(registry: &Registry) -> Result<ValidatedRegistry, Vec<V
     if registry.schema != REGISTRY_SCHEMA {
         errors.push(ValidationError::new(
             "bad-schema",
-            format!("expected schema {REGISTRY_SCHEMA:?}, found {:?}", registry.schema),
+            format!(
+                "expected schema {REGISTRY_SCHEMA:?}, found {:?}",
+                registry.schema
+            ),
         ));
     }
     if registry.map_version == 0 {
@@ -77,10 +80,7 @@ pub fn validate_registry(registry: &Registry) -> Result<ValidatedRegistry, Vec<V
 
     let check_glob = |ctx: &str, pat: &str, errs: &mut Vec<ValidationError>| {
         if let Err(e) = Glob::compile(pat) {
-            errs.push(ValidationError::new(
-                "invalid-glob",
-                format!("{ctx}: {e}"),
-            ));
+            errs.push(ValidationError::new("invalid-glob", format!("{ctx}: {e}")));
         }
     };
 
@@ -96,7 +96,10 @@ pub fn validate_registry(registry: &Registry) -> Result<ValidatedRegistry, Vec<V
 
     for (name, sset) in &registry.shared {
         if name.is_empty() {
-            errors.push(ValidationError::new("invalid-shared", "shared set name cannot be empty"));
+            errors.push(ValidationError::new(
+                "invalid-shared",
+                "shared set name cannot be empty",
+            ));
         }
         if sset.globs.is_empty() {
             errors.push(ValidationError::new(
@@ -132,7 +135,10 @@ pub fn validate_registry(registry: &Registry) -> Result<ValidatedRegistry, Vec<V
         if unit.kind != UnitKind::RecordOnly && unit.paths.is_empty() {
             errors.push(ValidationError::new(
                 "empty-paths",
-                format!("non-record-only unit {:?} must declare at least one path glob", unit.id),
+                format!(
+                    "non-record-only unit {:?} must declare at least one path glob",
+                    unit.id
+                ),
             ));
         }
         for g in &unit.paths {

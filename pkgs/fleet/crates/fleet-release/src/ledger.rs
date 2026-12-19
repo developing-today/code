@@ -183,12 +183,12 @@ impl LedgerState {
                 if rest == "_meta.json" || !rest.ends_with(".json") {
                     continue;
                 }
-                let unit_state: UnitLedgerState = serde_json::from_slice(bytes)
-                    .map_err(|e| format!("invalid {path}: {e}"))?;
+                let unit_state: UnitLedgerState =
+                    serde_json::from_slice(bytes).map_err(|e| format!("invalid {path}: {e}"))?;
                 state.units.insert(unit_state.unit.clone(), unit_state);
             } else if path.starts_with("log/") && path.ends_with(".jsonl") {
-                let text = std::str::from_utf8(bytes)
-                    .map_err(|e| format!("non-utf8 {path}: {e}"))?;
+                let text =
+                    std::str::from_utf8(bytes).map_err(|e| format!("non-utf8 {path}: {e}"))?;
                 let mut entries = Vec::new();
                 for (idx, line) in text.lines().enumerate() {
                     let trimmed = line.trim();
@@ -201,8 +201,8 @@ impl LedgerState {
                 }
                 state.logs.insert(path.clone(), entries);
             } else if path.starts_with("evidence/") && path.ends_with(".json") {
-                let text = std::str::from_utf8(bytes)
-                    .map_err(|e| format!("non-utf8 {path}: {e}"))?;
+                let text =
+                    std::str::from_utf8(bytes).map_err(|e| format!("non-utf8 {path}: {e}"))?;
                 state.evidence.insert(path.clone(), text.to_string());
             }
         }
@@ -231,7 +231,9 @@ impl LedgerState {
                 .extend(new_entries.iter().cloned());
         }
         for (path, body) in &delta.evidence_files {
-            next.evidence.entry(path.clone()).or_insert_with(|| body.clone());
+            next.evidence
+                .entry(path.clone())
+                .or_insert_with(|| body.clone());
         }
         Ok(next)
     }
@@ -370,7 +372,10 @@ impl LedgerState {
     }
 
     /// Encode the delta into relative tree file updates (`path -> bytes`) for `GitCli`.
-    pub fn render_delta_files(&self, delta: &LedgerDelta) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    pub fn render_delta_files(
+        &self,
+        delta: &LedgerDelta,
+    ) -> Result<BTreeMap<String, Vec<u8>>, String> {
         let mut files = BTreeMap::new();
         files.insert(
             "ledger.schema".to_string(),
@@ -671,12 +676,10 @@ pub fn build_deploy_records(
                 }
             }
         }
-        let entry = units
-            .entry(unit.to_string())
-            .or_insert(DeployRecordUnit {
-                last_released: None,
-                last_attempt: None,
-            });
+        let entry = units.entry(unit.to_string()).or_insert(DeployRecordUnit {
+            last_released: None,
+            last_attempt: None,
+        });
         entry.last_released = Some(DeployRecordLastReleased {
             sha: tagged.commit.to_string(),
             input_hash,
@@ -697,12 +700,10 @@ pub fn build_deploy_records(
                 }
             }
             if let Some(att) = &ustate.last_attempt {
-                let entry = units
-                    .entry(unit_name.clone())
-                    .or_insert(DeployRecordUnit {
-                        last_released: None,
-                        last_attempt: None,
-                    });
+                let entry = units.entry(unit_name.clone()).or_insert(DeployRecordUnit {
+                    last_released: None,
+                    last_attempt: None,
+                });
                 entry.last_attempt = Some(DeployRecordLastAttempt {
                     sha: att.sha.clone(),
                     outcome: att.outcome.clone(),

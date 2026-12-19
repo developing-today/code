@@ -4,9 +4,9 @@
 //! Oracle: `validator-rejects` and `records-validation`.
 
 use fleet_units::model::{
-    ArtifactSpec, BuildSpec, Defaults, DestinationSpec, Exclusion, MigrationSpec, Records,
-    Registry, SharedAffects, SharedSet, TagSpec, TestSpec, Unit, UnitKind, UnmappedPolicy,
-    UnmappedScope, VerifySpec, REGISTRY_SCHEMA,
+    ArtifactSpec, BuildSpec, Defaults, DestinationSpec, Exclusion, MigrationSpec, REGISTRY_SCHEMA,
+    Records, Registry, SharedAffects, SharedSet, TagSpec, TestSpec, Unit, UnitKind, UnmappedPolicy,
+    UnmappedScope, VerifySpec,
 };
 use fleet_units::validate::validate_registry;
 use std::collections::BTreeMap;
@@ -167,7 +167,8 @@ fn records_rejects_wrong_schema_duplicate_keys_and_bad_sha() {
     let dup = r#"{"schema":"deploy-records/v1","units":{"a":{},"a":{}}}"#;
     assert!(Records::from_json_str(dup).is_err());
 
-    let bad_sha = r#"{"schema":"deploy-records/v1","units":{"a":{"last_released":{"sha":"main"}}}}"#;
+    let bad_sha =
+        r#"{"schema":"deploy-records/v1","units":{"a":{"last_released":{"sha":"main"}}}}"#;
     assert!(Records::from_json_str(bad_sha).is_err());
 
     let valid = r#"{"schema":"deploy-records/v1","units":{"a":{"last_released":{"sha":"d11a847846300854ebb922824b6f9f4277833e30","input_hash":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","extra_future_field":123}}}}"#;

@@ -91,100 +91,100 @@ while [[ $# -gt 0 ]]; do
   arg="$1"
   case "$arg" in
   --dry-run)
-    if [[ -n ${SEEN_OPT[--dry-run]:-} ]]; then
+    if [[ -n ${SEEN_OPT[--dry - run]:-} ]]; then
       fail_usage "duplicate option: --dry-run"
     fi
-    SEEN_OPT[--dry-run]=1
+    SEEN_OPT[--dry - run]=1
     DRY_RUN=1
     shift
     ;;
   --mode)
-    require_val "$arg" "${2-}" "$(( $# >= 2 ))"
+    require_val "$arg" "${2-}" "$(($# >= 2))"
     MODE="$2"
     shift 2
     ;;
   --fleet-ref)
-    require_val "$arg" "${2-}" "$(( $# >= 2 ))"
+    require_val "$arg" "${2-}" "$(($# >= 2))"
     FLEET_REF="$2"
     shift 2
     ;;
   --repo)
-    require_val "$arg" "${2-}" "$(( $# >= 2 ))"
+    require_val "$arg" "${2-}" "$(($# >= 2))"
     REPO="$2"
     shift 2
     ;;
   --asset-name)
-    require_val "$arg" "${2-}" "$(( $# >= 2 ))"
+    require_val "$arg" "${2-}" "$(($# >= 2))"
     ASSET_NAME="$2"
     shift 2
     ;;
   --dest-dir)
-    require_val "$arg" "${2-}" "$(( $# >= 2 ))"
+    require_val "$arg" "${2-}" "$(($# >= 2))"
     DEST_DIR="$2"
     shift 2
     ;;
   --expected-sha256)
-    require_val "$arg" "${2-}" "$(( $# >= 2 ))"
+    require_val "$arg" "${2-}" "$(($# >= 2))"
     EXPECTED_SHA256="$2"
     shift 2
     ;;
   --artifact-dir)
-    require_val "$arg" "${2-}" "$(( $# >= 2 ))"
+    require_val "$arg" "${2-}" "$(($# >= 2))"
     ARTIFACT_DIR="$2"
     shift 2
     ;;
   --bootstrap-bin)
-    require_val "$arg" "${2-}" "$(( $# >= 2 ))"
+    require_val "$arg" "${2-}" "$(($# >= 2))"
     BOOTSTRAP_BIN="$2"
     shift 2
     ;;
   --bootstrap-sha256)
-    require_val "$arg" "${2-}" "$(( $# >= 2 ))"
+    require_val "$arg" "${2-}" "$(($# >= 2))"
     BOOTSTRAP_SHA256="$2"
     shift 2
     ;;
   --remote-build-cmd)
-    require_val "$arg" "${2-}" "$(( $# >= 2 ))"
+    require_val "$arg" "${2-}" "$(($# >= 2))"
     REMOTE_BUILD_CMD="$2"
     shift 2
     ;;
   --requested-mode)
-    require_val "$arg" "${2-}" "$(( $# >= 2 ))"
+    require_val "$arg" "${2-}" "$(($# >= 2))"
     REQUESTED_MODE="$2"
     shift 2
     ;;
   --out-json)
-    require_val "$arg" "${2-}" "$(( $# >= 2 ))"
+    require_val "$arg" "${2-}" "$(($# >= 2))"
     OUT_JSON="$2"
     shift 2
     ;;
   --github-output)
-    require_val "$arg" "${2-}" "$(( $# >= 2 ))"
+    require_val "$arg" "${2-}" "$(($# >= 2))"
     GITHUB_OUTPUT_FILE="$2"
     shift 2
     ;;
   --step-summary)
-    require_val "$arg" "${2-}" "$(( $# >= 2 ))"
+    require_val "$arg" "${2-}" "$(($# >= 2))"
     STEP_SUMMARY_FILE="$2"
     shift 2
     ;;
   --gh-bin)
-    require_val "$arg" "${2-}" "$(( $# >= 2 ))"
+    require_val "$arg" "${2-}" "$(($# >= 2))"
     GH_BIN="$2"
     shift 2
     ;;
   --curl-bin)
-    require_val "$arg" "${2-}" "$(( $# >= 2 ))"
+    require_val "$arg" "${2-}" "$(($# >= 2))"
     CURL_BIN="$2"
     shift 2
     ;;
   --sha256-bin)
-    require_val "$arg" "${2-}" "$(( $# >= 2 ))"
+    require_val "$arg" "${2-}" "$(($# >= 2))"
     SHA256_BIN="$2"
     shift 2
     ;;
   --now)
-    require_val "$arg" "${2-}" "$(( $# >= 2 ))"
+    require_val "$arg" "${2-}" "$(($# >= 2))"
     NOW_ISO="$2"
     shift 2
     ;;

@@ -61,13 +61,26 @@ class LaptopConvergeTests(unittest.TestCase):
         targets = lc.load_targets(UNITS_JSON)
         laptop = [t for t in targets if t.kind == "laptop-service"]
         sets = [t for t in targets if t.kind == "systemd-set"]
-        self.assertEqual(len(laptop), 14, f"expected 14 laptop-service, got {[t.unit for t in laptop]}")
-        self.assertEqual(len(sets), 3, f"expected 3 systemd-set, got {[t.unit for t in sets]}")
+        self.assertEqual(
+            len(laptop),
+            14,
+            f"expected 14 laptop-service, got {[t.unit for t in laptop]}",
+        )
+        self.assertEqual(
+            len(sets), 3, f"expected 3 systemd-set, got {[t.unit for t in sets]}"
+        )
         self.assertEqual(len(targets), 17)
         self.assertEqual([t.unit for t in targets], sorted(t.unit for t in targets))
 
     def test_strict_arg_rejection(self) -> None:
-        base = ["--units-json", str(UNITS_JSON), "--manifest", str(self.manifest), "--state", str(self.state)]
+        base = [
+            "--units-json",
+            str(UNITS_JSON),
+            "--manifest",
+            str(self.manifest),
+            "--state",
+            str(self.state),
+        ]
         bad_cases = [
             [*base, "--unknown"],
             [*base, "--uni", "mcpx-laptop"],  # allow_abbrev=False
@@ -76,27 +89,36 @@ class LaptopConvergeTests(unittest.TestCase):
             [*base, "stray-positional"],
             [*base, "--dry-run", "--apply"],  # mutually exclusive
             [*base, "--unit", "does-not-exist"],
-            [*base, "--unit", "fleet-hosted"],  # worker unit, not laptop-service/systemd-set
+            [
+                *base,
+                "--unit",
+                "fleet-hosted",
+            ],  # worker unit, not laptop-service/systemd-set
             [*base, "--apply"],  # missing --download-dir
         ]
         for argv in bad_cases:
             with self.subTest(argv=argv):
                 res = self.run_cli(*argv)
-                self.assertEqual(res.returncode, 2, f"stdout={res.stdout} stderr={res.stderr}")
+                self.assertEqual(
+                    res.returncode, 2, f"stdout={res.stdout} stderr={res.stderr}"
+                )
 
     def test_convergence_decisions(self) -> None:
         c1, c2, c3 = sha_of(1), sha_of(2), sha_of(3)
         d1 = digest_of(b"one")
         d2 = digest_of(b"two")
-        targets = lc.load_targets(UNITS_JSON, unit_filter=[
-            "iroh-relay",
-            "pm-aggregator",
-            "pm-projector",
-            "route-proxy",
-            "queue-broker",
-            "secrets-broker",
-            "nixos-amd",
-        ])
+        targets = lc.load_targets(
+            UNITS_JSON,
+            unit_filter=[
+                "iroh-relay",
+                "pm-aggregator",
+                "pm-projector",
+                "route-proxy",
+                "queue-broker",
+                "secrets-broker",
+                "nixos-amd",
+            ],
+        )
         manifest = {
             "iroh-relay": {
                 "tag": "iroh-relay/v0.1.0",
@@ -138,10 +160,30 @@ class LaptopConvergeTests(unittest.TestCase):
             },
         }
         state = {
-            "iroh-relay": {"tag": "iroh-relay/v0.1.0", "sha": c1, "asset_digest": d1, "dirty": False},
-            "pm-aggregator": {"tag": "pm-aggregator/v0.1.0", "sha": c1, "asset_digest": d1, "dirty": False},
-            "pm-projector": {"tag": "pm-projector/v0.1.0", "sha": c2, "asset_digest": d2, "dirty": False},
-            "secrets-broker": {"tag": "secrets-broker/v0.1.0-dirty", "sha": c1, "asset_digest": d1, "dirty": True},
+            "iroh-relay": {
+                "tag": "iroh-relay/v0.1.0",
+                "sha": c1,
+                "asset_digest": d1,
+                "dirty": False,
+            },
+            "pm-aggregator": {
+                "tag": "pm-aggregator/v0.1.0",
+                "sha": c1,
+                "asset_digest": d1,
+                "dirty": False,
+            },
+            "pm-projector": {
+                "tag": "pm-projector/v0.1.0",
+                "sha": c2,
+                "asset_digest": d2,
+                "dirty": False,
+            },
+            "secrets-broker": {
+                "tag": "secrets-broker/v0.1.0-dirty",
+                "sha": c1,
+                "asset_digest": d1,
+                "dirty": True,
+            },
         }
         plan = {e.unit: e for e in lc.compute_plan(targets, manifest, state)}
         self.assertEqual(plan["iroh-relay"].action, "up-to-date")
@@ -158,27 +200,39 @@ class LaptopConvergeTests(unittest.TestCase):
         art.write_bytes(b"good-binary")
         c1 = sha_of(10)
         d1 = digest_of(b"good-binary")
-        self.manifest.write_text(json.dumps({
-            "units": {
-                "pm-aggregator": {
-                    "tag": "pm-aggregator/v0.1.0",
-                    "sha": c1,
-                    "asset_digest": d1,
-                    "artifact_url": art.as_uri(),
+        self.manifest.write_text(
+            json.dumps(
+                {
+                    "units": {
+                        "pm-aggregator": {
+                            "tag": "pm-aggregator/v0.1.0",
+                            "sha": c1,
+                            "asset_digest": d1,
+                            "artifact_url": art.as_uri(),
+                        }
+                    }
                 }
-            }
-        }), encoding="utf-8")
+            ),
+            encoding="utf-8",
+        )
         marker = self.dir / "applied"
         apply_cmd = self.dir / "apply.sh"
-        apply_cmd.write_text(f"#!/usr/bin/env bash\ntouch '{marker}'\n", encoding="utf-8")
+        apply_cmd.write_text(
+            f"#!/usr/bin/env bash\ntouch '{marker}'\n", encoding="utf-8"
+        )
         apply_cmd.chmod(0o755)
         before = self.state.read_text(encoding="utf-8")
         res = self.run_cli(
-            "--units-json", str(UNITS_JSON),
-            "--manifest", str(self.manifest),
-            "--state", str(self.state),
-            "--unit", "pm-aggregator",
-            "--apply-cmd", str(apply_cmd),
+            "--units-json",
+            str(UNITS_JSON),
+            "--manifest",
+            str(self.manifest),
+            "--state",
+            str(self.state),
+            "--unit",
+            "pm-aggregator",
+            "--apply-cmd",
+            str(apply_cmd),
         )
         self.assertEqual(res.returncode, 0, res.stderr)
         data = json.loads(res.stdout)
@@ -193,30 +247,43 @@ class LaptopConvergeTests(unittest.TestCase):
         art.write_bytes(b"verified-payload")
         c1 = sha_of(20)
         d1 = digest_of(b"verified-payload")
-        self.manifest.write_text(json.dumps({
-            "units": {
-                "pm-aggregator": {
-                    "tag": "pm-aggregator/v0.1.0",
-                    "sha": c1,
-                    "asset_digest": d1,
-                    "artifact_url": art.as_uri(),
+        self.manifest.write_text(
+            json.dumps(
+                {
+                    "units": {
+                        "pm-aggregator": {
+                            "tag": "pm-aggregator/v0.1.0",
+                            "sha": c1,
+                            "asset_digest": d1,
+                            "artifact_url": art.as_uri(),
+                        }
+                    }
                 }
-            }
-        }), encoding="utf-8")
+            ),
+            encoding="utf-8",
+        )
         log = self.dir / "apply.log"
         apply_cmd = self.dir / "apply.sh"
-        apply_cmd.write_text(f"#!/usr/bin/env bash\necho \"$*\" >>'{log}'\n", encoding="utf-8")
+        apply_cmd.write_text(
+            f"#!/usr/bin/env bash\necho \"$*\" >>'{log}'\n", encoding="utf-8"
+        )
         apply_cmd.chmod(0o755)
         dl = self.dir / "dl"
 
         res = self.run_cli(
-            "--units-json", str(UNITS_JSON),
-            "--manifest", str(self.manifest),
-            "--state", str(self.state),
-            "--unit", "pm-aggregator",
+            "--units-json",
+            str(UNITS_JSON),
+            "--manifest",
+            str(self.manifest),
+            "--state",
+            str(self.state),
+            "--unit",
+            "pm-aggregator",
             "--apply",
-            "--download-dir", str(dl),
-            "--apply-cmd", str(apply_cmd),
+            "--download-dir",
+            str(dl),
+            "--apply-cmd",
+            str(apply_cmd),
         )
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertTrue(log.exists())
@@ -225,13 +292,19 @@ class LaptopConvergeTests(unittest.TestCase):
         # Re-run: now idempotently up-to-date and apply-cmd is NOT called again.
         log.unlink()
         res2 = self.run_cli(
-            "--units-json", str(UNITS_JSON),
-            "--manifest", str(self.manifest),
-            "--state", str(self.state),
-            "--unit", "pm-aggregator",
+            "--units-json",
+            str(UNITS_JSON),
+            "--manifest",
+            str(self.manifest),
+            "--state",
+            str(self.state),
+            "--unit",
+            "pm-aggregator",
             "--apply",
-            "--download-dir", str(dl),
-            "--apply-cmd", str(apply_cmd),
+            "--download-dir",
+            str(dl),
+            "--apply-cmd",
+            str(apply_cmd),
         )
         self.assertEqual(res2.returncode, 0, res2.stdout + res2.stderr)
         data2 = json.loads(res2.stdout)
@@ -243,31 +316,44 @@ class LaptopConvergeTests(unittest.TestCase):
         art.write_bytes(b"TAMPERED-bytes")
         c1 = sha_of(30)
         expected_digest = digest_of(b"original-bytes")
-        self.manifest.write_text(json.dumps({
-            "units": {
-                "pm-aggregator": {
-                    "tag": "pm-aggregator/v0.1.0",
-                    "sha": c1,
-                    "asset_digest": expected_digest,
-                    "artifact_url": art.as_uri(),
+        self.manifest.write_text(
+            json.dumps(
+                {
+                    "units": {
+                        "pm-aggregator": {
+                            "tag": "pm-aggregator/v0.1.0",
+                            "sha": c1,
+                            "asset_digest": expected_digest,
+                            "artifact_url": art.as_uri(),
+                        }
+                    }
                 }
-            }
-        }), encoding="utf-8")
+            ),
+            encoding="utf-8",
+        )
         marker = self.dir / "should-not-exist"
         apply_cmd = self.dir / "apply.sh"
-        apply_cmd.write_text(f"#!/usr/bin/env bash\ntouch '{marker}'\n", encoding="utf-8")
+        apply_cmd.write_text(
+            f"#!/usr/bin/env bash\ntouch '{marker}'\n", encoding="utf-8"
+        )
         apply_cmd.chmod(0o755)
         dl = self.dir / "dl"
         before_state = self.state.read_text(encoding="utf-8")
 
         res = self.run_cli(
-            "--units-json", str(UNITS_JSON),
-            "--manifest", str(self.manifest),
-            "--state", str(self.state),
-            "--unit", "pm-aggregator",
+            "--units-json",
+            str(UNITS_JSON),
+            "--manifest",
+            str(self.manifest),
+            "--state",
+            str(self.state),
+            "--unit",
+            "pm-aggregator",
             "--apply",
-            "--download-dir", str(dl),
-            "--apply-cmd", str(apply_cmd),
+            "--download-dir",
+            str(dl),
+            "--apply-cmd",
+            str(apply_cmd),
         )
         self.assertEqual(res.returncode, 3, res.stdout + res.stderr)
         data = json.loads(res.stdout)
@@ -289,7 +375,18 @@ class LaptopConvergeTests(unittest.TestCase):
             manifest: dict[str, dict] = {}
             state: dict[str, dict] = {}
             for t in all_targets:
-                mode = rng.choice(["fresh", "same", "forward", "stale", "fork", "dirty", "bad_digest", "missing"])
+                mode = rng.choice(
+                    [
+                        "fresh",
+                        "same",
+                        "forward",
+                        "stale",
+                        "fork",
+                        "dirty",
+                        "bad_digest",
+                        "missing",
+                    ]
+                )
                 if mode == "missing":
                     continue
                 target_idx = rng.randint(1, 3)
@@ -307,25 +404,60 @@ class LaptopConvergeTests(unittest.TestCase):
                     idx = rng.randrange(len(hex_part))
                     hex_part[idx] = "0" if hex_part[idx] != "0" else "1"
                     entry["asset_digest"] = "sha256:" + "".join(hex_part)
-                    state[t.unit] = {"tag": f"{t.unit}/v0.1.{target_idx}", "sha": t_sha, "asset_digest": t_dig, "dirty": False}
+                    state[t.unit] = {
+                        "tag": f"{t.unit}/v0.1.{target_idx}",
+                        "sha": t_sha,
+                        "asset_digest": t_dig,
+                        "dirty": False,
+                    }
                 elif mode == "same":
-                    state[t.unit] = {"tag": f"{t.unit}/v0.1.{target_idx}", "sha": t_sha, "asset_digest": t_dig, "dirty": False}
+                    state[t.unit] = {
+                        "tag": f"{t.unit}/v0.1.{target_idx}",
+                        "sha": t_sha,
+                        "asset_digest": t_dig,
+                        "dirty": False,
+                    }
                 elif mode == "forward":
                     prev_idx = rng.randint(0, target_idx - 1)
                     prev_sha = hist[prev_idx]
-                    state[t.unit] = {"tag": f"{t.unit}/v0.1.{prev_idx}", "sha": prev_sha, "asset_digest": digest_of(prev_sha.encode()), "dirty": False}
+                    state[t.unit] = {
+                        "tag": f"{t.unit}/v0.1.{prev_idx}",
+                        "sha": prev_sha,
+                        "asset_digest": digest_of(prev_sha.encode()),
+                        "dirty": False,
+                    }
                 elif mode == "stale":
                     newer_idx = rng.randint(target_idx, 3)
                     if newer_idx == target_idx:
                         entry["sha"] = hist[0]
                         entry["ancestor_shas"] = []
-                        state[t.unit] = {"tag": f"{t.unit}/v0.1.3", "sha": hist[3], "asset_digest": digest_of(hist[3].encode()), "dirty": False}
+                        state[t.unit] = {
+                            "tag": f"{t.unit}/v0.1.3",
+                            "sha": hist[3],
+                            "asset_digest": digest_of(hist[3].encode()),
+                            "dirty": False,
+                        }
                     else:
-                        state[t.unit] = {"tag": f"{t.unit}/v0.1.{newer_idx}", "sha": hist[newer_idx], "asset_digest": digest_of(hist[newer_idx].encode()), "dirty": False}
+                        state[t.unit] = {
+                            "tag": f"{t.unit}/v0.1.{newer_idx}",
+                            "sha": hist[newer_idx],
+                            "asset_digest": digest_of(hist[newer_idx].encode()),
+                            "dirty": False,
+                        }
                 elif mode == "fork":
-                    state[t.unit] = {"tag": f"{t.unit}/v0.1.9", "sha": fork, "asset_digest": digest_of(fork.encode()), "dirty": False}
+                    state[t.unit] = {
+                        "tag": f"{t.unit}/v0.1.9",
+                        "sha": fork,
+                        "asset_digest": digest_of(fork.encode()),
+                        "dirty": False,
+                    }
                 elif mode == "dirty":
-                    state[t.unit] = {"tag": f"{t.unit}/v0.1.0", "sha": hist[0], "asset_digest": digest_of(hist[0].encode()), "dirty": True}
+                    state[t.unit] = {
+                        "tag": f"{t.unit}/v0.1.0",
+                        "sha": hist[0],
+                        "asset_digest": digest_of(hist[0].encode()),
+                        "dirty": True,
+                    }
                 manifest[t.unit] = entry
 
             # Oracle 1: order independence under shuffled target list.
@@ -337,14 +469,30 @@ class LaptopConvergeTests(unittest.TestCase):
 
             # Oracle 2: monotonic SHA + dirty protection + bad-digest refusal invariants.
             for e in plan_a:
-                if e.installed_sha is not None and e.target_sha is not None and e.installed_sha != e.target_sha:
+                if (
+                    e.installed_sha is not None
+                    and e.target_sha is not None
+                    and e.installed_sha != e.target_sha
+                ):
                     anc = manifest[e.unit].get("ancestor_shas", [])
                     if e.installed_sha not in anc:
-                        self.assertNotEqual(e.action, "pull-update", f"monotonic violated: {e}")
+                        self.assertNotEqual(
+                            e.action, "pull-update", f"monotonic violated: {e}"
+                        )
                 if (state.get(e.unit) or {}).get("dirty"):
-                    self.assertNotEqual(e.action, "pull-update", f"dirty protection violated: {e}")
-                if e.unit in manifest and e.installed_sha == e.target_sha and e.installed_digest != e.target_digest:
-                    self.assertEqual(e.action, "refuse-unverified-digest", f"digest conflict violated: {e}")
+                    self.assertNotEqual(
+                        e.action, "pull-update", f"dirty protection violated: {e}"
+                    )
+                if (
+                    e.unit in manifest
+                    and e.installed_sha == e.target_sha
+                    and e.installed_digest != e.target_digest
+                ):
+                    self.assertEqual(
+                        e.action,
+                        "refuse-unverified-digest",
+                        f"digest conflict violated: {e}",
+                    )
 
             # Oracle 3: idempotence after applying pull-update entries.
             next_state = {k: dict(v) for k, v in state.items()}

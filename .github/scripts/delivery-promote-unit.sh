@@ -126,95 +126,311 @@ while [[ $# -gt 0 ]]; do
   arg="$1"
   case "$arg" in
   --dry-run)
-    [[ -z ${SEEN_OPT[--dry-run]:-} ]] || fail_usage "duplicate option: --dry-run"
-    SEEN_OPT[--dry-run]=1
+    [[ -z ${SEEN_OPT[--dry - run]:-} ]] || fail_usage "duplicate option: --dry-run"
+    SEEN_OPT[--dry - run]=1
     DRY_RUN=1
     shift
     ;;
   --create-deployment)
-    [[ -z ${SEEN_OPT[--create-deployment]:-} ]] || fail_usage "duplicate option: --create-deployment"
-    SEEN_OPT[--create-deployment]=1
+    [[ -z ${SEEN_OPT[--create - deployment]:-} ]] || fail_usage "duplicate option: --create-deployment"
+    SEEN_OPT[--create - deployment]=1
     CREATE_DEPLOYMENT=1
     shift
     ;;
   --fix-forward-on-verify-fail)
-    [[ -z ${SEEN_OPT[--fix-forward-on-verify-fail]:-} ]] || fail_usage "duplicate option: --fix-forward-on-verify-fail"
-    SEEN_OPT[--fix-forward-on-verify-fail]=1
+    [[ -z ${SEEN_OPT[--fix - forward - on - verify - fail]:-} ]] || fail_usage "duplicate option: --fix-forward-on-verify-fail"
+    SEEN_OPT[--fix - forward - on - verify - fail]=1
     FIX_FORWARD=1
     shift
     ;;
   --legacy-promote)
-    [[ -z ${SEEN_OPT[--legacy-promote]:-} ]] || fail_usage "duplicate option: --legacy-promote"
-    SEEN_OPT[--legacy-promote]=1
+    [[ -z ${SEEN_OPT[--legacy - promote]:-} ]] || fail_usage "duplicate option: --legacy-promote"
+    SEEN_OPT[--legacy - promote]=1
     LEGACY_PROMOTE=1
     shift
     ;;
   --no-github)
-    [[ -z ${SEEN_OPT[--no-github]:-} ]] || fail_usage "duplicate option: --no-github"
-    SEEN_OPT[--no-github]=1
+    [[ -z ${SEEN_OPT[--no - github]:-} ]] || fail_usage "duplicate option: --no-github"
+    SEEN_OPT[--no - github]=1
     NO_GITHUB=1
     shift
     ;;
   --no-latest)
-    [[ -z ${SEEN_OPT[--no-latest]:-} ]] || fail_usage "duplicate option: --no-latest"
-    SEEN_OPT[--no-latest]=1
+    [[ -z ${SEEN_OPT[--no - latest]:-} ]] || fail_usage "duplicate option: --no-latest"
+    SEEN_OPT[--no - latest]=1
     NO_LATEST=1
     shift
     ;;
-  --unit) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; UNIT="$2"; shift 2 ;;
-  --sha) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; SHA="$2"; shift 2 ;;
-  --environment) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; ENVIRONMENT="$2"; shift 2 ;;
-  --artifact) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; ARTIFACT="$2"; shift 2 ;;
-  --artifact-digest) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; ARTIFACT_DIGEST="$2"; shift 2 ;;
-  --evidence) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; EVIDENCE="$2"; shift 2 ;;
-  --plan) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; PLAN_JSON="$2"; shift 2 ;;
-  --build-results-dir) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; BUILD_RESULTS_DIR="$2"; shift 2 ;;
-  --last-deployed-sha) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; LAST_DEPLOYED_SHA="$2"; shift 2 ;;
-  --main-head-sha) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; MAIN_HEAD_SHA="$2"; shift 2 ;;
-  --source-ref) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; SOURCE_REF="$2"; shift 2 ;;
-  --repo-dir) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; REPO_DIR="$2"; shift 2 ;;
-  --remote) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; REMOTE="$2"; shift 2 ;;
-  --fleet-bin) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; FLEET_BIN="$2"; shift 2 ;;
-  --fleet-version) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; FLEET_VERSION="$2"; shift 2 ;;
-  --fleet-sha256) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; FLEET_SHA256="$2"; shift 2 ;;
-  --repo) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; REPO="$2"; shift 2 ;;
-  --kind) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; KIND="$2"; shift 2 ;;
-  --dest-class) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; DEST_CLASS="$2"; shift 2 ;;
-  --channel) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; CHANNEL="$2"; shift 2 ;;
-  --change-class) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; CHANGE_CLASS="$2"; shift 2 ;;
-  --artifact-type) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; ARTIFACT_TYPE="$2"; shift 2 ;;
-  --verify-kind) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; VERIFY_KIND="$2"; shift 2 ;;
-  --batch-id) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; BATCH_ID="$2"; shift 2 ;;
-  --run-id) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; RUN_ID="$2"; shift 2 ;;
-  --run-attempt) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; RUN_ATTEMPT="$2"; shift 2 ;;
-  --run-url) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; RUN_URL="$2"; shift 2 ;;
-  --actor) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; ACTOR="$2"; shift 2 ;;
-  --verify-url) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; VERIFY_URL="$2"; shift 2 ;;
-  --verify-expect) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; VERIFY_EXPECT="$2"; shift 2 ;;
-  --verify-cmd) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; VERIFY_CMD="$2"; shift 2 ;;
-  --verify-attempts) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; VERIFY_ATTEMPTS="$2"; shift 2 ;;
-  --verify-delay-seconds) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; VERIFY_DELAY_SECONDS="$2"; shift 2 ;;
-  --max-attempts) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; MAX_ATTEMPTS="$2"; shift 2 ;;
-  --retry-base-seconds) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; RETRY_BASE_SECONDS="$2"; shift 2 ;;
-  --out-json) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; OUT_JSON="$2"; shift 2 ;;
-  --github-output) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; GITHUB_OUTPUT_FILE="$2"; shift 2 ;;
-  --step-summary) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; STEP_SUMMARY_FILE="$2"; shift 2 ;;
-  --idempotency-state) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; IDEMPOTENCY_STATE="$2"; shift 2 ;;
-  --gh-bin) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; GH_BIN="$2"; shift 2 ;;
-  --curl-bin) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; CURL_BIN="$2"; shift 2 ;;
-  --git-bin) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; GIT_BIN="$2"; shift 2 ;;
-  --sha256-bin) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; SHA256_BIN="$2"; shift 2 ;;
-  --wrangler-bin) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; WRANGLER_BIN="$2"; shift 2 ;;
-  --units-json) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; UNITS_JSON="$2"; shift 2 ;;
-  --sha256-file) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; SHA256_FILE="$2"; shift 2 ;;
-  --asset-name) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; ASSET_NAME="$2"; shift 2 ;;
-  --deploy-cmd) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; DEPLOY_CMD="$2"; shift 2 ;;
-  --cf-release-script) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; CF_RELEASE_SCRIPT="$2"; shift 2 ;;
-  --worker-release-script) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; WORKER_RELEASE_SCRIPT="$2"; shift 2 ;;
-  --binary-release-script) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; BINARY_RELEASE_SCRIPT="$2"; shift 2 ;;
-  --build-s) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; BUILD_S="$2"; shift 2 ;;
-  --test-s) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; TEST_S="$2"; shift 2 ;;
-  --now) require_val "$arg" "${2-}" "$(( $# >= 2 ))"; NOW_ISO="$2"; shift 2 ;;
+  --unit)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    UNIT="$2"
+    shift 2
+    ;;
+  --sha)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    SHA="$2"
+    shift 2
+    ;;
+  --environment)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    ENVIRONMENT="$2"
+    shift 2
+    ;;
+  --artifact)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    ARTIFACT="$2"
+    shift 2
+    ;;
+  --artifact-digest)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    ARTIFACT_DIGEST="$2"
+    shift 2
+    ;;
+  --evidence)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    EVIDENCE="$2"
+    shift 2
+    ;;
+  --plan)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    PLAN_JSON="$2"
+    shift 2
+    ;;
+  --build-results-dir)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    BUILD_RESULTS_DIR="$2"
+    shift 2
+    ;;
+  --last-deployed-sha)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    LAST_DEPLOYED_SHA="$2"
+    shift 2
+    ;;
+  --main-head-sha)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    MAIN_HEAD_SHA="$2"
+    shift 2
+    ;;
+  --source-ref)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    SOURCE_REF="$2"
+    shift 2
+    ;;
+  --repo-dir)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    REPO_DIR="$2"
+    shift 2
+    ;;
+  --remote)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    REMOTE="$2"
+    shift 2
+    ;;
+  --fleet-bin)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    FLEET_BIN="$2"
+    shift 2
+    ;;
+  --fleet-version)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    FLEET_VERSION="$2"
+    shift 2
+    ;;
+  --fleet-sha256)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    FLEET_SHA256="$2"
+    shift 2
+    ;;
+  --repo)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    REPO="$2"
+    shift 2
+    ;;
+  --kind)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    KIND="$2"
+    shift 2
+    ;;
+  --dest-class)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    DEST_CLASS="$2"
+    shift 2
+    ;;
+  --channel)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    CHANNEL="$2"
+    shift 2
+    ;;
+  --change-class)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    CHANGE_CLASS="$2"
+    shift 2
+    ;;
+  --artifact-type)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    ARTIFACT_TYPE="$2"
+    shift 2
+    ;;
+  --verify-kind)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    VERIFY_KIND="$2"
+    shift 2
+    ;;
+  --batch-id)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    BATCH_ID="$2"
+    shift 2
+    ;;
+  --run-id)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    RUN_ID="$2"
+    shift 2
+    ;;
+  --run-attempt)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    RUN_ATTEMPT="$2"
+    shift 2
+    ;;
+  --run-url)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    RUN_URL="$2"
+    shift 2
+    ;;
+  --actor)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    ACTOR="$2"
+    shift 2
+    ;;
+  --verify-url)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    VERIFY_URL="$2"
+    shift 2
+    ;;
+  --verify-expect)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    VERIFY_EXPECT="$2"
+    shift 2
+    ;;
+  --verify-cmd)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    VERIFY_CMD="$2"
+    shift 2
+    ;;
+  --verify-attempts)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    VERIFY_ATTEMPTS="$2"
+    shift 2
+    ;;
+  --verify-delay-seconds)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    VERIFY_DELAY_SECONDS="$2"
+    shift 2
+    ;;
+  --max-attempts)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    MAX_ATTEMPTS="$2"
+    shift 2
+    ;;
+  --retry-base-seconds)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    RETRY_BASE_SECONDS="$2"
+    shift 2
+    ;;
+  --out-json)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    OUT_JSON="$2"
+    shift 2
+    ;;
+  --github-output)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    GITHUB_OUTPUT_FILE="$2"
+    shift 2
+    ;;
+  --step-summary)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    STEP_SUMMARY_FILE="$2"
+    shift 2
+    ;;
+  --idempotency-state)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    IDEMPOTENCY_STATE="$2"
+    shift 2
+    ;;
+  --gh-bin)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    GH_BIN="$2"
+    shift 2
+    ;;
+  --curl-bin)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    CURL_BIN="$2"
+    shift 2
+    ;;
+  --git-bin)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    GIT_BIN="$2"
+    shift 2
+    ;;
+  --sha256-bin)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    SHA256_BIN="$2"
+    shift 2
+    ;;
+  --wrangler-bin)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    WRANGLER_BIN="$2"
+    shift 2
+    ;;
+  --units-json)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    UNITS_JSON="$2"
+    shift 2
+    ;;
+  --sha256-file)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    SHA256_FILE="$2"
+    shift 2
+    ;;
+  --asset-name)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    ASSET_NAME="$2"
+    shift 2
+    ;;
+  --deploy-cmd)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    DEPLOY_CMD="$2"
+    shift 2
+    ;;
+  --cf-release-script)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    CF_RELEASE_SCRIPT="$2"
+    shift 2
+    ;;
+  --worker-release-script)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    WORKER_RELEASE_SCRIPT="$2"
+    shift 2
+    ;;
+  --binary-release-script)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    BINARY_RELEASE_SCRIPT="$2"
+    shift 2
+    ;;
+  --build-s)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    BUILD_S="$2"
+    shift 2
+    ;;
+  --test-s)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    TEST_S="$2"
+    shift 2
+    ;;
+  --now)
+    require_val "$arg" "${2-}" "$(($# >= 2))"
+    NOW_ISO="$2"
+    shift 2
+    ;;
   --*=*) fail_usage "use '--option value' form (got $arg)" ;;
   *) fail_usage "unexpected argument: $arg" ;;
   esac
@@ -261,7 +477,7 @@ if [[ -n $FLEET_SHA256 ]]; then
   FLEET_SHA256="${FLEET_SHA256,,}"
   [[ $FLEET_SHA256 =~ ^[0-9a-f]{64}$ ]] || fail_usage "--fleet-sha256 must be 64-hex"
 fi
-if ! [[ $MAX_ATTEMPTS =~ ^[0-9]{1,2}$ ]] || (( 10#$MAX_ATTEMPTS < 1 || 10#$MAX_ATTEMPTS > 10 )); then
+if ! [[ $MAX_ATTEMPTS =~ ^[0-9]{1,2}$ ]] || ((10#$MAX_ATTEMPTS < 1 || 10#$MAX_ATTEMPTS > 10)); then
   fail_usage "--max-attempts must be 1..10"
 fi
 MAX_ATTEMPTS="$((10#$MAX_ATTEMPTS))"
@@ -269,10 +485,10 @@ if ! [[ $RETRY_BASE_SECONDS =~ ^[0-9]{1,3}$ ]]; then
   fail_usage "--retry-base-seconds must be 0..999"
 fi
 RETRY_BASE_SECONDS="$((10#$RETRY_BASE_SECONDS))"
-if [[ -n $VERIFY_ATTEMPTS ]] && { ! [[ $VERIFY_ATTEMPTS =~ ^[1-9][0-9]{0,2}$ ]] || (( 10#$VERIFY_ATTEMPTS > 100 )); }; then
+if [[ -n $VERIFY_ATTEMPTS ]] && { ! [[ $VERIFY_ATTEMPTS =~ ^[1-9][0-9]{0,2}$ ]] || ((10#$VERIFY_ATTEMPTS > 100)); }; then
   fail_usage "--verify-attempts must be 1..100"
 fi
-if [[ -n $VERIFY_DELAY_SECONDS ]] && { ! [[ $VERIFY_DELAY_SECONDS =~ ^[0-9]{1,2}$ ]] || (( 10#$VERIFY_DELAY_SECONDS > 60 )); }; then
+if [[ -n $VERIFY_DELAY_SECONDS ]] && { ! [[ $VERIFY_DELAY_SECONDS =~ ^[0-9]{1,2}$ ]] || ((10#$VERIFY_DELAY_SECONDS > 60)); }; then
   fail_usage "--verify-delay-seconds must be 0..60"
 fi
 if ! [[ $BUILD_S =~ ^[0-9]+$ ]] || ! [[ $TEST_S =~ ^[0-9]+$ ]]; then
@@ -755,7 +971,7 @@ TMP_CLEANUP_DIR="$(mktemp -d)"
 
 # --- Step 6a: Delegate cloudflare-worker to M5 delivery-worker-release.sh ---
 # Enforces deploy -> live /version verify -> fleet release ordering (#28193).
-if [[ $LEGACY_PROMOTE -eq 0 && $DEST_CLASS == "cloudflare-worker" && -f $WORKER_RELEASE_SCRIPT && ( $VERIFY_KIND != "none" || -n $VERIFY_URL ) ]]; then
+if [[ $LEGACY_PROMOTE -eq 0 && $DEST_CLASS == "cloudflare-worker" && -f $WORKER_RELEASE_SCRIPT && ($VERIFY_KIND != "none" || -n $VERIFY_URL) ]]; then
   ADAPTER_NAME="delivery-worker-release.sh"
   adapter_channel="$(resolve_adapter_channel)"
   adapter_ref="$(resolve_adapter_ref)"
@@ -914,7 +1130,7 @@ fi
 
 # --- Step 6b: Delegate binary-only github-release to M5 delivery-binary-release.sh ---
 # Enforces digest verify -> fleet release -> idempotent upload + API digest verify (no install, #28192).
-if [[ $LEGACY_PROMOTE -eq 0 && $DEST_CLASS == "github-release" && ( $ARTIFACT_TYPE == "release-asset" || ( -z $ARTIFACT_TYPE && $KIND == "binary" ) ) && -f $BINARY_RELEASE_SCRIPT ]]; then
+if [[ $LEGACY_PROMOTE -eq 0 && $DEST_CLASS == "github-release" && ($ARTIFACT_TYPE == "release-asset" || (-z $ARTIFACT_TYPE && $KIND == "binary")) && -f $BINARY_RELEASE_SCRIPT ]]; then
   ADAPTER_NAME="delivery-binary-release.sh"
   INSTALL_PERFORMED="false"
   adapter_channel="$(resolve_adapter_channel)"
@@ -1206,7 +1422,7 @@ for attempt in $(seq 1 "$MAX_ATTEMPTS"); do
   elif [[ $fleet_rc -eq 4 && $attempt -lt $MAX_ATTEMPTS ]]; then
     sleep_s=$((attempt * RETRY_BASE_SECONDS))
     printf 'delivery-promote-unit: retryable fleet %s exit 4 (attempt %d/%d); sleeping %ds\n' "$fleet_verb" "$attempt" "$MAX_ATTEMPTS" "$sleep_s" >&2
-    if (( sleep_s > 0 )); then sleep "$sleep_s"; fi
+    if ((sleep_s > 0)); then sleep "$sleep_s"; fi
     continue
   else
     break

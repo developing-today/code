@@ -99,7 +99,7 @@ expect_exit 0 "gate skips docs-only commit" \
   --main-head-sha "$SHA_B" --resolved-sha "$SHA_B" \
   --changed-files-file "$TMP/docs-only.txt" \
   --event-timestamp "2026-12-19T12:00:00Z" --now "2026-12-19T12:04:30Z"
-python3 - <<'PY' "$TMP/last.out"
+python3 - "$TMP/last.out" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 assert d["should_run"] is False, d
@@ -115,7 +115,7 @@ expect_exit 0 "gate skips bot record commit" \
   --main-head-sha "$SHA_B" --resolved-sha "$SHA_B" \
   --actor "github-actions[bot]" --commit-message "cf-worker release: record foo [skip delivery]" \
   --changed-files-file "$TMP/docs-only.txt"
-python3 - <<'PY' "$TMP/last.out"
+python3 - "$TMP/last.out" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 assert d["should_run"] is False and d["bot_only"] is True and d["skip_reason"] == "bot-record-commit", d
@@ -129,7 +129,7 @@ expect_exit 0 "gate runs on unmapped code change" \
   --main-head-sha "$SHA_B" --resolved-sha "$SHA_B" \
   --changed-files-file "$TMP/unmapped.txt" \
   --event-timestamp "2026-12-19T12:00:00Z" --now "2026-12-19T12:20:00Z"
-python3 - <<'PY' "$TMP/last.out"
+python3 - "$TMP/last.out" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 assert d["should_run"] is True and d["deployable_changed_count"] == 1, d
@@ -142,7 +142,7 @@ expect_exit 0 "gate skips already-processed schedule fallback" \
   python3 "$GATE" --event-name schedule --source-ref main --repo-dir "$REPO" \
   --main-head-sha "$SHA_B" --resolved-sha "$SHA_B" --processed-sha "$SHA_B" \
   --changed-files-file "$TMP/unmapped.txt"
-python3 - <<'PY' "$TMP/last.out"
+python3 - "$TMP/last.out" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 assert d["should_run"] is False and d["skip_reason"] == "already-processed", d
@@ -154,7 +154,7 @@ expect_exit 0 "gate coalesces superseded push" \
   python3 "$GATE" --event-name push --source-ref main --repo-dir "$REPO" \
   --main-head-sha "$SHA_B" --resolved-sha "$SHA_A" --requested-mode plan-only \
   --changed-files-file "$TMP/unmapped.txt"
-python3 - <<'PY' "$TMP/last.out"
+python3 - "$TMP/last.out" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 assert d["should_run"] is False and d["skip_reason"] == "superseded-by-newer-main", d
@@ -167,7 +167,7 @@ expect_exit 3 "gate refuses production promote from non-main ref" \
   python3 "$GATE" --event-name workflow_dispatch --source-ref feature \
   --requested-mode promote --environment production --repo-dir "$REPO" \
   --main-head-sha "$SHA_B" --resolved-sha "$SHA_C"
-python3 - <<'PY' "$TMP/last.out"
+python3 - "$TMP/last.out" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 assert d["blocked"] is True and d["should_run"] is False and "production-ref-guard" in d["skip_reason"], d
@@ -284,7 +284,7 @@ expect_exit 0 "bootstrap latest-verified succeeds" \
 if grep -q "$SECRET_SENTINEL" "$TMP/last.out" "$TMP/last.err" "$TMP/boot.json"; then
   fail "bootstrap leaked secret sentinel!"
 fi
-python3 - <<'PY' "$TMP/boot.json" "$GOOD_SHA"
+python3 - "$TMP/boot.json" "$GOOD_SHA" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 assert d["schema"] == "fleet-bootstrap/v1", d
@@ -493,7 +493,7 @@ expect_exit 0 "promote idempotent retry succeeds as noop" \
   --idempotency-state "$TMP/idem.json" \
   --out-json "$TMP/res-a-retry.json"
 [[ ! -s $FLEET_CALL_LOG ]] || fail "fake-fleet was called on idempotent retry!"
-python3 - <<'PY' "$TMP/res-a-retry.json"
+python3 - "$TMP/res-a-retry.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 assert d["outcome"] == "released" and d["noop"] is True, d
@@ -542,7 +542,7 @@ expect_exit 1 "promote fails loudly when live verify fails" \
   --verify-cmd "echo wrong-version; exit 1" \
   --fix-forward-on-verify-fail \
   --out-json "$TMP/res-vfail.json"
-python3 - <<'PY' "$TMP/res-vfail.json"
+python3 - "$TMP/res-vfail.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 assert d["outcome"] == "verify-failed", d
@@ -575,7 +575,7 @@ expect_exit 0 "promote (legacy) emits M2 fleet-release-evidence/v1 and parses re
   --run-id 12345 --run-attempt 2 --run-url "https://example/run/12345" \
   --artifact "$ART" --artifact-digest "$ART_DIGEST" --evidence "$EV_PASS" \
   --fleet-bin "$MOCK_DIR/bin/fake-fleet" --out-json "$TMP/res-m2.json"
-python3 - <<'PY' "$FLEET_EV_COPY" "$TMP/res-m2.json" "$SHA_B"
+python3 - "$FLEET_EV_COPY" "$TMP/res-m2.json" "$SHA_B" <<'PY'
 import json, sys
 ev = json.load(open(sys.argv[1]))
 res = json.load(open(sys.argv[2]))
@@ -602,7 +602,7 @@ expect_exit 0 "promote (legacy) preserves cloudflare-worker class without fabric
   --verify-cmd "echo verified-$SHA_B" \
   --artifact "$ART" --artifact-digest "$ART_DIGEST" --evidence "$EV_PASS" \
   --fleet-bin "$MOCK_DIR/bin/fake-fleet" --out-json "$TMP/res-worker.json"
-python3 - <<'PY' "$FLEET_EV_COPY" "$TMP/res-worker.json" "$SHA_B"
+python3 - "$FLEET_EV_COPY" "$TMP/res-worker.json" "$SHA_B" <<'PY'
 import json, sys
 ev = json.load(open(sys.argv[1]))
 res = json.load(open(sys.argv[2]))
@@ -621,7 +621,7 @@ expect_exit 0 "promote (legacy) prerelease invokes fleet pre-release" \
   --artifact "$ART" --artifact-digest "$ART_DIGEST" --evidence "$EV_PASS" \
   --fleet-bin "$MOCK_DIR/bin/fake-fleet" --out-json "$TMP/res-pre.json"
 grep -q "^pre-release " "$FLEET_CALL_LOG" || fail "expected fleet pre-release invocation"
-python3 - <<'PY' "$TMP/res-pre.json"
+python3 - "$TMP/res-pre.json" <<'PY'
 import json, sys
 res = json.load(open(sys.argv[1]))
 assert res["tag"].startswith("unit-a/v0.1.0-dev.1+"), res
@@ -712,7 +712,7 @@ expect_exit 0 "promote delegates cloudflare-worker to delivery-worker-release.sh
   --batch-id "batch-w1" --artifact "$ART" --artifact-digest "$ART_DIGEST" --evidence "$EV_WORKER" \
   --deploy-cmd "$MOCK_DIR/bin/m5-deploy" --curl-bin "$MOCK_DIR/bin/m5-curl" \
   --fleet-bin "$MOCK_DIR/bin/m5-fleet" --out-json "$TMP/res-m5-worker.json"
-python3 - <<'PY' "$M5_LOG" "$M5_EV" "$TMP/res-m5-worker.json" "$SHA_B"
+python3 - "$M5_LOG" "$M5_EV" "$TMP/res-m5-worker.json" "$SHA_B" <<'PY'
 import json, sys
 lines = open(sys.argv[1]).read().splitlines()
 deploy_idx = next(i for i, l in enumerate(lines) if l.startswith("deploy "))
@@ -748,7 +748,7 @@ if grep -q "^fleet release --unit " "$M5_LOG"; then
   fail "fleet release must NOT run when live /version verify failed!"
 fi
 grep -q "^fleet release attempt --unit fleet-hosted " "$M5_LOG" || fail "expected failed attempt recorded"
-python3 - <<'PY' "$TMP/res-m5-worker-vfail.json" "$SHA_A"
+python3 - "$TMP/res-m5-worker-vfail.json" "$SHA_A" <<'PY'
 import json, sys
 res = json.load(open(sys.argv[1]))
 assert res["adapter"] == "delivery-worker-release.sh", res
@@ -771,7 +771,7 @@ expect_exit 0 "promote cloudflare-worker dry-run succeeds without side effects" 
   --deploy-cmd "$MOCK_DIR/bin/m5-deploy" --curl-bin "$MOCK_DIR/bin/m5-curl" \
   --fleet-bin "$MOCK_DIR/bin/m5-fleet" --out-json "$TMP/res-m5-worker-dry.json"
 [[ ! -s $M5_LOG ]] || fail "dry-run must not call deploy/curl/fleet!"
-python3 - <<'PY' "$TMP/res-m5-worker-dry.json"
+python3 - "$TMP/res-m5-worker-dry.json" <<'PY'
 import json, sys
 res = json.load(open(sys.argv[1]))
 assert res["adapter"] == "delivery-worker-release.sh", res
@@ -859,7 +859,7 @@ expect_exit 0 "promote delegates binary-only github-release to delivery-binary-r
   --artifact "$ART" --sha256-file "$ART_SHA_FILE" --artifact-digest "$ART_DIGEST" --evidence "$EV_BIN" \
   --fleet-bin "$MOCK_DIR/bin/m5-bin-fleet" --gh-bin "$MOCK_DIR/bin/m5-gh" \
   --out-json "$TMP/res-m5-bin.json"
-python3 - <<'PY' "$M5_BIN_LOG" "$M5_BIN_EV" "$TMP/res-m5-bin.json" "$ART_DIGEST"
+python3 - "$M5_BIN_LOG" "$M5_BIN_EV" "$TMP/res-m5-bin.json" "$ART_DIGEST" <<'PY'
 import json, sys
 lines = open(sys.argv[1]).read().splitlines()
 fleet_idx = next(i for i, l in enumerate(lines) if l.startswith("fleet release "))
@@ -909,7 +909,6 @@ expect_exit 5 "promote binary-only propagates exit 5" \
   --fleet-bin "$MOCK_DIR/bin/m5-bin-fleet" --gh-bin "$MOCK_DIR/bin/m5-gh" --no-github
 pass "delivery-promote-unit delegates binary-only github-release (digest verified, no install, exit codes 3/4/5)"
 
-
 # =========================================================================
 # 4. delivery-timing-report.py tests
 # =========================================================================
@@ -937,7 +936,7 @@ expect_exit 0 "timing report generates separated buckets" \
   --jobs-json "$TMP/jobs.json" --unit-results-dir "$TMP/uresults" \
   --out-json "$TMP/timings.json" --out-manifest "$TMP/manifest.json" \
   --step-summary "$TMP/summary.md" --sla-seconds 900
-python3 - <<'PY' "$TMP/timings.json" "$TMP/summary.md"
+python3 - "$TMP/timings.json" "$TMP/summary.md" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 assert d["schema"] == "fleet-delivery-timings/v1", d
@@ -957,7 +956,7 @@ pass "delivery-timing-report separates queue/build/test/deploy/verify & flags un
 # 5. Static workflow contract checks
 # =========================================================================
 
-python3 - <<'PY' "$WF"
+python3 - "$WF" <<'PY'
 import re, sys
 from pathlib import Path
 

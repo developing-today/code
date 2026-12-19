@@ -306,7 +306,9 @@ def normalize_manifest(raw: Any) -> dict[str, dict[str, Any]]:
         return out
     if isinstance(raw.get("unit"), str):
         return {raw["unit"]: raw}
-    raise ValueError("manifest JSON must contain 'units' mapping/list or single 'unit' field")
+    raise ValueError(
+        "manifest JSON must contain 'units' mapping/list or single 'unit' field"
+    )
 
 
 def normalize_state(raw: Any) -> dict[str, dict[str, Any]]:
@@ -340,7 +342,15 @@ def is_valid_artifact_url(url: Any) -> bool:
 def make_git_ancestry_fn(repo_dir: Path) -> Callable[[str, str], bool]:
     def is_ancestor(old_sha: str, new_sha: str) -> bool:
         proc = subprocess.run(
-            ["git", "-C", str(repo_dir), "merge-base", "--is-ancestor", old_sha, new_sha],
+            [
+                "git",
+                "-C",
+                str(repo_dir),
+                "merge-base",
+                "--is-ancestor",
+                old_sha,
+                new_sha,
+            ],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=False,
@@ -363,7 +373,9 @@ def compute_plan(
         inst_tag = inst.get("tag") if isinstance(inst.get("tag"), str) else None
         inst_sha = inst.get("sha") if isinstance(inst.get("sha"), str) else None
         inst_digest = (
-            inst.get("asset_digest") if isinstance(inst.get("asset_digest"), str) else None
+            inst.get("asset_digest")
+            if isinstance(inst.get("asset_digest"), str)
+            else None
         )
         inst_dirty = bool(inst.get("dirty", False)) or is_dirty_marker(inst_tag)
 
@@ -389,8 +401,16 @@ def compute_plan(
 
         t_tag = rel.get("tag") if isinstance(rel.get("tag"), str) else None
         t_sha = rel.get("sha") if isinstance(rel.get("sha"), str) else None
-        t_digest = rel.get("asset_digest") if isinstance(rel.get("asset_digest"), str) else None
-        t_url = rel.get("artifact_url") if isinstance(rel.get("artifact_url"), str) else None
+        t_digest = (
+            rel.get("asset_digest")
+            if isinstance(rel.get("asset_digest"), str)
+            else None
+        )
+        t_url = (
+            rel.get("artifact_url")
+            if isinstance(rel.get("artifact_url"), str)
+            else None
+        )
         t_verified = rel.get("verified", True)
         ancestor_shas = rel.get("ancestor_shas")
 
@@ -412,35 +432,52 @@ def compute_plan(
 
         # Fail closed on missing/invalid/unverified release metadata first.
         if t_verified is not True:
-            entries.append(mk("refuse-unverified-digest", "manifest entry is not marked verified"))
+            entries.append(
+                mk("refuse-unverified-digest", "manifest entry is not marked verified")
+            )
             continue
         if not t_tag or is_dirty_marker(t_tag):
-            entries.append(mk("refuse-unverified-digest", "manifest tag is missing or dirty"))
+            entries.append(
+                mk("refuse-unverified-digest", "manifest tag is missing or dirty")
+            )
             continue
         if not t_sha or not SHA_RE.match(t_sha):
-            entries.append(mk("refuse-unverified-digest", f"invalid target sha: {t_sha!r}"))
+            entries.append(
+                mk("refuse-unverified-digest", f"invalid target sha: {t_sha!r}")
+            )
             continue
         if not t_digest or not DIGEST_RE.match(t_digest):
             entries.append(
-                mk("refuse-unverified-digest", f"invalid or missing asset_digest: {t_digest!r}")
+                mk(
+                    "refuse-unverified-digest",
+                    f"invalid or missing asset_digest: {t_digest!r}",
+                )
             )
             continue
         if not is_valid_artifact_url(t_url):
             entries.append(
-                mk("refuse-unverified-digest", f"invalid or unsupported artifact_url: {t_url!r}")
+                mk(
+                    "refuse-unverified-digest",
+                    f"invalid or unsupported artifact_url: {t_url!r}",
+                )
             )
             continue
 
         # Never clobber a dirty local target.
         if inst_dirty:
             entries.append(
-                mk("refuse-dirty-target", "local installed target is dirty; refusing overwrite")
+                mk(
+                    "refuse-dirty-target",
+                    "local installed target is dirty; refusing overwrite",
+                )
             )
             continue
 
         # Idempotent match.
         if inst_sha == t_sha and inst_digest == t_digest:
-            entries.append(mk("up-to-date", "installed sha and digest match verified release"))
+            entries.append(
+                mk("up-to-date", "installed sha and digest match verified release")
+            )
             continue
 
         # Same SHA but different digest is suspicious -> refuse!
@@ -457,7 +494,10 @@ def compute_plan(
         if inst_sha is not None:
             if not SHA_RE.match(inst_sha):
                 entries.append(
-                    mk("refuse-dirty-target", f"installed sha is malformed: {inst_sha!r}")
+                    mk(
+                        "refuse-dirty-target",
+                        f"installed sha is malformed: {inst_sha!r}",
+                    )
                 )
                 continue
             is_fwd = False
@@ -477,7 +517,9 @@ def compute_plan(
         entries.append(
             mk(
                 "pull-update",
-                "fresh verified release" if inst_sha is None else f"verified forward update {inst_sha[:12]} -> {t_sha[:12]}",
+                "fresh verified release"
+                if inst_sha is None
+                else f"verified forward update {inst_sha[:12]} -> {t_sha[:12]}",
             )
         )
     return entries
@@ -501,7 +543,9 @@ def fetch_artifact_to(
     parsed = urllib.parse.urlparse(entry.artifact_url)
     asset_basename = Path(parsed.path).name or f"{entry.unit}.artifact"
     dest_dir.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=f"{entry.unit}-", suffix=".tmp", dir=str(dest_dir))
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f"{entry.unit}-", suffix=".tmp", dir=str(dest_dir)
+    )
     os.close(fd)
     tmp_path = Path(tmp_name)
     try:
@@ -683,8 +727,12 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"--apply-cmd is not an executable regular file: {args.apply_cmd}")
 
     try:
-        targets = load_targets(units_path, kind_filter=args.kind, unit_filter=args.units or None)
-        manifest = normalize_manifest(json.loads(manifest_path.read_text(encoding="utf-8")))
+        targets = load_targets(
+            units_path, kind_filter=args.kind, unit_filter=args.units or None
+        )
+        manifest = normalize_manifest(
+            json.loads(manifest_path.read_text(encoding="utf-8"))
+        )
         state_raw = json.loads(state_path.read_text(encoding="utf-8"))
         state = normalize_state(state_raw)
     except ValueError as exc:

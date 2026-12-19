@@ -23,10 +23,15 @@ fn repo_root() -> Option<PathBuf> {
 
 #[test]
 fn real_repo_registry_covers_head_tree_with_zero_gaps() {
-    let require = std::env::var("FLEET_UNITS_REQUIRE_REAL_REPO").ok().as_deref() == Some("1");
+    let require = std::env::var("FLEET_UNITS_REQUIRE_REAL_REPO")
+        .ok()
+        .as_deref()
+        == Some("1");
     let Some(root) = repo_root() else {
         if require {
-            panic!("FLEET_UNITS_REQUIRE_REAL_REPO=1 but repo-root deploy/units.json or .git missing");
+            panic!(
+                "FLEET_UNITS_REQUIRE_REAL_REPO=1 but repo-root deploy/units.json or .git missing"
+            );
         }
         eprintln!("SKIPPED: outside real repo git checkout (Nix sandbox)");
         return;

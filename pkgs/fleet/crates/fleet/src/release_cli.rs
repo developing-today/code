@@ -20,10 +20,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use fleet_release::{
-    AttemptRequest, ChangeClass, ClassEvidence, Clock, DEFAULT_LEDGER_REF, DeployKind, Digest,
-    Engine, EngineConfig, EngineError, Enrollment, Evidence, GhCli, GitCli, RefKind,
-    ReleaseRequest, ReleaseResult, Sha, Slug, Stage, SystemClock, TagState, TagStore, UnitName,
-    UnitRequest, default_grandfathered, derive_version, DeriveBranch,
+    AttemptRequest, ChangeClass, ClassEvidence, Clock, DEFAULT_LEDGER_REF, DeployKind,
+    DeriveBranch, Digest, Engine, EngineConfig, EngineError, Enrollment, Evidence, GhCli, GitCli,
+    RefKind, ReleaseRequest, ReleaseResult, Sha, Slug, Stage, SystemClock, TagState, TagStore,
+    UnitName, UnitRequest, default_grandfathered, derive_version,
 };
 use serde_json::{Value, json};
 
@@ -202,7 +202,9 @@ pub fn run_version_v2(args: &[String]) -> i32 {
                         class_opt = Some(c);
                         i += s;
                     }
-                    None => return usage_err(&format!("invalid --class '{v}' (expected feature|fix)")),
+                    None => {
+                        return usage_err(&format!("invalid --class '{v}' (expected feature|fix)"));
+                    }
                 },
                 Err(code) => return code,
             },
@@ -231,7 +233,11 @@ pub fn run_version_v2(args: &[String]) -> i32 {
                 }
                 Err(code) => return code,
             },
-            other => return usage_err(&format!("unexpected argument '{other}' for 'fleet version'")),
+            other => {
+                return usage_err(&format!(
+                    "unexpected argument '{other}' for 'fleet version'"
+                ));
+            }
         }
     }
 
@@ -248,7 +254,11 @@ pub fn run_version_v2(args: &[String]) -> i32 {
     };
 
     let known = unit_name.iter().cloned().collect::<BTreeSet<_>>();
-    let git = GitCli::new(common.repo_dir.clone(), common.remote.clone(), known.clone());
+    let git = GitCli::new(
+        common.repo_dir.clone(),
+        common.remote.clone(),
+        known.clone(),
+    );
     let snap = match git.snapshot(&common.ledger_ref) {
         Ok(s) => s,
         Err(e) => return backend_err(common.format, &e.to_string(), false),
@@ -279,13 +289,23 @@ pub fn run_version_v2(args: &[String]) -> i32 {
     }
 
     let target = unit_name.unwrap_or_else(|| UnitName::new("fleet").expect("fleet"));
-    let last_clean = ts.last_clean(&target).map(|(c, t)| (c, t.commit.to_string()));
-    let next_fix = fleet_release::next_version(last_clean.as_ref().map(|(c, _)| *c), ChangeClass::Fix, &target)
-        .ok()
-        .map(|c| c.bare_string());
-    let next_feature = fleet_release::next_version(last_clean.as_ref().map(|(c, _)| *c), ChangeClass::Feature, &target)
-        .ok()
-        .map(|c| c.bare_string());
+    let last_clean = ts
+        .last_clean(&target)
+        .map(|(c, t)| (c, t.commit.to_string()));
+    let next_fix = fleet_release::next_version(
+        last_clean.as_ref().map(|(c, _)| *c),
+        ChangeClass::Fix,
+        &target,
+    )
+    .ok()
+    .map(|c| c.bare_string());
+    let next_feature = fleet_release::next_version(
+        last_clean.as_ref().map(|(c, _)| *c),
+        ChangeClass::Feature,
+        &target,
+    )
+    .ok()
+    .map(|c| c.bare_string());
     let derived = if want_derive {
         let short = git_short_head(&common.repo_dir);
         Some(derive_version(
@@ -401,10 +421,20 @@ pub fn run_build(args: &[String]) -> i32 {
 
     let dirty = git_is_dirty(&repo_dir).unwrap_or(false);
     if dirty && !allow_dirty && !require_commit {
-        return refusal_err(format, "dirty-tree", "working tree is dirty; pass --dirty or --commit (R-PRE-5)");
+        return refusal_err(
+            format,
+            "dirty-tree",
+            "working tree is dirty; pass --dirty or --commit (R-PRE-5)",
+        );
     }
     let short = git_short_head(&repo_dir);
-    let version = derive_version(None, 0, short.as_deref(), &DeriveBranch::Main, dirty && allow_dirty);
+    let version = derive_version(
+        None,
+        0,
+        short.as_deref(),
+        &DeriveBranch::Main,
+        dirty && allow_dirty,
+    );
     if format == OutputFormat::Json {
         println!(
             "{}",
@@ -456,7 +486,11 @@ fn run_records(args: &[String]) -> i32 {
                     source = v.to_string();
                     i += s;
                 }
-                Ok((v, _)) => return usage_err(&format!("invalid --source '{v}' (expected auto|ledger|tags)")),
+                Ok((v, _)) => {
+                    return usage_err(&format!(
+                        "invalid --source '{v}' (expected auto|ledger|tags)"
+                    ));
+                }
                 Err(code) => return code,
             },
             "--out" => match take_value("--out", val_opt, args, i) {
@@ -504,7 +538,11 @@ fn run_records(args: &[String]) -> i32 {
             let rendered = serde_json::to_string_pretty(&records).unwrap_or_default();
             if let Some(path) = out_path {
                 if let Err(e) = fs::write(&path, format!("{rendered}\n")) {
-                    return backend_err(common.format, &format!("write {}: {e}", path.display()), false);
+                    return backend_err(
+                        common.format,
+                        &format!("write {}: {e}", path.display()),
+                        false,
+                    );
                 }
             } else {
                 println!("{rendered}");
@@ -573,7 +611,10 @@ fn run_audit(args: &[String]) -> i32 {
     match engine.audit(&known) {
         Ok(report) => {
             if common.format == OutputFormat::Json {
-                println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&report).unwrap_or_default()
+                );
             } else {
                 println!(
                     "audit: ok={} tags={} ledger_tags={} disagreements={}",
@@ -632,7 +673,11 @@ fn run_attempt(args: &[String]) -> i32 {
                     outcome_opt = Some(v.to_string());
                     i += s;
                 }
-                Ok((v, _)) => return usage_err(&format!("invalid --outcome '{v}' (expected failed|skipped)")),
+                Ok((v, _)) => {
+                    return usage_err(&format!(
+                        "invalid --outcome '{v}' (expected failed|skipped)"
+                    ));
+                }
                 Err(code) => return code,
             },
             "--batch" => match take_value("--batch", val_opt, args, i) {
@@ -716,7 +761,11 @@ fn run_attempt(args: &[String]) -> i32 {
 }
 
 fn run_release_or_pre(args: &[String], prerelease_only: bool) -> i32 {
-    let verb = if prerelease_only { "pre-release" } else { "release" };
+    let verb = if prerelease_only {
+        "pre-release"
+    } else {
+        "release"
+    };
     let mut common = CommonOpts::default();
     let mut units: Vec<UnitName> = Vec::new();
     let mut sha_opt: Option<Sha> = None;
@@ -731,14 +780,22 @@ fn run_release_or_pre(args: &[String], prerelease_only: bool) -> i32 {
     let mut include_unchanged = false;
     let mut no_latest = false;
     let mut no_github = false;
-    let mut actor_raw = std::env::var("GITHUB_ACTOR").unwrap_or_else(|_| "fleet-release-bot".to_string());
+    let mut actor_raw =
+        std::env::var("GITHUB_ACTOR").unwrap_or_else(|_| "fleet-release-bot".to_string());
 
     let mut i = 0;
     while i < args.len() {
         let (flag, val_opt, step) = split_flag(args, i);
         match flag {
             "-h" | "--help" => {
-                println!("{}", if prerelease_only { PRERELEASE_USAGE } else { RELEASE_USAGE });
+                println!(
+                    "{}",
+                    if prerelease_only {
+                        PRERELEASE_USAGE
+                    } else {
+                        RELEASE_USAGE
+                    }
+                );
                 return EXIT_OK;
             }
             "--unit" => match take_value("--unit", val_opt, args, i) {
@@ -827,7 +884,9 @@ fn run_release_or_pre(args: &[String], prerelease_only: bool) -> i32 {
                     } else if let Some(c) = ChangeClass::parse(v) {
                         global_class = Some(c);
                     } else {
-                        return usage_err(&format!("invalid --class '{v}' (expected feature|fix|<unit>=<class>)"));
+                        return usage_err(&format!(
+                            "invalid --class '{v}' (expected feature|fix|<unit>=<class>)"
+                        ));
                     }
                     i += s;
                 }
@@ -882,12 +941,11 @@ fn run_release_or_pre(args: &[String], prerelease_only: bool) -> i32 {
                 Ok(s) => i += s,
                 Err(code) => return code,
             },
-            "--repo-dir" | "--remote" | "--ledger-ref" | "--repo" | "--enrollment" | "--max-attempts" => {
-                match parse_common_value(flag, val_opt, args, i, &mut common) {
-                    Ok(s) => i += s,
-                    Err(code) => return code,
-                }
-            }
+            "--repo-dir" | "--remote" | "--ledger-ref" | "--repo" | "--enrollment"
+            | "--max-attempts" => match parse_common_value(flag, val_opt, args, i, &mut common) {
+                Ok(s) => i += s,
+                Err(code) => return code,
+            },
             other => {
                 return usage_err(&format!("unexpected argument '{other}' for 'fleet {verb}'"));
             }
@@ -914,7 +972,13 @@ fn run_release_or_pre(args: &[String], prerelease_only: bool) -> i32 {
     };
     let actor = match Slug::from_raw(&actor_raw) {
         Ok(s) => s,
-        Err(_) => return refusal_err(common.format, "empty-slug", "actor slug is empty after normalization"),
+        Err(_) => {
+            return refusal_err(
+                common.format,
+                "empty-slug",
+                "actor slug is empty after normalization",
+            );
+        }
     };
 
     let enrollment = load_enrollment(&common.enrollment, &units);
@@ -957,7 +1021,9 @@ fn run_release_or_pre(args: &[String], prerelease_only: bool) -> i32 {
             };
             let ev_art = match Digest::parse(&ev.artifact_digest) {
                 Ok(d) => d,
-                Err(e) => return usage_err(&format!("invalid evidence artifact_digest for '{u}': {e}")),
+                Err(e) => {
+                    return usage_err(&format!("invalid evidence artifact_digest for '{u}': {e}"));
+                }
             };
             if let Some(flag_art) = &artifact_opt {
                 if flag_art != &ev_art {
@@ -1170,7 +1236,9 @@ fn take_value<'a>(
 ) -> Result<(&'a str, usize), i32> {
     if let Some(v) = inline {
         if v.is_empty() {
-            return Err(usage_err(&format!("flag '{flag}' requires a non-empty value")));
+            return Err(usage_err(&format!(
+                "flag '{flag}' requires a non-empty value"
+            )));
         }
         Ok((v, 1))
     } else if let Some(next) = args.get(i + 1) {
@@ -1190,7 +1258,11 @@ fn parse_format_flag(
     match v {
         "text" => *out = OutputFormat::Text,
         "json" => *out = OutputFormat::Json,
-        other => return Err(usage_err(&format!("invalid --format '{other}' (expected text|json)"))),
+        other => {
+            return Err(usage_err(&format!(
+                "invalid --format '{other}' (expected text|json)"
+            )));
+        }
     }
     Ok(step)
 }

@@ -36,17 +36,19 @@ pub mod planner;
 pub mod snapshot;
 pub mod validate;
 
-pub use coverage::{check_registry, format_check_text, RegistryCheckReport};
+pub use coverage::{RegistryCheckReport, check_registry, format_check_text};
 pub use glob::{Glob, GlobError};
-pub use hash::{compute_all_hashes, sha256_hex, MatchStats, UnitHashes};
+pub use hash::{MatchStats, UnitHashes, compute_all_hashes, sha256_hex};
 pub use model::{
-    AttemptOutcome, AttemptRecord, ParseError, Records, Registry, ReleasedRecord, SharedAffects,
-    Unit, UnitKind, UnitRecord, UnmappedPolicy, UnmappedScope, HASH_ALGO, PLAN_SCHEMA,
-    RECORDS_SCHEMA, REGISTRY_CHECK_SCHEMA, REGISTRY_SCHEMA,
+    AttemptOutcome, AttemptRecord, HASH_ALGO, PLAN_SCHEMA, ParseError, RECORDS_SCHEMA,
+    REGISTRY_CHECK_SCHEMA, REGISTRY_SCHEMA, Records, Registry, ReleasedRecord, SharedAffects, Unit,
+    UnitKind, UnitRecord, UnmappedPolicy, UnmappedScope,
 };
 pub use planner::{
-    classify_snapshot_paths, format_plan_text, plan, AncestryState, Blocker, Diagnostic, PathClass,
-    Plan, PlanOptions, PlanSummary, PlannedUnit, Reason, ReasonKind, SharedGate, UnitStatus,
+    AncestryState, Blocker, Diagnostic, PathClass, Plan, PlanOptions, PlanSummary, PlannedUnit,
+    Reason, ReasonKind, SharedGate, UnitStatus, classify_snapshot_paths, format_plan_text, plan,
 };
-pub use snapshot::{validate_immutable_sha, ObjectFormat, ShaError, Snapshot, SymlinkOutcome, TreeEntry};
-pub use validate::{is_valid_unit_id, validate_registry, ValidatedRegistry, ValidationError};
+pub use snapshot::{
+    ObjectFormat, ShaError, Snapshot, SymlinkOutcome, TreeEntry, validate_immutable_sha,
+};
+pub use validate::{ValidatedRegistry, ValidationError, is_valid_unit_id, validate_registry};

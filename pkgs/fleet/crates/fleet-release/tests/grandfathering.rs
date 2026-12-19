@@ -65,7 +65,10 @@ fn real_origin_tags_grandfather_only_mcpx() {
     let mcpx = UnitName::new("mcpx").unwrap();
     let (core, tag) = ts.last_clean(&mcpx).expect("mcpx grandfathered");
     assert_eq!(core, Core::new(1, 0));
-    assert_eq!(tag.commit.as_str(), "c90fcbc779c09c14d0769a2a1b2061c37e514221");
+    assert_eq!(
+        tag.commit.as_str(),
+        "c90fcbc779c09c14d0769a2a1b2061c37e514221"
+    );
 
     // Fleet and repo lines MUST be empty (first deploy starts at 0.1.0).
     assert!(ts.last_clean(&UnitName::new("fleet").unwrap()).is_none());
@@ -82,13 +85,37 @@ fn real_origin_tags_grandfather_only_mcpx() {
 #[test]
 fn legacy_tag_series_classified_correctly() {
     assert_eq!(classify_tag_name("mcpx/v0.1.0"), LegacyTagClass::Conforming);
-    assert_eq!(classify_tag_name("fleet-static-dcfb358"), LegacyTagClass::FleetStaticPin);
-    assert_eq!(classify_tag_name("pm-console-android-v21958568"), LegacyTagClass::PmConsoleAndroid);
-    assert_eq!(classify_tag_name("pm-console-android"), LegacyTagClass::PmConsoleAndroid);
-    assert_eq!(classify_tag_name("id-launchpad-v0.10.1"), LegacyTagClass::IdLaunchpadLegacy);
-    assert_eq!(classify_tag_name("id-launchpad-android"), LegacyTagClass::IdLaunchpadLegacy);
+    assert_eq!(
+        classify_tag_name("fleet-static-dcfb358"),
+        LegacyTagClass::FleetStaticPin
+    );
+    assert_eq!(
+        classify_tag_name("pm-console-android-v21958568"),
+        LegacyTagClass::PmConsoleAndroid
+    );
+    assert_eq!(
+        classify_tag_name("pm-console-android"),
+        LegacyTagClass::PmConsoleAndroid
+    );
+    assert_eq!(
+        classify_tag_name("id-launchpad-v0.10.1"),
+        LegacyTagClass::IdLaunchpadLegacy
+    );
+    assert_eq!(
+        classify_tag_name("id-launchpad-android"),
+        LegacyTagClass::IdLaunchpadLegacy
+    );
     assert_eq!(classify_tag_name("v1.2.7"), LegacyTagClass::BareVPrefix);
-    assert_eq!(classify_tag_name("v1.2.3-test.beta-1"), LegacyTagClass::BareVPrefix);
-    assert_eq!(classify_tag_name("archive/2026-10-27/overlaypkg"), LegacyTagClass::Archive);
-    assert_eq!(classify_tag_name("cf9-follow-main-baseline-20261126"), LegacyTagClass::Baseline);
+    assert_eq!(
+        classify_tag_name("v1.2.3-test.beta-1"),
+        LegacyTagClass::BareVPrefix
+    );
+    assert_eq!(
+        classify_tag_name("archive/2026-10-27/overlaypkg"),
+        LegacyTagClass::Archive
+    );
+    assert_eq!(
+        classify_tag_name("cf9-follow-main-baseline-20261126"),
+        LegacyTagClass::Baseline
+    );
 }

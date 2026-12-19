@@ -359,7 +359,9 @@ def parse_tf_file(path: Path, config: ParsedConfig) -> None:
             else:
                 lm = re.match(r"[A-Za-z_][A-Za-z0-9_-]*", cleaned[i:])
                 if not lm:
-                    raise ParseError(f"{path}: unexpected label token in '{block_type}'")
+                    raise ParseError(
+                        f"{path}: unexpected label token in '{block_type}'"
+                    )
                 labels.append(lm.group(0))
                 i += len(lm.group(0))
         end = _find_matching(cleaned, i, "{", "}")
@@ -470,7 +472,9 @@ def _extract_list(snapshot: dict[str, Any], key: str) -> list[dict[str, Any]]:
     if isinstance(raw, dict) and "result" in raw:
         raw = raw["result"]
     if not isinstance(raw, list):
-        raise ParseError(f"live snapshot key '{key}' must be a list or {{result: [...]}}")
+        raise ParseError(
+            f"live snapshot key '{key}' must be a list or {{result: [...]}}"
+        )
     items: list[dict[str, Any]] = []
     for idx, entry in enumerate(raw):
         if not isinstance(entry, dict):
@@ -532,13 +536,21 @@ def _hcl_escape(value: str) -> str:
     return value.replace("\\", "\\\\").replace('"', '\\"')
 
 
-def _live_item_key(category: str, item: dict[str, Any], default_account: str | None) -> tuple[str, ...]:
+def _live_item_key(
+    category: str, item: dict[str, Any], default_account: str | None
+) -> tuple[str, ...]:
     if category == "zones":
         return ("cloudflare_zone", str(item.get("id", "")))
     if category == "dns_records":
-        return ("cloudflare_dns_record", str(item.get("zone_id", "")), str(item.get("id", "")))
+        return (
+            "cloudflare_dns_record",
+            str(item.get("zone_id", "")),
+            str(item.get("id", "")),
+        )
     if category == "rulesets":
-        scope = str(item.get("zone_id") or item.get("account_id") or default_account or "")
+        scope = str(
+            item.get("zone_id") or item.get("account_id") or default_account or ""
+        )
         return ("cloudflare_ruleset", scope, str(item.get("id", "")))
     if category == "zone_settings":
         sid = str(item.get("setting_id") or item.get("id") or "")
@@ -555,7 +567,11 @@ def _live_item_key(category: str, item: dict[str, Any], default_account: str | N
             _norm_host(str(item.get("domain", ""))),
         )
     if category == "certificate_packs":
-        return ("cloudflare_certificate_pack", str(item.get("zone_id", "")), str(item.get("id", "")))
+        return (
+            "cloudflare_certificate_pack",
+            str(item.get("zone_id", "")),
+            str(item.get("id", "")),
+        )
     if category == "origin_ca_certificates":
         return ("cloudflare_origin_ca_certificate", str(item.get("id", "")))
     return (category, str(item.get("id", "")))
@@ -673,7 +689,9 @@ def reconcile(
             if len(matches) == 1:
                 zid = str(matches[0].get("id", "")).strip()
                 if not zid:
-                    record_entry(res, "ambiguous", reason="live zone match is missing id")
+                    record_entry(
+                        res, "ambiguous", reason="live zone match is missing id"
+                    )
                 else:
                     zone_ids_by_addr[res.address] = zid
                     lkey = _live_item_key("zones", matches[0], account_id)
@@ -714,13 +732,22 @@ def reconcile(
                 b
                 for b in r2_buckets
                 if str(b.get("name", "")).strip() == bname
-                and (not acct_str or str(b.get("account_id") or account_id or "").strip() == acct_str)
+                and (
+                    not acct_str
+                    or str(b.get("account_id") or account_id or "").strip() == acct_str
+                )
             ]
             if len(matches) == 1:
                 m = matches[0]
-                m_acct = str(m.get("account_id") or acct_str or account_id or "").strip()
+                m_acct = str(
+                    m.get("account_id") or acct_str or account_id or ""
+                ).strip()
                 if not m_acct or not bname:
-                    record_entry(res, "ambiguous", reason="R2 bucket match missing account_id or name")
+                    record_entry(
+                        res,
+                        "ambiguous",
+                        reason="R2 bucket match missing account_id or name",
+                    )
                 else:
                     jurisdiction = str(m.get("jurisdiction") or "").strip()
                     imp_id = (
@@ -768,9 +795,8 @@ def reconcile(
                 raw_zone, config, account_id, zone_ids_by_addr, bucket_names_by_addr
             )
             zid_str = str(zid).strip() if isinstance(zid, str) else ""
-            zname = (
-                zone_name_by_id.get(zid_str)
-                or (zone_names_by_addr.get(zone_ref_addr, "") if zone_ref_addr else "")
+            zname = zone_name_by_id.get(zid_str) or (
+                zone_names_by_addr.get(zone_ref_addr, "") if zone_ref_addr else ""
             )
             if not zid_str or not zname:
                 record_entry(
@@ -812,7 +838,9 @@ def reconcile(
                 rec = exact[0]
                 rid = str(rec.get("id", "")).strip()
                 if not rid:
-                    record_entry(res, "ambiguous", reason="live DNS record match is missing id")
+                    record_entry(
+                        res, "ambiguous", reason="live DNS record match is missing id"
+                    )
                 else:
                     lkey = _live_item_key("dns_records", rec, account_id)
                     record_entry(
@@ -824,7 +852,9 @@ def reconcile(
             elif len(exact) > 1:
                 cands = [f"{zid_str}/{m.get('id', '<missing-id>')}" for m in exact]
                 for m in exact:
-                    ambiguous_live_keys.add(_live_item_key("dns_records", m, account_id))
+                    ambiguous_live_keys.add(
+                        _live_item_key("dns_records", m, account_id)
+                    )
                 record_entry(
                     res,
                     "ambiguous",
@@ -837,7 +867,9 @@ def reconcile(
                     for m in same_name_type
                 ]
                 for m in same_name_type:
-                    ambiguous_live_keys.add(_live_item_key("dns_records", m, account_id))
+                    ambiguous_live_keys.add(
+                        _live_item_key("dns_records", m, account_id)
+                    )
                 record_entry(
                     res,
                     "ambiguous",
@@ -896,7 +928,8 @@ def reconcile(
                     for rs in rulesets
                     if (
                         not acct_str
-                        or str(rs.get("account_id") or account_id or "").strip() == acct_str
+                        or str(rs.get("account_id") or account_id or "").strip()
+                        == acct_str
                     )
                     and str(rs.get("kind", "")).strip() == kind
                     and str(rs.get("phase", "")).strip() == phase
@@ -904,7 +937,9 @@ def reconcile(
                 prefix = f"accounts/{acct_str}"
 
             if len(matches) > 1 and name:
-                by_name = [rs for rs in matches if str(rs.get("name", "")).strip() == name]
+                by_name = [
+                    rs for rs in matches if str(rs.get("name", "")).strip() == name
+                ]
                 if len(by_name) == 1:
                     matches = by_name
 
@@ -912,7 +947,9 @@ def reconcile(
                 rs = matches[0]
                 rsid = str(rs.get("id", "")).strip()
                 if not rsid:
-                    record_entry(res, "ambiguous", reason="live ruleset match is missing id")
+                    record_entry(
+                        res, "ambiguous", reason="live ruleset match is missing id"
+                    )
                 else:
                     lkey = _live_item_key("rulesets", rs, account_id)
                     record_entry(
@@ -972,7 +1009,9 @@ def reconcile(
             elif len(matches) > 1:
                 cands = [f"{zid_str}/{sid}" for _ in matches]
                 for m in matches:
-                    ambiguous_live_keys.add(_live_item_key("zone_settings", m, account_id))
+                    ambiguous_live_keys.add(
+                        _live_item_key("zone_settings", m, account_id)
+                    )
                 record_entry(
                     res,
                     "ambiguous",
@@ -1009,11 +1048,16 @@ def reconcile(
                 for d in r2_custom_domains
                 if _norm_host(str(d.get("domain", ""))) == domain
                 and str(d.get("bucket_name", "")).strip() == bname_str
-                and (not acct_str or str(d.get("account_id") or account_id or "").strip() == acct_str)
+                and (
+                    not acct_str
+                    or str(d.get("account_id") or account_id or "").strip() == acct_str
+                )
             ]
             if len(matches) == 1:
                 m = matches[0]
-                m_acct = str(m.get("account_id") or acct_str or account_id or "").strip()
+                m_acct = str(
+                    m.get("account_id") or acct_str or account_id or ""
+                ).strip()
                 lkey = _live_item_key("r2_custom_domains", m, account_id)
                 record_entry(
                     res,
@@ -1027,7 +1071,9 @@ def reconcile(
                     for m in matches
                 ]
                 for m in matches:
-                    ambiguous_live_keys.add(_live_item_key("r2_custom_domains", m, account_id))
+                    ambiguous_live_keys.add(
+                        _live_item_key("r2_custom_domains", m, account_id)
+                    )
                 record_entry(
                     res,
                     "ambiguous",
@@ -1076,7 +1122,9 @@ def reconcile(
             elif len(matches) > 1:
                 cands = [f"{zid_str}/{m.get('id', '<missing-id>')}" for m in matches]
                 for m in matches:
-                    ambiguous_live_keys.add(_live_item_key("certificate_packs", m, account_id))
+                    ambiguous_live_keys.add(
+                        _live_item_key("certificate_packs", m, account_id)
+                    )
                 record_entry(
                     res,
                     "ambiguous",
@@ -1091,11 +1139,14 @@ def reconcile(
                 )
 
         elif res.resource_type == "cloudflare_origin_ca_certificate":
-            hosts = sorted(_norm_host(str(h)) for h in (res.attrs.get("hostnames") or []))
+            hosts = sorted(
+                _norm_host(str(h)) for h in (res.attrs.get("hostnames") or [])
+            )
             matches = [
                 oc
                 for oc in origin_certs
-                if sorted(_norm_host(str(h)) for h in (oc.get("hostnames") or [])) == hosts
+                if sorted(_norm_host(str(h)) for h in (oc.get("hostnames") or []))
+                == hosts
             ]
             if len(matches) == 1:
                 ocid = str(matches[0].get("id", "")).strip()
@@ -1104,7 +1155,9 @@ def reconcile(
             elif len(matches) > 1:
                 cands = [str(m.get("id", "<missing-id>")) for m in matches]
                 for m in matches:
-                    ambiguous_live_keys.add(_live_item_key("origin_ca_certificates", m, account_id))
+                    ambiguous_live_keys.add(
+                        _live_item_key("origin_ca_certificates", m, account_id)
+                    )
                 record_entry(
                     res,
                     "ambiguous",
@@ -1175,12 +1228,16 @@ def reconcile(
 
     counts = {
         "matched-import": sum(1 for r in results if r["status"] == "matched-import"),
-        "declared-missing-live": sum(1 for r in results if r["status"] == "declared-missing-live"),
+        "declared-missing-live": sum(
+            1 for r in results if r["status"] == "declared-missing-live"
+        ),
         "live-unmanaged": len(unmanaged),
         "ambiguous": sum(1 for r in results if r["status"] == "ambiguous"),
         "emitted_import_blocks": len(imports_to_emit),
         "existing_import_blocks": sum(
-            1 for r in results if r["status"] == "matched-import" and not r.get("emit_import")
+            1
+            for r in results
+            if r["status"] == "matched-import" and not r.get("emit_import")
         ),
     }
 
@@ -1281,7 +1338,9 @@ def main(argv: list[str] | None = None) -> int:
     for opt_name in ("tf_dir", "live_json", "imports_out", "report_out", "account_id"):
         val = getattr(args, opt_name)
         if val is not None and not str(val).strip():
-            parser.error(f"option --{opt_name.replace('_', '-')} requires a non-empty value")
+            parser.error(
+                f"option --{opt_name.replace('_', '-')} requires a non-empty value"
+            )
 
     tf_dir = Path(args.tf_dir)
     try:

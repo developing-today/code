@@ -90,7 +90,13 @@ fn oracle_prerelease_string_unique_and_e3_sequence() {
         .release(&common::make_release_req(
             &c1,
             branch.clone(),
-            vec![common::make_unit_req("pm", &c1, &common::det_digest("f1"), None, Some(ChangeClass::Feature))],
+            vec![common::make_unit_req(
+                "pm",
+                &c1,
+                &common::det_digest("f1"),
+                None,
+                Some(ChangeClass::Feature),
+            )],
             enr.clone(),
             Stage::PreReleaseOnly,
             1_766_000_100,
@@ -98,7 +104,12 @@ fn oracle_prerelease_string_unique_and_e3_sequence() {
         .expect("step 1");
     let pm_pre_1 = r1.prerelease_tags.get("pm").unwrap().clone();
     assert!(pm_pre_1.starts_with("pm/v0.7.0-dev.1+feat-flags-ui."));
-    assert!(r1.repo_tag.as_deref().unwrap().starts_with("repo/v0.4.2-dev.1+feat-flags-ui."));
+    assert!(
+        r1.repo_tag
+            .as_deref()
+            .unwrap()
+            .starts_with("repo/v0.4.2-dev.1+feat-flags-ui.")
+    );
 
     // Step 2: intervening deploy on main (repo -> 0.4.2).
     backend.with_world_mut(|w| {
@@ -110,7 +121,13 @@ fn oracle_prerelease_string_unique_and_e3_sequence() {
         .release(&common::make_release_req(
             &c2,
             branch.clone(),
-            vec![common::make_unit_req("pm", &c2, &common::det_digest("f2"), None, Some(ChangeClass::Feature))],
+            vec![common::make_unit_req(
+                "pm",
+                &c2,
+                &common::det_digest("f2"),
+                None,
+                Some(ChangeClass::Feature),
+            )],
             enr.clone(),
             Stage::PreReleaseOnly,
             1_766_000_200,
@@ -118,7 +135,12 @@ fn oracle_prerelease_string_unique_and_e3_sequence() {
         .expect("step 3");
     let pm_pre_2 = r3.prerelease_tags.get("pm").unwrap().clone();
     assert!(pm_pre_2.starts_with("pm/v0.7.0-dev.2+feat-flags-ui."));
-    assert!(r3.repo_tag.as_deref().unwrap().starts_with("repo/v0.4.3-dev.1+feat-flags-ui."));
+    assert!(
+        r3.repo_tag
+            .as_deref()
+            .unwrap()
+            .starts_with("repo/v0.4.3-dev.1+feat-flags-ui.")
+    );
     assert_ne!(pm_pre_1, pm_pre_2, "oracle: prerelease-string-unique");
 
     // Step 4: identical redeploy at c2 -> noop.
@@ -126,13 +148,22 @@ fn oracle_prerelease_string_unique_and_e3_sequence() {
         .release(&common::make_release_req(
             &c2,
             branch,
-            vec![common::make_unit_req("pm", &c2, &common::det_digest("f2"), None, Some(ChangeClass::Feature))],
+            vec![common::make_unit_req(
+                "pm",
+                &c2,
+                &common::det_digest("f2"),
+                None,
+                Some(ChangeClass::Feature),
+            )],
             enr,
             Stage::PreReleaseOnly,
             1_766_000_250,
         ))
         .expect("step 4");
-    assert!(r4.noop, "oracle: redeploy-idempotent for feature prerelease");
+    assert!(
+        r4.noop,
+        "oracle: redeploy-idempotent for feature prerelease"
+    );
 }
 
 #[test]
@@ -148,7 +179,13 @@ fn oracle_dirty_never_deploys() {
         grandfathered: &[],
     };
     let enr = common::enrollment(&["fleet"]);
-    let mut ureq = common::make_unit_req("fleet", &sha, &common::det_digest("d"), None, Some(ChangeClass::Fix));
+    let mut ureq = common::make_unit_req(
+        "fleet",
+        &sha,
+        &common::det_digest("d"),
+        None,
+        Some(ChangeClass::Fix),
+    );
     ureq.evidence.reported_version = Some("0.1.0-dev.3+gabcdef1.dirty".to_string());
     let err = engine
         .release(&common::make_release_req(
@@ -186,25 +223,38 @@ fn oracle_counter_from_record() {
         .release(&common::make_release_req(
             &f1,
             RefKind::Other(common::slug("feat/a")),
-            vec![common::make_unit_req("pm", &f1, &common::det_digest("a"), None, Some(ChangeClass::Feature))],
+            vec![common::make_unit_req(
+                "pm",
+                &f1,
+                &common::det_digest("a"),
+                None,
+                Some(ChangeClass::Feature),
+            )],
             enr.clone(),
             Stage::PreReleaseOnly,
             1_766_000_100,
         ))
         .expect("initial pre");
-    backend.with_world_mut(|w| common::insert_attested_clean(w, "repo", Core::new(1, 0), &m2, 2, None));
+    backend.with_world_mut(|w| {
+        common::insert_attested_clean(w, "repo", Core::new(1, 0), &m2, 2, None)
+    });
 
     // Clone world and wipe ALL ledger state (keep tags only).
     let mut wiped = backend.with_world(MemWorld::clone_state);
     wiped.ledger = LedgerState::empty();
     wiped.ledger_tip = None;
 
-    let snap = MemBackend::new(wiped).snapshot("refs/fleet/ledger").unwrap();
+    let snap = MemBackend::new(wiped)
+        .snapshot("refs/fleet/ledger")
+        .unwrap();
     let known: BTreeSet<_> = enr.enrolled.clone();
     let (ts, _) = TagState::build(&snap, &known, &[]);
     let (rebuilt, _) = snap.ledger.rebuild_from_tags(&ts);
     let orig_seq = backend.with_world(|w| w.ledger.deploy_seq);
-    assert_eq!(rebuilt.deploy_seq, orig_seq, "oracle: counter-from-record seq matches");
+    assert_eq!(
+        rebuilt.deploy_seq, orig_seq,
+        "oracle: counter-from-record seq matches"
+    );
 }
 
 #[test]
@@ -226,7 +276,13 @@ fn oracle_promotion_mints_cores() {
         .release(&common::make_release_req(
             &c1,
             RefKind::Main,
-            vec![common::make_unit_req("id", &c1, &common::det_digest("id1"), None, Some(ChangeClass::Feature))],
+            vec![common::make_unit_req(
+                "id",
+                &c1,
+                &common::det_digest("id1"),
+                None,
+                Some(ChangeClass::Feature),
+            )],
             enr.clone(),
             Stage::PreReleaseOnly,
             1_766_000_100,
@@ -239,14 +295,25 @@ fn oracle_promotion_mints_cores() {
         .release(&common::make_release_req(
             &c1,
             RefKind::Main,
-            vec![common::make_unit_req("id", &c1, &common::det_digest("id1"), None, Some(ChangeClass::Feature))],
+            vec![common::make_unit_req(
+                "id",
+                &c1,
+                &common::det_digest("id1"),
+                None,
+                Some(ChangeClass::Feature),
+            )],
             enr.clone(),
-            Stage::Promote { from: from_repo_pre.clone() },
+            Stage::Promote {
+                from: from_repo_pre.clone(),
+            },
             1_766_000_200,
         ))
         .expect("promote");
     assert_eq!(prom.repo_tag.as_deref(), Some("repo/v0.1.0"));
-    assert_eq!(prom.unit_tags.get("id").map(String::as_str), Some("id/v0.1.0"));
+    assert_eq!(
+        prom.unit_tags.get("id").map(String::as_str),
+        Some("id/v0.1.0")
+    );
 
     // Prerelease tag must still stand (immutable).
     backend.with_world(|w| assert!(w.tags.contains_key(&from_repo_pre)));
@@ -257,23 +324,40 @@ fn oracle_promotion_mints_cores() {
         .release(&common::make_release_req(
             &c2,
             RefKind::Main,
-            vec![common::make_unit_req("id", &c2, &common::det_digest("id2"), None, Some(ChangeClass::Fix))],
+            vec![common::make_unit_req(
+                "id",
+                &c2,
+                &common::det_digest("id2"),
+                None,
+                Some(ChangeClass::Fix),
+            )],
             enr.clone(),
             Stage::PreReleaseOnly,
             1_766_000_300,
         ))
         .expect("pre2");
     let c3 = backend.with_world_mut(|w| w.commit_on_main("c3"));
-    backend.with_world_mut(|w| common::insert_attested_clean(w, "repo", Core::new(1, 1), &c3, 9, None));
-    backend.with_world_mut(|w| common::insert_attested_clean(w, "id", Core::new(1, 1), &c3, 9, None));
+    backend.with_world_mut(|w| {
+        common::insert_attested_clean(w, "repo", Core::new(1, 1), &c3, 9, None)
+    });
+    backend
+        .with_world_mut(|w| common::insert_attested_clean(w, "id", Core::new(1, 1), &c3, 9, None));
 
     let err = engine
         .release(&common::make_release_req(
             &c2,
             RefKind::Main,
-            vec![common::make_unit_req("id", &c2, &common::det_digest("id2"), None, Some(ChangeClass::Fix))],
+            vec![common::make_unit_req(
+                "id",
+                &c2,
+                &common::det_digest("id2"),
+                None,
+                Some(ChangeClass::Fix),
+            )],
             enr,
-            Stage::Promote { from: pre2.repo_tag.unwrap() },
+            Stage::Promote {
+                from: pre2.repo_tag.unwrap(),
+            },
             1_766_000_400,
         ))
         .expect_err("stale promote must refuse");
