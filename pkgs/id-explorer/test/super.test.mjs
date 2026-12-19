@@ -40,7 +40,7 @@ test('Super release oracle • every local import is staged and cached, server a
   visit('main.mjs')
   assert.deepEqual([...staged].filter(name=>!visited.has(name)).sort(),['hotel.css','index.html','sw.mjs'])
   assert.doesNotMatch(sw,/store\/(?:api|saves|save-session)|world\.mjs/)
-  const config=JSON.parse(source('wrangler.launchpad.jsonc'))
+  const config=JSON.parse(source('wrangler.launchpad.jsonc').replace(/^[ \t]*\/\/.*$/gm,''))
   assert.ok(config.durable_objects.bindings.some(b=>b.name==='SUPER_WORLD'&&b.class_name==='SuperWorld'))
   assert.ok(config.migrations.some(m=>m.new_sqlite_classes.includes('SuperWorld')))
   assert.match(source('src/realms-release.ts'),/export \{ SuperWorld \}/)

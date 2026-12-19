@@ -1,6 +1,24 @@
 export const validatorsPath = "/try/validators/v1/";
 export async function validatorResponse(request, bucket) {
   const path = new URL(request.url).pathname.slice(validatorsPath.length);
+  const worker = /^release\/([a-f0-9]{40})\/player\/replay-worker\.mjs$/.exec(path);
+  if (worker) {
+    if (!["GET", "HEAD"].includes(request.method)) return new Response(null, { status: 405 });
+    const get = name => validatorResponse(new Request(new URL(validatorsPath + name, request.url)), bucket);
+    const release = await get("release/" + worker[1] + ".json");
+    if (!release.ok) return release;
+    const { workerSha256 } = await release.json();
+    if (!/^[0-9a-f]{64}$/.test(workerSha256)) return new Response(null, { status: 404 });
+    // Only this first-party, self-contained release entry point is executable.
+    // No script from the replication namespace can become a Worker.
+    const result = await get("sha256/" + workerSha256 + ".mjs");
+    if (!result.ok) return result;
+    const headers = new Headers(result.headers);
+    headers.set("content-type", "text/javascript");
+    headers.set("cross-origin-resource-policy", "same-origin");
+    headers.set("content-security-policy", "default-src 'none'; script-src 'wasm-unsafe-eval'; connect-src 'none'; worker-src 'none'");
+    return new Response(request.method === "HEAD" ? null : result.body, { headers });
+  }
   const blob = /^sha256\/([a-f0-9]{64})\.(wasm|mjs)$/.exec(path);
   const release = /^release\/([a-f0-9]{40})\.json$/.exec(path);
   if (!blob && !release) return new Response(null, { status: 404 });
