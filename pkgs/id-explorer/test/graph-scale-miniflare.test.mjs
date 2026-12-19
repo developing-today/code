@@ -344,18 +344,20 @@ test("Miniflare D1: 8,500 unique pack hashes in two reads, including promoted ma
   // at the end of both pages. A partial lookup must not publish new rows.
   const manifest = await putLargeGraphBlob(db, r2, bytes);
   assert.equal(manifest.contentId, hash);
+  // The manifest itself has a JSON blob, distinct from the promoted root.
+  assert.ok(await d1.prepare("SELECT 1 FROM blobs WHERE hash = ?").bind(manifest.object.hash).first());
   await putChunkedPack(db, r2, { objects, blobs: new Map([entries[4999], entries[8499]]) });
   reads = 0;
   rejectAt = 2;
   await assert.rejects(putChunkedPack(db, r2, { objects, blobs }), /interrupted lookup/);
-  assert.equal((await d1.prepare("SELECT count(*) n FROM blobs").first()).n, 2);
+  assert.equal((await d1.prepare("SELECT count(*) n FROM blobs").first()).n, 3);
 
   rejectAt = 0;
   reads = 0;
   const initial = await putChunkedPack(db, r2, { objects, blobs });
   assert.equal(reads, 2);
   assert.equal(initial.dedupedBlobs, 3);
-  assert.equal((await d1.prepare("SELECT count(*) n FROM blobs").first()).n, 8499);
+  assert.equal((await d1.prepare("SELECT count(*) n FROM blobs").first()).n, 8500);
   assert.equal(await d1.prepare("SELECT 1 FROM blobs WHERE hash = ?").bind(hash).first(), null);
 
   reads = 0;
