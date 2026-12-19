@@ -230,48 +230,8 @@ pub async fn mirror_page(
     Ok(result)
 }
 
-/// Explicit HTTPS bridge. Disallow redirects, credentials and non-origin
-/// URLs. Trust is still evaluated with the reader's own pins.
-pub async fn fetch_https(
-    graph: &ReplayGraph,
-    origin: &str,
-    id: &str,
-    include_untrusted: bool,
-) -> Result<Evidence> {
-    check_id(id)?;
-    let mut url = reqwest::Url::parse(origin)?;
-    ensure!(
-        url.scheme() == "https"
-            && url.path() == "/"
-            && url.username().is_empty()
-            && url.password().is_none()
-            && url.query().is_none()
-            && url.fragment().is_none(),
-        "expected a bare HTTPS origin"
-    );
-    url.set_path(&format!("/try/replay-objects/v1/{id}"));
-    if include_untrusted {
-        url.set_query(Some("includeUntrusted=1"));
-    }
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(TIMEOUT)
-        .build()?;
-    let mut response = client.get(url).send().await?;
-    ensure!(
-        response.status() == reqwest::StatusCode::OK,
-        "replay unavailable"
-    );
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await? {
-        ensure!(
-            bytes.len() + chunk.len() <= MAX_BYTES,
-            "replay object too large"
-        );
-        bytes.extend_from_slice(&chunk);
-    }
-    graph.put(&bytes, Some(id))
-}
+mod https;
+pub use https::{fetch_https, mirror_https_page};
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]

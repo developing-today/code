@@ -87,8 +87,17 @@ enum Action {
     Fetch {
         #[arg(long)]
         origin: String,
+        #[arg(long, required_unless_present = "mirror", conflicts_with = "mirror")]
+        id: Option<String>,
+        /// Copy a page of public objects and print its continuation.
         #[arg(long)]
-        id: String,
+        mirror: bool,
+        /// Opaque continuation returned by the chosen origin.
+        #[arg(long, requires = "mirror", conflicts_with = "id")]
+        cursor: Option<String>,
+        /// Maximum pages per invocation, from 1 to 8. Defaults to 1.
+        #[arg(long, requires = "mirror", conflicts_with = "id", value_parser = clap::value_parser!(u8).range(1..=8))]
+        pages: Option<u8>,
     },
     /// Start a public read service. With no allowlist, deposits are disabled.
     Serve {
@@ -232,8 +241,37 @@ async fn main() -> Result<()> {
             "{}",
             serde_json::to_string(&graph.page(after.as_deref(), include)?)?
         ),
-        Action::Fetch { origin, id } => {
-            report(&replay::fetch_https(&graph, &origin, &id, include).await?)?
+        Action::Fetch {
+            origin,
+            id: Some(id),
+            ..
+        } => report(&replay::fetch_https(&graph, &origin, &id, include).await?)?,
+        Action::Fetch {
+            origin,
+            mirror: true,
+            mut cursor,
+            pages,
+            ..
+        } => {
+            let mut seen = std::collections::BTreeSet::new();
+            if let Some(initial) = &cursor {
+                seen.insert(initial.clone());
+            }
+            for _ in 0..pages.unwrap_or(1) {
+                let step =
+                    replay::mirror_https_page(&graph, &origin, cursor.as_deref(), include).await?;
+                if step.quarantined > 0 {
+                    eprintln!("WARNING: quarantined evidence retained");
+                }
+                if let Some(next) = &step.next {
+                    ensure!(seen.insert(next.clone()), "cyclic inventory cursor");
+                }
+                println!("{}", serde_json::to_string(&step)?);
+                cursor = step.next;
+                if cursor.is_none() {
+                    break;
+                }
+            }
         }
         Action::Deposit {
             target,
@@ -296,6 +334,27 @@ mod tests {
         };
         assert!(parse(&["import", "--file", "obj"]).is_err());
         assert!(parse(&["import", "--file", "obj", "--public"]).is_ok());
+        let fetch = |args: &[&str]| {
+            Cli::try_parse_from(
+                [
+                    "id-replay",
+                    "--store",
+                    "db",
+                    "fetch",
+                    "--origin",
+                    "https://mirror.example",
+                ]
+                .into_iter()
+                .chain(args.iter().copied()),
+            )
+        };
+        assert!(fetch(&["--id", "x"]).is_ok());
+        assert!(fetch(&["--mirror", "--pages", "8", "--cursor", "a"]).is_ok());
+        assert!(fetch(&["--mirror", "--pages", "9"]).is_err());
+        assert!(fetch(&["--mirror", "--id", "x"]).is_err());
+        assert!(fetch(&["--id", "x", "--cursor", "a"]).is_err());
+        assert!(fetch(&["--id", "x", "--pages", "2"]).is_err());
+        assert!(fetch(&[]).is_err());
         let peer = SecretKey::from_bytes(&[1; 32]).public().to_string();
         assert!(parse(&["pull", "--peer", &peer]).is_err());
         assert!(parse(&["pull", "--peer", &peer, "--mirror", "--id", "x"]).is_err());
