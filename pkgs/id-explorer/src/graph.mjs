@@ -353,17 +353,29 @@ async function* streamFixedChunks(source, chunkBytes, signal) {
   if (used > 0) yield buf.subarray(0, used);
 }
 
-async function insertChunkRows(db, manifestId, chunks) {
+async function insertChunkRows(db, manifestId, chunks, uploadId = null) {
   const stmts = [];
-  const rowsPerStmt = 15; // 15 * 6 = 90 <= D1 C17 100 bound params limit
+  const rowsPerStmt = 15; // 15 * 6 = 90 (+1 optional uploadId) <= D1 C17 100 bound params limit
   for (let i = 0; i < chunks.length; i += rowsPerStmt) {
     const slice = chunks.slice(i, i + rowsPerStmt);
-    const placeholders = slice.map(() => "(?,?,?,?,?,?)").join(",");
     const args = [];
     for (const c of slice) args.push(manifestId, c.idx, c.offset, c.size, c.chunkHash, c.r2Key);
-    stmts.push(db.prepare(
-      `INSERT OR IGNORE INTO blob_chunks(manifest_id,idx,offset,size,chunk_hash,r2_key) VALUES ${placeholders}`,
-    ).bind(...args));
+    if (uploadId != null) {
+      const rows = slice.map((_, idx) => (idx === 0
+        ? "SELECT ? AS c1,? AS c2,? AS c3,? AS c4,? AS c5,? AS c6"
+        : "UNION ALL SELECT ?,?,?,?,?,?")).join(" ");
+      args.push(uploadId);
+      stmts.push(db.prepare(
+        `INSERT OR IGNORE INTO blob_chunks(manifest_id,idx,offset,size,chunk_hash,r2_key)
+         SELECT c1,c2,c3,c4,c5,c6 FROM (${rows})
+         WHERE EXISTS (SELECT 1 FROM graph_uploads WHERE upload_id = ? AND status = 'uploading')`,
+      ).bind(...args));
+    } else {
+      const placeholders = slice.map(() => "(?,?,?,?,?,?)").join(",");
+      stmts.push(db.prepare(
+        `INSERT OR IGNORE INTO blob_chunks(manifest_id,idx,offset,size,chunk_hash,r2_key) VALUES ${placeholders}`,
+      ).bind(...args));
+    }
   }
   await runBatched(db, stmts, 50);
 }
@@ -729,6 +741,9 @@ export async function getGraphBlobRange(db, bucket, targetIdOrHash, options = {}
     ).bind(obj.hash, obj.size).first();
     if (byRoot) return getGraphBlobRange(db, bucket, byRoot.id, options);
   }
+  if (Array.isArray(obj.sources) && obj.sources.some((s) => typeof s === "string" && s.startsWith("id:blob/v1/"))) {
+    throw new Problem("Blob manifest unavailable", 404);
+  }
   check(row.size === obj.size, "Content unavailable for this descriptor", 404);
   const totalSize = obj.size;
   let start = 0, end = totalSize - 1, isPartial = false;
@@ -942,15 +957,19 @@ export async function putChunkedPack(db, bucket, itemsOrPack, options = {}) {
   };
 }
 
-async function drainRetiredChunks(db, bucket, now = Date.now()) {
+async function drainRetiredChunks(db, bucket, now = Date.now(), options = {}) {
+  const limit = options?.limit == null ? 8 : Math.max(1, Math.min(64, nonNegInt(options.limit)));
+  const clockNow = Math.max(now, Date.now());
   const candidates = (await db.prepare(
     `SELECT r2_key, chunk_hash FROM graph_retired_chunks
      WHERE retire_after <= ? AND (state = 'pending' OR lease_expires <= ?)
-     LIMIT 64`,
-  ).bind(now, now).all()).results ?? [];
+     ORDER BY retire_after ASC
+     LIMIT ?`,
+  ).bind(now, clockNow, limit).all()).results ?? [];
   let deletedChunks = 0;
   for (const { r2_key, chunk_hash } of candidates) {
     const deleteToken = crypto.randomUUID();
+    const fenceNow = Math.max(now, Date.now());
     const fence = await db.prepare(
       `UPDATE graph_retired_chunks
        SET state = 'deleting', delete_token = ?, lease_expires = ?
@@ -962,19 +981,19 @@ async function drainRetiredChunks(db, bucket, now = Date.now()) {
          AND NOT EXISTS (SELECT 1 FROM blobs WHERE hash = ?)
          AND NOT EXISTS (SELECT 1 FROM graph_chunk_leases WHERE r2_key = ? AND expires > ?)`,
     ).bind(
-      deleteToken, now + CHUNK_LEASE_TTL_MS,
-      r2_key, now, now,
+      deleteToken, fenceNow + CHUNK_LEASE_TTL_MS,
+      r2_key, now, fenceNow,
       chunk_hash, chunk_hash, chunk_hash,
-      r2_key, now,
+      r2_key, fenceNow,
     ).run();
     if ((fence?.meta?.changes ?? 0) === 0) {
       await db.prepare(
         `DELETE FROM graph_retired_chunks
-         WHERE r2_key = ? AND state = 'pending'
+         WHERE r2_key = ? AND (state = 'pending' OR lease_expires <= ?)
            AND (EXISTS (SELECT 1 FROM blob_chunks WHERE chunk_hash = ?)
              OR EXISTS (SELECT 1 FROM graph_upload_parts WHERE chunk_hash = ?)
              OR EXISTS (SELECT 1 FROM blobs WHERE hash = ?))`,
-      ).bind(r2_key, chunk_hash, chunk_hash, chunk_hash).run();
+      ).bind(r2_key, fenceNow, chunk_hash, chunk_hash, chunk_hash).run();
       continue;
     }
     let deleted = false;
@@ -999,35 +1018,42 @@ async function drainRetiredChunks(db, bucket, now = Date.now()) {
 export async function cleanupExpiredUploads(db, bucket, now = Date.now(), options = {}) {
   check(db && bucket, "Public graph unavailable", 503);
   const graceMs = options?.graceMs == null ? DEFAULT_GRAPH_GC_GRACE_MS : nonNegInt(options.graceMs);
+  const maxUploads = options?.limit == null ? 64 : Math.max(1, Math.min(64, nonNegInt(options.limit)));
+  const maxDeletes = options?.limit == null ? 8 : Math.max(1, Math.min(64, nonNegInt(options.limit)));
   await init(db);
   await db.prepare("DELETE FROM graph_chunk_leases WHERE expires <= ?").bind(now).run();
   const expired = (await db.prepare(
-    `SELECT upload_id FROM graph_uploads WHERE status IN ('uploading','aborted') AND expires <= ? LIMIT 64`,
-  ).bind(now).all()).results;
+    `SELECT upload_id FROM graph_uploads WHERE status IN ('uploading','aborted') AND expires <= ? ORDER BY expires ASC LIMIT ?`,
+  ).bind(now, maxUploads).all()).results ?? [];
   let cleanedUploads = 0;
-  const retireAfter = now + graceMs;
-  for (const { upload_id } of expired) {
+  if (expired.length > 0) {
+    const ids = expired.map((r) => r.upload_id);
+    const ph = ids.map(() => "?").join(",");
+    const retireAfter = now + graceMs;
     const batchRes = await db.batch([
       db.prepare(
         `INSERT INTO graph_retired_chunks(r2_key, chunk_hash, retire_after, state, delete_token, lease_expires)
          SELECT DISTINCT p.r2_key, p.chunk_hash, ?, 'pending', NULL, 0
          FROM graph_upload_parts p
          JOIN graph_uploads u ON u.upload_id = p.upload_id
-         WHERE u.upload_id = ? AND u.status IN ('uploading','aborted') AND u.expires <= ?
+         WHERE u.upload_id IN (${ph}) AND u.status IN ('uploading','aborted') AND u.expires <= ?
          ON CONFLICT(r2_key) DO UPDATE SET retire_after = min(graph_retired_chunks.retire_after, excluded.retire_after)
          WHERE graph_retired_chunks.state = 'pending'`,
-      ).bind(retireAfter, upload_id, now),
+      ).bind(retireAfter, ...ids, now),
       db.prepare(
         `DELETE FROM graph_upload_parts
-         WHERE upload_id = ? AND EXISTS (SELECT 1 FROM graph_uploads WHERE upload_id = ? AND status IN ('uploading','aborted') AND expires <= ?)`,
-      ).bind(upload_id, upload_id, now),
+         WHERE upload_id IN (
+           SELECT upload_id FROM graph_uploads
+           WHERE upload_id IN (${ph}) AND status IN ('uploading','aborted') AND expires <= ?
+         )`,
+      ).bind(...ids, now),
       db.prepare(
-        `DELETE FROM graph_uploads WHERE upload_id = ? AND status IN ('uploading','aborted') AND expires <= ?`,
-      ).bind(upload_id, now),
+        `DELETE FROM graph_uploads WHERE upload_id IN (${ph}) AND status IN ('uploading','aborted') AND expires <= ?`,
+      ).bind(...ids, now),
     ]);
-    if ((batchRes?.[2]?.meta?.changes ?? 0) > 0) cleanedUploads++;
+    cleanedUploads = batchRes?.[2]?.meta?.changes ?? 0;
   }
-  const deletedChunks = await drainRetiredChunks(db, bucket, now);
+  const deletedChunks = await drainRetiredChunks(db, bucket, now, { limit: maxDeletes });
   return { cleanedUploads, deletedChunks };
 }
 
@@ -1991,6 +2017,8 @@ export async function queryTwoHop(db, nodeId, options = {}) {
     limit = 25,
     before = null,
     cursor = null,
+    maxQueries: maxQueriesOpt = null,
+    budget = null,
   } = options;
   check(["in", "out", "both"].includes(direction), "Expected in, out or both");
   const boundedLimit = Math.min(Math.max(1, Number(limit) || 25), 50);
@@ -2022,8 +2050,16 @@ export async function queryTwoHop(db, nodeId, options = {}) {
   const hop2Stmt = db.prepare(hop2Sql);
   const hop1PageSize = relation ? 128 : 64;
   const maxWaves = 16;
-  const maxQueries = 32;
-  let queriesRemaining = maxQueries;
+  const maxQueries = maxQueriesOpt == null ? 32 : Math.max(1, Number(maxQueriesOpt) || 32);
+  let queriesUsed = 0;
+  const hasBudget = () => queriesUsed < maxQueries && (!budget || budget.remaining > 0);
+  const takeBudget = () => {
+    queriesUsed++;
+    if (budget) budget.remaining--;
+  };
+  if (!hasBudget()) {
+    return { items: [], next: null, hops: 2, truncated: true };
+  }
 
   const seen = new Set();
   const collected = [];
@@ -2033,11 +2069,11 @@ export async function queryTwoHop(db, nodeId, options = {}) {
   let resumeCursor = null;
 
   for (let wave = 0; wave < maxWaves; wave++) {
-    if (queriesRemaining <= 0) {
+    if (!hasBudget()) {
       if (lastDoneE1Seq != null && lastDoneE1Seq > 1) resumeCursor = `${lastDoneE1Seq}:1`;
       break;
     }
-    queriesRemaining--;
+    takeBudget();
     const hop1Rows = (await hop1Stmt.bind(nodeId, hop1Before, hop1PageSize).all()).results;
     if (!hop1Rows.length) break;
 
@@ -2058,7 +2094,7 @@ export async function queryTwoHop(db, nodeId, options = {}) {
       }
 
       let e2Before = e1.seq === cursor1 ? cursor2 : Number.MAX_SAFE_INTEGER;
-      if (queriesRemaining <= 0) {
+      if (!hasBudget()) {
         resumeCursor = `${e1.seq}:${e2Before}`;
         break;
       }
@@ -2066,11 +2102,11 @@ export async function queryTwoHop(db, nodeId, options = {}) {
       const hop2Fetch = relation2 ? 128 : Math.max(needed + 4, 64);
       const maxSub = 16;
       for (let sub = 0; sub < maxSub; sub++) {
-        if (queriesRemaining <= 0) {
+        if (!hasBudget()) {
           resumeCursor = `${e1.seq}:${e2Before}`;
           break;
         }
-        queriesRemaining--;
+        takeBudget();
         const hop2Rows = (await hop2Stmt.bind(mid, e2Before, hop2Fetch).all()).results;
         if (!hop2Rows.length) break;
         for (const e2 of hop2Rows) {
@@ -2103,7 +2139,7 @@ export async function queryTwoHop(db, nodeId, options = {}) {
         if (hasMore || hop2Rows.length < hop2Fetch) break;
         e2Before = hop2Rows.at(-1).seq;
         if (e2Before <= 1) break;
-        if (sub === maxSub - 1 || queriesRemaining <= 0) {
+        if (sub === maxSub - 1 || !hasBudget()) {
           resumeCursor = `${e1.seq}:${e2Before}`;
           break;
         }
@@ -2114,7 +2150,7 @@ export async function queryTwoHop(db, nodeId, options = {}) {
     if (hasMore || resumeCursor || hop1Rows.length < hop1PageSize) break;
     hop1Before = hop1Rows.at(-1).seq - 1;
     if (hop1Before < 1) break;
-    if (wave === maxWaves - 1 || queriesRemaining <= 0) {
+    if (wave === maxWaves - 1 || !hasBudget()) {
       resumeCursor = `${hop1Rows.at(-1).seq}:1`;
       break;
     }
@@ -2521,28 +2557,54 @@ async function handleUploadRoute(request, env, viewer, url) {
     sources: ["id:blob/v1/" + contentId],
   };
   const manifestId = descriptor(manifestObj);
-  // Insert blob_chunks BEFORE committing blob_manifests / deleting graph_upload_parts so partial failures stay retryable and GC-safe.
+  // Insert blob_chunks conditionally BEFORE committing blob_manifests / deleting graph_upload_parts so partial failures stay retryable and GC-safe.
   if (parts.length) {
     await insertChunkRows(db, manifestId, parts.map(p => ({
       idx: p.part_idx, offset: p.offset, size: p.size, chunkHash: p.chunk_hash, r2Key: p.r2_key,
-    })));
+    })), uploadId);
   }
-  const commitBatch = [];
-  addObject(db, commitBatch, manifestId, manifestObj, viewer, now);
-  await saveBlobs(db, env.GRAPH_BLOBS, commitBatch, [[manifestHash, manifestBytes]]);
-  commitBatch.push(db.prepare(
-    `INSERT OR IGNORE INTO blob_manifests(id,root_hash,byte_len,chunk_bytes,chunk_count,media_type,tree_root,mode,actor,created)
-     SELECT ?,?,?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM graph_uploads WHERE upload_id = ? AND status = 'uploading')`,
-  ).bind(manifestId, contentId, row.total_size, row.chunk_bytes, parts.length, row.media_type, null, "chunked", viewer, now, uploadId));
-  commitBatch.push(db.prepare("DELETE FROM graph_upload_parts WHERE upload_id = ? AND EXISTS (SELECT 1 FROM graph_uploads WHERE upload_id = ? AND status = 'uploading')").bind(uploadId, uploadId));
-  const statusIdx = commitBatch.length;
-  commitBatch.push(db.prepare("UPDATE graph_uploads SET status = 'completed', result_id = ? WHERE upload_id = ? AND status = 'uploading'").bind(manifestId, uploadId));
+  const isExtManifest = manifestBytes.length > INLINE;
+  if (isExtManifest) {
+    const active = await db.prepare("SELECT status FROM graph_uploads WHERE upload_id = ?").bind(uploadId).first();
+    check(active?.status === "uploading", "Upload session is no longer active", 409);
+    await env.GRAPH_BLOBS.put(key(manifestHash), manifestBytes, { onlyIf: { etagDoesNotMatch: "*" } });
+  }
+  const commitBatch = [
+    db.prepare(
+      `INSERT OR IGNORE INTO objects(id,body,hash,src,dst,symmetric,subject,actor,created)
+       SELECT ?,?,?,?,?,?,?,?,?
+       WHERE EXISTS (SELECT 1 FROM graph_uploads WHERE upload_id = ? AND status = 'uploading')`,
+    ).bind(manifestId, JSON.stringify(manifestObj), manifestObj.hash ?? null,
+      manifestObj.from ?? null, manifestObj.to ?? null, manifestObj.undirected ? 1 : 0,
+      manifestObj.subject ?? null, viewer, now, uploadId),
+    db.prepare(
+      `INSERT OR IGNORE INTO blobs(hash,size,data)
+       SELECT ?,?,?
+       WHERE EXISTS (SELECT 1 FROM graph_uploads WHERE upload_id = ? AND status = 'uploading')`,
+    ).bind(manifestHash, manifestBytes.length, isExtManifest ? null : manifestBytes.slice().buffer, uploadId),
+    db.prepare(
+      `INSERT OR IGNORE INTO blob_manifests(id,root_hash,byte_len,chunk_bytes,chunk_count,media_type,tree_root,mode,actor,created)
+       SELECT ?,?,?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM graph_uploads WHERE upload_id = ? AND status = 'uploading')`,
+    ).bind(manifestId, contentId, row.total_size, row.chunk_bytes, parts.length, row.media_type, null, "chunked", viewer, now, uploadId),
+    db.prepare("DELETE FROM graph_upload_parts WHERE upload_id = ? AND EXISTS (SELECT 1 FROM graph_uploads WHERE upload_id = ? AND status = 'uploading')").bind(uploadId, uploadId),
+    db.prepare("UPDATE graph_uploads SET status = 'completed', result_id = ? WHERE upload_id = ? AND status = 'uploading'").bind(manifestId, uploadId),
+  ];
+  const statusIdx = commitBatch.length - 1;
   const batchRes = await runBatched(db, commitBatch);
-  check((batchRes[statusIdx]?.meta?.changes ?? 0) > 0, "Upload session is no longer active", 409);
+  if ((batchRes[statusIdx]?.meta?.changes ?? 0) === 0) {
+    if (parts.length) {
+      try {
+        await db.prepare(
+          "DELETE FROM blob_chunks WHERE manifest_id = ? AND NOT EXISTS (SELECT 1 FROM blob_manifests WHERE id = ?)",
+        ).bind(manifestId, manifestId).run();
+      } catch { /* Best-effort orphan blob_chunks cleanup; unreferenced rows are ignored by getGraphBlobRange. */ }
+    }
+    throw new Problem("Upload session is no longer active", 409);
+  }
   return json({ id: manifestId, contentId, byteLength: row.total_size, chunkBytes: row.chunk_bytes, chunkCount: parts.length });
 }
 
-async function read(db,bucket,p,viewer,request=null) {
+async function read(db,bucket,p,viewer,request=null,queryBudget=null) {
   const keys=["pull","actionsFor","pack","blob","image","id","node","hash","room","subject","member"];
   const hasSearch=p.has("q") && p.get("room")!=="sprites";
   const modes=keys.filter(k=>p.has(k));
@@ -2655,6 +2717,7 @@ async function read(db,bucket,p,viewer,request=null) {
       limit,
       before: p.get("before"),
       cursor: p.get("cursor"),
+      ...(queryBudget ? { budget: queryBudget.budget, maxQueries: queryBudget.perShard } : {}),
     });
     return json({ parent: undefined, ...res, viewer });
   }
@@ -2828,13 +2891,28 @@ export async function graphResponse(request,env,actor=null,admit=null,committed=
     if (url.searchParams.has("node") && candidates.length > 1) {
       const limit = number(url.searchParams.get("limit") ?? "25", 50);
       const isTwoHop = url.searchParams.get("hops") === "2";
+      const maxTotalQueries = 32;
+      const budget = { remaining: maxTotalQueries };
+      const shardsToQuery = isTwoHop ? candidates.slice(0, 16) : candidates;
+      const perShard = isTwoHop ? Math.max(2, Math.floor(maxTotalQueries / shardsToQuery.length)) : 32;
       const byEdge = new Map();
-      let anyMore = false;
-      await putPool(candidates, MAX_R2_CONCURRENCY, async (db) => {
+      let anyMore = isTwoHop && candidates.length > shardsToQuery.length;
+      await putPool(shardsToQuery, MAX_R2_CONCURRENCY, async (db) => {
+        if (isTwoHop && budget.remaining <= 0) {
+          anyMore = true;
+          return;
+        }
         await init(db);
-        const res = await read(db, env.GRAPH_BLOBS, url.searchParams, viewer, request);
+        const res = await read(
+          db,
+          env.GRAPH_BLOBS,
+          url.searchParams,
+          viewer,
+          request,
+          isTwoHop ? { budget, perShard } : null,
+        );
         const data = await res.json();
-        if (data.next != null) anyMore = true;
+        if (data.next != null || data.truncated) anyMore = true;
         for (const row of data.items ?? []) {
           const edgeKey = isTwoHop ? `${row.firstEdge?.id}:${row.secondEdge?.id}` : row.id;
           if (!byEdge.has(edgeKey)) byEdge.set(edgeKey, row);
