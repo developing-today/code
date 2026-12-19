@@ -11,6 +11,10 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
+
 from roc_package_conformance import (
     base_rows, check, combine, generate, main, markdown, record_status, render_checked, verdict,
 )
@@ -340,6 +344,15 @@ class Conformance(unittest.TestCase):
         data["packages"][1]["aggregate_tests"] = 9
         with self.assertRaisesRegex(ValueError, "dedicated fixture"):
             self.verify(data)
+
+    def test_cli_3352_rejects_empty_record_paths_before_reading(self):
+        for argv in (["prog", "check", ""], ["prog", "render", "  "], ["prog", "combine", ""]):
+            with self.subTest(argv=argv), patch.object(sys, "argv", argv), \
+                 patch("roc_package_conformance.read_record") as reader, \
+                 redirect_stderr(StringIO()), self.assertRaises(SystemExit) as raised:
+                main()
+            self.assertEqual(raised.exception.code, 2)
+            reader.assert_not_called()
 
 
 if __name__ == "__main__":
