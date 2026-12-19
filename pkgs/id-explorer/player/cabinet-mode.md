@@ -17,3 +17,9 @@ MIDWAY_STAGE=starter-stage.cabinet node player/cabinet-smoke.mjs
 ```
 
 The fixture stages Bricks and Switchback and fetches their published binaries. The isolated Chromium test opens a normal frame and then checks cabinet mode at 320×490, 740×275 and 390×790. It exercises pause, options, focus return, explicit download, offline single stepping, denied storage access and collection removal. This check covers the iframe dimensions themselves. Physical touch testing and completing every game are separate checks.
+
+## Updating an older collection (#27954)
+
+While online, open a supported public game, choose Options and press **Update offline games**. Keep the game open until the collection is ready. The update downloads the complete collection without credentials. It verifies the new release before replacing the existing entry. If the network fails or the bytes disagree, retry when connected. Removing offline games remains a separate action. An update changes the viewer for the next offline launch and cannot recover input events that an older version never recorded.
+
+The Chromium fixture narrows the cached game list to Bricks, serves a corrupt download and plays Bricks offline. It then reconnects, updates in place and opens Switchback with the server unavailable. This exercises the existing cache format. It does not certify every historical bundle.

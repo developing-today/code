@@ -1270,22 +1270,33 @@ async function offlineChoice() {
   const choice = document.createElement("button");
   choice.id="keep-games";
   choice.type="button";
+  const refresh = document.createElement("button");
+  refresh.id="refresh-games";
+  refresh.type="button";
+  refresh.textContent="Update offline games";
   const label = async ()=>{
     const saved = await caches.match("/try/midway.download",{cacheName});
+    refresh.hidden=!saved;
     choice.textContent=saved ? "Remove offline games" : "Keep games offline";
     return !!saved;
   };
   await label();
-  $("offline").after(choice);
-  choice.onclick=async()=>{
-    choice.disabled=true;
+  $("offline").after(refresh,choice);
+  choice.onclick=()=>change(false);
+  refresh.onclick=()=>change(true);
+  async function change(updating){
+    // The worker verifies the complete release before its single cache.put.
+    // Refresh never removes the last working copy, even on a digest mismatch.
+    const expected=updating||!refresh.hidden;
+    const removing=expected&&!updating;
+    refresh.disabled=choice.disabled=true;
     try {
-      const removing=choice.textContent==="Remove offline games";
-      if (await label() !== removing) return;
+      if (await label() !== expected) return;
       if (removing) {
         await caches.delete(cacheName);
       } else {
-        choice.textContent="Downloading games…";
+        if(updating) refresh.textContent="Updating games…";
+        else choice.textContent="Downloading games…";
         const reg=await navigator.serviceWorker.register("/try/player/cabinet-sw.js",{
           scope:"/try/player/",updateViaCache:"none",
         });
@@ -1318,9 +1329,10 @@ async function offlineChoice() {
       await label().catch(()=>{});
       $("status").textContent="Could not update offline games. Check browser storage and reconnect to retry.";
     } finally {
-      choice.disabled=false;
+      refresh.textContent="Update offline games";
+      refresh.disabled=choice.disabled=false;
     }
-  };
+  }
 }
 
 function gameShelf(instantiate) {
