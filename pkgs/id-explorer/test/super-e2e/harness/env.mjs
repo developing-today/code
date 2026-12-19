@@ -1,0 +1,345 @@
+import { execFileSync } from "node:child_process";
+import { accessSync, constants, existsSync, readdirSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+export const SUPER_E2E_ROOT = resolve(HERE, "..");
+export const ID_EXPLORER_ROOT = resolve(SUPER_E2E_ROOT, "../..");
+export const REPO_ROOT = resolve(ID_EXPLORER_ROOT, "../..");
+
+export const VALID_MILESTONES = Object.freeze(["m1", "m2", "m3", "m4", "m5"]);
+export const VALID_TIERS = Object.freeze([1, 2, 3, 4, "live-smoke"]);
+export const VALID_TARGETS = Object.freeze(["local", "miniflare", "live"]);
+export const VALID_BROWSERS = Object.freeze(["chromium", "firefox", "webkit"]);
+
+export const DEFAULT_LIVE_URL = "https://id-launchpad.developing-today.workers.dev";
+export const DEFAULT_EXPLORER_URL = "https://id-explorer.developing-today.workers.dev";
+export const DEFAULT_SEED = 20261218;
+export const PYTHON_PLAYWRIGHT_DRIVER =
+  "/opt/pyenv/versions/3.12.16/lib/python3.12/site-packages/playwright/driver/package/index.mjs";
+
+function makeMissingArtifactError(message, cause) {
+  const err = new Error(message, cause ? { cause } : undefined);
+  err.name = "MissingArtifactError";
+  return err;
+}
+
+export function normalizeMilestones(raw) {
+  if (raw === undefined || raw === null || raw === "" || String(raw).toLowerCase() === "all") {
+    return [...VALID_MILESTONES];
+  }
+  const items = String(raw)
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  if (items.length === 0) return [...VALID_MILESTONES];
+  const out = [];
+  for (const item of items) {
+    if (item === "all") return [...VALID_MILESTONES];
+    if (!VALID_MILESTONES.includes(item)) {
+      throw new Error(`Invalid milestone '${item}': expected one of ${VALID_MILESTONES.join(",")} or all`);
+    }
+    if (!out.includes(item)) out.push(item);
+  }
+  return out;
+}
+
+export function normalizeTiers(raw) {
+  if (raw === undefined || raw === null || raw === "" || String(raw).toLowerCase() === "all") {
+    return [...VALID_TIERS];
+  }
+  const items = String(raw)
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  if (items.length === 0) return [...VALID_TIERS];
+  const out = [];
+  for (const item of items) {
+    if (item === "all") return [...VALID_TIERS];
+    const parsed = item === "live-smoke" ? "live-smoke" : Number(item);
+    if (!VALID_TIERS.includes(parsed)) {
+      throw new Error(`Invalid tier '${item}': expected 1,2,3,4,live-smoke or all`);
+    }
+    if (!out.includes(parsed)) out.push(parsed);
+  }
+  return out;
+}
+
+export function normalizeBrowsers(raw) {
+  if (!raw) return ["chromium"];
+  const items = String(raw)
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  if (items.length === 0) return ["chromium"];
+  for (const b of items) {
+    if (!VALID_BROWSERS.includes(b)) {
+      throw new Error(`Invalid browser '${b}': expected ${VALID_BROWSERS.join(",")}`);
+    }
+  }
+  return [...new Set(items)];
+}
+
+export function parseSeed(raw) {
+  if (raw === undefined || raw === null || raw === "") return DEFAULT_SEED;
+  const text = String(raw).trim();
+  if (!/^-?\d+$/.test(text)) {
+    throw new Error(`Invalid SUPER_E2E_SEED '${raw}': expected integer`);
+  }
+  const n = Number.parseInt(text, 10);
+  if (!Number.isSafeInteger(n)) {
+    throw new Error(`Out-of-range SUPER_E2E_SEED '${raw}'`);
+  }
+  return n;
+}
+
+export function resolveConfig(overrides = {}) {
+  const env = overrides.env ?? process.env;
+  const bootRaw = overrides.boot ?? env.SUPER_E2E_BOOT ?? "0";
+  const bootNorm = String(bootRaw).trim().toLowerCase();
+  if (!["0", "1", "false", "true", "miniflare", ""].includes(bootNorm)) {
+    throw new Error(`Invalid SUPER_E2E_BOOT '${bootRaw}': expected miniflare or 0`);
+  }
+  const bootMiniflare = bootNorm === "miniflare" || bootNorm === "1" || bootNorm === "true";
+
+  const baseUrlRaw = overrides.baseUrl ?? env.SUPER_E2E_BASE_URL ?? "";
+  const baseUrl = baseUrlRaw ? String(baseUrlRaw).replace(/\/+$/, "") : "";
+
+  let target = overrides.target ?? env.SUPER_E2E_TARGET ?? "";
+  if (target) {
+    target = String(target).trim().toLowerCase();
+    if (!VALID_TARGETS.includes(target)) {
+      throw new Error(`Invalid SUPER_E2E_TARGET '${target}': expected ${VALID_TARGETS.join("|")}`);
+    }
+  } else if (bootMiniflare) {
+    target = "miniflare";
+  } else if (baseUrl) {
+    target = "local";
+  } else {
+    target = undefined;
+  }
+
+  const liveUrl = String(overrides.liveUrl ?? env.SUPER_E2E_LIVE_URL ?? DEFAULT_LIVE_URL).replace(/\/+$/, "");
+  const explorerUrl = String(
+    overrides.explorerUrl ?? env.SUPER_E2E_EXPLORER_URL ?? DEFAULT_EXPLORER_URL,
+  ).replace(/\/+$/, "");
+
+  const milestones = normalizeMilestones(overrides.milestone ?? env.SUPER_E2E_MILESTONE ?? "all");
+  const tiers = normalizeTiers(overrides.tier ?? env.SUPER_E2E_TIER ?? "all");
+  const filter = String(overrides.filter ?? env.SUPER_E2E_FILTER ?? "").trim();
+  const seed = parseSeed(overrides.seed ?? env.SUPER_E2E_SEED);
+  const browsers = normalizeBrowsers(overrides.browsers ?? env.SUPER_E2E_BROWSERS);
+
+  return {
+    target,
+    bootMiniflare: bootMiniflare || target === "miniflare",
+    baseUrl: baseUrl || undefined,
+    liveUrl,
+    explorerUrl,
+    milestones,
+    tiers,
+    filter,
+    seed,
+    browsers,
+    idBinEnv: overrides.idBin ?? env.ID_BIN ?? env.CARGO_BIN_EXE_id ?? undefined,
+    playwrightCore: overrides.playwrightCore ?? env.PLAYWRIGHT_CORE ?? undefined,
+    repoRoot: overrides.repoRoot ?? REPO_ROOT,
+    packageRoot: overrides.packageRoot ?? ID_EXPLORER_ROOT,
+  };
+}
+
+function normalizePlaywrightExport(mod) {
+  const candidate = mod?.default ?? mod;
+  if (candidate && (candidate.chromium || candidate.firefox || candidate.webkit)) {
+    return candidate;
+  }
+  if (mod && (mod.chromium || mod.firefox || mod.webkit)) {
+    return mod;
+  }
+  return null;
+}
+
+async function importFromPath(rawPath) {
+  const spec = rawPath.startsWith("file://") ? rawPath : pathToFileURL(resolve(rawPath)).href;
+  const mod = await import(spec);
+  const normalized = normalizePlaywrightExport(mod);
+  if (!normalized) {
+    throw new Error(`Loaded module from '${rawPath}' does not expose chromium/firefox/webkit`);
+  }
+  return { pw: normalized, source: rawPath };
+}
+
+export async function loadPlaywright(explicitPath = process.env.PLAYWRIGHT_CORE) {
+  const attempted = [];
+
+  // Tier 1: Explicit PLAYWRIGHT_CORE
+  if (explicitPath) {
+    attempted.push(`PLAYWRIGHT_CORE=${explicitPath}`);
+    try {
+      const { pw } = await importFromPath(explicitPath);
+      return { ...pw, __source: `env:${explicitPath}` };
+    } catch (err) {
+      attempted.push(`(failed: ${err.message})`);
+    }
+  }
+
+  // Tier 2: npm playwright-core
+  attempted.push("import('playwright-core')");
+  try {
+    const mod = await import("playwright-core");
+    const pw = normalizePlaywrightExport(mod);
+    if (pw) return { ...pw, __source: "npm:playwright-core" };
+  } catch {
+    // try next tier
+  }
+
+  // Tier 3: npm playwright
+  attempted.push("import('playwright')");
+  try {
+    const mod = await import("playwright");
+    const pw = normalizePlaywrightExport(mod);
+    if (pw) return { ...pw, __source: "npm:playwright" };
+  } catch {
+    // try next tier
+  }
+
+  // Tier 4: Sandbox Python Playwright driver fallback (dynamic python3 query + hardcoded path)
+  const candidates = [];
+  try {
+    const detected = execFileSync(
+      "python3",
+      ["-c", "import playwright, pathlib; print(pathlib.Path(playwright.__file__).parent / 'driver/package/index.mjs')"],
+      { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] },
+    ).trim();
+    if (detected) candidates.push(detected);
+  } catch {
+    // python3 or python playwright missing
+  }
+  if (!candidates.includes(PYTHON_PLAYWRIGHT_DRIVER)) {
+    candidates.push(PYTHON_PLAYWRIGHT_DRIVER);
+  }
+
+  for (const candidate of candidates) {
+    attempted.push(candidate);
+    if (!existsSync(candidate)) continue;
+    try {
+      const { pw } = await importFromPath(candidate);
+      return { ...pw, __source: `python-driver:${candidate}` };
+    } catch {
+      // try remaining
+    }
+  }
+
+  throw makeMissingArtifactError(
+    `Unable to load Playwright across all 4 tiers (${attempted.join(" -> ")}). ` +
+      `Set PLAYWRIGHT_CORE=/path/to/index.mjs or install playwright-core.`,
+  );
+}
+
+function findPlaywrightCachedExecutable(prefix, relParts) {
+  const roots = [process.env.PLAYWRIGHT_BROWSERS_PATH, "/opt/ms-playwright"].filter(Boolean);
+  for (const root of roots) {
+    if (!existsSync(root)) continue;
+    let entries = [];
+    try {
+      entries = readdirSync(root).filter((name) => name.startsWith(prefix)).sort().reverse();
+    } catch {
+      continue;
+    }
+    for (const dir of entries) {
+      for (const rel of relParts) {
+        const candidate = join(root, dir, ...rel);
+        if (existsSync(candidate)) return candidate;
+      }
+    }
+  }
+  return undefined;
+}
+
+export function resolveBrowserExecutable(browserName = "chromium") {
+  const name = String(browserName).toLowerCase();
+  if (name === "chromium") {
+    for (const envVar of ["PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH", "CHROME_BIN"]) {
+      const val = process.env[envVar];
+      if (val && existsSync(val)) return val;
+    }
+    const cached = findPlaywrightCachedExecutable("chromium-", [
+      ["chrome-linux64", "chrome"],
+      ["chrome-linux", "chrome"],
+    ]);
+    if (cached) return cached;
+    if (existsSync("/usr/bin/google-chrome")) return "/usr/bin/google-chrome";
+    if (existsSync("/usr/bin/chromium")) return "/usr/bin/chromium";
+    return undefined;
+  }
+  if (name === "firefox") {
+    const val = process.env.PLAYWRIGHT_FIREFOX_EXECUTABLE_PATH;
+    if (val && existsSync(val)) return val;
+    return findPlaywrightCachedExecutable("firefox-", [["firefox", "firefox"]]);
+  }
+  if (name === "webkit") {
+    const val = process.env.PLAYWRIGHT_WEBKIT_EXECUTABLE_PATH;
+    if (val && existsSync(val)) return val;
+    return undefined;
+  }
+  throw new Error(`Unsupported browser '${browserName}': expected chromium|firefox|webkit`);
+}
+
+function isExecutableFile(p) {
+  try {
+    accessSync(p, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function resolveIdBinary(repoRoot = REPO_ROOT) {
+  const candidates = [
+    process.env.ID_BIN,
+    process.env.CARGO_BIN_EXE_id,
+    process.env.ID_BINARY,
+    resolve(repoRoot, "pkgs/id/target/release/id"),
+    resolve(repoRoot, "pkgs/id/target/debug/id"),
+  ].filter(Boolean);
+
+  for (const candidate of candidates) {
+    if (existsSync(candidate) && isExecutableFile(candidate)) {
+      return resolve(candidate);
+    }
+  }
+  throw makeMissingArtifactError(
+    `Compiled 'id' binary not found or not executable. Checked: ${candidates.join(", ")}. ` +
+      `Build with: cargo build --manifest-path pkgs/id/Cargo.toml --bin id --all-features`,
+  );
+}
+
+export function createSeededRng(seed = DEFAULT_SEED) {
+  let state = (Number(seed) >>> 0) || 1;
+  return function nextFloat() {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function resolveWranglerPackage(packageName) {
+  const req = createRequire(import.meta.url);
+  try {
+    return req(packageName);
+  } catch (err) {
+    if (err.code !== "MODULE_NOT_FOUND") throw err;
+    try {
+      return createRequire(req.resolve("wrangler"))(packageName);
+    } catch (inner) {
+      throw makeMissingArtifactError(
+        `Missing '${packageName}' / 'wrangler' in ${ID_EXPLORER_ROOT}/node_modules. ` +
+          `Run 'npm install --no-audit --no-fund' inside pkgs/id-explorer.`,
+        inner,
+      );
+    }
+  }
+}

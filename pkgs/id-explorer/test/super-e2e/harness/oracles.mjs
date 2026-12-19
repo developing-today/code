@@ -1,0 +1,1298 @@
+import nodeAssert from "node:assert/strict";
+import { test as nodeTest } from "node:test";
+import { normalizeMilestones, normalizeTiers } from "./env.mjs";
+
+export const COLLECTOR_SYMBOL = Symbol.for("super-e2e.collector");
+
+export class MissingArtifactError extends Error {
+  constructor(message, options) {
+    super(message, options);
+    this.name = "MissingArtifactError";
+  }
+}
+
+export class OracleAssertionError extends Error {
+  constructor(oracleId, message, details) {
+    super(`[${oracleId}] ${message}`);
+    this.name = "OracleAssertionError";
+    this.oracleId = oracleId;
+    this.details = details;
+  }
+}
+
+export class ProtocolViolationError extends Error {
+  constructor(message, details) {
+    super(message);
+    this.name = "ProtocolViolationError";
+    this.details = details;
+  }
+}
+
+export class TimeoutError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "TimeoutError";
+  }
+}
+
+export const KNOWN_ORACLES = Object.freeze([
+  "ORA-GIT-CI",
+  "ORA-PORT-CAP",
+  "ORA-BAO-STREAM",
+  "ORA-GRAPH-QUERY",
+  "ORA-SCALE-LAT",
+  "ORA-MULTI-HOST",
+  "ORA-WS-BINARY",
+  "ORA-RUN-REPLAY",
+  "ORA-RANK-TRUST",
+  "ORA-WORLD-AUTH",
+  "ORA-ACCESS-ACL",
+  "ORA-AVATAR-CHAT",
+  "ORA-FLOORPLAN-TOPO",
+  "ORA-PHYSICS-COLL",
+  "ORA-BACKROOM-PROPS",
+  "ORA-WAREHOUSE-TUBE",
+  "ORA-ATMOS-AUDIO",
+  "ORA-OFFLINE-SYNC",
+  "ORA-A11Y-MOBILE",
+  "ORA-LIVE-DEPLOY",
+]);
+
+const KNOWN_ORACLE_SET = new Set(KNOWN_ORACLES);
+
+export const FEATURE_INVENTORY = Object.freeze([
+  "A1-01", "A1-02", "A1-03", "A1-04", "A1-05", "A1-06", "A1-07", "A1-08", "A1-09", "A1-10",
+  "A2-01", "A2-02", "A2-03", "A2-04", "A2-05", "A2-06", "A2-07", "A2-08", "A2-09",
+  "A2-10", "A2-11", "A2-12", "A2-13", "A2-14", "A2-15", "A2-16", "A2-17", "A2-18",
+  "A3-01", "A3-02", "A3-03", "A3-04", "A3-05", "A3-06", "A3-07", "A3-08", "A3-09", "A3-10",
+  "A4-W01", "A4-W02", "A4-W03", "A4-W04", "A4-W05", "A4-W06", "A4-W07", "A4-W08",
+  "A4-A01", "A4-A02", "A4-A03", "A4-A04", "A4-A05", "A4-A06", "A4-A07",
+  "A4-M01", "A4-M02", "A4-M03", "A4-M04", "A4-M05", "A4-M06", "A4-M07", "A4-M08",
+  "A4-P01", "A4-P02", "A4-P03", "A4-P04", "A4-P05",
+  "A4-C01", "A4-C02", "A4-C03", "A4-C04",
+  "A4-B01", "A4-B02", "A4-B03", "A4-B04", "A4-B05",
+  "A4-T01", "A4-T02", "A4-T03", "A4-T04", "A4-T05", "A4-T06", "A4-T07", "A4-T08", "A4-T09",
+  "A4-S01", "A4-S02", "A4-S03",
+  "A4-E01", "A4-E02",
+  "A4-O01", "A4-O02", "A4-O03", "A4-O04",
+]);
+
+export const QUALITY_BAR_IDS = Object.freeze(["QB-01", "QB-02", "QB-03", "QB-04", "QB-05", "QB-06"]);
+
+export const EDGE_CASE_INVENTORY = Object.freeze(
+  Array.from({ length: 18 }, (_, i) => `EC-${String(i + 1).padStart(2, "0")}`),
+);
+
+export const PBT_IDS = Object.freeze(
+  Array.from({ length: 12 }, (_, i) => `PBT-${String(i + 1).padStart(2, "0")}`),
+);
+
+export const MBT_IDS = Object.freeze(
+  Array.from({ length: 7 }, (_, i) => `MBT-${String(i + 1).padStart(2, "0")}`),
+);
+
+export const VALID_SPEC_FEATURES = new Set([
+  ...FEATURE_INVENTORY,
+  ...QUALITY_BAR_IDS,
+  ...EDGE_CASE_INVENTORY,
+  ...PBT_IDS,
+  ...MBT_IDS,
+  "LIVE-SMOKE",
+]);
+
+export const COVERAGE_FLOORS = Object.freeze({
+  features: 93,
+  edgeCases: 18,
+  tier1: 465,
+  tier2: 465,
+  tier3: 95,
+  tier4: 50,
+  total: 1069,
+});
+
+function failOracle(oracleId, condition, message, details) {
+  if (!condition) {
+    throw new OracleAssertionError(oracleId, message, details);
+  }
+}
+
+function deepEqualOk(actual, expected) {
+  try {
+    nodeAssert.deepEqual(actual, expected);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const VALID_RUN_KINDS = new Set([
+  "start",
+  "pause",
+  "resume",
+  "restart",
+  "input",
+  "tick",
+  "setting",
+  "checkpoint",
+  "end",
+]);
+const VALID_TRUST_LEVELS = new Set(["audited", "verified", "self_reported", "offline"]);
+const CONTENT_ID_RE = /^content\/raw-blake3-256\.[0-9a-f]{64}$/;
+const IRIS_LABEL_RE = /^-?\d+\.\s*-?\d+\.$/;
+const CONTROL_OR_BIDI_RE = /[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/;
+const XSS_PAYLOAD_RE = /<\s*script\b|onerror\s*=|javascript:/i;
+
+export const ORACLE_VALIDATORS = Object.freeze({
+  "ORA-GIT-CI"(obs = {}, msg = "Git/CI/Docs/Security hygiene check failed") {
+    failOracle("ORA-GIT-CI", obs && typeof obs === "object", `${msg}: observation object required`);
+    let checked = 0;
+    for (const k of ["preflightExit", "moduleReachExit", "prodLinesExit", "researchCheckExit", "exitCode"]) {
+      if (obs[k] !== undefined) {
+        checked++;
+        failOracle("ORA-GIT-CI", obs[k] === 0, `${msg}: ${k}=${obs[k]} expected 0`, obs);
+      }
+    }
+    if (obs.shadowRefPresent !== undefined) {
+      checked++;
+      failOracle("ORA-GIT-CI", obs.shadowRefPresent === false, `${msg}: shadow refs/heads/origin/main present`);
+    }
+    if (obs.leakedSecrets !== undefined) {
+      checked++;
+      failOracle(
+        "ORA-GIT-CI",
+        Array.isArray(obs.leakedSecrets) && obs.leakedSecrets.length === 0,
+        `${msg}: secret leak detected (${JSON.stringify(obs.leakedSecrets)})`,
+        obs,
+      );
+    }
+    if (obs.docProofs !== undefined) {
+      checked++;
+      failOracle("ORA-GIT-CI", Array.isArray(obs.docProofs), `${msg}: docProofs must be an array`);
+      for (const item of obs.docProofs) {
+        if (item.checked) {
+          failOracle(
+            "ORA-GIT-CI",
+            Boolean(item.proof && String(item.proof).trim().length > 0),
+            `${msg}: checked doc entry '${item.id || item.text}' lacks executable proof`,
+            item,
+          );
+        }
+      }
+    }
+    failOracle("ORA-GIT-CI", checked > 0, `${msg}: empty observation`);
+  },
+
+  "ORA-PORT-CAP"(obs = {}, msg = "Store-port or capability boundary violated") {
+    failOracle("ORA-PORT-CAP", obs && typeof obs === "object", `${msg}: observation object required`);
+    let checked = 0;
+    if (obs.crossPortShortcutAllowed !== undefined) {
+      checked++;
+      failOracle("ORA-PORT-CAP", obs.crossPortShortcutAllowed === false, `${msg}: cross-port shortcut allowed`);
+    }
+    if (obs.unauthorizedAllowed !== undefined) {
+      checked++;
+      failOracle("ORA-PORT-CAP", obs.unauthorizedAllowed === false, `${msg}: unauthorized request admitted`);
+    }
+    if (obs.tokenAuthStatus !== undefined) {
+      checked++;
+      const expected = obs.tokenValid ? [200, 201, 204] : [401, 403];
+      failOracle(
+        "ORA-PORT-CAP",
+        expected.includes(obs.tokenAuthStatus),
+        `${msg}: tokenValid=${obs.tokenValid} returned HTTP ${obs.tokenAuthStatus}`,
+        obs,
+      );
+    }
+    if (obs.ed25519Valid !== undefined && obs.accepted !== undefined) {
+      checked++;
+      failOracle(
+        "ORA-PORT-CAP",
+        obs.ed25519Valid || obs.accepted === false,
+        `${msg}: invalid Ed25519 signature was accepted`,
+        obs,
+      );
+    }
+    if (obs.cborCanonical !== undefined && obs.accepted !== undefined) {
+      checked++;
+      failOracle(
+        "ORA-PORT-CAP",
+        obs.cborCanonical || obs.accepted === false,
+        `${msg}: non-canonical CBOR was accepted`,
+        obs,
+      );
+    }
+    if (obs.forkDetected === true) {
+      checked++;
+      failOracle(
+        "ORA-PORT-CAP",
+        obs.frozen === true || obs.rejected === true,
+        `${msg}: JournalForkProof did not freeze/reject conflicting sequence`,
+        obs,
+      );
+    }
+    if (obs.errorCode !== undefined) {
+      checked++;
+      failOracle(
+        "ORA-PORT-CAP",
+        typeof obs.errorCode === "string" && obs.errorCode.length > 0,
+        `${msg}: missing typed refusal code`,
+      );
+    }
+    if (obs.ports !== undefined) {
+      checked++;
+      failOracle(
+        "ORA-PORT-CAP",
+        Array.isArray(obs.ports) && new Set(obs.ports).size === obs.ports.length && obs.ports.length > 0,
+        `${msg}: ports must be non-empty distinct capabilities`,
+      );
+    }
+    failOracle("ORA-PORT-CAP", checked > 0, `${msg}: empty observation`);
+  },
+
+  "ORA-BAO-STREAM"(obs = {}, msg = "Large-blob BLAKE3/Bao streaming contract failed") {
+    failOracle("ORA-BAO-STREAM", obs && typeof obs === "object", `${msg}: observation object required`);
+    let checked = 0;
+    if (obs.contentId !== undefined) {
+      checked++;
+      failOracle(
+        "ORA-BAO-STREAM",
+        CONTENT_ID_RE.test(String(obs.contentId)),
+        `${msg}: invalid contentId '${obs.contentId}'`,
+      );
+    }
+    if (obs.expectedDigest !== undefined && obs.actualDigest !== undefined) {
+      checked++;
+      failOracle(
+        "ORA-BAO-STREAM",
+        obs.expectedDigest === obs.actualDigest,
+        `${msg}: digest mismatch (${obs.actualDigest} !== ${obs.expectedDigest})`,
+      );
+    }
+    if (obs.tampered === true) {
+      checked++;
+      failOracle(
+        "ORA-BAO-STREAM",
+        obs.rejected === true || obs.accepted === false || obs.baoVerified === false,
+        `${msg}: 1-bit tamper was NOT rejected`,
+        obs,
+      );
+    } else if (obs.baoVerified !== undefined) {
+      checked++;
+      failOracle("ORA-BAO-STREAM", obs.baoVerified === true, `${msg}: Bao tree verification failed`);
+    }
+    if (obs.rangeRequested) {
+      checked++;
+      if (obs.outOfRange) {
+        failOracle("ORA-BAO-STREAM", obs.status === 416, `${msg}: out-of-range expected 416, got ${obs.status}`);
+      } else {
+        failOracle("ORA-BAO-STREAM", obs.status === 206, `${msg}: Range GET expected 206, got ${obs.status}`);
+        failOracle(
+          "ORA-BAO-STREAM",
+          String(obs.acceptRanges || "").toLowerCase() === "bytes",
+          `${msg}: missing Accept-Ranges: bytes (got '${obs.acceptRanges}')`,
+        );
+        failOracle(
+          "ORA-BAO-STREAM",
+          /^bytes \d+-\d+\/(\d+|\*)$/.test(String(obs.contentRange || "")),
+          `${msg}: invalid Content-Range '${obs.contentRange}'`,
+        );
+        if (obs.expectedSliceDigest !== undefined && obs.actualSliceDigest !== undefined) {
+          failOracle(
+            "ORA-BAO-STREAM",
+            obs.expectedSliceDigest === obs.actualSliceDigest,
+            `${msg}: 206 slice BLAKE3 mismatch`,
+          );
+        }
+      }
+    }
+    if (obs.peakRssBytes !== undefined) {
+      checked++;
+      const cap = obs.maxRssBytes ?? 64 * 1024 * 1024;
+      failOracle(
+        "ORA-BAO-STREAM",
+        obs.peakRssBytes <= cap,
+        `${msg}: peak RSS ${obs.peakRssBytes} exceeded ceiling ${cap}`,
+      );
+    }
+    failOracle("ORA-BAO-STREAM", checked > 0, `${msg}: empty observation`);
+  },
+
+  "ORA-GRAPH-QUERY"(obs = {}, msg = "Graph query differential or cursor authority failed") {
+    failOracle("ORA-GRAPH-QUERY", obs && typeof obs === "object", `${msg}: observation object required`);
+    let checked = 0;
+    if (obs.actualRows !== undefined && obs.refEvalRows !== undefined) {
+      checked++;
+      if (obs.ordered === false) {
+        const norm = (rows) => rows.map((r) => JSON.stringify(r)).sort();
+        failOracle(
+          "ORA-GRAPH-QUERY",
+          deepEqualOk(norm(obs.actualRows), norm(obs.refEvalRows)),
+          `${msg}: unordered row set mismatch against ref_eval`,
+          { actual: obs.actualRows, expected: obs.refEvalRows },
+        );
+      } else {
+        failOracle(
+          "ORA-GRAPH-QUERY",
+          deepEqualOk(obs.actualRows, obs.refEvalRows),
+          `${msg}: row mismatch against ref_eval`,
+          { actual: obs.actualRows, expected: obs.refEvalRows },
+        );
+      }
+    }
+    if (obs.concatenatedPages !== undefined && obs.fullScan !== undefined) {
+      checked++;
+      failOracle(
+        "ORA-GRAPH-QUERY",
+        deepEqualOk(obs.concatenatedPages, obs.fullScan),
+        `${msg}: keyset pages do not concatenate to full scan`,
+      );
+    }
+    if (obs.epochChanged === true || obs.revoked === true) {
+      checked++;
+      failOracle(
+        "ORA-GRAPH-QUERY",
+        obs.cursorRejected === true,
+        `${msg}: stale KeysetCursor succeeded after epoch/revocation change`,
+        obs,
+      );
+      if (obs.cursorError !== undefined) {
+        const validErrs = ["CursorMismatch", "Expired", "StaleMask", "SnapshotChanged", "UnauthorizedGraph"];
+        failOracle(
+          "ORA-GRAPH-QUERY",
+          validErrs.includes(obs.cursorError),
+          `${msg}: unexpected cursor error '${obs.cursorError}'`,
+        );
+      }
+    }
+    if (obs.disclosureProfile === "LowDisclosure" && obs.unauthorized === true) {
+      checked++;
+      failOracle(
+        "ORA-GRAPH-QUERY",
+        Array.isArray(obs.rows) && obs.rows.length === 0 && (obs.scannedRows ?? 0) === 0 && !obs.leakedError,
+        `${msg}: LowDisclosure leaked unauthorized graph existence or scan work`,
+        obs,
+      );
+    }
+    if (obs.deltaFinalState !== undefined && obs.freshQueryState !== undefined) {
+      checked++;
+      failOracle(
+        "ORA-GRAPH-QUERY",
+        deepEqualOk(obs.deltaFinalState, obs.freshQueryState),
+        `${msg}: QueryFeed delta state diverged from fresh query`,
+      );
+    }
+    failOracle("ORA-GRAPH-QUERY", checked > 0, `${msg}: empty observation`);
+  },
+
+  "ORA-SCALE-LAT"(obs = {}, msg = "Scale/latency SLA or bottleneck logging rule failed") {
+    failOracle("ORA-SCALE-LAT", obs && typeof obs === "object", `${msg}: observation object required`);
+    let checked = 0;
+    if (obs.wanRttMs !== undefined) {
+      checked++;
+      failOracle(
+        "ORA-SCALE-LAT",
+        typeof obs.localComputeUs === "number" && Number.isFinite(obs.localComputeUs),
+        `${msg}: wanRttMs reported without separating localComputeUs`,
+      );
+    }
+    const maxObservedMs =
+      obs.maxObservedMs ??
+      (typeof obs.p99Us === "number" ? obs.p99Us / 1000 : typeof obs.localComputeUs === "number" ? obs.localComputeUs / 1000 : undefined);
+    if (typeof obs.p99Us === "number") {
+      checked++;
+      const p99LimitUs = obs.maxAllowedP99Us ?? 10_000;
+      if (obs.p99Us >= 100_000) {
+        failOracle(
+          "ORA-SCALE-LAT",
+          Boolean(obs.openLatencyIssue && obs.remediationPlan),
+          `${msg}: path latency ${obs.p99Us / 1000}ms >= 100ms without openLatencyIssue & remediationPlan`,
+          obs,
+        );
+      } else {
+        failOracle(
+          "ORA-SCALE-LAT",
+          obs.p99Us < p99LimitUs,
+          `${msg}: local p99 ${obs.p99Us}us >= ceiling ${p99LimitUs}us`,
+          obs,
+        );
+      }
+    }
+    if (typeof maxObservedMs === "number" && maxObservedMs >= 100) {
+      checked++;
+      failOracle(
+        "ORA-SCALE-LAT",
+        Boolean(obs.openLatencyIssue && obs.remediationPlan),
+        `${msg}: latency ${maxObservedMs}ms >= 100ms requires documented GitHub issue & <10ms/<1ms plan`,
+        obs,
+      );
+    }
+    if (typeof obs.p50Us === "number" && obs.requireSub1ms) {
+      checked++;
+      failOracle("ORA-SCALE-LAT", obs.p50Us < 1000, `${msg}: p50 ${obs.p50Us}us >= 1000us`);
+    }
+    if (obs.requestedCount !== undefined && obs.attainedCount !== undefined) {
+      checked++;
+      failOracle(
+        "ORA-SCALE-LAT",
+        obs.attainedCount >= obs.requestedCount || obs.wallDocumented === true,
+        `${msg}: attained ${obs.attainedCount} < requested ${obs.requestedCount} without wall documentation`,
+      );
+    }
+    if (obs.viewportEntityCount !== undefined) {
+      checked++;
+      failOracle(
+        "ORA-SCALE-LAT",
+        obs.viewportEntityCount <= (obs.maxViewportEntities ?? 500),
+        `${msg}: O(1) viewport entity count exceeded (${obs.viewportEntityCount})`,
+      );
+    }
+    failOracle("ORA-SCALE-LAT", checked > 0, `${msg}: empty observation`);
+  },
+
+  "ORA-MULTI-HOST"(obs = {}, msg = "Multi-host output/protocol parity failed") {
+    failOracle("ORA-MULTI-HOST", obs && typeof obs === "object", `${msg}: observation object required`);
+    let checked = 0;
+    const streams = [obs.cliOutput, obs.webOutput, obs.wasmOutput, obs.tuiOutput].filter((v) => v !== undefined);
+    if (streams.length >= 2) {
+      checked++;
+      for (let i = 1; i < streams.length; i++) {
+        failOracle(
+          "ORA-MULTI-HOST",
+          deepEqualOk(streams[i], streams[0]),
+          `${msg}: multi-host stream mismatch between host 0 and host ${i}`,
+          { host0: streams[0], hostN: streams[i] },
+        );
+      }
+    }
+    const exits = [obs.cliExitCode, obs.webExitCode, obs.wasmExitCode].filter((v) => v !== undefined);
+    if (exits.length >= 2) {
+      checked++;
+      for (let i = 1; i < exits.length; i++) {
+        failOracle("ORA-MULTI-HOST", exits[i] === exits[0], `${msg}: exit code mismatch (${exits[i]} !== ${exits[0]})`);
+      }
+    }
+    if (obs.mcuStrip === true && obs.bufferBytes !== undefined) {
+      checked++;
+      failOracle("ORA-MULTI-HOST", obs.bufferBytes === 9600, `${msg}: MCU RGB565 strip must be 9600B, got ${obs.bufferBytes}`);
+    }
+    if (obs.appCount !== undefined) {
+      checked++;
+      const min = obs.minApps ?? 285;
+      failOracle("ORA-MULTI-HOST", obs.appCount >= min, `${msg}: discovered appCount ${obs.appCount} < ${min}`);
+    }
+    failOracle("ORA-MULTI-HOST", checked > 0, `${msg}: empty observation`);
+  },
+
+  "ORA-WS-BINARY"(obs = {}, msg = "WebSocket framing or backpressure contract failed") {
+    failOracle("ORA-WS-BINARY", obs && typeof obs === "object", `${msg}: observation object required`);
+    let checked = 0;
+    if (Array.isArray(obs.seqs)) {
+      checked++;
+      failOracle("ORA-WS-BINARY", obs.seqs.length > 0, `${msg}: seqs cannot be empty`);
+      for (let i = 1; i < obs.seqs.length; i++) {
+        const ok = obs.strictIncrement ? obs.seqs[i] === obs.seqs[i - 1] + 1 : obs.seqs[i] > obs.seqs[i - 1];
+        failOracle("ORA-WS-BINARY", ok, `${msg}: non-monotonic WS seq ${obs.seqs[i - 1]} -> ${obs.seqs[i]}`);
+      }
+    }
+    if (obs.slowConsumer === true) {
+      checked++;
+      failOracle(
+        "ORA-WS-BINARY",
+        [1008, 1009, 4000, 4001, 4002, 4009].includes(obs.closedCode),
+        `${msg}: slow consumer not closed with cap code (got ${obs.closedCode})`,
+      );
+      if (obs.siblingAlive !== undefined) {
+        failOracle("ORA-WS-BINARY", obs.siblingAlive === true, `${msg}: slow consumer stalled/killed healthy sibling`);
+      }
+    }
+    if (obs.oversized === true || obs.malformedFrame === true) {
+      checked++;
+      failOracle(
+        "ORA-WS-BINARY",
+        obs.rejected === true || typeof obs.closedCode === "number",
+        `${msg}: invalid/oversized WS frame was not rejected`,
+      );
+    }
+    if (obs.resnapshotHash !== undefined && obs.expectedHash !== undefined) {
+      checked++;
+      failOracle("ORA-WS-BINARY", obs.resnapshotHash === obs.expectedHash, `${msg}: reconnect snapshot hash mismatch`);
+    }
+    failOracle("ORA-WS-BINARY", checked > 0, `${msg}: empty observation`);
+  },
+
+  "ORA-RUN-REPLAY"(obs = {}, msg = "Universal id.run/v1 lifecycle or replay verification failed") {
+    failOracle("ORA-RUN-REPLAY", obs && typeof obs === "object", `${msg}: observation object required`);
+    let checked = 0;
+    if (obs.header !== undefined) {
+      checked++;
+      const h = obs.header;
+      failOracle("ORA-RUN-REPLAY", Boolean(h && h.runId && h.appId), `${msg}: run header missing runId/appId`, h);
+      failOracle("ORA-RUN-REPLAY", h.seed !== undefined && h.settings !== undefined, `${msg}: run header missing seed/settings`, h);
+      if (h.buildSha256 !== undefined) {
+        failOracle("ORA-RUN-REPLAY", /^[0-9a-f]{64}$/i.test(String(h.buildSha256)), `${msg}: invalid buildSha256 '${h.buildSha256}'`);
+      }
+      if (h.offline !== undefined) {
+        failOracle("ORA-RUN-REPLAY", typeof h.offline === "boolean", `${msg}: header.offline must be boolean`);
+      }
+    }
+    if (Array.isArray(obs.frames)) {
+      checked++;
+      failOracle("ORA-RUN-REPLAY", obs.frames.length > 0, `${msg}: frames cannot be empty`);
+      let prevSeq = 0;
+      for (const f of obs.frames) {
+        failOracle("ORA-RUN-REPLAY", Number.isInteger(f.seq) && f.seq > prevSeq, `${msg}: non-monotonic seq ${f.seq} <= ${prevSeq}`, f);
+        prevSeq = f.seq;
+        failOracle("ORA-RUN-REPLAY", VALID_RUN_KINDS.has(f.kind), `${msg}: invalid frame kind '${f.kind}'`, f);
+        if (f.kind === "tick") {
+          failOracle(
+            "ORA-RUN-REPLAY",
+            f.mode === "play" || f.mode === "next_tick",
+            `${msg}: tick frame must specify mode 'play' or 'next_tick' (got '${f.mode}')`,
+            f,
+          );
+        }
+        if (f.dtMs !== undefined) {
+          failOracle("ORA-RUN-REPLAY", typeof f.dtMs === "number" && Number.isFinite(f.dtMs) && f.dtMs >= 0, `${msg}: invalid dtMs ${f.dtMs}`);
+        }
+      }
+    }
+    if (obs.corruptedStep !== undefined) {
+      checked++;
+      const matchedMsg =
+        obs.haltedMessage === undefined ||
+        new RegExp(`State diverged at (?:update|step) ${obs.corruptedStep}\\b`, "i").test(String(obs.haltedMessage));
+      failOracle(
+        "ORA-RUN-REPLAY",
+        obs.haltedAtStep === obs.corruptedStep && matchedMsg,
+        `${msg}: expected halt at step ${obs.corruptedStep}, got step=${obs.haltedAtStep} msg='${obs.haltedMessage}'`,
+      );
+    } else if (obs.liveStateHash !== undefined && obs.replayStateHash !== undefined) {
+      checked++;
+      failOracle(
+        "ORA-RUN-REPLAY",
+        obs.liveStateHash === obs.replayStateHash,
+        `${msg}: replay stateHash '${obs.replayStateHash}' != live '${obs.liveStateHash}'`,
+      );
+    }
+    if (obs.pausedPlayTickRejected !== undefined) {
+      checked++;
+      failOracle("ORA-RUN-REPLAY", obs.pausedPlayTickRejected === true, `${msg}: play tick allowed while Paused`);
+    }
+    failOracle("ORA-RUN-REPLAY", checked > 0, `${msg}: empty observation`);
+  },
+
+  "ORA-RANK-TRUST"(obs = {}, msg = "Leaderboard ranking, provenance or Pool exclusion violated") {
+    failOracle("ORA-RANK-TRUST", obs && typeof obs === "object", `${msg}: observation object required`);
+    let checked = 0;
+
+    // HARD VETO: Backroom Pool Table has NO score and NO leaderboard
+    if (obs.appId === "super-backroom-pool") {
+      checked++;
+      if (obs.writeResponse !== undefined) {
+        failOracle(
+          "ORA-RANK-TRUST",
+          obs.writeResponse?.disabled === true && obs.writeResponse?.reason === "pool_has_no_score",
+          `${msg}: HARD VETO — super-backroom-pool must return {disabled:true, reason:'pool_has_no_score'}`,
+          obs.writeResponse,
+        );
+      }
+      if (obs.rows !== undefined) {
+        failOracle(
+          "ORA-RANK-TRUST",
+          Array.isArray(obs.rows) && obs.rows.length === 0,
+          `${msg}: HARD VETO — super-backroom-pool leaked ${obs.rows?.length} leaderboard rows`,
+          obs.rows,
+        );
+      }
+      if (obs.scoreboardDomCount !== undefined) {
+        failOracle(
+          "ORA-RANK-TRUST",
+          obs.scoreboardDomCount === 0,
+          `${msg}: HARD VETO — super-backroom-pool rendered ${obs.scoreboardDomCount} scoreboard DOM nodes`,
+        );
+      }
+      failOracle("ORA-RANK-TRUST", checked > 0, `${msg}: pool check requires writeResponse, rows, or scoreboardDomCount`);
+      return;
+    }
+
+    if (Array.isArray(obs.rows)) {
+      checked++;
+      let prevScore = obs.ascending ? -Infinity : Infinity;
+      let prevRank = 0;
+      for (const r of obs.rows) {
+        failOracle("ORA-RANK-TRUST", VALID_TRUST_LEVELS.has(r.trust), `${msg}: invalid trust '${r.trust}'`, r);
+        failOracle("ORA-RANK-TRUST", typeof r.nextTickAssisted === "boolean", `${msg}: nextTickAssisted must be boolean`, r);
+        if (obs.includeOffline === false) {
+          failOracle("ORA-RANK-TRUST", r.trust !== "offline", `${msg}: offline row leaked when includeOffline=false`, r);
+        }
+        if (obs.queryCohort && r.cohort !== undefined) {
+          failOracle("ORA-RANK-TRUST", r.cohort === obs.queryCohort, `${msg}: cohort mismatch '${r.cohort}' != '${obs.queryCohort}'`, r);
+        }
+        const scoreOk = obs.ascending ? r.score >= prevScore : r.score <= prevScore;
+        failOracle("ORA-RANK-TRUST", scoreOk, `${msg}: unsorted score ${r.score} after ${prevScore}`, r);
+        prevScore = r.score;
+        if (r.rank !== undefined) {
+          failOracle("ORA-RANK-TRUST", Number.isInteger(r.rank) && r.rank >= prevRank && r.rank >= 1, `${msg}: invalid rank ${r.rank}`, r);
+          prevRank = r.rank;
+        }
+        if (r.trust === "offline" && obs.requireAsteriskForOffline && r.badge !== undefined) {
+          failOracle("ORA-RANK-TRUST", String(r.badge).includes("*"), `${msg}: offline score badge missing '*'`, r);
+        }
+      }
+    }
+    if (obs.tampered === true || obs.overRateLimit === true) {
+      checked++;
+      failOracle(
+        "ORA-RANK-TRUST",
+        obs.rejected === true || [400, 403, 409, 429].includes(obs.status),
+        `${msg}: tampered or rate-abused leaderboard write was accepted`,
+        obs,
+      );
+    }
+    failOracle("ORA-RANK-TRUST", checked > 0, `${msg}: empty observation`);
+  },
+
+  "ORA-WORLD-AUTH"(obs = {}, msg = "Authoritative world persistence or convergence violated") {
+    failOracle("ORA-WORLD-AUTH", obs && typeof obs === "object", `${msg}: observation object required`);
+    let checked = 0;
+    if (obs.roomOccupants !== undefined && obs.roomOccupants > 0) {
+      checked++;
+      failOracle("ORA-WORLD-AUTH", obs.gateClosed !== true, `${msg}: room gate closed while occupants=${obs.roomOccupants} > 0`);
+      failOracle("ORA-WORLD-AUTH", obs.rotationApplied !== true, `${msg}: arcade rotated while occupants=${obs.roomOccupants} > 0`);
+    }
+    if (Array.isArray(obs.clientStates) && obs.clientStates.length >= 2) {
+      checked++;
+      const ref = obs.clientStates[0];
+      for (let i = 1; i < obs.clientStates.length; i++) {
+        failOracle(
+          "ORA-WORLD-AUTH",
+          deepEqualOk(obs.clientStates[i], ref),
+          `${msg}: client ${i} diverged from client 0`,
+          { c0: ref, ci: obs.clientStates[i] },
+        );
+      }
+    }
+    if (obs.evicted === true || obs.reconnected === true) {
+      if (obs.restoredState !== undefined && obs.expectedState !== undefined) {
+        checked++;
+        failOracle(
+          "ORA-WORLD-AUTH",
+          deepEqualOk(obs.restoredState, obs.expectedState),
+          `${msg}: state lost/corrupted across eviction or reconnect`,
+          { restored: obs.restoredState, expected: obs.expectedState },
+        );
+      }
+    }
+    if (obs.staleRev === true) {
+      checked++;
+      failOracle(
+        "ORA-WORLD-AUTH",
+        obs.rejected === true || Boolean(obs.conflictError),
+        `${msg}: stale-revision edit silently overwrote authoritative state`,
+      );
+    }
+    failOracle("ORA-WORLD-AUTH", checked > 0, `${msg}: empty observation`);
+  },
+
+  "ORA-ACCESS-ACL"(obs = {}, msg = "Access control, instance ACL, LockedRoom or zero-NPC boundary violated") {
+    failOracle("ORA-ACCESS-ACL", obs && typeof obs === "object", `${msg}: observation object required`);
+    let checked = 0;
+    if (obs.npcs !== undefined) {
+      checked++;
+      failOracle(
+        "ORA-ACCESS-ACL",
+        Array.isArray(obs.npcs) && obs.npcs.length === 0,
+        `${msg}: zero NPCs allowed at launch, found ${obs.npcs?.length}`,
+      );
+    }
+    if (obs.lockedRoomEntered !== undefined) {
+      checked++;
+      failOracle("ORA-ACCESS-ACL", obs.lockedRoomEntered === false, `${msg}: LockedRoom was breached`);
+    }
+    if (obs.room !== undefined && obs.testingLockedRoom) {
+      checked++;
+      failOracle("ORA-ACCESS-ACL", obs.room !== "LockedRoom", `${msg}: player entered LockedRoom`);
+    }
+    if (obs.authorized === false) {
+      checked++;
+      failOracle(
+        "ORA-ACCESS-ACL",
+        obs.admitted !== true && (obs.status === undefined || [401, 403, 404].includes(obs.status)),
+        `${msg}: unauthorized principal admitted (status=${obs.status})`,
+        obs,
+      );
+    }
+    if (obs.blockOverridesAllow === true) {
+      checked++;
+      failOracle("ORA-ACCESS-ACL", obs.admitted === false, `${msg}: blockUsers did not override allowUsers/friends`);
+    }
+    if (Array.isArray(obs.privateDrafts) && obs.exportedLogs !== undefined) {
+      checked++;
+      const text = typeof obs.exportedLogs === "string" ? obs.exportedLogs : JSON.stringify(obs.exportedLogs);
+      for (const secret of obs.privateDrafts) {
+        failOracle("ORA-ACCESS-ACL", !text.includes(secret), `${msg}: private draft/token leaked into world logs`);
+      }
+    }
+    failOracle("ORA-ACCESS-ACL", checked > 0, `${msg}: empty observation`);
+  },
+
+  "ORA-AVATAR-CHAT"(obs = {}, msg = "Avatar mapping, chat sanitization or EventTheme contract failed") {
+    failOracle("ORA-AVATAR-CHAT", obs && typeof obs === "object", `${msg}: observation object required`);
+    let checked = 0;
+    if (obs.p2A !== undefined && obs.p2B !== undefined) {
+      checked++;
+      failOracle("ORA-AVATAR-CHAT", obs.p2A === obs.p2B, `${msg}: non-deterministic p2: trait derivation`);
+    }
+    if (obs.sanitizedText !== undefined) {
+      checked++;
+      failOracle("ORA-AVATAR-CHAT", !CONTROL_OR_BIDI_RE.test(obs.sanitizedText), `${msg}: control or BiDi chars survived sanitization`);
+      failOracle("ORA-AVATAR-CHAT", !XSS_PAYLOAD_RE.test(obs.sanitizedText), `${msg}: XSS payload survived sanitization`);
+    }
+    if (obs.forgedAchievement === true) {
+      checked++;
+      failOracle("ORA-AVATAR-CHAT", obs.accepted === false, `${msg}: forged achievement broadcast accepted`);
+    }
+    if (obs.partialTheme === true || obs.missingTheme === true) {
+      checked++;
+      failOracle(
+        "ORA-AVATAR-CHAT",
+        obs.fallbackUsed === true || obs.activeTheme === "default",
+        `${msg}: missing/partial EventTheme failed to fall back to default`,
+      );
+    }
+    if (obs.scaleClasses) {
+      checked++;
+      const { small, standard, large } = obs.scaleClasses;
+      failOracle("ORA-AVATAR-CHAT", small < standard && standard < large, `${msg}: scale class ordering invalid`, obs.scaleClasses);
+    }
+    failOracle("ORA-AVATAR-CHAT", checked > 0, `${msg}: empty observation`);
+  },
+
+  "ORA-FLOORPLAN-TOPO"(obs = {}, msg = "Opaque-box floorplan topology (01..05 PNGs) violated") {
+    failOracle("ORA-FLOORPLAN-TOPO", obs && typeof obs === "object", `${msg}: observation object required`);
+    let checked = 0;
+    if (obs.movedNorth === true) {
+      checked++;
+      failOracle(
+        "ORA-FLOORPLAN-TOPO",
+        obs.screenYAfter < obs.screenYBefore,
+        `${msg}: moving North did not decrease screenY (${obs.screenYBefore} -> ${obs.screenYAfter})`,
+      );
+    }
+    if (obs.arrivalText !== undefined) {
+      checked++;
+      failOracle(
+        "ORA-FLOORPLAN-TOPO",
+        !/\b(backroom|warehouse|0,\s*0|pneumatic tube|pool table)\b/i.test(String(obs.arrivalText)),
+        `${msg}: Reception arrival text leaked secret Backroom/Warehouse spoilers`,
+      );
+    }
+    if (obs.backroom) {
+      checked++;
+      const b = obs.backroom;
+      failOracle("ORA-FLOORPLAN-TOPO", b.pool.x > b.arcadeDoor.x, `${msg}: Pool must be East of Arcade door`, b);
+      failOracle("ORA-FLOORPLAN-TOPO", b.pool.y < b.chess.y, `${msg}: Pool must be North of Chess table`, b);
+      failOracle("ORA-FLOORPLAN-TOPO", b.chessChairs === 2, `${msg}: Chess must have 2 chairs, got ${b.chessChairs}`, b);
+      failOracle("ORA-FLOORPLAN-TOPO", b.arcadeDoor.x < b.fridge.x && b.fridge.x < b.sink.x, `${msg}: Fridge must sit West of SE Sink`, b);
+      failOracle("ORA-FLOORPLAN-TOPO", b.crtDesk.x > b.pool.x && b.crtDesk.y < b.pool.y, `${msg}: CRT desk must be NE of Pool`, b);
+      failOracle("ORA-FLOORPLAN-TOPO", b.swCornerEmpty === true, `${msg}: SW Backroom corner must remain blank/empty`, b);
+    }
+    if (obs.ovalPad) {
+      checked++;
+      failOracle("ORA-FLOORPLAN-TOPO", obs.ovalPad.width > obs.ovalPad.height, `${msg}: (0,0) oval must have width > height`, obs.ovalPad);
+      if (obs.mapPillar) {
+        failOracle(
+          "ORA-FLOORPLAN-TOPO",
+          obs.mapPillar.x > obs.ovalPad.x && obs.mapPillar.y > obs.ovalPad.y,
+          `${msg}: Map pillar must sit South-East of (0,0) oval`,
+        );
+        if (obs.circumambulate360 !== undefined) {
+          failOracle("ORA-FLOORPLAN-TOPO", obs.circumambulate360 === true, `${msg}: Map pillar not 360-degree walkable`);
+        }
+      }
+    }
+    if (Array.isArray(obs.irisLabels)) {
+      checked++;
+      failOracle("ORA-FLOORPLAN-TOPO", obs.irisLabels.length > 0, `${msg}: irisLabels cannot be empty`);
+      for (const lbl of obs.irisLabels) {
+        failOracle("ORA-FLOORPLAN-TOPO", IRIS_LABEL_RE.test(String(lbl)), `${msg}: Iris label '${lbl}' missing trailing X. Y. dots`);
+      }
+    }
+    if (obs.wallClampCheck) {
+      checked++;
+      failOracle(
+        "ORA-FLOORPLAN-TOPO",
+        Math.abs(obs.wallClampCheck.camXAfter - obs.wallClampCheck.camXBefore) === 0,
+        `${msg}: camera failed to clamp at exterior wall`,
+      );
+    }
+    if (obs.soccerGateCount !== undefined) {
+      checked++;
+      failOracle("ORA-FLOORPLAN-TOPO", obs.soccerGateCount === 3, `${msg}: expected exactly 3 soccer gates, got ${obs.soccerGateCount}`);
+    }
+    if (obs.lockedRoomEntered !== undefined) {
+      checked++;
+      failOracle("ORA-FLOORPLAN-TOPO", obs.lockedRoomEntered === false, `${msg}: LockedRoom entered`);
+    }
+    failOracle("ORA-FLOORPLAN-TOPO", checked > 0, `${msg}: empty observation`);
+  },
+
+  "ORA-PHYSICS-COLL"(obs = {}, msg = "Physics, collision, jump, chair/table, alcohol or soccer rule failed") {
+    failOracle("ORA-PHYSICS-COLL", obs && typeof obs === "object", `${msg}: observation object required`);
+    let checked = 0;
+    if (obs.onTable !== undefined) {
+      checked++;
+      failOracle("ORA-PHYSICS-COLL", obs.onTable === false, `${msg}: avatar illegally stood/landed on table!`);
+    }
+    if (obs.lockedRoomEntered !== undefined) {
+      checked++;
+      failOracle("ORA-PHYSICS-COLL", obs.lockedRoomEntered === false, `${msg}: physics allowed entry into LockedRoom`);
+    }
+    if (obs.airCeilingImpulses !== undefined) {
+      checked++;
+      failOracle("ORA-PHYSICS-COLL", obs.airCeilingImpulses === 0, `${msg}: invisible air ceiling detected (${obs.airCeilingImpulses} impulses)`);
+    }
+    if (obs.ballZ !== undefined && obs.wallHeight !== undefined && obs.ballCrossed !== undefined) {
+      checked++;
+      const shouldCross = !obs.wallRaised || obs.ballZ > obs.wallHeight;
+      failOracle(
+        "ORA-PHYSICS-COLL",
+        obs.ballCrossed === shouldCross,
+        `${msg}: ballZ=${obs.ballZ} wallHeight=${obs.wallHeight} wallRaised=${obs.wallRaised} -> ballCrossed=${obs.ballCrossed}`,
+      );
+    }
+    if (obs.chairMoveFallRate !== undefined) {
+      checked++;
+      failOracle("ORA-PHYSICS-COLL", obs.chairMoveFallRate >= 0.5, `${msg}: moving on chair fall rate ${obs.chairMoveFallRate} too low`);
+    }
+    if (obs.heldKeysAfterBlur !== undefined) {
+      checked++;
+      failOracle("ORA-PHYSICS-COLL", obs.heldKeysAfterBlur.length === 0, `${msg}: held keys leaked past blur`);
+    }
+    if (obs.conflictingAxesZero !== undefined) {
+      checked++;
+      failOracle("ORA-PHYSICS-COLL", obs.conflictingAxesZero === true, `${msg}: conflicting W+S/A+D failed to zero axis`);
+    }
+    failOracle("ORA-PHYSICS-COLL", checked > 0, `${msg}: empty observation`);
+  },
+
+  "ORA-BACKROOM-PROPS"(obs = {}, msg = "Backroom persistent props contract failed") {
+    failOracle("ORA-BACKROOM-PROPS", obs && typeof obs === "object", `${msg}: observation object required`);
+    let checked = 0;
+    if (obs.poolScoreboardDom !== undefined) {
+      checked++;
+      failOracle("ORA-BACKROOM-PROPS", obs.poolScoreboardDom === 0, `${msg}: Pool rendered forbidden scoreboard DOM`);
+    }
+    if (obs.poolLeaderboardRows !== undefined) {
+      checked++;
+      failOracle("ORA-BACKROOM-PROPS", obs.poolLeaderboardRows === 0, `${msg}: Pool leaked leaderboard rows`);
+    }
+    if (Array.isArray(obs.poolBalls)) {
+      checked++;
+      failOracle("ORA-BACKROOM-PROPS", obs.poolBalls.length === 16, `${msg}: Pool must have 16 ball slots`);
+    }
+    if (obs.flipTablePressed === true) {
+      checked++;
+      failOracle(
+        "ORA-BACKROOM-PROPS",
+        obs.flipped === true && obs.chessFenAfter === obs.chessFenBefore,
+        `${msg}: Flip Table failed or altered persistent chess FEN`,
+      );
+    }
+    if (obs.illegalChessMove === true) {
+      checked++;
+      failOracle(
+        "ORA-BACKROOM-PROPS",
+        obs.illegalChessRejected === true && obs.chessFenAfter === obs.chessFenBefore,
+        `${msg}: illegal chess move was not rejected`,
+      );
+    }
+    if (obs.fridgeItems !== undefined) {
+      checked++;
+      failOracle("ORA-BACKROOM-PROPS", Array.isArray(obs.fridgeItems) && obs.fridgeItems.length === 0, `${msg}: Fridge must always be empty`);
+    }
+    if (obs.fridgePlugged !== undefined) {
+      checked++;
+      failOracle("ORA-BACKROOM-PROPS", obs.fridgePlugged === true, `${msg}: Fridge must be plugged in`);
+    }
+    if (obs.crtPluggedIn !== undefined) {
+      checked++;
+      failOracle("ORA-BACKROOM-PROPS", obs.crtPluggedIn === false, `${msg}: IBM CRT must remain unplugged`);
+    }
+    if (obs.crtPoweredOn !== undefined) {
+      checked++;
+      failOracle("ORA-BACKROOM-PROPS", obs.crtPoweredOn === false, `${msg}: unplugged IBM CRT turned on!`);
+    }
+    if (obs.keysDepressed !== undefined) {
+      checked++;
+      failOracle("ORA-BACKROOM-PROPS", obs.keysDepressed >= 1, `${msg}: Model F/M keyboard keys did not depress`);
+    }
+    failOracle("ORA-BACKROOM-PROPS", checked > 0, `${msg}: empty observation`);
+  },
+
+  "ORA-WAREHOUSE-TUBE"(obs = {}, msg = "Warehouse or pneumatic tube contract failed") {
+    failOracle("ORA-WAREHOUSE-TUBE", obs && typeof obs === "object", `${msg}: observation object required`);
+    let checked = 0;
+    if (obs.uninitSingleAction === true) {
+      checked++;
+      failOracle("ORA-WAREHOUSE-TUBE", obs.singleActionInertOnUninit === true, `${msg}: single Action at uninit tube was not inert`);
+    }
+    if (obs.banner !== undefined) {
+      checked++;
+      failOracle(
+        "ORA-WAREHOUSE-TUBE",
+        ["INITIALIZED", "REGISTERED", "WELCOME"].includes(obs.banner),
+        `${msg}: tube banner '${obs.banner}' must be exact uppercase INITIALIZED|REGISTERED|WELCOME`,
+      );
+    }
+    if (Array.isArray(obs.bannerSequence)) {
+      checked++;
+      failOracle("ORA-WAREHOUSE-TUBE", obs.bannerSequence[0] === "INITIALIZED", `${msg}: first open must emit INITIALIZED`);
+      failOracle(
+        "ORA-WAREHOUSE-TUBE",
+        obs.bannerSequence.filter((b) => b === "INITIALIZED").length === 1,
+        `${msg}: INITIALIZED emitted more than once`,
+      );
+    }
+    if (obs.irisLabel !== undefined) {
+      checked++;
+      failOracle("ORA-WAREHOUSE-TUBE", IRIS_LABEL_RE.test(String(obs.irisLabel)), `${msg}: Iris label '${obs.irisLabel}' must use X. Y. dots`);
+    }
+    if (obs.negativeOrMissingCoord === true) {
+      checked++;
+      failOracle("ORA-WAREHOUSE-TUBE", /not found/i.test(String(obs.responseText || "")), `${msg}: missing/negative coord did not show Not found`);
+    }
+    if (obs.repeatGreatDistance === true) {
+      checked++;
+      failOracle("ORA-WAREHOUSE-TUBE", /alrighty/i.test(String(obs.responseText || "")), `${msg}: repeat >100 coord did not respond alrighty`);
+      if (obs.greatDistanceWarnCount !== undefined) {
+        failOracle("ORA-WAREHOUSE-TUBE", obs.greatDistanceWarnCount <= 1, `${msg}: great distance warned >1 times`);
+      }
+    }
+    if (obs.largeAvatarInTube === true) {
+      checked++;
+      failOracle(
+        "ORA-WAREHOUSE-TUBE",
+        obs.largeAvatarSmooshed === true && obs.postExitScaleMatches === true,
+        `${msg}: large avatar failed smoosh/restore contract`,
+      );
+    }
+    if (obs.returningToUnvisitedWalkin === true) {
+      checked++;
+      failOracle("ORA-WAREHOUSE-TUBE", obs.returnAllowed === false, `${msg}: Iris allowed return to unvisited walk-in`);
+    }
+    if (obs.autopilotCancelled !== undefined) {
+      checked++;
+      failOracle("ORA-WAREHOUSE-TUBE", obs.autopilotCancelled === true, `${msg}: Go autopilot did not cancel on steer/jiggle`);
+    }
+    if (obs.viewportEntities !== undefined) {
+      checked++;
+      failOracle("ORA-WAREHOUSE-TUBE", obs.viewportEntities <= 500, `${msg}: warehouse failed O(1) viewport bound (${obs.viewportEntities})`);
+    }
+    failOracle("ORA-WAREHOUSE-TUBE", checked > 0, `${msg}: empty observation`);
+  },
+
+  "ORA-ATMOS-AUDIO"(obs = {}, msg = "Atmosphere, skylights or spatial audio contract failed") {
+    failOracle("ORA-ATMOS-AUDIO", obs && typeof obs === "object", `${msg}: observation object required`);
+    let checked = 0;
+    if (obs.skylightCount !== undefined) {
+      checked++;
+      failOracle("ORA-ATMOS-AUDIO", obs.skylightCount === 3, `${msg}: expected 3 ceiling skylights, got ${obs.skylightCount}`);
+    }
+    if (obs.reducedMotion === true && obs.lightning === true) {
+      checked++;
+      failOracle("ORA-ATMOS-AUDIO", obs.flashLuminanceDelta === 0, `${msg}: lightning flashed under prefers-reduced-motion`);
+    }
+    if (obs.gainDirect !== undefined && obs.gainAttenuated !== undefined) {
+      checked++;
+      failOracle(
+        "ORA-ATMOS-AUDIO",
+        obs.gainAttenuated < obs.gainDirect,
+        `${msg}: obstacle/distance failed to attenuate audio (${obs.gainAttenuated} >= ${obs.gainDirect})`,
+      );
+    }
+    if (obs.muted === true && obs.gainMuted !== undefined) {
+      checked++;
+      failOracle("ORA-ATMOS-AUDIO", obs.gainMuted === 0, `${msg}: muted audio produced non-zero gain ${obs.gainMuted}`);
+    }
+    if (obs.neCrushedOccupant !== undefined) {
+      checked++;
+      failOracle("ORA-ATMOS-AUDIO", obs.neCrushedOccupant === false, `${msg}: NE pull-down gate crushed occupant`);
+    }
+    failOracle("ORA-ATMOS-AUDIO", checked > 0, `${msg}: empty observation`);
+  },
+
+  "ORA-OFFLINE-SYNC"(obs = {}, msg = "Offline continuity or reconnect reconciliation failed") {
+    failOracle("ORA-OFFLINE-SYNC", obs && typeof obs === "object", `${msg}: observation object required`);
+    let checked = 0;
+    if (obs.disconnectedPeers === true) {
+      checked++;
+      failOracle(
+        "ORA-OFFLINE-SYNC",
+        obs.peersFrozen === true && obs.peersGreyscale === true,
+        `${msg}: offline peers must freeze and render greyscale`,
+        obs,
+      );
+    }
+    if (obs.hideOfflineActive === true) {
+      checked++;
+      failOracle("ORA-OFFLINE-SYNC", obs.visibleOfflinePeers === 0, `${msg}: Hide Offline filter left ${obs.visibleOfflinePeers} peers visible`);
+    }
+    if (obs.offlineTubeAttempt === true) {
+      checked++;
+      failOracle(
+        "ORA-OFFLINE-SYNC",
+        /maintenance/i.test(String(obs.tubeBanner || "")) && obs.teleported !== true,
+        `${msg}: offline tube must stay in Maintenance Mode without teleport`,
+        obs,
+      );
+    }
+    if (obs.offlinePlayBadge !== undefined) {
+      checked++;
+      failOracle("ORA-OFFLINE-SYNC", String(obs.offlinePlayBadge).includes("*"), `${msg}: offline play missing '*' marker`);
+    }
+    if (obs.gateClosedWhileOffline === true || obs.illegalOfflinePath === true) {
+      checked++;
+      failOracle("ORA-OFFLINE-SYNC", obs.reconcileStatus === "conflict", `${msg}: expected conflict on invalid offline path, got ${obs.reconcileStatus}`);
+      if (obs.resetPromptText !== undefined) {
+        failOracle(
+          "ORA-OFFLINE-SYNC",
+          /(?:go back|return)\s+online/i.test(String(obs.resetPromptText)),
+          `${msg}: missing Go back online reset prompt ('${obs.resetPromptText}')`,
+        );
+      }
+    }
+    if (obs.clearWithUnsynced === true) {
+      checked++;
+      failOracle("ORA-OFFLINE-SYNC", obs.clearUnsyncedWarned === true, `${msg}: clearing unsynced cache did not warn user`);
+    }
+    failOracle("ORA-OFFLINE-SYNC", checked > 0, `${msg}: empty observation`);
+  },
+
+  "ORA-A11Y-MOBILE"(obs = {}, msg = "Multi-device responsiveness or accessibility contract failed") {
+    failOracle("ORA-A11Y-MOBILE", obs && typeof obs === "object", `${msg}: observation object required`);
+    let checked = 0;
+    if (obs.scrollWidth !== undefined && obs.innerWidth !== undefined) {
+      checked++;
+      failOracle(
+        "ORA-A11Y-MOBILE",
+        obs.scrollWidth <= obs.innerWidth + 1,
+        `${msg}: horizontal overflow ${obs.scrollWidth} > ${obs.innerWidth}`,
+      );
+    }
+    for (const flag of ["controlsVisible", "focusRestored", "blurReleasedKeys", "ariaLabeled", "reducedMotionStatic"]) {
+      if (obs[flag] !== undefined) {
+        checked++;
+        failOracle("ORA-A11Y-MOBILE", obs[flag] === true, `${msg}: expected ${flag}=true`);
+      }
+    }
+    if (obs.landmarksCount !== undefined) {
+      checked++;
+      failOracle("ORA-A11Y-MOBILE", obs.landmarksCount > 0, `${msg}: accessible landmark list empty`);
+    }
+    failOracle("ORA-A11Y-MOBILE", checked > 0, `${msg}: empty observation`);
+  },
+
+  "ORA-LIVE-DEPLOY"(obs = {}, msg = "Live deployed Workers smoke check failed") {
+    failOracle("ORA-LIVE-DEPLOY", obs && typeof obs === "object", `${msg}: observation object required`);
+    let checked = 0;
+    if (obs.versionStatus !== undefined) {
+      checked++;
+      failOracle("ORA-LIVE-DEPLOY", obs.versionStatus === 200, `${msg}: /version HTTP ${obs.versionStatus}`);
+      if (obs.versionJson !== undefined) {
+        failOracle(
+          "ORA-LIVE-DEPLOY",
+          typeof obs.versionJson?.version === "string" && obs.versionJson.version.length > 0,
+          `${msg}: missing non-empty version string`,
+          obs.versionJson,
+        );
+      }
+    }
+    if (obs.pageStatus !== undefined) {
+      checked++;
+      failOracle("ORA-LIVE-DEPLOY", obs.pageStatus === 200, `${msg}: live page HTTP ${obs.pageStatus}`);
+    }
+    if (obs.assetErrors !== undefined) {
+      checked++;
+      failOracle(
+        "ORA-LIVE-DEPLOY",
+        Array.isArray(obs.assetErrors) && obs.assetErrors.length === 0,
+        `${msg}: live page asset errors: ${JSON.stringify(obs.assetErrors)}`,
+      );
+    }
+    if (obs.wsRoundtripOk !== undefined) {
+      checked++;
+      failOracle("ORA-LIVE-DEPLOY", obs.wsRoundtripOk === true, `${msg}: live WS roundtrip failed`);
+    }
+    failOracle("ORA-LIVE-DEPLOY", checked > 0, `${msg}: empty observation`);
+  },
+});
+
+export function assertOracle(oracleId, observation, message) {
+  if (!KNOWN_ORACLE_SET.has(oracleId)) {
+    throw new OracleAssertionError(oracleId, `Unknown oracle ID '${oracleId}'`);
+  }
+  const validator = ORACLE_VALIDATORS[oracleId];
+  validator(observation, message);
+}
+
+export function validateCaseSpec(spec) {
+  if (!spec || typeof spec !== "object") {
+    throw new Error("defineSuperCase: spec object is required");
+  }
+  if (!spec.id || typeof spec.id !== "string") {
+    throw new Error("defineSuperCase: string 'id' is required");
+  }
+  if (!spec.feature || !VALID_SPEC_FEATURES.has(spec.feature)) {
+    throw new Error(`defineSuperCase(${spec.id}): invalid or unknown feature '${spec.feature}'`);
+  }
+  if (![1, 2, 3, 4, "live-smoke"].includes(spec.tier)) {
+    throw new Error(`defineSuperCase(${spec.id}): invalid tier '${spec.tier}'`);
+  }
+  if (!["m1", "m2", "m3", "m4", "m5"].includes(spec.milestone)) {
+    throw new Error(`defineSuperCase(${spec.id}): invalid milestone '${spec.milestone}'`);
+  }
+  const oracles = Array.isArray(spec.oracle) ? spec.oracle : [spec.oracle];
+  if (oracles.length === 0 || oracles.some((o) => !KNOWN_ORACLE_SET.has(o))) {
+    throw new Error(`defineSuperCase(${spec.id}): invalid oracle(s) '${JSON.stringify(spec.oracle)}'`);
+  }
+  const edgeCases = Array.isArray(spec.edgeCases) ? spec.edgeCases : [];
+  for (const ec of edgeCases) {
+    if (!EDGE_CASE_INVENTORY.includes(ec)) {
+      throw new Error(`defineSuperCase(${spec.id}): unknown edgeCase '${ec}'`);
+    }
+  }
+  return {
+    id: spec.id,
+    feature: spec.feature,
+    tier: spec.tier,
+    milestone: spec.milestone,
+    oracles,
+    edgeCases,
+    pbtId: spec.pbtId ?? null,
+    mbtId: spec.mbtId ?? null,
+    stack: spec.stack ?? "id-explorer",
+    title: spec.title ?? spec.id,
+  };
+}
+
+export function matchesActiveFilter(meta, env = process.env) {
+  const milestones = normalizeMilestones(env.SUPER_E2E_MILESTONE ?? "all");
+  const tiers = normalizeTiers(env.SUPER_E2E_TIER ?? "all");
+  const filter = String(env.SUPER_E2E_FILTER ?? "").trim().toLowerCase();
+
+  if (!milestones.includes(meta.milestone)) return false;
+  if (!tiers.includes(meta.tier)) return false;
+  if (filter) {
+    const haystack = `${meta.id} ${meta.feature} ${meta.title} ${meta.oracles.join(" ")}`.toLowerCase();
+    if (!haystack.includes(filter)) return false;
+  }
+  return true;
+}
+
+function createTrackingAssert(onAssert) {
+  return new Proxy(nodeAssert, {
+    get(target, prop, receiver) {
+      const val = Reflect.get(target, prop, receiver);
+      if (typeof val === "function") {
+        return (...args) => {
+          onAssert();
+          return val.apply(target, args);
+        };
+      }
+      return val;
+    },
+    apply(target, thisArg, args) {
+      onAssert();
+      return Reflect.apply(target, thisArg, args);
+    },
+  });
+}
+
+export function defineSuperCase(spec, fn) {
+  if (typeof fn !== "function") {
+    throw new Error(`defineSuperCase(${spec?.id}): test callback function required`);
+  }
+  const meta = validateCaseSpec(spec);
+
+  // Discovery mode: record metadata only without registering node:test cases.
+  const collector = globalThis[COLLECTOR_SYMBOL];
+  if (collector && Array.isArray(collector.cases)) {
+    collector.cases.push({ ...meta, file: collector.currentFile || null });
+    return meta;
+  }
+
+  // Filter BEFORE registering with node:test so inactive milestones are never skipped/faked.
+  if (!matchesActiveFilter(meta, process.env)) {
+    return meta;
+  }
+
+  const label = `${meta.id} [${meta.milestone}|T${meta.tier}|${meta.feature}] (${meta.oracles.join(",")})`;
+  nodeTest(label, async (t) => {
+    let assertions = 0;
+    const recordAssertion = () => {
+      assertions += 1;
+    };
+    const trackedAssert = createTrackingAssert(recordAssertion);
+    const ctx = {
+      t,
+      meta,
+      assert: trackedAssert,
+      recordAssertion,
+      assertOracle(oracleId, observation, message) {
+        if (!meta.oracles.includes(oracleId) && !KNOWN_ORACLE_SET.has(oracleId)) {
+          throw new OracleAssertionError(oracleId, `Undeclared or unknown oracle '${oracleId}'`);
+        }
+        assertOracle(oracleId, observation, message);
+        recordAssertion();
+      },
+      getAssertionCount() {
+        return assertions;
+      },
+    };
+    await fn(ctx);
+    if (assertions === 0) {
+      throw new OracleAssertionError(
+        meta.oracles[0],
+        `Vacuous test blocked: '${meta.id}' completed with 0 assertions`,
+      );
+    }
+  });
+
+  return meta;
+}
+
+export function registerSuperCases(entries) {
+  const registered = [];
+  for (const [spec, fn] of entries) {
+    registered.push(defineSuperCase(spec, fn));
+  }
+  return registered;
+}
+
+const BANNED_SOURCE_PATTERNS = [
+  { name: "test skip/todo/only", re: /\.(?:skip|todo|only)\s*\(/g },
+  { name: "test mocking", re: /\bmock\.module\b|\bt\.mock\.module\b/g },
+  { name: "in-process http mock server", re: /\bnode:http\b|\bcreateServer\s*\(/g },
+  { name: "vacuous status<500", re: /\bstatus\s*<\s*500\b/g },
+];
+
+export function auditTestSourceForBans(sourceText, filePath = "") {
+  const violations = [];
+  const isSelftest = filePath.endsWith("selftest.test.mjs") || filePath.includes("/harness/");
+  for (const rule of BANNED_SOURCE_PATTERNS) {
+    if (isSelftest && rule.name === "in-process http mock server") continue;
+    rule.re.lastIndex = 0;
+    const match = rule.re.exec(sourceText);
+    if (match) {
+      const line = sourceText.slice(0, match.index).split("\n").length;
+      violations.push({
+        file: filePath,
+        line,
+        rule: rule.name,
+        snippet: match[0],
+      });
+    }
+  }
+  return violations;
+}

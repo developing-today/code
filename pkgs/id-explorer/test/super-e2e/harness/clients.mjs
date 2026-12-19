@@ -1,0 +1,638 @@
+import { spawn } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { extname, join, resolve, sep } from "node:path";
+import {
+  ID_EXPLORER_ROOT,
+  REPO_ROOT,
+  loadPlaywright,
+  resolveBrowserExecutable,
+  resolveConfig,
+  resolveIdBinary,
+  resolveWranglerPackage,
+} from "./env.mjs";
+import { MissingArtifactError, ProtocolViolationError, TimeoutError } from "./oracles.mjs";
+
+const MIME_TYPES = Object.freeze({
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".wasm": "application/wasm",
+  ".json": "application/json; charset=utf-8",
+  ".png": "image/png",
+  ".svg": "image/svg+xml",
+  ".webmanifest": "application/manifest+json",
+  ".txt": "text/plain; charset=utf-8",
+});
+
+function isWithin(base, target) {
+  return target === base || target.startsWith(base.endsWith(sep) ? base : base + sep);
+}
+
+export function requireLiveOrMiniflareTarget(config) {
+  const cfg = config ?? resolveConfig();
+  if (cfg.target === "live") {
+    if (!cfg.liveUrl) {
+      throw new Error("Super E2E live target missing SUPER_E2E_LIVE_URL");
+    }
+    return cfg;
+  }
+  if (cfg.baseUrl || cfg.bootMiniflare) {
+    return cfg;
+  }
+  throw new Error(
+    "Super E2E target missing: set SUPER_E2E_BASE_URL or SUPER_E2E_BOOT=miniflare (or --target live)",
+  );
+}
+
+async function resolveLocalAsset(pathname, esbuild, bundleCache) {
+  if (!pathname.startsWith("/try/")) return null;
+  const rel = pathname.slice("/try/".length);
+  const relFile = rel === "" ? "index.html" : rel.endsWith("/") ? rel + "index.html" : rel;
+
+  // 1. Prefer real built/try assets if staged.
+  const builtDir = resolve(ID_EXPLORER_ROOT, "built/try");
+  if (existsSync(builtDir)) {
+    const builtPath = resolve(builtDir, relFile);
+    if (isWithin(builtDir, builtPath) && existsSync(builtPath)) {
+      return { body: await readFile(builtPath), ext: extname(builtPath) };
+    }
+  }
+
+  // 2. Virtualized / source-mapped routes when built/ is absent in a clean worktree.
+  if (relFile === "runtime.mjs" || relFile === "store/runtime.mjs" || relFile === "player/runtime.mjs") {
+    const p = resolve(REPO_ROOT, "pkgs/id/examples/roc-web-wasm/web/runtime.mjs");
+    if (existsSync(p)) return { body: await readFile(p), ext: ".mjs" };
+  }
+  if (relFile === "player/renderer.mjs" || relFile === "player/midway.mjs" || relFile === "player/styles.css") {
+    const p = resolve(REPO_ROOT, "pkgs/id/examples/roc-web-wasm/web", relFile.slice("player/".length));
+    if (existsSync(p)) return { body: await readFile(p), ext: extname(p) };
+  }
+  if (relFile === "player/catalog.json") {
+    const packagedPath = resolve(ID_EXPLORER_ROOT, "src/packaged.json");
+    if (existsSync(packagedPath)) {
+      const raw = JSON.parse(readFileSync(packagedPath, "utf8"));
+      return {
+        body: Buffer.from(JSON.stringify(raw.filter((x) => !x.service))),
+        ext: ".json",
+      };
+    }
+  }
+
+  // Esbuild bundles matching build-starter.sh
+  const esbuildBundles = {
+    "pages/app.mjs": {
+      entry: "pages/app.mjs",
+      external: ["../community/people.mjs", "../player/club/identity.mjs"],
+    },
+    "graph/pack.mjs": { entry: "graph/pack.mjs", external: [] },
+    "graph/app.mjs": { entry: "graph/app.mjs", external: [] },
+  };
+  if (Object.hasOwn(esbuildBundles, relFile)) {
+    if (!bundleCache.has(relFile)) {
+      const spec = esbuildBundles[relFile];
+      const { outputFiles } = await esbuild.build({
+        entryPoints: [resolve(ID_EXPLORER_ROOT, spec.entry)],
+        bundle: true,
+        format: "esm",
+        write: false,
+        external: spec.external,
+      });
+      bundleCache.set(relFile, Buffer.from(outputFiles[0].contents));
+    }
+    return { body: bundleCache.get(relFile), ext: ".mjs" };
+  }
+
+  // Root /try/* maps to starter/* if present
+  if (!relFile.includes("/")) {
+    const starterFile = resolve(ID_EXPLORER_ROOT, "starter", relFile);
+    if (isWithin(resolve(ID_EXPLORER_ROOT, "starter"), starterFile) && existsSync(starterFile)) {
+      return { body: await readFile(starterFile), ext: extname(starterFile) };
+    }
+  }
+
+  // Direct subdirs (super/, store/, community/, pages/, graph/, etc.)
+  const direct = resolve(ID_EXPLORER_ROOT, relFile);
+  if (isWithin(ID_EXPLORER_ROOT, direct) && existsSync(direct)) {
+    return { body: await readFile(direct), ext: extname(direct) };
+  }
+  return null;
+}
+
+export async function bootMiniflareLaunchpad(opts = {}) {
+  const esbuild = resolveWranglerPackage("esbuild");
+  const { Miniflare, convertV4MiniflareOptions } = resolveWranglerPackage("miniflare");
+  const { Agent, fetch: undiciFetch, WebSocket: UndiciWebSocket } = resolveWranglerPackage("undici");
+
+  const { outputFiles } = await esbuild.build({
+    stdin: {
+      contents: `
+        export { default, PublicLaunchpad } from "./src/public.ts";
+        export { SuperWorld } from "./super/world.mjs";
+      `,
+      sourcefile: "super-e2e-worker-entry.ts",
+      resolveDir: ID_EXPLORER_ROOT,
+    },
+    bundle: true,
+    write: false,
+    format: "esm",
+    target: "es2022",
+    external: ["cloudflare:*", "node:*"],
+  });
+
+  const ownTempDir = !opts.persistDir;
+  const persistDir = opts.persistDir || (await mkdtemp(join(tmpdir(), "super-e2e-mf-")));
+  const bundleCache = new Map();
+
+  const starterHandler = async (request) => {
+    const url = new URL(request.url);
+    try {
+      const asset = await resolveLocalAsset(url.pathname, esbuild, bundleCache);
+      if (!asset) {
+        return new Response("Not found", { status: 404 });
+      }
+      return new Response(asset.body, {
+        status: 200,
+        headers: {
+          "content-type": MIME_TYPES[asset.ext] || "application/octet-stream",
+        },
+      });
+    } catch (err) {
+      return new Response(`Asset error: ${err.message}`, { status: 500 });
+    }
+  };
+
+  const mfOptions = {
+    host: "127.0.0.1",
+    port: opts.port ?? 0,
+    https: opts.https ?? true,
+    cf: {},
+    resourcePersistencePath: persistDir,
+    isolatedResourcePersistencePath: persistDir,
+    durableObjectsPersist: persistDir,
+    d1Persist: persistDir,
+    r2Persist: persistDir,
+    workers: [
+      {
+        name: "launchpad",
+        modules: [{ type: "ESModule", path: "public.mjs", contents: outputFiles[0].text }],
+        compatibilityDate: "2026-10-01",
+        compatibilityFlags: ["nodejs_compat"],
+        bindings: {
+          VERSION: opts.version || "super-e2e-local",
+          ...(opts.bindings || {}),
+        },
+        durableObjects: {
+          STORE: { className: "PublicLaunchpad", useSQLite: true },
+          SUPER_WORLD: { className: "SuperWorld", useSQLite: true },
+        },
+        serviceBindings: { STARTER: starterHandler },
+        d1Databases: { GRAPH: opts.d1Name || "super-e2e-graph" },
+        r2Buckets: ["PACKAGES", "GRAPH_BLOBS"],
+        ...(opts.outboundService ? { outboundService: opts.outboundService } : {}),
+      },
+    ],
+  };
+
+  const mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(mfOptions) : mfOptions);
+  const ready = await mf.ready;
+  const port = ready.port || Number(ready.url?.port);
+  const proto = mfOptions.https ? "https" : "http";
+  const origin = `${proto}://127.0.0.1:${port}`;
+  const tlsDispatcher = new Agent({ connect: { rejectUnauthorized: false } });
+  const openSockets = new Set();
+  let disposed = false;
+
+  const target = {
+    kind: "miniflare",
+    mf,
+    port,
+    origin,
+    url: origin,
+    persistDir,
+    tlsDispatcher,
+    undiciFetch,
+    UndiciWebSocket,
+    openSockets,
+    dispatchFetch(input, init) {
+      const targetUrl = input.startsWith("http") ? input : origin + (input.startsWith("/") ? input : "/" + input);
+      return mf.dispatchFetch(targetUrl, init);
+    },
+    async dispose({ keepPersistDir = false } = {}) {
+      if (disposed) return;
+      disposed = true;
+      for (const ws of openSockets) {
+        try {
+          ws.close(1000, "harness dispose");
+        } catch {
+          // already closed
+        }
+      }
+      openSockets.clear();
+      await mf.dispose();
+      await tlsDispatcher.close();
+      if (ownTempDir && !keepPersistDir) {
+        await rm(persistDir, { recursive: true, force: true }).catch(() => {});
+      }
+    },
+  };
+  return target;
+}
+
+export function externalHttpTarget(baseUrl, kind = "local") {
+  const origin = String(baseUrl).replace(/\/+$/, "");
+  if (!/^https?:\/\//i.test(origin)) {
+    throw new Error(`Invalid target baseUrl '${baseUrl}': expected http(s)://...`);
+  }
+  const { Agent, fetch: undiciFetch, WebSocket: UndiciWebSocket } = resolveWranglerPackage("undici");
+  const isLoopback = /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(origin);
+  const tlsDispatcher = isLoopback ? new Agent({ connect: { rejectUnauthorized: false } }) : undefined;
+  return {
+    kind,
+    origin,
+    url: origin,
+    tlsDispatcher,
+    undiciFetch,
+    UndiciWebSocket,
+    openSockets: new Set(),
+    async dispose() {
+      if (tlsDispatcher) await tlsDispatcher.close();
+    },
+  };
+}
+
+export async function acquireTarget(overrides = {}) {
+  const cfg = requireLiveOrMiniflareTarget(resolveConfig(overrides));
+  if (cfg.target === "live") {
+    return externalHttpTarget(cfg.liveUrl, "live");
+  }
+  if (cfg.baseUrl && !cfg.bootMiniflare) {
+    return externalHttpTarget(cfg.baseUrl, cfg.target || "local");
+  }
+  return bootMiniflareLaunchpad(overrides);
+}
+
+export async function httpFetch(target, pathOrUrl, init = {}) {
+  if (!target || !target.origin) {
+    throw new Error("httpFetch requires a booted target from acquireTarget() or bootMiniflareLaunchpad()");
+  }
+  const fullUrl = pathOrUrl.startsWith("http")
+    ? pathOrUrl
+    : target.origin + (pathOrUrl.startsWith("/") ? pathOrUrl : "/" + pathOrUrl);
+  const t0 = performance.now();
+  let response;
+  if (target.dispatchFetch && !init.viaNetwork) {
+    response = await target.dispatchFetch(fullUrl, init);
+  } else {
+    const fetchFn = target.undiciFetch ?? globalThis.fetch;
+    response = await fetchFn(fullUrl, {
+      ...init,
+      ...(target.tlsDispatcher ? { dispatcher: target.tlsDispatcher } : {}),
+    });
+  }
+  const elapsedMs = performance.now() - t0;
+  return Object.assign(response, { elapsedMs, requestUrl: fullUrl });
+}
+
+export async function signInLaunchpad(target, opts = {}) {
+  const origin = opts.origin || target.origin;
+  const authPost = async (command) => {
+    const res = await httpFetch(target, `${origin}/try/store/auth`, {
+      method: "POST",
+      viaNetwork: opts.viaNetwork,
+      headers: {
+        origin,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(command),
+    });
+    if (!res.ok) {
+      throw new ProtocolViolationError(`/try/store/auth failed with HTTP ${res.status}: ${await res.text()}`);
+    }
+    return res;
+  };
+
+  const keyRes = await authPost({ op: "key" });
+  const { ticket, options } = await keyRes.json();
+  const keys = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+  const rawPub = await crypto.subtle.exportKey("raw", keys.publicKey);
+  const pubHex = Buffer.from(rawPub).toString("hex");
+  const sig = await crypto.subtle.sign("Ed25519", keys.privateKey, Buffer.from(options.challenge));
+  const sigHex = Buffer.from(sig).toString("hex");
+
+  const finishRes = await authPost({
+    op: "finish",
+    ticket,
+    response: { id: pubHex, signature: sigHex },
+  });
+  const setCookie = finishRes.headers.get("set-cookie");
+  if (!setCookie) {
+    throw new ProtocolViolationError("/try/store/auth finish did not return Set-Cookie");
+  }
+  const cookie = setCookie.split(";")[0];
+  const eq = cookie.indexOf("=");
+  const cookieName = cookie.slice(0, eq);
+  const cookieValue = cookie.slice(eq + 1);
+  return {
+    actorId: `u-${pubHex}`,
+    pubHex,
+    cookie,
+    cookieName,
+    cookieValue,
+    headers: { cookie, origin },
+  };
+}
+
+export async function openWebSocket(target, pathOrUrl, opts = {}) {
+  const origin = opts.origin || target.origin;
+  const httpUrl = pathOrUrl.startsWith("http")
+    ? pathOrUrl
+    : origin + (pathOrUrl.startsWith("/") ? pathOrUrl : "/" + pathOrUrl);
+
+  const headers = {
+    Origin: origin,
+    ...(opts.cookie ? { Cookie: opts.cookie } : {}),
+    ...(opts.headers || {}),
+  };
+
+  let ws;
+  let upgradeStatus = 101;
+  const useDispatch = Boolean(target.dispatchFetch && opts.viaNetwork !== true && !opts.protocols);
+  if (useDispatch) {
+    const res = await target.dispatchFetch(httpUrl, {
+      headers: {
+        ...headers,
+        Upgrade: "websocket",
+      },
+    });
+    upgradeStatus = res.status;
+    if (res.status !== 101 || !res.webSocket) {
+      throw new ProtocolViolationError(`WebSocket upgrade to ${httpUrl} failed with HTTP ${res.status}: ${await res.text()}`, {
+        status: res.status,
+      });
+    }
+    ws = res.webSocket;
+    ws.accept();
+  } else {
+    const wsUrl = httpUrl.replace(/^http(s?):/, "ws$1:");
+    const WS = target.UndiciWebSocket ?? globalThis.WebSocket;
+    ws = new WS(wsUrl, {
+      ...(opts.protocols ? { protocols: opts.protocols } : {}),
+      headers,
+      ...(target.tlsDispatcher ? { dispatcher: target.tlsDispatcher } : {}),
+    });
+    await new Promise((resolveOpen, rejectOpen) => {
+      const timer = setTimeout(() => rejectOpen(new TimeoutError(`WebSocket connect timeout for ${wsUrl}`)), opts.timeoutMs ?? 8000);
+      ws.addEventListener("open", () => {
+        clearTimeout(timer);
+        resolveOpen();
+      });
+      ws.addEventListener("error", (ev) => {
+        clearTimeout(timer);
+        rejectOpen(new ProtocolViolationError(`WebSocket error connecting to ${wsUrl}: ${ev?.message || "error"}`));
+      });
+    });
+  }
+
+  target.openSockets?.add(ws);
+  const queue = [];
+  const waiters = [];
+  const frames = [];
+  let closed = null;
+  const closeWaiters = [];
+
+  ws.addEventListener("message", (event) => {
+    const raw = event.data;
+    const isBinary = typeof raw !== "string";
+    let parsed = null;
+    if (!isBinary) {
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        parsed = null;
+      }
+    }
+    const item = { raw, isBinary, json: parsed, receivedAt: performance.now() };
+    frames.push(item);
+
+    const idx = waiters.findIndex((w) => w.match(item));
+    if (idx >= 0) {
+      const [w] = waiters.splice(idx, 1);
+      w.resolve(item);
+    } else {
+      queue.push(item);
+    }
+  });
+
+  ws.addEventListener("close", (event) => {
+    target.openSockets?.delete(ws);
+    closed = { code: event.code, reason: event.reason || "" };
+    for (const w of waiters.splice(0)) {
+      w.reject(new ProtocolViolationError(`WebSocket closed (${closed.code}: ${closed.reason})`));
+    }
+    for (const cw of closeWaiters.splice(0)) {
+      cw(closed);
+    }
+  });
+
+  return {
+    ws,
+    upgradeStatus,
+    frames,
+    sendJson(obj) {
+      ws.send(JSON.stringify(obj));
+    },
+    sendRaw(payload) {
+      ws.send(payload);
+    },
+    nextFrame(predicate = () => true, timeoutMs = 6000) {
+      const i = queue.findIndex(predicate);
+      if (i >= 0) return Promise.resolve(queue.splice(i, 1)[0]);
+      if (closed) {
+        return Promise.reject(new ProtocolViolationError(`WebSocket already closed (${closed.code})`));
+      }
+      return new Promise((resolveMsg, rejectMsg) => {
+        const timer = setTimeout(() => {
+          const pos = waiters.findIndex((w) => w.timer === timer);
+          if (pos >= 0) waiters.splice(pos, 1);
+          rejectMsg(new TimeoutError(`Timed out awaiting WebSocket frame after ${timeoutMs}ms`));
+        }, timeoutMs);
+        waiters.push({
+          timer,
+          match: predicate,
+          resolve(v) {
+            clearTimeout(timer);
+            resolveMsg(v);
+          },
+          reject(err) {
+            clearTimeout(timer);
+            rejectMsg(err);
+          },
+        });
+      });
+    },
+    async nextJson(typeOrPred, timeoutMs = 6000) {
+      const pred =
+        typeof typeOrPred === "string"
+          ? (f) => f.json && f.json.type === typeOrPred
+          : typeof typeOrPred === "function"
+            ? (f) => f.json && typeOrPred(f.json)
+            : (f) => Boolean(f.json);
+      const frame = await this.nextFrame(pred, timeoutMs);
+      return frame.json;
+    },
+    waitForClose(timeoutMs = 5000) {
+      if (closed) return Promise.resolve(closed);
+      return new Promise((resolveClose, rejectClose) => {
+        const timer = setTimeout(() => rejectClose(new TimeoutError("Timed out awaiting WebSocket close")), timeoutMs);
+        closeWaiters.push((info) => {
+          clearTimeout(timer);
+          resolveClose(info);
+        });
+      });
+    },
+    close(code = 1000, reason = "done") {
+      try {
+        ws.close(code, reason);
+      } catch {
+        // ignore if already closing
+      }
+    },
+  };
+}
+
+export async function openBrowserSession(target, opts = {}) {
+  if (!target?.origin) {
+    throw new Error("openBrowserSession requires a booted target with an origin URL");
+  }
+  const browserName = opts.browser || "chromium";
+  const pw = await loadPlaywright(opts.playwrightCore);
+  const launcher = pw[browserName];
+  if (!launcher) {
+    throw new MissingArtifactError(`Playwright driver does not export browser '${browserName}'`);
+  }
+  const executablePath = opts.executablePath ?? resolveBrowserExecutable(browserName);
+  const launchOpts = {
+    headless: opts.headless ?? true,
+    ...(executablePath ? { executablePath } : {}),
+  };
+  if (browserName === "chromium") {
+    launchOpts.args = ["--no-proxy-server", "--ignore-certificate-errors"];
+  }
+
+  const browser = await launcher.launch(launchOpts);
+  try {
+    const context = await browser.newContext({
+      ignoreHTTPSErrors: true,
+      serviceWorkers: opts.serviceWorkers ?? "block",
+      viewport: opts.viewport ?? { width: 1280, height: 800 },
+      isMobile: opts.isMobile ?? false,
+      hasTouch: opts.hasTouch ?? false,
+      reducedMotion: opts.reducedMotion ?? "no-preference",
+      ...(opts.userAgent ? { userAgent: opts.userAgent } : {}),
+    });
+
+    if (opts.cookie) {
+      const eq = opts.cookie.indexOf("=");
+      await context.addCookies([
+        {
+          name: opts.cookie.slice(0, eq),
+          value: opts.cookie.slice(eq + 1),
+          url: target.origin + "/",
+          secure: target.origin.startsWith("https://"),
+          httpOnly: true,
+          sameSite: "Strict",
+        },
+      ]);
+    }
+
+    const page = await context.newPage();
+    page.setDefaultTimeout(opts.defaultTimeoutMs ?? 12000);
+    const pageErrors = [];
+    const consoleErrors = [];
+    const failedAssets = [];
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("response", (res) => {
+      if (res.status() >= 400 && ["script", "stylesheet", "document"].includes(res.request().resourceType())) {
+        failedAssets.push({ url: res.url(), status: res.status() });
+      }
+    });
+
+    return {
+      browser,
+      context,
+      page,
+      pageErrors,
+      consoleErrors,
+      failedAssets,
+      async goto(path = "/try/super/", waitOpts = { waitUntil: "domcontentloaded" }) {
+        const dest = path.startsWith("http") ? path : target.origin + (path.startsWith("/") ? path : "/" + path);
+        return page.goto(dest, waitOpts);
+      },
+      async setOffline(offline) {
+        await context.setOffline(Boolean(offline));
+      },
+      async close() {
+        await context.close().catch(() => {});
+        await browser.close().catch(() => {});
+      },
+    };
+  } catch (err) {
+    await browser.close().catch(() => {});
+    throw err;
+  }
+}
+
+export async function runIdCli(args, opts = {}) {
+  const bin = opts.bin || resolveIdBinary(opts.repoRoot || REPO_ROOT);
+  const timeoutMs = opts.timeoutMs ?? 30_000;
+  return new Promise((resolveRun, rejectRun) => {
+    const t0 = performance.now();
+    const child = spawn(bin, args, {
+      cwd: opts.cwd || REPO_ROOT,
+      env: opts.env ? { ...process.env, ...opts.env } : process.env,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    const stdoutChunks = [];
+    const stderrChunks = [];
+    let killed = false;
+    const timer = setTimeout(() => {
+      killed = true;
+      child.kill("SIGKILL");
+      rejectRun(new TimeoutError(`id ${args.join(" ")} timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+
+    child.stdout.on("data", (c) => stdoutChunks.push(c));
+    child.stderr.on("data", (c) => stderrChunks.push(c));
+    child.on("error", (err) => {
+      clearTimeout(timer);
+      rejectRun(err);
+    });
+    child.on("close", (code, signal) => {
+      clearTimeout(timer);
+      if (killed) return;
+      const wallUs = (performance.now() - t0) * 1000;
+      const stdoutBuf = Buffer.concat(stdoutChunks);
+      const stderrBuf = Buffer.concat(stderrChunks);
+      resolveRun({
+        exitCode: code ?? -1,
+        signal,
+        stdout: stdoutBuf.toString("utf8"),
+        stderr: stderrBuf.toString("utf8"),
+        stdoutBuf,
+        stderrBuf,
+        wallUs,
+      });
+    });
+
+    if (opts.stdin !== undefined && opts.stdin !== null) {
+      child.stdin.write(opts.stdin);
+    }
+    child.stdin.end();
+  });
+}
