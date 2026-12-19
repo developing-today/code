@@ -175,6 +175,7 @@ pub enum GateDecision {
 /// for chained messages runs through [`RelayGate::decide`].
 pub struct RelayGate<F> {
     relay_secret: [u8; 32],
+    relay_id: String,
     frontier: F,
     dedupe: DedupeSet,
     max_hops: usize,
@@ -187,6 +188,7 @@ impl<F: MembershipFrontier> RelayGate<F> {
     pub fn new(relay_key: &SigningKey, frontier: F) -> Self {
         Self {
             relay_secret: relay_key.to_bytes(),
+            relay_id: hex_encode(&relay_key.verifying_key().to_bytes()),
             frontier,
             dedupe: DedupeSet::new(),
             max_hops: crate::chained_message::DEFAULT_MAX_HOPS,
@@ -203,11 +205,7 @@ impl<F: MembershipFrontier> RelayGate<F> {
 
     /// This relay's account ID: the hex of its public key.
     pub fn relay_id(&self) -> String {
-        hex_encode(
-            &SigningKey::from_bytes(&self.relay_secret)
-                .verifying_key()
-                .to_bytes(),
-        )
+        self.relay_id.clone()
     }
 
     /// How many distinct message IDs this gate has forwarded.
@@ -239,8 +237,7 @@ impl<F: MembershipFrontier> RelayGate<F> {
                 group: msg.envelope.group.clone(),
             });
         }
-        let relay_id = self.relay_id();
-        if let Some(refusal) = relay_refusal(&msg.hops, &relay_id, self.max_hops) {
+        if let Some(refusal) = relay_refusal(&msg.hops, &self.relay_id, self.max_hops) {
             return GateDecision::Refuse(refusal.into());
         }
         // Dedupe runs last among the refusals: only messages that
