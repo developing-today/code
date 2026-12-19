@@ -5,18 +5,18 @@ import {verifyRun} from './sdk.mjs'
 const enabledKey='records.enabled.v1', dataKey='records.personal.v1'
 const POOL_IDS=new Set(['pool','super-backroom-pool','backroom-pool','super-pool','pool-table','backroom-pool-table','super-pool-table','super-backroom-pool-table'])
 const POOL_IDS_FLAT=new Set([...POOL_IDS].map(id=>id.replace(/-/g,'')))
-const POOL_FAST_STRIP_RE=/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u200b-\u200f\u202a-\u202e\u2060-\u2069\u3164\ufeff\uffa0]+/g
-const POOL_STRIP_RE=/[\p{M}\p{Cc}\p{Cf}\u00ad\u061c\u115f\u1160\u3164\uffa0]+/gu
+const POOL_FAST_STRIP_RE=/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u200b-\u200f\u202a-\u202e\u2060-\u2069\u2800\u3164\ufeff\uffa0]+/g
+const POOL_STRIP_RE=/[\p{M}\p{Cc}\p{Cf}\u00ad\u061c\u115f\u1160\u2800\u3164\uffa0]+/gu
 const stripPoolChars=v=>v.replace(POOL_FAST_STRIP_RE,'').replace(POOL_STRIP_RE,'')
 const PROTO_KEYS=new Set(['__proto__','constructor','prototype'])
 const RESERVED_GAME_KEYS=new Set(['__proto__','constructor','prototype','tostring','valueof','hasownproperty'])
-const INVALID_NAME_RE=/[\p{Cc}\p{Cs}\p{Cf}\p{Bidi_Control}\p{Zl}\p{Zp}\u00ad\u061c\u3164\uffa0]/u
+const INVALID_NAME_RE=/[\p{Cc}\p{Cs}\p{Cf}\p{Bidi_Control}\p{Zl}\p{Zp}\u00ad\u034f\u061c\u115f\u1160\u2800\u3164\uffa0]/u
 const TRUST_VALUES=new Set(['audited','verified','self_reported','offline'])
 const PORTRAIT_LIMITS=[36,16,12,12,8,8,10,16]
 function normPoolToken(v) {
   if (typeof v!=='string') return ''
   let s=stripPoolChars(v)
-  for (let i=0;i<5 && s.includes('%');i++) {
+  for (let i=0;i<8 && s.includes('%');i++) {
     try {
       const d=decodeURIComponent(s)
       if (d===s) break

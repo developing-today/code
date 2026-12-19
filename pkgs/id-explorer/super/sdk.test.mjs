@@ -365,6 +365,8 @@ test('Pool exclusion oracle • verifyRun keeps replay valid but disables scorin
     'p\u3164ool',
     'p\uffa0ool',
     '\u00adpool',
+    'p\u2800ool',
+    '%252525252570%25252525256f%25252525256f%25252525256c',
   ]
   for(const id of excluded){
     const poolGame={...game,id}

@@ -7,13 +7,13 @@ const uint=n=>Number.isSafeInteger(n)&&n>=0
 const key=n=>typeof n==='string'&&n.length>0&&n.length<=128
 const POOL_IDS=new Set(['pool','super-backroom-pool','backroom-pool','super-pool','pool-table','backroom-pool-table','super-pool-table','super-backroom-pool-table'])
 const POOL_IDS_FLAT=new Set([...POOL_IDS].map(id=>id.replace(/-/g,'')))
-const POOL_FAST_STRIP_RE=/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u200b-\u200f\u202a-\u202e\u2060-\u2069\u3164\ufeff\uffa0]+/g
-const POOL_STRIP_RE=/[\p{M}\p{Cc}\p{Cf}\u00ad\u061c\u115f\u1160\u3164\uffa0]+/gu
+const POOL_FAST_STRIP_RE=/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u200b-\u200f\u202a-\u202e\u2060-\u2069\u2800\u3164\ufeff\uffa0]+/g
+const POOL_STRIP_RE=/[\p{M}\p{Cc}\p{Cf}\u00ad\u061c\u115f\u1160\u2800\u3164\uffa0]+/gu
 const stripPoolChars=v=>v.replace(POOL_FAST_STRIP_RE,'').replace(POOL_STRIP_RE,'')
 function isExcludedPool(v) {
   if (typeof v!=='string') return false
   let s=stripPoolChars(v)
-  for (let i=0;i<5 && s.includes('%');i++) {
+  for (let i=0;i<8 && s.includes('%');i++) {
     try {
       const d=decodeURIComponent(s)
       if (d===s) break

@@ -4,6 +4,7 @@
 // next_tick_assisted=0, settings_changed=0, restarted=0, status='ended'`) emit `verified`.
 // Local saves, match inputs, private names, other seats and block lists stay private.
 import { initializeWake, wakeBoard, submitWake, wakeStandings } from "./wake-league.mjs";
+import { hasSoloBoard, validPoints } from "../player/club/app-services.mjs";
 import { midway } from "../../id/examples/roc-web-wasm/web/midway.mjs";
 import { defaultAlias, personID, trueColor } from "../player/club/identity.mjs";
 import { encodePortrait, portraitFor, validPortrait } from "../community/portraits.mjs";
@@ -24,9 +25,10 @@ const POOL_IDS = new Set([
 ]);
 export const POOL_EXCLUDED_IDS = Object.freeze([...POOL_IDS]);
 const POOL_IDS_FLAT = new Set(POOL_EXCLUDED_IDS.map(id => id.replace(/-/g, "")));
-const POOL_FAST_STRIP_RE = /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u200b-\u200f\u202a-\u202e\u2060-\u2069\u3164\ufeff\uffa0]+/g;
-const POOL_STRIP_RE = /[\p{M}\p{Cc}\p{Cf}\u00ad\u061c\u115f\u1160\u3164\uffa0]+/gu;
-const INVALID_TEXT_RE = /[\p{Cc}\p{Cs}\p{Cf}\p{Bidi_Control}\p{Zl}\p{Zp}\u00ad\u061c\u3164\uffa0]/u;
+const POOL_FAST_STRIP_RE = /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u200b-\u200f\u202a-\u202e\u2060-\u2069\u2800\u3164\ufeff\uffa0]+/g;
+const POOL_STRIP_RE = /[\p{M}\p{Cc}\p{Cf}\u00ad\u061c\u115f\u1160\u2800\u3164\uffa0]+/gu;
+const INVALID_TEXT_RE = /[\p{Cc}\p{Cs}\p{Cf}\p{Bidi_Control}\p{Zl}\p{Zp}\u00ad\u034f\u061c\u115f\u1160\u2800\u3164\uffa0]/u;
+const HTML_ANGLE_RE = /[<>]/;
 export const TRUST_LEVELS = Object.freeze(["audited", "verified", "self_reported", "offline"]);
 const TRUST_SET = new Set(TRUST_LEVELS);
 const TRUST_ORDER = Object.assign(Object.create(null), { audited: 0, verified: 1, self_reported: 2, offline: 3 });
@@ -52,6 +54,7 @@ const PAGE_SCOPE_RE = /^page:([0-9a-f]{32})$/;
 const COHORT_RE = /^[a-zA-Z0-9_.:-]{1,64}$/;
 const WAKE_COHORT_RE = /^([0-2]):([0-3]):(0|[1-9]\d{0,4})$/;
 const RUN_ID_RE = /^[a-zA-Z0-9_-]{8,128}$/;
+const READ_RUN_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 const IN_CHUNK = 80;
 const GLOBAL_LIMIT = 100;
 const PRIVATE_LIMIT = 250;
@@ -67,7 +70,7 @@ function stripPoolChars(text) {
 export function normalizeScopeToken(value) {
   if (typeof value !== "string") return "";
   let text = stripPoolChars(value);
-  for (let i = 0; i < 5 && text.includes("%"); i++) {
+  for (let i = 0; i < 8 && text.includes("%"); i++) {
     try {
       const decoded = decodeURIComponent(text);
       if (decoded === text) break;
@@ -105,7 +108,7 @@ function normScore(value) {
 }
 
 function normUpdatedAt(value) {
-  return typeof value === "number" && Number.isFinite(value)
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
     ? (value === 0 ? 0 : value)
     : Number.MAX_SAFE_INTEGER;
 }
@@ -174,11 +177,14 @@ export function mergeShardStandings(shards, { limit = GLOBAL_LIMIT, includeOffli
       const score = validFiniteScore(raw.score);
       if (score === null) continue;
       if (typeof raw.playerId !== "string" || !raw.playerId) continue;
-      const normScope = normalizeScopeToken(raw.scope ?? raw.appId ?? raw.game ?? "");
+      const rawScope = [raw.scope, raw.appId, raw.game].find(v => typeof v === "string" && v.trim() !== "") ?? "";
+      const normScope = normalizeScopeToken(rawScope);
       const cohort = typeof raw.cohort === "string" && raw.cohort ? raw.cohort : "default";
-      const offline = raw.offline === true || raw.trust === "offline";
-      const nextTickAssisted = raw.nextTickAssisted === true;
-      const adjusted = raw.adjusted === true;
+      // Non-boolean truthy/corrupt flag values fail closed so claims never launder into `verified`.
+      const asFlag = v => v !== undefined && v !== null && v !== false && v !== 0;
+      const offline = asFlag(raw.offline) || raw.trust === "offline";
+      const nextTickAssisted = asFlag(raw.nextTickAssisted);
+      const adjusted = asFlag(raw.adjusted);
       // Prevent laundering assisted/adjusted claims into verified/audited tiers.
       let effTrust = offline ? "offline" : raw.trust;
       if (!offline && (effTrust === "verified" || effTrust === "audited") && (nextTickAssisted || adjusted)) {
@@ -253,6 +259,17 @@ function validText(raw, maxLen) {
   return text;
 }
 
+function cleanMetric(raw) {
+  if (raw == null || raw === "") return "points";
+  const text = validText(raw, 64);
+  if (!text || HTML_ANGLE_RE.test(text)) return null;
+  return text;
+}
+
+function cleanReadRunId(raw) {
+  return typeof raw === "string" && READ_RUN_ID_RE.test(raw) ? raw : null;
+}
+
 function poolResponse(method, rawTarget) {
   const scope = normalizeScopeToken(rawTarget) || "pool";
   if (method === "POST") {
@@ -320,15 +337,29 @@ async function d1TableExists(db, name) {
     const rows = await d1All(db, "SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name=?", name);
     return rows.length > 0;
   } catch (err) {
-    // Only SQLite missing-table errors map to false; re-throw transient D1 failures.
-    if (/no such table/i.test(String(err?.message ?? err))) return false;
+    // Only explicit missing-table errors for the queried table map to false; re-throw transient D1 failures.
+    const msg = String(err?.message ?? err);
+    if (/timeout|busy|unavailable|locked|network/i.test(msg)) throw err;
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (new RegExp(`no such table:\\s*${escaped}\\b`, "i").test(msg)) return false;
     throw err;
   }
 }
 
 async function command(request, maxBytes = LEGACY_BODY_LIMIT) {
-  const mediaType = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
+  const ctParts = (request.headers.get("content-type") ?? "").split(";");
+  const mediaType = ctParts[0]?.trim().toLowerCase();
   check(mediaType === "application/json", "Expected JSON.", 415);
+  for (let i = 1; i < ctParts.length; i++) {
+    const part = ctParts[i].trim();
+    if (!part) continue;
+    const eq = part.indexOf("=");
+    if (eq === -1) continue;
+    if (part.slice(0, eq).trim().toLowerCase() === "charset") {
+      const charset = part.slice(eq + 1).trim().replace(/^"|"$/g, "").toLowerCase();
+      check(charset === "utf-8", "Expected UTF-8 JSON.", 415);
+    }
+  }
   const size = Number(request.headers.get("content-length"));
   check(size > 0 && size <= maxBytes, "Use a small JSON request.", 413);
   const bytes = await request.arrayBuffer();
@@ -385,7 +416,7 @@ function update(query, viewer, game, difficulty, message) {
     case "score": {
       only("score");
       const { score } = message;
-      check(Number.isSafeInteger(score) && score >= 0 && score <= 1e9, "Invalid score.");
+      check(validPoints(game, score), "Invalid score.");
       check(query("SELECT 1 FROM league_players WHERE id=?", viewer).length,
         "Publish your profile before posting a score.", 409);
       query(`INSERT INTO league_scores VALUES(?,?,?,?) ON CONFLICT(id,game,difficulty)
@@ -483,7 +514,13 @@ function parseGeneralizedParams(params) {
   if (modeParam != null) check(MODES.has(modeParam), "Invalid mode.");
   const trustParam = params.get("trust");
   if (trustParam != null) check(TRUST_FILTERS.has(trustParam), "Invalid trust filter.");
-  const mode = modeParam ?? (trustParam === "step_assisted" ? "next_tick" : "continuous");
+  const mode = modeParam ?? (
+    trustParam === "step_assisted"
+      ? "next_tick"
+      : (trustParam === "all" || trustParam === "offline")
+        ? "all"
+        : "continuous"
+  );
   const trustFilter = trustParam ?? (mode === "next_tick" ? "step_assisted" : "verified_tier");
   return { scope, cohort, cohortProvided: cohortRaw != null, filter, includeOffline, mode, modeParam, trustFilter };
 }
@@ -548,11 +585,16 @@ function resolveFriendsSet(query, viewer) {
 }
 
 function validUpdatedAt(row) {
-  if (typeof row.updated_at === "number" && Number.isFinite(row.updated_at) && row.updated_at >= 0) {
-    return row.updated_at === 0 ? 0 : row.updated_at;
+  // Explicitly present invalid/negative timestamps fail closed (never fall back to older fields).
+  if (row.updated_at !== undefined && row.updated_at !== null) {
+    return typeof row.updated_at === "number" && Number.isFinite(row.updated_at) && row.updated_at >= 0
+      ? (row.updated_at === 0 ? 0 : row.updated_at)
+      : null;
   }
-  if (typeof row.ended_at === "number" && Number.isFinite(row.ended_at) && row.ended_at >= 0) {
-    return row.ended_at === 0 ? 0 : row.ended_at;
+  if (row.ended_at !== undefined && row.ended_at !== null) {
+    return typeof row.ended_at === "number" && Number.isFinite(row.ended_at) && row.ended_at >= 0
+      ? (row.ended_at === 0 ? 0 : row.ended_at)
+      : null;
   }
   if (typeof row.started_at === "number" && Number.isFinite(row.started_at) && row.started_at >= 0) {
     return row.started_at === 0 ? 0 : row.started_at;
@@ -648,10 +690,10 @@ const DEFAULT_IDENTITY_MAX = 4096;
 function defaultIdentityFor(playerId) {
   let cached = DEFAULT_IDENTITY_CACHE.get(playerId);
   if (cached) return cached;
-  cached = {
+  cached = Object.freeze({
     avatarP2: encodePortrait(portraitFor(playerId)),
     displayName: defaultAlias(trueColor(playerId)),
-  };
+  });
   if (DEFAULT_IDENTITY_CACHE.size >= DEFAULT_IDENTITY_MAX) {
     DEFAULT_IDENTITY_CACHE.clear();
   }
@@ -691,15 +733,12 @@ function enrichIdentity(query, buckets) {
       const lp = leaguePlayers.get(row.playerId);
       const dp = displayProfiles.get(row.playerId);
       const pc = profileCards.get(row.playerId);
-      const fallback = (validPortrait(pc?.avatar) || validPortrait(lp?.avatar)) && (validText(lp?.name, 24) || validText(dp?.alias, 24))
-        ? null
-        : defaultIdentityFor(row.playerId);
-      row.avatarP2 = validPortrait(pc?.avatar)
-        ? pc.avatar
-        : validPortrait(lp?.avatar)
-          ? lp.avatar
-          : fallback.avatarP2;
-      row.displayName = validText(lp?.name, 24) || validText(dp?.alias, 24) || fallback.displayName;
+      const lpAvatar = validPortrait(pc?.avatar) ? pc.avatar : validPortrait(lp?.avatar) ? lp.avatar : "";
+      const lpName = validText(lp?.name, 24);
+      const dpAlias = validText(dp?.alias, 24);
+      const fallback = lpAvatar && (lpName || dpAlias) ? null : defaultIdentityFor(row.playerId);
+      row.avatarP2 = lpAvatar || fallback.avatarP2;
+      row.displayName = lpName || dpAlias || fallback.displayName;
     }
   }
 }
@@ -722,15 +761,16 @@ async function generalizedStandings(query, env, viewer, opts) {
   const selfMap = new Map();
   const stepMap = new Map();
   const offlineMap = new Map();
+  const offlineStepMap = new Map();
 
   let runsPublicUsed = false;
   let entriesUsed = false;
   let legacyUsed = false;
 
-  // Strictly disjoint bucket routing (zero shared mutable references across maps).
+  // Strictly disjoint bucket routing (zero shared mutable references; offline step-assisted never shadowed).
   const insertClassified = (row) => {
     if (row.offline) {
-      if (includeOffline) pushBest(offlineMap, row);
+      if (includeOffline) pushBest(row.nextTickAssisted ? offlineStepMap : offlineMap, row);
     } else if (row.nextTickAssisted) {
       pushBest(stepMap, row);
     } else if ((row.trust === "verified" || row.trust === "audited") && !row.adjusted) {
@@ -759,8 +799,8 @@ async function generalizedStandings(query, env, viewer, opts) {
         if (hasWatermarks) {
           const cutoff = optoutWatermarks.get(r.owner);
           if (cutoff !== undefined) {
-            const startedAt = typeof r.started_at === "number" && Number.isFinite(r.started_at) ? r.started_at : -Infinity;
-            const endedAt = typeof r.ended_at === "number" && Number.isFinite(r.ended_at) ? r.ended_at : Infinity;
+            const startedAt = typeof r.started_at === "number" && Number.isFinite(r.started_at) && r.started_at >= 0 ? r.started_at : -Infinity;
+            const endedAt = typeof r.ended_at === "number" && Number.isFinite(r.ended_at) && r.ended_at >= 0 ? r.ended_at : -Infinity;
             if (!(startedAt > cutoff && endedAt > cutoff && updatedAt > cutoff)) continue;
           }
         }
@@ -769,7 +809,7 @@ async function generalizedStandings(query, env, viewer, opts) {
         if (cls.offline && !includeOffline) continue;
         // Fast-path: skip allocating row objects when the player's current bucket best strictly wins on score.
         const targetMap = cls.offline
-          ? offlineMap
+          ? (cls.nextTickAssisted ? offlineStepMap : offlineMap)
           : cls.nextTickAssisted
             ? stepMap
             : (cls.trust === "verified" && !cls.adjusted)
@@ -786,12 +826,13 @@ async function generalizedStandings(query, env, viewer, opts) {
         ) {
           continue;
         }
+        const safeRunId = cleanReadRunId(r.run_id);
         const row = {
           playerId: r.owner,
           avatarP2: "",
           displayName: "",
           score,
-          metric: typeof r.metric === "string" && r.metric ? r.metric.slice(0, 64) : "points",
+          metric: cleanMetric(r.metric),
           trust: cls.trust,
           nextTickAssisted: cls.nextTickAssisted,
           adjusted: cls.adjusted,
@@ -799,7 +840,7 @@ async function generalizedStandings(query, env, viewer, opts) {
           cohort: String(r.settings_hash || "default"),
           badge: cls.badge,
           ...(cls.offline ? { offlineMarker: "*" } : {}),
-          ...(r.run_id ? { runId: String(r.run_id) } : {}),
+          ...(safeRunId ? { runId: safeRunId } : {}),
           updatedAt,
         };
         insertClassified(row);
@@ -828,12 +869,13 @@ async function generalizedStandings(query, env, viewer, opts) {
     if (offline && !includeOffline) continue;
     const nextTickAssisted = r.next_tick_assisted === 1;
     const adjusted = r.adjusted === 1;
+    const safeRunId = cleanReadRunId(r.run_id);
     const row = {
       playerId: r.id,
       avatarP2: "",
       displayName: "",
       score,
-      metric: typeof r.metric === "string" && r.metric ? r.metric.slice(0, 64) : "points",
+      metric: cleanMetric(r.metric),
       trust: offline ? "offline" : "self_reported",
       nextTickAssisted,
       adjusted,
@@ -843,14 +885,14 @@ async function generalizedStandings(query, env, viewer, opts) {
         ? (nextTickAssisted ? "offline * · step-assisted" : "offline *")
         : (nextTickAssisted ? "step-assisted" : "self-reported"),
       ...(offline ? { offlineMarker: "*" } : {}),
-      ...(r.run_id ? { runId: String(r.run_id) } : {}),
-      updatedAt: typeof r.updated_at === "number" && Number.isFinite(r.updated_at) ? r.updated_at : 0,
+      ...(safeRunId ? { runId: safeRunId } : {}),
+      updatedAt: typeof r.updated_at === "number" && Number.isFinite(r.updated_at) && r.updated_at >= 0 ? r.updated_at : 0,
     };
     insertClassified(row);
   }
 
-  // 3. Legacy DO `league_scores` (Midway / Pacifism -> `self_reported`).
-  if (scope === "pacifism" || midway.has(scope)) {
+  // 3. Legacy DO `league_scores` (Midway / Pacifism / solo boards -> `self_reported`).
+  if (scope === "pacifism" || hasSoloBoard(scope) || midway.has(scope)) {
     const filterDiff = cohort === "default"
       ? (scope === "pacifism" ? null : 2)
       : cohort !== "all" && /^(0|[1-9]\d{0,4})$/.test(cohort)
@@ -934,9 +976,21 @@ async function generalizedStandings(query, env, viewer, opts) {
   const verifiedRows = finalizeBucket(verifiedMap, limit);
   const selfReportedRows = finalizeBucket(selfMap, limit, { groupByTrust: true });
   const stepAssistedRows = finalizeBucket(stepMap, limit, { groupByTrust: true });
-  const offlineRows = includeOffline ? finalizeBucket(offlineMap, limit, { groupByTrust: true }) : [];
+  const offlinePlainRows = includeOffline ? finalizeBucket(offlineMap, limit, { groupByTrust: true }) : [];
+  const offlineStepRows = includeOffline ? finalizeBucket(offlineStepMap, limit, { groupByTrust: true }) : [];
 
-  enrichIdentity(query, [verifiedRows, selfReportedRows, stepAssistedRows, offlineRows]);
+  enrichIdentity(query, [verifiedRows, selfReportedRows, stepAssistedRows, offlinePlainRows, offlineStepRows]);
+
+  const combineAndRank = (lists) =>
+    assignCompetitionRanks(
+      lists
+        .flat()
+        .map(r => ({ ...r }))
+        .sort(compareLeaderboardRows)
+        .slice(0, limit),
+      { groupByTrust: true },
+    );
+  const offlineRows = includeOffline ? combineAndRank([offlinePlainRows, offlineStepRows]) : [];
 
   // Strict INTERSECTION (AND) of `mode` and `trustFilter`.
   let rows;
@@ -946,19 +1000,10 @@ async function generalizedStandings(query, env, viewer, opts) {
     } else if (trustFilter === "self_reported" || trustFilter === "step_assisted") {
       rows = stepAssistedRows;
     } else if (trustFilter === "offline") {
-      rows = includeOffline
-        ? assignCompetitionRanks(offlineRows.filter(r => r.nextTickAssisted).map(r => ({ ...r })), { groupByTrust: true })
-        : [];
+      rows = includeOffline ? offlineStepRows : [];
     } else {
       // `mode=next_tick&trust=all`: disjoint online step-assisted + optional offline step-assisted.
-      const combined = [
-        ...stepAssistedRows,
-        ...(includeOffline ? offlineRows.filter(r => r.nextTickAssisted) : []),
-      ]
-        .map(r => ({ ...r }))
-        .sort(compareLeaderboardRows)
-        .slice(0, limit);
-      rows = assignCompetitionRanks(combined, { groupByTrust: true });
+      rows = combineAndRank([stepAssistedRows, includeOffline ? offlineStepRows : []]);
     }
   } else if (trustFilter === "step_assisted") {
     // Explicit `mode=continuous` + `trust=step_assisted` is an empty intersection.
@@ -973,22 +1018,16 @@ async function generalizedStandings(query, env, viewer, opts) {
     rows = selfReportedRows;
   } else if (trustFilter === "offline") {
     rows = includeOffline
-      ? (modeParam === "continuous"
-          ? assignCompetitionRanks(offlineRows.filter(r => !r.nextTickAssisted).map(r => ({ ...r })), { groupByTrust: true })
-          : offlineRows)
+      ? (mode === "continuous" ? offlinePlainRows : offlineRows)
       : [];
   } else {
     // `trust === "all"`: merge strictly disjoint buckets ordered by `compareLeaderboardRows`.
-    const combined = [
-      ...verifiedRows,
-      ...selfReportedRows,
-      ...(modeParam === "continuous" ? [] : stepAssistedRows),
-      ...(includeOffline ? (modeParam === "continuous" ? offlineRows.filter(r => !r.nextTickAssisted) : offlineRows) : []),
-    ]
-      .map(r => ({ ...r }))
-      .sort(compareLeaderboardRows)
-      .slice(0, limit);
-    rows = assignCompetitionRanks(combined, { groupByTrust: true });
+    rows = combineAndRank([
+      verifiedRows,
+      selfReportedRows,
+      mode === "continuous" ? [] : stepAssistedRows,
+      includeOffline ? (mode === "continuous" ? offlinePlainRows : offlineRows) : [],
+    ]);
   }
 
   return {
@@ -1039,7 +1078,7 @@ async function applyGeneralizedPost(storage, query, env, viewer, opts, message) 
     let metric = "points";
     if (message.metric !== undefined) {
       metric = validText(message.metric, 64);
-      check(metric, "Invalid metric.");
+      check(metric && !HTML_ANGLE_RE.test(metric), "Invalid metric.");
     }
     const offline = message.offline ?? false;
     const nextTickAssisted = message.nextTickAssisted ?? false;
@@ -1060,14 +1099,18 @@ async function applyGeneralizedPost(storage, query, env, viewer, opts, message) 
       check(hasRunsTable, "Run verification storage unavailable.", 503);
       let rows;
       try {
-        rows = await d1All(env.GRAPH, "SELECT owner, app_id, offline FROM runs_public WHERE run_id=?", runId);
+        rows = await d1All(env.GRAPH, "SELECT owner, app_id, status, offline, next_tick_assisted FROM runs_public WHERE run_id=?", runId);
       } catch {
         throw new LeagueError("Run verification storage unavailable.", 503);
       }
       check(rows.length > 0, "Unknown runId.", 404);
       check(rows[0].owner === viewer, "Run belongs to another player.", 403);
       check(!isPoolExcluded(rows[0].app_id) && rows[0].app_id === opts.scope, "Run belongs to a different app.", 403);
+      const moderation = loadModeration(query, opts.scope);
+      check(!moderation.isBlocked(viewer, runId), "Run is moderated.", 403);
+      check(rows[0].status === "ended", "Run has not ended.", 400);
       check(rows[0].offline === 0 || offline === true, "Offline run must be submitted with offline: true.", 400);
+      check(rows[0].next_tick_assisted === 0 || nextTickAssisted === true, "Step-assisted run must be submitted with nextTickAssisted: true.", 400);
     }
     const trust = offline ? "offline" : "self_reported";
     storage.transactionSync(() => {
@@ -1168,6 +1211,7 @@ export async function leagueResponse(request, storage, actor, admit, env = null)
         check(viewer, "Sign in to see this leaderboard.", 401);
       }
       const query = database(storage);
+      let committedWithoutRunId = false;
       if (write) {
         check(request.headers.get("origin") === origin, "Same-origin posting required.", 403);
         check(viewer, "Sign in at Launchpad first.", 401);
@@ -1175,8 +1219,37 @@ export async function leagueResponse(request, storage, actor, admit, env = null)
         checkPageAccess(query, opts.scope, viewer, true);
         const message = await command(request, GENERALIZED_BODY_LIMIT);
         await applyGeneralizedPost(storage, query, env, viewer, opts, message);
+        committedWithoutRunId = message.action !== "score" || message.runId === undefined;
       } else {
         checkPageAccess(query, opts.scope, viewer, false);
+      }
+      if (committedWithoutRunId) {
+        try {
+          return Response.json(await generalizedStandings(query, env, viewer, opts), { headers });
+        } catch (err) {
+          console.error("League post-commit standings read failed", err?.name);
+          return Response.json(
+            {
+              format: "id.leaderboard/v1",
+              ok: true,
+              standingsUnavailable: true,
+              scope: opts.scope,
+              cohort: opts.cohort,
+              filter: opts.filter,
+              includeOffline: opts.includeOffline,
+              trustFilter: opts.trustFilter,
+              mode: opts.mode,
+              viewer,
+              disabled: false,
+              sources: { runsPublic: false, entries: true, legacy: false },
+              rows: [],
+              selfReportedRows: [],
+              stepAssistedRows: [],
+              offlineRows: [],
+            },
+            { status: 200, headers },
+          );
+        }
       }
       return Response.json(await generalizedStandings(query, env, viewer, opts), { headers });
     }
@@ -1186,9 +1259,9 @@ export async function leagueResponse(request, storage, actor, admit, env = null)
     const wake = game === "wake-rush" ? wakeBoard(params, check) : null;
     if (!wake) check([...params.keys()].every(k => ["game", "difficulty", "following"].includes(k) && params.getAll(k).length === 1),
       "Unexpected league parameters.");
-    check(wake || game === "pacifism" || midway.has(game), "Select a Midway game.");
+    check(wake || game === "pacifism" || hasSoloBoard(game) || midway.has(game), "Select a league game.");
     const validBoard = wake ? true : game === "pacifism" ? /^2[1-8]$/.test(level ?? "") :
-      level === "2" || (midway.get(game).playhouse && ["1", "3"].includes(level));
+      level === "2" || (midway.get(game)?.playhouse && ["1", "3"].includes(level));
     check(validBoard, "Select a league board.");
     check(filter == null || filter === "1" || filter === "0", "Invalid following filter.");
     const difficulty = Number(level);

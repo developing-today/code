@@ -1032,3 +1032,211 @@ test("workerd oracle: Miniflare serves legacy + generalized id.leaderboard/v1 + 
   await read(mf.dispatchFetch(endpoint + "scope=shogi", send({ action: "score", score: 1 }, { origin: "https://evil.test" })), 403);
   await read(mf.dispatchFetch(endpoint + "scope=shogi", send({ action: "score", score: 1 })), 401);
 });
+
+test("R3 regression oracle: R2-H1 offlineStepMap, R2-M4 watermark ended_at/updated_at, R2-M1 post-commit D1, R2-M2 mode echo, R2-M3 mergeShard flags/scope/upd, R2-L1/L2 hygiene & upstream solo boards", async t => {
+  // R2-H1: plain offline row MUST NOT shadow offline+nextTickAssisted row for the same player (entries + runs_public).
+  const { ask, storage, d1 } = harness(t);
+  const alice = actor(1), bob = actor(2), carol = actor(3);
+  await ask(alice, profile("Alice"), "scope=shogi");
+  await ask(alice, { action: "score", score: 10, offline: true }, "scope=shogi");
+  await ask(alice, { action: "score", score: 9999, offline: true, nextTickAssisted: true }, "scope=shogi");
+  await ask(alice, { action: "score", score: 77, offline: false, nextTickAssisted: true }, "scope=shogi");
+  d1.insertRun({ run_id: "run_bob_off_plain", owner: bob.id, app_id: "shogi", settings_hash: "default", offline: 1, next_tick_assisted: 0, score: 5 });
+  d1.insertRun({ run_id: "run_bob_off_step", owner: bob.id, app_id: "shogi", settings_hash: "default", offline: 1, next_tick_assisted: 1, score: 8888 });
+  d1.insertRun({ run_id: "run_carol_off_step", owner: carol.id, app_id: "shogi", settings_hash: "default", offline: 1, next_tick_assisted: 1, score: 7777 });
+
+  const offAll = await ask(null, undefined, "scope=shogi&trust=offline&includeOffline=true");
+  checkOraRankTrust(offAll, { includeOffline: true });
+  assert.equal(offAll.mode, "all");
+  assert.deepEqual(offAll.offlineRows.map(r => [r.playerId, r.score, r.nextTickAssisted]), [
+    [alice.id, 10, false],
+    [bob.id, 5, false],
+    [alice.id, 9999, true],
+    [bob.id, 8888, true],
+    [carol.id, 7777, true],
+  ]);
+  assert.deepEqual(offAll.rows.map(r => [r.playerId, r.score, r.nextTickAssisted]), [
+    [alice.id, 10, false],
+    [bob.id, 5, false],
+    [alice.id, 9999, true],
+    [bob.id, 8888, true],
+    [carol.id, 7777, true],
+  ]);
+  const offCont = await ask(null, undefined, "scope=shogi&trust=offline&mode=continuous&includeOffline=true");
+  assert.equal(offCont.mode, "continuous");
+  assert.deepEqual(offCont.rows.map(r => [r.playerId, r.score, r.nextTickAssisted]), [
+    [alice.id, 10, false],
+    [bob.id, 5, false],
+  ]);
+  const offStep = await ask(null, undefined, "scope=shogi&trust=offline&mode=next_tick&includeOffline=true");
+  assert.equal(offStep.mode, "next_tick");
+  assert.deepEqual(offStep.rows.map(r => [r.playerId, r.score, r.nextTickAssisted, r.badge]), [
+    [alice.id, 9999, true, "offline * · step-assisted"],
+    [bob.id, 8888, true, "offline * · step-assisted"],
+    [carol.id, 7777, true, "offline * · step-assisted"],
+  ]);
+  const allStep = await ask(null, undefined, "scope=shogi&trust=all&mode=next_tick&includeOffline=true");
+  assert.equal(allStep.mode, "next_tick");
+  assert.deepEqual(allStep.rows.map(r => [r.playerId, r.score, r.offline, r.nextTickAssisted]), [
+    [alice.id, 77, false, true],
+    [alice.id, 9999, true, true],
+    [bob.id, 8888, true, true],
+    [carol.id, 7777, true, true],
+  ]);
+
+  // R2-M2: honest body.mode round-trips directly into mergeShardStandings without dropping step-assisted rows.
+  const allOmitted = await ask(null, undefined, "scope=shogi&trust=all&includeOffline=true");
+  assert.equal(allOmitted.mode, "all");
+  const roundTripped = mergeShardStandings([allOmitted.rows.map(r => ({ ...r, scope: "shogi" }))], {
+    includeOffline: true,
+    trust: allOmitted.trustFilter,
+    mode: allOmitted.mode,
+  });
+  assert.equal(roundTripped.length, allOmitted.rows.length);
+  assert.equal(roundTripped.some(r => r.nextTickAssisted && r.offline), true);
+  assert.equal((await ask(null, undefined, "scope=shogi&trust=step_assisted")).mode, "next_tick");
+  assert.equal((await ask(null, undefined, "scope=shogi")).mode, "continuous");
+
+  // R2-M4: watermark fails closed on ended_at === null and negative updated_at never falls back.
+  const wmUser = actor(11);
+  await ask(wmUser, profile("WmUser"), "scope=mancala");
+  await ask(wmUser, { action: "withdraw" }, "scope=mancala");
+  const cutoff = storage.sql.exec("SELECT withdrawn_at FROM league_optout_watermarks WHERE id=?", wmUser.id).toArray()[0].withdrawn_at;
+  await ask(wmUser, profile("WmRejoin"), "scope=chess");
+  const wmRows = [
+    { run_id: "r_wm_null_end", owner: wmUser.id, app_id: "mancala", settings_hash: "default", started_at: cutoff + 100, ended_at: null, status: "ended", score: 900, metric: "points", trust: "verified", replayed: 1, offline: 0, next_tick_assisted: 0, settings_changed: 0, restarted: 0, updated_at: cutoff + 200 },
+    { run_id: "r_wm_both_null", owner: wmUser.id, app_id: "mancala", settings_hash: "default", started_at: cutoff + 100, ended_at: null, status: "ended", score: 850, metric: "points", trust: "verified", replayed: 1, offline: 0, next_tick_assisted: 0, settings_changed: 0, restarted: 0, updated_at: null },
+    { run_id: "r_wm_neg_upd", owner: wmUser.id, app_id: "mancala", settings_hash: "default", started_at: cutoff + 100, ended_at: cutoff + 200, status: "ended", score: 800, metric: "points", trust: "verified", replayed: 1, offline: 0, next_tick_assisted: 0, settings_changed: 0, restarted: 0, updated_at: -1 },
+    { run_id: "r_wm_post_ok", owner: wmUser.id, app_id: "mancala", settings_hash: "default", started_at: cutoff + 100, ended_at: cutoff + 200, status: "ended", score: 50, metric: "points", trust: "verified", replayed: 1, offline: 0, next_tick_assisted: 0, settings_changed: 0, restarted: 0, updated_at: cutoff + 200 },
+  ];
+  const wmEnv = {
+    GRAPH: {
+      prepare: sql => ({
+        bind() { return { async all() { return { results: sql.includes("sqlite_master") ? [{ ok: 1 }] : wmRows }; } }; },
+        async all() { return { results: sql.includes("sqlite_master") ? [{ ok: 1 }] : wmRows }; },
+      }),
+    },
+  };
+  const wmRes = await read(leagueResponse(new Request(endpoint + "scope=mancala"), storage, null, () => true, wmEnv), 200);
+  assert.deepEqual(wmRes.rows.map(r => r.runId), ["r_wm_post_ok"]);
+
+  // R2-M1: POST without runId returns HTTP 200 standingsUnavailable:true when D1 fails after SQLite commit.
+  const sPost = catalogDb();
+  t.after(() => sPost.close());
+  const badEnv = {
+    GRAPH: {
+      prepare: () => ({
+        bind() { return this; },
+        async all() { throw new Error("D1_TIMEOUT"); },
+      }),
+    },
+  };
+  const profDegraded = await read(leagueResponse(new Request(endpoint + "scope=shogi", send(profile("Resilient"))), sPost, alice, () => true, badEnv), 200);
+  assert.equal(profDegraded.ok, true);
+  assert.equal(profDegraded.standingsUnavailable, true);
+  assert.equal(profDegraded.sources.entries, true);
+  const scoreDegraded = await read(leagueResponse(new Request(endpoint + "scope=shogi", send({ action: "score", score: 555, cohort: "timeout-ok" })), sPost, alice, () => true, badEnv), 200);
+  assert.equal(scoreDegraded.ok, true);
+  assert.equal(scoreDegraded.standingsUnavailable, true);
+  assert.equal(sPost.sql.exec("SELECT score FROM league_entries WHERE id=? AND cohort=?", alice.id, "timeout-ok").toArray()[0].score, 555);
+  // POST WITH runId STILL fails closed with 503 and 0 extra persisted rows.
+  await read(leagueResponse(new Request(endpoint + "scope=shogi", send({ action: "score", score: 666, cohort: "runid-fail", runId: "run_should_fail_503" })), sPost, alice, () => true, badEnv), 503);
+  assert.equal(sPost.sql.exec("SELECT count(*) AS n FROM league_entries WHERE cohort=?", "runid-fail").toArray()[0].n, 0);
+
+  // R2-M3: mergeShardStandings fail-closed non-boolean flags, empty scope fallback, negative updatedAt clamp.
+  const numMerged = mergeShardStandings([[{
+    playerId: alice.id, scope: "", appId: "shogi", score: 999, trust: "verified",
+    offline: 1, nextTickAssisted: "1", adjusted: {}, updatedAt: -5,
+  }, {
+    playerId: bob.id, scope: "shogi", score: 100, trust: "verified", updatedAt: 0,
+  }, {
+    playerId: carol.id, scope: "shogi", score: 100, trust: "verified", updatedAt: -5,
+  }]], { trust: "verified", includeOffline: false });
+  assert.deepEqual(numMerged.map(r => [r.playerId, r.scope, r.updatedAt]), [
+    [bob.id, "shogi", 0],
+    [carol.id, "shogi", Number.MAX_SAFE_INTEGER],
+  ]);
+  const numAll = mergeShardStandings([[{
+    playerId: alice.id, scope: "", appId: "shogi", score: 999, trust: "verified",
+    offline: 1, nextTickAssisted: "1", adjusted: {},
+  }]], { trust: "all", includeOffline: true });
+  assert.deepEqual(numAll.map(r => [r.scope, r.trust, r.offline, r.nextTickAssisted, r.adjusted]), [
+    ["shogi", "offline", true, true, true],
+  ]);
+
+  // R2-L1: Hangul fillers, CGJ, Braille blank rejected; read-side metric & run_id sanitized; POST metric HTML rejected.
+  for (const badName of ["a\u115fb", "\u115f", "\u1160", "a\u034fb", "\u2800"]) {
+    await ask(alice, profile(badName), "scope=shogi", 400);
+  }
+  await ask(alice, { action: "score", score: 10, metric: "<script>alert(1)</script>" }, "scope=shogi", 400);
+  const corruptReadRows = [
+    { run_id: "<script>\u202e</script>", owner: alice.id, app_id: "checkers", settings_hash: "default", started_at: 1, ended_at: 2, status: "ended", score: 42, metric: "<img src=x onerror=1>\u202e\u0000", trust: "verified", replayed: 1, offline: 0, next_tick_assisted: 0, settings_changed: 0, restarted: 0, updated_at: 10 },
+    { run_id: "ok_run_1", owner: bob.id, app_id: "checkers", settings_hash: "default", started_at: 1, ended_at: 2, status: "ended", score: 40, metric: "points", trust: "verified", replayed: 1, offline: 0, next_tick_assisted: 0, settings_changed: 0, restarted: 0, updated_at: 10 },
+  ];
+  const corruptEnv = {
+    GRAPH: {
+      prepare: sql => ({
+        bind() { return { async all() { return { results: sql.includes("sqlite_master") ? [{ ok: 1 }] : corruptReadRows }; } }; },
+        async all() { return { results: sql.includes("sqlite_master") ? [{ ok: 1 }] : corruptReadRows }; },
+      }),
+    },
+  };
+  const corruptRes = await read(leagueResponse(new Request(endpoint + "scope=checkers"), storage, null, () => true, corruptEnv), 200);
+  assert.equal(corruptRes.rows[0].metric, null);
+  assert.equal("runId" in corruptRes.rows[0], false);
+  assert.equal(corruptRes.rows[1].metric, "points");
+  assert.equal(corruptRes.rows[1].runId, "ok_run_1");
+
+  // R2-L2: tighter d1TableExists, POST charset validation, runId status/next_tick_assisted/moderation checks.
+  const makeErrEnv = msg => ({
+    GRAPH: {
+      prepare: () => ({
+        bind() { return this; },
+        async all() { throw new Error(msg); },
+      }),
+    },
+  });
+  await read(leagueResponse(new Request(endpoint + "scope=reversi"), storage, null, () => true, makeErrEnv("D1_TIMEOUT: no such table: runs_public")), 503);
+  await read(leagueResponse(new Request(endpoint + "scope=reversi"), storage, null, () => true, makeErrEnv("no such table: other_tbl")), 503);
+  const missingTbl = await read(leagueResponse(new Request(endpoint + "scope=reversi"), storage, null, () => true, makeErrEnv("D1_ERROR: no such table: runs_public: SQLITE_ERROR")), 200);
+  assert.equal(missingTbl.sources.runsPublic, false);
+  await ask(alice, { action: "score", score: 10 }, "scope=reversi", 415, { headers: { "content-type": "application/json; charset=iso-8859-1" } });
+  await ask(alice, { action: "score", score: 10 }, "scope=reversi", 200, { headers: { "content-type": 'application/json; charset="UTF-8"' } });
+  d1.insertRun({ run_id: "run_active_001", owner: alice.id, app_id: "reversi", settings_hash: "default", status: "active", score: 50 });
+  d1.insertRun({ run_id: "run_step_001", owner: alice.id, app_id: "reversi", settings_hash: "default", status: "ended", next_tick_assisted: 1, score: 50 });
+  d1.insertRun({ run_id: "run_mod_001", owner: alice.id, app_id: "reversi", settings_hash: "default", status: "ended", score: 50 });
+  storage.sql.exec("INSERT INTO league_moderation VALUES(?,?,?,?,?)", "run_mod_001", "run", "reversi", "cheating", 1);
+  await ask(alice, { action: "score", score: 50, runId: "run_active_001" }, "scope=reversi", 400);
+  await ask(alice, { action: "score", score: 50, runId: "run_step_001", nextTickAssisted: false }, "scope=reversi", 400);
+  await ask(alice, { action: "score", score: 50, runId: "run_step_001", nextTickAssisted: true }, "scope=reversi", 200);
+  await ask(alice, { action: "score", score: 50, runId: "run_mod_001" }, "scope=reversi", 403);
+
+  // R2-C2-02 / R2-C2-03: 6x percent-encoded pool & Braille blank excluded across normalizeScopeToken / isPoolExcluded.
+  let enc6 = "pool";
+  for (let i = 0; i < 6; i++) enc6 = encodeURIComponent(enc6);
+  assert.equal(isPoolExcluded(enc6), true);
+  assert.equal(isPoolExcluded("p\u2800ool"), true);
+  assert.equal(mergeShardStandings([[{ playerId: alice.id, scope: enc6, score: 99, trust: "verified" }]]).length, 0);
+
+  // Upstream merge check: hasSoloBoard / validPoints preserved & unified with generalized moderation + Pool exclusion.
+  const sSolo = catalogDb();
+  t.after(() => sSolo.close());
+  const soloAsk = (who, body, q, status = 200) =>
+    read(leagueResponse(new Request(endpoint + q, body ? send(body) : undefined), sSolo, who, () => true, null), status);
+  await soloAsk(alice, profile("SoloA"), "game=bricks&difficulty=2");
+  await soloAsk(bob, profile("SoloB"), "game=bricks&difficulty=2");
+  await soloAsk(alice, { action: "score", score: 99 }, "game=bricks&difficulty=2", 400);
+  await soloAsk(alice, { action: "score", score: 400 }, "game=bricks&difficulty=2", 200);
+  await soloAsk(bob, { action: "score", score: 300 }, "game=bricks&difficulty=2", 200);
+  const soloGen = await soloAsk(null, undefined, "scope=bricks&trust=self_reported");
+  assert.deepEqual(soloGen.rows.map(r => [r.playerId, r.score, r.cohort]), [
+    [alice.id, 400, "2"],
+    [bob.id, 300, "2"],
+  ]);
+  sSolo.sql.exec("INSERT INTO league_moderation VALUES(?,?,?,?,?)", alice.id, "player", "bricks", "abuse", 1);
+  const soloMod = await soloAsk(null, undefined, "game=bricks&difficulty=2");
+  assert.deepEqual(soloMod.rows.map(r => [r.id, r.rank]), [[bob.id, 1]]);
+  const soloGenMod = await soloAsk(null, undefined, "scope=bricks&trust=self_reported");
+  assert.deepEqual(soloGenMod.rows.map(r => r.playerId), [bob.id]);
+});
+
