@@ -31,9 +31,14 @@ function loadServiceWorker({ online = true, precached = new Map() } = {}) {
         },
       };
     },
-    async match(req) {
+    async match(req, opts) {
       const raw = typeof req === "string" ? req : req.url;
       const url = new URL(raw, "https://launchpad.test").href;
+      if (opts?.cacheName !== undefined) {
+        const m = stores.get(opts.cacheName);
+        if (!m) return undefined;
+        return m.get(url) ?? m.get(raw) ?? undefined;
+      }
       for (const m of stores.values()) {
         if (m.has(url)) return m.get(url);
         if (m.has(raw)) return m.get(raw);
@@ -140,6 +145,40 @@ test("store/sw.js activate deletes only older owned caches", async () => {
   assert.equal(stores.has("id-launchpad-shell-v2"), true);
   assert.equal(stores.has("id-launchpad-assets-v1"), true);
   assert.equal(stores.has("other-app-cache-v1"), true);
+});
+
+test("oracle (#27706, #27740): store/sw.js offline navigation ignores decoy entries in Super, Midway, and asset caches", async () => {
+  const { listeners, stores } = loadServiceWorker({ online: false });
+  const decoys = [
+    ["id-super-shell-15", "https://launchpad.test/try/store/decoy", "super-decoy"],
+    ["id-player-midway-v1", "https://launchpad.test/try/store/", "midway-decoy"],
+    ["id-launchpad-assets-v1", "https://launchpad.test/try/", "asset-decoy"],
+    ["id-super-shell-15", "https://launchpad.test/try/graph/", "super-graph-decoy"],
+  ];
+  for (const [cacheName, url, body] of decoys) {
+    if (!stores.has(cacheName)) stores.set(cacheName, new Map());
+    stores.get(cacheName).set(url, new Response(body, { status: 200 }));
+  }
+
+  for (const path of ["/try/store/decoy", "/try/graph/missing"]) {
+    let resp;
+    listeners.get("fetch")({
+      request: { method: "GET", url: "https://launchpad.test" + path, mode: "navigate", headers: new Headers() },
+      respondWith: (p) => { resp = p; },
+      waitUntil: () => {},
+    });
+    assert.equal((await resp).type, "error", `Expected Response.error() rather than decoy for ${path}`);
+  }
+
+  // Real shell cache fallback still works when present.
+  stores.get("id-launchpad-shell-v2").set("https://launchpad.test/try/store/", new Response("real-shell", { status: 200 }));
+  let okResp;
+  listeners.get("fetch")({
+    request: { method: "GET", url: "https://launchpad.test/try/store/decoy", mode: "navigate", headers: new Headers() },
+    respondWith: (p) => { okResp = p; },
+    waitUntil: () => {},
+  });
+  assert.equal(await (await okResp).text(), "real-shell");
 });
 
 test("community social offline DM outbox flushes on ready, drops 4xx, and keeps transient errors", async () => {

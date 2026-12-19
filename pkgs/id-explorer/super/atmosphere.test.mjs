@@ -45,9 +45,10 @@ test('barrier oracle • lofted shots clear a low rail, floor shots rebound, lat
 })
 
 test('drag oracle • all directions settle within six seconds, never gain horizontal speed or hit invisible boundaries',()=>{
+  const open={...kick,x:pitches[0].x,y:pitches[0].y}
   for(let i=0;i<64;i++) {
     const angle=i*Math.PI/32
-    const {frames}=trajectory({...kick,vx:620*Math.cos(angle),vy:620*Math.sin(angle),vz:i%2?325:54},[])
+    const {frames}=trajectory({...open,vx:620*Math.cos(angle),vy:620*Math.sin(angle),vz:i%2?325:54},[])
     assert.ok(frames.length<=721)
     let speed=621
     for(const b of frames) {
@@ -56,7 +57,7 @@ test('drag oracle • all directions settle within six seconds, never gain horiz
     }
     const end=frames.at(-1)
     assert.equal(speed,0)
-    assert.ok(Math.hypot(end.x,end.y)>400)
+    assert.ok(Math.hypot(end.x-open.x,end.y-open.y)>400)
   }
 })
 
@@ -424,3 +425,71 @@ test('ballSignature & weather oracle • exposes rounded live ball coords and mo
   assert.ok(Number.isFinite(w.light)&&Number.isFinite(w.sun))
 })
 
+test('audio cues & live setSkin oracle • click/key exist in defaultCues and setSkin swaps cues without recreating AudioContext',t=>{
+  const played=[]
+  let ctxCount=0
+  class FakeAudioContext{
+    constructor(){ctxCount++;this.currentTime=0;this.state='running';this.destination={}}
+    createGain(){return {gain:{value:1,setValueAtTime(){},exponentialRampToValueAtTime(){},setTargetAtTime(){}},connect(){}}}
+    createOscillator(){
+      const osc={type:'triangle',frequency:{setValueAtTime(hz){played.push(hz)},exponentialRampToValueAtTime(){}},connect(){},start(){},stop(){}}
+      return osc
+    }
+    resume(){return Promise.resolve()}
+  }
+  const listeners=new Map()
+  const prevWin=globalThis.window,prevCtx=globalThis.AudioContext
+  globalThis.AudioContext=FakeAudioContext
+  globalThis.window={addEventListener:(k,fn)=>listeners.set(k,fn),removeEventListener:k=>listeners.delete(k)}
+  t.after(()=>{
+    if(prevWin===undefined)delete globalThis.window;else globalThis.window=prevWin
+    if(prevCtx===undefined)delete globalThis.AudioContext;else globalThis.AudioContext=prevCtx
+  })
+  const env=atmosphere({player:{x:0,y:300},objects:[],read:(_k,d)=>d,local:(_k,d)=>d,save(){},skin:{cues:{}}})
+  listeners.get('pointerdown')()
+  assert.equal(ctxCount,1)
+  env.sound('click')
+  const clickHz=played.splice(0)
+  env.sound('key')
+  const keyHz=played.splice(0)
+  assert.ok(clickHz.length>=1&&clickHz.every(f=>f>=20&&f<=12000),'click cue frequencies must be in [20,12000] Hz')
+  assert.ok(keyHz.length>=1&&keyHz.every(f=>f>=20&&f<=12000),'key cue frequencies must be in [20,12000] Hz')
+  assert.notDeepEqual(clickHz,[392],'click must not fall back to generic [392]')
+  assert.notDeepEqual(keyHz,[392],'key must not fall back to generic [392]')
+  assert.notDeepEqual(clickHz,keyHz,'click and key cues should be distinct')
+  env.setSkin({cues:{click:[784,1046]}})
+  env.sound('click')
+  assert.deepEqual(played,[784,1046],'setSkin must update cues live')
+  assert.equal(ctxCount,1,'setSkin must preserve AudioContext')
+  env.setSkin({cues:{}})
+  played.length=0
+  env.sound('click')
+  assert.deepEqual(played,clickHz,'switching back to empty cues must restore default click cue')
+  env.dispose()
+})
+
+test('Warehouse ball western boundary oracle (#27723) • kicking west north of y=220 clamps at x >= -544 and rebounds east',()=>{
+  const path=trajectory({x:-520,y:120,z:0,vx:-620,vy:0,vz:54},[])
+  assert.ok(path.frames.length>1)
+  assert.ok(path.frames.every(f=>f.y>=220||f.x>=-544),'every Warehouse frame must satisfy x >= -544')
+  assert.ok(path.frames.some(f=>f.x===-544&&f.vx>0),'ball hitting western Warehouse bound must rebound east')
+  // Legal lobbed Arcade kick flying north over the Arcade wall clears y < 220 smoothly without teleporting east (R1).
+  const objects=floor({catalog:[],read:(_k,d)=>d}).objects
+  const lob=trajectory({x:-780,y:320,z:59,vx:0,vy:-480,vz:325},objects)
+  assert.ok(lob.frames.some(f=>f.y<220),'expected legal Arcade lob to clear y < 220')
+  for(let i=1;i<lob.frames.length;i++){
+    const prev=lob.frames[i-1],cur=lob.frames[i]
+    assert.ok(Math.abs(cur.x-prev.x)<20,`unexpected x jump at frame ${i}: ${prev.x} -> ${cur.x}`)
+  }
+  assert.ok(lob.frames.filter(f=>f.y<220).every(f=>f.x<-700),'airborne Arcade lob must stay on Arcade x lane')
+  // Diagonal NW exit from inside Warehouse still clamps at x >= -544 north of y=220 and rebounds east.
+  const diag=trajectory({x:-520,y:225,z:0,vx:-300,vy:-100,vz:0},[])
+  assert.ok(diag.frames.some(f=>f.y<220),'expected diagonal NW kick to enter y < 220')
+  assert.ok(diag.frames.every(f=>f.y>=220||f.x>=-544),'diagonal NW exit from Warehouse must clamp x >= -544')
+  assert.ok(diag.frames.some(f=>f.x===-544&&f.vx>0),'diagonal NW exit must rebound east at x=-544')
+  // Open doorway lobby at x=0, y=120 remains playable without distortion.
+  const open=trajectory({x:0,y:120,z:0,vx:0,vy:-200,vz:0},[])
+  assert.equal(open.frames[0].x,0)
+  assert.equal(open.frames[0].y,120)
+  assert.ok(open.frames.at(-1).y<120)
+})
