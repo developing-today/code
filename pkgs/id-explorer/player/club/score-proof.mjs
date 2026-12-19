@@ -33,7 +33,7 @@ function publicInput(id, text) {
     text===JSON.stringify({cap:"steer",dx,dy});
 }
 
-function publicFrame(header, frame, index, frames) {
+function publicFrame(header, frame, index, length) {
   if (!only(frame,["seq","kind","mode","dtMs","nowMs","seat","offline","payload","stateHash"]) ||
       frame.seq!==index+1 || !uint(frame.dtMs) || !uint(frame.nowMs) ||
       ![0,1].includes(frame.seat) || typeof frame.offline!=="boolean" ||
@@ -51,7 +51,7 @@ function publicFrame(header, frame, index, frames) {
       only(p.bootstrap[0],["seat","text"]) && p.bootstrap[0].seat===1 &&
       p.bootstrap[0].text===JSON.stringify({action:"pacifism.start",walls,curve});
   }
-  if (index===frames.length-1) return frame.kind==="end" && only(p,["reason"]) &&
+  if (index===length-1) return frame.kind==="end" && only(p,["reason"]) &&
     ["finished","game_over"].includes(p.reason);
   switch (frame.kind) {
     case "input":
@@ -68,9 +68,9 @@ function publicFrame(header, frame, index, frames) {
   }
 }
 
-export function publicScoreRun(bundle) {
+function allowedHeader(h) {
   try {
-    const {header:h,frames}=bundle, {consent,participants}=h;
+    const {consent,participants}=h;
     return Boolean(only(h,["format","runId","appId","appVersion","buildSha256","modeRoot","seed",
       "settings","settingsHash","startedAt","participants","offline","consent"]) &&
       h.format==="id.run/v1" && typeof h.runId==="string" && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(h.runId) &&
@@ -80,11 +80,39 @@ export function publicScoreRun(bundle) {
       only(consent,["privateArchive","publicGraph","replicate"]) && consent.publicGraph===true &&
       typeof consent.privateArchive==="boolean" && [undefined,false,true].includes(consent.replicate) &&
       Array.isArray(participants) && participants.length===1 && only(participants[0],["seat","playerId"]) &&
-      participants[0].seat===1 && participants[0].playerId==="local" &&
-      Array.isArray(frames) && frames.length>=3 && frames.every((f,i)=>publicFrame(h,f,i,frames)));
+      participants[0].seat===1 && participants[0].playerId==="local");
   } catch {
     return false;
   }
+}
+
+export function publicScoreRun(bundle) {
+  try {
+    const {header,frames}=bundle;
+    return allowedHeader(header) && Array.isArray(frames) && frames.length>=3 &&
+      frames.every((f,i)=>publicFrame(header,f,i,frames.length));
+  } catch {
+    return false;
+  }
+}
+
+export function publicLiveHeader(id,h,viewer) {
+  if (h?.appId!==id || h?.offline!==false || !viewer || h.participants?.length!==1 ||
+      !["local",viewer].includes(h.participants[0]?.playerId)) throw Error("Live witnessing unavailable.");
+  const header={...h,runId:crypto.randomUUID(),participants:[{seat:1,playerId:"local"}],
+    consent:{privateArchive:true,publicGraph:true}};
+  if (!allowedHeader(header)) throw Error("Unsupported live settings.");
+  return header;
+}
+
+export function publicLiveFrame(header,raw,index) {
+  const frame=structuredClone(raw);
+  if (index===0) delete frame.payload.restartedFromRunId;
+  const end=frame.kind==="end";
+  if (end) delete frame.payload.app_result;
+  if (!publicFrame(header,frame,index,end?index+1:Infinity) || (index===0 || end) && !hash(frame.stateHash))
+    throw Error("Unsupported input. Live sharing stopped.");
+  return frame;
 }
 
 // Use the host's id.run/v1 serializer for both identity and signing. Keys

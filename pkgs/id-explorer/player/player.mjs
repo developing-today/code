@@ -183,7 +183,7 @@ async function persistLocalRun(finalized = false) {
 function flushRunToServer({ keepalive = false } = {}) {
   if (!runSync || !runSession || pair?.live || !isRunHosted()) return Promise.resolve();
   const consent = activeRunConsent();
-  if (!consent.privateArchive && !consent.publicGraph) return Promise.resolve();
+  if (!consent.privateArchive) return Promise.resolve();
   runSyncPromise = runSyncPromise.then(async () => {
     if (!runSession) return;
     const bundle = runSession.exportBundle();
@@ -267,7 +267,7 @@ function archiveDetachedSession(prevSession, reason) {
   }
   if (runSync && isRunHosted() && bundle.frames.length) {
     const consent = activeRunConsent();
-    if (consent.privateArchive || consent.publicGraph) {
+    if (consent.privateArchive) {
       runSyncPromise = runSyncPromise.then(async () => {
         let started = prevStarted;
         if (!started) {
@@ -517,6 +517,13 @@ keyPad.addEventListener("touchstart", event => {
   if (event.cancelable && event.target.closest("button[data-held]")) event.preventDefault();
 }, {passive:false});
 
+// Window Tax advertises V only while its accepted input path is empty.
+// Use the guest hint so rejected moves and restored games agree with keyboard input.
+function syncWindowTaxLevel(view) {
+  const level = keyPad.querySelector('[data-key="v"]');
+  if (level) level.disabled = !view.includes("V level before play");
+}
+
 function controls(kind) {
   // Loading a checkpoint rebuilds the buttons. Dispose old keyboard
   // listeners and pointer owners before mounting the replacement deck.
@@ -540,6 +547,7 @@ function controls(kind) {
     };
     return b;
   }));
+  if (id==="window-tax") syncWindowTaxLevel(app.view());
   if (id==="obsidian" || notebook) $("line").hidden=true;
   if (id==="pacifism") {
     for (const [key, title] of [["c","Pilot"],["v","Palette"]]) {
@@ -1169,6 +1177,7 @@ function paint(preserve = false, steering = false) {
     preserveFormState:preserve,
   });
   surface.dataset.kind = kind;
+  if (id==="window-tax") syncWindowTaxLevel(view);
   if (scorebook && !pair?.live) scorebook.sync(app.records());
   if (id === "basalt-borough") {
     const state = app.records();
@@ -2195,6 +2204,12 @@ async function start() {
           active:()=>!locked && !pair?.live && !replayActive,
         }),
         eligible:()=>eligibleRun(runSession,restoredSessions.has(runSession)),
+        restartForWitness:async()=>{
+          if (locked || restoring || pair?.live || replayActive || trail?.recording || $("restart").disabled) return;
+          const previous=runSession;
+          await $("restart").onclick();
+          if (previous!==runSession && !locked && !restoring && !pair?.live && !replayActive) return runSession;
+        },
         exportRun:()=>runSession?.exportBundle(),
         listStoredRuns:async ()=>runStore?.listRuns({appId:id}) ?? [],
         ...(!game ? {storage:()=>globalThis.idSaveStorage ?? manualStorage()} : {}),

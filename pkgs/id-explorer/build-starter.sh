@@ -59,7 +59,9 @@ sed 's|fetch("./auth"|fetch("/try/store/auth"|; s/Sign in to publish/Sign in to 
 wall=../id/examples/tutorials/notes-wall/web
 bash "$wall/build.sh"
 cp "$wall/notes-wall-web.wasm" "$web/web/apps/"
-mkdir -p "$dest/player/apps"
+mkdir -p "$dest/player/apps" "$dest/player/replays"
+cp player/replays/{index.html,library.css,evidence.mjs,library.mjs} "$dest/player/replays/"
+cp src/replay-library.mjs "$dest/player/"
 node_modules/.bin/esbuild graph/remote.mjs --bundle --format=esm --outfile="$dest/player/replay-graph.mjs"
 cp player/{index.html,player.mjs,loomdeep.mjs,forms.mjs,commands.mjs,borough.mjs,tiles.mjs,player.css} "$dest/player/"
 mkdir -p "$dest/player/club"
