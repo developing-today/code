@@ -220,7 +220,6 @@ jobs:
     concurrency:
       group: id-launchpad-public-publisher
       cancel-in-progress: false
-      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:

@@ -199,7 +199,7 @@ test('#27748 overshoot oracle • varying dt sequences clamp fall to zero and re
     const nearby={...chair,x:p.x+44,y:p.y}
     c.sit(nearby)
     assert.equal(c.seat(),nearby)
-    assert.deepEqual(p.seat,{x:nearby.x,y:nearby.y})
+    assert.deepEqual(p.seat,{x:nearby.x,y:nearby.y,facing:nearby.facing})
     c.stand()
     c.jump(false)
     c.step(1/60,idle,[rail])

@@ -113,7 +113,8 @@ test('a cabinet identifies the game and keeps the guest on this origin',()=>{
 import {sample} from './history.mjs'
 test('journal keeps exact settings and the selected seat without unrelated text',()=>{
   const point={x:-1050,y:3020}
-  const core={tapWalk:true,leftHanded:true,showPad:'off',runMode:'edge',cameraZoom:.8,controlSize:'large',fullScreen:true}
+  const core={tapWalk:true,dragWalk:true,leftHanded:true,showPad:'off',runMode:'edge',cameraZoom:.8,controlSize:'large',fullScreen:true,
+    gamepadDeadzone:.2,gamepadSensitivity:1,gamepadAction:0,gamepadJump:1,gamepadRun:5}
   const data={...defaults,...core}
   const write=(type,payload)=>sample(type,payload,point,3,5,true)
   assert.deepEqual(write('settings',{...data,extra:'private'}),{...point,...core,seq:3,at:5,type:'settings',offline:false})

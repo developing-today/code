@@ -1242,3 +1242,68 @@ test('Wave 2 world hardening oracle (#27962) • openRegistration isActiveGuest,
   await playOneRound(ws1,2,4,5)
 })
 
+test('Wave 2A oracle (#28270) • breakroom shutter, dual chess + history trim, sprint speed (<=390), and directional chat channels',async t=>{
+  // 1. breakroom boolean fixture accepted; malformed breakroom rejected
+  assert.equal(allowedEdit('breakroom',true,0,0,[]),'')
+  assert.equal(allowedEdit('breakroom',false,0,0,[]),'')
+  assert.ok(allowedEdit('breakroom','open',0,0,[]))
+
+  // 2. sprint speed <= 390 px/s validates cleanly; extreme teleport fails
+  const start={x:-550,y:2950,n:0}
+  const sprintTrace=[
+    {x:-550+380*0.2,y:2950,n:1,ms:200},
+    {x:-550+380*0.4,y:2950,n:2,ms:200},
+  ]
+  assert.ok(validateTrace(start,sprintTrace,400))
+  assert.equal(validateTrace(start,[{x:-550+500*0.2,y:2950,n:1,ms:200}],200),null)
+
+  // 3. dual chess/checkers accepted and oversized history trimmed cleanly
+  const {tableStart}=await import('./backroom.mjs')
+  const {trimChessHistory}=await import('./world.mjs')
+  const dual=tableStart()
+  assert.equal(allowedEdit('chess',dual,0,0,[]),'')
+  const huge={...dual,history:Array.from({length:180},(_,i)=>({actor:'u-'+'a'.repeat(32),at:1700000000000+i,kind:'move',mode:'chess',move:[i%64,(i+1)%64]}))}
+  const trimmed=trimChessHistory(huge,7500)
+  assert.ok(new TextEncoder().encode(JSON.stringify(trimmed)).length<=7500)
+  assert.equal(allowedEdit('chess',trimmed,0,0,[]),'')
+
+  // 4. Server directional chat scoping (whisper/say/yell/room/global)
+  const sqlite=await import('node:sqlite').catch(()=>null)
+  if(!sqlite)return t.skip('Requires built-in SQLite')
+  const db=new sqlite.DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  const sql={exec:(q,...args)=>db.prepare(q).all(...args)}
+  const peers=[]
+  const world=new SuperWorld({storage:{sql,transactionSync:fn=>fn()},getWebSockets:()=>peers})
+  const makeSock=()=>{
+    let att={user:null,at:Date.now(),tokens:35}
+    const ws={readyState:1,packets:[],send:s=>ws.packets.push(JSON.parse(s)),
+      serializeAttachment:a=>{att=structuredClone(a)},deserializeAttachment:()=>structuredClone(att)}
+    peers.push(ws)
+    return ws
+  }
+  const speaker=makeSock(), nearFront=makeSock(), farEast=makeSock()
+  await world.webSocketMessage(speaker,JSON.stringify({type:'hi',key:'1'.repeat(36)}))
+  await world.webSocketMessage(nearFront,JSON.stringify({type:'hi',key:'2'.repeat(36)}))
+  await world.webSocketMessage(farEast,JSON.stringify({type:'hi',key:'3'.repeat(36)}))
+  // Place nearFront 100px east (within whisper 140), farEast 700px east (yell only, not say/whisper).
+  const spId=speaker.packets[0].player.id, nfId=nearFront.packets[0].player.id, feId=farEast.packets[0].player.id
+  sql.exec('UPDATE anchors SET x=-550,y=2950 WHERE id=?',spId)
+  const updatePos=(ws,x,y,face=1)=>{
+    const att=ws.deserializeAttachment()
+    att.player.x=x;att.player.y=y;att.player.face=face
+    ws.serializeAttachment(att)
+  }
+  updatePos(speaker,-550,2950,1)
+  updatePos(nearFront,-450,2950,1)
+  updatePos(farEast,150,2950,1)
+  await world.webSocketMessage(speaker,JSON.stringify({type:'chat',text:'/w secret'}))
+  assert.ok(nearFront.packets.some(m=>m.type==='chat'&&m.channel==='whisper'&&m.text==='/w secret'))
+  assert.equal(farEast.packets.some(m=>m.type==='chat'&&m.text==='/w secret'),false)
+  sql.exec("UPDATE events SET at=at-1500 WHERE kind='chat'")
+  await world.webSocketMessage(speaker,JSON.stringify({type:'chat',text:'/y hey far'}))
+  assert.ok(farEast.packets.some(m=>m.type==='chat'&&m.channel==='yell'&&m.text==='/y hey far'))
+  assert.ok(spId&&nfId&&feId)
+})
+
+
