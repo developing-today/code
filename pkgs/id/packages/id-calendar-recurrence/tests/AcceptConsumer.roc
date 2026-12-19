@@ -125,3 +125,28 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    stamp = { date: { year: 2026, month: 12, day: 4 }, hour: 1, minute: 2, second: 3 }
+    date = { year: 2026, month: 12, day: 5 }
+    wire = Icalendar.export(stamp, [
+        { uid: "dup", title: "Appointment", start: date, end: Icalendar.End.NoEnd },
+    ]) ?? crash "portable appointment"
+    plan = ImportPreview.preview(Journal.empty, wire) ?? crash "preview"
+    match plan.proposed_additions {
+        [Journal.Edit.Add(valid)] => {
+            missing = { ..valid, id: "missing" }
+            stale = { ..valid, title: "Earlier title" }
+            match (
+                ImportAccept.accept_edits(Journal.empty, wire, [valid, stale, missing]),
+                ImportAccept.accept_edits(Journal.empty, wire, [missing, valid, stale]),
+                ImportAccept.accept_edits(Journal.empty, wire, [stale, valid, missing]),
+            ) {
+                (Err(ImportAccept.Failure.DuplicateSelection("dup")), Err(ImportAccept.Failure.NotAnAddition("missing")),
+                    Err(ImportAccept.Failure.SelectionChanged("dup"))) => Bool.True
+                _ => Bool.False
+            }
+        }
+        _ => Bool.False
+    }
+}

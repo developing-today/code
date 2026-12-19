@@ -174,7 +174,9 @@ fleet queue dispatch --repo developing-today/code --ref "$ref" \
 
 Choose `mac`, `windows`, or `gnome` for one comparison, or `all` to compare
 Web with all three native targets. A path shown as `<not rendered>` may
-be intentionally excluded by a conditional.
+be intentionally excluded by a conditional. In the remote shell, use `-`
+for the fixture argument and pipe or redirect UTF-8 markup into the command.
+The same 1 MiB input limit applies to standard input.
 
 For a fixture that should match on every target, replace the arguments
 after the final `--` in the remote command with

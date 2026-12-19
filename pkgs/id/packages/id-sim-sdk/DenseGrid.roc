@@ -278,6 +278,19 @@ DenseGrid(a) := { columns : U64, rows : U64, cells : List(a) }.{
         }
     }
 
+    ## Fill only the visible intersection of a signed rectangle and the grid.
+    ## The budget counts visible writes, including cells already equal to value.
+    ## Empty rectangles and rectangles wholly outside the grid are refused.
+    fill_rectangle_clipped : DenseGrid(a), I64, I64, U64, U64, U64, a -> Try(DenseGrid(a), [Empty, OverCellBudget, Outside])
+    fill_rectangle_clipped = |grid, x, y, width, height, max_changed, value| {
+        if width == 0 or height == 0 { Err(Empty) }
+        else { match (clip_axis(x, grid.columns, width), clip_axis(y, grid.rows, height)) {
+            (Ok(horizontal), Ok(vertical)) =>
+                fill_rectangle(grid, horizontal.destination, vertical.destination, horizontal.count, vertical.count, max_changed, value)
+            _ => Err(Outside)
+        } }
+    }
+
     ## Copy a rectangle within one grid, as if the source were captured
     ## before any writes, even for overlapping regions. Only the destination
     ## is changed. Both regions must fit and every copied cell counts toward

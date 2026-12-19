@@ -1,5 +1,5 @@
 //! Two real, local backend witnesses for half-open binary ordered ranges.
-//! This is not a production storage port or a process-crash durability test.
+//! Scratch-process recovery is covered; power loss and production storage are not.
 
 #![allow(clippy::unwrap_used)]
 
@@ -147,6 +147,7 @@ fn ordered_range_fixture_writer() {
     let path = std::path::PathBuf::from(std::env::var_os("ID_RANGE_FIXTURE_DB").unwrap());
     let ready = std::path::PathBuf::from(std::env::var_os("ID_RANGE_FIXTURE_READY").unwrap());
     let commit = std::env::var("ID_RANGE_FIXTURE_COMMIT").unwrap() == "yes";
+    let delete = std::env::var("ID_RANGE_FIXTURE_DELETE").as_deref() == Ok("yes");
     match std::env::var("ID_RANGE_FIXTURE_BACKEND").unwrap().as_str() {
         "redb" => {
             let db = Database::open(&path).unwrap();
@@ -155,6 +156,9 @@ fn ordered_range_fixture_writer() {
                 let mut table = tx.open_table(TABLE).unwrap();
                 table.insert(LOWER, 9).unwrap();
                 table.insert(b"ay".as_slice(), 4).unwrap();
+                if delete {
+                    assert_eq!(table.remove(b"a\0".as_slice()).unwrap().unwrap().value(), 2);
+                }
             }
             if commit {
                 tx.commit().unwrap();
@@ -167,6 +171,9 @@ fn ordered_range_fixture_writer() {
             let tx = db.transaction().unwrap();
             tx.execute("UPDATE range_witness SET value = 9 WHERE key = ?1", [LOWER]).unwrap();
             tx.execute("INSERT INTO range_witness VALUES (?1, 4)", [b"ay".as_slice()]).unwrap();
+            if delete {
+                assert_eq!(tx.execute("DELETE FROM range_witness WHERE key = ?1", [b"a\0".as_slice()]).unwrap(), 1);
+            }
             if commit {
                 tx.commit().unwrap();
             }
@@ -213,6 +220,7 @@ fn ordered_range_recovers_after_writer_process_stop() {
                 .env("ID_RANGE_FIXTURE_READY", &ready)
                 .env("ID_RANGE_FIXTURE_COMMIT", if committed { "yes" } else { "no" })
                 .env("ID_RANGE_FIXTURE_BACKEND", backend)
+                .env("ID_RANGE_FIXTURE_DELETE", "yes")
                 .spawn().unwrap();
             let until = Instant::now() + Duration::from_secs(10);
             let published = loop {
@@ -237,7 +245,7 @@ fn ordered_range_recovers_after_writer_process_stop() {
                 sqlite_rows(&conn)
             };
             let want = if committed {
-                expected(&[(b"a", 9), (b"a\0", 2), (b"ab", 3), (b"ay", 4)])
+                expected(&[(b"a", 9), (b"ab", 3), (b"ay", 4)])
             } else {
                 expected(&[(b"a", 1), (b"a\0", 2), (b"ab", 3)])
             };
@@ -334,6 +342,7 @@ fn cold_wal_concurrent_readers_2_20_200() {
             .env("ID_RANGE_FIXTURE_READY", &ready)
             .env("ID_RANGE_FIXTURE_COMMIT", "yes")
             .env("ID_RANGE_FIXTURE_BACKEND", "sqlite")
+            .env_remove("ID_RANGE_FIXTURE_DELETE")
             .spawn()
             .unwrap();
         let until = Instant::now() + Duration::from_secs(10);
