@@ -50,6 +50,23 @@ fn an_empty_or_blank_line_sends_nothing() {
 }
 
 #[test]
+fn chat_paste_flattens_unicode_line_boundaries() {
+    let mut keys = Keys::new(CAPABILITY);
+    let raw = "one\u{0085}two\u{2028}\u{2029}three\u{000b}four\u{000c}five\u{0000}";
+    assert_eq!(keys.handle(Key::Paste(raw.to_owned())).unwrap(), Action::Redraw);
+    assert_eq!(keys.prompt.text, "one two three four five");
+    assert_eq!(
+        keys.handle(Key::Enter).unwrap(),
+        Action::Send(frames::chat("one two three four five", None).unwrap())
+    );
+    keys.handle(Key::Tab).unwrap();
+    assert_eq!(
+        keys.handle(Key::Paste(raw.to_owned())).unwrap(),
+        Action::Send(frames::paste(raw, None).unwrap())
+    );
+}
+
+#[test]
 fn a_chat_paste_preserves_words_without_controls() {
     let mut keys = Keys::new(CAPABILITY);
     assert_eq!(
