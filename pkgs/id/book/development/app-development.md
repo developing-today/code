@@ -161,6 +161,7 @@ accepts both forms without adding requests. An interface declaration describes
 how the app can be opened; it is not authority to read files, make network
 requests, or use hardware. If a later feature needs a provider, declare the
 request and handle refusal separately. A manifest request is not a grant.
+For the implemented guest-to-host `wants` JSON schema, duplicate-key rejection, `MAX_LOC_WATCHES`, and refusal event shape, see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) (web layout capability routes emit `"error": "cap_denied"` alongside `"cap_denied": true` on denials).
 
 ## Write down what a replay needs
 
