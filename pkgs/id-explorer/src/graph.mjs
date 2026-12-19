@@ -356,26 +356,28 @@ async function* streamFixedChunks(source, chunkBytes, signal) {
 
 function buildChunkRowStmts(db, manifestId, chunks, uploadId = null) {
   const stmts = [];
-  const rowsPerStmt = 15; // 15 * 6 = 90 (+1 optional uploadId) <= D1 C17 100 bound params limit
+  // Use json_each() instead of UNION ALL / multi-row VALUES to stay well under
+  // Cloudflare D1's strict SQLITE_MAX_COMPOUND_SELECT and 100-param limits
+  // while keeping multi-thousand-part uploads inside one atomic commit batch.
+  const rowsPerStmt = 250;
   for (let i = 0; i < chunks.length; i += rowsPerStmt) {
     const slice = chunks.slice(i, i + rowsPerStmt);
-    const args = [];
-    for (const c of slice) args.push(manifestId, c.idx, c.offset, c.size, c.chunkHash, c.r2Key);
+    const payload = JSON.stringify(slice.map(c => [c.idx, c.offset, c.size, c.chunkHash, c.r2Key]));
     if (uploadId != null) {
-      const rows = slice.map((_, idx) => (idx === 0
-        ? "SELECT ? AS c1,? AS c2,? AS c3,? AS c4,? AS c5,? AS c6"
-        : "UNION ALL SELECT ?,?,?,?,?,?")).join(" ");
-      args.push(uploadId);
       stmts.push(db.prepare(
         `INSERT OR IGNORE INTO blob_chunks(manifest_id,idx,offset,size,chunk_hash,r2_key)
-         SELECT c1,c2,c3,c4,c5,c6 FROM (${rows})
+         SELECT ?, json_extract(value, '$[0]'), json_extract(value, '$[1]'),
+                json_extract(value, '$[2]'), json_extract(value, '$[3]'), json_extract(value, '$[4]')
+         FROM json_each(?)
          WHERE EXISTS (SELECT 1 FROM graph_uploads WHERE upload_id = ? AND status = 'uploading')`,
-      ).bind(...args));
+      ).bind(manifestId, payload, uploadId));
     } else {
-      const placeholders = slice.map(() => "(?,?,?,?,?,?)").join(",");
       stmts.push(db.prepare(
-        `INSERT OR IGNORE INTO blob_chunks(manifest_id,idx,offset,size,chunk_hash,r2_key) VALUES ${placeholders}`,
-      ).bind(...args));
+        `INSERT OR IGNORE INTO blob_chunks(manifest_id,idx,offset,size,chunk_hash,r2_key)
+         SELECT ?, json_extract(value, '$[0]'), json_extract(value, '$[1]'),
+                json_extract(value, '$[2]'), json_extract(value, '$[3]'), json_extract(value, '$[4]')
+         FROM json_each(?)`,
+      ).bind(manifestId, payload));
     }
   }
   return stmts;
@@ -2315,6 +2317,8 @@ const MAX_GRAPH_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024;
 const MAX_PENDING_GRAPH_UPLOADS = 32;
 const MAX_PENDING_GRAPH_BYTES = 4 * 1024 * 1024 * 1024;
 const MAX_VERIFIED_UPLOAD_PARTS = 64;
+export const MAX_UPLOAD_PART_OPS_PER_MIN = 4800;
+export const MAX_UPLOAD_PART_BYTES_PER_MIN = 4 * 1024 * 1024 * 1024;
 
 async function handleUploadRoute(request, env, viewer, url) {
   const op = url.searchParams.get("upload");
@@ -2801,6 +2805,9 @@ export async function graphResponse(request,env,actor=null,admit=null,committed=
       check(write && p.get("reference")==="1" && p.get("room")==="sprites" && [...p].length===2,
         "Use POST with room=sprites and reference=1");
     }
+    const uploadValues = url.searchParams.getAll("upload");
+    check(uploadValues.length <= 1, "Duplicate upload parameter");
+    const uploadOp = uploadValues.length === 1 ? uploadValues[0] : null;
     if (write) {
       check(!url.searchParams.has("feed"),"Use GET to read a feed",405);
       check(request.headers.get("origin")===url.origin,"Same-origin publishing required",403);
@@ -2810,7 +2817,19 @@ export async function graphResponse(request,env,actor=null,admit=null,committed=
         check(viewer && viewer!==CATALOG && admit,"Sign in at Launchpad to publish",401);
         const expected=request.headers.get("X-ID-Viewer");
         check(expected===null || expected===viewer,"Account changed. Refresh before posting.",409);
-        check(admit(viewer),"Public posting temporarily limited. Try again in a minute.",429);
+        if (uploadOp === "part") {
+          const rawLen = request.headers.get("content-length");
+          check(typeof rawLen === "string" && /^(?:0|[1-9]\d*)$/.test(rawLen), "Invalid part size", 413);
+          const partLen = Number(rawLen);
+          check(Number.isSafeInteger(partLen) && partLen >= 0 && partLen <= MAX_CHUNK_BYTES, "Invalid part size", 413);
+          check(
+            admit("upload-part:" + viewer, MAX_UPLOAD_PART_OPS_PER_MIN, partLen, MAX_UPLOAD_PART_BYTES_PER_MIN),
+            "Upload throughput temporarily limited. Try again in a minute.",
+            429,
+          );
+        } else {
+          check(admit(viewer),"Public posting temporarily limited. Try again in a minute.",429);
+        }
       }
     }
     check(env.GRAPH,"Public graph unavailable",503);
