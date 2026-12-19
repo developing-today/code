@@ -6,6 +6,7 @@ import { progressPath, progressInternal, routeProgress, serveProgress } from "./
 import { routeSaves, savePath, saveInternal, serveSaves, sweepSaves } from "./save-objects.mjs";
 import { runsInternal, runsPath, routeRuns, serveRuns, sweepRuns } from "./runs.mjs";
 import { sessionPath, saveActor, saveSession } from "./save-session.mjs";
+import { evidencePath, evidenceResponse, keysPath } from "./run-evidence.mjs";
 import { leagueResponse } from "./league.mjs";
 import { gardenResponse, gardenShard } from "./garden.mjs";
 import { routeRealm, serveRealm } from "./realms.mjs";
@@ -477,6 +478,13 @@ export class PublicLaunchpad {
   }
   async fetch(request: Request) {
     const path = new URL(request.url).pathname;
+    if (path === keysPath || path.startsWith(evidencePath))
+      return evidenceResponse(
+        request,
+        this.env,
+        request.method === "PUT" ? await this.accounts.actor(request) : null,
+        (id: string) => this.admitGraph("evidence:" + id, 6),
+      );
     if (path === chatInternal) return serveChat(this.state, this.env.STORE, request);
     if (path === livePath) return serveLive(this, request, this.liveModule);
     if (path === pairRelayInternal) return servePairRelay(this, request);
@@ -801,6 +809,8 @@ export default {
     if (url.pathname === "/try/haven/api" && !signedIn) return routeHaven(request, env.STORE, null);
     if (url.pathname === "/try/realms/api" && !signedIn) return routeRealm(request, env.STORE, null);
     if (
+      url.pathname === keysPath ||
+      url.pathname.startsWith(evidencePath) ||
       url.pathname === runsPath ||
       url.pathname.startsWith(runsPath + "/") ||
       [
@@ -825,7 +835,7 @@ export default {
         if (value) headers.set(key, value);
       }
       if (
-        (url.pathname === runsPath || url.pathname.startsWith(runsPath + "/")) &&
+        (url.pathname === runsPath || url.pathname.startsWith(runsPath + "/") || url.pathname.startsWith(evidencePath)) &&
         request.headers.has("x-id-viewer")
       ) {
         headers.set("x-id-viewer", request.headers.get("x-id-viewer")!);
