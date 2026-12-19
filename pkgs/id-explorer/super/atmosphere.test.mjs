@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { atmosphere, blocked, crosses, sky, strength, trajectory } from './atmosphere.mjs'
-import { pitches } from './floor.mjs'
+import { atmosphere, audible, soundField, denTime, birdPose, overflight, mixSettings, blocked, crosses, sky, strength, trajectory, createBarrierCache, reducedMotionIndicator, MAX_BALL_SPEED } from './atmosphere.mjs'
+import { floor, pitches } from './floor.mjs'
 
 const kick={x:0,y:0,z:0,vx:480,vy:0,vz:0}
 
@@ -95,3 +95,332 @@ test('interaction oracle • no background writes, one event per kick, an empty 
   assert.equal(events[0][0],'ball0')
   assert.ok(events[0][1].vx>0 && events[0][1].vz>300)
 })
+
+test('weather oracle • forecast boundaries are continuous and generated precipitation stays bounded',()=>{
+  for(let i=1;i<=256;i++){
+    const t=i*540000
+    assert.ok(Math.abs(sky(t).cloud-sky(t-1).cloud)<1e-9)
+    for(const dt of [0,10000,22500,45000,500000]){
+      const {cloud,rain,storm}=sky(t+dt)
+      assert.ok(cloud>=0&&cloud<=1&&rain>=0&&rain<=1)
+      if(storm)assert.ok(rain>.7)
+    }
+  }
+})
+
+test('acoustic oracle • direct sound falls smoothly with distance and closed barriers add attenuation',()=>{
+  const listener={x:0,y:0},source={x:500,y:0},wall={x:200,y:0,w:10,h:50,solid:true}
+  const direct=audible(listener,source,[])
+  assert.equal(audible(listener,source,[wall]),direct*.34)
+  assert.equal(audible(listener,source,[{...wall,solid:false}]),direct)
+  let previous=1
+  for(let x=0;x<=1800;x+=10){
+    const now=audible(listener,{x,y:0},[])
+    assert.ok(now>=0&&now<=previous)
+    previous=now
+  }
+  assert.equal(previous,0)
+})
+
+test('mixer oracle • persisted silence is retained, invalid levels never reach an AudioParam',()=>{
+  const saved={music:0,ambience:.4,actions:1,gentle:true}
+  assert.deepEqual(mixSettings(saved),saved)
+  assert.deepEqual(mixSettings({music:NaN,ambience:'bad',actions:Infinity,gentle:'false'}),mixSettings(null))
+  assert.equal(mixSettings({actions:100}).actions,1)
+  assert.equal(mixSettings({music:-1}).music,0)
+})
+
+test('render oracle • gentle atrium and occupied floor preserve caller state and never paint above the hotel',()=>{
+  const player={x:-710,y:2240}
+  const env=atmosphere({player,objects:[{kind:'cabinet',slot:0,x:-710,y:2240}],read:(k,d)=>d,
+    local:(k,d)=>k==='sound-light'?{gentle:true}:d})
+  let depth=0,draws=0
+  const c=new Proxy({
+    save(){depth++},restore(){assert.ok(--depth>=0)},
+    fillRect(...args){assert.ok(args.every(Number.isFinite));draws++},
+    createRadialGradient(){return {addColorStop(){}}}
+  },{get:(o,key)=>o[key]??(()=>{})})
+  env.effects(c,0,0,320,500)
+  assert.equal(draws,0)
+  env.draw(c,-710,2240,390,844)
+  env.effects(c,-710,2240,390,844)
+  assert.ok(draws>20)
+  assert.equal(depth,0)
+})
+
+test('masking oracle • soft obstacles, hard walls and competing sources have different attenuation',()=>{
+  const p={x:0,y:0},far={x:640,y:0},near={x:16,y:0}
+  const cabinet={kind:'cabinet',x:120,y:0,w:48,h:58,solid:true}
+  const open=audible(p,far,[]),blocked=audible(p,far,[cabinet])
+  assert.ok(open>blocked&&blocked>audible(p,far,[{...cabinet,kind:'wall'}]))
+  assert.equal(audible(p,cabinet,[cabinet]),audible(p,cabinet,[]))
+  const both=soundField(p,[near,far],[])
+  assert.ok(both.get(far)<open)
+  assert.ok(both.get(far)/open < both.get(near)/audible(p,near,[]))
+  assert.equal(both.get(far),soundField(p,[far,near],[]).get(far))
+  assert.equal(soundField(p,[near,far],[],o=>o===near?0:1).get(far),open)
+})
+
+test('perch oracle • indoor finches hop by day, sill birds shelter during rain, still mode fixes their position',()=>{
+  const day={night:false,rain:0}
+  const garden={x:-916,y:2316,kind:'songbird'},sill={x:240,y:5306,kind:'window'}
+  const poses=Array.from({length:72},(_,i)=>birdPose(garden,i*125,day))
+  assert.ok(poses.some(p=>p.y<garden.y)&&poses.some(p=>p.y===garden.y))
+  assert.deepEqual(birdPose(garden,0,day,true),birdPose(garden,4600,day,true))
+  const visits=Array.from({length:64},(_,i)=>birdPose(sill,i*31000,day))
+  assert.ok(visits.includes(null)&&visits.some(p=>p&&p.y===sill.y-13))
+  assert.equal(birdPose(sill,31000,{...day,rain:.8}),null)
+  assert.equal(birdPose(garden,31000,{...day,night:true}),null)
+})
+
+test('skylight oracle • hawks and flocks fly in daylight, the long shadow crosses on stormy nights only',()=>{
+  const day={night:false,storm:false},night={night:true,storm:true}
+  assert.equal(overflight(1000,0,day).kind,'hawk')
+  assert.equal(overflight(43000,0,day).kind,'flock')
+  assert.equal(overflight(120,0,night).kind,'shadow')
+  assert.equal(overflight(120,1,night),null)
+  assert.equal(overflight(120,0,{...night,storm:false}),null)
+  assert.equal(overflight(120,0,{...day,storm:true}),null)
+  for(const sky of [day,night])assert.equal(overflight(120,0,sky,true),null)
+})
+
+test('dance oracle • eight bars per style, motion preferences stop the floor without changing musical time',()=>{
+  const cue=t=>denTime(t,120,true,false)
+  assert.deepEqual([0,16000,32000,48000,64000].map(t=>cue(t).style),['club','half-time','pop','rock','club'])
+  assert.equal(denTime(48000,120,false,false).style,'lounge')
+  assert.equal(cue(499).tile,0)
+  assert.equal(cue(500).tile,1)
+  assert.equal(cue(500).step,4)
+  assert.deepEqual(denTime(500,120,true,true),{...cue(500),tile:0,still:true})
+})
+
+test('gesture oracle • den voices wait for input, fire once per step and obey local mute',t=>{
+  const started=[],saved=new Map()
+  for(const key of ['window','AudioContext']){
+    const old=Object.getOwnPropertyDescriptor(globalThis,key)
+    t.after(()=>{if(old)Object.defineProperty(globalThis,key,old);else delete globalThis[key]})
+  }
+  globalThis.window=new EventTarget()
+  const param=()=>({setValueAtTime(){},exponentialRampToValueAtTime(){},setTargetAtTime(){}})
+  globalThis.AudioContext=class{
+    state='running'
+    currentTime=0
+    createGain(){return {gain:param(),connect(){}}}
+    createOscillator(){return {frequency:param(),connect(){},start(){started.push(this.type)},stop(){}}}
+  }
+  let clock=6*3600000
+  t.mock.method(Date,'now',()=>clock)
+  const env=atmosphere({
+    player:{x:2480,y:770},objects:[],read:(k,d)=>d,local:(k,d)=>d,save:(k,v)=>saved.set(k,v),
+    skin:{records:{3:{name:'Check',beat:120,notes:'1'.repeat(16),bass:'1'.repeat(16)}}}
+  })
+  env.step()
+  assert.equal(started.length,0)
+  window.dispatchEvent(new Event('pointerdown'))
+  env.step()
+  assert.ok(started.includes('triangle')&&started.includes('sine'))
+  const count=started.length
+  env.step()
+  assert.equal(started.length,count)
+  env.mute()
+  clock+=500
+  env.step()
+  assert.equal(saved.get('muted'),true)
+  assert.equal(started.length,count)
+  env.mute()
+  env.step()
+  assert.ok(started.length>count)
+})
+
+test('trajectory fuzz oracle • NaN/Infinity/null sanitize cleanly and extreme velocity clamps fast',()=>{
+  const bad=trajectory({x:NaN,y:Infinity,z:-9,vx:NaN,vy:Infinity,vz:Infinity},[null,{x:NaN,y:0,w:10,h:10}])
+  assert.ok(bad.frames.every(f=>Number.isFinite(f.x)&&Number.isFinite(f.y)&&Number.isFinite(f.z)&&f.z>=0))
+  const t0=performance.now()
+  const extreme=trajectory({x:0,y:0,z:0,vx:1e6,vy:1e6,vz:0},[])
+  const ms=performance.now()-t0
+  assert.ok(ms<25,'extreme trajectory too slow: '+ms+'ms')
+  assert.ok(Math.hypot(extreme.frames[0].vx,extreme.frames[0].vy)<=MAX_BALL_SPEED+1e-6)
+  // Normal kick speeds (480 / 620) must never be clamped.
+  assert.equal(trajectory({x:0,y:0,z:0,vx:620,vy:0,vz:54},[]).frames[0].vx,620)
+})
+
+test('barrier cache oracle (#27766) • matches uncached scan, invalidates on gate toggle, computes <1ms per step',()=>{
+  const state={}
+  const model=floor({catalog:[{id:'rally',title:'Rally'}],read:(k,d)=>state[k]??d})
+  const cache=createBarrierCache(model.objects)
+  const sources=model.objects.filter(o=>['music','jukebox','fire','desk','fridge','window'].includes(o.kind))
+  const rawBarriers=cache.all()
+  const listener={x:2470,y:1900}
+  const cached=soundField(listener,sources,cache)
+  const uncached=soundField(listener,sources,rawBarriers)
+  assert.equal(cached.size,uncached.size)
+  for(const [src,val] of uncached)assert.ok(Math.abs(cached.get(src)-val)<1e-12)
+  const v0=cache.version()
+  state.gate1s=false
+  const v1=cache.version()
+  assert.ok(v1>v0)
+  // Verify attenuation changes across an open gate vs closed gate.
+  const srcBehind={kind:'jukebox',x:2470,y:2200,w:40,h:40}
+  const gateOpen=audible({x:2470,y:1900},srcBehind,cache)
+  state.gate1s=true
+  const gateClosed=audible({x:2470,y:1900},srcBehind,cache)
+  assert.ok(gateOpen>gateClosed)
+  const t0=performance.now()
+  for(let i=0;i<200;i++)soundField(listener,sources,cache)
+  const perStep=(performance.now()-t0)/200
+  assert.ok(perStep<1,'cached soundField exceeded 1ms: '+perStep)
+})
+
+test('reducedMotionIndicator & server clockOffset oracle (S8.14, S9.5)',t=>{
+  assert.equal(reducedMotionIndicator(0.8,false),null)
+  assert.equal(reducedMotionIndicator(0.01,true),null)
+  assert.equal(reducedMotionIndicator(NaN,true),null)
+  assert.equal(reducedMotionIndicator(Infinity,true),null,'non-finite Infinity intentionally returns null')
+  assert.deepEqual(reducedMotionIndicator(0.1,true),{level:0.1,label:'mild',tellLevel:1})
+  assert.deepEqual(reducedMotionIndicator(0.4,true),{level:0.4,label:'tipsy',tellLevel:2})
+  assert.deepEqual(reducedMotionIndicator(0.8,true),{level:0.8,label:'heavy_intoxication',tellLevel:3})
+  const noon=18*3600000
+  t.mock.method(Date,'now',()=>noon)
+  const writes=[]
+  const env=atmosphere({player:{x:pitches[0].x-30,y:pitches[0].y},objects:[],read:(k,d)=>d,local:(k,d)=>d,write:(...a)=>writes.push(a),clockOffsetMs:0})
+  env.step()
+  assert.equal(env.night(),false)
+  env.setClockOffset(12*3600000)
+  env.setClockOffset(NaN)
+  assert.equal(env.clockOffset(),12*3600000)
+  env.step()
+  assert.equal(env.night(),true)
+  assert.equal(env.kick(),true)
+  assert.equal(writes[0][1].t,noon+12*3600000)
+})
+
+test('Warehouse ball draw oracle (#27723) • atmo.draw renders loose ball north of y=220 while atmo.effects stays silent',()=>{
+  let draws=0
+  const c=new Proxy({
+    save(){},restore(){},
+    fillRect(...args){assert.ok(args.every(Number.isFinite));draws++},
+    createRadialGradient(){return {addColorStop(){}}}
+  },{get:(o,key)=>o[key]??(()=>{})})
+  const env=atmosphere({
+    player:{x:0,y:120},objects:[],local:(k,d)=>d,
+    read:(k,d)=>k==='ball0'?{x:0,y:120,z:0,vx:0,vy:0,vz:0,t:0}:d,
+  })
+  env.step()
+  env.effects(c,0,0,320,500)
+  assert.equal(draws,0)
+  env.draw(c,0,120,320,240)
+  assert.ok(draws>0)
+})
+
+test('barrier cache hardening oracle • tracks rails1 with open gates, detects push/move/solid/swap, isolates caller mutations, handles Infinity/NaN/±1e9',()=>{
+  const state={gate1w:false,gate1s:false,gate1e:false,rails1:true}
+  const model=floor({catalog:[{id:'rally',title:'Rally'}],read:(k,d)=>state[k]??d})
+  const railCache=createBarrierCache(model.objects)
+  const railSrc={kind:'jukebox',x:1450,y:2150,w:40,h:40}
+  const rListener={x:1450,y:1900}
+  const railObj=model.objects.find(o=>o.kind==='rail'&&o.gateKey==='rails1'&&o.w>500)
+  const throughRail=audible({x:railObj.x,y:railObj.y-50},{x:railObj.x,y:railObj.y+50},railCache)
+  state.rails1=false
+  const railDown=audible({x:railObj.x,y:railObj.y-50},{x:railObj.x,y:railObj.y+50},railCache)
+  assert.ok(railDown>throughRail,'rails1 toggle with all gates open must invalidate cache')
+  // In-place push, wall.solid flip, wall.x move, ref swap, caller mutation.
+  const list=[]
+  const mc=createBarrierCache(list)
+  const open=audible({x:0,y:0},{x:400,y:0},mc)
+  const wall={kind:'wall',x:1000,y:0,w:20,h:100,solid:false}
+  list.push(wall)
+  assert.equal(audible({x:0,y:0},{x:400,y:0},mc),open)
+  wall.x=200
+  assert.equal(audible({x:0,y:0},{x:400,y:0},mc),open)
+  wall.solid=true
+  assert.ok(audible({x:0,y:0},{x:400,y:0},mc)<open,'non-gate wall.solid flip & move must invalidate cache')
+  const leaked=mc.candidates({x:0,y:0},{x:400,y:0})
+  assert.equal(leaked.length,1)
+  leaked.length=0
+  assert.equal(mc.candidates({x:0,y:0},{x:400,y:0}).length,1,'caller mutation must not corrupt cache')
+  const swapped=mc.candidates({x:0,y:0},{x:400,y:0},[])
+  assert.equal(swapped.length,0,'ref swap passed to candidates() must rebuild')
+  // Non-finite & huge spans must return promptly without NaN or hang.
+  assert.deepEqual(mc.candidates({x:Infinity,y:0},{x:0,y:0}),[])
+  assert.deepEqual(mc.candidates({x:NaN,y:0},{x:0,y:0}),[])
+  const huge=mc.candidates({x:-1e9,y:0},{x:1e9,y:0})
+  assert.ok(Array.isArray(huge))
+  assert.equal(audible({x:NaN,y:0},{x:0,y:0},mc),0)
+  assert.equal(audible({x:Infinity,y:0},{x:Infinity,y:0},mc),0)
+  assert.equal(soundField({x:Infinity,y:0},[{x:Infinity,y:0}],mc).size,0)
+  assert.equal(soundField({x:0,y:0},[{x:Infinity,y:0}],mc).size,0)
+  assert.ok(railSrc&&rListener)
+})
+
+test('atmosphere dispose oracle • removes pointerdown and keydown audio unlock listeners',t=>{
+  let audioCtorCalls=0
+  for(const key of ['window','AudioContext']){
+    const old=Object.getOwnPropertyDescriptor(globalThis,key)
+    t.after(()=>{if(old)Object.defineProperty(globalThis,key,old);else delete globalThis[key]})
+  }
+  globalThis.window=new EventTarget()
+  globalThis.AudioContext=class{constructor(){audioCtorCalls++};state='running'}
+  const env=atmosphere({player:{x:0,y:0},objects:[],read:(k,d)=>d,local:(k,d)=>d})
+  env.dispose()
+  window.dispatchEvent(new Event('pointerdown'))
+  window.dispatchEvent(new Event('keydown'))
+  assert.equal(audioCtorCalls,0)
+})
+
+test('barrier cache & soundField iter3 oracle • standalone rail toggle, non-barrier kind->wall mutation, gain clamping 1e200 & -10',()=>{
+  let railSolid=true
+  const standaloneRail={kind:'rail',x:200,y:0,w:20,h:100}
+  Object.defineProperty(standaloneRail,'solid',{enumerable:true,get:()=>railSolid})
+  const rc=createBarrierCache([standaloneRail])
+  const through=audible({x:0,y:0},{x:400,y:0},rc)
+  railSolid=false
+  const open=audible({x:0,y:0},{x:400,y:0},rc)
+  assert.ok(open>through,'standalone rail toggle with no sibling gate must invalidate cache')
+  // Non-barrier object mutated in-place to 'wall' and back to 'plant'.
+  const plant={kind:'plant',x:200,y:0,w:20,h:100,solid:true}
+  const kc=createBarrierCache([plant])
+  const clearAud=audible({x:0,y:0},{x:400,y:0},kc)
+  plant.kind='wall'
+  const blockedAud=audible({x:0,y:0},{x:400,y:0},kc)
+  assert.ok(blockedAud<clearAud,'in-place plant->wall .kind mutation must invalidate cache')
+  plant.kind='plant'
+  assert.equal(audible({x:0,y:0},{x:400,y:0},kc),clearAud,'in-place wall->plant .kind mutation must invalidate cache')
+  // soundField gain clamping prevents Infinity - Infinity = NaN and negative-gain attenuation.
+  const srcs=[{kind:'jukebox',x:50,y:0},{kind:'fire',x:80,y:0}]
+  const huge=soundField({x:0,y:0},srcs,createBarrierCache([]),()=>1e200)
+  for(const v of huge.values())assert.ok(Number.isFinite(v),'1e200 gain must stay finite, not NaN')
+  const neg=soundField({x:0,y:0},srcs,createBarrierCache([]),()=>-10)
+  const zero=soundField({x:0,y:0},srcs,createBarrierCache([]),()=>0)
+  for(const s of srcs){
+    assert.ok(Number.isFinite(neg.get(s)))
+    assert.equal(neg.get(s),zero.get(s),'negative gain must clamp to 0')
+  }
+})
+
+test('ballSignature & weather oracle • exposes rounded live ball coords and moving state while in flight',t=>{
+  let clock=1000
+  t.mock.method(Date,'now',()=>clock)
+  const launch={x:pitches[0].x,y:pitches[0].y,z:0,vx:400,vy:0,vz:120,t:clock,mask:0}
+  const env=atmosphere({
+    player:{x:pitches[0].x,y:pitches[0].y},objects:[],local:(k,d)=>d,
+    read:(k,d)=>k==='ball0'?launch:d,
+  })
+  env.step()
+  const sig0=env.ballSignature()
+  assert.ok(sig0.startsWith('1:'),'expected moving flag 1 while ball0 is in flight: '+sig0)
+  clock+=150
+  env.step()
+  const sig1=env.ballSignature()
+  assert.ok(sig1.startsWith('1:'))
+  assert.notEqual(sig1,sig0,'ballSignature must advance with live ball.b coords during flight')
+  clock+=10000
+  env.step()
+  const sigRest=env.ballSignature()
+  assert.ok(sigRest.startsWith('0:'),'expected moving flag 0 once ball0 comes to rest: '+sigRest)
+  const w=env.weather()
+  for(const k of ['night','storm','rain','cloud','light','sun'])assert.ok(k in w,'missing weather field: '+k)
+  assert.equal(typeof w.night,'boolean')
+  assert.equal(typeof w.storm,'boolean')
+  assert.ok(Number.isFinite(w.light)&&Number.isFinite(w.sun))
+})
+

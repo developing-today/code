@@ -100,11 +100,13 @@ The store layer owns sync: at editor open, a draft may be pushed through the nor
 
 ## World bridge HTTP routes
 
-The 10 HTTP paths in this table are merged into the main router always. The WebSocket socket path comes from `[interfaces.web]` in the app's `app.toml` and defaults to `/ws/world`; the socket itself is merged only when the app declares one — an app that declares no live channel still serves the 10 HTTP paths. See [Configuration and environment](configuration.md).
+The world HTTP routes below are registered in the main router. The WebSocket socket path comes from `[interfaces.web]` in the app's `app.toml` and defaults to `/ws/world`; the socket itself is merged only when the app declares one — an app that declares no live channel still serves the 10 HTTP paths. See [Configuration and environment](configuration.md).
 
 | Method      | Path                                             | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | ----------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | POST        | `/api/world/invite`                              | Mint a world guest invite. Fields: `display_name`, optional `world`, `expires_in_secs`, `uses`.                                                                                                                                                                                                                                                                                                                                                                                                   |
+| GET         | `/api/world/current-release`                     | Read the active module hash and its release provenance before joining. Requires a bearer join capability, not the admin secret. |
+| GET         | `/api/world/current-release/module`              | Fetch the active Wasm for the required `module_hash` query value. Requires the same join capability; a changed hash returns `409`. |
 | GET         | `/api/world/host-view`                           | Host view: snapshot, surface, and paged records. Paging uses an `after` cursor; the records revision is an FNV-1a 53-bit value.                                                                                                                                                                                                                                                                                                                                                                   |
 | GET         | `/api/world/metrics`                             | World host metrics.                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | GET, POST   | `/api/world/directory`                           | Directory read / signed directory write action.                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -122,6 +124,8 @@ The 10 HTTP paths in this table are merged into the main router always. The WebS
 | WS          | `/ws/world` (default socket)                     | World session bridge; the frame protocol is in [WebSocket protocols](websockets.md).                                                                                                                                                                                                                                                                                                                                                                                                              |
 
 The three admin routes — `POST /api/world/invite`, `GET /api/world/host-view`, and `GET /api/world/metrics` — take the world admin secret, and all three accept it the same way (#18622): in the `x-world-admin-token` header, or as `Authorization: Bearer <secret>`. The dedicated header is the original spelling and is kept as an alias; either form alone is sufficient on every admin route. The `/api/world/*` and `/id/session/*` routes also have a machine-readable description: the OpenAPI document at `contract/world-openapi.v1.json`, beside the shell contract, guarded by a drift test in `world_ws.rs` that fails when a route changes without the document changing.
+
+The current-release requests are read-only and do not admit a participant. They return `Cache-Control: no-store` on success and accept an optional `world` query parameter. The browser verifies the signed release proof and the downloaded module bytes before joining; the join still checks the expected module hash at admission.
 
 The lock and tag routes (#21488) are the web equivalents of `id world lock` and `id world tag`, and answer with the same server frames as the session carrier. Each takes the world admin secret, in either spelling, or a signed request in the `x-id-key`, `x-id-at`, `x-id-nonce` and `x-id-signature` headers. A signed request is signed over the admission frame's own method and target (`/world/<w>/locks/<verb>`, `/world/<w>/tags/<subject>/<tag>` and so on, as in [World commands: administering and verifying](cli-worlds-admin.md)), not the route path, so one signature works on either carrier, and the actor judges the key's world powers (`EDIT_LOCKS`, `SEE_LOCKS`, `TAG`, or `MUTE` for the `muted` tag). The routes never create a world: an unknown world answers `404`.
 
@@ -190,7 +194,18 @@ A file's content mode is decided from its extension, and for text modes from its
 
 Editable modes: Rich, Markdown, Plain, Raw. Toolbar modes: Rich, Markdown, Plain. `get_content_type` maps extensions to MIME types and defaults to `application/octet-stream`.
 
-The frontend ships exactly three DaisyUI themes, all on a `#000000` background: `sneak` (default, blue `#00aaff`), `arch` (green `#00ff00`) and `mech` (orange `#ff6600`). The choice is stored in the `localStorage` key `id-theme`, applied as the `data-theme` attribute, cycled with Alt+T, and announced with a `theme:change` CustomEvent.
+The Explorer web shell offers three DaisyUI themes, all with a black
+(`#000000`) background: `sneak` (default, blue `#00aaff`), `arch` (green
+`#00ff00`), and `mech` (orange `#ff6600`). This list describes the Explorer
+shell, not the public Launchpad or themes offered by individual apps.
+
+Alt+T cycles the theme this tab is actually displaying, even if another tab
+has already changed the saved preference. The shell applies the choice via
+`data-theme`, reflects it in the theme buttons, and emits a `theme:change`
+event. When browser storage is available, `localStorage` key `id-theme`
+saves the preference for a fresh load. If the browser or embedded WebView
+blocks storage, the switch still works in the current tab; a fresh load
+falls back to `sneak`.
 
 ## Assets: how they are built and served
 

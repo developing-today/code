@@ -37,6 +37,7 @@ mod journal;
 mod locks;
 mod manifest_apply;
 mod owner;
+mod preflight;
 #[cfg(feature = "sandbox-exec")]
 mod program;
 mod replica;
@@ -684,6 +685,17 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
             }
             client.close();
             endpoint.close().await;
+            Ok(())
+        }
+        WorldCommand::Preflight {
+            manifest,
+            expect_manifest_digest,
+            json,
+        } => {
+            print!(
+                "{}",
+                preflight::inspect_manifest(&manifest, expect_manifest_digest.as_deref(), json)?
+            );
             Ok(())
         }
         WorldCommand::Contract {

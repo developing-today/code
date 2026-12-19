@@ -32,6 +32,16 @@ fn chat_focus_edits_the_line_and_enter_sends_it() {
 }
 
 #[test]
+fn chat_backspace_erases_a_whole_grapheme_and_never_sends() {
+    let mut keys = Keys::new(CAPABILITY);
+    typed(&mut keys, "Aé e\u{301}🇺🇸👩\u{200D}💻");
+    for expected in ["Aé e\u{301}🇺🇸", "Aé e\u{301}", "Aé ", "Aé", "A", "", ""] {
+        assert_eq!(keys.handle(Key::Backspace).unwrap(), Action::Redraw);
+        assert_eq!(keys.prompt.text, expected);
+    }
+}
+
+#[test]
 fn an_empty_or_blank_line_sends_nothing() {
     let mut keys = Keys::new(CAPABILITY);
     assert_eq!(keys.handle(Key::Enter).unwrap(), Action::Redraw);

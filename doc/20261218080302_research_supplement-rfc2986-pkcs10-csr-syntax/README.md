@@ -1,7 +1,7 @@
 # RFC 2986 -- PKCS #10: Certification Request Syntax Specification Version 1.7
 
 - **Track / Cells**: Track B (`B448`, `B449`, `B450`)
-- **Primary Source**: M. Nystrom and B. Kaliski, *RFC 2986: PKCS #10: Certification Request Syntax Specification Version 1.7* (Informational, November 2000; obsoletes RFC 2314; updated by RFC 5967 for `application/pkcs10`): https://www.rfc-editor.org/info/rfc2986/
+- **Primary Source**: M. Nystrom and B. Kaliski, _RFC 2986: PKCS #10: Certification Request Syntax Specification Version 1.7_ (Informational, November 2000; obsoletes RFC 2314; updated by RFC 5967 for `application/pkcs10`): https://www.rfc-editor.org/info/rfc2986/
 
 ## Protocol & ASN.1 Structure
 

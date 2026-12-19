@@ -4,8 +4,13 @@ from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import json
 from pathlib import Path
+import sys
 from tempfile import TemporaryDirectory
 import unittest
+
+SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
 
 from roc_wasm_budget import EXCLUSIVE_DEFAULT, WASM_V1
 from roc_wasm_budget_report import main
@@ -70,7 +75,7 @@ class Report(unittest.TestCase):
 
     def test_no_items_or_malformed_labels_make_no_report(self):
         a = self.fixture("first.wasm", 18)
-        for items in ((), (("invalid", a),), (("app/web\n", a),), (("app/native", a),)):
+        for items in ((), (("invalid", a),), (("app/web\n", a),), (("app/native", a),), (("app/web", ""),), (("app/web", "  "),)):
             with self.subTest(items=items):
                 self.assertEqual(self.invoke(*items)[:2], (2, None))
 

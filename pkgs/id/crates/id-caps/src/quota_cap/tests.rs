@@ -2316,3 +2316,61 @@ fn issue_root_and_verify_chain_reject_rogue_lease_issuer() {
     );
     assert_eq!(sched.tenant_ids(), Vec::<String>::new());
 }
+
+#[test]
+fn drf_nonzero_equal_shares_break_ties_by_id_not_registration_order() {
+    let grantor = key_from_seed(31);
+    let root_issuer = key_from_seed(32);
+    let grantor_pk = grantor.verifying_key().to_bytes();
+    let root_pk = root_issuer.verifying_key().to_bytes();
+    let pool = vec6(8, 12, 10, 10, 10, 10);
+    let cpu = vec6(2, 0, 0, 0, 0, 0);
+    let ram = vec6(0, 3, 0, 0, 0, 0);
+
+    for (demand_a, demand_b) in [(cpu, ram), (ram, cpu)] {
+        for order in [[0, 1], [1, 0]] {
+            let tenants = [("a", demand_a, 33_u8), ("b", demand_b, 34_u8)];
+            let mut scheduler = DrfScheduler::new(pool).unwrap();
+            for index in order {
+                let (id, demand, seed) = tenants[index];
+                let holder_pk = key_from_seed(seed).verifying_key().to_bytes();
+                let lease = mint_lease(&grantor, holder_pk, 60_000, 1, u64::from(seed));
+                let cap = QuotaCapToken::issue_root(
+                    &format!("cap-{id}"),
+                    &format!("tenant-{id}"),
+                    pool,
+                    &lease,
+                    &grantor_pk,
+                    60_000,
+                    &root_issuer,
+                    holder_pk,
+                )
+                .unwrap();
+                scheduler
+                    .register_tenant(
+                        id,
+                        &[cap],
+                        &root_pk,
+                        &lease,
+                        &grantor_pk,
+                        lease.anchor_local(1_000).unwrap(),
+                        LeaseFence::new(1),
+                        demand,
+                        1_000,
+                    )
+                    .unwrap();
+            }
+
+            for before_share in [ExactShare::ZERO, ExactShare::new(1, 4).unwrap()] {
+                assert_eq!(scheduler.tenant_dominant_share("a"), Some(before_share));
+                assert_eq!(scheduler.tenant_dominant_share("b"), Some(before_share));
+                let a = scheduler.schedule_next(2_000).unwrap();
+                let b = scheduler.schedule_next(2_000).unwrap();
+                assert_eq!((a.tenant_id.as_str(), b.tenant_id.as_str()), ("a", "b"));
+                assert_eq!(a.new_dominant_share, b.new_dominant_share);
+                assert_ne!(a.dominant_dimension, b.dominant_dimension);
+                assert!(scheduler.conservation_invariant_holds());
+            }
+        }
+    }
+}

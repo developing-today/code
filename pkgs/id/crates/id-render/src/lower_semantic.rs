@@ -726,8 +726,8 @@ fn lower_html_v2(
             if let Some((min, value, max)) = v2::meter_values(attrs) {
                 let shown = format!(
                     "{}/{}{unit} ({}%)",
-                    v2::format_number(value),
-                    v2::format_number(max),
+                    v2::meter_number(value),
+                    v2::meter_number(max),
                     v2::meter_percent(min, value, max)
                 );
                 let _ = write!(
@@ -736,9 +736,6 @@ fn lower_html_v2(
                      <meter min=\"{min}\" max=\"{max}\" value=\"{value}\" aria-label=\"{label}\">{shown}</meter> \
                      <span>{shown}</span></p>",
                     label = escape_html(label),
-                    min = v2::format_number(min),
-                    max = v2::format_number(max),
-                    value = v2::format_number(value),
                     shown = escape_html(&shown),
                 );
             } else {
@@ -826,10 +823,9 @@ fn lower_html_v2(
             out.push_str("</table></details></figure>");
         }
         "tree" => {
-            let label = attrs.get("label").or_else(|| attrs.get("title"));
-            match label.filter(|l| !l.trim().is_empty()) {
-                Some(l) => {
-                    let _ = write!(out, "<ul role=\"tree\" aria-label=\"{}\">", escape_html(l));
+            match v2::tree_title(attrs) {
+                Some(name) => {
+                    let _ = write!(out, "<ul role=\"tree\" aria-label=\"{}\">", escape_html(&name));
                 }
                 None => out.push_str("<ul role=\"tree\">"),
             }
@@ -862,11 +858,7 @@ fn lower_html_v2(
             let _ = write!(out, "{}</p>", escape_html(&words));
         }
         "music-score" => {
-            let label = attrs
-                .get("title")
-                .or_else(|| attrs.get("caption"))
-                .and_then(|value| v2::one_line_text(value))
-                .unwrap_or_else(|| "Music".to_owned());
+            let label = v2::music_score_label(attrs);
             let summary = v2::music_score_summary(attrs);
             let _ = write!(
                 out,
@@ -959,7 +951,6 @@ fn lower_html_tree_child(child: &SemanticDocNode, opts: &HtmlLowerOptions, out: 
 )]
 fn sparkline_polyline(points: &[f64], lo: f64, hi: f64) -> String {
     let mut out = String::new();
-    let span = hi - lo;
     let last = points.len().saturating_sub(1).max(1) as f64;
     for (i, v) in points.iter().enumerate() {
         let x = if points.len() == 1 {
@@ -967,8 +958,8 @@ fn sparkline_polyline(points: &[f64], lo: f64, hi: f64) -> String {
         } else {
             (i as f64) * 100.0 / last
         };
-        let y = if span > 0.0 {
-            ((v - lo) / span).mul_add(-20.0, 20.0)
+        let y = if hi > lo {
+            crate::semantic_v2::finite_range_fraction(*v, lo, hi).mul_add(-20.0, 20.0)
         } else {
             10.0
         };
@@ -1761,6 +1752,30 @@ mod tests {
         }
     }
 
+    #[test]
+    fn html_meter_attributes_preserve_small_ranges_without_display_rounding() {
+        let doc = SemanticDoc {
+            title: "Small meter values".into(),
+            actions: vec![],
+            root: v2_el(
+                "page",
+                &[],
+                None,
+                vec![v2_el(
+                    "meter",
+                    &[("label", "Signal"), ("min", "0.00001"), ("value", "0.00002"),
+                      ("max", "0.00003"), ("unit", "V")],
+                    None,
+                    vec![],
+                )],
+            ),
+        };
+        let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        assert!(html.contains(r#"<meter min="0.00001" max="0.00003" value="0.00002" aria-label="Signal">"#), "{html}");
+        assert!(html.contains("2e-5/3e-5 V"), "{html}");
+        assert!(!html.contains("0/0"), "{html}");
+    }
+
     fn v2_doc() -> SemanticDoc {
         SemanticDoc {
             title: "Status".into(),
@@ -1893,6 +1908,63 @@ mod tests {
         assert!(gemini.contains("[error] Sync failed"), "{gemini}");
         assert!(gemini.contains("Load: ▁▄▂█"), "{gemini}");
         assert!(gemini.contains("main.rs"), "{gemini}");
+    }
+
+    #[test]
+    fn html_sparkline_positions_extreme_finite_values() {
+        let doc = SemanticDoc {
+            title: "Trend".into(),
+            actions: vec![],
+            root: v2_el("page", &[], None, vec![
+                v2_el("sparkline", &[("points", "-1.7e308,0,1.7e308")], None, vec![]),
+                v2_el("sparkline", &[("points", "3")], None, vec![]),
+            ]),
+        };
+        let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        assert!(html.contains(r#"points="0,20 50,10 100,0""#), "{html}");
+        assert!(html.contains(r#"points="50,10""#), "{html}");
+        assert!(!html.contains("NaN"), "{html}");
+    }
+
+    #[test]
+    fn html_tree_uses_a_readable_title_when_the_label_is_blank() {
+        let item = || v2_el("tree-item", &[], Some("One"), vec![]);
+        let doc = SemanticDoc {
+            title: "Trees".into(),
+            actions: vec![],
+            root: v2_el("page", &[], None, vec![
+                v2_el("tree", &[("label", " "), ("title", "Lists & Notes")], None, vec![item()]),
+                v2_el("tree", &[("label", "Primary"), ("title", "Alternate")], None, vec![item()]),
+                v2_el("tree", &[("label", " "), ("title", " ")], None, vec![item()]),
+            ]),
+        };
+        let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        assert!(html.contains(r#"<ul role="tree" aria-label="Lists &amp; Notes">"#), "{html}");
+        assert!(html.contains(r#"<ul role="tree" aria-label="Primary">"#), "{html}");
+        assert!(html.contains(r#"<ul role="tree"><li role="treeitem">One"#), "{html}");
+    }
+
+    #[test]
+    fn html_music_region_uses_the_same_readable_name_as_its_caption() {
+        let doc = SemanticDoc {
+            title: "Scores".into(),
+            actions: vec![],
+            root: v2_el(
+                "page",
+                &[],
+                None,
+                vec![
+                    v2_el("music-score", &[("title", " "), ("caption", "Wind & Water")], None, vec![]),
+                    v2_el("music-score", &[("title", "Evening"), ("caption", "Alternate")], None, vec![]),
+                    v2_el("music-score", &[("title", " "), ("caption", " ")], None, vec![]),
+                ],
+            ),
+        };
+        let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        for name in ["Wind &amp; Water", "Evening", "Music"] {
+            let expected = format!(r#"aria-label="{name}" data-music-score="1">[{name}]</div>"#);
+            assert!(html.contains(&expected), "{html}");
+        }
     }
 
     #[test]

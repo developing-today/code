@@ -140,6 +140,17 @@ try {
   assert.equal(conflict.error,'Changed by another player')
   assert.equal(conflict.value.index,1)
 
+  // Start a real server turn. Guests play but cannot claim public ranks.
+  const until=Date.now()+38000
+  const claim={a:0,b:0,side:'a',turn:id,until,round:0}
+  a.send({type:'edit',key:'rally',rev:0,value:claim})
+  const turn=await a.next('edit')
+  assert.equal(turn.rev,1)
+  assert.deepEqual(await b.next('edit'),turn)
+  const input={type:'rally-input',tick:0,until,controls:Array(15).fill(-2),paused:false,share:true}
+  b.send(input)
+  await b.next('rally-error')
+  a.send(input)
   // Oracle: peers see legal motion and the spectator view. Invalid motion returns
   // the last committed location and must leave the durable anchor unchanged.
   a.send({type:'pose',name:'One',game:'rally',view:'[1]',points:[{x:x+20,y,n:n+1,ms:150}]})
@@ -147,7 +158,12 @@ try {
   assert.equal(ack.x,x+20)
   const peer=(await b.next('pose')).player
   assert.equal(peer.x,ack.x)
-  assert.equal(peer.view,'[1]')
+  assert.deepEqual(JSON.parse(peer.view).slice(0,3),[1,17,15])
+  a.send({type:'edit',key:'rally',rev:1,value:{a:99999,b:0,turn:'',until:0,side:'b',round:1}})
+  const handoff=await a.next('edit')
+  assert.equal(handoff.value.a,0)
+  assert.equal(handoff.value.side,'b')
+  assert.deepEqual(await b.next('edit'),handoff)
   a.send({type:'pose',points:[{x:x+1000,y,n:n+2,ms:150}]})
   assert.equal((await a.next('recover')).x,ack.x)
   const samples=[]
@@ -172,6 +188,8 @@ try {
   assert.equal(returning.welcome.state.fridge,undefined)
   assert.equal(returning.welcome.state.cards.value.index,1)
   assert.equal(returning.welcome.state.cards.rev,1)
+  assert.deepEqual(returning.welcome.state.rallyScores.value,[])
+  assert.equal(returning.welcome.state.rally.value.side,'b')
   assert.deepEqual(returning.welcome.people,[])
   console.log('PASS · two visitors, chat, spectator view, revision contention, rejected motion, departure and SQLite restart')
 } finally {

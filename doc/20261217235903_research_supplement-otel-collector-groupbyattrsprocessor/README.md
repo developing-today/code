@@ -15,10 +15,10 @@ It operates synchronously and **statelessly** in a single pass over each incomin
 
 The processor configuration exposes `keys` (`GroupByKeys []string` via `mapstructure:"keys"`):
 
-| Mode | Configuration | Behavior |
-| --- | --- | --- |
-| **Grouping mode** | `keys` contains one or more attribute names | Scans every span, log record, or metric data point for the listed attributes, promotes matching attributes to the `Resource` level (merging with existing Resource attributes), removes the promoted grouping attributes from metric data points, and groups matching records under a shared `Resource` and `InstrumentationScope` |
-| **Compaction mode** | `keys` is empty or omitted | Moves no attributes between levels; merges duplicate `Resource` and `InstrumentationScope` containers that already have identical attribute sets |
+| Mode                | Configuration                               | Behavior                                                                                                                                                                                                                                                                                                                           |
+| ------------------- | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Grouping mode**   | `keys` contains one or more attribute names | Scans every span, log record, or metric data point for the listed attributes, promotes matching attributes to the `Resource` level (merging with existing Resource attributes), removes the promoted grouping attributes from metric data points, and groups matching records under a shared `Resource` and `InstrumentationScope` |
+| **Compaction mode** | `keys` is empty or omitted                  | Moves no attributes between levels; merges duplicate `Resource` and `InstrumentationScope` containers that already have identical attribute sets                                                                                                                                                                                   |
 
 If a processed span, log record, or metric data point contains none of the configured grouping `keys`, it remains attached to its original `Resource` while duplicate instances of that `Resource` are still compacted.
 

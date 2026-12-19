@@ -24,7 +24,7 @@ RFC 5297 specifies **SIV (Synthetic Initialization Vector)** authenticated encry
 ## 3. Nonce-Misuse Resistance & Component Limits
 
 - **Deterministic vs. Nonce-based**: In deterministic mode, no nonce is passed. In nonce-based mode, the nonce (recommended >= 128 bits if random) is passed as the final associated-data string immediately before the plaintext.
-- **Nonce reuse impact**: Because `V` depends on all AD strings and the entire plaintext, reusing a nonce with two *different* messages produces completely different synthetic IVs and keystreams -- authenticity is unaffected and an attacker learns only whether two messages (with identical AD) were identical.
+- **Nonce reuse impact**: Because `V` depends on all AD strings and the entire plaintext, reusing a nonce with two _different_ messages produces completely different synthetic IVs and keystreams -- authenticity is unaffected and an attacker learns only whether two messages (with identical AD) were identical.
 - **AD component bound**: Because AES has a 128-bit block size, `S2V` MUST NOT receive more than **127** total input components. Since the plaintext occupies one component, callers may pass at most **126** associated-data components.
 
 ## 4. Verification Checklist (Static Audit)

@@ -154,6 +154,43 @@ $ id world download 0123456789abcdef0123456789abcdef0123456789abcdef0123456789ab
 
 Failures: a world with no installed module fails with `world has no installed module to download`, exit `1`. A hash mismatch fails the command, exit `1`. An invalid capability is refused by the host, exit `1`.
 
+## `preflight` (offline preview)
+
+Use a saved JSON preflight manifest to see the parity card for the CLI
+terminal without connecting to a world:
+
+```sh
+id world preflight --manifest ./preflight.json
+```
+
+Use the manifest object itself, not the surrounding `preflight_manifest`
+session frame. For an authorized HTTP surface that publishes the manifest,
+the body of `/.well-known/id/world/{world_id}/preflight` is already in that
+form. Save it first; the preview command accepts a local file, not a URL.
+
+This command needs a build with `world-state`, which the default CLI
+includes. A minimal build without it prints `this build has no world-state
+support` and produces no report. Use a world-enabled binary before
+changing the fixture; that message is about the binary, not the manifest.
+[Both build profiles were checked through Fleet](https://github.com/developing-today/fleet/actions/runs/50370461020).
+
+The command verifies the manifest's structure and digest, then prints the
+offline card. A malformed, altered, or oversized file fails without printing a
+card. The preview does not check a live host or release trust, grant consent,
+or admit a player. Use the normal [join](#join) for those live checks. No
+capability or admin token is required for the local preview.
+
+Add `--json` to receive one versioned report with the world ID, manifest
+digest, CLI surface and the same card text. A report says
+`verification: "local_manifest_integrity"` and
+`live_checks_performed: false`; it is not a join receipt or a trust decision.
+Invalid manifests produce no JSON on stdout.
+
+To compare the file with a digest obtained separately, add
+`--expect-manifest-digest HEX` (64 lowercase hex characters). A mismatch
+produces no report in either mode, even for an internally valid file.
+Matching this pin does not check who supplied the digest or authorize a join.
+
 ## `join`
 
 Joins a world and chats. Stdin lines are chat; `/input <hex>` sends opaque input. Server frames print as JSON lines on stdout.

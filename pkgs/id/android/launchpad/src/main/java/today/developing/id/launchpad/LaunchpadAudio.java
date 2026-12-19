@@ -283,35 +283,17 @@ final class LaunchpadAudio {
                     .build();
             track.play();
             short[] frame = new short[1024];
-            double phaseA = 0.0, phaseB = 0.0;
+            double[] phases = {0.0, 0.0, 0.0};
             long sampleIndex = 0L;
-            double[] harborScale = {261.63, 329.63, 392.00, 493.88};
-            double[] arcadeScale = {293.66, 369.99, 440.00, 587.33};
-            double[] cavernScale = {196.00, 233.08, 293.66, 392.00};
-            double[] parlorScale = {246.94, 311.13, 392.00, 493.88};
 
             while (musicRunning && !released && !Thread.currentThread().isInterrupted()) {
                 if (paused || prefs.effectiveMusicGain() <= 0f) {
                     Thread.sleep(60);
                     continue;
                 }
-                double[] scale = switch (musicTheme) {
-                    case "arcade" -> arcadeScale;
-                    case "cavern" -> cavernScale;
-                    case "parlor" -> parlorScale;
-                    default -> harborScale;
-                };
                 float gain = prefs.effectiveMusicGain() * focusDuck * 0.25f;
-                for (int i = 0; i < frame.length; i++, sampleIndex++) {
-                    int step = (int) ((sampleIndex / (SAMPLE_RATE / 2)) % scale.length);
-                    double root = scale[step] * 0.5;
-                    double arp = scale[(step + (int) ((sampleIndex / (SAMPLE_RATE / 4)) % 2)) % scale.length];
-                    phaseA += (2.0 * Math.PI * root) / SAMPLE_RATE;
-                    phaseB += (2.0 * Math.PI * arp) / SAMPLE_RATE;
-                    double env = 0.65 + 0.35 * Math.sin(sampleIndex * (2.0 * Math.PI / (SAMPLE_RATE * 2.0)));
-                    double sample = (Math.sin(phaseA) * 0.6 + Math.sin(phaseB) * 0.4 * musicIntensity) * env * gain;
-                    frame[i] = (short) Math.max(-32_000, Math.min(32_000, sample * 28_000.0));
-                }
+                synthesizeMusicFrame(frame, sampleIndex, musicTheme, musicIntensity, gain, phases);
+                sampleIndex += frame.length;
                 track.write(frame, 0, frame.length);
             }
         } catch (InterruptedException | RuntimeException ignored) {
@@ -369,6 +351,68 @@ final class LaunchpadAudio {
         loader.shutdownNow();
     }
 
+    static java.util.Set<String> cueNames() {
+        return CUES.keySet();
+    }
+
+    static short[] synthesizeCue(String name) {
+        CueSpec spec = name == null ? null : CUES.get(name.trim().toLowerCase());
+        return synthesize(spec != null ? spec : CUES.get("click"));
+    }
+
+    static short[] synthesizeSpec(double freqA, double freqB, int durationMs, int wave) {
+        return synthesize(new CueSpec(freqA, freqB, durationMs, wave));
+    }
+
+    static void synthesizeMusicFrame(
+            short[] frame,
+            long startSampleIndex,
+            String theme,
+            double intensity,
+            float gain,
+            double[] phases
+    ) {
+        if (frame == null || frame.length == 0) return;
+        if (gain <= 0f) {
+            java.util.Arrays.fill(frame, (short) 0);
+            return;
+        }
+        double[] harborScale = {261.63, 329.63, 392.00, 493.88};
+        double[] arcadeScale = {293.66, 369.99, 440.00, 587.33};
+        double[] cavernScale = {196.00, 233.08, 293.66, 392.00};
+        double[] parlorScale = {246.94, 311.13, 392.00, 493.88};
+        double[] scale = switch (theme == null ? "harbor" : theme) {
+            case "arcade" -> arcadeScale;
+            case "cavern" -> cavernScale;
+            case "parlor" -> parlorScale;
+            default -> harborScale;
+        };
+        double clampedIntensity = Math.max(0.1, Math.min(1.0, intensity));
+        double phaseA = phases.length > 0 ? phases[0] : 0.0;
+        double phaseB = phases.length > 1 ? phases[1] : 0.0;
+        double phaseC = phases.length > 2 ? phases[2] : 0.0;
+        long sampleIndex = startSampleIndex;
+        for (int i = 0; i < frame.length; i++, sampleIndex++) {
+            int step = (int) ((sampleIndex / (SAMPLE_RATE / 2)) % scale.length);
+            double root = scale[step] * 0.5;
+            double arp = scale[(step + (int) ((sampleIndex / (SAMPLE_RATE / 4)) % 2)) % scale.length];
+            double fifthPad = root * 1.5;
+            phaseA += (2.0 * Math.PI * root) / SAMPLE_RATE;
+            phaseB += (2.0 * Math.PI * arp) / SAMPLE_RATE;
+            phaseC += (2.0 * Math.PI * fifthPad) / SAMPLE_RATE;
+            double env = 0.65 + 0.35 * Math.sin(sampleIndex * (2.0 * Math.PI / (SAMPLE_RATE * 2.0)));
+            double sample = (
+                    Math.sin(phaseA) * 0.50
+                    + Math.sin(phaseB) * 0.32 * clampedIntensity
+                    + Math.sin(phaseC) * 0.18
+            ) * env * gain;
+            frame[i] = (short) Math.max(-32_000, Math.min(32_000, sample * 28_000.0));
+        }
+        if (phases.length > 0) phases[0] = phaseA % (2.0 * Math.PI);
+        if (phases.length > 1) phases[1] = phaseB % (2.0 * Math.PI);
+        if (phases.length > 2) phases[2] = phaseC % (2.0 * Math.PI);
+    }
+
     private static short[] synthesize(CueSpec spec) {
         int count = Math.max(128, (SAMPLE_RATE * spec.durationMs) / 1000);
         short[] samples = new short[count];
@@ -391,7 +435,7 @@ final class LaunchpadAudio {
         return samples;
     }
 
-    private static byte[] encodeWav(short[] pcm) {
+    static byte[] encodeWav(short[] pcm) {
         int dataBytes = pcm.length * 2;
         byte[] wav = new byte[44 + dataBytes];
         writeAscii(wav, 0, "RIFF");

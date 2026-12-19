@@ -2,9 +2,9 @@
 
 - **Track / Cells**: Track D (`D448`, `D449`, `D450`)
 - **Primary Sources**:
-  - The Rust Reference, *Constant items*: https://doc.rust-lang.org/reference/items/constant-items.html
-  - The Rust Reference, *Associated items (Associated constants)*: https://doc.rust-lang.org/reference/items/associated-items.html
-  - The Rust Reference, *Block expressions (Const blocks)*: https://doc.rust-lang.org/reference/expressions/block-expr.html
+  - The Rust Reference, _Constant items_: https://doc.rust-lang.org/reference/items/constant-items.html
+  - The Rust Reference, _Associated items (Associated constants)_: https://doc.rust-lang.org/reference/items/associated-items.html
+  - The Rust Reference, _Block expressions (Const blocks)_: https://doc.rust-lang.org/reference/expressions/block-expr.html
 
 ## Semantics & Syntax
 

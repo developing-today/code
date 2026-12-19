@@ -30,6 +30,9 @@ use id_store::tags::TagStore;
 use id_sync::fileops::{FileOpError, FileOps, claim_archive_name, snapshot_provenance_tags};
 use iroh_base::EndpointId;
 
+pub(crate) mod blob_stream;
+use blob_stream::{blob_handler, blob_upload_handler};
+
 mod discussions;
 pub(crate) mod file_handlers;
 use file_handlers::*;
@@ -649,6 +652,12 @@ fn create_router_inner(state: AppState) -> Router {
             "/api/upload",
             post(upload_handler).layer(DefaultBodyLimit::max(UPLOAD_BODY_LIMIT)),
         )
+        // Generic streaming blob upload API — bypasses DEFAULT_BODY_LIMIT so
+        // arbitrary-size payloads stream directly into the store in O(1) RAM.
+        .route(
+            "/api/blobs/upload",
+            post(blob_upload_handler).layer(DefaultBodyLimit::disable()),
+        )
         // Image listing API
         .route("/api/images", get(images_list_handler))
         // Tag REST API
@@ -1248,65 +1257,6 @@ fn reconcile_upload_filename(name: &str, ext: &str) -> String {
     // Keep any directory-free parent prefix out: upload names are plain
     // file names, and `file_stem` already drops the old extension.
     format!("{stem}.{ext}")
-}
-
-/// Blob handler - serves raw file content with appropriate Content-Type.
-///
-/// Used for media files to render directly in browser (images, video, audio, PDF).
-async fn blob_handler(
-    State(state): State<AppState>,
-    Path(hash): Path<String>,
-    Query(query): Query<BlobQuery>,
-) -> Response {
-    // Parse the hash
-    let Ok(parsed_hash) = id_core::iroh_hash::parse_hash(&hash) else {
-        return (StatusCode::BAD_REQUEST, "Invalid hash format").into_response();
-    };
-
-    // Read the blob content
-    let Ok(bytes) = state.store.blobs().get_bytes(parsed_hash).await else {
-        return (StatusCode::NOT_FOUND, "File not found").into_response();
-    };
-
-    // Determine content type from filename if provided, otherwise from hash lookup
-    let filename = match query.filename {
-        Some(name) => name,
-        None => get_file_name(&state.store, &hash)
-            .await
-            .unwrap_or_else(|| "file.bin".to_owned()),
-    };
-
-    // #908: the filename — including the caller-supplied `?filename=`
-    // parameter — must never select an *active* content type. Only a
-    // fixed allowlist of passive media/text types is served inline;
-    // everything else (html, css, js, json, xml, unknown) is served as
-    // an attachment download. Every blob response also carries `nosniff`
-    // and a sandboxing CSP so even an allowlisted type that can carry
-    // script (SVG) cannot execute in this origin on a top-level visit,
-    // while `<img>` embedding of images keeps working.
-    let (content_type, inline) = safe_blob_content_type(&filename);
-
-    let mut builder = Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, content_type)
-        .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
-        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
-        .header(
-            header::CONTENT_SECURITY_POLICY,
-            "default-src 'none'; sandbox",
-        );
-    if !inline {
-        builder = builder.header(header::CONTENT_DISPOSITION, "attachment");
-    }
-    builder
-        .body(Body::from(bytes.to_vec()))
-        .unwrap_or_else(|_| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to build response",
-            )
-                .into_response()
-        })
 }
 
 /// API handler for file list (partial fragment).

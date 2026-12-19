@@ -2,51 +2,8 @@
 import * as sdk from './sdk.mjs'
 import {boards,record as savePersonal} from './boards.mjs'
 const clamp=(x,a,b)=>Math.max(a,Math.min(x,b))
-const duration=24*60
-const rail=26, line=312, arc=120
-const speed=3.4
-export const idle=()=>({a:0,b:0,turn:'',side:'a',round:0,until:0})
-export const serve=(seed=0)=>({
-  seed, tick:0, x:240, y:line-15, vx:seed%2 ? -1.25 : 1.25, vy:-speed,
-  pad:240, score:0, lives:3, returns:0, chain:0, spark:-100
-})
-export const over=s=>s.lives===0 || s.tick>=duration
-export const hoop=s=>240+Math.round(146*Math.sin((s.seed%300+s.tick)*.028))
-export const half=s=>Math.max(32,53-s.returns*1.2)
-export function advance(s,{direction=0,target=null}={}) {
-  if (over(s)) return s
-  const r={...s,tick:s.tick+1}
-  const reach=half(s)
-  const move=target==null ? direction*7 : clamp(target-s.pad,-9,9)
-  r.pad=clamp(s.pad+move,rail+reach,480-rail-reach)
-  r.x+=r.vx
-  r.y+=r.vy
-  if (r.x<rail || r.x>480-rail) {
-    r.x=clamp(r.x,rail,480-rail)
-    r.vx=-r.vx
-  }
-  if (r.y<55) { r.y=55; r.vy=-r.vy }
-  if ((s.y<arc)!==(r.y<arc) && Math.abs(r.x-hoop(r))<34) {
-    r.score+=4
-    r.spark=r.tick
-  }
-  if (r.y>=line && s.y<line && Math.abs(r.x-r.pad)<=reach+6) {
-    const slice=clamp((r.x-r.pad)/reach,-1,1)
-    r.vx=clamp(slice*3.9+move*.15,-4.75,4.75)
-    r.vy=-Math.min(6,speed+(++r.returns)*.23)
-    r.y=line
-    r.score+=Math.min(5,++r.chain)
-  }
-  if (r.y>=355) {
-    r.lives--
-    r.chain=0
-    r.x=r.pad
-    r.y=line-15
-    r.vy=-speed
-    r.vx=r.x>240 ? -1.6 : 1.6
-  }
-  return r
-}
+import {line,arc,duration,speed,advance,serve,over,half,hoop,snapshot,idle,streamTurn} from './scores.mjs'
+export {advance,serve,over,half,hoop,snapshot,idle}
 
 export function replayRally(seed,sequence,until) {
   let s=serve(seed), input={}, i=0
@@ -66,10 +23,6 @@ export const rallyGame={
     (Number.isInteger(i.target)&&i.target>=0&&i.target<=480))
 }
 
-export function snapshot(s,paused) {
-  return JSON.stringify([1,s.seed,s.tick,Math.round(s.x),Math.round(s.y),Math.round(s.pad),
-    s.score,s.lives,s.returns,s.chain,s.spark,Number(paused)])
-}
 export function decode(text) {
   if (typeof text!=='string'||text.length>200) return null
   let row
@@ -186,16 +139,34 @@ export const release=(room,id,now,score)=>{
 // panel was dismissed. Losing connectivity or ownership cancels the release.
 export function passTurn(api,lease,score,now=Date.now,delay=setTimeout) {
   const id=api.player.id
+  let done=false,unsub=null,timer=null,watching=false
+  const cleanup=()=>{
+    done=true
+    if(delay===setTimeout&&timer!==null){clearTimeout(timer);timer=null}
+    if(typeof unsub==='function'){const off=unsub;unsub=null;try{off()}catch{}}
+  }
   function attempt() {
-    if (!api.online() || api.player.id!==id) return
+    if(done)return
+    if(!api.online()||api.player.id!==id){cleanup();return}
     const current=api.read('rally',idle())
-    if (current.until!==lease.until || current.turn!==id || current.round!==lease.round) return
-    const next=release(current,id,now(),score)
-    if (!next) return
-    if (api.writable && !api.writable('rally')) {
-      delay(attempt,100)
+    if(current.until!==lease.until||current.turn!==id||current.round!==lease.round){cleanup();return}
+    const at=now()
+    if(at>=lease.until){cleanup();return}
+    const next=release(current,id,at,score)
+    if(!next){cleanup();return}
+    if(api.writable&&!api.writable('rally')){
+      if(!watching&&typeof api.watch==='function'){
+        watching=true
+        // Always unsubscribe explicitly so calling passTurn inside onClose cannot leak.
+        const off=api.watch('rally',()=>{if(!done)attempt()})
+        if(done){if(typeof off==='function'){try{off()}catch{}}}
+        else unsub=typeof off==='function'?off:null
+      }
+      if(done)return
+      if(timer===null)timer=delay(()=>{timer=null;attempt()},10)
       return
     }
+    cleanup()
     api.write('rally',next)
   }
   attempt()
@@ -207,8 +178,8 @@ function interpolate(prev,current,k) {
   return p
 }
 
-export function rally(api,watch=false) {
-  const panel=api.panel('Rally')
+export function rally(api,watch=false,deal) {
+  const panel=api.panel(deal?'Rally · Practice serve '+deal:'Rally')
   const root=document.createElement('div')
   root.className='rally'
   root.innerHTML=`<style>
@@ -247,9 +218,15 @@ export function rally(api,watch=false) {
   <button data-personal>Personal records</button>
   <button data-clear>Clear local replay</button>
   <div data-cloud hidden><label><input type="checkbox"> Back up future runs privately on this account</label>
-  <p>Includes controls, settings and game states. This court uses self-reported scores.</p>
+  <p>Includes controls, settings and game states. The server scores shared turns.</p>
   <button data-restore>Restore latest</button> <button data-delete>Delete latest backup</button></div>
-  <small aria-live="polite">Full replay saved on this device after a run.</small></details>`
+  <small aria-live="polite">Full replay saved on this device after a run.</small></details>
+  <details data-ranks><summary>Court top ten</summary>
+  <p>Best completed online turn per account. Paused, stepped and late runs stay off this list.</p>
+  <label><input type="checkbox" data-share> Share my next best turn with my name and ID suffix</label>
+  <button data-withdraw hidden>Remove my public score</button>
+  <small data-withdraw-note aria-live="polite"></small>
+  <ol style="text-align:left;max-width:28em;margin:auto;overflow-wrap:anywhere"></ol></details>`
   panel.appendChild(root)
   const get=q=>root.querySelector(q)
   const canvas=get('canvas'),c=canvas.getContext('2d')
@@ -261,6 +238,30 @@ export function rally(api,watch=false) {
   const message=get('small'),restore=get('[data-restore]'),remove=get('[data-delete]')
   const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
   const p=api.player
+  const ranks=get('[data-ranks]'),share=get('[data-share]'),leaders=get('ol')
+  const withdraw=get('[data-withdraw]'),note=get('[data-withdraw-note]')
+  withdraw.onclick=()=>{
+    share.checked=false
+    note.textContent=api.withdrawScore?.()?'Removal requested. Prior activity stays in the room log.':'Connect to remove your score.'
+  }
+  let controls=null,shownRows=null,wasOnline
+  function updateRanks(online) {
+    const signed=online&&/^u-[a-f0-9]{32}$/.test(p.id)
+    share.parentElement.hidden=watch||!signed
+    share.disabled=playing()
+    withdraw.hidden=watch||!signed||playing()
+    const rows=api.rallyScores?.()??[]
+    if(rows===shownRows&&wasOnline===online)return
+    shownRows=rows
+    wasOnline=online
+    leaders.replaceChildren()
+    if(!rows.length)leaders.textContent=online?'No public turns yet':'Connect to see the court list'
+    for(const row of rows){
+      const item=document.createElement('li')
+      item.textContent=row.name+' · '+row.tag+'  —  '+row.points+' pts'
+      leaders.append(item)
+    }
+  }
   // The host already prefixes this key with the Launchpad owner. Socket IDs
   // change at handshake and must not determine access to a local recording.
   const slot='rally.latest'
@@ -276,7 +277,7 @@ export function rally(api,watch=false) {
     catch(error){message.textContent=error.message||'Backup unavailable'}
     finally {busy=restore.disabled=remove.disabled=false}
   }
-  if (!watch && sdk.replayArchive) sdk.replayArchive().then(a=>{
+  if (!api.place && !watch && sdk.replayArchive) sdk.replayArchive().then(a=>{
     if (closed||!a) return
     const scope=typeof api.owner==='function' ? api.owner() : api.owner
     if (!scope || scope!==a.owner) {
@@ -312,7 +313,7 @@ export function rally(api,watch=false) {
   p.view=''
   api.pose?.()
   let room=api.read('rally',idle()),s=serve(),mode='idle',paused=false,dirty=true
-  let last=performance.now(),elapsed=0,job,offline=!api.online(),input={},priorInput=''
+  let last=performance.now(),elapsed=0,job,raf=false,offline=!api.online(),input={},priorInput=''
   let prev,remote,remoteAt=0,remoteId='',shown='',previousFrame='',summary=''
   const playing=()=>mode==='shared'||mode==='practice'
   const active=()=>!!room.turn && room.until>Date.now()
@@ -323,13 +324,15 @@ export function rally(api,watch=false) {
   function update() {
     dirty=false
     const connected=api.online(), player=api.people().find(q=>q.id===room.turn)
+    ranks.hidden=playing()||!!viewer
+    if(!ranks.hidden)updateRanks(connected)
     const team=room.side==='a' ? 'Jade' : 'Rose'
     score.textContent='Jade '+room.a+' · Rose '+room.b
     const seconds=Math.max(0,Math.ceil((room.until-Date.now())/1000))
     let text
     if (playing()) text=mode==='practice' ? 'Practice'+(offline ? ' *' : '') : team+' · '+seconds+'s to pass'
     else if (!connected) text=summary||'Offline *'
-    else if (active()) text=(player?.name || team)+' · '+seconds+'s'
+    else if (active()) text=(api.contacts?.label(player) || player?.name || team)+' · '+seconds+'s'
     else if (room.round===6) text=room.a===room.b ? 'Draw' : (room.a>room.b ? 'Jade' : 'Rose')+' wins'
     else text=summary || (watch ? 'Waiting for players' : team+' · turn '+(room.round+1)+'/6')
     if (!viewer && status.textContent!==text) status.textContent=text
@@ -357,7 +360,11 @@ export function rally(api,watch=false) {
   function finish(reason) {
     if (!playing()) return
     if (!api.online()) offline=true
-    if (mode==='shared') passTurn(api,room,s.score)
+    if (mode==='shared') {
+      controls?.flush()
+      passTurn(api,room,s.score)
+    }
+    controls=null
     write(reason)
     write('end')
     run.end()
@@ -388,16 +395,17 @@ export function rally(api,watch=false) {
       if (!api.online()||!next||api.write('rally',next)===false) return
       room=next
     }
+    controls=shared ? streamTurn(api,room,share.checked) : null
     mode=shared ? 'shared' : 'practice'
     offline=!api.online()||(restarting&&offline)
     paused=false
     summary=''
-    const seed=shared ? 17+Math.floor(room.round/2) : Math.floor(Math.random()*1000)
+    const seed=shared ? 17+Math.floor(room.round/2) : (deal??Math.floor(Math.random()*1000))
     if (restarting) {
       write('restart')
       run.restart(seed)
     } else {
-      run=sdk.createRun(rallyGame,{seed,settings:{hz:60,duration,mode},online:api.online})
+      run=sdk.createRun(rallyGame,{seed,settings:{hz:60,duration,mode:!shared&&deal?'deal-'+deal:mode},online:api.online})
     }
     s=run.state
     keys.clear()
@@ -411,10 +419,12 @@ export function rally(api,watch=false) {
     write('settings',{speed,reducedMotion:reduced})
     canvas.focus({preventScroll:true})
     update()
+    wake()
   }
   function setPaused(next) {
     if (!playing()||next===paused) return
     paused=next
+    controls?.pause(paused)
     if (paused) run.pause()
     else run.resume()
     elapsed=0
@@ -431,17 +441,26 @@ export function rally(api,watch=false) {
     }
     const prev=s
     s=manual ? run.nextTick() : run.tick()
+    controls?.frame(input)
     if (manual || s.tick%15===0 || prev.score!==s.score || prev.lives!==s.lives)
       write(manual ? 'tick' : 'frame')
     if (prev.score!==s.score) api.sound(s.spark===s.tick ? 'goal' : 'kick')
     if (over(s)) finish(s.lives ? 'time' : 'miss')
   }
+  function wake() {
+    if (closed || raf || viewer) return
+    raf=true
+    job=requestAnimationFrame(render)
+  }
   function render(t) {
+    raf=false
+    if (closed) return
     const dt=clamp(t-last,0,100)
     last=t
     const online=api.online()
     if (playing() && !online) offline=true
     if (mode==='shared' && (!online||!active()||room.turn!==p.id)) {
+      controls=null
       mode='practice'
       run.settings({hz:60,duration,mode})
       p.view=''
@@ -450,10 +469,8 @@ export function rally(api,watch=false) {
       dirty=true
     }
     if (dirty || Math.floor(t/250)!==Math.floor((t-dt)/250)) update()
-    if (viewer) {
-      job=requestAnimationFrame(render)
-      return
-    } else if (playing()) {
+    if (viewer) return
+    if (playing()) {
       if (!paused) elapsed+=dt
       while (playing() && elapsed>=1000/60) { elapsed-=1000/60; step() }
       if (mode==='shared') p.view=snapshot(s,paused)
@@ -482,22 +499,43 @@ export function rally(api,watch=false) {
       shown=caption
       remoteId=''
     }
-    if (playing()||active()) shown=''
-    job=requestAnimationFrame(render)
+    if (playing()||(active()&&online)) {
+      shown=''
+      wake()
+    }
   }
   const keys=new Set()
+  let activePointer=null
   function steer(e) {
     if (!playing() || !e.isPrimary) return
     const rect=canvas.getBoundingClientRect()
     input={target:clamp(Math.round(480*(e.clientX-rect.left)/rect.width),0,480)}
   }
+  function stopPointer(e) {
+    if (activePointer!==null && (!e || e.pointerId===activePointer)) {
+      activePointer=null
+      window.removeEventListener('pointerup',stopPointer)
+      window.removeEventListener('pointercancel',stopPointer)
+    }
+  }
   canvas.oncontextmenu=e=>e.preventDefault()
   canvas.onpointerdown=e=>{
     if (!playing() || !e.isPrimary || e.button!==0) return
-    canvas.setPointerCapture(e.pointerId)
+    stopPointer()
+    activePointer=e.pointerId
+    window.addEventListener('pointerup',stopPointer)
+    window.addEventListener('pointercancel',stopPointer)
+    try { canvas.setPointerCapture(e.pointerId) } catch {}
     steer(e)
   }
-  canvas.onpointermove=e=>{if (canvas.hasPointerCapture(e.pointerId)) steer(e)}
+  canvas.onpointermove=e=>{
+    if (activePointer!==null && e.pointerId===activePointer) {
+      if (e.buttons===0) { stopPointer(e); return }
+      steer(e)
+    }
+  }
+  canvas.onpointerup=stopPointer
+  canvas.onpointercancel=stopPointer
   const key=e=>{
     if (!playing()||e.ctrlKey||e.metaKey||e.altKey||!['ArrowLeft','ArrowRight','KeyA','KeyD','Space'].includes(e.code)) return
     if (e.code==='Space' && e.target!==canvas) return
@@ -511,7 +549,7 @@ export function rally(api,watch=false) {
     else keys.delete(e.code)
     input={direction:Number(keys.has('ArrowRight')||keys.has('KeyD'))-Number(keys.has('ArrowLeft')||keys.has('KeyA'))}
   }
-  const blur=()=>{keys.clear();input={};setPaused(true);viewer?.pause()}
+  const blur=()=>{stopPointer();keys.clear();input={};setPaused(true);viewer?.pause()}
   const visibility=()=>{if (document.hidden) blur()}
   window.addEventListener('keydown',key,true)
   window.addEventListener('keyup',key,true)
@@ -535,6 +573,10 @@ export function rally(api,watch=false) {
       viewer.close()
       viewer=null
       shown=''
+      update()
+      if (active()) wake()
+      else render(performance.now())
+      return
     } else if (record && !playing() && !watch) {
       try {
         viewer=sdk.replay(rallyGame,record)
@@ -550,9 +592,17 @@ export function rally(api,watch=false) {
     update()
   }
   seek.oninput=()=>{ viewer?.seek(+seek.value); update() }
-  api.watch('rally',state=>{ room=state||idle();dirty=true })
+  api.watch('rally',state=>{
+    if (closed) return
+    room=state||idle()
+    dirty=true
+    update()
+    if (active()) wake()
+  })
   api.onClose(()=>{
     closed=true
+    raf=false
+    stopPointer()
     cancelAnimationFrame(job)
     viewer?.close()
     finish('leave')
@@ -564,6 +614,5 @@ export function rally(api,watch=false) {
     window.removeEventListener('blur',blur)
     document.removeEventListener('visibilitychange',visibility)
   })
-  update()
-  job=requestAnimationFrame(render)
+  render(performance.now())
 }

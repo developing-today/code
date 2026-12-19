@@ -19,6 +19,13 @@ test('Super catalog oracle • a single discoverable world, 24 different curated
 test('Super release oracle • every local import is staged and cached, server and test code stay private',()=>{
   const shell=source('build-starter.sh')
   const staged=new Set(shell.match(/cp super\/\{([^}]+)\}/)[1].split(','))
+  for(const [,name] of shell.matchAll(/^cp super\/(\S+\.mjs) "\$dest\/super\/(?:avatars\/)?"/gm))staged.add(name)
+  const bundles=new Set()
+  for(const [,name] of shell.matchAll(/^node_modules\/\.bin\/esbuild super\/(\S+\.mjs) --bundle .*--outfile="\$dest\/super\/\1"/gm)){
+    staged.add(name)
+    bundles.add(name)
+  }
+  assert.ok(bundles.has('marks.mjs'))
   const sw=source('super/sw.mjs')
   const visited=new Set()
   function visit(name) {
@@ -27,6 +34,7 @@ test('Super release oracle • every local import is staged and cached, server a
     assert.ok(staged.has(name),'Unstaged '+name)
     assert.ok(sw.includes("'"+name+"'"),'Missing offline dependency '+name)
     const mod=source('super/'+name)
+    if(bundles.has(name))return // esbuild follows and inlines this subtree
     for(const [,path] of mod.matchAll(/(?:from\s*|import\s*\(\s*)['"]\.\/([^'"]+\.mjs)['"]/g))visit(path)
   }
   visit('main.mjs')
@@ -36,4 +44,22 @@ test('Super release oracle • every local import is staged and cached, server a
   assert.ok(config.durable_objects.bindings.some(b=>b.name==='SUPER_WORLD'&&b.class_name==='SuperWorld'))
   assert.ok(config.migrations.some(m=>m.new_sqlite_classes.includes('SuperWorld')))
   assert.match(source('src/realms-release.ts'),/export \{ SuperWorld \}/)
+})
+
+test('Super cabinet oracle • full-screen arcade mode and tap-to-walk setting stay wired across host and player',()=>{
+  const main=source('super/main.mjs')
+  const hotelCss=source('super/hotel.css')
+  const playerJs=source('player/player.mjs')
+  const playerCss=source('player/player.css')
+  const view=source('super/cabinet.mjs')
+  assert.match(main,/cabinetView\(api,dialog,frame,preferences\)/)
+  assert.match(view,/dialog\.classList\.add\('game-view'\)/)
+  assert.match(view,/dialog\.classList\.remove\('game-view','framed'\)/)
+  assert.match(view,/url\.searchParams\.set\('cabinet','1'\)/)
+  assert.match(main,/local\('tapWalk',false\)/)
+  assert.match(source('super/controls.mjs'),/Click or tap to walk/)
+  assert.match(hotelCss,/#panel\.game-view/)
+  assert.match(playerJs,/presentation\.get\("cabinet"\)===\x221\x22/)
+  assert.match(playerJs,/searchParams\.get\("embed"\) === "cabinet"/)
+  assert.match(playerCss,/body\[data-embed="cabinet"\] nav#midway/)
 })

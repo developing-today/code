@@ -12,4 +12,6 @@ Use `BitBoard.reachable_within(seeds, passable, moves)` for bounded cardinal rea
 
 `MotionBatch.step` composes that checked motion with a world of bodies. Give it a bounded list of entity handles and accelerations; it applies at most one control per entity and leaves unselected bodies alone. Invalid handles, duplicate entities, missing components and arithmetic errors fail the whole frame without exposing a partial successor.
 
+`SimSnapshot` provides zero-dependency 64-bit FNV-1a checksums (`fnv1a64`, `checksum_u64s`, `checksum_fixed`), deterministic seed mixing (`mix_seed`), and self-verifying snapshot envelopes (`encode_envelope`, `decode_envelope`, `verify_envelope`).
+
 Multi-component ECS queries, scheduling, and host integration are out of scope.

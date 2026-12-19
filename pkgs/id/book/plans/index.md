@@ -46,7 +46,34 @@ This chapter is the central consolidation index for active project plans, engine
 | Wave 5 | Launchpad `/try/pair/ws` `PairRelayRoom`, `/try/community/stream` + offline outbox, PWA Service Worker, SQLite FTS5 graph search, `Cmd/Ctrl+K` palette, mobile `#session-tabs`, 10-version rollback + `idp_` tokens | `id-explorer` suite (`477` pass, `0` fail, `4` skip), `esbuild`, Android shell checks (`#27620`) |
 | Wave 6 | Iterative-deepening minimax engines (`board-engine.mjs`) for 6 board games, interactive 9×9 Shogi tabletop, sample-accurate `rhythm.mjs`, bespoke `grid-canvas.mjs` | `id-explorer` suite (`489` pass, `0` fail, `4` skip), `esbuild`, Android CI green (`#27669`) |
 | Wave 7 | Multi-graph `JoinQuery` & `GraphLiveSubBridge` (`id-store`), `HeldSession::gap_before` SSE `gap_reset` (`id-web`), `world.ts` `gap_reset` resnapshot handling | `id-store --lib graph_` (`40` pass), `id-web --lib world_ws` (`45` pass), module reachability `OK (1033 files in 30 crates)`, `esbuild` green (`#27695`) |
+| Wave 8 | Consolidated active project plans into `pkgs/id/book/plans/`, registered in `SUMMARY.md` (`142` chapters), reconciled verified drift across architecture, hosted, D1 PoC, data stores, deploy, and rollout chapters | `docs-check` (`39` unit tests OK), `check_books.py --book id --strict-no-baseline` (`0` errors, `142` chapters), `app_roster.py --check` (`285` manifests) (`#27697`) |
+| Wave 11 | Sharded `/try/community/stream` into per-actor DOs (`private-stream:v1:<actorId>`) with async `waitUntil` notify fan-out, fixed `PairRelayRoom.drop` single-fire `onEmpty`, added `pair-relay.test.mjs` & `outbox-and-sw.test.mjs` | `npm test --prefix pkgs/id-explorer` (`797` tests: `793` pass, `0` fail, `4` skipped) (`#27937`) |
+| Wave 12 | Added optional `createTapWalk` click/tap-to-walk setting (`#27928`) and edge-to-edge full-screen `#panel[open].cabinet-mode` + `?embed=cabinet` arcade launches (`#27929`) in ID Super & Player | `npm run test:super --prefix pkgs/id-explorer` (`290` pass, `0` fail), `movement.test.mjs` + `super.test.mjs` (`11` pass), `check-android-shell.sh` `PASS` (`#27939`) |
+| Wave 13 | Refactored Android `LaunchpadAudio` with fifth-harmonic ambient pad voice & testable `cueNames`/`synthesizeCue`/`synthesizeMusicFrame`/`encodeWav` helpers; added `LaunchpadAudioTest.java` | `check-android-shell.sh` `PASS`; Gradle JUnit CI runs on `main` (`#27941`) |
 
 ## Pre-release deployments and follow-up tracking
 
-Pre-release Cloudflare Worker deploys (`id-explorer-deploy.yml`), documentation book builds (`id-docs.yml`, `mcpx-docs.yml`), CI verification receipts, and deduplicated follow-up GitHub issues are recorded here upon completion of the Wave 9–10 deployment and triage pass.
+### Wave 9 CI and pre-release deployment receipts (`2026-12-18`, commit `e4b8a7a1a3`)
+
+| Workflow | Run ID | Commit | Result | Notes |
+| --- | --- | --- | --- | --- |
+| `id-explorer deploy` | [`50298168612`](https://github.com/developing-today/code/actions/runs/50298168612) | `e4b8a7a` | `publish` `success` (`deploy` queued after descendant `83dcfd9` run [`50300184070`](https://github.com/developing-today/code/actions/runs/50300184070) `success`) | Built `id` container image, all 284 browser WASM apps, and verified live Worker `e4b8a7a1a3` via `release-census.mjs --fail-on-drift` |
+| `id docs` | [`50298172933`](https://github.com/developing-today/code/actions/runs/50298172933) | `e4b8a7a` | `success` | Verified `.#id-docs` Nix mdBook build & `docs-check` |
+| `mcpx docs` | [`50298177466`](https://github.com/developing-today/code/actions/runs/50298177466) | `e4b8a7a` | `success` | Published all four combined books to GitHub Pages |
+| `id hosted-worker tests` | [`50298185805`](https://github.com/developing-today/code/actions/runs/50298185805) | `e4b8a7a` | `success` | Verified hosted-worker local scaffold test suite |
+| `id launchpad android tests` | [`50298190250`](https://github.com/developing-today/code/actions/runs/50298190250) | `e4b8a7a` | `success` | Verified Gradle unit tests and synced offline bundle assets |
+| `id roc game` | [`50298181871`](https://github.com/developing-today/code/actions/runs/50298181871) | `e4b8a7a` | `7/8` jobs `success` (`failure` on pre-existing template pin) | Only `Rust basic CLI template build + tests` failed (`Stable 1.99.1 is not available`; subsequently pinned to `1.84.0` in `#27739`) |
+
+### Live endpoint verification (`2026-12-18`)
+
+- **Launchpad pre-release Worker (`https://id-launchpad.developing-today.workers.dev`)**: verified HTTP `200` on `/version` (`{"version":"e4b8a7a1a3457e04bbb459c484f9d7ffa9cb55c2"}`), `/try/store/`, `/try/store/sw.js`, `/try/store/manifest.webmanifest`, `/.well-known/id-graph`, and `/try/graph/api?q=launchpad`.
+- **GitHub Pages combined book deployment (`https://developing-today.github.io/code/`)**: verified HTTP `200` across all four books and the new consolidated chapters (`/code/id/`, `/code/id/plans/index.html`, `/code/id/plans/launchpad-platform.html`, `/code/id/plans/flagship-apps-and-games.html`, `/code/`, `/code/fleet/`, `/code/atlas/`).
+
+### Deduplicated follow-up issues
+
+- [#27711](https://github.com/developing-today/code/issues/27711): Upgrade the 40 shallow `<250 LOC` Roc apps across the 285-app roster from single-screen demos/calculators to persistent, interactive apps.
+- [#27712](https://github.com/developing-today/code/issues/27712): Wire durable `id-graph` persistence, `GraphLiveSubBridge` subscriptions, and offline conflict resolution into flagship productivity apps (`checklist`, `obsidian`, `notebook`, `bookmarks`).
+- [#27713](https://github.com/developing-today/code/issues/27713): Launchpad scale & native capabilities — per-actor private-stream DO sharding and `PairRelayRoom`/SW/outbox unit tests landed in `#27937`; Android `LaunchpadAudio` PCM/WAV tests landed in `#27941`; native Android JNI `id-client`/`id-android-remote` Iroh bindings and full browser Playwright WebRTC failover E2E remain open.
+- [#27737](https://github.com/developing-today/code/issues/27737): Pre-existing CI/docs baseline items — `check-rust-module-reach.sh` preservation-fixture skip landed in `#27656` (`OK: 1424 files in 52 crates`) and `rust-basic-cli-template` toolchain pin (`channel = "1.84.0"`) landed in `#27739`; only optional `pkgs/mcpx/docs/index.md:1` `h1-summary` alignment remains.
+- Resolved upstream since Wave 8: [#27635](https://github.com/developing-today/code/issues/27635) (`id-core` transport-hop test), [#27636](https://github.com/developing-today/code/issues/27636) (`eights`/`harbor-hex` manifests), [#27928](https://github.com/developing-today/code/issues/27928) (Super tap-to-walk, `#27939`), and [#27929](https://github.com/developing-today/code/issues/27929) (Super full-screen arcade cabinets, `#27939`).
+
