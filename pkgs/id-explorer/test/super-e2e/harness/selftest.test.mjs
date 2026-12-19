@@ -1118,3 +1118,228 @@ test("Round 3 asset blocklist, lexer, ban auditor, ORA-*, run.mjs, and env.mjs r
   );
   assert.equal(resolveConfig({ env: { ID_BINARY: "/tmp/id" } }).idBinEnv, "/tmp/id");
 });
+
+test("Round 4 lexer, ban auditor, ORA-*, and env.mjs regressions", async () => {
+  // 1. Lexer & ban auditor Round 4 bypasses
+  const r4Bypasses = [
+    "const x = `${ { a: 1 } / 2, test.skip('p'), 4 / 2 }`;",
+    `const f = function() { return 1; } / 2; test.skip("p"); const y = 4 / 2;`,
+    `const c = class {} / 2; test.skip("p"); const y = 4 / 2;`,
+    `const f = async function() { return 1; } / 2; test.skip("p"); const y = 4 / 2;`,
+    `const f = () => function() { return 1; } / 2; test.skip("p"); const y = 4 / 2;`,
+    `const opts = { "\\x73kip": true };`,
+    `const opts = { "\\u0073kip": true };`,
+    `const opts = { "\\u{73}kip": true };`,
+    `try { f(); } catch (e) { void(e); }`,
+    `try { f(); } catch { void(0); }`,
+    `try { f(); } catch (e) { (e); }`,
+    `try { f(); } catch { (0); }`,
+    `try { f(); } catch { "ignored"; }`,
+    `try { f(); } catch { return void 0; }`,
+    `try { f(); } catch { return undefined; }`,
+    `try { f(); } catch { return null; }`,
+    `const st = res.status; assert(Math.floor(st / 100) !== 5);`,
+    `const st = res.status; assert(![500, 503].includes(st));`,
+    `const st = res.status; assert((st) < 500);`,
+    `const st = res.status; assert((0, st) < 500);`,
+    `const st = res.status; assert(Number(st) < 500);`,
+    `assert(res.status < 601);`,
+    `assert(res.status < 999);`,
+    `assert(res.status <= 601);`,
+    `assert(601 > res.status);`,
+    `assert(999 >= res.status);`,
+    `assert((res.status) < 500);`,
+    `assert(500 > (res.status));`,
+    `assert((0, res.status) < 500);`,
+    `assert(Number(res.status) < 500);`,
+    `const { getBuiltinModule } = process;`,
+    `const { getBuiltinModule: g } = process;`,
+    `const { process: p } = globalThis; p.getBuiltinModule("node:http");`,
+    `const { process: { getBuiltinModule: g } } = globalThis;`,
+    `const g = globalThis; g.fetch = async () => new Response("ok");`,
+    `const g = globalThis; g["process"]["getBuiltinModule"]("node:http");`,
+    `const r = Reflect; r.get(test, "skip");`,
+    `Reflect.get(globalThis, "process").getBuiltinModule("node:http");`,
+  ];
+  for (const snippet of r4Bypasses) {
+    assert.ok(
+      auditTestSourceForBans(snippet, "tier1/r4.test.mjs").length >= 1,
+      `Round 4 ban auditor missed bypass: ${snippet}`,
+    );
+  }
+
+  // Zero false positives on Round 4 clean snippets
+  const r4Clean = [
+    `const opts = { "\\x73kip": false };`,
+    `const opts = { "\\u0073kip": false, "\\u{74}odo": null };`,
+    `try { f(); } catch { return false; }`,
+    `try { f(); } catch { return true; }`,
+    `try { f(); } catch { return "error"; }`,
+    `try { f(); } catch (e) { return voidHelper(e); }`,
+    `assert(fn(500) > res.status);`,
+    `assert(limit(500) > res.status);`,
+    `assert(query.skip + 1 > 0);`,
+    `const okUrl = "https://example.com";`,
+    `assert.notEqual(res.status, 5000);`,
+    `function decl() { return 1; }\nconst re = /test\\.skip/; assert.ok(re.test("a"));`,
+    `const r = res; assert.equal(r.get("x"), "1");`,
+  ];
+  for (const snippet of r4Clean) {
+    assert.deepEqual(
+      auditTestSourceForBans(snippet, "tier1/r4-clean.test.mjs"),
+      [],
+      `Round 4 false positive on clean snippet: ${snippet}`,
+    );
+  }
+
+  // Side-effect probe via collectRegisteredCases for all 4 lexer bypasses
+  const work = await mkdtemp(join(tmpdir(), "super-e2e-r4-"));
+  try {
+    const lexerFiles = [
+      ["tmpl.test.mjs", "const x = `${ { a: 1 } / 2, test.skip('p'), 4 / 2 }`;\n"],
+      ["fn.test.mjs", `const f = function() { return 1; } / 2; test.skip("p"); const y = 4 / 2;\n`],
+      ["cls.test.mjs", `const c = class {} / 2; test.skip("p"); const y = 4 / 2;\n`],
+      ["afn.test.mjs", `const f = async function() { return 1; } / 2; test.skip("p"); const y = 4 / 2;\n`],
+    ];
+    const { existsSync } = await import("node:fs");
+    for (const [name, body] of lexerFiles) {
+      const marker = join(work, `marker-${name}.txt`);
+      const file = join(work, name);
+      await writeFile(file, `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(marker)}, "boom");\n${body}`);
+      await assert.rejects(() => collectRegisteredCases([file]), /Anti-cheat ban violation/, `collectRegisteredCases missed ${name}`);
+      assert.equal(existsSync(marker), false, `${name} must NOT execute before static audit`);
+    }
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
+
+  // 2. ORA-* Round 4 regressions
+  const digestA = "a".repeat(64);
+  // ORA-RUN-REPLAY
+  assert.throws(
+    () =>
+      assertOracle("ORA-RUN-REPLAY", {
+        frames: [{ seq: 1, kind: "start" }, { seq: 2, kind: "end" }, { seq: 3, kind: "resume" }],
+      }),
+    OracleAssertionError,
+  );
+  assert.doesNotThrow(() =>
+    assertOracle("ORA-RUN-REPLAY", {
+      frames: [
+        { seq: 1, kind: "start" },
+        { seq: 2, kind: "end" },
+        { seq: 3, kind: "start" },
+        { seq: 4, kind: "tick", mode: "play" },
+      ],
+    }),
+  );
+  assert.doesNotThrow(() =>
+    assertOracle("ORA-RUN-REPLAY", { corruptedStep: 5, haltedAtStep: 5, haltedMessage: "State diverged at update 5." }),
+  );
+  assert.throws(
+    () => assertOracle("ORA-RUN-REPLAY", { corruptedStep: 5, haltedAtStep: 5, haltedMessage: "State diverged at update 5-1" }),
+    OracleAssertionError,
+  );
+  assert.throws(
+    () => assertOracle("ORA-RUN-REPLAY", { corruptedStep: 5, haltedAtStep: 5, haltedMessage: "State diverged at update 5x" }),
+    OracleAssertionError,
+  );
+  assert.throws(
+    () => assertOracle("ORA-RUN-REPLAY", { corruptedStep: 5, haltedAtStep: 5, haltedMessage: "State diverged at update 5.9" }),
+    OracleAssertionError,
+  );
+
+  // ORA-AVATAR-CHAT
+  assert.doesNotThrow(() => assertOracle("ORA-AVATAR-CHAT", { sanitizedText: "only=true option=1" }));
+  for (const xss of [
+    "x onstart=alert(1)",
+    "x&nbsp;onstart&equals;alert(1)",
+    "x\u00a0onstart=alert(1)",
+    "x on\u200bstart=alert(1)",
+    "x\u200bonstart=alert(1)",
+  ]) {
+    assert.throws(
+      () => assertOracle("ORA-AVATAR-CHAT", { sanitizedText: xss }),
+      OracleAssertionError,
+      `Expected XSS rejected: ${JSON.stringify(xss)}`,
+    );
+  }
+
+  // ORA-RANK-TRUST
+  for (const poolId of [
+    "super\u00adbackroom\u00adpool",
+    "super\u2013backroom\u2014pool",
+    "super\u2212backroom\ufe63pool",
+    "super-backroom-pool:latest",
+    "apps/super-backroom-pool:v2?ok=1",
+  ]) {
+    assert.throws(
+      () => assertOracle("ORA-RANK-TRUST", { appId: poolId, rows: [{ score: 1, trust: "audited", nextTickAssisted: false }] }),
+      OracleAssertionError,
+      `Expected pool bypass rejected: ${JSON.stringify(poolId)}`,
+    );
+  }
+  for (const badTitle of ["\u200b*", "\u00ad*", "\ufeff * \u2060"]) {
+    assert.throws(
+      () => assertOracle("ORA-RANK-TRUST", { rows: [{ score: 10, trust: "offline", nextTickAssisted: false, title: badTitle }] }),
+      OracleAssertionError,
+      `Expected blank offline title rejected: ${JSON.stringify(badTitle)}`,
+    );
+  }
+
+  // ORA-BAO-STREAM
+  assert.throws(
+    () =>
+      assertOracle("ORA-BAO-STREAM", {
+        expectedDigest: { toString: () => digestA },
+        actualDigest: digestA,
+      }),
+    OracleAssertionError,
+  );
+  assert.throws(
+    () =>
+      assertOracle("ORA-BAO-STREAM", {
+        expectedDigest: digestA,
+        actualDigest: { toString: () => digestA },
+      }),
+    OracleAssertionError,
+  );
+  assert.throws(
+    () =>
+      assertOracle("ORA-BAO-STREAM", {
+        rangeRequested: "false",
+        baoVerified: true,
+      }),
+    OracleAssertionError,
+  );
+
+  // ORA-GIT-CI
+  assert.throws(
+    () => assertOracle("ORA-GIT-CI", { docProofs: [{ url: "https://example.com" }] }),
+    OracleAssertionError,
+  );
+  assert.doesNotThrow(() =>
+    assertOracle("ORA-GIT-CI", { docProofs: [{ url: "https://example.com", ok: true }] }),
+  );
+  assert.doesNotThrow(() =>
+    assertOracle("ORA-GIT-CI", { docProofs: [{ url: "https://example.com", proof: "run-123" }] }),
+  );
+
+  // 3. env.mjs Round 4 target/boot conflict checks
+  for (const boot of ["miniflare", "1", "true"]) {
+    assert.throws(
+      () => resolveConfig({ env: { SUPER_E2E_TARGET: "live", SUPER_E2E_BOOT: boot } }),
+      /Conflicting config/,
+    );
+    assert.throws(
+      () => resolveConfig({ env: { SUPER_E2E_TARGET: "local", SUPER_E2E_BOOT: boot } }),
+      /Conflicting config/,
+    );
+  }
+  assert.equal(resolveConfig({ env: { SUPER_E2E_BOOT: "miniflare" } }).target, "miniflare");
+  assert.equal(resolveConfig({ env: { SUPER_E2E_TARGET: "miniflare" } }).bootMiniflare, true);
+  assert.equal(
+    resolveConfig({ env: { SUPER_E2E_TARGET: "local", SUPER_E2E_BASE_URL: "http://127.0.0.1:8787" } }).target,
+    "local",
+  );
+});

@@ -291,6 +291,10 @@ function decodeHtmlEntitiesOnce(str) {
           return "'";
         case "amp":
           return "&";
+        case "equals":
+          return "=";
+        case "nbsp":
+          return " ";
         default:
           return full;
       }
@@ -324,7 +328,7 @@ const IRIS_LABEL_RE = /^\d+\. \d+\.$/;
 const CONTROL_OR_BIDI_RE = /[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/;
 const ZERO_WIDTH_RE = /[\u200b-\u200f\u2060\ufeff]/g;
 const EVENT_HANDLER_NAMES =
-  "abort|activate|afterprint|animation[a-z]*|auxclick|before[a-z]*|begin[a-z]*|blur|cancel|canplay[a-z]*|change|click|close|command|composition[a-z]*|contentvisibilityautostatechange|contextmenu|copy|cuechange|cut|dblclick|drag[a-z]*|durationchange|emptied|end|ended|error|focus[a-z]*|formdata|gotpointercapture|hashchange|input|invalid|key[a-z]*|languagechange|load[a-z]*|lostpointercapture|message[a-z]*|mouse[a-z]*|offline|online|open|page[a-z]*|paste|pause|play[a-z]*|pointer[a-z]*|popstate|progress|ratechange|rejectionhandled|repeat[a-z]*|reset|resize|scroll[a-z]*|search|securitypolicyviolation|seek[a-z]*|select[a-z]*|slotchange|snapchange|stalled|storage|submit|suspend|timeupdate|toggle|touch[a-z]*|transition[a-z]*|unhandledrejection|unload|volumechange|waiting|wheel";
+  "abort|activate|afterprint|animation[a-z]*|auxclick|before[a-z]*|begin[a-z]*|blur|cancel|canplay[a-z]*|change|click|close|command|composition[a-z]*|contentvisibilityautostatechange|contextmenu|copy|cuechange|cut|dblclick|drag[a-z]*|durationchange|emptied|end|ended|error|focus[a-z]*|formdata|gotpointercapture|hashchange|input|invalid|key[a-z]*|languagechange|load[a-z]*|lostpointercapture|message[a-z]*|mouse[a-z]*|offline|online|open|page[a-z]*|paste|pause|play[a-z]*|pointer[a-z]*|popstate|progress|ratechange|rejectionhandled|repeat[a-z]*|reset|resize|scroll[a-z]*|search|securitypolicyviolation|seek[a-z]*|select[a-z]*|slotchange|snapchange|stalled|start|storage|submit|suspend|timeupdate|toggle|touch[a-z]*|transition[a-z]*|unhandledrejection|unload|volumechange|waiting|wheel";
 const XSS_PAYLOAD_RE = new RegExp(
   `<\\s*(?:script|iframe|object|embed|svg|img|video|audio|style|link|meta|base)\\b|<[^>]*\\bon[a-z]+\\s*=|[/"'\`\\\\]\\s*on(?!ly\\b)[a-z]+\\s*=|\\bon(?:${EVENT_HANDLER_NAMES})\\s*=|(?:javascript|vbscript)\\s*:|data\\s*:\\s*(?:text\\/html|image\\/svg\\+xml|application\\/xhtml\\+xml)`,
   "i",
@@ -342,8 +346,8 @@ function hasXssPayload(raw) {
     decoded = next;
   }
   if (!converged) return true;
-  const rawClean = raw.replace(ZERO_WIDTH_RE, "");
-  const decodedClean = decoded.replace(ZERO_WIDTH_RE, "");
+  const rawClean = raw.replace(ZERO_WIDTH_RE, "").replace(/\u00a0/g, " ");
+  const decodedClean = decoded.replace(ZERO_WIDTH_RE, "").replace(/\u00a0/g, " ");
   if (
     XSS_PAYLOAD_RE.test(raw) ||
     XSS_PAYLOAD_RE.test(rawClean) ||
@@ -407,11 +411,11 @@ export const ORACLE_VALIDATORS = Object.freeze({
           item,
         );
         const hasPassingFlag = item.checked === true || item.ok === true || item.pass === true;
-        const hasEvidence = ["proof", "evidence", "url", "commit", "runId"].some((f) => isNonEmptyString(item[f]));
+        const hasEvidence = ["proof", "evidence", "commit", "runId"].some((f) => isNonEmptyString(item[f]));
         failOracle(
           "ORA-GIT-CI",
           hasPassingFlag || hasEvidence,
-          `${msg}: docProofs entry '${item.id || item.name || item.url || item.path}' requires checked/ok/pass===true or non-empty proof/evidence/url/commit/runId`,
+          `${msg}: docProofs entry '${item.id || item.name || item.url || item.path}' requires checked/ok/pass===true or non-empty proof/evidence/commit/runId`,
           item,
         );
         if (item.checked) {
@@ -521,8 +525,10 @@ export const ORACLE_VALIDATORS = Object.freeze({
       checked++;
       failOracle(
         "ORA-BAO-STREAM",
-        HEX64_LOWER_RE.test(String(obs.expectedDigest || "")) &&
-          HEX64_LOWER_RE.test(String(obs.actualDigest || "")),
+        typeof obs.expectedDigest === "string" &&
+          typeof obs.actualDigest === "string" &&
+          HEX64_LOWER_RE.test(obs.expectedDigest) &&
+          HEX64_LOWER_RE.test(obs.actualDigest),
         `${msg}: expectedDigest and actualDigest must both be 64-char lowercase hex`,
         obs,
       );
@@ -565,7 +571,10 @@ export const ORACLE_VALIDATORS = Object.freeze({
       checked++;
       failOracle("ORA-BAO-STREAM", obs.baoVerified === true, `${msg}: Bao tree verification failed`);
     }
-    if (obs.rangeRequested) {
+    if (obs.rangeRequested !== undefined) {
+      failOracle("ORA-BAO-STREAM", typeof obs.rangeRequested === "boolean", `${msg}: rangeRequested must be boolean`, obs);
+    }
+    if (obs.rangeRequested === true) {
       checked++;
       if (obs.outOfRange) {
         failOracle("ORA-BAO-STREAM", obs.status === 416, `${msg}: out-of-range expected 416, got ${obs.status}`);
@@ -998,8 +1007,12 @@ export const ORACLE_VALIDATORS = Object.freeze({
           paused = true;
         } else if (f.kind === "input") {
           failOracle("ORA-RUN-REPLAY", !ended, `${msg}: input emitted after end at seq ${f.seq}`, f);
-        } else if (f.kind === "resume" || f.kind === "start") {
+        } else if (f.kind === "resume") {
+          failOracle("ORA-RUN-REPLAY", !ended, `${msg}: resume emitted after end at seq ${f.seq}`, f);
           paused = false;
+        } else if (f.kind === "start") {
+          paused = false;
+          ended = false;
         } else if (f.kind === "tick") {
           failOracle("ORA-RUN-REPLAY", !ended, `${msg}: tick emitted after end at seq ${f.seq}`, f);
           failOracle(
@@ -1024,7 +1037,7 @@ export const ORACLE_VALIDATORS = Object.freeze({
         isNonNegSafeInt(obs.corruptedStep),
         `${msg}: corruptedStep must be a non-negative safe integer (got '${obs.corruptedStep}')`,
       );
-      const stepRe = new RegExp(`^State diverged at (?:update|step) ${obs.corruptedStep}(?:$|\\s|[,:;)])`, "i");
+      const stepRe = new RegExp(`^State diverged at (?:update|step) ${obs.corruptedStep}(?:$|\\s|[,:;)]|\\.(?!\\d))`, "i");
       const matchedMsg = isNonEmptyString(obs.haltedMessage) && stepRe.test(obs.haltedMessage);
       failOracle(
         "ORA-RUN-REPLAY",
@@ -1076,9 +1089,12 @@ export const ORACLE_VALIDATORS = Object.freeze({
         `${msg}: percent-encoding in appId '${obs.appId}' did not settle within 16 passes`,
         obs,
       );
-      const cleaned = decoded.replace(ZERO_WIDTH_RE, "").normalize("NFKC");
+      const cleaned = decoded
+        .replace(ZERO_WIDTH_RE, "")
+        .normalize("NFKC")
+        .replace(/[\u00ad\u2010-\u2015\u2212\ufe58\ufe63\uff0d]/g, "-");
       const base = cleaned.split("?")[0].split("#")[0];
-      const rawSegments = base.split("/").map((s) => s.split(";")[0]);
+      const rawSegments = base.split("/").map((s) => s.split(";")[0].split(":")[0]);
       failOracle(
         "ORA-RANK-TRUST",
         !/[\x00-\x1f\x7f\\]/.test(base) && !rawSegments.includes(".."),
@@ -1165,7 +1181,9 @@ export const ORACLE_VALIDATORS = Object.freeze({
         }
         prevScore = r.score;
         if (r.trust === "offline" && obs.requireAsteriskForOffline !== false) {
-          const titleOk = isNonEmptyString(r.title) && r.title.replace(/\*/g, "").trim().length > 0;
+          const titleOk =
+            isNonEmptyString(r.title) &&
+            r.title.replace(/[\u200b-\u200f\u2060\ufeff\u00ad]/g, "").replace(/\*/g, "").trim().length > 0;
           const hasStar =
             titleOk && (r.title.includes("*") || String(r.badge ?? "").includes("*"));
           failOracle("ORA-RANK-TRUST", hasStar, `${msg}: offline row requires non-empty title (beyond '*') and '*' marker in title or badge`, r);
@@ -1980,9 +1998,27 @@ function stripJsCommentsAndRegex(sourceText) {
   let prevTokenWasArrow = false;
   let prevTokenEndsExpr = false;
   let prevTokenAllowsExprBrace = false;
+  let pendingAsyncExpr = false;
   let sawNewline = false;
+  let bracketDepth = 0;
   const parenStack = [];
   const braceStack = [];
+  const exprBodyHeaderStack = [];
+
+  function pruneExprHeaders() {
+    while (exprBodyHeaderStack.length > 0) {
+      const top = exprBodyHeaderStack[exprBodyHeaderStack.length - 1];
+      if (
+        braceStack.length < top.braceDepth ||
+        parenStack.length < top.parenDepth ||
+        bracketDepth < top.bracketDepth
+      ) {
+        exprBodyHeaderStack.pop();
+      } else {
+        break;
+      }
+    }
+  }
 
   function emitBoth(text) {
     out += text;
@@ -2012,7 +2048,8 @@ function stripJsCommentsAndRegex(sourceText) {
         prevTokenWasDot = false;
         prevTokenWasArrow = false;
         prevTokenEndsExpr = false;
-        prevTokenAllowsExprBrace = false;
+        prevTokenAllowsExprBrace = true;
+        pendingAsyncExpr = false;
         sawNewline = false;
         return;
       }
@@ -2025,6 +2062,7 @@ function stripJsCommentsAndRegex(sourceText) {
         prevTokenWasArrow = false;
         prevTokenEndsExpr = true;
         prevTokenAllowsExprBrace = false;
+        pendingAsyncExpr = false;
         sawNewline = false;
         return;
       }
@@ -2103,6 +2141,7 @@ function stripJsCommentsAndRegex(sourceText) {
         prevTokenWasArrow = false;
         prevTokenEndsExpr = true;
         prevTokenAllowsExprBrace = false;
+        pendingAsyncExpr = false;
         sawNewline = false;
         continue;
       }
@@ -2114,6 +2153,7 @@ function stripJsCommentsAndRegex(sourceText) {
       prevTokenWasArrow = false;
       prevTokenEndsExpr = false;
       prevTokenAllowsExprBrace = true;
+      pendingAsyncExpr = false;
       sawNewline = false;
       continue;
     }
@@ -2145,6 +2185,7 @@ function stripJsCommentsAndRegex(sourceText) {
       prevTokenWasArrow = false;
       prevTokenEndsExpr = true;
       prevTokenAllowsExprBrace = false;
+      pendingAsyncExpr = false;
       sawNewline = false;
       continue;
     }
@@ -2159,7 +2200,16 @@ function stripJsCommentsAndRegex(sourceText) {
 
     // Braces (unified stack: "tmpl", "expr", "block")
     if (ch === "{") {
-      const kind = prevTokenAllowsExprBrace && !prevTokenWasArrow ? "expr" : "block";
+      const topHeader = exprBodyHeaderStack[exprBodyHeaderStack.length - 1];
+      const matchesExprFnClass =
+        topHeader !== undefined &&
+        topHeader.parenDepth === parenStack.length &&
+        topHeader.braceDepth === braceStack.length &&
+        topHeader.bracketDepth === bracketDepth;
+      if (matchesExprFnClass) {
+        exprBodyHeaderStack.pop();
+      }
+      const kind = matchesExprFnClass || (prevTokenAllowsExprBrace && !prevTokenWasArrow) ? "expr" : "block";
       braceStack.push(kind);
       emitBoth("{");
       i += 1;
@@ -2169,11 +2219,13 @@ function stripJsCommentsAndRegex(sourceText) {
       prevTokenWasArrow = false;
       prevTokenEndsExpr = false;
       prevTokenAllowsExprBrace = false;
+      pendingAsyncExpr = false;
       sawNewline = false;
       continue;
     }
     if (ch === "}") {
       const kind = braceStack.pop();
+      pruneExprHeaders();
       emitBoth("}");
       i += 1;
       if (kind === "tmpl") {
@@ -2191,6 +2243,7 @@ function stripJsCommentsAndRegex(sourceText) {
       prevTokenWasDot = false;
       prevTokenWasArrow = false;
       prevTokenAllowsExprBrace = false;
+      pendingAsyncExpr = false;
       sawNewline = false;
       continue;
     }
@@ -2215,7 +2268,20 @@ function stripJsCommentsAndRegex(sourceText) {
         canStartRegex = false;
         prevTokenEndsExpr = true;
         prevTokenAllowsExprBrace = false;
+        pendingAsyncExpr = false;
       } else {
+        const startsExpr = prevTokenAllowsExprBrace || prevTokenWasArrow;
+        if (
+          (id === "function" && (startsExpr || (pendingAsyncExpr && !sawNewline))) ||
+          (id === "class" && startsExpr)
+        ) {
+          exprBodyHeaderStack.push({
+            parenDepth: parenStack.length,
+            braceDepth: braceStack.length,
+            bracketDepth,
+          });
+        }
+        pendingAsyncExpr = id === "async" && startsExpr;
         prevIdent = id;
         canStartRegex = REGEX_BEFORE_KEYWORDS.has(id);
         prevTokenEndsExpr = !REGEX_BEFORE_KEYWORDS.has(id);
@@ -2241,6 +2307,7 @@ function stripJsCommentsAndRegex(sourceText) {
       canStartRegex = false;
       prevTokenEndsExpr = true;
       prevTokenAllowsExprBrace = false;
+      pendingAsyncExpr = false;
       sawNewline = false;
       continue;
     }
@@ -2260,6 +2327,7 @@ function stripJsCommentsAndRegex(sourceText) {
       prevTokenWasDot = false;
       prevTokenWasArrow = false;
       prevTokenAllowsExprBrace = false;
+      pendingAsyncExpr = false;
       sawNewline = false;
       continue;
     }
@@ -2272,6 +2340,7 @@ function stripJsCommentsAndRegex(sourceText) {
       prevTokenWasArrow = true;
       prevTokenEndsExpr = false;
       prevTokenAllowsExprBrace = false;
+      pendingAsyncExpr = false;
       sawNewline = false;
       continue;
     }
@@ -2284,6 +2353,7 @@ function stripJsCommentsAndRegex(sourceText) {
       prevTokenWasArrow = false;
       prevTokenEndsExpr = false;
       prevTokenAllowsExprBrace = false;
+      pendingAsyncExpr = false;
       sawNewline = false;
       continue;
     }
@@ -2296,6 +2366,7 @@ function stripJsCommentsAndRegex(sourceText) {
       prevTokenWasArrow = false;
       prevTokenEndsExpr = false;
       prevTokenAllowsExprBrace = true;
+      pendingAsyncExpr = false;
       sawNewline = false;
       continue;
     }
@@ -2308,6 +2379,7 @@ function stripJsCommentsAndRegex(sourceText) {
       prevTokenWasArrow = false;
       prevTokenEndsExpr = false;
       prevTokenAllowsExprBrace = false;
+      pendingAsyncExpr = false;
       sawNewline = false;
       continue;
     }
@@ -2320,10 +2392,13 @@ function stripJsCommentsAndRegex(sourceText) {
       prevTokenAllowsExprBrace = true;
     } else if (ch === ")") {
       const isControl = parenStack.length > 0 ? parenStack.pop() : false;
+      pruneExprHeaders();
       canStartRegex = isControl;
       prevTokenEndsExpr = !isControl;
       prevTokenAllowsExprBrace = false;
     } else if (ch === "]") {
+      if (bracketDepth > 0) bracketDepth -= 1;
+      pruneExprHeaders();
       canStartRegex = false;
       prevTokenEndsExpr = true;
       prevTokenAllowsExprBrace = false;
@@ -2332,6 +2407,7 @@ function stripJsCommentsAndRegex(sourceText) {
       prevTokenEndsExpr = false;
       prevTokenAllowsExprBrace = false;
     } else if (",=:![&|?~^+-*%<>/".includes(ch)) {
+      if (ch === "[") bracketDepth += 1;
       canStartRegex = true;
       prevTokenEndsExpr = false;
       prevTokenAllowsExprBrace = true;
@@ -2339,6 +2415,7 @@ function stripJsCommentsAndRegex(sourceText) {
     prevIdent = "";
     prevTokenWasDot = false;
     prevTokenWasArrow = false;
+    pendingAsyncExpr = false;
     sawNewline = false;
     i += 1;
   }
@@ -2651,10 +2728,12 @@ function evalConstNumber(expr, depth = 0) {
 }
 
 function collectSkipOptionViolations(code, codeNoStrings, filePath, violations) {
-  const keyRe = /(?:^|[\s,{])(?:(["'])(skip|todo|only)\1|(skip|todo|only))\s*:\s*/g;
+  const keyRe = /(?:^|[\s,{])(?:(["'])((?:\\.|(?!\1)[^\\\r\n])+)\1|(skip|todo|only))\s*:\s*/g;
   for (const m of code.matchAll(keyRe)) {
     const matchStart = m.index ?? 0;
-    const keyOffset = m[0].search(/["'sto]/);
+    const keyName = m[1] ? decodeJsStringEscapes(m[2]) : m[3];
+    if (keyName !== "skip" && keyName !== "todo" && keyName !== "only") continue;
+    const keyOffset = m[1] ? m[0].indexOf(m[1]) : m[0].search(/[sto]/);
     const keyIdx = matchStart + (keyOffset >= 0 ? keyOffset : 0);
     if (!isOutsideString(code, codeNoStrings, keyIdx)) continue;
     // Ignore ternary expressions like `cond ? skip : other`
@@ -2845,36 +2924,227 @@ function readMemberPropAfter(code, startIdx) {
   return { prop: idMatch[0], endIdx: i + idMatch[0].length };
 }
 
-function collectIndirectBypassViolations(code, codeNoStrings, filePath, violations) {
-  // Collect aliases for `process` (including `const p = process`, `const p = globalThis["process"]`)
-  const processAliases = new Set(["process"]);
-  const aliasRe = /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:globalThis|window|self|global)\b/g;
-  for (const m of code.matchAll(aliasRe)) {
-    const idx = m.index ?? 0;
-    if (!isOutsideString(code, codeNoStrings, idx)) continue;
-    const prop = readMemberPropAfter(code, idx + m[0].length);
-    if (prop && prop.prop === "process") {
-      processAliases.add(m[1]);
+function readDeclRhs(code, startIdx) {
+  let i = startIdx;
+  while (i < code.length && /\s/.test(code[i])) i += 1;
+  const start = i;
+  let depthParen = 0;
+  let depthBracket = 0;
+  let depthBrace = 0;
+  let inQuote = null;
+  while (i < code.length) {
+    const c = code[i];
+    if (inQuote) {
+      if (c === "\\" && i + 1 < code.length) {
+        i += 2;
+        continue;
+      }
+      if (c === inQuote) inQuote = null;
+      i += 1;
+      continue;
+    }
+    if (c === "'" || c === '"' || c === "`") {
+      inQuote = c;
+      i += 1;
+      continue;
+    }
+    if (c === "(") depthParen += 1;
+    else if (c === ")") {
+      if (depthParen === 0) break;
+      depthParen -= 1;
+    } else if (c === "[") depthBracket += 1;
+    else if (c === "]") {
+      if (depthBracket === 0) break;
+      depthBracket -= 1;
+    } else if (c === "{") depthBrace += 1;
+    else if (c === "}") {
+      if (depthBrace === 0) break;
+      depthBrace -= 1;
+    } else if (depthParen === 0 && depthBracket === 0 && depthBrace === 0 && (c === ";" || c === "," || c === "\n")) {
+      break;
+    }
+    i += 1;
+  }
+  return { expr: code.slice(start, i).trim(), endIdx: i };
+}
+
+function parseDestructureEntries(patternBody) {
+  const entries = [];
+  for (const rawEntry of splitTopLevelChar(patternBody, ",")) {
+    const trimmed = rawEntry.trim();
+    if (!trimmed || trimmed.startsWith("...")) continue;
+    const eqParts = splitTopLevelChar(trimmed, "=");
+    const noDefault = eqParts[0].trim();
+    const colonParts = splitTopLevelChar(noDefault, ":");
+    const keyRaw = colonParts[0].trim();
+    const bindingRaw = colonParts.length >= 2 ? colonParts.slice(1).join(":").trim() : keyRaw;
+    let keyName = null;
+    if (/^[A-Za-z_$][\w$]*$/.test(keyRaw)) {
+      keyName = keyRaw;
+    } else if (keyRaw.startsWith("[") && readBalanced(keyRaw, 0, "[", "]") === keyRaw.length - 1) {
+      keyName = evalStringConcat(keyRaw.slice(1, -1));
+    } else {
+      keyName = evalStringConcat(keyRaw);
+    }
+    if (keyName !== null) {
+      entries.push({ keyName, bindingRaw });
     }
   }
-  const directAliasRe = /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*process\b/g;
-  for (const m of code.matchAll(directAliasRe)) {
+  return entries;
+}
+
+function collectIndirectBypassViolations(code, codeNoStrings, filePath, violations) {
+  const globalAliases = new Set(["globalThis", "window", "self", "global"]);
+  const processAliases = new Set(["process"]);
+  const reflectAliases = new Set(["Reflect"]);
+  const objectAliases = new Set(["Object"]);
+
+  function isMemberChainOf(expr, baseSet, expectedProp) {
+    const s = unwrapOuterParens(expr);
+    const idMatch = /^([A-Za-z_$][\w$]*)/.exec(s);
+    if (!idMatch || !baseSet.has(idMatch[1])) return false;
+    const prop = readMemberPropAfter(s, idMatch[0].length);
+    return Boolean(prop && prop.prop === expectedProp && s.slice(prop.endIdx).trim() === "");
+  }
+
+  function isReflectGetProcessExpr(expr) {
+    const s = unwrapOuterParens(expr);
+    const idMatch = /^([A-Za-z_$][\w$]*)/.exec(s);
+    if (!idMatch || !reflectAliases.has(idMatch[1])) return false;
+    const prop = readMemberPropAfter(s, idMatch[0].length);
+    if (!prop || prop.prop !== "get") return false;
+    let callIdx = prop.endIdx;
+    while (callIdx < s.length && /\s/.test(s[callIdx])) callIdx += 1;
+    if (s[callIdx] !== "(") return false;
+    const closeIdx = readBalanced(s, callIdx, "(", ")");
+    if (closeIdx < 0 || s.slice(closeIdx + 1).trim() !== "") return false;
+    const args = splitTopLevelChar(s.slice(callIdx + 1, closeIdx), ",").map((a) => a.trim());
+    return (
+      args.length >= 2 &&
+      globalAliases.has(unwrapOuterParens(args[0])) &&
+      evalStringConcat(args[1]) === "process"
+    );
+  }
+
+  function isGlobalExpr(expr) {
+    return globalAliases.has(unwrapOuterParens(expr));
+  }
+
+  function isProcessExpr(expr) {
+    const s = unwrapOuterParens(expr);
+    return processAliases.has(s) || isMemberChainOf(s, globalAliases, "process") || isReflectGetProcessExpr(s);
+  }
+
+  function collectDirectAliases(aliasSet) {
+    const names = Array.from(aliasSet).map(escapeRegExp).join("|");
+    const re = new RegExp(`\\b(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)\\s*=\\s*(?:${names})\\b`, "g");
+    let changed = false;
+    for (const m of code.matchAll(re)) {
+      const idx = m.index ?? 0;
+      if (!isOutsideString(code, codeNoStrings, idx)) continue;
+      const nextNonWs = code.slice(idx + m[0].length).match(/^\s*(.)/)?.[1];
+      if (nextNonWs === undefined || ";,\n)".includes(nextNonWs)) {
+        if (!aliasSet.has(m[1])) {
+          aliasSet.add(m[1]);
+          changed = true;
+        }
+      }
+    }
+    return changed;
+  }
+
+  const destrMatches = [];
+  const destrRe = /\b(?:const|let|var)\s*\{/g;
+  for (const m of code.matchAll(destrRe)) {
     const idx = m.index ?? 0;
     if (!isOutsideString(code, codeNoStrings, idx)) continue;
-    const nextNonWs = code.slice(idx + m[0].length).match(/^\s*(.)/)?.[1];
-    if (nextNonWs === undefined || ";,\n)".includes(nextNonWs)) {
-      processAliases.add(m[1]);
+    const openIdx = code.indexOf("{", idx);
+    const closeIdx = readBalanced(code, openIdx, "{", "}");
+    if (closeIdx < 0) continue;
+    let eqIdx = closeIdx + 1;
+    while (eqIdx < code.length && /\s/.test(code[eqIdx])) eqIdx += 1;
+    if (code[eqIdx] !== "=") continue;
+    const { expr, endIdx } = readDeclRhs(code, eqIdx + 1);
+    destrMatches.push({
+      idx,
+      patternBody: code.slice(openIdx + 1, closeIdx),
+      rhsExpr: expr,
+      endIdx,
+    });
+  }
+
+  // Fixed-point alias collection (handles chained aliases & destructured `const { process: p } = globalThis`)
+  for (let pass = 0; pass < 4; pass++) {
+    let changed = false;
+    changed = collectDirectAliases(globalAliases) || changed;
+    changed = collectDirectAliases(processAliases) || changed;
+    changed = collectDirectAliases(reflectAliases) || changed;
+    changed = collectDirectAliases(objectAliases) || changed;
+
+    const assignRe = /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=/g;
+    for (const m of code.matchAll(assignRe)) {
+      const idx = m.index ?? 0;
+      if (!isOutsideString(code, codeNoStrings, idx)) continue;
+      const { expr } = readDeclRhs(code, idx + m[0].length);
+      if (isMemberChainOf(expr, globalAliases, "process") || isReflectGetProcessExpr(expr)) {
+        if (!processAliases.has(m[1])) {
+          processAliases.add(m[1]);
+          changed = true;
+        }
+      }
+    }
+
+    for (const d of destrMatches) {
+      if (!isGlobalExpr(d.rhsExpr)) continue;
+      for (const entry of parseDestructureEntries(d.patternBody)) {
+        if (entry.keyName === "process" && /^[A-Za-z_$][\w$]*$/.test(entry.bindingRaw)) {
+          if (!processAliases.has(entry.bindingRaw)) {
+            processAliases.add(entry.bindingRaw);
+            changed = true;
+          }
+        }
+      }
+    }
+
+    if (!changed) break;
+  }
+
+  // Emit destructuring violations once aliases converge
+  function inspectProcessDestructure(patternBody, idx, endIdx) {
+    for (const entry of parseDestructureEntries(patternBody)) {
+      if (entry.keyName === "getBuiltinModule") {
+        violations.push({
+          file: filePath,
+          line: lineAt(code, idx),
+          rule: "in-process http mock server",
+          snippet: code.slice(idx, endIdx).trim(),
+        });
+      }
+    }
+  }
+  for (const d of destrMatches) {
+    if (isProcessExpr(d.rhsExpr)) {
+      inspectProcessDestructure(d.patternBody, d.idx, d.endIdx);
+    } else if (isGlobalExpr(d.rhsExpr)) {
+      for (const entry of parseDestructureEntries(d.patternBody)) {
+        if (
+          entry.keyName === "process" &&
+          entry.bindingRaw.startsWith("{") &&
+          readBalanced(entry.bindingRaw, 0, "{", "}") === entry.bindingRaw.length - 1
+        ) {
+          inspectProcessDestructure(entry.bindingRaw.slice(1, -1), d.idx, d.endIdx);
+        }
+      }
     }
   }
 
-  // Catch process / alias / globalThis["process"] accessing getBuiltinModule
+  // Catch process / alias accessing getBuiltinModule
   const procNames = Array.from(processAliases).map(escapeRegExp).join("|");
-  const procRe = new RegExp(`(?:^|[^\\w$.])(?:${procNames})\\b`, "g");
+  const procRe = new RegExp(`(?<![\\w$.])(?:${procNames})\\b`, "g");
   for (const m of code.matchAll(procRe)) {
-    const idOffset = m[0].search(/[A-Za-z_$]/);
-    const idx = (m.index ?? 0) + (idOffset >= 0 ? idOffset : 0);
+    const idx = m.index ?? 0;
     if (!isOutsideString(code, codeNoStrings, idx)) continue;
-    const prop = readMemberPropAfter(code, (m.index ?? 0) + m[0].length);
+    const prop = readMemberPropAfter(code, idx + m[0].length);
     if (prop && prop.prop === "getBuiltinModule") {
       violations.push({
         file: filePath,
@@ -2885,8 +3155,9 @@ function collectIndirectBypassViolations(code, codeNoStrings, filePath, violatio
     }
   }
 
-  // Catch globalThis/window/self/global ["process"]["getBuiltinModule"] and ["fe"+"tch"] =
-  const globalRe = /\b(?:globalThis|window|self|global)\b/g;
+  // Catch globalThis/window/self/global (and aliases) ["process"]["getBuiltinModule"] and ["fe"+"tch"] =
+  const globalNames = Array.from(globalAliases).map(escapeRegExp).join("|");
+  const globalRe = new RegExp(`(?<![\\w$.])(?:${globalNames})\\b`, "g");
   for (const m of code.matchAll(globalRe)) {
     const idx = m.index ?? 0;
     if (!isOutsideString(code, codeNoStrings, idx)) continue;
@@ -2915,13 +3186,17 @@ function collectIndirectBypassViolations(code, codeNoStrings, filePath, violatio
     }
   }
 
-  // Catch Reflect.get / Reflect["get"] for skip/todo/only/getBuiltinModule
-  // and Reflect.set / Reflect["set"] / Object.defineProperty / Object["defineProperty"] for fetch
-  const reflectOrObjRe = /\b(Reflect|Object)\b/g;
+  // Catch Reflect.get / Reflect["get"] (and aliases) for skip/todo/only/getBuiltinModule
+  // and Reflect.get(globalThis, "process").getBuiltinModule(...),
+  // and Reflect.set / Object.defineProperty (and aliases) for fetch on globalThis/aliases
+  const roNames = Array.from(new Set([...reflectAliases, ...objectAliases])).map(escapeRegExp).join("|");
+  const reflectOrObjRe = new RegExp(`(?<![\\w$.])(${roNames})\\b`, "g");
   for (const m of code.matchAll(reflectOrObjRe)) {
     const idx = m.index ?? 0;
     if (!isOutsideString(code, codeNoStrings, idx)) continue;
     const base = m[1];
+    const isReflect = reflectAliases.has(base);
+    const isObject = objectAliases.has(base);
     const prop = readMemberPropAfter(code, idx + m[0].length);
     if (!prop) continue;
     let callIdx = prop.endIdx;
@@ -2931,19 +3206,29 @@ function collectIndirectBypassViolations(code, codeNoStrings, filePath, violatio
     if (closeIdx < 0) continue;
     const args = splitTopLevelChar(code.slice(callIdx + 1, closeIdx), ",").map((a) => a.trim());
     if (args.length < 2) continue;
-    const targetExpr = args[0];
+    const targetExpr = unwrapOuterParens(args[0]);
     const keyVal = evalStringConcat(args[1]);
     const snippet = code.slice(idx, closeIdx + 1);
-    if (base === "Reflect" && prop.prop === "get") {
+    if (isReflect && prop.prop === "get") {
       if (keyVal === "skip" || keyVal === "todo" || keyVal === "only") {
         violations.push({ file: filePath, line: lineAt(code, idx), rule: "test skip/todo/only", snippet });
       } else if (keyVal === "getBuiltinModule") {
         violations.push({ file: filePath, line: lineAt(code, idx), rule: "in-process http mock server", snippet });
+      } else if (keyVal === "process" && globalAliases.has(targetExpr)) {
+        const chained = readMemberPropAfter(code, closeIdx + 1);
+        if (chained && chained.prop === "getBuiltinModule") {
+          violations.push({
+            file: filePath,
+            line: lineAt(code, idx),
+            rule: "in-process http mock server",
+            snippet: code.slice(idx, chained.endIdx),
+          });
+        }
       }
     } else if (
-      ((base === "Reflect" && prop.prop === "set") || (base === "Object" && prop.prop === "defineProperty")) &&
+      ((isReflect && prop.prop === "set") || (isObject && prop.prop === "defineProperty")) &&
       keyVal === "fetch" &&
-      /^(?:globalThis|window|self|global)$/.test(targetExpr)
+      globalAliases.has(targetExpr)
     ) {
       violations.push({ file: filePath, line: lineAt(code, idx), rule: "test mocking", snippet });
     }
@@ -2952,6 +3237,8 @@ function collectIndirectBypassViolations(code, codeNoStrings, filePath, violatio
 
 function collectEmptyCatchViolations(codeNoStrings, filePath, violations) {
   const catchRe = /\bcatch\s*(?:\(\s*([^)]*?)\s*\))?\s*\{/g;
+  const isBlankedStrLit = (s) => /^(["'`])\s*\1$/.test(s);
+  const isEmptyStrLit = (s) => s === '""' || s === "''" || s === "``";
   for (const m of codeNoStrings.matchAll(catchRe)) {
     const idx = m.index ?? 0;
     const paramRaw = (m[1] || "").trim();
@@ -2960,14 +3247,48 @@ function collectEmptyCatchViolations(codeNoStrings, filePath, violations) {
     const closeIdx = readBalanced(codeNoStrings, openIdx, "{", "}");
     if (closeIdx < 0) continue;
     const body = codeNoStrings.slice(openIdx + 1, closeIdx).replace(/;+/g, " ").trim();
-    const isNoopLiteral =
-      body === "" ||
-      /^(?:void\s+(?:0|undefined|null|""|''|``|true|false)|undefined|null|0|false|true|""|''|``|\{\s*\}|\[\s*\]|return(?:\s+(?:void\s+0|undefined|null|0|false|""|''|``))?)$/.test(
-        body,
-      );
-    const isNoopParam =
-      paramName !== null && new RegExp(`^(?:void\\s+)?${escapeRegExp(paramName)}$`).test(body);
-    if (isNoopLiteral || isNoopParam) {
+    let isNoop = false;
+    if (body === "") {
+      isNoop = true;
+    } else if (/^return(?:\s+|\s*(?=\()|$)/.test(body)) {
+      const retRaw = body.slice("return".length).trim();
+      const retExpr = retRaw === "" ? "" : unwrapOuterParens(retRaw);
+      if (
+        retExpr === "" ||
+        /^(?:undefined|null|0)$/.test(retExpr) ||
+        isEmptyStrLit(retExpr)
+      ) {
+        isNoop = true;
+      } else if (/^void(?:\s+|\s*(?=\())/.test(retExpr)) {
+        const operand = unwrapOuterParens(retExpr.replace(/^void\s*/, ""));
+        if (
+          /^(?:0|undefined|null|true|false)$/.test(operand) ||
+          isBlankedStrLit(operand) ||
+          (paramName !== null && operand === paramName)
+        ) {
+          isNoop = true;
+        }
+      }
+    } else {
+      const unwrapped = unwrapOuterParens(body);
+      if (/^void(?:\s+|\s*(?=\())/.test(unwrapped)) {
+        const operand = unwrapOuterParens(unwrapped.replace(/^void\s*/, ""));
+        if (
+          /^(?:0|undefined|null|true|false)$/.test(operand) ||
+          isBlankedStrLit(operand) ||
+          (paramName !== null && operand === paramName)
+        ) {
+          isNoop = true;
+        }
+      } else if (
+        /^(?:undefined|null|0|false|true|\{\s*\}|\[\s*\])$/.test(unwrapped) ||
+        isBlankedStrLit(unwrapped) ||
+        (paramName !== null && unwrapped === paramName)
+      ) {
+        isNoop = true;
+      }
+    }
+    if (isNoop) {
       violations.push({
         file: filePath,
         line: lineAt(codeNoStrings, idx),
@@ -2988,8 +3309,108 @@ function collectVacuousStatusViolations(codeNoStrings, filePath, violations) {
       statusVars.add(m[1]);
     }
   }
-  const aliasAlt = statusVars.size > 0 ? `|(?:^|[^\\w$.])(?:${Array.from(statusVars).map(escapeRegExp).join("|")})\\b` : "";
-  const statusExprPattern = `(?:(?:[\\w$.]+\\.)?(?:status|statusCode)\\b${aliasAlt})`;
+  const aliasAlt =
+    statusVars.size > 0
+      ? `|(?<![\\w$.])(?:${Array.from(statusVars).map(escapeRegExp).join("|")})\\b`
+      : "";
+  const statusExprPattern = `(?:(?<![\\w$.])(?:[\\w$.]+\\.)?(?:status|statusCode)\\b${aliasAlt})`;
+  const isBaseStatusRef = new RegExp(`^\\s*${statusExprPattern}\\s*$`);
+
+  function isWrappedStatusExpr(expr) {
+    let s = expr.trim();
+    for (let depth = 0; depth < 6; depth++) {
+      if (isBaseStatusRef.test(s)) return true;
+      if (s.startsWith("(") && readBalanced(s, 0, "(", ")") === s.length - 1) {
+        const inner = s.slice(1, -1).trim();
+        const seq = splitTopLevelChar(inner, ",");
+        s = seq[seq.length - 1].trim();
+        continue;
+      }
+      if (s.startsWith("+") && !s.startsWith("++")) {
+        s = s.slice(1).trim();
+        continue;
+      }
+      const fnMatch = /^(?:Number|BigInt|parseInt)\s*\(/.exec(s);
+      if (fnMatch) {
+        const openIdx = s.indexOf("(");
+        if (readBalanced(s, openIdx, "(", ")") === s.length - 1) {
+          const args = splitTopLevelChar(s.slice(openIdx + 1, -1), ",");
+          if (args.length >= 1) {
+            s = args[0].trim();
+            continue;
+          }
+        }
+      }
+      break;
+    }
+    return false;
+  }
+
+  function findMatchingOpenParen(text, closeIdx) {
+    let depth = 0;
+    for (let i = closeIdx; i >= 0; i--) {
+      const c = text[i];
+      if (c === ")") depth += 1;
+      else if (c === "(") {
+        depth -= 1;
+        if (depth === 0) return i;
+      }
+    }
+    return -1;
+  }
+
+  function readWrappedTargetBefore(text, endIdx) {
+    let i = endIdx - 1;
+    while (i >= 0 && /\s/.test(text[i])) i -= 1;
+    if (i < 0) return { expr: "", startIdx: endIdx };
+    if (text[i] === ")") {
+      const openIdx = findMatchingOpenParen(text, i);
+      if (openIdx < 0) return { expr: "", startIdx: endIdx };
+      let startIdx = openIdx;
+      let j = openIdx - 1;
+      while (j >= 0 && /\s/.test(text[j])) j -= 1;
+      let k = j;
+      while (k >= 0 && /[\w$]/.test(text[k])) k -= 1;
+      const ident = text.slice(k + 1, j + 1);
+      if (ident === "Number" || ident === "BigInt" || ident === "parseInt") {
+        startIdx = k + 1;
+      }
+      return { expr: text.slice(startIdx, i + 1), startIdx };
+    }
+    const end = i + 1;
+    while (i >= 0 && /[\w$.]/.test(text[i])) i -= 1;
+    return { expr: text.slice(i + 1, end), startIdx: i + 1 };
+  }
+
+  function readWrappedTargetAfter(text, startIdx) {
+    let i = startIdx;
+    while (i < text.length && /\s/.test(text[i])) i += 1;
+    if (i >= text.length) return { expr: "", endIdx: startIdx };
+    if (text[i] === "+" && text[i + 1] !== "+") {
+      const inner = readWrappedTargetAfter(text, i + 1);
+      return { expr: inner.expr ? text.slice(i, inner.endIdx) : "", endIdx: inner.endIdx };
+    }
+    if (text[i] === "(") {
+      const closeIdx = readBalanced(text, i, "(", ")");
+      if (closeIdx < 0) return { expr: "", endIdx: startIdx };
+      return { expr: text.slice(i, closeIdx + 1), endIdx: closeIdx + 1 };
+    }
+    const start = i;
+    while (i < text.length && /[\w$.]/.test(text[i])) i += 1;
+    const ident = text.slice(start, i);
+    if (!ident) return { expr: "", endIdx: startIdx };
+    if (ident === "Number" || ident === "BigInt" || ident === "parseInt") {
+      let p = i;
+      while (p < text.length && /\s/.test(text[p])) p += 1;
+      if (text[p] === "(") {
+        const closeIdx = readBalanced(text, p, "(", ")");
+        if (closeIdx >= 0) {
+          return { expr: text.slice(start, closeIdx + 1), endIdx: closeIdx + 1 };
+        }
+      }
+    }
+    return { expr: ident, endIdx: i };
+  }
 
   function readRhsExpr(text, startIdx) {
     let i = startIdx;
@@ -3024,58 +3445,87 @@ function collectVacuousStatusViolations(codeNoStrings, filePath, violations) {
       }
       i -= 1;
     }
-    return { expr: text.slice(i + 1, endIdx), startIdx: i + 1 };
+    const startIdx = i + 1;
+    const raw = text.slice(startIdx, endIdx);
+    const trimmed = raw.trimStart();
+    if (trimmed.startsWith("(")) {
+      const openPos = startIdx + (raw.length - trimmed.length);
+      let prev = openPos - 1;
+      while (prev >= 0 && /\s/.test(text[prev])) prev -= 1;
+      if (prev >= 0 && /[A-Za-z0-9_$]/.test(text[prev])) {
+        return { expr: "", startIdx: endIdx };
+      }
+    }
+    return { expr: raw, startIdx };
   }
 
   function isVacuousComparison(op, num, statusOnLeft) {
     if (statusOnLeft) {
-      if (op === "<") return num >= 499 && num <= 600;
-      if (op === "<=") return num >= 498 && num <= 600;
+      if (op === "<") return num >= 499;
+      if (op === "<=") return num >= 498;
       if (op === "!==" || op === "!=") return num === 500;
     } else {
-      if (op === ">") return num >= 499 && num <= 600;
-      if (op === ">=") return num >= 498 && num <= 600;
+      if (op === ">") return num >= 499;
+      if (op === ">=") return num >= 498;
       if (op === "!==" || op === "!=") return num === 500;
     }
     return false;
   }
 
-  // `status < N`, `status <= N`, `status !== N`, `status != N`
-  const rightCmpRe = new RegExp(`(${statusExprPattern})\\s*(<=|<|!==|!=)`, "g");
-  for (const m of codeNoStrings.matchAll(rightCmpRe)) {
-    const start = m.index ?? 0;
-    const opEnd = start + m[0].length;
-    const { expr, endIdx } = readRhsExpr(codeNoStrings, opEnd);
-    const val = evalConstNumber(expr);
-    if (val !== null && isVacuousComparison(m[2], val, true)) {
+  // `status < N`, `status <= N`, `status !== N`, `status != N` (including wrapped targets)
+  const rightOpRe = /!==|!=|<=|</g;
+  for (const m of codeNoStrings.matchAll(rightOpRe)) {
+    const op = m[0];
+    const opIdx = m.index ?? 0;
+    const opEnd = opIdx + op.length;
+    if (op === "<" && (codeNoStrings[opIdx - 1] === "<" || codeNoStrings[opEnd] === "<" || codeNoStrings[opEnd] === "=")) {
+      continue;
+    }
+    const lhs = readWrappedTargetBefore(codeNoStrings, opIdx);
+    if (!lhs.expr || !isWrappedStatusExpr(lhs.expr)) continue;
+    const rhs = readRhsExpr(codeNoStrings, opEnd);
+    const val = evalConstNumber(rhs.expr);
+    if (val !== null && isVacuousComparison(op, val, true)) {
       violations.push({
         file: filePath,
-        line: lineAt(codeNoStrings, start),
+        line: lineAt(codeNoStrings, lhs.startIdx),
         rule: "vacuous status<500",
-        snippet: codeNoStrings.slice(start, endIdx).trim(),
+        snippet: codeNoStrings.slice(lhs.startIdx, rhs.endIdx).trim(),
       });
     }
   }
 
-  // `N > status`, `N >= status`, `N !== status`, `N != status`
-  const leftCmpRe = new RegExp(`(>=|>|!==|!=)\\s*(${statusExprPattern})`, "g");
-  for (const m of codeNoStrings.matchAll(leftCmpRe)) {
+  // `N > status`, `N >= status`, `N !== status`, `N != status` (including wrapped targets)
+  const leftOpRe = /!==|!=|>=|>/g;
+  for (const m of codeNoStrings.matchAll(leftOpRe)) {
+    const op = m[0];
     const opIdx = m.index ?? 0;
-    const { expr, startIdx } = readLhsExpr(codeNoStrings, opIdx);
-    const val = evalConstNumber(expr);
-    if (val !== null && isVacuousComparison(m[1], val, false)) {
+    const opEnd = opIdx + op.length;
+    if (
+      op === ">" &&
+      (codeNoStrings[opIdx - 1] === "=" ||
+        codeNoStrings[opIdx - 1] === ">" ||
+        codeNoStrings[opEnd] === ">" ||
+        codeNoStrings[opEnd] === "=")
+    ) {
+      continue;
+    }
+    const rhs = readWrappedTargetAfter(codeNoStrings, opEnd);
+    if (!rhs.expr || !isWrappedStatusExpr(rhs.expr)) continue;
+    const lhs = readLhsExpr(codeNoStrings, opIdx);
+    const val = evalConstNumber(lhs.expr);
+    if (val !== null && isVacuousComparison(op, val, false)) {
       violations.push({
         file: filePath,
-        line: lineAt(codeNoStrings, startIdx),
+        line: lineAt(codeNoStrings, lhs.startIdx),
         rule: "vacuous status<500",
-        snippet: codeNoStrings.slice(startIdx, opIdx + m[0].length).trim(),
+        snippet: codeNoStrings.slice(lhs.startIdx, rhs.endIdx).trim(),
       });
     }
   }
 
   // `notEqual` / `notStrictEqual` / `notDeepEqual` (with strict 500 check, never matching 5000!)
   const notEqRe = /\bnot(?:Strict|Deep)?Equal\s*\(/g;
-  const isStatusRef = new RegExp(`^\\s*${statusExprPattern}\\s*$`);
   for (const m of codeNoStrings.matchAll(notEqRe)) {
     const idx = m.index ?? 0;
     const openIdx = codeNoStrings.indexOf("(", idx);
@@ -3085,8 +3535,8 @@ function collectVacuousStatusViolations(codeNoStrings, filePath, violations) {
     if (args.length < 2) continue;
     const a = args[0].trim();
     const b = args[1].trim();
-    const aIsStatus = isStatusRef.test(a);
-    const bIsStatus = isStatusRef.test(b);
+    const aIsStatus = isWrappedStatusExpr(a);
+    const bIsStatus = isWrappedStatusExpr(b);
     const aVal = aIsStatus ? null : evalConstNumber(a);
     const bVal = bIsStatus ? null : evalConstNumber(b);
     if ((aIsStatus && bVal === 500) || (bIsStatus && aVal === 500)) {
@@ -3099,24 +3549,45 @@ function collectVacuousStatusViolations(codeNoStrings, filePath, violations) {
     }
   }
 
-  // `Math.floor(status / 100) !== 5` (or Math.trunc, !=, reversed)
-  const floorRe = new RegExp(
-    `(?:Math\\.(?:floor|trunc)\\s*\\(\\s*${statusExprPattern}\\s*\\/\\s*100\\s*\\)\\s*!==?\\s*5\\b|\\b5\\s*!==?\\s*Math\\.(?:floor|trunc)\\s*\\(\\s*${statusExprPattern}\\s*\\/\\s*100\\s*\\))`,
-    "g",
-  );
-  for (const m of codeNoStrings.matchAll(floorRe)) {
-    violations.push({
-      file: filePath,
-      line: lineAt(codeNoStrings, m.index ?? 0),
-      rule: "vacuous status<500",
-      snippet: m[0].trim(),
-    });
+  // `Math.floor(status / 100) !== 5` (or Math.trunc, !=, reversed, aliases, wrapped targets)
+  const mathFloorRe = /\bMath\.(?:floor|trunc)\s*\(/g;
+  for (const m of codeNoStrings.matchAll(mathFloorRe)) {
+    const idx = m.index ?? 0;
+    const openIdx = codeNoStrings.indexOf("(", idx);
+    const closeIdx = readBalanced(codeNoStrings, openIdx, "(", ")");
+    if (closeIdx < 0) continue;
+    const inner = codeNoStrings.slice(openIdx + 1, closeIdx);
+    const slashIdx = inner.lastIndexOf("/");
+    if (slashIdx < 0 || inner.slice(slashIdx + 1).trim() !== "100") continue;
+    if (!isWrappedStatusExpr(inner.slice(0, slashIdx))) continue;
+    const after = codeNoStrings.slice(closeIdx + 1);
+    const before = codeNoStrings.slice(0, idx);
+    if (/^\s*!==?\s*5\b/.test(after) || /\b5\s*!==?\s*$/.test(before)) {
+      violations.push({
+        file: filePath,
+        line: lineAt(codeNoStrings, idx),
+        rule: "vacuous status<500",
+        snippet: codeNoStrings.slice(idx, closeIdx + 1),
+      });
+    }
   }
 
-  // `![500, 502].includes(res.status)`
-  const inclRe = new RegExp(`!\\s*\\[([^\\]]*)\\]\\s*\\.\\s*includes\\s*\\(\\s*${statusExprPattern}\\s*\\)`, "g");
+  // `![500, 502].includes(res.status)` (including aliases and wrapped targets)
+  const inclRe = /!\s*\[/g;
   for (const m of codeNoStrings.matchAll(inclRe)) {
-    const items = splitTopLevelChar(m[1], ",");
+    const idx = m.index ?? 0;
+    const arrOpen = codeNoStrings.indexOf("[", idx);
+    const arrClose = readBalanced(codeNoStrings, arrOpen, "[", "]");
+    if (arrClose < 0) continue;
+    const afterArr = codeNoStrings.slice(arrClose + 1);
+    const callMatch = /^\s*\.\s*includes\s*\(/.exec(afterArr);
+    if (!callMatch) continue;
+    const callOpen = arrClose + 1 + callMatch[0].length - 1;
+    const callClose = readBalanced(codeNoStrings, callOpen, "(", ")");
+    if (callClose < 0) continue;
+    const arg = codeNoStrings.slice(callOpen + 1, callClose);
+    if (!isWrappedStatusExpr(arg)) continue;
+    const items = splitTopLevelChar(codeNoStrings.slice(arrOpen + 1, arrClose), ",");
     const has5xx = items.some((it) => {
       const n = evalConstNumber(it);
       return n !== null && n >= 500 && n <= 599;
@@ -3124,9 +3595,9 @@ function collectVacuousStatusViolations(codeNoStrings, filePath, violations) {
     if (has5xx) {
       violations.push({
         file: filePath,
-        line: lineAt(codeNoStrings, m.index ?? 0),
+        line: lineAt(codeNoStrings, idx),
         rule: "vacuous status<500",
-        snippet: m[0].trim(),
+        snippet: codeNoStrings.slice(idx, callClose + 1).trim(),
       });
     }
   }

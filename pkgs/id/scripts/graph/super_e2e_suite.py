@@ -828,9 +828,12 @@ def _non_empty_path(raw: str) -> Path:
 def _parse_seed(raw: str) -> int:
     text = raw.strip()
     digits = text[1:] if text.startswith("-") else text
-    if not digits or text == "-0" or not (digits.isascii() and digits.isdigit()):
+    if not digits or not (digits.isascii() and digits.isdigit()):
         raise argparse.ArgumentTypeError(f"invalid --seed value: {raw!r}")
-    return int(text, 10)
+    val = int(text, 10)
+    if text.startswith("-") and val == 0:
+        raise argparse.ArgumentTypeError(f"invalid --seed value: {raw!r}")
+    return val
 
 
 class _SingleStoreAction(argparse.Action):

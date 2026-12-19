@@ -173,6 +173,16 @@ export function resolveConfig(overrides = {}) {
       `Conflicting config: SUPER_E2E_TARGET=live conflicts with SUPER_E2E_BASE_URL='${baseUrl}' (use SUPER_E2E_LIVE_URL for live targets)`,
     );
   }
+  if (target === "live" && bootMiniflare) {
+    throw new Error(
+      `Conflicting config: SUPER_E2E_TARGET=live conflicts with SUPER_E2E_BOOT='${bootRaw}'`,
+    );
+  }
+  if (target === "local" && bootMiniflare) {
+    throw new Error(
+      `Conflicting config: SUPER_E2E_TARGET=local conflicts with SUPER_E2E_BOOT='${bootRaw}'`,
+    );
+  }
 
   const liveUrlRaw = overrides.liveUrl ?? env.SUPER_E2E_LIVE_URL ?? DEFAULT_LIVE_URL;
   const liveUrl = validateHttpUrl(liveUrlRaw, "SUPER_E2E_LIVE_URL");
