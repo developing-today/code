@@ -221,7 +221,7 @@ pub fn render_file_list(page: &FileListPage) -> String {
     html.push_str("</form>");
     let _ = write!(
         html,
-        "<label class=\"flex items-center gap-1 text-xs whitespace-nowrap cursor-pointer\"><input type=\"checkbox\" id=\"show-deleted\" name=\"show_deleted\" value=\"true\"          class=\"checkbox checkbox-xs\"{} /> show deleted</label>",
+        "<label class=\"flex items-center gap-1 text-xs whitespace-nowrap cursor-pointer\"><input type=\"checkbox\" id=\"show-deleted\" name=\"show_deleted\" value=\"true\" aria-label=\"Show deleted files\" class=\"checkbox checkbox-xs\"{} /> show deleted</label>",
         show_deleted_checked
     );
     html.push_str("</div>");
@@ -1804,6 +1804,28 @@ mod tests {
         };
         let html = render_file_list(&page);
         assert!(html.contains("No files stored yet"));
+    }
+
+    #[test]
+    fn test_render_file_list_show_deleted_filter_has_accessible_name() {
+        let page = FileListPage {
+            files: vec![],
+            total: 0,
+            page: 1,
+            per_page: 50,
+            search: None,
+            show_deleted: false,
+            sort: None,
+            origin_filter: None,
+        };
+        let html = render_file_list(&page);
+        // Oracle: the named rendering contract is on the show-deleted input itself.
+        assert!(
+            html.contains(
+                "id=\"show-deleted\" name=\"show_deleted\" value=\"true\" aria-label=\"Show deleted files\""
+            ),
+            "show-deleted filter should expose its accessible name: {html}"
+        );
     }
 
     #[test]
