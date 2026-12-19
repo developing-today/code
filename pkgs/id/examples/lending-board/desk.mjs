@@ -65,8 +65,15 @@ async function start() {
     const {equipment, active_loan_count: count} = guest.records();
     $("summary").textContent = (equipment.length - count) + " of " + equipment.length + " available";
     const member = $("person").value;
+    const filter = $("availability").value;
+    const visible = equipment.filter(row => filter === "all" || row.available === (filter === "available"));
     $("list").replaceChildren();
-    for (const row of equipment) {
+    if (!visible.length) {
+      const empty = make("p", "No equipment matches this filter.");
+      empty.setAttribute("role", "status");
+      $("list").append(empty);
+    }
+    for (const row of visible) {
       const card = make("article", "");
       const heading = make("header", "");
       heading.append(make("code", row.code), make("span", row.available ? "Available" : "On loan", row.available ? "badge" : "badge out"));
@@ -81,13 +88,14 @@ async function start() {
         if (result.ok) deskVersion++;
         $("status").textContent = result.ok ? row.name + (row.available ? " checked out." : " returned.") : "Could not update the loan.";
         render();
-        $(row.code).querySelector("button").focus({preventScroll:true});
+        ($(row.code)?.querySelector("button") ?? $("availability")).focus({preventScroll:true});
       };
       card.id = row.code;
       card.append(heading, make("h2", row.name), action);
       $("list").append(card);
     }
   }
+  $("availability").onchange = render;
   $("person").onchange = () => { $("status").textContent = ""; render(); };
   $("save").onclick = () => {
     let publicRows;
