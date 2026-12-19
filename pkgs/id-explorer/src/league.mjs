@@ -1,9 +1,10 @@
 // Public leaderboards (`id.leaderboard/v1`) and legacy Midway / Pacifism / Wake Rush boards.
-// Strict trust provenance: client POST claims are ALWAYS `self_reported` (or `offline`).
+// Strict trust provenance: client score claims are ALWAYS `self_reported` (or `offline`).
 // Only receipts signed by this host for a registered build can rank.
 // A legacy replay flag alone does not attest to terminal eligibility.
 import { canonicalRunJson, sha256HexSync } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
 // Local saves, match inputs, private names, other seats and block lists stay private.
+import { initializeVerifiedWake, replayBodyLimit, submitVerifiedWake, verifiedWake } from "./wake-verified.mjs";
 import { initializeWake, wakeBoard, submitWake, wakeStandings } from "./wake-league.mjs";
 import { hasSoloBoard, validPoints } from "../player/club/app-services.mjs";
 import { midway } from "../../id/examples/roc-web-wasm/web/midway.mjs";
@@ -318,6 +319,7 @@ function database(storage) {
     query(`CREATE TABLE IF NOT EXISTS league_moderation(
       target_key TEXT PRIMARY KEY, kind TEXT NOT NULL, scope TEXT, reason TEXT, created_at INTEGER NOT NULL)`);
     initializeWake(query);
+    initializeVerifiedWake(query);
     ready.add(storage);
   }
   return query;
@@ -386,6 +388,8 @@ function withdrawPlayer(query, viewer) {
   const now = Date.now();
   query("DELETE FROM league_follows WHERE viewer=? OR player=?", viewer, viewer);
   query("DELETE FROM wake_rankings WHERE id=?", viewer);
+  query("DELETE FROM wake_verified WHERE id=?", viewer);
+  query("DELETE FROM wake_proofs WHERE id=?", viewer);
   query("DELETE FROM league_scores WHERE id=?", viewer);
   query("DELETE FROM league_entries WHERE id=?", viewer);
   query("DELETE FROM league_players WHERE id=?", viewer);
@@ -1339,6 +1343,7 @@ export async function leagueResponse(request, storage, actor, admit, env = null)
     // Strict legacy mode (`?game=...` without `?scope=`).
     const game = params.get("game"), level = params.get("difficulty"), filter = params.get("following");
     const wake = game === "wake-rush" ? wakeBoard(params, check) : null;
+    check(!write || !wake?.receipt, "Replay downloads are read-only.", 405);
     if (!wake) check([...params.keys()].every(k => ["game", "difficulty", "following"].includes(k) && params.getAll(k).length === 1),
       "Unexpected league parameters.");
     check(wake || game === "pacifism" || hasSoloBoard(game) || midway.has(game), "Select a league game.");
@@ -1352,16 +1357,24 @@ export async function leagueResponse(request, storage, actor, admit, env = null)
       check(request.headers.get("origin") === origin, "Same-origin posting required.", 403);
       check(viewer, "Sign in at Launchpad first.", 401);
       check(admit(viewer), "Too many updates. Try again in a minute.", 429);
-      const message = await command(request, LEGACY_BODY_LIMIT);
+      const message = await command(request, wake?.verified ? replayBodyLimit : LEGACY_BODY_LIMIT);
       const query = database(storage);
-      if (wake) check(["profile", "withdraw", "result"].includes(message.action), "Select a Wake Rush action.");
-      storage.transactionSync(() => wake && message.action === "result"
-        ? submitWake(query, viewer, wake, message, check) : update(query, viewer, game, difficulty, message));
+      if (wake) check(["profile", "withdraw", wake.verified ? "replay" : "result"].includes(message.action),
+        "Select a Wake Rush action.");
+      if (wake?.verified && message.action === "replay") {
+        await submitVerifiedWake(storage, query, viewer, wake, message, env, origin,
+          () => loadModeration(query, "wake-rush").isBlocked, check);
+      } else {
+        storage.transactionSync(() => wake && message.action === "result"
+          ? submitWake(query, viewer, wake, message, check) : update(query, viewer, game, difficulty, message));
+      }
     }
     if (wake) {
       const query = database(storage);
       const mod = loadModeration(query, "wake-rush");
-      return Response.json(wakeStandings(query, viewer, wake, mod.hasAny ? mod.isBlocked : null), { headers });
+      const result = wake.verified ? verifiedWake(query, viewer, wake, env, origin, mod.isBlocked, check)
+        : wakeStandings(query, viewer, wake, mod.hasAny ? mod.isBlocked : null);
+      return Response.json(result, { headers });
     }
     return Response.json(standings(database(storage), viewer, game, difficulty, filter === "1"), { headers });
   } catch (error) {
