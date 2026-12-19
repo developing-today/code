@@ -380,7 +380,7 @@ pub fn sparkline_summary(points: &[f64]) -> Option<(f64, f64, f64)> {
 
 // The summary is compact, but the point list must preserve every parsed
 // value. Keep extreme magnitudes short without rounding small values to zero.
-fn format_sparkline_point(value: f64) -> String {
+pub(crate) fn format_sparkline_point(value: f64) -> String {
     if value != 0.0 && !(1e-3..1e21).contains(&value.abs()) {
         format!("{value:e}")
     } else {
