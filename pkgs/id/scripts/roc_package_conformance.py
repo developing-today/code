@@ -216,11 +216,14 @@ def read_record(path):
         raw = stream.read(MAX_RECORD_BYTES + 1)
     if len(raw) > MAX_RECORD_BYTES:
         raise ValueError("conformance JSON evidence exceeds the byte limit (1 MiB)")
-    return json.loads(
-        raw.decode("utf-8"),
-        object_pairs_hook=unique_record_object,
-        parse_constant=reject_nonfinite_record_value,
-    )
+    try:
+        return json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=unique_record_object,
+            parse_constant=reject_nonfinite_record_value,
+        )
+    except RecursionError as error:
+        raise ValueError("conformance JSON evidence is nested too deeply") from error
 
 
 def emit_json(record):
