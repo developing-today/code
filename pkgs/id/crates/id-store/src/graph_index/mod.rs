@@ -175,9 +175,17 @@ impl GraphReadSession<'_> {
     /// [`IndexError::Corrupt`] or [`IndexError::Storage`].
     pub fn lookup_assertion(&self, graph: &[u8; 32], key: AssertionKey) -> Result<Option<IndexedTriple>, IndexError> {
         if self.is_retracted(graph, key)? { return Ok(None); }
-        let Some(v) = self.assertions.get(assertion_id_key(graph, key).as_slice()).map_err(storage)? else {
+        let pfx = assertion_id_key(graph, key);
+        let upper_owned = prefix_upper_bound(&pfx);
+        let upper = bound_as_ref(&upper_owned);
+        if bounds_are_empty(Bound::Included(pfx.as_slice()), upper) {
+            return Ok(None);
+        }
+        let Some(entry) = self.assertions.range((Bound::Included(pfx.as_slice()), upper)).map_err(storage)?.next() else {
             return Ok(None);
         };
+        let (k, v) = entry.map_err(storage)?;
+        if !k.value().starts_with(&pfx) { return Ok(None); }
         let (subject, predicate, object) = decode_assertion_terms(v.value())?;
         Ok(Some(IndexedTriple { key, graph: *graph, subject, predicate, object }))
     }
@@ -470,8 +478,8 @@ impl GraphIndex {
             if !fresh { continue; }
             pos.insert(row_key(&t, Order::Pos).as_slice(), ()).map_err(storage)?;
             osp.insert(row_key(&t, Order::Osp).as_slice(), ()).map_err(storage)?;
-            aids.insert(assertion_id_key(&t.graph, t.key).as_slice(), encode_assertion_terms(&t).as_slice()).map_err(storage)?;
             let d = row_digest(&t);
+            aids.insert(assertion_row_key(&t.graph, t.key, &d).as_slice(), encode_assertion_terms(&t).as_slice()).map_err(storage)?;
             state.count += 1;
             xor_into(&mut state.digest, &d);
             if !Self::is_assertion_retracted_write(&retractions, t.graph, t.key)? {
@@ -755,14 +763,18 @@ fn assertion_id_key(graph: &[u8; 32], key: AssertionKey) -> Vec<u8> {
     TupleEncoder::new().bytes(graph).bytes(&key.record).int(i64::from(key.index)).build()
 }
 
+fn assertion_row_key(graph: &[u8; 32], key: AssertionKey, digest: &[u8; 32]) -> Vec<u8> {
+    TupleEncoder::new().bytes(graph).bytes(&key.record).int(i64::from(key.index)).bytes(digest).build()
+}
+
 fn assertion_record_prefix(graph: &[u8; 32], record: &[u8; 32]) -> Vec<u8> {
     TupleEncoder::new().bytes(graph).bytes(record).build()
 }
 
-fn decode_assertion_id_key(bytes: &[u8]) -> Result<([u8; 32], AssertionKey), IndexError> {
+fn decode_assertion_id_key(bytes: &[u8]) -> Result<([u8; 32], AssertionKey, [u8; 32]), IndexError> {
     let vals = decode_tuple(bytes).map_err(|_| corrupt("graph_assertions", "key decode"))?;
-    let [TupleValue::Bytes(g), TupleValue::Bytes(r), TupleValue::Int(i)] =
-        <[TupleValue; 3]>::try_from(vals).map_err(|_| corrupt("graph_assertions", "key arity"))?
+    let [TupleValue::Bytes(g), TupleValue::Bytes(r), TupleValue::Int(i), TupleValue::Bytes(d)] =
+        <[TupleValue; 4]>::try_from(vals).map_err(|_| corrupt("graph_assertions", "key arity"))?
     else { return Err(corrupt("graph_assertions", "key types")); };
     Ok((
         <[u8; 32]>::try_from(g).map_err(|_| corrupt("graph_assertions", "bad graph"))?,
@@ -770,6 +782,7 @@ fn decode_assertion_id_key(bytes: &[u8]) -> Result<([u8; 32], AssertionKey), Ind
             record: <[u8; 32]>::try_from(r).map_err(|_| corrupt("graph_assertions", "bad record"))?,
             index: u32::try_from(i).map_err(|_| corrupt("graph_assertions", "bad index"))?,
         },
+        <[u8; 32]>::try_from(d).map_err(|_| corrupt("graph_assertions", "bad digest"))?,
     ))
 }
 

@@ -94,15 +94,7 @@ impl GraphIndex {
             (Self::full_state_from(&meta)?, Self::epoch_from(&meta)?)
         };
         let retracted = Self::write_retraction_rows(&txn, batch.retractions, &mut state.retractions)?;
-        let filtered_triples = {
-            let ret_tbl = txn.open_table(RETRACTIONS).map_err(storage)?;
-            let mut out = Vec::with_capacity(batch.triples.len());
-            for t in batch.triples {
-                if !Self::is_assertion_retracted_write(&ret_tbl, t.graph, t.key)? { out.push(t); }
-            }
-            out
-        };
-        let applied = Self::write_primary_rows(&txn, filtered_triples, &mut state.triples)?;
+        let applied = Self::write_primary_rows(&txn, batch.triples, &mut state.triples)?;
         Self::write_type_time_rows(&txn, batch.type_time, &mut state.type_time)?;
         Self::write_author_seq_rows(&txn, batch.author_seq, &mut state.author_seq)?;
         Self::write_willow_3d_rows(&txn, batch.willow_3d, &mut state.willow_3d)?;
@@ -418,11 +410,14 @@ impl GraphIndex {
             match entry.target_index {
                 Some(idx) => {
                     let ak = AssertionKey { record: entry.target_record, index: idx };
-                    if !Self::is_assertion_retracted_write(&table, entry.graph, ak)?
-                        && let Some(v) = aids.get(assertion_id_key(&entry.graph, ak).as_slice()).map_err(storage)?
-                    {
-                        let (s, p, o) = decode_assertion_terms(v.value())?;
-                        newly_hidden.push(IndexedTriple { key: ak, graph: entry.graph, subject: s, predicate: p, object: o });
+                    if !Self::is_assertion_retracted_write(&table, entry.graph, ak)? {
+                        let pfx = assertion_id_key(&entry.graph, ak);
+                        for item in aids.range((Bound::Included(pfx.as_slice()), Bound::Unbounded)).map_err(storage)? {
+                            let (k, v) = item.map_err(storage)?;
+                            if !k.value().starts_with(&pfx) { break; }
+                            let (s, p, o) = decode_assertion_terms(v.value())?;
+                            newly_hidden.push(IndexedTriple { key: ak, graph: entry.graph, subject: s, predicate: p, object: o });
+                        }
                     }
                 }
                 None => {
@@ -430,7 +425,7 @@ impl GraphIndex {
                     for item in aids.range((Bound::Included(pfx.as_slice()), Bound::Unbounded)).map_err(storage)? {
                         let (k, v) = item.map_err(storage)?;
                         if !k.value().starts_with(&pfx) { break; }
-                        let (g, ak) = decode_assertion_id_key(k.value())?;
+                        let (g, ak, _) = decode_assertion_id_key(k.value())?;
                         if !Self::is_assertion_retracted_write(&table, g, ak)? {
                             let (s, p, o) = decode_assertion_terms(v.value())?;
                             newly_hidden.push(IndexedTriple { key: ak, graph: g, subject: s, predicate: p, object: o });
@@ -991,10 +986,13 @@ impl GraphIndex {
             let (mut total_a, mut live_count, mut live_digest) = (IndexState::default(), 0_u64, [0_u8; 32]);
             for entry in assertions.iter().map_err(storage)? {
                 let (k, v) = entry.map_err(storage)?;
-                let (graph, key) = decode_assertion_id_key(k.value())?;
+                let (graph, key, key_digest) = decode_assertion_id_key(k.value())?;
                 let (subject, predicate, object) = decode_assertion_terms(v.value())?;
                 let t = IndexedTriple { key, graph, subject, predicate, object };
                 let d = row_digest(&t);
+                if d != key_digest {
+                    return Err(corrupt("graph_assertions", "key digest differs from row"));
+                }
                 total_a.count += 1;
                 xor_into(&mut total_a.digest, &d);
                 if !Self::is_assertion_retracted_in_txn(&retractions, graph, key)? {

@@ -498,32 +498,6 @@ mod tests {
     }
 }
 
-        after: Option<&[u8]>,
-        limit: usize,
-    ) -> Result<Willow3dPage, QueryError> {
-        let mut h = blake3::Hasher::new_derive_key(WILLOW_3D_DOMAIN);
-        h.update(&self.namespace_id);
-        match self.subspace_id {
-            Some(sub) => { h.update(&[1]); h.update(&sub); }
-            None => { h.update(&[0]); }
-        }
-        match &self.path_prefix {
-            Some(p) => { h.update(&[1]); h.update(&(p.len() as u64).to_be_bytes()); h.update(p); }
-            None => { h.update(&[0]); }
-        }
-        let (rows, next_cursor, cost) = execute_secondary_query(
-            index,
-            policy,
-            self.namespace_id,
-            *h.finalize().as_bytes(),
-            after,
-            limit,
-            |s, a| s.scan_willow_3d(self.namespace_id, self.subspace_id, self.path_prefix.as_deref(), a, limit),
-        )?;
-        Ok(Willow3dPage { rows, next_cursor, cost })
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Legacy compatibility JoinQuery (#27695)
 // ---------------------------------------------------------------------------
@@ -1042,7 +1016,13 @@ impl GraphJoinIR {
     pub fn new(query: CoreQuery) -> Result<Self, QueryError> {
         if query.patterns.is_empty() { return Err(QueryError::InvalidPattern("a query needs a pattern")); }
         if query.patterns.len() > MAX_PATTERNS { return Err(QueryError::InvalidPattern("too many patterns")); }
-        if !query.projection.iter().all(|v| query.mentions(v)) {
+        if !query.projection.iter().all(|v| {
+            query.patterns.iter().any(|p| {
+                [&p.subject, &p.predicate, &p.object]
+                    .into_iter()
+                    .any(|pos| matches!(pos, Some(CoreTermPattern::Var(pv)) if pv == v))
+            })
+        }) {
             return Err(QueryError::InvalidPattern("projected variable is not in any pattern"));
         }
         Ok(Self { query })
@@ -1273,7 +1253,7 @@ impl TriplePatternSource for GraphReadSession<'_> {
         self.readable_graphs(policy).map_err(|_| CoreQueryError::InvalidPattern("graph index unavailable"))
     }
     fn visible_frontier(&self, policy: &dyn GraphReadPolicy) -> Result<Frontier, CoreQueryError> {
-        let readable = self.readable_graphs(policy)?;
+        let readable = self.readable_graphs(policy).map_err(|_| CoreQueryError::InvalidPattern("graph index unavailable"))?;
         readable_core_frontier(self, &readable).map_err(|_| CoreQueryError::InvalidPattern("graph index unavailable"))
     }
     fn scan_pattern(&self, pattern: &ByteTriplePattern<'_>, policy: &dyn GraphReadPolicy, after: Option<&[u8]>, limit: usize) -> Result<PatternScanPage, CoreQueryError> {
@@ -1282,22 +1262,34 @@ impl TriplePatternSource for GraphReadSession<'_> {
         let seek = after.map(decode_source_seek).transpose()?;
         let start_idx = seek.map_or(0, |(_, bg, _)| graphs.binary_search(&bg).unwrap_or_else(|i| i));
         let (mut rows, mut scanned_steps, mut last_pos, mut has_more) = (Vec::new(), 0_u64, None, false);
-        for (offset, &graph) in graphs[start_idx..].iter().enumerate() {
+        'graphs: for (offset, &graph) in graphs[start_idx..].iter().enumerate() {
             let (order, prefix) = plan(&Pattern { graph, subject: pattern.subject.map(<[u8]>::to_vec), predicate: pattern.predicate.map(<[u8]>::to_vec), object: pattern.object.map(<[u8]>::to_vec) });
-            let lower = if offset == 0 && let Some((inc, bg, bk)) = seek && bg == graph {
-                if inc { Bound::Included(bk) } else { Bound::Excluded(bk) }
-            } else { Bound::Included(prefix.as_slice()) };
-            let need = limit.saturating_sub(rows.len());
-            if need == 0 {
-                let (exists, cost) = self.prefix_exists(order, &prefix).map_err(|_| CoreQueryError::InvalidPattern("scan failed"))?;
+            let mut cur_lower_owned: Option<Vec<u8>> = None;
+            let mut first_chunk = true;
+            loop {
+                let need = limit.saturating_sub(rows.len());
+                if need == 0 {
+                    let (exists, cost) = self.prefix_exists(order, &prefix).map_err(|_| CoreQueryError::InvalidPattern("scan failed"))?;
+                    scanned_steps = scanned_steps.saturating_add(cost.scanned_rows);
+                    if exists { has_more = true; break 'graphs; }
+                    break;
+                }
+                let lower = if let Some(ref last) = cur_lower_owned {
+                    Bound::Excluded(last.as_slice())
+                } else if first_chunk && offset == 0 && let Some((inc, bg, bk)) = seek && bg == graph {
+                    if inc { Bound::Included(bk) } else { Bound::Excluded(bk) }
+                } else {
+                    Bound::Included(prefix.as_slice())
+                };
+                first_chunk = false;
+                let (pairs, graph_more, cost) = self.seek_after(order, &prefix, lower, need.min(ROW_CEILING)).map_err(|_| CoreQueryError::InvalidPattern("scan failed"))?;
                 scanned_steps = scanned_steps.saturating_add(cost.scanned_rows);
-                if exists { has_more = true; break; }
-                continue;
+                for (raw_key, triple) in pairs { rows.push(indexed_to_stored(&triple)?); last_pos = Some((graph, raw_key)); }
+                if !graph_more { break; }
+                if rows.len() >= limit { has_more = true; break 'graphs; }
+                cur_lower_owned = last_pos.as_ref().map(|(_, k)| k.clone());
+                if cur_lower_owned.is_none() { break; }
             }
-            let (pairs, graph_more, cost) = self.seek_after(order, &prefix, lower, need).map_err(|_| CoreQueryError::InvalidPattern("scan failed"))?;
-            scanned_steps = scanned_steps.saturating_add(cost.scanned_rows);
-            for (raw_key, triple) in pairs { rows.push(indexed_to_stored(&triple)?); last_pos = Some((graph, raw_key)); }
-            if graph_more { has_more = true; break; }
         }
         Ok(PatternScanPage {
             rows,
@@ -1336,11 +1328,17 @@ impl TriplePatternSource for GraphReadSession<'_> {
 }
 
 impl TriplePatternSource for GraphIndex {
-    fn readable_graphs(&self, p: &dyn GraphReadPolicy) -> Result<Vec<[u8; 32]>, CoreQueryError> { self.open_read_session().map_err(|_| CoreQueryError::InvalidPattern("unavailable"))?.readable_graphs(p) }
+    fn readable_graphs(&self, p: &dyn GraphReadPolicy) -> Result<Vec<[u8; 32]>, CoreQueryError> {
+        let session = self.open_read_session().map_err(|_| CoreQueryError::InvalidPattern("unavailable"))?;
+        TriplePatternSource::readable_graphs(&session, p)
+    }
     fn visible_frontier(&self, p: &dyn GraphReadPolicy) -> Result<Frontier, CoreQueryError> { self.open_read_session().map_err(|_| CoreQueryError::InvalidPattern("unavailable"))?.visible_frontier(p) }
     fn scan_pattern(&self, pat: &ByteTriplePattern<'_>, p: &dyn GraphReadPolicy, a: Option<&[u8]>, l: usize) -> Result<PatternScanPage, CoreQueryError> { self.open_read_session().map_err(|_| CoreQueryError::InvalidPattern("unavailable"))?.scan_pattern(pat, p, a, l) }
     fn contains_pattern(&self, pat: &ByteTriplePattern<'_>, p: &dyn GraphReadPolicy) -> Result<(bool, u64), CoreQueryError> { self.open_read_session().map_err(|_| CoreQueryError::InvalidPattern("unavailable"))?.contains_pattern(pat, p) }
-    fn lookup_assertion(&self, id: &AssertionRef, p: &dyn GraphReadPolicy) -> Result<Option<StoredAssertion>, CoreQueryError> { self.open_read_session().map_err(|_| CoreQueryError::InvalidPattern("unavailable"))?.lookup_assertion(id, p) }
+    fn lookup_assertion(&self, id: &AssertionRef, p: &dyn GraphReadPolicy) -> Result<Option<StoredAssertion>, CoreQueryError> {
+        let session = self.open_read_session().map_err(|_| CoreQueryError::InvalidPattern("unavailable"))?;
+        TriplePatternSource::lookup_assertion(&session, id, p)
+    }
     fn resume_token(&self, a: &StoredAssertion, pat: &ByteTriplePattern<'_>, inc: bool) -> Result<Option<Vec<u8>>, CoreQueryError> { self.open_read_session().map_err(|_| CoreQueryError::InvalidPattern("unavailable"))?.resume_token(a, pat, inc) }
 }
 

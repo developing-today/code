@@ -68,7 +68,13 @@ impl LiveFeedError {
         match self {
             Self::Index(e) => e.class(),
             Self::Feed(e) => e.class(),
-            Self::Sub(e) => e.class(),
+            Self::Sub(e) => match e {
+                SubError::UnknownSub(_) => "unknown_sub",
+                SubError::CursorMismatch(_) => "cursor_mismatch",
+                SubError::CursorAhead { .. } => "cursor_ahead",
+                SubError::EmptyPage => "empty_page",
+                SubError::Encode(_) => "encode",
+            },
             Self::InvalidTermEncoding => "invalid_term_encoding",
             Self::UnknownSession(_) => "unknown_session",
             Self::StaleMask => "stale_mask",
@@ -113,6 +119,7 @@ pub struct GraphIndexLiveAdapter {
     next_session_id: SessionHandle,
     sub_owners: BTreeMap<SubId, (SessionHandle, VisKey)>,
     vis_subs: BTreeMap<VisKey, BTreeSet<SubId>>,
+    pending_pump: bool,
 }
 
 impl fmt::Debug for GraphIndexLiveAdapter {
@@ -125,7 +132,7 @@ impl GraphIndexLiveAdapter {
     /// Creates a new live adapter with `config`.
     #[must_use]
     pub fn new(config: HostConfig) -> Self {
-        Self { host: LiveSubHost::new(config), driver: SyncFeedDriver::new(), sessions: BTreeMap::new(), next_session_id: 1, sub_owners: BTreeMap::new(), vis_subs: BTreeMap::new() }
+        Self { host: LiveSubHost::new(config), driver: SyncFeedDriver::new(), sessions: BTreeMap::new(), next_session_id: 1, sub_owners: BTreeMap::new(), vis_subs: BTreeMap::new(), pending_pump: false }
     }
     /// Read-only view of [`LiveSubHost`].
     #[must_use]
@@ -163,8 +170,12 @@ impl GraphIndexLiveAdapter {
     /// [`LiveFeedError`] if opening the read session or refreshing the feed fails.
     pub fn register_feed(&mut self, index: &GraphIndex, feed: QueryFeed, policy: Box<dyn GraphReadPolicySync>, profile: Profile) -> Result<(VisKey, FeedOutcome), LiveFeedError> {
         let session = index.open_read_session()?;
+        let had_feed = self.driver.feed(&feed.vis_key()).is_some();
         let vis_key = self.driver.register(feed, policy, profile);
         let outcome = self.driver.refresh_one(&vis_key, &session, &mut self.host).ok_or(LiveFeedError::Sub(SubError::UnknownSub(0)))??;
+        if had_feed && (outcome.head.is_some() || outcome.policy_reset) {
+            self.pending_pump = true;
+        }
         Ok((vis_key, outcome))
     }
 
@@ -234,7 +245,9 @@ impl GraphIndexLiveAdapter {
         let removed: Vec<_> = commit.retracted.iter().map(indexed_to_stored).collect::<Result<_, _>>()?;
         let rs = index.open_read_session()?;
         let outcomes = self.driver.commit_deltas(&added, &removed, &rs, &mut self.host);
-        Ok(CommitDispatch { outcomes, frames: self.pump_all_sessions() })
+        let any_changed = outcomes.iter().any(|r| matches!(r, Ok(o) if o.head.is_some() || o.policy_reset));
+        let frames = if any_changed { self.pump_all_sessions() } else { Vec::new() };
+        Ok(CommitDispatch { outcomes, frames })
     }
 
     /// Refreshes feeds to apply policy generation updates (`GapReset { reason: PolicyEpoch }`).
@@ -245,7 +258,9 @@ impl GraphIndexLiveAdapter {
     pub fn refresh_policies(&mut self, index: &GraphIndex) -> Result<CommitDispatch, LiveFeedError> {
         let rs = index.open_read_session()?;
         let outcomes = self.driver.refresh_all(&rs, &mut self.host);
-        Ok(CommitDispatch { outcomes, frames: self.pump_all_sessions() })
+        let any_changed = outcomes.iter().any(|r| matches!(r, Ok(o) if o.head.is_some() || o.policy_reset));
+        let frames = if any_changed || self.pending_pump { self.pump_all_sessions() } else { Vec::new() };
+        Ok(CommitDispatch { outcomes, frames })
     }
 
     /// Revokes one subscription (`EndReason::Revoked`) and emits its `Terminated` frame.
@@ -271,6 +286,7 @@ impl GraphIndexLiveAdapter {
     }
 
     fn pump_all_sessions(&mut self) -> Vec<(SessionHandle, Vec<HostFrame>)> {
+        self.pending_pump = false;
         let sids: Vec<SessionHandle> = self.sessions.keys().copied().collect();
         let mut out = Vec::new();
         for sid in sids {
@@ -420,7 +436,7 @@ mod tests {
         let qir = SubQuerySpec::new(query.clone()).encode().unwrap();
         assert!(matches!(ad.handle_client_bytes(sid, &index, &auth, &ClientFrame::Register(SubRegister { query_ir: qir.clone(), cap_proof: b"no".into(), resume: None, initial_credits: 8, page_rows: 16 }).encode().unwrap()).unwrap().as_slice(), [HostFrame::Refused { refusal: Refusal::Unavailable, .. }]));
         let reg = ad.handle_client_bytes(sid, &index, &auth, &ClientFrame::Register(SubRegister { query_ir: qir, cap_proof: b"ok".into(), resume: None, initial_credits: 8, page_rows: 16 }).encode().unwrap()).unwrap();
-        let HostFrame::Registered { sub_id } = reg[0] else { panic!(); };
+        let HostFrame::Registered { sub_id } = reg[0] else { panic!("expected Registered, got: {reg:?}"); };
         assert!(matches!(&reg[1], HostFrame::SnapshotPage { rows, watermark, complete: true, .. } if rows.len() == 1 && watermark.policy_epoch == 3));
         let hid = index.commit_batch(IndexBatch { triples: vec![idx(2, g2, "m", "likes", "x")], ..IndexBatch::default() }, IndexDurability::Immediate).unwrap();
         assert!(ad.on_index_commit(&index, &hid).unwrap().frames.is_empty());

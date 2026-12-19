@@ -39,8 +39,9 @@
 //!
 //! Output order is stable: by predicate bytes, then subject bytes, then
 //! object bytes. Each derived tuple names the stratum it was completed
-//! in. Compiling programs onto GraphQueryIR is future work on #21524;
-//! this module is the bounded evaluation surface itself.
+//! in. [`compile`] lowers programs into [`CompiledProgram`] with
+//! [`TriplePattern`] literals for [`evaluate_with_source`] over any
+//! [`TriplePatternSource`] (such as `id_store::graph_query_ir::evaluate_datalog`).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
