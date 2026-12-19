@@ -158,3 +158,43 @@ test("Property oracle: nonterminal bricks records, stale challenges and clock vi
   }
 });
 
+
+// The artifact is optional for ordinary unit jobs. Release verification sets
+// ID_BRICKS_WASM to the digest-checked, deployed bricks-web.wasm from #28052.
+if (process.env.ID_BRICKS_WASM) test("Release oracle: real Bricks loss yields ten points per destroyed brick", async t => {
+  const { readFile } = await import("node:fs/promises");
+  const { post, env, board } = harness(t);
+  const bytes = await readFile(process.env.ID_BRICKS_WASM);
+  const buildSha256 = sha256HexSync(bytes);
+  const module = new WebAssembly.Module(bytes);
+  env.RUN_VALIDATORS.bricks = { ...release, module, buildSha256, validatorSha256: buildSha256 };
+  const guest = await WebWasmApp.fromModule(module, 1n, { buildSha256 });
+  const session = new RunSession({
+    runId: "release-bricks", appId: "bricks", appVersion: "0.1.0", seed: 1n, settings: { appVersion: "0.1.0" },
+    buildSha256, modeRoot: "player", startedAt: 1000, offline: true, guest,
+    participants: [{ seat: 1, playerId: "local" }],
+    consent: { publicGraph: true, privateArchive: true },
+  });
+  session.start();
+  let ticks = 0;
+  while (ticks < 1000 && guest.records().lives && guest.records().bricks_left) {
+    session.tick({ interval: 100, now: 1000 + 100 * ++ticks });
+  }
+  const end = guest.records();
+  assert.equal(end.lives, 0, JSON.stringify(end));
+  const points = (40 - end.bricks_left) * 10;
+  assert.ok(points > 0);
+  session.end({ nowMs: 1000 + 100 * ticks });
+  const { header, frames } = session.exportBundle();
+  delete frames.at(-1).payload.app_result;
+  await post("start", header);
+  for (let i = 0; i < frames.length; i += 10)
+    await post("release-bricks/frames", { frames: frames.slice(i, i + 10) });
+  const result = await post("release-bricks/verify", { score: 400 });
+  assert.equal(result.score, points, JSON.stringify(result));
+  assert.equal(result.receipt.mode, "replay");
+  assert.equal(result.receipt.buildSha256, buildSha256);
+  assert.deepEqual((await board()).rows[0]?.receipt, result.receipt);
+  console.log("Release Bricks", JSON.stringify({ buildSha256, points, ticks, elapsedMs: result.receipt.elapsedMs,
+    resultId: result.receipt.resultId, evidenceSha256: result.receipt.evidenceSha256 }));
+});
