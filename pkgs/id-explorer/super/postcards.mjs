@@ -22,7 +22,7 @@ function postcardText(v) {
   return v.trim()
 }
 
-export function openPostcards(ctx) {
+export function openPostcards(ctx,{onSent}={}) {
   const {storage}=ctx
   const run=(sql,...values)=>storage.sql.exec(sql,...values)
   const first=(sql,...values)=>[...run(sql,...values)][0]
@@ -53,7 +53,7 @@ export function openPostcards(ctx) {
     let cards
     if(typeof opts.cardCursor==='string'&&opts.cardCursor.includes(':')){
       const [expStr,id]=opts.cardCursor.split(':')
-      const expNum=Number(expStr)
+      const expNum=/^\d+$/.test(expStr)?Number(expStr):NaN
       if(Number.isSafeInteger(expNum)&&typeof id==='string'){
         cards=[...run('SELECT id,sender,alias,body,sent,expires FROM postcards WHERE recipient=? AND expires>? AND (expires<? OR (expires=? AND id>?)) ORDER BY expires DESC,id ASC LIMIT ?',
           owner,now,expNum,expNum,id,cardLimit+1)]
@@ -126,8 +126,10 @@ export function openPostcards(ctx) {
       run('INSERT OR REPLACE INTO postcard_delay(actor,until_at) VALUES(?,?)',owner,now+10000)
       if(hasNonce){
         run('INSERT OR REPLACE INTO postcard_receipts(owner,nonce,card_id,expires) VALUES(?,?,?,?)',owner,m.clientNonce,cardId,expires)
+        onSent?.(owner,cardId,now)
         return {...inbox(owner,now),receiptId:cardId}
       }
+      onSent?.(owner,cardId,now)
     }else{
       if(m.op==='allow'&&old?.blocked)return {error:'Unblock this person before allowing mail.'}
       const alias=old?.alias??knownName(owner,peer,now)

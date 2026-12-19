@@ -248,7 +248,14 @@ export function wardrobe(api) {
         const cat=await api.shop({op:'catalog'})
         if(cat.error){note.textContent=cat.error;return}
         const patterns=(cat.patterns??[]).map(p=>p.title).join(' · ')
-        note.textContent=patterns?'Patterns: '+patterns:'No official patterns active.'
+        const parts=[patterns?'Patterns: '+patterns:'No official patterns active.']
+        const inv=await api.shop({op:'inventory'})
+        if(!inv.error){
+          const items=(inv.items??[]).map(i=>i.itemId+'×'+i.qty).join(', ')
+          parts.push('Inventory: '+(items||'empty'))
+          if((inv.offers??[]).length)parts.push('Open offers: '+inv.offers.length)
+        }
+        note.textContent=parts.join(' | ')
       }
       const rcpInput=el(trade,'input')
       rcpInput.placeholder='rcp-… receipt ID'

@@ -250,3 +250,181 @@ test('S15.7 gating, NPC rejection, #27793 directory lifecycle & #27792 friends g
   assert.equal(guest.code,4004)
   assert.equal((await join(friend,{reasons:1})).packets[0].reason,'place_deleted')
 })
+
+test('R2 hardening oracle • roles s- guard, directory /delete 404 & /transfer tombstone, password rules & eviction, atomic importPetnamesJsonl',async t=>{
+  const {evaluateAccess,hashPassword,friendsRoute,loadPlace,openFriends}=await import('./places-server.mjs')
+  const {hasCapability,assertCapability,isNpcTarget,assignRole,createRoleRegistry}=await import('./themes/roles.mjs')
+  // Reserved service IDs cannot wield capabilities
+  assert.equal(hasCapability({id:'s-shopkeeper',role:'curator'},'canCurateArcade'),false)
+  assert.equal(hasCapability({actorId:'s-123',role:'curator'},'canCurateArcade'),false)
+  assert.throws(()=>assertCapability({id:'s-shopkeeper',role:'curator'},'canCurateArcade'))
+  assert.equal(isNpcTarget('alice',{id:'ai1'}),true)
+  assert.equal(isNpcTarget('alice',{actorId:'npc-1'}),true)
+  const reg=createRoleRegistry()
+  assert.equal(assignRole(reg,'isPrototypeOf','curator',{systemToken:reg.systemToken}).ok,false)
+  assert.equal(assignRole(reg,'toLocaleString','curator',{systemToken:reg.systemToken}).ok,false)
+
+  // Password NFC normalization, whitespace/zero-width/BiDi rejection, short password reason, no pass-the-hash
+  assert.equal(hashPassword('    '),null)
+  assert.equal(hashPassword('\u200b\u200b\u200b\u200b'),null)
+  assert.equal(hashPassword('a\u202ebcd'),null)
+  assert.equal(hashPassword('café'),hashPassword('cafe\u0301'))
+  const pwPolicy={owner,name:'Pw',public:true,rev:0,allow:[],block:[],epoch:0,hash:null,pwEpoch:1,passwordHash:hashPassword('secret')}
+  assert.equal(evaluateAccess(pwPolicy,friend,{},{}).reason,'password_required')
+  assert.equal(evaluateAccess(pwPolicy,friend,{password:'ab'},{}).reason,'password_invalid')
+  assert.equal(evaluateAccess(pwPolicy,friend,{passwordHash:pwPolicy.passwordHash},{}).reason,'password_required')
+  assert.equal(evaluateAccess(pwPolicy,friend,{password:'secret'},{}).allowed,true)
+
+  // Active visitor evicted immediately on setPassword rotation
+  const h=await hotel(t)
+  if(!h)return
+  const a=await h.join(owner)
+  await h.configure(a,0,{public:true})
+  const vis=await h.join(friend)
+  assert.equal(vis.readyState,1)
+  await h.command(a,'setPassword',1,{password:'winter-ice'})
+  assert.equal(vis.code,4004)
+  const vis2=await h.join(friend,{password:'winter-ice'})
+  assert.equal(vis2.readyState,1)
+  await h.command(a,'setPassword',2,{password:'spring-dew'})
+  assert.equal(vis2.code,4004)
+  assert.equal((await h.join(friend,{password:'winter-ice',reasons:1})).packets[0].reason,'password_invalid')
+  assert.equal((await h.join(friend,{password:'spring-dew'})).readyState,1)
+
+  // directory('/delete') returns 404 on missing row; /transfer tombstones oldOwner
+  const dStore=await dbFor(t)
+  const dReq=(path,actor,target=owner,extra={})=>new Request('https://super.internal'+path,{
+    method:'POST',headers:{'X-Super-Place':target,'X-Super-Actor':actor,...extra}
+  })
+  assert.equal(directory(dStore.sql,dReq('/delete',owner)).status,404)
+  assert.equal(directory(dStore.sql,dReq('/registered',owner)).status,204)
+  assert.equal(directory(dStore.sql,dReq('/transfer',owner,owner,{'X-Super-Target':visitor})).status,200)
+  assert.equal(directory(dStore.sql,dReq('/registered',owner)).status,403)
+  assert.equal(directory(dStore.sql,dReq('/restore',owner)).status,403)
+  assert.equal(directory(dStore.sql,dReq('/registered',visitor,visitor)).status,204)
+  // Quota excludes 'transferred' tombstones so transfers don't double-consume quota
+  const q=await (await directory(dStore.sql,new Request('https://super.internal/quota',{method:'POST'}))).json()
+  assert.equal(q.count,1)
+  assert.equal(q.transferred,1)
+
+  // importPetnamesJsonl atomic rollback + falsy owner rejection + friendsRoute JSON 'null' body
+  const f=openFriends(h.sql)
+  const badBatch=JSON.stringify({owner,peer:friend,pet:'ValidOne'})+'\nNOT JSON'
+  assert.equal(f.importPetnamesJsonl(owner,badBatch).error,'Malformed JSONL line.')
+  assert.equal(f.listPetnames(owner).items.length,0)
+  assert.equal(f.importPetnamesJsonl(owner,JSON.stringify({owner:'',peer:friend,pet:'Bad'})).error,'Owner mismatch.')
+  const nullRes=await friendsRoute(h.sql,new Request('https://super.internal/friends/list',{
+    method:'POST',headers:{'content-type':'application/json','X-Super-Actor':owner},body:'null',
+  }))
+  assert.equal(nullRes.status,200)
+  // Single-DO changePlace transfer preserves place.owner so loadPlace never throws
+  const tRes=await h.command(a,'transfer',3,{nextOwner:other})
+  assert.equal(tRes.place.status,'transferred')
+  assert.equal(loadPlace(h.sql,owner).owner,owner)
+})
+
+test('multi-DO E2E oracle (F2, H1-H3, C1-C2) • official-v1 friends/entitlements drive place-v1 gating, rename preserves friends, transfer migrates cleanly',async t=>{
+  const sqlite=await import('node:sqlite').catch(()=>null)
+  if(!sqlite)return t.skip('Requires built-in SQLite')
+  const dos=new Map()
+  const clock={now:1800000000000}
+  t.mock.method(Date,'now',()=>clock.now)
+  const env={SUPER_WORLD:{
+    idFromName:key=>key,
+    get:key=>({fetch:req=>getDO(key).world.fetch(req)}),
+  }}
+  function getDO(key){
+    if(dos.has(key))return dos.get(key)
+    const db=new sqlite.DatabaseSync(':memory:')
+    t.after(()=>db.close())
+    const sql={exec:(q,...args)=>db.prepare(q).all(...args)}
+    const sockets=[]
+    const storage={sql,setAlarm:async()=>{},getAlarm:async()=>null,transactionSync(fn){
+      db.exec('BEGIN')
+      try{const r=fn();db.exec('COMMIT');return r}
+      catch(e){db.exec('ROLLBACK');throw e}
+    }}
+    const ctx={storage,getWebSockets:()=>sockets.filter(s=>s.readyState===1)}
+    const world=new SuperWorld(ctx,env)
+    const entry={world,sql,sockets}
+    dos.set(key,entry)
+    return entry
+  }
+  let seq=0
+  async function connectWS(doKey,user,place=null,extra={}){
+    const d=getDO(doKey)
+    let data={user,at:clock.now,tokens:35,...(place?{place}:{})}
+    const ws={readyState:1,packets:[],code:null,reason:null,
+      close(code,reason){ws.code=code;ws.reason=reason;ws.readyState=3},
+      send:raw=>ws.packets.push(JSON.parse(raw)),
+      serializeAttachment:a=>{data=structuredClone(a)},
+      deserializeAttachment:()=>structuredClone(data)}
+    d.sockets.push(ws)
+    clock.now+=50
+    await d.world.webSocketMessage(ws,JSON.stringify({
+      type:'hi',key:'a'.repeat(36),name:'User',expected:user,...(place?{place}:{}),...extra,
+    }))
+    return ws
+  }
+  const send=async(doKey,ws,m)=>{clock.now+=50;await getDO(doKey).world.webSocketMessage(ws,JSON.stringify(m));return ws.packets.at(-1)}
+
+  // Register Alice's room and Bob's room in places-v1
+  const dir=getDO('places-v1')
+  assert.equal((await dir.world.fetch(new Request('https://super.internal/registered',{method:'POST',headers:{'X-Super-Place':owner,'X-Super-Actor':owner}}))).status,204)
+  assert.equal((await dir.world.fetch(new Request('https://super.internal/registered',{method:'POST',headers:{'X-Super-Place':friend,'X-Super-Actor':friend}}))).status,204)
+
+  // Alice & Bob mutually accept via official-v1 WS -> stored in canonical friends-v1 DO!
+  const aliceOfficial=await connectWS('official-v1',owner)
+  const bobOfficial=await connectWS('official-v1',friend)
+  assert.equal((await send('official-v1',aliceOfficial,{type:'friends',request:++seq,op:'request',peer:friend})).state,'requested')
+  assert.equal((await send('official-v1',bobOfficial,{type:'friends',request:++seq,op:'accept',peer:owner})).state,'accepted')
+  assert.equal(getDO('friends-v1').world.friends.isMutualFriend(owner,friend),true)
+
+  // Alice configures place-v1:<owner> with groupId: 'friends'
+  const aliceRoom=await connectWS('place-v1:'+owner,owner,owner)
+  await send('place-v1:'+owner,aliceRoom,{type:'place',request:++seq,op:'configure',rev:0,name:'Club',public:false,allow:[],block:[],groupId:'friends'})
+
+  // Bob joins Alice's friends-only room -> ADMITTED (zero mocks!)
+  const bobInClub=await connectWS('place-v1:'+owner,friend,owner,{reasons:1})
+  assert.equal(bobInClub.packets[0].type,'welcome')
+  assert.equal(bobInClub.readyState,1)
+  // Strangers denied with group_required
+  const stranger=await connectWS('place-v1:'+owner,visitor,owner,{reasons:1})
+  assert.equal(stranger.packets[0].reason,'group_required')
+  assert.equal(stranger.code,4004)
+
+  // Alice renames room -> Bob stays connected (NOT falsely evicted!)
+  const rename=await send('place-v1:'+owner,aliceRoom,{type:'place',request:++seq,op:'configure',rev:1,name:'Club Two',public:false,allow:[],block:[],groupId:'friends'})
+  assert.equal(rename.place.name,'Club Two')
+  assert.equal(bobInClub.readyState,1)
+
+  // Alice revokes Bob via official-v1 -> Alice updates room -> Bob evicted & denied group_required
+  assert.equal((await send('official-v1',aliceOfficial,{type:'friends',request:++seq,op:'revoke',peer:friend})).state,'none')
+  await send('place-v1:'+owner,aliceRoom,{type:'place',request:++seq,op:'configure',rev:2,name:'Club Three',public:false,allow:[],block:[],groupId:'friends'})
+  assert.equal(bobInClub.code,4004)
+  assert.equal((await connectWS('place-v1:'+owner,friend,owner,{reasons:1})).packets[0].reason,'group_required')
+
+  // Entitlements earned in official-v1 unlock gated place-v1:<owner>
+  const official=getDO('official-v1').world
+  official.grantCoins(visitor,100,clock.now)
+  official.grantTitle(visitor,'Patron',clock.now)
+  official.issueAchievement(visitor,'reception_greeter',{worldProof:'chat:1',now:clock.now})
+  await send('place-v1:'+owner,aliceRoom,{type:'place',request:++seq,op:'configure',rev:3,name:'VIP Vault',public:true,allow:[],block:[],minCoins:50,requiredAchievements:['reception_greeter'],requiredTitles:['Patron']})
+  assert.equal((await connectWS('place-v1:'+owner,visitor,owner,{reasons:1})).packets[0].type,'welcome')
+  assert.equal((await connectWS('place-v1:'+owner,other,owner,{reasons:1})).packets[0].reason,'coins_required')
+
+  // Transfer to friend (who already owns a place) -> 409 error, room intact!
+  const conflict=await send('place-v1:'+owner,aliceRoom,{type:'place',request:++seq,op:'transfer',rev:4,nextOwner:friend})
+  assert.match(conflict.error,/already owns/)
+  assert.equal(getDO('place-v1:'+owner).world.state.rallyScores.rev,0)
+
+  // Transfer to other (no existing place) -> settings migrated to place-v1:<other>, old room tombstoned without crashing loadPlace
+  const xfer=await send('place-v1:'+owner,aliceRoom,{type:'place',request:++seq,op:'transfer',rev:4,nextOwner:other})
+  assert.equal(xfer.place.status,'transferred')
+  assert.equal(xfer.transferredTo,other)
+  assert.equal(aliceRoom.code,4004)
+  assert.equal((await dir.world.fetch(new Request('https://super.internal/registered',{method:'POST',headers:{'X-Super-Place':owner,'X-Super-Actor':owner}}))).status,403)
+  const otherOwnerWs=await connectWS('place-v1:'+other,other,other)
+  assert.equal(otherOwnerWs.packets[0].place.name,'VIP Vault')
+  assert.equal(otherOwnerWs.packets[0].place.minCoins,50)
+})

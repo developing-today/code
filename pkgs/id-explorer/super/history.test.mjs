@@ -116,4 +116,14 @@ test('Retention & stats oracle (S5.18) • configure maxPages and retentionDays 
   assert.deepEqual(db.stats(),{count:1,bytes:128,pendingCount:0})
   assert.equal(sample('settings',{key:'retention',value:14},p,1,now,true).kind,'retention')
   assert.equal(sample('settings',{key:'retention',value:14},p,1,now,true).ms,14)
+  // Out-of-order clock jump: fresh row 0 must not block pruning aged row 1
+  const origNow=Date.now
+  Date.now=()=>now
+  try{
+    const skewed=memoryPages(10,1)
+    skewed.add({name:'fresh',bytes,at:now,pending:0})
+    skewed.add({name:'aged-after-fresh',bytes,at:now-2*86400000,pending:1})
+    skewed.configure(10,1)
+    assert.deepEqual(skewed.stats(),{count:1,bytes:128,pendingCount:0})
+  }finally{Date.now=origNow}
 })

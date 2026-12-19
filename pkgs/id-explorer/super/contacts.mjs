@@ -95,7 +95,8 @@ export function contacts(api,conceal=()=>{}){
   }
   function page(cursor='',pageSize=limit){
     const cap=Math.max(1,Math.min(100,Number.isInteger(pageSize)?pageSize:limit))
-    const sorted=list().sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0).filter(r=>r.id>cursor)
+    const after=typeof cursor==='string'?cursor:''
+    const sorted=list().sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0).filter(r=>r.id>after)
     const items=sorted.slice(0,cap)
     return {items,nextCursor:sorted.length>cap?items.at(-1).id:null}
   }
@@ -114,13 +115,20 @@ export function contacts(api,conceal=()=>{}){
     for(const line of lines){
       let obj
       try{obj=JSON.parse(line)}catch{return 'Malformed JSONL line.'}
-      if(obj?.owner&&obj.owner!==owner)return 'Owner mismatch.'
-      const id=obj?.peer
+      if(!obj||typeof obj!=='object'||Array.isArray(obj))return 'Malformed JSONL line.'
+      if(obj.owner!==owner)return 'Owner mismatch.'
+      const id=obj.peer
       if(!actor(id)||id===owner)return 'Invalid contact ID.'
-      const pet=petname(obj?.pet)
+      const pet=petname(obj.pet)
       if(pet===null)return 'Invalid petname.'
-      if(!next.has(id)&&next.size>=limit)return 'Contact list full.'
-      if(pet)next.set(id,{id,pet,friend:next.get(id)?.friend??false})
+      if(!pet){
+        const existing=next.get(id)
+        if(existing?.friend)next.set(id,{id,pet:'',friend:true})
+        else next.delete(id)
+      }else{
+        if(!next.has(id)&&next.size>=limit)return 'Contact list full.'
+        next.set(id,{id,pet,friend:next.get(id)?.friend??false})
+      }
     }
     return commit(next)
   }

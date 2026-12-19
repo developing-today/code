@@ -58,19 +58,21 @@ export function directory(sql,request,opts={}){
 
   if(path==='/quota'){
     if(actor!==null&&!address(actor))return DENIED_RESPONSE()
-    const total=[...sql.exec('SELECT count(*) AS n FROM places')][0].n
+    const total=[...sql.exec("SELECT count(*) AS n FROM places WHERE status!='transferred'")][0].n
     const active=[...sql.exec("SELECT count(*) AS n FROM places WHERE status='active'")][0].n
     const deleted=[...sql.exec("SELECT count(*) AS n FROM places WHERE status='deleted'")][0].n
-    return Response.json({count:total,active,deleted,quota})
+    const transferred=[...sql.exec("SELECT count(*) AS n FROM places WHERE status='transferred'")][0].n
+    return Response.json({count:total,active,deleted,transferred,quota})
   }
   if(!address(owner)||!address(actor))return DENIED_RESPONSE()
 
   if(path==='/registered'||path==='/lookup'){
     if(actor!==owner&&!checkLookupRate(sql,actor,now,lookupLimit))return new Response('Rate limited',{status:429})
     const [existing]=sql.exec('SELECT owner,status,rev,created_at,updated_at,deleted_at,name FROM places WHERE owner=?',owner)
+    if(existing?.status==='transferred')return DENIED_RESPONSE()
     if(actor===owner){
       if(!existing){
-        const total=[...sql.exec('SELECT count(*) AS n FROM places')][0].n
+        const total=[...sql.exec("SELECT count(*) AS n FROM places WHERE status!='transferred'")][0].n
         if(total>=quota)return new Response('Place quota reached',{status:507})
         sql.exec("INSERT INTO places(owner,created_at,updated_at,status,rev,deleted_at,name) VALUES(?,?,?,'active',0,NULL,'Side room')",owner,now,now)
       }
@@ -87,13 +89,15 @@ export function directory(sql,request,opts={}){
 
   if(path==='/delete'){
     if(actor!==owner)return DENIED_RESPONSE()
+    const [existing]=sql.exec('SELECT owner FROM places WHERE owner=?',owner)
+    if(!existing)return new Response('Place not found',{status:404})
     sql.exec("UPDATE places SET status='deleted',deleted_at=?,updated_at=?,rev=rev+1 WHERE owner=?",now,now,owner)
     return Response.json({status:'deleted',owner,deletedAt:now})
   }
   if(path==='/restore'){
     if(actor!==owner)return DENIED_RESPONSE()
-    const [existing]=sql.exec('SELECT owner FROM places WHERE owner=?',owner)
-    if(!existing)return DENIED_RESPONSE()
+    const [existing]=sql.exec('SELECT owner,status FROM places WHERE owner=?',owner)
+    if(!existing||existing.status!=='deleted')return DENIED_RESPONSE()
     sql.exec("UPDATE places SET status='active',deleted_at=NULL,updated_at=?,rev=rev+1 WHERE owner=?",now,owner)
     return Response.json({status:'active',owner})
   }
@@ -102,10 +106,13 @@ export function directory(sql,request,opts={}){
     const target=request.headers.get('X-Super-Target')
     if(!address(target)||target===owner)return new Response('Invalid target',{status:400})
     const [existing]=sql.exec('SELECT * FROM places WHERE owner=?',owner)
-    if(!existing||existing.status==='deleted')return DENIED_RESPONSE()
+    if(!existing||existing.status!=='active')return DENIED_RESPONSE()
     const [conflict]=sql.exec('SELECT 1 FROM places WHERE owner=?',target)
     if(conflict)return new Response('Target already owns a place',{status:409})
-    sql.exec('UPDATE places SET owner=?,updated_at=?,rev=rev+1 WHERE owner=?',target,now,owner)
+    // Tombstone oldOwner so reconnect never resurrects the transferred room.
+    sql.exec("UPDATE places SET status='transferred',updated_at=?,rev=rev+1 WHERE owner=?",now,owner)
+    sql.exec("INSERT INTO places(owner,created_at,updated_at,status,rev,deleted_at,name) VALUES(?,?,?,'active',0,NULL,?)",
+      target,now,now,existing.name??'Side room')
     return Response.json({status:'transferred',from:owner,to:target})
   }
   return DENIED_RESPONSE()
@@ -139,8 +146,10 @@ export async function generate(){
 
 // Synchronous domain-separated SHA-256 password hash (no await inside DO transactions).
 export function hashPassword(password){
-  if(typeof password!=='string'||password.length<4||password.length>128||/[\p{Cc}\p{Cs}]/u.test(password))return null
-  return sha256Hex('super-place-pw-v1:'+password)
+  if(typeof password!=='string')return null
+  const norm=password.normalize('NFC')
+  if(norm.length<4||norm.length>128||/[\p{Cc}\p{Cs}\p{Cf}\p{Bidi_Control}]/u.test(norm)||!norm.trim().length)return null
+  return sha256Hex('super-place-pw-v1:'+norm)
 }
 export function verifyPassword(password,expectedHash){
   if(typeof expectedHash!=='string'||!HEX64_RE.test(expectedHash))return false
@@ -152,7 +161,7 @@ export function loadPlace(sql,owner){
   if(!address(owner))throw Error('Invalid room binding')
   sql.exec('CREATE TABLE IF NOT EXISTS place_settings(id INTEGER PRIMARY KEY CHECK(id=1), policy TEXT NOT NULL)')
   const [row]=sql.exec('SELECT policy FROM place_settings WHERE id=1')
-  const place=row?JSON.parse(row.policy):{owner,name:'Side room',public:false,rev:0,allow:[],block:[],epoch:0,hash:null}
+  const place=row?JSON.parse(row.policy):{owner,name:'Side room',public:false,rev:0,allow:[],block:[],epoch:0,hash:null,pwEpoch:0}
   if(place.owner!==owner)throw Error('Room binding changed')
   return place
 }
@@ -180,9 +189,10 @@ export function evaluateAccess(place,actor,credentials={},context={}){
   if(typeof actor==='string'&&(isNpcId(actor)||isReservedServiceId(actor)))
     return {allowed:false,ticket:null,reason:'npc_forbidden'}
   if(!address(actor))return {allowed:false,ticket:null,reason:'invalid_actor'}
+  if(place.status==='transferred')return {allowed:false,ticket:null,reason:'place_transferred'}
   if(place.status==='deleted'&&actor!==place.owner)return {allowed:false,ticket:null,reason:'place_deleted'}
   if(place.status==='inactive'&&actor!==place.owner)return {allowed:false,ticket:null,reason:'place_inactive'}
-  if(actor===place.owner)return {allowed:true,ticket:0,reason:'owner'}
+  if(actor===place.owner)return {allowed:true,ticket:0,pwEpoch:place.pwEpoch??0,reason:'owner'}
   if(place.block.includes(actor))return {allowed:false,ticket:null,reason:'blocked'}
   if(context?.roleDenied===true)return {allowed:false,ticket:null,reason:'role_denied'}
 
@@ -194,11 +204,10 @@ export function evaluateAccess(place,actor,credentials={},context={}){
   if(!baseOk)return {allowed:false,ticket:null,reason:place.groupId?'group_required':'not_listed'}
 
   if(place.passwordHash){
-    const suppliedHash=typeof credentials?.passwordHash==='string'&&HEX64_RE.test(credentials.passwordHash)
-      ? credentials.passwordHash
-      : typeof credentials?.password==='string'?hashPassword(credentials.password):null
-    if(!suppliedHash)return {allowed:false,ticket:null,reason:'password_required'}
-    if(!timingSafeEqualHex(suppliedHash,place.passwordHash))return {allowed:false,ticket:null,reason:'password_invalid'}
+    const rawPw=credentials?.password
+    if(typeof rawPw!=='string'||rawPw.length===0)return {allowed:false,ticket:null,reason:'password_required'}
+    const suppliedHash=hashPassword(rawPw)
+    if(!suppliedHash||!timingSafeEqualHex(suppliedHash,place.passwordHash))return {allowed:false,ticket:null,reason:'password_invalid'}
   }
   if(place.minCoins>0){
     const coins=Number(context?.coinBalance?.(actor)??0)
@@ -214,17 +223,21 @@ export function evaluateAccess(place,actor,credentials={},context={}){
       if(context?.hasTitle?.(actor,title)!==true)return {allowed:false,ticket:null,reason:'title_required'}
     }
   }
-  return {allowed:true,ticket:inviteOk?place.epoch:0,reason:'ok'}
+  return {allowed:true,ticket:inviteOk?place.epoch:0,pwEpoch:place.pwEpoch??0,reason:'ok'}
 }
 
 export function permits(place,actor,ticket,context){
   if(!address(actor))return false
+  if(place.status==='transferred')return false
   if(actor===place.owner)return true
   if(place.status==='deleted'||place.status==='inactive')return false
   if(place.block.includes(actor))return false
   const baseOk=place.public||place.allow.includes(actor)||(place.hash!==null&&ticket===place.epoch)||
     Boolean(place.groupId&&context?.isGroupMember?.(place.groupId,actor)===true)
   if(!baseOk)return false
+  if(place.passwordHash&&(context?.pwEpoch!==undefined||(place.pwEpoch??0)>0)){
+    if((context?.pwEpoch??-1)!==(place.pwEpoch??0))return false
+  }
   if(place.minCoins>0&&context?.coinBalance&&(Number(context.coinBalance(actor)??0)<place.minCoins))return false
   if(Array.isArray(place.requiredAchievements)&&place.requiredAchievements.length&&context?.hasAchievement){
     if(place.requiredAchievements.some(id=>context.hasAchievement(actor,id)!==true))return false
@@ -285,25 +298,30 @@ export function changePlace(sql,place,actor,m,rotation){
   if(m.op==='configure'){
     keys.push('name','public','allow','block','passwordHash','groupId','minCoins','requiredAchievements','requiredTitles')
     patch=configure(m,owner)
+    if(patch&&Object.hasOwn(patch,'passwordHash')&&patch.passwordHash!==(place.passwordHash??null)){
+      patch.pwEpoch=(place.pwEpoch??0)+1
+    }
   }else if(m.op==='rotate'&&rotation)patch={epoch:place.epoch+1,hash:rotation.hash}
   else if(m.op==='revoke')patch={epoch:place.epoch+1,hash:null}
   else if(m.op==='setPassword'){
     keys.push('password')
     const hashed=rotation?.passwordHash??hashPassword(m.password)
     if(!hashed)return {error:'Password must be 4 to 128 printable characters.'}
-    patch={passwordHash:hashed}
+    patch={passwordHash:hashed,pwEpoch:(place.pwEpoch??0)+1}
   }else if(m.op==='clearPassword'){
-    patch={passwordHash:null}
+    patch={passwordHash:null,pwEpoch:(place.pwEpoch??0)+1}
   }else if(m.op==='delete'){
     patch={status:'deleted',deletedAt:rotation?.now??Date.now(),public:false,epoch:place.epoch+1,hash:null}
   }else if(m.op==='deactivate'){
     patch={status:'inactive',public:false}
   }else if(m.op==='restore'){
+    if(place.status==='transferred')return {error:'Transferred rooms cannot be restored.'}
     patch={status:'active',deletedAt:null}
   }else if(m.op==='transfer'){
     keys.push('nextOwner')
     if(!address(m.nextOwner)||m.nextOwner===owner)return {error:'Invalid transfer owner.'}
-    patch={owner:m.nextOwner,epoch:place.epoch+1,hash:null}
+    // Keep place.owner immutable inside place-v1:<oldOwner> so loadPlace never throws.
+    patch={status:'transferred',transferredTo:m.nextOwner,public:false,epoch:place.epoch+1,hash:null}
   }
   if(!patch||Object.keys(m).some(k=>!keys.includes(k)))return {error:'Invalid settings.'}
   const next={...place,...patch,rev:rev+1}
@@ -410,16 +428,23 @@ export function openFriends(sql){
     if(!address(owner)||typeof jsonl!=='string')return {error:'Invalid import.'}
     const lines=jsonl.split('\n').map(l=>l.trim()).filter(Boolean)
     if(lines.length>256)return {error:'Import exceeds 256 entries.'}
-    let imported=0
+    // Validate every line before mutating SQLite so malformed input leaves zero partial writes.
+    const parsed=[]
     for(const line of lines){
       let obj
       try{obj=JSON.parse(line)}catch{return {error:'Malformed JSONL line.'}}
-      if(obj?.owner&&obj.owner!==owner)return {error:'Owner mismatch.'}
-      const res=setPetname(owner,obj?.peer,obj?.pet,now)
-      if(res.error)return res
-      imported++
+      if(!obj||typeof obj!=='object'||Array.isArray(obj))return {error:'Malformed JSONL line.'}
+      if(obj.owner!==owner)return {error:'Owner mismatch.'}
+      if(!address(obj.peer)||obj.peer===owner)return {error:'Invalid contact ID.'}
+      const pet=normalizePetname(obj.pet)
+      if(pet===null)return {error:'Invalid petname.'}
+      parsed.push([obj.peer,pet])
     }
-    return {imported}
+    for(const [peer,pet] of parsed){
+      const res=setPetname(owner,peer,pet,now)
+      if(res.error)throw Error(res.error)
+    }
+    return {imported:parsed.length}
   }
   return {isMutualFriend,request,accept,revoke,list,setPetname,listPetnames,exportPetnamesJsonl,importPetnamesJsonl}
 }
@@ -432,7 +457,10 @@ export async function friendsRoute(sql,request,now=Date.now()){
   const op=parsed.pathname.slice('/friends/'.length)
   const actor=request.headers.get('X-Super-Actor')
   let body={}
-  try{body=await request.json()}catch{}
+  try{
+    const raw=await request.json()
+    if(raw&&typeof raw==='object'&&!Array.isArray(raw))body=raw
+  }catch{}
   if(op==='is_member'){
     const owner=body.owner,peer=body.peer
     if(!address(owner)||!address(peer))return DENIED_RESPONSE()

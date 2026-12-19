@@ -39,7 +39,7 @@ export function chrome(skin){
 export function drawMark(c,p,box,now,reducedMotion){
   const sticker=byGlyph.get(p.emote)
   const verifiedBadge=p.badge&&typeof p.badge.id==='string'&&Object.hasOwn(ACHIEVEMENT_CATALOG,p.badge.id)&&
-    typeof p.badge.proofId==='string'&&p.badge.proofId.length>0&&!/pool/i.test(p.badge.proofId)
+    typeof p.badge.proofId==='string'&&p.badge.proofId.trim().length>0&&!/pool/i.test(p.badge.proofId)
     ? ACHIEVEMENT_CATALOG[p.badge.id] : null
   if(!sticker&&p.emote!=='trophy'&&!verifiedBadge)return
   c.save()

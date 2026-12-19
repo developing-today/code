@@ -54,7 +54,7 @@ export const ROLE_CAPABILITIES = Object.freeze({
   guest: caps([]),
 });
 
-const FORBIDDEN_IDS = new Set(["__proto__", "constructor", "prototype", "toString", "valueOf", "hasOwnProperty"]);
+const FORBIDDEN_IDS = new Set(["__proto__", "constructor", "prototype", "toString", "valueOf", "hasOwnProperty", "isPrototypeOf", "toLocaleString"]);
 const NPC_PREFIX_RE = /^(?:npc|bot)(?:$|[-_:\d])/i;
 const AI_PREFIX_RE = /^ai(?:$|[-_:\d])/i;
 const SERVICE_PREFIX_RE = /^s-/i;
@@ -85,7 +85,7 @@ function isNpcKind(kind) {
 export function isNpcTarget(userId, context) {
   if (context?.isNpc === true || context?.npc === true || isNpcKind(context?.kind)) return true;
   if (isNpcId(userId)) return true;
-  if (context && typeof context === "object" && (isNpcId(context.targetId) || isNpcId(context.userId))) return true;
+  if (context && typeof context === "object" && (isNpcId(context.targetId) || isNpcId(context.userId) || isNpcId(context.id) || isNpcId(context.actorId))) return true;
   return false;
 }
 
@@ -106,7 +106,10 @@ export function hasCapability(subjectOrRole, capability) {
       isNpcKind(subjectOrRole.kind) ||
       isNpcId(subjectOrRole.id) ||
       isNpcId(subjectOrRole.userId) ||
-      isNpcId(subjectOrRole.actorId)
+      isNpcId(subjectOrRole.actorId) ||
+      isReservedServiceId(subjectOrRole.id) ||
+      isReservedServiceId(subjectOrRole.userId) ||
+      isReservedServiceId(subjectOrRole.actorId)
     ) {
       return false;
     }

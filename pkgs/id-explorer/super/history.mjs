@@ -123,9 +123,15 @@ export function memoryPages(limit=maxPages,retentionDays=30) {
   function prune(now=Date.now()) {
     let evicted = 0
     if (maxAgeMs > 0) {
-      while (rows.length && Number.isFinite(rows[0].at) && now - rows[0].at > maxAgeMs) {
-        evicted += rows.shift().pending ? 1 : 0
+      const keep = []
+      for (const r of rows) {
+        if (Number.isFinite(r.at) && now - r.at > maxAgeMs) {
+          evicted += r.pending ? 1 : 0
+        } else {
+          keep.push(r)
+        }
       }
+      rows = keep
     }
     while (rows.length > cap) {
       evicted += rows.shift().pending ? 1 : 0
@@ -302,6 +308,12 @@ export function history(api) {
   }
   function show() {
     const panel=api.panel('Route journal')
+    if(!sameOwner()){
+      const msg=document.createElement('p')
+      msg.textContent='Account changed · reload Super to open your route journal.'
+      panel.append(msg)
+      return
+    }
     let cancel=false, tick, revision=0
     api.onClose(()=>{cancel=true;clearTimeout(tick)})
     const node=(parent,tag,label='')=>{
@@ -385,10 +397,20 @@ export function history(api) {
     }
     async function localPage(before,saveCurrent=true) {
       const v=++revision
+      if(!sameOwner()){
+        clearTimeout(tick);view.replaceChildren();nav.replaceChildren()
+        note.textContent='Account changed · reload Super.'
+        return
+      }
       const {db,id,codec}=await ready
       if(saveCurrent)await flush()
       const row=await db.read(before)
       if(cancel||revision!==v)return
+      if(!sameOwner()){
+        clearTimeout(tick);view.replaceChildren();nav.replaceChildren()
+        note.textContent='Account changed · reload Super.'
+        return
+      }
       clearTimeout(tick)
       view.replaceChildren();nav.replaceChildren()
       note.textContent=(db.volatile?'Memory only · ':'')+(row?'* Offline · movement and actions. ':'No more local pages. ')+status
@@ -405,9 +427,14 @@ export function history(api) {
     }
     async function cloudPage(cursor) {
       const v=++revision
+      if(!sameOwner()){
+        clearTimeout(tick);view.replaceChildren();nav.replaceChildren()
+        note.textContent='Account changed · reload Super.'
+        return
+      }
       const {id,codec}=await ready
       const {items,cursor:next}=await privatePage(id,{op:'list',cursor})
-      if(cancel||revision!==v)return
+      if(cancel||revision!==v||!sameOwner())return
       clearTimeout(tick)
       view.replaceChildren();nav.replaceChildren()
       note.textContent='Private archive · select a route'
@@ -432,7 +459,10 @@ export function history(api) {
       button(nav,'This device',()=>localPage())
     }
     ready.then(async({id,db})=>{
-      if(cancel)return
+      if(cancel||!sameOwner()){
+        if(!cancel){view.replaceChildren();nav.replaceChildren();note.textContent='Account changed · reload Super.'}
+        return
+      }
       if(account(id)) {
         const label=()=>enabled(id)?'Pause private backup':'Back up new routes privately'
         button(tools,label(),async b=>{
@@ -453,7 +483,14 @@ export function history(api) {
       retPages.type='number';retPages.min='1';retPages.max='2048';retPages.value=String(ret.maxPages)
       retPages.setAttribute('aria-label','Maximum local pages')
       button(tools,'Save retention',async()=>{
-        const next={maxPages:Math.max(1,Math.min(2048,Number(retPages.value)||maxPages)),retentionDays:Math.max(0,Math.min(365,Number(retDays.value)||0))}
+        const rawPages=Number(retPages.value)
+        const rawDays=Number(retDays.value)
+        const next={
+          maxPages:retPages.value!==''&&Number.isFinite(rawPages)?Math.max(1,Math.min(2048,Math.round(rawPages))):maxPages,
+          retentionDays:retDays.value!==''&&Number.isFinite(rawDays)?Math.max(0,Math.min(365,Math.round(rawDays))):30,
+        }
+        retPages.value=String(next.maxPages)
+        retDays.value=String(next.retentionDays)
         api.save('history-retention-'+id,next)
         log('settings',{key:'retention',value:next.retentionDays})
         await db.configure?.(next.maxPages,next.retentionDays)
@@ -474,7 +511,7 @@ export function history(api) {
         await localPage(undefined,false)
       })
       button(tools,'Clear local cache & journal',async b=>{
-        if(b.textContent!=='Confirm cache & journal clear'){b.textContent='Confirm cache & journal clear';return}
+        if(b.textContent!=='Confirm cache & journal clear (pauses backup)'){b.textContent='Confirm cache & journal clear (pauses backup)';return}
         generation++
         scenes.clear()
         events=[]
@@ -483,7 +520,7 @@ export function history(api) {
         api.save?.('room.v1',null)
         api.save?.('history-cloud-'+id,false)
         b.textContent='Clear local cache & journal'
-        status='Local cache & journal cleared. Cloud archive, contacts and blocks unchanged.'
+        status='Local cache & journal cleared; automatic cloud backup paused. Cloud archive, contacts and blocks unchanged.'
         await localPage(undefined,false)
       })
       await localPage()

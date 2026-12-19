@@ -1,9 +1,8 @@
 // Server only. Do not stage in build-starter.sh or super/sw.mjs.
 // South Bar Shop: official festival pattern catalog, server-verified crafting,
 // atomic two-party item trades (Exchange Oracle) and private receipt lookup (S7.8, S7.10).
-// Every response goes solely to the requesting socket (or notified counterparty when
-// an offer is created/completed/revoked). Private balances never enter public events.
-import {sha256Hex} from './avatars/achievements.mjs'
+// Every response goes solely to the requesting socket. Private balances never enter public events.
+import {sha256Hex,timingSafeEqualHex} from './avatars/achievements.mjs'
 import {isNpcId,isReservedServiceId} from './themes/roles.mjs'
 
 const MAX_ITEMS=8,MAX_QTY=99,MAX_OPEN_PER_MAKER=8
@@ -203,10 +202,23 @@ export function openShop(ctx,{reachable,onComplete}={}){
     if(typeof receiptId!=='string'||!/^rcp-[0-9a-f-]{36}$/.test(receiptId))return {error:'Receipt not found.'}
     const row=first('SELECT * FROM shop_receipts WHERE receipt_id=?',receiptId)
     if(!row||(row.actor_a!==actor&&row.actor_b!==actor))return {error:'Receipt not found.'}
-    const expected=row.kind==='trade'&&row.offer_id
-      ? first('SELECT terms_digest FROM shop_offers WHERE offer_id=?',row.offer_id)?.terms_digest
-      : receiptHash({kind:row.kind,offerId:row.offer_id,actorA:row.actor_a,actorB:row.actor_b,summary:JSON.parse(row.summary),issuedAt:row.issued_at})
-    const valid=expected===row.terms_digest
+    let expected=null
+    if(row.kind==='trade'&&row.offer_id){
+      const offer=first('SELECT offer_id,maker,taker,maker_items,taker_items,expires_at,terms_digest FROM shop_offers WHERE offer_id=?',row.offer_id)
+      if(offer){
+        try{
+          const recomputed=termsHash({
+            offerId:offer.offer_id,maker:offer.maker,taker:offer.taker,
+            makerItems:JSON.parse(offer.maker_items),takerItems:JSON.parse(offer.taker_items),
+            expiresAt:offer.expires_at,
+          })
+          if(timingSafeEqualHex(recomputed,offer.terms_digest))expected=recomputed
+        }catch{expected=null}
+      }
+    }else{
+      expected=receiptHash({kind:row.kind,offerId:row.offer_id,actorA:row.actor_a,actorB:row.actor_b,summary:JSON.parse(row.summary),issuedAt:row.issued_at})
+    }
+    const valid=typeof expected==='string'&&timingSafeEqualHex(expected,row.terms_digest)
     return {valid,receipt:formatReceipt(row)}
   }
   function liveTraderAtShop(actorId){

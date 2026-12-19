@@ -279,6 +279,7 @@ test('idempotency & pagination oracle (#27709) • clientNonce deduplicates drop
   assert.equal(page3.nextCardCursor,null)
   const seen=new Set([...page1.cards,...page2.cards,...page3.cards].map(c=>c.id))
   assert.equal(seen.size,5)
+  assert.equal((await mail(b,'list',{cardCursor:':abc',cardLimit:2})).cards.length,0)
   // Receipt expires cleanly on alarm
   clock.now+=postcardLife+1000
   await h.alarm()

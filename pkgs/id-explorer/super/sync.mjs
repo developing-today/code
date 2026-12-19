@@ -123,9 +123,16 @@ export function connect(api,route=null) {
   const reduced=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')
   // A late join uses the age reported by the authority. No local wall clock
   // synchronization is required. The authoritative source anchor stays put.
+  function sanitizePeer(q) {
+    if(!q||typeof q!=='object')return q
+    if(q.syncState===undefined||VALID_SYNC.has(q.syncState))return q
+    const {syncState:_drop,...rest}=q
+    return rest
+  }
   function peer(q,at) {
-    if(!Array.isArray(q.trip)||!Number.isFinite(at))return q
-    return {...q,trip:[seen-Math.max(0,at-q.trip[0]),...q.trip.slice(1)]}
+    const clean=sanitizePeer(q)
+    if(!Array.isArray(clean?.trip)||!Number.isFinite(at))return clean
+    return {...clean,trip:[seen-Math.max(0,at-clean.trip[0]),...clean.trip.slice(1)]}
   }
   function people(){
     const now=performance.now()
@@ -410,7 +417,8 @@ export function connect(api,route=null) {
       return safety.receive(m)
     }
     if(m.type==='subscribed'){
-      if(!m.error&&Array.isArray(m.people)&&online()){
+      if(m.error)lastSentInterest=''
+      else if(Array.isArray(m.people)&&online()){
         members=new Map(m.people.map(q=>[q.id,peer(q,m.at)]))
       }
       return
@@ -424,7 +432,7 @@ export function connect(api,route=null) {
     if(m.type==='rally-error')return api.say('Rally input rejected · no score for this turn')
     dirty=true
     if(m.type==='welcome') {
-      if((attached&&attached!==m.player.id)||(m.freight&&m.freight.actor!==m.player.id)) {
+      if((api.owner?.()??'guest')!==scope||(attached&&attached!==m.player.id)||(m.freight&&m.freight.actor!==m.player.id)) {
         revoke()
         return
       }
@@ -447,7 +455,8 @@ export function connect(api,route=null) {
       const committed=pending.some(q=>q.n===m.n&&q.x===initial.x&&q.y===initial.y)
       ready=true
       previous=''
-      if(currentInterest!==null)lastSentInterest=JSON.stringify(currentInterest)
+      if(Object.hasOwn(m,'interest'))lastSentInterest=JSON.stringify(m.interest??null)
+      else if(currentInterest!==null)lastSentInterest=JSON.stringify(currentInterest)
       if(recovering)return reset(initial)
       if(overflow||(!same&&!committed&&pending.length)) return reset(initial)
       const waiting=pending.length
@@ -480,7 +489,7 @@ export function connect(api,route=null) {
     if(m.type==='pose') members.set(m.player.id,peer(m.player,m.at))
     // A shared frame can contain our own movement. Authority acknowledgments
     // alone advance the local anchor. Apply repeated peer updates in order.
-    if(m.type==='poses')for(const q of m.players)if(q.id!==attached)members.set(q.id,q)
+    if(m.type==='poses')for(const q of m.players)if(q.id!==attached)members.set(q.id,sanitizePeer(q))
     if(m.type==='leave') members.delete(m.id)
     if(m.type==='chat'&&online()&&!safety.hidden(m.player.id)) api.message(m.player,m.text,m.seq,m.proof)
     if(m.type==='edit') {

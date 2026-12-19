@@ -116,7 +116,8 @@ export function blockAvailability(api,target,nowMs=Date.now()){
   if(api.people?.().some(p=>p.id===target.id))
     return {canBlock:true,mode:'live',reason:'Visitor is currently in the room (live block).'}
   const hasReceipt=Number.isSafeInteger(target.seq)&&typeof target.proof==='string'&&target.proof.length===36
-  const fresh=!Number.isFinite(target.at)||nowMs-target.at<=15*60000
+  const age=Number.isFinite(target.at)?nowMs-target.at:NaN
+  const fresh=Number.isFinite(age)&&age>=0&&age<15*60000
   if(hasReceipt&&fresh)
     return {canBlock:true,mode:'receipt',reason:'Visitor departed · receipt-backed block available.'}
   return {canBlock:false,mode:'none',reason:'Visitor departed and message receipt is unavailable or expired.'}

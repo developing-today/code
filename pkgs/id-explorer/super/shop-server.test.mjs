@@ -343,4 +343,13 @@ test('Shop PBT + MBT oracle • conservation of items, no zero/negative rows, an
     assert.equal(row.receipt_id,model.get(row.offer_id).receiptId)
     assert.equal(h.sql.exec('SELECT count(*) AS n FROM shop_receipts WHERE offer_id=?',row.offer_id)[0].n,1)
   }
+  // Auditor F6 oracle: tampering shop_offers.maker_items invalidates readReceipt even when terms_digest matches
+  if(completedRows.length){
+    const sampleRow=completedRows[0]
+    const before=h.shop.readReceipt(model.get(sampleRow.offer_id).maker,sampleRow.receipt_id)
+    assert.equal(before.valid,true)
+    h.sql.exec("UPDATE shop_offers SET maker_items=? WHERE offer_id=?",JSON.stringify([{itemId:'gem.ruby',qty:99}]),sampleRow.offer_id)
+    const after=h.shop.readReceipt(model.get(sampleRow.offer_id).maker,sampleRow.receipt_id)
+    assert.equal(after.valid,false)
+  }
 })

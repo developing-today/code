@@ -255,16 +255,25 @@ test('SQLite recovery oracle • two visitors, one revision, chat, restart, stal
   assert.equal(world.commits.moves.size,1)
   await move(g1,2)
   assert.equal(world.commits.moves.size,2)
-  await post(observer,{type:'chat',text:'ready'})
+  // Same-socket second move while g4 is in world.commits.moves flushes predecessor batch [g4, g1].
+  await move(g4,2)
+  assert.equal(world.commits.moves.size,1)
   assert.deepEqual(acks(g4),[0,1])
   assert.deepEqual(acks(g1),[0,1,2])
   assert.deepEqual(commits(),['g1','g2','g3','g4','g1'])
+  await post(observer,{type:'chat',text:'ready'})
+  assert.deepEqual(acks(g4),[0,1,2])
+  assert.deepEqual(commits(),['g1','g2','g3','g4','g1','g4'])
   assert.equal(sql.exec("SELECT n FROM anchors WHERE id='g1'")[0].n,2)
+  assert.deepEqual(observer.packets.slice(-2).map(m=>m.type),['poses','chat'])
+  assert.deepEqual(observer.packets.at(-2).players.map(p=>p.id),['g4'])
+  assert.deepEqual(observer.packets.at(-3).players.map(p=>p.id),['g4','g1'])
   // Fault rollback oracle on grouped commits
   await move(g2,2)
   await move(g3,2)
   ctx.storage.transactionSync=()=>{throw Error('Storage unavailable')}
   assert.throws(()=>world.commitPoses(),/Storage unavailable/)
+  assert.deepEqual(commits(),['g1','g2','g3','g4','g1','g4'])
   assert.deepEqual(acks(g2),[0,1])
   assert.equal(g2.readyState,3)
   assert.equal(g3.readyState,3)
@@ -292,15 +301,21 @@ test('motion frame oracle • adaptive sparse bypass, 2ms/5ms windows, mixed pro
   world.recentMovers=new Map()
   const a=add('a'),b=add('b')
   world.queuePose(a,{id:'a',x:1})
-  assert.equal(b.packets.pop().type,'pose')
+  const firstFrame=b.packets.pop()
+  assert.equal(firstFrame.type,'poses')
+  assert.equal(firstFrame.players[0].x,1)
+  assert.equal(firstFrame.players[0].syncState,undefined)
   assert.equal(timers.length,0)
   const legacy=add('old',0),idle=add(null),c=add('c'),d=add('d')
-  // Fewer than 4 distinct active movers still publish immediately (0 timers).
+  // Fewer than 4 distinct active movers still publish immediately (0 timers),
+  // sending poses to batch:1 sockets and pose to legacy batch:0 sockets.
   world.queuePose(a,{id:'a',x:2})
   world.queuePose(b,{id:'b',x:10})
   world.queuePose(c,{id:'c',x:11})
   assert.equal(timers.length,0)
   assert.equal(d.packets.length,3)
+  assert.ok(d.packets.every(m=>m.type==='poses'))
+  assert.ok(legacy.packets.slice(-3).every(m=>m.type==='pose'))
   // 4th distinct active mover activates adaptive 2ms window for 4..31 movers.
   d.packets.length=0
   world.queuePose(d,{id:'d',x:12})
@@ -621,10 +636,10 @@ test('S3.20/S3.22/S5.12/scaleClass oracle • interest filtering, warehouse AOI,
   // Reject invalid subscribe payload
   await world.webSocketMessage(a,JSON.stringify({type:'subscribe',aoi:{x:0,y:0,r:999999}}))
   assert.ok(a.packets.at(-1).error)
-  // Unfiltered legacy peer a receives valid pose syncState
+  // Unfiltered peer w (syncState:1, batch:1) receives valid pose syncState inside poses frame
   const bPose=await world.webSocketMessage(b,JSON.stringify({type:'pose',points:[{x:spawn.x+10,y:spawn.y,n:1,ms:150}]}))
   assert.equal(bPose,undefined)
-  assert.ok(w.packets.some(m=>m.player?.id===u2&&m.player.syncState==='live'))
+  assert.ok(w.packets.some(m=>m.type==='poses'&&m.players?.some(p=>p.id===u2&&p.syncState==='live')))
 })
 
 test('real connect()+SuperWorld+SQLite oracle (#27721, #27722, #27782) • both-direction scope mismatch, reload shutter refusal, Stay offline across sockets, and valid suffix commit',async t=>{
@@ -753,4 +768,201 @@ test('real connect()+SuperWorld+SQLite oracle (#27721, #27722, #27782) • both-
   assert.equal(live3.player.x,spawn.x-15)
   assert.equal(live3.sync.online(),true)
   live3.sync.stop()
+})
+
+test('adaptive batching & hi.batch=1 protocol oracle (#27718/#27744) • 32-mover burst tracks all movers, escalates to 5ms, emits zero pose frames to batch:1',async t=>{
+  const sqlite=await import('node:sqlite').catch(()=>null)
+  if(!sqlite)return t.skip('Requires Node with built-in sqlite')
+  const timers=[],delays=[]
+  t.mock.method(globalThis,'setTimeout',(fn,ms)=>{delays.push(ms);timers.push(fn);return timers.length})
+  t.mock.method(globalThis,'clearTimeout',()=>{})
+  let clock=1800000000000
+  t.mock.method(Date,'now',()=>clock)
+  const db=new sqlite.DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  const sql={exec:(q,...args)=>db.prepare(q).all(...args)}
+  const sockets=[]
+  const ctx={storage:{sql,transactionSync:fn=>{db.exec('BEGIN');try{const r=fn();db.exec('COMMIT');return r}catch(e){db.exec('ROLLBACK');throw e}}},
+    getWebSockets:()=>sockets.filter(s=>s.readyState===1)}
+  const world=new SuperWorld(ctx)
+  const mk=i=>{
+    let a={user:`u-${i.toString(16).padStart(32,'0')}`,tokens:35,at:clock}
+    const ws={readyState:1,packets:[],close:()=>{ws.readyState=3},
+      send:v=>ws.packets.push(JSON.parse(v)),
+      serializeAttachment:v=>a=structuredClone(v),
+      deserializeAttachment:()=>structuredClone(a)}
+    sockets.push(ws)
+    return ws
+  }
+  const peers=Array.from({length:32},(_,i)=>mk(i+1))
+  for(let i=0;i<peers.length;i++){
+    await world.webSocketMessage(peers[i],JSON.stringify({type:'hi',key:'d'.repeat(36),batch:1,commit:1}))
+  }
+  for(const ws of peers)ws.packets.length=0
+  clock+=300
+  for(let i=0;i<peers.length;i++){
+    await world.webSocketMessage(peers[i],JSON.stringify({type:'pose',points:[{x:spawn.x+1,y:spawn.y,n:1,ms:150}]}))
+  }
+  world.flushPoses()
+  assert.equal(world.recentMovers.size,32)
+  assert.ok(delays.some(d=>d===3||d===5),`expected escalated delay in ${JSON.stringify(delays)}`)
+  // Round 1 (cold ramp): movers 1..3 flush immediately (3 frames), movers 4..19 (16) and 20..32 (13) batch (2 frames) -> 5 total poses, 0 pose!
+  for(const ws of peers){
+    const poseCount=ws.packets.filter(m=>m.type==='pose').length
+    const posesCount=ws.packets.filter(m=>m.type==='poses').length
+    assert.equal(poseCount,0)
+    assert.ok(posesCount>=1&&posesCount<=5,`expected batched poses on cold ramp, got ${posesCount}`)
+    for(const m of ws.packets.filter(p=>p.type==='poses')){
+      assert.ok(m.players.every(p=>p.syncState===undefined))
+    }
+    ws.packets.length=0
+  }
+  // Round 2 (warm burst, active===32): all 32 movers coalesce into <=2 batched poses frames (zero unbatched pose frames).
+  clock+=150
+  delays.length=0
+  for(let i=0;i<peers.length;i++){
+    await world.webSocketMessage(peers[i],JSON.stringify({type:'pose',points:[{x:spawn.x+2,y:spawn.y,n:2,ms:150}]}))
+  }
+  world.flushPoses()
+  assert.ok(delays.some(d=>d===3||d===5),`expected escalated delay in ${JSON.stringify(delays)}`)
+  for(const ws of peers){
+    assert.equal(ws.packets.filter(m=>m.type==='pose').length,0)
+    const posesCount=ws.packets.filter(m=>m.type==='poses').length
+    assert.ok(posesCount>=1&&posesCount<=2,`expected <=2 batched poses on warm round, got ${posesCount}`)
+  }
+})
+
+test('S3.20 fixtureMeta, F1 reception_greeter, F5 revoked badge & #27723 non-finite reachable oracle',async t=>{
+  const sqlite=await import('node:sqlite').catch(()=>null)
+  if(!sqlite)return t.skip('Requires Node with built-in sqlite')
+  const db=new sqlite.DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  let clock=1800000000000
+  t.mock.method(Date,'now',()=>clock)
+  const sql={exec:(q,...args)=>db.prepare(q).all(...args)}
+  const sockets=[]
+  const ctx={storage:{sql,transactionSync:fn=>{db.exec('BEGIN');try{const r=fn();db.exec('COMMIT');return r}catch(e){db.exec('ROLLBACK');throw e}}},
+    getWebSockets:()=>sockets.filter(s=>s.readyState===1)}
+  const world=new SuperWorld(ctx)
+  const mk=user=>{
+    let a={user,tokens:35,at:clock}
+    const ws={readyState:1,packets:[],close:()=>{ws.readyState=3},
+      send:v=>ws.packets.push(JSON.parse(v)),
+      serializeAttachment:v=>a=structuredClone(v),
+      deserializeAttachment:()=>structuredClone(a)}
+    sockets.push(ws)
+    return ws
+  }
+  const u1='u-'+'1'.repeat(32),u2='u-'+'2'.repeat(32),u3='u-'+'3'.repeat(32)
+  const a=mk(u1),b=mk(u2),wh=mk(u3)
+  await world.webSocketMessage(a,JSON.stringify({type:'hi',key:'a'.repeat(36),batch:1}))
+  await world.webSocketMessage(b,JSON.stringify({type:'hi',key:'b'.repeat(36),batch:1}))
+  await world.webSocketMessage(wh,JSON.stringify({type:'hi',key:'c'.repeat(36),batch:1,interest:{rooms:['Warehouse']}}))
+  // F1: rejected postcard send must NOT grant reception_greeter
+  await world.webSocketMessage(a,JSON.stringify({type:'postcard',request:1,op:'send',peer:'bad',body:''}))
+  assert.ok(a.packets.at(-1).error)
+  assert.equal(world.hasAchievement(u1,'reception_greeter',clock),false)
+  // Valid postcard send at Reception desk DOES grant reception_greeter with real cardId worldProof
+  await world.webSocketMessage(a,JSON.stringify({type:'postcard',request:2,op:'allow',peer:u2}))
+  await world.webSocketMessage(b,JSON.stringify({type:'postcard',request:3,op:'allow',peer:u1}))
+  await world.webSocketMessage(a,JSON.stringify({type:'postcard',request:4,op:'send',peer:u2,body:'Welcome!'}))
+  assert.equal(world.hasAchievement(u1,'reception_greeter',clock),true)
+  const [achRow]=sql.exec("SELECT world_proof FROM achievements WHERE actor=? AND achievement_id='reception_greeter'",u1)
+  assert.match(achRow.world_proof,/^[0-9a-f-]{36}$/)
+  // F5: equip badge, revoke in SQLite, send valid pose -> badge stops broadcasting immediately
+  await world.webSocketMessage(a,JSON.stringify({type:'achievement-display',achievementId:'reception_greeter'}))
+  assert.equal(a.packets.at(-1).badge.id,'reception_greeter')
+  sql.exec("UPDATE achievements SET revoked=1 WHERE actor=? AND achievement_id='reception_greeter'",u1)
+  b.packets.length=0
+  clock+=200
+  await world.webSocketMessage(a,JSON.stringify({type:'pose',points:[{x:spawn.x+4,y:spawn.y,n:1,ms:200}]}))
+  const seenPose=b.packets.find(m=>m.type==='poses')
+  assert.ok(seenPose)
+  assert.equal(seenPose.players[0].badge,undefined)
+  assert.equal(a.deserializeAttachment().player.badge,undefined)
+  // S3.20: subscribed includes numeric `at`, rejected hi.interest echoes interest:null,
+  // and room-localized edits (tune, cards, fridge, booth0, festival) never leak to Warehouse or far AOI.
+  await world.webSocketMessage(wh,JSON.stringify({type:'subscribe',interest:{rooms:['Warehouse']}}))
+  assert.equal(wh.packets.at(-1).type,'subscribed')
+  assert.equal(wh.packets.at(-1).at,clock)
+  const far=mk('u-'+'4'.repeat(32))
+  await world.webSocketMessage(far,JSON.stringify({type:'hi',key:'e'.repeat(36),batch:1,interest:{aoi:{x:500000,y:-500000,r:100}}}))
+  // Invalid hi.interest echoes interest:null instead of hiding rejection
+  const badSub=mk('u-'+'5'.repeat(32))
+  await world.webSocketMessage(badSub,JSON.stringify({type:'hi',key:'f'.repeat(36),batch:1,interest:{aoi:{x:0,y:0,r:999999}}}))
+  assert.equal(badSub.packets[0].interest,null)
+  // Test {interest:null, rooms:['Arcade']} clears interest
+  await world.webSocketMessage(wh,JSON.stringify({type:'subscribe',interest:null,rooms:['Arcade']}))
+  assert.equal(wh.packets.at(-1).interest,null)
+  await world.webSocketMessage(wh,JSON.stringify({type:'subscribe',rooms:['Warehouse']}))
+  const whBefore=wh.packets.length,farBefore=far.packets.length
+  // Place a in Atrium to edit tune, then Bar for booth0/cards
+  sql.exec('UPDATE anchors SET x=-1200,y=1910 WHERE id=?',u1)
+  const a2=mk(u1);await world.webSocketMessage(a2,JSON.stringify({type:'hi',key:'a'.repeat(36),batch:1}))
+  await world.webSocketMessage(a2,JSON.stringify({type:'edit',key:'tune',rev:0,value:'1...............'}))
+  assert.equal(world.state.tune?.value,'1...............')
+  sql.exec('UPDATE anchors SET x=792,y=1600 WHERE id=?',u1)
+  const a3=mk(u1);await world.webSocketMessage(a3,JSON.stringify({type:'hi',key:'a'.repeat(36),batch:1}))
+  await world.webSocketMessage(a3,JSON.stringify({type:'edit',key:'fridge',rev:0,value:{open:true}}))
+  assert.equal(world.state.fridge?.value?.open,true)
+  sql.exec('UPDATE anchors SET x=-865,y=4520 WHERE id=?',u1)
+  const a4=mk(u1);await world.webSocketMessage(a4,JSON.stringify({type:'hi',key:'a'.repeat(36),batch:1}))
+  await world.webSocketMessage(a4,JSON.stringify({type:'edit',key:'booth0',rev:0,value:[1,0,0,0]}))
+  const deck=Array.from({length:52},(_,i)=>i)
+  await world.webSocketMessage(a4,JSON.stringify({type:'edit',key:'cards',rev:0,value:{index:0,deck}}))
+  assert.equal(wh.packets.slice(whBefore).filter(m=>m.type==='edit').length,0)
+  assert.equal(far.packets.slice(farBefore).filter(m=>m.type==='edit').length,0)
+  // #27723: non-finite guards + north wall target + solid fixture reachability preserved
+  const ctl=controls((k,f)=>f)
+  assert.equal(ctl.reachable({x:200,y:Infinity},{x:200,y:210}),false)
+  assert.equal(ctl.reachable({x:200,y:NaN},{x:200,y:210}),false)
+  assert.equal(ctl.reachable({x:59,y:215},{x:62,y:215}),false)
+  assert.equal(ctl.blocked({x:NaN,y:215}),true)
+  assert.equal(ctl.reachable({x:-1310,y:4670},{x:-1310,y:4580}),true)
+})
+
+test('mid-handshake welcome owner flip & syncState sanitization oracle (#27721, S3.22)',async t=>{
+  const {connect}=await import('./sync.mjs')
+  const browser=new EventTarget(),sockets=[]
+  let currentOwner='guest'
+  class Socket{
+    constructor(){this.sent=[];this.readyState=1;sockets.push(this)}
+    send(raw){this.sent.push(JSON.parse(raw))}
+    close(){this.readyState=3;this.onclose?.({code:1000})}
+    receive(data){this.onmessage({data:JSON.stringify(data)})}
+  }
+  const originals={}
+  for(const [k,v] of Object.entries({window:browser,location:{href:'https://hotel.example/super'},navigator:{onLine:true},WebSocket:Socket})){
+    originals[k]=Object.getOwnPropertyDescriptor(globalThis,k)
+    Object.defineProperty(globalThis,k,{configurable:true,value:v})
+  }
+  let revoked=0
+  const player={...spawn,name:'Flip'}
+  const sync=connect({player,owner:()=>currentOwner,local:(k,d)=>k==='visitor.v1'?'b'.repeat(36):d,save(){},say(){},onClose(){},accountChanged(){revoked++},recover(){}})
+  t.after(()=>{
+    sync.stop()
+    for(const [k,d] of Object.entries(originals))if(d)Object.defineProperty(globalThis,k,d);else delete globalThis[k]
+  })
+  const ws=sockets[0]
+  await ws.onopen()
+  currentOwner='u-'+'9'.repeat(64)
+  ws.receive({type:'welcome',player:{...spawn,id:ws.sent[0].expected},n:0,state:{},people:[{...spawn,id:'other',syncState:'bogus'}]})
+  assert.equal(revoked,1)
+  assert.equal(sync.online(),false)
+  assert.equal(sync.people().length,0)
+
+  // Verify incoming bogus syncState on pose/poses is stripped on a normal session
+  currentOwner='guest'
+  let revoked2=0
+  const sync2=connect({player:{...spawn,name:'Ok'},owner:()=>currentOwner,local:(k,d)=>k==='visitor.v1'?'c'.repeat(36):d,save(){},say(){},onClose(){},accountChanged(){revoked2++},recover(){}})
+  try{
+    const ws2=sockets[1]
+    await ws2.onopen()
+    ws2.receive({type:'welcome',player:{...spawn,id:ws2.sent[0].expected},n:0,state:{},people:[]})
+    ws2.receive({type:'pose',player:{...spawn,id:'p1',syncState:'bogus'}})
+    ws2.receive({type:'poses',players:[{...spawn,id:'p2',syncState:'bogus'}]})
+    assert.equal(revoked2,0)
+    assert.equal(sync2.people().find(q=>q.id==='p1').syncState,undefined)
+    assert.equal(sync2.people().find(q=>q.id==='p2').syncState,undefined)
+  }finally{sync2.stop()}
 })
