@@ -127,6 +127,18 @@ enum Action {
         #[arg(long, required = true)]
         public: bool,
     },
+    /// Find one public replay by ID through Mainline and an explicit --relay.
+    Find {
+        /// Public replay selector, such as replay:arcade.
+        #[arg(long)]
+        service: String,
+        /// Exact envelope SHA-256 in lowercase hex.
+        #[arg(long)]
+        id: String,
+        /// Opt into a one-shot Mainline query. Requires the dht build feature.
+        #[arg(long, required = true)]
+        dht: bool,
+    },
     /// Fetch one ID or mirror one page. Resume with --after NEXT.
     Pull {
         #[command(flatten)]
@@ -162,12 +174,125 @@ fn report(e: &Evidence) -> Result<()> {
     Ok(())
 }
 
+#[cfg(any(feature = "dht", test))]
+const FIND_LIMIT: usize = 8;
+
+#[cfg(any(feature = "dht", test))]
+fn validate_find(service: &str, id: &str, pinned: bool, include: bool) -> Result<()> {
+    directory::validate(service)?;
+    ensure!(
+        service.starts_with("replay:"),
+        "find requires a replay: selector"
+    );
+    replay::check_id(id)?;
+    ensure!(
+        pinned || include,
+        "supply --pin or explicitly enable --include-untrusted"
+    );
+    Ok(())
+}
+
+// Probe the advertised service immediately before revealing an object ID.
+// A provider that lacks this object must not prevent trying the next one.
+#[cfg(any(feature = "dht", test))]
+async fn find_from(
+    graph: &ReplayGraph,
+    endpoint: &Endpoint,
+    service: &str,
+    id: &str,
+    include: bool,
+    candidates: impl IntoIterator<Item = EndpointAddr>,
+) -> Result<(EndpointId, Evidence)> {
+    let mut seen = std::collections::BTreeSet::new();
+    for peer in candidates.into_iter().take(directory::MAX_PEERS) {
+        if seen.len() >= FIND_LIMIT {
+            break;
+        }
+        if peer.id == endpoint.id() || !seen.insert(peer.id) {
+            continue;
+        }
+        if !matches!(
+            directory::probe(endpoint, peer.clone(), service).await,
+            Ok(Some(_))
+        ) {
+            continue;
+        }
+        let provider = peer.id;
+        if let Ok(evidence) = replay::pull(graph, endpoint, peer, id, include).await {
+            // An exact ID fixes the bytes. Another provider cannot change
+            // the signature decision, so never retry a failed trust check.
+            ensure!(
+                evidence.trust == Trust::Pinned || include,
+                "WARNING: QUARANTINED replay {} ({:?}). Never execute or score it.",
+                evidence.id,
+                evidence.trust
+            );
+            return Ok((provider, evidence));
+        }
+    }
+    anyhow::bail!("no live provider returned the requested replay {id} for {service}")
+}
+
+#[cfg(feature = "dht")]
+async fn find(cli: &Cli, service: &str, id: &str) -> Result<()> {
+    use std::time::Duration;
+    validate_find(service, id, !cli.pin.is_empty(), cli.include_untrusted)?;
+    let relay = cli
+        .relay
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("find requires an explicit --relay"))?;
+    let builder = builder(Some(relay.clone()))?;
+    let graph = ReplayGraph::open(&cli.store, &cli.pin)?;
+    let (provider, evidence) =
+        id_core::connectivity::within(Duration::from_secs(120), "finding a public replay", async {
+            let peers = directory::candidates(service).await?;
+            let candidates = peers
+                .into_iter()
+                .map(|peer| EndpointAddr::from(peer).with_relay_url(relay.clone()));
+            let endpoint = builder.bind().await?;
+            let found = find_from(
+                &graph,
+                &endpoint,
+                service,
+                id,
+                cli.include_untrusted,
+                candidates,
+            )
+            .await;
+            endpoint.close().await;
+            found
+        })
+        .await?;
+    println!(
+        "{}",
+        serde_json::json!({
+            "provider":provider.to_string(),"service":service,
+            "id":evidence.id,"trust":evidence.trust,"size":evidence.size
+        })
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "id-replay/find_tests.rs"]
+mod find_tests;
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
     let include = cli.include_untrusted;
     if include {
         eprintln!("WARNING: untrusted evidence enabled. Do not execute or score it.");
+    }
+    if let Action::Find { service, id, dht } = &cli.action {
+        ensure!(*dht, "find requires --dht");
+        #[cfg(feature = "dht")]
+        return find(&cli, service, id).await;
+        #[cfg(not(feature = "dht"))]
+        {
+            let _ = (service, id);
+            anyhow::bail!("find requires a binary built with the dht feature");
+        }
     }
     if let Action::Identity { ref key_file } = cli.action {
         println!("{}", read_key(key_file)?.public());
