@@ -2,11 +2,35 @@ import {socialPanel} from "./social.mjs";
 import {avatarPicker,presetGallery} from "./portrait-editor.mjs";
 import {formatIdLink} from "./id-links.mjs";
 import {avatarSide,colorCSS,colorPolicy,defaultAlias,drawAvatar,personID,pickedColor,policyKey,quickHues,savePolicy,shortID,trueColor,validAbout,validName} from "../player/club/identity.mjs";
-import {isStreamerMode,maskId,maskName,setStreamerMode,STREAMER_MODE_KEY} from "../store/account.mjs";
 import {conversationURL} from "./discussion.mjs";
 import {hasOverride} from "./target.mjs";
 
-export {isStreamerMode,maskId,maskName,setStreamerMode,STREAMER_MODE_KEY};
+// Keep Streamer Mode helpers self-contained so portable player/community
+// bundles never pull store/account.mjs auth/linking code.
+export const STREAMER_MODE_KEY="id.streamerMode";
+export function isStreamerMode() {
+  try {
+    const raw=localStorage.getItem(STREAMER_MODE_KEY);
+    return raw==="1" || raw==="true";
+  } catch { return false; }
+}
+export function setStreamerMode(on) {
+  const enabled=!!on;
+  try { localStorage.setItem(STREAMER_MODE_KEY,enabled?"1":"0"); } catch {}
+  try {
+    if (typeof window!=="undefined" && typeof window.dispatchEvent==="function" && typeof CustomEvent==="function") {
+      window.dispatchEvent(new CustomEvent("id-streamer-mode",{detail:{enabled}}));
+    }
+  } catch {}
+  return enabled;
+}
+export function maskId(id) {
+  if (typeof id!=="string" || !id) return "••••";
+  return "••••"+id.slice(-4);
+}
+export function maskName(_name,id="") {
+  return id ? "Streamer · "+maskId(id) : "Streamer";
+}
 export const MAX_NICKNAMES=12;
 export const KNOWN_APPS=Object.freeze(["forums","chat","pages","vault","player","super","graph","store"]);
 const APP_ID_RE=/^[a-z0-9][a-z0-9._-]{0,47}$/;
