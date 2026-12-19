@@ -342,8 +342,9 @@ jobs:
           FLEET_VERSION: ${{ needs.bootstrap-fleet.outputs.fleet_version }}
         run: |
           set -euo pipefail
-          FLEET_BIN="fleet-in/fleet-bootstrap/fleet-x86_64-linux-musl"
-          chmod +x "$FLEET_BIN"
+          chmod +x "fleet-in/fleet-bootstrap/fleet-x86_64-linux-musl"
+          ln -sf "$(readlink -f fleet-in/fleet-bootstrap/fleet-x86_64-linux-musl)" "fleet-in/fleet-bootstrap/fleet"
+          FLEET_BIN="fleet-in/fleet-bootstrap/fleet"
 
           # Fetch deploy records via M2 (`fleet release records --format json` emits deploy-records/v1).
           # Missing ledger or older bootstrap binary falls back to an empty deploy-records/v1 document.
@@ -449,8 +450,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "out/${UNIT}"
-          FLEET_BIN="fleet-in/fleet-bootstrap/fleet-x86_64-linux-musl"
-          chmod +x "$FLEET_BIN"
+          chmod +x "fleet-in/fleet-bootstrap/fleet-x86_64-linux-musl"
+          ln -sf "$(readlink -f fleet-in/fleet-bootstrap/fleet-x86_64-linux-musl)" "fleet-in/fleet-bootstrap/fleet"
+          FLEET_BIN="fleet-in/fleet-bootstrap/fleet"
 
           unit_meta="$(jq -c --arg u "$UNIT" '.units[] | select(.id == $u)' plan-in/plan.json)"
           if [[ -z "$unit_meta" || "$unit_meta" == "null" ]]; then
@@ -763,8 +765,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "results"
-          FLEET_BIN="fleet-in/fleet-bootstrap/fleet-x86_64-linux-musl"
-          chmod +x "$FLEET_BIN"
+          chmod +x "fleet-in/fleet-bootstrap/fleet-x86_64-linux-musl"
+          ln -sf "$(readlink -f fleet-in/fleet-bootstrap/fleet-x86_64-linux-musl)" "fleet-in/fleet-bootstrap/fleet"
+          FLEET_BIN="fleet-in/fleet-bootstrap/fleet"
 
           ev_file="build-results/${UNIT}.json"
           if [[ ! -f "$ev_file" ]]; then
