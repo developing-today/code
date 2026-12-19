@@ -1,10 +1,11 @@
 //! Secondary covering index writes, incremental retractions, Willow 3D
-//! zig-zag scans and prefix pruning, and full 8-table `verify_all`.
+//! zig-zag scans and prefix pruning, and full 9-data-table (+ meta) `verify_all`.
 
+use std::collections::BTreeMap;
 use std::ops::Bound;
 
 use id_core::tuple::TupleEncoder;
-use redb::{ReadableDatabase, ReadableTable, ReadableTableMetadata, WriteTransaction};
+use redb::{ReadOnlyTable, ReadableDatabase, ReadableTable, ReadableTableMetadata, WriteTransaction};
 
 use super::codec::{
     AUTHOR_SEQ_DIGEST_CONTEXT, RETRACTION_DIGEST_CONTEXT, TAG_AUTHOR_SEQ, TAG_RETRACTIONS,
@@ -38,7 +39,7 @@ enum ExistingValue {
 }
 
 impl GraphIndex {
-    /// Atomically replaces all seven data tables and metadata from `batch`.
+    /// Atomically replaces all nine data tables and metadata (12 rows incl. `epoch`) from `batch`.
     pub fn rebuild_all(&self, batch: IndexBatch) -> Result<FullIndexState, IndexError> {
         for entry in &batch.type_time {
             validate_type_time(entry)?;
@@ -183,6 +184,7 @@ impl GraphIndex {
             let meta = txn.open_table(META).map_err(storage)?;
             (Self::full_state_from(&meta)?.retractions, Self::epoch_from(&meta)?)
         };
+        let prev_count = state.count;
         let retracted = Self::write_retraction_rows(&txn, entries, &mut state)?;
         Self::write_meta_pair(
             &txn,
@@ -190,7 +192,7 @@ impl GraphIndex {
             META_RETRACTIONS_DIGEST,
             &state,
         )?;
-        if !retracted.is_empty() {
+        if !retracted.is_empty() || state.count != prev_count {
             Self::write_epoch(&txn, epoch + 1)?;
         }
         txn.commit().map_err(storage)?;
@@ -480,107 +482,11 @@ impl GraphIndex {
         after: Option<&Continuation>,
         limit: usize,
     ) -> Result<SecondaryScanPage<TypeTimeEntry>, IndexError> {
-        check_limit(limit)?;
-        check_range(query.time_start, query.time_end)?;
-        let prefix = TupleEncoder::new()
-            .bytes(&query.graph)
-            .bytes(&query.type_tag)
-            .build();
-        let last = after
-            .map(|c| resume_type_time(c, query, &prefix))
-            .transpose()?;
-
         let txn = self.db.begin_read().map_err(storage)?;
         Self::full_meta(&txn)?;
         let table = Self::open_read_bytes(&txn, TYPE_TIME, "type_time")?;
         let retractions = Self::open_read_unit(&txn, RETRACTIONS, "retractions")?;
-        let check_retractions =
-            !query.include_retracted && !retractions.is_empty().map_err(storage)?;
-
-        let range_lower = match query.time_start {
-            Some(start) => Bound::Included(
-                TupleEncoder::new()
-                    .bytes(&query.graph)
-                    .bytes(&query.type_tag)
-                    .bytes(&start.to_be_bytes())
-                    .build(),
-            ),
-            None => Bound::Included(prefix.clone()),
-        };
-        let range_upper = match query.time_end {
-            Some(end) => Bound::Excluded(
-                TupleEncoder::new()
-                    .bytes(&query.graph)
-                    .bytes(&query.type_tag)
-                    .bytes(&end.to_be_bytes())
-                    .build(),
-            ),
-            None => prefix_upper_bound(&prefix),
-        };
-        let (lower, upper) = match query.direction {
-            ScanDirection::Asc => (
-                last.as_deref()
-                    .map_or_else(|| bound_as_ref(&range_lower), Bound::Excluded),
-                bound_as_ref(&range_upper),
-            ),
-            ScanDirection::Desc => (
-                bound_as_ref(&range_lower),
-                last.as_deref()
-                    .map_or_else(|| bound_as_ref(&range_upper), Bound::Excluded),
-            ),
-        };
-
-        let mut rows = Vec::new();
-        let mut cost = ScanCost::default();
-        let mut last_key = None;
-        let mut more = false;
-        if !bounds_are_empty(lower, upper) {
-            let range = table.range((lower, upper)).map_err(storage)?;
-            let mut visit = |key: &[u8], val: &[u8]| -> Result<bool, IndexError> {
-                cost.scanned_rows += 1;
-                cost.scanned_bytes += (key.len() + val.len()) as u64;
-                let row = decode_type_time(key, val)?;
-                if check_retractions
-                    && Self::is_assertion_retracted_in_txn(&retractions, row.graph, row.key)?
-                {
-                    return Ok(true);
-                }
-                if rows.len() == limit {
-                    more = true;
-                    return Ok(false);
-                }
-                rows.push(row);
-                last_key = Some(key.to_vec());
-                Ok(true)
-            };
-            match query.direction {
-                ScanDirection::Asc => {
-                    for entry in range {
-                        let (k, v) = entry.map_err(storage)?;
-                        if !visit(k.value(), v.value())? {
-                            break;
-                        }
-                    }
-                }
-                ScanDirection::Desc => {
-                    for entry in range.rev() {
-                        let (k, v) = entry.map_err(storage)?;
-                        if !visit(k.value(), v.value())? {
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-        let next = match (more, last_key) {
-            (true, Some(last)) => Some(encode_continuation(
-                TAG_TYPE_TIME,
-                &type_time_fingerprint(query),
-                &last,
-            )),
-            _ => None,
-        };
-        Ok(SecondaryScanPage { rows, next, cost })
+        scan_type_time_tables(&table, &retractions, query, after, limit)
     }
 
     /// Reads one bounded page of `graph_author_seq` matching `query`.
@@ -590,107 +496,11 @@ impl GraphIndex {
         after: Option<&Continuation>,
         limit: usize,
     ) -> Result<SecondaryScanPage<AuthorSeqEntry>, IndexError> {
-        check_limit(limit)?;
-        check_range(query.seq_start, query.seq_end)?;
-        let prefix = TupleEncoder::new()
-            .bytes(&query.graph)
-            .bytes(&query.author_pk)
-            .build();
-        let last = after
-            .map(|c| resume_author_seq(c, query, &prefix))
-            .transpose()?;
-
         let txn = self.db.begin_read().map_err(storage)?;
         Self::full_meta(&txn)?;
         let table = Self::open_read_unit(&txn, AUTHOR_SEQ, "author_seq")?;
         let retractions = Self::open_read_unit(&txn, RETRACTIONS, "retractions")?;
-        let check_retractions =
-            !query.include_retracted && !retractions.is_empty().map_err(storage)?;
-
-        let range_lower = match query.seq_start {
-            Some(start) => Bound::Included(
-                TupleEncoder::new()
-                    .bytes(&query.graph)
-                    .bytes(&query.author_pk)
-                    .bytes(&start.to_be_bytes())
-                    .build(),
-            ),
-            None => Bound::Included(prefix.clone()),
-        };
-        let range_upper = match query.seq_end {
-            Some(end) => Bound::Excluded(
-                TupleEncoder::new()
-                    .bytes(&query.graph)
-                    .bytes(&query.author_pk)
-                    .bytes(&end.to_be_bytes())
-                    .build(),
-            ),
-            None => prefix_upper_bound(&prefix),
-        };
-        let (lower, upper) = match query.direction {
-            ScanDirection::Asc => (
-                last.as_deref()
-                    .map_or_else(|| bound_as_ref(&range_lower), Bound::Excluded),
-                bound_as_ref(&range_upper),
-            ),
-            ScanDirection::Desc => (
-                bound_as_ref(&range_lower),
-                last.as_deref()
-                    .map_or_else(|| bound_as_ref(&range_upper), Bound::Excluded),
-            ),
-        };
-
-        let mut rows = Vec::new();
-        let mut cost = ScanCost::default();
-        let mut last_key = None;
-        let mut more = false;
-        if !bounds_are_empty(lower, upper) {
-            let range = table.range((lower, upper)).map_err(storage)?;
-            let mut visit = |key: &[u8]| -> Result<bool, IndexError> {
-                cost.scanned_rows += 1;
-                cost.scanned_bytes += key.len() as u64;
-                let row = decode_author_seq(key)?;
-                if check_retractions
-                    && Self::is_assertion_retracted_in_txn(&retractions, row.graph, row.key)?
-                {
-                    return Ok(true);
-                }
-                if rows.len() == limit {
-                    more = true;
-                    return Ok(false);
-                }
-                rows.push(row);
-                last_key = Some(key.to_vec());
-                Ok(true)
-            };
-            match query.direction {
-                ScanDirection::Asc => {
-                    for entry in range {
-                        let (k, _) = entry.map_err(storage)?;
-                        if !visit(k.value())? {
-                            break;
-                        }
-                    }
-                }
-                ScanDirection::Desc => {
-                    for entry in range.rev() {
-                        let (k, _) = entry.map_err(storage)?;
-                        if !visit(k.value())? {
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-        let next = match (more, last_key) {
-            (true, Some(last)) => Some(encode_continuation(
-                TAG_AUTHOR_SEQ,
-                &author_seq_fingerprint(query),
-                &last,
-            )),
-            _ => None,
-        };
-        Ok(SecondaryScanPage { rows, next, cost })
+        scan_author_seq_tables(&table, &retractions, query, after, limit)
     }
 
     /// Reads one bounded page of `graph_willow_3d` matching the 3D Area `query`,
@@ -702,128 +512,11 @@ impl GraphIndex {
         after: Option<&Continuation>,
         limit: usize,
     ) -> Result<SecondaryScanPage<WillowEntry>, IndexError> {
-        check_limit(limit)?;
-        check_range(query.time_start, query.time_end)?;
-        let seek_prefix = willow_seek_prefix(
-            &query.namespace_id,
-            query.subspace_id.as_ref(),
-            &query.path_prefix,
-            query.exact_path,
-        );
-        let last = after
-            .map(|c| resume_willow_3d(c, query, &seek_prefix))
-            .transpose()?;
-
         let txn = self.db.begin_read().map_err(storage)?;
         Self::full_meta(&txn)?;
-        if matches!((query.time_start, query.time_end), (Some(s), Some(e)) if s == e) {
-            return Ok(SecondaryScanPage {
-                rows: Vec::new(),
-                next: None,
-                cost: ScanCost::default(),
-            });
-        }
         let table = Self::open_read_bytes(&txn, WILLOW_3D, "willow_3d")?;
         let retractions = Self::open_read_unit(&txn, RETRACTIONS, "retractions")?;
-        let check_retractions =
-            !query.include_retracted && !retractions.is_empty().map_err(storage)?;
-
-        let mut current_lower = if let Some(last_key_bytes) = last {
-            Bound::Excluded(last_key_bytes)
-        } else if let Some(sub) = query.subspace_id
-            && query.exact_path
-            && let Some(start) = query.time_start
-        {
-            Bound::Included(
-                TupleEncoder::new()
-                    .bytes(&query.namespace_id)
-                    .bytes(&sub)
-                    .bytes(&query.path_prefix)
-                    .bytes(&start.to_be_bytes())
-                    .build(),
-            )
-        } else {
-            Bound::Included(seek_prefix.clone())
-        };
-        let upper = if let Some(sub) = query.subspace_id
-            && query.exact_path
-            && let Some(end) = query.time_end
-        {
-            Bound::Excluded(
-                TupleEncoder::new()
-                    .bytes(&query.namespace_id)
-                    .bytes(&sub)
-                    .bytes(&query.path_prefix)
-                    .bytes(&end.to_be_bytes())
-                    .build(),
-            )
-        } else {
-            prefix_upper_bound(&seek_prefix)
-        };
-
-        let mut rows = Vec::new();
-        let mut cost = ScanCost::default();
-        let mut last_key = None;
-        let mut more = false;
-        'seek: loop {
-            let lower_ref = bound_as_ref(&current_lower);
-            let upper_ref = bound_as_ref(&upper);
-            if bounds_are_empty(lower_ref, upper_ref) {
-                break;
-            }
-            for entry in table.range((lower_ref, upper_ref)).map_err(storage)? {
-                let (key_guard, val_guard) = entry.map_err(storage)?;
-                let key_bytes = key_guard.value();
-                if !key_bytes.starts_with(&seek_prefix) {
-                    break 'seek;
-                }
-                let val_bytes = val_guard.value();
-                cost.scanned_rows += 1;
-                cost.scanned_bytes += (key_bytes.len() + val_bytes.len()) as u64;
-                let row = decode_willow_3d(key_bytes, val_bytes)?;
-
-                if let Some(jump) = willow_skip_jump(
-                    &row,
-                    key_bytes,
-                    query.subspace_id,
-                    &query.path_prefix,
-                    query.exact_path,
-                    query.time_start,
-                    query.time_end,
-                )? {
-                    match jump {
-                        WillowJump::Stop => break 'seek,
-                        WillowJump::Seek(next_key) => {
-                            current_lower = Bound::Included(next_key);
-                            continue 'seek;
-                        }
-                    }
-                }
-
-                if check_retractions
-                    && Self::is_record_retracted_in_txn(&retractions, row.namespace_id, row.record)?
-                {
-                    continue;
-                }
-
-                if rows.len() == limit {
-                    more = true;
-                    break 'seek;
-                }
-                rows.push(row);
-                last_key = Some(key_bytes.to_vec());
-            }
-            break;
-        }
-        let next = match (more, last_key) {
-            (true, Some(last)) => Some(encode_continuation(
-                TAG_WILLOW_3D,
-                &willow_3d_fingerprint(query),
-                &last,
-            )),
-            _ => None,
-        };
-        Ok(SecondaryScanPage { rows, next, cost })
+        scan_willow_3d_tables(&table, &retractions, query, after, limit)
     }
 
     /// Reads one bounded page of `graph_retractions` matching `query`.
@@ -882,9 +575,10 @@ impl GraphIndex {
         Ok(SecondaryScanPage { rows, next, cost })
     }
 
-    /// Checks that every one of the seven data tables holds exactly its
-    /// recorded count and order-independent digest, and that every stored key
-    /// and value is well-formed and canonical.
+    /// Checks that every one of the nine data tables holds exactly its
+    /// recorded count, per-graph frontier (for `graph_frontiers`), and
+    /// order-independent digest, and that every stored key and value is
+    /// well-formed and canonical.
     pub fn verify_all(&self) -> Result<FullIndexState, IndexError> {
         let txn = self.db.begin_read().map_err(storage)?;
         let state = Self::full_meta(&txn)?;
@@ -983,7 +677,8 @@ impl GraphIndex {
             let assertions = Self::open_read_bytes(&txn, GRAPH_ASSERTIONS, "graph_assertions")?;
             let frontiers = Self::open_read_bytes(&txn, GRAPH_FRONTIERS, "graph_frontiers")?;
             let retractions = Self::open_read_unit(&txn, RETRACTIONS, "retractions")?;
-            let (mut total_a, mut live_count, mut live_digest) = (IndexState::default(), 0_u64, [0_u8; 32]);
+            let mut total_a = IndexState::default();
+            let mut expected_frontiers: BTreeMap<[u8; 32], IndexState> = BTreeMap::new();
             for entry in assertions.iter().map_err(storage)? {
                 let (k, v) = entry.map_err(storage)?;
                 let (graph, key, key_digest) = decode_assertion_id_key(k.value())?;
@@ -996,21 +691,24 @@ impl GraphIndex {
                 total_a.count += 1;
                 xor_into(&mut total_a.digest, &d);
                 if !Self::is_assertion_retracted_in_txn(&retractions, graph, key)? {
-                    live_count += 1;
-                    xor_into(&mut live_digest, &d);
+                    let gf = expected_frontiers.entry(graph).or_default();
+                    gf.count += 1;
+                    xor_into(&mut gf.digest, &d);
                 }
             }
             check_table_state("graph_assertions", total_a, state.triples)?;
-            let (mut fc, mut fd) = (0_u64, [0_u8; 32]);
             for entry in frontiers.iter().map_err(storage)? {
                 let (k, v) = entry.map_err(storage)?;
-                if k.value().len() != 32 { return Err(corrupt("graph_frontiers", "bad graph key")); }
+                let graph = <[u8; 32]>::try_from(k.value())
+                    .map_err(|_| corrupt("graph_frontiers", "bad graph key"))?;
                 let gf = super::decode_frontier(v.value())?;
-                fc = fc.saturating_add(gf.count);
-                xor_into(&mut fd, &gf.digest);
+                let expected = expected_frontiers.remove(&graph).unwrap_or_default();
+                if gf.count != expected.count || gf.digest != expected.digest {
+                    return Err(corrupt("graph_frontiers", "live frontier differs from active assertions"));
+                }
             }
-            if fc != live_count || fd != live_digest {
-                return Err(corrupt("graph_frontiers", "live frontiers differ from active assertions"));
+            if !expected_frontiers.is_empty() {
+                return Err(corrupt("graph_frontiers", "missing live frontier for active assertions"));
             }
         }
 
@@ -1104,4 +802,397 @@ fn willow_skip_jump(
     }
 
     Ok(None)
+}
+
+pub(super) fn scan_type_time_tables(
+    table: &ReadOnlyTable<&'static [u8], &'static [u8]>,
+    retractions: &ReadOnlyTable<&'static [u8], ()>,
+    query: &TypeTimeQuery,
+    after: Option<&Continuation>,
+    limit: usize,
+) -> Result<SecondaryScanPage<TypeTimeEntry>, IndexError> {
+    check_limit(limit)?;
+    check_range(query.time_start, query.time_end)?;
+    let prefix = TupleEncoder::new()
+        .bytes(&query.graph)
+        .bytes(&query.type_tag)
+        .build();
+    let last = after
+        .map(|c| resume_type_time(c, query, &prefix))
+        .transpose()?;
+    let check_retractions =
+        !query.include_retracted && !retractions.is_empty().map_err(storage)?;
+
+    let range_lower = match query.time_start {
+        Some(start) => Bound::Included(
+            TupleEncoder::new()
+                .bytes(&query.graph)
+                .bytes(&query.type_tag)
+                .bytes(&start.to_be_bytes())
+                .build(),
+        ),
+        None => Bound::Included(prefix.clone()),
+    };
+    let range_upper = match query.time_end {
+        Some(end) => Bound::Excluded(
+            TupleEncoder::new()
+                .bytes(&query.graph)
+                .bytes(&query.type_tag)
+                .bytes(&end.to_be_bytes())
+                .build(),
+        ),
+        None => prefix_upper_bound(&prefix),
+    };
+    let (lower, upper) = match query.direction {
+        ScanDirection::Asc => (
+            last.as_deref()
+                .map_or_else(|| bound_as_ref(&range_lower), Bound::Excluded),
+            bound_as_ref(&range_upper),
+        ),
+        ScanDirection::Desc => (
+            bound_as_ref(&range_lower),
+            last.as_deref()
+                .map_or_else(|| bound_as_ref(&range_upper), Bound::Excluded),
+        ),
+    };
+
+    let mut rows = Vec::new();
+    let mut cost = ScanCost::default();
+    let mut last_key = None;
+    let mut more = false;
+    if !bounds_are_empty(lower, upper) {
+        let range = table.range((lower, upper)).map_err(storage)?;
+        let mut visit = |key: &[u8], val: &[u8]| -> Result<bool, IndexError> {
+            cost.scanned_rows += 1;
+            cost.scanned_bytes += (key.len() + val.len()) as u64;
+            let row = decode_type_time(key, val)?;
+            if check_retractions
+                && GraphIndex::is_assertion_retracted_in_txn(retractions, row.graph, row.key)?
+            {
+                return Ok(true);
+            }
+            if rows.len() == limit {
+                more = true;
+                return Ok(false);
+            }
+            rows.push(row);
+            last_key = Some(key.to_vec());
+            Ok(true)
+        };
+        match query.direction {
+            ScanDirection::Asc => {
+                for entry in range {
+                    let (k, v) = entry.map_err(storage)?;
+                    if !visit(k.value(), v.value())? {
+                        break;
+                    }
+                }
+            }
+            ScanDirection::Desc => {
+                for entry in range.rev() {
+                    let (k, v) = entry.map_err(storage)?;
+                    if !visit(k.value(), v.value())? {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    let next = match (more, last_key) {
+        (true, Some(last)) => Some(encode_continuation(
+            TAG_TYPE_TIME,
+            &type_time_fingerprint(query),
+            &last,
+        )),
+        _ => None,
+    };
+    Ok(SecondaryScanPage { rows, next, cost })
+}
+
+pub(super) fn scan_author_seq_tables(
+    table: &ReadOnlyTable<&'static [u8], ()>,
+    retractions: &ReadOnlyTable<&'static [u8], ()>,
+    query: &AuthorSeqQuery,
+    after: Option<&Continuation>,
+    limit: usize,
+) -> Result<SecondaryScanPage<AuthorSeqEntry>, IndexError> {
+    check_limit(limit)?;
+    check_range(query.seq_start, query.seq_end)?;
+    let prefix = TupleEncoder::new()
+        .bytes(&query.graph)
+        .bytes(&query.author_pk)
+        .build();
+    let last = after
+        .map(|c| resume_author_seq(c, query, &prefix))
+        .transpose()?;
+    let check_retractions =
+        !query.include_retracted && !retractions.is_empty().map_err(storage)?;
+
+    let range_lower = match query.seq_start {
+        Some(start) => Bound::Included(
+            TupleEncoder::new()
+                .bytes(&query.graph)
+                .bytes(&query.author_pk)
+                .bytes(&start.to_be_bytes())
+                .build(),
+        ),
+        None => Bound::Included(prefix.clone()),
+    };
+    let range_upper = match query.seq_end {
+        Some(end) => Bound::Excluded(
+            TupleEncoder::new()
+                .bytes(&query.graph)
+                .bytes(&query.author_pk)
+                .bytes(&end.to_be_bytes())
+                .build(),
+        ),
+        None => prefix_upper_bound(&prefix),
+    };
+    let (lower, upper) = match query.direction {
+        ScanDirection::Asc => (
+            last.as_deref()
+                .map_or_else(|| bound_as_ref(&range_lower), Bound::Excluded),
+            bound_as_ref(&range_upper),
+        ),
+        ScanDirection::Desc => (
+            bound_as_ref(&range_lower),
+            last.as_deref()
+                .map_or_else(|| bound_as_ref(&range_upper), Bound::Excluded),
+        ),
+    };
+
+    let mut rows = Vec::new();
+    let mut cost = ScanCost::default();
+    let mut last_key = None;
+    let mut more = false;
+    if !bounds_are_empty(lower, upper) {
+        let range = table.range((lower, upper)).map_err(storage)?;
+        let mut visit = |key: &[u8]| -> Result<bool, IndexError> {
+            cost.scanned_rows += 1;
+            cost.scanned_bytes += key.len() as u64;
+            let row = decode_author_seq(key)?;
+            if check_retractions
+                && GraphIndex::is_assertion_retracted_in_txn(retractions, row.graph, row.key)?
+            {
+                return Ok(true);
+            }
+            if rows.len() == limit {
+                more = true;
+                return Ok(false);
+            }
+            rows.push(row);
+            last_key = Some(key.to_vec());
+            Ok(true)
+        };
+        match query.direction {
+            ScanDirection::Asc => {
+                for entry in range {
+                    let (k, _) = entry.map_err(storage)?;
+                    if !visit(k.value())? {
+                        break;
+                    }
+                }
+            }
+            ScanDirection::Desc => {
+                for entry in range.rev() {
+                    let (k, _) = entry.map_err(storage)?;
+                    if !visit(k.value())? {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    let next = match (more, last_key) {
+        (true, Some(last)) => Some(encode_continuation(
+            TAG_AUTHOR_SEQ,
+            &author_seq_fingerprint(query),
+            &last,
+        )),
+        _ => None,
+    };
+    Ok(SecondaryScanPage { rows, next, cost })
+}
+
+pub(super) fn scan_willow_3d_tables(
+    table: &ReadOnlyTable<&'static [u8], &'static [u8]>,
+    retractions: &ReadOnlyTable<&'static [u8], ()>,
+    query: &Willow3dQuery,
+    after: Option<&Continuation>,
+    limit: usize,
+) -> Result<SecondaryScanPage<WillowEntry>, IndexError> {
+    check_limit(limit)?;
+    check_range(query.time_start, query.time_end)?;
+    let seek_prefix = willow_seek_prefix(
+        &query.namespace_id,
+        query.subspace_id.as_ref(),
+        &query.path_prefix,
+        query.exact_path,
+    );
+    let last = after
+        .map(|c| resume_willow_3d(c, query, &seek_prefix))
+        .transpose()?;
+    if matches!((query.time_start, query.time_end), (Some(s), Some(e)) if s == e) {
+        return Ok(SecondaryScanPage {
+            rows: Vec::new(),
+            next: None,
+            cost: ScanCost::default(),
+        });
+    }
+    let check_retractions =
+        !query.include_retracted && !retractions.is_empty().map_err(storage)?;
+
+    let mut current_lower = if let Some(last_key_bytes) = last {
+        Bound::Excluded(last_key_bytes)
+    } else if let Some(sub) = query.subspace_id
+        && query.exact_path
+        && let Some(start) = query.time_start
+    {
+        Bound::Included(
+            TupleEncoder::new()
+                .bytes(&query.namespace_id)
+                .bytes(&sub)
+                .bytes(&query.path_prefix)
+                .bytes(&start.to_be_bytes())
+                .build(),
+        )
+    } else {
+        Bound::Included(seek_prefix.clone())
+    };
+    let upper = if let Some(sub) = query.subspace_id
+        && query.exact_path
+        && let Some(end) = query.time_end
+    {
+        Bound::Excluded(
+            TupleEncoder::new()
+                .bytes(&query.namespace_id)
+                .bytes(&sub)
+                .bytes(&query.path_prefix)
+                .bytes(&end.to_be_bytes())
+                .build(),
+        )
+    } else {
+        prefix_upper_bound(&seek_prefix)
+    };
+
+    let mut rows = Vec::new();
+    let mut cost = ScanCost::default();
+    let mut last_key = None;
+    let mut more = false;
+    'seek: loop {
+        let lower_ref = bound_as_ref(&current_lower);
+        let upper_ref = bound_as_ref(&upper);
+        if bounds_are_empty(lower_ref, upper_ref) {
+            break;
+        }
+        for entry in table.range((lower_ref, upper_ref)).map_err(storage)? {
+            let (key_guard, val_guard) = entry.map_err(storage)?;
+            let key_bytes = key_guard.value();
+            if !key_bytes.starts_with(&seek_prefix) {
+                break 'seek;
+            }
+            let val_bytes = val_guard.value();
+            cost.scanned_rows += 1;
+            cost.scanned_bytes += (key_bytes.len() + val_bytes.len()) as u64;
+            let row = decode_willow_3d(key_bytes, val_bytes)?;
+
+            if let Some(jump) = willow_skip_jump(
+                &row,
+                key_bytes,
+                query.subspace_id,
+                &query.path_prefix,
+                query.exact_path,
+                query.time_start,
+                query.time_end,
+            )? {
+                match jump {
+                    WillowJump::Stop => break 'seek,
+                    WillowJump::Seek(next_key) => {
+                        current_lower = Bound::Included(next_key);
+                        continue 'seek;
+                    }
+                }
+            }
+
+            if check_retractions
+                && GraphIndex::is_record_retracted_in_txn(retractions, row.namespace_id, row.record)?
+            {
+                continue;
+            }
+
+            if rows.len() == limit {
+                more = true;
+                break 'seek;
+            }
+            rows.push(row);
+            last_key = Some(key_bytes.to_vec());
+        }
+        break;
+    }
+    let next = match (more, last_key) {
+        (true, Some(last)) => Some(encode_continuation(
+            TAG_WILLOW_3D,
+            &willow_3d_fingerprint(query),
+            &last,
+        )),
+        _ => None,
+    };
+    Ok(SecondaryScanPage { rows, next, cost })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use redb::{Database, ReadableTable};
+
+    use super::super::codec::xor_into;
+    use super::super::{AssertionKey, GRAPH_FRONTIERS, GraphFrontier, GraphIndex, IndexError, IndexedTriple, decode_frontier, encode_frontier};
+
+    static NEXT_PATH: AtomicU64 = AtomicU64::new(0);
+
+    /// Regression test (Wave 1 Challenger 1 FAIL-6): verify_all must reject
+    /// cross-graph GRAPH_FRONTIERS tampering even when global sum(count)/xor(digest) match.
+    #[test]
+    fn verify_all_rejects_cross_graph_frontier_tampering() {
+        let (g1, g2) = ([1u8; 32], [2u8; 32]);
+        let path = std::env::temp_dir().join(format!(
+            "id-graph-frontier-tamper-{}-{}.redb",
+            std::process::id(),
+            NEXT_PATH.fetch_add(1, Ordering::Relaxed)
+        ));
+        let index = GraphIndex::open(&path).unwrap();
+        index
+            .rebuild([
+                IndexedTriple { key: AssertionKey { record: [1; 32], index: 0 }, graph: g1, subject: b"a".to_vec(), predicate: b"p".to_vec(), object: b"1".to_vec() },
+                IndexedTriple { key: AssertionKey { record: [2; 32], index: 0 }, graph: g2, subject: b"b".to_vec(), predicate: b"p".to_vec(), object: b"2".to_vec() },
+            ])
+            .unwrap();
+        assert!(index.verify_all().is_ok());
+        drop(index);
+
+        let db = Database::open(&path).unwrap();
+        let wtxn = db.begin_write().unwrap();
+        {
+            let mut ft = wtxn.open_table(GRAPH_FRONTIERS).unwrap();
+            let f1 = decode_frontier(ft.get(g1.as_slice()).unwrap().unwrap().value()).unwrap();
+            let f2 = decode_frontier(ft.get(g2.as_slice()).unwrap().unwrap().value()).unwrap();
+            let mut combined = f1.digest;
+            xor_into(&mut combined, &f2.digest);
+            let merged = GraphFrontier { count: f1.count + f2.count, digest: combined, graph_epoch: f1.graph_epoch };
+            ft.insert(g1.as_slice(), encode_frontier(&merged).as_slice()).unwrap();
+            ft.remove(g2.as_slice()).unwrap();
+        }
+        wtxn.commit().unwrap();
+        drop(db);
+
+        let index = GraphIndex::open(&path).unwrap();
+        assert!(matches!(
+            index.verify_all(),
+            Err(IndexError::Corrupt { table: "graph_frontiers", .. })
+        ));
+        drop(index);
+        let _ = std::fs::remove_file(path);
+    }
 }

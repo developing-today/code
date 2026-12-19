@@ -655,8 +655,8 @@ impl FeedDriver {
     /// The committed set as a query snapshot — the snapshot the next
     /// commit's feeds will diff against until it lands.
     #[must_use]
-    pub fn snapshot(&self) -> query::Snapshot {
-        query::Snapshot::new(self.assertions.clone())
+    pub fn snapshot(&self) -> Snapshot {
+        Snapshot::new(self.assertions.clone())
     }
 
     /// Applies one store commit — `removed` assertions leave the
@@ -756,18 +756,70 @@ impl SyncFeedDriver {
     /// Number of registered feeds.
     #[must_use]
     pub fn feed_count(&self) -> usize { self.feeds.len() }
+    /// Registers `feed` (or temporarily swaps `(policy, profile)` on an existing `vis_key`)
+    /// and refreshes it against `source`. On error, restores prior `(policy, profile)` (or
+    /// removes a newly added feed) so a failed registration never poisons an existing feed.
+    ///
+    /// # Errors
+    ///
+    /// [`FeedError`] if the refresh fails.
+    pub fn register_and_refresh(
+        &mut self,
+        feed: QueryFeed,
+        policy: Box<dyn GraphReadPolicySync>,
+        profile: Profile,
+        source: &dyn TriplePatternSource,
+        host: &mut LiveSubHost,
+    ) -> Result<(VisKey, bool, FeedOutcome), FeedError> {
+        let vis_key = feed.vis_key();
+        if let Some(d) = self.feeds.iter_mut().find(|d| d.feed.vis_key() == vis_key) {
+            let old_policy = std::mem::replace(&mut d.policy, policy);
+            let old_profile = std::mem::replace(&mut d.profile, profile);
+            match d.feed.refresh_with_source(source, &*d.policy, &d.profile, host) {
+                Ok(outcome) => Ok((vis_key, true, outcome)),
+                Err(err) => {
+                    d.policy = old_policy;
+                    d.profile = old_profile;
+                    Err(err)
+                }
+            }
+        } else {
+            self.feeds.push(SyncDrivenFeed { feed, policy, profile });
+            let res = if let Some(d) = self.feeds.last_mut() {
+                d.feed.refresh_with_source(source, &*d.policy, &d.profile, host)
+            } else {
+                return Err(FeedError::Host(live_sub::SubError::UnknownSub(0)));
+            };
+            match res {
+                Ok(outcome) => Ok((vis_key, false, outcome)),
+                Err(err) => {
+                    self.feeds.pop();
+                    Err(err)
+                }
+            }
+        }
+    }
+    /// Drives all registered feeds from `(added, removed)` deltas + post-commit `source`,
+    /// returning each feed's [`VisKey`] alongside its outcome for selective pumping.
+    pub fn commit_deltas_keyed(&mut self, added: &[query::StoredAssertion], removed: &[query::StoredAssertion], source: &dyn TriplePatternSource, host: &mut LiveSubHost) -> Vec<(VisKey, Result<FeedOutcome, FeedError>)> {
+        self.feeds.iter_mut().map(|d| (d.feed.vis_key(), d.feed.refresh_delta_batch(added, removed, source, &*d.policy, &d.profile, host))).collect()
+    }
     /// Drives all registered feeds from `(added, removed)` deltas + post-commit `source`.
     pub fn commit_deltas(&mut self, added: &[query::StoredAssertion], removed: &[query::StoredAssertion], source: &dyn TriplePatternSource, host: &mut LiveSubHost) -> Vec<Result<FeedOutcome, FeedError>> {
-        self.feeds.iter_mut().map(|d| d.feed.refresh_delta_batch(added, removed, source, &*d.policy, &d.profile, host)).collect()
+        self.commit_deltas_keyed(added, removed, source, host).into_iter().map(|(_, r)| r).collect()
     }
     /// Refreshes one feed against `source`.
     pub fn refresh_one(&mut self, vis_key: &VisKey, source: &dyn TriplePatternSource, host: &mut LiveSubHost) -> Option<Result<FeedOutcome, FeedError>> {
         let d = self.feeds.iter_mut().find(|d| d.feed.vis_key() == *vis_key)?;
         Some(d.feed.refresh_with_source(source, &*d.policy, &d.profile, host))
     }
+    /// Refreshes all feeds against `source`, returning each feed's [`VisKey`] alongside its outcome.
+    pub fn refresh_all_keyed(&mut self, source: &dyn TriplePatternSource, host: &mut LiveSubHost) -> Vec<(VisKey, Result<FeedOutcome, FeedError>)> {
+        self.feeds.iter_mut().map(|d| (d.feed.vis_key(), d.feed.refresh_with_source(source, &*d.policy, &d.profile, host))).collect()
+    }
     /// Refreshes all feeds against `source`.
     pub fn refresh_all(&mut self, source: &dyn TriplePatternSource, host: &mut LiveSubHost) -> Vec<Result<FeedOutcome, FeedError>> {
-        self.feeds.iter_mut().map(|d| d.feed.refresh_with_source(source, &*d.policy, &d.profile, host)).collect()
+        self.refresh_all_keyed(source, host).into_iter().map(|(_, r)| r).collect()
     }
 }
 
@@ -1038,11 +1090,46 @@ fn support_still_matches_in_source(
     Ok(false)
 }
 
+fn removed_support_may_survive(
+    added: &[query::StoredAssertion],
+    removed: &[query::StoredAssertion],
+    source: &dyn TriplePatternSource,
+    policy: &dyn GraphReadPolicy,
+) -> Result<bool, FeedError> {
+    if removed.is_empty() {
+        return Ok(false);
+    }
+    let added_supports: BTreeSet<([u8; 32], u32)> = added
+        .iter()
+        .map(|a| (*a.record.content_id().digest(), a.index))
+        .collect();
+    let readable = source.readable_graphs(policy)?;
+    for a in removed {
+        let digest = *a.record.content_id().digest();
+        let index = a.index;
+        if added_supports.contains(&(digest, index)) {
+            return Ok(true);
+        }
+        for &graph in &readable {
+            for hp in HashProfile::ALL {
+                let aref = AssertionRef { graph, tag: hp.tag(), digest, index };
+                if source.lookup_assertion(&aref, policy)?.is_some() {
+                    return Ok(true);
+                }
+            }
+        }
+    }
+    Ok(false)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn evaluate_multi_pattern_delta_source(
     query: &Query, current: &Rows, added: &[query::StoredAssertion], removed: &[query::StoredAssertion],
     source: &dyn TriplePatternSource, policy: &dyn GraphReadPolicy, profile: &Profile, max_rows: usize,
 ) -> Result<Rows, FeedError> {
+    if removed_support_may_survive(added, removed, source, policy)? {
+        return evaluate_source(query, source, policy, profile, max_rows);
+    }
     let mut next = current.clone();
     if !removed.is_empty() {
         let overlay = OverlaySource::new(source, added, removed);
@@ -1077,7 +1164,9 @@ fn evaluate_assertion_joins_source(query: &Query, source: &dyn TriplePatternSour
 struct OverlaySource<'a> { base: &'a dyn TriplePatternSource, exclude_refs: BTreeSet<AssertionRef>, extra: Snapshot }
 impl<'a> OverlaySource<'a> {
     fn new(base: &'a dyn TriplePatternSource, added: &[query::StoredAssertion], removed: &[query::StoredAssertion]) -> Self {
-        Self { base, exclude_refs: added.iter().map(query::StoredAssertion::assertion_ref).collect(), extra: Snapshot::new(removed.to_vec()) }
+        let mut exclude_refs: BTreeSet<AssertionRef> = added.iter().map(query::StoredAssertion::assertion_ref).collect();
+        exclude_refs.extend(removed.iter().map(query::StoredAssertion::assertion_ref));
+        Self { base, exclude_refs, extra: Snapshot::new(removed.to_vec()) }
     }
 }
 
@@ -1132,6 +1221,22 @@ impl TriplePatternSource for OverlaySource<'_> {
         if self.exclude_refs.contains(id) { return Ok(None); }
         self.base.lookup_assertion(id, policy)
     }
+    fn lookup_assertions(&self, id: &AssertionRef, policy: &dyn GraphReadPolicy) -> Result<Vec<query::StoredAssertion>, QueryError> {
+        let mut out = self.extra.lookup_assertions(id, policy)?;
+        if !self.exclude_refs.contains(id) {
+            out.extend(self.base.lookup_assertions(id, policy)?);
+        }
+        Ok(out)
+    }
+    fn resume_token(&self, a: &query::StoredAssertion, pat: &ByteTriplePattern<'_>, inc: bool) -> Result<Option<Vec<u8>>, QueryError> {
+        if let Some(tok) = self.extra.resume_token(a, pat, inc)? {
+            return Ok(Some(enc_overlay_tok(1, &tok)));
+        }
+        if self.exclude_refs.contains(&a.assertion_ref()) {
+            return Ok(None);
+        }
+        Ok(self.base.resume_token(a, pat, inc)?.map(|tok| enc_overlay_tok(0, &tok)))
+    }
 }
 
 /// The changes that turn `old` into `new`: withdrawals first, then
@@ -1161,4 +1266,97 @@ fn diff(old: &Rows, new: &Rows) -> Vec<Change> {
     }
     withdrawals.extend(assertions);
     withdrawals
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use crate::graph::live_sub::{HostConfig, LiveSubHost};
+    use crate::graph::query::{DisclosureProfile, GraphReadPolicy, Profile, Query, Snapshot, StoredAssertion, TermPattern, TriplePattern, Variable};
+    use crate::graph::term::{Term, Triple};
+    use crate::id_shape::{ContentId, HashProfile};
+    use crate::signed_envelope::{EnvelopeId, LogicalGraphId};
+
+    use super::QueryFeed;
+
+    fn term(s: &str) -> Term { Term::typed(1, s.as_bytes().to_vec()) }
+    fn assertion(g: u8, rec: u8, s: &str, p: &str, o: &str) -> StoredAssertion {
+        StoredAssertion {
+            record: EnvelopeId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, [rec; 32])),
+            index: 0,
+            graph: LogicalGraphId::new([g; 32]),
+            triple: Triple::new(term(s), term(p), term(o)),
+            source_record: None,
+        }
+    }
+    struct Pol(BTreeSet<[u8; 32]>);
+    impl GraphReadPolicy for Pol {
+        fn may_read(&self, g: &LogicalGraphId) -> bool { self.0.contains(g.as_bytes()) }
+        fn authority_generation(&self) -> u64 { 1 }
+        fn disclosure_profile(&self) -> DisclosureProfile { DisclosureProfile::LowDisclosure }
+    }
+
+    /// Regression test (Wave 1 Challenger 2 FAIL-1): OverlaySource pagination with
+    /// row_ceiling=1 must retract [e_rem, n_rem] without leaking dead join row ("a", "a").
+    #[test]
+    fn refresh_delta_batch_overlay_pagination_retracts_cleanly() {
+        let g1 = LogicalGraphId::new([1u8; 32]);
+        let (x, y, z) = (Variable::new("x").unwrap(), Variable::new("y").unwrap(), Variable::new("z").unwrap());
+        let query = Query {
+            patterns: vec![
+                TriplePattern { graph: Some(g1), subject: Some(TermPattern::Var(x.clone())), predicate: Some(TermPattern::Exact(term("edge"))), object: Some(TermPattern::Var(y.clone())) },
+                TriplePattern { graph: Some(g1), subject: Some(TermPattern::Var(y)), predicate: Some(TermPattern::Exact(term("next"))), object: Some(TermPattern::Var(z.clone())) },
+            ],
+            projection: vec![x, z],
+            limit: None,
+            cursor: None,
+        };
+        let e_rem = assertion(1, 1, "a", "edge", "hub");
+        let n_rem = assertion(1, 2, "hub", "next", "a");
+        let e_keep = assertion(1, 3, "z", "edge", "hub");
+        let n_keep = assertion(1, 4, "hub", "next", "z");
+        let pre = Snapshot::new(vec![e_rem.clone(), n_rem.clone(), e_keep.clone(), n_keep.clone()]);
+        let post = Snapshot::new(vec![e_keep, n_keep]);
+        let pol = Pol(BTreeSet::from([[1u8; 32]]));
+        let tiny = Profile { page_default: 1, row_ceiling: 1, max_steps: 10_000 };
+        let mut host = LiveSubHost::new(HostConfig { store_epoch: 1, retention: 16, ring_cap: 8 });
+        let mut feed = QueryFeed::new(&[9u8; 32], query, 100);
+        feed.refresh_with_source(&pre, &pol, &tiny, &mut host).unwrap();
+        assert_eq!(feed.rows().len(), 4);
+        feed.refresh_delta_batch(&[], &[e_rem, n_rem], &post, &pol, &tiny, &mut host).unwrap();
+        let rows = feed.rows();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(super::decode_row_key(&rows[0].0).unwrap(), vec![term("z"), term("z")]);
+    }
+
+    /// Regression test (Wave 1 Challenger 2 FAIL-2): Retracting g1 copies of shared
+    /// cross-graph (record.digest, index) must preserve still-valid g2 join match.
+    #[test]
+    fn refresh_delta_batch_preserves_duplicate_cross_graph_support() {
+        let (x, y, z) = (Variable::new("x").unwrap(), Variable::new("y").unwrap(), Variable::new("z").unwrap());
+        let query = Query {
+            patterns: vec![
+                TriplePattern { graph: None, subject: Some(TermPattern::Var(x.clone())), predicate: Some(TermPattern::Exact(term("edge"))), object: Some(TermPattern::Var(y.clone())) },
+                TriplePattern { graph: None, subject: Some(TermPattern::Var(y)), predicate: Some(TermPattern::Exact(term("next"))), object: Some(TermPattern::Var(z.clone())) },
+            ],
+            projection: vec![x, z],
+            limit: None,
+            cursor: None,
+        };
+        let g1_e = assertion(1, 10, "m", "edge", "hub");
+        let g1_n = assertion(1, 11, "hub", "next", "val");
+        let g2_e = assertion(2, 10, "m", "edge", "hub");
+        let g2_n = assertion(2, 11, "hub", "next", "val");
+        let pre = Snapshot::new(vec![g1_e.clone(), g1_n.clone(), g2_e.clone(), g2_n.clone()]);
+        let post = Snapshot::new(vec![g2_e, g2_n]);
+        let pol = Pol(BTreeSet::from([[1u8; 32], [2u8; 32]]));
+        let mut host = LiveSubHost::new(HostConfig { store_epoch: 1, retention: 16, ring_cap: 8 });
+        let mut feed = QueryFeed::new(&[9u8; 32], query, 100);
+        feed.refresh_with_source(&pre, &pol, &Profile::INITIAL, &mut host).unwrap();
+        assert_eq!(feed.rows().len(), 1);
+        feed.refresh_delta_batch(&[], &[g1_e, g1_n], &post, &pol, &Profile::INITIAL, &mut host).unwrap();
+        assert_eq!(feed.rows().len(), 1);
+    }
 }

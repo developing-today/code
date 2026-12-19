@@ -53,9 +53,9 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
-use super::cursor::{AssertionRef, Cursor, CursorError, Frontier};
+use super::cursor::{AssertionRef, Cursor, CursorError, Frontier, KEYSET_CURSOR_VERSION, MAX_KEYSET_ENTRIES};
 use super::term::{Term, Triple};
-use crate::canonical_cbor::{Value, encode_canonical};
+use crate::canonical_cbor::{Value, decode_canonical, encode_canonical};
 use crate::id_shape::HashProfile;
 use crate::signed_envelope::{EnvelopeId, LogicalGraphId};
 
@@ -238,6 +238,149 @@ const fn assertion_ref(key: &AssertionKey) -> AssertionRef {
         digest: *digest,
         index: *index,
     }
+}
+
+/// Disambiguated keyset cursor format version used only when a page boundary's
+/// `(graph, record, index)` is shared by multiple distinct assertions.
+pub const KEYSET_DISAMBIG_CURSOR_VERSION: u64 = 4;
+
+const ASSERTION_TRIPLE_DOMAIN: &str = "id graph assertion triple v1";
+
+/// Content digest over canonical `(subject, predicate, object)` bytes used to
+/// disambiguate distinct triples that share `(graph, record, index)`.
+#[must_use]
+pub fn assertion_triple_digest(triple: &Triple) -> [u8; 32] {
+    let mut h = blake3::Hasher::new_derive_key(ASSERTION_TRIPLE_DOMAIN);
+    for t in [&triple.subject, &triple.predicate, &triple.object] {
+        let bytes = t.to_bytes().unwrap_or_default();
+        h.update(&(bytes.len() as u64).to_be_bytes());
+        h.update(&bytes);
+    }
+    *h.finalize().as_bytes()
+}
+
+/// Content digest over raw canonical `(subject, predicate, object)` byte slices,
+/// matching [`assertion_triple_digest`].
+#[must_use]
+pub fn raw_triple_digest(subject: &[u8], predicate: &[u8], object: &[u8]) -> [u8; 32] {
+    let mut h = blake3::Hasher::new_derive_key(ASSERTION_TRIPLE_DOMAIN);
+    for bytes in [subject, predicate, object] {
+        h.update(&(bytes.len() as u64).to_be_bytes());
+        h.update(bytes);
+    }
+    *h.finalize().as_bytes()
+}
+
+/// Encodes a format-v4 disambiguated keyset cursor carrying both [`AssertionRef`]s
+/// and per-position triple digests for colliding `(graph, record, index)` boundaries.
+#[must_use]
+pub fn encode_keyset_disambig_cursor(
+    frontier: Frontier,
+    query: [u8; 32],
+    generation: u64,
+    scope: [u8; 32],
+    last: &[AssertionRef],
+    triple_digests: &[[u8; 32]],
+) -> Cursor {
+    let refs = last
+        .iter()
+        .map(|aref| {
+            Value::Array(vec![
+                Value::Bytes(aref.graph.to_vec()),
+                Value::UInt(u64::from(aref.tag)),
+                Value::Bytes(aref.digest.to_vec()),
+                Value::UInt(u64::from(aref.index)),
+            ])
+        })
+        .collect();
+    let digests = triple_digests
+        .iter()
+        .map(|d| Value::Bytes(d.to_vec()))
+        .collect();
+    let value = Value::Array(vec![
+        Value::UInt(KEYSET_DISAMBIG_CURSOR_VERSION),
+        Value::Bytes(frontier.0.to_vec()),
+        Value::Bytes(query.to_vec()),
+        Value::UInt(generation),
+        Value::Bytes(scope.to_vec()),
+        Value::Array(refs),
+        Value::Array(digests),
+    ]);
+    Cursor::from_bytes(encode_canonical(&value).unwrap_or_default())
+}
+
+/// Resumes either a standard v3 [`Cursor::keyset`] or a format-v4 disambiguated
+/// keyset cursor (checking query, frontier, generation, and scope in the same order).
+///
+/// # Errors
+///
+/// [`CursorError::Mismatch`] on malformed/wrong-query cursors or
+/// [`CursorError::Expired`] on stale frontier, generation, or scope.
+pub fn resume_keyset_maybe_disambig(
+    cursor: &Cursor,
+    frontier: Frontier,
+    query: [u8; 32],
+    generation: u64,
+    scope: [u8; 32],
+) -> Result<(Vec<AssertionRef>, Option<Vec<[u8; 32]>>), CursorError> {
+    if let Ok(Value::Array(items)) = decode_canonical(cursor.as_bytes())
+        && let Some(Value::UInt(ver)) = items.first()
+        && *ver == KEYSET_DISAMBIG_CURSOR_VERSION
+    {
+        let [
+            Value::UInt(KEYSET_DISAMBIG_CURSOR_VERSION),
+            Value::Bytes(at),
+            Value::Bytes(for_query),
+            Value::UInt(issued_under),
+            Value::Bytes(for_scope),
+            Value::Array(last),
+            Value::Array(disambig),
+        ] = items.as_slice()
+        else {
+            return Err(CursorError::Mismatch);
+        };
+        if last.is_empty() || last.len() > MAX_KEYSET_ENTRIES || disambig.len() != last.len() {
+            return Err(CursorError::Mismatch);
+        }
+        let mut refs = Vec::with_capacity(last.len());
+        for item in last {
+            let Value::Array(fields) = item else {
+                return Err(CursorError::Mismatch);
+            };
+            let [Value::Bytes(g), Value::UInt(tag), Value::Bytes(d), Value::UInt(i)] =
+                fields.as_slice()
+            else {
+                return Err(CursorError::Mismatch);
+            };
+            refs.push(AssertionRef {
+                graph: g.as_slice().try_into().map_err(|_| CursorError::Mismatch)?,
+                tag: u8::try_from(*tag).map_err(|_| CursorError::Mismatch)?,
+                digest: d.as_slice().try_into().map_err(|_| CursorError::Mismatch)?,
+                index: u32::try_from(*i).map_err(|_| CursorError::Mismatch)?,
+            });
+        }
+        let mut digests = Vec::with_capacity(disambig.len());
+        for item in disambig {
+            let Value::Bytes(b) = item else {
+                return Err(CursorError::Mismatch);
+            };
+            digests.push(b.as_slice().try_into().map_err(|_| CursorError::Mismatch)?);
+        }
+        if for_query.as_slice() != query.as_slice() {
+            return Err(CursorError::Mismatch);
+        }
+        if at.as_slice() != frontier.0.as_slice() || *issued_under != generation {
+            return Err(CursorError::Expired);
+        }
+        if for_scope.as_slice() != scope.as_slice() {
+            return Err(CursorError::Expired);
+        }
+        return Ok((refs, Some(digests)));
+    }
+    let _ = KEYSET_CURSOR_VERSION;
+    cursor
+        .resume_keyset(frontier, query, generation, scope)
+        .map(|refs| (refs, None))
 }
 
 /// Resolves a binary content-ID profile tag back to an admitted [`HashProfile`].
@@ -625,6 +768,15 @@ pub trait TriplePatternSource {
     ///
     /// [`QueryError`] on store failure.
     fn lookup_assertion(&self, id: &AssertionRef, policy: &dyn GraphReadPolicy) -> Result<Option<StoredAssertion>, QueryError>;
+    /// Resolves all active assertions sharing `id`'s `(graph, tag, digest, index)`.
+    /// Defaults to [`Self::lookup_assertion`] (at most one entry).
+    ///
+    /// # Errors
+    ///
+    /// [`QueryError`] on store failure.
+    fn lookup_assertions(&self, id: &AssertionRef, policy: &dyn GraphReadPolicy) -> Result<Vec<StoredAssertion>, QueryError> {
+        Ok(self.lookup_assertion(id, policy)?.into_iter().collect())
+    }
     /// Builds an opaque resume token for `assertion` under `pattern`.
     ///
     /// # Errors
@@ -642,6 +794,7 @@ impl<T: TriplePatternSource + ?Sized> TriplePatternSource for &T {
     fn scan_pattern(&self, pat: &ByteTriplePattern<'_>, p: &dyn GraphReadPolicy, after: Option<&[u8]>, limit: usize) -> Result<PatternScanPage, QueryError> { (*self).scan_pattern(pat, p, after, limit) }
     fn contains_pattern(&self, pat: &ByteTriplePattern<'_>, p: &dyn GraphReadPolicy) -> Result<(bool, u64), QueryError> { (*self).contains_pattern(pat, p) }
     fn lookup_assertion(&self, id: &AssertionRef, p: &dyn GraphReadPolicy) -> Result<Option<StoredAssertion>, QueryError> { (*self).lookup_assertion(id, p) }
+    fn lookup_assertions(&self, id: &AssertionRef, p: &dyn GraphReadPolicy) -> Result<Vec<StoredAssertion>, QueryError> { (*self).lookup_assertions(id, p) }
     fn resume_token(&self, a: &StoredAssertion, pat: &ByteTriplePattern<'_>, inc: bool) -> Result<Option<Vec<u8>>, QueryError> { (*self).resume_token(a, pat, inc) }
 }
 
@@ -1098,12 +1251,21 @@ fn run_source_inner(
 
     let after: Option<Vec<StoredAssertion>> = match &query.cursor {
         Some(cursor) => {
-            let last = cursor.resume_keyset(frontier, digest, generation, scope)?;
+            let (last, disambig) = resume_keyset_maybe_disambig(cursor, frontier, digest, generation, scope)?;
             if last.len() != query.patterns.len() { return Err(QueryError::CursorMismatch); }
             let mut resolved = Vec::with_capacity(last.len());
-            for id in &last {
+            for (i, id) in last.iter().enumerate() {
                 if readable.binary_search(&id.graph).is_err() { return Err(QueryError::CursorMismatch); }
-                resolved.push(source.lookup_assertion(id, policy)?.ok_or(QueryError::CursorMismatch)?);
+                let cands = source.lookup_assertions(id, policy)?;
+                let chosen = match disambig.as_ref().map(|d| d[i]) {
+                    Some(expected) => cands
+                        .into_iter()
+                        .find(|a| assertion_triple_digest(&a.triple) == expected)
+                        .ok_or(QueryError::CursorMismatch)?,
+                    None if cands.len() == 1 => cands.into_iter().next().ok_or(QueryError::CursorMismatch)?,
+                    None => return Err(QueryError::CursorMismatch),
+                };
+                resolved.push(chosen);
             }
             Some(resolved)
         }
@@ -1115,7 +1277,12 @@ fn run_source_inner(
     if let Some((pos, assertion)) = forced_match {
         if pos >= query.patterns.len() { return Err(QueryError::InvalidPattern("assertion pattern out of range")); }
         let mut b = Bindings::new();
-        let exists = policy.may_read(&assertion.graph) && source.lookup_assertion(&stored_assertion_ref(assertion), policy)?.is_some();
+        let target_digest = assertion_triple_digest(&assertion.triple);
+        let exists = policy.may_read(&assertion.graph)
+            && source
+                .lookup_assertions(&stored_assertion_ref(assertion), policy)?
+                .into_iter()
+                .any(|cand| assertion_triple_digest(&cand.triple) == target_digest);
         if !exists || !matches(&query.patterns[pos], assertion, &mut b) {
             partial.clear();
         } else {
@@ -1126,11 +1293,17 @@ fn run_source_inner(
     for (position, pattern) in query.patterns.iter().enumerate() {
         let mut next = Vec::new();
         let bound = after.as_ref().map(|items| &items[position]);
-        let bound_ref = bound.map(stored_assertion_ref);
         'rows: for (chosen, bindings, tight) in &partial {
             if let Some((forced_pos, assertion)) = forced_match && forced_pos == position {
                 if !policy.may_read(&assertion.graph) { continue; }
-                let Some(live) = source.lookup_assertion(&stored_assertion_ref(assertion), policy)? else { continue; };
+                let target_digest = assertion_triple_digest(&assertion.triple);
+                let Some(live) = source
+                    .lookup_assertions(&stored_assertion_ref(assertion), policy)?
+                    .into_iter()
+                    .find(|cand| assertion_triple_digest(&cand.triple) == target_digest)
+                else {
+                    continue;
+                };
                 if bound.is_some_and(|b| *tight && if position == last_pos { assertion_key(&live) <= assertion_key(b) } else { assertion_key(&live) < assertion_key(b) }) {
                     continue;
                 }
@@ -1138,7 +1311,7 @@ fn run_source_inner(
                 if scanned > profile.max_steps { return Err(QueryError::BudgetExceeded { scanned }); }
                 let mut ext = bindings.clone();
                 if matches(pattern, &live, &mut ext) {
-                    let same = bound_ref == Some(stored_assertion_ref(&live));
+                    let same = bound.is_some_and(|b| assertion_key(b) == assertion_key(&live));
                     let mut path = chosen.clone();
                     path.push(live);
                     next.push((path, ext, *tight && same));
@@ -1173,7 +1346,7 @@ fn run_source_inner(
                 let is_bg = *tight && bound.is_some_and(|b| *b.graph.as_bytes() == gb);
                 let byte_pat = ByteTriplePattern { graph: Some(gb), subject: sb.as_deref(), predicate: pb.as_deref(), object: ob.as_deref() };
                 let mut token = if is_bg && let Some(b) = bound { source.resume_token(b, &byte_pat, position < last_pos)? } else { None };
-                let mut used_tok = token.is_some();
+                let used_tok = token.is_some();
                 loop {
                     let rem = profile.max_steps.saturating_sub(scanned);
                     let cap = if position == last_pos { wanted.saturating_add(1).saturating_sub(next.len() as u64).min(rem + 1).max(1) } else { (rem + 1).clamp(1, 256) };
@@ -1187,7 +1360,7 @@ fn run_source_inner(
                             if seen_steps > profile.max_steps { return Err(QueryError::BudgetExceeded { scanned: seen_steps }); }
                             let mut ext = bindings.clone();
                             if matches(pattern, cand, &mut ext) {
-                                let same = bound_ref == Some(stored_assertion_ref(cand));
+                                let same = bound.is_some_and(|b| assertion_key(b) == assertion_key(cand));
                                 let mut path = chosen.clone();
                                 path.push(cand.clone());
                                 next.push((path, ext, *tight && same));
@@ -1204,14 +1377,14 @@ fn run_source_inner(
                         }
                         let mut ext = bindings.clone();
                         if matches(pattern, &cand, &mut ext) {
-                            let same = bound_ref == Some(stored_assertion_ref(&cand));
+                            let same = bound.is_some_and(|b| assertion_key(b) == assertion_key(&cand));
                             let mut path = chosen.clone();
                             path.push(cand);
                             next.push((path, ext, *tight && same));
                             if position == last_pos && next.len() as u64 > wanted { break 'rows; }
                         }
                     }
-                    match page.next_after { Some(t) => { token = Some(t); used_tok = true; } None => break }
+                    match page.next_after { Some(t) => token = Some(t), None => break }
                 }
             }
         }
@@ -1225,10 +1398,25 @@ fn run_source_inner(
         values: query.projection.iter().map(|var| bindings[var].clone()).collect(),
         matched: path.iter().map(|a| Matched { record: a.record, index: a.index, source_record: a.source_record }).collect(),
     }).collect();
-    let next_cursor = page.last().filter(|_| end < total).map(|(path, _, _)| {
-        let last: Vec<AssertionRef> = path.iter().map(stored_assertion_ref).collect();
-        Cursor::keyset(frontier, digest, generation, scope, &last)
-    });
+    let next_cursor = match page.last().filter(|_| end < total) {
+        Some((path, _, _)) => {
+            let last: Vec<AssertionRef> = path.iter().map(stored_assertion_ref).collect();
+            let mut has_collision = false;
+            for aref in &last {
+                if source.lookup_assertions(aref, policy)?.len() > 1 {
+                    has_collision = true;
+                    break;
+                }
+            }
+            if has_collision {
+                let digests: Vec<[u8; 32]> = path.iter().map(|a| assertion_triple_digest(&a.triple)).collect();
+                Some(encode_keyset_disambig_cursor(frontier, digest, generation, scope, &last, &digests))
+            } else {
+                Some(Cursor::keyset(frontier, digest, generation, scope, &last))
+            }
+        }
+        None => None,
+    };
     Ok(QueryPage {
         complete: next_cursor.is_none(),
         cost: Cost { scanned, returned: u32::try_from(rows.len()).unwrap_or(u32::MAX) },
