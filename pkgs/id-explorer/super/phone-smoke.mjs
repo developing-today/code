@@ -221,7 +221,7 @@ async function noticeWalk(browser,url){
     await page.locator('#talk').tap()
     const field=page.locator('#compose input')
     await field.fill('Unsent guest draft')
-    await page.locator('#compose button[type=submit]').tap()
+    await page.locator('#compose').getByRole('button',{name:'Send',exact:true}).tap()
     const error=page.locator('#compose [role=alert]')
     await error.filter({hasText:'Offline · message not sent'}).waitFor()
     assert.equal(await field.inputValue(),'Unsent guest draft')
