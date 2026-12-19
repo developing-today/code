@@ -25,8 +25,8 @@ use id_worlds::program_gallery_admission::{
 use id_worlds::program_gallery_operator::OPERATOR_DIR;
 use id_worlds::program_registry::{AdmitAll, ListQuery, RegistryError};
 use id_worlds::program_registry_net::{
-    REGISTRY_ALPN, RegistryNetError, RegistryProtocol, apply_tombstone, fetch_checked, list,
-    publish, tombstones,
+    MAX_TOMBSTONES_PAGE, REGISTRY_ALPN, RegistryNetError, RegistryProtocol, apply_tombstone,
+    fetch_checked, list, publish, tombstones, tombstones_page,
 };
 use id_worlds::world_session::encode_hex;
 use iroh::{Endpoint, RelayMode, TransportAddr, endpoint::presets, protocol::Router};
@@ -360,10 +360,10 @@ async fn tombstone_e2e_author_and_operator_delisting_sync_and_tamper_fail_closed
 
     let reopened1 = Gallery::open_dir(dir1.path(), AdmitAll)?;
     let reopened2 = Gallery::open_dir(dir2.path(), AdmitAll)?;
-    assert!(reopened1.is_tombstoned(&hash_a));
-    assert!(reopened1.is_tombstoned(&hash_b));
-    assert!(reopened2.is_tombstoned(&hash_a));
-    assert!(reopened2.is_tombstoned(&hash_b));
+    assert!(reopened1.is_identity_tombstoned(&bundle_a.identity()));
+    assert!(reopened1.is_identity_tombstoned(&bundle_b.identity()));
+    assert!(reopened2.is_identity_tombstoned(&bundle_a.identity()));
+    assert!(reopened2.is_identity_tombstoned(&bundle_b.identity()));
     assert_eq!(reopened1.tombstones(), reopened2.tombstones());
 
     // Tamper tombstones.jsonl on disk and verify Gallery::open_dir fails closed.
@@ -371,6 +371,201 @@ async fn tombstone_e2e_author_and_operator_delisting_sync_and_tamper_fail_closed
     let content = std::fs::read_to_string(&tombs_path)?;
     std::fs::write(&tombs_path, content.replace("operator delist", "tampered-disk"))?;
     assert!(Gallery::open_dir(dir1.path(), AdmitAll).is_err());
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn cross_author_tombstone_hijack_and_readonly_apply_are_blocked()
+-> Result<(), Box<dyn Error>> {
+    // Oracle (P0 cross-author hijack + P1 read-only DoS + P2 remove/refuse + duplicate-key Iroh gate):
+    // 1. Mallory's Author tombstone sharing Bob's content_hash (even with a
+    //    vanity key sorting before Bob's) must NOT block Bob's bundle on
+    //    check_install_allowed, publish, list, search, fetch, or tombstone_for_hash.
+    // 2. Gallery::apply_tombstone and sync_tombstones reject Author tombstone
+    //    identity mismatch against a held bundle with TombstoneError::IdentityMismatch.
+    // 3. Read-only RegistryProtocol (!accept_publish) rejects unheld Author
+    //    tombstones, rejects mismatched held Author tombstones, accepts matching
+    //    held Author tombstones, and accepts trusted Operator tombstones.
+    // 4. Raw duplicate-key JSON RegistryRequest is rejected by serve_stream.
+    // 5. remove() / refuse() on an already-tombstoned bundle fail without
+    //    appending redundant transparency.jsonl entries.
+    let bob = key(41);
+    // Find a vanity Mallory signing key whose hex pubkey sorts before Bob's.
+    let bob_hex = hex_vk(&bob);
+    let mallory = (1u8..=255)
+        .map(key)
+        .find(|sk| hex_vk(sk) < bob_hex)
+        .ok_or("expected vanity key < bob")?;
+    let operator = key(42);
+    let trusted_ops = BTreeSet::from([hex_vk(&operator)]);
+
+    let bob_bundle = make_bundle("bob-app", 1, b"shared-wasm-payload", &bob)?;
+    let mallory_fork = id_worlds::program_bundle::fork(
+        &bob_bundle,
+        bob_bundle.payload().to_vec(),
+        ProgramSpec {
+            name: "mallory-fork",
+            version: 1,
+            licence: Some("MIT"),
+            description: Some("fork"),
+            categories: &["game"],
+            http_fetch_sources: &[],
+            level: None,
+        },
+        &mallory,
+    )?;
+    assert_eq!(
+        bob_bundle.manifest().content_hash,
+        mallory_fork.manifest().content_hash
+    );
+    let hash = bob_bundle.manifest().content_hash.clone();
+
+    let mallory_tomb = sign_tombstone(
+        &mallory_fork,
+        TombstoneRole::Author,
+        &mallory,
+        1,
+        ReasonClass::Spam,
+        Some("hijack"),
+    )?;
+    let bob_tomb = sign_tombstone(
+        &bob_bundle,
+        TombstoneRole::Author,
+        &bob,
+        1,
+        ReasonClass::Malware,
+        Some("real author"),
+    )?;
+
+    // Part 1: TombstoneSet containing Mallory's tombstone does not block Bob's bundle.
+    let mut set_with_mallory = TombstoneSet::default();
+    set_with_mallory.apply(mallory_tomb.clone(), &trusted_ops)?;
+    set_with_mallory.check_install_allowed(&bob_bundle)?;
+    assert!(!set_with_mallory.is_identity_tombstoned(&bob_bundle.identity()));
+    assert!(set_with_mallory.operator_tombstone_for(&hash).is_none());
+
+    // Gallery holding Mallory's tombstone still publishes, lists, searches, and fetches Bob's bundle.
+    let dir_pub = tempfile::tempdir()?;
+    let mut g_pub = open_gallery_with_trusted_ops(dir_pub.path(), trusted_ops.clone())?;
+    g_pub.sync_tombstones(&set_with_mallory)?;
+    g_pub.publish(&bob_bundle.to_bytes())?;
+    assert_eq!(g_pub.list(&ListQuery::default()).len(), 1);
+    assert_eq!(
+        g_pub
+            .search(&SearchQuery {
+                text: "bob-app".to_owned(),
+                ..Default::default()
+            })?
+            .len(),
+        1
+    );
+    assert!(g_pub.fetch(&hash).is_some());
+    assert!(g_pub.tombstone_for_hash(&hash).is_none());
+
+    // Part 2: Gallery holding Bob's bundle rejects Mallory's tombstone on apply and sync.
+    let dir_ro = tempfile::tempdir()?;
+    let mut g_ro = open_gallery_with_trusted_ops(dir_ro.path(), trusted_ops.clone())?;
+    g_ro.publish(&bob_bundle.to_bytes())?;
+    assert!(matches!(
+        g_ro.apply_tombstone(mallory_tomb.clone()),
+        Err(TombstoneError::IdentityMismatch { ref content_hash }) if content_hash == &hash
+    ));
+    assert!(matches!(
+        g_ro.sync_tombstones(&set_with_mallory),
+        Err(TombstoneError::IdentityMismatch { ref content_hash }) if content_hash == &hash
+    ));
+    assert!(g_ro.lists(&hash));
+
+    // Part 3: Read-only Iroh RegistryProtocol (!accept_publish).
+    let ro_shared = Arc::new(RwLock::new(g_ro));
+    let ep_srv = test_endpoint().await?;
+    let ep_cli = test_endpoint().await?;
+    let router = Router::builder(ep_srv.clone())
+        .accept(REGISTRY_ALPN, RegistryProtocol::new(ro_shared.clone()))
+        .spawn();
+    let srv_addr = ep_srv.addr();
+
+    // Unheld Author tombstone rejected on read-only node.
+    let unheld = make_bundle("never-published", 1, b"never-published-bytes", &mallory)?;
+    let unheld_tomb = sign_tombstone(
+        &unheld,
+        TombstoneRole::Author,
+        &mallory,
+        1,
+        ReasonClass::Policy,
+        None,
+    )?;
+    let err = apply_tombstone(&ep_cli, srv_addr.clone(), &unheld_tomb)
+        .await
+        .err()
+        .ok_or("expected unheld author rejection")?;
+    assert!(matches!(
+        err,
+        RegistryNetError::Refused { ref code, .. } if code == "tombstone_unauthorized"
+    ));
+
+    // Mismatched held Author tombstone rejected on read-only node.
+    let err = apply_tombstone(&ep_cli, srv_addr.clone(), &mallory_tomb)
+        .await
+        .err()
+        .ok_or("expected mismatch rejection")?;
+    assert!(matches!(
+        err,
+        RegistryNetError::Refused { ref code, .. } if code == "tombstone_identity_mismatch"
+    ));
+
+    // Trusted Operator tombstone accepted even for an unheld hash on read-only node.
+    let unheld_op_tomb = sign_tombstone(
+        &unheld,
+        TombstoneRole::Operator,
+        &operator,
+        1,
+        ReasonClass::IllegalContent,
+        Some("preemptive"),
+    )?;
+    assert!(apply_tombstone(&ep_cli, srv_addr.clone(), &unheld_op_tomb).await?);
+
+    // Matching held Author tombstone accepted on read-only node.
+    assert!(apply_tombstone(&ep_cli, srv_addr.clone(), &bob_tomb).await?);
+
+    // Pagination helper returns entries within MAX_TOMBSTONES_PAGE.
+    let (page0, total) = tombstones_page(&ep_cli, srv_addr.clone(), 0, 1).await?;
+    assert_eq!(page0.len(), 1);
+    assert_eq!(total, Some(2));
+    assert!(MAX_TOMBSTONES_PAGE >= 1);
+    let all = tombstones(&ep_cli, srv_addr.clone()).await?;
+    assert_eq!(all.len(), 2);
+
+    // Part 4: Duplicate-key JSON RegistryRequest rejected at Iroh gate.
+    let conn = ep_cli.connect(srv_addr, REGISTRY_ALPN).await?;
+    let (mut send, mut recv) = conn.open_bi().await?;
+    let dup_req = br#"{"op":"tombstones","limit":1,"limit":2}"#;
+    id_worlds::frames::write_frame(&mut send, dup_req).await?;
+    send.finish()?;
+    let frame = id_worlds::frames::read_frame(&mut recv).await;
+    assert!(
+        !matches!(frame, Ok(Some(_))),
+        "duplicate-key RegistryRequest must be rejected without a response frame: {frame:?}"
+    );
+
+    router.shutdown().await?;
+
+    // Part 5: remove() / refuse() on tombstoned bundle must not append transparency.jsonl.
+    {
+        let mut g = ro_shared.write().map_err(|e| e.to_string())?;
+        assert!(matches!(
+            g.remove(&hash, ReasonClass::Malware, 10, None),
+            Err(AdmissionError::Tombstoned(ref h)) if h == &hash
+        ));
+        assert!(matches!(
+            g.refuse(&hash, ReasonClass::Spam, 11, None),
+            Err(AdmissionError::Tombstoned(ref h)) if h == &hash
+        ));
+        assert!(g.admission().list().is_empty());
+    }
+    let transparency_path = dir_ro.path().join(OPERATOR_DIR).join("transparency.jsonl");
+    assert!(!transparency_path.exists());
 
     Ok(())
 }

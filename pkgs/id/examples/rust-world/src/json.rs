@@ -137,6 +137,9 @@ impl<'a> Parser<'a> {
             Some(b'f') => self.literal("false", Value::Bool(false)),
             Some(b'"') => Ok(Value::Str(self.string()?)),
             Some(b'[') => {
+                if depth >= MAX_DEPTH {
+                    return Err("json: nesting deeper than 64".into());
+                }
                 self.pos += 1;
                 let mut items = Vec::new();
                 self.ws();
@@ -158,6 +161,9 @@ impl<'a> Parser<'a> {
                 }
             }
             Some(b'{') => {
+                if depth >= MAX_DEPTH {
+                    return Err("json: nesting deeper than 64".into());
+                }
                 self.pos += 1;
                 let mut pairs = Vec::new();
                 self.ws();
@@ -241,18 +247,39 @@ impl<'a> Parser<'a> {
                         b'r' => out.push('\r'),
                         b't' => out.push('\t'),
                         b'u' => {
-                            let hex = self
-                                .bytes
-                                .get(self.pos..self.pos + 4)
-                                .ok_or("json: bad \\u escape")?;
-                            let text = std::str::from_utf8(hex).map_err(|_| "json: bad \\u")?;
-                            let code = u32::from_str_radix(text, 16)
-                                .map_err(|_| "json: bad \\u escape")?;
-                            self.pos += 4;
-                            out.push(char::from_u32(code).unwrap_or('\u{FFFD}'));
+                            let code = self.parse_u16_hex()?;
+                            if (0xD800..=0xDBFF).contains(&code) {
+                                let next_two = self
+                                    .pos
+                                    .checked_add(2)
+                                    .and_then(|end| self.bytes.get(self.pos..end));
+                                if next_two != Some(b"\\u") {
+                                    return Err("json: lone high surrogate".into());
+                                }
+                                self.pos += 2;
+                                let low = self.parse_u16_hex()?;
+                                if !(0xDC00..=0xDFFF).contains(&low) {
+                                    return Err("json: invalid low surrogate".into());
+                                }
+                                let scalar = 0x1_0000
+                                    + (((u32::from(code) - 0xD800) << 10)
+                                        | (u32::from(low) - 0xDC00));
+                                let ch = char::from_u32(scalar)
+                                    .ok_or("json: invalid surrogate pair")?;
+                                out.push(ch);
+                            } else if (0xDC00..=0xDFFF).contains(&code) {
+                                return Err("json: lone low surrogate".into());
+                            } else {
+                                let ch = char::from_u32(u32::from(code))
+                                    .ok_or("json: bad \\u scalar")?;
+                                out.push(ch);
+                            }
                         }
                         _ => return Err("json: bad escape".into()),
                     }
+                }
+                c if c < 0x20 => {
+                    return Err("json: unescaped control character in string".into());
                 }
                 _ => {
                     // Copy the full UTF-8 sequence for this scalar.
@@ -267,6 +294,18 @@ impl<'a> Parser<'a> {
                 }
             }
         }
+    }
+
+    fn parse_u16_hex(&mut self) -> Result<u16, String> {
+        let end = self.pos.checked_add(4).ok_or("json: bad \\u escape")?;
+        let hex = self
+            .bytes
+            .get(self.pos..end)
+            .ok_or("json: bad \\u escape")?;
+        let text = std::str::from_utf8(hex).map_err(|_| "json: bad \\u")?;
+        let code = u16::from_str_radix(text, 16).map_err(|_| "json: bad \\u escape")?;
+        self.pos = end;
+        Ok(code)
     }
 }
 
@@ -303,10 +342,11 @@ pub fn decode(text: &str) -> Result<Value, String> {
 }
 
 /// Encode, validating number lexemes (an invalid one is an error, as in
-/// RocJson, rather than malformed output) and enforcing `MAX_OUTPUT_BYTES`.
+/// RocJson, rather than malformed output) and enforcing `MAX_OUTPUT_BYTES`
+/// and `MAX_DEPTH`.
 pub fn encode(value: &Value) -> Result<String, String> {
     let mut out = String::new();
-    encode_into(value, &mut out)?;
+    encode_into(value, &mut out, 0)?;
     Ok(out)
 }
 
@@ -318,7 +358,40 @@ fn push_str_bounded(out: &mut String, s: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn encode_into(value: &Value, out: &mut String) -> Result<(), String> {
+fn push_quoted_bounded(out: &mut String, s: &str) -> Result<(), String> {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    push_str_bounded(out, "\"")?;
+    for c in s.chars() {
+        match c {
+            '"' => push_str_bounded(out, "\\\"")?,
+            '\\' => push_str_bounded(out, "\\\\")?,
+            '\n' => push_str_bounded(out, "\\n")?,
+            '\r' => push_str_bounded(out, "\\r")?,
+            '\t' => push_str_bounded(out, "\\t")?,
+            c if (c as u32) < 0x20 => {
+                let code = c as usize;
+                let esc = [
+                    b'\\',
+                    b'u',
+                    b'0',
+                    b'0',
+                    HEX[(code >> 4) & 0xf],
+                    HEX[code & 0xf],
+                ];
+                let esc_str =
+                    std::str::from_utf8(&esc).map_err(|_| "json: escape encoding error")?;
+                push_str_bounded(out, esc_str)?;
+            }
+            c => {
+                let mut buf = [0_u8; 4];
+                push_str_bounded(out, c.encode_utf8(&mut buf))?;
+            }
+        }
+    }
+    push_str_bounded(out, "\"")
+}
+
+fn encode_into(value: &Value, out: &mut String, depth: usize) -> Result<(), String> {
     match value {
         Value::Null => push_str_bounded(out, "null")?,
         Value::Bool(true) => push_str_bounded(out, "true")?,
@@ -329,30 +402,32 @@ fn encode_into(value: &Value, out: &mut String) -> Result<(), String> {
             }
             push_str_bounded(out, lexeme)?;
         }
-        Value::Str(s) => {
-            let quoted = quote(s);
-            push_str_bounded(out, &quoted)?;
-        }
+        Value::Str(s) => push_quoted_bounded(out, s)?,
         Value::Array(items) => {
+            if depth >= MAX_DEPTH {
+                return Err("json: nesting deeper than 64".into());
+            }
             push_str_bounded(out, "[")?;
             for (i, item) in items.iter().enumerate() {
                 if i > 0 {
                     push_str_bounded(out, ",")?;
                 }
-                encode_into(item, out)?;
+                encode_into(item, out, depth + 1)?;
             }
             push_str_bounded(out, "]")?;
         }
         Value::Object(pairs) => {
+            if depth >= MAX_DEPTH {
+                return Err("json: nesting deeper than 64".into());
+            }
             push_str_bounded(out, "{")?;
             for (i, (key, val)) in pairs.iter().enumerate() {
                 if i > 0 {
                     push_str_bounded(out, ",")?;
                 }
-                let quoted = quote(key);
-                push_str_bounded(out, &quoted)?;
+                push_quoted_bounded(out, key)?;
                 push_str_bounded(out, ":")?;
-                encode_into(val, out)?;
+                encode_into(val, out, depth + 1)?;
             }
             push_str_bounded(out, "}")?;
         }
@@ -421,5 +496,71 @@ mod tests {
         assert_eq!(encode(&exact).unwrap().len(), MAX_OUTPUT_BYTES);
         let over = Value::Str("a".repeat(MAX_OUTPUT_BYTES - 1));
         assert!(encode(&over).is_err());
+        let escaped_exact = Value::Str("\u{0001}".repeat((MAX_OUTPUT_BYTES - 2) / 6));
+        assert!(encode(&escaped_exact).unwrap().len() <= MAX_OUTPUT_BYTES);
+        let escaped_over = Value::Str("\u{0001}".repeat(MAX_OUTPUT_BYTES));
+        assert!(encode(&escaped_over).is_err());
+    }
+
+    #[test]
+    fn depth_limit_rejects_empty_containers_on_decode_and_encode() {
+        // Oracle (MED-4): 64 nested containers succeed and round-trip; 65
+        // nested empty arrays or objects fail on both decode and encode.
+        let arr64 = format!("{}{}", "[".repeat(MAX_DEPTH), "]".repeat(MAX_DEPTH));
+        let v64 = decode(&arr64).unwrap();
+        assert_eq!(encode(&v64).unwrap(), arr64);
+
+        let arr65 = format!("{}{}", "[".repeat(MAX_DEPTH + 1), "]".repeat(MAX_DEPTH + 1));
+        assert!(decode(&arr65).is_err());
+        let mut deep_arr = Value::Array(vec![]);
+        for _ in 0..MAX_DEPTH {
+            deep_arr = Value::Array(vec![deep_arr]);
+        }
+        assert!(encode(&deep_arr).is_err());
+
+        let mut obj64_s = String::new();
+        for _ in 0..MAX_DEPTH {
+            obj64_s.push_str("{\"a\":");
+        }
+        obj64_s.push('1');
+        for _ in 0..MAX_DEPTH {
+            obj64_s.push('}');
+        }
+        let ov64 = decode(&obj64_s).unwrap();
+        assert_eq!(encode(&ov64).unwrap(), obj64_s);
+
+        let mut obj64_empty = String::new();
+        for _ in 0..MAX_DEPTH {
+            obj64_empty.push_str("{\"a\":");
+        }
+        obj64_empty.push_str("{}");
+        for _ in 0..MAX_DEPTH {
+            obj64_empty.push('}');
+        }
+        assert!(decode(&obj64_empty).is_err());
+
+        let mut deep_obj = Value::Object(vec![]);
+        for _ in 0..MAX_DEPTH {
+            deep_obj = Value::Object(vec![("a".into(), deep_obj)]);
+        }
+        assert!(encode(&deep_obj).is_err());
+    }
+
+    #[test]
+    fn strings_decode_surrogate_pairs_and_reject_lone_surrogates_and_control_bytes() {
+        // Oracle (MED-4): RFC 8259 surrogate pairs decode to Unicode scalars;
+        // lone surrogates and raw unescaped 0x00..=0x1F bytes are rejected.
+        assert_eq!(
+            decode(r#""\uD83D\uDE03""#).unwrap(),
+            Value::Str("😃".into())
+        );
+        assert!(decode(r#""\uD800""#).is_err());
+        assert!(decode(r#""\uDC00""#).is_err());
+        assert!(decode(r#""\uD83D\u0041""#).is_err());
+        assert!(decode(r#""\uD83Dx""#).is_err());
+        for ctrl in [0x00_u8, 0x08, 0x09, 0x0a, 0x0d, 0x1f] {
+            let s = format!("\"a{}b\"", ctrl as char);
+            assert!(decode(&s).is_err(), "control byte 0x{ctrl:02x} must fail");
+        }
     }
 }

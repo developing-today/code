@@ -56,6 +56,18 @@ pub const TOMBSTONE_DOMAIN: &[u8] = b"developing-today/id-program-tombstone/v1\0
 /// one JSON object per line.
 pub const TOMBSTONES_FILE: &str = "tombstones.jsonl";
 
+/// Maximum distinct `(content_hash, issuer)` entries held in one [`TombstoneSet`].
+pub const MAX_TOMBSTONES: usize = 4_096;
+
+/// Maximum UTF-8 byte length of [`SignedProgramTombstone::tombstone`] before JSON parsing.
+pub const MAX_TOMBSTONE_BYTES: usize = 4_096;
+
+/// Maximum byte length of a serialized [`SignedProgramTombstone`] JSON wrapper file.
+pub const MAX_SIGNED_TOMBSTONE_FILE_BYTES: usize = 8 * 1024;
+
+/// Maximum byte size accepted when loading `operator/tombstones.jsonl` from disk.
+const MAX_TOMBSTONES_FILE_BYTES: u64 = 32 * 1024 * 1024;
+
 /// Why the operator stopped listing a record (G6). The classes are coarse
 /// on purpose: the list is auditable without publishing the details of an
 /// abuse report.
@@ -164,6 +176,49 @@ pub struct AdmissionConfig {
     /// author-signed tombstones are accepted.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub trusted_tombstone_keys: BTreeSet<String>,
+}
+
+impl AdmissionConfig {
+    /// Validate configuration fields, ensuring every entry in
+    /// [`Self::trusted_tombstone_keys`] is a 64-char lowercase hex Ed25519
+    /// verifying key.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AdmissionError::Data`] if any trusted tombstone key is malformed
+    /// or is not a valid Ed25519 verifying key.
+    pub fn validate(&self) -> Result<(), AdmissionError> {
+        validate_trusted_tombstone_keys(&self.trusted_tombstone_keys)
+    }
+}
+
+/// Validate that every entry in `keys` is a 64-char lowercase hex Ed25519
+/// verifying key.
+///
+/// # Errors
+///
+/// Returns [`AdmissionError::Data`] if any key is invalid.
+pub fn validate_trusted_tombstone_keys(keys: &BTreeSet<String>) -> Result<(), AdmissionError> {
+    for key in keys {
+        if !is_lower_hex_of_len(key, 32) {
+            return Err(AdmissionError::Data(format!(
+                "trusted_tombstone_keys entry {key:?} must be 64 lower-case hex characters"
+            )));
+        }
+        let bytes: [u8; 32] = decode_hex(key)
+            .and_then(|v| v.try_into().ok())
+            .ok_or_else(|| {
+                AdmissionError::Data(format!(
+                    "trusted_tombstone_keys entry {key:?} is not valid hex"
+                ))
+            })?;
+        VerifyingKey::from_bytes(&bytes).map_err(|_| {
+            AdmissionError::Data(format!(
+                "trusted_tombstone_keys entry {key:?} is not a valid Ed25519 verifying key"
+            ))
+        })?;
+    }
+    Ok(())
 }
 
 /// What an operator did to a record's listing.
@@ -398,8 +453,11 @@ impl Admission {
         let config = operator_dir.join(ADMISSION_FILE);
         if config.is_file() {
             let bytes = std::fs::read(&config).map_err(|e| storage(&config, &e))?;
-            admission.config = id_core::json_unique::from_slice_without_duplicate_keys(&bytes)
-                .map_err(|e| AdmissionError::Data(format!("{}: {e}", config.display())))?;
+            let parsed: AdmissionConfig =
+                id_core::json_unique::from_slice_without_duplicate_keys(&bytes)
+                    .map_err(|e| AdmissionError::Data(format!("{}: {e}", config.display())))?;
+            parsed.validate()?;
+            admission.config = parsed;
         }
         let approved = operator_dir.join(APPROVED_FILE);
         if approved.is_file() {
@@ -464,6 +522,7 @@ impl Admission {
         config: AdmissionConfig,
         operator_dir: Option<&Path>,
     ) -> Result<(), AdmissionError> {
+        config.validate()?;
         if let Some(dir) = operator_dir {
             write_json(&dir.join(ADMISSION_FILE), &config)?;
         }
@@ -784,6 +843,15 @@ pub enum TombstoneError {
     /// The tombstone note exceeds [`MAX_NOTE_BYTES`].
     #[error("a tombstone note is at most {MAX_NOTE_BYTES} bytes")]
     Note,
+    /// An author-role tombstone's `record` does not match the held bundle's identity.
+    #[error("author tombstone identity mismatch for {content_hash}")]
+    IdentityMismatch {
+        /// The content hash of the conflicting bundle.
+        content_hash: String,
+    },
+    /// The tombstone set has reached [`MAX_TOMBSTONES`] distinct entries.
+    #[error("tombstone set capacity reached ({MAX_TOMBSTONES})")]
+    Capacity,
     /// The bundle matches an active tombstone and cannot be installed or published.
     #[error("bundle {0} is tombstoned")]
     Tombstoned(String),
@@ -802,6 +870,8 @@ impl TombstoneError {
             Self::Unauthorized(_) => "tombstone_unauthorized",
             Self::Equivocation { .. } => "tombstone_equivocation",
             Self::Note => "tombstone_note_too_long",
+            Self::IdentityMismatch { .. } => "tombstone_identity_mismatch",
+            Self::Capacity => "tombstone_capacity",
             Self::Tombstoned(_) => "tombstoned",
             Self::Storage(_) => "tombstone_storage",
         }
@@ -825,12 +895,15 @@ fn check_tombstone_fields(tombstone: &ProgramTombstone) -> Result<(), TombstoneE
     if tombstone.seq < 1 {
         return Err(TombstoneError::Invalid("seq must be >= 1".to_owned()));
     }
-    if tombstone
-        .note
-        .as_ref()
-        .is_some_and(|n| n.len() > MAX_NOTE_BYTES)
-    {
-        return Err(TombstoneError::Note);
+    if let Some(note) = &tombstone.note {
+        if note.len() > MAX_NOTE_BYTES {
+            return Err(TombstoneError::Note);
+        }
+        if note.chars().any(char::is_control) {
+            return Err(TombstoneError::Invalid(
+                "tombstone note must not contain control characters".to_owned(),
+            ));
+        }
     }
     check_identity(&tombstone.record).map_err(|e| TombstoneError::Invalid(e.to_string()))?;
     if !is_lower_hex_of_len(&tombstone.issuer, 32) {
@@ -881,6 +954,11 @@ impl SignedProgramTombstone {
     /// Malformed JSON, duplicate keys, bad fields, invalid signature, or an
     /// author-role tombstone signed by someone other than `record.author`.
     pub fn verify(&self) -> Result<ProgramTombstone, TombstoneError> {
+        if self.tombstone.len() > MAX_TOMBSTONE_BYTES {
+            return Err(TombstoneError::Invalid(format!(
+                "tombstone payload exceeds {MAX_TOMBSTONE_BYTES} bytes"
+            )));
+        }
         let parsed: ProgramTombstone =
             id_core::json_unique::from_slice_without_duplicate_keys(self.tombstone.as_bytes())
                 .map_err(|e| TombstoneError::Invalid(e.to_string()))?;
@@ -925,99 +1003,198 @@ impl SignedProgramTombstone {
     }
 }
 
-/// Convergent, monotonic set of verified signed program tombstones keyed by
-/// `(content_hash, issuer)`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct StoredTombstone {
+    signed: SignedProgramTombstone,
+    role: TombstoneRole,
+    record: ProgramIdentity,
+    seq: u64,
+}
+
+/// Convergent, bounded, monotonic set of verified signed program tombstones
+/// keyed by `(content_hash, issuer)` with an `O(log T)` secondary index by
+/// `content_hash`.
 ///
 /// Joining two valid non-equivocating sets is commutative, associative, and
 /// idempotent (max `seq` wins per `(content_hash, issuer)`).
+///
+/// Authorization semantics on lookup:
+/// - [`TombstoneRole::Operator`] tombstones (only accepted from
+///   `trusted_tombstone_keys`) apply to any bundle sharing `content_hash`.
+/// - [`TombstoneRole::Author`] tombstones apply only to a bundle whose full
+///   [`ProgramIdentity`] (`author`, `name`, `version`, `content_hash`) matches
+///   `tombstone.record`, preventing cross-author hijack over shared payload
+///   hashes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TombstoneSet {
-    entries: BTreeMap<(String, String), SignedProgramTombstone>,
+    entries: BTreeMap<(String, String), StoredTombstone>,
+    by_hash: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl TombstoneSet {
-    /// Verify and apply one signed tombstone.
+    /// Verify and apply one signed tombstone under [`MAX_TOMBSTONES`].
     ///
     /// Returns `Ok(true)` if the tombstone was newly inserted or superseded an
     /// older `seq`, `Ok(false)` on idempotent duplicate or stale lower `seq`,
-    /// and `Err(TombstoneError::Equivocation)` if a different tombstone shares
-    /// the same `(content_hash, issuer, seq)`.
+    /// `Err(TombstoneError::Equivocation)` if a different tombstone shares the
+    /// same `(content_hash, issuer, seq)`, or `Err(TombstoneError::Capacity)`
+    /// when inserting a new distinct key past [`MAX_TOMBSTONES`].
+    ///
+    /// # Errors
+    ///
+    /// Fails if verification, operator authorization, equivocation checks, or
+    /// capacity checks fail.
     pub fn apply(
         &mut self,
         signed: SignedProgramTombstone,
         trusted_operators: &BTreeSet<String>,
     ) -> Result<bool, TombstoneError> {
+        self.apply_with_cap(signed, trusted_operators, MAX_TOMBSTONES)
+    }
+
+    fn apply_with_cap(
+        &mut self,
+        signed: SignedProgramTombstone,
+        trusted_operators: &BTreeSet<String>,
+        max_entries: usize,
+    ) -> Result<bool, TombstoneError> {
         let parsed = signed.verify_authorized(trusted_operators)?;
-        let key = (parsed.record.content_hash.clone(), parsed.issuer.clone());
+        let hash = parsed.record.content_hash.clone();
+        let issuer = parsed.issuer.clone();
+        let key = (hash.clone(), issuer.clone());
         if let Some(existing) = self.entries.get(&key) {
-            let existing_parsed = existing.verify_authorized(trusted_operators)?;
+            let existing_parsed = existing.signed.verify_authorized(trusted_operators)?;
             if parsed.seq < existing_parsed.seq {
                 return Ok(false);
             }
             if parsed.seq == existing_parsed.seq {
-                if *existing == signed {
+                if existing.signed == signed {
                     return Ok(false);
                 }
                 return Err(TombstoneError::Equivocation {
-                    content_hash: parsed.record.content_hash,
-                    issuer: parsed.issuer,
+                    content_hash: hash,
+                    issuer,
                     seq: parsed.seq,
                 });
             }
+        } else if self.entries.len() >= max_entries {
+            return Err(TombstoneError::Capacity);
         }
-        self.entries.insert(key, signed);
+        let stored = StoredTombstone {
+            signed,
+            role: parsed.role,
+            record: parsed.record,
+            seq: parsed.seq,
+        };
+        self.entries.insert(key, stored);
+        self.by_hash.entry(hash).or_default().insert(issuer);
         Ok(true)
     }
 
-    /// Merge all tombstones from `other` into `self`, verifying each against
-    /// `trusted_operators`. Returns the number of entries inserted or updated.
+    /// Atomically merge all tombstones from `other` into `self`, verifying each
+    /// against `trusted_operators`. Returns the number of entries inserted or
+    /// updated. If any entry fails, `self` is left completely unchanged.
+    ///
+    /// # Errors
+    ///
+    /// Fails if any entry in `other` fails verification, authorization,
+    /// equivocation checks, or [`MAX_TOMBSTONES`] capacity checks.
     pub fn merge(
         &mut self,
         other: &Self,
         trusted_operators: &BTreeSet<String>,
     ) -> Result<usize, TombstoneError> {
+        let mut next = self.clone();
         let mut changed = 0_usize;
-        for signed in other.entries.values() {
-            if self.apply(signed.clone(), trusted_operators)? {
+        for stored in other.entries.values() {
+            if next.apply(stored.signed.clone(), trusted_operators)? {
                 changed += 1;
             }
+        }
+        if changed > 0 {
+            *self = next;
         }
         Ok(changed)
     }
 
-    /// Whether any authoritative tombstone covers `content_hash`.
+    /// Whether a trusted [`TombstoneRole::Operator`] tombstone or an exact
+    /// [`ProgramIdentity`]-matching [`TombstoneRole::Author`] tombstone covers
+    /// `id`.
     #[must_use]
-    pub fn is_tombstoned(&self, content_hash: &str) -> bool {
-        self.tombstone_for(content_hash).is_some()
+    pub fn is_identity_tombstoned(&self, id: &ProgramIdentity) -> bool {
+        self.tombstone_for_identity(id).is_some()
     }
 
-    /// The deterministic tombstone covering `content_hash`, if any.
+    /// The deterministic tombstone covering `id`, if any.
+    ///
+    /// Prefers a trusted [`TombstoneRole::Operator`] tombstone matching
+    /// `id.content_hash`, otherwise returns an [`TombstoneRole::Author`]
+    /// tombstone only if its full [`ProgramIdentity`] equals `id`.
     #[must_use]
-    pub fn tombstone_for(&self, content_hash: &str) -> Option<&SignedProgramTombstone> {
-        self.entries
-            .iter()
-            .find(|((hash, _), _)| hash == content_hash)
-            .map(|(_, signed)| signed)
+    pub fn tombstone_for_identity(&self, id: &ProgramIdentity) -> Option<&SignedProgramTombstone> {
+        let issuers = self.by_hash.get(&id.content_hash)?;
+        let mut author_match = None;
+        for issuer in issuers {
+            if let Some(stored) = self.entries.get(&(id.content_hash.clone(), issuer.clone())) {
+                if stored.role == TombstoneRole::Operator {
+                    return Some(&stored.signed);
+                }
+                if author_match.is_none() && stored.record == *id {
+                    author_match = Some(&stored.signed);
+                }
+            }
+        }
+        author_match
     }
 
-    /// Refuse installing or accepting a bundle whose `content_hash` is tombstoned.
+    /// The deterministic trusted [`TombstoneRole::Operator`] tombstone covering
+    /// `content_hash`, if any. Never returns an [`TombstoneRole::Author`]
+    /// tombstone because author tombstones require a full [`ProgramIdentity`].
+    #[must_use]
+    pub fn operator_tombstone_for(&self, content_hash: &str) -> Option<&SignedProgramTombstone> {
+        let issuers = self.by_hash.get(content_hash)?;
+        for issuer in issuers {
+            if let Some(stored) = self.entries.get(&(content_hash.to_owned(), issuer.clone()))
+                && stored.role == TombstoneRole::Operator
+            {
+                return Some(&stored.signed);
+            }
+        }
+        None
+    }
+
+    /// Refuse installing or accepting a bundle covered by a trusted operator
+    /// tombstone for its `content_hash` or an author tombstone matching its
+    /// full [`ProgramIdentity`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TombstoneError::Tombstoned`] if the bundle is covered by an
+    /// active tombstone.
     pub fn check_install_allowed(&self, bundle: &ProgramBundle) -> Result<(), TombstoneError> {
-        let hash = &bundle.manifest().content_hash;
-        if self.is_tombstoned(hash) {
-            return Err(TombstoneError::Tombstoned(hash.clone()));
+        let identity = bundle.identity();
+        if self.is_identity_tombstoned(&identity) {
+            return Err(TombstoneError::Tombstoned(identity.content_hash));
         }
         Ok(())
     }
 
     /// All tombstones in deterministic `(content_hash, issuer)` order.
     pub fn iter(&self) -> impl Iterator<Item = &SignedProgramTombstone> {
-        self.entries.values()
+        self.entries.values().map(|stored| &stored.signed)
     }
 
-    /// Snapshot all tombstones as a `Vec`.
+    /// Snapshot all tombstones as a `Vec` in deterministic `(content_hash, issuer)` order.
     #[must_use]
     pub fn entries_vec(&self) -> Vec<SignedProgramTombstone> {
-        self.entries.values().cloned().collect()
+        self.iter().cloned().collect()
+    }
+
+    /// Snapshot a bounded slice of tombstones starting at `offset` with at most
+    /// `limit` items, in deterministic `(content_hash, issuer)` order.
+    #[must_use]
+    pub fn page(&self, offset: usize, limit: usize) -> Vec<SignedProgramTombstone> {
+        self.iter().skip(offset).take(limit).cloned().collect()
     }
 
     /// Number of distinct `(content_hash, issuer)` tombstones stored.
@@ -1033,41 +1210,112 @@ impl TombstoneSet {
     }
 
     /// Load and fail-closed re-verify `operator/tombstones.jsonl`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TombstoneError`] if the file exceeds bounds, cannot be read,
+    /// contains invalid/duplicate-key JSON, or fails verification/authorization/
+    /// equivocation/capacity checks.
     pub fn load(
         operator_dir: &Path,
         trusted_operators: &BTreeSet<String>,
     ) -> Result<Self, TombstoneError> {
+        Self::load_with_line_count(operator_dir, trusted_operators).map(|(set, _)| set)
+    }
+
+    /// Internal loader returning `(set, non_empty_line_count)` so [`crate::program_gallery::Gallery`]
+    /// knows when to compact `operator/tombstones.jsonl`.
+    pub(crate) fn load_with_line_count(
+        operator_dir: &Path,
+        trusted_operators: &BTreeSet<String>,
+    ) -> Result<(Self, usize), TombstoneError> {
         let path = operator_dir.join(TOMBSTONES_FILE);
-        let text = match std::fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
+        let file = match std::fs::File::open(&path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((Self::default(), 0)),
             Err(e) => {
                 return Err(TombstoneError::Storage(format!("{}: {e}", path.display())));
             }
         };
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(
+            &mut std::io::Read::take(file, MAX_TOMBSTONES_FILE_BYTES + 1),
+            &mut bytes,
+        )
+        .map_err(|e| TombstoneError::Storage(format!("{}: {e}", path.display())))?;
+        if bytes.len() as u64 > MAX_TOMBSTONES_FILE_BYTES {
+            return Err(TombstoneError::Storage(format!(
+                "{} exceeds {MAX_TOMBSTONES_FILE_BYTES} bytes",
+                path.display()
+            )));
+        }
+        let text = String::from_utf8(bytes)
+            .map_err(|e| TombstoneError::Invalid(format!("{}: {e}", path.display())))?;
         let mut set = Self::default();
+        let mut non_empty_lines = 0_usize;
         for (idx, line) in text.lines().enumerate() {
             if line.trim().is_empty() {
                 continue;
             }
+            non_empty_lines += 1;
             let signed: SignedProgramTombstone =
                 id_core::json_unique::from_slice_without_duplicate_keys(line.as_bytes()).map_err(
                     |e| TombstoneError::Invalid(format!("{}:{}: {e}", path.display(), idx + 1)),
                 )?;
             set.apply(signed, trusted_operators)?;
         }
-        Ok(set)
+        Ok((set, non_empty_lines))
+    }
+
+    /// Append a single verified tombstone line durably to `operator/tombstones.jsonl`
+    /// (`sync_all` on file, plus parent directory `sync_all` on creation).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TombstoneError::Storage`] on I/O or serialization failure.
+    pub(crate) fn append_one(
+        operator_dir: &Path,
+        signed: &SignedProgramTombstone,
+    ) -> Result<(), TombstoneError> {
+        let path = operator_dir.join(TOMBSTONES_FILE);
+        std::fs::create_dir_all(operator_dir)
+            .map_err(|e| TombstoneError::Storage(format!("{}: {e}", operator_dir.display())))?;
+        let mut line =
+            serde_json::to_vec(signed).map_err(|e| TombstoneError::Storage(e.to_string()))?;
+        line.push(b'\n');
+        let created = !path.exists();
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .map_err(|e| TombstoneError::Storage(format!("{}: {e}", path.display())))?;
+        std::io::Write::write_all(&mut file, &line)
+            .map_err(|e| TombstoneError::Storage(format!("{}: {e}", path.display())))?;
+        file.sync_all()
+            .map_err(|e| TombstoneError::Storage(format!("{}: {e}", path.display())))?;
+        if created {
+            std::fs::File::open(operator_dir)
+                .and_then(|dir| dir.sync_all())
+                .map_err(|e| {
+                    TombstoneError::Storage(format!("{}: {e}", operator_dir.display()))
+                })?;
+        }
+        Ok(())
     }
 
     /// Atomically persist the compacted tombstone set to `operator/tombstones.jsonl`
     /// with file `sync_all`, rename, and parent directory `sync_all`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TombstoneError::Storage`] on I/O or serialization failure.
     pub fn save(&self, operator_dir: &Path) -> Result<(), TombstoneError> {
         let path = operator_dir.join(TOMBSTONES_FILE);
         std::fs::create_dir_all(operator_dir)
             .map_err(|e| TombstoneError::Storage(format!("{}: {e}", operator_dir.display())))?;
         let mut buf = Vec::new();
-        for signed in self.entries.values() {
-            let line = serde_json::to_vec(signed)
+        for stored in self.entries.values() {
+            let line = serde_json::to_vec(&stored.signed)
                 .map_err(|e| TombstoneError::Storage(e.to_string()))?;
             buf.extend_from_slice(&line);
             buf.push(b'\n');
@@ -1321,5 +1569,139 @@ mod tests {
             matches!(&error, AdmissionError::Storage(message) if message.contains("not durable")),
             "creation sync failure must propagate, got {error:?}"
         );
+    }
+
+    fn make_signed_tombstone(
+        signer: &SigningKey,
+        role: TombstoneRole,
+        record: ProgramIdentity,
+        seq: u64,
+        note: Option<String>,
+    ) -> SignedProgramTombstone {
+        let issuer = encode_hex(signer.verifying_key().as_bytes());
+        SignedProgramTombstone::sign(
+            &ProgramTombstone {
+                record,
+                role,
+                issuer,
+                seq,
+                issued_at: 1_800_000_000 + seq,
+                reason: ReasonClass::Policy,
+                note,
+            },
+            signer,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn trusted_tombstone_keys_rejects_malformed_and_uppercase_hex() {
+        // Oracle: only valid 64-char lowercase hex Ed25519 verifying keys pass.
+        let op = SigningKey::from_bytes(&[9; 32]);
+        let good = encode_hex(op.verifying_key().as_bytes());
+        assert!(validate_trusted_tombstone_keys(&BTreeSet::from([good.clone()])).is_ok());
+
+        for bad in [
+            String::new(),
+            good.to_uppercase(),
+            format!(" {good}"),
+            "abcd".to_owned(),
+            "zz".repeat(32),
+        ] {
+            let cfg = AdmissionConfig {
+                trusted_tombstone_keys: BTreeSet::from([bad.clone()]),
+                ..AdmissionConfig::default()
+            };
+            assert!(cfg.validate().is_err(), "expected {bad:?} to be rejected");
+        }
+        let mut admission = Admission::default();
+        let bad_cfg = AdmissionConfig {
+            trusted_tombstone_keys: BTreeSet::from([good.to_uppercase()]),
+            ..AdmissionConfig::default()
+        };
+        assert!(admission.set_config(bad_cfg, None).is_err());
+
+        // Persisted bad admission.json must fail closed on load.
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join(ADMISSION_FILE),
+            format!(r#"{{"posture":"open","trusted_tombstone_keys":["{}"]}}"#, good.to_uppercase()),
+        )
+        .unwrap();
+        assert!(Admission::load(root.path()).is_err());
+    }
+
+    #[test]
+    fn tombstone_cap_allows_seq_bump_but_rejects_new_keys_and_merge_is_atomic() {
+        // Oracle: cap limits distinct (content_hash, issuer) entries while
+        // still allowing monotonic seq bumps on existing entries; merge()
+        // leaves self untouched when any later entry fails; MAX_TOMBSTONES == 4096.
+        assert_eq!(MAX_TOMBSTONES, 4_096);
+        let author = SigningKey::from_bytes(&[1; 32]);
+        let trusted = BTreeSet::new();
+        let mut set = TombstoneSet::default();
+
+        let t1 = make_signed_tombstone(&author, TombstoneRole::Author, identity('a'), 1, None);
+        let t1_v2 = make_signed_tombstone(&author, TombstoneRole::Author, identity('a'), 2, Some("updated".into()));
+        let t2 = make_signed_tombstone(&author, TombstoneRole::Author, identity('b'), 1, None);
+        let t3 = make_signed_tombstone(&author, TombstoneRole::Author, identity('c'), 1, None);
+
+        assert!(set.apply_with_cap(t1, &trusted, 2).unwrap());
+        assert!(set.apply_with_cap(t2, &trusted, 2).unwrap());
+        assert_eq!(set.apply_with_cap(t3.clone(), &trusted, 2), Err(TombstoneError::Capacity));
+        assert!(set.apply_with_cap(t1_v2, &trusted, 2).unwrap(), "seq bump on existing key allowed at cap");
+        assert_eq!(set.len(), 2);
+        assert_eq!(set.page(1, 1), vec![set.entries_vec()[1].clone()]);
+
+        // Atomic merge: `other` has valid `c` (sorts after `a`, before `d`) and equivocating `a@seq=2`.
+        let equiv_a = make_signed_tombstone(
+            &author,
+            TombstoneRole::Author,
+            identity('a'),
+            2,
+            Some("conflicting".into()),
+        );
+        let mut other = TombstoneSet::default();
+        other.apply(t3, &trusted).unwrap();
+        other.apply(equiv_a, &trusted).unwrap();
+        let before = set.clone();
+        assert!(matches!(
+            set.merge(&other, &trusted),
+            Err(TombstoneError::Equivocation { .. })
+        ));
+        assert_eq!(set, before, "failed merge must not partially mutate self");
+    }
+
+    #[test]
+    fn oversized_tombstone_and_note_control_chars_are_rejected() {
+        // Oracle: verify() rejects payloads > MAX_TOMBSTONE_BYTES before parse
+        // and check_tombstone_fields rejects control characters in note.
+        let author = SigningKey::from_bytes(&[1; 32]);
+        let mut valid = make_signed_tombstone(&author, TombstoneRole::Author, identity('a'), 1, Some("ok".into()));
+        assert!(valid.verify().is_ok());
+
+        let padded = format!("{}{}", valid.tombstone, " ".repeat(MAX_TOMBSTONE_BYTES));
+        valid.tombstone = padded;
+        assert!(matches!(valid.verify(), Err(TombstoneError::Invalid(_))));
+
+        for bad_note in ["line\nbreak", "cr\rhere", "nul\0byte", "\x1b[31mansi"] {
+            let err = SignedProgramTombstone::sign(
+                &ProgramTombstone {
+                    record: identity('a'),
+                    role: TombstoneRole::Author,
+                    issuer: encode_hex(author.verifying_key().as_bytes()),
+                    seq: 1,
+                    issued_at: 1_800_000_001,
+                    reason: ReasonClass::Policy,
+                    note: Some(bad_note.to_owned()),
+                },
+                &author,
+            )
+            .unwrap_err();
+            assert!(
+                matches!(err, TombstoneError::Invalid(_)),
+                "expected control char note {bad_note:?} rejected, got {err:?}"
+            );
+        }
     }
 }

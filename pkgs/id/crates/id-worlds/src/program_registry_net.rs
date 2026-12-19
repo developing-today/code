@@ -35,7 +35,8 @@ use crate::frames::{read_frame, write_frame};
 use crate::program_bundle::{BundleRecord, MAX_MANIFEST_BYTES, ProgramBundle};
 use crate::program_gallery::Gallery;
 use crate::program_gallery_admission::{
-    SignedProgramTombstone, TombstoneSet, TransparencyEntry,
+    MAX_TOMBSTONES, SignedProgramTombstone, TombstoneError, TombstoneRole, TombstoneSet,
+    TransparencyEntry,
 };
 use crate::program_registry::ListQuery;
 
@@ -49,6 +50,9 @@ pub const MAX_BUNDLE_FILE_BYTES: usize =
 
 /// Most records a client accepts from one list.
 pub const MAX_LIST_RECORDS: usize = 100_000;
+
+/// Most signed tombstones returned in one [`RegistryRequest::Tombstones`] page.
+pub const MAX_TOMBSTONES_PAGE: usize = 128;
 
 /// A gallery shared between the serving protocols and whatever administers
 /// it.
@@ -94,8 +98,15 @@ pub enum RegistryRequest {
         /// [`crate::program_registry::sign_unpublish`]).
         signature: String,
     },
-    /// Fetch all verified signed tombstones held by this registry.
-    Tombstones,
+    /// Fetch a bounded page of verified signed tombstones held by this registry.
+    Tombstones {
+        /// Number of entries (in deterministic `(content_hash, issuer)` order) to skip.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        offset: Option<u64>,
+        /// Maximum entries to return (server-clamped to [`MAX_TOMBSTONES_PAGE`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<usize>,
+    },
     /// Submit a signed tombstone to be verified and persisted.
     ApplyTombstone {
         /// The signed program tombstone.
@@ -135,10 +146,13 @@ pub enum RegistryResponse {
         /// The removal or refusal, as it stands on the transparency list.
         unlisted_by: TransparencyEntry,
     },
-    /// `count` signed tombstone frames follow.
+    /// `count` signed tombstone frames follow (one bounded page).
     Tombstones {
         /// How many tombstone frames follow.
         count: u64,
+        /// Total tombstones held by the server (for pagination).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        total: Option<u64>,
     },
     /// A signed tombstone was verified and applied (or was already present).
     TombstoneApplied {
@@ -192,7 +206,9 @@ pub struct RegistryProtocol {
 }
 
 impl RegistryProtocol {
-    /// Serve `gallery` read-only: list, fetch and author-signed unpublish.
+    /// Serve `gallery` read-only: list, fetch, author-signed unpublish,
+    /// paginated tombstone reads, and tombstones authorized by trusted operator
+    /// keys or matching held bundle identities.
     #[must_use]
     pub const fn new(gallery: SharedGallery) -> Self {
         Self {
@@ -239,7 +255,8 @@ impl RegistryProtocol {
             .context("timed out waiting for a registry request")??
             .context("registry stream closed before a request")?;
         let request: RegistryRequest =
-            serde_json::from_slice(&request).context("decode registry request")?;
+            id_core::json_unique::from_slice_without_duplicate_keys(&request)
+                .context("decode registry request")?;
         match request {
             RegistryRequest::List { author, name } => {
                 let _ = recv.stop(0_u32.into());
@@ -260,7 +277,7 @@ impl RegistryProtocol {
                 let (tombstoned, bytes, unlisted_by) = {
                     let gallery = self.read()?;
                     (
-                        gallery.is_tombstoned(&content_hash),
+                        gallery.tombstone_for_hash(&content_hash).is_some(),
                         gallery.fetch(&content_hash),
                         gallery.unlisted_by(&content_hash).cloned(),
                     )
@@ -313,10 +330,9 @@ impl RegistryProtocol {
                     let mut gallery = self.write()?;
                     match gallery.publish(&bytes) {
                         Ok(record) => {
-                            let listed = record.verify().is_ok_and(|manifest| {
-                                !gallery.is_tombstoned(&manifest.content_hash)
-                                    && gallery.admission().lists(&manifest.content_hash)
-                            });
+                            let listed = record
+                                .verify()
+                                .is_ok_and(|manifest| gallery.lists(&manifest.content_hash));
                             RegistryResponse::Published { record, listed }
                         }
                         Err(error) => refused(error.code(), &error.to_string()),
@@ -336,13 +352,20 @@ impl RegistryProtocol {
                 };
                 respond(&mut send, &response).await?;
             }
-            RegistryRequest::Tombstones => {
+            RegistryRequest::Tombstones { offset, limit } => {
                 let _ = recv.stop(0_u32.into());
-                let entries = self.read()?.tombstones().entries_vec();
+                let offset = usize::try_from(offset.unwrap_or(0)).unwrap_or(usize::MAX);
+                let limit = limit.unwrap_or(MAX_TOMBSTONES_PAGE).min(MAX_TOMBSTONES_PAGE);
+                let (total, entries) = {
+                    let gallery = self.read()?;
+                    let set = gallery.tombstones();
+                    (set.len(), set.page(offset, limit))
+                };
                 respond(
                     &mut send,
                     &RegistryResponse::Tombstones {
                         count: entries.len() as u64,
+                        total: Some(total as u64),
                     },
                 )
                 .await?;
@@ -352,7 +375,30 @@ impl RegistryProtocol {
             }
             RegistryRequest::ApplyTombstone { tombstone } => {
                 let _ = recv.stop(0_u32.into());
-                let outcome = self.write()?.apply_tombstone(tombstone.clone());
+                let outcome = {
+                    let mut gallery = self.write()?;
+                    (|| {
+                        let parsed =
+                            tombstone.verify_authorized(gallery.trusted_tombstone_keys())?;
+                        if !self.accept_publish && parsed.role == TombstoneRole::Author {
+                            match gallery.registry().get(&parsed.record.content_hash) {
+                                Some((_, held_id)) if held_id == parsed.record => {}
+                                Some(_) => {
+                                    return Err(TombstoneError::IdentityMismatch {
+                                        content_hash: parsed.record.content_hash,
+                                    });
+                                }
+                                None => {
+                                    return Err(TombstoneError::Unauthorized(
+                                        "read-only registry only accepts author tombstones for held bundles"
+                                            .to_owned(),
+                                    ));
+                                }
+                            }
+                        }
+                        gallery.apply_tombstone(tombstone.clone())
+                    })()
+                };
                 let response = match outcome {
                     Ok(updated) => RegistryResponse::TombstoneApplied { tombstone, updated },
                     Err(error) => refused(error.code(), &error.to_string()),
@@ -420,8 +466,9 @@ async fn request(
         .await
         .context("timed out waiting for the registry")??
         .context("the registry closed the stream without answering")?;
-    let response: RegistryResponse = serde_json::from_slice(&header)
-        .map_err(|e| RegistryNetError::Invalid(format!("response header: {e}")))?;
+    let response: RegistryResponse =
+        id_core::json_unique::from_slice_without_duplicate_keys(&header)
+            .map_err(|e| RegistryNetError::Invalid(format!("response header: {e}")))?;
     match response {
         RegistryResponse::Error { code, message } => {
             Err(RegistryNetError::Refused { code, message })
@@ -471,7 +518,7 @@ pub async fn list(
             .await
             .context("timed out reading a record")??
             .ok_or_else(|| RegistryNetError::Invalid("the list ended early".to_owned()))?;
-        let record: BundleRecord = serde_json::from_slice(&frame)
+        let record: BundleRecord = id_core::json_unique::from_slice_without_duplicate_keys(&frame)
             .map_err(|e| RegistryNetError::Invalid(format!("record: {e}")))?;
         let manifest = record
             .verify()
@@ -595,22 +642,39 @@ pub async fn unpublish(
     }
 }
 
-/// Fetch all signed tombstones advertised by the registry at `addr`, verifying
-/// each signature and structure locally.
-pub async fn tombstones(
+/// Fetch one bounded page of verified signed tombstones advertised by the
+/// registry at `addr`. Returns `(entries, total)`.
+///
+/// # Errors
+///
+/// The registry refuses or cannot be reached, exceeds [`MAX_TOMBSTONES_PAGE`],
+/// or sends a tombstone that fails duplicate-key-rejecting parsing or signature
+/// verification.
+pub async fn tombstones_page(
     endpoint: &iroh::Endpoint,
     addr: EndpointAddr,
-) -> Result<Vec<SignedProgramTombstone>, RegistryNetError> {
-    let (response, mut recv) =
-        request(endpoint, addr, &RegistryRequest::Tombstones, None).await?;
-    let RegistryResponse::Tombstones { count } = response else {
+    offset: u64,
+    limit: usize,
+) -> Result<(Vec<SignedProgramTombstone>, Option<u64>), RegistryNetError> {
+    let limit = limit.min(MAX_TOMBSTONES_PAGE);
+    let (response, mut recv) = request(
+        endpoint,
+        addr,
+        &RegistryRequest::Tombstones {
+            offset: Some(offset),
+            limit: Some(limit),
+        },
+        None,
+    )
+    .await?;
+    let RegistryResponse::Tombstones { count, total } = response else {
         return Err(unexpected(&response));
     };
     let count = usize::try_from(count)
         .ok()
-        .filter(|&count| count <= MAX_LIST_RECORDS)
-        .ok_or_else(|| RegistryNetError::Invalid(format!("{count} tombstones is too many")))?;
-    let mut out = Vec::with_capacity(count.min(1024));
+        .filter(|&count| count <= MAX_TOMBSTONES_PAGE)
+        .ok_or_else(|| RegistryNetError::Invalid(format!("{count} tombstones exceeds page limit")))?;
+    let mut out = Vec::with_capacity(count);
     for _ in 0..count {
         let frame = tokio::time::timeout(FRAME_TIMEOUT, read_frame(&mut recv))
             .await
@@ -624,7 +688,43 @@ pub async fn tombstones(
             .map_err(|e| RegistryNetError::Invalid(e.to_string()))?;
         out.push(signed);
     }
-    Ok(out)
+    Ok((out, total))
+}
+
+/// Fetch all signed tombstones advertised by the registry at `addr` (paging
+/// within [`MAX_TOMBSTONES_PAGE`] up to [`MAX_TOMBSTONES`]), verifying each
+/// signature and structure locally.
+///
+/// # Errors
+///
+/// Any page request fails, exceeds [`MAX_TOMBSTONES`], or returns an invalid
+/// tombstone.
+pub async fn tombstones(
+    endpoint: &iroh::Endpoint,
+    addr: EndpointAddr,
+) -> Result<Vec<SignedProgramTombstone>, RegistryNetError> {
+    let mut all = Vec::new();
+    let mut offset = 0_u64;
+    loop {
+        let (page, total) =
+            tombstones_page(endpoint, addr.clone(), offset, MAX_TOMBSTONES_PAGE).await?;
+        if page.is_empty() {
+            break;
+        }
+        offset = offset.saturating_add(page.len() as u64);
+        all.extend(page);
+        if all.len() > MAX_TOMBSTONES {
+            return Err(RegistryNetError::Invalid(format!(
+                "registry returned more than {MAX_TOMBSTONES} tombstones"
+            )));
+        }
+        if let Some(total) = total
+            && offset >= total
+        {
+            break;
+        }
+    }
+    Ok(all)
 }
 
 /// Submit a signed tombstone to the registry at `addr`. Returns whether the
@@ -649,15 +749,20 @@ pub async fn apply_tombstone(
     }
 }
 
-/// Fetch and verify a bundle, refusing it locally if `tombstones` marks its
-/// content hash delisted (checked both before fetching and after decoding).
+/// Fetch and verify a bundle, refusing it locally if `tombstones` marks it
+/// delisted (checks trusted operator tombstones before fetching, then full
+/// [`ProgramIdentity`] against operator and author tombstones after decoding).
+///
+/// # Errors
+///
+/// The registry refuses or cannot be reached, or `tombstones` blocks the bundle.
 pub async fn fetch_checked(
     endpoint: &iroh::Endpoint,
     addr: EndpointAddr,
     content_hash: &str,
     tombstones: &TombstoneSet,
 ) -> Result<ProgramBundle, RegistryNetError> {
-    if tombstones.is_tombstoned(content_hash) {
+    if tombstones.operator_tombstone_for(content_hash).is_some() {
         return Err(RegistryNetError::Refused {
             code: "tombstoned".to_owned(),
             message: format!("bundle {content_hash} is tombstoned"),

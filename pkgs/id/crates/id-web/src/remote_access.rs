@@ -14,6 +14,17 @@
 //! - Defines the dedicated [`REMOTE_PROOF_HEADER`] (`x-id-remote-proof`)
 //!   header and wire encoder/decoder so remote proofs never collide with
 //!   `WebSecurity::token` (`Authorization: Bearer`).
+//!
+//! ## Security model (`v1` coarse-scope bearer proofs)
+//!
+//! `id/remote-access/v1` proofs are coarse-scope bearer credentials: their
+//! signed [`RemoteProof::canonical_message`] does **not** bind the HTTP
+//! method, URI path/query, request body digest, or `Host` header. Because
+//! `id serve` speaks plain HTTP without native TLS, any non-loopback
+//! production deployment **must** terminate TLS/mTLS in front of the server;
+//! otherwise an on-path attacker could intercept a `Runs`-scoped proof sent
+//! for `GET /v1/apps/*/manifest` and race it onto `POST /v1/runs`. Per-request
+//! HTTP binding (`v2` proof format) is tracked on `#21543`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
@@ -43,6 +54,11 @@ pub const DEFAULT_REPLAY_CAPACITY: usize = 4096;
 /// How far ahead of the gate's clock a proof's issue time may be
 /// before it counts as not yet valid.
 pub const MAX_CLOCK_SKEW_SECS: u64 = 60;
+
+/// Hard upper bound on accepted proof TTL (`expires_at - issued_at`, in
+/// seconds) regardless of policy configuration, ensuring replay-cache entries
+/// always expire in bounded time.
+pub const MAX_ALLOWED_PROOF_TTL_SECS: u64 = 3_600;
 
 /// One route family a remote credential can be scoped to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -101,6 +117,8 @@ pub struct RemoteAccessPolicy {
     /// Trusted keys by the id a proof names.
     pub keys: BTreeMap<String, PolicyKey>,
     /// Longest accepted proof window (`expires_at - issued_at`, in seconds).
+    /// Values above [`MAX_ALLOWED_PROOF_TTL_SECS`] are clamped down to it; `0`
+    /// rejects every remote proof.
     pub max_proof_ttl_secs: u64,
 }
 
@@ -231,11 +249,13 @@ impl RemoteProof {
 
 /// Bounded, thread-safe TTL cache of recently accepted `(key_id, nonce)` pairs.
 ///
-/// Fails closed both on replay and when capacity remains full after pruning
-/// expired entries.
+/// Enforces both a global capacity and a per-`key_id` quota so one valid
+/// low-privilege key cannot starve other keys. Fails closed both on replay and
+/// when capacity remains full after pruning expired entries.
 #[derive(Debug)]
 pub struct ReplayCache {
     max_entries: usize,
+    max_entries_per_key: usize,
     seen: Mutex<BTreeMap<(String, [u8; 16]), u64>>,
 }
 
@@ -246,18 +266,48 @@ impl Default for ReplayCache {
 }
 
 impl ReplayCache {
-    /// Create a replay cache holding at most `max_entries` live nonces.
+    /// Default per-`key_id` quota for a replay cache of `max_entries`.
+    ///
+    /// Keeps `max_entries <= 1` fail-closed at `max_entries`, and otherwise
+    /// caps any single key at `max_entries / 4` (clamped to `1..=256`).
+    #[must_use]
+    pub const fn default_per_key_quota(max_entries: usize) -> usize {
+        if max_entries <= 1 {
+            max_entries
+        } else {
+            let q = max_entries / 4;
+            let floor = if q == 0 { 1 } else { q };
+            if floor > 256 { 256 } else { floor }
+        }
+    }
+
+    /// Create a replay cache holding at most `max_entries` live nonces, with
+    /// per-key quota [`Self::default_per_key_quota`].
     #[must_use]
     pub const fn new(max_entries: usize) -> Self {
+        Self::with_per_key_limit(max_entries, Self::default_per_key_quota(max_entries))
+    }
+
+    /// Create a replay cache with an explicit per-`key_id` quota (clamped to
+    /// `max_entries`).
+    #[must_use]
+    pub const fn with_per_key_limit(max_entries: usize, max_entries_per_key: usize) -> Self {
+        let clamped = if max_entries_per_key > max_entries {
+            max_entries
+        } else {
+            max_entries_per_key
+        };
         Self {
             max_entries,
+            max_entries_per_key: clamped,
             seen: Mutex::new(BTreeMap::new()),
         }
     }
 
-    /// Prune expired entries, reject already-seen `(key_id, nonce)` pairs, and
-    /// record fresh ones until `expires_at`. Fails closed if the mutex is
-    /// poisoned or the cache stays full after pruning.
+    /// Prune expired entries, reject already-seen `(key_id, nonce)` pairs,
+    /// enforce per-key and global capacity quotas, and record fresh entries
+    /// until `expires_at`. Fails closed if the mutex is poisoned or a quota is
+    /// reached after pruning.
     pub fn check_and_record(
         &self,
         key_id: &str,
@@ -274,6 +324,12 @@ impl ReplayCache {
             return Err(RemoteDeny::ReplayedProof);
         }
         if seen.len() >= self.max_entries {
+            return Err(RemoteDeny::ReplayCacheFull);
+        }
+        let key_start = (key_id.to_owned(), [0_u8; 16]);
+        let key_end = (key_id.to_owned(), [0xff_u8; 16]);
+        let key_count = seen.range(key_start..=key_end).count();
+        if key_count >= self.max_entries_per_key {
             return Err(RemoteDeny::ReplayCacheFull);
         }
         seen.insert(key, expires_at);
@@ -418,7 +474,8 @@ pub fn gate_with_replay(
     if proof.issued_at > now.saturating_add(MAX_CLOCK_SKEW_SECS) {
         return GateDecision::Denied(RemoteDeny::ProofNotYetValid);
     }
-    if proof.expires_at.saturating_sub(proof.issued_at) > policy.max_proof_ttl_secs {
+    let max_ttl = policy.max_proof_ttl_secs.min(MAX_ALLOWED_PROOF_TTL_SECS);
+    if max_ttl == 0 || proof.expires_at.saturating_sub(proof.issued_at) > max_ttl {
         return GateDecision::Denied(RemoteDeny::ProofWindowTooLong);
     }
     if !proof.scopes.is_subset(&key.scopes) {
@@ -963,5 +1020,128 @@ mod tests {
             assert_eq!(RemoteScope::parse(scope.name()), Some(scope));
         }
         assert_eq!(RemoteScope::parse("admin"), None);
+    }
+
+    #[test]
+    fn replay_cache_per_key_quota_isolates_noisy_key_and_ttl_is_clamped() {
+        // Oracle (MED-2): one key filling its per-key quota must get
+        // ReplayCacheFull without starving another key; max_proof_ttl_secs is
+        // clamped to MAX_ALLOWED_PROOF_TTL_SECS and 0 denies all proofs.
+        let (sk_a, vk_a) = key_pair(21);
+        let (sk_b, vk_b) = key_pair(22);
+        let cache = ReplayCache::new(8); // per-key quota = 2
+        assert_eq!(ReplayCache::default_per_key_quota(DEFAULT_REPLAY_CAPACITY), 256);
+
+        let policy = RemoteAccessPolicy {
+            keys: BTreeMap::from([
+                (
+                    "key-a".to_owned(),
+                    PolicyKey {
+                        verifying_key: vk_a,
+                        scopes: BTreeSet::from([RemoteScope::Sessions]),
+                        expires_at: None,
+                    },
+                ),
+                (
+                    "key-b".to_owned(),
+                    PolicyKey {
+                        verifying_key: vk_b,
+                        scopes: both_scopes(),
+                        expires_at: None,
+                    },
+                ),
+            ]),
+            max_proof_ttl_secs: u64::MAX,
+        };
+
+        for nonce_byte in [1_u8, 2_u8] {
+            let p = RemoteProof::sign(
+                &sk_a,
+                "key-a".to_owned(),
+                BTreeSet::from([RemoteScope::Sessions]),
+                [nonce_byte; 16],
+                NOW,
+                NOW + 60,
+            );
+            assert_eq!(
+                gate_with_replay(false, false, Some(&policy), Some(&p), RemoteScope::Sessions, NOW, Some(&cache)),
+                GateDecision::Remote {
+                    key_id: "key-a".to_owned()
+                }
+            );
+        }
+        let a_overflow = RemoteProof::sign(
+            &sk_a,
+            "key-a".to_owned(),
+            BTreeSet::from([RemoteScope::Sessions]),
+            [3_u8; 16],
+            NOW,
+            NOW + 60,
+        );
+        assert_eq!(
+            gate_with_replay(
+                false,
+                false,
+                Some(&policy),
+                Some(&a_overflow),
+                RemoteScope::Sessions,
+                NOW,
+                Some(&cache)
+            ),
+            GateDecision::Denied(RemoteDeny::ReplayCacheFull)
+        );
+        let b_ok = RemoteProof::sign(
+            &sk_b,
+            "key-b".to_owned(),
+            both_scopes(),
+            [1_u8; 16],
+            NOW,
+            NOW + MAX_ALLOWED_PROOF_TTL_SECS,
+        );
+        assert_eq!(
+            gate_with_replay(
+                false,
+                false,
+                Some(&policy),
+                Some(&b_ok),
+                RemoteScope::Runs,
+                NOW,
+                Some(&cache)
+            ),
+            GateDecision::Remote {
+                key_id: "key-b".to_owned()
+            }
+        );
+
+        // Even with max_proof_ttl_secs = u64::MAX, TTL > MAX_ALLOWED_PROOF_TTL_SECS is refused.
+        let too_long = RemoteProof::sign(
+            &sk_b,
+            "key-b".to_owned(),
+            both_scopes(),
+            [9_u8; 16],
+            NOW,
+            NOW + MAX_ALLOWED_PROOF_TTL_SECS + 1,
+        );
+        assert_eq!(
+            gate(false, false, Some(&policy), Some(&too_long), RemoteScope::Runs, NOW),
+            GateDecision::Denied(RemoteDeny::ProofWindowTooLong)
+        );
+
+        let zero_ttl = RemoteAccessPolicy {
+            max_proof_ttl_secs: 0,
+            ..policy
+        };
+        let short = RemoteProof::sign(
+            &sk_b,
+            "key-b".to_owned(),
+            both_scopes(),
+            [10_u8; 16],
+            NOW,
+            NOW + 1,
+        );
+        assert_eq!(
+            gate(false, false, Some(&zero_ttl), Some(&short), RemoteScope::Runs, NOW),
+            GateDecision::Denied(RemoteDeny::ProofWindowTooLong)
+        );
     }
 }

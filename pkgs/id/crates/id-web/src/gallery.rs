@@ -47,7 +47,7 @@ use serde::{Deserialize, Serialize};
 use id_worlds::program_bundle::BundleRecord;
 use id_worlds::program_gallery::{Gallery, SearchQuery};
 use id_worlds::program_gallery_admission::{
-    AdmissionPosture, MAX_TRANSPARENCY_PAGE, ReasonClass, SignedProgramTombstone,
+    AdmissionPosture, MAX_TOMBSTONES, MAX_TRANSPARENCY_PAGE, ReasonClass, SignedProgramTombstone,
     TransparencyEntry,
 };
 use id_worlds::program_gallery_operator::SignedCollection;
@@ -115,6 +115,10 @@ pub struct FeaturedAnswer {
     pub featured_by: String,
     /// The collection exactly as the operator signed it.
     pub collection: SignedCollection,
+    /// Content hashes referenced by this signed collection that are currently
+    /// tombstoned. The signed collection bytes are never altered.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tombstoned_hashes: Vec<String>,
 }
 
 /// Every featured collection.
@@ -151,6 +155,13 @@ pub struct UnlistedAnswer {
 pub struct TombstonedAnswer {
     /// The authoritative signed tombstone proof.
     pub tombstone: SignedProgramTombstone,
+}
+
+#[derive(Debug, Deserialize)]
+struct TombstonesParams {
+    #[serde(default)]
+    offset: usize,
+    limit: Option<usize>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -219,7 +230,7 @@ async fn bundle_handler(
     }
     let (tombstone, bytes, unlisted_by) = match gallery.read() {
         Ok(gallery) => (
-            gallery.tombstone_for(&content_hash).cloned(),
+            gallery.tombstone_for_hash(&content_hash).cloned(),
             gallery.fetch(&content_hash),
             gallery.unlisted_by(&content_hash).cloned(),
         ),
@@ -259,12 +270,16 @@ async fn bundle_handler(
     response
 }
 
-async fn tombstones_handler(State(gallery): State<Option<SharedGallery>>) -> Response {
+async fn tombstones_handler(
+    State(gallery): State<Option<SharedGallery>>,
+    Query(params): Query<TombstonesParams>,
+) -> Response {
     let Some(gallery) = gallery else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    let limit = params.limit.unwrap_or(MAX_TOMBSTONES).min(MAX_TOMBSTONES);
     let entries = match gallery.read() {
-        Ok(gallery) => gallery.tombstones().entries_vec(),
+        Ok(gallery) => gallery.tombstones().page(params.offset, limit),
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     };
     let mut response = Json(entries).into_response();
@@ -326,7 +341,10 @@ async fn collections_handler(State(gallery): State<Option<SharedGallery>>) -> Re
         return StatusCode::NOT_FOUND.into_response();
     };
     let collections = match gallery.read() {
-        Ok(gallery) => gallery.collections().filter_map(featured).collect(),
+        Ok(gallery) => gallery
+            .collections()
+            .filter_map(|signed| featured(&gallery, signed))
+            .collect(),
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     };
     listing(&CollectionsAnswer { collections })
@@ -340,7 +358,9 @@ async fn collection_handler(
         return StatusCode::NOT_FOUND.into_response();
     };
     let found = match gallery.read() {
-        Ok(gallery) => gallery.collection(&operator, &name).and_then(featured),
+        Ok(gallery) => gallery
+            .collection(&operator, &name)
+            .and_then(|signed| featured(&gallery, signed)),
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     };
     found.map_or_else(
@@ -380,11 +400,18 @@ async fn transparency_handler(
 }
 
 /// A stored collection with the attribution its own signature proves.
-fn featured(signed: &SignedCollection) -> Option<FeaturedAnswer> {
+fn featured(gallery: &Gallery, signed: &SignedCollection) -> Option<FeaturedAnswer> {
     let collection = signed.verify().ok()?;
+    let tombstoned_hashes = collection
+        .items
+        .iter()
+        .filter(|id| gallery.is_identity_tombstoned(id))
+        .map(|id| id.content_hash.clone())
+        .collect();
     Some(FeaturedAnswer {
         featured_by: collection.operator,
         collection: signed.clone(),
+        tombstoned_hashes,
     })
 }
 
@@ -747,5 +774,95 @@ mod tests {
         );
         let list: Vec<SignedProgramTombstone> = serde_json::from_slice(&body).unwrap();
         assert_eq!(list, vec![tomb]);
+    }
+
+    #[tokio::test]
+    async fn cross_author_tombstone_does_not_410_bob_and_collections_annotate_tombstoned_hashes() {
+        // Oracle (P0 cross-author hijack at HTTP surface + collection annotation):
+        // Mallory's Author tombstone sharing Bob's content_hash must not return
+        // 410 Gone for Bob's bundle, while Bob's own tombstone does and shows up
+        // in FeaturedAnswer::tombstoned_hashes without altering signed bytes.
+        use id_worlds::program_bundle::{ProgramSpec, fork};
+        use id_worlds::program_gallery_admission::{ProgramTombstone, TombstoneRole, TombstoneSet};
+        use id_worlds::program_gallery_operator::SignedCollection;
+        use id_worlds::world_session::encode_hex;
+
+        let bob = SigningKey::from_bytes(&[7; 32]);
+        let mallory = SigningKey::from_bytes(&[8; 32]);
+        let op = SigningKey::from_bytes(&[9; 32]);
+        let bob_chess = bundle("chess", 1, "Bob chess.", &["board"]);
+        let hash = bob_chess.manifest().content_hash.clone();
+        let mallory_fork = fork(
+            &bob_chess,
+            bob_chess.payload().to_vec(),
+            ProgramSpec {
+                name: "mallory-fork",
+                version: 1,
+                licence: None,
+                description: None,
+                categories: &[],
+                http_fetch_sources: &[],
+                level: None,
+            },
+            &mallory,
+        )
+        .unwrap();
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut g = Gallery::open_dir(dir.path(), AdmitAll).unwrap();
+        let mallory_tomb = SignedProgramTombstone::sign(
+            &ProgramTombstone {
+                record: mallory_fork.identity(),
+                role: TombstoneRole::Author,
+                issuer: encode_hex(&mallory.verifying_key().to_bytes()),
+                seq: 1,
+                issued_at: 1_800_000_001,
+                reason: ReasonClass::Spam,
+                note: None,
+            },
+            &mallory,
+        )
+        .unwrap();
+        let mut mallory_set = TombstoneSet::default();
+        mallory_set
+            .apply(mallory_tomb, &Default::default())
+            .unwrap();
+        g.sync_tombstones(&mallory_set).unwrap();
+        g.publish(&bob_chess.to_bytes()).unwrap();
+        let picks =
+            SignedCollection::sign("picks", "Picks", 1, vec![bob_chess.identity()], &op).unwrap();
+        g.feature(&picks).unwrap();
+
+        let gallery = Arc::new(RwLock::new(g));
+        let app = app(Some(gallery.clone()));
+
+        let (status, _, body) = get(&app, &format!("/api/gallery/bundles/{hash}")).await;
+        assert_eq!(status, StatusCode::OK, "Mallory must not 410 Bob's bundle");
+        assert_eq!(body, bob_chess.to_bytes());
+
+        let bob_tomb = SignedProgramTombstone::sign(
+            &ProgramTombstone {
+                record: bob_chess.identity(),
+                role: TombstoneRole::Author,
+                issuer: encode_hex(&bob.verifying_key().to_bytes()),
+                seq: 1,
+                issued_at: 1_800_000_002,
+                reason: ReasonClass::Malware,
+                note: Some("withdrawn".to_owned()),
+            },
+            &bob,
+        )
+        .unwrap();
+        gallery.write().unwrap().apply_tombstone(bob_tomb).unwrap();
+
+        let (status, _, _) = get(&app, &format!("/api/gallery/bundles/{hash}")).await;
+        assert_eq!(status, StatusCode::GONE);
+
+        let (status, _, body) = get(&app, "/api/gallery/collections").await;
+        assert_eq!(status, StatusCode::OK);
+        let ans: CollectionsAnswer = serde_json::from_slice(&body).unwrap();
+        assert_eq!(ans.collections.len(), 1);
+        assert_eq!(ans.collections[0].collection, picks);
+        assert_eq!(ans.collections[0].tombstoned_hashes, vec![hash]);
     }
 }

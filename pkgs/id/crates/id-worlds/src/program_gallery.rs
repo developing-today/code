@@ -22,10 +22,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::program_bundle::{BundleManifest, BundleRecord, ProgramBundle};
+use crate::program_bundle::{BundleManifest, BundleRecord, ProgramBundle, ProgramIdentity};
 use crate::program_gallery_admission::{
-    Admission, AdmissionConfig, AdmissionError, ReasonClass, SignedProgramTombstone,
-    TombstoneError, TombstoneSet, TransparencyEntry,
+    Admission, AdmissionConfig, AdmissionError, ProgramTombstone, ReasonClass,
+    SignedProgramTombstone, TombstoneError, TombstoneRole, TombstoneSet, TransparencyEntry,
 };
 use crate::program_gallery_operator::{
     AuthorPage, OPERATOR_DIR, OperatorData, OperatorError, OperatorOverlay, SignedCollection,
@@ -217,6 +217,7 @@ pub struct Gallery {
     operator: OperatorData,
     admission: Admission,
     tombstones: TombstoneSet,
+    tombstone_log_lines: usize,
     dir: Option<std::path::PathBuf>,
 }
 
@@ -232,6 +233,7 @@ impl Gallery {
             operator: OperatorData::default(),
             admission: Admission::default(),
             tombstones: TombstoneSet::default(),
+            tombstone_log_lines: 0,
             dir: None,
         }
     }
@@ -255,12 +257,15 @@ impl Gallery {
         let registry = Registry::open_dir(&dir, policy)?;
         let operator = OperatorData::load(&dir)?;
         let admission = Admission::load(&operator_dir)?;
-        let tombstones =
-            TombstoneSet::load(&operator_dir, &admission.config().trusted_tombstone_keys)?;
+        let (tombstones, tombstone_log_lines) = TombstoneSet::load_with_line_count(
+            &operator_dir,
+            &admission.config().trusted_tombstone_keys,
+        )?;
         let mut gallery = Self::new(registry);
         gallery.operator = operator;
         gallery.admission = admission;
         gallery.tombstones = tombstones;
+        gallery.tombstone_log_lines = tombstone_log_lines;
         gallery.dir = Some(dir);
         gallery.rebuild_index();
         Ok(gallery)
@@ -374,14 +379,14 @@ impl Gallery {
     /// Whatever [`Registry::publish`] refuses.
     pub fn publish(&mut self, bytes: &[u8]) -> Result<BundleRecord, RegistryError> {
         let bundle = ProgramBundle::decode(bytes)?;
-        let hash = &bundle.manifest().content_hash;
-        if self.tombstones.is_tombstoned(hash) {
-            return Err(RegistryError::Tombstoned(hash.clone()));
+        let identity = bundle.identity();
+        if self.tombstones.is_identity_tombstoned(&identity) {
+            return Err(RegistryError::Tombstoned(identity.content_hash));
         }
         let record = self.registry.publish(bytes)?;
         if record
             .verify()
-            .is_ok_and(|manifest| self.is_listed_hash(&manifest.content_hash))
+            .is_ok_and(|manifest| self.is_listed_identity(&manifest.identity()))
         {
             self.index.insert(record.clone());
         }
@@ -419,6 +424,9 @@ impl Gallery {
         note: Option<String>,
     ) -> Result<TransparencyEntry, AdmissionError> {
         let (_, identity) = self.held(content_hash)?;
+        if self.tombstones.is_identity_tombstoned(&identity) {
+            return Err(AdmissionError::Tombstoned(content_hash.to_owned()));
+        }
         let operator_dir = self.operator_dir();
         let entry = self
             .admission
@@ -442,6 +450,9 @@ impl Gallery {
         note: Option<String>,
     ) -> Result<TransparencyEntry, AdmissionError> {
         let (_, identity) = self.held(content_hash)?;
+        if self.tombstones.is_identity_tombstoned(&identity) {
+            return Err(AdmissionError::Tombstoned(content_hash.to_owned()));
+        }
         let operator_dir = self.operator_dir();
         self.admission
             .refuse(identity, reason, at, note, operator_dir.as_deref())
@@ -460,7 +471,7 @@ impl Gallery {
         at: u64,
         note: Option<String>,
     ) -> Result<TransparencyEntry, AdmissionError> {
-        if self.tombstones.is_tombstoned(content_hash) {
+        if self.tombstone_for_hash(content_hash).is_some() {
             return Err(AdmissionError::Tombstoned(content_hash.to_owned()));
         }
         let operator_dir = self.operator_dir();
@@ -480,10 +491,10 @@ impl Gallery {
     /// No such bundle is held or pending, the record is tombstoned, or the
     /// approval cannot be stored.
     pub fn approve(&mut self, content_hash: &str) -> Result<BundleRecord, AdmissionError> {
-        if self.tombstones.is_tombstoned(content_hash) {
+        let (record, identity) = self.held(content_hash)?;
+        if self.tombstones.is_identity_tombstoned(&identity) {
             return Err(AdmissionError::Tombstoned(content_hash.to_owned()));
         }
-        let (record, _) = self.held(content_hash)?;
         let operator_dir = self.operator_dir();
         self.admission
             .approve(content_hash, operator_dir.as_deref())?;
@@ -495,7 +506,7 @@ impl Gallery {
     #[must_use]
     pub fn pending(&self) -> Vec<BundleRecord> {
         self.registry.list_where(&ListQuery::default(), |manifest| {
-            !self.tombstones.is_tombstoned(&manifest.content_hash)
+            !self.tombstones.is_identity_tombstoned(&manifest.identity())
                 && self.admission.is_pending(&manifest.content_hash)
         })
     }
@@ -541,43 +552,109 @@ impl Gallery {
         &self.tombstones
     }
 
-    /// Whether `content_hash` is covered by an authoritative tombstone.
+    /// Whether a trusted operator tombstone or an identity-matching author
+    /// tombstone covers `id`.
     #[must_use]
-    pub fn is_tombstoned(&self, content_hash: &str) -> bool {
-        self.tombstones.is_tombstoned(content_hash)
+    pub fn is_identity_tombstoned(&self, id: &ProgramIdentity) -> bool {
+        self.tombstones.is_identity_tombstoned(id)
     }
 
-    /// The authoritative tombstone covering `content_hash`, if any.
+    /// The authoritative tombstone covering `id`, if any.
     #[must_use]
-    pub fn tombstone_for(&self, content_hash: &str) -> Option<&SignedProgramTombstone> {
-        self.tombstones.tombstone_for(content_hash)
+    pub fn tombstone_for_identity(&self, id: &ProgramIdentity) -> Option<&SignedProgramTombstone> {
+        self.tombstones.tombstone_for_identity(id)
     }
 
-    /// Verify and apply one signed tombstone, persisting atomically to
-    /// `operator/tombstones.jsonl` when backed by a directory and evicting the
-    /// record from the search index.
+    /// The authoritative tombstone covering `content_hash`: checks the held
+    /// bundle's full [`ProgramIdentity`] if held, else the latest transparency
+    /// entry's identity if recorded, else only trusted
+    /// [`TombstoneRole::Operator`] tombstones.
+    #[must_use]
+    pub fn tombstone_for_hash(&self, content_hash: &str) -> Option<&SignedProgramTombstone> {
+        if let Some((_, identity)) = self.registry.get(content_hash) {
+            return self.tombstones.tombstone_for_identity(&identity);
+        }
+        if let Some(entry) = self.admission.list().latest(content_hash) {
+            return self.tombstones.tombstone_for_identity(&entry.record);
+        }
+        self.tombstones.operator_tombstone_for(content_hash)
+    }
+
+    fn check_author_identity_against_registry(
+        &self,
+        parsed: &ProgramTombstone,
+    ) -> Result<(), TombstoneError> {
+        if parsed.role == TombstoneRole::Author
+            && let Some((_, held_id)) = self.registry.get(&parsed.record.content_hash)
+            && held_id != parsed.record
+        {
+            return Err(TombstoneError::IdentityMismatch {
+                content_hash: parsed.record.content_hash.clone(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Verify and apply one signed tombstone, persisting durably to
+    /// `operator/tombstones.jsonl` when backed by a directory (using single-line
+    /// append with periodic compaction) and evicting matching records from the
+    /// search index.
+    ///
+    /// # Errors
+    ///
+    /// Fails if verification, operator authorization, held-bundle identity
+    /// matching, equivocation checks, capacity checks, or storage fail.
     pub fn apply_tombstone(
         &mut self,
         signed: SignedProgramTombstone,
     ) -> Result<bool, TombstoneError> {
         let trusted = self.admission.config().trusted_tombstone_keys.clone();
         let parsed = signed.verify_authorized(&trusted)?;
+        self.check_author_identity_against_registry(&parsed)?;
         let mut next = self.tombstones.clone();
-        let updated = next.apply(signed, &trusted)?;
+        let updated = next.apply(signed.clone(), &trusted)?;
         if updated {
+            let mut next_lines = self.tombstone_log_lines;
             if let Some(dir) = self.operator_dir() {
-                next.save(&dir)?;
+                let compact = next.len() == self.tombstones.len()
+                    || next_lines >= next.len().saturating_mul(2).max(64);
+                if compact {
+                    next.save(&dir)?;
+                    next_lines = next.len();
+                } else {
+                    TombstoneSet::append_one(&dir, &signed)?;
+                    next_lines = next_lines.saturating_add(1);
+                }
             }
             self.tombstones = next;
-            self.index.remove(&parsed.record.content_hash);
+            self.tombstone_log_lines = next_lines;
+            if parsed.role == TombstoneRole::Operator
+                || self
+                    .registry
+                    .get(&parsed.record.content_hash)
+                    .is_some_and(|(_, id)| id == parsed.record)
+            {
+                self.index.remove(&parsed.record.content_hash);
+            }
         }
         Ok(updated)
     }
 
     /// Merge tombstones from another gallery/node into this one (CRDT join),
-    /// persisting atomically and rebuilding the index when anything changed.
+    /// rejecting author-tombstone identity mismatches against held bundles,
+    /// persisting atomically, and rebuilding the index when anything changed.
+    ///
+    /// # Errors
+    ///
+    /// Fails if any entry fails verification, operator authorization,
+    /// held-bundle identity matching, equivocation checks, capacity checks, or
+    /// storage.
     pub fn sync_tombstones(&mut self, other: &TombstoneSet) -> Result<usize, TombstoneError> {
         let trusted = self.admission.config().trusted_tombstone_keys.clone();
+        for signed in other.iter() {
+            let parsed = signed.verify_authorized(&trusted)?;
+            self.check_author_identity_against_registry(&parsed)?;
+        }
         let mut next = self.tombstones.clone();
         let changed = next.merge(other, &trusted)?;
         if changed > 0 {
@@ -585,13 +662,14 @@ impl Gallery {
                 next.save(&dir)?;
             }
             self.tombstones = next;
+            self.tombstone_log_lines = self.tombstones.len();
             self.rebuild_index();
         }
         Ok(changed)
     }
 
-    fn is_listed_hash(&self, content_hash: &str) -> bool {
-        !self.tombstones.is_tombstoned(content_hash) && self.admission.lists(content_hash)
+    fn is_listed_identity(&self, id: &ProgramIdentity) -> bool {
+        !self.tombstones.is_identity_tombstoned(id) && self.admission.lists(&id.content_hash)
     }
 
     /// The listed records matching `query`: the registry's list operation,
@@ -599,20 +677,22 @@ impl Gallery {
     #[must_use]
     pub fn list(&self, query: &ListQuery) -> Vec<BundleRecord> {
         self.registry
-            .list_where(query, |manifest| self.is_listed_hash(&manifest.content_hash))
+            .list_where(query, |manifest| self.is_listed_identity(&manifest.identity()))
     }
 
     /// Whether this gallery lists the record with `content_hash`: it holds the
     /// bundle, is not tombstoned, and the admission state lists it.
     #[must_use]
     pub fn lists(&self, content_hash: &str) -> bool {
-        self.is_listed_hash(content_hash) && self.registry.get(content_hash).is_some()
+        self.registry
+            .get(content_hash)
+            .is_some_and(|(_, id)| self.is_listed_identity(&id))
     }
 
     /// The registry's fetch operation, for listed non-tombstoned records only.
     #[must_use]
     pub fn fetch(&self, content_hash: &str) -> Option<Vec<u8>> {
-        if !self.is_listed_hash(content_hash) {
+        if !self.lists(content_hash) {
             return None;
         }
         self.registry.fetch(content_hash)
@@ -641,7 +721,7 @@ impl Gallery {
         hits.retain(|record| {
             record
                 .verify()
-                .is_ok_and(|manifest| !self.tombstones.is_tombstoned(&manifest.content_hash))
+                .is_ok_and(|manifest| !self.tombstones.is_identity_tombstoned(&manifest.identity()))
         });
         Ok(hits)
     }

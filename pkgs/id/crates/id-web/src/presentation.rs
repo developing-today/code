@@ -40,10 +40,10 @@ use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
-use crate::remote_access::RemoteScope;
+use crate::remote_access::{RemoteDeny, RemoteScope};
 use crate::runs::{
     ConnectInfoPeer, RunManifest, RunsConfig, error_response, error_response_with_code,
-    request_allowed,
+    remote_deny_message, request_allowed,
 };
 
 /// Serve one asset: `GET /v1/apps/{app}/assets/{path}`.
@@ -196,11 +196,11 @@ pub(crate) fn presentation_routes() -> Router<Arc<RunsConfig>> {
         .route(BUNDLE_HTML_PATH, get(bundle_html_handler))
 }
 
-fn refuse_non_local(code: &'static str) -> Response {
+fn refuse_non_local(deny: RemoteDeny) -> Response {
     error_response_with_code(
         StatusCode::FORBIDDEN,
-        code,
-        "app assets are served to loopback clients only (#10392 §4.7)",
+        deny.code(),
+        remote_deny_message(deny, "app assets"),
     )
 }
 
@@ -223,7 +223,7 @@ fn app_manifest<'a>(
     headers: &HeaderMap,
 ) -> Result<&'a RunManifest, Response> {
     if let Err(deny) = request_allowed(config, peer, headers, RemoteScope::Runs) {
-        return Err(refuse_non_local(deny.code()));
+        return Err(refuse_non_local(deny));
     }
     config
         .apps

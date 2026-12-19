@@ -62,7 +62,7 @@
 //! dropped so the child never blocks on a full pipe), with the cut marked
 //! `truncated`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -508,10 +508,15 @@ const FORWARDING_HEADERS: &[&str] = &[
     "x-forwarded-for",
     "x-forwarded-host",
     "x-forwarded-proto",
+    "x-forwarded-port",
+    "x-original-forwarded-for",
     "x-real-ip",
+    "x-client-ip",
     "cf-connecting-ip",
     "true-client-ip",
     "fly-client-ip",
+    "fastly-client-ip",
+    "via",
 ];
 
 fn has_forwarding_header(headers: &axum::http::HeaderMap) -> bool {
@@ -526,11 +531,20 @@ fn unix_now_secs() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// Whether a request may run subcommands: a loopback peer, not forwarded
-/// by a proxy (§4.7).
-#[allow(dead_code)]
-pub(crate) fn peer_allowed(peer: Option<SocketAddr>, headers: &axum::http::HeaderMap) -> bool {
-    peer.is_some_and(|addr| addr.ip().is_loopback()) && !has_forwarding_header(headers)
+/// Human-readable 403 message matching why a loopback/remote-access check refused.
+pub(crate) fn remote_deny_message(deny: RemoteDeny, route_label: &str) -> String {
+    match deny {
+        RemoteDeny::NoPolicyConfigured => {
+            format!("{route_label} are served to loopback clients only (#10392 §4.7)")
+        }
+        RemoteDeny::NoProofPresented => {
+            format!("remote request to {route_label} requires an x-id-remote-proof header")
+        }
+        RemoteDeny::RequiredScopeMissing => {
+            format!("remote proof does not grant the scope required for {route_label}")
+        }
+        other => format!("remote proof rejected for {route_label}: {}", other.code()),
+    }
 }
 
 /// Check loopback locality or a credentialed remote-access proof (#21543).
@@ -541,10 +555,23 @@ pub(crate) fn request_allowed(
     headers: &axum::http::HeaderMap,
     required: RemoteScope,
 ) -> Result<GateDecision, RemoteDeny> {
+    request_allowed_with_scopes(config, peer, headers, required).map(|(decision, _)| decision)
+}
+
+/// Like [`request_allowed`], also returning the verified proof's scope set
+/// for remote requests (`None` for local loopback callers) so multi-scope
+/// handlers like `POST /v1/runs` can enforce additional scopes without
+/// consuming a second replay-cache slot.
+fn request_allowed_with_scopes(
+    config: &RunsConfig,
+    peer: Option<SocketAddr>,
+    headers: &axum::http::HeaderMap,
+    required: RemoteScope,
+) -> Result<(GateDecision, Option<BTreeSet<RemoteScope>>), RemoteDeny> {
     let peer_is_loopback = peer.is_some_and(|addr| addr.ip().is_loopback());
     let forwarded = has_forwarding_header(headers);
     if peer_is_loopback && !forwarded {
-        return Ok(GateDecision::Local);
+        return Ok((GateDecision::Local, None));
     }
     if config.remote_access.is_none() {
         return Err(RemoteDeny::NoPolicyConfigured);
@@ -560,7 +587,7 @@ pub(crate) fn request_allowed(
             Some(RemoteProof::decode_header(raw).ok_or(RemoteDeny::MalformedProof)?)
         }
     };
-    match gate_with_replay(
+    let decision = gate_with_replay(
         peer_is_loopback,
         forwarded,
         config.remote_access.as_deref(),
@@ -568,9 +595,14 @@ pub(crate) fn request_allowed(
         required,
         unix_now_secs(),
         Some(&config.remote_replay),
-    ) {
+    );
+    match decision {
         GateDecision::Denied(deny) => Err(deny),
-        allowed => Ok(allowed),
+        GateDecision::Local => Ok((GateDecision::Local, None)),
+        GateDecision::Remote { key_id } => Ok((
+            GateDecision::Remote { key_id },
+            proof.map(|p| p.scopes),
+        )),
     }
 }
 
@@ -1111,18 +1143,37 @@ async fn run_handler(State(config): State<Arc<RunsConfig>>, request: Request) ->
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
         .map(|info| info.0);
-    if let Err(deny) = request_allowed(&config, peer, request.headers(), RemoteScope::Runs) {
-        return error_response_with_code(
-            StatusCode::FORBIDDEN,
-            deny.code(),
-            "runs are served to loopback clients only (#10392 §4.7)",
-        );
-    }
+    let (_, proof_scopes) =
+        match request_allowed_with_scopes(&config, peer, request.headers(), RemoteScope::Runs) {
+            Ok(allowed) => allowed,
+            Err(deny) => {
+                return error_response_with_code(
+                    StatusCode::FORBIDDEN,
+                    deny.code(),
+                    remote_deny_message(deny, "runs"),
+                );
+            }
+        };
     let wants_events = accepts_event_stream(request.headers());
     let run = match Json::<RunRequest>::from_request(request, &()).await {
         Ok(Json(run)) => run,
         Err(rejection) => return rejection.into_response(),
     };
+    // Enforce RemoteScope::Sessions before validate/load_app/session lookup so
+    // a Runs-only proof cannot mint sessions, attach to existing sessions, or
+    // probe 409 vs 404 session existence (MED-1).
+    let needs_session = run.session.is_some() || run.stdin.mode == StdinMode::Session;
+    let touches_session = needs_session || (wants_events && run.stdin.mode == StdinMode::Body);
+    if touches_session
+        && let Some(ref scopes) = proof_scopes
+        && !scopes.contains(&RemoteScope::Sessions)
+    {
+        return error_response_with_code(
+            StatusCode::FORBIDDEN,
+            RemoteDeny::RequiredScopeMissing.code(),
+            remote_deny_message(RemoteDeny::RequiredScopeMissing, "session runs"),
+        );
+    }
     let stdin = match validate(&run) {
         Ok(stdin) => stdin,
         Err(message) => return error_response(StatusCode::BAD_REQUEST, message),
@@ -1137,7 +1188,6 @@ async fn run_handler(State(config): State<Arc<RunsConfig>>, request: Request) ->
     // A run that needs a session (interactive input or a named session)
     // answers as events; a streamed run with input gets a session so the
     // client can resume it (§4.3).
-    let needs_session = run.session.is_some() || run.stdin.mode == StdinMode::Session;
     if needs_session && !wants_events {
         return error_response(
             StatusCode::NOT_ACCEPTABLE,
@@ -1181,7 +1231,7 @@ async fn manifest_handler(
         return error_response_with_code(
             StatusCode::FORBIDDEN,
             deny.code(),
-            "app manifests are served to loopback clients only (#10392 §4.7)",
+            remote_deny_message(deny, "app manifests"),
         );
     }
     match config.apps.get(&app) {

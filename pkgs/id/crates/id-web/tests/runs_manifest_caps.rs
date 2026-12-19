@@ -142,6 +142,8 @@ async fn real_packaged_app_manifests_serve_200_and_unknown_returns_404()
             .get("version")
             .and_then(toml::Value::as_str)
             .unwrap_or("0.0.0");
+        // Note: `id-web` does not depend on `id-cli`, so `root` is `None` here
+        // and `manifest_document` skips `id_cli::app_manifest` asset loading.
         manifests.insert(
             id.to_owned(),
             RunManifest {
@@ -156,8 +158,8 @@ async fn real_packaged_app_manifests_serve_200_and_unknown_returns_404()
         );
     }
     assert!(
-        manifests.len() >= 100,
-        "expected full packaged apps set, found {}",
+        manifests.len() >= 285,
+        "expected at least 285 packaged apps, found {}",
         manifests.len()
     );
 
@@ -410,5 +412,151 @@ async fn remote_access_fails_closed_without_policy_and_enforces_proof_rules()
     let (status, body) = send(router, asset_req).await?;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(body["code"], "no_proof_presented");
+    Ok(())
+}
+
+#[tokio::test]
+async fn runs_only_proof_cannot_create_or_attach_session_runs() -> Result<(), Box<dyn Error>> {
+    // Oracle (MED-1): a RemoteScope::Runs-only proof must receive 403
+    // required_scope_missing on POST /v1/runs whenever the request names a
+    // session, uses stdin.mode="session", or enters start_session_run
+    // (SSE + stdin.mode="body"), while non-session runs, dual-scope proofs
+    // (consuming one replay slot), and loopback callers succeed.
+    let signing = SigningKey::from_bytes(&[55u8; 32]);
+    let policy = policy_for(
+        &signing,
+        "ops",
+        BTreeSet::from([RemoteScope::Runs, RemoteScope::Sessions]),
+    );
+    let router: Router = runs_routes(
+        RunsConfig::new(PathBuf::from("sh"))
+            .with_apps(apps_with_notes())
+            .with_remote_access(policy),
+    );
+    let now = now_secs();
+
+    let mint = |scopes: BTreeSet<RemoteScope>, nonce: u8| -> Result<String, Box<dyn Error>> {
+        RemoteProof::sign(&signing, "ops".to_owned(), scopes, [nonce; 16], now, now + 120)
+            .encode_header()
+            .ok_or_else(|| "encode failed".into())
+    };
+
+    let cases = [
+        (
+            "named_session_with_sse",
+            1_u8,
+            true,
+            serde_json::json!({
+                "app": "notes",
+                "argv": ["-c", "printf hi"],
+                "client": { "kind": "web" },
+                "capabilities": ["fs.read", "net"],
+                "session": "missing-session-id"
+            }),
+        ),
+        (
+            "named_session_without_sse",
+            2_u8,
+            false,
+            serde_json::json!({
+                "app": "notes",
+                "argv": ["-c", "printf hi"],
+                "client": { "kind": "web" },
+                "capabilities": ["fs.read", "net"],
+                "session": "missing-session-id"
+            }),
+        ),
+        (
+            "stdin_session_mode",
+            3_u8,
+            true,
+            serde_json::json!({
+                "app": "notes",
+                "argv": ["-c", "cat"],
+                "client": { "kind": "web" },
+                "capabilities": ["fs.read", "net"],
+                "stdin": { "mode": "session" }
+            }),
+        ),
+        (
+            "sse_with_body_stdin",
+            4_u8,
+            true,
+            serde_json::json!({
+                "app": "notes",
+                "argv": ["-c", "cat"],
+                "client": { "kind": "web" },
+                "capabilities": ["fs.read", "net"],
+                "stdin": { "mode": "body", "data": "hello" }
+            }),
+        ),
+    ];
+
+    for (label, nonce, sse, body) in cases {
+        let proof = mint(BTreeSet::from([RemoteScope::Runs]), nonce)?;
+        let mut hdrs = vec![(REMOTE_PROOF_HEADER, proof.as_str())];
+        if sse {
+            hdrs.push(("accept", "text/event-stream"));
+        }
+        let req = make_request("POST", "/v1/runs", Some(remote_addr()), &hdrs, Some(body))?;
+        let (status, resp) = send(router.clone(), req).await?;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{label}: {resp}");
+        assert_eq!(resp["code"], "required_scope_missing", "{label}: {resp}");
+    }
+
+    // Non-session run with Runs-only proof succeeds.
+    let runs_ok_proof = mint(BTreeSet::from([RemoteScope::Runs]), 10)?;
+    let req = make_request(
+        "POST",
+        "/v1/runs",
+        Some(remote_addr()),
+        &[(REMOTE_PROOF_HEADER, runs_ok_proof.as_str())],
+        Some(serde_json::json!({
+            "app": "notes",
+            "argv": ["-c", "printf ok"],
+            "client": { "kind": "web" },
+            "capabilities": ["fs.read", "net"]
+        })),
+    )?;
+    let (status, _) = send(router.clone(), req).await?;
+    assert_eq!(status, StatusCode::OK);
+
+    // Proof with both Runs and Sessions succeeds on SSE + body stdin (consuming one replay slot).
+    let both_proof = mint(BTreeSet::from([RemoteScope::Runs, RemoteScope::Sessions]), 11)?;
+    let req = make_request(
+        "POST",
+        "/v1/runs",
+        Some(remote_addr()),
+        &[
+            (REMOTE_PROOF_HEADER, both_proof.as_str()),
+            ("accept", "text/event-stream"),
+        ],
+        Some(serde_json::json!({
+            "app": "notes",
+            "argv": ["-c", "cat"],
+            "client": { "kind": "web" },
+            "capabilities": ["fs.read", "net"],
+            "stdin": { "mode": "body", "data": "hello" }
+        })),
+    )?;
+    let resp = router.clone().oneshot(req).await?;
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    // Loopback caller still works without any proof.
+    let req = make_request(
+        "POST",
+        "/v1/runs",
+        Some(loopback()),
+        &[("accept", "text/event-stream")],
+        Some(serde_json::json!({
+            "app": "notes",
+            "argv": ["-c", "cat"],
+            "client": { "kind": "web" },
+            "capabilities": ["fs.read", "net"],
+            "stdin": { "mode": "body", "data": "hello" }
+        })),
+    )?;
+    let resp = router.oneshot(req).await?;
+    assert_eq!(resp.status(), StatusCode::OK);
     Ok(())
 }

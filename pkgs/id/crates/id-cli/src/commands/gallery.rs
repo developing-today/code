@@ -5,7 +5,7 @@ use serde::Serialize;
 
 use id_worlds::program_gallery::Gallery;
 use id_worlds::program_gallery_admission::{
-    AdmissionConfig, SignedProgramTombstone, TombstoneSet,
+    AdmissionConfig, MAX_SIGNED_TOMBSTONE_FILE_BYTES, SignedProgramTombstone, TombstoneSet,
 };
 use id_worlds::program_gallery_operator::OPERATOR_DIR;
 use id_worlds::program_registry::AdmitAll;
@@ -78,8 +78,20 @@ pub fn cmd_gallery(args: GalleryArgs) -> anyhow::Result<()> {
             print(gallery.overlay())
         }
         GalleryCommand::Tombstone { file } => {
-            let bytes = std::fs::read(&file)
+            let opened = std::fs::File::open(&file)
                 .with_context(|| format!("reading tombstone {}", file.display()))?;
+            let mut bytes = Vec::new();
+            std::io::Read::read_to_end(
+                &mut std::io::Read::take(opened, MAX_SIGNED_TOMBSTONE_FILE_BYTES as u64 + 1),
+                &mut bytes,
+            )
+            .with_context(|| format!("reading tombstone {}", file.display()))?;
+            if bytes.len() > MAX_SIGNED_TOMBSTONE_FILE_BYTES {
+                bail!(
+                    "tombstone file {} exceeds {MAX_SIGNED_TOMBSTONE_FILE_BYTES} bytes",
+                    file.display()
+                );
+            }
             let signed: SignedProgramTombstone =
                 id_core::json_unique::from_slice_without_duplicate_keys(&bytes)
                     .with_context(|| format!("parsing tombstone {}", file.display()))?;
@@ -88,6 +100,9 @@ pub fn cmd_gallery(args: GalleryArgs) -> anyhow::Result<()> {
         }
         GalleryCommand::Tombstones => print(&gallery.tombstones().entries_vec()),
         GalleryCommand::SyncTombstones { from_dir } => {
+            if !from_dir.is_dir() {
+                bail!("{} is not a gallery directory", from_dir.display());
+            }
             let trusted = gallery.trusted_tombstone_keys().clone();
             let other = TombstoneSet::load(&from_dir.join(OPERATOR_DIR), &trusted)
                 .with_context(|| format!("loading tombstones from {}", from_dir.display()))?;
@@ -216,5 +231,32 @@ mod tests {
             "it is not pending"
         );
         assert!(run(&dir.path().join("missing"), GalleryCommand::Transparency).is_err());
+    }
+
+    #[test]
+    fn sync_tombstones_rejects_missing_from_dir_and_oversized_file() {
+        // Oracle: missing --from-dir must fail loudly instead of silently
+        // exiting 0 with {"synced": 0}, and oversized tombstone files are
+        // rejected before parsing.
+        let dir = tempfile::tempdir().unwrap();
+        let err = run(
+            dir.path(),
+            GalleryCommand::SyncTombstones {
+                from_dir: dir.path().join("does-not-exist"),
+            },
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("not a gallery directory"),
+            "unexpected error: {err}"
+        );
+
+        let oversized = dir.path().join("huge.json");
+        std::fs::write(&oversized, vec![b' '; MAX_SIGNED_TOMBSTONE_FILE_BYTES + 1]).unwrap();
+        let err = run(dir.path(), GalleryCommand::Tombstone { file: oversized }).unwrap_err();
+        assert!(
+            err.to_string().contains("exceeds"),
+            "unexpected error: {err}"
+        );
     }
 }
