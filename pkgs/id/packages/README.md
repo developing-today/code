@@ -46,6 +46,23 @@ external consumer manifests (including the cross-package starter witness), run `
 `unclassified` is not a capability or purity verdict. The presence of a
 consumer manifest is a source inventory, not proof of a passing test.
 
+## Check a reusable package's dependency claim
+
+When a pure app core depends on a package documented as zero-dependency, make
+that expectation explicit in the Fleet check. From `pkgs/id`:
+
+```sh
+python3 -B scripts/roc_package_import_policy.py \
+  --require-zero-dependency id-sim-sdk \
+  --require-zero-dependency id-runtime
+```
+
+The named gate fails if a package is missing, unclassified, or contradicts its
+documented claim. Use `--json` to keep the same check in a machine-readable
+report. This inspects manifests and imports; it does not prove runtime purity,
+grant capabilities, or run the public consumer suites. Treat a later host
+adapter's effects as a separate contract.
+
 ## Record package conformance
 
 Run this on a Fleet Linux runner from a clean, pushed checkout with pinned Roc,
