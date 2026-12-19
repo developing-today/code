@@ -480,15 +480,18 @@ fn parity_line_text(value: &str) -> Cow<'_, str> {
     fn separator(character: char) -> bool {
         character.is_control() || matches!(character, '\u{2028}' | '\u{2029}')
     }
-    if value.chars().any(separator) {
+    fn directional_format(character: char) -> bool {
+        matches!(
+            character,
+            '\u{061c}' | '\u{200e}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+        )
+    }
+    if value.chars().any(|c| separator(c) || directional_format(c)) {
         Cow::Owned(
             value
                 .chars()
-                .map(
-                    |character| {
-                        if separator(character) { ' ' } else { character }
-                    },
-                )
+                .filter(|&c| !directional_format(c))
+                .map(|c| if separator(c) { ' ' } else { c })
                 .collect(),
         )
     } else {
@@ -1464,6 +1467,24 @@ params = { scope = "per-world", max_files = 16, atomic = true, formats = ["md", 
         assert!(other_card.contains("Here: Read inline after saving"));
         assert_eq!(other.manifest_digest, manifest.digest());
         assert_eq!(manifest.canonical_bytes(), bytes);
+    }
+
+    #[test]
+    fn parity_card_preserves_natural_rtl_text_without_embedded_controls() {
+        let mut manifest = parse_specializations_toml(SAMPLE_TOML).unwrap();
+        manifest.entries[0].summary = "العربية\u{061c}\nRésumé".to_owned();
+        manifest.entries[0].other_platform_behavior = "\u{2068}العربية\u{2069} inline".to_owned();
+        let original = manifest.canonical_bytes();
+        let offered = BTreeSet::from(["fs.sandbox.write".to_owned()]);
+        let active = evaluate_specializations(&manifest, "roc-world", &offered);
+        let other = evaluate_specializations(&manifest, "roc-web-wasm", &offered);
+        assert!(active.passes() && other.passes());
+        let active_card = active.render_parity_card("ملاحظات\u{200f}");
+        assert!(active_card.contains("world ملاحظات —"));
+        assert!(active_card.contains("العربية Résumé"));
+        let other_card = other.render_parity_card("Notes");
+        assert!(other_card.contains("Here: العربية inline"));
+        assert_eq!(manifest.canonical_bytes(), original);
     }
 
     #[test]
