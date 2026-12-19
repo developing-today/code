@@ -82,3 +82,104 @@ test('Oracle • flood fill for a 22 px body connects reception to all fixtures,
     assert.ok(reached,o.kind+' near '+o.x+','+o.y)
   }
 })
+
+test('Oracle • dynamic Arcade aisle widths derived from floor().objects accommodate multi-user clearance',()=>{
+  const cabs=all('cabinet')
+  const walls=all('wall').filter(w=>w.solid)
+  assert.ok(cabs.length>0,'expected arcade cabinets')
+  const boxOf=o=>({left:o.x-o.w/2,right:o.x+o.w/2,top:o.y-o.h/2,bottom:o.y+o.h/2})
+  const cabsMinX=Math.min(...cabs.map(c=>c.x-c.w/2))
+  const cabsMaxX=Math.max(...cabs.map(c=>c.x+c.w/2))
+  const cabsMinY=Math.min(...cabs.map(c=>c.y-c.h/2))
+  const cabsMaxY=Math.max(...cabs.map(c=>c.y+c.h/2))
+  const overlaps=(aMin,aMax,bMin,bMax)=>aMax>bMin&&aMin<bMax
+  const westWalls=walls.map(boxOf).filter(b=>b.bottom-b.top>b.right-b.left&&overlaps(b.top,b.bottom,cabsMinY,cabsMaxY)&&b.right<=cabsMinX)
+  const eastWalls=walls.map(boxOf).filter(b=>b.bottom-b.top>b.right-b.left&&overlaps(b.top,b.bottom,cabsMinY,cabsMaxY)&&b.left>=cabsMaxX)
+  const northWalls=walls.map(boxOf).filter(b=>b.right-b.left>b.bottom-b.top&&overlaps(b.left,b.right,cabsMinX,cabsMaxX)&&b.bottom<=cabsMinY)
+  const southWalls=walls.map(boxOf).filter(b=>b.right-b.left>b.bottom-b.top&&overlaps(b.left,b.right,cabsMinX,cabsMaxX)&&b.top>=cabsMaxY)
+  assert.ok(westWalls.length>0,'expected west enclosure wall')
+  assert.ok(eastWalls.length>0,'expected east enclosure wall')
+  assert.ok(northWalls.length>0,'expected north enclosure wall')
+  assert.ok(southWalls.length>0,'expected south enclosure wall')
+  const westEdge=Math.max(...westWalls.map(b=>b.right))
+  const eastEdge=Math.min(...eastWalls.map(b=>b.left))
+  const northEdge=Math.max(...northWalls.map(b=>b.bottom))
+  const southEdge=Math.min(...southWalls.map(b=>b.top))
+  assert.ok([westEdge,eastEdge,northEdge,southEdge].every(Number.isFinite))
+  const interiorWalls=walls.map(boxOf).filter(b=>b.left<eastEdge&&b.right>westEdge&&b.top<southEdge&&b.bottom>northEdge)
+  assert.equal(interiorWalls.length,0,'expected no interior wall blocking Arcade aisles/zone: '+JSON.stringify(interiorWalls))
+  // Cluster cabinets by Y row and verify every horizontal gap and enclosure edge clearance directly.
+  const rowYs=[...new Set(cabs.map(c=>c.y))].sort((a,b)=>a-b)
+  assert.equal(rowYs.length,4)
+  const rowBands=[]
+  for(const y of rowYs){
+    const row=cabs.filter(c=>c.y===y).sort((a,b)=>a.x-b.x)
+    const rowHeight=Math.max(...row.map(c=>c.h))
+    rowBands.push({y,top:y-rowHeight/2,bottom:y+rowHeight/2})
+    assert.ok(row[0].x-row[0].w/2-westEdge>=44,'west wall clearance')
+    assert.ok(eastEdge-(row.at(-1).x+row.at(-1).w/2)>=44,'east wall clearance')
+    for(let i=1;i<row.length;i++){
+      const gapX=(row[i].x-row[i].w/2)-(row[i-1].x+row[i-1].w/2)
+      assert.ok(gapX>=44,'side aisle/cabinet horizontal clearance >= 2-user width: '+gapX)
+    }
+  }
+  assert.ok(rowBands[0].top-northEdge>=66,'north clearance')
+  assert.ok(southEdge-rowBands.at(-1).bottom>=66,'south foyer clearance')
+  for(let i=1;i<rowBands.length;i++){
+    const gapY=rowBands[i].top-rowBands[i-1].bottom
+    assert.ok(gapY>=66,'back-to-back/cross aisle >= 3-user clearance: '+gapY)
+  }
+})
+
+test('Oracle • Backroom fridge outlet/cord sits clear of east wall & open door, SW corner stays open, upper bounds & empty catalog hold',()=>{
+  const fridge=all('fridge')[0]
+  const eastWall=all('wall').filter(w=>w.h>w.w&&w.x>fridge.x&&w.y-w.h/2<fridge.y&&w.y+w.h/2>fridge.y).sort((a,b)=>a.x-b.x)[0]
+  assert.ok(eastWall,'expected east wall behind fridge')
+  const eastWallLeft=eastWall.x-eastWall.w/2
+  const doorWorld={left:fridge.x-fridge.w/2-22,right:fridge.x-fridge.w/2,top:fridge.y-66,bottom:fridge.y+46}
+  const fridgeLeft=fridge.x-fridge.w/2
+  const paintFridge=open=>{
+    const rects=[]
+    const ctx=new Proxy({
+      save(){},restore(){},
+      fillRect(x,y,w,h){rects.push({x:fridge.x+x,y:fridge.y+y,w,h,fill:this.fillStyle})},
+    },{get:(o,k)=>o[k]??(()=>{})})
+    model({fridge:{open}}).paint(ctx,fridge)
+    return rects
+  }
+  const rectOverlaps=(a,b)=>a.x<b.right&&a.x+a.w>b.left&&a.y<b.bottom&&a.y+a.h>b.top
+  for(const open of [false,true]){
+    const rects=paintFridge(open)
+    const plates=rects.filter(r=>r.fill==='#fff0c4'&&r.w>=12&&r.h>=16&&r.x<fridgeLeft-2&&r.y<doorWorld.top)
+    assert.equal(plates.length,1,'expected ivory outlet faceplate on west flank above open door sweep (open='+open+')')
+    const plate=plates[0]
+    assert.ok(plate.x+plate.w<eastWallLeft,'outlet faceplate must sit strictly west of east wall')
+    assert.ok(!rectOverlaps(plate,doorWorld),'outlet faceplate must clear open door sweep')
+    const sockets=rects.filter(r=>r.fill==='#120f23'&&r.w===3&&r.h===5&&r.x>=plate.x&&r.x+r.w<=plate.x+plate.w&&r.y>=plate.y&&r.y+r.h<=plate.y+plate.h)
+    assert.equal(sockets.length,2,'expected two socket slots inside outlet faceplate (open='+open+')')
+    const outletAndCord=rects.filter(r=>r.x<fridgeLeft-2&&r.y<doorWorld.top)
+    assert.ok(outletAndCord.length>=6,'expected faceplate, sockets, plug and cord above open door sweep (open='+open+')')
+    assert.ok(outletAndCord.every(r=>r.x+r.w<eastWallLeft),'no outlet/cord rect may sit behind east wall')
+    assert.ok(outletAndCord.every(r=>r.y+r.h<=doorWorld.top),'no outlet/cord rect may overlap open door sweep')
+    // No ivory plate may sneak behind the east wall even lower on the fridge body.
+    assert.equal(rects.filter(r=>r.fill==='#fff0c4'&&r.x+r.w>eastWallLeft).length,0,'ivory rect behind east wall (open='+open+')')
+  }
+  // Unused SW Backroom corner (x=100..220, y=1480..1700) remains open walkable floor.
+  for(let x=100;x<=220;x+=40)for(let y=1480;y<=1700;y+=40){
+    assert.ok(objects.every(o=>!o.solid||Math.abs(o.x-x)>=o.w/2||Math.abs(o.y-y)>=o.h/2))
+  }
+  assert.equal(room(3072,5336),'Hall')
+  assert.equal(room(3072,500),'Den')
+  assert.equal(room(100,5336),'Bar')
+  const emptyModel=floor({catalog:[],read:(_k,d)=>d})
+  assert.equal(emptyModel.objects.filter(o=>o.kind==='cabinet').length,24)
+  assert.ok(emptyModel.objects.filter(o=>o.kind==='cabinet').every(o=>Number.isFinite(o.slot)&&o.game===undefined))
+  // Lowered vertical gate paints a lengthwise 3 x h stripe.
+  const openModel=model({gate1w:false})
+  const vGate=openModel.objects.find(o=>o.key==='gate1w')
+  assert.equal(vGate.solid,false)
+  const gRects=[]
+  const gCtx=new Proxy({save(){},restore(){},fillRect(x,y,w,h){gRects.push({x,y,w,h})}},{get:(o,k)=>o[k]??(()=>{})})
+  openModel.paint(gCtx,vGate)
+  assert.ok(gRects.some(r=>r.w===3&&r.h===vGate.h))
+})

@@ -18,8 +18,10 @@ import { pairRelayPath, pairRelayInternal, routePairRelay, servePairRelay } from
 import {
   privateStreamPath,
   privateStreamInternal,
+  privateStreamNotifyInternal,
   routePrivateStream,
   servePrivateStream,
+  deliverPrivateNotice,
   notifyPrivateActors,
 } from "./private-stream.mjs";
 import { hasOverride, withTarget } from "../community/target.mjs";
@@ -96,7 +98,8 @@ export class PublicLaunchpad {
     if (path === chatInternal) return serveChat(this.state, this.env.STORE, request);
     if (path === livePath) return serveLive(this, request, this.liveModule);
     if (path === pairRelayInternal) return servePairRelay(this, request);
-    if (path === privateStreamInternal) return servePrivateStream(this.state, this.accounts, request);
+    if (path === privateStreamInternal) return servePrivateStream(this.state, request);
+    if (path === privateStreamNotifyInternal) return deliverPrivateNotice(this.state, request);
     if (path === reachPath) return serveReach(this, this.state, request);
     if (path.startsWith("/internal/drift-haven/")) return serveHaven(this.state, this.env.STORE, request);
     if (path === "/try/haven/api") {
@@ -106,7 +109,8 @@ export class PublicLaunchpad {
       return routeHaven(request, this.env.STORE, actor);
     }
     if (path === "/try/garden/api") return gardenShard(request, this.state.storage, this.accounts, this.gardenModule);
-    const notify = (actorIds: string[], event: unknown) => notifyPrivateActors(this.state, actorIds, event);
+    const notify = (actorIds: string[], event: unknown) =>
+      notifyPrivateActors(this.env.STORE, actorIds, event, (p: Promise<unknown>) => this.state.waitUntil(p));
     if (path === pagesPath)
       return pagesResponse(
         request,
