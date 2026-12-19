@@ -1775,7 +1775,7 @@ mod tests {
             ),
         };
         let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
-        assert!(html.contains(r#"<meter min="0.00001" max="0.00003" value="0.00002" aria-label="Signal">"#), "{html}");
+        assert!(html.contains(r#"<meter min="0.00001" max="0.00003" value="0.00002" aria-label="Signal" aria-valuetext="2e-5 V of 3e-5 V (50%)">"#), "{html}");
         assert!(html.contains("2e-5/3e-5 V"), "{html}");
         assert!(!html.contains("0/0"), "{html}");
     }
