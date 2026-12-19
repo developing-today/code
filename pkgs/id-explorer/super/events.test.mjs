@@ -258,6 +258,8 @@ test('ORA-EVENTS-EDITOR • strict select validation (F1), keep() false/read-bac
   saveResult=undefined
   throwRead=true
   assert.equal(keep(api,'festival',[1,0,0]),false,'throwing api.local() read-back must return false')
+  const uncachedApi={read:read(state),local:()=>{throw Error('SecurityError')},save:()=>true}
+  assert.equal(keep(uncachedApi,'festival',[1,0,0]),false,'uncached throwing api.local() must return false')
   throwRead=false
   stored={}
   // F5: Idle + offline watch shows offline guidance instead of room-changed message.
@@ -265,6 +267,12 @@ test('ORA-EVENTS-EDITOR • strict select validation (F1), keep() false/read-bac
   listener([0,0,0])
   assert.equal(btn('Share with room').disabled,true)
   assert.match(status.textContent,/Offline/)
+  assert.doesNotMatch(status.textContent,/The room changed/)
+  // R2-4: Idle offline -> back online with unchanged base restores ready state, not room-changed warning.
+  online=true;writable=true
+  listener([0,0,0])
+  assert.equal(btn('Share with room').disabled,false)
+  assert.equal(status.textContent,'You are seeing the shared look.')
   assert.doesNotMatch(status.textContent,/The room changed/)
   // External change while idle online makes base stale -> Share with room stays disabled.
   online=true;writable=true

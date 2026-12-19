@@ -49,12 +49,13 @@ export function design(api,key){
 }
 export function keep(api,key,value){
   if(!isDecor(key)||value!==null&&!validDecor(key,value))return false
-  const view=preferences(api)
-  const local=new Map(view.local)
-  if(value===null)local.delete(key)
-  else local.set(key,[...value])
-  const data=Object.fromEntries(local)
+  let view,local
   try{
+    view=preferences(api)
+    local=new Map(view.local)
+    if(value===null)local.delete(key)
+    else local.set(key,[...value])
+    const data=Object.fromEntries(local)
     if(api.save('events.v1',data)===false)return false
     if(JSON.stringify(api.local('events.v1',null))!==JSON.stringify(data))return false
   }catch{return false}
@@ -323,7 +324,7 @@ export function decorate(api,table,hotel,festival=false) {
       if(!online)status.textContent='Offline · Keep on device remains available.'
       else if(!same(base,shared(api,key)))status.textContent='The room changed. Show shared to review.'
       else if(!writable)status.textContent='Cannot share right now. Keep on device remains available.'
-      else status.textContent='The room changed. Show shared to review.'
+      else status.textContent=view.preview.has(key)?'Preview only. Close to discard.':view.local.has(key)?'You have a personal look here.':'You are seeing the shared look.'
     }
   })
   api.onClose(()=>{clearTimeout(timer);view.preview.delete(key)})

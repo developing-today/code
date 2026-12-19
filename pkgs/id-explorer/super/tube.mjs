@@ -34,6 +34,8 @@ function flight(from,to,t,still) {
   }
 }
 export function replayTrip(person,now,still=false) {
+  if(!person||!Number.isFinite(person.x)||!Number.isFinite(person.y))
+    return {x:Number.isFinite(person?.x)?person.x:0,y:Number.isFinite(person?.y)?person.y:0,moving:false,ride:null}
   if(!Number.isFinite(now)||!Array.isArray(person.trip)||person.trip.length!==6||!person.trip.every(Number.isFinite))return person
   const [start,x,y,u,v,back]=person.trip
   if(now<start||now-start>120000)return person
@@ -504,12 +506,13 @@ export function warehouse(api) {
     form.oninput=()=>{ask.hidden=true}
     form.onsubmit=e=>{
       e.preventDefault()
-      registered()
+      try{registered()}catch{}
       const p=address(X.value,Y.value)
       if(!allowed(p)) {status.textContent='NOT FOUND';return}
       if(!api.online()){status.textContent='MAINTENANCE';return}
       if(full&&Math.max(p.x,p.y)>100){
-        const remote=api.freight?.()
+        let remote=null
+        try{remote=api.freight?.()??null}catch{remote=null}
         if(remote&&!remote.warned){
           let ok
           try{ok=api.registerStation(s,p)}catch{ok=false}

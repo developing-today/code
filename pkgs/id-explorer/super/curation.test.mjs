@@ -136,6 +136,10 @@ test('ORA-CURATION-EQ • arcadeRefresh compares order by content, skips cloned 
   assert.equal(apply(),true)
   order=[NaN]
   assert.equal(apply(),false,'Object.is treats [NaN] as equal to [NaN]')
+  order=NaN
+  assert.equal(apply(),true)
+  order=NaN
+  assert.equal(apply(),false,'Object.is treats scalar NaN as equal to NaN')
 })
 
 test('ORA-CURATION-PBT • permutation invariance (<=4 titles/visitor), strict per-visitor cap=4, pinned exclusion and maxRows=512 boundary',()=>{

@@ -1,9 +1,10 @@
 // Private station receipt log. A browser bookmark is never an entitlement.
 // Storage comparison (#27760):
 //   - Sparse per-owner SQL keyset (current): atomic inside DO transactionSync(),
-//     O(log N) permits() via PK (actor, x, y), O(log N + limit) listPage() via
-//     (actor, seq DESC) with zero OFFSET. ~40 B/row (1,280 stops ~ 51 KiB/user;
-//     655,360 meta rows ~ 45 MiB/tier).
+//     O(log N) permits() via PK (actor, x, y); listPage() calls syncRowCount()
+//     (per-actor COUNT(*)/MAX(seq) on covering index) before querying the
+//     page via (actor, seq DESC) with zero OFFSET. ~40 B/row (1,280 stops ~
+//     51 KiB/user; 655,360 meta rows ~ 45 MiB/tier).
 //   - Graph segments / sharded DOs (path to 100M rows): shard by actor hash
 //     prefix and spill cold pages past 1,280 stops to immutable graph segments
 //     while keeping permanent meta flags + hot 128-stop snapshot in the DO.
@@ -168,7 +169,7 @@ export function openRegistration(sql,opts={}) {
         continue
       }
       const r=e?.trip
-      if(e?.phase!=='start'||!Array.isArray(r)||r.length!==6||r[5]!==0)continue
+      if(e?.phase!=='start'||!Array.isArray(r)||r.length!==6||!r.every(v=>typeof v==='number'&&Number.isFinite(v))||r[5]!==0)continue
       const p={x:norm(r[1]/1088),y:norm(-r[2]/896)}
       if(!isEntry(p))continue
       const id=p.x+','+p.y
@@ -220,9 +221,10 @@ export function openRegistration(sql,opts={}) {
     if(Math.min(Math.hypot(dx,dy),Math.hypot(dx-114,dy-73))>154)return null
     if(target!==undefined&&(!validTarget(target)||!far(target)))return null
     const at=typeof now==='number'&&Number.isFinite(now)?now:0
-    const actor=player.id,guest=Number(actor.startsWith('g-'))
+    const actor=player.id
     let old=migrate(actor)
     if(old)old=syncRowCount(actor,old)
+    const guest=old?old.guest:Number(actor.startsWith('g-'))
     const existingStats=old?null:rowStats(actor)
     if(!old&&guest)maybeEvictGuest(at)
     // Signed-in accounts (guest===0) are never auto-evicted; maxSignedProfiles is an advisory shard ceiling.

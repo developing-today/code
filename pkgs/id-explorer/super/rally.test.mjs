@@ -217,7 +217,7 @@ test('ORA-RALLY-POINTER • real practice run exercises throwing setPointerCaptu
   const addWin=(ev,fn)=>{if(!winListeners.has(ev))winListeners.set(ev,new Set());winListeners.get(ev).add(fn)}
   const rmWin=(ev,fn)=>{winListeners.get(ev)?.delete(fn)}
   const fireWin=(ev,e)=>{for(const fn of [...(winListeners.get(ev)||[])])fn(e)}
-  let captureCalls=[],rafCalls=0,rafQueue=[],now=1000,fillTexts=[]
+  let captureCalls=[],rafCalls=0,rafQueue=[],now=performance.now(),fillTexts=[]
   const makeEl=tag=>{
     return {tag,style:{},children:[],textContent:'',hidden:false,disabled:false,value:'0',checked:false,
       parentElement:{hidden:false},className:'',
@@ -255,7 +255,7 @@ test('ORA-RALLY-POINTER • real practice run exercises throwing setPointerCaptu
 
   const pumpRaf=(stepMs=20)=>{
     const cb=rafQueue.shift()
-    if(cb){now+=stepMs;cb(now)}
+    if(cb){now=Math.max(now,performance.now())+stepMs;cb(now)}
   }
 
   // 1. Separate watch=true idle viewer schedules zero RAF.
@@ -276,13 +276,19 @@ test('ORA-RALLY-POINTER • real practice run exercises throwing setPointerCaptu
     rafCalls=0;rafQueue=[]
     const activeLease=claim(idle(),'other',Date.now())
     const h=makeHarness();currentRoot=h.root
-    let closeFn
+    let closeFn,watchCb=null
     rally({
       player:{id:'p1',game:'',view:''},people:()=>[],online:()=>false,read:()=>activeLease,
       local:(_,f)=>f,save(){},log(){},say(){},sound(){},write:()=>true,
-      panel:()=>({appendChild(){}}),watch:()=>()=>{},onClose:fn=>{closeFn=fn}
+      panel:()=>({appendChild(){}}),watch:(_,fn)=>{watchCb=fn;return ()=>{}},onClose:fn=>{closeFn=fn}
     },true)
     assert.equal(rafCalls,0,'offline active lease must not spin 60 Hz RAF')
+    assert.equal(typeof watchCb,'function')
+    watchCb(activeLease)
+    assert.equal(rafCalls,1,'watch callback wakes one render for active lease')
+    pumpRaf(20)
+    assert.equal(rafCalls,1,'offline active lease must not schedule follow-up RAF at rally.mjs:502')
+    assert.equal(rafQueue.length,0)
     closeFn?.()
   }
 
@@ -297,6 +303,7 @@ test('ORA-RALLY-POINTER • real practice run exercises throwing setPointerCaptu
       local:(_,f)=>f,save(){},log:(_,e)=>logs.push(e),say(){},sound(){},write:()=>true,
       panel:()=>({appendChild(){}}),watch:()=>()=>{},onClose:fn=>{closeFn=fn}
     },false)
+    now=performance.now()
     h.map['[data-practice]'].onclick()
     const canvas=h.map.canvas
     assert.doesNotThrow(()=>canvas.onpointerdown({isPrimary:true,button:0,pointerId:7,clientX:240,clientY:200,buttons:1}))

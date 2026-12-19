@@ -237,7 +237,8 @@ test('ORA-BR-POOL-POINTER • F7 throwing setPointerCapture + outside release cl
   Object.defineProperty(globalThis,'window',{value:{addEventListener:addWin,removeEventListener:rmWin},configurable:true})
   Object.defineProperty(globalThis,'matchMedia',{value:()=>({matches:false,addEventListener(){},removeEventListener(){}}),configurable:true})
   Object.defineProperty(globalThis,'Option',{value:function(label,value){this.label=label;this.value=value},configurable:true})
-  Object.defineProperty(globalThis,'requestAnimationFrame',{value:()=>1,configurable:true})
+  const rafQueue=[]
+  Object.defineProperty(globalThis,'requestAnimationFrame',{value:cb=>{rafQueue.push(cb);return rafQueue.length},configurable:true})
   Object.defineProperty(globalThis,'cancelAnimationFrame',{value(){},configurable:true})
   t.after(()=>{
     for(const fn of closers)fn()
@@ -267,14 +268,26 @@ test('ORA-BR-POOL-POINTER • F7 throwing setPointerCapture + outside release cl
   canvas.onpointerdown({isPrimary:true,button:0,pointerId:3,clientX:250,clientY:190,buttons:1})
   canvas.onpointerup({isPrimary:true,pointerId:3,clientX:200,clientY:190})
   assert.equal(writes.length,1,'new drag after outside release shoots normally')
+  while(rafQueue.length) rafQueue.shift()(performance.now()+10000)
   // buttons===0 on pointermove also clears drag cleanly.
   canvas.onpointerdown({isPrimary:true,button:0,pointerId:4,clientX:190,clientY:190,buttons:1})
+  assert.equal(winListeners.get('pointerup')?.size,1,'window pointerup attached for pointer 4')
   canvas.onpointermove({isPrimary:true,pointerId:4,clientX:120,clientY:190,buttons:0})
   assert.equal(winListeners.get('pointerup')?.size,0,'buttons===0 must clean up drag listeners')
   canvas.onpointerup({isPrimary:true,pointerId:4,clientX:120,clientY:190})
   assert.equal(writes.length,1,'buttons===0 must cancel drag before pointerup')
+  // R2-3: A different primary pointer lifting must NOT clear the active drag on pointer 7.
+  canvas.onpointerdown({isPrimary:true,button:0,pointerId:7,clientX:190,clientY:190,buttons:1})
+  assert.equal(winListeners.get('pointerup')?.size,1,'window pointerup attached for pointer 7')
+  fireWin('pointerup',{type:'pointerup',isPrimary:true,pointerId:99})
+  assert.equal(winListeners.get('pointerup')?.size,1,'different primary pointerup must not cancel active drag')
+  canvas.onpointerup({isPrimary:true,pointerId:7,clientX:120,clientY:190})
+  assert.equal(writes.length,2,'active drag on pointer 7 completes normally after unrelated primary pointerup')
+  assert.equal(winListeners.get('pointerup')?.size,0)
+  while(rafQueue.length) rafQueue.shift()(performance.now()+10000)
   // Listener cleanup on close.
   canvas.onpointerdown({isPrimary:true,button:0,pointerId:5,clientX:190,clientY:190,buttons:1})
+  assert.equal(winListeners.get('pointerup')?.size,1,'window pointerup attached for pointer 5')
   for(const fn of closers.splice(0))fn()
   for(const set of winListeners.values()) assert.equal(set.size,0,'window listeners cleaned up on close')
 })

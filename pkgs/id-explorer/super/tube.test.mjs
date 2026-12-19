@@ -354,9 +354,17 @@ test('ORA-TUBE-WARN-AND-NAN • F3 open-panel warning syncs from api.freight(), 
   assert.deepEqual(messages,['Alrighty'])
   assert.equal(trips.length,1)
   assert.equal(storage.get('transit.v1').warned,true)
-  // Non-finite replayTrip clock and drawRide t=NaN must emit zero NaN transforms/positions.
+  // Non-finite replayTrip clock, missing/corrupt person coords, and drawRide t=NaN must emit zero NaN transforms/positions.
   const rider={x:0,y:0,trip:[10000,0,0,1088,0,0]}
   assert.equal(replayTrip(rider,NaN),rider)
+  assert.deepEqual(replayTrip(null,1000),{x:0,y:0,moving:false,ride:null})
+  assert.deepEqual(replayTrip(undefined,1000),{x:0,y:0,moving:false,ride:null})
+  assert.deepEqual(replayTrip({x:NaN,y:0,trip:[1000,0,0,1088,0,0]},1500),{x:0,y:0,moving:false,ride:null})
+  // Throwing api.freight() during submit must not emit an unhandled exception.
+  api.freight=()=>{throw Error('freight offline')}
+  X.value='106';Y.value='0'
+  assert.doesNotThrow(()=>slots.form.onsubmit({preventDefault(){}}))
+  assert.equal(trips.length,2)
   const ops=[]
   const ctx=new Proxy({rotate:a=>ops.push(['rotate',a]),scale:(x,y)=>ops.push(['scale',x,y]),translate:(x,y)=>ops.push(['translate',x,y])},{get:(o,k)=>o[k]??(()=>{})})
   floor.drawRide(ctx,()=>ops.push(['draw']),{from:{x:0,y:0,kind:'tube'},to:{x:1088,y:0,kind:'iris'},t:NaN,still:false},{x:0,y:0})

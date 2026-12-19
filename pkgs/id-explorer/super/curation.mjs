@@ -83,7 +83,7 @@ export function selectGames(catalog,order,featured=[]) {
 // Call at boot and on the existing pose cadence. World watches are scoped to
 // modal panels, whereas cabinet selection must survive every panel close.
 const sameOrder=(a,b)=>{
-  if(a===b) return true
+  if(Object.is(a,b)) return true
   if(!Array.isArray(a)||!Array.isArray(b)||a.length!==b.length) return false
   for(let i=0;i<a.length;i++) if(!Object.is(a[i],b[i])) return false
   return true

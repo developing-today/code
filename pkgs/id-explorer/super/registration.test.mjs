@@ -378,6 +378,7 @@ test('ORA-REG-HARDEN • F1 meta wipe reconciliation, F2 finite player guard, F4
   const restoredF1=store.restore(f1,{x:0,y:0},500)
   assert.equal(restoredF1.total,5)
   assert.equal(restoredF1.entries.length,5)
+  assert.equal(db.prepare('SELECT next_seq FROM super_stops_meta WHERE actor=?').get(f1).next_seq,5,'recoverFromEvents must preserve MAX(seq)')
   store.register({id:f1,x:20*1088,y:0},{x:20,y:0},undefined,501)
   const seqRows=db.prepare('SELECT seq FROM super_stop_rows WHERE actor=? ORDER BY seq DESC').all(f1).map(r=>r.seq)
   assert.equal(new Set(seqRows).size,6,'zero duplicate seq after meta wipe')
@@ -415,6 +416,53 @@ test('ORA-REG-HARDEN • F1 meta wipe reconciliation, F2 finite player guard, F4
   store.restore(f5g,origin,200)
   assert.equal(db.prepare('SELECT guest FROM super_stops_meta WHERE actor=?').get(f5u).guest,1)
   assert.equal(db.prepare('SELECT guest FROM super_stops_meta WHERE actor=?').get(f5g).guest,0)
+
+  const f1b='u-'+'e'.repeat(32)
+  for(let i=0;i<5;i++){
+    const pt={x:4*i,y:0}
+    store.register({id:f1b,x:pt.x*1088,y:0},pt,undefined,100+i)
+  }
+  db.prepare('INSERT INTO events(at,actor,kind,payload) VALUES(?,?,?,?)').run(102,f1b,'trip',JSON.stringify({phase:'start',trip:[102,24*1088,0,28*1088,0,0]}))
+  db.prepare('DELETE FROM super_stops_meta WHERE actor=?').run(f1b)
+  const restoredF1b=store.restore(f1b,{x:0,y:0},500)
+  assert.equal(restoredF1b.total,6)
+  assert.equal(db.prepare('SELECT next_seq FROM super_stops_meta WHERE actor=?').get(f1b).next_seq,6,'3rd uninserted event row advances next_seq past existing MAX(seq)')
+  const f1bSeqs=db.prepare('SELECT seq FROM super_stop_rows WHERE actor=? ORDER BY seq DESC').all(f1b).map(r=>r.seq)
+  assert.equal(new Set(f1bSeqs).size,6)
+
+  // R2-3: recoverFromEvents rejects string/null/empty/boolean trip array coercion.
+  const f4c='u-'+'6'.repeat(32)
+  for(const [idx,trip] of [
+    [1,0,0,'109888',0,0],
+    [1,0,0,null,-90496,0],
+    [1,null,null,0,0,0],
+    [1,'','',0,0,0],
+    [1,false,false,0,0,0]
+  ].entries()){
+    db.prepare('INSERT INTO events(at,actor,kind,payload) VALUES(?,?,?,?)').run(300+idx,f4c,'trip',JSON.stringify({phase:'start',trip}))
+  }
+  const r4c=store.restore(f4c,{x:0,y:0},400)
+  assert.deepEqual(r4c,{entries:[],warned:false,total:0,hasMore:false,nextCursor:null})
+  assert.equal(store.permits(f4c,origin),false)
+
+  // R2-2: migrated g-legacy-signed-vip with guest=0 retains guest=0 across register() and survives guest eviction flood.
+  const evictDb=new sqlite.DatabaseSync(':memory:')
+  t.after(()=>evictDb.close())
+  evictDb.exec('CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, actor TEXT, kind TEXT, payload TEXT)')
+  const evictStore=openRegistration(cursorSql(evictDb),{maxGuestProfiles:2,guestStaleMs:10})
+  const vip='g-legacy-signed-vip'
+  evictDb.prepare('INSERT INTO super_stops(actor,guest,touched,data) VALUES(?,?,?,?)').run(vip,0,100,JSON.stringify({entries:[origin],warned:true}))
+  evictStore.restore(vip,origin,200)
+  assert.equal(evictDb.prepare('SELECT guest FROM super_stops_meta WHERE actor=?').get(vip).guest,0)
+  evictStore.register({id:vip,x:4*1088,y:0},other,undefined,201)
+  assert.equal(evictDb.prepare('SELECT guest FROM super_stops_meta WHERE actor=?').get(vip).guest,0,'register() must preserve existing guest=0')
+  for(let i=0;i<10;i++){
+    const gid='g-vip-flood-'+i
+    evictStore.register({id:gid,x:0,y:0},origin,undefined,1000+i)
+    evictStore.register({id:gid,x:4*1088,y:0},other,undefined,1000+i)
+  }
+  assert.equal(evictStore.permits(vip,origin),true,'VIP with guest=0 must not be evicted by guest flood')
+  assert.equal(evictStore.permits(vip,other),true)
 
   // REG-PARTIAL-WIPE-ROWS: clearing super_stop_rows reconciles stop_count=0 while keeping permanent flags.
   db.prepare('DELETE FROM super_stop_rows WHERE actor=?').run(f4a)

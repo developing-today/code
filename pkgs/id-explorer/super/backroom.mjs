@@ -230,7 +230,7 @@ function pool(root,api) {
     hostWindow?.removeEventListener?.('blur',onWindowCancel)
   }
   const onWindowUp=e=>{
-    if (drag && (activePointer===null || e?.pointerId===activePointer || e?.isPrimary)) {
+    if (drag && (activePointer===null || e?.pointerId===activePointer || (e?.pointerId===undefined && e?.isPrimary))) {
       finishDrag()
       if (!rolling) draw()
     }
