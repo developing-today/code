@@ -271,7 +271,7 @@ def _inspect_result_kind(blob, has_app_result):
         if match:
             return match.group(1)
     if "RunEnvelope.encode_run_records" in blob:
-        if "result_kind: Score(" in blob:
+        if "result_kind: Score(" in blob or "RunEnvelope.solo_points(" in blob:
             return "score"
         if "result_kind: Match" in blob:
             return "match"

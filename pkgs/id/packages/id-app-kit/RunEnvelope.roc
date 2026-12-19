@@ -124,42 +124,77 @@ RunEnvelope := {}.{
         RocJson.Object(with_reason)
     }
 
-    ## Combine app-specific fields with canonical id.run/v1 metadata and gated app_result.
-    encode_run_records : RunMeta, AppResult, List({ key : Str, value : RocJson }) -> Str
-    encode_run_records = |meta, result, extra| {
-        none_reason = match result.result_kind {
-            None(r) => r
-            _ => ""
-        }
-        has_result_kind = match result.result_kind {
-            None(_) => Bool.False
-            _ => Bool.True
-        }
-        gated_eligible = !is_excluded_app(meta.app_id)
-            and !is_excluded_app(result.app_id)
-            and has_result_kind
-            and result.leaderboard_eligible
-            and !meta.next_tick_assisted
-            and !meta.adjusted
-            and !meta.offline
-        gated_reason = if is_excluded_app(meta.app_id) or is_excluded_app(result.app_id) {
+    ## A solo points game can supply a deterministic result without owning any host services.
+    ## The wrapper supplies its own session ID and event order. A tick count can repeat.
+    solo_run : Str, U64, U64 -> RunMeta
+    solo_run = |app_id, seed, tick| {
+        app_id, seed, tick, run_schema: "id.run/v1", seq: tick, round: 1,
+        paused: Bool.False, last_step_mode: "play", next_tick_assisted: Bool.False,
+        adjusted: Bool.False, offline: Bool.False, settings: [], settings_rev: 0, cohort: "default",
+    }
+
+    ## Only a completed run can produce a score offer. The guest supplies no authority.
+    solo_points : RunMeta, U64, Bool, Str -> AppResult
+    solo_points = |meta, points, finished, summary| {
+        app_id: meta.app_id, result_kind: Score(points), metric: "points",
+        cohort: meta.cohort, provenance: SelfReported, leaderboard_eligible: finished,
+        excluded_reason: if finished { "" } else { "in_progress" },
+        players: ["player"], outcome: if finished { "finished" } else { "in_progress" }, summary,
+    }
+
+    ## One policy for both the wire record and native service adapters.
+    gated_result : RunMeta, AppResult -> AppResult
+    gated_result = |meta, result| {
+        reason = if is_excluded_app(meta.app_id) or is_excluded_app(result.app_id) {
             "pool_has_no_score"
-        } else if !has_result_kind and none_reason != "" {
-            none_reason
+        } else if meta.run_schema != "id.run/v1" or meta.app_id == "" or meta.app_id != result.app_id {
+            "invalid_run"
+        } else if meta.cohort == "" or meta.cohort != result.cohort {
+            "cohort_mismatch"
         } else if meta.next_tick_assisted {
             "next_tick_assisted"
         } else if meta.adjusted {
             "adjusted"
-        } else if meta.offline {
+        } else if meta.offline or result.provenance == Offline {
             "offline"
+        } else if result.outcome == "in_progress" or result.outcome == "" {
+            "in_progress"
         } else {
-            result.excluded_reason
+            match result.result_kind {
+                None(r) => if r == "" { "no_result" } else { r }
+                Score(_) if result.metric == "" => "missing_metric"
+                _ => result.excluded_reason
+            }
         }
-        gated_result = {
+        {
             ..result,
-            leaderboard_eligible: gated_eligible,
-            excluded_reason: gated_reason,
+            leaderboard_eligible: result.leaderboard_eligible and reason == "",
+            excluded_reason: reason,
         }
+    }
+
+    ## Effects are descriptions, never posts. The host still needs an enabled
+    ## service, a fresh completion, an authenticated player and explicit consent.
+    ScoreOffer : { app_id : Str, metric : Str, cohort : Str, score : U64 }
+    ScorePlan : [Pending, PrivateOnly, Offer(ScoreOffer)]
+    score_plan : RunMeta, AppResult -> ScorePlan
+    score_plan = |meta, result| {
+        checked = gated_result(meta, result)
+        if result.outcome == "in_progress" or result.outcome == "" {
+            Pending
+        } else {
+            match checked.result_kind {
+                Score(n) if checked.leaderboard_eligible =>
+                    Offer({ app_id: meta.app_id, metric: checked.metric, cohort: meta.cohort, score: n })
+                _ => PrivateOnly
+            }
+        }
+    }
+
+    ## Combine app-specific fields with canonical id.run/v1 metadata and gated app_result.
+    encode_run_records : RunMeta, AppResult, List({ key : Str, value : RocJson }) -> Str
+    encode_run_records = |meta, result, extra| {
+        checked = gated_result(meta, result)
         settings_val = match RocJson.decode(Settings.encode_settings_json(meta.settings)) {
             Ok(v) => v
             Err(_) => RocJson.Object([])
@@ -178,10 +213,16 @@ RunEnvelope := {}.{
             { key: "settings_rev", value: RocJson.Number(U64.to_str(meta.settings_rev)) },
             { key: "cohort", value: RocJson.String(meta.cohort) },
             { key: "settings", value: settings_val },
-            { key: "ranked", value: RocJson.Bool(gated_eligible) },
-            { key: "app_result", value: encode_app_result(gated_result) },
+            { key: "ranked", value: RocJson.Bool(checked.leaderboard_eligible) },
+            { key: "app_result", value: encode_app_result(checked) },
         ]
-        merged = List.concat(extra, run_fields)
+        # An extension must never shadow the canonical run fields.
+        extras = List.keep_if(extra, |entry| match List.find_first(run_fields, |field| field.key == entry.key) {
+            Ok(_) => Bool.False
+            Err(_) => entry.key != "app_id"
+        })
+        header = [{ key: "app_id", value: RocJson.String(meta.app_id) }]
+        merged = List.concat(header, List.concat(extras, run_fields))
         match RocJson.encode_document(RocJson.Object(merged)) {
             Ok(json) => json
             Err(_) => "{}"
