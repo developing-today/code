@@ -247,8 +247,10 @@ export class Catalog {
     const existing = this.one("SELECT id FROM releases WHERE namespace = ? AND name = ?", namespace, name);
     const id = existing?.id ?? crypto.randomUUID();
     const usage = this.one(`SELECT count(*) AS total, count(*) FILTER(WHERE namespace = ?) AS owned,
-      coalesce(sum(length(CAST(manifest AS BLOB))), 0) AS bytes FROM releases WHERE id != ?`, namespace, id);
-    requireValue(usage.total < 256 && usage.owned < 64 && usage.bytes + size <= 4194304,
+      coalesce(sum(length(CAST(manifest AS BLOB))), 0) AS bytes,
+      coalesce(sum(length(CAST(manifest AS BLOB))) FILTER(WHERE namespace = ?), 0) AS ownedBytes
+      FROM releases WHERE id != ?`, namespace, namespace, id);
+    requireValue(usage.total < 256 && usage.owned < 64 && usage.ownedBytes + size <= 524288 && usage.bytes + size <= 4194304,
       "Catalog capacity reached.", 409);
     // Invalidate before writing. A rollback costs one cold read, never an
     // uncommitted view. Both inline publication and finalized R2 uploads pass here.
@@ -307,9 +309,12 @@ export class Catalog {
   rollback(actor, { id, seq }, now = Date.now()) {
     checkActor(actor);
     requireValue(!actor.guest, "Sign in to rollback a release.", 403);
+    requireValue(typeof id === "string" && id.length >= 1 && id.length <= 256, "Choose a valid release ID.");
     requireValue(Number.isSafeInteger(seq) && seq > 0, "Choose a valid release version.");
     const current = this.one("SELECT id, namespace, name FROM releases WHERE id = ?", id);
     requireValue(current, "Unknown publisher release.", 404);
+    // Verify namespace authority before querying release_history to prevent seq probing.
+    this.checkPublisher(actor, { namespace: current.namespace, name: current.name, shards: 1 });
     const target = this.one("SELECT * FROM release_history WHERE id = ? AND seq = ?", id, seq);
     requireValue(target, "Release version not found.", 404);
     const targetManifest = JSON.parse(target.manifest);
@@ -345,7 +350,8 @@ export class Catalog {
 
   createToken(actor, { tokenHash, prefix, label, scopes }, now = Date.now()) {
     checkActor(actor);
-    requireValue(!actor.guest && !actor.apiToken, "Sign in with an interactive session to manage tokens.", 403);
+    requireValue(!actor.guest && !actor.apiToken && !actor.switched,
+      "Sign in directly with your original ID to manage tokens.", 403);
     requireValue(typeof tokenHash === "string" && /^[a-f0-9]{64}$/.test(tokenHash), "Invalid token digest.");
     requireValue(typeof prefix === "string" && /^idp_[a-f0-9]{8}$/.test(prefix), "Invalid token prefix.");
     const cleanLabel = typeof label === "string" ? label.trim().normalize("NFC") : "";
@@ -355,6 +361,9 @@ export class Catalog {
     requireValue(Array.isArray(scopes) && scopes.length >= 1 && scopes.length <= 3 &&
       scopes.every((s) => validScopes.includes(s)), "Choose token scopes from read, publish, rollback.");
     const uniqueScopes = [...new Set(scopes)];
+    this.rows(`DELETE FROM publisher_tokens WHERE actor = ? AND revoked IS NOT NULL AND token_hash NOT IN (
+      SELECT token_hash FROM publisher_tokens WHERE actor = ? AND revoked IS NOT NULL ORDER BY revoked DESC LIMIT 16)`,
+    actor.id, actor.id);
     const activeCount = this.one("SELECT count(*) AS n FROM publisher_tokens WHERE actor = ? AND revoked IS NULL",
       actor.id).n;
     requireValue(activeCount < 16, "Revoke an existing token before creating another (max 16).", 409);
@@ -366,9 +375,10 @@ export class Catalog {
 
   listTokens(actor) {
     checkActor(actor);
-    requireValue(!actor.guest && !actor.apiToken, "Sign in with an interactive session to view tokens.", 403);
+    requireValue(!actor.guest && !actor.apiToken && !actor.switched,
+      "Sign in directly with your original ID to view tokens.", 403);
     const rows = this.rows(`SELECT prefix, label, scopes, created, last_used, revoked
-      FROM publisher_tokens WHERE actor = ? ORDER BY created DESC`, actor.id);
+      FROM publisher_tokens WHERE actor = ? ORDER BY created DESC LIMIT 32`, actor.id);
     return {
       tokens: rows.map((r) => ({
         prefix: r.prefix,
@@ -383,19 +393,24 @@ export class Catalog {
 
   revokeToken(actor, prefix, now = Date.now()) {
     checkActor(actor);
-    requireValue(!actor.guest && !actor.apiToken, "Sign in with an interactive session to revoke tokens.", 403);
+    requireValue(!actor.guest && !actor.apiToken && !actor.switched,
+      "Sign in directly with your original ID to revoke tokens.", 403);
     requireValue(typeof prefix === "string" && /^idp_[a-f0-9]{8}$/.test(prefix), "Invalid token prefix.");
     const updated = this.rows(`UPDATE publisher_tokens SET revoked = ?
       WHERE actor = ? AND prefix = ? AND revoked IS NULL RETURNING prefix`, now, actor.id, prefix);
     requireValue(updated.length === 1, "Active token not found.", 404);
+    this.rows(`DELETE FROM publisher_tokens WHERE actor = ? AND revoked IS NOT NULL AND token_hash NOT IN (
+      SELECT token_hash FROM publisher_tokens WHERE actor = ? AND revoked IS NOT NULL ORDER BY revoked DESC LIMIT 16)`,
+    actor.id, actor.id);
     return { revoked: true, prefix };
   }
 
   verifyToken(tokenHash, now = Date.now()) {
     if (typeof tokenHash !== "string" || !/^[a-f0-9]{64}$/.test(tokenHash)) return null;
-    const row = this.one(`SELECT actor, scopes FROM publisher_tokens
+    const row = this.one(`SELECT actor, scopes, created FROM publisher_tokens
       WHERE token_hash = ? AND revoked IS NULL`, tokenHash);
     if (!row) return null;
+    if (row.created + 90 * 86400_000 <= now) return null;
     this.rows("UPDATE publisher_tokens SET last_used = ? WHERE token_hash = ?", now, tokenHash);
     return { id: row.actor, admin: false, guest: false, apiToken: true, scopes: JSON.parse(row.scopes) };
   }

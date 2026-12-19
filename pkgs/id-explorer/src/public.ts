@@ -21,9 +21,12 @@ import {
   privateStreamPath,
   privateStreamInternal,
   privateStreamNotifyInternal,
+  privateStreamRevokeInternal,
   routePrivateStream,
   servePrivateStream,
   deliverPrivateNotice,
+  revokePrivateStream,
+  revokePrivateSessions,
   notifyPrivateActors,
 } from "./private-stream.mjs";
 import { hasOverride, withTarget } from "../community/target.mjs";
@@ -446,7 +449,13 @@ export class PublicLaunchpad {
     private state: DurableObjectState,
     private env: Env,
   ) {
-    this.accounts = new PublisherAccounts(state.storage, env.GOOGLE_CLIENT_ID, env.GOOGLE_ANDROID_CLIENT_ID);
+    this.accounts = new PublisherAccounts(
+      state.storage,
+      env.GOOGLE_CLIENT_ID,
+      env.GOOGLE_ANDROID_CLIENT_ID,
+      (actorId: string, sessionHashes: string[]) =>
+        revokePrivateSessions(this.env.STORE, actorId, sessionHashes, (p: Promise<unknown>) => this.state.waitUntil(p)),
+    );
   }
   // Bound write attempts before hashing, storage or remote I/O. An expired
   // window is reusable even after hibernation. Quotas remain provisional.
@@ -496,8 +505,9 @@ export class PublicLaunchpad {
     if (path === chatInternal) return serveChat(this.state, this.env.STORE, request);
     if (path === livePath) return serveLive(this, request, this.liveModule);
     if (path === pairRelayInternal) return servePairRelay(this, request);
-    if (path === privateStreamInternal) return servePrivateStream(this.state, request);
-    if (path === privateStreamNotifyInternal) return deliverPrivateNotice(this.state, request);
+    if (path === privateStreamInternal) return servePrivateStream(this.state, request, this.env.STORE);
+    if (path === privateStreamNotifyInternal) return deliverPrivateNotice(this.state, request, this.env.STORE);
+    if (path === privateStreamRevokeInternal) return revokePrivateStream(this.state, request, this.env.STORE);
     if (path === reachPath) return serveReach(this, this.state, request);
     if (path.startsWith("/internal/drift-haven/")) return serveHaven(this.state, this.env.STORE, request);
     if (path === "/try/haven/api") {
@@ -553,6 +563,14 @@ export class PublicLaunchpad {
         { liveModule: this.liveModule, realmModule: this.realmModule, gardenModule: this.gardenModule },
       );
     if (path === "/try/player/profile") {
+      const reqUrl = new URL(request.url);
+      if (reqUrl.origin === "https://catalog.internal" && request.headers.get("x-private-session-lookup") === "1") {
+        const info = await this.accounts.sessionInfo(request);
+        return Response.json(
+          info ? { id: info.id, sessionHash: info.sessionHash, expires: info.expires } : { id: null },
+          { headers: { "cache-control": "private, no-store" } },
+        );
+      }
       const actor = await this.accounts.actor(request);
       return Response.json(
         { id: actor.guest ? null : actor.id },
