@@ -914,21 +914,23 @@ if (HAS_DOM) {
     })
     const enabled=()=>!dialog.open&&compose.hidden&&!api.validating()
     touch=touchControls({joy,log:(...args)=>{log(...args);wake()},jump,act:()=>interact(),enabled,settings:preferences})
-    clearTap=tapTarget(canvas,()=>enabled()&&!tube.riding(),e=>{
-      wake()
+    const pressPoint=e=>{
       const r=canvas.getBoundingClientRect()
-      const pos=screenToWorld(e.clientX,e.clientY,cam,zoom,{
+      return screenToWorld(e.clientX,e.clientY,cam,zoom,{
         rectLeft:r.left,rectTop:r.top,rectWidth:r.width,rectHeight:r.height,
         offsetWidth:canvas.offsetWidth,offsetHeight:canvas.offsetHeight,
         clientWidth:canvas.clientWidth,clientHeight:canvas.clientHeight,
         clientLeft:canvas.clientLeft,clientTop:canvas.clientTop,
         viewportWidth:innerWidth,viewportHeight:innerHeight,
       })
+    }
+    clearTap=tapTarget(canvas,()=>enabled()&&!tube.riding(),pos=>{
       if(!pos)return
+      wake()
       if(preferences.tapWalk&&player.emote!=='fall')return walker.go(pos)
       const o=near(pos,nearby.filter(o=>gap(player,o)<88))
       if(o&&gap(pos,o)<48)interact(o)
-    })
+    },pressPoint)
     return ()=>({x:joy.x+Number(keyOwners.has('d'))-Number(keyOwners.has('a')),y:joy.y+Number(keyOwners.has('s'))-Number(keyOwners.has('w')),fast:fast()})
   }
 

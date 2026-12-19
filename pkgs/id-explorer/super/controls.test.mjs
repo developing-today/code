@@ -40,3 +40,21 @@ test('journal keeps exact settings and the selected seat without unrelated text'
   const pose=write('pose',{emote:'sit',seat:{x:-1084,y:3036}})
   assert.deepEqual([pose.x,pose.y,pose.seatX,pose.seatY],[-1050,3020,-1084,3036])
 })
+
+test('press oracle • commit the original world point only for the pointer that pressed',()=>{
+  const canvas={setPointerCapture(){}},hits=[]
+  let left=100
+  const event={pointerId:17,button:0,isPrimary:true,clientX:20,clientY:60}
+  tapTarget(canvas,()=>true,target=>hits.push(target),e=>left+e.clientX)
+  canvas.onpointerdown(event)
+  left=200
+  canvas.onlostpointercapture({...event,pointerId:16})
+  canvas.onpointercancel({...event,pointerId:18})
+  assert.deepEqual(hits,[])
+  canvas.onpointerup({...event,clientX:23})
+  assert.deepEqual(hits,[120])
+  canvas.onpointerdown(event)
+  canvas.onlostpointercapture(event)
+  canvas.onpointerup(event)
+  assert.deepEqual(hits,[120])
+})

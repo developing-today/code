@@ -172,13 +172,53 @@ async function verify(browser,url){
   }finally{await context.close()}
 }
 
+// Keep a real finger down through the end of the two-line startup notice.
+// The stationary camera and the original world point are independent oracles.
+async function noticeWalk(browser,url){
+  const context=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,isMobile:true,serviceWorkers:'block'})
+  try{
+    const page=await context.newPage()
+    const cdp=await context.newCDPSession(page)
+    page.setDefaultTimeout(9000)
+    await page.addInitScript(()=>{
+      Object.defineProperty(navigator,'onLine',{value:false})
+      localStorage.setItem('super.guest.controls',JSON.stringify({tapWalk:true,cameraZoom:.8,runMode:'toggle'}))
+    })
+    await page.goto(url)
+    await page.locator('#world[data-motion="idle"]').waitFor()
+    const point=()=>page.locator('#world').evaluate(c=>{
+      const m=c.getContext('2d').getTransform()
+      const x=(m.a*-725+m.e)*c.clientWidth/c.width,y=(m.d*3050+m.f)*c.clientHeight/c.height
+      return {x,y,hit:document.elementFromPoint(x,y)===c,h:document.querySelector('#hint').offsetHeight}
+    })
+    const before=await point()
+    assert.ok(before.hit)
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:before.x,y:before.y,id:1}]})
+    await page.waitForFunction(h=>document.querySelector('#hint').offsetHeight<h,before.h)
+    await page.waitForTimeout(600)
+    const after=await point()
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+    await page.waitForFunction(()=>{
+      const d=document.querySelector('#world').dataset
+      return d.motion==='idle'&&+d.x< -690
+    })
+    const feet=await page.locator('#world').evaluate(c=>[+c.dataset.x,+c.dataset.y])
+    console.log('NOTICE',JSON.stringify({before,after,feet}))
+    assert.ok(Math.hypot(feet[0]+725,feet[1]-3050)<4,'tap missed the pressed tile')
+    assert.ok(Math.hypot(before.x-after.x,before.y-after.y)<=1,'the notice moved the camera')
+    console.log('PASS • steady reception through hint expiry and held floor tap')
+  }finally{await context.close()}
+}
+
 await mkdir(out,{recursive:true})
 server.listen(0,'127.0.0.1')
 await once(server,'listening')
 let browser
 try{
   browser=await chromium.launch({executablePath:process.env.CHROME_BIN||'/usr/bin/google-chrome',headless:true})
-  await verify(browser,'http://127.0.0.1:'+server.address().port+'/try/super/')
+  const url='http://127.0.0.1:'+server.address().port+'/try/super/'
+  await noticeWalk(browser,url)
+  await verify(browser,url)
 }finally{
   await browser?.close()
   server.close()
