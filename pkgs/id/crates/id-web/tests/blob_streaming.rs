@@ -500,7 +500,12 @@ async fn aborted_raw_and_multipart_uploads_leak_zero_temp_files() {
     let mut temp_files = Vec::new();
     find_files_recursive(&h._dir.path().join("blobs").join("temp"), &mut temp_files);
     assert_eq!(temp_files.len(), 0, "leaked files in <blobs>/temp/: {temp_files:?}");
-    assert_eq!(count_stage_files_for_pid(), stage_before, "leaked .id-upload-stage files");
+    assert_eq!(count_stage_files_for_pid(), stage_before, "leaked .id-upload-stage files in temp_dir");
+    if let Some(stage_dir) = h.state.upload_stage_dir.as_deref() {
+        let mut stage_files = Vec::new();
+        find_files_recursive(stage_dir, &mut stage_files);
+        assert_eq!(stage_files.len(), 0, "leaked files in upload_stage_dir: {stage_files:?}");
+    }
 
     server.abort();
     h.endpoint.close().await;
@@ -652,3 +657,227 @@ async fn multipart_r2_security_and_compatibility_regressions() {
 
     h.endpoint.close().await;
 }
+
+#[tokio::test]
+async fn blob_upload_enforces_configurable_max_bytes_raw_chunked_and_multipart() {
+    // Oracle (#27932): exact-cap upload returns 200; 1-byte-over raw (Content-Length &
+    // chunked) and multipart return 413 Payload Too Large with 0 leaked stage files.
+    let _rss_guard = RSS_ISOLATION_GATE.read().await;
+    let mut h = Harness::fs().await;
+    let cap: u64 = 128 * 1024; // >64 KiB so it spills to disk before hitting the cap
+    h.state.set_blob_upload_limiter(id_web::BlobUploadLimiter::new(
+        Some(cap),
+        16,
+        120,
+        std::time::Duration::from_secs(60),
+    ));
+    let router = create_router(h.state.clone(), WebSecurity::default());
+
+    // Exact cap succeeds (raw).
+    let exact = deterministic_bytes(cap as usize, 11);
+    let exact_hex = Hash::new(&exact).to_hex();
+    let ok_resp = router.clone().oneshot(
+        Request::builder()
+            .method("POST")
+            .uri("/api/blobs/upload?filename=exact.bin")
+            .header(header::CONTENT_TYPE, "application/octet-stream")
+            .header(header::CONTENT_LENGTH, exact.len().to_string())
+            .body(Body::from(exact))
+            .unwrap(),
+    ).await.unwrap();
+    assert_eq!(ok_resp.status(), StatusCode::OK);
+    let ok_json: serde_json::Value = serde_json::from_slice(&to_bytes(ok_resp.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(ok_json["hash"], exact_hex);
+
+    // 1 byte over with Content-Length header rejected 413 fast-path.
+    let over = deterministic_bytes(cap as usize + 1, 12);
+    let cl_over = router.clone().oneshot(
+        Request::builder()
+            .method("POST")
+            .uri("/api/blobs/upload?filename=over-cl.bin")
+            .header(header::CONTENT_TYPE, "application/octet-stream")
+            .header(header::CONTENT_LENGTH, over.len().to_string())
+            .body(Body::from(over.clone()))
+            .unwrap(),
+    ).await.unwrap();
+    assert_eq!(cl_over.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    let cl_json: serde_json::Value = serde_json::from_slice(&to_bytes(cl_over.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(cl_json["reason"], "payload_too_large");
+    assert_eq!(cl_json["max_upload_bytes"], cap);
+
+    // 1 byte over streamed without Content-Length rejected 413 mid-stream, cleaning stage file.
+    let chunks: Vec<axum::body::Bytes> = over.chunks(32 * 1024).map(axum::body::Bytes::copy_from_slice).collect();
+    let stream = futures_lite::stream::iter(chunks.into_iter().map(Ok::<_, std::io::Error>));
+    let stream_over = router.clone().oneshot(
+        Request::builder()
+            .method("POST")
+            .uri("/api/blobs/upload?filename=over-stream.bin")
+            .header(header::CONTENT_TYPE, "application/octet-stream")
+            .body(Body::from_stream(stream))
+            .unwrap(),
+    ).await.unwrap();
+    assert_eq!(stream_over.status(), StatusCode::PAYLOAD_TOO_LARGE);
+
+    // 1 byte over multipart payload rejected 413, leaving 0 stage files.
+    let (mp_st, mp_body) = post_multipart(&router, "/api/blobs/upload", "over-mp.bin", "application/octet-stream", &over).await;
+    assert_eq!(mp_st, StatusCode::PAYLOAD_TOO_LARGE, "{}", String::from_utf8_lossy(&mp_body));
+
+    let stage_dir = h.state.upload_stage_dir.as_deref().expect("persistent state sets upload_stage_dir");
+    let mut stage_files = Vec::new();
+    find_files_recursive(stage_dir, &mut stage_files);
+    assert_eq!(stage_files.len(), 0, "413 rejections leaked stage files: {stage_files:?}");
+
+    h.endpoint.close().await;
+}
+
+#[tokio::test]
+async fn blob_upload_enforces_in_flight_concurrency_and_per_source_rate_limit() {
+    // Oracle (#27932): max_in_flight=1 rejects overlapping upload with 429 concurrency_limited
+    // and releases the slot on completion; per-source rate limit rejects 3rd upload from same IP
+    // with 429 rate_limited + Retry-After while another IP succeeds.
+    let _rss_guard = RSS_ISOLATION_GATE.read().await;
+    let mut h = Harness::mem().await;
+    h.state.set_blob_upload_limiter(id_web::BlobUploadLimiter::new(
+        Some(1024 * 1024),
+        1,
+        2,
+        std::time::Duration::from_secs(60),
+    ));
+    let router = create_router(h.state.clone(), WebSecurity::default());
+
+    let (tx, rx) = tokio::sync::mpsc::channel::<Result<axum::body::Bytes, std::io::Error>>(4);
+    let body_stream = futures_lite::stream::unfold(rx, |mut rx| async move {
+        let item = rx.recv().await?;
+        Some((item, rx))
+    });
+    let ip_a: std::net::SocketAddr = "203.0.113.10:40001".parse().unwrap();
+    let ip_b: std::net::SocketAddr = "203.0.113.20:40002".parse().unwrap();
+
+    let mut req1 = Request::builder()
+        .method("POST")
+        .uri("/api/blobs/upload?filename=one.bin")
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .body(Body::from_stream(body_stream))
+        .unwrap();
+    req1.extensions_mut().insert(axum::extract::ConnectInfo(ip_a));
+    let first_task = tokio::spawn({
+        let router = router.clone();
+        async move { router.oneshot(req1).await.unwrap() }
+    });
+    tx.send(Ok(axum::body::Bytes::from_static(b"part1"))).await.unwrap();
+    // Wait briefly until first_task has acquired its concurrency slot.
+    for _ in 0..50 {
+        if h.state.blob_upload_limiter.in_flight_count() == 1 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(h.state.blob_upload_limiter.in_flight_count(), 1);
+
+    // Second concurrent upload is refused with 429 concurrency_limited.
+    let mut req_conc = Request::builder()
+        .method("POST")
+        .uri("/api/blobs/upload?filename=two.bin")
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .body(Body::from(b"concurrent".as_slice()))
+        .unwrap();
+    req_conc.extensions_mut().insert(axum::extract::ConnectInfo(ip_b));
+    let conc_resp = router.clone().oneshot(req_conc).await.unwrap();
+    assert_eq!(conc_resp.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(conc_resp.headers().contains_key(header::RETRY_AFTER));
+    let conc_json: serde_json::Value = serde_json::from_slice(&to_bytes(conc_resp.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(conc_json["reason"], "concurrency_limited");
+
+    // Finish first upload; concurrency slot must drop back to 0.
+    drop(tx);
+    let resp1 = first_task.await.unwrap();
+    assert_eq!(resp1.status(), StatusCode::OK);
+    assert_eq!(h.state.blob_upload_limiter.in_flight_count(), 0);
+
+    // Second upload from ip_a succeeds (uses 2/2 rate budget); 3rd from ip_a is 429 rate_limited.
+    let mut req2 = Request::builder()
+        .method("POST")
+        .uri("/api/blobs/upload?filename=second.bin")
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .body(Body::from(b"second".as_slice()))
+        .unwrap();
+    req2.extensions_mut().insert(axum::extract::ConnectInfo(ip_a));
+    assert_eq!(router.clone().oneshot(req2).await.unwrap().status(), StatusCode::OK);
+
+    let mut req3 = Request::builder()
+        .method("POST")
+        .uri("/api/blobs/upload?filename=third.bin")
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .body(Body::from(b"third".as_slice()))
+        .unwrap();
+    req3.extensions_mut().insert(axum::extract::ConnectInfo(ip_a));
+    let resp3 = router.clone().oneshot(req3).await.unwrap();
+    assert_eq!(resp3.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(resp3.headers().contains_key(header::RETRY_AFTER));
+    let rate_json: serde_json::Value = serde_json::from_slice(&to_bytes(resp3.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(rate_json["reason"], "rate_limited");
+
+    // Independent source ip_b was never penalized by the earlier concurrency refusal and still succeeds.
+    let mut req_b = Request::builder()
+        .method("POST")
+        .uri("/api/blobs/upload?filename=other-ip.bin")
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .body(Body::from(b"other-source".as_slice()))
+        .unwrap();
+    req_b.extensions_mut().insert(axum::extract::ConnectInfo(ip_b));
+    assert_eq!(router.clone().oneshot(req_b).await.unwrap().status(), StatusCode::OK);
+
+    h.endpoint.close().await;
+}
+
+#[tokio::test]
+async fn blob_upload_spills_stage_file_into_store_volume_dir_not_env_temp_dir() {
+    // Oracle (#27932): a >64 KiB upload in progress spills its .id-upload-stage file inside
+    // AppState.upload_stage_dir (beside the store), never std::env::temp_dir(), and deletes it on finish.
+    let _rss_guard = RSS_ISOLATION_GATE.read().await;
+    let h = Harness::fs().await;
+    let stage_dir = h.state.upload_stage_dir.clone().expect("persistent AppState sets upload_stage_dir");
+    assert_eq!(stage_dir, h._dir.path().join(id_web::UPLOAD_STAGE_DIR_NAME));
+
+    let temp_before = count_stage_files_for_pid();
+    let (tx, rx) = tokio::sync::mpsc::channel::<Result<axum::body::Bytes, std::io::Error>>(4);
+    let body_stream = futures_lite::stream::unfold(rx, |mut rx| async move {
+        let item = rx.recv().await?;
+        Some((item, rx))
+    });
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/blobs/upload?filename=spilled.bin")
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .body(Body::from_stream(body_stream))
+        .unwrap();
+    let task = tokio::spawn({
+        let router = h.router.clone();
+        async move { router.oneshot(req).await.unwrap() }
+    });
+
+    // Send 96 KiB (> 64 KiB in-memory cap) so staging spills to disk while request stays open.
+    tx.send(Ok(axum::body::Bytes::from(vec![0x42_u8; 96 * 1024]))).await.unwrap();
+    let mut found_in_stage_dir = false;
+    for _ in 0..50 {
+        let mut files = Vec::new();
+        find_files_recursive(&stage_dir, &mut files);
+        if files.iter().any(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(".id-upload-stage."))) {
+            found_in_stage_dir = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(found_in_stage_dir, "expected spilled stage file inside {}", stage_dir.display());
+    assert_eq!(count_stage_files_for_pid(), temp_before, "spilled stage file must not be created in std::env::temp_dir()");
+
+    drop(tx);
+    let resp = task.await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let mut after_files = Vec::new();
+    find_files_recursive(&stage_dir, &mut after_files);
+    assert_eq!(after_files.len(), 0, "stage file not cleaned up after upload completed: {after_files:?}");
+
+    h.endpoint.close().await;
+}
+
