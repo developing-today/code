@@ -30,15 +30,32 @@ units and prioritizes the highest completed score at each difficulty.
 Practice, missing earlier bays, missing build hashes and evicted history
 may have no replay. A lost attempt may be replayed but stays incomplete.
 
+## Optional hosted sharing
+
+**My scores** stays local. On the hosted edition, **Review & share replay**
+first checks the local score against its controls. Inspect the exact file
+under **Preview replay JSON**, watch it, or return without sending it. The
+consent checkbox starts empty on every review. **Publish replay** submits
+the reviewed file, control category and consent. This publishes the complete
+route through the selected bay, including all earlier bays. Anyone can keep
+a copy. **Share score only** continues to publish a self-report with no
+replay. The portable edition has neither publishing option.
+
+**Replay checked** and **Self-reported** use separate standings. Choose
+**Verify & replay** to check the signed receipt against the hosted issuer,
+match it to the row and replay the pinned release in a separate worker.
+The viewer reports an unavailable edition when the signed score checks out
+but the installed viewer cannot play those rules.
+
 The archive uses the current player's local storage namespace outside the
-backup allowlist. No recording goes to League. Export omits run IDs,
+backup allowlist. No recording goes to League automatically. Export omits run IDs,
 profile, credentials and unrelated saves. A file is editable and proves
 neither live play nor identity, original controls, or absence of retries.
-Local consistency never upgrades a public self-report. JS physics is
-versioned by convention, not archived or content-addressed. A changed
-guest requires the original edition. There is no historical executable
-resolver, server-side replay validation, signed receipt or generic
-`id.run/v1` adapter in this path. See #28052 and #28055.
+Local consistency never upgrades a public self-report. An unsigned JSON
+file requires the original guest and matching JS rules. A signature check
+depends on the current origin's key registry and release archive. Missing
+artifacts fail verification. The format remains separate from `id.run/v1`.
+See #28052, #28055 and #28105.
 
 ## Verification
 
@@ -51,4 +68,5 @@ node --test test/wake-replay.test.mjs test/wake-records.test.mjs
 node test/surf-pilot.mjs
 node reach-portable.mjs
 node test/surf-browser.mjs
+node test/wake-sharing-browser.mjs
 ```

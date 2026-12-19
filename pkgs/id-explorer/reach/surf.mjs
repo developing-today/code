@@ -1,5 +1,5 @@
 import {conditions,surfLayout,createSurf,stepSurf,restoreSurf,storeSurf,upgradeSurf,retrySurf} from "./surf-world.mjs";
-import {captureReplay,continueReplay} from "./surf-replay.mjs";
+import {captureReplay,continueReplay,verifyReplay} from "./surf-replay.mjs";
 import {viewReplay} from "./surf-viewer.mjs";
 import {drawSurf} from "./surf-scene.mjs";
 import {drawSprite} from "./rescue-sprites.mjs";
@@ -213,9 +213,20 @@ export function mountSurf(game,freshGuest) {
     if(mode==="playing")pause();
     const replayFor=row=>{
       const file=archive.find(e=>e.id===row.id.replace(/\/run$/,""))?.file;
-      return file?()=>viewReplay(freshGuest,file,row):null;
+      if(!file)return null;
+      return {
+        watch:()=>viewReplay(freshGuest,file,row),
+        review:async()=>{
+          const copy=structuredClone(file);
+          verifyReplay(await freshGuest(),copy,row);
+          return copy;
+        },
+      };
     };
-    window.dispatchEvent(new CustomEvent("wake-records",{detail:{level,stage:s.stage,lap:s.lap,practice:log.practice,replayFor}}));
+    const watchChecked=(file,row,receipt)=>viewReplay(freshGuest,file,row,receipt);
+    window.dispatchEvent(new CustomEvent("wake-records",{
+      detail:{level,stage:s.stage,lap:s.lap,practice:log.practice,replayFor,watchChecked},
+    }));
   }
   function scoresButton() {
     return globalThis.wakeScoresReady?'<button id="surfOpenScores">Scores &amp; times</button>':"";

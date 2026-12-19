@@ -1,5 +1,6 @@
-// This module imports no account or network clients. A private game never
-// fetches League. Only an explicit public selection can access the API.
+// Only an explicit public selection can access League. Never attach a
+// replay to legacy self-reports or send controls when reading a board.
+import {fetchWakeProof} from "./wake-proof.mjs";
 const key = "aurora.wake.records.v1";
 const inputs = { touch: "Touch", pointer: "Mouse / pen", keyboard: "Keyboard",
   gamepad: "Controller", mixed: "Mixed input", unknown: "Unspecified" };
@@ -74,6 +75,12 @@ export function publicResult(row) {
   if (!valid(row) || !row.finished || row.practice) throw Error("Only completed standard runs can be shared.");
   return {action:"result", score:row.score, frames:row.frames, control:row.control};
 }
+export function requireWakeBoard(data,checked) {
+  if(data?.selfReported !== !checked || !Array.isArray(data.rows) ||
+    (checked && data.rows.some(r=>r?.trust!=="verified" || !r.artifactId || r.artifactId!==r.receipt?.resultId || r.id!==r.receipt?.playerId)))
+    throw Error("Unexpected score provenance.");
+  return data;
+}
 export function installWakeRecords() {
   const dialog = node("dialog");
   dialog.id = "wakeScores";
@@ -109,7 +116,7 @@ export function installWakeRecords() {
       filters.append(el);
       return el;
     }
-    const source = picker("Leaderboard",online ? {local:"My scores",global:"Worldwide"} : {local:"My scores"},"local");
+    const source = picker("Leaderboard",online ? {local:"My scores",verified:"Replay checked",global:"Self-reported"} : {local:"My scores"},"local");
     const order = picker("Rank by",{recent:"Recent",best:"High scores",fast:"Fastest"},"recent");
     const difficulty = picker("Difficulty",levels,detail.level);
     const stage = picker("Result type",goals,detail.stage === 3 || history[0]?.stage === 0 ? 0 : detail.stage);
@@ -128,10 +135,11 @@ export function installWakeRecords() {
     if (unavailable) status.textContent = "Saving unavailable. Some results may be missing.";
     const board = () => ({level:+difficulty.value,stage:+stage.value,lap:+lap.value-1,
       control:control.value,sort:order.value});
-    async function request(b, message, signal) {
+    async function request(b, message, signal, checked=false) {
       if (!online || document.body.dataset.league !== "1") throw Error("League unavailable here.");
       const params = new URLSearchParams({game:"wake-rush",difficulty:b.level,stage:b.stage,
         lap:b.lap,control:b.control,sort:b.sort});
+      if (checked) params.set("trust","verified");
       const response = await fetch("/try/league/api?"+params,{
         credentials:"same-origin",cache:"no-store",redirect:"error",signal,
         ...(message ? {method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(message)} : {}),
@@ -140,7 +148,8 @@ export function installWakeRecords() {
       if (!response.ok) throw Error(data.error || "League temporarily unavailable.");
       return data;
     }
-    function display(rows, shared, b) {
+    function display(rows, shared, b, checked=false) {
+      const {signal}=lifetime;
       list.replaceChildren();
       if (!rows.length) {
         list.append(node("p",shared ? "No published scores in this category." :
@@ -161,18 +170,39 @@ export function installWakeRecords() {
           node("small",new Date(r.posted).toLocaleString()+" · "+inputs[r.control]+" · "+(fast ? points : elapsed)));
         if (!shared) {
           const replay = detail.replayFor?.(r);
-          if (replay) row.append(button("Replay",replay));
+          if (replay) row.append(button("Replay",replay.watch));
           else row.append(node("small","No local replay"));
-        }
-        if (online && !shared && r.finished && !r.practice) {
-          const share = button("Share",()=>render(r));
-          share.className = "publish"; row.append(share);
+          if (online && r.finished && !r.practice) {
+            if (replay) {
+              const review=button("Review & share replay",()=>render(r,replay));
+              review.className="publish";
+              row.append(review);
+            }
+            row.append(button("Share score only",()=>render(r)));
+          }
+        } else if (checked) {
+          const verify=button("Verify & replay",async()=>{
+            verify.disabled=true;
+            status.textContent="Checking the signed replay…";
+            try {
+              const proof=await fetchWakeProof(r,{signal,board:b});
+              if(signal.aborted)return;
+              status.textContent="Signature and replay checked.";
+              detail.watchChecked(proof.file,{...r,level:b.level,lap:b.lap,stage:b.stage,
+                finished:true,practice:false},proof.receipt);
+            } catch (error) {
+              if(!signal.aborted)status.textContent="Replay unavailable. "+error.message;
+            } finally {verify.disabled=false;}
+          });
+          row.append(verify);
         }
         list.append(row);
       }
     }
-    async function render(submission) {
+    async function render(submission,replay) {
       const current = ++revision, b = board();
+      const checked=!!replay || source.value==="verified";
+      status.textContent=unavailable?"Saving unavailable. Some results may be missing.":"";
       lifetime?.abort();
       lifetime = new AbortController();
       const {signal} = lifetime;
@@ -187,16 +217,17 @@ export function installWakeRecords() {
       }
       note.textContent = "Loading League…";
       try {
-        const result = await request(b,null,signal);
+        const result = requireWakeBoard(await request(b,null,signal,checked),checked);
         if (revision !== current) return;
         if (!submission) {
-          note.textContent = "Public, self-reported · "+(b.sort === "recent" ? "Latest submission per player." :
+          note.textContent = (checked ? "Server-checked replays · No live witness. Verify a row to check its signed replay. " :
+            "Public, self-reported · ")+(b.sort === "recent" ? "Latest submission per player." :
             "Best per player. Ties share rank.")+" Times use 60 simulation frames per second.";
-          display(result.rows,true,b);
+          display(result.rows,true,b,checked);
           if (result.profile) list.append(button("Remove League profile and all scores",async()=>{
             if (!confirm("Remove your public League name, follows and scores across all games?")) return;
             try {
-              await request(b,{action:"withdraw"},signal);
+              await request(b,{action:"withdraw"},signal,checked);
               if (revision === current) render();
             } catch (e) { if (!signal.aborted) note.textContent=e.message; }
           }));
@@ -208,34 +239,65 @@ export function installWakeRecords() {
           const link=node("a","Open Launchpad");link.href="/try/store/";
           list.append(link,cancel);return;
         }
-        note.textContent = "Public · self-reported · "+levels[b.level]+" · "+goals[b.stage]+" · lap "+(b.lap+1);
+        note.textContent = (checked?"Review public replay · ":"Public · self-reported · ")+
+          levels[b.level]+" · "+goals[b.stage]+" · lap "+(b.lap+1);
         const name = node("input");
         name.placeholder="Public League name";name.maxLength=24;
         name.setAttribute("aria-label","Public League name");
         list.append(node("p",submission.score.toLocaleString()+" points · "+time(submission.frames)+" · "+
-          inputs[submission.control]+". This shares your public ID, League name, result, controls and publication time."));
+          inputs[submission.control]+". This shares your public ID, League name, result, input type and publication time."));
         if (result.profile) list.append(node("strong",result.profile.name));
         else list.append(node("p","Also create a public League profile for all games."),name);
-        const publish = button("Publish result",async()=>{
-          publish.disabled=true;
+        let file;
+        const consent=node("input");
+        consent.type="checkbox";
+        if (replay) {
+          try { file=await replay.review(); }
+          catch (error) {
+            if(!signal.aborted) {
+              note.textContent="This replay cannot be shared. "+error.message;
+              list.replaceChildren(cancel);
+            }
+            return;
+          }
+          if(signal.aborted)return;
+          const preview=node("details");
+          preview.append(node("summary","Preview replay JSON"),node("code",JSON.stringify(file)));
+          const label=node("label");
+          label.className="consent";
+          label.append(consent,"I agree to publish this replay and its signed result.");
+          list.append(node("p","Anyone can download the full route through this bay, including earlier bays, "+
+            "steering, dashes, upgrades, seed, difficulty, game build and final state. "+
+            "Public copies may remain after withdrawal. The server checks playback. It cannot confirm live play."),
+            preview,button("Watch before sharing",replay.watch),label);
+        }
+        const publish = button(checked?"Publish replay":"Publish result",async()=>{
+          if(checked && !consent.checked)return;
+          publish.disabled=consent.disabled=true;
           try {
             if (!result.profile) {
               if (!name.value.trim()) throw Error("Choose a public name.");
-              await request(b,{action:"profile",name:name.value.trim(),avatar:"owl"},signal);
+              await request(b,{action:"profile",name:name.value.trim(),avatar:"owl"},signal,checked);
             }
-            await request(b,publicResult(submission),signal);
+            if(signal.aborted)return;
+            const message=checked ? {action:"replay",file,control:submission.control,consent:true} : publicResult(submission);
+            await request(b,message,signal,checked);
             if (current === revision) {
-              source.value="global"; order.value="recent"; render();
+              source.value=checked?"verified":"global"; order.value="recent"; render();
             }
           } catch (e) {
-            if (!signal.aborted) { note.textContent=e.message; publish.disabled=false; }
+            if (!signal.aborted) { note.textContent=e.message; publish.disabled=consent.disabled=false; }
           }
         });
+        if(checked) {
+          publish.disabled=true;
+          consent.onchange=()=>{publish.disabled=!consent.checked;};
+        }
         list.append(publish,cancel);
       } catch (error) {
         if (signal.aborted) return;
-        note.textContent = "League unavailable. Personal scores stay private.";
-        list.append(button("Retry",()=>render(submission)),button("My scores",()=>{source.value="local";render();}));
+        note.textContent = checked?"Checked standings unavailable. Personal replays stay private.":"League unavailable. Personal scores stay private.";
+        list.append(button("Retry",()=>render(submission,replay)),button("My scores",()=>{source.value="local";render();}));
       }
     }
     dialog.showModal(); dialog.scrollTop=0; render();
