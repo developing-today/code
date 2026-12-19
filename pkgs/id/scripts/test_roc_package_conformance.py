@@ -229,6 +229,28 @@ class Conformance(unittest.TestCase):
                     self.assertIn(diagnostic, errors.getvalue())
                     source.assert_not_called()
 
+    def test_cli_reports_deep_evidence_without_traceback(self):
+        # JSON decoder nesting limits vary by interpreter. Exercise its
+        # refusal path directly instead of guessing at a portable threshold.
+        with TemporaryDirectory() as tmp:
+            receipt = Path(tmp) / "receipt.json"
+            receipt.write_bytes(b"[]")
+            for action in ("check", "render", "combine"):
+                with (
+                    self.subTest(action=action),
+                    patch("roc_package_conformance.json.loads", side_effect=RecursionError),
+                    patch("roc_package_conformance.identity") as source,
+                    redirect_stdout(StringIO()) as output,
+                    redirect_stderr(StringIO()) as errors,
+                ):
+                    self.assertEqual(main([action, str(receipt)]), 2)
+                    self.assertEqual(output.getvalue(), "")
+                    self.assertEqual(
+                        errors.getvalue().strip(),
+                        "conformance JSON evidence is nested too deeply",
+                    )
+                    source.assert_not_called()
+
     def test_check_requires_exact_record_and_nullable_package_fields(self):
         data, _ = self.record()
         changed = deepcopy(data)

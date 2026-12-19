@@ -41,3 +41,5 @@ expect match next {
     Err(_) => Bool.False
 }
 ```
+
+For a portable import backed by an existing trusted journal log, use `ImportAccept.accept_edits` to get the exact confirmed additions in wire order. The host can append those edits when committing the new state. The pure helper does not persist either value or promise at-most-once behavior across concurrent host processes.

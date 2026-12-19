@@ -519,7 +519,12 @@ test("ORA-QUEUE-OPTIONAL-BINDING: missing SUPER_JOBS degrades cleanly and public
   const publicTs = readFileSync(new URL("../src/public.ts", import.meta.url), "utf8");
   assert.match(publicTs, /async queue\(/);
   assert.match(publicTs, /consumeQueueBatch\(/);
-  assert.match(publicTs, /leagueResponse\([\s\S]*this\.env,?\s*\)/);
+  const { runEnvironment } = await import("../src/run-evidence.mjs");
+  const env = { SUPER_JOBS: {}, RUN_SERVICES: { RUN_ISSUER: "https://game.example" } };
+  for (const origin of ["https://game.example", "https://alias.example"]) {
+    assert.equal(runEnvironment(env, origin).SUPER_JOBS, env.SUPER_JOBS);
+  }
+  assert.match(publicTs, /return leagueResponse\([^;]*runEnvironment\(this\.env,\s*origin\),?\s*\)/);
 
   const realmsRelease = readFileSync(new URL("../src/realms-release.ts", import.meta.url), "utf8");
   assert.match(realmsRelease, /export default launchpad;/);

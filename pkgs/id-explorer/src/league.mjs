@@ -1,7 +1,8 @@
 // Public leaderboards (`id.leaderboard/v1`) and legacy Midway / Pacifism / Wake Rush boards.
 // Strict trust provenance: client POST claims are ALWAYS `self_reported` (or `offline`).
-// Only server-replayed `runs_public` rows (`trust='verified', replayed=1, offline=0,
-// next_tick_assisted=0, settings_changed=0, restarted=0, status='ended'`) emit `verified`.
+// Only receipts signed by this host for a registered build can rank.
+// A legacy replay flag alone does not attest to terminal eligibility.
+import { canonicalRunJson, sha256HexSync } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
 // Local saves, match inputs, private names, other seats and block lists stay private.
 import { initializeWake, wakeBoard, submitWake, wakeStandings } from "./wake-league.mjs";
 import { hasSoloBoard, validPoints } from "../player/club/app-services.mjs";
@@ -502,7 +503,7 @@ function parseBoolParam(raw, fallback = false) {
 }
 
 function parseGeneralizedParams(params) {
-  const allowed = new Set(["scope", "cohort", "filter", "includeOffline", "trust", "mode"]);
+  const allowed = new Set(["scope", "cohort", "filter", "includeOffline", "trust", "mode", "build", "revision", "since", "until"]);
   for (const key of params.keys()) {
     check(allowed.has(key) && params.getAll(key).length === 1, "Unexpected league parameters.");
   }
@@ -526,7 +527,22 @@ function parseGeneralizedParams(params) {
         : "continuous"
   );
   const trustFilter = trustParam ?? (mode === "next_tick" ? "step_assisted" : "verified_tier");
-  return { scope, cohort, cohortProvided: cohortRaw != null, filter, includeOffline, mode, modeParam, trustFilter };
+  const build = params.get("build");
+  const revision = params.get("revision");
+  if (build !== null) check(/^[a-f0-9]{64}$/.test(build), "Invalid build digest.");
+  if (revision !== null) check(/^[a-f0-9]{40}$/.test(revision), "Invalid release revision.");
+  const timestamp = name => {
+    if (!params.has(name)) return null;
+    const value = params.get(name);
+    check(/^(0|[1-9][0-9]{0,15})$/.test(value) && Number.isSafeInteger(+value), "Invalid receipt date.");
+    return +value;
+  };
+  const since = timestamp("since"), until = timestamp("until");
+  check(since === null || until === null || since <= until, "Invalid receipt date range.");
+  const windowed = [build, revision, since, until].some(v => v !== null);
+  if (windowed) check(["verified_tier", "verified", "audited"].includes(trustFilter) && mode !== "next_tick",
+    "Release filters require verified standings.");
+  return { build, revision, since, until, windowed, scope, cohort, cohortProvided: cohortRaw != null, filter, includeOffline, mode, modeParam, trustFilter };
 }
 
 function loadModeration(query, scope) {
@@ -598,7 +614,53 @@ function validUpdatedAt(row) {
   return row.updated_at === 0 ? 0 : row.updated_at;
 }
 
-function classifyRunRow(row) {
+// Host receipts attest to the reviewed build at issuance. Once the
+// installed module changes, require its immutable release descriptor as
+// well. Cache only successful first-party lookups within this actor.
+const releases = new WeakMap();
+async function historicalBuild(env, claims) {
+  if (!env.PACKAGES || !/^[0-9a-f]{40}$/.test(claims.revision)) return false;
+  let cache = releases.get(env);
+  if (!cache) releases.set(env, cache = new Map());
+  let doc = cache.get(claims.revision);
+  if (!doc) {
+    const item = await env.PACKAGES.get("validators-v1-release-" + claims.revision + ".json");
+    if (!item || item.size > 1024 * 1024) return false;
+    doc = await item.json();
+    if (doc.schema !== "id.validator.release/v1" || doc.revision !== claims.revision ||
+        doc.abi !== "id.roc-web-wasm/v1" || !Array.isArray(doc.apps)) return false;
+    if (cache.size >= 16) cache.delete(cache.keys().next().value);
+    cache.set(claims.revision, doc);
+  }
+  return doc.abi === claims.abi && doc.apps.some(app => app.appId === claims.appId &&
+    app.buildSha256 === claims.buildSha256 && app.validatorSha256 === claims.validatorSha256);
+}
+
+async function officialProof(row, env) {
+  if (!row.proof_json || !env?.verifyRunReceipt || !env.RUN_ISSUER ||
+      !["verified", "audited"].includes(row.trust)) return null;
+  try {
+    const { receipt, receiptObjectId } = JSON.parse(row.proof_json);
+    const { signature, ...signed } = receipt;
+    const { resultId, ...claims } = signed;
+    const release = env.RUN_VALIDATORS?.[row.app_id];
+    if (claims.issuer !== env.RUN_ISSUER || claims.format !== "id.run.receipt/v1" ||
+        claims.mode !== (row.trust === "audited" ? "live" : "replay") ||
+        claims.playerId !== row.owner || claims.runId !== row.run_id || claims.appId !== row.app_id ||
+        claims.score !== row.score || claims.settingsHash !== row.settings_hash ||
+        claims.buildSha256 !== row.build_sha256 || claims.finalStateHash !== row.final_state_hash ||
+        resultId !== sha256HexSync(canonicalRunJson(claims)) ||
+        !await env.verifyRunReceipt(canonicalRunJson(signed), signature)) return null;
+    const installed = release && claims.buildSha256 === release.buildSha256 &&
+      claims.validatorSha256 === release.validatorSha256;
+    if (!installed && !await historicalBuild(env, claims)) return null;
+    return { receipt, ...(receiptObjectId ? { receiptObjectId } : {}) };
+  } catch {
+    return null;
+  }
+}
+
+async function classifyRunRow(row, env) {
   if (row.status !== "ended") return null;
   if (!validRunTimestamp(row.started_at) || !validRunTimestamp(row.ended_at) || row.started_at > row.ended_at) {
     return null;
@@ -608,12 +670,16 @@ function classifyRunRow(row) {
   const nextTickAssisted = row.next_tick_assisted === 1;
   const adjusted = row.settings_changed === 1 || row.restarted === 1;
   const flagsClean =
-    row.offline === 0 &&
+    (row.offline === 0 || (row.offline === 1 && row.trust === "verified")) &&
     row.replayed === 1 &&
     row.next_tick_assisted === 0 &&
     row.settings_changed === 0 &&
     row.restarted === 0;
-  // Never emit `audited` from `runs_public`. Only cleanly replayed rows become `verified`.
+  const proof = flagsClean ? await officialProof(row, env) : null;
+  if (proof) return {
+    trust: row.trust, offline: false, recordedOffline: offline, nextTickAssisted: false,
+    adjusted: false, badge: proof.receipt.mode, ...proof,
+  };
   if (offline) {
     return {
       trust: "offline",
@@ -623,9 +689,6 @@ function classifyRunRow(row) {
       badge: nextTickAssisted ? "offline * · step-assisted" : "offline *",
       offlineMarker: "*",
     };
-  }
-  if (row.trust === "verified" && flagsClean) {
-    return { trust: "verified", offline: false, nextTickAssisted: false, adjusted: false, badge: "verified" };
   }
   return {
     trust: "self_reported",
@@ -649,13 +712,14 @@ async function readRunsPublicRows(db, scope, cohort, includeOffline, ownerList) 
       ? " AND (settings_hash='default' OR settings_hash='' OR settings_hash IS NULL)"
       : " AND settings_hash=?";
   const cohortArgs = cohort !== "all" && cohort !== "default" ? [cohort] : [];
-  const offlineSql = includeOffline ? "" : " AND offline=0";
+  const offlineSql = includeOffline ? "" : " AND (offline=0 OR (offline=1 AND trust='verified' AND replayed=1))";
   const groups = ownerList ? chunk(ownerList, IN_CHUNK) : [null];
   if (groups.length === 1) {
     const owners = groups[0];
     const ownerSql = owners ? ` AND owner IN (${owners.map(() => "?").join(",")})` : "";
     const ownerArgs = owners ?? [];
     const sql = `SELECT run_id, owner, app_id, settings_hash, started_at, ended_at, status,
+        build_sha256, final_state_hash, json_extract(header_json, '$.scoreProof') AS proof_json,
         score, metric, trust, replayed, offline, next_tick_assisted, settings_changed, restarted, updated_at
       FROM runs_public
       WHERE app_id=? AND status='ended' AND score IS NOT NULL${cohortSql}${offlineSql}${ownerSql}`;
@@ -665,6 +729,7 @@ async function readRunsPublicRows(db, scope, cohort, includeOffline, ownerList) 
   for (const owners of groups) {
     const ownerSql = ` AND owner IN (${owners.map(() => "?").join(",")})`;
     const sql = `SELECT run_id, owner, app_id, settings_hash, started_at, ended_at, status,
+        build_sha256, final_state_hash, json_extract(header_json, '$.scoreProof') AS proof_json,
         score, metric, trust, replayed, offline, next_tick_assisted, settings_changed, restarted, updated_at
       FROM runs_public
       WHERE app_id=? AND status='ended' AND score IS NOT NULL${cohortSql}${offlineSql}${ownerSql}`;
@@ -768,12 +833,26 @@ async function generalizedStandings(query, env, viewer, opts) {
 
   // Strictly disjoint bucket routing (zero shared mutable references; offline step-assisted never shadowed).
   const insertClassified = (row) => {
+    if (opts.windowed) {
+      const r = row.receipt;
+      if (!r || (opts.build && r.buildSha256 !== opts.build) ||
+          (opts.revision && r.revision !== opts.revision) || !Number.isSafeInteger(r.receivedAt) ||
+          (opts.since !== null && r.receivedAt < opts.since) ||
+          (opts.until !== null && r.receivedAt > opts.until)) return;
+    }
     if (row.offline) {
       if (includeOffline) pushBest(row.nextTickAssisted ? offlineStepMap : offlineMap, row);
     } else if (row.nextTickAssisted) {
       pushBest(stepMap, row);
     } else if ((row.trust === "verified" || row.trust === "audited") && !row.adjusted) {
-      pushBest(verifiedMap, row);
+      // Preserve each build and settings cohort's best *together* with its
+      // exact proof. A smaller witnessed result cannot hide a larger replay.
+      if (trustFilter === "audited" && row.trust !== "audited" ||
+          trustFilter === "verified" && row.trust !== "verified") return;
+      const key = JSON.stringify([row.playerId, row.receipt.buildSha256, row.receipt.gameMode, row.cohort]);
+      const prev = verifiedMap.get(key);
+      if (!prev || row.score > prev.score ||
+          (row.score === prev.score && compareLeaderboardRows(row, prev) < 0)) verifiedMap.set(key, row);
     } else {
       pushBest(selfMap, row);
     }
@@ -803,7 +882,7 @@ async function generalizedStandings(query, env, viewer, opts) {
             if (!(startedAt > cutoff && endedAt > cutoff && updatedAt > cutoff)) continue;
           }
         }
-        const cls = classifyRunRow(r);
+        const cls = await classifyRunRow(r, env);
         if (!cls) continue;
         if (cls.offline && !includeOffline) continue;
         // Fast-path: skip allocating row objects when the player's current bucket best strictly wins on score.
@@ -811,7 +890,7 @@ async function generalizedStandings(query, env, viewer, opts) {
           ? (cls.nextTickAssisted ? offlineStepMap : offlineMap)
           : cls.nextTickAssisted
             ? stepMap
-            : (cls.trust === "verified" && !cls.adjusted)
+            : cls.receipt
               ? verifiedMap
               : selfMap;
         const prev = targetMap.get(r.owner);
@@ -838,6 +917,8 @@ async function generalizedStandings(query, env, viewer, opts) {
           offline: cls.offline,
           cohort: String(r.settings_hash || "default"),
           badge: cls.badge,
+          ...(cls.receipt ? { receipt: cls.receipt, recordedOffline: cls.recordedOffline } : {}),
+          ...(cls.receiptObjectId ? { receiptObjectId: cls.receiptObjectId } : {}),
           ...(cls.offline ? { offlineMarker: "*" } : {}),
           ...(safeRunId ? { runId: safeRunId } : {}),
           updatedAt,
@@ -1206,6 +1287,7 @@ export async function leagueResponse(request, storage, actor, admit, env = null)
 
     if (hasScope) {
       const opts = parseGeneralizedParams(params);
+      check(!write || !opts.windowed, "Release filters apply only to standings.");
       if (opts.filter === "friends" || opts.filter === "mine") {
         check(viewer, "Sign in to see this leaderboard.", 401);
       }

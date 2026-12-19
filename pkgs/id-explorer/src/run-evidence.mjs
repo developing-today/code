@@ -1,0 +1,208 @@
+// The release injects this capability into the catalog actor only. There
+// is no network signing route. WebCrypto and DO storage are the trust root.
+import { matchesRunIssuer } from "../player/club/score-proof.mjs";
+const encoder = new TextEncoder();
+const utf8 = s => encoder.encode(s);
+const hex = bytes => Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, "0")).join("");
+const unhex = str => Uint8Array.from(str.match(/../g), pair => parseInt(pair, 16));
+export const digest = async bytes => hex(await crypto.subtle.digest("SHA-256", bytes));
+const idPattern = /^[a-f0-9]{64}$/;
+const signaturePattern = /^[a-f0-9]{128}$/;
+const limit = 4 * 1024 * 1024;
+const prefix = "replay-objects/v1/";
+export const evidencePath = "/try/" + prefix;
+export const keysPath = "/.well-known/id-run-keys.json";
+const algorithm = "Ed25519";
+// Preserve the original deployment's durable key. An origin change must
+// never carry the previous issuer's authority over signed replay objects.
+const legacyIssuer = "https://id-launchpad.developing-today.workers.dev";
+const noStore = { "cache-control": "private, no-store", "x-content-type-options": "nosniff" };
+const fail = status => new Response(null, { status, headers: noStore });
+
+async function openKey(storage, issuer) {
+  const keySlot = issuer === legacyIssuer ? "id.run.signer/v1" : "id.run.signer/v1/" + issuer;
+  let saved = await storage.get(keySlot);
+  if (!saved) {
+    const pair = await crypto.subtle.generateKey(algorithm, true, ["sign", "verify"]);
+    const candidate = {
+      publicKey: hex(await crypto.subtle.exportKey("raw", pair.publicKey)),
+      privateKey: await crypto.subtle.exportKey("pkcs8", pair.privateKey),
+    };
+    // Competing initial requests and transaction retries must converge.
+    saved = await storage.transaction(async tx => {
+      const found = await tx.get(keySlot);
+      if (found) return found;
+      await tx.put(keySlot, candidate);
+      return candidate;
+    });
+  }
+  const publicKey = saved.publicKey;
+  const keyId = await digest(unhex(publicKey));
+  const secret = await crypto.subtle.importKey("pkcs8", saved.privateKey, algorithm, false, ["sign"]);
+  const sign = async bytes => hex(await crypto.subtle.sign(algorithm, secret, bytes));
+  return { key: { algorithm, keyId, publicKey }, sign };
+}
+
+async function verifies(issuer, signature, bytes) {
+  if (!idPattern.test(issuer) || !signaturePattern.test(signature)) return false;
+  try {
+    const key = await crypto.subtle.importKey("raw", unhex(issuer), algorithm, false, ["verify"]);
+    return await crypto.subtle.verify(algorithm, key, unhex(signature), bytes);
+  } catch { return false; }
+}
+
+const receipt = text => utf8("id.run.receipt/v1\n" + text);
+function base64(bytes) {
+  const parts = [];
+  for (let i = 0; i < bytes.length; i += 32768)
+    parts.push(String.fromCharCode(...bytes.subarray(i, i + 32768)));
+  return btoa(parts.join(""));
+}
+
+// The catalog can serve several aliases. Only the configured origin gets
+// signing, local proof verification and access to the issuer key endpoint.
+export function runEnvironment({ RUN_SERVICES, ...env }, origin) {
+  return matchesRunIssuer(RUN_SERVICES?.RUN_ISSUER, origin) ? { ...env, ...RUN_SERVICES } : env;
+}
+
+export function runServices(storage, bucket, issuer) {
+  let pending;
+  const signer = () => pending ??= openKey(storage, issuer).catch(e => { pending = undefined; throw e; });
+  return {
+    RUN_ISSUER: issuer,
+    async runKey() { return (await signer()).key; },
+    async signRunReceipt(text) {
+      const { key, sign } = await signer();
+      return { algorithm, keyId: key.keyId, signature: await sign(receipt(text)) };
+    },
+    async verifyRunReceipt(text, proof) {
+      const { key } = await signer();
+      return proof?.algorithm === algorithm && proof.keyId === key.keyId &&
+        verifies(key.publicKey, proof.signature, receipt(text));
+    },
+    async publishRunEvidence({ kind, data, previous = null }) {
+      if (!["run", "receipt"].includes(kind) || (previous !== null && !idPattern.test(previous)))
+        throw Error("Invalid publication");
+      const { key, sign } = await signer();
+      const body = { schema: "id.replay.public/v1", namespace: "public/replays", kind, previous,
+        issuer: key.publicKey, payload: base64(utf8(JSON.stringify(data))) };
+      const signature = await sign(utf8(JSON.stringify(body)));
+      const bytes = utf8(JSON.stringify({ ...body, signature }));
+      if (bytes.length > limit) throw Error("Public evidence exceeds 4 MiB");
+      const id = await digest(bytes);
+      const appId = kind === "receipt" ? data.appId : data.header?.appId;
+      const label = { kind };
+      if (/^[a-z0-9_-]{1,100}$/.test(appId ?? "")) label.appId = appId;
+      if (kind === "receipt" && Number.isSafeInteger(data.score) && Number.isSafeInteger(data.receivedAt)) {
+        label.score = String(data.score);
+        label.receivedAt = String(data.receivedAt);
+      }
+      await retain(bucket, id, bytes, "official", key.keyId, label);
+      return { id, href: evidencePath + id };
+    },
+  };
+}
+
+async function retain(bucket, id, bytes, trust, keyId, label = {}) {
+  await bucket.put(prefix + id, bytes, {
+    onlyIf: { etagDoesNotMatch: "*" },
+    customMetadata: { ...label, trust, keyId },
+    httpMetadata: { contentType: "application/octet-stream" },
+  });
+}
+
+export async function inspect(bytes, key) {
+  if (bytes.length > limit) return null;
+  let raw, doc;
+  try {
+    raw = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    doc = JSON.parse(raw);
+  } catch { return null; }
+  if (doc?.schema !== "id.replay.public/v1" || doc.namespace !== "public/replays") return null;
+  const { schema, namespace, kind, previous, issuer, payload, signature } = doc;
+  if (!["run", "receipt", "artifact", "encrypted"].includes(kind) ||
+      (previous !== null && (typeof previous !== "string" || !idPattern.test(previous))) ||
+      (issuer !== null && (typeof issuer !== "string" || issuer.length > 256)) ||
+      (signature !== null && (typeof signature !== "string" || signature.length > 512)) ||
+      typeof payload !== "string") return null;
+  const body = { schema, namespace, kind, previous, issuer, payload };
+  if (JSON.stringify({ ...body, signature }) !== raw) return null;
+  try { if (btoa(atob(payload)) !== payload) return null; } catch { return null; }
+  if (signature === null && issuer === null) return "unsigned";
+  if (!await verifies(issuer, signature, utf8(JSON.stringify(body)))) return "invalid";
+  return issuer === key.publicKey ? "official" : "foreign";
+}
+
+async function readBounded(request) {
+  if (!request.body || Number(request.headers.get("content-length")) > limit) return null;
+  const reader = request.body.getReader();
+  const bytes = new Uint8Array(limit);
+  let offset = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return bytes.subarray(0, offset);
+    if (offset + value.length > limit) { await reader.cancel(); return null; }
+    bytes.set(value, offset);
+    offset += value.length;
+  }
+}
+
+// Deposits are pull-addressable, never forwarded automatically. There is
+// no path from deposited bytes to the official score projection or loader.
+export async function evidenceResponse(request, env, actor, admit) {
+  if (!env.runKey || !env.PACKAGES) return fail(503);
+  const url = new URL(request.url);
+  const read = request.method === "GET";
+  if (url.pathname === keysPath) return read
+    ? Response.json({ issuer: env.RUN_ISSUER, keys: [await env.runKey()] }, { headers: noStore })
+    : fail(405);
+  const id = url.pathname.slice(evidencePath.length);
+  const include = url.searchParams.get("includeUntrusted") === "1";
+  if (!id && read) {
+    const cursor = url.searchParams.get("cursor") || undefined;
+    if (cursor && cursor.length > 2048) return fail(400);
+    const key = await env.runKey();
+    const page = await env.PACKAGES.list({ prefix, cursor, limit: 100, include: ["customMetadata"] });
+    const objects = [];
+    for (const object of page.objects) {
+      const candidate = object.key.slice(prefix.length);
+      if (!idPattern.test(candidate)) continue;
+      const trust = object.customMetadata?.keyId === key.keyId ? object.customMetadata.trust : "untrusted";
+      if (trust === "official") {
+        const { kind, appId, score, receivedAt } = object.customMetadata;
+        objects.push({ id: candidate, trust, warning: false, kind, appId,
+          ...(score && receivedAt ? { score: Number(score), receivedAt: Number(receivedAt) } : {}) });
+      } else if (include) objects.push({ id: candidate, trust, warning: true });
+    }
+    return Response.json({ objects, cursor: page.truncated ? page.cursor : null }, { headers: noStore });
+  }
+  if (!idPattern.test(id)) return fail(404);
+  const bucket = env.PACKAGES;
+  if (request.method === "PUT") {
+    if (!actor || actor.guest || !/^u-[a-f0-9]{64}$/.test(actor.id)) return fail(401);
+    if (request.headers.get("origin") !== url.origin || request.headers.get("x-id-viewer") !== actor.id ||
+        request.headers.get("content-type")?.split(";")[0] !== "application/json") return fail(403);
+    if (!admit(actor.id)) return fail(429);
+    const bytes = await readBounded(request);
+    if (!bytes) return fail(413);
+    if (await digest(bytes) !== id) return fail(409);
+    const key = await env.runKey();
+    const trust = await inspect(bytes, key);
+    if (!trust) return fail(400);
+    await retain(bucket, id, bytes, trust, key.keyId);
+    return Response.json({ id, trust, warning: trust !== "official" }, { headers: noStore });
+  }
+  if (!read) return fail(405);
+  const item = await bucket.get(prefix + id);
+  if (!item) return fail(404);
+  if (item.size > limit) return fail(502);
+  const bytes = new Uint8Array(await item.arrayBuffer());
+  if (await digest(bytes) !== id) return fail(502);
+  const trust = await inspect(bytes, await env.runKey());
+  if (!trust) return fail(502);
+  if (trust !== "official" && !include) return fail(404);
+  return new Response(bytes, { headers: { ...noStore, "content-type": "application/json",
+    "content-security-policy": "sandbox; default-src 'none'", "x-id-trust": trust,
+    "x-id-object-sha256": id, ...(trust === "official" ? {} :
+      { "x-id-warning": "UNTRUSTED EVIDENCE - DO NOT EXECUTE", "content-disposition": "attachment" }) } });
+}

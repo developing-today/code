@@ -38,3 +38,24 @@ fn empty_byte_range_never_selects_a_chunk() {
         (u64::MAX / CHUNK_BYTES, u64::MAX.div_ceil(CHUNK_BYTES))
     );
 }
+
+#[test]
+fn chunk_intervals_match_enumerated_bytes_at_boundaries() {
+    for boundary in [0, CHUNK_BYTES, CHUNK_GROUP_BYTES, u64::MAX] {
+        for start in boundary.saturating_sub(3)..=boundary {
+            for end in start..=boundary.saturating_add(3) {
+                let mapped = byte_range_to_chunks(ByteRange::new(start, end));
+                let touched: std::collections::BTreeSet<_> =
+                    (start..end).map(|offset| offset / CHUNK_BYTES).collect();
+                match (touched.first(), touched.last()) {
+                    (Some(first), Some(last)) => assert_eq!(
+                        mapped,
+                        (*first, *last + 1),
+                        "range {start}..{end}"
+                    ),
+                    _ => assert_eq!(mapped.0, mapped.1, "range {start}..{end}"),
+                }
+            }
+        }
+    }
+}

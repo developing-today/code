@@ -137,6 +137,38 @@ DenseGrid(a) := { columns : U64, rows : U64, cells : List(a) }.{
         }
     }
 
+    ## Read a signed world coordinate while preserving the positive
+    ## modulo behavior of the existing unsigned cell lookup.
+    get_wrapped_signed : DenseGrid(a), I64, I64 -> Try(a, [InvalidSource])
+    get_wrapped_signed = |grid, x, y| match signed_origin(grid, x, y) {
+        Err(InvalidSource) => Err(InvalidSource)
+        Ok(origin) => get_wrapped(grid, origin.x, origin.y)
+    }
+
+    ## Read a bounded wrapping viewport whose camera can start west or
+    ## north of zero. Normalize before adding the viewport offsets.
+    wrapped_window_signed : DenseGrid(a), I64, I64, U64, U64, U64 -> Try(DenseGrid(a), [Empty, OverCellBudget, InvalidSource])
+    wrapped_window_signed = |grid, x, y, width, height, max_cells| match signed_origin(grid, x, y) {
+        Err(InvalidSource) => Err(InvalidSource)
+        Ok(origin) => wrapped_window(grid, origin.x, origin.y, width, height, max_cells)
+    }
+
+    signed_origin : DenseGrid(a), I64, I64 -> Try({ x : U64, y : U64 }, [InvalidSource])
+    signed_origin = |grid, x, y| match count_cells(grid.columns, grid.rows, 65536) {
+        Err(_) => Err(InvalidSource)
+        Ok(_) => Ok({ x: normalize_signed(x, grid.columns), y: normalize_signed(y, grid.rows) })
+    }
+
+    normalize_signed : I64, U64 -> U64
+    normalize_signed = |position, extent| {
+        # The validated extent is nonzero and at most 65,536.
+        # Never negate the input, which may be the smallest signed value.
+        size = U64.to_i64_wrap(extent)
+        remainder = position % size
+        nonnegative = if remainder < 0 { remainder + size } else { remainder }
+        I64.to_u64_wrap(nonnegative)
+    }
+
     ## Paste an entire rectangle without wrapping, clipping or modifying the
     ## source. The budget limits changed cells, not the size of the source.
     paste : DenseGrid(a), U64, U64, U64, DenseGrid(a) -> Try(DenseGrid(a), [OverCellBudget, Outside])
@@ -145,20 +177,26 @@ DenseGrid(a) := { columns : U64, rows : U64, cells : List(a) }.{
         else if x >= grid.columns or y >= grid.rows { Err(Outside) }
         else if patch.columns > grid.columns - x or patch.rows > grid.rows - y { Err(Outside) }
         else {
-            first = y * grid.columns + x
-            through_patch = List.fold_with_index(List.repeat(Bool.True, patch.rows), List.concat(List.with_capacity(List.len(grid.cells)), List.take_first(grid.cells, first)), |collected, _, row| {
-                at = first + row * grid.columns
-                patch_row = List.take_first(List.drop_first(patch.cells, row * patch.columns), patch.columns)
-                with_patch = List.concat(collected, patch_row)
-                if row + 1 == patch.rows { with_patch }
-                else {
-                    gap = List.take_first(List.drop_first(grid.cells, at + patch.columns), grid.columns - patch.columns)
-                    List.concat(with_patch, gap)
-                }
-            })
-            end = first + (patch.rows - 1) * grid.columns + patch.columns
-            Ok({ ..grid, cells: List.concat(through_patch, List.drop_first(grid.cells, end)) })
+            Ok(write_rows(grid, x, y, patch.columns, patch.rows, |row|
+                List.take_first(List.drop_first(patch.cells, row * patch.columns), patch.columns)
+            ))
         }
+    }
+
+    write_rows = |grid, x, y, width, height, row_values| {
+        first = y * grid.columns + x
+        prefix = List.concat(List.with_capacity(List.len(grid.cells)), List.take_first(grid.cells, first))
+        through = List.fold_with_index(List.repeat(Bool.True, height), prefix, |collected, _, row| {
+            written = List.concat(collected, row_values(row))
+            if row + 1 == height { written }
+            else {
+                after = first + row * grid.columns + width
+                gap = List.take_first(List.drop_first(grid.cells, after), grid.columns - width)
+                List.concat(written, gap)
+            }
+        })
+        end = first + (height - 1) * grid.columns + width
+        { ..grid, cells: List.concat(through, List.drop_first(grid.cells, end)) }
     }
 
     ## Fill an in-bounds rectangle with one value. As with paste, the
@@ -170,13 +208,11 @@ DenseGrid(a) := { columns : U64, rows : U64, cells : List(a) }.{
         Ok(count) => {
             if x >= grid.columns or y >= grid.rows { Err(Outside) }
             else if width > grid.columns - x or height > grid.rows - y { Err(Outside) }
-            else {
-                patch = { columns: width, rows: height, cells: List.repeat(value, count) }
-                match paste(grid, x, y, max_changed, patch) {
-                    Err(OverCellBudget) => Err(OverCellBudget)
-                    Err(Outside) => Err(Outside)
-                    Ok(changed) => Ok(changed)
-                }
+            else if width == grid.columns and height == grid.rows {
+                Ok({ ..grid, cells: List.repeat(value, count) })
+            } else {
+                stripe = List.repeat(value, width)
+                Ok(write_rows(grid, x, y, width, height, |_| stripe))
             }
         }
     }

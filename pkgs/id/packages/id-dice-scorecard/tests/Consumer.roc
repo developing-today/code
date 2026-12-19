@@ -88,3 +88,86 @@ expect match Scorecard.best_immediate(Scorecard.empty, [1, 1, 7, 1, 1]) {
     Err(Scorecard.Failure.InvalidHand) => Bool.True
     _ => Bool.False
 }
+
+expect {
+    prefix = TurnsText.replay(1, ["roll", "roll 2 4"]) ?? crash "valid prefix"
+    full = TurnsText.replay(1, ["roll", "roll 2 4", "score chance", "roll"]) ?? crash "valid tape"
+    match TurnsText.resume_bounded(prefix.state, ["score chance", "roll"], 2) {
+        Ok(resumed) => resumed.state.rng == full.state.rng and
+            TurnsText.render(resumed.state) == TurnsText.render(full.state) and
+            List.map(resumed.accepted, |receipt| receipt.ordinal) == [3, 4]
+        Err(_) => Bool.False
+    }
+}
+
+expect {
+    prefix = TurnsText.replay(1, ["roll", "roll 2 4"]) ?? crash "valid prefix"
+    match (
+        TurnsText.resume_bounded(prefix.state, ["score chance", "score chance"], 2),
+        TurnsText.resume_bounded(prefix.state, ["score chance", "roll"], 1),
+    ) {
+        (Err(TurnsText.ResumeFailure.RejectedReplay(TurnsText.ReplayFailure.Rejected({ ordinal, reason: TurnsText.Failure.Refused(Turns.Failure.NoRoll) }))),
+         Err(TurnsText.ResumeFailure.TooManyCommands)) => ordinal == 4 and prefix.state.sequence == 2
+        _ => Bool.False
+    }
+}
+
+expect {
+    baseline = Turns.start(37) ?? crash "valid seed"
+    at_limit = { ..baseline, sequence: 18446744073709551615 }
+    match (
+        TurnsText.resume_bounded(at_limit, [], 0),
+        TurnsText.resume_bounded(at_limit, ["roll"], 1),
+        TurnsText.resume_bounded(baseline, List.repeat("roll", 65), 65),
+    ) {
+        (Ok(unchanged), Err(TurnsText.ResumeFailure.SequenceExhausted), Err(TurnsText.ResumeFailure.TooManyCommands)) =>
+            unchanged.state.sequence == at_limit.sequence and List.is_empty(unchanged.accepted)
+        _ => Bool.False
+    }
+}
+
+expect {
+    twos = Scorecard.record(Scorecard.empty, Scorecard.Category.Twos, [2, 2, 2, 2, 2]) ?? crash "open twos"
+    threes = Scorecard.record(twos, Scorecard.Category.Threes, [3, 3, 3, 3, 3]) ?? crash "open threes"
+    fours = Scorecard.record(threes, Scorecard.Category.Fours, [4, 4, 4, 4, 4]) ?? crash "open fours"
+    prior = Scorecard.record(fours, Scorecard.Category.Fives, [5, 5, 5, 1, 1]) ?? crash "open fives"
+    hand = [6, 1, 1, 1, 1]
+    next = Scorecard.record(prior, Scorecard.Category.Sixes, hand) ?? crash "crosses bonus threshold"
+    match (Scorecard.preview_totals(prior, hand), Scorecard.preview_totals(next, hand)) {
+        (Ok(choices), Ok(after)) => match (List.get(choices, 0), List.get(choices, 1), List.first(after)) {
+            (Ok(ones), Ok(sixes), Ok(already_paid)) => match (ones.slot.category, sixes.slot.category, already_paid.slot.category) {
+                (Scorecard.Category.Ones, Scorecard.Category.Sixes, Scorecard.Category.Ones) =>
+                    ones.slot.points == 4 and ones.resulting.total == 99 and ones.bonus_added == 35
+                    and sixes.slot.points == 6 and sixes.resulting.total == 101 and sixes.bonus_added == 35
+                    and already_paid.resulting.total == 105 and already_paid.bonus_added == 0
+                    and Scorecard.totals(prior).total == 60
+                    and List.all(choices, |choice| match Scorecard.record(prior, choice.slot.category, hand) {
+                        Ok(applied) => Scorecard.totals(applied).total == choice.resulting.total
+                        Err(_) => Bool.False
+                    })
+                _ => Bool.False
+            }
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+}
+
+expect match TurnsText.completed_score(37, text_game) {
+    Ok(proof) => proof.accepted_commands == 26 and proof.totals.complete
+        and proof.totals.upper == 23 and proof.totals.lower == 15 and proof.totals.total == 38
+    Err(_) => Bool.False
+}
+
+expect match TurnsText.completed_score(37, List.take_first(text_game, 2)) {
+    Err(TurnsText.CompletedFailure.Incomplete(details)) =>
+        details.accepted_commands == 2 and details.open_categories == 12
+    _ => Bool.False
+}
+
+expect match TurnsText.completed_score(37, List.append(text_game, "roll")) {
+    Err(TurnsText.CompletedFailure.ReplayRejected(TurnsText.ReplayFailure.Rejected({
+        ordinal, reason: TurnsText.Failure.Refused(Turns.Failure.Completed),
+    }))) => ordinal == 27
+    _ => Bool.False
+}

@@ -917,6 +917,55 @@ body:has(#game-dialog[open]) {
 #scorebook .row a {
   padding: 8px;
 }
+#scorebook .verified-scores {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#scorebook .verified-scores li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 8px;
+}
+#scorebook .score-line,
+#scorebook .verified-scores li details {
+  grid-column: 1 / -1;
+}
+#scorebook .score-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+#scorebook .verified-scores :is(a, label) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+}
+#scorebook .verified-scores :is(select, button) {
+  max-width: 100%;
+  white-space: normal;
+}
+#scorebook .verified-scores input[type="checkbox"] {
+  width: 20px;
+  flex-shrink: 0;
+}
+#scorebook .verified-scores pre {
+  max-height: 14rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+}
+#scorebook .release-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 10px;
+  margin-bottom: 10px;
+}
+#scorebook .release-filters label {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
 #scorebook ol {
   padding: 0;
   margin: 0.5rem 0;
