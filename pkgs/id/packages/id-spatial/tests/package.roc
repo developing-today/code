@@ -1,1 +1,1 @@
-package [Consumer] { spatial: "../package.roc" }
+package [Consumer, VisibilityConsumer] { spatial: "../package.roc" }
