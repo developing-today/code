@@ -98,6 +98,9 @@ test("blob round-trip via reference indirection", async () => {
 
   const get = await doA.fetch(routed("/v1/blobs/" + putBody.hash, A));
   assert.equal(get.status, 200);
+  assert.equal(get.headers.get("cache-control"), "private, no-store");
+  assert.equal(get.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(get.headers.get("referrer-policy"), "no-referrer");
   assert.equal(get.headers.get("x-blob-size"), String(bytes.byteLength));
   assert.deepEqual(new Uint8Array(await get.arrayBuffer()), bytes);
 });

@@ -2097,6 +2097,9 @@ export class UserDO {
           status: 200,
           headers: {
             "content-type": "application/octet-stream",
+            "cache-control": "private, no-store",
+            "x-content-type-options": "nosniff",
+            "referrer-policy": "no-referrer",
             "x-blob-hash": hash,
             "x-blob-size": String(rows[0].size),
           },

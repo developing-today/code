@@ -32,6 +32,13 @@ import { authenticateStoreToken, storeResponse } from "./store.mjs";
 import { sweepPackages } from "./r2.mjs";
 
 import { superRequest } from "../super/world.mjs";
+import { consumeQueueBatch, createDefaultQueueHandlers } from "./queues.mjs";
+import { verifyServerRun } from "./runs.mjs";
+
+interface QueueLike<T = unknown> {
+  send(message: T, options?: { contentType?: string; delaySeconds?: number }): Promise<void>;
+  sendBatch(messages: Iterable<{ body: T; contentType?: string; delaySeconds?: number }>): Promise<void>;
+}
 
 interface Env {
   SUPER_WORLD?: DurableObjectNamespace;
@@ -44,6 +51,302 @@ interface Env {
   VERSION?: string;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_ANDROID_CLIENT_ID?: string;
+  SUPER_JOBS?: QueueLike;
+  SUPER_JOBS_DLQ?: QueueLike;
+  ASSET_CDN_BASE_URL?: string;
+  R2_SIGNED_URL_SECRET?: string;
+}
+
+const R2_CDN_MANIFEST_VERSION = "id.r2-cdn/v1";
+const R2_SIGNED_MAX_TTL_SECONDS = 3600;
+const R2_SIGNED_BINDING_VERSION = "id.r2-signed/v1";
+const R2_SIGNED_PREFIX = "/try/r2/signed/";
+const R2_PUBLIC_RUN_PREFIX = "/try/r2/public/run/";
+const R2_MANIFEST_PATH = "/try/r2/manifest";
+const R2_ALLOWED_KINDS = new Set(["blob", "package", "run"]);
+const R2_KEY_PATTERNS: Record<string, RegExp[]> = {
+  blob: [
+    /^public\/v1\/content\/raw-blake3-256\.[a-f0-9]{64}$/,
+    /^public\/v1\/[a-f0-9]{64}$/,
+    /^launchpad-private\/v1\/[a-zA-Z0-9_-]{8,128}\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/,
+    /^launchpad-private\/v1\/[a-zA-Z0-9_-]{8,128}\/chunks\/[a-zA-Z0-9_-]{8,128}$/,
+  ],
+  package: [/^launchpad\/v1\/[a-zA-Z0-9_-]{8,128}$/],
+  run: [/^runs\/v1\/[a-zA-Z0-9_-]{8,128}\/[a-zA-Z0-9_-]{8,128}\/b-\d{1,12}-[a-f0-9]{16}\.json$/],
+};
+const r2Utf8 = new TextEncoder();
+
+function isR2DevHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/\.+$/, "");
+  return host === "r2.dev" || host.endsWith(".r2.dev");
+}
+
+function r2Hex(bytes: ArrayBuffer | Uint8Array): string {
+  const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  return Array.from(view, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function r2HexToBytes(hex: string): Uint8Array | null {
+  if (!/^[a-f0-9]+$/.test(hex) || hex.length % 2 !== 0) return null;
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+function r2TimingSafeEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length || a.length === 0) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+  return diff === 0;
+}
+
+async function r2HmacSha256(secret: string, message: string): Promise<Uint8Array> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    r2Utf8.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  return new Uint8Array(await crypto.subtle.sign("HMAC", key, r2Utf8.encode(message)));
+}
+
+function r2Error(status: number, code: string, message: string): Error & { status: number; code: string } {
+  return Object.assign(new Error(message), { status, code });
+}
+
+export function validateR2ObjectKey(kind: string, key: string): { kind: string; key: string } {
+  if (typeof kind !== "string" || !R2_ALLOWED_KINDS.has(kind)) {
+    throw r2Error(400, "invalid_kind", `Unsupported R2 object kind: ${String(kind)}.`);
+  }
+  if (
+    typeof key !== "string" ||
+    key.length === 0 ||
+    key.length > 256 ||
+    key.startsWith("/") ||
+    key.endsWith("/") ||
+    key.includes("//") ||
+    key.includes("\\") ||
+    key.includes("%") ||
+    /[\u0000-\u001f\u007f]/.test(key)
+  ) {
+    throw r2Error(400, "invalid_path", "Invalid R2 object key.");
+  }
+  const segments = key.split("/");
+  if (segments.some((s) => s === "" || s === "." || s === "..")) {
+    throw r2Error(400, "invalid_path", "Path traversal is not permitted in R2 keys.");
+  }
+  const patterns = R2_KEY_PATTERNS[kind];
+  if (!patterns.some((re) => re.test(key))) {
+    throw r2Error(400, "invalid_path", `R2 key does not match allowed prefix for kind "${kind}".`);
+  }
+  return { kind, key };
+}
+
+function normalizeCdnBaseUrl(raw: string | undefined | null): string | null {
+  if (raw === undefined || raw === null || String(raw).trim() === "") return null;
+  const trimmed = String(raw).trim();
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw r2Error(500, "invalid_cdn_base_url", "ASSET_CDN_BASE_URL is not a valid URL.");
+  }
+  if (parsed.protocol !== "https:") {
+    throw r2Error(500, "invalid_cdn_base_url", "ASSET_CDN_BASE_URL must use https:.");
+  }
+  if (parsed.username || parsed.password) {
+    throw r2Error(500, "invalid_cdn_base_url", "ASSET_CDN_BASE_URL must not contain credentials.");
+  }
+  if (isR2DevHost(parsed.hostname)) {
+    throw r2Error(500, "r2_dev_forbidden", "r2.dev URLs are forbidden in production; configure a custom domain.");
+  }
+  return parsed.origin + parsed.pathname.replace(/\/+$/, "");
+}
+
+export function r2CacheHeaders(opts: {
+  visibility: "public" | "private";
+  immutable?: boolean;
+  contentId?: string;
+  contentType?: string;
+  filename?: string;
+}): Record<string, string> {
+  const headers: Record<string, string> = {
+    "x-content-type-options": "nosniff",
+  };
+  if (opts.contentType) headers["content-type"] = opts.contentType;
+  if (opts.filename) {
+    const safeName = opts.filename.replace(/[\r\n"\\]/g, "_");
+    headers["content-disposition"] = `attachment; filename="${safeName}"`;
+  }
+  if (opts.visibility === "public" && opts.immutable && opts.contentId) {
+    headers["cache-control"] = "public, max-age=31536000, immutable";
+    headers.etag = `"${opts.contentId.replace(/"/g, "")}"`;
+    headers["access-control-allow-origin"] = "*";
+  } else if (opts.visibility === "public") {
+    headers["cache-control"] = "public, max-age=300, stale-while-revalidate=86400";
+    if (opts.contentId) headers.etag = `"${opts.contentId.replace(/"/g, "")}"`;
+  } else {
+    headers["cache-control"] = "private, no-store";
+    headers["content-security-policy"] = "default-src 'none'; sandbox";
+    headers["referrer-policy"] = "no-referrer";
+  }
+  return headers;
+}
+
+export async function mintSignedR2Url(opts: {
+  baseUrl?: string | null;
+  kind: string;
+  key: string;
+  secret: string;
+  ttlSeconds?: number;
+  nowSeconds?: number;
+}): Promise<{ url: string; exp: number; sig: string; kind: string; key: string }> {
+  const secret = typeof opts?.secret === "string" ? opts.secret : "";
+  if (!secret) throw r2Error(503, "signed_urls_unconfigured", "R2_SIGNED_URL_SECRET is not configured.");
+  const { kind, key } = validateR2ObjectKey(opts.kind, opts.key);
+  const ttlRaw = opts.ttlSeconds ?? 300;
+  if (typeof ttlRaw !== "number" || !Number.isFinite(ttlRaw) || !Number.isInteger(ttlRaw) || ttlRaw < 1 || ttlRaw > R2_SIGNED_MAX_TTL_SECONDS) {
+    throw r2Error(400, "invalid_ttl", `ttlSeconds must be an integer between 1 and ${R2_SIGNED_MAX_TTL_SECONDS}.`);
+  }
+  const nowRaw = opts.nowSeconds ?? Math.floor(Date.now() / 1000);
+  if (typeof nowRaw !== "number" || !Number.isFinite(nowRaw) || nowRaw < 0) {
+    throw r2Error(400, "invalid_now", "nowSeconds must be a non-negative finite number.");
+  }
+  const exp = Math.floor(nowRaw) + ttlRaw;
+  const sigBytes = await r2HmacSha256(secret, `${R2_SIGNED_BINDING_VERSION}|${kind}|${key}|${exp}`);
+  const sig = r2Hex(sigBytes);
+  const encodedKey = key.split("/").map(encodeURIComponent).join("/");
+  const relPath = `${R2_SIGNED_PREFIX}${encodeURIComponent(kind)}/${encodedKey}?exp=${exp}&sig=${sig}`;
+  let url = relPath;
+  if (opts.baseUrl !== undefined && opts.baseUrl !== null && opts.baseUrl !== "") {
+    if (opts.baseUrl.startsWith("/") && !opts.baseUrl.startsWith("//")) {
+      url = opts.baseUrl.replace(/\/+$/, "") + relPath;
+    } else {
+      const originBase = normalizeCdnBaseUrl(opts.baseUrl);
+      url = `${originBase}${relPath}`;
+    }
+  }
+  return { url, exp, sig, kind, key };
+}
+
+function rawPathnameFromUrl(rawUrl: string): string {
+  const hashIdx = rawUrl.indexOf("#");
+  const noHash = hashIdx === -1 ? rawUrl : rawUrl.slice(0, hashIdx);
+  const qIdx = noHash.indexOf("?");
+  const noQuery = qIdx === -1 ? noHash : noHash.slice(0, qIdx);
+  const schemeEnd = noQuery.indexOf("://");
+  const pathStart = schemeEnd === -1 ? -1 : noQuery.indexOf("/", schemeEnd + 3);
+  return pathStart === -1 ? "/" : noQuery.slice(pathStart);
+}
+
+export async function verifySignedR2Request(
+  request: Request,
+  secret: string | undefined,
+  nowSeconds: number = Math.floor(Date.now() / 1000),
+): Promise<{ ok: true; kind: string; key: string; exp: number } | { ok: false; status: number; error: string }> {
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return { ok: false, status: 405, error: "method_not_allowed" };
+  }
+  if (!secret || typeof secret !== "string") {
+    return { ok: false, status: 503, error: "signed_urls_unconfigured" };
+  }
+  const rawPath = rawPathnameFromUrl(request.url);
+  if (
+    !rawPath.startsWith(R2_SIGNED_PREFIX) ||
+    rawPath.includes("\\") ||
+    rawPath.includes("//") ||
+    rawPath.includes("\0") ||
+    /%(?:2e|2f|5c|00)/i.test(rawPath) ||
+    /(?:^|\/)\.\.?(?:\/|$)/.test(rawPath)
+  ) {
+    return { ok: false, status: 400, error: "invalid_path" };
+  }
+  const rest = rawPath.slice(R2_SIGNED_PREFIX.length);
+  const firstSlash = rest.indexOf("/");
+  if (firstSlash <= 0 || firstSlash === rest.length - 1) {
+    return { ok: false, status: 400, error: "invalid_path" };
+  }
+  let kind: string;
+  let key: string;
+  try {
+    kind = decodeURIComponent(rest.slice(0, firstSlash));
+    key = rest
+      .slice(firstSlash + 1)
+      .split("/")
+      .map(decodeURIComponent)
+      .join("/");
+  } catch {
+    return { ok: false, status: 400, error: "invalid_path" };
+  }
+  try {
+    validateR2ObjectKey(kind, key);
+  } catch {
+    return { ok: false, status: 400, error: "invalid_path" };
+  }
+  const url = new URL(request.url);
+  const paramKeys = [...url.searchParams.keys()];
+  if (
+    paramKeys.length !== 2 ||
+    url.searchParams.getAll("exp").length !== 1 ||
+    url.searchParams.getAll("sig").length !== 1
+  ) {
+    return { ok: false, status: 403, error: "invalid_signature" };
+  }
+  const expRaw = url.searchParams.get("exp") ?? "";
+  const sigRaw = url.searchParams.get("sig") ?? "";
+  if (!/^[1-9]\d{0,11}$/.test(expRaw) || !/^[a-f0-9]{64}$/.test(sigRaw)) {
+    return { ok: false, status: 403, error: "invalid_signature" };
+  }
+  const exp = Number(expRaw);
+  const sigBytes = r2HexToBytes(sigRaw);
+  if (!Number.isSafeInteger(exp) || !sigBytes || sigBytes.length !== 32) {
+    return { ok: false, status: 403, error: "invalid_signature" };
+  }
+  const expected = await r2HmacSha256(secret, `${R2_SIGNED_BINDING_VERSION}|${kind}|${key}|${exp}`);
+  if (!r2TimingSafeEqual(sigBytes, expected)) {
+    return { ok: false, status: 403, error: "invalid_signature" };
+  }
+  const now = Math.floor(nowSeconds);
+  if (now > exp) {
+    return { ok: false, status: 410, error: "url_expired" };
+  }
+  if (exp - now > R2_SIGNED_MAX_TTL_SECONDS) {
+    return { ok: false, status: 403, error: "ttl_exceeded" };
+  }
+  return { ok: true, kind, key, exp };
+}
+
+export function buildR2CdnManifest(env: Partial<Env> = {}) {
+  const cdnBaseUrl = normalizeCdnBaseUrl(env?.ASSET_CDN_BASE_URL);
+  return {
+    version: R2_CDN_MANIFEST_VERSION,
+    r2DevAllowed: false,
+    cdnBaseUrl,
+    customDomainConfigured: Boolean(cdnBaseUrl),
+    signedUrlsConfigured: Boolean(env?.R2_SIGNED_URL_SECRET),
+    maxSignedUrlTtlSeconds: R2_SIGNED_MAX_TTL_SECONDS,
+    cachePolicies: {
+      immutablePublic: "public, max-age=31536000, immutable",
+      privateBlob: "private, no-store",
+      manifest: "public, max-age=300, stale-while-revalidate=86400",
+    },
+    routes: {
+      manifest: R2_MANIFEST_PATH,
+      signed: `${R2_SIGNED_PREFIX}<kind>/<key>`,
+      publicRunImmutable: `${R2_PUBLIC_RUN_PREFIX}<id>?digest=<64hex>`,
+    },
+  };
+}
+
+function ifNoneMatchHit(header: string | null, etag: string): boolean {
+  if (!header) return false;
+  return header
+    .split(",")
+    .map((tag) => tag.trim())
+    .some((tag) => tag === "*" || tag === etag || tag === `W/${etag}`);
 }
 
 export class PublicLaunchpad {
@@ -165,8 +468,12 @@ export class PublicLaunchpad {
       return serveRealm(this, this.state, this.env.STORE, request, this.realmModule);
     if (path === "/try/realms/api") return routeRealm(request, this.env.STORE, await this.accounts.actor(request));
     if (path === "/try/league/api") {
-      return leagueResponse(request, this.state.storage, await this.accounts.actor(request), (id: string) =>
-        this.admitGraph("league:" + id),
+      return leagueResponse(
+        request,
+        this.state.storage,
+        await this.accounts.actor(request),
+        (id: string) => this.admitGraph("league:" + id),
+        this.env,
       );
     }
     if (path === "/try/store/auth") return this.accounts.handle(request);
@@ -296,6 +603,97 @@ export default {
         },
         { headers: { "Access-Control-Allow-Origin": "*" } },
       );
+    if (url.pathname === R2_MANIFEST_PATH) {
+      if (!["GET", "HEAD"].includes(request.method)) return new Response(null, { status: 405 });
+      try {
+        const manifest = buildR2CdnManifest(env);
+        const body = JSON.stringify(manifest);
+        const headers = r2CacheHeaders({
+          visibility: "public",
+          contentType: "application/json; charset=utf-8",
+        });
+        return new Response(request.method === "HEAD" ? null : body, { status: 200, headers });
+      } catch (err: any) {
+        return Response.json(
+          { error: err?.code || "manifest_unavailable", message: err?.message || "Invalid CDN configuration." },
+          { status: err?.status || 500, headers: r2CacheHeaders({ visibility: "private" }) },
+        );
+      }
+    }
+    if (url.pathname.startsWith(R2_SIGNED_PREFIX)) {
+      const verified = await verifySignedR2Request(request, env.R2_SIGNED_URL_SECRET);
+      if (!verified.ok) {
+        return Response.json(
+          { error: verified.error },
+          { status: verified.status, headers: r2CacheHeaders({ visibility: "private" }) },
+        );
+      }
+      const bucket = verified.kind === "package" ? env.PACKAGES : env.GRAPH_BLOBS;
+      if (!bucket) {
+        return Response.json(
+          { error: "bucket_unavailable" },
+          { status: 503, headers: r2CacheHeaders({ visibility: "private" }) },
+        );
+      }
+      const obj = await bucket.get(verified.key);
+      if (!obj || (request.method !== "HEAD" && !obj.body)) {
+        return Response.json(
+          { error: "not_found" },
+          { status: 404, headers: r2CacheHeaders({ visibility: "private" }) },
+        );
+      }
+      const headers = r2CacheHeaders({
+        visibility: "private",
+        contentType: verified.kind === "run" ? "application/json; charset=utf-8" : "application/octet-stream",
+      });
+      if (typeof obj.size === "number") headers["content-length"] = String(obj.size);
+      return new Response(request.method === "HEAD" ? null : obj.body, { status: 200, headers });
+    }
+    if (url.pathname.startsWith(R2_PUBLIC_RUN_PREFIX)) {
+      if (!["GET", "HEAD"].includes(request.method)) return new Response(null, { status: 405 });
+      const runId = url.pathname.slice(R2_PUBLIC_RUN_PREFIX.length);
+      const paramKeys = [...url.searchParams.keys()];
+      const digest = url.searchParams.get("digest") ?? "";
+      if (
+        !/^[a-zA-Z0-9_-]{8,128}$/.test(runId) ||
+        paramKeys.length !== 1 ||
+        url.searchParams.getAll("digest").length !== 1 ||
+        !/^[a-f0-9]{64}$/.test(digest)
+      ) {
+        return Response.json(
+          { error: "invalid_request" },
+          { status: 400, headers: r2CacheHeaders({ visibility: "private" }) },
+        );
+      }
+      const internalReq = new Request(new URL(`${runsPath}/${runId}?format=json`, url).href, { method: "GET" });
+      const runRes = await routeRuns(internalReq, env, null);
+      if (!runRes.ok) {
+        return Response.json(
+          { error: runRes.status === 404 ? "not_found" : "run_unavailable" },
+          { status: runRes.status, headers: r2CacheHeaders({ visibility: "private" }) },
+        );
+      }
+      const bytes = new Uint8Array(await runRes.arrayBuffer());
+      const actualDigest = r2Hex(await crypto.subtle.digest("SHA-256", bytes));
+      if (actualDigest !== digest) {
+        return Response.json(
+          { error: "digest_mismatch" },
+          { status: 409, headers: r2CacheHeaders({ visibility: "private" }) },
+        );
+      }
+      const contentId = `sha256-${actualDigest}`;
+      const headers = r2CacheHeaders({
+        visibility: "public",
+        immutable: true,
+        contentId,
+        contentType: "application/json; charset=utf-8",
+      });
+      headers["content-length"] = String(bytes.byteLength);
+      if (ifNoneMatchHit(request.headers.get("if-none-match"), headers.etag)) {
+        return new Response(null, { status: 304, headers });
+      }
+      return new Response(request.method === "HEAD" ? null : bytes, { status: 200, headers });
+    }
     if (url.pathname === "/try/sprites/kenney.png") return kenneyThumbnail(request, env);
     // Anonymous reads bypass the global catalog actor.
     if (url.pathname === "/try/graph/api" && request.method === "GET" && !signedIn) return graphResponse(request, env);
@@ -713,5 +1111,15 @@ export default {
       return rewrite.transform(result);
     }
     return new Response("Not found", { status: 404 });
+  },
+  async queue(batch: { messages: Array<{ body: unknown; attempts?: number; ack(): void; retry(opts?: { delaySeconds?: number }): void }> }, env: Env): Promise<void> {
+    const handlers = createDefaultQueueHandlers(env, {
+      notifyActors: notifyPrivateActors,
+      verifyRun: verifyServerRun,
+      sweepSaves,
+      sweepRuns,
+      sweepPackages,
+    });
+    await consumeQueueBatch(batch, env, handlers);
   },
 };

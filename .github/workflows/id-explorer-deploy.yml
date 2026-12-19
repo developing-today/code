@@ -299,6 +299,33 @@ jobs:
           fi
           echo "publish=true" >> "$GITHUB_OUTPUT"
 
+      - name: Verify Cloudflare config guardrails
+        if: steps.order.outputs.publish == 'true'
+        working-directory: pkgs/id-explorer
+        run: |
+          set -euo pipefail
+          node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            const strip = (s) => s.replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$|(?<=[^:])\/\/.*$/gm, "");
+            for (const file of ["wrangler.launchpad.jsonc", "wrangler.jsonc"]) {
+              const raw = readFileSync(file, "utf8");
+              const cfg = JSON.parse(strip(raw));
+              if (/r2\.dev/i.test(JSON.stringify(cfg))) {
+                console.error(`::error::r2.dev is forbidden in ${file}`);
+                process.exit(1);
+              }
+            }
+          '
+          if ! grep -qE '^\s*"SUPER_JOBS"|^\s*"queues"\s*:' wrangler.launchpad.jsonc; then
+            echo "::notice::Optional S4.13 queue binding SUPER_JOBS is not provisioned in wrangler.launchpad.jsonc yet (#27686)."
+          fi
+          if ! grep -qE '^\s*"ASSET_CDN_BASE_URL"\s*:' wrangler.launchpad.jsonc; then
+            echo "::notice::Optional S4.12 var ASSET_CDN_BASE_URL is not declared in wrangler.launchpad.jsonc yet (#27686)."
+          fi
+          if ! grep -qE '^\s*"R2_SIGNED_URL_SECRET"\s*:' wrangler.launchpad.jsonc; then
+            echo "::notice::Optional S4.12 secret R2_SIGNED_URL_SECRET is configured out-of-band via wrangler secret put (if provisioned, #27686)."
+          fi
+
       - name: Enable the community store and private package storage
         id: launchpad
         if: steps.order.outputs.publish == 'true'
