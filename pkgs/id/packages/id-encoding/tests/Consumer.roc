@@ -10,6 +10,8 @@ bytes : List(U8)
 bytes = [0, 0, 255, 16, 128]
 
 expect Base16.encode(bytes) == "0000ff1080"
+expect Base16.encode_upper(bytes) == "0000FF1080"
+expect Base16.decode(Base16.encode_upper(bytes)) == Ok(bytes)
 expect Base16.decode("0000FF1080") == Ok(bytes)
 expect Base32.encode(bytes) == "AAAP6EEA"
 expect Base32.decode("aaap6eea") == Ok(bytes)
