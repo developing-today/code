@@ -51,10 +51,13 @@ export type R2RangeLike = { offset?: number; length?: number } | { suffix: numbe
 export interface R2GetOptionsLike { range?: R2RangeLike }
 export interface R2ObjectBodyLike { body: ReadableStream; size: number; range?: R2RangeLike; etag?: string }
 export interface R2UploadedPartLike { partNumber: number; etag: string }
+export interface R2CopyObjectOptionsLike { ifMatch?: string; customMetadata?: Record<string, string> }
+export interface R2CopyObjectResultLike { etag?: string; size?: number }
 export interface R2MultipartUploadLike {
   readonly key: string;
   readonly uploadId: string;
   uploadPart(partNumber: number, value: ReadableStream | ArrayBuffer | ArrayBufferView | string | Blob): Promise<R2UploadedPartLike>;
+  copyPart?(partNumber: number, sourceKey: string, range?: { offset: number; length: number }): Promise<R2UploadedPartLike>;
   abort(): Promise<void>;
   complete(uploadedParts: R2UploadedPartLike[]): Promise<unknown>;
 }
@@ -64,6 +67,7 @@ export interface R2ListableBucket extends R2BucketLike {
   get(key: string, options?: R2GetOptionsLike): Promise<R2ObjectBodyLike | null>;
   createMultipartUpload?(key: string, options?: R2MultipartOptionsLike): Promise<R2MultipartUploadLike>;
   resumeMultipartUpload?(key: string, uploadId: string): R2MultipartUploadLike;
+  copyObject?(sourceKey: string, destinationKey: string, options?: R2CopyObjectOptionsLike): Promise<R2CopyObjectResultLike | null>;
 }
 
 export interface R2AdapterReplica {
@@ -108,8 +112,8 @@ export const R2_CAPABILITY_MATRIX: AdapterCapabilityMatrix = {
   readAfterWrite: true,
   stagingTtlSeconds: R2_STAGING_TTL_SECONDS,
   notes: [
-    "Multipart uploads stream fixed-size parts in bounded memory; publish() verifies SHA-256 and size across all streamed parts and calls abort() before complete() on any mismatch.",
-    "Staging receipts live in .receipt.json sidecars; unknown-hash streaming uploads stage to tmp_<id> and promote via bounded-memory range copy once finalized.",
+    "Multipart uploads stream fixed-size parts in bounded memory using native crypto.DigestStream('SHA-256') when available (falling back to native runtime crypto or optimized pure-TS Sha256); publish() and putPublishedStream() verify SHA-256 and size across all streamed parts and call abort() before complete() on any mismatch.",
+    "Staging receipts live in .receipt.json sidecars (with optional HMAC+etag binding for single-pass conditional copyObject promotion when supported by the binding); unknown-hash streaming uploads stage to tmp_<id> and promote via server-side copyObject/copyPart or bounded-memory range copy once finalized.",
     "Server-side byte-range reads forward R2GetOptions { range: { offset, length } } and verify returned range metadata and exact byte length only (cannot verify full-object SHA-256 without reading the whole object, pending Bao outboard sidecars #22901/#23062); full-object reads and legacy non-range fallback reads verify SHA-256 against the content ID.",
     "Head sizes are advisory; full-object reads and legacy non-range fallback reads verify bytes against the content ID on every serve.",
   ],
@@ -118,7 +122,8 @@ export const R2_CAPABILITY_MATRIX: AdapterCapabilityMatrix = {
 const STAGING_ID_RE = /^stg_[0-9a-f]{64}$/;
 const TMP_STAGING_ID_RE = /^tmp_[0-9a-zA-Z_-]+$/;
 const HEX64_RE = /^[0-9a-f]{64}$/;
-const SHA256_K = new Uint32Array([
+const STAGING_RECEIPT_MAC_VERSION = "stgrcpt/v1";
+const SHA256_K = new Int32Array([
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
   0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
   0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
@@ -129,29 +134,43 @@ const SHA256_K = new Uint32Array([
   0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ]);
 
-/** Zero-dependency pure-TS incremental SHA-256 (Web typed arrays only; zero node:* imports). */
+function bytesToHex(bytes: Uint8Array): string {
+  let out = "";
+  for (let i = 0; i < bytes.length; i++) out += bytes[i].toString(16).padStart(2, "0");
+  return out;
+}
+
+/** Zero-dependency pure-TS incremental SHA-256 fallback (Web typed arrays only; zero node:* imports). */
 export class Sha256 {
-  private state = new Uint32Array([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]);
+  private state = new Int32Array([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]);
   private block = new Uint8Array(64);
   private blockLen = 0;
   private totalBytes = 0;
-  private w = new Uint32Array(64);
+  private w = new Int32Array(64);
   private finalized = false;
 
   update(chunk: Uint8Array): this {
     if (this.finalized) throw new Error("Sha256 instance already finalized");
-    this.totalBytes += chunk.length;
+    const len = chunk.length;
+    if (len === 0) return this;
+    this.totalBytes += len;
     let off = 0;
     if (this.blockLen > 0) {
       const need = 64 - this.blockLen;
-      if (chunk.length < need) { this.block.set(chunk, this.blockLen); this.blockLen += chunk.length; return this; }
+      if (len < need) { this.block.set(chunk, this.blockLen); this.blockLen += len; return this; }
       this.block.set(chunk.subarray(0, need), this.blockLen);
       this.compress(this.block, 0);
       this.blockLen = 0;
       off = need;
     }
-    while (off + 64 <= chunk.length) { this.compress(chunk, off); off += 64; }
-    if (off < chunk.length) { this.block.set(chunk.subarray(off), 0); this.blockLen = chunk.length - off; }
+    while (off + 64 <= len) {
+      this.compress(chunk, off);
+      off += 64;
+    }
+    if (off < len) {
+      this.block.set(chunk.subarray(off), 0);
+      this.blockLen = len - off;
+    }
     return this;
   }
 
@@ -168,40 +187,214 @@ export class Sha256 {
     if (pad.length === 128) this.compress(pad, 64);
     const out = new Uint8Array(32);
     const outView = new DataView(out.buffer);
-    for (let i = 0; i < 8; i++) outView.setUint32(i * 4, this.state[i], false);
+    for (let i = 0; i < 8; i++) outView.setUint32(i * 4, this.state[i] >>> 0, false);
     return out;
   }
 
   digestHex(): string {
-    return Array.from(this.digest(), (b) => b.toString(16).padStart(2, "0")).join("");
+    return bytesToHex(this.digest());
   }
 
   private compress(data: Uint8Array, offset: number): void {
     const w = this.w;
+    const k = SHA256_K;
     for (let i = 0; i < 16; i++) {
-      const j = offset + i * 4;
-      w[i] = ((data[j] << 24) | (data[j + 1] << 16) | (data[j + 2] << 8) | data[j + 3]) >>> 0;
+      const j = offset + (i << 2);
+      w[i] = (data[j] << 24) | (data[j + 1] << 16) | (data[j + 2] << 8) | data[j + 3];
     }
     for (let i = 16; i < 64; i++) {
-      const w15 = w[i - 15], w2 = w[i - 2];
-      const s0 = (((w15 >>> 7) | (w15 << 25)) ^ ((w15 >>> 18) | (w15 << 14)) ^ (w15 >>> 3)) >>> 0;
-      const s1 = (((w2 >>> 17) | (w2 << 15)) ^ ((w2 >>> 19) | (w2 << 13)) ^ (w2 >>> 10)) >>> 0;
-      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+      const w15 = w[i - 15];
+      const w2 = w[i - 2];
+      const g0 = ((w15 >>> 7) | (w15 << 25)) ^ ((w15 >>> 18) | (w15 << 14)) ^ (w15 >>> 3);
+      const g1 = ((w2 >>> 17) | (w2 << 15)) ^ ((w2 >>> 19) | (w2 << 13)) ^ (w2 >>> 10);
+      w[i] = (w[i - 16] + g0 + w[i - 7] + g1) | 0;
     }
     const st = this.state;
     let a = st[0], b = st[1], c = st[2], d = st[3], e = st[4], f = st[5], g = st[6], h = st[7];
     for (let i = 0; i < 64; i++) {
-      const S1 = (((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7))) >>> 0;
-      const ch = ((e & f) ^ (~e & g)) >>> 0;
-      const temp1 = (h + S1 + ch + SHA256_K[i] + w[i]) >>> 0;
-      const S0 = (((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10))) >>> 0;
-      const maj = ((a & b) ^ (a & c) ^ (b & c)) >>> 0;
-      const temp2 = (S0 + maj) >>> 0;
-      h = g; g = f; f = e; e = (d + temp1) >>> 0; d = c; c = b; b = a; a = (temp1 + temp2) >>> 0;
+      const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+      const ch = (e & f) ^ (~e & g);
+      const temp1 = (h + S1 + ch + k[i] + w[i]) | 0;
+      const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const temp2 = (S0 + maj) | 0;
+      h = g; g = f; f = e; e = (d + temp1) | 0; d = c; c = b; b = a; a = (temp1 + temp2) | 0;
     }
-    st[0] += a; st[1] += b; st[2] += c; st[3] += d;
-    st[4] += e; st[5] += f; st[6] += g; st[7] += h;
+    st[0] = (st[0] + a) | 0; st[1] = (st[1] + b) | 0; st[2] = (st[2] + c) | 0; st[3] = (st[3] + d) | 0;
+    st[4] = (st[4] + e) | 0; st[5] = (st[5] + f) | 0; st[6] = (st[6] + g) | 0; st[7] = (st[7] + h) | 0;
   }
+}
+
+export type Sha256BackendKind = "digest-stream" | "node-builtin" | "pure-ts";
+
+export interface IncrementalSha256 {
+  readonly backend: Sha256BackendKind;
+  update(chunk: Uint8Array): void | Promise<void>;
+  digestHex(): Promise<string>;
+  abort(reason?: unknown): Promise<void>;
+}
+
+interface DigestStreamLike extends WritableStream<BufferSource> {
+  readonly digest: Promise<ArrayBuffer>;
+}
+
+type DigestStreamCtor = new (algorithm: string) => DigestStreamLike;
+
+interface NodeCryptoHashLike {
+  update(chunk: Uint8Array): unknown;
+  digest(encoding: "hex"): string;
+}
+
+function getDigestStreamCtor(): DigestStreamCtor | null {
+  const ctor = (globalThis.crypto as unknown as { DigestStream?: unknown } | undefined)?.DigestStream;
+  return typeof ctor === "function" ? (ctor as DigestStreamCtor) : null;
+}
+
+let cachedNodeCreateHash: ((alg: string) => NodeCryptoHashLike) | null | undefined;
+function getNodeCreateHash(): ((alg: string) => NodeCryptoHashLike) | null {
+  if (cachedNodeCreateHash !== undefined) return cachedNodeCreateHash;
+  try {
+    const proc = (globalThis as { process?: { getBuiltinModule?: (id: string) => unknown } }).process;
+    const mod = typeof proc?.getBuiltinModule === "function" ? proc.getBuiltinModule("node:crypto") : null;
+    const fn = (mod as { createHash?: unknown } | null)?.createHash;
+    cachedNodeCreateHash = typeof fn === "function" ? (fn as (alg: string) => NodeCryptoHashLike) : null;
+  } catch {
+    cachedNodeCreateHash = null;
+  }
+  return cachedNodeCreateHash;
+}
+
+/** Create a streaming SHA-256 hasher preferring native Cloudflare Workers
+ *  `crypto.DigestStream("SHA-256")`, then runtime-builtin native crypto
+ *  (zero static `node:*` imports), and finally the optimized pure-TS fallback. */
+export function createIncrementalSha256(
+  opts?: { backend?: "auto" | Sha256BackendKind },
+): IncrementalSha256 {
+  const mode = opts?.backend ?? "auto";
+  if (mode === "auto" || mode === "digest-stream") {
+    const DigestStreamCtor = getDigestStreamCtor();
+    if (DigestStreamCtor) {
+      const ds = new DigestStreamCtor("SHA-256");
+      // Attach a noop handler so aborting before close() never triggers an unhandled rejection.
+      ds.digest.catch(() => {});
+      const writer = ds.getWriter();
+      let closed = false;
+      return {
+        backend: "digest-stream",
+        update(chunk: Uint8Array) {
+          if (closed) throw new Error("Sha256 instance already finalized");
+          if (chunk.length === 0) return;
+          return writer.write(chunk as BufferSource);
+        },
+        async digestHex(): Promise<string> {
+          if (closed) throw new Error("Sha256 instance already finalized");
+          closed = true;
+          try {
+            await writer.close();
+            return bytesToHex(new Uint8Array(await ds.digest));
+          } finally {
+            writer.releaseLock();
+          }
+        },
+        async abort(reason?: unknown): Promise<void> {
+          if (closed) return;
+          closed = true;
+          try {
+            await writer.abort(reason).catch(() => {});
+          } finally {
+            writer.releaseLock();
+          }
+        },
+      };
+    }
+    if (mode === "digest-stream") {
+      throw new FailClosed(501, "digest_stream_unsupported", "crypto.DigestStream is not available in this runtime");
+    }
+  }
+  if (mode === "auto" || mode === "node-builtin") {
+    const createHash = getNodeCreateHash();
+    if (createHash) {
+      const hash = createHash("sha256");
+      let closed = false;
+      return {
+        backend: "node-builtin",
+        update(chunk: Uint8Array) {
+          if (closed) throw new Error("Sha256 instance already finalized");
+          if (chunk.length > 0) hash.update(chunk);
+        },
+        async digestHex(): Promise<string> {
+          if (closed) throw new Error("Sha256 instance already finalized");
+          closed = true;
+          return hash.digest("hex");
+        },
+        async abort(): Promise<void> {
+          closed = true;
+        },
+      };
+    }
+    if (mode === "node-builtin") {
+      throw new FailClosed(501, "node_crypto_unsupported", "native node:crypto builtin is not available in this runtime");
+    }
+  }
+  const fallback = new Sha256();
+  let closed = false;
+  return {
+    backend: "pure-ts",
+    update(chunk: Uint8Array) {
+      if (closed) throw new Error("Sha256 instance already finalized");
+      fallback.update(chunk);
+    },
+    async digestHex(): Promise<string> {
+      if (closed) throw new Error("Sha256 instance already finalized");
+      closed = true;
+      return fallback.digestHex();
+    },
+    async abort(): Promise<void> {
+      closed = true;
+    },
+  };
+}
+
+function extractEtag(res: unknown): string | undefined {
+  const etag = (res as { etag?: unknown } | null | undefined)?.etag;
+  return typeof etag === "string" && etag.length > 0 ? etag : undefined;
+}
+
+function stagingReceiptBinding(
+  partition: Partition,
+  stagingId: string,
+  sha256: string,
+  sizeBytes: number,
+  etag: string,
+): string {
+  return [
+    STAGING_RECEIPT_MAC_VERSION,
+    partition.jurisdiction,
+    partition.tier,
+    stagingId,
+    sha256,
+    String(sizeBytes),
+    etag,
+  ].join("|");
+}
+
+async function hmacSha256Hex(key: Uint8Array, message: string): Promise<string> {
+  const cryptoKey = await crypto.subtle.importKey(
+    "raw",
+    key as BufferSource,
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sig = await crypto.subtle.sign("HMAC", cryptoKey, new TextEncoder().encode(message) as BufferSource);
+  return bytesToHex(new Uint8Array(sig));
+}
+
+function timingSafeEqualStr(a: string, b: string): boolean {
+  if (a.length !== b.length || a.length === 0) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
 }
 
 function stagingKey(partition: Partition, stagingId: string): string {
@@ -332,8 +525,12 @@ async function readJson(bucket: R2BucketLike, key: string): Promise<Record<strin
   }
 }
 
+// Cloudflare workerd exposes `R2Range` via a WebIDL-style prototype where
+// `"suffix" in r` is true with `r.suffix === undefined`, so check value equality.
 const matchesExactRange = (r: R2RangeLike, offset: number, length: number) =>
-  !("suffix" in r) && r.offset === offset && r.length === length;
+  (r as { suffix?: unknown }).suffix === undefined &&
+  (r as { offset?: unknown }).offset === offset &&
+  (r as { length?: unknown }).length === length;
 
 export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
   readonly partition: Partition;
@@ -413,6 +610,29 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
     return this.primary.resumeMultipartUpload(key, uploadId);
   }
 
+  private async writeReceiptSidecar(
+    stagingId: string,
+    stagedAt: string,
+    sha256: string,
+    sizeBytes: number,
+    etag?: string,
+  ): Promise<void> {
+    const payload: Record<string, unknown> = { stagedAt };
+    if (etag) {
+      payload.sizeBytes = sizeBytes;
+      payload.sha256 = sha256;
+      payload.etag = etag;
+      payload.mac = await hmacSha256Hex(
+        this.capabilityKey,
+        stagingReceiptBinding(this.partition, stagingId, sha256, sizeBytes, etag),
+      );
+    }
+    await this.primary.put(
+      receiptKey(this.partition, stagingId),
+      new TextEncoder().encode(JSON.stringify(payload)),
+    );
+  }
+
   async putStaged(bytes: Uint8Array, opts?: { now?: string }): Promise<StagingReceipt> {
     const sha = await sha256Hex(bytes);
     const stagingId = `stg_${sha}`;
@@ -424,6 +644,7 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
       stagedAt: opts?.now ?? new Date().toISOString(),
     };
     const sKey = stagingKey(this.partition, stagingId);
+    let etag: string | undefined;
     if (bytes.length > this.partSizeBytes && typeof this.primary.createMultipartUpload === "function") {
       const partCount = Math.ceil(bytes.length / this.partSizeBytes);
       if (partCount > this.maxParts) throw new FailClosed(413, "object_too_large", `object requires ${partCount} parts, exceeding max ${this.maxParts}`);
@@ -434,15 +655,12 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
           const start = (n - 1) * this.partSizeBytes;
           parts.push(await upload.uploadPart(n, bytes.subarray(start, Math.min(start + this.partSizeBytes, bytes.length))));
         }
-        await upload.complete(parts);
+        etag = extractEtag(await upload.complete(parts));
       } catch (err) { await upload.abort().catch(() => {}); throw err; }
     } else {
-      await this.primary.put(sKey, bytes);
+      etag = extractEtag(await this.primary.put(sKey, bytes));
     }
-    await this.primary.put(
-      receiptKey(this.partition, stagingId),
-      new TextEncoder().encode(JSON.stringify({ stagedAt: receipt.stagedAt })),
-    );
+    await this.writeReceiptSidecar(stagingId, receipt.stagedAt, sha, bytes.length, etag);
     return receipt;
   }
 
@@ -463,7 +681,7 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
     const stagedAt = opts?.now ?? new Date().toISOString();
     const expectedSizeBytes = opts?.expectedSizeBytes;
     const directTarget = opts?.expectedSha256 !== undefined;
-    const hasher = new Sha256();
+    const hasher = createIncrementalSha256();
     let totalBytes = 0;
     let pending: Uint8Array[] = [];
     let pendingLen = 0;
@@ -522,7 +740,7 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
           const avail = chunk.length - off;
           if (pendingLen === 0 && avail > this.partSizeBytes) {
             const part = chunk.subarray(off, off + this.partSizeBytes);
-            hasher.update(part);
+            await hasher.update(part);
             totalBytes += part.length;
             off += part.length;
             await flushFullPart(part);
@@ -530,7 +748,7 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
           }
           const take = Math.min(this.partSizeBytes - pendingLen, avail);
           const slice = chunk.slice(off, off + take);
-          hasher.update(slice);
+          await hasher.update(slice);
           totalBytes += slice.length;
           pending.push(slice);
           pendingLen += slice.length;
@@ -538,7 +756,7 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
         }
       }
 
-      const sha = hasher.digestHex();
+      const sha = await hasher.digestHex();
       this.assertExpectedDigest(sha, totalBytes, opts?.expectedSha256, expectedSizeBytes);
 
       if (!upload) {
@@ -552,19 +770,20 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
         pendingLen = 0;
       }
 
-      await upload.complete(uploadedParts);
+      let finalEtag = extractEtag(await upload.complete(uploadedParts));
       completedUpload = true;
       const finalId = `stg_${sha}`;
       if (!directTarget) {
-        try { await this.promoteTempStagedToCanonical(uploadKey, finalId, totalBytes, stagedAt); }
+        try { finalEtag = await this.promoteTempStagedToCanonical(uploadKey, finalId, totalBytes, stagedAt); }
         finally {
           await this.primary.delete(uploadKey).catch(() => {});
           await this.primary.delete(tmpReceipt).catch(() => {});
         }
       }
-      await this.primary.put(receiptKey(this.partition, finalId), new TextEncoder().encode(JSON.stringify({ stagedAt })));
+      await this.writeReceiptSidecar(finalId, stagedAt, sha, totalBytes, finalEtag);
       return { stagingId: finalId, contentId: sha, sizeBytes: totalBytes, sha256: sha, stagedAt };
     } catch (err) {
+      await hasher.abort(err);
       if (upload && !completedUpload) await upload.abort().catch(() => {});
       if (!directTarget && uploadKey) await this.primary.delete(uploadKey).catch(() => {});
       if (!directTarget && wroteTmpReceipt) await this.primary.delete(tmpReceipt).catch(() => {});
@@ -572,10 +791,120 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
     }
   }
 
+  /** Single-pass verified publish for streams with a caller-supplied content ID:
+   *  hashes every byte via native streaming SHA-256 while uploading directly to
+   *  `objects/<partition>/<contentId>` and aborts before `complete()` on any
+   *  size or SHA-256 mismatch (1x R2 write, 0x R2 read, 1x hash pass). */
+  async putPublishedStream(
+    source: ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>,
+    opts: { expectedSha256: string; expectedSizeBytes?: number; now?: string },
+  ): Promise<ObjectHead> {
+    const id = parseContentId(opts.expectedSha256);
+    const expectedSizeBytes = opts.expectedSizeBytes;
+    if (expectedSizeBytes !== undefined && (!Number.isSafeInteger(expectedSizeBytes) || expectedSizeBytes < 0)) {
+      throw new FailClosed(400, "invalid_expected_size", "expectedSizeBytes must be a non-negative safe integer");
+    }
+    if (expectedSizeBytes !== undefined && expectedSizeBytes > this.partSizeBytes * this.maxParts) {
+      const expectedParts = Math.ceil(expectedSizeBytes / this.partSizeBytes);
+      throw new FailClosed(413, "object_too_large", `object requires ${expectedParts} parts, exceeding max ${this.maxParts}`);
+    }
+    const pubKey = publishedKey(this.partition, id);
+    const hasher = createIncrementalSha256();
+    let totalBytes = 0;
+    let pending: Uint8Array[] = [];
+    let pendingLen = 0;
+    let upload: R2MultipartUploadLike | undefined;
+    let completed = false;
+    const uploadedParts: R2UploadedPartLike[] = [];
+    let nextPartNumber = 1;
+
+    const assertWithinExpected = (nextLen: number) => {
+      if (expectedSizeBytes !== undefined && nextLen > expectedSizeBytes) {
+        throw new FailClosed(409, "publish_unverified", "stream exceeded expectedSizeBytes; nothing was published");
+      }
+    };
+    const ensureMultipart = async () => {
+      if (upload) return upload;
+      if (this.maxParts < 2) {
+        throw new FailClosed(413, "object_too_large", `stream exceeded maximum multipart count (${this.maxParts})`);
+      }
+      if (typeof this.primary.createMultipartUpload !== "function") {
+        throw new FailClosed(501, "multipart_unsupported", "bucket binding does not support createMultipartUpload for multi-part publish");
+      }
+      upload = await this.primary.createMultipartUpload(pubKey);
+      return upload;
+    };
+    const flushFullPart = async (part: Uint8Array) => {
+      const mp = await ensureMultipart();
+      if (nextPartNumber > this.maxParts) {
+        throw new FailClosed(413, "object_too_large", `stream exceeded maximum multipart count (${this.maxParts})`);
+      }
+      uploadedParts.push(await mp.uploadPart(nextPartNumber++, part));
+    };
+
+    try {
+      for await (const chunk of iterateByteChunks(source)) {
+        assertWithinExpected(totalBytes + chunk.length);
+        let off = 0;
+        while (off < chunk.length) {
+          if (pendingLen === this.partSizeBytes) {
+            const part = concatChunks(pending, this.partSizeBytes);
+            pending = [];
+            pendingLen = 0;
+            await flushFullPart(part);
+          }
+          const avail = chunk.length - off;
+          if (pendingLen === 0 && avail > this.partSizeBytes) {
+            const part = chunk.subarray(off, off + this.partSizeBytes);
+            await hasher.update(part);
+            totalBytes += part.length;
+            off += part.length;
+            await flushFullPart(part);
+            continue;
+          }
+          const take = Math.min(this.partSizeBytes - pendingLen, avail);
+          const slice = chunk.slice(off, off + take);
+          await hasher.update(slice);
+          totalBytes += slice.length;
+          pending.push(slice);
+          pendingLen += slice.length;
+          off += take;
+        }
+      }
+
+      const sha = await hasher.digestHex();
+      if (sha !== id || (expectedSizeBytes !== undefined && totalBytes !== expectedSizeBytes)) {
+        throw new FailClosed(409, "publish_unverified", "streamed bytes fail checksum/size verification; nothing was published");
+      }
+
+      if (!upload) {
+        const single = pendingLen === 0 ? new Uint8Array(0) : concatChunks(pending, pendingLen);
+        await this.primary.put(pubKey, single);
+        void (opts.now ?? new Date().toISOString());
+        return { contentId: id, sizeBytes: totalBytes, servedFromReplica: 0 };
+      }
+
+      if (pendingLen > 0) {
+        await flushFullPart(concatChunks(pending, pendingLen));
+        pending = [];
+        pendingLen = 0;
+      }
+
+      await upload.complete(uploadedParts);
+      completed = true;
+      void (opts.now ?? new Date().toISOString());
+      return { contentId: id, sizeBytes: totalBytes, servedFromReplica: 0 };
+    } catch (err) {
+      await hasher.abort(err);
+      if (upload && !completed) await upload.abort().catch(() => {});
+      throw err;
+    }
+  }
+
   private async writeSinglePartStaging(sha: string, bytes: Uint8Array, stagedAt: string): Promise<StagingReceipt> {
     const stagingId = `stg_${sha}`;
-    await this.primary.put(stagingKey(this.partition, stagingId), bytes);
-    await this.primary.put(receiptKey(this.partition, stagingId), new TextEncoder().encode(JSON.stringify({ stagedAt })));
+    const etag = extractEtag(await this.primary.put(stagingKey(this.partition, stagingId), bytes));
+    await this.writeReceiptSidecar(stagingId, stagedAt, sha, bytes.length, etag);
     return { stagingId, contentId: sha, sizeBytes: bytes.length, sha256: sha, stagedAt };
   }
 
@@ -588,8 +917,20 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
     }
   }
 
-  private async promoteTempStagedToCanonical(tmpKey: string, finalStagingId: string, totalBytes: number, stagedAt: string): Promise<void> {
+  private async promoteTempStagedToCanonical(
+    tmpKey: string,
+    finalStagingId: string,
+    totalBytes: number,
+    stagedAt: string,
+  ): Promise<string | undefined> {
     const finalKey = stagingKey(this.partition, finalStagingId);
+    if (typeof this.primary.copyObject === "function") {
+      const copied = await this.primary.copyObject(tmpKey, finalKey, { customMetadata: { stagedAt } });
+      if (!copied || (copied.size !== undefined && copied.size !== totalBytes)) {
+        throw new FailClosed(502, "staged_copy_failed", "server-side copyObject failed while promoting temporary staging object");
+      }
+      return extractEtag(copied);
+    }
     const createUpload = this.primary.createMultipartUpload;
     if (typeof createUpload !== "function") throw new FailClosed(501, "multipart_unsupported", "bucket binding does not support createMultipartUpload");
     const partCount = Math.ceil(totalBytes / this.partSizeBytes);
@@ -597,6 +938,15 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
     const upload = await createUpload.call(this.primary, finalKey, { customMetadata: { stagedAt } });
     const parts: R2UploadedPartLike[] = [];
     try {
+      if (typeof upload.copyPart === "function") {
+        let partNumber = 1;
+        for (let offset = 0; offset < totalBytes;) {
+          const length = Math.min(this.partSizeBytes, totalBytes - offset);
+          parts.push(await upload.copyPart(partNumber++, tmpKey, { offset, length }));
+          offset += length;
+        }
+        return extractEtag(await upload.complete(parts));
+      }
       let partNumber = 1;
       const firstLen = Math.min(this.partSizeBytes, totalBytes);
       const firstObj = await this.primary.get(tmpKey, { range: { offset: 0, length: firstLen } });
@@ -637,7 +987,7 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
           throw new FailClosed(502, "staged_copy_failed", `temporary staged object size ${copiedBytes} disagreed with expected ${totalBytes}`);
         }
       }
-      await upload.complete(parts);
+      return extractEtag(await upload.complete(parts));
     } catch (err) { await upload.abort().catch(() => {}); throw err; }
   }
 
@@ -658,7 +1008,43 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
     if (stagingId !== `stg_${id}`) {
       throw new FailClosed(409, "publish_staging_mismatch", "staging id does not name the content being published");
     }
-    const staged = await this.primary.get(stagingKey(this.partition, stagingId));
+    const sKey = stagingKey(this.partition, stagingId);
+    const rKey = receiptKey(this.partition, stagingId);
+    const pubKey = publishedKey(this.partition, id);
+
+    // Fast path: when the bucket supports atomic conditional server-side copyObject
+    // AND the receipt carries a valid HMAC-SHA256 binding (partition, stagingId, sha256,
+    // sizeBytes, etag), promote without re-reading or re-hashing staged bytes. Any
+    // missing/invalid MAC or ifMatch mismatch falls through to full streaming SHA-256.
+    if (typeof this.primary.copyObject === "function") {
+      const sidecar = await readJson(this.primary, rKey);
+      if (
+        sidecar &&
+        sidecar.sha256 === id &&
+        typeof sidecar.sizeBytes === "number" &&
+        Number.isSafeInteger(sidecar.sizeBytes) &&
+        sidecar.sizeBytes >= 0 &&
+        typeof sidecar.etag === "string" &&
+        sidecar.etag.length > 0 &&
+        typeof sidecar.mac === "string"
+      ) {
+        const expectedMac = await hmacSha256Hex(
+          this.capabilityKey,
+          stagingReceiptBinding(this.partition, stagingId, id, sidecar.sizeBytes, sidecar.etag),
+        );
+        if (timingSafeEqualStr(sidecar.mac, expectedMac)) {
+          const copied = await this.primary.copyObject(sKey, pubKey, { ifMatch: sidecar.etag });
+          if (copied && (copied.size === undefined || copied.size === sidecar.sizeBytes)) {
+            await this.primary.delete(sKey);
+            await this.primary.delete(rKey);
+            void (opts?.now ?? new Date().toISOString());
+            return { contentId: id, sizeBytes: sidecar.sizeBytes, servedFromReplica: 0 };
+          }
+        }
+      }
+    }
+
+    const staged = await this.primary.get(sKey);
     if (!staged) {
       // Retry-safety: the staged copy is dropped by a successful
       // publish, so a retried publish after a lost success response
@@ -668,7 +1054,6 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
       if (existing) return existing;
       throw new FailClosed(404, "staged_not_found", "no staged bytes for this staging id");
     }
-    const pubKey = publishedKey(this.partition, id);
     if (!Number.isSafeInteger(staged.size) || staged.size < 0) {
       await cancelBody(staged.body);
       throw new FailClosed(409, "publish_unverified", "staged bytes fail checksum/size verification; nothing was published");
@@ -692,7 +1077,7 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
         throw err;
       }
       const parts: R2UploadedPartLike[] = [];
-      const hasher = new Sha256();
+      const hasher = createIncrementalSha256();
       let completed = false;
       try {
         let partNumber = 1;
@@ -702,15 +1087,19 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
           if (publishedSize > staged.size) {
             throw new FailClosed(409, "publish_unverified", "staged bytes fail checksum/size verification; nothing was published");
           }
-          hasher.update(part);
+          await hasher.update(part);
           parts.push(await upload.uploadPart(partNumber++, part));
         }
-        if (hasher.digestHex() !== id || publishedSize !== staged.size) {
+        if ((await hasher.digestHex()) !== id || publishedSize !== staged.size) {
           throw new FailClosed(409, "publish_unverified", "staged bytes fail checksum/size verification; nothing was published");
         }
         await upload.complete(parts);
         completed = true;
-      } catch (err) { if (!completed) await upload.abort().catch(() => {}); throw err; }
+      } catch (err) {
+        await hasher.abort(err);
+        if (!completed) await upload.abort().catch(() => {});
+        throw err;
+      }
     } else {
       const bytes = await readCappedBody(staged.body, staged.size);
       if (bytes === null) {
@@ -731,8 +1120,8 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
       publishedSize = bytes.length;
       await this.primary.put(pubKey, bytes);
     }
-    await this.primary.delete(stagingKey(this.partition, stagingId));
-    await this.primary.delete(receiptKey(this.partition, stagingId));
+    await this.primary.delete(sKey);
+    await this.primary.delete(rKey);
     void (opts?.now ?? new Date().toISOString());
     return { contentId: id, sizeBytes: publishedSize, servedFromReplica: 0 };
   }
@@ -859,7 +1248,7 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
     source: ReadableStream<Uint8Array>, expectedId: string, expectedSize: number, rangeStart?: number, rangeEnd?: number, maxBytes?: number,
   ): ReadableStream<Uint8Array> {
     const reader = source.getReader();
-    const hasher = new Sha256();
+    const hasher = createIncrementalSha256();
     let pos = 0;
     let released = false;
     const release = () => { if (!released) { released = true; reader.releaseLock(); } };
@@ -870,6 +1259,7 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
           try {
             readResult = await reader.read();
           } catch (err) {
+            await hasher.abort(err);
             release();
             controller.error(err);
             return;
@@ -877,7 +1267,14 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
           const { value, done } = readResult;
           if (done) {
             release();
-            if (pos !== expectedSize || hasher.digestHex() !== expectedId) {
+            let actualHex: string;
+            try {
+              actualHex = await hasher.digestHex();
+            } catch (err) {
+              controller.error(err);
+              return;
+            }
+            if (pos !== expectedSize || actualHex !== expectedId) {
               controller.error(new FailClosed(502, "corrupt_object_stream", "streamed object failed SHA-256 verification"));
               return;
             }
@@ -888,6 +1285,7 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
           try {
             chunk = toUint8Array(value);
           } catch (err) {
+            await hasher.abort(err);
             await reader.cancel().catch(() => {});
             release();
             controller.error(err);
@@ -898,12 +1296,21 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
           const chunkEnd = pos + chunk.length;
           pos = chunkEnd;
           if (maxBytes !== undefined && pos > maxBytes) {
+            await hasher.abort();
             await reader.cancel().catch(() => {});
             release();
             controller.error(new FailClosed(413, "object_too_large", "object exceeds the remaining byte limit"));
             return;
           }
-          hasher.update(chunk);
+          try {
+            await hasher.update(chunk);
+          } catch (err) {
+            await hasher.abort(err);
+            await reader.cancel().catch(() => {});
+            release();
+            controller.error(err);
+            return;
+          }
           if (rangeStart === undefined) { controller.enqueue(chunk); return; }
           if (chunkEnd > rangeStart && chunkStart < (rangeEnd as number)) {
             controller.enqueue(chunk.subarray(Math.max(0, rangeStart - chunkStart), Math.min(chunk.length, (rangeEnd as number) - chunkStart)));
@@ -911,7 +1318,8 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
           }
         }
       },
-      async cancel() {
+      async cancel(reason) {
+        await hasher.abort(reason);
         await reader.cancel().catch(() => {});
         release();
       },
@@ -1101,16 +1509,21 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
         "staged bytes lack their receipt sidecar; refusing to verify",
       );
     }
-    const hasher = new Sha256();
+    const hasher = createIncrementalSha256();
     let sizeBytes = 0;
-    for await (const chunk of iterateByteChunks(staged.body)) {
-      hasher.update(chunk);
-      sizeBytes += chunk.length;
+    try {
+      for await (const chunk of iterateByteChunks(staged.body)) {
+        await hasher.update(chunk);
+        sizeBytes += chunk.length;
+      }
+      if (sizeBytes !== staged.size) {
+        throw new FailClosed(409, "staged_checksum_mismatch", `staged stream size ${sizeBytes} disagrees with metadata size ${staged.size}`);
+      }
+      const sha = await hasher.digestHex();
+      return { stagingId, contentId: sha, sizeBytes, sha256: sha, stagedAt: sidecar.stagedAt };
+    } catch (err) {
+      await hasher.abort(err);
+      throw err;
     }
-    if (sizeBytes !== staged.size) {
-      throw new FailClosed(409, "staged_checksum_mismatch", `staged stream size ${sizeBytes} disagrees with metadata size ${staged.size}`);
-    }
-    const sha = hasher.digestHex();
-    return { stagingId, contentId: sha, sizeBytes, sha256: sha, stagedAt: sidecar.stagedAt };
   }
 }
