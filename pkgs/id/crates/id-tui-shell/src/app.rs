@@ -268,7 +268,27 @@ impl App {
     }
 
     fn set_viewport(&mut self, width: u16, height: u16) {
-        self.viewport = Rect::new(0, 0, width, height);
+        let viewport = Rect::new(0, 0, width, height);
+        let (old_width, _) = render::chat_dimensions(self.viewport);
+        let (new_width, _) = render::chat_dimensions(viewport);
+        if self.chat_offset > 0 && old_width > 0 && new_width > 0 && old_width != new_width {
+            let mut old_rows_after = self.chat_offset;
+            let mut new_rows_after: usize = 0;
+            for line in present::chat_lines(&self.session).iter().rev() {
+                let old_rows = render::wrap_chat_line(line, old_width).len();
+                let new_rows = render::wrap_chat_line(line, new_width).len();
+                if old_rows_after < old_rows {
+                    // The bottom row stays in the same message. If that
+                    // message has fewer rows now, use its first available row.
+                    self.chat_offset = new_rows_after
+                        .saturating_add(old_rows_after.min(new_rows.saturating_sub(1)));
+                    break;
+                }
+                old_rows_after -= old_rows;
+                new_rows_after = new_rows_after.saturating_add(new_rows);
+            }
+        }
+        self.viewport = viewport;
         self.clamp_chat_offset();
     }
 
