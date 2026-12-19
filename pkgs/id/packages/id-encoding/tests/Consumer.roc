@@ -34,3 +34,13 @@ expect Base32.decode("MZ======") == Err(TrailingBits)
 expect Base58.decode("11O") == Err(InvalidChar(2))
 expect Base64.decode("+/9=") == Err(TrailingBits)
 expect Base64.decode("+/8==") == Err(BadPadding)
+
+# Unpadded Base32 and RFC 4648 section 7 Base32hex remain distinct from standard Base32.
+expect Base32.encode_unpadded(Str.to_utf8("foo")) == "MZXW6"
+expect Base32.encode_hex(bytes) == "000FU440"
+expect Base32.encode_hex_unpadded(Str.to_utf8("foo")) == "CPNMU"
+expect Base32.decode_hex("000fu440") == Ok(bytes)
+expect Base32.decode_hex("CPNMU") == Ok(Str.to_utf8("foo"))
+expect Base32.decode_hex("MZXW6===") == Err(InvalidChar(1))
+expect Base32.decode("000FU440") == Err(InvalidChar(0))
+expect Base32.decode_hex("CP======") == Err(TrailingBits)
