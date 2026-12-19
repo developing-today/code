@@ -164,7 +164,7 @@
       },
       "migration": {
         "status": "external-source",
-        "issue": 25907,
+        "issue": 28196,
         "exclusion_reason": null
       },
       "workflows": [],
@@ -292,7 +292,7 @@
       },
       "migration": {
         "status": "not-started",
-        "issue": 25907,
+        "issue": 28194,
         "exclusion_reason": null
       },
       "workflows": [
@@ -359,7 +359,7 @@
       },
       "migration": {
         "status": "not-started",
-        "issue": 25907,
+        "issue": 28195,
         "exclusion_reason": null
       },
       "workflows": [
@@ -428,7 +428,7 @@
       },
       "migration": {
         "status": "wrapper",
-        "issue": 25903,
+        "issue": 28193,
         "exclusion_reason": null
       },
       "workflows": [
@@ -494,7 +494,7 @@
       },
       "migration": {
         "status": "not-started",
-        "issue": 25903,
+        "issue": 28198,
         "exclusion_reason": null
       },
       "workflows": [],
@@ -563,7 +563,7 @@
       },
       "migration": {
         "status": "wrapper",
-        "issue": 25903,
+        "issue": 28193,
         "exclusion_reason": null
       },
       "workflows": [
@@ -633,7 +633,7 @@
       },
       "migration": {
         "status": "not-started",
-        "issue": 25907,
+        "issue": 28194,
         "exclusion_reason": null
       },
       "workflows": [
@@ -703,7 +703,7 @@
       },
       "migration": {
         "status": "not-started",
-        "issue": 25907,
+        "issue": 28194,
         "exclusion_reason": null
       },
       "workflows": [
@@ -832,7 +832,7 @@
       },
       "migration": {
         "status": "not-started",
-        "issue": 25907,
+        "issue": 28194,
         "exclusion_reason": null
       },
       "workflows": [
@@ -900,7 +900,7 @@
       },
       "migration": {
         "status": "wrapper",
-        "issue": 25903,
+        "issue": 28193,
         "exclusion_reason": null
       },
       "workflows": [
@@ -970,7 +970,7 @@
       },
       "migration": {
         "status": "wrapper",
-        "issue": 25903,
+        "issue": 28193,
         "exclusion_reason": null
       },
       "workflows": [
@@ -1050,7 +1050,7 @@
       },
       "migration": {
         "status": "not-started",
-        "issue": 25908,
+        "issue": 28192,
         "exclusion_reason": null
       },
       "workflows": [
@@ -1114,7 +1114,7 @@
       },
       "migration": {
         "status": "wrapper",
-        "issue": 25903,
+        "issue": 28193,
         "exclusion_reason": null
       },
       "workflows": [
@@ -1182,7 +1182,7 @@
       },
       "migration": {
         "status": "wrapper",
-        "issue": 25903,
+        "issue": 28193,
         "exclusion_reason": null
       },
       "workflows": [
@@ -1254,7 +1254,7 @@
       },
       "migration": {
         "status": "wrapper",
-        "issue": 25903,
+        "issue": 28193,
         "exclusion_reason": null
       },
       "workflows": [
@@ -1321,7 +1321,7 @@
       },
       "migration": {
         "status": "not-started",
-        "issue": null,
+        "issue": 28192,
         "exclusion_reason": null
       },
       "workflows": [
@@ -1385,7 +1385,7 @@
       },
       "migration": {
         "status": "wrapper",
-        "issue": 25903,
+        "issue": 28193,
         "exclusion_reason": null
       },
       "workflows": [
@@ -1455,7 +1455,7 @@
       },
       "migration": {
         "status": "not-started",
-        "issue": 25907,
+        "issue": 28194,
         "exclusion_reason": null
       },
       "workflows": [
@@ -1525,7 +1525,7 @@
       },
       "migration": {
         "status": "not-started",
-        "issue": null,
+        "issue": 28192,
         "exclusion_reason": null
       },
       "workflows": [
@@ -1589,7 +1589,7 @@
       },
       "migration": {
         "status": "not-started",
-        "issue": null,
+        "issue": 28194,
         "exclusion_reason": null
       },
       "workflows": [
@@ -1657,7 +1657,7 @@
       },
       "migration": {
         "status": "not-started",
-        "issue": 25907,
+        "issue": 28195,
         "exclusion_reason": null
       },
       "workflows": [
@@ -1735,7 +1735,7 @@
       },
       "migration": {
         "status": "not-started",
-        "issue": null,
+        "issue": 28192,
         "exclusion_reason": null
       },
       "workflows": [
@@ -1809,7 +1809,7 @@
       },
       "migration": {
         "status": "not-started",
-        "issue": null,
+        "issue": 28199,
         "exclusion_reason": null
       },
       "workflows": [
@@ -1870,7 +1870,7 @@
       },
       "migration": {
         "status": "not-started",
-        "issue": 25902,
+        "issue": 28199,
         "exclusion_reason": null
       },
       "workflows": [],
@@ -1929,7 +1929,7 @@
       },
       "migration": {
         "status": "not-started",
-        "issue": 25902,
+        "issue": 28199,
         "exclusion_reason": null
       },
       "workflows": [],
@@ -1989,7 +1989,7 @@
       },
       "migration": {
         "status": "wrapper",
-        "issue": 25903,
+        "issue": 28193,
         "exclusion_reason": null
       },
       "workflows": [
@@ -2054,7 +2054,7 @@
       },
       "migration": {
         "status": "not-started",
-        "issue": 25902,
+        "issue": 28199,
         "exclusion_reason": null
       },
       "workflows": [],
@@ -2122,7 +2122,7 @@
       },
       "migration": {
         "status": "not-started",
-        "issue": null,
+        "issue": 28192,
         "exclusion_reason": null
       },
       "workflows": [
@@ -2246,7 +2246,7 @@
       },
       "migration": {
         "status": "not-started",
-        "issue": 25902,
+        "issue": 28199,
         "exclusion_reason": null
       },
       "workflows": [],
@@ -2305,7 +2305,7 @@
       },
       "migration": {
         "status": "not-started",
-        "issue": 25907,
+        "issue": 28194,
         "exclusion_reason": null
       },
       "workflows": [
@@ -2372,7 +2372,7 @@
       },
       "migration": {
         "status": "not-started",
-        "issue": 25907,
+        "issue": 28194,
         "exclusion_reason": null
       },
       "workflows": [
@@ -2440,7 +2440,7 @@
       },
       "migration": {
         "status": "not-started",
-        "issue": 25907,
+        "issue": 28194,
         "exclusion_reason": null
       },
       "workflows": [
@@ -2511,7 +2511,7 @@
       },
       "migration": {
         "status": "not-started",
-        "issue": null,
+        "issue": 28199,
         "exclusion_reason": null
       },
       "workflows": [],
@@ -2571,7 +2571,7 @@
       },
       "migration": {
         "status": "not-started",
-        "issue": 25907,
+        "issue": 28194,
         "exclusion_reason": null
       },
       "workflows": [
@@ -2638,7 +2638,7 @@
       },
       "migration": {
         "status": "not-started",
-        "issue": 25902,
+        "issue": 28199,
         "exclusion_reason": null
       },
       "workflows": [],
@@ -2695,7 +2695,7 @@
       },
       "migration": {
         "status": "not-started",
-        "issue": null,
+        "issue": 28198,
         "exclusion_reason": null
       },
       "workflows": [
@@ -2757,7 +2757,7 @@
       },
       "migration": {
         "status": "not-started",
-        "issue": null,
+        "issue": 28192,
         "exclusion_reason": null
       },
       "workflows": [
@@ -2817,7 +2817,7 @@
       },
       "verify": {
         "kind": "http-version",
-        "url": "https://pm.security.cab/version",
+        "url": "https://pm.security.cab/console/health",
         "expect": "source_sha"
       },
       "tags": {
@@ -2828,7 +2828,7 @@
       },
       "migration": {
         "status": "not-started",
-        "issue": 25907,
+        "issue": 28194,
         "exclusion_reason": null
       },
       "workflows": [
@@ -2899,7 +2899,7 @@
       },
       "migration": {
         "status": "wrapper",
-        "issue": 25903,
+        "issue": 28193,
         "exclusion_reason": null
       },
       "workflows": [
@@ -2967,7 +2967,7 @@
       },
       "migration": {
         "status": "wrapper",
-        "issue": 25903,
+        "issue": 28193,
         "exclusion_reason": null
       },
       "workflows": [
@@ -3033,7 +3033,7 @@
       },
       "migration": {
         "status": "not-started",
-        "issue": 25902,
+        "issue": 28199,
         "exclusion_reason": null
       },
       "workflows": [],
@@ -3093,7 +3093,7 @@
       },
       "migration": {
         "status": "not-started",
-        "issue": 25907,
+        "issue": 28194,
         "exclusion_reason": null
       },
       "workflows": [
@@ -3188,7 +3188,7 @@
       },
       "migration": {
         "status": "not-started",
-        "issue": null,
+        "issue": 28199,
         "exclusion_reason": null
       },
       "workflows": [],
@@ -3245,7 +3245,7 @@
       },
       "migration": {
         "status": "not-started",
-        "issue": 25902,
+        "issue": 28199,
         "exclusion_reason": null
       },
       "workflows": [],
@@ -3302,7 +3302,7 @@
       },
       "migration": {
         "status": "not-started",
-        "issue": 25907,
+        "issue": 28198,
         "exclusion_reason": null
       },
       "workflows": [],
@@ -3361,7 +3361,7 @@
       },
       "migration": {
         "status": "not-started",
-        "issue": 25902,
+        "issue": 28199,
         "exclusion_reason": null
       },
       "workflows": [],
@@ -3418,7 +3418,7 @@
       },
       "migration": {
         "status": "not-started",
-        "issue": 25902,
+        "issue": 28199,
         "exclusion_reason": null
       },
       "workflows": [],
@@ -3476,7 +3476,7 @@
       },
       "migration": {
         "status": "not-started",
-        "issue": 25902,
+        "issue": 28199,
         "exclusion_reason": null
       },
       "workflows": [],
@@ -3673,7 +3673,7 @@
       },
       "migration": {
         "status": "not-started",
-        "issue": 25902,
+        "issue": 28199,
         "exclusion_reason": null
       },
       "workflows": [],
@@ -3730,7 +3730,7 @@
       },
       "migration": {
         "status": "not-started",
-        "issue": 25902,
+        "issue": 28199,
         "exclusion_reason": null
       },
       "workflows": [],
@@ -3789,7 +3789,7 @@
       },
       "migration": {
         "status": "not-started",
-        "issue": 25902,
+        "issue": 28199,
         "exclusion_reason": null
       },
       "workflows": [],
@@ -3848,7 +3848,7 @@
       },
       "migration": {
         "status": "not-started",
-        "issue": 25902,
+        "issue": 28199,
         "exclusion_reason": null
       },
       "workflows": [],
@@ -3908,7 +3908,7 @@
       },
       "migration": {
         "status": "not-started",
-        "issue": 25907,
+        "issue": 28194,
         "exclusion_reason": null
       },
       "workflows": [
@@ -3972,7 +3972,7 @@
       },
       "migration": {
         "status": "external-source",
-        "issue": 25907,
+        "issue": 28196,
         "exclusion_reason": null
       },
       "workflows": [],
@@ -4033,7 +4033,7 @@
       },
       "migration": {
         "status": "external-source",
-        "issue": 25907,
+        "issue": 28196,
         "exclusion_reason": null
       },
       "workflows": [],
