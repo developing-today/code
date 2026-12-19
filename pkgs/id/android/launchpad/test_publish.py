@@ -237,3 +237,58 @@ class OfflineBundleTests(unittest.TestCase):
         self.stage([self.entry], apk_module=self.module + b"!")
         with self.assertRaisesRegex(ValueError, "different offline module"):
             verify_offline.verify(self.apk, self.player)
+
+class InputValidationTests(unittest.TestCase):
+    def test_version_at_validates_strict_properties_and_bounds(self):
+        import base64
+
+        def b64(text: bytes) -> dict:
+            return {"content": base64.b64encode(text).decode("ascii")}
+
+        with patch.object(pub, "api", return_value=b64(b"versionCode=42\nversionName=1.2.3\n")):
+            self.assertEqual(pub.version_at(SHA), (42, "1.2.3"))
+
+        for bad in (
+            b"versionCode=0\nversionName=1.0.0\n",
+            b"versionCode=2100000001\nversionName=1.0.0\n",
+            b"versionCode=42\nversionName=01.2.3\n",
+            b"versionCode=42\n",
+            b"\xff\xfe",
+        ):
+            with patch.object(pub, "api", return_value=b64(bad)):
+                with self.assertRaisesRegex(ValueError, "Invalid release.properties"):
+                    pub.version_at(SHA)
+
+        with patch.object(pub, "api", return_value={}):
+            with self.assertRaisesRegex(ValueError, "Invalid release.properties"):
+                pub.version_at(SHA)
+
+    def test_read_channel_rejects_malformed_json_shapes_and_non_stable(self):
+        for bad_raw in (b"{}", b"[]", b"not-json", b'{"schema":1,"package":"today.developing.id.launchpad","versionCode":1,"versionName":123,"commit":"' + SHA.encode() + b'"}'):
+            info = dict(
+                draft=False,
+                prerelease=False,
+                assets=[dict(name="latest.json", size=len(bad_raw), id=9,
+                             digest="sha256:" + hashlib.sha256(bad_raw).hexdigest())],
+            )
+            with patch.object(pub.subprocess, "check_output", return_value=bad_raw):
+                with self.assertRaisesRegex(ValueError, "Invalid channel"):
+                    pub.read_channel(info)
+
+        with self.assertRaisesRegex(ValueError, "Unexpected channel type"):
+            pub.read_channel(dict(draft=True, prerelease=False, assets=[]))
+        with self.assertRaisesRegex(ValueError, "Unexpected channel type"):
+            pub.read_channel(dict(draft=False, prerelease=True, assets=[]))
+
+    def test_missing_assets_rejects_extra_apk_and_non_stable_releases(self):
+        with tempfile.TemporaryDirectory() as temp:
+            files = [Path(temp) / "ID-Launchpad-1.0.0.apk", Path(temp) / "latest.json"]
+            for f in files:
+                f.write_text(f.name)
+            with self.assertRaisesRegex(ValueError, "Extra APK"):
+                pub.missing_assets(
+                    dict(draft=False, prerelease=False, assets=[dict(name="ID-Launchpad-0.9.0.apk", size=1, digest="sha256:" + "0" * 64)]),
+                    files,
+                )
+            with self.assertRaisesRegex(ValueError, "Only stable releases"):
+                pub.missing_assets(dict(draft=True, prerelease=False, assets=[]), files)
