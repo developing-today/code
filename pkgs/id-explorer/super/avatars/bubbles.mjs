@@ -1,4 +1,4 @@
-import { SCALE_FACTORS, isPoolAchievementTainted } from "./sprites-25d.mjs";
+import { SCALE_FACTORS, isPoolAchievementTainted, snapshotPoolFields } from "./sprites-25d.mjs";
 import { ACHIEVEMENT_CATALOG } from "./achievements.mjs";
 
 export const MAX_CHAT_CODEPOINTS = 180;
@@ -517,39 +517,43 @@ export function createBubbleManager(opts = {}) {
     if (!msg || typeof msg !== "object" || !isSafeActorId(msg.senderId)) {
       return { ok: false, reason: "invalid_sender" };
     }
+    const snap = snapshotPoolFields(msg);
     if (
-      typeof msg.achievementId !== "string" ||
-      !ACHIEVEMENT_ID_RE.test(msg.achievementId) ||
-      FORBIDDEN_IDS.has(msg.achievementId)
+      typeof snap.achievementId !== "string" ||
+      !ACHIEVEMENT_ID_RE.test(snap.achievementId) ||
+      FORBIDDEN_IDS.has(snap.achievementId)
     ) {
       return { ok: false, reason: "invalid_achievement" };
     }
-    if (isPoolAchievementTainted({ ...msg, proofId: undefined })) {
+    if (isPoolAchievementTainted(Object.assign(Object.create(null), snap, { proofId: undefined }))) {
       return { ok: false, reason: "pool_has_no_score" };
+    }
+    if (Array.isArray(msg)) {
+      return { ok: false, reason: isPoolAchievementTainted(snap) ? "pool_has_no_score" : "invalid_achievement" };
     }
 
     let proofId = "";
-    if (msg.proofId !== undefined && msg.proofId !== null && msg.proofId !== "") {
-      if (!isSafeTokenString(msg.proofId, 128, false)) {
+    if (snap.proofId !== undefined && snap.proofId !== null && snap.proofId !== "") {
+      if (!isSafeTokenString(snap.proofId, 128, false)) {
         return { ok: false, reason: "invalid_proof_id" };
       }
-      proofId = msg.proofId;
+      proofId = snap.proofId;
     }
-    if (isPoolAchievementTainted(msg)) {
+    if (isPoolAchievementTainted(snap)) {
       return { ok: false, reason: "pool_has_no_score" };
     }
 
     let title;
-    if (msg.title !== undefined && msg.title !== null) {
-      title = typeof msg.title === "string" ? sanitizeChat(msg.title, 64, 512) : "";
+    if (snap.title !== undefined && snap.title !== null) {
+      title = typeof snap.title === "string" ? sanitizeChat(snap.title, 64, 512) : "";
       if (!title) {
         return { ok: false, reason: "invalid_achievement_title" };
       }
     } else {
-      const catalogEntry = Object.hasOwn(ACHIEVEMENT_CATALOG, msg.achievementId)
-        ? ACHIEVEMENT_CATALOG[msg.achievementId]
+      const catalogEntry = Object.hasOwn(ACHIEVEMENT_CATALOG, snap.achievementId)
+        ? ACHIEVEMENT_CATALOG[snap.achievementId]
         : null;
-      title = catalogEntry ? catalogEntry.title : sanitizeChat(msg.achievementId, 64, 512);
+      title = catalogEntry ? catalogEntry.title : sanitizeChat(snap.achievementId, 64, 512);
       if (!title) {
         return { ok: false, reason: "invalid_achievement_title" };
       }
@@ -572,7 +576,7 @@ export function createBubbleManager(opts = {}) {
         kind: "achievement",
         senderId: msg.senderId,
         displayName: sanitizeDisplayLabel(msg.displayName, "Guest"),
-        achievementId: msg.achievementId,
+        achievementId: snap.achievementId,
         title,
         proofId,
         badgeGlyph: glyph,

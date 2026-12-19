@@ -3,7 +3,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {bundled} from '../src/bundled.mjs'
-import {catalog} from '../super/play.mjs'
+import {catalog,SCALE_FACTORS as PLAY_SCALE_FACTORS} from '../super/play.mjs'
 import {SCALE_FACTORS as ART_SCALE_FACTORS} from '../super/art.mjs'
 import {SCALE_FACTORS as SPRITE_SCALE_FACTORS} from '../super/avatars/sprites-25d.mjs'
 
@@ -124,11 +124,12 @@ test('Super cabinet oracle • full-screen arcade mode and tap-to-walk setting s
   assert.match(playerCss,/body\[data-embed="cabinet"\] nav#midway/)
 })
 
-test('Super SCALE_FACTORS parity oracle • tube.mjs inline copy matches art.mjs and avatars/sprites-25d.mjs',()=>{
+test('Super SCALE_FACTORS parity oracle • play.mjs and tube.mjs copies match art.mjs and avatars/sprites-25d.mjs',()=>{
   const tubeSource=source('super/tube.mjs')
   const match=/const SCALE_FACTORS\s*=\s*Object\.freeze\(\{\s*small:\s*([0-9.]+)\s*,\s*medium:\s*([0-9.]+)\s*,\s*large:\s*([0-9.]+)\s*\}\)/.exec(tubeSource)
   assert.ok(match,'Expected inline SCALE_FACTORS declaration in super/tube.mjs')
   const tubeFactors={small:Number(match[1]),medium:Number(match[2]),large:Number(match[3])}
+  assert.deepEqual(PLAY_SCALE_FACTORS,SPRITE_SCALE_FACTORS)
   assert.deepEqual(ART_SCALE_FACTORS,SPRITE_SCALE_FACTORS)
   assert.deepEqual(tubeFactors,SPRITE_SCALE_FACTORS)
   assert.deepEqual(tubeFactors,{small:0.82,medium:1.0,large:1.28})
@@ -150,12 +151,14 @@ test('Super parseJsonc oracle • handles comments, CR/CRLF, trailing commas, an
   assert.deepEqual(parseJsonc('{"a":1, //c\n}'),{a:1})
   assert.deepEqual(parseJsonc('{"a":[1, /*c*/ 2, //c\r\n],}'),{a:[1,2]})
   assert.deepEqual(parseJsonc('{"a":"str",}'),{a:'str'})
+  assert.deepEqual(parseJsonc('["str",]'),['str'])
   // Rejects unclosed block comments, token merging, invalid commas, and non-nesting block comments
   for(const bad of [
     '{"a":1}/* unclosed',
     '{"a":1}/*/',
     '{"a":1}/**//*/',
     '{"a":1/*c*/2}',
+    '1//c\r2',
     '[1,,]',
     '[,1]',
     '[,]',

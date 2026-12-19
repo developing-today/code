@@ -512,7 +512,12 @@ export function floor(api) {
   }
   function setPalette(nextPalette){
     for(const k of Object.keys(p))delete p[k]
-    Object.assign(p,base,nextPalette&&typeof nextPalette==='object'?nextPalette:{})
+    Object.assign(p,base)
+    if(nextPalette&&typeof nextPalette==='object'){
+      for(const [k,v] of Object.entries(nextPalette)){
+        if(v!==undefined&&k!=='__proto__')p[k]=v
+      }
+    }
   }
   return {objects,room,bounds,draw,paint,setPalette}
 }

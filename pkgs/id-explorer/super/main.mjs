@@ -569,12 +569,56 @@ export function formatRoomDeniedMessage(reason='',scope='guest') {
     :'Check your connection and ask the owner for access or a current invitation.'
 }
 
+function skinOverridesFromTheme(module,themeId){
+  const preset=module?.THEME_PRESETS?.[themeId]
+  if(!preset)return null
+  const active=module.getActiveTheme?.()?.themeId===themeId?module.getActiveTheme():preset
+  const sfxMap={poolHit:'pool',chessMove:'chess',drink:'glass'}
+  const sfxOverrides={}
+  for(const [k,v] of Object.entries(active.sfxOverrides??{}))sfxOverrides[sfxMap[k]??k]=v
+  const audioStems={}
+  for(const [k,v] of Object.entries(active.audioStems??{})){
+    audioStems[k]={...v,tempoBpm:Number.isFinite(v.tempoBpm)?Math.max(50,Math.min(180,Math.round(v.tempoBpm))):112}
+  }
+  return {
+    tilesheetOverrides:active.tilesheetOverrides??{},
+    spriteOverrides:active.spriteOverrides??{},
+    audioStems,
+    sfxOverrides,
+    itemNames:active.itemNames??{},
+    skyboxTint:active.skyboxTint??{},
+    uiChrome:active.uiChrome??{},
+  }
+}
+
+export function hydrateSkinMarks({api,module,explicitSkinApplied=false}) {
+  api.marks=module
+  if(!explicitSkinApplied){
+    const latest=skin(api)
+    module.setActiveTheme?.(latest.themeId??'default')
+    api.skin=skin(api)
+  }else{
+    const id=api.skin?.id
+    const themeId=api.skin?.themeId??(id==='frost'?'winter_festival':id==='parade'?'spring_parade':'default')
+    module.setActiveTheme?.(themeId)
+    const overrides=skinOverridesFromTheme(module,themeId)
+    if(api.skin&&overrides){
+      const existing=api.skin.overrides&&typeof api.skin.overrides==='object'&&!Array.isArray(api.skin.overrides)?api.skin.overrides:{}
+      api.skin={...api.skin,themeId,overrides:{...overrides,...existing}}
+    }
+  }
+  return module.chrome(api.skin.id)
+}
+
 export function applySkinState({api,next,hotel,baseLabels,atmo,marks,wraps,wake}) {
-  if(!next)return {applied:false,chrome:undefined}
+  if(!next||typeof next!=='object'||Array.isArray(next))return {applied:false,chrome:undefined}
   api.skin={...next,overrides:next.overrides??{}}
   api.palette=api.skin.palette
   hotel?.setPalette?.(api.palette)
-  if(hotel)for(const o of hotel.objects)o.label=api.skin.labels?.[o.kind]??baseLabels?.get(o)??o.label??''
+  if(hotel)for(const o of hotel.objects){
+    if(baseLabels&&!baseLabels.has(o)&&o.label!==undefined)baseLabels.set(o,o.label)
+    o.label=api.skin.labels?.[o.kind]??baseLabels?.get(o)??o.label??''
+  }
   atmo?.setSkin?.(api.skin)
   let nextChrome
   if(marks){
@@ -736,9 +780,13 @@ if (HAS_DOM) {
     roomGate(api,'Room unavailable',formatRoomDeniedMessage(reason,scope))
     if(scope==='guest')link($('content'),'Open Launchpad','/try/store/')
   }
+  let explicitSkinApplied=false
   function applySkin(next=skin(api)){
     const result=applySkinState({api,next,hotel,baseLabels,atmo,marks,wraps,wake})
-    if(result.applied&&marks)chrome=result.chrome
+    if(result.applied){
+      explicitSkinApplied=true
+      if(marks)chrome=result.chrome
+    }
   }
   const api={place,roomDenied,owner:()=>scope,applySkin,player,panel,close,onClose:fn=>exits.push(fn),say,save,local,message,clearSpeaker,recover,launch,concealPrivate,accountChanged,
     sound:name=>atmo?.sound(name),night:()=>atmo?.night()??false,stage:()=>atmo?.stage?.(),log:(...args)=>session?.log(...args)}
@@ -1263,11 +1311,7 @@ if (HAS_DOM) {
       performance.mark('super:first-frame')
       import('./marks.mjs').then(module=>{
         marks=module
-        api.marks=module
-        const latest=skin(api)
-        module.setActiveTheme?.(latest.themeId??'default')
-        api.skin=skin(api)
-        chrome=module.chrome(api.skin.id)
+        chrome=hydrateSkinMarks({api,module,explicitSkinApplied})
         wake()
       }).catch(()=>{})
     })

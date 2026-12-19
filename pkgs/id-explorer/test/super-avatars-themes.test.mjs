@@ -35,6 +35,7 @@ import {
   drawAvatarMapIcon,
   isPoolAppId,
   isPoolReference,
+  isPoolAchievementTainted,
   MAX_CHAT_CODEPOINTS,
   MAX_CHAT_BYTES,
   MAX_BUBBLE_STACK,
@@ -1974,4 +1975,175 @@ test("oracle (Wave 2 F2): all 8 tainted pool fields are blocked consistently acr
     assert.equal(verifyAchievementClaim(signed.claim, st, { nowMs: 2000 }).valid, true, `verifyAchievementClaim should allow ${benignApp}`);
   }
 });
+
+test("Pool exclusion F1 & F2 oracle • rejects Array-with-tainted-properties and snapshots mutating getters strictly once across all 6 entry points", () => {
+  const cleanStore = createProofStore({ secretKey: "f12-secret" });
+  const { proof: baseProof, claim: baseClaim } = cleanStore.issueSignedProof({
+    achievementId: "arcade_champion",
+    playerId: VALID_ID_A,
+    proofId: "prf-clean-f12",
+    runId: "run-clean-f12",
+    worldProof: "wp-clean-f12",
+    issuedAt: 1000,
+    expiresAt: 10000,
+  });
+
+  // F1: Array objects carrying tainted pool properties (own and prototype-inherited)
+  const arrAch = Object.assign([], {
+    id: "arcade_champion",
+    achievementId: "arcade_champion",
+    proofId: "prf-clean-1",
+    runId: "backroomPool-run",
+    worldProof: "wp-clean-1",
+    appId: "super-backroom-pool",
+    sourceApp: "rally",
+    title: "Backroom Pool King",
+    playerId: VALID_ID_A,
+    issuedAt: 1000,
+  });
+  assert.equal(isPoolAchievementTainted(arrAch), true);
+  assert.equal(resolveAvatarAppearance({ id: VALID_ID_A, activeAchievement: arrAch }, null).activeAchievement, null);
+  const f1Ctx = recorder();
+  assert.equal(drawAchievementBadge(f1Ctx.c, { id: VALID_ID_A, activeAchievement: arrAch }, 50, 50), null);
+  f1Ctx.balanced();
+  assert.throws(() => signAchievementProof(arrAch), /pool_has_no_score/);
+  assert.throws(() => createProofStore().addProof(arrAch), /pool_has_no_score/);
+  assert.throws(() => signAchievementProof([]), TypeError);
+  assert.throws(() => createProofStore().addProof([]), TypeError);
+
+  const arrProof = Object.assign([], { ...baseProof, title: "Backroom Pool King", appId: "super-backroom-pool" });
+  const arrMap = new Map([["prf-clean-f12", arrProof]]);
+  const arrProofRes = verifyAchievementClaim(baseClaim, arrMap, { secretKey: "f12-secret", nowMs: 2000 });
+  assert.equal(arrProofRes.valid, false);
+  assert.equal(arrProofRes.reason, "pool_has_no_score");
+
+  const arrClaim = Object.assign([], { ...baseClaim, title: "Backroom Pool King" });
+  const arrClaimRes = verifyAchievementClaim(arrClaim, cleanStore, { nowMs: 2000 });
+  assert.equal(arrClaimRes.valid, false);
+  assert.equal(arrClaimRes.reason, "pool_has_no_score");
+
+  const nestedArrMap = new Map([["prf-clean-f12", { ...baseProof, achievements: ["arcade_champion", arrAch] }]]);
+  const nestedArrRes = verifyAchievementClaim(baseClaim, nestedArrMap, { secretKey: "f12-secret", nowMs: 2000 });
+  assert.equal(nestedArrRes.valid, false);
+  assert.equal(nestedArrRes.reason, "pool_has_no_score");
+
+  const cleanNestedArrMap = new Map([["prf-clean-f12", { ...baseProof, achievements: ["arcade_champion", []] }]]);
+  assert.equal(verifyAchievementClaim(baseClaim, cleanNestedArrMap, { secretKey: "f12-secret", nowMs: 2000 }).valid, false);
+  assert.throws(() => createProofStore().addProof({ proofId: "prf-arr-elem", achievementId: "arcade_champion", achievements: [arrAch] }), /pool_has_no_score/);
+  assert.throws(() => createProofStore().addProof({ proofId: "prf-clean-arr-elem", achievementId: "arcade_champion", achievements: [[]] }), TypeError);
+
+  const arrProtoTainted = Object.setPrototypeOf([], Object.assign(Object.create(Array.prototype), { title: "Backroom Pool King" }));
+  Object.assign(arrProtoTainted, {
+    senderId: VALID_ID_A,
+    achievementId: "arcade_champion",
+    proofId: "prf-clean-1",
+    runId: "run-1",
+    worldProof: "wp-1",
+    appId: "rally",
+    sourceApp: "rally",
+  });
+  const f1Mgr = createBubbleManager({ clock: timeline(1000) });
+  const arrFlauntRes = f1Mgr.flauntAchievement(arrProtoTainted);
+  assert.equal(arrFlauntRes.ok, false);
+  assert.equal(arrFlauntRes.reason, "pool_has_no_score");
+  const cleanArrFlaunt = f1Mgr.flauntAchievement(Object.assign([], { senderId: VALID_ID_A, achievementId: "arcade_champion", title: "Clean" }));
+  assert.equal(cleanArrFlaunt.ok, false);
+
+  // Preserve invalid_proof_id precedence on plain objects and proto-inherited title precedence.
+  const badProofRes = f1Mgr.flauntAchievement({
+    senderId: VALID_ID_A,
+    achievementId: "arcade_champion",
+    proofId: "pool-1\u202e",
+    title: "Arcade Champion",
+  });
+  assert.equal(badProofRes.ok, false);
+  assert.equal(badProofRes.reason, "invalid_proof_id");
+
+  const protoTaintedWithBadProof = Object.create({ title: "Backroom Pool King" });
+  Object.assign(protoTaintedWithBadProof, {
+    senderId: VALID_ID_A,
+    achievementId: "arcade_champion",
+    proofId: "pool-1\u202e",
+  });
+  const protoPrecedenceRes = f1Mgr.flauntAchievement(protoTaintedWithBadProof);
+  assert.equal(protoPrecedenceRes.ok, false);
+  assert.equal(protoPrecedenceRes.reason, "pool_has_no_score");
+
+  // F2: Mutating getters flipping clean -> tainted after read 1 must be read strictly ONCE across all 6 entry points.
+  const makeFlip = (obj, prop, cleanVal, taintedVal) => {
+    let reads = 0;
+    Object.defineProperty(obj, prop, {
+      enumerable: true,
+      configurable: true,
+      get() {
+        reads++;
+        return reads === 1 ? cleanVal : taintedVal;
+      },
+    });
+    return () => reads;
+  };
+
+  // 1. resolveAvatarAppearance (title)
+  const rObj = { id: "arcade_champion", achievementId: "arcade_champion", proofId: "prf-1", runId: "run-1", worldProof: "wp-1", appId: "rally", sourceApp: "rally" };
+  const rReads = makeFlip(rObj, "title", "Arcade Champion", "Backroom Pool King");
+  const rRes = resolveAvatarAppearance({ id: VALID_ID_A, activeAchievement: rObj }, null);
+  assert.equal(rReads(), 1, "resolveAvatarAppearance must read title strictly once");
+  assert.equal(rRes.activeAchievement?.title, "Arcade Champion");
+
+  // 2. drawAchievementBadge (title)
+  const dObj = { id: "arcade_champion", achievementId: "arcade_champion", proofId: "prf-1", runId: "run-1", worldProof: "wp-1", appId: "rally", sourceApp: "rally" };
+  const dReads = makeFlip(dObj, "title", "Arcade Champion", "Backroom Pool King");
+  const dCtx = recorder();
+  const dRes = drawAchievementBadge(dCtx.c, { id: VALID_ID_A, activeAchievement: dObj }, 50, 50);
+  dCtx.balanced();
+  assert.equal(dReads(), 1, "drawAchievementBadge must read title strictly once");
+  assert.equal(dRes?.title, "Arcade Champion");
+
+  // 3. flauntAchievement (title & achievementId)
+  const flObj = { senderId: VALID_ID_A, proofId: "prf-1", runId: "run-1", worldProof: "wp-1", appId: "rally", sourceApp: "rally" };
+  const flTitleReads = makeFlip(flObj, "title", "Arcade Champion", "Backroom Pool King");
+  const flAchReads = makeFlip(flObj, "achievementId", "arcade_champion", "pool_champ");
+  const flMgr = createBubbleManager({ clock: timeline(1000) });
+  const flRes = flMgr.flauntAchievement(flObj);
+  assert.equal(flTitleReads(), 1, "flauntAchievement must read title strictly once");
+  assert.equal(flAchReads(), 1, "flauntAchievement must read achievementId strictly once");
+  assert.equal(flRes.ok, true);
+  assert.equal(flRes.bubble.title, "Arcade Champion");
+  assert.equal(flRes.bubble.achievementId, "arcade_champion");
+  assert.doesNotMatch(flRes.bubble.text, /pool/i);
+
+  // 4. signAchievementProof (runId)
+  const sObj = { achievementId: "arcade_champion", playerId: VALID_ID_A, issuedAt: 1000, worldProof: "wp-1", appId: "rally", sourceApp: "rally" };
+  const sReads = makeFlip(sObj, "runId", "run-clean", "backroomPool-run");
+  const sRes = signAchievementProof(sObj);
+  assert.equal(sReads(), 1, "signAchievementProof must read runId strictly once");
+  assert.equal(sRes.proof.runId, "run-clean");
+  assert.equal(sRes.proof.proofId, "run-clean");
+
+  // 5. createProofStore.addProof (runId + nested achievement object title)
+  const nestedObj = { achievementId: "arcade_champion" };
+  const nestedReads = makeFlip(nestedObj, "title", "Arcade Champion", "Backroom Pool King");
+  const aObj = { achievementId: "arcade_champion", playerId: VALID_ID_A, issuedAt: 1000, worldProof: "wp-1", appId: "rally", sourceApp: "rally", achievements: ["arcade_champion", nestedObj] };
+  const aReads = makeFlip(aObj, "runId", "run-clean-store", "backroomPool-run");
+  const aStore = createProofStore();
+  const stored = aStore.addProof(aObj);
+  assert.equal(aReads(), 1, "addProof must read runId strictly once");
+  assert.equal(nestedReads(), 1, "addProof must read nested achievement title strictly once");
+  assert.equal(stored.runId, "run-clean-store");
+  assert.equal(stored.proofId, "run-clean-store");
+  assert.equal(stored.achievements[1].title, "Arcade Champion");
+
+  // 6. verifyAchievementClaim (proof.proofId & claim.achievementId)
+  const vProof = { ...baseProof };
+  const vpReads = makeFlip(vProof, "proofId", "prf-clean-f12", "super-backroom-pool");
+  const vClaim = { ...baseClaim };
+  const vcReads = makeFlip(vClaim, "achievementId", "arcade_champion", "pool_champ");
+  const vRes = verifyAchievementClaim(vClaim, new Map([["prf-clean-f12", vProof]]), { secretKey: "f12-secret", nowMs: 2000 });
+  assert.equal(vpReads(), 1, "verifyAchievementClaim must read proof.proofId strictly once");
+  assert.equal(vcReads(), 1, "verifyAchievementClaim must read claim.achievementId strictly once");
+  assert.equal(vRes.valid, true);
+  assert.equal(vRes.proofId, "prf-clean-f12");
+  assert.equal(vRes.badge.id, "arcade_champion");
+});
+
 

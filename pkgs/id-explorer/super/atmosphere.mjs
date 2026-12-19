@@ -115,6 +115,7 @@ export function trajectory(start, objects) {
     const substeps=Number.isFinite(stepDist)?Math.min(MAX_SUBSTEPS,Math.max(1,Math.ceil(stepDist/7.5))):1
     const subDt=tick/substeps
     for(let s=0;s<substeps;s++) {
+      const prevX=b.x
       b.x+=b.vx*subDt
       b.y+=b.vy*subDt
       b.z+=b.vz*subDt
@@ -125,7 +126,8 @@ export function trajectory(start, objects) {
       }
       for (const o of obstacles) collide(b,o)
       // Match server Warehouse western boundary (world.mjs bounds: x >= -544 for y < 220, #27723).
-      if(b.y<220&&b.x<-544){
+      // Only clamp when entering from the Warehouse side so airborne Arcade balls don't teleport east.
+      if(prevX>=-544&&b.y<220&&b.x<-544){
         b.x=-544
         if(b.vx<0)b.vx*=-.78
       }

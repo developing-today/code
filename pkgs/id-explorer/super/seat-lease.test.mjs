@@ -208,7 +208,9 @@ test('N1 & N2 oracle • receive guards malformed/cross-actor/chat packets and r
   socket.receive({type:'ack',x:origin.x+2,y:origin.y,n:1})
   sync.pose()
   const firstPoseReq=socket.sent.filter(m=>m.type==='pose').at(-1)?.seatRequest
-  assert.ok(Number.isInteger(firstPoseReq)&&firstPoseReq>=1,'post-verification pose must allocate a fresh seatRequest')
+  // profile() during ws.onopen consumed seatRequest=1 before hi stripped it; resetting claimedSeat=undefined must bump it to >1 (kills M8).
+  const preVerifyReq=1
+  assert.ok(Number.isInteger(firstPoseReq)&&firstPoseReq>preVerifyReq,'post-verification pose must allocate a fresh seatRequest > preVerifyReq')
 
   // N2 case 2: same-object retry after seat-denied must allocate a NEW seatRequest.
   socket.receive({type:'seat-denied',request:firstPoseReq,reason:'occupied'})
@@ -219,14 +221,16 @@ test('N1 & N2 oracle • receive guards malformed/cross-actor/chat packets and r
   const retryReq=socket.sent.filter(m=>m.type==='pose').at(-1)?.seatRequest
   assert.notEqual(retryReq,firstPoseReq,'same-object seat retry after seat-denied must bump seatRequest')
 
-  // N1: non-object payloads, missing chat.player, and mismatched optional m.actor are safely ignored.
+  // N1 & R4: non-object payloads, malformed JSON, empty/missing chat.player.id, and mismatched optional m.actor are safely ignored.
   assert.doesNotThrow(()=>{
+    socket.onmessage({data:'{not-valid-json'})
     socket.receive(null)
     socket.receive('str')
     socket.receive(42)
     socket.receive({type:'chat',text:'ghost'})
     socket.receive({type:'chat',player:null,text:'ghost2'})
     socket.receive({type:'chat',player:{},text:'ghost3'})
+    socket.receive({type:'chat',player:{id:''},text:'ghost4'})
     socket.receive({type:'shop',actor:'u-'+'f'.repeat(32),request:1,ok:true})
     socket.receive({type:'friends',actor:'u-'+'f'.repeat(32),request:1,ok:true})
     socket.receive({type:'postcard',actor:'u-'+'f'.repeat(32),request:1,ok:true})

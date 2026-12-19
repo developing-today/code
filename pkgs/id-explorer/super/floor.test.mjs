@@ -240,5 +240,27 @@ test('Oracle • Backroom CRT layout matches backroom.mjs (outlet/cord left, two
   hotel.paint(rCtx,crt)
   assert.ok(resetRects.some(r=>r.fill==='#fff0c4'))
   assert.ok(!resetRects.some(r=>r.fill==='#eef8ff'))
+
+  // Custom non-base key must be deleted by setPalette({}) (kills M10).
+  const chair={kind:'chair',tone:'customTestKey',x:0,y:0,w:46,h:38}
+  const customFills=[]
+  const cCtx=new Proxy({save(){},restore(){},fillRect(){customFills.push(this.fillStyle)}},{get:(o,k)=>o[k]??(()=>{})})
+  hotel.setPalette({customTestKey:'#123456'})
+  hotel.paint(cCtx,chair)
+  assert.ok(customFills.includes('#123456'),'expected customTestKey to apply before reset')
+  const clearedFills=[]
+  const dCtx=new Proxy({save(){},restore(){},fillRect(){clearedFills.push(this.fillStyle)}},{get:(o,k)=>o[k]??(()=>{})})
+  hotel.setPalette({})
+  hotel.paint(dCtx,chair)
+  assert.ok(!clearedFills.includes('#123456'),'setPalette({}) must delete custom non-base keys')
+
+  // Undefined override values must not leak undefined into fillStyle (R5).
+  const bar=all('bar')[0]
+  const barFills=[]
+  const bCtx=new Proxy({save(){},restore(){},fillRect(){barFills.push(this.fillStyle)}},{get:(o,k)=>o[k]??(()=>{})})
+  hotel.setPalette({wood:undefined})
+  hotel.paint(bCtx,bar)
+  assert.ok(!barFills.includes(undefined),'setPalette({wood:undefined}) must not leak undefined fillStyle')
+  assert.ok(barFills.includes('#783c3c'),'setPalette({wood:undefined}) must preserve base.wood')
 })
 

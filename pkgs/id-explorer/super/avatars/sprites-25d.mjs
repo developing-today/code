@@ -726,8 +726,28 @@ export function isPoolReference(value) {
   return POOL_WORD_RE.test(norm);
 }
 
+const POOL_FIELD_KEYS = Object.freeze([
+  "id",
+  "achievementId",
+  "proofId",
+  "runId",
+  "worldProof",
+  "appId",
+  "sourceApp",
+  "title",
+]);
+
+export function snapshotPoolFields(raw) {
+  const snap = Object.create(null);
+  if (!raw || typeof raw !== "object") return snap;
+  for (const key of POOL_FIELD_KEYS) {
+    snap[key] = raw[key];
+  }
+  return snap;
+}
+
 export function isPoolAchievementTainted(rawAch) {
-  if (!rawAch || typeof rawAch !== "object" || Array.isArray(rawAch)) return false;
+  if (!rawAch || typeof rawAch !== "object") return false;
   return (
     isPoolReference(rawAch.id) ||
     isPoolReference(rawAch.achievementId) ||
@@ -778,35 +798,38 @@ export function resolveAvatarAppearance(avatarState, opts = {}) {
   const role = typeof src.role === "string" && VALID_ROLES.has(src.role) ? src.role : "guest";
   const rawAch = src.activeAchievement;
   let activeAchievement = null;
-  if (rawAch && typeof rawAch === "object" && !Array.isArray(rawAch) && !isPoolAchievementTainted(rawAch)) {
-    const rawIdCandidate = typeof rawAch.id === "string"
-      ? rawAch.id
-      : typeof rawAch.achievementId === "string"
-        ? rawAch.achievementId
-        : null;
-    const cleanId = rawIdCandidate !== null ? sanitizeAchText(rawIdCandidate, 64) : "";
-    const badProof =
-      typeof rawAch.proofId === "string" &&
-      rawAch.proofId.length > 0 &&
-      !sanitizeAchText(rawAch.proofId, 128);
-    const badTitle =
-      typeof rawAch.title === "string" &&
-      rawAch.title.trim().length > 0 &&
-      !sanitizeAchText(rawAch.title, 64);
-    if (cleanId && !badProof && !badTitle) {
-      const cleanProof = typeof rawAch.proofId === "string" ? sanitizeAchText(rawAch.proofId, 128) : "";
-      const cleanTitle = sanitizeAchText(rawAch.title, 64) || cleanId;
-      const cleanGlyph = sanitizeAchText(rawAch.badgeGlyph, 8);
-      const cleanTier = sanitizeAchText(rawAch.tier, 24);
-      const badgeColor = isSafeColor(rawAch.badgeColor, false) ? rawAch.badgeColor.trim() : "#ffcc58";
-      activeAchievement = {
-        id: cleanId,
-        title: cleanTitle,
-        proofId: cleanProof,
-        badgeColor,
-      };
-      if (cleanGlyph) activeAchievement.badgeGlyph = cleanGlyph;
-      if (cleanTier) activeAchievement.tier = cleanTier;
+  if (rawAch && typeof rawAch === "object" && !Array.isArray(rawAch)) {
+    const snap = snapshotPoolFields(rawAch);
+    if (!isPoolAchievementTainted(snap)) {
+      const rawIdCandidate = typeof snap.id === "string"
+        ? snap.id
+        : typeof snap.achievementId === "string"
+          ? snap.achievementId
+          : null;
+      const cleanId = rawIdCandidate !== null ? sanitizeAchText(rawIdCandidate, 64) : "";
+      const badProof =
+        typeof snap.proofId === "string" &&
+        snap.proofId.length > 0 &&
+        !sanitizeAchText(snap.proofId, 128);
+      const badTitle =
+        typeof snap.title === "string" &&
+        snap.title.trim().length > 0 &&
+        !sanitizeAchText(snap.title, 64);
+      if (cleanId && !badProof && !badTitle) {
+        const cleanProof = typeof snap.proofId === "string" ? sanitizeAchText(snap.proofId, 128) : "";
+        const cleanTitle = sanitizeAchText(snap.title, 64) || cleanId;
+        const cleanGlyph = sanitizeAchText(rawAch.badgeGlyph, 8);
+        const cleanTier = sanitizeAchText(rawAch.tier, 24);
+        const badgeColor = isSafeColor(rawAch.badgeColor, false) ? rawAch.badgeColor.trim() : "#ffcc58";
+        activeAchievement = {
+          id: cleanId,
+          title: cleanTitle,
+          proofId: cleanProof,
+          badgeColor,
+        };
+        if (cleanGlyph) activeAchievement.badgeGlyph = cleanGlyph;
+        if (cleanTier) activeAchievement.tier = cleanTier;
+      }
     }
   }
 
