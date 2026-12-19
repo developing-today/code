@@ -17,6 +17,7 @@ import {
   verifyRunTranscript,
 } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
 import { rallyGame } from "../super/rally.mjs";
+import { advanceWitness, beginWitness, scoreGame, verifyScore } from "./score-verifier.mjs";
 import { graphResponse } from "./graph.mjs";
 
 export const runsPath = "/try/runs";
@@ -95,6 +96,7 @@ export const runsPublicSchemaSql = [
     header_json TEXT NOT NULL,
     updated_at INTEGER NOT NULL
   )`,
+  "CREATE INDEX IF NOT EXISTS runs_public_board ON runs_public(app_id, settings_hash, trust, replayed, offline, score DESC)",
   "CREATE INDEX IF NOT EXISTS runs_public_recent ON runs_public(started_at DESC, run_id DESC)",
   "CREATE INDEX IF NOT EXISTS runs_public_app ON runs_public(app_id, started_at DESC, run_id DESC)",
   "CREATE INDEX IF NOT EXISTS runs_public_owner ON runs_public(owner, started_at DESC, run_id DESC)",
@@ -145,6 +147,11 @@ function createDoTables(sql) {
     graph_action_id TEXT,
     header_json TEXT NOT NULL,
     updated_at INTEGER NOT NULL
+  )`);
+  // Kept separate for existing SQLite deployments. This state is never accepted
+  // from a client or included in an exported run header.
+  sql.exec(`CREATE TABLE IF NOT EXISTS run_attestations (
+    run_id TEXT PRIMARY KEY, generation TEXT NOT NULL, witness_json TEXT, proof_json TEXT
   )`);
   sql.exec("CREATE INDEX IF NOT EXISTS run_heads_recent ON run_heads(started_at DESC, run_id DESC)");
   sql.exec("CREATE INDEX IF NOT EXISTS run_heads_evict ON run_heads(status, pinned, updated_at ASC)");
@@ -252,6 +259,7 @@ function validateStartHeader(body) {
   const consent = {
     privateArchive: raw.consent?.privateArchive !== false,
     publicGraph: raw.consent?.publicGraph === true,
+    ...(raw.consent?.replicate === true && raw.consent?.publicGraph === true ? { replicate: true } : {}),
   };
   const seenSeats = new Set();
   const normParticipants = participants.map((p) => {
@@ -522,6 +530,10 @@ function advanceHeadState(head, frames) {
   };
 }
 
+function scoreProof(row) {
+  return row.proof_json ? JSON.parse(row.proof_json) : {};
+}
+
 function summarizeRow(row) {
   const appId = row.app_id;
   const guard = poolGuard(appId);
@@ -555,6 +567,7 @@ function summarizeRow(row) {
     metric: isPoolApp(appId) ? null : row.metric ?? null,
     finalStateHash: row.final_state_hash ?? null,
     graphActionId: row.graph_action_id ?? null,
+    ...scoreProof(row),
     ...(guard ? { leaderboard: guard } : {}),
   };
 }
@@ -576,6 +589,7 @@ function evictOldestRunsIfNeeded(sql, neededRuns, neededBytes) {
       retiredR2 = true;
     }
     sql.exec("DELETE FROM run_batches WHERE run_id = ?", victim.run_id);
+    sql.exec("DELETE FROM run_attestations WHERE run_id = ?", victim.run_id);
     sql.exec("DELETE FROM run_heads WHERE run_id = ?", victim.run_id);
     sql.exec("UPDATE run_usage SET runs = max(0, runs - 1), bytes = max(0, bytes - ?) WHERE slot = 1", victim.total_bytes);
     evictedRunIds.push(victim.run_id);
@@ -607,7 +621,7 @@ function parseCursor(cursorStr) {
 }
 
 async function syncPublicD1(env, owner, row, graphActionId = null) {
-  if (!env.GRAPH || !row.public_graph) return;
+  if (!env.GRAPH || !row.public_graph || (scoreGame(row.app_id) && !row.proof_json)) return;
   await initD1(env.GRAPH);
   const effectiveActionId = graphActionId ?? row.graph_action_id ?? null;
   await env.GRAPH.prepare(`
@@ -634,7 +648,14 @@ async function syncPublicD1(env, owner, row, graphActionId = null) {
       metric=excluded.metric,
       final_state_hash=excluded.final_state_hash,
       graph_action_id=coalesce(excluded.graph_action_id, runs_public.graph_action_id),
+      header_json=excluded.header_json,
       updated_at=excluded.updated_at
+    WHERE runs_public.owner=excluded.owner
+      AND runs_public.frame_count<=excluded.frame_count
+      AND (runs_public.replayed=0 OR excluded.replayed=1)
+      AND (json_extract(runs_public.header_json, '$.scoreProof') IS NULL OR
+           json_extract(runs_public.header_json, '$.scoreProof.receipt.resultId') =
+           json_extract(excluded.header_json, '$.scoreProof.receipt.resultId'))
   `)
     .bind(
       row.run_id,
@@ -665,7 +686,9 @@ async function syncPublicD1(env, owner, row, graphActionId = null) {
       isPoolApp(row.app_id) ? null : row.metric ?? null,
       row.final_state_hash ?? null,
       effectiveActionId,
-      row.header_json,
+      // Atomically project score and receipt together, without changing the
+      // original DO header that was replayed and hashed.
+      row.proof_json ? JSON.stringify({ ...JSON.parse(row.header_json), scoreProof: scoreProof(row) }) : row.header_json,
       row.updated_at,
     )
     .run();
@@ -673,6 +696,7 @@ async function syncPublicD1(env, owner, row, graphActionId = null) {
 
 async function publishGraphRunAction(requestOrigin, env, actor, row, suffix = "") {
   if (!env.GRAPH || !env.GRAPH_BLOBS || !actor || actor.guest) return null;
+  if (scoreGame(row.app_id) && !row.proof_json) return null;
   const nonceBase = /^[a-zA-Z0-9_-]{12,68}$/.test(row.run_id)
     ? row.run_id
     : "run-" + sha256HexSync(row.run_id).slice(0, 24);
@@ -704,6 +728,7 @@ async function publishGraphRunAction(requestOrigin, env, actor, row, suffix = ""
     metric: isPoolApp(row.app_id) ? null : row.metric ?? null,
     finalStateHash: row.final_state_hash ?? null,
     runUrl: `${runsPath}/${row.run_id}`,
+    ...(row.proof_json ? { resultId: scoreProof(row).receipt.resultId } : {}),
     ...(isPoolApp(row.app_id) ? { leaderboard: { disabled: true, reason: "pool_has_no_score" } } : {}),
   };
   const bodyText = JSON.stringify({
@@ -733,6 +758,10 @@ async function readRunBundleFromSqlAndBucket(state, bucket, runId) {
   const { sql } = state.storage;
   const row = sql.exec("SELECT * FROM run_heads WHERE run_id = ?", runId).toArray()[0];
   if (!row) return null;
+  const att = sql.exec("SELECT * FROM run_attestations WHERE run_id=?", runId).toArray()[0];
+  row.generation = att?.generation ?? null;
+  row.proof_json = att?.proof_json ?? null;
+  row.witness = att?.witness_json ? JSON.parse(att.witness_json) : null;
   const batches = sql.exec("SELECT * FROM run_batches WHERE run_id = ? ORDER BY start_seq ASC", runId).toArray();
   const frames = [];
   for (const b of batches) {
@@ -757,6 +786,7 @@ async function readRunBundleFromSqlAndBucket(state, bucket, runId) {
     const parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(rawBytes));
     frames.push(...parsed);
   }
+  row.received_at = batches.at(-1)?.created_at;
   const header = JSON.parse(row.header_json);
   header.offline = Boolean(row.offline);
   return {
@@ -773,6 +803,7 @@ async function readRunBundleFromSqlAndBucket(state, bucket, runId) {
 export async function verifyServerRun(bundle, env, verifyContext = {}) {
   const header = bundle.header;
   const appId = header.appId;
+  if (scoreGame(appId)) return verifyScore(bundle, env);
   const guard = poolGuard(appId);
   const offlineOrAdjustedTrust = (res) => {
     if (res.offline || header.offline) return "offline";
@@ -975,18 +1006,10 @@ export async function verifyServerRun(bundle, env, verifyContext = {}) {
       : effectiveTrust === "offline"
         ? "offline_replayed"
         : "self_reported";
-  let score = null;
-  let metric = null;
-  if (buildConfirmed && !isPoolApp(appId) && res.records) {
-    if (typeof res.records.app_result?.score === "number" && Number.isFinite(res.records.app_result.score)) {
-      score = res.records.app_result.score;
-    } else if (typeof res.records.score === "number" && Number.isFinite(res.records.score)) {
-      score = res.records.score;
-    }
-    if (typeof res.records.app_result?.metric === "string") {
-      metric = res.records.app_result.metric.slice(0, 64);
-    }
-  }
+  // Legacy replay success is a transcript check only. No unregistered
+  // adapter may turn an arbitrary records.score field into a ranked result.
+  const score = null;
+  const metric = null;
   return {
     statusCode: 200,
     result: {
@@ -1087,9 +1110,14 @@ export async function serveRuns(state, env, request) {
           now,
         );
         sql.exec("UPDATE run_usage SET runs = runs + 1, bytes = bytes + ? WHERE slot = 1", headerBytes);
+        const witness = payload.body.liveWitness === true && !header.offline && scoreGame(header.appId)
+          ? beginWitness(now) : null;
+        sql.exec("INSERT INTO run_attestations VALUES (?, ?, ?, NULL)",
+          header.runId, crypto.randomUUID(), witness ? JSON.stringify(witness) : null);
         const inserted = sql.exec("SELECT * FROM run_heads WHERE run_id = ?", header.runId).toArray()[0];
         return {
           ok: true,
+          ...(witness ? { witnessToken: witness.token } : {}),
           run: summarizeRow(inserted),
           row: inserted,
           evictedRunIds: ev.evictedRunIds,
@@ -1105,6 +1133,7 @@ export async function serveRuns(state, env, request) {
     return jsonReply({
       ok: true,
       ...(txResult.duplicate ? { duplicate: true } : {}),
+      ...(txResult.witnessToken ? { witnessToken: txResult.witnessToken } : {}),
       run: txResult.run,
       ...(txResult.row ? { row: txResult.row } : {}),
       ...(txResult.evictedRunIds?.length ? { evictedRunIds: txResult.evictedRunIds } : {}),
@@ -1238,9 +1267,15 @@ export async function serveRuns(state, env, request) {
           runId,
         );
         sql.exec("UPDATE run_usage SET bytes = bytes + ? WHERE slot = 1", batch.bytes.length);
+        const observed = sql.exec("SELECT witness_json FROM run_attestations WHERE run_id=?", runId).toArray()[0];
+        const witness = observed?.witness_json ? advanceWitness(JSON.parse(observed.witness_json),
+          payload.body.witnessToken, batch.frames, now, head.started_at) : null;
+        if (observed?.witness_json) sql.exec("UPDATE run_attestations SET witness_json=? WHERE run_id=?",
+          witness ? JSON.stringify(witness) : null, runId);
         const updated = sql.exec("SELECT * FROM run_heads WHERE run_id = ?", runId).toArray()[0];
         return {
           ok: true,
+          ...(witness && updated.status !== "ended" ? { witnessToken: witness.token } : {}),
           nextSeq: updated.next_seq,
           run: summarizeRow(updated),
           row: updated,
@@ -1263,6 +1298,7 @@ export async function serveRuns(state, env, request) {
     return jsonReply({
       ok: true,
       ...(txOut.duplicate ? { duplicate: true } : {}),
+      ...(txOut.witnessToken ? { witnessToken: txOut.witnessToken } : {}),
       nextSeq: txOut.nextSeq,
       run: txOut.run,
       row: txOut.row,
@@ -1290,7 +1326,7 @@ export async function serveRuns(state, env, request) {
       args.push(cursor.ts, cursor.ts, cursor.id);
     }
     const rows = sql
-      .exec(`SELECT * FROM run_heads WHERE ${where} ORDER BY started_at DESC, run_id DESC LIMIT ?`, ...args, limit + 1)
+      .exec(`SELECT run_heads.*, proof_json FROM run_heads LEFT JOIN run_attestations USING(run_id) WHERE ${where} ORDER BY started_at DESC, run_id DESC LIMIT ?`, ...args, limit + 1)
       .toArray();
     const hasMore = rows.length > limit;
     const pageRows = rows.slice(0, limit);
@@ -1311,7 +1347,10 @@ export async function serveRuns(state, env, request) {
       return fail(503, e.message);
     }
     if (!data) return fail(404, "Run not found.");
-    if (payload.publicOnly && !data.row.public_graph) return fail(404, "Run not found.");
+    // Public consent is necessary but disclosure can only be checked on
+    // the complete transcript. Never expose a partially uploaded solo run.
+    if (payload.publicOnly && (!data.row.public_graph ||
+        (scoreGame(data.row.app_id) && !data.row.proof_json))) return fail(404, "Run not found.");
     return jsonReply({
       ...data.bundle,
       row: data.row,
@@ -1322,6 +1361,13 @@ export async function serveRuns(state, env, request) {
     if (!validRunId(payload.runId)) return fail(400, "Invalid runId.");
     const row = sql.exec("SELECT * FROM run_heads WHERE run_id = ?", payload.runId).toArray()[0];
     if (!row) return fail(404, "Run not found.");
+    const att = sql.exec("SELECT * FROM run_attestations WHERE run_id=?", payload.runId).toArray()[0];
+    if (row.status !== "ended" || (att?.generation ?? null) !== payload.generation)
+      return fail(409, "Run changed during verification.");
+    if (att?.proof_json) {
+      row.proof_json = att.proof_json;
+      return jsonReply({ ok: true, run: summarizeRow(row), row });
+    }
     const now = Date.now();
     const isReplayed = Boolean(payload.replayed);
     const nextScore = isPoolApp(row.app_id)
@@ -1334,18 +1380,25 @@ export async function serveRuns(state, env, request) {
       : isReplayed
         ? (payload.metric ?? null)
         : (payload.metric ?? row.metric ?? null);
-    sql.exec(
-      "UPDATE run_heads SET trust = ?, replayed = ?, score = ?, metric = ?, final_state_hash = coalesce(?, final_state_hash), graph_action_id = coalesce(?, graph_action_id), updated_at = ? WHERE run_id = ?",
-      payload.trust,
-      Number(isReplayed),
-      nextScore,
-      nextMetric,
-      payload.finalStateHash ?? null,
-      payload.graphActionId ?? null,
-      now,
-      payload.runId,
-    );
-    const updated = sql.exec("SELECT * FROM run_heads WHERE run_id = ?", payload.runId).toArray()[0];
+    storage.transactionSync(() => {
+      if (payload.proof) {
+        sql.exec(`INSERT INTO run_attestations(run_id, generation, proof_json) VALUES (?, ?, ?)
+          ON CONFLICT(run_id) DO UPDATE SET proof_json=excluded.proof_json`,
+          payload.runId, crypto.randomUUID(), JSON.stringify(payload.proof));
+      }
+      sql.exec(
+        "UPDATE run_heads SET trust = ?, replayed = ?, score = ?, metric = ?, final_state_hash = coalesce(?, final_state_hash), graph_action_id = coalesce(?, graph_action_id), updated_at = ? WHERE run_id = ?",
+        payload.trust,
+        Number(isReplayed),
+        nextScore,
+        nextMetric,
+        payload.finalStateHash ?? null,
+        payload.graphActionId ?? null,
+        now,
+        payload.runId,
+      );
+    });
+    const updated = sql.exec("SELECT run_heads.*, proof_json FROM run_heads LEFT JOIN run_attestations USING(run_id) WHERE run_id = ?", payload.runId).toArray()[0];
     return jsonReply({ ok: true, run: summarizeRow(updated), row: updated });
   }
 
@@ -1366,6 +1419,7 @@ export async function serveRuns(state, env, request) {
         sql.exec("INSERT OR REPLACE INTO run_retired VALUES(?,?,0)", r.r2_key, r.byte_length);
       }
       sql.exec("DELETE FROM run_batches WHERE run_id = ?", payload.runId);
+      sql.exec("DELETE FROM run_attestations WHERE run_id = ?", payload.runId);
       sql.exec("DELETE FROM run_heads WHERE run_id = ?", payload.runId);
       sql.exec("UPDATE run_usage SET runs = max(0, runs - 1), bytes = max(0, bytes - ?) WHERE slot = 1", row.total_bytes);
     });
@@ -1491,12 +1545,13 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
       if (data.evictedRunIds?.length) {
         await deletePublicRuns(env, viewer, data.evictedRunIds);
       }
-      if (data.row?.public_graph) {
+      if (data.row?.public_graph && !scoreGame(data.row.app_id)) {
         await syncPublicD1(env, viewer, data.row);
       }
       return jsonReply({
         ok: true,
         ...(data.duplicate ? { duplicate: true } : {}),
+        ...(data.witnessToken ? { witnessToken: data.witnessToken } : {}),
         run: data.run,
         ...(poolGuard(data.run.appId) ? { leaderboard: poolGuard(data.run.appId) } : {}),
       });
@@ -1523,7 +1578,7 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
         await deletePublicRuns(env, viewer, data.evictedRunIds);
       }
       let actionId = data.row?.graph_action_id ?? null;
-      if (data.row?.public_graph) {
+      if (data.row?.public_graph && !scoreGame(data.row.app_id)) {
         if (data.justEnded && !actionId) {
           actionId = await publishGraphRunAction(url.origin, env, { id: viewer, guest: false }, data.row);
           if (actionId) {
@@ -1539,6 +1594,7 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
       return jsonReply({
         ok: true,
         ...(data.duplicate ? { duplicate: true } : {}),
+        ...(data.witnessToken ? { witnessToken: data.witnessToken } : {}),
         nextSeq: data.nextSeq,
         run: { ...data.run, graphActionId: actionId ?? data.run.graphActionId },
         ...(poolGuard(data.run.appId) ? { leaderboard: poolGuard(data.run.appId) } : {}),
@@ -1563,12 +1619,26 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
       const stored = await readRes.json();
       if (stored.row.status !== "ended") return fail(409, "Only ended runs can be verified.");
 
-      const outcome = await verifyServerRun(stored, env, verifyContext);
+      if (stored.row.proof_json) {
+        await syncPublicD1(env, viewer, stored.row);
+        return jsonReply({ ok: true, verified: true, replayed: true, status: "verified",
+          trust: stored.row.trust, score: stored.row.score, metric: stored.row.metric,
+          finalStateHash: stored.row.final_state_hash, offline: Boolean(stored.row.offline),
+          ...scoreProof(stored.row), run: stored.summary });
+      }
+      const outcome = scoreGame(stored.header.appId)
+        ? await verifyScore(stored, env, { owner: viewer, witness: stored.row.witness, receivedAt: stored.row.received_at })
+        : await verifyServerRun(stored, env, verifyContext);
+      const proof = outcome.result.receipt ? {
+        receipt: outcome.result.receipt,
+        ...(outcome.result.receiptObjectId ? { receiptObjectId: outcome.result.receiptObjectId } : {}),
+      } : null;
       if (outcome.statusCode === 200) {
         let actionId = stored.row.graph_action_id ?? null;
         const isReplayed = Boolean(outcome.result.replayed);
         const nextRowPreview = {
           ...stored.row,
+          proof_json: proof ? JSON.stringify(proof) : null,
           trust: outcome.result.trust,
           replayed: Number(isReplayed),
           score: isPoolApp(stored.row.app_id)
@@ -1591,6 +1661,8 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
           headers: { "x-runs-owner": viewer },
           body: JSON.stringify({
             op: "mark_verified",
+            generation: stored.row.generation,
+            proof,
             runId,
             trust: outcome.result.trust,
             replayed: outcome.result.replayed,
@@ -1601,12 +1673,14 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
           }),
         });
         const updData = await updRes.json().catch(() => null);
-        if (stored.row.public_graph && updData?.row) {
+        if (!updRes.ok || !updData?.row) return fail(updRes.ok ? 503 : updRes.status, "Could not save verification.");
+        if (stored.row.public_graph) {
           await syncPublicD1(env, viewer, updData.row, actionId);
         }
         return jsonReply({
           ...outcome.result,
-          run: updData?.run ?? summarizeRow(nextRowPreview),
+          ...scoreProof(updData.row),
+          run: updData.run,
           ...(actionId ? { graphActionId: actionId } : {}),
         });
       }
@@ -1688,7 +1762,7 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
     }
     const whereSql = clauses.length ? "WHERE " + clauses.join(" AND ") : "";
     const { results } = await env.GRAPH.prepare(
-      `SELECT * FROM runs_public ${whereSql} ORDER BY started_at DESC, run_id DESC LIMIT ?`,
+      `SELECT *, json_extract(header_json, '$.scoreProof') AS proof_json FROM runs_public ${whereSql} ORDER BY started_at DESC, run_id DESC LIMIT ?`,
     )
       .bind(...args, limit + 1)
       .all();

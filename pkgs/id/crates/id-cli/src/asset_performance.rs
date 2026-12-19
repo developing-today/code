@@ -8,6 +8,8 @@ use crate::app_manifest::{AppManifest, ComplexityTier, PerformanceBudget};
 
 /// Independent host observations. A missing measurement is not zero.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MeasuredAssetCost {
     pub blob_bytes: Option<u64>,
     pub entity_count: Option<u32>,
@@ -17,6 +19,8 @@ pub struct MeasuredAssetCost {
 
 /// Dimension named by a selection receipt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum BudgetDimension {
     BlobBytes,
     EntityCount,
@@ -26,6 +30,8 @@ pub enum BudgetDimension {
 
 /// A candidate's result against configured limits only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum AssetFit {
     Fits,
     Unmeasured(BudgetDimension),
@@ -34,6 +40,8 @@ pub enum AssetFit {
 
 /// Which candidate, if any, the shell may select under this budget.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize)]
+#[serde(tag = "choice", rename_all = "snake_case")]
 pub enum AssetChoice {
     Primary,
     Fallback {
@@ -115,6 +123,7 @@ fn dimension_facts(budget: &PerformanceBudget, cost: MeasuredAssetCost) -> [Dime
 
 /// All configured dimensions that keep a candidate from qualifying.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(serde::Serialize)]
 pub struct AssetBudgetShortfalls {
     pub exceeds: Vec<BudgetDimension>,
     pub unmeasured: Vec<BudgetDimension>,
