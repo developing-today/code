@@ -204,6 +204,33 @@ issues rather than opening parallel trackers. A canvas-only experience should
 report the absence of a usable semantic alternative, not inherit a green
 check from another host.
 
+## Verify a wearable shortcut on the device
+
+The [wearable checklist adapter](../../crates/id-core/src/wearable_checklist.rs)
+has a local fixture for a 17-byte tap (one version byte and an opaque lookup
+key). It does not carry note text or open a target on its own. [Exact Fleet
+evidence](https://github.com/developing-today/fleet/actions/runs/49309934721)
+covers local encoding and the fresh phone-side check. It does not prove that
+any Tile, complication, or watch-to-phone delivery is shipped.
+
+For [#22596](https://github.com/developing-today/code/issues/22596), use one
+synthetic checklist ID with two similarly named items so a title match cannot
+stand in for the selected ID. Start with a [Wear OS Tile
+interaction](https://developer.android.com/training/wearables/tiles/interactions).
+Repeat separately on a [WidgetKit accessory or
+complication](https://developer.apple.com/documentation/widgetkit/creating-accessory-widgets-and-watch-complications).
+
+| Step | What to record |
+| --- | --- |
+| Pin the second item from the phone; tap while unlocked and paired | The phone resolves the exact selected ID after a fresh reader check. The watch face never shows item content. |
+| Lock or enter ambient mode; then interrupt pairing and restart | Record the displayed face, whether the shortcut offered an action, and what reached the phone. Expect a generic ambient or locked face and no unauthorized open. |
+| Reconnect after revoking the grant or replacing the pin | A retained launch can at most request a fresh check. It must not open the old item or change either item. Repeat with a currently permitted pin for a positive control. |
+| Try compact and enlarged text and the available focus input | Record visible labels, focus order, and the exact device outcome. Keep a phone-only route when device input or pairing is unavailable. |
+
+Attach the commit, both OS builds, device or emulator, pairing state, payload
+bytes, and update count for the same sequence. Report adapter, emulator, and
+on-wrist evidence separately; one platform's receipt does not clear the other.
+
 ## Further platform work
 
 The Phase 4 capability and platform contracts landed across Pass 1 (2026-12-06: [`cap_expr.rs`](../../crates/id-caps/src/cap_expr.rs), [`specialization.rs`](../../crates/id-caps/src/specialization.rs), [`world_caps/purity.rs`](../../crates/id-caps/src/world_caps/purity.rs), [`composition_purity.rs`](../../crates/id-caps/src/composition_purity.rs), [`conformance_kit.rs`](../../crates/id-caps/src/conformance_kit.rs)), Pass 2 (2026-12-08: [`cap_agreement.rs`](../../crates/id-caps/src/cap_agreement.rs), epoch `detect_parity_drift`, workspace `evaluate_purity_regression_gate`, purity ceiling-audit findings), and Pass 4 (2026-12-11: [`id-core::jini_lease`](../../crates/id-core/src/jini_lease/mod.rs), [`lease_policy`](../../crates/id-caps/src/lease_policy/mod.rs), [`quota_cap`](../../crates/id-caps/src/quota_cap/mod.rs), [`session_synth`](../../crates/id-caps/src/session_synth/mod.rs), promoted optional `app.toml` sections, and live HTTP/Gemini/`/id-world/1` pre-flight endpoints), while `semantic_v2` landed in `id-render` via `#21537`. What remains follow-up work is browser pre-flight Parity Card UX, the standalone `id world preflight` CLI subcommand, `notes-wall` sidecar cutover and runtime `fs.sandbox.write` host export (`IDEA-0668`), live `WorldHub` `LeaseMap`/`DrfScheduler` background loops (`IDEA-0669`), ECS workload performance declarations, and the terminal-plus-companion process. V1 `PlatformDeclaration` still reserves the extension names `specializations`, `companion-processes`, and `performance-class`.

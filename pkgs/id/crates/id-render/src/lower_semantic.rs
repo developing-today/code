@@ -951,7 +951,6 @@ fn lower_html_tree_child(child: &SemanticDocNode, opts: &HtmlLowerOptions, out: 
 )]
 fn sparkline_polyline(points: &[f64], lo: f64, hi: f64) -> String {
     let mut out = String::new();
-    let span = hi - lo;
     let last = points.len().saturating_sub(1).max(1) as f64;
     for (i, v) in points.iter().enumerate() {
         let x = if points.len() == 1 {
@@ -959,8 +958,8 @@ fn sparkline_polyline(points: &[f64], lo: f64, hi: f64) -> String {
         } else {
             (i as f64) * 100.0 / last
         };
-        let y = if span > 0.0 {
-            ((v - lo) / span).mul_add(-20.0, 20.0)
+        let y = if hi > lo {
+            crate::semantic_v2::finite_range_fraction(*v, lo, hi).mul_add(-20.0, 20.0)
         } else {
             10.0
         };
@@ -1909,6 +1908,22 @@ mod tests {
         assert!(gemini.contains("[error] Sync failed"), "{gemini}");
         assert!(gemini.contains("Load: ▁▄▂█"), "{gemini}");
         assert!(gemini.contains("main.rs"), "{gemini}");
+    }
+
+    #[test]
+    fn html_sparkline_positions_extreme_finite_values() {
+        let doc = SemanticDoc {
+            title: "Trend".into(),
+            actions: vec![],
+            root: v2_el("page", &[], None, vec![
+                v2_el("sparkline", &[("points", "-1.7e308,0,1.7e308")], None, vec![]),
+                v2_el("sparkline", &[("points", "3")], None, vec![]),
+            ]),
+        };
+        let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        assert!(html.contains(r#"points="0,20 50,10 100,0""#), "{html}");
+        assert!(html.contains(r#"points="50,10""#), "{html}");
+        assert!(!html.contains("NaN"), "{html}");
     }
 
     #[test]

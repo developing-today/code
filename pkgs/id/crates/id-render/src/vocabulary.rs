@@ -545,6 +545,15 @@ pub fn is_embellishment(el: &crate::Element) -> bool {
 }
 
 // Shared by the native and web source artifact projections.
+pub(crate) fn cell_role(variant: Option<&str>) -> Option<&'static str> {
+    match variant {
+        Some("header") => Some("columnheader"),
+        Some("data") => Some("cell"),
+        _ => None,
+    }
+}
+
+// Shared by the native and web source artifact projections.
 pub(crate) fn preference_role(variant: Option<&str>) -> Option<&'static str> {
     match variant {
         Some("toggle") => Some("checkbox"),

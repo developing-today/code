@@ -3,8 +3,13 @@
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
+import sys
 from tempfile import TemporaryDirectory
 import unittest
+
+SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
 
 from roc_wasm_budget import EXCLUSIVE_DEFAULT, WASM_V1, main
 
@@ -22,9 +27,10 @@ class Budget(unittest.TestCase):
 
     def invoke(self, *options, artifact=None, app="fixture/web"):
         out, err = StringIO(), StringIO()
+        target = self.artifact if artifact is None else artifact
         with redirect_stdout(out), redirect_stderr(err):
             try:
-                code = main([str(artifact or self.artifact), "--app", app, *options])
+                code = main([str(target), "--app", app, *options])
             except SystemExit as error:
                 code = error.code
         return code, out.getvalue(), err.getvalue()
@@ -69,6 +75,9 @@ class Budget(unittest.TestCase):
     def test_blank_app_and_malformed_limit_are_usage_errors(self):
         self.fixture(24)
         self.assertEqual(self.invoke(app="   ")[0], 2)
+        self.assertEqual(self.invoke(artifact="")[0], 2)
+        self.assertEqual(self.invoke("--limit-bytes", "100", "--override-reason", "")[0], 2)
+        self.assertEqual(self.invoke("--limit-bytes", "100", "--override-reason", "   ")[0], 2)
         for bad in ("0", "-2", "999999999999999999999999", "1e6", "24.5"):
             with self.subTest(bad=bad):
                 self.assertEqual(self.invoke("--limit-bytes", bad)[0], 2)

@@ -241,7 +241,7 @@ pub fn meter_values(attrs: &BTreeMap<String, String>) -> Option<(f64, f64, f64)>
 
 // Finite endpoints of opposite sign can have an infinite difference.
 // Halve all three inputs only in that case, preserving the normal fast path.
-fn finite_range_fraction(value: f64, min: f64, max: f64) -> f64 {
+pub(crate) fn finite_range_fraction(value: f64, min: f64, max: f64) -> f64 {
     let span = max - min;
     if span.is_finite() {
         (value - min) / span

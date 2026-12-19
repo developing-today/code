@@ -56,3 +56,9 @@ space and the new text. The numeric limit counts UTF-8 bytes of the value.
 Still validate the command and the value in the update loop.
 
 Run `roc test tests/package.roc` from the package folder with the pinned compiler.
+
+## Settings and RunEnvelope
+
+- `Commands.parse_host_control` decodes unified `pause`, `resume`, `next_tick`, `restart [seed]`, `tick [dt]`, `frame ...`, and `settings ...` commands from plain lines or JSON control objects.
+- `Settings` validates declarative schemas (`BoolField`, `IntRangeField`, `EnumField`, `TextField`), applies JSON or `key=value` patches, and computes normalized `compute_cohort` keys excluding cosmetic fields.
+- `RunEnvelope` encodes `id.run/v1` metadata, `app_result` (gating `next_tick_assisted`, `adjusted`, `offline`, and excluding `pool` / `super-backroom-pool` without touching `pool-chemistry`), `wants` subscriptions, and total `id.snapshot/v1` envelopes.

@@ -3,7 +3,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 [--print] <core|cli|web|render|netsim|reach|book|roster> [...]" >&2
+  echo "usage: $0 [--print] <core|cli|web|tui|render|netsim|reach|book|roster> [...]" >&2
   exit 2
 }
 
@@ -16,7 +16,7 @@ fi
 seen=:
 for check in "$@"; do
   case "$check" in
-  core | cli | web | render | netsim | reach | book | roster) ;;
+  core | cli | web | tui | render | netsim | reach | book | roster) ;;
   *) usage ;;
   esac
   [[ $seen != *":$check:"* ]] || usage
@@ -43,7 +43,8 @@ run() {
 
 run_test() (
   local package="$1" target="$2" filter="$3" log
-  local -a command=(cargo test --locked -p "$package" "$target" "$filter")
+  local -a command=(cargo test --locked -p "$package" "$target")
+  if [[ -n $filter ]]; then command+=("$filter"); fi
   if $print_only; then
     run pkgs/id "${command[@]}"
     return
@@ -62,7 +63,8 @@ for check in "$@"; do
   core) run_test id-core --lib residency:: ;;
   cli) run_test id-cli --lib app_manifest::tests ;;
   web) run_test id-web --lib templates::tests ;;
-  render) run_test id-render --test pipeline ;;
+  tui) run_test id-tui-shell --test capability_statement "" ;;
+  render) run_test id-render --test pipeline "" ;;
   netsim) run . bash pkgs/id/examples/id-netsim/verify.sh tests::adjacent_trace_windows_reconstruct_seeded_replay ;;
   reach) run . bash .github/scripts/check-rust-module-reach.sh . pkgs/id ;;
   book) run . python3 -B scripts/docs-check/check_books.py --book id ;;
