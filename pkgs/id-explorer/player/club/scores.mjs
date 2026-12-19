@@ -1,7 +1,7 @@
 // The local scorebook is a personal-best table. Reloading a save or
 // drawing a frame twice cannot duplicate a win. Private backup never
 // submits a league result. Only the league buttons can publish a score.
-import { hasSoloBoard, soloFinished, soloPoints } from "./app-services.mjs";
+import { hasSoloBoard, mergeHistory, scoreHistory, soloFinished, soloPoints } from "./app-services.mjs";
 import { portrait } from "./playhouse.mjs";
 
 const avatars = ["fox","owl","cat","frog"];
@@ -46,7 +46,7 @@ export function readBook(raw) {
     }
   }
   const order = value?.order;
-  return {players,best,tiles:tiles.includes(value?.tiles) ? value.tiles : "dusk",
+  return {players,best,history:mergeHistory(value?.history),tiles:tiles.includes(value?.tiles) ? value.tiles : "dusk",
     order:Array.isArray(order) && order.length===4 && new Set(order).size===4 &&
       order.every(n=>Number.isInteger(n) && n>=0 && n<4) ? order : [0,1,2,3]};
 }
@@ -204,6 +204,7 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
         const ours=book.best[key] ??= [null,null,null,null];
         values.forEach((s,i)=>{ if (validScore(s) && (ours[i]===null || ours[i]<s)) ours[i]=s; });
       }
+      book.history=mergeHistory(book.history,copy.history);
       storage().setItem(slot,JSON.stringify(book));
       notice.textContent="Saved on this device.";
     } catch {
@@ -257,6 +258,28 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
       book.tiles=value;
       updateProfile();
     }));
+  function historyPanel() {
+    const index=book.order[0];
+    const panel=node("details"), list=node("div");
+    const toggle=picker("Personal score history",[["recent","Recent attempts"],["top","Top 5"]],"recent",render);
+    function render() {
+      const top=toggle.value==="top";
+      const rows=scoreHistory(book.history,id,index,top);
+      list.replaceChildren();
+      const dates=new Intl.DateTimeFormat(undefined,{dateStyle:"short",timeStyle:"short"});
+      for (const row of rows) {
+        const line=node("div");
+        line.className="row";
+        line.append(node("strong",String(row.score)),node("small",dates.format(row.at)));
+        if (row.practice) line.append(node("small","Practice"));
+        list.append(line);
+      }
+      if (!rows.length) list.append(node("p",top?"No standard finishes yet.":"Finish a game to start your history."));
+    }
+    panel.append(node("summary","My scores · "+book.players[index].name),toggle,list);
+    panel.addEventListener("toggle",()=>{ if (panel.open) render(); });
+    return panel;
+  }
   function localBoard() {
     const rows=standings(book,id,level);
     const title="High scores"+boardLabel();
@@ -267,6 +290,7 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
     if (solo) {
       const practice=book.best[boardKey(id+"-practice",2)]?.[book.order[0]];
       if (validScore(practice)) local.append(node("p","Practice best · "+practice+" · Private"));
+      local.append(historyPanel());
     }
     const mine=rows.find(r=>r.i===book.order[0]);
     summary.textContent=(pacifism?"Pacifism leaderboards":"Players & high scores")+(mine ? " · P1 best "+mine.score : "");
@@ -386,11 +410,14 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
     }
   }
 
+  // Seeing an already-complete saved board on first paint is not a new attempt.
+  let played=false;
   function sync(records) {
     const nextLevel=levelOf(id,records);
     const result=records.app_result;
     const end=solo ? soloFinished(id,records) : pacifism ? nextLevel!==null && records.phase==="lost" && result?.outcome==="game_over" :
       Boolean(result?.outcome && result.outcome!=="in_progress");
+    if (solo && !end && result?.app_id===id && result.outcome==="in_progress") played=true;
     const endChanged=end!==finished;
     if (endChanged || nextLevel!==liveLevel) {
       const modeChanged=nextLevel!==liveLevel;
@@ -401,17 +428,22 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
       }
       finished=end;
       const practice=solo && finished && !eligible();
-      const points=practice ? soloPoints(id,records) : null;
+      const points=solo && finished ? soloPoints(id,records) : null;
+      const attempt=played && points!==null;
+      if (attempt) book.history=mergeHistory(book.history,[{
+        id,player:book.order[0],score:points,practice,at:Date.now(),
+      }]);
+      if (finished) played=false;
       let changed=false;
-      if (points!==null) {
+      if (practice && attempt) {
         const best=book.best[boardKey(id+"-practice",2)] ??= [null,null,null,null];
         const index=book.order[0];
         if (best[index]===null || points>best[index]) {
           best[index]=points;
           changed=true;
         }
-      } else if (finished && !practice) changed=recordBest(book,id,records);
-      if (changed) save();
+      } else if (finished && !practice && (!solo || attempt)) changed=recordBest(book,id,records);
+      if (changed || attempt) save();
       localBoard();
       for (const form of playerList.children) form.querySelector("select").disabled=finished;
       resetOnline();
@@ -445,6 +477,7 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
     restoreSeats(order) {
       if (!Array.isArray(order) || order.length!==4 || new Set(order).size!==4 ||
           !order.every(i=>Number.isInteger(i) && i>=0 && i<4)) return;
+      played=false;
       book.order=order.slice();
       finished=false;
       liveLevel=null;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createAppServices, eligibleRun, soloPoints, soloFinished } from "../player/club/app-services.mjs";
+import { createAppServices, eligibleRun, mergeHistory, scoreHistory, soloPoints, soloFinished } from "../player/club/app-services.mjs";
 import { finalScores, readBook, recordBest } from "../player/club/scores.mjs";
 
 const trio={app_id:"trio-drop",score:84,lines:0,level:0,next:"L",ticks:0,phase:"over",
@@ -92,4 +92,19 @@ test("solo adapters distinguish a cleared wall and a complete dice scorecard",()
   assert.deepEqual(finalScores("yacht",card),[115]);
   assert.deepEqual(finalScores("yacht",{...card,total:80}),[]);
   assert.deepEqual(finalScores("yacht",{...card,scores:{...scores,yacht:null}}),[]);
+});
+
+test("private history keeps ten recent and five top runs across loads, practice and player changes",()=>{
+  const id="asteroids", row={id,player:0,score:20,at:1,practice:false};
+  const runs=Array.from({length:35},(_,i)=>({...row,at:i+1,score:50-i,secret:"input"}));
+  const personal=mergeHistory(runs,[{...row,practice:true,score:999,at:36}]);
+  assert.equal(personal.length,15);
+  assert.deepEqual(scoreHistory(personal,id,0,true).map(r=>r.score),[50,49,48,47,46]);
+  assert.deepEqual(scoreHistory(personal,id,0).map(r=>r.at),[36,35,34,33,32,31,30,29,28,27]);
+  const history=mergeHistory(personal,personal,[{...row,player:1},{...row,id:"trio-drop"}]);
+  assert.equal(history.length,17);
+  assert.deepEqual(readBook(JSON.stringify({history})).history,history);
+  assert.ok(history.every(r=>!("secret" in r)));
+  assert.deepEqual(mergeHistory({},[null,{...row,at:0},{...row,player:-1},{...row,score:1.5},
+    {...row,practice:"false"},{...row,id:"other"}]),[]);
 });

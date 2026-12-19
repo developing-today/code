@@ -106,3 +106,37 @@ export function createAppServices({ id, hosted = false, params = new URLSearchPa
     },
   };
 }
+
+const byTime = (a,b) => b.at-a.at;
+const byPoints = (a,b) => b.score-a.score || byTime(a,b);
+
+// A bounded union preserves personal records as recent games roll off.
+// Persist only display data. No account IDs, inputs, snapshots or run IDs.
+export function scoreHistory(rows, id, player, top = false) {
+  const mine = rows.filter(r => r.id===id && r.player===player && (!top || !r.practice));
+  return mine.sort(top ? byPoints : byTime).slice(0,top ? 5 : 10);
+}
+
+export function mergeHistory(...sources) {
+  const groups = new Map();
+  for (const rows of sources) {
+    if (!Array.isArray(rows)) continue;
+    for (const row of rows) {
+      if (!row || !solo.has(row.id) || !validPoints(row.id,row.score) ||
+          !Number.isInteger(row.player) || row.player<0 || row.player>3 ||
+          !Number.isSafeInteger(row.at) || row.at<=0 || row.at>8640000000000000 ||
+          typeof row.practice!=="boolean") continue;
+      const {id,player,score,at,practice}=row;
+      const key=id+"/"+player;
+      if (!groups.has(key)) groups.set(key,new Map());
+      groups.get(key).set(at+"/"+score+"/"+practice,{id,player,score,at,practice});
+    }
+  }
+  const kept=[];
+  for (const group of groups.values()) {
+    const rows=[...group.values()];
+    const {id,player}=rows[0];
+    kept.push(...new Set([...scoreHistory(rows,id,player),...scoreHistory(rows,id,player,true)]));
+  }
+  return kept;
+}
