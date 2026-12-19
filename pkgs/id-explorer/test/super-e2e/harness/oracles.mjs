@@ -574,16 +574,22 @@ export const ORACLE_VALIDATORS = Object.freeze({
     if (obs.rangeRequested !== undefined) {
       failOracle("ORA-BAO-STREAM", typeof obs.rangeRequested === "boolean", `${msg}: rangeRequested must be boolean`, obs);
     }
+    if (obs.outOfRange !== undefined) {
+      failOracle("ORA-BAO-STREAM", typeof obs.outOfRange === "boolean", `${msg}: outOfRange must be boolean`, obs);
+    }
     if (obs.rangeRequested === true) {
       checked++;
-      if (obs.outOfRange) {
+      if (obs.outOfRange === true) {
         failOracle("ORA-BAO-STREAM", obs.status === 416, `${msg}: out-of-range expected 416, got ${obs.status}`);
         failOracle(
           "ORA-BAO-STREAM",
-          String(obs.acceptRanges || "").toLowerCase() === "bytes",
+          typeof obs.acceptRanges === "string" && obs.acceptRanges.toLowerCase() === "bytes",
           `${msg}: 416 missing Accept-Ranges: bytes (got '${obs.acceptRanges}')`,
         );
-        const cr416 = /^bytes \*\/(0|[1-9]\d*)$/.exec(String(obs.contentRange || ""));
+        const cr416 =
+          typeof obs.contentRange === "string"
+            ? /^bytes \*\/(0|[1-9]\d*)$/.exec(obs.contentRange)
+            : null;
         failOracle(
           "ORA-BAO-STREAM",
           Boolean(cr416),
@@ -606,10 +612,13 @@ export const ORACLE_VALIDATORS = Object.freeze({
         failOracle("ORA-BAO-STREAM", obs.status === 206, `${msg}: Range GET expected 206, got ${obs.status}`);
         failOracle(
           "ORA-BAO-STREAM",
-          String(obs.acceptRanges || "").toLowerCase() === "bytes",
+          typeof obs.acceptRanges === "string" && obs.acceptRanges.toLowerCase() === "bytes",
           `${msg}: missing Accept-Ranges: bytes (got '${obs.acceptRanges}')`,
         );
-        const crMatch = /^bytes (0|[1-9]\d*)-(0|[1-9]\d*)\/(0|[1-9]\d*)$/.exec(String(obs.contentRange || ""));
+        const crMatch =
+          typeof obs.contentRange === "string"
+            ? /^bytes (0|[1-9]\d*)-(0|[1-9]\d*)\/(0|[1-9]\d*)$/.exec(obs.contentRange)
+            : null;
         failOracle(
           "ORA-BAO-STREAM",
           Boolean(crMatch),
@@ -980,7 +989,11 @@ export const ORACLE_VALIDATORS = Object.freeze({
         h,
       );
       if (h.buildSha256 !== undefined) {
-        failOracle("ORA-RUN-REPLAY", /^[0-9a-f]{64}$/i.test(String(h.buildSha256)), `${msg}: invalid buildSha256 '${h.buildSha256}'`);
+        failOracle(
+          "ORA-RUN-REPLAY",
+          typeof h.buildSha256 === "string" && /^[0-9a-f]{64}$/i.test(h.buildSha256),
+          `${msg}: invalid buildSha256 '${h.buildSha256}'`,
+        );
       }
       if (h.offline !== undefined) {
         failOracle("ORA-RUN-REPLAY", typeof h.offline === "boolean", `${msg}: header.offline must be boolean`);
@@ -1089,29 +1102,35 @@ export const ORACLE_VALIDATORS = Object.freeze({
         `${msg}: percent-encoding in appId '${obs.appId}' did not settle within 16 passes`,
         obs,
       );
-      const cleaned = decoded
-        .replace(ZERO_WIDTH_RE, "")
-        .normalize("NFKC")
-        .replace(/[\u00ad\u2010-\u2015\u2212\ufe58\ufe63\uff0d]/g, "-");
-      const base = cleaned.split("?")[0].split("#")[0];
-      const rawSegments = base.split("/").map((s) => s.split(";")[0].split(":")[0]);
-      failOracle(
-        "ORA-RANK-TRUST",
-        !/[\x00-\x1f\x7f\\]/.test(base) && !rawSegments.includes(".."),
-        `${msg}: forbidden control char, backslash, or traversal in appId '${obs.appId}'`,
-        obs,
-      );
-      const normSegments = rawSegments
-        .map((s) =>
-          s
-            .trim()
-            .toLowerCase()
-            .replace(/[\s_]+/g, "-")
-            .replace(/-+/g, "-")
-            .replace(/^-+|-+$/g, ""),
-        )
-        .filter(Boolean);
-      isPoolApp = normSegments.some((s) => s === "super-backroom-pool" || s === "pool");
+      const normalizeAppSegments = (raw) => {
+        const base = raw.split("?")[0].split("#")[0];
+        const rawSegments = base.split("/").map((s) => s.split(";")[0].split(":")[0]);
+        failOracle(
+          "ORA-RANK-TRUST",
+          !/[\x00-\x1f\x7f\\]/.test(base) && !rawSegments.includes(".."),
+          `${msg}: forbidden control char, backslash, or traversal in appId '${obs.appId}'`,
+          obs,
+        );
+        return rawSegments
+          .map((s) =>
+            s
+              .trim()
+              .toLowerCase()
+              .replace(/[\s_]+/g, "-")
+              .replace(/-+/g, "-")
+              .replace(/^-+|-+$/g, ""),
+          )
+          .filter(Boolean);
+      };
+      const baseCleaned = decoded.replace(ZERO_WIDTH_RE, "").normalize("NFKC");
+      const cleanedWithHyphen = baseCleaned.replace(/[\u00ad\u2010-\u2015\u2212\ufe58\ufe63\uff0d]/g, "-");
+      const cleanedStripped = baseCleaned
+        .replace(/\u00ad/g, "")
+        .replace(/[\u2010-\u2015\u2212\ufe58\ufe63\uff0d]/g, "-");
+      const isPoolSegments = (segs) => segs.some((s) => s === "super-backroom-pool" || s === "pool");
+      isPoolApp =
+        isPoolSegments(normalizeAppSegments(cleanedWithHyphen)) ||
+        isPoolSegments(normalizeAppSegments(cleanedStripped));
     }
     if (isPoolApp) {
       let poolChecked = 0;
@@ -1184,8 +1203,8 @@ export const ORACLE_VALIDATORS = Object.freeze({
           const titleOk =
             isNonEmptyString(r.title) &&
             r.title.replace(/[\u200b-\u200f\u2060\ufeff\u00ad]/g, "").replace(/\*/g, "").trim().length > 0;
-          const hasStar =
-            titleOk && (r.title.includes("*") || String(r.badge ?? "").includes("*"));
+          const badgeHasStar = typeof r.badge === "string" && r.badge.includes("*");
+          const hasStar = titleOk && (r.title.includes("*") || badgeHasStar);
           failOracle("ORA-RANK-TRUST", hasStar, `${msg}: offline row requires non-empty title (beyond '*') and '*' marker in title or badge`, r);
         }
       }
@@ -1426,7 +1445,11 @@ export const ORACLE_VALIDATORS = Object.freeze({
       checked++;
       failOracle("ORA-FLOORPLAN-TOPO", obs.irisLabels.length > 0, `${msg}: irisLabels cannot be empty`);
       for (const lbl of obs.irisLabels) {
-        failOracle("ORA-FLOORPLAN-TOPO", IRIS_LABEL_RE.test(String(lbl)), `${msg}: Iris label '${lbl}' missing single space or trailing X. Y. dots`);
+        failOracle(
+          "ORA-FLOORPLAN-TOPO",
+          typeof lbl === "string" && IRIS_LABEL_RE.test(lbl),
+          `${msg}: Iris label '${lbl}' missing single space or trailing X. Y. dots`,
+        );
       }
     }
     if (obs.wallClampCheck !== undefined) {
@@ -1626,15 +1649,27 @@ export const ORACLE_VALIDATORS = Object.freeze({
     }
     if (obs.irisLabel !== undefined) {
       checked++;
-      failOracle("ORA-WAREHOUSE-TUBE", IRIS_LABEL_RE.test(String(obs.irisLabel)), `${msg}: Iris label '${obs.irisLabel}' must use X. Y. dots`);
+      failOracle(
+        "ORA-WAREHOUSE-TUBE",
+        typeof obs.irisLabel === "string" && IRIS_LABEL_RE.test(obs.irisLabel),
+        `${msg}: Iris label '${obs.irisLabel}' must use X. Y. dots`,
+      );
     }
     if (obs.negativeOrMissingCoord === true) {
       checked++;
-      failOracle("ORA-WAREHOUSE-TUBE", /not found/i.test(String(obs.responseText || "")), `${msg}: missing/negative coord did not show Not found`);
+      failOracle(
+        "ORA-WAREHOUSE-TUBE",
+        typeof obs.responseText === "string" && /not found/i.test(obs.responseText),
+        `${msg}: missing/negative coord did not show Not found`,
+      );
     }
     if (obs.repeatGreatDistance === true) {
       checked++;
-      failOracle("ORA-WAREHOUSE-TUBE", /alrighty/i.test(String(obs.responseText || "")), `${msg}: repeat >100 coord did not respond alrighty`);
+      failOracle(
+        "ORA-WAREHOUSE-TUBE",
+        typeof obs.responseText === "string" && /alrighty/i.test(obs.responseText),
+        `${msg}: repeat >100 coord did not respond alrighty`,
+      );
       failOracle(
         "ORA-WAREHOUSE-TUBE",
         obs.greatDistanceWarnCount === 1,
@@ -1718,18 +1753,19 @@ export const ORACLE_VALIDATORS = Object.freeze({
       checked++;
       failOracle(
         "ORA-OFFLINE-SYNC",
-        /maintenance/i.test(String(obs.tubeBanner || "")) && obs.teleported === false,
+        typeof obs.tubeBanner === "string" && /maintenance/i.test(obs.tubeBanner) && obs.teleported === false,
         `${msg}: offline tube must stay in Maintenance Mode with teleported=false`,
         obs,
       );
     }
     if (obs.offlinePlayBadge !== undefined) {
       checked++;
-      const badge = String(obs.offlinePlayBadge);
       failOracle(
         "ORA-OFFLINE-SYNC",
-        badge.includes("*") && badge.replace(/\*/g, "").trim().length > 0,
-        `${msg}: offline play badge must include title and '*' marker (got '${badge}')`,
+        typeof obs.offlinePlayBadge === "string" &&
+          obs.offlinePlayBadge.includes("*") &&
+          obs.offlinePlayBadge.replace(/[\u200b-\u200f\u2060\ufeff\u00ad]/g, "").replace(/\*/g, "").trim().length > 0,
+        `${msg}: offline play badge must include title and '*' marker (got '${obs.offlinePlayBadge}')`,
       );
     }
     if (obs.gateClosedWhileOffline === true || obs.illegalOfflinePath === true) {
@@ -2645,22 +2681,31 @@ function evalConstNumber(expr, depth = 0) {
       return v;
     }
     const rest = src.slice(pos);
-    const hexMatch = /^0[xX][0-9a-fA-F_]+/.exec(rest);
+    const hexMatch = /^0[xX][0-9a-fA-F_]+n?(?!\w)/.exec(rest);
     if (hexMatch) {
       pos += hexMatch[0].length;
-      const v = Number.parseInt(hexMatch[0].slice(2).replaceAll("_", ""), 16);
+      const digits = hexMatch[0].slice(2).replaceAll("_", "").replace(/n$/, "");
+      const v = Number.parseInt(digits, 16);
       return Number.isFinite(v) ? v : null;
     }
-    const binMatch = /^0[bB][01_]+/.exec(rest);
+    const binMatch = /^0[bB][01_]+n?(?!\w)/.exec(rest);
     if (binMatch) {
       pos += binMatch[0].length;
-      const v = Number.parseInt(binMatch[0].slice(2).replaceAll("_", ""), 2);
+      const digits = binMatch[0].slice(2).replaceAll("_", "").replace(/n$/, "");
+      const v = Number.parseInt(digits, 2);
       return Number.isFinite(v) ? v : null;
     }
-    const octMatch = /^0[oO][0-7_]+/.exec(rest);
+    const octMatch = /^0[oO][0-7_]+n?(?!\w)/.exec(rest);
     if (octMatch) {
       pos += octMatch[0].length;
-      const v = Number.parseInt(octMatch[0].slice(2).replaceAll("_", ""), 8);
+      const digits = octMatch[0].slice(2).replaceAll("_", "").replace(/n$/, "");
+      const v = Number.parseInt(digits, 8);
+      return Number.isFinite(v) ? v : null;
+    }
+    const bigIntDecMatch = /^\d[\d_]*n(?!\w)/.exec(rest);
+    if (bigIntDecMatch) {
+      pos += bigIntDecMatch[0].length;
+      const v = Number(bigIntDecMatch[0].slice(0, -1).replaceAll("_", ""));
       return Number.isFinite(v) ? v : null;
     }
     const numMatch = /^(?:\d[\d_]*(?:\.[\d_]*)?|\.[\d_]+)(?:[eE][+-]?\d[\d_]*)?/.exec(rest);
@@ -2924,48 +2969,112 @@ function readMemberPropAfter(code, startIdx) {
   return { prop: idMatch[0], endIdx: i + idMatch[0].length };
 }
 
-function readDeclRhs(code, startIdx) {
-  let i = startIdx;
-  while (i < code.length && /\s/.test(code[i])) i += 1;
-  const start = i;
-  let depthParen = 0;
-  let depthBracket = 0;
-  let depthBrace = 0;
-  let inQuote = null;
-  while (i < code.length) {
-    const c = code[i];
-    if (inQuote) {
-      if (c === "\\" && i + 1 < code.length) {
-        i += 2;
+function collectVarDeclarators(code, codeNoStrings) {
+  const declarators = [];
+  const declKwRe = /(?<![\w$.])(?:const|let|var)\b/g;
+  for (const m of codeNoStrings.matchAll(declKwRe)) {
+    const kwStart = m.index ?? 0;
+    const kwEnd = kwStart + m[0].length;
+    if (!isOutsideString(code, codeNoStrings, kwStart)) continue;
+    let i = kwEnd;
+    if (i >= codeNoStrings.length || !/[\s{[]/.test(codeNoStrings[i])) continue;
+    while (i < codeNoStrings.length) {
+      while (i < codeNoStrings.length && /\s/.test(codeNoStrings[i])) i += 1;
+      if (i >= codeNoStrings.length || codeNoStrings[i] === ";") break;
+
+      const lhsStart = i;
+      let lhsEnd = i;
+      if (codeNoStrings[i] === "{" || codeNoStrings[i] === "[") {
+        const closeChar = codeNoStrings[i] === "{" ? "}" : "]";
+        const closeIdx = readBalanced(codeNoStrings, i, codeNoStrings[i], closeChar);
+        if (closeIdx < 0) break;
+        lhsEnd = closeIdx + 1;
+        i = lhsEnd;
+      } else {
+        const idMatch = /^[A-Za-z_$][\w$]*/.exec(codeNoStrings.slice(i));
+        if (!idMatch) break;
+        lhsEnd = i + idMatch[0].length;
+        i = lhsEnd;
+      }
+
+      while (i < codeNoStrings.length && /\s/.test(codeNoStrings[i])) i += 1;
+      const lhsCode = code.slice(lhsStart, lhsEnd).trim();
+      const lhsNoStrings = codeNoStrings.slice(lhsStart, lhsEnd).trim();
+
+      if (codeNoStrings[i] === "=" && codeNoStrings[i + 1] !== "=") {
+        i += 1;
+        while (i < codeNoStrings.length && /\s/.test(codeNoStrings[i])) i += 1;
+        const rhsStart = i;
+        let depthParen = 0;
+        let depthBracket = 0;
+        let depthBrace = 0;
+        while (i < codeNoStrings.length) {
+          const c = codeNoStrings[i];
+          if (c === "(") depthParen += 1;
+          else if (c === ")") {
+            if (depthParen === 0) break;
+            depthParen -= 1;
+          } else if (c === "[") depthBracket += 1;
+          else if (c === "]") {
+            if (depthBracket === 0) break;
+            depthBracket -= 1;
+          } else if (c === "{") depthBrace += 1;
+          else if (c === "}") {
+            if (depthBrace === 0) break;
+            depthBrace -= 1;
+          } else if (depthParen === 0 && depthBracket === 0 && depthBrace === 0) {
+            if (c === ";" || c === ",") break;
+            if (c === "\n") {
+              let prev = i - 1;
+              while (prev >= rhsStart && /\s/.test(codeNoStrings[prev])) prev -= 1;
+              let next = i + 1;
+              while (next < codeNoStrings.length && /\s/.test(codeNoStrings[next])) next += 1;
+              const prevCh = prev >= rhsStart ? codeNoStrings[prev] : "";
+              const prevPrevCh = prev > rhsStart ? codeNoStrings[prev - 1] : "";
+              const nextCh = next < codeNoStrings.length ? codeNoStrings[next] : "";
+              const prevContinues =
+                "=,.:?*/%&|^~".includes(prevCh) ||
+                (prevCh === "+" && prevPrevCh !== "+") ||
+                (prevCh === "-" && prevPrevCh !== "-");
+              if (!prevContinues && !",.?".includes(nextCh)) {
+                break;
+              }
+            }
+          }
+          i += 1;
+        }
+        declarators.push({
+          idx: lhsStart,
+          endIdx: i,
+          lhs: lhsCode,
+          lhsNoStrings,
+          rhs: code.slice(rhsStart, i).trim(),
+          rhsNoStrings: codeNoStrings.slice(rhsStart, i).trim(),
+        });
+      }
+
+      while (
+        i < codeNoStrings.length &&
+        (codeNoStrings[i] === " " || codeNoStrings[i] === "\t" || codeNoStrings[i] === "\r")
+      ) {
+        i += 1;
+      }
+      if (codeNoStrings[i] === ",") {
+        i += 1;
         continue;
       }
-      if (c === inQuote) inQuote = null;
-      i += 1;
-      continue;
-    }
-    if (c === "'" || c === '"' || c === "`") {
-      inQuote = c;
-      i += 1;
-      continue;
-    }
-    if (c === "(") depthParen += 1;
-    else if (c === ")") {
-      if (depthParen === 0) break;
-      depthParen -= 1;
-    } else if (c === "[") depthBracket += 1;
-    else if (c === "]") {
-      if (depthBracket === 0) break;
-      depthBracket -= 1;
-    } else if (c === "{") depthBrace += 1;
-    else if (c === "}") {
-      if (depthBrace === 0) break;
-      depthBrace -= 1;
-    } else if (depthParen === 0 && depthBracket === 0 && depthBrace === 0 && (c === ";" || c === "," || c === "\n")) {
+      if (codeNoStrings[i] === "\n") {
+        let next = i + 1;
+        while (next < codeNoStrings.length && /\s/.test(codeNoStrings[next])) next += 1;
+        if (codeNoStrings[next] === ",") {
+          i = next + 1;
+          continue;
+        }
+      }
       break;
     }
-    i += 1;
   }
-  return { expr: code.slice(start, i).trim(), endIdx: i };
+  return declarators;
 }
 
 function parseDestructureEntries(patternBody) {
@@ -2998,6 +3107,7 @@ function collectIndirectBypassViolations(code, codeNoStrings, filePath, violatio
   const processAliases = new Set(["process"]);
   const reflectAliases = new Set(["Reflect"]);
   const objectAliases = new Set(["Object"]);
+  const reflectGetAliases = new Set();
 
   function isMemberChainOf(expr, baseSet, expectedProp) {
     const s = unwrapOuterParens(expr);
@@ -3010,10 +3120,17 @@ function collectIndirectBypassViolations(code, codeNoStrings, filePath, violatio
   function isReflectGetProcessExpr(expr) {
     const s = unwrapOuterParens(expr);
     const idMatch = /^([A-Za-z_$][\w$]*)/.exec(s);
-    if (!idMatch || !reflectAliases.has(idMatch[1])) return false;
-    const prop = readMemberPropAfter(s, idMatch[0].length);
-    if (!prop || prop.prop !== "get") return false;
-    let callIdx = prop.endIdx;
+    if (!idMatch) return false;
+    let callIdx;
+    if (reflectAliases.has(idMatch[1])) {
+      const prop = readMemberPropAfter(s, idMatch[0].length);
+      if (!prop || prop.prop !== "get") return false;
+      callIdx = prop.endIdx;
+    } else if (reflectGetAliases.has(idMatch[1])) {
+      callIdx = idMatch[0].length;
+    } else {
+      return false;
+    }
     while (callIdx < s.length && /\s/.test(s[callIdx])) callIdx += 1;
     if (s[callIdx] !== "(") return false;
     const closeIdx = readBalanced(s, callIdx, "(", ")");
@@ -3035,71 +3152,103 @@ function collectIndirectBypassViolations(code, codeNoStrings, filePath, violatio
     return processAliases.has(s) || isMemberChainOf(s, globalAliases, "process") || isReflectGetProcessExpr(s);
   }
 
-  function collectDirectAliases(aliasSet) {
-    const names = Array.from(aliasSet).map(escapeRegExp).join("|");
-    const re = new RegExp(`\\b(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)\\s*=\\s*(?:${names})\\b`, "g");
+  const allDecls = collectVarDeclarators(code, codeNoStrings);
+  const simpleDecls = allDecls.filter((d) => /^[A-Za-z_$][\w$]*$/.test(d.lhs));
+  const destrMatches = allDecls
+    .filter((d) => d.lhs.startsWith("{") && d.lhs.endsWith("}"))
+    .map((d) => ({
+      idx: d.idx,
+      patternBody: d.lhs.slice(1, -1),
+      rhsExpr: d.rhs,
+      endIdx: d.endIdx,
+    }));
+
+  // Fixed-point alias collection (handles multi-declarator, chained aliases, and destructuring)
+  for (let pass = 0; pass < 12; pass++) {
     let changed = false;
-    for (const m of code.matchAll(re)) {
-      const idx = m.index ?? 0;
-      if (!isOutsideString(code, codeNoStrings, idx)) continue;
-      const nextNonWs = code.slice(idx + m[0].length).match(/^\s*(.)/)?.[1];
-      if (nextNonWs === undefined || ";,\n)".includes(nextNonWs)) {
-        if (!aliasSet.has(m[1])) {
-          aliasSet.add(m[1]);
+    for (const d of simpleDecls) {
+      const rhs = unwrapOuterParens(d.rhs);
+      if (globalAliases.has(rhs) && !globalAliases.has(d.lhs)) {
+        globalAliases.add(d.lhs);
+        changed = true;
+      }
+      if (processAliases.has(rhs) && !processAliases.has(d.lhs)) {
+        processAliases.add(d.lhs);
+        changed = true;
+      }
+      if (reflectAliases.has(rhs) && !reflectAliases.has(d.lhs)) {
+        reflectAliases.add(d.lhs);
+        changed = true;
+      }
+      if (objectAliases.has(rhs) && !objectAliases.has(d.lhs)) {
+        objectAliases.add(d.lhs);
+        changed = true;
+      }
+      if (reflectGetAliases.has(rhs) && !reflectGetAliases.has(d.lhs)) {
+        reflectGetAliases.add(d.lhs);
+        changed = true;
+      }
+      if (isMemberChainOf(rhs, globalAliases, "process") || isReflectGetProcessExpr(rhs)) {
+        if (!processAliases.has(d.lhs)) {
+          processAliases.add(d.lhs);
           changed = true;
         }
       }
-    }
-    return changed;
-  }
-
-  const destrMatches = [];
-  const destrRe = /\b(?:const|let|var)\s*\{/g;
-  for (const m of code.matchAll(destrRe)) {
-    const idx = m.index ?? 0;
-    if (!isOutsideString(code, codeNoStrings, idx)) continue;
-    const openIdx = code.indexOf("{", idx);
-    const closeIdx = readBalanced(code, openIdx, "{", "}");
-    if (closeIdx < 0) continue;
-    let eqIdx = closeIdx + 1;
-    while (eqIdx < code.length && /\s/.test(code[eqIdx])) eqIdx += 1;
-    if (code[eqIdx] !== "=") continue;
-    const { expr, endIdx } = readDeclRhs(code, eqIdx + 1);
-    destrMatches.push({
-      idx,
-      patternBody: code.slice(openIdx + 1, closeIdx),
-      rhsExpr: expr,
-      endIdx,
-    });
-  }
-
-  // Fixed-point alias collection (handles chained aliases & destructured `const { process: p } = globalThis`)
-  for (let pass = 0; pass < 4; pass++) {
-    let changed = false;
-    changed = collectDirectAliases(globalAliases) || changed;
-    changed = collectDirectAliases(processAliases) || changed;
-    changed = collectDirectAliases(reflectAliases) || changed;
-    changed = collectDirectAliases(objectAliases) || changed;
-
-    const assignRe = /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=/g;
-    for (const m of code.matchAll(assignRe)) {
-      const idx = m.index ?? 0;
-      if (!isOutsideString(code, codeNoStrings, idx)) continue;
-      const { expr } = readDeclRhs(code, idx + m[0].length);
-      if (isMemberChainOf(expr, globalAliases, "process") || isReflectGetProcessExpr(expr)) {
-        if (!processAliases.has(m[1])) {
-          processAliases.add(m[1]);
-          changed = true;
-        }
+      if (isMemberChainOf(rhs, globalAliases, "Reflect") && !reflectAliases.has(d.lhs)) {
+        reflectAliases.add(d.lhs);
+        changed = true;
+      }
+      if (isMemberChainOf(rhs, globalAliases, "Object") && !objectAliases.has(d.lhs)) {
+        objectAliases.add(d.lhs);
+        changed = true;
+      }
+      if (isMemberChainOf(rhs, reflectAliases, "get") && !reflectGetAliases.has(d.lhs)) {
+        reflectGetAliases.add(d.lhs);
+        changed = true;
       }
     }
 
     for (const d of destrMatches) {
-      if (!isGlobalExpr(d.rhsExpr)) continue;
-      for (const entry of parseDestructureEntries(d.patternBody)) {
-        if (entry.keyName === "process" && /^[A-Za-z_$][\w$]*$/.test(entry.bindingRaw)) {
-          if (!processAliases.has(entry.bindingRaw)) {
-            processAliases.add(entry.bindingRaw);
+      if (isGlobalExpr(d.rhsExpr)) {
+        for (const entry of parseDestructureEntries(d.patternBody)) {
+          if (/^[A-Za-z_$][\w$]*$/.test(entry.bindingRaw)) {
+            const targetSet =
+              entry.keyName === "process"
+                ? processAliases
+                : entry.keyName === "Reflect"
+                  ? reflectAliases
+                  : entry.keyName === "Object"
+                    ? objectAliases
+                    : null;
+            if (targetSet && !targetSet.has(entry.bindingRaw)) {
+              targetSet.add(entry.bindingRaw);
+              changed = true;
+            }
+          } else if (
+            entry.keyName === "Reflect" &&
+            entry.bindingRaw.startsWith("{") &&
+            readBalanced(entry.bindingRaw, 0, "{", "}") === entry.bindingRaw.length - 1
+          ) {
+            for (const sub of parseDestructureEntries(entry.bindingRaw.slice(1, -1))) {
+              if (
+                sub.keyName === "get" &&
+                /^[A-Za-z_$][\w$]*$/.test(sub.bindingRaw) &&
+                !reflectGetAliases.has(sub.bindingRaw)
+              ) {
+                reflectGetAliases.add(sub.bindingRaw);
+                changed = true;
+              }
+            }
+          }
+        }
+      } else if (reflectAliases.has(unwrapOuterParens(d.rhsExpr))) {
+        for (const entry of parseDestructureEntries(d.patternBody)) {
+          if (
+            entry.keyName === "get" &&
+            /^[A-Za-z_$][\w$]*$/.test(entry.bindingRaw) &&
+            !reflectGetAliases.has(entry.bindingRaw)
+          ) {
+            reflectGetAliases.add(entry.bindingRaw);
             changed = true;
           }
         }
@@ -3233,6 +3382,41 @@ function collectIndirectBypassViolations(code, codeNoStrings, filePath, violatio
       violations.push({ file: filePath, line: lineAt(code, idx), rule: "test mocking", snippet });
     }
   }
+
+  // Catch destructured/aliased Reflect.get (e.g. `const { get } = Reflect; get(test, "skip");`)
+  if (reflectGetAliases.size > 0) {
+    const getNames = Array.from(reflectGetAliases).map(escapeRegExp).join("|");
+    const getRe = new RegExp(`(?<![\\w$.])(?:${getNames})\\b`, "g");
+    for (const m of code.matchAll(getRe)) {
+      const idx = m.index ?? 0;
+      if (!isOutsideString(code, codeNoStrings, idx)) continue;
+      let callIdx = idx + m[0].length;
+      while (callIdx < code.length && /\s/.test(code[callIdx])) callIdx += 1;
+      if (code[callIdx] !== "(") continue;
+      const closeIdx = readBalanced(code, callIdx, "(", ")");
+      if (closeIdx < 0) continue;
+      const args = splitTopLevelChar(code.slice(callIdx + 1, closeIdx), ",").map((a) => a.trim());
+      if (args.length < 2) continue;
+      const targetExpr = unwrapOuterParens(args[0]);
+      const keyVal = evalStringConcat(args[1]);
+      const snippet = code.slice(idx, closeIdx + 1);
+      if (keyVal === "skip" || keyVal === "todo" || keyVal === "only") {
+        violations.push({ file: filePath, line: lineAt(code, idx), rule: "test skip/todo/only", snippet });
+      } else if (keyVal === "getBuiltinModule") {
+        violations.push({ file: filePath, line: lineAt(code, idx), rule: "in-process http mock server", snippet });
+      } else if (keyVal === "process" && globalAliases.has(targetExpr)) {
+        const chained = readMemberPropAfter(code, closeIdx + 1);
+        if (chained && chained.prop === "getBuiltinModule") {
+          violations.push({
+            file: filePath,
+            line: lineAt(code, idx),
+            rule: "in-process http mock server",
+            snippet: code.slice(idx, chained.endIdx),
+          });
+        }
+      }
+    }
+  }
 }
 
 function collectEmptyCatchViolations(codeNoStrings, filePath, violations) {
@@ -3300,13 +3484,23 @@ function collectEmptyCatchViolations(codeNoStrings, filePath, violations) {
 }
 
 function collectVacuousStatusViolations(codeNoStrings, filePath, violations) {
-  // Collect simple aliases like `const s = res.status;`
+  // Collect simple & destructured status aliases (including multi-declarator statements)
   const statusVars = new Set();
-  const aliasRe = /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:[\w$.]+\.)?(?:status|statusCode)\b/g;
-  for (const m of codeNoStrings.matchAll(aliasRe)) {
-    const after = codeNoStrings.slice((m.index ?? 0) + m[0].length).match(/^\s*(.)/)?.[1];
-    if (after === undefined || ";,\n)".includes(after)) {
-      statusVars.add(m[1]);
+  for (const d of collectVarDeclarators(codeNoStrings, codeNoStrings)) {
+    if (/^[A-Za-z_$][\w$]*$/.test(d.lhs)) {
+      const rhs = unwrapOuterParens(d.rhs);
+      if (/^(?:[\w$.]+\.)?(?:status|statusCode)$/.test(rhs)) {
+        statusVars.add(d.lhs);
+      }
+    } else if (d.lhs.startsWith("{") && d.lhs.endsWith("}")) {
+      for (const entry of parseDestructureEntries(d.lhs.slice(1, -1))) {
+        if (
+          (entry.keyName === "status" || entry.keyName === "statusCode") &&
+          /^[A-Za-z_$][\w$]*$/.test(entry.bindingRaw)
+        ) {
+          statusVars.add(entry.bindingRaw);
+        }
+      }
     }
   }
   const aliasAlt =
@@ -3359,6 +3553,22 @@ function collectVacuousStatusViolations(codeNoStrings, filePath, violations) {
     return -1;
   }
 
+  const COERCION_WRAPPERS = new Set(["Number", "BigInt", "parseInt"]);
+  const PAREN_PREFIX_KEYWORDS = new Set([
+    "return",
+    "throw",
+    "case",
+    "await",
+    "yield",
+    "void",
+    "typeof",
+    "delete",
+    "in",
+    "of",
+    "instanceof",
+    "new",
+  ]);
+
   function readWrappedTargetBefore(text, endIdx) {
     let i = endIdx - 1;
     while (i >= 0 && /\s/.test(text[i])) i -= 1;
@@ -3372,8 +3582,10 @@ function collectVacuousStatusViolations(codeNoStrings, filePath, violations) {
       let k = j;
       while (k >= 0 && /[\w$]/.test(text[k])) k -= 1;
       const ident = text.slice(k + 1, j + 1);
-      if (ident === "Number" || ident === "BigInt" || ident === "parseInt") {
+      if (COERCION_WRAPPERS.has(ident)) {
         startIdx = k + 1;
+      } else if (ident && !PAREN_PREFIX_KEYWORDS.has(ident)) {
+        return { expr: "", startIdx: endIdx };
       }
       return { expr: text.slice(startIdx, i + 1), startIdx };
     }
@@ -3440,7 +3652,11 @@ function collectVacuousStatusViolations(codeNoStrings, filePath, violations) {
       else if (c === "(") {
         if (depthParen === 0) break;
         depthParen -= 1;
-      } else if (depthParen === 0 && !/[0-9a-fA-FxXbBoO_.+\-*/\s]/.test(c)) {
+      } else if (
+        depthParen === 0 &&
+        !/[0-9a-fA-FxXbBoO_.+\-*/\s]/.test(c) &&
+        !(c === "n" && i > 0 && /[0-9a-fA-F_]/.test(text[i - 1]))
+      ) {
         break;
       }
       i -= 1;
@@ -3558,7 +3774,9 @@ function collectVacuousStatusViolations(codeNoStrings, filePath, violations) {
     if (closeIdx < 0) continue;
     const inner = codeNoStrings.slice(openIdx + 1, closeIdx);
     const slashIdx = inner.lastIndexOf("/");
-    if (slashIdx < 0 || inner.slice(slashIdx + 1).trim() !== "100") continue;
+    if (slashIdx < 0) continue;
+    const denom = inner.slice(slashIdx + 1).trim();
+    if (evalConstNumber(denom) !== 100) continue;
     if (!isWrappedStatusExpr(inner.slice(0, slashIdx))) continue;
     const after = codeNoStrings.slice(closeIdx + 1);
     const before = codeNoStrings.slice(0, idx);

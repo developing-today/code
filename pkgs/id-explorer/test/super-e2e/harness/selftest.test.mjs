@@ -1343,3 +1343,206 @@ test("Round 4 lexer, ban auditor, ORA-*, and env.mjs regressions", async () => {
     "local",
   );
 });
+
+test("Round 5 call-expression guard, oracle spoofing, vacuous status, and indirect bypass regressions", () => {
+  // 1. Clean snippets (must have ZERO false positives)
+  const r5Clean = [
+    `assert(getCount(res.status) < 500);`,
+    `assert(fn(0, res.status) < 500);`,
+    `assert(bucket(res.status) <= 500);`,
+    `assert(myFn(res.status) !== 500);`,
+    `const st = res.status; assert(foo.bar(st) < 999);`,
+    `const { get } = myMap; get("k");`,
+    `const get = res.headers.get; get("x");`,
+    `assert(res.status < 400n);`,
+  ];
+  for (const snippet of r5Clean) {
+    assert.deepEqual(
+      auditTestSourceForBans(snippet, "tier1/r5-clean.test.mjs"),
+      [],
+      `Round 5 false positive on clean snippet: ${snippet}`,
+    );
+  }
+
+  // 2. Bypasses (must ALL be caught)
+  const r5Bypasses = [
+    `assert((res.status) < 500);`,
+    `return (res.status) < 500;`,
+    `assert(Number(res.status) < 500);`,
+    `assert((0, res.status) < 500);`,
+    `assert(BigInt(res.status) < 500);`,
+    `const { status: st } = res; assert(st < 500);`,
+    `const { status } = res; assert(status < 500);`,
+    `const a = 1, { status: st } = res; assert(st < 500);`,
+    `assert(Math.floor(res.status / (100)) !== 5);`,
+    `assert(res.status < 500n);`,
+    `assert(500n > res.status);`,
+    `assert(res.status <= 500n);`,
+    `const { Reflect: R } = globalThis; R.get(test, "skip");`,
+    `const { Object: O } = globalThis; O.defineProperty(globalThis, "fetch", {});`,
+    `const { get } = Reflect; get(test, "skip");`,
+    `const get = Reflect.get; get(test, "skip");`,
+    `const a = 1, g = globalThis; g.fetch = () => {};`,
+    `const p = globalThis.process, { getBuiltinModule } = p;`,
+    `const g1 = globalThis; const g2 = g1; const g3 = g2; const g4 = g3; const g5 = g4; const g6 = g5; g6.fetch = () => {};`,
+    `const g = globalThis; const { Reflect: R } = g; const { get } = R; get(test, "skip");`,
+  ];
+  for (const snippet of r5Bypasses) {
+    assert.ok(
+      auditTestSourceForBans(snippet, "tier1/r5.test.mjs").length >= 1,
+      `Round 5 ban auditor missed bypass: ${snippet}`,
+    );
+  }
+
+  // 3. ORA-* String() / truthy-boolean / soft-hyphen spoofing regressions
+  const digestA = "a".repeat(64);
+
+  // ORA-BAO-STREAM
+  assert.throws(
+    () =>
+      assertOracle("ORA-BAO-STREAM", {
+        rangeRequested: true,
+        outOfRange: "false",
+        status: 416,
+        acceptRanges: "bytes",
+        contentRange: "bytes */10",
+        totalBytes: 10,
+      }),
+    OracleAssertionError,
+  );
+  assert.throws(
+    () =>
+      assertOracle("ORA-BAO-STREAM", {
+        rangeRequested: true,
+        status: 206,
+        acceptRanges: { toString: () => "bytes" },
+        contentRange: "bytes 0-9/10",
+        totalBytes: 10,
+      }),
+    OracleAssertionError,
+  );
+  assert.throws(
+    () =>
+      assertOracle("ORA-BAO-STREAM", {
+        rangeRequested: true,
+        status: 206,
+        acceptRanges: "bytes",
+        contentRange: { toString: () => "bytes 0-9/10" },
+        totalBytes: 10,
+      }),
+    OracleAssertionError,
+  );
+  assert.throws(
+    () =>
+      assertOracle("ORA-BAO-STREAM", {
+        rangeRequested: true,
+        outOfRange: true,
+        status: 416,
+        acceptRanges: { toString: () => "bytes" },
+        contentRange: "bytes */10",
+        totalBytes: 10,
+      }),
+    OracleAssertionError,
+  );
+  assert.throws(
+    () =>
+      assertOracle("ORA-BAO-STREAM", {
+        rangeRequested: true,
+        outOfRange: true,
+        status: 416,
+        acceptRanges: "bytes",
+        contentRange: { toString: () => "bytes */10" },
+        totalBytes: 10,
+      }),
+    OracleAssertionError,
+  );
+
+  // ORA-OFFLINE-SYNC
+  assert.throws(
+    () => assertOracle("ORA-OFFLINE-SYNC", { offlinePlayBadge: "\u200b*" }),
+    OracleAssertionError,
+  );
+  assert.throws(
+    () => assertOracle("ORA-OFFLINE-SYNC", { offlinePlayBadge: { toString: () => "Game *" } }),
+    OracleAssertionError,
+  );
+  assert.throws(
+    () =>
+      assertOracle("ORA-OFFLINE-SYNC", {
+        offlineTubeAttempt: true,
+        tubeBanner: { toString: () => "Maintenance Mode" },
+        teleported: false,
+      }),
+    OracleAssertionError,
+  );
+
+  // ORA-RUN-REPLAY
+  assert.throws(
+    () =>
+      assertOracle("ORA-RUN-REPLAY", {
+        header: {
+          runId: "r1",
+          appId: "demo",
+          seed: 1,
+          settings: {},
+          buildSha256: { toString: () => digestA },
+        },
+      }),
+    OracleAssertionError,
+  );
+
+  // ORA-RANK-TRUST
+  assert.throws(
+    () =>
+      assertOracle("ORA-RANK-TRUST", {
+        rows: [
+          {
+            score: 10,
+            trust: "offline",
+            nextTickAssisted: false,
+            title: "Cached Game",
+            badge: { toString: () => "*" },
+          },
+        ],
+      }),
+    OracleAssertionError,
+  );
+  assert.throws(
+    () =>
+      assertOracle("ORA-RANK-TRUST", {
+        appId: "s\u00aduper-backroom-pool",
+        rows: [{ score: 1, trust: "audited", nextTickAssisted: false }],
+      }),
+    OracleAssertionError,
+  );
+
+  // ORA-WAREHOUSE-TUBE
+  assert.throws(
+    () => assertOracle("ORA-WAREHOUSE-TUBE", { irisLabel: { toString: () => "1. 2." } }),
+    OracleAssertionError,
+  );
+  assert.throws(
+    () =>
+      assertOracle("ORA-WAREHOUSE-TUBE", {
+        negativeOrMissingCoord: true,
+        responseText: { toString: () => "Not found" },
+      }),
+    OracleAssertionError,
+  );
+  assert.throws(
+    () =>
+      assertOracle("ORA-WAREHOUSE-TUBE", {
+        repeatGreatDistance: true,
+        greatDistanceWarnCount: 1,
+        responseText: { toString: () => "alrighty" },
+      }),
+    OracleAssertionError,
+  );
+
+  // ORA-FLOORPLAN-TOPO
+  assert.throws(
+    () => assertOracle("ORA-FLOORPLAN-TOPO", { irisLabels: [{ toString: () => "0. 0." }] }),
+    OracleAssertionError,
+  );
+});
+
