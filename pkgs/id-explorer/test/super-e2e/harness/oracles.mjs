@@ -1,8 +1,10 @@
 import nodeAssert from "node:assert/strict";
+import { resolve } from "node:path";
 import { test as nodeTest } from "node:test";
-import { normalizeMilestones, normalizeTiers } from "./env.mjs";
+import { SUPER_E2E_ROOT, normalizeMilestones, normalizeTiers } from "./env.mjs";
 
 export const COLLECTOR_SYMBOL = Symbol.for("super-e2e.collector");
+const CANONICAL_SELFTEST_PATH = resolve(SUPER_E2E_ROOT, "harness/selftest.test.mjs");
 
 export class MissingArtifactError extends Error {
   constructor(message, options) {
@@ -125,6 +127,38 @@ function deepEqualOk(actual, expected) {
   }
 }
 
+function isNonEmptyString(value) {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function isFiniteNonNeg(value) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+function isValidIssueRef(value) {
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim();
+  return /^(?:https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/issues\/\d+|#\d+)$/.test(trimmed);
+}
+
+function canonicalizeValue(value) {
+  if (Array.isArray(value)) {
+    return value.map(canonicalizeValue);
+  }
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const key of Object.keys(value).sort()) {
+      out[key] = canonicalizeValue(value[key]);
+    }
+    return out;
+  }
+  return value;
+}
+
+function canonicalJsonString(value) {
+  return JSON.stringify(canonicalizeValue(value));
+}
+
 const VALID_RUN_KINDS = new Set([
   "start",
   "pause",
@@ -137,10 +171,13 @@ const VALID_RUN_KINDS = new Set([
   "end",
 ]);
 const VALID_TRUST_LEVELS = new Set(["audited", "verified", "self_reported", "offline"]);
-const CONTENT_ID_RE = /^content\/raw-blake3-256\.[0-9a-f]{64}$/;
-const IRIS_LABEL_RE = /^-?\d+\.\s*-?\d+\.$/;
+const VALID_TUBE_BANNERS = new Set(["INITIALIZED", "REGISTERED", "WELCOME"]);
+const CONTENT_ID_RE = /^content\/raw-blake3-256\.([0-9a-f]{64})$/;
+const HEX64_LOWER_RE = /^[0-9a-f]{64}$/;
+const IRIS_LABEL_RE = /^\d+\.\s+\d+\.$/;
 const CONTROL_OR_BIDI_RE = /[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/;
-const XSS_PAYLOAD_RE = /<\s*script\b|onerror\s*=|javascript:/i;
+const XSS_PAYLOAD_RE =
+  /<\s*(?:script|iframe|object|embed|svg|img|style|link|meta|base)\b|on[a-z]+\s*=|(?:javascript|vbscript|data\s*:\s*text\/html)\s*:/i;
 
 export const ORACLE_VALIDATORS = Object.freeze({
   "ORA-GIT-CI"(obs = {}, msg = "Git/CI/Docs/Security hygiene check failed") {
@@ -167,12 +204,17 @@ export const ORACLE_VALIDATORS = Object.freeze({
     }
     if (obs.docProofs !== undefined) {
       checked++;
-      failOracle("ORA-GIT-CI", Array.isArray(obs.docProofs), `${msg}: docProofs must be an array`);
+      failOracle(
+        "ORA-GIT-CI",
+        Array.isArray(obs.docProofs) && obs.docProofs.length > 0,
+        `${msg}: docProofs must be a non-empty array`,
+      );
       for (const item of obs.docProofs) {
+        failOracle("ORA-GIT-CI", Boolean(item && typeof item === "object"), `${msg}: docProofs entry must be an object`, item);
         if (item.checked) {
           failOracle(
             "ORA-GIT-CI",
-            Boolean(item.proof && String(item.proof).trim().length > 0),
+            isNonEmptyString(item.proof),
             `${msg}: checked doc entry '${item.id || item.text}' lacks executable proof`,
             item,
           );
@@ -195,6 +237,12 @@ export const ORACLE_VALIDATORS = Object.freeze({
     }
     if (obs.tokenAuthStatus !== undefined) {
       checked++;
+      failOracle(
+        "ORA-PORT-CAP",
+        typeof obs.tokenValid === "boolean",
+        `${msg}: tokenAuthStatus requires explicit boolean tokenValid`,
+        obs,
+      );
       const expected = obs.tokenValid ? [200, 201, 204] : [401, 403];
       failOracle(
         "ORA-PORT-CAP",
@@ -234,7 +282,7 @@ export const ORACLE_VALIDATORS = Object.freeze({
       checked++;
       failOracle(
         "ORA-PORT-CAP",
-        typeof obs.errorCode === "string" && obs.errorCode.length > 0,
+        isNonEmptyString(obs.errorCode),
         `${msg}: missing typed refusal code`,
       );
     }
@@ -242,8 +290,11 @@ export const ORACLE_VALIDATORS = Object.freeze({
       checked++;
       failOracle(
         "ORA-PORT-CAP",
-        Array.isArray(obs.ports) && new Set(obs.ports).size === obs.ports.length && obs.ports.length > 0,
-        `${msg}: ports must be non-empty distinct capabilities`,
+        Array.isArray(obs.ports) &&
+          obs.ports.length > 0 &&
+          obs.ports.every(isNonEmptyString) &&
+          new Set(obs.ports).size === obs.ports.length,
+        `${msg}: ports must be non-empty distinct strings`,
       );
     }
     failOracle("ORA-PORT-CAP", checked > 0, `${msg}: empty observation`);
@@ -252,27 +303,49 @@ export const ORACLE_VALIDATORS = Object.freeze({
   "ORA-BAO-STREAM"(obs = {}, msg = "Large-blob BLAKE3/Bao streaming contract failed") {
     failOracle("ORA-BAO-STREAM", obs && typeof obs === "object", `${msg}: observation object required`);
     let checked = 0;
+    let contentDigest = null;
     if (obs.contentId !== undefined) {
+      checked++;
+      const m = CONTENT_ID_RE.exec(String(obs.contentId));
+      failOracle("ORA-BAO-STREAM", Boolean(m), `${msg}: invalid contentId '${obs.contentId}'`);
+      contentDigest = m[1];
+    }
+    if (obs.expectedDigest !== undefined || obs.actualDigest !== undefined) {
       checked++;
       failOracle(
         "ORA-BAO-STREAM",
-        CONTENT_ID_RE.test(String(obs.contentId)),
-        `${msg}: invalid contentId '${obs.contentId}'`,
+        HEX64_LOWER_RE.test(String(obs.expectedDigest || "")) &&
+          HEX64_LOWER_RE.test(String(obs.actualDigest || "")),
+        `${msg}: expectedDigest and actualDigest must both be 64-char lowercase hex`,
+        obs,
       );
-    }
-    if (obs.expectedDigest !== undefined && obs.actualDigest !== undefined) {
-      checked++;
       failOracle(
         "ORA-BAO-STREAM",
         obs.expectedDigest === obs.actualDigest,
         `${msg}: digest mismatch (${obs.actualDigest} !== ${obs.expectedDigest})`,
       );
     }
+    if (contentDigest !== null) {
+      if (obs.expectedDigest !== undefined) {
+        failOracle(
+          "ORA-BAO-STREAM",
+          contentDigest === obs.expectedDigest,
+          `${msg}: contentId digest ${contentDigest} != expectedDigest ${obs.expectedDigest}`,
+        );
+      }
+      if (obs.actualDigest !== undefined) {
+        failOracle(
+          "ORA-BAO-STREAM",
+          contentDigest === obs.actualDigest,
+          `${msg}: contentId digest ${contentDigest} != actualDigest ${obs.actualDigest}`,
+        );
+      }
+    }
     if (obs.tampered === true) {
       checked++;
       failOracle(
         "ORA-BAO-STREAM",
-        obs.rejected === true || obs.accepted === false || obs.baoVerified === false,
+        obs.accepted !== true && (obs.rejected === true || obs.accepted === false),
         `${msg}: 1-bit tamper was NOT rejected`,
         obs,
       );
@@ -284,6 +357,11 @@ export const ORACLE_VALIDATORS = Object.freeze({
       checked++;
       if (obs.outOfRange) {
         failOracle("ORA-BAO-STREAM", obs.status === 416, `${msg}: out-of-range expected 416, got ${obs.status}`);
+        failOracle(
+          "ORA-BAO-STREAM",
+          String(obs.acceptRanges || "").toLowerCase() === "bytes",
+          `${msg}: 416 missing Accept-Ranges: bytes (got '${obs.acceptRanges}')`,
+        );
       } else {
         failOracle("ORA-BAO-STREAM", obs.status === 206, `${msg}: Range GET expected 206, got ${obs.status}`);
         failOracle(
@@ -291,16 +369,27 @@ export const ORACLE_VALIDATORS = Object.freeze({
           String(obs.acceptRanges || "").toLowerCase() === "bytes",
           `${msg}: missing Accept-Ranges: bytes (got '${obs.acceptRanges}')`,
         );
+        const crMatch = /^bytes (\d+)-(\d+)\/(\d+|\*)$/.exec(String(obs.contentRange || ""));
         failOracle(
           "ORA-BAO-STREAM",
-          /^bytes \d+-\d+\/(\d+|\*)$/.test(String(obs.contentRange || "")),
+          Boolean(crMatch),
           `${msg}: invalid Content-Range '${obs.contentRange}'`,
         );
-        if (obs.expectedSliceDigest !== undefined && obs.actualSliceDigest !== undefined) {
+        const start = Number(crMatch[1]);
+        const end = Number(crMatch[2]);
+        const totalToken = crMatch[3];
+        failOracle(
+          "ORA-BAO-STREAM",
+          start <= end && (totalToken === "*" || (Number(totalToken) > 0 && end < Number(totalToken))),
+          `${msg}: logically invalid Content-Range '${obs.contentRange}'`,
+        );
+        if (obs.expectedSliceDigest !== undefined || obs.actualSliceDigest !== undefined) {
           failOracle(
             "ORA-BAO-STREAM",
-            obs.expectedSliceDigest === obs.actualSliceDigest,
-            `${msg}: 206 slice BLAKE3 mismatch`,
+            obs.expectedSliceDigest !== undefined &&
+              obs.actualSliceDigest !== undefined &&
+              obs.expectedSliceDigest === obs.actualSliceDigest,
+            `${msg}: 206 slice BLAKE3 mismatch or missing digest pair`,
           );
         }
       }
@@ -310,8 +399,8 @@ export const ORACLE_VALIDATORS = Object.freeze({
       const cap = obs.maxRssBytes ?? 64 * 1024 * 1024;
       failOracle(
         "ORA-BAO-STREAM",
-        obs.peakRssBytes <= cap,
-        `${msg}: peak RSS ${obs.peakRssBytes} exceeded ceiling ${cap}`,
+        isFiniteNonNeg(obs.peakRssBytes) && isFiniteNonNeg(cap) && obs.peakRssBytes <= cap,
+        `${msg}: peak RSS ${obs.peakRssBytes} invalid or exceeded ceiling ${cap}`,
       );
     }
     failOracle("ORA-BAO-STREAM", checked > 0, `${msg}: empty observation`);
@@ -323,7 +412,7 @@ export const ORACLE_VALIDATORS = Object.freeze({
     if (obs.actualRows !== undefined && obs.refEvalRows !== undefined) {
       checked++;
       if (obs.ordered === false) {
-        const norm = (rows) => rows.map((r) => JSON.stringify(r)).sort();
+        const norm = (rows) => rows.map((r) => canonicalJsonString(r)).sort();
         failOracle(
           "ORA-GRAPH-QUERY",
           deepEqualOk(norm(obs.actualRows), norm(obs.refEvalRows)),
@@ -355,20 +444,19 @@ export const ORACLE_VALIDATORS = Object.freeze({
         `${msg}: stale KeysetCursor succeeded after epoch/revocation change`,
         obs,
       );
-      if (obs.cursorError !== undefined) {
-        const validErrs = ["CursorMismatch", "Expired", "StaleMask", "SnapshotChanged", "UnauthorizedGraph"];
-        failOracle(
-          "ORA-GRAPH-QUERY",
-          validErrs.includes(obs.cursorError),
-          `${msg}: unexpected cursor error '${obs.cursorError}'`,
-        );
-      }
+      const validErrs = ["CursorMismatch", "Expired", "StaleMask", "SnapshotChanged", "UnauthorizedGraph"];
+      failOracle(
+        "ORA-GRAPH-QUERY",
+        validErrs.includes(obs.cursorError),
+        `${msg}: missing or unexpected cursor error '${obs.cursorError}'`,
+        obs,
+      );
     }
     if (obs.disclosureProfile === "LowDisclosure" && obs.unauthorized === true) {
       checked++;
       failOracle(
         "ORA-GRAPH-QUERY",
-        Array.isArray(obs.rows) && obs.rows.length === 0 && (obs.scannedRows ?? 0) === 0 && !obs.leakedError,
+        Array.isArray(obs.rows) && obs.rows.length === 0 && obs.scannedRows === 0 && !obs.leakedError,
         `${msg}: LowDisclosure leaked unauthorized graph existence or scan work`,
         obs,
       );
@@ -387,42 +475,77 @@ export const ORACLE_VALIDATORS = Object.freeze({
   "ORA-SCALE-LAT"(obs = {}, msg = "Scale/latency SLA or bottleneck logging rule failed") {
     failOracle("ORA-SCALE-LAT", obs && typeof obs === "object", `${msg}: observation object required`);
     let checked = 0;
+    const hasValidIssuePlan = () => isValidIssueRef(obs.openLatencyIssue) && isNonEmptyString(obs.remediationPlan);
     if (obs.wanRttMs !== undefined) {
       checked++;
       failOracle(
         "ORA-SCALE-LAT",
-        typeof obs.localComputeUs === "number" && Number.isFinite(obs.localComputeUs),
-        `${msg}: wanRttMs reported without separating localComputeUs`,
+        isFiniteNonNeg(obs.wanRttMs) && isFiniteNonNeg(obs.localComputeUs),
+        `${msg}: wanRttMs requires finite non-negative wanRttMs and localComputeUs`,
       );
     }
-    const maxObservedMs =
-      obs.maxObservedMs ??
-      (typeof obs.p99Us === "number" ? obs.p99Us / 1000 : typeof obs.localComputeUs === "number" ? obs.localComputeUs / 1000 : undefined);
-    if (typeof obs.p99Us === "number") {
+    if (obs.localComputeUs !== undefined) {
       checked++;
-      const p99LimitUs = obs.maxAllowedP99Us ?? 10_000;
-      if (obs.p99Us >= 100_000) {
+      const localLimitUs = obs.maxAllowedLocalUs ?? 10_000;
+      failOracle(
+        "ORA-SCALE-LAT",
+        isFiniteNonNeg(obs.localComputeUs),
+        `${msg}: localComputeUs must be finite and non-negative`,
+      );
+      failOracle(
+        "ORA-SCALE-LAT",
+        obs.localComputeUs <= localLimitUs,
+        `${msg}: localComputeUs ${obs.localComputeUs}us > ceiling ${localLimitUs}us`,
+        obs,
+      );
+      if (obs.localComputeUs >= 100_000) {
         failOracle(
           "ORA-SCALE-LAT",
-          Boolean(obs.openLatencyIssue && obs.remediationPlan),
-          `${msg}: path latency ${obs.p99Us / 1000}ms >= 100ms without openLatencyIssue & remediationPlan`,
-          obs,
-        );
-      } else {
-        failOracle(
-          "ORA-SCALE-LAT",
-          obs.p99Us < p99LimitUs,
-          `${msg}: local p99 ${obs.p99Us}us >= ceiling ${p99LimitUs}us`,
+          hasValidIssuePlan(),
+          `${msg}: localComputeUs ${obs.localComputeUs}us >= 100ms requires valid GitHub issue ref & remediationPlan`,
           obs,
         );
       }
     }
+    if (obs.p50Us !== undefined) {
+      checked++;
+      failOracle("ORA-SCALE-LAT", isFiniteNonNeg(obs.p50Us), `${msg}: p50Us must be finite and non-negative`);
+    }
+    if (obs.p99Us !== undefined) {
+      checked++;
+      failOracle("ORA-SCALE-LAT", isFiniteNonNeg(obs.p99Us), `${msg}: p99Us must be finite and non-negative`);
+      if (obs.p50Us !== undefined) {
+        failOracle(
+          "ORA-SCALE-LAT",
+          obs.p50Us <= obs.p99Us,
+          `${msg}: inconsistent latency percentiles p50=${obs.p50Us} > p99=${obs.p99Us}`,
+        );
+      }
+      const p99LimitUs = obs.maxAllowedP99Us ?? 10_000;
+      failOracle(
+        "ORA-SCALE-LAT",
+        obs.p99Us <= p99LimitUs,
+        `${msg}: local p99 ${obs.p99Us}us > ceiling ${p99LimitUs}us`,
+        obs,
+      );
+      if (obs.p99Us >= 100_000) {
+        failOracle(
+          "ORA-SCALE-LAT",
+          hasValidIssuePlan(),
+          `${msg}: path latency ${obs.p99Us / 1000}ms >= 100ms requires valid GitHub issue ref & remediationPlan`,
+          obs,
+        );
+      }
+    }
+    const maxObservedMs =
+      obs.maxObservedMs ??
+      (typeof obs.p99Us === "number" ? obs.p99Us / 1000 : typeof obs.localComputeUs === "number" ? obs.localComputeUs / 1000 : undefined);
     if (typeof maxObservedMs === "number" && maxObservedMs >= 100) {
       checked++;
       failOracle(
         "ORA-SCALE-LAT",
-        Boolean(obs.openLatencyIssue && obs.remediationPlan),
-        `${msg}: latency ${maxObservedMs}ms >= 100ms requires documented GitHub issue & <10ms/<1ms plan`,
+        hasValidIssuePlan(),
+        `${msg}: latency ${maxObservedMs}ms >= 100ms requires valid GitHub issue ref & <10ms/<1ms plan`,
         obs,
       );
     }
@@ -434,16 +557,19 @@ export const ORACLE_VALIDATORS = Object.freeze({
       checked++;
       failOracle(
         "ORA-SCALE-LAT",
-        obs.attainedCount >= obs.requestedCount || obs.wallDocumented === true,
+        isFiniteNonNeg(obs.requestedCount) &&
+          isFiniteNonNeg(obs.attainedCount) &&
+          (obs.attainedCount >= obs.requestedCount || obs.wallDocumented === true),
         `${msg}: attained ${obs.attainedCount} < requested ${obs.requestedCount} without wall documentation`,
       );
     }
     if (obs.viewportEntityCount !== undefined) {
       checked++;
+      const maxEntities = obs.maxViewportEntities ?? 500;
       failOracle(
         "ORA-SCALE-LAT",
-        obs.viewportEntityCount <= (obs.maxViewportEntities ?? 500),
-        `${msg}: O(1) viewport entity count exceeded (${obs.viewportEntityCount})`,
+        isFiniteNonNeg(obs.viewportEntityCount) && obs.viewportEntityCount <= maxEntities,
+        `${msg}: O(1) viewport entity count invalid or exceeded (${obs.viewportEntityCount})`,
       );
     }
     failOracle("ORA-SCALE-LAT", checked > 0, `${msg}: empty observation`);
@@ -453,6 +579,9 @@ export const ORACLE_VALIDATORS = Object.freeze({
     failOracle("ORA-MULTI-HOST", obs && typeof obs === "object", `${msg}: observation object required`);
     let checked = 0;
     const streams = [obs.cliOutput, obs.webOutput, obs.wasmOutput, obs.tuiOutput].filter((v) => v !== undefined);
+    if (streams.length === 1) {
+      failOracle("ORA-MULTI-HOST", false, `${msg}: multi-host output parity requires at least 2 host outputs`);
+    }
     if (streams.length >= 2) {
       checked++;
       for (let i = 1; i < streams.length; i++) {
@@ -464,7 +593,7 @@ export const ORACLE_VALIDATORS = Object.freeze({
         );
       }
     }
-    const exits = [obs.cliExitCode, obs.webExitCode, obs.wasmExitCode].filter((v) => v !== undefined);
+    const exits = [obs.cliExitCode, obs.webExitCode, obs.wasmExitCode, obs.tuiExitCode].filter((v) => v !== undefined);
     if (exits.length >= 2) {
       checked++;
       for (let i = 1; i < exits.length; i++) {
@@ -489,9 +618,16 @@ export const ORACLE_VALIDATORS = Object.freeze({
     if (Array.isArray(obs.seqs)) {
       checked++;
       failOracle("ORA-WS-BINARY", obs.seqs.length > 0, `${msg}: seqs cannot be empty`);
-      for (let i = 1; i < obs.seqs.length; i++) {
-        const ok = obs.strictIncrement ? obs.seqs[i] === obs.seqs[i - 1] + 1 : obs.seqs[i] > obs.seqs[i - 1];
-        failOracle("ORA-WS-BINARY", ok, `${msg}: non-monotonic WS seq ${obs.seqs[i - 1]} -> ${obs.seqs[i]}`);
+      for (let i = 0; i < obs.seqs.length; i++) {
+        failOracle(
+          "ORA-WS-BINARY",
+          Number.isInteger(obs.seqs[i]) && obs.seqs[i] >= 0,
+          `${msg}: WS seq[${i}] must be a non-negative integer (got ${String(obs.seqs[i])})`,
+        );
+        if (i > 0) {
+          const ok = obs.strictIncrement ? obs.seqs[i] === obs.seqs[i - 1] + 1 : obs.seqs[i] > obs.seqs[i - 1];
+          failOracle("ORA-WS-BINARY", ok, `${msg}: non-monotonic WS seq ${obs.seqs[i - 1]} -> ${obs.seqs[i]}`);
+        }
       }
     }
     if (obs.slowConsumer === true) {
@@ -501,16 +637,19 @@ export const ORACLE_VALIDATORS = Object.freeze({
         [1008, 1009, 4000, 4001, 4002, 4009].includes(obs.closedCode),
         `${msg}: slow consumer not closed with cap code (got ${obs.closedCode})`,
       );
-      if (obs.siblingAlive !== undefined) {
-        failOracle("ORA-WS-BINARY", obs.siblingAlive === true, `${msg}: slow consumer stalled/killed healthy sibling`);
-      }
+      failOracle(
+        "ORA-WS-BINARY",
+        obs.siblingAlive === true,
+        `${msg}: slow consumer must explicitly confirm siblingAlive=true`,
+      );
     }
     if (obs.oversized === true || obs.malformedFrame === true) {
       checked++;
+      const badCloseCodes = [1002, 1003, 1007, 1008, 1009, 4000, 4001, 4002, 4009];
       failOracle(
         "ORA-WS-BINARY",
-        obs.rejected === true || typeof obs.closedCode === "number",
-        `${msg}: invalid/oversized WS frame was not rejected`,
+        obs.rejected === true || badCloseCodes.includes(obs.closedCode),
+        `${msg}: invalid/oversized WS frame was not rejected with error code (got closedCode=${obs.closedCode})`,
       );
     }
     if (obs.resnapshotHash !== undefined && obs.expectedHash !== undefined) {
@@ -526,8 +665,13 @@ export const ORACLE_VALIDATORS = Object.freeze({
     if (obs.header !== undefined) {
       checked++;
       const h = obs.header;
-      failOracle("ORA-RUN-REPLAY", Boolean(h && h.runId && h.appId), `${msg}: run header missing runId/appId`, h);
-      failOracle("ORA-RUN-REPLAY", h.seed !== undefined && h.settings !== undefined, `${msg}: run header missing seed/settings`, h);
+      failOracle("ORA-RUN-REPLAY", Boolean(h && isNonEmptyString(h.runId) && isNonEmptyString(h.appId)), `${msg}: run header missing runId/appId`, h);
+      failOracle(
+        "ORA-RUN-REPLAY",
+        (Number.isInteger(h.seed) || isNonEmptyString(h.seed)) && h.settings !== null && typeof h.settings === "object" && !Array.isArray(h.settings),
+        `${msg}: run header requires non-null seed and settings object`,
+        h,
+      );
       if (h.buildSha256 !== undefined) {
         failOracle("ORA-RUN-REPLAY", /^[0-9a-f]{64}$/i.test(String(h.buildSha256)), `${msg}: invalid buildSha256 '${h.buildSha256}'`);
       }
@@ -539,32 +683,40 @@ export const ORACLE_VALIDATORS = Object.freeze({
       checked++;
       failOracle("ORA-RUN-REPLAY", obs.frames.length > 0, `${msg}: frames cannot be empty`);
       let prevSeq = 0;
+      let paused = false;
       for (const f of obs.frames) {
+        failOracle("ORA-RUN-REPLAY", f && typeof f === "object", `${msg}: frame must be an object`, f);
         failOracle("ORA-RUN-REPLAY", Number.isInteger(f.seq) && f.seq > prevSeq, `${msg}: non-monotonic seq ${f.seq} <= ${prevSeq}`, f);
         prevSeq = f.seq;
         failOracle("ORA-RUN-REPLAY", VALID_RUN_KINDS.has(f.kind), `${msg}: invalid frame kind '${f.kind}'`, f);
-        if (f.kind === "tick") {
+        if (f.kind === "pause") {
+          paused = true;
+        } else if (f.kind === "resume" || f.kind === "start" || f.kind === "restart") {
+          paused = false;
+        } else if (f.kind === "tick") {
           failOracle(
             "ORA-RUN-REPLAY",
             f.mode === "play" || f.mode === "next_tick",
             `${msg}: tick frame must specify mode 'play' or 'next_tick' (got '${f.mode}')`,
             f,
           );
+          if (paused && f.mode === "play") {
+            failOracle("ORA-RUN-REPLAY", false, `${msg}: play tick emitted while Paused at seq ${f.seq}`, f);
+          }
         }
         if (f.dtMs !== undefined) {
-          failOracle("ORA-RUN-REPLAY", typeof f.dtMs === "number" && Number.isFinite(f.dtMs) && f.dtMs >= 0, `${msg}: invalid dtMs ${f.dtMs}`);
+          failOracle("ORA-RUN-REPLAY", isFiniteNonNeg(f.dtMs), `${msg}: invalid dtMs ${f.dtMs}`);
         }
       }
     }
     if (obs.corruptedStep !== undefined) {
       checked++;
-      const matchedMsg =
-        obs.haltedMessage === undefined ||
-        new RegExp(`State diverged at (?:update|step) ${obs.corruptedStep}\\b`, "i").test(String(obs.haltedMessage));
+      const stepRe = new RegExp(`State diverged at (?:update|step) ${obs.corruptedStep}(?![0-9.])`, "i");
+      const matchedMsg = isNonEmptyString(obs.haltedMessage) && stepRe.test(obs.haltedMessage);
       failOracle(
         "ORA-RUN-REPLAY",
         obs.haltedAtStep === obs.corruptedStep && matchedMsg,
-        `${msg}: expected halt at step ${obs.corruptedStep}, got step=${obs.haltedAtStep} msg='${obs.haltedMessage}'`,
+        `${msg}: expected halt at step ${obs.corruptedStep} with divergence message, got step=${obs.haltedAtStep} msg='${obs.haltedMessage}'`,
       );
     } else if (obs.liveStateHash !== undefined && obs.replayStateHash !== undefined) {
       checked++;
@@ -585,10 +737,15 @@ export const ORACLE_VALIDATORS = Object.freeze({
     failOracle("ORA-RANK-TRUST", obs && typeof obs === "object", `${msg}: observation object required`);
     let checked = 0;
 
-    // HARD VETO: Backroom Pool Table has NO score and NO leaderboard
-    if (obs.appId === "super-backroom-pool") {
-      checked++;
+    // HARD VETO: Backroom Pool Table has NO score and NO leaderboard (normalized against case/whitespace/query)
+    const normAppId =
+      typeof obs.appId === "string"
+        ? obs.appId.trim().toLowerCase().split("?")[0].split("#")[0]
+        : "";
+    if (normAppId === "super-backroom-pool" || normAppId === "pool") {
+      let poolChecked = 0;
       if (obs.writeResponse !== undefined) {
+        poolChecked++;
         failOracle(
           "ORA-RANK-TRUST",
           obs.writeResponse?.disabled === true && obs.writeResponse?.reason === "pool_has_no_score",
@@ -597,6 +754,7 @@ export const ORACLE_VALIDATORS = Object.freeze({
         );
       }
       if (obs.rows !== undefined) {
+        poolChecked++;
         failOracle(
           "ORA-RANK-TRUST",
           Array.isArray(obs.rows) && obs.rows.length === 0,
@@ -605,38 +763,54 @@ export const ORACLE_VALIDATORS = Object.freeze({
         );
       }
       if (obs.scoreboardDomCount !== undefined) {
+        poolChecked++;
         failOracle(
           "ORA-RANK-TRUST",
           obs.scoreboardDomCount === 0,
           `${msg}: HARD VETO — super-backroom-pool rendered ${obs.scoreboardDomCount} scoreboard DOM nodes`,
         );
       }
-      failOracle("ORA-RANK-TRUST", checked > 0, `${msg}: pool check requires writeResponse, rows, or scoreboardDomCount`);
+      if (obs.tampered === true || obs.overRateLimit === true) {
+        poolChecked++;
+        failOracle(
+          "ORA-RANK-TRUST",
+          obs.rejected === true || [400, 403, 409, 429].includes(obs.status),
+          `${msg}: tampered or rate-abused leaderboard write was accepted on pool app`,
+          obs,
+        );
+      }
+      failOracle("ORA-RANK-TRUST", poolChecked > 0, `${msg}: pool check requires writeResponse, rows, scoreboardDomCount, or tampered`);
       return;
     }
 
     if (Array.isArray(obs.rows)) {
       checked++;
-      let prevScore = obs.ascending ? -Infinity : Infinity;
+      let prevScore = null;
       let prevRank = 0;
       for (const r of obs.rows) {
+        failOracle("ORA-RANK-TRUST", r && typeof r === "object", `${msg}: row must be an object`, r);
         failOracle("ORA-RANK-TRUST", VALID_TRUST_LEVELS.has(r.trust), `${msg}: invalid trust '${r.trust}'`, r);
         failOracle("ORA-RANK-TRUST", typeof r.nextTickAssisted === "boolean", `${msg}: nextTickAssisted must be boolean`, r);
+        failOracle("ORA-RANK-TRUST", typeof r.score === "number" && Number.isFinite(r.score), `${msg}: score must be a finite number`, r);
         if (obs.includeOffline === false) {
           failOracle("ORA-RANK-TRUST", r.trust !== "offline", `${msg}: offline row leaked when includeOffline=false`, r);
         }
-        if (obs.queryCohort && r.cohort !== undefined) {
+        if (obs.queryCohort) {
           failOracle("ORA-RANK-TRUST", r.cohort === obs.queryCohort, `${msg}: cohort mismatch '${r.cohort}' != '${obs.queryCohort}'`, r);
         }
-        const scoreOk = obs.ascending ? r.score >= prevScore : r.score <= prevScore;
-        failOracle("ORA-RANK-TRUST", scoreOk, `${msg}: unsorted score ${r.score} after ${prevScore}`, r);
-        prevScore = r.score;
+        if (prevScore !== null) {
+          const scoreOk = obs.ascending ? r.score >= prevScore : r.score <= prevScore;
+          failOracle("ORA-RANK-TRUST", scoreOk, `${msg}: unsorted score ${r.score} after ${prevScore}`, r);
+        }
         if (r.rank !== undefined) {
-          failOracle("ORA-RANK-TRUST", Number.isInteger(r.rank) && r.rank >= prevRank && r.rank >= 1, `${msg}: invalid rank ${r.rank}`, r);
+          const strictBreak = prevScore !== null && r.score !== prevScore;
+          const rankOk = Number.isInteger(r.rank) && r.rank >= 1 && (strictBreak ? r.rank > prevRank : r.rank >= prevRank);
+          failOracle("ORA-RANK-TRUST", rankOk, `${msg}: invalid rank ${r.rank} after rank=${prevRank} (prevScore=${prevScore}, score=${r.score})`, r);
           prevRank = r.rank;
         }
-        if (r.trust === "offline" && obs.requireAsteriskForOffline && r.badge !== undefined) {
-          failOracle("ORA-RANK-TRUST", String(r.badge).includes("*"), `${msg}: offline score badge missing '*'`, r);
+        prevScore = r.score;
+        if (r.trust === "offline" && obs.requireAsteriskForOffline !== false) {
+          failOracle("ORA-RANK-TRUST", String(r.badge ?? "").includes("*"), `${msg}: offline score badge missing '*'`, r);
         }
       }
     }
@@ -655,10 +829,20 @@ export const ORACLE_VALIDATORS = Object.freeze({
   "ORA-WORLD-AUTH"(obs = {}, msg = "Authoritative world persistence or convergence violated") {
     failOracle("ORA-WORLD-AUTH", obs && typeof obs === "object", `${msg}: observation object required`);
     let checked = 0;
-    if (obs.roomOccupants !== undefined && obs.roomOccupants > 0) {
-      checked++;
-      failOracle("ORA-WORLD-AUTH", obs.gateClosed !== true, `${msg}: room gate closed while occupants=${obs.roomOccupants} > 0`);
-      failOracle("ORA-WORLD-AUTH", obs.rotationApplied !== true, `${msg}: arcade rotated while occupants=${obs.roomOccupants} > 0`);
+    if (obs.roomOccupants !== undefined) {
+      if (obs.roomOccupants > 0) {
+        checked++;
+        failOracle("ORA-WORLD-AUTH", obs.gateClosed === false, `${msg}: room gate must be explicitly false while occupants=${obs.roomOccupants} > 0`);
+        failOracle("ORA-WORLD-AUTH", obs.rotationApplied === false, `${msg}: arcade rotationApplied must be explicitly false while occupants=${obs.roomOccupants} > 0`);
+      } else if (obs.roomOccupants === 0 && (obs.gateClosed !== undefined || obs.rotationApplied !== undefined)) {
+        checked++;
+        if (obs.gateClosed !== undefined) {
+          failOracle("ORA-WORLD-AUTH", typeof obs.gateClosed === "boolean", `${msg}: gateClosed must be boolean`);
+        }
+        if (obs.rotationApplied !== undefined) {
+          failOracle("ORA-WORLD-AUTH", typeof obs.rotationApplied === "boolean", `${msg}: rotationApplied must be boolean`);
+        }
+      }
     }
     if (Array.isArray(obs.clientStates) && obs.clientStates.length >= 2) {
       checked++;
@@ -687,7 +871,7 @@ export const ORACLE_VALIDATORS = Object.freeze({
       checked++;
       failOracle(
         "ORA-WORLD-AUTH",
-        obs.rejected === true || Boolean(obs.conflictError),
+        obs.rejected === true || isNonEmptyString(obs.conflictError),
         `${msg}: stale-revision edit silently overwrote authoritative state`,
       );
     }
@@ -728,9 +912,10 @@ export const ORACLE_VALIDATORS = Object.freeze({
     }
     if (Array.isArray(obs.privateDrafts) && obs.exportedLogs !== undefined) {
       checked++;
+      failOracle("ORA-ACCESS-ACL", obs.privateDrafts.length > 0, `${msg}: privateDrafts cannot be empty`);
       const text = typeof obs.exportedLogs === "string" ? obs.exportedLogs : JSON.stringify(obs.exportedLogs);
       for (const secret of obs.privateDrafts) {
-        failOracle("ORA-ACCESS-ACL", !text.includes(secret), `${msg}: private draft/token leaked into world logs`);
+        failOracle("ORA-ACCESS-ACL", isNonEmptyString(secret) && !text.includes(secret), `${msg}: private draft/token leaked into world logs`);
       }
     }
     failOracle("ORA-ACCESS-ACL", checked > 0, `${msg}: empty observation`);
@@ -741,7 +926,11 @@ export const ORACLE_VALIDATORS = Object.freeze({
     let checked = 0;
     if (obs.p2A !== undefined && obs.p2B !== undefined) {
       checked++;
-      failOracle("ORA-AVATAR-CHAT", obs.p2A === obs.p2B, `${msg}: non-deterministic p2: trait derivation`);
+      failOracle(
+        "ORA-AVATAR-CHAT",
+        isNonEmptyString(obs.p2A) && isNonEmptyString(obs.p2B) && obs.p2A === obs.p2B,
+        `${msg}: non-deterministic or empty p2: trait derivation`,
+      );
     }
     if (obs.sanitizedText !== undefined) {
       checked++;
@@ -763,7 +952,12 @@ export const ORACLE_VALIDATORS = Object.freeze({
     if (obs.scaleClasses) {
       checked++;
       const { small, standard, large } = obs.scaleClasses;
-      failOracle("ORA-AVATAR-CHAT", small < standard && standard < large, `${msg}: scale class ordering invalid`, obs.scaleClasses);
+      failOracle(
+        "ORA-AVATAR-CHAT",
+        isFiniteNonNeg(small) && small > 0 && isFiniteNonNeg(standard) && isFiniteNonNeg(large) && small < standard && standard < large,
+        `${msg}: scale class values/ordering invalid`,
+        obs.scaleClasses,
+      );
     }
     failOracle("ORA-AVATAR-CHAT", checked > 0, `${msg}: empty observation`);
   },
@@ -783,7 +977,7 @@ export const ORACLE_VALIDATORS = Object.freeze({
       checked++;
       failOracle(
         "ORA-FLOORPLAN-TOPO",
-        !/\b(backroom|warehouse|0,\s*0|pneumatic tube|pool table)\b/i.test(String(obs.arrivalText)),
+        !/\b(back\s*room|warehouse|0,\s*0|pneumatic\s+tube|tube\s+system|pool\s+table)\b/i.test(String(obs.arrivalText)),
         `${msg}: Reception arrival text leaked secret Backroom/Warehouse spoilers`,
       );
     }
@@ -794,17 +988,31 @@ export const ORACLE_VALIDATORS = Object.freeze({
       failOracle("ORA-FLOORPLAN-TOPO", b.pool.y < b.chess.y, `${msg}: Pool must be North of Chess table`, b);
       failOracle("ORA-FLOORPLAN-TOPO", b.chessChairs === 2, `${msg}: Chess must have 2 chairs, got ${b.chessChairs}`, b);
       failOracle("ORA-FLOORPLAN-TOPO", b.arcadeDoor.x < b.fridge.x && b.fridge.x < b.sink.x, `${msg}: Fridge must sit West of SE Sink`, b);
+      failOracle(
+        "ORA-FLOORPLAN-TOPO",
+        Number.isFinite(b.fridge.y) && Number.isFinite(b.sink.y) && b.fridge.y > b.chess.y && b.sink.y > b.chess.y,
+        `${msg}: Fridge and SE Sink must sit South of Chess table`,
+        b,
+      );
       failOracle("ORA-FLOORPLAN-TOPO", b.crtDesk.x > b.pool.x && b.crtDesk.y < b.pool.y, `${msg}: CRT desk must be NE of Pool`, b);
       failOracle("ORA-FLOORPLAN-TOPO", b.swCornerEmpty === true, `${msg}: SW Backroom corner must remain blank/empty`, b);
     }
     if (obs.ovalPad) {
       checked++;
-      failOracle("ORA-FLOORPLAN-TOPO", obs.ovalPad.width > obs.ovalPad.height, `${msg}: (0,0) oval must have width > height`, obs.ovalPad);
+      failOracle(
+        "ORA-FLOORPLAN-TOPO",
+        obs.ovalPad.width > 0 && obs.ovalPad.height > 0 && obs.ovalPad.width > obs.ovalPad.height,
+        `${msg}: (0,0) oval must have positive width > height`,
+        obs.ovalPad,
+      );
       if (obs.mapPillar) {
+        const dx = obs.mapPillar.x - obs.ovalPad.x;
+        const dy = obs.mapPillar.y - obs.ovalPad.y;
+        const maxDist = obs.maxPillarDistance ?? 400;
         failOracle(
           "ORA-FLOORPLAN-TOPO",
-          obs.mapPillar.x > obs.ovalPad.x && obs.mapPillar.y > obs.ovalPad.y,
-          `${msg}: Map pillar must sit South-East of (0,0) oval`,
+          dx > 0 && dy > 0 && Math.hypot(dx, dy) <= maxDist,
+          `${msg}: Map pillar must sit near South-East of (0,0) oval (dx=${dx}, dy=${dy}, max=${maxDist})`,
         );
         if (obs.circumambulate360 !== undefined) {
           failOracle("ORA-FLOORPLAN-TOPO", obs.circumambulate360 === true, `${msg}: Map pillar not 360-degree walkable`);
@@ -815,16 +1023,18 @@ export const ORACLE_VALIDATORS = Object.freeze({
       checked++;
       failOracle("ORA-FLOORPLAN-TOPO", obs.irisLabels.length > 0, `${msg}: irisLabels cannot be empty`);
       for (const lbl of obs.irisLabels) {
-        failOracle("ORA-FLOORPLAN-TOPO", IRIS_LABEL_RE.test(String(lbl)), `${msg}: Iris label '${lbl}' missing trailing X. Y. dots`);
+        failOracle("ORA-FLOORPLAN-TOPO", IRIS_LABEL_RE.test(String(lbl)), `${msg}: Iris label '${lbl}' missing space or trailing X. Y. dots`);
       }
     }
     if (obs.wallClampCheck) {
       checked++;
-      failOracle(
-        "ORA-FLOORPLAN-TOPO",
-        Math.abs(obs.wallClampCheck.camXAfter - obs.wallClampCheck.camXBefore) === 0,
-        `${msg}: camera failed to clamp at exterior wall`,
-      );
+      const wc = obs.wallClampCheck;
+      const xOk = wc.camXAfter === wc.camXBefore;
+      const yOk =
+        wc.camYBefore === undefined && wc.camYAfter === undefined
+          ? true
+          : wc.camYAfter === wc.camYBefore;
+      failOracle("ORA-FLOORPLAN-TOPO", xOk && yOk, `${msg}: camera failed to clamp at exterior wall`, wc);
     }
     if (obs.soccerGateCount !== undefined) {
       checked++;
@@ -854,6 +1064,11 @@ export const ORACLE_VALIDATORS = Object.freeze({
     }
     if (obs.ballZ !== undefined && obs.wallHeight !== undefined && obs.ballCrossed !== undefined) {
       checked++;
+      failOracle(
+        "ORA-PHYSICS-COLL",
+        isFiniteNonNeg(obs.ballZ) && isFiniteNonNeg(obs.wallHeight),
+        `${msg}: ballZ and wallHeight must be finite non-negative numbers`,
+      );
       const shouldCross = !obs.wallRaised || obs.ballZ > obs.wallHeight;
       failOracle(
         "ORA-PHYSICS-COLL",
@@ -863,7 +1078,11 @@ export const ORACLE_VALIDATORS = Object.freeze({
     }
     if (obs.chairMoveFallRate !== undefined) {
       checked++;
-      failOracle("ORA-PHYSICS-COLL", obs.chairMoveFallRate >= 0.5, `${msg}: moving on chair fall rate ${obs.chairMoveFallRate} too low`);
+      failOracle(
+        "ORA-PHYSICS-COLL",
+        isFiniteNonNeg(obs.chairMoveFallRate) && obs.chairMoveFallRate >= 0.5 && obs.chairMoveFallRate <= 1.0,
+        `${msg}: moving on chair fall rate ${obs.chairMoveFallRate} outside [0.5, 1.0]`,
+      );
     }
     if (obs.heldKeysAfterBlur !== undefined) {
       checked++;
@@ -889,22 +1108,30 @@ export const ORACLE_VALIDATORS = Object.freeze({
     }
     if (Array.isArray(obs.poolBalls)) {
       checked++;
-      failOracle("ORA-BACKROOM-PROPS", obs.poolBalls.length === 16, `${msg}: Pool must have 16 ball slots`);
+      failOracle(
+        "ORA-BACKROOM-PROPS",
+        obs.poolBalls.length === 16 && obs.poolBalls.every((b) => b && typeof b === "object"),
+        `${msg}: Pool must have 16 non-null ball objects`,
+      );
     }
     if (obs.flipTablePressed === true) {
       checked++;
       failOracle(
         "ORA-BACKROOM-PROPS",
-        obs.flipped === true && obs.chessFenAfter === obs.chessFenBefore,
-        `${msg}: Flip Table failed or altered persistent chess FEN`,
+        obs.flipped === true &&
+          isNonEmptyString(obs.chessFenBefore) &&
+          obs.chessFenAfter === obs.chessFenBefore,
+        `${msg}: Flip Table failed or altered/omitted persistent chess FEN`,
       );
     }
     if (obs.illegalChessMove === true) {
       checked++;
       failOracle(
         "ORA-BACKROOM-PROPS",
-        obs.illegalChessRejected === true && obs.chessFenAfter === obs.chessFenBefore,
-        `${msg}: illegal chess move was not rejected`,
+        obs.illegalChessRejected === true &&
+          isNonEmptyString(obs.chessFenBefore) &&
+          obs.chessFenAfter === obs.chessFenBefore,
+        `${msg}: illegal chess move was not rejected or FEN omitted`,
       );
     }
     if (obs.fridgeItems !== undefined) {
@@ -941,12 +1168,19 @@ export const ORACLE_VALIDATORS = Object.freeze({
       checked++;
       failOracle(
         "ORA-WAREHOUSE-TUBE",
-        ["INITIALIZED", "REGISTERED", "WELCOME"].includes(obs.banner),
+        VALID_TUBE_BANNERS.has(obs.banner),
         `${msg}: tube banner '${obs.banner}' must be exact uppercase INITIALIZED|REGISTERED|WELCOME`,
       );
     }
     if (Array.isArray(obs.bannerSequence)) {
       checked++;
+      failOracle("ORA-WAREHOUSE-TUBE", obs.bannerSequence.length > 0, `${msg}: bannerSequence cannot be empty`);
+      failOracle(
+        "ORA-WAREHOUSE-TUBE",
+        obs.bannerSequence.every((b) => VALID_TUBE_BANNERS.has(b)),
+        `${msg}: bannerSequence contains invalid banner entry`,
+        obs.bannerSequence,
+      );
       failOracle("ORA-WAREHOUSE-TUBE", obs.bannerSequence[0] === "INITIALIZED", `${msg}: first open must emit INITIALIZED`);
       failOracle(
         "ORA-WAREHOUSE-TUBE",
@@ -965,9 +1199,11 @@ export const ORACLE_VALIDATORS = Object.freeze({
     if (obs.repeatGreatDistance === true) {
       checked++;
       failOracle("ORA-WAREHOUSE-TUBE", /alrighty/i.test(String(obs.responseText || "")), `${msg}: repeat >100 coord did not respond alrighty`);
-      if (obs.greatDistanceWarnCount !== undefined) {
-        failOracle("ORA-WAREHOUSE-TUBE", obs.greatDistanceWarnCount <= 1, `${msg}: great distance warned >1 times`);
-      }
+      failOracle(
+        "ORA-WAREHOUSE-TUBE",
+        obs.greatDistanceWarnCount === 1,
+        `${msg}: great distance must warn exactly once (got ${obs.greatDistanceWarnCount})`,
+      );
     }
     if (obs.largeAvatarInTube === true) {
       checked++;
@@ -987,7 +1223,11 @@ export const ORACLE_VALIDATORS = Object.freeze({
     }
     if (obs.viewportEntities !== undefined) {
       checked++;
-      failOracle("ORA-WAREHOUSE-TUBE", obs.viewportEntities <= 500, `${msg}: warehouse failed O(1) viewport bound (${obs.viewportEntities})`);
+      failOracle(
+        "ORA-WAREHOUSE-TUBE",
+        isFiniteNonNeg(obs.viewportEntities) && obs.viewportEntities <= 500,
+        `${msg}: warehouse failed O(1) viewport bound (${obs.viewportEntities})`,
+      );
     }
     failOracle("ORA-WAREHOUSE-TUBE", checked > 0, `${msg}: empty observation`);
   },
@@ -1007,7 +1247,7 @@ export const ORACLE_VALIDATORS = Object.freeze({
       checked++;
       failOracle(
         "ORA-ATMOS-AUDIO",
-        obs.gainAttenuated < obs.gainDirect,
+        isFiniteNonNeg(obs.gainDirect) && isFiniteNonNeg(obs.gainAttenuated) && obs.gainAttenuated < obs.gainDirect,
         `${msg}: obstacle/distance failed to attenuate audio (${obs.gainAttenuated} >= ${obs.gainDirect})`,
       );
     }
@@ -1049,18 +1289,21 @@ export const ORACLE_VALIDATORS = Object.freeze({
     }
     if (obs.offlinePlayBadge !== undefined) {
       checked++;
-      failOracle("ORA-OFFLINE-SYNC", String(obs.offlinePlayBadge).includes("*"), `${msg}: offline play missing '*' marker`);
+      const badge = String(obs.offlinePlayBadge);
+      failOracle(
+        "ORA-OFFLINE-SYNC",
+        badge.includes("*") && badge.replace(/\*/g, "").trim().length > 0,
+        `${msg}: offline play badge must include title and '*' marker (got '${badge}')`,
+      );
     }
     if (obs.gateClosedWhileOffline === true || obs.illegalOfflinePath === true) {
       checked++;
       failOracle("ORA-OFFLINE-SYNC", obs.reconcileStatus === "conflict", `${msg}: expected conflict on invalid offline path, got ${obs.reconcileStatus}`);
-      if (obs.resetPromptText !== undefined) {
-        failOracle(
-          "ORA-OFFLINE-SYNC",
-          /(?:go back|return)\s+online/i.test(String(obs.resetPromptText)),
-          `${msg}: missing Go back online reset prompt ('${obs.resetPromptText}')`,
-        );
-      }
+      failOracle(
+        "ORA-OFFLINE-SYNC",
+        isNonEmptyString(obs.resetPromptText) && /(?:go back|return)\s+online/i.test(obs.resetPromptText),
+        `${msg}: missing Go back online reset prompt ('${obs.resetPromptText}')`,
+      );
     }
     if (obs.clearWithUnsynced === true) {
       checked++;
@@ -1076,7 +1319,7 @@ export const ORACLE_VALIDATORS = Object.freeze({
       checked++;
       failOracle(
         "ORA-A11Y-MOBILE",
-        obs.scrollWidth <= obs.innerWidth + 1,
+        obs.scrollWidth <= obs.innerWidth,
         `${msg}: horizontal overflow ${obs.scrollWidth} > ${obs.innerWidth}`,
       );
     }
@@ -1099,14 +1342,12 @@ export const ORACLE_VALIDATORS = Object.freeze({
     if (obs.versionStatus !== undefined) {
       checked++;
       failOracle("ORA-LIVE-DEPLOY", obs.versionStatus === 200, `${msg}: /version HTTP ${obs.versionStatus}`);
-      if (obs.versionJson !== undefined) {
-        failOracle(
-          "ORA-LIVE-DEPLOY",
-          typeof obs.versionJson?.version === "string" && obs.versionJson.version.length > 0,
-          `${msg}: missing non-empty version string`,
-          obs.versionJson,
-        );
-      }
+      failOracle(
+        "ORA-LIVE-DEPLOY",
+        obs.versionJson !== undefined && isNonEmptyString(obs.versionJson?.version),
+        `${msg}: missing non-empty versionJson.version string`,
+        obs.versionJson,
+      );
     }
     if (obs.pageStatus !== undefined) {
       checked++;
@@ -1240,7 +1481,7 @@ export function defineSuperCase(spec, fn) {
       assert: trackedAssert,
       recordAssertion,
       assertOracle(oracleId, observation, message) {
-        if (!meta.oracles.includes(oracleId) && !KNOWN_ORACLE_SET.has(oracleId)) {
+        if (!meta.oracles.includes(oracleId) || !KNOWN_ORACLE_SET.has(oracleId)) {
           throw new OracleAssertionError(oracleId, `Undeclared or unknown oracle '${oracleId}'`);
         }
         assertOracle(oracleId, observation, message);
@@ -1270,22 +1511,109 @@ export function registerSuperCases(entries) {
   return registered;
 }
 
+function stripJsComments(sourceText) {
+  let out = "";
+  let i = 0;
+  let inQuote = null;
+  while (i < sourceText.length) {
+    const ch = sourceText[i];
+    const next = sourceText[i + 1];
+    if (inQuote) {
+      out += ch;
+      if (ch === "\\" && i + 1 < sourceText.length) {
+        out += next;
+        i += 2;
+        continue;
+      }
+      if (ch === inQuote) inQuote = null;
+      i += 1;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") {
+      inQuote = ch;
+      out += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === "/" && next === "/") {
+      out += "  ";
+      i += 2;
+      while (i < sourceText.length && sourceText[i] !== "\n") {
+        out += " ";
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      out += "  ";
+      i += 2;
+      while (i < sourceText.length && !(sourceText[i] === "*" && sourceText[i + 1] === "/")) {
+        out += sourceText[i] === "\n" ? "\n" : " ";
+        i += 1;
+      }
+      if (i < sourceText.length) {
+        out += "  ";
+        i += 2;
+      }
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
 const BANNED_SOURCE_PATTERNS = [
-  { name: "test skip/todo/only", re: /\.(?:skip|todo|only)\s*\(/g },
-  { name: "test mocking", re: /\bmock\.module\b|\bt\.mock\.module\b/g },
-  { name: "in-process http mock server", re: /\bnode:http\b|\bcreateServer\s*\(/g },
-  { name: "vacuous status<500", re: /\bstatus\s*<\s*500\b/g },
+  {
+    name: "test skip/todo/only",
+    re: /\.(?:skip|todo|only)\s*\(|\[\s*["'`](?:skip|todo|only)["'`]\s*\]\s*\(|\b(?:const|let|var)\s*\{[^}]*\b(?:skip|todo|only)\b[^}]*\}\s*=\s*(?:test|it|describe|nodeTest|t)\b|\{[^}]*\b(?:skip|todo|only)\s*:\s*(?!false\b|undefined\b|null\b|0\b)/g,
+    raw: false,
+  },
+  {
+    name: "raw node:test import",
+    re: /\b(?:from\s+|require\s*\(\s*|import\s*\(\s*)["']node:test["']/g,
+    raw: false,
+    exemptCanonicalSelftest: true,
+  },
+  {
+    name: "test mocking",
+    re: /\b(?:mock\.(?:module|fn|method|timers|getter|setter)|t\.mock|vi\.(?:mock|spyOn|fn|doMock)|jest\.(?:mock|spyOn|fn|doMock)|sinon)\b/g,
+    raw: false,
+  },
+  {
+    name: "in-process http mock server",
+    re: /\b(?:from\s+|require\s*\(\s*|import\s*\(\s*)["'](?:node:)?(?:http|https|http2|net|tls|dgram|child_process)["']|\bcreateServer\s*\(|\bimport\s*\([^)]*(?:["']node:\s*["']\s*\+|\+)/g,
+    raw: false,
+    exemptCanonicalSelftest: true,
+  },
+  {
+    name: "vacuous status<500",
+    re: /\bstatus\s*(?:<\s*(?:500|501)|<=\s*499|!==?\s*500)\b/g,
+    raw: false,
+  },
+  {
+    name: "empty catch block",
+    re: /\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}/g,
+    raw: false,
+  },
+  {
+    name: "unfinished marker",
+    re: /\b(?:TODO|FIXME)\b/g,
+    raw: true,
+  },
 ];
 
 export function auditTestSourceForBans(sourceText, filePath = "") {
   const violations = [];
-  const isSelftest = filePath.endsWith("selftest.test.mjs") || filePath.includes("/harness/");
+  const isCanonicalSelftest = filePath !== "" && resolve(filePath) === CANONICAL_SELFTEST_PATH;
+  const stripped = stripJsComments(sourceText);
+
   for (const rule of BANNED_SOURCE_PATTERNS) {
-    if (isSelftest && rule.name === "in-process http mock server") continue;
-    rule.re.lastIndex = 0;
-    const match = rule.re.exec(sourceText);
-    if (match) {
-      const line = sourceText.slice(0, match.index).split("\n").length;
+    if (isCanonicalSelftest && rule.exemptCanonicalSelftest) continue;
+    const text = rule.raw ? sourceText : stripped;
+    for (const match of text.matchAll(rule.re)) {
+      const idx = match.index ?? 0;
+      const line = text.slice(0, idx).split("\n").length;
       violations.push({
         file: filePath,
         line,

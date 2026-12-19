@@ -158,7 +158,16 @@ test("ORA-* mutant rejection • every single one of the 20 oracles passes valid
     ],
     [
       "ORA-BACKROOM-PROPS",
-      { poolScoreboardDom: 0, poolLeaderboardRows: 0, poolBalls: Array(16).fill(null), fridgeItems: [], fridgePlugged: true, crtPluggedIn: false, crtPoweredOn: false, keysDepressed: 3 },
+      {
+        poolScoreboardDom: 0,
+        poolLeaderboardRows: 0,
+        poolBalls: Array.from({ length: 16 }, (_, i) => ({ id: i, x: i * 10, y: 0 })),
+        fridgeItems: [],
+        fridgePlugged: true,
+        crtPluggedIn: false,
+        crtPoweredOn: false,
+        keysDepressed: 3,
+      },
       { crtPluggedIn: false, crtPoweredOn: true },
     ],
     [
@@ -222,6 +231,117 @@ test("static source ban auditor • catches skip, todo, only, mock.module, http.
   assert.equal(
     auditTestSourceForBans("defineSuperCase({ id: 'T1-A1-01-01' }, async (ctx) => { ctx.assert.equal(1, 1); });", "tier1/a.test.mjs").length,
     0,
+  );
+  // Regression checks for Round 1 ban-auditor bypasses and comment non-false-positive
+  const bypasses = [
+    `test["skip"]("x", () => {})`,
+    `const { skip } = test; skip("x", () => {})`,
+    `test("x", { skip: true }, () => {})`,
+    `t["skip"]("reason")`,
+    `await import("node:" + "http")`,
+    `import http from "http"`,
+    `import test from "node:test"`,
+    `vi.mock("./world.mjs")`,
+    `jest.mock("./world.mjs")`,
+    `t.mock.method(obj, "fn")`,
+    `mock.fn(() => {})`,
+    `sinon.stub()`,
+    `assert(res.status <= 499)`,
+    `assert(res.status < 501)`,
+    `assert(res.status !== 500)`,
+    `try { f(); } catch {}`,
+    `// TODO fix later`,
+  ];
+  for (const snippet of bypasses) {
+    assert.ok(
+      auditTestSourceForBans(snippet, "tier1/selftest.test.mjs").length >= 1,
+      `Ban auditor missed bypass: ${snippet}`,
+    );
+  }
+  assert.equal(
+    auditTestSourceForBans(`// do not use test.skip("x")\ndefineSuperCase({}, async (c) => { c.assert.ok(true); });`, "tier1/a.test.mjs").length,
+    0,
+  );
+  assert.ok(
+    auditTestSourceForBans(`mock.module("./a"); mock.module("./b");`, "tier1/a.test.mjs").length >= 2,
+    "Ban auditor must report every match per rule",
+  );
+});
+
+test("Round 1 mutant regressions • ORA-* validators catch subtle escapes and handle key order", () => {
+  const digestA = "a".repeat(64);
+  assert.throws(() => assertOracle("ORA-GIT-CI", { docProofs: [] }), OracleAssertionError);
+  assert.throws(() => assertOracle("ORA-GIT-CI", { docProofs: [null] }), OracleAssertionError);
+  assert.throws(() => assertOracle("ORA-PORT-CAP", { tokenValid: "false", tokenAuthStatus: 200 }), OracleAssertionError);
+  assert.throws(() => assertOracle("ORA-BAO-STREAM", { tampered: true, accepted: true, baoVerified: false }), OracleAssertionError);
+  assert.throws(() => assertOracle("ORA-BAO-STREAM", { rangeRequested: true, status: 206, acceptRanges: "bytes", contentRange: "bytes 100-5/50" }), OracleAssertionError);
+  assert.throws(() => assertOracle("ORA-BAO-STREAM", { rangeRequested: true, outOfRange: true, status: 416 }), OracleAssertionError);
+  assert.doesNotThrow(() =>
+    assertOracle("ORA-GRAPH-QUERY", { ordered: false, actualRows: [{ a: 1, b: 2 }], refEvalRows: [{ b: 2, a: 1 }] }),
+  );
+  assert.throws(() => assertOracle("ORA-GRAPH-QUERY", { epochChanged: true, cursorRejected: true }), OracleAssertionError);
+  assert.throws(() => assertOracle("ORA-GRAPH-QUERY", { disclosureProfile: "LowDisclosure", unauthorized: true, rows: [] }), OracleAssertionError);
+  assert.throws(() => assertOracle("ORA-SCALE-LAT", { localComputeUs: 95_000, viewportEntityCount: 10 }), OracleAssertionError);
+  assert.throws(() => assertOracle("ORA-SCALE-LAT", { p99Us: 150_000, openLatencyIssue: "   ", remediationPlan: true }), OracleAssertionError);
+  assert.throws(() => assertOracle("ORA-SCALE-LAT", { p50Us: 5000, p99Us: 4000 }), OracleAssertionError);
+  assert.throws(() => assertOracle("ORA-MULTI-HOST", { cliOutput: { x: 1 }, cliExitCode: 0, webExitCode: 0 }), OracleAssertionError);
+  assert.throws(() => assertOracle("ORA-WS-BINARY", { seqs: [Number.NaN] }), OracleAssertionError);
+  assert.throws(() => assertOracle("ORA-WS-BINARY", { oversized: true, closedCode: 1000 }), OracleAssertionError);
+  assert.throws(() => assertOracle("ORA-WS-BINARY", { slowConsumer: true, closedCode: 4009 }), OracleAssertionError);
+  assert.throws(
+    () =>
+      assertOracle("ORA-RUN-REPLAY", {
+        frames: [{ seq: 1, kind: "start" }, { seq: 2, kind: "pause" }, { seq: 3, kind: "tick", mode: "play" }],
+      }),
+    OracleAssertionError,
+  );
+  assert.throws(
+    () => assertOracle("ORA-RUN-REPLAY", { corruptedStep: 5, haltedAtStep: 5, haltedMessage: "State diverged at update 5.9" }),
+    OracleAssertionError,
+  );
+  for (const poolId of ["SUPER-BACKROOM-POOL", "super-backroom-pool ", "super-backroom-pool?v=1", "pool"]) {
+    assert.throws(
+      () => assertOracle("ORA-RANK-TRUST", { appId: poolId, rows: [{ score: 1, trust: "audited", nextTickAssisted: false }] }),
+      OracleAssertionError,
+    );
+  }
+  assert.throws(
+    () => assertOracle("ORA-RANK-TRUST", { appId: "super-backroom-pool", rows: [], tampered: true, rejected: false }),
+    OracleAssertionError,
+  );
+  assert.throws(
+    () =>
+      assertOracle("ORA-RANK-TRUST", {
+        rows: [
+          { score: 100, rank: 1, trust: "audited", nextTickAssisted: false },
+          { score: 50, rank: 1, trust: "audited", nextTickAssisted: false },
+        ],
+      }),
+    OracleAssertionError,
+  );
+  assert.throws(
+    () => assertOracle("ORA-AVATAR-CHAT", { sanitizedText: `<img src=x onload=alert(1)>` }),
+    OracleAssertionError,
+  );
+  assert.throws(() => assertOracle("ORA-AVATAR-CHAT", { sanitizedText: `<svg/onload=alert(1)>` }), OracleAssertionError);
+  assert.throws(() => assertOracle("ORA-FLOORPLAN-TOPO", { irisLabels: ["4.3."] }), OracleAssertionError);
+  assert.throws(() => assertOracle("ORA-FLOORPLAN-TOPO", { arrivalText: "Check the back room" }), OracleAssertionError);
+  assert.throws(() => assertOracle("ORA-PHYSICS-COLL", { chairMoveFallRate: 1.5 }), OracleAssertionError);
+  assert.throws(() => assertOracle("ORA-BACKROOM-PROPS", { poolBalls: Array(16).fill(null) }), OracleAssertionError);
+  assert.throws(() => assertOracle("ORA-WAREHOUSE-TUBE", { bannerSequence: ["INITIALIZED", "BOGUS_BANNER"] }), OracleAssertionError);
+  assert.throws(() => assertOracle("ORA-WAREHOUSE-TUBE", { repeatGreatDistance: true, responseText: "alrighty" }), OracleAssertionError);
+  assert.throws(() => assertOracle("ORA-OFFLINE-SYNC", { offlinePlayBadge: "*" }), OracleAssertionError);
+  assert.throws(() => assertOracle("ORA-A11Y-MOBILE", { scrollWidth: 391, innerWidth: 390 }), OracleAssertionError);
+  assert.throws(() => assertOracle("ORA-LIVE-DEPLOY", { versionStatus: 200 }), OracleAssertionError);
+  assert.doesNotThrow(() =>
+    assertOracle("ORA-BAO-STREAM", {
+      contentId: `content/raw-blake3-256.${digestA}`,
+      expectedDigest: digestA,
+      actualDigest: digestA,
+      tampered: true,
+      rejected: true,
+      accepted: false,
+    }),
   );
 });
 
@@ -308,7 +428,38 @@ test("run.mjs CLI contract • enforces #3352 strict flags, discovery, and fail-
   if (parsed.coverage.total === 0) {
     await assert.rejects(
       () => execFileAsync(process.execPath, [RUNNER_PATH, "--milestone", "m1"], { timeout: 10_000 }),
+      (err) => err.code === 2 && /Super E2E target missing/.test(err.stderr),
+    );
+    await assert.rejects(
+      () => execFileAsync(process.execPath, [RUNNER_PATH, "--milestone", "m1", "--target", "miniflare"], { timeout: 10_000 }),
       (err) => err.code === 2 && /0 test cases matched/.test(err.stderr),
     );
+  }
+
+  // Undeclared known oracle inside defineSuperCase MUST fail closed
+  const work = await mkdtemp(join(tmpdir(), "super-e2e-undeclared-"));
+  try {
+    const script = join(work, "undeclared.mjs");
+    const oraclesUrl = new URL("./oracles.mjs", import.meta.url).href;
+    await writeFile(
+      script,
+      `
+      import { defineSuperCase } from ${JSON.stringify(oraclesUrl)};
+      defineSuperCase(
+        { id: "SELFTEST-UNDECLARED", feature: "A1-01", tier: 1, milestone: "m1", oracle: "ORA-GIT-CI" },
+        async (ctx) => {
+          ctx.assertOracle("ORA-LIVE-DEPLOY", { versionStatus: 200, versionJson: { version: "abc" } });
+        }
+      );
+      `,
+    );
+    const cleanEnv = { ...process.env };
+    delete cleanEnv.NODE_TEST_CONTEXT;
+    await assert.rejects(
+      () => execFileAsync(process.execPath, [script], { env: cleanEnv, timeout: 10_000 }),
+      (err) => err.code !== 0 && /Undeclared or unknown oracle/.test(err.stdout + err.stderr),
+    );
+  } finally {
+    await rm(work, { recursive: true, force: true });
   }
 });

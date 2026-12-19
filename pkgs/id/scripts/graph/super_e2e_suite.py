@@ -5,12 +5,16 @@ SQLite query-plan auditor, and isolated self-test suite.
 Strict #3352 argument parsing precedes any file, SQLite, or subprocess I/O:
     python3 pkgs/id/scripts/graph/super_e2e_suite.py --selftest [--json]
     python3 pkgs/id/scripts/graph/super_e2e_suite.py [--id-bin /path/to/id] [--seed N] [--json]
+All unknown flags, positionals, empty --id-bin values, duplicate options,
+and --selftest combined with --id-bin exit 2. Explicit --id-bin never falls
+back to env vars or repo build directories.
 """
 from __future__ import annotations
 
 import argparse
 from collections import defaultdict, deque
 import json
+import math
 import os
 from pathlib import Path
 import sqlite3
@@ -19,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from urllib.parse import quote
 
 # ---------------------------------------------------------------------------
 # Pure-Python BLAKE3-256 (stdlib-only oracle matching id-core::portable_graph)
@@ -142,8 +147,75 @@ def blake3_256(data: bytes) -> bytes:
     return _words_to_bytes(_compress(cv, blk, blen, ctr, fl | _ROOT))
 
 
+_MAX_SAFE_INT = (1 << 53) - 1
+_VALID_DIRECTIONS = frozenset(("out", "in", "undirected", "either"))
+
+
+def _validate_canonical_value(obj) -> None:
+    if obj is None or isinstance(obj, bool):
+        return
+    if isinstance(obj, int):
+        return
+    if isinstance(obj, float):
+        if not math.isfinite(obj):
+            raise ValueError(f"non-finite float forbidden in canonical JSON: {obj!r}")
+        if obj == 0.0 and math.copysign(1.0, obj) < 0:
+            raise ValueError("negative zero (-0.0) forbidden in canonical JSON")
+        return
+    if isinstance(obj, str):
+        # Reject lone UTF-16 surrogates that cannot encode cleanly as UTF-8.
+        obj.encode("utf-8")
+        return
+    if isinstance(obj, (list, tuple)):
+        for item in obj:
+            _validate_canonical_value(item)
+        return
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if not isinstance(k, str):
+                raise ValueError(f"canonical JSON object keys must be strings, got {type(k).__name__}")
+            k.encode("utf-8")
+            _validate_canonical_value(v)
+        return
+    raise ValueError(f"unsupported canonical JSON type: {type(obj).__name__}")
+
+
+def _validate_property_value(val) -> None:
+    if isinstance(val, bool):
+        return
+    if isinstance(val, int):
+        if val < -_MAX_SAFE_INT or val > _MAX_SAFE_INT:
+            raise ValueError(f"property integer out of safe range: {val}")
+        return
+    if isinstance(val, str):
+        raw = val.encode("utf-8")
+        if len(raw) > 4096:
+            raise ValueError(f"property string exceeds 4096 UTF-8 bytes ({len(raw)})")
+        return
+    raise ValueError("expected boolean, safe integer or string up to 4096 bytes")
+
+
+def _typed_key(val) -> tuple:
+    if isinstance(val, bool):
+        return ("bool", val)
+    if isinstance(val, int):
+        return ("int", val)
+    if isinstance(val, float):
+        return ("float", val)
+    if isinstance(val, str):
+        return ("str", val)
+    return (type(val).__name__, canonical_json(val))
+
+
 def canonical_json(obj) -> bytes:
-    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    _validate_canonical_value(obj)
+    return json.dumps(
+        obj,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        allow_nan=False,
+    ).encode("utf-8")
 
 
 def cid(data: bytes) -> str:
@@ -225,6 +297,7 @@ def eval_plan(operations: list[dict], initial_objects: dict | None = None) -> tu
             subj = resolve_ref(op["subject"])
             if subj not in objects:
                 raise ValueError(f"property subject missing: {subj}")
+            _validate_property_value(op["value"])
             desc = {
                 "kind": "property",
                 "subject": subj,
@@ -248,7 +321,12 @@ def ref_eval_structured_query(objects: dict[str, dict], query: dict) -> list[dic
     scan = query.get("scan")
     filters = query.get("where", [])
     ret_vars = query.get("return", [])
-    limit = int(query.get("limit", 100))
+    raw_limit = query.get("limit", 100)
+    if isinstance(raw_limit, bool) or not isinstance(raw_limit, int):
+        raise ValueError(f"limit must be a non-negative integer, got {raw_limit!r}")
+    if raw_limit < 0:
+        raise ValueError(f"limit must be non-negative, got {raw_limit}")
+    limit = raw_limit
 
     props_by_subj: dict[str, dict[str, list]] = defaultdict(lambda: defaultdict(list))
     links: list[tuple[str, dict]] = []
@@ -276,6 +354,8 @@ def ref_eval_structured_query(objects: dict[str, dict], query: dict) -> list[dic
         fvar, evar, tvar = hop["from"], hop["edge"], hop["to"]
         rel = hop.get("relation")
         direction = hop.get("direction", "out")
+        if direction not in _VALID_DIRECTIONS:
+            raise ValueError(f"invalid direction {direction!r}")
         next_b = []
         for b in bindings:
             for lid, link in links:
@@ -315,7 +395,12 @@ def ref_eval_structured_query(objects: dict[str, dict], query: dict) -> list[dic
         ok = True
         for pred in filters:
             target = b.get(pred["var"])
-            if target is None or pred["value"] not in props_by_subj[target].get(pred["key"], []):
+            if target is None:
+                ok = False
+                break
+            want = _typed_key(pred["value"])
+            vals = props_by_subj[target].get(pred["key"], [])
+            if not any(_typed_key(v) == want for v in vals):
                 ok = False
                 break
         if ok:
@@ -334,13 +419,15 @@ def ref_eval_path(
     direction: str = "out",
     max_hops: int = 16,
 ) -> dict | None:
+    if direction not in _VALID_DIRECTIONS:
+        raise ValueError(f"invalid direction {direction!r}")
     if frm not in objects or to not in objects:
         return None
     adj: dict[str, list[tuple[str, str]]] = defaultdict(list)
     for lid, obj in sorted(objects.items()):
         if obj["kind"] != "link":
             continue
-        if relations and obj["relation"] not in relations:
+        if relations is not None and obj["relation"] not in relations:
             continue
         undir = bool(obj.get("undirected", False))
         if direction == "out" and not undir:
@@ -372,8 +459,9 @@ def ref_eval_path(
 
 
 def audit_sqlite_index_plan(sqlite_path: Path, sql_query: str, params: tuple = ()) -> list[str]:
-    """Run EXPLAIN QUERY PLAN against SQLite and reject unindexed full-table SCANs."""
-    con = sqlite3.connect(f"file:{sqlite_path}?mode=ro", uri=True)
+    """Run EXPLAIN QUERY PLAN against SQLite and reject full-table or full-index SCANs."""
+    uri_path = quote(str(sqlite_path.resolve()), safe="/")
+    con = sqlite3.connect(f"file:{uri_path}?mode=ro", uri=True)
     try:
         rows = con.execute(f"EXPLAIN QUERY PLAN {sql_query}", params).fetchall()
     finally:
@@ -381,8 +469,8 @@ def audit_sqlite_index_plan(sqlite_path: Path, sql_query: str, params: tuple = (
     details = [str(r[-1]) for r in rows]
     for line in details:
         upper = line.upper()
-        if "SCAN " in upper and "USING INDEX" not in upper and "USING COVERING INDEX" not in upper:
-            raise AssertionError(f"Unindexed full table SCAN detected in SQLite plan: {line}")
+        if "SCAN " in upper and "SCAN CONSTANT ROW" not in upper:
+            raise AssertionError(f"Full SCAN detected in SQLite plan: {line}")
     return details
 
 
@@ -392,34 +480,43 @@ def audit_sqlite_index_plan(sqlite_path: Path, sql_query: str, params: tuple = (
 
 
 def resolve_id_binary(explicit: Path | None) -> Path:
-    candidates: list[Path] = []
     if explicit is not None:
-        candidates.append(explicit)
+        resolved = explicit.expanduser()
+        if not (resolved.is_file() and os.access(resolved, os.X_OK)):
+            raise FileNotFoundError(
+                f"Explicit --id-bin '{explicit}' does not exist or is not executable"
+            )
+        return resolved.resolve()
+
+    candidates: list[Path] = []
     for env_key in ("ID_BIN", "CARGO_BIN_EXE_id", "ID_BINARY"):
         if os.environ.get(env_key):
             candidates.append(Path(os.environ[env_key]))
     repo_root = Path(__file__).resolve().parents[4]
-    candidates.append(repo_root / "pkgs/id/target/release/id")
+    # Prefer debug before release to avoid picking up stale release builds.
     candidates.append(repo_root / "pkgs/id/target/debug/id")
+    candidates.append(repo_root / "pkgs/id/target/release/id")
 
     for c in candidates:
         resolved = c.expanduser()
         if resolved.is_file() and os.access(resolved, os.X_OK):
             return resolved.resolve()
     raise FileNotFoundError(
-        "Compiled 'id' binary not found. Pass --id-bin /path/to/id or build pkgs/id/target/{release,debug}/id"
+        "Compiled 'id' binary not found. Pass --id-bin /path/to/id or build pkgs/id/target/{debug,release}/id"
     )
 
 
 def run_selftest() -> dict:
-    # 1. Verify BLAKE3-256 against official empty vector and multi-chunk determinism
+    # 1. Verify BLAKE3-256 against exact known vectors (0B, 1025B, 2050B with i % 251)
     empty_hex = blake3_256(b"").hex()
     assert empty_hex == "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262", empty_hex
-    # Official BLAKE3 test vector for input length 1025 bytes (i % 251):
-    # Verify multi-chunk parent chaining does not match naive single-chunk hashing
+    buf_1025 = bytes((i % 251) for i in range(1025))
+    hex_1025 = blake3_256(buf_1025).hex()
+    assert hex_1025 == "d00278ae47eb27b34faecf67b4fe263f82d5412916c1ffd97c8cb7fb814b8444", hex_1025
     buf_2050 = bytes((i % 251) for i in range(2050))
-    d1 = blake3_256(buf_2050)
-    assert len(d1) == 32 and d1 != blake3_256(buf_2050[:-1])
+    hex_2050 = blake3_256(buf_2050).hex()
+    assert hex_2050 == "22bcb0fb57afafab8a092ac853d600925c2b6564445e876d6fb1ae8fbd973b62", hex_2050
+    assert hex_2050 != blake3_256(buf_2050[:-1]).hex()
 
     # 2. Verify independent ref_eval_plan + structured query + cycle BFS
     ops = [
@@ -448,33 +545,71 @@ def run_selftest() -> dict:
     cycle = ref_eval_path(objects, ids[0], ids[0], relations=["pays"])
     assert cycle == {"nodes": [ids[0], ids[1], ids[2], ids[0]], "edges": [ids[3], ids[4], ids[5]], "length": 3}
 
-    # 3. Verify SQLite EXPLAIN QUERY PLAN auditor catches unindexed SCAN mutants vs SEARCH index hits
+    # 2b. Verify strict bool/int typing, edge-case guards, and canonical JSON rejection
+    bool_ops = [
+        {"op": "node", "namespace": "t", "name": "N"},
+        {"op": "property", "subject": "$0", "key": "flag", "value": 1},
+        {"op": "property", "subject": "$0", "key": "zflag", "value": False},
+    ]
+    b_ids, b_objs = eval_plan(bool_ops)
+    assert len(ref_eval_structured_query(b_objs, {"scan": "x", "where": [{"var": "x", "key": "flag", "value": True}], "return": ["x"]})) == 0
+    assert len(ref_eval_structured_query(b_objs, {"scan": "x", "where": [{"var": "x", "key": "flag", "value": 1}], "return": ["x"]})) == 1
+    assert len(ref_eval_structured_query(b_objs, {"scan": "x", "where": [{"var": "x", "key": "zflag", "value": False}], "return": ["x"]})) == 1
+    assert len(ref_eval_structured_query(b_objs, {"scan": "x", "where": [{"var": "x", "key": "zflag", "value": 0}], "return": ["x"]})) == 0
+    assert ref_eval_path(objects, ids[0], ids[0], relations=[]) is None
+    for bad_call in (
+        lambda: ref_eval_structured_query(objects, {"limit": -1, "return": []}),
+        lambda: ref_eval_path(objects, ids[0], ids[0], direction="sideways"),
+        lambda: canonical_json({"bad": float("nan")}),
+        lambda: canonical_json({"bad": -0.0}),
+        lambda: canonical_json({"bad": "\ud800"}),
+        lambda: eval_plan([{"op": "node", "namespace": "t", "name": "N"}, {"op": "property", "subject": "$0", "key": "k", "value": 1.0}]),
+        lambda: eval_plan([{"op": "node", "namespace": "t", "name": "N"}, {"op": "property", "subject": "$0", "key": "k", "value": (1 << 53) + 1}]),
+    ):
+        try:
+            bad_call()
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Expected ValueError on invalid JSON/query edge case")
+
+    # 3. Verify SQLite EXPLAIN QUERY PLAN auditor catches unindexed & covering-index SCANs,
+    # allows SCAN CONSTANT ROW, and handles URI-reserved characters in path.
     with tempfile.TemporaryDirectory() as td:
-        db_path = Path(td) / "selftest.sqlite"
+        db_path = Path(td) / "self?test#1%2.sqlite"
         con = sqlite3.connect(db_path)
         con.execute("CREATE TABLE objects(id TEXT PRIMARY KEY, descriptor BLOB NOT NULL)")
         con.execute("CREATE TABLE unindexed(name TEXT)")
+        con.execute("CREATE TABLE idx_scan(a INT, b INT)")
+        con.execute("CREATE INDEX idx_scan_ab ON idx_scan(a, b)")
         con.execute("INSERT INTO objects VALUES (?, ?)", (ids[0], b"{}"))
         con.execute("INSERT INTO unindexed VALUES ('alice')")
+        con.execute("INSERT INTO idx_scan VALUES (1, 2)")
         con.commit()
         con.close()
 
         good_plan = audit_sqlite_index_plan(db_path, "SELECT id FROM objects WHERE id = ?", (ids[0],))
         assert any("SEARCH" in line.upper() for line in good_plan), good_plan
-        caught_scan = False
-        try:
-            audit_sqlite_index_plan(db_path, "SELECT name FROM unindexed WHERE name = ?", ("alice",))
-        except AssertionError:
-            caught_scan = True
-        assert caught_scan, "SQLite plan auditor failed to reject full table SCAN mutant"
+        const_plan = audit_sqlite_index_plan(db_path, "SELECT 1")
+        assert any("CONSTANT ROW" in line.upper() for line in const_plan), const_plan
+        for bad_sql, bad_params in (
+            ("SELECT name FROM unindexed WHERE name = ?", ("alice",)),
+            ("SELECT a, b FROM idx_scan ORDER BY a", ()),
+        ):
+            caught_scan = False
+            try:
+                audit_sqlite_index_plan(db_path, bad_sql, bad_params)
+            except AssertionError:
+                caught_scan = True
+            assert caught_scan, f"SQLite plan auditor failed to reject SCAN mutant: {bad_sql}"
 
     return {
         "mode": "selftest",
         "ok": True,
         "checks": [
-            "blake3_256_empty_and_multichunk",
-            "ref_eval_plan_join_cycle",
-            "sqlite_explain_plan_scan_mutant_rejection",
+            "blake3_256_exact_vectors_0_1025_2050",
+            "ref_eval_plan_join_cycle_typed_equality",
+            "sqlite_explain_plan_scan_and_covering_index_rejection",
         ],
     }
 
@@ -597,13 +732,62 @@ def run_live_suite(binary: Path, seed: int) -> dict:
         }
 
 
+def _non_empty_path(raw: str) -> Path:
+    if not raw or not raw.strip():
+        raise argparse.ArgumentTypeError("--id-bin requires a non-empty path")
+    return Path(raw)
+
+
+class _SingleStoreAction(argparse.Action):
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, self.dest, None) is not None:
+            parser.error(f"duplicate option {option_string}")
+        setattr(namespace, self.dest, values)
+
+
+class _SingleStoreTrueAction(argparse.Action):
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, self.dest, False):
+            parser.error(f"duplicate option {option_string}")
+        setattr(namespace, self.dest, True)
+
+
 def parse_args(argv: list[str]) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    p.add_argument("--selftest", action="store_true", help="Run isolated stdlib self-tests")
-    p.add_argument("--id-bin", type=Path, help="Explicit path to compiled id binary")
-    p.add_argument("--seed", type=int, default=20261218, help="Deterministic seed")
-    p.add_argument("--json", action="store_true", help="Emit JSON output")
-    return p.parse_args(argv)
+    p.add_argument(
+        "--selftest",
+        action=_SingleStoreTrueAction,
+        nargs=0,
+        default=False,
+        help="Run isolated stdlib self-tests",
+    )
+    p.add_argument(
+        "--id-bin",
+        action=_SingleStoreAction,
+        type=_non_empty_path,
+        default=None,
+        help="Explicit path to compiled id binary",
+    )
+    p.add_argument(
+        "--seed",
+        action=_SingleStoreAction,
+        type=int,
+        default=None,
+        help="Deterministic seed",
+    )
+    p.add_argument(
+        "--json",
+        action=_SingleStoreTrueAction,
+        nargs=0,
+        default=False,
+        help="Emit JSON output",
+    )
+    args = p.parse_args(argv)
+    if args.selftest and args.id_bin is not None:
+        p.error("--id-bin cannot be combined with --selftest")
+    if args.seed is None:
+        args.seed = 20261218
+    return args
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -27,59 +27,90 @@ function makeMissingArtifactError(message, cause) {
 }
 
 export function normalizeMilestones(raw) {
-  if (raw === undefined || raw === null || raw === "" || String(raw).toLowerCase() === "all") {
+  if (raw === undefined || raw === null || raw === "") {
     return [...VALID_MILESTONES];
   }
-  const items = String(raw)
-    .split(",")
-    .map((s) => s.trim().toLowerCase())
-    .filter(Boolean);
-  if (items.length === 0) return [...VALID_MILESTONES];
+  const str = String(raw);
+  if (str.trim() === "") {
+    throw new Error("Invalid milestone: value cannot be whitespace-only");
+  }
+  const items = str.split(",").map((s) => s.trim().toLowerCase());
+  let hasAll = false;
   const out = [];
   for (const item of items) {
-    if (item === "all") return [...VALID_MILESTONES];
+    if (item === "") {
+      throw new Error(`Invalid empty milestone entry in '${raw}'`);
+    }
+    if (item === "all") {
+      hasAll = true;
+      continue;
+    }
     if (!VALID_MILESTONES.includes(item)) {
       throw new Error(`Invalid milestone '${item}': expected one of ${VALID_MILESTONES.join(",")} or all`);
     }
     if (!out.includes(item)) out.push(item);
   }
-  return out;
+  return hasAll ? [...VALID_MILESTONES] : out;
 }
 
 export function normalizeTiers(raw) {
-  if (raw === undefined || raw === null || raw === "" || String(raw).toLowerCase() === "all") {
+  if (raw === undefined || raw === null || raw === "") {
     return [...VALID_TIERS];
   }
-  const items = String(raw)
-    .split(",")
-    .map((s) => s.trim().toLowerCase())
-    .filter(Boolean);
-  if (items.length === 0) return [...VALID_TIERS];
+  const str = String(raw);
+  if (str.trim() === "") {
+    throw new Error("Invalid tier: value cannot be whitespace-only");
+  }
+  const items = str.split(",").map((s) => s.trim().toLowerCase());
+  let hasAll = false;
   const out = [];
   for (const item of items) {
-    if (item === "all") return [...VALID_TIERS];
+    if (item === "") {
+      throw new Error(`Invalid empty tier entry in '${raw}'`);
+    }
+    if (item === "all") {
+      hasAll = true;
+      continue;
+    }
     const parsed = item === "live-smoke" ? "live-smoke" : Number(item);
     if (!VALID_TIERS.includes(parsed)) {
       throw new Error(`Invalid tier '${item}': expected 1,2,3,4,live-smoke or all`);
     }
     if (!out.includes(parsed)) out.push(parsed);
   }
-  return out;
+  return hasAll ? [...VALID_TIERS] : out;
 }
 
 export function normalizeBrowsers(raw) {
-  if (!raw) return ["chromium"];
-  const items = String(raw)
-    .split(",")
-    .map((s) => s.trim().toLowerCase())
-    .filter(Boolean);
-  if (items.length === 0) return ["chromium"];
+  if (raw === undefined || raw === null || raw === "") return ["chromium"];
+  const str = String(raw);
+  if (str.trim() === "") {
+    throw new Error("Invalid browser: value cannot be whitespace-only");
+  }
+  const items = str.split(",").map((s) => s.trim().toLowerCase());
   for (const b of items) {
-    if (!VALID_BROWSERS.includes(b)) {
+    if (!b || !VALID_BROWSERS.includes(b)) {
       throw new Error(`Invalid browser '${b}': expected ${VALID_BROWSERS.join(",")}`);
     }
   }
   return [...new Set(items)];
+}
+
+export function validateHttpUrl(raw, label) {
+  const text = String(raw).trim();
+  if (!text) {
+    throw new Error(`Invalid ${label} '${raw}': URL cannot be empty`);
+  }
+  let parsed;
+  try {
+    parsed = new URL(text);
+  } catch {
+    throw new Error(`Invalid ${label} '${raw}': expected absolute http(s):// URL`);
+  }
+  if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || !parsed.hostname) {
+    throw new Error(`Invalid ${label} '${raw}': only http:// and https:// URLs are allowed`);
+  }
+  return text.replace(/\/+$/, "");
 }
 
 export function parseSeed(raw) {
@@ -104,8 +135,9 @@ export function resolveConfig(overrides = {}) {
   }
   const bootMiniflare = bootNorm === "miniflare" || bootNorm === "1" || bootNorm === "true";
 
-  const baseUrlRaw = overrides.baseUrl ?? env.SUPER_E2E_BASE_URL ?? "";
-  const baseUrl = baseUrlRaw ? String(baseUrlRaw).replace(/\/+$/, "") : "";
+  const baseUrlRaw = overrides.baseUrl ?? env.SUPER_E2E_BASE_URL;
+  const baseUrl =
+    baseUrlRaw !== undefined && baseUrlRaw !== "" ? validateHttpUrl(baseUrlRaw, "SUPER_E2E_BASE_URL") : "";
 
   let target = overrides.target ?? env.SUPER_E2E_TARGET ?? "";
   if (target) {
@@ -121,10 +153,10 @@ export function resolveConfig(overrides = {}) {
     target = undefined;
   }
 
-  const liveUrl = String(overrides.liveUrl ?? env.SUPER_E2E_LIVE_URL ?? DEFAULT_LIVE_URL).replace(/\/+$/, "");
-  const explorerUrl = String(
-    overrides.explorerUrl ?? env.SUPER_E2E_EXPLORER_URL ?? DEFAULT_EXPLORER_URL,
-  ).replace(/\/+$/, "");
+  const liveUrlRaw = overrides.liveUrl ?? env.SUPER_E2E_LIVE_URL ?? DEFAULT_LIVE_URL;
+  const liveUrl = validateHttpUrl(liveUrlRaw, "SUPER_E2E_LIVE_URL");
+  const explorerUrlRaw = overrides.explorerUrl ?? env.SUPER_E2E_EXPLORER_URL ?? DEFAULT_EXPLORER_URL;
+  const explorerUrl = validateHttpUrl(explorerUrlRaw, "SUPER_E2E_EXPLORER_URL");
 
   const milestones = normalizeMilestones(overrides.milestone ?? env.SUPER_E2E_MILESTONE ?? "all");
   const tiers = normalizeTiers(overrides.tier ?? env.SUPER_E2E_TIER ?? "all");
@@ -174,14 +206,23 @@ async function importFromPath(rawPath) {
 export async function loadPlaywright(explicitPath = process.env.PLAYWRIGHT_CORE) {
   const attempted = [];
 
-  // Tier 1: Explicit PLAYWRIGHT_CORE
-  if (explicitPath) {
-    attempted.push(`PLAYWRIGHT_CORE=${explicitPath}`);
+  // Tier 1: Explicit PLAYWRIGHT_CORE — fail closed instead of silently falling back.
+  if (explicitPath !== undefined && explicitPath !== "") {
+    if (!String(explicitPath).trim()) {
+      throw makeMissingArtifactError("Explicit PLAYWRIGHT_CORE path cannot be whitespace-only");
+    }
+    const resolvedExplicit = resolve(explicitPath);
+    if (!existsSync(resolvedExplicit)) {
+      throw makeMissingArtifactError(`Explicit PLAYWRIGHT_CORE path does not exist: ${resolvedExplicit}`);
+    }
     try {
-      const { pw } = await importFromPath(explicitPath);
-      return { ...pw, __source: `env:${explicitPath}` };
+      const { pw } = await importFromPath(resolvedExplicit);
+      return { ...pw, __source: `env:${resolvedExplicit}` };
     } catch (err) {
-      attempted.push(`(failed: ${err.message})`);
+      throw makeMissingArtifactError(
+        `Failed to load explicit PLAYWRIGHT_CORE '${resolvedExplicit}': ${err.message}`,
+        err,
+      );
     }
   }
 
@@ -301,8 +342,8 @@ export function resolveIdBinary(repoRoot = REPO_ROOT) {
     process.env.ID_BIN,
     process.env.CARGO_BIN_EXE_id,
     process.env.ID_BINARY,
-    resolve(repoRoot, "pkgs/id/target/release/id"),
     resolve(repoRoot, "pkgs/id/target/debug/id"),
+    resolve(repoRoot, "pkgs/id/target/release/id"),
   ].filter(Boolean);
 
   for (const candidate of candidates) {

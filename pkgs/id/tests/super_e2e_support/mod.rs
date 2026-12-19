@@ -151,7 +151,57 @@ impl OracleTracker {
         self.record_assertion();
     }
 
-    /// Verify local compute latency SLA (`<1ms`/`<10ms`; `>=100ms` forbidden without issue link).
+    /// Verify an HTTP `416 Range Not Satisfiable` response (`ORA-BAO-STREAM`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn assert_http_range_416(
+        &mut self,
+        status: u16,
+        accept_ranges: Option<&str>,
+        content_range: Option<&str>,
+        content_length: Option<&str>,
+        nosniff: Option<&str>,
+        csp: Option<&str>,
+        body: &[u8],
+        total_len: usize,
+    ) {
+        let ora = OracleId::OraBaoStream.as_str();
+        assert_eq!(status, 416, "[{}] {ora}: expected HTTP 416, got {status}", self.case_id);
+        assert_eq!(
+            accept_ranges.map(str::to_ascii_lowercase).as_deref(),
+            Some("bytes"),
+            "[{}] {ora}: 416 missing Accept-Ranges: bytes (got {accept_ranges:?})",
+            self.case_id,
+        );
+        let expected_cr = format!("bytes */{total_len}");
+        assert_eq!(
+            content_range,
+            Some(expected_cr.as_str()),
+            "[{}] {ora}: 416 Content-Range mismatch",
+            self.case_id,
+        );
+        assert_eq!(
+            content_length,
+            Some("0"),
+            "[{}] {ora}: 416 Content-Length must be 0 (got {content_length:?})",
+            self.case_id,
+        );
+        assert!(body.is_empty(), "[{}] {ora}: 416 body must be empty", self.case_id);
+        assert_eq!(
+            nosniff.map(str::to_ascii_lowercase).as_deref(),
+            Some("nosniff"),
+            "[{}] {ora}: 416 missing X-Content-Type-Options: nosniff",
+            self.case_id,
+        );
+        assert_eq!(
+            csp,
+            Some("default-src 'none'; sandbox"),
+            "[{}] {ora}: 416 missing sandbox CSP (got {csp:?})",
+            self.case_id,
+        );
+        self.record_assertion();
+    }
+
+    /// Verify local compute latency SLA (`p99 <= ceiling`; `>=100ms` also requires a valid issue ref).
     pub fn assert_latency_sla(
         &mut self,
         samples_us: &[u64],
@@ -166,20 +216,19 @@ impl OracleTracker {
         );
         let mut sorted = samples_us.to_vec();
         sorted.sort_unstable();
-        let p99_idx = ((sorted.len() * 99) / 100).min(sorted.len() - 1);
+        let p99_idx = (sorted.len() * 99).div_ceil(100).saturating_sub(1);
         let p99 = sorted[p99_idx];
+        assert!(
+            p99 <= p99_ceiling_us,
+            "[{}] {}: local p99={p99}us > ceiling {p99_ceiling_us}us",
+            self.case_id,
+            OracleId::OraScaleLat.as_str()
+        );
         if p99 >= 100_000 {
-            let has_issue = open_latency_issue.is_some_and(|s| !s.trim().is_empty());
+            let has_issue = open_latency_issue.is_some_and(is_valid_issue_ref);
             assert!(
                 has_issue,
-                "[{}] {}: local p99={p99}us >= 100ms without open GitHub issue reference",
-                self.case_id,
-                OracleId::OraScaleLat.as_str()
-            );
-        } else {
-            assert!(
-                p99 < p99_ceiling_us,
-                "[{}] {}: local p99={p99}us >= ceiling {p99_ceiling_us}us",
+                "[{}] {}: local p99={p99}us >= 100ms without valid GitHub issue reference",
                 self.case_id,
                 OracleId::OraScaleLat.as_str()
             );
@@ -187,19 +236,35 @@ impl OracleTracker {
         self.record_assertion();
     }
 
-    /// Verify a stale/unauthorized cursor or query fails closed (`ORA-GRAPH-QUERY`).
+    /// Verify a stale/unauthorized cursor or query fails closed with an expected error (`ORA-GRAPH-QUERY`).
     pub fn assert_cursor_rejected<T: std::fmt::Debug, E: std::fmt::Debug>(
         &mut self,
         res: &Result<T, E>,
+        expected_substring: &str,
         context: &str,
     ) {
         assert!(
-            res.is_err(),
-            "[{}] {}: expected fail-closed error for {context}, got Ok({:?})",
+            !expected_substring.trim().is_empty(),
+            "[{}] {}: expected_substring cannot be empty",
             self.case_id,
             OracleId::OraGraphQuery.as_str(),
-            res
         );
+        match res {
+            Ok(val) => panic!(
+                "[{}] {}: expected fail-closed error for {context}, got Ok({val:?})",
+                self.case_id,
+                OracleId::OraGraphQuery.as_str(),
+            ),
+            Err(err) => {
+                let dbg = format!("{err:?}");
+                assert!(
+                    dbg.contains(expected_substring),
+                    "[{}] {}: expected error containing '{expected_substring}' for {context}, got {dbg}",
+                    self.case_id,
+                    OracleId::OraGraphQuery.as_str(),
+                );
+            }
+        }
         self.record_assertion();
     }
 
@@ -215,19 +280,40 @@ impl OracleTracker {
     }
 }
 
+fn is_valid_issue_ref(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if let Some(rest) = trimmed.strip_prefix('#') {
+        return !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit());
+    }
+    if let Some(rest) = trimmed.strip_prefix("https://github.com/") {
+        let parts: Vec<&str> = rest.split('/').collect();
+        return parts.len() == 4
+            && !parts[0].is_empty()
+            && !parts[1].is_empty()
+            && !parts[0].chars().any(char::is_whitespace)
+            && !parts[1].chars().any(char::is_whitespace)
+            && parts[2] == "issues"
+            && !parts[3].is_empty()
+            && parts[3].bytes().all(|b| b.is_ascii_digit());
+    }
+    false
+}
+
 impl Drop for OracleTracker {
     fn drop(&mut self) {
-        if !self.finished && !std::thread::panicking() && self.assertions == 0 {
+        if !self.finished && !std::thread::panicking() {
             panic!(
-                "[{}] ({}) vacuous test blocked in Drop: 0 oracle assertions recorded",
+                "[{}] ({}) tracker dropped without calling finish() (assertions={})",
                 self.case_id,
-                self.oracle.as_str()
+                self.oracle.as_str(),
+                self.assertions
             );
         }
     }
 }
 
 /// Resolve the compiled `id` binary path from env or Cargo build output.
+/// Prefers `target/debug/id` before `target/release/id` to avoid stale release binaries.
 #[must_use]
 pub fn id_binary() -> PathBuf {
     for key in ["ID_BIN", "ID_BINARY", "CARGO_BIN_EXE_id"] {
@@ -245,7 +331,7 @@ pub fn id_binary() -> PathBuf {
         }
     }
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    for rel in ["target/release/id", "target/debug/id"] {
+    for rel in ["target/debug/id", "target/release/id"] {
         let p = manifest_dir.join(rel);
         if p.is_file() {
             return p;
@@ -285,11 +371,19 @@ pub fn run_id_cli(work_dir: &Path, args: &[&str], stdin_bytes: Option<&[u8]>) ->
         cmd.stdin(Stdio::null());
     }
     let mut child = cmd.spawn().expect("spawn id CLI");
-    if let Some(input) = stdin_bytes {
+    let writer = stdin_bytes.map(|input| {
         let mut stdin = child.stdin.take().expect("stdin piped");
-        stdin.write_all(input).expect("write stdin");
-    }
+        let owned = input.to_vec();
+        std::thread::spawn(move || match stdin.write_all(&owned) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::BrokenPipe => {}
+            Err(err) => panic!("write stdin: {err}"),
+        })
+    });
     let out = child.wait_with_output().expect("wait id CLI");
+    if let Some(handle) = writer {
+        handle.join().expect("stdin writer thread panicked");
+    }
     let wall_us = u64::try_from(t0.elapsed().as_micros()).unwrap_or(u64::MAX);
     CliOutput {
         exit_code: out.status.code().unwrap_or(-1),
@@ -297,6 +391,33 @@ pub fn run_id_cli(work_dir: &Path, args: &[&str], stdin_bytes: Option<&[u8]>) ->
         stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
         stdout_bytes: out.stdout,
         wall_us,
+    }
+}
+
+struct ChildGuard {
+    child: Option<Child>,
+}
+
+impl ChildGuard {
+    const fn new(child: Child) -> Self {
+        Self { child: Some(child) }
+    }
+
+    fn child_mut(&mut self) -> &mut Child {
+        self.child.as_mut().expect("child still guarded")
+    }
+
+    fn into_inner(mut self) -> Child {
+        self.child.take().expect("child still guarded")
+    }
+}
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }
 
@@ -350,18 +471,20 @@ impl SuperIdServer {
         args.extend(extra_args.iter().map(|s| (*s).to_owned()));
 
         let expect_web = extra_args.iter().any(|a| *a == "--web");
-        let mut child = Command::new(id_binary())
-            .args(&args)
-            .current_dir(&data_dir)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("spawn id serve");
+        let mut guard = ChildGuard::new(
+            Command::new(id_binary())
+                .args(&args)
+                .current_dir(&data_dir)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("spawn id serve"),
+        );
 
         let stderr_buf = Arc::new(Mutex::new(String::new()));
         let buf_clone = Arc::clone(&stderr_buf);
-        let mut stderr = child.stderr.take().expect("stderr piped");
+        let mut stderr = guard.child_mut().stderr.take().expect("stderr piped");
         let stderr_thread = std::thread::spawn(move || {
             let mut chunk = [0_u8; 4096];
             loop {
@@ -369,15 +492,17 @@ impl SuperIdServer {
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
                         let s = String::from_utf8_lossy(&chunk[..n]);
-                        if let Ok(mut guard) = buf_clone.lock() {
-                            guard.push_str(&s);
+                        if let Ok(mut buf) = buf_clone.lock()
+                            && buf.len() < 1024 * 1024
+                        {
+                            buf.push_str(&s);
                         }
                     }
                 }
             }
         });
 
-        let stdout = child.stdout.take().expect("stdout piped");
+        let stdout = guard.child_mut().stdout.take().expect("stdout piped");
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines() {
@@ -392,7 +517,7 @@ impl SuperIdServer {
         let mut web_port: Option<u16> = None;
 
         while Instant::now() < deadline {
-            if let Some(status) = child.try_wait().expect("try_wait") {
+            if let Some(status) = guard.child_mut().try_wait().expect("try_wait") {
                 std::thread::sleep(Duration::from_millis(50));
                 let err = stderr_buf.lock().map(|g| g.clone()).unwrap_or_default();
                 panic!("id serve exited early with {status}\nstderr:\n{err}");
@@ -411,9 +536,8 @@ impl SuperIdServer {
                         }
                     }
                 }
-                Ok(Err(_)) => break,
+                Ok(Err(_)) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
             }
             if node_id.is_some() && (!expect_web || web_port.is_some()) {
                 break;
@@ -422,13 +546,14 @@ impl SuperIdServer {
 
         // Also cross-check `.iroh-serve.lock` for web_port if stdout matched early.
         let lock_path = data_dir.join(".iroh-serve.lock");
-        if expect_web && web_port.is_none() && lock_path.is_file() {
-            if let Ok(text) = std::fs::read_to_string(&lock_path)
-                && let Ok(json) = serde_json::from_str::<serde_json::Value>(&text)
-                && let Some(p) = json["web_port"].as_u64()
-            {
-                web_port = u16::try_from(p).ok();
-            }
+        if expect_web
+            && web_port.is_none()
+            && lock_path.is_file()
+            && let Ok(text) = std::fs::read_to_string(&lock_path)
+            && let Ok(json) = serde_json::from_str::<serde_json::Value>(&text)
+            && let Some(p) = json["web_port"].as_u64()
+        {
+            web_port = u16::try_from(p).ok();
         }
 
         let err = stderr_buf.lock().map(|g| g.clone()).unwrap_or_default();
@@ -440,7 +565,7 @@ impl SuperIdServer {
         Self {
             _dir: dir,
             data_dir,
-            child,
+            child: guard.into_inner(),
             stderr_buf,
             _stderr_thread: stderr_thread,
             node_id,
@@ -480,12 +605,4 @@ impl Drop for SuperIdServer {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
-}
-
-/// Read current process resident set size in bytes on Linux via `/proc/self/statm`.
-#[must_use]
-pub fn current_rss_bytes() -> Option<u64> {
-    let text = std::fs::read_to_string("/proc/self/statm").ok()?;
-    let pages = text.split_whitespace().nth(1)?.parse::<u64>().ok()?;
-    Some(pages * 4096)
 }

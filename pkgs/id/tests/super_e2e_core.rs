@@ -26,8 +26,8 @@ use id_core::graph::blob_object::{
 use id_core::graph::datalog::{
     Arg, DatalogLimits, Literal, Program, Rule, evaluate as eval_datalog,
 };
-use id_core::graph::live_query::QueryFeed;
-use id_core::graph::live_sub::{HostConfig, LiveSubHost, Registration, SubEvent};
+use id_core::graph::live_query::{QueryFeed, decode_row_key};
+use id_core::graph::live_sub::{DeltaOp, GapReason, HostConfig, LiveSubHost, Registration, SubEvent};
 use id_core::graph::query::{
     DisclosureProfile, GraphReadPolicy, Profile, Query, Snapshot, StoredAssertion, TermPattern,
     TriplePattern, Variable,
@@ -41,7 +41,7 @@ use id_store::admission::{
 };
 use id_store::blob_object_store::{BlobObjectStore, PutOutcome};
 use id_store::graph_index::{AssertionKey, GraphIndex, IndexedTriple, Pattern};
-use id_store::graph_live_sub::GraphLiveSubBridge;
+use id_store::graph_live_sub::{GraphLiveSubBridge, decode_row_triple};
 use id_store::graph_query_ir::{Clause, GraphQueryIR, JoinQuery, QueryError, Term as IrTerm};
 use id_worlds::world::JournalEntry;
 use id_worlds::world_store::{
@@ -51,7 +51,7 @@ use proptest::prelude::*;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use super_e2e_support::{OracleId, OracleTracker, current_rss_bytes, run_id_cli};
+use super_e2e_support::{OracleId, OracleTracker, run_id_cli};
 
 #[derive(Debug)]
 struct StaticPolicy {
@@ -115,7 +115,8 @@ fn make_stored_assertion(g: u8, idx: u32, s: &str, p: &str, o: &str) -> StoredAs
 }
 
 /// Oracle (`ORA-BAO-STREAM`): real `id put` / `id get` / `id graph add` / `id graph get`
-/// preserve exact multi-chunk bytes, produce canonical `raw-blake3-256` digests, and keep RSS bounded.
+/// preserve exact multi-chunk bytes and produce canonical `raw-blake3-256` digests.
+/// Child peak RSS ceiling verification belongs to Wave 2 `super_e2e_scale_latency` using real `VmHWM`/`wait4`.
 #[test]
 fn cli_multi_chunk_put_get_and_graph_add_ora_bao_stream() {
     let mut tracker = OracleTracker::new("T1-A2-04-CORE-CLI", OracleId::OraBaoStream);
@@ -132,8 +133,6 @@ fn cli_multi_chunk_put_get_and_graph_add_ora_bao_stream() {
     std::fs::write(&src_file, &payload).unwrap();
     let expected_cid = cid(&payload);
     tracker.assert_content_id(&payload, &expected_cid);
-
-    let rss_before = current_rss_bytes().unwrap_or(0);
     let put = run_id_cli(
         tmp.path(),
         &[
@@ -195,12 +194,6 @@ fn cli_multi_chunk_put_get_and_graph_add_ora_bao_stream() {
     );
     assert_eq!(g_get.exit_code, 0, "id graph get failed: {}", g_get.stderr);
     assert_eq!(std::fs::read(&g_out).unwrap(), payload);
-    if let Some(rss_after) = current_rss_bytes() {
-        assert!(
-            rss_after.saturating_sub(rss_before) < 64 * 1024 * 1024,
-            "RSS growth exceeded 64 MiB"
-        );
-    }
     tracker.record_assertion();
     tracker.finish();
 }
@@ -286,17 +279,20 @@ fn graph_index_join_cursor_and_disclosure_ora_graph_query() {
     let c1 = p1.next_cursor.clone().unwrap();
     let p2 = scan_ir.scan(&idx, &policy_g1, Some(&c1), 1).unwrap();
     assert!(p2.next_cursor.is_none());
-    let mut paged: Vec<_> = p1.rows.into_iter().chain(p2.rows).collect();
+    let paged: Vec<_> = p1.rows.into_iter().chain(p2.rows).collect();
     let full = scan_ir.scan(&idx, &policy_g1, None, 10).unwrap().rows;
     assert_eq!(paged, full);
-    paged.clear();
+    let alice_objects: BTreeSet<Vec<u8>> = paged.iter().map(|r| r.object.clone()).collect();
+    assert_eq!(
+        alice_objects,
+        BTreeSet::from([b"bob".to_vec(), b"carol".to_vec()])
+    );
     tracker.record_assertion();
 
     // Epoch bump rejects cached cursor fail-closed
     let policy_g1_epoch11 = StaticPolicy::new(&[1], 11, DisclosureProfile::LowDisclosure);
     let stale_res = scan_ir.scan(&idx, &policy_g1_epoch11, Some(&c1), 1);
-    assert!(matches!(stale_res, Err(QueryError::CursorMismatch)));
-    tracker.assert_cursor_rejected(&stale_res, "policy epoch bump");
+    tracker.assert_cursor_rejected(&stale_res, "CursorMismatch", "policy epoch bump");
 
     // LowDisclosure on unreadable graph 2 returns empty zero-cost page (no leak)
     let denied_ir = GraphQueryIR::new(Pattern {
@@ -308,6 +304,11 @@ fn graph_index_join_cursor_and_disclosure_ora_graph_query() {
     let denied_page = denied_ir.scan(&idx, &policy_g1, None, 10).unwrap();
     assert!(denied_page.rows.is_empty());
     assert_eq!(denied_page.cost.scanned_rows, 0);
+
+    // DiscloseUnauthorized on unreadable graph 2 refuses explicitly with UnauthorizedGraph
+    let policy_disclose = StaticPolicy::new(&[1], 10, DisclosureProfile::DiscloseUnauthorized);
+    let unauth_res = denied_ir.scan(&idx, &policy_disclose, None, 10);
+    tracker.assert_cursor_rejected(&unauth_res, "UnauthorizedGraph", "unreadable graph scan");
     tracker.record_assertion();
 
     // Multi-pattern JoinQuery over graph 1
@@ -339,12 +340,23 @@ fn graph_index_join_cursor_and_disclosure_ora_graph_query() {
         topics,
         BTreeSet::from([b"rust".to_vec(), b"wasm".to_vec()])
     );
+
+    // JoinQuery touching unreadable graph 2 under LowDisclosure returns empty zero-cost page
+    let denied_join = JoinQuery::new(vec![Clause {
+        graph: [2; 32],
+        subject: IrTerm::Var("s".to_owned()),
+        predicate: IrTerm::Const(b"likes".to_vec()),
+        object: IrTerm::Var("o".to_owned()),
+    }]);
+    let dj = denied_join.execute(&idx, &policy_g1, None, 10).unwrap();
+    assert!(dj.rows.is_empty());
+    assert_eq!(dj.cost.scanned_rows, 0);
     tracker.record_assertion();
     tracker.finish();
 }
 
 /// Oracle (`ORA-GRAPH-QUERY`): `GraphLiveSubBridge` and `QueryFeed` propagate incremental
-/// inserts, updates, withdrawals, and policy-epoch gap resets cleanly.
+/// inserts, withdrawals, and policy-epoch gap resets with exact decoded row payloads.
 #[test]
 fn graph_live_sub_bridge_and_query_feed_ora_graph_query() {
     let mut tracker = OracleTracker::new("T1-A2-06-LIVE-SUB", OracleId::OraGraphQuery);
@@ -369,14 +381,57 @@ fn graph_live_sub_bridge_and_query_feed_ora_graph_query() {
     let sub_id = bridge
         .subscribe_pattern(&idx, &policy, vis_key, &ir, 8, None, 10)
         .unwrap();
-    let snap_ev = bridge.poll(sub_id).unwrap();
-    assert!(matches!(snap_ev, SubEvent::SnapshotPage { complete: true, .. }));
+    match bridge.poll(sub_id).unwrap() {
+        SubEvent::SnapshotPage {
+            rows,
+            complete: true,
+            ..
+        } => {
+            assert_eq!(rows.len(), 1);
+            let decoded = decode_row_triple(&rows[0]).unwrap();
+            assert_eq!(
+                decoded,
+                ([1; 32], b"ada".to_vec(), b"status".to_vec(), b"online".to_vec())
+            );
+        }
+        other => panic!("expected complete SnapshotPage, got {other:?}"),
+    }
     tracker.record_assertion();
 
     let t2 = make_indexed_triple(1, 2, 0, "grace", "status", "ready");
     bridge.apply_mutations(vis_key, &[t2], &[]).unwrap();
-    let delta_ev = bridge.poll(sub_id).unwrap();
-    assert!(matches!(delta_ev, SubEvent::Delta { .. }));
+    match bridge.poll(sub_id).unwrap() {
+        SubEvent::Delta { batch, .. } => {
+            assert_eq!(batch.ops.len(), 1);
+            match &batch.ops[0] {
+                DeltaOp::Insert { key, .. } => {
+                    let decoded: ([u8; 32], Vec<u8>, Vec<u8>, Vec<u8>) =
+                        postcard::from_bytes(key).unwrap();
+                    assert_eq!(
+                        decoded,
+                        ([1; 32], b"grace".to_vec(), b"status".to_vec(), b"ready".to_vec())
+                    );
+                }
+                other => panic!("expected DeltaOp::Insert, got {other:?}"),
+            }
+        }
+        other => panic!("expected Delta, got {other:?}"),
+    }
+    bridge.apply_mutations(vis_key, &[], &[t1]).unwrap();
+    match bridge.poll(sub_id).unwrap() {
+        SubEvent::Delta { batch, .. } => {
+            assert_eq!(batch.ops.len(), 1);
+            assert!(matches!(&batch.ops[0], DeltaOp::Retract { .. }));
+        }
+        other => panic!("expected retract Delta, got {other:?}"),
+    }
+    bridge.bump_policy_epoch(&vis_key);
+    assert!(matches!(
+        bridge.poll(sub_id).unwrap(),
+        SubEvent::GapReset {
+            reason: GapReason::PolicyEpoch
+        }
+    ));
     tracker.record_assertion();
 
     // QueryFeed differential check against Snapshot
@@ -414,7 +469,13 @@ fn graph_live_sub_bridge_and_query_feed_ora_graph_query() {
     let s2 = Snapshot::new(vec![make_stored_assertion(1, 1, "ada", "likes", "id")]);
     let o2 = feed.refresh(&s2, &policy, &Profile::INITIAL, &mut host).unwrap();
     assert_eq!(o2.withdrawn, 1);
-    assert_eq!(feed.rows().len(), 1);
+    let surviving = feed.rows();
+    assert_eq!(surviving.len(), 1);
+    assert_eq!(surviving[0].1, 1);
+    assert_eq!(
+        decode_row_key(&surviving[0].0).unwrap(),
+        vec![test_graph_term("id")]
+    );
     tracker.record_assertion();
     tracker.finish();
 }
@@ -467,7 +528,67 @@ fn datalog_and_masked_accelerator_ora_port_cap() {
         ],
     };
     let eval = eval_datalog(&prog, &snap, &policy, &DatalogLimits::INITIAL).unwrap();
-    assert_eq!(eval.derived.len(), 3); // (a,b), (a,c), (b,c); graph 2 masked out
+    let derived_set: BTreeSet<(Vec<u8>, Vec<u8>, Vec<u8>)> = eval
+        .derived
+        .iter()
+        .map(|d| {
+            (
+                d.predicate.to_bytes().unwrap(),
+                d.subject.to_bytes().unwrap(),
+                d.object.to_bytes().unwrap(),
+            )
+        })
+        .collect();
+    let enc = |s: &str| test_graph_term(s).to_bytes().unwrap();
+    assert_eq!(
+        derived_set,
+        BTreeSet::from([
+            (enc("anc"), enc("a"), enc("b")),
+            (enc("anc"), enc("a"), enc("c")),
+            (enc("anc"), enc("b"), enc("c")),
+        ])
+    );
+
+    // Stratified negation check: unblocked(X, Y) :- parent(X, Y), not blocked(X, Y).
+    let neg_snap = Snapshot::new(vec![
+        make_stored_assertion(1, 1, "a", "parent", "b"),
+        make_stored_assertion(1, 2, "b", "parent", "c"),
+        make_stored_assertion(1, 3, "a", "blocked", "b"),
+    ]);
+    let neg_prog = Program {
+        rules: vec![Rule {
+            head_predicate: test_graph_term("unblocked"),
+            head_subject: v("X"),
+            head_object: v("Y"),
+            body: vec![
+                Literal {
+                    predicate: test_graph_term("parent"),
+                    subject: v("X"),
+                    object: v("Y"),
+                    negated: false,
+                },
+                Literal {
+                    predicate: test_graph_term("blocked"),
+                    subject: v("X"),
+                    object: v("Y"),
+                    negated: true,
+                },
+            ],
+        }],
+    };
+    let neg_eval = eval_datalog(&neg_prog, &neg_snap, &policy, &DatalogLimits::INITIAL).unwrap();
+    let neg_set: BTreeSet<(Vec<u8>, Vec<u8>, Vec<u8>)> = neg_eval
+        .derived
+        .iter()
+        .map(|d| {
+            (
+                d.predicate.to_bytes().unwrap(),
+                d.subject.to_bytes().unwrap(),
+                d.object.to_bytes().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(neg_set, BTreeSet::from([(enc("unblocked"), enc("b"), enc("c"))]));
     tracker.record_assertion();
 
     let scope = VisibilityScope::new([LogicalGraphId::new([1; 32]), LogicalGraphId::new([2; 32])]);
@@ -573,7 +694,19 @@ fn file_journal_admission_replay_idempotency_ora_world_auth() {
     assert!(matches!(replay, WorldJournalAdmissionOutcome::AlreadyCommitted { .. }));
     drop(j2);
     let (_, entries2) = FileJournal::open(&jpath, "super-e2e-world").unwrap();
-    assert_eq!(entries1.len(), entries2.len());
+    assert_eq!(entries1.len(), 2, "journal must contain Created header + 1 admitted entry");
+    assert_eq!(entries2, entries1);
+    assert!(matches!(
+        &entries1[0],
+        JournalEntry::Created { world_id, .. } if world_id == "super-e2e-world"
+    ));
+    assert!(matches!(
+        entries1[1],
+        JournalEntry::Revoked {
+            participant_id: 7,
+            ..
+        }
+    ));
     tracker.record_assertion();
     tracker.finish();
 }
@@ -614,6 +747,18 @@ fn cli_portable_graph_eval_apply_and_tamper_pack_ora_graph_query() {
         Some(plan.to_string().as_bytes()),
     );
     assert_eq!(apply_out.exit_code, 0, "apply failed: {}", apply_out.stderr);
+    let match_q = "MATCH (a)-[e:mentors]->(b) WHERE e.weight=42 RETURN a.label AS src, b.label AS dst";
+    let match_out = run_id_cli(
+        tmp.path(),
+        &["graph", "--store", store.to_str().unwrap(), "match", match_q],
+        None,
+    );
+    assert_eq!(match_out.exit_code, 0, "match failed: {}", match_out.stderr);
+    assert_eq!(
+        serde_json::from_str::<Value>(&match_out.stdout).unwrap(),
+        json!([{"src": "Alice", "dst": "Bob"}])
+    );
+
     let pack_path = tmp.path().join("export.idpack");
     let share_out = run_id_cli(
         tmp.path(),
@@ -632,6 +777,32 @@ fn cli_portable_graph_eval_apply_and_tamper_pack_ora_graph_query() {
         None,
     );
     assert_eq!(share_out.exit_code, 0, "share failed: {}", share_out.stderr);
+
+    // Valid pack MUST unpack cleanly and answer the same query BEFORE testing tampered rejection.
+    let clean_ok = tmp.path().join("g2_ok");
+    let unpack_ok = run_id_cli(
+        tmp.path(),
+        &[
+            "graph",
+            "--store",
+            clean_ok.to_str().unwrap(),
+            "unpack",
+            pack_path.to_str().unwrap(),
+        ],
+        None,
+    );
+    assert_eq!(unpack_ok.exit_code, 0, "valid unpack failed: {}", unpack_ok.stderr);
+    let ok_match = run_id_cli(
+        tmp.path(),
+        &["graph", "--store", clean_ok.to_str().unwrap(), "match", match_q],
+        None,
+    );
+    assert_eq!(ok_match.exit_code, 0, "post-unpack match failed: {}", ok_match.stderr);
+    assert_eq!(
+        serde_json::from_str::<Value>(&ok_match.stdout).unwrap(),
+        json!([{"src": "Alice", "dst": "Bob"}])
+    );
+
     let mut bytes = std::fs::read(&pack_path).unwrap();
     *bytes.last_mut().unwrap() ^= 0xff;
     let bad_pack = tmp.path().join("tampered.idpack");
@@ -655,24 +826,28 @@ fn cli_portable_graph_eval_apply_and_tamper_pack_ora_graph_query() {
 proptest! {
     #![proptest_config(ProptestConfig {
         failure_persistence: None,
-        cases: 24,
+        cases: 32,
         ..ProptestConfig::default()
     })]
 
     /// Property (`PBT-02` / `PBT-04` preview): `KeysetCursorV2` page concatenation equals
-    /// full scan, epoch increments always refuse resume, and 1-bit payload corruption fails BLAKE3.
+    /// full scan and the exact expected object set, epoch increments refuse resume, and
+    /// 1-bit corruption at any payload offset fails BLAKE3.
     #[test]
     fn pbt_keyset_cursor_pagination_and_bao_tamper_invariants(
-        count in 1usize..12,
+        count in 0usize..12,
         page_size in 1usize..5,
         payload_len in 64usize..4096,
-        flip_idx in 0usize..64,
+        flip_idx in any::<usize>(),
     ) {
         let mut tracker = OracleTracker::new("PBT-M1-CURSOR-BAO", OracleId::OraGraphQuery);
         let tmp = TempDir::new().unwrap();
         let idx = GraphIndex::open(tmp.path().join("pbt_idx.redb")).unwrap();
         let rows: Vec<_> = (0..count)
             .map(|i| make_indexed_triple(1, u8::try_from(i + 1).unwrap(), 0, "s", "p", &format!("v{i:02}")))
+            .collect();
+        let expected_objs: BTreeSet<Vec<u8>> = (0..count)
+            .map(|i| format!("v{i:02}").into_bytes())
             .collect();
         idx.rebuild(rows).unwrap();
         let policy = StaticPolicy::new(&[1], 1, DisclosureProfile::DiscloseUnauthorized);
@@ -685,15 +860,28 @@ proptest! {
         let full = ir.scan(&idx, &policy, None, 100).unwrap().rows;
         let mut combined = Vec::new();
         let mut cursor: Option<Vec<u8>> = None;
+        let mut first_cursor: Option<Vec<u8>> = None;
         loop {
             let page = ir.scan(&idx, &policy, cursor.as_deref(), page_size).unwrap();
+            if first_cursor.is_none() {
+                first_cursor.clone_from(&page.next_cursor);
+            }
             combined.extend(page.rows);
             match page.next_cursor {
                 Some(c) => cursor = Some(c),
                 None => break,
             }
         }
+        prop_assert_eq!(combined.len(), count);
+        let got_objs: BTreeSet<Vec<u8>> = combined.iter().map(|r| r.object.clone()).collect();
+        prop_assert_eq!(got_objs, expected_objs);
         prop_assert_eq!(combined, full);
+
+        if let Some(c) = first_cursor {
+            let bumped = StaticPolicy::new(&[1], 2, DisclosureProfile::DiscloseUnauthorized);
+            let err = ir.scan(&idx, &bumped, Some(&c), page_size);
+            prop_assert!(matches!(err, Err(QueryError::CursorMismatch)));
+        }
 
         let bytes: Vec<u8> = (0..payload_len).map(|i| u8::try_from(i % 251).unwrap()).collect();
         let expected_cid = raw_content_id(&bytes);

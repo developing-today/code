@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join, resolve, sep } from "node:path";
@@ -27,8 +27,30 @@ const MIME_TYPES = Object.freeze({
   ".txt": "text/plain; charset=utf-8",
 });
 
+const ALLOWED_LOCAL_SUBDIRS = new Set([
+  "super",
+  "store",
+  "community",
+  "pages",
+  "graph",
+  "tables",
+  "realms",
+  "player",
+  "garden",
+  "services",
+  "starter",
+]);
+
 function isWithin(base, target) {
   return target === base || target.startsWith(base.endsWith(sep) ? base : base + sep);
+}
+
+function isRegularFile(path) {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
 }
 
 export function requireLiveOrMiniflareTarget(config) {
@@ -56,7 +78,7 @@ async function resolveLocalAsset(pathname, esbuild, bundleCache) {
   const builtDir = resolve(ID_EXPLORER_ROOT, "built/try");
   if (existsSync(builtDir)) {
     const builtPath = resolve(builtDir, relFile);
-    if (isWithin(builtDir, builtPath) && existsSync(builtPath)) {
+    if (isWithin(builtDir, builtPath) && isRegularFile(builtPath)) {
       return { body: await readFile(builtPath), ext: extname(builtPath) };
     }
   }
@@ -64,11 +86,16 @@ async function resolveLocalAsset(pathname, esbuild, bundleCache) {
   // 2. Virtualized / source-mapped routes when built/ is absent in a clean worktree.
   if (relFile === "runtime.mjs" || relFile === "store/runtime.mjs" || relFile === "player/runtime.mjs") {
     const p = resolve(REPO_ROOT, "pkgs/id/examples/roc-web-wasm/web/runtime.mjs");
-    if (existsSync(p)) return { body: await readFile(p), ext: ".mjs" };
+    if (isRegularFile(p)) return { body: await readFile(p), ext: ".mjs" };
   }
-  if (relFile === "player/renderer.mjs" || relFile === "player/midway.mjs" || relFile === "player/styles.css") {
+  if (
+    relFile === "player/renderer.mjs" ||
+    relFile === "player/midway.mjs" ||
+    relFile === "player/live-session.mjs" ||
+    relFile === "player/styles.css"
+  ) {
     const p = resolve(REPO_ROOT, "pkgs/id/examples/roc-web-wasm/web", relFile.slice("player/".length));
-    if (existsSync(p)) return { body: await readFile(p), ext: extname(p) };
+    if (isRegularFile(p)) return { body: await readFile(p), ext: extname(p) };
   }
   if (relFile === "player/catalog.json") {
     const packagedPath = resolve(ID_EXPLORER_ROOT, "src/packaged.json");
@@ -107,15 +134,22 @@ async function resolveLocalAsset(pathname, esbuild, bundleCache) {
 
   // Root /try/* maps to starter/* if present
   if (!relFile.includes("/")) {
-    const starterFile = resolve(ID_EXPLORER_ROOT, "starter", relFile);
-    if (isWithin(resolve(ID_EXPLORER_ROOT, "starter"), starterFile) && existsSync(starterFile)) {
+    const starterDir = resolve(ID_EXPLORER_ROOT, "starter");
+    const starterFile = resolve(starterDir, relFile);
+    if (isWithin(starterDir, starterFile) && isRegularFile(starterFile)) {
       return { body: await readFile(starterFile), ext: extname(starterFile) };
     }
+    return null;
   }
 
-  // Direct subdirs (super/, store/, community/, pages/, graph/, etc.)
+  // Allowlist only real browser app subdirectories (never serve package.json, test/, src/, node_modules/).
+  const topDir = relFile.split("/")[0];
+  if (!ALLOWED_LOCAL_SUBDIRS.has(topDir)) {
+    return null;
+  }
+  const subdirBase = resolve(ID_EXPLORER_ROOT, topDir);
   const direct = resolve(ID_EXPLORER_ROOT, relFile);
-  if (isWithin(ID_EXPLORER_ROOT, direct) && existsSync(direct)) {
+  if (isWithin(subdirBase, direct) && isRegularFile(direct)) {
     return { body: await readFile(direct), ext: extname(direct) };
   }
   return null;
@@ -196,12 +230,24 @@ export async function bootMiniflareLaunchpad(opts = {}) {
     ],
   };
 
-  const mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(mfOptions) : mfOptions);
-  const ready = await mf.ready;
-  const port = ready.port || Number(ready.url?.port);
-  const proto = mfOptions.https ? "https" : "http";
-  const origin = `${proto}://127.0.0.1:${port}`;
-  const tlsDispatcher = new Agent({ connect: { rejectUnauthorized: false } });
+  let mf;
+  let tlsDispatcher;
+  let port;
+  let origin;
+  try {
+    mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(mfOptions) : mfOptions);
+    const ready = await mf.ready;
+    port = ready.port || Number(ready.url?.port);
+    const proto = mfOptions.https ? "https" : "http";
+    origin = `${proto}://127.0.0.1:${port}`;
+    tlsDispatcher = new Agent({ connect: { rejectUnauthorized: false } });
+  } catch (err) {
+    if (mf) await mf.dispose().catch(() => {});
+    if (tlsDispatcher) await tlsDispatcher.close().catch(() => {});
+    if (ownTempDir) await rm(persistDir, { recursive: true, force: true }).catch(() => {});
+    throw err;
+  }
+
   const openSockets = new Set();
   let disposed = false;
 
@@ -231,10 +277,16 @@ export async function bootMiniflareLaunchpad(opts = {}) {
         }
       }
       openSockets.clear();
-      await mf.dispose();
-      await tlsDispatcher.close();
-      if (ownTempDir && !keepPersistDir) {
-        await rm(persistDir, { recursive: true, force: true }).catch(() => {});
+      try {
+        await mf.dispose();
+      } finally {
+        try {
+          await tlsDispatcher.close();
+        } finally {
+          if (ownTempDir && !keepPersistDir) {
+            await rm(persistDir, { recursive: true, force: true }).catch(() => {});
+          }
+        }
       }
     },
   };
@@ -249,6 +301,7 @@ export function externalHttpTarget(baseUrl, kind = "local") {
   const { Agent, fetch: undiciFetch, WebSocket: UndiciWebSocket } = resolveWranglerPackage("undici");
   const isLoopback = /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(origin);
   const tlsDispatcher = isLoopback ? new Agent({ connect: { rejectUnauthorized: false } }) : undefined;
+  const openSockets = new Set();
   return {
     kind,
     origin,
@@ -256,8 +309,16 @@ export function externalHttpTarget(baseUrl, kind = "local") {
     tlsDispatcher,
     undiciFetch,
     UndiciWebSocket,
-    openSockets: new Set(),
+    openSockets,
     async dispose() {
+      for (const ws of openSockets) {
+        try {
+          ws.close(1000, "harness dispose");
+        } catch {
+          // already closed
+        }
+      }
+      openSockets.clear();
       if (tlsDispatcher) await tlsDispatcher.close();
     },
   };
@@ -384,14 +445,35 @@ export async function openWebSocket(target, pathOrUrl, opts = {}) {
       ...(target.tlsDispatcher ? { dispatcher: target.tlsDispatcher } : {}),
     });
     await new Promise((resolveOpen, rejectOpen) => {
-      const timer = setTimeout(() => rejectOpen(new TimeoutError(`WebSocket connect timeout for ${wsUrl}`)), opts.timeoutMs ?? 8000);
+      let settled = false;
+      const failAndClose = (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try {
+          ws.close();
+        } catch {
+          // already closing/closed
+        }
+        try {
+          ws.terminate?.();
+        } catch {
+          // optional
+        }
+        rejectOpen(err);
+      };
+      const timer = setTimeout(
+        () => failAndClose(new TimeoutError(`WebSocket connect timeout for ${wsUrl}`)),
+        opts.timeoutMs ?? 8000,
+      );
       ws.addEventListener("open", () => {
+        if (settled) return;
+        settled = true;
         clearTimeout(timer);
         resolveOpen();
       });
       ws.addEventListener("error", (ev) => {
-        clearTimeout(timer);
-        rejectOpen(new ProtocolViolationError(`WebSocket error connecting to ${wsUrl}: ${ev?.message || "error"}`));
+        failAndClose(new ProtocolViolationError(`WebSocket error connecting to ${wsUrl}: ${ev?.message || "error"}`));
       });
     });
   }
@@ -558,8 +640,12 @@ export async function openBrowserSession(target, opts = {}) {
       if (msg.type() === "error") consoleErrors.push(msg.text());
     });
     page.on("response", (res) => {
-      if (res.status() >= 400 && ["script", "stylesheet", "document"].includes(res.request().resourceType())) {
-        failedAssets.push({ url: res.url(), status: res.status() });
+      if (res.status() >= 400) {
+        failedAssets.push({
+          url: res.url(),
+          status: res.status(),
+          resourceType: res.request().resourceType(),
+        });
       }
     });
 

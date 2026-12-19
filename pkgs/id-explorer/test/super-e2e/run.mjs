@@ -1,9 +1,20 @@
 #!/usr/bin/env node
+/**
+ * Super E2E Runner — strict #3352 operator script argument contract.
+ *
+ * Whole command line is declared and parsed strictly before any test execution,
+ * filesystem write, server boot, or network request:
+ *   node pkgs/id-explorer/test/super-e2e/run.mjs [options]
+ * Unknown options, unexpected positionals, duplicate flags, empty option values,
+ * whitespace CSV entries, and invalid URLs exit 2. Skipped/todo/cancelled or
+ * unregistered raw node:test executions fail closed with exit 1.
+ */
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { run as runNodeTests } from "node:test";
 import { spec as specReporter } from "node:test/reporters";
 import { pathToFileURL } from "node:url";
+import { requireLiveOrMiniflareTarget } from "./harness/clients.mjs";
 import {
   DEFAULT_EXPLORER_URL,
   DEFAULT_LIVE_URL,
@@ -66,13 +77,23 @@ export function parseCliArgs(argv) {
     help: false,
   };
 
-  function needValue(flag, i, inlineVal) {
+  const seenFlags = new Set();
+
+  function markFlag(canonical) {
+    if (seenFlags.has(canonical)) {
+      throw new Error(`Duplicate option '${canonical}'`);
+    }
+    seenFlags.add(canonical);
+  }
+
+  function needValue(flag, i, inlineVal, { allowNegativeInt = false } = {}) {
     if (inlineVal !== undefined) {
       if (inlineVal === "") throw new Error(`Flag '${flag}' requires a non-empty value`);
       return { value: inlineVal, nextIndex: i };
     }
     const next = argv[i + 1];
-    if (next === undefined || next.startsWith("-")) {
+    const okNegative = allowNegativeInt && next !== undefined && /^-\d+$/.test(next);
+    if (next === undefined || (next.startsWith("-") && !okNegative)) {
       throw new Error(`Flag '${flag}' requires a value`);
     }
     return { value: next, nextIndex: i + 1 };
@@ -90,80 +111,95 @@ export function parseCliArgs(argv) {
     switch (flag) {
       case "-h":
       case "--help":
+        markFlag("--help");
         if (inlineVal !== undefined) throw new Error(`Flag '${flag}' takes no value`);
         opts.help = true;
         break;
       case "--selftest":
+        markFlag("--selftest");
         if (inlineVal !== undefined) throw new Error(`Flag '${flag}' takes no value`);
         opts.selftest = true;
         break;
       case "--list":
+        markFlag("--list");
         if (inlineVal !== undefined) throw new Error(`Flag '${flag}' takes no value`);
         opts.list = true;
         break;
       case "--verify-coverage":
+        markFlag("--verify-coverage");
         if (inlineVal !== undefined) throw new Error(`Flag '${flag}' takes no value`);
         opts.verifyCoverage = true;
         break;
       case "--require-complete":
+        markFlag("--require-complete");
         if (inlineVal !== undefined) throw new Error(`Flag '${flag}' takes no value`);
         opts.requireComplete = true;
         break;
       case "--tier": {
+        markFlag("--tier");
         const res = needValue(flag, i, inlineVal);
         opts.tier = res.value;
         i = res.nextIndex;
         break;
       }
       case "--milestone": {
+        markFlag("--milestone");
         const res = needValue(flag, i, inlineVal);
         opts.milestone = res.value;
         i = res.nextIndex;
         break;
       }
       case "--filter": {
+        markFlag("--filter");
         const res = needValue(flag, i, inlineVal);
         opts.filter = res.value;
         i = res.nextIndex;
         break;
       }
       case "--target": {
+        markFlag("--target");
         const res = needValue(flag, i, inlineVal);
         opts.target = res.value;
         i = res.nextIndex;
         break;
       }
       case "--base-url": {
+        markFlag("--base-url");
         const res = needValue(flag, i, inlineVal);
         opts.baseUrl = res.value;
         i = res.nextIndex;
         break;
       }
       case "--live-url": {
+        markFlag("--live-url");
         const res = needValue(flag, i, inlineVal);
         opts.liveUrl = res.value;
         i = res.nextIndex;
         break;
       }
       case "--explorer-url": {
+        markFlag("--explorer-url");
         const res = needValue(flag, i, inlineVal);
         opts.explorerUrl = res.value;
         i = res.nextIndex;
         break;
       }
       case "--seed": {
-        const res = needValue(flag, i, inlineVal);
+        markFlag("--seed");
+        const res = needValue(flag, i, inlineVal, { allowNegativeInt: true });
         opts.seed = res.value;
         i = res.nextIndex;
         break;
       }
       case "--browsers": {
+        markFlag("--browsers");
         const res = needValue(flag, i, inlineVal);
         opts.browsers = res.value;
         i = res.nextIndex;
         break;
       }
       case "--json":
+        markFlag("--json");
         opts.json = true;
         if (inlineVal !== undefined) {
           if (inlineVal === "") throw new Error("--json= requires a file path");
@@ -177,8 +213,9 @@ export function parseCliArgs(argv) {
     }
   }
 
-  // Validate option values eagerly before touching filesystem/network/subprocesses.
+  // Validate CLI-supplied option values eagerly; defer process.env validation until after --help.
   resolveConfig({
+    env: opts.help ? {} : process.env,
     milestone: opts.milestone,
     tier: opts.tier,
     filter: opts.filter,
@@ -308,7 +345,7 @@ function emitOutput(payload, opts) {
   }
 }
 
-async function executeTestFiles(files, envUpdates, opts) {
+async function executeTestFiles(files, envUpdates, opts, expectedCount = null) {
   const prevEnv = {};
   for (const [k, v] of Object.entries(envUpdates)) {
     prevEnv[k] = process.env[k];
@@ -319,8 +356,13 @@ async function executeTestFiles(files, envUpdates, opts) {
   let passed = 0;
   let failed = 0;
   let skipped = 0;
+  let todo = 0;
   let cancelled = 0;
   const failures = [];
+  const countedSkipKeys = new Set();
+  const countedTodoKeys = new Set();
+
+  const evKey = (ev) => `${ev.file || ""}:${ev.line || 0}:${ev.column || 0}:${ev.name || ""}`;
 
   try {
     const stream = runNodeTests({
@@ -330,27 +372,85 @@ async function executeTestFiles(files, envUpdates, opts) {
     });
 
     stream.on("test:pass", (ev) => {
-      if (ev.details?.type !== "suite") passed += 1;
-    });
-    stream.on("test:fail", (ev) => {
-      if (ev.details?.type !== "suite") {
-        failed += 1;
+      if (ev.details?.type === "suite") return;
+      if (ev.skip !== undefined && ev.skip !== false) {
+        const k = evKey(ev);
+        if (!countedSkipKeys.has(k)) {
+          countedSkipKeys.add(k);
+          skipped += 1;
+        }
         failures.push({
           name: ev.name,
           file: ev.file ? basename(ev.file) : undefined,
-          error: ev.details?.error?.message || String(ev.details?.error || "failed"),
+          error: `Skipped test forbidden (${ev.skip === true ? "skip" : ev.skip})`,
         });
+      } else if (ev.todo !== undefined && ev.todo !== false) {
+        const k = evKey(ev);
+        if (!countedTodoKeys.has(k)) {
+          countedTodoKeys.add(k);
+          todo += 1;
+        }
+        failures.push({
+          name: ev.name,
+          file: ev.file ? basename(ev.file) : undefined,
+          error: `TODO test forbidden (${ev.todo === true ? "todo" : ev.todo})`,
+        });
+      } else {
+        passed += 1;
       }
     });
-    stream.on("test:skip", () => {
-      skipped += 1;
+    stream.on("test:fail", (ev) => {
+      if (ev.details?.type === "suite") return;
+      if (ev.skip !== undefined && ev.skip !== false) {
+        const k = evKey(ev);
+        if (!countedSkipKeys.has(k)) {
+          countedSkipKeys.add(k);
+          skipped += 1;
+        }
+      } else if (ev.todo !== undefined && ev.todo !== false) {
+        const k = evKey(ev);
+        if (!countedTodoKeys.has(k)) {
+          countedTodoKeys.add(k);
+          todo += 1;
+        }
+        failures.push({
+          name: ev.name,
+          file: ev.file ? basename(ev.file) : undefined,
+          error: `TODO test forbidden: ${ev.details?.error?.message || ev.todo}`,
+        });
+        return;
+      }
+      failed += 1;
+      failures.push({
+        name: ev.name,
+        file: ev.file ? basename(ev.file) : undefined,
+        error: ev.details?.error?.message || String(ev.details?.error || "failed"),
+      });
+    });
+    stream.on("test:skip", (ev) => {
+      const k = evKey(ev);
+      if (!countedSkipKeys.has(k)) {
+        countedSkipKeys.add(k);
+        skipped += 1;
+      }
     });
     stream.on("test:cancel", () => {
       cancelled += 1;
     });
+    stream.on("test:summary", (ev) => {
+      const c = ev.counts;
+      if (!c) return;
+      if (typeof c.skipped === "number") skipped = Math.max(skipped, c.skipped);
+      if (typeof c.todo === "number") todo = Math.max(todo, c.todo);
+      if (typeof c.cancelled === "number") cancelled = Math.max(cancelled, c.cancelled);
+      if (typeof c.failed === "number") failed = Math.max(failed, c.failed);
+    });
 
     if (!opts.json || opts.jsonPath) {
       stream.compose(specReporter).pipe(process.stdout);
+    } else {
+      // Drain TestsStream in --json stdout mode so 'end' fires cleanly without hanging.
+      stream.resume();
     }
 
     await new Promise((resolveDone, rejectDone) => {
@@ -364,8 +464,21 @@ async function executeTestFiles(files, envUpdates, opts) {
     }
   }
 
-  const ok = failed === 0 && skipped === 0 && cancelled === 0 && passed > 0;
-  return { ok, passed, failed, skipped, cancelled, failures };
+  const totalExecuted = passed + failed + skipped + todo + cancelled;
+  if (expectedCount !== null && totalExecuted !== expectedCount) {
+    failures.push({
+      name: "<runner-count-mismatch>",
+      error: `Expected exactly ${expectedCount} registered defineSuperCase test(s), executed ${totalExecuted}`,
+    });
+  }
+  const ok =
+    failed === 0 &&
+    skipped === 0 &&
+    todo === 0 &&
+    cancelled === 0 &&
+    passed > 0 &&
+    (expectedCount === null || totalExecuted === expectedCount);
+  return { ok, passed, failed, skipped, todo, cancelled, failures };
 }
 
 async function main() {
@@ -456,6 +569,14 @@ async function main() {
     browsers: opts.browsers,
   });
 
+  try {
+    requireLiveOrMiniflareTarget(cfg);
+  } catch (err) {
+    process.stderr.write(`Fail-closed: ${err.message}\n`);
+    process.exitCode = 2;
+    return;
+  }
+
   const envUpdates = {
     SUPER_E2E_MILESTONE: opts.milestone ?? process.env.SUPER_E2E_MILESTONE ?? "all",
     SUPER_E2E_TIER: opts.tier ?? process.env.SUPER_E2E_TIER ?? "all",
@@ -481,11 +602,16 @@ async function main() {
   const matchedFileSet = new Set(matchedCases.map((c) => c.file).filter(Boolean));
   const matchedFiles = discoveredFiles.filter((f) => matchedFileSet.has(f));
 
-  const summary = await executeTestFiles(matchedFiles, envUpdates, opts);
+  const summary = await executeTestFiles(matchedFiles, envUpdates, opts, matchedCases.length);
   if (opts.json) {
     emitOutput({ mode: "run", matchedCases: matchedCases.length, matchedFiles, ...summary }, opts);
   }
   if (!summary.ok) {
+    if (!opts.json || opts.jsonPath) {
+      for (const f of summary.failures) {
+        process.stderr.write(`Fail-closed: ${f.name}: ${f.error}\n`);
+      }
+    }
     process.exitCode = 1;
   }
 }
