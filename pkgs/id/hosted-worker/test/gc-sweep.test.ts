@@ -381,3 +381,56 @@ test("mark and sweep query only active candidate rows via idx_gc_candidate_state
   assert.equal(gc.candidate(C1)?.state, "deleted");
   assert.equal(gc.candidate(C2)?.state, "deleted");
 });
+
+test("sweep short-circuits authoritative re-verify on the first live reference", async () => {
+  const first = makeStore("tenant-a");
+  const second = makeStore("tenant-b");
+  const { index, plane, gc } = setup();
+  orphan(first, index, plane, C1);
+  gc.mark({ now: T0 });
+
+  first.createReference({ contentId: C1, refClass: "standard", createdBy: OTHER_WRITER, now: at(DAY) });
+  let secondLookups = 0;
+  const origRefs = second.referencesFor.bind(second);
+  second.referencesFor = (contentId: string) => {
+    secondLookups += 1;
+    return origRefs(contentId);
+  };
+
+  const res = await gc.sweep([first, second], { now: at(8 * DAY) });
+  assert.deepEqual(res.rescued, [C1]);
+  assert.equal(secondLookups, 0, "rescue should stop once the first store confirms a live reference");
+});
+
+test("requestErasure scans each authoritative store at most once", async () => {
+  const a = makeStore("tenant-a", US_RESTRICTED);
+  const b = makeStore("tenant-b", US_RESTRICTED);
+  const { plane, gc } = setup(US_RESTRICTED, { soleReferencerErasure: true });
+  plane.present.add(C1);
+  const mine = a.createReference({
+    contentId: C1,
+    refClass: "restricted",
+    createdBy: WRITER,
+    canMintRestricted: true,
+    now: T0,
+  });
+  a.removeReference(mine.row.reference_id, { actor: WRITER, now: at(1000) });
+
+  let lookupsA = 0;
+  let lookupsB = 0;
+  const origA = a.referencesFor.bind(a);
+  const origB = b.referencesFor.bind(b);
+  a.referencesFor = (id: string) => {
+    lookupsA += 1;
+    return origA(id);
+  };
+  b.referencesFor = (id: string) => {
+    lookupsB += 1;
+    return origB(id);
+  };
+
+  const res = await gc.requestErasure(C1, WRITER, [a, b], { now: at(2000) });
+  assert.equal(res.outcome, "deleted");
+  assert.equal(lookupsA, 1);
+  assert.equal(lookupsB, 1);
+});
