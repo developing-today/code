@@ -114,10 +114,13 @@ async fn seek(
     let builder = transport.builder(false)?;
     #[cfg(feature = "dht")]
     let resolver = if transport.dht {
-        Some(
-            tokio::time::timeout(Duration::from_secs(10), directory::network()?.resolver())
-                .await??,
-        )
+        Some(tokio::select! {
+            result = directory::reader(watch) => result?,
+            signal = tokio::signal::ctrl_c() => {
+                signal?;
+                return Ok(());
+            },
+        })
     } else {
         None
     };

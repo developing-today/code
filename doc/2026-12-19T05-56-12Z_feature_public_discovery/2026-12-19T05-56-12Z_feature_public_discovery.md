@@ -97,3 +97,11 @@ id-replay --store ./public-cache --pin "$ISSUER" --relay "$RELAY" \
 ```
 
 Select the endpoint from the live response before pulling. For a direct-only provider omit both relay and DHT flags and set `--listen IP:PORT`. The client then uses the pinned peer and `--addr IP:PORT` for both commands. The integration test resolves one host using a local Mainline network, pulls the signed fixture into an independent second host and queries that host through a relay before a fresh client retrieves the exact bytes and checks its own issuer pin. This tests public transport and issuer provenance. The fixture is not a game score, and one CI runner is not two independently administered deployments.
+
+---
+
+## 2026-12-19T06-35-00Z Update: offline startup and recovery
+
+A live operator trial exposed a startup race. The UDP index may spend 30 seconds reading its signed list, while the original bootstrap wrapper cut off requests at 10 seconds. Mainline initialization now runs behind the serving router. An inaccessible index cannot delay direct or relay service startup. A watcher using `--dht` retries until the configured service index initializes. A one-shot query still reports an error. Both paths keep their selected destinations. Invalid configuration is rejected before starting discovery.
+
+The index gets 45 seconds per attempt, followed by delays of 5, 10, 20, 40 and then 60 seconds between failures. Watch mode accepts Ctrl-C while initializing. Look for the Mainline retry and initialization messages on standard error. Index initialization alone does not prove that a topic was published. Confirm availability with a second client. Each live probe still has its own ten-second budget. Dropping the router's announcement guard stops pending retries and renewal. Use a pinned peer and relay in a separate reader process for direct monitoring even while Mainline is down.
