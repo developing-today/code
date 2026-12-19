@@ -45,3 +45,17 @@ test('Super release oracle • every local import is staged and cached, server a
   assert.ok(config.migrations.some(m=>m.new_sqlite_classes.includes('SuperWorld')))
   assert.match(source('src/realms-release.ts'),/export \{ SuperWorld \}/)
 })
+
+test('Super cabinet oracle • full-screen arcade mode and tap-to-walk setting stay wired across host and player',()=>{
+  const main=source('super/main.mjs')
+  const hotelCss=source('super/hotel.css')
+  const playerJs=source('player/player.mjs')
+  const playerCss=source('player/player.css')
+  assert.match(main,/dialog\.classList\.add\('cabinet-mode'\)/)
+  assert.match(main,/dialog\.classList\.remove\('cabinet-mode'\)/)
+  assert.match(main,/url\.searchParams\.set\('embed','cabinet'\)/)
+  assert.match(main,/Tap to walk:/)
+  assert.match(hotelCss,/#panel\[open\]\.cabinet-mode/)
+  assert.match(playerJs,/searchParams\.get\("embed"\) === "cabinet"/)
+  assert.match(playerCss,/body\[data-embed="cabinet"\] nav#midway/)
+})

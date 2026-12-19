@@ -9,7 +9,7 @@ import {arcadeRefresh} from './curation.mjs'
 import {encodePortrait,portraitFor} from '../community/portraits.mjs'
 import {decorate} from './events.mjs'
 import {floor,spawn} from './floor.mjs'
-import {movement,near,catalog,gap} from './play.mjs'
+import {movement,near,catalog,gap,createTapWalk} from './play.mjs'
 import {art} from './art.mjs'
 import {warehouse} from './tube.mjs'
 import {atmosphere} from './atmosphere.mjs'
@@ -30,13 +30,14 @@ addEventListener('hashchange',()=>{if(destination||/^#(?:place|invite)/.test(loc
 const $=id=>document.getElementById(id), canvas=$('world'), ctx=canvas.getContext?.('2d',{alpha:false})
 const dialog=$('panel'), compose=$('compose'), field=compose.querySelector('input')
 const player={...spawn,face:1,emote:'',jump:0,game:'',view:''}
+const tapWalk=createTapWalk(player)
 const held=new Set(), joy={x:0,y:0}, bubbles=speech(), chat=[]
-let exits=[], scope='guest', till=0, notice='', active, emoteUntil=0, hide=false, atmo, tube, travel, session
+let exits=[], scope='guest', till=0, notice='', active, emoteUntil=0, hide=false, tapToWalk=false, atmo, tube, travel, session
 function local(k,fallback){try{return JSON.parse(localStorage.getItem(storageKey(scope,place,k)))??fallback}catch{return fallback}}
 function save(k,v){try{localStorage.setItem(storageKey(scope,place,k),JSON.stringify(v))}catch{say('Device storage full')}}
 function say(text){notice=text;till=performance.now()+2700}
-function release(){held.clear();joy.x=joy.y=0;$('stick').firstElementChild.style.transform='';$('run').classList.remove('active')}
-function clean(){for(const fn of exits.splice(0))fn();$('content').replaceChildren();release()}
+function release(){tapWalk.cancel();held.clear();joy.x=joy.y=0;$('stick').firstElementChild.style.transform='';$('run').classList.remove('active')}
+function clean(){for(const fn of exits.splice(0))fn();dialog.classList.remove('cabinet-mode');$('content').replaceChildren();release()}
 function close(){clean();dialog.close();canvas.focus({preventScroll:true})}
 function panel(title){
   clean();compose.hidden=true;$('title').textContent=title
@@ -118,6 +119,7 @@ function express(value){
 }
 function launch(game,watch=false){
   if(!game)return
+  tapWalk.cancel()
   log('launch',{game:game.id,phase:watch?'watch':'play'})
   if(game.id==='lanterns')return lanterns(api,game.mirror)
   if(game.id==='rally'){rally(api,watch,game.seed);return}
@@ -125,10 +127,16 @@ function launch(game,watch=false){
   if(!game.launch)return
   const url=new URL(game.launch,location.origin)
   if(url.origin!==location.origin||!url.pathname.startsWith('/try/'))return
+  const isCabinet=game.id!=='irc'&&url.pathname==='/try/player/'
+  if(isCabinet){
+    dialog.classList.add('cabinet-mode')
+    url.searchParams.set('embed','cabinet')
+  }
   player.game=game.id;api.pose()
   const frame=add(root,'iframe','')
   frame.title=game.title;frame.allow='fullscreen; gamepad';frame.src=url.href
-  link(root,'Open full page ↗',url.href)
+  frame.onload=()=>{if(dialog.open)frame.focus()}
+  if(!isCabinet)link(root,'Open full page ↗',url.href)
   api.onClose(()=>{log('end',{game:game.id});player.game='';player.view='';api.pose()})
 }
 function readRoom(){openRoomText(api,()=>({nearby,active,seated:!!travel.seat(),riding:tube.riding()}))}
@@ -143,6 +151,7 @@ function menu(){
   add(root,'p','Walk with the pad or WASD. X interacts. Shift runs. Space jumps. Enter chats. Tap a nearby object to use it.')
   button(root,atmo.muted()?'Sound on':'Mute',()=>{atmo.mute();log('settings',{key:'audio',value:!atmo.muted()});menu()})
   button(root,'Sound & light',()=>atmo.settings())
+  button(root,'Tap to walk: '+(tapToWalk?'On':'Off'),()=>{tapToWalk=!tapToWalk;if(!tapToWalk)tapWalk.cancel();save('tapWalk',tapToWalk);log('settings',{key:'tapWalk',value:tapToWalk});menu()})
   button(root,'Route journal',()=>session.show())
   button(root,'Change name',()=>{
     const form=panel('Public display name'), input=add(form,'input','')
@@ -282,10 +291,16 @@ function startInput(){
   pointer(stick,steer,()=>{joy.x=joy.y=0;stick.firstElementChild.style.transform='';log('input',{action:'stick',x:0,y:0})})
   stick.onpointermove=steer
   canvas.onpointerdown=e=>{
-    if(!compose.hidden||tube.riding())return
+    if(dialog.open||!compose.hidden||tube.riding())return
     const pos={x:cam.x+(e.clientX-innerWidth/2)/zoom,y:cam.y+(e.clientY-innerHeight/2)/zoom}
     const o=near(pos,nearby.filter(o=>gap(player,o)<88))
-    if(o&&gap(pos,o)<48)interact(o)
+    if(o&&gap(pos,o)<48){tapWalk.cancel();interact(o);return}
+    if(tapToWalk&&!api.validating()&&player.emote!=='fall'){
+      const visibleObjs=player.y<220?tube.objects(pos.x,pos.y):hotel.objects
+      const tappedObj=near(pos,visibleObjs)
+      const hit=tappedObj&&gap(pos,tappedObj)<48?tappedObj:null
+      tapWalk.set(hit?{x:hit.x,y:hit.y}:pos,hit,hit?obj=>interact(obj):null)
+    }
   }
   return ()=>({x:joy.x+Number(held.has('d'))-Number(held.has('a')),y:joy.y+Number(held.has('s'))-Number(held.has('w')),fast:fast()})
 }
@@ -387,6 +402,15 @@ function render(dt){
     marks.drawMark(ctx,p,box,time,staticMarks||frozen)
     ctx.restore()
   }
+  const dest=tapWalk.target()
+  if(dest){
+    const pulse=11+Math.sin(time/140)*3
+    ctx.save()
+    ctx.strokeStyle='#7bf6d1'
+    ctx.lineWidth=2
+    ctx.beginPath();ctx.ellipse(dest.x,dest.y,pulse,pulse*.55,0,0,Math.PI*2);ctx.stroke()
+    ctx.restore()
+  }
   canvas.dataset.x=Math.round(player.x);canvas.dataset.y=Math.round(player.y)
 }
 function frame(t){
@@ -396,7 +420,13 @@ function frame(t){
   atmo.step(dt);player.drunk=atmo.drunk()
   const p=player
   nearby=p.y<220?tube.objects(p.x,p.y):hotel.objects.filter(o=>Math.abs(p.x-o.x)<o.w/2+170&&Math.abs(p.y-o.y)<o.h/2+170)
-  if(!tube.step(dt,input)&&!api.validating()&&!dialog.open&&compose.hidden)travel.step(dt,input,nearby)
+  const canMove=!api.validating()&&!dialog.open&&compose.hidden&&!tube.riding()&&p.emote!=='fall'
+  if(!canMove)tapWalk.cancel()
+  const effectiveInput=canMove?tapWalk.steer(dt,input):input
+  if(!tube.step(dt,effectiveInput)&&!api.validating()&&!dialog.open&&compose.hidden){
+    travel.step(dt,effectiveInput,nearby)
+    if(canMove)tapWalk.afterStep(dt,p.moving)
+  }
   else p.moving=false
   if(p.emote==='fall'||p.emote==='sit')emoteUntil=0
   else if((emoteUntil&&t>=emoteUntil)||interrupt(p.emote,p.moving,p.jump>0)||tube.riding()){
@@ -437,6 +467,7 @@ async function boot(){
   const n=parseInt(id.slice(-6),16)||101
   Object.assign(player,{id,name:local('name',store?.actor?.alias||defaultAlias(n)),color:local('color',colors[n%colors.length]),avatar:store?.actor?.avatar||encodePortrait(portraitFor(id)),hue:n%360})
   hide=local('hide',false)
+  tapToWalk=local('tapWalk',false)
   Object.assign(api,connect(api,destination))
   api.contacts=contacts(api,()=>{$('spoken').textContent=''})
   addEventListener('storage',api.contacts.storage)
