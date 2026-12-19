@@ -40,6 +40,7 @@ function roundRect(ctx, x, y, w, h, r) {
 }
 
 export function extractTextGrid(text, records) {
+  const lines = String(text || "").replace(/\r/g, "").split("\n");
   if (records && typeof records === "object") {
     const rawGrid = Array.isArray(records.grid) ? records.grid
       : Array.isArray(records.cells) ? records.cells
@@ -55,9 +56,23 @@ export function extractTextGrid(text, records) {
         };
       }
     }
+    if (Array.isArray(records.rows) && records.rows.length >= 3 &&
+        records.rows.every(r => typeof r === "string" && r.length >= 4)) {
+      const width = records.rows[0].length;
+      if (records.rows.every(r => r.length === width)) {
+        const startLine = lines.findIndex((line, i) =>
+          line === records.rows[0] &&
+          records.rows.every((row, offset) => lines[i + offset] === row));
+        return {
+          startLine,
+          endLine: startLine >= 0 ? startLine + records.rows.length - 1 : -1,
+          rows: records.rows.map(r => [...r]),
+          cursor: Array.isArray(records.cursor) ? records.cursor : null,
+        };
+      }
+    }
   }
 
-  const lines = String(text || "").replace(/\r/g, "").split("\n");
   if (lines.length < 4) return null;
 
   // Detect contiguous fixed-width grid blocks (avoid prose or key-value tables with colons).
@@ -260,8 +275,17 @@ function drawSlipstreamSleds(ctx, state, zones) {
   });
 }
 
-function tilePalette(token) {
+function tilePalette(token, id) {
   const t = token.trim();
+  if (id === "sokoban") {
+    if (!t) return { bg: "#132245", fg: MUTED, glyph: "" };
+    if (t === "#") return { bg: "#2b3f6c", fg: MUTED, glyph: "" };
+    if (t === ".") return { bg: "#1a2f52", fg: MINT, glyph: "·" };
+    if (t === "$") return { bg: GOLD, fg: INK, glyph: "$" };
+    if (t === "*") return { bg: MINT, fg: INK, glyph: "*" };
+    if (t === "@") return { bg: SKY, fg: INK, glyph: "@" };
+    if (t === "+") return { bg: SKY, fg: GOLD, glyph: "+" };
+  }
   if (!t || t === "." || t === " ") return { bg: "#132245", fg: MUTED, glyph: "" };
   if (t === "#" || t === "█" || t === "+") return { bg: "#263a66", fg: MUTED, glyph: "" };
   if (t === "@" || t === "P" || t === "S") return { bg: SKY, fg: INK, glyph: t };
@@ -285,7 +309,7 @@ function drawExtractedGrid(ctx, id, grid, zones) {
   const rowCount = grid.rows.length;
   const colCount = grid.rows[0].length;
   const maxW = 448;
-  const maxH = 248;
+  const maxH = 236;
   const cell = Math.max(8, Math.min(Math.floor(maxW / colCount), Math.floor(maxH / rowCount)));
   const boardW = cell * colCount;
   const boardH = cell * rowCount;
@@ -309,13 +333,18 @@ function drawExtractedGrid(ctx, id, grid, zones) {
   for (let r = 0; r < rowCount; r++) {
     for (let c = 0; c < colCount; c++) {
       const token = grid.rows[r][c];
-      const pal = tilePalette(token);
+      const pal = tilePalette(token, id);
       const x = left + c * cell;
       const y = top + r * cell;
       const pad = cell >= 16 ? 1.5 : 0.75;
       ctx.fillStyle = pal.bg;
       roundRect(ctx, x + pad, y + pad, cell - pad * 2, cell - pad * 2, Math.min(4, cell * 0.2));
       ctx.fill();
+      if (id === "sokoban" && (token === "." || token === "*")) {
+        ctx.strokeStyle = token === "*" ? GOLD : MINT;
+        ctx.lineWidth = Math.max(1, Math.min(2, cell * 0.08));
+        ctx.strokeRect(x + pad + 2, y + pad + 2, cell - pad * 2 - 4, cell - pad * 2 - 4);
+      }
       if (pal.glyph) {
         ctx.fillStyle = pal.fg;
         ctx.font = `700 ${Math.max(8, Math.round(cell * 0.48))}px ui-monospace, monospace`;
@@ -346,6 +375,15 @@ export function createGridCanvas(id, send) {
     canvas.height = 288;
     canvas.className = "midway-scene grid-canvas-art selectable";
     canvas.setAttribute("aria-hidden", "true");
+    if (canvas.style) {
+      canvas.style.display = "block";
+      canvas.style.width = "100%";
+      canvas.style.maxWidth = "480px";
+      canvas.style.height = "auto";
+      canvas.style.margin = "0.5rem auto";
+      canvas.style.objectFit = "contain";
+      canvas.style.boxSizing = "border-box";
+    }
     if (send) {
       canvas.addEventListener("click", event => {
         const rect = canvas.getBoundingClientRect();
@@ -397,17 +435,55 @@ export function createGridCanvas(id, send) {
     }
 
     const lines = String(text || "").replace(/\r/g, "").split("\n");
-    const start = isSlipstream ? 1 : Math.max(0, grid.startLine);
+    const start = isSlipstream ? 1 : grid.startLine;
     const end = isSlipstream ? Math.max(1, lines.length - 1) : grid.endLine;
     const title = document.createElement("span");
     title.className = "midway-title";
     title.textContent = lines[0] || id;
+    if (title.style) {
+      title.style.display = "block";
+      title.style.whiteSpace = "pre-wrap";
+      title.style.overflowWrap = "anywhere";
+    }
     const hidden = document.createElement("span");
     hidden.className = "midway-source";
-    hidden.textContent = "\n" + lines.slice(start, end + 1).join("\n") + "\n";
-    const heading = start > 1 ? "\n" + lines.slice(1, start).join("\n") : "";
-    const footer = end + 1 < lines.length ? lines.slice(end + 1).join("\n") : "";
+    hidden.textContent = start >= 0 && end >= start
+      ? "\n" + lines.slice(start, end + 1).join("\n") + "\n"
+      : "";
+    const headingText = start > 1 ? lines.slice(1, start).join("\n") : "";
+    const heading = headingText ? document.createElement("span") : "";
+    if (heading) {
+      heading.className = "grid-heading";
+      heading.textContent = headingText;
+      if (heading.style) {
+        heading.style.display = "block";
+        heading.style.whiteSpace = "pre-wrap";
+        heading.style.overflowWrap = "anywhere";
+      }
+    }
+    const footerText = end >= 0 && end + 1 < lines.length
+      ? lines.slice(end + 1).join("\n")
+      : (start < 0 ? lines.slice(1).join("\n") : "");
+    const footer = footerText ? document.createElement("span") : "";
+    if (footer) {
+      footer.className = "grid-footer";
+      footer.textContent = footerText;
+      if (footer.style) {
+        footer.style.display = "block";
+        footer.style.whiteSpace = "pre-wrap";
+        footer.style.overflowWrap = "anywhere";
+        footer.style.maxWidth = "100%";
+      }
+    }
     pre.classList.add("illustrated");
+    if (pre.style) {
+      pre.style.width = "100%";
+      pre.style.maxWidth = "100%";
+      pre.style.boxSizing = "border-box";
+      pre.style.whiteSpace = "pre-wrap";
+      pre.style.overflowWrap = "anywhere";
+      pre.style.textAlign = "center";
+    }
     pre.replaceChildren(title, heading, hidden, canvas, footer);
     return true;
   };

@@ -108,6 +108,87 @@ export function postText(room, title, body, replyTo) {
   return title.trim()+"\n\n"+body;
 }
 
+// Chronological ordering inside Conversation: root topic first, then direct
+// replies oldest-first so a conversation reads naturally top-to-bottom.
+export function orderThreadItems(items, parent = null, isThread = false) {
+  const list = Array.isArray(items) ? [...items] : [];
+  if (!isThread) return parent ? [parent, ...list] : list;
+  const parentId = parent?.id ?? null;
+  const filtered = parentId ? list.filter(item => item && item.id !== parentId) : list.filter(Boolean);
+  filtered.sort((a, b) => {
+    const timeA = Number(a.created ?? 0);
+    const timeB = Number(b.created ?? 0);
+    if (Number.isFinite(timeA) && Number.isFinite(timeB) && timeA !== timeB) return timeA - timeB;
+    const seqA = Number(a.seq ?? 0);
+    const seqB = Number(b.seq ?? 0);
+    if (Number.isFinite(seqA) && Number.isFinite(seqB) && seqA !== seqB) return seqA - seqB;
+    return String(a.id ?? "").localeCompare(String(b.id ?? ""));
+  });
+  return parent ? [parent, ...filtered] : filtered;
+}
+
+// Flatten a reply graph with depth metadata while preventing infinite recursion
+// on cyclic replyTo references via a load-once seenIds set.
+export function collectNestedReplies(items, rootId = null, seenIds = new Set(), maxDepth = 4) {
+  const list = Array.isArray(items) ? items.filter(Boolean) : [];
+  const byParent = new Map();
+  const byId = new Map();
+  for (const item of list) {
+    byId.set(item.id, item);
+    const key = item.replyTo ?? null;
+    if (!byParent.has(key)) byParent.set(key, []);
+    byParent.get(key).push(item);
+  }
+  for (const group of byParent.values()) {
+    group.sort((a, b) => (Number(a.created ?? 0) - Number(b.created ?? 0)) || (Number(a.seq ?? 0) - Number(b.seq ?? 0)));
+  }
+  const out = [];
+  function walk(parentId, depth, path) {
+    const children = byParent.get(parentId) ?? [];
+    for (const child of children) {
+      if (path.has(child.id) || seenIds.has(child.id)) {
+        out.push({ item: child, depth: Math.min(depth, maxDepth), cycle: true, refId: child.id });
+        continue;
+      }
+      seenIds.add(child.id);
+      out.push({ item: child, depth: Math.min(depth, maxDepth), cycle: false, refId: null });
+      const nextPath = new Set(path);
+      nextPath.add(child.id);
+      walk(child.id, depth + 1, nextPath);
+    }
+  }
+  if (rootId != null) {
+    seenIds.add(rootId);
+    walk(rootId, 1, new Set([rootId]));
+  }
+  for (const item of list) {
+    if (!seenIds.has(item.id)) {
+      if (item.replyTo && byId.has(item.replyTo) && item.replyTo !== rootId) continue;
+      seenIds.add(item.id);
+      out.push({ item, depth: rootId != null ? 1 : 0, cycle: false, refId: null });
+      walk(item.id, (rootId != null ? 2 : 1), new Set([item.id]));
+    }
+  }
+  // Break any disconnected replyTo cycles safely so every item renders once.
+  for (const item of list) {
+    if (!seenIds.has(item.id)) {
+      seenIds.add(item.id);
+      out.push({ item, depth: rootId != null ? 1 : 0, cycle: false, refId: null });
+      walk(item.id, (rootId != null ? 2 : 1), new Set([item.id]));
+    }
+  }
+  return out;
+}
+
+export function formatReplyPreviewText(text, maxLen = 120) {
+  if (typeof text !== "string") return "";
+  const split = text.indexOf("\n\n");
+  const body = split > 0 && split <= 120 && !text.slice(0, split).includes("\n") ? text.slice(split + 2) : text;
+  const compact = body.replace(/\s+/g, " ").trim();
+  const chars = Array.from(compact);
+  return chars.length > maxLen ? chars.slice(0, maxLen).join("") + "…" : compact;
+}
+
 // Only exact, standalone starting deals may become playable. Reconstruct
 // the URL locally and take the game name from the bundled Midway catalog.
 export async function startingDeal(text, origin, load = () => import("../player/midway.mjs")) {
@@ -167,8 +248,54 @@ function mount(room,embed) {
   // Keep app shortcuts from consuming text typed in the composer.
   root.addEventListener("keydown", event => event.stopPropagation());
   const panel = element("details");
+  const forumEnhancements = element("style", `
+    button[aria-current="true"], button[aria-pressed="true"] {
+      border-color: var(--accent, #80f1c6);
+      background: rgba(128, 241, 198, 0.16);
+      color: var(--accent, #80f1c6);
+      font-weight: 700;
+    }
+    .thread-reply-nested {
+      margin-left: calc(var(--depth, 1) * 14px);
+      padding-left: 10px;
+      border-left: 2px solid rgba(128, 241, 198, 0.35);
+    }
+    .thread-preview {
+      margin: 6px 0 2px;
+      padding: 4px 8px;
+      border: 1px solid rgba(158, 181, 217, 0.25);
+      border-radius: 8px;
+      background: rgba(11, 17, 28, 0.45);
+    }
+    .thread-preview > summary {
+      cursor: pointer;
+      font-size: 0.85rem;
+      color: var(--accent, #80f1c6);
+    }
+    .thread-preview-list {
+      list-style: none;
+      margin: 6px 0 0;
+      padding: 0;
+      display: grid;
+      gap: 6px;
+    }
+    .thread-preview-item {
+      padding: 4px 0 4px 8px;
+      border-left: 2px solid rgba(158, 181, 217, 0.3);
+      font-size: 0.86rem;
+    }
+    .cycle-anchor {
+      display: inline-block;
+      margin-top: 4px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      border: 1px solid rgba(255, 206, 97, 0.45);
+      color: #ffdf8c;
+    }
+  `);
   root.append(element("link",null,{rel:"stylesheet",href:"/try/community/panel.css"}),
-    element("link",null,{rel:"stylesheet",href:"/try/community/follow.css"}),panel);
+    element("link",null,{rel:"stylesheet",href:"/try/community/follow.css"}),forumEnhancements,panel);
   const summary = element("summary",room === "connections" ? "Browse public collections" :
     (primary ? "Public · #" : "Public discussion · #")+room);
   const status = element("p", "", {role:"status"});
@@ -524,10 +651,21 @@ function mount(room,embed) {
     }
     home.hidden = !forum && thread === null;
     activity.hidden = !forum;
-    home.setAttribute("aria-pressed",String(!thread && topics));
-    activity.setAttribute("aria-pressed",String(!thread && !topics));
+    const topicsActive = !thread && topics;
+    const activityActive = !thread && !topics;
+    home.setAttribute("aria-pressed",String(topicsActive));
+    activity.setAttribute("aria-pressed",String(activityActive));
+    if (topicsActive) home.setAttribute("aria-current","true");
+    else home.removeAttribute("aria-current");
+    if (activityActive) activity.setAttribute("aria-current","true");
+    else activity.removeAttribute("aria-current");
+    const roomBtn = root.querySelector('.room-nav button[aria-label="Change room"]');
+    if (roomBtn) {
+      if (thread !== null) roomBtn.removeAttribute("aria-current");
+      else if (!forum) roomBtn.setAttribute("aria-current","true");
+    }
     heading.textContent = thread !== null ? "Conversation" : "";
-    list.setAttribute("aria-label", chat ? "Messages, oldest first" : thread !== null ? "Original post and direct replies" : topics ? "Newest topics first" : "Newest posts first");
+    list.setAttribute("aria-label", chat ? "Messages, oldest first" : thread !== null ? "Original post and replies, oldest first" : topics ? "Newest topics first" : "Newest posts first");
     older.textContent = chat ? "Earlier messages" : thread !== null ? "Older replies" : topics ? "Older topics" : "Older posts";
   }
   describeView();
@@ -785,11 +923,48 @@ function mount(room,embed) {
       const actions = element("div",null,{class:"tools actions"});
       respond = button("Reply", () => setReply(item));
       actions.append(respond);
-      if (thread !== item.id && (forum || item.hasReplies)) {
+      const inCurrentThread = thread !== null && (thread === item.id || !item.hasReplies);
+      if (!inCurrentThread && (forum || item.hasReplies)) {
         actions.append(button(item.hasReplies ? "View replies" : "Open thread",()=>changeView(item.id)));
       }
       actions.append(element("a","Post link",{href:conversationURL(room,item.id,forum,item.target),target:"_blank",rel:"noopener noreferrer"}));
       row.append(actions);
+    }
+    if (forum && thread === null && item.hasReplies) {
+      const previewBox = element("details", null, {class:"thread-preview"});
+      const previewList = element("ol", null, {class:"thread-preview-list"});
+      const previewNote = element("small", "", {role:"status"});
+      let previewLoaded = false, previewLoading = false;
+      previewBox.append(element("summary", "Preview replies"), previewNote, previewList);
+      previewBox.ontoggle = async () => {
+        if (!previewBox.open || previewLoaded || previewLoading) return;
+        previewLoading = true;
+        previewNote.textContent = "Loading replies…";
+        try {
+          const replyPage = await request(room, {thread: item.id, limit: 12});
+          const seenIds = new Set([item.id]);
+          const nested = collectNestedReplies(replyPage.items, item.id, seenIds, 3);
+          const nodes = nested.map(({item: child, depth, cycle, refId}) => {
+            const li = element("li", null, {class:"thread-preview-item"});
+            li.style.setProperty("--depth", String(depth));
+            if (cycle) {
+              li.append(element("span", "↩ Already shown above (" + short(refId) + ")", {class:"cycle-anchor"}));
+            } else {
+              const snippet = formatReplyPreviewText(child.text || "");
+              li.append(element("strong", child.actor === viewer ? "You" : short(child.actor)), " · ", snippet || "(attachment)");
+            }
+            return li;
+          });
+          previewList.replaceChildren(...nodes);
+          previewNote.textContent = nodes.length ? "" : "No replies yet.";
+          previewLoaded = true;
+        } catch (err) {
+          previewNote.textContent = err.message;
+        } finally {
+          previewLoading = false;
+        }
+      };
+      row.append(previewBox);
     }
     const related = element("div",null,{class:"tools related"});
     addLinks(related,item.id);
@@ -1019,7 +1194,7 @@ function mount(room,embed) {
           if (before!=null) timeline.previous(rows,thread);
           else {
             timeline.install(rows,page.parent && card(page.parent));
-            if (page.parent && !replyTo) setReply(page.parent,false);
+            if (page.parent && !replyTo && !posted) setReply(page.parent,false);
           }
           next=page.next;
         }
@@ -1028,7 +1203,41 @@ function mount(room,embed) {
           list.childElementCount ? "" : viewer ? "Send the first message." : "No messages yet.");
         return;
       }
-      const rows = page.items.map(card);
+      const inThread = thread !== null;
+      const ordered = inThread
+        ? orderThreadItems(page.items, before == null ? page.parent : null, true)
+        : page.items;
+      let rows;
+      if (inThread) {
+        const rootId = page.parent?.id ?? thread;
+        const seenIds = new Set();
+        const nested = collectNestedReplies(
+          before == null && page.parent ? ordered.slice(1) : ordered,
+          rootId,
+          seenIds,
+          4,
+        );
+        rows = [];
+        if (before == null && page.parent) {
+          rows.push(card(page.parent));
+          if (!replyTo && !posted) setReply(page.parent,false);
+        }
+        for (const {item: entry, depth, cycle, refId} of nested) {
+          if (cycle) {
+            const anchor = element("li", null, {class:"thread-reply-nested"});
+            anchor.style.setProperty("--depth", String(depth));
+            anchor.append(element("span", "↩ Already shown above (" + short(refId) + ")", {class:"cycle-anchor"}));
+            rows.push(anchor);
+          } else {
+            const node = card(entry);
+            node.classList.add("thread-reply-nested");
+            node.style.setProperty("--depth", String(depth));
+            rows.push(node);
+          }
+        }
+      } else {
+        rows = ordered.map(card);
+      }
       if (posted) getSharedAudio().play("send");
       else if (cursor && page.items.some(item=>item.actor!==viewer)) getSharedAudio().play("message");
       if (cursor) {
@@ -1039,23 +1248,32 @@ function mount(room,embed) {
           status.textContent = [notice, "New messages available. Refresh to see the latest."].filter(Boolean).join(" ");
           return;
         }
-        list.prepend(...rows.reverse());
-        while (list.childElementCount > 25) {
-          list.lastElementChild.remove();
-          next = Number(list.lastElementChild.dataset.seq);
+        if (inThread) {
+          list.append(...rows);
+        } else {
+          list.prepend(...rows.reverse());
+          while (list.childElementCount > 25) {
+            list.lastElementChild.remove();
+            next = Number(list.lastElementChild.dataset.seq);
+          }
+          list.scrollTop = 0;
         }
         older.hidden = next == null;
-        list.scrollTop = 0;
         status.textContent = notice;
         return;
       }
       if (before == null) {
-        if (page.parent) {
+        if (!inThread && page.parent) {
           rows.unshift(card(page.parent));
-          if (!replyTo) setReply(page.parent,false);
+          if (!replyTo && !posted) setReply(page.parent,false);
         }
         list.replaceChildren(...rows);
         list.scrollTop = 0;
+      } else if (inThread) {
+        const anchor = list.firstElementChild?.id === (page.parent?.id ?? thread)
+          ? list.firstElementChild : null;
+        if (anchor) anchor.after(...rows);
+        else list.prepend(...rows);
       } else list.append(...rows);
       browsingHistory = before != null;
       next = page.next;
