@@ -5792,10 +5792,20 @@ func TestDaemonSocketProbeTimeoutDecidesWhetherALiveSocketIsStale(t *testing.T) 
 	if out := second(); !strings.Contains(out, "a daemon is already listening") {
 		t.Fatalf("at the default daemon.socketProbeTimeout a second daemon should find the live one and refuse:\n%s", out)
 	}
-	out := second("MCPX_DAEMON_SOCKET_PROBE_TIMEOUT=1ns")
-	if !strings.Contains(out, "removing stale socket") || !strings.Contains(out, " listening on ") {
-		t.Fatalf("daemon.socketProbeTimeout=1ns should take the live socket for stale and listen on it:\n%s", out)
+	// A 1ns deadline is below the scheduler and Unix-socket connect latency,
+	// but a fast runner can still complete the connect before the timeout is
+	// observed. Retry with fresh daemons so the timeout branch is tested
+	// without making the effect probe depend on that scheduling race.
+	for attempt := 0; attempt < 5; attempt++ {
+		out := second("MCPX_DAEMON_SOCKET_PROBE_TIMEOUT=1ns")
+		if strings.Contains(out, "removing stale socket") && strings.Contains(out, " listening on ") {
+			return
+		}
+		if !strings.Contains(out, "a daemon is already listening") {
+			t.Fatalf("daemon.socketProbeTimeout=1ns should either find the live daemon or take the socket as stale:\n%s", out)
+		}
 	}
+	t.Fatal("daemon.socketProbeTimeout=1ns never expired before the live-socket probe completed")
 }
 
 // TestDaemonTakeoverTimeoutBoundsTheHandoverFromTheEnvironment is the
