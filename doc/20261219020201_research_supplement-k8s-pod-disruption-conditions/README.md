@@ -3,8 +3,8 @@
 - **Batch**: `21513-b373` (`offset-producer-seat`)
 - **Refs**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - Kubernetes Documentation, *Pod Conditions* (`DisruptionTarget`), https://kubernetes.io/docs/concepts/workloads/pods/pod-condition/
-  - Kubernetes Documentation, *Disruptions*, https://kubernetes.io/docs/concepts/workloads/pods/disruptions/
+  - Kubernetes Documentation, _Pod Conditions_ (`DisruptionTarget`), https://kubernetes.io/docs/concepts/workloads/pods/pod-condition/
+  - Kubernetes Documentation, _Disruptions_, https://kubernetes.io/docs/concepts/workloads/pods/disruptions/
 
 ## 1. Purpose of the `DisruptionTarget` Condition
 
@@ -12,13 +12,13 @@ Kubernetes adds a dedicated `type: DisruptionTarget` entry to `pod.status.condit
 
 ## 2. Standard `DisruptionTarget` Reason Values
 
-| `reason` Value | Emitting Component | Trigger Condition |
-| --- | --- | --- |
-| `PreemptionByScheduler` | `kube-scheduler` | Pod is being preempted to make room for a higher-priority Pod. |
-| `DeletionByTaintManager` | Taint Manager (`kube-controller-manager`) | Pod is being deleted due to a `NoExecute` node taint it does not tolerate. |
-| `EvictionByEvictionAPI` | Eviction API (`kubectl drain`, PDB-aware tools) | Pod has been marked for graceful eviction via the Kubernetes Eviction API. |
-| `DeletionByPodGC` | Pod Garbage Collector (`PodGC`) | Pod is bound to a Node that no longer exists and is being cleaned up (and marked failed if non-terminal). |
-| `TerminationByKubelet` | `kubelet` | Pod was terminated by kubelet due to node-pressure eviction, graceful node shutdown, or preemption for system-critical Pods. |
+| `reason` Value           | Emitting Component                              | Trigger Condition                                                                                                            |
+| ------------------------ | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `PreemptionByScheduler`  | `kube-scheduler`                                | Pod is being preempted to make room for a higher-priority Pod.                                                               |
+| `DeletionByTaintManager` | Taint Manager (`kube-controller-manager`)       | Pod is being deleted due to a `NoExecute` node taint it does not tolerate.                                                   |
+| `EvictionByEvictionAPI`  | Eviction API (`kubectl drain`, PDB-aware tools) | Pod has been marked for graceful eviction via the Kubernetes Eviction API.                                                   |
+| `DeletionByPodGC`        | Pod Garbage Collector (`PodGC`)                 | Pod is bound to a Node that no longer exists and is being cleaned up (and marked failed if non-terminal).                    |
+| `TerminationByKubelet`   | `kubelet`                                       | Pod was terminated by kubelet due to node-pressure eviction, graceful node shutdown, or preemption for system-critical Pods. |
 
 ## 3. Non-Qualifying Scenarios and Transient Semantics
 

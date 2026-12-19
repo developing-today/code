@@ -2,7 +2,7 @@
 
 - Track: Track F (`F511-F513`)
 - Batch: `21513-b386`
-- Primary Source: Kubernetes Enhancements KEP-3335 (`sig-apps`, `sig-multicluster`, `sig-storage`), *Allow StatefulSet to control start replica ordinal numbering* (Alpha v1.26, Beta v1.27, Stable v1.31; feature gate `StatefulSetStartOrdinal`).
+- Primary Source: Kubernetes Enhancements KEP-3335 (`sig-apps`, `sig-multicluster`, `sig-storage`), _Allow StatefulSet to control start replica ordinal numbering_ (Alpha v1.26, Beta v1.27, Stable v1.31; feature gate `StatefulSetStartOrdinal`).
 - Reference URL: https://github.com/kubernetes/enhancements/issues/3335
 - Official Blog Walkthrough: https://kubernetes.io/blog/2023/04/28/statefulset-start-ordinal/
 

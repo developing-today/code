@@ -13,6 +13,7 @@ RFC 9661 extends JMAP (RFC 8620) with the `urn:ietf:params:jmap:sieve` capabilit
 ## 2. Registered SetError Codes
 
 RFC 9661 registers two Sieve-specific JMAP `SetError` types (Section 6.3):
+
 - **`invalidSieve`**: Returned when a script violates RFC 5228 Sieve grammar or lists an unsupported extension in its `require` statement(s).
 - **`sieveIsActive`**: Returned when a client attempts to destroy the currently active `SieveScript` without deactivating or replacing it first.
 

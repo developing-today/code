@@ -3,9 +3,9 @@
 - **Story**: `Refs #21513` (`Refs #18437`, `Refs #20785`)
 - **Batch / Cells**: `21513-b376` / `A499-A501` (Track A)
 - **Primary Sources**:
-  - Andrew D. Birrell, Roy Levin, Roger M. Needham, and Michael D. Schroeder, *Grapevine: An Exercise in Distributed Computing*, Communications of the ACM, Vol. 25, No. 4, April 1982, pp. 260-274: https://www.microsoft.com/en-us/research/publication/grapevine-an-exercise-in-distributed-computing/
+  - Andrew D. Birrell, Roy Levin, Roger M. Needham, and Michael D. Schroeder, _Grapevine: An Exercise in Distributed Computing_, Communications of the ACM, Vol. 25, No. 4, April 1982, pp. 260-274: https://www.microsoft.com/en-us/research/publication/grapevine-an-exercise-in-distributed-computing/
   - DBLP Bibliographic Record: https://dblp.dagstuhl.de/rec/journals/cacm/BirrellLNS82.html
-  - Follow-on Operational Retrospective, *Experience with Grapevine: The Growth of a Distributed System*: http://birrell.org/andrew/papers/ExperienceWithGrapevine.pdf
+  - Follow-on Operational Retrospective, _Experience with Grapevine: The Growth of a Distributed System_: http://birrell.org/andrew/papers/ExperienceWithGrapevine.pdf
 
 ## 1. Environment and System Architecture
 

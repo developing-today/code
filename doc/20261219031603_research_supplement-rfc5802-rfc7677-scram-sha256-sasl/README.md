@@ -3,8 +3,8 @@
 - **Story**: `Refs #21513` (`Refs #18437`, `Refs #20785`)
 - **Batch / Cells**: `21513-b376` / `B499-B501` (Track B)
 - **Primary Sources**:
-  - IETF RFC 5802, *Salted Challenge Response Authentication Mechanism (SCRAM) SASL and GSS-API Mechanisms*, C. Newman, A. Menon-Sen, A. Melnikov, N. Williams (July 2010): https://www.rfc-editor.org/info/rfc5802/
-  - IETF RFC 7677, *SCRAM-SHA-256 and SCRAM-SHA-256-PLUS Simple Authentication and Security Layer (SASL) Mechanisms*, T. Hansen (November 2015): https://www.rfc-editor.org/info/rfc7677/
+  - IETF RFC 5802, _Salted Challenge Response Authentication Mechanism (SCRAM) SASL and GSS-API Mechanisms_, C. Newman, A. Menon-Sen, A. Melnikov, N. Williams (July 2010): https://www.rfc-editor.org/info/rfc5802/
+  - IETF RFC 7677, _SCRAM-SHA-256 and SCRAM-SHA-256-PLUS Simple Authentication and Security Layer (SASL) Mechanisms_, T. Hansen (November 2015): https://www.rfc-editor.org/info/rfc7677/
 
 ## 1. Protocol Properties and Message Structure
 

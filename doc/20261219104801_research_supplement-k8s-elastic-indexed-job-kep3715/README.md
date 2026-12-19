@@ -2,7 +2,7 @@
 
 - **Batch**: `21513-b391` (Track F, cells `F517-F519`)
 - **Primary Sources**:
-  - Kubernetes Enhancements Issue #3715, *Elastic Indexed Jobs*: <https://github.com/kubernetes/enhancements/issues/3715>
+  - Kubernetes Enhancements Issue #3715, _Elastic Indexed Jobs_: <https://github.com/kubernetes/enhancements/issues/3715>
   - KEP-3715 Design Document (`sig-apps`): <https://github.com/kubernetes/enhancements/blob/master/keps/sig-apps/3715-elastic-indexed-job/README.md>
 
 ## 1. Motivation and Lifecycle

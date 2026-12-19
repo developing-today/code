@@ -3,9 +3,9 @@
 - **Story**: `Refs #21513` (`Refs #18437`, `Refs #20785`)
 - **Batch / Cells**: `21513-b382` / `F505-F507` (Track F)
 - **Primary Sources**:
-  - Kubernetes Blog, *Kubernetes 1.31: Streaming Transitions from SPDY to WebSockets* (August 20, 2024): https://kubernetes.io/blog/2024/08/20/websockets-transition/
-  - Kubernetes Blog, *Kubernetes v1.38 Sneak Peek* (November 23, 2026): https://kubernetes.io/blog/2026/11/23/kubernetes-v1-38-sneak-peek/
-  - Kubernetes Blog, *Kubernetes v1.38: The Lotus of the Heart* (December 16, 2026): https://kubernetes.io/blog/2026/12/16/kubernetes-v1-38-release/
+  - Kubernetes Blog, _Kubernetes 1.31: Streaming Transitions from SPDY to WebSockets_ (August 20, 2024): https://kubernetes.io/blog/2024/08/20/websockets-transition/
+  - Kubernetes Blog, _Kubernetes v1.38 Sneak Peek_ (November 23, 2026): https://kubernetes.io/blog/2026/11/23/kubernetes-v1-38-sneak-peek/
+  - Kubernetes Blog, _Kubernetes v1.38: The Lotus of the Heart_ (December 16, 2026): https://kubernetes.io/blog/2026/12/16/kubernetes-v1-38-release/
 
 ## 1. Motivation: Replacing Unstandardized SPDY/3.1 with RFC 6455 WebSockets
 

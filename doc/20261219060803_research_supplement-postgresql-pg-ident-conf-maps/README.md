@@ -3,8 +3,8 @@
 - **Story**: `Refs #21513` (`Refs #18437`, `Refs #20785`)
 - **Batch / Cells**: `21513-b382` / `H505-H507` (Track H)
 - **Primary Sources**:
-  - PostgreSQL Documentation, *Section 20.2: User Name Maps*: https://www.postgresql.org/docs/current/auth-username-maps.html
-  - PostgreSQL Documentation, *Section 20.1: The `pg_hba.conf` File*: https://www.postgresql.org/docs/current/auth-pg-hba-conf.html
+  - PostgreSQL Documentation, _Section 20.2: User Name Maps_: https://www.postgresql.org/docs/current/auth-username-maps.html
+  - PostgreSQL Documentation, _Section 20.1: The `pg_hba.conf` File_: https://www.postgresql.org/docs/current/auth-pg-hba-conf.html
 
 ## 1. Purpose and Integration with `pg_hba.conf`
 

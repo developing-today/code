@@ -3,9 +3,9 @@
 - **Story**: `Refs #21513` (`Refs #18437`, `Refs #20785`)
 - **Batch / Cells**: `21513-b379` / `D502-D504` (Track D)
 - **Primary Sources**:
-  - The Rust Reference, *Tuple expressions*: https://doc.rust-lang.org/reference/expressions/tuple-expr.html
-  - The Rust Reference, *Expressions*: https://doc.rust-lang.org/reference/expressions.html
-  - The Rust Reference, *Syntax Index*: https://doc.rust-lang.org/reference/syntax-index.html
+  - The Rust Reference, _Tuple expressions_: https://doc.rust-lang.org/reference/expressions/tuple-expr.html
+  - The Rust Reference, _Expressions_: https://doc.rust-lang.org/reference/expressions.html
+  - The Rust Reference, _Syntax Index_: https://doc.rust-lang.org/reference/syntax-index.html
 
 ## 1. Tuple Construction Syntax and Evaluation Order
 

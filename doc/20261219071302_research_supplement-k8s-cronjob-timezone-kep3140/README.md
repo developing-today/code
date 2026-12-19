@@ -2,7 +2,7 @@
 
 - Track: Track F (`F508-F510`)
 - Batch: `21513-b384`
-- Primary Source: Kubernetes Enhancements KEP-3140 (`sig-apps`), *TimeZone support in CronJob* (Alpha v1.24, Beta v1.25, Stable/GA v1.27; feature gate `CronJobTimeZone`).
+- Primary Source: Kubernetes Enhancements KEP-3140 (`sig-apps`), _TimeZone support in CronJob_ (Alpha v1.24, Beta v1.25, Stable/GA v1.27; feature gate `CronJobTimeZone`).
 - Reference URL: https://github.com/kubernetes/enhancements/blob/master/keps/sig-apps/3140-TimeZone-support-in-CronJob/README.md
 - Tracking Issue: https://github.com/kubernetes/enhancements/issues/3140
 

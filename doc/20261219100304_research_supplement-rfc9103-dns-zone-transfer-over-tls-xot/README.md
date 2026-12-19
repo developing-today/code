@@ -13,7 +13,7 @@ Traditional DNS zone transfers (AXFR in RFC 5936, IXFR in RFC 1995) run over cle
 - **Client Authorization (Section 7.5)**: Servers MUST authorize XoT clients via at least one of:
   1. **Mutual TLS (mTLS)**, or
   2. **IP-based ACL** (per-connection or per-message) combined with a valid **TSIG** or **SIG(0)** signature on the XFR request.
-  Unauthorized transfer requests returning `REFUSED` may also include Extended DNS Error (EDE) code `18 - Prohibited`.
+     Unauthorized transfer requests returning `REFUSED` may also include Extended DNS Error (EDE) code `18 - Prohibited`.
 - **Padding (Section 7.9.1)**: Padding AXoT responses obfuscates both total zone size and incremental size deltas between SOA updates, limiting traffic-analysis leakage.
 - **Authentication Profiles (Section 9.3)**: Distinguishes Opportunistic TLS (fallback allowed), Strict TLS (server-authenticated, no downgrade), and Mutual TLS (bidirectional channel authentication plus confidentiality), complemented by TSIG/SIG(0) for end-to-end data origin authentication across proxies.
 

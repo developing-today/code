@@ -2,17 +2,17 @@
 
 - **Batch**: `21513-b374` (`code-producer-seat`)
 - **Refs**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: S. Sorce & H. Kario, *Generic Security Service Application Program Interface (GSS-API) Key Exchange with SHA-2*, RFC 8732 (Proposed Standard, February 2020; updates RFC 4462), https://www.rfc-editor.org/info/rfc8732/
+- **Primary Source**: S. Sorce & H. Kario, _Generic Security Service Application Program Interface (GSS-API) Key Exchange with SHA-2_, RFC 8732 (Proposed Standard, February 2020; updates RFC 4462), https://www.rfc-editor.org/info/rfc8732/
 
 ## 1. Cryptographic Modernization of RFC 4462
 
 RFC 4462 originally defined three SSH GSS-API key exchange methods, all coupled to SHA-1 and weak finite-field Diffie-Hellman groups (< 2048 bits). Due to practical collision risks in SHA-1 (RFC 6194) and insufficient security margins in sub-2048-bit MODP groups, RFC 8732 updates RFC 4462 to deprecate weak DH groups and introduce SHA-2 and ECDH GSS-API KEX families:
 
-| Primitive Family | Groups / Curves Added | Hash Pairing |
-| --- | --- | --- |
+| Primitive Family                   | Groups / Curves Added                                 | Hash Pairing                                     |
+| ---------------------------------- | ----------------------------------------------------- | ------------------------------------------------ |
 | **MODP Diffie-Hellman** (RFC 3526) | `group14`, `group15`, `group16`, `group17`, `group18` | `SHA-256` and `SHA-512` (aligned with RFC 8268). |
-| **NIST Elliptic Curves** | `P-256`, `P-384`, `P-521` | Consistent with RFC 5656 curve-to-hash pairings. |
-| **Montgomery Curves** (RFC 7748) | `X25519`, `X448` | SHA-2 (`SHA-256` / `SHA-512`). |
+| **NIST Elliptic Curves**           | `P-256`, `P-384`, `P-521`                             | Consistent with RFC 5656 curve-to-hash pairings. |
+| **Montgomery Curves** (RFC 7748)   | `X25519`, `X448`                                      | SHA-2 (`SHA-256` / `SHA-512`).                   |
 
 ## 2. Generic GSS-API Key Exchange with ECDH Flow
 

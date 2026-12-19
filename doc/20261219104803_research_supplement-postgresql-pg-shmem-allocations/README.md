@@ -2,8 +2,8 @@
 
 - **Batch**: `21513-b391` (Track H, cells `H517-H519`)
 - **Primary Sources**:
-  - PostgreSQL Documentation, *pg_shmem_allocations*: <https://www.postgresql.org/docs/current/view-pg-shmem-allocations.html>
-  - PostgreSQL Documentation, *pg_shmem_allocations_numa*: <https://www.postgresql.org/docs/current/view-pg-shmem-allocations-numa.html>
+  - PostgreSQL Documentation, _pg_shmem_allocations_: <https://www.postgresql.org/docs/current/view-pg-shmem-allocations.html>
+  - PostgreSQL Documentation, _pg_shmem_allocations_numa_: <https://www.postgresql.org/docs/current/view-pg-shmem-allocations-numa.html>
 
 ## 1. Scope and Visibility
 
@@ -13,12 +13,12 @@ By default, reading `pg_shmem_allocations` requires superuser privileges or memb
 
 ## 2. Schema and Interpretation
 
-| Column | Type | Semantics |
-| --- | --- | --- |
-| `name` | `text` | Allocation name; `NULL` for unused free space, `<anonymous>` for direct `ShmemAlloc()` allocations. |
-| `off` | `int8` | Starting byte offset in the main shared memory segment (`NULL` for `<anonymous>` allocations). |
-| `size` | `int8` | Requested allocation size in bytes. |
-| `allocated_size` | `int8` | Actual size in bytes including alignment padding (equals `size` for `<anonymous>` and free space). |
+| Column           | Type   | Semantics                                                                                           |
+| ---------------- | ------ | --------------------------------------------------------------------------------------------------- |
+| `name`           | `text` | Allocation name; `NULL` for unused free space, `<anonymous>` for direct `ShmemAlloc()` allocations. |
+| `off`            | `int8` | Starting byte offset in the main shared memory segment (`NULL` for `<anonymous>` allocations).      |
+| `size`           | `int8` | Requested allocation size in bytes.                                                                 |
+| `allocated_size` | `int8` | Actual size in bytes including alignment padding (equals `size` for `<anonymous>` and free space).  |
 
 ## 3. Companion NUMA View Caveat
 

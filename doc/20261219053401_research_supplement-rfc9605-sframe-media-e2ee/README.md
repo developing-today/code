@@ -3,8 +3,8 @@
 - **Story**: `Refs #21513` (`Refs #18437`, `Refs #20785`)
 - **Batch / Cells**: `21513-b381` / `B505-B507` (Track B)
 - **Primary Sources**:
-  - E. Omara, J. Uberti, S. G. Murillo, R. Barnes, and Y. Fablet, *Secure Frame (SFrame): Lightweight Authenticated Encryption for Real-Time Media*, RFC 9605 (Proposed Standard, August 2024; updated by RFC 10079): https://www.rfc-editor.org/info/rfc9605/
-  - R. Barnes et al., *Updates to the SFrame Cipher Suites Registry*, RFC 10079 (November 2026): https://www.rfc-editor.org/info/rfc10079/
+  - E. Omara, J. Uberti, S. G. Murillo, R. Barnes, and Y. Fablet, _Secure Frame (SFrame): Lightweight Authenticated Encryption for Real-Time Media_, RFC 9605 (Proposed Standard, August 2024; updated by RFC 10079): https://www.rfc-editor.org/info/rfc9605/
+  - R. Barnes et al., _Updates to the SFrame Cipher Suites Registry_, RFC 10079 (November 2026): https://www.rfc-editor.org/info/rfc10079/
 
 ## 1. Compact Header Layout and Key/Nonce Derivation
 

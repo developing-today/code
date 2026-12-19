@@ -2,18 +2,18 @@
 
 - **Batch**: `21513-b373` (`offset-producer-seat`)
 - **Refs**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: PostgreSQL Documentation, *Appendix F: `spi` -- Server Programming Interface features/examples*, https://www.postgresql.org/docs/current/contrib-spi.html
+- **Primary Source**: PostgreSQL Documentation, _Appendix F: `spi` -- Server Programming Interface features/examples_, https://www.postgresql.org/docs/current/contrib-spi.html
 
 ## 1. Overview of the `spi` Contrib Bundle
 
 The `spi` contrib directory (present since PostgreSQL 6.2) ships four C trigger extensions that double as reference examples of PostgreSQL's Server Programming Interface (SPI):
 
-| Extension | Trigger Function(s) | Trigger Timing | Purpose & Lifecycle Status |
-| --- | --- | --- | --- |
-| `moddatetime` | `moddatetime(col_name)` | `BEFORE UPDATE` | Writes current timestamp into a `timestamp` or `timestamp with time zone` column on row modification. |
-| `insert_username` | `insert_username(col_name)` | `BEFORE INSERT` / `BEFORE UPDATE` | Stores the current PostgreSQL username into a `text` column to audit who last modified a row. |
-| `autoinc` | `autoinc(col_name, seq_name [, ...])` | `BEFORE INSERT` / `BEFORE UPDATE` | Populates one or more integer columns with `nextval` from named sequence objects (distinct from built-in `SERIAL` / `GENERATED AS IDENTITY`). |
-| `refint` | `check_primary_key(...)`, `check_foreign_key(...)` | `AFTER INSERT OR UPDATE` / `DELETE` | Legacy trigger-based referential integrity; superseded by native `FOREIGN KEY` constraints and **scheduled for removal in PostgreSQL 20**. |
+| Extension         | Trigger Function(s)                                | Trigger Timing                      | Purpose & Lifecycle Status                                                                                                                    |
+| ----------------- | -------------------------------------------------- | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `moddatetime`     | `moddatetime(col_name)`                            | `BEFORE UPDATE`                     | Writes current timestamp into a `timestamp` or `timestamp with time zone` column on row modification.                                         |
+| `insert_username` | `insert_username(col_name)`                        | `BEFORE INSERT` / `BEFORE UPDATE`   | Stores the current PostgreSQL username into a `text` column to audit who last modified a row.                                                 |
+| `autoinc`         | `autoinc(col_name, seq_name [, ...])`              | `BEFORE INSERT` / `BEFORE UPDATE`   | Populates one or more integer columns with `nextval` from named sequence objects (distinct from built-in `SERIAL` / `GENERATED AS IDENTITY`). |
+| `refint`          | `check_primary_key(...)`, `check_foreign_key(...)` | `AFTER INSERT OR UPDATE` / `DELETE` | Legacy trigger-based referential integrity; superseded by native `FOREIGN KEY` constraints and **scheduled for removal in PostgreSQL 20**.    |
 
 ## 2. Key Behavioral and Security Caveats
 

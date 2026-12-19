@@ -7,7 +7,7 @@
 
 ## 1. Core Algorithm and Quorum Invariant
 
-Gifford models a replicated file as a *file suite* composed of individual copies called *representatives*, layered on top of a transactional stable file system. Each representative is assigned a non-negative integer voting weight, and each representative stores a prefix listing the suite's members, voting weights, version numbers, and quorum thresholds `r` (read quorum) and `w` (write quorum).
+Gifford models a replicated file as a _file suite_ composed of individual copies called _representatives_, layered on top of a transactional stable file system. Each representative is assigned a non-negative integer voting weight, and each representative stores a prefix listing the suite's members, voting weights, version numbers, and quorum thresholds `r` (read quorum) and `w` (write quorum).
 
 Let `V` be the total number of votes across all representatives in the suite. Correctness relies on:
 

@@ -2,8 +2,8 @@
 
 - **Batch**: `21513-b392` (Track D, cells `D520-D522`)
 - **Primary Sources**:
-  - The Rust Reference, *Underscore expressions* (`[expr.placeholder]`): <https://doc.rust-lang.org/reference/expressions/underscore-expr.html>
-  - The Rust Reference, *Expressions* (`[expr]`): <https://doc.rust-lang.org/reference/expressions.html>
+  - The Rust Reference, _Underscore expressions_ (`[expr.placeholder]`): <https://doc.rust-lang.org/reference/expressions/underscore-expr.html>
+  - The Rust Reference, _Expressions_ (`[expr]`): <https://doc.rust-lang.org/reference/expressions.html>
 
 ## 1. Syntax and Valid Contexts
 

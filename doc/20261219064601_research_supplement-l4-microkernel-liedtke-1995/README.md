@@ -2,7 +2,7 @@
 
 - Track: Track A (`A508-A510`)
 - Batch: `21513-b383`
-- Primary Source: Jochen Liedtke, "On Micro-Kernel Construction," *Proceedings of the Fifteenth ACM Symposium on Operating Systems Principles (SOSP '95)*, December 3-6, 1995, Copper Mountain, Colorado, USA.
+- Primary Source: Jochen Liedtke, "On Micro-Kernel Construction," _Proceedings of the Fifteenth ACM Symposium on Operating Systems Principles (SOSP '95)_, December 3-6, 1995, Copper Mountain, Colorado, USA.
 - Reference URL: https://www.semanticscholar.org/paper/On-micro-kernel-construction-Liedtke/257ae2454e688e12025d68af99a1863a1241a2ac
 - Conference Archive: https://sigops.org/s/conferences/sosp/2015/archive/index.html
 

@@ -2,8 +2,8 @@
 
 - **Batch**: `21513-b393` (Track H, cells `H520-H522`)
 - **Primary Sources**:
-  - PostgreSQL Documentation, *pg_prepared_xacts*: <https://www.postgresql.org/docs/current/view-pg-prepared-xacts.html>
-  - PostgreSQL Documentation, *PREPARE TRANSACTION*: <https://www.postgresql.org/docs/current/sql-prepare-transaction.html>
+  - PostgreSQL Documentation, _pg_prepared_xacts_: <https://www.postgresql.org/docs/current/view-pg-prepared-xacts.html>
+  - PostgreSQL Documentation, _PREPARE TRANSACTION_: <https://www.postgresql.org/docs/current/sql-prepare-transaction.html>
 
 ## 1. Purpose and Two-Phase Commit Lifecycle
 
@@ -11,13 +11,13 @@
 
 ## 2. Schema
 
-| Column | Type | Semantics |
-| --- | --- | --- |
-| `transaction` | `xid` | Numeric transaction identifier of the prepared transaction. |
-| `gid` | `text` | Global transaction identifier assigned by `PREPARE TRANSACTION`. |
-| `prepared` | `timestamptz` | Timestamp when the transaction entered the prepared state. |
-| `owner` | `name` | Role (`pg_authid.rolname`) that executed the transaction. |
-| `database` | `name` | Database (`pg_database.datname`) in which the transaction was prepared. |
+| Column        | Type          | Semantics                                                               |
+| ------------- | ------------- | ----------------------------------------------------------------------- |
+| `transaction` | `xid`         | Numeric transaction identifier of the prepared transaction.             |
+| `gid`         | `text`        | Global transaction identifier assigned by `PREPARE TRANSACTION`.        |
+| `prepared`    | `timestamptz` | Timestamp when the transaction entered the prepared state.              |
+| `owner`       | `name`        | Role (`pg_authid.rolname`) that executed the transaction.               |
+| `database`    | `name`        | Database (`pg_database.datname`) in which the transaction was prepared. |
 
 ## 3. Operational Caveats
 

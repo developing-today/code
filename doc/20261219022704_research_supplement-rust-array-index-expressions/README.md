@@ -2,16 +2,16 @@
 
 - **Batch**: `21513-b374` (`code-producer-seat`)
 - **Refs**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: The Rust Reference, *Array and index expressions*, https://doc.rust-lang.org/reference/expressions/array-expr.html
+- **Primary Source**: The Rust Reference, _Array and index expressions_, https://doc.rust-lang.org/reference/expressions/array-expr.html
 
 ## 1. Two Array Expression Forms
 
 Rust array expressions (`[ ArrayElements? ]`) construct fixed-length `[T; N]` values via two distinct syntactic forms:
 
-| Form | Syntax | Semantics & Constraints |
-| --- | --- | --- |
-| **Element List** | `[e1, e2, ..., eN]` (optional trailing comma) | Evaluates each expression of uniform type `T` in order to produce `[T; N]`. |
-| **Repeat Expression** | `[repeat_operand; length_operand]` | `length_operand` MUST be a `usize` constant expression (literal or `const`). For `N > 1`, `repeat_operand` must either have a `Copy` type or be a `const` item / inline `const { ... }` block so each slot is initialized independently without requiring `Copy` (e.g., `const EMPTY: Vec<i32> = Vec::new(); [EMPTY; 2]`). |
+| Form                  | Syntax                                        | Semantics & Constraints                                                                                                                                                                                                                                                                                                    |
+| --------------------- | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Element List**      | `[e1, e2, ..., eN]` (optional trailing comma) | Evaluates each expression of uniform type `T` in order to produce `[T; N]`.                                                                                                                                                                                                                                                |
+| **Repeat Expression** | `[repeat_operand; length_operand]`            | `length_operand` MUST be a `usize` constant expression (literal or `const`). For `N > 1`, `repeat_operand` must either have a `Copy` type or be a `const` item / inline `const { ... }` block so each slot is initialized independently without requiring `Copy` (e.g., `const EMPTY: Vec<i32> = Vec::new(); [EMPTY; 2]`). |
 
 ## 2. Array and Slice Indexing (`IndexExpression`)
 

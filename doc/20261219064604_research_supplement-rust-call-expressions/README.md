@@ -2,7 +2,7 @@
 
 - Track: Track D (`D508-D510`)
 - Batch: `21513-b383`
-- Primary Source: The Rust Reference, *Call expressions* (`[expr.call]`).
+- Primary Source: The Rust Reference, _Call expressions_ (`[expr.call]`).
 - Reference URL: https://doc.rust-lang.org/reference/expressions/call-expr.html
 
 ## 1. Syntax and Evaluation Model

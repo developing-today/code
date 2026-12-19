@@ -13,14 +13,14 @@
 
 ## Drifted Module Counts (`lib.rs` Top-Level `pub mod` vs Book)
 
-| ID | Doc `file:line` | Crate | Claimed | Actual `lib.rs` | Delta | Evidence (added modules since prior baseline) |
-|---|---|---|---|---|---|---|
-| `MC-01` | `pkgs/id/book/library/crates.md:32` | `id-store` | `88` | `91` | `+3` | `graph_live_feed`, `replay_graph`, `graph_live_sub` (added post-`25b71769f6`, incl. `56f9e2ae46`, `58cb24e41b`, `b7123bb07a`) |
-| `MC-02` | `pkgs/id/book/library/crates.md:38` | `id-sync` | `39` | `41` | `+2` | `pio` (`69bdfbc503`), `replay` (`b7123bb07a`) |
-| `MC-03` | `pkgs/id/book/library/crates.md:42` | `id-worlds` | `73` | `74` | `+1` | `kitty_fastpath` present in `pkgs/id/crates/id-worlds/src/lib.rs`, absent from book |
-| `MC-04` | `pkgs/id/book/library/worlds-and-caps.md:13` | `id-worlds` | `73` | `74` | `+1` | Explicit list omits `` `kitty_fastpath` `` |
-| `MC-05` | `pkgs/id/book/library/crates.md:44` | `id-web` | `10` | `11` | `+1` | `idempotency` present in `pkgs/id/crates/id-web/src/lib.rs`, absent from `crates.md:44` |
-| `MC-06` | `pkgs/id/book/library/crates.md:52` | `id-render` | `13` | `14` | `+1` | `accesskit_preview` absent from `crates.md:52` (also note `translatability` added in `git diff 25b71769f6..HEAD`) |
+| ID      | Doc `file:line`                              | Crate       | Claimed | Actual `lib.rs` | Delta | Evidence (added modules since prior baseline)                                                                                 |
+| ------- | -------------------------------------------- | ----------- | ------- | --------------- | ----- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `MC-01` | `pkgs/id/book/library/crates.md:32`          | `id-store`  | `88`    | `91`            | `+3`  | `graph_live_feed`, `replay_graph`, `graph_live_sub` (added post-`25b71769f6`, incl. `56f9e2ae46`, `58cb24e41b`, `b7123bb07a`) |
+| `MC-02` | `pkgs/id/book/library/crates.md:38`          | `id-sync`   | `39`    | `41`            | `+2`  | `pio` (`69bdfbc503`), `replay` (`b7123bb07a`)                                                                                 |
+| `MC-03` | `pkgs/id/book/library/crates.md:42`          | `id-worlds` | `73`    | `74`            | `+1`  | `kitty_fastpath` present in `pkgs/id/crates/id-worlds/src/lib.rs`, absent from book                                           |
+| `MC-04` | `pkgs/id/book/library/worlds-and-caps.md:13` | `id-worlds` | `73`    | `74`            | `+1`  | Explicit list omits `` `kitty_fastpath` ``                                                                                    |
+| `MC-05` | `pkgs/id/book/library/crates.md:44`          | `id-web`    | `10`    | `11`            | `+1`  | `idempotency` present in `pkgs/id/crates/id-web/src/lib.rs`, absent from `crates.md:44`                                       |
+| `MC-06` | `pkgs/id/book/library/crates.md:52`          | `id-render` | `13`    | `14`            | `+1`  | `accesskit_preview` absent from `crates.md:52` (also note `translatability` added in `git diff 25b71769f6..HEAD`)             |
 
 ### Verified Holding Entries (Spot-Checked False-Positive Guards)
 
@@ -30,10 +30,10 @@
 
 ## Workspace & Chapter Counts
 
-| ID | Doc `file:line` | Claim | Actual at `5f5ee18475` | Verdict | Notes |
-|---|---|---|---|---|---|
-| `WC-01` | `pkgs/id/book/research/surface-coverage.md:12` | Cargo workspace has `17` packages (16 under `crates/` + root `id`) | `pkgs/id/Cargo.toml:23-56` lists **32** explicit `members` (30 under `crates/` + `firmware` + `examples/flock-rapier-replay`) = **33** packages including root `.` (Slice 30 recorded 31 at `a3765c349b`) | **drifted** | Update or mark as historical snapshot. |
-| `WC-02` | `pkgs/id/book/reference/app-witnesses.md:293` | Historical run note cites `131 chapters` | `pkgs/id/book/` currently has **143** `.md` files (issue #27633 body cites `140`) | **historical note** | Dated test-run log; no edit required unless misleading. |
+| ID      | Doc `file:line`                                | Claim                                                              | Actual at `5f5ee18475`                                                                                                                                                                                    | Verdict             | Notes                                                   |
+| ------- | ---------------------------------------------- | ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- | ------------------------------------------------------- |
+| `WC-01` | `pkgs/id/book/research/surface-coverage.md:12` | Cargo workspace has `17` packages (16 under `crates/` + root `id`) | `pkgs/id/Cargo.toml:23-56` lists **32** explicit `members` (30 under `crates/` + `firmware` + `examples/flock-rapier-replay`) = **33** packages including root `.` (Slice 30 recorded 31 at `a3765c349b`) | **drifted**         | Update or mark as historical snapshot.                  |
+| `WC-02` | `pkgs/id/book/reference/app-witnesses.md:293`  | Historical run note cites `131 chapters`                           | `pkgs/id/book/` currently has **143** `.md` files (issue #27633 body cites `140`)                                                                                                                         | **historical note** | Dated test-run log; no edit required unless misleading. |
 
 ## Re-runnable Verification Method
 

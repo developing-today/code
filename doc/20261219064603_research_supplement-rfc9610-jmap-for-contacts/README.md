@@ -2,7 +2,7 @@
 
 - Track: Track C (`C508-C510`)
 - Batch: `21513-b383`
-- Primary Source: Neil Jenkins, *JSON Meta Application Protocol (JMAP) for Contacts*, IETF RFC 9610 (Proposed Standard, December 2024).
+- Primary Source: Neil Jenkins, _JSON Meta Application Protocol (JMAP) for Contacts_, IETF RFC 9610 (Proposed Standard, December 2024).
 - Reference URL: https://www.rfc-editor.org/info/rfc9610/
 
 ## 1. Protocol Position and Capability Discovery
