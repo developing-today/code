@@ -2,7 +2,7 @@
 //! initial [AccessKit](https://docs.rs/accesskit/0.24.1/accesskit/struct.TreeUpdate.html)
 //! snapshot. This does not install an adapter or emit live updates.
 
-use accesskit::{Node, NodeId, Role, Tree, TreeId, TreeUpdate};
+use accesskit::{Live, Node, NodeId, Role, Tree, TreeId, TreeUpdate};
 
 use crate::lower_native::{A11yNode, NativeArtefact};
 
@@ -42,12 +42,17 @@ fn collect(source: &A11yNode, nodes: &mut Vec<(NodeId, Node)>) -> NodeId {
             "spinbutton" => Role::SpinButton,
             _ => Role::Group,
         },
+        "status-bar" => Role::Status,
         "text" => Role::Label,
         _ => Role::Group,
     };
     let mut node = Node::new(role);
     if role == Role::Heading && let Some(level) = source.heading_level {
         node.set_level(level.into());
+    }
+    if role == Role::Status {
+        node.set_live(Live::Polite);
+        node.set_live_atomic();
     }
     if !source.name.is_empty() {
         if role == Role::Label {
