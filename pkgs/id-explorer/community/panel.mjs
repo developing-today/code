@@ -248,54 +248,8 @@ function mount(room,embed) {
   // Keep app shortcuts from consuming text typed in the composer.
   root.addEventListener("keydown", event => event.stopPropagation());
   const panel = element("details");
-  const forumEnhancements = element("style", `
-    button[aria-current="true"], button[aria-pressed="true"] {
-      border-color: var(--accent, #80f1c6);
-      background: rgba(128, 241, 198, 0.16);
-      color: var(--accent, #80f1c6);
-      font-weight: 700;
-    }
-    .thread-reply-nested {
-      margin-left: calc(var(--depth, 1) * 14px);
-      padding-left: 10px;
-      border-left: 2px solid rgba(128, 241, 198, 0.35);
-    }
-    .thread-preview {
-      margin: 6px 0 2px;
-      padding: 4px 8px;
-      border: 1px solid rgba(158, 181, 217, 0.25);
-      border-radius: 8px;
-      background: rgba(11, 17, 28, 0.45);
-    }
-    .thread-preview > summary {
-      cursor: pointer;
-      font-size: 0.85rem;
-      color: var(--accent, #80f1c6);
-    }
-    .thread-preview-list {
-      list-style: none;
-      margin: 6px 0 0;
-      padding: 0;
-      display: grid;
-      gap: 6px;
-    }
-    .thread-preview-item {
-      padding: 4px 0 4px 8px;
-      border-left: 2px solid rgba(158, 181, 217, 0.3);
-      font-size: 0.86rem;
-    }
-    .cycle-anchor {
-      display: inline-block;
-      margin-top: 4px;
-      padding: 2px 8px;
-      border-radius: 999px;
-      font-size: 0.78rem;
-      border: 1px solid rgba(255, 206, 97, 0.45);
-      color: #ffdf8c;
-    }
-  `);
   root.append(element("link",null,{rel:"stylesheet",href:"/try/community/panel.css"}),
-    element("link",null,{rel:"stylesheet",href:"/try/community/follow.css"}),forumEnhancements,panel);
+    element("link",null,{rel:"stylesheet",href:"/try/community/follow.css"}),panel);
   const summary = element("summary",room === "connections" ? "Browse public collections" :
     (primary ? "Public · #" : "Public discussion · #")+room);
   const status = element("p", "", {role:"status"});

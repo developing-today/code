@@ -1182,3 +1182,49 @@ dialog.picture-viewer {
   white-space: nowrap;
   overflow-x: auto;
 }
+
+/* Moved from community/panel.mjs (forumEnhancements) for strict style-src 'self'. */
+button[aria-current="true"], button[aria-pressed="true"] {
+  border-color: var(--accent, #80f1c6);
+  background: rgba(128, 241, 198, 0.16);
+  color: var(--accent, #80f1c6);
+  font-weight: 700;
+}
+.thread-reply-nested {
+  margin-left: calc(var(--depth, 1) * 14px);
+  padding-left: 10px;
+  border-left: 2px solid rgba(128, 241, 198, 0.35);
+}
+.thread-preview {
+  margin: 6px 0 2px;
+  padding: 4px 8px;
+  border: 1px solid rgba(158, 181, 217, 0.25);
+  border-radius: 8px;
+  background: rgba(11, 17, 28, 0.45);
+}
+.thread-preview > summary {
+  cursor: pointer;
+  font-size: 0.85rem;
+  color: var(--accent, #80f1c6);
+}
+.thread-preview-list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.thread-preview-item {
+  padding: 4px 0 4px 8px;
+  border-left: 2px solid rgba(158, 181, 217, 0.3);
+  font-size: 0.86rem;
+}
+.cycle-anchor {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  border: 1px solid rgba(255, 206, 97, 0.45);
+  color: #ffdf8c;
+}

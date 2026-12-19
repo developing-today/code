@@ -85,6 +85,18 @@ test("oracle: player and vault ship styles in player.css without runtime <style>
   assert.match(playerHtml, /<link\b[^>]*rel=["']stylesheet["'][^>]*href=["'](?:\.\/)?player\.css["']/);
   assert.match(starterTs, /superPage \? "style-src 'self' 'unsafe-inline'" : "style-src 'self'"/);
 
+  const playerCssIdx = playerHtml.indexOf("player.css");
+  const vaultCssIdx = playerHtml.indexOf("vault.css");
+  assert.ok(playerCssIdx !== -1 && vaultCssIdx !== -1 && playerCssIdx < vaultCssIdx, "vault.css loads after player.css");
+
+  const vaultAcRule = blocks(css).find((b) => b.prelude === ".vault-ac button, .vault-shell .vault-ac button");
+  assert.ok(vaultAcRule, "player.css must raise .vault-ac button specificity via .vault-shell .vault-ac button");
+  assert.match(vaultAcRule.body, /min-height:\s*40px\b/);
+  assert.match(vaultAcRule.body, /padding:\s*6px 10px\b/);
+  const vaultAcBasePos = css.indexOf(".vault-ac button, .vault-shell .vault-ac button");
+  const vaultAcActivePos = css.indexOf('.vault-ac button[aria-selected="true"], .vault-ac button:hover');
+  assert.ok(vaultAcActivePos > vaultAcBasePos, "selected/hover .vault-ac button rule must follow .vault-shell .vault-ac button");
+
   for (const selector of [
     "#surface .plain-pre.illustrated",
     "#surface .plain-pre.illustrated .midway-scene",
@@ -99,5 +111,96 @@ test("oracle: player and vault ship styles in player.css without runtime <style>
     ".vault-ac small",
   ]) {
     assert.ok(css.includes(selector), `player.css must include moved selector ${selector}`);
+  }
+});
+
+test("oracle: community panel and audio ship styles in external CSS without runtime <style> injection under strict style-src 'self'", async () => {
+  const panelJs = readFileSync(new URL("../community/panel.mjs", import.meta.url), "utf8");
+  const panelCss = readFileSync(new URL("../community/panel.css", import.meta.url), "utf8");
+  const audioJs = readFileSync(new URL("../community/audio.mjs", import.meta.url), "utf8");
+  const audioCss = readFileSync(new URL("../community/audio.css", import.meta.url), "utf8");
+  const buildSh = readFileSync(new URL("../build-starter.sh", import.meta.url), "utf8");
+
+  for (const [name, src] of [["community/panel.mjs", panelJs], ["community/audio.mjs", audioJs]]) {
+    assert.doesNotMatch(src, /(?:createElement|element)\(\s*['"]style['"]/, `${name} must not inject <style>`);
+    assert.doesNotMatch(src, /<style\b/i, `${name} must not embed <style>`);
+  }
+  assert.doesNotMatch(panelJs, /forumEnhancements/);
+  assert.match(panelJs, /href:"\/try\/community\/panel\.css"/);
+  assert.match(panelJs, /href:"\/try\/community\/follow\.css"/);
+  assert.match(audioJs, /id-audio-settings-css/);
+  assert.match(audioJs, /\/try\/community\/audio\.css/);
+  assert.match(buildSh, /cp -r community\/\. "\$dest\/community\/"/);
+
+  for (const selector of [
+    'button[aria-current="true"], button[aria-pressed="true"]',
+    ".thread-reply-nested",
+    ".thread-preview",
+    ".thread-preview > summary",
+    ".thread-preview-list",
+    ".thread-preview-item",
+    ".cycle-anchor",
+  ]) {
+    assert.ok(panelCss.includes(selector), `community/panel.css must include moved selector ${selector}`);
+  }
+
+  for (const selector of [
+    "#id-audio-dialog",
+    "#id-audio-dialog::backdrop",
+    "#id-audio-dialog h2",
+    "#id-audio-dialog .ia-audio-row",
+    "#id-audio-dialog .ia-audio-row:last-of-type",
+    "#id-audio-dialog label",
+    '#id-audio-dialog input[type="range"]',
+    "#id-audio-dialog .ia-audio-actions",
+    "#id-audio-dialog button",
+    "#id-audio-dialog button.primary",
+  ]) {
+    assert.ok(audioCss.includes(selector), `community/audio.css must include moved selector ${selector}`);
+  }
+
+  const { getSharedAudio, resetSharedAudioForTests } = await import("../community/audio.mjs");
+  const byId = new Map();
+  const created = [];
+  const head = { append(el) { if (el.id) byId.set(el.id, el); } };
+  const body = { append(el) { if (el.id) byId.set(el.id, el); } };
+  const makeNode = (tag) => {
+    created.push(tag);
+    return {
+      tag,
+      dataset: {},
+      style: {},
+      children: [],
+      setAttribute() {},
+      addEventListener() {},
+      append(...nodes) { this.children.push(...nodes); },
+      querySelectorAll() { return []; },
+      showModal() { this.open = true; },
+      close() { this.open = false; },
+    };
+  };
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    head,
+    body,
+    getElementById: (id) => byId.get(id) ?? null,
+    createElement: makeNode,
+  };
+  try {
+    resetSharedAudioForTests();
+    const audio = getSharedAudio();
+    audio.openSettingsDialog();
+    audio.openSettingsDialog();
+    assert.equal(created.includes("style"), false, "openSettingsDialog must never create a <style> element");
+    const link = byId.get("id-audio-settings-css");
+    assert.ok(link, "openSettingsDialog must attach #id-audio-settings-css link");
+    assert.equal(link.tag, "link");
+    assert.equal(link.rel, "stylesheet");
+    assert.equal(link.href, "/try/community/audio.css");
+    assert.equal(created.filter((t) => t === "link").length, 1, "stylesheet link must be attached only once");
+  } finally {
+    resetSharedAudioForTests();
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
   }
 });
