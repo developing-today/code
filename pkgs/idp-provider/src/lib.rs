@@ -66,6 +66,7 @@
 //! path; SSO never rebinds an id key (#2060).
 
 pub mod account;
+pub mod atomic_write;
 pub mod audit;
 pub mod authorization_details;
 pub mod avro_lint;
