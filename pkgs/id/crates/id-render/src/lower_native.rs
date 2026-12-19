@@ -370,7 +370,7 @@ fn resolve_control(
     report: &mut NativeReport,
 ) -> String {
     let variant = match el.name.as_str() {
-        "split" => source.attr("dir"),
+        "split" => source.attr("dir").or_else(|| source.attr("direction")),
         _ => source.attr("kind"),
     };
     if let Some(control) = native_table::variant_control(&el.name, variant, platform) {
