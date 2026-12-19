@@ -2194,9 +2194,7 @@ async function start() {
         }),
         eligible:()=>eligibleRun(runSession,restoredSessions.has(runSession)),
         exportRun:()=>runSession?.exportBundle(),
-        getStoredRun:async runId=>runStore?.getRun(runId),
         listStoredRuns:async ()=>runStore?.listRuns({appId:id}) ?? [],
-        getRunSync:()=>runSync,
         ...(!game ? {storage:()=>globalThis.idSaveStorage ?? manualStorage()} : {}),
       });
     }

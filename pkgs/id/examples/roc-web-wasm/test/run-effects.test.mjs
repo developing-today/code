@@ -44,7 +44,7 @@ test("Roc Lounge reproduces out-of-order replies without ambient services", asyn
   assert.throws(() => chat.cancel(), /duplicate/);
   run.end();
   const before = run.exportBundle();
-  const bundle = reimportRunBundle(exportRunJson(before));
+  const { bundle } = reimportRunBundle(exportRunJson(before));
   assert.equal(bundle.header.consent.replicate, true);
   const marks = bundle.frames.flatMap(f => f.payload.effect ? [f.payload.effect] : []);
   assert.deepEqual(marks.map(m => [m.op, m.stream, m.tick, m.order]), [
