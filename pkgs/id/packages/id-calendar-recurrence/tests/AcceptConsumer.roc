@@ -84,3 +84,32 @@ expect {
         }
     }
 }
+
+expect {
+    stamp = { date: { year: 2026, month: 12, day: 4 }, hour: 1, minute: 2, second: 3 }
+    date = { year: 2026, month: 12, day: 5 }
+    initial = Journal.Edit.Add({ id: "local", title: "Keep", schedule: Journal.Schedule.OneOff(date) })
+    current = Journal.replay([initial]) ?? crash "original journal"
+    wire = Icalendar.export(stamp, List.map(["beta", "skip", "alpha"], |uid|
+        { uid, title: "Portable appointment", start: date, end: Icalendar.End.NoEnd }
+    )) ?? crash "portable file"
+    plan = ImportPreview.preview(current, wire) ?? crash "preview"
+    match plan.proposed_additions {
+        [Journal.Edit.Add(beta), Journal.Edit.Add(_), Journal.Edit.Add(alpha)] => {
+            accepted = ImportAccept.accept_edits(current, wire, [alpha, beta]) ?? crash "explicit picks"
+            legacy = ImportAccept.accept(current, wire, [alpha, beta]) ?? crash "legacy projection"
+            rebuilt = Journal.replay(List.concat([initial], accepted.edits)) ?? crash "accepted journal edits"
+            match (ImportAccept.accept_edits(rebuilt, wire, [alpha, beta]), ImportAccept.accept_edits(rebuilt, wire, [])) {
+                (Err(ImportAccept.Failure.NotAnAddition(id)), Ok(noop)) =>
+                    id == "alpha" and accepted.added_ids == ["beta", "alpha"]
+                    and accepted.edits == [Journal.Edit.Add(beta), Journal.Edit.Add(alpha)]
+                    and List.is_empty(noop.edits) and noop.state.sequence == 3
+                    and rebuilt == accepted.state and legacy.state == rebuilt and legacy.added_ids == accepted.added_ids
+                    and List.map(rebuilt.events, |event| event.id) == ["local", "beta", "alpha"]
+                    and current.sequence == 1
+                _ => Bool.False
+            }
+        }
+        _ => Bool.False
+    }
+}
