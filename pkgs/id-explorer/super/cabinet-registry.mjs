@@ -297,7 +297,15 @@ export const CABINET_REGISTRY = Object.freeze([
   "window-tax",
   "wireguard-planner",
   "word-search",
-  "yacht"
+  "yacht",
+  "abyss-ledger",
+  "core-arena",
+  "deck-delver",
+  "echo-spire",
+  "guildhall-frontier",
+  "horde-vanguard",
+  "sand-factory",
+  "street-brawler"
 ]);
 export const CABINET_INDEX = Object.freeze(
   Object.fromEntries(CABINET_REGISTRY.map((id, index) => [id, index]))
