@@ -19,6 +19,8 @@ const MAX_R2_CONCURRENCY = 4;
 const MAX_D1_BATCH_STMTS = 80;
 const MAX_D1_PARAMS = 90;
 const UPLOAD_TTL_MS = 30 * 60_000;
+const CHUNK_LEASE_TTL_MS = 60_000;
+const DEFAULT_GRAPH_GC_GRACE_MS = 5 * 60_000;
 const CATALOG = "id:catalog";
 const common = {"cache-control":"no-store","x-content-type-options":"nosniff"};
 // Allow cross-origin reads of public data without session credentials.
@@ -132,7 +134,16 @@ async function init(db) {
     "CREATE INDEX IF NOT EXISTS graph_uploads_exp ON graph_uploads(status,expires)",
     `CREATE TABLE IF NOT EXISTS graph_upload_parts(
       upload_id TEXT NOT NULL, part_idx INTEGER NOT NULL, offset INTEGER NOT NULL, size INTEGER NOT NULL,
-      chunk_hash TEXT NOT NULL, r2_key TEXT NOT NULL, PRIMARY KEY(upload_id,part_idx)) WITHOUT ROWID`,
+      chunk_hash TEXT NOT NULL, r2_key TEXT NOT NULL, claim_id TEXT, PRIMARY KEY(upload_id,part_idx)) WITHOUT ROWID`,
+    `CREATE TABLE IF NOT EXISTS graph_chunk_leases(
+      r2_key TEXT NOT NULL, lease_id TEXT NOT NULL, chunk_hash TEXT NOT NULL,
+      expires INTEGER NOT NULL, PRIMARY KEY(r2_key,lease_id)) WITHOUT ROWID`,
+    "CREATE INDEX IF NOT EXISTS graph_chunk_leases_exp ON graph_chunk_leases(expires)",
+    "CREATE INDEX IF NOT EXISTS graph_chunk_leases_hash ON graph_chunk_leases(chunk_hash,expires)",
+    `CREATE TABLE IF NOT EXISTS graph_retired_chunks(
+      r2_key TEXT PRIMARY KEY, chunk_hash TEXT NOT NULL, retire_after INTEGER NOT NULL,
+      state TEXT NOT NULL, delete_token TEXT, lease_expires INTEGER NOT NULL) WITHOUT ROWID`,
+    "CREATE INDEX IF NOT EXISTS graph_retired_chunks_after ON graph_retired_chunks(state,retire_after)",
     `CREATE TABLE IF NOT EXISTS archived_windows(
       first_seq INTEGER NOT NULL, last_seq INTEGER NOT NULL,
       first_json TEXT NOT NULL, last_json TEXT NOT NULL, PRIMARY KEY(first_seq,last_seq)) WITHOUT ROWID`,
@@ -170,6 +181,15 @@ async function init(db) {
           AND (SELECT count(*) FROM (SELECT 1 FROM objects LIMIT 5001)) <= 5000`,
     ].map(sql=>db.prepare(sql)));
   } catch { /* Environments without FTS5 fall back to LIKE scans in searchGraph(). */ }
+  try {
+    const st = db.prepare("PRAGMA table_info(graph_upload_parts)");
+    const cols = (await (typeof st.bind === "function" ? st.bind() : st).all()).results ?? [];
+    if (cols.length && !cols.some(c => c.name === "claim_id")) {
+      await db.prepare("ALTER TABLE graph_upload_parts ADD COLUMN claim_id TEXT").run();
+    }
+  } catch (err) {
+    if (!/duplicate column name/i.test(String(err?.message ?? err ?? ""))) throw err;
+  }
   ready.add(db);
 }
 
@@ -922,35 +942,92 @@ export async function putChunkedPack(db, bucket, itemsOrPack, options = {}) {
   };
 }
 
-export async function cleanupExpiredUploads(db, bucket, now = Date.now()) {
+async function drainRetiredChunks(db, bucket, now = Date.now()) {
+  const candidates = (await db.prepare(
+    `SELECT r2_key, chunk_hash FROM graph_retired_chunks
+     WHERE retire_after <= ? AND (state = 'pending' OR lease_expires <= ?)
+     LIMIT 64`,
+  ).bind(now, now).all()).results ?? [];
+  let deletedChunks = 0;
+  for (const { r2_key, chunk_hash } of candidates) {
+    const deleteToken = crypto.randomUUID();
+    const fence = await db.prepare(
+      `UPDATE graph_retired_chunks
+       SET state = 'deleting', delete_token = ?, lease_expires = ?
+       WHERE r2_key = ?
+         AND retire_after <= ?
+         AND (state = 'pending' OR lease_expires <= ?)
+         AND NOT EXISTS (SELECT 1 FROM blob_chunks WHERE chunk_hash = ?)
+         AND NOT EXISTS (SELECT 1 FROM graph_upload_parts WHERE chunk_hash = ?)
+         AND NOT EXISTS (SELECT 1 FROM blobs WHERE hash = ?)
+         AND NOT EXISTS (SELECT 1 FROM graph_chunk_leases WHERE r2_key = ? AND expires > ?)`,
+    ).bind(
+      deleteToken, now + CHUNK_LEASE_TTL_MS,
+      r2_key, now, now,
+      chunk_hash, chunk_hash, chunk_hash,
+      r2_key, now,
+    ).run();
+    if ((fence?.meta?.changes ?? 0) === 0) {
+      await db.prepare(
+        `DELETE FROM graph_retired_chunks
+         WHERE r2_key = ? AND state = 'pending'
+           AND (EXISTS (SELECT 1 FROM blob_chunks WHERE chunk_hash = ?)
+             OR EXISTS (SELECT 1 FROM graph_upload_parts WHERE chunk_hash = ?)
+             OR EXISTS (SELECT 1 FROM blobs WHERE hash = ?))`,
+      ).bind(r2_key, chunk_hash, chunk_hash, chunk_hash).run();
+      continue;
+    }
+    let deleted = false;
+    try {
+      await bucket.delete?.(r2_key);
+      deleted = true;
+      deletedChunks++;
+    } finally {
+      if (deleted) {
+        await db.prepare("DELETE FROM graph_retired_chunks WHERE r2_key = ? AND delete_token = ?")
+          .bind(r2_key, deleteToken).run();
+      } else {
+        await db.prepare(
+          "UPDATE graph_retired_chunks SET state = 'pending', delete_token = NULL, lease_expires = 0 WHERE r2_key = ? AND delete_token = ?",
+        ).bind(r2_key, deleteToken).run();
+      }
+    }
+  }
+  return deletedChunks;
+}
+
+export async function cleanupExpiredUploads(db, bucket, now = Date.now(), options = {}) {
   check(db && bucket, "Public graph unavailable", 503);
+  const graceMs = options?.graceMs == null ? DEFAULT_GRAPH_GC_GRACE_MS : nonNegInt(options.graceMs);
   await init(db);
+  await db.prepare("DELETE FROM graph_chunk_leases WHERE expires <= ?").bind(now).run();
   const expired = (await db.prepare(
     `SELECT upload_id FROM graph_uploads WHERE status IN ('uploading','aborted') AND expires <= ? LIMIT 64`,
   ).bind(now).all()).results;
-  let cleanedUploads = 0, deletedChunks = 0;
+  let cleanedUploads = 0;
+  const retireAfter = now + graceMs;
   for (const { upload_id } of expired) {
-    const parts = (await db.prepare(
-      `SELECT chunk_hash, r2_key FROM graph_upload_parts WHERE upload_id = ?`,
-    ).bind(upload_id).all()).results;
-    await db.batch([
-      db.prepare("DELETE FROM graph_upload_parts WHERE upload_id = ?").bind(upload_id),
-      db.prepare("DELETE FROM graph_uploads WHERE upload_id = ?").bind(upload_id),
+    const batchRes = await db.batch([
+      db.prepare(
+        `INSERT INTO graph_retired_chunks(r2_key, chunk_hash, retire_after, state, delete_token, lease_expires)
+         SELECT DISTINCT p.r2_key, p.chunk_hash, ?, 'pending', NULL, 0
+         FROM graph_upload_parts p
+         JOIN graph_uploads u ON u.upload_id = p.upload_id
+         WHERE u.upload_id = ? AND u.status IN ('uploading','aborted') AND u.expires <= ?
+         ON CONFLICT(r2_key) DO UPDATE SET retire_after = min(graph_retired_chunks.retire_after, excluded.retire_after)
+         WHERE graph_retired_chunks.state = 'pending'`,
+      ).bind(retireAfter, upload_id, now),
+      db.prepare(
+        `DELETE FROM graph_upload_parts
+         WHERE upload_id = ? AND EXISTS (SELECT 1 FROM graph_uploads WHERE upload_id = ? AND status IN ('uploading','aborted') AND expires <= ?)`,
+      ).bind(upload_id, upload_id, now),
+      db.prepare(
+        `DELETE FROM graph_uploads WHERE upload_id = ? AND status IN ('uploading','aborted') AND expires <= ?`,
+      ).bind(upload_id, now),
     ]);
-    for (const part of parts) {
-      const stillLive = await db.prepare(
-        `SELECT 1 FROM blob_chunks WHERE chunk_hash = ? UNION ALL SELECT 1 FROM graph_upload_parts WHERE chunk_hash = ? LIMIT 1`,
-      ).bind(part.chunk_hash, part.chunk_hash).first();
-      if (!stillLive) {
-        const inlineBlob = await db.prepare("SELECT 1 FROM blobs WHERE hash = ? LIMIT 1").bind(part.chunk_hash).first();
-        if (!inlineBlob) {
-          await bucket.delete?.(part.r2_key);
-          deletedChunks++;
-        }
-      }
-    }
-    cleanedUploads++;
+    if ((batchRes?.[2]?.meta?.changes ?? 0) > 0) cleanedUploads++;
   }
+  const deletedChunks = await drainRetiredChunks(db, bucket, now);
   return { cleanedUploads, deletedChunks };
 }
 
@@ -1664,6 +1741,8 @@ function parseShardConfig(env) {
   check(Array.isArray(entries) && entries.length >= 1 && entries.length <= 128, invalid, 503);
   const shards = [];
   const byBinding = new Map();
+  const seenBindings = new Set();
+  const seenIds = new Set();
   for (let i = 0; i < entries.length; i++) {
     const e = typeof entries[i] === "string" ? { binding: entries[i] } : entries[i];
     const binding = e?.binding;
@@ -1672,10 +1751,22 @@ function parseShardConfig(env) {
     check(db && typeof db.prepare === "function", invalid, 503);
     const state = e.state ?? "active";
     check(["active", "frozen", "sealed"].includes(state), invalid, 503);
+    const shardId = e.id === undefined ? binding : e.id;
+    check(
+      typeof shardId === "string" &&
+      shardId.length >= 1 && shardId.length <= 64 &&
+      shardId !== "__proto__" && shardId !== "constructor" && shardId !== "prototype",
+      invalid,
+      503,
+    );
+    check(!seenBindings.has(binding) && !seenIds.has(shardId), invalid, 503);
+    check(!byBinding.has(binding) && !byBinding.has(shardId), invalid, 503);
+    seenBindings.add(binding);
+    seenIds.add(shardId);
     const shardEpoch = Number.isSafeInteger(e.epoch) && e.epoch > 0 ? e.epoch : epoch;
     const shard = {
       idx: i,
-      shardId: e.id ?? binding,
+      shardId,
       binding,
       db,
       epoch: shardEpoch,
@@ -1735,14 +1826,17 @@ function decodeShardCursor(raw, validShardIds = null) {
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
     const parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    check(parsed && typeof parsed === "object" && !Array.isArray(parsed), "Invalid shard cursor");
+    const allowedTopKeys = new Set(["v", "dir", "watermarks"]);
+    const topKeys = Object.getOwnPropertyNames(parsed);
     check(
-      parsed && typeof parsed === "object" && !Array.isArray(parsed) &&
+      topKeys.length === 3 && topKeys.every(k => allowedTopKeys.has(k)) &&
       parsed.v === 1 &&
       (parsed.dir === "after" || parsed.dir === "before") &&
       parsed.watermarks && typeof parsed.watermarks === "object" && !Array.isArray(parsed.watermarks),
       "Invalid shard cursor",
     );
-    const cleanWatermarks = {};
+    const cleanWatermarks = Object.create(null);
     for (const k of Object.getOwnPropertyNames(parsed.watermarks)) {
       check(k !== "__proto__" && k !== "constructor" && k !== "prototype", "Invalid shard cursor");
       if (validShardIds) check(validShardIds.has(k), "Invalid shard cursor");
@@ -1791,14 +1885,17 @@ export async function federatedFeed(env, p, viewer = null) {
   const singleRoom = feed === "room" ? room(p.get("room")) : ["forum","chat","links","connections"].includes(feed) ? feed : null;
   const targetShards = singleRoom ? [resolveGraphShard(env, singleRoom)] : cfg.shards;
 
-  const watermarks = decoded?.watermarks ?? {};
+  const watermarks = Object.create(null);
+  if (decoded?.watermarks) {
+    for (const k of Object.getOwnPropertyNames(decoded.watermarks)) watermarks[k] = decoded.watermarks[k];
+  }
   const perShardResults = new Map();
   await putPool(targetShards, MAX_R2_CONCURRENCY, async (shard) => {
     if (!shard.preindexed && !isIntersection) await init(shard.db);
     const sp = new URLSearchParams(p);
     sp.delete("cursor");
     sp.set("limit", String(limit));
-    const wm = watermarks[shard.shardId];
+    const wm = Object.hasOwn(watermarks, shard.shardId) ? watermarks[shard.shardId] : undefined;
     let internalRange = shard.preindexed ? { first: 1, last: Number.MAX_SAFE_INTEGER } : null;
     if (wm != null) {
       sp.delete("before");
@@ -1827,12 +1924,13 @@ export async function federatedFeed(env, p, viewer = null) {
   });
 
   const merged = heap.slice(0, limit);
-  const nextWatermarks = { ...watermarks };
+  const nextWatermarks = Object.create(null);
+  for (const k of Object.getOwnPropertyNames(watermarks)) nextWatermarks[k] = watermarks[k];
   const takenCount = new Map();
   let anyMore = heap.length > limit;
   for (const itemRow of merged) {
     takenCount.set(itemRow.shardId, (takenCount.get(itemRow.shardId) ?? 0) + 1);
-    const prev = nextWatermarks[itemRow.shardId];
+    const prev = Object.hasOwn(nextWatermarks, itemRow.shardId) ? nextWatermarks[itemRow.shardId] : undefined;
     nextWatermarks[itemRow.shardId] = prev == null
       ? itemRow.seq
       : (newer ? Math.max(prev, itemRow.seq) : Math.min(prev, itemRow.seq));
@@ -1841,13 +1939,13 @@ export async function federatedFeed(env, p, viewer = null) {
     if (hasMore) anyMore = true;
     // Advance past ownTarget()'s bounded 256-row scan window when every hit from this shard was consumed.
     if (isIntersection && next != null && (takenCount.get(shard.shardId) ?? 0) === items.length) {
-      const prev = nextWatermarks[shard.shardId];
+      const prev = Object.hasOwn(nextWatermarks, shard.shardId) ? nextWatermarks[shard.shardId] : undefined;
       nextWatermarks[shard.shardId] = prev == null
         ? next
         : (newer ? Math.max(prev, next) : Math.min(prev, next));
     }
     // Preserve caller's initial after/before bound for shards that contributed zero items on page 1.
-    if (nextWatermarks[shard.shardId] == null && initialBound != null) {
+    if (!Object.hasOwn(nextWatermarks, shard.shardId) && initialBound != null) {
       nextWatermarks[shard.shardId] = initialBound;
     }
   }
@@ -1904,7 +2002,7 @@ export async function queryTwoHop(db, nodeId, options = {}) {
     cursor2 = Number(m[2]);
     check(Number.isSafeInteger(cursor1) && cursor1 > 0 && Number.isSafeInteger(cursor2) && cursor2 > 0, "Invalid 2-hop cursor");
   } else if (before != null) {
-    cursor1 = nonNegInt(before);
+    cursor1 = number(String(before), Number.MAX_SAFE_INTEGER);
     cursor2 = 0;
   }
 
@@ -1924,29 +2022,55 @@ export async function queryTwoHop(db, nodeId, options = {}) {
   const hop2Stmt = db.prepare(hop2Sql);
   const hop1PageSize = relation ? 128 : 64;
   const maxWaves = 16;
+  const maxQueries = 32;
+  let queriesRemaining = maxQueries;
 
   const seen = new Set();
   const collected = [];
   let hop1Before = cursor1;
+  let lastDoneE1Seq = null;
   let hasMore = false;
   let resumeCursor = null;
 
   for (let wave = 0; wave < maxWaves; wave++) {
+    if (queriesRemaining <= 0) {
+      if (lastDoneE1Seq != null && lastDoneE1Seq > 1) resumeCursor = `${lastDoneE1Seq}:1`;
+      break;
+    }
+    queriesRemaining--;
     const hop1Rows = (await hop1Stmt.bind(nodeId, hop1Before, hop1PageSize).all()).results;
     if (!hop1Rows.length) break;
 
     for (const e1 of hop1Rows) {
-      if (e1.seq === cursor1 && cursor2 <= 1) continue;
+      if (e1.seq === cursor1 && cursor2 <= 1) {
+        lastDoneE1Seq = e1.seq;
+        continue;
+      }
       const obj1 = JSON.parse(e1.body);
-      if (relation && obj1.relation !== relation) continue;
+      if (relation && obj1.relation !== relation) {
+        lastDoneE1Seq = e1.seq;
+        continue;
+      }
       const mid = e1.src === nodeId ? e1.dst : e1.src;
-      if (!allowCycles && mid === nodeId) continue;
+      if (!allowCycles && mid === nodeId) {
+        lastDoneE1Seq = e1.seq;
+        continue;
+      }
 
       let e2Before = e1.seq === cursor1 ? cursor2 : Number.MAX_SAFE_INTEGER;
+      if (queriesRemaining <= 0) {
+        resumeCursor = `${e1.seq}:${e2Before}`;
+        break;
+      }
       const needed = boundedLimit + 1 - collected.length;
       const hop2Fetch = relation2 ? 128 : Math.max(needed + 4, 64);
-      const maxSub = relation2 ? 16 : 16;
+      const maxSub = 16;
       for (let sub = 0; sub < maxSub; sub++) {
+        if (queriesRemaining <= 0) {
+          resumeCursor = `${e1.seq}:${e2Before}`;
+          break;
+        }
+        queriesRemaining--;
         const hop2Rows = (await hop2Stmt.bind(mid, e2Before, hop2Fetch).all()).results;
         if (!hop2Rows.length) break;
         for (const e2 of hop2Rows) {
@@ -1978,17 +2102,21 @@ export async function queryTwoHop(db, nodeId, options = {}) {
         }
         if (hasMore || hop2Rows.length < hop2Fetch) break;
         e2Before = hop2Rows.at(-1).seq;
-        if (sub === maxSub - 1 && e2Before > 1) {
+        if (e2Before <= 1) break;
+        if (sub === maxSub - 1 || queriesRemaining <= 0) {
           resumeCursor = `${e1.seq}:${e2Before}`;
+          break;
         }
       }
       if (hasMore || resumeCursor) break;
+      lastDoneE1Seq = e1.seq;
     }
     if (hasMore || resumeCursor || hop1Rows.length < hop1PageSize) break;
     hop1Before = hop1Rows.at(-1).seq - 1;
     if (hop1Before < 1) break;
-    if (wave === maxWaves - 1) {
+    if (wave === maxWaves - 1 || queriesRemaining <= 0) {
       resumeCursor = `${hop1Rows.at(-1).seq}:1`;
+      break;
     }
   }
 
@@ -2021,16 +2149,18 @@ function searchResult(row) {
 
 function parseSearchCursor(cursor) {
   if (cursor == null) return null;
-  const s = String(cursor);
-  if (s.startsWith("like:")) {
-    const seq = Number(s.slice(5));
+  check(typeof cursor === "string", "Invalid search cursor");
+  if (cursor.startsWith("like:")) {
+    const seqStr = cursor.slice(5);
+    check(/^[1-9]\d*$/.test(seqStr), "Invalid search cursor");
+    const seq = Number(seqStr);
     check(Number.isSafeInteger(seq) && seq > 0, "Invalid search cursor");
     return { kind: "like", seq };
   }
-  const idx = s.lastIndexOf(":");
-  check(idx > 0, "Invalid search cursor");
-  const rank = Number(s.slice(0, idx));
-  const seq = Number(s.slice(idx + 1));
+  const m = /^(-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?):([1-9]\d*)$/.exec(cursor);
+  check(m && m[1] !== "-0" && !/^-0(?:\.0+)?(?:[eE][+-]?\d+)?$/.test(m[1]), "Invalid search cursor");
+  const rank = Number(m[1]);
+  const seq = Number(m[2]);
   check(Number.isFinite(rank) && Number.isSafeInteger(seq) && seq > 0, "Invalid search cursor");
   return { kind: "fts", rank, seq };
 }
@@ -2169,10 +2299,15 @@ async function handleUploadRoute(request, env, viewer, url) {
   check(viewer && viewer !== CATALOG, "Sign in at Launchpad to upload", 401);
   if (op === "init") {
     check(request.headers.get("content-type")?.split(";")[0] === "application/json", "Expected JSON upload metadata", 415);
-    const len = Number(request.headers.get("content-length"));
-    check(len > 0 && len <= 16384, "Invalid upload init payload", 413);
+    const rawLen = request.headers.get("content-length");
+    check(typeof rawLen === "string" && /^[1-9]\d*$/.test(rawLen), "Invalid upload init payload", 413);
+    const len = Number(rawLen);
+    check(Number.isSafeInteger(len) && len > 0 && len <= 16384, "Invalid upload init payload", 413);
+    const rawBytes = new Uint8Array(await request.arrayBuffer());
+    check(rawBytes.byteLength <= 16384, "Invalid upload init payload", 413);
+    check(rawBytes.byteLength === len, "Length mismatch", 400);
     let body;
-    try { body = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(await request.arrayBuffer())); }
+    try { body = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(rawBytes)); }
     catch { throw new Problem("Invalid JSON", 400); }
     const totalSize = nonNegInt(body?.totalSize);
     check(totalSize <= MAX_GRAPH_UPLOAD_BYTES, "Upload exceeds maximum supported size (2 GiB)", 413);
@@ -2193,15 +2328,17 @@ async function handleUploadRoute(request, env, viewer, url) {
     const uploadId = crypto.randomUUID();
     const expires = now + UPLOAD_TTL_MS;
     await cleanupExpiredUploads(db, env.GRAPH_BLOBS, now);
-    const pending = await db.prepare(
-      "SELECT count(*) AS n, COALESCE(sum(total_size), 0) AS bytes FROM graph_uploads WHERE actor = ? AND status = 'uploading' AND expires > ?",
-    ).bind(viewer, now).first();
-    check((pending?.n ?? 0) < MAX_PENDING_GRAPH_UPLOADS && (pending?.bytes ?? 0) + totalSize <= MAX_PENDING_GRAPH_BYTES,
-      "Too many pending uploads. Complete or abort an existing upload.", 429);
-    await db.prepare(
+    const ins = await db.prepare(
       `INSERT INTO graph_uploads(upload_id,actor,room,total_size,chunk_bytes,expected_hash,media_type,label,status,created,expires,result_id)
-       VALUES(?,?,?,?,?,?,?,?,?,?,?,NULL)`,
-    ).bind(uploadId, viewer, targetRoom, totalSize, chunkBytes, expectedHash, mediaType, label, "uploading", now, expires).run();
+       SELECT ?,?,?,?,?,?,?,?,?,?,?,NULL
+       WHERE (SELECT count(*) FROM graph_uploads WHERE actor = ? AND status = 'uploading' AND expires > ?) < ?
+         AND (SELECT COALESCE(sum(total_size), 0) FROM graph_uploads WHERE actor = ? AND status = 'uploading' AND expires > ?) + ? <= ?`,
+    ).bind(
+      uploadId, viewer, targetRoom, totalSize, chunkBytes, expectedHash, mediaType, label, "uploading", now, expires,
+      viewer, now, MAX_PENDING_GRAPH_UPLOADS,
+      viewer, now, totalSize, MAX_PENDING_GRAPH_BYTES,
+    ).run();
+    check((ins?.meta?.changes ?? 0) > 0, "Too many pending uploads. Complete or abort an existing upload.", 429);
     return json({ uploadId, totalSize, chunkBytes, room: targetRoom, expires });
   }
   const uploadId = url.searchParams.get("id");
@@ -2212,7 +2349,7 @@ async function handleUploadRoute(request, env, viewer, url) {
   if (op === "abort") {
     await db.prepare("UPDATE graph_uploads SET status = 'aborted', expires = ? WHERE upload_id = ? AND status = 'uploading'")
       .bind(now, uploadId).run();
-    const cleaned = await cleanupExpiredUploads(db, env.GRAPH_BLOBS, now);
+    const cleaned = await cleanupExpiredUploads(db, env.GRAPH_BLOBS, now, { graceMs: 0 });
     return json({ uploadId, status: "aborted", ...cleaned });
   }
   check(row.status === "uploading", "Upload session is no longer active", 409);
@@ -2221,7 +2358,9 @@ async function handleUploadRoute(request, env, viewer, url) {
     const partIdx = nonNegInt(url.searchParams.get("part"));
     const offset = partIdx * row.chunk_bytes;
     check(offset < row.total_size || (row.total_size === 0 && partIdx === 0), "Part index exceeds upload size");
-    const len = Number(request.headers.get("content-length") ?? NaN);
+    const rawLen = request.headers.get("content-length");
+    check(typeof rawLen === "string" && /^(?:0|[1-9]\d*)$/.test(rawLen), "Invalid part size", 413);
+    const len = Number(rawLen);
     check(Number.isSafeInteger(len) && len >= 0 && len <= row.chunk_bytes, "Invalid part size", 413);
     const bytes = new Uint8Array(await request.arrayBuffer());
     check(bytes.byteLength === len, "Length mismatch");
@@ -2229,42 +2368,89 @@ async function handleUploadRoute(request, env, viewer, url) {
     check(bytes.byteLength === row.chunk_bytes || offset + bytes.byteLength === row.total_size, "Non-terminal part must equal chunkBytes");
     const chunkHash = digest(bytes);
     const r2Key = key(chunkHash);
-    // Claim the graph_upload_parts reference BEFORE writing to R2 so concurrent cleanupExpiredUploads() cannot delete a live shared chunk.
-    const prevPart = await db.prepare(
-      "SELECT offset, size, chunk_hash, r2_key FROM graph_upload_parts WHERE upload_id = ? AND part_idx = ?",
-    ).bind(uploadId, partIdx).first();
-    const claim = await db.prepare(
-      `INSERT INTO graph_upload_parts(upload_id,part_idx,offset,size,chunk_hash,r2_key)
-       SELECT ?,?,?,?,?,? FROM graph_uploads WHERE upload_id = ? AND status = 'uploading' AND expires > ?
-       ON CONFLICT(upload_id,part_idx) DO UPDATE SET offset=excluded.offset,size=excluded.size,chunk_hash=excluded.chunk_hash,r2_key=excluded.r2_key
-       WHERE EXISTS (SELECT 1 FROM graph_uploads WHERE upload_id = excluded.upload_id AND status = 'uploading' AND expires > ?)`,
-    ).bind(uploadId, partIdx, offset, bytes.byteLength, chunkHash, r2Key, uploadId, now, now).run();
-    check((claim?.meta?.changes ?? 0) > 0, "Upload session is no longer active", 409);
+    // Hold a short-lived graph_chunk_leases row BEFORE writing to R2 so concurrent cleanupExpiredUploads()
+    // cannot delete this chunk mid-put, while leaving any existing graph_upload_parts row untouched until commit.
+    const claimId = crypto.randomUUID();
+    const claimNow = Date.now();
+    const leaseExp = claimNow + CHUNK_LEASE_TTL_MS;
+    const claimRes = await db.batch([
+      db.prepare(
+        `INSERT INTO graph_chunk_leases(r2_key, lease_id, chunk_hash, expires)
+         SELECT ?, ?, ?, ?
+         WHERE EXISTS (SELECT 1 FROM graph_uploads WHERE upload_id = ? AND status = 'uploading' AND expires > ?)
+           AND NOT EXISTS (SELECT 1 FROM graph_retired_chunks WHERE r2_key = ? AND state = 'deleting' AND lease_expires > ?)`,
+      ).bind(r2Key, claimId, chunkHash, leaseExp, uploadId, claimNow, r2Key, claimNow),
+      db.prepare(
+        `DELETE FROM graph_retired_chunks
+         WHERE r2_key = ? AND state = 'pending'
+           AND EXISTS (SELECT 1 FROM graph_chunk_leases WHERE r2_key = ? AND lease_id = ?)`,
+      ).bind(r2Key, r2Key, claimId),
+    ]);
+    if ((claimRes?.[0]?.meta?.changes ?? 0) === 0) {
+      const activeRow = await db.prepare("SELECT status, expires FROM graph_uploads WHERE upload_id = ?").bind(uploadId).first();
+      if (!activeRow || activeRow.status !== "uploading" || activeRow.expires <= claimNow) {
+        throw new Problem("Upload session is no longer active", 409);
+      }
+      throw new Problem("Chunk is being reclaimed; retry upload part", 503);
+    }
+    let deferredErr = null;
+    let shouldRetire = false;
+    let retireNow = claimNow;
     try {
       await env.GRAPH_BLOBS.put(r2Key, bytes, { onlyIf: { etagDoesNotMatch: "*" } });
-    } catch (err) {
-      if (prevPart) {
-        await db.prepare(
-          `UPDATE graph_upload_parts SET offset=?,size=?,chunk_hash=?,r2_key=? WHERE upload_id=? AND part_idx=?`,
-        ).bind(prevPart.offset, prevPart.size, prevPart.chunk_hash, prevPart.r2_key, uploadId, partIdx).run();
-      } else {
-        await db.prepare("DELETE FROM graph_upload_parts WHERE upload_id = ? AND part_idx = ? AND chunk_hash = ?")
-          .bind(uploadId, partIdx, chunkHash).run();
+      const commitNow = Date.now();
+      const commitRes = await db.prepare(
+        `INSERT INTO graph_upload_parts(upload_id,part_idx,offset,size,chunk_hash,r2_key,claim_id)
+         SELECT ?,?,?,?,?,?,?
+         WHERE EXISTS (SELECT 1 FROM graph_uploads WHERE upload_id = ? AND status = 'uploading' AND expires > ?)
+           AND EXISTS (SELECT 1 FROM graph_chunk_leases WHERE r2_key = ? AND lease_id = ? AND expires > ?)
+           AND NOT EXISTS (SELECT 1 FROM graph_retired_chunks WHERE r2_key = ? AND state = 'deleting' AND lease_expires > ?)
+         ON CONFLICT(upload_id,part_idx) DO UPDATE SET
+           offset=excluded.offset,size=excluded.size,chunk_hash=excluded.chunk_hash,r2_key=excluded.r2_key,claim_id=excluded.claim_id
+         WHERE EXISTS (SELECT 1 FROM graph_uploads WHERE upload_id = excluded.upload_id AND status = 'uploading' AND expires > ?)
+           AND EXISTS (SELECT 1 FROM graph_chunk_leases WHERE r2_key = excluded.r2_key AND lease_id = excluded.claim_id AND expires > ?)
+           AND NOT EXISTS (SELECT 1 FROM graph_retired_chunks WHERE r2_key = excluded.r2_key AND state = 'deleting' AND lease_expires > ?)`,
+      ).bind(
+        uploadId, partIdx, offset, bytes.byteLength, chunkHash, r2Key, claimId,
+        uploadId, commitNow,
+        r2Key, claimId, commitNow,
+        r2Key, commitNow,
+        commitNow,
+        commitNow,
+        commitNow,
+      ).run();
+      if ((commitRes?.meta?.changes ?? 0) === 0) {
+        const stillActive = await db.prepare(
+          "SELECT status, expires FROM graph_uploads WHERE upload_id = ?",
+        ).bind(uploadId).first();
+        if (!stillActive || stillActive.status !== "uploading" || stillActive.expires <= commitNow) {
+          shouldRetire = true;
+          retireNow = commitNow;
+          deferredErr = new Problem("Upload session is no longer active", 409);
+        } else {
+          deferredErr = new Problem("Chunk lease expired; retry upload part", 503);
+        }
       }
-      throw err;
+    } catch (err) {
+      deferredErr = err;
+    } finally {
+      try {
+        await db.prepare("DELETE FROM graph_chunk_leases WHERE r2_key = ? AND lease_id = ?")
+          .bind(r2Key, claimId).run();
+      } catch { /* Best-effort lease cleanup; expired leases are swept by cleanupExpiredUploads(). */ }
     }
-    const stillActive = await db.prepare(
-      "SELECT status, expires FROM graph_uploads WHERE upload_id = ?",
-    ).bind(uploadId).first();
-    if (!stillActive || stillActive.status !== "uploading" || stillActive.expires <= Date.now()) {
-      const stillLive = await db.prepare(
-        `SELECT 1 FROM blob_chunks WHERE chunk_hash = ?
-         UNION ALL SELECT 1 FROM graph_upload_parts WHERE chunk_hash = ?
-         UNION ALL SELECT 1 FROM blobs WHERE hash = ? LIMIT 1`,
-      ).bind(chunkHash, chunkHash, chunkHash).first();
-      if (!stillLive) await env.GRAPH_BLOBS.delete?.(r2Key);
-      throw new Problem("Upload session is no longer active", 409);
+    if (shouldRetire) {
+      try {
+        await db.prepare(
+          `INSERT INTO graph_retired_chunks(r2_key, chunk_hash, retire_after, state, delete_token, lease_expires)
+           VALUES(?,?,?,'pending',NULL,0)
+           ON CONFLICT(r2_key) DO UPDATE SET retire_after = min(graph_retired_chunks.retire_after, excluded.retire_after)
+           WHERE graph_retired_chunks.state = 'pending'`,
+        ).bind(r2Key, chunkHash, retireNow).run();
+        await drainRetiredChunks(db, env.GRAPH_BLOBS, retireNow);
+      } catch { /* Best-effort immediate reclaim; cleanupExpiredUploads() retries safely. */ }
     }
+    if (deferredErr) throw deferredErr;
     return json({ uploadId, part: partIdx, offset, size: bytes.byteLength, hash: chunkHash });
   }
   // op === "complete"

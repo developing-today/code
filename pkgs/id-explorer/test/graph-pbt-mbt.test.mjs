@@ -84,6 +84,7 @@ function makeR2Mock() {
   let maxConcurrentPuts = 0;
   let failDelete = false;
   let putHook = null;
+  let delHook = null;
   const bucket = {
     store,
     get stats() {
@@ -94,6 +95,9 @@ function makeR2Mock() {
     },
     setPutHook(fn) {
       putHook = fn;
+    },
+    setDelHook(fn) {
+      delHook = fn;
     },
     async head(k) {
       const entry = store.get(k);
@@ -109,12 +113,14 @@ function makeR2Mock() {
         else if (data instanceof ArrayBuffer) bytes = new Uint8Array(data);
         else if (data == null) bytes = new Uint8Array(0);
         else bytes = new Uint8Array(await new Response(data).arrayBuffer());
+        await Promise.resolve();
+        // Model realistic R2 onlyIf: evaluate precondition before any mid-put hook and never rewrite deleted keys.
+        const onlyIfExisted = opts?.onlyIf?.etagDoesNotMatch === "*" && store.has(k);
         if (putHook) {
           const override = await putHook(k, bytes, opts);
           if (override !== undefined) return override;
         }
-        await Promise.resolve();
-        if (opts?.onlyIf?.etagDoesNotMatch === "*" && store.has(k)) return null;
+        if (onlyIfExisted) return null;
         const shaBuf = createHash("sha256").update(bytes).digest();
         if (opts?.sha256 && Buffer.from(opts.sha256).toString("hex") !== shaBuf.toString("hex")) {
           throw new Error("Checksum mismatch");
@@ -147,6 +153,7 @@ function makeR2Mock() {
       };
     },
     async delete(k) {
+      if (delHook) await delHook(k);
       if (failDelete) throw new Error("Injected R2 delete error");
       store.delete(k);
     },
@@ -460,16 +467,35 @@ test("queryTwoHop indexed traversal, cycle protection, and EXPLAIN QUERY PLAN", 
   const allowSelf = await queryTwoHop(db, A.id, { relation: "self", allowCycles: true, limit: 10 });
   assert.ok(allowSelf.items.some((x) => x.via === A.id && x.target === B.id));
 
-  // Kill M6a (seen dedup) and M6c (e2.id === e1.id same-edge guard) on direction="both".
-  const both = await queryTwoHop(db, A.id, { direction: "both", limit: 50 });
+  // Kill M6a (seen dedup) and M6c (e2.id === e1.id same-edge guard) on direction="both" WITH allowCycles=true.
+  const both = await queryTwoHop(db, A.id, { direction: "both", allowCycles: true, limit: 50 });
   const pairKeys = both.items.map((x) => `${x.firstEdge.id}:${x.secondEdge.id}`);
   assert.equal(pairKeys.length, new Set(pairKeys).size, "2-hop pairs must be deduplicated");
-  assert.ok(both.items.every((x) => x.firstEdge.id !== x.secondEdge.id), "must not bounce along the same edge");
+  assert.ok(both.items.some((x) => x.target === A.id), "allowCycles=true must exercise return-to-origin paths");
+  assert.equal(both.items.filter((x) => x.firstEdge.id === x.secondEdge.id).length, 0, "M6c: must not bounce along the same edge even when allowCycles=true");
 
-  // Unsafe-integer cursor must fail 400.
+  // Unsafe-integer cursor and before="0" must fail 400.
   await assert.rejects(() => queryTwoHop(db, A.id, { cursor: "999999999999999999999:1" }), (e) => e.status === 400);
+  await assert.rejects(() => queryTwoHop(db, A.id, { before: "0" }), (e) => e.status === 400);
 
-  // >256 dead-end hop-1 edges ahead of valid A->M0->Z path must still find Z.
+  const drainTwoHop = async (targetDb, startId, opts = {}) => {
+    const items = [];
+    let cursor = opts.cursor ?? null;
+    let firstNext = null;
+    let pages = 0;
+    while (true) {
+      pages++;
+      assert.ok(pages <= 200, "queryTwoHop pagination must terminate");
+      const res = await queryTwoHop(targetDb, startId, { ...opts, cursor });
+      if (pages === 1) firstNext = res.next;
+      items.push(...res.items);
+      if (!res.next) break;
+      cursor = res.next;
+    }
+    return { items, firstNext, pages };
+  };
+
+  // >256 dead-end hop-1 edges ahead of valid A->M0->Z path must drain cleanly via <=32-query pages and still find Z.
   const hub = mkNode("hub-start"), midOk = mkNode("mid-ok"), goal = mkNode("goal-z");
   const deadObjs = new Map([[hub.id, hub.obj], [midOk.id, midOk.obj], [goal.id, goal.obj]]);
   const deadBlobs = new Map([[hub.obj.hash, hub.bytes], [midOk.obj.hash, midOk.bytes], [goal.obj.hash, goal.bytes]]);
@@ -485,10 +511,11 @@ test("queryTwoHop indexed traversal, cycle protection, and EXPLAIN QUERY PLAN", 
     deadObjs.set(descriptor(ed), ed);
   }
   await putChunkedPack(db, bucket, { objects: deadObjs, blobs: deadBlobs });
-  const pastDead = await queryTwoHop(db, hub.id, { direction: "out", limit: 10 });
+  const pastDead = await drainTwoHop(db, hub.id, { direction: "out", limit: 10 });
+  assert.ok(pastDead.firstNext && !pastDead.firstNext.endsWith(":1"), "M18/budget: mid-wave continuation cursor expected");
   assert.deepEqual(pastDead.items.map((x) => x.target), [goal.id]);
 
-  // >600 hop-2 hay edges ahead of 1 needle edge must still find needle (zero silent truncation).
+  // >600 hop-2 hay edges ahead of 1 needle edge must drain cleanly via cursor pagination (zero silent truncation).
   const hayObjs = new Map();
   const hayBlobs = new Map();
   for (let i = 0; i < 610; i++) {
@@ -499,8 +526,23 @@ test("queryTwoHop indexed traversal, cycle protection, and EXPLAIN QUERY PLAN", 
     hayObjs.set(descriptor(eh), eh);
   }
   await putChunkedPack(db, bucket, { objects: hayObjs, blobs: hayBlobs });
-  const pastHay = await queryTwoHop(db, hub.id, { direction: "out", relation2: "needle", limit: 10 });
+  const pastHay = await drainTwoHop(db, hub.id, { direction: "out", relation2: "needle", limit: 10 });
   assert.deepEqual(pastHay.items.map((x) => x.target), [goal.id]);
+
+  // Kill M17 (${hop1Rows.at(-1).seq}:1 wave continuation cursor) with >2,048 non-matching hop-1 edges under relation="ok".
+  const waveObjs = new Map();
+  const waveBlobs = new Map();
+  for (let i = 0; i < 2060; i++) {
+    const d = mkNode("wave-dead-" + i);
+    waveObjs.set(d.id, d.obj);
+    waveBlobs.set(d.obj.hash, d.bytes);
+    const ed = { kind: "link", from: hub.id, to: d.id, relation: "dead", note: "" };
+    waveObjs.set(descriptor(ed), ed);
+  }
+  await putChunkedPack(db, bucket, { objects: waveObjs, blobs: waveBlobs });
+  const pastWaves = await drainTwoHop(db, hub.id, { direction: "out", relation: "ok", relation2: "needle", limit: 10 });
+  assert.ok(pastWaves.firstNext && pastWaves.firstNext.endsWith(":1"), `M17: expected :1 wave resume cursor, got ${pastWaves.firstNext}`);
+  assert.deepEqual(pastWaves.items.map((x) => x.target), [goal.id]);
 });
 
 test("PBT-M2C-03: GRAPH_SHARDS multi-shard k-way feed merge, hubs & GRAPH_LOG_* mirrors vs sorted reference oracle (250 trials)", async (t) => {
@@ -706,12 +748,9 @@ test("MBT-M2C-01: resumable chunked upload + R2 GC refcounting state machine vs 
   const tailA = new Uint8Array(512).fill(0xcd);
   const tailB = new Uint8Array(512).fill(0xef);
 
-  const initA = await (await call("?upload=init", "POST", actorA, JSON.stringify({
-    totalSize: 4608, chunkBytes: 4096,
-  }), { "content-type": "application/json", "content-length": "33" })).json();
-  const initB = await (await call("?upload=init", "POST", actorB, JSON.stringify({
-    totalSize: 4608, chunkBytes: 4096,
-  }), { "content-type": "application/json", "content-length": "33" })).json();
+  const init4608 = JSON.stringify({ totalSize: 4608, chunkBytes: 4096 });
+  const initA = await (await call("?upload=init", "POST", actorA, init4608, { "content-type": "application/json", "content-length": String(init4608.length) })).json();
+  const initB = await (await call("?upload=init", "POST", actorB, init4608, { "content-type": "application/json", "content-length": String(init4608.length) })).json();
 
   // Out-of-order upload for A: part 1 then part 0.
   assert.equal((await call(`?upload=part&id=${initA.uploadId}&part=1`, "POST", actorA, tailA, { "content-length": String(tailA.length) })).status, 200);
@@ -733,14 +772,17 @@ test("MBT-M2C-01: resumable chunked upload + R2 GC refcounting state machine vs 
   assert.equal(bucket.store.has("public/v1/" + digest(sharedChunk)), true);
   assert.deepEqual(await collectStream((await getGraphBlobRange(db, bucket, doneA.id)).stream), Uint8Array.from([...sharedChunk, ...tailA]));
 
-  // Expired lease sweep check
-  const initC = await (await call("?upload=init", "POST", actorA, JSON.stringify({ totalSize: 1024, chunkBytes: 1024 }), {
-    "content-type": "application/json", "content-length": "33",
+  // Expired lease sweep check: stays protected during default 5-minute grace window, then deleted past grace.
+  const init1024 = JSON.stringify({ totalSize: 1024, chunkBytes: 1024 });
+  const initC = await (await call("?upload=init", "POST", actorA, init1024, {
+    "content-type": "application/json", "content-length": String(init1024.length),
   })).json();
   const uniqueChunk = new Uint8Array(1024).fill(0x55);
   assert.equal((await call(`?upload=part&id=${initC.uploadId}&part=0`, "POST", actorA, uniqueChunk, { "content-length": "1024" })).status, 200);
   await cleanupExpiredUploads(db, bucket, Date.now() + 31 * 60_000);
-  assert.equal(bucket.store.has("public/v1/" + digest(uniqueChunk)), false);
+  assert.equal(bucket.store.has("public/v1/" + digest(uniqueChunk)), true, "Unreferenced expired chunk waits out GC grace window");
+  await cleanupExpiredUploads(db, bucket, Date.now() + 37 * 60_000);
+  assert.equal(bucket.store.has("public/v1/" + digest(uniqueChunk)), false, "Expired chunk deleted once past grace window");
 
   // Anonymous GET ?upload=status must return 401 before checking existence (no 404/403 leak).
   assert.equal((await call(`?upload=status&id=${initA.uploadId}`, "GET", null)).status, 401);
@@ -781,30 +823,30 @@ test("MBT-M2C-01: resumable chunked upload + R2 GC refcounting state machine vs 
   const done65Json = await done65.json();
   assert.equal(done65Json.chunkCount, 65);
 
-  // GRAPH_GC_PART_RACE: cleanupExpiredUploads firing during upload=part's bucket.put must NOT delete shared chunk!
+  // GRAPH_GC_PART_RACE (kills N02): expire initExp AFTER initLive so GC actually fires mid-put under realistic onlyIf!
   const raceChunk = new Uint8Array(1024).fill(0x7c);
   const raceChunkKey = "public/v1/" + digest(raceChunk);
-  const initExp = await (await call("?upload=init", "POST", actorA, JSON.stringify({ totalSize: 1024, chunkBytes: 1024 }), { "content-type": "application/json", "content-length": "33" })).json();
+  const initExp = await (await call("?upload=init", "POST", actorA, init1024, { "content-type": "application/json", "content-length": String(init1024.length) })).json();
+  const initLive = await (await call("?upload=init", "POST", actorB, init1024, { "content-type": "application/json", "content-length": String(init1024.length) })).json();
   sqlite.prepare("UPDATE graph_uploads SET expires = 1 WHERE upload_id = ?").run(initExp.uploadId);
   sqlite.prepare("INSERT INTO graph_upload_parts(upload_id,part_idx,offset,size,chunk_hash,r2_key) VALUES(?,0,0,1024,?,?)").run(initExp.uploadId, digest(raceChunk), raceChunkKey);
   await bucket.put(raceChunkKey, raceChunk);
-  const initLive = await (await call("?upload=init", "POST", actorB, JSON.stringify({ totalSize: 1024, chunkBytes: 1024 }), { "content-type": "application/json", "content-length": "33" })).json();
-  let gcRan = false;
+  let gcRes = null;
   bucket.setPutHook(async (k) => {
-    if (k === raceChunkKey && !gcRan) {
-      gcRan = true;
-      await cleanupExpiredUploads(db, bucket, Date.now());
+    if (k === raceChunkKey && !gcRes) {
+      gcRes = await cleanupExpiredUploads(db, bucket, Date.now(), { graceMs: 0 });
     }
   });
   const livePartRes = await call(`?upload=part&id=${initLive.uploadId}&part=0`, "POST", actorB, raceChunk, { "content-length": "1024" });
   bucket.setPutHook(null);
-  assert.equal(gcRan, true);
+  assert.equal(gcRes?.cleanedUploads, 1, "GC must actually reap expired upload mid-put");
+  assert.equal(gcRes?.deletedChunks, 0, "N02: pre-put lease must block GC from deleting shared chunk mid-put");
   assert.equal(livePartRes.status, 200);
   assert.equal(bucket.store.has(raceChunkKey), true, "Shared chunk must survive concurrent GC during upload=part");
   assert.equal((await call(`?upload=complete&id=${initLive.uploadId}`, "POST", actorB)).status, 200);
 
   // GRAPH_COMPLETE_NONATOMIC: failing insertChunkRows leaves upload 'uploading' and zero dangling blob_manifests!
-  const initAt = await (await call("?upload=init", "POST", actorA, JSON.stringify({ totalSize: 1024, chunkBytes: 1024 }), { "content-type": "application/json", "content-length": "33" })).json();
+  const initAt = await (await call("?upload=init", "POST", actorA, init1024, { "content-type": "application/json", "content-length": String(init1024.length) })).json();
   const atBytes = new Uint8Array(1024).fill(0x9a);
   assert.equal((await call(`?upload=part&id=${initAt.uploadId}&part=0`, "POST", actorA, atBytes, { "content-length": "1024" })).status, 200);
   const preManifests = sqlite.prepare("SELECT count(*) n FROM blob_manifests").get().n;
@@ -924,6 +966,14 @@ test("MBT-M2C-02: save-objects.mjs CAS, >32 MiB chunked manifest, 206 Range, 65,
     { headers: { "if-range": '"wrong-rev"' } },
   );
   assert.equal(staleIfR.status, 200, "M20: stale If-Range on offset/length must return 200");
+  // Kill N13: bare unquoted If-Range matching rev MUST still return 200 full body.
+  const bareIfR = await send(
+    { op: "read", name: "big-world-replay", rev: committed.item.rev, offset: 0, length: 8 },
+    undefined,
+    { headers: { "if-range": committed.item.rev } },
+  );
+  assert.equal(bareIfR.status, 200, "N13: unquoted bare If-Range must return 200 full body");
+  assert.equal((await bareIfR.arrayBuffer()).byteLength, totalSize);
   const goodIfR = await send(
     { op: "read", name: "big-world-replay", rev: committed.item.rev, offset: 0, length: 8 },
     undefined,
@@ -935,6 +985,16 @@ test("MBT-M2C-02: save-objects.mjs CAS, >32 MiB chunked manifest, 206 Range, 65,
   assert.equal(zeroLenSave.status, 416);
   assert.equal(zeroLenSave.headers.get("content-range"), `bytes */${totalSize}`);
 
+  // Kill N15: missing interior save_parts row must fail closed 503.
+  const savedPart1 = storage.sql.exec("SELECT * FROM save_parts WHERE rev=? AND idx=1", committed.item.rev).toArray()[0];
+  storage.sql.exec("DELETE FROM save_parts WHERE rev=? AND idx=1", committed.item.rev);
+  const gapRead = await send({ op: "read", name: "big-world-replay", rev: committed.item.rev, range: `bytes=0-${20 * 1024 * 1024}` });
+  assert.equal(gapRead.status, 503, "N15: missing interior save_parts row must fail closed 503");
+  storage.sql.exec(
+    "INSERT INTO save_parts VALUES(?,?,?,?,?,?,?)",
+    savedPart1.rev, savedPart1.idx, savedPart1.offset, savedPart1.size, savedPart1.sha256, savedPart1.blake3, savedPart1.chunk_key,
+  );
+
   // M22: corrupt chunk 4 in R2 -> read returns 503.
   const p4Key = storage.sql.exec("SELECT chunk_key FROM save_parts WHERE rev=? AND idx=4", committed.item.rev).toArray()[0].chunk_key;
   const savedP4 = bucket.store.get(p4Key).bodyBytes.slice();
@@ -943,12 +1003,22 @@ test("MBT-M2C-02: save-objects.mjs CAS, >32 MiB chunked manifest, 206 Range, 65,
   assert.equal(corruptRead.status, 503, "M22: corrupt chunk SHA-256 must fail closed 503");
   bucket.store.get(p4Key).bodyBytes = savedP4;
 
-  // M23: incomplete upload_commit -> 409, upload_commit base mismatch -> 409, strict content-length "1e2" -> 413.
+  // M23: incomplete upload_commit -> 409, N09: base mismatch on COMPLETE upload -> 409 (conflict, not incomplete), strict content-length "1e2" -> 413.
   assert.equal((await send({ op: "write", name: "sci-cl", base: null }, utf8.encode("x".repeat(100)), { headers: { "content-length": "1e2" } })).status, 413);
   const incInit = await (await send({ op: "upload_init", name: "inc-save", base: null, totalSize: 2048, chunkBytes: 1024, hash: sha256Hex(new Uint8Array(2048)) })).json();
   assert.equal((await send({ op: "upload_part", uploadId: incInit.uploadId, idx: 0 }, new Uint8Array(1024).fill(5))).status, 200);
-  assert.equal((await send({ op: "upload_commit", uploadId: incInit.uploadId, name: "inc-save", base: null })).status, 409, "M23: incomplete upload_commit must 409");
-  assert.equal((await send({ op: "upload_commit", uploadId: incInit.uploadId, name: "inc-save", base: "11111111-1111-4111-8111-111111111111" })).status, 409, "upload_commit base mismatch must 409");
+  const incRes = await send({ op: "upload_commit", uploadId: incInit.uploadId, name: "inc-save", base: null });
+  assert.equal(incRes.status, 409, "M23: incomplete upload_commit must 409");
+  assert.equal((await send({ op: "upload_part", uploadId: incInit.uploadId, idx: 1 }, new Uint8Array(1024).fill(6))).status, 200);
+  const baseMismatchRes = await send({ op: "upload_commit", uploadId: incInit.uploadId, name: "inc-save", base: "11111111-1111-4111-8111-111111111111" });
+  assert.equal(baseMismatchRes.status, 409, "upload_commit base mismatch must 409");
+  // Kill N09 directly: advance live head to wInc.rev so old.rev === c.base while up.base (null) !== c.base.
+  const wInc = await (await send({ op: "write", name: "inc-save", base: null }, utf8.encode("concurrent-head"))).json();
+  const staleUpBaseRes = await send({ op: "upload_commit", uploadId: incInit.uploadId, name: "inc-save", base: wInc.item.rev });
+  assert.equal(staleUpBaseRes.status, 409, "N09: upload_commit must reject stale up.base even when c.base matches current head");
+  const staleUpBaseBody = await staleUpBaseRes.json();
+  assert.ok(!/Incomplete upload parts/i.test(JSON.stringify(staleUpBaseBody)), "N09: must fail on base mismatch, not incomplete parts");
+  assert.equal((await send({ op: "remove", name: "inc-save", base: wInc.item.rev })).status, 200);
   assert.equal((await send({ op: "upload_abort", uploadId: incInit.uploadId })).status, 200);
   await sweepSaves(state, bucket, Date.now()); // drain aborted incInit chunk before capturing preR2Size
 
@@ -1294,7 +1364,7 @@ test("M2c Iteration 2 regressions: federatedFeed initial bounds, decodeShardCurs
   const badCfgEnv = { ...env, GRAPH_SHARDS: JSON.stringify({ shards: ["GRAPH"], rooms: { chat: "MISSING" } }) };
   await assert.rejects(() => federatedFeed(badCfgEnv, new URLSearchParams("feed=recent")), (e) => e.status === 503);
 
-  // GRAPH_SHARDS oversize POST without ?room= rejects 413 with bodyUsed === false.
+  // GRAPH_SHARDS oversize POST without ?room= and with ?room=chat (N18b) reject 413 with bodyUsed === false.
   const hugeReq = new Request("https://id.test/try/graph/api", {
     method: "POST",
     body: new Uint8Array(1_000_000),
@@ -1303,6 +1373,15 @@ test("M2c Iteration 2 regressions: federatedFeed initial bounds, decodeShardCurs
   const hugeRes = await graphResponse(hugeReq, env, { id: actor, guest: false }, () => true);
   assert.equal(hugeRes.status, 413);
   assert.equal(hugeReq.bodyUsed, false);
+
+  const hugeRoomReq = new Request("https://id.test/try/graph/api?room=chat", {
+    method: "POST",
+    body: new Uint8Array(1_000_000),
+    headers: { origin: "https://id.test", "content-type": "application/json", "content-length": "1000000" },
+  });
+  const hugeRoomRes = await graphResponse(hugeRoomReq, env, { id: actor, guest: false }, () => true);
+  assert.equal(hugeRoomRes.status, 413, "N18b: oversize POST ?room=chat must reject 413");
+  assert.equal(hugeRoomReq.bodyUsed, false);
 
   // GRAPH_SHARDS POST ?room=chat with JSON body room="forum" rejects 400.
   const rmBody = JSON.stringify({ room: "forum", text: "mismatch", nonce: "nonce-1234567890" });
@@ -1348,4 +1427,297 @@ test("M2c Iteration 2 regressions: federatedFeed initial bounds, decodeShardCurs
   assert.deepEqual(new Uint8Array(await blob206.arrayBuffer()), Uint8Array.of(0x99));
   const secondPut = await putChunkedPack(ad0, bucket, { objects: new Map([[bigOid, bigFile]]), blobs: new Map([[bigHash, big]]) }, { actor, created: 401 });
   assert.equal(secondPut.dedupedBlobs, 1);
+});
+
+test("M2c Iteration 3 regressions: async caps, upload part lease/GC fencing, strict CL, queryTwoHop D1 budget, and cursor/shard hygiene", async (t) => {
+  const makeAsyncD1 = (sq) => {
+    const sync = makeD1Adapter(sq);
+    const wrapStmt = (st) => ({
+      sql: st.sql,
+      _raw: st,
+      bind: (...a) => wrapStmt(st.bind(...a)),
+      first: async () => { await Promise.resolve(); return st.first(); },
+      all: async () => { await Promise.resolve(); return st.all(); },
+      run: async () => { await Promise.resolve(); return st.run(); },
+    });
+    return {
+      prepare: (s) => wrapStmt(sync.prepare(s)),
+      batch: async (stmts) => { await Promise.resolve(); return sync.batch(stmts.map((s) => s._raw ?? s)); },
+    };
+  };
+
+  // 1. Safe ALTER TABLE migration for older graph_upload_parts lacking claim_id.
+  const oldSq = new DatabaseSync(":memory:");
+  t.after(() => oldSq.close());
+  oldSq.exec(`CREATE TABLE graph_upload_parts(
+    upload_id TEXT NOT NULL, part_idx INTEGER NOT NULL, offset INTEGER NOT NULL, size INTEGER NOT NULL,
+    chunk_hash TEXT NOT NULL, r2_key TEXT NOT NULL, PRIMARY KEY(upload_id,part_idx)) WITHOUT ROWID`);
+  const oldDb = makeAsyncD1(oldSq);
+  const oldBucket = makeR2Mock();
+  const oldEnv = { GRAPH: oldDb, GRAPH_BLOBS: oldBucket };
+  const actorA = { id: "u-" + "a".repeat(64), guest: false };
+  const actorB = { id: "u-" + "b".repeat(64), guest: false };
+  const initBody1k = JSON.stringify({ totalSize: 1024, chunkBytes: 1024 });
+  const migInit = await graphResponse(new Request("https://id.test/try/graph/api?upload=init", {
+    method: "POST", body: initBody1k,
+    headers: { origin: "https://id.test", "content-type": "application/json", "content-length": String(initBody1k.length) },
+  }), oldEnv, actorA, () => true);
+  assert.equal(migInit.status, 200);
+  const migCols = oldSq.prepare("PRAGMA table_info(graph_upload_parts)").all().map((c) => c.name);
+  assert.ok(migCols.includes("claim_id"), "older graph_upload_parts must migrate claim_id column");
+  assert.equal((await graphResponse(new Request(`https://id.test/try/graph/api?upload=abort&id=${(await migInit.json()).uploadId}`, {
+    method: "POST", headers: { origin: "https://id.test" },
+  }), oldEnv, actorA, () => true)).status, 200);
+
+  // 2. GRAPH_INIT_PENDING_CAP_RACE: 40 concurrent inits <= 32, and 5x1.5 GiB <= 4 GiB under async yielding D1.
+  const sq = new DatabaseSync(":memory:");
+  t.after(() => sq.close());
+  const db = makeAsyncD1(sq);
+  const bucket = makeR2Mock();
+  const env = { GRAPH: db, GRAPH_BLOBS: bucket };
+  const call = (path, method, actor, body, headers = {}) => graphResponse(
+    new Request("https://id.test/try/graph/api" + path, {
+      method, body, headers: { origin: "https://id.test", ...headers },
+    }),
+    env, actor, () => true,
+  );
+  const r40 = await Promise.all(Array.from({ length: 40 }, () =>
+    call("?upload=init", "POST", actorA, initBody1k, { "content-type": "application/json", "content-length": String(initBody1k.length) })));
+  assert.equal(r40.filter((r) => r.status === 200).length, 32, "must enforce MAX_PENDING_GRAPH_UPLOADS=32 atomically");
+  assert.equal(r40.filter((r) => r.status === 429).length, 8);
+  assert.equal(sq.prepare("SELECT count(*) n FROM graph_uploads WHERE actor=?").get(actorA.id).n, 32);
+
+  const big15 = JSON.stringify({ totalSize: Math.floor(1.5 * 1024 * 1024 * 1024), chunkBytes: 8 * 1024 * 1024 });
+  const r5 = await Promise.all(Array.from({ length: 5 }, () =>
+    call("?upload=init", "POST", actorB, big15, { "content-type": "application/json", "content-length": String(big15.length) })));
+  assert.equal(r5.filter((r) => r.status === 200).length, 2, "must enforce MAX_PENDING_GRAPH_BYTES=4 GiB atomically");
+  assert.equal(r5.filter((r) => r.status === 429).length, 3);
+  assert.ok(sq.prepare("SELECT sum(total_size) s FROM graph_uploads WHERE actor=?").get(actorB.id).s <= 4 * 1024 * 1024 * 1024);
+
+  // Clean up actorA/actorB pending uploads so subsequent tests have fresh quota.
+  sq.exec("DELETE FROM graph_uploads");
+
+  // 3. Strict content-length on upload=init and upload=part (incl. forged init CL mismatch).
+  for (const badCl of ["1e2", "", "+50", "050"]) {
+    const r = await call("?upload=init", "POST", actorA, initBody1k, { "content-type": "application/json", "content-length": badCl });
+    assert.equal(r.status, 413, `upload=init must reject CL=${JSON.stringify(badCl)} with 413`);
+  }
+  assert.equal((await call("?upload=init", "POST", actorA, JSON.stringify({ totalSize: 1024, pad: "x".repeat(20_000) }), {
+    "content-type": "application/json", "content-length": "50",
+  })).status, 413);
+  assert.equal((await call("?upload=init", "POST", actorA, JSON.stringify({ totalSize: 1024, pad: "x".repeat(100) }), {
+    "content-type": "application/json", "content-length": "50",
+  })).status, 400);
+
+  const zeroBody = JSON.stringify({ totalSize: 0, chunkBytes: 1024 });
+  const zeroInit = await (await call("?upload=init", "POST", actorA, zeroBody, {
+    "content-type": "application/json", "content-length": String(zeroBody.length),
+  })).json();
+  for (const badCl of ["1e2", "", "+0", "00"]) {
+    const r = await call(`?upload=part&id=${zeroInit.uploadId}&part=0`, "POST", actorA, new Uint8Array(0), { "content-length": badCl });
+    assert.equal(r.status, 413, `upload=part must reject CL=${JSON.stringify(badCl)} with 413`);
+  }
+
+  // 4. GRAPH_PART_ROLLBACK_CLOBBER, GRAPH_PART_SAME_HASH_RETRY_DELETE, GRAPH_PART_ROLLBACK_DANGLING_PREV.
+  const u1 = await (await call("?upload=init", "POST", actorA, initBody1k, { "content-type": "application/json", "content-length": String(initBody1k.length) })).json();
+  const p0 = new Uint8Array(1024).fill(0x10), pA = new Uint8Array(1024).fill(0x20), pB = new Uint8Array(1024).fill(0x30);
+  const k0 = "public/v1/" + digest(p0), kA = "public/v1/" + digest(pA), kB = "public/v1/" + digest(pB);
+  assert.equal((await call(`?upload=part&id=${u1.uploadId}&part=0`, "POST", actorA, p0, { "content-length": "1024" })).status, 200);
+  let bRes = null;
+  bucket.setPutHook(async (k) => {
+    if (k === kA) {
+      bRes = await call(`?upload=part&id=${u1.uploadId}&part=0`, "POST", actorA, pB, { "content-length": "1024" });
+      throw new Error("A put boom");
+    }
+  });
+  const aRes = await call(`?upload=part&id=${u1.uploadId}&part=0`, "POST", actorA, pA, { "content-length": "1024" });
+  bucket.setPutHook(null);
+  assert.equal(bRes.status, 200);
+  assert.equal(aRes.status, 503);
+  assert.equal(sq.prepare("SELECT chunk_hash FROM graph_upload_parts WHERE upload_id=? AND part_idx=0").get(u1.uploadId).chunk_hash, digest(pB),
+    "GRAPH_PART_ROLLBACK_CLOBBER: failed A must not revert winning B back to P0");
+
+  // Same-hash retry when prevPart is null.
+  const u2 = await (await call("?upload=init", "POST", actorA, initBody1k, { "content-type": "application/json", "content-length": String(initBody1k.length) })).json();
+  const pX = new Uint8Array(1024).fill(0x44);
+  const kX = "public/v1/" + digest(pX);
+  let retryBRes = null, firedRetry = false;
+  bucket.setPutHook(async (k) => {
+    if (k === kX && !firedRetry) {
+      firedRetry = true;
+      retryBRes = await call(`?upload=part&id=${u2.uploadId}&part=0`, "POST", actorA, pX, { "content-length": "1024" });
+      throw new Error("original A put boom");
+    }
+  });
+  const origARes = await call(`?upload=part&id=${u2.uploadId}&part=0`, "POST", actorA, pX, { "content-length": "1024" });
+  bucket.setPutHook(null);
+  assert.equal(retryBRes.status, 200);
+  assert.equal(origARes.status, 503);
+  assert.equal(sq.prepare("SELECT count(*) n FROM graph_upload_parts WHERE upload_id=?").get(u2.uploadId).n, 1,
+    "GRAPH_PART_SAME_HASH_RETRY_DELETE: failed A must not delete retry B's row");
+  assert.equal((await call(`?upload=complete&id=${u2.uploadId}`, "POST", actorA)).status, 200);
+
+  // Dangling prevPart P0 protection when expired upload sharing P0 is GC'd while P_A is in flight and fails.
+  const uExp = await (await call("?upload=init", "POST", actorB, initBody1k, { "content-type": "application/json", "content-length": String(initBody1k.length) })).json();
+  const uKeep = await (await call("?upload=init", "POST", actorA, initBody1k, { "content-type": "application/json", "content-length": String(initBody1k.length) })).json();
+  assert.equal((await call(`?upload=part&id=${uExp.uploadId}&part=0`, "POST", actorB, p0, { "content-length": "1024" })).status, 200);
+  assert.equal((await call(`?upload=part&id=${uKeep.uploadId}&part=0`, "POST", actorA, p0, { "content-length": "1024" })).status, 200);
+  sq.prepare("UPDATE graph_uploads SET expires = 1 WHERE upload_id = ?").run(uExp.uploadId);
+  let prevGc = null;
+  bucket.setPutHook(async (k) => {
+    if (k === kA) {
+      prevGc = await cleanupExpiredUploads(db, bucket, Date.now(), { graceMs: 0 });
+      throw new Error("replacement P_A boom");
+    }
+  });
+  assert.equal((await call(`?upload=part&id=${uKeep.uploadId}&part=0`, "POST", actorA, pA, { "content-length": "1024" })).status, 503);
+  bucket.setPutHook(null);
+  assert.equal(prevGc?.deletedChunks, 0, "GRAPH_PART_ROLLBACK_DANGLING_PREV: P0 must remain live in R2");
+  assert.equal(bucket.store.has(k0), true);
+  assert.equal(sq.prepare("SELECT chunk_hash FROM graph_upload_parts WHERE upload_id=? AND part_idx=0").get(uKeep.uploadId).chunk_hash, digest(p0));
+  assert.equal((await call(`?upload=complete&id=${uKeep.uploadId}`, "POST", actorA)).status, 200);
+
+  // 5. GRAPH_GC_PART_TOCTOU_DELETE + delete error resilience.
+  const uGc1 = await (await call("?upload=init", "POST", actorA, initBody1k, { "content-type": "application/json", "content-length": String(initBody1k.length) })).json();
+  const uGc2 = await (await call("?upload=init", "POST", actorB, initBody1k, { "content-type": "application/json", "content-length": String(initBody1k.length) })).json();
+  const pT = new Uint8Array(1024).fill(0x66);
+  const kT = "public/v1/" + digest(pT);
+  assert.equal((await call(`?upload=part&id=${uGc1.uploadId}&part=0`, "POST", actorA, pT, { "content-length": "1024" })).status, 200);
+  sq.prepare("UPDATE graph_uploads SET expires = 1 WHERE upload_id = ?").run(uGc1.uploadId);
+  // Default grace period keeps chunk safe and uGc2 resurrects it 200 OK.
+  assert.deepEqual(await cleanupExpiredUploads(db, bucket, Date.now()), { cleanedUploads: 1, deletedChunks: 0 });
+  assert.equal((await call(`?upload=part&id=${uGc2.uploadId}&part=0`, "POST", actorB, pT, { "content-length": "1024" })).status, 200);
+  assert.equal(sq.prepare("SELECT count(*) n FROM graph_retired_chunks WHERE r2_key=?").get(kT).n, 0);
+  // Now test delHook race under { graceMs: 0 }: concurrent upload=part MUST fail closed 503 (never false 200)!
+  const uGc3 = await (await call("?upload=init", "POST", actorA, initBody1k, { "content-type": "application/json", "content-length": String(initBody1k.length) })).json();
+  sq.prepare("UPDATE graph_uploads SET expires = 1 WHERE upload_id = ?").run(uGc2.uploadId);
+  let toctouPartRes = null;
+  bucket.setDelHook(async (k) => {
+    if (k === kT && !toctouPartRes) {
+      toctouPartRes = await call(`?upload=part&id=${uGc3.uploadId}&part=0`, "POST", actorA, pT, { "content-length": "1024" });
+    }
+  });
+  const toctouGc = await cleanupExpiredUploads(db, bucket, Date.now(), { graceMs: 0 });
+  bucket.setDelHook(null);
+  assert.equal(toctouGc.deletedChunks, 1);
+  assert.equal(toctouPartRes.status, 503, "GRAPH_GC_PART_TOCTOU_DELETE: upload=part during active delete fence must fail closed 503");
+  assert.equal(bucket.store.has(kT), false);
+  // Retry after GC finishes succeeds 200 and completes cleanly.
+  assert.equal((await call(`?upload=part&id=${uGc3.uploadId}&part=0`, "POST", actorA, pT, { "content-length": "1024" })).status, 200);
+  assert.equal((await call(`?upload=complete&id=${uGc3.uploadId}`, "POST", actorA)).status, 200);
+
+  // Failed bucket.delete() resets graph_retired_chunks back to 'pending' so next sweep succeeds.
+  const uFailDel = await (await call("?upload=init", "POST", actorA, initBody1k, { "content-type": "application/json", "content-length": String(initBody1k.length) })).json();
+  const pF = new Uint8Array(1024).fill(0x77);
+  const kF = "public/v1/" + digest(pF);
+  assert.equal((await call(`?upload=part&id=${uFailDel.uploadId}&part=0`, "POST", actorA, pF, { "content-length": "1024" })).status, 200);
+  sq.prepare("UPDATE graph_uploads SET expires = 1 WHERE upload_id = ?").run(uFailDel.uploadId);
+  bucket.setFailDelete(true);
+  await assert.rejects(() => cleanupExpiredUploads(db, bucket, Date.now(), { graceMs: 0 }), /Injected R2 delete error/);
+  bucket.setFailDelete(false);
+  assert.equal(sq.prepare("SELECT state FROM graph_retired_chunks WHERE r2_key=?").get(kF).state, "pending");
+  assert.equal((await cleanupExpiredUploads(db, bucket, Date.now(), { graceMs: 0 })).deletedChunks, 1);
+  assert.equal(bucket.store.has(kF), false);
+
+  // 6. queryTwoHop global D1 query budget (10 mids x 1,020 dead hop2 edges <= 32 stmts/page, drains cleanly!).
+  const qSq = new DatabaseSync(":memory:");
+  t.after(() => qSq.close());
+  let stmtCount = 0;
+  const baseQDb = makeD1Adapter(qSq);
+  const countingDb = {
+    prepare(sql) {
+      const s = baseQDb.prepare(sql);
+      const wrap = (st) => ({
+        sql: st.sql,
+        bind: (...a) => wrap(st.bind(...a)),
+        first: () => { stmtCount++; return st.first(); },
+        all: () => { stmtCount++; return st.all(); },
+        run: () => { stmtCount++; return st.run(); },
+      });
+      return wrap(s);
+    },
+    batch: (stmts) => baseQDb.batch(stmts),
+  };
+  const mkNode = (lbl) => {
+    const bytes = utf8.encode(lbl);
+    const obj = { kind: "file", format: "text", label: lbl, size: bytes.length, hash: digest(bytes), sources: [] };
+    return { id: descriptor(obj), obj, bytes };
+  };
+  const qHub = mkNode("q-hub"), qGoal = mkNode("q-goal");
+  const qObjs = new Map([[qHub.id, qHub.obj], [qGoal.id, qGoal.obj]]);
+  const qBlobs = new Map([[qHub.obj.hash, qHub.bytes], [qGoal.obj.hash, qGoal.bytes]]);
+  const mids = [];
+  for (let m = 0; m < 10; m++) {
+    const mid = mkNode("q-mid-" + m);
+    mids.push(mid);
+    qObjs.set(mid.id, mid.obj);
+    qBlobs.set(mid.obj.hash, mid.bytes);
+    const e1 = { kind: "link", from: qHub.id, to: mid.id, relation: "r1", note: "" };
+    qObjs.set(descriptor(e1), e1);
+  }
+  const eWin = { kind: "link", from: mids[0].id, to: qGoal.id, relation: "goal", note: "" };
+  qObjs.set(descriptor(eWin), eWin);
+  await putChunkedPack(baseQDb, bucket, { objects: qObjs, blobs: qBlobs });
+  qSq.exec("BEGIN");
+  const deadInsertObj = qSq.prepare("INSERT INTO objects(id,body,hash,src,dst,symmetric,subject,actor,created) VALUES(?,?,?,?,?,?,?,?,?)");
+  for (let m = 0; m < 10; m++) {
+    for (let j = 0; j < 1020; j++) {
+      const deadId = `content/raw-blake3-256.${(m * 10000 + j).toString(16).padStart(64, "0")}`;
+      const edgeObj = { kind: "link", from: mids[m].id, to: deadId, relation: "dead", note: "" };
+      deadInsertObj.run(descriptor(edgeObj), JSON.stringify(edgeObj), null, mids[m].id, deadId, 0, null, actorA.id, 1);
+    }
+  }
+  qSq.exec("COMMIT");
+  await queryTwoHop(countingDb, qHub.id, { limit: 1 }); // warm init(countingDb)
+  let qCur = null, qPages = 0, qFound = [];
+  while (true) {
+    stmtCount = 0;
+    const page = await queryTwoHop(countingDb, qHub.id, { direction: "out", relation2: "goal", limit: 10, cursor: qCur });
+    qPages++;
+    assert.ok(stmtCount <= 32, `queryTwoHop page ${qPages} exceeded 32-stmt D1 budget: ${stmtCount}`);
+    qFound.push(...page.items.map((x) => x.target));
+    if (!page.next) break;
+    qCur = page.next;
+    assert.ok(qPages < 30, "queryTwoHop 10x1020 pagination must terminate");
+  }
+  assert.ok(qPages >= 2, "10x1020 must paginate under 32-stmt budget");
+  assert.deepEqual(qFound, [qGoal.id]);
+
+  // 7. parseShardConfig hygiene (dup, numeric, empty, __proto__, constructor, prototype, id/binding collision -> 503).
+  const sSq0 = new DatabaseSync(":memory:"), sSq1 = new DatabaseSync(":memory:");
+  t.after(() => { sSq0.close(); sSq1.close(); });
+  const sDb0 = makeD1Adapter(sSq0), sDb1 = makeD1Adapter(sSq1);
+  for (const badShards of [
+    [{ id: "dup", binding: "GRAPH" }, { id: "dup", binding: "GRAPH_SHARD_1" }],
+    [{ id: 123, binding: "GRAPH" }],
+    [{ id: "", binding: "GRAPH" }],
+    [JSON.parse('{"id":"__proto__","binding":"GRAPH"}')],
+    [{ id: "constructor", binding: "GRAPH" }],
+    [{ id: "prototype", binding: "GRAPH" }],
+    [{ id: "GRAPH_SHARD_1", binding: "GRAPH" }, { id: "s1", binding: "GRAPH_SHARD_1" }],
+    [{ id: "s0", binding: "GRAPH" }, { id: "GRAPH", binding: "GRAPH_SHARD_1" }],
+  ]) {
+    await assert.rejects(
+      () => federatedFeed({ GRAPH: sDb0, GRAPH_SHARD_1: sDb1, GRAPH_SHARDS: JSON.stringify({ shards: badShards }) }, new URLSearchParams("feed=recent")),
+      (e) => e.status === 503,
+      `bad GRAPH_SHARDS must fail 503: ${JSON.stringify(badShards)}`,
+    );
+  }
+
+  // 8. decodeShardCursor rejects extra top-level keys (400).
+  const goodShardEnv = {
+    GRAPH: sDb0, GRAPH_SHARD_1: sDb1, GRAPH_BLOBS: bucket,
+    GRAPH_SHARDS: JSON.stringify({ shards: [{ id: "s0", binding: "GRAPH" }, { id: "s1", binding: "GRAPH_SHARD_1" }] }),
+  };
+  const extraKeyCursor = "gs1." + Buffer.from(JSON.stringify({ v: 1, dir: "before", watermarks: {}, extra: "evil" })).toString("base64url");
+  await assert.rejects(() => federatedFeed(goodShardEnv, new URLSearchParams("feed=recent&cursor=" + extraKeyCursor)), (e) => e.status === 400);
+
+  // 9. parseSearchCursor strictness: all 7 malformed cursor forms reject 400.
+  for (const badSearchCur of [" :1", "1: 2", "like: 5", "like:+5", "-0:1", "1:+2", "1:1e2"]) {
+    await assert.rejects(
+      () => searchGraph(sDb0, "test", { cursor: badSearchCur }),
+      (e) => e.status === 400,
+      `parseSearchCursor must reject ${JSON.stringify(badSearchCur)} with 400`,
+    );
+  }
 });
