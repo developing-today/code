@@ -112,7 +112,7 @@ export async function verifyScore(bundle, env, context = null) {
     const receipt = { ...signed, signature };
     const proof = { receipt };
     if (replicate) {
-      const object = await env.publishRunEvidence({ kind: "receipt", data: receipt, previous: null });
+      const object = await env.publishRunEvidence({ kind: "receipt", data: receipt, previous: receipt.objectId });
       if (!digest(object?.id)) throw new Error("Missing receipt ID");
       proof.receiptObjectId = object.id;
     }

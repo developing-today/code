@@ -621,7 +621,7 @@ function parseCursor(cursorStr) {
 }
 
 async function syncPublicD1(env, owner, row, graphActionId = null) {
-  if (!env.GRAPH || !row.public_graph) return;
+  if (!env.GRAPH || !row.public_graph || (scoreGame(row.app_id) && !row.proof_json)) return;
   await initD1(env.GRAPH);
   const effectiveActionId = graphActionId ?? row.graph_action_id ?? null;
   await env.GRAPH.prepare(`
@@ -696,6 +696,7 @@ async function syncPublicD1(env, owner, row, graphActionId = null) {
 
 async function publishGraphRunAction(requestOrigin, env, actor, row, suffix = "") {
   if (!env.GRAPH || !env.GRAPH_BLOBS || !actor || actor.guest) return null;
+  if (scoreGame(row.app_id) && !row.proof_json) return null;
   const nonceBase = /^[a-zA-Z0-9_-]{12,68}$/.test(row.run_id)
     ? row.run_id
     : "run-" + sha256HexSync(row.run_id).slice(0, 24);
@@ -1346,7 +1347,10 @@ export async function serveRuns(state, env, request) {
       return fail(503, e.message);
     }
     if (!data) return fail(404, "Run not found.");
-    if (payload.publicOnly && !data.row.public_graph) return fail(404, "Run not found.");
+    // Public consent is necessary but disclosure can only be checked on
+    // the complete transcript. Never expose a partially uploaded solo run.
+    if (payload.publicOnly && (!data.row.public_graph ||
+        (scoreGame(data.row.app_id) && !data.row.proof_json))) return fail(404, "Run not found.");
     return jsonReply({
       ...data.bundle,
       row: data.row,
@@ -1541,7 +1545,7 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
       if (data.evictedRunIds?.length) {
         await deletePublicRuns(env, viewer, data.evictedRunIds);
       }
-      if (data.row?.public_graph) {
+      if (data.row?.public_graph && !scoreGame(data.row.app_id)) {
         await syncPublicD1(env, viewer, data.row);
       }
       return jsonReply({
@@ -1574,7 +1578,7 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
         await deletePublicRuns(env, viewer, data.evictedRunIds);
       }
       let actionId = data.row?.graph_action_id ?? null;
-      if (data.row?.public_graph) {
+      if (data.row?.public_graph && !scoreGame(data.row.app_id)) {
         if (data.justEnded && !actionId) {
           actionId = await publishGraphRunAction(url.origin, env, { id: viewer, guest: false }, data.row);
           if (actionId) {

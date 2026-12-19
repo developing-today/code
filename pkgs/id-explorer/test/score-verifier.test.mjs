@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { generateKeyPairSync, sign, verify } from "node:crypto";
-import { RunSession, canonicalRunJson, sha256HexSync } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
+import { RunSession, canonicalRunJson, sha256HexSync, exportRunJson, reimportRunBundle } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
 import { WebWasmApp } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
 import { catalogDb } from "./catalog-db.mjs";
 import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
@@ -93,8 +93,12 @@ test("Oracle: Ed25519 binds a simulated terminal score, offline replay, and publ
   header.consent.replicate = true;
   await post("start", { ...header, score: 400, liveWitness: true });
   await post("public-replay/frames", { frames: frames.slice(0, 2) });
+  const readPublic = () => routeRuns(new Request(origin + "/try/runs/public-replay?format=json"), env);
+  assert.equal((await readPublic()).status, 404);
+  assert.equal(db.prepare("SELECT count(*) n FROM runs_public").get().n, 0);
   await post("public-replay/verify", {}, 409);
   await post("public-replay/frames", { frames: frames.slice(2), witnessToken: "forged" });
+  assert.equal((await readPublic()).status, 404);
   const result = await post("public-replay/verify", { score: 400, mode: "live", issuer: "peer" });
   assert.equal(result.score, 30, JSON.stringify(result));
   assert.equal(result.receipt.mode, "replay");
@@ -106,6 +110,14 @@ test("Oracle: Ed25519 binds a simulated terminal score, offline replay, and publ
   assert.ok(await env.verifyRunReceipt(canonicalRunJson(signed), signature));
   const publicRun = await (await routeRuns(new Request(origin + "/try/runs/public-replay?format=json"), env)).json();
   assert.deepEqual(publicRun.summary.receipt, result.receipt);
+  assert.equal(published[1].previous, result.receipt.objectId);
+  const portable = reimportRunBundle(exportRunJson(publicRun)).bundle;
+  assert.equal(portable.summary.receiptObjectId, result.receiptObjectId);
+  assert.deepEqual(portable.summary.receipt, result.receipt);
+  assert.equal(portable.summary.trust, "offline");
+  const invalid = structuredClone(publicRun);
+  invalid.summary.receiptObjectId = "malformed";
+  assert.throws(() => exportRunJson(invalid), /receiptObjectId/);
   assert.equal(sha256HexSync(canonicalRunJson({ header: publicRun.header, frames: publicRun.frames })), signed.evidenceSha256);
   assert.deepEqual((await board()).rows[0]?.receipt, result.receipt);
   db.exec("UPDATE runs_public SET score=400");
@@ -115,7 +127,7 @@ test("Oracle: Ed25519 binds a simulated terminal score, offline replay, and publ
 });
 
 test("Oracle: challenge continuity, monotonic arrival time and complete replay are necessary for live trust", async t => {
-  const { post, board } = harness(t);
+  const { post, board, env } = harness(t);
   t.mock.timers.enable({ apis: ["Date"], now: 5000 });
   for (const id of ["continuous", "disconnect"]) {
     const { header, frames } = await run(id);
@@ -129,6 +141,10 @@ test("Oracle: challenge continuity, monotonic arrival time and complete replay a
     assert.equal(result.receipt?.mode, id === "continuous" ? "live" : "replay", JSON.stringify(result));
   }
   assert.equal((await board()).rows[0].trust, "audited");
+  const live = await (await routeRuns(new Request(origin + "/try/runs/continuous?format=json"), env)).json();
+  const portable = reimportRunBundle(exportRunJson(live)).bundle;
+  assert.equal(portable.summary.trust, "self_reported");
+  assert.equal(portable.summary.receipt.mode, "live");
 });
 
 test("Oracle: wrong digest, forged result, divergent state and missing consent never award a public score", async t => {
@@ -143,7 +159,7 @@ test("Oracle: wrong digest, forged result, divergent state and missing consent n
     await post(id + "/frames", { frames });
     const result = await post(id + "/verify", {}, ["divergent", "wrongversion"].includes(id) ? 422 : 200);
     if (id !== "privaterun") assert.equal(result.verified, false);
-    else assert.equal((await routeRuns(new Request(origin + "/try/runs/" + id), env)).status, 404);
+    assert.equal((await routeRuns(new Request(origin + "/try/runs/" + id), env)).status, 404);
   }
   assert.deepEqual((await board()).rows, []);
   assert.equal(published.length, 0);

@@ -2034,6 +2034,7 @@ const SUMMARY_ALLOWED_KEYS = new Set([
   "trust",
   "replayed",
   "receipt",
+  "receiptObjectId",
   "score",
   "metric",
   "finalStateHash",
@@ -2149,6 +2150,10 @@ function validateBundleSummary(header, frames, summary, { allowServerClaims = fa
   checkRun(Object.getOwnPropertyNames(summary).every((k) => SUMMARY_ALLOWED_KEYS.has(k)), "Unexpected summary field");
   // Preserve signed evidence as untrusted data. Only a caller with an
   // independently selected trust anchor can authenticate it.
+  if (summary.receiptObjectId !== undefined) {
+    checkRun(typeof summary.receiptObjectId === "string" && hashPattern.test(summary.receiptObjectId) &&
+      isPlainObj(summary.receipt), "Invalid receiptObjectId");
+  }
   if (summary.receipt != null) {
     checkRun(isPlainObj(summary.receipt) && utf8.encode(canonicalRunJson(summary.receipt)).length <= 64 * 1024,
       "Invalid or oversized receipt");
@@ -2246,7 +2251,7 @@ function validateBundleSummary(header, frames, summary, { allowServerClaims = fa
   }
   if (!allowServerClaims) {
     checkRun(summary.replayed !== true, "Imported bundle cannot self-assert replayed: true");
-    checkRun(summary.trust !== "verified", "Imported bundle cannot self-assert trust: verified");
+    checkRun(summary.trust !== "verified" && summary.trust !== "audited", "Imported bundle cannot self-assert trust: verified or audited");
   } else if (summary.replayed === true) {
     checkRun(ended, "Summary replayed cannot be true before end");
   }
@@ -2311,7 +2316,7 @@ function validateBundleSummary(header, frames, summary, { allowServerClaims = fa
 function sanitizeExportSummary(summary, frames) {
   const clean = canonicalClone(summary);
   if (clean.replayed === true) clean.replayed = false;
-  if (clean.trust === "verified") clean.trust = clean.offline ? "offline" : "self_reported";
+  if (clean.trust === "verified" || clean.trust === "audited") clean.trust = clean.offline ? "offline" : "self_reported";
   const endRes = frames.at(-1)?.kind === "end" ? frames.at(-1)?.payload?.app_result : undefined;
   if (clean.score !== undefined && clean.score !== null && endRes?.score === undefined) {
     delete clean.score;
