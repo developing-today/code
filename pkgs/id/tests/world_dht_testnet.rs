@@ -270,3 +270,67 @@ async fn reader_fetches_a_blob_from_the_resolved_holder() {
     assert_eq!(&bytes[..], payload);
     conn.close(0u32.into(), b"done");
 }
+
+#[tokio::test]
+async fn test_public_directory_local_mainline_and_live_probe() {
+    // Oracle: the directory's exact publisher identity comes back from an
+    // independent DHT reader and authenticates its service on the Iroh dial.
+    // The loopback transport is supplied out of band, as in the blob test.
+    use id::dht::directory::{self, Directory};
+    use id::world_dht::Network;
+    let testnet = Testnet::new(3).await.unwrap();
+    let (index, _handle) = testnet_address_index(&testnet).await;
+    let seeds = testnet
+        .bootstrap
+        .iter()
+        .map(|s| s.parse().unwrap())
+        .collect();
+    let network = Network::new(seeds, vec![index]).unwrap();
+    let topic = "replay:arcade";
+    let directory = Directory::new(vec![topic.to_owned()]).unwrap();
+    let key = SecretKey::generate();
+    let publisher = directory.publish(&key, &network).await.unwrap();
+    let server = Endpoint::builder(presets::Minimal)
+        .relay_mode(RelayMode::Disabled)
+        .secret_key(key)
+        .bind()
+        .await
+        .unwrap();
+    let router = Router::builder(server.clone())
+        .accept(directory::ALPN, directory)
+        .spawn();
+    let client = Endpoint::builder(presets::Minimal)
+        .relay_mode(RelayMode::Disabled)
+        .bind()
+        .await
+        .unwrap();
+    tokio::time::timeout(RESOLVE_LIMIT, publisher.sink().wait_published())
+        .await
+        .unwrap();
+    let reader = network.resolver().await.unwrap();
+    let id = tokio::time::timeout(RESOLVE_LIMIT, async {
+        loop {
+            if let Ok(ids) = reader
+                .resolve_bounded(topic, Duration::from_secs(5), 1)
+                .await
+                && let Some(id) = ids.first()
+            {
+                break *id;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(id, server.id());
+    let mut target = server.addr();
+    target.id = id;
+    let hint = directory::probe(&client, target, topic)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(hint.endpoint, id.to_string());
+    assert_eq!(hint.service, topic);
+    router.shutdown().await.unwrap();
+    client.close().await;
+}

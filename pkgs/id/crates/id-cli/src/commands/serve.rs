@@ -57,7 +57,7 @@ use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use anyhow::ensure;
 use distributed_topic_tracker::{AutoDiscoveryGossip, RecordPublisher, TopicId};
 use futures_lite::StreamExt;
@@ -980,12 +980,19 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
     // everything downstream asks the resolved policy, not the flag.
     let relays_disabled = relay_policy == id_core::connectivity::RelayPolicy::Disabled;
     let mut builder = id_core::connectivity::public_builder(relay_policy).secret_key(key.clone());
+    // An operator-selected relay must not silently fall back to n0.
+    let custom_relay = std::env::var_os("ID_PUBLIC_RELAY");
+    if let Some(url) = &custom_relay {
+        ensure!(!relays_disabled, "ID_PUBLIC_RELAY conflicts with disabled relays");
+        let relay = url.to_str().context("invalid ID_PUBLIC_RELAY")?.parse()?;
+        builder = id_sync::dht::directory::custom_relay(builder.clear_address_lookup(), &relay)?;
+    }
     if !no_mdns {
         builder = builder.address_lookup(MdnsAddressLookup::builder());
     }
     let dht_policy = id_sync::dht::DhtPolicy::from_server(dht);
     #[cfg(feature = "dht")]
-    if dht_policy.is_on() {
+    if dht_policy.is_on() && custom_relay.is_none() {
         builder = id_sync::dht::with_lookup(&dht_policy, builder, id_sync::dht::mainline());
     }
     #[cfg(not(feature = "dht"))]
@@ -1632,6 +1639,8 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
         }
         None => router_builder,
     };
+    let (router_builder, _announcements) =
+        id_sync::dht::directory::install(router_builder, &key, dht_policy.is_on()).await?;
     let router = router_builder.spawn();
     info!("serve startup: router spawned (#190 breadcrumb)");
 
