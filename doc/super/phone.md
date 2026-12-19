@@ -85,3 +85,18 @@ The [first probe](https://github.com/dezren39/fleet/actions/runs/50427578211) pa
 - The desktop saw the phone depart. The offline phone reloaded through the service worker, retained Wide, tap walking and toggle settings, switched Run on and off, walked to a seat, sat and stood.
 - All 22 cabinets passed the immersive startup check. The probe checks 18 game surfaces, a garden and three hosted shells. It does not play through each title.
 - [Three Chrome runs](https://github.com/dezren39/fleet/actions/runs/50428539716) exercised manual stepping, restart, replay, cache clearing and notebook state on the successor code. Keep device testing separate from Chromium automation.
+
+## Frozen visitors and reconnects
+
+[Two Chromium visitors](https://github.com/dezren39/fleet/actions/runs/50433143390) joined an isolated SQLite-backed Worker on e5a3a886. Pine walked away from reception. Fern went offline on a phone, leaving one online guest. Pine kept moving in the online room.
+
+Fern's phone painted a stale label and grayscale artwork. **Hide frozen players** stopped those draws while the local avatar continued rendering. **Show frozen players** restored Pine at the same last-seen coordinates. Reconnection restored the live label. The fixture observes canvas drawing calls and passes them through. It exercises avatar filtering in a guest profile. Animated scenery, every shared physics object, persistence across reinstall and physical device behavior remain outside this check.
+
+To reproduce [the fixture](bench/frozen-guest.mjs) on Fleet with the same setup as above, run from pkgs/id-explorer.
+
+```sh
+sed '/^  const a=await joinVisitor/i\  await (await import("../../../doc/super/bench/frozen-guest.mjs")).checkFrozen({joinVisitor,until,capture,count,menu,close,move,errors})' super/online-smoke.mjs >super/guest-review.mjs
+node super/guest-review.mjs
+```
+
+[The merged build](https://github.com/developing-today-forks/fleet/actions/runs/50431360255) passed 414 tests with no skips, followed by two-seat arbitration, chat, warehouse travel, the mobile controls and the cabinet journeys. [The prior public release b0390509](https://github.com/developing-today-forks/fleet/actions/runs/50432769070) passed cold and warm offline phone reloads, reciprocal presence and all 22 cabinet startups. The isolated and public runs exercised different revisions.
