@@ -123,6 +123,20 @@ impl Plan {
         Ok(())
     }
 
+    /// Remove one exact half-open outage from this plan. Other overlapping
+    /// or duplicate outages keep applying. Arrival times and send order are
+    /// unchanged; subsequent trace evaluation uses the edited fault plan.
+    pub fn remove_partition(&mut self, direction: Direction, start: u64, end: u64) -> bool {
+        if let Some(index) = self.partitions.iter().position(|partition|
+            partition.direction == direction && partition.start == start && partition.end == end
+        ) {
+            self.partitions.remove(index);
+            true
+        } else {
+            false
+        }
+    }
+
     /// Set timing for subsequent sends in one direction. The reverse link
     /// keeps its own timing, and already queued arrivals do not move.
     pub fn set_link_timing(
@@ -706,6 +720,44 @@ mod tests {
         assert_eq!(
             plan.trace().iter().map(|event| (event.message_id, event.arrival)).collect::<Vec<_>>(),
             [(2, 1), (4, 2), (3, 4), (1, 9)]
+        );
+    }
+
+    #[test]
+    fn removing_one_exact_outage_preserves_overlaps_reverse_and_fork() {
+        let mut baseline = Plan::new(3, 0, 0).unwrap();
+        baseline.partition(A_TO_B, 4, 10).unwrap();
+        baseline.partition(A_TO_B, 4, 10).unwrap();
+        baseline.partition(A_TO_B, 8, 12).unwrap();
+        baseline.partition(B_TO_A, 4, 10).unwrap();
+        let unrelated = Direction { from: 3, to: 4 };
+        for _ in 4..MAX_PARTITIONS {
+            baseline.partition(unrelated, 20, 21).unwrap();
+        }
+        baseline.send(5, A_TO_B, 1).unwrap();
+        baseline.send(5, B_TO_A, 2).unwrap();
+        baseline.send(8, A_TO_B, 3).unwrap();
+        baseline.send(12, A_TO_B, 4).unwrap();
+
+        let mut edited = baseline.fork();
+        assert!(!edited.remove_partition(A_TO_B, 4, 9));
+        assert_eq!(edited.partition(unrelated, 30, 31), Err(PlanError::TooManyPartitions));
+        assert!(edited.remove_partition(A_TO_B, 4, 10));
+        assert_eq!(edited.observe_between(5, 5).unwrap()[0].outcome, Outcome::Partitioned);
+        edited.partition(unrelated, 30, 31).unwrap();
+        assert_eq!(edited.partition(unrelated, 31, 32), Err(PlanError::TooManyPartitions));
+        assert!(edited.remove_partition(A_TO_B, 4, 10));
+        assert!(!edited.remove_partition(A_TO_B, 4, 10));
+
+        let original = baseline.trace();
+        let result = edited.trace();
+        let schedule = |trace: &[Observation]| trace.iter()
+            .map(|event| (event.arrival, event.sequence, event.message_id)).collect::<Vec<_>>();
+        assert_eq!(schedule(&result), schedule(&original));
+        assert_eq!(original[0].outcome, Outcome::Partitioned);
+        assert_eq!(
+            result.iter().map(|event| event.outcome).collect::<Vec<_>>(),
+            [Outcome::Delivered, Outcome::Partitioned, Outcome::Partitioned, Outcome::Delivered]
         );
     }
 
