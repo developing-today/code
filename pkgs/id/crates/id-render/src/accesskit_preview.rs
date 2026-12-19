@@ -46,6 +46,9 @@ fn collect(source: &A11yNode, nodes: &mut Vec<(NodeId, Node)>) -> NodeId {
         _ => Role::Group,
     };
     let mut node = Node::new(role);
+    if role == Role::Heading && let Some(level) = source.heading_level {
+        node.set_level(level.into());
+    }
     if !source.name.is_empty() {
         if role == Role::Label {
             node.set_value(source.name.clone());
