@@ -95,3 +95,19 @@ expect match Tokens.command("   ", 3, 0) {
     _ => Bool.False
 }
 expect Tokens.lines("a\r\nb\rc\n\nd") == ["a", "b", "c", "", "d"]
+
+## Oracle: Duration.parts and Duration.from_hms form an exact bijection across boundaries.
+expect List.all(boundaries, |value| {
+    p = Duration.parts(value)
+    Duration.from_hms(p.hours, p.minutes, p.seconds) == Ok(value)
+})
+expect Duration.from_hms(0, 60, 0) == Err(InvalidDuration)
+expect Duration.from_hms(0, 0, 60) == Err(InvalidDuration)
+expect Duration.from_hms(5124095576030431, 0, 15) == Ok(largest)
+expect Duration.from_hms(5124095576030431, 0, 16) == Err(Overflow)
+expect Duration.format_compact(0) == "0:00"
+expect Duration.format_compact(59) == "0:59"
+expect Duration.format_compact(60) == "1:00"
+expect Duration.format_compact(3599) == "59:59"
+expect Duration.format_compact(3600) == "1:00:00"
+expect Duration.format_compact(90061) == "25:01:01"
