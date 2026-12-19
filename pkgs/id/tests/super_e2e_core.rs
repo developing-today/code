@@ -292,7 +292,7 @@ fn graph_index_join_cursor_and_disclosure_ora_graph_query() {
     // Epoch bump rejects cached cursor fail-closed
     let policy_g1_epoch11 = StaticPolicy::new(&[1], 11, DisclosureProfile::LowDisclosure);
     let stale_res = scan_ir.scan(&idx, &policy_g1_epoch11, Some(&c1), 1);
-    tracker.assert_cursor_rejected(&stale_res, "CursorMismatch", "policy epoch bump");
+    tracker.assert_cursor_rejected(&stale_res, "CursorExpired", "policy epoch bump");
 
     // LowDisclosure on unreadable graph 2 returns empty zero-cost page (no leak)
     let denied_ir = GraphQueryIR::new(Pattern {
@@ -421,7 +421,17 @@ fn graph_live_sub_bridge_and_query_feed_ora_graph_query() {
     match bridge.poll(sub_id).unwrap() {
         SubEvent::Delta { batch, .. } => {
             assert_eq!(batch.ops.len(), 1);
-            assert!(matches!(&batch.ops[0], DeltaOp::Retract { .. }));
+            match &batch.ops[0] {
+                DeltaOp::Retract { key, .. } => {
+                    let decoded: ([u8; 32], Vec<u8>, Vec<u8>, Vec<u8>) =
+                        postcard::from_bytes(key).unwrap();
+                    assert_eq!(
+                        decoded,
+                        ([1; 32], b"ada".to_vec(), b"status".to_vec(), b"online".to_vec())
+                    );
+                }
+                other => panic!("expected DeltaOp::Retract, got {other:?}"),
+            }
         }
         other => panic!("expected retract Delta, got {other:?}"),
     }
@@ -540,6 +550,7 @@ fn datalog_and_masked_accelerator_ora_port_cap() {
         })
         .collect();
     let enc = |s: &str| test_graph_term(s).to_bytes().unwrap();
+    assert_eq!(eval.derived.len(), 3);
     assert_eq!(
         derived_set,
         BTreeSet::from([
@@ -588,6 +599,7 @@ fn datalog_and_masked_accelerator_ora_port_cap() {
             )
         })
         .collect();
+    assert_eq!(neg_eval.derived.len(), 1);
     assert_eq!(neg_set, BTreeSet::from([(enc("unblocked"), enc("b"), enc("c"))]));
     tracker.record_assertion();
 
@@ -840,7 +852,6 @@ proptest! {
         payload_len in 64usize..4096,
         flip_idx in any::<usize>(),
     ) {
-        let mut tracker = OracleTracker::new("PBT-M1-CURSOR-BAO", OracleId::OraGraphQuery);
         let tmp = TempDir::new().unwrap();
         let idx = GraphIndex::open(tmp.path().join("pbt_idx.redb")).unwrap();
         let rows: Vec<_> = (0..count)
@@ -861,7 +872,14 @@ proptest! {
         let mut combined = Vec::new();
         let mut cursor: Option<Vec<u8>> = None;
         let mut first_cursor: Option<Vec<u8>> = None;
+        let max_iters = count + 4;
+        let mut iters = 0usize;
         loop {
+            iters += 1;
+            prop_assert!(
+                iters <= max_iters,
+                "cursor pagination exceeded iteration cap ({iters} > {max_iters})"
+            );
             let page = ir.scan(&idx, &policy, cursor.as_deref(), page_size).unwrap();
             if first_cursor.is_none() {
                 first_cursor.clone_from(&page.next_cursor);
@@ -877,10 +895,12 @@ proptest! {
         prop_assert_eq!(got_objs, expected_objs);
         prop_assert_eq!(combined, full);
 
+        let mut cursor_rejected = false;
         if let Some(c) = first_cursor {
             let bumped = StaticPolicy::new(&[1], 2, DisclosureProfile::DiscloseUnauthorized);
             let err = ir.scan(&idx, &bumped, Some(&c), page_size);
-            prop_assert!(matches!(err, Err(QueryError::CursorMismatch)));
+            prop_assert!(matches!(err, Err(QueryError::CursorExpired)));
+            cursor_rejected = true;
         }
 
         let bytes: Vec<u8> = (0..payload_len).map(|i| u8::try_from(i % 251).unwrap()).collect();
@@ -889,6 +909,13 @@ proptest! {
         bad[flip_idx % payload_len] ^= 0x01;
         prop_assert_ne!(raw_content_id(&bad), expected_cid);
 
+        // Record anti-vacuity tracker only after prop_assert! checks so proptest shrink returns
+        // do not trigger OracleTracker::drop panics and mask the real counterexample.
+        let mut tracker = OracleTracker::new("PBT-M1-CURSOR-BAO", OracleId::OraGraphQuery);
+        tracker.record_assertion();
+        if cursor_rejected {
+            tracker.record_assertion();
+        }
         tracker.record_assertion();
         tracker.finish();
     }

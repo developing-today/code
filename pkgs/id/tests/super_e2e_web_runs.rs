@@ -600,9 +600,6 @@ async fn m1_blob_byte_range_206_and_416_ora_bao_stream() {
     let file_path = tmp.path().join("range_target.bin");
     std::fs::write(&file_path, &payload).unwrap();
 
-    // Seed blob into running server via real `id put`? No — running server uses --ephemeral!
-    // Seed via `POST /api/save` or `/api/upload` or `id --data-dir`? Actually `id put` targets
-    // running serve over Iroh using `.iroh-serve.lock` in `srv.data_dir()`!
     let put = run_id_cli(
         srv.data_dir(),
         &[

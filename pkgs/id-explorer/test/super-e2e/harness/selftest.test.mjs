@@ -1,17 +1,21 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
-import { requireLiveOrMiniflareTarget } from "./clients.mjs";
+import { pathToFileURL } from "node:url";
+import { requireLiveOrMiniflareTarget, runIdCli } from "./clients.mjs";
 import {
   SUPER_E2E_ROOT,
   createSeededRng,
   loadPlaywright,
+  normalizeTiers,
+  parseSeed,
   resolveBrowserExecutable,
   resolveConfig,
+  resolveIdBinary,
 } from "./env.mjs";
 import {
   EDGE_CASE_INVENTORY,
@@ -23,6 +27,7 @@ import {
   assertOracle,
   matchesActiveFilter,
 } from "./oracles.mjs";
+import { collectRegisteredCases } from "../run.mjs";
 
 const execFileAsync = promisify(execFile);
 const RUNNER_PATH = resolve(SUPER_E2E_ROOT, "run.mjs");
@@ -459,6 +464,337 @@ test("run.mjs CLI contract • enforces #3352 strict flags, discovery, and fail-
       () => execFileAsync(process.execPath, [script], { env: cleanEnv, timeout: 10_000 }),
       (err) => err.code !== 0 && /Undeclared or unknown oracle/.test(err.stdout + err.stderr),
     );
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
+});
+
+test("Round 2 ban auditor • catches 27+ bypasses and emits 0 false positives on falsy skip/todo/only", () => {
+  const r2Bypasses = [
+    `import{test}from"node:test"`,
+    `import"node:test"`,
+    `import*as nt from"node:test"`,
+    `import{get}from"node:http"`,
+    `import"node:https"`,
+    `await import(\`node:test\`)`,
+    `await import(\`node:http\`)`,
+    `const m = "node:test"; await import(m);`,
+    `await import(["node", "test"].join(":"))`,
+    `await import("node:" + "test")`,
+    `process.getBuiltinModule("node:http")`,
+    `process["getBuiltinModule"]("node:https")`,
+    `import { createRequire } from "node:module"; const req = createRequire(import.meta.url);`,
+    `require("node:" + "http")`,
+    `globalThis.fetch = async () => new Response("ok")`,
+    `window.fetch = async () => new Response("ok")`,
+    `self.fetch = async () => new Response("ok")`,
+    `test["sk" + "ip"]("x", () => {})`,
+    `test("x", { ["skip"]: true }, () => {})`,
+    `Reflect.get(test, "skip")`,
+    `const s = test.skip; s("x", () => {})`,
+    `const k = "skip"; ctx.t[k]("reason")`,
+    `test?.skip("x", () => {})`,
+    `t?.skip("x")`,
+    `vi["mock"]("./x.mjs")`,
+    `jest["mock"]("./x.mjs")`,
+    `t["mock"].method(obj, "fn")`,
+    `mock["module"]("./x.mjs")`,
+    `mock.method(obj, "fn")`,
+    `sinon.replace(obj, "fn", () => {})`,
+    `try { f(); } catch { /* noop */ }`,
+    `try { f(); } catch { ;;; }`,
+    `try { f(); } catch { void 0; }`,
+    `try { f(); } catch { return; }`,
+    `assert(res.status < 501)`,
+    `assert(res.status <= 499)`,
+    `assert(res.status <= 500)`,
+    `assert(res.status < 600)`,
+    `assert(500 > res.status)`,
+    `assert(res.status !== 500)`,
+    `assert.notEqual(res.status, 500)`,
+    `assert(res.statusCode < 500)`,
+    `const re = /'/; test.skip("hidden", () => {})`,
+  ];
+  for (const snippet of r2Bypasses) {
+    assert.ok(
+      auditTestSourceForBans(snippet, "tier1/r2.test.mjs").length >= 1,
+      `Round 2 ban auditor missed bypass: ${snippet}`,
+    );
+  }
+
+  const cleanSnippets = [
+    `defineSuperCase({ id: "T1", skip: false, todo: false, only: false }, async (c) => { c.assert.equal(1, 1); });`,
+    `const opts = { skip: null };`,
+    `const opts = { skip: undefined };`,
+    `const opts = { skip: 0 };`,
+    `const re = /test\\.skip/; defineSuperCase({ id: "T2" }, async (c) => { c.assert.ok(re.test("a")); });`,
+  ];
+  for (const snippet of cleanSnippets) {
+    assert.deepEqual(
+      auditTestSourceForBans(snippet, "tier1/clean.test.mjs"),
+      [],
+      `False positive on clean snippet: ${snippet}`,
+    );
+  }
+});
+
+test("Round 2 ORA-* mutant regressions • BigInt range, CursorExpired, pool encoding, entity XSS, FEN, and type safety", () => {
+  const digestA = "a".repeat(64);
+  const startFen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+
+  // ORA-GIT-CI
+  assert.throws(() => assertOracle("ORA-GIT-CI", { docProofs: [{}] }), OracleAssertionError);
+  assert.throws(() => assertOracle("ORA-GIT-CI", { docProofs: [{ id: "1", checked: false }] }), OracleAssertionError);
+
+  // ORA-PORT-CAP
+  assert.throws(() => assertOracle("ORA-PORT-CAP", { ed25519Valid: "false", accepted: true }), OracleAssertionError);
+  assert.throws(() => assertOracle("ORA-PORT-CAP", { cborCanonical: "false", accepted: true }), OracleAssertionError);
+
+  // ORA-BAO-STREAM
+  assert.throws(
+    () =>
+      assertOracle("ORA-BAO-STREAM", {
+        rangeRequested: true,
+        status: 206,
+        acceptRanges: "bytes",
+        contentRange: "bytes 9007199254740993-9007199254740992/9007199254740999",
+      }),
+    OracleAssertionError,
+  );
+  assert.throws(
+    () =>
+      assertOracle("ORA-BAO-STREAM", {
+        rangeRequested: true,
+        outOfRange: true,
+        status: 416,
+        acceptRanges: "bytes",
+        contentRange: "bytes */10",
+        totalBytes: 20,
+      }),
+    OracleAssertionError,
+  );
+  assert.throws(
+    () =>
+      assertOracle("ORA-BAO-STREAM", {
+        rangeRequested: true,
+        status: 206,
+        acceptRanges: "bytes",
+        contentRange: "bytes 0-1/10",
+        expectedSliceDigest: "nothex",
+        actualSliceDigest: "nothex",
+      }),
+    OracleAssertionError,
+  );
+  assert.throws(
+    () => assertOracle("ORA-BAO-STREAM", { tampered: "true", accepted: false, rejected: true }),
+    OracleAssertionError,
+  );
+  assert.throws(
+    () => assertOracle("ORA-BAO-STREAM", { tampered: true, accepted: false, rejected: true, baoVerified: true }),
+    OracleAssertionError,
+  );
+
+  // ORA-GRAPH-QUERY
+  assert.doesNotThrow(() =>
+    assertOracle("ORA-GRAPH-QUERY", { epochChanged: true, cursorRejected: true, cursorError: "CursorExpired" }),
+  );
+  assert.throws(
+    () => assertOracle("ORA-GRAPH-QUERY", { actualRows: "not-array", refEvalRows: [] }),
+    OracleAssertionError,
+  );
+  assert.throws(
+    () => assertOracle("ORA-GRAPH-QUERY", { ordered: false, actualRows: [{ a: Number.NaN }], refEvalRows: [{ a: null }] }),
+    OracleAssertionError,
+  );
+  assert.throws(
+    () => assertOracle("ORA-GRAPH-QUERY", { ordered: false, actualRows: [{ a: undefined }], refEvalRows: [{}] }),
+    OracleAssertionError,
+  );
+  assert.throws(
+    () =>
+      assertOracle("ORA-GRAPH-QUERY", {
+        ordered: false,
+        actualRows: [JSON.parse('{"__proto__":{"evil":1},"a":1}')],
+        refEvalRows: [{ a: 1 }],
+      }),
+    OracleAssertionError,
+  );
+
+  // ORA-SCALE-LAT
+  assert.throws(() => assertOracle("ORA-SCALE-LAT", { localComputeUs: 10, maxAllowedLocalUs: Number.NaN }), OracleAssertionError);
+  for (const badIssue of [
+    "#0",
+    "#000",
+    "https://github.com/evil/other/issues/12",
+    "https://github.com/developing-today/code/issues/0",
+    "https://github.com/developing-today/code/issues/12?x=1",
+    "https://github.com/developing-today/code/issues/99999999999999999999999999999",
+  ]) {
+    assert.throws(
+      () => assertOracle("ORA-SCALE-LAT", { p99Us: 150_000, maxAllowedP99Us: 200_000, openLatencyIssue: badIssue, remediationPlan: "fix" }),
+      OracleAssertionError,
+      `Expected bad issue ref rejected: ${badIssue}`,
+    );
+  }
+
+  // ORA-MULTI-HOST
+  assert.throws(() => assertOracle("ORA-MULTI-HOST", { cliOutput: null, webOutput: null }), OracleAssertionError);
+  assert.throws(() => assertOracle("ORA-MULTI-HOST", { cliExitCode: "0", webExitCode: "0" }), OracleAssertionError);
+  assert.throws(() => assertOracle("ORA-MULTI-HOST", { appCount: Number.NaN }), OracleAssertionError);
+
+  // ORA-WS-BINARY
+  assert.throws(() => assertOracle("ORA-WS-BINARY", { resnapshotHash: "", expectedHash: "" }), OracleAssertionError);
+
+  // ORA-RUN-REPLAY
+  assert.throws(
+    () =>
+      assertOracle("ORA-RUN-REPLAY", {
+        frames: [{ seq: 1, kind: "start" }, { seq: 2, kind: "end" }, { seq: 3, kind: "tick", mode: "next_tick" }],
+      }),
+    OracleAssertionError,
+  );
+  assert.throws(
+    () => assertOracle("ORA-RUN-REPLAY", { corruptedStep: 5, haltedAtStep: 5, haltedMessage: "State diverged at update 5x" }),
+    OracleAssertionError,
+  );
+  assert.doesNotThrow(() =>
+    assertOracle("ORA-RUN-REPLAY", { corruptedStep: 5, haltedAtStep: 5, haltedMessage: "State diverged at update 5 (hash mismatch)" }),
+  );
+  assert.throws(() => assertOracle("ORA-RUN-REPLAY", { liveStateHash: "", replayStateHash: "" }), OracleAssertionError);
+
+  // ORA-RANK-TRUST
+  for (const encodedPool of [
+    "/super-backroom-pool",
+    "super-backroom-pool/",
+    "super%2dbackroom%2dpool",
+    "super_backroom_pool",
+    "apps/super-backroom-pool",
+    "super-backroom-pool\0",
+  ]) {
+    assert.throws(
+      () => assertOracle("ORA-RANK-TRUST", { appId: encodedPool, rows: [{ score: 1, trust: "audited", nextTickAssisted: false }] }),
+      OracleAssertionError,
+      `Pool bypass escaped: ${JSON.stringify(encodedPool)}`,
+    );
+  }
+  assert.throws(
+    () => assertOracle("ORA-RANK-TRUST", { rows: [{ score: 10, trust: "offline", nextTickAssisted: false, badge: "*" }] }),
+    OracleAssertionError,
+  );
+  assert.doesNotThrow(() =>
+    assertOracle("ORA-RANK-TRUST", { rows: [{ score: 10, trust: "offline", nextTickAssisted: false, title: "Midway *" }] }),
+  );
+
+  // ORA-WORLD-AUTH
+  assert.throws(() => assertOracle("ORA-WORLD-AUTH", { staleRev: true, rejected: true }), OracleAssertionError);
+  assert.doesNotThrow(() => assertOracle("ORA-WORLD-AUTH", { staleRev: true, rejected: true, conflictError: "rev conflict" }));
+
+  // ORA-AVATAR-CHAT
+  assert.throws(() => assertOracle("ORA-AVATAR-CHAT", { sanitizedText: null }), OracleAssertionError);
+  assert.throws(() => assertOracle("ORA-AVATAR-CHAT", { sanitizedText: "java&#x09;script:alert(1)" }), OracleAssertionError);
+  assert.throws(() => assertOracle("ORA-AVATAR-CHAT", { sanitizedText: "data&colon;image/svg+xml;base64,PHN2Zz4=" }), OracleAssertionError);
+
+  // ORA-FLOORPLAN-TOPO
+  assert.throws(() => assertOracle("ORA-FLOORPLAN-TOPO", { backroom: { pool: null } }), OracleAssertionError);
+  assert.throws(() => assertOracle("ORA-FLOORPLAN-TOPO", { irisLabels: ["4.   3."] }), OracleAssertionError);
+  assert.throws(() => assertOracle("ORA-FLOORPLAN-TOPO", { wallClampCheck: { camXBefore: 10, camXAfter: 10 } }), OracleAssertionError);
+  assert.throws(() => assertOracle("ORA-FLOORPLAN-TOPO", { ovalPad: { x: 0, y: 0, width: Number.NaN, height: 1 } }), OracleAssertionError);
+  assert.throws(() => assertOracle("ORA-FLOORPLAN-TOPO", { movedNorth: true, screenYBefore: "200", screenYAfter: "100" }), OracleAssertionError);
+
+  // ORA-PHYSICS-COLL
+  assert.throws(() => assertOracle("ORA-PHYSICS-COLL", { heldKeysAfterBlur: null }), OracleAssertionError);
+  assert.throws(() => assertOracle("ORA-PHYSICS-COLL", { heldKeysAfterBlur: "" }), OracleAssertionError);
+  assert.throws(
+    () => assertOracle("ORA-PHYSICS-COLL", { ballZ: 10, wallHeight: 5, wallRaised: "yes", ballCrossed: true }),
+    OracleAssertionError,
+  );
+
+  // ORA-BACKROOM-PROPS
+  assert.throws(
+    () => assertOracle("ORA-BACKROOM-PROPS", { poolBalls: Array.from({ length: 16 }, () => [100, 100]) }),
+    OracleAssertionError,
+  );
+  assert.throws(
+    () => assertOracle("ORA-BACKROOM-PROPS", { poolBalls: Array(16).fill(null) }),
+    OracleAssertionError,
+  );
+  assert.doesNotThrow(() =>
+    assertOracle("ORA-BACKROOM-PROPS", {
+      poolBalls: [{ id: 0, x: 100, y: 120 }, ...Array(15).fill(null)],
+    }),
+  );
+  assert.throws(
+    () => assertOracle("ORA-BACKROOM-PROPS", { flipTablePressed: true, flipped: true, chessFenBefore: "not-a-fen", chessFenAfter: "not-a-fen" }),
+    OracleAssertionError,
+  );
+  assert.doesNotThrow(() =>
+    assertOracle("ORA-BACKROOM-PROPS", { flipTablePressed: true, flipped: true, chessFenBefore: startFen, chessFenAfter: startFen }),
+  );
+  assert.throws(() => assertOracle("ORA-BACKROOM-PROPS", { keysDepressed: 1.5 }), OracleAssertionError);
+
+  // ORA-OFFLINE-SYNC
+  assert.throws(
+    () => assertOracle("ORA-OFFLINE-SYNC", { offlineTubeAttempt: true, tubeBanner: "Maintenance Mode" }),
+    OracleAssertionError,
+  );
+
+  // ORA-A11Y-MOBILE
+  assert.throws(() => assertOracle("ORA-A11Y-MOBILE", { scrollWidth: 0, innerWidth: 0 }), OracleAssertionError);
+  assert.throws(() => assertOracle("ORA-A11Y-MOBILE", { landmarksCount: 1.5 }), OracleAssertionError);
+  assert.doesNotThrow(() => assertOracle("ORA-RUN-REPLAY", { liveStateHash: digestA, replayStateHash: digestA }));
+});
+
+test("Round 2 env/run/clients regressions • strict tiers, -0 seed, file:// PLAYWRIGHT_CORE, broken ID_BIN, ban-before-import, and EPIPE safety", async () => {
+  for (const badTier of ["0x1", "1.0", "1e0", "+1", "0b1", "0o1"]) {
+    assert.throws(() => normalizeTiers(badTier), /Invalid tier/);
+  }
+  assert.throws(() => parseSeed("-0"), /SEED/);
+  assert.throws(() => resolveConfig({ env: { SUPER_E2E_BOOT: "   " } }), /SUPER_E2E_BOOT/);
+  assert.throws(() => resolveConfig({ env: { SUPER_E2E_FILTER: "   " } }), /SUPER_E2E_FILTER/);
+
+  await assert.rejects(() => execFileAsync(process.execPath, [RUNNER_PATH, "--filter", "   "]), (e) => e.code === 2);
+  await assert.rejects(() => execFileAsync(process.execPath, [RUNNER_PATH, "--seed", "-0"]), (e) => e.code === 2);
+
+  const work = await mkdtemp(join(tmpdir(), "super-e2e-r2-"));
+  try {
+    // PLAYWRIGHT_CORE file:// URL support
+    const fakePw = join(work, "fake-pw.mjs");
+    await writeFile(fakePw, `export const chromium = { name: "fake" };\n`);
+    const loaded = await loadPlaywright(pathToFileURL(fakePw).href);
+    assert.equal(loaded.chromium.name, "fake");
+
+    // resolveIdBinary fails closed on explicit invalid env vars
+    const fakeDir = join(work, "dirbin");
+    const nonExec = join(work, "noexec");
+    const validExec = join(work, "okexec");
+    await writeFile(nonExec, "x");
+    await writeFile(validExec, "#!/bin/sh\nexit 0\n");
+    await chmod(nonExec, 0o644);
+    await chmod(validExec, 0o755);
+    const { mkdir } = await import("node:fs/promises");
+    await mkdir(fakeDir);
+    for (const key of ["ID_BIN", "CARGO_BIN_EXE_id", "ID_BINARY"]) {
+      for (const bad of ["", "   ", join(work, "missing"), fakeDir, nonExec]) {
+        assert.throws(() => resolveIdBinary(work, { [key]: bad }), /Explicit/, `${key}=${bad} must fail closed`);
+      }
+      assert.equal(resolveIdBinary(work, { [key]: validExec }), validExec);
+    }
+
+    // collectRegisteredCases audits bans BEFORE dynamic import (no side effect file written!)
+    const marker = join(work, "side_effect.txt");
+    const bannedFile = join(work, "banned.test.mjs");
+    await writeFile(
+      bannedFile,
+      `import { writeFileSync } from "node:fs";\nimport{test}from"node:test";\nwriteFileSync(${JSON.stringify(marker)}, "ran");\ntest("x", () => {});\n`,
+    );
+    await assert.rejects(() => collectRegisteredCases([bannedFile]), /Anti-cheat ban violation/);
+    const { existsSync } = await import("node:fs");
+    assert.equal(existsSync(marker), false, "banned file must NOT be imported before static audit");
+
+    // runIdCli handles 512 KiB stdin to fast-exit child without crashing on EPIPE
+    const bigStdin = Buffer.alloc(512 * 1024, 0x41);
+    const fastExit = await runIdCli(["-e", "process.exit(0)"], { bin: process.execPath, stdin: bigStdin });
+    assert.equal(fastExit.exitCode, 0);
   } finally {
     await rm(work, { recursive: true, force: true });
   }

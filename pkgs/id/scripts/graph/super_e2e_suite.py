@@ -13,6 +13,9 @@ from __future__ import annotations
 
 import argparse
 from collections import defaultdict, deque
+from collections.abc import Collection
+import contextlib
+import io
 import json
 import math
 import os
@@ -421,13 +424,24 @@ def ref_eval_path(
 ) -> dict | None:
     if direction not in _VALID_DIRECTIONS:
         raise ValueError(f"invalid direction {direction!r}")
+    if isinstance(max_hops, bool) or not isinstance(max_hops, int) or max_hops < 0:
+        raise ValueError(f"max_hops must be a non-negative integer, got {max_hops!r}")
+    allowed_relations: set[str] | None = None
+    if relations is not None:
+        if isinstance(relations, (str, bytes, bytearray)) or not isinstance(relations, Collection):
+            raise ValueError(f"relations must be a collection of strings, got {type(relations).__name__}")
+        allowed_relations = set()
+        for rel in relations:
+            if not isinstance(rel, str):
+                raise ValueError(f"relations entries must be strings, got {type(rel).__name__}")
+            allowed_relations.add(rel)
     if frm not in objects or to not in objects:
         return None
     adj: dict[str, list[tuple[str, str]]] = defaultdict(list)
     for lid, obj in sorted(objects.items()):
         if obj["kind"] != "link":
             continue
-        if relations is not None and obj["relation"] not in relations:
+        if allowed_relations is not None and obj["relation"] not in allowed_relations:
             continue
         undir = bool(obj.get("undirected", False))
         if direction == "out" and not undir:
@@ -463,13 +477,19 @@ def audit_sqlite_index_plan(sqlite_path: Path, sql_query: str, params: tuple = (
     uri_path = quote(str(sqlite_path.resolve()), safe="/")
     con = sqlite3.connect(f"file:{uri_path}?mode=ro", uri=True)
     try:
+        has_const_row_table = (
+            con.execute(
+                "SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND LOWER(name) = 'constant row'"
+            ).fetchone()
+            is not None
+        )
         rows = con.execute(f"EXPLAIN QUERY PLAN {sql_query}", params).fetchall()
     finally:
         con.close()
     details = [str(r[-1]) for r in rows]
     for line in details:
         upper = line.upper()
-        if "SCAN " in upper and "SCAN CONSTANT ROW" not in upper:
+        if "SCAN " in upper and (line != "SCAN CONSTANT ROW" or has_const_row_table):
             raise AssertionError(f"Full SCAN detected in SQLite plan: {line}")
     return details
 
@@ -488,15 +508,24 @@ def resolve_id_binary(explicit: Path | None) -> Path:
             )
         return resolved.resolve()
 
-    candidates: list[Path] = []
     for env_key in ("ID_BIN", "CARGO_BIN_EXE_id", "ID_BINARY"):
-        if os.environ.get(env_key):
-            candidates.append(Path(os.environ[env_key]))
+        if env_key in os.environ:
+            raw_env = os.environ[env_key]
+            if not raw_env.strip():
+                raise ValueError(f"Explicit env {env_key} is empty or whitespace-only")
+            resolved = Path(raw_env).expanduser()
+            if not (resolved.is_file() and os.access(resolved, os.X_OK)):
+                raise FileNotFoundError(
+                    f"Explicit env {env_key}={raw_env!r} does not exist, is not a file, or is not executable"
+                )
+            return resolved.resolve()
+
     repo_root = Path(__file__).resolve().parents[4]
     # Prefer debug before release to avoid picking up stale release builds.
-    candidates.append(repo_root / "pkgs/id/target/debug/id")
-    candidates.append(repo_root / "pkgs/id/target/release/id")
-
+    candidates = [
+        repo_root / "pkgs/id/target/debug/id",
+        repo_root / "pkgs/id/target/release/id",
+    ]
     for c in candidates:
         resolved = c.expanduser()
         if resolved.is_file() and os.access(resolved, os.X_OK):
@@ -560,6 +589,10 @@ def run_selftest() -> dict:
     for bad_call in (
         lambda: ref_eval_structured_query(objects, {"limit": -1, "return": []}),
         lambda: ref_eval_path(objects, ids[0], ids[0], direction="sideways"),
+        lambda: ref_eval_path(objects, ids[0], ids[0], relations="pays_extra"),  # type: ignore[arg-type]
+        lambda: ref_eval_path(objects, ids[0], ids[0], relations=b"pays"),  # type: ignore[arg-type]
+        lambda: ref_eval_path(objects, ids[0], ids[0], max_hops=-1),
+        lambda: ref_eval_path(objects, ids[0], ids[0], max_hops=True),
         lambda: canonical_json({"bad": float("nan")}),
         lambda: canonical_json({"bad": -0.0}),
         lambda: canonical_json({"bad": "\ud800"}),
@@ -573,8 +606,18 @@ def run_selftest() -> dict:
         else:
             raise AssertionError("Expected ValueError on invalid JSON/query edge case")
 
-    # 3. Verify SQLite EXPLAIN QUERY PLAN auditor catches unindexed & covering-index SCANs,
-    # allows SCAN CONSTANT ROW, and handles URI-reserved characters in path.
+    # 2c. Verify --seed safe integer bounds exit 2 via parse_args without Traceback
+    for bad_seed in (str(_MAX_SAFE_INT + 1), str(-(_MAX_SAFE_INT + 1))):
+        caught_exit = False
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                parse_args(["--seed", bad_seed])
+        except SystemExit as exc:
+            caught_exit = exc.code == 2
+        assert caught_exit, f"Expected exit 2 for out-of-range --seed {bad_seed}"
+
+    # 3. Verify SQLite EXPLAIN QUERY PLAN auditor catches unindexed, covering-index, and
+    # misleadingly named "constant row" table SCANs, allows SCAN CONSTANT ROW, and handles URI chars.
     with tempfile.TemporaryDirectory() as td:
         db_path = Path(td) / "self?test#1%2.sqlite"
         con = sqlite3.connect(db_path)
@@ -603,13 +646,54 @@ def run_selftest() -> dict:
                 caught_scan = True
             assert caught_scan, f"SQLite plan auditor failed to reject SCAN mutant: {bad_sql}"
 
+        for tbl_name in ("constant row", "CONSTANT ROW"):
+            db_const = Path(td) / f"const_{'upper' if tbl_name.isupper() else 'lower'}.sqlite"
+            con_c = sqlite3.connect(db_const)
+            con_c.execute(f'CREATE TABLE "{tbl_name}"(x INT)')
+            con_c.execute(f'INSERT INTO "{tbl_name}" VALUES (1)')
+            con_c.commit()
+            con_c.close()
+            caught_const_tbl = False
+            try:
+                audit_sqlite_index_plan(db_const, f'SELECT x FROM "{tbl_name}"')
+            except AssertionError:
+                caught_const_tbl = True
+            assert caught_const_tbl, f'SQLite plan auditor failed to reject SCAN on table "{tbl_name}"'
+
+        # 4. Verify resolve_id_binary(None) fails closed on invalid explicit env vars
+        non_exec = Path(td) / "not_exec"
+        non_exec.write_text("hi", encoding="utf-8")
+        non_exec.chmod(0o644)
+        missing_path = Path(td) / "missing_id"
+        saved_env = {k: os.environ.get(k) for k in ("ID_BIN", "CARGO_BIN_EXE_id", "ID_BINARY")}
+        try:
+            for k in ("ID_BIN", "CARGO_BIN_EXE_id", "ID_BINARY"):
+                for env_k in ("ID_BIN", "CARGO_BIN_EXE_id", "ID_BINARY"):
+                    os.environ.pop(env_k, None)
+                for bad_val in ("", "   ", str(missing_path), td, str(non_exec)):
+                    os.environ[k] = bad_val
+                    failed_closed = False
+                    try:
+                        resolve_id_binary(None)
+                    except (FileNotFoundError, ValueError) as exc:
+                        failed_closed = k in str(exc)
+                    assert failed_closed, f"resolve_id_binary did not fail closed for {k}={bad_val!r}"
+        finally:
+            for k, old_v in saved_env.items():
+                if old_v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = old_v
+
     return {
         "mode": "selftest",
         "ok": True,
         "checks": [
             "blake3_256_exact_vectors_0_1025_2050",
-            "ref_eval_plan_join_cycle_typed_equality",
-            "sqlite_explain_plan_scan_and_covering_index_rejection",
+            "ref_eval_plan_join_cycle_typed_equality_and_arg_guards",
+            "seed_safe_integer_bounds",
+            "sqlite_explain_plan_scan_covering_index_and_constant_row_table_rejection",
+            "resolve_id_binary_fail_closed_env",
         ],
     }
 
@@ -787,6 +871,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         p.error("--id-bin cannot be combined with --selftest")
     if args.seed is None:
         args.seed = 20261218
+    elif args.seed < -_MAX_SAFE_INT or args.seed > _MAX_SAFE_INT:
+        p.error(f"--seed out of safe integer range: {args.seed}")
     return args
 
 
@@ -797,7 +883,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         try:
             binary = resolve_id_binary(args.id_bin)
-        except FileNotFoundError as exc:
+        except (FileNotFoundError, ValueError) as exc:
             sys.stderr.write(f"Error: {exc}\n")
             return 2
         report = run_live_suite(binary, args.seed)

@@ -4,9 +4,10 @@
 
 mod super_e2e_support;
 
+use std::ffi::OsString;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use super_e2e_support::{OracleId, OracleTracker};
+use super_e2e_support::{OracleId, OracleTracker, is_valid_issue_ref, resolve_id_binary_with};
 
 #[test]
 fn selftest_content_id_oracle_passes_truth_and_rejects_1bit_tamper() {
@@ -253,4 +254,121 @@ fn selftest_vacuous_zero_assertion_tracker_fails_loudly() {
         unfin_res.is_err(),
         "OracleTracker dropped without finish() MUST panic even when assertions > 0"
     );
+}
+
+#[test]
+fn selftest_issue_ref_rejects_zero_overflow_foreign_repo_and_traversal() {
+    for good in [
+        "#1",
+        "#27667",
+        "#18446744073709551615",
+        "https://github.com/developing-today/code/issues/1",
+        "https://github.com/developing-today/code/issues/27657",
+        "https://github.com/developing-today/code/issues/18446744073709551615",
+    ] {
+        assert!(is_valid_issue_ref(good), "expected valid issue ref: {good}");
+    }
+    for bad in [
+        "",
+        "   ",
+        "#0",
+        "#000",
+        "#01",
+        "#+1",
+        "#-1",
+        "#18446744073709551616",
+        "#99999999999999999999999999999",
+        "https://github.com/developing-today/code/issues/0",
+        "https://github.com/developing-today/code/issues/000",
+        "https://github.com/evil/other/issues/12",
+        "https://github.com/./code/issues/12",
+        "https://github.com/../code/issues/12",
+        "https://github.com/developing-today?x=1/code/issues/12",
+        "https://github.com/developing-today/code/issues/12/extra",
+        "https://github.com/developing-today/code/issues/12?tab=1",
+        "https://github.com/developing-today/code/issues/12#issuecomment-1",
+        "https://github.com/developing-today/code/issues/18446744073709551616",
+        "https://github.com/developing-today/code/issues/99999999999999999999999999999",
+    ] {
+        assert!(!is_valid_issue_ref(bad), "expected invalid issue ref rejected: {bad}");
+        let res = catch_unwind(AssertUnwindSafe(|| {
+            let mut m = OracleTracker::new("SELFTEST-LAT-M1", OracleId::OraScaleLat);
+            m.assert_latency_sla(&[120_000], 200_000, Some(bad));
+            m.finish();
+        }));
+        assert!(res.is_err(), "assert_latency_sla accepted invalid issue ref: {bad}");
+    }
+}
+
+#[test]
+fn selftest_resolve_id_binary_with_fails_closed_on_explicit_invalid_env() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let valid_bin = tmp.path().join("id_ok");
+    std::fs::write(&valid_bin, b"#!/bin/sh\nexit 0\n").unwrap();
+    let non_exec = tmp.path().join("id_noexec");
+    std::fs::write(&non_exec, b"not executable").unwrap();
+    let dir_path = tmp.path().join("id_dir");
+    std::fs::create_dir(&dir_path).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&valid_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&non_exec, std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    let fallbacks = vec![dir_path.clone(), non_exec.clone(), valid_bin.clone()];
+    let nonexistent = tmp.path().join("does_not_exist");
+
+    for key in ["ID_BIN", "ID_BINARY", "CARGO_BIN_EXE_id"] {
+        let mut bad_vals = vec![
+            OsString::from(""),
+            OsString::from("   "),
+            nonexistent.as_os_str().to_owned(),
+            dir_path.as_os_str().to_owned(),
+        ];
+        #[cfg(unix)]
+        bad_vals.push(non_exec.as_os_str().to_owned());
+
+        for bad in bad_vals {
+            let err = resolve_id_binary_with(
+                |k| if k == key { Some(bad.clone()) } else { None },
+                &fallbacks,
+            )
+            .unwrap_err();
+            assert!(
+                err.contains(key),
+                "error for {key}={bad:?} must name env var: {err}"
+            );
+        }
+
+        let ok = resolve_id_binary_with(
+            |k| if k == key { Some(valid_bin.as_os_str().to_owned()) } else { None },
+            &[],
+        )
+        .unwrap();
+        assert_eq!(ok, valid_bin);
+    }
+
+    // Without explicit env vars, skips directory and non-executable entries and returns valid fallback.
+    let resolved = resolve_id_binary_with(|_| None, &fallbacks).unwrap();
+    assert_eq!(resolved, valid_bin);
+}
+
+#[test]
+fn selftest_empty_expected_substring_and_empty_latency_samples_panic() {
+    for empty_sub in ["", "   "] {
+        let res = catch_unwind(AssertUnwindSafe(|| {
+            let mut m = OracleTracker::new("SELFTEST-EMPTY-SUB", OracleId::OraGraphQuery);
+            let err: Result<(), &str> = Err("CursorExpired");
+            m.assert_cursor_rejected(&err, empty_sub, "empty substring");
+            m.finish();
+        }));
+        assert!(res.is_err(), "empty expected_substring '{empty_sub}' MUST panic");
+    }
+
+    let empty_samples = catch_unwind(AssertUnwindSafe(|| {
+        let mut m = OracleTracker::new("SELFTEST-EMPTY-LAT", OracleId::OraScaleLat);
+        m.assert_latency_sla(&[], 10_000, None);
+        m.finish();
+    }));
+    assert!(empty_samples.is_err(), "empty samples_us MUST panic");
 }

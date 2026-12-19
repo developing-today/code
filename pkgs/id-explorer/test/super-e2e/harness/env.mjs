@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { accessSync, constants, existsSync, readdirSync } from "node:fs";
+import { accessSync, constants, existsSync, readdirSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -72,10 +72,10 @@ export function normalizeTiers(raw) {
       hasAll = true;
       continue;
     }
-    const parsed = item === "live-smoke" ? "live-smoke" : Number(item);
-    if (!VALID_TIERS.includes(parsed)) {
+    if (!/^(?:[1-4]|live-smoke|all)$/.test(item)) {
       throw new Error(`Invalid tier '${item}': expected 1,2,3,4,live-smoke or all`);
     }
+    const parsed = item === "live-smoke" ? "live-smoke" : Number(item);
     if (!out.includes(parsed)) out.push(parsed);
   }
   return hasAll ? [...VALID_TIERS] : out;
@@ -115,23 +115,32 @@ export function validateHttpUrl(raw, label) {
 
 export function parseSeed(raw) {
   if (raw === undefined || raw === null || raw === "") return DEFAULT_SEED;
+  if (typeof raw === "string" && raw.trim() === "") {
+    throw new Error(`Invalid SUPER_E2E_SEED '${raw}': cannot be whitespace-only`);
+  }
   const text = String(raw).trim();
   if (!/^-?\d+$/.test(text)) {
     throw new Error(`Invalid SUPER_E2E_SEED '${raw}': expected integer`);
   }
   const n = Number.parseInt(text, 10);
-  if (!Number.isSafeInteger(n)) {
-    throw new Error(`Out-of-range SUPER_E2E_SEED '${raw}'`);
+  if (!Number.isSafeInteger(n) || Object.is(n, -0) || text === "-0") {
+    throw new Error(`Out-of-range or invalid SUPER_E2E_SEED '${raw}'`);
   }
   return n;
 }
 
 export function resolveConfig(overrides = {}) {
   const env = overrides.env ?? process.env;
-  const bootRaw = overrides.boot ?? env.SUPER_E2E_BOOT ?? "0";
-  const bootNorm = String(bootRaw).trim().toLowerCase();
-  if (!["0", "1", "false", "true", "miniflare", ""].includes(bootNorm)) {
-    throw new Error(`Invalid SUPER_E2E_BOOT '${bootRaw}': expected miniflare or 0`);
+  const bootRaw = overrides.boot ?? env.SUPER_E2E_BOOT;
+  let bootNorm = "0";
+  if (bootRaw !== undefined && bootRaw !== null && bootRaw !== "") {
+    if (typeof bootRaw === "string" && bootRaw.trim() === "") {
+      throw new Error(`Invalid SUPER_E2E_BOOT '${bootRaw}': cannot be whitespace-only`);
+    }
+    bootNorm = String(bootRaw).trim().toLowerCase();
+    if (!["0", "1", "false", "true", "miniflare"].includes(bootNorm)) {
+      throw new Error(`Invalid SUPER_E2E_BOOT '${bootRaw}': expected miniflare or 0`);
+    }
   }
   const bootMiniflare = bootNorm === "miniflare" || bootNorm === "1" || bootNorm === "true";
 
@@ -160,7 +169,11 @@ export function resolveConfig(overrides = {}) {
 
   const milestones = normalizeMilestones(overrides.milestone ?? env.SUPER_E2E_MILESTONE ?? "all");
   const tiers = normalizeTiers(overrides.tier ?? env.SUPER_E2E_TIER ?? "all");
-  const filter = String(overrides.filter ?? env.SUPER_E2E_FILTER ?? "").trim();
+  const filterRaw = overrides.filter ?? env.SUPER_E2E_FILTER;
+  if (typeof filterRaw === "string" && filterRaw.length > 0 && filterRaw.trim() === "") {
+    throw new Error("Invalid SUPER_E2E_FILTER: cannot be whitespace-only");
+  }
+  const filter = filterRaw !== undefined && filterRaw !== null ? String(filterRaw).trim() : "";
   const seed = parseSeed(overrides.seed ?? env.SUPER_E2E_SEED);
   const browsers = normalizeBrowsers(overrides.browsers ?? env.SUPER_E2E_BROWSERS);
 
@@ -211,7 +224,19 @@ export async function loadPlaywright(explicitPath = process.env.PLAYWRIGHT_CORE)
     if (!String(explicitPath).trim()) {
       throw makeMissingArtifactError("Explicit PLAYWRIGHT_CORE path cannot be whitespace-only");
     }
-    const resolvedExplicit = resolve(explicitPath);
+    let resolvedExplicit;
+    if (String(explicitPath).startsWith("file://")) {
+      try {
+        resolvedExplicit = fileURLToPath(String(explicitPath));
+      } catch (err) {
+        throw makeMissingArtifactError(
+          `Invalid explicit PLAYWRIGHT_CORE file URL '${explicitPath}': ${err.message}`,
+          err,
+        );
+      }
+    } else {
+      resolvedExplicit = resolve(explicitPath);
+    }
     if (!existsSync(resolvedExplicit)) {
       throw makeMissingArtifactError(`Explicit PLAYWRIGHT_CORE path does not exist: ${resolvedExplicit}`);
     }
@@ -330,6 +355,7 @@ export function resolveBrowserExecutable(browserName = "chromium") {
 
 function isExecutableFile(p) {
   try {
+    if (!statSync(p).isFile()) return false;
     accessSync(p, constants.X_OK);
     return true;
   } catch {
@@ -337,18 +363,30 @@ function isExecutableFile(p) {
   }
 }
 
-export function resolveIdBinary(repoRoot = REPO_ROOT) {
+export function resolveIdBinary(repoRoot = REPO_ROOT, env = process.env) {
+  for (const key of ["ID_BIN", "CARGO_BIN_EXE_id", "ID_BINARY"]) {
+    if (Object.hasOwn(env, key) && env[key] !== undefined) {
+      const raw = String(env[key]);
+      if (!raw.trim()) {
+        throw makeMissingArtifactError(`Explicit ${key} is empty or whitespace-only`);
+      }
+      const resolved = resolve(raw);
+      if (!isExecutableFile(resolved)) {
+        throw makeMissingArtifactError(
+          `Explicit ${key}='${raw}' does not exist, is not a regular file, or is not executable`,
+        );
+      }
+      return resolved;
+    }
+  }
+
   const candidates = [
-    process.env.ID_BIN,
-    process.env.CARGO_BIN_EXE_id,
-    process.env.ID_BINARY,
     resolve(repoRoot, "pkgs/id/target/debug/id"),
     resolve(repoRoot, "pkgs/id/target/release/id"),
-  ].filter(Boolean);
-
+  ];
   for (const candidate of candidates) {
-    if (existsSync(candidate) && isExecutableFile(candidate)) {
-      return resolve(candidate);
+    if (isExecutableFile(candidate)) {
+      return candidate;
     }
   }
   throw makeMissingArtifactError(

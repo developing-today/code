@@ -135,28 +135,142 @@ function isFiniteNonNeg(value) {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
 
+function isFinitePos(value) {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+
+function isNonNegSafeInt(value) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+const U64_MAX = 18446744073709551615n;
+const GITHUB_ISSUE_URL_PREFIX = "https://github.com/developing-today/code/issues/";
+
 function isValidIssueRef(value) {
   if (typeof value !== "string") return false;
   const trimmed = value.trim();
-  return /^(?:https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/issues\/\d+|#\d+)$/.test(trimmed);
+  let digits = null;
+  if (trimmed.startsWith("#")) {
+    digits = trimmed.slice(1);
+  } else if (trimmed.startsWith(GITHUB_ISSUE_URL_PREFIX)) {
+    digits = trimmed.slice(GITHUB_ISSUE_URL_PREFIX.length);
+  } else {
+    return false;
+  }
+  if (!/^[1-9][0-9]*$/.test(digits)) return false;
+  try {
+    const n = BigInt(digits);
+    return n >= 1n && n <= U64_MAX;
+  } catch {
+    return false;
+  }
 }
 
 function canonicalizeValue(value) {
+  if (value === undefined) return ["undef"];
+  if (value === null) return ["null"];
+  if (typeof value === "boolean") return ["bool", value];
+  if (typeof value === "string") return ["str", value];
+  if (typeof value === "bigint") return ["bigint", value.toString()];
+  if (typeof value === "number") {
+    if (Number.isNaN(value)) return ["num", "NaN"];
+    if (Object.is(value, -0)) return ["num", "-0"];
+    if (value === Infinity) return ["num", "Inf"];
+    if (value === -Infinity) return ["num", "-Inf"];
+    return ["num", value];
+  }
   if (Array.isArray(value)) {
-    return value.map(canonicalizeValue);
+    return ["arr", value.map(canonicalizeValue)];
   }
-  if (value && typeof value === "object") {
-    const out = {};
-    for (const key of Object.keys(value).sort()) {
-      out[key] = canonicalizeValue(value[key]);
-    }
-    return out;
+  if (typeof value === "object") {
+    return [
+      "obj",
+      Object.keys(value)
+        .sort()
+        .map((key) => [key, canonicalizeValue(value[key])]),
+    ];
   }
-  return value;
+  return [typeof value, String(value)];
 }
 
 function canonicalJsonString(value) {
   return JSON.stringify(canonicalizeValue(value));
+}
+
+function isValidFen(raw) {
+  if (typeof raw !== "string" || raw.length === 0 || raw !== raw.trim()) return false;
+  const fields = raw.split(" ");
+  if (fields.length !== 6) return false;
+  const [placement, turn, castling, ep, halfmove, fullmove] = fields;
+  const ranks = placement.split("/");
+  if (ranks.length !== 8) return false;
+  for (const rank of ranks) {
+    let squares = 0;
+    let prevDigit = false;
+    for (const ch of rank) {
+      if (ch >= "1" && ch <= "8") {
+        if (prevDigit) return false;
+        squares += Number(ch);
+        prevDigit = true;
+      } else if ("pnbrqkPNBRQK".includes(ch)) {
+        squares += 1;
+        prevDigit = false;
+      } else {
+        return false;
+      }
+    }
+    if (squares !== 8) return false;
+  }
+  if (turn !== "w" && turn !== "b") return false;
+  if (castling !== "-") {
+    if (!/^[KQkq]{1,4}$/.test(castling) || new Set(castling).size !== castling.length) return false;
+  }
+  if (ep !== "-" && !/^[a-h][36]$/.test(ep)) return false;
+  if (!/^(?:0|[1-9]\d*)$/.test(halfmove)) return false;
+  if (!/^[1-9]\d*$/.test(fullmove)) return false;
+  return true;
+}
+
+function decodeHtmlEntitiesOnce(str) {
+  return str
+    .replace(/&#x([0-9a-f]+);?/gi, (_, hex) => {
+      const cp = Number.parseInt(hex, 16);
+      return cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
+    })
+    .replace(/&#(\d+);?/g, (_, dec) => {
+      const cp = Number.parseInt(dec, 10);
+      return cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
+    })
+    .replace(/&([a-z]+);?/gi, (full, name) => {
+      switch (name.toLowerCase()) {
+        case "tab":
+          return "\t";
+        case "newline":
+          return "\n";
+        case "colon":
+          return ":";
+        case "lt":
+          return "<";
+        case "gt":
+          return ">";
+        case "quot":
+          return '"';
+        case "apos":
+          return "'";
+        case "amp":
+          return "&";
+        default:
+          return full;
+      }
+    });
+}
+
+function isPlainObject(v) {
+  return Boolean(v && typeof v === "object" && !Array.isArray(v));
+}
+
+function isPointObj(v) {
+  return isPlainObject(v) && typeof v.x === "number" && Number.isFinite(v.x) && typeof v.y === "number" && Number.isFinite(v.y);
 }
 
 const VALID_RUN_KINDS = new Set([
@@ -174,10 +288,22 @@ const VALID_TRUST_LEVELS = new Set(["audited", "verified", "self_reported", "off
 const VALID_TUBE_BANNERS = new Set(["INITIALIZED", "REGISTERED", "WELCOME"]);
 const CONTENT_ID_RE = /^content\/raw-blake3-256\.([0-9a-f]{64})$/;
 const HEX64_LOWER_RE = /^[0-9a-f]{64}$/;
-const IRIS_LABEL_RE = /^\d+\.\s+\d+\.$/;
+const IRIS_LABEL_RE = /^\d+\. \d+\.$/;
 const CONTROL_OR_BIDI_RE = /[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/;
 const XSS_PAYLOAD_RE =
-  /<\s*(?:script|iframe|object|embed|svg|img|style|link|meta|base)\b|on[a-z]+\s*=|(?:javascript|vbscript|data\s*:\s*text\/html)\s*:/i;
+  /<\s*(?:script|iframe|object|embed|svg|img|style|link|meta|base)\b|on[a-z]+\s*=|(?:javascript|vbscript)\s*:|data\s*:\s*(?:text\/html|image\/svg\+xml)/i;
+
+function hasXssPayload(raw) {
+  let decoded = raw;
+  for (let i = 0; i < 3; i++) {
+    const next = decodeHtmlEntitiesOnce(decoded);
+    if (next === decoded) break;
+    decoded = next;
+  }
+  if (XSS_PAYLOAD_RE.test(raw) || XSS_PAYLOAD_RE.test(decoded)) return true;
+  const compact = decoded.replace(/[\x00-\x20\x7f]+/g, "");
+  return /(?:javascript|vbscript):|data:(?:text\/html|image\/svg\+xml)/i.test(compact);
+}
 
 export const ORACLE_VALIDATORS = Object.freeze({
   "ORA-GIT-CI"(obs = {}, msg = "Git/CI/Docs/Security hygiene check failed") {
@@ -210,12 +336,20 @@ export const ORACLE_VALIDATORS = Object.freeze({
         `${msg}: docProofs must be a non-empty array`,
       );
       for (const item of obs.docProofs) {
-        failOracle("ORA-GIT-CI", Boolean(item && typeof item === "object"), `${msg}: docProofs entry must be an object`, item);
+        failOracle("ORA-GIT-CI", isPlainObject(item), `${msg}: docProofs entry must be a non-null object`, item);
+        const hasIdentity = ["id", "name", "url", "path"].some((f) => isNonEmptyString(item[f]));
+        failOracle("ORA-GIT-CI", hasIdentity, `${msg}: docProofs entry missing non-empty id/name/url/path`, item);
+        failOracle(
+          "ORA-GIT-CI",
+          item.checked !== false && item.ok !== false && item.pass !== false,
+          `${msg}: docProofs entry failed/unchecked`,
+          item,
+        );
         if (item.checked) {
           failOracle(
             "ORA-GIT-CI",
             isNonEmptyString(item.proof),
-            `${msg}: checked doc entry '${item.id || item.text}' lacks executable proof`,
+            `${msg}: checked doc entry '${item.id || item.name || item.url || item.path}' lacks executable proof`,
             item,
           );
         }
@@ -251,21 +385,25 @@ export const ORACLE_VALIDATORS = Object.freeze({
         obs,
       );
     }
-    if (obs.ed25519Valid !== undefined && obs.accepted !== undefined) {
+    if (obs.ed25519Valid !== undefined && (obs.accepted !== undefined || obs.ed25519Valid !== true)) {
       checked++;
       failOracle(
         "ORA-PORT-CAP",
-        obs.ed25519Valid || obs.accepted === false,
-        `${msg}: invalid Ed25519 signature was accepted`,
+        typeof obs.ed25519Valid === "boolean" &&
+          (obs.accepted === undefined || typeof obs.accepted === "boolean") &&
+          (obs.ed25519Valid === true || obs.accepted === false),
+        `${msg}: invalid or non-boolean Ed25519 signature was accepted`,
         obs,
       );
     }
-    if (obs.cborCanonical !== undefined && obs.accepted !== undefined) {
+    if (obs.cborCanonical !== undefined && (obs.accepted !== undefined || obs.cborCanonical !== true)) {
       checked++;
       failOracle(
         "ORA-PORT-CAP",
-        obs.cborCanonical || obs.accepted === false,
-        `${msg}: non-canonical CBOR was accepted`,
+        typeof obs.cborCanonical === "boolean" &&
+          (obs.accepted === undefined || typeof obs.accepted === "boolean") &&
+          (obs.cborCanonical === true || obs.accepted === false),
+        `${msg}: non-canonical or non-boolean CBOR was accepted`,
         obs,
       );
     }
@@ -341,12 +479,15 @@ export const ORACLE_VALIDATORS = Object.freeze({
         );
       }
     }
+    if (obs.tampered !== undefined) {
+      failOracle("ORA-BAO-STREAM", typeof obs.tampered === "boolean", `${msg}: tampered must be boolean`, obs);
+    }
     if (obs.tampered === true) {
       checked++;
       failOracle(
         "ORA-BAO-STREAM",
-        obs.accepted !== true && (obs.rejected === true || obs.accepted === false),
-        `${msg}: 1-bit tamper was NOT rejected`,
+        obs.accepted === false && obs.rejected === true && obs.baoVerified !== true,
+        `${msg}: 1-bit tamper was NOT strictly rejected`,
         obs,
       );
     } else if (obs.baoVerified !== undefined) {
@@ -362,6 +503,25 @@ export const ORACLE_VALIDATORS = Object.freeze({
           String(obs.acceptRanges || "").toLowerCase() === "bytes",
           `${msg}: 416 missing Accept-Ranges: bytes (got '${obs.acceptRanges}')`,
         );
+        const cr416 = /^bytes \*\/(\d+)$/.exec(String(obs.contentRange || ""));
+        failOracle(
+          "ORA-BAO-STREAM",
+          Boolean(cr416),
+          `${msg}: 416 invalid Content-Range '${obs.contentRange}'`,
+        );
+        if (obs.totalBytes !== undefined) {
+          const validTotal =
+            typeof obs.totalBytes === "bigint"
+              ? obs.totalBytes >= 0n
+              : typeof obs.totalBytes === "number"
+                ? Number.isSafeInteger(obs.totalBytes) && obs.totalBytes >= 0
+                : typeof obs.totalBytes === "string" && /^\d+$/.test(obs.totalBytes);
+          failOracle(
+            "ORA-BAO-STREAM",
+            validTotal && BigInt(cr416[1]) === BigInt(obs.totalBytes),
+            `${msg}: 416 Content-Range total '${cr416[1]}' != totalBytes '${obs.totalBytes}'`,
+          );
+        }
       } else {
         failOracle("ORA-BAO-STREAM", obs.status === 206, `${msg}: Range GET expected 206, got ${obs.status}`);
         failOracle(
@@ -375,21 +535,23 @@ export const ORACLE_VALIDATORS = Object.freeze({
           Boolean(crMatch),
           `${msg}: invalid Content-Range '${obs.contentRange}'`,
         );
-        const start = Number(crMatch[1]);
-        const end = Number(crMatch[2]);
+        const start = BigInt(crMatch[1]);
+        const end = BigInt(crMatch[2]);
         const totalToken = crMatch[3];
         failOracle(
           "ORA-BAO-STREAM",
-          start <= end && (totalToken === "*" || (Number(totalToken) > 0 && end < Number(totalToken))),
+          start <= end && (totalToken === "*" || (BigInt(totalToken) > 0n && end < BigInt(totalToken))),
           `${msg}: logically invalid Content-Range '${obs.contentRange}'`,
         );
         if (obs.expectedSliceDigest !== undefined || obs.actualSliceDigest !== undefined) {
           failOracle(
             "ORA-BAO-STREAM",
-            obs.expectedSliceDigest !== undefined &&
-              obs.actualSliceDigest !== undefined &&
+            typeof obs.expectedSliceDigest === "string" &&
+              typeof obs.actualSliceDigest === "string" &&
+              HEX64_LOWER_RE.test(obs.expectedSliceDigest) &&
+              HEX64_LOWER_RE.test(obs.actualSliceDigest) &&
               obs.expectedSliceDigest === obs.actualSliceDigest,
-            `${msg}: 206 slice BLAKE3 mismatch or missing digest pair`,
+            `${msg}: 206 slice BLAKE3 mismatch or non-64-hex digest pair`,
           );
         }
       }
@@ -411,6 +573,12 @@ export const ORACLE_VALIDATORS = Object.freeze({
     let checked = 0;
     if (obs.actualRows !== undefined && obs.refEvalRows !== undefined) {
       checked++;
+      failOracle(
+        "ORA-GRAPH-QUERY",
+        Array.isArray(obs.actualRows) && Array.isArray(obs.refEvalRows),
+        `${msg}: actualRows and refEvalRows must be arrays`,
+        { actual: obs.actualRows, expected: obs.refEvalRows },
+      );
       if (obs.ordered === false) {
         const norm = (rows) => rows.map((r) => canonicalJsonString(r)).sort();
         failOracle(
@@ -422,7 +590,7 @@ export const ORACLE_VALIDATORS = Object.freeze({
       } else {
         failOracle(
           "ORA-GRAPH-QUERY",
-          deepEqualOk(obs.actualRows, obs.refEvalRows),
+          deepEqualOk(obs.actualRows.map(canonicalizeValue), obs.refEvalRows.map(canonicalizeValue)),
           `${msg}: row mismatch against ref_eval`,
           { actual: obs.actualRows, expected: obs.refEvalRows },
         );
@@ -444,7 +612,7 @@ export const ORACLE_VALIDATORS = Object.freeze({
         `${msg}: stale KeysetCursor succeeded after epoch/revocation change`,
         obs,
       );
-      const validErrs = ["CursorMismatch", "Expired", "StaleMask", "SnapshotChanged", "UnauthorizedGraph"];
+      const validErrs = ["CursorMismatch", "CursorExpired", "Expired", "StaleMask", "SnapshotChanged", "UnauthorizedGraph"];
       failOracle(
         "ORA-GRAPH-QUERY",
         validErrs.includes(obs.cursorError),
@@ -489,8 +657,8 @@ export const ORACLE_VALIDATORS = Object.freeze({
       const localLimitUs = obs.maxAllowedLocalUs ?? 10_000;
       failOracle(
         "ORA-SCALE-LAT",
-        isFiniteNonNeg(obs.localComputeUs),
-        `${msg}: localComputeUs must be finite and non-negative`,
+        isFiniteNonNeg(obs.localComputeUs) && isFiniteNonNeg(localLimitUs),
+        `${msg}: localComputeUs and maxAllowedLocalUs must be finite and non-negative`,
       );
       failOracle(
         "ORA-SCALE-LAT",
@@ -524,8 +692,8 @@ export const ORACLE_VALIDATORS = Object.freeze({
       const p99LimitUs = obs.maxAllowedP99Us ?? 10_000;
       failOracle(
         "ORA-SCALE-LAT",
-        obs.p99Us <= p99LimitUs,
-        `${msg}: local p99 ${obs.p99Us}us > ceiling ${p99LimitUs}us`,
+        isFiniteNonNeg(p99LimitUs) && obs.p99Us <= p99LimitUs,
+        `${msg}: local p99 ${obs.p99Us}us > ceiling ${p99LimitUs}us or invalid cap`,
         obs,
       );
       if (obs.p99Us >= 100_000) {
@@ -536,6 +704,13 @@ export const ORACLE_VALIDATORS = Object.freeze({
           obs,
         );
       }
+    }
+    if (obs.maxObservedMs !== undefined) {
+      failOracle(
+        "ORA-SCALE-LAT",
+        isFiniteNonNeg(obs.maxObservedMs),
+        `${msg}: maxObservedMs must be finite and non-negative`,
+      );
     }
     const maxObservedMs =
       obs.maxObservedMs ??
@@ -568,7 +743,9 @@ export const ORACLE_VALIDATORS = Object.freeze({
       const maxEntities = obs.maxViewportEntities ?? 500;
       failOracle(
         "ORA-SCALE-LAT",
-        isFiniteNonNeg(obs.viewportEntityCount) && obs.viewportEntityCount <= maxEntities,
+        isFiniteNonNeg(obs.viewportEntityCount) &&
+          isFiniteNonNeg(maxEntities) &&
+          obs.viewportEntityCount <= maxEntities,
         `${msg}: O(1) viewport entity count invalid or exceeded (${obs.viewportEntityCount})`,
       );
     }
@@ -578,7 +755,20 @@ export const ORACLE_VALIDATORS = Object.freeze({
   "ORA-MULTI-HOST"(obs = {}, msg = "Multi-host output/protocol parity failed") {
     failOracle("ORA-MULTI-HOST", obs && typeof obs === "object", `${msg}: observation object required`);
     let checked = 0;
-    const streams = [obs.cliOutput, obs.webOutput, obs.wasmOutput, obs.tuiOutput].filter((v) => v !== undefined);
+    const streamEntries = [
+      ["cliOutput", obs.cliOutput],
+      ["webOutput", obs.webOutput],
+      ["wasmOutput", obs.wasmOutput],
+      ["tuiOutput", obs.tuiOutput],
+    ].filter(([, v]) => v !== undefined);
+    for (const [k, v] of streamEntries) {
+      failOracle(
+        "ORA-MULTI-HOST",
+        v !== null && (typeof v !== "string" || isNonEmptyString(v)),
+        `${msg}: ${k} must be non-null and non-empty if string`,
+      );
+    }
+    const streams = streamEntries.map(([, v]) => v);
     if (streams.length === 1) {
       failOracle("ORA-MULTI-HOST", false, `${msg}: multi-host output parity requires at least 2 host outputs`);
     }
@@ -593,7 +783,16 @@ export const ORACLE_VALIDATORS = Object.freeze({
         );
       }
     }
-    const exits = [obs.cliExitCode, obs.webExitCode, obs.wasmExitCode, obs.tuiExitCode].filter((v) => v !== undefined);
+    const exitEntries = [
+      ["cliExitCode", obs.cliExitCode],
+      ["webExitCode", obs.webExitCode],
+      ["wasmExitCode", obs.wasmExitCode],
+      ["tuiExitCode", obs.tuiExitCode],
+    ].filter(([, v]) => v !== undefined);
+    for (const [k, v] of exitEntries) {
+      failOracle("ORA-MULTI-HOST", typeof v === "number" && Number.isInteger(v), `${msg}: ${k} must be a finite integer`);
+    }
+    const exits = exitEntries.map(([, v]) => v);
     if (exits.length >= 2) {
       checked++;
       for (let i = 1; i < exits.length; i++) {
@@ -607,7 +806,11 @@ export const ORACLE_VALIDATORS = Object.freeze({
     if (obs.appCount !== undefined) {
       checked++;
       const min = obs.minApps ?? 285;
-      failOracle("ORA-MULTI-HOST", obs.appCount >= min, `${msg}: discovered appCount ${obs.appCount} < ${min}`);
+      failOracle(
+        "ORA-MULTI-HOST",
+        isFiniteNonNeg(obs.appCount) && isFiniteNonNeg(min) && obs.appCount >= min,
+        `${msg}: discovered appCount ${obs.appCount} invalid or < ${min}`,
+      );
     }
     failOracle("ORA-MULTI-HOST", checked > 0, `${msg}: empty observation`);
   },
@@ -652,9 +855,15 @@ export const ORACLE_VALIDATORS = Object.freeze({
         `${msg}: invalid/oversized WS frame was not rejected with error code (got closedCode=${obs.closedCode})`,
       );
     }
-    if (obs.resnapshotHash !== undefined && obs.expectedHash !== undefined) {
+    if (obs.resnapshotHash !== undefined || obs.expectedHash !== undefined) {
       checked++;
-      failOracle("ORA-WS-BINARY", obs.resnapshotHash === obs.expectedHash, `${msg}: reconnect snapshot hash mismatch`);
+      failOracle(
+        "ORA-WS-BINARY",
+        isNonEmptyString(obs.resnapshotHash) &&
+          isNonEmptyString(obs.expectedHash) &&
+          obs.resnapshotHash === obs.expectedHash,
+        `${msg}: reconnect snapshot hash missing, empty, or mismatch`,
+      );
     }
     failOracle("ORA-WS-BINARY", checked > 0, `${msg}: empty observation`);
   },
@@ -684,16 +893,20 @@ export const ORACLE_VALIDATORS = Object.freeze({
       failOracle("ORA-RUN-REPLAY", obs.frames.length > 0, `${msg}: frames cannot be empty`);
       let prevSeq = 0;
       let paused = false;
+      let ended = false;
       for (const f of obs.frames) {
         failOracle("ORA-RUN-REPLAY", f && typeof f === "object", `${msg}: frame must be an object`, f);
         failOracle("ORA-RUN-REPLAY", Number.isInteger(f.seq) && f.seq > prevSeq, `${msg}: non-monotonic seq ${f.seq} <= ${prevSeq}`, f);
         prevSeq = f.seq;
         failOracle("ORA-RUN-REPLAY", VALID_RUN_KINDS.has(f.kind), `${msg}: invalid frame kind '${f.kind}'`, f);
-        if (f.kind === "pause") {
+        if (f.kind === "end") {
+          ended = true;
+        } else if (f.kind === "pause") {
           paused = true;
         } else if (f.kind === "resume" || f.kind === "start" || f.kind === "restart") {
           paused = false;
         } else if (f.kind === "tick") {
+          failOracle("ORA-RUN-REPLAY", !ended, `${msg}: tick emitted after end at seq ${f.seq}`, f);
           failOracle(
             "ORA-RUN-REPLAY",
             f.mode === "play" || f.mode === "next_tick",
@@ -711,19 +924,26 @@ export const ORACLE_VALIDATORS = Object.freeze({
     }
     if (obs.corruptedStep !== undefined) {
       checked++;
-      const stepRe = new RegExp(`State diverged at (?:update|step) ${obs.corruptedStep}(?![0-9.])`, "i");
+      failOracle(
+        "ORA-RUN-REPLAY",
+        isNonNegSafeInt(obs.corruptedStep),
+        `${msg}: corruptedStep must be a non-negative safe integer (got '${obs.corruptedStep}')`,
+      );
+      const stepRe = new RegExp(`^State diverged at (?:update|step) ${obs.corruptedStep}(?:$|[^0-9A-Za-z_.])`, "i");
       const matchedMsg = isNonEmptyString(obs.haltedMessage) && stepRe.test(obs.haltedMessage);
       failOracle(
         "ORA-RUN-REPLAY",
         obs.haltedAtStep === obs.corruptedStep && matchedMsg,
         `${msg}: expected halt at step ${obs.corruptedStep} with divergence message, got step=${obs.haltedAtStep} msg='${obs.haltedMessage}'`,
       );
-    } else if (obs.liveStateHash !== undefined && obs.replayStateHash !== undefined) {
+    } else if (obs.liveStateHash !== undefined || obs.replayStateHash !== undefined) {
       checked++;
       failOracle(
         "ORA-RUN-REPLAY",
-        obs.liveStateHash === obs.replayStateHash,
-        `${msg}: replay stateHash '${obs.replayStateHash}' != live '${obs.liveStateHash}'`,
+        isNonEmptyString(obs.liveStateHash) &&
+          isNonEmptyString(obs.replayStateHash) &&
+          obs.liveStateHash === obs.replayStateHash,
+        `${msg}: replay stateHash '${obs.replayStateHash}' missing, empty, or != live '${obs.liveStateHash}'`,
       );
     }
     if (obs.pausedPlayTickRejected !== undefined) {
@@ -737,12 +957,37 @@ export const ORACLE_VALIDATORS = Object.freeze({
     failOracle("ORA-RANK-TRUST", obs && typeof obs === "object", `${msg}: observation object required`);
     let checked = 0;
 
-    // HARD VETO: Backroom Pool Table has NO score and NO leaderboard (normalized against case/whitespace/query)
-    const normAppId =
-      typeof obs.appId === "string"
-        ? obs.appId.trim().toLowerCase().split("?")[0].split("#")[0]
-        : "";
-    if (normAppId === "super-backroom-pool" || normAppId === "pool") {
+    // HARD VETO: Backroom Pool Table has NO score and NO leaderboard (normalized against encoding/traversal/case/query)
+    let isPoolApp = false;
+    if (typeof obs.appId === "string") {
+      let decoded = obs.appId;
+      for (let i = 0; i < 4; i++) {
+        let next;
+        try {
+          next = decodeURIComponent(decoded);
+        } catch {
+          failOracle("ORA-RANK-TRUST", false, `${msg}: malformed percent-encoding in appId '${obs.appId}'`, obs);
+        }
+        if (next === decoded) break;
+        decoded = next;
+      }
+      const base = decoded.split("?")[0].split("#")[0];
+      failOracle(
+        "ORA-RANK-TRUST",
+        !/[\x00-\x1f\x7f\\]/.test(base) && !base.split("/").includes(".."),
+        `${msg}: forbidden control char, backslash, or traversal in appId '${obs.appId}'`,
+        obs,
+      );
+      const normSegments = base
+        .trim()
+        .toLowerCase()
+        .replace(/_/g, "-")
+        .split("/")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      isPoolApp = normSegments.some((s) => s === "super-backroom-pool" || s === "pool");
+    }
+    if (isPoolApp) {
       let poolChecked = 0;
       if (obs.writeResponse !== undefined) {
         poolChecked++;
@@ -810,7 +1055,11 @@ export const ORACLE_VALIDATORS = Object.freeze({
         }
         prevScore = r.score;
         if (r.trust === "offline" && obs.requireAsteriskForOffline !== false) {
-          failOracle("ORA-RANK-TRUST", String(r.badge ?? "").includes("*"), `${msg}: offline score badge missing '*'`, r);
+          const titleOk = isNonEmptyString(r.title);
+          const hasStar =
+            (titleOk && r.title.includes("*")) ||
+            (titleOk && String(r.badge ?? "").includes("*"));
+          failOracle("ORA-RANK-TRUST", hasStar, `${msg}: offline row requires non-empty title and '*' marker in title or badge`, r);
         }
       }
     }
@@ -871,8 +1120,8 @@ export const ORACLE_VALIDATORS = Object.freeze({
       checked++;
       failOracle(
         "ORA-WORLD-AUTH",
-        obs.rejected === true || isNonEmptyString(obs.conflictError),
-        `${msg}: stale-revision edit silently overwrote authoritative state`,
+        obs.rejected === true && isNonEmptyString(obs.conflictError),
+        `${msg}: stale-revision edit must explicitly set rejected=true and non-empty conflictError`,
       );
     }
     failOracle("ORA-WORLD-AUTH", checked > 0, `${msg}: empty observation`);
@@ -934,8 +1183,9 @@ export const ORACLE_VALIDATORS = Object.freeze({
     }
     if (obs.sanitizedText !== undefined) {
       checked++;
+      failOracle("ORA-AVATAR-CHAT", typeof obs.sanitizedText === "string", `${msg}: sanitizedText must be a string`);
       failOracle("ORA-AVATAR-CHAT", !CONTROL_OR_BIDI_RE.test(obs.sanitizedText), `${msg}: control or BiDi chars survived sanitization`);
-      failOracle("ORA-AVATAR-CHAT", !XSS_PAYLOAD_RE.test(obs.sanitizedText), `${msg}: XSS payload survived sanitization`);
+      failOracle("ORA-AVATAR-CHAT", !hasXssPayload(obs.sanitizedText), `${msg}: XSS payload survived sanitization`);
     }
     if (obs.forgedAchievement === true) {
       checked++;
@@ -969,8 +1219,12 @@ export const ORACLE_VALIDATORS = Object.freeze({
       checked++;
       failOracle(
         "ORA-FLOORPLAN-TOPO",
-        obs.screenYAfter < obs.screenYBefore,
-        `${msg}: moving North did not decrease screenY (${obs.screenYBefore} -> ${obs.screenYAfter})`,
+        typeof obs.screenYBefore === "number" &&
+          Number.isFinite(obs.screenYBefore) &&
+          typeof obs.screenYAfter === "number" &&
+          Number.isFinite(obs.screenYAfter) &&
+          obs.screenYAfter < obs.screenYBefore,
+        `${msg}: moving North requires finite screenYBefore/After with screenYAfter < screenYBefore (${obs.screenYBefore} -> ${obs.screenYAfter})`,
       );
     }
     if (obs.arrivalText !== undefined) {
@@ -981,37 +1235,45 @@ export const ORACLE_VALIDATORS = Object.freeze({
         `${msg}: Reception arrival text leaked secret Backroom/Warehouse spoilers`,
       );
     }
-    if (obs.backroom) {
+    if (obs.backroom !== undefined) {
       checked++;
       const b = obs.backroom;
+      failOracle("ORA-FLOORPLAN-TOPO", isPlainObject(b), `${msg}: backroom must be a non-null object`, b);
+      for (const k of ["arcadeDoor", "pool", "chess", "fridge", "sink", "crtDesk"]) {
+        failOracle("ORA-FLOORPLAN-TOPO", isPointObj(b[k]), `${msg}: backroom.${k} must be an object with finite x,y`, b);
+      }
       failOracle("ORA-FLOORPLAN-TOPO", b.pool.x > b.arcadeDoor.x, `${msg}: Pool must be East of Arcade door`, b);
       failOracle("ORA-FLOORPLAN-TOPO", b.pool.y < b.chess.y, `${msg}: Pool must be North of Chess table`, b);
       failOracle("ORA-FLOORPLAN-TOPO", b.chessChairs === 2, `${msg}: Chess must have 2 chairs, got ${b.chessChairs}`, b);
       failOracle("ORA-FLOORPLAN-TOPO", b.arcadeDoor.x < b.fridge.x && b.fridge.x < b.sink.x, `${msg}: Fridge must sit West of SE Sink`, b);
       failOracle(
         "ORA-FLOORPLAN-TOPO",
-        Number.isFinite(b.fridge.y) && Number.isFinite(b.sink.y) && b.fridge.y > b.chess.y && b.sink.y > b.chess.y,
+        b.fridge.y > b.chess.y && b.sink.y > b.chess.y,
         `${msg}: Fridge and SE Sink must sit South of Chess table`,
         b,
       );
       failOracle("ORA-FLOORPLAN-TOPO", b.crtDesk.x > b.pool.x && b.crtDesk.y < b.pool.y, `${msg}: CRT desk must be NE of Pool`, b);
       failOracle("ORA-FLOORPLAN-TOPO", b.swCornerEmpty === true, `${msg}: SW Backroom corner must remain blank/empty`, b);
     }
-    if (obs.ovalPad) {
+    if (obs.ovalPad !== undefined) {
       checked++;
       failOracle(
         "ORA-FLOORPLAN-TOPO",
-        obs.ovalPad.width > 0 && obs.ovalPad.height > 0 && obs.ovalPad.width > obs.ovalPad.height,
-        `${msg}: (0,0) oval must have positive width > height`,
+        isPlainObject(obs.ovalPad) &&
+          isFinitePos(obs.ovalPad.width) &&
+          isFinitePos(obs.ovalPad.height) &&
+          obs.ovalPad.width > obs.ovalPad.height,
+        `${msg}: (0,0) oval must have finite positive width > height`,
         obs.ovalPad,
       );
-      if (obs.mapPillar) {
+      if (obs.mapPillar !== undefined) {
+        failOracle("ORA-FLOORPLAN-TOPO", isPointObj(obs.mapPillar) && isPointObj(obs.ovalPad), `${msg}: mapPillar and ovalPad must have finite x,y`);
         const dx = obs.mapPillar.x - obs.ovalPad.x;
         const dy = obs.mapPillar.y - obs.ovalPad.y;
         const maxDist = obs.maxPillarDistance ?? 400;
         failOracle(
           "ORA-FLOORPLAN-TOPO",
-          dx > 0 && dy > 0 && Math.hypot(dx, dy) <= maxDist,
+          isFinitePos(maxDist) && dx > 0 && dy > 0 && Math.hypot(dx, dy) <= maxDist,
           `${msg}: Map pillar must sit near South-East of (0,0) oval (dx=${dx}, dy=${dy}, max=${maxDist})`,
         );
         if (obs.circumambulate360 !== undefined) {
@@ -1023,18 +1285,28 @@ export const ORACLE_VALIDATORS = Object.freeze({
       checked++;
       failOracle("ORA-FLOORPLAN-TOPO", obs.irisLabels.length > 0, `${msg}: irisLabels cannot be empty`);
       for (const lbl of obs.irisLabels) {
-        failOracle("ORA-FLOORPLAN-TOPO", IRIS_LABEL_RE.test(String(lbl)), `${msg}: Iris label '${lbl}' missing space or trailing X. Y. dots`);
+        failOracle("ORA-FLOORPLAN-TOPO", IRIS_LABEL_RE.test(String(lbl)), `${msg}: Iris label '${lbl}' missing single space or trailing X. Y. dots`);
       }
     }
-    if (obs.wallClampCheck) {
+    if (obs.wallClampCheck !== undefined) {
       checked++;
       const wc = obs.wallClampCheck;
-      const xOk = wc.camXAfter === wc.camXBefore;
-      const yOk =
-        wc.camYBefore === undefined && wc.camYAfter === undefined
-          ? true
-          : wc.camYAfter === wc.camYBefore;
-      failOracle("ORA-FLOORPLAN-TOPO", xOk && yOk, `${msg}: camera failed to clamp at exterior wall`, wc);
+      failOracle("ORA-FLOORPLAN-TOPO", isPlainObject(wc), `${msg}: wallClampCheck must be a non-null object`, wc);
+      const finiteCoords =
+        typeof wc.camXBefore === "number" &&
+        Number.isFinite(wc.camXBefore) &&
+        typeof wc.camXAfter === "number" &&
+        Number.isFinite(wc.camXAfter) &&
+        typeof wc.camYBefore === "number" &&
+        Number.isFinite(wc.camYBefore) &&
+        typeof wc.camYAfter === "number" &&
+        Number.isFinite(wc.camYAfter);
+      failOracle(
+        "ORA-FLOORPLAN-TOPO",
+        finiteCoords && wc.camXAfter === wc.camXBefore && wc.camYAfter === wc.camYBefore,
+        `${msg}: camera failed to clamp with finite X/Y at exterior wall`,
+        wc,
+      );
     }
     if (obs.soccerGateCount !== undefined) {
       checked++;
@@ -1066,8 +1338,11 @@ export const ORACLE_VALIDATORS = Object.freeze({
       checked++;
       failOracle(
         "ORA-PHYSICS-COLL",
-        isFiniteNonNeg(obs.ballZ) && isFiniteNonNeg(obs.wallHeight),
-        `${msg}: ballZ and wallHeight must be finite non-negative numbers`,
+        isFiniteNonNeg(obs.ballZ) &&
+          isFiniteNonNeg(obs.wallHeight) &&
+          typeof obs.wallRaised === "boolean" &&
+          typeof obs.ballCrossed === "boolean",
+        `${msg}: ballZ/wallHeight must be finite non-negative and wallRaised/ballCrossed must be boolean`,
       );
       const shouldCross = !obs.wallRaised || obs.ballZ > obs.wallHeight;
       failOracle(
@@ -1086,7 +1361,11 @@ export const ORACLE_VALIDATORS = Object.freeze({
     }
     if (obs.heldKeysAfterBlur !== undefined) {
       checked++;
-      failOracle("ORA-PHYSICS-COLL", obs.heldKeysAfterBlur.length === 0, `${msg}: held keys leaked past blur`);
+      failOracle(
+        "ORA-PHYSICS-COLL",
+        Array.isArray(obs.heldKeysAfterBlur) && obs.heldKeysAfterBlur.length === 0,
+        `${msg}: heldKeysAfterBlur must be an empty array`,
+      );
     }
     if (obs.conflictingAxesZero !== undefined) {
       checked++;
@@ -1108,10 +1387,18 @@ export const ORACLE_VALIDATORS = Object.freeze({
     }
     if (Array.isArray(obs.poolBalls)) {
       checked++;
+      const validBall = (b) =>
+        b === null ||
+        (isPlainObject(b) &&
+          (b.x === undefined || (typeof b.x === "number" && Number.isFinite(b.x))) &&
+          (b.y === undefined || (typeof b.y === "number" && Number.isFinite(b.y))) &&
+          (b.z === undefined || (typeof b.z === "number" && Number.isFinite(b.z))));
       failOracle(
         "ORA-BACKROOM-PROPS",
-        obs.poolBalls.length === 16 && obs.poolBalls.every((b) => b && typeof b === "object"),
-        `${msg}: Pool must have 16 non-null ball objects`,
+        obs.poolBalls.length === 16 &&
+          obs.poolBalls.every(validBall) &&
+          obs.poolBalls.some((b) => b !== null),
+        `${msg}: Pool must have 16 ball slots (non-array objects with finite coords or null pocketed) with >= 1 non-null ball`,
       );
     }
     if (obs.flipTablePressed === true) {
@@ -1119,9 +1406,10 @@ export const ORACLE_VALIDATORS = Object.freeze({
       failOracle(
         "ORA-BACKROOM-PROPS",
         obs.flipped === true &&
-          isNonEmptyString(obs.chessFenBefore) &&
+          isValidFen(obs.chessFenBefore) &&
+          isValidFen(obs.chessFenAfter) &&
           obs.chessFenAfter === obs.chessFenBefore,
-        `${msg}: Flip Table failed or altered/omitted persistent chess FEN`,
+        `${msg}: Flip Table failed or altered/invalid persistent chess FEN`,
       );
     }
     if (obs.illegalChessMove === true) {
@@ -1129,9 +1417,10 @@ export const ORACLE_VALIDATORS = Object.freeze({
       failOracle(
         "ORA-BACKROOM-PROPS",
         obs.illegalChessRejected === true &&
-          isNonEmptyString(obs.chessFenBefore) &&
+          isValidFen(obs.chessFenBefore) &&
+          isValidFen(obs.chessFenAfter) &&
           obs.chessFenAfter === obs.chessFenBefore,
-        `${msg}: illegal chess move was not rejected or FEN omitted`,
+        `${msg}: illegal chess move was not rejected or FEN invalid/changed`,
       );
     }
     if (obs.fridgeItems !== undefined) {
@@ -1152,7 +1441,11 @@ export const ORACLE_VALIDATORS = Object.freeze({
     }
     if (obs.keysDepressed !== undefined) {
       checked++;
-      failOracle("ORA-BACKROOM-PROPS", obs.keysDepressed >= 1, `${msg}: Model F/M keyboard keys did not depress`);
+      failOracle(
+        "ORA-BACKROOM-PROPS",
+        isNonNegSafeInt(obs.keysDepressed) && obs.keysDepressed >= 1,
+        `${msg}: Model F/M keyboard keysDepressed must be integer >= 1`,
+      );
     }
     failOracle("ORA-BACKROOM-PROPS", checked > 0, `${msg}: empty observation`);
   },
@@ -1282,8 +1575,8 @@ export const ORACLE_VALIDATORS = Object.freeze({
       checked++;
       failOracle(
         "ORA-OFFLINE-SYNC",
-        /maintenance/i.test(String(obs.tubeBanner || "")) && obs.teleported !== true,
-        `${msg}: offline tube must stay in Maintenance Mode without teleport`,
+        /maintenance/i.test(String(obs.tubeBanner || "")) && obs.teleported === false,
+        `${msg}: offline tube must stay in Maintenance Mode with teleported=false`,
         obs,
       );
     }
@@ -1319,8 +1612,10 @@ export const ORACLE_VALIDATORS = Object.freeze({
       checked++;
       failOracle(
         "ORA-A11Y-MOBILE",
-        obs.scrollWidth <= obs.innerWidth,
-        `${msg}: horizontal overflow ${obs.scrollWidth} > ${obs.innerWidth}`,
+        isFiniteNonNeg(obs.scrollWidth) &&
+          isFinitePos(obs.innerWidth) &&
+          obs.scrollWidth <= obs.innerWidth,
+        `${msg}: invalid or overflowing scrollWidth=${obs.scrollWidth} innerWidth=${obs.innerWidth}`,
       );
     }
     for (const flag of ["controlsVisible", "focusRestored", "blurReleasedKeys", "ariaLabeled", "reducedMotionStatic"]) {
@@ -1331,7 +1626,11 @@ export const ORACLE_VALIDATORS = Object.freeze({
     }
     if (obs.landmarksCount !== undefined) {
       checked++;
-      failOracle("ORA-A11Y-MOBILE", obs.landmarksCount > 0, `${msg}: accessible landmark list empty`);
+      failOracle(
+        "ORA-A11Y-MOBILE",
+        isNonNegSafeInt(obs.landmarksCount) && obs.landmarksCount > 0,
+        `${msg}: accessible landmark count must be integer > 0`,
+      );
     }
     failOracle("ORA-A11Y-MOBILE", checked > 0, `${msg}: empty observation`);
   },
@@ -1511,30 +1810,39 @@ export function registerSuperCases(entries) {
   return registered;
 }
 
-function stripJsComments(sourceText) {
+const REGEX_BEFORE_KEYWORDS = new Set([
+  "return",
+  "throw",
+  "case",
+  "delete",
+  "void",
+  "typeof",
+  "yield",
+  "await",
+  "in",
+  "of",
+  "instanceof",
+  "new",
+  "else",
+  "do",
+  "export",
+  "default",
+]);
+const CONTROL_PAREN_KEYWORDS = new Set(["if", "while", "for", "with"]);
+
+function stripJsCommentsAndRegex(sourceText) {
   let out = "";
   let i = 0;
-  let inQuote = null;
+  let canStartRegex = true;
+  let prevIdent = "";
+  const parenStack = [];
+  const templateBraceStack = [];
+
   while (i < sourceText.length) {
     const ch = sourceText[i];
     const next = sourceText[i + 1];
-    if (inQuote) {
-      out += ch;
-      if (ch === "\\" && i + 1 < sourceText.length) {
-        out += next;
-        i += 2;
-        continue;
-      }
-      if (ch === inQuote) inQuote = null;
-      i += 1;
-      continue;
-    }
-    if (ch === "'" || ch === '"' || ch === "`") {
-      inQuote = ch;
-      out += ch;
-      i += 1;
-      continue;
-    }
+
+    // Comments
     if (ch === "/" && next === "/") {
       out += "  ";
       i += 2;
@@ -1557,43 +1865,380 @@ function stripJsComments(sourceText) {
       }
       continue;
     }
+
+    // Regex literal (blank out body so /'/ never corrupts quote tracking)
+    if (ch === "/" && canStartRegex) {
+      let inClass = false;
+      out += " ";
+      i += 1;
+      while (i < sourceText.length) {
+        const rc = sourceText[i];
+        if (rc === "\\" && i + 1 < sourceText.length) {
+          out += sourceText[i + 1] === "\n" ? " \n" : "  ";
+          i += 2;
+          continue;
+        }
+        if (rc === "[") {
+          inClass = true;
+          out += " ";
+          i += 1;
+          continue;
+        }
+        if (rc === "]") {
+          inClass = false;
+          out += " ";
+          i += 1;
+          continue;
+        }
+        if (rc === "/" && !inClass) {
+          out += " ";
+          i += 1;
+          while (i < sourceText.length && /[a-zA-Z]/.test(sourceText[i])) {
+            out += " ";
+            i += 1;
+          }
+          break;
+        }
+        out += rc === "\n" ? "\n" : " ";
+        i += 1;
+      }
+      canStartRegex = false;
+      prevIdent = "";
+      continue;
+    }
+
+    // String literals
+    if (ch === "'" || ch === '"') {
+      const quote = ch;
+      out += ch;
+      i += 1;
+      while (i < sourceText.length) {
+        const sc = sourceText[i];
+        out += sc;
+        if (sc === "\\" && i + 1 < sourceText.length) {
+          out += sourceText[i + 1];
+          i += 2;
+          continue;
+        }
+        i += 1;
+        if (sc === quote) break;
+      }
+      canStartRegex = false;
+      prevIdent = "";
+      continue;
+    }
+
+    // Template literals (track ${ ... } nesting)
+    if (ch === "`") {
+      out += ch;
+      i += 1;
+      while (i < sourceText.length) {
+        const tc = sourceText[i];
+        out += tc;
+        if (tc === "\\" && i + 1 < sourceText.length) {
+          out += sourceText[i + 1];
+          i += 2;
+          continue;
+        }
+        if (tc === "$" && sourceText[i + 1] === "{") {
+          out += "{";
+          i += 2;
+          templateBraceStack.push(0);
+          canStartRegex = true;
+          prevIdent = "";
+          break;
+        }
+        i += 1;
+        if (tc === "`") {
+          canStartRegex = false;
+          prevIdent = "";
+          break;
+        }
+      }
+      continue;
+    }
+
+    // Return into template literal when closing `${ ... }`
+    if (ch === "}" && templateBraceStack.length > 0 && templateBraceStack[templateBraceStack.length - 1] === 0) {
+      templateBraceStack.pop();
+      out += ch;
+      i += 1;
+      while (i < sourceText.length) {
+        const tc = sourceText[i];
+        out += tc;
+        if (tc === "\\" && i + 1 < sourceText.length) {
+          out += sourceText[i + 1];
+          i += 2;
+          continue;
+        }
+        if (tc === "$" && sourceText[i + 1] === "{") {
+          out += "{";
+          i += 2;
+          templateBraceStack.push(0);
+          canStartRegex = true;
+          prevIdent = "";
+          break;
+        }
+        i += 1;
+        if (tc === "`") {
+          canStartRegex = false;
+          prevIdent = "";
+          break;
+        }
+      }
+      continue;
+    }
+
+    if (ch === "{" && templateBraceStack.length > 0) {
+      templateBraceStack[templateBraceStack.length - 1] += 1;
+      out += ch;
+      canStartRegex = true;
+      prevIdent = "";
+      i += 1;
+      continue;
+    }
+    if (ch === "}" && templateBraceStack.length > 0) {
+      templateBraceStack[templateBraceStack.length - 1] -= 1;
+      out += ch;
+      canStartRegex = true;
+      prevIdent = "";
+      i += 1;
+      continue;
+    }
+
+    if (/\s/.test(ch)) {
+      out += ch;
+      i += 1;
+      continue;
+    }
+
+    if (/[A-Za-z_$]/.test(ch)) {
+      let id = ch;
+      out += ch;
+      i += 1;
+      while (i < sourceText.length && /[\w$]/.test(sourceText[i])) {
+        id += sourceText[i];
+        out += sourceText[i];
+        i += 1;
+      }
+      prevIdent = id;
+      canStartRegex = REGEX_BEFORE_KEYWORDS.has(id);
+      continue;
+    }
+
+    if (/[0-9]/.test(ch)) {
+      out += ch;
+      i += 1;
+      while (i < sourceText.length && /[\w.]/.test(sourceText[i])) {
+        out += sourceText[i];
+        i += 1;
+      }
+      prevIdent = "";
+      canStartRegex = false;
+      continue;
+    }
+
     out += ch;
+    if (ch === "(") {
+      parenStack.push(CONTROL_PAREN_KEYWORDS.has(prevIdent));
+      canStartRegex = true;
+    } else if (ch === ")") {
+      canStartRegex = parenStack.length > 0 ? parenStack.pop() : false;
+    } else if (ch === "]") {
+      canStartRegex = false;
+    } else if (".,=:![&|?{};~^+-*%<>".includes(ch)) {
+      canStartRegex = true;
+    }
+    prevIdent = "";
     i += 1;
   }
   return out;
 }
 
+const FORBIDDEN_MOD_RE = /^(?:node:)?(?:http|https|http2|net|tls|dgram|child_process)$/;
+const FALSY_OPTION_VALUES = new Set(["false", "undefined", "null", "0"]);
+
+function lineAt(text, idx) {
+  return text.slice(0, idx).split("\n").length;
+}
+
+function readBalanced(text, openIdx, openChar, closeChar) {
+  let depth = 0;
+  let inQuote = null;
+  for (let i = openIdx; i < text.length; i++) {
+    const c = text[i];
+    if (inQuote) {
+      if (c === "\\" && i + 1 < text.length) {
+        i += 1;
+        continue;
+      }
+      if (c === inQuote) inQuote = null;
+      continue;
+    }
+    if (c === "'" || c === '"' || c === "`") {
+      inQuote = c;
+      continue;
+    }
+    if (c === openChar) depth += 1;
+    else if (c === closeChar) {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+function evalStringConcat(expr) {
+  const parts = expr.split("+").map((p) => p.trim());
+  let acc = "";
+  for (const p of parts) {
+    const m = /^(['"`])([^'"`\\]*)\1$/.exec(p);
+    if (!m) return null;
+    if (m[1] === "`" && m[2].includes("${")) return null;
+    acc += m[2];
+  }
+  return acc;
+}
+
+function collectSkipOptionViolations(stripped, filePath, violations) {
+  const keyRe = /(?:^|[\s,{])(?:skip|todo|only)\s*:\s*/g;
+  for (const m of stripped.matchAll(keyRe)) {
+    const start = (m.index ?? 0) + m[0].length;
+    let i = start;
+    let depthParen = 0;
+    let depthBrace = 0;
+    let depthBracket = 0;
+    let inQuote = null;
+    while (i < stripped.length) {
+      const c = stripped[i];
+      if (inQuote) {
+        if (c === "\\" && i + 1 < stripped.length) {
+          i += 2;
+          continue;
+        }
+        if (c === inQuote) inQuote = null;
+        i += 1;
+        continue;
+      }
+      if (c === "'" || c === '"' || c === "`") {
+        inQuote = c;
+        i += 1;
+        continue;
+      }
+      if (c === "(") depthParen += 1;
+      else if (c === ")") {
+        if (depthParen === 0) break;
+        depthParen -= 1;
+      } else if (c === "{") depthBrace += 1;
+      else if (c === "}") {
+        if (depthBrace === 0) break;
+        depthBrace -= 1;
+      } else if (c === "[") depthBracket += 1;
+      else if (c === "]") {
+        if (depthBracket === 0) break;
+        depthBracket -= 1;
+      } else if ((c === "," || c === "\n") && depthParen === 0 && depthBrace === 0 && depthBracket === 0) {
+        break;
+      }
+      i += 1;
+    }
+    const val = stripped.slice(start, i).trim();
+    if (!FALSY_OPTION_VALUES.has(val)) {
+      violations.push({
+        file: filePath,
+        line: lineAt(stripped, m.index ?? 0),
+        rule: "test skip/todo/only",
+        snippet: stripped.slice(m.index ?? 0, i).trim(),
+      });
+    }
+  }
+
+  // Catch bracket string/concat keys like test["skip"], test["sk" + "ip"], { ["skip"]: true }
+  const bracketRe = /\[([^\[\]\n]+)\]/g;
+  for (const m of stripped.matchAll(bracketRe)) {
+    const lit = evalStringConcat(m[1].trim());
+    if (lit === "skip" || lit === "todo" || lit === "only") {
+      violations.push({
+        file: filePath,
+        line: lineAt(stripped, m.index ?? 0),
+        rule: "test skip/todo/only",
+        snippet: m[0],
+      });
+    }
+  }
+}
+
+function collectDynamicImportViolations(stripped, filePath, violations) {
+  const impRe = /\bimport\s*\(/g;
+  for (const m of stripped.matchAll(impRe)) {
+    const idx = m.index ?? 0;
+    let prev = idx - 1;
+    while (prev >= 0 && /\s/.test(stripped[prev])) prev -= 1;
+    if (prev >= 0 && stripped[prev] === ".") continue;
+    const openIdx = stripped.indexOf("(", idx);
+    const closeIdx = readBalanced(stripped, openIdx, "(", ")");
+    if (closeIdx < 0) continue;
+    const arg = stripped.slice(openIdx + 1, closeIdx).trim();
+    const snippet = stripped.slice(idx, closeIdx + 1);
+    const plain = /^(['"`])([^'"`]+)\1$/.exec(arg);
+    if (plain && !(plain[1] === "`" && plain[2].includes("${"))) {
+      const spec = plain[2];
+      if (spec === "node:test") {
+        violations.push({ file: filePath, line: lineAt(stripped, idx), rule: "raw node:test import", snippet });
+      } else if (FORBIDDEN_MOD_RE.test(spec)) {
+        violations.push({ file: filePath, line: lineAt(stripped, idx), rule: "in-process http mock server", snippet });
+      }
+      continue;
+    }
+    violations.push({ file: filePath, line: lineAt(stripped, idx), rule: "forbidden dynamic import", snippet });
+  }
+}
+
+function collectEmptyCatchViolations(stripped, filePath, violations) {
+  const catchRe = /\bcatch\s*(?:\([^)]*\))?\s*\{/g;
+  for (const m of stripped.matchAll(catchRe)) {
+    const idx = m.index ?? 0;
+    const openIdx = stripped.indexOf("{", idx);
+    const closeIdx = readBalanced(stripped, openIdx, "{", "}");
+    if (closeIdx < 0) continue;
+    const body = stripped.slice(openIdx + 1, closeIdx).replace(/;+/g, " ").trim();
+    if (body === "" || /^(?:void\s+0|undefined|null|return(?:\s+(?:void\s+0|undefined|null))?)$/.test(body)) {
+      violations.push({
+        file: filePath,
+        line: lineAt(stripped, idx),
+        rule: "empty catch block",
+        snippet: stripped.slice(idx, closeIdx + 1),
+      });
+    }
+  }
+}
+
 const BANNED_SOURCE_PATTERNS = [
   {
     name: "test skip/todo/only",
-    re: /\.(?:skip|todo|only)\s*\(|\[\s*["'`](?:skip|todo|only)["'`]\s*\]\s*\(|\b(?:const|let|var)\s*\{[^}]*\b(?:skip|todo|only)\b[^}]*\}\s*=\s*(?:test|it|describe|nodeTest|t)\b|\{[^}]*\b(?:skip|todo|only)\s*:\s*(?!false\b|undefined\b|null\b|0\b)/g,
+    re: /(?:\?\.|\.)\s*(?:skip|todo|only)\b|(?:^|[^\w$])(?:test|it|describe|nodeTest|ctx\.t|t)\s*\[\s*[A-Za-z_$][\w$]*\s*\]|\b(?:const|let|var)\s*\{[^}]*\b(?:skip|todo|only)\b[^}]*\}\s*=\s*(?:test|it|describe|nodeTest|ctx\.t|t)\b|\bReflect\.get\s*\([^)]*["'`](?:skip|todo|only)["'`]|\{[^{}]*(?:^|[{,\s])(?:skip|todo|only)\s*[,}]/g,
     raw: false,
   },
   {
     name: "raw node:test import",
-    re: /\b(?:from\s+|require\s*\(\s*|import\s*\(\s*)["']node:test["']/g,
+    re: /\bfrom\s*["'`]node:test["'`]|(?:^|[;\n])\s*import\s*["'`]node:test["'`]|\brequire\s*\(\s*["'`]node:test["'`]\s*\)/g,
     raw: false,
     exemptCanonicalSelftest: true,
   },
   {
     name: "test mocking",
-    re: /\b(?:mock\.(?:module|fn|method|timers|getter|setter)|t\.mock|vi\.(?:mock|spyOn|fn|doMock)|jest\.(?:mock|spyOn|fn|doMock)|sinon)\b/g,
+    re: /\b(?:mock\.(?:module|fn|method|timers|getter|setter)|t\.mock|vi\.(?:mock|spyOn|fn|doMock)|jest\.(?:mock|spyOn|fn|doMock)|sinon)\b|\b(?:mock\s*\[\s*["'`](?:module|fn|method|timers|getter|setter)["'`]\s*\]|t\s*\[\s*["'`]mock["'`]\s*\]|vi\s*\[\s*["'`](?:mock|spyOn|fn|doMock)["'`]\s*\]|jest\s*\[\s*["'`](?:mock|spyOn|fn|doMock)["'`]\s*\])|\b(?:globalThis|window|self|global)\s*(?:\.\s*fetch|\[\s*["'`]fetch["'`]\s*\])\s*=(?!=)/g,
     raw: false,
   },
   {
     name: "in-process http mock server",
-    re: /\b(?:from\s+|require\s*\(\s*|import\s*\(\s*)["'](?:node:)?(?:http|https|http2|net|tls|dgram|child_process)["']|\bcreateServer\s*\(|\bimport\s*\([^)]*(?:["']node:\s*["']\s*\+|\+)/g,
+    re: /\bfrom\s*["'`](?:node:)?(?:http|https|http2|net|tls|dgram|child_process)["'`]|(?:^|[;\n])\s*import\s*["'`](?:node:)?(?:http|https|http2|net|tls|dgram|child_process)["'`]|\brequire\s*\([^)]*["'`](?:node:)?(?:http|https|http2|net|tls|dgram|child_process)["'`]|\brequire\s*\(\s*(?!["'`][^"'`+]+["'`]\s*\))|\bcreateServer\s*\(|\bcreateRequire\s*\(|\bprocess\s*(?:\.\s*getBuiltinModule|\[\s*["'`]getBuiltinModule["'`]\s*\])\s*\(/g,
     raw: false,
     exemptCanonicalSelftest: true,
   },
   {
     name: "vacuous status<500",
-    re: /\bstatus\s*(?:<\s*(?:500|501)|<=\s*499|!==?\s*500)\b/g,
-    raw: false,
-  },
-  {
-    name: "empty catch block",
-    re: /\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}/g,
+    re: /\b(?:status|statusCode)\s*(?:<\s*(?:500|501|600)|<=\s*(?:499|500)|!==?\s*500)\b|\b(?:500|501|600)\s*(?:>=?|!==?)\s*(?:[\w$.]+\.)?(?:status|statusCode)\b|\bnot(?:Strict)?Equal\s*\([^)]*(?:\b(?:status|statusCode)\b[^)]*,\s*500\s*|\b500\s*,\s*[^)]*\b(?:status|statusCode)\b)[^)]*\)/g,
     raw: false,
   },
   {
@@ -1606,21 +2251,25 @@ const BANNED_SOURCE_PATTERNS = [
 export function auditTestSourceForBans(sourceText, filePath = "") {
   const violations = [];
   const isCanonicalSelftest = filePath !== "" && resolve(filePath) === CANONICAL_SELFTEST_PATH;
-  const stripped = stripJsComments(sourceText);
+  const stripped = stripJsCommentsAndRegex(sourceText);
 
   for (const rule of BANNED_SOURCE_PATTERNS) {
     if (isCanonicalSelftest && rule.exemptCanonicalSelftest) continue;
     const text = rule.raw ? sourceText : stripped;
     for (const match of text.matchAll(rule.re)) {
       const idx = match.index ?? 0;
-      const line = text.slice(0, idx).split("\n").length;
       violations.push({
         file: filePath,
-        line,
+        line: lineAt(text, idx),
         rule: rule.name,
         snippet: match[0],
       });
     }
   }
+  collectSkipOptionViolations(stripped, filePath, violations);
+  if (!isCanonicalSelftest) {
+    collectDynamicImportViolations(stripped, filePath, violations);
+  }
+  collectEmptyCatchViolations(stripped, filePath, violations);
   return violations;
 }

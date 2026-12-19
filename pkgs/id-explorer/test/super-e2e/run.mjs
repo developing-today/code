@@ -13,7 +13,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { run as runNodeTests } from "node:test";
 import { spec as specReporter } from "node:test/reporters";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { requireLiveOrMiniflareTarget } from "./harness/clients.mjs";
 import {
   DEFAULT_EXPLORER_URL,
@@ -152,6 +152,9 @@ export function parseCliArgs(argv) {
       case "--filter": {
         markFlag("--filter");
         const res = needValue(flag, i, inlineVal);
+        if (res.value.trim() === "") {
+          throw new Error("Flag '--filter' requires a non-whitespace value");
+        }
         opts.filter = res.value;
         i = res.nextIndex;
         break;
@@ -248,6 +251,20 @@ export function discoverTestFiles(rootDir = SUPER_E2E_ROOT) {
 }
 
 export async function collectRegisteredCases(files) {
+  const banViolations = [];
+  for (const file of files) {
+    const src = readFileSync(file, "utf8");
+    banViolations.push(...auditTestSourceForBans(src, file));
+  }
+  if (banViolations.length > 0) {
+    const summary = banViolations
+      .map((v) => `${v.file}:${v.line} [${v.rule}] ${v.snippet}`)
+      .join("\n");
+    const err = new Error(`Anti-cheat ban violation:\n${summary}`);
+    err.banViolations = banViolations;
+    throw err;
+  }
+
   const collector = { cases: [], currentFile: null };
   globalThis[COLLECTOR_SYMBOL] = collector;
   try {
@@ -506,26 +523,48 @@ async function main() {
     return;
   }
 
+  const isDiscoveryOnly = opts.list || opts.verifyCoverage;
+  let cfg = null;
+  if (!isDiscoveryOnly) {
+    cfg = resolveConfig({
+      milestone: opts.milestone,
+      tier: opts.tier,
+      filter: opts.filter,
+      target: opts.target,
+      baseUrl: opts.baseUrl,
+      liveUrl: opts.liveUrl,
+      explorerUrl: opts.explorerUrl,
+      seed: opts.seed,
+      browsers: opts.browsers,
+    });
+    try {
+      requireLiveOrMiniflareTarget(cfg);
+    } catch (err) {
+      process.stderr.write(`Fail-closed: ${err.message}\n`);
+      process.exitCode = 2;
+      return;
+    }
+  }
+
   const discoveredFiles = discoverTestFiles(SUPER_E2E_ROOT);
 
-  // Static anti-skip / anti-mock audit on every discovered test file.
-  const banViolations = [];
-  for (const file of discoveredFiles) {
-    const src = readFileSync(file, "utf8");
-    banViolations.push(...auditTestSourceForBans(src, file));
-  }
-  if (banViolations.length > 0) {
-    for (const v of banViolations) {
-      process.stderr.write(`Anti-cheat ban violation: ${v.file}:${v.line} [${v.rule}] ${v.snippet}\n`);
+  // Static anti-skip / anti-mock audit on every discovered test file BEFORE dynamic import().
+  let allCases;
+  try {
+    allCases = await collectRegisteredCases(discoveredFiles);
+  } catch (err) {
+    if (Array.isArray(err.banViolations) && err.banViolations.length > 0) {
+      for (const v of err.banViolations) {
+        process.stderr.write(`Anti-cheat ban violation: ${v.file}:${v.line} [${v.rule}] ${v.snippet}\n`);
+      }
+      process.exitCode = 1;
+      return;
     }
-    process.exitCode = 1;
-    return;
+    throw err;
   }
-
-  const allCases = await collectRegisteredCases(discoveredFiles);
   const coverage = buildCoverageReport(allCases);
 
-  if (opts.list || opts.verifyCoverage) {
+  if (isDiscoveryOnly) {
     const payload = {
       mode: opts.verifyCoverage ? "verify-coverage" : "list",
       files: discoveredFiles,
@@ -554,26 +593,6 @@ async function main() {
       );
       process.exitCode = 1;
     }
-    return;
-  }
-
-  const cfg = resolveConfig({
-    milestone: opts.milestone,
-    tier: opts.tier,
-    filter: opts.filter,
-    target: opts.target,
-    baseUrl: opts.baseUrl,
-    liveUrl: opts.liveUrl,
-    explorerUrl: opts.explorerUrl,
-    seed: opts.seed,
-    browsers: opts.browsers,
-  });
-
-  try {
-    requireLiveOrMiniflareTarget(cfg);
-  } catch (err) {
-    process.stderr.write(`Fail-closed: ${err.message}\n`);
-    process.exitCode = 2;
     return;
   }
 
@@ -617,7 +636,7 @@ async function main() {
 }
 
 const isEntrypoint =
-  process.argv[1] && resolve(process.argv[1]) === resolve(new URL(import.meta.url).pathname);
+  process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
 if (isEntrypoint) {
   await main();
 }

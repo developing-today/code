@@ -69,10 +69,20 @@ export function requireLiveOrMiniflareTarget(config) {
   );
 }
 
+function isBlockedLocalRelFile(relFile) {
+  const lower = relFile.toLowerCase();
+  return (
+    lower.endsWith(".test.mjs") ||
+    lower === "super/shop-server.mjs" ||
+    lower === "super/places-server.mjs"
+  );
+}
+
 async function resolveLocalAsset(pathname, esbuild, bundleCache) {
   if (!pathname.startsWith("/try/")) return null;
   const rel = pathname.slice("/try/".length);
   const relFile = rel === "" ? "index.html" : rel.endsWith("/") ? rel + "index.html" : rel;
+  if (isBlockedLocalRelFile(relFile)) return null;
 
   // 1. Prefer real built/try assets if staged.
   const builtDir = resolve(ID_EXPLORER_ROOT, "built/try");
@@ -693,8 +703,14 @@ export async function runIdCli(args, opts = {}) {
       rejectRun(new TimeoutError(`id ${args.join(" ")} timed out after ${timeoutMs}ms`));
     }, timeoutMs);
 
+    let stdinErr = null;
     child.stdout.on("data", (c) => stdoutChunks.push(c));
     child.stderr.on("data", (c) => stderrChunks.push(c));
+    child.stdin.on("error", (err) => {
+      if (err.code !== "EPIPE" && err.code !== "ERR_STREAM_DESTROYED") {
+        stdinErr = err;
+      }
+    });
     child.on("error", (err) => {
       clearTimeout(timer);
       rejectRun(err);
@@ -702,6 +718,10 @@ export async function runIdCli(args, opts = {}) {
     child.on("close", (code, signal) => {
       clearTimeout(timer);
       if (killed) return;
+      if (stdinErr) {
+        rejectRun(stdinErr);
+        return;
+      }
       const wallUs = (performance.now() - t0) * 1000;
       const stdoutBuf = Buffer.concat(stdoutChunks);
       const stderrBuf = Buffer.concat(stderrChunks);

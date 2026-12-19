@@ -280,21 +280,24 @@ impl OracleTracker {
     }
 }
 
-fn is_valid_issue_ref(raw: &str) -> bool {
+const GITHUB_ISSUE_URL_PREFIX: &str = "https://github.com/developing-today/code/issues/";
+
+fn is_positive_u64_ascii(digits: &str) -> bool {
+    !digits.is_empty()
+        && !digits.starts_with('0')
+        && digits.bytes().all(|b| b.is_ascii_digit())
+        && digits.parse::<u64>().is_ok_and(|n| n >= 1)
+}
+
+/// Validates a GitHub issue reference (`#<positive_u64>` or canonical `developing-today/code` issue URL).
+#[must_use]
+pub fn is_valid_issue_ref(raw: &str) -> bool {
     let trimmed = raw.trim();
     if let Some(rest) = trimmed.strip_prefix('#') {
-        return !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit());
+        return is_positive_u64_ascii(rest);
     }
-    if let Some(rest) = trimmed.strip_prefix("https://github.com/") {
-        let parts: Vec<&str> = rest.split('/').collect();
-        return parts.len() == 4
-            && !parts[0].is_empty()
-            && !parts[1].is_empty()
-            && !parts[0].chars().any(char::is_whitespace)
-            && !parts[1].chars().any(char::is_whitespace)
-            && parts[2] == "issues"
-            && !parts[3].is_empty()
-            && parts[3].bytes().all(|b| b.is_ascii_digit());
+    if let Some(rest) = trimmed.strip_prefix(GITHUB_ISSUE_URL_PREFIX) {
+        return is_positive_u64_ascii(rest);
     }
     false
 }
@@ -312,34 +315,75 @@ impl Drop for OracleTracker {
     }
 }
 
+fn is_executable_file(path: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+/// Pure resolver for the `id` CLI binary path.
+///
+/// If any of `ID_BIN`, `ID_BINARY`, or `CARGO_BIN_EXE_id` is explicitly set,
+/// fails closed when empty/whitespace, nonexistent, non-file, or non-executable
+/// without falling back to default paths.
+pub fn resolve_id_binary_with<F>(
+    mut get_env: F,
+    fallback_paths: &[PathBuf],
+) -> Result<PathBuf, String>
+where
+    F: FnMut(&str) -> Option<std::ffi::OsString>,
+{
+    for key in ["ID_BIN", "ID_BINARY", "CARGO_BIN_EXE_id"] {
+        if let Some(val) = get_env(key) {
+            let text = val.to_string_lossy();
+            if text.trim().is_empty() {
+                return Err(format!("Explicit {key} is empty or whitespace-only: {text:?}"));
+            }
+            let p = PathBuf::from(&val);
+            if !is_executable_file(&p) {
+                return Err(format!(
+                    "Explicit {key}={text:?} does not exist, is not a regular file, or is not executable"
+                ));
+            }
+            return Ok(p);
+        }
+    }
+    for p in fallback_paths {
+        if is_executable_file(p) {
+            return Ok(p.clone());
+        }
+    }
+    Err(
+        "Could not locate compiled `id` binary; build with `cargo build --manifest-path pkgs/id/Cargo.toml --bin id`"
+            .to_owned(),
+    )
+}
+
 /// Resolve the compiled `id` binary path from env or Cargo build output.
 /// Prefers `target/debug/id` before `target/release/id` to avoid stale release binaries.
 #[must_use]
 pub fn id_binary() -> PathBuf {
-    for key in ["ID_BIN", "ID_BINARY", "CARGO_BIN_EXE_id"] {
-        if let Some(val) = std::env::var_os(key) {
-            let p = PathBuf::from(val);
-            if p.is_file() {
-                return p;
-            }
-        }
-    }
-    if let Some(compile_exe) = option_env!("CARGO_BIN_EXE_id") {
-        let p = PathBuf::from(compile_exe);
-        if p.is_file() {
-            return p;
-        }
-    }
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    for rel in ["target/debug/id", "target/release/id"] {
-        let p = manifest_dir.join(rel);
-        if p.is_file() {
-            return p;
-        }
+    let mut fallbacks = Vec::new();
+    if let Some(compile_exe) = option_env!("CARGO_BIN_EXE_id") {
+        fallbacks.push(PathBuf::from(compile_exe));
     }
-    panic!(
-        "Could not locate compiled `id` binary; build with `cargo build --manifest-path pkgs/id/Cargo.toml --bin id`"
-    );
+    fallbacks.push(manifest_dir.join("target/debug/id"));
+    fallbacks.push(manifest_dir.join("target/release/id"));
+    resolve_id_binary_with(|k| std::env::var_os(k), &fallbacks)
+        .unwrap_or_else(|err| panic!("{err}"))
 }
 
 /// Output captured from a synchronous `id` CLI subprocess invocation.
@@ -421,13 +465,21 @@ impl Drop for ChildGuard {
     }
 }
 
+const MAX_STDERR_BYTES: usize = 1024 * 1024;
+
+fn decode_stderr_buf(buf: &Arc<Mutex<Vec<u8>>>) -> String {
+    buf.lock()
+        .map(|g| String::from_utf8_lossy(&g).into_owned())
+        .unwrap_or_default()
+}
+
 /// Managed real `id serve` child process over an isolated `--data-dir`.
 #[derive(Debug)]
 pub struct SuperIdServer {
     _dir: TempDir,
     data_dir: PathBuf,
     child: Child,
-    stderr_buf: Arc<Mutex<String>>,
+    stderr_buf: Arc<Mutex<Vec<u8>>>,
     _stderr_thread: std::thread::JoinHandle<()>,
     /// Discovered 64-hex node ID.
     pub node_id: String,
@@ -482,7 +534,7 @@ impl SuperIdServer {
                 .expect("spawn id serve"),
         );
 
-        let stderr_buf = Arc::new(Mutex::new(String::new()));
+        let stderr_buf = Arc::new(Mutex::new(Vec::new()));
         let buf_clone = Arc::clone(&stderr_buf);
         let mut stderr = guard.child_mut().stderr.take().expect("stderr piped");
         let stderr_thread = std::thread::spawn(move || {
@@ -491,11 +543,12 @@ impl SuperIdServer {
                 match stderr.read(&mut chunk) {
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
-                        let s = String::from_utf8_lossy(&chunk[..n]);
-                        if let Ok(mut buf) = buf_clone.lock()
-                            && buf.len() < 1024 * 1024
-                        {
-                            buf.push_str(&s);
+                        if let Ok(mut buf) = buf_clone.lock() {
+                            let remaining = MAX_STDERR_BYTES.saturating_sub(buf.len());
+                            if remaining > 0 {
+                                let take = n.min(remaining);
+                                buf.extend_from_slice(&chunk[..take]);
+                            }
                         }
                     }
                 }
@@ -519,7 +572,7 @@ impl SuperIdServer {
         while Instant::now() < deadline {
             if let Some(status) = guard.child_mut().try_wait().expect("try_wait") {
                 std::thread::sleep(Duration::from_millis(50));
-                let err = stderr_buf.lock().map(|g| g.clone()).unwrap_or_default();
+                let err = decode_stderr_buf(&stderr_buf);
                 panic!("id serve exited early with {status}\nstderr:\n{err}");
             }
             let remaining = deadline.saturating_duration_since(Instant::now());
@@ -556,7 +609,7 @@ impl SuperIdServer {
             web_port = u16::try_from(p).ok();
         }
 
-        let err = stderr_buf.lock().map(|g| g.clone()).unwrap_or_default();
+        let err = decode_stderr_buf(&stderr_buf);
         let node_id = node_id.unwrap_or_else(|| panic!("id serve did not emit node ID\nstderr:\n{err}"));
         if expect_web && web_port.is_none() {
             panic!("id serve --web did not emit web port\nstderr:\n{err}");
@@ -596,7 +649,7 @@ impl SuperIdServer {
     /// Captured stderr output so far.
     #[must_use]
     pub fn stderr_snapshot(&self) -> String {
-        self.stderr_buf.lock().map(|g| g.clone()).unwrap_or_default()
+        decode_stderr_buf(&self.stderr_buf)
     }
 }
 
