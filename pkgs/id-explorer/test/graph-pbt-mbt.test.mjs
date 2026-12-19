@@ -515,7 +515,7 @@ test("queryTwoHop indexed traversal, cycle protection, and EXPLAIN QUERY PLAN", 
   assert.ok(pastDead.firstNext && !pastDead.firstNext.endsWith(":1"), "M18/budget: mid-wave continuation cursor expected");
   assert.deepEqual(pastDead.items.map((x) => x.target), [goal.id]);
 
-  // >2,048 hop-2 hay edges ahead of 1 needle edge must drain cleanly past sub === maxSub - 1 (kills M18 at :2106).
+  // >2,048 hop-2 hay edges ahead of 1 needle edge must drain cleanly past sub === maxSub - 1 (kills M18 at :2148).
   const hayObjs = new Map();
   const hayBlobs = new Map();
   for (let i = 0; i < 2100; i++) {
@@ -1944,7 +1944,7 @@ test("M2c Iteration 4 regressions: lease-loss/reclaim guards, bounded inline GC,
   sq.prepare(
     "INSERT OR REPLACE INTO graph_retired_chunks(r2_key,chunk_hash,retire_after,state,delete_token,lease_expires) VALUES(?,?,0,'deleting','dead-token',?)",
   ).run(kSkew, digest(pSkew), Date.now() - 1000);
-  await cleanupExpiredUploads(db, bucket, Date.now());
+  await cleanupExpiredUploads(db, bucket, Date.now() - 61_000);
   assert.equal(sq.prepare("SELECT count(*) n FROM graph_retired_chunks WHERE r2_key = ?").get(kSkew).n, 0,
     "expired 'deleting' tombstone for a referenced chunk must be reclaimed");
 
@@ -2007,4 +2007,202 @@ test("M2c Iteration 4 regressions: lease-loss/reclaim guards, bounded inline GC,
   assert.ok(totalShStmts <= 32, `sharded 4x hops=2 exceeded 32 total D1 statements: ${totalShStmts} (${JSON.stringify(shCounters.map((c) => c.count))})`);
   assert.equal(shJson.truncated, true);
   assert.equal(shJson.next, null);
+});
+
+test("M2c Iteration 5 regressions: cross-upload blob_chunks clobber/R2 retention (B1/B3), >INLINE abort check, and drainRetiredChunks HoL starvation (A5)", async (t) => {
+  const sq = new DatabaseSync(":memory:");
+  t.after(() => sq.close());
+  const db = makeD1Adapter(sq);
+  const bucket = makeR2Mock();
+  const actorA = { id: "id:actor:i5a", name: "I5A" };
+  const actorB = { id: "id:actor:i5b", name: "I5B" };
+  const env = { GRAPH: db, GRAPH_BLOBS: bucket };
+
+  const call = (qs, method = "GET", viewer = actorA, body = undefined, headers = {}) => {
+    const h = { origin: "https://id.test", ...headers };
+    return graphResponse(new Request(`https://id.test/try/graph/api${qs}`, { method, headers: h, body }), env, viewer, () => true);
+  };
+
+  // B3: 32 x 1024 B (> INLINE 4096 B manifest) concurrent u1 abort/409 vs u2 complete (pure R2 putHook, zero DB patching).
+  const numChunks = 32;
+  const total32 = numChunks * 1024;
+  const init32 = utf8.encode(JSON.stringify({ totalSize: total32, chunkBytes: 1024, mediaType: "application/octet-stream", label: "i5-b3" }));
+  const full32 = new Uint8Array(total32);
+  const chunks32 = Array.from({ length: numChunks }, (_, i) => {
+    const c = new Uint8Array(1024).fill((i + 1) & 0xff);
+    full32.set(c, i * 1024);
+    return c;
+  });
+  const chunkKeys32 = chunks32.map((c) => "public/v1/" + digest(c));
+
+  const initUp = async (viewer, initBytes) => {
+    const res = await call("?upload=init", "POST", viewer, initBytes, {
+      "content-type": "application/json", "content-length": String(initBytes.length),
+    });
+    assert.equal(res.status, 200);
+    return res.json();
+  };
+  const uploadAll = async (uploadId, viewer, parts) => {
+    for (let i = 0; i < parts.length; i++) {
+      const res = await call(`?upload=part&id=${uploadId}&part=${i}`, "POST", viewer, parts[i], {
+        "content-length": String(parts[i].length),
+      });
+      assert.equal(res.status, 200);
+    }
+  };
+
+  const u1 = await initUp(actorA, init32);
+  const u2 = await initUp(actorB, init32);
+  const u3 = await initUp(actorA, init32);
+  await uploadAll(u1.uploadId, actorA, chunks32);
+  await uploadAll(u2.uploadId, actorB, chunks32);
+  await uploadAll(u3.uploadId, actorA, chunks32);
+
+  let u2InPutResolve;
+  const u2InPut = new Promise((r) => { u2InPutResolve = r; });
+  let releaseU2;
+  const u2Gate = new Promise((r) => { releaseU2 = r; });
+  let putCalls = 0;
+  bucket.setPutHook(async () => {
+    const n = ++putCalls;
+    if (n === 1) {
+      u2InPutResolve();
+      await u2Gate;
+    } else if (n === 2) {
+      assert.equal((await call(`?upload=abort&id=${u1.uploadId}`, "POST", actorA)).status, 200);
+    }
+  });
+  const p2 = call(`?upload=complete&id=${u2.uploadId}`, "POST", actorB);
+  await u2InPut;
+  const u1Res = await call(`?upload=complete&id=${u1.uploadId}`, "POST", actorA);
+  releaseU2();
+  const u2Res = await p2;
+  bucket.setPutHook(null);
+
+  assert.equal(u1Res.status, 409, "B3: aborted u1 must return 409");
+  assert.equal(u2Res.status, 200, "B3: concurrent u2 must commit 200");
+  const u2Json = await u2Res.json();
+  assert.equal(sq.prepare("SELECT count(*) n FROM blob_manifests WHERE id = ?").get(u2Json.id).n, 1);
+  assert.equal(sq.prepare("SELECT count(*) n FROM blob_chunks WHERE manifest_id = ?").get(u2Json.id).n, 32,
+    "B3: u1 409 must not clobber u2's 32 blob_chunks rows");
+  const b3Blob = await call(`?blob=${encodeURIComponent(u2Json.id)}`, "GET", actorA);
+  assert.equal(b3Blob.status, 200, "B3: committed blob must remain readable (not 503)");
+  assert.deepEqual(new Uint8Array(await b3Blob.arrayBuffer()), full32);
+
+  // Abort + GC u3 sharing identical 32 chunks; all 32 R2 objects must remain intact.
+  assert.equal((await call(`?upload=abort&id=${u3.uploadId}`, "POST", actorA)).status, 200);
+  sq.prepare("UPDATE graph_uploads SET expires = 1 WHERE upload_id = ?").run(u3.uploadId);
+  await cleanupExpiredUploads(db, bucket, Date.now(), { graceMs: 0, limit: 64 });
+  for (const k of chunkKeys32) {
+    assert.equal(bucket.store.has(k), true, `B3: committed chunk ${k} must survive u3 abort GC`);
+  }
+
+  // W4_IS_EXT_MANIFEST_CHECK: aborting a >INLINE upload during chunk verification skips bucket.put(manifest).
+  const u4 = await initUp(actorA, init32);
+  await uploadAll(u4.uploadId, actorA, chunks32);
+  let extPutCalled = false;
+  let u4Aborted = false;
+  const origGet = bucket.get.bind(bucket);
+  const extEnv = {
+    GRAPH: db,
+    GRAPH_BLOBS: {
+      put: (...a) => { extPutCalled = true; return bucket.put(...a); },
+      delete: (...a) => bucket.delete(...a),
+      head: (...a) => bucket.head(...a),
+      get: async (k, opts) => {
+        const res = await origGet(k, opts);
+        if (!u4Aborted && k === chunkKeys32[0]) {
+          u4Aborted = true;
+          assert.equal((await call(`?upload=abort&id=${u4.uploadId}`, "POST", actorA)).status, 200);
+        }
+        return res;
+      },
+    },
+  };
+  const u4Res = await graphResponse(new Request(`https://id.test/try/graph/api?upload=complete&id=${u4.uploadId}`, {
+    method: "POST", headers: { origin: "https://id.test" },
+  }), extEnv, actorA, () => true);
+  assert.equal(u4Res.status, 409);
+  assert.equal(extPutCalled, false, ">INLINE upload aborted before put() must not write external manifest to R2");
+
+  // B1: 1 x 1024 B inline manifest concurrent u1 abort/409 vs u2 complete, then u3 abort + GC must preserve R2 chunk.
+  const init1k = utf8.encode(JSON.stringify({ totalSize: 1024, chunkBytes: 1024, mediaType: "application/octet-stream", label: "i5-b1" }));
+  const b1Bytes = new Uint8Array(1024).fill(0xe5);
+  const b1Key = "public/v1/" + digest(b1Bytes);
+  const b1u1 = await initUp(actorA, init1k);
+  const b1u2 = await initUp(actorB, init1k);
+  const b1u3 = await initUp(actorA, init1k);
+  await uploadAll(b1u1.uploadId, actorA, [b1Bytes]);
+  await uploadAll(b1u2.uploadId, actorB, [b1Bytes]);
+  await uploadAll(b1u3.uploadId, actorA, [b1Bytes]);
+  let b1PauseResolve;
+  const b1Paused = new Promise((r) => { b1PauseResolve = r; });
+  let b1Release;
+  const b1Gate = new Promise((r) => { b1Release = r; });
+  let b1Gets = 0;
+  const b1Env = {
+    GRAPH: db,
+    GRAPH_BLOBS: {
+      put: (...a) => bucket.put(...a),
+      delete: (...a) => bucket.delete(...a),
+      head: (...a) => bucket.head(...a),
+      get: async (k, opts) => {
+        const res = await origGet(k, opts);
+        if (k === b1Key) {
+          const n = ++b1Gets;
+          if (n === 1) {
+            b1PauseResolve();
+            await b1Gate;
+          } else if (n === 2) {
+            assert.equal((await call(`?upload=abort&id=${b1u1.uploadId}`, "POST", actorA)).status, 200);
+          }
+        }
+        return res;
+      },
+    },
+  };
+  const b1p2 = graphResponse(new Request(`https://id.test/try/graph/api?upload=complete&id=${b1u2.uploadId}`, {
+    method: "POST", headers: { origin: "https://id.test" },
+  }), b1Env, actorB, () => true);
+  await b1Paused;
+  const b1u1Res = await graphResponse(new Request(`https://id.test/try/graph/api?upload=complete&id=${b1u1.uploadId}`, {
+    method: "POST", headers: { origin: "https://id.test" },
+  }), b1Env, actorA, () => true);
+  b1Release();
+  const b1u2Res = await b1p2;
+  assert.equal(b1u1Res.status, 409, "B1: aborted u1 must return 409");
+  assert.equal(b1u2Res.status, 200, "B1: concurrent u2 must commit 200");
+  const b1u2Json = await b1u2Res.json();
+  assert.equal(sq.prepare("SELECT count(*) n FROM blob_manifests WHERE id = ?").get(b1u2Json.id).n, 1);
+  assert.equal(sq.prepare("SELECT count(*) n FROM blob_chunks WHERE manifest_id = ?").get(b1u2Json.id).n, 1);
+  assert.equal((await call(`?blob=${encodeURIComponent(b1u2Json.id)}`, "GET", actorA)).status, 200);
+  assert.equal((await call(`?upload=abort&id=${b1u3.uploadId}`, "POST", actorA)).status, 200);
+  sq.prepare("UPDATE graph_uploads SET expires = 1 WHERE upload_id = ?").run(b1u3.uploadId);
+  await cleanupExpiredUploads(db, bucket, Date.now(), { graceMs: 0, limit: 64 });
+  assert.equal(bucket.store.has(b1Key), true, "B1: committed R2 chunk must survive u3 abort GC");
+
+  // A5: 8 oldest pending retired chunks with active graph_chunk_leases must not starve free chunk #9.
+  const now = Date.now();
+  for (let i = 0; i < 8; i++) {
+    const b = new Uint8Array([0xaa, i]);
+    const h = digest(b);
+    const k = "public/v1/" + h;
+    await bucket.put(k, b);
+    sq.prepare("INSERT INTO graph_retired_chunks(r2_key,chunk_hash,retire_after,state,delete_token,lease_expires) VALUES(?,?,?,'pending',NULL,0)")
+      .run(k, h, i + 1);
+    sq.prepare("INSERT INTO graph_chunk_leases(r2_key,lease_id,chunk_hash,expires) VALUES(?,?,?,?)")
+      .run(k, "lease-" + i, h, now + 60_000);
+  }
+  const freeBytes = new Uint8Array([0xaa, 9]);
+  const freeHash = digest(freeBytes);
+  const freeKey = "public/v1/" + freeHash;
+  await bucket.put(freeKey, freeBytes);
+  sq.prepare("INSERT INTO graph_retired_chunks(r2_key,chunk_hash,retire_after,state,delete_token,lease_expires) VALUES(?,?,?,'pending',NULL,0)")
+    .run(freeKey, freeHash, 9);
+  const a5Gc = await cleanupExpiredUploads(db, bucket, now);
+  assert.equal(a5Gc.deletedChunks, 1, "A5: single default-limit drainRetiredChunks must delete free chunk #9 past 8 leased chunks");
+  assert.equal(bucket.store.has(freeKey), false, "A5: free chunk #9 must be deleted from R2");
+  for (let i = 0; i < 8; i++) {
+    assert.equal(bucket.store.has("public/v1/" + digest(new Uint8Array([0xaa, i]))), true, `A5: leased chunk ${i} must stay in R2`);
+  }
 });

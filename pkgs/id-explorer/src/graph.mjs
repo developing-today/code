@@ -353,7 +353,7 @@ async function* streamFixedChunks(source, chunkBytes, signal) {
   if (used > 0) yield buf.subarray(0, used);
 }
 
-async function insertChunkRows(db, manifestId, chunks, uploadId = null) {
+function buildChunkRowStmts(db, manifestId, chunks, uploadId = null) {
   const stmts = [];
   const rowsPerStmt = 15; // 15 * 6 = 90 (+1 optional uploadId) <= D1 C17 100 bound params limit
   for (let i = 0; i < chunks.length; i += rowsPerStmt) {
@@ -377,7 +377,11 @@ async function insertChunkRows(db, manifestId, chunks, uploadId = null) {
       ).bind(...args));
     }
   }
-  await runBatched(db, stmts, 50);
+  return stmts;
+}
+
+async function insertChunkRows(db, manifestId, chunks, uploadId = null) {
+  await runBatched(db, buildChunkRowStmts(db, manifestId, chunks, uploadId), 50);
 }
 
 export async function putLargeGraphBlob(db, bucket, source, options = {}) {
@@ -962,10 +966,12 @@ async function drainRetiredChunks(db, bucket, now = Date.now(), options = {}) {
   const clockNow = Math.max(now, Date.now());
   const candidates = (await db.prepare(
     `SELECT r2_key, chunk_hash FROM graph_retired_chunks
-     WHERE retire_after <= ? AND (state = 'pending' OR lease_expires <= ?)
+     WHERE retire_after <= ?
+       AND (state = 'pending' OR lease_expires <= ?)
+       AND NOT EXISTS (SELECT 1 FROM graph_chunk_leases l WHERE l.r2_key = graph_retired_chunks.r2_key AND l.expires > ?)
      ORDER BY retire_after ASC
      LIMIT ?`,
-  ).bind(now, clockNow, limit).all()).results ?? [];
+  ).bind(now, clockNow, clockNow, limit).all()).results ?? [];
   let deletedChunks = 0;
   for (const { r2_key, chunk_hash } of candidates) {
     const deleteToken = crypto.randomUUID();
@@ -2557,12 +2563,15 @@ async function handleUploadRoute(request, env, viewer, url) {
     sources: ["id:blob/v1/" + contentId],
   };
   const manifestId = descriptor(manifestObj);
-  // Insert blob_chunks conditionally BEFORE committing blob_manifests / deleting graph_upload_parts so partial failures stay retryable and GC-safe.
-  if (parts.length) {
-    await insertChunkRows(db, manifestId, parts.map(p => ({
+  const chunkRowStmts = parts.length
+    ? buildChunkRowStmts(db, manifestId, parts.map(p => ({
       idx: p.part_idx, offset: p.offset, size: p.size, chunkHash: p.chunk_hash, r2Key: p.r2_key,
-    })), uploadId);
-  }
+    })), uploadId)
+    : [];
+  // Keep blob_chunks inside the single atomic commitBatch whenever it fits under MAX_D1_BATCH_STMTS (<= 1,125 parts)
+  // so abort/complete races never leave orphans or clobber a concurrent upload sharing the same manifestId.
+  const inlineChunks = chunkRowStmts.length > 0 && chunkRowStmts.length <= MAX_D1_BATCH_STMTS - 5;
+  if (!inlineChunks && chunkRowStmts.length) await runBatched(db, chunkRowStmts, 50);
   const isExtManifest = manifestBytes.length > INLINE;
   if (isExtManifest) {
     const active = await db.prepare("SELECT status FROM graph_uploads WHERE upload_id = ?").bind(uploadId).first();
@@ -2570,6 +2579,7 @@ async function handleUploadRoute(request, env, viewer, url) {
     await env.GRAPH_BLOBS.put(key(manifestHash), manifestBytes, { onlyIf: { etagDoesNotMatch: "*" } });
   }
   const commitBatch = [
+    ...(inlineChunks ? chunkRowStmts : []),
     db.prepare(
       `INSERT OR IGNORE INTO objects(id,body,hash,src,dst,symmetric,subject,actor,created)
        SELECT ?,?,?,?,?,?,?,?,?
@@ -2592,13 +2602,6 @@ async function handleUploadRoute(request, env, viewer, url) {
   const statusIdx = commitBatch.length - 1;
   const batchRes = await runBatched(db, commitBatch);
   if ((batchRes[statusIdx]?.meta?.changes ?? 0) === 0) {
-    if (parts.length) {
-      try {
-        await db.prepare(
-          "DELETE FROM blob_chunks WHERE manifest_id = ? AND NOT EXISTS (SELECT 1 FROM blob_manifests WHERE id = ?)",
-        ).bind(manifestId, manifestId).run();
-      } catch { /* Best-effort orphan blob_chunks cleanup; unreferenced rows are ignored by getGraphBlobRange. */ }
-    }
     throw new Problem("Upload session is no longer active", 409);
   }
   return json({ id: manifestId, contentId, byteLength: row.total_size, chunkBytes: row.chunk_bytes, chunkCount: parts.length });
