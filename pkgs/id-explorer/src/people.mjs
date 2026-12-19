@@ -1,3 +1,4 @@
+import { BoundedBodyError, readBoundedJson } from "./bounded-body.mjs";
 import {contactResponse} from "./social.mjs";
 import { readFeed } from "./graph.mjs";
 import { visiblePageActivity } from "./pages.mjs";
@@ -54,10 +55,13 @@ export async function peopleResponse(request,storage,accounts,admit,graph=null,n
   if (request.headers.get("origin")!==new URL(request.url).origin ||
       request.headers.get("content-type")?.split(";")[0]!=="application/json")
     return problem("Use Launchpad to edit names.",403);
-  const size=Number(request.headers.get("content-length"));
-  if (!(size>0 && size<=8192)) return problem("Request is too large.",413);
   let data;
-  try { data=await request.json(); } catch { return problem("Invalid request."); }
+  try {
+    data = await readBoundedJson(request, 8192);
+  } catch (err) {
+    if (err instanceof BoundedBodyError && err.status === 413) return problem("Request is too large.", 413);
+    return problem("Invalid request.");
+  }
   if (!data || typeof data!=="object" || Array.isArray(data)) return problem("Invalid request.");
   const {op,ids,owner,subject,hue}=data;
   if (op==="lookup") {

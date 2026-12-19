@@ -385,3 +385,178 @@ test("graph.mjs: punctuation-only query returns empty result without scanning ob
   assert.deepEqual(out, { query: "???***~~~", items: [], next: null });
   assert.equal(scannedObjects, false);
 });
+
+test("Wave 20: bounded-body, chat-stream per-IP cap, pair-relay/live-room shard checks, reach Lookout slots, and identity caps", async () => {
+  const { BoundedBodyError, readBoundedJson } = await import("../src/bounded-body.mjs");
+  const { chatInternal, serveChat } = await import("../src/chat-stream.mjs");
+  const { pairRelayInternal, servePairRelay } = await import("../src/pair-relay.mjs");
+  const { path: livePath, serveLive } = await import("../src/live-room.mjs");
+  const { path: reachPath, serveReach } = await import("../src/reach.mjs");
+  const { PublisherAccounts } = await import("../src/identity.mjs");
+
+  // Streaming overflow rejected & cancelled
+  let cancelled = false;
+  let pulled = 0;
+  const streamReq = new Request("https://example.org/test", {
+    method: "POST",
+    body: new ReadableStream({
+      pull(ctrl) {
+        pulled++;
+        ctrl.enqueue(new Uint8Array(60));
+        if (pulled >= 5) ctrl.close();
+      },
+      cancel() {
+        cancelled = true;
+      },
+    }),
+    duplex: "half",
+  });
+  await assert.rejects(() => readBoundedJson(streamReq, 100), (e) => e instanceof BoundedBodyError && e.status === 413);
+  assert.equal(cancelled, true);
+
+  // Malformed Content-Length rejected
+  await assert.rejects(
+    () =>
+      readBoundedJson(
+        new Request("https://example.org/test", {
+          method: "POST",
+          headers: { "content-length": "12abc" },
+          body: "{}",
+        }),
+        100,
+      ),
+    (e) => e instanceof BoundedBodyError && e.status === 413,
+  );
+
+  // chat-stream.mjs enforces maxReadersPerBucket (8) -> 429
+  const bucket = "a".repeat(24);
+  const store = { idFromName: (name) => ({ toString: () => "id:" + name }) };
+  const chatState = {
+    id: store.idFromName("public-chat:v1:general"),
+    getWebSockets: () => Array.from({ length: 8 }, () => ({ deserializeAttachment: () => ({ b: bucket }) })),
+  };
+  const chatRes = serveChat(
+    chatState,
+    store,
+    new Request("https://chat.internal" + chatInternal + "?room=general", {
+      headers: { Upgrade: "websocket", "x-chat-bucket": bucket },
+    }),
+  );
+  assert.equal(chatRes.status, 429);
+
+  // pair-relay.mjs rejects wrong internal origin and wrong shard ID
+  const room = "b".repeat(32);
+  assert.equal(
+    servePairRelay(
+      {},
+      new Request("https://evil.example" + pairRelayInternal + "?room=" + room, { headers: { Upgrade: "websocket" } }),
+    ).status,
+    400,
+  );
+  assert.equal(
+    servePairRelay(
+      {},
+      new Request("https://pair.internal" + pairRelayInternal + "?room=" + room, { headers: { Upgrade: "websocket" } }),
+      { id: store.idFromName("pair-relay:v1:" + "c".repeat(32)) },
+      store,
+    ).status,
+    404,
+  );
+
+  // live-room.mjs rejects wrong internal origin and wrong shard ID when state/store provided
+  assert.equal(
+    serveLive(
+      {},
+      new Request("https://evil.example" + livePath + "?room=" + room, { headers: { Upgrade: "websocket" } }),
+      undefined,
+      { id: store.idFromName("live:driftline:v1:" + room) },
+      store,
+    ).status,
+    404,
+  );
+  assert.equal(
+    serveLive(
+      {},
+      new Request("https://live.internal" + livePath + "?room=" + room, { headers: { Upgrade: "websocket" } }),
+      undefined,
+      { id: store.idFromName("live:driftline:v1:" + "c".repeat(32)) },
+      store,
+    ).status,
+    404,
+  );
+
+  // identity.mjs capSessions limits active web_sessions to 16 and auth_buckets caps at 8 per bucket
+  const storage = makeStorage();
+  const accounts = new PublisherAccounts(storage, "", "");
+  const now = Date.now();
+  for (let i = 0; i < 20; i++) {
+    accounts.capSessions(alice, 16);
+    accounts.sql("INSERT INTO web_sessions VALUES(?,?,?)", `h${i}`, alice, now + 1000 + i);
+  }
+  assert.equal(accounts.sql("SELECT count(*) AS n FROM web_sessions WHERE publisher=?", alice)[0].n, 16);
+  for (let i = 0; i < 8; i++) {
+    const res = await accounts.handle(
+      new Request("https://example.org/try/store/auth", {
+        method: "POST",
+        headers: { origin: "https://example.org", "content-type": "application/json" },
+        body: JSON.stringify({ op: "login" }),
+      }),
+      () => true,
+      "ip-bucket-1",
+    );
+    assert.equal(res.status, 200);
+  }
+  const throttled = await accounts.handle(
+    new Request("https://example.org/try/store/auth", {
+      method: "POST",
+      headers: { origin: "https://example.org", "content-type": "application/json" },
+      body: JSON.stringify({ op: "login" }),
+    }),
+    () => true,
+    "ip-bucket-1",
+  );
+  assert.equal(throttled.status, 429);
+
+  // reach.mjs reserves 8 dedicated Lookout slots outside the 256 public cap
+  const prevPair = globalThis.WebSocketPair;
+  const prevResponse = globalThis.Response;
+  globalThis.WebSocketPair = class {
+    constructor() {
+      this[0] = new FakeSocket();
+      this[1] = new FakeSocket();
+    }
+  };
+  globalThis.Response = class extends prevResponse {
+    constructor(body, init) {
+      if (init?.status === 101) {
+        super(null, { status: 200 });
+        Object.defineProperty(this, "status", { value: 101 });
+        this.webSocket = init.webSocket;
+      } else {
+        super(body, init);
+      }
+    }
+  };
+  try {
+    const members = new Map();
+    for (let i = 0; i < 256; i++) members.set({}, { isLookout: false });
+    const host = { water: { z: 0, members, add: (ws, isLookout) => members.set(ws, { isLookout }) }, env: {} };
+    assert.equal(
+      serveReach(host, {}, new Request("https://reach.internal" + reachPath + "?z=0", { headers: { Upgrade: "websocket" } })).status,
+      503,
+    );
+    assert.equal(
+      serveReach(
+        host,
+        {},
+        new Request("https://reach.internal" + reachPath + "?z=0", {
+          headers: { Upgrade: "websocket", "X-Reach-Lookout": "1" },
+        }),
+      ).status,
+      101,
+    );
+  } finally {
+    globalThis.WebSocketPair = prevPair;
+    globalThis.Response = prevResponse;
+  }
+});

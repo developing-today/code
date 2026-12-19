@@ -65,8 +65,23 @@ function normalized(parse,value) {
   catch { throw new Problem("Invalid discussion link or category",400); }
 }
 
+// Bijective encoding of [a-z0-9_-] room names into a single pure-alphanumeric FTS5 token.
+function encodeRoomToken(value) {
+  return "r" + value.replaceAll("z", "zz").replaceAll("_", "z0").replaceAll("-", "z1");
+}
+const ROOM_TOK_EXPR = (alias) => `'r' || replace(replace(replace(${alias}.room, 'z', 'zz'), '_', 'z0'), '-', 'z1')`;
+const ROOM_TOKS_FOR_OID = (oidExpr) => `COALESCE((SELECT group_concat(rt, ' ') FROM (
+        SELECT DISTINCT ${ROOM_TOK_EXPR("e_rt")} AS rt FROM events e_rt WHERE e_rt.id = ${oidExpr}
+      )), '')`;
+const BLOB_TEXT_FOR_OBJ = (objAlias) => `(SELECT CAST(b.data AS TEXT) FROM blobs b
+        WHERE b.hash = ${objAlias}.hash AND b.data IS NOT NULL
+          AND json_extract(${objAlias}.body, '$.format') IN ('text', 'json') LIMIT 1)`;
+const PREVIEW_FOR_OBJ = (objAlias) => `(SELECT c.preview FROM events e_pv JOIN post_context c ON c.seq = e_pv.seq
+        WHERE e_pv.id = ${objAlias}.id AND c.preview IS NOT NULL LIMIT 1)`;
+
 // DDL is idempotent. Memoize successful initialization only within this isolate.
 const ready = new WeakSet();
+const ftsRoomIndexed = new WeakMap();
 async function init(db) {
   if (ready.has(db)) return;
   await db.batch([
@@ -156,34 +171,97 @@ async function init(db) {
   ].map(sql=>db.prepare(sql)));
   try {
     await db.batch([
-      "CREATE VIRTUAL TABLE IF NOT EXISTS objects_fts USING fts5(oid UNINDEXED, body, preview)",
-      `CREATE TRIGGER IF NOT EXISTS objects_fts_ai AFTER INSERT ON objects BEGIN
-        INSERT INTO objects_fts(oid, body, preview) VALUES (
-          new.id,
-          new.body,
-          COALESCE((SELECT CAST(b.data AS TEXT) FROM blobs b
-            WHERE b.hash = new.hash AND b.data IS NOT NULL
-              AND json_extract(new.body, '$.format') IN ('text', 'json') LIMIT 1), '')
-        );
-      END`,
-      `CREATE TRIGGER IF NOT EXISTS blobs_fts_ai AFTER INSERT ON blobs WHEN new.data IS NOT NULL BEGIN
-        INSERT INTO objects_fts(oid, body, preview)
-          SELECT o.id, o.body, CAST(new.data AS TEXT) FROM objects o
-          WHERE o.hash = new.hash AND json_extract(o.body, '$.format') IN ('text', 'json');
-      END`,
-      `CREATE TRIGGER IF NOT EXISTS post_context_fts_ai AFTER INSERT ON post_context WHEN new.preview IS NOT NULL BEGIN
-        INSERT INTO objects_fts(oid, body, preview)
-          SELECT e.id, COALESCE(o.body, ''), new.preview FROM events e LEFT JOIN objects o ON o.id = e.id WHERE e.seq = new.seq;
-      END`,
-      `INSERT INTO objects_fts(oid, body, preview)
-        SELECT o.id, o.body, COALESCE(
-          (SELECT c.preview FROM events e JOIN post_context c ON c.seq = e.seq WHERE e.id = o.id AND c.preview IS NOT NULL LIMIT 1),
-          CASE WHEN b.data IS NOT NULL AND json_extract(o.body, '$.format') IN ('text', 'json') THEN CAST(b.data AS TEXT) ELSE '' END
-        )
-        FROM objects o LEFT JOIN blobs b ON b.hash = o.hash
-        WHERE NOT EXISTS (SELECT 1 FROM objects_fts LIMIT 1)
-          AND (SELECT count(*) FROM (SELECT 1 FROM objects LIMIT 5001)) <= 5000`,
+      "CREATE VIRTUAL TABLE IF NOT EXISTS objects_fts USING fts5(oid UNINDEXED, room_tok, body, preview)",
     ].map(sql=>db.prepare(sql)));
+    const ftsInfoSt = db.prepare("PRAGMA table_info(objects_fts)");
+    const ftsCols = (await (typeof ftsInfoSt.bind === "function" ? ftsInfoSt.bind() : ftsInfoSt).all()).results ?? [];
+    let hasRoomTok = ftsCols.some(c => c.name === "room_tok");
+    if (!hasRoomTok && ftsCols.length > 0) {
+      const cntSt = db.prepare("SELECT count(*) AS n FROM (SELECT 1 FROM objects LIMIT 5001)");
+      const cntRow = (await (typeof cntSt.bind === "function" ? cntSt.bind() : cntSt).all()).results?.[0];
+      if ((cntRow?.n ?? 0) <= 5000) {
+        await db.batch([
+          "DROP TRIGGER IF EXISTS objects_fts_ai",
+          "DROP TRIGGER IF EXISTS blobs_fts_ai",
+          "DROP TRIGGER IF EXISTS post_context_fts_ai",
+          "DROP TRIGGER IF EXISTS events_fts_room_sync",
+          "DROP TABLE IF EXISTS objects_fts",
+          "CREATE VIRTUAL TABLE objects_fts USING fts5(oid UNINDEXED, room_tok, body, preview)",
+        ].map(sql=>db.prepare(sql)));
+        hasRoomTok = true;
+      }
+    }
+    ftsRoomIndexed.set(db, hasRoomTok);
+    if (hasRoomTok) {
+      await db.batch([
+        `CREATE TRIGGER IF NOT EXISTS objects_fts_ai AFTER INSERT ON objects BEGIN
+          DELETE FROM objects_fts WHERE rowid = new.seq;
+          INSERT INTO objects_fts(rowid, oid, room_tok, body, preview) VALUES (
+            new.seq,
+            new.id,
+            ${ROOM_TOKS_FOR_OID("new.id")},
+            new.body,
+            COALESCE(${BLOB_TEXT_FOR_OBJ("new")}, '')
+          );
+        END`,
+        `CREATE TRIGGER IF NOT EXISTS blobs_fts_ai AFTER INSERT ON blobs WHEN new.data IS NOT NULL BEGIN
+          DELETE FROM objects_fts WHERE rowid IN (
+            SELECT o.seq FROM objects o WHERE o.hash = new.hash AND json_extract(o.body, '$.format') IN ('text', 'json')
+          );
+          INSERT INTO objects_fts(rowid, oid, room_tok, body, preview)
+            SELECT o.seq, o.id,
+              ${ROOM_TOKS_FOR_OID("o.id")},
+              o.body,
+              CASE
+                WHEN ${PREVIEW_FOR_OBJ("o")} IS NOT NULL AND ${PREVIEW_FOR_OBJ("o")} != CAST(new.data AS TEXT)
+                  THEN ${PREVIEW_FOR_OBJ("o")} || char(10) || CAST(new.data AS TEXT)
+                ELSE CAST(new.data AS TEXT)
+              END
+            FROM objects o
+            WHERE o.hash = new.hash AND json_extract(o.body, '$.format') IN ('text', 'json');
+        END`,
+        `CREATE TRIGGER IF NOT EXISTS post_context_fts_ai AFTER INSERT ON post_context WHEN new.preview IS NOT NULL BEGIN
+          DELETE FROM objects_fts WHERE rowid IN (
+            SELECT o.seq FROM events e JOIN objects o ON o.id = e.id WHERE e.seq = new.seq
+          );
+          INSERT INTO objects_fts(rowid, oid, room_tok, body, preview)
+            SELECT o.seq, o.id,
+              ${ROOM_TOKS_FOR_OID("o.id")},
+              o.body,
+              CASE
+                WHEN ${BLOB_TEXT_FOR_OBJ("o")} IS NOT NULL AND ${BLOB_TEXT_FOR_OBJ("o")} != new.preview
+                  THEN new.preview || char(10) || ${BLOB_TEXT_FOR_OBJ("o")}
+                ELSE new.preview
+              END
+            FROM events e JOIN objects o ON o.id = e.id WHERE e.seq = new.seq;
+        END`,
+        `CREATE TRIGGER IF NOT EXISTS events_fts_room_sync AFTER INSERT ON events
+        WHEN NOT EXISTS (SELECT 1 FROM events e2 WHERE e2.room = new.room AND e2.id = new.id AND e2.seq != new.seq) BEGIN
+          DELETE FROM objects_fts WHERE rowid = (SELECT o.seq FROM objects o WHERE o.id = new.id);
+          INSERT INTO objects_fts(rowid, oid, room_tok, body, preview)
+            SELECT o.seq, o.id,
+              ${ROOM_TOKS_FOR_OID("o.id")},
+              o.body,
+              CASE
+                WHEN ${PREVIEW_FOR_OBJ("o")} IS NOT NULL AND ${BLOB_TEXT_FOR_OBJ("o")} IS NOT NULL AND ${PREVIEW_FOR_OBJ("o")} != ${BLOB_TEXT_FOR_OBJ("o")}
+                  THEN ${PREVIEW_FOR_OBJ("o")} || char(10) || ${BLOB_TEXT_FOR_OBJ("o")}
+                ELSE COALESCE(${PREVIEW_FOR_OBJ("o")}, ${BLOB_TEXT_FOR_OBJ("o")}, '')
+              END
+            FROM objects o WHERE o.id = new.id;
+        END`,
+        `INSERT INTO objects_fts(rowid, oid, room_tok, body, preview)
+          SELECT o.seq, o.id,
+            ${ROOM_TOKS_FOR_OID("o.id")},
+            o.body,
+            COALESCE(
+              ${PREVIEW_FOR_OBJ("o")},
+              CASE WHEN b.data IS NOT NULL AND json_extract(o.body, '$.format') IN ('text', 'json') THEN CAST(b.data AS TEXT) ELSE '' END
+            )
+          FROM objects o LEFT JOIN blobs b ON b.hash = o.hash
+          WHERE NOT EXISTS (SELECT 1 FROM objects_fts LIMIT 1)
+            AND (SELECT count(*) FROM (SELECT 1 FROM objects LIMIT 5001)) <= 5000`,
+      ].map(sql=>db.prepare(sql)));
+    }
   } catch { /* Environments without FTS5 fall back to LIKE scans in searchGraph(). */ }
   try {
     const st = db.prepare("PRAGMA table_info(graph_upload_parts)");
@@ -2339,6 +2417,8 @@ function searchResult(row) {
   };
 }
 
+const DENSE_FTS_THRESHOLD = 64;
+
 function parseSearchCursor(cursor) {
   if (cursor == null) return null;
   check(typeof cursor === "string", "Invalid search cursor");
@@ -2349,6 +2429,14 @@ function parseSearchCursor(cursor) {
     check(Number.isSafeInteger(seq) && seq > 0, "Invalid search cursor");
     return { kind: "like", seq };
   }
+  if (cursor.startsWith("recent:") || cursor.startsWith("recentp:")) {
+    const exact = cursor.startsWith("recent:");
+    const seqStr = cursor.slice(exact ? 7 : 8);
+    check(/^[1-9]\d*$/.test(seqStr), "Invalid search cursor");
+    const seq = Number(seqStr);
+    check(Number.isSafeInteger(seq) && seq > 0, "Invalid search cursor");
+    return { kind: "recent", exact, seq };
+  }
   const m = /^(-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?):([1-9]\d*)$/.exec(cursor);
   check(m && m[1] !== "-0" && !/^-0(?:\.0+)?(?:[eE][+-]?\d+)?$/.test(m[1]), "Invalid search cursor");
   const rank = Number(m[1]);
@@ -2357,60 +2445,198 @@ function parseSearchCursor(cursor) {
   return { kind: "fts", rank, seq };
 }
 
-export async function searchGraph(db, rawQuery, { room: filterRoom = null, limit = 20, forceLike = false, cursor = null } = {}) {
+export async function searchGraph(db, rawQuery, { room: filterRoom = null, limit = 20, forceLike = false, cursor = null, sort = "auto" } = {}) {
   check(typeof rawQuery === "string", "Enter a search query.");
   const q = rawQuery.trim().normalize("NFC");
   check(q.length >= 1 && q.length <= 128 && !/[\0\ud800-\udfff]/u.test(q), "Search query must be 1–128 characters.");
   if (filterRoom != null) room(filterRoom);
+  const sortMode = sort == null ? "auto" : String(sort);
+  check(sortMode === "auto" || sortMode === "recent" || sortMode === "relevance", "Invalid search sort");
   const boundedLimit = Math.min(Math.max(1, Number(limit) || 20), 50);
   const parsedCursor = parseSearchCursor(cursor);
+  check(!(sortMode === "relevance" && parsedCursor?.kind === "recent"), "Invalid search cursor");
+  check(!(sortMode === "recent" && parsedCursor?.kind === "fts"), "Invalid search cursor");
   await init(db);
   const tokens = [...q.matchAll(/[\p{L}\p{N}_-]+/gu)].map((m) => m[0]).slice(0, 8);
   if (!forceLike && !tokens.length && parsedCursor?.kind !== "like") {
     return { query: q, items: [], next: null };
   }
   if (!forceLike && tokens.length && parsedCursor?.kind !== "like") {
-    const ftsQuery = tokens.map((t) => (t.length >= 2 ? `"${t}"*` : `"${t}"`)).join(" ");
-    const filters = [];
-    if (filterRoom) filters.push("EXISTS (SELECT 1 FROM events e_f WHERE e_f.room = ? AND e_f.id = d.oid)");
-    if (parsedCursor?.kind === "fts") filters.push("(d.rank > ? OR (d.rank = ? AND o.seq < ?))");
-    const whereClause = filters.length ? `WHERE ${filters.join(" AND ")} ` : "";
-    // Materialize bm25(objects_fts) before GROUP BY (SQLite/D1 rejects min(bm25(...))) and filter room before LIMIT.
-    const sql = `WITH fts_hits AS MATERIALIZED (
-        SELECT oid, bm25(objects_fts) AS rank
-        FROM objects_fts
-        WHERE objects_fts MATCH ?
-      ),
-      deduped AS (
-        SELECT oid, min(rank) AS rank
-        FROM fts_hits
-        GROUP BY oid
-      )
-      SELECT o.seq, o.id, o.body, b.data, b.size,
-        COALESCE(e.actor, o.actor) AS actor, COALESCE(e.created, o.created) AS created,
-        e.room, e.reply, c.preview, hit.rank
-      FROM (
-        SELECT d.oid AS oid, d.rank AS rank, o.seq AS oseq
-        FROM deduped d
-        JOIN objects o ON o.id = d.oid
-        ${whereClause}ORDER BY d.rank ASC, o.seq DESC
-        LIMIT ?
-      ) hit
-      JOIN objects o ON o.id = hit.oid
-      LEFT JOIN blobs b ON o.hash = b.hash
-      LEFT JOIN events e ON e.seq = (SELECT seq FROM events WHERE id = o.id${filterRoom ? " AND room = ?" : ""} ORDER BY seq LIMIT 1)
-      LEFT JOIN post_context c ON c.seq = e.seq
-      ORDER BY hit.rank ASC, o.seq DESC`;
-    const args = [ftsQuery];
-    if (filterRoom) args.push(filterRoom);
-    if (parsedCursor?.kind === "fts") args.push(parsedCursor.rank, parsedCursor.rank, parsedCursor.seq);
-    args.push(boundedLimit + 1);
-    if (filterRoom) args.push(filterRoom);
+    const hasRoomTok = ftsRoomIndexed.get(db) === true;
     try {
+      if (hasRoomTok) {
+        const roomFilter = filterRoom ? `room_tok:${encodeRoomToken(filterRoom)} ` : "";
+        const exactFts = roomFilter + tokens.map((t) => `{body preview}:"${t}"`).join(" ");
+        const prefixFts = roomFilter + tokens.map((t) => (t.length >= 2 ? `{body preview}:"${t}"*` : `{body preview}:"${t}"`)).join(" ");
+        const hasPrefixDiff = prefixFts !== exactFts;
+
+        const runRecentQuery = async (matchExpr, beforeSeq, cursorTag) => {
+          const sql = `SELECT o.seq, o.id, o.body, b.data, b.size,
+              COALESCE(e.actor, o.actor) AS actor, COALESCE(e.created, o.created) AS created,
+              e.room, e.reply, c.preview
+            FROM (
+              SELECT rowid AS seq
+              FROM objects_fts
+              WHERE objects_fts MATCH ?${beforeSeq != null ? " AND rowid < ?" : ""}
+              ORDER BY rowid DESC
+              LIMIT ?
+            ) hit
+            JOIN objects o ON o.seq = hit.seq
+            LEFT JOIN blobs b ON o.hash = b.hash
+            LEFT JOIN events e ON e.seq = (SELECT seq FROM events WHERE id = o.id${filterRoom ? " AND room = ?" : ""} ORDER BY seq LIMIT 1)
+            LEFT JOIN post_context c ON c.seq = e.seq
+            ORDER BY o.seq DESC`;
+          const args = [matchExpr];
+          if (beforeSeq != null) args.push(beforeSeq);
+          args.push(boundedLimit + 1);
+          if (filterRoom) args.push(filterRoom);
+          const { results } = await db.prepare(sql).bind(...args).all();
+          const pageRows = results.slice(0, boundedLimit);
+          const lastRow = pageRows.at(-1);
+          const next = results.length > boundedLimit && lastRow ? `${cursorTag}:${lastRow.seq}` : null;
+          return { query: q, items: pageRows.map(searchResult), next, count: results.length };
+        };
+
+        // Single-RPC probe+hydrate: if >DENSE_FTS_THRESHOLD rows match, hydrates top boundedLimit+1 rows in the same query.
+        const tryDenseRecent = async (matchExpr, cursorTag) => {
+          const probeLimit = DENSE_FTS_THRESHOLD + 1;
+          const sql = `WITH probe AS MATERIALIZED (
+              SELECT rowid AS seq
+              FROM objects_fts
+              WHERE objects_fts MATCH ?
+              ORDER BY rowid DESC
+              LIMIT ?
+            ),
+            probe_meta AS (
+              SELECT count(*) AS total_hits FROM probe
+            )
+            SELECT o.seq, o.id, o.body, b.data, b.size,
+              COALESCE(e.actor, o.actor) AS actor, COALESCE(e.created, o.created) AS created,
+              e.room, e.reply, c.preview
+            FROM (SELECT seq FROM probe ORDER BY seq DESC LIMIT ?) hit
+            CROSS JOIN probe_meta p
+            JOIN objects o ON o.seq = hit.seq
+            LEFT JOIN blobs b ON o.hash = b.hash
+            LEFT JOIN events e ON e.seq = (SELECT seq FROM events WHERE id = o.id${filterRoom ? " AND room = ?" : ""} ORDER BY seq LIMIT 1)
+            LEFT JOIN post_context c ON c.seq = e.seq
+            WHERE p.total_hits > ?
+            ORDER BY o.seq DESC`;
+          const args = [matchExpr, probeLimit, boundedLimit + 1];
+          if (filterRoom) args.push(filterRoom);
+          args.push(DENSE_FTS_THRESHOLD);
+          const { results } = await db.prepare(sql).bind(...args).all();
+          if (!results.length) return null;
+          const pageRows = results.slice(0, boundedLimit);
+          const lastRow = pageRows.at(-1);
+          const next = results.length > boundedLimit && lastRow ? `${cursorTag}:${lastRow.seq}` : null;
+          return { query: q, items: pageRows.map(searchResult), next };
+        };
+
+        // 1. Explicit recency-first mode or resuming a recency cursor (single-RPC O(limit) FTS5 reverse scan).
+        if (sortMode === "recent" || parsedCursor?.kind === "recent") {
+          if (parsedCursor?.kind === "recent") {
+            const matchExpr = parsedCursor.exact ? exactFts : prefixFts;
+            const res = await runRecentQuery(matchExpr, parsedCursor.seq, parsedCursor.exact ? "recent" : "recentp");
+            return { query: res.query, items: res.items, next: res.next };
+          }
+          const exactRes = await runRecentQuery(exactFts, null, "recent");
+          if (exactRes.count > boundedLimit || !hasPrefixDiff) {
+            return { query: exactRes.query, items: exactRes.items, next: exactRes.next };
+          }
+          const prefixRes = await runRecentQuery(prefixFts, null, "recentp");
+          return { query: prefixRes.query, items: prefixRes.items, next: prefixRes.next };
+        }
+
+        // 2. Adaptive mode (default): single-RPC bounded probe detects dense tokens (>64 hits) and avoids full-corpus BM25 scans.
+        if (sortMode === "auto" && parsedCursor == null) {
+          const denseExact = await tryDenseRecent(exactFts, "recent");
+          if (denseExact) return denseExact;
+          if (hasPrefixDiff) {
+            const densePrefix = await tryDenseRecent(prefixFts, "recentp");
+            if (densePrefix) return densePrefix;
+          }
+        }
+
+        // 3. Sparse auto / explicit relevance / BM25 cursor: single-row-per-object deduplicated BM25 (no GROUP BY or EXISTS).
+        const cursorFilter = parsedCursor?.kind === "fts" ? "WHERE (rank > ? OR (rank = ? AND seq < ?)) " : "";
+        const sql = `WITH fts_hits AS (
+            SELECT rowid AS seq, bm25(objects_fts) AS rank
+            FROM objects_fts
+            WHERE objects_fts MATCH ?
+          )
+          SELECT o.seq, o.id, o.body, b.data, b.size,
+            COALESCE(e.actor, o.actor) AS actor, COALESCE(e.created, o.created) AS created,
+            e.room, e.reply, c.preview, hit.rank
+          FROM (
+            SELECT seq, rank
+            FROM fts_hits
+            ${cursorFilter}ORDER BY rank ASC, seq DESC
+            LIMIT ?
+          ) hit
+          JOIN objects o ON o.seq = hit.seq
+          LEFT JOIN blobs b ON o.hash = b.hash
+          LEFT JOIN events e ON e.seq = (SELECT seq FROM events WHERE id = o.id${filterRoom ? " AND room = ?" : ""} ORDER BY seq LIMIT 1)
+          LEFT JOIN post_context c ON c.seq = e.seq
+          ORDER BY hit.rank ASC, o.seq DESC`;
+        const args = [prefixFts];
+        if (parsedCursor?.kind === "fts") args.push(parsedCursor.rank, parsedCursor.rank, parsedCursor.seq);
+        args.push(boundedLimit + 1);
+        if (filterRoom) args.push(filterRoom);
+        const { results } = await db.prepare(sql).bind(...args).all();
+        const pageRows = results.slice(0, boundedLimit);
+        const lastRow = pageRows.at(-1);
+        const next = results.length > boundedLimit && lastRow ? `${lastRow.rank}:${lastRow.seq}` : null;
+        return { query: q, items: pageRows.map(searchResult), next };
+      }
+
+      // Legacy 3-column objects_fts fallback (pre-existing large DBs without room_tok).
+      const ftsQuery = tokens.map((t) => (t.length >= 2 ? `"${t}"*` : `"${t}"`)).join(" ");
+      const filters = [];
+      if (filterRoom) filters.push("EXISTS (SELECT 1 FROM events e_f WHERE e_f.room = ? AND e_f.id = d.oid)");
+      const wantRecentLegacy = sortMode === "recent" || parsedCursor?.kind === "recent";
+      if (parsedCursor?.kind === "fts") filters.push("(d.rank > ? OR (d.rank = ? AND o.seq < ?))");
+      if (parsedCursor?.kind === "recent") filters.push("o.seq < ?");
+      const whereClause = filters.length ? `WHERE ${filters.join(" AND ")} ` : "";
+      // Materialize bm25(objects_fts) before GROUP BY (SQLite/D1 rejects min(bm25(...))) and filter room before LIMIT.
+      const orderExpr = wantRecentLegacy ? "o.seq DESC" : "d.rank ASC, o.seq DESC";
+      const outerOrder = wantRecentLegacy ? "o.seq DESC" : "hit.rank ASC, o.seq DESC";
+      const sql = `WITH fts_hits AS MATERIALIZED (
+          SELECT oid, bm25(objects_fts) AS rank
+          FROM objects_fts
+          WHERE objects_fts MATCH ?
+        ),
+        deduped AS (
+          SELECT oid, min(rank) AS rank
+          FROM fts_hits
+          GROUP BY oid
+        )
+        SELECT o.seq, o.id, o.body, b.data, b.size,
+          COALESCE(e.actor, o.actor) AS actor, COALESCE(e.created, o.created) AS created,
+          e.room, e.reply, c.preview, hit.rank
+        FROM (
+          SELECT d.oid AS oid, d.rank AS rank, o.seq AS oseq
+          FROM deduped d
+          JOIN objects o ON o.id = d.oid
+          ${whereClause}ORDER BY ${orderExpr}
+          LIMIT ?
+        ) hit
+        JOIN objects o ON o.id = hit.oid
+        LEFT JOIN blobs b ON o.hash = b.hash
+        LEFT JOIN events e ON e.seq = (SELECT seq FROM events WHERE id = o.id${filterRoom ? " AND room = ?" : ""} ORDER BY seq LIMIT 1)
+        LEFT JOIN post_context c ON c.seq = e.seq
+        ORDER BY ${outerOrder}`;
+      const args = [ftsQuery];
+      if (filterRoom) args.push(filterRoom);
+      if (parsedCursor?.kind === "fts") args.push(parsedCursor.rank, parsedCursor.rank, parsedCursor.seq);
+      if (parsedCursor?.kind === "recent") args.push(parsedCursor.seq);
+      args.push(boundedLimit + 1);
+      if (filterRoom) args.push(filterRoom);
       const { results } = await db.prepare(sql).bind(...args).all();
       const pageRows = results.slice(0, boundedLimit);
       const lastRow = pageRows.at(-1);
-      const next = results.length > boundedLimit && lastRow ? `${lastRow.rank}:${lastRow.seq}` : null;
+      const next = results.length > boundedLimit && lastRow
+        ? (wantRecentLegacy ? `recentp:${lastRow.seq}` : `${lastRow.rank}:${lastRow.seq}`)
+        : null;
       return { query: q, items: pageRows.map(searchResult), next };
     } catch (err) {
       const msg = String(err?.message ?? err ?? "");
@@ -2778,11 +3004,11 @@ async function read(db,bucket,p,viewer,request=null,queryBudget=null) {
   const modes=keys.filter(k=>p.has(k));
   if (hasSearch) {
     check(modes.length===0 || (modes.length===1 && modes[0]==="room"),"Choose one graph query");
-    for (const key of ["q","room","limit","cursor"]) check(p.getAll(key).length<=1,"Duplicate page parameter");
-    for (const key of p.keys()) check(["q","room","limit","cursor"].includes(key),"Unexpected search parameter");
+    for (const key of ["q","room","limit","cursor","sort"]) check(p.getAll(key).length<=1,"Duplicate page parameter");
+    for (const key of p.keys()) check(["q","room","limit","cursor","sort"].includes(key),"Unexpected search parameter");
     const filterRoom=p.has("room")?room(p.get("room")):null;
     const limit=number(p.get("limit")??"20",50);
-    return json(await searchGraph(db,p.get("q")??"",{room:filterRoom,limit,cursor:p.get("cursor")}));
+    return json(await searchGraph(db,p.get("q")??"",{room:filterRoom,limit,cursor:p.get("cursor"),sort:p.get("sort")??"auto"}));
   }
   check(modes.length<=1,"Choose one graph query");
   const mode=modes[0]??"room";
@@ -3054,15 +3280,16 @@ export async function graphResponse(request,env,actor=null,admit=null,committed=
       const p = url.searchParams;
       const modes = ["pull","actionsFor","pack","blob","image","id","node","hash","room","subject","member"].filter(k => p.has(k));
       check(modes.length === 0 || (modes.length === 1 && modes[0] === "room"), "Choose one graph query");
-      for (const k of ["q","room","limit","cursor"]) check(p.getAll(k).length <= 1, "Duplicate page parameter");
-      for (const k of p.keys()) check(["q","room","limit","cursor"].includes(k), "Unexpected search parameter");
+      for (const k of ["q","room","limit","cursor","sort"]) check(p.getAll(k).length <= 1, "Duplicate page parameter");
+      for (const k of p.keys()) check(["q","room","limit","cursor","sort"].includes(k), "Unexpected search parameter");
       check(!p.has("cursor"), "Cursor pagination requires a single room shard");
       const q = p.get("q") ?? "";
       const limit = number(p.get("limit") ?? "20", 50);
+      const sort = p.get("sort") ?? "auto";
       const byId = new Map();
       await putPool(candidates, MAX_R2_CONCURRENCY, async (db) => {
         await init(db);
-        const res = await searchGraph(db, q, { limit });
+        const res = await searchGraph(db, q, { limit, sort });
         for (const row of res.items) {
           if (!byId.has(row.id)) byId.set(row.id, row);
         }

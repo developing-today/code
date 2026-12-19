@@ -250,6 +250,29 @@ export class PublicationService {
     return this.adapter.read(contentId, capability, { now });
   }
 
+  /** Stream published content when the adapter supports readStream(),
+   *  falling back to buffered read() for adapters that only implement
+   *  the base ObjectPlaneAdapter contract. */
+  async readPublishedStream(
+    contentId: string,
+    opts: { now?: string } = {},
+  ): Promise<{ body: ReadableStream<Uint8Array> | Uint8Array; head: ReadResult["head"] }> {
+    const now = opts.now ?? new Date().toISOString();
+    const capability = await this.mintPublicCapability({ contentId, now });
+    const streamable = this.adapter as ObjectPlaneAdapter & {
+      readStream?: (
+        id: string,
+        cap: typeof capability,
+        o?: { now?: string },
+      ) => Promise<{ body: ReadableStream<Uint8Array>; head: ReadResult["head"] }>;
+    };
+    if (typeof streamable.readStream === "function") {
+      return streamable.readStream(contentId, capability, { now });
+    }
+    const result = await this.adapter.read(contentId, capability, { now });
+    return { body: result.bytes, head: result.head };
+  }
+
   /** The current CDN epoch. Starts at 0. */
   currentEpoch(): number {
     const row = this.sql.exec("SELECT epoch FROM publication_cdn_epoch WHERE id = 1").toArray()[0];
