@@ -194,6 +194,56 @@ class DrivePatchToolsTests(unittest.TestCase):
             )
             self.assertEqual(r_clean.returncode, 0)
 
+    def test_dedupe_extracts_indented_primary_sources_bullets(self) -> None:
+        sample = (
+            "# Closure Expressions\n\n"
+            "- **Primary Sources**:\n"
+            "  - Rust Ref -- Closures: <https://doc.rust-lang.org/reference/expressions/closure-expr.html>\n"
+            "  - Rust Ref -- Types: <http://DOC.RUST-LANG.ORG/reference/types/closure.html#sec>\n"
+            "- **Other**:\n"
+            "  - Ignore: https://example.com/unrelated\n"
+        )
+        extracted = dpt.extract_urls_from_text(sample)
+        self.assertIn(
+            "https://doc.rust-lang.org/reference/expressions/closure-expr.html",
+            extracted,
+        )
+        self.assertIn(
+            "https://doc.rust-lang.org/reference/types/closure.html",
+            extracted,
+        )
+        self.assertNotIn("https://example.com/unrelated", extracted)
+
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            existing = (
+                repo / "doc" / "20261219124658_research_supplement-rust-closure-expressions"
+            )
+            existing.mkdir(parents=True)
+            (existing / "README.md").write_text(sample, encoding="utf-8")
+
+            cand = repo / "research-supplement-closures-dup-v1"
+            cand.mkdir()
+            (cand / "0001.patch").write_text(
+                GOOD_DOC_PATCH.replace(
+                    "https://example.com/spec/alpha",
+                    "https://doc.rust-lang.org/reference/expressions/closure-expr.html",
+                ),
+                encoding="utf-8",
+            )
+            script = str(Path(__file__).resolve().parent / "drive_patch_tools.py")
+            res = subprocess.run(
+                [sys.executable, script, "dedupe", "--repo-root", str(repo), str(cand), "--json"],
+                text=True,
+                capture_output=True,
+            )
+            self.assertNotEqual(res.returncode, 0)
+            colls = json.loads(res.stdout)["collisions"][0]["collisions"]
+            self.assertTrue(
+                any("closure-expr.html" in c for c in colls),
+                f"Expected closure-expr.html collision, got {colls}",
+            )
+
     def test_verify_batch_zero_test_guard_and_disjointness(self) -> None:
         self.assertEqual(
             dpt.parse_cargo_test_output(
