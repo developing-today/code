@@ -603,14 +603,14 @@ defineSuperCase(
     const inBackroom = (x, y) => x >= bounds.left && x <= bounds.right && y >= bounds.top && y <= bounds.bottom;
 
     let arcadeDoor = null;
-    for (const m of floorSrc.matchAll(/shutter\(\s*'arcade'\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*\)/g)) {
+    for (const m of floorSrc.matchAll(/shutter\(\s*'breakroom'\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*\)/g)) {
       const x = Number(m[1]);
       const y = Number(m[2]);
       if (Math.abs(x - bounds.left) < 1 && y >= bounds.top && y <= bounds.bottom) {
         arcadeDoor = { x, y };
       }
     }
-    ctx.assert.ok(arcadeDoor, "Failed to parse Backroom arcadeDoor shutter from /try/super/floor.mjs");
+    ctx.assert.ok(arcadeDoor, "Failed to parse Backroom breakroom shutter from /try/super/floor.mjs");
 
     const backroomProps = [];
     for (const m of floorSrc.matchAll(/place\(\s*'([^']+)'\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,/g)) {
@@ -818,9 +818,8 @@ defineSuperCase(
   },
   async (ctx) => {
     const j = await ensureJourney();
-    await walkAxis(j.page, "y", 1670);
-    await walkAxis(j.page, "x", 710);
-    await walkAxis(j.page, "y", 1540);
+    await walkAxis(j.page, "x", 446);
+    await walkAxis(j.page, "y", 1715);
     await openNearbyPanel(j.page, "Fridge", "Fridge");
 
     const toggle = j.page.locator("#panel [data-toggle]");

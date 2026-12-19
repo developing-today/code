@@ -213,14 +213,18 @@ function applyChessMove(state, from, to) {
 }
 
 const ROUTE_TO_BACKROOM = [
-  { x: -700, y: 2950 },
+  { x: -550, y: 3200 },
+  { x: 920, y: 3200 },
+  { x: 920, y: 2200 },
   { x: -700, y: 2200 },
   { x: -700, y: 1310 },
   { x: 0, y: 1310 },
   { x: 400, y: 1310 },
 ];
 const ROUTE_TO_WAREHOUSE_ORIGIN = [
-  { x: -700, y: 2950 },
+  { x: -550, y: 3200 },
+  { x: 920, y: 3200 },
+  { x: 920, y: 2200 },
   { x: -700, y: 2200 },
   { x: -700, y: 1310 },
   { x: 0, y: 1310 },
@@ -597,8 +601,8 @@ defineSuperCase(
     const inside = await connectWorld(target, null, { name: "Gamer" });
     try {
       await Promise.all([
-        walkWaypoints(op, [{ x: -700, y: 2950 }, { x: -700, y: 2200 }, { x: -304, y: 1920 }]),
-        walkWaypoints(inside, [{ x: -700, y: 2950 }, { x: -700, y: 2200 }, { x: -764, y: 1500 }]),
+        walkWaypoints(op, [{ x: -550, y: 3200 }, { x: 920, y: 3200 }, { x: 920, y: 2200 }, { x: -700, y: 2200 }, { x: -304, y: 1920 }]),
+        walkWaypoints(inside, [{ x: -550, y: 3200 }, { x: 920, y: 3200 }, { x: 920, y: 2200 }, { x: -700, y: 2200 }, { x: -764, y: 1500 }]),
       ]);
       const lineupBefore = op.welcome.state.arcadeLineup?.rev ?? 0;
       const rev = op.welcome.state.arcade?.rev ?? 0;
@@ -645,8 +649,8 @@ defineSuperCase(
     const visitor = await connectWorld(target, null, { name: "Vis2" });
     try {
       await Promise.all([
-        walkWaypoints(op, [{ x: -700, y: 2950 }, { x: -700, y: 2200 }, { x: -304, y: 1920 }]),
-        walkWaypoints(visitor, [{ x: -700, y: 2950 }, { x: -700, y: 2200 }, { x: -764, y: 1960 }]),
+        walkWaypoints(op, [{ x: -550, y: 3200 }, { x: 920, y: 3200 }, { x: 920, y: 2200 }, { x: -700, y: 2200 }, { x: -304, y: 1920 }]),
+        walkWaypoints(visitor, [{ x: -550, y: 3200 }, { x: 920, y: 3200 }, { x: 920, y: 2200 }, { x: -700, y: 2200 }, { x: -764, y: 1960 }]),
       ]);
       let rev = op.welcome.state.arcade?.rev ?? 0;
       op.ws.sendJson({ type: "edit", key: "arcade", rev, value: true });
@@ -1009,19 +1013,19 @@ defineSuperCase(
       await delay(3950);
       wsC.ws.sendJson({ type: "trip", phase: "finish" });
       const fin = await wsC.ws.nextJson((m) => m.type === "ack");
-      ctx.assert.equal(fin.x, 4 * 1088 - 112);
+      ctx.assert.equal(fin.x, 4 * 2176 - 112);
       ctx.assert.equal(fin.y, 0);
       wsC.pos = { x: fin.x, y: fin.y };
 
-      await walkWaypoints(wsC, [{ x: 4 * 1088, y: 0 }], { scaleClass: "large" });
+      await walkWaypoints(wsC, [{ x: 4 * 2176, y: 0 }], { scaleClass: "large" });
       wsC.ws.sendJson({ type: "freight", actor: wsC.welcome.player.id, request: 2, point: { x: 4, y: 0 } });
       const fReg = await wsC.ws.nextJson((m) => m.type === "freight" && m.request === 2);
       ctx.assert.equal(fReg.greeting, "REGISTERED");
 
-      await walkWaypoints(wsC, [{ x: 4 * 1088 - 112, y: 0 }], { scaleClass: "large" });
+      await walkWaypoints(wsC, [{ x: 4 * 2176 - 112, y: 0 }], { scaleClass: "large" });
       wsC.ws.sendJson({ type: "trip", phase: "start", source: { x: 4, y: 0 }, target: { x: 8, y: 0 }, returning: true });
       const badRet = await wsC.ws.nextJson("recover");
-      ctx.assert.equal(badRet.x, 4 * 1088 - 112);
+      ctx.assert.equal(badRet.x, 4 * 2176 - 112);
 
       wsC.ws.sendJson({ type: "achievements-list" });
       const achs = await wsC.ws.nextJson("achievements");

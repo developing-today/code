@@ -152,8 +152,9 @@ async function getSignedActors() {
       // Walk all 5 signed-in actors concurrently along legal collision-free paths.
       await Promise.all([
         walkWaypoints(lockedC, [
-          [-650, 2600],
-          [-650, 2100],
+          [-550, 3200],
+          [920, 3200],
+          [920, 2100],
           [1800, 2100],
           [1800, 1400],
           [2430, 1400],
@@ -161,26 +162,33 @@ async function getSignedActors() {
           [2600, 400],
         ]),
         walkWaypoints(northC, [
-          [-650, 2600],
+          [-550, 3200],
+          [920, 3200],
+          [920, 2240],
+          [-650, 2240],
           [-650, 1310],
           [0, 1310],
           [0, 245],
         ]),
         walkWaypoints(shopC, [
-          [-650, 2600],
-          [880, 2600],
-          [880, 3950],
-          [-1200, 3950],
-          [-1200, 4500],
+          [-550, 3200],
+          [920, 3200],
+          [920, 4180],
+          [-1180, 4180],
+          [-1180, 4500],
         ]),
         walkWaypoints(shutterC, [
-          [-650, 2600],
+          [-550, 3200],
+          [920, 3200],
+          [920, 2240],
+          [-650, 2240],
           [-650, 1950],
           [-304, 1950],
         ]),
         walkWaypoints(pitchC, [
-          [-650, 2600],
-          [-650, 2100],
+          [-550, 3200],
+          [920, 3200],
+          [920, 2100],
           [1450, 2100],
           [1450, 1830],
         ]),
@@ -445,7 +453,7 @@ defineSuperCase(
   async (ctx) => {
     const client = await connectGuest({ name: "m3-wall" });
     try {
-      await walkWaypoints(client, [[0, 2670]]);
+      await walkWaypoints(client, [[0, 2950], [0, 2670]]);
       await sleep(250);
       const res = await tryInvalidPose(client, [{ x: 0, y: 2610, ms: 250, n: client.n + 1 }]);
       ctx.assert.equal(res.type, "recover");
@@ -469,7 +477,7 @@ defineSuperCase(
   async (ctx) => {
     const client = await connectGuest({ name: "m3-wall2" });
     try {
-      await walkWaypoints(client, [[0, 3760]]);
+      await walkWaypoints(client, [[100, 2950], [100, 3760], [0, 3760]]);
       await sleep(250);
       const southRes = await tryInvalidPose(client, [{ x: 0, y: 3820, ms: 250, n: client.n + 1 }]);
       ctx.assert.equal(southRes.type, "recover");

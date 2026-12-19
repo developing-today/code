@@ -245,12 +245,18 @@ defineSuperCase(
     try {
       await Promise.all([
         (async () => {
-          await stepTo(op, -650, 2600);
+          await stepTo(op, -550, 3200);
+          await stepTo(op, 920, 3200);
+          await stepTo(op, 920, 2240);
+          await stepTo(op, -650, 2240);
           await stepTo(op, -650, 1950);
           await stepTo(op, -304, 1950);
         })(),
         (async () => {
-          await stepTo(traveler, -650, 2600);
+          await stepTo(traveler, -550, 3200);
+          await stepTo(traveler, 920, 3200);
+          await stepTo(traveler, 920, 2240);
+          await stepTo(traveler, -650, 2240);
           await stepTo(traveler, -650, 1900);
         })(),
       ]);
@@ -298,6 +304,7 @@ defineSuperCase(
     const target = await getTarget();
     const auth = await signInLaunchpad(target);
     let client = await connectClient({ cookie: auth.cookie, name: "m5-wall-off" });
+    await stepTo(client, 0, 2950);
     await stepTo(client, 0, 2670);
     const anchor = { ...client.pos };
     const anchorN = client.n;
@@ -446,7 +453,10 @@ defineSuperCase(
     const target = await getTarget();
     const auth = await signInLaunchpad(target);
     const ws = await connectClient({ cookie: auth.cookie, name: "m5-tube-pre" });
-    await stepTo(ws, -650, 2600);
+    await stepTo(ws, -550, 3200);
+    await stepTo(ws, 920, 3200);
+    await stepTo(ws, 920, 2240);
+    await stepTo(ws, -650, 2240);
     await stepTo(ws, -650, 1310);
     await stepTo(ws, 0, 1310);
     await stepTo(ws, 0, 240);
@@ -874,7 +884,35 @@ defineSuperCase(
     try {
       await page.goto(target.origin + "/try/super/", { waitUntil: "domcontentloaded" });
       await page.locator("#status").filter({ hasText: /● Online · \d+/ }).waitFor({ timeout: 15000 });
+      const edgeMetrics = await page.evaluate(() => ({
+        mode: document.querySelector("#controls")?.getAttribute("data-mode") || "",
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+        landmarksCount: document.querySelectorAll("header, footer, [role='status'], [role='log']").length,
+        stickLabel: document.querySelector("#stick")?.getAttribute("aria-label") || "",
+        runHidden: (() => {
+          const r = document.querySelector("#run")?.getBoundingClientRect();
+          return !r || (r.width === 0 && r.height === 0);
+        })(),
+        controlsVisible: ["#stick", "#act", "#jump", "#hud"].every((s) => {
+          const el = document.querySelector(s);
+          if (!el) return false;
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.height > 0;
+        }),
+      }));
+      ctx.assert.equal(edgeMetrics.mode, "edge");
+      ctx.assert.equal(edgeMetrics.runHidden, true);
+      ctx.assert.match(edgeMetrics.stickLabel, /outer rim to run/i);
+      ctx.assert.equal(edgeMetrics.scrollWidth <= edgeMetrics.innerWidth, true);
+      ctx.assert.equal(edgeMetrics.controlsVisible, true);
+      // Switch Run mode to 'hold' and confirm #run is visible with zero overflow.
+      await page.locator("#settings").click();
+      await page.locator("#pref-runMode").selectOption("hold");
+      await page.locator("#panel").getByRole("button", { name: "Done", exact: true }).click();
+      await page.locator("#panel").waitFor({ state: "hidden" });
       const metrics = await page.evaluate(() => ({
+        mode: document.querySelector("#controls")?.getAttribute("data-mode") || "",
         scrollWidth: document.documentElement.scrollWidth,
         innerWidth: window.innerWidth,
         landmarksCount: document.querySelectorAll("header, footer, [role='status'], [role='log']").length,
@@ -885,6 +923,7 @@ defineSuperCase(
           return r.width > 0 && r.height > 0;
         }),
       }));
+      ctx.assert.equal(metrics.mode, "hold");
       ctx.assert.equal(metrics.scrollWidth <= metrics.innerWidth, true);
       ctx.assert.equal(metrics.controlsVisible, true);
       ctx.assertOracle("ORA-A11Y-MOBILE", metrics);

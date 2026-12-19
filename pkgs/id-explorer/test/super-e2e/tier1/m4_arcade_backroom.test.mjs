@@ -287,7 +287,7 @@ async function fetchServedFloorLayout(target) {
   };
 
   let arcadeDoor = null;
-  for (const m of src.matchAll(/shutter\(\s*['"]arcade['"]\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*\)/g)) {
+  for (const m of src.matchAll(/shutter\(\s*['"]breakroom['"]\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*\)/g)) {
     const w = num(m[3]);
     const h = num(m[4]);
     if (w < h) {
@@ -295,7 +295,7 @@ async function fetchServedFloorLayout(target) {
       break;
     }
   }
-  if (!arcadeDoor) throw new Error("Missing vertical East Arcade shutter in served floor.mjs");
+  if (!arcadeDoor) throw new Error("Missing vertical breakroom shutter in served floor.mjs");
 
   const placed = [];
   for (const m of src.matchAll(/place\(\s*['"]([a-z]+)['"]\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/g)) {
@@ -382,16 +382,26 @@ onSuiteCleanup(async () => {
 
 // Pre-walk shared paths cleanly using valid Waypoints
 const WAYPOINTS_ARCADE_BTN = [
-  { x: -694, y: 2640 },
-  { x: -304, y: 1880 },
+  { x: -550, y: 3200 },
+  { x: 920, y: 3200 },
+  { x: 920, y: 2240 },
+  { x: -304, y: 2240 },
+  { x: -304, y: 1920 },
 ];
 const WAYPOINTS_ARCADE_CAB = [
-  { x: -694, y: 2640 },
-  { x: -694, y: 1840 },
-  { x: -1110, y: 1490 },
+  { x: -550, y: 3200 },
+  { x: 920, y: 3200 },
+  { x: 920, y: 2240 },
+  { x: -694, y: 2240 },
+  { x: -694, y: 1700 },
+  { x: -1110, y: 1700 },
+  { x: -1110, y: 1655 },
 ];
 const WAYPOINTS_ARCADE_TO_POOL = [
-  { x: -694, y: 2640 },
+  { x: -550, y: 3200 },
+  { x: 920, y: 3200 },
+  { x: 920, y: 2240 },
+  { x: -694, y: 2240 },
   { x: -694, y: 1840 },
   { x: -694, y: 1310 },
   { x: 440, y: 1310 },
@@ -575,6 +585,8 @@ defineSuperCase(
     const backSouth = byY.get(orderedYs[1]).sort((a, b) => a.x - b.x);
     const backNorth = byY.get(orderedYs[0]).sort((a, b) => b.x - a.x);
     const visitOrder = [
+      { x: -1360, y: frontSouth[0].y + 40, transit: true },
+      { x: -1360, y: frontNorth[0].y + 40, transit: true },
       ...frontNorth.map((c) => ({ x: c.x, y: c.y + 40 })),
       { x: -180, y: frontNorth[0].y + 40, transit: true },
       { x: -180, y: frontSouth[0].y + 40, transit: true },
@@ -1306,9 +1318,8 @@ defineSuperCase(
       const sinkHint = await waitHint(page, "X · Sink", 5000);
       ctx.assert.equal(sinkHint, "X · Sink");
 
-      // Walk to Fridge & observe hint
-      await moveBrowserToward(page, 680, 1710, 5000);
-      await moveBrowserToward(page, 700, layout.fridge.y, 6000);
+      // Walk to South-wall Fridge & observe hint (#28237)
+      await moveBrowserToward(page, layout.fridge.x, 1710, 6000);
       const fridgeHint = await waitHint(page, "X · Fridge", 5000);
       ctx.assert.equal(fridgeHint, "X · Fridge");
 
@@ -1323,8 +1334,7 @@ defineSuperCase(
       await moveBrowserToward(page, 100, 1700, 9000);
       const swHint = await waitHint(page, "", 4000);
 
-      // Strict ORA-FLOORPLAN-TOPO check using real served coordinates from GET /try/super/floor.mjs
-      // (zero magic offsets; honestly fails on #28237 where fridge.x=792 > sink.x=552).
+      // Strict ORA-FLOORPLAN-TOPO check using real served coordinates from GET /try/super/floor.mjs.
       ctx.assertOracle("ORA-FLOORPLAN-TOPO", {
         backroom: {
           arcadeDoor: layout.arcadeDoor,

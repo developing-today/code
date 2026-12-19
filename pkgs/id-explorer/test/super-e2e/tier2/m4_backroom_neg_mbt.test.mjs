@@ -175,16 +175,19 @@ async function getActors() {
       ]);
       await Promise.all([
         walkWaypoints(brC, [
-          [-650, 2600],
+          [-550, 3200],
+          [920, 3200],
+          [920, 2240],
+          [-650, 2240],
           [-650, 1310],
           [440, 1310],
         ]),
         walkWaypoints(shopC, [
-          [-650, 2600],
-          [880, 2600],
-          [880, 3950],
-          [-1200, 3950],
-          [-1200, 4500],
+          [-550, 3200],
+          [920, 3200],
+          [920, 4180],
+          [-1180, 4180],
+          [-1180, 4500],
         ]),
       ]);
       await Promise.all([closeClient(brC), closeClient(shopC)]);
@@ -207,7 +210,10 @@ function toOracleBalls(rawBalls) {
 async function openFixturePanel(auth, coords, expectedTitle) {
   const target = await getTarget();
   const wsClient = await connectClient({ cookie: auth.cookie, name: "m4-br-pos" });
-  await stepTo(wsClient, coords[0], coords[1]);
+  const waypoints = Array.isArray(coords[0]) ? coords : [coords];
+  for (const [wx, wy] of waypoints) {
+    await stepTo(wsClient, wx, wy);
+  }
   await closeClient(wsClient);
 
   const shared = await getSharedBrowser();
@@ -1091,7 +1097,7 @@ defineSuperCase(
     const auth = await getActors();
     const client = await connectClient({ cookie: auth.cookie, name: "m4-fridge-bad" });
     try {
-      await stepTo(client, 680, 1540);
+      await stepTo(client, 446, 1710);
       const rev = client.state.fridge?.rev ?? 0;
       const withItems = await editFixture(client, "fridge", rev, { open: true, items: ["soda"] });
       ctx.assert.equal(withItems.error, "Invalid fixture");
@@ -1121,7 +1127,7 @@ defineSuperCase(
   },
   async (ctx) => {
     const auth = await getActors();
-    const { context, page } = await openFixturePanel(auth, [680, 1540], "Fridge");
+    const { context, page } = await openFixturePanel(auth, [446, 1710], "Fridge");
     try {
       const state0 = await page.locator(".br-cold").getAttribute("aria-expanded");
       await page.locator("[data-toggle]").click();
@@ -1162,7 +1168,7 @@ defineSuperCase(
   },
   async (ctx) => {
     const auth = await getActors();
-    const { context, page } = await openFixturePanel(auth, [730, 940], "Computer");
+    const { context, page } = await openFixturePanel(auth, [[446, 1000], [730, 1000], [730, 940]], "Computer");
     try {
       const checks = [
         ["outlet", /empty/i],
@@ -1197,7 +1203,7 @@ defineSuperCase(
   },
   async (ctx) => {
     const auth = await getActors();
-    const { context, page } = await openFixturePanel(auth, [730, 940], "Computer");
+    const { context, page } = await openFixturePanel(auth, [[446, 1000], [730, 1000], [730, 940]], "Computer");
     try {
       await page.locator(".br-mouse").click();
       const keyButtons = page.locator(".br-keys button");

@@ -864,15 +864,24 @@ defineSuperCase(
     tier: 2,
     milestone: "m3",
     oracle: ["ORA-AVATAR-CHAT"],
-    title: "Chat containing <script>alert(1)</script> must satisfy ORA-AVATAR-CHAT XSS sanitization",
+    title: "Chat containing <script>alert(1)</script> is dropped when pure and stripped when mixed",
   },
   async (ctx) => {
     const target = await getTarget();
     const client = await joinOfficial(target, { name: "XssScript" });
     try {
+      const sentinel = "sentinel-saf03-clean";
       client.ws.sendJson({ type: "chat", text: "<script>alert(1)</script>" });
-      const msg = await client.ws.nextJson("chat");
-      ctx.assertOracle("ORA-AVATAR-CHAT", { sanitizedText: msg.text }, "Server broadcast unstripped <script> XSS");
+      client.ws.sendJson({ type: "chat", text: sentinel });
+      const first = await client.ws.nextJson("chat");
+      ctx.assert.equal(first.text, sentinel, "Pure <script> XSS payload must be dropped before sentinel");
+
+      await sleep(1000);
+      client.ws.sendJson({ type: "chat", text: "hi <script>alert(1)</script> bye" });
+      const mixed = await client.ws.nextJson("chat");
+      ctx.assert.match(mixed.text, /\bhi\b.*\bbye\b/);
+      ctx.assert.doesNotMatch(mixed.text, /<script|alert\(|onerror/i);
+      ctx.assertOracle("ORA-AVATAR-CHAT", { sanitizedText: mixed.text }, "Server broadcast unstripped <script> XSS");
     } finally {
       client.ws.close(1000, "done");
       await client.ws.waitForClose();
@@ -887,15 +896,24 @@ defineSuperCase(
     tier: 2,
     milestone: "m3",
     oracle: ["ORA-AVATAR-CHAT"],
-    title: "Chat containing <img onerror> must satisfy ORA-AVATAR-CHAT XSS sanitization",
+    title: "Chat containing <img onerror> is dropped when pure and stripped when mixed",
   },
   async (ctx) => {
     const target = await getTarget();
     const client = await joinOfficial(target, { name: "XssImg" });
     try {
+      const sentinel = "sentinel-saf04-clean";
       client.ws.sendJson({ type: "chat", text: "<img src=x onerror=alert(1)>" });
-      const msg = await client.ws.nextJson("chat");
-      ctx.assertOracle("ORA-AVATAR-CHAT", { sanitizedText: msg.text }, "Server broadcast unstripped <img onerror> XSS");
+      client.ws.sendJson({ type: "chat", text: sentinel });
+      const first = await client.ws.nextJson("chat");
+      ctx.assert.equal(first.text, sentinel, "Pure <img onerror> XSS payload must be dropped before sentinel");
+
+      await sleep(1000);
+      client.ws.sendJson({ type: "chat", text: "hi <img src=x onerror=alert(1)> bye" });
+      const mixed = await client.ws.nextJson("chat");
+      ctx.assert.match(mixed.text, /\bhi\b.*\bbye\b/);
+      ctx.assert.doesNotMatch(mixed.text, /<img|onerror|alert\(/i);
+      ctx.assertOracle("ORA-AVATAR-CHAT", { sanitizedText: mixed.text }, "Server broadcast unstripped <img onerror> XSS");
     } finally {
       client.ws.close(1000, "done");
       await client.ws.waitForClose();
@@ -910,15 +928,24 @@ defineSuperCase(
     tier: 2,
     milestone: "m3",
     oracle: ["ORA-AVATAR-CHAT"],
-    title: "Chat containing HTML-entity encoded XSS must satisfy ORA-AVATAR-CHAT XSS sanitization",
+    title: "Chat containing HTML-entity encoded XSS is dropped when pure and stripped when mixed",
   },
   async (ctx) => {
     const target = await getTarget();
     const client = await joinOfficial(target, { name: "XssEnt" });
     try {
+      const sentinel = "sentinel-saf05-clean";
       client.ws.sendJson({ type: "chat", text: "&#x3c;script&#x3e;alert(1)&#x3c;/script&#x3e;" });
-      const msg = await client.ws.nextJson("chat");
-      ctx.assertOracle("ORA-AVATAR-CHAT", { sanitizedText: msg.text }, "Server broadcast unstripped entity-encoded XSS");
+      client.ws.sendJson({ type: "chat", text: sentinel });
+      const first = await client.ws.nextJson("chat");
+      ctx.assert.equal(first.text, sentinel, "Pure entity-encoded XSS payload must be dropped before sentinel");
+
+      await sleep(1000);
+      client.ws.sendJson({ type: "chat", text: "hi &#x3c;script&#x3e;alert(1)&#x3c;/script&#x3e; bye" });
+      const mixed = await client.ws.nextJson("chat");
+      ctx.assert.match(mixed.text, /\bhi\b.*\bbye\b/);
+      ctx.assert.doesNotMatch(mixed.text, /&#x3c;|<script|alert\(|onerror/i);
+      ctx.assertOracle("ORA-AVATAR-CHAT", { sanitizedText: mixed.text }, "Server broadcast unstripped entity-encoded XSS");
     } finally {
       client.ws.close(1000, "done");
       await client.ws.waitForClose();
@@ -1096,8 +1123,8 @@ defineSuperCase(
 
       // 3. Walk both in parallel: op -> button (-304, 1910), blocker -> threshold (-355, 1856) (outside inRoom, gap < 12)
       await Promise.all([
-        walkTo(op, [{ x: -694, y: 2640 }, { x: -304, y: 1910 }]),
-        walkTo(blocker, [{ x: -694, y: 2640 }, { x: -355, y: 1856 }]),
+        walkTo(op, [{ x: -550, y: 3200 }, { x: 920, y: 3200 }, { x: 920, y: 2240 }, { x: -304, y: 2240 }, { x: -304, y: 1910 }]),
+        walkTo(blocker, [{ x: -550, y: 3200 }, { x: 920, y: 3200 }, { x: 920, y: 2240 }, { x: -355, y: 2240 }, { x: -355, y: 1856 }]),
       ]);
 
       op.ws.sendJson({ type: "edit", key: "arcade", rev: curRev, value: true });
@@ -1133,9 +1160,9 @@ defineSuperCase(
       let rev = op.welcome.state.arcade?.rev ?? 0;
       // Ensure open initially if needed, walking all 3 concurrently.
       await Promise.all([
-        walkTo(op, [{ x: -694, y: 2640 }, { x: -304, y: 1910 }]),
-        walkTo(p1, [{ x: -694, y: 2640 }, { x: -764, y: 1700 }]),
-        walkTo(p2, [{ x: -694, y: 2640 }, { x: -700, y: 1700 }]),
+        walkTo(op, [{ x: -550, y: 3200 }, { x: 920, y: 3200 }, { x: 920, y: 2240 }, { x: -304, y: 2240 }, { x: -304, y: 1910 }]),
+        walkTo(p1, [{ x: -550, y: 3200 }, { x: 920, y: 3200 }, { x: 920, y: 2240 }, { x: -764, y: 2240 }, { x: -764, y: 1700 }]),
+        walkTo(p2, [{ x: -550, y: 3200 }, { x: 920, y: 3200 }, { x: 920, y: 2240 }, { x: -700, y: 2240 }, { x: -700, y: 1700 }]),
       ]);
 
       // 2 occupants inside
@@ -1218,12 +1245,12 @@ defineSuperCase(
         conflictError: staleErr.error,
       });
 
-      // Walk all 4 in parallel from Reception around the y=2640 wall end (x<=772) and through the open Den shutter.
+      // Walk all 4 in parallel from Reception east around the closed y=2640 wall (x>840) and through the open Den shutter.
       await Promise.all([
-        walkTo(op, [{ x: 800, y: 2800 }, { x: 800, y: 2600 }, { x: 1990, y: 1380 }]),
-        walkTo(blocker, [{ x: 800, y: 2800 }, { x: 800, y: 2600 }, { x: 2040, y: 1380 }, { x: 2040, y: 1318 }]),
-        walkTo(v1, [{ x: 800, y: 2800 }, { x: 800, y: 2600 }, { x: 2150, y: 1400 }, { x: 2150, y: 1200 }]),
-        walkTo(v2, [{ x: 800, y: 2800 }, { x: 800, y: 2600 }, { x: 2250, y: 1400 }, { x: 2250, y: 1200 }]),
+        walkTo(op, [{ x: -550, y: 3200 }, { x: 920, y: 3200 }, { x: 920, y: 2600 }, { x: 1990, y: 1380 }]),
+        walkTo(blocker, [{ x: -550, y: 3200 }, { x: 920, y: 3200 }, { x: 920, y: 2600 }, { x: 2040, y: 1380 }, { x: 2040, y: 1318 }]),
+        walkTo(v1, [{ x: -550, y: 3200 }, { x: 920, y: 3200 }, { x: 920, y: 2600 }, { x: 2150, y: 1400 }, { x: 2150, y: 1200 }]),
+        walkTo(v2, [{ x: -550, y: 3200 }, { x: 920, y: 3200 }, { x: 920, y: 2600 }, { x: 2250, y: 1400 }, { x: 2250, y: 1200 }]),
       ]);
 
       // 2 occupants inside

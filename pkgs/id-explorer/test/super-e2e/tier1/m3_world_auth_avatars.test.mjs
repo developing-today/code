@@ -21,16 +21,17 @@ const PATHS = Object.freeze({
   recCards: [SPAWN, { x: -550, y: 3120 }, REC_CARDS_NEAR],
   arcadeBtn: [
     SPAWN,
-    { x: -790, y: 2950 },
-    { x: -790, y: 2640 },
-    { x: -790, y: 2240 },
+    { x: -550, y: 3200 },
+    { x: 920, y: 3200 },
+    { x: 920, y: 2240 },
     { x: -304, y: 2240 },
     ARCADE_BTN_NEAR,
   ],
   arcadeInside: [
     SPAWN,
-    { x: -790, y: 2950 },
-    { x: -790, y: 2640 },
+    { x: -550, y: 3200 },
+    { x: 920, y: 3200 },
+    { x: 920, y: 2240 },
     { x: -790, y: 2240 },
     { x: -780, y: 1840 },
     ARCADE_INSIDE,
@@ -2297,31 +2298,55 @@ defineSuperCase(
         await page.waitForFunction(() => document.getElementById("status")?.textContent?.includes("Online"), null, {
           timeout: 15000,
         });
-        const metrics = await page.evaluate(() => {
-          const btns = ["talk", "settings", "menu", "run", "jump", "act"].map((id) => {
-            const rect = document.getElementById(id)?.getBoundingClientRect();
-            return { id, h: rect?.height ?? 0, w: rect?.width ?? 0 };
+        const measure = () =>
+          page.evaluate(() => {
+            const btns = ["talk", "settings", "menu", "run", "jump", "act"].map((id) => {
+              const rect = document.getElementById(id)?.getBoundingClientRect();
+              return { id, h: rect?.height ?? 0, w: rect?.width ?? 0 };
+            });
+            return {
+              mode: document.getElementById("controls")?.getAttribute("data-mode") || "",
+              btns,
+              scrollWidth: document.documentElement.scrollWidth,
+              innerWidth: window.innerWidth,
+              stickLabel: document.getElementById("stick")?.getAttribute("aria-label") || "",
+              stickRect: (() => {
+                const r = document.getElementById("stick")?.getBoundingClientRect();
+                return { w: r?.width ?? 0, h: r?.height ?? 0 };
+              })(),
+              landmarks: document.querySelectorAll("header, footer, [role='log'], [role='status'], [role='group']").length,
+            };
           });
-          return {
-            btns,
-            scrollWidth: document.documentElement.scrollWidth,
-            innerWidth: window.innerWidth,
-            stickVisible: (document.getElementById("stick")?.getBoundingClientRect().width ?? 0) > 0,
-            landmarks: document.querySelectorAll("header, footer, [role='log'], [role='status'], [role='group']").length,
-          };
-        });
+        const edgeMetrics = await measure();
         ctx.assert.deepEqual(pageErrors, []);
         ctx.assert.deepEqual(consoleErrors, []);
         ctx.assert.deepEqual(failedAssets, []);
+        ctx.assert.equal(edgeMetrics.mode, "edge");
+        ctx.assert.equal(edgeMetrics.stickRect.w >= 44 && edgeMetrics.stickRect.h >= 44, true);
+        ctx.assert.match(edgeMetrics.stickLabel, /outer rim to run/i);
+        for (const b of edgeMetrics.btns) {
+          if (b.id === "run") {
+            ctx.assert.equal(b.h, 0, "Expected #run hidden in default edge mode");
+          } else {
+            ctx.assert.equal(b.h >= 44, true, `Button #${b.id} height ${b.h} < 44px`);
+          }
+        }
+        // Switch to 'hold' mode and confirm #run is visible and >= 44px with zero overflow.
+        await page.locator("#settings").click();
+        await page.locator("#pref-runMode").selectOption("hold");
+        await page.locator("#panel").getByRole("button", { name: "Done", exact: true }).click();
+        await page.locator("#panel").waitFor({ state: "hidden" });
+        const metrics = await measure();
+        ctx.assert.equal(metrics.mode, "hold");
         for (const b of metrics.btns) {
-          ctx.assert.equal(b.h >= 44, true, `Button #${b.id} height ${b.h} < 44px`);
+          ctx.assert.equal(b.h >= 44, true, `Button #${b.id} height ${b.h} < 44px in hold mode`);
         }
         ctx.assertOracle(
           "ORA-A11Y-MOBILE",
           {
             scrollWidth: metrics.scrollWidth,
             innerWidth: metrics.innerWidth,
-            controlsVisible: metrics.stickVisible,
+            controlsVisible: metrics.stickRect.w > 0,
             landmarksCount: metrics.landmarks,
           },
           "Mobile viewport controls and overflow checks failed",

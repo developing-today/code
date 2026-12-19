@@ -16,7 +16,10 @@ const walkedActorStartPos = new Map();
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const WAYPOINTS_WAREHOUSE_ORIGIN = [
-  { x: -694, y: 2640 },
+  { x: -550, y: 3200 },
+  { x: 920, y: 3200 },
+  { x: 920, y: 2240 },
+  { x: -694, y: 2240 },
   { x: -694, y: 1840 },
   { x: -694, y: 1310 },
   { x: 0, y: 1310 },

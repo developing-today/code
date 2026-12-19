@@ -384,16 +384,41 @@ export async function httpFetch(target, pathOrUrl, init = {}) {
   return Object.assign(response, { elapsedMs, requestUrl: fullUrl });
 }
 
+const MINIFLARE_CLIENT_IP_COUNTERS = new WeakMap();
+const TEST_NET_PREFIXES = Object.freeze(["198.51.100", "203.0.113", "192.0.2"]);
+
+function allocateTestClientIp(target) {
+  const next = (MINIFLARE_CLIENT_IP_COUNTERS.get(target) ?? 0) + 1;
+  const maxClients = TEST_NET_PREFIXES.length * 254;
+  if (next > maxClients) {
+    throw new Error(`Exhausted ${maxClients} synthetic RFC-5737 test client IPs for Miniflare target`);
+  }
+  MINIFLARE_CLIENT_IP_COUNTERS.set(target, next);
+  const blockIdx = Math.floor((next - 1) / 254);
+  const host = ((next - 1) % 254) + 1;
+  return `${TEST_NET_PREFIXES[blockIdx]}.${host}`;
+}
+
 export async function signInLaunchpad(target, opts = {}) {
   const origin = opts.origin || target.origin;
+  const clientIp =
+    opts.clientIp !== undefined
+      ? opts.clientIp
+      : target?.kind === "miniflare"
+        ? allocateTestClientIp(target)
+        : null;
   const authPost = async (command) => {
+    const headers = {
+      origin,
+      "content-type": "application/json",
+    };
+    if (clientIp) {
+      headers["cf-connecting-ip"] = clientIp;
+    }
     const res = await httpFetch(target, `${origin}/try/store/auth`, {
       method: "POST",
       viaNetwork: opts.viaNetwork,
-      headers: {
-        origin,
-        "content-type": "application/json",
-      },
+      headers,
       body: JSON.stringify(command),
     });
     if (!res.ok) {

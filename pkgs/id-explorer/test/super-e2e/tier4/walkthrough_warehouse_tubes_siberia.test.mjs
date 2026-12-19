@@ -244,7 +244,10 @@ defineSuperCase(
   async (ctx) => {
     const j = await ensureJourney();
     const startPos = await getPos(j.page);
-    // Reception -> Atrium -> Arcade -> Backroom doorway -> NW corridor -> north passage (y=220, |x|<=60) -> (0,0).
+    // Reception -> Hall (east past closed y=2640 wall) -> Atrium -> Arcade -> Backroom doorway -> NW corridor -> north passage (y=220, |x|<=60) -> (0,0).
+    await walkAxis(j.page, "y", 3200);
+    await walkAxis(j.page, "x", 920);
+    await walkAxis(j.page, "y", 2240);
     await walkAxis(j.page, "x", -795);
     await walkAxis(j.page, "y", 1310);
     await walkAxis(j.page, "x", -10);
@@ -534,11 +537,11 @@ defineSuperCase(
       timeout: 12000,
     });
     const mid = await getPos(j.page);
-    ctx.assert.equal(mid.x > 0 && mid.x < 150 * 1088, true);
+    ctx.assert.equal(mid.x > 0 && mid.x < 150 * 2176, true);
 
     await j.page.locator("#hint").filter({ hasText: "150. 0." }).waitFor({ state: "visible", timeout: 15000 });
     const arrived = await getPos(j.page);
-    ctx.assert.equal(arrived.x, 150 * 1088);
+    ctx.assert.equal(arrived.x, 150 * 2176);
     ctx.assert.equal(arrived.y, 0);
     const arrivedIris = arrived.hint.match(/\d+\. \d+\./)?.[0] || "";
     if (arrivedIris) j.seenIrisLabels.add(arrivedIris);
@@ -588,7 +591,7 @@ defineSuperCase(
     // Reopen page so Alice continues cleanly at 150. 0. from her persisted anchor.
     await j.page.reload({ waitUntil: "domcontentloaded" });
     await j.page.locator("#status").filter({ hasText: /Online · \d+/ }).waitFor({ state: "visible", timeout: 20000 });
-    await j.page.waitForFunction(() => Number(document.querySelector("#world")?.dataset.x) === 150 * 1088, null, {
+    await j.page.waitForFunction(() => Number(document.querySelector("#world")?.dataset.x) === 150 * 2176, null, {
       timeout: 15000,
     });
   },
@@ -699,10 +702,13 @@ defineSuperCase(
     let n = welcome.n;
     secondActor.id = bobId;
 
-    // Walk Bob from Reception (-550,2950) through Arcade (-764,1310) -> Backroom (-10,1310) -> Warehouse (0,0).
+    // Walk Bob from Reception (-550,2950) east past closed y=2640 wall -> Arcade (-764,1310) -> Backroom (-10,1310) -> Warehouse (0,0).
     const waypoints = [
       { x: -550, y: 2950 },
-      { x: -764, y: 2950 },
+      { x: -550, y: 3200 },
+      { x: 920, y: 3200 },
+      { x: 920, y: 2240 },
+      { x: -764, y: 2240 },
       { x: -764, y: 1310 },
       { x: -10, y: 1310 },
       { x: 0, y: 0 },
@@ -725,7 +731,7 @@ defineSuperCase(
     await new Promise((r) => setTimeout(r, 4000));
     bobWs.sendJson({ type: "trip", phase: "finish", source: { x: 0, y: 0 }, target: { x: 4, y: 0 }, returning: false });
     const finAck = await bobWs.nextJson("ack");
-    ctx.assert.equal(finAck.x, 4 * 1088 - 112);
+    ctx.assert.equal(finAck.x, 4 * 2176 - 112);
     ctx.assert.equal(finAck.y, 0);
 
     // Move onto walk-in pillar area at (4,0) and register -> REGISTERED once, WELCOME second time.
@@ -763,7 +769,7 @@ defineSuperCase(
     await new Promise((r) => setTimeout(r, 200));
     ws.sendJson({ type: "trip", phase: "finish", source: { x: 4, y: 0 }, target: { x: 0, y: 0 }, returning: true });
     const rec = await ws.nextJson("recover");
-    ctx.assert.equal(rec.x, 4 * 1088 - 112);
+    ctx.assert.equal(rec.x, 4 * 2176 - 112);
     ctx.assert.equal(rec.y, 0);
 
     // Start another trip and cleanly cancel it.
@@ -772,11 +778,11 @@ defineSuperCase(
     await new Promise((r) => setTimeout(r, 250));
     ws.sendJson({ type: "trip", phase: "cancel", source: { x: 4, y: 0 }, target: { x: 0, y: 0 }, returning: true });
     const cancelAck = await ws.nextJson("ack");
-    ctx.assert.equal(cancelAck.x, 4 * 1088 - 112);
+    ctx.assert.equal(cancelAck.x, 4 * 2176 - 112);
     ctx.assert.equal(cancelAck.y, 0);
 
     ctx.assertOracle("ORA-WAREHOUSE-TUBE", {
-      autopilotCancelled: cancelAck.type === "ack" && cancelAck.x === 4 * 1088 - 112 && cancelAck.y === 0,
+      autopilotCancelled: cancelAck.type === "ack" && cancelAck.x === 4 * 2176 - 112 && cancelAck.y === 0,
     });
   },
 );
