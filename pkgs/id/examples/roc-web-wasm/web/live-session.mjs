@@ -640,10 +640,14 @@ export function adaptRunGuest(target, seed = 0n, settings = {}) {
 // A guest publishes outstanding requests in wants(). The host may dispatch
 // only after issueEffects() has returned. No live handler is held by the
 // verifier. The same request may survive several ticks before a reply.
-function outstanding(guest) {
+function guestWants(guest) {
   const wants = typeof guest?.wantsRaw === "function" ? JSON.parse(guest.wantsRaw()) : guest?.wants?.();
-  if (wants === undefined && typeof guest?.wants !== "function") return [];
+  if (wants === undefined && typeof guest?.wants !== "function") return {};
   checkRun(isPlainObj(wants), "Invalid guest wants");
+  return wants;
+}
+
+function outstanding(wants) {
   const requests = wants.requests === undefined ? [] : wants.requests;
   checkRun(Array.isArray(requests) && requests.length <= 256, "Invalid outstanding requests");
   const ids = new Set();
@@ -675,7 +679,7 @@ class ReplayEffects {
   alarms = new Set();
   order = 0;
 
-  consume(frame, guest, ticks, strict) {
+  consume(frame, guest, ticks, strict, parseTickIntervals) {
     const { kind, payload } = frame;
     const mark = kind === "host_event" || kind === "checkpoint" ? payload?.effect : undefined;
     const event = kind === "host_event" ? payload?.event ?? payload : undefined;
@@ -684,7 +688,18 @@ class ReplayEffects {
         "Unmatched bootstrap event");
     }
     if (kind === "start") return;
-    const requests = outstanding(guest);
+    const wants = guestWants(guest);
+    // Opt in for Wasm players only. Legacy reducers have no subscription ABI.
+    // Sample before preInputs, matching the timer that triggered the host callback.
+    if (parseTickIntervals && kind === "tick") {
+      const active = [...new Set(parseTickIntervals(wants))].slice(0, 8);
+      checkRun(active.includes(payload?.interval) && typeof guest.sendHostEvent === "function",
+        "Tick interval is not subscribed");
+    }
+    if (parseTickIntervals && event?.cap === "time.tick") {
+      throw Error("Timer events require a tick frame");
+    }
+    const requests = outstanding(wants);
     const current = new Map(requests.map(r => [r.id, r]));
     for (const [id, r] of this.pending) {
       checkRun(current.has(id) && sameJson(current.get(id), r), "Pending request changed or disappeared");
@@ -1077,7 +1092,7 @@ export class RunSession {
     checkRun(typeof allow === "function" && typeof this._guest?.sendHostEvent === "function",
       "Effect capture requires a guest and explicit permission filter");
     const handles = [];
-    for (const r of outstanding(this._guest)) {
+    for (const r of outstanding(guestWants(this._guest))) {
       if (this._pending.has(r.id)) {
         checkRun(sameJson(this._pending.get(r.id), r), "Pending request changed");
         continue;
@@ -1092,7 +1107,7 @@ export class RunSession {
       const settle = (op, value) => {
         checkRun(this._pending.get(request.id) === request && this._lifecycle !== "ended",
           "Stale or duplicate effect completion");
-        const live = outstanding(this._guest).find(item => item.id === request.id);
+        const live = outstanding(guestWants(this._guest)).find(item => item.id === request.id);
         checkRun(live && sameJson(live, request), "Pending request changed or disappeared");
         const event = canonicalClone(resultEvent(op, request.id, value));
         this._pending.delete(request.id);
@@ -1540,7 +1555,7 @@ export async function verifyRunTranscript(bundle, options = {}) {
     }
 
     try {
-      effects.consume(f, guest, ticks, options.requireEffects === true);
+      effects.consume(f, guest, ticks, options.requireEffects === true, options.parseTickIntervals);
     } catch (err) {
       return fail("effect_mismatch", err.message, { seq: f.seq });
     }

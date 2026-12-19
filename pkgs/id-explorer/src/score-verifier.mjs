@@ -1,7 +1,7 @@
 // Official score authority is the host's immutable, precompiled release registry.
 // Untrusted evidence and the legacy replay verifier never supply executable code.
 import { canonicalRunJson, sha256HexSync, verifyRunTranscript } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
-import { WebWasmApp } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
+import { WebWasmApp, parseTickIntervals } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
 export { terminalPoints } from "../player/club/app-services.mjs";
 import { hasSoloBoard, scoreSimulation } from "../player/club/app-services.mjs";
 import { publicScoreRun } from "../player/club/score-proof.mjs";
@@ -14,18 +14,33 @@ export const scoreGame = id => id === "pacifism" || hasSoloBoard(id);
 // batch. A missed window or missing challenge permanently ends live candidacy.
 // This attests to timing of authenticated delivery, never to human input.
 export function advanceWitness(previous, token, frames, now, start) {
-  if (!previous || token !== previous.token || now <= previous.last || now - previous.last > 2000 ||
+  if (!previous?.tickDue || token !== previous.token || now <= previous.last || now - previous.last > 2000 ||
       frames.some(f => f.offline || !Number.isSafeInteger(f.nowMs) ||
         Math.abs((f.nowMs - start) - (now - previous.start)) > 1500)) return null;
+  // The player batches at 550 ms. Allow the same 1.5 s of slack as the
+  // delivery clock, once per timer, never once per batch. Each timer can
+  // already be partway through a period when the previous batch arrives.
+  const due = { ...previous.tickDue };
+  for (const interval of Object.keys(due)) {
+    if (due[interval] <= previous.last - Math.max(16, Number(interval))) delete due[interval];
+  }
+  for (const frame of frames) {
+    if (frame.kind !== "tick") continue;
+    const interval = frame.payload?.interval;
+    if (!Number.isSafeInteger(interval) || interval < 1 || interval > 3600000) return null;
+    const period = Math.max(16, interval);
+    due[interval] = Math.max(due[interval] ?? previous.start, previous.last - period) + period;
+    if (due[interval] > now + 1500 || Object.keys(due).length > 8) return null;
+  }
   const count = previous.count + 1;
   return {
-    start: previous.start, last: now, count, token: crypto.randomUUID(),
+    start: previous.start, last: now, count, tickDue: due, token: crypto.randomUUID(),
     chain: hash([previous.chain, now, frames[0].seq, frames.at(-1).seq, hash(frames)]),
   };
 }
 
 export function beginWitness(now) {
-  return { start: now, last: now, count: 0, token: crypto.randomUUID(), chain: hash([now]) };
+  return { start: now, last: now, count: 0, tickDue: {}, token: crypto.randomUUID(), chain: hash([now]) };
 }
 
 const reject = (status, statusCode = 200, extra = {}) => ({
@@ -60,7 +75,7 @@ export async function verifyScore(bundle, env, context = null) {
   const { privateArchive, publicGraph } = header.consent;
   const input = { header: { ...header, consent: { privateArchive, publicGraph } }, frames, format: header.format };
   const replay = await verifyRunTranscript(input, {
-    expectedBuildSha256: release.buildSha256, requireEffects: true,
+    expectedBuildSha256: release.buildSha256, requireEffects: true, parseTickIntervals,
     createGuest: seed => WebWasmApp.fromModule(release.module, seed, { buildSha256: release.buildSha256 }),
     maxSteps: 4096, maxCpuMs: 100, yieldAsync: false,
   });
@@ -71,7 +86,7 @@ export async function verifyScore(bundle, env, context = null) {
   if (!context || !env.RUN_ISSUER || !env.signRunReceipt) return reject("issuer_unavailable", 200, { replayed: true });
 
   const { owner, witness, receivedAt } = context;
-  const live = !replay.offline && !header.offline && witness?.count >= 3 &&
+  const live = !replay.offline && !header.offline && witness?.tickDue && witness.count >= 3 &&
     witness.last === receivedAt && witness.last - witness.start >= 2000;
   const evidence = { header, frames };
   const replicate = header.consent.publicGraph && header.consent.replicate === true;
