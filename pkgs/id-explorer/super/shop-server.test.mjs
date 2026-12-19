@@ -165,7 +165,7 @@ test('Exchange Oracle (1-10) • happy swap, idempotency, revoke, mismatch, expi
   setPos(a,{x:0,y:0})
   assert.match((await callShop(b,'confirm',{offerId,termsDigest})).error,/Both traders/)
   setPos(a,SHOP_POS)
-  setTrip(a,[h.clock,0,0,1088,0,0])
+  setTrip(a,[h.clock,0,0,2176,0,0])
   assert.match((await callShop(b,'confirm',{offerId,termsDigest})).error,/Both traders/)
   setTrip(a,null)
 

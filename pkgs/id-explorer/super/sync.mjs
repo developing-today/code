@@ -3,7 +3,7 @@ import {safetyLink} from './safety.mjs'
 import {roomLink} from './places.mjs'
 // Local motion and drawing never wait for the network. Only the server advances
 // shared revisions. A disputed or oversized trace stays local until confirmed.
-import {replayTrip} from './tube.mjs'
+import {replayTrip,WAREHOUSE_W,WAREHOUSE_H,WAREHOUSE_HALF_W} from './tube.mjs'
 
 const VALID_SYNC=new Set(['live','stale','offline-authored*'])
 const SCALE_CLASSES=new Set(['small','medium','large'])
@@ -48,7 +48,7 @@ async function expectedActor(scope,key) {
 // sample must still pass the current world's checks before enabling writes.
 const validPoint=q=>Number.isFinite(q?.x)&&Number.isFinite(q.y)&&
   Number.isSafeInteger(q.n)&&q.n>=0&&q.n<Number.MAX_SAFE_INTEGER&&
-  (q.y<220 ? q.x>=-544&&q.x<=1088*2**31&&q.y>=-896*2**31 :
+  (q.y<220 ? q.x>=-WAREHOUSE_HALF_W&&q.x<=WAREHOUSE_W*2**31&&q.y>=-WAREHOUSE_H*2**31 :
     q.x>=-1460&&q.x<=3072&&q.y<=5336)
 function restorePoints(anchor,points) {
   if(!validPoint(anchor)||!Array.isArray(points)||points.length>256)return null

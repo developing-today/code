@@ -100,7 +100,7 @@ test('kick oracle • real pitch and trajectory required, canonical time and rai
   assert.ok(check({x:0,y:177},north,north).value)
   assert.ok(check(spawn,north,north).error)
   assert.ok(check({x:0,y:177},north,kick).error)
-  assert.ok(allowedEdit('ball0',{...north,x:-999},0,0,[]))
+  assert.ok(allowedEdit('ball0',{...north,x:-1999},0,0,[]))
 })
 
 test('warehouse address oracle • 4×4 district rules and source proximity agree both ways',()=>{
@@ -108,8 +108,8 @@ test('warehouse address oracle • 4×4 district rules and source proximity agre
   for(let x=0;x<10;x++) for(let y=0;y<10;y++){
     const target={x,y},out=destination(home,{source:home,target})
     if(x%4===3&&y%4===3) {assert.equal(out,null);continue}
-    assert.equal(out.x,x*1088-(x%4||y%4?0:112))
-    assert.equal(out.y,-y*896)
+    assert.equal(out.x,x*2176-(x%4||y%4?0:112))
+    assert.equal(out.y,-y*1792)
     assert.equal(destination(out,{source:target,target:home,returning:true}).x,0)
     assert.equal(destination({...out,y:out.y+310},{source:target,target:home,returning:true}),null)
   }
@@ -194,7 +194,7 @@ test('SQLite recovery oracle • two visitors, one revision, chat, restart, stal
   assert.equal(c.packets.at(-1).player.trip,undefined)
   await post(rider,{type:'trip',phase:'start',source,target,returning:false})
   const event=c.packets.at(-1)
-  assert.deepEqual(event.player.trip,[clock,0,0,101*1088,-2*896,0])
+  assert.deepEqual(event.player.trip,[clock,0,0,101*2176,-2*1792,0])
   assert.equal(event.at,clock)
   assert.ok(JSON.stringify(event.player.trip).length<100)
   assert.equal(rider.packets.at(-1).x,0)
@@ -206,14 +206,14 @@ test('SQLite recovery oracle • two visitors, one revision, chat, restart, stal
   assert.equal(late.at-event.at,2000)
   clock+=4000
   await post(rider,{type:'trip',phase:'finish'})
-  assert.equal(rider.packets.at(-1).x,101*1088)
+  assert.equal(rider.packets.at(-1).x,101*2176)
   assert.equal(c.packets.at(-1).player.trip,undefined)
-  assert.equal(c.packets.at(-1).player.y,-2*896)
+  assert.equal(c.packets.at(-1).player.y,-2*1792)
   await post(rider,{type:'trip',phase:'start',source:target,target:source,returning:true})
   assert.equal(c.packets.at(-1).player.trip[5],1)
   await post(rider,{type:'trip',phase:'cancel'})
   assert.equal(c.packets.at(-1).player.trip,undefined)
-  assert.equal(c.packets.at(-1).player.x,101*1088)
+  assert.equal(c.packets.at(-1).player.x,101*2176)
   const log=sql.exec("SELECT payload FROM events WHERE kind='trip' ORDER BY seq").map(row=>JSON.parse(row.payload))
   assert.deepEqual(log.map(e=>e.phase),['start','finish','start','cancel'])
   assert.deepEqual(log[0].trip,event.player.trip)
@@ -542,9 +542,9 @@ test('browser transport oracle • cached peers, observer teardown, offline trac
   ws.receive({type:'ack',...last})
   assert.equal(sync.validating(),false)
   assert.equal(sync.online(),true)
-  ws.receive({type:'pose',at:20000,player:{id:'other',x:0,y:0,trip:[18000,0,0,1088,0,0]}})
+  ws.receive({type:'pose',at:20000,player:{id:'other',x:0,y:0,trip:[18000,0,0,2176,0,0]}})
   const passenger=sync.people()[0]
-  assert.ok(passenger.x>0&&passenger.x<1088)
+  assert.ok(passenger.x>0&&passenger.x<2176)
   assert.ok(passenger.ride.t>=2)
   navigator.onLine=false
   browser.dispatchEvent(new Event('offline'))

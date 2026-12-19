@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {machine,address,directory,warehouse,replayTrip} from './tube.mjs'
+import {machine,address,directory,warehouse,replayTrip,WAREHOUSE_W,WAREHOUSE_H,ENTRY_IRIS_OFFSET,dot,routeTrip,fitLabel,drawWarehouseItem} from './tube.mjs'
 
 function model() {
   const player={x:0,y:0}, catalog=Array.from({length:4100},(_,i)=>({title:'Game '+i,id:'g'+i}))
@@ -34,17 +34,17 @@ test('Canonical search oracle finds each primary cabinet at its published stop w
   const {floor,catalog}=model()
   for(let i=0;i<catalog.length;i+=24) {
     const p=directory(i)
-    const all=floor.objects(p.x*1088,-p.y*896)
+    const all=floor.objects(p.x*WAREHOUSE_W,-p.y*WAREHOUSE_H)
     const games=all.filter(o=>o.primary)
     assert.deepEqual(games.map(o=>o.game),catalog.slice(i,i+24))
     assert.ok(all.some(o=>o.kind==='iris'))
     assert.equal(all.some(o=>o.kind==='tube'),p.x%4===0&&p.y%4===0)
     for(const o of all) {
       assert.ok(o.y+o.h/2<220)
-      if(o.solid) assert.ok(Math.abs(o.x-p.x*1088)-o.w/2>=80)
+      if(o.solid) assert.ok(Math.abs(o.x-p.x*WAREHOUSE_W)-o.w/2>=80)
     }
   }
-  const far=floor.objects((2**31-1)*1088,0)
+  const far=floor.objects((2**31-1)*WAREHOUSE_W,0)
   assert.equal(far.filter(o=>o.game).length,24)
 })
 
@@ -63,14 +63,14 @@ test('spectator replay oracle • independent clocks reproduce launch, crossing,
   t.after(()=>{api.close();if(!saved)delete globalThis.document})
   press('tube');press('tube');press('tube')
   submit(1,0)
-  const rider={x:0,y:0,trip:[10000,0,0,1088,0,0]}
+  const rider={x:0,y:0,trip:[10000,0,0,WAREHOUSE_W,0,0]}
   advance(121) // Initial frame completes the zero-length approach.
   const crossing=replayTrip(rider,12000)
   assert.ok(Math.abs(player.x-crossing.x)<.001&&Math.abs(player.y-crossing.y)<.001)
   assert.equal(crossing.ride.from.kind,'tube')
   assert.equal(crossing.ride.to.kind,'iris')
   assert.equal(replayTrip(rider,12000,true).x,0)
-  assert.equal(replayTrip(rider,14500,true).x,1088)
+  assert.equal(replayTrip(rider,14500,true).x,WAREHOUSE_W)
   const ctx=new Proxy({},{get:()=>()=>{}})
   let drawn=0
   floor.drawRemote(ctx,crossing,()=>drawn++)
@@ -78,11 +78,11 @@ test('spectator replay oracle • independent clocks reproduce launch, crossing,
   floor.drawRemote(ctx,replayTrip(rider,13800),()=>drawn++)
   assert.equal(drawn,1,'underground stretch hides the passenger')
   const end=replayTrip(rider,15300)
-  assert.equal(end.x,1088)
+  assert.equal(end.x,WAREHOUSE_W)
   assert.equal(end.ride,null)
-  const back=replayTrip({x:1088,y:0,trip:[16000,1088,0,0,0,1]},18000)
+  const back=replayTrip({x:WAREHOUSE_W,y:0,trip:[16000,WAREHOUSE_W,0,0,0,1]},18000)
   assert.equal(back.ride.from.kind,'iris')
-  assert.ok(Math.abs(back.x+crossing.x-1088)<.001)
+  assert.ok(Math.abs(back.x+crossing.x-WAREHOUSE_W)<.001)
   assert.equal(rider.x,0,'render samples leave the accepted anchor unchanged')
 })
 
@@ -102,7 +102,7 @@ test('Journey oracle covers initialization, warning once, registered returns, ca
   submit(104,0)
   assert.equal(messages.at(-1),'Alrighty')
   advance(340)
-  assert.deepEqual(player,{x:104*1088-112,y:0})
+  assert.deepEqual(player,{x:104*WAREHOUSE_W-ENTRY_IRIS_OFFSET,y:0})
   press('iris');submit(4,0)
   assert.equal(slots.div.textContent,'NOT FOUND')
   submit(0,0);advance(340)
@@ -125,7 +125,7 @@ test('Journey oracle covers initialization, warning once, registered returns, ca
   press('terminal');submit(2,0)
   for(const x of [1,-1,1])advance(1,{x,y:0})
   assert.equal(floor.riding(),false)
-  player.x=4*1088+68
+  player.x=4*WAREHOUSE_W+68
   press('terminal')
   assert.equal(slots.div.textContent,'REGISTERED')
   const before={...player}
@@ -216,17 +216,17 @@ test('ORA-TUBE-SMOOSH • S12.11 large avatars smoosh to tube width while small,
   const scales=[]
   const ctx=new Proxy({scale:(x,y)=>scales.push([x,y])},{get:(o,k)=>o[k]??(()=>{})})
   const {floor}=model()
-  floor.drawRide(ctx,()=>{},{from:{x:0,y:0,kind:'tube'},to:{x:1088,y:0,kind:'iris'},t:0.4,still:false},{x:0,y:0,scaleClass:'large'})
+  floor.drawRide(ctx,()=>{},{from:{x:0,y:0,kind:'tube'},to:{x:WAREHOUSE_W,y:0,kind:'iris'},t:0.4,still:false},{x:0,y:0,scaleClass:'large'})
   assert.ok(scales.at(-1)[0]<0.9&&scales.at(-1)[1]>1.05)
   scales.length=0
-  floor.drawRide(ctx,()=>{},{from:{x:0,y:0,kind:'tube'},to:{x:1088,y:0,kind:'iris'},t:0.4,still:false},{x:0,y:0,scaleClass:'small'})
+  floor.drawRide(ctx,()=>{},{from:{x:0,y:0,kind:'tube'},to:{x:WAREHOUSE_W,y:0,kind:'iris'},t:0.4,still:false},{x:0,y:0,scaleClass:'small'})
   assert.deepEqual(scales.at(-1),[1,1])
   scales.length=0
-  floor.drawRide(ctx,()=>{},{from:{x:0,y:0,kind:'tube'},to:{x:1088,y:0,kind:'iris'},t:4.5,still:false},{x:1088,y:0,scaleClass:'large'})
+  floor.drawRide(ctx,()=>{},{from:{x:0,y:0,kind:'tube'},to:{x:WAREHOUSE_W,y:0,kind:'iris'},t:4.5,still:false},{x:WAREHOUSE_W,y:0,scaleClass:'large'})
   assert.deepEqual(scales.at(-1),[1,1])
 })
 
-test('ORA-TUBE-CHOREO • S12.12-16 rideStage progresses monotonically through all 7 phases without underground drawPlayer or extra rise translate',()=>{
+test('ORA-TUBE-CHOREO • S12.12-16 rideStage progresses monotonically; underground (3.39, 3.86) hides player with compact iris indicator only',()=>{
   const order=['approach','seal','lift','turn_in','cruise','turn_out','plunge','underground','iris_open','delay','rise','done']
   const seen=[]
   let maxIdx=-1
@@ -243,12 +243,22 @@ test('ORA-TUBE-CHOREO • S12.12-16 rideStage progresses monotonically through a
   const ctx=new Proxy({translate:(x,y)=>translations.push([x,y]),fillRect:(...a)=>ops.push(['rect',...a]),ellipse:(...a)=>ops.push(['oval',...a])},{get:(o,k)=>o[k]??(()=>{})})
   const {floor}=model()
   let drawn=0
-  floor.drawRide(ctx,()=>drawn++,{from:{x:0,y:0,kind:'tube'},to:{x:1088,y:0,kind:'iris'},t:3.6,still:false},{x:1040,y:0})
-  assert.equal(drawn,0,'underground cutaway must not call drawPlayer')
-  assert.ok(ops.filter(o=>o[0]==='rect').length>=5,'underground strata/pipe drawn')
-  assert.ok(ops.filter(o=>o[0]==='oval').length>=3,'travel blip + iris aperture drawn')
-  translations.length=0
-  floor.drawRide(ctx,()=>drawn++,{from:{x:0,y:0,kind:'tube'},to:{x:1088,y:0,kind:'iris'},t:4.5,still:false},{x:1088,y:0})
+  floor.drawRide(ctx,()=>drawn++,{from:{x:0,y:0,kind:'tube'},to:{x:WAREHOUSE_W,y:0,kind:'iris'},t:3.6,still:false},{x:WAREHOUSE_W-40,y:0})
+  assert.equal(drawn,0,'underground window (3.39, 3.86) must not call drawPlayer')
+  assert.equal(ops.filter(o=>o[0]==='rect').length,0,'no dark rectangular slab hiding hatches')
+  assert.ok(ops.filter(o=>o[0]==='oval').length>=4,'compact circular iris aperture + blip drawn')
+  // Emergence right after 3.86 keeps player visible.
+  floor.drawRide(ctx,()=>drawn++,{from:{x:0,y:0,kind:'tube'},to:{x:WAREHOUSE_W,y:0,kind:'iris'},t:3.92,still:false},{x:WAREHOUSE_W,y:0})
+  assert.equal(drawn,1,'player visible during emergence at t=3.92')
+  // Cruise overhead run is compact (never a 3000px slab) and omitted on return trips.
+  ops.length=0
+  floor.drawRide(ctx,()=>drawn++,{from:{x:0,y:0,kind:'tube'},to:{x:WAREHOUSE_W,y:0,kind:'iris'},t:2.0,still:false},{x:WAREHOUSE_W/2,y:0})
+  assert.ok(ops.filter(o=>o[0]==='rect').every(o=>o[3]<=400),'overhead run stays compact with soft ends')
+  ops.length=0
+  floor.drawRide(ctx,()=>drawn++,{from:{x:WAREHOUSE_W,y:0,kind:'iris'},to:{x:0,y:0,kind:'tube'},t:2.0,still:false},{x:WAREHOUSE_W/2,y:0})
+  assert.equal(ops.filter(o=>o[0]==='rect').length,0,'return leg never spawns overhead tube slicing cabinets')
+  translations.length=0;drawn=0
+  floor.drawRide(ctx,()=>drawn++,{from:{x:0,y:0,kind:'tube'},to:{x:WAREHOUSE_W,y:0,kind:'iris'},t:4.5,still:false},{x:WAREHOUSE_W,y:0})
   assert.equal(drawn,1)
   assert.equal(translations.length,3,'subject translate, rise translate, and pivot translate')
   assert.ok(translations[1][1]>0&&translations[1][1]<78,'rise translation is index 1')
@@ -355,11 +365,11 @@ test('ORA-TUBE-WARN-AND-NAN • F3 open-panel warning syncs from api.freight(), 
   assert.equal(trips.length,1)
   assert.equal(storage.get('transit.v1').warned,true)
   // Non-finite replayTrip clock, missing/corrupt person coords, and drawRide t=NaN must emit zero NaN transforms/positions.
-  const rider={x:0,y:0,trip:[10000,0,0,1088,0,0]}
+  const rider={x:0,y:0,trip:[10000,0,0,WAREHOUSE_W,0,0]}
   assert.equal(replayTrip(rider,NaN),rider)
   assert.deepEqual(replayTrip(null,1000),{x:0,y:0,moving:false,ride:null})
   assert.deepEqual(replayTrip(undefined,1000),{x:0,y:0,moving:false,ride:null})
-  assert.deepEqual(replayTrip({x:NaN,y:0,trip:[1000,0,0,1088,0,0]},1500),{x:0,y:0,moving:false,ride:null})
+  assert.deepEqual(replayTrip({x:NaN,y:0,trip:[1000,0,0,WAREHOUSE_W,0,0]},1500),{x:0,y:0,moving:false,ride:null})
   // Throwing api.freight() during submit must not emit an unhandled exception.
   api.freight=()=>{throw Error('freight offline')}
   X.value='106';Y.value='0'
@@ -367,7 +377,7 @@ test('ORA-TUBE-WARN-AND-NAN • F3 open-panel warning syncs from api.freight(), 
   assert.equal(trips.length,2)
   const ops=[]
   const ctx=new Proxy({rotate:a=>ops.push(['rotate',a]),scale:(x,y)=>ops.push(['scale',x,y]),translate:(x,y)=>ops.push(['translate',x,y])},{get:(o,k)=>o[k]??(()=>{})})
-  floor.drawRide(ctx,()=>ops.push(['draw']),{from:{x:0,y:0,kind:'tube'},to:{x:1088,y:0,kind:'iris'},t:NaN,still:false},{x:0,y:0})
+  floor.drawRide(ctx,()=>ops.push(['draw']),{from:{x:0,y:0,kind:'tube'},to:{x:WAREHOUSE_W,y:0,kind:'iris'},t:NaN,still:false},{x:0,y:0})
   assert.equal(ops.length,0,'drawRide(NaN) must emit zero canvas calls')
 })
 
@@ -381,7 +391,7 @@ test('ORA-TUBE-FREIGHT-FAIL-CLOSED • F-R3-1 throwing api.freight() fails close
     const slots={div:{},canvas:{getContext:()=>new Proxy({},{get:()=>()=>{}})},form:{elements:[X,Y,star,copy,go]},
       aside:{children:[{},{}],hidden:true},'[type=search]':{value:''},nav:{rows:[],append(b){this.rows.push(b)},replaceChildren(){this.rows=[]}}}
     const api={
-      player:{id:'u1',x:1088,y:0},catalog:[],people:()=>[],online:()=>true,
+      player:{id:'u1',x:WAREHOUSE_W,y:0},catalog:[],people:()=>[],online:()=>true,
       local:(k,f)=>structuredClone(storage.get(k)??f),save:(k,v)=>storage.set(k,structuredClone(v)),
       panel:()=>({querySelector:s=>slots[s.slice(9)]}),onClose:fn=>{closeFn=fn},close:()=>closeFn?.(),
       say:m=>messages.push(m),sound(){},transit:p=>trips.push(p),
@@ -400,7 +410,7 @@ test('ORA-TUBE-FREIGHT-FAIL-CLOSED • F-R3-1 throwing api.freight() fails close
     return {actor:'u1',entries:[{x:0,y:0}],warned:false}
   })
   t.after(()=>ret.api.close())
-  ret.floor.act(ret.floor.objects(1088,0).find(o=>o.kind==='iris'))
+  ret.floor.act(ret.floor.objects(WAREHOUSE_W,0).find(o=>o.kind==='iris'))
   failMode='all';ret.X.value='0';ret.Y.value='0'
   assert.doesNotThrow(()=>ret.slots.form.onsubmit({preventDefault(){}}))
   assert.equal(ret.slots.div.textContent,'MAINTENANCE')
@@ -460,15 +470,15 @@ test('ORA-TUBE-FREIGHT-FAIL-CLOSED • F-R3-1 throwing api.freight() fails close
 
 test('ORA-TUBE-REPLAY-SAFETY • F-R3-2 sparse trip array holes and F-R3-3 extreme ±1e308 coordinates never emit NaN or Infinity',()=>{
   // F-R3-2: Sparse holes must bypass nothing and return the person untouched.
-  const sparse1={x:0,y:0,trip:[1000,,,1088,0,0]}
+  const sparse1={x:0,y:0,trip:[1000,,,WAREHOUSE_W,0,0]}
   assert.equal(replayTrip(sparse1,1500),sparse1)
-  const sparse2={x:0,y:0,trip:[,0,0,1088,0,0]}
+  const sparse2={x:0,y:0,trip:[,0,0,WAREHOUSE_W,0,0]}
   assert.equal(replayTrip(sparse2,1500),sparse2)
-  const nonNum={x:0,y:0,trip:['1000',0,0,1088,0,0]}
+  const nonNum={x:0,y:0,trip:['1000',0,0,WAREHOUSE_W,0,0]}
   assert.equal(replayTrip(nonNum,1500),nonNum)
-  const shortTrip={x:0,y:0,trip:[1000,0,0,1088,0]}
+  const shortTrip={x:0,y:0,trip:[1000,0,0,WAREHOUSE_W,0]}
   assert.equal(replayTrip(shortTrip,1500),shortTrip)
-  const longTrip={x:0,y:0,trip:[1000,0,0,1088,0,0,1]}
+  const longTrip={x:0,y:0,trip:[1000,0,0,WAREHOUSE_W,0,0,1]}
   assert.equal(replayTrip(longTrip,1500),longTrip)
 
   // F-R3-3: Extreme finite coords overflowing dist() or flight() fall back to stationary finite person position.
@@ -483,9 +493,112 @@ test('ORA-TUBE-REPLAY-SAFETY • F-R3-2 sparse trip array holes and F-R3-3 extre
     assert.ok(Number.isFinite(out.x)&&Number.isFinite(out.y))
   }
   // Approach interpolation divides left/d before multiplying so a long finite approach cannot overflow to -Infinity.
-  const approachFar=replayTrip({x:0,y:0,trip:[0,-1e308,0,-1e308+1088,0,0]},2000)
+  const approachFar=replayTrip({x:0,y:0,trip:[0,-1e308,0,-1e308+WAREHOUSE_W,0,0]},2000)
   assert.equal(approachFar.moving,true)
   assert.ok(Number.isFinite(approachFar.x)&&Number.isFinite(approachFar.y))
   assert.equal(approachFar.x,-440)
   assert.equal(approachFar.y,0)
+})
+
+test('ORA-TUBE-2X-AND-LABELS • #28269 2x tile spacing, clean x.y iris dot labels, and word-boundary fitLabel',()=>{
+  assert.equal(WAREHOUSE_W,2176)
+  assert.equal(WAREHOUSE_H,1792)
+  assert.equal(dot({x:0,y:0}),'0.0')
+  assert.equal(dot({x:0,y:1}),'0.1')
+  assert.equal(dot({x:6,y:2}),'6.2')
+  assert.equal(dot({x:5,y:17}),'5.17')
+  // No spaces or trailing dot.
+  for(const p of [{x:0,y:0},{x:1,y:2},{x:12,y:345}]){
+    assert.match(dot(p),/^\d+\.\d+$/)
+  }
+  // Smart word-boundary wrapping prevents mid-word chops like "Pinball Tabl".
+  assert.deepEqual(fitLabel('Pinball Table',11,2),['Pinball','Table'])
+  assert.deepEqual(fitLabel('Asteroids',11,2),['Asteroids'])
+  const clipped=fitLabel('Super Ultra Long Game Title',11,2)
+  assert.equal(clipped.length,2)
+  assert.ok(clipped.every(l=>l.length<=11))
+  assert.ok(clipped[1].endsWith('…'))
+})
+
+test('ORA-TUBE-KIOSK-AND-CEILING • #28269 MAP kiosk pedestal stays below housing top and walk-in tube extends into ceiling header',()=>{
+  const rects=[],ovals=[],arcs=[]
+  const ctx=new Proxy({
+    fillRect:(x,y,w,h)=>rects.push({x,y,w,h,fill:ctx.fillStyle}),
+    ellipse:(x,y,rx,ry)=>ovals.push({x,y,rx,ry,fill:ctx.fillStyle}),
+    arc:(x,y,r,a0,a1)=>arcs.push({x,y,r,a0,a1})
+  },{get:(o,k)=>o[k]??(()=>{})})
+
+  // Terminal / MAP kiosk: zero geometry sticks above display housing top (y = -82).
+  drawWarehouseItem(ctx,{kind:'terminal',label:'Map',x:0,y:0,w:42,h:36},{time:0})
+  assert.ok(rects.length>0)
+  for(const r of rects) assert.ok(r.y>=-82,`terminal rect above display top: y=${r.y}`)
+  assert.ok(rects.some(r=>r.y===-22&&r.y+r.h>=4),'short floor pedestal connects base to housing bottom')
+
+  // Walk-in tube: extends continuously upward past y=-270 into corner bend + ceiling header, no dark top cap.
+  rects.length=0;ovals.length=0;arcs.length=0
+  drawWarehouseItem(ctx,{kind:'tube',label:'Tube',x:0,y:0,w:64,h:46},{open:0,shut:0,time:0})
+  assert.ok(rects.some(r=>r.y<=-360&&r.x>=62),'ceiling header run drawn above riser')
+  assert.ok(arcs.length>=3,'smooth corner bend elbow arcs connect vertical riser to ceiling header')
+  assert.ok(!ovals.some(o=>o.y<-100&&o.fill==='#101c2a'),'no dark solid cap closing top of tube cylinder')
+})
+
+test('ORA-TUBE-ROUTE-TRIP • #28269 iris-to-iris routes through closest registered walk-in and replayTrip supports 8-element stopover tuples',()=>{
+  // No registered walk-ins -> fail closed.
+  assert.deepEqual(routeTrip({x:1,y:0},{x:5,y:17},[]),[])
+  // Direct walk-in return -> single underground leg.
+  const direct=routeTrip({x:1,y:0},{x:0,y:0},[{x:0,y:0},{x:8,y:0}])
+  assert.equal(direct.length,1)
+  assert.equal(direct[0].fromKind,'iris')
+  assert.equal(direct[0].toKind,'tube')
+  assert.equal(direct[0].underground,true)
+  // Iris-to-iris -> 2 legs stopping over at closest registered walk-in (4,0 beats 0,0 and 20,0).
+  const multi=routeTrip({x:5,y:1},{x:9,y:2},[{x:0,y:0},{x:4,y:0},{x:20,y:0}])
+  assert.equal(multi.length,2)
+  assert.deepEqual(multi[0].from,{x:5,y:1})
+  assert.deepEqual(multi[0].to,{x:4,y:0})
+  assert.equal(multi[0].fromKind,'iris')
+  assert.equal(multi[0].toKind,'tube')
+  assert.equal(multi[0].underground,true)
+  assert.deepEqual(multi[1].from,{x:4,y:0})
+  assert.deepEqual(multi[1].to,{x:9,y:2})
+  assert.equal(multi[1].fromKind,'tube')
+  assert.equal(multi[1].toKind,'iris')
+  assert.equal(multi[1].underground,false)
+  // Object map format and invalid coords (service void 3,3) handled safely.
+  const fromMap=routeTrip({x:1,y:0},{x:6,y:2},{'0,0':{x:0,y:0},'3,3':{x:3,y:3},'1,0':{x:1,y:0}})
+  assert.equal(fromMap.length,2)
+  assert.deepEqual(fromMap[0].to,{x:0,y:0},'ignores non-walk-in and void entries')
+  assert.deepEqual(routeTrip({x:3,y:3},{x:0,y:0},[{x:0,y:0}]),[])
+  // 8-element stopover replayTrip tuple: leg1 iris->tube, leg2 tube->iris, terminates ride=null after 10.2s.
+  const fromX=WAREHOUSE_W,viaX=0,toX=2*WAREHOUSE_W
+  const rider={x:fromX,y:0,trip:[1000,fromX,0,viaX,0,toX,0,1]}
+  const leg1=replayTrip(rider,1000+2000)
+  assert.equal(leg1.ride.from.kind,'iris')
+  assert.equal(leg1.ride.to.kind,'tube')
+  const leg2=replayTrip(rider,1000+5100+2000)
+  assert.equal(leg2.ride.from.kind,'tube')
+  assert.equal(leg2.ride.to.kind,'iris')
+  const done=replayTrip(rider,1000+10300)
+  assert.equal(done.x,toX)
+  assert.equal(done.y,0)
+  assert.equal(done.ride,null)
+})
+
+test('ORA-TUBE-STEP-CLEAR • #28269 step() handles NaN/negative dt safely and always clears riding() at completion',t=>{
+  const saved=globalThis.document
+  if(!saved)globalThis.document={createElement:()=>({})}
+  const {api,player,press,submit,floor}=model()
+  t.after(()=>{api.close();if(!saved)delete globalThis.document})
+  press('tube');press('tube');press('tube')
+  submit(1,0)
+  assert.equal(floor.riding(),true)
+  // NaN / negative dt must not corrupt state or leave NaN coords.
+  floor.step(NaN)
+  floor.step(-5)
+  assert.ok(Number.isFinite(player.x)&&Number.isFinite(player.y))
+  // Advancing past 5.1s always terminates riding() cleanly at target iris.
+  floor.step(0.01) // finish zero-length approach -> r.t = 0
+  floor.step(5.1)
+  assert.equal(floor.riding(),false)
+  assert.deepEqual(player,{x:WAREHOUSE_W,y:0})
 })

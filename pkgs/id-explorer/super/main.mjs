@@ -16,7 +16,7 @@ import {cabinetURL,cabinetView} from './cabinet.mjs'
 import {clickWalk,destinations} from './walk.mjs'
 import {touchControls} from './touch.mjs'
 import {art,seatedActor} from './art.mjs'
-import {warehouse} from './tube.mjs'
+import {warehouse,WAREHOUSE_HALF_W} from './tube.mjs'
 import {atmosphere,alcoholStage,CHAT_CHANNELS,parseChatChannel,canHearMessage} from './atmosphere.mjs'
 import {backroom,createPoolAnimator,shoot} from './backroom.mjs'
 import {connect} from './sync.mjs'
@@ -687,69 +687,29 @@ export function computeOffscreenIndicator(speaker,camX,camY,viewW,viewH,margin=2
 }
 
 function collectWarehouseProps(tubeObj,camX,camY,viewW,viewH) {
-  if(!tubeObj||typeof tubeObj.objects!=='function')return []
-  const left=Math.max(-544,camX-viewW/2-120), right=camX+viewW/2+120
-  const top=camY-viewH/2-160, bottom=Math.min(220,camY+viewH/2+120)
-  if(bottom<top||right<left)return []
-  const seen=new Set(), out=[]
+  if(!tubeObj||typeof tubeObj.objects!=='function')return {floor:[],props:[]}
+  const left=Math.max(-WAREHOUSE_HALF_W,camX-viewW/2-320), right=camX+viewW/2+320
+  const top=camY-viewH/2-180, bottom=Math.min(220,camY+viewH/2+420)
+  if(bottom<top||right<left)return {floor:[],props:[]}
+  const seen=new Set(), floor=[], props=[]
   const step=280
   for(let gx=left;gx<=right+step;gx+=step){
     for(let gy=top;gy<=bottom+step;gy+=step){
       const list=tubeObj.objects(Math.min(gx,right),Math.min(gy,bottom))
       if(!Array.isArray(list))continue
       for(const o of list){
-        if(!o||o.kind==='iris')continue
+        if(!o)continue
         const key=o.kind+':'+o.x+':'+o.y
         if(seen.has(key))continue
         seen.add(key)
-        if(Math.abs(camX-o.x)<viewW/2+(o.w||0)/2+110&&Math.abs(camY-o.y)<viewH/2+(o.h||0)/2+160){
-          out.push(o)
+        if(Math.abs(camX-o.x)<viewW/2+(o.w||0)/2+320&&o.y-camY<viewH/2+420&&camY-o.y<viewH/2+185){
+          if(o.kind==='iris')floor.push(o)
+          else props.push(o)
         }
       }
     }
   }
-  return out
-}
-
-function paintWarehouseProp(c,o,timeSec=0) {
-  c.save()
-  c.translate(o.x,o.y)
-  const lamp='#7bf8c0', silver='#b4c6cc', iron='#53657a', dark='#101c2a'
-  const box=(x,y,w,h,col)=>{c.fillStyle=col;c.fillRect(x,y,w,h)}
-  const oval=(x,y,rx,ry,col)=>{c.fillStyle=col;c.beginPath();c.ellipse(x,y,rx,ry,0,0,Math.PI*2);c.fill()}
-  const label=(s,x,y,size,col,w=230)=>{c.textAlign='center';c.fillStyle=col;c.font='bold '+size+'px monospace';c.fillText(s,x,y,w)}
-  if(o.kind==='cabinet'){
-    const sx=o.station?.x??0, sy=o.station?.y??0, slot=o.slot??0
-    const accent='hsl('+((slot*51+sx*93+sy*7)%360)+' 88% 66%)'
-    box(-25,-55,50,74,dark);box(-23,-54,46,72,'#30425a');box(-22,-50,44,14,accent)
-    label((o.label??'').slice(0,12),0,-40,9,dark,42)
-    box(-19,-34,38,27,'#081327');box(-16,-31,32,21,'#183148')
-    for(let i=0;i<6;i++)box(-14+i*5,-16-(i+slot)%4*3,4,4,accent)
-    box(-25,-5,50,8,iron);box(-16,-8,2,7,silver);oval(-15,-9,3,3,'#f67867')
-    for(let i=0;i<3;i++)oval(6+i*6,-2-i,2,2,lamp)
-    box(-10,6,20,10,dark);box(4,8,2,6,accent)
-  }else if(o.kind==='tube'){
-    box(-34,-137,68,137,'#a7ffff20')
-    for(const s of [-1,1]){box(s*33-2,-145,4,147,silver);box(s*24-2,-123,4,122,'#c3fcff6b')}
-    for(const y of [-141,-110]){oval(0,y,39,12,iron);oval(0,y-5,39,11,silver);oval(0,y-6,33,8,dark)}
-    for(let i=-2;i<=2;i++)box(i*9-3,-103,6,4,lamp)
-  }else if(o.kind==='terminal'){
-    box(-8,-180,16,185,iron);box(-6,-180,3,180,silver)
-    box(-22,-80,46,64,dark);box(-24,-82,46,64,silver);box(-20,-78,38,50,'#082922')
-    for(let i=-12;i<=12;i+=8){box(i,-74,1,42,'#29644c');box(-16,i-54,30,1,'#29644c')}
-    box(-16,-76+((timeSec*20)%44),30,1,lamp);label('MAP',-1,-51,13,lamp)
-    box(-17,-25,12,4,iron);box(11,-25,5,4,'#ef802e')
-  }else{
-    const count=o.kind==='crate'?1:Math.max(1,Math.round((o.w||48)/48)), w=(o.w||48)/count
-    for(let i=0;i<count;i++){
-      const px=i*w-(o.w||48)/2
-      box(px,-36,w-2,55,'#714e3c');box(px,-36,w-2,14,'#cda067')
-      box(px+3,-20,w-8,34,'#9d714b');box(px+w/2-4,-36,8,52,'#d2af7a')
-      box(px+5,-16,13,9,'#eadbc2')
-      if(count>1)box(px,-1,w,5,iron)
-    }
-  }
-  c.restore()
+  return {floor,props}
 }
 
 const HAS_DOM = typeof document !== 'undefined' && typeof window !== 'undefined' && Boolean(document.getElementById?.('world'))
@@ -1316,14 +1276,18 @@ if (HAS_DOM) {
     ctx.setTransform(scale,0,0,scale,dx+swayDx,dy+swayDy)
     ctx.imageSmoothingEnabled=false;ctx.fillStyle='#130e22';ctx.fillRect(x-w/2-2,y-h/2-2,w+4,h+4)
     const scene=[ctx,x,y,w,h]
-    const showWarehouse=shouldDrawWarehouse(player)&&y-h/2<=220&&x+w/2> -544
+    const showWarehouse=shouldDrawWarehouse(player)&&y-h/2<=220&&x+w/2> -WAREHOUSE_HALF_W
     if(y+h/2>=220)hotel.draw(...scene)
-    if(showWarehouse)tube.draw(...scene)
+    const wh=showWarehouse?collectWarehouseProps(tube,x,y,w,h):{floor:[],props:[]}
+    const timeSec=time/1000
+    if(showWarehouse){
+      tube.draw(...scene,{skipProps:true})
+      for(const o of wh.floor)tube.paint(ctx,o,{time:timeSec})
+    }
     const visible=o=>Math.abs(x-o.x)<w/2+(o.w||0)/2+110&&Math.abs(y-o.y)<h/2+(o.h||0)/2+160
     const actors=[...(!api.online()&&hide?[]:api.people().filter(visible)),player].map(o=>seatedActor(o,hotel.objects))
     const drawables=y+h/2>=180?hotel.objects.filter(visible):[]
-    const warehouseProps=showWarehouse?collectWarehouseProps(tube,x,y,w,h).map(o=>({...o,_warehouse:true})):[]
-    const drawnActors=[]
+    const warehouseProps=wh.props.map(o=>({...o,_warehouse:true}))
     // Always draw atmo.draw() so loose soccer balls north of y=220 render in the Warehouse (#27723).
     // Skylights, weather, and indoor light stay strictly behind y>=220 in atmo.effects().
     atmo.draw(...scene)
@@ -1331,8 +1295,7 @@ if (HAS_DOM) {
     const realRead=api.read
     for(const o of [...drawables,...warehouseProps,...actors].sort((a,b)=>a.y-b.y)){
       if(o._warehouse){
-        const occludes=drawnActors.some(a=>a.y<o.y&&Math.abs(a.x-o.x)<(o.w||48)/2+26&&a.y>o.y-170)
-        if(occludes)paintWarehouseProp(ctx,o,time/1000)
+        tube.paint(ctx,o,{time:timeSec})
         continue
       }
       if(o.kind){
@@ -1343,7 +1306,6 @@ if (HAS_DOM) {
         continue
       }
       if(o.id===player.id&&tube.riding())continue
-      drawnActors.push(o)
       const syncState=o.id===player.id?'live':resolveSyncState(o,api.online())
       ctx.save()
       if(syncState!=='live')applyGrayscale(ctx)

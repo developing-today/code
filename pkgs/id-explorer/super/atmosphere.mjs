@@ -1,5 +1,6 @@
 // Super • Hotel time, environmental audio and free play
 import { pitches } from './floor.mjs'
+import { WAREHOUSE_HALF_W } from './tube.mjs'
 
 export const MAX_BALL_SPEED = 800
 export const MAX_SUBSTEPS = 256
@@ -234,10 +235,10 @@ export function trajectory(start, objects) {
         b.vz=b.vz< -45 ? -b.vz*.48 : 0
       }
       for (const o of obstacles) collide(b,o)
-      // Match server Warehouse western boundary (world.mjs bounds: x >= -544 for y < 220, #27723).
+      // Match server Warehouse western boundary (world.mjs bounds: x >= -WAREHOUSE_HALF_W for y < 220, #27723).
       // Only clamp when entering from the Warehouse side so airborne Arcade balls don't teleport east.
-      if(prevX>=-544&&b.y<220&&b.x<-544){
-        b.x=-544
+      if(prevX>=-WAREHOUSE_HALF_W&&b.y<220&&b.x<-WAREHOUSE_HALF_W){
+        b.x=-WAREHOUSE_HALF_W
         if(b.vx<0)b.vx*=-.78
       }
     }

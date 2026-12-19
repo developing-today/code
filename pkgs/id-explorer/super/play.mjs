@@ -1,4 +1,5 @@
 // One collision model for both touch and keyboard. Footprints stay in world pixels.
+import {WAREHOUSE_W,WAREHOUSE_H,WAREHOUSE_HALF_W} from './tube.mjs'
 export const SCALE_FACTORS = Object.freeze({ small: 0.82, medium: 1.0, large: 1.28 })
 export const AVATAR_RADIUS_RATIO = Object.freeze({ small: 0.29 / 0.35, medium: 1, large: 0.45 / 0.35 })
 export const SOCCER_GATE_SPEED_FACTOR = 0.72
@@ -292,7 +293,7 @@ export function movement(p, api = {}) {
         const q = { x: p.x, y: p.y }
         q[axis] += delta
         const hitBounds =
-          (q.y < 220 && (q.x < -524 || q.x > 1088 * 2147483647 || q.y < -896 * 2147483647 || (q.y > 195 && Math.abs(q.x) > 49))) ||
+          (q.y < 220 && (q.x < -WAREHOUSE_HALF_W + 20 || q.x > WAREHOUSE_W * 2147483647 || q.y < -WAREHOUSE_H * 2147483647 || (q.y > 195 && Math.abs(q.x) > 49))) ||
           (q.y >= 220 && ((q.x <= -60 && q.y <= 1852 && readState('arcade', false)) || (q.x >= 1888 && q.y <= 1312 && readState('den', false)))) ||
           (q.y >= 220 && (q.x < -1440 || q.x > 3052 || q.y > 5316))
         if (hitBounds) {

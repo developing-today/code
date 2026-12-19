@@ -18,6 +18,7 @@ import {
   ACHIEVEMENT_CATALOG,signAchievementProof,verifyAchievementClaim,
 } from './avatars/achievements.mjs'
 import {isNpcId,isReservedServiceId,isValidRole} from './themes/roles.mjs'
+import {WAREHOUSE_W,WAREHOUSE_H,WAREHOUSE_HALF_W,ENTRY_IRIS_OFFSET} from './tube.mjs'
 
 export {CHAT_CHANNELS,canHearMessage,parseChatChannel}
 export const SPRINT_MAX_SPEED = 390
@@ -51,7 +52,7 @@ const safe = (s,n) => typeof s === 'string' ? s.replace(/[\x00-\x1f\x7f-\x9f\u20
 const size = s => new TextEncoder().encode(s).length
 const inside = (p,x1,y1,x2,y2) => p.x>=x1 && p.x<=x2 && p.y>=y1 && p.y<=y2
 const bounds = p => p && Number.isFinite(p.x) && Number.isFinite(p.y) && (
-  p.y<220 ? inside(p,-544,-896*(2**31),1088*(2**31),220) : inside(p,-1460,220,3072,5336))
+  p.y<220 ? inside(p,-WAREHOUSE_HALF_W,-WAREHOUSE_H*(2**31),WAREHOUSE_W*(2**31),220) : inside(p,-1460,220,3072,5336))
 function inRoom(p,key) {
   if(key==='arcade') return inside(p,-1472,208,-60,1852)
   if(key==='den') return inside(p,1888,208,3084,1312)
@@ -111,13 +112,13 @@ function parseInterest(raw) {
     if(!a||typeof a!=='object'||Array.isArray(a))return undefined
     if(Object.hasOwn(a,'r')){
       if(Object.keys(a).some(k=>k!=='x'&&k!=='y'&&k!=='r'))return undefined
-      if(![a.x,a.y,a.r].every(Number.isFinite)||Math.abs(a.x)>1088*(2**31)||Math.abs(a.y)>896*(2**31)||a.r<0||a.r>MAX_AOI_RADIUS)return undefined
+      if(![a.x,a.y,a.r].every(Number.isFinite)||Math.abs(a.x)>WAREHOUSE_W*(2**31)||Math.abs(a.y)>WAREHOUSE_H*(2**31)||a.r<0||a.r>MAX_AOI_RADIUS)return undefined
       out.aoi={x:a.x,y:a.y,r:a.r}
     }else{
       if(Object.keys(a).some(k=>k!=='x1'&&k!=='y1'&&k!=='x2'&&k!=='y2'))return undefined
       if(![a.x1,a.y1,a.x2,a.y2].every(Number.isFinite)||a.x2<a.x1||a.y2<a.y1||
         a.x2-a.x1>MAX_AOI_SPAN||a.y2-a.y1>MAX_AOI_SPAN||
-        Math.abs(a.x1)>1088*(2**31)||Math.abs(a.x2)>1088*(2**31)||Math.abs(a.y1)>896*(2**31)||Math.abs(a.y2)>896*(2**31))return undefined
+        Math.abs(a.x1)>WAREHOUSE_W*(2**31)||Math.abs(a.x2)>WAREHOUSE_W*(2**31)||Math.abs(a.y1)>WAREHOUSE_H*(2**31)||Math.abs(a.y2)>WAREHOUSE_H*(2**31))return undefined
       out.aoi={x1:a.x1,y1:a.y1,x2:a.x2,y2:a.y2}
     }
   }
@@ -304,7 +305,7 @@ function station(s,walk) {
   if(!s||![s.x,s.y].every(n=>int(n,0,2147483647))||(s.x%4===3&&s.y%4===3)) return null
   const entry=!(s.x%4||s.y%4)
   if(walk&&!entry) return null
-  return {x:s.x*1088-(!walk&&entry?112:0),y:-s.y*896}
+  return {x:s.x*WAREHOUSE_W-(!walk&&entry?ENTRY_IRIS_OFFSET:0),y:-s.y*WAREHOUSE_H}
 }
 export function destination(p,t) {
   const from=station(t.source,!t.returning)
@@ -1859,7 +1860,7 @@ export class SuperWorld {
       this.save(ws,a,'trip',{phase:m.phase,x:p.x,y:p.y,trip:a.trip})
       if(finishedTrip&&a.user===p.id){
         this.issueAchievement(p.id,'tube_commuter',{worldProof:`${finishedTrip.x},${finishedTrip.y}`,now})
-        if(Math.max(Math.abs(finishedTrip.x)/1088,Math.abs(finishedTrip.y)/896)>100)
+        if(Math.max(Math.abs(finishedTrip.x)/WAREHOUSE_W,Math.abs(finishedTrip.y)/WAREHOUSE_H)>100)
           this.issueAchievement(p.id,'siberia_pioneer',{worldProof:`${finishedTrip.x},${finishedTrip.y}`,now})
       }
       return
