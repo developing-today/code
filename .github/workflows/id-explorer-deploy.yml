@@ -393,6 +393,7 @@ jobs:
           set -euo pipefail
           wrangler=node_modules/.bin/wrangler
           "$wrangler" r2 bucket info id-launchpad-releases || "$wrangler" r2 bucket create id-launchpad-releases
+          node archive-validators.mjs
           # /version and Cloudflare version metadata feed the running-revision census.
           tag="git-$(printf '%s' "$GITHUB_SHA" | cut -c1-12)"
           "$wrangler" deploy -c wrangler.launchpad.jsonc \
