@@ -46,6 +46,26 @@ TurnsText := {}.{
         }
     }
 
+    CompletedScore := { totals : Scorecard.Totals, accepted_commands : U64 }.{}
+    CompletedFailure := [ReplayRejected(ReplayFailure), Incomplete({ accepted_commands : U64, open_categories : U64 })].{}
+
+    ## Recompute the result of a complete game from trusted rules, the seed
+    ## and its capped text tape. Does not establish who made the moves.
+    completed_score : U64, List(Str) -> Try(CompletedScore, CompletedFailure)
+    completed_score = |seed, commands| match replay(seed, commands) {
+        Err(problem) => Err(CompletedFailure.ReplayRejected(problem))
+        Ok(audit) => {
+            summary = Scorecard.totals(audit.state.card)
+            accepted_commands = audit.state.sequence
+            if summary.complete { Ok({ totals: summary, accepted_commands }) }
+            else {
+                Err(CompletedFailure.Incomplete({
+                    accepted_commands, open_categories: 13 - List.len(audit.state.card.used),
+                }))
+            }
+        }
+    }
+
     ResumeFailure := [TooManyCommands, SequenceExhausted, RejectedReplay(ReplayFailure)].{}
 
     ## Continue a trusted five-dice checkpoint. Both command budgets apply.

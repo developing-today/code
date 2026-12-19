@@ -152,3 +152,22 @@ expect {
         _ => Bool.False
     }
 }
+
+expect match TurnsText.completed_score(37, text_game) {
+    Ok(proof) => proof.accepted_commands == 26 and proof.totals.complete
+        and proof.totals.upper == 23 and proof.totals.lower == 15 and proof.totals.total == 38
+    Err(_) => Bool.False
+}
+
+expect match TurnsText.completed_score(37, List.take_first(text_game, 2)) {
+    Err(TurnsText.CompletedFailure.Incomplete(details)) =>
+        details.accepted_commands == 2 and details.open_categories == 12
+    _ => Bool.False
+}
+
+expect match TurnsText.completed_score(37, List.append(text_game, "roll")) {
+    Err(TurnsText.CompletedFailure.ReplayRejected(TurnsText.ReplayFailure.Rejected({
+        ordinal, reason: TurnsText.Failure.Refused(Turns.Failure.Completed),
+    }))) => ordinal == 27
+    _ => Bool.False
+}
