@@ -1,6 +1,7 @@
 // A public score is a player's claim, never proof of a win. Local saves,
 // match inputs, other seats and the list of accounts you follow stay private.
 import { initializeWake, wakeBoard, submitWake, wakeStandings } from "./wake-league.mjs";
+import { hasSoloBoard, validPoints } from "../player/club/app-services.mjs";
 import { midway } from "../../id/examples/roc-web-wasm/web/midway.mjs";
 
 const headers = { "cache-control": "private, no-store", "x-content-type-options": "nosniff" };
@@ -61,7 +62,7 @@ function update(query, viewer, game, difficulty, message) {
     case "score": {
       only("score");
       const { score } = message;
-      check(Number.isSafeInteger(score) && score >= 0 && score <= 1e9, "Invalid score.");
+      check(validPoints(game, score), "Invalid score.");
       check(query("SELECT 1 FROM league_players WHERE id=?", viewer).length,
         "Publish your profile before posting a score.", 409);
       query(`INSERT INTO league_scores VALUES(?,?,?,?) ON CONFLICT(id,game,difficulty)
@@ -126,9 +127,9 @@ export async function leagueResponse(request, storage, actor, admit) {
     const wake = game === "wake-rush" ? wakeBoard(params, check) : null;
     if (!wake) check([...params.keys()].every(k => ["game", "difficulty", "following"].includes(k) && params.getAll(k).length === 1),
       "Unexpected league parameters.");
-    check(wake || game === "pacifism" || midway.has(game), "Select a Midway game.");
+    check(wake || game === "pacifism" || hasSoloBoard(game) || midway.has(game), "Select a league game.");
     const validBoard = wake ? true : game === "pacifism" ? /^2[1-8]$/.test(level ?? "") :
-      level === "2" || (midway.get(game).playhouse && ["1", "3"].includes(level));
+      level === "2" || (midway.get(game)?.playhouse && ["1", "3"].includes(level));
     check(validBoard, "Select a league board.");
     check(filter == null || filter === "1" || filter === "0", "Invalid following filter.");
     const difficulty = Number(level);
