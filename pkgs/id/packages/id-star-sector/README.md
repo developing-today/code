@@ -20,3 +20,11 @@ ship. It returns the post-sale ship, exact cash amounts and fuel used, or
 the same refusal the real commands would give. Reported margin also
 deducts the advisory replacement value of burned fuel at the departure
 port. The post-sale ship has not bought replacement fuel.
+
+Sector.opportunities lists one profitable, currently feasible order for
+each destination and commodity combination. It checks every legal
+quantity through the same preview used for individual quotes. Net margin
+includes advisory fuel replacement, so a route that only breaks even is
+omitted. Results follow port order and then ore/food; the best quantity
+for each pair prefers fewer units if the profit ties. Existing cargo is
+not sold, no refuelling is simulated, and the input ship is unchanged.

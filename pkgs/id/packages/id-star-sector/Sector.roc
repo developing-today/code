@@ -117,6 +117,27 @@ Sector := {}.{
         }
     }
 
+    Opportunity := { destination : Port, goods : Goods, units : U64, profit : U64, plan : Preview }.{}
+
+    ## One best positive-margin plan per port/good pair, in Hub, Mine,
+    ## Garden order (ore before food). Ties prefer fewer units.
+    opportunities : State -> Try(List(Opportunity), Failure)
+    opportunities = |state| {
+        if !valid(state) { Err(Failure.BadState) }
+        else {
+            ports = [Port.Hub, Port.Mine, Port.Garden]
+            Ok(List.fold(ports, [], |known, destination| {
+                if distance(state.port, destination) == 0 { known }
+                else { List.fold([Goods.Ore, Goods.Food], known, |results, goods| {
+                    match best_order(state, destination, goods) {
+                        Err(_) => results
+                        Ok(order) => List.append(results, order)
+                    }
+                }) }
+            }))
+        }
+    }
+
     ## Starter goal: return to Hub with at least eighty credits.
     milestone : State -> Bool
     milestone = |state| valid(state) and distance(state.port, Port.Hub) == 0 and state.credits >= 80
@@ -140,6 +161,20 @@ Sector := {}.{
         }
     }
 
+}
+
+best_order : Sector.State, Sector.Port, Sector.Goods -> Try(Sector.Opportunity, [NoProfit])
+best_order = |state, destination, goods| {
+    List.fold([1.U64, 2, 3, 4, 5, 6], Err(NoProfit), |best, units| match Sector.preview(state, destination, goods, units) {
+        Err(_) => best
+        Ok(plan) => match plan.margin {
+            Sector.Margin.Profit(profit) => match best {
+                Ok(old) => if profit > old.profit { Ok({ destination, goods, units, profit, plan }) } else { best }
+                Err(_) => Ok({ destination, goods, units, profit, plan })
+            }
+            _ => best
+        }
+    })
 }
 
 valid : Sector.State -> Bool
