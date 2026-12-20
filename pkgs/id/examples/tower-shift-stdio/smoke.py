@@ -28,3 +28,13 @@ assert frames[10][:-1] == frames[9][:-1] and frames[10][-1].startswith("Solved."
 assert frames[-2][0] == "TOWER SHIFT disks=5 turns=0 target=31", frames
 assert frames[-1][-1] == "BYE tower-shift", frames
 print("ID_TOWER_SHIFT_NATIVE_OK")
+
+preview_commands = ("moves", "ac", "moves", *solve(3, "a", "b", "c")[1:], "moves", "quit")
+preview_run = subprocess.run([str(exe)], input="\n".join(preview_commands) + "\n",
+                             text=True, capture_output=True, check=True, timeout=20)
+previews = [f.splitlines() for f in re.split(r"(?m)(?=^TOWER SHIFT )", preview_run.stdout)
+            if f.startswith("TOWER SHIFT ")]
+for index, expected in ((1, "MOVES ab, ac"), (3, "MOVES ab, ca, cb"), (10, "MOVES none")):
+    assert previews[index][:-1] == previews[index-1][:-1], previews
+    assert previews[index][-1] == expected, previews
+print("ID_TOWER_SHIFT_MOVES_OK")

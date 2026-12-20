@@ -37,10 +37,28 @@ update = |model, raw| match Str.trim(raw) {
     "4" => start(Tower.Size.Four)
     "5" => start(Tower.Size.Five)
     "restart" => start(model.state.size)
-    "help" => { ..model, reply: "AB means A to B: type ab/ac/ba/bc/ca/cb. The first number on each peg is its top. Choose 3, 4, or 5 disks." }
+    "moves" => { ..model, reply: choices(model.state) }
+    "help" => { ..model, reply: "AB means A to B: type ab/ac/ba/bc/ca/cb. Type moves for legal moves. The first number on each peg is its top. Choose 3, 4, or 5 disks." }
     "quit" => { ..model, reply: "BYE tower-shift" }
     "" | "look" => model
     _ => { ..model, reply: "Unknown move. Type help." }
+}
+
+peg_key : Tower.Peg -> Str
+peg_key = |peg| match peg {
+    Tower.Peg.A => "a"
+    Tower.Peg.B => "b"
+    Tower.Peg.C => "c"
+}
+
+choices : Tower.State -> Str
+choices = |state| {
+    legal = Tower.legal(state)
+    if List.len(legal) == 0 { "MOVES none" }
+    else {
+        tokens = List.map(legal, |action| Str.join_with([peg_key(action.from), peg_key(action.to)], ""))
+        Str.join_with(["MOVES ", Str.join_with(tokens, ", ")], "")
+    }
 }
 
 peg_line : Str, List(U64) -> Str

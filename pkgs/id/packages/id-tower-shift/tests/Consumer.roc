@@ -47,3 +47,35 @@ expect {
         }
     }
 }
+
+expect {
+    s = Tower.start(Tower.Size.Three)
+    match Tower.legal(s) {
+        [first, second] => match (first.from, first.to, second.from, second.to) {
+            (Tower.Peg.A, Tower.Peg.B, Tower.Peg.A, Tower.Peg.C) => s.turns == 0
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+}
+
+expect {
+    s = Tower.start(Tower.Size.Four)
+    match Tower.play(s, Tower.Peg.A, Tower.Peg.C) {
+        Err(_) => Bool.False
+        Ok(next) => {
+            options = Tower.legal(next)
+            List.len(options) == 3 and List.all(options, |option| match Tower.play(next, option.from, option.to) {
+                Ok(moved) => moved.turns == 2
+                Err(_) => Bool.False
+            })
+        }
+    }
+}
+
+expect {
+    s = Tower.start(Tower.Size.Five)
+    capped : Tower.State
+    capped = { ..s, turns: 256 }
+    List.len(Tower.legal(capped)) == 0
+}
