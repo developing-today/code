@@ -30,9 +30,7 @@ harder = (
     "word 17 18", "word 12 7", "e", "e", "e", "next", "restart", "quit",
 )
 result = subprocess.run(
-    [str(native)], input="
-".join(harder) + "
-", check=True,
+    [str(native)], input="\n".join(harder) + "\n", check=True,
     capture_output=True, text=True, timeout=20,
 )
 levels = [part.splitlines() for part in
