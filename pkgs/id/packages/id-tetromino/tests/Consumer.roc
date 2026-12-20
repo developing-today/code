@@ -1,5 +1,6 @@
 import tetromino.PieceCells
 import tetromino.Well
+import tetromino.Bag
 
 Consumer := {}.{}
 
@@ -119,4 +120,35 @@ expect match Well.from_rows(List.concat(List.repeat(0, 19), [1017])) {
             cleared.rows == [19] and Well.row_masks(cleared.board) == List.concat(List.repeat(0, 19), [6])
         }
     }
+}
+
+piece_name : PieceCells.Kind -> Str
+piece_name = |kind| match kind {
+    PieceCells.Kind.I => "I"
+    PieceCells.Kind.J => "J"
+    PieceCells.Kind.L => "L"
+    PieceCells.Kind.O => "O"
+    PieceCells.Kind.S => "S"
+    PieceCells.Kind.T => "T"
+    PieceCells.Kind.Z => "Z"
+}
+
+expect {
+    bag = Bag.draw(0)
+    List.map(bag.pieces, piece_name) == ["T", "Z", "I", "J", "L", "O", "S"] and bag.next_seed == 1105902161
+}
+
+expect {
+    seeds = List.concat(List.map_with_index(List.repeat(0.U64, 64), |_, i| i), [18_446_744_073_709_551_615])
+    List.all(seeds, |seed| {
+        bag = Bag.draw(seed)
+        next = Bag.draw(bag.next_seed)
+        full_bag(bag.pieces) and full_bag(next.pieces) and bag.next_seed > 0 and bag.next_seed < 2147483647
+    })
+}
+
+full_bag : List(PieceCells.Kind) -> Bool
+full_bag = |pieces| {
+    names = List.map(pieces, piece_name)
+    List.len(names) == 7 and List.all(["I", "J", "L", "O", "S", "T", "Z"], |name| List.any(names, |actual| actual == name))
 }

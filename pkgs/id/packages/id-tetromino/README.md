@@ -18,3 +18,5 @@ refused without changing the input. There are no hidden spawn rows or wall kicks
 the original zero-based row indices, top to bottom. Surviving rows keep
 their order and empty rows are inserted above them. This operation is
 separate from locking and does not score a clear.
+
+Bag.draw returns a seeded permutation of all seven pieces and the next generator seed. Pass next_seed to continue with another bag. Intended for reproducible gameplay, not security.
