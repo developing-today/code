@@ -130,3 +130,45 @@ expect {
         )
     )
 }
+
+reach_bounds : GridPath.Bounds
+reach_bounds = { columns: 3, rows: 2 }
+reach_start : GridPath.Cell
+reach_start = { x: 0, y: 0 }
+reach_costs : List(U64)
+reach_costs = [1, 1, 4, 1, 0, 1]
+
+reach_is : U64, U64, List((U64, U64, U64)) -> Bool
+reach_is = |ceiling, limit, expected| match GridPath.reachable(reach_bounds, reach_start, ceiling, limit, reach_costs) {
+    Err(_) => Bool.False
+    Ok(cells) => List.map(cells, |item| (item.cell.x, item.cell.y, item.cost)) == expected
+}
+
+expect reach_is(0, 1, [(0, 0, 0)])
+expect reach_is(1, 3, [(0, 0, 0), (1, 0, 1), (0, 1, 1)])
+expect reach_is(4, 3, [(0, 0, 0), (1, 0, 1), (0, 1, 1)])
+expect reach_is(6, 5, [(0, 0, 0), (1, 0, 1), (0, 1, 1), (2, 0, 5), (2, 1, 6)])
+expect match GridPath.reachable(reach_bounds, reach_start, 6, 3, reach_costs) {
+    Err(GridPath.WeightedFailure.SearchLimit) => Bool.True
+    _ => Bool.False
+}
+expect match GridPath.reachable(reach_bounds, reach_start, 0, 0, reach_costs) {
+    Err(GridPath.WeightedFailure.SearchLimit) => Bool.True
+    _ => Bool.False
+}
+expect match GridPath.reachable(reach_bounds, { x: 1, y: 1 }, 6, 5, reach_costs) {
+    Err(GridPath.WeightedFailure.BlockedEndpoint) => Bool.True
+    _ => Bool.False
+}
+expect match GridPath.reachable(reach_bounds, { x: 3, y: 0 }, 6, 5, reach_costs) {
+    Err(GridPath.WeightedFailure.Outside) => Bool.True
+    _ => Bool.False
+}
+expect match GridPath.reachable(reach_bounds, reach_start, 6, 5, [1, 1]) {
+    Err(GridPath.WeightedFailure.InvalidCosts) => Bool.True
+    _ => Bool.False
+}
+expect match GridPath.reachable({ columns: 257, rows: 1 }, reach_start, 6, 5, reach_costs) {
+    Err(GridPath.WeightedFailure.InvalidBounds) => Bool.True
+    _ => Bool.False
+}
