@@ -13,3 +13,7 @@ After the signal bell rings, `next` opens the harbor rescue. The shed log points
 to the rescue channel; take the floating line and aim the tower beacon before
 throwing the line from the pier. `restart` resets the current episode. `save` and
 `restore` accept both original `BL1` tokens and harbor `BL2` tokens.
+
+Use `chapters` to see your current episode and when the next opens. `hint`
+gives the next useful clue for your location and inventory, without changing
+progress or save data. `?` is shorthand for the command list.

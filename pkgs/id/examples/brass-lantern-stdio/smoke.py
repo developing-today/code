@@ -54,3 +54,25 @@ assert trail[21] == trail[3] and trail[22] == "SAVE BL2:P000", trail
 assert trail[23:25] == ["RESTORED The rescued pilot rests on the pier.", "The rescued pilot rests on the pier."], trail
 assert trail[26] == "SAVE BL1:E0000" and trail[27] == "BYE brass-lantern", trail
 print("ID_BRASS_HARBOR_OK")
+
+guidance = (
+    "save", "chapters", "hint", "?", "save", "restore BL1:V1011", "chapters",
+    "hint", "next", "chapters", "east", "read harbor log", "take rope",
+    "west", "north", "hint", "aim east", "south", "hint", "save",
+    "throw line", "chapters", "quit",
+)
+result = subprocess.run(
+    [str(native)], input="\n".join(guidance) + "\n", check=True,
+    capture_output=True, text=True, timeout=20,
+)
+guide = result.stdout.splitlines()
+assert len(guide) == len(guidance) + 1, guide
+assert guide[1] == guide[5] == "SAVE BL1:E0000", guide
+assert guide[2].startswith("CHAPTER 1/2: Signal Bell.") and "look for a lantern" in guide[3].lower(), guide
+assert "chapters" in guide[4] and "hint" in guide[4], guide
+assert "Signal Bell complete" in guide[7] and "Use next" in guide[8], guide
+assert guide[10].startswith("CHAPTER 2/2: Harbor Rescue.") and "channel lies east" in guide[12], guide
+assert "coil the floating rescue line" in guide[13] and "named in the shed log" in guide[16], guide
+assert "Throw the rescue line from here" in guide[19] and guide[20] == "SAVE BL2:P110", guide
+assert guide[22] == "CHAPTER 2/2: Harbor Rescue complete." and guide[23] == "BYE brass-lantern", guide
+print("ID_BRASS_WAYFINDING_OK")

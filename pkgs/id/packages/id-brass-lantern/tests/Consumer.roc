@@ -122,3 +122,28 @@ expect match (Harbor.restore("BL1:E0000"), Harbor.restore("BL2:T111"),
         Err(Harbor.Failure.BadFormat)) => Bool.True
     _ => Bool.False
 }
+
+expect {
+    in_shed = play(["e"])
+    help = Episode.command(in_shed, "hint")
+    match (Checkpoint.snapshot(in_shed), Checkpoint.snapshot(help.state)) {
+        (Ok(before), Ok(after)) => before == after and help.text == "HINT: Go west to look for the lantern in the entry."
+        _ => Bool.False
+    }
+}
+
+expect {
+    in_tower = harbor_play(["e", "take rope", "w", "n", "aim west"])
+    help = Harbor.command(in_tower, "hint")
+    match (Harbor.snapshot(in_tower), Harbor.snapshot(help.state)) {
+        (Ok(before), Ok(after)) => before == after and help.text == "HINT: Aim the beacon down the rescue channel named in the shed log."
+        _ => Bool.False
+    }
+}
+
+expect {
+    finished = Harbor.command(harbor_play(["e", "take line", "w", "n", "aim east", "s", "throw line"]), "hint")
+    bell = Episode.command(play(["take lantern", "e", "take oil", "light lantern", "w", "n", "ring bell"]), "hint")
+    finished.state.won and bell.state.won and finished.text == "HINT: The pilot is safe. You have finished the rescue." and
+        bell.text == "HINT: The bell is ringing. Use next for the harbor rescue."
+}

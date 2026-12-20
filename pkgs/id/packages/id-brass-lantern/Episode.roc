@@ -13,8 +13,9 @@ Episode := {}.{
     command = |state, line| {
         if line == "look" or line == "l" { reply(state, describe(state)) }
         else if line == "inventory" or line == "i" { reply(state, pack(state)) }
+        else if line == "hint" { reply(state, hint(state)) }
         else if line == "help" {
-            reply(state, "Commands: look, inventory, north, south, east, west, take lantern, take oil, light lantern, ring bell.")
+            reply(state, "Commands: look, inventory, hint, north, south, east, west, take lantern, take oil, light lantern, ring bell.")
         } else if state.won { reply(state, "The signal is already ringing.") }
         else {
             match state.room {
@@ -93,4 +94,23 @@ common = |state, line| {
             reply({ ..state, oil: Bool.False, lit: Bool.True }, "The lantern casts a warm circle of light.")
         } else { reply(state, "You need both the lantern and oil.") }
     } else { reply(state, "You cannot do that here. Try look or help.") }
+}
+
+hint : Episode.State -> Str
+hint = |state| {
+    if state.won { "HINT: The bell is ringing. Use next for the harbor rescue." }
+    else if !state.lantern { match state.room {
+        Episode.Room.Workshop => "HINT: Go west to look for the lantern in the entry."
+        _ => "HINT: Look for a lantern in the entry passage."
+    } } else if !state.lit {
+        if state.oil { "HINT: Use light lantern to combine the lantern and oil." }
+        else { match state.room {
+            Episode.Room.Workshop => "HINT: Search the workshop bench for oil."
+            _ => "HINT: Go east to the workshop for fuel."
+        } }
+    } else { match state.room {
+        Episode.Room.Entry => "HINT: The lantern is lit. Try the north stair."
+        Episode.Room.Workshop => "HINT: Go west to the entry, then look for the north stair."
+        Episode.Room.BellVault => "HINT: The signal bell is here. Try ringing it."
+    } }
 }
