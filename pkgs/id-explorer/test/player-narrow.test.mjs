@@ -106,6 +106,10 @@ test("oracle: player and vault ship styles in player.css without runtime <style>
   assert.ok(playerCssIdx !== -1 && vaultCssIdx !== -1 && playerCssIdx < vaultCssIdx, "vault.css loads after player.css");
 
   const playerBlocks = blocks(css);
+  const gridText = findRule(playerBlocks, "#surface .grid-footer, #surface .grid-heading");
+  assert.ok(gridText, "player.css must keep both grid text selectors in one wrapping rule");
+  assert.ok(hasDeclaration(gridText.body, "white-space", "pre-wrap"));
+  assert.ok(hasDeclaration(gridText.body, "overflow-wrap", "anywhere"));
   const vaultAcBaseIdx = playerBlocks.findIndex(
     (b) => normalizePrelude(b.prelude) === ".vault-ac button, .vault-shell .vault-ac button",
   );
@@ -127,7 +131,6 @@ test("oracle: player and vault ship styles in player.css without runtime <style>
   for (const selector of [
     "#surface .plain-pre.illustrated",
     "#surface .plain-pre.illustrated .midway-scene",
-    "#surface .grid-footer, #surface .grid-heading",
     'body[data-utility="1"]',
     'body[data-non-game-utility="1"]',
     'body[data-own-header="1"][data-cabinet="play"] header #title',
