@@ -14,3 +14,9 @@ The local DI1 snapshot preserves day, turns, resources, renown and both
 once-per-day flags. Restore rejects noncanonical fields and incompatible
 turn/renown combinations; it does not attest to the original action
 history. A restored day does not grant new turns until normal rollover.
+
+Once the cellar opens, dispatch a provisions, preserves, or crates order.
+Each order uses one turn and the listed stock, paying its fixed coin
+quote. A locked cellar, short stock, exhausted turns, or a payout above
+the purse limit refuses the whole order. Orders do not spend renown or
+alter repair/story flags, and their results fit existing DI1 saves.

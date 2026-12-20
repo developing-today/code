@@ -1,6 +1,9 @@
 ## Deterministic daily-turn loop for rebuilding a fictional inn.
 Inn := {}.{
     State := { day : U64, turns : U64, coins : U64, wood : U64, herbs : U64, renown : U64, repaired : Bool, story_done : Bool }.{}
+    Order := [Provisions, Preserves, Crates].{}
+    OrderQuote := { wood : U64, herbs : U64, coins : U64 }.{}
+    OrderFailure := [BadState, CellarLocked, NoTurns, NotEnoughStock, CoinLimit].{}
     Action := [Forage, Batch, Repair, Story].{}
     Failure := [BadState, NoTurns, NeedWood, NeedHerbs, NeedCoins, AlreadyToday, TurnsRemain, FinalDay].{}
 
@@ -40,6 +43,26 @@ Inn := {}.{
 
     cellar_open : State -> Bool
     cellar_open = |state| valid(state) and state.renown >= 4
+
+    quote_order : Order -> OrderQuote
+    quote_order = |order| match order {
+        Order.Provisions => { wood: 2, herbs: 1, coins: 7 }
+        Order.Preserves => { wood: 0, herbs: 2, coins: 9 }
+        Order.Crates => { wood: 3, herbs: 0, coins: 6 }
+    }
+
+    ## Stock is charged only when the entire commission can be dispatched.
+    dispatch_order : State, Order -> Try(State, OrderFailure)
+    dispatch_order = |state, order| {
+        q = quote_order(order)
+        if !valid(state) { Err(OrderFailure.BadState) }
+        else if !cellar_open(state) { Err(OrderFailure.CellarLocked) }
+        else if state.turns == 0 { Err(OrderFailure.NoTurns) }
+        else if state.wood < q.wood or state.herbs < q.herbs { Err(OrderFailure.NotEnoughStock) }
+        else if state.coins + q.coins > 999 { Err(OrderFailure.CoinLimit) }
+        else { Ok({ ..state, turns: state.turns - 1, wood: state.wood - q.wood,
+            herbs: state.herbs - q.herbs, coins: state.coins + q.coins }) }
+    }
 
     ## Portable local practice only; this is not a history or score proof.
     snapshot : State -> Try(Str, [Invalid])

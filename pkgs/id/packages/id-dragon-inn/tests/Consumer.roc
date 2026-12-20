@@ -105,3 +105,43 @@ expect match Inn.snapshot({ ..start, repaired: Bool.True }) {
     Err(_) => Bool.True
     Ok(_) => Bool.False
 }
+
+day_three = Inn.tomorrow(cellar) ?? start
+first_stock = Inn.act(day_three, Inn.Action.Forage) ?? start
+stocked = Inn.act(first_stock, Inn.Action.Forage) ?? start
+
+expect Inn.quote_order(Inn.Order.Provisions).coins == 7
+expect Inn.quote_order(Inn.Order.Preserves).herbs == 2
+expect Inn.quote_order(Inn.Order.Crates).wood == 3
+expect match Inn.dispatch_order(foraged, Inn.Order.Provisions) {
+    Err(Inn.OrderFailure.CellarLocked) => Bool.True
+    _ => Bool.False
+}
+expect match Inn.dispatch_order(cellar, Inn.Order.Crates) {
+    Err(Inn.OrderFailure.NoTurns) => Bool.True
+    _ => Bool.False
+}
+expect match Inn.dispatch_order(day_three, Inn.Order.Crates) {
+    Err(Inn.OrderFailure.NotEnoughStock) => Bool.True
+    _ => Bool.False
+}
+expect {
+    sent = Inn.dispatch_order(stocked, Inn.Order.Provisions) ?? start
+    sent.turns == 0 and sent.wood == 2 and sent.herbs == 2 and sent.coins == 18 and sent.renown == 5
+}
+expect {
+    sent = Inn.dispatch_order(stocked, Inn.Order.Preserves) ?? start
+    sent.turns == 0 and sent.wood == 4 and sent.herbs == 1 and sent.coins == 20 and Inn.cellar_open(sent)
+}
+expect {
+    sent = Inn.dispatch_order(stocked, Inn.Order.Crates) ?? start
+    (Inn.snapshot(sent) ?? "") == "DI1:3:0:17:1:3:5:0"
+}
+expect {
+    rich : Inn.State
+    rich = { ..stocked, coins: 995 }
+    match Inn.dispatch_order(rich, Inn.Order.Crates) {
+        Err(Inn.OrderFailure.CoinLimit) => Bool.True
+        _ => Bool.False
+    }
+}
