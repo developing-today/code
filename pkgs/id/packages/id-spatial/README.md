@@ -39,3 +39,9 @@ sight without deleting history. Input order and overlaps do not matter.
 Invalid coordinates, state size, or more than 8,192 entries are rejected
 without a partial state. The caller decides team membership, disclosure,
 and persistence; the helper does not include any terrain contents.
+
+Use `Fog.changes` for a row-major list of status replacements between two
+same-size maps. The renderer can redraw just those cells. There is no
+terrain data in the result. If more cells changed than the supplied
+budget allows, it reports `ChangeLimit` without returning a partial
+update. The caller must still use the correct prior map.

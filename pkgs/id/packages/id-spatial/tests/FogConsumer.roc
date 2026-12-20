@@ -72,3 +72,29 @@ expect match (Fog.empty(bounds), FieldOfView.scan(bounds, cell(0, 0), 1, 5, |_| 
     }
     _ => Bool.False
 }
+
+expect match Fog.empty(bounds) {
+    Ok(state) => match Fog.observe(state, [cell(0, 0), cell(1, 0)]) {
+        Ok(before) => match Fog.observe(before, [cell(1, 0), cell(2, 1)]) {
+            Ok(after) => match (Fog.changes(before, after, 2), Fog.changes(before, after, 1)) {
+                (Ok([{ cell: { x: 0, y: 0 }, tile: Fog.Tile.Explored },
+                    { cell: { x: 2, y: 1 }, tile: Fog.Tile.Visible }]),
+                    Err(Fog.DeltaFailure.ChangeLimit)) => tiles(before) == [2, 2, 0, 0, 0, 0]
+                        and tiles(after) == [1, 2, 0, 0, 0, 2]
+                _ => Bool.False
+            }
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match Fog.empty(bounds) {
+    Ok(state) => match (Fog.changes(state, state, 0), Fog.changes(state, { bounds, tiles: [] }, 4),
+        Fog.changes(state, { bounds: { columns: 2, rows: 3 }, tiles: state.tiles }, 4)) {
+        (Ok([]), Err(Fog.DeltaFailure.InvalidState), Err(Fog.DeltaFailure.DifferentBounds)) => Bool.True
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
