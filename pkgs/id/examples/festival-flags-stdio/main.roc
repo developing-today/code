@@ -15,12 +15,14 @@ init = |_| start(Harbor)
 
 start : Round -> Model
 start = |round| {
-    flags = match round {
-        Harbor => [1, 1, 2, 2]
-        Orchard => [4, 3, 5, 6]
-        Summit => [5, 2, 5, 1]
-    }
-    { round, game: Mastermind.start(flags), reply: "Arrange four flags, using digits 1 through 6." }
+    { round, game: Mastermind.start(solution(round)), reply: "Arrange four flags, using digits 1 through 6." }
+}
+
+solution : Round -> List(U64)
+solution = |round| match round {
+    Harbor => [1, 1, 2, 2]
+    Orchard => [4, 3, 5, 6]
+    Summit => [5, 2, 5, 1]
 }
 
 label : Round -> Str
@@ -36,18 +38,60 @@ update = |model, raw| match Str.trim(raw) {
     "orchard" => start(Orchard)
     "summit" => start(Summit)
     "restart" => start(model.round)
-    "help" => { ..model, reply: "Exact means right flag and position; misplaced means right flag, wrong position. Use hint for a possible arrangement. Rounds: harbor, orchard, summit." }
+    "help" => { ..model, reply: "Exact means right flag and position; misplaced means right flag, wrong position. Use hint, checkpoint, or load|FF1|round|guesses. Rounds: harbor, orchard, summit." }
     "hint" => hint(model)
+    "checkpoint" => { ..model, reply: checkpoint(model) }
     "quit" => { ..model, reply: "BYE festival-flags" }
     "" | "look" => model
-    input => match model.game {
+    input => if input == "load" or Str.starts_with(input, "load|") {
+        restore(model, input)
+    } else { match model.game {
         Err(_) => { ..model, reply: "Round unavailable." }
         Ok(game) => match Mastermind.guess_text(game, input) {
             Ok(next) => { ..model, game: Ok(next), reply: "Flags placed." }
             Err(Mastermind.Failure.BadGuess) => { ..model, reply: "Use exactly four digits from 1 through 6." }
             Err(_) => { ..model, reply: "Round finished. Choose another or restart." }
         }
+    } }
+}
+
+checkpoint : Model -> Str
+checkpoint = |model| match model.game {
+    Err(_) => "Round unavailable."
+    Ok(game) => {
+        history = Mastermind.observe(game).history
+        encoded = if List.len(history) == 0 { "-" } else { Str.join_with(List.map(history, |entry|
+            Str.join_with(List.map(entry.pegs, |peg| U64.to_str(peg)), "")), ",") }
+        Str.join_with(["FF1", label(model.round), encoded], "|")
     }
+}
+
+restore : Model, Str -> Model
+restore = |model, input| {
+    rejected = { ..model, reply: "Invalid checkpoint. Current round unchanged." }
+    if Str.count_utf8_bytes(input) > 96 { rejected }
+    else { match Str.split_on(input, "|") {
+        ["load", "FF1", name, encoded] => {
+            round_id = match name {
+                "harbor" => Ok(Harbor)
+                "orchard" => Ok(Orchard)
+                "summit" => Ok(Summit)
+                _ => Err("unknown round")
+            }
+            match round_id {
+                Err(_) => rejected
+                Ok(round) => {
+                    guesses = if encoded == "-" { [] } else { Str.split_on(encoded, ",") }
+                    if List.len(guesses) > 10 { rejected }
+                    else { match Mastermind.replay(solution(round), guesses) {
+                        Ok(game) => { round, game: Ok(game), reply: "CHECKPOINT restored" }
+                        Err(_) => rejected
+                    } }
+                }
+            }
+        }
+        _ => rejected
+    } }
 }
 
 hint : Model -> Model
