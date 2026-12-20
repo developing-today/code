@@ -7,5 +7,8 @@ a plus-shaped match is returned once. Runs never wrap between rows, diagonals
 do not count, and zero always represents empty space. Wrong dimensions or a
 wrong tile count are errors rather than empty matches.
 
-This package only detects matches. Swaps, gravity, refills, scoring and
-app hosts are separate rules.
+Use `Runs.clear_and_drop` for one resolution step. It returns the original
+matched indices alongside a board with those cells cleared and surviving
+tiles compacted downward in their original column order. No match leaves
+the input unchanged. Swaps, cascades, refills, scoring, and app hosts are
+separate rules.

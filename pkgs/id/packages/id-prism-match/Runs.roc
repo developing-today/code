@@ -22,6 +22,37 @@ Runs := {}.{
             }))
         }
     }
+
+    Step := { cleared : List(U64), tiles : List(U8) }.{}
+
+    ## Clear every matched cell simultaneously, then move the surviving
+    ## tiles down in each column without reordering them. No refill.
+    ## When no match exists, return the input board unchanged.
+    clear_and_drop : Bounds, List(U8) -> Try(Step, Failure)
+    clear_and_drop = |bounds, tiles| match matched(bounds, tiles) {
+        Err(reason) => Err(reason)
+        Ok(cleared) => {
+            next = if List.len(cleared) == 0 { tiles }
+            else {
+                columns = List.map_with_index(List.repeat(0.U8, bounds.columns), |_, x| {
+                    survivors = List.fold(List.map_with_index(List.repeat(0.U8, bounds.rows), |_, y| y), [], |acc, y| {
+                        index = y * bounds.columns + x
+                        tile = List.get(tiles, index) ?? 0
+                        if tile == 0 or List.any(cleared, |cell| cell == index) { acc }
+                        else { List.append(acc, tile) }
+                    })
+                    List.concat(List.repeat(0.U8, bounds.rows - List.len(survivors)), survivors)
+                })
+                List.map_with_index(tiles, |_, i| {
+                    column = List.get(columns, i % bounds.columns) ?? []
+                    List.get(column, i / bounds.columns) ?? 0
+                })
+            }
+            step : Step
+            step = { cleared, tiles: next }
+            Ok(step)
+        }
+    }
 }
 
 same_pair : List(U8), U8, U64, U64 -> Bool

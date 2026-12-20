@@ -22,3 +22,27 @@ expect match Runs.matched({ columns: 2, rows: 2 }, [1, 2, 3]) {
     Err(Runs.Failure.InvalidTiles) => Bool.True
     _ => Bool.False
 }
+
+expect match Runs.clear_and_drop({ columns: 3, rows: 4 }, [1, 0, 2, 3, 4, 5, 6, 0, 7, 9, 9, 9]) {
+    Ok(step) => step.cleared == [9, 10, 11] and step.tiles == [0, 0, 0, 1, 0, 2, 3, 0, 5, 6, 4, 7]
+    Err(_) => Bool.False
+}
+
+expect match Runs.clear_and_drop({ columns: 3, rows: 3 }, [0, 4, 0, 4, 4, 4, 0, 4, 0]) {
+    Ok(step) => step.cleared == [1, 3, 4, 5, 7] and step.tiles == List.repeat(0.U8, 9)
+    Err(_) => Bool.False
+}
+
+expect {
+    unchanged : List(U8)
+    unchanged = [1, 2, 0, 0]
+    match Runs.clear_and_drop({ columns: 2, rows: 2 }, unchanged) {
+        Ok(step) => List.len(step.cleared) == 0 and step.tiles == unchanged
+        Err(_) => Bool.False
+    }
+}
+
+expect match Runs.clear_and_drop({ columns: 2, rows: 2 }, [1, 2, 3]) {
+    Err(Runs.Failure.InvalidTiles) => Bool.True
+    _ => Bool.False
+}
