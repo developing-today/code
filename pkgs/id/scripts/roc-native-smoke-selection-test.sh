@@ -15,7 +15,7 @@ cp "$scripts/roc-native-smoke.sh" "$runner"
 git add .
 git commit -qm baseline
 base="$(git rev-parse HEAD)"
-[[ $(bash "$runner" --list | wc -l) -eq 11 ]]
+[[ $(bash "$runner" --list | wc -l) -eq 12 ]]
 [[ -z "$(bash "$runner" --list-changed "$base" "$base")" ]]
 
 mkdir -p pkgs/id/examples/cage-sudoku-stdio
@@ -83,11 +83,21 @@ git add .; git commit -qm ledger_host
 ledger_host="$(git rev-parse HEAD)"
 [[ "$(bash "$runner" --list-changed "$ledger_core" "$ledger_host")" == lexicon-ledger-stdio ]]
 
+mkdir -p pkgs/id/packages/id-star-sector pkgs/id/examples/star-sector-stdio
+touch pkgs/id/packages/id-star-sector/Sector.roc
+git add .; git commit -qm star_core
+star_core="$(git rev-parse HEAD)"
+[[ "$(bash "$runner" --list-changed "$ledger_host" "$star_core")" == star-sector-stdio ]]
+touch pkgs/id/examples/star-sector-stdio/smoke.py
+git add .; git commit -qm star_host
+star_host="$(git rev-parse HEAD)"
+[[ "$(bash "$runner" --list-changed "$star_core" "$star_host")" == star-sector-stdio ]]
+
 mkdir -p pkgs/id/examples/roc-stdio
 touch pkgs/id/examples/roc-stdio/platform.roc
 git add .; git commit -qm shared
 shared="$(git rev-parse HEAD)"
-[[ "$(bash "$runner" --list-changed "$ledger_host" "$shared")" == "$(bash "$runner" --list)" ]]
+[[ "$(bash "$runner" --list-changed "$star_host" "$shared")" == "$(bash "$runner" --list)" ]]
 if bash "$runner" --list-changed --help "$shared"; then exit 1; else [[ $? -eq 64 ]]; fi
 
 # A failed first fixture does not skip a second one. Validate aggregate status.
