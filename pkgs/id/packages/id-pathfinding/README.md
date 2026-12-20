@@ -40,3 +40,11 @@ seed; each other reachable cell points toward a cheapest destination by
 entry cost. Reordering the inputs does not change ties or results. Any
 out-of-grid or blocked goal fails the whole request, and the settlement
 budget still counts all emitted positions, including goals.
+
+GridPath.cheapest_astar uses an admissible Manhattan-distance lower bound
+multiplied by the smallest passable entry cost. It returns the same optimum
+cost as cheapest on the same accepted map when both budgets suffice.
+Equal-cost paths can differ: the estimated total is compared first, then
+estimated distance cost and row-major position. The same 256-cell input
+limit applies and the goal consumes a settlement. Neither API returns a
+partial path after exhaustion.
