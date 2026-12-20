@@ -16,3 +16,9 @@ Use `save` to copy an AC1 notebook checkpoint. `load <token>` restores
 the saved hypotheses, even those that are unfinished or mistaken. A
 checkpoint can mark a case closed only when its deductions pass the
 case verifier. Invalid checkpoints leave the current notebook unchanged.
+
+Use `cases` to see available investigations. `seal` opens The Misplaced
+Seal, a harder four-person case with six witness facts. `folio` returns
+to The Missing Folio. Switching keeps each notebook in memory, and
+`restart` clears only the active case. AC1 save/load applies to the
+Folio; the Seal currently remembers progress only in this session.

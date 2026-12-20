@@ -5,19 +5,52 @@ app [program] {
 
 import archivist.Case
 import archivist.Notebook
+import archivist.Seal
 
-Model : { rows : List(Case.Assignment), solved : Bool, reply : Str }
+Folio : { rows : List(Case.Assignment), solved : Bool, reply : Str }
+
+Selection : [FolioCase, SealCase]
+SealState : { rows : List(Seal.Assignment), solved : Bool, reply : Str }
+Model : { folio : Folio, seal : SealState, selected : Selection }
 
 program = { init, update, view }
 
 init : U64 -> Model
-init = |_| { rows: [], solved: Bool.False, reply: "The folio is missing. Read the witnesses and reconstruct the incident. Type help." }
-
-help : Str
-help = "clues; read <clue>; options; set <person> <room> <object>; clear <person>; submit; save; load <AC1 token>; restart; quit."
+init = |seed| { folio: folio_start(seed), seal: seal_start({}), selected: FolioCase }
 
 update : Model, Str -> Model
-update = |model, raw| match List.keep_if(Str.split_on(Str.trim(raw), " "), |word| word != "") {
+update = |session, line| match Str.trim(line) {
+    "cases" => match session.selected {
+        FolioCase => { ..session, folio: { ..session.folio, reply: case_list } }
+        SealCase => { ..session, seal: { ..session.seal, reply: case_list } }
+    }
+    "folio" => { ..session, selected: FolioCase,
+        folio: { ..session.folio, reply: "The Missing Folio selected." } }
+    "seal" => { ..session, selected: SealCase,
+        seal: { ..session.seal, reply: "The Misplaced Seal selected." } }
+    _ => match session.selected {
+        FolioCase => { ..session, folio: folio_update(session.folio, line) }
+        SealCase => { ..session, seal: seal_update(session.seal, line) }
+    }
+}
+
+view : Model -> Str
+view = |session| match session.selected {
+    FolioCase => folio_view(session.folio)
+    SealCase => seal_view(session.seal)
+}
+
+case_list : Str
+case_list = "CASES folio: The Missing Folio (3 people); seal: The Misplaced Seal (4 people)."
+
+folio_start : U64 -> Folio
+folio_start = |_| { rows: [], solved: Bool.False, reply: "The folio is missing. Read the witnesses and reconstruct the incident. Type help." }
+
+help : Str
+help = "cases; folio; seal; clues; read <clue>; options; set <person> <room> <object>; clear <person>; submit; save; load <AC1 token>; restart; quit."
+
+folio_update : Folio, Str -> Folio
+folio_update = |model, raw| match List.keep_if(Str.split_on(Str.trim(raw), " "), |word| word != "") {
     ["clues"] => { ..model, reply: Str.join_with(List.prepend(List.map(Case.evidence, |clue| clue.id), "CLUES"), " ") }
     ["read", id] => {
         text = List.fold(Case.evidence, "ERROR unknown clue", |found, clue| if clue.id == id { clue.text } else { found })
@@ -37,7 +70,7 @@ update = |model, raw| match List.keep_if(Str.split_on(Str.trim(raw), " "), |word
         Err(_) => { ..model, reply: "ERROR invalid AC1 checkpoint" }
         Ok(snapshot) => { rows: snapshot.rows, solved: snapshot.solved, reply: "LOADED AC1" }
     }
-    ["restart"] => init(0)
+    ["restart"] => folio_start(0)
     ["quit"] => { ..model, reply: "BYE archivists-conspiracy" }
     ["set", who, room_arg, what] => match (read_person(who), read_room(room_arg), read_object(what)) {
         (Ok(person), Ok(room), Ok(item)) => {
@@ -62,7 +95,7 @@ update = |model, raw| match List.keep_if(Str.split_on(Str.trim(raw), " "), |word
     _ => { ..model, reply: help }
 }
 
-assign : Model, Case.Assignment -> Model
+assign : Folio, Case.Assignment -> Folio
 assign = |model, proposal| {
     if model.solved { { ..model, reply: "Case closed. Restart to investigate again." } }
     else {
@@ -118,8 +151,8 @@ read_object = |raw| match raw {
     _ => Err(Invalid)
 }
 
-view : Model -> Str
-view = |model| {
+folio_view : Folio -> Str
+folio_view = |model| {
     heading = if model.solved { "ARCHIVIST solved" } else { "ARCHIVIST investigating" }
     people = ["mara", "orin", "rhea"]
     assignments = List.map(people, |person| {
@@ -129,4 +162,94 @@ view = |model| {
         Str.join_with([person, combination], "=")
     })
     Str.join_with([heading, Str.join_with(assignments, " "), model.reply], "\n")
+}
+
+seal_start : {} -> SealState
+seal_start = |_| { rows: [], solved: Bool.False, reply: "The seal is missing. Type clues to read the witnesses." }
+
+seal_update : SealState, Str -> SealState
+seal_update = |model, raw| match List.keep_if(Str.split_on(Str.trim(raw), " "), |word| word != "") {
+    ["clues"] => { ..model, reply: Str.join_with(List.prepend(List.map(Seal.evidence, |clue| clue.id), "CLUES"), " ") }
+    ["read", id] => {
+        text = List.fold(Seal.evidence, "ERROR unknown clue", |found, clue| if clue.id == id { clue.text } else { found })
+        { ..model, reply: text }
+    }
+    ["options"] => { ..model, reply: "PEOPLE ivo nera sol tavi; ROOMS vault roof archive cellar; OBJECTS lens seal map chalk." }
+    ["help"] => { ..model, reply: "cases; folio; seal; clues; read <clue>; options; set <person> <room> <object>; clear <person>; submit; restart; quit." }
+    ["restart"] => seal_start({})
+    ["quit"] => { ..model, reply: "BYE archivists-conspiracy" }
+    ["save"] | ["load", _] => { ..model, reply: "Use folio for AC1 notebooks. Seal progress stays in this session." }
+    ["set", who, room_arg, what] => match (
+        read_label(who, [("ivo", Seal.Person.Ivo), ("nera", Seal.Person.Nera), ("sol", Seal.Person.Sol), ("tavi", Seal.Person.Tavi)]),
+        read_label(room_arg, [("vault", Seal.Room.Vault), ("roof", Seal.Room.Roof), ("archive", Seal.Room.Archive), ("cellar", Seal.Room.Cellar)]),
+        read_label(what, [("lens", Seal.Object.Lens), ("seal", Seal.Object.SealStamp), ("map", Seal.Object.Map), ("chalk", Seal.Object.Chalk)])) {
+        (Ok(person), Ok(room), Ok(item)) => {
+            proposal : Seal.Assignment
+            proposal = { person, room, item }
+            seal_assign(model, proposal)
+        }
+        _ => { ..model, reply: "ERROR use a person, room, and object from options." }
+    }
+    ["clear", who] => if model.solved { { ..model, reply: "Case closed. Restart to investigate again." } }
+        else if !List.any(["ivo", "nera", "sol", "tavi"], |one| one == who) { { ..model, reply: "ERROR unknown person" } }
+        else { ..model, rows: List.keep_if(model.rows, |row| seal_person(row.person) != who), reply: "CLEARED hypothesis" }
+    ["submit"] => if model.solved { { ..model, reply: "Case closed. Restart to investigate again." } }
+        else { match Seal.submit(model.rows) {
+            Err(Seal.Failure.IncompleteGrid) => { ..model, reply: "Assign each person a distinct room and object." }
+            Err(Seal.Failure.Contradiction(id)) => { ..model, reply: Str.join_with(["CONTRADICTION ", id, "; read that clue again."], "") }
+            Ok(_) => { ..model, solved: Bool.True, reply: "SOLVED: the witnesses agree with your reconstruction." }
+        } }
+    [] => model
+    _ => { ..model, reply: "Unknown command. Type help." }
+}
+
+read_label : Str, List((Str, a)) -> Try(a, [Invalid])
+read_label = |raw, pairs| List.fold(pairs, Err(Invalid), |found, (label, choice)|
+    if raw == label { Ok(choice) } else { found })
+
+seal_assign : SealState, Seal.Assignment -> SealState
+seal_assign = |model, proposal| {
+    if model.solved { { ..model, reply: "Case closed. Restart to investigate again." } }
+    else {
+        other = List.keep_if(model.rows, |row| seal_person(row.person) != seal_person(proposal.person))
+        if List.any(other, |row| seal_room(row.room) == seal_room(proposal.room) or seal_item(row.item) == seal_item(proposal.item)) {
+            { ..model, reply: "That room or object is already assigned. Clear the other hypothesis first." }
+        } else { { ..model, rows: List.append(other, proposal), reply: "NOTED hypothesis" } }
+    }
+}
+
+seal_person : Seal.Person -> Str
+seal_person = |person| match person {
+    Seal.Person.Ivo => "ivo"
+    Seal.Person.Nera => "nera"
+    Seal.Person.Sol => "sol"
+    Seal.Person.Tavi => "tavi"
+}
+
+seal_room : Seal.Room -> Str
+seal_room = |room| match room {
+    Seal.Room.Vault => "vault"
+    Seal.Room.Roof => "roof"
+    Seal.Room.Archive => "archive"
+    Seal.Room.Cellar => "cellar"
+}
+
+seal_item : Seal.Object -> Str
+seal_item = |item| match item {
+    Seal.Object.Lens => "lens"
+    Seal.Object.SealStamp => "seal"
+    Seal.Object.Map => "map"
+    Seal.Object.Chalk => "chalk"
+}
+
+seal_view : SealState -> Str
+seal_view = |model| {
+    heading = if model.solved { "ARCHIVIST seal solved" } else { "ARCHIVIST seal investigating" }
+    rows = List.map(["ivo", "nera", "sol", "tavi"], |person| {
+        value = List.fold(model.rows, "-", |found, row|
+            if seal_person(row.person) == person { Str.join_with([seal_room(row.room), seal_item(row.item)], "/") }
+            else { found })
+        Str.join_with([person, value], "=")
+    })
+    Str.join_with([heading, Str.join_with(rows, " "), model.reply], "\n")
 }
