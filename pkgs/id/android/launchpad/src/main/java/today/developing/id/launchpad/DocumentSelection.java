@@ -31,16 +31,20 @@ final class DocumentSelection {
         return "image/*";
     }
 
+    static boolean isImageOnly(String[] accept) {
+        return "image/*".equals(mimeType(accept));
+    }
+
     static <T> List<T> collect(boolean multiple, int count, IntFunction<T> item, Predicate<T> readable) {
         if (item == null || readable == null || count < 1 || count > (multiple ? LIMIT : 1)) {
             return Collections.emptyList();
         }
-        LinkedHashSet<T> accepted = new LinkedHashSet<>();
+        LinkedHashSet<T> accepted = new LinkedHashSet<>(Math.min(count, LIMIT) * 2);
         for (int i = 0; i < count; i++) {
             T value = item.apply(i);
             if (value == null || !readable.test(value)) return Collections.emptyList();
             accepted.add(value);
         }
-        return new ArrayList<>(accepted);
+        return Collections.unmodifiableList(new ArrayList<>(accepted));
     }
 }
