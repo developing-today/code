@@ -65,3 +65,18 @@ assert tail[5][0] == "TOWER SHIFT disks=3 turns=256 target=7", tail
 assert tail[5][:-1] == tail[6][:-1] and tail[6][-1].startswith("Turn limit"), tail
 assert tail[7][-1] == "TS1|3|" + maximum and tail[9][-1] == "TS1|3|-", tail
 print("ID_TOWER_SHIFT_CHECKPOINT_OK")
+
+undo = transcript(("undo", "ac", "ac", "undo", "checkpoint", "load|" + receipt,
+                   "undo", "checkpoint", "undo", "undo", "load|TS1|3|" + completed,
+                   "undo", "ac", "restart", "undo", "quit"))
+assert undo[1][:-1] == undo[0][:-1] and undo[1][-1] == "Nothing to undo.", undo
+assert undo[3][:-1] == undo[2][:-1] and "larger disk" in undo[3][-1], undo
+assert undo[4][:-1] == undo[0][:-1] and undo[4][-1] == "UNDONE", undo
+assert undo[5][-1] == "TS1|3|-", undo
+assert undo[7][0] == "TOWER SHIFT disks=4 turns=1 target=15" and undo[7][2] == "B: 1", undo
+assert undo[8][-1] == "TS1|4|ab" and undo[9][-1] == "UNDONE", undo
+assert undo[10][-1] == "Nothing to undo." and undo[11][3] == "C: 1 2 3", undo
+assert undo[12][0] == "TOWER SHIFT disks=3 turns=6 target=7" and undo[12][-1] == "UNDONE", undo
+assert undo[13][3] == "C: 1 2 3" and undo[13][-1] == "SOLVED", undo
+assert undo[15][:-1] == undo[0][:-1] and undo[15][-1] == "Nothing to undo.", undo
+print("ID_TOWER_SHIFT_UNDO_OK")

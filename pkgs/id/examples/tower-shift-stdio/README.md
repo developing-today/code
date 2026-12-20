@@ -20,3 +20,7 @@ For example, `load|TS1|4|ab,ac` restores a four-disk attempt after two
 legal moves. A dash represents an empty move history. Illegal or malformed
 transcripts leave the current game untouched. These are local practice
 snapshots, not verified scores.
+
+Type `undo` to undo the most recent accepted turn, including after loading
+a checkpoint or solving the puzzle. Refused moves are not recorded, and
+restarting or choosing a different disk count clears the undo history.
