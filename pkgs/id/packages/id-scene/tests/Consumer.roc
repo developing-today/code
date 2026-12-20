@@ -551,3 +551,26 @@ expect match StepClock.create(100, 40, 3) {
         stepclock_mbt_loop(c0, oracle0, 24681357, 120)
     }
 }
+
+# Oracle: StepClock query helpers report pause state, play-only ticks, assist flag, and carry gap.
+expect match StepClock.create(100, 40, 3) {
+    Err(_) => Bool.False
+    Ok(c0) => match StepClock.tick(c0, 155) {
+        Err(_) => Bool.False
+        Ok(step1) => {
+            paused_clock = StepClock.pause(step1.state)
+            match StepClock.next_tick(paused_clock) {
+                Err(_) => Bool.False
+                Ok(step2) =>
+                    !StepClock.is_paused(step1.state) and
+                        StepClock.is_paused(step2.state) and
+                        !StepClock.is_assisted(step1.state) and
+                        StepClock.is_assisted(step2.state) and
+                        StepClock.play_ticks(step1.state) == 1 and
+                        StepClock.play_ticks(step2.state) == 1 and
+                        StepClock.remaining_to_next_tick(step1.state) == 25 and
+                        StepClock.remaining_to_next_tick(step2.state) == 40
+            }
+        }
+    }
+}
