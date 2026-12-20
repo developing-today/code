@@ -69,6 +69,46 @@ StepClock := {}.{
         }
     }
 
+    ## Whether the clock is currently paused.
+    is_paused : ClockState -> Bool
+    is_paused = |state| state.paused
+
+    ## Total simulation ticks executed across both Play and NextTick modes.
+    total_ticks : ClockState -> U64
+    total_ticks = |state| state.ticks
+
+    ## Continuous play ticks executed (excluding single-step NextTick advances).
+    play_ticks : ClockState -> U64
+    play_ticks = |state| {
+        if state.ticks >= state.next_tick_count {
+            state.ticks - state.next_tick_count
+        } else {
+            0
+        }
+    }
+
+    ## Remaining time units until the next simulation tick fires under the current carry.
+    time_until_next_tick : ClockState -> U64
+    time_until_next_tick = |state| {
+        if state.period > state.cursor.carry {
+            state.period - state.cursor.carry
+        } else {
+            0
+        }
+    }
+
+    ## Update the per-observation tick budget without altering cursor, carry, or tick history.
+    with_budget : ClockState, U64 -> ClockState
+    with_budget = |state, budget| { ..state, budget }
+
+    ## Whether a batch hit its step budget and dropped catch-up ticks.
+    has_dropped : Batch -> Bool
+    has_dropped = |batch| batch.dropped > 0
+
+    ## Total ticks that became due in this batch (executed steps plus dropped ticks).
+    due_ticks : Batch -> U64
+    due_ticks = |batch| batch.steps + batch.dropped
+
     ## Pause clock advancement without discarding accumulated tick history.
     pause : ClockState -> ClockState
     pause = |state| { ..state, paused: Bool.True }
@@ -389,3 +429,27 @@ skip_ws = |bytes, pos, n| {
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
+
+expect {
+    c0 = StepClock.create(100, 16, 4) ?? crash "valid clock"
+    step1 = StepClock.advance_play(c0, 140) ?? crash "advance play"
+    paused = StepClock.pause(step1.state)
+    stepped = StepClock.step_next_tick(paused) ?? crash "single step"
+    resumed = StepClock.resume(stepped, 200) ?? crash "resume"
+    tuned = StepClock.with_budget(resumed, 2)
+    step2 = StepClock.advance_play(tuned, 264) ?? crash "capped advance"
+    roundtrip = StepClock.decode_json(StepClock.encode_json(step2.state))
+    !StepClock.is_paused(c0)
+        and StepClock.is_paused(paused)
+        and step1.batch.steps == 2
+        and !StepClock.has_dropped(step1.batch)
+        and StepClock.due_ticks(step1.batch) == 2
+        and StepClock.time_until_next_tick(step1.state) == 8
+        and StepClock.total_ticks(stepped) == 3
+        and StepClock.play_ticks(stepped) == 2
+        and StepClock.has_dropped(step2.batch)
+        and StepClock.due_ticks(step2.batch) == 4
+        and step2.batch.steps == 2
+        and step2.batch.dropped == 2
+        and roundtrip == Ok(step2.state)
+}
