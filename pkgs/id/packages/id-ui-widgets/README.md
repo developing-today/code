@@ -20,3 +20,11 @@ ready-to-turn-in quests; a completed filter includes done quests. Pinned
 rows come first and original order is retained within each group.
 Hosts choose visibility and quest progression themselves. This is a
 presentation helper, not an authorization boundary or renderer.
+
+Dialogue.project supplies stable semantic focus for up to 12 game choices.
+Disabled choices remain present with their reason, but navigation skips
+them and wraps among enabled choices. Missing or stale focus restarts at
+the first enabled choice; all-disabled or empty choices have no focus.
+Dialogue.choose validates the current choice table and returns a selected
+identifier without sending any message or executing game effects. The
+host owns visibility, rules, presentation, and authorization.
