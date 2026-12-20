@@ -12,7 +12,11 @@ Well := {}.{
     from_rows : List(U64) -> Try(Board, Failure)
     from_rows = |rows| {
         if List.len(rows) != 20 or List.any(rows, |row| row > 1023) { Err(Failure.InvalidRows) }
-        else { Ok({ rows }) }
+        else {
+            checked : Board
+            checked = { rows: rows }
+            Ok(checked)
+        }
     }
 
     row_masks : Board -> List(U64)
@@ -35,7 +39,11 @@ Well := {}.{
                     else { mask }
                 })
             })
-            Ok({ board: { rows: next_rows }, y: final, distance: final - y })
+            locked : Board
+            locked = { rows: next_rows }
+            landing : Landing
+            landing = { board: locked, y: final, distance: final - y }
+            Ok(landing)
         }
     }
 }
