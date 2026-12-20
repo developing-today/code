@@ -50,3 +50,21 @@ assert saved[13][:-1] == saved[11][:-1] and saved[13][-1].startswith("Case close
 assert saved[14] == frames[0] and saved[15][:-1] == frames[0][:-1], saved
 assert saved[16][-1] == "SAVE AC1:folio:--,--,--:0", saved
 print("ID_ARCHIVISTS_NATIVE_NOTEBOOK_OK")
+
+commands = ("set mara loft note", "cases", "seal", "clues", "read tavi-route",
+            "set ivo vault map", "set nera roof lens", "set sol archive seal", "set tavi cellar chalk",
+            "submit", "clear sol", "set nera roof seal", "set sol archive lens", "submit",
+            "folio", "save", "seal", "save", "restart", "folio", "save", "quit")
+run = subprocess.run([str(native)], input="\n".join(commands) + "\n",
+                     check=True, capture_output=True, text=True, timeout=20)
+second = [part.splitlines() for part in re.split(r"(?m)(?=^ARCHIVIST )", run.stdout)
+          if part.startswith("ARCHIVIST ")]
+assert len(second) == len(commands) + 1 and all(len(f) == 3 for f in second), second
+assert second[2][-1].startswith("CASES folio:") and second[3][0] == "ARCHIVIST seal investigating", second
+assert second[4][-1] == "CLUES roof-watch tavi-route sol-note map-light chalk lens", second
+assert "neither in the vault" in second[5][-1] and "CONTRADICTION lens" in second[10][-1], second
+assert second[14][:2] == ["ARCHIVIST seal solved", "ivo=vault/map nera=roof/seal sol=archive/lens tavi=cellar/chalk"], second
+assert second[15][:-1] == second[1][:-1] and second[16][-1] == "SAVE AC1:folio:ln,--,--:0", second
+assert second[17][:-1] == second[14][:-1] and second[18][-1].startswith("Use folio"), second
+assert second[19][:-1] == second[3][:-1] and second[21][-1] == second[16][-1], second
+print("ID_ARCHIVISTS_NATIVE_SEAL_OK")
