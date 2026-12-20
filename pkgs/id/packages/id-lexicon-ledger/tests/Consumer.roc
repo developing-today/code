@@ -70,3 +70,30 @@ expect {
         _ => Bool.False
     }
 }
+
+observatory : Ledger.State
+observatory = { guesses: [1, 3, 0, 2], solved: Bool.False }
+
+expect List.len(Ledger.journal_for(Ledger.Edition.Garden)) == 4
+expect List.len(Ledger.journal_for(Ledger.Edition.Observatory)) == 4
+expect match List.get(Ledger.journal_for(Ledger.Edition.Observatory), 0) {
+    Ok(entry) => match entry.glyphs {
+        [2, 1] => Bool.True
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+expect (Ledger.submit_for(Ledger.Edition.Observatory, observatory) ?? start).solved
+expect match Ledger.submit_for(Ledger.Edition.Observatory, all) {
+    Err(Ledger.Failure.Wrong) => Bool.True
+    _ => Bool.False
+}
+expect match Ledger.submit(observatory) {
+    Err(Ledger.Failure.Wrong) => Bool.True
+    _ => Bool.False
+}
+expect match Ledger.submit_for(Ledger.Edition.Observatory, start) {
+    Err(Ledger.Failure.Incomplete) => Bool.True
+    _ => Bool.False
+}
+expect (Ledger.submit_for(Ledger.Edition.Garden, all) ?? start).solved

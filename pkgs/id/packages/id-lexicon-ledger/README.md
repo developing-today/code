@@ -8,3 +8,8 @@ not a translation service, cryptographic exercise, or hosted game.
 
 Numbers 0–3 identify the marks and candidate meanings. State uses 4 for an
 unassigned slot. An invalid move leaves the caller's prior state intact.
+
+The legacy journal and submit functions are the Garden edition.
+Use journal_for and submit_for together for the Observatory edition,
+whose paired marks use another mapping with the same candidate words.
+Keep a separate state per edition so guesses in one do not lock another.
