@@ -21,3 +21,9 @@ When the cellar opens, orders shows three commissions with their stock
 costs and payouts. Use dispatch provisions, dispatch preserves, or
 dispatch crates. A completed order uses one turn. Looking at the board
 or attempting an order that cannot be filled never consumes supplies.
+
+Use journal for a read-only run summary: cellar renown, today's repair
+and story, and the number of commissions currently possible. Commissions
+are hidden until the cellar opens. The same action rules decide whether
+something is ready, including the turn budget and stock. Reading the
+journal does not advance a turn or change the DI1 checkpoint.

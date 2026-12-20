@@ -1,9 +1,11 @@
 app [program] {
     pf: platform "../roc-stdio/platform.roc",
+    widgets: "../../packages/id-ui-widgets/package.roc",
     inn: "../../packages/id-dragon-inn/package.roc",
 }
 
 import inn.Inn
+import widgets.QuestLog
 
 Model : { state : Inn.State, reply : Str }
 
@@ -22,7 +24,8 @@ update = |model, raw| match Str.trim(raw) {
     "cellar" => if Inn.cellar_open(model.state) {
         { ..model, reply: "CELLAR OPEN. The inn can store provisions again." }
     } else { { ..model, reply: "CELLAR LOCKED. Reach four renown." } }
-    "help" => { ..model, reply: "forage; batch (1 herb); repair (2 wood); story (2 coins); tomorrow; cellar; orders; dispatch <provisions|preserves|crates>; look; save; load <DI1 token>; restart; quit. Repair and story once per day." }
+    "help" => { ..model, reply: "forage; batch (1 herb); repair (2 wood); story (2 coins); tomorrow; cellar; journal; orders; dispatch <provisions|preserves|crates>; look; save; load <DI1 token>; restart; quit. Repair and story once per day." }
+    "journal" => { ..model, reply: journal(model.state) }
     "orders" => if Inn.cellar_open(model.state) {
         { ..model, reply: order_board }
     } else { { ..model, reply: "CELLAR LOCKED. Reach four renown before dispatching orders." } }
@@ -45,6 +48,58 @@ update = |model, raw| match Str.trim(raw) {
         }
         _ => { ..model, reply: "Unknown command. Type help." }
     }
+}
+
+journal : Inn.State -> Str
+journal = |state| {
+    cellar_open = Inn.cellar_open(state)
+    count = if cellar_open {
+        List.len(List.keep_if([Inn.Order.Provisions, Inn.Order.Preserves, Inn.Order.Crates], |order|
+            match Inn.dispatch_order(state, order) {
+                Ok(_) => Bool.True
+                _ => Bool.False
+            }))
+    } else { 0 }
+    cellar_status = if cellar_open { QuestLog.Status.Done } else { QuestLog.Status.Active }
+    repairs = daily_status(state, Inn.Action.Repair, state.repaired)
+    story = daily_status(state, Inn.Action.Story, state.story_done)
+    commissions = if !cellar_open { QuestLog.Status.Hidden }
+        else if count == 0 { QuestLog.Status.Active } else { QuestLog.Status.Ready }
+    entries : List(QuestLog.Entry)
+    entries = [
+        { id: "cellar", title: "Cellar renown", status: cellar_status, pinned: Bool.True,
+            objectives_done: if state.renown > 4 { 4 } else { state.renown }, objectives_total: 4 },
+        { id: "repair", title: "Repair today", status: repairs, pinned: Bool.False,
+            objectives_done: if state.repaired { 1 } else { 0 }, objectives_total: 1 },
+        { id: "story", title: "Story tonight", status: story, pinned: Bool.False,
+            objectives_done: if state.story_done { 1 } else { 0 }, objectives_total: 1 },
+        { id: "orders", title: "Fillable commissions", status: commissions, pinned: Bool.False,
+            objectives_done: count, objectives_total: 3 },
+    ]
+    match QuestLog.project(entries, QuestLog.Filter.All, 0, 4) {
+        Err(_) => "ERROR invalid journal."
+        Ok(page) => Str.join_with(["JOURNAL: ", Str.join_with(List.map(page.rows, journal_line), "; ")], "")
+    }
+}
+
+daily_status : Inn.State, Inn.Action, Bool -> QuestLog.Status
+daily_status = |state, action, done| {
+    if done { QuestLog.Status.Done }
+    else { match Inn.act(state, action) {
+        Ok(_) => QuestLog.Status.Ready
+        _ => QuestLog.Status.Active
+    } }
+}
+
+journal_line : QuestLog.Entry -> Str
+journal_line = |entry| {
+    status = match entry.status {
+        QuestLog.Status.Hidden => "hidden"
+        QuestLog.Status.Active => "active"
+        QuestLog.Status.Ready => "ready"
+        QuestLog.Status.Done => "done"
+    }
+    Str.join_with([entry.title, " ", U64.to_str(entry.objectives_done), "/", U64.to_str(entry.objectives_total), " ", status], "")
 }
 
 read_order : Str -> Try(Inn.Order, [Invalid])
