@@ -16,3 +16,8 @@ separate rules.
 Turn.swap takes a settled board and two row-major indices. A nonempty orthogonal swap commits only if it makes a match, then applies one clear and gravity step. No refill or scoring.
 
 Cascade.settle clears all no-refill waves and returns the cleared indices of each wave in order. Cascade.swap also validates and applies the original swap. No scoring, refill, host, or deployment.
+
+Refill.fill fills only empty cells, walking the board in row-major order
+with a deterministic six-colour generator. The result records the filled
+count and next seed. Nonempty cells never consume a draw. Refill may form
+new runs; this helper does not resolve them.

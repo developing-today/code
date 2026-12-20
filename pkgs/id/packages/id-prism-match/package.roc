@@ -1,2 +1,2 @@
 ## Zero-dependency pure match detection for a casual tile puzzle.
-package [Runs, Turn, Cascade] {}
+package [Runs, Turn, Cascade, Refill] {}
