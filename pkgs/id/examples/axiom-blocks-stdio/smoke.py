@@ -16,11 +16,33 @@ frames = [part.splitlines() for part in
           if part.startswith("AXIOM BLOCKS ")]
 assert len(frames) == len(commands) + 1, frames
 fresh, invalid, rule, first, won, locked, restarted, bye = frames
-assert fresh[0] == "AXIOM BLOCKS playing rules=2", fresh
+assert fresh[0] == "AXIOM BLOCKS level=1 playing rules=2", fresh
 assert invalid[:-1] == fresh[:-1] and invalid[-1] == "ERROR word shift refused", invalid
-assert rule[0] == "AXIOM BLOCKS playing rules=3" and "7:GOAL" in rule[2], rule
+assert rule[0] == "AXIOM BLOCKS level=1 playing rules=3" and "7:GOAL" in rule[2], rule
 assert first[1] == "AVATAR@11 CRATE@12 GATE@12", first
-assert won[0] == "AXIOM BLOCKS won rules=3" and won[1] == "AVATAR@12 CRATE@13 GATE@12", won
+assert won[0] == "AXIOM BLOCKS level=1 won rules=3" and won[1] == "AVATAR@12 CRATE@13 GATE@12", won
 assert locked[:-1] == won[:-1] and locked[-1].startswith("Already won"), locked
 assert restarted == fresh and bye[-1] == "BYE axiom-blocks", (restarted, bye)
 print("ID_AXIOM_STDIO_OK")
+
+harder = (
+    "next", "word 12 7", "e", "e", "next", "e",
+    "word 17 18", "word 12 7", "e", "e", "e", "next", "restart", "quit",
+)
+result = subprocess.run(
+    [str(native)], input="\n".join(harder) + "\n", check=True,
+    capture_output=True, text=True, timeout=20,
+)
+levels = [part.splitlines() for part in
+          re.split(r"(?m)(?=^AXIOM BLOCKS )", result.stdout)
+          if part.startswith("AXIOM BLOCKS ")]
+assert len(levels) == len(harder) + 1, levels
+assert levels[1][-1] == "Finish this puzzle before advancing.", levels
+assert levels[5][0] == "AXIOM BLOCKS level=2 playing rules=2", levels
+assert levels[6][:-1] == levels[5][:-1] and levels[6][-1] == "ERROR movement refused", levels
+assert levels[7][0] == "AXIOM BLOCKS level=2 playing rules=1", levels
+assert levels[8][0] == "AXIOM BLOCKS level=2 playing rules=2", levels
+assert levels[11][0] == "AXIOM BLOCKS level=2 won rules=2" and "AVATAR@13" in levels[11][1], levels
+assert levels[12][-1] == "You solved all available puzzles.", levels
+assert levels[13] == levels[5], levels
+print("ID_AXIOM_PUZZLE_TWO_OK")

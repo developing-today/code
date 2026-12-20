@@ -6,3 +6,7 @@ Build with `bash build.sh` in ID's Roc tooling environment and run
 Type `help`, `restart`, or `quit` at the prompt. Run the transcript with
 `python3 -B smoke.py ./axiom-blocks` after building. This example is not registered
 in the Launchpad catalog and does not deploy anything.
+
+After solving the first puzzle, type next for a second one. The second
+puzzle adds a solid wall rule that must be broken to leave the enclosure.
+Restart resets the current level rather than sending you back to level one.
