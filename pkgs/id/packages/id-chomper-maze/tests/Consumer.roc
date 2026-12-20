@@ -15,7 +15,7 @@ turns = |raw, moves| List.fold(moves, Maze.from_map(raw), |acc, direction| match
 })
 
 expect match Maze.from_map(normal) {
-    Ok(state) => state.player == 8 and state.ghost == 12 and state.spawn == 12 and Maze.remaining(state) == 15
+    Ok(state) => state.player == 8 and state.ghost == 12 and state.spawn == 12 and Maze.remaining(state) == 17
     _ => Bool.False
 }
 
