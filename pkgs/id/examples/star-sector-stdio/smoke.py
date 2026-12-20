@@ -72,3 +72,17 @@ assert deals[7][:-1] == deals[6][:-1] and deals[7][-1] == "No profitable trades 
 assert deals[8][-1] == "SS1|j:mine,b:ore:6" and deals[9][-1] == "UNDONE", deals
 assert deals[10] == deals[4] and deals[11][-1] == deals[5][-1], deals
 print("ID_STAR_SECTOR_DEALS_NATIVE_OK")
+
+ledger = play(("ledger", "audit " + token + ",r:8", "audit SS1|j:hub", "save",
+               "load " + token + ",r:8", "ledger", "audit SS1|-", "save", "undo", "ledger", "quit"))
+empty = ("moves=0 jumps=0 purchases=0 sales=0 goods-spent=0 goods-earned=0 "
+         "fuel-spent=0 fuel-bought=0 fuel-burned=0 credits=30 fuel=8")
+completed = ("moves=8 jumps=3 purchases=2 sales=2 goods-spent=30 goods-earned=84 "
+             "fuel-spent=8 fuel-bought=8 fuel-burned=7 credits=76 fuel=9")
+assert ledger[1][-1] == "LEDGER " + empty and ledger[2][-1] == "AUDIT " + completed, ledger
+assert ledger[3][-1] == "ERROR invalid SS1 checkpoint." and ledger[4][-1] == "SS1|-", ledger
+assert all(frame[:-1] == ledger[0][:-1] for frame in ledger[1:5]), ledger
+assert ledger[6][-1] == "LEDGER " + completed and ledger[7][-1] == "AUDIT " + empty, ledger
+assert ledger[8][-1] == token + ",r:8" and ledger[8][:-1] == ledger[6][:-1], ledger
+assert ledger[10][-1].endswith("fuel-spent=0 fuel-bought=0 fuel-burned=7 credits=84 fuel=1"), ledger
+print("ID_STAR_SECTOR_LEDGER_NATIVE_OK")

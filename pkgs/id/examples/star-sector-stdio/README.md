@@ -29,3 +29,9 @@ ship can actually make. Each entry shows its best quantity, net margin
 after advisory fuel replacement, and fuel burned. It accounts for free
 hold space and credits, and leaves existing cargo, ship, and checkpoint
 unchanged. Use quote for the detailed arithmetic behind a listed deal.
+
+Use ledger to see credits earned and spent, fuel bought and burned, and
+action counts from the current voyage. Use audit <SS1 token> to replay
+and report those totals without loading the other ship. Neither command
+changes the local checkpoint or undo history. A valid result checks
+local rules only; it does not certify a hosted or live run.
