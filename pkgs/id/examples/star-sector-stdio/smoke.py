@@ -112,3 +112,17 @@ assert route[11][:-1] == route[9][:-1] and route[11][-1] == "Not enough fuel." a
 assert route[13][:-1] == frames[8][:-1] and route[14][-1] == token.rsplit(",", 1)[0], route
 assert route[15][:-1] == frames[10][:-1] and "moves=7 jumps=3 purchases=2 sales=2" in route[16][-1], route
 print("ID_STAR_SECTOR_TRADE_NATIVE_OK")
+
+review = play(("go mine", "review garden ore 6", "save", "fuel 1", "confirm", "undo",
+               "review garden ore 6", "confirm", "confirm", "save", "review hub food 6",
+               "cancel", "confirm", "review hub food 6", "load " + half, "confirm",
+               "trade hub food 6", "save", "quit"))
+assert review[2][-1] == "REVIEW 6 ore to garden: " + quoted[3][-1] + "; type confirm or cancel.", review
+assert review[2][:-1] == review[1][:-1] and review[3][-1] == "SS1|j:mine", review
+assert review[5][-1] == "No reviewed trade to confirm." and review[5][:-1] == review[4][:-1], review
+assert review[7] == review[2] and review[8][:-1] == frames[6][:-1], review
+assert review[9][-1] == "No reviewed trade to confirm." and review[10][-1] == half, review
+assert review[12][-1] == "Trade review cleared." and review[13][-1] == review[9][-1], review
+assert review[15][-1] == "LOADED SS1" and review[16][-1] == review[9][-1], review
+assert review[17][:-1] == frames[10][:-1] and review[18][-1] == token, review
+print("ID_STAR_SECTOR_REVIEW_NATIVE_OK")
