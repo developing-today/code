@@ -102,6 +102,7 @@ roc test packages/id-circuits/tests/package.roc
 roc test packages/id-finance/tests/package.roc
 roc test packages/id-odds/tests/package.roc
 roc test packages/id-schedule/tests/package.roc
+roc test packages/id-audio-mml/tests/package.roc
 roc test packages/id-spatial/tests/package.roc
 echo "=== Portable Roc libraries, starter and relocated consumer imports ==="
 python3 scripts/test_roc_kit.py
@@ -109,7 +110,7 @@ python3 scripts/test_roc_kit_catalog.py
 python3 scripts/test_roc_package_conformance.py
 echo "=== Roc package inventory and documented zero-dependency guard ==="
 python3 scripts/test_roc_package_import_policy.py
-python3 scripts/roc_package_import_policy.py --require-zero-dependency id-sim-sdk --require-zero-dependency id-codec --require-zero-dependency id-color --require-zero-dependency id-text-tools --require-zero-dependency id-ratio-recipe --require-zero-dependency id-circuits --require-zero-dependency id-spatial --require-zero-dependency id-odds --require-zero-dependency id-schedule
+python3 scripts/roc_package_import_policy.py --require-zero-dependency id-sim-sdk --require-zero-dependency id-codec --require-zero-dependency id-color --require-zero-dependency id-text-tools --require-zero-dependency id-ratio-recipe --require-zero-dependency id-circuits --require-zero-dependency id-spatial --require-zero-dependency id-odds --require-zero-dependency id-schedule --require-zero-dependency id-audio-mml
 echo "=== 5-host app compatibility matrix guard ==="
 python3 -I scripts/roc-kit.py matrix --verify --json >/dev/null
 echo "=== Generated Roc host ABI drift gate ==="
