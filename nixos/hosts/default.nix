@@ -109,8 +109,8 @@ in
           enable = true;
           readyForAgentSocketActivation = true;
         };
-        # Power guard (code#1687): confirm critical battery readings
-        # before UPower can hybrid-sleep the machine.
+        # Power guard (code#1687): neutralize UPower's direct critical
+        # action and confirm sustained battery readings before sleep.
         services.power-guard.enable = true;
       }
       {
