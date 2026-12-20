@@ -23,3 +23,8 @@ to The Missing Folio. Switching keeps each notebook in memory, and
 `restart` clears only the active case. Both cases support their own AC1
 checkpoints. Select the matching case before loading a token. A checkpoint
 for one case cannot replace the other notebook.
+
+Use bell to investigate The Bell at Midnight. Its four chronological
+watches replace rooms; options reveals the order. You can switch away
+and come back without losing the grid. The third case stays in memory
+for the current session; Folio and Seal retain their portable saves.
