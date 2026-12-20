@@ -12,7 +12,7 @@ Case := {}.{
         { id: "watch", text: "The night watch saw Mara in the loft when the folio vanished." },
         { id: "register", text: "Orin checked the gallery register later, but was not on the dock when it happened." },
         { id: "ribbon", text: "A dock worker recalls that the person on the dock carried the ribbon." },
-        { id: "key", text: "Orin returned the archive key after the alarm." },
+        { id: "key", text: "The keykeeper saw Orin carrying the archive key when the alarm sounded." },
     ]
 
     ## Require a one-to-one assignment before validating each fact in
