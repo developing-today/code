@@ -38,6 +38,32 @@ TempoMap := {}.{
             (_, Err(reason)) => Err(reason)
         } }
     }
+
+    ## Single-entry constant tempo map anchored at tick 0.
+    constant : U64 -> List(Change)
+    constant = |bpm| [{ tick: 0, bpm }]
+
+    ## True when the tempo map starts at tick 0, is strictly ordered, has 1–128
+    ## entries, and keeps every tick <= 12288 and BPM in 20–400.
+    is_valid : List(Change) -> Bool
+    is_valid = |changes| valid(changes)
+
+    ## Active BPM in effect at `tick`, validating the entire map first.
+    bpm_at : List(Change), U64 -> Try(U64, Failure)
+    bpm_at = |changes, tick| {
+        if tick > 12288 { Err(Failure.Outside) }
+        else if !valid(changes) { Err(Failure.InvalidMap) }
+        else {
+            active = List.fold(changes, 0.U64, |current_bpm, change| {
+                if change.tick <= tick { change.bpm } else { current_bpm }
+            })
+            Ok(active)
+        }
+    }
+
+    ## Number of tempo change entries in the map.
+    change_count : List(Change) -> U64
+    change_count = |changes| List.len(changes)
 }
 
 valid : List(TempoMap.Change) -> Bool
@@ -55,3 +81,14 @@ valid = |changes| {
         List.all(checks, |holds| holds)
     }
 }
+
+expect TempoMap.is_valid(TempoMap.constant(120)) == Bool.True
+expect TempoMap.is_valid([]) == Bool.False
+expect TempoMap.is_valid([{ tick: 1, bpm: 120 }]) == Bool.False
+expect TempoMap.change_count(TempoMap.constant(120)) == 1
+expect TempoMap.bpm_at([{ tick: 0, bpm: 120 }, { tick: 16, bpm: 60 }], 0) == Ok(120)
+expect TempoMap.bpm_at([{ tick: 0, bpm: 120 }, { tick: 16, bpm: 60 }], 16) == Ok(60)
+expect TempoMap.bpm_at([{ tick: 0, bpm: 120 }, { tick: 16, bpm: 60 }], 12289) == Err(TempoMap.Failure.Outside)
+expect TempoMap.at([{ tick: 0, bpm: 120 }, { tick: 16, bpm: 60 }], 32) == Ok(1_500_000)
+expect TempoMap.span([{ tick: 0, bpm: 120 }, { tick: 16, bpm: 60 }], 16, 32) == Ok(1_000_000)
+expect TempoMap.span(TempoMap.constant(120), 16, 8) == Err(TempoMap.Failure.Reversed)
