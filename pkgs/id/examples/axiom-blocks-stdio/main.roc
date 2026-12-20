@@ -62,14 +62,41 @@ second = {
         reply: "You are boxed in by walls. Break their rule and reach the active goal." }
 }
 
+third : Model
+third = {
+    blank = WordRules.Token.Blank
+    link = WordRules.Token.Is
+    tiles = [
+        WordRules.Token.Subject(WordRules.Noun.Avatar), link, WordRules.Token.Trait(WordRules.Property.Controlled), blank, blank,
+        WordRules.Token.Subject(WordRules.Noun.Crate), blank, blank, blank, blank,
+        WordRules.Token.Subject(WordRules.Noun.Gate), link, WordRules.Token.Trait(WordRules.Property.Goal), blank, blank,
+        WordRules.Token.Subject(WordRules.Noun.Wall), link, WordRules.Token.Trait(WordRules.Property.Solid), blank, blank,
+    ]
+    rules = WordRules.scan(bounds, tiles) ?? []
+    avatar : Arena.Object
+    avatar = { noun: WordRules.Noun.Avatar, cell: 10 }
+    crate : Arena.Object
+    crate = { noun: WordRules.Noun.Crate, cell: 7 }
+    gate : Arena.Object
+    gate = { noun: WordRules.Noun.Gate, cell: 9 }
+    walls = List.map([5.U64, 11, 15], |cell| {
+        wall : Arena.Object
+        wall = { noun: WordRules.Noun.Wall, cell }
+        wall
+    })
+    { level: 3, history: [], tiles, objects: List.concat([avatar, crate, gate], walls), rules, won: Bool.False,
+        reply: "The avatar is boxed in. Transfer YOU to the crate to reach the gate." }
+}
+
 update : Model, Str -> Model
 update = |model, raw| {
     fields = List.keep_if(Str.split_on(Str.trim(raw), " "), |field| field != "")
     match fields {
-        ["restart"] => if model.level == 1 { init(0) } else { second }
+        ["restart"] => if model.level == 1 { init(0) } else if model.level == 2 { second } else { third }
         ["undo"] => undo(model)
         ["next"] => if !model.won { { ..model, reply: "Finish this puzzle before advancing." } }
             else if model.level == 1 { second }
+            else if model.level == 2 { third }
             else { { ..model, reply: "You solved all available puzzles." } }
         ["quit"] => { ..model, reply: "BYE axiom-blocks" }
         ["help"] => { ..model, reply: "Move: n/e/s/w. Move a word: word <from> <to>. Cells 0-19 are row-major. Undo: undo. Next puzzle: next. Restart: restart." }
@@ -96,9 +123,16 @@ command = |model, fields| match fields {
 }
 
 move : Model, Motion.Direction -> Model
-move = |model, direction| match Motion.step(bounds, model.rules, model.objects, 0, direction) {
-    Err(_) => { ..model, reply: "ERROR movement refused" }
-    Ok(objects) => finish(remember(model, { ..model, objects }), "MOVE accepted")
+move = |model, direction| {
+    indexed = List.map_with_index(model.objects, |object, index| { object, index })
+    controlled = List.keep_if(indexed, |entry| Arena.enabled(model.rules, entry.object.noun, WordRules.Property.Controlled))
+    match List.get(controlled, 0) {
+        Err(_) => { ..model, reply: "ERROR movement refused; no active YOU rule" }
+        Ok(active) => match Motion.step(bounds, model.rules, model.objects, active.index, direction) {
+            Err(_) => { ..model, reply: "ERROR movement refused" }
+            Ok(objects) => finish(remember(model, { ..model, objects }), "MOVE accepted")
+        }
+    }
 }
 
 
@@ -127,7 +161,7 @@ undo = |model| {
 finish : Model, Str -> Model
 finish = |model, reply| {
     won = Arena.won(model.rules, model.objects) ?? Bool.False
-    { ..model, won, reply: if won { "WON: the avatar reached the active goal." } else { reply } }
+    { ..model, won, reply: if won { "WON: a controlled piece reached the active goal." } else { reply } }
 }
 
 word_text : WordRules.Token -> Str
