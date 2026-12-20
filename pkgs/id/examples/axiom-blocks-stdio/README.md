@@ -10,3 +10,8 @@ in the Launchpad catalog and does not deploy anything.
 After solving the first puzzle, type next for a second one. The second
 puzzle adds a solid wall rule that must be broken to leave the enclosure.
 Restart resets the current level rather than sending you back to level one.
+
+Type undo to reverse the last accepted word shift or object move. This
+restores the rules and win state together. Refused commands are never
+added to history. Each level keeps up to 64 prior moves; restarting or
+advancing resets that level's history.

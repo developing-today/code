@@ -46,3 +46,24 @@ assert levels[11][0] == "AXIOM BLOCKS level=2 won rules=2" and "AVATAR@13" in le
 assert levels[12][-1] == "You solved all available puzzles.", levels
 assert levels[13] == levels[5], levels
 print("ID_AXIOM_PUZZLE_TWO_OK")
+
+undos = (
+    "word 4 5", "undo", "word 12 7", "e", "undo", "undo",
+    "word 12 7", "e", "e", "undo", "next", "e", "next", "undo", "quit",
+)
+result = subprocess.run(
+    [str(native)], input="\n".join(undos) + "\n", check=True,
+    capture_output=True, text=True, timeout=20,
+)
+history = [part.splitlines() for part in
+           re.split(r"(?m)(?=^AXIOM BLOCKS )", result.stdout)
+           if part.startswith("AXIOM BLOCKS ")]
+assert len(history) == len(undos) + 1, history
+assert history[1][-1] == "ERROR word shift refused" and history[2][-1] == "Nothing to undo.", history
+assert history[5][:-1] == history[3][:-1] and history[5][-1] == "UNDONE", history
+assert history[6][:-1] == history[0][:-1] and history[6][-1] == "UNDONE", history
+assert history[9][0] == "AXIOM BLOCKS level=1 won rules=3", history
+assert history[10][:-1] == history[8][:-1] and history[11][-1] == "Finish this puzzle before advancing.", history
+assert history[13][0] == "AXIOM BLOCKS level=2 playing rules=2", history
+assert history[14][:-1] == history[13][:-1] and history[14][-1] == "Nothing to undo.", history
+print("ID_AXIOM_UNDO_OK")
