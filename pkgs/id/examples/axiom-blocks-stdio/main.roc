@@ -8,7 +8,7 @@ import axiom.Arena
 import axiom.Motion
 import axiom.WordBoard
 
-Model : { tiles : List(WordRules.Token), objects : List(Arena.Object), rules : List(WordRules.Occurrence), won : Bool, reply : Str }
+Model : { level : U64, tiles : List(WordRules.Token), objects : List(Arena.Object), rules : List(WordRules.Occurrence), won : Bool, reply : Str }
 
 program = { init, update, view }
 
@@ -32,17 +32,45 @@ init = |_| {
     crate = { noun: WordRules.Noun.Crate, cell: 11 }
     gate : Arena.Object
     gate = { noun: WordRules.Noun.Gate, cell: 12 }
-    { tiles, objects: [avatar, crate, gate], rules, won: Bool.False,
+    { level: 1, tiles, objects: [avatar, crate, gate], rules, won: Bool.False,
         reply: "Make the gate a goal, then reach it. Type help." }
+}
+
+
+second : Model
+second = {
+    blank = WordRules.Token.Blank
+    link = WordRules.Token.Is
+    tiles = [
+        WordRules.Token.Subject(WordRules.Noun.Avatar), link, WordRules.Token.Trait(WordRules.Property.Controlled), blank, blank,
+        WordRules.Token.Subject(WordRules.Noun.Gate), link, blank, blank, blank,
+        blank, blank, WordRules.Token.Trait(WordRules.Property.Goal), blank, blank,
+        WordRules.Token.Subject(WordRules.Noun.Wall), link, WordRules.Token.Trait(WordRules.Property.Solid), blank, blank,
+    ]
+    rules = WordRules.scan(bounds, tiles) ?? []
+    avatar : Arena.Object
+    avatar = { noun: WordRules.Noun.Avatar, cell: 10 }
+    gate : Arena.Object
+    gate = { noun: WordRules.Noun.Gate, cell: 13 }
+    walls = List.map([5.U64, 11, 15], |cell| {
+        wall : Arena.Object
+        wall = { noun: WordRules.Noun.Wall, cell }
+        wall
+    })
+    { level: 2, tiles, objects: List.concat([avatar, gate], walls), rules, won: Bool.False,
+        reply: "You are boxed in by walls. Break their rule and reach the active goal." }
 }
 
 update : Model, Str -> Model
 update = |model, raw| {
     fields = List.keep_if(Str.split_on(Str.trim(raw), " "), |field| field != "")
     match fields {
-        ["restart"] => init(0)
+        ["restart"] => if model.level == 1 { init(0) } else { second }
+        ["next"] => if !model.won { { ..model, reply: "Finish this puzzle before advancing." } }
+            else if model.level == 1 { second }
+            else { { ..model, reply: "You solved all available puzzles." } }
         ["quit"] => { ..model, reply: "BYE axiom-blocks" }
-        ["help"] => { ..model, reply: "Move: n/e/s/w. Move a word: word <from> <to>. Cells 0-19 are row-major. Restart: restart." }
+        ["help"] => { ..model, reply: "Move: n/e/s/w. Move a word: word <from> <to>. Cells 0-19 are row-major. Next puzzle: next. Restart: restart." }
         ["look"] => model
         [] => model
         _ => if model.won { { ..model, reply: "Already won. Type restart." } } else { command(model, fields) }
@@ -104,7 +132,7 @@ object_text = |object| {
 view : Model -> Str
 view = |model| {
     status = if model.won { "won" } else { "playing" }
-    heading = "AXIOM BLOCKS ${status} rules=${U64.to_str(List.len(model.rules))}"
+    heading = "AXIOM BLOCKS level=${U64.to_str(model.level)} ${status} rules=${U64.to_str(List.len(model.rules))}"
     words = List.map_with_index(model.tiles, |tile, index| "${U64.to_str(index)}:${word_text(tile)}")
     Str.join_with([heading, Str.join_with(List.map(model.objects, object_text), " "), Str.join_with(words, " "), model.reply], "\n")
 }
