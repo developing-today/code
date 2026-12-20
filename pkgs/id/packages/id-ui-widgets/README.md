@@ -45,3 +45,12 @@ reason the compose button is not ready. Budget is 1–4096 UTF-8 bytes and
 counts newlines and spaces as entered. Host states such as read-only or
 an in-flight send take precedence. The result has no transport permission,
 does not retain a draft, and never sends anything.
+
+### Fictional inventory exchange review
+
+`TradeReview.review` keeps the terms displayed for a nonempty two-sided
+offer of up to 16 different items per side. `confirm` compares those terms
+with the host's current offer, including trade ID, revision, direction,
+item IDs and quantities. Changing display order alone is harmless.
+This is a UI check, not acceptance authority: balance, inventory,
+identity and atomic transaction checks still belong to the host.
