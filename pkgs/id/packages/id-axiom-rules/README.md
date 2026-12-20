@@ -6,3 +6,10 @@ never across an edge or backward. The result records each occurrence
 independently, ordered by origin and with across before down at a shared
 origin. Re-scan after a tile moves to find the current written rules.
 This is only the text scanner, not movement, rule application, or an app.
+
+`Arena.enabled` checks a current positive trait. `Arena.won` checks
+whether a controlled object shares a cell with a distinct goal object.
+Two listed objects may share a noun and location, but a single object with
+both traits cannot win by itself. Use the freshly scanned rules each turn
+so breaking a word rule immediately removes its effect. Movement is not
+implemented here.
