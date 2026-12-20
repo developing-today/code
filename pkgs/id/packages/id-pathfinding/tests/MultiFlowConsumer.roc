@@ -84,3 +84,48 @@ expect {
         _ => Bool.False
     }
 }
+
+entered_cost : GridPath.WeightedPath, List(U64) -> U64
+entered_cost = |route, costs|
+    List.fold(List.drop_first(route.cells, 1), 0.U64, |sum, cell|
+        sum + (List.get(costs, cell.y * 3 + cell.x) ?? 0))
+
+expect {
+    square : GridPath.Bounds
+    square = { columns: 3, rows: 3 }
+    east : GridPath.Cell
+    east = { x: 2, y: 0 }
+    south : GridPath.Cell
+    south = { x: 0, y: 2 }
+    keys = List.map_with_index(List.repeat(Bool.True, 9), |_, i| i)
+    maps = List.map_with_index(List.repeat(Bool.True, 64), |_, sample|
+        List.map(keys, |i| {
+            weight = ((sample / ((i % 4) + 1)) + i * 11) % 7
+            if i == 2 or i == 6 { weight + 1 } else { weight }
+        }))
+    List.all(maps, |costs| match GridPath.flow_to_any(square, [east, south], 9, costs) {
+        Err(_) => Bool.False
+        Ok(field) => List.all(keys, |i| {
+            start : GridPath.Cell
+            start = { x: i % 3, y: i / 3 }
+            route = GridPath.route_from_flow(square, start, 9, field)
+            one = GridPath.cheapest(square, start, east, 9, costs)
+            two = GridPath.cheapest(square, start, south, 9, costs)
+            match (route, one, two) {
+                (Ok(saved), Ok(a), Ok(b)) => {
+                    least = if a.cost <= b.cost { a.cost } else { b.cost }
+                    saved.cost == least and entered_cost(saved, costs) == least
+                }
+                (Ok(saved), Ok(a), Err(GridPath.WeightedFailure.Unreachable)) =>
+                    saved.cost == a.cost and entered_cost(saved, costs) == a.cost
+                (Ok(saved), Err(GridPath.WeightedFailure.Unreachable), Ok(b)) =>
+                    saved.cost == b.cost and entered_cost(saved, costs) == b.cost
+                (Err(GridPath.FlowRouteFailure.Unreachable),
+                    Err(GridPath.WeightedFailure.Unreachable), Err(GridPath.WeightedFailure.Unreachable)) => Bool.True
+                (Err(GridPath.FlowRouteFailure.Unreachable),
+                    Err(GridPath.WeightedFailure.BlockedEndpoint), Err(GridPath.WeightedFailure.BlockedEndpoint)) => Bool.True
+                _ => Bool.False
+            }
+        })
+    })
+}
