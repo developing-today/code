@@ -1,15 +1,17 @@
 app [program] {
     pf: platform "../roc-stdio/platform.roc",
     maze: "../../packages/id-chomper-maze/package.roc",
+    input: "../../packages/id-directional-input/package.roc",
 }
 
 import maze.Maze
+import input.DirectionInput
 
 Stage := [Chase, Tutorial, PowerDrill].{}
 Best : { points : U64, turns : U64 }
 Record : Try(Best, [Unset])
 Records : { chase : Record, tutorial : Record, power : Record }
-Model : { state : Try(Maze.State, Maze.Failure), stage : Stage, turns : List(Str), records : Records, reply : Str }
+Model : { state : Try(Maze.State, Maze.Failure), stage : Stage, turns : List(Str), records : Records, held : DirectionInput.State, reply : Str }
 
 program = { init, update, view }
 
@@ -23,7 +25,7 @@ start = |stage| {
         Stage.Tutorial => ["#######", "#P.  G#", "#######", "#######", "#######", "#######", "#######"]
         Stage.PowerDrill => ["#######", "#PoG..#", "#######", "#######", "#######", "#######", "#######"]
     }
-    { state: Maze.from_map(Str.join_with(rows, "")), stage, turns: [], records: { chase: Err(Unset), tutorial: Err(Unset), power: Err(Unset) }, reply: "Eat the pellets; avoid the ghost. Type help." }
+    { state: Maze.from_map(Str.join_with(rows, "")), stage, turns: [], records: { chase: Err(Unset), tutorial: Err(Unset), power: Err(Unset) }, held: DirectionInput.start({}), reply: "Eat the pellets; avoid the ghost. Type help." }
 }
 
 update : Model, Str -> Model
@@ -33,8 +35,10 @@ update = |model, raw| match Str.trim(raw) {
     "power" => open_board(model, Stage.PowerDrill)
     "boards" => { ..model, reply: "BOARDS tutorial: learn movement; power: practice timing a power pellet; chase: play the full maze." }
     "restart" => open_board(model, model.stage)
-    "help" => { ..model, reply: "Use n/e/s/w or north/east/south/west; wait; moves; boards; tutorial; power; chase; restart; save; load <CM1 token>; records; record <CM1 token>; audit <CM1 token> [turn]; undo; look; quit." }
+    "help" => { ..model, reply: "Use n/e/s/w or north/east/south/west; wait; press/release <key|pad|touch> <n|e|s|w>; step; blur; moves; boards; tutorial; power; chase; restart; save; load <CM1 token>; records; record <CM1 token>; audit <CM1 token> [turn]; undo; look; quit." }
     "look" => model
+    "step" => held_step(model)
+    "blur" => { ..model, held: DirectionInput.start({}), reply: "CLEARED held input" }
     "moves" => { ..model, reply: preview_moves(model) }
     "records" => { ..model, reply: show_records(model.records) }
     "save" => { ..model, reply: checkpoint(model) }
@@ -51,11 +55,53 @@ update = |model, raw| match Str.trim(raw) {
             Err(_) => { ..model, reply: "ERROR invalid CM1 checkpoint" }
             Ok(next) => { ..next, records: model.records, reply: "LOADED CM1" }
         }
+        [verb, source, direction] => if verb == "press" or verb == "release" {
+            match (read_source(source), read_direction(direction)) {
+                (Ok(device), Ok(axis)) => {
+                    down = verb == "press"
+                    { ..model, held: DirectionInput.set(model.held, device, axis, down),
+                        reply: if down { "PRESSED" } else { "RELEASED" } }
+                }
+                _ => { ..model, reply: "ERROR unknown input source or direction" }
+            }
+        } else if verb == "audit" { { ..model, reply: audit(source, direction) } }
+          else { { ..model, reply: "Unknown command. Type help." } }
+        ["cancel", source] => match read_source(source) {
+            Ok(device) => { ..model, held: DirectionInput.cancel(model.held, device), reply: "CLEARED source" }
+            Err(_) => { ..model, reply: "ERROR unknown input source" }
+        }
         ["record", token] => import_record(model, token)
         ["audit", token] => { ..model, reply: audit(token, "") }
-        ["audit", token, turn] => { ..model, reply: audit(token, turn) }
         _ => { ..model, reply: "Unknown command. Type help." }
     }
+}
+
+read_source : Str -> Try(DirectionInput.Source, [Invalid])
+read_source = |source| match source {
+    "key" => Ok(DirectionInput.Source.Keyboard)
+    "pad" => Ok(DirectionInput.Source.Pad)
+    "touch" => Ok(DirectionInput.Source.Touch)
+    _ => Err(Invalid)
+}
+
+read_direction : Str -> Try(DirectionInput.Direction, [Invalid])
+read_direction = |direction| match direction {
+    "n" => Ok(DirectionInput.Direction.North)
+    "e" => Ok(DirectionInput.Direction.East)
+    "s" => Ok(DirectionInput.Direction.South)
+    "w" => Ok(DirectionInput.Direction.West)
+    _ => Err(Invalid)
+}
+
+held_step : Model -> Model
+held_step = |model| {
+    axes = DirectionInput.axes(model.held)
+    if axes.x != 0 and axes.y != 0 { { ..model, reply: "Diagonal held: choose one direction." } }
+    else if axes.x > 0 { move(model, Maze.Direction.East) }
+    else if axes.x < 0 { move(model, Maze.Direction.West) }
+    else if axes.y > 0 { move(model, Maze.Direction.South) }
+    else if axes.y < 0 { move(model, Maze.Direction.North) }
+    else { { ..model, reply: "No direction held." } }
 }
 
 open_board : Model, Stage -> Model
