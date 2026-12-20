@@ -19,5 +19,7 @@ The separate `node check-webkit.cjs /tmp/Toolroom.html` check uses
 Playwright WebKit on a disposable Fleet runner. It tests the generated
 offline artifact's code navigation, checkout/return and borrower-free
 availability download against the native CSV at desktop and touch widths.
-The existing Chromium check retains its broader coverage, including
-Web Locks. Neither test establishes physical-device support or shared sync.
+The WebKit harness loads the unchanged file contents into an offline
+page because its Linux runner rejects direct file navigation in that
+context. The existing Chromium check retains direct file navigation and
+its broader coverage, including Web Locks. Neither test establishes physical-device support or shared sync.

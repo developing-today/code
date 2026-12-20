@@ -1,13 +1,12 @@
 // Usage: node check-webkit.cjs GENERATED_FILE.html
 const { webkit } = require("../../e2e/node_modules/@playwright/test");
-const { pathToFileURL } = require("node:url");
 const { readFileSync } = require("node:fs");
 const { strict: assert } = require("node:assert");
 const { execFileSync } = require("node:child_process");
 
 async function run() {
   assert.equal(process.argv.length, 3, "expected generated Toolroom HTML");
-  const file = pathToFileURL(process.argv[2]).href;
+  const artifact = readFileSync(process.argv[2], "utf8");
   const browser = await webkit.launch();
   try {
     for (const touch of [false, true]) {
@@ -24,7 +23,9 @@ async function run() {
           if (/^https?:/.test(request.url())) requests.push(request.url());
         });
         page.on("pageerror", error => errors.push(error.message));
-        await page.goto(file);
+        // Linux Playwright WebKit rejected file: navigation in an offline
+        // context. Load the unmodified standalone document without a server.
+        await page.setContent(artifact);
         const drill = page.locator("#DRILL-01 button");
         await drill.waitFor();
         assert.equal(await page.locator("#summary").textContent(), "3 of 3 available");
