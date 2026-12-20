@@ -1,0 +1,13 @@
+# Star Sector terminal trading
+
+Buy low and sell high across Hub, Mine, and Garden. Your display shows
+credits, fuel, shared hold capacity, local buy/sell quotes, and fuel
+needed for each route. Refused actions do not consume fuel or credits.
+
+Use go <port>, buy or sell <ore|food> <units>, and fuel <units>.
+The starter milestone is to return to Hub with at least 80 credits.
+Type market or routes to explain the display. Restart resets the voyage.
+
+Build and check the actual host through Fleet using
+pkgs/id-explorer/starter-tools.nix, bash build.sh, and
+python3 -B smoke.py ./star-sector. No hosted market or registration.

@@ -1,0 +1,30 @@
+"""Run the starter voyage through the real terminal binary."""
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+binary = Path(sys.argv[1]).resolve(strict=True)
+commands = ("buy ore 6", "go mine", "buy ore 6", "buy food 1", "go garden",
+            "sell ore 6", "buy food 6", "go hub", "go mine", "sell food 6",
+            "fuel 9", "fuel 8", "sell food 1", "restart", "quit")
+run = subprocess.run([str(binary)], input="\n".join(commands) + "\n",
+                     text=True, check=True, capture_output=True, timeout=20)
+frames = [block.splitlines() for block in re.split(r"(?m)(?=^STAR SECTOR )", run.stdout)
+          if block.startswith("STAR SECTOR ")]
+assert len(frames) == len(commands) + 1 and all(len(f) == 5 for f in frames), frames
+assert frames[0][:4] == ["STAR SECTOR hub milestone=open", "credits=30 fuel=8/9 ore=0 food=0 hold=0/6",
+                          "MARKET ore=6/5 food=7/6 fuel=1", "ROUTES hub=0 mine=2 garden=2"], frames
+assert frames[1][:-1] == frames[0][:-1] and frames[1][-1] == "Not enough credits.", frames
+assert frames[2][2:4] == ["MARKET ore=3/2 food=9/8 fuel=3", "ROUTES hub=2 mine=0 garden=3"], frames
+assert frames[3][1] == "credits=12 fuel=6/9 ore=6 food=0 hold=6/6", frames
+assert frames[4][:-1] == frames[3][:-1] and frames[4][-1] == "Cargo hold is full.", frames
+assert frames[5][2] == "MARKET ore=10/8 food=2/1 fuel=2", frames
+assert frames[6][1] == "credits=60 fuel=3/9 ore=0 food=0 hold=0/6", frames
+assert frames[9][:-1] == frames[8][:-1] and frames[9][-1] == "Not enough fuel.", frames
+assert frames[10][:2] == ["STAR SECTOR hub milestone=complete", "credits=84 fuel=1/9 ore=0 food=0 hold=0/6"], frames
+assert frames[11][:-1] == frames[10][:-1] and frames[11][-1] == "Fuel would exceed tank capacity.", frames
+assert frames[12][0] == "STAR SECTOR hub milestone=complete" and frames[12][1] == "credits=76 fuel=9/9 ore=0 food=0 hold=0/6", frames
+assert frames[13][:-1] == frames[12][:-1] and frames[13][-1] == "Not enough cargo aboard.", frames
+assert frames[14] == frames[0] and frames[15][-1] == "BYE star-sector", frames
+print("ID_STAR_SECTOR_NATIVE_OK")
