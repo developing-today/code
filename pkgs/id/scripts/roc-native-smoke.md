@@ -13,7 +13,7 @@ fleet queue dispatch --repo developing-today/code --ref <sha> \
 ```
 
 Run `bash pkgs/id/scripts/roc-native-smoke.sh --list` to list exact selectors
-without building. Replace selectors with `--all` for all thirteen checks; the runner
+without building. Replace selectors with `--all` for all supported checks; the runner
 never builds all by default. Pass only changed examples in normal development.
 Every argument is checked before the first build, then each selected example
 runs independently and prints PASS or FAIL. A failed example does not suppress
@@ -23,7 +23,7 @@ the others, but the final status is nonzero. The all-passed marker is
 Pass `--list-changed BASE HEAD` for a read-only selection preview, or
 `--changed BASE HEAD` to run it on the exact checked-out `HEAD`. Both Git
 commits must be available. App or package changes select that example,
-shared native tooling changes select all thirteen, and documentation-only changes
+shared native tooling changes select every supported example, and documentation-only changes
 select none. No selected examples is a successful no-op, reported as
 `ID_ROC_NATIVE_SMOKE_NO_CHANGES`. Cage Sudoku covers both playable sizes.
 
@@ -48,3 +48,8 @@ Changes under id-star-sector or star-sector-stdio select that example independen
 
 Dragon Inn covers daily restoration, DI1 saves, and the unlocked cellar commissions.
 Changes under id-dragon-inn or dragon-inn-stdio select that example independently.
+
+Clockwork Courier covers three terminal routes, local undo, replay checkpoints,
+and per-route records. Changes to id-skill-cooldown select Clockwork Courier.
+Festival Flags covers three standalone flag puzzles. Changes to id-mastermind
+select Festival Flags; examples can also be selected by their own paths.
