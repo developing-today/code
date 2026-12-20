@@ -20,5 +20,6 @@ case verifier. Invalid checkpoints leave the current notebook unchanged.
 Use `cases` to see available investigations. `seal` opens The Misplaced
 Seal, a harder four-person case with six witness facts. `folio` returns
 to The Missing Folio. Switching keeps each notebook in memory, and
-`restart` clears only the active case. AC1 save/load applies to the
-Folio; the Seal currently remembers progress only in this session.
+`restart` clears only the active case. Both cases support their own AC1
+checkpoints. Select the matching case before loading a token. A checkpoint
+for one case cannot replace the other notebook.

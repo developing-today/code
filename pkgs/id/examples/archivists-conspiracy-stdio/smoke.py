@@ -65,6 +65,24 @@ assert second[4][-1] == "CLUES roof-watch tavi-route sol-note map-light chalk le
 assert "neither in the vault" in second[5][-1] and "CONTRADICTION lens" in second[10][-1], second
 assert second[14][:2] == ["ARCHIVIST seal solved", "ivo=vault/map nera=roof/seal sol=archive/lens tavi=cellar/chalk"], second
 assert second[15][:-1] == second[1][:-1] and second[16][-1] == "SAVE AC1:folio:ln,--,--:0", second
-assert second[17][:-1] == second[14][:-1] and second[18][-1].startswith("Use folio"), second
+assert second[17][:-1] == second[14][:-1] and second[18][-1] == "SAVE AC1:seal:vm,rs,al,cc:1", second
 assert second[19][:-1] == second[3][:-1] and second[21][-1] == second[16][-1], second
 print("ID_ARCHIVISTS_NATIVE_SEAL_OK")
+
+commands = ("set mara loft note", "seal", "set nera archive seal", "save", "restart",
+            "load AC1:folio:ln,--,--:0", "load AC1:seal:--,as,--,--:0",
+            "load AC1:seal:vm,as,rl,cc:1", "save", "load AC1:seal:vm,rs,al,cc:1",
+            "clear nera", "folio", "save", "quit")
+run = subprocess.run([str(native)], input="\n".join(commands) + "\n",
+                     check=True, capture_output=True, text=True, timeout=20)
+resume = [part.splitlines() for part in re.split(r"(?m)(?=^ARCHIVIST )", run.stdout)
+          if part.startswith("ARCHIVIST ")]
+assert len(resume) == len(commands) + 1 and all(len(f) == 3 for f in resume), resume
+assert resume[4][-1] == "SAVE AC1:seal:--,as,--,--:0", resume
+assert resume[6][:-1] == resume[5][:-1] and resume[6][-1] == "ERROR invalid AC1 checkpoint", resume
+assert resume[7][:-1] == resume[4][:-1] and resume[7][-1] == "LOADED AC1", resume
+assert resume[8][:-1] == resume[7][:-1] and resume[8][-1] == "ERROR invalid AC1 checkpoint", resume
+assert resume[9] == resume[4], resume
+assert resume[10][0] == "ARCHIVIST seal solved" and resume[11][:-1] == resume[10][:-1], resume
+assert resume[13][-1] == "SAVE AC1:folio:ln,--,--:0", resume
+print("ID_ARCHIVISTS_NATIVE_SEAL_RESUME_OK")
