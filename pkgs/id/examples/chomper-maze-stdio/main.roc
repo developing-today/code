@@ -6,12 +6,13 @@ app [program] {
 
 import maze.Maze
 import input.DirectionInput
+import input.Contacts
 
 Stage := [Chase, Tutorial, PowerDrill].{}
 Best : { points : U64, turns : U64 }
 Record : Try(Best, [Unset])
 Records : { chase : Record, tutorial : Record, power : Record }
-Model : { state : Try(Maze.State, Maze.Failure), stage : Stage, turns : List(Str), records : Records, held : DirectionInput.State, reply : Str }
+Model : { state : Try(Maze.State, Maze.Failure), stage : Stage, turns : List(Str), records : Records, held : DirectionInput.State, fingers : Contacts.State, tracked : Bool, reply : Str }
 
 program = { init, update, view }
 
@@ -25,7 +26,7 @@ start = |stage| {
         Stage.Tutorial => ["#######", "#P.  G#", "#######", "#######", "#######", "#######", "#######"]
         Stage.PowerDrill => ["#######", "#PoG..#", "#######", "#######", "#######", "#######", "#######"]
     }
-    { state: Maze.from_map(Str.join_with(rows, "")), stage, turns: [], records: { chase: Err(Unset), tutorial: Err(Unset), power: Err(Unset) }, held: DirectionInput.start({}), reply: "Eat the pellets; avoid the ghost. Type help." }
+    { state: Maze.from_map(Str.join_with(rows, "")), stage, turns: [], records: { chase: Err(Unset), tutorial: Err(Unset), power: Err(Unset) }, held: DirectionInput.start({}), fingers: Contacts.start({}), tracked: Bool.False, reply: "Eat the pellets; avoid the ghost. Type help." }
 }
 
 update : Model, Str -> Model
@@ -35,10 +36,10 @@ update = |model, raw| match Str.trim(raw) {
     "power" => open_board(model, Stage.PowerDrill)
     "boards" => { ..model, reply: "BOARDS tutorial: learn movement; power: practice timing a power pellet; chase: play the full maze." }
     "restart" => open_board(model, model.stage)
-    "help" => { ..model, reply: "Use n/e/s/w or north/east/south/west; wait; press/release <key|pad|touch> <n|e|s|w>; step; blur; moves; boards; tutorial; power; chase; restart; save; load <CM1 token>; records; record <CM1 token>; audit <CM1 token> [turn]; undo; look; quit." }
+    "help" => { ..model, reply: "Use n/e/s/w or north/east/south/west; wait; press/release <key|pad|touch> <n|e|s|w>; contact <id> <n|e|s|w>; lift <id>; step; blur; moves; boards; tutorial; power; chase; restart; save; load <CM1 token>; records; record <CM1 token>; audit <CM1 token> [turn]; undo; look; quit." }
     "look" => model
     "step" => held_step(model)
-    "blur" => { ..model, held: DirectionInput.start({}), reply: "CLEARED held input" }
+    "blur" => { ..model, held: DirectionInput.start({}), fingers: Contacts.start({}), tracked: Bool.False, reply: "CLEARED held input" }
     "moves" => { ..model, reply: preview_moves(model) }
     "records" => { ..model, reply: show_records(model.records) }
     "save" => { ..model, reply: checkpoint(model) }
@@ -55,24 +56,65 @@ update = |model, raw| match Str.trim(raw) {
             Err(_) => { ..model, reply: "ERROR invalid CM1 checkpoint" }
             Ok(next) => { ..next, records: model.records, reply: "LOADED CM1" }
         }
+        ["contact", id, direction] => match (read_id(id), read_direction(direction)) {
+            (Ok(pointer), Ok(axis)) => match Contacts.hold(model.fingers, pointer, axis) {
+                Err(_) => { ..model, reply: "ERROR too many contacts" }
+                Ok(fingers) => { ..model, fingers, tracked: Bool.True,
+                    held: Contacts.project(fingers, model.held), reply: "CONTACT HELD" }
+            }
+            _ => { ..model, reply: "ERROR invalid contact ID or direction" }
+        }
+        ["lift", id] => match read_id(id) {
+            Err(_) => { ..model, reply: "ERROR invalid contact ID" }
+            Ok(pointer) => if !model.tracked { { ..model, reply: "No tracked contacts." } }
+                else {
+                    fingers = Contacts.release(model.fingers, pointer)
+                    { ..model, fingers, held: Contacts.project(fingers, model.held), reply: "CONTACT RELEASED" }
+                }
+        }
+        ["audit", token, turn] => { ..model, reply: audit(token, turn) }
         [verb, source, direction] => if verb == "press" or verb == "release" {
             match (read_source(source), read_direction(direction)) {
                 (Ok(device), Ok(axis)) => {
                     down = verb == "press"
-                    { ..model, held: DirectionInput.set(model.held, device, axis, down),
-                        reply: if down { "PRESSED" } else { "RELEASED" } }
+                    reply = if down { "PRESSED" } else { "RELEASED" }
+                    match device {
+                        DirectionInput.Source.Touch => {
+                            clean = if model.tracked { DirectionInput.cancel(model.held, device) } else { model.held }
+                            { ..model, held: DirectionInput.set(clean, device, axis, down), fingers: Contacts.start({}),
+                                tracked: Bool.False, reply }
+                        }
+                        _ => { ..model, held: DirectionInput.set(model.held, device, axis, down), reply }
+                    }
                 }
                 _ => { ..model, reply: "ERROR unknown input source or direction" }
             }
-        } else if verb == "audit" { { ..model, reply: audit(source, direction) } }
-          else { { ..model, reply: "Unknown command. Type help." } }
+        } else { { ..model, reply: "Unknown command. Type help." } }
         ["cancel", source] => match read_source(source) {
+            Ok(DirectionInput.Source.Touch) => { ..model, fingers: Contacts.start({}), tracked: Bool.False,
+                held: DirectionInput.cancel(model.held, DirectionInput.Source.Touch), reply: "CLEARED source" }
             Ok(device) => { ..model, held: DirectionInput.cancel(model.held, device), reply: "CLEARED source" }
             Err(_) => { ..model, reply: "ERROR unknown input source" }
         }
         ["record", token] => import_record(model, token)
         ["audit", token] => { ..model, reply: audit(token, "") }
         _ => { ..model, reply: "Unknown command. Type help." }
+    }
+}
+
+read_id : Str -> Try(U64, [Invalid])
+read_id = |value| {
+    bytes = Str.to_utf8(value)
+    if List.len(bytes) == 0 or List.len(bytes) > 10 { Err(Invalid) }
+    else {
+        parsed = List.fold(bytes, Ok(0.U64), |prior, byte| match prior {
+            Err(_) => Err(Invalid)
+            Ok(n) => if byte >= 48 and byte <= 57 { Ok(n * 10 + U8.to_u64(byte - 48)) } else { Err(Invalid) }
+        })
+        match parsed {
+            Ok(n) => if n <= 4294967295 and U64.to_str(n) == value { Ok(n) } else { Err(Invalid) }
+            Err(_) => Err(Invalid)
+        }
     }
 }
 

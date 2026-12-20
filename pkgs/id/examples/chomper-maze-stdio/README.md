@@ -51,3 +51,8 @@ Opposites cancel and diagonals wait for one direction without spending
 a turn. Use cancel SOURCE or blur to release holds. Restart, undo and
 load clear transient input. CM1 continues to record only actual moves.
 This is line-mode input for a standalone game, not device capture.
+
+Use contact ID DIRECTION and lift ID for per-finger scripts. Drag with
+the same ID to update that finger; lifting a finger leaves others held.
+Raw touch press/release switches out of per-finger mode and clears the
+previous touch holds. Keyboard and pad remain independent.

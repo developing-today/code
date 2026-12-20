@@ -113,3 +113,16 @@ assert held[13][-1] == "CLEARED" and held[14][-1] == "CM1:tutorial:e", held
 assert held[15][-1] == "UNDONE" and held[16][-1] == "No direction held.", held
 assert held[18][-1] == "No direction held." and held[21][-1] == "No direction held.", held
 print("ID_CHOMPER_MAZE_HELD_INPUT_OK")
+
+finger = play(("tutorial", "contact 1 e", "contact 2 e", "lift 1", "contact 2 w",
+               "press key e", "step", "contact 2 e", "lift 4294967296", "step", "save",
+               "undo", "step", "contact 3 e", "press touch w", "lift 3", "step", "save",
+               "blur", "step", "quit"))
+assert finger[7][-1] == "No direction held.", finger
+assert finger[9][-1] == "ERROR invalid contact ID", finger
+assert finger[10][-1] == "CLEARED" and finger[11][-1] == "CM1:tutorial:e", finger
+assert finger[12][-1] == "UNDONE" and finger[13][-1] == "No direction held.", finger
+assert finger[16][-1] == "No tracked contacts.", finger
+assert finger[17][-1] == "BLOCKED: no turn used" and finger[18][-1] == "CM1:tutorial:-", finger
+assert finger[20][-1] == "No direction held.", finger
+print("ID_CHOMPER_MAZE_TOUCH_CONTACTS_OK")
