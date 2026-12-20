@@ -1,0 +1,28 @@
+"""Run the real native host through both boards."""
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+binary = Path(sys.argv[1]).resolve(strict=True)
+commands = ("north", "east", "east", "wait", "restart", "south", "south",
+            "wait", "tutorial", "east", "restart", "chase", "quit")
+run = subprocess.run([str(binary)], input="\n".join(commands) + "\n",
+                     text=True, check=True, capture_output=True, timeout=20)
+frames = [block.splitlines() for block in re.split(r"(?m)(?=^CHOMPER MAZE )", run.stdout)
+          if block.startswith("CHOMPER MAZE ")]
+assert len(frames) == len(commands) + 1 and all(len(frame) == 9 for frame in frames), frames
+assert frames[0][0] == "CHOMPER MAZE chase playing score=0 power=0 pellets=17", frames
+assert frames[0][2] == "#P...G#" and frames[0][4] == "#o....#", frames
+assert frames[1][:-1] == frames[0][:-1] and frames[1][-1] == "BLOCKED: no turn used", frames
+assert frames[2][0] == "CHOMPER MAZE chase playing score=10 power=0 pellets=16", frames
+assert frames[3][0] == "CHOMPER MAZE chase lost score=20 power=0 pellets=15" and "X" in frames[3][2], frames
+assert frames[3][-1] == "CAUGHT" and frames[4][:-1] == frames[3][:-1], frames
+assert frames[5] == frames[0] and frames[6][0].endswith("score=10 power=0 pellets=16"), frames
+assert frames[7][0].endswith("score=60 power=3 pellets=15"), frames
+assert frames[8][0].endswith("score=60 power=2 pellets=15"), frames
+assert frames[9][0] == "CHOMPER MAZE tutorial playing score=0 power=0 pellets=1", frames
+assert frames[10][0] == "CHOMPER MAZE tutorial won score=10 power=0 pellets=0", frames
+assert frames[10][-1] == "CLEARED" and frames[11] == frames[9] and frames[12] == frames[0], frames
+assert frames[13][-1] == "BYE chomper-maze", frames
+print("ID_CHOMPER_MAZE_NATIVE_OK")
