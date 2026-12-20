@@ -1117,6 +1117,25 @@ func (c *Client) SubscribeResource(ctx context.Context, uri string) error {
 	return c.call(ctx, "resources/subscribe", params, &out)
 }
 
+// SubscribeResourceAfterRecovery sends one subscription request without
+// attempting another session recovery. Pool recovery hooks use it while the
+// recovered session is being settled, where recursively recovering would
+// deadlock the in-progress recovery.
+func (c *Client) SubscribeResourceAfterRecovery(ctx context.Context, uri string) error {
+	if c.modernEra() == EraModern {
+		c.mu.Lock()
+		l := c.listen
+		c.mu.Unlock()
+		if l != nil {
+			l.set(uri, true)
+		}
+		return nil
+	}
+	params, _ := json.Marshal(map[string]string{"uri": uri})
+	_, err := c.roundTripOnce(ctx, "resources/subscribe", params)
+	return err
+}
+
 // UnsubscribeResource stops notifications for a resource.
 func (c *Client) UnsubscribeResource(ctx context.Context, uri string) error {
 	if c.modernEra() == EraModern {
