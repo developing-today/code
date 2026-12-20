@@ -311,3 +311,38 @@ test("rehomeBlobRefs remains compatible with legacy fakes whose batch() returns 
   assert.deepEqual(await s.recordBatch([ref(H1)]), { created: null, present: null, submitted: 1 });
   assert.deepEqual(await rehomeBlobRefs([ref(H1), ref(H2)], s), { recorded: 1, present: 1 });
 });
+
+test("idempotent rehomeBlobRefs skips the redundant second list() full-table scan", async () => {
+  const inner = fakeD1Binding();
+  let listQueries = 0;
+  const counted: D1Binding = {
+    prepare(query: string) {
+      if (/ORDER BY hash/i.test(query)) listQueries++;
+      return inner.prepare(query);
+    },
+    batch: inner.batch,
+  };
+  const s = new D1BlobRefStore(counted);
+  await s.ensureSchema();
+  const index = [ref(H1, 3), ref(H2, 7)];
+  await s.recordBatch(index);
+  listQueries = 0;
+
+  assert.deepEqual(await rehomeBlobRefs(index, s), { recorded: 0, present: 2 });
+  assert.equal(listQueries, 1, "no-op rehome should only scan blob_refs once");
+});
+
+test("rehomeBlobRefs rejects intra-index conflicting duplicate hashes before writing and reconcile deduplicates", async () => {
+  const batchSizes: number[] = [];
+  const s = new D1BlobRefStore(fakeD1Binding((size) => batchSizes.push(size)));
+  await s.ensureSchema();
+
+  await assert.rejects(
+    () => rehomeBlobRefs([ref(H1, 5, "binding-a"), ref(H1, 9, "binding-a")], s),
+    /conflicting duplicate entries/,
+  );
+  assert.deepEqual(batchSizes, [], "no D1 write should run on intra-index conflict");
+
+  const plan = reconcileServingIndex([ref(H1, 5), ref(H1, 5)], [ref(H2, 3), ref(H2, 3)]);
+  assert.deepEqual(plan, { add: [ref(H1, 5)], drop: [H2], fix: [] });
+});

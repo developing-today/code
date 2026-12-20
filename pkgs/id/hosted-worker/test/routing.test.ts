@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { FailClosed, blobsBindingFor, parseBindingId, parseJurisdiction, tenantWorkerStub, userStub } from "../src/routing.ts";
+import { FailClosed, blobsBindingFor, parseBindingId, parseJurisdiction, publicPlaneStub, tenantOpsStub, tenantWorkerStub, userStub } from "../src/routing.ts";
 import {
   mintWorldBlobReadCapability,
   verifyWorldBlobReadCapability,
@@ -441,4 +441,63 @@ test("world blob read capabilities bind world, jurisdiction, content, and expiry
     verifyWorldBlobReadCapability(key, world, contentId, cap, "2030-01-01T00:00:00.000Z"),
     (error: unknown) => error instanceof FailClosed && error.code === "capability_expired",
   );
+});
+
+test("FailClosed sets a structured error name and parseJurisdiction supports fedramp", () => {
+  const err = new FailClosed(503, "jurisdiction_unavailable", "down");
+  assert.equal(err.name, "FailClosed");
+  assert.equal(parseJurisdiction("fedramp"), "fedramp");
+});
+
+test("blobsBindingFor fails closed on unsupported runtime jurisdiction or missing env", () => {
+  assert.throws(
+    () => blobsBindingFor({}, "apac" as never),
+    (error: unknown) => error instanceof FailClosed && error.status === 403 && error.code === "unsupported_jurisdiction",
+  );
+  assert.throws(
+    () => blobsBindingFor(undefined as never, "us"),
+    (error: unknown) => error instanceof FailClosed && error.status === 503 && error.code === "blobs_unavailable",
+  );
+});
+
+test("userStub, publicPlaneStub, and tenantOpsStub fail closed when restricted get/idFromName throws or omits fetch", () => {
+  const brokenGetNs = {
+    jurisdiction: () => ({
+      idFromName: (name: string) => name,
+      get: () => ({}) as never,
+      jurisdiction: () => {
+        throw new Error("nested");
+      },
+    }),
+    idFromName: (name: string) => name,
+    get: () => ({ fetch: async () => new Response("ok") }),
+  };
+  const throwingIdNs = {
+    jurisdiction: () => ({
+      idFromName: () => {
+        throw new Error("idFromName boom");
+      },
+      get: () => ({ fetch: async () => new Response("ok") }),
+      jurisdiction: () => {
+        throw new Error("nested");
+      },
+    }),
+    idFromName: (name: string) => name,
+    get: () => ({ fetch: async () => new Response("ok") }),
+  };
+
+  for (const ns of [brokenGetNs, throwingIdNs]) {
+    assert.throws(
+      () => userStub(ns as never, BINDING, "us"),
+      (error: unknown) => error instanceof FailClosed && error.status === 503 && error.code === "jurisdiction_unavailable",
+    );
+    assert.throws(
+      () => publicPlaneStub(ns as never, "eu"),
+      (error: unknown) => error instanceof FailClosed && error.status === 503 && error.code === "jurisdiction_unavailable",
+    );
+    assert.throws(
+      () => tenantOpsStub(ns as never, BINDING, "fedramp"),
+      (error: unknown) => error instanceof FailClosed && error.status === 503 && error.code === "jurisdiction_unavailable",
+    );
+  }
 });
