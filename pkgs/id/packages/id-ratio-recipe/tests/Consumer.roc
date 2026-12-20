@@ -43,3 +43,34 @@ expect {
         })
     })
 }
+
+expect {
+    largest : U64
+    largest = 18_446_744_073_709_551_615
+    match (
+        Batch.allocate([largest, largest, 0], 3),
+        Batch.allocate_reduced([largest, largest, 0], 3),
+        Batch.allocate_reduced([largest, 0, largest / 3], 8),
+        Batch.allocate_reduced([largest, 1], 3),
+    ) {
+        (Err(Batch.Failure.Overflow), Ok([2, 1, 0]), Ok([6, 0, 2]), Err(Batch.Failure.Overflow)) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect {
+    base : List(U64)
+    base = [0, 2, 2, 3]
+    units = List.map_with_index(List.repeat(0.U64, 40), |_, i| i)
+    List.all([1.U64, 3, 70], |factor|
+        List.all(units, |n| match (Batch.allocate(base, n), Batch.allocate_reduced(List.map(base, |w| w * factor), n)) {
+            (Ok(expected), Ok(actual)) => actual == expected
+            _ => Bool.False
+        })
+    )
+}
+
+expect match (Batch.allocate_reduced([], 9), Batch.allocate_reduced([0, 0], 0), Batch.allocate_reduced(List.repeat(0, 65), 0)) {
+    (Err(Batch.Failure.NoPositiveWeight), Err(Batch.Failure.NoPositiveWeight), Err(Batch.Failure.TooManyParts)) => Bool.True
+    _ => Bool.False
+}
