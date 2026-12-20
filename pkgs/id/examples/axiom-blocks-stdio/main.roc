@@ -101,11 +101,37 @@ update = |model, raw| {
             else if model.level == 2 { third }
             else { { ..model, reply: "You solved all available puzzles." } }
         ["quit"] => { ..model, reply: "BYE axiom-blocks" }
-        ["help"] => { ..model, reply: "Move: n/e/s/w. Move a word: word <from> <to>. Cells 0-19 are row-major. Undo: undo. Save/load: save or load <checkpoint>. Next puzzle: next. Restart: restart." }
+        ["help"] => { ..model, reply: "Move: n/e/s/w. Move a word: word <from> <to>. Preview: preview <direction> or preview word <from> <to>. Cells 0-19 are row-major. Undo: undo. Save/load: save or load <checkpoint>. Next puzzle: next. Restart: restart." }
+        ["preview", direction] => match direction {
+            "n" => preview(model, [direction])
+            "e" => preview(model, [direction])
+            "s" => preview(model, [direction])
+            "w" => preview(model, [direction])
+            _ => { ..model, reply: "ERROR use preview <n|e|s|w> or preview word <from> <to>." }
+        }
+        ["preview", "word", from, to] => preview(model, ["word", from, to])
         ["look"] => model
         [] => model
-        _ => if model.won { { ..model, reply: "Already won. Type restart." } } else if List.len(model.trail) >= 256 { { ..model, reply: "Checkpoint turn limit; undo or restart." } }
-            else { command(model, fields) }
+        _ => action_command(model, fields)
+    }
+}
+
+action_command : Model, List(Str) -> Model
+action_command = |model, fields| {
+    if model.won { { ..model, reply: "Already won. Type restart." } }
+    else if List.len(model.trail) >= 256 { { ..model, reply: "Checkpoint turn limit; undo or restart." } }
+    else { command(model, fields) }
+}
+
+preview : Model, List(Str) -> Model
+preview = |model, fields| {
+    trial = action_command(model, fields)
+    if List.len(trial.trail) == List.len(model.trail) {
+        { ..model, reply: Str.join_with(["PREVIEW: ", trial.reply], "") }
+    } else {
+        detail = Str.join_with(List.map(trial.objects, object_text), " ")
+        { ..model, reply: Str.join_with(["PREVIEW: ", trial.reply,
+            " rules=", U64.to_str(List.len(trial.rules)), "; ", detail], "") }
     }
 }
 
