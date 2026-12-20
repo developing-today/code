@@ -1,5 +1,5 @@
-module []
 import ember.Engine
+Consumer := {}.{}
 
 start = Engine.start({})
 ready = Engine.gather(Engine.gather(start))
