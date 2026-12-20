@@ -15,3 +15,7 @@ Type undo to reverse the last accepted word shift or object move. This
 restores the rules and win state together. Refused commands are never
 added to history. Each level keeps up to 64 prior moves; restarting or
 advancing resets that level's history.
+
+Puzzle 3 teaches moving the `YOU` rule to an object other than the avatar.
+The terminal moves the first object with an active `YOU` rule and refuses a direction
+if none exists. Undo restores the rule layout, objects and completion together.

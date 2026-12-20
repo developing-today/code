@@ -27,7 +27,7 @@ print("ID_AXIOM_STDIO_OK")
 
 harder = (
     "next", "word 12 7", "e", "e", "next", "e",
-    "word 17 18", "word 12 7", "e", "e", "e", "next", "restart", "quit",
+    "word 17 18", "word 12 7", "e", "e", "e", "restart", "next", "quit",
 )
 result = subprocess.run(
     [str(native)], input="\n".join(harder) + "\n", check=True,
@@ -43,8 +43,8 @@ assert levels[6][:-1] == levels[5][:-1] and levels[6][-1] == "ERROR movement ref
 assert levels[7][0] == "AXIOM BLOCKS level=2 playing rules=1", levels
 assert levels[8][0] == "AXIOM BLOCKS level=2 playing rules=2", levels
 assert levels[11][0] == "AXIOM BLOCKS level=2 won rules=2" and "AVATAR@13" in levels[11][1], levels
-assert levels[12][-1] == "You solved all available puzzles.", levels
-assert levels[13] == levels[5], levels
+assert levels[12] == levels[5], levels
+assert levels[13][-1] == "Finish this puzzle before advancing.", levels
 print("ID_AXIOM_PUZZLE_TWO_OK")
 
 undos = (
@@ -67,3 +67,30 @@ assert history[10][:-1] == history[8][:-1] and history[11][-1] == "Finish this p
 assert history[13][0] == "AXIOM BLOCKS level=2 playing rules=2", history
 assert history[14][:-1] == history[13][:-1] and history[14][-1] == "Nothing to undo.", history
 print("ID_AXIOM_UNDO_OK")
+
+transfer = (
+    "word 12 7", "e", "e", "next", "word 17 18", "word 12 7", "e", "e", "e", "next",
+    "next", "undo", "e", "word 2 7", "e", "word 1 6", "e", "e",
+    "undo", "next", "e", "next", "restart", "undo", "quit",
+)
+result = subprocess.run(
+    [str(native)], input="\n".join(transfer) + "\n", check=True,
+    capture_output=True, text=True, timeout=20,
+)
+third = [part.splitlines() for part in
+         re.split(r"(?m)(?=^AXIOM BLOCKS )", result.stdout)
+         if part.startswith("AXIOM BLOCKS ")]
+assert len(third) == len(transfer) + 1, third
+assert third[10][0] == "AXIOM BLOCKS level=3 playing rules=3", third
+assert third[11][-1] == "Finish this puzzle before advancing.", third
+assert third[12][-1] == "Nothing to undo." and third[13][-1] == "ERROR movement refused", third
+assert third[14][0] == "AXIOM BLOCKS level=3 playing rules=2", third
+assert third[15][-1] == "ERROR movement refused; no active YOU rule", third
+assert third[16][0] == "AXIOM BLOCKS level=3 playing rules=3" and "5:CRATE 6:IS 7:YOU" in third[16][2], third
+assert "AVATAR@10 CRATE@8 GATE@9" in third[17][1], third
+assert third[18][0] == "AXIOM BLOCKS level=3 won rules=3" and "AVATAR@10 CRATE@9 GATE@9" in third[18][1], third
+assert third[19][:-1] == third[17][:-1] and third[19][-1] == "UNDONE", third
+assert third[20][-1] == "Finish this puzzle before advancing." and third[21] == third[18], third
+assert third[22][-1] == "You solved all available puzzles." and third[23] == third[10], third
+assert third[24][-1] == "Nothing to undo." and third[25][-1] == "BYE axiom-blocks", third
+print("ID_AXIOM_TRANSFER_OK")
