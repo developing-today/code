@@ -275,16 +275,20 @@ export function gameKey(key) {
 // generates one order, even when the browser paints faster than the game.
 export function gamepadEdges(pads, previous, dual) {
   const held = new Set(), events = [];
+  if (!pads || typeof pads[Symbol.iterator] !== "function") return {held,events};
+  const prev = previous && typeof previous.has === "function" ? previous : new Set();
   const bindings = [[14,"a","j"],[12,"w","i"],[13,"s","k"],[15,"d","l"],
     [0,"x","m"],[1,"z"],[2,"f"],[3,"b"],[4,"h"],[5,"p"]];
   let seat = 1;
   for (const pad of pads) {
     if (!pad || pad.mapping !== "standard") continue;
+    const buttons = pad.buttons;
+    if (!buttons || typeof buttons !== "object") continue;
     for (const binding of bindings) {
       const key = binding[seat];
-      if (!key || !pad.buttons[binding[0]]?.pressed) continue;
+      if (!key || !buttons[binding[0]]?.pressed) continue;
       held.add(key);
-      if (!previous.has(key)) events.push(key);
+      if (!prev.has(key)) events.push(key);
     }
     if (!dual || ++seat > 2) break;
   }
@@ -292,18 +296,35 @@ export function gamepadEdges(pads, previous, dual) {
 }
 
 export function watchControllers(surface, id, send) {
-  if (!navigator.getGamepads) return;
-  let held = new Set(), frame;
+  if (!surface || typeof globalThis.navigator?.getGamepads !== "function") return () => {};
+  let held = new Set(), frame = null;
   function poll() {
+    frame = null;
     let pads;
-    try { pads = navigator.getGamepads(); } catch { return; }
+    try { pads = globalThis.navigator.getGamepads(); } catch { return; }
     const state = gamepadEdges(pads,held,id === "lantern-karts" || id === "dockyard-dash" || midway.get(id)?.mode === "Simultaneous");
     held = state.held;
     for (const key of state.events) send(key);
     frame = requestAnimationFrame(poll);
   }
-  surface.addEventListener("focus",()=>{ frame=requestAnimationFrame(poll); });
-  surface.addEventListener("blur",()=>{ cancelAnimationFrame(frame); held.clear(); });
+  const onFocus = () => {
+    if (frame !== null) return;
+    frame = requestAnimationFrame(poll);
+  };
+  const onBlur = () => {
+    if (frame !== null) {
+      cancelAnimationFrame(frame);
+      frame = null;
+    }
+    held.clear();
+  };
+  surface.addEventListener("focus", onFocus);
+  surface.addEventListener("blur", onBlur);
+  return () => {
+    onBlur();
+    surface.removeEventListener?.("focus", onFocus);
+    surface.removeEventListener?.("blur", onBlur);
+  };
 }
 
 // Decorate the guest's text without reconstructing game state. Keep the
