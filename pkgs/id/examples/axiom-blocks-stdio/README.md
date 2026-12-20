@@ -25,3 +25,9 @@ puzzle, word rules, object positions, win state and recent undo steps by replayi
 legal turns. Malformed or impossible tokens leave the existing session intact.
 A local run records up to 256 accepted actions and retains 64 undo steps. Tokens
 can open any of the three puzzles directly; they are not public score proofs.
+
+Use `preview n` (or `e`, `s`, `w`) and `preview word <from> <to>` to
+see what would happen before committing a move. The result can show a
+blocked action, resulting positions and rule count, or a winning move.
+The board, undo history, and AX1 checkpoint stay unchanged until you
+submit the action itself.
