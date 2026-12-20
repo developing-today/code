@@ -628,7 +628,6 @@ class TestPageBounds(unittest.TestCase):
             self.assertIsNone(c.assert_repo_in_scope("o/target"))
 
 
-
 class TestApiUrlGuard(unittest.TestCase):
     """#25771: the installation token must never leave the GitHub API host.
 
@@ -663,7 +662,8 @@ class TestApiUrlGuard(unittest.TestCase):
     def test_http_raw_rejects_before_any_request(self):
         with (
             unittest.mock.patch.object(
-                fp.urllib.request, "urlopen",
+                fp.urllib.request,
+                "urlopen",
                 side_effect=AssertionError("request must not be sent"),
             ),
             self.assertRaises(SystemExit),
@@ -677,7 +677,8 @@ class TestApiUrlGuard(unittest.TestCase):
         args.sops = None
         with (
             unittest.mock.patch.object(
-                fp, "AppClient",
+                fp,
+                "AppClient",
                 side_effect=AssertionError("token must not be minted"),
             ),
             self.assertRaises(SystemExit),

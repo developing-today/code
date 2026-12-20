@@ -7,7 +7,7 @@
 //! `Mem_Buf_Limit` on a filesystem-backed input is a bound that
 //! does not exist, so it is flagged wherever it appears.
 
-use idp_provider::fluentbit_lint::{lint, Problem};
+use idp_provider::fluentbit_lint::{Problem, lint};
 
 const CRITICAL: &[&str] = &["tail"];
 

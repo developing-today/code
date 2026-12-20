@@ -24,6 +24,8 @@ use id_render::lower_semantic::{
 use serde_json::Value;
 use tokio::net::TcpListener;
 
+pub mod site_equivalents;
+
 /// Convert a validated `id-core` [`SemanticSurface`] into `id-render`'s
 /// target-neutral [`SemanticDoc`].
 #[must_use]
@@ -644,5 +646,26 @@ mod tests {
         );
         assert!(html.contains("<figure class=\"id-sparkline\">"), "{html}");
         assert!(html.contains("<tr><td>3</td><td>2</td></tr>"), "{html}");
+    }
+
+    #[test]
+    fn semantic_v2_audio_view_renders_natively_end_to_end() {
+        let view = r#"{"kind":"semantic","version":2,"title":"Stage Audio","root":{"kind":"page","children":[
+            {"kind":"audio-cue","attrs":{"cue":"bell","caption":"Harbor bell","gain":0.75}},
+            {"kind":"speech-utterance","attrs":{"speaker":"Captain"},"text":"Cast off"},
+            {"kind":"music-score","attrs":{"title":"Sea Shanty","format":"midi","tempo":120}},
+            {"kind":"ambient-loop","attrs":{"caption":"Harbor surf","gain":0.5}},
+            {"kind":"spatial-source","attrs":{"caption":"Buoy","x":2,"y":0,"z":-4}}
+        ]},"actions":[]}"#;
+        let html = render_view_to_html("stage", view, "/stage/action");
+        assert!(html.contains("data-audio-cue=\"1\""), "{html}");
+        assert!(html.contains("[Harbor bell]"), "{html}");
+        assert!(
+            html.contains("<p class=\"id-speech\" role=\"status\" aria-live=\"polite\"><strong>Captain: </strong>Cast off</p>"),
+            "{html}"
+        );
+        assert!(html.contains("data-music-score=\"1\""), "{html}");
+        assert!(html.contains("data-ambient-loop=\"1\""), "{html}");
+        assert!(html.contains("data-spatial-source=\"1\""), "{html}");
     }
 }

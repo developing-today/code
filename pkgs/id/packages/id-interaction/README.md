@@ -51,5 +51,10 @@ expect match Form.text(entries, "page") {
   size produces `Err(ZeroSize)`. Empty lists have zero pages and offsets.
   Both page calculation and selection use constant space even for U64-sized lists.
 
+For a virtual list, call `Selection.after_remove` with the **old** total
+and deleted index. If the returned selection is nonempty, pass its cursor
+and the **new** total to `Page.reveal`. This preserves a backwards range's
+anchor and keeps the cursor visible when a final page disappears.
+
 The importing test package exercises the public API with `roc test
 pkgs/id/packages/id-interaction/tests/package.roc` on the repository's remote runner.

@@ -9,11 +9,23 @@
  */
 
 /** Result from saveFile() for AutoSaveManager to process */
-export type SaveResult = { ok: true } | { ok: false; retryAfterMs?: number };
+export type SaveResult = { ok: true } | { ok: false; retryAfterMs?: number; staleBase?: true };
+
+/** Only the save endpoint's explicit stale-base response is a version conflict. */
+export function isStaleSaveConflict(status: number, body: string): boolean {
+  if (status !== 409) return false;
+  try {
+    const value: unknown = JSON.parse(body);
+    return typeof value === "object" && value !== null &&
+      "reason" in value && value.reason === "stale_save_conflict";
+  } catch {
+    return false;
+  }
+}
 
 export const AUTOSAVE_DEBOUNCE_MS = 2000;
 
-export type SaveState = "idle" | "unsaved" | "saving" | "saved" | "rate-limited" | "error";
+export type SaveState = "idle" | "unsaved" | "saving" | "saved" | "rate-limited" | "conflict" | "error";
 
 export class AutoSaveManager {
   state: SaveState = "idle";
@@ -242,17 +254,20 @@ export class AutoSaveManager {
       // in the error state below — no retry loop.
       const followUp = this.followUpRequested || this.editGeneration !== startGeneration;
       this.followUpRequested = false;
-      this.state = "error";
+      this.state = result.staleBase ? "conflict" : "error";
       this.updateIndicator();
 
-      // Show error for 2s, then revert to "save •" (content is still unsaved)
-      this.savedResetTimer = setTimeout(() => {
-        this.savedResetTimer = null;
-        if (this.state === "error") {
-          this.state = "unsaved";
-          this.updateIndicator();
-        }
-      }, 2000);
+      // Keep a version conflict visible until the next editor action rather
+      // than replacing it with the generic unsaved label after two seconds.
+      if (!result.staleBase) {
+        this.savedResetTimer = setTimeout(() => {
+          this.savedResetTimer = null;
+          if (this.state === "error") {
+            this.state = "unsaved";
+            this.updateIndicator();
+          }
+        }, 2000);
+      }
 
       if (followUp) {
         void this.triggerSave();
@@ -291,6 +306,10 @@ export class AutoSaveManager {
       case "rate-limited":
         saveBtn.textContent = "retry…";
         saveBtn.disabled = true;
+        break;
+      case "conflict":
+        saveBtn.textContent = "save conflict";
+        enable();
         break;
       case "error":
         saveBtn.textContent = "error!";

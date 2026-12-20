@@ -109,8 +109,8 @@ in
           enable = true;
           readyForAgentSocketActivation = true;
         };
-        # Power guard (code#1687): confirm critical battery readings
-        # before UPower can hybrid-sleep the machine.
+        # Power guard (code#1687): neutralize UPower's direct critical
+        # action and confirm sustained battery readings before sleep.
         services.power-guard.enable = true;
       }
       {
@@ -179,6 +179,9 @@ in
         home-manager.users.user = {
           imports = [ ../home/laptop-backups.nix ];
           services.laptop-backups.enable = true;
+          # The class-B mesh timer is installed on the laptop; report its
+          # latest cohort result independently of the incomplete restore matrix.
+          services.laptop-backups.watchdog.meshClassBEnable = true;
         };
       }
       {

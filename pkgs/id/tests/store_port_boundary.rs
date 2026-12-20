@@ -276,6 +276,81 @@ fn message_stream_keeps_its_ordering_authority_separate() {
 }
 
 #[test]
+fn mixed_port_capabilities_are_refused_without_a_partial_grant() {
+    use id_core::port::{
+        CapabilityId, NegotiatedProfile, OperationRequest, PORT_CONTRACT_VERSION, PortError,
+        PortKind,
+    };
+
+    let redb = id_store::port_adapter::redb_profile();
+    let turso = id_store::port_adapter::turso_profile();
+    let stream = id_transport_nats::NatsStream::new(
+        id_transport_nats::StreamConfig::new("orders", "orders.>"),
+        "tenant:test",
+    );
+    let cases: [(&dyn Port, PortKind, CapabilityId, CapabilityId); 3] = [
+        (
+            &redb,
+            PortKind::RecordStore,
+            CapabilityId::SCAN,
+            CapabilityId::ORDERED_STREAM,
+        ),
+        (
+            &turso,
+            PortKind::RecordStore,
+            CapabilityId::SCAN,
+            CapabilityId::ORDERED_STREAM,
+        ),
+        (
+            &stream,
+            PortKind::MessageStream,
+            CapabilityId::ORDERED_STREAM,
+            CapabilityId::SCAN,
+        ),
+    ];
+    for (adapter, kind, own, foreign) in cases {
+        assert_eq!(adapter.descriptor().kind, kind);
+        for required_capabilities in [vec![own, foreign], vec![foreign, own]] {
+            assert_eq!(
+                adapter.negotiate(&OperationRequest {
+                    required_capabilities,
+                    protocol_version: PORT_CONTRACT_VERSION,
+                }),
+                Err(PortError::UnsupportedCapability {
+                    capability: foreign,
+                    port: kind
+                }),
+            );
+        }
+
+        // The supported portion of the rejected request never becomes a
+        // grant. A separate compatible request works and grants only itself.
+        assert_eq!(
+            adapter.negotiate(&OperationRequest {
+                required_capabilities: vec![own],
+                protocol_version: PORT_CONTRACT_VERSION,
+            }),
+            Ok(NegotiatedProfile {
+                kind,
+                contract_version: PORT_CONTRACT_VERSION,
+                granted: vec![own],
+            }),
+        );
+        let requested = PORT_CONTRACT_VERSION - 1;
+        assert_eq!(
+            adapter.negotiate(&OperationRequest {
+                required_capabilities: vec![own],
+                protocol_version: requested,
+            }),
+            Err(PortError::VersionMismatch {
+                declared: PORT_CONTRACT_VERSION,
+                requested
+            }),
+        );
+    }
+}
+
+#[test]
 fn fixture_rejects_flattening_all_stores_into_one() {
     // The flattening fixture: one generic "store" kind claiming every
     // port, the failure mode the port contract forbids ("store
@@ -481,4 +556,41 @@ fn research_inventory_tracks_the_boundary_contract_and_its_test() {
         entry.contains("pkgs/id/tests/store_port_boundary.rs"),
         "IDEA-0014 must point to the executable test that guards the contract"
     );
+}
+
+#[test]
+fn record_atomic_commit_and_stream_ordering_do_not_grant_delivery_guarantees() {
+    use id_core::port::{
+        CapabilityId, OperationRequest, PORT_CONTRACT_VERSION, PortError, PortKind,
+    };
+    let redb = id_store::port_adapter::redb_profile();
+    let turso = id_store::port_adapter::turso_profile();
+    let stream = id_transport_nats::NatsStream::new(
+        id_transport_nats::StreamConfig::new("orders", "orders.>"),
+        "tenant:test",
+    );
+
+    assert!(redb.descriptor().guarantees.atomic_commit);
+    assert!(turso.descriptor().guarantees.atomic_commit);
+    assert!(stream.descriptor().guarantees.ordered);
+    for (port, expected_kind) in [
+        (&redb as &dyn Port, PortKind::RecordStore),
+        (&turso as &dyn Port, PortKind::RecordStore),
+        (&stream as &dyn Port, PortKind::MessageStream),
+    ] {
+        let descriptor = port.descriptor();
+        assert_eq!(descriptor.kind, expected_kind);
+        assert!(!descriptor.guarantees.atomic_outbox);
+        assert!(!descriptor.guarantees.exactly_once);
+        assert_eq!(
+            port.negotiate(&OperationRequest {
+                required_capabilities: vec![CapabilityId::ATOMIC_OUTBOX],
+                protocol_version: PORT_CONTRACT_VERSION,
+            }),
+            Err(PortError::UnsupportedCapability {
+                capability: CapabilityId::ATOMIC_OUTBOX,
+                port: expected_kind,
+            }),
+        );
+    }
 }

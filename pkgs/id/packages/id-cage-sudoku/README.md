@@ -1,0 +1,9 @@
+# Cage Sudoku rules
+
+`Grid.check(side, cages, board)` accepts row-major 4×4 (2×2 boxes) or 9×9
+(3×3 boxes) boards. A zero is empty. Cage cells are zero-based, every square
+must belong to exactly one cage, and a cage cannot repeat a digit. It reports
+the first malformed cage, duplicate unit cell, or conflicted cage by index.
+A partial cage is checked against feasible lower and upper sums from its
+unused digits; `Incomplete` is not a guarantee that the puzzle is solvable.
+The rules do not generate puzzles, mutate a board, or perform a search.
