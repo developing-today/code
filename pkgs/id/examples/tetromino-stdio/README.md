@@ -27,3 +27,8 @@ does not contain a score; replay computes it again after load.
 Use `next` to see the next three pieces without committing a drop. It does not
 change the board, landing preview, score or portable checkpoint. Restoring a
 checkpoint reconstructs the same preview; ended runs report it unavailable.
+
+`undo` removes the last accepted drop in this local practice player. The board,
+score, next pieces and save token all rewind together. It works after loading a
+checkpoint and can be repeated until the initial board. A preview is cleared on
+successful undo; there is no new save format or ranked undo.

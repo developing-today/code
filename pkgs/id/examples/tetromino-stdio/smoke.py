@@ -113,3 +113,33 @@ assert look[2] == look[3] == look[11] and look[2][:-1] == look[0][:-1], look
 assert look[7][-1] == "SAVE " + saves[1] and look[6] == look[9], look
 assert look[12][-1] == "BYE tetromino", look
 print("ID_TETROMINO_NATIVE_NEXT_OK")
+
+undo_commands = ("undo", "drop 0 spawn", "next", "save", "drop 0 spawn",
+                 "save", "undo", "next", "save", "score", "undo", "save", "undo", "quit")
+undo_run = subprocess.run(
+    [str(native)], input="\n".join(undo_commands) + "\n", check=True,
+    capture_output=True, text=True, timeout=20,
+)
+undo_frames = [part.splitlines() for part in
+               re.split(r"(?m)(?=^TETROMINO piece=)", undo_run.stdout)
+               if part.startswith("TETROMINO piece=")]
+assert len(undo_frames) == len(undo_commands) + 1, undo_frames
+assert undo_frames[1][:-1] == fresh[:-1] and undo_frames[1][-1] == "No accepted drop to undo.", undo_frames
+assert undo_frames[2] == locked and undo_frames[5][-1].startswith("LOCK "), undo_frames
+assert undo_frames[4][-1] == undo_frames[9][-1] == "SAVE " + saves[1], undo_frames
+assert undo_frames[6][-1] == "SAVE " + saves[1] + ",0s", undo_frames
+assert undo_frames[7][:-1] == locked[:-1] and undo_frames[7][-1] == "UNDID last drop.", undo_frames
+assert undo_frames[3] == undo_frames[8] and undo_frames[10][-1] == scan[4][-1], undo_frames
+assert undo_frames[11][:-1] == fresh[:-1] and undo_frames[11][-1] == "UNDID last drop.", undo_frames
+assert undo_frames[12][-1] == "SAVE " + saves[0] and undo_frames[13] == undo_frames[1], undo_frames
+token = undo_frames[6][-1].removeprefix("SAVE ")
+loaded_undo = subprocess.run(
+    [str(native)], input=f"load {token}\nundo\nnext\nsave\nquit\n",
+    check=True, capture_output=True, text=True, timeout=20,
+)
+loaded_frames = [part.splitlines() for part in
+                 re.split(r"(?m)(?=^TETROMINO piece=)", loaded_undo.stdout)
+                 if part.startswith("TETROMINO piece=")]
+assert len(loaded_frames) == 6 and loaded_frames[1][-1] == "RESTORED", loaded_frames
+assert loaded_frames[2:5] == undo_frames[7:10], loaded_frames
+print("ID_TETROMINO_NATIVE_UNDO_OK")

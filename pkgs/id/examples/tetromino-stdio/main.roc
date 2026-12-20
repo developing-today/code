@@ -17,7 +17,7 @@ init : U64 -> Model
 init = |seed| { game: Game.new(seed), seed, moves: [], ghost: [], reply: "Type help for drop commands." }
 
 help : Str
-help = "COMMANDS: drop <column 0-9> <spawn|right|reverse|left>; preview <column> <facing>; hide; next; score; save; load <checkpoint>; restart; quit."
+help = "COMMANDS: drop <column 0-9> <spawn|right|reverse|left>; preview <column> <facing>; hide; next; undo; score; save; load <checkpoint>; restart; quit."
 
 update : Model, Str -> Model
 update = |model, raw| {
@@ -31,6 +31,7 @@ update = |model, raw| {
                 else { play(model, U8.to_u64(byte - 48), direction) }
             _ => { ..model, reply: "ERROR invalid drop syntax" }
         } }
+        ["undo"] => undo(model)
         ["hide"] => { ..model, ghost: [], reply: "HIDDEN" }
         ["restart"] => { ..model, game: Game.new(model.seed), moves: [], ghost: [], reply: "RESTARTED" }
         ["next"] => {
@@ -67,6 +68,19 @@ play = |model, column, facing| {
                 reply: "LOCK row=${U64.to_str(turn.landing_row)} cleared=${U64.to_str(List.len(turn.cleared))}" }
         }
     } }
+}
+
+undo : Model -> Model
+undo = |model| {
+    length = List.len(model.moves)
+    if length == 0 { { ..model, reply: "No accepted drop to undo." } }
+    else {
+        prefix = List.take_first(model.moves, length - 1)
+        match Replay.play(model.seed, prefix) {
+            Err(_) => { ..model, reply: "ERROR current replay cannot be rewound" }
+            Ok(proof) => { ..model, game: proof.final, moves: prefix, ghost: [], reply: "UNDID last drop." }
+        }
+    }
 }
 
 parse_facing : Str -> Try(PieceCells.Facing, [Invalid])
