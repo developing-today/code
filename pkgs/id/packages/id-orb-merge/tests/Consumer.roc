@@ -1,5 +1,6 @@
 import orb.Contact
 import orb.Drop
+import orb.Game
 
 Consumer := {}.{}
 
@@ -138,4 +139,101 @@ expect {
         Err(Drop.Failure.Full) => Bool.True
         _ => Bool.False
     }
+}
+
+expect {
+    initial = Game.new(2)
+    Game.preview(initial) == [2, 2, 3] and List.len(initial.orbs) == 0 and initial.turns == 0
+}
+
+expect match Game.play(Game.new(2), 200) {
+    Ok(first) => match (first.outcome, Game.play(first.state, 200)) {
+        (Game.Outcome.Placed, Ok(second)) => match (second.outcome, List.get(second.state.orbs, 0)) {
+            (Game.Outcome.Joined(3), Ok(orb)) => orb.id == 1 and orb.y == 790 and second.state.points == 9 and
+                second.state.turns == 2 and List.len(second.state.orbs) == 1 and List.get(Game.preview(second.state), 0) == Ok(3)
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match Game.play(Game.new(2), 0) {
+    Ok(first) => match Game.play(first.state, 165) {
+        Ok(second) => match (second.outcome, List.get(second.state.orbs, 0)) {
+            (Game.Outcome.Joined(3), Ok(orb)) => orb.x == 110 and orb.y == 828
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect {
+    state = Game.new(2)
+    match (Game.play(state, 801), Game.play(state, 800)) {
+        (Err(Game.Failure.BadColumn), Ok(valid)) => Game.preview(state) == [2, 2, 3] and
+            valid.state.turns == 1 and List.map(valid.state.orbs, |orb| orb.x) == [745]
+        _ => Bool.False
+    }
+}
+
+expect {
+    fresh = Game.new(2)
+    stacked : Game.State
+    stacked = { ..fresh, turns: 1, orbs: [at(1, 1, 200, 40)] }
+    match Game.play(stacked, 200) {
+        Ok(blocked) => match (blocked.outcome, Game.play(blocked.state, 400)) {
+            (Game.Outcome.Blocked, Err(Game.Failure.Ended)) =>
+                blocked.state.over and blocked.state.turns == stacked.turns and blocked.state.seed == stacked.seed and
+                List.map(blocked.state.orbs, |orb| (orb.id, orb.x, orb.y)) == [(1, 200, 40)] and
+                List.len(Game.preview(blocked.state)) == 0
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+}
+
+expect {
+    fresh = Game.new(2)
+    almost : Game.State
+    almost = { ..fresh, turns: 255 }
+    match Game.play(almost, 400) {
+        Ok(last) => match Game.play(last.state, 400) {
+            Err(Game.Failure.TurnLimit) => List.len(Game.preview(almost)) == 1 and List.len(Game.preview(last.state)) == 0
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+}
+
+expect {
+    fresh = Game.new(2)
+    bad : Game.State
+    bad = { ..fresh, points: 101, turns: 1 }
+    match Game.play(bad, 100) {
+        Err(Game.Failure.BadState) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect {
+    huge = Game.new(18446744073709551615)
+    reduced = Game.new(18446744073709551615 - (18446744073709551615 / 65521) * 65521)
+    Game.preview(huge) == Game.preview(reduced) and huge.seed == reduced.seed
+}
+
+play_three : U64 -> Try(Game.State, Game.Failure)
+play_three = |seed| List.fold([100.U64, 400, 600], Ok(Game.new(seed)), |state, x| match state {
+    Err(reason) => Err(reason)
+    Ok(before) => match Game.play(before, x) {
+        Ok(turn) => Ok(turn.state)
+        Err(reason) => Err(reason)
+    }
+})
+
+expect match (play_three(17), play_three(17)) {
+    (Ok(a), Ok(b)) => a.turns == 3 and a.seed == b.seed and a.points == b.points and Game.preview(a) == Game.preview(b) and
+        List.map(a.orbs, |orb| (orb.id, orb.tier, orb.x, orb.y)) == List.map(b.orbs, |orb| (orb.id, orb.tier, orb.x, orb.y))
+    _ => Bool.False
 }

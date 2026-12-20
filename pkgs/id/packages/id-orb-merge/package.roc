@@ -1,2 +1,2 @@
 ## Zero-dependency deterministic Orb Merge contact rules.
-package [Contact, Drop] {}
+package [Contact, Drop, Game] {}

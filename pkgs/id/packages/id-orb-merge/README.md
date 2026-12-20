@@ -14,3 +14,9 @@ existing circle. Side-wall clipping, highest support, stable support ties
 and top-out are explicit. Integer vertical contact rounds down by less than
 one unit when necessary so the contact resolver sees the settled overlap.
 It does not simulate sideways bouncing, settling the stack, or real time.
+
+`Game` composes a seeded three-orb preview, an 800×900 arena, a vertical drop,
+and at most one same-tier merge per turn. The preview never advances the seed.
+A blocked drop tops out without consuming a turn or orb. Clamp a newly merged
+larger orb inside the arena; other settled orbs are unchanged. A run permits
+256 accepted drops. This is a discrete puzzle core, not a rigid-body simulator.
