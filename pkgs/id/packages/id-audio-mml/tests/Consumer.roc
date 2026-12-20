@@ -186,7 +186,7 @@ expect {
     high : Track.Timeline
     high = { events: [midi_note(0, 1, 128)], length_ticks: 16 }
     match (Midi.encode(overlap, 120), Midi.encode(zero, 120), Midi.encode(high, 120)) {
-        (Err(Midi.Failure.BadEvent(1)), Err(Midi.Failure.BadEvent(0)), Err(Midi.Failure.BadEvent(0)) => Bool.True
+        (Err(Midi.Failure.BadEvent(1)), Err(Midi.Failure.BadEvent(0)), Err(Midi.Failure.BadEvent(0))) => Bool.True
         _ => Bool.False
     }
 }
