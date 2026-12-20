@@ -98,3 +98,38 @@ expect match Fog.empty(bounds) {
     }
     _ => Bool.False
 }
+
+expect match Fog.empty(bounds) {
+    Ok(initial) => match Fog.observe(initial, [cell(0, 0), cell(1, 0)]) {
+        Ok(before) => match Fog.observe(before, [cell(1, 0), cell(2, 1)]) {
+            Ok(after) => match Fog.changes(before, after, 2) {
+                Ok(delta) => match (Fog.apply_changes(before, delta, 2), Fog.apply_changes(before, delta, 1)) {
+                    (Ok(rebuilt), Err(Fog.ApplyFailure.ChangeLimit)) => tiles(rebuilt) == tiles(after)
+                    _ => Bool.False
+                }
+                _ => Bool.False
+            }
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect {
+    first : Fog.Change
+    first = { cell: cell(1, 0), tile: Fog.Tile.Visible }
+    later : Fog.Change
+    later = { cell: cell(2, 1), tile: Fog.Tile.Explored }
+    match Fog.empty(bounds) {
+        Ok(base) => match (Fog.apply_changes(base, [], 0), Fog.apply_changes(base, [first, first], 2),
+            Fog.apply_changes(base, [later, first], 2),
+            Fog.apply_changes(base, [first, { ..later, cell: cell(3, 0) }], 2),
+            Fog.apply_changes(base, [{ ..first, tile: Fog.Tile.Unseen }], 1)) {
+            (Ok(same), Err(Fog.ApplyFailure.Unordered), Err(Fog.ApplyFailure.Unordered),
+             Err(Fog.ApplyFailure.Outside), Err(Fog.ApplyFailure.Unchanged)) => tiles(same) == tiles(base)
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+}

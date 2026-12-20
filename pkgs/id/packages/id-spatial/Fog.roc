@@ -67,6 +67,39 @@ Fog := {}.{
         }
     }
 
+    ApplyFailure := [InvalidBounds, InvalidState, ChangeLimit, Outside, Unordered, Unchanged].{}
+
+    ## Apply a canonical list of status changes to the caller's known
+    ## base. Invalid changes do not produce a replacement state.
+    apply_changes : State, List(Change), U64 -> Try(State, ApplyFailure)
+    apply_changes = |base, update, maximum| {
+        bounds = base.bounds
+        if !valid(bounds) { Err(ApplyFailure.InvalidBounds) }
+        else if List.len(base.tiles) != bounds.columns * bounds.rows { Err(ApplyFailure.InvalidState) }
+        else if List.len(update) > maximum or List.len(update) > List.len(base.tiles) { Err(ApplyFailure.ChangeLimit) }
+        else {
+            indexed = List.fold(update, Ok((0.U64, Dict.empty())), |acc, change| match acc {
+                Err(reason) => Err(reason)
+                Ok((minimum, edits)) => if !inside(bounds, change.cell) { Err(ApplyFailure.Outside) }
+                    else {
+                        index = change.cell.y * bounds.columns + change.cell.x
+                        if index < minimum { Err(ApplyFailure.Unordered) }
+                        else { match List.get(base.tiles, index) {
+                            Err(_) => Err(ApplyFailure.InvalidState)
+                            Ok(old) => if same_tile(old, change.tile) { Err(ApplyFailure.Unchanged) }
+                                else { Ok((index + 1, Dict.insert(edits, index, change.tile))) }
+                        } }
+                    }
+            })
+            match indexed {
+                Err(reason) => Err(reason)
+                Ok((_, edits)) => Ok({
+                    bounds, tiles: List.map_with_index(base.tiles, |tile, index| Dict.get(edits, index) ?? tile),
+                })
+            }
+        }
+    }
+
     at : State, GridLine.Cell -> Try(Tile, Failure)
     at = |state, cell| {
         bounds = state.bounds
