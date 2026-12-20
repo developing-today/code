@@ -86,3 +86,22 @@ assert resume[9] == resume[4], resume
 assert resume[10][0] == "ARCHIVIST seal solved" and resume[11][:-1] == resume[10][:-1], resume
 assert resume[13][-1] == "SAVE AC1:folio:ln,--,--:0", resume
 print("ID_ARCHIVISTS_NATIVE_SEAL_RESUME_OK")
+
+commands = ("set mara loft note", "seal", "set ivo vault map", "bell", "options", "read relief",
+            "set edda dawn quill", "set faris midday compass", "set lio dusk clapper",
+            "set uma midnight ledger", "submit", "clear faris", "set edda dawn compass",
+            "set faris midday quill", "submit", "seal", "save", "folio", "save", "bell",
+            "clear lio", "restart", "quit")
+run = subprocess.run([str(native)], input="\n".join(commands) + "\n",
+                     check=True, capture_output=True, text=True, timeout=20)
+bell = [part.splitlines() for part in re.split(r"(?m)(?=^ARCHIVIST )", run.stdout)
+        if part.startswith("ARCHIVIST ")]
+assert len(bell) == len(commands) + 1 and all(len(f) == 3 for f in bell), bell
+assert bell[4][0] == "ARCHIVIST bell investigating" and "WATCHES dawn midday dusk midnight" in bell[5][-1], bell
+assert "relieved Lio on the very next watch" in bell[6][-1], bell
+assert bell[11][-1] == "CONTRADICTION compass; read that clue again.", bell
+assert bell[15][:2] == ["ARCHIVIST bell solved", "edda=dawn/compass faris=midday/quill lio=dusk/clapper uma=midnight/ledger"], bell
+assert bell[17][-1] == "SAVE AC1:seal:vm,--,--,--:0" and bell[19][-1] == "SAVE AC1:folio:ln,--,--:0", bell
+assert bell[20][:-1] == bell[15][:-1] and bell[21][-1].startswith("Case closed."), bell
+assert bell[22][:-1] == bell[4][:-1] and bell[23][-1] == "BYE archivists-conspiracy", bell
+print("ID_ARCHIVISTS_NATIVE_BELL_OK")

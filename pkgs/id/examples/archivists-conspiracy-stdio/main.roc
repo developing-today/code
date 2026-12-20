@@ -3,6 +3,7 @@ app [program] {
     archivist: "../../packages/id-archivists-conspiracy/package.roc",
 }
 
+import archivist.Bell
 import archivist.Case
 import archivist.Notebook
 import archivist.Seal
@@ -10,28 +11,33 @@ import archivist.SealNotebook
 
 Folio : { rows : List(Case.Assignment), solved : Bool, reply : Str }
 
-Selection : [FolioCase, SealCase]
+Selection : [FolioCase, SealCase, BellCase]
 SealState : { rows : List(Seal.Assignment), solved : Bool, reply : Str }
-Model : { folio : Folio, seal : SealState, selected : Selection }
+BellState : { rows : List(Bell.Assignment), solved : Bool, reply : Str }
+Model : { folio : Folio, seal : SealState, bell : BellState, selected : Selection }
 
 program = { init, update, view }
 
 init : U64 -> Model
-init = |seed| { folio: folio_start(seed), seal: seal_start({}), selected: FolioCase }
+init = |seed| { folio: folio_start(seed), seal: seal_start({}), bell: bell_start({}), selected: FolioCase }
 
 update : Model, Str -> Model
 update = |session, line| match Str.trim(line) {
     "cases" => match session.selected {
         FolioCase => { ..session, folio: { ..session.folio, reply: case_list } }
         SealCase => { ..session, seal: { ..session.seal, reply: case_list } }
+        BellCase => { ..session, bell: { ..session.bell, reply: case_list } }
     }
     "folio" => { ..session, selected: FolioCase,
         folio: { ..session.folio, reply: "The Missing Folio selected." } }
     "seal" => { ..session, selected: SealCase,
         seal: { ..session.seal, reply: "The Misplaced Seal selected." } }
+    "bell" => { ..session, selected: BellCase,
+        bell: { ..session.bell, reply: "The Bell at Midnight selected." } }
     _ => match session.selected {
         FolioCase => { ..session, folio: folio_update(session.folio, line) }
         SealCase => { ..session, seal: seal_update(session.seal, line) }
+        BellCase => { ..session, bell: bell_update(session.bell, line) }
     }
 }
 
@@ -39,16 +45,17 @@ view : Model -> Str
 view = |session| match session.selected {
     FolioCase => folio_view(session.folio)
     SealCase => seal_view(session.seal)
+    BellCase => bell_view(session.bell)
 }
 
 case_list : Str
-case_list = "CASES folio: The Missing Folio (3 people); seal: The Misplaced Seal (4 people)."
+case_list = "CASES folio: The Missing Folio (3 people); seal: The Misplaced Seal (4 people); bell: The Bell at Midnight (4 watches)."
 
 folio_start : U64 -> Folio
 folio_start = |_| { rows: [], solved: Bool.False, reply: "The folio is missing. Read the witnesses and reconstruct the incident. Type help." }
 
 help : Str
-help = "cases; folio; seal; clues; read <clue>; options; set <person> <room> <object>; clear <person>; submit; save; load <AC1 token>; restart; quit."
+help = "cases; folio; seal; bell; clues; read <clue>; options; set <person> <room> <object>; clear <person>; submit; save; load <AC1 token>; restart; quit."
 
 folio_update : Folio, Str -> Folio
 folio_update = |model, raw| match List.keep_if(Str.split_on(Str.trim(raw), " "), |word| word != "") {
@@ -176,7 +183,7 @@ seal_update = |model, raw| match List.keep_if(Str.split_on(Str.trim(raw), " "), 
         { ..model, reply: text }
     }
     ["options"] => { ..model, reply: "PEOPLE ivo nera sol tavi; ROOMS vault roof archive cellar; OBJECTS lens seal map chalk." }
-    ["help"] => { ..model, reply: "cases; folio; seal; clues; read <clue>; options; set <person> <room> <object>; clear <person>; submit; save; load <AC1 token>; restart; quit." }
+    ["help"] => { ..model, reply: "cases; folio; seal; bell; clues; read <clue>; options; set <person> <room> <object>; clear <person>; submit; save; load <AC1 token>; restart; quit." }
     ["restart"] => seal_start({})
     ["quit"] => { ..model, reply: "BYE archivists-conspiracy" }
     ["save"] => {
@@ -264,4 +271,89 @@ seal_view = |model| {
         Str.join_with([person, value], "=")
     })
     Str.join_with([heading, Str.join_with(rows, " "), model.reply], "\n")
+}
+
+bell_start : {} -> BellState
+bell_start = |_| { rows: [], solved: Bool.False, reply: "Reconstruct the four watches in order. Type clues." }
+
+bell_update : BellState, Str -> BellState
+bell_update = |model, raw| match List.keep_if(Str.split_on(Str.trim(raw), " "), |word| word != "") {
+    ["clues"] => { ..model, reply: Str.join_with(List.prepend(List.map(Bell.evidence, |clue| clue.id), "CLUES"), " ") }
+    ["read", id] => {
+        text = List.fold(Bell.evidence, "ERROR unknown clue", |found, clue| if clue.id == id { clue.text } else { found })
+        { ..model, reply: text }
+    }
+    ["options"] => { ..model, reply: "PEOPLE edda faris lio uma; WATCHES dawn midday dusk midnight; OBJECTS compass quill clapper ledger." }
+    ["help"] => { ..model, reply: "cases; folio; seal; bell; clues; read <clue>; options; set <person> <watch> <object>; clear <person>; submit; restart; quit." }
+    ["restart"] => bell_start({})
+    ["quit"] => { ..model, reply: "BYE archivists-conspiracy" }
+    ["save"] | ["load", _] => { ..model, reply: "Bell progress stays in this session. Folio and Seal support portable checkpoints." }
+    ["set", who, when_arg, what] => match (
+        read_label(who, [("edda", Bell.Person.Edda), ("faris", Bell.Person.Faris), ("lio", Bell.Person.Lio), ("uma", Bell.Person.Uma)]),
+        read_label(when_arg, [("dawn", Bell.Watch.Dawn), ("midday", Bell.Watch.Midday), ("dusk", Bell.Watch.Dusk), ("midnight", Bell.Watch.Midnight)]),
+        read_label(what, [("compass", Bell.Object.Compass), ("quill", Bell.Object.Quill), ("clapper", Bell.Object.BellClapper), ("ledger", Bell.Object.Ledger)])) {
+        (Ok(person), Ok(watch), Ok(item)) => {
+            row : Bell.Assignment
+            row = { person, watch, item }
+            bell_assign(model, row)
+        }
+        _ => { ..model, reply: "ERROR use a person, watch, and object from options." }
+    }
+    ["clear", who] => if model.solved { { ..model, reply: "Case closed. Restart to investigate again." } }
+        else if !List.any(["edda", "faris", "lio", "uma"], |name| name == who) { { ..model, reply: "ERROR unknown person" } }
+        else { ..model, rows: List.keep_if(model.rows, |row| bell_person(row.person) != who), reply: "CLEARED hypothesis" }
+    ["submit"] => if model.solved { { ..model, reply: "Case closed. Restart to investigate again." } }
+        else { match Bell.submit(model.rows) {
+            Err(Bell.Failure.IncompleteGrid) => { ..model, reply: "Assign each person a distinct watch and object." }
+            Err(Bell.Failure.Contradiction(id)) => { ..model, reply: Str.join_with(["CONTRADICTION ", id, "; read that clue again."], "") }
+            Ok(_) => { ..model, solved: Bool.True, reply: "SOLVED: the four watches and objects agree." }
+        } }
+    [] => model
+    _ => { ..model, reply: "Unknown command. Type help." }
+}
+
+bell_assign : BellState, Bell.Assignment -> BellState
+bell_assign = |model, proposal| {
+    if model.solved { { ..model, reply: "Case closed. Restart to investigate again." } }
+    else {
+        other = List.keep_if(model.rows, |row| bell_person(row.person) != bell_person(proposal.person))
+        if List.any(other, |row| bell_watch(row.watch) == bell_watch(proposal.watch) or bell_object(row.item) == bell_object(proposal.item)) {
+            { ..model, reply: "That watch or object is already assigned. Clear the other hypothesis first." }
+        } else { { ..model, rows: List.append(other, proposal), reply: "NOTED hypothesis" } }
+    }
+}
+
+bell_person : Bell.Person -> Str
+bell_person = |person| match person {
+    Bell.Person.Edda => "edda"
+    Bell.Person.Faris => "faris"
+    Bell.Person.Lio => "lio"
+    Bell.Person.Uma => "uma"
+}
+
+bell_watch : Bell.Watch -> Str
+bell_watch = |watch| match watch {
+    Bell.Watch.Dawn => "dawn"
+    Bell.Watch.Midday => "midday"
+    Bell.Watch.Dusk => "dusk"
+    Bell.Watch.Midnight => "midnight"
+}
+
+bell_object : Bell.Object -> Str
+bell_object = |item| match item {
+    Bell.Object.Compass => "compass"
+    Bell.Object.Quill => "quill"
+    Bell.Object.BellClapper => "clapper"
+    Bell.Object.Ledger => "ledger"
+}
+
+bell_view : BellState -> Str
+bell_view = |model| {
+    heading = if model.solved { "ARCHIVIST bell solved" } else { "ARCHIVIST bell investigating" }
+    entries = List.map(["edda", "faris", "lio", "uma"], |person| {
+        assignment = List.fold(model.rows, "-", |found, row|
+            if bell_person(row.person) == person { Str.join_with([bell_watch(row.watch), bell_object(row.item)], "/") } else { found })
+        Str.join_with([person, assignment], "=")
+    })
+    Str.join_with([heading, Str.join_with(entries, " "), model.reply], "\n")
 }
