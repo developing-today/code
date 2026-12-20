@@ -1,0 +1,74 @@
+import spatial.Fog
+import spatial.FieldOfView
+import spatial.GridLine
+
+FogConsumer := {}.{}
+
+bounds : GridLine.Bounds
+bounds = { columns: 3, rows: 2 }
+
+cell : U64, U64 -> GridLine.Cell
+cell = |x, y| { x, y }
+
+tiles : Fog.State -> List(U8)
+tiles = |state| List.map(state.tiles, |tile| match tile {
+    Fog.Tile.Unseen => 0
+    Fog.Tile.Explored => 1
+    Fog.Tile.Visible => 2
+})
+
+expect match Fog.empty(bounds) {
+    Ok(state) => tiles(state) == [0, 0, 0, 0, 0, 0]
+    _ => Bool.False
+}
+
+expect match Fog.empty(bounds) {
+    Ok(state) => match Fog.observe(state, [cell(2, 1), cell(0, 0), cell(2, 1)]) {
+        Ok(first) => match Fog.observe(first, [cell(1, 1), cell(0, 0)]) {
+            Ok(second) => tiles(second) == [2, 0, 0, 0, 2, 1]
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match Fog.empty(bounds) {
+    Ok(state) => match Fog.observe(state, [cell(2, 1)]) {
+        Ok(first) => match Fog.observe(first, []) {
+            Ok(second) => match Fog.at(second, cell(2, 1)) {
+                Ok(Fog.Tile.Explored) => tiles(second) == [0, 0, 0, 0, 0, 1]
+                _ => Bool.False
+            }
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match Fog.empty(bounds) {
+    Ok(state) => match (Fog.observe(state, [cell(0, 0), cell(3, 0)]),
+        Fog.observe(state, List.repeat(cell(0, 0), 8193)), Fog.at(state, cell(0, 2))) {
+        (Err(Fog.Failure.Outside), Err(Fog.Failure.TooManyObservations), Err(Fog.Failure.Outside)) =>
+            tiles(state) == [0, 0, 0, 0, 0, 0]
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match (Fog.empty({ columns: 0, rows: 1 }), Fog.empty({ columns: 65, rows: 64 }),
+    Fog.empty({ columns: 4096, rows: 1 }), Fog.observe({ bounds, tiles: [] }, [])) {
+    (Err(Fog.Failure.InvalidBounds), Err(Fog.Failure.InvalidBounds), Ok(edge), Err(Fog.Failure.InvalidState)) =>
+        List.len(edge.tiles) == 4096
+    _ => Bool.False
+}
+
+expect match (Fog.empty(bounds), FieldOfView.scan(bounds, cell(0, 0), 1, 5, |_| Bool.False),
+    FieldOfView.scan(bounds, cell(2, 1), 1, 5, |_| Bool.False)) {
+    (Ok(state), Ok(left), Ok(right)) => match Fog.observe(state, List.concat(left.visible, right.visible)) {
+        Ok(combined) => tiles(combined) == [2, 2, 2, 2, 2, 2]
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
