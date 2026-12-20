@@ -38,3 +38,12 @@ Use undo to reverse the most recent command that changed the workshop,
 including a batch. Forecasts, saves and rejected commands do not spend
 that undo. A successful load or restart clears it. Undo is session-only;
 it is not stored in the unchanged EE1 format.
+
+Use orders to see the next commission and deliver to complete it with
+available ingots. Deliveries progress from harbor lanterns to a village
+pump and then an observatory. Delivered ingots cannot be used again.
+An undo can reverse your last delivery. Before any delivery, save still
+emits EE1. After a delivery it emits EO1, which restores production and
+order progress together. Both formats can be loaded. Delivered units
+count toward the original workshop inventory ceiling; this is a local
+campaign, not an online score.
