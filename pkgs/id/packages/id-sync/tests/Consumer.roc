@@ -414,3 +414,23 @@ expect {
         reconcile_matches_value_set(conflict.remote, chosen, latest, Reconcile.resolve(conflict, chosen, latest))
     ))
 }
+
+## Oracle: zero, max_stamp, is_after, and remaining_capacity respect the total order.
+expect {
+    z = LogicalClock.zero(7)
+    a = { tick: 5, writer: 1 }
+    b = { tick: 5, writer: 2 }
+    c = { tick: 6, writer: 0 }
+    z.tick == 0 and z.writer == 7 and
+        LogicalClock.remaining_capacity(z) == ceiling and
+        LogicalClock.remaining_capacity({ tick: ceiling, writer: 7 }) == 0 and
+        LogicalClock.remaining_capacity({ tick: ceiling - 4, writer: 7 }) == 4 and
+        LogicalClock.max_stamp(a, b) == b and
+        LogicalClock.max_stamp(b, a) == b and
+        LogicalClock.max_stamp(b, c) == c and
+        LogicalClock.max_stamp(c, c) == c and
+        LogicalClock.is_after(b, a) and
+        LogicalClock.is_after(c, b) and
+        !LogicalClock.is_after(a, b) and
+        !LogicalClock.is_after(a, a)
+}

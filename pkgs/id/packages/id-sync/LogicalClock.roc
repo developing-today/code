@@ -31,6 +31,28 @@ LogicalClock := {}.{
         advance({ tick: highest, writer: local.writer })
     }
 
+    ## Construct the initial zero-tick stamp for a writer ID.
+    zero : U64 -> Stamp
+    zero = |writer| { tick: 0, writer }
+
+    ## Return the later stamp under the total order (idempotent join).
+    max_stamp : Stamp, Stamp -> Stamp
+    max_stamp = |a, b| match compare(a, b) {
+        Earlier => b
+        _ => a
+    }
+
+    ## True when the first stamp strictly follows the second under the total order.
+    is_after : Stamp, Stamp -> Bool
+    is_after = |a, b| match compare(a, b) {
+        Later => Bool.True
+        _ => Bool.False
+    }
+
+    ## Number of ticks remaining before advance or reserve returns Exhausted.
+    remaining_capacity : Stamp -> U64
+    remaining_capacity = |local| 18446744073709551615 - local.tick
+
     ## A total order for resolution. Writer ID only breaks equal-tick ties.
     compare : Stamp, Stamp -> [Earlier, Same, Later]
     compare = |a, b| {
