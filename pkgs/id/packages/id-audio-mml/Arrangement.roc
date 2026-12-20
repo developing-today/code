@@ -1,4 +1,5 @@
 import Track
+import TempoMap
 
 ## A deterministic description of music, not a playback engine.
 Arrangement := {}.{
@@ -33,6 +34,42 @@ Arrangement := {}.{
             } }
         }
     }
+    Score := { timeline : Track.Timeline, tempos : List(TempoMap.Change) }.{}
+    TempoFailure := [InvalidTempo, TooManyTempos, InvalidArrangement(Failure)].{}
+
+    ## Restart at the original tempo for each new copy. At a shared
+    ## tick the new copy wins over the preceding phrase's final tempo.
+    repeat_with_tempos : Track.Timeline, List(TempoMap.Change), U64, U64 -> Try(Score, TempoFailure)
+    repeat_with_tempos = |phrase, tempos, count, gap| match repeat(phrase, count, gap) {
+        Err(reason) => Err(TempoFailure.InvalidArrangement(reason))
+        Ok(timeline) => match TempoMap.at(tempos, 0) {
+            Err(_) => Err(TempoFailure.InvalidTempo)
+            Ok(_) => {
+                length = phrase.length_ticks
+                if List.any(tempos, |change| change.tick > length) { Err(TempoFailure.InvalidTempo) }
+                else {
+                    shared = gap == 0 and List.any(tempos, |change| change.tick == length)
+                    dropped = if shared { count - 1 } else { 0 }
+                    if List.len(tempos) * count - dropped > 128 { Err(TempoFailure.TooManyTempos) }
+                    else {
+                        stride = length + gap
+                        copies = List.map_with_index(List.repeat(Bool.True, count), |_, i| {
+                            selected = if shared and i + 1 < count {
+                                List.keep_if(tempos, |change| change.tick != length)
+                            } else { tempos }
+                            List.map(selected, |change| {
+                                shifted : TempoMap.Change
+                                shifted = { tick: change.tick + i * stride, bpm: change.bpm }
+                                shifted
+                            })
+                        })
+                        Ok({ timeline, tempos: List.fold(copies, [], |all, changes| List.concat(all, changes)) })
+                    }
+                }
+            }
+        }
+    }
+
 }
 
 validate : Track.Timeline -> Try(U64, Arrangement.Failure)
