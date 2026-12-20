@@ -14,7 +14,7 @@ commit() {
   git add --all
   git -c commit.gpgsign=false commit -qm "$1"
 }
-select() {
+selected_apps() {
   bash pkgs/id/scripts/roc-native-smoke.sh --list-changed "$1" "$2"
 }
 commit start
@@ -23,14 +23,14 @@ echo 'fixture' >pkgs/id/packages/id-ui-widgets/Dialogue.roc
 commit shared_widget
 shared="$(git rev-parse HEAD)"
 expected=$'dragon-inn-stdio\nstar-sector-stdio'
-[[ "$(select "$base" "$shared")" == "$expected" ]]
+[[ "$(selected_apps "$base" "$shared")" == "$expected" ]]
 echo 'fixture' >pkgs/id/packages/id-star-sector/Sector.roc
 commit one_consumer
 one="$(git rev-parse HEAD)"
-[[ "$(select "$shared" "$one")" == star-sector-stdio ]]
-[[ "$(select "$base" "$one")" == "$expected" ]]
+[[ "$(selected_apps "$shared" "$one")" == star-sector-stdio ]]
+[[ "$(selected_apps "$base" "$one")" == "$expected" ]]
 echo 'docs' >pkgs/id/packages/id-ui-widgets/README.md
 echo 'fixture' >pkgs/id/packages/id-other/Rules.roc
 commit unreferenced
-[[ -z "$(select "$one" HEAD)" ]]
+[[ -z "$(selected_apps "$one" HEAD)" ]]
 echo 'ID_ROC_NATIVE_SHARED_SELECTOR_OK'
