@@ -58,3 +58,15 @@ assert all(f[:-1] == batch[8][:-1] and "ERROR batch count" in f[-1] for f in bat
 assert batch[13][:-1] == batch[12][:-1] and batch[13][-1] == "NEED fuel storage for the entire batch", batch
 assert batch[14][-1] == "EE1:0:10:996:0:0:0:1", batch
 print("ID_EMBER_ENGINE_BATCH_OK")
+
+target = play(("smelt 1", "gather 4", "kiln", "fuel 1", "smelt 6", "bellows",
+               "fuel 1", "smelt 1", "smelt 1", "save", "smelt 0",
+               "load EE1:2:10:4:998:998:998:1", "smelt 3", "save", "quit"))
+assert target[1][:-1] == target[0][:-1] and target[1][-1] == "SMELTED 0 in 0 ticks (no kiln)", target
+assert target[5][-1] == "SMELTED 4 in 4 ticks (fuel exhausted)", target
+assert target[8][-1] == "SMELTED 2 in 1 ticks (target reached)", target
+assert target[9][:-1] == target[8][:-1] and target[9][-1] == "SMELTED 0 in 0 ticks (ore exhausted)", target
+assert target[10][-1] == "EE1:0:2:3:2:6:5:2" and target[11][:-1] == target[10][:-1], target
+assert target[13][-1] == "SMELTED 1 in 1 ticks (ingot storage full)", target
+assert target[14][-1] == "EE1:1:10:3:999:999:999:1", target
+print("ID_EMBER_ENGINE_SMELT_OK")

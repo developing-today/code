@@ -21,7 +21,7 @@ update = |model, raw| match Str.trim(raw) {
     "tick" => resolve(model, Engine.advance(model.state, 1), "ADVANCED 1 tick")
     "work" => resolve(model, Engine.advance(model.state, 4), "ADVANCED 4 ticks")
     "shift" => resolve(model, Engine.advance(model.state, 20), "ADVANCED 20 ticks")
-    "help" => { ..model, reply: "gather [1-60]; kiln (6 ore, 4 wood); fuel [1-60] (1 wood each); advance <1-60>; tick/work/shift (1/4/20 ticks); bellows (4 ingots); look; save; load <EE1 token>; restart; quit." }
+    "help" => { ..model, reply: "gather [1-60]; kiln (6 ore, 4 wood); fuel [1-60] (1 wood each); advance <1-60>; smelt <1-60>; tick/work/shift (1/4/20 ticks); bellows (4 ingots); look; save; load <EE1 token>; restart; quit." }
     "save" => match Engine.snapshot(model.state) {
         Err(_) => { ..model, reply: "ERROR invalid workshop state" }
         Ok(token) => { ..model, reply: token }
@@ -51,6 +51,10 @@ update = |model, raw| match Str.trim(raw) {
                 }
             }
         }
+        ["smelt", value] => match batch_count(value) {
+            Err(_) => { ..model, reply: batch_error }
+            Ok(count) => smelt(model, count)
+        }
         ["advance", value] => match batch_count(value) {
             Err(_) => { ..model, reply: batch_error }
             Ok(count) => resolve(model, Engine.advance(model.state, count),
@@ -62,6 +66,32 @@ update = |model, raw| match Str.trim(raw) {
         }
         _ => { ..model, reply: "Unknown command. Type help." }
     }
+}
+
+smelt : Model, U64 -> Model
+smelt = |model, target| {
+    initial = model.state
+    result = List.fold(List.repeat(0.U8, target), { state: initial, elapsed: 0.U64 }, |before, _| {
+        if before.state.ingots - initial.ingots >= target or stop_reason(before.state) != "" { before }
+        else { match Engine.advance(before.state, 1) {
+            Err(_) => before
+            Ok(state) => { state, elapsed: before.elapsed + 1 }
+        } }
+    })
+    made = result.state.ingots - initial.ingots
+    reason = if made >= target { "target reached" } else { stop_reason(result.state) }
+    { state: result.state,
+        reply: Str.join_with(["SMELTED ", U64.to_str(made), " in ", U64.to_str(result.elapsed),
+            " ticks (", reason, ")"], "") }
+}
+
+stop_reason : Engine.State -> Str
+stop_reason = |state| {
+    if !state.kiln { "no kiln" }
+    else if state.ingots >= 999 { "ingot storage full" }
+    else if state.ore == 0 { "ore exhausted" }
+    else if state.fuel == 0 { "fuel exhausted" }
+    else { "" }
 }
 
 batch_error : Str
