@@ -33,7 +33,7 @@ update = |model, raw| match Str.trim(raw) {
     "power" => open_board(model, Stage.PowerDrill)
     "boards" => { ..model, reply: "BOARDS tutorial: learn movement; power: practice timing a power pellet; chase: play the full maze." }
     "restart" => open_board(model, model.stage)
-    "help" => { ..model, reply: "Use n/e/s/w or north/east/south/west; wait; moves; boards; tutorial; power; chase; restart; save; load <CM1 token>; records; record <CM1 token>; undo; look; quit." }
+    "help" => { ..model, reply: "Use n/e/s/w or north/east/south/west; wait; moves; boards; tutorial; power; chase; restart; save; load <CM1 token>; records; record <CM1 token>; audit <CM1 token> [turn]; undo; look; quit." }
     "look" => model
     "moves" => { ..model, reply: preview_moves(model) }
     "records" => { ..model, reply: show_records(model.records) }
@@ -52,6 +52,8 @@ update = |model, raw| match Str.trim(raw) {
             Ok(next) => { ..next, records: model.records, reply: "LOADED CM1" }
         }
         ["record", token] => import_record(model, token)
+        ["audit", token] => { ..model, reply: audit(token, "") }
+        ["audit", token, turn] => { ..model, reply: audit(token, turn) }
         _ => { ..model, reply: "Unknown command. Type help." }
     }
 }
@@ -219,6 +221,55 @@ replay = |stage, turns| {
         }
         _ => Err(Invalid)
     }) }
+}
+
+audit : Str, Str -> Str
+audit = |token, raw_turn| match restore(token) {
+    Err(_) => "ERROR invalid CM1 checkpoint"
+    Ok(full) => {
+        total = List.len(full.turns)
+        if raw_turn == "" { audit_text(full, total) }
+        else { match audit_turn(raw_turn) {
+            Err(_) => "ERROR expected a replay turn from 0 to 512"
+            Ok(turn) => if turn > total { "ERROR turn exceeds checkpoint length" }
+                else { match replay(full.stage, List.take_first(full.turns, turn)) {
+                    Err(_) => "ERROR invalid CM1 checkpoint"
+                    Ok(part) => audit_text(part, total)
+                } }
+        } }
+    }
+}
+
+audit_turn : Str -> Try(U64, [Invalid])
+audit_turn = |raw| {
+    bytes = Str.to_utf8(raw)
+    if List.len(bytes) == 0 or List.len(bytes) > 3 { Err(Invalid) }
+    else {
+        parsed = List.fold(bytes, Ok(0.U64), |acc, byte| match acc {
+            Err(_) => Err(Invalid)
+            Ok(n) => if byte >= 48 and byte <= 57 { Ok(n * 10 + U8.to_u64(byte - 48)) } else { Err(Invalid) }
+        })
+        match parsed {
+            Err(_) => Err(Invalid)
+            Ok(n) => if n <= 512 and U64.to_str(n) == raw { Ok(n) } else { Err(Invalid) }
+        }
+    }
+}
+
+audit_text : Model, U64 -> Str
+audit_text = |model, total| match model.state {
+    Err(_) => "ERROR invalid CM1 checkpoint"
+    Ok(state) => {
+        status = match state.status {
+            Maze.Status.Playing => "playing"
+            Maze.Status.Won => "won"
+            Maze.Status.Lost => "lost"
+        }
+        Str.join_with(["AUDIT ", stage_name(model.stage), " turn=", U64.to_str(List.len(model.turns)),
+            "/", U64.to_str(total), " ", status, " score=", U64.to_str(state.points),
+            " power=", U64.to_str(state.power), " pellets=", U64.to_str(Maze.remaining(state)),
+            " player=", U64.to_str(state.player), " ghost=", U64.to_str(state.ghost)], "")
+    }
 }
 
 undo : Model -> Model
