@@ -92,11 +92,33 @@ GridPath := {}.{
         } else {
             root = key(bounds, goal)
             if (List.get(costs, root) ?? 0) == 0 { Err(WeightedFailure.BlockedEndpoint) }
-            else {
-                keys = List.map_with_index(costs, |_, i| i)
-                flow_search(bounds, root, max_settled, costs, keys,
-                    { closed: Dict.empty(), distances: Dict.insert(Dict.empty(), root, 0), steps: Dict.empty(), results: [] })
-            }
+            else { build_flow(bounds, [root], max_settled, costs) }
+        }
+    }
+
+    MultiFailure := [InvalidGoalCount, Search(WeightedFailure)].{}
+
+    ## One shared reverse search toward the cheapest of the given goals.
+    ## Duplicates within the input limit are harmless. A tied step uses
+    ## the same deterministic frontier order as the single-goal search.
+    flow_to_any : Bounds, List(Cell), U64, List(U64) -> Try(List(Flow), MultiFailure)
+    flow_to_any = |bounds, goals, max_settled, costs| {
+        if bounds.columns == 0 or bounds.rows == 0 or bounds.rows > 256 / bounds.columns {
+            Err(MultiFailure.Search(WeightedFailure.InvalidBounds))
+        } else if List.len(goals) == 0 or List.len(goals) > 256 {
+            Err(MultiFailure.InvalidGoalCount)
+        } else if List.any(goals, |goal| !inside(bounds, goal)) {
+            Err(MultiFailure.Search(WeightedFailure.Outside))
+        } else if List.len(costs) != bounds.rows * bounds.columns or List.any(costs, |cost| cost > 65_535) {
+            Err(MultiFailure.Search(WeightedFailure.InvalidCosts))
+        } else {
+            roots = List.map(goals, |goal| key(bounds, goal))
+            if List.any(roots, |root| (List.get(costs, root) ?? 0) == 0) {
+                Err(MultiFailure.Search(WeightedFailure.BlockedEndpoint))
+            } else { match build_flow(bounds, roots, max_settled, costs) {
+                Ok(result) => Ok(result)
+                Err(reason) => Err(MultiFailure.Search(reason))
+            } }
         }
     }
 
@@ -222,14 +244,22 @@ collect_reachable = |bounds, ceiling, limit, costs, keys, state| match next_fron
 
 FlowState : { closed : Dict(U64, Bool), distances : Dict(U64, U64), steps : Dict(U64, U64), results : List(GridPath.Flow) }
 
-flow_search : GridPath.Bounds, U64, U64, List(U64), List(U64), FlowState ->
+build_flow : GridPath.Bounds, List(U64), U64, List(U64) -> Try(List(GridPath.Flow), GridPath.WeightedFailure)
+build_flow = |bounds, roots, limit, costs| {
+    keys = List.map_with_index(costs, |_, i| i)
+    distances = List.fold(roots, Dict.empty(), |acc, root| Dict.insert(acc, root, 0))
+    flow_search(bounds, limit, costs, keys,
+        { closed: Dict.empty(), distances, steps: Dict.empty(), results: [] })
+}
+
+flow_search : GridPath.Bounds, U64, List(U64), List(U64), FlowState ->
     Try(List(GridPath.Flow), GridPath.WeightedFailure)
-flow_search = |bounds, root, limit, costs, keys, state| match next_frontier(keys, state.closed, state.distances) {
+flow_search = |bounds, limit, costs, keys, state| match next_frontier(keys, state.closed, state.distances) {
     NoneReady => Ok(state.results)
     Candidate(item) => {
         if List.len(state.results) >= limit { Err(GridPath.WeightedFailure.SearchLimit) }
         else {
-            direction = if item.cell == root { Ok(GridPath.Direction.AtGoal) }
+            direction = if item.cost == 0 { Ok(GridPath.Direction.AtGoal) }
                 else { match Dict.get(state.steps, item.cell) {
                     Ok(next) => Ok(GridPath.Direction.Toward(position(bounds, next)))
                     Err(_) => Err(GridPath.WeightedFailure.Unreachable)
@@ -248,7 +278,7 @@ flow_search = |bounds, root, limit, costs, keys, state| match next_frontier(keys
                         else { { ..acc, distances: Dict.insert(acc.distances, parent, proposed),
                             steps: Dict.insert(acc.steps, parent, item.cell) } }
                     })
-                    flow_search(bounds, root, limit, costs, keys, updated)
+                    flow_search(bounds, limit, costs, keys, updated)
                 }
             }
         }

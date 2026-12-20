@@ -33,3 +33,10 @@ next cell, even when costs are asymmetric across an edge. The goal is
 free in its own entry and tagged AtGoal. Cells settle by cost then row
 order, ties keep the first next step, and exhausting the settlement
 budget refuses the entire field. Blocked and disconnected cells are omitted.
+
+Use GridPath.flow_to_any for a shared field toward any of 1–256
+destinations (including duplicate entries). Each destination is a zero-cost
+seed; each other reachable cell points toward a cheapest destination by
+entry cost. Reordering the inputs does not change ties or results. Any
+out-of-grid or blocked goal fails the whole request, and the settlement
+budget still counts all emitted positions, including goals.
