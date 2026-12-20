@@ -47,6 +47,55 @@ WeekWindow := {}.{
         }
     }
 
+    ## Convenience predicate for whether a single window is open at now.
+    is_open : Window, Time -> Try(Bool, Failure)
+    is_open = |window, now| match position(window, now) {
+        Ok(Position.Open(_)) => Ok(Bool.True)
+        Ok(Position.Always) => Ok(Bool.True)
+        Ok(Position.Closed(_)) => Ok(Bool.False)
+        Err(reason) => Err(reason)
+    }
+
+    ## Convenience predicate for whether any window in a validated list is open at now.
+    any_is_open : List(Window), Time -> Try(Bool, ManyFailure)
+    any_is_open = |windows, now| match combined(windows, now) {
+        Ok(Position.Open(_)) => Ok(Bool.True)
+        Ok(Position.Always) => Ok(Bool.True)
+        Ok(Position.Closed(_)) => Ok(Bool.False)
+        Err(reason) => Err(reason)
+    }
+
+    ## Advance a valid civil-week Time forward by minutes modulo one week (10,080 minutes).
+    advance : Time, U64 -> Try(Time, Failure)
+    advance = |time, minutes| {
+        if !valid(time) { Err(Failure.InvalidNow) }
+        else {
+            total = (minute_in_week(time) + (minutes % 10_080)) % 10_080
+            Ok({ day: total / 1440, minute: total % 1440 })
+        }
+    }
+
+    ## Return the civil-week closing boundary Time for a valid window.
+    window_end : Window -> Try(Time, Failure)
+    window_end = |window| {
+        if !valid(window.starts) { Err(Failure.InvalidStart) }
+        else if window.length == 0 or window.length > 10_080 { Err(Failure.InvalidLength) }
+        else { advance(window.starts, window.length) }
+    }
+
+    ## Exact union duration in civil minutes (0..10,080) across 1–64 validated windows.
+    total_open_minutes : List(Window) -> Try(U64, ManyFailure)
+    total_open_minutes = |windows| {
+        if List.len(windows) == 0 or List.len(windows) > 64 { Err(ManyFailure.InvalidCount) }
+        else if List.any(windows, |window| !valid(window.starts)) { Err(ManyFailure.InvalidWindow(Failure.InvalidStart)) }
+        else if List.any(windows, |window| window.length == 0 or window.length > 10_080) {
+            Err(ManyFailure.InvalidWindow(Failure.InvalidLength))
+        } else {
+            spans = sort_spans(expand_spans(windows))
+            Ok(merge_span_sum(spans, 0, Bool.False, 0, 0, 0))
+        }
+    }
+
 }
 
 valid : WeekWindow.Time -> Bool
@@ -65,4 +114,55 @@ change_at = |windows, minute, edge, active, current_best| {
     distance = if raw == 0 { 10_080 } else { raw }
     if distance < current_best and any_open(windows, edge) != active { distance }
     else { current_best }
+}
+
+Span : { start : U64, end : U64 }
+
+expand_spans : List(WeekWindow.Window) -> List(Span)
+expand_spans = |windows| List.fold(windows, [], |acc, window| {
+    if window.length == 10_080 {
+        List.append(acc, { start: 0, end: 10_080 })
+    } else {
+        s = minute_in_week(window.starts)
+        e = s + window.length
+        if e <= 10_080 {
+            List.append(acc, { start: s, end: e })
+        } else {
+            List.concat(acc, [{ start: s, end: 10_080 }, { start: 0, end: e - 10_080 }])
+        }
+    }
+})
+
+sort_spans : List(Span) -> List(Span)
+sort_spans = |spans| List.fold(spans, [], |sorted, span| insert_span(sorted, span, 0, List.len(sorted)))
+
+insert_span : List(Span), Span, U64, U64 -> List(Span)
+insert_span = |sorted, span, idx, n| {
+    if idx >= n {
+        List.append(sorted, span)
+    } else {
+        head = List.get(sorted, idx) ?? span
+        if span.start < head.start or (span.start == head.start and span.end < head.end) {
+            List.concat(List.take_first(sorted, idx), List.concat([span], List.drop_first(sorted, idx)))
+        } else {
+            insert_span(sorted, span, idx + 1, n)
+        }
+    }
+}
+
+merge_span_sum : List(Span), U64, Bool, U64, U64, U64 -> U64
+merge_span_sum = |spans, idx, has_cur, cur_start, cur_end, total| {
+    if idx >= List.len(spans) {
+        if has_cur { total + (cur_end - cur_start) } else { total }
+    } else {
+        span = List.get(spans, idx) ?? { start: 0, end: 0 }
+        if !has_cur {
+            merge_span_sum(spans, idx + 1, Bool.True, span.start, span.end, total)
+        } else if span.start <= cur_end {
+            next_end = if span.end > cur_end { span.end } else { cur_end }
+            merge_span_sum(spans, idx + 1, Bool.True, cur_start, next_end, total)
+        } else {
+            merge_span_sum(spans, idx + 1, Bool.True, span.start, span.end, total + (cur_end - cur_start))
+        }
+    }
 }

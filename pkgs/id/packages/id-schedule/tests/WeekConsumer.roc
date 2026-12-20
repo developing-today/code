@@ -79,3 +79,45 @@ expect match (WeekWindow.combined([], { day: 0, minute: 0 }),
         Err(WeekWindow.ManyFailure.InvalidCurrent)) => Bool.True
     _ => Bool.False
 }
+
+expect match (
+    WeekWindow.is_open(window, { day: 6, minute: 1380 }),
+    WeekWindow.is_open(window, { day: 0, minute: 60 }),
+    WeekWindow.is_open({ ..window, length: 10080 }, { day: 3, minute: 10 }),
+    WeekWindow.any_is_open([when(0, 50, 5), when(0, 100, 10)], { day: 0, minute: 52 }),
+    WeekWindow.any_is_open([when(0, 50, 5), when(0, 100, 10)], { day: 0, minute: 55 }),
+) {
+    (Ok(Bool.True), Ok(Bool.False), Ok(Bool.True), Ok(Bool.True), Ok(Bool.False)) => Bool.True
+    _ => Bool.False
+}
+
+expect match (
+    WeekWindow.advance({ day: 6, minute: 1380 }, 120),
+    WeekWindow.advance({ day: 2, minute: 100 }, 10080),
+    WeekWindow.advance({ day: 7, minute: 0 }, 10),
+    WeekWindow.window_end(window),
+    WeekWindow.window_end({ starts: { day: 1, minute: 60 }, length: 90 }),
+    WeekWindow.window_end({ starts: { day: 1, minute: 60 }, length: 0 }),
+) {
+    (Ok(t1), Ok(t2), Err(WeekWindow.Failure.InvalidNow), Ok(e1), Ok(e2), Err(WeekWindow.Failure.InvalidLength)) =>
+        t1.day == 0 and t1.minute == 60
+            and t2.day == 2 and t2.minute == 100
+            and e1.day == 0 and e1.minute == 60
+            and e2.day == 1 and e2.minute == 150
+    _ => Bool.False
+}
+
+expect match (
+    WeekWindow.total_open_minutes([window]),
+    WeekWindow.total_open_minutes([when(1, 30, 80), when(1, 0, 60)]),
+    WeekWindow.total_open_minutes([when(0, 0, 5040), when(3, 720, 5040)]),
+    WeekWindow.total_open_minutes([when(0, 50, 5), when(0, 100, 10)]),
+    WeekWindow.total_open_minutes([when(0, 30, 90), window]),
+    WeekWindow.total_open_minutes([]),
+    WeekWindow.total_open_minutes([when(1, 0, 0)]),
+) {
+    (Ok(120), Ok(110), Ok(10080), Ok(15), Ok(180),
+        Err(WeekWindow.ManyFailure.InvalidCount),
+        Err(WeekWindow.ManyFailure.InvalidWindow(WeekWindow.Failure.InvalidLength))) => Bool.True
+    _ => Bool.False
+}
