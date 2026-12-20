@@ -9,3 +9,8 @@ Advance manually when all daily turns are used. The next day preserves
 supplies, coins, and renown but resets the once-per-day actions. Refused
 actions cost nothing. Counters are bounded and the calendar ends on
 day 366. There is no real-time clock, online economy, host, or deployment.
+
+The local DI1 snapshot preserves day, turns, resources, renown and both
+once-per-day flags. Restore rejects noncanonical fields and incompatible
+turn/renown combinations; it does not attest to the original action
+history. A restored day does not grant new turns until normal rollover.

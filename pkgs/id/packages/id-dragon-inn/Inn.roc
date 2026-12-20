@@ -40,6 +40,34 @@ Inn := {}.{
 
     cellar_open : State -> Bool
     cellar_open = |state| valid(state) and state.renown >= 4
+
+    ## Portable local practice only; this is not a history or score proof.
+    snapshot : State -> Try(Str, [Invalid])
+    snapshot = |state| {
+        if !portable(state) { Err(Invalid) }
+        else {
+            flag = (if state.repaired { 1.U64 } else { 0 }) + (if state.story_done { 2.U64 } else { 0 })
+            fields = List.map([state.day, state.turns, state.coins, state.wood, state.herbs, state.renown, flag], |n| U64.to_str(n))
+            Ok(Str.join_with(List.prepend(fields, "DI1"), ":"))
+        }
+    }
+
+    restore : Str -> Try(State, [Invalid])
+    restore = |token| {
+        if Str.count_utf8_bytes(token) > 30 { Err(Invalid) }
+        else { match Str.split_on(token, ":") {
+            ["DI1", d, t, c, w, h, r, f] => match (small_decimal(d), small_decimal(t), small_decimal(c), small_decimal(w), small_decimal(h), small_decimal(r), small_decimal(f)) {
+                (Ok(day), Ok(turns), Ok(coins), Ok(wood), Ok(herbs), Ok(renown), Ok(flag)) => {
+                    state : State
+                    state = { day, turns, coins, wood, herbs, renown, repaired: flag == 1 or flag == 3, story_done: flag == 2 or flag == 3 }
+                    if flag <= 3 and portable(state) { Ok(state) } else { Err(Invalid) }
+                }
+                _ => Err(Invalid)
+            }
+            _ => Err(Invalid)
+        } }
+    }
+
 }
 
 add : U64, U64 -> U64
@@ -48,3 +76,25 @@ add = |n, amount| if n >= 999 - amount { 999 } else { n + amount }
 valid : Inn.State -> Bool
 valid = |state| state.day > 0 and state.day <= 366 and state.turns <= 3 and
     state.coins <= 999 and state.wood <= 999 and state.herbs <= 999 and state.renown <= 999
+
+portable : Inn.State -> Bool
+portable = |state| {
+    if !valid(state) { Bool.False }
+    else {
+        repair = if state.repaired { 1.U64 } else { 0 }
+        story = if state.story_done { 1.U64 } else { 0 }
+        today = repair * 2 + story
+        repair + story <= 3 - state.turns and state.renown >= today and state.renown <= (state.day - 1) * 3 + today
+    }
+}
+
+small_decimal : Str -> Try(U64, [Invalid])
+small_decimal = |raw| {
+    bytes = Str.to_utf8(raw)
+    if List.len(bytes) == 0 or List.len(bytes) > 3 or !List.all(bytes, |byte| byte >= 48 and byte <= 57) {
+        Err(Invalid)
+    } else {
+        n = List.fold(bytes, 0.U64, |acc, byte| acc * 10 + U8.to_u64(byte - 48))
+        if U64.to_str(n) == raw { Ok(n) } else { Err(Invalid) }
+    }
+}

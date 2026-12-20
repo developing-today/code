@@ -70,3 +70,38 @@ expect {
         _ => Bool.False
     }
 }
+
+invalid_save : Str -> Bool
+invalid_save = |token| match Inn.restore(token) {
+    Err(_) => Bool.True
+    Ok(_) => Bool.False
+}
+
+expect (Inn.snapshot(start) ?? "") == "DI1:1:3:3:0:0:0:0"
+expect (Inn.snapshot(evening) ?? "") == "DI1:1:0:4:0:1:3:3"
+expect (Inn.snapshot(tomorrow) ?? "") == "DI1:2:3:4:0:1:3:0"
+expect (Inn.snapshot(cellar) ?? "") == "DI1:2:0:11:0:1:5:1"
+expect {
+    state = Inn.restore("DI1:2:0:11:0:1:5:1") ?? start
+    Inn.cellar_open(state) and state.repaired and !state.story_done and state.turns == 0
+}
+expect {
+    state = Inn.restore("DI1:1:1:6:0:1:2:1") ?? start
+    match Inn.act(state, Inn.Action.Repair) {
+        Err(Inn.Failure.AlreadyToday) => Bool.True
+        _ => Bool.False
+    }
+}
+expect {
+    state = Inn.restore("DI1:1:0:4:0:1:3:3") ?? start
+    next = Inn.tomorrow(state) ?? start
+    (Inn.snapshot(next) ?? "") == "DI1:2:3:4:0:1:3:0"
+}
+expect invalid_save("DI2:1:3:3:0:0:0:0") and invalid_save("DI1:00:3:3:0:0:0:0")
+expect invalid_save("DI1:1:4:3:0:0:0:0") and invalid_save("DI1:367:3:3:0:0:0:0")
+expect invalid_save("DI1:2:3:3:0:0:0:1") and invalid_save("DI1:1:0:3:0:0:4:3")
+expect invalid_save("DI1:1:0:3:0:0:0:4") and invalid_save("DI1:1:0:1000:0:0:0:0")
+expect match Inn.snapshot({ ..start, repaired: Bool.True }) {
+    Err(_) => Bool.True
+    Ok(_) => Bool.False
+}
