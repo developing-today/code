@@ -141,3 +141,21 @@ expect {
     BitBoard.to_mask(BitBoard.rotate_clockwise(corner)) == 0x80c0 and
         BitBoard.to_mask(BitBoard.mirror_columns(corner)) == 0x80c0
 }
+
+symmetry_neighbors_hold : BitBoard.BitBoard -> Bool
+symmetry_neighbors_hold = |board| {
+    rotated = BitBoard.rotate_clockwise(board)
+    mirrored = BitBoard.mirror_columns(board)
+    BitBoard.to_mask(BitBoard.neighbors(rotated)) == BitBoard.to_mask(BitBoard.rotate_clockwise(BitBoard.neighbors(board))) and
+        BitBoard.to_mask(BitBoard.neighbors_eight(rotated)) == BitBoard.to_mask(BitBoard.rotate_clockwise(BitBoard.neighbors_eight(board))) and
+        BitBoard.to_mask(BitBoard.neighbors(mirrored)) == BitBoard.to_mask(BitBoard.mirror_columns(BitBoard.neighbors(board))) and
+        BitBoard.to_mask(BitBoard.neighbors_eight(mirrored)) == BitBoard.to_mask(BitBoard.mirror_columns(BitBoard.neighbors_eight(board))) and
+        BitBoard.to_mask(BitBoard.step(rotated, BitBoard.Direction.South)) == BitBoard.to_mask(BitBoard.rotate_clockwise(BitBoard.step(board, BitBoard.Direction.East))) and
+        BitBoard.to_mask(BitBoard.step(mirrored, BitBoard.Direction.West)) == BitBoard.to_mask(BitBoard.mirror_columns(BitBoard.step(board, BitBoard.Direction.East)))
+}
+
+expect {
+    singles = List.map_with_index(List.repeat(0.U64, 64), |_, i| U64.shl_wrap(1, U64.to_u8_wrap(i)))
+    patterns = [0.U64, 0x8001020000020001, 0x0000ff00ff000000, 0x55aa55aa55aa55aa, 0xffffffffffffffff]
+    List.all(List.concat(singles, patterns), |mask| symmetry_neighbors_hold(BitBoard.from_mask(mask)))
+}
