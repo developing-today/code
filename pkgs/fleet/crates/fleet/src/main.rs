@@ -113,6 +113,13 @@ mod tools;
 // the derivation runs in build.rs (which includes this module by path); the binary itself consumes only the baked FLEET_DERIVED_VERSION value, plus these unit tests
 mod derived_version;
 
+// The version core (derivation v2, #25900): the tag-version algebra of
+// the landed spec. The deploy engine that drives it lands in later
+// series items (#25901/#25902); here `fleet version` / `fleet
+// capabilities` report the core's analysis of this build's own
+// derived version.
+mod version_core;
+
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const SOURCE_REV: &str = env!("FLEET_SOURCE_REV");
 /// The derived per-app version (#8566; derivation in
@@ -371,6 +378,10 @@ fn print_version(surface: &Surface, invoked_as: &str) {
         None => println!("Build: {build}"),
     }
     println!("Derived version: {DERIVED_VERSION}");
+    match version_core::analyze_version(DERIVED_VERSION) {
+        Some(analysis) => println!("Version core: {}", analysis.summary()),
+        None => println!("Version core: unparseable under the version algebra"),
+    }
     println!("Source rev: {SOURCE_REV}");
     println!("Enabled capabilities: {}", format_caps(&surface.usable()));
 }
@@ -402,6 +413,24 @@ fn print_capabilities(surface: &Surface, invoked_as: &str) {
             "name": build,
             "version": VERSION,
             "derived_version": DERIVED_VERSION,
+            "version_core": version_core::analyze_version(DERIVED_VERSION).map(|a| {
+                serde_json::json!({
+                    "kind": match a.kind {
+                        version_core::VersionKind::Clean => "clean",
+                        version_core::VersionKind::MintedPrerelease => "minted-prerelease",
+                        version_core::VersionKind::DerivedPrerelease => "derived-prerelease",
+                    },
+                    "core": a.core.to_string(),
+                    "counter": a.counter,
+                    "branch": a.branch,
+                    "sha": a.sha,
+                    "actor": a.actor,
+                    "datetime": a.datetime,
+                    "run": a.run,
+                    "attempt": a.attempt,
+                    "dirty": a.dirty,
+                })
+            }),
             "source_rev": SOURCE_REV,
             "invoked_as": invoked_as,
             "profile": surface.profile.map(|v| v.name()),
