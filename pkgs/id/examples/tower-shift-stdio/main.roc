@@ -5,7 +5,7 @@ app [program] {
 
 import game.Tower
 
-Model : { state : Tower.State, reply : Str }
+Model : { state : Tower.State, history : List(Str), reply : Str }
 
 program = { init, update, view }
 
@@ -13,7 +13,7 @@ init : U64 -> Model
 init = |_| start(Tower.Size.Three)
 
 start : Tower.Size -> Model
-start = |size| { state: Tower.start(size), reply: "Move the stack from A to C. Type help." }
+start = |size| { state: Tower.start(size), history: [], reply: "Move the stack from A to C. Type help." }
 
 move : Model, Tower.Peg, Tower.Peg -> Model
 move = |model, from, to| match Tower.play(model.state, from, to) {
@@ -22,7 +22,7 @@ move = |model, from, to| match Tower.play(model.state, from, to) {
     Err(Tower.Failure.Finished) => { ..model, reply: "Solved. Restart or choose 3, 4, or 5." }
     Err(Tower.Failure.TurnLimit) => { ..model, reply: "Turn limit reached. Restart to try again." }
     Err(Tower.Failure.SamePeg) => { ..model, reply: "Choose two different pegs." }
-    Ok(state) => { state, reply: if Tower.solved(state) { "SOLVED" } else { "MOVED" } }
+    Ok(state) => { state, history: List.append(model.history, move_key(from, to)), reply: if Tower.solved(state) { "SOLVED" } else { "MOVED" } }
 }
 
 update : Model, Str -> Model
@@ -38,10 +38,12 @@ update = |model, raw| match Str.trim(raw) {
     "5" => start(Tower.Size.Five)
     "restart" => start(model.state.size)
     "moves" => { ..model, reply: choices(model.state) }
-    "help" => { ..model, reply: "AB means A to B: type ab/ac/ba/bc/ca/cb. Type moves for legal moves. The first number on each peg is its top. Choose 3, 4, or 5 disks." }
+    "checkpoint" => { ..model, reply: checkpoint(model) }
+    "help" => { ..model, reply: "AB means A to B: type ab/ac/ba/bc/ca/cb. Type moves for legal moves. The first number on each peg is its top. Choose 3, 4, or 5 disks. Type checkpoint, then paste load|TS1|size|moves to restore." }
     "quit" => { ..model, reply: "BYE tower-shift" }
     "" | "look" => model
-    _ => { ..model, reply: "Unknown move. Type help." }
+    command => if command == "load" or Str.starts_with(command, "load|") { restore(model, command) }
+        else { { ..model, reply: "Unknown move. Type help." } }
 }
 
 peg_key : Tower.Peg -> Str
@@ -49,6 +51,66 @@ peg_key = |peg| match peg {
     Tower.Peg.A => "a"
     Tower.Peg.B => "b"
     Tower.Peg.C => "c"
+}
+
+move_key : Tower.Peg, Tower.Peg -> Str
+move_key = |from, to| Str.join_with([peg_key(from), peg_key(to)], "")
+
+decode_move : Str -> Try(Tower.Move, Str)
+decode_move = |token| match token {
+    "ab" => Ok({ from: Tower.Peg.A, to: Tower.Peg.B })
+    "ac" => Ok({ from: Tower.Peg.A, to: Tower.Peg.C })
+    "ba" => Ok({ from: Tower.Peg.B, to: Tower.Peg.A })
+    "bc" => Ok({ from: Tower.Peg.B, to: Tower.Peg.C })
+    "ca" => Ok({ from: Tower.Peg.C, to: Tower.Peg.A })
+    "cb" => Ok({ from: Tower.Peg.C, to: Tower.Peg.B })
+    _ => Err("unknown move")
+}
+
+checkpoint : Model -> Str
+checkpoint = |model| {
+    history = if List.len(model.history) == 0 { "-" } else { Str.join_with(model.history, ",") }
+    Str.join_with(["TS1", U64.to_str(Tower.disks(model.state.size)), history], "|")
+}
+
+restore : Model, Str -> Model
+restore = |model, command| {
+    rejected = { ..model, reply: "Invalid checkpoint. Current run unchanged." }
+    if List.len(Str.to_utf8(command)) > 778 { rejected }
+    else { match Str.split_on(command, "|") {
+        ["load", "TS1", size_key, payload] => {
+            size = match size_key {
+                "3" => Ok(Tower.Size.Three)
+                "4" => Ok(Tower.Size.Four)
+                "5" => Ok(Tower.Size.Five)
+                _ => Err("unknown size")
+            }
+            match size {
+                Err(_) => rejected
+                Ok(disks) => {
+                    history = if payload == "-" { [] } else { Str.split_on(payload, ",") }
+                    if List.len(history) > 256 { rejected }
+                    else {
+                        decoded = List.fold(history, Ok([]), |acc, token| match acc {
+                            Err(reason) => Err(reason)
+                            Ok(moves) => match decode_move(token) {
+                                Err(reason) => Err(reason)
+                                Ok(action) => Ok(List.append(moves, action))
+                            }
+                        })
+                        match decoded {
+                            Err(_) => rejected
+                            Ok(moves) => match Tower.replay(disks, moves) {
+                                Err(_) => rejected
+                                Ok(state) => { state, history, reply: "CHECKPOINT restored" }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        _ => rejected
+    } }
 }
 
 choices : Tower.State -> Str
