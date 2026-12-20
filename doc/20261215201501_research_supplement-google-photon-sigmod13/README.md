@@ -4,7 +4,7 @@
 - **Track / Tasks**: Track A (`A292`, `A293`, `A294`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - R. Ananthanarayanan et al., *Photon: Fault-tolerant and Scalable Joining of Continuous Data Streams*, ACM SIGMOD 2013: https://static.googleusercontent.com/media/research.google.com/en//pubs/archive/41318.pdf
+  - R. Ananthanarayanan et al., _Photon: Fault-tolerant and Scalable Joining of Continuous Data Streams_, ACM SIGMOD 2013: https://static.googleusercontent.com/media/research.google.com/en//pubs/archive/41318.pdf
 
 ## 1. Active-Active Multi-Datacenter Stream Joining (A292)
 
@@ -33,11 +33,11 @@ Event IDs embed timestamps synchronized against TrueTime servers (GPS + atomic c
 
 The **IdRegistry** is an in-memory key-value store backed by **PaxosDB** (synchronous Paxos replication across a majority of multi-datacenter replicas, such as 5 replicas spanning East, Mid-West, and West Coast, with automatic master election and multi-row conditional transactions). Photon scales PaxosDB to millions of joins per minute using three techniques:
 
-| Scaling Mechanism | How It Works |
-| :--- | :--- |
-| **Time-Range Sharding** | Partitions independent event IDs across parallel PaxosDB shards using immutable time-interval shard configs (for example, `[start_time, end_time) -> num_shards`) so shard count can grow without breaking deterministic lookup for historical IDs. |
-| **Client-Side Batching** | Joiner clients bundle multiple independent registration requests into a single RPC to amortize network overhead. |
-| **Server-Side Batching** | RPC threads enqueue incoming requests in memory while a single Paxos thread drains batches into one multi-row Paxos transaction per consensus round. |
+| Scaling Mechanism        | How It Works                                                                                                                                                                                                                                        |
+| :----------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Time-Range Sharding**  | Partitions independent event IDs across parallel PaxosDB shards using immutable time-interval shard configs (for example, `[start_time, end_time) -> num_shards`) so shard count can grow without breaking deterministic lookup for historical IDs. |
+| **Client-Side Batching** | Joiner clients bundle multiple independent registration requests into a single RPC to amortize network overhead.                                                                                                                                    |
+| **Server-Side Batching** | RPC threads enqueue incoming requests in memory while a single Paxos thread drains batches into one multi-row Paxos transaction per consensus round.                                                                                                |
 
 ## 4. Implementation Checklist for Spec-Gen Tooling
 

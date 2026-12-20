@@ -28,14 +28,27 @@ Rng := {}.{
     ## number of transitions. Zero transitions preserve the raw state.
     advance_steps : U64, U64 -> Try(U64, [TooManySteps])
     advance_steps = |state, count| {
-        if count > 4096 { Err(TooManySteps) }
-        else { Ok(advance_raw(state, count)) }
+        advance_bounded(state, count, step)
     }
 
-    advance_raw : U64, U64 -> U64
-    advance_raw = |state, remaining| {
+    ## Advance a Park–Miller game checkpoint by at most 4,096 raw steps.
+    ## Zero steps preserve the exact stored value, not a normalized seed.
+    ## This is deterministic replay support, not security-sensitive randomness.
+    advance_park_miller_steps : U64, U64 -> Try(U64, [TooManySteps])
+    advance_park_miller_steps = |state, count| {
+        advance_bounded(state, count, park_miller_step)
+    }
+
+    advance_bounded : U64, U64, (U64 -> U64) -> Try(U64, [TooManySteps])
+    advance_bounded = |state, count, transition| {
+        if count > 4096 { Err(TooManySteps) }
+        else { Ok(advance_raw(state, count, transition)) }
+    }
+
+    advance_raw : U64, U64, (U64 -> U64) -> U64
+    advance_raw = |state, remaining, transition| {
         if remaining == 0 { state }
-        else { advance_raw(step(state), remaining - 1) }
+        else { advance_raw(transition(state), remaining - 1, transition) }
     }
 
     ## Advance once and project that state to a die face. Retain modulo
@@ -197,6 +210,20 @@ Rng := {}.{
                         }
                     }
                 })
+        }
+    }
+
+    ## Deal every card in the deck without replacement using balanced
+    ## rejection sampling. Matches `balanced_deal_prefix(state, deck, List.len(deck))`
+    ## without returning an always-empty survivor list. An empty deck preserves
+    ## even a raw zero state.
+    balanced_deal_order : U64, List(a) -> Try({ state : U64, cards : List(a) }, [TooManyCards, RejectionLimitAt(U64)])
+    balanced_deal_order = |state, deck| {
+        match balanced_deal_prefix(state, deck, List.len(deck)) {
+            Ok(result) => Ok({ state: result.state, cards: result.cards })
+            Err(TooManyCards) => Err(TooManyCards)
+            Err(TooManyDraws) => Err(TooManyCards)
+            Err(RejectionLimitAt(index)) => Err(RejectionLimitAt(index))
         }
     }
 

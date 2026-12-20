@@ -17,19 +17,21 @@ traversal on naive clients.
 
 ## 2. Syntax, Parameters & Internationalization (`C76`)
 
-| Directive / Parameter | RFC 6266 Semantics | Interoperability & Safety Rule |
-| --- | --- | --- |
-| **`inline`** | Default presentation; browser attempts to display the payload in-page | Never use for untrusted user uploads (especially HTML, SVG, XML, PDF) on the primary application origin |
-| **`attachment`** | Signals the user agent to save the payload locally rather than rendering it inline | Pair with `X-Content-Type-Options: nosniff` and an explicit `Content-Type` |
-| **`filename="ascii.pdf"`** | ASCII fallback filename parameter (quoted string) | Strip quotes, CR/LF control characters, and directory separators (`/`, `\`) before formatting |
+| Directive / Parameter      | RFC 6266 Semantics                                                                                           | Interoperability & Safety Rule                                                                                           |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| **`inline`**               | Default presentation; browser attempts to display the payload in-page                                        | Never use for untrusted user uploads (especially HTML, SVG, XML, PDF) on the primary application origin                  |
+| **`attachment`**           | Signals the user agent to save the payload locally rather than rendering it inline                           | Pair with `X-Content-Type-Options: nosniff` and an explicit `Content-Type`                                               |
+| **`filename="ascii.pdf"`** | ASCII fallback filename parameter (quoted string)                                                            | Strip quotes, CR/LF control characters, and directory separators (`/`, `\`) before formatting                            |
 | **`filename*=utf-8''...`** | RFC 5987 extended parameter for percent-encoded UTF-8 filenames (e.g., `filename*=utf-8''%e2%82%ac%20rates`) | Modern browsers prefer `filename*` over `filename`; emit both (`filename` first, `filename*` second) for legacy fallback |
 
 Example RFC 6266 header:
+
 ```http
 Content-Disposition: attachment; filename="EURO rates"; filename*=utf-8''%e2%82%ac%20rates
 ```
 
 Primary references:
+
 - IETF RFC 6266 -- Use of the Content-Disposition Header Field in the Hypertext Transfer Protocol (HTTP): https://www.rfc-editor.org/info/rfc6266/
 
 ## 3. Security & Parsing Pitfalls (`C77`)
@@ -50,7 +52,7 @@ Primary references:
 ## 4. Safe Download Guidelines for ID (`C78`)
 
 1. **Default Every Untrusted Download Endpoint to `Content-Disposition:
-   attachment` + `X-Content-Type-Options: nosniff`**: Never serve user-supplied
+attachment` + `X-Content-Type-Options: nosniff`**: Never serve user-supplied
    HTML or SVG `inline` on an authenticated origin.
 2. **Sanitize Filenames Strictly Before Emitting Headers**: Reject or strip
    control bytes (`0x00`--`0x1F`, `0x7F`), quotes, semicolons, and path

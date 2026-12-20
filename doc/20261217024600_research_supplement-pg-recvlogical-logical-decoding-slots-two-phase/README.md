@@ -8,11 +8,11 @@
 
 `pg_recvlogical` controls PostgreSQL logical decoding replication slots and streams decoded change data over the streaming replication protocol to a local file or standard output. Every invocation must select at least one of three action modes:
 
-| Action Flag | Required Companion Flags | Combinable? | Operational Role |
-| :--- | :--- | :--- | :--- |
-| `--create-slot` | `--slot` (`-S`), `--dbname` (`-d`) | Can combine with `--start` | Creates a logical replication slot using `--plugin` (`-P`, default `test_decoding`). |
-| `--start` | `--slot` (`-S`), `--dbname` (`-d`), `--file` (`-f`) | Can combine with `--create-slot` | Streams changes starting at `--startpos` (`-I`, default `0/0`) until signal or `--endpos` (`-E`). |
-| `--drop-slot` | `--slot` (`-S`) | Standalone only | Drops the named logical replication slot; cannot be combined with `--create-slot` or `--start`. |
+| Action Flag     | Required Companion Flags                            | Combinable?                      | Operational Role                                                                                  |
+| :-------------- | :-------------------------------------------------- | :------------------------------- | :------------------------------------------------------------------------------------------------ |
+| `--create-slot` | `--slot` (`-S`), `--dbname` (`-d`)                  | Can combine with `--start`       | Creates a logical replication slot using `--plugin` (`-P`, default `test_decoding`).              |
+| `--start`       | `--slot` (`-S`), `--dbname` (`-d`), `--file` (`-f`) | Can combine with `--create-slot` | Streams changes starting at `--startpos` (`-I`, default `0/0`) until signal or `--endpos` (`-E`). |
+| `--drop-slot`   | `--slot` (`-S`)                                     | Standalone only                  | Drops the named logical replication slot; cannot be combined with `--create-slot` or `--start`.   |
 
 When `--create-slot` is invoked alongside `--if-not-exists`, an already-existing slot does not raise an error, enabling idempotent provisioning wrappers.
 

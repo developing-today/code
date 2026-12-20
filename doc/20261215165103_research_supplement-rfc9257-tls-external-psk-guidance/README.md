@@ -2,11 +2,12 @@
 
 - **Story / Programme**: `developing-today/code#21513` (Refs `#18437`, `#20785`)
 - **Batch / Track**: `21513-b214` / Track B (`B283`-`B285`)
-- **Primary Reference**: R. Housley, J. Hoyland, M. Sethi, C. A. Wood, *Guidance for External Pre-Shared Key (PSK) Usage in TLS*, IETF RFC 9257, July 2022 (`https://www.rfc-editor.org/info/rfc9257/`).
+- **Primary Reference**: R. Housley, J. Hoyland, M. Sethi, C. A. Wood, _Guidance for External Pre-Shared Key (PSK) Usage in TLS_, IETF RFC 9257, July 2022 (`https://www.rfc-editor.org/info/rfc9257/`).
 
 ## 1. Scope and Terminology
 
 RFC 9257 specifies operational and cryptographic security guidance for **external Pre-Shared Keys (PSKs)** provisioned out-of-band into TLS 1.3 (RFC 8446), DTLS 1.3 (RFC 9147), and Compact TLS 1.3 (cTLS). Key definitions:
+
 - **Logical Node**: A computing presence interacting via TLS under common administrative control (which may span multiple physical instances, such as a server farm).
 - **Endpoint**: A client or server participating in a specific TLS connection.
 

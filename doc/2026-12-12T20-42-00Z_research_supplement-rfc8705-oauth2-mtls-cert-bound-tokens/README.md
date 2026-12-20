@@ -19,10 +19,10 @@ RFC 8705 defines two distinct mTLS client authentication mechanisms at the
 authorization server's token endpoint (as well as introspection under RFC 7662
 and revocation under RFC 7009):
 
-| Method | Trust Model | Client Metadata & Verification |
-| --- | --- | --- |
-| **PKI Mutual-TLS (`tls_client_auth`)** | X.509 certificate chain validated against a trusted CA | Client presents a CA-issued certificate; authorization server validates the chain and matches a configured subject identifier (such as `tls_client_auth_subject_dn`, SAN DNS, SAN URI, or SAN email) |
-| **Self-Signed Certificate Mutual-TLS (`self_signed_tls_client_auth`)** | Direct public-key / certificate pinning without a CA hierarchy | Client registers its public key via JWKS (`jwks` or `jwks_uri`); authorization server checks that the certificate presented on the TLS connection matches a registered key |
+| Method                                                                 | Trust Model                                                    | Client Metadata & Verification                                                                                                                                                                       |
+| ---------------------------------------------------------------------- | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **PKI Mutual-TLS (`tls_client_auth`)**                                 | X.509 certificate chain validated against a trusted CA         | Client presents a CA-issued certificate; authorization server validates the chain and matches a configured subject identifier (such as `tls_client_auth_subject_dn`, SAN DNS, SAN URI, or SAN email) |
+| **Self-Signed Certificate Mutual-TLS (`self_signed_tls_client_auth`)** | Direct public-key / certificate pinning without a CA hierarchy | Client registers its public key via JWKS (`jwks` or `jwks_uri`); authorization server checks that the certificate presented on the TLS connection matches a registered key                           |
 
 - **Missing or Mismatched Certificate at Token Endpoint**: When a client
   configured for mTLS omits a client certificate or presents one that fails

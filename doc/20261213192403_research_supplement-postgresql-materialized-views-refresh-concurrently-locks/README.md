@@ -12,10 +12,12 @@ This supplement synthesizes materialized view refresh locking, unique-index prer
 ## 2. Primary Specification & Grounded Mechanics
 
 ### 2.1 Standard Refresh vs `CONCURRENTLY` Lock Modes
+
 - **Full Replacement (`ACCESS EXCLUSIVE`)**: `REFRESH MATERIALIZED VIEW name` (without `CONCURRENTLY`) re-executes the backing query, discards old contents, and replaces the relation under an `ACCESS EXCLUSIVE` lock, blocking all concurrent `SELECT` queries until the refresh finishes. When most rows change, non-concurrent refresh typically uses fewer resources and finishes faster.
 - **Concurrent Refresh (`EXCLUSIVE`)**: `REFRESH MATERIALIZED VIEW CONCURRENTLY name` acquires an `EXCLUSIVE` lock, which conflicts with all write/DDL lock modes (and prevents a second concurrent refresh on the same view) but **allows concurrent `ACCESS SHARE` locks** so readers continue querying the prior snapshot while PostgreSQL computes a diff and applies row-level updates. For views where only a small fraction of rows change, `CONCURRENTLY` can also complete faster than a full rewrite.
 
 ### 2.2 Mandatory Index Prerequisites & Operational Rules
+
 - **Unique Index Requirement**: `CONCURRENTLY` is permitted **only** if the materialized view has at least one `UNIQUE` index that:
   1. Uses **only column names** (not an expression index), and
   2. Covers **all rows** (must not be a partial index with a `WHERE` clause).
@@ -24,11 +26,11 @@ This supplement synthesizes materialized view refresh locking, unique-index prer
 
 ## 3. Architecture & Operational Guardrails
 
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Read outages during scheduled analytics refreshes | Running `REFRESH MATERIALIZED VIEW` without `CONCURRENTLY` on hot read views | Create a full-row, column-only `UNIQUE` index on the materialized view and refresh with `CONCURRENTLY` |
-| Overlapping cron jobs queuing behind `EXCLUSIVE` locks | Firing refresh jobs faster than the backing query completes | Serialize refreshes per view (only one `REFRESH` can run at a time) and monitor refresh duration vs cadence |
-| `REFRESH` failures on unqualified function/table calls | Relying on session `search_path` inside the view's backing query | Schema-qualify objects inside materialized view definitions because refresh sets `search_path` to `pg_catalog, pg_temp` |
+| Hazard                                                 | Root Cause                                                                   | Guardrail                                                                                                               |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Read outages during scheduled analytics refreshes      | Running `REFRESH MATERIALIZED VIEW` without `CONCURRENTLY` on hot read views | Create a full-row, column-only `UNIQUE` index on the materialized view and refresh with `CONCURRENTLY`                  |
+| Overlapping cron jobs queuing behind `EXCLUSIVE` locks | Firing refresh jobs faster than the backing query completes                  | Serialize refreshes per view (only one `REFRESH` can run at a time) and monitor refresh duration vs cadence             |
+| `REFRESH` failures on unqualified function/table calls | Relying on session `search_path` inside the view's backing query             | Schema-qualify objects inside materialized view definitions because refresh sets `search_path` to `pg_catalog, pg_temp` |
 
 ## 4. Verification Guidance (For Integrator / Landing Side)
 

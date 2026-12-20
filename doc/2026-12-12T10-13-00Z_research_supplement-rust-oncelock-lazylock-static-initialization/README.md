@@ -16,14 +16,15 @@ ergonomics and panic-poisoning behaviors.
 
 ## 2. `OnceLock<T>` vs. `LazyLock<T, F>` Semantics (`D73`)
 
-| Property | `std::sync::OnceLock<T>` | `std::sync::LazyLock<T, F>` |
-| --- | --- | --- |
-| **Initialization Trigger** | Explicit via `set(val)` or `get_or_init(\|\| ...)` at call sites | Automatic on first `Deref` (or explicit `LazyLock::force(&x)`) |
-| **Runtime Arguments** | Supports passing dynamic arguments at the initialization call site | Closure `F` is fixed at `LazyLock::new(f)` construction time (no extra inputs later) |
+| Property                       | `std::sync::OnceLock<T>`                                                                                                              | `std::sync::LazyLock<T, F>`                                                                                                                                                             |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Initialization Trigger**     | Explicit via `set(val)` or `get_or_init(\|\| ...)` at call sites                                                                      | Automatic on first `Deref` (or explicit `LazyLock::force(&x)`)                                                                                                                          |
+| **Runtime Arguments**          | Supports passing dynamic arguments at the initialization call site                                                                    | Closure `F` is fixed at `LazyLock::new(f)` construction time (no extra inputs later)                                                                                                    |
 | **Panic / Poisoning Behavior** | **Never poisoned on panic** -- if `get_or_init` panics, the cell stays uninitialized and a subsequent caller can retry initialization | **Unrecoverably poisoned on panic** -- if the init closure panics, every future dereference or `force()` from any thread will panic (unlike `Mutex`, there is no `into_inner` recovery) |
-| **Static `Drop` Behavior** | `static` items do not run `Drop` at program exit | `static` items do not run `Drop` at program exit |
+| **Static `Drop` Behavior**     | `static` items do not run `Drop` at program exit                                                                                      | `static` items do not run `Drop` at program exit                                                                                                                                        |
 
 Primary references:
+
 - Rust Standard Library -- `std::sync::OnceLock`: https://doc.rust-lang.org/beta/std/sync/struct.OnceLock.html
 - Rust Standard Library -- `std::sync::LazyLock`: https://doc.rust-lang.org/std/sync/struct.LazyLock.html
 

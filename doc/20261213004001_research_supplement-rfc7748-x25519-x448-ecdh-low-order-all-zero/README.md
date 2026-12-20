@@ -17,10 +17,10 @@ all-zero outputs, key derivation, and key reuse.
 
 ## 2. Wire Encoding & Scalar Clamping (`B112`)
 
-| Function | Prime Field | Key / Output Length | Cofactor | Little-Endian Encoding Rules |
-| --- | --- | --- | --- | --- |
-| **X25519** | `p = 2^255 - 19` | 32 bytes | `8` | Unused MSB of `u`-coordinate masked to `0` |
-| **X448** | `p = 2^448 - 2^224 - 1` | 56 bytes | `4` | Full 448 bits used |
+| Function   | Prime Field             | Key / Output Length | Cofactor | Little-Endian Encoding Rules               |
+| ---------- | ----------------------- | ------------------- | -------- | ------------------------------------------ |
+| **X25519** | `p = 2^255 - 19`        | 32 bytes            | `8`      | Unused MSB of `u`-coordinate masked to `0` |
+| **X448**   | `p = 2^448 - 2^224 - 1` | 56 bytes            | `4`      | Full 448 bits used                         |
 
 - **Scalar Clamping**: Before scalar multiplication, RFC 7748 clears the low
   bits of the scalar (making it a multiple of the cofactor `8` or `4`) and sets

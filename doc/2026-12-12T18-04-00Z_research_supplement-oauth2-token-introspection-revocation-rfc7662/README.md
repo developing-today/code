@@ -15,11 +15,11 @@ status checks and explicit grant teardown.
 
 ## 2. RFC 7662 Token Introspection Endpoint (`E94`)
 
-| Aspect | Normative Requirement (RFC 7662) | Security Rationale |
-| --- | --- | --- |
-| **Request Format** | `POST /introspect` (`application/x-www-form-urlencoded`) with `token` and optional `token_type_hint` (`access_token` or `refresh_token`) | Keeps bearer tokens out of URLs and server access logs |
+| Aspect                       | Normative Requirement (RFC 7662)                                                                                                           | Security Rationale                                                                                                                  |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
+| **Request Format**           | `POST /introspect` (`application/x-www-form-urlencoded`) with `token` and optional `token_type_hint` (`access_token` or `refresh_token`)   | Keeps bearer tokens out of URLs and server access logs                                                                              |
 | **Mandatory Response Field** | JSON object containing boolean `"active": true \| false` (plus optional `scope`, `client_id`, `sub`, `exp`, `aud`, `iss` only when active) | Single authoritative validity signal; inactive/unknown/unauthorized tokens MUST return only `{"active": false}` without leaking why |
-| **Caller Authentication** | Endpoint MUST require protected-resource or client authentication | Prevents unauthenticated token-scanning and metadata disclosure |
+| **Caller Authentication**    | Endpoint MUST require protected-resource or client authentication                                                                          | Prevents unauthenticated token-scanning and metadata disclosure                                                                     |
 
 - **Caller-Scoped Responses**: Section 2.2 of RFC 7662 allows the authorization
   server to tailor introspection responses per authenticated resource server so
@@ -44,8 +44,7 @@ status checks and explicit grant teardown.
 - **Opaque vs JWT + Short TTL**: Use opaque tokens with RFC 7662 introspection
   (optionally with short-lived per-token response caching bounded to seconds)
   when immediate revocation is mandatory; if using stateless JWTs, keep access
-  token lifetimes short (e.g., 5-15 minutes) and revoke refresh tokens via RFC
-  7009.
+  token lifetimes short (e.g., 5-15 minutes) and revoke refresh tokens via RFC 7009.
 - **Consistent Active-State Propagation**: Ensure any token revoked via RFC
   7009 immediately transitions to `{"active": false}` on subsequent RFC 7662
   introspection calls.

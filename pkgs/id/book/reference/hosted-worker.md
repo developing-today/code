@@ -213,6 +213,14 @@ Key bindings (secrets, from `PublicPlaneEnv`):
 
 The sweep runs on the Worker's cron schedule (every six hours, per `wrangler.toml`), once per supported jurisdiction. Request bodies are bounded JSON objects: a body over 4096 bytes fails closed with `413 body_too_large` before any route logic reads it. Any other path or method: `404` with `not_found`. With no capability key provisioned, the plane fails closed with `503 publication_unavailable`.
 
+### R2 object-plane multipart & byte-range reads (`src/object-plane-r2.ts`)
+
+`R2_CAPABILITY_MATRIX` configures `rangeReads: "server"` and multipart streaming (`R2_MIN_PART_BYTES = 5 MiB`, `R2_DEFAULT_PART_BYTES = 8 MiB`, `R2_MAX_PART_BYTES = 5 GiB`, `R2_MAX_PARTS = 10_000`, `R2_STAGING_TTL_SECONDS = 86_400`):
+
+- Unknown-hash streaming uploads stage under `tmp_<id>` with `.receipt.json` sidecars (`staging/<jurisdiction>/<tier>/<stagingId>.receipt.json`, optional HMAC+etag binding) and promote after SHA-256 and byte-length verification across all streamed parts (calling `abort()` before `complete()` on mismatch).
+- Out-of-partition keys fail closed with `403 capability_wrong_partition`, oversized part counts fail with `413 object_too_large`, unsatisfiable byte ranges fail with `416 range_not_satisfiable`, and bindings lacking multipart methods fail with `501 multipart_unsupported`.
+- Server-side byte-range reads forward `R2GetOptions { range: { offset, length } }` and verify returned range metadata and exact byte length only (full-object SHA-256 verification on range reads awaits Bao outboard sidecars `#22901` / `#23062`). Separately, head sizes are advisory; full-object reads and legacy non-range fallback reads verify SHA-256 against the content ID on every serve.
+
 ## In-package surfaces that the front door does not route
 
 These modules exist in the package but are not routed by `worker.ts`:

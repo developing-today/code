@@ -10,10 +10,10 @@
 
 `k8sobjectsreceiver` collects arbitrary Kubernetes API objects (such as `events`, `pods`, `deployments`, or CRDs) from the API server and emits them into the OpenTelemetry **logs** pipeline. Each entry under `objects` selects either `pull` or `watch` mode:
 
-| Mode | Kubernetes API Mechanism | Key Controls |
-| --- | --- | --- |
-| `pull` | Periodic `LIST` calls on a configured cadence (`interval` default `1h`, or per-object `objects[*].interval` override). | Supports `initial_delay` (must be `<` resolved pull interval) to stagger large cluster-wide list bursts across objects. |
-| `watch` | Long-lived `WATCH` stream emitting real-time change events. | Supports `exclude_watch_type` (`ADDED`, `MODIFIED`, `DELETED`, `BOOKMARK`, `ERROR`) and starting `resource_version` (performs an initial list if unset). |
+| Mode    | Kubernetes API Mechanism                                                                                               | Key Controls                                                                                                                                             |
+| ------- | ---------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pull`  | Periodic `LIST` calls on a configured cadence (`interval` default `1h`, or per-object `objects[*].interval` override). | Supports `initial_delay` (must be `<` resolved pull interval) to stagger large cluster-wide list bursts across objects.                                  |
+| `watch` | Long-lived `WATCH` stream emitting real-time change events.                                                            | Supports `exclude_watch_type` (`ADDED`, `MODIFIED`, `DELETED`, `BOOKMARK`, `ERROR`) and starting `resource_version` (performs an initial list if unset). |
 
 ## 2. Filtering, API Group Selection, and Error Handling
 

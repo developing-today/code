@@ -21,17 +21,17 @@ Unlike plain function calls (which require explicit borrowing/dereferencing of a
 
 For each candidate type `C` in the expanded list, search for a visible method matching the receiver `C`:
 
-| Search Priority | Lookup Scope | Tie-Breaking / Error Rule |
-| --- | --- | --- |
-| 1. Inherent methods | Methods implemented directly on `C` (`impl C { ... }`) | Inherent methods always win over trait methods at the same candidate step. |
-| 2. Trait bounds (for type parameters) | If `C` is a generic type parameter, methods from its trait bounds are searched first | Prevents outer in-scope traits from shadowing explicit generic bounds. |
-| 3. Visible traits in scope | Any visible trait implemented for `C` | Multiple matching traits at the same candidate step produce an ambiguity compile error. |
+| Search Priority                       | Lookup Scope                                                                         | Tie-Breaking / Error Rule                                                               |
+| ------------------------------------- | ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
+| 1. Inherent methods                   | Methods implemented directly on `C` (`impl C { ... }`)                               | Inherent methods always win over trait methods at the same candidate step.              |
+| 2. Trait bounds (for type parameters) | If `C` is a generic type parameter, methods from its trait bounds are searched first | Prevents outer in-scope traits from shadowing explicit generic bounds.                  |
+| 3. Visible traits in scope            | Any visible trait implemented for `C`                                                | Multiple matching traits at the same candidate step produce an ambiguity compile error. |
 
 ## 2. Selection Before Borrow/Mutability/Safety Validation
 
 A critical subtlety documented in `[expr.method.receiver-constraints]`: method resolution **ignores** receiver mutability, lifetime validity, and whether the method is `unsafe` during candidate selection.
 
-- Once the compiler picks the first matching candidate method, it *then* checks whether borrowing `&mut`, moving out of a shared reference, or calling an `unsafe` method is legal.
+- Once the compiler picks the first matching candidate method, it _then_ checks whether borrowing `&mut`, moving out of a shared reference, or calling an `unsafe` method is legal.
 - If that check fails, compilation errors immediately -- the compiler does **not** backtrack to search later candidates in the deref/autoref list.
 
 ## 3. Disambiguating Function Call Syntax (Historically "UFCS")

@@ -17,12 +17,12 @@ QUIC connection.
 
 ## 2. Extended `CONNECT` Handshake & `SETTINGS` Negotiation (`C88`)
 
-| Element | RFC 8441 (HTTP/2) / RFC 9220 (HTTP/3) Rule | Failure / Fallback Behavior |
-| --- | --- | --- |
-| **`SETTINGS_ENABLE_CONNECT_PROTOCOL` (`0x08`)** | Server MUST advertise setting `0x08 = 1` before a client sends Extended `CONNECT` | Sending Extended `CONNECT` before receiving `0x08 = 1` is a **malformed request** (stream error) |
-| **Required Pseudo-Headers** | `:method = CONNECT`, `:protocol = websocket`, `:scheme`, `:path`, `:authority` | Unlike classic `CONNECT`, `:authority` does NOT open a raw TCP tunnel to that host; it names the target authority |
-| **WebSocket Headers** | `sec-websocket-version: 13`, optional `sec-websocket-protocol`, `sec-websocket-extensions`, `origin` | `Sec-WebSocket-Key`, `Sec-WebSocket-Accept`, `Upgrade`, and `Connection` headers are **omitted** |
-| **Success / Unsupported Response** | Server responds with `200 OK` (not `101 Switching Protocols`) to start framing WebSocket bytes inside stream `DATA` frames | If `:protocol` is unknown/unsupported despite `0x08 = 1`, server SHOULD respond `501 Not Implemented` |
+| Element                                         | RFC 8441 (HTTP/2) / RFC 9220 (HTTP/3) Rule                                                                                 | Failure / Fallback Behavior                                                                                       |
+| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| **`SETTINGS_ENABLE_CONNECT_PROTOCOL` (`0x08`)** | Server MUST advertise setting `0x08 = 1` before a client sends Extended `CONNECT`                                          | Sending Extended `CONNECT` before receiving `0x08 = 1` is a **malformed request** (stream error)                  |
+| **Required Pseudo-Headers**                     | `:method = CONNECT`, `:protocol = websocket`, `:scheme`, `:path`, `:authority`                                             | Unlike classic `CONNECT`, `:authority` does NOT open a raw TCP tunnel to that host; it names the target authority |
+| **WebSocket Headers**                           | `sec-websocket-version: 13`, optional `sec-websocket-protocol`, `sec-websocket-extensions`, `origin`                       | `Sec-WebSocket-Key`, `Sec-WebSocket-Accept`, `Upgrade`, and `Connection` headers are **omitted**                  |
+| **Success / Unsupported Response**              | Server responds with `200 OK` (not `101 Switching Protocols`) to start framing WebSocket bytes inside stream `DATA` frames | If `:protocol` is unknown/unsupported despite `0x08 = 1`, server SHOULD respond `501 Not Implemented`             |
 
 ## 3. HTTP/2 vs. HTTP/3 Transport Trade-Offs (`C89`)
 
@@ -36,7 +36,7 @@ QUIC connection.
   each WebSocket stream.
 - **Discovery Limitation**: Receiving `SETTINGS_ENABLE_CONNECT_PROTOCOL = 1`
   proves the server supports Extended `CONNECT` (which is also used by
-  `connect-udp` and `webtransport`), *not* necessarily `:protocol = websocket`.
+  `connect-udp` and `webtransport`), _not_ necessarily `:protocol = websocket`.
   Clients must handle `501` or `405` cleanly and fall back to HTTP/1.1
   `Upgrade: websocket` when needed.
 

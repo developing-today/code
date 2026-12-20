@@ -13,11 +13,11 @@ This supplement documents [ITU-T Recommendation X.690 (ISO/IEC 8825-1)](https://
 
 All three X.690 rules serialize ASN.1 values as nested **Tag-Length-Value (TLV)** octets, but differ in whether a logical value has a unique byte representation:
 
-| Rule Set | Length Encoding | Constructed Strings | Canonical / Unique Bytes | Primary Use |
-| --- | --- | --- | --- | --- |
-| **BER** | Short definite, long definite (not required to be minimal), or indefinite (`0x80` .. `0x00 0x00`) | Allowed (chunked) | No (many valid encodings per value) | Legacy protocols (LDAP, SNMP) |
-| **CER** | Indefinite length for constructed types; definite for primitive | Required for strings > 1000 octets | Yes (streaming-friendly) | Large streaming signed payloads |
-| **DER** | **Minimal definite length only** (indefinite length forbidden) | Forbidden for bit/octet/character strings (must be primitive) | Yes (unique byte string per value) | X.509 certificates, CRLs, OCSP, PKCS#7/CMS, ECDSA signatures |
+| Rule Set | Length Encoding                                                                                   | Constructed Strings                                           | Canonical / Unique Bytes            | Primary Use                                                  |
+| -------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- | ----------------------------------- | ------------------------------------------------------------ |
+| **BER**  | Short definite, long definite (not required to be minimal), or indefinite (`0x80` .. `0x00 0x00`) | Allowed (chunked)                                             | No (many valid encodings per value) | Legacy protocols (LDAP, SNMP)                                |
+| **CER**  | Indefinite length for constructed types; definite for primitive                                   | Required for strings > 1000 octets                            | Yes (streaming-friendly)            | Large streaming signed payloads                              |
+| **DER**  | **Minimal definite length only** (indefinite length forbidden)                                    | Forbidden for bit/octet/character strings (must be primitive) | Yes (unique byte string per value)  | X.509 certificates, CRLs, OCSP, PKCS#7/CMS, ECDSA signatures |
 
 ## 3. Core DER Canonicalization Rules (`C200`)
 

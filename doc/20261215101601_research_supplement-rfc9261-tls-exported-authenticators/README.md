@@ -6,12 +6,12 @@
 
 ## 1. Post-Handshake Identity Proofs Over Application-Layer Transports
 
-RFC 9261 defines **Exported Authenticators (EAs)**, a mechanism allowing either peer on an established TLS or DTLS connection to generate a structured, connection-bound proof of certificate possession *after* the initial handshake and transmit it at the application layer (for example, over HTTP/2 or HTTP/3 frames or secondary channels):
+RFC 9261 defines **Exported Authenticators (EAs)**, a mechanism allowing either peer on an established TLS or DTLS connection to generate a structured, connection-bound proof of certificate possession _after_ the initial handshake and transmit it at the application layer (for example, over HTTP/2 or HTTP/3 frames or secondary channels):
 
 - **Request / Response roles**:
   - **Clients** MUST NOT send an Exported Authenticator without a preceding **Authenticator Request** from the server.
   - **Servers** may generate an authenticator either in response to a client Authenticator Request or spontaneously (choosing their own `certificate_request_context`).
-- **Protocol prerequisites**: Works with **TLS 1.3 / DTLS 1.3** (RFC 8446) and **TLS 1.2 / DTLS 1.2** *only* when the **RFC 7627** extended session-hash extension was negotiated (to prevent key-synchronization attacks). Older TLS/DTLS 1.0 and 1.1 connections are excluded.
+- **Protocol prerequisites**: Works with **TLS 1.3 / DTLS 1.3** (RFC 8446) and **TLS 1.2 / DTLS 1.2** _only_ when the **RFC 7627** extended session-hash extension was negotiated (to prevent key-synchronization attacks). Older TLS/DTLS 1.0 and 1.1 connections are excluded.
 - **Handshake completion rule**: To prevent client/server disagreement on authentication state, servers MUST verify the client `Finished` message before generating or accepting an Exported Authenticator.
 
 ## 2. Wire Construction and Security Invariants

@@ -13,11 +13,11 @@ Historically in Kubernetes, setting `readOnly: true` on a container `volumeMount
 
 `volumeMounts[].recursiveReadOnly` accepts three values and is **only valid when `readOnly: true`** (if `readOnly: false`, `recursiveReadOnly` must be unspecified):
 
-| Mode | Behavior | `mountPropagation` Constraint |
-| --- | --- | --- |
-| `Disabled` (default) | Traditional non-recursive read-only mount (preserved for backward compatibility). | Any allowed mode |
-| `IfPossible` | Applies recursive read-only (`rro`) when supported by kernel + CRI + OCI runtime; falls back cleanly to non-recursive read-only if unsupported. | Must be `None` or unspecified |
-| `Enabled` | Strictly requires recursive read-only (`rro`); kubelet refuses/terminates the Pod with an error if the node runtime lacks support. | Must be `None` or unspecified |
+| Mode                 | Behavior                                                                                                                                        | `mountPropagation` Constraint |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- |
+| `Disabled` (default) | Traditional non-recursive read-only mount (preserved for backward compatibility).                                                               | Any allowed mode              |
+| `IfPossible`         | Applies recursive read-only (`rro`) when supported by kernel + CRI + OCI runtime; falls back cleanly to non-recursive read-only if unsupported. | Must be `None` or unspecified |
+| `Enabled`            | Strictly requires recursive read-only (`rro`); kubelet refuses/terminates the Pod with an error if the node runtime lacks support.              | Must be `None` or unspecified |
 
 - **Status Reporting**: When recognized by kubelet and kube-apiserver, `status.containerStatuses[].volumeMounts[].recursiveReadOnly` reports the effective resolved state (`Enabled` or `Disabled`).
 

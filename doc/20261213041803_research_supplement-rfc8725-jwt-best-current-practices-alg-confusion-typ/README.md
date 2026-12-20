@@ -12,6 +12,7 @@ This supplement synthesizes JWT cryptographic and validation hardening from [RFC
 ## 2. Primary Specification & Grounded Mechanics
 
 ### 2.1 Algorithm Verification & Strict Allowlists (Section 3.1)
+
 Because JWTs carry an attacker-controlled `alg` header parameter to enable cryptographic agility, verifiers must never let the token header choose verification behavior:
 
 - **Allowlists Over Blocklists**: Libraries **MUST** let callers configure an explicit allowlist of permitted algorithms and **MUST NOT** execute any algorithm outside that set. Blocklists fail against unexpected, newly deprecated, or misspelled values.
@@ -19,6 +20,7 @@ Because JWTs carry an attacker-controlled `alg` header parameter to enable crypt
 - **Key-Type Confusion (`RS256` -> `HS256`)**: Prevents attackers from taking an issuer's RSA public key and forging an `HS256` MAC token signed with the public key bytes as the HMAC key.
 
 ### 2.2 `alg: "none"`, Algorithm Hygiene & Nested JWTs (Sections 3.2-3.3)
+
 - **`alg: "none"`**: Libraries **SHOULD NOT** generate or accept unsecured JWTs (`"alg": "none"`) unless explicitly opted in by the caller (appropriate only when end-to-end transport integrity such as TLS already protects the token and signing is intentionally omitted).
 - **Algorithm Selection**:
   - Avoid RSA-PKCS1 v1.5 encryption (`RFC 8017` Section 7.2); prefer `RSAES-OAEP` (`RFC 8017` Section 7.1).
@@ -27,12 +29,12 @@ Because JWTs carry an attacker-controlled `alg` header parameter to enable crypt
 
 ## 3. Verification Guardrails
 
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Signature bypass via `"alg": "none"` | Verifier trusts header `alg` without allowlist | Reject `"alg": "none"` by default; require explicit caller algorithm allowlist |
-| Forged `HS256` tokens using issuer's RSA public key | Verifier passes public key bytes into HMAC when header says `HS256` | Bind every JWK / `kid` to a single algorithm and enforce key-type + `alg` match |
-| Private key recovery on ECDSA signing | Biased or repeated random `k` nonce during signing | Use RFC 6979 deterministic ECDSA (or EdDSA) for JWT issuance |
-| Partial validation of nested JWE/JWS tokens | Verifier decrypts outer JWE and skips inner JWS signature check | Enforce full validation of every cryptographic layer and explicit JWS vs JWE policy |
+| Hazard                                              | Root Cause                                                          | Guardrail                                                                           |
+| --------------------------------------------------- | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| Signature bypass via `"alg": "none"`                | Verifier trusts header `alg` without allowlist                      | Reject `"alg": "none"` by default; require explicit caller algorithm allowlist      |
+| Forged `HS256` tokens using issuer's RSA public key | Verifier passes public key bytes into HMAC when header says `HS256` | Bind every JWK / `kid` to a single algorithm and enforce key-type + `alg` match     |
+| Private key recovery on ECDSA signing               | Biased or repeated random `k` nonce during signing                  | Use RFC 6979 deterministic ECDSA (or EdDSA) for JWT issuance                        |
+| Partial validation of nested JWE/JWS tokens         | Verifier decrypts outer JWE and skips inner JWS signature check     | Enforce full validation of every cryptographic layer and explicit JWS vs JWE policy |
 
 ## 4. Verification Guidance (For Integrator / Landing Side)
 

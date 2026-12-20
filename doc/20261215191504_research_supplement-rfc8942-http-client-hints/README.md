@@ -4,7 +4,7 @@
 - **Track / Tasks**: Track E (`E289`, `E290`, `E291`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - IETF RFC 8942, *HTTP Client Hints*, Experimental, February 2021: https://www.rfc-editor.org/info/rfc8942/
+  - IETF RFC 8942, _HTTP Client Hints_, Experimental, February 2021: https://www.rfc-editor.org/info/rfc8942/
 
 ## 1. Opt-In Proactive Negotiation and `Accept-CH` Syntax (E289)
 
@@ -22,11 +22,11 @@ Servers wishing to receive Client Hints SHOULD emit `Accept-CH` as early as poss
 
 To limit passive fingerprinting and prevent cleartext leakage, RFC 8942 imposes strict transport and scope rules on persisted `Accept-CH` preferences:
 
-| Constraint | Requirement in RFC 8942 Section 3.1 |
-| :--- | :--- |
-| Secure transport | An `Accept-CH` opt-in MUST be ignored if delivered over non-secure transport (any scheme other than `https`). |
-| Origin binding | Persisted preferences are bound strictly to the exact origin (for example, `https://site.example`), lasting for the user-agent-defined session. |
-| Same-origin subresources | Applied to subsequent navigations and same-origin resource requests initiated by that origin (for example, `https://site.example/image.jpg`). |
+| Constraint                | Requirement in RFC 8942 Section 3.1                                                                                                                                                                                                                  |
+| :------------------------ | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Secure transport          | An `Accept-CH` opt-in MUST be ignored if delivered over non-secure transport (any scheme other than `https`).                                                                                                                                        |
+| Origin binding            | Persisted preferences are bound strictly to the exact origin (for example, `https://site.example`), lasting for the user-agent-defined session.                                                                                                      |
+| Same-origin subresources  | Applied to subsequent navigations and same-origin resource requests initiated by that origin (for example, `https://site.example/image.jpg`).                                                                                                        |
 | Subdomains & cross-origin | NOT automatically sent to sibling/subdomains (`https://foobar.site.example/`), cross-origin subresources (`https://thirdparty.example/resource.js`), or requests to `https://site.example` initiated from another origin (`https://other.example/`). |
 
 ## 3. Caching (`Vary`) and Privacy Considerations (E291)

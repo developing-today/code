@@ -2,7 +2,7 @@
 
 - **Story / Programme**: `developing-today/code#21513` (Refs `#18437`, `#20785`)
 - **Batch / Track**: `21513-b216` / Track H (`H283`-`H285`)
-- **Primary Reference**: PostgreSQL Documentation, *Appendix F.38: `pg_visibility` -- visibility map information and utilities* (`https://www.postgresql.org/docs/current/pgvisibility.html`).
+- **Primary Reference**: PostgreSQL Documentation, _Appendix F.38: `pg_visibility` -- visibility map information and utilities_ (`https://www.postgresql.org/docs/current/pgvisibility.html`).
 
 ## 1. Purpose and Cost Model
 

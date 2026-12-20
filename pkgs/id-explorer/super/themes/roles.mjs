@@ -54,20 +54,25 @@ export const ROLE_CAPABILITIES = Object.freeze({
   guest: caps([]),
 });
 
-const FORBIDDEN_IDS = new Set(["__proto__", "constructor", "prototype", "toString", "valueOf"]);
+const FORBIDDEN_IDS = new Set(["__proto__", "constructor", "prototype", "toString", "valueOf", "hasOwnProperty", "isPrototypeOf", "toLocaleString"]);
 const NPC_PREFIX_RE = /^(?:npc|bot)(?:$|[-_:\d])/i;
-const AI_PREFIX_RE = /^ai[-_:]/i;
+const AI_PREFIX_RE = /^ai(?:$|[-_:\d])/i;
+const SERVICE_PREFIX_RE = /^s-/i;
 const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\p{Bidi_Control}\p{Cs}\s]/u;
+
+export function isReservedServiceId(id) {
+  return typeof id === "string" && SERVICE_PREFIX_RE.test(id);
+}
 
 function isSafeUserId(id) {
   if (typeof id !== "string" || id.length === 0 || id.length > 96) return false;
-  if (FORBIDDEN_IDS.has(id)) return false;
+  if (FORBIDDEN_IDS.has(id) || isReservedServiceId(id)) return false;
   if (typeof id.isWellFormed === "function" && !id.isWellFormed()) return false;
   if (CONTROL_RE.test(id)) return false;
   return true;
 }
 
-function isNpcId(userId) {
+export function isNpcId(userId) {
   return typeof userId === "string" && (NPC_PREFIX_RE.test(userId) || AI_PREFIX_RE.test(userId));
 }
 
@@ -77,10 +82,10 @@ function isNpcKind(kind) {
   return normalized === "npc" || normalized === "bot" || normalized === "ai";
 }
 
-function isNpcTarget(userId, context) {
+export function isNpcTarget(userId, context) {
   if (context?.isNpc === true || context?.npc === true || isNpcKind(context?.kind)) return true;
   if (isNpcId(userId)) return true;
-  if (context && typeof context === "object" && (isNpcId(context.targetId) || isNpcId(context.userId))) return true;
+  if (context && typeof context === "object" && (isNpcId(context.targetId) || isNpcId(context.userId) || isNpcId(context.id) || isNpcId(context.actorId))) return true;
   return false;
 }
 
@@ -101,7 +106,10 @@ export function hasCapability(subjectOrRole, capability) {
       isNpcKind(subjectOrRole.kind) ||
       isNpcId(subjectOrRole.id) ||
       isNpcId(subjectOrRole.userId) ||
-      isNpcId(subjectOrRole.actorId)
+      isNpcId(subjectOrRole.actorId) ||
+      isReservedServiceId(subjectOrRole.id) ||
+      isReservedServiceId(subjectOrRole.userId) ||
+      isReservedServiceId(subjectOrRole.actorId)
     ) {
       return false;
     }

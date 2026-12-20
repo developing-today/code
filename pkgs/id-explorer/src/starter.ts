@@ -13,7 +13,21 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
     return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
   }
   const url = new URL(request.url);
+  if (["/favicon.ico", "/try/super/favicon.ico", "/try/player/favicon.ico"].includes(url.pathname)) {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        "cache-control": "public, max-age=86400",
+        "referrer-policy": "no-referrer",
+        "x-content-type-options": "nosniff",
+      },
+    });
+  }
 
+  if (url.pathname === "/try/super/index.html" || url.pathname === "/try/player/index.html") {
+    url.pathname = url.pathname.slice(0, -"index.html".length);
+    return Response.redirect(url, 308);
+  }
   if (
     [
       "/try",
@@ -60,6 +74,7 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
       "/try/pages/",
       "/try/community/",
       "/try/player/",
+      "/try/player/replays/",
       "/try/tables/",
       "/try/realms/",
     ].includes(url.pathname) ||
@@ -88,6 +103,7 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
       ...([
         "/try/super/",
         "/try/player/",
+        "/try/player/replays/",
         "/try/realms/",
         "/try/reach/",
         "/try/live/",
@@ -122,7 +138,6 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
     ].join("; "),
   );
   // Static host MIME tables differ on .mjs across releases.
-  if (result.ok && url.pathname === "/try/super/sw.js") headers.set("Content-Type", "text/javascript");
   if (result.ok && url.pathname.endsWith(".wasm")) headers.set("Content-Type", "application/wasm");
   if (result.ok && url.pathname.endsWith(".mjs")) headers.set("Content-Type", "text/javascript");
   const downloads: Record<string, string> = {

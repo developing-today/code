@@ -13,11 +13,11 @@ PebblesDB (Raju et al., SOSP 2017) introduces the **Fragmented Log-Structured Me
 
 ## 2. FLSM Architecture: Guards and Fragmented Levels
 
-| Design Element | Classic Leveled LSM | PebblesDB FLSM |
-| --- | --- | --- |
-| Level Key-Range Invariant | Strictly non-overlapping SSTables at L1..Lk | Overlapping SSTables permitted within each guard partition on non-bottom levels |
-| Key-Space Partitioning | Per-SSTable min/max bounds | **Guards**: probabilistically selected boundary keys (inspired by skip lists) partitioning each level into contiguous key ranges |
-| Compaction Behavior | Merge-rewrites overlapping SSTables in Li+1 on every level push | Splits incoming SSTables along guard boundaries of Li+1 and appends them without rewriting existing SSTables in Li+1; full merge-compaction is deferred until guard/level thresholds trigger |
+| Design Element            | Classic Leveled LSM                                             | PebblesDB FLSM                                                                                                                                                                               |
+| ------------------------- | --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Level Key-Range Invariant | Strictly non-overlapping SSTables at L1..Lk                     | Overlapping SSTables permitted within each guard partition on non-bottom levels                                                                                                              |
+| Key-Space Partitioning    | Per-SSTable min/max bounds                                      | **Guards**: probabilistically selected boundary keys (inspired by skip lists) partitioning each level into contiguous key ranges                                                             |
+| Compaction Behavior       | Merge-rewrites overlapping SSTables in Li+1 on every level push | Splits incoming SSTables along guard boundaries of Li+1 and appends them without rewriting existing SSTables in Li+1; full merge-compaction is deferred until guard/level thresholds trigger |
 
 ### Reported SOSP 2017 Gains
 

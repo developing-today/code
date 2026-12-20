@@ -5,11 +5,13 @@ import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
+import android.view.DisplayCutout;
 import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.view.WindowManager;
 import android.webkit.WebChromeClient;
 import android.webkit.WebView;
 import android.widget.Button;
@@ -22,11 +24,17 @@ import android.widget.Toast;
 
 /** Shared online and installed viewer controls. The page gets no native JS interface. */
 final class ViewerControls {
+    static final int DARK_SURFACE = 0xff101922;
+    private static final int LIGHT_BAR_CONTROLLER_MASK =
+            WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+
     private final Activity host;
     private final LinearLayout root, toolbar;
     private final SharedPreferences prefs;
     private final WebView web;
     private final int originalZoom;
+    private final int baseLeft, baseTop, baseRight, baseBottom;
     private boolean full;
     private int originalBehavior = -1, originalUi;
     private View custom;
@@ -38,7 +46,12 @@ final class ViewerControls {
         this.toolbar = toolbar;
         this.web = web;
         originalZoom = web.getSettings().getTextZoom();
+        baseLeft = root.getPaddingLeft();
+        baseTop = root.getPaddingTop();
+        baseRight = root.getPaddingRight();
+        baseBottom = root.getPaddingBottom();
         prefs = host.getSharedPreferences("viewer.v1", Activity.MODE_PRIVATE);
+        configureEdgeToEdge();
     }
 
     private static int dp(View view, int value) {
@@ -73,6 +86,132 @@ final class ViewerControls {
      * with no saved state the preference decides. Pure, so tests can pin it. */
     static boolean initialFull(Boolean saved, boolean startFull) {
         return saved != null ? saved : startFull;
+    }
+
+    /** Computes safe-area root padding from base padding and active insets.
+     * In fullscreen mode callers pass only IME insets so content stays edge-to-edge. */
+    static int[] safePadding(int left, int top, int right, int bottom,
+                             int insetLeft, int insetTop, int insetRight, int insetBottom,
+                             boolean full) {
+        if (full) {
+            return new int[]{left, top, right, bottom + Math.max(0, insetBottom)};
+        }
+        return new int[]{
+                left + Math.max(0, insetLeft),
+                top + Math.max(0, insetTop),
+                right + Math.max(0, insetRight),
+                bottom + Math.max(0, insetBottom)
+        };
+    }
+
+    @SuppressWarnings("deprecation")
+    private void configureEdgeToEdge() {
+        configureSystemBars();
+        root.setOnApplyWindowInsetsListener((view, windowInsets) -> {
+            int insetLeft = 0, insetTop = 0, insetRight = 0, insetBottom = 0;
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets active = windowInsets.getInsets(full
+                        ? WindowInsets.Type.ime()
+                        : WindowInsets.Type.systemBars()
+                                | WindowInsets.Type.displayCutout()
+                                | WindowInsets.Type.ime());
+                insetLeft = active.left;
+                insetTop = active.top;
+                insetRight = active.right;
+                insetBottom = active.bottom;
+            } else {
+                insetLeft = windowInsets.getSystemWindowInsetLeft();
+                insetTop = windowInsets.getSystemWindowInsetTop();
+                insetRight = windowInsets.getSystemWindowInsetRight();
+                insetBottom = windowInsets.getSystemWindowInsetBottom();
+                if (!full && Build.VERSION.SDK_INT >= 28) {
+                    DisplayCutout cutout = windowInsets.getDisplayCutout();
+                    if (cutout != null) {
+                        insetLeft = Math.max(insetLeft, cutout.getSafeInsetLeft());
+                        insetTop = Math.max(insetTop, cutout.getSafeInsetTop());
+                        insetRight = Math.max(insetRight, cutout.getSafeInsetRight());
+                        insetBottom = Math.max(insetBottom, cutout.getSafeInsetBottom());
+                    }
+                }
+            }
+            int[] padding = safePadding(baseLeft, baseTop, baseRight, baseBottom,
+                    insetLeft, insetTop, insetRight, insetBottom, full);
+            view.setPadding(padding[0], padding[1], padding[2], padding[3]);
+            return windowInsets;
+        });
+        root.requestApplyInsets();
+    }
+
+    @SuppressWarnings("deprecation")
+    private void configureSystemBars() {
+        Window window = host.getWindow();
+        if (window == null) return;
+        WindowManager.LayoutParams params = window.getAttributes();
+        if (params != null) {
+            if (Build.VERSION.SDK_INT >= 35) {
+                if (params.layoutInDisplayCutoutMode != WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS) {
+                    params.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+                    window.setAttributes(params);
+                }
+            } else if (Build.VERSION.SDK_INT >= 28) {
+                if (params.layoutInDisplayCutoutMode != WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES) {
+                    params.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                    window.setAttributes(params);
+                }
+            }
+        }
+        if (Build.VERSION.SDK_INT < 35) {
+            window.setStatusBarColor(DARK_SURFACE);
+            window.setNavigationBarColor(DARK_SURFACE);
+        }
+        if (Build.VERSION.SDK_INT >= 29) {
+            window.setNavigationBarContrastEnforced(false);
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController controller = window.getInsetsController();
+            if (controller != null) {
+                controller.setSystemBarsAppearance(0, LIGHT_BAR_CONTROLLER_MASK);
+            }
+        } else {
+            View decor = window.getDecorView();
+            int flags = decor.getSystemUiVisibility();
+            int cleared = flags & ~(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                    | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+            if (cleared != flags) decor.setSystemUiVisibility(cleared);
+        }
+    }
+
+    /** Registers a predictive-back callback on API 33+; returns an opaque token to unregister. */
+    static Object registerBackCallback(Activity host, Runnable action) {
+        if (Build.VERSION.SDK_INT >= 33) {
+            return BackCompat.register(host, action);
+        }
+        return null;
+    }
+
+    /** Unregisters a previously registered predictive-back callback on API 33+. */
+    static void unregisterBackCallback(Activity host, Object token) {
+        if (Build.VERSION.SDK_INT >= 33 && token != null) {
+            BackCompat.unregister(host, token);
+        }
+    }
+
+    private static final class BackCompat {
+        private BackCompat() {}
+
+        static Object register(Activity host, Runnable action) {
+            android.window.OnBackInvokedCallback callback = action::run;
+            host.getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
+            return callback;
+        }
+
+        static void unregister(Activity host, Object token) {
+            if (token instanceof android.window.OnBackInvokedCallback) {
+                host.getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(
+                        (android.window.OnBackInvokedCallback) token);
+            }
+        }
     }
 
     boolean isFull() { return full; }
@@ -132,7 +271,8 @@ final class ViewerControls {
         toolbar.setVisibility(enabled ? View.GONE : View.VISIBLE);
         root.setKeepScreenOn(full && prefs.getBoolean("keepAwake", false));
         if (root.isAttachedToWindow()) bars();
-        else root.post(() -> { if (full) bars(); });
+        else root.post(() -> { if (full == enabled) bars(); });
+        root.requestApplyInsets();
     }
 
     void resume() {

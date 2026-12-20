@@ -19,7 +19,7 @@ This supplement synthesizes [Count Connector (`countconnector`) - `opentelemetry
 
 ## 3. OTTL `conditions` Semantics (`G218`)
 
-- **Disjunctive (OR) matching**: Each custom metric accepts an optional `conditions` list of OTTL boolean expressions (for example, `spanevent.attributes["env"] == "prod"` or `spanevent.name == "prodevent"`). A telemetry record is counted if it matches *any* condition in the list (conditions are ORed together).
+- **Disjunctive (OR) matching**: Each custom metric accepts an optional `conditions` list of OTTL boolean expressions (for example, `spanevent.attributes["env"] == "prod"` or `spanevent.name == "prodevent"`). A telemetry record is counted if it matches _any_ condition in the list (conditions are ORed together).
 - **Scoped per data type**: Custom counters can be declared independently for `spans`, `spanevents`, `metrics`, `datapoints`, and `logs` within a single `count` connector instance.
 
 ## 4. Metric `attributes` & `default_value` Fallbacks (`G219`)

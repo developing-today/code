@@ -40,7 +40,11 @@ use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
-use crate::runs::{ConnectInfoPeer, RunManifest, RunsConfig, error_response, peer_allowed};
+use crate::remote_access::{RemoteDeny, RemoteScope};
+use crate::runs::{
+    ConnectInfoPeer, RunManifest, RunsConfig, error_response, error_response_with_code,
+    remote_deny_message, request_allowed,
+};
 
 /// Serve one asset: `GET /v1/apps/{app}/assets/{path}`.
 pub const ASSET_PATH: &str = "/v1/apps/{app}/assets/{*path}";
@@ -192,10 +196,11 @@ pub(crate) fn presentation_routes() -> Router<Arc<RunsConfig>> {
         .route(BUNDLE_HTML_PATH, get(bundle_html_handler))
 }
 
-fn refuse_non_local() -> Response {
-    error_response(
+fn refuse_non_local(deny: RemoteDeny) -> Response {
+    error_response_with_code(
         StatusCode::FORBIDDEN,
-        "app assets are served to loopback clients only (#10392 §4.7)",
+        deny.code(),
+        remote_deny_message(deny, "app assets"),
     )
 }
 
@@ -217,8 +222,8 @@ fn app_manifest<'a>(
     peer: Option<std::net::SocketAddr>,
     headers: &HeaderMap,
 ) -> Result<&'a RunManifest, Response> {
-    if !peer_allowed(peer, headers) {
-        return Err(refuse_non_local());
+    if let Err(deny) = request_allowed(config, peer, headers, RemoteScope::Runs) {
+        return Err(refuse_non_local(deny));
     }
     config
         .apps

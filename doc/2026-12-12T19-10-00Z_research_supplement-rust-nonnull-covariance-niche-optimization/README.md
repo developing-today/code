@@ -16,12 +16,12 @@ soundness obligations in unsafe code.
 
 ## 2. Layout, Niche Optimization & Variance (`D97`)
 
-| Property | `*mut T` | `NonNull<T>` |
-| --- | --- | --- |
-| **Null Allowed?** | Yes | **No** (constructing a null `NonNull<T>` via `new_unchecked` is immediate UB even if never dereferenced) |
-| **Option Size (`Option<P>`)** | `2 * size_of::<*mut T>()` (needs tag) | **`size_of::<*mut T>()`** (null bit pattern used as `None` niche; FFI ABI-compatible with `*mut T`) |
-| **Variance over `T`** | Invariant | **Covariant** (matches safe owning/shared containers like `Box<T>` and `Vec<T>`) |
-| **Dangling Allowed?** | Yes (if not dereferenced) | Yes (`NonNull::dangling()` creates a well-aligned, non-null dangling pointer for ZSTs or empty collections) |
+| Property                      | `*mut T`                              | `NonNull<T>`                                                                                                |
+| ----------------------------- | ------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| **Null Allowed?**             | Yes                                   | **No** (constructing a null `NonNull<T>` via `new_unchecked` is immediate UB even if never dereferenced)    |
+| **Option Size (`Option<P>`)** | `2 * size_of::<*mut T>()` (needs tag) | **`size_of::<*mut T>()`** (null bit pattern used as `None` niche; FFI ABI-compatible with `*mut T`)         |
+| **Variance over `T`**         | Invariant                             | **Covariant** (matches safe owning/shared containers like `Box<T>` and `Vec<T>`)                            |
+| **Dangling Allowed?**         | Yes (if not dereferenced)             | Yes (`NonNull::dangling()` creates a well-aligned, non-null dangling pointer for ZSTs or empty collections) |
 
 - **Restoring Invariance When Needed**: If a custom type stores `NonNull<T>`
   and exposes interior mutation of `T` through a shared reference (where
@@ -37,7 +37,7 @@ soundness obligations in unsafe code.
   calling `as_mut()`) is **undefined behavior** unless the target resides
   inside an `UnsafeCell<T>`.
 - **`as_ref()` / `as_mut()` Safety Preconditions**: Non-nullity alone does
-  *not* imply alignment, liveness, validity, or exclusive access. Calling
+  _not_ imply alignment, liveness, validity, or exclusive access. Calling
   `as_ref()` or `as_mut()` requires the same full safety proof as dereferencing
   a raw pointer (`*const T` / `*mut T`).
 

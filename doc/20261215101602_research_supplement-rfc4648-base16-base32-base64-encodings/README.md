@@ -8,13 +8,13 @@
 
 RFC 4648 (obsoleting RFC 3548) standardizes five binary-to-text encodings and documents historical interoperability discrepancies:
 
-| Encoding | Bits / Char | Quantum (Input -> Output) | Alphabet Highlights |
-| --- | --- | --- | --- |
-| `base64` | 6 | 3 octets (24 bits) -> 4 chars | `A-Z`, `a-z`, `0-9`, `+`, `/` (pad `=`) |
-| `base64url` | 6 | 3 octets (24 bits) -> 4 chars | Replaces `+`/`/` with `-`/`_` for URLs & filenames |
-| `base32` | 5 | 5 octets (40 bits) -> 8 chars | `A-Z`, `2-7` (case-insensitive; omits `0,1,8,9`) |
-| `base32hex` | 5 | 5 octets (40 bits) -> 8 chars | `0-9`, `A-V` (preserves lexicographical sort order) |
-| `base16` | 4 | 1 octet (8 bits) -> 2 chars | `0-9`, `A-F` (no padding needed) |
+| Encoding    | Bits / Char | Quantum (Input -> Output)     | Alphabet Highlights                                 |
+| ----------- | ----------- | ----------------------------- | --------------------------------------------------- |
+| `base64`    | 6           | 3 octets (24 bits) -> 4 chars | `A-Z`, `a-z`, `0-9`, `+`, `/` (pad `=`)             |
+| `base64url` | 6           | 3 octets (24 bits) -> 4 chars | Replaces `+`/`/` with `-`/`_` for URLs & filenames  |
+| `base32`    | 5           | 5 octets (40 bits) -> 8 chars | `A-Z`, `2-7` (case-insensitive; omits `0,1,8,9`)    |
+| `base32hex` | 5           | 5 octets (40 bits) -> 8 chars | `0-9`, `A-V` (preserves lexicographical sort order) |
+| `base16`    | 4           | 1 octet (8 bits) -> 2 chars   | `0-9`, `A-F` (no padding needed)                    |
 
 ## 2. Interoperability Rules and Canonical Decoding
 

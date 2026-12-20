@@ -45,16 +45,16 @@ processors:
 
 ## 4. Cloud and Platform Detector Specifics
 
-| Detector | Metadata Source / Mechanism | Notable Configuration Controls |
-| --- | --- | --- |
-| `env` | `OTEL_RESOURCE_ATTRIBUTES` environment variable | Key-value CSV parsing; ideal for static tags |
-| `system` | Local OS / host inspection (`host.name`, `os.type`, `host.arch`) | Per-attribute `enabled` toggles under `system.resource_attributes` |
-| `ec2` | AWS Instance Metadata Service (IMDS) | `max_attempts`, `max_backoff`, `tags` regex allowlist (`^tag1$`), `resource_attributes` toggles |
-| `ecs` | AWS ECS Task Metadata Endpoint (TMDE V3 and V4 only) | Populates ECS cluster, task ARN, container attributes |
-| `eks` | AWS EKS / IMDS or EKS Pod Identity (for EKS Auto Mode) | `eks.resource_attributes.k8s.cluster.name.enabled` (off by default); `node_from_env_var` (e.g., `K8S_NODE_NAME`) |
-| `azure` / `aks` | Azure IMDS | `aks.resource_attributes.k8s.cluster.name.enabled` (off by default) |
-| `lambda` | AWS Lambda runtime environment | Short `timeout` (e.g., `0.2s`); `faasMaxMemoryBytes` feature gate reports memory as integer bytes |
-| `openshift` | OpenShift API endpoint | `address`, `tls.insecure`, `tls.ca_file` (defaults to mounted serviceaccount CA) |
+| Detector        | Metadata Source / Mechanism                                      | Notable Configuration Controls                                                                                   |
+| --------------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `env`           | `OTEL_RESOURCE_ATTRIBUTES` environment variable                  | Key-value CSV parsing; ideal for static tags                                                                     |
+| `system`        | Local OS / host inspection (`host.name`, `os.type`, `host.arch`) | Per-attribute `enabled` toggles under `system.resource_attributes`                                               |
+| `ec2`           | AWS Instance Metadata Service (IMDS)                             | `max_attempts`, `max_backoff`, `tags` regex allowlist (`^tag1$`), `resource_attributes` toggles                  |
+| `ecs`           | AWS ECS Task Metadata Endpoint (TMDE V3 and V4 only)             | Populates ECS cluster, task ARN, container attributes                                                            |
+| `eks`           | AWS EKS / IMDS or EKS Pod Identity (for EKS Auto Mode)           | `eks.resource_attributes.k8s.cluster.name.enabled` (off by default); `node_from_env_var` (e.g., `K8S_NODE_NAME`) |
+| `azure` / `aks` | Azure IMDS                                                       | `aks.resource_attributes.k8s.cluster.name.enabled` (off by default)                                              |
+| `lambda`        | AWS Lambda runtime environment                                   | Short `timeout` (e.g., `0.2s`); `faasMaxMemoryBytes` feature gate reports memory as integer bytes                |
+| `openshift`     | OpenShift API endpoint                                           | `address`, `tls.insecure`, `tls.ca_file` (defaults to mounted serviceaccount CA)                                 |
 
 ## 5. Failure Modes and Pipeline Design Guidelines
 

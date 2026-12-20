@@ -19,15 +19,16 @@ HashiCorp Serf/Consul (`memberlist`) and Uber Ringpop.
 
 ## 2. Protocol Architecture & Lifeguard Hardening (`A82`)
 
-| Component | Protocol Mechanism | Scaling & Reliability Property |
-| --- | --- | --- |
-| **Randomized Direct Probing (`PING`/`ACK`)** | Each protocol period `T_p`, a node probes one randomly selected peer (round-robin over shuffled list) | $O(1)$ message rate per member regardless of cluster size `N` |
-| **Indirect Probing (`PING-REQ`)** | If direct `ACK` times out, the prober asks `k` random peers to probe the target on its behalf | Masks asymmetric or transient point-to-point network drops between two nodes |
-| **Suspicion Subprotocol** | Unresponsive nodes transition `Alive -> Suspect` before `Dead`; the suspected node can refute by gossiping an incremented incarnation number | Sharply reduces false-positive evictions from brief GC pauses or packet loss |
-| **Infection-Style Piggybacked Dissemination** | Membership updates (`Join`, `Alive`, `Suspect`, `Dead`) are piggybacked on `PING`/`PING-REQ`/`ACK` packets | Zero separate broadcast traffic; full cluster convergence in $O(\log N)$ periods |
-| **Lifeguard Extensions (HashiCorp, 2017)** | Adds Local Health Awareness (self-awareness of slow message processing), Buddy System (prioritized suspicion refutation), and adaptive suspicion timeouts | Prevents overloaded/CPU-starved probers from falsely declaring healthy peers dead |
+| Component                                     | Protocol Mechanism                                                                                                                                        | Scaling & Reliability Property                                                    |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| **Randomized Direct Probing (`PING`/`ACK`)**  | Each protocol period `T_p`, a node probes one randomly selected peer (round-robin over shuffled list)                                                     | $O(1)$ message rate per member regardless of cluster size `N`                     |
+| **Indirect Probing (`PING-REQ`)**             | If direct `ACK` times out, the prober asks `k` random peers to probe the target on its behalf                                                             | Masks asymmetric or transient point-to-point network drops between two nodes      |
+| **Suspicion Subprotocol**                     | Unresponsive nodes transition `Alive -> Suspect` before `Dead`; the suspected node can refute by gossiping an incremented incarnation number              | Sharply reduces false-positive evictions from brief GC pauses or packet loss      |
+| **Infection-Style Piggybacked Dissemination** | Membership updates (`Join`, `Alive`, `Suspect`, `Dead`) are piggybacked on `PING`/`PING-REQ`/`ACK` packets                                                | Zero separate broadcast traffic; full cluster convergence in $O(\log N)$ periods  |
+| **Lifeguard Extensions (HashiCorp, 2017)**    | Adds Local Health Awareness (self-awareness of slow message processing), Buddy System (prioritized suspicion refutation), and adaptive suspicion timeouts | Prevents overloaded/CPU-starved probers from falsely declaring healthy peers dead |
 
 Primary references:
+
 - Das, Gupta & Motivala (DSN 2002) -- SWIM: Scalable Weakly-consistent Infection-style Process Group Membership Protocol (Papers We Love archive): https://paperswelove.org/papers/swim-scalable-weakly-consistent-infection-style-pr-3d4b34e2/
 - Dadgar et al. (arXiv:1707.00788) -- Lifeguard: Local Health Awareness for More Accurate Failure Detection: https://arxiv.org/html/1707.00788v2
 

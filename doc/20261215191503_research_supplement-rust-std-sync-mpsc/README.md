@@ -11,11 +11,11 @@
 
 `std::sync::mpsc` provides multi-producer, single-consumer (MPSC) FIFO queue primitives across three core types: `Sender<T>`, `SyncSender<T>`, and `Receiver<T>`. Both sender types are `Clone` (multi-producer), whereas `Receiver<T>` can only be owned by a single thread at a time (single-consumer).
 
-| Constructor | Return Tuple | Buffering & Send Semantics |
-| :--- | :--- | :--- |
-| `channel::<T>()` | `(Sender<T>, Receiver<T>)` | Conceptually unbounded FIFO buffer; `Sender::send` is asynchronous and never blocks waiting for buffer capacity. |
+| Constructor                              | Return Tuple                   | Buffering & Send Semantics                                                                                                      |
+| :--------------------------------------- | :----------------------------- | :------------------------------------------------------------------------------------------------------------------------------ |
+| `channel::<T>()`                         | `(Sender<T>, Receiver<T>)`     | Conceptually unbounded FIFO buffer; `Sender::send` is asynchronous and never blocks waiting for buffer capacity.                |
 | `sync_channel::<T>(bound)` (`bound > 0`) | `(SyncSender<T>, Receiver<T>)` | Fixed-capacity pre-allocated FIFO buffer of size `bound`; `SyncSender::send` blocks once the buffer is full until a slot opens. |
-| `sync_channel::<T>(0)` | `(SyncSender<T>, Receiver<T>)` | **Rendezvous channel**: zero buffer capacity; each `send` blocks until the receiver atomically receives the handed-off message. |
+| `sync_channel::<T>(0)`                   | `(SyncSender<T>, Receiver<T>)` | **Rendezvous channel**: zero buffer capacity; each `send` blocks until the receiver atomically receives the handed-off message. |
 
 ## 2. Receive Modes, Non-Blocking Operations, and Iterators (D290)
 

@@ -15,13 +15,13 @@ Stabilized in **Rust 1.77.0** (RFC 3348, tracking issue `rust-lang/rust#105723`,
 
 ## 2. Lexical and Compile-Time Validation Rules
 
-| Property | Behavior |
-| --- | --- |
-| Trailing NUL terminator | Automatically appended by the compiler; never written manually. |
-| Interior NUL bytes | Compile-time error (`\0`, `\x00`, `\u{0}`, or literal NUL inside `c"..."`/`cr"..."` is rejected). |
-| Non-UTF-8 byte escapes | Hex byte escapes (`\x80` through `\xff`) are permitted in cooked `c"..."` literals, enabling arbitrary non-NUL byte sequences alongside Unicode text. |
-| Raw form (`cr"..."`) | Disables escape processing while still appending the trailing NUL and rejecting interior NUL bytes. |
-| Edition Gate | Requires Rust 2021+ because `c"..."` was reserved as a guarded prefix in Edition 2021; Edition 2015/2018 macro tokenization could treat `c` and `"..."` as separate tokens. |
+| Property                | Behavior                                                                                                                                                                    |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Trailing NUL terminator | Automatically appended by the compiler; never written manually.                                                                                                             |
+| Interior NUL bytes      | Compile-time error (`\0`, `\x00`, `\u{0}`, or literal NUL inside `c"..."`/`cr"..."` is rejected).                                                                           |
+| Non-UTF-8 byte escapes  | Hex byte escapes (`\x80` through `\xff`) are permitted in cooked `c"..."` literals, enabling arbitrary non-NUL byte sequences alongside Unicode text.                       |
+| Raw form (`cr"..."`)    | Disables escape processing while still appending the trailing NUL and rejecting interior NUL bytes.                                                                         |
+| Edition Gate            | Requires Rust 2021+ because `c"..."` was reserved as a guarded prefix in Edition 2021; Edition 2015/2018 macro tokenization could treat `c` and `"..."` as separate tokens. |
 
 ## 3. FFI Ergonomics and `c_char` Portability
 

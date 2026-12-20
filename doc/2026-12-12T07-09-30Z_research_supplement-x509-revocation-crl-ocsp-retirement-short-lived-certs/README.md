@@ -16,13 +16,14 @@ now fail renewal or handshake checks.
 
 ## 2. OCSP Retirement vs. CRLs & Short-Lived Certificates (`B67`)
 
-| Mechanism | Operational Model | Current Web PKI Direction |
-| --- | --- | --- |
-| **OCSP / OCSP Must-Staple** | Real-time responder lookup or server-stapled signed status | **Retired at Let's Encrypt (2025)**: OCSP Must-Staple rejected (May 7, 2025), OCSP URLs dropped from certificates, OCSP responders shut down (August 6, 2025) |
-| **CRLs (CRL Distribution Points)** | Periodic CA-published revocation lists aggregated by browsers/clients | Primary revocation publication channel for standard certificates; avoids per-visit privacy leakage to CA responders |
-| **Short-Lived Certificates (< 7 days, e.g. 6-day profile)** | Validity window short enough that expiry bounds exposure | Increasingly preferred for automated ACME workloads; eliminates revocation-check latency once root-program rules align |
+| Mechanism                                                   | Operational Model                                                     | Current Web PKI Direction                                                                                                                                     |
+| ----------------------------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **OCSP / OCSP Must-Staple**                                 | Real-time responder lookup or server-stapled signed status            | **Retired at Let's Encrypt (2025)**: OCSP Must-Staple rejected (May 7, 2025), OCSP URLs dropped from certificates, OCSP responders shut down (August 6, 2025) |
+| **CRLs (CRL Distribution Points)**                          | Periodic CA-published revocation lists aggregated by browsers/clients | Primary revocation publication channel for standard certificates; avoids per-visit privacy leakage to CA responders                                           |
+| **Short-Lived Certificates (< 7 days, e.g. 6-day profile)** | Validity window short enough that expiry bounds exposure              | Increasingly preferred for automated ACME workloads; eliminates revocation-check latency once root-program rules align                                        |
 
 Primary references:
+
 - Let's Encrypt -- Ending OCSP Support in 2025: https://letsencrypt.org/2024/12/05/ending-ocsp
 - Let's Encrypt Community -- Short-Lived Profile Revocation & Root Program Rules: https://community.letsencrypt.org/t/shortlived-profile-certificate-revocation/244178
 

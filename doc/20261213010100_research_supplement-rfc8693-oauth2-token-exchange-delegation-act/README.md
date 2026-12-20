@@ -17,12 +17,12 @@ either **impersonation** or **delegation**.
 
 ## 2. Core Request & Response Parameters (`E112`)
 
-| Parameter | Required | Semantics |
-| --- | --- | --- |
-| `subject_token` / `subject_token_type` | Required | Identity of the party on behalf of whom the request is made (e.g., end user) |
-| `actor_token` / `actor_token_type` | Optional (`actor_token_type` required iff `actor_token` is present) | Identity of the acting intermediary service |
-| `resource` / `audience` | Optional | Target service URI(s) or logical audience names to bind the newly issued token |
-| `scope` / `requested_token_type` | Optional | Narrowed permissions and requested token format URI; response returns `issued_token_type` |
+| Parameter                              | Required                                                            | Semantics                                                                                 |
+| -------------------------------------- | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `subject_token` / `subject_token_type` | Required                                                            | Identity of the party on behalf of whom the request is made (e.g., end user)              |
+| `actor_token` / `actor_token_type`     | Optional (`actor_token_type` required iff `actor_token` is present) | Identity of the acting intermediary service                                               |
+| `resource` / `audience`                | Optional                                                            | Target service URI(s) or logical audience names to bind the newly issued token            |
+| `scope` / `requested_token_type`       | Optional                                                            | Narrowed permissions and requested token format URI; response returns `issued_token_type` |
 
 - **Access Token vs JWT**: RFC 8693 explicitly emphasizes that an access token
   represents a delegated authorization decision, whereas JWT is merely a token

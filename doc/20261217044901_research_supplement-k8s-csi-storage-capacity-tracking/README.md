@@ -13,14 +13,15 @@ When a CSI driver opts into capacity-aware scheduling by setting `CSIDriver.spec
 
 ## 2. Core API Fields (`storage.k8s.io/v1`)
 
-| Field | Type | Semantics |
-| --- | --- | --- |
-| `storageClassName` | `string` (required) | Name of the `StorageClass` (non-empty DNS subdomain) to which the reported capacity applies. If that `StorageClass` no longer exists, the `CSIStorageCapacity` object is obsolete and should be removed by its creator. |
-| `nodeTopology` | `LabelSelector` (immutable) | Defines which nodes have access to the reported storage. If unset, the storage is not accessible from any node. If set to an empty selector (`{}`), the storage is accessible from all nodes. |
-| `capacity` | `Quantity` (optional) | Available storage capacity in bytes reported by the CSI driver's `GetCapacityResponse` (CSI spec 1.2) for the matching topology and `StorageClass` parameters. |
-| `maximumVolumeSize` | `Quantity` (optional) | Largest single volume size (CSI spec 1.4.0+) that may be requested in `CreateVolumeRequest.capacity_range.required_bytes` for the same topology and parameters. |
+| Field               | Type                        | Semantics                                                                                                                                                                                                               |
+| ------------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `storageClassName`  | `string` (required)         | Name of the `StorageClass` (non-empty DNS subdomain) to which the reported capacity applies. If that `StorageClass` no longer exists, the `CSIStorageCapacity` object is obsolete and should be removed by its creator. |
+| `nodeTopology`      | `LabelSelector` (immutable) | Defines which nodes have access to the reported storage. If unset, the storage is not accessible from any node. If set to an empty selector (`{}`), the storage is accessible from all nodes.                           |
+| `capacity`          | `Quantity` (optional)       | Available storage capacity in bytes reported by the CSI driver's `GetCapacityResponse` (CSI spec 1.2) for the matching topology and `StorageClass` parameters.                                                          |
+| `maximumVolumeSize` | `Quantity` (optional)       | Largest single volume size (CSI spec 1.4.0+) that may be requested in `CreateVolumeRequest.capacity_range.required_bytes` for the same topology and parameters.                                                         |
 
 Example topology-scoped capacity statements represented by `CSIStorageCapacity`:
+
 - `StorageClass "standard"` has `1234 GiB` available in `topology.kubernetes.io/zone=us-east1`.
 - `StorageClass "localssd"` has `10 GiB` available on `kubernetes.io/hostname=knode-abc123`.
 
@@ -33,6 +34,7 @@ During scheduling of Pods with unbound volumes whose `CSIDriver` enables `storag
 3. **Insufficient capacity default**: If both `maximumVolumeSize` and `capacity` are unset, the scheduler assumes capacity is insufficient and tries another node.
 
 Three distinct states all imply that **no capacity is available** for a given `(topology, storageClassName)` pair:
+
 - No `CSIStorageCapacity` object exists with a matching topology and `storageClassName`.
 - A matching object exists, but `capacity` (and `maximumVolumeSize`) is unset.
 - A matching object exists, but `capacity` is zero.

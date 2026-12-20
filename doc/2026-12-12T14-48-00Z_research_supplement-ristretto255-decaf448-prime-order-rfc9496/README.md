@@ -19,12 +19,13 @@ top of Curve25519 and edwards448.
 
 ## 2. Prime-Order Abstraction & Canonical Encodings (`B85`)
 
-| Group | Underlying Curve | Encoded Element / Scalar Size | Security Property |
-| --- | --- | --- | --- |
+| Group              | Underlying Curve        | Encoded Element / Scalar Size                                                            | Security Property                                                              |
+| ------------------ | ----------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
 | **`ristretto255`** | Curve25519 (cofactor 8) | 32-byte element encoding; 32-byte little-endian scalar (same scalar field as Curve25519) | Eliminates cofactor-8 torsion ambiguity via quotient-group equivalence classes |
-| **`decaf448`** | edwards448 (cofactor 4) | 56-byte element encoding; 56-byte little-endian scalar (same scalar field as edwards448) | Eliminates cofactor-4 torsion ambiguity with ~224-bit security margin |
+| **`decaf448`**     | edwards448 (cofactor 4) | 56-byte element encoding; 56-byte little-endian scalar (same scalar field as edwards448) | Eliminates cofactor-4 torsion ambiguity with ~224-bit security margin          |
 
 Core RFC 9496 guarantees:
+
 - **Unique Reversible Encoding**: Every abstract group element has a single
   canonical byte encoding. Decoding validates canonical form directly and
   rejects non-canonical or invalid encodings without requiring callers to

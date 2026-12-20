@@ -209,3 +209,36 @@ test("oracle: cap is cumulative, stream length must match and read errors never 
   assert.deepEqual(await exportAttachmentPage(source, plane, grant), absent);
   sql.close();
 });
+
+test("attachmentPage probes object-plane heads concurrently while preserving page order", async () => {
+  const { sources, sql } = fixture();
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const plane = {
+    partition,
+    head: async (contentId: string) => {
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      inFlight--;
+      if (contentId === ids[0]) return { contentId, size: 1, servedFromReplica: 0 };
+      if (contentId === ids[1]) return { contentId, size: 1, servedFromReplica: 1 };
+      if (contentId === ids[2]) return null;
+      throw new Error("transient outage");
+    },
+  };
+  const page = await attachmentPage(sources[0], plane, { limit: 4 });
+  assert.ok(page.ok);
+  assert.equal(maxInFlight, 4, "all page HEAD probes should run concurrently");
+  assert.deepEqual(
+    page.value.items,
+    [
+      { contentId: ids[0], state: "primary" },
+      { contentId: ids[1], state: "replica" },
+      { contentId: ids[2], state: "missing" },
+      { contentId: ids[3], state: "unknown" },
+    ],
+  );
+  assert.deepEqual(page.value.counts, { primary: 1, replica: 1, missing: 1, unknown: 1 });
+  sql.close();
+});

@@ -3,7 +3,7 @@
 - **Track / Cells**: Track A (`A409`, `A410`, `A411`)
 - **Batch**: `21513-b308`
 - **Issue Refs**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Paper**: Rebecca Taft et al. (Cockroach Labs), *CockroachDB: The Resilient Geo-Distributed SQL Database*, ACM SIGMOD 2020 (pp. 1493-1509)
+- **Paper**: Rebecca Taft et al. (Cockroach Labs), _CockroachDB: The Resilient Geo-Distributed SQL Database_, ACM SIGMOD 2020 (pp. 1493-1509)
 - **Reference Sources**:
   - https://www.researchgate.net/publication/341744190_CockroachDB_The_Resilient_Geo-Distributed_SQL_Database
   - http://muratbuffalo.blogspot.com/2022/03/cockroachdb-resilient-geo-distributed.html

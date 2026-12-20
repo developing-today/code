@@ -16,21 +16,23 @@ logout, account switch, or security incident recovery.
 
 ## 2. Directives, Quoted Syntax & Scope (`E79`)
 
-| Directive (Must Be Quoted) | Browser Action | Scope & Caveat |
-| --- | --- | --- |
-| **`"cache"`** | Removes locally cached HTTP responses for the response origin | Affects the browser's private HTTP cache only; does **not** purge shared/CDN caches |
-| **`"cookies"`** | Removes all cookies and HTTP auth credentials | Affects the **entire registrable domain**, including sibling subdomains (e.g., `app.example.com` clears `stage.example.com`) |
-| **`"storage"`** | Clears `localStorage`, `sessionStorage`, `IndexedDB`, FileSystem API data, and unregisters Service Workers for the origin | Origin-scoped; stops background Service Workers from serving stale cached views |
-| **`"executionContexts"`** | Reloads all open browsing contexts (tabs/iframes) for the origin | Prevents stale in-memory SPA state from persisting in background tabs after sign-out |
-| **`"prefetchCache"` / `"prerenderCache"`** | Clears Speculation Rules prefetches / prerenders scoped to the referrer origin | Must send both directives when clearing both prefetch and prerender speculations |
-| **`"*"`** | Clears all supported data types (including future additions) | Broadest wipe; includes `"cookies"` registrable-domain side effect |
+| Directive (Must Be Quoted)                 | Browser Action                                                                                                            | Scope & Caveat                                                                                                               |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| **`"cache"`**                              | Removes locally cached HTTP responses for the response origin                                                             | Affects the browser's private HTTP cache only; does **not** purge shared/CDN caches                                          |
+| **`"cookies"`**                            | Removes all cookies and HTTP auth credentials                                                                             | Affects the **entire registrable domain**, including sibling subdomains (e.g., `app.example.com` clears `stage.example.com`) |
+| **`"storage"`**                            | Clears `localStorage`, `sessionStorage`, `IndexedDB`, FileSystem API data, and unregisters Service Workers for the origin | Origin-scoped; stops background Service Workers from serving stale cached views                                              |
+| **`"executionContexts"`**                  | Reloads all open browsing contexts (tabs/iframes) for the origin                                                          | Prevents stale in-memory SPA state from persisting in background tabs after sign-out                                         |
+| **`"prefetchCache"` / `"prerenderCache"`** | Clears Speculation Rules prefetches / prerenders scoped to the referrer origin                                            | Must send both directives when clearing both prefetch and prerender speculations                                             |
+| **`"*"`**                                  | Clears all supported data types (including future additions)                                                              | Broadest wipe; includes `"cookies"` registrable-domain side effect                                                           |
 
 Syntax rule:
+
 - Every directive **must** conform to HTTP quoted-string syntax
   (`Clear-Site-Data: "cache", "cookies", "storage"`). Unquoted directives such
   as `Clear-Site-Data: cache` are invalid and ignored by browsers.
 
 Primary references:
+
 - MDN Web Docs -- `Clear-Site-Data` HTTP Header: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Clear-Site-Data
 - MDN Web Docs -- Using HTTP Cookies (`Clear-Site-Data: "cookies"` registrable-domain scope): https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Cookies
 - MDN Web Docs -- `Cache-Control` Header (note on `Clear-Site-Data` vs shared caches): https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cache-Control

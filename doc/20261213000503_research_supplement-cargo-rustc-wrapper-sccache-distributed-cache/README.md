@@ -29,11 +29,11 @@ backends -- provided teams respect Cargo's cacheability boundaries.
 
 ## 3. Non-Cacheable Crate Types & Incremental Compilation (`I110`)
 
-| Crate / Mode | `sccache` Behavior | Recommended Mitigation |
-| --- | --- | --- |
-| **`rlib` / `lib` crates** | Fully cached across builds | Put core application logic in a `lib` crate |
-| **Linker-invoking crates (`bin`, `dylib`, `cdylib`, `proc-macro`)** | **Cannot be cached** by `sccache` | Keep `bin` crates as thin wrappers around a cacheable `lib` crate |
-| **Incremental compilation (`CARGO_INCREMENTAL=1`)** | `sccache` exits with an error by default | Set `CARGO_INCREMENTAL=0` in CI; or use `SCCACHE_ALLOW_INCREMENTAL=1` (skip caching incremental crates) or `SCCACHE_ALLOW_INCREMENTAL=cache` (cache them for fresh checkouts) |
+| Crate / Mode                                                        | `sccache` Behavior                       | Recommended Mitigation                                                                                                                                                        |
+| ------------------------------------------------------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`rlib` / `lib` crates**                                           | Fully cached across builds               | Put core application logic in a `lib` crate                                                                                                                                   |
+| **Linker-invoking crates (`bin`, `dylib`, `cdylib`, `proc-macro`)** | **Cannot be cached** by `sccache`        | Keep `bin` crates as thin wrappers around a cacheable `lib` crate                                                                                                             |
+| **Incremental compilation (`CARGO_INCREMENTAL=1`)**                 | `sccache` exits with an error by default | Set `CARGO_INCREMENTAL=0` in CI; or use `SCCACHE_ALLOW_INCREMENTAL=1` (skip caching incremental crates) or `SCCACHE_ALLOW_INCREMENTAL=cache` (cache them for fresh checkouts) |
 
 - **Incremental Cache Trade-Off**: Using `SCCACHE_ALLOW_INCREMENTAL=cache` helps
   fresh CI checkouts or new git worktrees reuse warm builds, but a cache hit

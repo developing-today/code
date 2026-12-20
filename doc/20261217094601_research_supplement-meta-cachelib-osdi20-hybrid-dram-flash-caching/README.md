@@ -3,7 +3,7 @@
 - **Batch**: `21513-b293` (`Track A`, cells `A388`-`A390`)
 - **References**: `developing-today/code#21513`, `#18437`, `#20785`
 - **Primary Sources**:
-  - https://www.usenix.org/conference/osdi20/presentation/berg (Berg et al., *The CacheLib Caching Engine: Design and Experiences at Scale*, 14th USENIX OSDI '20, pp. 753-768)
+  - https://www.usenix.org/conference/osdi20/presentation/berg (Berg et al., _The CacheLib Caching Engine: Design and Experiences at Scale_, 14th USENIX OSDI '20, pp. 753-768)
   - https://files.usenix.org/s3fs-public/cdn/osdi20-berg.pdf
 
 ## 1. Motivation: General-Purpose Caching Library vs. Bespoke Caches

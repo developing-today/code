@@ -17,6 +17,7 @@ Delos separates consensus into two layers:
 2. **`Loglet`**: An independent consensus-backed log segment exposing the standard shared-log API plus a **`seal`** command. Individual Loglets can be dramatically simpler than monolithic consensus engines because they do not need to implement full membership reconfiguration or protocol migration -- they only need to support sealing and request a `reconfigExtend` on the `VirtualLog` when failures occur.
 
 ### Chain Reconfiguration & Sealing Protocol
+
 - **Stale-chain detection**: Every `Loglet` operation returns not only its tail position, but also a bit indicating whether the `Loglet` has been **sealed**.
 - **MetaStore refresh**: When a client encounters a sealed `Loglet`, it knows its cached chain is stale, fetches the updated chain mapping from a lightweight `MetaStore`, and retries against the newly appended `Loglet`.
 - **Contiguous vs. sparse positions**: Loglets that handle their own leader election may expose sparse address spaces, while simpler Loglets can omit leader election across slots and delegate failover to `VirtualLog` chain extension.
@@ -24,6 +25,7 @@ Delos separates consensus into two layers:
 ## 3. Production Upgrades & Performance Scaling
 
 By swapping Loglets behind the `VirtualLog` boundary, Delos dynamically changes its operational envelope at runtime:
+
 - **Zero-downtime protocol upgrade**: Production Delos deployments upgraded online to `NativeLoglet` with zero downtime, achieving a **10x latency improvement**.
 - **Disaggregated & striped Loglets**: Switching to a disaggregated Loglet scaled throughput by up to **10x**, while switching to a striped Loglet **doubled the failure threshold** of an instance without sacrificing throughput.
 

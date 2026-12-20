@@ -20,10 +20,10 @@ order** across leader failovers.
 Every proposal carries a globally unique 64-bit transaction identifier (`zxid`)
 split into two 32-bit fields: `(epoch, counter)`.
 
-| Property | Definition in ZAB | Mechanism |
-| --- | --- | --- |
-| **Reliable Delivery** | If a message `m` is delivered by one server, it is eventually delivered by all non-faulty servers | Quorum replication (`n/2 + 1`) + crash-recovery synchronization |
-| **Total Order** | If `a` is delivered before `b` by one server, every server delivers `a` before `b` | Strict monotonic `zxid` `(epoch, counter)` ordering |
+| Property                   | Definition in ZAB                                                                                                     | Mechanism                                                                       |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| **Reliable Delivery**      | If a message `m` is delivered by one server, it is eventually delivered by all non-faulty servers                     | Quorum replication (`n/2 + 1`) + crash-recovery synchronization                 |
+| **Total Order**            | If `a` is delivered before `b` by one server, every server delivers `a` before `b`                                    | Strict monotonic `zxid` `(epoch, counter)` ordering                             |
 | **Causal / Primary Order** | If `b` is proposed after `a` was delivered by the sender, or proposed after `a` by the same primary, `a` precedes `b` | FIFO TCP channels + single active primary per epoch + recovery prefix invariant |
 
 - **Epoch Bump on Failover**: Each new leader increments the upper 32-bit
@@ -69,7 +69,7 @@ per-slot consensus instances:
 
 ## 5. Primary References
 
-- Junqueira, F. P., Reed, B. C., & Serafini, M. (2011) -- *Zab: High-performance broadcast for primary-backup systems* (IEEE/IFIP DSN 2011):
+- Junqueira, F. P., Reed, B. C., & Serafini, M. (2011) -- _Zab: High-performance broadcast for primary-backup systems_ (IEEE/IFIP DSN 2011):
   https://www.semanticscholar.org/paper/Zab%3A-High-performance-broadcast-for-primary-backup-Junqueira-Reed/b02c6b00bd5dbdbd951fddb00b906c82fa80f0b3
 - Apache ZooKeeper Documentation -- ZooKeeper Internals (Atomic Broadcast):
   https://zookeeper.apache.org/doc/r3.4.13/zookeeperInternals.html

@@ -148,8 +148,8 @@ test('expiry oracle • exact read boundary and empty-hotel alarm delete after t
   await h.alarm()
   assert.equal(clock.alarm,due)
   h.restart()
-  const recipient=await h.join(bob,'B')
   clock.now=due-1
+  const recipient=await h.join(bob,'B')
   assert.equal((await mail(recipient,'list',{},0)).cards.length,1)
   assert.equal((await mail(recipient,'list',{},1)).cards.length,0)
   recipient.close()
@@ -254,4 +254,36 @@ test('contact capacity oracle • a full contact list cannot prevent blocking a 
   assert.equal(links.find(o=>o.peer===bob).blocked,1)
   assert.equal((await mail(a,'remove',{peer:bob})).links.length,63)
   assert.equal((await mail(a,'allow',{peer:eve})).links.length,64)
+})
+
+test('idempotency & pagination oracle (#27709) • clientNonce deduplicates dropped-ack retries and cursor paging covers full inbox without gaps',async t=>{
+  const h=await hotel(t)
+  if(!h)return
+  const {a,b,mail,sql,clock}=h
+  await h.consent()
+  const r1=await mail(a,'send',{peer:bob,body:'Once only',clientNonce:'nonce-0001'})
+  assert.ok(r1.receiptId)
+  const r2=await mail(a,'send',{peer:bob,body:'Once only',clientNonce:'nonce-0001'},100)
+  assert.equal(r2.duplicate,true)
+  assert.equal(r2.receiptId,r1.receiptId)
+  assert.equal(sql.exec('SELECT count(*) AS n FROM postcards')[0].n,1)
+  for(let i=2;i<=5;i++){
+    await mail(a,'send',{peer:bob,body:'Card '+i,clientNonce:'nonce-000'+i},10000)
+  }
+  const page1=await mail(b,'list',{cardLimit:2})
+  const page2=await mail(b,'list',{cardLimit:2,cardCursor:page1.nextCardCursor})
+  const page3=await mail(b,'list',{cardLimit:2,cardCursor:page2.nextCardCursor})
+  assert.equal(page1.cards.length,2)
+  assert.equal(page2.cards.length,2)
+  assert.equal(page3.cards.length,1)
+  assert.equal(page3.nextCardCursor,null)
+  const seen=new Set([...page1.cards,...page2.cards,...page3.cards].map(c=>c.id))
+  assert.equal(seen.size,5)
+  for(const bad of [':abc','1802592000000:'+page1.cards[0].id+':extra','notacursor','1802592000000:',12345,{}]){
+    assert.equal((await mail(b,'list',{cardCursor:bad,cardLimit:2})).error,'Invalid cursor.')
+  }
+  // Receipt expires cleanly on alarm
+  clock.now+=postcardLife+1000
+  await h.alarm()
+  assert.equal(sql.exec('SELECT count(*) AS n FROM postcard_receipts')[0].n,0)
 })

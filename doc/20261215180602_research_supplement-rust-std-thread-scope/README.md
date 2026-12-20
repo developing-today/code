@@ -7,7 +7,7 @@
   - Rust Standard Library, `std::thread::scope` (since 1.63.0): https://doc.rust-lang.org/std/thread/fn.scope.html
   - Rust Standard Library, `std::thread::Scope`: https://doc.rust-lang.org/std/thread/struct.Scope.html
   - Rust Standard Library, `std::thread::ScopedJoinHandle`: https://doc.rust-lang.org/beta/std/thread/struct.ScopedJoinHandle.html
-  - Rust RFC 3151, *Scoped Threads*: https://rust-lang.github.io/rfcs/3151-scoped-threads.html
+  - Rust RFC 3151, _Scoped Threads_: https://rust-lang.github.io/rfcs/3151-scoped-threads.html
 
 ## 1. Signature and Lifetime Model (D286)
 
@@ -30,11 +30,11 @@ Because `Scope::spawn` takes `&'scope self` and requires `F: FnOnce() -> T + Sen
 
 `Scope::spawn` returns a `ScopedJoinHandle<'scope, T>` (and `Builder::spawn_scoped` provides fallible spawning with custom thread names or stack sizes):
 
-| Operation | Behavior |
-| :--- | :--- |
-| Explicit `handle.join()` | Blocks until the thread finishes, synchronizing all operations in the spawned thread with the return of `join()` (happens-before). Returns `thread::Result<T>` (`Ok(value)` or `Err(panic_payload)`). |
-| `handle.is_finished()` | Non-blocking check indicating whether the thread's main function has finished; useful before calling `join()`. |
-| Dropping `ScopedJoinHandle` | Unlike `std::thread::JoinHandle` (which detaches on drop), dropping a `ScopedJoinHandle` does **not** detach the thread; the thread is automatically joined before `std::thread::scope` returns. |
+| Operation                   | Behavior                                                                                                                                                                                              |
+| :-------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Explicit `handle.join()`    | Blocks until the thread finishes, synchronizing all operations in the spawned thread with the return of `join()` (happens-before). Returns `thread::Result<T>` (`Ok(value)` or `Err(panic_payload)`). |
+| `handle.is_finished()`      | Non-blocking check indicating whether the thread's main function has finished; useful before calling `join()`.                                                                                        |
+| Dropping `ScopedJoinHandle` | Unlike `std::thread::JoinHandle` (which detaches on drop), dropping a `ScopedJoinHandle` does **not** detach the thread; the thread is automatically joined before `std::thread::scope` returns.      |
 
 ### Thread-Local Storage Caveat
 

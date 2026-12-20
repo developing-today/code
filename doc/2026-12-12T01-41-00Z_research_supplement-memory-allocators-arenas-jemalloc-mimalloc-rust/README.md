@@ -17,13 +17,14 @@ drop-in global allocators (`mimalloc`, `tikv-jemallocator`) and local bump arena
 
 ## 2. Global Allocators & Local Arenas (`D52`)
 
-| Strategy | Crate | Mechanism | Best Fit | Trade-offs |
-| --- | --- | --- | --- | --- |
-| **Bump Arena** | `bumpalo` | Monotonic pointer bump inside contiguous chunks; en-masse reset | Phase-scoped parsing, AST construction, Markdown rendering, request scratch | No individual free; `Drop` not run unless wrapped in `bumpalo::boxed::Box<T>` |
-| **`mimalloc`** | `mimalloc` | Thread-local sharded free lists; optional `secure` mode (~10% overhead) | Cross-platform CLI & server binaries (Linux/macOS/Windows/musl) | Slight binary size addition; C library build via `cc` |
-| **`jemalloc`** | `tikv-jemallocator` | Size-classed arenas, thread caches, rich heap profiling | Linux long-running daemons needing heap profiling and bounded fragmentation | Not supported on MSVC Windows; heavier build footprint than `mimalloc` |
+| Strategy       | Crate               | Mechanism                                                               | Best Fit                                                                    | Trade-offs                                                                    |
+| -------------- | ------------------- | ----------------------------------------------------------------------- | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| **Bump Arena** | `bumpalo`           | Monotonic pointer bump inside contiguous chunks; en-masse reset         | Phase-scoped parsing, AST construction, Markdown rendering, request scratch | No individual free; `Drop` not run unless wrapped in `bumpalo::boxed::Box<T>` |
+| **`mimalloc`** | `mimalloc`          | Thread-local sharded free lists; optional `secure` mode (~10% overhead) | Cross-platform CLI & server binaries (Linux/macOS/Windows/musl)             | Slight binary size addition; C library build via `cc`                         |
+| **`jemalloc`** | `tikv-jemallocator` | Size-classed arenas, thread caches, rich heap profiling                 | Linux long-running daemons needing heap profiling and bounded fragmentation | Not supported on MSVC Windows; heavier build footprint than `mimalloc`        |
 
 Primary references:
+
 - `bumpalo` crate documentation: https://docs.rs/bumpalo
 - `mimalloc` Rust crate documentation: https://docs.rs/mimalloc
 - `tikv-jemallocator` crate documentation: https://docs.rs/tikv-jemallocator/

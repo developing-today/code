@@ -13,11 +13,11 @@ By default, a newly provisioned `PersistentVolumeClaim` (PVC) starts empty unles
 
 ## 2. `dataSource` vs. `dataSourceRef` Semantics
 
-| Field Aspect | `spec.dataSource` (Legacy) | `spec.dataSourceRef` (Populator-Aware) |
-| :--- | :--- | :--- |
-| Permitted object kinds | Only `PersistentVolumeClaim` (core) and `VolumeSnapshot`. | Any non-core CRD object (non-empty `apiGroup`) plus `PersistentVolumeClaim`; core objects other than PVCs are invalid. |
-| Cross-namespace references | Restricted strictly to local (same-namespace) objects. | Supports `namespace` field when `CrossNamespaceVolumeDataSource` is enabled. |
-| Backward-compatibility sync | Synced with `dataSourceRef` only for same-namespace compatible objects. | Not synced back to `dataSource` when `namespace` is specified or when referencing custom non-legacy kinds. |
+| Field Aspect                | `spec.dataSource` (Legacy)                                              | `spec.dataSourceRef` (Populator-Aware)                                                                                 |
+| :-------------------------- | :---------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------- |
+| Permitted object kinds      | Only `PersistentVolumeClaim` (core) and `VolumeSnapshot`.               | Any non-core CRD object (non-empty `apiGroup`) plus `PersistentVolumeClaim`; core objects other than PVCs are invalid. |
+| Cross-namespace references  | Restricted strictly to local (same-namespace) objects.                  | Supports `namespace` field when `CrossNamespaceVolumeDataSource` is enabled.                                           |
+| Backward-compatibility sync | Synced with `dataSourceRef` only for same-namespace compatible objects. | Not synced back to `dataSource` when `namespace` is specified or when referencing custom non-legacy kinds.             |
 
 Controllers do not need to inspect both fields; `dataSourceRef` is the authoritative field for populator-aware provisioning while the mirroring exists solely for backward compatibility with older controllers.
 

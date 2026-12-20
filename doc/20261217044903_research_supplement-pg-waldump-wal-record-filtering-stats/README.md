@@ -18,18 +18,18 @@
 
 ## 3. Record Filtering & Inspection Flags
 
-| Option | Behavior |
-| --- | --- |
-| `-r rmgr` / `--rmgr=rmgr` | Restricts output to one or more resource managers (repeatable). Passing `list` prints all valid resource manager names and exits. |
-| `-R tblspc/db/rel` / `--relation=...` | Filters to records modifying blocks in a specific relation identified by `tablespace_oid/database_oid/relfilenode` (e.g., `1234/12345/12345`). |
-| `-B block` / `--block=block` | Filters to records modifying a specific block number; **requires** `-R` / `--relation`. |
-| `-F fork` / `--fork=fork` | Filters to a specific relation fork: `main`, `fsm` (free space map), `vm` (visibility map), or `init`. |
-| `-x xid` / `--xid=xid` | Filters to records marked with the given transaction ID. |
-| `-b` / `--bkp-details` | Outputs detailed information about backup blocks (full-page images). |
-| `-w` / `--fullpage` | Displays only records that include full-page images (FPIs). |
-| `--save-fullpage=save_path` | Extracts full-page images encountered in WAL records into `save_path`, naming files using timeline (`%08X`) and LSN (`%08X-%08X`) components. |
-| `-q` / `--quiet` | Suppresses normal output except errors; useful for validating that a WAL range parses cleanly without printing every record. |
-| `-z` / `--stats[=record]` | Aggregates WAL volume statistics per resource manager (default) or per record type (`=record`). On non-Windows platforms, sending `SIGINT` (`Ctrl+C`) prints partial statistics computed up to interruption. |
+| Option                                | Behavior                                                                                                                                                                                                     |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `-r rmgr` / `--rmgr=rmgr`             | Restricts output to one or more resource managers (repeatable). Passing `list` prints all valid resource manager names and exits.                                                                            |
+| `-R tblspc/db/rel` / `--relation=...` | Filters to records modifying blocks in a specific relation identified by `tablespace_oid/database_oid/relfilenode` (e.g., `1234/12345/12345`).                                                               |
+| `-B block` / `--block=block`          | Filters to records modifying a specific block number; **requires** `-R` / `--relation`.                                                                                                                      |
+| `-F fork` / `--fork=fork`             | Filters to a specific relation fork: `main`, `fsm` (free space map), `vm` (visibility map), or `init`.                                                                                                       |
+| `-x xid` / `--xid=xid`                | Filters to records marked with the given transaction ID.                                                                                                                                                     |
+| `-b` / `--bkp-details`                | Outputs detailed information about backup blocks (full-page images).                                                                                                                                         |
+| `-w` / `--fullpage`                   | Displays only records that include full-page images (FPIs).                                                                                                                                                  |
+| `--save-fullpage=save_path`           | Extracts full-page images encountered in WAL records into `save_path`, naming files using timeline (`%08X`) and LSN (`%08X-%08X`) components.                                                                |
+| `-q` / `--quiet`                      | Suppresses normal output except errors; useful for validating that a WAL range parses cleanly without printing every record.                                                                                 |
+| `-z` / `--stats[=record]`             | Aggregates WAL volume statistics per resource manager (default) or per record type (`=record`). On non-Windows platforms, sending `SIGINT` (`Ctrl+C`) prints partial statistics computed up to interruption. |
 
 ## 4. Operational & Spec-Gen Takeaways
 

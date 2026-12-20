@@ -11,15 +11,15 @@
 
 Windows Azure Storage (WAS; Calder et al., SOSP '11) provides a single global partitioned namespace (routed via DNS) serving Blobs (files), Tables (structured entities), Queues (messages), and Drives with strong consistency and high availability. Each storage stamp is decomposed into three cleanly separated layers running on top of the Windows Azure Fabric Controller:
 
-| Layer | Responsibility | Key Invariant |
-| --- | --- | --- |
-| **Front-End (FE)** | Stateless request authentication, authorization, and routing | Caches the `PartitionMap` to forward client operations directly to the owning Partition Server. |
+| Layer               | Responsibility                                                                     | Key Invariant                                                                                                                                                                             |
+| ------------------- | ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Front-End (FE)**  | Stateless request authentication, authorization, and routing                       | Caches the `PartitionMap` to forward client operations directly to the owning Partition Server.                                                                                           |
 | **Partition Layer** | Strong consistency, transactions, object indexing, and inter-stamp geo-replication | Splits each object index (Blob, Table, Queue) into dynamic `RangePartitions` at `PartitionKey` boundaries; each `RangePartition` is served by **exactly one** Partition Server at a time. |
-| **Stream Layer** | Append-only distributed file system storing immutable/appendable **extents** | Replicates every extent 3x across fault and upgrade domains; checksums all stored data and re-replicates on disk/node/rack failure or checksum mismatch. |
+| **Stream Layer**    | Append-only distributed file system storing immutable/appendable **extents**       | Replicates every extent 3x across fault and upgrade domains; checksums all stored data and re-replicates on disk/node/rack failure or checksum mismatch.                                  |
 
 ## 2. Bit-Wise Identical Extent Replication (Stream Layer)
 
-A defining design decision of WAS is enforcing **bit-wise identical replicas** up to an extent's committed length so the Partition Layer can store direct `(extent, offset)` pointers and read safely from *any* replica:
+A defining design decision of WAS is enforcing **bit-wise identical replicas** up to an extent's committed length so the Partition Layer can store direct `(extent, offset)` pointers and read safely from _any_ replica:
 
 1. **Primary-Ordered Appends**: All appends to an open extent go to its designated Primary Extent Node (EN), which assigns the exact byte offset and forwards `(offset, data)` to the secondary ENs.
 2. **In-Order Commit Acknowledgment**: The Primary acknowledges an append back to the client only once all replicas have durably written that offset **and** every preceding offset in the extent, advancing the extent's committed length monotonically.

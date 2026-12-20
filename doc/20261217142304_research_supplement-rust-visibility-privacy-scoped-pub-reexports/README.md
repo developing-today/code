@@ -3,7 +3,7 @@
 - **Story / Refs**: `developing-today/code#21513`, `Refs #18437`, `Refs #20785`
 - **Track / Cells**: Track D (`D400`-`D402`)
 - **Primary Source**:
-  - The Rust Reference, *Visibility and privacy*: https://doc.rust-lang.org/reference/visibility-and-privacy.html
+  - The Rust Reference, _Visibility and privacy_: https://doc.rust-lang.org/reference/visibility-and-privacy.html
 
 ## 1. Default Privacy & Exceptions
 

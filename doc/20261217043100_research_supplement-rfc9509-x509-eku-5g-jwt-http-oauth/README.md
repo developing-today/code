@@ -1,18 +1,18 @@
 # Research Supplement: RFC 9509 -- X.509 Extended Key Usage (EKU) for 5G Network Functions
 
 - **Batch**: `21513-b282` (`Track B`, cells `B373`-`B375`)
-- **Primary Source**: IETF RFC 9509, *X.509 Certificate Extended Key Usage (EKU) for 5G Network Functions*, March 2024 (`https://www.rfc-editor.org/info/rfc9509/`)
+- **Primary Source**: IETF RFC 9509, _X.509 Certificate Extended Key Usage (EKU) for 5G Network Functions_, March 2024 (`https://www.rfc-editor.org/info/rfc9509/`)
 - **Scope**: Additive, docs-only PKI reference covering the three `KeyPurposeId` OIDs defined by RFC 9509, their required X.509 `keyUsage` (KU) pairings, EKU policy exclusions, and privacy/Certificate Transparency considerations.
 
 ## 1. Defined `KeyPurposeId` Object Identifiers
 
 RFC 9509 defines three interoperable `KeyPurposeId` values for inclusion in the X.509 v3 Extended Key Usage (EKU) extension (`RFC 5280`). Although motivated by 3GPP 5G internal PKI for Network Functions (NFs) and Security Edge Protection Proxies (SEPPs), the OIDs may be used in general deployments as well:
 
-| `KeyPurposeId` Name | OID Arc | Cryptographic Purpose | Required `keyUsage` (KU) |
-| :--- | :--- | :--- | :--- |
-| `id-kp-jwt` | `{ id-kp 37 }` | Using JSON Web Tokens (JWTs) -- JWS signature validation or JWE encryption | `digitalSignature` or `nonRepudiation` (JWS); `keyEncipherment` (JWE) |
-| `id-kp-httpContentEncrypt` | `{ id-kp 38 }` | Encrypting JSON objects in HTTP messages (e.g., RSAES-OAEP CEK wrapping for JWE between SEPPs) | `keyEncipherment` |
-| `id-kp-oauthAccessTokenSigning` | `{ id-kp 39 }` | Signing OAuth 2.0 access tokens | `digitalSignature` or `nonRepudiation` |
+| `KeyPurposeId` Name             | OID Arc        | Cryptographic Purpose                                                                          | Required `keyUsage` (KU)                                              |
+| :------------------------------ | :------------- | :--------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------- |
+| `id-kp-jwt`                     | `{ id-kp 37 }` | Using JSON Web Tokens (JWTs) -- JWS signature validation or JWE encryption                     | `digitalSignature` or `nonRepudiation` (JWS); `keyEncipherment` (JWE) |
+| `id-kp-httpContentEncrypt`      | `{ id-kp 38 }` | Encrypting JSON objects in HTTP messages (e.g., RSAES-OAEP CEK wrapping for JWE between SEPPs) | `keyEncipherment`                                                     |
+| `id-kp-oauthAccessTokenSigning` | `{ id-kp 39 }` | Signing OAuth 2.0 access tokens                                                                | `digitalSignature` or `nonRepudiation`                                |
 
 ## 2. EKU Policy Rules and CA Implications
 

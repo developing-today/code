@@ -17,11 +17,11 @@ validation failures, oversized-batch rejections, and transient throttling.
 
 OTLP separates delivery outcomes into three distinct classes:
 
-| Outcome | Wire Signal | Client Action |
-| --- | --- | --- |
-| **Full Success** | OTLP/gRPC `OK` (`0`) or OTLP/HTTP `200 OK` with empty `partial_success` | Mark batch acknowledged; note this confirms hop acceptance, not durable downstream storage |
+| Outcome             | Wire Signal                                                                                      | Client Action                                                                                                                               |
+| ------------------- | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Full Success**    | OTLP/gRPC `OK` (`0`) or OTLP/HTTP `200 OK` with empty `partial_success`                          | Mark batch acknowledged; note this confirms hop acceptance, not durable downstream storage                                                  |
 | **Partial Success** | `OK` / `200 OK` with populated `partial_success` (`rejected_*` count > 0 and/or `error_message`) | **MUST NOT retry the request** (retrying duplicates accepted records); log/surface the rejection count and message for operator remediation |
-| **Failure** | Non-`OK` gRPC status or non-`2xx` HTTP status | Consult transport-specific retryable status table below |
+| **Failure**         | Non-`OK` gRPC status or non-`2xx` HTTP status                                                    | Consult transport-specific retryable status table below                                                                                     |
 
 ## 3. Retryable Statuses & `RESOURCE_EXHAUSTED` Disambiguation (`G107`)
 

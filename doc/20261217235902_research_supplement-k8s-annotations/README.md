@@ -30,10 +30,10 @@ Clients, controllers, libraries, and ecosystem tools read annotations for auxili
 
 Valid annotation keys follow `<prefix>/<name>` where the prefix is optional and the name is required:
 
-| Segment | Requirement | Max Length | Character Rules |
-| --- | --- | --- | --- |
-| `prefix` | Optional (followed by `/`) | 253 chars | Valid DNS subdomain (dot-separated DNS labels) |
-| `name` | Required | 63 chars | Must start and end with alphanumeric `[a-z0-9A-Z]`; internal `-`, `_`, `.` allowed |
+| Segment  | Requirement                | Max Length | Character Rules                                                                    |
+| -------- | -------------------------- | ---------- | ---------------------------------------------------------------------------------- |
+| `prefix` | Optional (followed by `/`) | 253 chars  | Valid DNS subdomain (dot-separated DNS labels)                                     |
+| `name`   | Required                   | 63 chars   | Must start and end with alphanumeric `[a-z0-9A-Z]`; internal `-`, `_`, `.` allowed |
 
 - **Unprefixed keys**: Presumed private to the user.
 - **Automated components**: Automated system components (`kubectl`, `kube-scheduler`, `kube-apiserver`, `kube-controller-manager`, and third-party controllers) adding annotations to end-user objects MUST specify a prefix to prevent collisions.

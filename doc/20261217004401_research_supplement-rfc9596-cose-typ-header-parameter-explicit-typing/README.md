@@ -13,14 +13,14 @@ While COSE already defined `content type` (header label `3`) to describe the inn
 
 ## 2. IANA Registration and Wire Encoding
 
-| Registry Field | Registered Value |
-| --- | --- |
-| Registry | IANA `COSE Header Parameters` |
-| Name | `typ` (type) |
-| Label | `16` |
-| Value Type | `uint` / `tstr` |
+| Registry Field | Registered Value                                          |
+| -------------- | --------------------------------------------------------- |
+| Registry       | IANA `COSE Header Parameters`                             |
+| Name           | `typ` (type)                                              |
+| Label          | `16`                                                      |
+| Value Type     | `uint` / `tstr`                                           |
 | Value Registry | `CoAP Content-Formats` (`uint`) or `Media Types` (`tstr`) |
-| Meaning | Content type of the complete COSE object |
+| Meaning        | Content type of the complete COSE object                  |
 
 ### Syntax Parity with `content type`
 

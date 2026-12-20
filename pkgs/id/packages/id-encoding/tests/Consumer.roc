@@ -10,6 +10,8 @@ bytes : List(U8)
 bytes = [0, 0, 255, 16, 128]
 
 expect Base16.encode(bytes) == "0000ff1080"
+expect Base16.encode_upper(bytes) == "0000FF1080"
+expect Base16.decode(Base16.encode_upper(bytes)) == Ok(bytes)
 expect Base16.decode("0000FF1080") == Ok(bytes)
 expect Base32.encode(bytes) == "AAAP6EEA"
 expect Base32.decode("aaap6eea") == Ok(bytes)
@@ -34,3 +36,13 @@ expect Base32.decode("MZ======") == Err(TrailingBits)
 expect Base58.decode("11O") == Err(InvalidChar(2))
 expect Base64.decode("+/9=") == Err(TrailingBits)
 expect Base64.decode("+/8==") == Err(BadPadding)
+
+# Unpadded Base32 and RFC 4648 section 7 Base32hex remain distinct from standard Base32.
+expect Base32.encode_unpadded(Str.to_utf8("foo")) == "MZXW6"
+expect Base32.encode_hex(bytes) == "000FU440"
+expect Base32.encode_hex_unpadded(Str.to_utf8("foo")) == "CPNMU"
+expect Base32.decode_hex("000fu440") == Ok(bytes)
+expect Base32.decode_hex("CPNMU") == Ok(Str.to_utf8("foo"))
+expect Base32.decode_hex("MZXW6===") == Err(InvalidChar(1))
+expect Base32.decode("000FU440") == Err(InvalidChar(0))
+expect Base32.decode_hex("CP======") == Err(TrailingBits)

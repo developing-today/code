@@ -18,10 +18,10 @@ In multi-tenant clusters sharing NFS or `hostPath` volumes whose directory permi
 
 Introduced as Alpha in Kubernetes v1.31 and graduated to **General Availability (GA) in v1.35**, `.spec.securityContext.supplementalGroupsPolicy` explicitly controls how supplementary GIDs are attached to the first container process:
 
-| Policy Value | Behavior | Backward Compatibility |
-| --- | --- | --- |
-| `Merge` (default) | Merges group memberships defined in `/etc/group` for the container's primary user with `fsGroup`, `supplementalGroups`, and `runAsGroup`. | Fully backward compatible with older CRI runtimes and legacy images relying on `/etc/group`. |
-| `Strict` | Attaches **only** the explicit GIDs declared in `fsGroup`, `supplementalGroups`, and `runAsGroup`. Group memberships in the container image's `/etc/group` are completely ignored. | Requires CRI runtime support and may break images that rely on implicit `/etc/group` entries (such as `wheel`, `audio`, or custom app groups). |
+| Policy Value      | Behavior                                                                                                                                                                           | Backward Compatibility                                                                                                                         |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Merge` (default) | Merges group memberships defined in `/etc/group` for the container's primary user with `fsGroup`, `supplementalGroups`, and `runAsGroup`.                                          | Fully backward compatible with older CRI runtimes and legacy images relying on `/etc/group`.                                                   |
+| `Strict`          | Attaches **only** the explicit GIDs declared in `fsGroup`, `supplementalGroups`, and `runAsGroup`. Group memberships in the container image's `/etc/group` are completely ignored. | Requires CRI runtime support and may break images that rely on implicit `/etc/group` entries (such as `wheel`, `audio`, or custom app groups). |
 
 ```yaml
 apiVersion: v1

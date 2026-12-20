@@ -18,14 +18,15 @@ costs.
 
 ## 2. Partial vs. Expression Index Mechanics (`H67`)
 
-| Index Type | DDL Pattern | Core Capabilities & Rules |
-| --- | --- | --- |
-| **Partial Index** | `CREATE INDEX idx ON jobs (created_at) WHERE status = 'pending';` | Stores entries only for rows matching `WHERE`; skips index updates for non-matching rows; enables HOT updates when predicate/indexed columns stay unchanged |
-| **Unique Partial Index** | `CREATE UNIQUE INDEX idx ON users (email) WHERE deleted_at IS NULL;` | Enforces uniqueness only among active rows while allowing multiple soft-deleted historical rows with the same key |
-| **Expression Index** | `CREATE INDEX idx ON users (lower(email));` | Stores precomputed scalar expression values; avoids recomputation during index scans; supports `UNIQUE` for case-insensitive or canonicalized invariants |
-| **Combined Partial + Expression** | `CREATE UNIQUE INDEX idx ON users (lower(email)) WHERE deleted_at IS NULL;` | Combines canonical uniqueness with soft-delete scoping in a single compact B-tree |
+| Index Type                        | DDL Pattern                                                                 | Core Capabilities & Rules                                                                                                                                   |
+| --------------------------------- | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Partial Index**                 | `CREATE INDEX idx ON jobs (created_at) WHERE status = 'pending';`           | Stores entries only for rows matching `WHERE`; skips index updates for non-matching rows; enables HOT updates when predicate/indexed columns stay unchanged |
+| **Unique Partial Index**          | `CREATE UNIQUE INDEX idx ON users (email) WHERE deleted_at IS NULL;`        | Enforces uniqueness only among active rows while allowing multiple soft-deleted historical rows with the same key                                           |
+| **Expression Index**              | `CREATE INDEX idx ON users (lower(email));`                                 | Stores precomputed scalar expression values; avoids recomputation during index scans; supports `UNIQUE` for case-insensitive or canonicalized invariants    |
+| **Combined Partial + Expression** | `CREATE UNIQUE INDEX idx ON users (lower(email)) WHERE deleted_at IS NULL;` | Combines canonical uniqueness with soft-delete scoping in a single compact B-tree                                                                           |
 
 Primary references:
+
 - PostgreSQL Documentation -- Partial Indexes: https://www.postgresql.org/docs/current/indexes-partial.html
 - PostgreSQL Documentation -- Indexes on Expressions: https://www.postgresql.org/docs/current/indexes-expressional.html
 

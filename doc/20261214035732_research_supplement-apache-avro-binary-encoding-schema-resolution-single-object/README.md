@@ -12,6 +12,7 @@ This supplement synthesizes Apache Avro's tagless binary encoding, writer-vs-rea
 ## 2. Primary Specification & Grounded Mechanics
 
 ### 2.1 Tagless Binary Encoding & Primitive Representations
+
 - **No Field Tags or Separators**: Avro's binary encoding omits field names, per-field type tags, and record/field separators, traversing the schema strictly depth-first, left-to-right. Consequently, a reader **cannot** decode raw binary Avro bytes without the exact **writer schema** (or one with identical Parsing Canonical Form) used during serialization.
 - **Primitive Wire Layouts**:
   - `null`: written as **zero bytes**.
@@ -20,6 +21,7 @@ This supplement synthesizes Apache Avro's tagless binary encoding, writer-vs-rea
 - **Union Default Rule**: Default values declared on a union field **must correspond to the first schema in the union** (e.g., `["null", "string"]` with `"default": null`).
 
 ### 2.2 Schema Resolution & Single-Object Encoding (`C3 01`)
+
 - **Dual-Schema Evolution**: To read historical data into a newer application schema, the reader supplies both the **writer's schema** and the **reader's schema** to Avro Schema Resolution, which maps matching fields by name, fills missing reader fields from defaults, skips removed writer fields, and promotes compatible numeric types (e.g., `int` to `long`).
 - **Single-Object Encoding Specification**: When individual Avro records are sent over message queues or RPCs where embedding the full JSON schema per message is too large, Avro defines a compact 10-byte framing prefix:
   1. **2-byte magic marker**: `0xC3 0x01` (identifies Avro Single-Object Encoding version 1 and lets consumers quickly reject non-Avro payloads before fingerprint lookup).
@@ -28,11 +30,11 @@ This supplement synthesizes Apache Avro's tagless binary encoding, writer-vs-rea
 
 ## 3. Architecture & Operational Guardrails
 
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
+| Hazard                                                | Root Cause                                                                                                        | Guardrail                                                                                                                                                        |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Silent data corruption or EOF errors on schema change | Decoding raw Avro binary payloads with only the new reader schema instead of supplying the original writer schema | Always frame standalone messages with Single-Object Encoding (`C3 01` + `CRC-64-AVRO` fingerprint) or an Object Container File header carrying the writer schema |
-| Schema validation failure on optional fields | Declaring `["string", "null"]` with `"default": null` when Avro requires union defaults to match the first branch | Place `"null"` first in nullable unions (`["null", "T"]`) whenever `"default": null` is required |
-| Broken schema fingerprint lookup across languages | Computing fingerprints on raw pretty-printed JSON instead of Avro Parsing Canonical Form | Normalize schemas to Parsing Canonical Form before computing the 8-byte little-endian `CRC-64-AVRO` fingerprint |
+| Schema validation failure on optional fields          | Declaring `["string", "null"]` with `"default": null` when Avro requires union defaults to match the first branch | Place `"null"` first in nullable unions (`["null", "T"]`) whenever `"default": null` is required                                                                 |
+| Broken schema fingerprint lookup across languages     | Computing fingerprints on raw pretty-printed JSON instead of Avro Parsing Canonical Form                          | Normalize schemas to Parsing Canonical Form before computing the 8-byte little-endian `CRC-64-AVRO` fingerprint                                                  |
 
 ## 4. Verification Guidance (For Integrator / Landing Side)
 

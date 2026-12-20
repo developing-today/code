@@ -22,10 +22,10 @@ Equivalent configuration can be supplied without editing config files by exporti
 
 Cargo supports two remote index protocols, selected by the URL prefix of `registries.<name>.index`:
 
-| Protocol | Index URL Prefix | Transport Behavior | Trade-off |
-| :--- | :--- | :--- | :--- |
-| `sparse` | `sparse+https://...` | Fetches individual crate metadata files over plain HTTP on demand. | Avoids full-index cloning; cuts network bandwidth and resolution latency. |
-| `git` | Any URL without `sparse+` | Clones and fetches a Git repository containing the entire registry index. | Works with plain Git hosting but incurs full-history/index clone overhead. |
+| Protocol | Index URL Prefix          | Transport Behavior                                                        | Trade-off                                                                  |
+| :------- | :------------------------ | :------------------------------------------------------------------------ | :------------------------------------------------------------------------- |
+| `sparse` | `sparse+https://...`      | Fetches individual crate metadata files over plain HTTP on demand.        | Avoids full-index cloning; cuts network bandwidth and resolution latency.  |
+| `git`    | Any URL without `sparse+` | Clones and fetches a Git repository containing the entire registry index. | Works with plain Git hosting but incurs full-history/index clone overhead. |
 
 For `crates.io` itself, Cargo selects between the two protocols via `registries.crates-io.protocol`.
 

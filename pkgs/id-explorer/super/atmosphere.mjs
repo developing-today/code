@@ -1,12 +1,134 @@
 // Super • Hotel time, environmental audio and free play
 import { pitches } from './floor.mjs'
+import { WAREHOUSE_HALF_W } from './tube.mjs'
 
+export const MAX_BALL_SPEED = 800
+export const MAX_SUBSTEPS = 256
+const BARRIER_CELL = 512
 const clamp = (x, min=0, max=1) => Math.max(min, Math.min(max, x))
 const distance = (p, q) => Math.hypot(p.x-q.x, p.y-q.y)
 const inside = (p, o, r=0) => Math.abs(p.x-o.x)<o.w/2+r && Math.abs(p.y-o.y)<o.h/2+r
 const tau = 2*Math.PI, tick = 1/120, radius = 9
 const day = 86400000
 const random = n => ((Math.imul(n ^ n>>>16, 2654435761) >>> 0) / 4294967296)
+
+export function reducedMotionIndicator(drunkDegree=0, prefersReducedMotion=false) {
+  if(!prefersReducedMotion) return null
+  const d = Number.isFinite(drunkDegree) ? clamp(drunkDegree, 0, 1) : 0
+  if(d <= 0.01) return null
+  const tellLevel = d >= 0.7 ? 3 : d >= 0.35 ? 2 : d >= 0.08 ? 1 : 0
+  const label = d >= 0.65 ? 'heavy_intoxication' : d >= 0.25 ? 'tipsy' : 'mild'
+  return { level: Number(d.toFixed(2)), label, tellLevel }
+}
+
+export const AUTO_CLOSE_MS = 1000
+export const AUTO_CLOSE_GATES = Object.freeze(['gate1w','gate1s','gate1e','gate2w','gate2s','gate2e'])
+const ROOM_RECTS = Object.freeze({
+  arcade: Object.freeze({ name:'Arcade', x:-1460, y:220, w:1388, h:1620 }),
+  den: Object.freeze({ name:'Den', x:1900, y:220, w:1172, h:1080 }),
+})
+
+export const CHAT_CHANNELS = Object.freeze({
+  global:  Object.freeze({ id:'global',  prefix:'/g', label:'Global',  radius:Infinity, coneHalfRad:Math.PI,      closeRadius:Infinity, bubble:true }),
+  room:    Object.freeze({ id:'room',    prefix:'/r', label:'Room',    radius:Infinity, coneHalfRad:Math.PI,      closeRadius:Infinity, bubble:true }),
+  say:     Object.freeze({ id:'say',     prefix:'/s', label:'Say',     radius:420,      coneHalfRad:Math.PI*0.65, closeRadius:96,       bubble:true }),
+  yell:    Object.freeze({ id:'yell',    prefix:'/y', label:'Yell',    radius:960,      coneHalfRad:Math.PI*0.78, closeRadius:140,      bubble:true }),
+  whisper: Object.freeze({ id:'whisper', prefix:'/w', label:'Whisper', radius:140,      coneHalfRad:Math.PI*0.55, closeRadius:48,       bubble:false }),
+})
+const CHANNEL_ALIASES = new Map([
+  ['g','global'],['global','global'],
+  ['r','room'],['room','room'],
+  ['s','say'],['say','say'],
+  ['y','yell'],['yell','yell'],
+  ['w','whisper'],['whisper','whisper'],
+])
+const CHAT_PREFIX_RE = /^\/(global|room|say|yell|whisper|g|r|s|y|w)(?:\s+([\s\S]*))?$/i
+
+export function parseChatChannel(rawText, explicitChannel='') {
+  const input = typeof rawText === 'string' ? rawText : ''
+  const trimmed = input.trim()
+  const match = CHAT_PREFIX_RE.exec(trimmed)
+  if (match) {
+    const channel = CHANNEL_ALIASES.get(match[1].toLowerCase()) ?? 'say'
+    const text = (match[2] ?? '').trim()
+    return { channel, text, explicit:true, prefixed:true }
+  }
+  const normalized = typeof explicitChannel === 'string' ? CHANNEL_ALIASES.get(explicitChannel.toLowerCase()) : undefined
+  if (normalized) return { channel:normalized, text:trimmed, explicit:true, prefixed:false }
+  return { channel:'say', text:trimmed, explicit:false, prefixed:false }
+}
+
+function facingVector(actor) {
+  const dir = actor?.facing ?? actor?.seat?.facing
+  if (dir === 'n' || dir === 'north') return [0, -1]
+  if (dir === 's' || dir === 'south') return [0, 1]
+  if (dir === 'w' || dir === 'west') return [-1, 0]
+  if (dir === 'e' || dir === 'east') return [1, 0]
+  return [actor?.face === -1 ? -1 : 1, 0]
+}
+
+export function canHearMessage(speaker, listener, channel='say', opts={}) {
+  if (!speaker || !listener) return false
+  if (speaker === listener || (speaker.id && listener.id && speaker.id === listener.id)) return true
+  const ch = CHANNEL_ALIASES.get(String(channel ?? 'say').toLowerCase()) ?? 'say'
+  const spec = CHAT_CHANNELS[ch]
+  if (ch === 'global') return true
+  if (ch === 'room') {
+    const roomFn = typeof opts?.room === 'function' ? opts.room : null
+    if (roomFn && Number.isFinite(speaker.x) && Number.isFinite(speaker.y) && Number.isFinite(listener.x) && Number.isFinite(listener.y)) {
+      return roomFn(speaker.x, speaker.y) === roomFn(listener.x, listener.y)
+    }
+    if (typeof speaker.room === 'string' && typeof listener.room === 'string') return speaker.room === listener.room
+    return true
+  }
+  if (!Number.isFinite(speaker.x) || !Number.isFinite(speaker.y) || !Number.isFinite(listener.x) || !Number.isFinite(listener.y)) {
+    return false
+  }
+  const dx = listener.x - speaker.x
+  const dy = listener.y - speaker.y
+  const d = Math.hypot(dx, dy)
+  if (!Number.isFinite(d) || d > spec.radius) return false
+  if (d <= spec.closeRadius) return true
+  const [fx, fy] = facingVector(speaker)
+  const dot = (dx * fx + dy * fy) / d
+  return dot >= Math.cos(spec.coneHalfRad) - 1e-9
+}
+
+export function alcoholStage(drunkDegree=0, prefersReducedMotion=false) {
+  const d = Number.isFinite(drunkDegree) ? clamp(drunkDegree, 0, 1) : 0
+  if (d < 0.15) {
+    return { level:d, tier:'sober', saturate:1, brightness:1, blurPx:0, swayX:0, swayY:0, badge:'' }
+  }
+  if (prefersReducedMotion) {
+    return {
+      level:d,
+      tier:d >= 0.65 ? 'heavy' : 'moderate',
+      saturate:1, brightness:1, blurPx:0, swayX:0, swayY:0,
+      badge:d >= 0.65 ? 'Steady view · heavy buzz' : 'Steady view · warm buzz',
+    }
+  }
+  if (d < 0.65) {
+    const k = (d - 0.15) / 0.5
+    return {
+      level:d,
+      tier:'moderate',
+      saturate:Number((1.18 + k * 0.22).toFixed(3)),
+      brightness:Number((1.04 + k * 0.08).toFixed(3)),
+      blurPx:0, swayX:0, swayY:0, badge:'',
+    }
+  }
+  const k = clamp((d - 0.65) / 0.35, 0, 1)
+  return {
+    level:d,
+    tier:'heavy',
+    saturate:Number((1.4 + k * 0.15).toFixed(3)),
+    brightness:Number((1.12 + k * 0.05).toFixed(3)),
+    blurPx:Number((0.6 + k * 1.6).toFixed(2)),
+    swayX:Number((3 + k * 6).toFixed(2)),
+    swayY:Number((2 + k * 4).toFixed(2)),
+    badge:'',
+  }
+}
 
 export function sky(ms) {
   const hour = ((ms/day - .25)%1+1)%1*24 // hotel clock UTC−6
@@ -44,16 +166,41 @@ function collide(b, o) {
 
 // Keep collision work independent of distant furniture. Include rear and sides
 // of the nets, never an invisible barrier on an unrailed touchline.
-const dynamicKeys=['arcade','den','rails1','gate1w','gate1s','gate1e','rails2','gate2w','gate2s','gate2e']
+const dynamicKeys=['arcade','den','rails1','gate1w','gate1s','gate1e','rails2','gate2w','gate2s','gate2e','breakroom']
 function solidAtKick(o,mask) {
   if(!Number.isInteger(mask)||!dynamicKeys.includes(o.key)||o.kind==='button') return o.solid
   const closed=k=>(mask&(1<<dynamicKeys.indexOf(k)))!==0
   return closed(o.key) && (!o.gateKey || closed(o.gateKey))
 }
+function sanitizeBall(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {}
+  const b = {
+    x: Number.isFinite(src.x) ? src.x : 0,
+    y: Number.isFinite(src.y) ? src.y : 0,
+    z: Number.isFinite(src.z) ? Math.max(0, src.z) : 0,
+    vx: Number.isFinite(src.vx) ? src.vx : 0,
+    vy: Number.isFinite(src.vy) ? src.vy : 0,
+    vz: clamp(Number.isFinite(src.vz) ? src.vz : 0, -MAX_BALL_SPEED, MAX_BALL_SPEED),
+  }
+  if (Number.isInteger(src.mask)) b.mask = src.mask
+  if (Number.isFinite(src.t)) b.t = src.t
+  const speed = Math.hypot(b.vx, b.vy)
+  if (!Number.isFinite(speed)) {
+    b.vx = 0
+    b.vy = 0
+  } else if (speed > MAX_BALL_SPEED) {
+    const scale = MAX_BALL_SPEED / speed
+    b.vx *= scale
+    b.vy *= scale
+  }
+  return b
+}
 function nearby(start, objects) {
   const solids=[]
+  if(!Array.isArray(objects)) return solids
   for(const o of objects) {
-    if(!inside(start,o,1050)) continue
+    if(!o || !Number.isFinite(o.x) || !Number.isFinite(o.y) || !Number.isFinite(o.w) || !Number.isFinite(o.h)) continue
+    if(!inside(start,o,1750)) continue
     if(o.kind==='net') {
       const field=pitches.find(p=>inside(o,p,55))
       if(!field) continue
@@ -65,24 +212,39 @@ function nearby(start, objects) {
 }
 
 export function trajectory(start, objects) {
-  const obstacles=nearby(start,objects)
-  const frames=[{...start}]
-  const b={...start}
+  const b=sanitizeBall(start)
+  const obstacles=nearby(b,objects)
+  const frames=[{...b}]
   let goal=-1
   for(let i=1;i<=720;i++) {
     const previous=b.x
-    b.x+=b.vx*tick
-    b.y+=b.vy*tick
-    b.z+=b.vz*tick
-    b.vz-=860*tick
-    if(b.z<=0) {
-      b.z=0
-      b.vz=b.vz< -45 ? -b.vz*.48 : 0
+    const stepDist=Math.hypot(b.vx*tick,b.vy*tick)
+    // MAX_BALL_SPEED=800 at tick=1/120 yields <=6.67px/step (<7.5), keeping substeps=1
+    // (collide() before drag differs by at most 1 ULP ~2.8e-14 vs aaac1bfa on bounce frames;
+    // world.mjs:197 shares this exact trajectory() implementation).
+    const substeps=Number.isFinite(stepDist)?Math.min(MAX_SUBSTEPS,Math.max(1,Math.ceil(stepDist/7.5))):1
+    const subDt=tick/substeps
+    for(let s=0;s<substeps;s++) {
+      const prevX=b.x
+      b.x+=b.vx*subDt
+      b.y+=b.vy*subDt
+      b.z+=b.vz*subDt
+      b.vz-=860*subDt
+      if(b.z<=0) {
+        b.z=0
+        b.vz=b.vz< -45 ? -b.vz*.48 : 0
+      }
+      for (const o of obstacles) collide(b,o)
+      // Match server Warehouse western boundary (world.mjs bounds: x >= -WAREHOUSE_HALF_W for y < 220, #27723).
+      // Only clamp when entering from the Warehouse side so airborne Arcade balls don't teleport east.
+      if(prevX>=-WAREHOUSE_HALF_W&&b.y<220&&b.x<-WAREHOUSE_HALF_W&&b.z<=100){
+        b.x=-WAREHOUSE_HALF_W
+        if(b.vx<0)b.vx*=-.78
+      }
     }
     const drag=b.z>0?.996:.989
     b.vx*=drag
     b.vy*=drag
-    for (const o of obstacles) collide(b,o)
     if(goal<0 && b.z<58) {
       for(const p of pitches) {
         if(Math.abs(previous-p.x)<p.w/2 && Math.abs(b.x-p.x)>=p.w/2 && Math.abs(b.y-p.y)<68-radius) goal=i
@@ -110,7 +272,7 @@ const defaults = [
   {name:'Garden tape', notes:'1.3.5.8.6.5.3.2.', bass:'1.......5.......', beat:106},
 ]
 const scale=[0,0,2,3,5,7,8,10,12,14]
-const defaultCues={kick:[85,34],goal:[523,659,784],gate:[196,247],tube:[392,784],pool:[330,180],chess:[311,294],fridge:[135,85],glass:[1175,1568]}
+const defaultCues={kick:[85,34],goal:[523,659,784],gate:[196,247],tube:[392,784],pool:[330,180],chess:[311,294],fridge:[135,85],glass:[1175,1568],click:[520,660],key:[740]}
 const validTune=t=>typeof t==='string' && /^[.1-9]{16}$/.test(t)
 function songbook(skin) {
   return defaults.map((record,i)=>{
@@ -142,19 +304,280 @@ export function mixSettings(saved) {
   prefs.gentle=saved?.gentle===true
   return prefs
 }
-export function audible(listener,source,walls) {
+// Relative pressure after the direct path crosses common hotel furnishings.
+// A solid wall remains much heavier than a low table or an upholstered seat.
+const absorption=new Map([
+  ['cabinet',.71],['shelf',.74],['fridge',.68],['bar',.82],['desk',.82],
+  ['chair',.94],['table',.91],['cards',.91],['pool',.87],['rail',.94]
+])
+const MAX_CACHE_SPAN = 256
+const barrierInternals = new WeakMap()
+export function createBarrierCache(objects=[], cellSize=BARRIER_CELL) {
+  const size = Number.isFinite(cellSize) && cellSize > 0 ? cellSize : BARRIER_CELL
+  let ref = objects
+  let stateVersion = 0
+  let lastLen = 0
+  let lastItems = []
+  let allKinds = []
+  let snapX = [], snapY = [], snapW = [], snapH = [], snapSolid = [], snapKind = []
+  let grid = new Map()
+  let all = []
+  let solids = []
+  let oversized = []
+  function sameNum(a, b) { return a === b || (a !== a && b !== b) }
+  function isBarrierKind(kind) { return absorption.has(kind) || kind === 'wall' || kind === 'shutter' || kind === 'gate' || kind === 'rail' }
+  function rebuild(list) {
+    ref = list
+    const safe = Array.isArray(list) ? list : []
+    lastLen = safe.length
+    lastItems = safe.slice()
+    allKinds = safe.map(o => o?.kind)
+    all = safe.filter(o => o && isBarrierKind(o.kind))
+    solids = []
+    oversized = []
+    snapX = new Array(all.length)
+    snapY = new Array(all.length)
+    snapW = new Array(all.length)
+    snapH = new Array(all.length)
+    snapSolid = new Array(all.length)
+    snapKind = new Array(all.length)
+    grid = new Map()
+    for (let i = 0; i < all.length; i++) {
+      const o = all[i]
+      const sol = Boolean(o.solid)
+      snapX[i] = o.x
+      snapY[i] = o.y
+      snapW[i] = o.w
+      snapH[i] = o.h
+      snapSolid[i] = sol
+      snapKind[i] = o.kind
+      if (!sol) continue
+      solids.push(o)
+      const w = Number.isFinite(o.w) ? Math.max(0, o.w) : 0
+      const h = Number.isFinite(o.h) ? Math.max(0, o.h) : 0
+      if (!Number.isFinite(o.x) || !Number.isFinite(o.y)) continue
+      const x0 = Math.floor((o.x - w / 2) / size)
+      const x1 = Math.floor((o.x + w / 2) / size)
+      const y0 = Math.floor((o.y - h / 2) / size)
+      const y1 = Math.floor((o.y + h / 2) / size)
+      const nx = x1 - x0 + 1, ny = y1 - y0 + 1
+      if (!Number.isFinite(nx) || !Number.isFinite(ny) || nx <= 0 || ny <= 0 || nx > MAX_CACHE_SPAN || ny > MAX_CACHE_SPAN || nx * ny > MAX_CACHE_SPAN) {
+        oversized.push(o)
+        continue
+      }
+      for (let gx = x0; gx <= x1; gx++) {
+        for (let gy = y0; gy <= y1; gy++) {
+          const k = gx + ',' + gy
+          let bucket = grid.get(k)
+          if (!bucket) { bucket = []; grid.set(k, bucket) }
+          bucket.push(o)
+        }
+      }
+    }
+    stateVersion += 1
+  }
+  function isStale(target) {
+    if (target !== ref) return true
+    const safe = Array.isArray(target) ? target : []
+    if (safe.length !== lastLen) return true
+    for (let i = 0; i < lastLen; i++) {
+      if (safe[i] !== lastItems[i] || safe[i]?.kind !== allKinds[i]) return true
+    }
+    for (let i = 0; i < all.length; i++) {
+      const o = all[i]
+      if (!sameNum(o.x, snapX[i]) || !sameNum(o.y, snapY[i]) || !sameNum(o.w, snapW[i]) || !sameNum(o.h, snapH[i]) || Boolean(o.solid) !== snapSolid[i] || o.kind !== snapKind[i]) {
+        return true
+      }
+    }
+    return false
+  }
+  function sync(nextObjects) {
+    const target = nextObjects !== undefined ? nextObjects : ref
+    if (isStale(target)) rebuild(target)
+  }
+  rebuild(objects)
+  const pairCache = new Map()
+  let cachedVersion = stateVersion
+  function lookup(listener, source, copy) {
+    if (cachedVersion !== stateVersion) {
+      pairCache.clear()
+      cachedVersion = stateVersion
+    }
+    if (!Number.isFinite(listener?.x) || !Number.isFinite(listener?.y) ||
+        !Number.isFinite(source?.x) || !Number.isFinite(source?.y)) {
+      return []
+    }
+    const x0 = Math.floor(Math.min(listener.x, source.x) / size)
+    const x1 = Math.floor(Math.max(listener.x, source.x) / size)
+    const y0 = Math.floor(Math.min(listener.y, source.y) / size)
+    const y1 = Math.floor(Math.max(listener.y, source.y) / size)
+    const nx = x1 - x0 + 1, ny = y1 - y0 + 1
+    if (!Number.isFinite(nx) || !Number.isFinite(ny) || nx <= 0 || ny <= 0 || nx > MAX_CACHE_SPAN || ny > MAX_CACHE_SPAN || nx * ny > MAX_CACHE_SPAN) {
+      return copy ? solids.slice() : solids
+    }
+    if (x0 === x1 && y0 === y1) {
+      const bucket = grid.get(x0 + ',' + y0)
+      if (!oversized.length) return bucket ? (copy ? bucket.slice() : bucket) : []
+      const seen = new Set(bucket ?? [])
+      const out = bucket ? bucket.slice() : []
+      for (const o of oversized) if (!seen.has(o)) { seen.add(o); out.push(o) }
+      return out
+    }
+    const spanKey = x0 + ',' + y0 + ':' + x1 + ',' + y1
+    let cached = pairCache.get(spanKey)
+    if (cached) return copy ? cached.slice() : cached
+    const seen = new Set()
+    cached = []
+    for (let gx = x0; gx <= x1; gx++) {
+      for (let gy = y0; gy <= y1; gy++) {
+        const bucket = grid.get(gx + ',' + gy)
+        if (!bucket) continue
+        for (const o of bucket) {
+          if (!seen.has(o)) { seen.add(o); cached.push(o) }
+        }
+      }
+    }
+    for (const o of oversized) {
+      if (!seen.has(o)) { seen.add(o); cached.push(o) }
+    }
+    if (pairCache.size >= 512) pairCache.delete(pairCache.keys().next().value)
+    pairCache.set(spanKey, cached)
+    return copy ? cached.slice() : cached
+  }
+  function candidates(listener, source, nextObjects) {
+    sync(nextObjects)
+    return lookup(listener, source, true)
+  }
+  const api = {
+    candidates,
+    invalidate(nextObjects) { rebuild(nextObjects !== undefined ? nextObjects : ref); pairCache.clear(); cachedVersion = stateVersion },
+    version: () => { sync(); return stateVersion },
+    all: () => { sync(); return all.slice() },
+  }
+  barrierInternals.set(api, { sync, lookup })
+  return api
+}
+
+function audibleWithList(listener,source,list) {
+  if(!Number.isFinite(listener?.x)||!Number.isFinite(listener?.y)||
+     !Number.isFinite(source?.x)||!Number.isFinite(source?.y))return 0
   const d=distance(listener,source)
-  if(d>=1750)return 0
+  if(!Number.isFinite(d)||d>=1750)return 0
   let level=clamp((1750-d)/300)/(1+(d/390)**2)
-  for(const o of walls)if(o.solid && crosses(listener,source,o))level*=.34
+  if(!Array.isArray(list))return level
+  for(const o of list) {
+    if(!o||o===source||!crosses(listener,source,o)||!o.solid)continue
+    level*=absorption.get(o.kind)??.34
+  }
   return level
 }
+
+export function audible(listener,source,barriers) {
+  if(!Number.isFinite(listener?.x)||!Number.isFinite(listener?.y)||
+     !Number.isFinite(source?.x)||!Number.isFinite(source?.y))return 0
+  const d=distance(listener,source)
+  if(!Number.isFinite(d)||d>=1750)return 0
+  const internal=barriers&&barrierInternals.get(barriers)
+  let list
+  if(internal){internal.sync();list=internal.lookup(listener,source,false)}
+  else list=barriers&&typeof barriers.candidates==='function'?barriers.candidates(listener,source):barriers
+  return audibleWithList(listener,source,list)
+}
+
+// Duck quieter sources in a crowded sound field. Direct actions and local
+// previews use dedicated gains and never participate in room masking.
+export function soundField(listener,sources,barriers,gain=()=>1) {
+  const audibleSources=new Map()
+  if(!Number.isFinite(listener?.x)||!Number.isFinite(listener?.y)||!Array.isArray(sources))return audibleSources
+  const internal=barriers&&barrierInternals.get(barriers)
+  if(internal)internal.sync()
+  let power=0
+  const gains=new Map()
+  for(const source of sources){
+    const direct=internal
+      ? audibleWithList(listener,source,internal.lookup(listener,source,false))
+      : audible(listener,source,barriers)
+    if(direct<.006)continue
+    const rawG=gain(source)
+    const g=Number.isFinite(rawG)?Math.max(0,Math.min(1e6,rawG)):0
+    gains.set(source,g)
+    power+=(direct*g)**2
+    audibleSources.set(source,direct)
+  }
+  if(!Number.isFinite(power))power=0
+  for(const [source,direct] of audibleSources){
+    const g=gains.get(source)??0
+    const weighted=(direct*g)**2
+    const others=Number.isFinite(weighted)?Math.max(0,power-weighted):0
+    audibleSources.set(source,direct/Math.sqrt(1+others*(1.7-direct)))
+  }
+  return audibleSources
+}
+
+const styles=['club','half-time','pop','rock']
+export function denTime(ms,bpm,night,still) {
+  // The floor advances on quarter notes and the synthesizer on sixteenths.
+  const step=Math.floor(ms*bpm/15000)
+  return {step,still,style:night?styles[Math.floor(step/128)%4]:'lounge',
+    tile:still||!night?0:Math.floor(step/4)%8}
+}
+function denBand(local,style,beat,note,bass,volume) {
+  const hz=n=>293.66*2**(scale[n]/12)
+  const i=beat%16
+  if(style==='lounge'){
+    if(note!=='.'){
+      local(hz(note),1.35,volume*.72)
+      local(hz(note)*1.5,1.1,volume*.16,'sine',.035)
+    }
+    if(bass!=='.')local(hz(bass)/4,2,volume*.82)
+    return
+  }
+  const rock=style==='rock',slow=style==='half-time',pop=style==='pop'
+  const kick=rock||pop?i===0||i===6||i===10:slow?i===0||i===11:i%4===0
+  if(kick)local(148,.21,volume*1.55,'sine',0,.24)
+  if(slow?i===8:i%8===4) {
+    local(240,.095,volume*.62,'triangle',0,.62)
+    local(1040,.075,volume*.16,'square',.008,.63)
+  }
+  if(i%4===2||rock&&i%4===0)local(4810,.05,volume*.17,'triangle',0,.56)
+  if(note!=='.'&&(!slow||i%2===0)){
+    local(hz(note),pop ? .53 : .27,volume*(rock ? .31 : .6),rock?'square':'triangle')
+    if(rock)local(hz(note)*.75,.24,volume*.28,'sawtooth')
+    if(pop)local(hz(note)*1.5,.54,volume*.29,'sine',.05)
+  }
+  if(bass!=='.'&&(!slow||i%2===0)){
+    local(hz(bass)/4,slow ? .53 : .27,volume*1.03,slow?'triangle':'sine',0,slow&&i%4===2 ? .68 : 1)
+  }
+}
+
+const garden=[
+  {kind:'songbird',x:-916,y:2316},{kind:'songbird',x:-492,y:2384},
+  {kind:'songbird',x:192,y:2265}
+]
+export function birdPose(o,ms,weather,still=false){
+  const window=o.kind==='window'
+  if(weather.night || window&&(weather.rain>.35||random((still?0:Math.floor(ms/31000))+o.x)>=.42))return null
+  const t=still?0:ms/1000,offset=random(o.x)*11
+  const cycle=(t+offset)%9
+  const a=clamp((cycle-2)/1.4), b=clamp((cycle-6)/1.4)
+  const travel=window?0:a-b
+  const hop=Math.abs(Math.sin(travel*Math.PI*4))
+  return {
+    x:Math.round(o.x+(window?30:travel*56)),y:Math.round(o.y-(window?13:hop*7)),
+    face:cycle<5?1:-1,peck:!still&&cycle>7.7&&cycle<8,
+  }
+}
+
 function audio(api) {
   const prefs=mixSettings(api.local('sound-light',null))
   const motion=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')
   const gentle=()=>prefs.gentle||!!motion?.matches
-  const records=songbook(api.skin)
-  const cues={...defaultCues,...api.skin?.cues}
+  let records=songbook(api.skin)
+  let cues={...defaultCues,...api.skin?.cues}
+  function setSkin(nextSkin){
+    records=songbook(nextSkin)
+    cues={...defaultCues,...nextSkin?.cues}
+  }
   let context, gain, muted=!!api.local('muted',false),failed=false
   const levels={}
   function change(key,value) {
@@ -185,6 +608,12 @@ function audio(api) {
     window.addEventListener('pointerdown',unlock)
     window.addEventListener('keydown',unlock)
   }
+  const dispose=()=>{
+    if(typeof window!=='undefined') {
+      window.removeEventListener('pointerdown',unlock)
+      window.removeEventListener('keydown',unlock)
+    }
+  }
   const voice=(hz,duration,volume,wave='sine',delay=0,slide=1,channel='actions',pan=0)=>{
     if(!context || failed || muted || context.state!=='running' || volume<.0006 || !Number.isFinite(hz) || hz<20 || hz>12000) return
     const t=context.currentTime+delay, osc=context.createOscillator(), env=context.createGain()
@@ -206,26 +635,38 @@ function audio(api) {
     return ()=>{try{osc.stop()}catch{ /* voice already finished */ }}
   }
   const sound=(name,vol=1)=>(Array.isArray(cues[name])?cues[name].slice(0,8):[392]).forEach((f,i)=>voice(f,.18,vol*.12,'triangle',i*.068))
-  const sources=api.objects.filter(o=>['music','jukebox','fire','desk','fridge'].includes(o.kind))
-  sources.push({kind:'den',x:2480,y:770},{kind:'arcade',x:-764,y:1390})
-  const walls=api.objects.filter(o=>['wall','shutter','gate'].includes(o.kind))
+  const sources=api.objects.filter(o=>['music','jukebox','fire','desk','fridge','window'].includes(o.kind))
+  sources.push(...garden,{kind:'den',x:2480,y:770},{kind:'arcade',x:-764,y:1390})
+  const barrierCache=createBarrierCache(api.objects)
   const beats=new Map()
-  function play(ms,s) {
+  let field=new Map(),lastMix=-Infinity,lastBarrierVersion=barrierCache.version()
+  function channel(o){return ['music','den','jukebox'].includes(o.kind)?'music':'ambience'}
+  function play(ms,s,stage) {
     if(!context || failed || muted || context.state!=='running') return
-    for(const o of sources) {
-      if(distance(api.player,o)>1750)continue
-      const birds=o.kind==='music'&&!api.read('tune',null)
-      const channel=!birds&&['music','den','jukebox'].includes(o.kind)?'music':'ambience'
-      if(!prefs[channel])continue
+    const currentVersion=barrierCache.version()
+    if(ms<lastMix||ms-lastMix>=80||currentVersion!==lastBarrierVersion){
+      const playing=sources.filter(o=>{
+        if(!prefs[channel(o)]||distance(api.player,o)>1750)return false
+        if(o.kind==='music')return !!api.read('tune',null)
+        if(o.kind==='songbird'||o.kind==='window')return !!birdPose(o,ms,s,stage.still)||o.kind==='window'&&s.rain>0
+        return true
+      })
+      field=soundField(api.player,playing,barrierCache,o=>prefs[channel(o)])
+      lastMix=ms
+      lastBarrierVersion=currentVersion
+    }
+    for(const [o,level] of field) {
+      const bus=channel(o)
+      if(!prefs[bus])continue
       const id=o.kind==='den'?(s.night?3:2):o.kind==='music'?4:o.kind==='jukebox'?api.read('music',0):0
       const rec=records[Number.isInteger(id)?id:0]??records[0]
-      const beat=Math.floor(ms*rec.beat/15000)
+      const beat=o.kind==='den'?stage.step:Math.floor(ms*rec.beat/15000)
       if(beats.get(o)===beat) continue
       beats.set(o,beat)
-      let volume=.095*audible(api.player,o,walls)
+      let volume=.095*level
       if(volume<.0006)continue
       const pan=clamp((o.x-api.player.x)/660,-.78,.78)
-      const local=(f,d,v,w,delay,slide)=>voice(f,d,v,w,delay,slide,channel,pan)
+      const local=(f,d,v,w,delay,slide)=>voice(f,d,v,w,delay,slide,bus,pan)
       const i=beat%16
       if(o.kind==='desk' || o.kind==='fridge' || o.kind==='arcade') {
         if(o.kind==='desk' && i===0) {
@@ -243,22 +684,46 @@ function audio(api) {
         if(random(beat)<.28) local(110+random(beat+32)*230,.09,volume*.44,'triangle',0,.22)
         continue
       }
-      if(o.kind==='music') {
-        if(birds) {
-          if(i===0 || i===3) local(1400,.22,volume*.21,'sine',0,1.65)
-          continue
+      if(o.kind==='window'||o.kind==='songbird'){
+        if(o.kind==='window'&&s.rain>0&&random(beat+o.x)<s.rain*.31){
+          local(650+random(beat-o.x)*1100,.084,volume*.19,'triangle',0,.51)
         }
-        volume*=.75
+        if(birdPose(o,ms,s,stage.still) && (beat+Math.abs(o.x))%37===0){
+          const pitch=1100+random(o.x)*700
+          local(pitch,.17,volume*.27,'sine',0,1.47)
+          local(pitch*1.24,.22,volume*.19,'sine',.19,.82)
+        }
+        continue
       }
+      if(o.kind==='music')volume*=.75
       const tune=id===4?api.read('tune',null):null
       const note=validTune(tune)?tune[i]:rec.notes[i]
+      if(o.kind==='den'){
+        denBand(local,stage.style,beat,note,rec.bass[i],volume)
+        continue
+      }
       if(note!=='.') local(293.66*2**(scale[note]/12),.47,volume,'triangle')
       if(rec.bass[i]!=='.') local(73.42*2**(scale[rec.bass[i]]/12),.63,volume*1.4)
       if(rec.beat>100 && i%4===0) local(140,.19,volume*1.8,'sine',0,.25)
       if(rec.beat>115 && i%4===2) local(5400,.04,volume*.22,'triangle',0,.56)
     }
   }
-  return {play,sound,voice,records,prefs,gentle,change,unavailable:()=>failed||!globalThis.AudioContext,muted:()=>muted,mute(){
+  function thunder(){
+    if(!prefs.ambience || muted || !context)return
+    const openings=[...sources.filter(o=>o.kind==='window'),...skylights.map(([x,y])=>({x,y}))]
+    let best=0,pan=0
+    for(const o of openings){
+      const direct=audible(api.player,o,barrierCache)
+      if(direct>best){
+        best=direct
+        pan=clamp((o.x-api.player.x)/950,-.5,.5)
+      }
+    }
+    const v=(gentle() ? .028 : .075)*(.15+.85*best)
+    voice(67,2,v,'triangle',.35,.42,'ambience',pan)
+    voice(104,1.2,v*.5,'sine',.62,.46,'ambience',-pan)
+  }
+  return {play,sound,voice,get records(){return records},setSkin,prefs,gentle,change,thunder,barrierCache,dispose,unavailable:()=>failed||!globalThis.AudioContext,muted:()=>muted,mute(){
     muted=!muted
     api.save('muted',muted)
     unlock()
@@ -397,6 +862,85 @@ function studio(api,a,kind) {
   })
 }
 
+// Perches and shadows are scenery, never actors or navigation barriers.
+function finch(c,pose,tone) {
+  if(!pose)return
+  const {x,y,face,peck}=pose
+  c.save()
+  c.translate(x,y)
+  c.scale(face,1)
+  c.globalCompositeOperation='source-over'
+  const r=(u,v,w,h,color)=>{c.fillStyle=color;c.fillRect(u,v,w,h)}
+  r(-9,0,19,3,'#12162d50')
+  r(-4,-4,2,5,'#dfa467')
+  r(3,-4,2,5,'#dfa467')
+  r(-14,-10,11,4,'#17253b')
+  r(-10,-13,18,9,'#17253b')
+  r(-7,-6,14,4,'#17253b')
+  r(-6,-11,12,7,'#ffedc5')
+  r(-9,-11,10,5,tone)
+  r(-7,-9,7,2,'#e3ffef6e')
+  c.translate(peck?5:0,peck?8:0)
+  r(0,-18,10,11,'#17253b')
+  r(2,-16,6,6,tone)
+  r(6,-15,2,2,'#111127')
+  r(10,-13,4,3,'#ffb753')
+  c.restore()
+}
+const skylights=[[1400,1110],[2150,2580],[1860,3970]]
+export function overflight(ms,index,s,still) {
+  if(still)return null
+  // An occasional long-tailed shape can cross one skylight on a stormy night.
+  const time=ms/1000+index*37
+  if(s.night)return s.storm&&time%367<.6?{kind:'shadow',t:time%367/.6}:null
+  if(s.storm)return null
+  if(time%113<8)return {kind:'hawk',t:time%113/8}
+  if(time%43<6)return {kind:'flock',t:time%43/6}
+  return null
+}
+function overhead(c,flight) {
+  if(!flight)return
+  const {kind,t}=flight
+  if(kind==='flock'){
+    for(let i=0;i<7;i++){
+      const row=Math.ceil(i/2)
+      bird(c,t*690-row*37-58,147+(i%2?-1:1)*row*26,1.35,'#2020394d',4+3*Math.sin(31*t+i))
+    }
+    return
+  }
+  c.save()
+  if(kind==='hawk'){
+    // Gliding wings, fingers and broad tail.
+    c.translate(510-580*t,76+119*t+24*Math.sin(Math.PI*t))
+    c.rotate(Math.PI*1.41)
+    c.fillStyle='#20203963'
+    c.beginPath()
+    c.moveTo(0,-13)
+    for(const [x,y] of [[4,-8],[26,-10],[46,-18],[42,-11],[51,-14],[42,-5],[46,-4],[29,3],[7,5],
+      [4,11],[10,23],[-10,23],[-4,11],[-7,5],[-29,3],[-46,-4],[-42,-5],[-51,-14],[-42,-11],
+      [-46,-18],[-26,-10],[-4,-8]])c.lineTo(x,y)
+    c.fill()
+  }else{
+    c.translate(-180+890*t,156-62*t)
+    c.rotate(-.18)
+    c.fillStyle='#09051d94'
+    c.beginPath()
+    c.moveTo(-188,36)
+    c.quadraticCurveTo(-80,4,-14,2)
+    c.lineTo(-64,-113)
+    c.quadraticCurveTo(-23,-73,53,-103)
+    c.lineTo(23,-10)
+    c.lineTo(91,-16)
+    c.lineTo(119,-4)
+    c.lineTo(26,10)
+    c.lineTo(43,113)
+    c.quadraticCurveTo(-12,62,-77,105)
+    c.lineTo(-14,11)
+    c.fill()
+  }
+  c.restore()
+}
+
 function bird(c,x,y,size,color,wing) {
   c.save()
   c.translate(x,y)
@@ -454,19 +998,169 @@ function ballSprite(c,b,goalTime,reduced) {
 export function atmosphere(api) {
   const a=audio(api)
 
-  let ms=Date.now(), weather=sky(ms), expiry=api.local('buzz',0), lastThunder=0
-  const drunk=()=>strength(expiry,Date.now())
+  let clockOffsetMs=Number.isFinite(api?.clockOffsetMs)?api.clockOffsetMs:0
+  const serverNow=()=>Date.now()+clockOffsetMs
+  function setClockOffset(offsetMs) {
+    if(Number.isFinite(offsetMs)) clockOffsetMs=offsetMs
+    return clockOffsetMs
+  }
+  let ms=serverNow(), lastStepMs=ms, weather=sky(ms), expiry=api.local('buzz',0), lastThunder=0
+  const clock=()=>denTime(ms,a.records[weather.night?3:2].beat,weather.night,a.gentle())
+  let stage=clock()
+  const drunk=()=>strength(expiry,serverNow())
   const balls=pitches.map(({x,y},i)=>({key:'ball'+i,home:{x,y,z:0},b:{x,y,z:0},goalTime:-1}))
   const glass=api.objects.filter(o=>o.kind==='window')
   const lamps=api.objects.filter(o=>['lamp','fire','jukebox','music','pool','desk','bar'].includes(o.kind))
   const cabinets=api.objects.filter(o=>o.kind==='cabinet')
-  function step() {
-    ms=Date.now()
+  const autoCloseObjects=api.objects.filter(o=>
+    (o.kind==='shutter'&&o.key==='breakroom')||
+    (o.kind==='gate'&&AUTO_CLOSE_GATES.includes(o.key))
+  )
+  const openSince=new Map()
+  const nextCloseAttemptAt=new Map()
+  const AUTO_CLOSE_RETRY_MS=2500
+  const roomAlarms={
+    arcade:{active:false,elapsed:0,intensity:0,lightLevel:1,closingPending:false,dimming:false,reloaded:false,nextToneAt:0,nextWriteAt:0},
+    den:{active:false,elapsed:0,intensity:0,lightLevel:1,closingPending:false,dimming:false,reloaded:false,nextToneAt:0,nextWriteAt:0},
+  }
+  const actorList=()=>[api.player,...(typeof api.people==='function'?api.people():[])].filter(Boolean)
+  const objGap=(p,o)=>Math.hypot(Math.max(0,Math.abs((p?.x??0)-(o?.x??0))-(o?.w??0)/2),Math.max(0,Math.abs((p?.y??0)-(o?.y??0))-(o?.h??0)/2))
+  const canAutoWrite=o=>api.online?.()!==true||objGap(api.player,o)<=150
+  const roomKeyOf=name=>name==='Arcade'||name==='arcade'?'arcade':name==='Den'||name==='den'?'den':null
+  function roomLightLevel(name){
+    const key=roomKeyOf(name)
+    return key?roomAlarms[key].lightLevel:1
+  }
+  function alarmState(){
+    const active=roomAlarms.arcade.active||roomAlarms.den.active
+    const intensity=Math.max(roomAlarms.arcade.intensity,roomAlarms.den.intensity)
+    const banner=roomAlarms.arcade.active&&roomAlarms.den.active
+      ?'Gate warning · Arcade & Den closing'
+      :roomAlarms.arcade.active?'Gate warning · Arcade closing'
+      :roomAlarms.den.active?'Gate warning · Den closing':''
+    return {
+      active,
+      intensity:Number(intensity.toFixed(3)),
+      arcade:{active:roomAlarms.arcade.active,intensity:Number(roomAlarms.arcade.intensity.toFixed(3)),lightLevel:Number(roomAlarms.arcade.lightLevel.toFixed(3))},
+      den:{active:roomAlarms.den.active,intensity:Number(roomAlarms.den.intensity.toFixed(3)),lightLevel:Number(roomAlarms.den.lightLevel.toFixed(3))},
+      banner,
+    }
+  }
+  function triggerAlarm(key){
+    const rk=roomKeyOf(key)
+    if(!rk)return false
+    const st=roomAlarms[rk]
+    st.active=true
+    st.closingPending=true
+    st.dimming=false
+    st.reloaded=false
+    st.elapsed=0
+    st.intensity=0.25
+    st.nextToneAt=0
+    st.nextWriteAt=0
+    return true
+  }
+  function stepAlarms(safeDt){
+    const people=actorList()
+    const readConfirmed=(k,f)=>typeof api.confirmed==='function'?api.confirmed(k,f):api.read(k,f)
+    for(const [rk,st] of Object.entries(roomAlarms)){
+      const target=ROOM_RECTS[rk].name
+      const isClosed=readConfirmed(rk,false)===true
+      if(st.active){
+        st.elapsed+=safeDt
+        st.intensity=clamp(0.25+st.elapsed/6*0.75,0.25,1)
+        const occupied=typeof api.room==='function'&&people.some(p=>api.room(p.x,p.y)===target)
+        const doorwayBlocked=api.objects.some(o=>o.kind==='shutter'&&o.key===rk&&people.some(p=>inside(p,o,12)))
+        if(!occupied&&!doorwayBlocked){
+          if(isClosed){
+            st.active=false
+            st.closingPending=false
+            st.intensity=0
+            st.dimming=true
+            a.sound('gate')
+          }else if(ms>=st.nextWriteAt&&api.objects.some(o=>o.kind==='button'&&o.key===rk&&canAutoWrite(o))){
+            st.nextWriteAt=ms+AUTO_CLOSE_RETRY_MS
+            api.write?.(rk,true)
+            if(readConfirmed(rk,false)===true){
+              st.active=false
+              st.closingPending=false
+              st.intensity=0
+              st.dimming=true
+              a.sound('gate')
+            }
+          }
+        }else if(st.elapsed>=st.nextToneAt){
+          const cadence=Math.max(0.32,1.1-st.intensity*0.72)
+          st.nextToneAt=st.elapsed+cadence
+          if(!a.gentle()){
+            const freq=420+st.intensity*440
+            a.voice(freq,0.18,0.06+st.intensity*0.07,'sawtooth',0,1.08,'actions')
+          }
+        }
+      }else if(st.dimming){
+        if(!isClosed){
+          st.dimming=false
+          continue
+        }
+        st.lightLevel=Math.max(0,st.lightLevel-safeDt*1.25)
+        if(st.lightLevel===0&&!st.reloaded){
+          st.reloaded=true
+          st.dimming=false
+          api.onRoomEmptyReload?.(target)
+        }
+      }else if(!isClosed&&st.lightLevel<1){
+        st.lightLevel=Math.min(1,st.lightLevel+safeDt*2.5)
+        if(st.lightLevel===1)st.reloaded=false
+      }
+    }
+  }
+  function stepAutoClose(){
+    if(!autoCloseObjects.length)return
+    const people=actorList()
+    for(const o of autoCloseObjects){
+      const key=o.key
+      const isClosed=key==='breakroom'
+        ?api.read(key,false)===true
+        :(!api.read(o.gateKey,true)||api.read(key,true)===true)
+      if(isClosed){
+        openSince.delete(key)
+        nextCloseAttemptAt.delete(key)
+        continue
+      }
+      const someoneInThreshold=people.some(p=>inside(p,o,12))
+      if(someoneInThreshold){
+        openSince.delete(key)
+        nextCloseAttemptAt.delete(key)
+        continue
+      }
+      if((nextCloseAttemptAt.get(key)??0)>ms)continue
+      if(!canAutoWrite(o)){
+        openSince.delete(key)
+        continue
+      }
+      if(!openSince.has(key)){
+        openSince.set(key,ms)
+        continue
+      }
+      if(ms-openSince.get(key)>=AUTO_CLOSE_MS){
+        openSince.delete(key)
+        nextCloseAttemptAt.set(key,ms+AUTO_CLOSE_RETRY_MS)
+        if(api.write?.(key,true)!==false)a.sound('gate')
+      }
+    }
+  }
+  function step(dt) {
+    ms=serverNow()
+    const safeDt=Number.isFinite(dt)&&dt>=0?Math.min(1,dt):Math.max(0,Math.min(1,(ms-lastStepMs)/1000))
+    lastStepMs=ms
     weather=sky(ms)
-    a.play(ms,weather)
+    stage=clock()
+    a.play(ms,weather,stage)
+    stepAlarms(safeDt)
+    stepAutoClose()
     if(weather.storm && ms%38000<1400 && ms-lastThunder>30000 && api.player.y>=220) {
       lastThunder=ms
-      a.voice(67,2,a.gentle() ? .028 : .075,'triangle',.35,.42,'ambience')
+      a.thunder()
     }
     for(const ball of balls) {
       const start=api.read(ball.key,null)
@@ -493,15 +1187,17 @@ export function atmosphere(api) {
       }
     }
   }
+  const canKick=()=>balls.some(o=>o.b.z<=60&&distance(api.player,o.b)<46)
   function kick(lob=false) {
     const ball=balls.filter(o=>o.b.z<=60 && distance(api.player,o.b)<46)
       .sort((p,q)=>distance(api.player,p.b)-distance(api.player,q.b))[0]
     if(!ball) return false
+    if(!Number.isFinite(api.player?.x)||!Number.isFinite(api.player?.y)) return false
     const {x,y,z}=ball.b
     const angle=Math.atan2(y-api.player.y,x-api.player.x), speed=lob?480:620
     let mask=0
-    dynamicKeys.forEach((k,i)=>{if(api.read(k,i>=2)) mask|=1<<i})
-    api.write(ball.key,{x,y,z,vx:speed*Math.cos(angle),vy:speed*Math.sin(angle),vz:lob?325:54,t:Date.now(),mask})
+    dynamicKeys.forEach((k,i)=>{if(api.read(k,k!=='breakroom'&&i>=2)) mask|=1<<i})
+    api.write(ball.key,{x,y,z,vx:speed*Math.cos(angle),vy:speed*Math.sin(angle),vz:lob?325:54,t:serverNow(),mask})
     a.sound('kick')
     return true
   }
@@ -515,7 +1211,7 @@ export function atmosphere(api) {
         const drinks=api.skin?.drinks
         for(const [label,amount] of [[(drinks?.[0]??'Seltzer')+' • clear',0],[(drinks?.[1]??'Amber ale')+' • mild',.28],[(drinks?.[2]??'Moonlit punch')+' • strong',.65]]) {
           button(panel,label,()=>{
-            expiry=Date.now()+(amount?clamp(drunk()+amount):0)*120000
+            expiry=serverNow()+(amount?clamp(drunk()+amount):0)*120000
             api.save('buzz',expiry)
             a.sound('glass')
             api.close()
@@ -532,12 +1228,39 @@ export function atmosphere(api) {
       case 'shutter':
       case 'button': {
         if(o.gateKey && !api.read(o.gateKey,true)) {api.say('Rails lowered');break}
-        const closing=!api.read(o.key,!['arcade','den'].includes(o.key))
-        if(closing && blocked(o,api.objects,[api.player,...api.people()],api.room)) {
+        const closing=!api.read(o.key,!['arcade','den','breakroom'].includes(o.key))
+        const anyAlarm=roomAlarms.arcade.active||roomAlarms.den.active
+        if(o.key==='breakroom'&&!closing&&anyAlarm){
+          const here=typeof api.room==='function'?api.room(api.player.x,api.player.y):''
+          // Allow exiting from inside Arcade; block opening from Backroom/Warehouse side while alarm is active.
+          if(here!=='Arcade'){
+            a.voice(196,0.25,0.08,'triangle',0,0.72,'actions')
+            api.say?.('Lockdown active · Breakroom door locked')
+            break
+          }
+        }
+        const people=actorList()
+        if(closing && (o.key==='arcade'||o.key==='den') && blocked(o,api.objects,people,api.room)) {
+          triggerAlarm(o.key)
+          a.voice(420,0.2,0.08,'sawtooth',0,1.08,'actions')
+          api.say?.((ROOM_RECTS[o.key].name)+' closing · exit room')
+          break
+        }
+        if(closing && blocked(o,api.objects,people,api.room)) {
           api.say('Space occupied')
           break
         }
         if(api.write(o.key,closing)!==false){
+          if(!closing&&(o.key==='arcade'||o.key==='den')){
+            const st=roomAlarms[o.key]
+            st.active=false;st.closingPending=false;st.dimming=false;st.intensity=0;st.reloaded=false
+          }else if(closing&&(o.key==='arcade'||o.key==='den')){
+            roomAlarms[o.key].dimming=true
+            roomAlarms[o.key].reloaded=false
+          }else if(!closing){
+            openSince.set(o.key,ms)
+            nextCloseAttemptAt.delete(o.key)
+          }
           a.sound('gate')
           api.say?.((o.label||'Gate')+(closing?' closed':' open'))
         }
@@ -592,6 +1315,9 @@ export function atmosphere(api) {
         c.fillRect(Math.round(px)-3,Math.round(py)-3,9,9)
       }
     }
+    for(const o of garden)if(visible(o.x,o.y,102)){
+      finch(c,birdPose(o,ms,weather,stage.still),api.palette?.honey??'#ffbf72')
+    }
     for(const m of cabinets) {
       if(!visible(m.x,m.y,75))continue
       const dir=m.facing==='north'?-1:1
@@ -643,7 +1369,7 @@ export function atmosphere(api) {
         glow(o.x,o.y-32,fire?182+9*Math.sin(t*9):108,fire?'#ff71252b':'#ffe58b1c')
       }
     }
-    for(const [u,v] of [[1400,1110],[2150,2580],[1860,3970]]) {
+    for(const [index,[u,v]] of skylights.entries()) {
       const left=u+192*Math.cos(sun)-224, top=v-146-109*Math.sin(sun)
       if(!visible(left+220,top+140,440)) continue
       glow(left+220,top+140,395,'rgba(255,200,140,'+light*.086+')')
@@ -663,11 +1389,8 @@ export function atmosphere(api) {
           c.fill()
         }
       }
-      const eclipse=night && storm, flight=(t+v*.07)%(eclipse?107:43)
-      if(!reduced && eclipse && flight<.65) bird(c,left+flight*1280-160,top+130,18,'#150e2b52',7)
-      else if(!reduced && !night && flight<5) for(let i=0;i<5;i++) {
-        bird(c,left+flight*140-28*i,top+133+(i%2?-1:1)*i*23,i===0?2:1.3,'#1d1d3036',4+3*Math.sin(6*t+i))
-      }
+      c.translate(left,top)
+      overhead(c,overflight(ms,index,weather,reduced))
       c.restore()
     }
     for(const o of glass) {
@@ -682,31 +1405,40 @@ export function atmosphere(api) {
           if(yy<o.y-41 || yy>o.y-32)c.fillRect(xx,yy,2,6)
         }
       }
-      if(!night && !storm && random(Math.floor(t/31)+o.x)<.42) {
-        c.save()
-        c.globalCompositeOperation='source-over'
-        c.fillStyle='#1c2338'
-        c.fillRect(o.x-7,o.y-32,13,9)
-        c.fillRect(o.x+2,o.y-38,8,8)
-        c.fillStyle='#ffb361'
-        c.fillRect(o.x+10,o.y-35,4,3)
-        c.restore()
-      }
+      finch(c,birdPose(o,ms,weather,reduced),api.palette?.mint??'#73d7d1')
     }
     if(visible(2480,770,700)) {
       if(night) for(let i=0;i<4;i++) {
-        const phase=t*.9+i*tau/4
+        const phase=(reduced?0:ms*a.records[3].beat*tau/960000)+i*tau/4
         glow(2480+230*Math.sin(phase),770+147*Math.cos(phase),194,i%2?'#f52a9e30':'#39d6f039')
       } else glow(2480,770,275,'#7736dc1c')
     }
     if(storm && !reduced && ms%38000<1100) {
       const intensity=Math.sin(Math.PI*(ms%38000)/1100)
-      for(const [u,v] of [[1400,1110],[2150,2580],[1860,3970]])glow(u,v,520,'rgba(150,190,255,'+intensity*.14+')')
+      for(const [u,v] of skylights)glow(u,v,520,'rgba(150,190,255,'+intensity*.14+')')
       for(const o of glass)glow(o.x,o.y,300,'rgba(150,190,255,'+intensity*.09+')')
+    }
+    c.globalCompositeOperation='source-over'
+    for(const [rk,st] of Object.entries(roomAlarms)){
+      const rect=ROOM_RECTS[rk]
+      if(st.lightLevel<1){
+        c.fillStyle='rgba(0,0,0,'+clamp(1-st.lightLevel)+')'
+        c.fillRect(rect.x,rect.y,rect.w,rect.h)
+      }
+      if(st.active&&!reduced&&st.intensity>0){
+        const pulse=0.72+0.28*Math.sin(t*(3+7*st.intensity))
+        c.fillStyle='rgba(215,34,48,'+(st.intensity*0.34*pulse)+')'
+        c.fillRect(rect.x,rect.y,rect.w,rect.h)
+      }
     }
     const buzz=drunk()
     if(buzz>0 && !reduced) {
-      c.globalCompositeOperation='source-over'
+      if(buzz>=0.15){
+        // Warm glow boost for low/moderate buzz (0.15..0.65) and heavier warmth above 0.65.
+        const warmth=buzz<0.65?0.06+((buzz-0.15)/0.5)*0.08:0.14+((buzz-0.65)/0.35)*0.06
+        c.fillStyle='rgba(255,196,120,'+warmth.toFixed(3)+')'
+        c.fillRect(x-w/2,y-h/2,w,h)
+      }
       const vignette=c.createRadialGradient(x,y,0,x,y,Math.hypot(w,h)*.5)
       vignette.addColorStop(.48,'transparent')
       vignette.addColorStop(1,'rgba(242,107,90,'+buzz*(.3+.06*Math.cos(t*2))+')')
@@ -717,11 +1449,45 @@ export function atmosphere(api) {
   }
   function settings(){
     const panel=api.panel('Local preferences')
+    const track=document.createElement('p')
+    track.textContent='Den · '+a.records[weather.night?3:2].name+' · '+stage.style
+    panel.append(track)
     controls(panel,a).open=true
     const mute=button(panel,a.muted()?'Sound on':'Mute',()=>{
       a.mute()
       mute.textContent=a.muted()?'Sound on':'Mute'
     })
   }
-  return {settings,night:()=>weather.night,sound:a.sound,step,draw,effects,act,kick,drunk,mute:a.mute,muted:a.muted}
+  function ballSignature(){
+    let moving=false
+    const parts=[]
+    for(const ball of balls){
+      const b=ball.b
+      const x=Math.round(b.x*2)/2
+      const y=Math.round(b.y*2)/2
+      const z=Math.round(b.z*2)/2
+      const inFlight=Boolean(ball.path&&(Math.abs(b.vx)>0||Math.abs(b.vy)>0||Math.abs(b.vz)>0||b.z>0))
+      if(inFlight)moving=true
+      parts.push(x+','+y+','+z+','+(ball.goalTime>=0&&ball.goalTime<.85?1:0))
+    }
+    return (moving?1:0)+':'+parts.join(';')
+  }
+  function skySummary(){
+    return {
+      night:weather.night,
+      storm:weather.storm,
+      rain:Math.round(weather.rain*100)/100,
+      cloud:Math.round(weather.cloud*100)/100,
+      light:Math.round(weather.light*100)/100,
+      sun:Math.round(weather.sun*100)/100,
+    }
+  }
+  return {
+    settings,stage:()=>stage,night:()=>weather.night,weather:skySummary,ballSignature,sound:a.sound,setSkin:a.setSkin,step,draw,effects,act,kick,canKick,drunk,
+    mute:a.mute,muted:a.muted,
+    reducedMotionIndicator:()=>reducedMotionIndicator(drunk(),a.gentle()),
+    roomLightLevel,alarmState,triggerAlarm,
+    setClockOffset,clockOffset:()=>clockOffsetMs,
+    barrierCache:a.barrierCache,prefs:a.prefs,dispose:a.dispose,
+  }
 }

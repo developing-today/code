@@ -38,12 +38,12 @@ The `Vary` response header tells shared caches which request headers change the 
 
 ## 3. Design Implications for ID
 
-| Endpoint Class | Recommended `Cache-Control` / `ETag` Policy | Guardrail |
-| :--- | :--- | :--- |
-| Public hashed static assets | `public, max-age=31536000, immutable` + `Vary: Accept-Encoding` | URL must change whenever bytes change |
-| Public mutable pages / feeds | `public, max-age=60, stale-while-revalidate=300` + ETag | Never include user-specific state or CSRF tokens in public-cached HTML |
-| Authenticated / private docs | `private, no-cache` + strong ETag (`If-None-Match` -> `304`) | Browser revalidates cheaply without shared proxies ever caching private data |
-| Sensitive secrets / auth endpoints | `private, no-store` | Prevents disk/proxy persistence of tokens, keys, or auth callbacks |
+| Endpoint Class                     | Recommended `Cache-Control` / `ETag` Policy                     | Guardrail                                                                    |
+| :--------------------------------- | :-------------------------------------------------------------- | :--------------------------------------------------------------------------- |
+| Public hashed static assets        | `public, max-age=31536000, immutable` + `Vary: Accept-Encoding` | URL must change whenever bytes change                                        |
+| Public mutable pages / feeds       | `public, max-age=60, stale-while-revalidate=300` + ETag         | Never include user-specific state or CSRF tokens in public-cached HTML       |
+| Authenticated / private docs       | `private, no-cache` + strong ETag (`If-None-Match` -> `304`)    | Browser revalidates cheaply without shared proxies ever caching private data |
+| Sensitive secrets / auth endpoints | `private, no-store`                                             | Prevents disk/proxy persistence of tokens, keys, or auth callbacks           |
 
 ## 4. Open Questions and Follow-Up Hooks
 

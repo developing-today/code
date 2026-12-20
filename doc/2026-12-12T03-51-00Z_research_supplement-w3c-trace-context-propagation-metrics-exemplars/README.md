@@ -15,12 +15,13 @@ high-cardinality metric labels.
 
 ## 2. W3C Trace Context Header Contract (`G55`)
 
-| Header | Purpose | Mandatory Compliance Rules |
-| --- | --- | --- |
+| Header            | Purpose                                                                                                               | Mandatory Compliance Rules                                                                                                                                                                               |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **`traceparent`** | Portable, fixed-length position of the request in the trace graph (`version`, `trace-id`, `parent-id`, `trace-flags`) | Must always be set when participating; on outgoing calls update `parent-id` to current operation and set `sampled` flag; if invalid/unparseable, generate a fresh `traceparent` and discard `tracestate` |
-| **`tracestate`** | Optional vendor-specific key/value list extending `traceparent` | Invalid without an accompanying `traceparent` (MUST be discarded if `traceparent` is absent); added/modified keys MUST move to the left (beginning) of the list; do not delete foreign vendor keys |
+| **`tracestate`**  | Optional vendor-specific key/value list extending `traceparent`                                                       | Invalid without an accompanying `traceparent` (MUST be discarded if `traceparent` is absent); added/modified keys MUST move to the left (beginning) of the list; do not delete foreign vendor keys       |
 
 Primary references:
+
 - W3C Trace Context Recommendation (`traceparent` / `tracestate`): https://www.w3.org/TR/trace-context/
 - `tracing_opentelemetry::OpenTelemetryLayer` docs: https://docs.rs/tracing-opentelemetry/latest/tracing_opentelemetry/struct.OpenTelemetryLayer.html
 - `autometrics::exemplars` (Prometheus / OpenMetrics exemplar attachment from `tracing-opentelemetry`): https://docs.rs/autometrics/latest/autometrics/exemplars/index.html

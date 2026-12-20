@@ -4,7 +4,7 @@
 - **Track / Tasks**: Track A (`A289`, `A290`, `A291`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - B. Chattopadhyay et al., *Procella: Unifying serving and analytical data at YouTube*, PVLDB 12(12): 2022--2034, 2019 (DOI `10.14778/3352063.3352121`): https://www.vldb.org/pvldb/vol12/p2022-chattopadhyay.pdf
+  - B. Chattopadhyay et al., _Procella: Unifying serving and analytical data at YouTube_, PVLDB 12(12): 2022--2034, 2019 (DOI `10.14778/3352063.3352121`): https://www.vldb.org/pvldb/vol12/p2022-chattopadhyay.pdf
   - Google Research Publication Record: https://research.google/pubs/procella-unifying-serving-and-analytical-data-at-youtube/
 
 ## 1. Unified Workload Scope and Disaggregated Architecture (A289)

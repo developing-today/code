@@ -343,7 +343,7 @@ pub const REGISTRY: &[ElementSpec] = &[
         purpose: "Inline program text",
         role: "code",
         required: &[],
-        optional: &[],
+        optional: &["bind"],
         enums: &[],
     },
     ElementSpec {
@@ -351,7 +351,7 @@ pub const REGISTRY: &[ElementSpec] = &[
         purpose: "Block of preformatted text, whitespace kept",
         role: "generic (preformatted)",
         required: &[],
-        optional: &[],
+        optional: &["lang"],
         enums: &[],
     },
     ElementSpec {
@@ -375,8 +375,8 @@ pub const REGISTRY: &[ElementSpec] = &[
         purpose: "Panes laid side by side (h) or stacked (v)",
         role: "group",
         required: &[],
-        optional: &["dir", "weights"],
-        enums: &[("dir", &["h", "v"])],
+        optional: &["dir", "direction", "weights"],
+        enums: &[("dir", &["h", "v"]), ("direction", &["h", "v"])],
     },
     ElementSpec {
         name: "status-bar",
@@ -542,4 +542,24 @@ pub const CONDITIONAL_EMBELLISHMENT: &[&str] =
 pub fn is_embellishment(el: &crate::Element) -> bool {
     CONDITIONAL_EMBELLISHMENT.contains(&el.name.as_str())
         || (el.name == "raw" && el.attr("kind") == Some("css"))
+}
+
+// Shared by the native and web source artifact projections.
+pub(crate) fn cell_role(variant: Option<&str>) -> Option<&'static str> {
+    match variant {
+        Some("header") => Some("columnheader"),
+        Some("data") => Some("cell"),
+        _ => None,
+    }
+}
+
+// Shared by the native and web source artifact projections.
+pub(crate) fn preference_role(variant: Option<&str>) -> Option<&'static str> {
+    match variant {
+        Some("toggle") => Some("checkbox"),
+        Some("choice") => Some("combobox"),
+        Some("text") => Some("textbox"),
+        Some("number") => Some("spinbutton"),
+        _ => None,
+    }
 }

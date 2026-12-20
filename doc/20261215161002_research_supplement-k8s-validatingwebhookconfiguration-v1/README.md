@@ -4,8 +4,8 @@
 - **Batch / Track**: `21513-b213` / Track F (`F280`-`F282`)
 - **Primary References**:
   - Kubernetes API Reference: `ValidatingWebhookConfiguration` (`https://kubernetes.io/docs/reference/kubernetes-api/admissionregistration/validating-webhook-configuration-v1/`).
-  - Kubernetes Documentation: *Dynamic Admission Control* (`https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/`).
-  - Kubernetes Documentation: *Admission Webhook Good Practices* (`https://kubernetes.io/docs/concepts/cluster-administration/admission-webhooks-good-practices/`).
+  - Kubernetes Documentation: _Dynamic Admission Control_ (`https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/`).
+  - Kubernetes Documentation: _Admission Webhook Good Practices_ (`https://kubernetes.io/docs/concepts/cluster-administration/admission-webhooks-good-practices/`).
 
 ## 1. Role in the Admission Pipeline
 

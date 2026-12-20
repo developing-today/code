@@ -7,7 +7,7 @@
 
 ## 1. Purpose and Scope
 
-This supplement synthesizes Douglas B. Terry, Marvin M. Theimer, Karin Petersen, Alan J. Demers, Mike J. Spreitzer, and Carl H. Hauser, *"Managing Update Conflicts in Bayou, a Weakly Connected Replicated Storage System"* (SOSP 1995; ACM SIGOPS OSR Vol. 29, No. 5, pp. 172-182; [UT Austin PDF](https://www.cs.utexas.edu/~lorenzo/corsi/cs380d/papers/p172-terry.pdf), [Papers We Love index](https://paperswelove.org/papers/managing-update-conflicts-in-bayou-a-weakly-connec-895bba0a/)).
+This supplement synthesizes Douglas B. Terry, Marvin M. Theimer, Karin Petersen, Alan J. Demers, Mike J. Spreitzer, and Carl H. Hauser, _"Managing Update Conflicts in Bayou, a Weakly Connected Replicated Storage System"_ (SOSP 1995; ACM SIGOPS OSR Vol. 29, No. 5, pp. 172-182; [UT Austin PDF](https://www.cs.utexas.edu/~lorenzo/corsi/cs380d/papers/p172-terry.pdf), [Papers We Love index](https://paperswelove.org/papers/managing-update-conflicts-in-bayou-a-weakly-connec-895bba0a/)).
 
 ## 2. System Model and Write Triples (`A202`)
 
@@ -21,7 +21,7 @@ Because storage-layer read/write timestamps cannot distinguish benign concurrent
 
 ## 3. Tentative vs Committed Writes, Rollback/Replay & Stability (`A203`)
 
-- **Tentative execution**: A newly accepted write is applied locally as *tentative* and ordered by `(accept-timestamp, server-id)`. When pairwise anti-entropy delivers an earlier-ordered write from another server, the replica rolls back its tentative log, inserts the new write in order, and deterministically replays all subsequent writes (re-evaluating each dependency check and merge procedure).
+- **Tentative execution**: A newly accepted write is applied locally as _tentative_ and ordered by `(accept-timestamp, server-id)`. When pairwise anti-entropy delivers an earlier-ordered write from another server, the replica rolls back its tentative log, inserts the new write in order, and deterministically replays all subsequent writes (re-evaluating each dependency check and merge procedure).
 - **Commitment and stability**: A write becomes **stable** (committed) once its position in the total order can never change, assigned a monotonically increasing Commit Sequence Number (CSN) by a designated primary replica.
 - **Prefix property and log truncation**: Because committed writes obey the prefix property (knowing CSN `x` implies knowing all committed writes `< x`), a replica can checkpoint its committed database state as of its highest known CSN, discard committed log entries, and restrict rollback/replay strictly to the tentative tail.
 

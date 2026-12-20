@@ -149,24 +149,34 @@ function fixture() {
     }
   }
   let seq=0
+  const tombstones=new Map()
   const transport=async(id,{op,name,base,rev,cursor},bytes)=>{
     assert.equal(id,owner)
-    if(op==='list')return {items:[...files.values()].map(f=>f.item).filter(i=>i.name>=cursor).sort((a,b)=>a.name.localeCompare(b.name))}
-    const old=files.get(name)
-    if(op==='write'){
-      assert.equal(base,null)
-      assert.ok(bytes.length<=512*1024)
-      const item={name,rev:'r'+(++seq)}
-      files.set(name,{item,bytes})
-      return {item}
+    if(op==='list'){
+      // Use short pages to force cursors between children, including deleted names.
+      const rows=[...tombstones.values(),...[...files.values()].map(f=>f.item)]
+        .filter(i=>i.name>cursor).sort((a,b)=>a.name<b.name?-1:1)
+      return {items:rows.slice(0,2),cursor:rows.length>2?rows[1].name:null}
     }
-    if(!old)throw Error('Missing page')
-    if(op==='read'){assert.equal(rev,old.item.rev);return old.bytes}
-    assert.equal(op,'remove')
-    assert.equal(base,old.item.rev)
-    files.delete(name)
+    const old=files.get(name),current=old?.item??tombstones.get(name)
+    if(op==='read'){
+      assert.equal(rev,old?.item.rev)
+      return old.bytes
+    }
+    if(base!==(current?.rev??null))throw Error('Revision changed')
+    const item={name,rev:'r'+(++seq),updated:Date.now(),size:bytes?.length??0,deleted:op==='remove'}
+    if(op==='write'){
+      assert.ok(bytes.length<=512*1024)
+      tombstones.delete(name)
+      files.set(name,{item,bytes})
+    }else{
+      assert.equal(op,'remove')
+      files.delete(name)
+      tombstones.set(name,item)
+    }
+    return {item}
   }
-  return {owner,files,graph,transport,archive:archiveStore(owner,graph,transport)}
+  return {owner,files,tombstones,graph,transport,archive:archiveStore(owner,graph,transport)}
 }
 
 test('Private archive oracle isolates owners, reconstructs split recordings and removes only their pages',async()=>{
@@ -201,4 +211,181 @@ test('Archive failure oracle hides partial uploads and detects corrupt chunks be
   const leaf=[...files.values()].find(f=>f.item.name.startsWith('super/c1/'))
   leaf.bytes[leaf.bytes.length-1]^=1
   await assert.rejects(archive.latest(game))
+})
+
+const split=()=>session({clock:()=>600,settings:{speed:1,stage:'z'.repeat(125000)}})
+const store=(f,send=f.transport)=>archiveStore(f.owner,f.graph,send)
+const child=cmd=>cmd.name?.startsWith('super/c1/')
+const head=cmd=>cmd.name?.startsWith('super/r1/')
+const intent=cmd=>cmd.name?.startsWith('super/d1/')
+
+test('Archive cleanup • interrupted writes, quota, tombstone reuse and lost publication receipt',async()=>{
+  for(const fault of ['write','receipt','quota','published']){
+    const f=fixture(),large=split()
+    let failed=false
+    const archive=store(f,async(id,c,b)=>{
+      const fail=!failed&&c.op==='write'&&(
+        (['write','receipt'].includes(fault)&&child(c)&&c.name.endsWith('/1'))||
+        (['quota','published'].includes(fault)&&head(c)&&c.base!==null))
+      if(!fail)return f.transport(id,c,b)
+      failed=true
+      if(['receipt','published'].includes(fault))await f.transport(id,c,b)
+      throw Error(fault)
+    })
+    if(fault==='published'){
+      await archive.save(game,large)
+    }else{
+      await assert.rejects(archive.save(game,large),new RegExp(fault))
+      assert.equal(f.files.size,0)
+      assert.equal(await store(f).latest(game),null)
+      await store(f).save(game,large)
+    }
+    assert.ok(failed)
+    assert.deepEqual(await store(f).latest(game),large)
+  }
+})
+
+test('Archive cleanup • process loss leaves a recoverable lease, an abort is resumable immediately',async()=>{
+  for(const offline of [true,false]){
+    const f=fixture(),small=session(),large=split()
+    await f.archive.save(game,small)
+    let down=false
+    const archive=store(f,async(id,c,b)=>{
+      if(down)throw Error('Offline')
+      if(c.op==='write'&&child(c)&&c.name.endsWith('/1')){
+        down=offline
+        throw Error('Disconnected')
+      }
+      if(c.op==='remove'&&child(c))throw Error('Retry later')
+      return f.transport(id,c,b)
+    })
+    await assert.rejects(archive.save(game,large),/Offline|Retry later/)
+    assert.ok([...f.files.values()].some(({item})=>child(item)))
+    const fresh=store(f)
+    assert.deepEqual(await fresh.latest(game),small)
+    if(offline){
+      assert.equal(await fresh.recover(game),0)
+      const pending=[...f.files.values()].find(({item})=>head(item)&&item.size>7000)
+      pending.item.updated-=31*60000
+    }
+    assert.equal(await fresh.recover(game),1)
+    assert.equal(await fresh.recover(game),0)
+    assert.equal(f.files.size,1)
+    assert.deepEqual(await fresh.latest(game),small)
+    await fresh.save(game,large)
+    assert.deepEqual(await fresh.latest(game),large)
+  }
+})
+
+test('Archive deletion • retries after reload stay pinned across newer saves, missing children and lost receipts',async()=>{
+  for(const fault of ['child','head','ack','pin']){
+    const f=fixture(),small=session(),large=split(),newer=session({clock:()=>700})
+    await f.archive.save(game,small)
+    const target=await f.archive.save(game,large)
+    let down=false
+    const archive=store(f,async(id,c,b)=>{
+      if(down)throw Error('Offline')
+      if(c.op==='remove'&&(
+        (fault==='child'&&child(c)&&c.name.endsWith('/1'))||
+        (['head','ack'].includes(fault)&&head(c))||
+        (fault==='pin'&&intent(c)))){
+        if(fault==='ack')await f.transport(id,c,b)
+        down=true
+        throw Error('Offline')
+      }
+      return f.transport(id,c,b)
+    })
+    if(fault==='pin')assert.equal(await archive.removeLatest(game),true)
+    else await assert.rejects(archive.removeLatest(game),/Offline/)
+    assert.ok(down)
+    assert.ok([...f.files.values()].some(({item})=>intent(item)))
+    if(fault==='child'||fault==='head'){
+      assert.ok(f.files.has(target.name))
+      await assert.rejects(store(f).latest(game),/deletion pending/)
+    }
+    await store(f).save(game,newer)
+    assert.equal(await store(f).removeLatest(game),true)
+    assert.equal(f.files.size,2)
+    assert.deepEqual(await store(f).latest(game),newer)
+    assert.equal(await store(f).removeLatest(game),true)
+    assert.deepEqual(await store(f).latest(game),small)
+  }
+})
+
+test('Archive deletion • fail closed on full storage and changed child revisions',async()=>{
+  const f=fixture(),target=await f.archive.save(game,split()),n=f.files.size
+  const full=store(f,(id,c,b)=>{
+    if(c.op==='write'&&intent(c))throw Error('Quota')
+    return f.transport(id,c,b)
+  })
+  await assert.rejects(full.removeLatest(game),/Quota/)
+  assert.equal(f.files.size,n)
+  const page=[...f.files.values()].find(({item})=>child(item)&&item.name.endsWith('/0'))
+  page.item.rev='unrelated'
+  await assert.rejects(store(f).removeLatest(game),/segment changed/)
+  await assert.rejects(store(f).removeLatest(game),/segment changed/)
+  assert.ok(f.files.has(target.name))
+  assert.equal(f.files.get(page.item.name).item.rev,'unrelated')
+})
+
+test('Archive cleanup • late delivery of a timed-out segment cannot orphan a private page',async()=>{
+  const f=fixture()
+  let late
+  const archive=store(f,async(id,c,b)=>{
+    if(!late&&c.op==='write'&&child(c)){
+      late=()=>f.transport(id,c,b)
+      throw Error('Timeout')
+    }
+    return f.transport(id,c,b)
+  })
+  await assert.rejects(archive.save(game,split()),/Timeout/)
+  assert.equal(f.files.size,0)
+  await assert.rejects(late(),/Revision changed/)
+  assert.equal(f.files.size,0)
+})
+
+test('Pool exclusion oracle • verifyRun keeps replay valid but disables scoring and assessScore never calls authorize',async()=>{
+  const forbid=()=>{throw Error('Authority must not be called for Pool')}
+  const excluded=[
+    'pool',
+    'super-backroom-pool',
+    'backroom-pool-table',
+    'super-pool-table',
+    '  BACKROOM_POOL  ',
+    '\uff50\uff4f\uff4f\uff4c',
+    'super/backroom/pool',
+    'pool.table',
+    'super\\backroom\\pool',
+    'super\\backroom\\pool\\table',
+    'pool\u200btable',
+    '  _super - backroom - pool_  ',
+    '%252570%25256f%25256f%25256c',
+    'po\u0301ol',
+    'p\u034fool',
+    'p\u3164ool',
+    'p\uffa0ool',
+    '\u00adpool',
+    'p\u2800ool',
+    '%252525252570%25252525256f%25252525256f%25252525256c',
+  ]
+  for(const id of excluded){
+    const poolGame={...game,id}
+    const r=createRun(poolGame,{...options,id:'pool-run'})
+    r.tick();r.input({d:-1});r.tick();r.end()
+    const out=r.export()
+    const checked=verifyRun(poolGame,out)
+    assert.equal(checked.ok,true,`replay stays valid for ${JSON.stringify(id)}`)
+    assert.equal(checked.candidate,false,`candidate must be false for ${JSON.stringify(id)}`)
+    assert.equal(checked.eligible,false,`eligible must be false for ${JSON.stringify(id)}`)
+    assert.deepEqual(checked.leaderboard,{disabled:true,reason:'pool_has_no_score'})
+    assert.equal((await assessScore(poolGame,out,forbid)).eligible,false)
+  }
+  const chemGame={...game,id:'pool-chemistry'}
+  const chemRun=createRun(chemGame,{...options,id:'chem-run'})
+  chemRun.tick();chemRun.input({d:-1});chemRun.tick();chemRun.end()
+  const chemChecked=verifyRun(chemGame,chemRun.export())
+  assert.equal(chemChecked.ok,true)
+  assert.equal(chemChecked.candidate,true)
+  assert.equal(Object.hasOwn(chemChecked,'leaderboard'),false)
+  assert.equal((await assessScore(chemGame,chemRun.export(),async()=>true)).eligible,true)
 })

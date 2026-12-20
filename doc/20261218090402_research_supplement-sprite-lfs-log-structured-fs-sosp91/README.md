@@ -1,7 +1,7 @@
 # Sprite LFS -- The Design and Implementation of a Log-Structured File System (SOSP 1991 / TOCS 1992)
 
 - **Track / Cells**: Track A (`A451`, `A452`, `A453`)
-- **Primary Source**: M. Rosenblum and J. K. Ousterhout, "The Design and Implementation of a Log-Structured File System," *Proceedings of the 13th ACM SOSP* (1991) and *ACM Transactions on Computer Systems* 10(1), pp. 26-52 (Feb. 1992): https://web.stanford.edu/~ouster/cgi-bin/papers/lfs.pdf
+- **Primary Source**: M. Rosenblum and J. K. Ousterhout, "The Design and Implementation of a Log-Structured File System," _Proceedings of the 13th ACM SOSP_ (1991) and _ACM Transactions on Computer Systems_ 10(1), pp. 26-52 (Feb. 1992): https://web.stanford.edu/~ouster/cgi-bin/papers/lfs.pdf
 
 ## Core Insight: Write-Dominated Disk Workloads
 

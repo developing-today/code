@@ -21,9 +21,11 @@ Kangaroo (SOSP 2021 Best Paper) combines both designs into a complementary hiera
 3. **KSet (~95% of flash)**: A large on-flash set-associative cache with per-set in-DRAM **Bloom filters** (to avoid unnecessary flash reads on misses) and no per-object DRAM index.
 
 ### Lookup Path
+
 Lookups probe sequentially: (1) DRAM cache -> (2a) KLog's partitioned index and (2b) KLog on flash -> (3a) KSet's per-set Bloom filter and (3b) KSet on flash.
 
 ### Amortized Flush & Threshold Admission
+
 When an object is evicted from KLog toward KSet, Kangaroo calls `Enumerate-Set` to gather **all objects currently in KLog that hash to the same KSet** and moves them together in one flash write. Under Kangaroo's **threshold admission** policy, objects are admitted from KLog to KSet only when enough hash collisions accumulate in KLog to amortize the KSet page write; otherwise they are dropped rather than amplifying flash writes.
 
 ## 3. Empirical Results & Spec-Gen Takeaways

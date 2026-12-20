@@ -15,10 +15,10 @@ Earlier IANA CBOR tags **260** (distinguishing IPv4, IPv6, and Ethernet MAC addr
 
 Both tag `52` (IPv4) and tag `54` (IPv6) support three distinct forms, disambiguated by the tagged CBOR item type and array element ordering:
 
-| Form | CBOR Structure | Example (Diagnostic Notation) | Semantics |
-| --- | --- | --- | --- |
-| **Address Format** | Single byte string (4 bytes for IPv4, 16 bytes for IPv6) | `54(h'20010db81234deedbeefcafefacefeed')` | Single IP address; implies `/32` (IPv4) or `/128` (IPv6) where a prefix is expected. |
-| **Prefix Format** | 2-element array: `[prefix_len, truncated_bytes]` | `54([48, h'20010db81234'])` | CIDR prefix; unsigned integer length comes **first** and trailing zero bytes are omitted from the byte string. |
+| Form                 | CBOR Structure                                                                | Example (Diagnostic Notation)                           | Semantics                                                                                                                                     |
+| -------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Address Format**   | Single byte string (4 bytes for IPv4, 16 bytes for IPv6)                      | `54(h'20010db81234deedbeefcafefacefeed')`               | Single IP address; implies `/32` (IPv4) or `/128` (IPv6) where a prefix is expected.                                                          |
+| **Prefix Format**    | 2-element array: `[prefix_len, truncated_bytes]`                              | `54([48, h'20010db81234'])`                             | CIDR prefix; unsigned integer length comes **first** and trailing zero bytes are omitted from the byte string.                                |
 | **Interface Format** | 2- or 3-element array: `[full_addr_bytes, prefix_len_or_null, optional_zone]` | `54([h'fe8000000000020202fffffffe030303', 64, 'eth0'])` | Full-length host address (4 or 16 bytes) **first**, followed by prefix length (or `null` `0xF6` if no prefix), plus optional zone identifier. |
 
 ## 3. Zone Identifiers and Disambiguation Rules

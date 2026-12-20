@@ -32,10 +32,10 @@ Unlike async closures (which stabilized in Rust 1.85 across both Edition 2021 an
 
 ## 3. Practical Guidance & Companion Patterns
 
-| Pattern | Best Fit |
-| --- | --- |
-| **`if let ... && let ... && cond`** | Guarding a block on multiple fallible extractions and predicates without early exit. |
-| **`let ... else { return; }`** | Early-return / guard-clause flattening when failure exits the enclosing function or loop. |
-| **`while let ... && cond`** | Loop conditions that simultaneously destructure an iterator/channel item and check a state predicate. |
+| Pattern                             | Best Fit                                                                                              |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| **`if let ... && let ... && cond`** | Guarding a block on multiple fallible extractions and predicates without early exit.                  |
+| **`let ... else { return; }`**      | Early-return / guard-clause flattening when failure exits the enclosing function or loop.             |
+| **`while let ... && cond`**         | Loop conditions that simultaneously destructure an iterator/channel item and check a state predicate. |
 
 - **MSRV & Edition requirement**: Crates using `let` chains must declare both `edition = "2024"` and `rust-version = "1.88"` (or newer) in `Cargo.toml`.

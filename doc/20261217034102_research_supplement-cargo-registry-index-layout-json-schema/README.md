@@ -8,12 +8,12 @@
 
 To avoid placing tens of thousands of crate files in a single directory, Cargo's registry index (for both `git` and `sparse+` HTTP protocols) shards package metadata files by lowercase package name length:
 
-| Package Name Length | Relative Index Path | Example |
-| :--- | :--- | :--- |
-| 1 character | `1/<name>` | `1/a` |
-| 2 characters | `2/<name>` | `2/ab` |
-| 3 characters | `3/<first-char>/<name>` | `3/f/foo` |
-| 4+ characters | `<chars 0..2>/<chars 2..4>/<name>` | `se/rd/serde` |
+| Package Name Length | Relative Index Path                | Example       |
+| :------------------ | :--------------------------------- | :------------ |
+| 1 character         | `1/<name>`                         | `1/a`         |
+| 2 characters        | `2/<name>`                         | `2/ab`        |
+| 3 characters        | `3/<first-char>/<name>`            | `3/f/foo`     |
+| 4+ characters       | `<chars 0..2>/<chars 2..4>/<name>` | `se/rd/serde` |
 
 At the root of the index sits `config.json`, which advertises the crate download URL template (`dl`), optional publish Web API endpoint (`api`), and whether client authentication is required (`auth-required`).
 

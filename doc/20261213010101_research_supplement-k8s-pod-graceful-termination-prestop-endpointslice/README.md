@@ -15,12 +15,12 @@ asynchronously in parallel once a Pod enters `Terminating`.
 
 ## 2. Pod Termination Sequence & `terminationGracePeriodSeconds` (`F112`)
 
-| Stage | Actor | Key Timing / Behavior |
-| --- | --- | --- |
-| **1. Deletion Marked** | API Server | Sets `deletionTimestamp` and starts the `terminationGracePeriodSeconds` clock (default `30s`) |
-| **2. Parallel Endpoint Removal** | EndpointSlice controller, kube-proxy, Ingress/Service Mesh | Marks endpoint terminating/unready and updates iptables/IPVS/Envoy tables asynchronously |
-| **3. `preStop` Hook** | Kubelet | Runs synchronously **before** sending `SIGTERM` (unless `terminationGracePeriodSeconds == 0`); counts against the same grace-period budget |
-| **4. Stop Signal & `SIGKILL`** | Kubelet | Sends `SIGTERM` (or custom `stopSignal`); if `preStop` outlives the grace period, kubelet requests a one-off `2s` extension before forcing `SIGKILL` |
+| Stage                            | Actor                                                      | Key Timing / Behavior                                                                                                                                |
+| -------------------------------- | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **1. Deletion Marked**           | API Server                                                 | Sets `deletionTimestamp` and starts the `terminationGracePeriodSeconds` clock (default `30s`)                                                        |
+| **2. Parallel Endpoint Removal** | EndpointSlice controller, kube-proxy, Ingress/Service Mesh | Marks endpoint terminating/unready and updates iptables/IPVS/Envoy tables asynchronously                                                             |
+| **3. `preStop` Hook**            | Kubelet                                                    | Runs synchronously **before** sending `SIGTERM` (unless `terminationGracePeriodSeconds == 0`); counts against the same grace-period budget           |
+| **4. Stop Signal & `SIGKILL`**   | Kubelet                                                    | Sends `SIGTERM` (or custom `stopSignal`); if `preStop` outlives the grace period, kubelet requests a one-off `2s` extension before forcing `SIGKILL` |
 
 ## 3. Solving the EndpointSlice Propagation Race (`F113`)
 

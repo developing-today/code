@@ -19,7 +19,7 @@ This supplement synthesizes [PostgreSQL Documentation: `SAVEPOINT`](https://www.
 ## 3. Name-Shadowing Divergence from SQL Standard (`H227`)
 
 - **PostgreSQL preserves shadowed savepoints**: The SQL standard specifies that establishing a new savepoint with an already-used name automatically destroys the older savepoint of that name.
-- **Stack semantics in PostgreSQL**: PostgreSQL instead **retains** the older identically-named savepoint on an internal stack while making it temporarily inaccessible. Any subsequent `ROLLBACK TO SAVEPOINT` or `RELEASE SAVEPOINT` targets only the *most recently* defined savepoint with that name. Once the newer savepoint is destroyed via `RELEASE SAVEPOINT`, the older savepoint with the same name becomes accessible again.
+- **Stack semantics in PostgreSQL**: PostgreSQL instead **retains** the older identically-named savepoint on an internal stack while making it temporarily inaccessible. Any subsequent `ROLLBACK TO SAVEPOINT` or `RELEASE SAVEPOINT` targets only the _most recently_ defined savepoint with that name. Once the newer savepoint is destroyed via `RELEASE SAVEPOINT`, the older savepoint with the same name becomes accessible again.
 
 ## 4. Operational Guardrails & Subtransaction Discipline (`H228`)
 

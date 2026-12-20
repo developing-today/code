@@ -20,14 +20,15 @@ An HPKE ciphersuite is an explicit triple of 2-byte algorithm identifiers:
 `(KEM, KDF, AEAD)` (for example, `DHKEM(X25519, HKDF-SHA256)` + `HKDF-SHA256` +
 `ChaCha20Poly1305` or `AES-256-GCM`).
 
-| HPKE Mode | Authentication Properties | Typical Use Case |
-| --- | --- | --- |
-| **Base (`mode_base`)** | Encrypts to recipient public key only; no sender authentication | Anonymous submission, TLS ECH, OHTTP requests |
-| **PSK (`mode_psk`)** | Mixes a pre-shared key (`psk` + `psk_id`) into the key schedule | Provisioned devices or services sharing a symmetric key alongside asymmetric rotation |
-| **Auth (`mode_auth`)** | Authenticates sender's KEM private key (requires an Auth-capable KEM) | Mutual-identity sealed envelopes without separate signature overhead |
-| **AuthPSK (`mode_auth_psk`)** | Combines sender KEM authentication and pre-shared key binding | High-assurance point-to-point channels |
+| HPKE Mode                     | Authentication Properties                                             | Typical Use Case                                                                      |
+| ----------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| **Base (`mode_base`)**        | Encrypts to recipient public key only; no sender authentication       | Anonymous submission, TLS ECH, OHTTP requests                                         |
+| **PSK (`mode_psk`)**          | Mixes a pre-shared key (`psk` + `psk_id`) into the key schedule       | Provisioned devices or services sharing a symmetric key alongside asymmetric rotation |
+| **Auth (`mode_auth`)**        | Authenticates sender's KEM private key (requires an Auth-capable KEM) | Mutual-identity sealed envelopes without separate signature overhead                  |
+| **AuthPSK (`mode_auth_psk`)** | Combines sender KEM authentication and pre-shared key binding         | High-assurance point-to-point channels                                                |
 
 Primary references:
+
 - IETF RFC 9180 -- Hybrid Public Key Encryption (HPKE): https://www.rfc-editor.org/info/rfc9180/
 - IETF HPKE Working Group -- `draft-ietf-hpke-hpke` (Standards Track update): https://datatracker.ietf.org/doc/draft-ietf-hpke-hpke/
 

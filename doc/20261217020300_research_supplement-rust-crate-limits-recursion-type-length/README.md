@@ -9,10 +9,10 @@
 
 The Rust compiler (`rustc`) enforces crate-level resource guardrails via inner attributes (`#![...]`) to terminate runaway macro expansions, recursive trait-solver evaluations, deep auto-dereference chains, and combinatorial monomorphized type trees before exhausting host memory or stack space.
 
-| Attribute | Syntax | Default (`rustc`) | Governed Compile-Time Operations |
-| --- | --- | --- | --- |
-| `#![recursion_limit = "N"]` | MetaNameValueStr with integer string | `128` | Maximum depth for potentially infinitely-recursive compile-time operations, including `macro_rules!` expansion, auto-dereference chains, and trait-obligation evaluation. |
-| `#![type_length_limit = "N"]` | MetaNameValueStr with integer string | `1048576` ($2^{20}$) | Maximum number of type substitutions made when constructing a concrete monomorphized type (common in deeply nested `async`/`Future` or iterator combinator chains). |
+| Attribute                     | Syntax                               | Default (`rustc`)    | Governed Compile-Time Operations                                                                                                                                          |
+| ----------------------------- | ------------------------------------ | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `#![recursion_limit = "N"]`   | MetaNameValueStr with integer string | `128`                | Maximum depth for potentially infinitely-recursive compile-time operations, including `macro_rules!` expansion, auto-dereference chains, and trait-obligation evaluation. |
+| `#![type_length_limit = "N"]` | MetaNameValueStr with integer string | `1048576` ($2^{20}$) | Maximum number of type substitutions made when constructing a concrete monomorphized type (common in deeply nested `async`/`Future` or iterator combinator chains).       |
 
 ## 2. Scope and Application Rules
 

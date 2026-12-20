@@ -13,13 +13,13 @@ Its security model defends against **passive network eavesdroppers** observing q
 
 ## 2. Transport Requirements and Probing State Machine
 
-| Parameter | Normative Requirement (RFC 9539) |
-| --- | --- |
-| Required Client Transports | A participating recursive resolver **MUST** implement at least one of **DoT** or **DoQ** (`SHOULD` implement both). |
-| DoT Endpoint | TCP port `853` with TLS ALPN `"dot"`. |
-| DoQ Endpoint | UDP port `853` with QUIC ALPN `"doq"`. |
-| Cleartext Fallback (`Do53`) | Traditional port 53 UDP/TCP remains the fallback whenever encrypted transport probing or session establishment fails. |
-| Per-Server State Tracking | Tracks per-authoritative-server IP (or NS/zone) state: `E-session[X]`, `E-status[X]`, `E-last-activity[X]`, and in-flight query sets (`E-queries[X]`, `Do53-queries[X]`). |
+| Parameter                   | Normative Requirement (RFC 9539)                                                                                                                                          |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Required Client Transports  | A participating recursive resolver **MUST** implement at least one of **DoT** or **DoQ** (`SHOULD` implement both).                                                       |
+| DoT Endpoint                | TCP port `853` with TLS ALPN `"dot"`.                                                                                                                                     |
+| DoQ Endpoint                | UDP port `853` with QUIC ALPN `"doq"`.                                                                                                                                    |
+| Cleartext Fallback (`Do53`) | Traditional port 53 UDP/TCP remains the fallback whenever encrypted transport probing or session establishment fails.                                                     |
+| Per-Server State Tracking   | Tracks per-authoritative-server IP (or NS/zone) state: `E-session[X]`, `E-status[X]`, `E-last-activity[X]`, and in-flight query sets (`E-queries[X]`, `Do53-queries[X]`). |
 
 ### Failure and Fallback Handling
 

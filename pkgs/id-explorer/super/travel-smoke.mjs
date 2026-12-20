@@ -118,10 +118,10 @@ try{
   // Check a real intermediate position, then wait for the arrival control.
   await page.waitForFunction(()=>+document.querySelector('#world').dataset.x>15000)
   const middle=await position()
-  assert.ok(middle.x>0 && middle.x<101*1088)
+  assert.ok(middle.x>0 && middle.x<101*2176)
   await capture('crossing')
   await hint('101. 2.')
-  assert.deepEqual(await position(),{x:101*1088,y:-2*896})
+  assert.deepEqual(await position(),{x:101*2176,y:-2*1792})
   await capture('iris')
 
   await action()

@@ -13,10 +13,10 @@ The design enforces four unlinkability properties across the four architectural 
 
 ## 2. Assigned Token Types
 
-| Token Type | Verification Model | Cryptographic Primitive | Typical Deployment Fit |
-| --- | --- | --- | --- |
-| `0x0001` | Privately verifiable | `VOPRF(P-384, SHA-384)` (`OPRF` ciphersuite `P384-SHA384`) | Joint Origin/Issuer or environments where the verifying party holds the Issuer private key (`skI`). |
-| `0x0002` | Publicly verifiable | Blind RSA (2048-bit, RFC 9474) | Distributed Origins verifying tokens solely with the Issuer public key (`pkI`), without per-request calls to the Issuer. |
+| Token Type | Verification Model   | Cryptographic Primitive                                    | Typical Deployment Fit                                                                                                   |
+| ---------- | -------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `0x0001`   | Privately verifiable | `VOPRF(P-384, SHA-384)` (`OPRF` ciphersuite `P384-SHA384`) | Joint Origin/Issuer or environments where the verifying party holds the Issuer private key (`skI`).                      |
+| `0x0002`   | Publicly verifiable  | Blind RSA (2048-bit, RFC 9474)                             | Distributed Origins verifying tokens solely with the Issuer public key (`pkI`), without per-request calls to the Issuer. |
 
 The IANA Privacy Pass Token Types registry assigns `0x0001` and `0x0002` plus 17 reserved grease values.
 

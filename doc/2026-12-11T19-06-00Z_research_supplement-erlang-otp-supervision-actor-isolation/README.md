@@ -19,16 +19,16 @@ ID nodes host multiple concurrent spaces, peer connections, and background sync 
 
 Joe Armstrong's 2003 thesis formalizes fault tolerance around three requirements: strict share-nothing process isolation, asynchronous message passing, and external error detection via links/monitors so a second clean process handles recovery (see [Joe Armstrong, Making Reliable Distributed Systems in the Presence of Software Errors (2003)](https://erlang.org/download/armstrong_thesis_2003.pdf)).
 
-- **Clean known-good state**: "Let It Crash" does *not* mean ignoring expected I/O errors; it means refusing to write defensive recovery code for corrupt internal invariants, instead letting the isolated worker exit and letting its supervisor restart it from a clean persisted checkpoint.
+- **Clean known-good state**: "Let It Crash" does _not_ mean ignoring expected I/O errors; it means refusing to write defensive recovery code for corrupt internal invariants, instead letting the isolated worker exit and letting its supervisor restart it from a clean persisted checkpoint.
 
 ### 2.2 OTP Supervision Strategies and Restart Intensity (A41)
 
 OTP formalizes hierarchical supervision trees with three core restart policies (see [Erlang/OTP Supervisor Design Principles](https://www.erlang.org/doc/system/sup_princ.html), [supervisor Module Reference](https://www.erlang.org/doc/apps/stdlib/supervisor.html), and [gen_server Reference](https://www.erlang.org/doc/apps/stdlib/gen_server.html)):
 
 - **`one_for_one`**: Restart only the failed child (ideal for independent peer connections or isolated space workers).
-- **`rest_for_one`**: Restart the failed child and all children started *after* it (ideal for ordered pipeline dependencies such as storage -> indexer -> query router).
+- **`rest_for_one`**: Restart the failed child and all children started _after_ it (ideal for ordered pipeline dependencies such as storage -> indexer -> query router).
 - **`one_for_all`**: Restart all sibling children together when their in-memory states are tightly coupled.
-- **Restart intensity (`max_restarts` in `max_seconds`)**: If a child crashes faster than the configured budget, the supervisor stops thrashing and escalates failure to *its* parent supervisor.
+- **Restart intensity (`max_restarts` in `max_seconds`)**: If a child crashes faster than the configured budget, the supervisor stops thrashing and escalates failure to _its_ parent supervisor.
 
 ### 2.3 Translating OTP to Rust (`ractor` and Tokio) (A42)
 
@@ -38,11 +38,11 @@ Rust actor frameworks like `ractor` bring OTP-style typed actors, supervision li
 
 ## 3. Comparative Summary
 
-| OTP Concept | Purpose | Rust / Tokio Equivalent | Caveat in Rust |
-| --- | --- | --- | --- |
-| Share-nothing process | Isolate corrupt state | Owned task state + channels | Shared `Arc<Mutex<_>>` breaks isolation |
-| `one_for_one` / `rest_for_one` | Scoped restart topology | Supervisor loop + `JoinSet` / `ractor` | Requires explicit restart-intensity budget |
-| `gen_server` mailbox | Serialized state transitions | Bounded `mpsc` actor loop | Must bound queue size (BEAM mailboxes are unbounded by default) |
+| OTP Concept                    | Purpose                      | Rust / Tokio Equivalent                | Caveat in Rust                                                  |
+| ------------------------------ | ---------------------------- | -------------------------------------- | --------------------------------------------------------------- |
+| Share-nothing process          | Isolate corrupt state        | Owned task state + channels            | Shared `Arc<Mutex<_>>` breaks isolation                         |
+| `one_for_one` / `rest_for_one` | Scoped restart topology      | Supervisor loop + `JoinSet` / `ractor` | Requires explicit restart-intensity budget                      |
+| `gen_server` mailbox           | Serialized state transitions | Bounded `mpsc` actor loop              | Must bound queue size (BEAM mailboxes are unbounded by default) |
 
 ## 4. Design Takeaways for ID
 

@@ -724,21 +724,22 @@ fn lower_html_v2(
                 .map(|u| format!(" {u}"))
                 .unwrap_or_default();
             if let Some((min, value, max)) = v2::meter_values(attrs) {
-                let shown = format!(
-                    "{}/{}{unit} ({}%)",
-                    v2::format_number(value),
-                    v2::format_number(max),
-                    v2::meter_percent(min, value, max)
-                );
+                let reading = v2::meter_number(value);
+                let maximum = v2::meter_number(max);
+                let percent = v2::meter_percent(min, value, max);
+                let shown = format!("{reading}/{maximum}{unit} ({percent}%)");
+                let accessible_value = if unit.is_empty() {
+                    String::new()
+                } else {
+                    let value_text = format!("{reading}{unit} of {maximum}{unit} ({percent}%)");
+                    format!(r#" aria-valuetext="{}""#, escape_html(&value_text))
+                };
                 let _ = write!(
                     out,
                     "<p class=\"id-meter\"><span>{label}</span> \
-                     <meter min=\"{min}\" max=\"{max}\" value=\"{value}\" aria-label=\"{label}\">{shown}</meter> \
+                     <meter min=\"{min}\" max=\"{max}\" value=\"{value}\" aria-label=\"{label}\"{accessible_value}>{shown}</meter> \
                      <span>{shown}</span></p>",
                     label = escape_html(label),
-                    min = v2::format_number(min),
-                    max = v2::format_number(max),
-                    value = v2::format_number(value),
                     shown = escape_html(&shown),
                 );
             } else {
@@ -804,32 +805,38 @@ fn lower_html_v2(
                 v2::format_number(hi),
                 v2::format_number(last)
             );
+            let value_header = if unit.is_empty() {
+                "Value".to_owned()
+            } else {
+                format!("Value ({})", unit.trim_start())
+            };
             let _ = write!(
                 out,
                 "<figure class=\"id-sparkline\"><figcaption>{}</figcaption>\
                  <svg role=\"img\" aria-label=\"{}\" viewBox=\"0 0 100 20\" \
                  preserveAspectRatio=\"none\" width=\"100\" height=\"20\">\
                  <polyline fill=\"none\" stroke=\"currentColor\" points=\"{}\"/></svg>\
-                 <details><summary>Data</summary><table><tr><th>#</th><th>Value</th></tr>",
+                 <details><summary>Data for {}</summary><table><tr><th scope=\"col\">#</th><th scope=\"col\">{}</th></tr>",
                 escape_html(title),
                 escape_html(&summary),
                 sparkline_polyline(&points, lo, hi),
+                escape_html(title),
+                escape_html(&value_header),
             );
             for (i, v) in points.iter().enumerate() {
                 let _ = write!(
                     out,
                     "<tr><td>{}</td><td>{}</td></tr>",
                     i + 1,
-                    v2::format_number(*v)
+                    v2::format_exact_value(*v)
                 );
             }
             out.push_str("</table></details></figure>");
         }
         "tree" => {
-            let label = attrs.get("label").or_else(|| attrs.get("title"));
-            match label.filter(|l| !l.trim().is_empty()) {
-                Some(l) => {
-                    let _ = write!(out, "<ul role=\"tree\" aria-label=\"{}\">", escape_html(l));
+            match v2::tree_title(attrs) {
+                Some(name) => {
+                    let _ = write!(out, "<ul role=\"tree\" aria-label=\"{}\">", escape_html(&name));
                 }
                 None => out.push_str("<ul role=\"tree\">"),
             }
@@ -862,11 +869,7 @@ fn lower_html_v2(
             let _ = write!(out, "{}</p>", escape_html(&words));
         }
         "music-score" => {
-            let label = attrs
-                .get("title")
-                .or_else(|| attrs.get("caption"))
-                .and_then(|value| v2::one_line_text(value))
-                .unwrap_or_else(|| "Music".to_owned());
+            let label = v2::music_score_label(attrs);
             let summary = v2::music_score_summary(attrs);
             let _ = write!(
                 out,
@@ -896,9 +899,9 @@ fn lower_html_v2(
                 let _ = write!(
                     out,
                     " data-x=\"{}\" data-y=\"{}\" data-z=\"{}\"",
-                    v2::format_number(x),
-                    v2::format_number(y),
-                    v2::format_number(z)
+                    v2::format_exact_value(x),
+                    v2::format_exact_value(y),
+                    v2::format_exact_value(z)
                 );
             }
             let _ = write!(out, ">{}</span>", escape_html(&summary));
@@ -959,7 +962,6 @@ fn lower_html_tree_child(child: &SemanticDocNode, opts: &HtmlLowerOptions, out: 
 )]
 fn sparkline_polyline(points: &[f64], lo: f64, hi: f64) -> String {
     let mut out = String::new();
-    let span = hi - lo;
     let last = points.len().saturating_sub(1).max(1) as f64;
     for (i, v) in points.iter().enumerate() {
         let x = if points.len() == 1 {
@@ -967,8 +969,8 @@ fn sparkline_polyline(points: &[f64], lo: f64, hi: f64) -> String {
         } else {
             (i as f64) * 100.0 / last
         };
-        let y = if span > 0.0 {
-            ((v - lo) / span).mul_add(-20.0, 20.0)
+        let y = if hi > lo {
+            crate::semantic_v2::finite_range_fraction(*v, lo, hi).mul_add(-20.0, 20.0)
         } else {
             10.0
         };
@@ -1761,6 +1763,30 @@ mod tests {
         }
     }
 
+    #[test]
+    fn html_meter_attributes_preserve_small_ranges_without_display_rounding() {
+        let doc = SemanticDoc {
+            title: "Small meter values".into(),
+            actions: vec![],
+            root: v2_el(
+                "page",
+                &[],
+                None,
+                vec![v2_el(
+                    "meter",
+                    &[("label", "Signal"), ("min", "0.00001"), ("value", "0.00002"),
+                      ("max", "0.00003"), ("unit", "V")],
+                    None,
+                    vec![],
+                )],
+            ),
+        };
+        let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        assert!(html.contains(r#"<meter min="0.00001" max="0.00003" value="0.00002" aria-label="Signal" aria-valuetext="2e-5 V of 3e-5 V (50%)">"#), "{html}");
+        assert!(html.contains("2e-5/3e-5 V"), "{html}");
+        assert!(!html.contains("0/0"), "{html}");
+    }
+
     fn v2_doc() -> SemanticDoc {
         SemanticDoc {
             title: "Status".into(),
@@ -1819,7 +1845,7 @@ mod tests {
             },
         );
         assert!(
-            html.contains("<meter min=\"0\" max=\"10\" value=\"3\" aria-label=\"Disk\">"),
+            html.contains(r#"<meter min="0" max="10" value="3" aria-label="Disk" aria-valuetext="3 GB of 10 GB (30%)">"#),
             "{html}"
         );
         assert!(html.contains("3/10 GB (30%)"), "{html}");
@@ -1893,6 +1919,139 @@ mod tests {
         assert!(gemini.contains("[error] Sync failed"), "{gemini}");
         assert!(gemini.contains("Load: ▁▄▂█"), "{gemini}");
         assert!(gemini.contains("main.rs"), "{gemini}");
+    }
+
+    #[test]
+    fn html_meter_keeps_authored_units_in_accessible_value() {
+        let doc = SemanticDoc {
+            title: "Readings".into(),
+            actions: vec![],
+            root: v2_el("page", &[], None, vec![
+                v2_el("meter", &[("label", "Used"), ("min", "0"), ("max", "8"), ("value", "2"), ("unit", "A & B")], None, vec![]),
+                v2_el("meter", &[("label", "Count"), ("min", "0"), ("max", "8"), ("value", "2"), ("unit", " ")], None, vec![]),
+            ]),
+        };
+        let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        assert!(html.contains(r#"aria-valuetext="2 A &amp; B of 8 A &amp; B (25%)""#), "{html}");
+        assert!(html.contains(r#"value="2" aria-label="Count">"#), "{html}");
+    }
+
+    #[test]
+    fn html_sparkline_table_keeps_raw_point_values() {
+        let encoded = "0.00004,-0,1.23456789,-1e308,5e-324";
+        let doc = SemanticDoc {
+            title: "Trend".into(),
+            actions: vec![],
+            root: v2_el("page", &[], None, vec![
+                v2_el("sparkline", &[("points", encoded)], None, vec![]),
+            ]),
+        };
+        let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        let table = html.split_once("<table>").unwrap().1.split_once("</table>").unwrap().0;
+        let expected: Vec<_> = encoded.split(',')
+            .map(|value| value.parse::<f64>().unwrap().to_bits())
+            .collect();
+        let actual: Vec<_> = table.split("<tr><td>").skip(1).enumerate().map(|(index, row)| {
+            let (number, cell) = row.split_once("</td><td>").unwrap();
+            assert_eq!(number.parse::<usize>().unwrap(), index + 1);
+            cell.split_once("</td>").unwrap().0.parse::<f64>().unwrap().to_bits()
+        }).collect();
+        assert_eq!(actual, expected, "{html}");
+    }
+
+    #[test]
+    fn html_sparkline_disclosures_keep_their_titles_and_units() {
+        let doc = SemanticDoc {
+            title: "Trends".into(),
+            actions: vec![],
+            root: v2_el("page", &[], None, vec![
+                v2_el("sparkline", &[("title", "Requests & retries"), ("unit", " ms <1 "), ("points", "1,2")], None, vec![]),
+                v2_el("sparkline", &[("title", "Errors"), ("points", "0,1")], None, vec![]),
+            ]),
+        };
+        let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        assert!(html.contains(r#"<summary>Data for Requests &amp; retries</summary><table><tr><th scope="col">#</th><th scope="col">Value (ms &lt;1)</th></tr>"#), "{html}");
+        assert!(html.contains(r#"<summary>Data for Errors</summary><table><tr><th scope="col">#</th><th scope="col">Value</th></tr>"#), "{html}");
+    }
+
+    #[test]
+    fn html_spatial_sources_keep_exact_coordinates_in_data_attributes() {
+        let doc = SemanticDoc {
+            title: "Sound".into(),
+            actions: vec![],
+            root: v2_el("page", &[], None, vec![
+                v2_el("spatial-source", &[("caption", "Quiet bell"), ("x", "0.00004"), ("y", "-0"), ("z", "1.23456789")], None, vec![]),
+                v2_el("spatial-source", &[("caption", "No coordinates"), ("x", "12"), ("y", "10001")], None, vec![]),
+            ]),
+        };
+        let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        let mut sources = html.split(r#"data-spatial-source="1""#).skip(1);
+        let first = sources.next().unwrap().split_once('>').unwrap().0;
+        for (axis, expected) in [("x", 0.00004_f64), ("y", -0.0_f64), ("z", 1.23456789_f64)] {
+            let prefix = format!(" data-{axis}=\"");
+            let (actual, _) = first.split_once(prefix.as_str()).unwrap().1.split_once('"').unwrap();
+            assert_eq!(actual.parse::<f64>().unwrap().to_bits(), expected.to_bits());
+        }
+        let invalid = sources.next().unwrap().split_once('>').unwrap().0;
+        assert!(!invalid.contains(" data-"), "{html}");
+        assert!(html.contains("[Spatial: No coordinates]"), "{html}");
+    }
+
+    #[test]
+    fn html_sparkline_positions_extreme_finite_values() {
+        let doc = SemanticDoc {
+            title: "Trend".into(),
+            actions: vec![],
+            root: v2_el("page", &[], None, vec![
+                v2_el("sparkline", &[("points", "-1.7e308,0,1.7e308")], None, vec![]),
+                v2_el("sparkline", &[("points", "3")], None, vec![]),
+            ]),
+        };
+        let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        assert!(html.contains(r#"points="0,20 50,10 100,0""#), "{html}");
+        assert!(html.contains(r#"points="50,10""#), "{html}");
+        assert!(!html.contains("NaN"), "{html}");
+    }
+
+    #[test]
+    fn html_tree_uses_a_readable_title_when_the_label_is_blank() {
+        let item = || v2_el("tree-item", &[], Some("One"), vec![]);
+        let doc = SemanticDoc {
+            title: "Trees".into(),
+            actions: vec![],
+            root: v2_el("page", &[], None, vec![
+                v2_el("tree", &[("label", " "), ("title", "Lists & Notes")], None, vec![item()]),
+                v2_el("tree", &[("label", "Primary"), ("title", "Alternate")], None, vec![item()]),
+                v2_el("tree", &[("label", " "), ("title", " ")], None, vec![item()]),
+            ]),
+        };
+        let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        assert!(html.contains(r#"<ul role="tree" aria-label="Lists &amp; Notes">"#), "{html}");
+        assert!(html.contains(r#"<ul role="tree" aria-label="Primary">"#), "{html}");
+        assert!(html.contains(r#"<ul role="tree"><li role="treeitem">One"#), "{html}");
+    }
+
+    #[test]
+    fn html_music_region_uses_the_same_readable_name_as_its_caption() {
+        let doc = SemanticDoc {
+            title: "Scores".into(),
+            actions: vec![],
+            root: v2_el(
+                "page",
+                &[],
+                None,
+                vec![
+                    v2_el("music-score", &[("title", " "), ("caption", "Wind & Water")], None, vec![]),
+                    v2_el("music-score", &[("title", "Evening"), ("caption", "Alternate")], None, vec![]),
+                    v2_el("music-score", &[("title", " "), ("caption", " ")], None, vec![]),
+                ],
+            ),
+        };
+        let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        for name in ["Wind &amp; Water", "Evening", "Music"] {
+            let expected = format!(r#"aria-label="{name}" data-music-score="1">[{name}]</div>"#);
+            assert!(html.contains(&expected), "{html}");
+        }
     }
 
     #[test]

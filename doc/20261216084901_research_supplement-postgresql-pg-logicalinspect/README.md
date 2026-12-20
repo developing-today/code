@@ -14,9 +14,9 @@ Introduced in PostgreSQL 18, `contrib/pg_logicalinspect` provides SQL functions 
 
 ## 2. SQL Functions and Output Schema
 
-| Function | Arguments | Key Output Fields | Purpose |
-| --- | --- | --- | --- |
-| `pg_get_logical_snapshot_meta(filename text)` | Snapshot filename in `pg_logical/snapshots/` | `magic` (integer), `checksum` (integer), `version` (integer) | Validates snapshot file header metadata, format version (e.g., version 6), and on-disk checksum integrity. |
+| Function                                      | Arguments                                    | Key Output Fields                                                                                       | Purpose                                                                                                                     |
+| --------------------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `pg_get_logical_snapshot_meta(filename text)` | Snapshot filename in `pg_logical/snapshots/` | `magic` (integer), `checksum` (integer), `version` (integer)                                            | Validates snapshot file header metadata, format version (e.g., version 6), and on-disk checksum integrity.                  |
 | `pg_get_logical_snapshot_info(filename text)` | Snapshot filename in `pg_logical/snapshots/` | `state`, `xmin`, `xmax`, `building_full_snapshot`, `in_slot_creation`, `committed_xip`, `catchange_xip` | Exposes `SnapBuild` state, transaction ID boundaries, slot-creation flags, and committed/catalog-change transaction arrays. |
 
 Both functions raise an error if `filename` does not match a valid serialized snapshot file in `pg_logical/snapshots/`.

@@ -12,22 +12,24 @@ This supplement synthesizes OpenTelemetry Collector `batchprocessor` configurati
 ## 2. Primary Specification & Grounded Mechanics
 
 ### 2.1 Pipeline Placement & Size/Time Trigger Semantics
+
 - **Recommended Pipeline Order**: The `batch` processor should be placed **after** `memory_limiter` and **after** any sampling processors so batching compresses and amortizes outgoing connections strictly on telemetry that survives drops/sampling. (Upstream also notes exporter-level batching / `queue_batch` as the newer migration path.)
 - **`send_batch_size` (default `8192`)**: Acts strictly as a **flush trigger** (number of spans, metric data points, or log records) regardless of `timeout`; it does **not** cap or split an incoming oversized batch.
 - **`send_batch_max_size` (default `0`, unlimited)**: Enforces a hard **upper limit** by splitting larger batches into smaller units before forwarding downstream. When non-zero, it must be greater than or equal to `send_batch_size`.
 - **`timeout` (default `200ms`)**: Maximum wait duration before flushing regardless of batch size. Setting `timeout: 0` ignores `send_batch_size` and flushes immediately, subject only to `send_batch_max_size` splitting.
 
 ### 2.2 Multi-Tenant Batching (`metadata_keys` & `metadata_cardinality_limit`)
+
 - **`metadata_keys` (default empty)**: Creates a distinct batcher instance for each unique combination of values for the listed case-insensitive `client.Metadata` keys (treating empty value and unset metadata as distinct cases; duplicate keys fail config validation).
 - **`metadata_cardinality_limit` (default `1000`)**: Caps the total number of distinct `metadata_keys` combinations processed over the Collector process lifetime (monitored via `otelcol_processor_batch_metadata_cardinality`). Upstream advises pairing `metadata_keys` with an Auth extension to validate incoming metadata values.
 
 ## 3. Architecture & Operational Guardrails
 
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Downstream gRPC/HTTP 413 payload-too-large rejections | Setting `send_batch_size: 8192` while leaving `send_batch_max_size: 0` (no splitting of oversized incoming batches) | Set an explicit `send_batch_max_size` (`>= send_batch_size`) aligned with exporter payload limits |
-| Batcher exhaustion or memory bloat from spoofed tenant headers | Enabling `metadata_keys` on untrusted ingress without validating header values | Pair `metadata_keys` with an Auth extension and alert on `otelcol_processor_batch_metadata_cardinality` approaching `metadata_cardinality_limit` |
-| Wasted batching work on dropped spans | Placing `batch` before `memory_limiter` or sampling processors | Always order pipelines `memory_limiter` -> sampling/filtering -> `batch` (or exporter `queue_batch`) |
+| Hazard                                                         | Root Cause                                                                                                          | Guardrail                                                                                                                                        |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Downstream gRPC/HTTP 413 payload-too-large rejections          | Setting `send_batch_size: 8192` while leaving `send_batch_max_size: 0` (no splitting of oversized incoming batches) | Set an explicit `send_batch_max_size` (`>= send_batch_size`) aligned with exporter payload limits                                                |
+| Batcher exhaustion or memory bloat from spoofed tenant headers | Enabling `metadata_keys` on untrusted ingress without validating header values                                      | Pair `metadata_keys` with an Auth extension and alert on `otelcol_processor_batch_metadata_cardinality` approaching `metadata_cardinality_limit` |
+| Wasted batching work on dropped spans                          | Placing `batch` before `memory_limiter` or sampling processors                                                      | Always order pipelines `memory_limiter` -> sampling/filtering -> `batch` (or exporter `queue_batch`)                                             |
 
 ## 4. Verification Guidance (For Integrator / Landing Side)
 

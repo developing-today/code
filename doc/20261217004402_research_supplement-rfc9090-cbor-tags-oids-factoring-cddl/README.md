@@ -9,11 +9,11 @@
 
 RFC 9090 (July 2021, Proposed Standard; C. Bormann, IETF CBOR Working Group) defines compact CBOR tags for ASN.1 Object Identifiers (OIDs) using the BER content bytes (X.690 Clauses 8.19 and 8.20) inside CBOR byte strings (`bstr`, major type 2). Definite-length encoding is recommended for tagged byte strings to simplify byte-wise matching and search.
 
-| CBOR Tag | CDDL Recommended Type Name | Semantics | Wire Example |
-| --- | --- | --- | --- |
-| `111` (`0xD8 0x6F`) | `oid = #6.111(bstr)` | Absolute ASN.1 Object Identifier (BER contents per X.690 Clause 8.19) | SHA-256 (`2.16.840.1.101.3.4.2.1`) -> `D8 6F 49 60 86 48 01 65 03 04 02 01` |
-| `110` (`0xD8 0x6E`) | `roid = #6.110(bstr)` | Relative ASN.1 Object Identifier (BER contents per X.690 Clause 8.20) | `.1.1.29` -> `D8 6E 43 01 01 1D` |
-| `112` (`0xD8 0x70`) | `pen = #6.112(bstr)` | Compact encoding for Private Enterprise Number (PEN) sub-arc OIDs | Shorter preferred serialization inside tag `111` contexts |
+| CBOR Tag            | CDDL Recommended Type Name | Semantics                                                             | Wire Example                                                                |
+| ------------------- | -------------------------- | --------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `111` (`0xD8 0x6F`) | `oid = #6.111(bstr)`       | Absolute ASN.1 Object Identifier (BER contents per X.690 Clause 8.19) | SHA-256 (`2.16.840.1.101.3.4.2.1`) -> `D8 6F 49 60 86 48 01 65 03 04 02 01` |
+| `110` (`0xD8 0x6E`) | `roid = #6.110(bstr)`      | Relative ASN.1 Object Identifier (BER contents per X.690 Clause 8.20) | `.1.1.29` -> `D8 6E 43 01 01 1D`                                            |
+| `112` (`0xD8 0x70`) | `pen = #6.112(bstr)`       | Compact encoding for Private Enterprise Number (PEN) sub-arc OIDs     | Shorter preferred serialization inside tag `111` contexts                   |
 
 ## 2. Tag Factoring Across Arrays and Maps
 

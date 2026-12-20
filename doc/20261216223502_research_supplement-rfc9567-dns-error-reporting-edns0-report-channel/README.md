@@ -25,14 +25,14 @@ When an error occurs, the reporting resolver constructs a `TXT` query QNAME by c
 _er.<qtype>.<qname-labels>.<ede-code>._er.<agent-domain>
 ```
 
-| Segment | Encoding Rule |
-|---|---|
-| Leading `_er` | Literal label `"_er"` marking the start of the report payload. |
-| `<qtype>` | Decimal QTYPE value from the failing query (e.g., `1` for `A`; multiple QTYPEs ordered and hyphen-separated such as `1-28`). |
-| `<qname-labels>` | Non-null labels of the subject query name that triggered the error. |
-| `<ede-code>` | Decimal Extended DNS Error (RFC 8914) code in a single label. |
-| Delimiter `_er` | Literal label `"_er"` separating the report metadata from the agent domain. |
-| `<agent-domain>` | Domain name received from the authoritative server's EDNS0 `Report-Channel` option. |
+| Segment          | Encoding Rule                                                                                                                |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Leading `_er`    | Literal label `"_er"` marking the start of the report payload.                                                               |
+| `<qtype>`        | Decimal QTYPE value from the failing query (e.g., `1` for `A`; multiple QTYPEs ordered and hyphen-separated such as `1-28`). |
+| `<qname-labels>` | Non-null labels of the subject query name that triggered the error.                                                          |
+| `<ede-code>`     | Decimal Extended DNS Error (RFC 8914) code in a single label.                                                                |
+| Delimiter `_er`  | Literal label `"_er"` separating the report metadata from the agent domain.                                                  |
+| `<agent-domain>` | Domain name received from the authoritative server's EDNS0 `Report-Channel` option.                                          |
 
 ## 4. Caching, Loop Prevention, and Security Controls
 

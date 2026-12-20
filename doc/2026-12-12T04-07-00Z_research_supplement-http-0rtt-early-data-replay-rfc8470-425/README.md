@@ -16,13 +16,14 @@ enforced.
 
 ## 2. RFC 8470 Server Mitigation Strategies (`C55`)
 
-| Mitigation | Layer | Behavior | Trade-Offs |
-| --- | --- | --- | --- |
-| **Reject Early Data at TLS Layer** | TLS / QUIC | Server declines 0-RTT during handshake; all early data is discarded and resent after 1-RTT | Cannot selectively reject per-request; loses 0-RTT latency benefit for safe `GET`s |
-| **Delay Processing Until Handshake Completes** | Server / Proxy | Buffers early-data request and executes it only after 1-RTT client Finished completes | Eliminates replay window on that connection without extra client round trip, at cost of buffering |
-| **Return `425 Too Early`** | HTTP (RFC 8470) | Signals that the server refuses to process an early-data request that might be replayed | Lets clients/proxies automatically retry after handshake completes while still accelerating safe reads |
+| Mitigation                                     | Layer           | Behavior                                                                                   | Trade-Offs                                                                                             |
+| ---------------------------------------------- | --------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
+| **Reject Early Data at TLS Layer**             | TLS / QUIC      | Server declines 0-RTT during handshake; all early data is discarded and resent after 1-RTT | Cannot selectively reject per-request; loses 0-RTT latency benefit for safe `GET`s                     |
+| **Delay Processing Until Handshake Completes** | Server / Proxy  | Buffers early-data request and executes it only after 1-RTT client Finished completes      | Eliminates replay window on that connection without extra client round trip, at cost of buffering      |
+| **Return `425 Too Early`**                     | HTTP (RFC 8470) | Signals that the server refuses to process an early-data request that might be replayed    | Lets clients/proxies automatically retry after handshake completes while still accelerating safe reads |
 
 Primary references:
+
 - RFC 8470 (Using Early Data in HTTP): https://www.rfc-editor.org/info/rfc8470/
 - RFC 9175 (CoAP Echo / Proxy `425 Too Early` reference to RFC 8470): https://www.rfc-editor.org/info/rfc9175/
 

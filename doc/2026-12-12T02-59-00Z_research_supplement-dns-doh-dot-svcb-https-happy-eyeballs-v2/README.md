@@ -15,14 +15,15 @@ and dual-stack reliability for ID clients and relay discovery.
 
 ## 2. Encrypted DNS & Service Binding Standards (`C52`)
 
-| Standard | RFC | Transport / Record Type | Key Capability |
-| --- | --- | --- | --- |
-| **DNS over TLS (DoT)** | RFC 7858 | Dedicated TLS over TCP port 853 | Encrypts stub-to-recursive DNS queries against eavesdropping and MITM tampering |
-| **DNS over HTTPS (DoH)** | RFC 8484 | DNS wire messages mapped onto HTTPS (port 443) | Traverses restrictive firewalls blocking port 853; shares HTTP/2 or HTTP/3 connection pooling |
-| **SVCB / HTTPS RRs** | RFC 9460 | DNS RR types 64 (`SVCB`) and 65 (`HTTPS`) | Advertises alternative endpoints, ALPN (`h3`/`h2`), ports, apex aliasing (`SvcPriority=0`), and ECH keys before the first RTT |
-| **Happy Eyeballs v2** | RFC 8305 | Dual-stack client connection algorithm | Interleaves IPv6 and IPv4 connection attempts concurrently with a short resolution/connection stagger |
+| Standard                 | RFC      | Transport / Record Type                        | Key Capability                                                                                                                |
+| ------------------------ | -------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| **DNS over TLS (DoT)**   | RFC 7858 | Dedicated TLS over TCP port 853                | Encrypts stub-to-recursive DNS queries against eavesdropping and MITM tampering                                               |
+| **DNS over HTTPS (DoH)** | RFC 8484 | DNS wire messages mapped onto HTTPS (port 443) | Traverses restrictive firewalls blocking port 853; shares HTTP/2 or HTTP/3 connection pooling                                 |
+| **SVCB / HTTPS RRs**     | RFC 9460 | DNS RR types 64 (`SVCB`) and 65 (`HTTPS`)      | Advertises alternative endpoints, ALPN (`h3`/`h2`), ports, apex aliasing (`SvcPriority=0`), and ECH keys before the first RTT |
+| **Happy Eyeballs v2**    | RFC 8305 | Dual-stack client connection algorithm         | Interleaves IPv6 and IPv4 connection attempts concurrently with a short resolution/connection stagger                         |
 
 Primary references:
+
 - RFC 7858 (DNS over Transport Layer Security -- DoT): https://www.rfc-editor.org/info/rfc7858/
 - RFC 8484 (DNS Queries over HTTPS -- DoH): https://www.rfc-editor.org/rfc/rfc8484
 - RFC 9460 (SVCB and HTTPS DNS Resource Records): https://www.rfc-editor.org/info/rfc9460/

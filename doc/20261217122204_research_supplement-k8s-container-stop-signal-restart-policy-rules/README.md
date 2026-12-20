@@ -26,11 +26,11 @@ Historically, customizing the POSIX signal sent during container shutdown requir
 
 Containers expose `postStart` (runs concurrently with the container entrypoint; failure kills the container) and `preStop` (blocks termination until completion or grace-period expiry; kubelet requests a 2-second extension if `preStop` outlives `terminationGracePeriodSeconds`, followed by `SIGKILL`).
 
-| Handler Type | Mechanism | Key Semantics & Evolution |
-| --- | --- | --- |
-| `exec` | Runs a command inside the container's cgroups and namespaces | Consumes container CPU/memory quota; requires a binary inside distroless/minimal images. |
-| `httpGet` | Issues an HTTP request to a container endpoint | Single-delivery best effort (at-least-once if kubelet restarts mid-hook). |
-| `sleep` | Kubelet-managed pause (`time.Sleep`) with no in-container binary | Enabled by default since v1.30; `PodLifecycleSleepActionAllowZero` graduated to Beta (enabled by default) in v1.33, allowing `seconds: 0` as a clean no-op override in Helm/Kustomize overlays. |
+| Handler Type | Mechanism                                                        | Key Semantics & Evolution                                                                                                                                                                       |
+| ------------ | ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `exec`       | Runs a command inside the container's cgroups and namespaces     | Consumes container CPU/memory quota; requires a binary inside distroless/minimal images.                                                                                                        |
+| `httpGet`    | Issues an HTTP request to a container endpoint                   | Single-delivery best effort (at-least-once if kubelet restarts mid-hook).                                                                                                                       |
+| `sleep`      | Kubelet-managed pause (`time.Sleep`) with no in-container binary | Enabled by default since v1.30; `PodLifecycleSleepActionAllowZero` graduated to Beta (enabled by default) in v1.33, allowing `seconds: 0` as a clean no-op override in Helm/Kustomize overlays. |
 
 ## 3. Exit-Code `restartPolicyRules` and In-Place Pod Restarts
 

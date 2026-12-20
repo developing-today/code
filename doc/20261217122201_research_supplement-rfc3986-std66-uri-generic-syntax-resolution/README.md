@@ -13,13 +13,13 @@ RFC 3986 (Internet Standard STD 66, January 2005; Berners-Lee, Fielding, and Mas
 
 ### Five-Component Decomposition
 
-| Component | Delimiter Rule | Genericity & Parsing Notes |
-| --- | --- | --- |
-| `scheme` | Terminated by `:` (`ALPHA *( ALPHA / DIGIT / "+" / "-" / "." )`) | Case-insensitive; canonical form is lowercase. Identifies the naming and resolution specification. |
-| `authority` | Preceded by `//`, terminated by `/`, `?`, `#`, or end of URI | Optional `[ userinfo "@" ] host [ ":" port ]`. Supports IPv4, bracketed IPv6 (`[2001:db8::7]`), IPvFuture, and reg-name. |
-| `path` | Required syntactically (may be empty) | Hierarchical segments separated by `/` or opaque to generic resolution depending on scheme. |
-| `query` | Preceded by `?`, terminated by `#` or end of URI | Carries non-hierarchical data; key-value `a=b&c=d` conventions are application-defined, not mandated by RFC 3986. |
-| `fragment` | Preceded by `#`, runs to end of URI | Identifies a secondary resource evaluated client-side against the retrieved representation media type. |
+| Component   | Delimiter Rule                                                   | Genericity & Parsing Notes                                                                                               |
+| ----------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `scheme`    | Terminated by `:` (`ALPHA *( ALPHA / DIGIT / "+" / "-" / "." )`) | Case-insensitive; canonical form is lowercase. Identifies the naming and resolution specification.                       |
+| `authority` | Preceded by `//`, terminated by `/`, `?`, `#`, or end of URI     | Optional `[ userinfo "@" ] host [ ":" port ]`. Supports IPv4, bracketed IPv6 (`[2001:db8::7]`), IPvFuture, and reg-name. |
+| `path`      | Required syntactically (may be empty)                            | Hierarchical segments separated by `/` or opaque to generic resolution depending on scheme.                              |
+| `query`     | Preceded by `?`, terminated by `#` or end of URI                 | Carries non-hierarchical data; key-value `a=b&c=d` conventions are application-defined, not mandated by RFC 3986.        |
+| `fragment`  | Preceded by `#`, runs to end of URI                              | Identifies a secondary resource evaluated client-side against the retrieved representation media type.                   |
 
 ## 2. Character Classes and Percent-Encoding Invariants
 

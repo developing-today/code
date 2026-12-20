@@ -139,16 +139,34 @@ export const release=(room,id,now,score)=>{
 // panel was dismissed. Losing connectivity or ownership cancels the release.
 export function passTurn(api,lease,score,now=Date.now,delay=setTimeout) {
   const id=api.player.id
+  let done=false,unsub=null,timer=null,watching=false
+  const cleanup=()=>{
+    done=true
+    if(delay===setTimeout&&timer!==null){clearTimeout(timer);timer=null}
+    if(typeof unsub==='function'){const off=unsub;unsub=null;try{off()}catch{}}
+  }
   function attempt() {
-    if (!api.online() || api.player.id!==id) return
+    if(done)return
+    if(!api.online()||api.player.id!==id){cleanup();return}
     const current=api.read('rally',idle())
-    if (current.until!==lease.until || current.turn!==id || current.round!==lease.round) return
-    const next=release(current,id,now(),score)
-    if (!next) return
-    if (api.writable && !api.writable('rally')) {
-      delay(attempt,100)
+    if(current.until!==lease.until||current.turn!==id||current.round!==lease.round){cleanup();return}
+    const at=now()
+    if(at>=lease.until){cleanup();return}
+    const next=release(current,id,at,score)
+    if(!next){cleanup();return}
+    if(api.writable&&!api.writable('rally')){
+      if(!watching&&typeof api.watch==='function'){
+        watching=true
+        // Always unsubscribe explicitly so calling passTurn inside onClose cannot leak.
+        const off=api.watch('rally',()=>{if(!done)attempt()})
+        if(done){if(typeof off==='function'){try{off()}catch{}}}
+        else unsub=typeof off==='function'?off:null
+      }
+      if(done)return
+      if(timer===null)timer=delay(()=>{timer=null;attempt()},10)
       return
     }
+    cleanup()
     api.write('rally',next)
   }
   attempt()
@@ -259,7 +277,7 @@ export function rally(api,watch=false,deal) {
     catch(error){message.textContent=error.message||'Backup unavailable'}
     finally {busy=restore.disabled=remove.disabled=false}
   }
-  if (!watch && sdk.replayArchive) sdk.replayArchive().then(a=>{
+  if (!api.place && !watch && sdk.replayArchive) sdk.replayArchive().then(a=>{
     if (closed||!a) return
     const scope=typeof api.owner==='function' ? api.owner() : api.owner
     if (!scope || scope!==a.owner) {
@@ -295,7 +313,7 @@ export function rally(api,watch=false,deal) {
   p.view=''
   api.pose?.()
   let room=api.read('rally',idle()),s=serve(),mode='idle',paused=false,dirty=true
-  let last=performance.now(),elapsed=0,job,offline=!api.online(),input={},priorInput=''
+  let last=performance.now(),elapsed=0,job,raf=false,offline=!api.online(),input={},priorInput=''
   let prev,remote,remoteAt=0,remoteId='',shown='',previousFrame='',summary=''
   const playing=()=>mode==='shared'||mode==='practice'
   const active=()=>!!room.turn && room.until>Date.now()
@@ -314,7 +332,7 @@ export function rally(api,watch=false,deal) {
     let text
     if (playing()) text=mode==='practice' ? 'Practice'+(offline ? ' *' : '') : team+' · '+seconds+'s to pass'
     else if (!connected) text=summary||'Offline *'
-    else if (active()) text=(player?.name || team)+' · '+seconds+'s'
+    else if (active()) text=(api.contacts?.label(player) || player?.name || team)+' · '+seconds+'s'
     else if (room.round===6) text=room.a===room.b ? 'Draw' : (room.a>room.b ? 'Jade' : 'Rose')+' wins'
     else text=summary || (watch ? 'Waiting for players' : team+' · turn '+(room.round+1)+'/6')
     if (!viewer && status.textContent!==text) status.textContent=text
@@ -401,6 +419,7 @@ export function rally(api,watch=false,deal) {
     write('settings',{speed,reducedMotion:reduced})
     canvas.focus({preventScroll:true})
     update()
+    wake()
   }
   function setPaused(next) {
     if (!playing()||next===paused) return
@@ -428,7 +447,14 @@ export function rally(api,watch=false,deal) {
     if (prev.score!==s.score) api.sound(s.spark===s.tick ? 'goal' : 'kick')
     if (over(s)) finish(s.lives ? 'time' : 'miss')
   }
+  function wake() {
+    if (closed || raf || viewer) return
+    raf=true
+    job=requestAnimationFrame(render)
+  }
   function render(t) {
+    raf=false
+    if (closed) return
     const dt=clamp(t-last,0,100)
     last=t
     const online=api.online()
@@ -443,10 +469,8 @@ export function rally(api,watch=false,deal) {
       dirty=true
     }
     if (dirty || Math.floor(t/250)!==Math.floor((t-dt)/250)) update()
-    if (viewer) {
-      job=requestAnimationFrame(render)
-      return
-    } else if (playing()) {
+    if (viewer) return
+    if (playing()) {
       if (!paused) elapsed+=dt
       while (playing() && elapsed>=1000/60) { elapsed-=1000/60; step() }
       if (mode==='shared') p.view=snapshot(s,paused)
@@ -475,22 +499,43 @@ export function rally(api,watch=false,deal) {
       shown=caption
       remoteId=''
     }
-    if (playing()||active()) shown=''
-    job=requestAnimationFrame(render)
+    if (playing()||(active()&&online)) {
+      shown=''
+      wake()
+    }
   }
   const keys=new Set()
+  let activePointer=null
   function steer(e) {
     if (!playing() || !e.isPrimary) return
     const rect=canvas.getBoundingClientRect()
     input={target:clamp(Math.round(480*(e.clientX-rect.left)/rect.width),0,480)}
   }
+  function stopPointer(e) {
+    if (activePointer!==null && (!e || e.pointerId===activePointer)) {
+      activePointer=null
+      window.removeEventListener('pointerup',stopPointer)
+      window.removeEventListener('pointercancel',stopPointer)
+    }
+  }
   canvas.oncontextmenu=e=>e.preventDefault()
   canvas.onpointerdown=e=>{
     if (!playing() || !e.isPrimary || e.button!==0) return
-    canvas.setPointerCapture(e.pointerId)
+    stopPointer()
+    activePointer=e.pointerId
+    window.addEventListener('pointerup',stopPointer)
+    window.addEventListener('pointercancel',stopPointer)
+    try { canvas.setPointerCapture(e.pointerId) } catch {}
     steer(e)
   }
-  canvas.onpointermove=e=>{if (canvas.hasPointerCapture(e.pointerId)) steer(e)}
+  canvas.onpointermove=e=>{
+    if (activePointer!==null && e.pointerId===activePointer) {
+      if (e.buttons===0) { stopPointer(e); return }
+      steer(e)
+    }
+  }
+  canvas.onpointerup=stopPointer
+  canvas.onpointercancel=stopPointer
   const key=e=>{
     if (!playing()||e.ctrlKey||e.metaKey||e.altKey||!['ArrowLeft','ArrowRight','KeyA','KeyD','Space'].includes(e.code)) return
     if (e.code==='Space' && e.target!==canvas) return
@@ -504,7 +549,7 @@ export function rally(api,watch=false,deal) {
     else keys.delete(e.code)
     input={direction:Number(keys.has('ArrowRight')||keys.has('KeyD'))-Number(keys.has('ArrowLeft')||keys.has('KeyA'))}
   }
-  const blur=()=>{keys.clear();input={};setPaused(true);viewer?.pause()}
+  const blur=()=>{stopPointer();keys.clear();input={};setPaused(true);viewer?.pause()}
   const visibility=()=>{if (document.hidden) blur()}
   window.addEventListener('keydown',key,true)
   window.addEventListener('keyup',key,true)
@@ -528,6 +573,10 @@ export function rally(api,watch=false,deal) {
       viewer.close()
       viewer=null
       shown=''
+      update()
+      if (active()) wake()
+      else render(performance.now())
+      return
     } else if (record && !playing() && !watch) {
       try {
         viewer=sdk.replay(rallyGame,record)
@@ -543,9 +592,17 @@ export function rally(api,watch=false,deal) {
     update()
   }
   seek.oninput=()=>{ viewer?.seek(+seek.value); update() }
-  api.watch('rally',state=>{ room=state||idle();dirty=true })
+  api.watch('rally',state=>{
+    if (closed) return
+    room=state||idle()
+    dirty=true
+    update()
+    if (active()) wake()
+  })
   api.onClose(()=>{
     closed=true
+    raf=false
+    stopPointer()
     cancelAnimationFrame(job)
     viewer?.close()
     finish('leave')
@@ -557,6 +614,5 @@ export function rally(api,watch=false,deal) {
     window.removeEventListener('blur',blur)
     document.removeEventListener('visibilitychange',visibility)
   })
-  update()
-  job=requestAnimationFrame(render)
+  render(performance.now())
 }

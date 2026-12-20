@@ -8,7 +8,7 @@
 ## 1. Scope & Motivation
 
 In the Rust Abstract Machine, a raw pointer is not merely an integer address:
-it also carries *provenance* -- metadata tracking which allocation it is
+it also carries _provenance_ -- metadata tracking which allocation it is
 permitted to access and under what aliasing permissions. Casting pointers to
 integers (`ptr as usize`) and back (`addr as *const T`) destroys or blurs
 provenance, breaking formal verification (Miri) and hardware-tagged platforms
@@ -17,10 +17,10 @@ Provenance APIs in `std::ptr` to make pointer manipulation explicit.
 
 ## 2. Strict Provenance APIs (`with_addr`, `map_addr`, `mask`) (`D94`)
 
-| Method (Stabilized Rust 1.84.0) | Semantics | Primary Use Case |
-| --- | --- | --- |
-| **`ptr.addr() -> usize`** | Extracts only the integer address portion without exposing provenance | Alignment checks, hashing, logging, bit-tag inspection |
-| **`ptr.with_addr(addr: usize)`** | Constructs a new pointer with address `addr` while **copying `self`'s provenance** (equivalent to `wrapping_offset`) | Tagged pointers, intrusive containers, aligned-down base pointers |
+| Method (Stabilized Rust 1.84.0)          | Semantics                                                                                                                         | Primary Use Case                                                           |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| **`ptr.addr() -> usize`**                | Extracts only the integer address portion without exposing provenance                                                             | Alignment checks, hashing, logging, bit-tag inspection                     |
+| **`ptr.with_addr(addr: usize)`**         | Constructs a new pointer with address `addr` while **copying `self`'s provenance** (equivalent to `wrapping_offset`)              | Tagged pointers, intrusive containers, aligned-down base pointers          |
 | **`ptr.map_addr(f)` / `ptr.mask(mask)`** | Applies a function or bitmask to the address while preserving `self`'s provenance (and fat-pointer metadata for unsized pointees) | Clearing low tag bits (`ptr.mask(!0b11)`) without integer-to-pointer casts |
 
 - **Zero Ambiguity**: Strict Provenance never performs an integer-to-pointer
@@ -35,7 +35,7 @@ Provenance APIs in `std::ptr` to make pointer manipulation explicit.
   `ptr.expose_provenance() -> usize` and `std::ptr::with_exposed_provenance(addr)`
   (semantically equivalent to `ptr as usize` and `addr as *const T`).
 - **Ambiguity & Undefined Behavior**: `with_exposed_provenance` asks the
-  abstract machine to guess *some* previously exposed provenance that justifies
+  abstract machine to guess _some_ previously exposed provenance that justifies
   the access. If no valid exposed provenance exists -- or if aliasing rules
   already invalidated the exposed pointer -- dereferencing it is Undefined
   Behavior.

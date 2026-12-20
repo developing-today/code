@@ -19,9 +19,9 @@ The `prometheusremotewriteexporter` pushes OTLP metrics to Prometheus-compatible
 
 When downstream queries cannot perform `target_info` joins, resource attributes can be promoted directly onto metric labels:
 
-| Option | Default | Behavior |
-| :--- | :--- | :--- |
-| `resource_to_telemetry_conversion.enabled` | `false` | Copies all resource attributes onto metric labels (deprecated in favor of `resource_constant_labels` with `included: ["*"]`). |
+| Option                                                        | Default | Behavior                                                                                                                                                                                                              |
+| :------------------------------------------------------------ | :------ | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `resource_to_telemetry_conversion.enabled`                    | `false` | Copies all resource attributes onto metric labels (deprecated in favor of `resource_constant_labels` with `included: ["*"]`).                                                                                         |
 | `resource_to_telemetry_conversion.exclude_service_attributes` | `false` | Excludes `service.name`, `service.instance.id`, and `service.namespace` from duplicated label promotion since they already map to `job`/`instance` (deprecated in favor of `excluded` in `resource_constant_labels`). |
 
 ## 3. Queuing, WAL Durability, and Out-of-Order Ingestion (G291)

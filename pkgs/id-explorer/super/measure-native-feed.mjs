@@ -2,7 +2,7 @@
 // Node 24. One fresh temporary database. No network or existing data.
 import assert from 'node:assert/strict'
 import {parseArgs} from 'node:util'
-import {mkdtempSync,statSync,rmSync} from 'node:fs'
+import {mkdtempSync,statSync,statfsSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {performance} from 'node:perf_hooks'
@@ -12,10 +12,19 @@ const {values}=parseArgs({options:{events:{type:'string',multiple:true},samples:
   strict:true,allowPositionals:false})
 function count(xs,min,max) {
   if(xs?.length!==1||!/^[1-9][0-9]*$/.test(xs[0])||Number(xs[0])<min||Number(xs[0])>max)
-    throw Error('Expected --events 1000..1000000 --samples 10..2000')
+    throw Error('Expected --events 1000..25000000 --samples 10..2000')
   return Number(xs[0])
 }
-const total=count(values.events,1000,1000000),samples=count(values.samples,10,2000)
+const total=count(values.events,1000,25000000),samples=count(values.samples,10,2000)
+// A bench limit is not a capacity claim. Keep scratch headroom for the
+// deferred indexes. Check before allocation and again during long imports.
+function scratchFree(){
+  const {bsize,bavail}=statfsSync(tmpdir())
+  return bsize*bavail
+}
+const free=scratchFree(),reserve=3*1024**3
+if(total>1000000&&free<reserve+total*7600)
+  throw Error('Insufficient scratch space for '+total+' events: '+free+' bytes available')
 const {DatabaseSync}=await import('node:sqlite')
 const {readFeed,feedQuery,adjacencyQuery}=await import('../src/graph.mjs')
 const {descriptor,digest,pack,unpack}=await import('../graph/pack.mjs')
@@ -27,7 +36,7 @@ const target=n=>'id:super/cabinet/'+n%cabinets
 const text=n=>'Rally '+n+' scored '+(n*47%113)
 const edge=n=>cabinets+4*n-1
 const elapsed=t=>performance.now()-t
-const report={node:process.version,events:total,samples,actors,cabinets,
+const report={initialFreeBytes:free,node:process.version,events:total,samples,actors,cabinets,
   scope:'Disposable SQLite, native ID descriptors, Worker feed and adjacency SQL. FTS, network, auth and hosted writes excluded.'}
 function percentiles(values) {
   const sorted=values.toSorted((a,b)=>a-b)
@@ -102,6 +111,7 @@ async function populate(db,adapter) {
       packs++
     }
     if(n%10000===0)db.exec('COMMIT; BEGIN')
+    if(n%50000===0&&total>1000000&&scratchFree()<reserve)throw Error('Scratch reserve reached')
     if(n%50000===0)console.error('Native events loaded',n,'of',total)
   }
   db.exec('COMMIT')

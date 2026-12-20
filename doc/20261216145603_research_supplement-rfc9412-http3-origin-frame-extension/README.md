@@ -6,17 +6,17 @@
 
 ## 1. Purpose and Relationship to HTTP/2 ORIGIN (RFC 8336)
 
-RFC 9412 (*The ORIGIN Extension in HTTP/3*, Proposed Standard, June 2023; M. Bishop, HTTPBIS Working Group) registers the **`ORIGIN` frame** for HTTP/3 so an HTTP/3 server can explicitly advertise the set of origins (RFC 6454) for which a connection is authoritative -- known as the connection's **Origin Set**. This enables HTTP/3 clients to coalesce requests across multiple origins onto an existing QUIC connection without performing speculative DNS lookups or triggering unnecessary `421 Misdirected Request` responses, while also letting servers restrict coalescing by advertising an empty Origin Set.
+RFC 9412 (_The ORIGIN Extension in HTTP/3_, Proposed Standard, June 2023; M. Bishop, HTTPBIS Working Group) registers the **`ORIGIN` frame** for HTTP/3 so an HTTP/3 server can explicitly advertise the set of origins (RFC 6454) for which a connection is authoritative -- known as the connection's **Origin Set**. This enables HTTP/3 clients to coalesce requests across multiple origins onto an existing QUIC connection without performing speculative DNS lookups or triggering unnecessary `421 Misdirected Request` responses, while also letting servers restrict coalescing by advertising an empty Origin Set.
 
 ## 2. Transport Mapping and Wire Format
 
-| Property | HTTP/2 (RFC 8336) | HTTP/3 (RFC 9412) |
-| --- | --- | --- |
-| **Frame Type Code** | `0x0c` (decimal 12) | `0x0c` (decimal 12) |
-| **Stream Placement** | Stream 0 (connection control) | Server's unidirectional **control stream** (server-to-client only) |
-| **Flags Field** | Generic HTTP/2 8-bit Flags field (unused / reserved) | **Omitted** -- HTTP/3 has no generic Flags field, and RFC 9412 defines no flags mechanism |
-| **Length Encoding** | Fixed 24-bit frame length | QUIC variable-length integer `Length (i)` |
-| **Payload Semantics** | Zero or more `Origin-Entry` records | Identical payload semantics: zero or more `Origin-Entry` records |
+| Property              | HTTP/2 (RFC 8336)                                    | HTTP/3 (RFC 9412)                                                                         |
+| --------------------- | ---------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| **Frame Type Code**   | `0x0c` (decimal 12)                                  | `0x0c` (decimal 12)                                                                       |
+| **Stream Placement**  | Stream 0 (connection control)                        | Server's unidirectional **control stream** (server-to-client only)                        |
+| **Flags Field**       | Generic HTTP/2 8-bit Flags field (unused / reserved) | **Omitted** -- HTTP/3 has no generic Flags field, and RFC 9412 defines no flags mechanism |
+| **Length Encoding**   | Fixed 24-bit frame length                            | QUIC variable-length integer `Length (i)`                                                 |
+| **Payload Semantics** | Zero or more `Origin-Entry` records                  | Identical payload semantics: zero or more `Origin-Entry` records                          |
 
 ### HTTP/3 Wire Layout (QUIC Notation)
 
@@ -44,5 +44,5 @@ HTTP/3 ORIGIN Frame {
 
 ## 4. Primary References
 
-- RFC 9412: *The ORIGIN Extension in HTTP/3* (June 2023): https://www.rfc-editor.org/info/rfc9412/
+- RFC 9412: _The ORIGIN Extension in HTTP/3_ (June 2023): https://www.rfc-editor.org/info/rfc9412/
 - IETF Datatracker history for RFC 9412: https://datatracker.ietf.org/doc/rfc9412/history/

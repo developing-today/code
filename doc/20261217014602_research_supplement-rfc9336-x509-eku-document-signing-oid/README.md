@@ -17,12 +17,12 @@ Before RFC 9336, publicly trusted PKIs and document-signing applications faced t
 
 ## 2. Standardized OID Registration
 
-| Attribute | Value |
-| --- | --- |
-| KeyPurposeId Name | `id-kp-documentSigning` |
-| Assigned OID | `1.3.6.1.5.5.7.3.36` |
-| IANA Registry | SMI Security for PKIX Extended Key Purpose (`RFC 7299`) |
-| Base Certificate Profile | X.509 v3 Extended Key Usage extension (`RFC 5280`) |
+| Attribute                | Value                                                   |
+| ------------------------ | ------------------------------------------------------- |
+| KeyPurposeId Name        | `id-kp-documentSigning`                                 |
+| Assigned OID             | `1.3.6.1.5.5.7.3.36`                                    |
+| IANA Registry            | SMI Security for PKIX Extended Key Purpose (`RFC 7299`) |
+| Base Certificate Profile | X.509 v3 Extended Key Usage extension (`RFC 5280`)      |
 
 ## 3. Verifier and PKI Deployment Guidelines
 

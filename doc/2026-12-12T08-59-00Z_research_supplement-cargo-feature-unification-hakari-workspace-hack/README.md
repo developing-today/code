@@ -17,13 +17,14 @@ Cargo RFC 3692 explores native workspace feature-unification controls.
 
 ## 2. How Feature Unification Churn Happens & `cargo-hakari` Workflow (`I67`)
 
-| Mechanism | Behavior | Benefit / Trade-Off |
-| --- | --- | --- |
-| **Default Cargo per-invocation unification** | Unifies features only across the packages selected by `-p` / `--bin` / `--workspace` | Verifies per-crate feature sets, but causes heavy rebuild churn when switching commands |
-| **`cargo-hakari` `workspace-hack` crate** | Generates a shared `workspace-hack/Cargo.toml` declaring the unified feature set of transitive dependencies; all workspace members depend on it | Eliminates feature-mismatch rebuilds (local `cargo check`/`build` speedups up to 100x on warm cache, ~1.7x+ cumulative) |
-| **Cargo RFC 3692 (native unification modes)** | Proposes explicit user control so `-p foo` can either unify across `--workspace` or isolate per-package without a synthetic crate | Long-term upstream replacement once stabilized; until then, `cargo-hakari` is the standard production tool |
+| Mechanism                                     | Behavior                                                                                                                                        | Benefit / Trade-Off                                                                                                     |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| **Default Cargo per-invocation unification**  | Unifies features only across the packages selected by `-p` / `--bin` / `--workspace`                                                            | Verifies per-crate feature sets, but causes heavy rebuild churn when switching commands                                 |
+| **`cargo-hakari` `workspace-hack` crate**     | Generates a shared `workspace-hack/Cargo.toml` declaring the unified feature set of transitive dependencies; all workspace members depend on it | Eliminates feature-mismatch rebuilds (local `cargo check`/`build` speedups up to 100x on warm cache, ~1.7x+ cumulative) |
+| **Cargo RFC 3692 (native unification modes)** | Proposes explicit user control so `-p foo` can either unify across `--workspace` or isolate per-package without a synthetic crate               | Long-term upstream replacement once stabilized; until then, `cargo-hakari` is the standard production tool              |
 
 Primary references:
+
 - `cargo-hakari` Documentation (usage, `Cargo.lock`, CI verification): https://docs.rs/cargo-hakari
 - Rust RFC 3692 -- Feature Unification Control in Cargo Workspaces: https://github.com/rust-lang/rfcs/blob/master/text/3692-feature-unification.md
 

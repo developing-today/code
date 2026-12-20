@@ -368,3 +368,50 @@ expect {
     List.all([0, 19, 20, 21, 22, 23, 24, 18446744073709551615], |cursor|
         List.all([0, 1, 2, 3, 20], |limit| replay_page_matches_model(fixture_queue, cursor, limit)))
 }
+
+# Model edits as a set of distinct values different from the saved base.
+reconcile_matches_value_set = |base, left, right, actual| {
+    edits = List.fold([left, right], Set.empty(), |seen, text|
+        if text == base { seen } else { Set.insert(seen, text) })
+    match actual {
+        Ok(text) => if Set.len(edits) == 0 { text == base }
+            else { Set.len(edits) == 1 and Set.contains(edits, text) }
+        Err(conflict) => Set.len(edits) == 2 and
+            conflict.base == base and conflict.local == left and conflict.remote == right
+    }
+}
+
+reconcile_values = ["", "draft", "café", "世界"]
+
+expect List.all(reconcile_values, |base| List.all(reconcile_values, |left| List.all(reconcile_values, |right|
+    reconcile_matches_value_set(base, left, right, Reconcile.field(base, left, right))
+)))
+
+expect {
+    conflict = { base: "", local: "draft", remote: "café" }
+    List.all(reconcile_values, |chosen| List.all(reconcile_values, |latest|
+        reconcile_matches_value_set(conflict.remote, chosen, latest, Reconcile.resolve(conflict, chosen, latest))
+    ))
+}
+
+## Oracle: zero, is_before, is_after, and max agree with compare's total order.
+expect {
+    z = LogicalClock.zero(7)
+    a : LogicalClock.Stamp
+    a = { tick: 4, writer: 1 }
+    b : LogicalClock.Stamp
+    b = { tick: 4, writer: 2 }
+    c : LogicalClock.Stamp
+    c = { tick: 5, writer: 0 }
+    z.tick == 0 and z.writer == 7 and
+        LogicalClock.is_before(z, a) and
+        LogicalClock.is_before(a, b) and
+        LogicalClock.is_before(b, c) and
+        LogicalClock.is_after(b, a) and
+        !LogicalClock.is_before(a, a) and
+        !LogicalClock.is_after(a, a) and
+        LogicalClock.max(a, b) == b and
+        LogicalClock.max(b, a) == b and
+        LogicalClock.max(b, c) == c and
+        LogicalClock.max(c, c) == c
+}

@@ -256,3 +256,24 @@ expect {
     resumed = park_miller_replay(551494037, 3)
     List.concat(first, resumed) == park_miller_replay(42, 6)
 }
+
+expect Rng.advance_park_miller_steps(42, 6) == Ok(2076553157.U64)
+expect Rng.advance_park_miller_steps(551494037, 3) == Ok(2076553157.U64)
+expect Rng.advance_park_miller_steps(18446744073709551615.U64, 0) == Ok(18446744073709551615.U64)
+expect Rng.advance_park_miller_steps(0, 4096) == Ok(0.U64)
+expect Rng.advance_park_miller_steps(42, 4097) == Err(TooManySteps)
+
+expect Rng.balanced_deal_order(0, []) == Ok({ state: 0, cards: [] })
+expect Rng.balanced_deal_order(1, ["solo"]) == Ok({ state: 1082269761, cards: ["solo"] })
+expect Rng.balanced_deal_order(1, List.repeat(0.U8, 257)) == Err(TooManyCards)
+
+expect {
+    symbols = ["a", "b", "c", "d", "e"]
+    match (Rng.balanced_deal_order(42, symbols), Rng.balanced_deal_prefix(42, symbols, 5)) {
+        (Ok(full), Ok(pref)) =>
+            full.state == pref.state and
+            full.cards == pref.cards and
+            List.is_empty(pref.remaining)
+        _ => Bool.False
+    }
+}

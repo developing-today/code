@@ -6,7 +6,7 @@
 
 ## 1. Motivation and Key Innovation
 
-Xiangyao Yu, Andrew Pavlo, Daniel Sanchez, and Srinivas Devadas presented **TicToc** (*Time Traveling Optimistic Concurrency Control*) at ACM SIGMOD 2016 to eliminate two major bottlenecks in many-core in-memory OLTP engines:
+Xiangyao Yu, Andrew Pavlo, Daniel Sanchez, and Srinivas Devadas presented **TicToc** (_Time Traveling Optimistic Concurrency Control_) at ACM SIGMOD 2016 to eliminate two major bottlenecks in many-core in-memory OLTP engines:
 
 1. **Centralized Timestamp Allocation**: Traditional timestamp-ordering (T/O) protocols assign each transaction a monotonically increasing timestamp from a global counter or synchronized clock, creating severe coherence contention at high core counts.
 2. **False Aborts in Classic OCC**: Protocols such as Silo and Hekaton validate a transaction's read set by checking whether any read tuple was overwritten before commit; if another transaction modified tuple `x` after transaction `A` read `x`, `A` aborts even when a valid serializable ordering (`A` before `B`) exists.
@@ -15,12 +15,12 @@ TicToc replaces centralized timestamp allocation with **decentralized, data-driv
 
 ## 2. Tuple Metadata and Validation Protocol
 
-| Component | Mechanism | Benefit |
-| --- | --- | --- |
-| **64-bit `TS_word`** | Packs a lock bit, `wts`, and `rts` (encoded as a delta relative to `wts`) into a single 64-bit atomic word per tuple (adopting Silo's compact word layout) | Allows atomic reads and CAS updates without extra cache misses. |
-| **Ordered Write-Set Locking** | At commit time, locks all tuples in the transaction's write set in primary-key order | Prevents concurrent writes to the same rows while guaranteeing deadlock freedom across committing transactions. |
-| **Commit Timestamp Calculation** | Computes `commit_ts` from read-set `wts` values and write-set `rts + 1` values so `commit_ts` falls within the validity interval `[wts, rts]` of every read tuple | Allows a transaction to logically serialize *before* a concurrent writer ("time traveling") without aborting. |
-| **Selective `rts` Extension** | If a read tuple's current `rts < commit_ts`, attempts to extend its `rts` to `commit_ts` (only aborting if the tuple was overwritten with a newer `wts` or is locked by a conflicting writer) | Avoids unnecessary aborts when read tuples were modified at a later timestamp (`wts_new > commit_ts`). |
+| Component                        | Mechanism                                                                                                                                                                                     | Benefit                                                                                                         |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| **64-bit `TS_word`**             | Packs a lock bit, `wts`, and `rts` (encoded as a delta relative to `wts`) into a single 64-bit atomic word per tuple (adopting Silo's compact word layout)                                    | Allows atomic reads and CAS updates without extra cache misses.                                                 |
+| **Ordered Write-Set Locking**    | At commit time, locks all tuples in the transaction's write set in primary-key order                                                                                                          | Prevents concurrent writes to the same rows while guaranteeing deadlock freedom across committing transactions. |
+| **Commit Timestamp Calculation** | Computes `commit_ts` from read-set `wts` values and write-set `rts + 1` values so `commit_ts` falls within the validity interval `[wts, rts]` of every read tuple                             | Allows a transaction to logically serialize _before_ a concurrent writer ("time traveling") without aborting.   |
+| **Selective `rts` Extension**    | If a read tuple's current `rts < commit_ts`, attempts to extend its `rts` to `commit_ts` (only aborting if the tuple was overwritten with a newer `wts` or is locked by a conflicting writer) | Avoids unnecessary aborts when read tuples were modified at a later timestamp (`wts_new > commit_ts`).          |
 
 ### Concrete Time-Travel Example (Paper Figure 1)
 
@@ -36,5 +36,5 @@ TicToc replaces centralized timestamp allocation with **decentralized, data-driv
 
 ## 4. Primary References
 
-- Xiangyao Yu, Andrew Pavlo, Daniel Sanchez, and Srinivas Devadas, *TicToc: Time Traveling Optimistic Concurrency Control*, ACM SIGMOD 2016 (DOI `10.1145/2882903.2882935`): https://db.cs.cmu.edu/papers/2016/yu-sigmod2016.pdf
+- Xiangyao Yu, Andrew Pavlo, Daniel Sanchez, and Srinivas Devadas, _TicToc: Time Traveling Optimistic Concurrency Control_, ACM SIGMOD 2016 (DOI `10.1145/2882903.2882935`): https://db.cs.cmu.edu/papers/2016/yu-sigmod2016.pdf
 - DSpace@MIT archival record: https://dspace.mit.edu/entities/publication/e06283d7-512b-4e8f-adfe-5120cc753510

@@ -1,7 +1,7 @@
 # Research Supplement: RFC 8914 -- Extended DNS Errors (EDE)
 
 - **Batch**: `21513-b280` (`Track E`, cells `E370`-`E372`)
-- **Primary Source**: IETF RFC 8914, *Extended DNS Errors*, October 2020 (`https://www.rfc-editor.org/info/rfc8914/`)
+- **Primary Source**: IETF RFC 8914, _Extended DNS Errors_, October 2020 (`https://www.rfc-editor.org/info/rfc8914/`)
 - **Scope**: Additive, docs-only DNS protocol reference covering EDNS(0) Option Code 15 wire layout, DNSSEC and policy-filtering `INFO-CODE` categories, multi-option handling, and security/trust boundaries.
 
 ## 1. Wire Format and RCODE Orthogonality
@@ -9,6 +9,7 @@
 RFC 8914 defines the Extended DNS Error (EDE) EDNS(0) option (`OPTION-CODE = 15`) carried inside the OPT pseudo-RR (RFC 6891). It may appear in any DNS response (`SERVFAIL`, `NXDOMAIN`, `REFUSED`, or even `NOERROR`) when the query included an OPT pseudo-RR.
 
 Each EDE option carries:
+
 - **`INFO-CODE` (16-bit unsigned integer)**: Indexes the IANA Extended DNS Error Codes registry.
 - **`EXTRA-TEXT` (optional UTF-8 string)**: Human-readable diagnostic context (recommended especially for `INFO-CODE = 0`, Other).
 
@@ -16,12 +17,12 @@ Senders MAY attach multiple EDE options in a single DNS message, and receivers M
 
 ## 2. Key Defined `INFO-CODE` Categories
 
-| Code Range / Values | Category | Representative Meanings |
-| :--- | :--- | :--- |
-| `0` | Other | Uncategorized error; implementations SHOULD include `EXTRA-TEXT`. |
-| `1`, `2`, `5`-`11` | DNSSEC validation failures | `1` Unsupported DNSKEY Algorithm, `2` Unsupported DS Digest Type, `5` DNSSEC Indeterminate, `6` DNSSEC Bogus, `7` Signature Expired, `8` Signature Not Yet Valid, `9` DNSKEY Missing, `10` RRSIGs Missing, `11` No Zone Key Bit Set. |
-| `3` | Stale cache fallback | `3` Stale Answer returned when upstream resolution timed out and cached data was served instead of an error. |
-| `4`, `15`, `16`, `17`, `18` | Policy & filtering attribution | `4` Forged Answer (answer still provided), `15` Blocked (resolver operator policy), `16` Censored (external legal/regulatory mandate), `17` Filtered (client-requested filter), `18` Prohibited. |
+| Code Range / Values         | Category                       | Representative Meanings                                                                                                                                                                                                              |
+| :-------------------------- | :----------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0`                         | Other                          | Uncategorized error; implementations SHOULD include `EXTRA-TEXT`.                                                                                                                                                                    |
+| `1`, `2`, `5`-`11`          | DNSSEC validation failures     | `1` Unsupported DNSKEY Algorithm, `2` Unsupported DS Digest Type, `5` DNSSEC Indeterminate, `6` DNSSEC Bogus, `7` Signature Expired, `8` Signature Not Yet Valid, `9` DNSKEY Missing, `10` RRSIGs Missing, `11` No Zone Key Bit Set. |
+| `3`                         | Stale cache fallback           | `3` Stale Answer returned when upstream resolution timed out and cached data was served instead of an error.                                                                                                                         |
+| `4`, `15`, `16`, `17`, `18` | Policy & filtering attribution | `4` Forged Answer (answer still provided), `15` Blocked (resolver operator policy), `16` Censored (external legal/regulatory mandate), `17` Filtered (client-requested filter), `18` Prohibited.                                     |
 
 ## 3. Security and Privacy Considerations
 

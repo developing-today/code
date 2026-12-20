@@ -13,13 +13,13 @@ RFC 9711 (Proposed Standard, April 2025) defines the Entity Attestation Token (E
 
 ## 2. Token Encodings, Keys, and Protection Requirements
 
-| Property | Normative Rule in RFC 9711 |
-|---|---|
-| Base Formats | Every EAT in RFC 9711 is either a CWT (CBOR) or a JWT (JSON) carrying a Claims-Set. |
-| Claim Identifiers | Each claim defines both a unique text string name and an integer key; CBOR-encoded EATs MUST use integer keys exclusively. |
-| Security Protection | An EAT MUST carry authenticity and integrity protection (provided by COSE for CWT or JOSE for JWT). |
-| Protocol Identification | Enclosing protocols identify EAT payloads via media types (e.g., HTTP `Content-Type`) or CBOR tags. |
-| CDDL Extension Sockets | Top-level sockets `$CBOR-Tagged-Token`, `$EAT-CBOR-Untagged-Token`, and `$EAT-JSON-Token-Formats` (per RFC 8610 / RFC 9165) allow future IETF Standards Action token formats (including unsecured CWT/JWT Claims-Sets when transport provides integrity). |
+| Property                | Normative Rule in RFC 9711                                                                                                                                                                                                                                |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Base Formats            | Every EAT in RFC 9711 is either a CWT (CBOR) or a JWT (JSON) carrying a Claims-Set.                                                                                                                                                                       |
+| Claim Identifiers       | Each claim defines both a unique text string name and an integer key; CBOR-encoded EATs MUST use integer keys exclusively.                                                                                                                                |
+| Security Protection     | An EAT MUST carry authenticity and integrity protection (provided by COSE for CWT or JOSE for JWT).                                                                                                                                                       |
+| Protocol Identification | Enclosing protocols identify EAT payloads via media types (e.g., HTTP `Content-Type`) or CBOR tags.                                                                                                                                                       |
+| CDDL Extension Sockets  | Top-level sockets `$CBOR-Tagged-Token`, `$EAT-CBOR-Untagged-Token`, and `$EAT-JSON-Token-Formats` (per RFC 8610 / RFC 9165) allow future IETF Standards Action token formats (including unsecured CWT/JWT Claims-Sets when transport provides integrity). |
 
 ## 3. Claim Categories and Verifier Boundaries
 

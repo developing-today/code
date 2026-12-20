@@ -16,15 +16,16 @@ post-compromise blast radius without container-runtime overhead.
 
 ## 2. High-Leverage `systemd.exec` Directives (`F70`)
 
-| Directive | Kernel Enforcement Effect | Notes / Implied Settings |
-| --- | --- | --- |
-| **`DynamicUser=yes`** | Allocates a transient UID/GID for the service's lifetime | Implicitly enforces `NoNewPrivileges=yes`, `RestrictSUIDSGID=yes`, `ProtectSystem=strict`, and `ProtectHome=read-only` (and cannot be weakened) |
-| **`ProtectSystem=strict`** | Mounts the entire filesystem hierarchy read-only except `/dev`, `/proc`, `/sys` | Pair with `StateDirectory=`, `CacheDirectory=`, or `ReadWritePaths=` for explicit writable directories |
-| **`ProtectHome=yes` / `read-only`** | Hides or read-only mounts `/home`, `/root`, and `/run/user` | Prevents compromised network daemons from reading operator keys or shell history |
-| **`PrivateTmp=yes` & `PrivateDevices=yes`** | Isolated `/tmp` + `/var/tmp` mount and minimal `/dev` pseudo-devices | Eliminates `/tmp` race attacks and raw block/character device access |
-| **`NoNewPrivileges=yes`** | Sets `PR_SET_NO_NEW_PRIVS` on the process tree | Prevents privilege gain via setuid/setgid binaries or file capabilities |
+| Directive                                   | Kernel Enforcement Effect                                                       | Notes / Implied Settings                                                                                                                        |
+| ------------------------------------------- | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`DynamicUser=yes`**                       | Allocates a transient UID/GID for the service's lifetime                        | Implicitly enforces `NoNewPrivileges=yes`, `RestrictSUIDSGID=yes`, `ProtectSystem=strict`, and `ProtectHome=read-only` (and cannot be weakened) |
+| **`ProtectSystem=strict`**                  | Mounts the entire filesystem hierarchy read-only except `/dev`, `/proc`, `/sys` | Pair with `StateDirectory=`, `CacheDirectory=`, or `ReadWritePaths=` for explicit writable directories                                          |
+| **`ProtectHome=yes` / `read-only`**         | Hides or read-only mounts `/home`, `/root`, and `/run/user`                     | Prevents compromised network daemons from reading operator keys or shell history                                                                |
+| **`PrivateTmp=yes` & `PrivateDevices=yes`** | Isolated `/tmp` + `/var/tmp` mount and minimal `/dev` pseudo-devices            | Eliminates `/tmp` race attacks and raw block/character device access                                                                            |
+| **`NoNewPrivileges=yes`**                   | Sets `PR_SET_NO_NEW_PRIVS` on the process tree                                  | Prevents privilege gain via setuid/setgid binaries or file capabilities                                                                         |
 
 Primary references:
+
 - `systemd.exec(5)` Manual Page -- Sandboxing & `DynamicUser=` Implied Directives: https://www.freedesktop.org/software/systemd/man/systemd.exec.html
 - `systemd-analyze(1)` Manual Page -- `systemd-analyze security` Exposure Auditing: https://www.freedesktop.org/software/systemd/man/systemd-analyze.html
 

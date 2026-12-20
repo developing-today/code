@@ -4,18 +4,18 @@
 - **Track / Tasks**: Track C (`C289`, `C290`, `C291`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - IETF RFC 7578, *Returning Values from Forms: multipart/form-data*, L. Masinter, Standards Track, July 2015 (obsoletes RFC 2388): https://www.rfc-editor.org/rfc/rfc7578
+  - IETF RFC 7578, _Returning Values from Forms: multipart/form-data_, L. Masinter, Standards Track, July 2015 (obsoletes RFC 2388): https://www.rfc-editor.org/rfc/rfc7578
 
 ## 1. Part Structure and Allowed MIME Headers (C289)
 
 RFC 7578 standardizes `multipart/form-data` (obsoleting RFC 2388) as a MIME multipart stream delimited by the `boundary` parameter. Each part represents a single form field value or uploaded file and has strict header rules:
 
-| Header Field | Status in RFC 7578 | Notes |
-| :--- | :--- | :--- |
-| `Content-Disposition` | Required per part | Uses disposition type `form-data` with `name` (and optional `filename` for file uploads). |
-| `Content-Type` | Optional per part | Defaults to `text/plain`; file uploads SHOULD carry an accurate media type or `application/octet-stream`. |
-| `Content-Transfer-Encoding` | **Deprecated** (Section 4.7) | Retained only in limited legacy circumstances; modern HTTP senders should not emit it. |
-| Any other `Content-*` header | **Forbidden** (Section 4.8) | MUST NOT be included and MUST be ignored by receivers. |
+| Header Field                 | Status in RFC 7578           | Notes                                                                                                     |
+| :--------------------------- | :--------------------------- | :-------------------------------------------------------------------------------------------------------- |
+| `Content-Disposition`        | Required per part            | Uses disposition type `form-data` with `name` (and optional `filename` for file uploads).                 |
+| `Content-Type`               | Optional per part            | Defaults to `text/plain`; file uploads SHOULD carry an accurate media type or `application/octet-stream`. |
+| `Content-Transfer-Encoding`  | **Deprecated** (Section 4.7) | Retained only in limited legacy circumstances; modern HTTP senders should not emit it.                    |
+| Any other `Content-*` header | **Forbidden** (Section 4.8)  | MUST NOT be included and MUST be ignored by receivers.                                                    |
 
 ## 2. Multiple Files, Deprecation of `multipart/mixed`, and Ordering (C290)
 

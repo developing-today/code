@@ -15,15 +15,16 @@ short-lived certificate rotation without process restarts.
 
 ## 2. SPIFFE X.509-SVID Model (`E49`)
 
-| Component | Standard Role | Key Constraint |
-| --- | --- | --- |
-| **Trust Domain** | Root cryptographic boundary (e.g., prod vs. staging) | Separate trust domains isolate blast radius across environments or regions |
-| **SPIFFE ID** | Canonical URI workload identifier | Encoded as **exactly one** URI Subject Alternative Name (SAN) in an X.509-SVID |
-| **Leaf X.509-SVID** | Short-lived workload authentication certificate | Only leaf certificates may authenticate callers; preferred over JWT-SVIDs to avoid bearer replay |
-| **Signing Certificate** | CA certificate (`cA=true`, `keyCertSign`) | Used strictly for validation chaining, never for direct workload authentication |
-| **Trust Bundle** | JWK set (`use: "x509-svid"`, `x5c` DER CA certs) | Enables dynamic bundle updates and cross-domain federation |
+| Component               | Standard Role                                        | Key Constraint                                                                                   |
+| ----------------------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| **Trust Domain**        | Root cryptographic boundary (e.g., prod vs. staging) | Separate trust domains isolate blast radius across environments or regions                       |
+| **SPIFFE ID**           | Canonical URI workload identifier                    | Encoded as **exactly one** URI Subject Alternative Name (SAN) in an X.509-SVID                   |
+| **Leaf X.509-SVID**     | Short-lived workload authentication certificate      | Only leaf certificates may authenticate callers; preferred over JWT-SVIDs to avoid bearer replay |
+| **Signing Certificate** | CA certificate (`cA=true`, `keyCertSign`)            | Used strictly for validation chaining, never for direct workload authentication                  |
+| **Trust Bundle**        | JWK set (`use: "x509-svid"`, `x5c` DER CA certs)     | Enables dynamic bundle updates and cross-domain federation                                       |
 
 Primary references:
+
 - SPIFFE X509-SVID specification: https://spiffe.io/docs/latest/spiffe-specs/x509-svid/
 - SPIFFE Concepts overview: https://spiffe.io/docs/latest/spiffe-about/spiffe-concepts/
 - `spiffe-rustls` crate documentation: https://docs.rs/spiffe-rustls

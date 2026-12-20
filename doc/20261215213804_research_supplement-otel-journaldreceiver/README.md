@@ -2,7 +2,7 @@
 
 - **Batch**: `21513-b224` (`offset-producer-seat`, Track G `G295`-`G297`)
 - **Refs**: `#21513`, `#18437`, `#20785`
-- **Primary Source**: OpenTelemetry Collector Contrib, *Journald Receiver README* (`https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/receiver/journaldreceiver/README.md`)
+- **Primary Source**: OpenTelemetry Collector Contrib, _Journald Receiver README_ (`https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/receiver/journaldreceiver/README.md`)
 
 ## 1. Execution Model (`journalctl` Subprocess)
 

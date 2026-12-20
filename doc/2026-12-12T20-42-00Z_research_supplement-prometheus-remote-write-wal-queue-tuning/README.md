@@ -21,12 +21,12 @@ tailing across all shards.
   bodies.
 - **HTTP Status Retry Rules**:
 
-| Receiver HTTP Status | Sender Behavior | Rationale |
-| --- | --- | --- |
-| **`2xx`** | Treat write as succeeded; do not retry | Normal commit path |
-| **`4xx` (except `429`)** | **MUST NOT retry** | Prevents poison-pill batches or malformed payloads from permanently wedging the queue |
-| **`429 Too Many Requests`** | **MAY retry** (with backoff) | Signals receiver rate limiting; retrying risks sender lag if the backend cannot keep up |
-| **`5xx`** | **SHOULD retry** (with exponential backoff) | Transient server-side error; preserves durability during backend restarts or outages |
+| Receiver HTTP Status        | Sender Behavior                             | Rationale                                                                               |
+| --------------------------- | ------------------------------------------- | --------------------------------------------------------------------------------------- |
+| **`2xx`**                   | Treat write as succeeded; do not retry      | Normal commit path                                                                      |
+| **`4xx` (except `429`)**    | **MUST NOT retry**                          | Prevents poison-pill batches or malformed payloads from permanently wedging the queue   |
+| **`429 Too Many Requests`** | **MAY retry** (with backoff)                | Signals receiver rate limiting; retrying risks sender lag if the backend cannot keep up |
+| **`5xx`**                   | **SHOULD retry** (with exponential backoff) | Transient server-side error; preserves durability during backend restarts or outages    |
 
 ## 3. WAL-Backed Queue Architecture & `queue_config` Tuning (`G101`)
 
@@ -41,7 +41,7 @@ and hashes series across dynamically scaled shards:
   memory stays under ~2 MB per shard.
 - **`capacity` vs WAL Blocking**: `capacity` caps buffered samples per shard
   before blocking reads from the WAL. If any single shard fills and blocks the
-  WAL reader, samples cannot be appended to *any* shard and throughput stops.
+  WAL reader, samples cannot be appended to _any_ shard and throughput stops.
   Official tuning guidance recommends setting `capacity` to **3x to 10x**
   `max_samples_per_send` -- large enough to absorb jitter, small enough to
   bound OOM risk and resharding drain time.

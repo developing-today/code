@@ -27,7 +27,7 @@ The transmitter responds with HTTP `200 OK` and a JSON object containing:
 
 ### Delivery Assurance & Failure Handling
 
-- **At-least-once delivery**: Because a recipient validates and persists received SETs *before* sending `ack` in a subsequent poll, network failures after `200 OK` cause unacknowledged SETs to be redelivered on the next poll. Recipients must deduplicate by `jti`.
+- **At-least-once delivery**: Because a recipient validates and persists received SETs _before_ sending `ack` in a subsequent poll, network failures after `200 OK` cause unacknowledged SETs to be redelivered on the next poll. Recipients must deduplicate by `jti`.
 - **Timely acknowledgement**: RFC 8936 requires recipients to acknowledge receipt in a timely fashion so transmitters can reclaim queue state and avoid unbounded redelivery loops.
 - **Transport security**: All poll exchanges MUST occur over TLS, with mutual or bearer authentication established out of band between transmitter and recipient.
 

@@ -110,6 +110,9 @@ export function openScores(sql) {
       return !!actor&&[...sql.exec('SELECT 1 FROM rally_best_v1 WHERE actor=?',actor)].length>0
     },
     read(){
+      // DO simulation enforces legal controls within timing budget, not anti-bot proof (#27700);
+      // durable bests can outlive evicted input events (see super/scores.md).
+      // Preserve exact 4-key room-projection wire shape `{ name, points, at, tag }` for ranked-socket.mjs.
       return [...sql.exec('SELECT name,points,at,substr(actor,-6) AS tag FROM rally_best_v1 ORDER BY '+order+' LIMIT 10')]
     }
   }

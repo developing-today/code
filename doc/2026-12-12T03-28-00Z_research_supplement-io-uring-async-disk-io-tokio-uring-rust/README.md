@@ -16,12 +16,13 @@ the kernel without thread-pool hops.
 
 ## 2. `tokio-uring` vs. Low-Level `io-uring` in Rust (`D55`)
 
-| Crate | Abstraction Level | Key Primitives & Requirements | Ownership / Threading Model |
-| --- | --- | --- | --- |
-| **`tokio-uring`** | High-level async runtime wrapper over Tokio + `io_uring` | `tokio_uring::start`, `File::read_at` / `write_at`, `close().await`; requires **Linux kernel 5.10+** | Runs a `current-thread` runtime; most resource types are `!Sync`; scale via thread-per-core |
-| **`io-uring`** | Low-level safe/unsafe Linux ring bindings | `SubmissionQueue`, `CompletionQueue`, `Submitter`, `Probe`, `opcode`; prebuilt bindings for `x86_64`, `aarch64`, `riscv64`, `loongarch64`, `powerpc64` | Caller manages ring lifecycles, SQE submission, and buffer pinning invariants directly |
+| Crate             | Abstraction Level                                        | Key Primitives & Requirements                                                                                                                          | Ownership / Threading Model                                                                 |
+| ----------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| **`tokio-uring`** | High-level async runtime wrapper over Tokio + `io_uring` | `tokio_uring::start`, `File::read_at` / `write_at`, `close().await`; requires **Linux kernel 5.10+**                                                   | Runs a `current-thread` runtime; most resource types are `!Sync`; scale via thread-per-core |
+| **`io-uring`**    | Low-level safe/unsafe Linux ring bindings                | `SubmissionQueue`, `CompletionQueue`, `Submitter`, `Probe`, `opcode`; prebuilt bindings for `x86_64`, `aarch64`, `riscv64`, `loongarch64`, `powerpc64` | Caller manages ring lifecycles, SQE submission, and buffer pinning invariants directly      |
 
 Primary references:
+
 - `tokio-uring` crate documentation: https://docs.rs/tokio-uring/latest/tokio_uring/
 - `tokio-uring` crate root source: https://docs.rs/tokio-uring/latest/src/tokio_uring/lib.rs.html
 - `io-uring` crate documentation: https://docs.rs/io-uring

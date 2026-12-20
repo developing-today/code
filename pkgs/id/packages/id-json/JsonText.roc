@@ -16,6 +16,24 @@ JsonText := {}.{
     ## decoded; other values are returned as written.
     plain : Str -> Str
     plain = |raw| plain_text(raw)
+
+    ## True when `text` is a valid RFC 8259 JSON document.
+    is_valid : Str -> Bool
+    is_valid = |text| match compact_text(text) {
+        Ok(_) => Bool.True
+        Err(_) => Bool.False
+    }
+
+    ## The document in compact single-line form with all insignificant
+    ## whitespace removed and every token spelling preserved, or why it is
+    ## not JSON.
+    compact : Str -> Try(Str, { at : U64, why : Str })
+    compact = |text| compact_text(text)
+
+    ## Look up the first top-level member with decoded key `name` in a valid
+    ## JSON object, returning its exact JSON value text.
+    member : Str, Str -> Try(Str, [NotFound])
+    member = |text, name| member_of(text, name)
 }
 
 format_lines : Str -> Try(List(Str), { at : U64, why : Str })
@@ -27,6 +45,23 @@ format_lines = |text| {
             Err(e) => Err(e)
             Ok(out) => Ok(Str.split_on(out, "\n"))
         }
+    }
+}
+
+compact_text : Str -> Try(Str, { at : U64, why : Str })
+compact_text = |text| {
+    bytes = Str.to_utf8(text)
+    match tokenize(bytes, 0, []) {
+        Err(e) => Err(e)
+        Ok(tokens) => compact_layout(bytes, tokens, 0, { stack: [], want: Value, out: "" })
+    }
+}
+
+member_of : Str, Str -> Try(Str, [NotFound])
+member_of = |text, name| {
+    match List.find_first(members_of(text), |entry| entry.key == name) {
+        Ok(entry) => Ok(entry.value)
+        Err(_) => Err(NotFound)
     }
 }
 
@@ -209,6 +244,41 @@ layout = |bytes, tokens, i, s| match List.get(tokens, i) {
     }
 }
 
+compact_layout : List(U8), List(Token), U64, Layout -> Try(Str, { at : U64, why : Str })
+compact_layout = |bytes, tokens, i, s| match List.get(tokens, i) {
+    Err(_) => if s.want == End { Ok(s.out) } else { problem(List.len(bytes), "unexpected end") }
+    Ok(token) => match s.want {
+        End => problem(token.start, "unexpected text after the end")
+        Value => match token.kind {
+            Open(c) => {
+                close = c + 2
+                empty = if c == 123 { "{}" } else { "[]" }
+                match List.get(tokens, i + 1) {
+                    Ok(after) if after.kind == Close(close) => compact_layout(bytes, tokens, i + 2, settled({ ..s, out: "${s.out}${empty}" }))
+                    _ => compact_layout(bytes, tokens, i + 1, { stack: List.append(s.stack, c), want: if c == 123 { Key } else { Value }, out: "${s.out}${slice(bytes, token)}" })
+                }
+            }
+            Close(_) => problem(token.start, "expected a value")
+            Colon => problem(token.start, "expected a value")
+            Comma => problem(token.start, "expected a value")
+            _ => compact_layout(bytes, tokens, i + 1, settled({ ..s, out: "${s.out}${slice(bytes, token)}" }))
+        }
+        Key => if token.kind == Text { compact_layout(bytes, tokens, i + 1, { ..s, want: Colon, out: "${s.out}${slice(bytes, token)}" }) } else { problem(token.start, "expected a quoted key") }
+        Colon => if token.kind == Colon { compact_layout(bytes, tokens, i + 1, { ..s, want: Value, out: "${s.out}:" }) } else { problem(token.start, "expected a colon") }
+        Next => {
+            top = List.last(s.stack) ?? 0
+            if token.kind == Comma {
+                compact_layout(bytes, tokens, i + 1, { ..s, want: if top == 123 { Key } else { Value }, out: "${s.out}," })
+            } else if token.kind == Close(top + 2) {
+                rest = List.drop_last(s.stack, 1)
+                compact_layout(bytes, tokens, i + 1, settled({ stack: rest, want: End, out: "${s.out}${slice(bytes, token)}" }))
+            } else {
+                problem(token.start, "expected a comma or a closing bracket")
+            }
+        }
+    }
+}
+
 ## Top-level members of a valid object: key token, colon, then a value
 ## that runs to the comma or close at depth 1.
 gather : List(U8), List(Token), U64, List({ key : Str, value : Str }) -> List({ key : Str, value : Str })
@@ -319,3 +389,11 @@ expect JsonText.members("[1]") == []
 expect JsonText.members("{\"a\":}") == []
 expect JsonText.plain("\"caf\\u00e9 \\\"x\\\" \\u4e1c\"") == "café \"x\" 东"
 expect JsonText.plain("42") == "42"
+
+expect JsonText.compact(" { \"a\" : 1.50 , \"b\" : [ true , { } , [ ] ] } ") == Ok("{\"a\":1.50,\"b\":[true,{},[]]}")
+expect JsonText.compact("{\"a\":1,}") == Err({ at: 8, why: "expected a quoted key" })
+expect JsonText.is_valid("{\"ok\":true}") == Bool.True
+expect JsonText.is_valid("[1,]") == Bool.False
+expect JsonText.member("{\"alg\":\"HS256\",\"exp\":1893456000}", "alg") == Ok("\"HS256\"")
+expect JsonText.member("{\"alg\":\"HS256\"}", "missing") == Err(NotFound)
+expect JsonText.member("[1,2]", "alg") == Err(NotFound)

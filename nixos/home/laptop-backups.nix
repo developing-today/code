@@ -322,7 +322,12 @@ in
       meshClassBEnable = lib.mkOption {
         type = lib.types.bool;
         default = false;
-        description = "Check the daily class-B mesh runner's service result and latest per-database run record without enabling the separate quarterly restore-verification matrix.";
+        description = "Check the daily class-B runner result, failed cohort outcomes, and per-database snapshot age without enabling the separate quarterly restore-verification matrix.";
+      };
+      meshClassBMaxSnapshotAgeHours = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 384;
+        description = "Maximum age in hours for a class-B database's last successful snapshot (16 days allows the 14-day rotation, one retry night, and schedule jitter).";
       };
       meshEnable = lib.mkOption {
         type = lib.types.bool;
@@ -496,6 +501,8 @@ in
               "PATH=${servicePath}:${home}/tools/bin:/run/current-system/sw/bin"
               "LAPTOP_BACKUPS_OFFSITE_CHECK=1"
               "LAPTOP_BACKUPS_MESH_MAX_AGE_HOURS=${toString cfg.watchdog.meshMaxAgeHours}"
+              "LAPTOP_BACKUPS_MESH_CLASS_B_LAST_SUCCESS_RECORD=${home}/backups/mesh/class-b-last-success.json"
+              "LAPTOP_BACKUPS_MESH_CLASS_B_MAX_SNAPSHOT_AGE_HOURS=${toString cfg.watchdog.meshClassBMaxSnapshotAgeHours}"
               "LAPTOP_BACKUPS_MESH_LEGS=${lib.concatStringsSep "," cfg.watchdog.meshLegs}"
               "LAPTOP_BACKUPS_MESH_STORES=${lib.concatStringsSep "," cfg.watchdog.meshStores}"
             ];

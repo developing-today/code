@@ -17,13 +17,13 @@ It formally updates three prior DNS specifications:
 
 ## 2. Normative Caching Bounds and Backoff Rules (Section 3.2)
 
-| Requirement | Normative Rule |
-| --- | --- |
-| Failure Cache Existence | Resolvers **MUST** implement a cache for resolution failures; when an incoming query matches a cached failure, the resolver **MUST NOT** send outgoing upstream queries until the cache entry expires. |
-| Minimum TTL | Resolvers **MUST** cache resolution failures for at least **1 second** (operator-configurable minimum **SHOULD** be supported). |
-| Maximum TTL | Consistent with RFC 2308, resolution failures **MUST NOT** be cached for longer than **5 minutes** (300 seconds). |
-| Persistent Failure Backoff | Resolvers **SHOULD** apply linear or exponential backoff for recurring failures (for example, starting at 5 seconds and increasing on repeated failed retries up to the 5-minute cap). |
-| Memory / CPU Protection | Resolvers **SHOULD** bound memory and processing resources devoted to the failed-resolution cache to mitigate resource-exhaustion attacks. |
+| Requirement                | Normative Rule                                                                                                                                                                                         |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Failure Cache Existence    | Resolvers **MUST** implement a cache for resolution failures; when an incoming query matches a cached failure, the resolver **MUST NOT** send outgoing upstream queries until the cache entry expires. |
+| Minimum TTL                | Resolvers **MUST** cache resolution failures for at least **1 second** (operator-configurable minimum **SHOULD** be supported).                                                                        |
+| Maximum TTL                | Consistent with RFC 2308, resolution failures **MUST NOT** be cached for longer than **5 minutes** (300 seconds).                                                                                      |
+| Persistent Failure Backoff | Resolvers **SHOULD** apply linear or exponential backoff for recurring failures (for example, starting at 5 seconds and increasing on repeated failed retries up to the 5-minute cap).                 |
+| Memory / CPU Protection    | Resolvers **SHOULD** bound memory and processing resources devoted to the failed-resolution cache to mitigate resource-exhaustion attacks.                                                             |
 
 ## 3. Interaction with Extended DNS Errors (RFC 8914)
 

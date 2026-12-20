@@ -29,12 +29,12 @@ symbol-name -> _R [decimal-number] path [instantiating-crate] [vendor-specific-s
 
 ## 3. Compiler Controls and Per-Item Overrides
 
-| Control | Behavior |
-| --- | --- |
+| Control                         | Behavior                                                                                                                              |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | `-C symbol-mangling-version=v0` | Explicitly selects `v0` mangling (now default on modern stable toolchains; `-C instrument-coverage` also enables `v0` automatically). |
-| `#[no_mangle]` | Disables mangling on a function or static for C-ABI interop. |
-| `#[export_name = "..."]` | Sets the exact exported linker symbol name. |
-| `#[link_name = "..."]` | Sets the exact imported symbol name inside an `extern` block. |
+| `#[no_mangle]`                  | Disables mangling on a function or static for C-ABI interop.                                                                          |
+| `#[export_name = "..."]`        | Sets the exact exported linker symbol name.                                                                                           |
+| `#[link_name = "..."]`          | Sets the exact imported symbol name inside an `extern` block.                                                                         |
 
 ## 4. Tooling and Compatibility Impact
 

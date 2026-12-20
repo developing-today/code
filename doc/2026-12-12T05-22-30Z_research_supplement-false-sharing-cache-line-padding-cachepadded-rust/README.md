@@ -15,21 +15,23 @@ when no logical data is shared between threads.
 
 ## 2. `crossbeam_utils::CachePadded<T>` Architecture Rules (`D61`)
 
-| Target Architecture | Assumed Cache-Line Alignment `N` | Layout Guarantee |
-| --- | --- | --- |
-| **`x86_64`, `aarch64`, `powerpc64`** | **128 bytes** | Accounts for spatial adjacent-line prefetchers (Intel) and 128B lines (Apple Silicon / ARM64) |
-| **`s390x`** | **256 bytes** | Matches mainframe cache-line width |
-| **`arm`, `mips`, `mips64`, `sparc`, `hexagon`** | **32 bytes** | Avoids excessive memory overhead on smaller targets |
-| **`m68k`** | **16 bytes** | Compact embedded alignment |
-| **All other targets** | **64 bytes** | Conservative general default |
+| Target Architecture                             | Assumed Cache-Line Alignment `N` | Layout Guarantee                                                                              |
+| ----------------------------------------------- | -------------------------------- | --------------------------------------------------------------------------------------------- |
+| **`x86_64`, `aarch64`, `powerpc64`**            | **128 bytes**                    | Accounts for spatial adjacent-line prefetchers (Intel) and 128B lines (Apple Silicon / ARM64) |
+| **`s390x`**                                     | **256 bytes**                    | Matches mainframe cache-line width                                                            |
+| **`arm`, `mips`, `mips64`, `sparc`, `hexagon`** | **32 bytes**                     | Avoids excessive memory overhead on smaller targets                                           |
+| **`m68k`**                                      | **16 bytes**                     | Compact embedded alignment                                                                    |
+| **All other targets**                           | **64 bytes**                     | Conservative general default                                                                  |
 
 Key guarantees from `crossbeam-utils`:
+
 - Size of `CachePadded<T>` is the smallest multiple of `N` bytes large enough to hold
   `T`; alignment is `max(N, align_of::<T>())`.
 - Since `crossbeam-utils 0.8.22`, `CachePadded<T>` is `#[repr(C)]`, guaranteeing that
   the pointer to `CachePadded<T>` has the same address as the pointer to the inner `T`.
 
 Primary references:
+
 - `crossbeam_utils::CachePadded` documentation: https://docs.rs/crossbeam-utils/*/crossbeam_utils/struct.CachePadded.html
 - `crossbeam_utils` crate overview (`CachePadded`, `Backoff`): https://docs.rs/crossbeam-utils
 - `crossbeam_utils` `cache_padded.rs` source: https://docs.rs/crossbeam-utils/latest/src/crossbeam_utils/cache_padded.rs.html

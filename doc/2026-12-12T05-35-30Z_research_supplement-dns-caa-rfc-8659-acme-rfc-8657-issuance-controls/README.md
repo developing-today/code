@@ -17,6 +17,7 @@ specific ACME account URIs and allowed validation methods.
 
 RFC 8659 (obsoleting RFC 6844) defines the DNS `CAA` resource record with
 `<flags> <tag> <value>` syntax:
+
 - **`issue`**: Authorizes a CA domain to issue non-wildcard (and, if no
   `issuewild` record exists, wildcard) certificates. Setting `0 issue ";"`
   explicitly forbids all issuance.
@@ -33,6 +34,7 @@ certificate validation because CAA records can change after a valid certificate
 is issued.
 
 Primary references:
+
 - RFC 8659 (DNS CAA Resource Record): https://www.rfc-editor.org/info/rfc8659/
 - RFC 8659 HTML specification: https://datatracker.ietf.org/doc/html/rfc8659
 - RFC 8657 (CAA Extensions for Account URI & ACME Method Binding): https://www.rfc-editor.org/info/rfc8657/
@@ -40,6 +42,7 @@ Primary references:
 ## 3. RFC 8657 ACME Account & Validation Method Binding (`B65`)
 
 RFC 8657 adds two parameters to `issue` and `issuewild` values:
+
 - **`accounturi=<URI>`**: Restricts issuance to a specific ACME account URI
   (RFC 8555), preventing unauthorized actors who transiently hijack HTTP or BGP
   paths from obtaining certificates via their own ACME account at the same CA.
@@ -48,6 +51,7 @@ RFC 8657 adds two parameters to `issue` and `issuewild` values:
   weaker or unintended validation paths.
 
 Example zone record:
+
 ```
 example.com. IN CAA 0 issue "ca.example.net; accounturi=https://acme.example.net/acct/12345; validationmethods=dns-01"
 ```

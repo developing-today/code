@@ -16,10 +16,10 @@ Swap participation is configured via kubelet configuration fields:
 
 ## 2. Swap Behavior Modes (`NoSwap` vs `LimitedSwap`)
 
-| Mode | Workload Swap Access | Intended Use Case |
-| --- | --- | --- |
-| `NoSwap` (default) | Kubernetes workloads cannot use swap (`memory.swap.max=0` for pods). | System daemons outside Kubernetes (such as host agents) may use swap while pod memory stays strictly RAM-backed. |
-| `LimitedSwap` | Eligible Burstable QoS pods may use bounded swap proportional to memory request. | Improved node memory utilization and reduced OOM kills under transient bursts on cgroup v2 nodes. |
+| Mode               | Workload Swap Access                                                             | Intended Use Case                                                                                                |
+| ------------------ | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `NoSwap` (default) | Kubernetes workloads cannot use swap (`memory.swap.max=0` for pods).             | System daemons outside Kubernetes (such as host agents) may use swap while pod memory stays strictly RAM-backed. |
+| `LimitedSwap`      | Eligible Burstable QoS pods may use bounded swap proportional to memory request. | Improved node memory utilization and reduced OOM kills under transient bursts on cgroup v2 nodes.                |
 
 ### `LimitedSwap` Eligibility and Allocation Formula
 

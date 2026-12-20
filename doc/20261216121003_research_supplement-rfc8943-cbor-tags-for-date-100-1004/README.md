@@ -14,10 +14,10 @@ RFC 8943 closes this gap by registering two dedicated CBOR tags representing **G
 
 ## 2. Tag Definitions & Examples
 
-| CBOR Tag | Underlying Data Item | Semantics | Example (`1940-10-09`) | Example (`1980-12-08`) |
-| --- | --- | --- | --- | --- |
-| **`1004`** | UTF-8 text string (major type 3) | RFC 3339 `full-date` format (`YYYY-MM-DD`, Gregorian calendar). | `1004("1940-10-09")` | `1004("1980-12-08")` |
-| **`100`** (ASCII `'d'`) | Unsigned or negative integer (major types 0 or 1) | Signed count of days since the Gregorian epoch date `1970-01-01` (day `0`). | `100(-10676)` | `100(3994)` |
+| CBOR Tag                | Underlying Data Item                              | Semantics                                                                   | Example (`1940-10-09`) | Example (`1980-12-08`) |
+| ----------------------- | ------------------------------------------------- | --------------------------------------------------------------------------- | ---------------------- | ---------------------- |
+| **`1004`**              | UTF-8 text string (major type 3)                  | RFC 3339 `full-date` format (`YYYY-MM-DD`, Gregorian calendar).             | `1004("1940-10-09")`   | `1004("1980-12-08")`   |
+| **`100`** (ASCII `'d'`) | Unsigned or negative integer (major types 0 or 1) | Signed count of days since the Gregorian epoch date `1970-01-01` (day `0`). | `100(-10676)`          | `100(3994)`            |
 
 ### Key Semantic Rules
 
