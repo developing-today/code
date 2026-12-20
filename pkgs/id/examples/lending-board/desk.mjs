@@ -41,6 +41,7 @@ async function start() {
   const browserKey = "id.toolroom.private-desk.v1";
   let seenCopy = null;
   let remembering = false;
+  let browserEpoch = 0;
   const browserStatus = message => { $("browser-copy-status").textContent = message; };
   function setRemembering(value) {
     remembering = value;
@@ -60,54 +61,73 @@ async function start() {
   } catch {
     browserStatus("No browser copy was restored. You can still use private desk files.");
   }
-  function saveBrowserCopy() {
+  function withBrowserCopyLock(action) {
+    // Browsers without Web Locks retain the observed-stale check.
+    return navigator.locks?.request
+      ? navigator.locks.request(browserKey, {mode:"exclusive"}, action)
+      : Promise.resolve().then(action);
+  }
+  function pauseBrowserCopy(message) {
+    browserEpoch++;
+    setRemembering(false);
+    browserStatus(message);
+  }
+  async function saveBrowserCopy(epoch) {
     try {
-      if (localStorage.getItem(browserKey) !== seenCopy) {
-        setRemembering(false);
-        browserStatus("Browser copy changed in another tab. Reload before saving again.");
-        return;
-      }
-      const data = guest.snapshot();
-      if (!data) throw Error("Invalid snapshot");
-      localStorage.setItem(browserKey, data);
-      seenCopy = data;
-      setRemembering(true);
-      $("forget-desk").disabled = false;
-      browserStatus("Private browser copy saved.");
+      await withBrowserCopyLock(() => {
+        if (epoch !== browserEpoch) return;
+        if (localStorage.getItem(browserKey) !== seenCopy) {
+          pauseBrowserCopy("Browser copy changed in another tab. Reload before saving again.");
+          return;
+        }
+        const data = guest.snapshot();
+        if (!data) throw Error("Invalid snapshot");
+        localStorage.setItem(browserKey, data);
+        seenCopy = data;
+        setRemembering(true);
+        $("forget-desk").disabled = false;
+        browserStatus("Private browser copy saved.");
+      });
     } catch {
-      setRemembering(false);
-      browserStatus("Could not save a browser copy. Use a private desk file instead.");
+      if (epoch === browserEpoch) pauseBrowserCopy("Could not save a browser copy. Use a private desk file instead.");
     }
   }
-  function deleteBrowserCopy() {
+  async function deleteBrowserCopy() {
+    const previouslyRemembered = remembering;
+    const epoch = ++browserEpoch;
+    setRemembering(false);
     try {
-      if (localStorage.getItem(browserKey) !== seenCopy) {
-        setRemembering(false);
-        browserStatus("Browser copy changed in another tab. Reload before deleting it.");
-        return;
-      }
-      localStorage.removeItem(browserKey);
-      seenCopy = null;
-      setRemembering(false);
-      $("forget-desk").disabled = true;
-      browserStatus("Browser copy deleted. Current loans were kept.");
+      await withBrowserCopyLock(() => {
+        if (epoch !== browserEpoch) return;
+        if (localStorage.getItem(browserKey) !== seenCopy) {
+          browserStatus("Browser copy changed in another tab. Reload before deleting it.");
+          return;
+        }
+        localStorage.removeItem(browserKey);
+        seenCopy = null;
+        $("forget-desk").disabled = true;
+        browserStatus("Browser copy deleted. Current loans were kept.");
+      });
     } catch {
-      $("remember-desk").checked = remembering;
+      if (epoch !== browserEpoch) return;
+      setRemembering(previouslyRemembered);
       browserStatus("Could not delete the browser copy.");
     }
   }
   $("remember-desk").onchange = event => {
     if (event.currentTarget.checked) {
       if (seenCopy !== null && !remembering) {
-        setRemembering(false);
-        browserStatus("An existing browser copy was not replaced. Reload or delete that copy first.");
-      } else saveBrowserCopy();
-    } else deleteBrowserCopy();
+        pauseBrowserCopy("An existing browser copy was not replaced. Reload or delete that copy first.");
+      } else {
+        setRemembering(true);
+        void saveBrowserCopy(++browserEpoch);
+      }
+    } else void deleteBrowserCopy();
   };
-  $("forget-desk").onclick = deleteBrowserCopy;
+  $("forget-desk").onclick = () => void deleteBrowserCopy();
   function commitDeskChange() {
     deskVersion++;
-    if (remembering) saveBrowserCopy();
+    if (remembering) void saveBrowserCopy(browserEpoch);
   }
   function clearReview() {
     pending = null;
