@@ -283,6 +283,9 @@ export class GcSweeper {
     if (!Number.isFinite(graceMs) || graceMs < 0) {
       throw new FailClosed(400, "gc_invalid_grace", "grace must be a non-negative number of milliseconds");
     }
+    if (typeof opts.locator !== "string" || opts.locator.trim().length === 0) {
+      throw new FailClosed(400, "gc_invalid_locator", "locator must be a non-empty string");
+    }
     this.sql = sql;
     this.partition = opts.partition;
     this.index = opts.index;
@@ -423,9 +426,11 @@ export class GcSweeper {
    *  Returns true when a candidate was cleared. */
   noteReferenced(contentId: string, opts: { now?: string } = {}): boolean {
     const id = parseContentId(contentId);
+    const now = opts.now ?? new Date().toISOString();
+    parseTime(now, "now");
     const c = this.candidate(id);
     if (c?.state !== "candidate") return false;
-    this.setState(id, "live", opts.now ?? new Date().toISOString());
+    this.setState(id, "live", now);
     return true;
   }
 
@@ -436,6 +441,7 @@ export class GcSweeper {
   admitReference(contentId: string, opts: { now?: string } = {}): AdmitResult {
     const id = parseContentId(contentId);
     const now = opts.now ?? new Date().toISOString();
+    parseTime(now, "now");
     const seq = this.nextSeq();
     const c = this.candidate(id);
     if (c?.state === "fenced" || c?.state === "deleted") return { action: "restage", seq };
@@ -477,7 +483,7 @@ export class GcSweeper {
       deletedAt: reverifiedAt,
       existed: deleted,
     };
-    const dbs = stores.map((s) => s.dbId).sort();
+    const dbs = [...new Set(stores.map((s) => s.dbId))].sort();
     this.sql.exec(
       `INSERT INTO gc_audit
          (content_id, jurisdiction, sensitivity_tier, epoch, reverified_at, deleted_at, existed, fence_seq, reason, dbs_reverified)
@@ -503,10 +509,13 @@ export class GcSweeper {
   /** Steps 3 to 5 for every candidate past grace. `stores` must be the
    *  partition's authoritative databases; any from another partition
    *  is refused before anything is read. */
-  async sweep(stores: ReferenceStore[], opts: { now?: string } = {}): Promise<SweepResult> {
+  async sweep(stores: ReferenceStore[], opts: { now?: string; limit?: number } = {}): Promise<SweepResult> {
     this.requireStores(stores);
     const now = opts.now ?? new Date().toISOString();
     const nowMs = parseTime(now, "now");
+    if (opts.limit !== undefined && (!Number.isSafeInteger(opts.limit) || opts.limit < 1)) {
+      throw new FailClosed(400, "gc_invalid_limit", "sweep limit must be a positive safe integer");
+    }
     const result: SweepResult = { rescued: [], deleted: [], waiting: [] };
     for (const c of this.activeCandidates()) {
       if (parseTime(c.graceUntil, "grace deadline") > nowMs) {
@@ -516,6 +525,9 @@ export class GcSweeper {
       if (this.hasLiveReference(c.contentId, stores)) {
         this.setState(c.contentId, "live", now);
         result.rescued.push(c.contentId);
+        continue;
+      }
+      if (opts.limit !== undefined && result.deleted.length >= opts.limit) {
         continue;
       }
       await this.fencedDelete(c.contentId, c.epoch, now, "grace", stores);
