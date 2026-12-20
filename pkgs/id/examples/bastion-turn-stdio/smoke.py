@@ -35,3 +35,24 @@ assert late[14][0] == "BASTION TURN relay turn=13/13 sealed=0/2", late
 assert late[14][-1] == "OUT OF TIME" and late[15][:-1] == late[14][:-1], late
 assert late[16][:-1] == relay[1][:-1], late
 print("ID_BASTION_RELAY_NATIVE_OK")
+
+saved = transcript(("e", "s", "e", "seal", "checkpoint", "quit"))
+token = saved[5][-1]
+assert token == "BT1|canal|s,seal", saved
+done = "BT1|relay|n,seal,s,wait,e,wait,e,n,seal,s,e"
+deadline = "BT1|relay|" + ",".join(["wait"] * 13)
+invalid = ("BT0|canal|s,seal", "BT1|quiet|-", "BT1|canal|", "BT1|canal|seal",
+           "BT1|canal|e", done + ",wait", deadline + ",wait", "X" * 100)
+loaded = transcript(("load|" + token, *("load|" + item for item in invalid), "checkpoint",
+                     "n", "wait", "e", "wait", "e", "s", "seal", "n", "w", "w",
+                     "load|" + done, "n", "load|" + deadline, "restart", "checkpoint", "quit"))
+assert loaded[1][:-1] == saved[5][:-1] and loaded[1][-1] == "CHECKPOINT restored", loaded
+for frame in loaded[2:2 + len(invalid)]:
+    assert frame[:-1] == loaded[1][:-1] and frame[-1].startswith("Invalid checkpoint"), frame
+tail = loaded[2 + len(invalid):]
+assert tail[0][-1] == token and tail[10][-1] == "EVACUATED both valves sealed", tail
+assert tail[11][0] == "BASTION TURN relay turn=11/13 sealed=2/2", tail
+assert tail[12][:-1] == tail[11][:-1] and tail[12][-1].startswith("Mission ended"), tail
+assert tail[13][0] == "BASTION TURN relay turn=13/13 sealed=0/2", tail
+assert tail[15][-1] == "BT1|relay|-", tail
+print("ID_BASTION_CHECKPOINT_OK")

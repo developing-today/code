@@ -16,3 +16,9 @@ wins, including on the last turn.
 Use the pinned ID Explorer starter toolchain on a Fleet runner:
 `bash build.sh` then `python3 -B smoke.py ./bastion-turn`.
 This terminal example has no hosted catalog, online scores, or save files.
+
+Type `checkpoint` to copy a local BT1 practice token. In a fresh session,
+paste `load|` followed by the token, for example
+`load|BT1|canal|s,seal`. The rescue is reconstructed from accepted orders,
+including its tide timing. Invalid checkpoints leave the current mission
+unchanged. These tokens are not public scores or evidence of who played.

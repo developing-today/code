@@ -5,7 +5,7 @@ app [program] {
 
 import rescue.Bastion
 
-Model : { state : Bastion.State, reply : Str }
+Model : { state : Bastion.State, orders : List(Str), reply : Str }
 
 program = { init, update, view }
 
@@ -15,6 +15,7 @@ init = |_| start(Bastion.Mission.Canal)
 start : Bastion.Mission -> Model
 start = |mission| {
     state: Bastion.start(mission),
+    orders: [],
     reply: "Seal both valves and reach the exit. Type help.",
 }
 
@@ -35,7 +36,7 @@ move = |model, order| match Bastion.play(model.state, order) {
                 Bastion.Order.Seal => "SEALED valve"
             }
         }
-        { state, reply }
+        { state, orders: List.append(model.orders, order_key(order)), reply }
     }
 }
 
@@ -50,16 +51,86 @@ update = |model, input| match Str.trim(input) {
     "canal" => start(Bastion.Mission.Canal)
     "relay" => start(Bastion.Mission.Relay)
     "restart" => start(model.state.mission)
-    "help" => { ..model, reply: "n/e/s/w move; wait passes one turn; seal closes a valve under R; reach E after both valves. canal/relay selects a map." }
+    "checkpoint" => { ..model, reply: checkpoint(model) }
+    "help" => { ..model, reply: "n/e/s/w move; wait passes one turn; seal closes a valve under R; reach E after both valves. canal/relay selects a map; checkpoint and load resume a run." }
     "quit" => { ..model, reply: "BYE bastion-turn" }
     "look" | "" => model
-    _ => { ..model, reply: "Unknown order. Type help." }
+    command => if command == "load" or Str.starts_with(command, "load|") { restore(model, command) }
+        else { { ..model, reply: "Unknown order. Type help." } }
 }
 
 mission_name : Bastion.Mission -> Str
 mission_name = |mission| match mission {
     Bastion.Mission.Canal => "canal"
     Bastion.Mission.Relay => "relay"
+}
+
+order_key : Bastion.Order -> Str
+order_key = |order| match order {
+    Bastion.Order.Wait => "wait"
+    Bastion.Order.Seal => "seal"
+    Bastion.Order.Step(direction) => match direction {
+        Bastion.Direction.North => "n"
+        Bastion.Direction.East => "e"
+        Bastion.Direction.South => "s"
+        Bastion.Direction.West => "w"
+    }
+}
+
+parse_order : Str -> Try(Bastion.Order, Str)
+parse_order = |token| match token {
+    "wait" => Ok(Bastion.Order.Wait)
+    "seal" => Ok(Bastion.Order.Seal)
+    "n" => Ok(Bastion.Order.Step(Bastion.Direction.North))
+    "e" => Ok(Bastion.Order.Step(Bastion.Direction.East))
+    "s" => Ok(Bastion.Order.Step(Bastion.Direction.South))
+    "w" => Ok(Bastion.Order.Step(Bastion.Direction.West))
+    _ => Err("invalid order")
+}
+
+checkpoint : Model -> Str
+checkpoint = |model| {
+    history = if List.len(model.orders) == 0 { "-" } else { Str.join_with(model.orders, ",") }
+    Str.join_with(["BT1", mission_name(model.state.mission), history], "|")
+}
+
+restore : Model, Str -> Model
+restore = |model, command| {
+    invalid = { ..model, reply: "Invalid checkpoint. Current rescue unchanged." }
+    if List.len(Str.to_utf8(command)) > 96 { invalid }
+    else { match Str.split_on(command, "|") {
+        ["load", "BT1", label, encoded] => {
+            mission = match label {
+                "canal" => Ok(Bastion.Mission.Canal)
+                "relay" => Ok(Bastion.Mission.Relay)
+                _ => Err("unknown mission")
+            }
+            match mission {
+                Err(_) => invalid
+                Ok(map) => {
+                    orders = if encoded == "-" { [] } else { Str.split_on(encoded, ",") }
+                    if List.len(orders) > Bastion.layout(map).limit { invalid }
+                    else {
+                        decoded = List.fold(orders, Ok([]), |prior, token| match prior {
+                            Err(reason) => Err(reason)
+                            Ok(parsed) => match parse_order(token) {
+                                Err(reason) => Err(reason)
+                                Ok(order) => Ok(List.append(parsed, order))
+                            }
+                        })
+                        match decoded {
+                            Err(_) => invalid
+                            Ok(parsed) => match Bastion.replay(map, parsed) {
+                                Err(_) => invalid
+                                Ok(state) => { state, orders, reply: "CHECKPOINT restored" }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        _ => invalid
+    } }
 }
 
 cell_symbol : Bastion.State, Bastion.Layout, List(U64), U64 -> Str
