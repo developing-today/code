@@ -9,6 +9,11 @@ automatically. Use `python3 run.py --day 1` for a reproducible practice day.
 The bare binary opens practice day zero and accepts `day <index>`,
 `restart`, `help`, and `quit`. A loss reveals the answer; the board does
 not reveal it prematurely. The small public bank repeats every 32 days.
+Use `save` to copy a portable local `DL1` checkpoint and `load <token>`
+to restore the exact day, board and outcome. Invalid loads do not change
+play. The token contains actual guesses, so keep it private to avoid
+spoilers. `share` prints a separate copyable summary with only the day,
+result and feedback symbols; it doesn't send anything or prove a score.
 There is no hosted leaderboard, account, or puzzle download.
 
 Run the pinned native build and actual command transcript through Fleet:

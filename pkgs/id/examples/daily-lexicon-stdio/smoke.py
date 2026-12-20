@@ -30,6 +30,25 @@ assert lost[2][1] == "allee  =..=." and "amber" not in "\n".join(lost[2]), lost
 assert lost[7][0] == "DAILY LEXICON day=0 lost remaining=0" and lost[7][-1] == "OUT OF GUESSES: amber", lost
 assert lost[8][:-1] == lost[7][:-1] and lost[8][-1].startswith("Round finished."), lost
 
+checkpoint = play(("day 1", "save", "amber", "save", "share", "apart", "save",
+                   "day 2", "load DL1:1:amber", "load DL1:1:amber,apart",
+                   "load DL1:1:amber,apart,crane", "load DL1:01:amber",
+                   "load DL1:1:amber,", "load DL2:1:amber", "load DL1:1:",
+                   "load DL1:0:crane,crane,crane,crane,crane,crane", "share",
+                   "load DL1:42:-", "share", "quit"))
+assert checkpoint[2][-1] == "DL1:1:-" and checkpoint[4][-1] == "DL1:1:amber", checkpoint
+assert checkpoint[5][-1] == "Share: Daily Lexicon day=1 playing 1/6 =...~", checkpoint
+assert checkpoint[7][-1] == "DL1:1:amber,apart", checkpoint
+assert checkpoint[9][:-1] == checkpoint[4][:-1] and checkpoint[9][-1] == "LOADED DL1", checkpoint
+assert checkpoint[10][:-1] == checkpoint[7][:-1] and checkpoint[10][-1] == "LOADED DL1", checkpoint
+assert all(f[:-1] == checkpoint[10][:-1] and f[-1] == "ERROR invalid DL1 checkpoint"
+           for f in checkpoint[11:16]), checkpoint
+assert checkpoint[16][0] == "DAILY LEXICON day=0 lost remaining=0", checkpoint
+assert checkpoint[17][-1].startswith("Share: Daily Lexicon day=0 lost 6/6 "), checkpoint
+assert "amber" not in checkpoint[17][-1] and "crane" not in checkpoint[17][-1], checkpoint
+assert checkpoint[18][0] == "DAILY LEXICON day=42 playing remaining=6", checkpoint
+assert checkpoint[19][-1] == "Share: Daily Lexicon day=42 playing 0/6", checkpoint
+
 launcher = Path(__file__).with_name("run.py")
 before = int(time.time()) // 86400
 run = subprocess.run([sys.executable, str(launcher), "--binary", str(native)],
@@ -41,3 +60,4 @@ chosen = subprocess.run([sys.executable, str(launcher), "--binary", str(native),
                         input="quit\n", check=True, capture_output=True, text=True, timeout=20)
 assert "DAILY LEXICON day=1 playing remaining=6" in chosen.stdout.splitlines(), chosen.stdout
 print("ID_DAILY_LEXICON_NATIVE_OK")
+print("ID_DAILY_LEXICON_CHECKPOINT_OK")
