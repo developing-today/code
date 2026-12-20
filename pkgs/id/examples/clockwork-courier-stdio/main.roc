@@ -1,0 +1,135 @@
+app [program] {
+    pf: platform "../roc-stdio/platform.roc",
+    skill: "../../packages/id-skill-cooldown/package.roc",
+}
+
+import skill.Roster
+
+Board : [Causeway, Sluice, Viaduct]
+Model : { board : Board, cell : I64, ticks : U64, window : U64, parcel : Bool, won : Bool,
+    skills : Try(Roster.State, Roster.Failure), reply : Str }
+
+program = { init, update, view }
+
+init : U64 -> Model
+init = |_| start(Causeway)
+
+start : Board -> Model
+start = |board| {
+    dash : Roster.Spec
+    dash = { id: "dash", capacity: 1, delay: 3 }
+    pulse : Roster.Spec
+    pulse = { id: "pulse", capacity: 1, delay: 4 }
+    { board, cell: 0, ticks: 0, window: 0, parcel: Bool.False, won: Bool.False,
+        skills: Roster.start([dash, pulse]), reply: "Collect K and deliver it to G. Type help." }
+}
+
+route : Board -> List(Str)
+route = |board| match board {
+    Causeway => ["S", ".", "~", ".", "~", "K", ".", "G"]
+    Sluice => ["S", ".", "=", "~", "K", ".", "G"]
+    Viaduct => ["S", "~", ".", "=", "=", "K", ".", "G"]
+}
+
+label : Board -> Str
+label = |board| match board {
+    Causeway => "causeway"
+    Sluice => "sluice"
+    Viaduct => "viaduct"
+}
+
+tile : Board, I64 -> Str
+tile = |board, index| {
+    if index < 0 { "#" }
+    else { List.get(route(board), I64.to_u64_wrap(index)) ?? "#" }
+}
+
+update : Model, Str -> Model
+update = |model, raw| match Str.trim(raw) {
+    "causeway" => start(Causeway)
+    "sluice" => start(Sluice)
+    "viaduct" => start(Viaduct)
+    "restart" => start(model.board)
+    "help" => { ..model, reply: "e/w; dash e/w leaps one gap; pulse opens = briefly; wait restores charges; restart; causeway/sluice/viaduct; quit." }
+    "quit" => { ..model, reply: "BYE clockwork-courier" }
+    "" | "look" => model
+    command => if model.won { { ..model, reply: "Delivery complete. Choose a board or restart." } }
+        else if model.ticks >= 200 { { ..model, reply: "Turn budget reached. Restart the board." } }
+        else { match command {
+            "e" => move(model, 1, Bool.False)
+            "w" => move(model, -1, Bool.False)
+            "dash e" => move(model, 1, Bool.True)
+            "dash w" => move(model, -1, Bool.True)
+            "pulse" => match spend(model, "pulse") {
+                Ok(armed) => step({ ..armed, window: 3, reply: "PULSE opened the gates briefly." })
+                Err(_) => { ..model, reply: "Pulse is recharging." }
+            }
+            "wait" => step({ ..model, reply: "WAIT" })
+            _ => { ..model, reply: "Unknown command. Type help." }
+        } }
+}
+
+spend : Model, Str -> Try(Model, Roster.Failure)
+spend = |model, ability| match model.skills {
+    Err(reason) => Err(reason)
+    Ok(skills) => match Roster.spend(skills, ability) {
+        Err(reason) => Err(reason)
+        Ok(next) => Ok({ ..model, skills: Ok(next) })
+    }
+}
+
+move : Model, I64, Bool -> Model
+move = |model, direction, dash| {
+    middle = tile(model.board, model.cell + direction)
+    distance : I64
+    distance = if dash { 2 } else { 1 }
+    destination = model.cell + direction * distance
+    finish = tile(model.board, destination)
+    if finish == "#" or finish == "~" or ((finish == "=" or (dash and middle == "=")) and model.window == 0) {
+        { ..model, reply: "BLOCKED: no turn used." }
+    } else if dash { match spend(model, "dash") {
+        Ok(armed) => arrive(armed, destination, finish)
+        Err(_) => { ..model, reply: "Dash is recharging." }
+    } } else { arrive(model, destination, finish) }
+}
+
+arrive : Model, I64, Str -> Model
+arrive = |model, cell, finish| {
+    parcel = model.parcel or finish == "K"
+    won = parcel and finish == "G"
+    reply = if won { "DELIVERED" } else if parcel and !model.parcel { "PARCEL collected" } else { "MOVED" }
+    step({ ..model, cell, parcel, won, reply })
+}
+
+step : Model -> Model
+step = |model| {
+    if model.ticks >= 200 { { ..model, reply: "Turn budget reached. Restart the board." } }
+    else { match model.skills {
+        Err(_) => { ..model, reply: "ERROR invalid skill state." }
+        Ok(skills) => match Roster.advance(skills, 1) {
+            Err(_) => { ..model, reply: "ERROR invalid skill state." }
+            Ok(next) => { ..model, ticks: model.ticks + 1, skills: Ok(next),
+                window: if model.window > 0 { model.window - 1 } else { 0 } }
+        }
+    } }
+}
+
+timer : Model, Str -> Str
+timer = |model, id| match model.skills {
+    Err(_) => "?"
+    Ok(skills) => match Roster.status(skills, id) {
+        Ok(charge) => if charge.ready > 0 { "ready" } else { U64.to_str(charge.remaining) }
+        Err(_) => "?"
+    }
+}
+
+view : Model -> Str
+view = |model| {
+    title = Str.join_with(["COURIER ", label(model.board), " turns=", U64.to_str(model.ticks)], "")
+    line = List.map_with_index(route(model.board), |symbol, index|
+        if I64.to_u64_wrap(model.cell) == index { "@" }
+        else if symbol == "K" and model.parcel { "." } else { symbol })
+    info = Str.join_with(["dash=", timer(model, "dash"), " pulse=", timer(model, "pulse"), " gate=",
+        U64.to_str(model.window), " parcel=", if model.parcel { "yes" } else { "no" }], "")
+    Str.join_with([title, Str.join_with(line, ""), info, model.reply], "\n")
+}
