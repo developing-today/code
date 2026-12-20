@@ -36,7 +36,8 @@ update = |model, raw| match Str.trim(raw) {
     "orchard" => start(Orchard)
     "summit" => start(Summit)
     "restart" => start(model.round)
-    "help" => { ..model, reply: "Exact means right flag and position; misplaced means right flag, wrong position. Three routes: harbor, orchard, summit." }
+    "help" => { ..model, reply: "Exact means right flag and position; misplaced means right flag, wrong position. Use hint for a possible arrangement. Rounds: harbor, orchard, summit." }
+    "hint" => hint(model)
     "quit" => { ..model, reply: "BYE festival-flags" }
     "" | "look" => model
     input => match model.game {
@@ -45,6 +46,19 @@ update = |model, raw| match Str.trim(raw) {
             Ok(next) => { ..model, game: Ok(next), reply: "Flags placed." }
             Err(Mastermind.Failure.BadGuess) => { ..model, reply: "Use exactly four digits from 1 through 6." }
             Err(_) => { ..model, reply: "Round finished. Choose another or restart." }
+        }
+    }
+}
+
+hint : Model -> Model
+hint = |model| match model.game {
+    Err(_) => { ..model, reply: "Round unavailable." }
+    Ok(game) => match Mastermind.suggest(Mastermind.observe(game)) {
+        Err(Finished) => { ..model, reply: "Hints are only available during a round." }
+        Err(_) => { ..model, reply: "No hint is available." }
+        Ok(flags) => {
+            digits = Str.join_with(List.map(flags, |flag| U64.to_str(flag)), "")
+            { ..model, reply: Str.join_with(["Try ", digits, ": consistent with the clues so far."], "") }
         }
     }
 }

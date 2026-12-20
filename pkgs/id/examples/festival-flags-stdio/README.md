@@ -10,3 +10,6 @@ after a round ends. These are fixed local puzzles, not secure secrets.
 
 On the development shell, run bash build.sh then ./festival-flags.
 The smoke script covers invalid input, wins, losses, and restarts.
+
+Type hint to get one arrangement consistent with public feedback so far.
+The suggestion does not use a guess and is not guaranteed to be correct.
