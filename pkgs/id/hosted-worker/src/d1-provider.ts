@@ -56,6 +56,7 @@ export interface CloudflareD1ProviderConfig {
 
 const ACCOUNT_ID = /^[0-9a-f]{32}$/;
 const REQUEST_ID = /^tenant-db:([0-9a-z]{1,64})$/;
+const DATABASE_ID = /^[0-9a-f-]{1,64}$/i;
 
 /** The D1 database name for a provisioning request id: deterministic,
  * so a retry in any process names the same database. */
@@ -86,22 +87,24 @@ export class CloudflareD1Provider implements TenantDatabaseProvider {
   private readonly apiToken: string;
   private readonly fetchFn: FetchLike;
   private readonly apiBase: string;
+  private readonly baseUrl: string;
 
   constructor(config: CloudflareD1ProviderConfig) {
     if (!ACCOUNT_ID.test(config.accountId)) {
       throw new Error("D1 provider: the account id is not a 32-character Cloudflare account id");
     }
-    if (config.apiToken === "") {
+    if (config.apiToken.trim() === "") {
       throw new Error("D1 provider: no API token is bound");
     }
     this.accountId = config.accountId;
     this.apiToken = config.apiToken;
     this.fetchFn = config.fetch ?? ((input, init) => fetch(input, init));
-    this.apiBase = config.apiBase ?? CLOUDFLARE_API_BASE;
+    this.apiBase = (config.apiBase ?? CLOUDFLARE_API_BASE).replace(/\/+$/, "");
+    this.baseUrl = `${this.apiBase}/accounts/${this.accountId}/d1/database`;
   }
 
   private databasesUrl(): string {
-    return `${this.apiBase}/accounts/${this.accountId}/d1/database`;
+    return this.baseUrl;
   }
 
   /** One management call. Returns the parsed envelope on success, or
@@ -139,8 +142,8 @@ export class CloudflareD1Provider implements TenantDatabaseProvider {
   }
 
   private static handle(db: D1Database, what: string): TenantDatabaseHandle {
-    if (typeof db.uuid !== "string" || db.uuid === "") {
-      throw new ProviderError(`D1 ${what}: the answer carries no database id`, true);
+    if (typeof db.uuid !== "string" || !DATABASE_ID.test(db.uuid)) {
+      throw new ProviderError(`D1 ${what}: the answer carries no valid database id`, true);
     }
     return { dbId: db.uuid };
   }
@@ -195,7 +198,7 @@ export class CloudflareD1Provider implements TenantDatabaseProvider {
   }
 
   async dropDatabase(dbId: string): Promise<void> {
-    if (!/^[0-9a-f-]{1,64}$/i.test(dbId)) {
+    if (!DATABASE_ID.test(dbId)) {
       throw new ProviderError("D1 drop: the database id is not a D1 database id", false);
     }
     const answer = await this.call("drop", `${this.databasesUrl()}/${dbId}`, { method: "DELETE" });
@@ -218,7 +221,7 @@ export function cloudflareD1ProviderFromEnv(
 ): CloudflareD1Provider | null {
   const accountId = env.D1_PROVISIONING_ACCOUNT_ID;
   const apiToken = env.D1_PROVISIONING_API_TOKEN;
-  if (!accountId || !apiToken) return null;
+  if (!accountId || !apiToken || apiToken.trim() === "") return null;
   // A malformed account id is a misconfiguration, not a reason to
   // call the API: no provider, so provisioning fails closed.
   if (!ACCOUNT_ID.test(accountId)) return null;

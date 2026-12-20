@@ -202,3 +202,28 @@ test("the env builder needs both bindings and a real account id", () => {
       CloudflareD1Provider,
   );
 });
+
+test("blank API tokens are refused, trailing slashes on apiBase are normalized, and malformed uuids fail closed", async () => {
+  assert.throws(() => new CloudflareD1Provider({ accountId: ACCOUNT, apiToken: "   " }));
+  assert.equal(
+    cloudflareD1ProviderFromEnv({ D1_PROVISIONING_ACCOUNT_ID: ACCOUNT, D1_PROVISIONING_API_TOKEN: " \t " }),
+    null,
+  );
+
+  const api = fakeApi();
+  const p = new CloudflareD1Provider({
+    accountId: ACCOUNT,
+    apiToken: TOKEN,
+    fetch: api.fetch,
+    apiBase: "https://api.example.test/client/v4///",
+  });
+  const created = await p.createDatabase({ requestId: REQUEST, tenantId: TENANT, jurisdiction: "us", backend: "d1" });
+  assert.ok(created.dbId.length > 0);
+  assert.equal(api.seen[0]?.url, `https://api.example.test/client/v4/accounts/${ACCOUNT}/d1/database`);
+
+  api.script.push(() => api.json({ success: true, result: { uuid: "../bad-id", name: tenantDatabaseName(REQUEST) } }));
+  const bad = await providerError(
+    p.createDatabase({ requestId: REQUEST, tenantId: TENANT, jurisdiction: "us", backend: "d1" }),
+  );
+  assert.equal(bad.retryable, true);
+});
