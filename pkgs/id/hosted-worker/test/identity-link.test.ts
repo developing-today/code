@@ -22,6 +22,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   linkDoor,
+  listActiveIdentityLinks,
   listIdentityLinks,
   resolveAccountIdByDoor,
   unlinkDoor,
@@ -472,4 +473,54 @@ test("atomicity: a failed audit insert on the unlink event rolls back the whole 
     events(db).map((e) => `${e.action}:${e.door}`),
     ["linked:github", "linked:google", "unlinked:github"],
   );
+});
+
+test("rejects empty or whitespace-only providerSub without querying SQL", () => {
+  const { sql, seq } = setup();
+  assert.deepEqual(linkDoor(sql, SESSION, { door: "github", providerSub: "" }, deps(seq, T0)), {
+    ok: false,
+    reason: "bad_door",
+  });
+  assert.deepEqual(linkDoor(sql, SESSION, { door: "github", providerSub: "   " }, deps(seq, T0)), {
+    ok: false,
+    reason: "bad_door",
+  });
+  assert.equal(resolveAccountIdByDoor(sql, "github", ""), null);
+  assert.equal(resolveAccountIdByDoor(sql, "github", " \t "), null);
+});
+
+test("listActiveIdentityLinks returns only unrevoked links while listIdentityLinks keeps history", () => {
+  const { sql, seq } = setup();
+  assert.equal(linkDoor(sql, SESSION, { door: "github", providerSub: "gh-1" }, deps(seq, T0)).ok, true);
+  assert.equal(linkDoor(sql, SESSION, { door: "google", providerSub: "go-1" }, deps(seq, T1)).ok, true);
+  assert.equal(unlinkDoor(sql, SESSION, "github", deps(seq, T2)).ok, true);
+
+  assert.deepEqual(
+    listActiveIdentityLinks(sql, ACCOUNT).map((r) => r.door),
+    ["google"],
+  );
+  assert.deepEqual(
+    listIdentityLinks(sql, ACCOUNT).map((r) => r.door),
+    ["github", "google"],
+  );
+});
+
+test("replacement swap skips redundant account and binding checks inside the same transaction", () => {
+  const { sql, seq } = setup();
+  assert.equal(linkDoor(sql, SESSION, { door: "github", providerSub: "gh-1" }, deps(seq, T0)).ok, true);
+
+  const queries: string[] = [];
+  const countedSql: IdentityLinkSql = {
+    exec(query, ...params) {
+      queries.push(query);
+      return sql.exec(query, ...params);
+    },
+  };
+  const swapped = unlinkDoor(countedSql, SESSION, "github", deps(seq, T1), {
+    door: "google",
+    providerSub: "go-1",
+  });
+  assert.equal(swapped.ok, true);
+  assert.equal(queries.filter((q) => q.includes("FROM account")).length, 1);
+  assert.equal(queries.filter((q) => q.includes("FROM binding")).length, 1);
 });

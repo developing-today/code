@@ -75,6 +75,10 @@ export type Door = (typeof DOORS)[number];
 
 const DOOR_SET: ReadonlySet<string> = new Set(DOORS);
 
+function hasNonEmptySub(providerSub: string): boolean {
+  return typeof providerSub === "string" && providerSub.trim().length > 0;
+}
+
 /** The minimal SQL surface (DO SqlStorage shape; see header). */
 export interface IdentityLinkSql {
   exec(query: string, ...params: (string | null)[]): { toArray(): Record<string, unknown>[] };
@@ -277,7 +281,7 @@ function writeEvent(
  * door stops opening the account immediately (design §4.3).
  */
 export function resolveAccountIdByDoor(sql: IdentityLinkSql, door: string, providerSub: string): string | null {
-  if (!DOOR_SET.has(door)) return null;
+  if (!DOOR_SET.has(door) || !hasNonEmptySub(providerSub)) return null;
   const link = findLinkByDoorIdentity(sql, door, providerSub);
   if (link === null || link.unlinkedAt !== null) return null;
   return link.accountId;
@@ -289,6 +293,17 @@ export function listIdentityLinks(sql: IdentityLinkSql, accountId: string): Iden
   const rows = sql
     .exec(
       "SELECT link_id, account_id, door, provider_sub, linked_at, linked_by, unlinked_at FROM identity_link WHERE account_id = ? ORDER BY linked_at, link_id",
+      accountId,
+    )
+    .toArray() as unknown as LinkRowRaw[];
+  return rows.map(toRow);
+}
+
+/** Only an account's currently active link rows, oldest first. */
+export function listActiveIdentityLinks(sql: IdentityLinkSql, accountId: string): IdentityLinkRow[] {
+  const rows = sql
+    .exec(
+      "SELECT link_id, account_id, door, provider_sub, linked_at, linked_by, unlinked_at FROM identity_link WHERE account_id = ? AND unlinked_at IS NULL ORDER BY linked_at, link_id",
       accountId,
     )
     .toArray() as unknown as LinkRowRaw[];
@@ -314,10 +329,13 @@ function linkDoorWithin(
   session: LinkSession,
   proof: DoorProof,
   deps: IdentityLinkDeps,
+  actorVerified = false,
 ): LinkResult {
-  if (!DOOR_SET.has(proof.door)) return { ok: false, reason: "bad_door" };
-  if (!accountExists(sql, session.accountId)) return { ok: false, reason: "account_not_found" };
-  if (!actorIsAccountBinding(sql, session)) return { ok: false, reason: "actor_not_account_binding" };
+  if (!DOOR_SET.has(proof.door) || !hasNonEmptySub(proof.providerSub)) return { ok: false, reason: "bad_door" };
+  if (!actorVerified) {
+    if (!accountExists(sql, session.accountId)) return { ok: false, reason: "account_not_found" };
+    if (!actorIsAccountBinding(sql, session)) return { ok: false, reason: "actor_not_account_binding" };
+  }
 
   const existing = findLinkByDoorIdentity(sql, proof.door, proof.providerSub);
   if (existing !== null) {
@@ -403,7 +421,7 @@ function unlinkDoorWithin(
     // A supplied replacement is linked first, whatever the active
     // count: the caller asked for one atomic swap, and a refused
     // replacement aborts the unlink untouched.
-    const linked = linkDoor(sql, session, replacement, deps);
+    const linked = linkDoorWithin(sql, session, replacement, deps, true);
     if (!linked.ok) return linked;
     replacementLink = linked.link;
   }
