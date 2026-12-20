@@ -23,3 +23,7 @@ Type records to see the fewest guesses in an unassisted win for each
 round in this terminal session. A hint or checkpoint load makes the
 current round practice; restart returns to unassisted play. Records are
 not written into checkpoints and are not public rankings.
+
+Type palette for flag names. You can enter four lowercase names separated
+by spaces, for example red gold red green. Digit guesses still work.
+The board, clues, and checkpoint always use the matching digits.

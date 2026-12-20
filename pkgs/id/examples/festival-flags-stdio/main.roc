@@ -17,7 +17,7 @@ init = |_| start(Harbor)
 start : Round -> Model
 start = |round| {
     { round, game: Mastermind.start(solution(round)), practice: Bool.False,
-        records: { harbor: 0, orchard: 0, summit: 0 }, reply: "Arrange four flags, using digits 1 through 6." }
+        records: { harbor: 0, orchard: 0, summit: 0 }, reply: "Arrange four flags, using digits 1 through 6 or names from palette." }
 }
 
 solution : Round -> List(U64)
@@ -40,7 +40,8 @@ update = |model, raw| match Str.trim(raw) {
     "orchard" => reset(model, Orchard)
     "summit" => reset(model, Summit)
     "restart" => reset(model, model.round)
-    "help" => { ..model, reply: "Exact means right flag and position; misplaced means right flag, wrong position. Use hint, records, checkpoint, or load|FF1|round|guesses. Rounds: harbor, orchard, summit." }
+    "help" => { ..model, reply: "Exact means right flag and position; misplaced means right flag, wrong position. Use palette for named flags. Use hint, records, checkpoint, or load|FF1|round|guesses. Rounds: harbor, orchard, summit." }
+    "palette" => { ..model, reply: "PALETTE 1 red, 2 gold, 3 green, 4 blue, 5 violet, 6 white." }
     "hint" => hint(model)
     "records" => { ..model, reply: records_line(model) }
     "checkpoint" => { ..model, reply: checkpoint(model) }
@@ -50,12 +51,37 @@ update = |model, raw| match Str.trim(raw) {
         restore(model, input)
     } else { match model.game {
         Err(_) => { ..model, reply: "Round unavailable." }
-        Ok(game) => match Mastermind.guess_text(game, input) {
+        Ok(game) => match Mastermind.guess_text(game, normalized_guess(input)) {
             Ok(next) => accept_guess(model, next)
-            Err(Mastermind.Failure.BadGuess) => { ..model, reply: "Use exactly four digits from 1 through 6." }
+            Err(Mastermind.Failure.BadGuess) => { ..model, reply: "Use four digits from 1 through 6, or four names from palette." }
             Err(_) => { ..model, reply: "Round finished. Choose another or restart." }
         }
     } }
+}
+
+normalized_guess : Str -> Str
+normalized_guess = |input| {
+    if Str.count_utf8_bytes(input) > 96 { input }
+    else {
+        names = List.keep_if(Str.split_on(input, " "), |name| name != "")
+        if List.len(names) != 4 { input }
+        else {
+            digits = List.map(names, flag_digit)
+            if List.any(digits, |digit| digit == "") { input }
+            else { Str.join_with(digits, "") }
+        }
+    }
+}
+
+flag_digit : Str -> Str
+flag_digit = |name| match name {
+    "red" => "1"
+    "gold" => "2"
+    "green" => "3"
+    "blue" => "4"
+    "violet" => "5"
+    "white" => "6"
+    _ => ""
 }
 
 reset : Model, Round -> Model
