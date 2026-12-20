@@ -12,3 +12,9 @@ The bin is a discrete vertical-drop puzzle, not a real-time rigid-body
 simulator. Builds and replay checks run through Fleet. In the pinned Roc
 shell, the focused command is `cd ../id/examples/orb-merge-stdio &&
 bash build.sh && python3 -B smoke.py ./orb-merge`.
+
+`save` prints an `OM1` local practice token. `load <token>` replays only the
+seed and accepted drop columns; it never trusts an external score or layout.
+The optional final blocked drop is revalidated. `undo` first clears a top-out
+or otherwise rewinds one accepted drop, including after a successful load.
+Bad tokens leave the current state and undo history intact.
