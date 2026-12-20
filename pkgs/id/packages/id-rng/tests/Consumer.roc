@@ -262,3 +262,27 @@ expect Rng.advance_park_miller_steps(551494037, 3) == Ok(2076553157.U64)
 expect Rng.advance_park_miller_steps(18446744073709551615.U64, 0) == Ok(18446744073709551615.U64)
 expect Rng.advance_park_miller_steps(0, 4096) == Ok(0.U64)
 expect Rng.advance_park_miller_steps(42, 4097) == Err(TooManySteps)
+
+expect Rng.draw_bool(0) == { state: 8748534153485358512.U64, value: Bool.False }
+    and Rng.draw_bool(1) == { state: 1082269761.U64, value: Bool.True }
+
+expect Rng.draw_range(1, 10, 5) == Err(EmptyRange)
+    and Rng.draw_range(1, 7, 7) == Ok({ state: 1082269761.U64, value: 7 })
+    and Rng.draw_range(1, 10, 15) == Ok({ state: 1082269761.U64, value: 10 + 1082269761.U64 % 6 })
+    and Rng.draw_range(1, 0, 18446744073709551615.U64) == Ok({ state: 1082269761.U64, value: 1082269761.U64 })
+
+expect Rng.draw_balanced_range(1, 10, 5) == Err(EmptyRange)
+    and Rng.draw_balanced_range(1, 7, 7) == Ok({ state: 1082269761.U64, value: 7 })
+    and Rng.draw_balanced_range(0, 1, 6) == Ok({ state: 8748534153485358512.U64, value: 2 })
+
+expect Rng.choose(1, []) == Err(EmptyList)
+    and Rng.choose(1, ["only"]) == Ok({ state: 1082269761.U64, item: "only" })
+
+expect {
+    symbols = ["a", "b", "c", "d", "e"]
+    match (Rng.balanced_deal_order(42, symbols), Rng.balanced_deal_prefix(42, symbols, 5)) {
+        (Ok(full), Ok(pref)) => full.state == pref.state and full.cards == pref.cards
+        _ => Bool.False
+    }
+}
+expect Rng.balanced_deal_order(1, List.repeat(0.U8, 257)) == Err(TooManyCards)

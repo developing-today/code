@@ -223,4 +223,72 @@ Rng := {}.{
             { state: next, left: rest, cards: List.append(acc.cards, card) }
         })
     }
+
+    ## Advance once and project parity as a deterministic coin flip.
+    draw_bool : U64 -> { state : U64, value : Bool }
+    draw_bool = |state| {
+        next = step(state)
+        { state: next, value: next % 2 == 1 }
+    }
+
+    ## Advance once and draw an inclusive value in `[min, max]` using modulo projection.
+    ## Fails closed with `Err(EmptyRange)` when `min > max`. Safe across the full `U64` span.
+    draw_range : U64, U64, U64 -> Try({ state : U64, value : U64 }, [EmptyRange])
+    draw_range = |state, min, max| {
+        if min > max {
+            Err(EmptyRange)
+        } else {
+            span = max - min
+            if span == 18446744073709551615.U64 {
+                next = step(state)
+                Ok({ state: next, value: next })
+            } else {
+                match draw_index(state, span + 1) {
+                    Ok(draw) => Ok({ state: draw.state, value: min + draw.index })
+                    Err(EmptyRange) => Err(EmptyRange)
+                }
+            }
+        }
+    }
+
+    ## Draw an unbiased inclusive value in `[min, max]` via rejection sampling.
+    ## Fails closed with `Err(EmptyRange)` when `min > max`.
+    draw_balanced_range : U64, U64, U64 -> Try({ state : U64, value : U64 }, [EmptyRange, RejectionLimit])
+    draw_balanced_range = |state, min, max| {
+        if min > max {
+            Err(EmptyRange)
+        } else {
+            span = max - min
+            if span == 18446744073709551615.U64 {
+                next = step(state)
+                Ok({ state: next, value: next })
+            } else {
+                match draw_balanced_index(state, span + 1) {
+                    Ok(draw) => Ok({ state: draw.state, value: min + draw.index })
+                    Err(EmptyRange) => Err(EmptyRange)
+                    Err(RejectionLimit) => Err(RejectionLimit)
+                }
+            }
+        }
+    }
+
+    ## Choose a single element from a non-empty list using `draw_index`.
+    choose : U64, List(a) -> Try({ state : U64, item : a }, [EmptyList])
+    choose = |state, items| match List.get(items, 0) {
+        Err(_) => Err(EmptyList)
+        Ok(fallback) => match draw_index(state, List.len(items)) {
+            Err(_) => Err(EmptyList)
+            Ok(draw) => Ok({ state: draw.state, item: List.get(items, draw.index) ?? fallback })
+        }
+    }
+
+    ## Deal an entire deck without replacement using unbiased rejection sampling.
+    ## Full-deck companion to `balanced_deal_prefix` (matching `legacy_deal_order`).
+    balanced_deal_order : U64, List(a) -> Try({ state : U64, cards : List(a) }, [TooManyCards, RejectionLimitAt(U64)])
+    balanced_deal_order = |state, items| match balanced_deal_prefix(state, items, List.len(items)) {
+        Ok(result) => Ok({ state: result.state, cards: result.cards })
+        Err(TooManyCards) => Err(TooManyCards)
+        Err(RejectionLimitAt(index)) => Err(RejectionLimitAt(index))
+        Err(TooManyDraws) => Err(TooManyCards)
+    }
 }
