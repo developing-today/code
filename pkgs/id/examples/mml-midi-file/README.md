@@ -30,3 +30,8 @@ per quarter note). The original phrase's rests are preserved. Repetition
 is finite and stays inside the original MIDI limits. Inline tempo changes
 repeat with the phrase: the final tempo holds through each added gap, and
 the original opening tempo returns when the next copy begins.
+
+Add `--transpose 12` to shift up one octave or `--transpose -12` to shift
+down. Semitones range from −127 to +127; notes leaving MIDI's 0–127 range
+are reported by note number and no output is written. Tempo, note lengths,
+gaps, and repetition are otherwise unchanged.
