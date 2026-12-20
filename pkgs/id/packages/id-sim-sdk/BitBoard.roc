@@ -51,6 +51,32 @@ BitBoard := { mask : U64 }.{
     count : BitBoard -> U64
     count = |board| population(board.mask, 0)
 
+    Bounds := { left : U64, top : U64, right : U64, bottom : U64 }.{}
+
+    ## Smallest inclusive axis-aligned box of occupied cells.
+    occupied_bounds : BitBoard -> Try(Bounds, [Empty])
+    occupied_bounds = |board| {
+        if board.mask == 0 { Err(Empty) }
+        else { Ok(scan_bounds(board.mask, 0, { left: 7, top: 7, right: 0, bottom: 0 })) }
+    }
+
+    scan_bounds : U64, U64, Bounds -> Bounds
+    scan_bounds = |mask, i, box| {
+        if i >= 8 { box }
+        else {
+            row = U64.shl_wrap(0xff, U64.to_u8_wrap(i * 8))
+            col = U64.shl_wrap(0x0101010101010101, U64.to_u8_wrap(i))
+            has_row = U64.bitwise_and(mask, row) != 0
+            has_col = U64.bitwise_and(mask, col) != 0
+            scan_bounds(mask, i + 1, {
+                left: if has_col and i < box.left { i } else { box.left },
+                top: if has_row and i < box.top { i } else { box.top },
+                right: if has_col { i } else { box.right },
+                bottom: if has_row { i } else { box.bottom },
+            })
+        }
+    }
+
     ## Clockwise quarter-turn with y increasing down the board.
     rotate_clockwise : BitBoard -> BitBoard
     rotate_clockwise = |board| { mask: remap(board.mask, 0, 0, |x, y| x * 8 + (7 - y)) }
