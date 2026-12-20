@@ -30,3 +30,10 @@ Replay.play recomputes a run from seed and up to 256 facing/column choices. It r
 
 `Game.next_three` previews the next three pieces without altering state. It can
 cross a bag boundary, using the existing seed, and returns none after top-out.
+
+`Score.audit(seed, moves)` explains a replay-derived score. It separates
+hard-drop points from line-clear points, counts one-through-four line
+clears, and reports the longest streak of consecutive clearing drops.
+Invalid or oversized replays are rejected before scoring. Existing
+`Score.evaluate` still returns the same points, lines and turns. This is
+local-only verification, not a hosted score or leaderboard.
