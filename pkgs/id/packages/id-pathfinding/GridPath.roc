@@ -51,6 +51,30 @@ GridPath := {}.{
             }
         }
     }
+
+    Reach := { cell : Cell, cost : U64 }.{}
+
+    ## Enumerate cells within the inclusive entry-cost ceiling. Stable order:
+    ## increasing cost, then row-major index. The start has cost zero.
+    reachable : Bounds, Cell, U64, U64, List(U64) -> Try(List(Reach), WeightedFailure)
+    reachable = |bounds, start, max_cost, max_settled, costs| {
+        if bounds.columns == 0 or bounds.rows == 0 or bounds.rows > 256 / bounds.columns {
+            Err(WeightedFailure.InvalidBounds)
+        } else if !inside(bounds, start) {
+            Err(WeightedFailure.Outside)
+        } else if List.len(costs) != bounds.rows * bounds.columns or List.any(costs, |cost| cost > 65_535) {
+            Err(WeightedFailure.InvalidCosts)
+        } else {
+            first = key(bounds, start)
+            if (List.get(costs, first) ?? 0) == 0 { Err(WeightedFailure.BlockedEndpoint) }
+            else {
+                keys = List.map_with_index(costs, |_, i| i)
+                collect_reachable(bounds, max_cost, max_settled, costs, keys,
+                    { closed: Dict.empty(), distances: Dict.insert(Dict.empty(), first, 0), results: [] })
+            }
+        }
+    }
+
 }
 
 State : { queue : List(U64), index : U64, parents : Dict(U64, U64) }
@@ -106,13 +130,11 @@ path = |b, start, current, parents, backwards| {
 WeightedState : { count : U64, closed : Dict(U64, Bool), parents : Dict(U64, U64), distances : Dict(U64, U64) }
 Frontier : [NoneReady, Candidate({ cell : U64, cost : U64 })]
 
-weighted_search : GridPath.Bounds, U64, U64, U64, List(U64), List(U64), WeightedState ->
-    Try(GridPath.WeightedPath, GridPath.WeightedFailure)
-weighted_search = |b, first, goal, budget, costs, keys, state| {
-    next : Frontier
-    next = List.fold(keys, NoneReady, |best, cell| {
-        if Dict.contains(state.closed, cell) { best }
-        else { match Dict.get(state.distances, cell) {
+next_frontier : List(U64), Dict(U64, Bool), Dict(U64, U64) -> Frontier
+next_frontier = |keys, closed, distances|
+    List.fold(keys, NoneReady, |best, cell| {
+        if Dict.contains(closed, cell) { best }
+        else { match Dict.get(distances, cell) {
             Err(_) => best
             Ok(cost) => match best {
                 NoneReady => Candidate({ cell, cost })
@@ -121,6 +143,11 @@ weighted_search = |b, first, goal, budget, costs, keys, state| {
             }
         } }
     })
+
+weighted_search : GridPath.Bounds, U64, U64, U64, List(U64), List(U64), WeightedState ->
+    Try(GridPath.WeightedPath, GridPath.WeightedFailure)
+weighted_search = |b, first, goal, budget, costs, keys, state| {
+    next = next_frontier(keys, state.closed, state.distances)
     match next {
         NoneReady => Err(GridPath.WeightedFailure.Unreachable)
         Candidate(item) =>
@@ -141,5 +168,29 @@ weighted_search = |b, first, goal, budget, costs, keys, state| {
                 })
                 weighted_search(b, first, goal, budget, costs, keys, updated)
             }
+    }
+}
+
+ReachState : { closed : Dict(U64, Bool), distances : Dict(U64, U64), results : List(GridPath.Reach) }
+
+collect_reachable : GridPath.Bounds, U64, U64, List(U64), List(U64), ReachState ->
+    Try(List(GridPath.Reach), GridPath.WeightedFailure)
+collect_reachable = |bounds, ceiling, limit, costs, keys, state| match next_frontier(keys, state.closed, state.distances) {
+    NoneReady => Ok(state.results)
+    Candidate(item) => {
+        if item.cost > ceiling { Ok(state.results) }
+        else if List.len(state.results) >= limit { Err(GridPath.WeightedFailure.SearchLimit) }
+        else {
+            settled = { ..state, closed: Dict.insert(state.closed, item.cell, Bool.True),
+                results: List.append(state.results, { cell: position(bounds, item.cell), cost: item.cost }) }
+            updated = List.fold(neighbors(bounds, item.cell), settled, |acc, child| {
+                fee = List.get(costs, child) ?? 0
+                proposed = item.cost + fee
+                known = Dict.get(acc.distances, child) ?? 20_000_000
+                if fee == 0 or proposed >= known or Dict.contains(acc.closed, child) { acc }
+                else { { ..acc, distances: Dict.insert(acc.distances, child, proposed) } }
+            })
+            collect_reachable(bounds, ceiling, limit, costs, keys, updated)
+        }
     }
 }
