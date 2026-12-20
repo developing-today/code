@@ -11,3 +11,8 @@ real-time clock, account, or hosted BBS service.
 
 Build through Fleet using pkgs/id-explorer/starter-tools.nix, then run
 bash build.sh and python3 -B smoke.py ./dragon-inn.
+
+Use save to print a local DI1 checkpoint and load <token> to restore it.
+Loading preserves the current day, remaining turns, supplies and daily
+action limits. An invalid token leaves the inn unchanged. The token is
+a local practice save, not public score proof or a hosted backup.
