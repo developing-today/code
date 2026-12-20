@@ -23,3 +23,7 @@ episode. Failed moves and read-only commands (such as hints) do not
 consume history. Restarting, changing episodes or successfully restoring
 a checkpoint starts a new undo history. The BL1 and BL2 save formats
 continue to represent only the current puzzle state.
+
+Use `journal` to see completed, available, and pending objectives for the
+current episode. It tracks your progress without revealing puzzle
+solutions, adding an undo entry, or changing a BL1/BL2 checkpoint.

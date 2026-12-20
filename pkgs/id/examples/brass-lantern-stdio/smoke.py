@@ -96,3 +96,19 @@ assert undo_lines[15].startswith("SAVE BL2:S") and undo_lines[16].startswith("UN
 assert undo_lines[17] == "SAVE BL2:S000" and undo_lines[18].startswith("UNDONE "), undo_lines
 assert undo_lines[19] == "SAVE BL2:P000" and undo_lines[21] == "No action to undo.", undo_lines
 print("ID_BRASS_UNDO_OK")
+
+commands = ("journal", "save", "undo", "take lantern", "journal", "save", "undo", "journal",
+            "restore BL1:V1011", "journal", "next", "journal", "restore BL2:P110", "journal",
+            "save", "throw line", "journal", "undo", "journal", "save", "quit")
+result = subprocess.run([str(native)], input="\n".join(commands) + "\n",
+                        check=True, capture_output=True, text=True, timeout=20)
+journal = result.stdout.splitlines()
+assert len(journal) == len(commands) + 1, journal
+assert journal[1] == "JOURNAL 0/3: Find a light (ready); Light the passage (pending); Raise the signal (pending)", journal
+assert journal[2] == "SAVE BL1:E0000" and journal[3] == "No action to undo.", journal
+assert journal[5].startswith("JOURNAL 1/3: Find a light (done)") and journal[8] == journal[1], journal
+assert journal[10].startswith("JOURNAL 3/3:") and "pilot" not in journal[12].split(";")[0], journal
+assert journal[12].startswith("JOURNAL 0/3:") and journal[14].endswith("Bring the pilot to safety (ready)"), journal
+assert journal[15] == journal[20] == "SAVE BL2:P110", journal
+assert journal[17].startswith("JOURNAL 3/3:") and journal[19] == journal[14], journal
+print("ID_BRASS_JOURNAL_OK")

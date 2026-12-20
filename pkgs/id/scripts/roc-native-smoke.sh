@@ -46,7 +46,7 @@ id_root="$(dirname "$script_path")/.."
 packages_for() {
   case "$1" in
     axiom-blocks-stdio) printf '%s\n' id-axiom-rules ;;
-    brass-lantern-stdio) printf '%s\n' id-brass-lantern ;;
+    brass-lantern-stdio) printf '%s\n' id-brass-lantern id-ui-widgets ;;
     cage-sudoku-stdio) printf '%s\n' id-cage-sudoku ;;
     chomper-maze-stdio) printf '%s\n' id-chomper-maze ;;
     daily-lexicon-stdio) printf '%s\n' id-daily-lexicon ;;

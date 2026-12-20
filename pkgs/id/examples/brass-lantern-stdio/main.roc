@@ -1,11 +1,13 @@
 app [program] {
     pf: platform "../roc-stdio/platform.roc",
+    widgets: "../../packages/id-ui-widgets/package.roc",
     brass: "../../packages/id-brass-lantern/package.roc",
 }
 
 import brass.Episode
 import brass.Checkpoint
 import brass.Harbor
+import widgets.QuestLog
 
 Story : [Bell(Episode.State), Rescue(Harbor.State)]
 Model : { story : Story, reply : Str, history : List(Str) }
@@ -33,6 +35,7 @@ update = |model, raw| {
                 else { { ..model, reply: "Ring the signal bell before starting the rescue." } }
             Rescue(game) => { ..model, reply: if game.won { "You finished both Brass Lantern episodes." } else { "Finish the harbor rescue first." } }
         }
+        ["journal"] => { ..model, reply: journal(model.story) }
         ["chapters"] => {
             summary = match model.story {
                 Bell(game) => if game.won { "CHAPTER 1/2: Signal Bell complete. Use next for Harbor Rescue." }
@@ -48,12 +51,49 @@ update = |model, raw| {
         }
         ["help"] | ["?"] => {
             info = step(model, model.story, "help")
-            { ..info, reply: Str.join_with([info.reply, " Host commands: save, restore <checkpoint>, undo, chapters, next, restart, quit."], "") }
+            { ..info, reply: Str.join_with([info.reply, " Host commands: save, restore <checkpoint>, undo, journal, chapters, next, restart, quit."], "") }
         }
         ["quit"] => { ..model, reply: "BYE brass-lantern" }
         [] => model
         _ => act(model, Str.join_with(words, " "))
     }
+}
+
+journal : Story -> Str
+journal = |story| {
+    entries = match story {
+        Bell(game) => [
+            objective("lantern", "Find a light", game.lantern, Bool.True),
+            objective("lamp", "Light the passage", game.lit, game.lantern and game.oil),
+            objective("signal", "Raise the signal", game.won, game.lit),
+        ]
+        Rescue(game) => [
+            objective("line", "Prepare the rescue line", game.rope, Bool.True),
+            objective("beacon", "Mark the channel", game.beam, Bool.True),
+            objective("pilot", "Bring the pilot to safety", game.won, game.rope and game.beam),
+        ]
+    }
+    match QuestLog.project(entries, QuestLog.Filter.All, 0, 3) {
+        Err(_) => "ERROR journal unavailable"
+        Ok(page) => {
+            labels = List.map(page.rows, |entry| {
+                label = match entry.status {
+                    QuestLog.Status.Done => "done"
+                    QuestLog.Status.Ready => "ready"
+                    _ => "pending"
+                }
+                Str.join_with([entry.title, " (", label, ")"], "")
+            })
+            Str.join_with(["JOURNAL ", U64.to_str(page.completed), "/",
+                U64.to_str(page.total_matches), ": ", Str.join_with(labels, "; ")], "")
+        }
+    }
+}
+
+objective : Str, Str, Bool, Bool -> QuestLog.Entry
+objective = |id, title, done, ready| {
+    status = if done { QuestLog.Status.Done } else if ready { QuestLog.Status.Ready } else { QuestLog.Status.Active }
+    { id, title, status, pinned: Bool.False, objectives_done: if done { 1 } else { 0 }, objectives_total: 1 }
 }
 
 restore : Model, Str -> Model
