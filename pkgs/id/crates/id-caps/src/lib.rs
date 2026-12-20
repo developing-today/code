@@ -31,6 +31,7 @@ pub mod ceiling_audit;
 pub mod composition_purity;
 pub mod conformance_kit;
 pub mod constitution;
+pub mod constitution_workflow;
 pub mod creation_cap;
 pub mod declaration;
 pub mod embed_coupling;
