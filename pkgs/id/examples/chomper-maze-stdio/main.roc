@@ -27,8 +27,9 @@ update = |model, raw| match Str.trim(raw) {
     "chase" => start(Stage.Chase)
     "tutorial" => start(Stage.Tutorial)
     "restart" => start(model.stage)
-    "help" => { ..model, reply: "Use n/e/s/w or north/east/south/west; wait; tutorial; chase; restart; save; load <CM1 token>; undo; look; quit." }
+    "help" => { ..model, reply: "Use n/e/s/w or north/east/south/west; wait; moves; tutorial; chase; restart; save; load <CM1 token>; undo; look; quit." }
     "look" => model
+    "moves" => { ..model, reply: preview_moves(model) }
     "save" => { ..model, reply: checkpoint(model) }
     "undo" => undo(model)
     "" => model
@@ -44,6 +45,34 @@ update = |model, raw| match Str.trim(raw) {
             Ok(next) => { ..next, reply: "LOADED CM1" }
         }
         _ => { ..model, reply: "Unknown command. Type help." }
+    }
+}
+
+preview_moves : Model -> Str
+preview_moves = |model| match model.state {
+    Err(_) => "ERROR invalid built-in layout"
+    Ok(state) => match state.status {
+        Maze.Status.Playing => {
+            if List.len(model.turns) >= 512 { "Practice turn limit reached. Undo or restart." }
+            else {
+                directions = [(Maze.Direction.North, "n"), (Maze.Direction.East, "e"),
+                    (Maze.Direction.South, "s"), (Maze.Direction.West, "w"), (Maze.Direction.Wait, "wait")]
+                labels = List.map(directions, |(direction, label)| {
+                    result = match Maze.play(state, direction) {
+                        Err(Maze.Failure.Blocked) => "blocked"
+                        Err(_) => "unavailable"
+                        Ok(next) => match next.status {
+                            Maze.Status.Playing => "safe"
+                            Maze.Status.Lost => "caught"
+                            Maze.Status.Won => "clears"
+                        }
+                    }
+                    Str.join_with([label, result], "=")
+                })
+                Str.join_with(List.prepend(labels, "MOVES"), " ")
+            }
+        }
+        _ => "Round finished. Type restart or pick a board."
     }
 }
 
