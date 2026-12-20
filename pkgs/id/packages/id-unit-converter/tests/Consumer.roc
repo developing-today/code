@@ -250,3 +250,18 @@ expect match Conversion.convert_power(-1000001, Conversion.PowerUnit.Megawatt, C
     Err(Conversion.Failure.OutOfRange) => Bool.True
     _ => Bool.False
 }
+
+# Oracle: dimension and rational predicate helpers stay consistent with Conversion.convert.
+expect Conversion.is_length(Conversion.Unit.Meter)
+expect !Conversion.is_length(Conversion.Unit.Kilogram)
+expect Conversion.same_dimension(Conversion.Unit.Inch, Conversion.Unit.Kilometer)
+expect Conversion.same_dimension(Conversion.Unit.Gram, Conversion.Unit.Pound)
+expect !Conversion.same_dimension(Conversion.Unit.Meter, Conversion.Unit.Gram)
+expect Conversion.is_whole({ numerator: 4, denominator: 1 })
+expect !Conversion.is_whole({ numerator: 5, denominator: 2 })
+expect Conversion.is_zero({ numerator: 0, denominator: 1 })
+expect !Conversion.is_zero({ numerator: 0 - 1, denominator: 4 })
+expect {
+    flipped = Conversion.negate({ numerator: 3, denominator: 4 })
+    flipped.numerator == 0 - 3 and flipped.denominator == 4
+}

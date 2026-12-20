@@ -189,6 +189,26 @@ Conversion := {}.{
             Ok(reduce_ratio(delta_ninths, denominator))
         }
     }
+
+    ## Whether a length/mass Unit belongs to the length dimension.
+    is_length : Unit -> Bool
+    is_length = |unit| unit_info(unit).is_length
+
+    ## Whether two length/mass units share the same physical dimension.
+    same_dimension : Unit, Unit -> Bool
+    same_dimension = |left, right| unit_info(left).is_length == unit_info(right).is_length
+
+    ## Whether a reduced rational represents an exact integer value.
+    is_whole : Rational -> Bool
+    is_whole = |ratio| ratio.denominator == 1
+
+    ## Whether a rational value is zero.
+    is_zero : Rational -> Bool
+    is_zero = |ratio| ratio.numerator == 0
+
+    ## Negate a rational value while preserving its positive denominator.
+    negate : Rational -> Rational
+    negate = |ratio| { numerator: 0 - ratio.numerator, denominator: ratio.denominator }
 }
 
 duration_factor : Conversion.DurationUnit -> I64
