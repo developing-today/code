@@ -31,3 +31,30 @@ assert frames[21] == frames[20] and frames[22][:-1] == frames[20][:-1], frames
 assert frames[23][0] == "CAGE SUDOKU playing" and frames[23][-1] == "UNDONE", frames
 assert frames[24] == frames[20] and frames[25] == frames[0] and frames[26][-1] == "BYE cage-sudoku", frames
 print("ID_CAGE_SUDOKU_NATIVE_OK")
+
+large_solution = [1 + ((row * 3 + row // 3 + col) % 9)
+                  for row in range(9) for col in range(9)]
+large_blanks = [i for i in range(81) if i == 0 or i % 9 in (1, 4, 6, 8)]
+fill = tuple(f"set {i} {large_solution[i]}" for i in large_blanks)
+commands = ("puzzle 9", "check", "cage 0", "cages", "set 0 2", "set 79 7",
+            "set 81 1", "set 80 8", "undo", *fill, "restart", "puzzle 6", "puzzle 4", "quit")
+run = subprocess.run([str(binary)], input="\n".join(commands) + "\n",
+                     check=True, capture_output=True, text=True, timeout=20)
+large = [part.splitlines() for part in re.split(r"(?m)(?=^CAGE SUDOKU )", run.stdout)
+         if part.startswith("CAGE SUDOKU ")]
+won_at = 9 + len(fill)
+assert len(large) == len(commands) + 1, large
+assert len(large[0]) == 6 and all(len(f) == 11 for f in large[1:won_at + 3]), large
+assert large[2][-1] == "EMPTY 37" and large[3][-1] == "CAGE 0 target=3 placed=0 cells=0,1", large
+assert large[4][-1].count("CAGE ") == 36, large
+assert large[5][-1].startswith("ERROR repeated digit") and large[6][-1] == "ERROR fixed clue", large
+assert large[7][-1] == "ERROR cell or digit out of range", large
+assert all(f[:-1] == large[1][:-1] for f in large[2:8]), large
+assert "80:8" in large[8][9] and large[9][:-1] == large[1][:-1], large
+assert large[won_at][0] == "CAGE SUDOKU solved" and large[won_at][-1] == "SOLVED", large
+actual = [int(cell.split(":")[1].rstrip("*")) for row in large[won_at][1:10] for cell in row.split()]
+assert actual == large_solution, actual
+assert large[won_at + 1] == large[1], large
+assert large[won_at + 2][:-1] == large[1][:-1] and large[won_at + 2][-1].startswith("ERROR"), large
+assert large[won_at + 3] == large[0] and large[-1][-1] == "BYE cage-sudoku", large
+print("ID_CAGE_SUDOKU_NINE_OK")

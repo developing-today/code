@@ -5,7 +5,7 @@ app [program] {
 
 import sudoku.Grid
 
-Model : { board : List(U8), history : List(List(U8)), won : Bool, reply : Str }
+Model : { side : U64, board : List(U8), history : List(List(U8)), won : Bool, reply : Str }
 
 program = { init, update, view }
 
@@ -19,28 +19,72 @@ cages : List(Grid.Cage)
 cages = [cage(3, [0, 1]), cage(7, [2, 3]), cage(7, [4, 5]), cage(3, [6, 7]),
     cage(3, [8, 9]), cage(7, [10, 11]), cage(7, [12, 13]), cage(3, [14, 15])]
 
+nine_solution : List(U8)
+nine_solution = List.map_with_index(List.repeat(0.U8, 81), |_, i| {
+    row = i / 9
+    col = i - row * 9
+    shift = row * 3 + row / 3 + col
+    U64.to_u8_wrap(shift - (shift / 9) * 9 + 1)
+})
+
+nine_clues : List(U8)
+nine_clues = List.map_with_index(nine_solution, |digit, i| {
+    col = i - (i / 9) * 9
+    if i == 0 or col == 1 or col == 4 or col == 6 or col == 8 { 0 } else { digit }
+})
+
+nine_cages : List(Grid.Cage)
+nine_cages = {
+    rows = List.map_with_index(List.repeat(0.U64, 9), |_, i| i)
+    groups = [[0.U64, 1], [2, 3, 4], [5, 6], [7, 8]]
+    List.fold(rows, [], |all, row| {
+        this_row = List.map(groups, |cols| {
+            cells = List.map(cols, |col| row * 9 + col)
+            target = List.fold(cells, 0.U64, |n, cell| n + U8.to_u64(List.get(nine_solution, cell) ?? 0))
+            cage(target, cells)
+        })
+        List.concat(all, this_row)
+    })
+}
+
+board_clues : U64 -> List(U8)
+board_clues = |side| if side == 9 { nine_clues } else { clues }
+
+board_cages : U64 -> List(Grid.Cage)
+board_cages = |side| if side == 9 { nine_cages } else { cages }
+
+start : U64 -> Model
+start = |side| {
+    intro = if side == 9 { "Fill the 9x9 grid with 1–9. Use cages to see the sums, or help." }
+        else { "Fill the grid with 1–4. Use cages to see the sums, or help." }
+    { side, board: board_clues(side), history: [], won: Bool.False, reply: intro }
+}
+
 init : U64 -> Model
-init = |_| { board: clues, history: [], won: Bool.False, reply: "Fill the grid with 1–4. Use cages to see the sums, or help." }
+init = |_| start(4)
 
 update : Model, Str -> Model
 update = |model, raw| {
     fields = List.keep_if(Str.split_on(Str.trim(raw), " "), |field| field != "")
     match fields {
-        ["restart"] => init(0)
+        ["restart"] => start(model.side)
+        ["puzzle", "4"] => start(4)
+        ["puzzle", "9"] => start(9)
+        ["puzzle", _] => { ..model, reply: "ERROR choose puzzle 4 or puzzle 9" }
         ["quit"] => { ..model, reply: "BYE cage-sudoku" }
-        ["help"] => { ..model, reply: "set <cell 0–15> <digit 1–4>; clear <cell>; cages; cage <0–7>; undo; check; restart; quit. * marks a clue." }
+        ["help"] => { ..model, reply: "puzzle 4|9; set <cell> <digit>; clear <cell>; cages; cage <number>; undo; check; restart; quit. * marks a clue." }
         ["check"] => {
             remaining = List.len(List.keep_if(model.board, |digit| digit == 0))
             { ..model, reply: if model.won { "SOLVED" } else { Str.join_with(["EMPTY ", U64.to_str(remaining)], "") } }
         }
         ["cages"] => {
-            descriptions = List.map_with_index(cages, |group, i| describe_cage(model.board, group, i))
+            descriptions = List.map_with_index(board_cages(model.side), |group, i| describe_cage(model.board, group, i))
             { ..model, reply: Str.join_with(descriptions, " | ") }
         }
         ["cage", idx] => match number(idx) {
-            Err(_) => { ..model, reply: "ERROR expected cage 0–7" }
-            Ok(i) => match List.get(cages, i) {
-                Err(_) => { ..model, reply: "ERROR expected cage 0–7" }
+            Err(_) => { ..model, reply: "ERROR unknown cage" }
+            Ok(i) => match List.get(board_cages(model.side), i) {
+                Err(_) => { ..model, reply: "ERROR unknown cage" }
                 Ok(group) => { ..model, reply: describe_cage(model.board, group, i) }
             }
         }
@@ -55,15 +99,15 @@ update = |model, raw| {
 edit : Model, Str, Str -> Model
 edit = |model, raw_index, raw_digit| match (number(raw_index), number(raw_digit)) {
     (Ok(index), Ok(digit)) =>
-        if index >= 16 or digit > 4 { { ..model, reply: "ERROR expected cell 0–15 and digit 0–4" } }
-        else if (List.get(clues, index) ?? 0) != 0 { { ..model, reply: "ERROR fixed clue" } }
+        if index >= model.side * model.side or digit > model.side { { ..model, reply: "ERROR cell or digit out of range" } }
+        else if (List.get(board_clues(model.side), index) ?? 0) != 0 { { ..model, reply: "ERROR fixed clue" } }
         else if model.won { { ..model, reply: "Puzzle solved. Use undo or restart." } }
         else {
             value = U64.to_u8_wrap(digit)
             if (List.get(model.board, index) ?? 0) == value { { ..model, reply: "UNCHANGED" } }
             else {
                 board = List.map_with_index(model.board, |old, i| if i == index { value } else { old })
-                match Grid.check(4, cages, board) {
+                match Grid.check(model.side, board_cages(model.side), board) {
                     Err(Grid.Failure.Duplicate(_)) => { ..model, reply: "ERROR repeated digit in row, column, or box" }
                     Err(Grid.Failure.CageConflict(i)) => { ..model, reply: Str.join_with(["ERROR cage ", U64.to_str(i), " cannot reach its target"], "") }
                     Err(_) => { ..model, reply: "ERROR invalid puzzle" }
@@ -73,7 +117,7 @@ edit = |model, raw_index, raw_digit| match (number(raw_index), number(raw_digit)
                             Grid.Progress.Incomplete => Bool.False
                         }
                         history = List.take_last(List.append(model.history, model.board), 64)
-                        { board, history, won, reply: if won { "SOLVED" } else if digit == 0 { "CLEARED" } else { "PLACED" } }
+                        { ..model, board, history, won, reply: if won { "SOLVED" } else if digit == 0 { "CLEARED" } else { "PLACED" } }
                     }
                 }
             }
@@ -87,7 +131,7 @@ undo = |model| {
     if count == 0 { { ..model, reply: "Nothing to undo." } }
     else { match List.get(model.history, count - 1) {
         Err(_) => { ..model, reply: "Nothing to undo." }
-        Ok(board) => { board, history: List.take_first(model.history, count - 1), won: Bool.False, reply: "UNDONE" }
+        Ok(board) => { ..model, board, history: List.take_first(model.history, count - 1), won: Bool.False, reply: "UNDONE" }
     } }
 }
 
@@ -101,12 +145,12 @@ describe_cage = |board, group, i| {
 view : Model -> Str
 view = |model| {
     title = if model.won { "CAGE SUDOKU solved" } else { "CAGE SUDOKU playing" }
-    rows = List.map_with_index(List.repeat(0.U8, 4), |_, row| {
-        columns = List.map_with_index(List.repeat(0.U8, 4), |_, col| {
-            index = row * 4 + col
+    rows = List.map_with_index(List.repeat(0.U8, model.side), |_, row| {
+        columns = List.map_with_index(List.repeat(0.U8, model.side), |_, col| {
+            index = row * model.side + col
             digit = List.get(model.board, index) ?? 0
             text = if digit == 0 { "." } else { U64.to_str(U8.to_u64(digit)) }
-            mark = if (List.get(clues, index) ?? 0) == 0 { "" } else { "*" }
+            mark = if (List.get(board_clues(model.side), index) ?? 0) == 0 { "" } else { "*" }
             Str.join_with([U64.to_str(index), ":", text, mark], "")
         })
         Str.join_with(columns, " ")
