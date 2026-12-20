@@ -1,1 +1,1 @@
-package [Consumer] { brass: "../package.roc" }
+package [Consumer, FloodgateConsumer] { brass: "../package.roc" }

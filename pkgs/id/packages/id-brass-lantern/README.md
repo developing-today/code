@@ -13,3 +13,8 @@ nine-byte save: `BL1:`, room `E`/`W`/`V`, then four binary flags
 (lantern, oil, lit, won). For example, a fresh run saves as `BL1:E0000`.
 The parser rejects other versions, padding and impossible inventory or
 goal states. A host still needs to decide where to persist the string.
+
+The Floodgate Watch is the third pure chapter. Restore the pump, lower
+the water, open the gate and escort the keeper. The rules guard each
+step, including repeat collection of the valve wheel. Host and save
+support for this episode are separate work.
