@@ -48,6 +48,12 @@ footer{border-top:1px solid #a3aa9f;padding-top:20px;color:#536359;font-size:14p
   <label for="load-desk">Review private desk file</label>
   <input id="load-desk" type="file" accept=".json,application/json" aria-describedby="private-file-note" disabled>
 </div>
+<div class="bar">
+  <label><input id="remember-desk" type="checkbox" aria-describedby="browser-copy-note" disabled> Remember this private desk in this browser</label>
+  <button id="forget-desk" type="button" disabled>Delete browser copy</button>
+</div>
+<p id="browser-copy-note">Off by default. A browser copy includes borrower codes. Do not enable this on a shared browser.</p>
+<p id="browser-copy-status" role="status"></p>
 <p id="private-file-note">Private desk files include sample borrower codes. Share only the availability card.</p>
 <section id="desk-review" aria-labelledby="desk-review-title" hidden>
   <h2 id="desk-review-title">Review desk replacement</h2>
@@ -59,7 +65,7 @@ footer{border-top:1px solid #a3aa9f;padding-top:20px;color:#536359;font-size:14p
   <button id="cancel-desk" type="button">Keep current loans</button>
 </section>
 <p id="status" role="status"></p>
-<footer><p>Reload clears the desk until you open a private desk file.</p><p>Saved cards show availability only.</p></footer>
+<footer><p>Reload clears the desk unless you explicitly remember it in this browser.</p><p>Saved cards show availability only.</p></footer>
 </main>
 <script id="module" type="application/octet-stream">WASM_DATA</script>
 <script type="module">/* APP */</script></html>
