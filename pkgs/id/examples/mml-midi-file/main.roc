@@ -3,6 +3,7 @@ app [program] {
     mml: "../../packages/id-audio-mml/package.roc",
 }
 
+import mml.Arrangement
 import mml.Midi
 import mml.Source
 
@@ -18,20 +19,38 @@ view = |model| model
 
 update : Model, Str -> Model
 update = |_, line| match Str.split_on(line, ":") {
-    [tempo, source] => match read_tempo(tempo) {
-        Err(_) => "ERROR invalid tempo; use 20-400"
-        Ok(bpm) => match Source.parse_with_tempos(source, bpm) {
-            Err(problem) => tempo_source_error(problem)
-            Ok(score) => match Midi.encode_with_tempos(score.timeline, score.tempos) {
-                Err(_) => "ERROR unable to encode MIDI"
-                Ok(bytes) => {
-                    hex = Str.join_with(List.map(bytes, hex_byte), "")
-                    "MIDI ${hex}"
-                }
-            }
+    [tempo, source] => export(tempo, 1, 0, source)
+    [tempo, copies, silence, source] => match (read_number(copies, 3), read_number(silence, 5)) {
+        (Ok(count), Ok(gap)) => export(tempo, count, gap, source)
+        _ => "ERROR invalid repeat or gap"
+    }
+    _ => "ERROR use BPM:MML or BPM:REPEAT:GAP:MML"
+}
+
+export : Str, U64, U64, Str -> Str
+export = |tempo, count, gap, source| match read_tempo(tempo) {
+    Err(_) => "ERROR invalid tempo; use 20-400"
+    Ok(bpm) => match Source.parse_with_tempos(source, bpm) {
+        Err(problem) => tempo_source_error(problem)
+        Ok(score) => {
+            if count == 1 and gap == 0 { encode(Midi.encode_with_tempos(score.timeline, score.tempos)) }
+            else if count < 2 or count > 128 or gap > 12288 { "ERROR invalid repeat or gap" }
+            else if List.len(score.tempos) != 1 { "ERROR repeat requires a constant tempo" }
+            else { match Arrangement.repeat(score.timeline, count, gap) {
+                Err(_) => "ERROR repeated phrase exceeds the export limits"
+                Ok(line) => encode(Midi.encode_with_tempos(line, score.tempos))
+            } }
         }
     }
-    _ => "ERROR use BPM:MML"
+}
+
+encode : Try(List(U8), Midi.Failure) -> Str
+encode = |result| match result {
+    Err(_) => "ERROR unable to encode MIDI"
+    Ok(bytes) => {
+        hex = Str.join_with(List.map(bytes, hex_byte), "")
+        "MIDI ${hex}"
+    }
 }
 
 tempo_source_error : Source.TempoFailure -> Str
@@ -56,18 +75,23 @@ source_error = |problem| match problem {
 
 read_tempo : Str -> Try(U64, [Invalid])
 read_tempo = |raw| {
+    if List.len(Str.to_utf8(raw)) < 2 { Err(Invalid) }
+    else { match read_number(raw, 3) {
+        Ok(n) => if n >= 20 and n <= 400 { Ok(n) } else { Err(Invalid) }
+        Err(_) => Err(Invalid)
+    } }
+}
+
+read_number : Str, U64 -> Try(U64, [Invalid])
+read_number = |raw, limit| {
     bytes = Str.to_utf8(raw)
-    if List.len(bytes) < 2 or List.len(bytes) > 3 { Err(Invalid) }
+    if List.len(bytes) == 0 or List.len(bytes) > limit { Err(Invalid) }
     else {
-        value = List.fold(bytes, Ok(0.U64), |acc, digit| match acc {
+        List.fold(bytes, Ok(0.U64), |acc, digit| match acc {
             Err(_) => Err(Invalid)
             Ok(n) => if digit < 48 or digit > 57 { Err(Invalid) }
             else { Ok(n * 10 + U8.to_u64(digit - 48)) }
         })
-        match value {
-            Err(_) => Err(Invalid)
-            Ok(n) => if n >= 20 and n <= 400 { Ok(n) } else { Err(Invalid) }
-        }
     }
 }
 
