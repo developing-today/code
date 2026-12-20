@@ -15,3 +15,5 @@ so breaking a word rule immediately removes its effect. Movement is not
 implemented here.
 
 Motion.step moves one controlled object through a bounded board, allowing a chain of single pushable occupants. Solid objects and borders refuse the whole move. Passive objects may share a destination. Word tiles do not move in this slice.
+
+WordBoard.shift moves one word to an adjacent blank and returns the newly scanned rules. An overlapping goal can appear or disappear immediately as a rule is made or broken. Object movement remains separate.
