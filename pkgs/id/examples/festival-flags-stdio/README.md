@@ -1,0 +1,12 @@
+Festival Flags
+==============
+
+Guess the arrangement of four flags using digits 1 through 6. An exact
+flag is in the correct place; a misplaced flag is present elsewhere.
+Rounds harbor, orchard and summit each allow ten accepted guesses.
+Repeated digits are allowed; incorrect input does not use a guess.
+Choose a round or type restart. The terminal only shows the arrangement
+after a round ends. These are fixed local puzzles, not secure secrets.
+
+On the development shell, run bash build.sh then ./festival-flags.
+The smoke script covers invalid input, wins, losses, and restarts.
