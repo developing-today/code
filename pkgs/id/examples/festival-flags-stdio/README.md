@@ -18,3 +18,8 @@ Use checkpoint to print an FF1 token for a different terminal session.
 Paste it with load|FF1|round|guesses to reconstruct the round and clues.
 The token contains previous guesses, not the answer or any hint text.
 Malformed tokens and moves after a finished round leave the game unchanged.
+
+Type records to see the fewest guesses in an unassisted win for each
+round in this terminal session. A hint or checkpoint load makes the
+current round practice; restart returns to unassisted play. Records are
+not written into checkpoints and are not public rankings.
