@@ -50,7 +50,7 @@ if [ "$#" -eq 1 ]; then
 else
   script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
   if [ -z "$script_path" ] || [ ! -f "$script_path" ]; then
-    echo "::error::fleet lock guard: cannot resolve script path: ${BASH_SOURCE[0]}" >&2
+    printf '::error::fleet lock guard: cannot resolve script path: %q\n' "${BASH_SOURCE[0]}" >&2
     exit 2
   fi
   ROOT="$(cd "$(dirname "$script_path")/../.." && pwd)"

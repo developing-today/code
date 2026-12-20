@@ -1,5 +1,6 @@
 import { WebWasmApp } from "../runtime.mjs";
 import { cavern, portrait, uniforms } from "./cavern.mjs";
+import { getSharedAudio } from "../community/audio.mjs";
 
 const $ = selector => document.querySelector(selector);
 const saveStorage = () => globalThis.idSaveStorage ?? localStorage;
@@ -524,7 +525,14 @@ $("#menu").onclick = () => {
   $("#settings").showModal();
 };
 $("#sound").onclick = () => {
+  const shared = getSharedAudio();
   sound = !sound;
+  if (sound) {
+    audio = shared.unlock() ?? audio;
+    shared.startMusic("cavern", { stage: 1, intensity: 0.18, force: true });
+  } else {
+    shared.stopMusic();
+  }
   chime(true);
   $("#sound").textContent = sound ? "Sound on" : "Sound off";
   $("#sound").setAttribute("aria-pressed", String(sound));

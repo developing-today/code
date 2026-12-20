@@ -26,7 +26,10 @@ fn sensitivity_ordering_parsing_and_allowed_sets() {
 
     assert_eq!(Sensitivity::Public.allowed().len(), 1);
     assert_eq!(Sensitivity::Sensitive.allowed().len(), 4);
-    assert_eq!(Sensitivity::Internal.allowed_published().len(), 2);
+    assert_eq!(
+        Sensitivity::Internal.allowed_published(),
+        vec!["shareable", "public", "personal", "internal"]
+    );
     assert_eq!(Sensitivity::Public.canonical_name(), "public");
     assert_eq!(Sensitivity::Public.name(), "shareable");
 }

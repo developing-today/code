@@ -1,3 +1,5 @@
+import { installIDLinks } from "../community/id-open.mjs";
+import { inspectPerson, personBadge } from "../community/people.mjs";
 import { presenceClient } from "../community/presence.mjs";
 import { retryAfter, watchReads } from "../community/refresh.mjs";
 import { hasOverride, withTarget } from "../community/target.mjs";
@@ -10,6 +12,7 @@ import { WebWasmApp } from "./runtime.mjs";
 import { accountDialog, manageIDs, signOut, approveAndroid } from "./account.mjs";
 import { publishForm, putRelease } from "./publish.mjs";
 import { revealCovers, showScreens } from "./showcase.mjs";
+import { getSharedAudio } from "../community/audio.mjs";
 
 const $ = selector => document.querySelector(selector);
 function el(tag, content, cls) {
@@ -220,9 +223,10 @@ function artwork(item, small = false) {
 // the detail pane must not strand a visitor in an empty tab on a phone.
 const sections = new Map([
   ["Social", "crew-calls irc phpbb instagram twitter lounge contacts poll"],
-  ["Games", "driftline sky-courier signal-loom asteroids aurora-reach backgammon basalt-borough battleship bellhop-peak brass-darts bricks bridge burrow burrow-bell cairn cells checkers chess chip8 cistern-keep citadel-race cloud-cobbler codenames colony comet-rally compass-flip connect-four coral-casino crank-castle craps crest-tricks crown-crossing delta-works dockyard-dash domino-docks drift-salvage emberhold euchre-table farkle faultline fleet-five garden gilded-draw glass-orchard glimmer-otter go harbor-auction hearts honey-run ice-crown lantern-boxes lantern-karts lantern-lanes light-trails loomdeep mancala moon-wheel morris-mill night-ferryman orbit orbit-sweep orchard-eights pacifism paddle-ball pairs-parlor paper-comet patience pebble-sow pig-picnic pinwheel-pier prism-quay pyramid-sun quarry-four rain-diver reversi ribbon-rush rune-caverns shutter-nine space-invaders spades summit-bluff summit-dice switchback territory tic-tac-toe tidal-abbey tide-lines tide-merge trio-drop twin-banco vault-dice velvet-twenty-one volt-vault yacht"],
-  ["Notes & work", "atlas-notes cal-personal cal-shared checklist decks jira lending meeting-planner mind-map notebook notes-wall notion obsidian sheets sketch sprite-studio sticky-didit study timers"],
-  ["Files & graphs", "core-graph file-explorer graph graph-explorer peers"],
+  ["Games", "ant-colony-sim artillery-wind asteroids atc-sequencing aurora-reach backgammon basalt-borough battleship bellhop-peak binairo brass-darts bricks bridge bridge-builder bulls-and-cows burrow-bell cairn cave-copter checkers chess chip8 cistern-keep citadel-race cloud-cobbler codenames comet-rally compass-flip connect-four coral-casino crank-castle craps crest-tricks cribbage crown-crossing cube-drills delta-works dockyard-dash domino-docks domino-topple drift-salvage driftline eight-queens elevator-dispatch emberhold epidemic-grid euchre-table falling-sand-lab farkle faultline fifteen-puzzle fillomino fish-tank-sim fleet-five freecell futoshiki galley-rush garden gilded-draw gin-rummy glass-orchard glimmer-otter go gravity-slalom hanabi harbor-auction hearts holdem honey-run ice-crown kakuro knight-tour lantern-boxes lantern-karts lantern-lanes lantern-logic liars-dice light-trails loomdeep mancala marble-roll mastermind masyu maze-race mexican-train minesweeper mini-crossword moon-wheel morris-mill night-ferryman nonogram-picross oh-hell orbit-arcade orbit-sweep orchard-eights pacifism paddle-ball pair-paths pairs-parlor paper-comet particle-playground patience pebble-sow peg-solitaire pentomino-tiling pig-picnic pinball-table pinochle pinwheel-pier pipe-puzzle poker-dice prism-quay pyramid-sun quarry-four rain-diver reef-rush reversi rhythm-lanes ribbon-rush river-crossing rummy-500 rune-caverns set-daily shikaku shogi shutter-nine signal-loom skat sky-courier slitherlink slipstream-sleds sokoban space-invaders spades spider-solitaire summit-bluff summit-dice switchback tents-and-trees territory tic-tac-toe tidal-abbey tide-lines tide-merge tower-defense-grid traffic-flow-sim traffic-jam trio-drop tunnel-digger twelve-bridges twin-banco twinstick-arena vault-dice vector-tank velvet-twenty-one volt-vault wildfire-spread window-tax word-search yacht"],
+  ["Examples & Fixtures", "burrow colony cells orbit"],
+  ["Notes & work", "atlas-notes cal-personal cal-shared checklist decks jira lending markdown-table-pivot meeting-planner mind-map notebook notes-wall notion obsidian sheets sketch sprite-studio sticky-didit study timers whiteboard"],
+  ["Files & graphs", "core-graph file-drop-share file-explorer graph graph-explorer pastebin peers"],
 ].flatMap(([label, names])=>names.split(" ").map(id=>[id,label])));
 function category(x) {
   if (x.namespace !== "id") return "Community";
@@ -612,7 +616,7 @@ function discussion(room) {
         const post = link(headline.slice(0,140),player("phpbb",{thread:item.id}));
         post.dir = "auto";
         const row = el("div");
-        row.append(post,el("small",short(item.actor)));
+        row.append(post,document.body.hasAttribute("data-people") ? personBadge(item.actor,data.actor.guest?null:data.actor.id) : el("small",short(item.actor)));
         list.append(row);
       }
       if (!items.length) list.textContent = "No topics yet. Open Forums to start one.";
@@ -849,7 +853,7 @@ function show() {
   url.search = new URLSearchParams({id:x.id});
   if (publisher) url.searchParams.set("publisher",publisher);
   if (community) url.searchParams.set("community","1");
-  if (!directory.open) history.replaceState(null,"",roomLink(url.href,x.id));
+  if (!directory.open && !$("#modal").open) history.replaceState(null,"",roomLink(url.href,x.id));
   const title = el("h1",x.title);
   title.id = "title";
   const body = el("div",null,"body");
@@ -1120,7 +1124,11 @@ function publish(existing) {
     await refresh(id);
     $("#modal").close();
     $("#title")?.scrollIntoView({block:"center"});
-  },existing);
+  },existing,async (command)=>{
+    const result = await api(command);
+    if (command?.op === "rollback") await refresh(command.id);
+    return result;
+  });
   $("#modal").showModal();
 }
 
@@ -1207,6 +1215,8 @@ async function ping(target) {
 setInterval(()=>{ if (session) ping(session); },30000);
 
 async function start() {
+  // Keep the transport fragment before browse() selects a catalog listing.
+  const incomingID = location.hash;
   const params = new URLSearchParams(location.search);
   [app,data] = await Promise.all([WebWasmApp.load("./launchpad.wasm"),api()]);
   libraryState();
@@ -1245,10 +1255,34 @@ async function start() {
   };
   $("#manage").hidden = !data.actor.admin;
   $("#manage").onclick = groups;
+  const sharedAudio = getSharedAudio();
+  const audioButton = $("#audio-prefs");
+  if (audioButton) {
+    const syncAudioLabel = prefs => {
+      const anyOn = prefs.sfx || prefs.music;
+      audioButton.textContent = anyOn ? "Audio" : "Muted";
+      audioButton.setAttribute("aria-pressed", String(anyOn));
+    };
+    syncAudioLabel(sharedAudio.getPrefs());
+    sharedAudio.onPrefs(syncAudioLabel);
+    audioButton.onclick = () => {
+      sharedAudio.unlock();
+      sharedAudio.openSettings(audioButton);
+    };
+  }
   $("#publish").disabled = false;
   $("#publish").onclick = ()=>data.actor.guest ? accountDialog() : publish();
   if (accounts) {
     $(".home").hidden = true;
+    if (document.body.hasAttribute("data-people") && !hasOverride(params)) {
+      const owner=data.actor.guest ? null : data.actor.id;
+      const strip=el("div",null,"id-account-strip");
+      strip.id="active-profile";
+      if (owner) strip.append(el("small","Signed in"),personBadge(owner,owner));
+      else strip.append(el("small","Signed out · device saves stay separate"));
+      strip.append(button(owner?"Edit profile":"Names & colors",()=>inspectPerson(owner,owner),"profile-settings"));
+      $("main").prepend(strip);
+    }
     $("#manage-ids").hidden = !!data.actor.guest;
     $("#manage-ids").onclick = ()=>manageIDs(data.actor.id);
     $("#account").hidden = false;
@@ -1276,8 +1310,30 @@ async function start() {
     swap.href = community ? "./" : "?community=1";
     scope.append(community ? "Public store · Releases are visible to everyone. " : "Private store · ",swap);
   }
-  $("#search").oninput = $("#platform").onchange = ()=>browse();
+  const showID = installIDLinks({
+    listings:entries, actor:()=>data.actor,
+    people:document.body.hasAttribute("data-people") && !hasOverride(params),
+    chooseListing(item) {
+      if (!entries().includes(item)) return;
+      tab = "all";
+      publisher = "";
+      $("#search").value = $("#platform").value = "";
+      browse(item.id);
+      if (item.namespace === "id" && item.launch && item.shards === 1 && selected() === item)
+        launch(item,1).catch(report);
+      else $("#detail").scrollIntoView({block:"start"});
+    },
+  });
+  $("#platform").onchange = ()=>browse();
+  $("#search").oninput = event=>{
+    if (!/^id:/i.test(event.target.value.trim())) browse();
+  };
   $("#search").onkeydown = event=>{
+    if (event.key === "Enter" && !event.isComposing && /^id:/i.test(event.target.value.trim())) {
+      event.preventDefault();
+      showID.open(event.target.value.trim());
+      return;
+    }
     if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || !visible.length) return;
     if (event.key === "ArrowDown" || event.key === "Enter") {
       event.preventDefault();
@@ -1323,17 +1379,28 @@ async function start() {
       // browse() canonicalizes the URL to a listing. Preserve only this
       // public request ID across the reload following a fresh sign-in.
       history.replaceState(null,"",location.pathname+"?android="+params.get("android"));
-      accountDialog({androidApproval:true});
+      accountDialog({androidApproval:params.get("android")});
     }
     else approveAndroid(params.get("android"),data.actor.id);
+  } else if (accounts && params.get("profile")==="1" && document.body.hasAttribute("data-people")) {
+    const owner=data.actor.guest ? null : data.actor.id;
+    inspectPerson(owner,owner);
   } else if (accounts && params.get("account")==="1") {
-    if (data.actor.guest) accountDialog();
-    else manageIDs(data.actor.id);
+    const app=/IDLaunchpadAndroid\//.test(navigator.userAgent);
+    if (app && params.get("pair")==="1") accountDialog({browser:true,switchFrom:data.actor.guest ? undefined : data.actor.id});
+    else if (data.actor.guest) {
+      accountDialog();
+      if (app && params.get("connected")==="1")
+        $("#form-error").textContent="Launchpad couldn’t confirm your session. Try another sign-in option.";
+    } else manageIDs(data.actor.id,app && params.get("connected")==="1");
   } else if (accounts && data.actor.guest && params.get("signin")==="1") {
     accountDialog();
+  } else if (accounts && params.get("connected")==="1" && !data.actor.guest) {
+    $("#notice").textContent="Signed in to this app · "+short(data.actor.id)+". Return to your game or chat.";
   } else if (params.get("apps")==="1" || params.has("category") || params.has("q")) {
     openDirectory(params.get("category") || "",params.get("q") || "",undefined,"@"+(params.get("mode") || ""));
   }
+  if (!document.querySelector("dialog[open]")) showID.fragment(incomingID);
   // Refresh counters in place. Discard reads overtaken by a user action.
   let resume = false, readError;
   document.addEventListener("visibilitychange",()=>{ if (document.hidden) resume = true; });
@@ -1371,5 +1438,12 @@ async function start() {
       if (!$("dialog[open]")) { readError = error.message; report(error); }
     },
   });
+  if (
+    "serviceWorker" in navigator &&
+    /^https?:$/.test(location.protocol) &&
+    !hasOverride(new URLSearchParams(location.search))
+  ) {
+    navigator.serviceWorker.register("/try/store/sw.js", { scope: "/try/" }).catch(() => {});
+  }
 }
 start().catch(e=>report(new Error("Could not load Launchpad. Reload after signing in. "+e.message)));

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { discussionURL, normalizeCategory, normalizeTarget, quoteURL, readContext } from "../community/discussion.mjs";
-import { defaultRoom, postDraft } from "../community/panel.mjs";
+import { collectNestedReplies, defaultRoom, formatReplyPreviewText, orderThreadItems, postDraft } from "../community/panel.mjs";
 
 const base = "https://id.test/try/player/?peer=hidden&token=ignored";
 const object = "content/raw-blake3-256." + "af".repeat(32);
@@ -50,4 +50,39 @@ test("oracle: all destination, identity and attachment changes break the retry e
     delete fields[key];
     assert.notEqual(submit(fields,initial).nonce,initial.nonce);
   }
+});
+
+test("oracle: Conversation orders root topic first and direct replies chronologically oldest-first",()=>{
+  const root = {id:"root",created:100,seq:1,text:"Topic\n\nOpening post"};
+  const late = {id:"r2",replyTo:"root",created:300,seq:3,text:"No"};
+  const early = {id:"r1",replyTo:"root",created:200,seq:2,text:"Yeah huh"};
+  assert.deepEqual(
+    orderThreadItems([late,root,early],root,true).map(x=>x.id),
+    ["root","r1","r2"],
+  );
+  // Outside Conversation view, keep existing feed order intact.
+  assert.deepEqual(
+    orderThreadItems([late,early],null,false).map(x=>x.id),
+    ["r2","r1"],
+  );
+});
+
+test("oracle: nested reply walker handles deep nesting and breaks cyclic replyTo references without looping",()=>{
+  const items = [
+    {id:"a",replyTo:"root",created:10,seq:1,text:"First"},
+    {id:"b",replyTo:"a",created:20,seq:2,text:"Nested"},
+    {id:"c",replyTo:"b",created:30,seq:3,text:"Deep"},
+    {id:"a",replyTo:"c",created:40,seq:4,text:"Cycle back to a"},
+    // Isolated cycle not attached to root
+    {id:"x",replyTo:"y",created:50,seq:5,text:"X"},
+    {id:"y",replyTo:"x",created:60,seq:6,text:"Y"},
+  ];
+  const flat = collectNestedReplies(items,"root",new Set(),4);
+  assert.ok(flat.some(e=>e.cycle && e.refId==="a"),"cycle back to a produces an anchor");
+  assert.equal(flat.find(e=>!e.cycle && e.item.id==="b").depth,2);
+  assert.equal(flat.find(e=>!e.cycle && e.item.id==="c").depth,3);
+  assert.ok(flat.some(e=>!e.cycle && e.item.id==="x"),"isolated cycle still renders once");
+  assert.ok(flat.some(e=>!e.cycle && e.item.id==="y"),"isolated cycle peer still renders once");
+  assert.equal(formatReplyPreviewText("Title\n\n  Hello   world  ",20),"Hello world");
+  assert.equal(formatReplyPreviewText("abcdefghij",5),"abcde…");
 });

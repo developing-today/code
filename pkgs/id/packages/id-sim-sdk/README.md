@@ -1,0 +1,53 @@
+# id-sim-sdk
+
+The pure `BitBoard` primitive packs an 8×8 board into one `U64`. The least significant bit is the top-left cell, and `slot(x, y)` maps checked coordinates to a row-major bit. Use `insert`, `remove`, `toggle`, and `contains` for checked access to a slot. Slots above 63 fail rather than wrapping. Set algebra operates on a full word. Cardinal steps drop cells crossing any edge, and `neighbors` returns the union of all four steps (including occupied neighbors where appropriate).
+
+`Fixed` provides signed Q16.16 values backed by an `I32` (65,536 raw units per whole unit). Addition, subtraction and negation return `Overflow` rather than wrapping. Multiplication and division keep `I64` intermediates and truncate the result toward zero; division by zero is distinct from overflow. The native raw range is −2,147,483,648 to 2,147,483,647.
+
+Use `BitBoard.reachable_within(seeds, passable, moves)` for bounded cardinal reachability on an 8×8 board. Blocked seeds are ignored, edges never wrap, and a settled frontier stops even with a very large move limit.
+
+`DenseGrid` stores generic values in row-major order. Construction requires nonzero dimensions, an explicit caller cell budget, and a maximum of 65,536 cells. Use `filled` or an exact-length `from_cells` import, then check coordinates with `get`, `set` or `replace`. A replacement also returns the previous cell. The grid does not grow or wrap on access. Use `copy_within` to copy an in-bounds rectangle to a destination in the same grid under a write budget. Overlaps read from the original snapshot; the source outside the destination is left alone, and no intermediate viewport grid is allocated. Use `fill_rectangle` for a solid edit under the same write budget. It reuses one fill row for a partial rectangle instead of materializing a complete patch grid.
+
+`SparseSet` maps caller-owned integer keys to a compact pair of dense key and component lists. An explicit occupancy limit is independent of key order. Replacing an existing component does not use another slot; removing one swaps in the last component and repairs its lookup. Do not treat dense indices as stable identities. Roc can reuse list storage when uniquely owned, but callers retaining an old value may incur copies. `Entities` provides reusable IDs with generations for one registry lineage. A stale handle cannot retire a newer occupant; a slot permanently exhausts at the maximum generation. Validate a handle before using its ID to touch caller-owned component sets. The registry does not automatically clear components on retirement. `ComponentWorld` composes one typed component column with the registry. It validates each handle's generation before access, and retiring a live entity also drops its component. Entity capacity and component capacity are separate. `Kinematics.step` advances a position and velocity using caller-supplied fixed-point duration and acceleration. It updates velocity before position (semi-implicit Euler), truncates at the Q16.16 boundary, and refuses negative duration or an overflow in either axis. It does not read a clock or resolve collisions.
+
+`MotionBatch.step` composes that checked motion with a world of bodies. Give it a bounded list of entity handles and accelerations; it applies at most one control per entity and leaves unselected bodies alone. Invalid handles, duplicate entities, missing components and arithmetic errors fail the whole frame without exposing a partial successor.
+
+### Replay saved motion from a checkpoint
+
+Pass the checkpoint world and the recorded frames in order to
+`MotionBatch.replay(world, frames, max_frames, max_controls)`. Each frame
+stores its controls and fixed-point duration. The caller's limits can be
+smaller than the SDK limits: 256 frames, 16,384 controls in total, and
+4,096 controls in any one frame. Empty frames still count as frames.
+
+Replay checks the whole-tape counts before stepping. If either count
+exceeds its limit, `OverBudget` has no frame index. If applying a frame
+fails (including when it exceeds the per-frame control limit),
+`InvalidFrame` includes the zero-based index in this batch and the
+underlying reason. Neither error returns a partially updated world.
+
+To replay across two segments, feed the first successful world into the
+second call. Add the second segment's starting index to a reported
+frame index to locate the failure in the full recording. For an
+all-or-nothing restore, keep intermediate worlds private and publish
+only the final successful world: the second call cannot undo a world
+already published by the caller.
+
+`SimSnapshot` provides zero-dependency 64-bit FNV-1a checksums (`fnv1a64`, `checksum_u64s`, `checksum_fixed`), deterministic seed mixing (`mix_seed`), and self-verifying snapshot envelopes (`encode_envelope`, `decode_envelope`, `verify_envelope`).
+
+Multi-component ECS queries, scheduling, and host integration are out of scope.
+
+Use `ComponentWorld.put_rows` for a bounded atomic edit of one component column. Use live handles from the same world in increasing entity-ID order. A duplicate, stale handle, or capacity failure returns no partial world. The caller budget and 256-row SDK limit both apply.
+
+Use `get_wrapped_signed` or `wrapped_window_signed` if world or camera origins can go below zero. Each axis wraps independently and the viewport keeps the same caller-provided cell budget.
+
+Use `Kinematics.box_enclosure` for a dirty region or a coarse box containing two placements. It preserves exact endpoints and refuses inverted inputs; the enclosed region is not a collision verdict.
+
+For a non-wrapping viewport with a signed origin, DenseGrid.clipped_window_signed returns the visible cells and the number of columns and rows skipped from the requested origin. Its budget counts only copied cells; use wrapped_window_signed when edges should wrap instead.
+
+Use `DenseGrid.fill_rectangle_clipped` for a solid brush with a signed origin. Only cells inside the map are written and charged to the budget; the requested off-map area is not allocated. An empty brush returns `Empty`, and an entirely off-map brush returns `Outside`. Use `fill_rectangle` if the whole rectangle must fit.
+
+`BitBoard.occupied_bounds` returns the smallest *inclusive* rectangle
+around a nonempty 8×8 occupancy mask. Empty masks return `Err(Empty)`.
+A single occupied cell has equal left/right and top/bottom edges. The
+scan checks just eight row/column mask pairs and never allocates a grid.

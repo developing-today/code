@@ -33,7 +33,9 @@ class EventIdentityTests(unittest.TestCase):
             {"id": 7, "created_at": "2026-11-26T13:25:00Z"},
         ]
 
-        report = identity.summarize_event_rows(d1_rows, turso_rows)
+        report = identity.summarize_event_rows(
+            d1_rows, turso_rows, retention_cutoff_at=identity.D1_ROUTE_STARTED_AT
+        )
 
         self.assertEqual(
             report,
@@ -55,6 +57,16 @@ class EventIdentityTests(unittest.TestCase):
                     "at_or_after_merge": 0,
                     "timezone_unknown": 0,
                 },
+                "d1_only_by_retention_age": {
+                    "older_than_nominal_retention": 1,
+                    "within_nominal_retention": 3,
+                    "timezone_unknown": 0,
+                },
+                "turso_only_by_retention_age": {
+                    "older_than_nominal_retention": 1,
+                    "within_nominal_retention": 1,
+                    "timezone_unknown": 0,
+                },
                 "common_created_at_comparable": 1,
                 "common_created_at_timezone_unknown": 0,
                 "common_created_at_mismatches": 0,
@@ -74,7 +86,11 @@ class EventIdentityTests(unittest.TestCase):
                 turso_rows = [
                     {"id": value, "created_at": timestamp} for value in turso_ids
                 ]
-                report = identity.summarize_event_rows(d1_rows, turso_rows)
+                report = identity.summarize_event_rows(
+                    d1_rows,
+                    turso_rows,
+                    retention_cutoff_at=identity.D1_ROUTE_STARTED_AT,
+                )
                 self.assertEqual(report["common_ids"], len(d1_ids & turso_ids))
                 self.assertEqual(report["d1_only_ids"], len(d1_ids - turso_ids))
                 self.assertEqual(report["turso_only_ids"], len(turso_ids - d1_ids))
@@ -89,20 +105,27 @@ class EventIdentityTests(unittest.TestCase):
             {"id": 1, "created_at": "2026-11-27T00:01:00Z"},
         ]
         with self.assertRaises(identity.EventIdentityError):
-            identity.summarize_event_rows(duplicate_rows, [])
+            identity.summarize_event_rows(
+                duplicate_rows, [], retention_cutoff_at=identity.D1_ROUTE_STARTED_AT
+            )
         report = identity.summarize_event_rows(
-            [{"id": 1, "created_at": "2026-11-27 00:00:00"}], []
+            [{"id": 1, "created_at": "2026-11-27 00:00:00"}],
+            [],
+            retention_cutoff_at=identity.D1_ROUTE_STARTED_AT,
         )
         self.assertEqual(report["d1_only_by_created_at"]["timezone_unknown"], 1)
         with self.assertRaises(identity.EventIdentityError):
             identity.summarize_event_rows(
-                [{"id": 1, "created_at": "not-a-timestamp"}], []
+                [{"id": 1, "created_at": "not-a-timestamp"}],
+                [],
+                retention_cutoff_at=identity.D1_ROUTE_STARTED_AT,
             )
 
     def test_common_identity_timestamp_mismatch_is_visible(self):
         report = identity.summarize_event_rows(
             [{"id": 1, "created_at": "2026-11-27T00:00:00Z"}],
             [{"id": 1, "created_at": "2026-11-27T00:01:00Z"}],
+            retention_cutoff_at=identity.D1_ROUTE_STARTED_AT,
         )
         self.assertEqual(report["common_ids"], 1)
         self.assertEqual(report["common_created_at_mismatches"], 1)
@@ -144,6 +167,38 @@ class ReportTests(unittest.TestCase):
         self.assertIn("not row-content parity", receipt)
         self.assertNotIn("worker_id", snapshot)
         self.assertNotIn("task_id", snapshot)
+        self.assertNotIn("detail", snapshot)
+
+    def test_retention_snapshot_and_receipt_keep_eligibility_separate_from_execution(
+        self,
+    ):
+        root = SCRIPT.parents[2]
+        snapshot = json.loads(
+            (
+                root
+                / "doc/evidence/2026-12-13_fleet-queue-events-retention-snapshot.json"
+            ).read_text()
+        )
+        receipt = (
+            root / "doc/evidence/2026-12-13_fleet-queue-events-retention.md"
+        ).read_text()
+        self.assertEqual(snapshot["event_retention_default_days"], 30)
+        self.assertTrue(snapshot["nominal_retention_cutoff_at"].endswith("Z"))
+        self.assertEqual(
+            sum(snapshot["turso_only_by_retention_age"].values()),
+            snapshot["turso_only_ids"],
+        )
+        self.assertEqual(
+            sum(snapshot["d1_only_by_retention_age"].values()),
+            snapshot["d1_only_ids"],
+        )
+        self.assertEqual(
+            snapshot["d1_rows"] - snapshot["turso_rows"],
+            snapshot["d1_only_ids"] - snapshot["turso_only_ids"],
+        )
+        self.assertIn(snapshot["checked_at"], receipt)
+        self.assertIn("eligible by timestamp", receipt)
+        self.assertIn("do not prove", receipt)
         self.assertNotIn("detail", snapshot)
 
     def test_report_pages_bounded_selects_and_emits_aggregates_only(self):
@@ -217,6 +272,7 @@ class ReportTests(unittest.TestCase):
             secret_get=secret_get,
             post=post,
             checked_at="2026-12-13T00:00:00Z",
+            snapshot_started_at="2026-12-13T00:00:00Z",
             page_size=2,
         )
         text = json.dumps(report)
@@ -226,6 +282,24 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(report["turso_rows"], 2)
         self.assertEqual(report["d1_watermark_rows"], report["d1_rows"])
         self.assertEqual(report["turso_watermark_rows"], report["turso_rows"])
+        self.assertEqual(report["event_retention_default_days"], 30)
+        self.assertEqual(report["nominal_retention_cutoff_at"], "2026-11-13T00:00:00Z")
+        self.assertEqual(
+            report["d1_only_by_retention_age"],
+            {
+                "older_than_nominal_retention": 0,
+                "within_nominal_retention": 3,
+                "timezone_unknown": 0,
+            },
+        )
+        self.assertEqual(
+            report["turso_only_by_retention_age"],
+            {
+                "older_than_nominal_retention": 0,
+                "within_nominal_retention": 1,
+                "timezone_unknown": 0,
+            },
+        )
         self.assertEqual(report["common_ids"], 1)
         self.assertEqual(report["d1_only_ids"], 3)
         self.assertEqual(report["turso_only_ids"], 1)

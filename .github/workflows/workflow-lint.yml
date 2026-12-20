@@ -71,6 +71,8 @@ jobs:
         run: bash .github/scripts/auto-release-secrets.test.sh
       - name: Contract tests for pm-dispatch retry safety (#8950)
         run: bash .github/scripts/pm-dispatch-queue-post.test.sh
+      - name: Contract test for pm-dispatch session retry idempotency (#21835)
+        run: bash .github/scripts/pm-dispatch-start-idempotency.test.sh
       - name: Validate workflows and composite actions
         run: bash .github/scripts/check-workflows.sh
       - name: Contract tests for the ci-policy agreement checker (#7089)
@@ -120,6 +122,8 @@ jobs:
         run: bash .github/scripts/release-gate.sh --self-test
       - name: Contract tests for the remediation budget (#1782)
         run: bash .github/scripts/main-broken-budget.test.sh
+      - name: Contract tests for retrying read-only GitHub calls in main-broken (#25553)
+        run: bash .github/scripts/main-broken-gh-read.test.sh
       - name: Contract tests for the find-existing helper (#9546)
         run: bash .github/scripts/main-broken-find-existing.test.sh
       - name: Contract tests for the fork schedule-stall classifier (#14444)

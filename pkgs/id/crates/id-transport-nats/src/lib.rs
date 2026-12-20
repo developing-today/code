@@ -428,7 +428,11 @@ mod tests {
             required_capabilities: vec![capability],
             protocol_version: PORT_CONTRACT_VERSION,
         };
-        assert!(stream.negotiate(&request(CapabilityId::ORDERED_STREAM)).is_ok());
+        assert!(
+            stream
+                .negotiate(&request(CapabilityId::ORDERED_STREAM))
+                .is_ok()
+        );
         for capability in [CapabilityId::RANGE_READ, CapabilityId::ATOMIC_OUTBOX] {
             assert_eq!(
                 stream.negotiate(&request(capability)),

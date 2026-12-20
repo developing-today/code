@@ -12,6 +12,18 @@ LogicalClock := {}.{
         }
     }
 
+    ## Return an inclusive stamp range without allocating one row per tick.
+    ## The caller owns this clock and commits the last stamp only after its
+    ## batch commits; this does not coordinate more than one writer.
+    reserve : Stamp, U64 -> Try({ first : Stamp, last : Stamp }, [EmptyBatch, Exhausted])
+    reserve = |local, count| {
+        if count == 0 { Err(EmptyBatch) }
+        else if count > 18446744073709551615 - local.tick { Err(Exhausted) }
+        else {
+            Ok({ first: { ..local, tick: local.tick + 1 }, last: { ..local, tick: local.tick + count } })
+        }
+    }
+
     ## Timestamp a receive event strictly after both input stamps.
     receive : Stamp, Stamp -> Try(Stamp, [Exhausted])
     receive = |local, remote| {

@@ -415,8 +415,9 @@ func (p *Pool) resumeInstance(a *Adopted) *Instance {
 	// fingerprint is over the effective config for the adopted scope;
 	// if it cannot be resolved, persistence is skipped, not fatal --
 	// the adoption itself is unaffected.
-	if eff, err := p.cfg.Effective(h.Root, h.Cwd); err == nil {
-		p.installSessionPersistence(eff, h.Key, h.LegacyLane, ref, cl, a.tr)
+	eff, err := p.cfg.Effective(h.Root, h.Cwd)
+	p.installSessionPersistence(eff, h.Key, h.LegacyLane, ref, in, cl, a.tr)
+	if err == nil {
 		p.saveUpstreamSession(eff, h.Key, h.LegacyLane, ref)
 	}
 	return in

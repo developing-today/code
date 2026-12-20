@@ -352,7 +352,12 @@ pub struct WorldJoinArgs {
     pub invitation: Option<String>,
     /// Write a private, create-only JSON receipt after the invitation joins
     /// and receives the world's first snapshot.
-    #[arg(long, requires = "invitation", value_name = "PATH")]
+    #[arg(
+        long,
+        requires = "invitation",
+        conflicts_with = "after",
+        value_name = "PATH"
+    )]
     pub receipt: Option<PathBuf>,
     /// Replay events after this sequence instead of a full snapshot.
     #[arg(long)]
@@ -1332,6 +1337,18 @@ pub enum WorldCommand {
         check_suite: Option<PathBuf>,
         /// Emit a machine-readable, evidence-bound suite report.
         #[arg(long, requires = "check_suite")]
+        json: bool,
+    },
+    /// Preview a saved preflight manifest for the CLI terminal, without joining.
+    Preflight {
+        /// Local JSON manifest to validate and display. No host is contacted.
+        #[arg(long, value_name = "FILE")]
+        manifest: PathBuf,
+        /// Expected lowercase BLAKE3 digest of the saved manifest.
+        #[arg(long, value_name = "HEX")]
+        expect_manifest_digest: Option<String>,
+        /// Emit one JSON report; no live checks are performed.
+        #[arg(long)]
         json: bool,
     },
     /// Measure a compiled `.wasm` world program's fuel use, offline.
