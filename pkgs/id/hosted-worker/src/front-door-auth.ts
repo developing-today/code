@@ -60,29 +60,39 @@ export interface FrontDoorCallerDirectory {
   resolve(token: string): FrontDoorCaller | undefined;
 }
 
+const UTF8 = new TextEncoder();
+
 /** Byte-wise comparison that does not short-circuit on a mismatch. */
-function tokenEquals(a: string, b: string): boolean {
-  const ab = new TextEncoder().encode(a);
-  const bb = new TextEncoder().encode(b);
+function bytesEqual(ab: Uint8Array, bb: Uint8Array): boolean {
+  const len = Math.max(ab.length, bb.length);
   let diff = ab.length ^ bb.length;
-  for (let i = 0; i < Math.max(ab.length, bb.length); i++) {
+  for (let i = 0; i < len; i++) {
     diff |= (ab[i] ?? 0) ^ (bb[i] ?? 0);
   }
   return diff === 0;
 }
 
-/** A caller directory over a fixed record set. */
+/** A caller directory over a fixed record set with pre-encoded token bytes. */
 export class StaticFrontDoorCallerDirectory implements FrontDoorCallerDirectory {
-  readonly #callers: ReadonlyArray<{ token: string; caller: FrontDoorCaller }>;
+  readonly #callers: ReadonlyArray<{ tokenBytes: Uint8Array; caller: FrontDoorCaller }>;
 
   constructor(callers: ReadonlyArray<{ token: string; caller: FrontDoorCaller }>) {
-    this.#callers = callers;
+    this.#callers = callers.map(({ token, caller }) => ({
+      tokenBytes: UTF8.encode(token),
+      caller,
+    }));
+  }
+
+  /** Number of configured caller entries in this directory. */
+  get size(): number {
+    return this.#callers.length;
   }
 
   resolve(token: string): FrontDoorCaller | undefined {
+    const presented = UTF8.encode(token);
     let found: FrontDoorCaller | undefined;
     for (const entry of this.#callers) {
-      if (tokenEquals(entry.token, token)) found = entry.caller;
+      if (bytesEqual(entry.tokenBytes, presented)) found = entry.caller;
     }
     return found;
   }

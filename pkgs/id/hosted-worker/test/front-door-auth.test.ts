@@ -6,6 +6,7 @@
 // and mis-bound requests are refused with an explicit error before
 // any namespace access.
 import { mintWorldCallerContext } from "../src/world-caller-context.ts";
+import { StaticFrontDoorCallerDirectory } from "../src/front-door-auth.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
@@ -301,4 +302,17 @@ test("world caller context refuses invalid key, identity, audience or clock", as
   }
   await assert.rejects(mintWorldCallerContext({ ...caller, bindingId: "" }, config, 100));
   await assert.rejects(mintWorldCallerContext({ ...caller, jurisdiction: "foreign" as never }, config, 100));
+});
+
+test("StaticFrontDoorCallerDirectory pre-encodes tokens, exposes size, and compares UTF-8 bytes exactly", () => {
+  const dir = new StaticFrontDoorCallerDirectory([
+    { token: TOKEN_A, caller: { bindingId: A, jurisdiction: "us" } },
+    { token: TOKEN_B, caller: { bindingId: B, jurisdiction: "eu" } },
+  ]);
+  assert.equal(dir.size, 2);
+  assert.equal(dir.resolve(TOKEN_A)?.bindingId, A);
+  assert.equal(dir.resolve(TOKEN_B)?.jurisdiction, "eu");
+  assert.equal(dir.resolve(`${TOKEN_A}x`), undefined);
+  assert.equal(dir.resolve(TOKEN_A.slice(0, -1)), undefined);
+  assert.equal(dir.resolve(""), undefined);
 });
