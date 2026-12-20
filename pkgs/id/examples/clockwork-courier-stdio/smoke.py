@@ -37,3 +37,27 @@ assert undo_frames[14][:-1] == undo_frames[12][:-1] and undo_frames[14][-1] == "
 assert undo_frames[16][0] == "COURIER viaduct turns=0" and undo_frames[16][-1] == "Nothing to undo.", undo_frames
 print("ID_CLOCKWORK_COURIER_UNDO_OK")
 print("ID_CLOCKWORK_COURIER_NATIVE_OK")
+
+def transcript(values):
+    output = subprocess.run([str(exe)], input="\n".join(values) + "\n",
+                            text=True, capture_output=True, check=True, timeout=20)
+    return [frame.splitlines() for frame in re.split(r"(?m)(?=^COURIER )", output.stdout)
+            if frame.startswith("COURIER ")]
+
+source = transcript(("sluice", "e", "pulse", "e", "checkpoint", "quit"))
+token = source[5][-1]
+assert token == "CC1|sluice|e,pulse,e", source
+restored = transcript(("load|" + token, "dash e", "e", "e", "checkpoint",
+                       "load|CC2|sluice|e", "load|CC1|causeway|dash w",
+                       "load|CC1|causeway|" + ",".join(["wait"] * 201),
+                       "load|CC1|causeway|" + "x" * 1500, "load|CC1|viaduct|-",
+                       "checkpoint", "quit"))
+assert restored[1][:-1] == source[5][:-1] and restored[1][-1] == "CHECKPOINT restored", restored
+assert restored[4][-1] == "DELIVERED", restored
+victory = restored[5][-1]
+for candidate in restored[6:10]:
+    assert candidate[:-1] == restored[5][:-1] and candidate[-1].startswith("Invalid checkpoint"), candidate
+assert restored[11][-1] == "CC1|viaduct|-", restored
+victory_restore = transcript(("load|" + victory, "undo", "e", "quit"))
+assert victory_restore[1][:-1] == restored[5][:-1] and victory_restore[3][-1] == "DELIVERED", victory_restore
+print("ID_CLOCKWORK_COURIER_CHECKPOINT_OK")

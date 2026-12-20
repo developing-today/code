@@ -50,12 +50,58 @@ update = |model, raw| match Str.trim(raw) {
     "sluice" => start(Sluice)
     "viaduct" => start(Viaduct)
     "restart" => start(model.board)
-    "help" => { ..model, reply: "e/w; dash e/w leaps one gap; pulse opens = briefly; wait restores charges; undo; restart; causeway/sluice/viaduct; quit." }
+    "help" => { ..model, reply: "e/w; dash e/w leaps one gap; pulse opens = briefly; wait restores charges; undo; checkpoint; load|CC1|route|moves; restart; causeway/sluice/viaduct; quit." }
     "quit" => { ..model, reply: "BYE clockwork-courier" }
     "" | "look" => model
     "undo" => undo(model)
-    command => record(model, command)
+    "checkpoint" => { ..model, reply: checkpoint(model) }
+    command => if command == "load" or Str.starts_with(command, "load|") {
+        restore(model, command)
+    } else { record(model, command) }
 }
+
+checkpoint : Model -> Str
+checkpoint = |model| {
+    moves = if List.len(model.history) == 0 { "-" } else { Str.join_with(model.history, ",") }
+    Str.join_with(["CC1", label(model.board), moves], "|")
+}
+
+restore : Model, Str -> Model
+restore = |model, command| {
+    rejected = { ..model, reply: "Invalid checkpoint. Current run unchanged." }
+    if List.len(Str.to_utf8(command)) > 1500 { rejected }
+    else { match Str.split_on(command, "|") {
+        ["load", "CC1", name, moves] => {
+            board = match name {
+                "causeway" => Ok(Causeway)
+                "sluice" => Ok(Sluice)
+                "viaduct" => Ok(Viaduct)
+                _ => Err("unknown route")
+            }
+            match board {
+                Err(_) => rejected
+                Ok(route_id) => {
+                    commands = if moves == "-" { [] } else { Str.split_on(moves, ",") }
+                    if List.len(commands) > 200 { rejected }
+                    else { match replay(route_id, commands) {
+                        Ok(restored) => { ..restored, reply: "CHECKPOINT restored" }
+                        Err(_) => rejected
+                    } }
+                }
+            }
+        }
+        _ => rejected
+    } }
+}
+
+replay : Board, List(Str) -> Try(Model, Str)
+replay = |board, commands| List.fold(commands, Ok(start(board)), |prior, command| match prior {
+    Err(reason) => Err(reason)
+    Ok(model) => {
+        next = record(model, command)
+        if next.ticks == model.ticks + 1 { Ok(next) } else { Err("rejected turn") }
+    }
+})
 
 record : Model, Str -> Model
 record = |model, command| {

@@ -15,3 +15,7 @@ Use `undo` to reverse the last successful turn, even after delivery.
 Rejected commands do not enter history. Restarting or switching routes
 clears history. Undo reconstructs cooldowns and gates from at most 200
 accepted turns, so no external clock or files are needed.
+
+Type `checkpoint` to print a portable CC1 token. Paste it in a new run\nas `load|CC1|route|moves`. Loading replays at most 200 accepted turns,
+rejects malformed or impossible commands, and leaves the existing run
+unchanged on error. It is a local save format, not a score attestation.
