@@ -1195,6 +1195,12 @@ mod tests {
         for size in [20, 22, 178, 181] {
             assert!(qr_version_for_dimension(size).is_err());
         }
+        // The inner dimension derived from the issue's extreme SVG viewBox
+        // is rejected by the pure guard, without allocating a module grid or
+        // sending a crash-sized SVG through the decoder.
+        if let Ok(size) = usize::try_from(4_294_967_287_u64) {
+            assert!(qr_version_for_dimension(size).is_err());
+        }
 
         let samples = [(Version::Normal(1), 21), (Version::Normal(40), 177)];
         for (version, size) in samples {

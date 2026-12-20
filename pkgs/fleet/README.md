@@ -132,6 +132,10 @@ crates/fleet-dispatch/      the dispatch domain (step 4): a THIN
                             the service directly (laptop seat) or
                             through its own CONNECT on the proxy
                             egress (sandbox seat).
+crates/fleet-release/       pure version algebra, tag grammar (§4),
+                            release-attestation:v1, orphan-ref ledger
+                            (refs/fleet/ledger), MBT concurrency model,
+                            and atomic git/gh release engine.
 crates/fleet/               the binary: multicall dispatch, capability
                             stubs, `version`, `capabilities`, help.
 default.nix                 the six variant packages (see below)
@@ -314,13 +318,14 @@ build forgot. The registered domains are `fleet queue`, `fleet serve`,
 `fleet proxy`, `fleet dispatch`, `fleet dispatch-test`,
 `fleet secrets`, `fleet gh`, `fleet bridge`, `fleet agent`,
 `fleet shell`, `fleet search`, `fleet laptop-agent`, `fleet cert`,
-`fleet actions`, `fleet host`, `fleet orgs`, `fleet kv`, `fleet id`,
+`fleet actions`, `fleet host`, `fleet orgs`, `fleet kv`, `fleet deploy`, `fleet id`,
 the pass-1 tool adapters `fleet opencode`, `fleet openchamber` and
 `fleet mcpx` (#10390), `fleet mcp` (#10405), `fleet remote` (#10393), and the
 laptop route forms (#13717): `fleet laptop` (tier T0, the generic
 tiered command), `fleet commander` (T1), `fleet http` (T2) and
 `fleet ssh` (T3), plus the
 built-ins `fleet init`, `fleet session`, `fleet version`,
+`fleet pre-release`, `fleet release`, `fleet build`,
 `fleet capabilities` and `fleet help`.
 
 The per-domain `subcommands` arrays are the top-level command inventory rendered by `fleet <domain> --help`. The argument grammar and nested leaves live in the domain handlers and are documented in [`docs/verbs.md`](docs/verbs.md). That reference covers all shipped Fleet domains, top-level verbs, nested queue and agent commands, and where to ask a leaf for exact usage.

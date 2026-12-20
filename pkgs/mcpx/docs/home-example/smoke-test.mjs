@@ -47,6 +47,30 @@ const check = (name, ok, detail = "") => {
   if (!ok) failures++;
 };
 
+// --- 0. the component's inline module must load in a stock browser ------
+// #25772: component.html is included into the book's root index page, so
+// its imports resolve relative to that page — they must be relative
+// specifiers ("./home-example/..."). A bare specifier ("home-example/...")
+// is rejected by browsers without an import map, and no import map exists
+// in the docs build; the static fallback then masks a dead example.
+{
+  const component = readFileSync(join(here, "component.html"), "utf8");
+  const specifiers = [...component.matchAll(/from\s+"([^"]+)"/g)].map((m) => m[1]);
+  check(
+    "component: inline module has imports to resolve",
+    specifiers.length >= 3,
+    specifiers.join(", "),
+  );
+  for (const spec of specifiers) {
+    check(
+      `component: "${spec}" is a relative specifier naming an existing file`,
+      (spec.startsWith("./") || spec.startsWith("../")) &&
+        existsSync(join(here, "..", spec)),
+      spec,
+    );
+  }
+}
+
 // --- 1. copy-as-command round-trips through a shell -----------------------
 {
   const dir = mkdtempSync(join(tmpdir(), "mcpx-home-example-"));

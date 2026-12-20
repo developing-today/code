@@ -1424,9 +1424,7 @@ pub(crate) fn protect_newline_destinations(markdown: &str) -> (String, Option<St
             // marker-shaped line that is itself indented code
             // relative to the enclosing item does not open one
             // either.
-            let line_end = markdown[i..]
-                .find('\n')
-                .map_or(bytes.len(), |pos| i + pos);
+            let line_end = markdown[i..].find('\n').map_or(bytes.len(), |pos| i + pos);
             let line = &markdown[i..line_end];
             let rel_before = match list_stack.last() {
                 Some(&top) if indent >= top => indent - top,
@@ -1442,7 +1440,9 @@ pub(crate) fn protect_newline_destinations(markdown: &str) -> (String, Option<St
                         list_stack.push(content_col);
                         opened_item = true;
                     }
-                } else if strip_container_prefixes(line.trim_start_matches(' ')) == line.trim_start_matches(' ') {
+                } else if strip_container_prefixes(line.trim_start_matches(' '))
+                    == line.trim_start_matches(' ')
+                {
                     while list_stack.last().is_some_and(|&top| top > indent) {
                         list_stack.pop();
                     }

@@ -3,7 +3,7 @@
 Fleet is a self-contained Cargo workspace at `pkgs/fleet/` in
 developing-today/code: its own `Cargo.toml`, `Cargo.lock`, and
 `rust-toolchain.toml` (channel 1.99.1), with no workspace relationship to the
-repo root. The workspace package is version 0.1.0, edition 2024, Rust 1.85
+repo root. The workspace package is version 0.1.0, edition 2024, Rust 1.88
 minimum, licensed MIT OR Apache-2.0. The release profile is a size contract,
 not a speed profile (`opt-level = "z"`, LTO on, one codegen unit, stripped):
 the connect variant's budget is a target of at most 1.5 MiB and a hard limit

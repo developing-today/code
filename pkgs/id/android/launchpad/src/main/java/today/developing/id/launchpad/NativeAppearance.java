@@ -31,6 +31,8 @@ import today.developing.id.launchpad.AppearanceChoice.Role;
 
 /** UI-thread mirror of the hosted appearance editor. No JS interface or shared account data. */
 final class NativeAppearance {
+    private static final int SYSTEM_BAR_MASK = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+            | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
     private static AppearanceChoice choice;
     private static long request, appliedRequest;
     private static WeakReference<Activity> visible = new WeakReference<>(null);
@@ -89,9 +91,17 @@ final class NativeAppearance {
                 + settings + ")).catch(() => {});}", null);
     }
 
+    static Palette resolvePalette(AppearanceChoice value, int uiMode) {
+        int night = uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        return value.palette(night == Configuration.UI_MODE_NIGHT_YES);
+    }
+
+    static int systemBarAppearance(Palette colors) {
+        return colors.light ? SYSTEM_BAR_MASK : 0;
+    }
+
     private static Palette palette(Activity host) {
-        int mode = host.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
-        return current(host).palette(mode == Configuration.UI_MODE_NIGHT_YES);
+        return resolvePalette(current(host), host.getResources().getConfiguration().uiMode);
     }
 
     static int link(Activity host) {
@@ -107,9 +117,7 @@ final class NativeAppearance {
         if (content != null) content.post(() -> {
             if (Build.VERSION.SDK_INT < 35) return;
             WindowInsetsController bars = content.getWindowInsetsController();
-            int flags = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-            if (bars != null) bars.setSystemBarsAppearance(colors.light ? flags : 0, flags);
+            if (bars != null) bars.setSystemBarsAppearance(systemBarAppearance(colors), SYSTEM_BAR_MASK);
         });
     }
 

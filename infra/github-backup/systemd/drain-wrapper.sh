@@ -20,7 +20,14 @@ if ! bws secret list >/dev/null 2>&1; then
     exit 1
   fi
 fi
-exec python3 - "$(dirname "$0")/../bin/drain_queue.py" <<'PY'
+# Anchor on the resolved script path (#24250): invoking through a
+# symlink must run the real tree's drain_queue.py, never a decoy tree's.
+script_path="$(readlink -f -- "$0" 2>/dev/null)" || script_path=""
+if [[ -z $script_path ]]; then
+  echo "drain-wrapper.sh: cannot resolve script path" >&2
+  exit 1
+fi
+exec python3 - "$(dirname "$script_path")/../bin/drain_queue.py" <<'PY'
 import json, os, subprocess, sys
 lst = json.loads(subprocess.run(["bws", "secret", "list"],
                                 capture_output=True, text=True).stdout or "[]")

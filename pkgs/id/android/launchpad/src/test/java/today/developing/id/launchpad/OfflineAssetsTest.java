@@ -52,4 +52,15 @@ public class OfflineAssetsTest {
             assertNull(OfflineAssets.resolve(url, false, IDS));
         }
     }
+
+    @Test public void nullInputsFailClosedWithoutThrowing() {
+        assertNull(OfflineAssets.pageId(null, IDS));
+        assertNull(OfflineAssets.pageId(ROOT + "?app=chess", null));
+        assertNull(OfflineAssets.resolve(null, true, IDS));
+        assertNull(OfflineAssets.resolve(null, false, IDS));
+        assertNull(OfflineAssets.resolve(ROOT + "?app=chess", true, null));
+        assertNull(OfflineAssets.resolve(ROOT + "apps/chess-web.wasm", false, null));
+        assertEquals("try/player/player.css", OfflineAssets.resolve(ROOT + "player.css", false, null));
+        assertEquals("application/octet-stream", OfflineAssets.mime(null));
+    }
 }
