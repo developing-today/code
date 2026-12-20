@@ -42,16 +42,19 @@ export const DEFAULT_RANGE_PARAMS: RangeParams = {
 };
 
 export function checkParams(params: RangeParams): RangeParams {
-  if (params.k < 2) throw new Error(`K must be at least 2, or a split makes no progress (got ${params.k})`);
-  if (params.t < 1)
-    throw new Error(`T must be at least 1, or one mismatched key never ends the sync (got ${params.t})`);
-  if (params.frameBudget < MIN_FRAME_BUDGET || params.frameBudget > FRAME_CAP) {
+  if (!Number.isSafeInteger(params.k) || params.k < 2) {
+    throw new Error(`K must be an integer >= 2, or a split makes no progress (got ${params.k})`);
+  }
+  if (!Number.isSafeInteger(params.t) || params.t < 1) {
+    throw new Error(`T must be an integer >= 1, or one mismatched key never ends the sync (got ${params.t})`);
+  }
+  if (!Number.isSafeInteger(params.frameBudget) || params.frameBudget < MIN_FRAME_BUDGET || params.frameBudget > FRAME_CAP) {
     throw new Error(
-      `the frame budget must be from ${MIN_FRAME_BUDGET} bytes to the ${FRAME_CAP}-byte frame cap (got ${params.frameBudget})`,
+      `the frame budget must be an integer from ${MIN_FRAME_BUDGET} bytes to the ${FRAME_CAP}-byte frame cap (got ${params.frameBudget})`,
     );
   }
-  if (params.sessionBudget < MIN_FRAME_BUDGET) {
-    throw new Error(`the session budget must be at least ${MIN_FRAME_BUDGET} bytes (got ${params.sessionBudget})`);
+  if (!Number.isSafeInteger(params.sessionBudget) || params.sessionBudget < MIN_FRAME_BUDGET) {
+    throw new Error(`the session budget must be an integer >= ${MIN_FRAME_BUDGET} bytes (got ${params.sessionBudget})`);
   }
   return params;
 }
@@ -76,18 +79,32 @@ export function compareBytes(a: Uint8Array, b: Uint8Array): number {
 }
 
 export function keyBytes(key: SyncKey): Uint8Array {
+  if (!Number.isSafeInteger(key.seq) || key.seq < 0) {
+    throw new Error(`sync key seq must be a non-negative safe integer (got ${key.seq})`);
+  }
+  const authorBytes = hexToBytes(key.author);
+  if (authorBytes.length !== 32) {
+    throw new Error(`sync key author must be 32 bytes (got ${authorBytes.length})`);
+  }
+  const idBytes = hexToBytes(key.id);
+  if (idBytes.length !== 32) {
+    throw new Error(`sync key id must be 32 bytes (got ${idBytes.length})`);
+  }
   const out = new Uint8Array(KEY_LEN);
-  out.set(hexToBytes(key.author), 0);
+  out.set(authorBytes, 0);
   let seq = BigInt(key.seq);
   for (let i = 7; i >= 0; i--) {
     out[32 + i] = Number(seq & 0xffn);
     seq >>= 8n;
   }
-  out.set(hexToBytes(key.id), 40);
+  out.set(idBytes, 40);
   return out;
 }
 
 export function keyFromBytes(bytes: Uint8Array): SyncKey {
+  if (bytes.length !== KEY_LEN) {
+    throw new Error(`sync key must be ${KEY_LEN} bytes (got ${bytes.length})`);
+  }
   let seq = 0n;
   for (let i = 0; i < 8; i++) seq = (seq << 8n) | BigInt(bytes[32 + i]);
   return {
@@ -155,11 +172,12 @@ export class RangeParty {
     this.keys = sorted;
     this.keyRaw = encoded.map((e) => e.raw);
     this.ids = sorted.map((k) => k.id);
+    // Reuse the decoded id bytes already stored at offset 40..56 of keyRaw,
+    // avoiding O(n) redundant hex decodings and allocations.
     const acc = new Uint8Array(16);
     this.xor = [new Uint8Array(acc)];
-    for (const id of this.ids) {
-      const raw = hexToBytes(id);
-      for (let i = 0; i < 16; i++) acc[i] ^= raw[i];
+    for (const raw of this.keyRaw) {
+      for (let i = 0; i < 16; i++) acc[i] ^= raw[40 + i];
       this.xor.push(new Uint8Array(acc));
     }
   }
@@ -369,26 +387,38 @@ function encodeEntry(entry: RangeEntry): Uint8Array {
 /** Splits a flight into frames of at most `budget` bytes each.
  * Every frame but the last is marked `more`. */
 export function frameFlight(entries: RangeEntry[], budget: number): Uint8Array[] {
+  if (!Number.isSafeInteger(budget) || budget < MIN_FRAME_BUDGET || budget > FRAME_CAP) {
+    throw new Error(`frame budget must be an integer from ${MIN_FRAME_BUDGET} to ${FRAME_CAP} (got ${budget})`);
+  }
   const out: Uint8Array[] = [];
-  let body: number[] = [];
+  let chunks: Uint8Array[] = [];
+  let bodyLen = 0;
   let count = 0;
   const finish = (more: boolean) => {
-    const frame: number[] = [more ? 1 : 0];
-    putVarint(frame, count);
-    frame.push(...body);
-    out.push(new Uint8Array(frame));
+    const header: number[] = [more ? 1 : 0];
+    putVarint(header, count);
+    const frame = new Uint8Array(header.length + bodyLen);
+    frame.set(header, 0);
+    let offset = header.length;
+    for (const chunk of chunks) {
+      frame.set(chunk, offset);
+      offset += chunk.length;
+    }
+    out.push(frame);
   };
   for (const entry of entries) {
     const encoded = encodeEntry(entry);
     if (encoded.length + FRAME_HEADER_RESERVE > budget) {
       throw new Error(`an entry of ${encoded.length} bytes does not fit a ${budget}-byte frame`);
     }
-    if (count > 0 && body.length + encoded.length + FRAME_HEADER_RESERVE > budget) {
+    if (count > 0 && bodyLen + encoded.length + FRAME_HEADER_RESERVE > budget) {
       finish(true);
-      body = [];
+      chunks = [];
+      bodyLen = 0;
       count = 0;
     }
-    body.push(...encoded);
+    chunks.push(encoded);
+    bodyLen += encoded.length;
     count += 1;
   }
   finish(false);

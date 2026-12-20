@@ -12,6 +12,7 @@ import {
   DEFAULT_RANGE_PARAMS,
   frameFlight,
   keyBytes,
+  keyFromBytes,
   RangeParty,
   simulateExchange,
   type RangeParams,
@@ -148,4 +149,32 @@ test("key bytes are author || seq_be64 || id", () => {
   assert.equal(bytes[32 + 6], 0x01);
   assert.equal(bytes[32 + 7], 0x02);
   assert.equal(bytesToHex(bytes.subarray(40)), "bb".repeat(32));
+});
+
+test("checkParams, keyBytes, and keyFromBytes reject NaN, floats, negative seqs, and bad lengths", () => {
+  assert.throws(() => checkParams({ ...DEFAULT_RANGE_PARAMS, k: Number.NaN }));
+  assert.throws(() => checkParams({ ...DEFAULT_RANGE_PARAMS, t: 1.5 }));
+  assert.throws(() => checkParams({ ...DEFAULT_RANGE_PARAMS, frameBudget: Number.POSITIVE_INFINITY }));
+  assert.throws(() => checkParams({ ...DEFAULT_RANGE_PARAMS, sessionBudget: Number.NaN }));
+  assert.throws(() =>
+    keyBytes({ author: "aa".repeat(32), seq: -1, id: "bb".repeat(32) }),
+  );
+  assert.throws(() =>
+    keyBytes({ author: "aa".repeat(16), seq: 0, id: "bb".repeat(32) }),
+  );
+  assert.throws(() => keyFromBytes(new Uint8Array(71)));
+});
+
+test("frameFlight handles multi-hundred-kilobyte frames without argument-spread stack overflow", () => {
+  // 5,000 IDs * 32 bytes = 160 KB in a single frame, which would exceed V8's
+  // call-stack limit if assembled via Array.prototype.push(...body).
+  const ids = makeSet("large-frame", 5000).map((k) => k.id);
+  const frames = frameFlight([{ upper: null, mode: { t: "ids", ids, reply: false } }], DEFAULT_RANGE_PARAMS.frameBudget);
+  assert.equal(frames.length, 1);
+  const decoded = decodeFlight(frames);
+  assert.equal(decoded.length, 1);
+  assert.equal(decoded[0].mode.t, "ids");
+  if (decoded[0].mode.t === "ids") {
+    assert.equal(decoded[0].mode.ids.length, 5000);
+  }
 });
