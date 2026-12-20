@@ -82,3 +82,14 @@ assert preview[9][0] == "EMBER ENGINE milestone=in-progress ticks=8", preview
 assert preview[9][1] == "ore=2 wood=3 fuel=0 ingots=4 total=4", preview
 assert preview[10][-1] == "EE1:2:3:0:4:4:8:1", preview
 print("ID_EMBER_ENGINE_FORECAST_OK")
+
+undo = play(("undo", "gather 4", "kiln", "fuel", "save", "advance 4", "forecast 1",
+             "load invalid", "undo", "save", "undo", "gather", "load EE1:6:3:4:0:0:0:1",
+             "undo", "gather", "restart", "undo", "quit"))
+assert undo[1][:-1] == undo[0][:-1] and undo[1][-1] == "Nothing to undo.", undo
+assert undo[6][0].endswith("ticks=4"), undo
+assert undo[9][:-1] == undo[5][:-1] and undo[9][-1] == "UNDID last workshop action", undo
+assert undo[10] == undo[5] and undo[11][-1] == "Nothing to undo.", undo
+assert undo[14][:-1] == undo[13][:-1] and undo[14][-1] == "Nothing to undo.", undo
+assert undo[17][:-1] == undo[0][:-1] and undo[17][-1] == "Nothing to undo.", undo
+print("ID_EMBER_ENGINE_UNDO_OK")
