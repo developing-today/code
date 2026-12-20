@@ -15,7 +15,7 @@ cp "$scripts/roc-native-smoke.sh" "$runner"
 git add .
 git commit -qm baseline
 base="$(git rev-parse HEAD)"
-[[ $(bash "$runner" --list | wc -l) -eq 13 ]]
+[[ $(bash "$runner" --list | wc -l) -eq 14 ]]
 [[ -z "$(bash "$runner" --list-changed "$base" "$base")" ]]
 
 mkdir -p pkgs/id/examples/cage-sudoku-stdio
@@ -103,11 +103,21 @@ git add .; git commit -qm dragon_host
 dragon_host="$(git rev-parse HEAD)"
 [[ "$(bash "$runner" --list-changed "$dragon_core" "$dragon_host")" == dragon-inn-stdio ]]
 
+mkdir -p pkgs/id/packages/id-archivists-conspiracy pkgs/id/examples/archivists-conspiracy-stdio
+touch pkgs/id/packages/id-archivists-conspiracy/Case.roc
+git add .; git commit -qm archivist_core
+archivist_core="$(git rev-parse HEAD)"
+[[ "$(bash "$runner" --list-changed "$dragon_host" "$archivist_core")" == archivists-conspiracy-stdio ]]
+touch pkgs/id/examples/archivists-conspiracy-stdio/smoke.py
+git add .; git commit -qm archivist_host
+archivist_host="$(git rev-parse HEAD)"
+[[ "$(bash "$runner" --list-changed "$archivist_core" "$archivist_host")" == archivists-conspiracy-stdio ]]
+
 mkdir -p pkgs/id/examples/roc-stdio
 touch pkgs/id/examples/roc-stdio/platform.roc
 git add .; git commit -qm shared
 shared="$(git rev-parse HEAD)"
-[[ "$(bash "$runner" --list-changed "$dragon_host" "$shared")" == "$(bash "$runner" --list)" ]]
+[[ "$(bash "$runner" --list-changed "$archivist_host" "$shared")" == "$(bash "$runner" --list)" ]]
 if bash "$runner" --list-changed --help "$shared"; then exit 1; else [[ $? -eq 64 ]]; fi
 
 # A failed first fixture does not skip a second one. Validate aggregate status.
