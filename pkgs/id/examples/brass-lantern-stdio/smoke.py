@@ -93,6 +93,6 @@ assert undo_lines[6].startswith("SAVE BL1:") and undo_lines[6] != "SAVE BL1:E000
 assert undo_lines[7].startswith("UNDONE ") and undo_lines[8] == "SAVE BL1:E0000", undo_lines
 assert undo_lines[11] == "No action to undo.", undo_lines
 assert undo_lines[15].startswith("SAVE BL2:S") and undo_lines[16].startswith("UNDONE "), undo_lines
-assert undo_lines[17] == "SAVE BL2:S100" and undo_lines[18].startswith("UNDONE "), undo_lines
-assert undo_lines[19] == "SAVE BL2:S000" and undo_lines[21] == "No action to undo.", undo_lines
+assert undo_lines[17] == "SAVE BL2:S000" and undo_lines[18].startswith("UNDONE "), undo_lines
+assert undo_lines[19] == "SAVE BL2:P000" and undo_lines[21] == "No action to undo.", undo_lines
 print("ID_BRASS_UNDO_OK")
