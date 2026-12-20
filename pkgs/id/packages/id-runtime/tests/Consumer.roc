@@ -116,3 +116,17 @@ bounded = |state, depth| {
     }
 }
 expect List.all([0, 1, 2, 3], |capacity| bounded(History.start("", capacity), 4))
+
+# Oracle: remaining, exhausted, and O(log ceiling) saturating total_wait match Backoff.next.
+expect Backoff.remaining(policy, 0) == 4
+expect Backoff.remaining(policy, 3) == 1
+expect Backoff.remaining(policy, 4) == 0
+expect Backoff.remaining(policy, 99) == 0
+expect !Backoff.exhausted(policy, 3)
+expect Backoff.exhausted(policy, 4)
+expect Backoff.total_wait(policy) == 53
+expect Backoff.total_wait({ initial: 25, ceiling: 19, retries: 3 }) == 57
+expect Backoff.total_wait({ initial: 0, ceiling: 100, retries: 10 }) == 0
+expect Backoff.total_wait({ initial: 10, ceiling: 0, retries: 10 }) == 0
+expect Backoff.total_wait({ initial: 10, ceiling: 100, retries: 0 }) == 0
+expect Backoff.total_wait({ initial: 1, ceiling: 18446744073709551615, retries: 18446744073709551615 }) == 18446744073709551615
