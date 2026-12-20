@@ -19,8 +19,11 @@ label : U8 -> Str
 label = |index| List.get(marks, U8.to_u64(index)) ?? "?"
 
 word_id : Str -> Try(U8, [Unknown])
-word_id = |word| List.fold(List.map_with_index(Ledger.meanings, |name, i| { name, i }), Err(Unknown),
-    |found, entry| if entry.name == word { Ok(U64.to_u8(entry.i)) } else { found })
+word_id = |word| List.fold([0.U8, 1, 2, 3], Err(Unknown), |found, i|
+    match List.get(Ledger.meanings, U8.to_u64(i)) {
+        Ok(name) => if name == word { Ok(i) } else { found }
+        Err(_) => found
+    })
 
 mark_id : Str -> Try(U64, [Unknown])
 mark_id = |mark| match mark {
