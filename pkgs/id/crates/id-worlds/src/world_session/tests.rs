@@ -16,6 +16,7 @@ mod tests {
     use crate::world_compile::Compiler;
     use crate::world_hub::WorldHub;
     use crate::world_session::*;
+    use crate::world_store::FileJournal;
     use std::collections::BTreeSet;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -581,6 +582,177 @@ mod tests {
         let refused = next_reply(&mut peer).await;
         assert_eq!(refused["type"], "error");
         peer.close().await;
+    }
+
+    #[tokio::test]
+    async fn form_retry_after_host_process_restart_returns_one_durable_response() {
+        // Oracle: a synced journal receipt survives a real actor shutdown and
+        // restore; the same capability/attempt returns the original response,
+        // while changed values are refused without adding another receipt.
+        async fn form_receipts(world: &WorldHandle) -> Vec<serde_json::Value> {
+            let (events, _) = admin_history(WorldService::new(
+                world.clone(),
+                Some("admin".to_owned()),
+            ))
+            .await;
+            events
+                .iter()
+                .filter_map(|frame| frame["event"]["kind"]["data"]["event"].as_str())
+                .filter_map(|event| serde_json::from_str::<serde_json::Value>(event).ok())
+                .filter(|event| event["cap"] == "form.result")
+                .collect()
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let journal_path = dir.path().join("journal.jsonl");
+        let limits = WorldLimits::default();
+        let (journal, _) = FileJournal::open(&journal_path, "lobby").unwrap();
+        let mut core = WorldCore::new("lobby", limits.clone()).unwrap();
+        let form_caps = BTreeSet::from(["form.present".to_owned(), "form.result".to_owned()]);
+        core.ledger.set_granted(form_caps.clone());
+
+        let form_token = Arc::new(std::sync::Mutex::new(None));
+        let results = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let world = WorldHandle::spawn_durable_with_device_manifest(
+            core,
+            Box::new(FormSessionProgram {
+                token: Arc::clone(&form_token),
+                results: Arc::clone(&results),
+            }),
+            Some(Box::new(journal)),
+            Some(WorldHandle::host_device_manifest()),
+        );
+        let (_, capability) = world.issue("Ada", WorldScopes::GUEST).await.unwrap();
+        let mut first = Peer::connect(
+            WorldService::new(world.clone(), Some("admin".to_owned())),
+            SessionConfig::default(),
+        );
+        first
+            .say(serde_json::json!({
+                "type": "join",
+                "capability": capability.expose(),
+            }))
+            .await;
+        assert_eq!(first.next().await.unwrap()["type"], "snapshot");
+        let view = first.next().await.unwrap();
+        assert_eq!(view["surface"]["kind"], "form");
+        let presentation_token = view["surface"]["presentation_token"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        first
+            .say(serde_json::json!({
+                "type": "form_result",
+                "form_id": "session-form",
+                "presentation_token": presentation_token,
+                "attempt_id": "host-restart-attempt-0001",
+                "revision": 4,
+                "action": "submit",
+                "values": {"name": "Ada"},
+            }))
+            .await;
+        let lost_ack = next_reply(&mut first).await;
+        assert_eq!(lost_ack["type"], "form_result_status");
+        assert_eq!(lost_ack["ok"], true);
+        assert_eq!(results.lock().unwrap().len(), 1);
+        assert_eq!(
+            results.lock().unwrap()[0]["attempt_id"],
+            "host-restart-attempt-0001"
+        );
+        eprintln!("FORM_RECEIPT_PHASE before_shutdown={}", form_receipts(&world).await.len());
+        first.close().await;
+        world.shutdown().await.unwrap();
+        drop(world);
+
+        // Reopen the same on-disk journal as a new host process. The browser's
+        // capability and attempt identity survive; actor-local pending forms do not.
+        let (journal, entries) = FileJournal::open(&journal_path, "lobby").unwrap();
+        fn is_form_receipt(event: &WorldEvent) -> bool {
+            matches!(&event.kind, crate::world::WorldEventKind::System { event } if
+                serde_json::from_str::<serde_json::Value>(event)
+                    .is_ok_and(|event| event["cap"] == "form.result"))
+        }
+        let journal_count = entries.iter().filter(|entry| {
+            matches!(entry, crate::world::JournalEntry::System { event } if is_form_receipt(event))
+        }).count();
+        eprintln!("FORM_RECEIPT_PHASE journal_system_entries={journal_count}");
+        let mut restored = WorldCore::restore("lobby", limits, entries).unwrap().core;
+        let core_count = restored.admin_history.iter().filter(|event| is_form_receipt(event)).count();
+        eprintln!("FORM_RECEIPT_PHASE restored_core={core_count}");
+        restored.ledger.set_granted(form_caps);
+        let restarted = WorldHandle::spawn_restored(
+            restored,
+            Box::new(NoProgram),
+            Some(Box::new(journal)),
+            Some(WorldHandle::host_device_manifest()),
+        );
+        eprintln!("FORM_RECEIPT_PHASE after_restore={}", form_receipts(&restarted).await.len());
+        let actor_receipt_count = restarted.admin_event_history().await.unwrap().events
+            .iter().filter(|event| is_form_receipt(event)).count();
+        eprintln!("FORM_RECEIPT_PHASE restored_actor={actor_receipt_count}");
+        let mut retry_peer = Peer::connect(
+            WorldService::new(restarted.clone(), Some("admin".to_owned())),
+            SessionConfig::default(),
+        );
+        retry_peer
+            .say(serde_json::json!({
+                "type": "join",
+                "capability": capability.expose(),
+            }))
+            .await;
+        assert_eq!(retry_peer.next().await.unwrap()["type"], "snapshot");
+
+        retry_peer
+            .say(serde_json::json!({
+                "type": "form_result",
+                "form_id": "session-form",
+                "presentation_token": "00000000000000000000000000000000",
+                "attempt_id": "host-restart-attempt-0001",
+                "revision": 4,
+                "action": "submit",
+                "values": {"name": "Ada"},
+            }))
+            .await;
+        let retry = next_reply(&mut retry_peer).await;
+        assert_eq!(retry["type"], "form_result_status");
+        assert_eq!(retry["ok"], true);
+        assert_eq!(retry["attempt_id"], "host-restart-attempt-0001");
+        assert_eq!(retry["revision"], 4);
+        eprintln!("FORM_RECEIPT_PHASE after_matching_retry={}", form_receipts(&restarted).await.len());
+
+        retry_peer
+            .say(serde_json::json!({
+                "type": "form_result",
+                "form_id": "session-form",
+                "presentation_token": "00000000000000000000000000000000",
+                "attempt_id": "host-restart-attempt-0001",
+                "revision": 4,
+                "action": "submit",
+                "values": {"name": "Grace"},
+            }))
+            .await;
+        let conflict = next_reply(&mut retry_peer).await;
+        assert_eq!(conflict["type"], "form_result_status");
+        assert_eq!(conflict["ok"], false);
+        assert_eq!(conflict["reason"], "attempt_id_conflict");
+        retry_peer.close().await;
+
+        let (events, _) = admin_history(WorldService::new(
+            restarted.clone(),
+            Some("admin".to_owned()),
+        ))
+        .await;
+        let receipts = events
+            .iter()
+            .filter_map(|frame| frame["event"]["kind"]["data"]["event"].as_str())
+            .filter_map(|event| serde_json::from_str::<serde_json::Value>(event).ok())
+            .filter(|event| event["cap"] == "form.result")
+            .collect::<Vec<_>>();
+        assert_eq!(receipts.len(), 1);
+        assert_eq!(receipts[0]["attempt_id"], "host-restart-attempt-0001");
+        assert_eq!(receipts[0]["values"]["name"], "Ada");
+        restarted.shutdown().await.unwrap();
     }
 
     #[cfg(feature = "sandbox-exec")]
