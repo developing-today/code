@@ -32,3 +32,9 @@ frames. FrameDelta.apply requires strictly increasing in-range offsets
 and refuses no-op replacements. Both enforce the caller's byte budget
 with an absolute 4,096-byte limit. This is a bounded in-memory structure,
 not a wire format or a substitute for authenticating the base frame.
+
+Varint.encode_signed and Varint.decode_signed_prefix use standard ZigZag
+over the canonical unsigned format. Small magnitudes stay short, both
+I64 endpoints round trip, and the decoder reports the same prefix length
+and malformed-input errors as unsigned decoding. Existing formats do not
+change unless a caller explicitly adopts the signed methods.
