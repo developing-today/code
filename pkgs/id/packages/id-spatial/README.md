@@ -45,3 +45,9 @@ same-size maps. The renderer can redraw just those cells. There is no
 terrain data in the result. If more cells changed than the supplied
 budget allows, it reports `ChangeLimit` without returning a partial
 update. The caller must still use the correct prior map.
+
+`Fog.apply_changes` rebuilds a map from a canonical redraw list and its
+known prior state. It refuses outside, repeated, out-of-order, or unchanged
+entries and returns no partially replaced state. Match the correct base
+before calling it: a redraw list does not prove its identity or grant
+access to any tile.
