@@ -51,3 +51,8 @@ variable-tempo MIDI export are added by this arithmetic helper.
 the same format-0 file. Changes inside a held note or rest retain their tick;
 at a shared tick, note-off comes first, then tempo, then note-on. Changes
 beyond the track are rejected as `BadTempo`. `Midi.encode` stays compatible.
+
+`Source.parse_with_tempos(text, initial_bpm)` also accepts `t20` through `t400`
+(case insensitive). A directive applies at the current tick, after preceding notes
+and rests; the last directive at a tick wins. It returns both timeline and tempo
+map for `Midi.encode_with_tempos`; `Source.parse` keeps the older grammar.

@@ -1,16 +1,41 @@
 import Track
+import TempoMap
 
-## A bounded subset of MML: notes, rests, and octave changes.
+## A bounded subset of MML: notes, rests, octave, length and optional tempo changes.
 Source := {}.{
     Failure := [TooManyBytes, TooManyTokens, UnexpectedByte(U64), BadLength(U64), BadOctave(U64), BadAccidental(U64), TrackError(Track.Failure)].{}
+    TempoFailure := [SourceError(Failure), InvalidInitialTempo, BadTempo(U64), TooManyTempos(U64)].{}
+    Score := { timeline : Track.Timeline, tempos : List(TempoMap.Change) }.{}
 
+    ## Constant-tempo clients keep their existing grammar and failure type.
     parse : Str -> Try(Track.Timeline, Failure)
-    parse = |text| {
-        bytes = Str.to_utf8(text)
-        if List.len(bytes) > 512 { Err(Failure.TooManyBytes) }
-        else { scan(bytes, 0, 4, quarter, []) }
+    parse = |text| match parse_shared(text, []) {
+        Ok(score) => Ok(score.timeline)
+        Err(TempoFailure.SourceError(reason)) => Err(reason)
+        Err(TempoFailure.BadTempo(i)) => Err(Failure.UnexpectedByte(i))
+        Err(TempoFailure.TooManyTempos(i)) => Err(Failure.UnexpectedByte(i))
+        Err(TempoFailure.InvalidInitialTempo) => Err(Failure.UnexpectedByte(0))
+    }
+
+    ## T20–T400 applies at the current tick; the last directive at a tick wins.
+    parse_with_tempos : Str, U64 -> Try(Score, TempoFailure)
+    parse_with_tempos = |text, bpm| {
+        if bpm < 20 or bpm > 400 { Err(TempoFailure.InvalidInitialTempo) }
+        else { parse_shared(text, [{ tick: 0, bpm }]) }
     }
 }
+
+TempoState : { tick : U64, changes : List(TempoMap.Change) }
+
+parse_shared : Str, List(TempoMap.Change) -> Try(Source.Score, Source.TempoFailure)
+parse_shared = |text, changes| {
+    bytes = Str.to_utf8(text)
+    if List.len(bytes) > 512 { source_err(Source.Failure.TooManyBytes) }
+    else { scan(bytes, 0, 4, quarter, [], { tick: 0, changes }) }
+}
+
+source_err : Source.Failure -> Try(Source.Score, Source.TempoFailure)
+source_err = |reason| Err(Source.TempoFailure.SourceError(reason))
 
 at_byte : List(U8), U64 -> U8
 at_byte = |bytes, index| List.get(bytes, index) ?? 0
@@ -66,50 +91,99 @@ read_pitch = |bytes, i, octave, pc| {
     } else { Ok({ pitch_class: pc, octave, next: i }) }
 }
 
-scan : List(U8), U64, U64, Track.Length, List(Track.Token) -> Try(Track.Timeline, Source.Failure)
-scan = |bytes, index, octave, default_length, tokens| {
+scan : List(U8), U64, U64, Track.Length, List(Track.Token), TempoState -> Try(Source.Score, Source.TempoFailure)
+scan = |bytes, index, octave, default_length, tokens, timing| {
     if index >= List.len(bytes) { match Track.lower(tokens) {
-        Ok(timeline) => Ok(timeline)
-        Err(reason) => Err(Source.Failure.TrackError(reason))
+        Ok(timeline) => Ok({ timeline, tempos: timing.changes })
+        Err(reason) => source_err(Source.Failure.TrackError(reason))
     } } else {
         b = at_byte(bytes, index)
-        if b == 32 or b == 9 or b == 10 or b == 13 { scan(bytes, index + 1, octave, default_length, tokens) }
+        if b == 32 or b == 9 or b == 10 or b == 13 { scan(bytes, index + 1, octave, default_length, tokens, timing) }
         else if b == 79 or b == 111 {
             operand = index + 1
             n = at_byte(bytes, operand)
-            if n < 48 or n > 56 or digit(at_byte(bytes, operand + 1)) { Err(Source.Failure.BadOctave(operand)) }
-            else { scan(bytes, operand + 1, U8.to_u64(n - 48), default_length, tokens) }
+            if n < 48 or n > 56 or digit(at_byte(bytes, operand + 1)) { source_err(Source.Failure.BadOctave(operand)) }
+            else { scan(bytes, operand + 1, U8.to_u64(n - 48), default_length, tokens, timing) }
         }
         else if b == 62 {
-            if octave == 8 { Err(Source.Failure.BadOctave(index)) }
-            else { scan(bytes, index + 1, octave + 1, default_length, tokens) }
+            if octave == 8 { source_err(Source.Failure.BadOctave(index)) }
+            else { scan(bytes, index + 1, octave + 1, default_length, tokens, timing) }
         }
         else if b == 60 {
-            if octave == 0 { Err(Source.Failure.BadOctave(index)) }
-            else { scan(bytes, index + 1, octave - 1, default_length, tokens) }
+            if octave == 0 { source_err(Source.Failure.BadOctave(index)) }
+            else { scan(bytes, index + 1, octave - 1, default_length, tokens, timing) }
         }
         else if b == 76 or b == 108 {
             operand = index + 1
-            if !digit(at_byte(bytes, operand)) { Err(Source.Failure.BadLength(operand)) }
+            if !digit(at_byte(bytes, operand)) { source_err(Source.Failure.BadLength(operand)) }
             else { match read_length(bytes, operand, quarter) {
-                Err(reason) => Err(reason)
-                Ok(length) => scan(bytes, length.next, octave, length.value, tokens)
+                Err(reason) => source_err(reason)
+                Ok(length) => scan(bytes, length.next, octave, length.value, tokens, timing)
             } }
         }
-        else if List.len(tokens) >= 128 { Err(Source.Failure.TooManyTokens) }
+        else if (b == 84 or b == 116) and List.len(timing.changes) > 0 {
+            operand = index + 1
+            match read_bpm(bytes, operand) {
+                Err(_) => Err(Source.TempoFailure.BadTempo(operand))
+                Ok(rate) => match set_tempo(timing, rate.bpm) {
+                    Err(_) => Err(Source.TempoFailure.TooManyTempos(index))
+                    Ok(next_timing) => scan(bytes, rate.next, octave, default_length, tokens, next_timing)
+                }
+            }
+        }
+        else if List.len(tokens) >= 128 { source_err(Source.Failure.TooManyTokens) }
         else { match symbol(b) {
-            Unknown => Err(Source.Failure.UnexpectedByte(index))
+            Unknown => source_err(Source.Failure.UnexpectedByte(index))
             Rest => match read_length(bytes, index + 1, default_length) {
-                Err(reason) => Err(reason)
-                Ok(len) => scan(bytes, len.next, octave, default_length, List.append(tokens, Track.Token.Rest(len.value)))
+                Err(reason) => source_err(reason)
+                Ok(len) => advance(bytes, len.next, octave, default_length, tokens, timing, Track.Token.Rest(len.value), len.value)
             }
             Tone(pc) => match read_pitch(bytes, index + 1, octave, pc) {
-                Err(reason) => Err(reason)
+                Err(reason) => source_err(reason)
                 Ok(pitch) => match read_length(bytes, pitch.next, default_length) {
-                    Err(reason) => Err(reason)
-                    Ok(len) => scan(bytes, len.next, octave, default_length, List.append(tokens, Track.Token.Note({ octave: pitch.octave, pitch_class: pitch.pitch_class, length: len.value })))
+                    Err(reason) => source_err(reason)
+                    Ok(len) => advance(bytes, len.next, octave, default_length, tokens, timing,
+                        Track.Token.Note({ octave: pitch.octave, pitch_class: pitch.pitch_class, length: len.value }), len.value)
                 }
             }
         } }
+    }
+}
+
+advance : List(U8), U64, U64, Track.Length, List(Track.Token), TempoState, Track.Token, Track.Length -> Try(Source.Score, Source.TempoFailure)
+advance = |bytes, next, octave, default_length, tokens, timing, token, length| match Track.duration_ticks(length) {
+    Err(reason) => source_err(Source.Failure.TrackError(reason))
+    Ok(ticks) => scan(bytes, next, octave, default_length, List.append(tokens, token), { ..timing, tick: timing.tick + ticks })
+}
+
+read_bpm : List(U8), U64 -> Try({ bpm : U64, next : U64 }, [Bad])
+read_bpm = |bytes, first| {
+    one = at_byte(bytes, first)
+    two = at_byte(bytes, first + 1)
+    three = at_byte(bytes, first + 2)
+    if one < 49 or one > 57 or !digit(two) { Err(Bad) }
+    else {
+        base = U8.to_u64(one - 48) * 10 + U8.to_u64(two - 48)
+        third = digit(three)
+        bpm = if third { base * 10 + U8.to_u64(three - 48) } else { base }
+        next = if third { first + 3 } else { first + 2 }
+        if bpm < 20 or bpm > 400 or digit(at_byte(bytes, next)) { Err(Bad) }
+        else { Ok({ bpm, next }) }
+    }
+}
+
+set_tempo : TempoState, U64 -> Try(TempoState, [Full])
+set_tempo = |timing, bpm| {
+    change : TempoMap.Change
+    change = { tick: timing.tick, bpm }
+    count = List.len(timing.changes)
+    match List.get(timing.changes, count - 1) {
+        Err(_) => Err(Full)
+        Ok(last) =>
+            if last.tick == timing.tick {
+                Ok({ ..timing, changes: List.map_with_index(timing.changes,
+                    |existing, index| if index + 1 == count { change } else { existing }) })
+            } else if count >= 128 { Err(Full) }
+            else { Ok({ ..timing, changes: List.append(timing.changes, change) }) }
     }
 }

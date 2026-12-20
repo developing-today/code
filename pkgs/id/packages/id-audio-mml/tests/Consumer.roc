@@ -328,3 +328,38 @@ expect {
         Err(_) => Bool.False
     }
 }
+
+expect match Source.parse_with_tempos("t90 r8 T60 c8 t240 r8 t120", 100) {
+    Ok(score) => score.timeline.length_ticks == 24 and
+        List.map(score.timeline.events, |event| (event.start_tick, event.duration_ticks, event.midi)) == [(8, 8, 60)] and
+        score.tempos == [change(0, 90), change(8, 60), change(16, 240), change(24, 120)]
+    Err(_) => Bool.False
+}
+
+expect match Source.parse_with_tempos("l8. r t180t240 c4 t100", 120) {
+    Ok(score) => score.timeline.length_ticks == 28 and score.tempos == [change(0, 120), change(12, 240), change(28, 100)]
+    Err(_) => Bool.False
+}
+
+expect match (Source.parse("t120c"), Source.parse_with_tempos("t120c", 19),
+    Source.parse_with_tempos("c T401", 120), Source.parse_with_tempos("r t020", 120),
+    Source.parse_with_tempos("t4000c", 120), Source.parse_with_tempos("t", 120)) {
+    (Err(Source.Failure.UnexpectedByte(0)), Err(Source.TempoFailure.InvalidInitialTempo),
+        Err(Source.TempoFailure.BadTempo(3)), Err(Source.TempoFailure.BadTempo(3)),
+        Err(Source.TempoFailure.BadTempo(1)), Err(Source.TempoFailure.BadTempo(1))) => Bool.True
+    _ => Bool.False
+}
+
+expect {
+    full = Str.join_with(List.repeat("rt20", 127), "")
+    match (Source.parse_with_tempos(full, 120), Source.parse_with_tempos(Str.join_with([full, "rt20"], ""), 120)) {
+        (Ok(score), Err(Source.TempoFailure.TooManyTempos(509))) =>
+            List.len(score.tempos) == 128 and score.timeline.length_ticks == 2032
+        _ => Bool.False
+    }
+}
+
+expect match (Source.parse("o6 l8. c# r d4"), Source.parse_with_tempos("o6 l8. c# r d4", 123)) {
+    (Ok(before), Ok(after)) => before == after.timeline and after.tempos == [change(0, 123)]
+    _ => Bool.False
+}

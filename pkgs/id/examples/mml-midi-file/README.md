@@ -15,3 +15,7 @@ does not play audio or register anything on Launchpad.
 
 The remote smoke exercise uses `bash build.sh` and
 `python3 -B smoke.py ./mml-midi`.
+
+Use `t90 r8 t60 c8` to set the initial tempo to 90 BPM and switch to 60 BPM
+after the eighth-note rest. `--bpm` is still the initial fallback. Inline values
+must be 20–400 BPM; malformed values fail without creating an output file.
