@@ -221,4 +221,14 @@ public final class LaunchGraphTest {
             root.delete();
         }
     }
+
+    @Test public void nullInputsAndUnknownNodesFailClosedWithoutNpe() {
+        LaunchGraph g = new LaunchGraph(null);
+        assertNotNull(g.nodes.get(LaunchGraph.ROOT));
+        assertTrue(g.search(null).isEmpty());
+        assertThrows(IllegalArgumentException.class, () -> g.room(null));
+        assertThrows(IllegalArgumentException.class, () -> g.resolve(null));
+        assertThrows(IllegalArgumentException.class, () -> g.resolve(new Node("unknown:item", "App", "X")));
+        assertThrows(IOException.class, () -> LaunchGraph.readPack(null));
+    }
 }
