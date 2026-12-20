@@ -6,6 +6,8 @@ import android.content.SharedPreferences;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.util.Objects;
+
 /**
  * Shared audio, music, haptic, and caption preferences persisted in Android
  * SharedPreferences and mirrored to JS via {@code id.audio/v1} (`id.launchpad.audio.v1`).
@@ -157,7 +159,7 @@ final class AudioPreferences {
 
     AudioPreferences withMusicPercent(int value) {
         int next = clampPercent(value);
-        return new AudioPreferences(muted, sfx, next > 0,
+        return new AudioPreferences(muted && next == 0, sfx, next > 0,
                 sfxPercent, next, haptics, captions, reducedMotion);
     }
 
@@ -173,9 +175,30 @@ final class AudioPreferences {
         return new AudioPreferences(muted, sfx, music, sfxPercent, musicPercent, haptics, captions, value);
     }
 
+    @Override
+    public boolean equals(Object other) {
+        if (this == other) return true;
+        if (!(other instanceof AudioPreferences)) return false;
+        AudioPreferences that = (AudioPreferences) other;
+        return muted == that.muted
+                && sfx == that.sfx
+                && music == that.music
+                && sfxPercent == that.sfxPercent
+                && musicPercent == that.musicPercent
+                && haptics == that.haptics
+                && captions == that.captions
+                && reducedMotion == that.reducedMotion;
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(muted, sfx, music, sfxPercent, musicPercent, haptics, captions, reducedMotion);
+    }
+
     static AudioPreferences load(Context context) {
         if (context == null) return DEFAULT;
-        SharedPreferences sp = context.getApplicationContext()
+        Context app = context.getApplicationContext();
+        SharedPreferences sp = (app != null ? app : context)
                 .getSharedPreferences(STORE_NAME, Context.MODE_PRIVATE);
         AudioPreferences parsed = decode(sp.getString(KEY_JSON, null));
         return parsed != null ? parsed : DEFAULT;
@@ -183,7 +206,8 @@ final class AudioPreferences {
 
     static void save(Context context, AudioPreferences prefs) {
         if (context == null || prefs == null) return;
-        SharedPreferences sp = context.getApplicationContext()
+        Context app = context.getApplicationContext();
+        SharedPreferences sp = (app != null ? app : context)
                 .getSharedPreferences(STORE_NAME, Context.MODE_PRIVATE);
         sp.edit().putString(KEY_JSON, prefs.encode()).apply();
     }

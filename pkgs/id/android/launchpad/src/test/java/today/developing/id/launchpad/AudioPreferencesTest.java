@@ -57,4 +57,23 @@ public class AudioPreferencesTest {
         assertNull(AudioPreferences.decode("{bad"));
         assertNull(AudioPreferences.decode("{\"sfx\":\"" + "x".repeat(600) + "\"}"));
     }
+
+    @Test public void raisingMusicVolumeUnmutesAndValueEqualityMatchesRoundTrip() {
+        AudioPreferences muted = AudioPreferences.DEFAULT.withMuted(true);
+        assertEquals(0f, muted.effectiveMusicGain(), 0.001f);
+
+        AudioPreferences restoredMusic = muted.withMusicPercent(60);
+        assertFalse(restoredMusic.muted);
+        assertTrue(restoredMusic.music);
+        assertEquals(0.60f, restoredMusic.effectiveMusicGain(), 0.001f);
+
+        AudioPreferences staysMutedAtZero = muted.withMusicPercent(0);
+        assertTrue(staysMutedAtZero.muted);
+        assertEquals(0f, staysMutedAtZero.effectiveMusicGain(), 0.001f);
+
+        AudioPreferences decoded = AudioPreferences.decode(AudioPreferences.DEFAULT.encode());
+        assertEquals(AudioPreferences.DEFAULT, decoded);
+        assertEquals(AudioPreferences.DEFAULT.hashCode(), decoded.hashCode());
+        assertNotEquals(AudioPreferences.DEFAULT, muted);
+    }
 }
