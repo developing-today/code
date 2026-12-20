@@ -1,7 +1,7 @@
 // Offline shell and stale-while-revalidate asset cache for ID Launchpad.
 // Never intercept APIs, authentication, downloads, WebSockets, or override targets.
-const SHELL_CACHE = "id-launchpad-shell-v2";
-const ASSET_CACHE = "id-launchpad-assets-v1";
+const SHELL_CACHE = "id-launchpad-shell-v3";
+const ASSET_CACHE = "id-launchpad-assets-v2";
 
 const PRECACHE_URLS = [
   "/try/store/",
@@ -9,8 +9,11 @@ const PRECACHE_URLS = [
   "/try/",
   "/try/community/appearance.css",
   "/try/community/appearance.mjs",
+  "/try/community/audio.css",
   "/try/community/audio.mjs",
+  "/try/community/follow.css",
   "/try/community/palette.mjs",
+  "/try/community/panel.css",
   "/try/community/target.mjs",
   "/try/store/manifest.webmanifest",
   "/try/store/icon.svg",
@@ -46,6 +49,44 @@ function isStaticAsset(pathname) {
   return pathname !== "/try/store/sw.js" && STATIC_ASSET_RE.test(pathname);
 }
 
+function isPrivateOrNoStore(response) {
+  const cc = (response.headers.get("cache-control") || "").toLowerCase();
+  return /(?:^|[,\s])(?:no-store|private)(?:$|[=,\s])/.test(cc);
+}
+
+function hasSensitiveVary(response) {
+  const vary = (response.headers.get("vary") || "").toLowerCase();
+  return vary.split(",").some((part) => {
+    const token = part.trim();
+    return token === "cookie" || token === "authorization" || token === "*";
+  });
+}
+
+function isScannableMarkup(response) {
+  const ct = (response.headers.get("content-type") || "").toLowerCase();
+  return ct.includes("html") || ct.includes("xml") || !ct;
+}
+
+function decodeHtmlEntities(text) {
+  return text
+    .replace(/&#x([0-9a-f]+);?/gi, (_m, hex) => {
+      const cp = parseInt(hex, 16);
+      return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff)
+        ? String.fromCodePoint(cp)
+        : "\ufffd";
+    })
+    .replace(/&#(\d+);?/g, (_m, dec) => {
+      const cp = parseInt(dec, 10);
+      return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff)
+        ? String.fromCodePoint(cp)
+        : "\ufffd";
+    });
+}
+
+function hasPersonalizedSaves(text) {
+  return /data-private-saves\s*=\s*["']?u-/i.test(decodeHtmlEntities(text));
+}
+
 function isBypassed(request, url) {
   if (request.method !== "GET") return true;
   if (url.origin !== self.location.origin) return true;
@@ -62,7 +103,25 @@ self.addEventListener("install", (event) => {
     caches
       .open(SHELL_CACHE)
       .then((cache) =>
-        Promise.allSettled(PRECACHE_URLS.map((path) => cache.add(new Request(path, { cache: "reload" })))),
+        Promise.allSettled(
+          PRECACHE_URLS.map(async (path) => {
+            const req = new Request(new URL(path, self.location.origin).href, {
+              cache: "reload",
+              credentials: "omit",
+              redirect: "error",
+            });
+            const res = await fetch(req);
+            if (!res || !res.ok || res.type !== "basic" || hasSensitiveVary(res)) return;
+            if (isScannableMarkup(res)) {
+              const text = await res
+                .clone()
+                .text()
+                .catch(() => null);
+              if (text === null || hasPersonalizedSaves(text)) return;
+            }
+            await cache.put(req, res);
+          }),
+        ),
       )
       .then(() => self.skipWaiting()),
   );
@@ -96,17 +155,42 @@ self.addEventListener("fetch", (event) => {
   const { request } = event;
   const url = new URL(request.url);
   if (isBypassed(request, url)) return;
+  let decodedPath;
+  try {
+    decodedPath = decodeURIComponent(url.pathname);
+  } catch {
+    return;
+  }
   // The hosted player injects account-specific save namespaces. Never serve
   // an earlier ID's shell. Offline games have their own opt-in worker.
-  if (url.pathname === "/try/player" || url.pathname.startsWith("/try/player/")) return;
+  if (decodedPath === "/try/player" || decodedPath.startsWith("/try/player/")) return;
+  // Super manages its own unpersonalized shell cache (id-super-shell-*).
+  if (decodedPath === "/try/super" || decodedPath.startsWith("/try/super/")) return;
 
   if (request.mode === "navigate") {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          if (response.ok && response.type === "basic") {
+          if (
+            response.ok &&
+            response.type === "basic" &&
+            !isPrivateOrNoStore(response) &&
+            !hasSensitiveVary(response)
+          ) {
             const copy = response.clone();
-            event.waitUntil(caches.open(SHELL_CACHE).then((cache) => cache.put(request, copy)));
+            event.waitUntil(
+              (async () => {
+                if (isScannableMarkup(copy)) {
+                  const text = await copy
+                    .clone()
+                    .text()
+                    .catch(() => null);
+                  if (text === null || hasPersonalizedSaves(text)) return;
+                }
+                const cache = await caches.open(SHELL_CACHE);
+                await cache.put(request, copy);
+              })(),
+            );
           }
           return response;
         })
@@ -130,7 +214,12 @@ self.addEventListener("fetch", (event) => {
         const cached = await cache.match(request);
         const update = fetch(request)
           .then((response) => {
-            if (response.ok && response.type === "basic") {
+            if (
+              response.ok &&
+              response.type === "basic" &&
+              !isPrivateOrNoStore(response) &&
+              !hasSensitiveVary(response)
+            ) {
               cache.put(request, response.clone());
             }
             return response;

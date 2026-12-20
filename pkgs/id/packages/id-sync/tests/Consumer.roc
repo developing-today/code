@@ -393,3 +393,25 @@ expect {
         reconcile_matches_value_set(conflict.remote, chosen, latest, Reconcile.resolve(conflict, chosen, latest))
     ))
 }
+
+## Oracle: zero, is_before, is_after, and max agree with compare's total order.
+expect {
+    z = LogicalClock.zero(7)
+    a : LogicalClock.Stamp
+    a = { tick: 4, writer: 1 }
+    b : LogicalClock.Stamp
+    b = { tick: 4, writer: 2 }
+    c : LogicalClock.Stamp
+    c = { tick: 5, writer: 0 }
+    z.tick == 0 and z.writer == 7 and
+        LogicalClock.is_before(z, a) and
+        LogicalClock.is_before(a, b) and
+        LogicalClock.is_before(b, c) and
+        LogicalClock.is_after(b, a) and
+        !LogicalClock.is_before(a, a) and
+        !LogicalClock.is_after(a, a) and
+        LogicalClock.max(a, b) == b and
+        LogicalClock.max(b, a) == b and
+        LogicalClock.max(b, c) == c and
+        LogicalClock.max(c, c) == c
+}

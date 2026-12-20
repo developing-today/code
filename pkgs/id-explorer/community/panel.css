@@ -1184,7 +1184,8 @@ dialog.picture-viewer {
 }
 
 /* Moved from community/panel.mjs (forumEnhancements) for strict style-src 'self'. */
-button[aria-current="true"], button[aria-pressed="true"] {
+button[aria-current="true"],
+button[aria-pressed="true"] {
   border-color: var(--accent, #80f1c6);
   background: rgba(128, 241, 198, 0.16);
   color: var(--accent, #80f1c6);

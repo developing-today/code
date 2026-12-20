@@ -24,6 +24,10 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
     });
   }
 
+  if (url.pathname === "/try/super/index.html" || url.pathname === "/try/player/index.html") {
+    url.pathname = url.pathname.slice(0, -"index.html".length);
+    return Response.redirect(url, 308);
+  }
   if (
     [
       "/try",

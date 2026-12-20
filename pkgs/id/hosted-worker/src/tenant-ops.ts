@@ -247,6 +247,34 @@ const DOOR_PROOF_DEFAULT_TTL_MS = 5 * 60 * 1000;
 const DOOR_PROOF_MAX_TTL_MS = 15 * 60 * 1000;
 const DOOR_PROOF_NONCE_RE = /^[A-Za-z0-9_-]{16,128}$/;
 const DOOR_PROOF_MAC_RE = /^[0-9a-f]{64}$/;
+const DOOR_PROOF_KEY_CACHE_MAX = 8;
+const REVOKE_CONCURRENCY = 8;
+const TEXT_ENCODER = new TextEncoder();
+const TEXT_DECODER = new TextDecoder();
+const doorProofKeyCache = new Map<string, Promise<CryptoKey>>();
+
+function getDoorProofKey(secret: string): Promise<CryptoKey> {
+  const cached = doorProofKeyCache.get(secret);
+  if (cached) return cached;
+  if (doorProofKeyCache.size >= DOOR_PROOF_KEY_CACHE_MAX) {
+    const oldest = doorProofKeyCache.keys().next().value;
+    if (oldest !== undefined) doorProofKeyCache.delete(oldest);
+  }
+  const pending = crypto.subtle
+    .importKey(
+      "raw",
+      TEXT_ENCODER.encode(secret) as BufferSource,
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"],
+    )
+    .catch((err) => {
+      doorProofKeyCache.delete(secret);
+      throw err;
+    });
+  doorProofKeyCache.set(secret, pending);
+  return pending;
+}
 
 async function doorProofMacHex(
   secret: string,
@@ -256,15 +284,9 @@ async function doorProofMacHex(
   nonce: string,
   expiresAt: string,
 ): Promise<string> {
-  const key = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(secret) as BufferSource,
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
+  const key = await getDoorProofKey(secret);
   const message = `${DOOR_PROOF_VERSION}|${bindingId}|${door}|${providerSub}|${nonce}|${expiresAt}`;
-  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(message) as BufferSource);
+  const sig = await crypto.subtle.sign("HMAC", key, TEXT_ENCODER.encode(message) as BufferSource);
   return Array.from(new Uint8Array(sig), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
@@ -462,6 +484,9 @@ export class TenantOpsDO {
       sql.exec(
         "CREATE TABLE IF NOT EXISTS consumed_door_proofs (nonce TEXT PRIMARY KEY, expires_at_ms INTEGER NOT NULL)",
       );
+      sql.exec(
+        "CREATE INDEX IF NOT EXISTS consumed_door_proofs_expires ON consumed_door_proofs (expires_at_ms)",
+      );
       const found = sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'tenant_db'").toArray();
       this.schemaPresent = found.length > 0;
     });
@@ -640,8 +665,9 @@ export class TenantOpsDO {
   private coolingOffMs(): number {
     const raw = this.env.TENANT_DELETION_COOLING_OFF_MS;
     if (raw === undefined || raw === "") return DEFAULT_COOLING_OFF_MS;
-    const n = Number(raw);
-    if (!Number.isInteger(n) || n < 0) {
+    const trimmed = raw.trim();
+    const n = /^\d+$/.test(trimmed) ? Number(trimmed) : Number.NaN;
+    if (!Number.isSafeInteger(n) || n < 0) {
       throw new FailClosed(
         500,
         "cooling_off_misconfigured",
@@ -683,10 +709,10 @@ export class TenantOpsDO {
         merged.set(ch, off);
         off += ch.byteLength;
       }
-      text = new TextDecoder().decode(merged);
+      text = TEXT_DECODER.decode(merged);
     } else {
       text = await req.text();
-      if (new TextEncoder().encode(text).byteLength > maxBytes) {
+      if (TEXT_ENCODER.encode(text).byteLength > maxBytes) {
         throw new FailClosed(413, "body_too_large", "request body exceeds 16 KiB limit");
       }
     }
@@ -1129,8 +1155,14 @@ export class TenantOpsDO {
         .exec("SELECT credential_id FROM credential WHERE tenant_id = ? AND revoked_at IS NULL", row.tenant_id)
         .toArray();
       const revokeAt = new Date(at);
-      for (const cred of liveCreds) {
-        await revokeCredential(this.tenancySql(), String(cred.credential_id), this.env.TENANT_TOKEN_ISSUER, revokeAt);
+      const tenancySql = this.tenancySql();
+      for (let i = 0; i < liveCreds.length; i += REVOKE_CONCURRENCY) {
+        const batch = liveCreds.slice(i, i + REVOKE_CONCURRENCY);
+        await Promise.all(
+          batch.map((cred) =>
+            revokeCredential(tenancySql, String(cred.credential_id), this.env.TENANT_TOKEN_ISSUER, revokeAt),
+          ),
+        );
       }
       this.setMeta("deletion_requested_at", at);
       row = this.setState(row, "deleting");
@@ -1316,7 +1348,7 @@ export class TenantOpsDO {
     const actor = this.actor(req);
     this.requireActor(actor, ["owner"], "credential revocation");
     const body = await this.body(req);
-    const at = this.at(body);
+    const at = this.at(body, req);
     const credentialId = body.credentialId;
     if (typeof credentialId !== "string" || credentialId === "") {
       throw new FailClosed(400, "invalid_body", "credentialId must be a non-empty string");

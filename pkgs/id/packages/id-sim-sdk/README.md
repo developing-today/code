@@ -44,3 +44,10 @@ Use `get_wrapped_signed` or `wrapped_window_signed` if world or camera origins c
 Use `Kinematics.box_enclosure` for a dirty region or a coarse box containing two placements. It preserves exact endpoints and refuses inverted inputs; the enclosed region is not a collision verdict.
 
 For a non-wrapping viewport with a signed origin, DenseGrid.clipped_window_signed returns the visible cells and the number of columns and rows skipped from the requested origin. Its budget counts only copied cells; use wrapped_window_signed when edges should wrap instead.
+
+Use `DenseGrid.fill_rectangle_clipped` for a solid brush with a signed origin. Only cells inside the map are written and charged to the budget; the requested off-map area is not allocated. An empty brush returns `Empty`, and an entirely off-map brush returns `Outside`. Use `fill_rectangle` if the whole rectangle must fit.
+
+`BitBoard.occupied_bounds` returns the smallest *inclusive* rectangle
+around a nonempty 8×8 occupancy mask. Empty masks return `Err(Empty)`.
+A single occupied cell has equal left/right and top/bottom edges. The
+scan checks just eight row/column mask pairs and never allocates a grid.

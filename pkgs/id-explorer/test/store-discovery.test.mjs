@@ -172,7 +172,17 @@ test("oracle: every checked-in app.toml agrees 100% with roc-kit.py matrix acros
 });
 
 test("oracle: discoverCatalog preserves 286 manifests and classifies non-packaged JS web apps, driftline, and platforms accurately", () => {
-  assert.deepEqual([...EXCLUDED_LEADERBOARD_IDS].sort(), ["pool", "super-backroom-pool"]);
+  const expectedPoolIds = [
+    "pool",
+    "super-backroom-pool",
+    "backroom-pool",
+    "super-pool",
+    "pool-table",
+    "backroom-pool-table",
+    "super-pool-table",
+    "super-backroom-pool-table",
+  ];
+  assert.deepEqual([...EXCLUDED_LEADERBOARD_IDS].sort(), [...expectedPoolIds].sort());
   assert.equal(isLeaderboardExcluded("pool"), true);
   assert.equal(isLeaderboardExcluded("POOL"), true);
   assert.equal(isLeaderboardExcluded("super-backroom-pool"), true);
@@ -182,7 +192,7 @@ test("oracle: discoverCatalog preserves 286 manifests and classifies non-package
   const full = discoverCatalog();
   assert.equal(full.schema, "id.store-discovery/v1");
   assert.deepEqual(full.hosts, HOST_TARGETS);
-  assert.deepEqual(full.excludedLeaderboards, ["pool", "super-backroom-pool"]);
+  assert.deepEqual(full.excludedLeaderboards, [...expectedPoolIds].sort());
 
   const byId = new Map(full.apps.map(a => [a.id, a]));
   const onDisk = new Map(loadAllOnDiskManifests().map(({ parsed }) => [parsed.app.id, discoverManifest(parsed)]));

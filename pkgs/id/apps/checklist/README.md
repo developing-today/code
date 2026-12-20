@@ -65,9 +65,21 @@ not a signed community identity. Only display strings are translatable. Protocol
 help stays protected, and item text, event IDs and action commands are not
 translated.
 
-This packages the inputs for both presenters. The browser and stdio hosts do not
-yet load these files or switch locale at runtime. Verify the package via Fleet
+This packages the inputs for both presenters. Verify the package via Fleet
 with `cargo test --locked -p id-core --test checklist_catalogue` from `pkgs/id`.
+
+The browser presenter switches locale at runtime: choose **English** or
+**Arabic overlay (example)** in the web view (or send the `locale en` /
+`locale ar` command) to render the same guest release with the base catalog
+or the explicitly selected demonstration overlay. The presenter shows the
+selected locale and, for the overlay, its publisher; the Arabic overlay's
+missing empty-state message falls back to readable English. Locale is
+presenter state only — it writes no operation, so editing or ticking a
+translated checklist keeps the same item and event identity as the English
+baseline. The stdio presenter does not switch locale yet. The browser
+receipt is `pkgs/id/e2e/checklist-locale.spec.ts`, registered as
+`id.checklist.web-locale` in `.github/test-suite-registry.json` and run by
+the `web-wasm` job of `.github/workflows/id-roc-game.yml`.
 
 To preview the same packaged messages in a terminal, open `pkgs/id` and run:
 

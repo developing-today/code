@@ -1,0 +1,15 @@
+# ID color utilities
+
+`Contrast.evaluate(foreground, background)` returns contrast for two opaque
+8-bit sRGB colors. `ratio_hundredths` is for display; use the AA/AAA flags
+rather than comparing the rounded number. The flags apply the normal and
+large-text thresholds from
+[WCAG 2.2](https://www.w3.org/TR/WCAG22/#distinguishable).
+For example, black on white gives `2100` (21:1), and `#777777` on white
+passes the AA large-text threshold only.
+
+The integer luminance table comes from the existing
+[Color Contrast & Palette Checker](../../apps/color-contrast-palette/core/App.roc).
+The library does not composite transparency, decide whether text is large,
+or establish accessibility of a full interface. Existing app callers are
+unchanged until they explicitly migrate.

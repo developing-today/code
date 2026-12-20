@@ -2464,7 +2464,8 @@ test('R10 alarm socket-throw resilience, fail-closed peer eviction, strict isJso
   assert.equal(ownerDo.alarms[0],clock.now+2000)
   assert.equal(ownerDo.sql.exec('SELECT attempts FROM pending_transfer_commit')[0].attempts,2)
   assert.equal(nullSock.readyState,1)
-  assert.equal(throwDeserSock.readyState,1)
+  assert.equal(throwDeserSock.readyState,3)
+  assert.equal(throwDeserSock.code,1011)
   assert.equal(throwExpiredClose.readyState,1)
   assert.equal(throwIdleClose.readyState,1)
   // Tick 2: commit recovers -> pending cleared, Bob reaches 101 & welcome

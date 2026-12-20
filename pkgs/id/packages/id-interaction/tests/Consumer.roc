@@ -227,3 +227,38 @@ expect {
         and is_selection(Selection.after_insert_range(edge - 1, original, 0, 2), edge - 2, 0)
         and is_selection(Selection.after_insert_range(8, Selected({ anchor: 12, cursor: 1 }), 9, 1), 7, 1)
 }
+
+# Oracle: select_all, count, contains, and collapse normalize stale bounds and preserve Empty.
+expect match Selection.select_all(0) {
+    Empty => Bool.True
+    Selected(_) => Bool.False
+}
+expect is_selection(Selection.select_all(1), 0, 0)
+expect is_selection(Selection.select_all(8), 0, 7)
+expect {
+    reversed = Selected({ anchor: 6, cursor: 2 })
+    Selection.count(8, reversed) == 5 and
+        Selection.count(5, reversed) == 3 and
+        Selection.count(0, reversed) == 0 and
+        Selection.count(8, Empty) == 0 and
+        Selection.contains(8, reversed, 2) and
+        Selection.contains(8, reversed, 6) and
+        Selection.contains(8, reversed, 1) == Bool.False and
+        Selection.contains(8, reversed, 7) == Bool.False and
+        Selection.contains(5, reversed, 5) == Bool.False and
+        Selection.contains(8, Empty, 0) == Bool.False
+}
+expect {
+    reversed = Selected({ anchor: 6, cursor: 2 })
+    stale = Selected({ anchor: 12, cursor: 2 })
+    empty_collapsed = match Selection.collapse(8, Empty, ToStart) {
+        Empty => Bool.True
+        Selected(_) => Bool.False
+    }
+    empty_collapsed and
+        is_selection(Selection.collapse(8, reversed, ToStart), 2, 2) and
+        is_selection(Selection.collapse(8, reversed, ToEnd), 6, 6) and
+        is_selection(Selection.collapse(8, reversed, ToAnchor), 6, 6) and
+        is_selection(Selection.collapse(8, reversed, ToCursor), 2, 2) and
+        is_selection(Selection.collapse(5, stale, ToEnd), 4, 4)
+}

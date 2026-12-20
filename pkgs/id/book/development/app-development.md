@@ -425,6 +425,26 @@ Further reading for apps that grow beyond a single self-contained model:
 - [Graph access, live query, and OCAP: who may ask the graph what](../research/research-graph-access.md) — live queries, external graph edits, and query capabilities.
 - [Apps: kinds not yet built, a starter library, and fantasy consoles](../research/research-apps.md) — graph-manipulating app kinds, user-supplied assets, and the starter conformance library.
 
+### Verify a line-mode game before listing another host
+
+A turn-based game can have `line_mode = true` without advertising any of the protocol hosts below. The [generated app roster](../reference/app-roster.md) records manifest declarations, not a live test. The five protocol hosts here are also distinct from the five catalog matrix columns (`web`, `world`, `stdio`, `native`, and `android`).
+
+Start with **Go, Shogi, Sokoban, Minesweeper, or Nonogram Picross**: their manifests declare line mode and stdio, which gives you a reference transcript. Reversi and Backgammon declare line mode but not stdio; don't assume that they have the same reference entry point.
+
+1. Choose an explicit seed, one legal move, one rejected move, and a saved position. Record the initial view, the result of each move, and the restored view on a supported reference host. Use the game's documented commands.
+2. Exercise the same sequence against each candidate host on a GitHub-hosted Fleet runner. Compare player-visible board coordinates, next turn, legal actions and restore behavior. Compare semantics rather than HTML, ANSI or protocol framing byte for byte.
+3. Advertise only the hosts that passed. Check the [roster generator](../../scripts/app_roster.py), [catalog tests](../../scripts/test_roc_kit_catalog.py), and [store discovery tests](../../../id-explorer/test/store-discovery.test.mjs) on that revision; keep the protocol receipts separate from those metadata checks.
+
+| Candidate | What the receipt needs to show |
+| --- | --- |
+| [HTML](../../examples/roc-html/README.md) | Read the board and submit one legal move through the semantic HTML page without Wasm. |
+| [Gopher](../../examples/roc-gopher/README.md) | Read the full board as a text item or menu, then exercise a usable selector or input route for the move. A rendered menu alone is not interactive parity. |
+| [Gemini](../../examples/roc-gemini/README.md) | Fetch the Gemtext view over the native protocol and exercise the move using a link or input prompt. |
+| [Telnet](../../examples/roc-telnet/README.md) | Exercise line mode on loopback with an ordinary line command and readable board output. Do not change the plaintext non-loopback policy for a test. |
+| [SSH](../../examples/roc-ssh/README.md) | Verify the per-app text route and complete the command sequence with terminal styling disabled. |
+
+A format-only test or a demo app that passes does not verify a specific game's route. Leave unverified targets off the manifest and say which action or transport is still missing.
+
 ## Minimal-boilerplate run, settings, snapshot, and 5-host discovery contracts
 
 New Roc apps built from `roc-kit.py new` start with a complete `app.toml` validated against `crates/id-cli/src/app_manifest.rs` rules (`[interfaces.web]` + `wasm_bundle` for web targets, `[interfaces.cli]` for terminal-only targets, `[program] kind = "roc-core"` with `supported = []` for core-only scaffolds without host adapters, and `[interfaces.web]`/`wasm_bundle`-free `supported = ["roc-world"]` for world-only apps) alongside shared SDK helpers:

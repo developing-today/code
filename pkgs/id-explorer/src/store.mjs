@@ -3,6 +3,7 @@ import { tools } from "./everyday.mjs";
 import { bundled } from "./bundled.mjs";
 import packagedApps from "./packaged.json" with { type: "json" };
 import { MAX_PACKAGE, collectRetired, getPackage, putPackage, reserve, scheduleSweep } from "./r2.mjs";
+import { POOL_EXCLUDED_IDS, isPoolExcluded } from "./pool-id.mjs";
 
 const PACKAGED_SEED_META = new Map(packagedApps.map(app => [app.id, app]));
 const SEED_META_FIELDS = [
@@ -71,7 +72,7 @@ function url(value, label) {
   return u.href;
 }
 export const HOST_TARGETS = ["web", "world", "stdio", "native", "android"];
-export const EXCLUDED_LEADERBOARD_IDS = new Set(["pool", "super-backroom-pool"]);
+export const EXCLUDED_LEADERBOARD_IDS = new Set(POOL_EXCLUDED_IDS);
 
 const KNOWN_PLATFORMS = new Set([
   "roc-world", "roc-stdio", "roc-web-wasm", "roc-html",
@@ -250,8 +251,7 @@ function isSafeWebPath(raw) {
 }
 
 export function isLeaderboardExcluded(appId) {
-  if (typeof appId !== "string") return false;
-  return EXCLUDED_LEADERBOARD_IDS.has(appId.trim().toLowerCase());
+  return isPoolExcluded(appId);
 }
 
 export function isWorldOnlyManifest(raw) {
@@ -490,7 +490,7 @@ export function hostCompatibility(entry) {
 export function discoverApp(entry) {
   const resolved = resolveKnownEntryDefaults(entry);
   const { id, kind, programKind } = resolved;
-  const excluded = isLeaderboardExcluded(entry.id) || isLeaderboardExcluded(entry.name);
+  const excluded = isLeaderboardExcluded(entry.id) || isPoolExcluded(entry.name, { failClosedPercent: false });
   const isFixture = kind === "fixture" || programKind === "fixture";
   const isPlatform = kind === "platform" || programKind === "platform";
   const isLocalService = programKind === "local-service" || Boolean(entry.service) || SERVICE_IDS.has(id);
@@ -776,7 +776,7 @@ export function manifest(m) {
   check(Array.isArray(pages) && pages.length <= 5,"Up to five pages");
   const name = text(m.name,128,"name",true).normalize("NFC");
   if (
-    (isLeaderboardExcluded(m.id) || isLeaderboardExcluded(name)) &&
+    (isLeaderboardExcluded(m.id) || isPoolExcluded(name, { failClosedPercent: false })) &&
     (m.leaderboardSupport?.eligible === true ||
       m.leaderboardSupport?.supported === true ||
       m.leaderboardSupport?.excluded === false)

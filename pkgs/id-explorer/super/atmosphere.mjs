@@ -166,7 +166,7 @@ function collide(b, o) {
 
 // Keep collision work independent of distant furniture. Include rear and sides
 // of the nets, never an invisible barrier on an unrailed touchline.
-const dynamicKeys=['arcade','den','rails1','gate1w','gate1s','gate1e','rails2','gate2w','gate2s','gate2e']
+const dynamicKeys=['arcade','den','rails1','gate1w','gate1s','gate1e','rails2','gate2w','gate2s','gate2e','breakroom']
 function solidAtKick(o,mask) {
   if(!Number.isInteger(mask)||!dynamicKeys.includes(o.key)||o.kind==='button') return o.solid
   const closed=k=>(mask&(1<<dynamicKeys.indexOf(k)))!==0
@@ -200,7 +200,7 @@ function nearby(start, objects) {
   if(!Array.isArray(objects)) return solids
   for(const o of objects) {
     if(!o || !Number.isFinite(o.x) || !Number.isFinite(o.y) || !Number.isFinite(o.w) || !Number.isFinite(o.h)) continue
-    if(!inside(start,o,1050)) continue
+    if(!inside(start,o,1750)) continue
     if(o.kind==='net') {
       const field=pitches.find(p=>inside(o,p,55))
       if(!field) continue
@@ -237,7 +237,7 @@ export function trajectory(start, objects) {
       for (const o of obstacles) collide(b,o)
       // Match server Warehouse western boundary (world.mjs bounds: x >= -WAREHOUSE_HALF_W for y < 220, #27723).
       // Only clamp when entering from the Warehouse side so airborne Arcade balls don't teleport east.
-      if(prevX>=-WAREHOUSE_HALF_W&&b.y<220&&b.x<-WAREHOUSE_HALF_W){
+      if(prevX>=-WAREHOUSE_HALF_W&&b.y<220&&b.x<-WAREHOUSE_HALF_W&&b.z<=100){
         b.x=-WAREHOUSE_HALF_W
         if(b.vx<0)b.vx*=-.78
       }
@@ -1017,10 +1017,11 @@ export function atmosphere(api) {
     (o.kind==='gate'&&AUTO_CLOSE_GATES.includes(o.key))
   )
   const openSince=new Map()
-  const attemptedClose=new Set()
+  const nextCloseAttemptAt=new Map()
+  const AUTO_CLOSE_RETRY_MS=2500
   const roomAlarms={
-    arcade:{active:false,elapsed:0,intensity:0,lightLevel:1,closingPending:false,dimming:false,reloaded:false,nextToneAt:0},
-    den:{active:false,elapsed:0,intensity:0,lightLevel:1,closingPending:false,dimming:false,reloaded:false,nextToneAt:0},
+    arcade:{active:false,elapsed:0,intensity:0,lightLevel:1,closingPending:false,dimming:false,reloaded:false,nextToneAt:0,nextWriteAt:0},
+    den:{active:false,elapsed:0,intensity:0,lightLevel:1,closingPending:false,dimming:false,reloaded:false,nextToneAt:0,nextWriteAt:0},
   }
   const actorList=()=>[api.player,...(typeof api.people==='function'?api.people():[])].filter(Boolean)
   const objGap=(p,o)=>Math.hypot(Math.max(0,Math.abs((p?.x??0)-(o?.x??0))-(o?.w??0)/2),Math.max(0,Math.abs((p?.y??0)-(o?.y??0))-(o?.h??0)/2))
@@ -1056,26 +1057,37 @@ export function atmosphere(api) {
     st.elapsed=0
     st.intensity=0.25
     st.nextToneAt=0
+    st.nextWriteAt=0
     return true
   }
   function stepAlarms(safeDt){
     const people=actorList()
+    const readConfirmed=(k,f)=>typeof api.confirmed==='function'?api.confirmed(k,f):api.read(k,f)
     for(const [rk,st] of Object.entries(roomAlarms)){
       const target=ROOM_RECTS[rk].name
-      const isClosed=api.read(rk,false)===true
+      const isClosed=readConfirmed(rk,false)===true
       if(st.active){
         st.elapsed+=safeDt
         st.intensity=clamp(0.25+st.elapsed/6*0.75,0.25,1)
         const occupied=typeof api.room==='function'&&people.some(p=>api.room(p.x,p.y)===target)
         const doorwayBlocked=api.objects.some(o=>o.kind==='shutter'&&o.key===rk&&people.some(p=>inside(p,o,12)))
         if(!occupied&&!doorwayBlocked){
-          st.active=false
-          st.closingPending=false
-          st.intensity=0
-          st.dimming=true
-          if(!isClosed){
-            api.write?.(rk,true)
+          if(isClosed){
+            st.active=false
+            st.closingPending=false
+            st.intensity=0
+            st.dimming=true
             a.sound('gate')
+          }else if(ms>=st.nextWriteAt&&api.objects.some(o=>o.kind==='button'&&o.key===rk&&canAutoWrite(o))){
+            st.nextWriteAt=ms+AUTO_CLOSE_RETRY_MS
+            api.write?.(rk,true)
+            if(readConfirmed(rk,false)===true){
+              st.active=false
+              st.closingPending=false
+              st.intensity=0
+              st.dimming=true
+              a.sound('gate')
+            }
           }
         }else if(st.elapsed>=st.nextToneAt){
           const cadence=Math.max(0.32,1.1-st.intensity*0.72)
@@ -1086,6 +1098,10 @@ export function atmosphere(api) {
           }
         }
       }else if(st.dimming){
+        if(!isClosed){
+          st.dimming=false
+          continue
+        }
         st.lightLevel=Math.max(0,st.lightLevel-safeDt*1.25)
         if(st.lightLevel===0&&!st.reloaded){
           st.reloaded=true
@@ -1108,24 +1124,27 @@ export function atmosphere(api) {
         :(!api.read(o.gateKey,true)||api.read(key,true)===true)
       if(isClosed){
         openSince.delete(key)
-        attemptedClose.delete(key)
+        nextCloseAttemptAt.delete(key)
         continue
       }
       const someoneInThreshold=people.some(p=>inside(p,o,12))
       if(someoneInThreshold){
         openSince.delete(key)
-        attemptedClose.delete(key)
+        nextCloseAttemptAt.delete(key)
         continue
       }
-      if(attemptedClose.has(key))continue
+      if((nextCloseAttemptAt.get(key)??0)>ms)continue
+      if(!canAutoWrite(o)){
+        openSince.delete(key)
+        continue
+      }
       if(!openSince.has(key)){
         openSince.set(key,ms)
         continue
       }
       if(ms-openSince.get(key)>=AUTO_CLOSE_MS){
-        if(!canAutoWrite(o))continue
         openSince.delete(key)
-        attemptedClose.add(key)
+        nextCloseAttemptAt.set(key,ms+AUTO_CLOSE_RETRY_MS)
         if(api.write?.(key,true)!==false)a.sound('gate')
       }
     }
@@ -1177,7 +1196,7 @@ export function atmosphere(api) {
     const {x,y,z}=ball.b
     const angle=Math.atan2(y-api.player.y,x-api.player.x), speed=lob?480:620
     let mask=0
-    dynamicKeys.forEach((k,i)=>{if(api.read(k,i>=2)) mask|=1<<i})
+    dynamicKeys.forEach((k,i)=>{if(api.read(k,k!=='breakroom'&&i>=2)) mask|=1<<i})
     api.write(ball.key,{x,y,z,vx:speed*Math.cos(angle),vy:speed*Math.sin(angle),vz:lob?325:54,t:serverNow(),mask})
     a.sound('kick')
     return true
@@ -1240,7 +1259,7 @@ export function atmosphere(api) {
             roomAlarms[o.key].reloaded=false
           }else if(!closing){
             openSince.set(o.key,ms)
-            attemptedClose.delete(o.key)
+            nextCloseAttemptAt.delete(o.key)
           }
           a.sound('gate')
           api.say?.((o.label||'Gate')+(closing?' closed':' open'))

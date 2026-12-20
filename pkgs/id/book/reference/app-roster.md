@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `eec79536d002fc1a7b9dbfa5ed3eb60881a2a46c373125ed6cec385d3ed2d7c2` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `76b6f60a74c0180b63d3c9e5d63958cf4eb625c69d4a2c75e7e8797522bb6c52` (sorted paths and manifest contents).
 
-Tracked app manifests: **293**.
+Tracked app manifests: **294**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -301,3 +301,4 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `wireguard-planner` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `word-search` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `yacht` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `yarn-yardage-scaler` | `program/` | roc-world, roc-web-wasm, roc-stdio |

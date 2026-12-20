@@ -587,3 +587,16 @@ run_graph_pbt_loop = |rng, remaining| {
 expect run_graph_pbt_loop(987654321, 100)
 expect RunGraph.plan_run_frames("content/raw-blake3-256.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     List.repeat({ seq: 1, kind: "tick", mode: "play", dt_ms: 40, seat: 1, state_hash: "0123456789abcdef" }, 257)) == Err(TooManyOperations)
+
+# Keep the bounded catch-up example in README.md executable.
+expect {
+    pages = [{ prior: 10, through: 14, frames: [] }]
+    limits = { pages: 1, frames: 0, payload_bytes: 0 }
+    match (
+        Graph.decode_to_expected_cursor(query, 10, 14, pages, limits),
+        Graph.decode_to_expected_cursor(query, 10, 15, pages, limits),
+    ) {
+        (Ok(PageDeltas(result)), Err(UnexpectedFinalCursor)) => result.next == 14 and List.is_empty(result.deltas)
+        _ => Bool.False
+    }
+}

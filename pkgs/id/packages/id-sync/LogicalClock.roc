@@ -31,6 +31,10 @@ LogicalClock := {}.{
         advance({ tick: highest, writer: local.writer })
     }
 
+    ## Initial stamp for a writer before its first local event.
+    zero : U64 -> Stamp
+    zero = |writer| { tick: 0, writer }
+
     ## A total order for resolution. Writer ID only breaks equal-tick ties.
     compare : Stamp, Stamp -> [Earlier, Same, Later]
     compare = |a, b| {
@@ -39,5 +43,21 @@ LogicalClock := {}.{
         else if a.writer < b.writer { Earlier }
         else if a.writer > b.writer { Later }
         else { Same }
+    }
+
+    ## True when `a` strictly precedes `b` under the total order.
+    is_before : Stamp, Stamp -> Bool
+    is_before = |a, b| compare(a, b) == Earlier
+
+    ## True when `a` strictly follows `b` under the total order.
+    is_after : Stamp, Stamp -> Bool
+    is_after = |a, b| compare(a, b) == Later
+
+    ## Return the greater of two stamps under the total order.
+    max : Stamp, Stamp -> Stamp
+    max = |a, b| match compare(a, b) {
+        Earlier => b
+        Same => a
+        Later => a
     }
 }

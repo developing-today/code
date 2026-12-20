@@ -210,6 +210,29 @@ test("control bodies and stored fences are validated strictly", () => {
       ),
     /unreadable/,
   );
+  // Arrays and invalid programmatic requests / corrupted epoch floors must fail closed.
+  const arrayBody = Object.assign([], { migration_id: "m:1", routing_epoch: 2 });
+  assert.throws(() => parseFenceRequest(arrayBody), FailClosed);
+  assert.throws(
+    () => planFreeze(null, -1, { migrationId: "m-1", routingEpoch: 1 }, 0, 0),
+    (e: unknown) => e instanceof FailClosed && e.code === "fence_corrupt",
+  );
+  assert.throws(
+    () => planFreeze(null, Number.NaN, { migrationId: "m-1", routingEpoch: 1 }, 0, 0),
+    (e: unknown) => e instanceof FailClosed && e.code === "fence_corrupt",
+  );
+  assert.throws(
+    () => planUnfreeze(null, { migrationId: "m-1", routingEpoch: 0 }),
+    (e: unknown) => e instanceof FailClosed && e.code === "invalid_routing_epoch",
+  );
+  assert.throws(
+    () => planUnfreeze(null, { migrationId: "bad id", routingEpoch: 2 }),
+    (e: unknown) => e instanceof FailClosed && e.code === "invalid_migration_id",
+  );
+  assert.throws(
+    () => planSeal(null, { migrationId: "m-1", routingEpoch: 0 }),
+    (e: unknown) => e instanceof FailClosed && e.code === "invalid_routing_epoch",
+  );
 });
 
 // ----- the fence on the object -----

@@ -1,7 +1,19 @@
 // A device key survives sign-in changes. Private save access never grants
 // a posting session. Linking always requires both proofs and user review.
+import {PairingStartGate, pairingErrorKind, pairingErrorMessage, recoverPairingApproval} from "./pairing-recovery.mjs";
+
 const android=typeof navigator!=="undefined" && /IDLaunchpadAndroid\//.test(navigator.userAgent);
 const picker=android && /\bIDGoogle\/1\b/.test(navigator.userAgent) && typeof location!=="undefined" && location.pathname==="/try/store/";
+const pairingStartGate=new PairingStartGate();
+
+function waitBeforePairingStart(button,error) {
+  const delay=pairingStartGate.remainingMs();
+  button.disabled=true;
+  error.textContent="Too many active Launchpad requests. Wait a few minutes before trying again.";
+  setTimeout(()=>{
+    if (button.isConnected && pairingStartGate.canStart()) button.disabled=false;
+  },delay);
+}
 
 export const STREAMER_MODE_KEY="id.streamerMode";
 export function isStreamerMode() {
@@ -48,6 +60,13 @@ function googleButton() {
 function changed() {
   try { localStorage.setItem("id.launchpad.auth-changed",crypto.randomUUID()); } catch {}
 }
+async function clearShellCache() {
+  if (typeof caches === "undefined" || typeof caches.keys !== "function") return;
+  try {
+    const keys = await caches.keys();
+    await Promise.all(keys.filter((k) => /^id-launchpad-shell-v\d+$/.test(k)).map((k) => caches.delete(k)));
+  } catch {}
+}
 async function signedIn(id,ticket) {
   // Verify the session in the same cookie jar the player will use. A
   // successful credential exchange alone does not prove cookie acceptance.
@@ -55,6 +74,7 @@ async function signedIn(id,ticket) {
   if (!who.ok || (await who.json()).id!==id)
     throw new Error("Launchpad couldn’t confirm the signed-in ID. Check that cookies are enabled and try again.");
   changed();
+  await clearShellCache();
   if (ticket) location.replace("/try/store/?android="+ticket);
   else if (android && location.pathname==="/try/store/") location.replace("/try/store/?connected=1");
   else location.reload();
@@ -64,8 +84,16 @@ async function auth(command) {
   const res = await fetch("./auth",{method:"POST",referrerPolicy:"same-origin",
     headers:{"content-type":"application/json"},body:JSON.stringify(command)});
   const value = await res.json();
-  if (!res.ok) throw new Error(value.error || "Could not sign in.");
-  if (["logout","switch","unlink"].includes(command.op)) changed();
+  if (!res.ok) {
+    const failure=new Error(value.error || "Could not sign in.");
+    failure.code=value.code;
+    failure.retryAfterSeconds=value.retryAfterSeconds;
+    throw failure;
+  }
+  if (["logout","switch","unlink"].includes(command.op)) {
+    changed();
+    await clearShellCache();
+  }
   return value;
 }
 export function accountDialog({androidApproval="",browser=false,switchFrom}={}) {
@@ -107,12 +135,19 @@ function proof(step,owner,approval,androidApproval=false,verified,switchFrom) {
     const error = $("#form-error");
     pending = button.disabled = true;
     error.textContent = "";
+    let keepDisabled=false;
     try { await fn(); }
     catch (err) {
-      error.textContent = err instanceof TypeError ? "Could not reach Launchpad. Check your connection and try again."
-        : err.message || "Please try again.";
+      if (pairingErrorKind(err)==="rate-limited") {
+        pairingStartGate.blockFor(err.retryAfterSeconds);
+        waitBeforePairingStart(button,error);
+        keepDisabled=true;
+      } else {
+        error.textContent = err instanceof TypeError ? "Could not reach Launchpad. Check your connection and try again."
+          : err.message || "Please try again.";
+      }
     }
-    finally { pending = button.disabled = false; }
+    finally { pending=false; button.disabled=keepDisabled || (button.id==="android-begin" && !pairingStartGate.canStart()); }
   };
   async function finish(ticket,response) {
     const result = await auth({op:"finish",ticket,response});
@@ -155,6 +190,10 @@ function proof(step,owner,approval,androidApproval=false,verified,switchFrom) {
       begin.className = picker ? "" : "primary";
       begin.id = "android-begin";
       begin.onclick = run(async ()=>{
+        if (!pairingStartGate.canStart()) {
+          waitBeforePairingStart(begin,$("#form-error"));
+          return;
+        }
         const request = await auth({op:"android-start",owner:switchFrom});
         if (begin.isConnected && modal.open) pair(request,undefined,switchFrom);
       });
@@ -236,7 +275,11 @@ function proof(step,owner,approval,androidApproval=false,verified,switchFrom) {
   if (!modal.open) modal.showModal();
 }
 export async function signOut() {
-  await auth({op:"logout"});
+  try {
+    await auth({op:"logout"});
+  } finally {
+    await clearShellCache();
+  }
   location.reload();
 }
 
@@ -257,14 +300,25 @@ function panel(title) {
   const error = add("p","");
   error.id = "form-error";
   error.role = "alert";
-  const button = (id,title,action)=>{
+  const button = (id,title,action,onError)=>{
     const b = add("button",title);
     b.id = id;
     b.onclick = async ()=>{
       b.disabled = true;
+      let keepDisabled=false;
       try { await action(); }
-      catch (e) { error.textContent = e.message; }
-      finally { b.disabled = false; }
+      catch (e) {
+        if (onError) keepDisabled=onError(e,b)===true;
+        else {
+          error.textContent=pairingErrorMessage(e);
+          if (pairingErrorKind(e)==="rate-limited") {
+            pairingStartGate.blockFor(e.retryAfterSeconds);
+            waitBeforePairingStart(b,error);
+            keepDisabled=true;
+          }
+        }
+      }
+      finally { b.disabled = keepDisabled || (id==="link-device" && !pairingStartGate.canStart()); }
     };
     return b;
   };
@@ -324,6 +378,10 @@ export async function manageIDs(owner,connected=false) {
     if (owner===root) {
       if (android) {
         const link=button("link-device","Link device ID with Google or a passkey",async()=>{
+          if (!pairingStartGate.canStart()) {
+            waitBeforePairingStart(link,error);
+            return;
+          }
           const provider=await import("/try/store/device-id.mjs");
           const device=await provider.ensureDeviceID();
           const request=await auth({op:"android-link-start",owner,peer:"u-"+device});
@@ -491,6 +549,20 @@ export async function approveAndroid(ticket,owner) {
     }
     history.replaceState(null,"",location.pathname);
     panel("Android connected").add("p","Close this tab and return to ID Launchpad.");
+  },(failure,submit)=>{
+    const kind=pairingErrorKind(failure);
+    if (kind==="wrong" || kind==="expired") {
+      field.focus();
+      error.textContent=recoverPairingApproval(failure,field,submit);
+      return true;
+    }
+    if (kind==="rate-limited") {
+      pairingStartGate.blockFor(failure.retryAfterSeconds);
+      waitBeforePairingStart(submit,error);
+      return true;
+    }
+    error.textContent=failure.message || "Could not approve this request.";
+    return false;
   });
   button("android-decline","Cancel",()=>location.replace(location.pathname));
 }

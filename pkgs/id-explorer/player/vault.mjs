@@ -496,6 +496,7 @@ export function renderVault(surface,app,input,preserve=false,scope="local") {
   let acItems = [];
   let acIndex = 0;
   let acTimer = null;
+  let acBlurTimer = null;
   let acAbort = null;
 
   function hideAC() {
@@ -506,6 +507,7 @@ export function renderVault(surface,app,input,preserve=false,scope="local") {
     acBox.replaceChildren();
     body.setAttribute("aria-expanded", "false");
     if (acTimer) { clearTimeout(acTimer); acTimer = null; }
+    if (acBlurTimer) { clearTimeout(acBlurTimer); acBlurTimer = null; }
     if (acAbort) { acAbort.abort(); acAbort = null; }
   }
 
@@ -554,6 +556,7 @@ export function renderVault(surface,app,input,preserve=false,scope="local") {
   }
 
   function updateAC() {
+    if (acBlurTimer) { clearTimeout(acBlurTimer); acBlurTimer = null; }
     const cursor = typeof body.selectionStart === "number" ? body.selectionStart : body.value.length;
     const match = findWikilinkQuery(body.value, cursor);
     if (!match) { hideAC(); return; }
@@ -601,7 +604,13 @@ export function renderVault(surface,app,input,preserve=false,scope="local") {
   body.onkeyup = event => {
     if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) updateAC();
   };
-  body.onblur = () => { setTimeout(hideAC, 120); };
+  body.onfocus = () => {
+    if (acBlurTimer) { clearTimeout(acBlurTimer); acBlurTimer = null; }
+  };
+  body.onblur = () => {
+    if (acBlurTimer) clearTimeout(acBlurTimer);
+    acBlurTimer = setTimeout(() => { acBlurTimer = null; hideAC(); }, 120);
+  };
   body.setAttribute("role", "combobox");
   body.setAttribute("aria-autocomplete", "list");
   body.setAttribute("aria-expanded", "false");
