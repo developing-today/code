@@ -485,8 +485,8 @@ export function ladderStep(
   thresholds: LadderThresholds = DEFAULT_LADDER_THRESHOLDS,
 ): LadderStep {
   if (ceiling === null) return "normal";
-  if (ceiling <= 0) return "refused";
-  const fraction = used / ceiling;
+  if (!Number.isFinite(used) || !Number.isFinite(ceiling) || ceiling <= 0) return "refused";
+  const fraction = Math.max(0, used) / ceiling;
   const prevRank = LADDER_STEPS.indexOf(previous);
   for (const step of ["refused", "degraded", "warning"] as const) {
     const entry = thresholds[step];
@@ -503,6 +503,29 @@ export function worstStep(steps: readonly LadderStep[]): LadderStep {
   let worst = 0;
   for (const s of steps) worst = Math.max(worst, LADDER_STEPS.indexOf(s));
   return LADDER_STEPS[worst];
+}
+
+export interface BudgetHeadroom {
+  remainingBytes: number | null;
+  ratio: number | null;
+  journalReserveBytes: number | null;
+}
+
+/** Compute remaining hard-limit headroom, utilization ratio, and journal-append reserve. */
+export function budgetHeadroom(
+  used: number,
+  ceiling: number | null,
+  thresholds: LadderThresholds = DEFAULT_LADDER_THRESHOLDS,
+): BudgetHeadroom {
+  if (ceiling === null) return { remainingBytes: null, ratio: null, journalReserveBytes: null };
+  if (!Number.isFinite(used) || !Number.isFinite(ceiling) || ceiling <= 0) {
+    return { remainingBytes: 0, ratio: 1, journalReserveBytes: 0 };
+  }
+  const safeUsed = Math.max(0, used);
+  const remainingBytes = Math.max(0, ceiling - safeUsed);
+  const ratio = safeUsed / ceiling;
+  const journalReserveBytes = Math.max(0, ceiling - Math.floor(ceiling * thresholds.refused));
+  return { remainingBytes, ratio, journalReserveBytes };
 }
 
 /** The operator action named by a hard-limit refusal. */
@@ -583,7 +606,12 @@ export function admit(input: AdmissionInput): Checked<Admission> {
     store: input.store,
     backend: input.backend,
   };
-  if (input.delta > 0 && input.used + input.delta > input.ceiling) {
+  if (
+    !Number.isFinite(input.used) ||
+    !Number.isFinite(input.ceiling) ||
+    !Number.isFinite(input.delta) ||
+    (input.delta > 0 && input.used + input.delta > input.ceiling)
+  ) {
     return { ok: false, refusal: { ...base, threshold: 1, action: HARD_LIMIT_ACTION } };
   }
   if (!opAllowed(step, input.op)) {
