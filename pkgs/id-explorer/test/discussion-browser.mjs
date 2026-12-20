@@ -80,6 +80,13 @@ async function exercise(page) {
     // Oracle: a cross-app switch preserves the original target and raster.
     const target = "https://example.invalid/maps?q=4#dock";
     await page.goto(player+"irc&room=links&target="+encodeURIComponent(target));
+    await compose.locator("textarea").waitFor();
+    assert.equal(await panel.locator(".room-options").isVisible(),false);
+    assert.ok(await panel.locator(".chat-window").evaluate(feed=>{
+      const box=feed.getBoundingClientRect();
+      const input=feed.getRootNode().querySelector(".public-composer textarea").getBoundingClientRect();
+      return box.height>=innerHeight*0.4 && box.bottom<=input.top && input.bottom<=innerHeight+1;
+    }),"Chat should leave space to read above its composer");
     await compose.getByText("Add category or image").click();
     await compose.getByLabel("Post category").fill("maps");
     const pixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=","base64");
@@ -103,6 +110,10 @@ async function exercise(page) {
     await compose.locator("[type=file]").setInputFiles({name:"local.png",mimeType:"image/png",buffer:pixel});
     await thumbnail.waitFor({state:"attached"});
     assert.equal(await message.evaluate(node=>node.required),false);
+    const imageToggle=compose.locator(".reader-attachment > summary");
+    await imageToggle.click();
+    assert.ok(await imageToggle.evaluate(el=>parseFloat(getComputedStyle(el).fontSize)>0 &&
+      el.textContent.includes("Image attached")),"Collapsed attachments must stay visible before posting");
     await submit("Maps from chat");
     assert.equal(await thumbnail.count(),0);
     assert.ok(await message.evaluate(node=>node.required));
@@ -122,6 +133,9 @@ async function exercise(page) {
     await panel.getByRole("button",{name:"Retry picture"}).click();
     assert.equal(await raster.evaluate(async img=>{ await img.decode(); return img.currentSrc; }),src);
     assert.equal(publicWrites.length,1);
+    const tools=panel.getByRole("button",{name:"Tools",exact:true});
+    assert.equal(await tools.getAttribute("aria-expanded"),"false");
+    await tools.click();
     await panel.getByText("Filter posts").click();
     await panel.getByLabel("Filter by category").fill("maps");
     await panel.getByLabel("With images").check();
@@ -129,11 +143,29 @@ async function exercise(page) {
     await panel.getByText("Maps from chat",{exact:true}).waitFor();
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await panel.getByRole("button",{name:"Reply",exact:true}).click();
+    // Oracle: the feed and selected reply remain visible simultaneously
+    // when a phone-sized viewport shrinks for the software keyboard.
+    await page.setViewportSize({width:360,height:426});
+    await message.fill("Keep my draft");
+    await page.waitForFunction(()=>{
+      const root=document.querySelector("[data-public-room]").shadowRoot;
+      const input=root.querySelector(".public-composer textarea");
+      const feed=root.querySelector(".room-feed ol").getBoundingClientRect();
+      const field=input.getBoundingClientRect();
+      return root.activeElement===input && field.bottom<=innerHeight+1 &&
+        feed.top>=0 && feed.height>=72 && feed.bottom<=field.top;
+    });
+    assert.equal(await tools.getAttribute("aria-expanded"),"false");
+    assert.equal(await message.inputValue(),"Keep my draft");
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    assert.equal(publicWrites.length,1);
+    await page.setViewportSize({width:360,height:800});
     await submit("At the dock");
     assert.equal(publicWrites[1].replyTo,original);
     const comment = panel.locator("li").filter({hasText:"At the dock"});
     await comment.waitFor();
     const source = await comment.getAttribute("id");
+    await comment.locator(".chat-more > summary").click();
     await follow(comment.getByText("Quote in forum"));
     await compose.locator("blockquote").getByText("At the dock",{exact:true}).waitFor();
     await compose.getByLabel("Topic title").fill("Meet up");
@@ -178,6 +210,7 @@ async function exercise(page) {
     const [pack]=await Promise.all([page.waitForEvent("download"),graph.getByText("Download references").click()]);
     assert.match(pack.suggestedFilename(),/^discussion-.*\.idgraph$/);
     const saved=panel.locator("details.follow-tools");
+    await tools.click();
     await saved.locator("summary").first().click();
     await saved.getByText("Pull once",{exact:true}).click();
     await saved.getByText("Preview only. No copy was saved.",{exact:true}).waitFor();
@@ -202,7 +235,8 @@ async function exercise(page) {
       window.stopPanel=mountDiscussion(slot,{target,mode:"chat"});
     },target);
     const slot=page.locator("#app-slot");
-    await slot.getByText("Maps from chat",{exact:true}).waitFor();
+    // A reply preview also contains this text. Require the actual post.
+    await slot.locator("li p").filter({hasText:/^Maps from chat$/}).waitFor();
     const other=page.locator("id-discussion");
     // Both embeds share the signed-in session but have different targets.
     await other.getByText(/^No posts yet\./).waitFor();
@@ -239,6 +273,7 @@ async function exercise(page) {
     },target);
     assert.deepEqual(latest,["Synced from inside the app","At the dock","Maps from chat"]);
     await page.context().setOffline(true);
+    await tools.click();
     await saved.locator("summary").first().click();
     await saved.getByText("Read saved posts",{exact:true}).click();
     await saved.locator(".saved-body").filter({hasText:"Synced from inside the app"}).waitFor();

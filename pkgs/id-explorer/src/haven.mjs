@@ -2,6 +2,7 @@
 // never crosses this boundary. No timers, currencies or third-party APIs.
 import { dockNumber, lastDock } from "../haven/address.mjs";
 import { lastBoard, puzzle, turn, powered } from "../signal/model.mjs";
+import { BoundedBodyError, readBoundedJson } from "./bounded-body.mjs";
 const capacity = 64, interval = 60_000, reserve = 6, limit = 30;
 const internal = "/internal/drift-haven/";
 const dockId = (store, n) => store.idFromName("drift-haven-v1-" + n);
@@ -45,9 +46,12 @@ export async function routeHaven(request,store,actor) {
     if (!id) return reply({error:"Sign in to play together."},401);
     if (request.headers.get("origin")!==url.origin || request.headers.get("content-type")?.split(";")[0]!=="application/json")
       return reply({error:"Use the controls on this page."},403);
-    const length=Number(request.headers.get("content-length"));
-    if (!(length>0 && length<=256)) return reply({error:"Expected a small action."},413);
-    order = await request.json().catch(()=>null);
+    try {
+      order = await readBoundedJson(request, 256);
+    } catch (err) {
+      if (err instanceof BoundedBodyError && err.status === 413) return reply({error:"Expected a small action."},413);
+      return reply({error:"Unknown dock action."},400);
+    }
     if (!validOrder(order)) return reply({error:"Unknown dock action."},400);
   } else if (request.method!=="GET") return reply({error:"Use GET or POST."},405);
   const tag=order ? null : request.headers.get("if-none-match");

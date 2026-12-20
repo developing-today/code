@@ -66,7 +66,7 @@ jobs:
             exit 1
           fi
           npm test
-      - name: Run the hosted-worker smoke (UserDO + fail-closed matrix)
+      - name: Run the hosted-worker typecheck and smoke (UserDO + fail-closed matrix)
         working-directory: pkgs/id/hosted-worker
         run: |
           if [ ! -f smoke/smoke.mjs ]; then
@@ -74,4 +74,5 @@ jobs:
             exit 1
           fi
           npm install --no-audit --no-fund
+          npm run typecheck
           npm run smoke

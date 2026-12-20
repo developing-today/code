@@ -1,0 +1,21 @@
+[app]
+id = "liars-dice"
+name = "Liar's Dice"
+version = "0.1.0"
+description = "Liar's Dice for 2 to 6 seats where each viewer sees only its own dice, every roll is committed with SHA-256 before bidding, and each call reveals and checks every commitment."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/liars-dice"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/liars-dice-web.wasm"
+purity = "pure"
+permissions = []

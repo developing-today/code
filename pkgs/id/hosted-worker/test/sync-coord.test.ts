@@ -57,3 +57,34 @@ test("SyncCoord expires abandoned live ownership without losing its watermark", 
   assert.equal(replacement.session_id, "recovered");
   assert.deepEqual(replacement.watermark, initial, "expired ownership does not discard the resume watermark");
 });
+
+test("SyncCoord.own and advance execute a single SELECT per call and match persisted state", () => {
+  let now = 2000;
+  let selectCount = 0;
+  const baseSql = makeSql();
+  const countingSql: SqlStorageLike = {
+    exec(query, ...params) {
+      if (/^\s*select/i.test(query)) selectCount++;
+      return baseSql.exec(query, ...params);
+    },
+  };
+  const coord = new SyncCoord(countingSql, "tenant-a", () => now);
+
+  const owned = coord.own("peer-a", "session-1", [
+    { author: "author-b", next_seq: 1, head: "event-b0" },
+    { author: "author-a", next_seq: 3, head: "event-a2" },
+  ]);
+  assert.equal(selectCount, 1, "own() should perform only one SELECT");
+  assert.deepEqual(owned, coord.get("peer-a"));
+
+  selectCount = 0;
+  now += 50;
+  const advanced = coord.advance("peer-a", "session-1", [
+    { author: "author-b", next_seq: 2, head: "event-b1" },
+    { author: "author-a", next_seq: 4, head: "event-a3" },
+  ]);
+  assert.equal(selectCount, 1, "advance() should perform only one SELECT");
+  assert.equal(advanced.started_ms, 2000);
+  assert.equal(advanced.updated_ms, 2050);
+  assert.deepEqual(advanced, coord.get("peer-a"));
+});
