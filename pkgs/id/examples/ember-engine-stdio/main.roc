@@ -5,15 +5,42 @@ app [program] {
 
 import engine.Engine
 
-Model : { state : Engine.State, reply : Str }
+Workshop : { state : Engine.State, reply : Str }
+Model : { current : Workshop, previous : List(Engine.State) }
 
 program = { init, update, view }
 
 init : U64 -> Model
-init = |_| { state: Engine.start({}), reply: "Build a workshop and make 20 ingots. Type help." }
+init = |_| { current: { state: Engine.start({}), reply: "Build a workshop and make 20 ingots. Type help." }, previous: [] }
 
 update : Model, Str -> Model
-update = |model, raw| match Str.trim(raw) {
+update = |model, raw| match Str.split_on(Str.trim(raw), " ") {
+    ["restart"] => init(0)
+    ["undo"] => match model.previous {
+        [older] => { current: { state: older, reply: "UNDID last workshop action" }, previous: [] }
+        _ => { ..model, current: { ..model.current, reply: "Nothing to undo." } }
+    }
+    ["load", token] => match Engine.restore(token) {
+        Err(_) => { ..model, current: { ..model.current, reply: "ERROR invalid EE1 checkpoint" } }
+        Ok(state) => { current: { state, reply: "LOADED EE1" }, previous: [] }
+    }
+    _ => {
+        current = workshop_update(model.current, raw)
+        previous = if changed(model.current.state, current.state) { [model.current.state] } else { model.previous }
+        { current, previous }
+    }
+}
+
+changed : Engine.State, Engine.State -> Bool
+changed = |a, b|
+    a.ore != b.ore or a.wood != b.wood or a.fuel != b.fuel or a.ingots != b.ingots or a.total != b.total
+        or a.kiln != b.kiln or a.bellows != b.bellows or a.ticks != b.ticks
+
+view : Model -> Str
+view = |model| workshop_view(model.current)
+
+workshop_update : Workshop, Str -> Workshop
+workshop_update = |model, raw| match Str.trim(raw) {
     "gather" => { state: Engine.gather(model.state), reply: "GATHERED ore and wood" }
     "kiln" => resolve(model, Engine.build_kiln(model.state), "BUILT kiln")
     "fuel" => resolve(model, Engine.fuel(model.state), "FUELED kiln")
@@ -21,12 +48,11 @@ update = |model, raw| match Str.trim(raw) {
     "tick" => resolve(model, Engine.advance(model.state, 1), "ADVANCED 1 tick")
     "work" => resolve(model, Engine.advance(model.state, 4), "ADVANCED 4 ticks")
     "shift" => resolve(model, Engine.advance(model.state, 20), "ADVANCED 20 ticks")
-    "help" => { ..model, reply: "gather [1-60]; kiln (6 ore, 4 wood); fuel [1-60] (1 wood each); advance <1-60>; forecast <1-60>; smelt <1-60>; tick/work/shift (1/4/20 ticks); bellows (4 ingots); look; save; load <EE1 token>; restart; quit." }
+    "help" => { ..model, reply: "gather [1-60]; kiln (6 ore, 4 wood); fuel [1-60] (1 wood each); advance <1-60>; forecast <1-60>; smelt <1-60>; tick/work/shift (1/4/20 ticks); bellows (4 ingots); look; save; load <EE1 token>; undo; restart; quit." }
     "save" => match Engine.snapshot(model.state) {
         Err(_) => { ..model, reply: "ERROR invalid workshop state" }
         Ok(token) => { ..model, reply: token }
     }
-    "restart" => init(0)
     "look" | "" => model
     "quit" => { ..model, reply: "BYE ember-engine" }
     _ => match Str.split_on(Str.trim(raw), " ") {
@@ -64,15 +90,11 @@ update = |model, raw| match Str.trim(raw) {
             Ok(count) => resolve(model, Engine.advance(model.state, count),
                 Str.join_with(["ADVANCED ", U64.to_str(count), " ticks"], ""))
         }
-        ["load", token] => match Engine.restore(token) {
-            Err(_) => { ..model, reply: "ERROR invalid EE1 checkpoint" }
-            Ok(state) => { state, reply: "LOADED EE1" }
-        }
         _ => { ..model, reply: "Unknown command. Type help." }
     }
 }
 
-forecast : Model, U64 -> Model
+forecast : Workshop, U64 -> Workshop
 forecast = |model, count| match Engine.advance(model.state, count) {
     Err(_) => { ..model, reply: "ERROR forecast unavailable" }
     Ok(projected) => {
@@ -83,7 +105,7 @@ forecast = |model, count| match Engine.advance(model.state, count) {
     }
 }
 
-smelt : Model, U64 -> Model
+smelt : Workshop, U64 -> Workshop
 smelt = |model, target| {
     initial = model.state
     result = List.fold(List.repeat(0.U8, target), { state: initial, elapsed: 0.U64 }, |before, _| {
@@ -129,7 +151,7 @@ batch_count = |value| {
     }
 }
 
-resolve : Model, Try(Engine.State, Engine.Failure), Str -> Model
+resolve : Workshop, Try(Engine.State, Engine.Failure), Str -> Workshop
 resolve = |model, result, message| match result {
     Ok(state) => { state, reply: message }
     Err(reason) => {
@@ -145,8 +167,8 @@ resolve = |model, result, message| match result {
     }
 }
 
-view : Model -> Str
-view = |model| {
+workshop_view : Workshop -> Str
+workshop_view = |model| {
     s = model.state
     milestone = if Engine.milestone(s) { "complete" } else { "in-progress" }
     kiln = if s.kiln { "built" } else { "none" }

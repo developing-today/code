@@ -33,3 +33,8 @@ and stops without advancing idle time; EE1 format is unchanged.
 Use forecast <1-60> to preview production and remaining ore and fuel
 for an advance of that many ticks. A forecast does not change the clock,
 inventory, upgrades, or save token.
+
+Use undo to reverse the most recent command that changed the workshop,
+including a batch. Forecasts, saves and rejected commands do not spend
+that undo. A successful load or restart clears it. Undo is session-only;
+it is not stored in the unchanged EE1 format.
