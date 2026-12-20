@@ -26,7 +26,7 @@ update = |model, raw| match List.keep_if(Str.split_on(Str.trim(raw), " "), |word
     ["help"] => { ..model, reply: help }
     ["restart"] => init(0)
     ["quit"] => { ..model, reply: "BYE archivists-conspiracy" }
-    ["set", who, where, what] => match (read_person(who), read_room(where), read_object(what)) {
+    ["set", who, room_arg, what] => match (read_person(who), read_room(room_arg), read_object(what)) {
         (Ok(person), Ok(room), Ok(item)) => {
             proposal : Case.Assignment
             proposal = { person, room, item }
