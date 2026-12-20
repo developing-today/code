@@ -28,3 +28,8 @@ Shuffle.recover can recover a full board with no legal swaps by trying
 up to 16 seeded permutations of its existing tiles. It accepts only a
 settled arrangement with a legal swap. A playable board and its seed are
 returned unchanged; failure leaves the original board with its caller.
+
+`Hint.all` lists each legal adjacent swap once, visiting row-major cells
+and trying right before down. Invalid boards or boards with a pending
+match are refused. It does not consume a refill seed or apply any move.
+Use `Hint.first` for a short-circuit suggestion when you only need one.
