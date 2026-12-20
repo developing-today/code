@@ -18,3 +18,8 @@ The Floodgate Watch is the third pure chapter. Restore the pump, lower
 the water, open the gate and escort the keeper. The rules guard each
 step, including repeat collection of the valve wheel. Host and save
 support for this episode are separate work.
+
+FloodgateCheckpoint uses BL3, a ten-byte local save: room then flags
+for carried wheel, fitted pump, drained race, raised gate and rescued
+keeper. The validator rejects steps that skip prerequisites or claim a
+rescue away from the gate. BL1 and BL2 formats are unchanged.
