@@ -27,3 +27,9 @@ and story, and the number of commissions currently possible. Commissions
 are hidden until the cellar opens. The same action rules decide whether
 something is ready, including the turn budget and stock. Reading the
 journal does not advance a turn or change the DI1 checkpoint.
+
+At the counter, use `talk` to see today's repair and story-night options.
+`talk next` / `talk previous` cycle available choices; `talk choose` applies
+the focused action if it is still available. Disabled choices explain why
+and can't be selected. Browsing doesn't spend a turn. Counter focus isn't
+saved in DI1; the existing direct commands still work.

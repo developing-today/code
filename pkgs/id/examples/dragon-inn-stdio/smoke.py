@@ -78,3 +78,20 @@ assert journal[11][:-1] == journal[10][:-1] and journal[11][-1].endswith("Fillab
 assert journal[12][-1] == "ORDER SENT." and journal[13][-1].endswith("Fillable commissions 0/3 active"), journal
 assert journal[13][:-1] == journal[12][:-1] and journal[14][-1] == "DI1:3:1:18:0:1:5:0", journal
 print("ID_DRAGON_INN_JOURNAL_NATIVE_OK")
+
+counter = play(("talk choose", "talk", "talk next", "forage", "talk next",
+                "talk previous", "talk choose", "talk", "story", "talk choose",
+                "talk", "load DI1:1:1:6:0:1:2:1", "talk choose", "talk", "talk choose", "save", "quit"))
+assert counter[1][:-1] == counter[0][:-1] and "choice unavailable" in counter[1][-1], counter
+assert counter[2][-1] == "COUNTER: What shall we do for the inn? Repair the inn (Needs two wood); > Host a story night", counter
+assert counter[3] == counter[2], counter
+assert "> Repair the inn" in counter[5][-1] and "> Host a story night" in counter[6][-1], counter
+assert counter[7][-1] == "HOSTED a story night for one renown.", counter
+assert "> Repair the inn" in counter[8][-1] and "Already done today" in counter[8][-1], counter
+assert counter[10][-1].startswith("REPAIRED") and counter[10][0].startswith("DRAGON INN day=1 turns=0"), counter
+assert "> " not in counter[11][-1], counter
+assert counter[13][:-1] == counter[12][:-1] and "choice unavailable" in counter[13][-1], counter
+assert counter[15][-1] == "HOSTED a story night for one renown." and counter[16][-1] == "DI1:1:0:4:0:1:3:3", counter
+stale = play(("talk", "story", "talk choose", "quit"))
+assert stale[3][:-1] == stale[2][:-1] and "choice unavailable" in stale[3][-1], stale
+print("ID_DRAGON_INN_DIALOGUE_NATIVE_OK")

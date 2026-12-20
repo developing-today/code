@@ -6,13 +6,14 @@ app [program] {
 
 import inn.Inn
 import widgets.QuestLog
+import widgets.Dialogue
 
-Model : { state : Inn.State, reply : Str }
+Model : { state : Inn.State, reply : Str, conversation : Str }
 
 program = { init, update, view }
 
 init : U64 -> Model
-init = |_| { state: Inn.start({}), reply: "Restore the inn. Earn four renown to open the cellar. Type help." }
+init = |_| { state: Inn.start({}), conversation: "", reply: "Restore the inn. Earn four renown to open the cellar. Type help." }
 
 update : Model, Str -> Model
 update = |model, raw| match Str.trim(raw) {
@@ -24,7 +25,11 @@ update = |model, raw| match Str.trim(raw) {
     "cellar" => if Inn.cellar_open(model.state) {
         { ..model, reply: "CELLAR OPEN. The inn can store provisions again." }
     } else { { ..model, reply: "CELLAR LOCKED. Reach four renown." } }
-    "help" => { ..model, reply: "forage; batch (1 herb); repair (2 wood); story (2 coins); tomorrow; cellar; journal; orders; dispatch <provisions|preserves|crates>; look; save; load <DI1 token>; restart; quit. Repair and story once per day." }
+    "help" => { ..model, reply: "forage; batch (1 herb); repair (2 wood); story (2 coins); tomorrow; cellar; journal; talk; talk next; talk previous; talk choose; orders; dispatch <provisions|preserves|crates>; look; save; load <DI1 token>; restart; quit. Repair and story once per day." }
+    "talk" => talk(model, Dialogue.Cursor.Stay)
+    "talk next" => talk(model, Dialogue.Cursor.Next)
+    "talk previous" => talk(model, Dialogue.Cursor.Previous)
+    "talk choose" => choose_talk(model)
     "journal" => { ..model, reply: journal(model.state) }
     "orders" => if Inn.cellar_open(model.state) {
         { ..model, reply: order_board }
@@ -44,10 +49,52 @@ update = |model, raw| match Str.trim(raw) {
         }
         ["load", token] => match Inn.restore(token) {
             Err(_) => { ..model, reply: "ERROR invalid DI1 checkpoint." }
-            Ok(state) => { state, reply: "LOADED DI1" }
+            Ok(state) => { state, conversation: "", reply: "LOADED DI1" }
         }
         _ => { ..model, reply: "Unknown command. Type help." }
     }
+}
+
+counter_prompt : Str
+counter_prompt = "COUNTER: What shall we do for the inn?"
+
+counter_choices : Inn.State -> List(Dialogue.Choice)
+counter_choices = |state| [
+    { id: "repair", label: "Repair the inn", availability: availability(state, Inn.Action.Repair, state.repaired, "Needs two wood") },
+    { id: "story", label: "Host a story night", availability: availability(state, Inn.Action.Story, state.story_done, "Needs two coins") },
+]
+
+availability : Inn.State, Inn.Action, Bool, Str -> Dialogue.Availability
+availability = |state, action, done, need| {
+    if done { Dialogue.Availability.Disabled("Already done today") }
+    else if state.turns == 0 { Dialogue.Availability.Disabled("No turns left") }
+    else { match Inn.act(state, action) {
+        Ok(_) => Dialogue.Availability.Enabled
+        Err(_) => Dialogue.Availability.Disabled(need)
+    } }
+}
+
+talk : Model, Dialogue.Cursor -> Model
+talk = |model, cursor| match Dialogue.project(counter_prompt, counter_choices(model.state), model.conversation, cursor) {
+    Err(_) => { ..model, reply: "ERROR invalid counter conversation." }
+    Ok(panel) => {
+        focused = match panel.focus {
+            Dialogue.Focus.On(id) => id
+            Dialogue.Focus.None => ""
+        }
+        labels = List.map(panel.choices, |choice| match choice.availability {
+            Dialogue.Availability.Enabled => if choice.id == focused { Str.join_with(["> ", choice.label], "") } else { choice.label }
+            Dialogue.Availability.Disabled(reason) => Str.join_with([choice.label, " (", reason, ")"], "")
+        })
+        { ..model, conversation: focused, reply: Str.join_with([panel.prompt, Str.join_with(labels, "; ")], " ") }
+    }
+}
+
+choose_talk : Model -> Model
+choose_talk = |model| match Dialogue.choose(counter_prompt, counter_choices(model.state), model.conversation) {
+    Ok("repair") => perform({ ..model, conversation: "" }, Inn.Action.Repair, "REPAIRED the inn for three coins and two renown.")
+    Ok("story") => perform({ ..model, conversation: "" }, Inn.Action.Story, "HOSTED a story night for one renown.")
+    _ => { ..model, conversation: "", reply: "Counter choice unavailable. Type talk." }
 }
 
 journal : Inn.State -> Str
@@ -123,7 +170,7 @@ order_line = |name, order| {
 
 dispatch : Model, Inn.Order -> Model
 dispatch = |model, order| match Inn.dispatch_order(model.state, order) {
-    Ok(state) => { state, reply: "ORDER SENT." }
+    Ok(state) => { ..model, state, reply: "ORDER SENT." }
     Err(reason) => {
         reply = match reason {
             Inn.OrderFailure.BadState => "ERROR invalid inn state."
@@ -141,7 +188,7 @@ perform = |model, action, message| resolve(model, Inn.act(model.state, action), 
 
 resolve : Model, Try(Inn.State, Inn.Failure), Str -> Model
 resolve = |model, result, message| match result {
-    Ok(state) => { state, reply: message }
+    Ok(state) => { ..model, state, reply: message }
     Err(reason) => {
         reply = match reason {
             Inn.Failure.BadState => "ERROR invalid inn state."
