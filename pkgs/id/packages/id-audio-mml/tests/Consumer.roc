@@ -83,3 +83,27 @@ expect match (
         List.len(line.events) == 128 and line.length_ticks == 2048
     _ => Bool.False
 }
+
+expect match Source.parse("a O0c r O8b o4c") {
+    Ok(line) =>
+        line.length_ticks == 80 and
+        List.map(line.events, |e| (e.start_tick, e.midi)) == [(0, 69), (16, 12), (48, 119), (64, 60)]
+    Err(_) => Bool.False
+}
+
+expect match (Source.parse("o9"), Source.parse("o"), Source.parse("o08"), Source.parse("o 4")) {
+    (Err(Source.Failure.BadOctave(1)), Err(Source.Failure.BadOctave(1)),
+     Err(Source.Failure.BadOctave(1)), Err(Source.Failure.BadOctave(1))) => Bool.True
+    _ => Bool.False
+}
+
+expect {
+    full = Str.join_with(List.repeat("c", 128), "")
+    trailing = Str.join_with([full, "o8"], "")
+    too_many = Str.join_with([full, "o8c"], "")
+    match (Source.parse(trailing), Source.parse(too_many)) {
+        (Ok(line), Err(Source.Failure.TooManyTokens)) =>
+            List.len(line.events) == 128 and line.length_ticks == 2048
+        _ => Bool.False
+    }
+}
