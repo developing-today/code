@@ -24,8 +24,9 @@ In the extended parser and native export, `c8&t60 c8` sustains one note through
 the tempo change. A tie must join adjacent notes of the same sounding pitch,
 including enharmonic spellings. Rests, wrong pitch and dangling ties are errors.
 
-For a constant-tempo phrase, use --repeat 2 --gap-ticks 4 to export two
+Use `--repeat 2 --gap-ticks 4` to export two
 copies with four ticks of added silence between them (there are 16 ticks
 per quarter note). The original phrase's rests are preserved. Repetition
-is finite, stays inside the original MIDI limits, and rejects mid-phrase
-tempo changes. Existing single-copy exports still support tempo changes.
+is finite and stays inside the original MIDI limits. Inline tempo changes
+repeat with the phrase: the final tempo holds through each added gap, and
+the original opening tempo returns when the next copy begins.
