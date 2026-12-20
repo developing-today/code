@@ -1,34 +1,136 @@
 app [program] {
     pf: platform "../roc-stdio/platform.roc",
     engine: "../../packages/id-ember-engine/package.roc",
+    orders: "../../packages/id-ember-contracts/package.roc",
 }
 
 import engine.Engine
+import orders.Orders
 
 Workshop : { state : Engine.State, reply : Str }
-Model : { current : Workshop, previous : List(Engine.State) }
+History : { state : Engine.State, progress : Orders.Progress }
+Model : { current : Workshop, previous : List(History), progress : Orders.Progress }
 
 program = { init, update, view }
 
 init : U64 -> Model
-init = |_| { current: { state: Engine.start({}), reply: "Build a workshop and make 20 ingots. Type help." }, previous: [] }
+init = |_| { current: { state: Engine.start({}), reply: "Build a workshop and make 20 ingots. Type help." }, previous: [], progress: Orders.start({}) }
 
 update : Model, Str -> Model
 update = |model, raw| match Str.split_on(Str.trim(raw), " ") {
     ["restart"] => init(0)
     ["undo"] => match model.previous {
-        [older] => { current: { state: older, reply: "UNDID last workshop action" }, previous: [] }
-        _ => { ..model, current: { ..model.current, reply: "Nothing to undo." } }
+        [older] => { current: { state: older.state, reply: "UNDID last workshop action" }, previous: [], progress: older.progress }
+        _ => note(model, "Nothing to undo.")
     }
-    ["load", token] => match Engine.restore(token) {
-        Err(_) => { ..model, current: { ..model.current, reply: "ERROR invalid EE1 checkpoint" } }
-        Ok(state) => { current: { state, reply: "LOADED EE1" }, previous: [] }
+    ["orders"] => note(model, order_board(model))
+    ["deliver"] => deliver_order(model)
+    ["save"] => match Engine.snapshot(model.current.state) {
+        Err(_) => note(model, "ERROR invalid workshop state")
+        Ok(token) => {
+            phase = phase_code(model.progress)
+            if phase == "0" { note(model, token) }
+            else { note(model, Str.join_with(["EO1", phase, token], "/")) }
+        }
     }
-    _ => {
-        current = workshop_update(model.current, raw)
-        previous = if changed(model.current.state, current.state) { [model.current.state] } else { model.previous }
-        { current, previous }
+    ["load", token] => load_campaign(model, token)
+    ["bellows"] => if !model.current.state.bellows and model.current.state.ingots >= 4 and available_stock(model) < 4 {
+        note(model, "NEED 4 available ingots for bellows")
+    } else { run_workshop(model, raw) }
+    _ => run_workshop(model, raw)
+}
+
+run_workshop : Model, Str -> Model
+run_workshop = |model, raw| {
+    current = workshop_update(model.current, raw)
+    previous = if changed(model.current.state, current.state) { [history(model)] } else { model.previous }
+    { ..model, current, previous }
+}
+
+note : Model, Str -> Model
+note = |model, reply| { ..model, current: { ..model.current, reply } }
+
+history : Model -> History
+history = |model| { state: model.current.state, progress: model.progress }
+
+phase_code : Orders.Progress -> Str
+phase_code = |progress| match progress {
+    Orders.Progress.NewWorkshop => "0"
+    Orders.Progress.LanternsDone => "1"
+    Orders.Progress.PumpDone => "2"
+    Orders.Progress.OrdersDone => "3"
+}
+
+order_cost : Orders.Progress -> U64
+order_cost = |progress| match Orders.next(progress) {
+    [spec] => spec.ingots
+    _ => 0
+}
+
+reserved : Orders.Progress -> U64
+reserved = |progress| {
+    first = order_cost(Orders.Progress.NewWorkshop)
+    second = order_cost(Orders.Progress.LanternsDone)
+    third = order_cost(Orders.Progress.PumpDone)
+    match progress {
+        Orders.Progress.NewWorkshop => 0
+        Orders.Progress.LanternsDone => first
+        Orders.Progress.PumpDone => first + second
+        Orders.Progress.OrdersDone => first + second + third
     }
+}
+
+available_stock : Model -> U64
+available_stock = |model| model.current.state.ingots - reserved(model.progress)
+
+order_board : Model -> Str
+order_board = |model| {
+    merit = U64.to_str(Orders.score(model.progress))
+    match Orders.next(model.progress) {
+        [spec] => Str.join_with(["ORDER ", spec.label, " needs ", U64.to_str(spec.ingots), " ingots; available=",
+            U64.to_str(available_stock(model)), " merit=", merit], "")
+        _ => Str.join_with(["ALL ORDERS COMPLETE; merit=", merit], "")
+    }
+}
+
+deliver_order : Model -> Model
+deliver_order = |model| match Orders.next(model.progress) {
+    [spec] => match Orders.fulfill(model.progress, spec.project, available_stock(model)) {
+        Err(Orders.Failure.Shortfall(missing)) => note(model, Str.join_with(["NEED ", U64.to_str(missing), " more available ingots"], ""))
+        Err(_) => note(model, "ERROR order no longer available")
+        Ok(receipt) => {
+            advanced = { ..model, previous: [history(model)], progress: receipt.progress }
+            note(advanced, Str.join_with(["DELIVERED ", spec.label, "; available=", U64.to_str(receipt.remaining),
+                " merit=", U64.to_str(Orders.score(receipt.progress))], ""))
+        }
+    }
+    _ => note(model, order_board(model))
+}
+
+load_campaign : Model, Str -> Model
+load_campaign = |model, token| {
+    if List.len(Str.to_utf8(token)) > 72 { note(model, "ERROR invalid EO1 checkpoint") }
+    else { match Str.split_on(token, "/") {
+        ["EO1", phase, workshop] => {
+            decoded = match phase {
+                "1" => Ok(Orders.Progress.LanternsDone)
+                "2" => Ok(Orders.Progress.PumpDone)
+                "3" => Ok(Orders.Progress.OrdersDone)
+                _ => Err(Invalid)
+            }
+            match (decoded, Engine.restore(workshop)) {
+                (Ok(progress), Ok(state)) => if state.ingots >= reserved(progress) {
+                    { current: { state, reply: "LOADED EO1" }, previous: [], progress }
+                } else { note(model, "ERROR invalid EO1 checkpoint") }
+                _ => note(model, "ERROR invalid EO1 checkpoint")
+            }
+        }
+        [workshop] => match Engine.restore(workshop) {
+            Err(_) => note(model, "ERROR invalid EE1 checkpoint")
+            Ok(state) => { current: { state, reply: "LOADED EE1" }, previous: [], progress: Orders.start({}) }
+        }
+        _ => note(model, "ERROR invalid EO1 checkpoint")
+    } }
 }
 
 changed : Engine.State, Engine.State -> Bool
@@ -37,7 +139,7 @@ changed = |a, b|
         or a.kiln != b.kiln or a.bellows != b.bellows or a.ticks != b.ticks
 
 view : Model -> Str
-view = |model| workshop_view(model.current)
+view = |model| workshop_view({ ..model.current, state: { ..model.current.state, ingots: available_stock(model) } })
 
 workshop_update : Workshop, Str -> Workshop
 workshop_update = |model, raw| match Str.trim(raw) {
@@ -48,11 +150,7 @@ workshop_update = |model, raw| match Str.trim(raw) {
     "tick" => resolve(model, Engine.advance(model.state, 1), "ADVANCED 1 tick")
     "work" => resolve(model, Engine.advance(model.state, 4), "ADVANCED 4 ticks")
     "shift" => resolve(model, Engine.advance(model.state, 20), "ADVANCED 20 ticks")
-    "help" => { ..model, reply: "gather [1-60]; kiln (6 ore, 4 wood); fuel [1-60] (1 wood each); advance <1-60>; forecast <1-60>; smelt <1-60>; tick/work/shift (1/4/20 ticks); bellows (4 ingots); look; save; load <EE1 token>; undo; restart; quit." }
-    "save" => match Engine.snapshot(model.state) {
-        Err(_) => { ..model, reply: "ERROR invalid workshop state" }
-        Ok(token) => { ..model, reply: token }
-    }
+    "help" => { ..model, reply: "gather [1-60]; kiln (6 ore, 4 wood); fuel [1-60] (1 wood each); advance <1-60>; forecast <1-60>; smelt <1-60>; tick/work/shift (1/4/20 ticks); bellows (4 ingots); look; orders; deliver; save; load <EE1 or EO1 token>; undo; restart; quit." }
     "look" | "" => model
     "quit" => { ..model, reply: "BYE ember-engine" }
     _ => match Str.split_on(Str.trim(raw), " ") {

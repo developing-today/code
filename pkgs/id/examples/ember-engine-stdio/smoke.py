@@ -93,3 +93,22 @@ assert undo[10] == undo[5] and undo[11][-1] == "Nothing to undo.", undo
 assert undo[14][:-1] == undo[13][:-1] and undo[14][-1] == "Nothing to undo.", undo
 assert undo[17][:-1] == undo[0][:-1] and undo[17][-1] == "Nothing to undo.", undo
 print("ID_EMBER_ENGINE_UNDO_OK")
+
+orders = play(("orders", "deliver", "load EE1:0:0:0:42:42:42:1", "deliver", "save", "undo",
+               "orders", "load EO1/1/EE1:0:0:0:42:42:42:1", "undo", "deliver", "deliver",
+               "deliver", "save", "load EO1/3/EE1:0:0:0:36:36:36:1", "orders", "bellows", "save", "quit"))
+assert orders[1][-1] == "ORDER Harbor lanterns needs 5 ingots; available=0 merit=0", orders
+assert orders[2][:-1] == orders[1][:-1] and orders[2][-1] == "NEED 5 more available ingots", orders
+assert orders[4][-1] == "DELIVERED Harbor lanterns; available=37 merit=2", orders
+assert orders[5][-1] == "EO1/1/EE1:0:0:0:42:42:42:1", orders
+assert orders[6][:-1] == orders[3][:-1] and orders[6][-1] == "UNDID last workshop action", orders
+assert orders[7][-1] == "ORDER Harbor lanterns needs 5 ingots; available=42 merit=0", orders
+assert orders[8][:-1] == orders[4][:-1] and orders[9][-1] == "Nothing to undo.", orders
+assert orders[10][-1] == "DELIVERED Village water pump; available=25 merit=7", orders
+assert orders[11][-1] == "DELIVERED Hilltop observatory; available=5 merit=16", orders
+assert orders[12][:-1] == orders[11][:-1] and orders[12][-1] == "ALL ORDERS COMPLETE; merit=16", orders
+assert orders[13][-1] == "EO1/3/EE1:0:0:0:42:42:42:1", orders
+assert orders[14][:-1] == orders[13][:-1] and orders[14][-1] == "ERROR invalid EO1 checkpoint", orders
+assert orders[16][2] == "kiln=built bellows=built" and "ingots=1 total=42" in orders[16][1], orders
+assert orders[17][-1] == "EO1/3/EE1:0:0:0:38:42:42:2", orders
+print("ID_EMBER_ENGINE_ORDERS_OK")
