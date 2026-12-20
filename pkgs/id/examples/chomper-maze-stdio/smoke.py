@@ -87,3 +87,17 @@ assert records[14][-1] == "CLEARED", records
 assert records[15][-1].endswith("tutorial=10/1 power=270/4 chase=-"), records
 assert records[19][-1] == records[15][-1] and records[19][0].startswith("CHOMPER MAZE tutorial playing"), records
 print("ID_CHOMPER_MAZE_RECORDS_OK")
+
+audit = play(("south", "save", "audit CM1:power:e,e,e,e", "audit CM1:power:e,e,e,e 0",
+              "audit CM1:power:e,e,e,e 1", "audit CM1:chase:e,e", "audit CM1:tutorial:e,e 0",
+              "audit CM1:power:e,e,e,e 5", "audit CM1:power:e,e,e,e 01", "save", "records", "quit"))
+assert audit[3][-1].startswith("AUDIT power turn=4/4 won score=270 power=0 pellets=0 "), audit
+assert audit[4][-1] == "AUDIT power turn=0/4 playing score=0 power=0 pellets=3 player=8 ghost=10", audit
+assert audit[5][-1].startswith("AUDIT power turn=1/4 playing score=50 power=3 pellets=2 "), audit
+assert audit[6][-1].startswith("AUDIT chase turn=2/2 lost score=20 power=0 pellets=15 "), audit
+assert audit[7][-1] == "ERROR invalid CM1 checkpoint", audit
+assert audit[8][-1] == "ERROR turn exceeds checkpoint length" and "ERROR expected" in audit[9][-1], audit
+assert all(f[:-1] == audit[1][:-1] for f in audit[2:12]), audit
+assert audit[2][-1] == audit[10][-1] == "CM1:chase:s", audit
+assert audit[11][-1] == "BEST points/turns tutorial=- power=- chase=-", audit
+print("ID_CHOMPER_MAZE_AUDIT_OK")

@@ -38,3 +38,9 @@ records. Save a cleared replay as CM1 if you want to carry it between
 processes, and use record <CM1 token> to check and import that score
 without changing your current round. These are local practice records,
 not published scores or proof of live play.
+
+Use `audit <CM1 token>` to replay and inspect a separate saved run without
+loading it or updating personal records. Append a turn index (0 = starting
+board) to inspect an intermediate score, remaining pellets, power and
+positions. The entire token must be a valid replay even when inspecting
+an early turn. This is local replay inspection, not a public score proof.
