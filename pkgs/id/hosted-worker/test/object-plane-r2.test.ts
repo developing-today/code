@@ -1017,4 +1017,32 @@ test("workerd WebIDL R2Range prototype (suffix: undefined) passes matchesExactRa
   assert.deepEqual(await readStreamAll((await plane.readStream(sha, cap, { now: NOW })).body), payload.subarray(500, 532));
 });
 
+test("R2ObjectPlaneAdapter validates stagingTtlSeconds and isolates capabilityKey mutations", async () => {
+  const r2 = new RichMemoryR2();
+  for (const badTtl of [0, -1, 1.5, Number.NaN]) {
+    assert.throws(
+      () => new R2ObjectPlaneAdapter({
+        bucket: r2.asBucket(),
+        partition: US_PRIVATE,
+        capabilityKey: KEY,
+        stagingTtlSeconds: badTtl,
+      }),
+      (err: unknown) => err instanceof FailClosed && err.code === "object_plane_misconfigured",
+    );
+  }
+  const callerKey = KEY.slice();
+  const plane = new R2ObjectPlaneAdapter({
+    bucket: r2.asBucket(),
+    partition: US_PRIVATE,
+    capabilityKey: callerKey,
+  });
+  // Mutating the caller's buffer after construction must not invalidate receipt/capability HMACs.
+  callerKey.fill(0);
+  const staged = await plane.putStaged(PAYLOAD, { now: NOW });
+  const head = await plane.publish(staged.stagingId, staged.contentId, { now: NOW });
+  assert.equal(head.sizeBytes, PAYLOAD.length);
+  const cap = await plane.mintCapability({ contentId: staged.contentId, expiresAt: FUTURE });
+  assert.deepEqual((await plane.read(staged.contentId, cap, { now: NOW })).bytes, PAYLOAD);
+});
+
 

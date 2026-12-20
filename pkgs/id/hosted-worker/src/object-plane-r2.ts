@@ -119,6 +119,8 @@ export const R2_CAPABILITY_MATRIX: AdapterCapabilityMatrix = {
   ],
 };
 
+const TEXT_ENCODER = new TextEncoder();
+const TEXT_DECODER = new TextDecoder();
 const STAGING_ID_RE = /^stg_[0-9a-f]{64}$/;
 const TMP_STAGING_ID_RE = /^tmp_[0-9a-zA-Z_-]+$/;
 const HEX64_RE = /^[0-9a-f]{64}$/;
@@ -378,15 +380,18 @@ function stagingReceiptBinding(
   ].join("|");
 }
 
-async function hmacSha256Hex(key: Uint8Array, message: string): Promise<string> {
-  const cryptoKey = await crypto.subtle.importKey(
+function importHmacKey(key: Uint8Array): Promise<CryptoKey> {
+  return crypto.subtle.importKey(
     "raw",
     key as BufferSource,
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign"],
   );
-  const sig = await crypto.subtle.sign("HMAC", cryptoKey, new TextEncoder().encode(message) as BufferSource);
+}
+
+async function hmacSha256HexWithKey(cryptoKey: CryptoKey, message: string): Promise<string> {
+  const sig = await crypto.subtle.sign("HMAC", cryptoKey, TEXT_ENCODER.encode(message) as BufferSource);
   return bytesToHex(new Uint8Array(sig));
 }
 
@@ -519,7 +524,7 @@ async function readJson(bucket: R2BucketLike, key: string): Promise<Record<strin
   const found = await bucket.get(key);
   if (!found) return null;
   try {
-    return JSON.parse(new TextDecoder().decode(await readAllBytes(found.body)));
+    return JSON.parse(TEXT_DECODER.decode(await readAllBytes(found.body)));
   } catch {
     return null;
   }
@@ -537,6 +542,7 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
   private primary: R2ListableBucket;
   private replicaBuckets: R2BucketLike[];
   private capabilityKey: Uint8Array;
+  private cachedHmacKey?: Promise<CryptoKey>;
   private stagingTtlSeconds: number;
   private audit: DeleteAuditSink;
   private newId: () => string;
@@ -556,11 +562,15 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
     if (!Number.isSafeInteger(maxParts) || maxParts <= 0 || maxParts > R2_MAX_PARTS) {
       throw new FailClosed(500, "object_plane_misconfigured", "maxParts must be a positive integer <= R2_MAX_PARTS");
     }
+    const stagingTtlSeconds = opts.stagingTtlSeconds ?? R2_STAGING_TTL_SECONDS;
+    if (!Number.isSafeInteger(stagingTtlSeconds) || stagingTtlSeconds <= 0) {
+      throw new FailClosed(500, "object_plane_misconfigured", "stagingTtlSeconds must be a positive safe integer");
+    }
     this.partition = opts.partition;
     this.primary = opts.bucket;
     this.replicaBuckets = (opts.replicas ?? []).map((r) => r.bucket);
-    this.capabilityKey = opts.capabilityKey;
-    this.stagingTtlSeconds = opts.stagingTtlSeconds ?? R2_STAGING_TTL_SECONDS;
+    this.capabilityKey = opts.capabilityKey.slice();
+    this.stagingTtlSeconds = stagingTtlSeconds;
     this.audit = opts.audit ?? (() => undefined);
     this.newId = opts.newId ?? (() => crypto.randomUUID().replaceAll("-", ""));
     this.partSizeBytes = partSizeBytes;
@@ -610,6 +620,13 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
     return this.primary.resumeMultipartUpload(key, uploadId);
   }
 
+  private hmacKey(): Promise<CryptoKey> {
+    if (!this.cachedHmacKey) {
+      this.cachedHmacKey = importHmacKey(this.capabilityKey);
+    }
+    return this.cachedHmacKey;
+  }
+
   private async writeReceiptSidecar(
     stagingId: string,
     stagedAt: string,
@@ -622,14 +639,14 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
       payload.sizeBytes = sizeBytes;
       payload.sha256 = sha256;
       payload.etag = etag;
-      payload.mac = await hmacSha256Hex(
-        this.capabilityKey,
+      payload.mac = await hmacSha256HexWithKey(
+        await this.hmacKey(),
         stagingReceiptBinding(this.partition, stagingId, sha256, sizeBytes, etag),
       );
     }
     await this.primary.put(
       receiptKey(this.partition, stagingId),
-      new TextEncoder().encode(JSON.stringify(payload)),
+      TEXT_ENCODER.encode(JSON.stringify(payload)),
     );
   }
 
@@ -711,7 +728,7 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
       tmpReceipt = receiptKey(this.partition, targetId);
       upload = await this.primary.createMultipartUpload(uploadKey, { customMetadata: { stagedAt } });
       if (!directTarget) {
-        await this.primary.put(tmpReceipt, new TextEncoder().encode(JSON.stringify({ stagedAt })));
+        await this.primary.put(tmpReceipt, TEXT_ENCODER.encode(JSON.stringify({ stagedAt })));
         wroteTmpReceipt = true;
       }
       return upload;
@@ -1028,8 +1045,8 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
         sidecar.etag.length > 0 &&
         typeof sidecar.mac === "string"
       ) {
-        const expectedMac = await hmacSha256Hex(
-          this.capabilityKey,
+        const expectedMac = await hmacSha256HexWithKey(
+          await this.hmacKey(),
           stagingReceiptBinding(this.partition, stagingId, id, sidecar.sizeBytes, sidecar.etag),
         );
         if (timingSafeEqualStr(sidecar.mac, expectedMac)) {
