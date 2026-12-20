@@ -116,15 +116,20 @@ play = |model, left, right| match Round.play(bounds, model.board, model.seed, 16
     Ok(turn) => {
         previous : Snapshot
         previous = { board: model.board, seed: model.seed, cleared: model.cleared }
-        apply({ ..model, prior: [previous] }, Ok(turn))
+        prior = List.take_last(List.append(model.prior, previous), 32)
+        apply({ ..model, prior }, Ok(turn))
     }
 }
 
 undo : Model -> Model
-undo = |model| match List.get(model.prior, 0) {
-    Err(_) => { ..model, reply: "No swap to undo." }
-    Ok(previous) => { ..model, board: previous.board, seed: previous.seed, cleared: previous.cleared,
-        pending: Bool.False, prior: [], reply: "UNDID last swap." }
+undo = |model| {
+    count = List.len(model.prior)
+    if count == 0 { { ..model, reply: "No swap to undo." } }
+    else { match List.get(model.prior, count - 1) {
+        Err(_) => { ..model, reply: "No swap to undo." }
+        Ok(previous) => { ..model, board: previous.board, seed: previous.seed, cleared: previous.cleared,
+            pending: Bool.False, prior: List.take_first(model.prior, count - 1), reply: "UNDID last swap." }
+    } }
 }
 
 apply : Model, Try(Round.Result, Round.Failure) -> Model
