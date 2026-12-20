@@ -65,3 +65,39 @@ expect match run(Bastion.Mission.Relay, List.repeat(Bastion.Order.Wait, 13)) {
     }
     _ => Bool.False
 }
+
+expect match Bastion.replay(Bastion.Mission.Canal, []) {
+    Ok(state) => state.cell == 0 and state.turn == 0 and !state.first and !state.second
+    _ => Bool.False
+}
+
+expect match (Bastion.replay(Bastion.Mission.Canal, [south, east, Bastion.Order.Seal]),
+    Bastion.replay(Bastion.Mission.Canal, [east, south]),
+    Bastion.replay(Bastion.Mission.Relay, List.repeat(Bastion.Order.Wait, 14))) {
+    (Err(Bastion.ReplayFailure.Rejected({ ordinal: 2, reason: Bastion.Failure.Obstructed })),
+     Err(Bastion.ReplayFailure.Rejected({ ordinal: 1, reason: Bastion.Failure.Flooded })),
+     Err(Bastion.ReplayFailure.TooLong)) => Bool.True
+    _ => Bool.False
+}
+
+expect {
+    route = [north, Bastion.Order.Seal, south, Bastion.Order.Wait,
+        east, Bastion.Order.Wait, east, north, Bastion.Order.Seal, south, east]
+    match (Bastion.replay(Bastion.Mission.Relay, route),
+        Bastion.replay(Bastion.Mission.Relay, List.append(route, Bastion.Order.Wait))) {
+        (Ok(done), Err(Bastion.ReplayFailure.Rejected({ ordinal: 12, reason: Bastion.Failure.Finished }))) =>
+            match Bastion.phase(done) {
+                Bastion.Phase.Evacuated => done.turn == 11 and done.first and done.second
+                _ => Bool.False
+            }
+        _ => Bool.False
+    }
+}
+
+expect match Bastion.replay(Bastion.Mission.Relay, List.repeat(Bastion.Order.Wait, 13)) {
+    Ok(done) => match Bastion.phase(done) {
+        Bastion.Phase.OutOfTime => done.turn == 13
+        _ => Bool.False
+    }
+    _ => Bool.False
+}

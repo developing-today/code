@@ -63,6 +63,21 @@ Bastion := {}.{
         }
         _ => Err(Failure.Finished)
     }
+    ReplayFailure := [TooLong, Rejected({ ordinal : U64, reason : Failure })].{}
+
+    ## Rebuild an accepted run without exposing partial state on failure.
+    replay : Mission, List(Order) -> Try(State, ReplayFailure)
+    replay = |mission, orders| {
+        if List.len(orders) > layout(mission).limit { Err(ReplayFailure.TooLong) }
+        else { List.fold_with_index(orders, Ok(start(mission)), |prior, order, index| match prior {
+            Err(reason) => Err(reason)
+            Ok(state) => match play(state, order) {
+                Ok(next) => Ok(next)
+                Err(reason) => Err(ReplayFailure.Rejected({ ordinal: index + 1, reason }))
+            }
+        }) }
+    }
+
 }
 
 move : U64, Bastion.Direction -> Try(U64, Bastion.Failure)
