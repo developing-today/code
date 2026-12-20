@@ -1,4 +1,5 @@
 import axiom.WordRules
+import axiom.Arena
 
 Consumer := {}.{}
 
@@ -59,5 +60,65 @@ expect match WordRules.scan({ columns: 17, rows: 1 }, []) {
 
 expect match WordRules.scan({ columns: 4, rows: 1 }, []) {
     Err(WordRules.Failure.InvalidTiles) => Bool.True
+    _ => Bool.False
+}
+
+expect {
+    user = WordRules.Token.Subject(WordRules.Noun.Avatar)
+    gate = WordRules.Token.Subject(WordRules.Noun.Gate)
+    link = WordRules.Token.Is
+    controlled = WordRules.Token.Trait(WordRules.Property.Controlled)
+    goal = WordRules.Token.Trait(WordRules.Property.Goal)
+    board = { columns: 3, rows: 2 }
+    objects : List(Arena.Object)
+    objects = [{ noun: WordRules.Noun.Avatar, cell: 2 }, { noun: WordRules.Noun.Gate, cell: 2 }]
+    match (WordRules.scan(board, [user, link, controlled, gate, link, goal]), WordRules.scan(board, [user, link, controlled, gate, WordRules.Token.Blank, goal])) {
+        (Ok(active), Ok(broken)) => match (Arena.won(active, objects), Arena.won(broken, objects)) {
+            (Ok(Bool.True), Ok(Bool.False)) => Bool.True
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+}
+
+rule : WordRules.Noun, WordRules.Property -> WordRules.Occurrence
+rule = |noun, property| { noun, property, origin: 0, axis: WordRules.Axis.Across }
+
+expect {
+    noun = WordRules.Noun.Crate
+    rules = [rule(noun, WordRules.Property.Goal), rule(noun, WordRules.Property.Controlled)]
+    one : List(Arena.Object)
+    one = [{ noun, cell: 63 }]
+    two = List.concat(one, one)
+    match (Arena.won(rules, one), Arena.won(rules, two)) {
+        (Ok(Bool.False), Ok(Bool.True)) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect {
+    user = WordRules.Noun.Avatar
+    gate = WordRules.Noun.Gate
+    rules = [rule(user, WordRules.Property.Controlled), rule(user, WordRules.Property.Controlled), rule(gate, WordRules.Property.Goal)]
+    objects : List(Arena.Object)
+    objects = [{ noun: user, cell: 0 }, { noun: gate, cell: 1 }]
+    match Arena.won(rules, objects) {
+        Ok(Bool.False) => Arena.enabled(rules, user, WordRules.Property.Controlled) and !Arena.enabled(rules, gate, WordRules.Property.Controlled)
+        _ => Bool.False
+    }
+}
+
+expect {
+    entry : Arena.Object
+    entry = { noun: WordRules.Noun.Avatar, cell: 0 }
+    r = rule(WordRules.Noun.Avatar, WordRules.Property.Controlled)
+    match (Arena.won(List.repeat(r, 449), []), Arena.won([], List.repeat(entry, 257)), Arena.won([], [{ ..entry, cell: 256 }])) {
+        (Err(Arena.Failure.TooManyRules), Err(Arena.Failure.TooManyObjects), Err(Arena.Failure.InvalidCell)) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect match Arena.won([], []) {
+    Ok(Bool.False) => Bool.True
     _ => Bool.False
 }
