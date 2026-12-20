@@ -19,3 +19,9 @@ prefix and suffix meet UTF-8 scalar boundaries. For identical strings
 all three offsets are at the end. This is useful for previews and
 single-span edits, not a shortest edit script or grapheme-aware cursor
 operation. Each input is limited to 4,096 UTF-8 bytes.
+
+AsciiWords.convert(text, max_bytes, style) supports Kebab, Snake, Dot,
+Camel, Pascal, Title and Constant. All styles share the same tokenizer
+and byte budget. HTTPServer2Mode becomes httpServer2Mode in Camel and
+HTTP_SERVER2_MODE in Constant. Empty input yields empty output. Digits
+remain in their existing words without adding identifier prefixes.
