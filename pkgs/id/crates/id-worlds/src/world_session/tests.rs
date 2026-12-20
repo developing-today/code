@@ -589,20 +589,6 @@ mod tests {
         // Oracle: a synced journal receipt survives a real actor shutdown and
         // restore; the same capability/attempt returns the original response,
         // while changed values are refused without adding another receipt.
-        async fn form_receipts(world: &WorldHandle) -> Vec<serde_json::Value> {
-            let (events, _) = admin_history(WorldService::new(
-                world.clone(),
-                Some("admin".to_owned()),
-            ))
-            .await;
-            events
-                .iter()
-                .filter_map(|frame| frame["event"]["kind"]["data"]["event"].as_str())
-                .filter_map(|event| serde_json::from_str::<serde_json::Value>(event).ok())
-                .filter(|event| event["cap"] == "form.result")
-                .collect()
-        }
-
         let dir = tempfile::tempdir().unwrap();
         let journal_path = dir.path().join("journal.jsonl");
         let limits = WorldLimits::default();
@@ -660,7 +646,6 @@ mod tests {
             results.lock().unwrap()[0]["attempt_id"],
             "host-restart-attempt-0001"
         );
-        eprintln!("FORM_RECEIPT_PHASE before_shutdown={}", form_receipts(&world).await.len());
         first.close().await;
         world.shutdown().await.unwrap();
         drop(world);
@@ -676,10 +661,16 @@ mod tests {
         let journal_count = entries.iter().filter(|entry| {
             matches!(entry, crate::world::JournalEntry::System { event } if is_form_receipt(event))
         }).count();
-        eprintln!("FORM_RECEIPT_PHASE journal_system_entries={journal_count}");
         let mut restored = WorldCore::restore("lobby", limits, entries).unwrap().core;
-        let core_count = restored.admin_history.iter().filter(|event| is_form_receipt(event)).count();
-        eprintln!("FORM_RECEIPT_PHASE restored_core={core_count}");
+        assert_eq!(journal_count, 1);
+        assert_eq!(
+            restored
+                .admin_history
+                .iter()
+                .filter(|event| is_form_receipt(event))
+                .count(),
+            1
+        );
         restored.ledger.set_granted(form_caps);
         let restarted = WorldHandle::spawn_restored(
             restored,
@@ -687,10 +678,6 @@ mod tests {
             Some(Box::new(journal)),
             Some(WorldHandle::host_device_manifest()),
         );
-        eprintln!("FORM_RECEIPT_PHASE after_restore={}", form_receipts(&restarted).await.len());
-        let actor_receipt_count = restarted.admin_event_history().await.unwrap().events
-            .iter().filter(|event| is_form_receipt(event)).count();
-        eprintln!("FORM_RECEIPT_PHASE restored_actor={actor_receipt_count}");
         let mut retry_peer = Peer::connect(
             WorldService::new(restarted.clone(), Some("admin".to_owned())),
             SessionConfig::default(),
@@ -719,7 +706,6 @@ mod tests {
         assert_eq!(retry["ok"], true);
         assert_eq!(retry["attempt_id"], "host-restart-attempt-0001");
         assert_eq!(retry["revision"], 4);
-        eprintln!("FORM_RECEIPT_PHASE after_matching_retry={}", form_receipts(&restarted).await.len());
 
         retry_peer
             .say(serde_json::json!({
@@ -743,12 +729,19 @@ mod tests {
             Some("admin".to_owned()),
         ))
         .await;
-        let receipts = events
+        let form_events = events
             .iter()
             .filter_map(|frame| frame["event"]["kind"]["data"]["event"].as_str())
             .filter_map(|event| serde_json::from_str::<serde_json::Value>(event).ok())
             .filter(|event| event["cap"] == "form.result")
             .collect::<Vec<_>>();
+        // Startup invalidates stale form views. This is a distinct
+        // notification, not a second accepted submission receipt.
+        let (invalidations, receipts): (Vec<_>, Vec<_>) = form_events
+            .into_iter()
+            .partition(|event| event["event"] == "invalidated");
+        assert_eq!(invalidations.len(), 1);
+        assert_eq!(invalidations[0]["reason"], "restarted");
         assert_eq!(receipts.len(), 1);
         assert_eq!(receipts[0]["attempt_id"], "host-restart-attempt-0001");
         assert_eq!(receipts[0]["values"]["name"], "Ada");
