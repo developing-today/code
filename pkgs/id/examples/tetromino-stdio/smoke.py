@@ -164,3 +164,19 @@ assert all("#" not in row for row in seeded[13][1:21]), seeded
 assert seeded[12][-1] == "CHALLENGE 18446744073709551615" and seeded[15][-1] == "SCORE points=0 lines=0 turns=0", seeded
 assert seeded[16][-1] == "No accepted drop to undo.", seeded
 print("ID_TETROMINO_CHALLENGE_OK")
+
+token = "TET1:0:0s,2s,5s,7b"
+explained = challenge_play(("challenge 42", "drop 0 spawn", "save", "breakdown",
+                            "audit " + token, "audit TET1:0:9s", "audit TET1:00:0s",
+                            "audit TET1:0:" + ",".join(["0s"] * 257),
+                            "save", "load " + token, "score", "breakdown", "quit"))
+assert explained[3][-1] == explained[9][-1] == "SAVE TET1:42:0s", explained
+assert explained[4][-1].startswith("BREAKDOWN points=") and "clear=0 lines=0 turns=1" in explained[4][-1], explained
+details = " points=242 drop=142 clear=100 lines=1 turns=4 singles=1 doubles=0 triples=0 quads=0 streak=1"
+assert explained[5][-1] == "AUDIT" + details and explained[5][:-1] == explained[3][:-1], explained
+assert explained[6][-1] == "ERROR checkpoint replay refused", explained
+assert explained[7][-1] == explained[8][-1] == "ERROR invalid checkpoint", explained
+assert all(f[:-1] == explained[3][:-1] for f in explained[4:10]), explained
+assert explained[10][-1] == "RESTORED" and explained[11][-1] == "SCORE points=242 lines=1 turns=4", explained
+assert explained[12][-1] == "BREAKDOWN" + details, explained
+print("ID_TETROMINO_NATIVE_AUDIT_OK")
