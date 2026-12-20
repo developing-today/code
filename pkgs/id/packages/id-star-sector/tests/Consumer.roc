@@ -118,3 +118,54 @@ expect {
     two = Sector.replay(route) ?? empty
     one.completed and two.completed and one.state.credits == two.state.credits and one.state.fuel == two.state.fuel
 }
+
+expect match Sector.preview(mine, Sector.Port.Garden, Sector.Goods.Ore, 6) {
+    Ok(plan) => plan.spent == 18 and plan.earned == 48 and plan.fuel_used == 3 and plan.replacement_cost == 9
+    _ => Bool.False
+}
+expect match Sector.preview(mine, Sector.Port.Garden, Sector.Goods.Ore, 6) {
+    Ok(plan) => plan.arriving.ore == garden.ore and plan.arriving.fuel == garden.fuel and
+        plan.after_sale.credits == ore_sold.credits and plan.after_sale.ore == ore_sold.ore
+    _ => Bool.False
+}
+expect match Sector.preview(mine, Sector.Port.Garden, Sector.Goods.Ore, 6) {
+    Ok(plan) => match plan.margin {
+        Sector.Margin.Profit(amount) => amount == 21
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+expect match Sector.preview(start, Sector.Port.Garden, Sector.Goods.Food, 1) {
+    Ok(plan) => match plan.margin {
+        Sector.Margin.Loss(amount) => amount == 8
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+expect match Sector.preview(mine, Sector.Port.Hub, Sector.Goods.Ore, 3) {
+    Ok(plan) => match plan.margin {
+        Sector.Margin.Even => plan.replacement_cost == 6
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+expect match Sector.preview(start, Sector.Port.Mine, Sector.Goods.Ore, 6) {
+    Err(Sector.Failure.LowCredits) => Bool.True
+    _ => Bool.False
+}
+expect match Sector.preview(ore, Sector.Port.Garden, Sector.Goods.Food, 1) {
+    Err(Sector.Failure.HoldFull) => Bool.True
+    _ => Bool.False
+}
+expect match Sector.preview(home, Sector.Port.Mine, Sector.Goods.Ore, 1) {
+    Err(Sector.Failure.HoldFull) => Bool.True
+    _ => Bool.False
+}
+expect match Sector.preview(done, Sector.Port.Mine, Sector.Goods.Ore, 1) {
+    Err(Sector.Failure.LowFuel) => Bool.True
+    _ => Bool.False
+}
+expect match Sector.preview(mine, Sector.Port.Mine, Sector.Goods.Ore, 1) {
+    Err(Sector.Failure.SamePort) => Bool.True
+    _ => Bool.False
+}

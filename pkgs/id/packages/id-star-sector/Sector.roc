@@ -6,6 +6,8 @@ Sector := {}.{
     Action := [Jump(Port), Purchase({ goods : Goods, units : U64 }), Offload({ goods : Goods, units : U64 }), Refill(U64)].{}
     Voyage := { state : State, completed : Bool }.{}
     ReplayFailure := [Rejected({ index : U64, cause : Failure }), TooLong].{}
+    Margin := [Profit(U64), Loss(U64), Even].{}
+    Preview := { arriving : State, after_sale : State, spent : U64, earned : U64, fuel_used : U64, replacement_cost : U64, margin : Margin }.{}
     Quote := { buy : U64, sell : U64 }.{}
     Failure := [BadState, BadQuantity, SamePort, LowFuel, LowCredits, HoldFull, NotAboard, TankFull, CreditLimit].{}
 
@@ -88,6 +90,30 @@ Sector := {}.{
             cost = fuel_price(state.port) * units
             if cost > state.credits { Err(Failure.LowCredits) }
             else { Ok({ ..state, credits: state.credits - cost, fuel: state.fuel + units }) }
+        }
+    }
+
+    ## Quote an exact order, flight, and sale without mutating the input.
+    ## Margin includes advisory fuel replacement priced at the departure port;
+    ## the resulting ship has not bought any replacement fuel.
+    preview : State, Port, Goods, U64 -> Try(Preview, Failure)
+    preview = |state, dest, goods, units| match buy(state, goods, units) {
+        Err(reason) => Err(reason)
+        Ok(purchased) => match travel(purchased, dest) {
+            Err(reason) => Err(reason)
+            Ok(arriving) => match sell(arriving, goods, units) {
+                Err(reason) => Err(reason)
+                Ok(after_sale) => {
+                    spent = state.credits - purchased.credits
+                    earned = after_sale.credits - arriving.credits
+                    fuel_used = purchased.fuel - arriving.fuel
+                    replacement_cost = fuel_used * fuel_price(state.port)
+                    cost = spent + replacement_cost
+                    margin = if earned > cost { Margin.Profit(earned - cost) }
+                        else if earned < cost { Margin.Loss(cost - earned) } else { Margin.Even }
+                    Ok({ arriving, after_sale, spent, earned, fuel_used, replacement_cost, margin })
+                }
+            }
         }
     }
 
