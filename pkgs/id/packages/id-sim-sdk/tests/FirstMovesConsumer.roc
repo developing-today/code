@@ -81,3 +81,29 @@ expect {
     BitBoard.to_mask(diagonal) == BitBoard.to_mask(bits([1, 8, 9, 54, 55, 62]))
         and BitBoard.to_mask(BitBoard.neighbors(bits([0, 63]))) == BitBoard.to_mask(bits([1, 8, 55, 62]))
 }
+
+expect {
+    a = bits([0, 9, 18])
+    b = bits([9, 18, 27])
+    BitBoard.is_empty(BitBoard.empty)
+        and !BitBoard.is_empty(a)
+        and BitBoard.to_mask(BitBoard.symmetric_difference(a, b)) == BitBoard.to_mask(bits([0, 27]))
+        and BitBoard.is_subset(bits([9, 18]), a)
+        and BitBoard.is_subset(BitBoard.empty, a)
+        and !BitBoard.is_subset(b, a)
+        and BitBoard.overlaps(a, b)
+        and !BitBoard.overlaps(bits([0, 1]), bits([62, 63]))
+        and BitBoard.to_slots(BitBoard.empty) == []
+        and BitBoard.to_slots(bits([63, 0, 17, 9])) == [0, 9, 17, 63]
+}
+
+expect {
+    sample = bits([1, 9, 17, 18, 63])
+    cw = BitBoard.rotate_clockwise(sample)
+    ccw = BitBoard.rotate_counter_clockwise(sample)
+    BitBoard.to_mask(BitBoard.rotate_counter_clockwise(cw)) == BitBoard.to_mask(sample)
+        and BitBoard.to_mask(BitBoard.rotate_clockwise(ccw)) == BitBoard.to_mask(sample)
+        and BitBoard.to_mask(BitBoard.rotate_counter_clockwise(BitBoard.rotate_counter_clockwise(BitBoard.rotate_counter_clockwise(ccw)))) == BitBoard.to_mask(sample)
+        and BitBoard.to_mask(BitBoard.mirror_rows(bits([0, 7, 9]))) == BitBoard.to_mask(bits([56, 63, 49]))
+        and BitBoard.to_mask(BitBoard.mirror_rows(BitBoard.mirror_rows(sample))) == BitBoard.to_mask(sample)
+}
