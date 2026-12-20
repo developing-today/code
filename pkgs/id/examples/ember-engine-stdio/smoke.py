@@ -8,11 +8,15 @@ binary = Path(sys.argv[1]).resolve(strict=True)
 commands = ("kiln", "bellows", "gather", "gather", "kiln", "fuel", "gather", "gather",
             "fuel", "work", "bellows") + ("gather",) * 4 + ("fuel", "fuel", "shift",
             "gather", "gather", "fuel", "shift", "restart", "quit")
-run = subprocess.run([str(binary)], input="\n".join(commands) + "\n",
+def play(commands):
+    run = subprocess.run([str(binary)], input="\n".join(commands) + "\n",
                      text=True, check=True, capture_output=True, timeout=20)
-frames = [block.splitlines() for block in re.split(r"(?m)(?=^EMBER ENGINE )", run.stdout)
-          if block.startswith("EMBER ENGINE ")]
-assert len(frames) == len(commands) + 1 and all(len(f) == 4 for f in frames), frames
+    frames = [block.splitlines() for block in re.split(r"(?m)(?=^EMBER ENGINE )", run.stdout)
+              if block.startswith("EMBER ENGINE ")]
+    assert len(frames) == len(commands) + 1 and all(len(f) == 4 for f in frames), frames
+    return frames
+
+frames = play(commands)
 assert frames[0][0] == "EMBER ENGINE milestone=in-progress ticks=0", frames
 assert frames[1][:-1] == frames[0][:-1] and frames[1][-1] == "NEED 6 ore for a kiln", frames
 assert frames[2][:-1] == frames[0][:-1] and frames[2][-1] == "BUILD a kiln first", frames
@@ -26,3 +30,18 @@ assert frames[22][0] == "EMBER ENGINE milestone=complete ticks=44", frames
 assert frames[22][1] == "ore=0 wood=12 fuel=2 ingots=20 total=24", frames
 assert frames[23] == frames[0] and frames[24][-1] == "BYE ember-engine", frames
 print("ID_EMBER_ENGINE_NATIVE_OK")
+
+resumed = play(commands[:11] + ("save", "restart", "load EE1:2:3:0:0:4:4:2",
+                                "load EE2:2:3:0:0:4:4:2", "load EE1:2:3:0:0:4:3:2",
+                                "load EE1:2:3:0:0:4:18446744073709551616:2")
+               + commands[11:22] + ("save", "restart", "load EE1:0:12:2:20:24:44:2", "quit"))
+assert resumed[12][-1] == "EE1:2:3:0:0:4:4:2", resumed
+assert resumed[13] == frames[0], resumed
+assert resumed[14][:-1] == frames[11][:-1] and resumed[14][-1] == "LOADED EE1", resumed
+assert all(f[:-1] == frames[11][:-1] and f[-1] == "ERROR invalid EE1 checkpoint"
+           for f in resumed[15:18]), resumed
+assert resumed[18:29] == frames[12:23], resumed
+assert resumed[29][-1] == "EE1:0:12:2:20:24:44:2", resumed
+assert resumed[30] == frames[0] and resumed[31][:-1] == frames[22][:-1], resumed
+assert resumed[32][-1] == "BYE ember-engine", resumed
+print("ID_EMBER_ENGINE_CHECKPOINT_OK")
