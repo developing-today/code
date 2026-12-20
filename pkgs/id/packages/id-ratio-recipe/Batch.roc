@@ -29,7 +29,22 @@ Batch := {}.{
                 }
         } }
     }
+
+    ## Reduce all weights by their greatest common divisor first. This
+    ## preserves quotas and ties but may avoid an intermediate overflow.
+    allocate_reduced : List(U64), U64 -> Try(List(U64), Failure)
+    allocate_reduced = |weights, units| {
+        if List.len(weights) > 64 { Err(Failure.TooManyParts) }
+        else {
+            factor = List.fold(weights, 0.U64, common_divisor)
+            if factor == 0 { Err(Failure.NoPositiveWeight) }
+            else { allocate(List.map(weights, |weight| weight / factor), units) }
+        }
+    }
 }
+
+common_divisor : U64, U64 -> U64
+common_divisor = |a, b| if b == 0 { a } else { common_divisor(b, a % b) }
 
 total : List(U64) -> Try(U64, Batch.Failure)
 total = |weights| List.fold_until(weights, Ok(0), |running, weight| match running {
