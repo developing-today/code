@@ -10,5 +10,9 @@ without supplying the answer. `restart` opens a fresh notebook.
 Build and verify in Fleet with `bash build.sh` and
 `python3 -B smoke.py ./archivists-conspiracy` from this directory using the
 ID Explorer starter tooling. The transcript shows a mistaken theory,
-revision, and a complete solve. This first case is local; progress is not
-persisted and there is no graph or hosted registry integration.
+revision, and a complete solve. This first case is local; there is no graph or hosted registry integration.
+
+Use `save` to copy an AC1 notebook checkpoint. `load <token>` restores
+the saved hypotheses, even those that are unfinished or mistaken. A
+checkpoint can mark a case closed only when its deductions pass the
+case verifier. Invalid checkpoints leave the current notebook unchanged.

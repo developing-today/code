@@ -29,3 +29,24 @@ assert frames[18][:2] == ["ARCHIVIST solved", "mara=loft/note orin=gallery/key r
 assert frames[19][:-1] == frames[18][:-1] and frames[19][-1].startswith("Case closed"), frames
 assert frames[20] == frames[0] and frames[21][-1] == "BYE archivists-conspiracy", frames
 print("ID_ARCHIVISTS_NATIVE_CASE_OK")
+
+commands = ("set mara gallery note", "save", "restart", "load AC1:folio:gn,--,--:0",
+            "set orin loft key", "set rhea dock ribbon", "submit",
+            "load AC1:folio:gn,lk,dr:1", "load AC2:folio:ln,gk,dr:1", "save",
+            "load AC1:folio:ln,gk,dr:1", "save", "clear rhea", "restart",
+            "load AC1:folio:--,--,--:0", "save", "quit")
+run = subprocess.run([str(native)], input="\n".join(commands) + "\n",
+                     check=True, capture_output=True, text=True, timeout=20)
+saved = [part.splitlines() for part in re.split(r"(?m)(?=^ARCHIVIST )", run.stdout)
+         if part.startswith("ARCHIVIST ")]
+assert len(saved) == len(commands) + 1 and all(len(f) == 3 for f in saved), saved
+assert saved[2][-1] == "SAVE AC1:folio:gn,--,--:0" and saved[3] == frames[0], saved
+assert saved[4][:-1] == saved[1][:-1] and saved[4][-1] == "LOADED AC1", saved
+assert saved[7][-1] == "CONTRADICTION watch; read that clue again.", saved
+assert all(f[:-1] == saved[7][:-1] and f[-1] == "ERROR invalid AC1 checkpoint" for f in saved[8:10]), saved
+assert saved[10][-1] == "SAVE AC1:folio:gn,lk,dr:0", saved
+assert saved[11][:-1] == frames[18][:-1] and saved[12][-1] == "SAVE AC1:folio:ln,gk,dr:1", saved
+assert saved[13][:-1] == saved[11][:-1] and saved[13][-1].startswith("Case closed"), saved
+assert saved[14] == frames[0] and saved[15][:-1] == frames[0][:-1], saved
+assert saved[16][-1] == "SAVE AC1:folio:--,--,--:0", saved
+print("ID_ARCHIVISTS_NATIVE_NOTEBOOK_OK")

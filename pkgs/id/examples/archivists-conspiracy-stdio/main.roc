@@ -4,6 +4,7 @@ app [program] {
 }
 
 import archivist.Case
+import archivist.Notebook
 
 Model : { rows : List(Case.Assignment), solved : Bool, reply : Str }
 
@@ -13,7 +14,7 @@ init : U64 -> Model
 init = |_| { rows: [], solved: Bool.False, reply: "The folio is missing. Read the witnesses and reconstruct the incident. Type help." }
 
 help : Str
-help = "clues; read <clue>; options; set <person> <room> <object>; clear <person>; submit; restart; quit."
+help = "clues; read <clue>; options; set <person> <room> <object>; clear <person>; submit; save; load <AC1 token>; restart; quit."
 
 update : Model, Str -> Model
 update = |model, raw| match List.keep_if(Str.split_on(Str.trim(raw), " "), |word| word != "") {
@@ -24,6 +25,18 @@ update = |model, raw| match List.keep_if(Str.split_on(Str.trim(raw), " "), |word
     }
     ["options"] => { ..model, reply: "PEOPLE mara orin rhea; ROOMS dock loft gallery; OBJECTS key note ribbon." }
     ["help"] => { ..model, reply: help }
+    ["save"] => {
+        snapshot : Notebook.Snapshot
+        snapshot = { rows: model.rows, solved: model.solved }
+        match Notebook.save(snapshot) {
+            Err(_) => { ..model, reply: "ERROR invalid notebook state" }
+            Ok(token) => { ..model, reply: Str.join_with(["SAVE ", token], "") }
+        }
+    }
+    ["load", token] => match Notebook.load(token) {
+        Err(_) => { ..model, reply: "ERROR invalid AC1 checkpoint" }
+        Ok(snapshot) => { rows: snapshot.rows, solved: snapshot.solved, reply: "LOADED AC1" }
+    }
     ["restart"] => init(0)
     ["quit"] => { ..model, reply: "BYE archivists-conspiracy" }
     ["set", who, room_arg, what] => match (read_person(who), read_room(room_arg), read_object(what)) {
