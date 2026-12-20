@@ -213,6 +213,27 @@ expect {
     empty = Page.reflow(0, 3, prior, NoFocus) ?? crash "valid empty list"
     truncated.start == 6 and truncated.end == 7 and empty.pages == 0
 }
+expect {
+    first = Page.window(10, 4, 0) ?? crash "first page"
+    mid = Page.step(10, 4, first, Next) ?? crash "second page"
+    last = Page.step(10, 4, mid, Last) ?? crash "last page"
+    clamped_next = Page.step(10, 4, last, Next) ?? crash "clamped next"
+    back = Page.step(10, 4, last, Previous) ?? crash "previous page"
+    home = Page.step(10, 4, last, First) ?? crash "first again"
+    clamped_prev = Page.step(10, 4, first, Previous) ?? crash "clamped prev"
+    empty = Page.window(0, 4, 0) ?? crash "empty page"
+    !Page.is_empty(first) and Page.is_empty(empty) and
+        Page.count(first) == 4 and Page.count(last) == 2 and Page.count(empty) == 0 and
+        !Page.has_previous(first) and Page.has_next(first) and
+        Page.has_previous(mid) and Page.has_next(mid) and
+        Page.has_previous(last) and !Page.has_next(last) and
+        Page.contains(mid, 4) and Page.contains(mid, 7) and !Page.contains(mid, 8) and
+        clamped_next.page == 2 and back.page == 1 and home.page == 0 and clamped_prev.page == 0
+}
+expect match Page.step(10, 0, { page: 0, pages: 0, start: 0, end: 0 }, Next) {
+    Err(ZeroSize) => Bool.True
+    _ => Bool.False
+}
 
 expect {
     reversed = Selected({ anchor: 7, cursor: 2 })
