@@ -30,3 +30,12 @@ and corner rules. The reported `trace_cells` sums geometric trace lengths
 for all candidate tiles, including paths that stop early. An insufficient
 aggregate budget fails before querying opacity. This small-area radial
 scan does not use shadowcasting or track exploration history.
+
+Fog.empty allocates a row-major exploration map of up to 4,096 tiles.
+Pass fresh visible cells from one or more same-team views to Fog.observe
+each tick. Newly observed tiles become visible; tiles that leave sight
+become explored instead of unseen. Empty observations remove current
+sight without deleting history. Input order and overlaps do not matter.
+Invalid coordinates, state size, or more than 8,192 entries are rejected
+without a partial state. The caller decides team membership, disclosure,
+and persistence; the helper does not include any terrain contents.
