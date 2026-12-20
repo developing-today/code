@@ -69,4 +69,44 @@ public class LaunchpadAudioTest {
             assertEquals(0, s);
         }
     }
+
+    @Test public void encodeWavHandlesNullAndEmptyPcmSafely() {
+        byte[] fromNull = LaunchpadAudio.encodeWav(null);
+        byte[] fromEmpty = LaunchpadAudio.encodeWav(new short[0]);
+        assertEquals(44, fromNull.length);
+        assertArrayEquals(fromEmpty, fromNull);
+        ByteBuffer bb = ByteBuffer.wrap(fromNull).order(ByteOrder.LITTLE_ENDIAN);
+        assertEquals(36, bb.getInt(4));
+        assertEquals(0, bb.getInt(40));
+    }
+
+    @Test public void synthesizeMusicFrameHandlesNullPhasesAndNonFiniteInputs() {
+        short[] frame = new short[256];
+        LaunchpadAudio.synthesizeMusicFrame(frame, 0L, " ARCADE ", Double.NaN, 0.3f, null);
+        int peak = 0;
+        for (short s : frame) {
+            assertTrue(s >= -32_000 && s <= 32_000);
+            peak = Math.max(peak, Math.abs(s));
+        }
+        assertTrue("NaN intensity should fall back to default intensity", peak > 200);
+
+        LaunchpadAudio.synthesizeMusicFrame(frame, 0L, "harbor", 0.5, Float.NaN, null);
+        for (short s : frame) {
+            assertEquals("NaN gain must produce silence", 0, s);
+        }
+    }
+
+    @Test public void cueAndThemeHelpersNormalizeWithRootLocale() {
+        assertTrue(LaunchpadAudio.hasCue("  WIN  "));
+        assertTrue(LaunchpadAudio.hasCue("TICK"));
+        assertFalse(LaunchpadAudio.hasCue(null));
+        assertFalse(LaunchpadAudio.hasCue("unknown-cue"));
+        assertEquals(4, LaunchpadAudio.themeNames().size());
+        assertEquals("cavern", LaunchpadAudio.normalizeTheme("  CAVERN "));
+        assertEquals("harbor", LaunchpadAudio.normalizeTheme(null));
+        assertEquals("harbor", LaunchpadAudio.normalizeTheme("unknown"));
+        assertEquals(0.55, LaunchpadAudio.clampIntensity(Double.NaN), 1e-9);
+        assertEquals(0.1, LaunchpadAudio.clampIntensity(-1.0), 1e-9);
+        assertEquals(1.0, LaunchpadAudio.clampIntensity(2.5), 1e-9);
+    }
 }
