@@ -88,3 +88,45 @@ expect {
         _ => Bool.False
     }
 }
+
+# Positive entry costs cannot improve a path by adding a cycle. From one
+# corner of a 2x2 square to its opposite corner, the only simple cardinal
+# paths go through the east or south cell. Compare those directly,
+# without using the search, position, parent, or neighbor helpers.
+weighted_square_matches : U64, U64, U64, U64 -> Bool
+weighted_square_matches = |start_fee, east_fee, south_fee, goal_fee| {
+    actual = GridPath.cheapest({ columns: 2, rows: 2 }, at(0, 0), at(1, 1), 4, [start_fee, east_fee, south_fee, goal_fee])
+    if start_fee == 0 or goal_fee == 0 {
+        match actual {
+            Err(GridPath.WeightedFailure.BlockedEndpoint) => Bool.True
+            _ => Bool.False
+        }
+    } else if east_fee == 0 and south_fee == 0 {
+        match actual {
+            Err(GridPath.WeightedFailure.Unreachable) => Bool.True
+            _ => Bool.False
+        }
+    } else {
+        east_wins = east_fee != 0 and (south_fee == 0 or east_fee <= south_fee)
+        match actual {
+            Ok(route) =>
+                if east_wins {
+                    route.cost == east_fee + goal_fee and coords(route.cells) == [(0, 0), (1, 0), (1, 1)]
+                } else {
+                    route.cost == south_fee + goal_fee and coords(route.cells) == [(0, 0), (0, 1), (1, 1)]
+                }
+            Err(_) => Bool.False
+        }
+    }
+}
+
+expect {
+    fees = [0.U64, 1, 2, 7]
+    List.all(fees, |start_fee|
+        List.all(fees, |east_fee|
+            List.all(fees, |south_fee|
+                List.all(fees, |goal_fee| weighted_square_matches(start_fee, east_fee, south_fee, goal_fee))
+            )
+        )
+    )
+}
