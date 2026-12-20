@@ -61,3 +61,19 @@ assert restored[11][-1] == "CC1|viaduct|-", restored
 victory_restore = transcript(("load|" + victory, "undo", "e", "quit"))
 assert victory_restore[1][:-1] == restored[5][:-1] and victory_restore[3][-1] == "DELIVERED", victory_restore
 print("ID_CLOCKWORK_COURIER_CHECKPOINT_OK")
+
+causeway_win = ("e", "dash e", "wait", "wait", "dash e", "e", "e")
+sluice_win = ("e", "pulse", "e", "dash e", "e", "e")
+score_run = transcript(("scores", "wait", *causeway_win, "scores", "restart",
+                        *causeway_win, "scores", "restart", "wait", *causeway_win, "scores",
+                        "sluice", *sluice_win, "scores", "undo", "scores",
+                        "load|" + victory, "scores", "viaduct", "scores", "quit"))
+scores = [f[-1] for f in score_run if f[-1].startswith("SCORES ")]
+assert scores == ["SCORES causeway=- sluice=- viaduct=-",
+                  "SCORES causeway=8 sluice=- viaduct=-",
+                  "SCORES causeway=7 sluice=- viaduct=-",
+                  "SCORES causeway=7 sluice=- viaduct=-",
+                  *("SCORES causeway=7 sluice=6 viaduct=-",) * 4], scores
+fresh_scores = transcript(("load|" + victory, "scores", "quit"))
+assert fresh_scores[2][-1] == "SCORES causeway=- sluice=- viaduct=-", fresh_scores
+print("ID_CLOCKWORK_COURIER_SCORES_OK")
