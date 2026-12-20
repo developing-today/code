@@ -1,2 +1,2 @@
 ## Zero-dependency semantic UI projections for game and app hosts.
-package [Meter, QuestLog] {}
+package [Meter, QuestLog, Dialogue] {}
