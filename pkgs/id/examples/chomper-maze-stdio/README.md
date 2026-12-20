@@ -11,6 +11,12 @@ and quit to leave. P is your character, G the ghost, X a collision,
 a dot a pellet, and o a power pellet. This standalone example is not a
 browser app and has no account or leaderboard.
 
+Use save to print a portable CM1 token and load <token> to restore the
+board by replaying its accepted moves. Undo replays one fewer turn and
+works after a win or loss. Blocked moves aren't recorded, and an invalid
+token leaves the game in place. Practice stops at 512 accepted turns;
+undo or restart to continue.
+
 The pinned native build and command transcript run through Fleet:
 cd ../id/examples/chomper-maze-stdio && bash build.sh &&
 python3 -B smoke.py ./chomper-maze inside pkgs/id-explorer/starter-tools.nix.
