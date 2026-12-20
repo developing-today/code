@@ -5,12 +5,12 @@ app [program] {
 
 import sector.Sector
 
-Model : { state : Sector.State, completed : Bool, reply : Str }
+Model : { state : Sector.State, completed : Bool, history : List(Str), reply : Str }
 
 program = { init, update, view }
 
 init : U64 -> Model
-init = |_| { state: Sector.start({}), completed: Bool.False, reply: "Return to hub with 80 credits. Type help to see commands." }
+init = |_| { state: Sector.start({}), completed: Bool.False, history: [], reply: "Return to hub with 80 credits. Type help to see commands." }
 
 port_name : Sector.Port -> Str
 port_name = |port| match port {
@@ -44,26 +44,32 @@ update : Model, Str -> Model
 update = |model, raw| {
     state = model.state
     match List.keep_if(Str.split_on(Str.trim(raw), " "), |w| w != "") {
-        ["help"] => { ..model, reply: "go <hub|mine|garden>; buy/sell <ore|food> <units>; fuel <units>; market; routes; restart; quit." }
+        ["help"] => { ..model, reply: "go <hub|mine|garden>; buy/sell <ore|food> <units>; fuel <units>; market; routes; save; load <SS1 token>; undo; restart; quit." }
         ["market"] => { ..model, reply: "Market quotes shown above. First price is buy, second is sell." }
         ["routes"] => { ..model, reply: "Route numbers show fuel needed from this port. Zero is your current port." }
         ["look"] => { ..model, reply: "Current ship." }
+        ["save"] => { ..model, reply: save(model.history) }
+        ["undo"] => undo(model)
+        ["load", token] => match load(token) {
+            Err(_) => { ..model, reply: "ERROR invalid SS1 checkpoint." }
+            Ok(next) => { ..next, reply: "LOADED SS1" }
+        }
         ["restart"] => init(0)
         ["quit"] => { ..model, reply: "BYE star-sector" }
         ["go", word] => match read_port(word) {
-            Ok(dest) => apply(model, Sector.travel(state, dest), "ARRIVED")
+            Ok(dest) => apply(model, Sector.travel(state, dest), "ARRIVED", Str.join_with(["j", word], ":"))
             Err(_) => { ..model, reply: "ERROR select hub, mine, or garden." }
         }
         ["fuel", value] => match read_amount(value) {
-            Ok(units) => apply(model, Sector.refuel(state, units), "REFUELED")
+            Ok(units) => apply(model, Sector.refuel(state, units), "REFUELED", Str.join_with(["r", value], ":"))
             Err(_) => { ..model, reply: "ERROR enter units 1 through 9." }
         }
         ["buy", word, value] => match (read_goods(word), read_amount(value)) {
-            (Ok(goods), Ok(units)) => apply(model, Sector.buy(state, goods, units), "BOUGHT")
+            (Ok(goods), Ok(units)) => apply(model, Sector.buy(state, goods, units), "BOUGHT", Str.join_with(["b", word, value], ":"))
             _ => { ..model, reply: "ERROR enter buy ore/food and units 1 through 6." }
         }
         ["sell", word, value] => match (read_goods(word), read_amount(value)) {
-            (Ok(goods), Ok(units)) => apply(model, Sector.sell(state, goods, units), "SOLD")
+            (Ok(goods), Ok(units)) => apply(model, Sector.sell(state, goods, units), "SOLD", Str.join_with(["s", word, value], ":"))
             _ => { ..model, reply: "ERROR enter sell ore/food and units 1 through 6." }
         }
         [] => model
@@ -71,9 +77,13 @@ update = |model, raw| {
     }
 }
 
-apply : Model, Try(Sector.State, Sector.Failure), Str -> Model
-apply = |model, result, reply| match result {
-    Ok(state) => { state, completed: model.completed or Sector.milestone(state), reply }
+apply : Model, Try(Sector.State, Sector.Failure), Str, Str -> Model
+apply = |model, result, reply, code| match result {
+    Ok(state) => if List.len(model.history) >= 256 {
+        { ..model, reply: "Voyage limit reached. Undo or restart." }
+    } else {
+        { state, completed: model.completed or Sector.milestone(state), history: List.append(model.history, code), reply }
+    }
     Err(reason) => {
         message = match reason {
             Sector.Failure.BadState => "ERROR invalid ship state."
@@ -88,6 +98,70 @@ apply = |model, result, reply| match result {
         }
         { ..model, reply: message }
     }
+}
+
+save : List(Str) -> Str
+save = |history| {
+    body = if List.len(history) == 0 { "-" } else { Str.join_with(history, ",") }
+    Str.join_with(["SS1", body], "|")
+}
+
+load : Str -> Try(Model, [Invalid])
+load = |token| {
+    if List.len(Str.to_utf8(token)) > 2307 { Err(Invalid) }
+    else { match Str.split_on(token, "|") {
+        ["SS1", body] => if body == "-" { replay_codes([]) } else { replay_codes(Str.split_on(body, ",")) }
+        _ => Err(Invalid)
+    } }
+}
+
+decode : Str -> Try(Sector.Action, [Invalid])
+decode = |code| match Str.split_on(code, ":") {
+    ["j", word] => match read_port(word) {
+        Ok(port) => Ok(Sector.Action.Jump(port))
+        Err(_) => Err(Invalid)
+    }
+    ["r", word] => match read_amount(word) {
+        Ok(units) => Ok(Sector.Action.Refill(units))
+        Err(_) => Err(Invalid)
+    }
+    [kind, word, amount] => match (read_goods(word), read_amount(amount)) {
+        (Ok(goods), Ok(units)) => match kind {
+            "b" => Ok(Sector.Action.Purchase({ goods, units }))
+            "s" => Ok(Sector.Action.Offload({ goods, units }))
+            _ => Err(Invalid)
+        }
+        _ => Err(Invalid)
+    }
+    _ => Err(Invalid)
+}
+
+replay_codes : List(Str) -> Try(Model, [Invalid])
+replay_codes = |history| {
+    if List.len(history) > 256 { Err(Invalid) }
+    else {
+        actions = List.fold(history, Ok([]), |acc, code| match (acc, decode(code)) {
+            (Ok(prior), Ok(action)) => Ok(List.append(prior, action))
+            _ => Err(Invalid)
+        })
+        match actions {
+            Err(_) => Err(Invalid)
+            Ok(decoded) => match Sector.replay(decoded) {
+                Err(_) => Err(Invalid)
+                Ok(voyage) => Ok({ state: voyage.state, completed: voyage.completed, history, reply: "Replayed." })
+            }
+        }
+    }
+}
+
+undo : Model -> Model
+undo = |model| {
+    count = List.len(model.history)
+    if count == 0 { { ..model, reply: "No action to undo." } }
+    else { match replay_codes(List.take_first(model.history, count - 1)) {
+        Err(_) => { ..model, reply: "ERROR invalid voyage history." }
+        Ok(next) => { ..next, reply: "UNDONE" }
+    } }
 }
 
 view : Model -> Str

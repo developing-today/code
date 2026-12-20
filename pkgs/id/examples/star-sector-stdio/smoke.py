@@ -8,11 +8,15 @@ binary = Path(sys.argv[1]).resolve(strict=True)
 commands = ("buy ore 6", "go mine", "buy ore 6", "buy food 1", "go garden",
             "sell ore 6", "buy food 6", "go hub", "go mine", "sell food 6",
             "fuel 9", "fuel 8", "sell food 1", "restart", "quit")
-run = subprocess.run([str(binary)], input="\n".join(commands) + "\n",
+def play(commands):
+    run = subprocess.run([str(binary)], input="\n".join(commands) + "\n",
                      text=True, check=True, capture_output=True, timeout=20)
-frames = [block.splitlines() for block in re.split(r"(?m)(?=^STAR SECTOR )", run.stdout)
-          if block.startswith("STAR SECTOR ")]
-assert len(frames) == len(commands) + 1 and all(len(f) == 5 for f in frames), frames
+    frames = [block.splitlines() for block in re.split(r"(?m)(?=^STAR SECTOR )", run.stdout)
+              if block.startswith("STAR SECTOR ")]
+    assert len(frames) == len(commands) + 1 and all(len(f) == 5 for f in frames), frames
+    return frames
+
+frames = play(commands)
 assert frames[0][:4] == ["STAR SECTOR hub milestone=open", "credits=30 fuel=8/9 ore=0 food=0 hold=0/6",
                           "MARKET ore=6/5 food=7/6 fuel=1", "ROUTES hub=0 mine=2 garden=2"], frames
 assert frames[1][:-1] == frames[0][:-1] and frames[1][-1] == "Not enough credits.", frames
@@ -28,3 +32,21 @@ assert frames[12][0] == "STAR SECTOR hub milestone=complete" and frames[12][1] =
 assert frames[13][:-1] == frames[12][:-1] and frames[13][-1] == "Not enough cargo aboard.", frames
 assert frames[14] == frames[0] and frames[15][-1] == "BYE star-sector", frames
 print("ID_STAR_SECTOR_NATIVE_OK")
+
+token = "SS1|j:mine,b:ore:6,j:garden,s:ore:6,b:food:6,j:hub,s:food:6"
+saves = play(("undo", "save") + commands[:10] + (
+    "save", "fuel 8", "save", "restart", "load " + token,
+    "load SS1|b:ore:6", "load SS1|j:hub", "load SS1|j:mine,b:ore:06",
+    "load SS1|j:mine,", "load SS2|-", "load " + token + ",r:8",
+    "undo", "undo", "sell food 6", "quit"))
+assert saves[1][-1] == "No action to undo." and saves[2][-1] == "SS1|-", saves
+assert saves[13][-1] == token, saves
+assert saves[15][-1] == token + ",r:8", saves
+assert saves[16] == frames[0] and saves[17][:-1] == frames[10][:-1], saves
+assert all(f[:-1] == saves[17][:-1] and f[-1] == "ERROR invalid SS1 checkpoint."
+           for f in saves[18:23]), saves
+assert saves[23][:-1] == frames[12][:-1] and saves[23][-1] == "LOADED SS1", saves
+assert saves[24][:-1] == frames[10][:-1] and saves[24][-1] == "UNDONE", saves
+assert saves[25][:-1] == frames[8][:-1] and saves[25][-1] == "UNDONE", saves
+assert saves[26] == frames[10] and saves[27][-1] == "BYE star-sector", saves
+print("ID_STAR_SECTOR_CHECKPOINT_OK")

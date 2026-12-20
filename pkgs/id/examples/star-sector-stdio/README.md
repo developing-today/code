@@ -11,3 +11,9 @@ Type market or routes to explain the display. Restart resets the voyage.
 Build and check the actual host through Fleet using
 pkgs/id-explorer/starter-tools.nix, bash build.sh, and
 python3 -B smoke.py ./star-sector. No hosted market or registration.
+
+Use save to print a local SS1 voyage token, and load <token> to resume.
+Undo restores the prior accepted action and recalculates the milestone.
+Failed commands are not recorded. A malformed token leaves the ship
+unchanged. Practice history holds 256 accepted actions; undo or restart
+at that limit. The token is not a public score certificate.
