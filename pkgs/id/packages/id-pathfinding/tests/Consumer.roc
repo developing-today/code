@@ -55,3 +55,36 @@ expect {
         _ => Bool.False
     }))
 }
+
+expect match GridPath.cheapest(bounds, at(0, 1), at(2, 1), 9, [1, 1, 1, 1, 20, 1, 1, 1, 1]) {
+    Ok(route) => route.cost == 4 and coords(route.cells) == [(0, 1), (0, 0), (1, 0), (2, 0), (2, 1)]
+    Err(_) => Bool.False
+}
+
+expect {
+    line = { columns: 4, rows: 1 }
+    match (
+        GridPath.cheapest(line, at(0, 0), at(3, 0), 3, [65_535, 2, 3, 4]),
+        GridPath.cheapest(line, at(0, 0), at(3, 0), 4, [65_535, 2, 3, 4]),
+        GridPath.cheapest(line, at(0, 0), at(0, 0), 1, [65_535, 2, 3, 4]),
+    ) {
+        (Err(GridPath.WeightedFailure.SearchLimit), Ok(full), Ok(stay)) =>
+            full.cost == 9 and coords(full.cells) == [(0, 0), (1, 0), (2, 0), (3, 0)]
+            and stay.cost == 0 and coords(stay.cells) == [(0, 0)]
+        _ => Bool.False
+    }
+}
+
+expect {
+    line = { columns: 3, rows: 1 }
+    match (
+        GridPath.cheapest(line, at(0, 0), at(2, 0), 3, [1, 0, 1]),
+        GridPath.cheapest(line, at(0, 0), at(2, 0), 3, [1, 1, 0]),
+        GridPath.cheapest(line, at(0, 0), at(2, 0), 3, [1, 1, 65_536]),
+        GridPath.cheapest(line, at(0, 0), at(2, 0), 3, [1, 1]),
+    ) {
+        (Err(GridPath.WeightedFailure.Unreachable), Err(GridPath.WeightedFailure.BlockedEndpoint),
+         Err(GridPath.WeightedFailure.InvalidCosts), Err(GridPath.WeightedFailure.InvalidCosts)) => Bool.True
+        _ => Bool.False
+    }
+}

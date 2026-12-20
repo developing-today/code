@@ -21,6 +21,36 @@ GridPath := {}.{
                 { queue: [start_key], index: 0, parents: Dict.insert(Dict.empty(), start_key, start_key) })
         }
     }
+
+    WeightedFailure := [InvalidBounds, Outside, InvalidCosts, BlockedEndpoint, SearchLimit, Unreachable].{}
+    WeightedPath := { cells : List(Cell), cost : U64 }.{}
+
+    ## Costs are row-major, zero blocks entry, and positive values price
+    ## entering a cell. The start is free. Equal frontier costs settle
+    ## in row-major order; a tied parent is not replaced.
+    cheapest : Bounds, Cell, Cell, U64, List(U64) -> Try(WeightedPath, WeightedFailure)
+    cheapest = |bounds, start, goal, max_settled, costs| {
+        if bounds.columns == 0 or bounds.rows == 0 or bounds.rows > 256 / bounds.columns {
+            Err(WeightedFailure.InvalidBounds)
+        } else if !inside(bounds, start) or !inside(bounds, goal) {
+            Err(WeightedFailure.Outside)
+        } else if List.len(costs) != bounds.rows * bounds.columns or List.any(costs, |cost| cost > 65_535) {
+            Err(WeightedFailure.InvalidCosts)
+        } else {
+            first = key(bounds, start)
+            finish = key(bounds, goal)
+            if (List.get(costs, first) ?? 0) == 0 or (List.get(costs, finish) ?? 0) == 0 {
+                Err(WeightedFailure.BlockedEndpoint)
+            } else {
+                keys = List.map_with_index(costs, |_, i| i)
+                weighted_search(bounds, first, finish, max_settled, costs, keys, {
+                    count: 0, closed: Dict.empty(),
+                    parents: Dict.insert(Dict.empty(), first, first),
+                    distances: Dict.insert(Dict.empty(), first, 0),
+                })
+            }
+        }
+    }
 }
 
 State : { queue : List(U64), index : U64, parents : Dict(U64, U64) }
@@ -71,4 +101,45 @@ path = |b, start, current, parents, backwards| {
         Err(_) => Err(GridPath.Failure.Unreachable)
         Ok(parent) => path(b, start, parent, parents, next)
     } }
+}
+
+WeightedState : { count : U64, closed : Dict(U64, Bool), parents : Dict(U64, U64), distances : Dict(U64, U64) }
+Frontier : [NoneReady, Candidate({ cell : U64, cost : U64 })]
+
+weighted_search : GridPath.Bounds, U64, U64, U64, List(U64), List(U64), WeightedState ->
+    Try(GridPath.WeightedPath, GridPath.WeightedFailure)
+weighted_search = |b, first, goal, budget, costs, keys, state| {
+    next : Frontier
+    next = List.fold(keys, NoneReady, |best, cell| {
+        if Dict.contains(state.closed, cell) { best }
+        else { match Dict.get(state.distances, cell) {
+            Err(_) => best
+            Ok(cost) => match best {
+                NoneReady => Candidate({ cell, cost })
+                Candidate(old) =>
+                    if cost < old.cost { Candidate({ cell, cost }) } else { best }
+            }
+        } }
+    })
+    match next {
+        NoneReady => Err(GridPath.WeightedFailure.Unreachable)
+        Candidate(item) =>
+            if state.count >= budget { Err(GridPath.WeightedFailure.SearchLimit) }
+            else if item.cell == goal {
+                match path(b, first, goal, state.parents, []) {
+                    Err(_) => Err(GridPath.WeightedFailure.Unreachable)
+                    Ok(cells) => Ok({ cells, cost: item.cost })
+                }
+            } else {
+                settled = { ..state, count: state.count + 1, closed: Dict.insert(state.closed, item.cell, Bool.True) }
+                updated = List.fold(neighbors(b, item.cell), settled, |acc, child| {
+                    fee = List.get(costs, child) ?? 0
+                    candidate = item.cost + fee
+                    known = Dict.get(acc.distances, child) ?? 20_000_000
+                    if fee == 0 or candidate >= known or Dict.contains(acc.closed, child) { acc }
+                    else { { ..acc, distances: Dict.insert(acc.distances, child, candidate), parents: Dict.insert(acc.parents, child, item.cell) } }
+                })
+                weighted_search(b, first, goal, budget, costs, keys, updated)
+            }
+    }
 }
