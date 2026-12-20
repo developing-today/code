@@ -14,3 +14,5 @@ the input unchanged. Swaps, cascades, refills, scoring, and app hosts are
 separate rules.
 
 Turn.swap takes a settled board and two row-major indices. A nonempty orthogonal swap commits only if it makes a match, then applies one clear and gravity step. No refill or scoring.
+
+Cascade.settle clears all no-refill waves and returns the cleared indices of each wave in order. Cascade.swap also validates and applies the original swap. No scoring, refill, host, or deployment.

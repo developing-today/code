@@ -1,5 +1,6 @@
 import prism.Runs
 import prism.Turn
+import prism.Cascade
 
 Consumer := {}.{}
 
@@ -78,5 +79,25 @@ expect match (
 ) {
     (Err(Turn.Failure.EmptyTile), Err(Turn.Failure.PendingMatches),
      Err(Turn.Failure.InvalidBoard(Runs.Failure.InvalidBounds))) => Bool.True
+    _ => Bool.False
+}
+
+expect match Cascade.settle({ columns: 3, rows: 4 }, [5, 0, 6, 2, 7, 0, 0, 2, 2, 9, 9, 9]) {
+    Ok(done) => done.waves == [[9, 10, 11], [9, 10, 11]] and done.tiles == [0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 7, 6]
+    Err(_) => Bool.False
+}
+
+expect match Cascade.settle({ columns: 2, rows: 2 }, [2, 0, 0, 3]) {
+    Ok(done) => List.len(done.waves) == 0 and done.tiles == [2, 0, 0, 3]
+    Err(_) => Bool.False
+}
+
+expect match Cascade.swap({ columns: 3, rows: 2 }, [1, 2, 1, 3, 1, 4], 1, 4) {
+    Ok(done) => done.waves == [[0, 1, 2]] and done.tiles == [0, 0, 0, 3, 2, 4]
+    Err(_) => Bool.False
+}
+
+expect match (Cascade.settle({ columns: 8, rows: 8 }, [1]), Cascade.swap({ columns: 3, rows: 2 }, [1, 2, 1, 3, 1, 4], 0, 3)) {
+    (Err(Runs.Failure.InvalidTiles), Err(Turn.Failure.NoMatch)) => Bool.True
     _ => Bool.False
 }
