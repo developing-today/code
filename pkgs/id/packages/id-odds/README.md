@@ -10,3 +10,9 @@ Zero dice produce one outcome at zero. The maximum distribution has 177
 bins, and all counts and totals fit `U64`. This package counts outcomes
 for game balancing or fixtures; it does not roll dice, model dependent
 dice, or change existing games.
+
+`DiceSum.count_between` sums the counts in an inclusive score range
+from a generated distribution. It accepts bounds outside the support,
+including the maximum U64, without extending the stored histogram.
+Reversed or wholly disjoint intervals count zero; the denominator
+for a probability remains the distribution's original total.
