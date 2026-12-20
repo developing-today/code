@@ -45,3 +45,9 @@ Use `quote` first to check the margin and fuel. If any leg would fail,
 nothing is changed and no fuel is bought automatically. SS1 and the
 ledger record the three ordinary actions. `undo` still rewinds one
 ordinary action at a time.
+
+For a two-step trade, use `review garden ore 6`, read the terms, then
+type `confirm` or `cancel`. No purchase, flight, or sale occurs while
+reviewing; the effective terms are checked again at confirmation.
+Any successful ship change, undo, load, or restart drops the review.
+SS1 stores ordinary actions only, not a review that hasn't been confirmed.
