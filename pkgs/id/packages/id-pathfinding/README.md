@@ -48,3 +48,10 @@ Equal-cost paths can differ: the estimated total is compared first, then
 estimated distance cost and row-major position. The same 256-cell input
 limit applies and the goal consumes a settlement. Neither API returns a
 partial path after exhaustion.
+
+Use `GridPath.route_from_flow` to turn a cached flow field into one
+route without running another search. It includes start and goal in its
+explicit cell budget and reports the field's entry cost from the start.
+Duplicate/outside field entries or a missing, non-cardinal, or
+non-decreasing step on the chosen route are refused. This is not a
+substitute for recomputing the field when map costs change.
