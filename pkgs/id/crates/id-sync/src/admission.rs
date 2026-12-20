@@ -264,14 +264,17 @@ impl SyncAdmission {
         now_ms: u64,
         commit: impl FnOnce(&[u8], u64) -> Result<Ingest, String>,
     ) -> Result<SyncAdmissionOutcome, LifecycleRejection> {
-        // Carrier gate, part of the fixed gate: the carried
-        // object's semantics, checked before any hook runs.
-        let revocations = self
-            .revocations
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        check_carrier(envelope, context, now_ms, &revocations)?;
-        drop(revocations);
+        // Carrier gate, part of the fixed gate: decode and verify the
+        // carried chain event outside the revocation mutex so CPU-bound
+        // signature verification does not serialize concurrent admissions.
+        let event = decode_carrier(envelope)?;
+        {
+            let revocations = self
+                .revocations
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            check_carrier_revocations(envelope, &event, context, now_ms, &revocations)?;
+        }
 
         let mut ingest_slot: Option<Ingest> = None;
         let outcome = self
@@ -339,22 +342,17 @@ pub enum SyncAdmissionOutcome {
     },
 }
 
-/// The carrier check, part of the fixed gate.
+impl std::fmt::Debug for SyncAdmission {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SyncAdmission").finish_non_exhaustive()
+    }
+}
+
+/// Lock-free carrier validation, part of the fixed gate.
 ///
 /// The envelope must be a sync carrier and its payload must decode as
-/// a chain event, which verifies the author's signature. The envelope
-/// signer is the sending peer and may differ from the author; the
-/// fixed gate binds that signer to the authenticated principal. The
-/// B02 revocation registry is consulted for the envelope key, the
-/// presenting peer and the event author's key at admission time.
-/// Failures are gate refusals, so no hook ever sees a carried object
-/// that fails them.
-fn check_carrier(
-    envelope: &Envelope,
-    context: &AdmissionContext,
-    now_ms: u64,
-    revocations: &RevocationRegistry,
-) -> Result<Event, LifecycleRejection> {
+/// a chain event, which verifies the author's signature.
+fn decode_carrier(envelope: &Envelope) -> Result<Event, LifecycleRejection> {
     if envelope.body.domain != SYNC_DOMAIN {
         return Err(LifecycleRejection::Gate(AdmissionRejection::Malformed(
             EnvelopeError::Field {
@@ -363,12 +361,25 @@ fn check_carrier(
             },
         )));
     }
-    let event = chain::decode(&envelope.payload).map_err(|_| {
+    chain::decode(&envelope.payload).map_err(|_| {
         LifecycleRejection::Gate(AdmissionRejection::Malformed(EnvelopeError::Field {
             field: "payload",
             problem: "is not a decodable chain event",
         }))
-    })?;
+    })
+}
+
+/// B02 revocation check for a decoded sync carrier.
+///
+/// Consults the revocation registry for the envelope key, the
+/// presenting peer, and the event author's key at admission time.
+fn check_carrier_revocations(
+    envelope: &Envelope,
+    event: &Event,
+    context: &AdmissionContext,
+    now_ms: u64,
+    revocations: &RevocationRegistry,
+) -> Result<(), LifecycleRejection> {
     match revocations.admission_decision(&envelope.body.key, context.principal(), now_ms) {
         Decision::Allow => {}
         Decision::Deny(DenyReason::RevokedKey) => {
@@ -388,7 +399,7 @@ fn check_carrier(
             problem: "the event author's key is revoked at admission time".to_owned(),
         }));
     }
-    Ok(event)
+    Ok(())
 }
 
 /// Admission domain for the canonical descriptor envelope the Rust
@@ -413,6 +424,15 @@ pub struct BridgeBatchAdmission {
     revocations: Arc<Mutex<RevocationRegistry>>,
     binding_id: String,
     allowed_topics: BTreeSet<String>,
+}
+
+impl std::fmt::Debug for BridgeBatchAdmission {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BridgeBatchAdmission")
+            .field("binding_id", &self.binding_id)
+            .field("allowed_topics", &self.allowed_topics)
+            .finish_non_exhaustive()
+    }
 }
 
 impl BridgeBatchAdmission {
@@ -1192,5 +1212,41 @@ mod tests {
             ))
         ));
         assert_eq!(store.bridge_event_bytes(&event_id).unwrap(), None);
+    }
+
+    #[test]
+    fn malformed_carrier_fails_before_acquiring_revocation_mutex() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = EventStore::open(dir.path(), WaitingLimits::default(), 0).unwrap();
+        let peer = SigningKey::from_bytes(&[41; 32]);
+        let revocations = Arc::new(Mutex::new(RevocationRegistry::new()));
+        let admission = sync_admission_with_revocations(&peer, revocations.clone());
+        let mut bad_envelope = sync_envelope(&peer, b"not-a-valid-chain-event");
+        bad_envelope.body.domain = "id/not-sync".to_owned();
+
+        // Hold the revocation mutex across the admission call: lock-free
+        // carrier decode must reject before ever attempting to lock.
+        let _held_guard = revocations.lock().unwrap();
+        let rejected = admission.admit(
+            &mut store,
+            OperationId::new("op-lock-free-bad-domain").unwrap(),
+            &bad_envelope,
+            &context_for(&peer),
+            10,
+        );
+        assert!(matches!(
+            rejected,
+            Err(LifecycleRejection::Gate(AdmissionRejection::Malformed(_)))
+        ));
+    }
+
+    #[test]
+    fn admission_adapters_implement_debug() {
+        let peer = SigningKey::from_bytes(&[42; 32]);
+        let revocations = Arc::new(Mutex::new(RevocationRegistry::new()));
+        let sync_adm = sync_admission_with_revocations(&peer, revocations.clone());
+        let bridge_adm = bridge_batch_admission(TENANT, revocations);
+        assert!(format!("{sync_adm:?}").contains("SyncAdmission"));
+        assert!(format!("{bridge_adm:?}").contains("BridgeBatchAdmission"));
     }
 }
