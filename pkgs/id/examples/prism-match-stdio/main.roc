@@ -5,6 +5,7 @@ app [program] {
 
 import prism.Runs
 import prism.Round
+import prism.Hint
 
 Model : { board : List(U8), seed : U64, start_seed : U64, cleared : U64, pending : Bool, reply : Str }
 
@@ -33,7 +34,13 @@ update = |model, raw| {
     match fields {
         ["restart"] => init(model.start_seed)
         ["quit"] => { ..model, reply: "BYE prism-match" }
-        ["help"] => { ..model, reply: "swap <from> <to>; continue; restart; quit. Cells 0-35 are row-major." }
+        ["help"] => { ..model, reply: "swap <from> <to>; hint; continue; restart; quit. Cells 0-35 are row-major." }
+        ["hint"] => match Hint.first(bounds, model.board) {
+            Err(_) => { ..model, reply: "Resolve pending matches first." }
+            Ok(Hint.Choice.NoMove) => { ..model, reply: "No legal swaps. Type restart." }
+            Ok(Hint.Choice.Found(move)) =>
+                { ..model, reply: "HINT swap ${U64.to_str(move.from_cell)} ${U64.to_str(move.to_cell)}" }
+        }
         ["continue"] =>
             if !model.pending { { ..model, reply: "No pending matches." } }
             else { apply(model, Round.resolve(bounds, model.board, model.seed, 16)) }

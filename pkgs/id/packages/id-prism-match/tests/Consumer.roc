@@ -3,6 +3,7 @@ import prism.Turn
 import prism.Cascade
 import prism.Refill
 import prism.Round
+import prism.Hint
 
 Consumer := {}.{}
 
@@ -161,4 +162,18 @@ expect {
             unchanged.seed == 0 and unchanged.tiles == tiles and !unchanged.pending and List.len(unchanged.waves) == 0
         _ => Bool.False
     }
+}
+
+expect match Hint.first({ columns: 3, rows: 2 }, [1, 2, 1, 3, 1, 4]) {
+    Ok(Hint.Choice.Found(move)) => move.from_cell == 1 and move.to_cell == 4
+    _ => Bool.False
+}
+
+expect match (
+    Hint.first({ columns: 2, rows: 2 }, [1, 2, 3, 4]),
+    Hint.first({ columns: 3, rows: 1 }, [1, 1, 1]),
+    Hint.first({ columns: 0, rows: 2 }, []),
+) {
+    (Ok(Hint.Choice.NoMove), Err(Hint.Failure.PendingMatches), Err(Hint.Failure.BadBoard(Runs.Failure.InvalidBounds))) => Bool.True
+    _ => Bool.False
 }
