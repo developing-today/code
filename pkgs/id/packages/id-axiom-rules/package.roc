@@ -1,2 +1,2 @@
 ## Zero-dependency scanner for visible Axiom Blocks word rules.
-package [WordRules, Arena] {}
+package [WordRules, Arena, Motion] {}

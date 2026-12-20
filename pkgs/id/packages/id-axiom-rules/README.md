@@ -13,3 +13,5 @@ Two listed objects may share a noun and location, but a single object with
 both traits cannot win by itself. Use the freshly scanned rules each turn
 so breaking a word rule immediately removes its effect. Movement is not
 implemented here.
+
+Motion.step moves one controlled object through a bounded board, allowing a chain of single pushable occupants. Solid objects and borders refuse the whole move. Passive objects may share a destination. Word tiles do not move in this slice.

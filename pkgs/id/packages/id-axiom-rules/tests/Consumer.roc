@@ -1,5 +1,6 @@
 import axiom.WordRules
 import axiom.Arena
+import axiom.Motion
 
 Consumer := {}.{}
 
@@ -121,4 +122,52 @@ expect {
 expect match Arena.won([], []) {
     Ok(Bool.False) => Bool.True
     _ => Bool.False
+}
+
+motion_rules : List(WordRules.Occurrence)
+motion_rules = [rule(WordRules.Noun.Avatar, WordRules.Property.Controlled),
+    rule(WordRules.Noun.Crate, WordRules.Property.Pushable),
+    rule(WordRules.Noun.Wall, WordRules.Property.Solid),
+    rule(WordRules.Noun.Gate, WordRules.Property.Goal)]
+
+obj : WordRules.Noun, U64 -> Arena.Object
+obj = |noun, cell| { noun, cell }
+
+expect {
+    objects = [obj(WordRules.Noun.Avatar, 0), obj(WordRules.Noun.Crate, 1), obj(WordRules.Noun.Crate, 2)]
+    match Motion.step({ columns: 4, rows: 2 }, motion_rules, objects, 0, Motion.Direction.East) {
+        Ok(next) => List.map(next, |item| item.cell) == [1, 2, 3] and List.map(objects, |item| item.cell) == [0, 1, 2]
+        Err(_) => Bool.False
+    }
+}
+
+expect {
+    pieces = [obj(WordRules.Noun.Avatar, 0), obj(WordRules.Noun.Crate, 1), obj(WordRules.Noun.Crate, 2)]
+    blocked = List.append(pieces, obj(WordRules.Noun.Wall, 3))
+    match (Motion.step({ columns: 3, rows: 2 }, motion_rules, pieces, 0, Motion.Direction.East),
+           Motion.step({ columns: 4, rows: 2 }, motion_rules, blocked, 0, Motion.Direction.East)) {
+        (Err(Motion.Failure.Blocked), Err(Motion.Failure.Blocked)) => List.map(blocked, |item| item.cell) == [0, 1, 2, 3]
+        _ => Bool.False
+    }
+}
+
+expect {
+    objects = [obj(WordRules.Noun.Avatar, 0), obj(WordRules.Noun.Gate, 2)]
+    match Motion.step({ columns: 2, rows: 2 }, motion_rules, objects, 0, Motion.Direction.South) {
+        Err(_) => Bool.False
+        Ok(next) => match Arena.won(motion_rules, next) {
+            Ok(Bool.True) => List.map(next, |item| item.cell) == [2, 2]
+            _ => Bool.False
+        }
+    }
+}
+
+expect {
+    objects = [obj(WordRules.Noun.Avatar, 0), obj(WordRules.Noun.Crate, 1), obj(WordRules.Noun.Crate, 1)]
+    match (Motion.step({ columns: 3, rows: 1 }, motion_rules, objects, 0, Motion.Direction.East),
+        Motion.step({ columns: 3, rows: 1 }, motion_rules, objects, 1, Motion.Direction.East),
+        Motion.step({ columns: 0, rows: 1 }, motion_rules, objects, 0, Motion.Direction.East)) {
+        (Err(Motion.Failure.Blocked), Err(Motion.Failure.NotControlled), Err(Motion.Failure.InvalidBoard)) => Bool.True
+        _ => Bool.False
+    }
 }
