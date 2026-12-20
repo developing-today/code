@@ -13,6 +13,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   PUBLISH_INDEX_SCHEMA_STATEMENTS,
+  listTenantPublishes,
   lookupPublish,
   publish,
   publishPreimage,
@@ -296,4 +297,20 @@ test("retracted content can be published again under a new envelope", async () =
   assert.equal((await publish(s.sql, again, deps)).ok, true);
   assert.deepEqual(counts(s.db), { records: 2, entries: 1 });
   assert.equal(lookupPublish(s.sql, CONTENT_HASH)?.publishId, "env-2");
+});
+
+test("listTenantPublishes paginates live entries in reverse chronological order and excludes retractions", async () => {
+  const s = await setup();
+  const h1 = "11".repeat(32);
+  const h2 = "22".repeat(32);
+  const h3 = "33".repeat(32);
+  await publish(s.sql, await signedInput(s, { contentHash: h1, artifact: { envelopeId: "env-1", digest: s.digest, artifactBytes: ARTIFACT_BYTES, signerKeyHex: s.key.publicHex } }), { now: () => new Date("2026-11-29T12:00:00.000Z") });
+  await publish(s.sql, await signedInput(s, { contentHash: h2, artifact: { envelopeId: "env-2", digest: s.digest, artifactBytes: ARTIFACT_BYTES, signerKeyHex: s.key.publicHex } }), { now: () => new Date("2026-11-29T12:01:00.000Z") });
+  await publish(s.sql, await signedInput(s, { contentHash: h3, artifact: { envelopeId: "env-3", digest: s.digest, artifactBytes: ARTIFACT_BYTES, signerKeyHex: s.key.publicHex } }), { now: () => new Date("2026-11-29T12:02:00.000Z") });
+  assert.equal(retract(s.sql, { publishId: "env-2", publisherBindingId: BINDING }, deps).ok, true);
+  const page1 = listTenantPublishes(s.sql, TENANT, { limit: 1 });
+  assert.equal(page1.length, 1);
+  assert.equal(page1[0].publishId, "env-3");
+  const page2 = listTenantPublishes(s.sql, TENANT, { limit: 10, beforePublishedAt: page1[0].publishedAt });
+  assert.deepEqual(page2.map((e) => e.publishId), ["env-1"]);
 });

@@ -93,6 +93,8 @@ export const PUBLISH_INDEX_SCHEMA_STATEMENTS: readonly string[] = [
      kind         TEXT NOT NULL,
      published_at TEXT NOT NULL
    )`,
+  `CREATE INDEX IF NOT EXISTS publish_index_tenant_published
+     ON publish_index_entry(tenant_id, published_at DESC)`,
 ];
 
 /** The publish_record kind vocabulary (tenancy baseline §2.1). */
@@ -154,13 +156,8 @@ export interface PublishIndexEntry {
   publishedAt: string;
 }
 
-const PREIMAGE_DOMAIN = "id/hosted-tenancy/publish/v1";
-
-function pushField(out: number[], field: Uint8Array): void {
-  const len = field.length;
-  for (let i = 7; i >= 0; i--) out.push(Math.floor(len / 2 ** (8 * i)) % 256);
-  for (const byte of field) out.push(byte);
-}
+const PREIMAGE_DOMAIN_BYTES = new TextEncoder().encode("id/hosted-tenancy/publish/v1");
+const TEXT_ENCODER = new TextEncoder();
 
 /**
  * The canonical signed preimage: domain-separated, every field the
@@ -169,16 +166,29 @@ function pushField(out: number[], field: Uint8Array): void {
  * signing without invalidating the signature.
  */
 export function publishPreimage(input: PublishInput): Uint8Array {
-  const encoder = new TextEncoder();
-  const out: number[] = [];
-  for (const byte of encoder.encode(PREIMAGE_DOMAIN)) out.push(byte);
-  pushField(out, encoder.encode(input.tenantId));
-  pushField(out, encoder.encode(input.publisherBindingId));
-  pushField(out, encoder.encode(input.contentHash));
-  pushField(out, encoder.encode(input.kind));
-  pushField(out, encoder.encode(input.artifact.digest));
-  pushField(out, encoder.encode(input.artifact.envelopeId));
-  return new Uint8Array(out);
+  const fields = [
+    TEXT_ENCODER.encode(input.tenantId),
+    TEXT_ENCODER.encode(input.publisherBindingId),
+    TEXT_ENCODER.encode(input.contentHash),
+    TEXT_ENCODER.encode(input.kind),
+    TEXT_ENCODER.encode(input.artifact.digest),
+    TEXT_ENCODER.encode(input.artifact.envelopeId),
+  ];
+  let totalBytes = PREIMAGE_DOMAIN_BYTES.byteLength;
+  for (const field of fields) totalBytes += 8 + field.byteLength;
+  const out = new Uint8Array(totalBytes);
+  const view = new DataView(out.buffer);
+  let offset = PREIMAGE_DOMAIN_BYTES.byteLength;
+  out.set(PREIMAGE_DOMAIN_BYTES, 0);
+  for (const field of fields) {
+    const len = field.byteLength;
+    view.setUint32(offset, Math.floor(len / 0x100000000), false);
+    view.setUint32(offset + 4, len >>> 0, false);
+    offset += 8;
+    out.set(field, offset);
+    offset += len;
+  }
+  return out;
 }
 
 function one(sql: PublishIndexSql, query: string, ...params: (string | number | null)[]) {
@@ -284,7 +294,7 @@ export async function publish(
   const nowIso = now.toISOString();
   const policy = one(
     sql,
-    "SELECT class, operations, policy_version, valid_from, expires_at FROM peer_policy WHERE peer_id = ? AND tenant_id = ? ORDER BY policy_version DESC",
+    "SELECT class, operations, policy_version, valid_from, expires_at FROM peer_policy WHERE peer_id = ? AND tenant_id = ? ORDER BY policy_version DESC LIMIT 1",
     input.tenantId,
     input.tenantId,
   );
@@ -417,4 +427,56 @@ export function lookupPublish(sql: PublishIndexSql, contentHash: string): Publis
     kind: row.kind as string,
     publishedAt: row.published_at as string,
   };
+}
+
+export interface ListTenantPublishesOptions {
+  limit?: number;
+  beforePublishedAt?: string;
+}
+
+const DEFAULT_LIST_LIMIT = 50;
+const MAX_LIST_LIMIT = 200;
+
+/** Bounded reverse-chronological listing of live publishes for one tenant. */
+export function listTenantPublishes(
+  sql: PublishIndexSql,
+  tenantId: string,
+  options: ListTenantPublishesOptions = {},
+): PublishIndexEntry[] {
+  const rawLimit = options.limit ?? DEFAULT_LIST_LIMIT;
+  const limit = Number.isInteger(rawLimit) ? Math.min(Math.max(rawLimit, 1), MAX_LIST_LIMIT) : DEFAULT_LIST_LIMIT;
+  const rows =
+    typeof options.beforePublishedAt === "string" && options.beforePublishedAt.length > 0
+      ? sql
+          .exec(
+            `SELECT e.content_hash, e.publish_id, e.tenant_id, e.kind, e.published_at
+             FROM publish_index_entry e
+             JOIN publish_record r ON r.publish_id = e.publish_id
+             WHERE e.tenant_id = ? AND r.retracted_at IS NULL AND e.published_at < ?
+             ORDER BY e.published_at DESC, e.content_hash ASC
+             LIMIT ?`,
+            tenantId,
+            options.beforePublishedAt,
+            limit,
+          )
+          .toArray()
+      : sql
+          .exec(
+            `SELECT e.content_hash, e.publish_id, e.tenant_id, e.kind, e.published_at
+             FROM publish_index_entry e
+             JOIN publish_record r ON r.publish_id = e.publish_id
+             WHERE e.tenant_id = ? AND r.retracted_at IS NULL
+             ORDER BY e.published_at DESC, e.content_hash ASC
+             LIMIT ?`,
+            tenantId,
+            limit,
+          )
+          .toArray();
+  return rows.map((row) => ({
+    contentHash: row.content_hash as string,
+    publishId: row.publish_id as string,
+    tenantId: row.tenant_id as string,
+    kind: row.kind as string,
+    publishedAt: row.published_at as string,
+  }));
 }
