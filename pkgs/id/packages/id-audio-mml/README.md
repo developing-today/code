@@ -56,3 +56,11 @@ beyond the track are rejected as `BadTempo`. `Midi.encode` stays compatible.
 (case insensitive). A directive applies at the current tick, after preceding notes
 and rests; the last directive at a tick wins. It returns both timeline and tempo
 map for `Midi.encode_with_tempos`; `Source.parse` keeps the older grammar.
+
+Arrangement.repeat copies a normalized, monophonic timeline from one to
+128 times. It keeps the original phrase's leading/trailing silence and
+inserts the requested silence only between copies (nothing after the
+last). Output remains limited to 128 events and 12,288 ticks, so it can
+be passed to Midi.encode. A source with overlapping, unordered, invalid
+or out-of-range events is rejected, not clipped. Tempo maps and looping
+playback are separate concerns; this returns only a finite timeline.
