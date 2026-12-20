@@ -77,3 +77,15 @@ assert scores == ["SCORES causeway=- sluice=- viaduct=-",
 fresh_scores = transcript(("load|" + victory, "scores", "quit"))
 assert fresh_scores[2][-1] == "SCORES causeway=- sluice=- viaduct=-", fresh_scores
 print("ID_CLOCKWORK_COURIER_SCORES_OK")
+
+previews = transcript(("moves", "e", "moves", "dash e", "moves", "sluice", "e", "moves",
+                       "pulse", "moves", "load|" + victory, "moves", "quit"))
+expected = {1: "MOVES e, pulse, wait", 3: "MOVES w, dash e, pulse, wait",
+            5: "MOVES pulse, wait", 8: "MOVES w, pulse, wait",
+            10: "MOVES e, w, wait", 12: "MOVES none"}
+for frame, message in expected.items():
+    assert previews[frame][:-1] == previews[frame - 1][:-1], previews
+    assert previews[frame][-1] == message, previews
+limit = transcript((*("wait",) * 200, "moves", "quit"))
+assert limit[201][:-1] == limit[200][:-1] and limit[201][-1] == "MOVES none", limit
+print("ID_CLOCKWORK_COURIER_MOVES_OK")

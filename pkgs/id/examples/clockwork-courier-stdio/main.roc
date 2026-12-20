@@ -51,15 +51,25 @@ update = |model, raw| match Str.trim(raw) {
     "sluice" => reset(model, Sluice)
     "viaduct" => reset(model, Viaduct)
     "restart" => reset(model, model.board)
-    "help" => { ..model, reply: "e/w; dash e/w leaps one gap; pulse opens = briefly; wait restores charges; undo; scores; checkpoint; load|CC1|route|moves; restart; causeway/sluice/viaduct; quit." }
+    "help" => { ..model, reply: "e/w; dash e/w leaps one gap; pulse opens = briefly; wait restores charges; undo; moves; scores; checkpoint; load|CC1|route|moves; restart; causeway/sluice/viaduct; quit." }
     "quit" => { ..model, reply: "BYE clockwork-courier" }
     "" | "look" => model
     "undo" => undo(model)
+    "moves" => { ..model, reply: move_options(model) }
     "scores" => { ..model, reply: score_line(model.best) }
     "checkpoint" => { ..model, reply: checkpoint(model) }
     command => if command == "load" or Str.starts_with(command, "load|") {
         restore(model, command)
     } else { record(model, command) }
+}
+
+## Same transition as an actual command; the tentative next state is discarded.
+move_options : Model -> Str
+move_options = |model| {
+    legal = List.keep_if(["e", "w", "dash e", "dash w", "pulse", "wait"], |command|
+        turn(model, command).ticks > model.ticks)
+    if List.len(legal) == 0 { "MOVES none" }
+    else { Str.join_with(["MOVES ", Str.join_with(legal, ", ")], "") }
 }
 
 reset : Model, Board -> Model
