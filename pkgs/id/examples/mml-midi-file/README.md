@@ -19,3 +19,7 @@ The remote smoke exercise uses `bash build.sh` and
 Use `t90 r8 t60 c8` to set the initial tempo to 90 BPM and switch to 60 BPM
 after the eighth-note rest. `--bpm` is still the initial fallback. Inline values
 must be 20–400 BPM; malformed values fail without creating an output file.
+
+In the extended parser and native export, `c8&t60 c8` sustains one note through
+the tempo change. A tie must join adjacent notes of the same sounding pitch,
+including enharmonic spellings. Rests, wrong pitch and dangling ties are errors.

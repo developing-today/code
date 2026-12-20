@@ -4,7 +4,7 @@ import TempoMap
 ## A bounded subset of MML: notes, rests, octave, length and optional tempo changes.
 Source := {}.{
     Failure := [TooManyBytes, TooManyTokens, UnexpectedByte(U64), BadLength(U64), BadOctave(U64), BadAccidental(U64), TrackError(Track.Failure)].{}
-    TempoFailure := [SourceError(Failure), InvalidInitialTempo, BadTempo(U64), TooManyTempos(U64)].{}
+    TempoFailure := [SourceError(Failure), InvalidInitialTempo, BadTempo(U64), TooManyTempos(U64), BadTie(U64)].{}
     Score := { timeline : Track.Timeline, tempos : List(TempoMap.Change) }.{}
 
     ## Constant-tempo clients keep their existing grammar and failure type.
@@ -14,6 +14,7 @@ Source := {}.{
         Err(TempoFailure.SourceError(reason)) => Err(reason)
         Err(TempoFailure.BadTempo(i)) => Err(Failure.UnexpectedByte(i))
         Err(TempoFailure.TooManyTempos(i)) => Err(Failure.UnexpectedByte(i))
+        Err(TempoFailure.BadTie(i)) => Err(Failure.UnexpectedByte(i))
         Err(TempoFailure.InvalidInitialTempo) => Err(Failure.UnexpectedByte(0))
     }
 
@@ -25,13 +26,14 @@ Source := {}.{
     }
 }
 
-TempoState : { tick : U64, changes : List(TempoMap.Change) }
+Tie : { tick : U64, offset : U64 }
+TempoState : { tick : U64, changes : List(TempoMap.Change), ties : List(Tie) }
 
 parse_shared : Str, List(TempoMap.Change) -> Try(Source.Score, Source.TempoFailure)
 parse_shared = |text, changes| {
     bytes = Str.to_utf8(text)
     if List.len(bytes) > 512 { source_err(Source.Failure.TooManyBytes) }
-    else { scan(bytes, 0, 4, quarter, [], { tick: 0, changes }) }
+    else { scan(bytes, 0, 4, quarter, [], { tick: 0, changes, ties: [] }) }
 }
 
 source_err : Source.Failure -> Try(Source.Score, Source.TempoFailure)
@@ -94,7 +96,10 @@ read_pitch = |bytes, i, octave, pc| {
 scan : List(U8), U64, U64, Track.Length, List(Track.Token), TempoState -> Try(Source.Score, Source.TempoFailure)
 scan = |bytes, index, octave, default_length, tokens, timing| {
     if index >= List.len(bytes) { match Track.lower(tokens) {
-        Ok(timeline) => Ok({ timeline, tempos: timing.changes })
+        Ok(timeline) => match join_ties(timeline, timing.ties) {
+            Err(offset) => Err(Source.TempoFailure.BadTie(offset))
+            Ok(joined) => Ok({ timeline: joined, tempos: timing.changes })
+        }
         Err(reason) => source_err(Source.Failure.TrackError(reason))
     } } else {
         b = at_byte(bytes, index)
@@ -129,6 +134,21 @@ scan = |bytes, index, octave, default_length, tokens, timing| {
                     Err(_) => Err(Source.TempoFailure.TooManyTempos(index))
                     Ok(next_timing) => scan(bytes, rate.next, octave, default_length, tokens, next_timing)
                 }
+            }
+        }
+        else if b == 38 and List.len(timing.changes) > 0 {
+            count = List.len(timing.ties)
+            duplicate = if count == 0 { Bool.False }
+                else { match List.get(timing.ties, count - 1) {
+                    Ok(last) => last.tick == timing.tick
+                    Err(_) => Bool.False
+                } }
+            if count >= 128 or duplicate { Err(Source.TempoFailure.BadTie(index)) }
+            else {
+                boundary : Tie
+                boundary = { tick: timing.tick, offset: index }
+                scan(bytes, index + 1, octave, default_length, tokens,
+                    { ..timing, ties: List.append(timing.ties, boundary) })
             }
         }
         else if List.len(tokens) >= 128 { source_err(Source.Failure.TooManyTokens) }
@@ -186,4 +206,49 @@ set_tempo = |timing, bpm| {
             } else if count >= 128 { Err(Full) }
             else { Ok({ ..timing, changes: List.append(timing.changes, change) }) }
     }
+}
+
+Joined : { notes : List(Track.NoteEvent), used : U64 }
+
+join_ties : Track.Timeline, List(Tie) -> Try(Track.Timeline, U64)
+join_ties = |timeline, ties| {
+    if List.len(ties) == 0 { Ok(timeline) }
+    else {
+        start : Joined
+        start = { notes: [], used: 0 }
+        built = List.fold(timeline.events, Ok(start), |acc, note| match acc {
+            Err(offset) => Err(offset)
+            Ok(state) => match List.get(ties, state.used) {
+                Err(_) => Ok({ ..state, notes: List.append(state.notes, note) })
+                Ok(boundary) =>
+                    if boundary.tick < note.start_tick { Err(boundary.offset) }
+                    else if boundary.tick > note.start_tick { Ok({ ..state, notes: List.append(state.notes, note) }) }
+                    else { merge_tied(state, note, boundary.offset) }
+            }
+        })
+        match built {
+            Err(offset) => Err(offset)
+            Ok(state) => match List.get(ties, state.used) {
+                Ok(boundary) => Err(boundary.offset)
+                Err(_) => Ok({ ..timeline, events: state.notes })
+            }
+        }
+    }
+}
+
+merge_tied : Joined, Track.NoteEvent, U64 -> Try(Joined, U64)
+merge_tied = |state, note, offset| {
+    length = List.len(state.notes)
+    if length == 0 { Err(offset) }
+    else { match List.get(state.notes, length - 1) {
+        Err(_) => Err(offset)
+        Ok(previous) =>
+            if previous.midi != note.midi or previous.start_tick + previous.duration_ticks != note.start_tick {
+                Err(offset)
+            } else {
+                sustained : Track.NoteEvent
+                sustained = { ..previous, duration_ticks: previous.duration_ticks + note.duration_ticks }
+                Ok({ notes: List.append(List.take_first(state.notes, length - 1), sustained), used: state.used + 1 })
+            }
+    } }
 }

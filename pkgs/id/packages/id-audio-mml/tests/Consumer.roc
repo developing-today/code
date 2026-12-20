@@ -369,3 +369,30 @@ expect match (Source.parse("o6 l8. c# r d4"), Source.parse_with_tempos("o6 l8. c
         tempo_pairs(after.tempos) == [(0, 123)]
     _ => Bool.False
 }
+
+expect match Source.parse_with_tempos("c8&c8&c4 r4 d8", 120) {
+    Ok(score) => score.timeline.length_ticks == 56 and
+        List.map(score.timeline.events, |e| (e.start_tick, e.duration_ticks, e.midi)) == [(0, 32, 60), (48, 8, 62)]
+    Err(_) => Bool.False
+}
+
+expect match Source.parse_with_tempos("o4b+8&t60 >c8", 120) {
+    Ok(score) => tempo_pairs(score.tempos) == [(0, 120), (8, 60)] and
+        List.map(score.timeline.events, |e| (e.start_tick, e.duration_ticks, e.midi)) == [(0, 16, 72)]
+    Err(_) => Bool.False
+}
+
+expect match (Source.parse("c&c"), Source.parse_with_tempos("c&d", 120), Source.parse_with_tempos("c&r c", 120),
+    Source.parse_with_tempos("&c", 120), Source.parse_with_tempos("c&", 120), Source.parse_with_tempos("c&&c", 120)) {
+    (Err(Source.Failure.UnexpectedByte(1)), Err(Source.TempoFailure.BadTie(1)), Err(Source.TempoFailure.BadTie(1)),
+        Err(Source.TempoFailure.BadTie(0)), Err(Source.TempoFailure.BadTie(1)), Err(Source.TempoFailure.BadTie(2))) => Bool.True
+    _ => Bool.False
+}
+
+expect {
+    legal = Str.join_with(List.repeat("c32", 128), "&")
+    match Source.parse_with_tempos(legal, 120) {
+        Ok(score) => List.map(score.timeline.events, |e| e.duration_ticks) == [256] and score.timeline.length_ticks == 256
+        Err(_) => Bool.False
+    }
+}
