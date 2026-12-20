@@ -257,6 +257,10 @@ RunEnvelope := {}.{
         }
     }
 
+    ## Empty world capability subscription spec for pure/offline apps.
+    wants_none : WantsSpec
+    wants_none = { time_tick_ms: 0, players: Bool.False, time_now: Bool.False, schedule: Bool.False }
+
     ## Emit canonical world capability subscription JSON for wants().
     encode_wants : WantsSpec -> Str
     encode_wants = |spec| {
@@ -274,6 +278,28 @@ RunEnvelope := {}.{
             }
         }
     }
+
+    ## Construct a canonical id.snapshot/v1 envelope directly from RunMeta, revision, and payload.
+    snapshot_from_meta : RunMeta, U64, Str -> SnapshotEnvelope
+    snapshot_from_meta = |meta, rev, payload| {
+        format: "id.snapshot/v1",
+        app_id: meta.app_id,
+        seed: meta.seed,
+        tick: meta.tick,
+        seq: meta.seq,
+        round: meta.round,
+        paused: meta.paused,
+        next_tick_assisted: meta.next_tick_assisted,
+        adjusted: meta.adjusted,
+        offline: meta.offline,
+        rev,
+        settings_json: Settings.encode_settings_json(meta.settings),
+        payload,
+    }
+
+    ## True when a decoded snapshot envelope uses id.snapshot/v1 and belongs to `app_id`.
+    is_snapshot_for : SnapshotEnvelope, Str -> Bool
+    is_snapshot_for = |env, app_id| app_id != "" and env.format == "id.snapshot/v1" and env.app_id == app_id
 
     ## Encode a versioned id.snapshot/v1 envelope with lifecycle and settings metadata.
     encode_snapshot : SnapshotEnvelope -> Str
@@ -370,4 +396,23 @@ field_u64 = |doc, key| match RocJson.get(doc, key) {
         Err(_) => Err(Invalid)
     }
     Err(_) => Err(Invalid)
+}
+
+expect RunEnvelope.encode_wants(RunEnvelope.wants_none) == "{}"
+
+expect {
+    meta = RunEnvelope.solo_run("super-app", 42, 7)
+    snap = RunEnvelope.snapshot_from_meta(meta, 3, "state-v1")
+    raw = RunEnvelope.encode_snapshot(snap)
+    match RunEnvelope.decode_snapshot(raw) {
+        Ok(decoded) =>
+            RunEnvelope.is_snapshot_for(decoded, "super-app") and
+            !RunEnvelope.is_snapshot_for(decoded, "other-app") and
+            !RunEnvelope.is_snapshot_for(decoded, "") and
+            decoded.seed == 42 and
+            decoded.tick == 7 and
+            decoded.rev == 3 and
+            decoded.payload == "state-v1"
+        Err(_) => Bool.False
+    }
 }

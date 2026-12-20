@@ -3,6 +3,7 @@ Viewport := {}.{
     Size := { width : U64, height : U64 }.{}
     Point := { x : U64, y : U64 }.{}
     Fit := { canvas : Size, scale : U64, left : U64, top : U64 }.{}
+    Rect := { left : U64, top : U64, width : U64, height : U64 }.{}
 
     ## Center with any odd extra pixel on the right or bottom.
     fit : Size, Size -> Try(Fit, [EmptyCanvas, TooSmall])
@@ -87,6 +88,45 @@ Viewport := {}.{
             Err(Outside)
         } else {
             Ok({ x: view.left + cell.x * view.scale, y: view.top + cell.y * view.scale })
+        }
+    }
+
+    ## Physical pixel bounding box of the fitted canvas, rejecting U64 overflow.
+    bounds : Fit -> Try(Rect, [Overflow])
+    bounds = |view| {
+        if view.scale == 0 {
+            Ok({ left: view.left, top: view.top, width: 0, height: 0 })
+        } else if view.canvas.width > (18446744073709551615 - view.left) / view.scale or
+            view.canvas.height > (18446744073709551615 - view.top) / view.scale {
+            Err(Overflow)
+        } else {
+            Ok({
+                left: view.left,
+                top: view.top,
+                width: view.canvas.width * view.scale,
+                height: view.canvas.height * view.scale,
+            })
+        }
+    }
+
+    ## True when a physical pixel lies inside the fitted canvas (excluding letterbox margins).
+    contains_pixel : Fit, Point -> Bool
+    contains_pixel = |view, pixel| match pick(view, pixel) {
+        Ok(_) => Bool.True
+        Err(_) => Bool.False
+    }
+
+    ## Physical pixel rectangle occupied by a single logical cell, rejecting out-of-bounds or U64 overflow.
+    cell_rect : Fit, Point -> Try(Rect, [Outside])
+    cell_rect = |view, cell| match project(view, cell) {
+        Err(Outside) => Err(Outside)
+        Ok(origin) => {
+            if view.scale > 18446744073709551615 - origin.x or
+                view.scale > 18446744073709551615 - origin.y {
+                Err(Outside)
+            } else {
+                Ok({ left: origin.x, top: origin.y, width: view.scale, height: view.scale })
+            }
         }
     }
 }

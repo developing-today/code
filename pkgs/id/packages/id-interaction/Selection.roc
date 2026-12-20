@@ -111,6 +111,45 @@ Selection := {}.{
             }
         }
     }
+
+    ## Select every row in a non-empty list, or Empty when total is 0.
+    select_all : U64 -> [Empty, Selected(Range)]
+    select_all = |total| {
+        if total == 0 {
+            Empty
+        } else {
+            Selected({ anchor: 0, cursor: total - 1 })
+        }
+    }
+
+    ## Number of rows covered by the normalized selection.
+    count : U64, [Empty, Selected(Range)] -> U64
+    count = |total, current| {
+        span = Selection.bounds(total, current)
+        span.end - span.start
+    }
+
+    ## True when row lies inside the normalized selection interval.
+    contains : U64, [Empty, Selected(Range)], U64 -> Bool
+    contains = |total, current, row| {
+        span = Selection.bounds(total, current)
+        row >= span.start and row < span.end
+    }
+
+    ## Collapse a selection onto a single surviving row at the requested edge.
+    collapse : U64, [Empty, Selected(Range)], [ToStart, ToEnd, ToAnchor, ToCursor] -> [Empty, Selected(Range)]
+    collapse = |total, current, edge| match Selection.resize(total, current) {
+        Empty => Empty
+        Selected(span) => {
+            row = match edge {
+                ToStart => if span.anchor <= span.cursor { span.anchor } else { span.cursor }
+                ToEnd => if span.anchor <= span.cursor { span.cursor } else { span.anchor }
+                ToAnchor => span.anchor
+                ToCursor => span.cursor
+            }
+            Selected({ anchor: row, cursor: row })
+        }
+    }
 }
 
 remove_endpoint : U64, U64, U64, U64 -> U64

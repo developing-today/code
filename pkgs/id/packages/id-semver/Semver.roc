@@ -23,6 +23,26 @@ Semver := {}.{
         }
     }
 
+    ## Render a parsed version back to its canonical SemVer 2.0.0 string.
+    ## Build metadata is not retained on Version and is therefore omitted.
+    format : Version -> Str
+    format = |version| {
+        core = Str.join_with([version.major, version.minor, version.patch], ".")
+        if List.is_empty(version.prerelease) {
+            core
+        } else {
+            Str.concat(Str.concat(core, "-"), Str.join_with(version.prerelease, "."))
+        }
+    }
+
+    ## True when the parsed version includes one or more prerelease identifiers.
+    is_prerelease : Version -> Bool
+    is_prerelease = |version| !List.is_empty(version.prerelease)
+
+    ## True for stable releases (major >= 1 and no prerelease identifiers).
+    is_stable : Version -> Bool
+    is_stable = |version| List.is_empty(version.prerelease) and version.major != "0"
+
     ChangeKind := [Major, Minor, Patch, Prerelease, Equivalent].{}
 
     ## Highest differing precedence field, plus the left operand's

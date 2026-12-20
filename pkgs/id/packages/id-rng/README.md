@@ -34,6 +34,9 @@ does not provide secret randomness or read clocks, files, or the host.
 - `Rng.legacy_deal_order` retains the Bridge/Hearts source-order removal
   sequence. To resume a `legacy_deal_prefix`, keep both the returned RNG
   state and the undealt cards in their existing order.
+- `Rng.balanced_deal_prefix` and `Rng.balanced_deal_order` provide the
+  opt-in balanced rejection-sampling deal equivalents for new deterministic
+  games, capping decks at 256 cards and preserving zero state on empty draws.
 
 The [external consumer](tests/Consumer.roc) pins fixed seed and step
 vectors, split replay from a saved state, and a bounded non-repetition

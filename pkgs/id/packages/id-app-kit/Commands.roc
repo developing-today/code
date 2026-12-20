@@ -133,6 +133,14 @@ parse_json_control = |raw| match RocJson.decode(raw) {
                     Err(_) => Unknown
                 }
             }
+        } else if cmd == "frame" {
+            match (RocJson.get(doc, "one"), RocJson.get(doc, "two"), RocJson.get(doc, "steps")) {
+                (Ok(v1), Ok(v2), Ok(v3)) => match (json_u64(v1), json_u64(v2), json_u64(v3)) {
+                    (Ok(one), Ok(two), Ok(steps)) => FrameStep({ one, two, steps })
+                    _ => Unknown
+                }
+                _ => Unknown
+            }
         } else {
             Unknown
         }
@@ -206,3 +214,11 @@ without_terminator = |bytes| {
         bytes
     }
 }
+
+# Parity: JSON frame control matches text `frame <one> <two> <steps>`.
+expect Commands.parse_host_control("frame 1 2 3") == FrameStep({ one: 1, two: 2, steps: 3 })
+expect Commands.parse_host_control("{\"cmd\":\"frame\",\"one\":1,\"two\":2,\"steps\":3}") == FrameStep({ one: 1, two: 2, steps: 3 })
+expect Commands.parse_host_control("{\"cmd\":\"frame\",\"one\":\"0\",\"two\":\"4\",\"steps\":\"12\"}") == FrameStep({ one: 0, two: 4, steps: 12 })
+expect Commands.parse_host_control("{\"cmd\":\"frame\",\"one\":1,\"two\":2}") == Unknown
+expect Commands.parse_host_control("{\"cmd\":\"frame\",\"one\":-1,\"two\":2,\"steps\":3}") == Unknown
+expect Commands.parse_host_control("{\"cmd\":\"frame\",\"one\":\"01\",\"two\":2,\"steps\":3}") == Unknown

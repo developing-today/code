@@ -106,6 +106,34 @@ Settings := {}.{
         Ok({ key: _, value: StrVal(s) }) => s
         _ => fallback
     }
+
+    ## Return schema-ordered keys whose current value differs from the schema default.
+    dirty_keys : List(Field), List(Entry) -> List(Str)
+    dirty_keys = |schema, entries| {
+        current = sync_with_schema(schema, entries)
+        List.fold(schema, [], |acc, field| {
+            expected = default_value(field.kind)
+            actual = match find_entry(current, field.key) {
+                Ok(entry) => entry.value
+                Err(_) => expected
+            }
+            if actual == expected { acc } else { List.append(acc, field.key) }
+        })
+    }
+
+    ## True when every declared schema field currently matches its default value.
+    is_default : List(Field), List(Entry) -> Bool
+    is_default = |schema, entries| List.is_empty(Settings.dirty_keys(schema, entries))
+
+    ## Reset one declared schema field back to its default while preserving other entries.
+    reset_field : List(Field), List(Entry), Str -> Try(List(Entry), [UnknownField(Str)])
+    reset_field = |schema, current, key| match find_field(schema, key) {
+        Err(_) => Err(UnknownField(key))
+        Ok(field) => {
+            baseline = sync_with_schema(schema, current)
+            Ok(upsert_entry(baseline, key, default_value(field.kind)))
+        }
+    }
 }
 
 default_value : Settings.FieldKind -> Settings.SettingValue
@@ -385,4 +413,34 @@ bytes_less = |left, right, idx| {
         else if ba > bb { Bool.False }
         else { bytes_less(left, right, idx + 1) }
     }
+}
+
+# Unit expectations for dirty_keys, is_default, and reset_field.
+expect {
+    schema : List(Settings.Field)
+    schema = [
+        { key: "sound", label: "Sound", kind: BoolField(Bool.True), affects_cohort: Bool.False },
+        { key: "speed", label: "Speed", kind: IntRangeField({ default: 2, min: 1, max: 5 }), affects_cohort: Bool.True },
+        { key: "mode", label: "Mode", kind: EnumField({ default: "classic", options: ["classic", "timed"] }), affects_cohort: Bool.True },
+    ]
+    base = Settings.defaults(schema)
+    patched = match Settings.apply_patch(schema, base, "sound=false speed=4") {
+        Ok(next) => next
+        Err(_) => base
+    }
+    after_reset = match Settings.reset_field(schema, patched, "speed") {
+        Ok(next) => next
+        Err(_) => patched
+    }
+    unknown_err = match Settings.reset_field(schema, patched, "missing") {
+        Err(UnknownField("missing")) => Bool.True
+        _ => Bool.False
+    }
+    Settings.is_default(schema, base) and
+        Settings.dirty_keys(schema, base) == [] and
+        Settings.is_default(schema, patched) == Bool.False and
+        Settings.dirty_keys(schema, patched) == ["sound", "speed"] and
+        Settings.dirty_keys(schema, after_reset) == ["sound"] and
+        Settings.get_int(after_reset, "speed", 0) == 2 and
+        unknown_err
 }
