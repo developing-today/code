@@ -35,18 +35,24 @@ expect match (Track.lower(List.repeat(note(4, 0, 1, Bool.True), 128)), Track.low
     _ => Bool.False
 }
 
-expect
-    Tempo.at(120, 16) == Ok(500_000)
-    and Tempo.at(20, 12_288) == Ok(2_304_000_000)
-    and Tempo.at(400, 12_288) == Ok(115_200_000)
-    and Tempo.span(123, 9, 9) == Ok(0)
+matches_time : Try(U64, Tempo.Failure), U64 -> Bool
+matches_time = |result, expected| match result {
+    Ok(time) => time == expected
+    Err(_) => Bool.False
+}
 
 expect
-    Tempo.at(123, 3) == Ok(91_463)
-    and Tempo.span(123, 0, 1) == Ok(30_487)
-    and Tempo.span(123, 1, 2) == Ok(30_488)
-    and Tempo.span(123, 2, 3) == Ok(30_488)
-    and Tempo.span(123, 1, 3) == Ok(60_976)
+    matches_time(Tempo.at(120, 16), 500_000)
+    and matches_time(Tempo.at(20, 12_288), 2_304_000_000)
+    and matches_time(Tempo.at(400, 12_288), 115_200_000)
+    and matches_time(Tempo.span(123, 9, 9), 0)
+
+expect
+    matches_time(Tempo.at(123, 3), 91_463)
+    and matches_time(Tempo.span(123, 0, 1), 30_487)
+    and matches_time(Tempo.span(123, 1, 2), 30_488)
+    and matches_time(Tempo.span(123, 2, 3), 30_488)
+    and matches_time(Tempo.span(123, 1, 3), 60_976)
 
 expect match (Tempo.at(19, 0), Tempo.at(401, 0), Tempo.at(120, 12_289), Tempo.span(120, 2, 1)) {
     (Err(Tempo.Failure.InvalidTempo), Err(Tempo.Failure.InvalidTempo), Err(Tempo.Failure.OutsideTrackLimit), Err(Tempo.Failure.ReversedSpan)) => Bool.True
