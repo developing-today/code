@@ -40,3 +40,28 @@ expect {
         }
     }))
 }
+
+expect match (
+    UnitPrice.better(offer(299, 3), offer(399, 4)),
+    UnitPrice.better(offer(399, 4), offer(299, 3)),
+    UnitPrice.better(offer(600, 4), offer(450, 3)),
+    UnitPrice.better(offer(300, 0), offer(100, 1)),
+    UnitPrice.is_free(offer(0, 5)),
+    UnitPrice.is_free(offer(1, 5)),
+    UnitPrice.is_free(offer(0, 0)),
+) {
+    (Ok(a), Ok(b), Ok(tie), Err(ZeroQuantity), Ok(free_yes), Ok(free_no), Err(ZeroQuantity)) =>
+        a == offer(299, 3) and b == offer(299, 3) and tie == offer(600, 4) and free_yes and !free_no
+    _ => Bool.False
+}
+
+expect match (
+    UnitPrice.cheapest([]),
+    UnitPrice.cheapest([offer(399, 4), offer(299, 3), offer(199, 2)]),
+    UnitPrice.cheapest([offer(600, 4), offer(450, 3)]),
+    UnitPrice.cheapest([offer(299, 3), offer(100, 0)]),
+) {
+    (Err(EmptyOffers), Ok(best), Ok(tie), Err(ZeroQuantity)) =>
+        best == offer(199, 2) and tie == offer(600, 4)
+    _ => Bool.False
+}
