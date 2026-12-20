@@ -94,3 +94,40 @@ assert third[20][-1] == "Finish this puzzle before advancing." and third[21] == 
 assert third[22][-1] == "You solved all available puzzles." and third[23] == third[10], third
 assert third[24][-1] == "Nothing to undo." and third[25][-1] == "BYE axiom-blocks", third
 print("ID_AXIOM_TRANSFER_OK")
+
+saved = (
+    "save", "load AX1:3:2.7,1.6,e,e", "save", "undo", "save", "e",
+    "load AX1:3:2.7,1.6,e,e,e", "load AX1:3:02.7", "load AX1:3:0.3",
+    "load AX1:3:", "load AX1:4:-", "save", "load AX1:2:-", "undo", "save", "quit",
+)
+result = subprocess.run(
+    [str(native)], input="\n".join(saved) + "\n", check=True,
+    capture_output=True, text=True, timeout=20,
+)
+proof = [part.splitlines() for part in
+         re.split(r"(?m)(?=^AXIOM BLOCKS )", result.stdout)
+         if part.startswith("AXIOM BLOCKS ")]
+assert len(proof) == len(saved) + 1, proof
+assert proof[1][-1] == "SAVE AX1:1:-", proof
+assert proof[2][:-1] == third[18][:-1] and proof[2][-1] == "RESTORED", proof
+assert proof[3][-1] == "SAVE AX1:3:2.7,1.6,e,e", proof
+assert proof[4][:-1] == third[17][:-1] and proof[5][-1] == "SAVE AX1:3:2.7,1.6,e", proof
+assert proof[6] == third[18], proof
+assert all(frame[:-1] == proof[6][:-1] and frame[-1] == "ERROR invalid checkpoint"
+           for frame in proof[7:12]), proof
+assert proof[12][-1] == proof[3][-1], proof
+assert proof[13][:-1] == levels[5][:-1] and proof[14][-1] == "Nothing to undo.", proof
+assert proof[15][-1] == "SAVE AX1:2:-" and proof[16][-1] == "BYE axiom-blocks", proof
+
+moves = ["12.13", "13.12"] * 128
+large = "AX1:1:" + ",".join(moves)
+too_large = large + ",12.13"
+result = subprocess.run(
+    [str(native)], input=f"load {too_large}\nload {large}\nword 12 13\nsave\nundo\nsave\nquit\n",
+    check=True, capture_output=True, text=True, timeout=20,
+)
+limit = result.stdout.splitlines()
+assert "ERROR invalid checkpoint" in limit and "RESTORED" in limit, limit
+assert "Checkpoint turn limit; undo or restart." in limit and "SAVE " + large in limit, limit
+assert "SAVE AX1:1:" + ",".join(moves[:-1]) in limit, limit
+print("ID_AXIOM_CHECKPOINT_OK")

@@ -19,3 +19,9 @@ advancing resets that level's history.
 Puzzle 3 teaches moving the `YOU` rule to an object other than the avatar.
 The terminal moves the first object with an active `YOU` rule and refuses a direction
 if none exists. Undo restores the rule layout, objects and completion together.
+
+`save` prints an `AX1` practice token. Paste it after `load` to restore the selected
+puzzle, word rules, object positions, win state and recent undo steps by replaying
+legal turns. Malformed or impossible tokens leave the existing session intact.
+A local run records up to 256 accepted actions and retains 64 undo steps. Tokens
+can open any of the three puzzles directly; they are not public score proofs.
