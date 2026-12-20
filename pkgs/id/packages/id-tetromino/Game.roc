@@ -15,6 +15,18 @@ Game := {}.{
     start_on : U64, Well.Board -> State
     start_on = |seed, board| upcoming(board, seed, [])
 
+    ## Read the next three pieces without consuming the queue or rolling the seed.
+    ## A preview may cross one seven-piece bag boundary.
+    next_three : State -> List(PieceCells.Kind)
+    next_three = |state| {
+        if state.topped_out { [] }
+        else {
+            pending = if List.len(state.queue) >= 3 { state.queue }
+                else { List.concat(state.queue, Bag.draw(state.seed).pieces) }
+            List.take_first(pending, 3)
+        }
+    }
+
     ## A refusal leaves the caller's state and bag unchanged. The next
     ## piece spawns in the center after any completed rows are removed.
     drop : State, PieceCells.Facing, U64 -> Try(Played, Failure)
