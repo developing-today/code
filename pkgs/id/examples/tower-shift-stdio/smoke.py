@@ -1,0 +1,30 @@
+"""Drive the actual standalone Tower Shift terminal binary."""
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+exe = Path(sys.argv[1]).resolve(strict=True)
+
+def solve(n, source, spare, destination):
+    if n == 0:
+        return []
+    return (solve(n - 1, source, destination, spare) + [source + destination]
+            + solve(n - 1, spare, source, destination))
+
+commands = ("ba", "ac", "ac", *solve(3, "a", "b", "c")[1:], "ca", "4",
+            *solve(4, "a", "b", "c"), "5", *solve(5, "a", "b", "c"), "restart", "quit")
+run = subprocess.run([str(exe)], input="\n".join(commands) + "\n",
+                     text=True, capture_output=True, check=True, timeout=20)
+frames = [f.splitlines() for f in re.split(r"(?m)(?=^TOWER SHIFT )", run.stdout)
+          if f.startswith("TOWER SHIFT ")]
+assert len(frames) == len(commands) + 1 and all(len(frame) == 5 for frame in frames), frames
+assert frames[1][:-1] == frames[0][:-1] and "empty" in frames[1][-1], frames
+assert frames[3][:-1] == frames[2][:-1] and "larger disk" in frames[3][-1], frames
+done = [f for f in frames if f[-1] == "SOLVED"]
+assert [f[0] for f in done] == [f"TOWER SHIFT disks={n} turns={t} target={t}" for n, t in [(3,7),(4,15),(5,31)]], done
+assert [f[3] for f in done] == ["C: 1 2 3", "C: 1 2 3 4", "C: 1 2 3 4 5"], done
+assert frames[10][:-1] == frames[9][:-1] and frames[10][-1].startswith("Solved."), frames
+assert frames[-2][0] == "TOWER SHIFT disks=5 turns=0 target=31", frames
+assert frames[-1][-1] == "BYE tower-shift", frames
+print("ID_TOWER_SHIFT_NATIVE_OK")
