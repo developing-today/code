@@ -1,4 +1,5 @@
 import ratios.Batch
+import ratios.Stock
 
 Consumer := {}.{}
 
@@ -73,4 +74,40 @@ expect {
 expect match (Batch.allocate_reduced([], 9), Batch.allocate_reduced([0, 0], 0), Batch.allocate_reduced(List.repeat(0, 65), 0)) {
     (Err(Batch.Failure.NoPositiveWeight), Err(Batch.Failure.NoPositiveWeight), Err(Batch.Failure.TooManyParts)) => Bool.True
     _ => Bool.False
+}
+
+expect match Stock.fit([{ per_batch: 3, available: 7 }, { per_batch: 2, available: 5 }, { per_batch: 0, available: 9 }]) {
+    Ok(plan) => plan.batches == 2 and plan.remaining == [1, 1, 9]
+    Err(_) => Bool.False
+}
+
+expect match Stock.fit([{ per_batch: 1, available: 0 }, { per_batch: 3, available: 11 }]) {
+    Ok(plan) => plan.batches == 0 and plan.remaining == [0, 11]
+    Err(_) => Bool.False
+}
+
+expect {
+    max : U64
+    max = 18446744073709551615
+    match (Stock.fit([{ per_batch: 1, available: max }]), Stock.fit([{ per_batch: max, available: max }])) {
+        (Ok(many), Ok(one)) => many.batches == max and many.remaining == [0] and one.batches == 1 and one.remaining == [0]
+        _ => Bool.False
+    }
+}
+
+expect match (
+    Stock.fit([]),
+    Stock.fit([{ per_batch: 0, available: 7 }]),
+    Stock.fit(List.repeat({ per_batch: 1, available: 5 }, 65)),
+) {
+    (Err(Stock.Failure.NoRequirement), Err(Stock.Failure.NoRequirement), Err(Stock.Failure.TooManyParts)) => Bool.True
+    _ => Bool.False
+}
+
+expect {
+    parts = List.repeat({ per_batch: 3, available: 10 }, 64)
+    match Stock.fit(parts) {
+        Ok(plan) => plan.batches == 3 and plan.remaining == List.repeat(1, 64)
+        Err(_) => Bool.False
+    }
 }
