@@ -58,3 +58,34 @@ assert large[won_at + 1] == large[1], large
 assert large[won_at + 2][:-1] == large[1][:-1] and large[won_at + 2][-1].startswith("ERROR"), large
 assert large[won_at + 3] == large[0] and large[-1][-1] == "BYE cage-sudoku", large
 print("ID_CAGE_SUDOKU_NINE_OK")
+
+four = "CS1:4:1204040000404001"
+nine = "CS1:9:" + "".join(str(d) for d in large_solution)
+partial_nine = "CS1:9:" + "".join(
+    "0" if i in large_blanks else str(d) for i, d in enumerate(large_solution)
+)
+commands = (
+    "set 1 2", "save", "set 2 3", "load CS1:4:2204040000404001", "undo", "save",
+    "load " + nine, "check", "save", "undo", "puzzle 4", "load " + nine + "0",
+    "load CS1:4:1104040000404001", "load CS1:4:1024040000404001",
+    "load CS1:04:1204040000404001", "load CS1:4:120404000040400x",
+    "load " + partial_nine, "check", "save", "load " + four, "undo", "save", "quit",
+)
+run = subprocess.run([str(binary)], input="\n".join(commands) + "\n",
+                     check=True, capture_output=True, text=True, timeout=20)
+saved = [part.splitlines() for part in re.split(r"(?m)(?=^CAGE SUDOKU )", run.stdout)
+         if part.startswith("CAGE SUDOKU ")]
+assert len(saved) == len(commands) + 1, saved
+assert saved[2][-1] == saved[6][-1] == "SAVE " + four, saved
+assert saved[4][:-1] == saved[3][:-1] and saved[4][-1] == "ERROR invalid checkpoint", saved
+assert saved[5][:-1] == saved[1][:-1] and saved[5][-1] == "UNDONE", saved
+assert saved[7][0] == "CAGE SUDOKU solved" and saved[7][-1] == "RESTORED", saved
+assert saved[8][-1] == "SOLVED" and saved[9][-1] == "SAVE " + nine, saved
+assert saved[10][-1] == "Nothing to undo.", saved
+assert saved[11] == frames[0], saved
+assert all(f[:-1] == saved[11][:-1] and f[-1] == "ERROR invalid checkpoint" for f in saved[12:17]), saved
+assert saved[17][:-1] == large[1][:-1] and saved[17][-1] == "RESTORED", saved
+assert saved[18][-1] == "EMPTY 37" and saved[19][-1] == "SAVE " + partial_nine, saved
+assert saved[20][:-1] == saved[1][:-1] and saved[21][-1] == "Nothing to undo.", saved
+assert saved[22][-1] == "SAVE " + four and saved[23][-1] == "BYE cage-sudoku", saved
+print("ID_CAGE_SUDOKU_CHECKPOINT_OK")

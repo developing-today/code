@@ -17,3 +17,9 @@ python3 -B smoke.py ./cage-sudoku`. This is not yet a hosted game.
 `puzzle 9` opens a complete 9×9 practice grid with 3×3 boxes and 36 cages.
 Use cell numbers 0–80 and digits 1–9. `puzzle 4` returns to the tutorial.
 Changing puzzles starts a fresh board; `restart` keeps the selected size.
+
+`save` prints a portable local `CS1` token with the selected board size and
+digits. `load <token>` switches to that size and recomputes puzzle completion.
+It rejects altered clues, rule conflicts, bad digits, and noncanonical sizes.
+Successful load clears undo history; a failed load changes nothing. This is
+not a hosted save or proof of a ranked score.
