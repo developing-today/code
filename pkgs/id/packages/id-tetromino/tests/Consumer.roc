@@ -75,3 +75,46 @@ expect match Well.from_rows(List.concat([16], List.repeat(0, 19))) {
         _ => Bool.False
     }
 }
+
+expect {
+    input = List.concat(List.repeat(0, 15), [1, 1023, 2, 1023, 4])
+    match Well.from_rows(input) {
+        Err(_) => Bool.False
+        Ok(board) => {
+            cleared = Well.clear_full(board)
+            cleared.rows == [16, 18] and Well.row_masks(cleared.board) == List.concat(List.repeat(0, 17), [1, 2, 4]) and
+            Well.row_masks(board) == input and List.len(Well.clear_full(cleared.board).rows) == 0
+        }
+    }
+}
+
+expect {
+    input = List.concat(List.repeat(0, 19), [3])
+    match Well.from_rows(input) {
+        Err(_) => Bool.False
+        Ok(board) => {
+            cleared = Well.clear_full(board)
+            List.len(cleared.rows) == 0 and Well.row_masks(cleared.board) == input
+        }
+    }
+}
+
+expect match Well.from_rows(List.repeat(1023, 20)) {
+    Err(_) => Bool.False
+    Ok(board) => {
+        cleared = Well.clear_full(board)
+        cleared.rows == List.map_with_index(List.repeat(0.U64, 20), |_, i| i) and
+        Well.row_masks(cleared.board) == List.repeat(0, 20)
+    }
+}
+
+expect match Well.from_rows(List.concat(List.repeat(0, 19), [1020])) {
+    Err(_) => Bool.False
+    Ok(board) => match Well.hard_drop(board, PieceCells.Kind.O, PieceCells.Facing.Spawn, 0, 0) {
+        Err(_) => Bool.False
+        Ok(landing) => {
+            cleared = Well.clear_full(landing.board)
+            cleared.rows == [19] and Well.row_masks(cleared.board) == List.concat(List.repeat(0, 19), [3])
+        }
+    }
+}
