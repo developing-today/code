@@ -38,8 +38,9 @@ update = |model, raw| match Str.trim(raw) {
     "5" => start(Tower.Size.Five)
     "restart" => start(model.state.size)
     "moves" => { ..model, reply: choices(model.state) }
+    "undo" => undo(model)
     "checkpoint" => { ..model, reply: checkpoint(model) }
-    "help" => { ..model, reply: "AB means A to B: type ab/ac/ba/bc/ca/cb. Type moves for legal moves. The first number on each peg is its top. Choose 3, 4, or 5 disks. Type checkpoint, then paste load|TS1|size|moves to restore." }
+    "help" => { ..model, reply: "AB means A to B: type ab/ac/ba/bc/ca/cb. Type moves for legal moves or undo to go back one accepted turn. The first number on each peg is its top. Choose 3, 4, or 5 disks. Type checkpoint, then paste load|TS1|size|moves to restore." }
     "quit" => { ..model, reply: "BYE tower-shift" }
     "" | "look" => model
     command => if command == "load" or Str.starts_with(command, "load|") { restore(model, command) }
@@ -73,6 +74,40 @@ checkpoint = |model| {
     Str.join_with(["TS1", U64.to_str(Tower.disks(model.state.size)), history], "|")
 }
 
+replay_history : Tower.Size, List(Str) -> Try(Tower.State, Str)
+replay_history = |size, history| {
+    if List.len(history) > 256 { Err("too many moves") }
+    else {
+        decoded = List.fold(history, Ok([]), |acc, token| match acc {
+            Err(reason) => Err(reason)
+            Ok(moves) => match decode_move(token) {
+                Err(reason) => Err(reason)
+                Ok(action) => Ok(List.append(moves, action))
+            }
+        })
+        match decoded {
+            Err(reason) => Err(reason)
+            Ok(moves) => match Tower.replay(size, moves) {
+                Err(_) => Err("illegal move transcript")
+                Ok(state) => Ok(state)
+            }
+        }
+    }
+}
+
+undo : Model -> Model
+undo = |model| {
+    count = List.len(model.history)
+    if count == 0 { { ..model, reply: "Nothing to undo." } }
+    else {
+        history = List.take_first(model.history, count - 1)
+        match replay_history(model.state.size, history) {
+            Err(_) => { ..model, reply: "Cannot undo. Current run unchanged." }
+            Ok(state) => { state, history, reply: "UNDONE" }
+        }
+    }
+}
+
 restore : Model, Str -> Model
 restore = |model, command| {
     rejected = { ..model, reply: "Invalid checkpoint. Current run unchanged." }
@@ -89,22 +124,9 @@ restore = |model, command| {
                 Err(_) => rejected
                 Ok(disks) => {
                     history = if payload == "-" { [] } else { Str.split_on(payload, ",") }
-                    if List.len(history) > 256 { rejected }
-                    else {
-                        decoded = List.fold(history, Ok([]), |acc, token| match acc {
-                            Err(reason) => Err(reason)
-                            Ok(moves) => match decode_move(token) {
-                                Err(reason) => Err(reason)
-                                Ok(action) => Ok(List.append(moves, action))
-                            }
-                        })
-                        match decoded {
-                            Err(_) => rejected
-                            Ok(moves) => match Tower.replay(disks, moves) {
-                                Err(_) => rejected
-                                Ok(state) => { state, history, reply: "CHECKPOINT restored" }
-                            }
-                        }
+                    match replay_history(disks, history) {
+                        Err(_) => rejected
+                        Ok(state) => { state, history, reply: "CHECKPOINT restored" }
                     }
                 }
             }
