@@ -15,7 +15,7 @@ cp "$scripts/roc-native-smoke.sh" "$runner"
 git add .
 git commit -qm baseline
 base="$(git rev-parse HEAD)"
-[[ $(bash "$runner" --list | wc -l) -eq 17 ]]
+[[ $(bash "$runner" --list | wc -l) -eq 18 ]]
 [[ -z "$(bash "$runner" --list-changed "$base" "$base")" ]]
 
 mkdir -p pkgs/id/examples/cage-sudoku-stdio
