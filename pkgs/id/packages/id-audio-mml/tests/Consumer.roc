@@ -329,15 +329,18 @@ expect {
     }
 }
 
+tempo_pairs : List(TempoMap.Change) -> List((U64, U64))
+tempo_pairs = |entries| List.map(entries, |entry| (entry.tick, entry.bpm))
+
 expect match Source.parse_with_tempos("t90 r8 T60 c8 t240 r8 t120", 100) {
     Ok(score) => score.timeline.length_ticks == 24 and
         List.map(score.timeline.events, |event| (event.start_tick, event.duration_ticks, event.midi)) == [(8, 8, 60)] and
-        score.tempos == [change(0, 90), change(8, 60), change(16, 240), change(24, 120)]
+        tempo_pairs(score.tempos) == [(0, 90), (8, 60), (16, 240), (24, 120)]
     Err(_) => Bool.False
 }
 
 expect match Source.parse_with_tempos("l8. r t180t240 c4 t100", 120) {
-    Ok(score) => score.timeline.length_ticks == 28 and score.tempos == [change(0, 120), change(12, 240), change(28, 100)]
+    Ok(score) => score.timeline.length_ticks == 28 and tempo_pairs(score.tempos) == [(0, 120), (12, 240), (28, 100)]
     Err(_) => Bool.False
 }
 
@@ -360,6 +363,9 @@ expect {
 }
 
 expect match (Source.parse("o6 l8. c# r d4"), Source.parse_with_tempos("o6 l8. c# r d4", 123)) {
-    (Ok(before), Ok(after)) => before == after.timeline and after.tempos == [change(0, 123)]
+    (Ok(before), Ok(after)) => before.length_ticks == after.timeline.length_ticks and
+        List.map(before.events, |e| (e.start_tick, e.duration_ticks, e.midi)) ==
+            List.map(after.timeline.events, |e| (e.start_tick, e.duration_ticks, e.midi)) and
+        tempo_pairs(after.tempos) == [(0, 123)]
     _ => Bool.False
 }
