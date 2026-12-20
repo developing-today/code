@@ -35,6 +35,7 @@ pub mod constitution_workflow;
 pub mod creation_cap;
 pub mod declaration;
 pub mod embed_coupling;
+pub mod factory_discreetness;
 pub mod fuel_budget;
 pub mod governance;
 pub mod http_fetch_url;
