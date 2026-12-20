@@ -1,5 +1,6 @@
 import brass.Episode
 import brass.Checkpoint
+import brass.Harbor
 
 Consumer := {}.{}
 
@@ -81,5 +82,43 @@ expect match (
     (Err(Checkpoint.Failure.UnreachableState), Err(Checkpoint.Failure.UnreachableState),
         Err(Checkpoint.Failure.UnreachableState), Err(Checkpoint.Failure.UnreachableState),
         Err(Checkpoint.Failure.UnreachableState)) => Bool.True
+    _ => Bool.False
+}
+
+harbor_play : List(Str) -> Harbor.State
+harbor_play = |lines| List.fold(lines, Harbor.start, |state, line| {
+    next = Harbor.command(state, line)
+    next.state
+})
+
+expect {
+    blocked = Harbor.command(Harbor.start, "throw line")
+    low_light = harbor_play(["east", "take line", "west", "throw line"])
+    west = harbor_play(["east", "take line", "west", "north", "aim east", "aim west", "south", "throw line"])
+    !blocked.state.won and low_light.rope and !low_light.won and !west.beam and !west.won
+}
+
+expect {
+    ready = harbor_play(["east", "take line", "west", "north", "aim east", "south"])
+    match Harbor.snapshot(ready) {
+        Ok(saved) => match Harbor.restore(saved) {
+            Ok(restored) => {
+                rescue = Harbor.command(restored, "throw line")
+                match Harbor.snapshot(rescue.state) {
+                    Ok(won) => saved == "BL2:P110" and won == "BL2:P111" and rescue.state.won
+                    Err(_) => Bool.False
+                }
+            }
+            Err(_) => Bool.False
+        }
+        Err(_) => Bool.False
+    }
+}
+
+expect match (Harbor.restore("BL1:E0000"), Harbor.restore("BL2:T111"),
+    Harbor.restore("BL2:P011"), Harbor.restore("BL2:P112"), Harbor.restore("BL2:P000 ")) {
+    (Err(Harbor.Failure.BadFormat), Err(Harbor.Failure.UnreachableState),
+        Err(Harbor.Failure.UnreachableState), Err(Harbor.Failure.BadFormat),
+        Err(Harbor.Failure.BadFormat)) => Bool.True
     _ => Bool.False
 }
