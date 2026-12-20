@@ -23,3 +23,7 @@ unchanged on error. It is a local save format, not a score attestation.
 Type `scores` to view the best completed turn count per route in
 the current terminal session. Restart, route changes, and undo preserve
 those records. Importing a checkpoint alone does not create a record.
+
+Type moves to inspect which gameplay commands currently advance a turn.
+The preview respects walls, gates and charges and does not change the game.
+It shows no gameplay moves after delivery or at the turn limit.
