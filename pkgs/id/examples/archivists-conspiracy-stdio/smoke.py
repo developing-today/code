@@ -165,3 +165,18 @@ assert loaded[9][-1] == "SAVE AC1:bell:--,uq,--,--:0", loaded
 assert loaded[11][-1] == "SAVE AC1:folio:ln,--,--:0", loaded
 assert loaded[13][-1].startswith("Case closed."), loaded
 print("ID_ARCHIVISTS_NATIVE_BUNDLE_OK")
+
+progress = notebook_frames(("progress", "load all " + bundle, "progress", "bell", "progress",
+                            "clear faris", "set edda dawn quill", "set faris midday compass",
+                            "set lio dusk clapper", "set uma midnight ledger", "progress",
+                            "submit", "progress", "restart", "progress", "quit"))
+assert progress[1][-1] == "PROGRESS active=folio folio=0/3(open) seal=0/4(open) bell=0/4(open)", progress
+assert progress[3][:-1] == progress[2][:-1], progress
+assert progress[3][-1] == "PROGRESS active=seal folio=1/3(open) seal=4/4(closed) bell=1/4(open)", progress
+assert progress[5][:-1] == progress[4][:-1], progress
+assert progress[5][-1] == "PROGRESS active=bell folio=1/3(open) seal=4/4(closed) bell=1/4(open)", progress
+assert progress[11][:-1] == progress[10][:-1], progress
+assert progress[11][-1] == "PROGRESS active=bell folio=1/3(open) seal=4/4(closed) bell=4/4(review)", progress
+assert progress[12][-1].startswith("CONTRADICTION ") and progress[13][-1] == progress[11][-1], progress
+assert progress[15][-1] == "PROGRESS active=bell folio=1/3(open) seal=4/4(closed) bell=0/4(open)", progress
+print("ID_ARCHIVISTS_NATIVE_PROGRESS_OK")

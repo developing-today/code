@@ -24,6 +24,7 @@ init = |seed| { folio: folio_start(seed), seal: seal_start({}), bell: bell_start
 
 update : Model, Str -> Model
 update = |session, line| match Str.trim(line) {
+    "progress" => session_reply(session, progress_line(session))
     "save all" => save_all(session)
     "load all" => session_reply(session, "ERROR invalid ACA1 bundle")
     "cases" => match session.selected {
@@ -57,6 +58,29 @@ session_reply = |session, reply| match session.selected {
     FolioCase => { ..session, folio: { ..session.folio, reply } }
     SealCase => { ..session, seal: { ..session.seal, reply } }
     BellCase => { ..session, bell: { ..session.bell, reply } }
+}
+
+progress_line : Model -> Str
+progress_line = |session| {
+    selected = match session.selected {
+        FolioCase => "folio"
+        SealCase => "seal"
+        BellCase => "bell"
+    }
+    Str.join_with(["PROGRESS active=",
+        selected,
+        progress_case("folio", List.len(session.folio.rows), 3, session.folio.solved),
+        progress_case("seal", List.len(session.seal.rows), 4, session.seal.solved),
+        progress_case("bell", List.len(session.bell.rows), 4, session.bell.solved)], "")
+}
+
+progress_case : Str, U64, U64, Bool -> Str
+progress_case = |name, count, total, solved| {
+    # Filled rows are not necessarily correct. Only submit closes a case.
+    state = if solved { "closed" }
+        else if count == total { "review" }
+        else { "open" }
+    Str.join_with([" ", name, "=", U64.to_str(count), "/", U64.to_str(total), "(", state, ")"], "")
 }
 
 save_all : Model -> Model
@@ -118,7 +142,7 @@ folio_start : U64 -> Folio
 folio_start = |_| { rows: [], solved: Bool.False, reply: "The folio is missing. Read the witnesses and reconstruct the incident. Type help." }
 
 help : Str
-help = "cases; folio; seal; bell; clues; read <clue>; options; set <person> <room> <object>; clear <person>; submit; save; load <AC1 token>; save all; load all <ACA1 bundle>; restart; quit."
+help = "cases; progress; folio; seal; bell; clues; read <clue>; options; set <person> <room> <object>; clear <person>; submit; save; load <AC1 token>; save all; load all <ACA1 bundle>; restart; quit."
 
 folio_update : Folio, Str -> Folio
 folio_update = |model, raw| match List.keep_if(Str.split_on(Str.trim(raw), " "), |word| word != "") {
@@ -246,7 +270,7 @@ seal_update = |model, raw| match List.keep_if(Str.split_on(Str.trim(raw), " "), 
         { ..model, reply: text }
     }
     ["options"] => { ..model, reply: "PEOPLE ivo nera sol tavi; ROOMS vault roof archive cellar; OBJECTS lens seal map chalk." }
-    ["help"] => { ..model, reply: "cases; folio; seal; bell; clues; read <clue>; options; set <person> <room> <object>; clear <person>; submit; save; load <AC1 token>; save all; load all <ACA1 bundle>; restart; quit." }
+    ["help"] => { ..model, reply: "cases; progress; folio; seal; bell; clues; read <clue>; options; set <person> <room> <object>; clear <person>; submit; save; load <AC1 token>; save all; load all <ACA1 bundle>; restart; quit." }
     ["restart"] => seal_start({})
     ["quit"] => { ..model, reply: "BYE archivists-conspiracy" }
     ["save"] => {
@@ -348,7 +372,7 @@ bell_update = |model, raw| match List.keep_if(Str.split_on(Str.trim(raw), " "), 
     }
     ["options"] => { ..model, reply: "PEOPLE edda faris lio uma; WATCHES dawn midday dusk midnight; OBJECTS compass quill clapper ledger." }
     ["timeline"] => { ..model, reply: bell_timeline(model.rows) }
-    ["help"] => { ..model, reply: "cases; folio; seal; bell; clues; read <clue>; options; timeline; set <person> <watch> <object>; clear <person>; submit; save; load <AC1 token>; save all; load all <ACA1 bundle>; restart; quit." }
+    ["help"] => { ..model, reply: "cases; progress; folio; seal; bell; clues; read <clue>; options; timeline; set <person> <watch> <object>; clear <person>; submit; save; load <AC1 token>; save all; load all <ACA1 bundle>; restart; quit." }
     ["restart"] => bell_start({})
     ["quit"] => { ..model, reply: "BYE archivists-conspiracy" }
     ["save"] => {
