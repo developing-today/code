@@ -42,3 +42,17 @@ assert editions[15][:-1] == editions[9][:-1], editions
 assert editions[16][:-1] == editions[2][:-1] and editions[17][:-1] == editions[14][:-1], editions
 assert editions[18][:-1] == editions[2][:-1] and editions[19][-1] == "BYE lexicon-ledger", editions
 print("ID_LEXICON_LEDGER_EDITIONS_OK")
+
+saved = play(("set A water", "save", "observatory", "set A sun", "save",
+              "load LL1:G:2444:0", "load LL1:O:2031:1", "load LL2:G:2444:0",
+              "set B seed", "set C grow", "set D sun", "save", "submit", "save",
+              "observatory", "load LL1:G:2031:1", "observatory", "quit"))
+assert saved[2][-1] == "LL1:G:2444:0" and saved[5][-1] == "LL1:O:1444:0", saved
+assert saved[6][:-1] == saved[2][:-1] and saved[6][-1] == "LOADED LL1", saved
+assert all(f[:-1] == saved[6][:-1] and f[-1] == "ERROR invalid LL1 checkpoint."
+           for f in saved[7:9]), saved
+assert saved[12][-1] == "LL1:G:2031:0" and saved[14][-1] == "LL1:G:2031:1", saved
+assert saved[15][:-1] == saved[5][:-1], saved
+assert saved[16][:-1] == saved[14][:-1] and saved[16][-1] == "LOADED LL1", saved
+assert saved[17][:-1] == saved[5][:-1] and saved[18][-1] == "BYE lexicon-ledger", saved
+print("ID_LEXICON_LEDGER_CHECKPOINT_OK")

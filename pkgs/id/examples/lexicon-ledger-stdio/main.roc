@@ -61,7 +61,18 @@ update = |model, raw| match List.keep_if(Str.split_on(Str.trim(raw), " "), |word
     ["garden"] => select(model, Ledger.Edition.Garden)
     ["observatory"] => select(model, Ledger.Edition.Observatory)
     ["words"] => { ..model, reply: Str.join_with(Ledger.meanings, ", ") }
-    ["help"] => { ..model, reply: "garden; observatory; journal; words; set <A-D> <word>; clear <A-D>; submit; look; restart; quit." }
+    ["help"] => { ..model, reply: "garden; observatory; journal; words; set <A-D> <word>; clear <A-D>; submit; look; save; load <LL1 token>; restart; quit." }
+    ["save"] => match Ledger.snapshot(model.edition, model.state) {
+        Err(_) => { ..model, reply: "ERROR invalid ledger state." }
+        Ok(token) => { ..model, reply: token }
+    }
+    ["load", token] => match Ledger.restore(token) {
+        Err(_) => { ..model, reply: "ERROR invalid LL1 checkpoint." }
+        Ok(saved) => {
+            selected = select(model, saved.edition)
+            { ..selected, state: saved.state, reply: "LOADED LL1" }
+        }
+    }
     ["look"] => { ..model, reply: "Current ledger." }
     ["restart"] => { ..model, state: Ledger.start({}), reply: intro }
     ["quit"] => { ..model, reply: "BYE lexicon-ledger" }
