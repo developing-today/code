@@ -1,4 +1,4 @@
-import tools.EditSpan
+import text.EditSpan
 import text.AsciiWords
 
 Consumer := {}.{}
