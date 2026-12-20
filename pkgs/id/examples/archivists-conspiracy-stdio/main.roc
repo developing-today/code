@@ -9,18 +9,16 @@ import archivist.Seal
 
 Folio : { rows : List(Case.Assignment), solved : Bool, reply : Str }
 
-
-
 Selection : [FolioCase, SealCase]
 SealState : { rows : List(Seal.Assignment), solved : Bool, reply : Str }
-Session : { folio : Folio, seal : SealState, selected : Selection }
+Model : { folio : Folio, seal : SealState, selected : Selection }
 
 program = { init, update, view }
 
-init : U64 -> Session
+init : U64 -> Model
 init = |seed| { folio: folio_start(seed), seal: seal_start({}), selected: FolioCase }
 
-update : Session, Str -> Session
+update : Model, Str -> Model
 update = |session, line| match Str.trim(line) {
     "cases" => match session.selected {
         FolioCase => { ..session, folio: { ..session.folio, reply: case_list } }
@@ -36,7 +34,7 @@ update = |session, line| match Str.trim(line) {
     }
 }
 
-view : Session -> Str
+view : Model -> Str
 view = |session| match session.selected {
     FolioCase => folio_view(session.folio)
     SealCase => seal_view(session.seal)
