@@ -5,7 +5,8 @@ words in the lexicon. The terminal names the marks A through D so the
 game works without special glyphs. Enter journal or words to look them
 up. Use set <A-D> <word> and clear <A-D> to change a guess, then submit.
 A wrong submission doesn't disclose which guesses were correct, and
-you can keep revising. Use restart for an empty ledger.
+you can keep revising. Use garden or observatory to switch editions. Progress stays separate
+until you quit. Restart clears only the active journal.
 
 This standalone local puzzle is neither hosted nor registered in the app
 catalog. Build through Fleet in pkgs/id-explorer/starter-tools.nix, then

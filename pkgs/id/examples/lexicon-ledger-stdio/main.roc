@@ -5,12 +5,27 @@ app [program] {
 
 import lex.Ledger
 
-Model : { state : Ledger.State, reply : Str }
+Model : { state : Ledger.State, parked : Ledger.State, edition : Ledger.Edition, reply : Str }
 
 program = { init, update, view }
 
 init : U64 -> Model
-init = |_| { state: Ledger.start({}), reply: "Read the journal, then map each mark to a word. Type help." }
+init = |_| {
+    state: Ledger.start({}),
+    parked: Ledger.start({}),
+    edition: Ledger.Edition.Garden,
+    reply: intro,
+}
+
+intro : Str
+intro = "Read the journal, then map each mark to a word. Type help."
+
+select : Model, Ledger.Edition -> Model
+select = |model, edition| match (model.edition, edition) {
+    (Ledger.Edition.Garden, Ledger.Edition.Garden) => { ..model, reply: "Garden journal selected." }
+    (Ledger.Edition.Observatory, Ledger.Edition.Observatory) => { ..model, reply: "Observatory journal selected." }
+    _ => { state: model.parked, parked: model.state, edition, reply: "Switched journals; prior progress kept." }
+}
 
 marks : List(Str)
 marks = ["A", "B", "C", "D"]
@@ -34,21 +49,23 @@ mark_id = |mark| match mark {
     _ => Err(Unknown)
 }
 
-journal : Str
-journal = Str.join_with(List.map(Ledger.journal, |entry| {
+journal : Ledger.Edition -> Str
+journal = |edition| Str.join_with(List.map(Ledger.journal_for(edition), |entry| {
     names = Str.join_with(List.map(entry.glyphs, label), " ")
     Str.join_with([names, entry.note], ": ")
 }), " / ")
 
 update : Model, Str -> Model
 update = |model, raw| match List.keep_if(Str.split_on(Str.trim(raw), " "), |word| word != "") {
-    ["journal"] => { ..model, reply: journal }
+    ["journal"] => { ..model, reply: journal(model.edition) }
+    ["garden"] => select(model, Ledger.Edition.Garden)
+    ["observatory"] => select(model, Ledger.Edition.Observatory)
     ["words"] => { ..model, reply: Str.join_with(Ledger.meanings, ", ") }
-    ["help"] => { ..model, reply: "journal; words; set <A-D> <word>; clear <A-D>; submit; look; restart; quit." }
+    ["help"] => { ..model, reply: "garden; observatory; journal; words; set <A-D> <word>; clear <A-D>; submit; look; restart; quit." }
     ["look"] => { ..model, reply: "Current ledger." }
-    ["restart"] => init(0)
+    ["restart"] => { ..model, state: Ledger.start({}), reply: intro }
     ["quit"] => { ..model, reply: "BYE lexicon-ledger" }
-    ["submit"] => apply(model, Ledger.submit(model.state), "SOLVED: your journal agrees with every mark.")
+    ["submit"] => apply(model, Ledger.submit_for(model.edition, model.state), "SOLVED: your journal agrees with every mark.")
     ["set", mark, word] => match (mark_id(mark), word_id(word)) {
         (Ok(i), Ok(w)) => apply(model, Ledger.assign(model.state, i, w), "Noted.")
         _ => { ..model, reply: "ERROR use a mark A-D and a word from words." }
@@ -63,7 +80,7 @@ update = |model, raw| match List.keep_if(Str.split_on(Str.trim(raw), " "), |word
 
 apply : Model, Try(Ledger.State, Ledger.Failure), Str -> Model
 apply = |model, result, reply| match result {
-    Ok(state) => { state, reply }
+    Ok(state) => { ..model, state, reply }
     Err(reason) => {
         message = match reason {
             Ledger.Failure.UsedMeaning => "That word is already assigned. Clear the other mark first."
@@ -84,5 +101,9 @@ view = |model| {
         word = List.get(Ledger.meanings, U8.to_u64(item)) ?? "-"
         Str.join_with([mark, word], "=")
     })
-    Str.join_with([Str.join_with(["LEXICON LEDGER", status], " "), Str.join_with(cells, " "), model.reply], "\n")
+    title = match model.edition {
+        Ledger.Edition.Garden => "LEXICON LEDGER"
+        Ledger.Edition.Observatory => "LEXICON LEDGER Observatory"
+    }
+    Str.join_with([Str.join_with([title, status], " "), Str.join_with(cells, " "), model.reply], "\n")
 }
