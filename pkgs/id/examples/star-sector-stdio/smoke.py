@@ -86,3 +86,14 @@ assert ledger[6][-1] == "LEDGER " + completed and ledger[7][-1] == "AUDIT " + em
 assert ledger[8][-1] == token + ",r:8" and ledger[8][:-1] == ledger[6][:-1], ledger
 assert ledger[10][-1].endswith("fuel-spent=0 fuel-bought=0 fuel-burned=7 credits=84 fuel=1"), ledger
 print("ID_STAR_SECTOR_LEDGER_NATIVE_OK")
+
+gauges = play(("gauges", "save", "go mine", "buy ore 6", "gauges", "undo", "gauges",
+               "load " + token, "gauges", "fuel 8", "gauges", "save", "quit"))
+assert gauges[1][-1] == "GAUGES fuel [########.] 8/9 normal; free hold [######] 6/6 full", gauges
+assert gauges[1][:-1] == gauges[0][:-1] and gauges[2][-1] == "SS1|-", gauges
+assert gauges[5][-1] == "GAUGES fuel [######...] 6/9 normal; free hold [......] 0/6 empty", gauges
+assert gauges[7][-1].endswith("free hold [######] 6/6 full"), gauges
+assert gauges[9][-1] == "GAUGES fuel [#........] 1/9 critical; free hold [######] 6/6 full", gauges
+assert gauges[11][-1].startswith("GAUGES fuel [#########] 9/9 full"), gauges
+assert gauges[12][-1] == token + ",r:8", gauges
+print("ID_STAR_SECTOR_GAUGES_NATIVE_OK")
