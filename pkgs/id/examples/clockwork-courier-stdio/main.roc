@@ -41,7 +41,7 @@ label = |board| match board {
 tile : Board, I64 -> Str
 tile = |board, index| {
     if index < 0 { "#" }
-    else { List.get(route(board), I64.to_u64(index)) ?? "#" }
+    else { List.get(route(board), I64.to_u64_wrap(index)) ?? "#" }
 }
 
 update : Model, Str -> Model
@@ -127,7 +127,7 @@ view : Model -> Str
 view = |model| {
     title = Str.join_with(["COURIER ", label(model.board), " turns=", U64.to_str(model.ticks)], "")
     line = List.map_with_index(route(model.board), |symbol, index|
-        if I64.to_u64(model.cell) == index { "@" }
+        if I64.to_u64_wrap(model.cell) == index { "@" }
         else if symbol == "K" and model.parcel { "." } else { symbol })
     info = Str.join_with(["dash=", timer(model, "dash"), " pulse=", timer(model, "pulse"), " gate=",
         U64.to_str(model.window), " parcel=", if model.parcel { "yes" } else { "no" }], "")
