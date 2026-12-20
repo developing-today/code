@@ -1,3 +1,4 @@
+import tools.EditSpan
 import text.AsciiWords
 
 Consumer := {}.{}
@@ -20,6 +21,32 @@ expect {
     match (AsciiWords.slug(exact, 4096), AsciiWords.slug(too_long, 5000), AsciiWords.slug("one", 0)) {
         (Ok(result), Err(OverByteBudget), Err(OverByteBudget)) =>
             Str.count_utf8_bytes(result) == 4096 and result == Str.from_utf8_lossy(List.repeat(97, 4096))
+        _ => Bool.False
+    }
+}
+
+edit_is : Str, Str, (U64, U64, U64) -> Bool
+edit_is = |a, b, expected| match EditSpan.between(a, b) {
+    Ok(span) => (span.start, span.old_end, span.new_end) == expected
+    Err(_) => Bool.False
+}
+
+expect edit_is("alpha", "alpXha", (3, 3, 4)) and
+    edit_is("alpXha", "alpha", (3, 4, 3)) and
+    edit_is("identical", "identical", (9, 9, 9)) and
+    edit_is("", "🌱", (0, 0, 4))
+
+expect edit_is("xéz", "xêz", (1, 3, 3)) and
+    edit_is("é!", "Ω!", (0, 2, 2)) and
+    edit_is("a🙂🌱", "ab🌱", (1, 5, 2)) and
+    edit_is("aa", "aaa", (2, 2, 3))
+
+expect {
+    exact = Str.join_with(List.repeat("x", 4096), "")
+    wide = Str.join_with(List.repeat("x", 4097), "")
+    match (EditSpan.between(exact, ""), EditSpan.between(exact, wide), EditSpan.between(wide, exact)) {
+        (Ok(span), Err(EditSpan.Failure.TooManyBytes), Err(EditSpan.Failure.TooManyBytes)) =>
+            span.start == 0 and span.old_end == 4096 and span.new_end == 0
         _ => Bool.False
     }
 }
