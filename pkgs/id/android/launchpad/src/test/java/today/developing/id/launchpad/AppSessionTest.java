@@ -52,4 +52,17 @@ public class AppSessionTest {
             assertFalse(url, HostedLinks.player(url));
         }
     }
+
+    @Test public void nullAndMalformedSessionOrProfileBodiesFailClosedToUnverified() {
+        assertSame(AppSession.UNVERIFIED, AppSession.from(null));
+        assertSame(AppSession.UNVERIFIED, AppSession.check(null));
+        assertSame(AppSession.UNVERIFIED, AppSession.check("not-a-64-hex-token"));
+        assertSame(AppSession.UNVERIFIED, AppSession.parse(null));
+        assertSame(AppSession.UNVERIFIED, AppSession.parse("{\"id\":null}{}"));
+        assertSame(AppSession.UNVERIFIED, AppSession.parse("{\"id\":null}" + " ".repeat(4096)));
+        assertSame(AppSession.GUEST, AppSession.parse("{\"id\":null}"));
+        AppSession valid = AppSession.parse("{\"id\":\"u-" + "a".repeat(56) + "12345678\"}");
+        assertTrue(valid.signedIn);
+        assertEquals("Account\n#12345678", valid.label);
+    }
 }
