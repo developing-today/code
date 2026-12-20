@@ -167,7 +167,7 @@ assert loaded[13][-1].startswith("Case closed."), loaded
 print("ID_ARCHIVISTS_NATIVE_BUNDLE_OK")
 
 progress = notebook_frames(("progress", "load all " + bundle, "progress", "bell", "progress",
-                            "set edda dawn quill", "clear faris", "set faris midday compass",
+                            "clear faris", "set edda dawn quill", "set faris midday compass",
                             "set lio dusk clapper", "set uma midnight ledger", "progress",
                             "submit", "progress", "restart", "progress", "quit"))
 assert progress[1][-1] == "PROGRESS active=folio folio=0/3(open) seal=0/4(open) bell=0/4(open)", progress
