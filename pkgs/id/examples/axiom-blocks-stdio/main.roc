@@ -8,7 +8,8 @@ import axiom.Arena
 import axiom.Motion
 import axiom.WordBoard
 
-Model : { level : U64, tiles : List(WordRules.Token), objects : List(Arena.Object), rules : List(WordRules.Occurrence), won : Bool, reply : Str }
+Snapshot : { tiles : List(WordRules.Token), objects : List(Arena.Object), rules : List(WordRules.Occurrence), won : Bool }
+Model : { level : U64, history : List(Snapshot), tiles : List(WordRules.Token), objects : List(Arena.Object), rules : List(WordRules.Occurrence), won : Bool, reply : Str }
 
 program = { init, update, view }
 
@@ -32,7 +33,7 @@ init = |_| {
     crate = { noun: WordRules.Noun.Crate, cell: 11 }
     gate : Arena.Object
     gate = { noun: WordRules.Noun.Gate, cell: 12 }
-    { level: 1, tiles, objects: [avatar, crate, gate], rules, won: Bool.False,
+    { level: 1, history: [], tiles, objects: [avatar, crate, gate], rules, won: Bool.False,
         reply: "Make the gate a goal, then reach it. Type help." }
 }
 
@@ -57,7 +58,7 @@ second = {
         wall = { noun: WordRules.Noun.Wall, cell }
         wall
     })
-    { level: 2, tiles, objects: List.concat([avatar, gate], walls), rules, won: Bool.False,
+    { level: 2, history: [], tiles, objects: List.concat([avatar, gate], walls), rules, won: Bool.False,
         reply: "You are boxed in by walls. Break their rule and reach the active goal." }
 }
 
@@ -66,11 +67,12 @@ update = |model, raw| {
     fields = List.keep_if(Str.split_on(Str.trim(raw), " "), |field| field != "")
     match fields {
         ["restart"] => if model.level == 1 { init(0) } else { second }
+        ["undo"] => undo(model)
         ["next"] => if !model.won { { ..model, reply: "Finish this puzzle before advancing." } }
             else if model.level == 1 { second }
             else { { ..model, reply: "You solved all available puzzles." } }
         ["quit"] => { ..model, reply: "BYE axiom-blocks" }
-        ["help"] => { ..model, reply: "Move: n/e/s/w. Move a word: word <from> <to>. Cells 0-19 are row-major. Next puzzle: next. Restart: restart." }
+        ["help"] => { ..model, reply: "Move: n/e/s/w. Move a word: word <from> <to>. Cells 0-19 are row-major. Undo: undo. Next puzzle: next. Restart: restart." }
         ["look"] => model
         [] => model
         _ => if model.won { { ..model, reply: "Already won. Type restart." } } else { command(model, fields) }
@@ -86,7 +88,7 @@ command = |model, fields| match fields {
     ["word", a, b] => match (number(a), number(b)) {
         (Ok(source), Ok(destination)) => match WordBoard.shift(bounds, model.tiles, source, destination) {
             Err(_) => { ..model, reply: "ERROR word shift refused" }
-            Ok(edited) => finish({ ..model, tiles: edited.tiles, rules: edited.rules }, "WORD shifted")
+            Ok(edited) => finish(remember(model, { ..model, tiles: edited.tiles, rules: edited.rules }), "WORD shifted")
         }
         _ => { ..model, reply: "ERROR use word <from> <to>" }
     }
@@ -96,7 +98,30 @@ command = |model, fields| match fields {
 move : Model, Motion.Direction -> Model
 move = |model, direction| match Motion.step(bounds, model.rules, model.objects, 0, direction) {
     Err(_) => { ..model, reply: "ERROR movement refused" }
-    Ok(objects) => finish({ ..model, objects }, "MOVE accepted")
+    Ok(objects) => finish(remember(model, { ..model, objects }), "MOVE accepted")
+}
+
+
+remember : Model, Model -> Model
+remember = |before, after| {
+    frame : Snapshot
+    frame = { tiles: before.tiles, objects: before.objects, rules: before.rules, won: before.won }
+    history = List.take_last(List.append(before.history, frame), 64)
+    { ..after, history }
+}
+
+undo : Model -> Model
+undo = |model| {
+    count = List.len(model.history)
+    if count == 0 { { ..model, reply: "Nothing to undo." } }
+    else { match List.get(model.history, count - 1) {
+        Err(_) => { ..model, reply: "Nothing to undo." }
+        Ok(previous) => {
+            history = List.sublist(model.history, { start: 0, len: count - 1 })
+            { ..model, tiles: previous.tiles, objects: previous.objects, rules: previous.rules,
+                won: previous.won, history, reply: "UNDONE" }
+        }
+    } }
 }
 
 finish : Model, Str -> Model
