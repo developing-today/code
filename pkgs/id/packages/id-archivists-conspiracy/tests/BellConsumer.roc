@@ -76,3 +76,29 @@ expect {
     })
     List.len(permutations) == 24 and found == 1 and List.len(Bell.evidence) == 6
 }
+
+expect match Bell.chronology([]) {
+    Ok([{watch: Bell.Watch.Dawn, hypotheses: []}, {watch: Bell.Watch.Midday, hypotheses: []},
+        {watch: Bell.Watch.Dusk, hypotheses: []}, {watch: Bell.Watch.Midnight, hypotheses: []}]) => Bool.True
+    _ => Bool.False
+}
+
+expect match Bell.chronology([uma, { ..edda, item: Bell.Object.Quill }]) {
+    Ok([{watch: Bell.Watch.Dawn, hypotheses: [{person: Bell.Person.Edda, item: Bell.Object.Quill, ..}]},
+        {watch: Bell.Watch.Midday, hypotheses: []}, {watch: Bell.Watch.Dusk, hypotheses: []},
+        {watch: Bell.Watch.Midnight, hypotheses: [{person: Bell.Person.Uma, item: Bell.Object.Ledger, ..}]}]) => Bool.True
+    _ => Bool.False
+}
+
+expect match Bell.chronology([lio, faris, uma, edda]) {
+    Ok(entries) => List.map(entries, |entry| List.len(entry.hypotheses)) == [1.U64, 1, 1, 1]
+    _ => Bool.False
+}
+
+expect match (
+    Bell.chronology([edda, edda]),
+    Bell.chronology([edda, { ..faris, watch: Bell.Watch.Dawn }]),
+    Bell.chronology([edda, { ..faris, item: Bell.Object.Compass }])) {
+    (Err(Bell.Failure.IncompleteGrid), Err(Bell.Failure.IncompleteGrid), Err(Bell.Failure.IncompleteGrid)) => Bool.True
+    _ => Bool.False
+}

@@ -37,3 +37,7 @@ The pure Bell notebook uses its own 22-byte AC1:bell checkpoint, with
 watch/object pairs in Edda, Faris, Lio, Uma order. Empty rows use --.
 Wrong unfinished theories are allowed; a solved flag requires a valid
 grid. Earlier case tokens remain unchanged. Host adoption is separate.
+
+Use Bell.chronology to render a player’s hypotheses in watch order.
+It keeps empty slots visible, rejects ambiguous duplicates and does not
+verify or expose the puzzle solution.
