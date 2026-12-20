@@ -1,6 +1,7 @@
 import tetromino.PieceCells
 import tetromino.Well
 import tetromino.Bag
+import tetromino.Game
 
 Consumer := {}.{}
 
@@ -151,4 +152,44 @@ full_bag : List(PieceCells.Kind) -> Bool
 full_bag = |pieces| {
     names = List.map(pieces, piece_name)
     List.len(names) == 7 and List.all(["I", "J", "L", "O", "S", "T", "Z"], |name| List.any(names, |actual| actual == name))
+}
+
+expect {
+    original = Game.new(0)
+    match Game.drop(original, PieceCells.Facing.Spawn, 0) {
+        Ok(turn) => piece_name(original.current) == "T" and piece_name(turn.state.current) == "Z" and
+            turn.landing_row == 18 and turn.distance == 18 and List.len(turn.cleared) == 0 and
+            Well.row_masks(turn.state.board) == List.concat(List.repeat(0, 18), [2, 7]) and
+            Well.row_masks(original.board) == List.repeat(0, 20)
+        Err(_) => Bool.False
+    }
+}
+
+expect match Well.from_rows(List.concat(List.repeat(0, 19), [1016])) {
+    Err(_) => Bool.False
+    Ok(board) => match Game.drop(Game.start_on(0, board), PieceCells.Facing.Spawn, 0) {
+        Err(_) => Bool.False
+        Ok(turn) => turn.cleared == [19] and piece_name(turn.state.current) == "Z" and
+            Well.row_masks(turn.state.board) == List.concat(List.repeat(0, 19), [2])
+    }
+}
+
+expect match Well.from_rows(List.concat([16], List.repeat(0, 19))) {
+    Err(_) => Bool.False
+    Ok(board) => {
+        state = Game.start_on(0, board)
+        match Game.drop(state, PieceCells.Facing.Spawn, 0) {
+            Err(Game.Failure.GameOver) => state.topped_out and Well.row_masks(state.board) == Well.row_masks(board)
+            _ => Bool.False
+        }
+    }
+}
+
+expect {
+    original = Game.new(0)
+    match (Game.drop(original, PieceCells.Facing.Spawn, 9), Game.drop(original, PieceCells.Facing.Spawn, 0)) {
+        (Err(Game.Failure.InvalidDrop), Ok(turn)) =>
+            !original.topped_out and piece_name(turn.state.current) == "Z" and List.len(turn.state.queue) == 5
+        _ => Bool.False
+    }
 }

@@ -20,3 +20,8 @@ their order and empty rows are inserted above them. This operation is
 separate from locking and does not score a clear.
 
 Bag.draw returns a seeded permutation of all seven pieces and the next generator seed. Pass next_seed to continue with another bag. Intended for reproducible gameplay, not security.
+
+Game.new starts a deterministic turn-based run. Choose a facing and
+column to drop the current piece, clear completed lines, and expose the
+next piece. Center spawn is checked after compaction for a top-out.
+There is no real-time clock, input host, kick table, or scoring system.
