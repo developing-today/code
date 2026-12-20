@@ -1,0 +1,18 @@
+# Bastion Turn: Terminal rescue puzzles
+
+Guide the rover through two 4-by-4 flood rescue maps. Seal both valves,
+then reach the exit before the deadline. The grid shows next turn's
+flooding as `~`; wait on a safe tile for a route to reopen. Moving through
+a wall, outside the board, or into a flooded tile is refused without
+spending a turn. A move that reaches the exit with both valves closed
+wins, including on the last turn.
+
+- `n`, `e`, `s`, `w`: move.
+- `seal`: close the valve under the rover.
+- `wait`: pass one turn safely.
+- `canal`, `relay`: choose a map. `restart` resets the current map.
+- `help`, `look`, `quit`: inspect the controls, refresh, or leave.
+
+Use the pinned ID Explorer starter toolchain on a Fleet runner:
+`bash build.sh` then `python3 -B smoke.py ./bastion-turn`.
+This terminal example has no hosted catalog, online scores, or save files.
