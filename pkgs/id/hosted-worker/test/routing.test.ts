@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { FailClosed, blobsBindingFor, parseBindingId, parseJurisdiction, tenantWorkerStub, userStub } from "../src/routing.ts";
+import { FailClosed, blobsBindingFor, parseBindingId, parseJurisdiction, publicPlaneStub, tenantOpsStub, tenantWorkerStub, userStub } from "../src/routing.ts";
 import {
   mintWorldBlobReadCapability,
   verifyWorldBlobReadCapability,
@@ -440,5 +440,51 @@ test("world blob read capabilities bind world, jurisdiction, content, and expiry
   await assert.rejects(
     verifyWorldBlobReadCapability(key, world, contentId, cap, "2030-01-01T00:00:00.000Z"),
     (error: unknown) => error instanceof FailClosed && error.code === "capability_expired",
+  );
+});
+
+test("userStub, tenantOpsStub, publicPlaneStub, and blobsBindingFor fail closed on invalid inputs or malformed stubs", () => {
+  const validNs = {
+    jurisdiction() {
+      return this;
+    },
+    idFromName(name: string) {
+      return { name };
+    },
+    get() {
+      return { fetch: async () => new Response("ok") };
+    },
+  };
+  assert.throws(
+    () => userStub(validNs, "google:not-a-binding", "us"),
+    (e: unknown) => e instanceof FailClosed && e.code === "invalid_binding",
+  );
+  assert.throws(
+    () => tenantOpsStub(validNs, "user@example.com", "eu"),
+    (e: unknown) => e instanceof FailClosed && e.code === "invalid_binding",
+  );
+  assert.throws(
+    () => publicPlaneStub(validNs, "apac" as never),
+    (e: unknown) => e instanceof FailClosed && e.code === "unsupported_jurisdiction",
+  );
+  assert.throws(
+    () => blobsBindingFor({ BLOBS_US: fakeBucket() }, "toString" as never),
+    (e: unknown) => e instanceof FailClosed && e.code === "unsupported_jurisdiction",
+  );
+
+  const badStubNs = {
+    jurisdiction() {
+      return this;
+    },
+    idFromName(name: string) {
+      return { name };
+    },
+    get() {
+      return {} as { fetch(req: Request): Promise<Response> };
+    },
+  };
+  assert.throws(
+    () => userStub(badStubNs, BINDING, "us"),
+    (e: unknown) => e instanceof FailClosed && e.code === "jurisdiction_unavailable",
   );
 });
