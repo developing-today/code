@@ -2,6 +2,7 @@ import tetromino.PieceCells
 import tetromino.Well
 import tetromino.Bag
 import tetromino.Game
+import tetromino.Replay
 
 Consumer := {}.{}
 
@@ -192,4 +193,27 @@ expect {
             !original.topped_out and piece_name(turn.state.current) == "Z" and List.len(turn.state.queue) == 5
         _ => Bool.False
     }
+}
+
+drop_at : U64 -> Replay.Move
+drop_at = |column| { column, facing: PieceCells.Facing.Spawn }
+
+expect match Replay.play(0, [drop_at(0), drop_at(4)]) {
+    Err(_) => Bool.False
+    Ok(proof) => List.map(proof.turns, |turn| turn.landed) == [18, 18] and
+        List.map(proof.turns, |turn| turn.distance) == [18, 18] and
+        List.all(proof.turns, |turn| List.len(turn.cleared) == 0) and
+        Well.row_masks(proof.final.board) == List.concat(List.repeat(0, 18), [50, 103]) and
+        piece_name(proof.final.current) == "I"
+}
+
+expect match Replay.play(0, [drop_at(0), drop_at(9), drop_at(4)]) {
+    Err(Replay.Failure.InvalidAt({ index, reason: Game.Failure.InvalidDrop })) => index == 1
+    _ => Bool.False
+}
+
+expect match (Replay.play(0, []), Replay.play(0, List.repeat(drop_at(0), 257))) {
+    (Ok(empty), Err(Replay.Failure.TooManyMoves)) =>
+        List.len(empty.turns) == 0 and Well.row_masks(empty.final.board) == List.repeat(0, 20)
+    _ => Bool.False
 }
