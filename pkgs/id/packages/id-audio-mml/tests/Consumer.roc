@@ -1,6 +1,7 @@
 import mml.Track
 import mml.Tempo
 import mml.Source
+import mml.Midi
 
 Consumer := {}.{}
 
@@ -151,6 +152,54 @@ expect {
     overflow = Str.join_with([kept, "c#"], "")
     match (Source.parse(kept), Source.parse(overflow)) {
         (Ok(line), Err(Source.Failure.TooManyTokens)) => List.len(line.events) == 128 and line.length_ticks == 2048
+        _ => Bool.False
+    }
+}
+
+expect match Source.parse("r8 c4 r8") {
+    Err(_) => Bool.False
+    Ok(line) => match Midi.encode(line, 120) {
+        Ok(bytes) => bytes == [77, 84, 104, 100, 0, 0, 0, 6, 0, 0, 0, 1, 0, 16,
+            77, 84, 114, 107, 0, 0, 0, 19, 0, 255, 81, 3, 7, 161, 32,
+            8, 144, 60, 80, 16, 128, 60, 0, 8, 255, 47, 0]
+        Err(_) => Bool.False
+    }
+}
+
+expect match Source.parse("r1.r1.") {
+    Err(_) => Bool.False
+    Ok(line) => match Midi.encode(line, 120) {
+        Ok(bytes) => bytes == [77, 84, 104, 100, 0, 0, 0, 6, 0, 0, 0, 1, 0, 16,
+            77, 84, 114, 107, 0, 0, 0, 12, 0, 255, 81, 3, 7, 161, 32, 129, 64, 255, 47, 0]
+        Err(_) => Bool.False
+    }
+}
+
+midi_note : U64, U64, U64 -> Track.NoteEvent
+midi_note = |start_tick, duration_ticks, midi| { start_tick, duration_ticks, midi }
+
+expect {
+    overlap : Track.Timeline
+    overlap = { events: [midi_note(0, 8, 60), midi_note(7, 4, 62)], length_ticks: 16 }
+    zero : Track.Timeline
+    zero = { events: [midi_note(0, 0, 60)], length_ticks: 16 }
+    high : Track.Timeline
+    high = { events: [midi_note(0, 1, 128)], length_ticks: 16 }
+    match (Midi.encode(overlap, 120), Midi.encode(zero, 120), Midi.encode(high, 120)) {
+        (Err(Midi.Failure.BadEvent(1)), Err(Midi.Failure.BadEvent(0)), Err(Midi.Failure.BadEvent(0)) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect {
+    huge : Track.Timeline
+    huge = { events: [], length_ticks: 12289 }
+    empty : Track.Timeline
+    empty = { events: [], length_ticks: 0 }
+    too_many : Track.Timeline
+    too_many = { events: List.repeat(midi_note(0, 1, 60), 129), length_ticks: 128 }
+    match (Midi.encode(huge, 120), Midi.encode(empty, 19), Midi.encode(too_many, 120)) {
+        (Err(Midi.Failure.BadTimeline), Err(Midi.Failure.BadTempo), Err(Midi.Failure.BadTimeline)) => Bool.True
         _ => Bool.False
     }
 }
