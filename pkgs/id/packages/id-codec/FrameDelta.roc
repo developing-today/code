@@ -91,6 +91,26 @@ FrameDelta := {}.{
         }
     }
 
+
+    ## Apply only to a frame of the declared size. The caller supplies
+    ## the actual base; size is a consistency check, not identification.
+    apply_envelope : List(U8), Envelope, U64 -> Try(List(U8), Failure)
+    apply_envelope = |old, envelope, max_bytes| {
+        limit = budget(max_bytes)
+        if List.len(old) > limit or envelope.size > limit { Err(Failure.OverBudget) }
+        else if List.len(old) != envelope.size { Err(Failure.LengthMismatch) }
+        else { apply(old, envelope.edits, limit) }
+    }
+
+    decode_and_apply : List(U8), List(U8), U64 -> Try(List(U8), Failure)
+    decode_and_apply = |old, bytes, max_bytes| {
+        if List.len(old) > budget(max_bytes) { Err(Failure.OverBudget) }
+        else { match decode(bytes, max_bytes) {
+            Err(reason) => Err(reason)
+            Ok(envelope) => apply_envelope(old, envelope, max_bytes)
+        } }
+    }
+
 }
 
 budget : U64 -> U64

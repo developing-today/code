@@ -96,3 +96,29 @@ expect match FrameDelta.decode(List.repeat(1, 12294), 10000) {
     Err(FrameDelta.Failure.OverBudget) => Bool.True
     _ => Bool.False
 }
+
+expect match FrameDelta.apply_envelope([0, 1, 2, 3], small, 4) {
+    Ok(next) => next == [3, 1, 2, 255]
+    _ => Bool.False
+}
+expect match FrameDelta.apply_envelope([0, 1, 2, 3, 4], small, 5) {
+    Err(FrameDelta.Failure.LengthMismatch) => Bool.True
+    _ => Bool.False
+}
+expect match FrameDelta.apply_envelope([0, 1, 2], { size: 4, edits: [] }, 4) {
+    Err(FrameDelta.Failure.LengthMismatch) => Bool.True
+    _ => Bool.False
+}
+expect match FrameDelta.apply_envelope([0, 1, 2, 3], small, 3) {
+    Err(FrameDelta.Failure.OverBudget) => Bool.True
+    _ => Bool.False
+}
+expect match FrameDelta.decode_and_apply([0, 1, 2, 3], [1, 4, 0, 2, 0, 0, 0, 3, 3, 0, 255], 4) {
+    Ok(next) => next == [3, 1, 2, 255]
+    _ => Bool.False
+}
+expect match (FrameDelta.decode_and_apply([0, 1], [1, 2, 0, 1, 0, 1, 0, 1], 2),
+    FrameDelta.decode_and_apply([0, 1], [1, 2, 0, 0, 0, 0], 2)) {
+    (Err(FrameDelta.Failure.Malformed), Err(FrameDelta.Failure.Malformed)) => Bool.True
+    _ => Bool.False
+}
