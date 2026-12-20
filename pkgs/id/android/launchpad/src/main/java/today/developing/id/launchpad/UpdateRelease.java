@@ -14,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.function.IntConsumer;
+import java.util.regex.Pattern;
 
 import javax.net.ssl.HttpsURLConnection;
 
@@ -23,6 +24,10 @@ final class UpdateRelease {
     static final String CERTIFICATE = "9f01e729f56ffc9cbc5bdf5c9eb616c66a99d2ca7d1db7e87d8df9226e87dba5";
     private static final String ORIGIN = "https://github.com/developing-today/code/releases/download/";
     private static final int MAX_METADATA = 4096, MAX_APK = 128 * 1024 * 1024;
+    private static final Pattern VERSION_PATTERN = Pattern.compile(
+            "(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})");
+    private static final Pattern SHA256_PATTERN = Pattern.compile("[0-9a-f]{64}");
+    private static final Pattern COMMIT_PATTERN = Pattern.compile("[0-9a-f]{40}");
 
     final int code, size;
     final String version, hash;
@@ -35,10 +40,9 @@ final class UpdateRelease {
             throw new JSONException("Wrong update channel");
         code = integer(json, "versionCode", 2_100_000_000);
         size = integer(json, "size", MAX_APK);
-        String n = "(0|[1-9][0-9]{0,8})";
-        version = field(json, "versionName", n + "\\." + n + "\\." + n);
-        hash = field(json, "sha256", "[0-9a-f]{64}");
-        field(json, "commit", "[0-9a-f]{40}");
+        version = field(json, "versionName", VERSION_PATTERN);
+        hash = field(json, "sha256", SHA256_PATTERN);
+        field(json, "commit", COMMIT_PATTERN);
         this.metadata = metadata;
     }
 
@@ -50,14 +54,17 @@ final class UpdateRelease {
         return (int) n;
     }
 
-    private static String field(JSONObject json, String key, String pattern) throws JSONException {
+    private static String field(JSONObject json, String key, Pattern pattern) throws JSONException {
         Object value = json.get(key);
-        if (!(value instanceof String) || !((String) value).matches(pattern)) throw new JSONException(key);
+        if (!(value instanceof String) || !pattern.matcher((String) value).matches()) throw new JSONException(key);
         return (String) value;
     }
 
     static UpdateRelease parse(String text) throws JSONException {
-        if (text == null || text.length() > MAX_METADATA) throw new JSONException("Invalid channel size");
+        if (text == null || text.length() > MAX_METADATA
+                || text.getBytes(StandardCharsets.UTF_8).length > MAX_METADATA) {
+            throw new JSONException("Invalid channel size");
+        }
         return new UpdateRelease(text);
     }
 
@@ -81,11 +88,13 @@ final class UpdateRelease {
     }
 
     static boolean trusted(URL url) {
-        if (!"https".equals(url.getProtocol()) || !url.getHost().equals(url.getAuthority())
+        if (url == null) return false;
+        String host = url.getHost();
+        if (!"https".equals(url.getProtocol()) || host == null || !host.equals(url.getAuthority())
                 || url.getRef() != null || url.toString().contains("\\")) return false;
         return url.toString().startsWith(ORIGIN)
-                || url.getHost().equals("release-assets.githubusercontent.com")
-                || url.getHost().equals("objects.githubusercontent.com");
+                || host.equals("release-assets.githubusercontent.com")
+                || host.equals("objects.githubusercontent.com");
     }
 
     private interface Reader { void read(InputStream source) throws IOException; }
@@ -138,6 +147,7 @@ final class UpdateRelease {
 
     // One bounded pass for both the initial download and rechecking a cached APK before installation.
     void verify(InputStream in, OutputStream out, IntConsumer progress) throws IOException {
+        if (in == null) throw new IOException("Missing release stream");
         MessageDigest digest = sha256();
         byte[] buffer = new byte[65536];
         int count = 0, previous = -1;

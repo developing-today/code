@@ -112,4 +112,15 @@ public final class UpdateReleaseTest {
         assertTrue(UpdateRelease.due(true, start + hour, start, start - 1));
         assertTrue(UpdateRelease.due(true, start - 1, start, start));
     }
+
+    @Test public void nullUrlNullStreamAndOversizedUtf8MetadataFailClosed() throws Exception {
+        assertFalse(UpdateRelease.trusted(null));
+        UpdateRelease release = UpdateRelease.parse(fixture().toString());
+        assertThrows(IOException.class, () -> release.verify(null, null, null));
+        // 2000 3-byte UTF-8 chars (< 4096 UTF-16 chars, > 4096 UTF-8 bytes) must be rejected.
+        String multiBytePadding = "\u2603".repeat(2000);
+        String overUtf8 = fixture().put("notes", multiBytePadding).toString();
+        assertTrue(overUtf8.length() < 4096);
+        assertThrows(JSONException.class, () -> UpdateRelease.parse(overUtf8));
+    }
 }
