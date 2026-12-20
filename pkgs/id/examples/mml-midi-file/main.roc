@@ -35,10 +35,14 @@ export = |tempo, count, gap, source| match read_tempo(tempo) {
         Ok(score) => {
             if count == 1 and gap == 0 { encode(Midi.encode_with_tempos(score.timeline, score.tempos)) }
             else if count < 2 or count > 128 or gap > 12288 { "ERROR invalid repeat or gap" }
-            else if List.len(score.tempos) != 1 { "ERROR repeat requires a constant tempo" }
-            else { match Arrangement.repeat(score.timeline, count, gap) {
+            else if List.len(score.tempos) == 1 { match Arrangement.repeat(score.timeline, count, gap) {
                 Err(_) => "ERROR repeated phrase exceeds the export limits"
                 Ok(line) => encode(Midi.encode_with_tempos(line, score.tempos))
+            } }
+            else { match Arrangement.repeat_with_tempos(score.timeline, score.tempos, count, gap) {
+                Err(Arrangement.TempoFailure.TooManyTempos) => "ERROR repeated phrase has too many tempo changes"
+                Err(_) => "ERROR repeated phrase exceeds the export limits"
+                Ok(repeated) => encode(Midi.encode_with_tempos(repeated.timeline, repeated.tempos))
             } }
         }
     }
