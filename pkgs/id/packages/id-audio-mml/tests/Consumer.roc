@@ -127,3 +127,30 @@ expect {
         _ => Bool.False
     }
 }
+
+expect match Source.parse("c#8r8 d- b+ c") {
+    Ok(line) => line.length_ticks == 64 and
+        List.map(line.events, |event| (event.start_tick, event.duration_ticks, event.midi)) ==
+            [(0, 8, 61), (16, 16, 61), (32, 16, 72), (48, 16, 60)]
+    Err(_) => Bool.False
+}
+
+expect match Source.parse("o4c- o5b# A-") {
+    Ok(line) => List.map(line.events, |event| event.midi) == [59, 84, 80]
+    Err(_) => Bool.False
+}
+
+expect match (Source.parse("o0c-"), Source.parse("o8b+"), Source.parse("c##"), Source.parse("r-")) {
+    (Err(Source.Failure.BadAccidental(3)), Err(Source.Failure.BadAccidental(3)),
+        Err(Source.Failure.UnexpectedByte(2)), Err(Source.Failure.UnexpectedByte(1))) => Bool.True
+    _ => Bool.False
+}
+
+expect {
+    kept = Str.join_with(List.repeat("c#", 128), "")
+    overflow = Str.join_with([kept, "c#"], "")
+    match (Source.parse(kept), Source.parse(overflow)) {
+        (Ok(line), Err(Source.Failure.TooManyTokens)) => List.len(line.events) == 128 and line.length_ticks == 2048
+        _ => Bool.False
+    }
+}
