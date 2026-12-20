@@ -52,3 +52,40 @@ expect {
         }
     }
 }
+
+dry_period : List(Catchment.Day)
+dry_period = [{ inflow: 80, demand: 30 }, { inflow: 0, demand: 90 }, { inflow: 10, demand: 10 }]
+
+expect match (Catchment.minimum_capacity(200, 40, dry_period), Catchment.minimum_capacity(119, 40, dry_period)) {
+    (Ok(120), Err(Catchment.SizingFailure.CannotMeetDemand)) => Bool.True
+    _ => Bool.False
+}
+
+expect match (Catchment.minimum_capacity(100, 0, [{ inflow: 0, demand: 1 }, { inflow: 100, demand: 0 }]),
+    Catchment.minimum_capacity(100, 0, [{ inflow: 100, demand: 0 }, { inflow: 0, demand: 1 }])) {
+    (Err(Catchment.SizingFailure.CannotMeetDemand), Ok(1)) => Bool.True
+    _ => Bool.False
+}
+
+expect match (Catchment.minimum_capacity(12, 0, []), Catchment.minimum_capacity(12, 9, []),
+    Catchment.minimum_capacity(1_000_000_000_000, 0, [{ inflow: 1_000_000_000_000, demand: 1_000_000_000_000 }])) {
+    (Ok(1), Ok(9), Ok(1_000_000_000_000)) => Bool.True
+    _ => Bool.False
+}
+
+expect match (Catchment.minimum_capacity(0, 0, []),
+    Catchment.minimum_capacity(1, 0, [{ inflow: 1, demand: 1_000_000_000_001 }]),
+    Catchment.minimum_capacity(1, 0, List.repeat({ inflow: 0, demand: 0 }, 367))) {
+    (Err(Catchment.SizingFailure.Invalid(Catchment.Failure.InvalidCapacity)),
+        Err(Catchment.SizingFailure.Invalid(Catchment.Failure.InvalidVolume)),
+        Err(Catchment.SizingFailure.Invalid(Catchment.Failure.TooManyDays))) => Bool.True
+    _ => Bool.False
+}
+
+expect match Catchment.minimum_capacity(200, 40, dry_period) {
+    Ok(capacity) => match (Catchment.simulate(capacity, 40, dry_period), Catchment.simulate(capacity - 1, 40, dry_period)) {
+        (Ok(sized), Ok(smaller)) => List.all(sized, |day| day.unmet == 0) and List.any(smaller, |day| day.unmet > 0)
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
