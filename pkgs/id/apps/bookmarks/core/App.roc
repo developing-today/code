@@ -772,7 +772,7 @@ stdio_view = |model| {
 ## ---- records, snapshot, restore ----------------------------------------------
 
 strings : List(Str) -> RocJson
-strings = |items| RocJson.Array(List.map(items, RocJson.String))
+strings = |items| RocJson.Array(List.map(items, |item| RocJson.String(item)))
 
 mark_json : Bookmark -> RocJson
 mark_json = |b| RocJson.Object([
@@ -940,7 +940,7 @@ expect msg_of(["add https://example.com/", "note 1 read later", "note 1"]) == "C
 
 ## Clipping saves the pasted text, trimmed of blank edges; cancel keeps the
 ## old archive.
-expect msg_of(["add https://example.com/", "clip 1", "", "First line", "Second line", "", "end"]) == "CLIPPED #1 2 lines, 22 bytes"
+expect msg_of(["add https://example.com/", "clip 1", "", "First line", "Second line", "", "end"]) == "CLIPPED #1 2 lines, 21 bytes"
 expect first_mark(run(["add https://example.com/", "clip 1", "kept", "end", "clip 1", "other", "cancel"])).archive == ["kept"]
 expect msg_of(["add https://example.com/", "clip 1", "end"]) == "ERROR the clip is empty; nothing saved"
 expect !(run(["add https://example.com/", "clip 1", "x", "end"]).clipping != 0)

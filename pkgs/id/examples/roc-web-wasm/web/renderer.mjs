@@ -1776,6 +1776,12 @@ export function renderForm(container, doc, opts = {}) {
  */
 export function renderWidget(container, doc, opts = {}) {
   const docRef = getDoc(container);
+  const active = container.getRootNode?.()?.activeElement ?? docRef.activeElement;
+  const activeId = active?.dataset?.controlId;
+  const preserveButton = active?.tagName === "BUTTON" && activeId &&
+    active.dataset.action && active.parentElement?.className === "world-widget-controls" &&
+    container.contains(active) &&
+    Array.from(active.parentElement.children).filter((child) => child.dataset.controlId === activeId).length === 1;
   const wrapper = docRef.createElement("div");
   wrapper.className = "world-widget";
 
@@ -1850,6 +1856,16 @@ export function renderWidget(container, doc, opts = {}) {
 
   wrapper.append(controlsEl);
   container.replaceChildren(wrapper);
+  if (preserveButton) {
+    const matches = Array.from(controlsEl.children).filter((child) => child.dataset.controlId === activeId);
+    const next = matches[0];
+    // An ID reused for a new action or kind is not the same control.
+    if (matches.length === 1 && next.tagName === "BUTTON" &&
+        next.className === active.className && next.dataset.action === active.dataset.action &&
+        !next.disabled) {
+      next.focus({ preventScroll: true });
+    }
+  }
 }
 
 /**

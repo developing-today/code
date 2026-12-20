@@ -81,7 +81,7 @@ large commit quorums — the usual reason to choose FPaxos).
 - Live-service budget: `k_live = 7 - max(3, 5) = 2`.
 - Headline check: `|Q2| - 1 = 4` — **does not agree**. Restarting 4
   acceptors concurrently would leave `7 - 4 = 3` up, and `3 < |Q2| =
-  5`: no phase-2 quorum can form, so the service cannot commit and a
+5`: no phase-2 quorum can form, so the service cannot commit and a
   leader election cannot complete phase 2. The budget is 2, not 4.
 - Plan: restart at most 2 acceptors concurrently, shared with any
   unplanned failure, exactly as in example 1 — the asymmetric quorum
@@ -108,14 +108,14 @@ transfer the `|Q2| - 1` figure from a size-based quorum to a grid.
 
 Reference table (all rows satisfy `|Q1| + |Q2| > N`):
 
-| N | \|Q1\| | \|Q2\| | k_live | \|Q2\| - 1 | headline safe? |
-|---|--------|--------|--------|------------|----------------|
-| 3 | 2 | 2 | 1 | 1 | yes (symmetric) |
-| 5 | 3 | 3 | 2 | 2 | yes (symmetric) |
-| 5 | 2 | 4 | 1 | 3 | no — use 1 |
-| 7 | 3 | 5 | 2 | 4 | no — use 2 |
-| 7 | 4 | 4 | 3 | 3 | yes (symmetric) |
-| 9 | 3 | 7 | 2 | 6 | no — use 2 |
+| N   | \|Q1\| | \|Q2\| | k_live | \|Q2\| - 1 | headline safe?  |
+| --- | ------ | ------ | ------ | ---------- | --------------- |
+| 3   | 2      | 2      | 1      | 1          | yes (symmetric) |
+| 5   | 3      | 3      | 2      | 2          | yes (symmetric) |
+| 5   | 2      | 4      | 1      | 3          | no — use 1      |
+| 7   | 3      | 5      | 2      | 4          | no — use 2      |
+| 7   | 4      | 4      | 3      | 3          | yes (symmetric) |
+| 9   | 3      | 7      | 2      | 6          | no — use 2      |
 
 ## Operator checklist
 

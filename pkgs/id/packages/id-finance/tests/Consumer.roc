@@ -1,0 +1,42 @@
+import finance.UnitPrice
+
+Consumer := {}.{}
+
+offer : U64, U64 -> UnitPrice.Offer
+offer = |cost_minor, quantity| { cost_minor, quantity }
+
+expect match (
+    UnitPrice.compare(offer(299, 3), offer(399, 4)),
+    UnitPrice.compare(offer(399, 4), offer(299, 3)),
+    UnitPrice.compare(offer(600, 4), offer(450, 3)),
+    UnitPrice.fraction(offer(399, 6)),
+) {
+    (Ok(Less), Ok(Greater), Ok(Equal), Ok(exact)) => exact.numerator == 133 and exact.denominator == 2
+    _ => Bool.False
+}
+
+expect match (
+    UnitPrice.compare(offer(18446744073709551615, 18446744073709551614), offer(18446744073709551614, 18446744073709551613)),
+    UnitPrice.compare(offer(400, 0), offer(300, 2)),
+    UnitPrice.compare(offer(400, 2), offer(300, 0)),
+    UnitPrice.fraction(offer(0, 0)),
+    UnitPrice.fraction(offer(0, 99)),
+) {
+    (Ok(Less), Err(ZeroQuantity), Err(ZeroQuantity), Err(ZeroQuantity), Ok(free)) =>
+        free.numerator == 0 and free.denominator == 1
+    _ => Bool.False
+}
+
+expect {
+    options = [offer(0, 1), offer(1, 3), offer(4, 3), offer(300, 3), offer(299, 3), offer(199, 2), offer(149, 1)]
+    List.all(options, |a| List.all(options, |b| {
+        left = a.cost_minor * b.quantity
+        right = b.cost_minor * a.quantity
+        match UnitPrice.compare(a, b) {
+            Ok(Less) => left < right
+            Ok(Equal) => left == right
+            Ok(Greater) => left > right
+            Err(_) => Bool.False
+        }
+    }))
+}

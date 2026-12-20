@@ -14,7 +14,7 @@ fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
 HELPER="$SCRIPT_DIR/../zerotier-identity-source.sh"
-if [[ ! -f "$HELPER" ]]; then
+if [[ ! -f $HELPER ]]; then
   echo "FAIL: helper not found: $HELPER" >&2
   exit 1
 fi
@@ -44,7 +44,10 @@ export SOPS_CALL_LOG="$TMP/sops-calls"
 export PATH="$TMP/bin:$PATH"
 
 pass() { printf 'PASS: %s\n' "$1"; }
-fail() { printf 'FAIL: %s\n' "$1" >&2; exit 1; }
+fail() {
+  printf 'FAIL: %s\n' "$1" >&2
+  exit 1
+}
 
 # Successful decrypt: byte identity with the stub fixture, preserved network
 # prefix matches, and the helper emits no secret to stdout or stderr.
@@ -53,7 +56,7 @@ if ! output="$(bash "$HELPER" "$TMP/source.sops" "$TMP/network-id" "$TMP/success
   cat "$TMP/success.stderr" >&2
   fail "success case exited non-zero"
 fi
-[[ -z "$output" ]] || fail "success case wrote data to stdout"
+[[ -z $output ]] || fail "success case wrote data to stdout"
 [[ ! -s "$TMP/success.stderr" ]] || fail "success case wrote unexpected stderr"
 printf '%s' 'abcdef1234:fixture-existing-identity-secret' | cmp -s - "$TMP/success/identity-secret" || fail "success output differs from decrypted fixture"
 [[ "$(cat "$SOPS_CALL_LOG")" == "$TMP/source.sops" ]] || fail "sops was not called with the configured source"
@@ -66,7 +69,7 @@ printf '%s' 'prior-identity' >"$TMP/success/identity-secret"
 if bash "$HELPER" "$TMP/missing.sops" "$TMP/network-id" "$TMP/success" >/dev/null 2>&1; then
   fail "missing source unexpectedly succeeded"
 fi
-[[ ! -s "$SOPS_CALL_LOG" ]] || fail "sops ran despite missing source"
+[[ ! -s $SOPS_CALL_LOG ]] || fail "sops ran despite missing source"
 printf '%s' 'prior-identity' | cmp -s - "$TMP/success/identity-secret" || fail "missing source changed existing output"
 pass "missing source fails closed without replacing identity"
 

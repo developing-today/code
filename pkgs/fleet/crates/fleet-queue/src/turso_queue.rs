@@ -139,10 +139,14 @@ mod tests {
     fn native_queue_client_path_22556_is_recorded_and_matches_default() {
         // Oracle: #22556's recorded client choice must match the compiled
         // default D1 gateway route and the Hrana SQL-over-HTTP transport.
-        let decision = include_str!("../../../book/operations/native-queue-client-path.md");
+        // Markdown line wrapping must not change the prose oracle.
+        let decision = include_str!("../../../book/operations/native-queue-client-path.md")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
         let hrana_source = include_str!("turso_queue/core.rs");
         assert!(decision.contains("fleet CLI/broker → D1 HTTP query API"));
-        assert!(decision.contains("do not call the hosted queue door"));
+        assert!(decision.contains("Native clients do not call the hosted queue door"));
         assert_eq!(
             DEFAULT_TURSO_URL,
             "https://d1-gateway.developing-today.workers.dev/db/fleet-queue"
@@ -4512,6 +4516,160 @@ mod tests {
         by_queue.insert("q1".to_string(), health_entry("q1"));
         apply_malformed_parked(&mut by_queue, &[json!({"queue": "q1", "not_before": null})]);
         assert_eq!(by_queue["q1"]["malformed_parked"], 1);
+    }
+
+    #[test]
+    fn health_lease_recovery_sql_matches_event_partition() {
+        // Oracle: independent integer-time partition of durable events, not task status
+        // or SQL text. Exercise the exact production query and its JSON health fold.
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE tasks (id INTEGER PRIMARY KEY, queue TEXT, status TEXT);
+             CREATE TABLE events (task_id INTEGER, kind TEXT, created_at TEXT);
+             INSERT INTO tasks VALUES (1, 'busy', 'done'), (2, 'other', 'claimed'),
+               (3, 'quiet', 'failed');",
+        )
+        .unwrap();
+        let now = 1_797_249_600_i64;
+        let day = 86_400_i64;
+        let mut events = Vec::new();
+        for offset in [
+            1,
+            0,
+            -1,
+            -day + 1,
+            -day,
+            -day - 1,
+            -7 * day + 1,
+            -7 * day,
+            -7 * day - 1,
+            -14 * day + 1,
+            -14 * day,
+            -14 * day - 1,
+        ] {
+            events.push((1_i64, "lease_expired", offset));
+        }
+        events.extend([
+            (1, "lease_expired", -1), // repeated recovery of the same later-done task
+            (2, "lease_expired", -1),
+            (2, "lease_expired", -8 * day),
+            (1, "lease_expired_at_cap", -1),
+            (1, "failed", -1),
+            (1, "completed", -1),
+            (1, "label_repaired", -1),
+            (3, "failed", -1), // failed rows alone are not recoveries
+        ]);
+        for (task, kind, offset) in &events {
+            conn.execute(
+                "INSERT INTO events VALUES (?, ?, ?)",
+                rusqlite::params![task, kind, iso(now + offset)],
+            )
+            .unwrap();
+        }
+        for filter in [
+            None,
+            Some("busy"),
+            Some("other"),
+            Some("quiet"),
+            Some("absent"),
+        ] {
+            let (sql, args) = health_lease_recovery_query(now, filter);
+            let args: Vec<_> = args
+                .into_iter()
+                .map(|arg| match arg {
+                    Arg::Text(s) => rusqlite::types::Value::Text(s),
+                    _ => panic!("health recovery query only binds timestamps and queue"),
+                })
+                .collect();
+            let mut stmt = conn.prepare(&sql).unwrap();
+            let rows: Vec<Value> = stmt
+                .query_map(rusqlite::params_from_iter(args), |r| {
+                    Ok(json!({
+                        "queue": r.get::<_, String>(0)?,
+                        "lease_recovered_24h": r.get::<_, i64>(1)?,
+                        "lease_recovered_7d": r.get::<_, i64>(2)?,
+                        "lease_recovered_previous_7d": r.get::<_, i64>(3)?,
+                    }))
+                })
+                .unwrap()
+                .map(Result::unwrap)
+                .collect();
+            let mut by_queue = Map::new();
+            for q in ["busy", "other", "quiet"] {
+                if filter.is_none_or(|f| f == q) {
+                    by_queue.insert(q.to_string(), health_entry(q));
+                }
+            }
+            apply_lease_recoveries(&mut by_queue, &rows);
+            assert_eq!(
+                rows.len(),
+                by_queue
+                    .values()
+                    .filter(|entry| {
+                        let q = entry["queue"].as_str().unwrap();
+                        events.iter().any(|(task, kind, offset)| {
+                            let event_queue = if *task == 2 {
+                                "other"
+                            } else if *task == 3 {
+                                "quiet"
+                            } else {
+                                "busy"
+                            };
+                            event_queue == q
+                                && *kind == "lease_expired"
+                                && *offset > -14 * day
+                                && *offset <= 0
+                        })
+                    })
+                    .count(),
+                "filter={filter:?}"
+            );
+            for (q, entry) in &by_queue {
+                let mut expected = [0_i64; 3];
+                for (task, kind, offset) in &events {
+                    let event_queue = match task {
+                        1 => "busy",
+                        2 => "other",
+                        _ => "quiet",
+                    };
+                    if event_queue != q || *kind != "lease_expired" || *offset > 0 {
+                        continue;
+                    }
+                    if *offset > -day {
+                        expected[0] += 1;
+                    }
+                    if *offset > -7 * day {
+                        expected[1] += 1;
+                    }
+                    if *offset > -14 * day && *offset <= -7 * day {
+                        expected[2] += 1;
+                    }
+                }
+                for (key, count) in [
+                    "lease_recovered_24h",
+                    "lease_recovered_7d",
+                    "lease_recovered_previous_7d",
+                ]
+                .into_iter()
+                .zip(expected)
+                {
+                    assert_eq!(entry[key], json!(count), "{q}/{key}, filter={filter:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn health_lease_recovery_quiet_queue_defaults() {
+        // Oracle: a queue with no durable recovery events has zero in every window.
+        let entry = health_entry("quiet");
+        for key in [
+            "lease_recovered_24h",
+            "lease_recovered_7d",
+            "lease_recovered_previous_7d",
+        ] {
+            assert_eq!(entry[key], json!(0), "{key}");
+        }
     }
 
     #[test]

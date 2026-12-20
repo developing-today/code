@@ -86,7 +86,7 @@ This is deliberate parser behaviour, not a missing feature flag: the hand-rolled
 | Session-start failure                                                                  | `2`, error on stderr      |
 | Clean window close                                                                     | `0`                       |
 
-`id-native-shell` is the only binary in the workspace with a hand-coded exit code. The `id` binary exits `1` on handler errors and `2` only on clap parse errors; here both argument errors and session-start failures exit `2`.
+`id-native-shell` explicitly returns `2` on argument errors and session-start failures. The [terminal shell](../../crates/id-tui-shell/src/main.rs) also returns `2` on argument errors. The main `id` command returns `1` on handler errors and `2` on clap parse errors.
 
 ## Starting unconnected
 

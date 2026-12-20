@@ -4,7 +4,7 @@
 //! rotation to a single run), and `Write::write_vectored` /
 //! `IoSlice` semantics (gathered write of the runs in order).
 
-use idp_provider::vecdeque_ring::{benchmark_wrapped, PushError, RingBuffer};
+use idp_provider::vecdeque_ring::{PushError, RingBuffer, benchmark_wrapped};
 use std::io::Write;
 
 /// Build the canonical wrapped ring: capacity 64, push 0..48,
@@ -54,10 +54,7 @@ fn vectored_write_handles_partial_writes() {
             self.0.extend_from_slice(&buf[..n]);
             Ok(n)
         }
-        fn write_vectored(
-            &mut self,
-            bufs: &[std::io::IoSlice<'_>],
-        ) -> std::io::Result<usize> {
+        fn write_vectored(&mut self, bufs: &[std::io::IoSlice<'_>]) -> std::io::Result<usize> {
             let mut budget = 5usize;
             let mut done = 0usize;
             for b in bufs {
@@ -146,11 +143,13 @@ fn wrap_cycles_preserve_logical_order_against_vec_model() {
     let mut model: Vec<u8> = Vec::new();
     let mut next = 0u8;
     for _ in 0..50 {
-        let chunk: Vec<u8> = (0..7).map(|_| {
-            let v = next;
-            next = next.wrapping_add(1);
-            v
-        }).collect();
+        let chunk: Vec<u8> = (0..7)
+            .map(|_| {
+                let v = next;
+                next = next.wrapping_add(1);
+                v
+            })
+            .collect();
         if ring.len() + chunk.len() > 32 {
             let drained = ring.pop_slice(7);
             assert_eq!(drained, model.drain(..7).collect::<Vec<u8>>());

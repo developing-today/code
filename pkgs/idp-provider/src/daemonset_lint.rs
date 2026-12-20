@@ -157,7 +157,10 @@ fn lint_daemonset(doc: &Value) -> Option<Finding> {
         }
     }
 
-    match spec.and_then(|s| s.get("minReadySeconds")).and_then(Value::as_i64) {
+    match spec
+        .and_then(|s| s.get("minReadySeconds"))
+        .and_then(Value::as_i64)
+    {
         Some(secs) if secs > 0 => {}
         _ => problems.push(Problem::MissingMinReadySeconds),
     }

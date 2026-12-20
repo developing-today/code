@@ -71,7 +71,10 @@ fn terminating_but_not_serving_is_not_fallback_eligible() {
 fn dual_stack_aggregation_merges_families_and_dedups() {
     let v4 = slice(
         AddressType::Ipv4,
-        vec![Endpoint::ready("10.0.0.1", 80), Endpoint::ready("10.0.0.2", 80)],
+        vec![
+            Endpoint::ready("10.0.0.1", 80),
+            Endpoint::ready("10.0.0.2", 80),
+        ],
     );
     // The v6 slice republishes 10.0.0.1's twin record shape plus a
     // genuine v6 endpoint; a resync duplicate of the v4 endpoint
@@ -86,7 +89,10 @@ fn dual_stack_aggregation_merges_families_and_dedups() {
     // Same address on a DIFFERENT port is a different endpoint.
     let two_ports = aggregate(&[slice(
         AddressType::Ipv4,
-        vec![Endpoint::ready("10.0.0.1", 80), Endpoint::ready("10.0.0.1", 443)],
+        vec![
+            Endpoint::ready("10.0.0.1", 80),
+            Endpoint::ready("10.0.0.1", 443),
+        ],
     )]);
     assert_eq!(two_ports.len(), 2);
 }

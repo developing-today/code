@@ -1,0 +1,67 @@
+import game.Bastion
+
+Consumer := {}.{}
+
+north : Bastion.Order
+north = Bastion.Order.Step(Bastion.Direction.North)
+
+east : Bastion.Order
+east = Bastion.Order.Step(Bastion.Direction.East)
+
+south : Bastion.Order
+south = Bastion.Order.Step(Bastion.Direction.South)
+
+west : Bastion.Order
+west = Bastion.Order.Step(Bastion.Direction.West)
+
+run : Bastion.Mission, List(Bastion.Order) -> Try(Bastion.State, Bastion.Failure)
+run = |mission, orders| List.fold(orders, Ok(Bastion.start(mission)), |acc, command| match acc {
+    Ok(state) => Bastion.play(state, command)
+    Err(reason) => Err(reason)
+})
+
+expect {
+    start = Bastion.start(Bastion.Mission.Canal)
+    Bastion.next_flood(start) == [1] and match (Bastion.play(start, east), Bastion.play(start, west),
+        Bastion.play(start, Bastion.Order.Seal), Bastion.play(start, south)) {
+        (Err(Bastion.Failure.Flooded), Err(Bastion.Failure.Outside), Err(Bastion.Failure.NoValve), Ok(next)) =>
+            start.turn == 0 and next.turn == 1 and next.cell == 4
+        _ => Bool.False
+    }
+}
+
+expect match run(Bastion.Mission.Canal, [south, east]) {
+    Err(Bastion.Failure.Obstructed) => Bool.True
+    _ => Bool.False
+}
+
+expect match run(Bastion.Mission.Canal, [south, Bastion.Order.Seal, Bastion.Order.Seal]) {
+    Err(Bastion.Failure.NoValve) => Bool.True
+    _ => Bool.False
+}
+
+expect match run(Bastion.Mission.Canal, [south, Bastion.Order.Seal, north, Bastion.Order.Wait,
+    east, Bastion.Order.Wait, east, south, Bastion.Order.Seal, north, west, west]) {
+    Ok(state) => state.turn == 12 and match (Bastion.phase(state), Bastion.play(state, south)) {
+        (Bastion.Phase.Evacuated, Err(Bastion.Failure.Finished)) => Bool.True
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match run(Bastion.Mission.Relay, [north, Bastion.Order.Seal, south, Bastion.Order.Wait,
+    east, Bastion.Order.Wait, east, north, Bastion.Order.Seal, south, east]) {
+    Ok(state) => state.turn == 11 and state.cell == 15 and match Bastion.phase(state) {
+        Bastion.Phase.Evacuated => Bool.True
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match run(Bastion.Mission.Relay, List.repeat(Bastion.Order.Wait, 13)) {
+    Ok(state) => match (Bastion.phase(state), Bastion.play(state, north)) {
+        (Bastion.Phase.OutOfTime, Err(Bastion.Failure.Finished)) => state.turn == 13 and !state.first and !state.second
+        _ => Bool.False
+    }
+    _ => Bool.False
+}

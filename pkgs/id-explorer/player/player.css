@@ -61,7 +61,7 @@ select {
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 8px 12px;
-  min-height: 42px;
+  min-height: 44px;
   min-width: 0;
   max-width: 100%;
 }
@@ -384,7 +384,7 @@ main:has(.keypad) #surface .screen-grid {
     text-align: right;
   }
   [data-midway] header button {
-    min-height: 38px;
+    min-height: 44px;
   }
   [data-midway] header h1 {
     font-size: 1rem;
@@ -916,6 +916,55 @@ body:has(#game-dialog[open]) {
 }
 #scorebook .row a {
   padding: 8px;
+}
+#scorebook .verified-scores {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#scorebook .verified-scores li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 8px;
+}
+#scorebook .score-line,
+#scorebook .verified-scores li details {
+  grid-column: 1 / -1;
+}
+#scorebook .score-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+#scorebook .verified-scores :is(a, label) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+}
+#scorebook .verified-scores :is(select, button) {
+  max-width: 100%;
+  white-space: normal;
+}
+#scorebook .verified-scores input[type="checkbox"] {
+  width: 20px;
+  flex-shrink: 0;
+}
+#scorebook .verified-scores pre {
+  max-height: 14rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+}
+#scorebook .release-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 10px;
+  margin-bottom: 10px;
+}
+#scorebook .release-filters label {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
 }
 #scorebook ol {
   padding: 0;
@@ -1832,7 +1881,7 @@ body:has(#game-dialog[open]) {
   margin-top: 6px;
 }
 [data-midway="pacifism"] #restart {
-  display: none;
+  color: var(--text);
 }
 [data-midway="paddle-ball"] #keys,
 [data-midway="space-invaders"] #keys {
@@ -1871,7 +1920,8 @@ body:has(#game-dialog[open]) {
 @media (min-aspect-ratio: 5 / 4) and (min-width: 480px) and (max-height: 540px) {
   [data-midway="pacifism"][data-state="ready"] main {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) clamp(260px, 38vw, 360px);
+    max-width: 1200px;
+    grid-template-columns: minmax(0, 1fr) clamp(268px, 34vw, 324px);
     gap: 6px 10px;
     padding: 6px;
     align-items: start;
@@ -1900,4 +1950,549 @@ body:has(#game-dialog[open]) {
   [data-midway="pacifism"] .thumbstick {
     max-width: clamp(138px, 50dvh, 164px);
   }
+}
+
+/* Keep the run rule and full-screen controls in reach above the arena. */
+[data-midway="pacifism"] header {
+  gap: 5px;
+  flex-wrap: nowrap;
+}
+[data-midway="pacifism"] header h1 {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-midway="pacifism"] header button {
+  padding: 6px clamp(5px, 1.5vw, 12px);
+  min-height: 44px;
+  font-size: clamp(13px, 3.4vw, 15px);
+  white-space: nowrap;
+}
+@media (max-width: 400px) {
+  [data-midway="pacifism"]:not([data-pacifism-full]) header {
+    flex-wrap: wrap;
+  }
+}
+[data-midway="pacifism"] #focus-game {
+  color: var(--accent);
+  border-color: #347367;
+}
+[data-midway="pacifism"][data-stick-side="right"] #keys .flight-deck {
+  grid-template-columns: minmax(138px, 1fr) minmax(0, 1fr);
+}
+[data-midway="pacifism"][data-stick-side="right"] .thumbstick {
+  order: 1;
+}
+#pacifism-settings {
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid #456485;
+  border-radius: 18px;
+  width: min(94vw, 25rem);
+  max-height: 94dvh;
+  padding: 16px;
+  overscroll-behavior: contain;
+}
+#pacifism-settings::backdrop {
+  background: #040b18c9;
+}
+#pacifism-settings h2 {
+  margin: 0 0 14px;
+}
+#pacifism-settings label,
+#pacifism-settings > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-block: 8px;
+  font-size: 0.92rem;
+}
+#pacifism-settings :is(select, button, input) {
+  min-height: 44px;
+}
+#pacifism-settings select {
+  width: 52%;
+}
+#pacifism-settings p {
+  color: #bed2e7;
+  font-size: 0.86rem;
+  min-height: 4.6em;
+}
+#pacifism-settings > :is(button, input) {
+  width: 100%;
+  color: var(--accent);
+}
+#pacifism-settings > div {
+  margin: 14px 0 0;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+#pacifism-settings .primary {
+  flex: 1;
+}
+
+/* Same layout if Android or an embedded frame denies requestFullscreen.
+   Preserve both physical inputs and avoid remounting the canvas or pad. */
+[data-midway="pacifism"][data-pacifism-full] {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+[data-midway="pacifism"][data-pacifism-full][data-state="ready"] main {
+  position: fixed;
+  z-index: 100;
+  inset: 0;
+  width: 100%;
+  max-width: none;
+  height: 100vh;
+  height: 100dvh;
+  padding: max(5px, env(safe-area-inset-top)) max(5px, env(safe-area-inset-right)) max(5px, env(safe-area-inset-bottom))
+    max(5px, env(safe-area-inset-left));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  align-items: stretch;
+  gap: 6px;
+  background: #060b15;
+}
+[data-pacifism-full] main > :not(header, #surface, #controls),
+[data-pacifism-full] #controls > :not(#keys),
+[data-pacifism-full] #keys > :not(.flight-deck),
+[data-pacifism-full] #step,
+[data-pacifism-full] #audio-toggle,
+[data-pacifism-full] #audio-settings {
+  display: none;
+}
+#audio-caption {
+  display: inline-block;
+  margin: 0.2rem 0 0.5rem;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--accent);
+  font-size: 0.8rem;
+}
+[data-midway="pacifism"][data-pacifism-full] #restart {
+  display: inline-block;
+  color: var(--text);
+  border-color: var(--border);
+}
+[data-midway="pacifism"][data-pacifism-full] main > header {
+  grid-area: 1 / 1 / 2 / -1;
+  margin: 0;
+}
+[data-midway="pacifism"][data-pacifism-full] main > #surface {
+  grid-area: 2 / 1;
+  min-width: 0;
+  min-height: 0;
+  max-height: none;
+}
+[data-midway="pacifism"][data-pacifism-full] #surface .atlas-art {
+  max-width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+[data-midway="pacifism"][data-pacifism-full] main > #controls {
+  grid-area: 3 / 1;
+  min-width: 0;
+  margin: 0;
+}
+[data-midway="pacifism"][data-pacifism-full] :is(.thumbstick, .direction-pad) {
+  max-width: 200px;
+}
+@media (min-aspect-ratio: 5 / 4) and (min-width: 480px) {
+  [data-midway="pacifism"][data-pacifism-full][data-state="ready"] main {
+    --side: clamp(138px, 17vw, 200px);
+    grid-template-columns: var(--side) minmax(0, 1fr) var(--side);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  [data-midway="pacifism"][data-pacifism-full] main > #surface {
+    grid-area: 2 / 2;
+  }
+  [data-midway="pacifism"][data-pacifism-full] main > #controls,
+  [data-midway="pacifism"][data-pacifism-full] #controls #keys,
+  [data-midway="pacifism"][data-pacifism-full] #keys .flight-deck {
+    display: contents;
+  }
+  [data-pacifism-full] .thumbstick,
+  [data-pacifism-full] .direction-pad {
+    grid-row: 2;
+    place-self: center;
+    width: 100%;
+  }
+}
+
+.session-tabs {
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.session-tabs button {
+  flex: 1 1 auto;
+  min-height: 44px;
+  font-size: 0.9rem;
+}
+
+.session-tabs button[aria-selected="true"] {
+  border-color: var(--accent, #6de2c6);
+  background: rgba(110, 226, 198, 0.14);
+}
+
+[data-session-tab="play"]
+  #controls
+  :is(#manage-slots, #deal, #progress, #recovery, #copies, #pair-box, #controls > details:last-child) {
+  display: none;
+}
+
+[data-session-tab="saves"] #controls :is(#keys, #seats, #line, #scorebook, #deal, #pair-box) {
+  display: none;
+}
+
+[data-session-tab="share"] #controls :is(#keys, #line, #manage-slots, #progress, #recovery, #copies) {
+  display: none;
+}
+
+/* Narrow layouts (#26274): at 390px-class widths every interactive control
+   keeps a 44px touch target, whichever game or panel rendered it. The
+   layout itself is already fluid (flex-wrap rows, minmax(0, 1fr) grids,
+   max-width: 100% controls), so no horizontal overflow is introduced by
+   the larger targets: rows wrap instead of stretching. */
+@media (max-width: 600px) {
+  button,
+  input,
+  textarea,
+  select,
+  summary {
+    min-height: 44px;
+  }
+}
+
+/* Super supplies a game title and a way back outside this iframe. Keep the
+   playfield and immediate controls together here, even after rotation.
+   Session, identity, saves and replay are available through Options. */
+body[data-cabinet] :is(#browse, #games, #offline, #focus-game, #midway a, [data-public-room]),
+body[data-cabinet] .bc :is(.bc-back, .bc-banner),
+body[data-cabinet="play"] main:not(.bc) > header > :not(#pause, #step, #cabinet-tools, .cabinet-offline),
+body[data-cabinet="play"] main:not(.bc) > :is(#midway, #player-card, #autosave),
+body[data-cabinet="replay"] main > :not(#replay-banner, #surface, #controls),
+body[data-cabinet="replay"] #controls > :not(#replay-panel),
+body[data-cabinet="tools"] #surface {
+  display: none;
+}
+body[data-cabinet] main:not(.bc) > header {
+  margin: 0;
+  gap: 4px;
+}
+body[data-cabinet] main:not(.bc) > header button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 4px 10px;
+  font-size: 0.88rem;
+}
+body[data-cabinet] #cabinet-tools {
+  margin-right: auto;
+  color: var(--accent);
+}
+body[data-cabinet] .cabinet-offline {
+  color: #ffd792;
+  font-size: 0.78rem;
+}
+body[data-cabinet] #pause {
+  background: var(--accent);
+  color: #09271e;
+}
+body[data-cabinet="tools"] main:not(.bc) > header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  padding-block: 4px;
+  background: var(--bg);
+}
+body[data-cabinet="tools"] :is(#pause, #step, #keys, #session-tabs) {
+  display: none;
+}
+body[data-cabinet="tools"] #midway {
+  display: flex;
+  flex-flow: row wrap;
+}
+body[data-cabinet="play"][data-state="ready"] main:not(.bc) {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: none;
+  height: 100vh;
+  height: 100dvh;
+  padding: 4px;
+  display: grid;
+  grid-template-areas: "bar" "field" "pad";
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  align-items: stretch;
+  gap: 4px;
+}
+body[data-cabinet="play"][data-state="ready"] main:not(.bc) > :not(header, #surface, #controls, #audio-caption),
+body[data-cabinet="play"] #controls > :not(#keys, #line),
+body[data-cabinet="play"][data-midway]:not([data-midway="loomdeep"]) #controls:has(#keys > button) #line,
+body[data-cabinet="play"][data-midway="pacifism"] #keys > :not(.flight-deck),
+body[data-cabinet="play"] #keys button::before {
+  display: none;
+}
+body[data-cabinet="play"] main:not(.bc) > header {
+  grid-area: bar;
+  flex-wrap: nowrap;
+}
+body[data-cabinet="play"] main:not(.bc) > #audio-caption {
+  position: fixed;
+  top: 50px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  max-width: 90%;
+  pointer-events: none;
+}
+body[data-cabinet="play"] main > #surface {
+  grid-area: field;
+  align-self: stretch;
+  margin: 0;
+  min-width: 0;
+  min-height: 0;
+  max-height: none;
+  overscroll-behavior: contain;
+  padding: 2px;
+  container-type: size;
+}
+body[data-cabinet="play"] #surface .midway-scene {
+  display: block;
+  margin: auto;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  max-height: 100cqh;
+  object-fit: contain;
+}
+body[data-cabinet="play"] #surface > .atlas-art:first-child {
+  height: 100%;
+}
+body[data-cabinet="play"] #surface .board-session {
+  width: min(100%, max(210px, calc(100cqh - 118px)), 34rem);
+}
+body[data-cabinet="play"] main > #controls {
+  grid-area: pad;
+  min-width: 0;
+  min-height: 0;
+  max-height: 38dvh;
+  margin: 0;
+  align-self: stretch;
+  align-content: start;
+  overflow: auto;
+  overscroll-behavior: contain;
+  gap: 4px;
+}
+body[data-cabinet="play"] #controls #keys {
+  gap: 4px;
+}
+body[data-cabinet="play"] #controls #keys button {
+  min-width: 0;
+  min-height: 46px;
+  padding: 4px 2px;
+  font-size: clamp(0.81rem, 2.6vw, 1rem);
+  line-height: 1.12;
+}
+body[data-cabinet="play"] #controls #keys .direction-pad button {
+  min-height: 0;
+}
+@media (min-aspect-ratio: 5 / 4) and (min-width: 480px) {
+  body[data-cabinet="play"][data-state="ready"] main:not(.bc) {
+    grid-template-areas: "field bar" "field pad";
+    grid-template-columns: minmax(0, 1fr) clamp(240px, 34vw, 380px);
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 4px 8px;
+  }
+  body[data-cabinet="play"] main > #controls {
+    max-height: none;
+  }
+  body[data-cabinet="play"] main:not(.bc) > header button {
+    padding: 4px;
+    font-size: 0.81rem;
+  }
+  body[data-cabinet="play"] #controls #keys button {
+    font-size: 0.81rem;
+  }
+}
+body[data-cabinet="play"][data-midway="bricks"] #controls #keys {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+body[data-cabinet="play"][data-midway="bricks"] #controls #keys button {
+  min-height: clamp(50px, 11dvh, 78px);
+  font-size: 1.4rem;
+}
+/* Compatibility for hotel tabs still using ?embed=cabinet. */
+
+body[data-embed="cabinet"] {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+body[data-embed="cabinet"] main {
+  max-width: none;
+  width: 100%;
+  min-height: 100dvh;
+  padding: max(4px, env(safe-area-inset-top)) max(4px, env(safe-area-inset-right)) max(4px, env(safe-area-inset-bottom))
+    max(4px, env(safe-area-inset-left));
+  gap: 4px;
+}
+body[data-embed="cabinet"] nav#midway,
+body[data-embed="cabinet"] [data-public-room],
+body[data-embed="cabinet"] #player-card,
+body[data-embed="cabinet"] #autosave,
+body[data-embed="cabinet"] #recovery,
+body[data-embed="cabinet"] #copies,
+body[data-embed="cabinet"] #deal,
+body[data-embed="cabinet"] #manage-slots,
+body[data-embed="cabinet"] #progress,
+body[data-embed="cabinet"] #session-tabs,
+body[data-embed="cabinet"] details:not(#scorebook) {
+  display: none !important;
+}
+body[data-embed="cabinet"] header {
+  margin: 0;
+  gap: 6px;
+}
+body[data-embed="cabinet"] header h1 {
+  font-size: 1rem;
+  margin: 0 auto 0 0;
+}
+body[data-embed="cabinet"] #surface {
+  max-height: calc(100dvh - 116px);
+}
+
+/* Moved from player/player.mjs (ensureMobileStyles) for strict style-src 'self'. */
+#surface .plain-pre.illustrated {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+#surface .plain-pre.illustrated .midway-scene {
+  display: block;
+  width: 100%;
+  max-width: 480px;
+  height: auto;
+  margin: 0.5rem auto;
+  object-fit: contain;
+}
+#surface .grid-footer,
+#surface .grid-heading {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+#surface.wrap-lines .plain-pre {
+  white-space: pre-wrap;
+  width: 100%;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+body[data-utility="1"] :is(#audio-toggle, #audio-settings, #restart, #session-tabs, #replay-panel, #line) {
+  display: none !important;
+}
+body[data-non-game-utility="1"] :is(#audio-toggle, #audio-settings, #session-tabs, #replay-panel) {
+  display: none !important;
+}
+body[data-own-header="1"][data-cabinet="play"] header #title,
+body[data-own-header="1"][data-embed="cabinet"] header #title {
+  display: none;
+}
+#keys button[data-emphasis="retry"] {
+  border-color: var(--accent, #80f1c6);
+  background: var(--accent, #80f1c6);
+  color: #09271e;
+}
+#hold-mode-toggle {
+  justify-self: start;
+  min-height: 36px;
+  font-size: 0.82rem;
+  padding: 4px 10px;
+}
+@media (max-width: 600px) {
+  #surface .sem-document,
+  #surface .sem-page {
+    max-width: 100%;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  #line {
+    flex-wrap: nowrap;
+  }
+  #command {
+    min-width: 0;
+  }
+}
+
+/* Moved from player/vault.mjs (ensureWikilinkStyle) for strict style-src 'self'. */
+.vault-ac {
+  display: grid;
+  gap: 2px;
+  margin-top: 4px;
+  padding: 4px;
+  border: 1px solid #49476c;
+  border-radius: 10px;
+  background: #101927;
+  max-height: 12rem;
+  overflow: auto;
+}
+.vault-ac[hidden] {
+  display: none;
+}
+.vault-ac button,
+.vault-shell .vault-ac button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 10px;
+  background: transparent;
+  border-color: transparent;
+  color: #edf4ff;
+  font-size: 14px;
+}
+.vault-ac button[aria-selected="true"],
+.vault-ac button:hover {
+  background: #332f56;
+  border-color: #968ace;
+}
+.vault-ac small {
+  color: #b4c1d6;
+  flex: none;
+  font-size: 12px;
+}
+
+/* Moved from player/run-trail.mjs for strict style-src 'self'. */
+.run-trail-dialog {
+  width: min(94vw, 590px);
+  max-height: 90dvh;
+  overflow: auto;
+  border: 1px solid #6076a4;
+  border-radius: 14px;
+  padding: 14px;
+  background: #112239;
+  color: #ffeec9;
+}
+.run-trail-timeline {
+  width: 100%;
+  margin-top: 12px;
+  background: #0a192d;
+}
+.run-trail-art {
+  display: block;
+  width: 100%;
+  max-height: 42dvh;
+  object-fit: contain;
 }

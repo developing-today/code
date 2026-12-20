@@ -82,11 +82,11 @@ the ciphertext.
 
 ## 4. Verification checklist (the three checks issue #25031 names)
 
-| # | Check | Pass condition |
-|---|-------|----------------|
-| 1 | Explicit server-side allowlists for `alg` and `enc` | Token with off-list `alg` or `enc` rejected before key use; `alg` accepted only with matching key type; no library-default list in effect |
-| 2 | Security-critical parameters bound in the protected header | Moving `alg`/`enc`/`zip` to an unprotected header, or duplicating them with a different value, is rejected; unknown `crit` entries rejected |
-| 3 | `zip` disabled or strictly capped | Token with `zip=DEF` rejected at a default endpoint; at an opted-in endpoint, a bomb fixture (small ciphertext, > cap expansion) is cut off streaming at the cap and rejected before application code sees plaintext |
+| #   | Check                                                      | Pass condition                                                                                                                                                                                                       |
+| --- | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Explicit server-side allowlists for `alg` and `enc`        | Token with off-list `alg` or `enc` rejected before key use; `alg` accepted only with matching key type; no library-default list in effect                                                                            |
+| 2   | Security-critical parameters bound in the protected header | Moving `alg`/`enc`/`zip` to an unprotected header, or duplicating them with a different value, is rejected; unknown `crit` entries rejected                                                                          |
+| 3   | `zip` disabled or strictly capped                          | Token with `zip=DEF` rejected at a default endpoint; at an opted-in endpoint, a bomb fixture (small ciphertext, > cap expansion) is cut off streaming at the cap and rejected before application code sees plaintext |
 
 Minimum negative test vectors for any fleet JWE consumer: off-list `alg`; off-list
 `enc`; RSA public key presented for an HMAC `alg`; `jku` pointing at an unconfigured

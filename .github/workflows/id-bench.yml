@@ -89,10 +89,12 @@ jobs:
           use-gha-cache: true
 
       # The compare script is the only regression signal for these
-      # benchmarks; its own tests (#1619) are plain bash+awk and run
-      # before the bench build so a broken script fails fast.
-      - name: Test the compare script
-        run: .github/scripts/id-bench-compare.test.sh
+      # benchmarks; its tests (#1619) and the pipeline failure-path
+      # oracle run before the bench build so reporting defects fail fast.
+      - name: Test benchmark reporting scripts
+        run: |
+          .github/scripts/id-bench-compare.test.sh
+          .github/scripts/id-bench-pipeline.test.sh
 
       # The benchmark runners' Python fixture oracles (#17808):
       # test_cloud_preflight.py (#10187/#9133 preflight + validator
@@ -158,6 +160,7 @@ jobs:
           ID_BENCH_GIT_SHA: ${{ github.sha }}
           ID_BENCH_RESULTS: ${{ github.workspace }}/results.jsonl
           TRANSPORT_SESSION_ROUNDTRIP: ${{ inputs.transport_session_roundtrip }}
+        shell: bash
         run: |
           if [ "$TRANSPORT_SESSION_ROUNDTRIP" = "true" ]; then
             nix develop --command cargo bench --locked --bench world_bench --features web,ssh -- --only session_roundtrip 2>&1 | tee "$GITHUB_WORKSPACE/bench-output.txt"

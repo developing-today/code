@@ -54,6 +54,7 @@ Model : {
     editing : Bool,
     steps : U64,
     last_msg : Str,
+    locale : Str,
 }
 
 Register : { value : Op, heads : List(Op) }
@@ -125,6 +126,7 @@ init = |_seed| {
     editing: Bool.False,
     steps: 0,
     last_msg: "READY checklist replica=alice list=todo",
+    locale: base_locale,
 }
 
 wants : Model -> Str
@@ -160,6 +162,7 @@ dispatch = |model, raw_ev| {
             "delete" => handle_delete(model, cmd.args)
             "clear" => handle_clear(model)
             "filter" => handle_filter(model, cmd.args)
+            "locale" => handle_locale(model, cmd.args)
             "export_vtodo" => handle_export_vtodo(model, cmd.args)
             "sync" => handle_sync(model, cmd.args)
             "syncall" => sync_all(model)
@@ -349,6 +352,107 @@ handle_filter = |model, args| match arg(args, 0) {
     "open" => { ..model, show_done: Bool.False, last_msg: "FILTER open" }
     _ => { ..model, last_msg: "ERROR: invalid_filter" }
 }
+
+# --- Host localization catalog (packaged, slice 2 of #21857) ---------------
+#
+# The packaged catalog (locales/catalogue.json) pins Fluent messages to the
+# Checklist release: English is the base catalog and the Arabic file is a
+# demonstration overlay that a user must select explicitly. Only display
+# strings are translatable; protocol help, item text, event IDs and action
+# commands are never translated. Locale is presenter state only: it is not
+# an operation, so editing or ticking under a translation yields the same
+# item and event identity as the English baseline.
+
+app_release : Str
+app_release = "0.1.0"
+
+catalog_format : Str
+catalog_format = "fluent/1"
+
+base_locale : Str
+base_locale = "en-US"
+
+overlay_locale : Str
+overlay_locale = "ar"
+
+overlay_id : Str
+overlay_id = "checklist-ar-example-v1"
+
+overlay_publisher : Str
+overlay_publisher = "example:checklist-translations"
+
+## The locale a selection names, or the current one when it is not packaged.
+known_locale : Str -> Bool
+known_locale = |locale| locale == base_locale or locale == overlay_locale
+
+locale_source : Str -> Str
+locale_source = |locale| if locale == overlay_locale { "overlay" } else { "base" }
+
+locale_report : Str -> Str
+locale_report = |locale|
+    if locale == overlay_locale {
+        "LOCALE ${locale} app=checklist release=${app_release} source=overlay overlay=${overlay_id} publisher=${overlay_publisher}"
+    } else {
+        "LOCALE ${locale} app=checklist release=${app_release} source=base"
+    }
+
+handle_locale : Model, List(Str) -> Model
+handle_locale = |model, args| match arg(args, 0) {
+    "" => { ..model, last_msg: locale_report(model.locale) }
+    "en" => { ..model, locale: base_locale, last_msg: locale_report(base_locale) }
+    "en-US" => { ..model, locale: base_locale, last_msg: locale_report(base_locale) }
+    "ar" => { ..model, locale: overlay_locale, last_msg: locale_report(overlay_locale) }
+    other => { ..model, last_msg: "ERROR: unsupported_locale ${other}" }
+}
+
+## checklist-title for the selected locale.
+localized_title : Model -> Str
+localized_title = |model|
+    if model.locale == overlay_locale {
+        "قائمة التحقق: ${model.list}"
+    } else {
+        "Checklist: ${model.list}"
+    }
+
+## checklist-item-count for the selected locale, with its plural rules.
+localized_count : Model, U64 -> Str
+localized_count = |model, count| {
+    n = U64.to_str(count)
+    if model.locale == overlay_locale {
+        if count == 0 {
+            "لا عناصر"
+        } else if count == 1 {
+            "عنصر واحد"
+        } else if count == 2 {
+            "عنصران"
+        } else if count >= 3 and count <= 10 {
+            "${n} عناصر"
+        } else if count >= 11 and count <= 99 {
+            "${n} عنصرًا"
+        } else {
+            "${n} عنصر"
+        }
+    } else if count == 1 {
+        "1 item"
+    } else {
+        "${n} items"
+    }
+}
+
+## checklist-empty-state. The packaged Arabic overlay omits this message,
+## so the Arabic presenter falls back to the readable English base string.
+localized_empty_state : Model -> Str
+localized_empty_state = |_model| "No items yet"
+
+## Visible provenance for the catalog in use, publisher included whenever
+## the explicitly selected overlay supplies the messages.
+locale_note : Model -> Str
+locale_note = |model|
+    if model.locale == overlay_locale {
+        "Locale: ar · overlay ${overlay_id} by ${overlay_publisher} · checklist ${app_release} · ${catalog_format}"
+    } else {
+        "Locale: en-US · base catalog · checklist ${app_release} · ${catalog_format}"
+    }
 
 ## Export the selected list's reconciled projection. The caller supplies and
 ## persists a globally unique namespace plus a reproducible UTC DTSTAMP; item
@@ -793,24 +897,27 @@ checklist_layout = |model, width, height| {
     } else {
         []
     }
+    empty_note = if List.is_empty(shown) { [Ui.note(localized_empty_state(model))] } else { [] }
     page_content = List.concat([
-        Ui.heading(1, "Checklist: ${model.list}"),
+        Ui.heading(1, localized_title(model)),
         Ui.alert("info", model.last_msg),
         Ui.note(selection),
-        Ui.table("${model.list} ${count_text(live)} filter=${filter}", List.prepend(rows, header)),
-        add_form,
-    ], List.concat(edit_form, [
+        Ui.note(locale_note(model)),
+        Ui.table("${localized_count(model, List.len(live))} · ${model.list} ${count_text(live)} filter=${filter}", List.prepend(rows, header)),
+    ], List.concat(empty_note, List.concat([add_form], List.concat(edit_form, [
         Ui.panel("Lists", [Ui.list("unordered", lists)]),
         Ui.panel("Replicas", [Ui.list("unordered", replicas)]),
         Ui.status_bar_text(
             "checklist",
-            "replica=${model.current} list=${model.list} shown=${U64.to_str(List.len(shown))} selected=${model.selected_uid} vp=${U64.to_str(w)}x${U64.to_str(h)}",
+            "replica=${model.current} list=${model.list} locale=${model.locale} shown=${U64.to_str(List.len(shown))} selected=${model.selected_uid} vp=${U64.to_str(w)}x${U64.to_str(h)}",
         ),
-    ]))
+    ]))))
     actions = List.concat([
         Ui.action("syncall", "syncall", "Sync all replicas"),
         Ui.action("clear", "clear", "Clear done items"),
         Ui.action("conflicts", "conflicts", "Conflicts"),
+        Ui.action("locale_en", "locale en", "English"),
+        Ui.action("locale_ar", "locale ar", "Arabic overlay (example)"),
     ], List.concat(select_actions, editing_actions))
     root = Ui.document([
         Ui.page("Checklist", page_content),
@@ -851,6 +958,9 @@ records = |model| {
         { key: "selected_uid", value: RocJson.String(model.selected_uid) },
         { key: "editing", value: RocJson.Bool(model.editing) },
         { key: "show_done", value: RocJson.Bool(model.show_done) },
+        { key: "app_release", value: RocJson.String(app_release) },
+        { key: "locale", value: RocJson.String(model.locale) },
+        { key: "locale_source", value: RocJson.String(locale_source(model.locale)) },
         {
             key: "tasks",
             value: RocJson.Array(List.map(live, |it| RocJson.Object([
@@ -931,6 +1041,7 @@ save_model = |model| encode_snapshot(RocJson.Object([
     { key: "show_done", value: RocJson.Bool(model.show_done) },
     { key: "selected_uid", value: RocJson.String(model.selected_uid) },
     { key: "editing", value: RocJson.Bool(model.editing) },
+    { key: "locale", value: RocJson.String(model.locale) },
     { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
     {
@@ -978,6 +1089,7 @@ restore_model = |raw| match RocJson.decode_bounded(raw, snapshot_bytes) {
                     editing: json_bool_or(obj, "editing", Bool.False) and selected_uid != "",
                     steps: json_u64_or(obj, "steps", 0),
                     last_msg: Line.format_line(json_str_or(obj, "last_msg", "READY checklist")),
+                    locale: if known_locale(json_str_or(obj, "locale", "")) { json_str_or(obj, "locale", "") } else { base_locale },
                 }
             }
         }
@@ -1417,6 +1529,63 @@ expect {
     List.all([removed, swapped, switched], |m|
         m.selected_uid == "" and !m.editing and snapshot(restore(snapshot(m))) == snapshot(m)
     )
+}
+
+# Locale selection (slice 2 of #21857): the browser presenter renders the
+# packaged catalog for the explicitly selected locale. The Arabic overlay
+# supplies the title and pluralized count; its missing empty-state message
+# falls back to readable English; the overlay publisher stays visible.
+expect {
+    arabic = run(init(0), ["locale ar"])
+    v = view(arabic)
+    Str.contains(v, "قائمة التحقق: todo")
+    and Str.contains(v, "لا عناصر")
+    and Str.contains(v, "No items yet")
+    and Str.contains(v, "example:checklist-translations")
+    and Str.contains(v, "checklist-ar-example-v1")
+    and arabic.last_msg == "LOCALE ar app=checklist release=0.1.0 source=overlay overlay=checklist-ar-example-v1 publisher=example:checklist-translations"
+    and Str.contains(records(arabic), "\"app_release\":\"0.1.0\"")
+    and Str.contains(records(arabic), "\"locale\":\"ar\"")
+    and Str.contains(records(arabic), "\"locale_source\":\"overlay\"")
+}
+
+# Plural categories follow the packaged catalogs: English one/other and
+# Arabic zero/one/two/few/many/other, and an unsupported locale is an error
+# that changes nothing.
+expect {
+    en = init(0)
+    ar = update(en, 1, "locale ar")
+    localized_count(en, 1) == "1 item"
+    and localized_count(en, 5) == "5 items"
+    and localized_count(ar, 0) == "لا عناصر"
+    and localized_count(ar, 1) == "عنصر واحد"
+    and localized_count(ar, 2) == "عنصران"
+    and localized_count(ar, 7) == "7 عناصر"
+    and localized_count(ar, 23) == "23 عنصرًا"
+    and localized_count(ar, 250) == "250 عنصر"
+    and update(en, 1, "locale fr").last_msg == "ERROR: unsupported_locale fr"
+    and update(en, 1, "locale fr").locale == "en-US"
+    and update(en, 1, "locale").last_msg == "LOCALE en-US app=checklist release=0.1.0 source=base"
+}
+
+# Oracle: locale is presenter state, never an operation. Adding, ticking and
+# editing under the Arabic overlay produce exactly the English baseline's
+# item and event identity, and the selection survives a snapshot round-trip.
+expect {
+    script = ["add m1 Milk", "add e1 Eggs", "check m1"]
+    english = run(init(0), script)
+    arabic = run(update(init(0), 1, "locale ar"), script)
+    edited = run(arabic, ["select e1", "begin_edit"])
+    saved = update(edited, 1, "{\"form_id\":\"edit_task\",\"action_id\":\"save_edit\",\"values\":{\"text\":\"Eggs, free range\"}}")
+    edited_en = run(english, ["select e1", "begin_edit"])
+    saved_en = update(edited_en, 1, "{\"form_id\":\"edit_task\",\"action_id\":\"save_edit\",\"values\":{\"text\":\"Eggs, free range\"}}")
+    digest(current_ops(arabic)) == digest(current_ops(english))
+    and digest(current_ops(saved)) == digest(current_ops(saved_en))
+    and Str.contains(digest(current_ops(saved)), "e1|todo|Eggs, free range| |---")
+    and Str.contains(digest(current_ops(saved)), "m1|todo|Milk|x|---")
+    and records(restore(snapshot(arabic))) == records(arabic)
+    and restore(snapshot(arabic)).locale == "ar"
+    and help_text == "COMMANDS: as <writer> | list <name> | lists | add <id> <text> | edit <id> <text> | check <id> | uncheck <id> | move <id> top|bottom|after <id> | delete <id> | clear | filter all|open | export_vtodo <uid-namespace> <YYYYMMDDTHHMMSSZ> | sync <from> <to> | syncall | conflicts | quit"
 }
 
 # A freshly restored writer recovers its old edits from a peer, then

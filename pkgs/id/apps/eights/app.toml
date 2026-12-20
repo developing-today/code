@@ -1,0 +1,16 @@
+[app]
+id = "eights"
+name = "Crazy Eights"
+version = "0.1.0"
+description = "A two-to-four seat Roc world Crazy Eights shedding game with per-viewer hands, a committed shuffle and a reveal journal."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[platforms]
+supported = ["roc-world"]
+default_surface = "text"
+line_mode = true
+purity = "pure"
+permissions = []

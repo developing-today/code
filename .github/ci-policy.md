@@ -16,9 +16,13 @@ differ: "main push" venues are nightly venues, and post-merge evidence for
 a commit is the next nightly run whose head contains it.
 
 Deploys are not CI and keep their push trigger: `container-images` (image
-publish), `mcpx docs` (GitHub Pages), and `pm-console android` (the app's
+publish), `mcpx docs` (GitHub Pages), `pm-console android` (the app's
 release, on pushes that touch the app; owner's instruction of 2026-11-22
-that the app is built and released by Actions without a person). Jobs that only ran on `push`
+that the app is built and released by Actions without a person), and
+`fleet-delivery` (the single automatic event-driven coalesced delivery
+orchestrator for `main`, with `paths-ignore` for non-deployable docs and a
+30-minute recovery `schedule` whose tiny `gate` job exits before allocating
+build runners when idle; Refs #25896, #25899, #28188, #28189, #28190). Jobs that only ran on `push`
 were widened to `schedule` where the nightly run must do the same work:
 the id arm64 world-snapshot job, the mcpx `basic: test` job, the mcpx and
 mcpx-conformance `ON_MAIN` recording, and the Go module tidy commit. To
@@ -129,23 +133,24 @@ recurring cadence recorded under #6187. A disagreement in any leg is a
 defect with exactly one recorded disposition — re-arm, fold, or retire —
 never a state that persists by default.
 
-| Workflow                  | Automatic venue       | Manual |
-| ------------------------- | --------------------- | ------ |
-| workflow-lint             | none                  | yes    |
-| pm-console-android        | main push, path gated | yes    |
-| proxy-port-fallbacks      | none                  | yes    |
-| fleet-search-parity-guard | none                  | yes    |
-| fleet-rust-tests          | nightly schedule      | yes    |
-| pmo-contract-conformance  | nightly schedule      | yes    |
-| fleet-smoke               | main push, path gated | yes    |
-| opencode-config-guard     | nightly schedule      | yes    |
-| mcpx fix-test guard       | nightly schedule      | yes    |
-| production-line guard     | nightly schedule      | yes    |
-| root-status guard         | nightly schedule      | yes    |
-| go modules build          | nightly schedule      | yes    |
-| identity build            | nightly schedule      | yes    |
-| map build                 | nightly schedule      | yes    |
-| mcpx nix build            | nightly schedule      | yes    |
+| Workflow                  | Automatic venue                     | Manual |
+| ------------------------- | ----------------------------------- | ------ |
+| workflow-lint             | none                                | yes    |
+| pm-console-android        | main push, path gated               | yes    |
+| proxy-port-fallbacks      | none                                | yes    |
+| fleet-search-parity-guard | none                                | yes    |
+| fleet-rust-tests          | nightly schedule                    | yes    |
+| pmo-contract-conformance  | nightly schedule                    | yes    |
+| fleet-smoke               | main push, path gated               | yes    |
+| opencode-config-guard     | nightly schedule                    | yes    |
+| mcpx fix-test guard       | nightly schedule                    | yes    |
+| production-line guard     | nightly schedule                    | yes    |
+| root-status guard         | nightly schedule                    | yes    |
+| go modules build          | nightly schedule                    | yes    |
+| identity build            | nightly schedule                    | yes    |
+| map build                 | nightly schedule                    | yes    |
+| mcpx nix build            | nightly schedule                    | yes    |
+| fleet-delivery            | main push, path gated; 30m fallback | yes    |
 
 Other former PR venues retain their existing main/manual/nightly venues;
 `deploy-flake-checks` remains manually runnable. Historical `basic:` job

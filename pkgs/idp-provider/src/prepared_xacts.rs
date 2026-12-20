@@ -124,7 +124,11 @@ pub fn assess(xacts: &[PreparedXact], now_unix: i64, thresholds: Thresholds) -> 
 /// The worst alert level across a set of assessments (`Ok` when
 /// there are no prepared transactions at all).
 pub fn worst_level(alerts: &[XactAlert]) -> AlertLevel {
-    alerts.iter().map(|a| a.level).max().unwrap_or(AlertLevel::Ok)
+    alerts
+        .iter()
+        .map(|a| a.level)
+        .max()
+        .unwrap_or(AlertLevel::Ok)
 }
 
 /// Why a standby fails the `max_prepared_transactions` preflight.
@@ -139,7 +143,10 @@ pub enum PreflightError {
 /// `max_prepared_transactions` greater than or equal to the
 /// primary's, or recovery fails when a prepared transaction
 /// replays. Equal is sufficient.
-pub fn check_preflight(primary_max_prepared: i64, standby_max_prepared: i64) -> Result<(), PreflightError> {
+pub fn check_preflight(
+    primary_max_prepared: i64,
+    standby_max_prepared: i64,
+) -> Result<(), PreflightError> {
     if standby_max_prepared < primary_max_prepared {
         Err(PreflightError::StandbyBelowPrimary {
             primary: primary_max_prepared,

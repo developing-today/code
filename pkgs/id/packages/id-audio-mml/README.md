@@ -1,0 +1,79 @@
+# ID audio MML
+
+`Track.lower` turns an already-normalized monophonic note/rest sequence
+into MIDI pitch, start tick and duration. A whole note is 64 ticks;
+denominators are 1, 2, 4, 8, 16 and 32, with an optional dot adding one
+half of the original length. Rests contribute to elapsed time, including
+at the end, but never generate an event. There are at most 128 tokens.
+
+Octave 4, pitch class 0 is middle C (MIDI 60). Supported octaves are 0–8
+and pitch classes are C=0 through B=11. The caller must normalize
+accidentals first. This is a typed lowering step, not an MML source
+parser, sequencer or browser audio hook.
+
+`Tempo.at(bpm, tick)` maps a boundary to whole microseconds at a constant
+20–400 BPM. `Tempo.span` subtracts two rounded absolute boundaries, so
+adjacent notes and rests sum to the same time as the whole span. The
+maximum tick is 12,288, matching the longest supported track. This does
+not add tempo changes or schedule playback.
+
+`Source.parse` supports a small text subset: notes A–G and
+rests R, case insensitive, with optional lengths (default quarter note)
+and one optional dot. Notes start in octave four. Use `o0` through `o8` to select an absolute
+octave for subsequent notes. `>` raises the octave by one, and `<` lowers it.
+A step outside 0–8 is rejected at the operator byte. Octave directives
+consume neither time nor a note/rest token. ASCII whitespace can
+separate tokens; it does not separate a note from its length. For
+example, `C r8. d32.` produces two notes over 31 ticks. Errors reject the
+whole source and report zero-based byte offsets for bad symbols or
+lengths. A note may have one immediate sharp (# or +) or flat (-) before
+its length; the pitch is normalized into the adjacent octave where needed
+without changing the running octave. Out-of-range pitches fail at the
+accidental byte. Inputs are capped at 512 bytes and 128 tokens. Tempo
+controls, ties, and playback are not implemented.
+
+Midi.encode returns Standard MIDI File format 0 bytes for one monophonic Track.Timeline. It preserves leading and trailing silence, sets constant tempo, and rejects invalid or overlapping events. Reference: https://midi.org/standard-midi-files .
+
+The source starts with quarter-note default duration. An l directive,
+such as l8 or l8., sets the length for subsequent notes and rests that
+omit a denominator. Explicit lengths override that default for one token.
+A dot on an implicit note still means one dot, even when the default
+is already dotted. Changing the default does not consume time or a token.
+
+TempoMap.at and TempoMap.span handle a supplied list of tempo changes
+starting at tick zero. Changes use whole microseconds per quarter note,
+as in Standard MIDI Files. They accumulate weighted tick counts before
+rounding, so adjacent intervals add exactly; the older Tempo helper's
+constant rational timing is unchanged. No source tempo directives or
+variable-tempo MIDI export are added by this arithmetic helper.
+
+`Midi.encode_with_tempos(timeline, changes)` writes a validated `TempoMap` into
+the same format-0 file. Changes inside a held note or rest retain their tick;
+at a shared tick, note-off comes first, then tempo, then note-on. Changes
+beyond the track are rejected as `BadTempo`. `Midi.encode` stays compatible.
+
+`Source.parse_with_tempos(text, initial_bpm)` also accepts `t20` through `t400`
+(case insensitive). A directive applies at the current tick, after preceding notes
+and rests; the last directive at a tick wins. It returns both timeline and tempo
+map for `Midi.encode_with_tempos`; `Source.parse` keeps the older grammar.
+
+Arrangement.repeat copies a normalized, monophonic timeline from one to
+128 times. It keeps the original phrase's leading/trailing silence and
+inserts the requested silence only between copies (nothing after the
+last). Output remains limited to 128 events and 12,288 ticks, so it can
+be passed to Midi.encode. A source with overlapping, unordered, invalid
+or out-of-range events is rejected, not clipped. Tempo maps and looping
+playback are separate concerns; this returns only a finite timeline.
+
+Arrangement.repeat_with_tempos copies a validated tempo map alongside the
+phrase. The original opening tempo is restored at each new copy. In a gap,
+the preceding phrase's final tempo remains in effect. With zero gap the
+new opening tempo wins over an end marker at the same tick, so the output
+remains strictly ordered and suitable for Midi.encode_with_tempos.
+A map with more than 128 effective changes is refused rather than trimmed.
+
+`Arrangement.transpose(timeline, Up|Down, semitones)` shifts pitch without
+changing tick positions, note lengths, or silence. It validates the input
+phrase and rejects the whole operation if a note would fall outside MIDI
+0–127, giving the zero-based note index. Tempo maps are separate and can
+be passed through unchanged to the exporter.
