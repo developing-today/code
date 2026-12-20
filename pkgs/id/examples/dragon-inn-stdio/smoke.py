@@ -48,3 +48,20 @@ assert resume[17][-1] == "DI1:2:0:11:0:1:5:1" and resume[18] == frames[0], resum
 assert resume[19][:-1] == frames[12][:-1] and resume[20] == frames[13], resume
 assert resume[21][-1] == "BYE dragon-inn", resume
 print("ID_DRAGON_INN_CHECKPOINT_OK")
+
+orders = play(("orders", "dispatch provisions") + commands[:12] +
+              ("tomorrow", "orders", "dispatch crates", "forage", "forage",
+               "dispatch provisions", "dispatch preserves", "save", "quit"))
+assert orders[1][:-1] == orders[0][:-1] and orders[1][-1].startswith("CELLAR LOCKED."), orders
+assert orders[2][:-1] == orders[0][:-1] and orders[2][-1].startswith("CELLAR LOCKED."), orders
+assert orders[15][0] == "DRAGON INN day=3 turns=3 cellar=open", orders
+assert orders[16][:-1] == orders[15][:-1], orders
+assert orders[16][-1] == ("ORDERS (one turn each): provisions 2 wood + 1 herbs -> 7 coins. "
+                          "preserves 0 wood + 2 herbs -> 9 coins. crates 3 wood + 0 herbs -> 6 coins."), orders
+assert orders[17][:-1] == orders[15][:-1] and orders[17][-1] == "Not enough supplies for that order.", orders
+assert orders[20][:3] == ["DRAGON INN day=3 turns=0 cellar=open",
+                          "coins=18 wood=2 herbs=2 renown=5", "repair=ready story=ready"], orders
+assert orders[20][-1] == "ORDER SENT." and orders[21][:-1] == orders[20][:-1], orders
+assert orders[21][-1] == "No turns left. Type tomorrow.", orders
+assert orders[22][-1] == "DI1:3:0:18:2:2:5:0" and orders[23][-1] == "BYE dragon-inn", orders
+print("ID_DRAGON_INN_CELLAR_NATIVE_OK")
