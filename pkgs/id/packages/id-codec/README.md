@@ -30,11 +30,17 @@ or replay wire migration.
 FrameDelta.between creates sparse byte replacements between equal-length
 frames. FrameDelta.apply requires strictly increasing in-range offsets
 and refuses no-op replacements. Both enforce the caller's byte budget
-with an absolute 4,096-byte limit. This is a bounded in-memory structure,
-not a wire format or a substitute for authenticating the base frame.
+with an absolute 4,096-byte limit. The edit list alone does not identify or authenticate the base frame.
 
 Varint.encode_signed and Varint.decode_signed_prefix use standard ZigZag
 over the canonical unsigned format. Small magnitudes stay short, both
 I64 endpoints round trip, and the decoder reports the same prefix length
 and malformed-input errors as unsigned decoding. Existing formats do not
 change unless a caller explicitly adopts the signed methods.
+
+FrameDelta.encode and decode provide an explicit optional v1 envelope:
+version byte 1, little-endian unsigned 16-bit frame length and edit count,
+then three bytes per edit (little-endian index, replacement byte).
+Decode rejects truncated, trailing, over-budget, out-of-range or unordered
+records. After decoding, callers must check the base length and use apply
+to reject no-op replacements. No application adopts this format implicitly.
