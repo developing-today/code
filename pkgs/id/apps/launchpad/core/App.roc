@@ -75,6 +75,44 @@ add = |m, key, name| {
     }
 }
 
+remove : Model, Str -> Model
+remove = |m, key| {
+    if key == "" {
+        m
+    } else {
+        match List.find_first(m.rows, |r| r.key == key) {
+            Err(_) => m
+            Ok(target) => {
+                kept = List.keep_if(m.rows, |r| r.key != key)
+                reindexed = List.map_with_index(kept, |r, slot| { ..r, slot })
+                new_len = List.len(reindexed)
+                next_cursor = if new_len == 0 {
+                    0
+                } else if target.slot < m.cursor {
+                    m.cursor - 1
+                } else if m.cursor >= new_len {
+                    new_len - 1
+                } else {
+                    m.cursor
+                }
+                next_pending = if m.pending == key { "" } else { m.pending }
+                { ..m, rows: reindexed, cursor: next_cursor, pending: next_pending }
+            }
+        }
+    }
+}
+
+rename : Model, Str, Str -> Model
+rename = |m, key, name| {
+    if key == "" {
+        m
+    } else {
+        clean_name = Line.sanitize(name)
+        rows = List.map(m.rows, |r| if r.key == key { { ..r, name: clean_name } } else { r })
+        { ..m, rows }
+    }
+}
+
 arg : List(Str), U64 -> Str
 arg = |parts, index| List.get(parts, index) ?? ""
 
@@ -89,6 +127,12 @@ update = |old, _pid, raw| {
     } else if Str.starts_with(raw, "add\t") {
         parts = Str.split_on(raw, "\t")
         if List.len(parts) == 3 { add(m, arg(parts, 1), arg(parts, 2)) } else { m }
+    } else if Str.starts_with(raw, "remove\t") {
+        parts = Str.split_on(raw, "\t")
+        if List.len(parts) == 2 { remove(m, arg(parts, 1)) } else { m }
+    } else if Str.starts_with(raw, "rename\t") {
+        parts = Str.split_on(raw, "\t")
+        if List.len(parts) == 3 { rename(m, arg(parts, 1), arg(parts, 2)) } else { m }
     } else if count == 0 {
         m
     } else if raw == "next" or raw == "j" {
@@ -152,3 +196,7 @@ expect snapshot(pair(restore("b"))) == "b"
 expect snapshot(update(restore("b"), 1, "launch")) == ""
 expect Str.contains(stdio_view(pair(init(0))), "> Sketch")
 expect Str.contains(view(pair(init(0))), "ID Launchpad")
+expect snapshot(update(update(pair(init(0)), 1, "select\tb"), 1, "remove\ta")) == "b"
+expect snapshot(update(update(pair(init(0)), 1, "select\tb"), 1, "remove\tb")) == "a"
+expect snapshot(update(update(pair(init(0)), 1, "remove\ta"), 1, "remove\tb")) == ""
+expect Str.contains(stdio_view(update(pair(init(0)), 1, "rename\ta\tCanvas")), "> Canvas")
