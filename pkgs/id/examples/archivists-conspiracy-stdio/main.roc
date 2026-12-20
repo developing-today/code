@@ -4,6 +4,7 @@ app [program] {
 }
 
 import archivist.Bell
+import archivist.BellNotebook
 import archivist.Case
 import archivist.Notebook
 import archivist.Seal
@@ -284,10 +285,21 @@ bell_update = |model, raw| match List.keep_if(Str.split_on(Str.trim(raw), " "), 
         { ..model, reply: text }
     }
     ["options"] => { ..model, reply: "PEOPLE edda faris lio uma; WATCHES dawn midday dusk midnight; OBJECTS compass quill clapper ledger." }
-    ["help"] => { ..model, reply: "cases; folio; seal; bell; clues; read <clue>; options; set <person> <watch> <object>; clear <person>; submit; restart; quit." }
+    ["help"] => { ..model, reply: "cases; folio; seal; bell; clues; read <clue>; options; set <person> <watch> <object>; clear <person>; submit; save; load <AC1 token>; restart; quit." }
     ["restart"] => bell_start({})
     ["quit"] => { ..model, reply: "BYE archivists-conspiracy" }
-    ["save"] | ["load", _] => { ..model, reply: "Bell progress stays in this session. Folio and Seal support portable checkpoints." }
+    ["save"] => {
+        snapshot : BellNotebook.Snapshot
+        snapshot = { rows: model.rows, solved: model.solved }
+        match BellNotebook.save(snapshot) {
+            Err(_) => { ..model, reply: "ERROR invalid notebook state" }
+            Ok(token) => { ..model, reply: Str.join_with(["SAVE ", token], "") }
+        }
+    }
+    ["load", token] => match BellNotebook.load(token) {
+        Err(_) => { ..model, reply: "ERROR invalid AC1 checkpoint" }
+        Ok(snapshot) => { rows: snapshot.rows, solved: snapshot.solved, reply: "LOADED AC1" }
+    }
     ["set", who, when_arg, what] => match (
         read_label(who, [("edda", Bell.Person.Edda), ("faris", Bell.Person.Faris), ("lio", Bell.Person.Lio), ("uma", Bell.Person.Uma)]),
         read_label(when_arg, [("dawn", Bell.Watch.Dawn), ("midday", Bell.Watch.Midday), ("dusk", Bell.Watch.Dusk), ("midnight", Bell.Watch.Midnight)]),
