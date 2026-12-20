@@ -92,12 +92,13 @@ final class NativeAppearance {
     }
 
     static Palette resolvePalette(AppearanceChoice value, int uiMode) {
+        AppearanceChoice effective = value != null ? value : AppearanceChoice.DEFAULT;
         int night = uiMode & Configuration.UI_MODE_NIGHT_MASK;
-        return value.palette(night == Configuration.UI_MODE_NIGHT_YES);
+        return effective.palette(night == Configuration.UI_MODE_NIGHT_YES);
     }
 
     static int systemBarAppearance(Palette colors) {
-        return colors.light ? SYSTEM_BAR_MASK : 0;
+        return colors != null && colors.light ? SYSTEM_BAR_MASK : 0;
     }
 
     private static Palette palette(Activity host) {
@@ -109,6 +110,7 @@ final class NativeAppearance {
     }
 
     static void apply(Activity host) {
+        if (host == null) return;
         visible = new WeakReference<>(host);
         Palette colors = palette(host);
         View content = host.findViewById(android.R.id.content);
@@ -122,6 +124,7 @@ final class NativeAppearance {
     }
 
     static void applyRow(Activity host, View row) {
+        if (host == null || row == null) return;
         paint(row, palette(host));
     }
 
