@@ -11,7 +11,7 @@ Folio : { rows : List(Case.Assignment), solved : Bool, reply : Str }
 
 
 
-Selection := [FolioCase, SealCase]
+Selection : [FolioCase, SealCase]
 SealState : { rows : List(Seal.Assignment), solved : Bool, reply : Str }
 Session : { folio : Folio, seal : SealState, selected : Selection }
 
