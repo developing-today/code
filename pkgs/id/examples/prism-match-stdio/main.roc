@@ -1,0 +1,85 @@
+app [program] {
+    pf: platform "../roc-stdio/platform.roc",
+    prism: "../../packages/id-prism-match/package.roc",
+}
+
+import prism.Runs
+import prism.Round
+
+Model : { board : List(U8), seed : U64, start_seed : U64, cleared : U64, pending : Bool, reply : Str }
+
+program = { init, update, view }
+
+bounds : Runs.Bounds
+bounds = { columns: 6, rows: 6 }
+
+init : U64 -> Model
+init = |seed| {
+    board = [
+        1, 2, 1, 4, 5, 6,
+        3, 1, 5, 6, 1, 2,
+        5, 6, 1, 2, 3, 4,
+        1, 2, 3, 4, 5, 6,
+        3, 4, 5, 6, 1, 2,
+        5, 6, 1, 2, 3, 4,
+    ]
+    { board, seed, start_seed: seed, cleared: 0, pending: Bool.False,
+        reply: "Try swap 1 7. Type help for commands." }
+}
+
+update : Model, Str -> Model
+update = |model, raw| {
+    fields = List.keep_if(Str.split_on(Str.trim(raw), " "), |field| field != "")
+    match fields {
+        ["restart"] => init(model.start_seed)
+        ["quit"] => { ..model, reply: "BYE prism-match" }
+        ["help"] => { ..model, reply: "swap <from> <to>; continue; restart; quit. Cells 0-35 are row-major." }
+        ["continue"] =>
+            if !model.pending { { ..model, reply: "No pending matches." } }
+            else { apply(model, Round.resolve(bounds, model.board, model.seed, 16)) }
+        ["swap", a, b] =>
+            if model.pending { { ..model, reply: "Type continue before a new swap." } }
+            else { match (number(a), number(b)) {
+                (Ok(left), Ok(right)) => apply(model, Round.play(bounds, model.board, model.seed, 16, left, right))
+                _ => { ..model, reply: "ERROR use swap <from> <to>" }
+            } }
+        [] => model
+        _ => { ..model, reply: "Unknown command. Type help." }
+    }
+}
+
+apply : Model, Try(Round.Result, Round.Failure) -> Model
+apply = |model, result| match result {
+    Err(_) => { ..model, reply: "ERROR swap refused; choose adjacent tiles that make a match." }
+    Ok(turn) => {
+        added = List.fold(turn.waves, 0.U64, |sum, cells| sum + List.len(cells))
+        total = if added > 18446744073709551615 - model.cleared { 18446744073709551615 } else { model.cleared + added }
+        { ..model, board: turn.tiles, seed: turn.seed, cleared: total, pending: turn.pending,
+            reply: "CLEARED ${U64.to_str(added)} in ${U64.to_str(List.len(turn.waves))} wave(s)" }
+    }
+}
+
+view : Model -> Str
+view = |model| {
+    status = if model.pending { "pending" } else { "ready" }
+    title = "PRISM MATCH ${status} cleared=${U64.to_str(model.cleared)}"
+    rows = List.map_with_index(List.repeat(0.U8, 6), |_, y| {
+        cells = List.map_with_index(List.repeat(0.U8, 6), |_, x| {
+            index = y * 6 + x
+            tile = List.get(model.board, index) ?? 0
+            "${U64.to_str(index)}:${U64.to_str(U8.to_u64(tile))}"
+        })
+        Str.join_with(cells, " ")
+    })
+    Str.join_with(List.append(List.prepend(rows, title), model.reply), "\n")
+}
+
+number : Str -> Try(U64, [Bad])
+number = |text| match Str.to_utf8(text) {
+    [a] => if digit(a) { Ok(U8.to_u64(a - 48)) } else { Err(Bad) }
+    [a, b] => if digit(a) and digit(b) { Ok(U8.to_u64(a - 48) * 10 + U8.to_u64(b - 48)) } else { Err(Bad) }
+    _ => Err(Bad)
+}
+
+digit : U8 -> Bool
+digit = |b| b >= 48 and b <= 57
