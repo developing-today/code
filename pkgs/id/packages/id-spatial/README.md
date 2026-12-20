@@ -65,3 +65,9 @@ visibility. A previously visible tile reopens as explored until the host
 observes it again. This is a pure bounded data shape, not a wire format
 or persistent store. The caller must identify the map and ensure the
 history belongs to the correct player or team.
+
+Use `Fog.merge_history` to combine a known local map with exploration
+already authorized for the same player or team and same map. Imported
+knowledge can only change unseen cells to explored. Existing local sight
+is preserved, and repeating the same history is idempotent. Equal
+dimensions do not identify the map or authorize sharing.

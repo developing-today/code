@@ -130,6 +130,27 @@ Fog := {}.{
         }
     }
 
+    HistoryFailure := [InvalidBounds, InvalidState, DifferentBounds].{}
+
+    ## Combine already-authorized exploration knowledge. An incoming
+    ## history never promotes a tile to current sight.
+    merge_history : State, History -> Try(State, HistoryFailure)
+    merge_history = |local, incoming| {
+        bounds = local.bounds
+        if !valid(bounds) or !valid(incoming.bounds) { Err(HistoryFailure.InvalidBounds) }
+        else if bounds.columns != incoming.bounds.columns or bounds.rows != incoming.bounds.rows {
+            Err(HistoryFailure.DifferentBounds)
+        } else if List.len(local.tiles) != bounds.columns * bounds.rows
+            or List.len(incoming.explored) != bounds.columns * bounds.rows { Err(HistoryFailure.InvalidState) }
+        else {
+            tiles = List.map_with_index(local.tiles, |tile, index| match tile {
+                Tile.Unseen => if List.get(incoming.explored, index) ?? Bool.False { Tile.Explored } else { Tile.Unseen }
+                _ => tile
+            })
+            Ok({ bounds, tiles })
+        }
+    }
+
     at : State, GridLine.Cell -> Try(Tile, Failure)
     at = |state, cell| {
         bounds = state.bounds

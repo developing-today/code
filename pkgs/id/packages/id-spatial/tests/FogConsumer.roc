@@ -236,3 +236,39 @@ expect {
         _ => Bool.False
     }
 }
+
+expect match Fog.empty(bounds) {
+    Ok(initial) => match (Fog.observe(initial, [cell(0,0)]), Fog.observe(initial, [cell(2,1)])) {
+        (Ok(local), Ok(other)) => match Fog.history(other) {
+            Ok(saved) => match Fog.merge_history(local, saved) {
+                Ok(joined) => match Fog.merge_history(joined, saved) {
+                    Ok(again) => tiles(joined) == [2,0,0,0,0,1] and tiles(again) == tiles(joined)
+                        and tiles(local) == [2,0,0,0,0,0]
+                    _ => Bool.False
+                }
+                _ => Bool.False
+            }
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match Fog.empty(bounds) {
+    Ok(local) => {
+        different : Fog.History
+        different = { bounds: { columns: 2, rows: 3 }, explored: List.repeat(Bool.True, 6) }
+        short : Fog.History
+        short = { bounds, explored: [Bool.True] }
+        invalid : Fog.History
+        invalid = { bounds: { columns: 0, rows: 3 }, explored: [] }
+        match (Fog.merge_history(local, different), Fog.merge_history(local, short),
+            Fog.merge_history(local, invalid)) {
+            (Err(Fog.HistoryFailure.DifferentBounds), Err(Fog.HistoryFailure.InvalidState),
+             Err(Fog.HistoryFailure.InvalidBounds)) => tiles(local) == [0,0,0,0,0,0]
+            _ => Bool.False
+        }
+    }
+    _ => Bool.False
+}
