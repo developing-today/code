@@ -28,3 +28,7 @@ Use bell to investigate The Bell at Midnight. Its four chronological
 watches replace rooms; options reveals the order. You can switch away
 and come back without losing the grid. All three cases support portable saves.
 Select the matching case before loading its checkpoint.
+
+In the Bell case, use timeline to read the current hypotheses in watch
+order from dawn to midnight. Empty watches stay visible and the view
+does not change or validate your notebook.
