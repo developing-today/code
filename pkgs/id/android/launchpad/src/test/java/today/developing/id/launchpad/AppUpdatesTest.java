@@ -2,6 +2,7 @@ package today.developing.id.launchpad;
 
 import org.json.JSONException;
 import org.json.JSONObject;
+import java.util.Locale;
 import org.junit.Test;
 
 import static org.junit.Assert.*;
@@ -46,5 +47,19 @@ public final class AppUpdatesTest {
             assertThrows(JSONException.class, () -> UpdateRelease.parse(bad));
         }
         assertThrows(JSONException.class, () -> UpdateRelease.parse(null));
+    }
+
+    @Test public void availabilityAndActionLabelHelpersCoverCachedAndUncachedStates() throws JSONException {
+        UpdateRelease r = UpdateRelease.parse(new JSONObject().put("schema", 1)
+                .put("package", "today.developing.id.launchpad").put("versionCode", 8)
+                .put("versionName", "0.8.0").put("size", 2_500_000).put("sha256", SHA)
+                .put("commit", "4c9a581113be6f0e411f089311bd353cc3147508").toString());
+        assertFalse(AppUpdates.isUpdateAvailable(null, 7));
+        assertFalse(AppUpdates.isUpdateAvailable(r, 8));
+        assertFalse(AppUpdates.isUpdateAvailable(r, 9));
+        assertTrue(AppUpdates.isUpdateAvailable(r, 7));
+        assertEquals("Install 0.8.0", AppUpdates.actionLabel(r, true, Locale.US));
+        assertEquals("Download 0.8.0  ·  2.5 MB", AppUpdates.actionLabel(r, false, Locale.US));
+        assertEquals("", AppUpdates.actionLabel(null, false, Locale.US));
     }
 }

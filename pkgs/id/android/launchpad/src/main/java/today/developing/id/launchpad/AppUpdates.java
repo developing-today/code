@@ -63,7 +63,20 @@ final class AppUpdates {
     }
 
     private boolean available() {
-        return latest != null && latest.code > archive.installed;
+        return archive != null && isUpdateAvailable(latest, archive.installed);
+    }
+
+    /** Whether a parsed release is strictly newer than the installed versionCode. */
+    static boolean isUpdateAvailable(UpdateRelease latest, long installedCode) {
+        return latest != null && latest.code > installedCode;
+    }
+
+    /** Action button label for an available update, pure for JVM testing. */
+    static String actionLabel(UpdateRelease release, boolean cached, Locale locale) {
+        if (release == null) return "";
+        Locale effective = locale != null ? locale : Locale.getDefault();
+        return cached ? "Install " + release.version
+                : String.format(effective, "Download %s  ·  %.1f MB", release.version, release.size / 1e6);
     }
 
     /** The check outcome's user-facing message, pure so JVM tests can pin
@@ -73,12 +86,12 @@ final class AppUpdates {
     static String outcomeMessage(boolean failed, UpdateRelease latest, long installedCode) {
         if (failed) return "Couldn't check for updates. Try again when connected.";
         if (latest == null) return "Check for a newer release.";
-        return latest.code > installedCode
+        return isUpdateAvailable(latest, installedCode)
                 ? "Version " + latest.version + " available." : "You're up to date.";
     }
 
     void open() {
-        if (archive == null || dialog != null) return;
+        if (closed || archive == null || dialog != null) return;
         LinearLayout body = new LinearLayout(host);
         body.setOrientation(LinearLayout.VERTICAL);
         int pad = Math.round(20 * host.getResources().getDisplayMetrics().density);
@@ -135,8 +148,7 @@ final class AppUpdates {
         progress.setIndeterminate(!measuring);
         if (update && !busy) {
             boolean ready = archive.cached(latest);
-            action.setText(ready ? "Install " + latest.version
-                    : String.format(Locale.getDefault(), "Download %s  ·  %.1f MB", latest.version, latest.size / 1e6));
+            action.setText(actionLabel(latest, ready, Locale.getDefault()));
             action.setOnClickListener(v -> {
                 if (busy) return;
                 if (ready) install(false);
@@ -166,7 +178,7 @@ final class AppUpdates {
     }
 
     private void refresh() {
-        if (busy) return;
+        if (closed || busy) return;
         long now = System.currentTimeMillis();
         prefs.edit().putLong("attempt", now).apply();
         begin("Checking GitHub for updates…", false);
@@ -186,6 +198,7 @@ final class AppUpdates {
 
     private void download() {
         UpdateRelease release = latest;
+        if (closed || release == null) return;
         begin("Downloading " + release.version + "…", true);
         io.execute(() -> {
             try {
@@ -200,6 +213,7 @@ final class AppUpdates {
     }
 
     private void install(boolean returning) {
+        if (closed || latest == null) return;
         if (!archive.cached(latest)) {
             finish("The saved update is missing. Download it again.");
             return;
