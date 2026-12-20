@@ -6,6 +6,7 @@ app [program] {
 import archivist.Case
 import archivist.Notebook
 import archivist.Seal
+import archivist.SealNotebook
 
 Folio : { rows : List(Case.Assignment), solved : Bool, reply : Str }
 
@@ -175,10 +176,21 @@ seal_update = |model, raw| match List.keep_if(Str.split_on(Str.trim(raw), " "), 
         { ..model, reply: text }
     }
     ["options"] => { ..model, reply: "PEOPLE ivo nera sol tavi; ROOMS vault roof archive cellar; OBJECTS lens seal map chalk." }
-    ["help"] => { ..model, reply: "cases; folio; seal; clues; read <clue>; options; set <person> <room> <object>; clear <person>; submit; restart; quit." }
+    ["help"] => { ..model, reply: "cases; folio; seal; clues; read <clue>; options; set <person> <room> <object>; clear <person>; submit; save; load <AC1 token>; restart; quit." }
     ["restart"] => seal_start({})
     ["quit"] => { ..model, reply: "BYE archivists-conspiracy" }
-    ["save"] | ["load", _] => { ..model, reply: "Use folio for AC1 notebooks. Seal progress stays in this session." }
+    ["save"] => {
+        snapshot : SealNotebook.Snapshot
+        snapshot = { rows: model.rows, solved: model.solved }
+        match SealNotebook.save(snapshot) {
+            Err(_) => { ..model, reply: "ERROR invalid notebook state" }
+            Ok(token) => { ..model, reply: Str.join_with(["SAVE ", token], "") }
+        }
+    }
+    ["load", token] => match SealNotebook.load(token) {
+        Err(_) => { ..model, reply: "ERROR invalid AC1 checkpoint" }
+        Ok(snapshot) => { rows: snapshot.rows, solved: snapshot.solved, reply: "LOADED AC1" }
+    }
     ["set", who, room_arg, what] => match (
         read_label(who, [("ivo", Seal.Person.Ivo), ("nera", Seal.Person.Nera), ("sol", Seal.Person.Sol), ("tavi", Seal.Person.Tavi)]),
         read_label(room_arg, [("vault", Seal.Room.Vault), ("roof", Seal.Room.Roof), ("archive", Seal.Room.Archive), ("cellar", Seal.Room.Cellar)]),
