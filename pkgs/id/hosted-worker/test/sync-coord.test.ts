@@ -1,7 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import { SYNC_COORD_SCHEMA, SyncCoord, SyncCoordConflict, type SyncWatermark } from "../src/sync-coord.ts";
+import {
+  LIVE_SESSION_TTL_MS,
+  SYNC_COORD_SCHEMA,
+  SyncCoord,
+  SyncCoordConflict,
+  type SyncWatermark,
+} from "../src/sync-coord.ts";
 import type { SqlStorageLike } from "../src/bridge-store.ts";
 
 function makeSql(): SqlStorageLike {
@@ -87,4 +93,25 @@ test("SyncCoord.own and advance execute a single SELECT per call and match persi
   assert.equal(advanced.started_ms, 2000);
   assert.equal(advanced.updated_ms, 2050);
   assert.deepEqual(advanced, coord.get("peer-a"));
+});
+
+test("SyncCoord.countActive and listActive respect TTL expiry, bounds, and non-empty IDs", () => {
+  let now = 10_000;
+  const coord = new SyncCoord(makeSql(), "tenant-a", () => now);
+  assert.throws(() => coord.own("", "s-1", []), /invalid sync peer or session id/);
+  assert.throws(() => coord.own("peer-a", "   ", []), /invalid sync peer or session id/);
+  coord.own("peer-a", "s-a", initial);
+  now += 100;
+  coord.own("peer-b", "s-b", initial);
+  now += 100;
+  coord.own("peer-c", "s-c", initial);
+  coord.end("peer-b", "s-b");
+  assert.equal(coord.countActive(), 2);
+  assert.deepEqual(
+    coord.listActive(1).map((r) => r.peer_id),
+    ["peer-c"],
+  );
+  now += LIVE_SESSION_TTL_MS;
+  assert.equal(coord.countActive(), 0);
+  assert.deepEqual(coord.listActive(), []);
 });
