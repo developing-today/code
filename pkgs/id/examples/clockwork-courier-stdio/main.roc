@@ -7,7 +7,7 @@ import skill.Roster
 
 Board : [Causeway, Sluice, Viaduct]
 Model : { board : Board, cell : I64, ticks : U64, window : U64, parcel : Bool, won : Bool,
-    skills : Try(Roster.State, Roster.Failure), reply : Str }
+    skills : Try(Roster.State, Roster.Failure), history : List(Str), reply : Str }
 
 program = { init, update, view }
 
@@ -21,7 +21,7 @@ start = |board| {
     pulse : Roster.Spec
     pulse = { id: "pulse", capacity: 1, delay: 4 }
     { board, cell: 0, ticks: 0, window: 0, parcel: Bool.False, won: Bool.False,
-        skills: Roster.start([dash, pulse]), reply: "Collect K and deliver it to G. Type help." }
+        skills: Roster.start([dash, pulse]), history: [], reply: "Collect K and deliver it to G. Type help." }
 }
 
 route : Board -> List(Str)
@@ -50,10 +50,35 @@ update = |model, raw| match Str.trim(raw) {
     "sluice" => start(Sluice)
     "viaduct" => start(Viaduct)
     "restart" => start(model.board)
-    "help" => { ..model, reply: "e/w; dash e/w leaps one gap; pulse opens = briefly; wait restores charges; restart; causeway/sluice/viaduct; quit." }
+    "help" => { ..model, reply: "e/w; dash e/w leaps one gap; pulse opens = briefly; wait restores charges; undo; restart; causeway/sluice/viaduct; quit." }
     "quit" => { ..model, reply: "BYE clockwork-courier" }
     "" | "look" => model
-    command => if model.won { { ..model, reply: "Delivery complete. Choose a board or restart." } }
+    "undo" => undo(model)
+    command => record(model, command)
+}
+
+record : Model, Str -> Model
+record = |model, command| {
+    next = turn(model, command)
+    if next.ticks > model.ticks {
+        { ..next, history: List.append(model.history, command) }
+    } else { next }
+}
+
+undo : Model -> Model
+undo = |model| {
+    if model.ticks == 0 { { ..model, reply: "Nothing to undo." } }
+    else {
+        target = model.ticks - 1
+        restored = List.fold(model.history, start(model.board), |acc, command|
+            if acc.ticks < target { record(acc, command) } else { acc })
+        { ..restored, reply: "UNDONE" }
+    }
+}
+
+turn : Model, Str -> Model
+turn = |model, command| {
+    if model.won { { ..model, reply: "Delivery complete. Choose a board or restart." } }
         else if model.ticks >= 200 { { ..model, reply: "Turn budget reached. Restart the board." } }
         else { match command {
             "e" => move(model, 1, Bool.False)

@@ -21,4 +21,19 @@ assert frames[13][2].startswith("dash=ready pulse=3 gate=2"), frames
 assert frames[17][-1] == "DELIVERED" and frames[17][0] == "COURIER sluice turns=6", frames
 assert frames[25][-1] == "DELIVERED" and frames[25][0] == "COURIER viaduct turns=7", frames
 assert frames[26][-1] == "BYE clockwork-courier", frames
+undo_commands = ("undo", "e", "e", "dash e", "dash e", "undo", "dash e",
+                 "wait", "wait", "dash e", "e", "e", "undo", "e", "viaduct", "undo", "quit")
+undo_run = subprocess.run([str(exe)], input="\n".join(undo_commands) + "\n",
+                          text=True, capture_output=True, check=True, timeout=20)
+undo_frames = [part.splitlines() for part in re.split(r"(?m)(?=^COURIER )", undo_run.stdout)
+               if part.startswith("COURIER ")]
+assert len(undo_frames) == len(undo_commands) + 1, undo_frames
+assert undo_frames[1][-1] == "Nothing to undo.", undo_frames
+assert undo_frames[6][:-1] == undo_frames[2][:-1] and undo_frames[6][-1] == "UNDONE", undo_frames
+assert undo_frames[7][:-1] == undo_frames[4][:-1], undo_frames
+assert undo_frames[12][-1] == "DELIVERED", undo_frames
+assert undo_frames[13][:-1] == undo_frames[11][:-1] and undo_frames[13][-1] == "UNDONE", undo_frames
+assert undo_frames[14][:-1] == undo_frames[12][:-1] and undo_frames[14][-1] == "DELIVERED", undo_frames
+assert undo_frames[16][0] == "COURIER viaduct turns=0" and undo_frames[16][-1] == "Nothing to undo.", undo_frames
+print("ID_CLOCKWORK_COURIER_UNDO_OK")
 print("ID_CLOCKWORK_COURIER_NATIVE_OK")
