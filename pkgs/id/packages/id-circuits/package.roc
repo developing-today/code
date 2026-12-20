@@ -1,2 +1,2 @@
 ## Zero-dependency arithmetic models for ideal circuits.
-package [Divider, Series] {}
+package [Divider, Series, Runtime] {}

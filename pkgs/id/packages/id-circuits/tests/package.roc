@@ -1,1 +1,1 @@
-package [Consumer] { circuits: "../package.roc" }
+package [Consumer, RuntimeConsumer] { circuits: "../package.roc" }
