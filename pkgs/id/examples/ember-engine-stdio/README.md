@@ -29,3 +29,7 @@ as soon as the target is reached or ore, fuel, or ingot storage runs out.
 A bellows can produce two ingots on the final tick, so the actual total
 can exceed the requested amount by one. The command reports those ticks
 and stops without advancing idle time; EE1 format is unchanged.
+
+Use forecast <1-60> to preview production and remaining ore and fuel
+for an advance of that many ticks. A forecast does not change the clock,
+inventory, upgrades, or save token.

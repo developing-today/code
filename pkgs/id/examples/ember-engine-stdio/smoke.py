@@ -70,3 +70,15 @@ assert target[10][-1] == "EE1:0:2:3:2:6:5:2" and target[11][:-1] == target[10][:
 assert target[13][-1] == "SMELTED 1 in 1 ticks (ingot storage full)", target
 assert target[14][-1] == "EE1:1:10:3:999:999:999:1", target
 print("ID_EMBER_ENGINE_SMELT_OK")
+
+preview = play(("forecast 4", "gather 4", "kiln", "fuel", "save",
+                "forecast 8", "save", "forecast 00", "advance 8", "save", "quit"))
+assert preview[1][:-1] == preview[0][:-1], preview
+assert preview[1][-1] == "FORECAST 0 ingots; ore=0 fuel=0 after 4 ticks", preview
+assert preview[6][:-1] == preview[5][:-1] and preview[7] == preview[5], preview
+assert preview[6][-1] == "FORECAST 4 ingots; ore=2 fuel=0 after 8 ticks", preview
+assert preview[8][:-1] == preview[5][:-1] and "ERROR batch count" in preview[8][-1], preview
+assert preview[9][0] == "EMBER ENGINE milestone=in-progress ticks=8", preview
+assert preview[9][1] == "ore=2 wood=3 fuel=0 ingots=4 total=4", preview
+assert preview[10][-1] == "EE1:2:3:0:4:4:8:1", preview
+print("ID_EMBER_ENGINE_FORECAST_OK")
