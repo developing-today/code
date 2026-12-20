@@ -1,1 +1,1 @@
-package [Consumer] { scene: "../package.roc" }
+package [Consumer, ContainConsumer] { scene: "../package.roc" }
