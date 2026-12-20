@@ -1,10 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {warehouse,address,directory,replayTrip} from './tube.mjs'
+import {warehouse,address,directory,replayTrip,WAREHOUSE_W,WAREHOUSE_H,dot} from './tube.mjs'
 import {destination} from './world.mjs'
 import {gap} from './play.mjs'
 
-const W=1088,H=896,MAX=2**31-1
+const W=WAREHOUSE_W,H=WAREHOUSE_H,MAP_SCALE=0.15,MAX=2**31-1
 const center=(x,y)=>({x:x*W,y:-y*H})
 const local={x:0,y:0}
 
@@ -209,9 +209,9 @@ test('S12.22/23/38 • map projects the occupied cabinet, person and changing se
   assert.ok(labels().includes('Mica')&&labels().includes(cab.label))
   assert.ok(m.paint.some(([op,color])=>op==='fill'&&color==='#7fafe2'))
   assert.ok(m.paint.some(([op,color])=>op==='fillRect'&&color==='#ffca55'))
-  m.canvas.onclick({clientX:310+cab.x*.33,clientY:254+cab.y*.33})
+  m.canvas.onclick({clientX:310+cab.x*MAP_SCALE,clientY:254+cab.y*MAP_SCALE})
   assert.equal(m.status.textContent,cab.label)
-  m.canvas.onclick({clientX:310+cab.x*.33,clientY:254+(cab.y+42)*.33})
+  m.canvas.onclick({clientX:310+cab.x*MAP_SCALE,clientY:254+(cab.y+42)*MAP_SCALE})
   assert.equal(m.status.textContent,'Mica')
   m.people[0].game=''
   m.paint.length=0
@@ -394,10 +394,64 @@ test('ORA-WH-CLEARANCE • #27753 perimeter clearance around terminal, single 3-
   m2.use('tube')
   assert.ok(m2.canvas.hidden&&m2.form.hidden,'quick mode hides map and form')
   assert.equal(m2.rows.length,2,'only visited bookmarks appear')
-  m2.search.value=b.x+'. '+b.y+'.'
+  m2.search.value=dot(b)
   m2.search.oninput()
   assert.equal(m2.rows.length,1)
   m2.rows[0].onclick()
   assert.equal(m2.floor.riding(),true)
   assert.deepEqual(m2.signals.at(-1).target,b)
+})
+
+test('ORA-WH-ZERO-OVERLAP • #28269 zero pairwise bounding-box overlap among props and clear floor stencils on walk-in, non-walk-in and void tiles',t=>{
+  const m=station(t)
+  const sampleTiles=[
+    {x:0,y:0}, // row-0 walk-in
+    {x:1,y:0}, // row-0 non-walk-in iris
+    {x:4,y:4}, // interior walk-in
+    {x:5,y:17}, // interior non-walk-in iris
+    {x:3,y:3}, // void tile
+    {x:7,y:11} // distant void tile
+  ]
+  const overlaps=(a,b)=>Math.abs(a.x-b.x)<(a.w+b.w)/2 && Math.abs(a.y-b.y)<(a.h+b.h)/2
+  for(const p of sampleTiles){
+    const pos=center(p.x,p.y)
+    const props=m.floor.objects(pos.x,pos.y).filter(o=>o.station.x===p.x&&o.station.y===p.y)
+    assert.ok(props.length>0)
+    // Check every unique pair for zero bounding-box overlap.
+    for(let i=0;i<props.length;i++){
+      for(let j=i+1;j<props.length;j++){
+        const a=props[i],b=props[j]
+        assert.equal(
+          overlaps(a,b),false,
+          `tile ${dot(p)} overlap: ${a.kind}(${a.label})@(${a.x-pos.x},${a.y-pos.y}) ${a.w}x${a.h} vs ${b.kind}(${b.label})@(${b.x-pos.x},${b.y-pos.y}) ${b.w}x${b.h}`
+        )
+      }
+      // Every prop stays inside its tile bounds.
+      const o=props[i]
+      assert.ok(Math.abs(o.x-pos.x)+o.w/2<=W/2,`${dot(p)} prop ${o.kind} out of X bounds`)
+      assert.ok(o.y-pos.y-o.h/2>=-H/2,`${dot(p)} prop ${o.kind} out of north Y bounds`)
+      assert.ok(o.y-pos.y+o.h/2<=(p.y?H/2:208),`${dot(p)} prop ${o.kind} out of south Y bounds`)
+    }
+    // Painted floor coordinate stencils at (±560, 14) stay in open aisle lane (clear of props & yellow lines at ±132).
+    for(const sx of [-560,560]){
+      const stencil={x:pos.x+sx,y:pos.y+0,w:120,h:44}
+      assert.ok(Math.abs(stencil.y-pos.y)+stencil.h/2<132,'floor stencil clear of yellow dashed lines')
+      for(const o of props){
+        assert.equal(overlaps(stencil,o),false,`tile ${dot(p)} stencil overlaps ${o.kind} at (${o.x-pos.x},${o.y-pos.y})`)
+      }
+    }
+    // Confirm skipProps mode skips prop drawing without throwing.
+    const ops=[]
+    const ctx=new Proxy({fillRect:(...a)=>ops.push(['rect',...a]),fillText:(...a)=>ops.push(['text',...a])},{get:(o,k)=>o[k]??(()=>{})})
+    m.floor.draw(ctx,pos.x,pos.y,600,400,{skipProps:true})
+    assert.ok(ops.some(op=>op[0]==='text'&&op[1]===dot(p)),`tile ${dot(p)} floor stencil rendered cleanly`)
+  }
+  // Confirm cabinets are spread beyond old crammed tile spacing.
+  const cabs=m.floor.objects(0,0).filter(o=>o.kind==='cabinet'&&o.station.x===0&&o.station.y===0)
+  assert.equal(cabs.length,24)
+  for(let i=0;i<cabs.length;i++){
+    for(let j=i+1;j<cabs.length;j++){
+      assert.ok(Math.hypot(cabs[i].x-cabs[j].x,cabs[i].y-cabs[j].y)>=115,'cabinets well spaced in varied clusters')
+    }
+  }
 })

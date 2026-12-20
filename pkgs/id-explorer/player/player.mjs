@@ -9,7 +9,7 @@ import { notebookEditor, readNotebook } from "./notebook.mjs";
 import { renderCloud } from "./cloud.mjs";
 import { boardGames, boardHints, createTable } from "./boards.mjs";
 import { boroughTools, renderBorough } from "./borough.mjs";
-import { commandPad, commands, gamepadEdges } from "./commands.mjs";
+import { commandPad, commands, formatControlHint, gamepadEdges } from "./commands.mjs";
 import { gallery, modeOf, populatePicker } from "./club/gallery.mjs";
 import { createAppServices, eligibleRun, hasSoloBoard, soloFinished } from "./club/app-services.mjs";
 import { mountScorebook } from "./club/scores.mjs";
@@ -21,7 +21,7 @@ import { classics } from "./club/classics.mjs";
 import { mountGarden } from "./club/garden.mjs";
 import { installPair } from "./club/pair.mjs";
 import { hasOverride } from "../community/target.mjs";
-import { installHold, installArcade } from "./hold.mjs";
+import { installHold, installArcade, getHoldMode, setHoldMode, isHoldCapable } from "./hold.mjs";
 import { installFlight } from "./club/flight.mjs";
 import { installPacifism, pacifismReplay } from "./club/pacifism.mjs";
 import { checkpoints, slots } from "./checkpoints.mjs";
@@ -77,6 +77,40 @@ const surface = $("surface");
 const game = midway.get(id);
 const classic = classics.get(id);
 const playable = game || classic;
+const dedicatedUtilityApps = new Set(["obsidian", "checklist", "todo", "notebook"]);
+const nonGameUtilityApps = new Set([...dedicatedUtilityApps, "coffee-brew-ratio", "race-pace-splits"]);
+const isDedicatedUtility = dedicatedUtilityApps.has(id);
+const isNonGameUtility = nonGameUtilityApps.has(id);
+const formatList = items => {
+  if (!Array.isArray(items) || !items.length) return "";
+  if (items.length === 1) return items[0];
+  if (items.length === 2) return items[0] + " and " + items[1];
+  return items.slice(0, -1).join(", ") + ", and " + items.at(-1);
+};
+const isTouchUI = () => {
+  try {
+    return matchMedia("(pointer: coarse)").matches ||
+      (matchMedia("(any-pointer: coarse)").matches && !matchMedia("(hover: hover)").matches);
+  } catch { return false; }
+};
+let holdMode = getHoldMode();
+function syncRetryEmphasis() {
+  const btn = keyPad?.querySelector?.('[data-key="reset"], [data-key="restart"]');
+  if (!btn || !app) return;
+  let ended = false;
+  try {
+    const rec = app.records();
+    const phase = String(rec?.phase ?? rec?.app_result?.outcome ?? "");
+    ended = ["lost", "crashed", "grounded", "flooded", "won", "landed", "complete"].includes(phase);
+  } catch {}
+  if (ended) {
+    btn.dataset.emphasis = "retry";
+    btn.classList.add("primary");
+  } else {
+    delete btn.dataset.emphasis;
+    btn.classList.remove("primary");
+  }
+}
 // A cabinet is a presentation choice, separate from the offline edition.
 // Keep normal links, invitations and explicit peer destinations untouched.
 const presentation = new URL(location.href).searchParams;
@@ -532,11 +566,14 @@ function controls(kind) {
   gamepadControls?.destroy();
   gamepadControls = undefined;
   const keys = pad ? pad.keys.map(([key])=>key) : Object.hasOwn(buttons,id) ? buttons[id] : kind === "screen" ? screenKeys : [];
-  $("keys").replaceChildren(...keys.map((key,i)=>{
+  const needsResetButton = Boolean(game) && !keys.includes("reset") && !keys.includes("restart");
+  const allKeys = needsResetButton ? [...keys, "reset"] : keys;
+  $("keys").replaceChildren(...allKeys.map((key,i)=>{
+    const isAddedReset = needsResetButton && i === allKeys.length - 1;
     const b = document.createElement("button");
     b.dataset.key = key;
-    b.textContent = pad?.keys[i][1] || touchLabels[id]?.[i] || controlLabels[key] || key;
-    if (game?.family) b.dataset.bind=key.toUpperCase();
+    b.textContent = isAddedReset ? "Reset" : (pad?.keys[i][1] || touchLabels[id]?.[i] || controlLabels[key] || key);
+    if (game?.family && !isAddedReset) b.dataset.bind=key.toUpperCase();
     const shortcut = key === " " ? "Space" : key;
     if (screenKeys.includes(key) || /^[a-z0-9]$/i.test(key)) b.setAttribute("aria-keyshortcuts",shortcut);
     if (matchMedia("(hover: hover)").matches && !matchMedia("(any-pointer: coarse)").matches) b.title = shortcut;
@@ -547,8 +584,27 @@ function controls(kind) {
     };
     return b;
   }));
+  syncRetryEmphasis();
+  document.getElementById("hold-mode-toggle")?.remove();
+  if (isHoldCapable(id) && allKeys.length) {
+    const modeBtn = document.createElement("button");
+    modeBtn.type = "button";
+    modeBtn.id = "hold-mode-toggle";
+    const syncModeBtn = () => {
+      modeBtn.setAttribute("aria-pressed", String(holdMode === "hold"));
+      modeBtn.textContent = holdMode === "hold" ? "Input: Hold to move" : "Input: Tap per step";
+    };
+    syncModeBtn();
+    modeBtn.onclick = () => {
+      cancelHold();
+      holdMode = setHoldMode(holdMode === "hold" ? "tap" : "hold");
+      syncModeBtn();
+      surface.focus({preventScroll:true});
+    };
+    $("keys").after(modeBtn);
+  }
   if (id==="window-tax") syncWindowTaxLevel(app.view());
-  if (id==="obsidian" || notebook) $("line").hidden=true;
+  if (isDedicatedUtility) $("line").hidden=true;
   if (id==="pacifism") {
     for (const [key, title] of [["c","Pilot"],["v","Palette"]]) {
       const b=document.createElement("button");
@@ -657,7 +713,11 @@ function controls(kind) {
   const note = notebook ? "Ctrl/⌘ + Enter runs all cells. Ctrl/⌘ + S saves a named notebook. Save here keeps one separate checkpoint." : table ? boardHints[id] : Object.hasOwn(hints,id) ? hints[id] :
     Object.hasOwn(examples,id) ? "Try “" + examples[id] + "”." :
     keys.length ? "Tap a control or focus the app to use your keyboard." : "";
-  if (id !== "chip8") $("hint").textContent = pad?.hint || (table ? note : classic?.hint) || note;
+  const touchUI = isTouchUI();
+  if (id !== "chip8") {
+    const rawHint = pad?.hint || (table ? note : classic?.hint) || note;
+    $("hint").textContent = formatControlHint(rawHint, touchUI && allKeys.length > 0);
+  }
   $("command").placeholder = Object.hasOwn(examples,id) ? examples[id] : "Enter a command";
   if (id === "loomdeep") {
     $("command").placeholder = "FMFMBJMGFMPJ";
@@ -670,7 +730,7 @@ function controls(kind) {
   }
   if (game?.playhouse) {
     $("hint").textContent+=" Before your first move, tap Level to choose difficulty"+
-      (game.mode==="Solo" ? "." : " and Players to set 1–4 people. Computers fill the remaining seats. B auto is for practice in the terminal.");
+      (game.mode==="Solo" ? "." : " and Players to set 1–4 people. Computers fill the remaining seats."+(touchUI ? "" : " B auto is for practice in the terminal."));
   }
   if (classic) {
     const active=()=>!replayActive && !restoring && !browsing && !document.hidden && document.body.dataset.state==="ready";
@@ -909,9 +969,9 @@ function tick(ms, modeOrManual = "play") {
 // from guest records after a load, tab switch, or return from the shelf.
 function syncComputer() {
   clearTimeout(cpuTimer);
-  if (!game?.playhouse || pair?.live || restoring || replayActive || browsing || document.hidden || !app.records().cpu) return;
+  if (!game?.playhouse || paused || locked || pair?.live || restoring || replayActive || browsing || document.hidden || !app.records().cpu) return;
   cpuTimer=setTimeout(()=>{
-    if (document.hidden || browsing || replayActive || !app.records().cpu) return;
+    if (!game?.playhouse || paused || locked || pair?.live || restoring || replayActive || browsing || document.hidden || !app.records().cpu) return;
     const before=app.snapshot();
     input("c");
     if (app.snapshot()===before) {
@@ -1169,13 +1229,27 @@ function paint(preserve = false, steering = false) {
       return "screen";
     }
   }
-  const view = id === "layout" || id === "default-view" ? app.layout(innerWidth,innerHeight) : app.view();
+  let view = id === "layout" || id === "default-view" ? app.layout(innerWidth,innerHeight) : app.view();
+  if ((!view || !String(view).trim()) && typeof app.layout === "function") {
+    view = app.layout(innerWidth, innerHeight);
+  }
   if (!view) throw new Error("Empty view");
   const parsed = parseView(view);
   const kind = renderSurface(surface,parsed,{
     onInput:input,onAction:action,onNavigate:navigate,onFormResult:submit,onFormSubmit:submit,
     preserveFormState:preserve,
   });
+  // Panel.roc renders Ui.page as <main class="sem-page">. In cabinet/embed
+  // mode, player.css applies `main:not(.bc)` rules without a child combinator,
+  // stretching nested <main> to 100dvh and hiding every child with display:none
+  // (causing blank viewports on Coffee Brew Ratio, Race Pace, and siblings).
+  for (const nestedMain of surface.querySelectorAll("main.sem-page")) {
+    const replacement = document.createElement("div");
+    for (const attr of nestedMain.attributes) replacement.setAttribute(attr.name, attr.value);
+    if (!replacement.getAttribute("role")) replacement.setAttribute("role", "region");
+    replacement.append(...nestedMain.childNodes);
+    nestedMain.replaceWith(replacement);
+  }
   surface.dataset.kind = kind;
   if (id==="window-tax") syncWindowTaxLevel(view);
   if (scorebook && !pair?.live) scorebook.sync(app.records());
@@ -1202,22 +1276,22 @@ function paint(preserve = false, steering = false) {
   if (kind === "screen" || kind === "text") {
     const columns = parsed.width || Math.max(1,...parsed.text.split("\n").slice(0,500).map(x=>x.length));
     surface.style.setProperty("--columns",String(columns));
+    const pre = surface.querySelector(".plain-pre");
     if (game) {
-      const pre = surface.querySelector(".plain-pre");
       const availableArt = drawClub ? drawClub(pre,id,game.family,illustrated,scorebook?.style())
         : id === "loomdeep" || drawTiles(pre,id,illustrated);
       if (id === "loomdeep" && illustrated) drawLoom(surface,app.records(),player,input);
       $("graphics").hidden = !availableArt;
       if (!availableArt || !illustrated) highlightBoard(surface,id);
-      // Actual monospace advances vary by OS, fallback font and zoom.
-      // Fit the unwrapped grid to the content box, including on resize.
-      if (pre?.isConnected) {
-        const available = pre.parentElement.clientWidth - 2;
-        const width = Math.max(pre.getBoundingClientRect().width,pre.scrollWidth);
-        if (width > available && available > 0) {
-          const size = parseFloat(getComputedStyle(pre).fontSize);
-          pre.style.fontSize = Math.floor(100 * size * available / width) / 100 + "px";
-        }
+    }
+    // Actual monospace advances vary by OS, fallback font and zoom.
+    // Fit the unwrapped grid to the content box (including Sokoban/non-game text apps).
+    if (pre?.isConnected && !pre.classList.contains("illustrated")) {
+      const available = pre.parentElement.clientWidth - 2;
+      const width = Math.max(pre.getBoundingClientRect().width,pre.scrollWidth);
+      if (width > available && available > 0) {
+        const size = parseFloat(getComputedStyle(pre).fontSize);
+        pre.style.fontSize = Math.floor(100 * size * available / width) / 100 + "px";
       }
     }
   }
@@ -1284,6 +1358,7 @@ function paint(preserve = false, steering = false) {
     }
   }
   $("records").textContent = app.recordsRaw();
+  syncRetryEmphasis();
   syncClocks();
   motion?.paint(surface,parsed.text||view,id==="loomdeep"?app.records():null);
   if(profile && !preserve && !pair?.live) profile.finished(app.records()?.app_result);
@@ -1931,6 +2006,7 @@ function checklistHost() {
 }
 
 function cabinetTools() {
+  if ($("cabinet-tools")) return;
   const tools=document.createElement("button");
   tools.type="button";
   tools.id="cabinet-tools";
@@ -2000,9 +2076,18 @@ async function start() {
   }
   meta = catalog.find(entry=>entry.id === id);
   if (!meta) throw new Error("Unknown app.");
+  if ($("command")) {
+    $("command").setAttribute("autocapitalize", "off");
+    $("command").setAttribute("autocorrect", "off");
+    $("command").setAttribute("spellcheck", "false");
+    $("command").spellcheck = false;
+  }
+  if (isDedicatedUtility) document.body.dataset.utility = "1";
+  if (isNonGameUtility) document.body.dataset.nonGameUtility = "1";
+  if (id === "driftline") document.body.dataset.ownHeader = "1";
   document.title = $("title").textContent = meta.title;
   const unsupported = (meta.permissions || []).filter(cap=>!localCaps.has(cap.split(":")[0]));
-  const notes = unsupported.length ? "This local session can't reach "+unsupported.map(capName).join(", ")+
+  const notes = unsupported.length ? "This local session can't reach "+formatList(unsupported.map(capName))+
     " — the app still works with what's saved in this browser" : "";
   $("capabilities").textContent = (meta.platforms || []).join(" · ");
   const challenge = (game || id==="asteroids") && !edition ? new URL(location.href).searchParams.get("seed") : null;
@@ -2267,7 +2352,7 @@ async function start() {
   }
   const studio = createRhythmStudio(id, { send: input, audioPrefs: () => playerAudio?.getPrefs() });
   rhythmView = studio.supported ? studio : null;
-  gridCanvas = (!game?.family && !classic && !table && !rhythmView && id !== "loomdeep" && id !== "cloud-cobbler")
+  gridCanvas = (!classic && !table && !rhythmView && id !== "loomdeep" && id !== "cloud-cobbler")
     ? createGridCanvas(id, input)
     : null;
   // Timer requests from the first render need a recorder too.
@@ -2295,9 +2380,10 @@ async function start() {
       },
     });
     cancelHold=pilot.cancel;
-  } else if (game) {
+  } else if (game || id === "sokoban") {
     cancelHold = installHold($("keys"),id,input,()=>
-      !replayActive && !paused && !restoring && !browsing && document.body.dataset.state === "ready");
+      !replayActive && !paused && !restoring && !browsing && document.body.dataset.state === "ready",
+      { mode: () => holdMode });
   }
   if (arena) {
     $("restart").textContent="New run";
@@ -2339,9 +2425,9 @@ async function start() {
       const on = prefs.sfx || (Boolean(playerAudio.theme) && prefs.music);
       toggle.setAttribute("aria-pressed", String(on));
       toggle.textContent = on ? "Sound on" : "Muted";
-      toggle.hidden = false;
+      toggle.hidden = isNonGameUtility;
     }
-    if (settingsBtn) settingsBtn.hidden = false;
+    if (settingsBtn) settingsBtn.hidden = isNonGameUtility;
     if (!prefs.captions && captionEl) captionEl.hidden = true;
   };
   syncAudioButtons(playerAudio.getPrefs());
@@ -2404,6 +2490,21 @@ async function start() {
       if (!replayActive || !state.view) return;
       renderSurface(surface, parseView(state.view), { preserveFormState: false });
     },
+  });
+  if (isNonGameUtility && $("replay-panel")) $("replay-panel").hidden = true;
+  void replayPanel?.refreshCacheMeter?.().then(m => {
+    const statusEl = $("cache-status");
+    if (!statusEl || statusEl.textContent !== "Checking local storage…") return;
+    const summaryText = document.querySelector("#cache-panel > summary")?.textContent || "";
+    const size = summaryText.split("·")[1]?.trim() || ((m?.totalCacheBytes ?? 0) + " B");
+    statusEl.textContent = (m?.totalCacheBytes ?? 0) > 0
+      ? `Ready · ${size} in local cache.`
+      : "Ready · Local cache is empty.";
+  }).catch(() => {
+    const statusEl = $("cache-status");
+    if (statusEl && statusEl.textContent === "Checking local storage…") {
+      statusEl.textContent = "Local storage status unavailable.";
+    }
   });
   const replayParam = !edition ? new URL(location.href).searchParams.get("replay") : null;
   if (replayParam && /^[a-zA-Z0-9_-]{8,128}$/.test(replayParam)) {

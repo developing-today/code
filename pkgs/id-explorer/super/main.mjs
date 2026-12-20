@@ -1,5 +1,5 @@
 import {placeLabel,wrapBubble} from './labels.mjs'
-import {account,hotelScope,takeRoom,storageKey,roomGate,rooms} from './places.mjs'
+import {account,hotelScope,takeRoom,storageKey,roomGate,rooms,ROOM_REFUSAL_LABELS} from './places.mjs'
 import {choices,duration,interrupt,speech,stickers} from './expressions.mjs'
 import {contacts,editContact,friends} from './contacts.mjs'
 import {postcards} from './postcards.mjs'
@@ -10,15 +10,15 @@ import {encodePortrait,portraitFor} from '../community/portraits.mjs'
 import {decorate} from './events.mjs'
 import {floor,spawn} from './floor.mjs'
 import {watchInsets,cameraFrame} from './camera.mjs'
-import {movement,near,catalog,gap} from './play.mjs'
-import {options,settings,tapTarget} from './controls.mjs'
+import {movement,near,catalog,gap,SPRINT_HOLD_SEC} from './play.mjs'
+import {options,settings,tapTarget,pollGamepad} from './controls.mjs'
 import {cabinetURL,cabinetView} from './cabinet.mjs'
 import {clickWalk,destinations} from './walk.mjs'
 import {touchControls} from './touch.mjs'
 import {art,seatedActor} from './art.mjs'
-import {warehouse} from './tube.mjs'
-import {atmosphere} from './atmosphere.mjs'
-import {backroom} from './backroom.mjs'
+import {warehouse,WAREHOUSE_HALF_W} from './tube.mjs'
+import {atmosphere,alcoholStage,CHAT_CHANNELS,parseChatChannel,canHearMessage} from './atmosphere.mjs'
+import {backroom,createPoolAnimator,shoot} from './backroom.mjs'
 import {connect} from './sync.mjs'
 import {history as journal} from './history.mjs'
 import {wardrobe,skin,visit} from './wardrobe.mjs'
@@ -26,6 +26,8 @@ import {boards} from './boards.mjs'
 import {lanterns} from './lanterns.mjs'
 import {rally} from './rally.mjs'
 import {defaultAlias} from '../player/club/identity.mjs'
+
+export {CHAT_CHANNELS,parseChatChannel,canHearMessage}
 
 export const STICK_DEAD_ZONE = 10
 export const STICK_RUN_ZONE = 48
@@ -557,6 +559,159 @@ export function formatReducedMotionIndicator(indicator) {
   return ''
 }
 
+export function makeChatEntry({id,name,text,seq,proof,timingKey,channel},at=Date.now()) {
+  return channel?{id,name,text,seq,proof,timingKey,channel,at}:{id,name,text,seq,proof,timingKey,at}
+}
+
+export function formatRoomDeniedMessage(reason='',scope='guest') {
+  const detail=typeof reason==='string'&&Object.hasOwn(ROOM_REFUSAL_LABELS,reason)?ROOM_REFUSAL_LABELS[reason]:''
+  if(detail)return detail
+  return scope==='guest'
+    ?'Sign in to Launchpad and reopen your original room link.'
+    :'Check your connection and ask the owner for access or a current invitation.'
+}
+
+function skinOverridesFromTheme(module,themeId){
+  const preset=module?.THEME_PRESETS?.[themeId]
+  if(!preset)return null
+  const active=module.getActiveTheme?.()?.themeId===themeId?module.getActiveTheme():preset
+  const sfxMap={poolHit:'pool',chessMove:'chess',drink:'glass'}
+  const sfxOverrides={}
+  for(const [k,v] of Object.entries(active.sfxOverrides??{}))sfxOverrides[sfxMap[k]??k]=v
+  const audioStems={}
+  for(const [k,v] of Object.entries(active.audioStems??{})){
+    audioStems[k]={...v,tempoBpm:Number.isFinite(v.tempoBpm)?Math.max(50,Math.min(180,Math.round(v.tempoBpm))):112}
+  }
+  return {
+    tilesheetOverrides:active.tilesheetOverrides??{},
+    spriteOverrides:active.spriteOverrides??{},
+    audioStems,
+    sfxOverrides,
+    itemNames:active.itemNames??{},
+    skyboxTint:active.skyboxTint??{},
+    uiChrome:active.uiChrome??{},
+  }
+}
+
+export function hydrateSkinMarks({api,module,explicitSkinApplied=false}) {
+  api.marks=module
+  if(!explicitSkinApplied){
+    const latest=skin(api)
+    module.setActiveTheme?.(latest.themeId??'default')
+    api.skin=skin(api)
+  }else{
+    const id=api.skin?.id
+    const themeId=api.skin?.themeId??(id==='frost'?'winter_festival':id==='parade'?'spring_parade':'default')
+    module.setActiveTheme?.(themeId)
+    const overrides=skinOverridesFromTheme(module,themeId)
+    if(api.skin&&overrides){
+      const existing=api.skin.overrides&&typeof api.skin.overrides==='object'&&!Array.isArray(api.skin.overrides)?api.skin.overrides:{}
+      api.skin={...api.skin,themeId,overrides:{...overrides,...existing}}
+    }
+  }
+  return module.chrome(api.skin.id)
+}
+
+export function applySkinState({api,next,hotel,baseLabels,atmo,marks,wraps,wake}) {
+  if(!next||typeof next!=='object'||Array.isArray(next))return {applied:false,chrome:undefined}
+  api.skin={...next,overrides:next.overrides??{}}
+  api.palette=api.skin.palette
+  hotel?.setPalette?.(api.palette)
+  if(hotel)for(const o of hotel.objects){
+    if(baseLabels&&!baseLabels.has(o)&&o.label!==undefined)baseLabels.set(o,o.label)
+    o.label=api.skin.labels?.[o.kind]??baseLabels?.get(o)??o.label??''
+  }
+  atmo?.setSkin?.(api.skin)
+  let nextChrome
+  if(marks){
+    marks.setActiveTheme?.(api.skin.themeId??'default')
+    nextChrome=marks.chrome(api.skin.id)
+  }
+  wraps?.clear?.()
+  wake?.()
+  return {applied:true,chrome:nextChrome}
+}
+
+export function resolvePlayerIdentity({
+  scope='guest', actor=null, savedName=null, savedNameEdited=false, savedColor=null,
+  defaultName='Visitor', defaultColor='#85daca', defaultAvatar='',
+}={}) {
+  const actorAlias=typeof actor?.alias==='string'&&actor.alias.trim()?actor.alias.trim():''
+  const signedIn=scope!=='guest'&&Boolean(actorAlias)
+  const validSaved=typeof savedName==='string'&&savedName.trim()?savedName.trim():''
+  const name=signedIn
+    ?(savedNameEdited===true&&validSaved?validSaved:actorAlias)
+    :(validSaved||actorAlias||defaultName)
+  const avatar=(signedIn&&typeof actor?.avatar==='string'&&actor.avatar)?actor.avatar:(actor?.avatar||defaultAvatar)
+  const color=typeof savedColor==='string'&&savedColor?savedColor:defaultColor
+  return { name, avatar, color }
+}
+
+export function shouldDrawWarehouse(player) {
+  const px=Number.isFinite(player?.x)?player.x:0
+  const py=Number.isFinite(player?.y)?player.y:Infinity
+  return py<220||(px>=BACKROOM_MIN_X&&px<=72&&py<780)
+}
+
+export function seatActivity(seat) {
+  if(seat?.activity==='chess')return {kind:'chess',label:'Chess'}
+  if(seat?.activity==='crt')return {kind:'crt',label:'Computer'}
+  return null
+}
+
+export function trimChessHistory(value,maxBytes=7500) {
+  if(!value||typeof value!=='object'||Array.isArray(value)||!Array.isArray(value.history))return value
+  const enc=new TextEncoder()
+  const byteLen=v=>enc.encode(JSON.stringify(v)).length
+  if(byteLen(value)<=maxBytes)return value
+  let history=value.history.slice()
+  while(history.length>0&&byteLen({...value,history})>maxBytes){
+    const drop=Math.max(1,Math.ceil(history.length*0.25))
+    history=history.slice(Math.min(drop,history.length))
+  }
+  return {...value,history}
+}
+
+export function computeOffscreenIndicator(speaker,camX,camY,viewW,viewH,margin=26) {
+  if(!speaker||!Number.isFinite(speaker.x)||!Number.isFinite(speaker.y))return null
+  if(!Number.isFinite(camX)||!Number.isFinite(camY)||!Number.isFinite(viewW)||!Number.isFinite(viewH)||viewW<=0||viewH<=0)return null
+  const dx=speaker.x-camX, dy=speaker.y-camY
+  const hw=viewW/2, hh=viewH/2
+  if(Math.abs(dx)<=hw+14&&Math.abs(dy)<=hh+14)return null
+  const safeMargin=Math.min(margin,hw*0.45,hh*0.45)
+  const boundX=Math.max(1,hw-safeMargin), boundY=Math.max(1,hh-safeMargin)
+  const scale=Math.max(Math.abs(dx)/boundX,Math.abs(dy)/boundY,1e-6)
+  const sx=dx/scale, sy=dy/scale
+  const side=Math.abs(dx)/boundX>=Math.abs(dy)/boundY?(dx>0?'right':'left'):(dy>0?'bottom':'top')
+  return { x:camX+sx, y:camY+sy, angle:Math.atan2(dy,dx), side }
+}
+
+function collectWarehouseProps(tubeObj,camX,camY,viewW,viewH) {
+  if(!tubeObj||typeof tubeObj.objects!=='function')return {floor:[],props:[]}
+  const left=Math.max(-WAREHOUSE_HALF_W,camX-viewW/2-320), right=camX+viewW/2+320
+  const top=camY-viewH/2-180, bottom=Math.min(220,camY+viewH/2+420)
+  if(bottom<top||right<left)return {floor:[],props:[]}
+  const seen=new Set(), floor=[], props=[]
+  const step=280
+  for(let gx=left;gx<=right+step;gx+=step){
+    for(let gy=top;gy<=bottom+step;gy+=step){
+      const list=tubeObj.objects(Math.min(gx,right),Math.min(gy,bottom))
+      if(!Array.isArray(list))continue
+      for(const o of list){
+        if(!o)continue
+        const key=o.kind+':'+o.x+':'+o.y
+        if(seen.has(key))continue
+        seen.add(key)
+        if(Math.abs(camX-o.x)<viewW/2+(o.w||0)/2+320&&o.y-camY<viewH/2+420&&camY-o.y<viewH/2+185){
+          if(o.kind==='iris')floor.push(o)
+          else props.push(o)
+        }
+      }
+    }
+  }
+  return {floor,props}
+}
+
 const HAS_DOM = typeof document !== 'undefined' && typeof window !== 'undefined' && Boolean(document.getElementById?.('world'))
 if (HAS_DOM) {
   const destination=takeRoom(window)
@@ -570,11 +725,14 @@ if (HAS_DOM) {
   let touch,walker,clearTap
   const preferences=options()
   const insets=watchInsets(document)
-  const keyOwners=createKeyOwners(), joy={x:0,y:0}, bubbles=speech(), chat=[]
+  const keyOwners=createKeyOwners(), joy={x:0,y:0}, drag={x:0,y:0,tier:null}, bubbles=speech(), chat=[]
   const chatTiming=createChatTimestamps()
-  const pendingSubmitQueue=[], bubbleSpeakers=new Set()
+  const pendingSubmitQueue=[], bubbleSpeakers=new Set(), offscreenSpeakers=new Map()
+  let chatChannel='say', runHoldSec=0, prevPadJump=false, prevPadAction=false
+  let padState={x:0,y:0,fast:false,sprint:false,jump:false,action:false}
+  let livePoolBalls=null, lastPoolId=null, lastPoolShotKey='', poolAnimator=null
   const SHARED_STATE_KEYS=[
-    'arcade','den','rails1','gate1w','gate1s','gate1e','rails2','gate2w','gate2s','gate2e',
+    'arcade','breakroom','den','rails1','gate1w','gate1s','gate1e','rails2','gate2w','gate2s','gate2e',
     'fridge','pool','chess','ball0','ball1','ball2','cards',
     'festival','booth0','booth1','booth2','booth3','booth4','booth5','booth6','booth7','booth8',
     'arcadeLineup','music','tune','rally','lineup',
@@ -619,6 +777,7 @@ if (HAS_DOM) {
   }
   function say(text){notice=text;till=performance.now()+2700;wake()}
   function release(){
+    drag.x=0;drag.y=0;drag.tier=null;runHoldSec=0
     touch?.release();clearTap?.();walker?.cancel()
     const cleared=keyOwners.clear()
     for(const k of cleared)log('input',{key:k,phase:'up'})
@@ -637,18 +796,35 @@ if (HAS_DOM) {
   function add(root,tag,text){const e=document.createElement(tag);e.textContent=text;root.append(e);return e}
   function button(root,label,fn){const e=add(root,'button',label);e.onclick=fn;return e}
   function link(root,label,url){const a=add(root,'a',label);a.href=url;return a}
-  function message(p,text,seq,proof){
+  function formatSpoken(speaker,channel,text){
+    const who=api.contacts.label(speaker)
+    if(channel==='whisper')return who+' whispers: '+text
+    if(channel==='yell')return who+' yells: '+text
+    if(channel==='global')return who+' [Global] · '+text
+    if(channel==='room')return who+' [Room] · '+text
+    return who+' · '+text
+  }
+  function message(p,rawText,seq,proof,explicitChannel=''){
     if(!p||local('mute.'+p.id,false))return
+    const parsed=parseChatChannel(rawText,explicitChannel)
+    const {channel,text}=parsed
+    if(!text)return
+    if(p.id!==player.id&&!canHearMessage(p,player,channel,{room:api.room}))return
     const now=performance.now()
-    bubbles.push(p.id,text,now)
-    bubbleSpeakers.add(p.id)
-    const pendingItem=p.id===player.id?matchPendingSubmit(pendingSubmitQueue,text,now):null
+    if(CHAT_CHANNELS[channel]?.bubble!==false){
+      bubbles.push(p.id,text,now)
+      bubbleSpeakers.add(p.id)
+      if(channel==='say'||channel==='yell'){
+        offscreenSpeakers.set(p.id,{id:p.id,name:api.contacts.label(p,true),text,channel,x:p.x,y:p.y,until:now+6500})
+      }
+    }
+    const pendingItem=p.id===player.id?matchPendingSubmit(pendingSubmitQueue,rawText,now):null
     const pendingKey=pendingItem?.key??null
     const key=seq!=null?'seq:'+seq:(pendingKey??('msg:'+(++submitSeq)))
     if(pendingItem&&key!==pendingKey)chatTiming.markSubmit(key,pendingItem.submitTs)
     chatTiming.markEcho(key,now)
-    $('spoken').textContent=api.contacts.label(p)+' · '+text
-    chat.push({id:p.id,name:p.name,text,seq,proof,timingKey:key});if(chat.length>40)chat.shift()
+    $('spoken').textContent=formatSpoken(p,channel,text)
+    chat.push(makeChatEntry({id:p.id,name:p.name,text,seq,proof,timingKey:key,channel:parsed.explicit?channel:undefined}));if(chat.length>40)chat.shift()
     const summary=chatTiming.summary()
     if(summary)canvas.dataset.chatTiming=JSON.stringify(summary)
     wake()
@@ -656,6 +832,7 @@ if (HAS_DOM) {
   function clearSpeaker(id){
     bubbles.delete(id)
     bubbleSpeakers.delete(id)
+    offscreenSpeakers.delete(id)
     if(chat.at(-1)?.id===id)$('spoken').textContent=''
     wake()
   }
@@ -695,7 +872,8 @@ if (HAS_DOM) {
     button(root,'Reload Super',()=>location.reload())
   }
   let roomClosed=false
-  function roomDenied(){
+  const baseLabels=new WeakMap()
+  function roomDenied(reason=''){
     roomClosed=true
     concealPrivate()
     session?.stop()
@@ -703,12 +881,22 @@ if (HAS_DOM) {
     $('exit').hidden=true
     $('status').textContent='Disconnected'
     dialog.oncancel=e=>e.preventDefault()
-    roomGate(api,'Room unavailable',scope==='guest'
-      ?'Sign in to Launchpad and reopen your original room link.'
-      :'Check your connection and ask the owner for access or a current invitation.')
+    roomGate(api,'Room unavailable',formatRoomDeniedMessage(reason,scope))
     if(scope==='guest')link($('content'),'Open Launchpad','/try/store/')
   }
-  const api={place,roomDenied,owner:()=>scope,applySkin:()=>location.reload(),player,panel,close,onClose:fn=>exits.push(fn),say,save,local,message,clearSpeaker,recover,launch,concealPrivate,accountChanged,
+  let explicitSkinApplied=false
+  function applySkin(next=skin(api)){
+    const result=applySkinState({api,next,hotel,baseLabels,atmo,marks,wraps,wake})
+    if(result.applied){
+      explicitSkinApplied=true
+      if(marks)chrome=result.chrome
+    }
+  }
+  const api={place,roomDenied,owner:()=>scope,applySkin,player,panel,close,onClose:fn=>exits.push(fn),say,save,local,message,clearSpeaker,recover,launch,concealPrivate,accountChanged,
+    seat:()=>travel?.seat?.()??player.seat??null,
+    seatFacing:()=>travel?.seat?.()?.facing??player.seat?.facing??null,
+    recordGraph:entry=>log('fixture',{key:entry?.fixture??'chess',action:entry?.kind,mode:entry?.mode}),
+    onRoomEmptyReload:room=>{say(room+' reset complete');if(room==='Arcade')refreshArcade?.();wake()},
     sound:name=>atmo?.sound(name),night:()=>atmo?.night()??false,stage:()=>atmo?.stage?.(),log:(...args)=>session?.log(...args)}
   function log(...args){api.log(...args)}
   function express(value){
@@ -769,7 +957,7 @@ if (HAS_DOM) {
       form.onsubmit=e=>{
         e.preventDefault()
         const s=input.value.trim()
-        if(s){player.name=s;save('name',s);api.pose();close()}
+        if(s){player.name=s;save('name',s);save('nameEdited',true);api.pose();close()}
       }
       rootPanel.append(form)
       input.focus()
@@ -793,7 +981,7 @@ if (HAS_DOM) {
     if(place)add(root,'small','Launchpad games and public feedback use their own services outside this room.')
     for(const s of chat.slice(-12)){
       if(api.safety.hidden(s.id)||local('mute.'+s.id,false))continue
-      const row=add(root,'p',api.contacts.label(s)+' · '+s.text)
+      const row=add(root,'p',formatSpoken(s,s.channel||'say',s.text))
       if(s.id!==player.id&&s.proof)button(row,'Report',()=>roomSafety(api,menu,null,s))
     }
   }
@@ -825,7 +1013,15 @@ if (HAS_DOM) {
     wake()
     log('input',{action:'interact',key:o?.kind})
     if(!direct&&atmo.kick(player.jump>0))return
-    if(travel.seat()){travel.stand();api.pose();return}
+    const seatedObj=travel.seat()
+    if(seatedObj){
+      const seatedAct=seatActivity(seatedObj)
+      if(seatedAct&&!direct){
+        api.sound('click')
+        return backroom(seatedAct.kind,api)
+      }
+      travel.stand();api.pose();return
+    }
     if(!o){say('Move a little closer');return}
     if(o.station&&tube.act(o))return
     api.sound('click')
@@ -859,26 +1055,38 @@ if (HAS_DOM) {
   const colors=['#ff8059','#58c6f7','#ad96ff','#74f3c5','#ffc456','#f588cf','#97ce64']
   function startInput(){
     // The general HUD is hidden while the composer has focus.
+    const channelSelect=document.createElement('select')
+    channelSelect.setAttribute('aria-label','Chat channel')
+    for(const [id,label] of [['say','Say'],['yell','Yell'],['whisper','Whisper'],['room','Room'],['global','Global']]){
+      channelSelect.add(new Option(label,id))
+    }
+    channelSelect.value=chatChannel
+    channelSelect.onchange=()=>{chatChannel=channelSelect.value}
+    compose.insertBefore?.(channelSelect,field)
     const sendError=add(compose,'small','')
     sendError.setAttribute('role','alert')
     sendError.hidden=true
     function clearError(){sendError.hidden=true;sendError.textContent=''}
     field.addEventListener('input',clearError)
-    function talk(){if(!dialog.open){release();clearError();compose.hidden=false;field.focus();wake()}}
+    function talk(){if(!dialog.open){release();clearError();channelSelect.value=chatChannel;compose.hidden=false;field.focus();wake()}}
     function dismiss(){clearError();compose.hidden=true;field.value='';canvas.focus();wake()}
     $('settings').onclick=showSettings
     $('talk').onclick=talk;$('menu').onclick=menu;$('cancel').onclick=dismiss
     compose.onsubmit=e=>{
       e.preventDefault()
-      const text=field.value.trim()
-      if(!text)return
+      const typed=field.value.trim()
+      if(!typed)return
+      const parsed=parseChatChannel(typed)
+      const wireText=(!parsed.prefixed&&chatChannel!=='say')
+        ?(CHAT_CHANNELS[chatChannel].prefix+' '+typed)
+        :typed
       const submitTs=performance.now()
       const submitKey='local:'+(++submitSeq)
       prunePendingSubmits(pendingSubmitQueue,submitTs)
-      pendingSubmitQueue.push({key:submitKey,text,submitTs})
+      pendingSubmitQueue.push({key:submitKey,text:wireText,submitTs})
       if(pendingSubmitQueue.length>64)pendingSubmitQueue.shift()
       chatTiming.markSubmit(submitKey,submitTs)
-      if(api.chat(text)){log('chat',{action:'send'});dismiss()}
+      if(api.chat(wireText)){log('chat',{action:'send'});dismiss()}
       else{
         sendError.hidden=false
         sendError.textContent=api.online()?'Could not send. Try again.':'Offline · message not sent'
@@ -886,7 +1094,7 @@ if (HAS_DOM) {
         if(idx>=0)pendingSubmitQueue.splice(idx,1)
       }
     }
-    const fast=()=>keyOwners.has('shift')||touch?.running()===true
+    const fast=()=>keyOwners.has('shift')||touch?.running()===true||drag.tier==='run'||drag.tier==='sprint'||padState.fast
     const jump=()=>{walker.cancel();travel.jump(fast());log('input',{action:'jump'});wake()}
     addEventListener('keydown',e=>{
       if(dialog.open)return
@@ -916,7 +1124,7 @@ if (HAS_DOM) {
       }
     })
     addEventListener('blur',()=>{release();wake()})
-    addEventListener('pagehide',e=>{clearIdlePoll();release();if(!e.persisted){roomClosed=true;clean();atmo?.dispose?.();log('end',{game:'super'});session?.stop();api.stop?.()}})
+    addEventListener('pagehide',e=>{clearIdlePoll();release();poolAnimator?.stop(false);if(!e.persisted){roomClosed=true;clean();atmo?.dispose?.();log('end',{game:'super'});session?.stop();api.stop?.()}})
     addEventListener('pageshow',e=>{if(e.persisted&&!document.hidden&&!roomClosed)wake()})
     addEventListener('resize',wake)
     document.addEventListener('visibilitychange',()=>{
@@ -949,8 +1157,18 @@ if (HAS_DOM) {
       if(preferences.tapWalk&&player.emote!=='fall')return walker.go(pos)
       const o=near(pos,nearby.filter(o=>gap(player,o)<88))
       if(o&&gap(pos,o)<48)interact(o)
-    },pressPoint)
-    return ()=>({x:joy.x+Number(keyOwners.has('d'))-Number(keyOwners.has('a')),y:joy.y+Number(keyOwners.has('s'))-Number(keyOwners.has('w')),fast:fast()})
+    },pressPoint,(dx,dy,tier)=>{
+      if(!preferences.dragWalk){drag.x=0;drag.y=0;drag.tier=null;return}
+      drag.x=dx;drag.y=dy;drag.tier=tier
+      if(tier){walker?.cancel();wake()}
+    })
+    return ()=>{
+      const ix=clamp(joy.x+drag.x+padState.x+Number(keyOwners.has('d'))-Number(keyOwners.has('a')),-1,1)
+      const iy=clamp(joy.y+drag.y+padState.y+Number(keyOwners.has('s'))-Number(keyOwners.has('w')),-1,1)
+      const isFast=fast()
+      const isSprint=drag.tier==='sprint'||padState.sprint||runHoldSec>=SPRINT_HOLD_SEC
+      return {x:ix,y:iy,fast:isFast,sprint:isSprint}
+    }
   }
 
   let refreshArcade
@@ -971,10 +1189,15 @@ if (HAS_DOM) {
       atmo?.stage?.()?.style??'',
       skySig,
       atmo?.ballSignature?.()??'',
+      atmo?.alarmState?.()?.active?('a:'+atmo.alarmState().banner+':'+Math.round(atmo.alarmState().intensity*100)):'',
+      Math.round((atmo?.roomLightLevel?.('arcade')??1)*100),
+      Math.round((atmo?.roomLightLevel?.('den')??1)*100),
       $('hint')?.textContent??'',
       $('motion-note')?.hidden?'':($('motion-note')?.textContent??''),
       $('room')?.textContent??'',
       $('status')?.textContent??'',
+      api.skin?.id??'',
+      chrome?.badgeBg??'',
     ]
     for(const p of api.people()){
       parts.push(
@@ -1032,24 +1255,56 @@ if (HAS_DOM) {
     const dpr=Math.min(2,devicePixelRatio||1)
     if(canvas.width!==Math.round(W*dpr)||canvas.height!==Math.round(H*dpr)){canvas.width=Math.round(W*dpr);canvas.height=Math.round(H*dpr)}
     const reduced=isReduced()
+    const time=performance.now()
+    const buzzFx=alcoholStage(player.drunk||0,reduced)
+    if(canvas.style){
+      if(!reduced&&buzzFx.tier!=='sober'){
+        const parts=['saturate('+buzzFx.saturate+')','brightness('+buzzFx.brightness+')']
+        if(buzzFx.blurPx>0)parts.push('blur('+buzzFx.blurPx+'px)')
+        const nextFilter=parts.join(' ')
+        if(canvas.style.filter!==nextFilter)canvas.style.filter=nextFilter
+      }else if(canvas.style.filter){
+        canvas.style.filter=''
+      }
+    }
     cam=cameraFrame(cam,player,hotel,{W,H,dpr,dt,riding:tube.riding(),reduced,
       zoom:preferences.cameraZoom,focus:travel.seat(),insets:insets(W,H)})
     zoom=cam.zoom
     const {x,y,w,h,scale,dx,dy}=cam
-    ctx.setTransform(scale,0,0,scale,dx,dy)
+    const swayDx=!reduced&&buzzFx.swayX?Math.sin(time*0.0021)*buzzFx.swayX*scale:0
+    const swayDy=!reduced&&buzzFx.swayY?Math.cos(time*0.0017)*buzzFx.swayY*scale:0
+    ctx.setTransform(scale,0,0,scale,dx+swayDx,dy+swayDy)
     ctx.imageSmoothingEnabled=false;ctx.fillStyle='#130e22';ctx.fillRect(x-w/2-2,y-h/2-2,w+4,h+4)
     const scene=[ctx,x,y,w,h]
+    const showWarehouse=shouldDrawWarehouse(player)&&y-h/2<=220&&x+w/2> -WAREHOUSE_HALF_W
     if(y+h/2>=220)hotel.draw(...scene)
-    if(y-h/2<=220&&x+w/2> -544)tube.draw(...scene)
+    const wh=showWarehouse?collectWarehouseProps(tube,x,y,w,h):{floor:[],props:[]}
+    const timeSec=time/1000
+    if(showWarehouse){
+      tube.draw(...scene,{skipProps:true})
+      for(const o of wh.floor)tube.paint(ctx,o,{time:timeSec})
+    }
     const visible=o=>Math.abs(x-o.x)<w/2+(o.w||0)/2+110&&Math.abs(y-o.y)<h/2+(o.h||0)/2+160
     const actors=[...(!api.online()&&hide?[]:api.people().filter(visible)),player].map(o=>seatedActor(o,hotel.objects))
     const drawables=y+h/2>=180?hotel.objects.filter(visible):[]
+    const warehouseProps=wh.props.map(o=>({...o,_warehouse:true}))
     // Always draw atmo.draw() so loose soccer balls north of y=220 render in the Warehouse (#27723).
     // Skylights, weather, and indoor light stay strictly behind y>=220 in atmo.effects().
     atmo.draw(...scene)
     walker.draw(ctx)
-    for(const o of [...drawables,...actors].sort((a,b)=>a.y-b.y)){
-      if(o.kind){hotel.paint(ctx,o);continue}
+    const realRead=api.read
+    for(const o of [...drawables,...warehouseProps,...actors].sort((a,b)=>a.y-b.y)){
+      if(o._warehouse){
+        tube.paint(ctx,o,{time:timeSec})
+        continue
+      }
+      if(o.kind){
+        if(o.kind==='pool'&&livePoolBalls){
+          api.read=(k,f)=>k==='pool'?{...(realRead('pool',{})||{}),balls:livePoolBalls}:realRead(k,f)
+          try{hotel.paint(ctx,o)}finally{api.read=realRead}
+        }else hotel.paint(ctx,o)
+        continue
+      }
       if(o.id===player.id&&tube.riding())continue
       const syncState=o.id===player.id?'live':resolveSyncState(o,api.online())
       ctx.save()
@@ -1069,7 +1324,7 @@ if (HAS_DOM) {
     if(y+h/2>=220)atmo.effects(...scene)
     placed.length=0
     labelView=cam.labels
-    const time=performance.now(),visibleActors=[]
+    const visibleActors=[]
     for(const p of actors.reverse()){
       if((p.id===player.id&&tube.riding())||p.ride)continue
       if(Math.abs(p.x-x)>w/2+14)continue
@@ -1106,11 +1361,46 @@ if (HAS_DOM) {
         }
       }
     }
+    for(const [sid,entry] of offscreenSpeakers){
+      if(time>=entry.until||sid===player.id){offscreenSpeakers.delete(sid);continue}
+      const liveSpeaker=api.people().find(q=>q.id===sid)
+      const pos=liveSpeaker?{x:liveSpeaker.x,y:liveSpeaker.y}:{x:entry.x,y:entry.y}
+      const edge=computeOffscreenIndicator(pos,x,y,w,h,26)
+      if(!edge)continue
+      ctx.save()
+      ctx.translate(edge.x,edge.y)
+      ctx.fillStyle=entry.channel==='yell'?'#ffd166':'#fff2cf'
+      ctx.strokeStyle='#171126'
+      ctx.lineWidth=2
+      ctx.beginPath()
+      ctx.arc(0,0,11,0,Math.PI*2)
+      ctx.fill();ctx.stroke()
+      ctx.rotate(edge.angle)
+      ctx.fillStyle='#171126'
+      ctx.beginPath()
+      ctx.moveTo(6,0);ctx.lineTo(-3,-4);ctx.lineTo(-3,4);ctx.closePath();ctx.fill()
+      ctx.restore()
+      ctx.save()
+      ctx.font='bold 11px system-ui';ctx.textAlign=edge.side==='right'?'right':edge.side==='left'?'left':'center'
+      ctx.textBaseline='middle'
+      ctx.fillStyle='#fff2cf'
+      const labelOffset=edge.side==='right'?-16:edge.side==='left'?16:0
+      const labelY=edge.side==='bottom'?-18:edge.side==='top'?18:0
+      ctx.fillText(entry.name.slice(0,12),edge.x+labelOffset,edge.y+labelY)
+      ctx.restore()
+    }
     for(const p of visibleActors){
       const trophy=p.emote==='trophy'
-      if(!trophy&&!stickers.includes(p.emote))continue
-      if(!marks){tag(p,trophy?'🏆 Court top ten':p.emote,92,true);continue}
-      const box=placeLabel(p.x,p.y-(p.jump||0)-81,trophy?112:30,trophy?45:40,labelView,placed)
+      const hasSticker=stickers.includes(p.emote)
+      const hasBadge=Boolean(marks?.isValidBadge?.(p.badge))
+      if(!trophy&&!hasSticker&&!hasBadge)continue
+      if(!marks){
+        if(!trophy&&!hasSticker)continue
+        tag(p,trophy?'🏆 Court top ten':p.emote,92,true)
+        continue
+      }
+      const badgeBox=trophy||(!hasSticker&&hasBadge)
+      const box=placeLabel(p.x,p.y-(p.jump||0)-81,badgeBox?112:30,badgeBox?45:40,labelView,placed)
       if(!box)continue
       ctx.save()
       const frozen=p.id!==player.id&&resolveSyncState(p,api.online())!=='live'
@@ -1132,11 +1422,32 @@ if (HAS_DOM) {
     previous=t
     const curReduced=isReduced()
     if(curReduced!==lastReduced){lastReduced=curReduced;scheduler?.setReducedMotion(curReduced)}
-    const input=directions()
-    atmo.step(dt);player.drunk=atmo.drunk()
     const p=player
-    nearby=gatherNearby(p,p.y<310?tube.objects(p.x,p.y):[],hotel.objects)
     const canMove=!api.validating()&&!dialog.open&&compose.hidden&&!tube.riding()&&p.emote!=='fall'
+    const rawPad=pollGamepad(preferences,()=>navigator.getGamepads?.())
+    padState=canMove?rawPad:{x:0,y:0,fast:false,sprint:false,jump:false,action:false}
+    const padJumpEdge=rawPad.jump&&!prevPadJump
+    const padActionEdge=rawPad.action&&!prevPadAction
+    prevPadJump=rawPad.jump;prevPadAction=rawPad.action
+    if(canMove&&padActionEdge)interact()
+    if(canMove&&padJumpEdge&&!tube.riding()){walker.cancel();travel.jump(Boolean(padState.fast||keyOwners.has('shift')));log('input',{action:'jump'});wake()}
+    const rawInput=directions()
+    if(canMove&&rawInput.fast&&Math.hypot(rawInput.x,rawInput.y)>0.1)runHoldSec+=dt
+    else runHoldSec=0
+    const input={...rawInput,sprint:Boolean(rawInput.sprint||runHoldSec>=SPRINT_HOLD_SEC)}
+    atmo.step(dt);player.drunk=atmo.drunk()
+    const poolState=api.read('pool',null)
+    const poolShotKey=poolState?.shot?JSON.stringify([poolState.id??'',poolState.shot.angle,poolState.shot.power]):''
+    if(poolState&&(poolState.id!==lastPoolId||poolShotKey!==lastPoolShotKey)){
+      const hadPrev=lastPoolId!==null||lastPoolShotKey!==''
+      lastPoolId=poolState.id??null
+      lastPoolShotKey=poolShotKey
+      if(hadPrev&&poolState.shot&&Array.isArray(poolState.shot.from)){
+        const frames=shoot(poolState.shot.from,poolState.shot.angle,poolState.shot.power)
+        poolAnimator?.play(frames,{racked:!!poolState.racked})
+      }
+    }
+    nearby=gatherNearby(p,p.y<310?tube.objects(p.x,p.y):[],hotel.objects)
     if(!canMove)walker.cancel()
     const effectiveInput=canMove?walker.steer(dt,input):input
     if(!tube.step(dt,effectiveInput)&&!tube.riding()&&!api.validating()&&!dialog.open&&compose.hidden){
@@ -1163,16 +1474,19 @@ if (HAS_DOM) {
       $('status').textContent=api.validating()?'Checking route…':api.online()?'● Online · '+(api.people().length+1):'○ Offline *'
     }
     if(till&&now>=till){notice='';till=0}
-    const hint=now<till?notice:tube.riding()?'':kick?'X · Kick':travel.seat()?'X · Stand':active?'X · '+active.label:''
+    const seatedAct=seatActivity(travel.seat())
+    const hint=now<till?notice:tube.riding()?'':kick?'X · Kick':travel.seat()?(seatedAct?'X · '+seatedAct.label+' · Stand (move)':'X · Stand'):active?'X · '+active.label:''
     if(hint!==$('hint').textContent)$('hint').textContent=hint
     const motionEl=$('motion-note')
     if(motionEl){
-      const motionText=formatReducedMotionIndicator(atmo.reducedMotionIndicator?.())
+      const alarmInfo=atmo.alarmState?.()
+      const alarmBanner=curReduced&&alarmInfo?.active?alarmInfo.banner:''
+      const motionText=alarmBanner||formatReducedMotionIndicator(atmo.reducedMotionIndicator?.())
       motionEl.textContent=motionText
       motionEl.hidden=!motionText
     }
-    const movingInput=Boolean(effectiveInput.x||effectiveInput.y||walker.active()||p.moving||p.jump>0||tube.riding())
-    const activeAnim=Boolean((emoteUntil&&now<emoteUntil)||p.emote==='fall'||p.drunk>0||(!curReduced))
+    const movingInput=Boolean(effectiveInput.x||effectiveInput.y||walker.active()||p.moving||p.jump>0||tube.riding()||poolAnimator?.isRunning())
+    const activeAnim=Boolean((emoteUntil&&now<emoteUntil)||p.emote==='fall'||p.drunk>0||atmo.alarmState?.()?.active||(!curReduced))
     const sig=curReduced?visualSignature(now):''
     if(curReduced&&sig!==lastIdleVisualSig)scheduler?.markDirty()
     const plan=scheduler?scheduler.step(now,lastWorkMs,movingInput||activeAnim):{shouldDraw:true,requestIdleStop:false}
@@ -1200,9 +1514,23 @@ if (HAS_DOM) {
     const id=scope==='guest'?local('seed','u-'+crypto.randomUUID().replaceAll('-','').repeat(2)):scope
     save('seed',id)
     const n=parseInt(id.slice(-6),16)||101
-    Object.assign(player,{id,name:local('name',store?.actor?.alias||defaultAlias(n)),color:local('color',colors[n%colors.length]),avatar:store?.actor?.avatar||encodePortrait(portraitFor(id)),hue:n%360})
+    const identity=resolvePlayerIdentity({
+      scope,
+      actor:store?.actor,
+      savedName:local('name',null),
+      savedNameEdited:local('nameEdited',false),
+      savedColor:local('color',null),
+      defaultName:defaultAlias(n),
+      defaultColor:colors[n%colors.length],
+      defaultAvatar:encodePortrait(portraitFor(id)),
+    })
+    Object.assign(player,{id,name:identity.name,color:identity.color,avatar:identity.avatar,hue:n%360})
     hide=local('hide',false)
     Object.assign(api,connect(api,destination))
+    const rawWrite=api.write
+    if(typeof rawWrite==='function'){
+      api.write=(k,v)=>rawWrite(k,k==='chess'?trimChessHistory(v,7500):v)
+    }
     api.contacts=contacts(api,()=>{$('spoken').textContent=''})
     addEventListener('storage',api.contacts.storage)
     document.addEventListener('visibilitychange',api.contacts.poll)
@@ -1228,8 +1556,16 @@ if (HAS_DOM) {
     api.skin=skin(api);if(api.skin&&!api.skin.overrides)api.skin.overrides={};api.palette=api.skin.palette
     sprites=art(api,wake);api.cabinet=sprites.cabinet;api.avatar=sprites.avatar
     hotel=floor(api);api.objects=hotel.objects;api.room=hotel.room
-    for(const o of hotel.objects)if(api.skin.labels[o.kind])o.label=api.skin.labels[o.kind]
+    for(const o of hotel.objects){
+      baseLabels.set(o,o.label)
+      if(api.skin.labels?.[o.kind])o.label=api.skin.labels[o.kind]
+    }
     tube=warehouse(api);atmo=atmosphere(api);travel=movement(player,api)
+    poolAnimator=createPoolAnimator({
+      reducedMotion:()=>isReduced(),
+      onFrame:balls=>{livePoolBalls=balls;wake()},
+      onDone:()=>{livePoolBalls=null;wake()},
+    })
     api.stand=travel.stand
     Object.assign(preferences,options(local('controls',{tapWalk:local('tapWalk',false)})))
     walker=clickWalk(api,tube,o=>{travel.stand();interact(o,true)})
@@ -1246,8 +1582,8 @@ if (HAS_DOM) {
       if(!ctx){readRoom();return}
       performance.mark('super:first-frame')
       import('./marks.mjs').then(module=>{
-        chrome=module.chrome(api.skin.id)
         marks=module
+        chrome=hydrateSkinMarks({api,module,explicitSkinApplied})
         wake()
       }).catch(()=>{})
     })

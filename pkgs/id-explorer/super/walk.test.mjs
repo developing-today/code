@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {floor,spawn} from './floor.mjs'
 import {catalog,gap,movement} from './play.mjs'
-import {warehouse} from './tube.mjs'
+import {warehouse,WAREHOUSE_W,WAREHOUSE_H} from './tube.mjs'
 import {clickWalk,destinations} from './walk.mjs'
 import {obstacleMap,validateTrace} from './world.mjs'
 
@@ -36,7 +36,7 @@ function hotel(start=spawn){
   return {p,states,actions,messages,nav,api,points,frame,finish,tube,feet,blocked,log}
 }
 
-test('walk around reception using ordinary inputs, pass the plant opening, and replay the sampled route',()=>{
+test('walk around reception using ordinary inputs, route east via Hall into Atrium, and replay the sampled route',()=>{
   const h=hotel(),goal={x:-700,y:2310}
   assert.ok(h.nav.go(goal))
   assert.deepEqual(h.log,[['input',{action:'walk',phase:'start',dx:goal.x-spawn.x,dy:goal.y-spawn.y,kind:undefined}]])
@@ -44,7 +44,8 @@ test('walk around reception using ordinary inputs, pass the plant opening, and r
   assert.equal(h.log.at(-1)[1].phase,'arrive')
   assert.ok(Math.hypot(h.p.x-goal.x,h.p.y-goal.y)<=1)
   assert.deepEqual(h.actions,[])
-  assert.ok(h.points.some(p=>p.y<2850&&p.y>2820&&p.x< -724))
+  // Reception-to-Atrium wall at y=2640 is solid, so route bypasses east through Hall.
+  assert.ok(h.points.some(p=>p.x>=840&&p.y<2640))
   const trace=h.points.filter((_,i)=>i%3===2).map(p=>({...p,ms:150}))
   assert.ok(validateTrace({...spawn,n:0},trace,h.points.length*50,h.blocked))
 })
@@ -127,7 +128,7 @@ test('the freight hall can enter the warehouse, and a remote iris requires walki
   assert.ok(h.nav.go({x:114,y:21}))
   h.finish()
   assert.deepEqual(h.actions.map(o=>o.kind),['terminal'])
-  const x=1088*2000000000,y=-896*2000000000
+  const x=WAREHOUSE_W*2000000000,y=-WAREHOUSE_H*2000000000
   const far=hotel({x:x+185,y:y+18})
   const iris=far.tube.objects(x,y).find(o=>o.kind==='iris')
   assert.ok(far.nav.go(iris))
@@ -137,7 +138,7 @@ test('the freight hall can enter the warehouse, and a remote iris requires walki
 })
 
 test('a wall blocks use even when a player is close to the back of the refrigerator',()=>{
-  const h=hotel({x:868,y:1540})
+  const h=hotel({x:446,y:1868})
   const fridge=h.api.objects.find(o=>o.kind==='fridge')
   assert.ok(gap(h.p,fridge)<42)
   assert.equal(h.nav.go(fridge),false)
@@ -169,7 +170,7 @@ test('walk from reception to the walk-in through the arcade, service door and fr
 })
 
 test('23,040 px requests load only the immediate section, even two billion districts from the lobby',()=>{
-  const h=hotel({x:1088*2000000000,y:-896*2000000000-112})
+  const h=hotel({x:WAREHOUSE_W*2000000000,y:-WAREHOUSE_H*2000000000-112})
   const goal={x:h.p.x+23040,y:h.p.y}
   const original=h.tube.objects
   let queries=0
@@ -195,7 +196,7 @@ test('23,040 px requests load only the immediate section, even two billion distr
 
 test('a manual override or a changed deal at a later cabinet cancels the entire itinerary',()=>{
   for(const manual of [true,false]){
-    const h=hotel({x:1088*4,y:-112})
+    const h=hotel({x:WAREHOUSE_W*4,y:-112})
     const machine=h.tube.objects(0,0).find(o=>o.kind==='cabinet')
     assert.ok(h.nav.go(machine))
     for(let i=0;i<30;i++)h.frame()

@@ -1,6 +1,7 @@
 // Local route planning only. The ordinary movement controller remains the sole
 // writer of feet positions, so a tap has the same speed and collisions as a pad.
 import {gap,avatarRadiusPx} from './play.mjs'
+import {WAREHOUSE_W,WAREHOUSE_H,WAREHOUSE_HALF_W} from './tube.mjs'
 
 const cell=16, margin=384, reach=23040, last=2147483647
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y)
@@ -28,7 +29,6 @@ const doors=[
   ['warehouse','back',0,220],
   ['back','arcade',-72,1310],
   ['arcade','atrium',-764,1840],
-  ['atrium','reception',-696,2640],
   ['atrium','hall',928,2260],
   ['reception','hall',928,3280],
   ['bar','hall',928,3792],
@@ -67,18 +67,18 @@ function crossings(from,to){
 // aisle 112 px north of each intersection. At the final northern edge use
 // the southern lane. These are just coordinates, never extra tile loads.
 function lanes(p,q){
-  const x=Math.round(p.x/1088)*1088,u=Math.round(q.x/1088)*1088
-  const row=Math.round(-q.y/896)
-  const y=-row*896+(row===last?112:-112)
+  const x=Math.round(p.x/WAREHOUSE_W)*WAREHOUSE_W,u=Math.round(q.x/WAREHOUSE_W)*WAREHOUSE_W
+  const row=Math.round(-q.y/WAREHOUSE_H)
+  const y=-row*WAREHOUSE_H+(row===last?112:-112)
   const result=[{x,y:p.y}]
   let at=p.y
-  while(Math.abs(y-at)>896){
-    at+=Math.sign(y-at)*896
+  while(Math.abs(y-at)>WAREHOUSE_H){
+    at+=Math.sign(y-at)*WAREHOUSE_H
     result.push({x,y:at})
   }
   result.push({x,y})
   for(let i=x;i!==u;){
-    i+=Math.sign(u-i)*1088
+    i+=Math.sign(u-i)*WAREHOUSE_W
     result.push({x:i,y})
   }
   return result
@@ -103,9 +103,9 @@ function scene(api,tube,p,q){
   const top=Math.min(p.y,q.y)-margin, bottom=Math.max(p.y,q.y)+margin
   const objects=bottom>=220?[...api.objects]:[]
   if(top<220){
-    for(let i=Math.max(0,Math.round(left/1088));i<=Math.min(last,Math.round(right/1088));i++)
-      for(let j=Math.max(0,Math.round(-bottom/896));j<=Math.min(last,Math.round(-top/896));j++)
-        objects.push(...tube.objects(1088*i,-896*j))
+    for(let i=Math.max(0,Math.round(left/WAREHOUSE_W));i<=Math.min(last,Math.round(right/WAREHOUSE_W));i++)
+      for(let j=Math.max(0,Math.round(-bottom/WAREHOUSE_H));j<=Math.min(last,Math.round(-top/WAREHOUSE_H));j++)
+        objects.push(...tube.objects(WAREHOUSE_W*i,-WAREHOUSE_H*j))
   }
   return objects
 }
@@ -113,7 +113,7 @@ function scene(api,tube,p,q){
 // Bounds mirror play.mjs. The room envelope has a real opening at x=0.
 // Shutters reserve the entire closed area, including the two threshold sides.
 function available(api,p){
-  if(p.y<220)return p.x>=-524&&p.x<=1088*last&&p.y>=-896*last&&(p.y<=195||Math.abs(p.x)<=49)
+  if(p.y<220)return p.x>=-WAREHOUSE_HALF_W+20&&p.x<=WAREHOUSE_W*last&&p.y>=-WAREHOUSE_H*last&&(p.y<=195||Math.abs(p.x)<=49)
   if(p.x< -1440||p.x>3052||p.y>5316)return false
   if(p.x<=-60&&p.y<=1852&&api.read('arcade',false))return false
   if(p.x>=1888&&p.y<=1312&&api.read('den',false))return false

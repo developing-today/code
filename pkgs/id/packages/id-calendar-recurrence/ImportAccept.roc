@@ -33,7 +33,7 @@ ImportAccept := {}.{
         if List.len(selected) > 128 { Err(Failure.TooManySelections) }
         else { match ImportPreview.preview(current, wire) {
             Err(reason) => Err(Failure.InvalidWire(reason))
-            Ok(fresh) => match validate(fresh.proposed_additions, selected, 0, []) {
+            Ok(fresh) => match validate(index_additions(fresh.proposed_additions), selected, 0, Set.empty()) {
                 Err(reason) => Err(reason)
                 Ok(ids) => apply_selected(current, fresh.proposed_additions, ids, 0, [], [])
             }
@@ -53,35 +53,31 @@ same_addition = |a, b| {
     } }
 }
 
-find_addition : List(Journal.Edit), Str, U64 -> Try(Journal.Event, {})
-find_addition = |edits, wanted, index| match List.get(edits, index) {
-    Err(_) => Err({})
-    Ok(Journal.Edit.Add(event)) =>
-        if wanted == event.id { Ok(event) } else { find_addition(edits, wanted, index + 1) }
-    Ok(_) => find_addition(edits, wanted, index + 1)
-}
+# Fresh additions have unique IDs after the checked portable restore.
+index_additions : List(Journal.Edit) -> Dict(Str, Journal.Event)
+index_additions = |edits| List.fold(edits, Dict.empty(), |by_id, edit| match edit {
+    Journal.Edit.Add(event) => Dict.insert(by_id, event.id, event)
+    _ => by_id
+})
 
-contains_id : List(Str), Str -> Bool
-contains_id = |ids, wanted| List.any(ids, |id| id == wanted)
-
-validate : List(Journal.Edit), List(Journal.Event), U64, List(Str) -> Try(List(Str), ImportAccept.Failure)
+validate : Dict(Str, Journal.Event), List(Journal.Event), U64, Set(Str) -> Try(Set(Str), ImportAccept.Failure)
 validate = |fresh, selected, index, seen| match List.get(selected, index) {
     Err(_) => Ok(seen)
     Ok(pick) =>
-        if contains_id(seen, pick.id) { Err(ImportAccept.Failure.DuplicateSelection(pick.id)) }
-        else { match find_addition(fresh, pick.id, 0) {
+        if Set.contains(seen, pick.id) { Err(ImportAccept.Failure.DuplicateSelection(pick.id)) }
+        else { match Dict.get(fresh, pick.id) {
             Err(_) => Err(ImportAccept.Failure.NotAnAddition(pick.id))
             Ok(now) =>
-                if same_addition(pick, now) { validate(fresh, selected, index + 1, List.append(seen, pick.id)) }
+                if same_addition(pick, now) { validate(fresh, selected, index + 1, Set.insert(seen, pick.id)) }
                 else { Err(ImportAccept.Failure.SelectionChanged(pick.id)) }
         } }
 }
 
-apply_selected : Journal.State, List(Journal.Edit), List(Str), U64, List(Str), List(Journal.Edit) -> Try(ImportAccept.AcceptedEdits, ImportAccept.Failure)
+apply_selected : Journal.State, List(Journal.Edit), Set(Str), U64, List(Str), List(Journal.Edit) -> Try(ImportAccept.AcceptedEdits, ImportAccept.Failure)
 apply_selected = |state, fresh, picks, index, applied, edits| match List.get(fresh, index) {
     Err(_) => Ok({ state, added_ids: applied, edits })
     Ok(Journal.Edit.Add(event)) =>
-        if !contains_id(picks, event.id) { apply_selected(state, fresh, picks, index + 1, applied, edits) }
+        if !Set.contains(picks, event.id) { apply_selected(state, fresh, picks, index + 1, applied, edits) }
         else {
             edit = Journal.Edit.Add(event)
             match Journal.apply(state, edit) {

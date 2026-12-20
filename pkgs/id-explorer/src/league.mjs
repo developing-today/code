@@ -10,25 +10,13 @@ import { hasSoloBoard, validPoints } from "../player/club/app-services.mjs";
 import { midway } from "../../id/examples/roc-web-wasm/web/midway.mjs";
 import { defaultAlias, personID, trueColor } from "../player/club/identity.mjs";
 import { encodePortrait, portraitFor, validPortrait } from "../community/portraits.mjs";
+import { POOL_EXCLUDED_IDS, isPoolExcluded, normalizePoolToken } from "./pool-id.mjs";
+export { POOL_EXCLUDED_IDS, isPoolExcluded };
 
 const headers = { "cache-control": "private, no-store", "x-content-type-options": "nosniff" };
 const ready = new WeakSet();
 const publisher = id => personID(id);
 const LEGACY_AVATARS = new Set(["fox", "owl", "cat", "frog"]);
-const POOL_IDS = new Set([
-  "pool",
-  "super-backroom-pool",
-  "backroom-pool",
-  "super-pool",
-  "pool-table",
-  "backroom-pool-table",
-  "super-pool-table",
-  "super-backroom-pool-table",
-]);
-export const POOL_EXCLUDED_IDS = Object.freeze([...POOL_IDS]);
-const POOL_IDS_FLAT = new Set(POOL_EXCLUDED_IDS.map(id => id.replace(/-/g, "")));
-const POOL_FAST_STRIP_RE = /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u200b-\u200f\u202a-\u202e\u2060-\u2069\u2800\u3164\ufeff\uffa0]+/g;
-const POOL_STRIP_RE = /[\p{M}\p{Cc}\p{Cf}\u00ad\u061c\u115f\u1160\u2800\u3164\uffa0]+/gu;
 const INVALID_TEXT_RE = /[\p{Cc}\p{Cs}\p{Cf}\p{Bidi_Control}\p{Zl}\p{Zp}\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0]/u;
 const HTML_ANGLE_RE = /[<>]/;
 export const TRUST_LEVELS = Object.freeze(["audited", "verified", "self_reported", "offline"]);
@@ -65,33 +53,8 @@ const MAX_SCORE = 1e9;
 const LEGACY_BODY_LIMIT = 1024;
 const GENERALIZED_BODY_LIMIT = 2048;
 
-function stripPoolChars(text) {
-  return text.replace(POOL_FAST_STRIP_RE, "").replace(POOL_STRIP_RE, "");
-}
-
 export function normalizeScopeToken(value) {
-  if (typeof value !== "string") return "";
-  let text = stripPoolChars(value);
-  for (let i = 0; i < 8 && text.includes("%"); i++) {
-    try {
-      const decoded = decodeURIComponent(text);
-      if (decoded === text) break;
-      text = stripPoolChars(decoded);
-    } catch {
-      break;
-    }
-  }
-  text = text.replace(/[\s_./\\-]+/g, "-").replace(/^-+|-+$/g, "");
-  return stripPoolChars(stripPoolChars(text.normalize("NFD")).normalize("NFKC"))
-    .trim()
-    .toLowerCase()
-    .replace(/[\s_./\\-]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-}
-
-export function isPoolExcluded(value) {
-  const norm = normalizeScopeToken(value);
-  return POOL_IDS.has(norm) || POOL_IDS_FLAT.has(norm.replace(/-/g, ""));
+  return normalizePoolToken(value);
 }
 
 function trustRankOf(trust) {

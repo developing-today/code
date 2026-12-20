@@ -129,12 +129,14 @@ small {
 }
 #hint {
   --hint-anchor: top;
-  top: calc(75px + env(safe-area-inset-top));
+  top: calc(max(12px, env(safe-area-inset-top)) + 60px);
   background: #161124e8;
   color: #fff4d6;
   padding: 7px 14px;
+  border: 1px solid #72618c88;
   border-radius: 10px;
-  max-width: 92vw;
+  box-shadow: 0 3px 10px #0d081f80;
+  max-width: min(calc(100vw - 24px), 420px);
   width: max-content;
   font-weight: 600;
   font-size: 14px;
@@ -336,6 +338,9 @@ small {
 }
 #controls[data-mode="edge"] #stick {
   border-color: var(--mint);
+}
+footer[data-mode="edge"] #run {
+  display: none;
 }
 #stick.fast i {
   background: var(--mint);

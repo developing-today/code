@@ -47,6 +47,7 @@ export function watchInsets(doc){
 }
 
 const clamp=(v,low,high)=>low>high?(low+high)/2:Math.max(low,Math.min(v,high))
+const exterior={left:-1460,top:220,right:3072,bottom:5336}
 
 // The center in the previous frame includes a rounded rendering origin.
 // Integrate at full precision to avoid a slow frame-rate-dependent stall.
@@ -66,15 +67,9 @@ export function cameraFrame(previous,player,hotel,{
   const anchorY=H/2+(top-bottom)/2+26*z
   let tx=p.x,ty=p.y+(H/2-anchorY)/z
 
-  // Soft room limits give way to hard visibility limits at a wall. Easing
-  // the camera across a doorway takes precedence over recentering on entry.
-  if(p.y>=220&&!riding&&!reduced){
-    const b=hotel.bounds(p.x,p.y)
-    tx=clamp(tx,b.left+w/2,b.right-w/2)
-    ty=clamp(ty,b.top+h/2,b.bottom-h/2)
-  }
-  // Protect the feet, the full jump arc, the name and nearby action points.
-  // These constraints hold during a transition as well as at rest.
+  // Protect the feet, the full jump arc, the name and nearby action points
+  // first, then let hard room/exterior walls win so comfort offsets never
+  // pull the viewport into void, Warehouse, or adjacent rooms.
   const xMargin=side+Math.min((W-2*side)*.38,104*z)
   const yMin=top+Math.min(height*.7,148*z)
   const yMax=H-bottom-Math.min(height*.24,94*z)
@@ -82,15 +77,70 @@ export function cameraFrame(previous,player,hotel,{
   const minY=p.y+(H/2-yMax)/z,maxY=p.y+(H/2-yMin)/z
   tx=clamp(tx,p.x-xRange,p.x+xRange)
   ty=clamp(ty,minY,maxY)
+  const roomBounds=p.y>=220&&!riding&&!reduced?hotel.bounds(p.x,p.y):null
+  if(roomBounds){
+    tx=clamp(tx,roomBounds.left+w/2,roomBounds.right-w/2)
+    ty=clamp(ty,roomBounds.top+h/2,roomBounds.bottom-h/2)
+  }
   const snap=!previous||previous.w!==w||previous.h!==h||riding||reduced||
     Math.abs(previous.x-p.x)>w||Math.abs(previous.y-p.y)>h
   const seconds=clamp(dt,0,.05)
   const follow=1-Math.exp(-seconds*12)
   const slide=(a,b,length)=>a+clamp((b-a)*follow,-length*2*seconds,length*2*seconds)
-  const cx=snap?tx:clamp(slide(previous.cx,tx,w),p.x-xRange,p.x+xRange)
-  const cy=snap?ty:clamp(slide(previous.cy,ty,h),minY,maxY)
+  let cx=snap?tx:slide(previous.cx,tx,w)
+  let cy=snap?ty:slide(previous.cy,ty,h)
+  if(roomBounds){
+    // Easing across a shared interior doorway takes precedence over snapping
+    // on entry, while never crossing the hotel exterior envelope or allowing
+    // comfort clamping to drift outside the active room bounds.
+    const rLeft=roomBounds.left+w/2,rRight=roomBounds.right-w/2
+    const rTop=roomBounds.top+h/2,rBottom=roomBounds.bottom-h/2
+    if(snap||previous.y<220){
+      cx=clamp(cx,rLeft,rRight)
+      cy=clamp(cy,rTop,rBottom)
+    }else{
+      if(rLeft>rRight)cx=clamp(cx,Math.min(previous.cx,tx),Math.max(previous.cx,tx))
+      else cx=clamp(cx,Math.min(previous.cx,rLeft),Math.max(previous.cx,rRight))
+      if(rTop>rBottom)cy=clamp(cy,Math.min(previous.cy,ty),Math.max(previous.cy,ty))
+      else cy=clamp(cy,Math.min(previous.cy,rTop),Math.max(previous.cy,rBottom))
+      if(w<=exterior.right-exterior.left)cx=clamp(cx,exterior.left+w/2,exterior.right-w/2)
+      if(h<=exterior.bottom-exterior.top)cy=clamp(cy,exterior.top+h/2,exterior.bottom-h/2)
+    }
+  }else if(!snap){
+    cx=clamp(cx,p.x-xRange,p.x+xRange)
+    cy=clamp(cy,minY,maxY)
+  }
   // Mirror the exact transform used by Canvas for hit testing after rounding.
-  const scale=dpr*z,dx=Math.round((w/2-cx)*scale),dy=Math.round((h/2-cy)*scale)
+  // Round inward at clamped wall edges so subpixel rounding never bleeds
+  // past a wall into Warehouse, Atrium, or exterior void.
+  const scale=dpr*z
+  let dx=Math.round((w/2-cx)*scale),dy=Math.round((h/2-cy)*scale)
+  if(roomBounds){
+    const canClampX=(snap||previous.y<220||
+      (previous.cx>=roomBounds.left+w/2-.5&&previous.cx<=roomBounds.right-w/2+.5))&&
+      roomBounds.right-roomBounds.left>=w
+    const canClampY=(snap||previous.y<220||
+      (previous.cy>=roomBounds.top+h/2-.5&&previous.cy<=roomBounds.bottom-h/2+.5))&&
+      roomBounds.bottom-roomBounds.top>=h
+    if(canClampX){
+      const minDx=Math.ceil((w-roomBounds.right)*scale)
+      const maxDx=Math.floor(-roomBounds.left*scale)
+      if(minDx<=maxDx)dx=clamp(dx,minDx,maxDx)
+    }else if(exterior.right-exterior.left>=w&&previous&&previous.y>=220){
+      const minDx=Math.ceil((w-exterior.right)*scale)
+      const maxDx=Math.floor(-exterior.left*scale)
+      if(minDx<=maxDx)dx=clamp(dx,minDx,maxDx)
+    }
+    if(canClampY){
+      const minDy=Math.ceil((h-roomBounds.bottom)*scale)
+      const maxDy=Math.floor(-roomBounds.top*scale)
+      if(minDy<=maxDy)dy=clamp(dy,minDy,maxDy)
+    }else if(exterior.bottom-exterior.top>=h&&previous&&previous.y>=220){
+      const minDy=Math.ceil((h-exterior.bottom)*scale)
+      const maxDy=Math.floor(-exterior.top*scale)
+      if(minDy<=maxDy)dy=clamp(dy,minDy,maxDy)
+    }
+  }
   const x=w/2-dx/scale,y=h/2-dy/scale
   const labels={left:x-w/2+6,right:x+w/2-6,top:y-h/2+top/z,bottom:y+h/2-bottom/z}
   return {x,y,w,h,cx,cy,zoom:z,scale,dx,dy,labels}

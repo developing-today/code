@@ -8,6 +8,12 @@ Pure Roc parsing and precedence for exact [Semantic Versioning 2.0.0](https://se
 - `Semver.is_prerelease(version)` and `Semver.is_stable(version)` classify parsed versions (`is_stable` requires `major != "0"` and no prerelease identifiers).
 - Numeric components are compared without integer conversion, including components larger than a machine integer. Each operand is limited to 512 UTF-8 bytes.
 
+`Semver.change(left, right)` reports the highest changed component and
+the left version's precedence relative to the right. Build-only changes
+are equivalent. A move from a prerelease to its matching final version
+changes prerelease precedence, not the core numbers. This describes two
+exact versions; it does not recommend a release bump or change any tags.
+
 The exact parser does not permit loose prefixes, partial versions, or whitespace.
 The consumer pins exact ordering and malformed cases.
 

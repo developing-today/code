@@ -10,6 +10,7 @@ const idPattern = /^[a-f0-9]{64}$/;
 const signaturePattern = /^[a-f0-9]{128}$/;
 const limit = 4 * 1024 * 1024;
 const prefix = "replay-objects/v1/";
+const quarantinePrefix = "replay-objects/v1/quarantine/";
 export const evidencePath = "/try/" + prefix;
 export const keysPath = "/.well-known/id-run-keys.json";
 const algorithm = "Ed25519";
@@ -104,7 +105,8 @@ export function runServices(storage, bucket, issuer) {
 }
 
 async function retain(bucket, id, bytes, trust, keyId, label = {}) {
-  await bucket.put(prefix + id, bytes, {
+  const objectPrefix = trust === "official" ? prefix : quarantinePrefix;
+  await bucket.put(objectPrefix + id, bytes, {
     onlyIf: { etagDoesNotMatch: "*" },
     customMetadata: { ...label, trust, keyId },
     httpMetadata: { contentType: "application/octet-stream" },
@@ -162,11 +164,14 @@ export async function evidenceResponse(request, env, actor, admit) {
     const cursor = url.searchParams.get("cursor") || undefined;
     if (cursor && cursor.length > 2048) return fail(400);
     const key = await env.runKey();
-    const page = await env.PACKAGES.list({ prefix, cursor, limit: 100, include: ["customMetadata"] });
+    const seen = new Set();
     const objects = [];
+    const page = await env.PACKAGES.list({ prefix, cursor, limit: 100, include: ["customMetadata"] });
     for (const object of page.objects) {
-      const candidate = object.key.slice(prefix.length);
-      if (!idPattern.test(candidate)) continue;
+      if (object.key.startsWith(quarantinePrefix)) continue;
+      const candidate = object.key.startsWith(prefix) ? object.key.slice(prefix.length) : "";
+      if (!idPattern.test(candidate) || seen.has(candidate)) continue;
+      seen.add(candidate);
       const trust = object.customMetadata?.keyId === key.keyId ? object.customMetadata.trust : "untrusted";
       if (trust === "official") {
         const { kind, appId, score, receivedAt } = object.customMetadata;
@@ -174,7 +179,19 @@ export async function evidenceResponse(request, env, actor, admit) {
           ...(score && receivedAt ? { score: Number(score), receivedAt: Number(receivedAt) } : {}) });
       } else if (include) objects.push({ id: candidate, trust, warning: true });
     }
-    return Response.json({ objects, cursor: page.truncated ? page.cursor : null }, { headers: noStore });
+    let nextCursor = page.truncated ? page.cursor : null;
+    if (include) {
+      const qPage = await env.PACKAGES.list({ prefix: quarantinePrefix, limit: 100, include: ["customMetadata"] });
+      for (const object of qPage.objects) {
+        const candidate = object.key.startsWith(quarantinePrefix) ? object.key.slice(quarantinePrefix.length) : "";
+        if (!idPattern.test(candidate) || seen.has(candidate)) continue;
+        seen.add(candidate);
+        const trust = object.customMetadata?.keyId === key.keyId ? object.customMetadata.trust : "untrusted";
+        objects.push({ id: candidate, trust, warning: true });
+      }
+      if (!nextCursor && qPage.truncated) nextCursor = qPage.cursor;
+    }
+    return Response.json({ objects, cursor: nextCursor }, { headers: noStore });
   }
   if (!idPattern.test(id)) return fail(404);
   const bucket = env.PACKAGES;
@@ -193,7 +210,12 @@ export async function evidenceResponse(request, env, actor, admit) {
     return Response.json({ id, trust, warning: trust !== "official" }, { headers: noStore });
   }
   if (!read) return fail(405);
-  const item = await bucket.get(prefix + id);
+  let item = await bucket.get(prefix + id);
+  let fromQuarantine = false;
+  if (!item && include) {
+    item = await bucket.get(quarantinePrefix + id);
+    fromQuarantine = Boolean(item);
+  }
   if (!item) return fail(404);
   if (item.size > limit) return fail(502);
   const bytes = new Uint8Array(await item.arrayBuffer());
@@ -201,6 +223,7 @@ export async function evidenceResponse(request, env, actor, admit) {
   const trust = await inspect(bytes, await env.runKey());
   if (!trust) return fail(502);
   if (trust !== "official" && !include) return fail(404);
+  if (fromQuarantine && trust === "official") return fail(502);
   return new Response(bytes, { headers: { ...noStore, "content-type": "application/json",
     "content-security-policy": "sandbox; default-src 'none'", "x-id-trust": trust,
     "x-id-object-sha256": id, ...(trust === "official" ? {} :

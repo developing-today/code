@@ -2,7 +2,7 @@
 
 Epic #27657 · Baseline 04ea14c60d44 · 18 December 2026
 
-[Current status of all 289 requirements](status.md) · [Verification log, screenshots and measured limits](verification.md) · [Detailed design and checks](granular-breakdown.md) · [Cloudflare primitives evaluation (`S4.18`)](../2026-12-19T01-35-00Z_eval_cf_primitives/2026-12-19T01-35-00Z_eval_cf_primitives.md)
+[Current status of all 289 requirements](status.md) · [Verification log, screenshots and measured limits](verification.md) · [Detailed design and checks](granular-breakdown.md) · [2026-12-19 Improvement Program](2026-12-19_improvement-program.md) · [Cloudflare primitives evaluation (`S4.18`)](../2026-12-19T01-35-00Z_eval_cf_primitives/2026-12-19T01-35-00Z_eval_cf_primitives.md)
 
 The five supplied drawings control the route, orientation and proportions. Implement an original social hotel with one shared official space. Treat optional ideas as explicit design targets. Keep secrets out of onboarding. Record evidence per check. A branch, a passing test and a live release are different milestones.
 

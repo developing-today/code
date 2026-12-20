@@ -172,11 +172,26 @@ fleet queue dispatch --repo developing-today/code --ref "$ref" \
   --dispatch --json
 ```
 
-Choose `mac`, `windows`, or `gnome`. A path shown as `<not rendered>` may
-be intentionally excluded by a conditional. Differences are printed for
-review and do not fail the command by default. For a fixture that should
-match, insert `--check` before the platform name to print differences and
-return a failure status. Unreadable or invalid fixtures fail in either mode.
+Choose `mac`, `windows`, or `gnome` for one comparison, or `all` to compare
+Web with all three native targets. A path shown as `<not rendered>` may
+be intentionally excluded by a conditional. In the remote shell, use `-`
+for the fixture argument and pipe or redirect UTF-8 markup into the command.
+The same 1 MiB input limit applies to standard input.
+
+For a fixture that should match on every target, replace the arguments
+after the final `--` in the remote command with
+`--json --check all path/to/fixture.xml`. The example writes one JSON object
+with `schema: 1` and a `comparisons` array. Each rendered target lists its
+`differences` by document path, with `web_role` and `native_role` fields.
+A `null` role means that side did not render the path. If a target cannot be
+previewed, its comparison carries an `error` instead.
+
+Differences alone do not fail the command unless you supply `--check`. In
+check mode a difference returns exit status 1 after the full report is
+written, so an automated check can preserve its output for review. Invalid
+or unreadable fixtures fail before writing a report; an unavailable target
+also fails even without `--check`.
+
 A zero-difference result only covers declared roles in these artifacts.
 It does not prove accessible names, action identity, keyboard focus, or what
 assistive technology announces.

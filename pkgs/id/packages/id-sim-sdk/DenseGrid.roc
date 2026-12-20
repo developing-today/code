@@ -84,6 +84,24 @@ DenseGrid(a) := { columns : U64, rows : U64, cells : List(a) }.{
         }
     }
 
+    ## Read only the visible overlap of a non-wrapping signed viewport.
+    ## Offsets describe how many columns/rows were clipped from its origin.
+    ## The budget limits copied cells, not the size of the requested view.
+    clipped_window_signed : DenseGrid(a), I64, I64, U64, U64, U64 -> Try({ grid : DenseGrid(a), skip_columns : U64, skip_rows : U64 }, [Empty, OverCellBudget, Outside])
+    clipped_window_signed = |grid, x, y, width, height, max_cells| {
+        if width == 0 or height == 0 { Err(Empty) }
+        else {
+            match (clip_axis(x, grid.columns, width), clip_axis(y, grid.rows, height)) {
+                (Ok(visible_x), Ok(visible_y)) =>
+                    match window(grid, visible_x.destination, visible_y.destination, visible_x.count, visible_y.count, max_cells) {
+                        Ok(cropped) => Ok({ grid: cropped, skip_columns: visible_x.source, skip_rows: visible_y.source })
+                        Err(problem) => Err(problem)
+                    }
+                _ => Err(Outside)
+            }
+        }
+    }
+
     ## Read one tile on a wrapping map without copying a viewport.
     ## Normalize both axes before computing the row-major offset.
     get_wrapped : DenseGrid(a), U64, U64 -> Try(a, [InvalidSource])
@@ -188,7 +206,7 @@ DenseGrid(a) := { columns : U64, rows : U64, cells : List(a) }.{
     ## Neither source nor destination is modified on refusal.
     paste_clipped : DenseGrid(a), I64, I64, U64, DenseGrid(a) -> Try(DenseGrid(a), [OverCellBudget, Outside])
     paste_clipped = |grid, x, y, max_changed, patch| {
-        match (clip_paste_axis(x, grid.columns, patch.columns), clip_paste_axis(y, grid.rows, patch.rows)) {
+        match (clip_axis(x, grid.columns, patch.columns), clip_axis(y, grid.rows, patch.rows)) {
             (Ok(visible_x), Ok(visible_y)) => {
                 width = visible_x.count
                 height = visible_y.count
@@ -203,14 +221,14 @@ DenseGrid(a) := { columns : U64, rows : U64, cells : List(a) }.{
         }
     }
 
-    clip_paste_axis : I64, U64, U64 -> Try({ source : U64, destination : U64, count : U64 }, [Outside])
-    clip_paste_axis = |position, destination_size, source_size| {
+    clip_axis : I64, U64, U64 -> Try({ source : U64, destination : U64, count : U64 }, [Outside])
+    clip_axis = |position, destination_size, source_size| {
         if position < 0 {
-            # Check against the bounded patch extent before negating, so
-            # the minimum signed coordinate is rejected without overflow.
-            if position <= -U64.to_i64_wrap(source_size) { Err(Outside) }
+            # Take the magnitude without negating I64.min. A requested
+            # extent may exceed I64.max even though the overlap is bounded.
+            source = I64.to_u64_wrap(-(position + 1)) + 1
+            if source >= source_size { Err(Outside) }
             else {
-                source = I64.to_u64_wrap(-position)
                 remaining = source_size - source
                 count = if remaining < destination_size { remaining } else { destination_size }
                 Ok({ source, destination: 0, count })
@@ -258,6 +276,19 @@ DenseGrid(a) := { columns : U64, rows : U64, cells : List(a) }.{
                 Ok(write_rows(grid, x, y, width, height, |_| stripe))
             }
         }
+    }
+
+    ## Fill only the visible intersection of a signed rectangle and the grid.
+    ## The budget counts visible writes, including cells already equal to value.
+    ## Empty rectangles and rectangles wholly outside the grid are refused.
+    fill_rectangle_clipped : DenseGrid(a), I64, I64, U64, U64, U64, a -> Try(DenseGrid(a), [Empty, OverCellBudget, Outside])
+    fill_rectangle_clipped = |grid, x, y, width, height, max_changed, value| {
+        if width == 0 or height == 0 { Err(Empty) }
+        else { match (clip_axis(x, grid.columns, width), clip_axis(y, grid.rows, height)) {
+            (Ok(horizontal), Ok(vertical)) =>
+                fill_rectangle(grid, horizontal.destination, vertical.destination, horizontal.count, vertical.count, max_changed, value)
+            _ => Err(Outside)
+        } }
     }
 
     ## Copy a rectangle within one grid, as if the source were captured

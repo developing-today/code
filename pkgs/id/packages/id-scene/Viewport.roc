@@ -24,6 +24,44 @@ Viewport := {}.{
         }
     }
 
+    Contain := { canvas : Size, pixels : Size, left : U64, top : U64 }.{}
+
+    ## Fit with a rational scale; floor the non-limiting pixel extent.
+    ## Center, biasing any odd extra margin toward right or bottom.
+    contain : Size, Size -> Try(Contain, [EmptyCanvas, TooSmall, ExtentTooLarge])
+    contain = |canvas, surface| {
+        if canvas.width == 0 or canvas.height == 0 { Err(EmptyCanvas) }
+        else if !bounded(canvas) or !bounded(surface) { Err(ExtentTooLarge) }
+        else {
+            # Cross-products stay in U64 because all extents fit U32.
+            width_product = surface.width * canvas.height
+            height_product = surface.height * canvas.width
+            pixels = if width_product <= height_product {
+                { width: surface.width, height: width_product / canvas.width }
+            } else {
+                { width: height_product / canvas.height, height: surface.height }
+            }
+            if pixels.width == 0 or pixels.height == 0 { Err(TooSmall) }
+            else { Ok({ canvas, pixels, left: (surface.width - pixels.width) / 2,
+                top: (surface.height - pixels.height) / 2 }) }
+        }
+    }
+
+    ## In a downscaled view, a pixel picks the first logical cell it covers.
+    ## Letterbox pixels and the right/bottom edges are outside.
+    pick_contained : Contain, Point -> Try(Point, [Outside])
+    pick_contained = |view, pixel| {
+        if !bounded(view.canvas) or !bounded(view.pixels) or view.canvas.width == 0 or view.canvas.height == 0 or
+            pixel.x < view.left or pixel.y < view.top { Err(Outside) }
+        else {
+            x = pixel.x - view.left
+            y = pixel.y - view.top
+            if x >= view.pixels.width or y >= view.pixels.height { Err(Outside) }
+            else { Ok({ x: x * view.canvas.width / view.pixels.width,
+                y: y * view.canvas.height / view.pixels.height }) }
+        }
+    }
+
     ## Letterbox margins are outside, including the first pixel past the canvas.
     pick : Fit, Point -> Try(Point, [Outside])
     pick = |view, pixel| {
@@ -92,3 +130,6 @@ Viewport := {}.{
         }
     }
 }
+
+bounded : Viewport.Size -> Bool
+bounded = |size| size.width <= 4_294_967_295 and size.height <= 4_294_967_295

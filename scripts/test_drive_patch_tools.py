@@ -194,6 +194,66 @@ class DrivePatchToolsTests(unittest.TestCase):
             )
             self.assertEqual(r_clean.returncode, 0)
 
+    def test_dedupe_extracts_indented_primary_sources_bullets(self) -> None:
+        sample = (
+            "# Closure Expressions\n\n"
+            "- **Primary Sources**:\n"
+            "  - Rust Ref -- Closures: <https://doc.rust-lang.org/reference/expressions/closure-expr.html>\n"
+            "  - Rust Ref -- Types: <http://DOC.RUST-LANG.ORG/reference/types/closure.html#sec>\n"
+            "- **Other**:\n"
+            "  - Ignore: https://example.com/unrelated\n"
+        )
+        extracted = dpt.extract_urls_from_text(sample)
+        self.assertIn(
+            "https://doc.rust-lang.org/reference/expressions/closure-expr.html",
+            extracted,
+        )
+        self.assertIn(
+            "https://doc.rust-lang.org/reference/types/closure.html",
+            extracted,
+        )
+        self.assertNotIn("https://example.com/unrelated", extracted)
+
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            existing = (
+                repo
+                / "doc"
+                / "20261219124658_research_supplement-rust-closure-expressions"
+            )
+            existing.mkdir(parents=True)
+            (existing / "README.md").write_text(sample, encoding="utf-8")
+
+            cand = repo / "research-supplement-closures-dup-v1"
+            cand.mkdir()
+            (cand / "0001.patch").write_text(
+                GOOD_DOC_PATCH.replace(
+                    "https://example.com/spec/alpha",
+                    "https://doc.rust-lang.org/reference/expressions/closure-expr.html",
+                ),
+                encoding="utf-8",
+            )
+            script = str(Path(__file__).resolve().parent / "drive_patch_tools.py")
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    script,
+                    "dedupe",
+                    "--repo-root",
+                    str(repo),
+                    str(cand),
+                    "--json",
+                ],
+                text=True,
+                capture_output=True,
+            )
+            self.assertNotEqual(res.returncode, 0)
+            colls = json.loads(res.stdout)["collisions"][0]["collisions"]
+            self.assertTrue(
+                any("closure-expr.html" in c for c in colls),
+                f"Expected closure-expr.html collision, got {colls}",
+            )
+
     def test_verify_batch_zero_test_guard_and_disjointness(self) -> None:
         self.assertEqual(
             dpt.parse_cargo_test_output(
@@ -263,6 +323,169 @@ class DrivePatchToolsTests(unittest.TestCase):
             },
         ]
         self.assertEqual(dpt.check_sheet_ops_against_formulas(formulas, good_ops), [])
+
+    def test_archive_planner_routes_and_verifies_ancestors(self) -> None:
+        entries = [
+            {
+                "folder_id": "id-landed",
+                "folder_name": "s1",
+                "disposition": "landed",
+                "merge_sha": "aaa111",
+            },
+            {
+                "folder_id": "id-dup",
+                "folder_name": "s2",
+                "disposition": "duplicate",
+            },
+            {
+                "folder_id": "id-sup",
+                "folder_name": "s3",
+                "disposition": "superseded",
+            },
+            {
+                "folder_id": "id-bad",
+                "folder_name": "s4",
+                "disposition": "landed",
+                "merge_sha": "deadbeef",
+            },
+            {
+                "folder_id": "id-nosha",
+                "folder_name": "s5",
+                "disposition": "landed",
+            },
+        ]
+        moves, errors = dpt.plan_drive_archive(
+            entries,
+            repo_root=Path("."),
+            ancestor_checker=lambda sha: sha == "aaa111",
+        )
+        self.assertEqual(len(moves), 3)
+        self.assertEqual(moves[0]["dest_folder_id"], dpt.DEFAULT_LANDED_FOLDER_ID)
+        self.assertEqual(moves[1]["dest_folder_id"], dpt.DEFAULT_SUPERSEDED_FOLDER_ID)
+        self.assertEqual(moves[2]["dest_folder_id"], dpt.DEFAULT_SUPERSEDED_FOLDER_ID)
+        self.assertEqual(len(errors), 2)
+        self.assertTrue(any("not an ancestor" in e for e in errors))
+        self.assertTrue(any("requires merge_sha" in e for e in errors))
+
+    def test_archive_cli_dry_run_formula_block_and_mock_execute(self) -> None:
+        from unittest import mock
+
+        repo_root = str(Path(__file__).resolve().parents[1])
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            disp = d / "disp.json"
+            disp.write_text(
+                json.dumps(
+                    [
+                        {
+                            "folder_id": "f1",
+                            "folder_name": "series-1",
+                            "disposition": "landed",
+                            "merge_sha": "HEAD",
+                        },
+                        {
+                            "folder_id": "f2",
+                            "folder_name": "series-2",
+                            "disposition": "duplicate",
+                        },
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            formulas = d / "formulas.json"
+            formulas.write_text(
+                json.dumps({"Summary & Census": [["H", "V"], ["T", "=SUM(B1:B1)"]]}),
+                encoding="utf-8",
+            )
+            bad_ops = d / "bad_ops.json"
+            bad_ops.write_text(
+                json.dumps(
+                    [
+                        {
+                            "op": "write",
+                            "range": "'Summary & Census'!B2:B2",
+                            "data": [["1"]],
+                        }
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            good_ops = d / "good_ops.json"
+            good_ops.write_text(
+                json.dumps(
+                    [
+                        {
+                            "op": "write",
+                            "range": "'Summary & Census'!A2:A2",
+                            "data": [["ok"]],
+                        }
+                    ]
+                ),
+                encoding="utf-8",
+            )
+
+            with mock.patch.object(dpt.subprocess, "run") as mrun:
+                mrun.return_value = mock.Mock(returncode=0, stdout="", stderr="")
+                rc_bad = dpt.main(
+                    [
+                        "archive",
+                        "--disposition-json",
+                        str(disp),
+                        "--repo-root",
+                        repo_root,
+                        "--main-ref",
+                        "HEAD",
+                        "--formulas-json",
+                        str(formulas),
+                        "--ops-json",
+                        str(bad_ops),
+                        "--execute",
+                        "--json",
+                    ]
+                )
+                self.assertEqual(rc_bad, 1)
+                self.assertFalse(
+                    any(
+                        c.args[0][:3] == ["gdrive", "mutate", "mv"]
+                        for c in mrun.call_args_list
+                    )
+                )
+
+            calls: list[list[str]] = []
+
+            def fake_run(cmd: list[str], **kwargs: object) -> mock.Mock:
+                calls.append(cmd)
+                return mock.Mock(returncode=0, stdout="{}", stderr="")
+
+            with mock.patch.object(dpt.subprocess, "run", side_effect=fake_run):
+                rc_ok = dpt.main(
+                    [
+                        "archive",
+                        "--disposition-json",
+                        str(disp),
+                        "--repo-root",
+                        repo_root,
+                        "--main-ref",
+                        "HEAD",
+                        "--formulas-json",
+                        str(formulas),
+                        "--ops-json",
+                        str(good_ops),
+                        "--execute",
+                        "--json",
+                    ]
+                )
+                self.assertEqual(rc_ok, 0)
+                mv_calls = [c for c in calls if c[:3] == ["gdrive", "mutate", "mv"]]
+                self.assertEqual(len(mv_calls), 2)
+                self.assertEqual(
+                    mv_calls[0],
+                    ["gdrive", "mutate", "mv", "f1", dpt.DEFAULT_LANDED_FOLDER_ID],
+                )
+                self.assertEqual(
+                    mv_calls[1],
+                    ["gdrive", "mutate", "mv", "f2", dpt.DEFAULT_SUPERSEDED_FOLDER_ID],
+                )
 
 
 if __name__ == "__main__":

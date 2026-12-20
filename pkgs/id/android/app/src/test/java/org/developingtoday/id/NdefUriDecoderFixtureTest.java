@@ -1,14 +1,20 @@
 package org.developingtoday.id;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /** SDK-free fixture oracles for the reader-independent NDEF URI decoder. */
 public final class NdefUriDecoderFixtureTest {
     private NdefUriDecoderFixtureTest() {}
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws IOException {
         acceptsOneUnabridgedIdUriRecord();
         rejectsNoRecordAndMultipleRecords();
         rejectsUnsupportedRecordKinds();
@@ -17,6 +23,7 @@ public final class NdefUriDecoderFixtureTest {
         rejectsOversizedAndMalformedUtf8Payloads();
         previewOmitsExtrasAndBoundsUntrustedText();
         handlesNullInputsBoundaryLengthsAndEmptyNamespaces();
+        verifiesSharedIdUriFixtures();
         System.out.println("PASS: Android NDEF URI fixtures");
     }
 
@@ -165,6 +172,211 @@ public final class NdefUriDecoderFixtureTest {
 
         if (!NdefUriDecoder.previewText(null).isEmpty()) {
             throw new AssertionError("previewText(null) must return empty string");
+        }
+    }
+
+    private static void verifiesSharedIdUriFixtures() throws IOException {
+        Path fixturePath = Path.of("../uri/ndef-id-uri-fixtures.json");
+        String json = Files.readString(fixturePath, StandardCharsets.UTF_8);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> root = (Map<String, Object>) new JsonReader(json).parse();
+        String schema = (String) root.get("schema");
+        if (!"ndef-id-uri-fixtures/v1".equals(schema)) {
+            throw new AssertionError("unexpected fixture schema: " + schema);
+        }
+        long maxBytes = ((Number) root.get("max_id_uri_bytes")).longValue();
+        if (maxBytes != NdefUriDecoder.MAX_ID_URI_BYTES) {
+            throw new AssertionError("max_id_uri_bytes mismatch: " + maxBytes);
+        }
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> cases = (List<Map<String, Object>>) root.get("cases");
+        if (cases == null || cases.isEmpty()) {
+            throw new AssertionError("shared id:// fixture list must be non-empty");
+        }
+        for (Map<String, Object> row : cases) {
+            String name = (String) row.get("name");
+            String uri = (String) row.get("uri");
+            boolean accepts = (Boolean) row.get("ndef_accepts");
+            String rejection = (String) row.get("ndef_rejection");
+            NdefUriDecoder.Result result = NdefUriDecoder.decode(
+                    List.of(uriRecord((byte) 0, bytes(uri))));
+            if (accepts) {
+                if (rejection != null) {
+                    throw new AssertionError(name + ": accepted row must have null ndef_rejection");
+                }
+                if (!(result instanceof NdefUriDecoder.Candidate candidate)
+                        || !candidate.uriText().equals(uri)) {
+                    throw new AssertionError(name + ": expected Candidate for " + uri + " but got " + result);
+                }
+            } else {
+                NdefUriDecoder.Rejection expected = NdefUriDecoder.Rejection.valueOf(rejection);
+                if (!(result instanceof NdefUriDecoder.Rejected rejected)
+                        || rejected.reason() != expected) {
+                    throw new AssertionError(name + ": expected " + expected + " but got " + result);
+                }
+            }
+        }
+    }
+
+    /** Minimal dependency-free RFC 8259 JSON parser for fixture files. */
+    private static final class JsonReader {
+        private final String input;
+        private int pos;
+
+        JsonReader(String input) {
+            this.input = input;
+        }
+
+        Object parse() {
+            skipWhitespace();
+            Object value = readValue();
+            skipWhitespace();
+            if (pos != input.length()) {
+                throw new IllegalArgumentException("trailing JSON content at index " + pos);
+            }
+            return value;
+        }
+
+        private Object readValue() {
+            skipWhitespace();
+            if (pos >= input.length()) {
+                throw new IllegalArgumentException("unexpected end of JSON");
+            }
+            char ch = input.charAt(pos);
+            return switch (ch) {
+                case '{' -> readObject();
+                case '[' -> readArray();
+                case '"' -> readString();
+                case 't' -> readLiteral("true", Boolean.TRUE);
+                case 'f' -> readLiteral("false", Boolean.FALSE);
+                case 'n' -> readLiteral("null", null);
+                default -> {
+                    if (ch == '-' || (ch >= '0' && ch <= '9')) {
+                        yield readInteger();
+                    }
+                    throw new IllegalArgumentException("unexpected JSON char '" + ch + "' at " + pos);
+                }
+            };
+        }
+
+        private Map<String, Object> readObject() {
+            expect('{');
+            Map<String, Object> map = new LinkedHashMap<>();
+            skipWhitespace();
+            if (peek('}')) {
+                pos++;
+                return map;
+            }
+            while (true) {
+                skipWhitespace();
+                String key = readString();
+                skipWhitespace();
+                expect(':');
+                Object value = readValue();
+                map.put(key, value);
+                skipWhitespace();
+                if (peek('}')) {
+                    pos++;
+                    return map;
+                }
+                expect(',');
+            }
+        }
+
+        private List<Object> readArray() {
+            expect('[');
+            List<Object> list = new ArrayList<>();
+            skipWhitespace();
+            if (peek(']')) {
+                pos++;
+                return list;
+            }
+            while (true) {
+                list.add(readValue());
+                skipWhitespace();
+                if (peek(']')) {
+                    pos++;
+                    return list;
+                }
+                expect(',');
+            }
+        }
+
+        private String readString() {
+            expect('"');
+            StringBuilder out = new StringBuilder();
+            while (pos < input.length()) {
+                char ch = input.charAt(pos++);
+                if (ch == '"') {
+                    return out.toString();
+                }
+                if (ch == '\\') {
+                    if (pos >= input.length()) {
+                        throw new IllegalArgumentException("unterminated escape at " + pos);
+                    }
+                    char esc = input.charAt(pos++);
+                    switch (esc) {
+                        case '"', '\\', '/' -> out.append(esc);
+                        case 'b' -> out.append('\b');
+                        case 'f' -> out.append('\f');
+                        case 'n' -> out.append('\n');
+                        case 'r' -> out.append('\r');
+                        case 't' -> out.append('\t');
+                        case 'u' -> {
+                            if (pos + 4 > input.length()) {
+                                throw new IllegalArgumentException("truncated \\u escape at " + pos);
+                            }
+                            out.append((char) Integer.parseInt(input.substring(pos, pos + 4), 16));
+                            pos += 4;
+                        }
+                        default -> throw new IllegalArgumentException("invalid escape \\" + esc);
+                    }
+                } else {
+                    out.append(ch);
+                }
+            }
+            throw new IllegalArgumentException("unterminated JSON string");
+        }
+
+        private Long readInteger() {
+            int start = pos;
+            if (peek('-')) {
+                pos++;
+            }
+            while (pos < input.length() && Character.isDigit(input.charAt(pos))) {
+                pos++;
+            }
+            return Long.parseLong(input.substring(start, pos));
+        }
+
+        private Object readLiteral(String literal, Object value) {
+            if (!input.startsWith(literal, pos)) {
+                throw new IllegalArgumentException("expected " + literal + " at " + pos);
+            }
+            pos += literal.length();
+            return value;
+        }
+
+        private void skipWhitespace() {
+            while (pos < input.length()) {
+                char ch = input.charAt(pos);
+                if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') {
+                    pos++;
+                } else {
+                    break;
+                }
+            }
+        }
+
+        private boolean peek(char ch) {
+            return pos < input.length() && input.charAt(pos) == ch;
+        }
+
+        private void expect(char ch) {
+            if (!peek(ch)) {
+                throw new IllegalArgumentException("expected '" + ch + "' at " + pos);
+            }
+            pos++;
         }
     }
 

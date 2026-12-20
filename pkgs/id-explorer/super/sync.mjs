@@ -3,7 +3,7 @@ import {safetyLink} from './safety.mjs'
 import {roomLink} from './places.mjs'
 // Local motion and drawing never wait for the network. Only the server advances
 // shared revisions. A disputed or oversized trace stays local until confirmed.
-import {replayTrip} from './tube.mjs'
+import {replayTrip,WAREHOUSE_W,WAREHOUSE_H,WAREHOUSE_HALF_W} from './tube.mjs'
 
 const VALID_SYNC=new Set(['live','stale','offline-authored*'])
 const SCALE_CLASSES=new Set(['small','medium','large'])
@@ -48,7 +48,7 @@ async function expectedActor(scope,key) {
 // sample must still pass the current world's checks before enabling writes.
 const validPoint=q=>Number.isFinite(q?.x)&&Number.isFinite(q.y)&&
   Number.isSafeInteger(q.n)&&q.n>=0&&q.n<Number.MAX_SAFE_INTEGER&&
-  (q.y<220 ? q.x>=-544&&q.x<=1088*2**31&&q.y>=-896*2**31 :
+  (q.y<220 ? q.x>=-WAREHOUSE_HALF_W&&q.x<=WAREHOUSE_W*2**31&&q.y>=-WAREHOUSE_H*2**31 :
     q.x>=-1460&&q.x<=3072&&q.y<=5336)
 function restorePoints(anchor,points) {
   if(!validPoint(anchor)||!Array.isArray(points)||points.length>256)return null
@@ -168,6 +168,10 @@ export function connect(api,route=null) {
   }
   const flush=setInterval(persist,2500)
   function read(k,fallback) {return optimistic.get(k)??(frozen?.state??state)[k]?.value??fallback}
+  function readConfirmed(k,fallback) {
+    const entry=(frozen?.state??state)[k]
+    return entry?.syncState==='offline-authored*'?fallback:entry?.value??fallback
+  }
   function syncState(k){
     if(k===undefined)return online()?'live':frozen||!ready?'stale':'offline-authored*'
     if(optimistic.has(k))return 'offline-authored*'
@@ -407,12 +411,14 @@ export function connect(api,route=null) {
     })
   }
   function receive(m) {
+    if(!m||typeof m!=='object')return
     seen=performance.now()
     if(m.type==='seat-denied'){
       if(m.request===seatRequest&&claimedSeat&&p.seat===claimedSeat&&p.emote==='sit'){
         api.stand?.()
         p.emote=''
         delete p.seat
+        claimedSeat=undefined
         api.say(m.reason==='occupied'?'Seat taken · try the next one':'Move closer to the seat')
       }
       return
@@ -427,11 +433,24 @@ export function connect(api,route=null) {
       }
       return
     }
-    if(m.type==='postcard')return mail.receive(m)
-    if(m.type==='shop')return shop.receive(m)
-    if(m.type==='friends')return friendsClient.receive(m)
-    if(m.type==='place')return link.receive(m)
+    if(m.type==='postcard'){
+      if(m.actor!==undefined&&m.actor!==attached)return
+      return mail.receive(m)
+    }
+    if(m.type==='shop'){
+      if(m.actor!==undefined&&m.actor!==attached)return
+      return shop.receive(m)
+    }
+    if(m.type==='friends'){
+      if(m.actor!==undefined&&m.actor!==attached)return
+      return friendsClient.receive(m)
+    }
+    if(m.type==='place'){
+      if(m.actor!==undefined&&m.actor!==attached)return
+      return link.receive(m)
+    }
     if(m.type==='safety'){
+      if(m.actor!==undefined&&m.actor!==attached)return
       if(m.blocks)dirty=true
       return safety.receive(m)
     }
@@ -510,7 +529,7 @@ export function connect(api,route=null) {
     // alone advance the local anchor. Apply repeated peer updates in order.
     if(m.type==='poses'&&Array.isArray(m.players))for(const q of m.players)if(q&&typeof q==='object'&&typeof q.id==='string'&&q.id!==attached)members.set(q.id,sanitizePeer(q))
     if(m.type==='leave') members.delete(m.id)
-    if(m.type==='chat'&&online()&&!safety.hidden(m.player.id)) api.message(m.player,m.text,m.seq,m.proof)
+    if(m.type==='chat'&&online()&&m.player&&typeof m.player==='object'&&typeof m.player.id==='string'&&m.player.id.length>0&&!safety.hidden(m.player.id)) api.message(m.player,m.text,m.seq,m.proof,m.channel)
     if(m.type==='edit') {
       optimistic.delete(m.key)
       state[m.key]={rev:m.rev,value:m.value,...(VALID_SYNC.has(m.syncState)?{syncState:m.syncState}:{})}
@@ -575,11 +594,17 @@ export function connect(api,route=null) {
         details.emote=''
         delete details.seat
         delete details.seatRequest
+        claimedSeat=undefined
       }
       send({type:'hi',batch:1,registry:1,syncState:1,key,expected,...(currentInterest?{interest:currentInterest}:{}),...link.hello(),...details})
     }
     leaseStart=performance.now()
-    ws.onmessage=e=>{if(ws===socket&&!closed&&ws.readyState===1) receive(JSON.parse(e.data))}
+    ws.onmessage=e=>{
+      if(ws!==socket||closed||ws.readyState!==1)return
+      let data
+      try{data=JSON.parse(e.data)}catch{return}
+      receive(data)
+    }
     ws.onclose=e=>{
       if(ws!==socket) return
       if(e.code===4004||(route&&e.code===4001)||(!admitted&&e.code!==4002))return denyRoom(e.reason)
@@ -653,6 +678,6 @@ export function connect(api,route=null) {
     withdrawScore,rallyInput,rallyScores,online,validating,people,read,write,writable,watch,chat,pose,transit,stop,
     // Additive Batch B3 APIs (never break main.mjs or existing 19 keys):
     shop:guarded(shop.request),friends:guarded(friendsClient.request),
-    subscribe,syncState,fixtureStates,achievements,displayAchievement,
+    subscribe,syncState,fixtureStates,achievements,displayAchievement,confirmed:readConfirmed,
   }
 }

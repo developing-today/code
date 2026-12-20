@@ -40,3 +40,11 @@ from a shared tick sequence. Rendering frequency remains a host choice.
 
 Run `roc test packages/id-scene/tests/package.roc` from `pkgs/id` with the
 repository compiler on the remote runner.
+
+Viewport.contain fits a logical surface at a fractional scale when integer
+scaling would waste space or refuse a smaller display. The non-limiting
+extent is floored to whole pixels; if an extent would disappear, it returns
+TooSmall instead. Pointer picking excludes letterbox margins and maps to
+the first logical cell covered by each pixel, so some cells are not
+individually selectable when the display is smaller than the canvas.
+Each extent is bounded to U32; existing whole-number scaling is unchanged.

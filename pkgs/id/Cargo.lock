@@ -5691,6 +5691,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "id-pcap"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "ed25519-dalek 3.0.0",
+ "id-core",
+ "id-sync",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "id-pg"
 version = "0.1.0"
 dependencies = [
@@ -5747,6 +5761,7 @@ name = "id-render"
 version = "0.1.0"
 dependencies = [
  "accesskit",
+ "serde_json",
 ]
 
 [[package]]

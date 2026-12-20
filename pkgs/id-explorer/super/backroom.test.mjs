@@ -1,6 +1,13 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {rack,place,shoot,chessStart,move,legal,tablePoint,pickBall} from './backroom.mjs'
+import {
+  rack,place,shoot,raycastAim,createPoolAnimator,
+  chessStart,move,legal,
+  checkersStart,checkersLegal,checkersMove,checkersWinner,validCheckers,
+  tableStart,normalizeTable,seatViewsBlack,TABLE_HISTORY_MAX,
+  tablePoint,pickBall
+} from './backroom.mjs'
+import {tableTransition} from './table-authority.mjs'
 
 test('Touch oracle • portrait and landscape select the same balls, including overlapping touch targets and the tray',()=>{
   const {balls}=rack()
@@ -268,7 +275,8 @@ test('ORA-BR-POOL-POINTER • F7 throwing setPointerCapture + outside release cl
   canvas.onpointerdown({isPrimary:true,button:0,pointerId:3,clientX:250,clientY:190,buttons:1})
   canvas.onpointerup({isPrimary:true,pointerId:3,clientX:200,clientY:190})
   assert.equal(writes.length,1,'new drag after outside release shoots normally')
-  while(rafQueue.length) rafQueue.shift()(performance.now()+10000)
+  let rafTime=0
+  while(rafQueue.length) rafQueue.shift()(rafTime+=10000)
   // buttons===0 on pointermove also clears drag cleanly.
   canvas.onpointerdown({isPrimary:true,button:0,pointerId:4,clientX:190,clientY:190,buttons:1})
   assert.equal(winListeners.get('pointerup')?.size,1,'window pointerup attached for pointer 4')
@@ -284,7 +292,7 @@ test('ORA-BR-POOL-POINTER • F7 throwing setPointerCapture + outside release cl
   canvas.onpointerup({isPrimary:true,pointerId:7,clientX:120,clientY:190})
   assert.equal(writes.length,2,'active drag on pointer 7 completes normally after unrelated primary pointerup')
   assert.equal(winListeners.get('pointerup')?.size,0)
-  while(rafQueue.length) rafQueue.shift()(performance.now()+10000)
+  while(rafQueue.length) rafQueue.shift()(rafTime+=10000)
   // Listener cleanup on close.
   canvas.onpointerdown({isPrimary:true,button:0,pointerId:5,clientX:190,clientY:190,buttons:1})
   assert.equal(winListeners.get('pointerup')?.size,1,'window pointerup attached for pointer 5')
@@ -347,7 +355,7 @@ test('ORA-BR-SEAT-ROUTE • #27771 collisions stop south from north chair and we
     assert.ok(p.x<=466,name+' should reach west aisle, x='+p.x)
     const toSink=stepTo({...p},552,1735)
     assert.equal(near(toSink,world.objects)?.kind,'sink',name+' -> sink')
-    const toFridge=stepTo(stepTo({...toSink},640,1680),702,1540)
+    const toFridge=stepTo(stepTo({...toSink},446,1680),446,1725)
     assert.equal(near(toFridge,world.objects)?.kind,'fridge',name+' -> fridge')
     for(const o of solid) assert.ok(gap(toFridge,o)>=9.5,name+' clipped '+o.kind)
   }
@@ -385,5 +393,434 @@ test('ORA-BR-POOL-PBT • 200 seeded shots preserve bounds, determinism, separat
       }
     }
     assert.ok(Buffer.byteLength(JSON.stringify({balls:end,shot:{from:balls,angle,power}}))<8192)
+  }
+})
+
+test('oracle: createPoolAnimator handles rAF timestamp t < performance.now() and animates every frame sequentially',()=>{
+  const frames=[[0],[1],[2],[3]]
+  const seen=[]
+  let done=0
+  const queue=[]
+  const anim=createPoolAnimator({
+    fps:60,
+    raf:cb=>{queue.push(cb);return queue.length},
+    caf(){},
+    onFrame:(frame,idx)=>seen.push([idx,frame[0]]),
+    onDone:()=>done++
+  })
+  const perfNow=performance.now()
+  assert.equal(anim.play(frames,{racked:false}),true)
+  assert.equal(anim.isRunning(),true)
+  assert.deepEqual(seen,[[0,0]],'frame 0 renders immediately')
+  // Simulate browsers where rAF timestamp lags far behind performance.now().
+  const t0=perfNow-5000
+  queue.shift()(t0)
+  assert.deepEqual(seen.at(-1),[0,0],'first rAF callback anchors start to t0, never snapping')
+  assert.equal(done,0)
+  // Out-of-order negative delta clamps to 0 without terminating.
+  queue.shift()(t0-12)
+  assert.deepEqual(seen.at(-1),[0,0])
+  assert.equal(done,0)
+  // Advance sequentially through frames 1, 2, 3 then finish.
+  queue.shift()(t0+17)
+  queue.shift()(t0+34)
+  queue.shift()(t0+51)
+  assert.equal(done,0)
+  assert.deepEqual(seen.map(s=>s[0]),[0,0,0,1,2,3])
+  queue.shift()(t0+70)
+  assert.equal(done,1)
+  assert.equal(anim.isRunning(),false)
+})
+
+test('oracle: raycastAim stops at first ball and cushion without passing through rack',()=>{
+  const {balls}=rack()
+  // Aim straight east from cue [190,190] into apex ball 1 [470,190].
+  const hitRack=raycastAim(balls,0,800)
+  assert.equal(hitRack.hit,'ball')
+  assert.equal(hitRack.target,1)
+  assert.equal(hitRack.x,446)
+  assert.equal(hitRack.y,190)
+  assert.equal(hitRack.distance,256)
+  // Aim straight west into left cushion x=54.
+  const hitLeft=raycastAim(balls,Math.PI,800)
+  assert.equal(hitLeft.hit,'cushion')
+  assert.equal(hitLeft.target,-1)
+  assert.ok(Math.abs(hitLeft.x-54)<1e-9)
+  assert.ok(Math.abs(hitLeft.y-190)<1e-9)
+  // Aim straight north into top cushion y=54.
+  const hitTop=raycastAim(balls,-Math.PI/2,800)
+  assert.equal(hitTop.hit,'cushion')
+  assert.ok(Math.abs(hitTop.x-190)<1e-9)
+  assert.ok(Math.abs(hitTop.y-54)<1e-9)
+  // Aim straight south into bottom cushion y=326.
+  const hitBot=raycastAim(balls,Math.PI/2,800)
+  assert.equal(hitBot.hit,'cushion')
+  assert.ok(Math.abs(hitBot.x-190)<1e-9)
+  assert.ok(Math.abs(hitBot.y-326)<1e-9)
+  // Shorter maxLen stops cleanly before impact.
+  const capped=raycastAim(balls,0,100)
+  assert.equal(capped.hit,null)
+  assert.equal(capped.distance,100)
+  assert.equal(capped.x,290)
+  // Missing cue ball returns null.
+  assert.equal(raycastAim([null,...balls.slice(1)],0),null)
+})
+
+test('oracle: table-authority preserves shot id within 0.5px tolerance and strips id on larger divergence or pocket mismatch',()=>{
+  const {balls:from}=rack()
+  const shot={from,angle:0,power:.86}
+  const expected=shoot(from,0,.86).at(-1)
+  // Exact match preserves id.
+  const exact=tableTransition('pool',{balls:from},{id:'exact',balls:expected,shot})
+  assert.equal(exact.id,'exact')
+  assert.deepEqual(exact.balls,expected)
+  // Sub-0.5px rounding drift preserves id while still returning authoritative balls.
+  const nudged=expected.map((b,i)=>i===0&&b?[b[0]+0.3,b[1]-0.2]:b)
+  const close=tableTransition('pool',{balls:from},{id:'close',balls:nudged,shot})
+  assert.equal(close.id,'close')
+  assert.deepEqual(close.balls,expected)
+  // >= 0.5px drift strips id for client correction.
+  const drifted=expected.map((b,i)=>i===0&&b?[b[0]+0.5,b[1]]:b)
+  const far=tableTransition('pool',{balls:from},{id:'far',balls:drifted,shot})
+  assert.equal('id' in far,false)
+  assert.deepEqual(far.balls,expected)
+  // Pocket mismatch strips id even if only one ball differs.
+  const pocketMismatch=expected.map((b,i)=>i===1?null:b)
+  const pocketed=tableTransition('pool',{balls:from},{id:'pkt',balls:pocketMismatch,shot})
+  assert.equal('id' in pocketed,false)
+})
+
+test('oracle: checkers enforces diagonal moves, mandatory captures, multi-jump, king promotion ending turn, and win detection',()=>{
+  const start=checkersStart()
+  assert.equal(validCheckers(start),true)
+  assert.equal(start.board.split('').filter(c=>c==='w').length,12)
+  assert.equal(start.board.split('').filter(c=>c==='b').length,12)
+  // Starting position has 7 legal forward diagonal moves for white.
+  const opening=checkersLegal(start)
+  assert.equal(opening.length,7)
+  assert.ok(opening.every(m=>m.capture===undefined&&(m.to>>3)===(m.from>>3)-1))
+  const afterOpen=checkersMove(start,opening[0])
+  assert.equal(afterOpen.turn,'b')
+  assert.equal(afterOpen.chain,-1)
+
+  // Mandatory capture suppresses non-capturing diagonal moves.
+  const capBoard=Array(64).fill('.')
+  capBoard[42]='w' // (5,2)
+  capBoard[35]='b' // (4,3)
+  capBoard[46]='w' // (5,6) - can step, must not be legal while capture exists
+  const capState={board:capBoard.join(''),turn:'w',chain:-1}
+  const capMoves=checkersLegal(capState)
+  assert.deepEqual(capMoves,[{from:42,to:28,capture:35}])
+
+  // Multi-jump sequence keeps turn and sets chain to landing square.
+  const multiBoard=Array(64).fill('.')
+  multiBoard[49]='w' // (6,1)
+  multiBoard[42]='b' // (5,2)
+  multiBoard[26]='b' // (3,2)
+  const multi1=checkersMove({board:multiBoard.join(''),turn:'w',chain:-1},{from:49,to:35,capture:42})
+  assert.equal(multi1.turn,'w')
+  assert.equal(multi1.chain,35)
+  assert.equal(multi1.board[42],'.')
+  const multi2Moves=checkersLegal(multi1)
+  assert.deepEqual(multi2Moves,[{from:35,to:17,capture:26}])
+  const multi2=checkersMove(multi1,multi2Moves[0])
+  assert.equal(multi2.turn,'b')
+  assert.equal(multi2.chain,-1)
+  assert.equal(multi2.board[26],'.')
+  assert.equal(multi2.board[17],'w')
+
+  // King promotion on jump ends turn even if a backward jump would be available.
+  const promoBoard=Array(64).fill('.')
+  promoBoard[19]='w' // (2,3)
+  promoBoard[10]='b' // (1,2)
+  promoBoard[8]='b'  // (1,0) - backward-right jump from (0,1) would be 16 if already king
+  const promoNext=checkersMove({board:promoBoard.join(''),turn:'w',chain:-1},{from:19,to:1,capture:10})
+  assert.equal(promoNext.board[1],'W')
+  assert.equal(promoNext.turn,'b')
+  assert.equal(promoNext.chain,-1)
+
+  // Win detection when current player has zero legal moves (eliminated or blocked).
+  const wonBoard=Array(64).fill('.')
+  wonBoard[19]='W'
+  assert.equal(checkersWinner({board:wonBoard.join(''),turn:'b',chain:-1}),'w')
+  assert.equal(checkersWinner(start),null)
+  // Light-square pieces fail validation.
+  const badBoard=Array(64).fill('.')
+  badBoard[0]='w'
+  assert.equal(validCheckers({board:badBoard.join(''),turn:'w',chain:-1}),false)
+})
+
+test('oracle: seatViewsBlack orients board by seated chair without mutating shared state, flip preserves both boards, and history + recordGraph track turns/flips/resets',t=>{
+  assert.equal(seatViewsBlack({seatFacing:()=>'south'}),true)
+  assert.equal(seatViewsBlack({seatFacing:()=>'north'}),false)
+  assert.equal(seatViewsBlack({seat:()=>({x:550,y:1468})}),true)
+  assert.equal(seatViewsBlack({seat:()=>({x:550,y:1612})}),false)
+  assert.equal(seatViewsBlack({}),false)
+
+  // Build minimal DOM mock for backroom('chess', api).
+  const oldDoc=Object.getOwnPropertyDescriptor(globalThis,'document')
+  const oldMM=Object.getOwnPropertyDescriptor(globalThis,'matchMedia')
+  const tiles=[]
+  const mkEl=tag=>{
+    const el={
+      tagName:tag.toUpperCase(),
+      attrs:new Map(),
+      dataset:{},
+      textContent:'',
+      className:'',
+      tabIndex:0,
+      children:[],
+      append(c){this.children.push(c);if(tag==='div'&&el===boardEl)tiles.push(c)},
+      setAttribute(k,v){this.attrs.set(k,String(v))},
+      getAttribute(k){return this.attrs.get(k)},
+      animate(){},
+      focus(){}
+    }
+    return el
+  }
+  const boardEl=mkEl('div'), outputEl=mkEl('output'), flipBtn=mkEl('button'), resetBtn=mkEl('button')
+  const root={
+    innerHTML:'',className:'',
+    querySelector(s){
+      if(s==='.br-board')return boardEl
+      if(s==='output')return outputEl
+      if(s==='[data-flip]')return flipBtn
+      if(s==='[data-reset]')return resetBtn
+      return null
+    }
+  }
+  let createdRoot=false
+  Object.defineProperty(globalThis,'document',{
+    value:{createElement:tag=>tag==='div'&&!createdRoot?(createdRoot=true,root):mkEl(tag)},
+    configurable:true
+  })
+  Object.defineProperty(globalThis,'matchMedia',{value:()=>({matches:true}),configurable:true})
+  t.after(()=>{
+    if(oldDoc)Object.defineProperty(globalThis,'document',oldDoc);else delete globalThis.document
+    if(oldMM)Object.defineProperty(globalThis,'matchMedia',oldMM);else delete globalThis.matchMedia
+  })
+
+  let stored=null
+  let seatY=1468 // North chair views Black at bottom
+  const graphEvents=[]
+  const writes=[]
+  backroom('chess',{
+    panel:()=>({append(){}}),
+    read:(_,f)=>stored??f,
+    write:(_,v)=>{stored=v;writes.push(v);return true},
+    watch(){},
+    sound(){},
+    actor:()=>'alice',
+    seat:()=>({x:550,y:seatY}),
+    recordGraph:ev=>graphEvents.push(ev)
+  })
+  // North chair flips view so White's h1 is top-left (idx 0) and Black's a8 is bottom-right (idx 63).
+  assert.equal(tiles[0].dataset.coord,'h1')
+  assert.equal(tiles[63].dataset.coord,'a8')
+  // Move e2 (52) -> e4 (36) by clicking tiles matching data-coord.
+  const tileByCoord=coord=>tiles.find(tile=>tile.dataset.coord===coord)
+  tileByCoord('e2').onclick()
+  tileByCoord('e4').onclick()
+  const afterChessMove=stored
+  assert.equal(afterChessMove.mode,'chess')
+  assert.equal(afterChessMove.chess.board[36],'P')
+  assert.equal(afterChessMove.chess.turn,'b')
+  assert.equal(afterChessMove.history.length,1)
+  assert.equal(afterChessMove.history[0].kind,'move')
+  assert.equal(afterChessMove.history[0].mode,'chess')
+  assert.deepEqual(afterChessMove.history[0].move,[52,36])
+  // Board state has flipped=false (chair orientation never mutates shared state).
+  assert.equal(afterChessMove.chess.flipped,false)
+
+  // Flip to Checkers: preserves chess board untouched.
+  flipBtn.onclick()
+  assert.equal(stored.mode,'checkers')
+  assert.deepEqual(stored.chess,afterChessMove.chess)
+  assert.equal(stored.history.at(-1).kind,'flip')
+  assert.equal(stored.history.at(-1).mode,'checkers')
+
+  // Make a legal checkers move: white man at a3 (40) -> b4 (33).
+  tileByCoord('a3').onclick()
+  tileByCoord('b4').onclick()
+  const afterCheckersMove=stored
+  assert.equal(afterCheckersMove.checkers.board[33],'w')
+  assert.equal(afterCheckersMove.checkers.turn,'b')
+  assert.deepEqual(afterCheckersMove.chess,afterChessMove.chess)
+  assert.equal(afterCheckersMove.history.at(-1).kind,'move')
+  assert.equal(afterCheckersMove.history.at(-1).mode,'checkers')
+
+  // Flip back to Chess: BOTH boards remain intact identically.
+  flipBtn.onclick()
+  assert.equal(stored.mode,'chess')
+  assert.deepEqual(stored.chess,afterChessMove.chess)
+  assert.deepEqual(stored.checkers,afterCheckersMove.checkers)
+
+  // Reset only resets the active game (chess), preserving checkers.
+  resetBtn.onclick()
+  assert.equal(resetBtn.textContent,'Reset board?')
+  resetBtn.onclick()
+  assert.deepEqual(stored.chess,chessStart())
+  assert.deepEqual(stored.checkers,afterCheckersMove.checkers)
+  assert.equal(stored.history.at(-1).kind,'reset')
+  assert.equal(stored.history.at(-1).mode,'chess')
+  assert.equal(graphEvents.length,writes.length)
+  assert.ok(stored.history.length<=TABLE_HISTORY_MAX)
+
+  // Legacy flat chess read upgrades seamlessly via normalizeTable.
+  const legacy=move(chessStart(),{from:52,to:36})
+  const upgraded=normalizeTable(legacy)
+  assert.equal(upgraded.mode,'chess')
+  assert.deepEqual(upgraded.chess,legacy)
+  assert.deepEqual(upgraded.checkers,checkersStart())
+})
+
+test('oracle: table-authority validates dual chess/checkers/history transitions and rejects cross-board mutations',()=>{
+  const s0=tableStart()
+  const e4=move(s0.chess,{from:52,to:36})
+  const h1={actor:'alice',at:1,kind:'move',mode:'chess',move:[52,36]}
+  const s1={mode:'chess',chess:e4,checkers:s0.checkers,history:[h1]}
+  assert.deepEqual(tableTransition('chess',s0,s1),s1)
+  // Legacy flat chess upgrades to dual on first dual transition.
+  const fromLegacy=tableTransition('chess',s0.chess,s1)
+  assert.deepEqual(fromLegacy,s1)
+
+  // Flip preserves both boards.
+  const h2={actor:'alice',at:2,kind:'flip',mode:'checkers',move:null}
+  const s2={mode:'checkers',chess:e4,checkers:s0.checkers,history:[h1,h2]}
+  assert.deepEqual(tableTransition('chess',s1,s2),s2)
+
+  // Cross-board mutation during flip rejected.
+  assert.equal(tableTransition('chess',s1,{...s2,chess:chessStart()}),null)
+  // Illegal checkers move rejected.
+  const badCk={...s2,checkers:{...s2.checkers,turn:'b'},history:[...s2.history,{actor:'bob',at:3,kind:'move',mode:'checkers',move:[40,33]}]}
+  assert.equal(tableTransition('chess',s2,badCk),null)
+
+  // Valid checkers move preserves chess board.
+  const ckMv=checkersLegal(s2.checkers)[0]
+  const ckNext=checkersMove(s2.checkers,ckMv)
+  const h3={actor:'bob',at:3,kind:'move',mode:'checkers',move:[ckMv.from,ckMv.to]}
+  const s3={mode:'checkers',chess:e4,checkers:ckNext,history:[h1,h2,h3]}
+  assert.deepEqual(tableTransition('chess',s2,s3),s3)
+
+  // Resetting active checkers board preserves chess board.
+  const h4={actor:'bob',at:4,kind:'reset',mode:'checkers',move:null}
+  const s4={mode:'checkers',chess:e4,checkers:checkersStart(),history:[h1,h2,h3,h4]}
+  assert.deepEqual(tableTransition('chess',s3,s4),s4)
+
+  // Wrong history kind rejected.
+  const badHist={...s4,history:[h1,h2,h3,{...h4,kind:'flip'}]}
+  assert.equal(tableTransition('chess',s3,badHist),null)
+
+  // History wipe rejected.
+  assert.equal(tableTransition('chess',s3,{...s4,history:[]}),null)
+})
+
+test('oracle: CRT_PROPS desktop caption matches aria-label and steel wastebasket sits on left side',()=>{
+  const tower=CRT_PROPS.find(p=>p.id==='tower')
+  const trash=CRT_PROPS.find(p=>p.id==='trash')
+  assert.equal(tower.text,'Cream desktop. Still unplugged.')
+  assert.equal(tower.label,'Cream desktop')
+  // Steel wastebasket must sit strictly on the left side of the 620-wide SVG and left of the CRT tower/monitor.
+  assert.ok(trash.x+trash.w<tower.x,'wastebasket must sit left of desktop')
+  assert.ok(trash.x+trash.w/2<310,'wastebasket center must sit on left half')
+  const src=readFileSync(new URL('./backroom.mjs',import.meta.url),'utf8')
+  assert.match(src,/aria-label="Dark CRT on its cream desktop\. A loose plug lies beside a wall socket and a steel wastebasket\."/)
+})
+
+test('oracle: actorName regression (#28296) handles object and function api.player on real chess and checkers moves',t=>{
+  const oldDoc=Object.getOwnPropertyDescriptor(globalThis,'document')
+  const oldMM=Object.getOwnPropertyDescriptor(globalThis,'matchMedia')
+  t.after(()=>{
+    if(oldDoc)Object.defineProperty(globalThis,'document',oldDoc);else delete globalThis.document
+    if(oldMM)Object.defineProperty(globalThis,'matchMedia',oldMM);else delete globalThis.matchMedia
+  })
+  Object.defineProperty(globalThis,'matchMedia',{value:()=>({matches:true}),configurable:true})
+
+  const mountTable=(extraApi)=>{
+    const tiles=[]
+    const mkEl=tag=>({
+      tagName:tag.toUpperCase(),
+      attrs:new Map(),
+      dataset:{},
+      textContent:'',
+      className:'',
+      tabIndex:0,
+      children:[],
+      append(c){this.children.push(c);if(this===boardEl)tiles.push(c)},
+      setAttribute(k,v){this.attrs.set(k,String(v))},
+      getAttribute(k){return this.attrs.get(k)},
+      animate(){},
+      focus(){}
+    })
+    const boardEl=mkEl('div'), outputEl=mkEl('output'), flipBtn=mkEl('button'), resetBtn=mkEl('button')
+    const root={
+      innerHTML:'',className:'',
+      querySelector(s){
+        if(s==='.br-board')return boardEl
+        if(s==='output')return outputEl
+        if(s==='[data-flip]')return flipBtn
+        if(s==='[data-reset]')return resetBtn
+        return null
+      }
+    }
+    let createdRoot=false
+    Object.defineProperty(globalThis,'document',{
+      value:{createElement:tag=>tag==='div'&&!createdRoot?(createdRoot=true,root):mkEl(tag)},
+      configurable:true
+    })
+    let stored=null
+    const graphEvents=[]
+    backroom('chess',{
+      panel:()=>({append(){}}),
+      read:(_,f)=>stored??f,
+      write:(_,v)=>{stored=v;return true},
+      watch(){},
+      sound(){},
+      recordGraph:ev=>graphEvents.push(ev),
+      ...extraApi
+    })
+    const tileByCoord=coord=>tiles.find(tile=>tile.dataset.coord===coord)
+    return {tileByCoord,flipBtn,getStored:()=>stored,graphEvents}
+  }
+
+  const cases=[
+    {label:'object api.player (main.mjs shape)',api:{player:{id:'bob'}},expected:'bob'},
+    {label:'legacy function api.player',api:{player:()=>({id:'carol'})},expected:'carol'},
+    {label:'empty player.id falls back to local',api:{player:{id:''}},expected:'local'},
+    {label:'api.user fallback when no actor/me/player',api:{user:'dave'},expected:'dave'},
+    {label:'empty api falls back to local',api:{},expected:'local'},
+    {label:'null api.player falls back to local',api:{player:null},expected:'local'},
+    {label:'primitive api.player falls back to local',api:{player:'not-an-object'},expected:'local'},
+    {label:'long player.id truncates to 64 chars',api:{player:{id:'x'.repeat(80)}},expected:'x'.repeat(64)},
+    {label:'api.actor takes precedence over object api.player',api:{actor:()=>'alice',player:{id:'bob'}},expected:'alice'},
+    {label:'api.me takes precedence over object api.player',api:{me:()=>({id:'eve'}),player:{id:'bob'}},expected:'eve'},
+    {label:'function api.player returning null falls back to api.user',api:{player:()=>null,user:'frank'},expected:'frank'}
+  ]
+
+  for(const {label,api,expected} of cases){
+    const table=mountTable(api)
+    // Chess move e2 (52) -> e4 (36) reaches makeEntry('move','chess',[52,36]).
+    table.tileByCoord('e2').onclick()
+    table.tileByCoord('e4').onclick()
+    const afterChess=table.getStored()
+    assert.equal(afterChess.chess.turn,'b',label+' chess turn')
+    assert.equal(afterChess.history.at(-1).mode,'chess',label+' chess mode')
+    assert.equal(afterChess.history.at(-1).kind,'move',label+' chess kind')
+    assert.equal(afterChess.history.at(-1).actor,expected,label+' chess history actor')
+    assert.equal(table.graphEvents.at(-1).actor,expected,label+' chess graph actor')
+
+    // Flip to checkers and make legal move a3 (40) -> b4 (33).
+    table.flipBtn.onclick()
+    assert.equal(table.getStored().history.at(-1).kind,'flip',label+' flip kind')
+    assert.equal(table.getStored().history.at(-1).actor,expected,label+' flip actor')
+
+    table.tileByCoord('a3').onclick()
+    table.tileByCoord('b4').onclick()
+    const afterCheckers=table.getStored()
+    assert.equal(afterCheckers.checkers.turn,'b',label+' checkers turn')
+    assert.equal(afterCheckers.history.at(-1).mode,'checkers',label+' checkers mode')
+    assert.equal(afterCheckers.history.at(-1).kind,'move',label+' checkers kind')
+    assert.equal(afterCheckers.history.at(-1).actor,expected,label+' checkers history actor')
+    assert.equal(table.graphEvents.at(-1).actor,expected,label+' checkers graph actor')
   }
 })

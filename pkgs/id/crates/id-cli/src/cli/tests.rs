@@ -975,6 +975,7 @@ fn test_cli_parse_peers_default() {
             no_default_topic,
             no_relay,
             no_mdns,
+            dht,
             node,
             abuse,
         }) => {
@@ -990,6 +991,7 @@ fn test_cli_parse_peers_default() {
             assert!(!no_default_topic);
             assert!(!no_relay);
             assert!(!no_mdns);
+            assert!(!dht);
             assert!(node.is_none());
             assert!(!abuse);
         }
@@ -1974,6 +1976,26 @@ fn test_cli_parse_peers_no_mdns() {
     match cli.command {
         Some(Command::Peers { no_mdns, .. }) => {
             assert!(no_mdns);
+        }
+        _ => panic!("Expected Peers command"),
+    }
+}
+
+#[test]
+fn test_cli_parse_peers_dht() {
+    // Oracle: S5.16 — DHT is strictly opt-in (false by default, true only with --dht).
+    let default_cli = parse_on_big_stack(["id", "peers"]);
+    match default_cli.command {
+        Some(Command::Peers { dht, no_mdns, .. }) => {
+            assert!(!dht);
+            assert!(!no_mdns);
+        }
+        _ => panic!("Expected Peers command"),
+    }
+    let dht_cli = parse_on_big_stack(["id", "peers", "--dht"]);
+    match dht_cli.command {
+        Some(Command::Peers { dht, .. }) => {
+            assert!(dht);
         }
         _ => panic!("Expected Peers command"),
     }

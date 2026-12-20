@@ -104,6 +104,7 @@ fn a_short_chat_panel_keeps_the_newest_line() {
         selector: vec![],
         document: vec![],
         chat: (1..=30).map(|n| format!("[{n}] line {n}")).collect(),
+        form_field_count: 0,
     };
     let terminal = draw(60, 16, &panels, &Prompt::default());
     let buffer = terminal.backend().buffer();
@@ -166,6 +167,7 @@ fn compact_terminals_show_the_focused_panel_and_navigation() {
         selector: vec!["room/across-the-harbor".into()],
         document: vec!["full-width document".into()],
         chat: vec!["full-width message".into()],
+        form_field_count: 0,
     };
     for (focus, visible) in [
         (Focus::Selector, "room/across-the-harbor"),

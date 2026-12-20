@@ -7,10 +7,11 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.res.AssetManager;
 import android.graphics.Bitmap;
-import android.os.Build;
 import android.os.Bundle;
 import android.util.JsonReader;
 import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.RenderProcessGoneDetail;
@@ -54,6 +55,8 @@ public final class PlayerActivity extends Activity {
     private ViewerControls viewer;
     private LaunchpadAudio audio;
     private AudioBridge audioBridge;
+    private GamepadBridge gamepad;
+    private Object backCallback;
     private WebView player;
 
     // Match the generated player manifest against files actually included in the APK.
@@ -143,6 +146,7 @@ public final class PlayerActivity extends Activity {
         viewer = new ViewerControls(this, root, bar, player);
         audio = new LaunchpadAudio(this);
         audioBridge = new AudioBridge(this, audio);
+        gamepad = new GamepadBridge(player);
         WebSettings settings = player.getSettings();
         settings.setAllowContentAccess(false);
         settings.setAllowFileAccess(false);
@@ -165,9 +169,7 @@ public final class PlayerActivity extends Activity {
         // start-full preference; with no saved state the preference decides.
         viewer.restoreInitial(state != null && state.containsKey(FULLSCREEN)
                 ? state.getBoolean(FULLSCREEN) : null);
-        if (Build.VERSION.SDK_INT >= 33)
-            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
-                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::back);
+        backCallback = ViewerControls.registerBackCallback(this, this::back);
     }
 
     @Override protected void onSaveInstanceState(Bundle out) {
@@ -176,6 +178,18 @@ public final class PlayerActivity extends Activity {
         super.onSaveInstanceState(out);
     }
 
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (gamepad != null && player != null && gamepad.handleKeyEvent(event)) return true;
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (gamepad != null && player != null && gamepad.handleMotionEvent(event)) return true;
+        return super.dispatchGenericMotionEvent(event);
+    }
+
+    // Fallback for API 26-32 (and API 33-35 when manifest predictive-back opt-in is absent).
+    // androidx.activity is not a dependency, so API 33+ uses OnBackInvokedCallback directly.
     @SuppressWarnings("deprecation")
     @Override public void onBackPressed() { back(); }
 
@@ -307,6 +321,7 @@ public final class PlayerActivity extends Activity {
             cancelExit();
             files.detach();
             if (audioBridge != null) audioBridge.detach();
+            if (gamepad != null) gamepad.resetMotionCache();
             options.setEnabled(false);
         }
 
@@ -385,6 +400,7 @@ public final class PlayerActivity extends Activity {
 
     @Override protected void onPause() {
         if (audio != null) audio.pause();
+        if (gamepad != null) gamepad.resetMotionCache();
         if (player != null) player.onPause();
         super.onPause();
     }
@@ -404,6 +420,7 @@ public final class PlayerActivity extends Activity {
         cancelExit();
         files.destroy();
         if (audioBridge != null) audioBridge.detach();
+        if (gamepad != null) gamepad.setWebView(null);
         if (player == null) return;
         viewer.exit();
         if (player.getParent() instanceof ViewGroup) ((ViewGroup) player.getParent()).removeView(player);
@@ -412,6 +429,8 @@ public final class PlayerActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        ViewerControls.unregisterBackCallback(this, backCallback);
+        backCallback = null;
         destroyPlayer();
         if (audio != null) audio.release();
         super.onDestroy();

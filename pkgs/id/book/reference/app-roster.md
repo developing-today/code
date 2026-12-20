@@ -1,6 +1,6 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `c52697b04da13494b7bfbece31d700d947bd50beba691972a8f9b2c501e542f9` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `7f5dc4182ecd0948e12cac6fa881d12fef709a7f766f63f4a9f1fa5ff47daac0` (sorted paths and manifest contents).
 
 Tracked app manifests: **285**.
 
@@ -218,7 +218,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `regex-glob-test` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `rent-affordability` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `resistor-code` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
-| `reversi` | `program/` | roc-world, roc-web-wasm |
+| `reversi` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `rhythm-lanes` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `ribbon-rush` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `river-crossing` | `program/` | roc-world, roc-web-wasm, roc-stdio |
@@ -292,4 +292,4 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `window-tax` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `wireguard-planner` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `word-search` | `program/` | roc-world, roc-web-wasm, roc-stdio |
-| `yacht` | `program/` | roc-world, roc-web-wasm |
+| `yacht` | `program/` | roc-world, roc-web-wasm, roc-stdio |

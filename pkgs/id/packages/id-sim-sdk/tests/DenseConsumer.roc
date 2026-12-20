@@ -331,3 +331,140 @@ clipped_paste_fixture = |board, patch| match (
     _ => Bool.False
 }
 expect clipped_paste_fixture(copy_fixture, clipped_patch)
+
+expect {
+    match DenseGrid.clipped_window_signed(copy_fixture, -1, -1, 3, 3, 4) {
+        Ok(view) => view.skip_columns == 1 and view.skip_rows == 1
+            and DenseGrid.dimensions(view.grid) == { columns: 2, rows: 2 }
+            and DenseGrid.values(view.grid) == [0, 1, 4, 5]
+            and DenseGrid.values(copy_fixture) == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+        Err(_) => Bool.False
+    }
+}
+
+expect {
+    match DenseGrid.clipped_window_signed(copy_fixture, -9223372036854775808, 2, 9223372036854775809, 18446744073709551615, 1) {
+        Ok(view) => view.skip_columns == 9223372036854775808 and view.skip_rows == 0
+            and DenseGrid.values(view.grid) == [8]
+        Err(_) => Bool.False
+    }
+}
+
+expect {
+    match (
+        DenseGrid.clipped_window_signed(copy_fixture, -1, -1, 3, 3, 3),
+        DenseGrid.clipped_window_signed(copy_fixture, -9223372036854775808, 0, 9223372036854775808, 1, 1),
+        DenseGrid.clipped_window_signed(copy_fixture, 9223372036854775807, 0, 1, 1, 1),
+        DenseGrid.clipped_window_signed(copy_fixture, 0, 0, 0, 1, 1),
+    ) {
+        (Err(OverCellBudget), Err(Outside), Err(Outside), Err(Empty)) => Bool.True
+        _ => Bool.False
+    }
+}
+
+# Enumerate visible cell coordinates directly, without using another grid
+# crop or the SDK's clipping helpers as the expected-value oracle.
+clipped_window_matches_cells : I64, I64, I64, I64 -> Bool
+clipped_window_matches_cells = |x, y, width, height| {
+    columns = List.fold([0, 1, 2, 3], [], |found, column|
+        if column >= x and column < x + width { List.append(found, column) } else { found }
+    )
+    rows = List.fold([0, 1, 2], [], |found, row|
+        if row >= y and row < y + height { List.append(found, row) } else { found }
+    )
+    expected = List.fold(rows, [], |collected, row|
+        List.concat(collected, List.map(columns, |column| I64.to_u64_wrap(row * 4 + column)))
+    )
+    count = List.len(expected)
+    w = I64.to_u64_wrap(width)
+    h = I64.to_u64_wrap(height)
+    actual = DenseGrid.clipped_window_signed(copy_fixture, x, y, w, h, count)
+    if count == 0 {
+        match actual {
+            Err(Outside) => Bool.True
+            _ => Bool.False
+        }
+    } else {
+        match (actual, DenseGrid.clipped_window_signed(copy_fixture, x, y, w, h, count - 1)) {
+            (Ok(view), Err(OverCellBudget)) =>
+                DenseGrid.values(view.grid) == expected
+                and DenseGrid.dimensions(view.grid) == { columns: List.len(columns), rows: List.len(rows) }
+                and view.skip_columns == I64.to_u64_wrap((List.first(columns) ?? x) - x)
+                and view.skip_rows == I64.to_u64_wrap((List.first(rows) ?? y) - y)
+            _ => Bool.False
+        }
+    }
+}
+
+expect List.all([-3, -1, 0, 2, 3, 4], |x|
+    List.all([-3, -1, 0, 2, 3], |y|
+        List.all([1, 2, 4, 6], |w|
+            List.all([1, 2, 4], |h| clipped_window_matches_cells(x, y, w, h))
+        )
+    )
+)
+
+expect {
+    grid = DenseGrid.from_cells(4, 3, 12, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]) ?? crash "rectangular grid"
+    match (
+        DenseGrid.fill_rectangle_clipped(grid, -2, -1, 4, 3, 4, 99),
+        DenseGrid.fill_rectangle_clipped(grid, 3, 2, 18446744073709551615, 8, 1, 77),
+        DenseGrid.fill_rectangle_clipped(grid, -2, -1, 4, 3, 3, 99),
+        DenseGrid.fill_rectangle_clipped(grid, -9223372036854775808, 0, 2, 1, 12, 6),
+        DenseGrid.fill_rectangle_clipped(grid, 1, 1, 0, 9, 0, 6),
+    ) {
+        (Ok(top), Ok(bottom), Err(OverCellBudget), Err(Outside), Err(Empty)) =>
+            DenseGrid.values(top) == [99, 99, 2, 3, 99, 99, 6, 7, 8, 9, 10, 11]
+            and DenseGrid.values(bottom) == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 77]
+            and DenseGrid.values(grid) == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+        _ => Bool.False
+    }
+}
+
+expect {
+    grid = DenseGrid.filled(2, 2, 4, 0) ?? crash "four cells"
+    match (
+        DenseGrid.fill_rectangle_clipped(grid, -9223372036854775808, -9223372036854775808, 18446744073709551615, 18446744073709551615, 4, 8),
+        DenseGrid.fill_rectangle_clipped(grid, -1, -1, 2, 2, 0, 0),
+    ) {
+        (Ok(filled), Err(OverCellBudget)) => DenseGrid.values(filled) == [8, 8, 8, 8]
+        _ => Bool.False
+    }
+}
+
+# Independent oracle: visit each existing cell and decide whether it is
+# inside the brush. This never calls the SDK viewport/intersection code.
+clipped_brush_matches_cells : I64, I64, I64, I64 -> Bool
+clipped_brush_matches_cells = |x, y, width, height| {
+    original = [0.U64, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+    expected = List.map_with_index(original, |value, i| {
+        col = U64.to_i64_wrap(i % 4)
+        row = U64.to_i64_wrap(i / 4)
+        if col >= x and col < x + width and row >= y and row < y + height { 99 }
+        else { value }
+    })
+    count = List.fold(expected, 0.U64, |n, value| if value == 99 { n + 1 } else { n })
+    w = I64.to_u64_wrap(width)
+    h = I64.to_u64_wrap(height)
+    actual = DenseGrid.fill_rectangle_clipped(copy_fixture, x, y, w, h, count, 99)
+    if count == 0 {
+        match actual {
+            Err(Outside) => Bool.True
+            _ => Bool.False
+        }
+    } else { match (actual, DenseGrid.fill_rectangle_clipped(copy_fixture, x, y, w, h, count - 1, 99)) {
+        (Ok(board), Err(OverCellBudget)) =>
+            DenseGrid.values(board) == expected
+            and DenseGrid.dimensions(board) == { columns: 4, rows: 3 }
+            and DenseGrid.values(copy_fixture) == original
+        _ => Bool.False
+    } }
+}
+
+expect List.all([-3, -1, 0, 2, 3, 4], |x|
+    List.all([-3, -1, 0, 2, 3], |y|
+        List.all([1, 2, 4, 6], |w|
+            List.all([1, 2, 4], |h| clipped_brush_matches_cells(x, y, w, h))
+        )
+    )
+)

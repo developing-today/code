@@ -225,7 +225,7 @@ export function r2CacheHeaders(opts: {
   if (opts.filename) {
     const cleaned = opts.filename
       .replace(/(?:[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff])/g, "_")
-      .replace(/[\u0000-\u001f\u007f"\\]/g, "_");
+      .replace(/[\u0000-\u001f\u007f-\u009f"\\]/g, "_");
     const asciiFallback = cleaned.replace(/[^\x20-\x21\x23-\x5b\x5d-\x7e]/g, "_");
     if (cleaned !== asciiFallback) {
       const encoded = encodeURIComponent(cleaned).replace(
@@ -260,10 +260,10 @@ export async function mintSignedR2Url(opts: {
   ttlSeconds?: number;
   nowSeconds?: number;
 }): Promise<{ url: string; exp: number; sig: string; kind: string; key: string }> {
-  if (!isConfiguredSecret(opts?.secret)) {
+  const secret = opts?.secret;
+  if (!isConfiguredSecret(secret)) {
     throw r2Error(503, "signed_urls_unconfigured", "R2_SIGNED_URL_SECRET is not configured.");
   }
-  const secret = opts.secret;
   const { kind, key } = validateR2ObjectKey(opts.kind, opts.key);
   const ttlRaw = opts.ttlSeconds === undefined ? 300 : opts.ttlSeconds;
   if (
@@ -459,11 +459,41 @@ export class PublicLaunchpad {
   }
   // Bound write attempts before hashing, storage or remote I/O. An expired
   // window is reusable even after hibernation. Quotas remain provisional.
-  admitGraph(actor: string, max = 30) {
+  admitGraph(actor: string, max = 30, bytes?: number, maxBytes?: number) {
+    if (!Number.isSafeInteger(max) || max < 1) return false;
     const sql = this.state.storage.sql;
+    const minute = Math.floor(Date.now() / 60000);
+    if (bytes !== undefined || maxBytes !== undefined) {
+      if (
+        !Number.isSafeInteger(bytes) ||
+        (bytes as number) < 0 ||
+        !Number.isSafeInteger(maxBytes) ||
+        (maxBytes as number) < 0 ||
+        (bytes as number) > (maxBytes as number)
+      ) {
+        return false;
+      }
+      sql.exec(
+        "CREATE TABLE IF NOT EXISTS graph_byte_limits(actor TEXT PRIMARY KEY, window_start INTEGER, n INTEGER, bytes INTEGER)",
+      );
+      sql.exec("CREATE INDEX IF NOT EXISTS graph_byte_limits_window ON graph_byte_limits(window_start)");
+      sql.exec("DELETE FROM graph_byte_limits WHERE window_start < ?", minute);
+      return (
+        sql
+          .exec(
+            `INSERT INTO graph_byte_limits VALUES(?,?,1,?)
+      ON CONFLICT(actor) DO UPDATE SET n=n+1, bytes=bytes+excluded.bytes WHERE n<? AND bytes+excluded.bytes<=? RETURNING n`,
+            actor,
+            minute,
+            bytes,
+            max,
+            maxBytes,
+          )
+          .toArray().length === 1
+      );
+    }
     sql.exec("CREATE TABLE IF NOT EXISTS graph_limits(actor TEXT PRIMARY KEY, window_start INTEGER, n INTEGER)");
     sql.exec("CREATE INDEX IF NOT EXISTS graph_limits_window ON graph_limits(window_start)");
-    const minute = Math.floor(Date.now() / 60000);
     sql.exec("DELETE FROM graph_limits WHERE window_start < ?", minute);
     return (
       sql
@@ -503,8 +533,8 @@ export class PublicLaunchpad {
         (id: string) => this.admitGraph("evidence:" + id, 6),
       );
     if (path === chatInternal) return serveChat(this.state, this.env.STORE, request);
-    if (path === livePath) return serveLive(this, request, this.liveModule);
-    if (path === pairRelayInternal) return servePairRelay(this, request);
+    if (path === livePath) return serveLive(this, request, this.liveModule, this.state, this.env.STORE);
+    if (path === pairRelayInternal) return servePairRelay(this, request, this.state, this.env.STORE);
     if (path === privateStreamInternal) return servePrivateStream(this.state, request, this.env.STORE);
     if (path === privateStreamNotifyInternal) return deliverPrivateNotice(this.state, request, this.env.STORE);
     if (path === privateStreamRevokeInternal) return revokePrivateStream(this.state, request, this.env.STORE);
@@ -579,7 +609,13 @@ export class PublicLaunchpad {
     }
     if (path.startsWith("/internal/loomdeep/"))
       return serveRealm(this, this.state, this.env.STORE, request, this.realmModule);
-    if (path === "/try/realms/api") return routeRealm(request, this.env.STORE, await this.accounts.actor(request));
+    if (path === "/try/realms/api") {
+      const actor = await this.accounts.actor(request);
+      if (request.method === "POST" && !actor.guest && !this.admitGraph("realms:" + actor.id)) {
+        return Response.json({ error: "Take a short break and try again in a minute." }, { status: 429 });
+      }
+      return routeRealm(request, this.env.STORE, actor);
+    }
     if (path === "/try/league/api") {
       return leagueResponse(
         request,
@@ -589,7 +625,10 @@ export class PublicLaunchpad {
         runEnvironment(this.env, origin),
       );
     }
-    if (path === "/try/store/auth") return this.accounts.handle(request);
+    if (path === "/try/store/auth") {
+      const bucket = request.headers.get("x-auth-admission") || "other";
+      return this.accounts.handle(request, (max?: number) => this.admitGraph("auth:" + bucket, max), bucket);
+    }
     if (new URL(request.url).pathname === "/try/graph/api") {
       if (new URL(request.url).searchParams.has("reference")) {
         return graphResponse(request, this.env, null, () =>
@@ -600,7 +639,7 @@ export class PublicLaunchpad {
         request,
         this.env,
         await this.accounts.actor(request),
-        (id: string) => this.admitGraph(id),
+        (id: string, max?: number, bytes?: number, maxBytes?: number) => this.admitGraph(id, max, bytes, maxBytes),
         (room: string) => this.state.waitUntil(notifyChat(this.env.STORE, room)),
       );
     }
@@ -616,7 +655,10 @@ export class PublicLaunchpad {
       } catch (error: any) {
         return Response.json(
           { error: error?.message || "Invalid publisher token." },
-          { status: error?.status || 401, headers: { "cache-control": "private, no-store" } },
+          {
+            status: error?.status || 401,
+            headers: { "cache-control": "private, no-store", "x-content-type-options": "nosniff" },
+          },
         );
       }
     } else {
@@ -663,7 +705,13 @@ export default {
       }
       return superRequest(request, env, actor);
     }
-    if (url.pathname === chatPath) return routeChat(request, env.STORE);
+    if (url.pathname === chatPath) {
+      const headers = new Headers(request.headers);
+      const client = request.headers.get("cf-connecting-ip") || "local";
+      const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("chat:" + client)));
+      headers.set("x-chat-bucket", Array.from(hash.slice(0, 12), (b) => b.toString(16).padStart(2, "0")).join(""));
+      return routeChat(new Request(request, { headers }), env.STORE);
+    }
     if (url.pathname === livePath) return routeLive(request, env.STORE);
     if (url.pathname === pairRelayPath) return routePairRelay(request, env.STORE);
     if (url.pathname === privateStreamPath) return routePrivateStream(request, env.STORE);
@@ -672,6 +720,19 @@ export default {
     if (url.pathname === "/try/player/profile") {
       if (request.method !== "GET") return new Response(null, { status: 405 });
       if (!signedIn) return Response.json({ id: null }, { headers: { "cache-control": "no-store" } });
+    }
+    if (
+      ["GET", "HEAD"].includes(request.method) &&
+      ["/favicon.ico", "/try/super/favicon.ico", "/try/player/favicon.ico"].includes(url.pathname)
+    ) {
+      return new Response(null, {
+        status: 204,
+        headers: {
+          "cache-control": "public, max-age=86400",
+          "referrer-policy": "no-referrer",
+          "x-content-type-options": "nosniff",
+        },
+      });
     }
     if (url.pathname === "/") return Response.redirect(new URL("/try/store/" + url.search, url), 302);
     if (url.pathname === "/version") return Response.json({ version: env.VERSION || "local" });
@@ -867,21 +928,59 @@ export default {
       ) {
         headers.set("x-id-viewer", request.headers.get("x-id-viewer")!);
       }
-      if (url.pathname === "/try/store/api") {
+      if (url.pathname === "/try/store/api" && request.headers.has("authorization")) {
         const auth = request.headers.get("authorization");
-        if (auth && /^Bearer idp_[a-f0-9]{64}$/.test(auth)) headers.set("authorization", auth);
+        if (!auth || !/^Bearer idp_[a-f0-9]{64}$/.test(auth)) {
+          return Response.json(
+            { error: "Invalid publisher token." },
+            { status: 401, headers: { "cache-control": "private, no-store", "x-content-type-options": "nosniff" } },
+          );
+        }
+        headers.set("authorization", auth);
       }
       if (url.pathname === savePath) {
         const command = request.headers.get("x-id-save");
         if (command && command.length <= 8192) headers.set("x-id-save", command);
+        if (request.headers.get("sec-fetch-site") === "same-origin") {
+          headers.set("sec-fetch-site", "same-origin");
+        }
+        if (request.headers.has("range")) {
+          const range = request.headers.get("range")!;
+          headers.set("range", range.length <= 256 ? range : "invalid");
+        }
+        if (request.headers.has("if-range")) {
+          const ifRange = request.headers.get("if-range")!;
+          headers.set("if-range", ifRange.length <= 256 ? ifRange : "invalid");
+        }
       }
       if (url.pathname === sessionPath) {
         const client = Math.floor(Date.now() / 60000) + ":" + (request.headers.get("cf-connecting-ip") || "local");
         const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(client));
         headers.set("x-save-admission", Array.from(new Uint8Array(hash, 0, 12)).join("."));
       }
-      if (url.pathname === "/try/graph/api" && request.method === "POST" && request.headers.has("x-id-viewer")) {
-        headers.set("x-id-viewer", request.headers.get("x-id-viewer")!);
+      if (url.pathname === "/try/store/auth") {
+        const client = Math.floor(Date.now() / 60000) + ":auth:" + (request.headers.get("cf-connecting-ip") || "local");
+        const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(client));
+        headers.set("x-auth-admission", Array.from(new Uint8Array(hash, 0, 12)).join("."));
+      }
+      if (url.pathname === "/try/graph/api") {
+        if (request.method === "POST" && request.headers.has("x-id-viewer")) {
+          headers.set("x-id-viewer", request.headers.get("x-id-viewer")!);
+        }
+        if (request.method === "GET" || request.method === "HEAD") {
+          if (request.headers.has("range")) {
+            const range = request.headers.get("range")!;
+            headers.set("range", range.length <= 256 ? range : "invalid");
+          }
+          if (request.headers.has("if-range")) {
+            const ifRange = request.headers.get("if-range")!;
+            headers.set("if-range", ifRange.length <= 256 ? ifRange : "invalid");
+          }
+        }
+        if (request.headers.has("x-graph-epoch")) {
+          const epoch = request.headers.get("x-graph-epoch")!;
+          headers.set("x-graph-epoch", epoch.length <= 64 ? epoch : "invalid");
+        }
       }
       if (url.pathname === "/try/haven/api") {
         const view = request.headers.get("x-haven-view");
@@ -921,6 +1020,9 @@ export default {
             headers.set("Content-Type", "text/javascript");
             headers.set("Cache-Control", "no-cache");
             headers.set("Service-Worker-Allowed", "/try/");
+          } else if (url.pathname === "/try/player/cabinet-sw.js") {
+            headers.set("Content-Type", "text/javascript");
+            headers.set("Cache-Control", "no-cache");
           } else if (url.pathname === "/try/store/manifest.webmanifest") {
             headers.set("Content-Type", "application/manifest+json");
             headers.set("Cache-Control", "public, max-age=300, stale-while-revalidate=86400");

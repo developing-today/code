@@ -30,22 +30,88 @@ test('phone arrival shows the desk, both walking lanes and room to step south',(
 })
 
 test('silhouette and jump stay in the usable area across doors, walls, zoom and rotation',()=>{
-  let previous
   for(const screen of screens)for(const zoom of [.8,1,1.25]){
+    let previous,prevP
     for(const [x,y] of [[-1440,5316],[3052,5316],[-1430,242],[3020,260],
       [-85,1310],[-69,1310],[0,780],[0,215],[-520,-500],[0,0]]){
       const p={x,y,jump:58}
+      // Treat large teleports between non-adjacent test probes as fresh frames.
+      if(prevP&&Math.hypot(x-prevP.x,y-prevP.y)>240)previous=undefined
       const c=frame(p,screen,previous,{zoom})
       const pos=project(c,p)
       const {W,H,insets:{top,bottom,side=0}}=screen
-      assert.ok(pos.x-22*c.zoom>side&&pos.x+22*c.zoom<W-side)
-      assert.ok(pos.y-116*c.zoom>=top-1&&pos.y+8*c.zoom<H-bottom)
+      const b=y>=220?hotel.bounds(x,y):null
+      const tol=1/c.scale+.05
+      const xPinned=b&&(c.x-c.w/2<=b.left+tol||c.x+c.w/2>=b.right-tol)
+      const yPinned=b&&(c.y-c.h/2<=b.top+tol||c.y+c.h/2>=b.bottom-tol)
+      if(!xPinned)assert.ok(pos.x-22*c.zoom>side&&pos.x+22*c.zoom<W-side)
+      else assert.ok(pos.x>=-.5&&pos.x<=W+.5)
+      if(!yPinned)assert.ok(pos.y-116*c.zoom>=top-1&&pos.y+8*c.zoom<H-bottom)
+      else assert.ok(pos.y>=-.5&&pos.y<=H+.5)
       // Pointer to world must invert the rounded Canvas transform, even at a wall.
       close(c.x+(pos.x-W/2)/c.zoom,x)
       close(c.y+(pos.y-H/2)/c.zoom,y)
       previous=c
+      prevP=p
     }
   }
+})
+
+test('oracle: hard room/exterior clamping prevents Warehouse, Atrium, and void bleed across all walls and screens',()=>{
+  const probes=[
+    // Hall north/east/south
+    [1400,240],[3052,3000],[1400,5316],
+    // Den north/west/east/south (including locked NE room inside Den bounds)
+    [2200,240],[1920,800],[3052,800],[2200,1280],
+    // Arcade north/west/south/east
+    [-700,240],[-1440,1000],[-700,1820],[-92,1000],
+    // Backroom south/east/west/north & service corridor north
+    [400,1820],[820,1200],[-52,1200],[400,800],[0,240],
+    // Reception west, Bar west/south
+    [-1440,3000],[-1440,4500],[-500,5316],
+  ]
+  const den=hotel.bounds(2200,800)
+  assert.deepEqual(den,{name:'Den',left:1900,top:220,right:3072,bottom:1300})
+  // Locked NE room [2630,220,3072,570] sits completely inside Den interior bounds.
+  assert.ok(2630>=den.left&&3072<=den.right&&220>=den.top&&570<=den.bottom)
+  for(const screen of screens)for(const zoom of [.8,1,1.25]){
+    for(const [x,y] of probes){
+      const b=hotel.bounds(x,y)
+      const p={x,y,jump:58}
+      const c=frame(p,screen,null,{zoom})
+      if(c.w<=b.right-b.left){
+        assert.ok(c.x-c.w/2>=b.left,`left bleed at (${x},${y}) W=${screen.W} z=${zoom}: ${c.x-c.w/2} < ${b.left}`)
+        assert.ok(c.x+c.w/2<=b.right,`right bleed at (${x},${y}) W=${screen.W} z=${zoom}: ${c.x+c.w/2} > ${b.right}`)
+      }else{
+        close(c.x,(b.left+b.right)/2,.5)
+      }
+      if(c.h<=b.bottom-b.top){
+        assert.ok(c.y-c.h/2>=b.top,`top bleed at (${x},${y}) H=${screen.H} z=${zoom}: ${c.y-c.h/2} < ${b.top}`)
+        assert.ok(c.y+c.h/2<=b.bottom,`bottom bleed at (${x},${y}) H=${screen.H} z=${zoom}: ${c.y+c.h/2} > ${b.bottom}`)
+      }else{
+        close(c.y,(b.top+b.bottom)/2,.5)
+      }
+      // A subsequent jump frame from inside the room must not drift past walls.
+      const next=frame({x,y,jump:58},screen,c,{zoom})
+      if(next.w<=b.right-b.left){
+        assert.ok(next.x-next.w/2>=b.left)
+        assert.ok(next.x+next.w/2<=b.right)
+      }
+      if(next.h<=b.bottom-b.top){
+        assert.ok(next.y-next.h/2>=b.top)
+        assert.ok(next.y+next.h/2<=b.bottom)
+      }
+    }
+  }
+  // Viewport wider/taller than Backroom and Den centers cleanly via clamp.
+  const huge={W:2400,H:1800,insets:{top:112,bottom:58}}
+  const br=hotel.bounds(400,1200)
+  const brCam=frame({x:100,y:1800},huge,null,{zoom:.8})
+  close(brCam.cx,(br.left+br.right)/2,.01)
+  close(brCam.cy,(br.top+br.bottom)/2,.01)
+  const denCam=frame({x:2000,y:300},huge,null,{zoom:.8})
+  close(denCam.cx,(den.left+den.right)/2,.01)
+  close(denCam.cy,(den.top+den.bottom)/2,.01)
 })
 
 test('doorway pans between the two room edges without a one-frame cut or vertical shake',()=>{
@@ -70,7 +136,7 @@ test('camera follows the seat and tube instead of the old walking position',()=>
   const standing=frame(spawn,screen)
   const seated=frame(spawn,screen,standing,{focus:chair})
   close(project(seated,chair).x,screen.W/2,.26)
-  const far={x:1088*2147483647,y:-896*2147483647}
+  const far={x:2176*2147483647,y:-1792*2147483647}
   const flight=frame(far,screen,seated,{riding:true})
   close(project(flight,far).x,screen.W/2,.26)
   const arrival=frame(spawn,screen,flight)

@@ -69,3 +69,49 @@ expect {
         Err(_) => Bool.False
     }
 }
+
+expect match (
+    Semver.change("18446744073709551616.9.9", "18446744073709551617.0.0-rc.1"),
+    Semver.change("2.4.9", "2.3.10"),
+    Semver.change("2.3.9", "2.3.10-rc.1"),
+) {
+    (Ok({ kind: Semver.ChangeKind.Major, precedence: Older }),
+     Ok({ kind: Semver.ChangeKind.Minor, precedence: Newer }),
+     Ok({ kind: Semver.ChangeKind.Patch, precedence: Older })) => Bool.True
+    _ => Bool.False
+}
+
+expect match (
+    Semver.change("2.3.10-rc.1", "2.3.10"),
+    Semver.change("2.3.10+local", "2.3.10+release"),
+    Semver.change("00.2.3", "2.3.4"),
+    Semver.change("2.3.4", "v2.3.5"),
+) {
+    (Ok({ kind: Semver.ChangeKind.Prerelease, precedence: Older }),
+     Ok({ kind: Semver.ChangeKind.Equivalent, precedence: Same }),
+     Err(InvalidLeft), Err(InvalidRight)) => Bool.True
+    _ => Bool.False
+}
+
+expect {
+    # Numeric identifiers sort by magnitude and before text. A bare
+    # release and its build-metadata variant have the same rank.
+    ranked = [
+        { version: "1.2.3-2", rank: 0.U64 },
+        { version: "1.2.3-10", rank: 1 },
+        { version: "1.2.3-alpha", rank: 2 },
+        { version: "1.2.3-alpha.extra", rank: 3 },
+        { version: "1.2.3", rank: 4 },
+        { version: "1.2.3+linux", rank: 4 },
+        { version: "1.2.4-alpha", rank: 5 },
+        { version: "2.0.0", rank: 6 },
+    ]
+    List.all(ranked, |left| List.all(ranked, |right| match Semver.change(left.version, right.version) {
+        Err(_) => Bool.False
+        Ok(change) => match change.precedence {
+            Older => left.rank < right.rank
+            Same => left.rank == right.rank
+            Newer => left.rank > right.rank
+        }
+    }))
+}

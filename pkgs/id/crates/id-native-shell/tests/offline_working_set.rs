@@ -447,3 +447,30 @@ fn native_byte_count_matches_compact_json_for_all_value_kinds() {
         );
     }
 }
+
+#[test]
+fn shared_reconnect_snapshots_keep_evicted_and_denied_objects_out_of_budget() {
+    #[derive(Deserialize)]
+    struct Snapshot {
+        label: String,
+        offline: bool,
+        inventory: Vec<Observation>,
+        expected: Plan,
+    }
+
+    #[derive(Deserialize)]
+    struct Scenario {
+        request: Request,
+        snapshots: Vec<Snapshot>,
+    }
+
+    let scenario: Scenario = serde_json::from_str(include_str!(
+        "../../../fixtures/offline-working-set-reconnect.json"
+    ))
+    .unwrap();
+    for snapshot in scenario.snapshots {
+        let report = plan(&scenario.request, &snapshot.inventory, snapshot.offline).unwrap();
+        assert_eq!(report, snapshot.expected, "{}", snapshot.label);
+    }
+    println!("ID_OFFLINE_WORKING_SET_NATIVE_RECONNECT_OK");
+}
