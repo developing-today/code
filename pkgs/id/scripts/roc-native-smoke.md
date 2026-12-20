@@ -13,7 +13,7 @@ fleet queue dispatch --repo developing-today/code --ref <sha> \
 ```
 
 Run `bash pkgs/id/scripts/roc-native-smoke.sh --list` to list exact selectors
-without building. Replace selectors with `--all` for all ten checks; the runner
+without building. Replace selectors with `--all` for all eleven checks; the runner
 never builds all by default. Pass only changed examples in normal development.
 Every argument is checked before the first build, then each selected example
 runs independently and prints PASS or FAIL. A failed example does not suppress
@@ -23,7 +23,7 @@ the others, but the final status is nonzero. The all-passed marker is
 Pass `--list-changed BASE HEAD` for a read-only selection preview, or
 `--changed BASE HEAD` to run it on the exact checked-out `HEAD`. Both Git
 commits must be available. App or package changes select that example,
-shared native tooling changes select all ten, and documentation-only changes
+shared native tooling changes select all eleven, and documentation-only changes
 select none. No selected examples is a successful no-op, reported as
 `ID_ROC_NATIVE_SMOKE_NO_CHANGES`. Cage Sudoku covers both playable sizes.
 
@@ -39,3 +39,6 @@ Changes under id-chomper-maze or chomper-maze-stdio select that example independ
 
 Ember Engine covers workshop construction, the first milestone, and exact EE1 resume.
 Changes under id-ember-engine or ember-engine-stdio select that example independently.
+
+Lexicon Ledger covers both journals, edition switching, and local LL1 checkpoints.
+Changes under id-lexicon-ledger or lexicon-ledger-stdio select that example independently.
