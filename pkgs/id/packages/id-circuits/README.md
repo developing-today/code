@@ -18,3 +18,13 @@ divides nonnegative microvolts by the total whole ohms and returns
 the whole microamps plus an exact remainder/denominator. A zero total
 resistance is an error even at zero voltage. This ideal arithmetic does
 not estimate component ratings, heating, source losses, or safety.
+
+Runtime.minutes accepts stored milliwatt-hours, constant positive
+milliwatts, and an effective fraction in basis points (1–10,000).
+It floors at whole minutes. Runtime.energy_for accepts required minutes,
+the same load and fraction, and rounds up stored milliwatt-hours.
+For example, 100 Wh at 50 W with an 80% effective fraction gives 96 minutes.
+The energy limit is 1,000,000,000,000 mWh; load is capped at 1,000,000,000
+mW and requested sizing duration at 1,000,000 minutes. This models only
+the supplied effective fraction, not product performance or sizing for
+safety-critical use. It does not estimate transient or variable loads.
