@@ -124,7 +124,8 @@ die() {
 # declarations; anything else is a refusal, not a fallback literal.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FEED_TS="$SCRIPT_DIR/../src/feed.ts"
-STALE_MS="$(python3 - "$FEED_TS" <<'PY'
+STALE_MS="$(
+  python3 - "$FEED_TS" <<'PY'
 import re
 import sys
 

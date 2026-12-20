@@ -232,7 +232,9 @@ describe("age-feed drill: a real run ages, notices, and restores", () => {
     const num = (s: string) => Number(s.replaceAll("_", ""));
     const cadenceMatch = feedTs.match(/^export const FEED_COLLECTOR_CADENCE_MS = ([\d_]+) \* ([\d_]+);$/m)!;
     const cadence = num(cadenceMatch[1]!) * num(cadenceMatch[2]!);
-    const staleFactor = num(feedTs.match(/^export const FEED_STALE_MS = ([\d_]+) \* FEED_COLLECTOR_CADENCE_MS;$/m)![1]!);
+    const staleFactor = num(
+      feedTs.match(/^export const FEED_STALE_MS = ([\d_]+) \* FEED_COLLECTOR_CADENCE_MS;$/m)![1]!,
+    );
     expect(result.stale_threshold_ms).toBe(staleFactor * cadence);
     const evidence = JSON.parse(readFileSync(r.evidenceFile, "utf8"));
     expect(evidence.degraded).toBe(true);

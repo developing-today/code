@@ -12,13 +12,13 @@ Scope of this pass: `~/memory/` only (a symlink into `~/hatch-personal/memory` �
 
 ## Before / after
 
-| Area | Before | After | Change |
-|---|---|---|---|
-| Whole `~/memory/` tree | 177 files, 65,110,132 bytes | 111 content files, 6,674,869 bytes | −66 files, −58,435,263 bytes (−89.7%) |
-| Daily notes (`memory/*.md`) | 79 files, 64,566,989 bytes | 13 files, 6,445,362 bytes | −66 files, −58,121,627 bytes |
-| Topics (`memory/topics/`) | 87 files, 527,628 bytes | 88 files, 213,992 bytes | −313,636 bytes (45 tombstones + 1 salvage file added) |
-| People (`memory/people/`) | 7 files, 11,731 bytes | 7 files, 11,731 bytes | unchanged |
-| Groups (`memory/groups/`) | 2 files, 3,189 bytes | 2 files, 3,189 bytes | unchanged |
+| Area                        | Before                      | After                              | Change                                                |
+| --------------------------- | --------------------------- | ---------------------------------- | ----------------------------------------------------- |
+| Whole `~/memory/` tree      | 177 files, 65,110,132 bytes | 111 content files, 6,674,869 bytes | −66 files, −58,435,263 bytes (−89.7%)                 |
+| Daily notes (`memory/*.md`) | 79 files, 64,566,989 bytes  | 13 files, 6,445,362 bytes          | −66 files, −58,121,627 bytes                          |
+| Topics (`memory/topics/`)   | 87 files, 527,628 bytes     | 88 files, 213,992 bytes            | −313,636 bytes (45 tombstones + 1 salvage file added) |
+| People (`memory/people/`)   | 7 files, 11,731 bytes       | 7 files, 11,731 bytes              | unchanged                                             |
+| Groups (`memory/groups/`)   | 2 files, 3,189 bytes        | 2 files, 3,189 bytes               | unchanged                                             |
 
 (Out of scope and untouched: `memory/shopping/PROFILE.md`, empty `memory/products/`, `.mem.lock`.)
 
@@ -29,12 +29,14 @@ Kept whole, per the rule: the last 14 days, **2026-12-06 through 2026-12-18** (1
 Deleted: **66 daily files, 2026-09-28 → 2026-12-05, 58,121,627 bytes**, each logged with path + size in `deleted-memory-manifest.txt` (same folder as this report).
 
 Salvage check performed before deletion:
+
 - Sampled older dailies across the range (2026-09-28, 2026-10-08, 2026-10-23, 2026-11-07, 2026-11-25, 2026-12-05). Their content is run-by-run history — boot-init checks, lane shifts, CI watches, issue sweeps, cron run records — exactly the class MEMORY.md's own hygiene rule assigns to the daily notes / backup rather than the durable record.
 - Grepped all 66 files for durable-personal markers (Joyce, Ronnie, Mary, Oliver, Osseo, Fidelity, VERX, birthday, etc.) and confirmed each durable fact is already represented in `~/MEMORY.md`, `~/USER.md`, `people/joyce.md`, or `topics/drew-profile-import.md`.
 
 ## What was salvaged, and where
 
 Created **`memory/topics/legacy-salvage-2026-12-20.md`** (1,949 bytes) before deleting. It records:
+
 - What the older daily notes were (run history) and where their full text now lives (the backup tar; plus the 2026-12-17 R2 backup for pre-tighten MEMORY.md text).
 - The durable-facts checklist verified present elsewhere (Drew profile/birthday, Joyce + joint filing + Menomonie knitting, pets + Osseo Veterinary Clinic address, Fidelity/VERX, the IR-244 work contacts, Sol's six-point plan).
 - An evidence-pointer note: `people/*.md` and `groups/*.md` cite line numbers in `memory/2026-09-30.md`, which was deleted in this pass; the cited text survives verbatim inside the backup tar.
@@ -46,6 +48,7 @@ No other unrepresented durable facts were found in the sampled/searched material
 Each reduced file now holds: what it was, its outcome, and where the full record lives (the backup tar + any GitHub issue/PR). Before/after size for every file is logged in `deleted-memory-manifest.txt`. Topics subtotal: **336,615 → 21,030 bytes**.
 
 Classes reduced:
+
 - **Verbatim MEMORY.md offload archives (15):** about-drew-imports-archive-2026-10-29, commitments-archive-2026-10-29, facts-archive-2026-10-29, inbox-archive-2026-10-29, openclaw-privacy-backup-2026-10-28, nix-cache-experiments-2026-10, memory-diet-overflow-2026-10-28, memory-diet-overflow-2026-10-31, memory-full-text-2026-10-29, memory-overflow-2026-11-08, size-pass-archive-2026-10-30 / 11-01 / 11-02 / 11-03 / 11-04 / 11-07 / 11-16 (7 files — counted within the 15 above as a group; full list in the manifest). All superseded by the 2026-12-17 tight rewrite of MEMORY.md.
 - **Closed incident/fix/correction records (6):** backup-churn-mirror-2026-11-15, code9549-renewal-fix-2026-11-15, janitor-archive-correction-2026-11-07, muse-cli-correction, config-reconcile, laptop-cleanup (+ laptop-opencode-config).
 - **Closed event/session/chat records (13):** assistant-snapshot-import, chatgpt-export-import, claude-account-snapshot, multi-provider-session, openchamber-session-review, cloudflare-meta-chat, turso-meta-chat, oci-servers-chat (OCI stood down 2026-10-31), saas-pricing-side-chat, meta-console-read, muse-direct-door, free-model-switch-2026-11-14, transport-2026-11-15.

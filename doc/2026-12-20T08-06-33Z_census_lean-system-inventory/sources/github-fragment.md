@@ -1,6 +1,7 @@
 # GitHub reference verification fragment — verified 2026-12-20 via gh CLI only
 
 ## developing-today/code — issues
+
 developing-today/code#25896 — OPEN — Epic: unified PM/ID platform + fleet deploy/release system — https://github.com/developing-today/code/issues/25896
 developing-today/code#27657 — OPEN — [ID] Super • persistent social hotel, arcade and warehouse — delivery epic — https://github.com/developing-today/code/issues/27657
 developing-today/code#27686 — OPEN — [ID Super] Hosted edition deployment: Cloudflare backend live — https://github.com/developing-today/code/issues/27686
@@ -20,6 +21,7 @@ developing-today/code#13717 — CLOSED — fleet: codify the laptop route forms 
 developing-today/code#25900 — OPEN — fleet version core: derivation v2 — https://github.com/developing-today/code/issues/25900
 
 ## developing-today/code — PRs
+
 developing-today/code#25964 — OPEN (not merged) — docs(pm-stack): preserve only-copy source for the #25907 exception Workers — https://github.com/developing-today/code/pull/25964
 developing-today/code#27676 — MERGED 2026-12-18T12:40:08Z — feat(id): open Super, a shared hotel and playable arcade on Launchpad — https://github.com/developing-today/code/pull/27676
 developing-today/code#27705 — MERGED 2026-12-18T12:58:50Z — feat(id): replay solo games and rotate the empty Super arcade — https://github.com/developing-today/code/pull/27705
@@ -30,13 +32,16 @@ developing-today/code#25950 — MERGED 2026-12-15T12:45:16Z — docs: version al
 developing-today/code#25942 — MERGED 2026-12-15T11:27:36Z — ci(workers): automatic deploy wrappers for fleet-hosted and pm-dispatch-hosted (#25903) — https://github.com/developing-today/code/pull/25942
 
 ## Issue #25900 linked-PR check
+
 developing-today/code#25900 — NO LINKED PR — PR search for "25900" and the issue timeline show no implementation PR; the only cross-referenced PR is #25950 (the version-algebra spec for sibling issue #25899, which names #25900 as its downstream input). The timeline does reference commit 125e7d9a0c95eeaff44f451fc0fe823e829c4152, but no PR exists — https://github.com/developing-today/code/issues/25900
 
 ## dezren39/hatch-personal — commits on main (verified in local clone ~/hatch-personal; local main head is e87c3441ed)
+
 dezren39/hatch-personal@52447ca25f — ON MAIN — Lean reduction 2026-12-20: goal workspaces 2.67 GiB -> 14.3 MiB, memory 65.1 MB -> 6.7 MB — https://github.com/dezren39/hatch-personal/commit/52447ca25fa24eccde9f2c6c93e3a693c69b2db4
 dezren39/hatch-personal@e87c3441ed — ON MAIN — Commit remaining valid records + remove 6 completed goal workspaces — https://github.com/dezren39/hatch-personal/commit/e87c3441ed167a7dce6f350f5d00747a655d2bc0
 
 ## Flags
+
 FLAG: developing-today/code#21513 is CLOSED — briefings that treat it as the current/open Drive-producer issue are stale.
 FLAG: developing-today/code#16612 is CLOSED, and its title is a fleet placement-record item, not an Antigravity item — Antigravity references keyed to #16612 should be re-checked.
 FLAG: developing-today/code#13717 is CLOSED (laptop route tiers codified) — not an open reference.
