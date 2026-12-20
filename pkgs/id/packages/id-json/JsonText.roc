@@ -16,6 +16,28 @@ JsonText := {}.{
     ## decoded; other values are returned as written.
     plain : Str -> Str
     plain = |raw| plain_text(raw)
+
+    ## Bool.True when `text` is a syntactically valid RFC 8259 JSON document.
+    is_valid : Str -> Bool
+    is_valid = |text| match format_lines(text) {
+        Ok(_) => Bool.True
+        Err(_) => Bool.False
+    }
+
+    ## Look up the first top-level member matching `key` in a JSON object,
+    ## returning its raw JSON text or `Err(NotFound)`.
+    member : Str, Str -> Try(Str, [NotFound])
+    member = |text, key| match List.find_first(members_of(text), |entry| entry.key == key) {
+        Ok(entry) => Ok(entry.value)
+        Err(_) => Err(NotFound)
+    }
+
+    ## Look up the first top-level member matching `key` and decode it with `plain`.
+    member_plain : Str, Str -> Try(Str, [NotFound])
+    member_plain = |text, key| match List.find_first(members_of(text), |entry| entry.key == key) {
+        Ok(entry) => Ok(plain_text(entry.value))
+        Err(_) => Err(NotFound)
+    }
 }
 
 format_lines : Str -> Try(List(Str), { at : U64, why : Str })
