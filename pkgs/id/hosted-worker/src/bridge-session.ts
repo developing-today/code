@@ -465,6 +465,32 @@ function hexToBytes(hex: string): Uint8Array {
   return out;
 }
 
+export const MAX_ANNOUNCED_HEADS = 256;
+
+function parseHeads(raw: unknown): Head[] {
+  if (!Array.isArray(raw) || raw.length > MAX_ANNOUNCED_HEADS) {
+    throw new Error(`announced heads must be an array of at most ${MAX_ANNOUNCED_HEADS} entries`);
+  }
+  return raw.map((item) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      throw new Error("each head must be an object");
+    }
+    const h = item as Record<string, unknown>;
+    if (
+      typeof h.author !== "string" ||
+      h.author.length === 0 ||
+      h.author.length > 128 ||
+      typeof h.next_seq !== "number" ||
+      !Number.isSafeInteger(h.next_seq) ||
+      h.next_seq < 0 ||
+      (h.head !== null && (typeof h.head !== "string" || h.head.length > 128))
+    ) {
+      throw new Error("invalid head entry");
+    }
+    return { author: h.author, next_seq: h.next_seq, head: h.head as string | null };
+  });
+}
+
 /** Parse a stored snapshot; throws on anything that is not exactly
  * a version-1 snapshot, so a damaged row never half-restores. */
 export function parseSessionSnapshot(value: unknown): BridgeSessionSnapshot {
@@ -488,6 +514,7 @@ export function parseSessionSnapshot(value: unknown): BridgeSessionSnapshot {
   ) {
     throw new Error("not a bridge session snapshot");
   }
+  parseHeads(s.announced);
   for (const f of s.rangeFlight) hexToBytes(f);
   return s as BridgeSessionSnapshot;
 }
@@ -609,7 +636,7 @@ export class BridgeSessionServer {
       }
       switch (tag) {
         case TAG.hello:
-          this.announced = parseJson(payload) as Head[];
+          this.announced = parseHeads(parseJson(payload));
           this.send(jsonFrame(TAG.hello, await this.events.heads()));
           return;
         case TAG.resume:
@@ -652,22 +679,36 @@ export class BridgeSessionServer {
       persistPeer: true,
     });
     if (!peer) return this.fail("auth_failed", "the ID-key proof did not verify");
+    if (this.opts.store.metaGet("bridge:b02:revocations:v1") !== null) {
+      try {
+        new BridgeRevocationRegistry(this.opts.store).check(
+          this.opts.irohHex,
+          [],
+          this.now(),
+          this.opts.bindingId,
+        );
+      } catch {
+        this.opts.store.metaDelete?.(`bridge:verified-peer:${peer.receiptId}`);
+        return this.fail("bridge_peer_revoked", "peer is revoked under the installed B02 snapshot");
+      }
+    }
     this.verifiedPeer = peer;
     this.authed = true;
   }
 
   private async onResume(payload: Uint8Array): Promise<void> {
-    const body = parseJson(payload) as {
-      token: string;
-      positions: { author: string; next_seq: number; head: string | null }[];
-    };
+    const body = parseJson(payload) as { token?: unknown; positions?: unknown };
+    if (typeof body?.token !== "string" || body.token.length === 0 || body.token.length > 128) {
+      return this.fail("resume_rejected", "the resume token is unknown or expired");
+    }
+    const positions = parseHeads(body.positions);
     if (!checkResumeToken(this.opts.store, body.token, this.opts.bindingId, this.now())) {
       return this.fail("resume_rejected", "the resume token is unknown or expired");
     }
-    this.announced = body.positions;
+    this.announced = positions;
     this.send(
       jsonFrame(TAG.resumed, {
-        positions: await this.events.heads(body.positions.map((p) => p.author)),
+        positions: await this.events.heads(positions.map((p) => p.author)),
       }),
     );
   }

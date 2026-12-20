@@ -543,6 +543,25 @@ expect {
     r.ans == m.ans and r.mem == m.mem and r.tape == m.tape and r.steps == m.steps
 }
 expect restore("{{bad").ans == 0.0
+# Decimal conformance vectors (#22988, General Decimal Arithmetic spirit).
+# Dec keeps 18 fractional digits; these pin the scale and rounding the
+# calculator shows on every surface, so a port to another runtime must match.
+expect run(["1 / 3"]).last_msg == "RESULT 0.333333333333333333"
+expect run(["2 / 3"]).last_msg == "RESULT 0.666666666666666666"
+expect run(["-2 / 3"]).last_msg == "RESULT -0.666666666666666666"
+expect run(["1 / 3 * 3"]).last_msg == "RESULT 0.999999999999999999"
+expect run(["100 / 7"]).last_msg == "RESULT 14.285714285714285714"
+expect run(["0.000000000000000001"]).last_msg == "RESULT 0.000000000000000001"
+expect run(["0.000000000000000001 * 0.1"]).last_msg == "RESULT 0"
+expect run(["0.000000000000000001 / 2"]).last_msg == "RESULT 0"
+expect run(["1.10 + 2.20"]).last_msg == "RESULT 3.3"
+expect run(["1.005 * 1000"]).last_msg == "RESULT 1005"
+expect run(["0.1 * 3"]).last_msg == "RESULT 0.3"
+expect run(["-0.5 + 0.5"]).last_msg == "RESULT 0"
+expect run(["1 - 0.000000000000000001"]).last_msg == "RESULT 0.999999999999999999"
+expect run(["5000000000000000000 + 5000000000000000000"]).last_msg == "RESULT 10000000000000000000"
+expect run(["5000000000000000000 + 5000000000000000001"]).last_msg == "ERROR overflow"
+expect run(["12.5%"]).last_msg == "RESULT 0.125"
 expect fmt_dec(10.0) == "10"
 expect fmt_dec(0.0 - 0.25) == "-0.25"
 expect Str.contains(view(run(["0.1 + 0.2"])), "0.1 + 0.2 = 0.3")

@@ -60,6 +60,12 @@
 # Env: GH_REPO (default $GITHUB_REPOSITORY), GH_TOKEN, GITHUB_EVENT_NAME,
 #      MAIN_BRANCH (default main). Requires the `gh` and `jq` CLIs.
 set -euo pipefail
+# A leaked caller environment could point the ancestor proof and the
+# self-test's git fixtures at another repository (`-C` does not override
+# GIT_DIR), so the verdict would judge a decoy's objects (#24248, the
+# #24071 pattern).
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR
 
 MAIN_BRANCH="${MAIN_BRANCH:-main}"
 
@@ -450,7 +456,20 @@ FAKE_GH
   run_gate_ancestor_case nonpush 0 "$child_sha" "$parent_sha" "$child_sha"
   run_gate_ancestor_case nonpush-red 1 "$child_sha" "$parent_sha" "$child_sha"
   run_gate_ancestor_case nonpush 1 "$parent_sha" "$child_sha" "$parent_sha"
-  rm -rf "$gtmp"
+
+  # Leaked git redirection (#24248): a caller's GIT_DIR/GIT_WORK_TREE
+  # pointing at a decoy repository that lacks these commits must not
+  # change the verdict. Without the unset at the top, the ancestor proof
+  # would look in the decoy, find no objects and refuse the green case.
+  local decoy="$gtmp-decoy"
+  git init -q "$decoy"
+  leaked_gate_case() {
+    GIT_DIR="$decoy/.git" GIT_WORK_TREE="$decoy" GIT_INDEX_FILE="$decoy/.git/index" \
+      run_gate_ancestor_case "$@"
+  }
+  leaked_gate_case nonpush 0 "$child_sha" "$parent_sha" "$child_sha"
+  leaked_gate_case nonpush-red 1 "$child_sha" "$parent_sha" "$child_sha"
+  rm -rf "$gtmp" "$decoy"
 
   # Watched-list drift check (#20114): WATCHED_WORKFLOWS must match
   # main-broken.yml's workflow_run.workflows list exactly. Exercise

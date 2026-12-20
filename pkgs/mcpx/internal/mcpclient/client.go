@@ -258,25 +258,39 @@ type Tool struct {
 // CacheHints is what a list result said about how long it may be cached
 // (2026-07-28 ttlMs/cacheScope), aggregated across the list's pages.
 //
-// TTLMs is the minimum declared ttlMs among pages that declared one;
-// HasTTL=false means no page declared one, so "absent" stays
-// distinguishable from an explicit 0 at this boundary -- the pool maps
-// absent, zero and negative to "immediately stale" for modern servers.
-// Private is true when any page declared cacheScope "private".
+// TTLMs is the minimum effective ttlMs across pages; an absent, zero, or
+// negative value contributes zero. HasTTL reports whether any page was
+// observed. FreshUntil is the earliest absolute per-page expiry. Private is
+// true when any page declared cacheScope "private".
 type CacheHints struct {
-	TTLMs   int64
-	HasTTL  bool
-	Private bool
+	TTLMs      int64
+	HasTTL     bool
+	Private    bool
+	FreshUntil time.Time
 }
 
-// merge folds one page's hints into the aggregate: the smallest declared
-// TTL wins, and private on any page marks the whole list private.
-func (h *CacheHints) merge(ttlMs *int64, cacheScope string) {
-	if ttlMs != nil {
-		if !h.HasTTL || *ttlMs < h.TTLMs {
-			h.TTLMs = *ttlMs
+// merge folds one page's hints into the aggregate. Every page contributes a
+// freshness deadline: an absent, zero, or negative TTL expires at receipt.
+func (h *CacheHints) merge(ttlMs *int64, cacheScope string, receivedAt time.Time) {
+	effectiveTTL := int64(0)
+	if ttlMs != nil && *ttlMs > 0 {
+		effectiveTTL = *ttlMs
+	}
+	if !h.HasTTL || effectiveTTL < h.TTLMs {
+		h.TTLMs = effectiveTTL
+	}
+	h.HasTTL = true
+	deadline := receivedAt
+	if effectiveTTL > 0 {
+		maxMillis := int64((1<<63 - 1) / int64(time.Millisecond))
+		if effectiveTTL > maxMillis {
+			deadline = time.Unix(1<<62, 0)
+		} else {
+			deadline = receivedAt.Add(time.Duration(effectiveTTL) * time.Millisecond)
 		}
-		h.HasTTL = true
+	}
+	if h.FreshUntil.IsZero() || deadline.Before(h.FreshUntil) {
+		h.FreshUntil = deadline
 	}
 	if cacheScope == "private" {
 		h.Private = true
@@ -820,7 +834,7 @@ func (c *Client) handleServerRequest(origin context.Context, id json.RawMessage,
 	}
 	key := idKey(id)
 	ctx, cancel := context.WithTimeout(base, defaults.ElicitHandlerTimeout)
-	q := &askedReq{cancel: cancel}
+	q := &askedReq{cancel: cancel, gen: c.reinitGen.Load()}
 	c.mu.Lock()
 	if c.asked == nil {
 		c.asked = map[string]*askedReq{}
@@ -840,6 +854,13 @@ func (c *Client) handleServerRequest(origin context.Context, id json.RawMessage,
 		c.mu.Unlock()
 		if cancelled {
 			// The server withdrew the question: it expects no answer.
+			return
+		}
+		if q.gen != c.reinitGen.Load() {
+			// The session this question arrived on was replaced while
+			// it was being answered (#26626). Sending the reply now
+			// would put it on the replacement session, where the same
+			// request id may already name a different question.
 			return
 		}
 
@@ -863,6 +884,35 @@ func (c *Client) handleServerRequest(origin context.Context, id json.RawMessage,
 type askedReq struct {
 	cancel    context.CancelFunc
 	cancelled bool
+	// gen is the legacy session generation the request arrived on
+	// (Client.reinitGen at arrival). A recovery replaces the session
+	// and retires every askedReq from an older generation, so a late
+	// reply can never be sent on the replacement session, where the
+	// server may already have reused the request id (#26626).
+	gen uint64
+}
+
+// retireAsked cancels every server request still being answered from
+// before the current session generation. Their handlers see their
+// contexts end, they are marked cancelled so a handler that finishes
+// anyway sends nothing, and they leave the asked map, so a
+// notifications/cancelled for the old session's request cannot reach
+// into the new session's bookkeeping.
+func (c *Client) retireAsked() {
+	gen := c.reinitGen.Load()
+	c.mu.Lock()
+	var stale []*askedReq
+	for key, q := range c.asked {
+		if q.gen != gen {
+			q.cancelled = true
+			delete(c.asked, key)
+			stale = append(stale, q)
+		}
+	}
+	c.mu.Unlock()
+	for _, q := range stale {
+		q.cancel()
+	}
 }
 
 // idKey is a JSON-RPC id in a form two spellings of the same id share.
@@ -1067,6 +1117,25 @@ func (c *Client) SubscribeResource(ctx context.Context, uri string) error {
 	return c.call(ctx, "resources/subscribe", params, &out)
 }
 
+// SubscribeResourceAfterRecovery sends one subscription request without
+// attempting another session recovery. Pool recovery hooks use it while the
+// recovered session is being settled, where recursively recovering would
+// deadlock the in-progress recovery.
+func (c *Client) SubscribeResourceAfterRecovery(ctx context.Context, uri string) error {
+	if c.modernEra() == EraModern {
+		c.mu.Lock()
+		l := c.listen
+		c.mu.Unlock()
+		if l != nil {
+			l.set(uri, true)
+		}
+		return nil
+	}
+	params, _ := json.Marshal(map[string]string{"uri": uri})
+	_, err := c.roundTripOnce(ctx, "resources/subscribe", params)
+	return err
+}
+
 // UnsubscribeResource stops notifications for a resource.
 func (c *Client) UnsubscribeResource(ctx context.Context, uri string) error {
 	if c.modernEra() == EraModern {
@@ -1102,7 +1171,7 @@ func (c *Client) ListResourceTemplatesWithHints(ctx context.Context) ([]Resource
 		if err := c.call(ctx, "resources/templates/list", pageParams(cursor), &tres); err != nil {
 			return all, hints, err
 		}
-		hints.merge(tres.TTLMs, tres.CacheScope)
+		hints.merge(tres.TTLMs, tres.CacheScope, time.Now())
 		all = append(all, tres.ResourceTemplates...)
 		next, more := c.nextPage(tres.NextCursor, cursor)
 		if !more {
@@ -1375,6 +1444,10 @@ func (c *Client) reinitializeLegacy(ctx context.Context, gen uint64, resumedFirs
 		return false
 	}
 	c.reinitGen.Add(1)
+	// The replaced session's outstanding server requests are retired:
+	// an old-generation answer must not cross into the new session
+	// (#26626).
+	c.retireAsked()
 	c.resumedSession.Store(false)
 	c.resumedFirstRequest.Store(false)
 	// The recovery has settled: the new session's id and protocol state
@@ -1540,7 +1613,7 @@ func (c *Client) ListToolsWithHints(ctx context.Context) ([]Tool, CacheHints, er
 		if err := c.call(ctx, "tools/list", pageParams(cursor), &res); err != nil {
 			return all, hints, err
 		}
-		hints.merge(res.TTLMs, res.CacheScope)
+		hints.merge(res.TTLMs, res.CacheScope, time.Now())
 		all = append(all, res.Tools...)
 		next, more := c.nextPage(res.NextCursor, cursor)
 		if !more {
@@ -1616,7 +1689,7 @@ func (c *Client) ListResourcesWithHints(ctx context.Context) ([]Resource, CacheH
 		if err := c.call(ctx, "resources/list", pageParams(cursor), &res); err != nil {
 			return all, hints, err
 		}
-		hints.merge(res.TTLMs, res.CacheScope)
+		hints.merge(res.TTLMs, res.CacheScope, time.Now())
 		all = append(all, res.Resources...)
 		next, more := c.nextPage(res.NextCursor, cursor)
 		if !more {
@@ -1630,7 +1703,7 @@ func (c *Client) ListResourcesWithHints(ctx context.Context) ([]Resource, CacheH
 		if err := c.call(ctx, "resources/templates/list", pageParams(tcursor), &tres); err != nil {
 			break
 		}
-		hints.merge(tres.TTLMs, tres.CacheScope)
+		hints.merge(tres.TTLMs, tres.CacheScope, time.Now())
 		all = append(all, tres.ResourceTemplates...)
 		next, more := c.nextPage(tres.NextCursor, tcursor)
 		if !more {
@@ -1697,7 +1770,7 @@ func (c *Client) ListPromptsWithHints(ctx context.Context) ([]Prompt, CacheHints
 			}
 			return all, hints, err
 		}
-		hints.merge(res.TTLMs, res.CacheScope)
+		hints.merge(res.TTLMs, res.CacheScope, time.Now())
 		all = append(all, res.Prompts...)
 		next, more := c.nextPage(res.NextCursor, cursor)
 		if !more {

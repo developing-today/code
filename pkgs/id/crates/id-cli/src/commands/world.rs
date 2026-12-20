@@ -27,6 +27,7 @@ use crate::{
 mod announce;
 mod connection;
 use connection::{client_endpoint, connect};
+mod contract_check;
 mod invitation;
 pub use invitation::{TicketRelease, TicketTarget};
 #[cfg(all(test, feature = "sandbox-exec"))]
@@ -36,11 +37,14 @@ mod journal;
 mod locks;
 mod manifest_apply;
 mod owner;
+mod preflight;
 #[cfg(feature = "sandbox-exec")]
 mod program;
 mod replica;
 mod scaffold;
 mod template;
+use contract_check::{check_contract, check_suite_file};
+use join::{check_invitation_world, invitation_matches_release, is_invitation_join_refusal};
 #[cfg(test)]
 use journal::check_journal_bytes;
 use journal::{journal_backup, print_journal_check, print_world_provenance, world_provenance};
@@ -132,7 +136,9 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                     node,
                     share_world.context("missing named invitation world")?,
                     capability,
-                    verified.module_hash,
+                    verified
+                        .module_hash
+                        .context("verified release did not include a module hash")?,
                     verified
                         .release_identity
                         .context("verified release did not include a release identity")?,
@@ -681,6 +687,17 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
             endpoint.close().await;
             Ok(())
         }
+        WorldCommand::Preflight {
+            manifest,
+            expect_manifest_digest,
+            json,
+        } => {
+            print!(
+                "{}",
+                preflight::inspect_manifest(&manifest, expect_manifest_digest.as_deref(), json)?
+            );
+            Ok(())
+        }
         WorldCommand::Contract {
             check: None,
             check_suite: None,
@@ -1080,11 +1097,11 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                     invite.node.clone(),
                     invite.capability.clone(),
                     Some(invite.world.clone()),
-                    Some(join::JoinModule {
-                        module_hash: invite.module_hash.clone(),
-                        release_identity: Some(invite.release_identity.clone()),
-                        publisher: Some(invite.publisher.clone()),
-                    }),
+                    Some(join::invited_module(
+                        invite.module_hash.clone(),
+                        invite.release_identity.clone(),
+                        invite.publisher.clone(),
+                    )),
                 )
             } else {
                 (
@@ -1844,35 +1861,41 @@ fn render_view_frame(
 ///
 /// The probe runs before the line pump takes stdin, so keystrokes typed while
 /// the terminal was answering are replayed here, in order, ahead of live input.
-struct PreloadedStdin {
+///
+/// The live reader is a type parameter so tests can drive it with an in-memory
+/// pipe. `poll_read` only returns `Poll::Pending` by forwarding the live
+/// reader's own `Pending`, which registered the waker it was given (#25892).
+struct PreloadedStdin<R = tokio::io::Stdin> {
     preload: std::io::Cursor<Vec<u8>>,
-    stdin: tokio::io::Stdin,
+    stdin: R,
 }
 
 impl PreloadedStdin {
     fn new(preload: Vec<u8>) -> Self {
+        Self::with_reader(preload, tokio::io::stdin())
+    }
+}
+
+impl<R> PreloadedStdin<R> {
+    const fn with_reader(preload: Vec<u8>, stdin: R) -> Self {
         Self {
             preload: std::io::Cursor::new(preload),
-            stdin: tokio::io::stdin(),
+            stdin,
         }
     }
 }
 
-impl tokio::io::AsyncRead for PreloadedStdin {
+impl<R: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for PreloadedStdin<R> {
     fn poll_read(
         mut self: std::pin::Pin<&mut Self>,
         context: &mut std::task::Context<'_>,
         buffer: &mut tokio::io::ReadBuf<'_>,
     ) -> std::task::Poll<std::io::Result<()>> {
         if (self.preload.position() as usize) < self.preload.get_ref().len() {
+            // The preload is in memory, so this read is always ready.
             let target = buffer.initialize_unfilled();
-            return match std::io::Read::read(&mut self.preload, target) {
-                Ok(read) => {
-                    buffer.advance(read);
-                    std::task::Poll::Ready(Ok(()))
-                }
-                Err(error) => std::task::Poll::Ready(Err(error)),
-            };
+            let read = std::io::Read::read(&mut self.preload, target);
+            return std::task::Poll::Ready(read.map(|read| buffer.advance(read)));
         }
         std::pin::Pin::new(&mut self.stdin).poll_read(context, buffer)
     }
@@ -2075,270 +2098,6 @@ fn write_join_receipt(path: &std::path::Path, receipt: &JoinReceipt) -> Result<(
         .with_context(|| format!("write join receipt {}", path.display()))?;
     file.write_all(b"\n")
         .with_context(|| format!("finish join receipt {}", path.display()))
-}
-
-fn is_invitation_join_refusal(body: &[u8]) -> bool {
-    let Ok(frame) = serde_json::from_slice::<serde_json::Value>(body) else {
-        return false;
-    };
-    frame["type"] == "error" && frame["message"] == "join denied"
-}
-
-fn invitation_matches_release(
-    invitation: &invitation::WorldInvitation,
-    release: &join::JoinModule,
-) -> bool {
-    release.module_hash == invitation.module_hash
-        && release.release_identity.as_deref() == Some(invitation.release_identity.as_str())
-        && release.publisher.as_deref() == Some(invitation.publisher.as_str())
-}
-
-fn check_invitation_world(
-    invitation: &invitation::WorldInvitation,
-    requested_world: Option<&str>,
-) -> Result<()> {
-    if let Some(requested_world) = requested_world {
-        anyhow::ensure!(
-            requested_world == invitation.world,
-            "invitation names world {}; --world requested {requested_world}",
-            invitation.world
-        );
-    }
-    Ok(())
-}
-
-/// Check a transcript against the shell contract, returning a summary.
-///
-/// # Errors
-///
-/// Fails on an unreadable transcript, or with every violation listed.
-fn check_contract(text: &str) -> Result<String> {
-    let contract =
-        id_worlds::shell_contract::ShellContract::embedded().map_err(anyhow::Error::msg)?;
-    let violations = id_worlds::shell_contract::check_transcript(contract, text)?;
-    let frames = text.lines().filter(|line| !line.trim().is_empty()).count();
-    if violations.is_empty() {
-        return Ok(format!(
-            "{frames} frames conform to shell contract v{}.{}",
-            contract.version, contract.revision
-        ));
-    }
-    let listed: Vec<String> = violations.iter().map(ToString::to_string).collect();
-    bail!(
-        "{} of {frames} frames violate shell contract v{}.{}:\n{}",
-        violations.len(),
-        contract.version,
-        contract.revision,
-        listed.join("\n")
-    )
-}
-
-/// Run a conformance-suite manifest: every shell's capability
-/// statement validated, every recorded session checked, in one
-/// pass. Returns the per-shell report.
-///
-/// # Errors
-///
-/// Fails on an unreadable or invalid manifest, or with the full
-/// report as the error when any shell fails the suite.
-fn check_suite_file(path: &std::path::Path, json_report: bool) -> Result<String> {
-    use id_worlds::shell_contract::{
-        PublicShellSuite, SessionSource, ShellSuite, SuiteEntry, check_suite,
-    };
-    let manifest_bytes =
-        std::fs::read(path).with_context(|| format!("read suite manifest {}", path.display()))?;
-    let text = std::str::from_utf8(&manifest_bytes)
-        .with_context(|| format!("suite manifest {} is not UTF-8", path.display()))?;
-    let manifest_value: serde_json::Value =
-        id_core::json_unique::from_slice_without_duplicate_keys(&manifest_bytes)
-            .context("parse suite manifest for report")?;
-    let contract =
-        id_worlds::shell_contract::ShellContract::embedded().map_err(anyhow::Error::msg)?;
-    let (suite, profile) = if manifest_value["suite"] == "id-shell-conformance-suite" {
-        let public = PublicShellSuite::parse(&text, contract).map_err(anyhow::Error::msg)?;
-        (public.as_shell_suite(), "strict-public/v1")
-    } else {
-        (
-            ShellSuite::parse(&text).map_err(anyhow::Error::msg)?,
-            "legacy",
-        )
-    };
-    let base = path.parent().unwrap_or_else(|| std::path::Path::new("."));
-    let workflow_evidence_report = if profile == "strict-public/v1" {
-        let relative = manifest_value["workflow_evidence"]
-            .as_str()
-            .context("strict public suite has no workflow_evidence path")?;
-        let evidence_bytes = std::fs::read(base.join(relative))
-            .with_context(|| format!("read workflow evidence {relative}"))?;
-        let evidence_text = std::str::from_utf8(&evidence_bytes)
-            .with_context(|| format!("workflow evidence {relative} is not UTF-8"))?;
-        let evidence = id_worlds::shell_contract::PublicWorkflowEvidence::parse(evidence_text)
-            .map_err(anyhow::Error::msg)?;
-        Some(serde_json::json!({
-            "path": relative,
-            "digest": {"algorithm": "blake3", "value": blake3::hash(&evidence_bytes).to_hex().to_string()},
-            "checks": evidence.cases.iter().map(|case| serde_json::json!({
-                "id": case.id,
-                "outcome": "unverified",
-                "expected": case.expected,
-                "evidence": case.evidence,
-            })).collect::<Vec<_>>(),
-        }))
-    } else {
-        None
-    };
-    let loaded: Vec<Option<Result<Vec<u8>, String>>> = suite
-        .shells
-        .iter()
-        .map(|shell| {
-            shell.session.as_ref().map(|relative| {
-                let full = base.join(relative);
-                std::fs::read(&full).map_err(|error| format!("read {}: {error}", full.display()))
-            })
-        })
-        .collect();
-    let transcript_texts: Vec<Option<Result<String, String>>> = loaded
-        .iter()
-        .map(|loaded| {
-            loaded.as_ref().map(|loaded| match loaded {
-                Ok(bytes) => std::str::from_utf8(bytes)
-                    .map(str::to_owned)
-                    .map_err(|error| format!("transcript is not UTF-8: {error}")),
-                Err(error) => Err(error.clone()),
-            })
-        })
-        .collect();
-    let entries: Vec<SuiteEntry<'_>> = suite
-        .shells
-        .iter()
-        .zip(&transcript_texts)
-        .map(|(shell, loaded)| SuiteEntry {
-            name: &shell.name,
-            statement: shell.statement.as_ref(),
-            session: match loaded {
-                None => SessionSource::Unrecorded,
-                Some(Ok(text)) => SessionSource::Recorded(text),
-                Some(Err(why)) => SessionSource::Unreadable(why),
-            },
-        })
-        .collect();
-    let verdicts = check_suite(contract, &entries);
-    let mut lines = Vec::new();
-    let mut failed = 0_usize;
-    let mut recorded = 0_usize;
-    for verdict in &verdicts {
-        if verdict.recorded {
-            recorded += 1;
-        }
-        if verdict.passed() {
-            if verdict.recorded {
-                lines.push(format!(
-                    "{}: PASS ({} frames, recorded session)",
-                    verdict.name, verdict.frames
-                ));
-            } else {
-                lines.push(format!(
-                    "{}: UNRECORDED (capability statement ok, no recorded session yet)",
-                    verdict.name
-                ));
-            }
-        } else {
-            failed += 1;
-            lines.push(format!("{}: FAIL", verdict.name));
-            for failure in &verdict.failures {
-                lines.push(format!("  {failure}"));
-            }
-        }
-    }
-    lines.push(format!(
-        "suite: {} of {} shells pass, {recorded} recorded session(s) checked against shell contract v{}.{}",
-        verdicts.len() - failed,
-        verdicts.len(),
-        contract.version,
-        contract.revision
-    ));
-    if json_report {
-        let contract_json = id_worlds::shell_contract::SHELL_CONTRACT_JSON;
-        let contract_value: serde_json::Value = serde_json::from_str(contract_json)
-            .context("parse embedded shell contract for report")?;
-        let contract_digest = blake3::hash(contract_json.as_bytes()).to_hex().to_string();
-        let source_hash = {
-            let mut hasher = blake3::Hasher::new();
-            hasher.update(include_bytes!("world.rs"));
-            hasher.update(include_bytes!("../../../id-worlds/src/shell_contract.rs"));
-            hasher.finalize().to_hex().to_string()
-        };
-        let shells = suite
-            .shells
-            .iter()
-            .zip(&loaded)
-            .zip(&verdicts)
-            .map(|((shell, session), verdict)| {
-                let manifest_shell = manifest_value["shells"]
-                    .as_array()
-                    .and_then(|entries| entries.iter().find(|entry| entry["name"] == shell.name));
-                let session_evidence = match (&shell.session, session) {
-                    (Some(path), Some(Ok(bytes))) => serde_json::json!({
-                        "kind": "recorded-session",
-                        "path": path,
-                        "blake3": blake3::hash(bytes).to_hex().to_string(),
-                    }),
-                    (Some(path), Some(Err(error))) => serde_json::json!({
-                        "kind": "recorded-session",
-                        "path": path,
-                        "read_error": error,
-                    }),
-                    _ => serde_json::Value::Null,
-                };
-                serde_json::json!({
-                    "name": shell.name,
-                    "artifact": manifest_shell.map(|entry| entry["artifact"].clone()).unwrap_or(serde_json::Value::Null),
-                    "target": manifest_shell.map(|entry| entry["target"].clone()).unwrap_or(serde_json::Value::Null),
-                    "statement": manifest_shell.map(|entry| entry["statement"].clone()).unwrap_or(serde_json::Value::Null),
-                    "exclusions": manifest_shell.map(|entry| entry["exclusions"].clone()).unwrap_or(serde_json::Value::Null),
-                    "evidence": session_evidence,
-                    "checks": [{
-                        "id": "capability-statement-and-session",
-                        "outcome": if !verdict.passed() { "fail" } else if verdict.recorded { "pass" } else { "unrecorded" },
-                        "recorded": verdict.recorded,
-                        "frames": verdict.frames,
-                        "failures": verdict.failures,
-                    }],
-                })
-            })
-            .collect::<Vec<_>>();
-        let mut report = serde_json::json!({
-            "schema": "id-shell-conformance-report",
-            "schema_version": 1,
-            "profile": profile,
-            "kit": {
-                "name": "id-world-contract-checker",
-                "version": env!("CARGO_PKG_VERSION"),
-                "source_digest": {"algorithm": "blake3", "value": source_hash},
-            },
-            "contract": {
-                "name": contract_value["contract"],
-                "version": contract_value["version"],
-                "revision": contract_value["revision"],
-                "digest": {"algorithm": "blake3", "value": contract_digest},
-            },
-            "manifest": {
-                "path": path.file_name().and_then(|name| name.to_str()).unwrap_or("suite.json"),
-                "digest": {"algorithm": "blake3", "value": blake3::hash(&manifest_bytes).to_hex().to_string()},
-            },
-            "checks": shells,
-            "passed": failed == 0 && recorded == suite.shells.len(),
-        });
-        if let Some(workflow_evidence) = workflow_evidence_report {
-            report["workflow_evidence"] = workflow_evidence;
-        }
-        return serde_json::to_string_pretty(&report).context("serialize conformance report");
-    }
-    let report = lines.join("\n");
-    if failed > 0 {
-        bail!("{report}");
-    }
-    Ok(report)
 }
 
 /// What one stdin line does in the `id world join` pump.
@@ -2606,11 +2365,11 @@ mod tests {
         assert!(decoded == invitation);
         assert!(check_invitation_world(&invitation, Some("arena")).is_ok());
         assert!(check_invitation_world(&invitation, Some("other-world")).is_err());
-        let release = super::join::JoinModule {
-            module_hash: invitation.module_hash.clone(),
-            release_identity: Some(invitation.release_identity.clone()),
-            publisher: Some(invitation.publisher.clone()),
-        };
+        let release = join::invited_module(
+            invitation.module_hash.clone(),
+            invitation.release_identity.clone(),
+            invitation.publisher.clone(),
+        );
         assert!(invitation_matches_release(&invitation, &release));
 
         let other_publisher = super::join::JoinModule {
@@ -2965,7 +2724,7 @@ mod tests {
             server_endpoint.id().to_string(),
             "arena".to_owned(),
             capability.clone(),
-            release.module_hash,
+            release.module_hash.unwrap(),
             release.release_identity.unwrap(),
             release.publisher.unwrap(),
         )
@@ -4102,5 +3861,65 @@ mod tests {
         assert!(report["calls"].get("layout").is_none());
         assert!(super::measure_module(wasm, 7, &["zz".to_owned()], None).is_err());
         assert!(super::measure_module(b"not wasm", 7, &[], None).is_err());
+    }
+
+    /// Counts wake-ups, so a test can see that a `Pending` read registered its waker.
+    struct CountingWaker(std::sync::atomic::AtomicUsize);
+
+    impl std::task::Wake for CountingWaker {
+        fn wake(self: std::sync::Arc<Self>) {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    fn counting_waker() -> (std::sync::Arc<CountingWaker>, std::task::Waker) {
+        let counter = std::sync::Arc::new(CountingWaker(std::sync::atomic::AtomicUsize::new(0)));
+        let waker = std::task::Waker::from(counter.clone());
+        (counter, waker)
+    }
+
+    fn poll_preloaded<R: tokio::io::AsyncRead + Unpin>(
+        reader: &mut super::PreloadedStdin<R>,
+        waker: &std::task::Waker,
+        storage: &mut [u8],
+    ) -> std::task::Poll<std::io::Result<Vec<u8>>> {
+        let mut context = std::task::Context::from_waker(waker);
+        let mut buffer = tokio::io::ReadBuf::new(storage);
+        tokio::io::AsyncRead::poll_read(std::pin::Pin::new(reader), &mut context, &mut buffer)
+            .map(|result| result.map(|()| buffer.filled().to_vec()))
+    }
+
+    /// The replayed bytes come first and are always ready, then live input.
+    /// A `Pending` read registers the waker, and new live input wakes it (#25892).
+    #[tokio::test]
+    async fn preloaded_stdin_replays_first_and_registers_the_waker_when_pending() {
+        use tokio::io::AsyncWriteExt as _;
+
+        let (mut typing, live) = tokio::io::duplex(64);
+        let mut reader = super::PreloadedStdin::with_reader(b"abcde".to_vec(), live);
+        let (counter, waker) = counting_waker();
+        let mut storage = [0_u8; 3];
+
+        let first = poll_preloaded(&mut reader, &waker, &mut storage);
+        assert!(matches!(&first, std::task::Poll::Ready(Ok(bytes)) if bytes == b"abc"));
+        let second = poll_preloaded(&mut reader, &waker, &mut storage);
+        assert!(matches!(&second, std::task::Poll::Ready(Ok(bytes)) if bytes == b"de"));
+
+        // The replay is spent and nothing has been typed: the read waits.
+        assert!(poll_preloaded(&mut reader, &waker, &mut storage).is_pending());
+        assert_eq!(counter.0.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+        typing.write_all(b"xy").await.unwrap();
+        assert!(
+            counter.0.load(std::sync::atomic::Ordering::SeqCst) >= 1,
+            "new input must wake the task that saw Pending"
+        );
+        let live_read = poll_preloaded(&mut reader, &waker, &mut storage);
+        assert!(matches!(&live_read, std::task::Poll::Ready(Ok(bytes)) if bytes == b"xy"));
+
+        // End of input still reads as a ready, empty read.
+        drop(typing);
+        let end = poll_preloaded(&mut reader, &waker, &mut storage);
+        assert!(matches!(&end, std::task::Poll::Ready(Ok(bytes)) if bytes.is_empty()));
     }
 }

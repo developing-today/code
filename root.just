@@ -223,6 +223,14 @@ stage-docs-all *args:
 # NixOS System
 # =============================================================================
 
+# Reuse the local darwin-nix Python controller, without a circular flake input
+[group('darwin')]
+[positional-arguments]
+mac-switch *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    exec python3 -I scripts/mac-switch.py "$@"
+
 # Rebuild and switch NixOS configuration
 [group('nixos')]
 switch:

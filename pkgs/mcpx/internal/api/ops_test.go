@@ -47,6 +47,82 @@ func TestArgumentsLandWhereTheRouteExpectsThem(t *testing.T) {
 	}
 }
 
+func TestIntentMCPContractCarriesCallerProviderAndModel(t *testing.T) {
+	// Oracle: the canonical operation table drives MCP's input schema and
+	// request body; provider/model must match /v1/intent while autonomy keeps
+	// the existing propose/run gate.
+	o := op(t, "intent")
+	if o.Permission != api.PermissionRun || !o.Mutating {
+		t.Fatalf("intent permission/mutating = %q/%t, want run/true", o.Permission, o.Mutating)
+	}
+
+	params := make(map[string]api.Param, len(o.Params))
+	for _, param := range o.Params {
+		params[param.Name] = param
+	}
+	for _, name := range []string{"provider", "model"} {
+		param, ok := params[name]
+		if !ok {
+			t.Fatalf("intent has no %q parameter", name)
+		}
+		if param.In != api.InBody || param.Type != "string" || param.Required {
+			t.Errorf("intent %s = %#v, want optional body string", name, param)
+		}
+	}
+	var schema struct {
+		Properties map[string]struct {
+			Type string   `json:"type"`
+			Enum []string `json:"enum"`
+		} `json:"properties"`
+		Required []string `json:"required"`
+	}
+	if err := json.Unmarshal(o.InputSchema(), &schema); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"provider", "model"} {
+		if property, ok := schema.Properties[name]; !ok || property.Type != "string" {
+			t.Errorf("MCP intent schema %s = %#v, want string property", name, property)
+		}
+		for _, required := range schema.Required {
+			if required == name {
+				t.Errorf("MCP intent schema marks optional %s as required", name)
+			}
+		}
+	}
+	autonomy, ok := params["autonomy"]
+	if !ok || strings.Join(autonomy.Enum, ",") != "propose,run" {
+		t.Fatalf("intent autonomy = %#v, want propose/run", autonomy)
+	}
+	if got := strings.Join(schema.Properties["autonomy"].Enum, ","); got != "propose,run" {
+		t.Fatalf("MCP intent autonomy schema = %q, want propose/run", got)
+	}
+	if strings.Contains(strings.ToLower(o.Description), "mcp sampling") {
+		t.Fatalf("intent still documents MCP sampling as the generation source: %s", o.Description)
+	}
+
+	path, body, err := o.Request(map[string]any{
+		"prompt":   "write a script",
+		"autonomy": "run",
+		"provider": "claude",
+		"model":    "opus",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if path != "/v1/intent" {
+		t.Fatalf("intent path = %q", path)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"provider": "claude", "model": "opus", "autonomy": "run"} {
+		if got[name] != want {
+			t.Errorf("intent body %s = %v, want %q (body %s)", name, got[name], want, body)
+		}
+	}
+}
+
 func TestBodyParametersBecomeAJSONObject(t *testing.T) {
 	o := op(t, "complete")
 	_, body, err := o.Request(map[string]any{

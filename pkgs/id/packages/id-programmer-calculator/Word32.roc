@@ -15,6 +15,20 @@ Word32 := {}.{
         Operation.Subtract => U32.minus_wrap(lhs, rhs)
     }
 
+    ## Widen the factors, then retain exactly the low 32 product bits.
+    multiply : U32, U32 -> U32
+    multiply = |left, right| (left.to_u64() * right.to_u64()).to_u32_wrap()
+
+    ## Reverse exactly four byte lanes, independent of host byte order.
+    swap_bytes : U32 -> U32
+    swap_bytes = |value| {
+        high = U32.shl_wrap(U32.bitwise_and(value, 0x0000_00FF), 24)
+        upper = U32.shl_wrap(U32.bitwise_and(value, 0x0000_FF00), 8)
+        lower = U32.shr_zf_wrap(U32.bitwise_and(value, 0x00FF_0000), 8)
+        low = U32.shr_zf_wrap(value, 24)
+        U32.bitwise_or(U32.bitwise_or(high, upper), U32.bitwise_or(lower, low))
+    }
+
     invert : U32 -> U32
     invert = |value| U32.bitwise_xor(value, 0xFFFF_FFFF)
 
@@ -30,6 +44,42 @@ Word32 := {}.{
             }
         }
     }
+
+    ## Rotate all 32 bits; unlike shift, the count wraps modulo 32.
+    rotate : Shift, U32, U64 -> U32
+    rotate = |direction, value, amount| {
+        count = amount % 32
+        if count == 0 {
+            value
+        } else {
+            left = match direction {
+                Shift.Left => count
+                Shift.LogicalRight => 32 - count
+            }
+            U32.bitwise_or(U32.shl_wrap(value, left.to_u8_wrap()),
+                U32.shr_zf_wrap(value, (32 - left).to_u8_wrap()))
+        }
+    }
+
+    ## Right shift preserving the high sign bit. This does not change
+    ## `shift(LogicalRight, ...)`, which always fills with zeros.
+    arithmetic_right : U32, U64 -> Try(U32, Failure)
+    arithmetic_right = |value, amount| {
+        if amount >= 32 {
+            Err(Failure.ShiftOutOfRange(amount))
+        } else {
+            bits = amount.to_u8_wrap()
+            if value >= 0x8000_0000 {
+                Ok(invert(U32.shr_zf_wrap(invert(value), bits)))
+            } else {
+                Ok(U32.shr_zf_wrap(value, bits))
+            }
+        }
+    }
+
+    ## Count set bits, including the high bit, treating the input as a word.
+    count_ones : U32 -> U32
+    count_ones = |value| count_set_bits(value, 0)
 
     from_unsigned : U64 -> Try(U32, Failure)
     from_unsigned = |value| {
@@ -56,6 +106,15 @@ Word32 := {}.{
         } else {
             Ok(value.to_u32_wrap())
         }
+    }
+}
+
+count_set_bits : U32, U32 -> U32
+count_set_bits = |value, total| {
+    if value == 0 {
+        total
+    } else {
+        count_set_bits(U32.bitwise_and(value, U32.minus_wrap(value, 1)), total + 1)
     }
 }
 

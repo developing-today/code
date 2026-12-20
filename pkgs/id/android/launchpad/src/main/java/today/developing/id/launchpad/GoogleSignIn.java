@@ -14,6 +14,7 @@ import androidx.credentials.GetCredentialResponse;
 import androidx.credentials.exceptions.GetCredentialCancellationException;
 import androidx.credentials.exceptions.GetCredentialException;
 
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption;
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption;
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential;
 
@@ -39,9 +40,16 @@ final class GoogleSignIn {
         return GoogleExchange.session(CookieManager.getInstance().getCookie(Catalog.STORE));
     }
 
-    void start() {
+    void start() { start(false); }
+
+    // Only a tap on Sign in launches the returning-account sheet. The
+    // provider owns names and photos. Neither enters a Launchpad profile.
+    void offerReturning() { start(true); }
+
+    private void start(boolean returning) {
         if (pending != null || activity.isFinishing()) return;
         before = session();
+        if (returning && !before.isEmpty()) return;
         CancellationSignal attempt = new CancellationSignal();
         pending = attempt;
         progress = new AlertDialog.Builder(activity).setTitle("Sign in with Google")
@@ -51,11 +59,11 @@ final class GoogleSignIn {
         io.execute(() -> {
             try {
                 GoogleExchange.Challenge challenge = GoogleExchange.start();
-                activity.runOnUiThread(() -> choose(attempt, challenge));
+                activity.runOnUiThread(() -> choose(attempt, challenge, returning));
             } catch (GoogleExchange.Rejected error) {
-                failed(attempt, error.getMessage());
+                unavailable(attempt, returning, error.getMessage());
             } catch (Exception unavailable) {
-                failed(attempt, "Couldn’t reach Google sign-in on Launchpad. Check your connection and try again.");
+                unavailable(attempt, returning, "Couldn’t reach Google sign-in on Launchpad. Check your connection and try again.");
             }
         });
     }
@@ -64,12 +72,32 @@ final class GoogleSignIn {
         return pending == signal && !signal.isCanceled() && !activity.isDestroyed() && !activity.isFinishing();
     }
 
-    private void choose(CancellationSignal signal, GoogleExchange.Challenge challenge) {
+    private void unavailable(CancellationSignal attempt, boolean returning, String reason) {
+        if (!returning) {
+            failed(attempt, reason);
+            return;
+        }
+        // No authorized accounts, no provider or a dismissed sheet is a
+        // normal path. Keep the account modal and its explicit choices.
+        activity.runOnUiThread(() -> { if (active(attempt)) cancel(); });
+    }
+
+    private void choose(CancellationSignal signal, GoogleExchange.Challenge challenge, boolean returning) {
         if (!active(signal)) return;
+        if (!before.equals(session())) { cancel(); return; }
         try {
-            GetSignInWithGoogleOption option = new GetSignInWithGoogleOption.Builder(GoogleExchange.WEB_CLIENT_ID)
-                    .setNonce(challenge.nonce).build();
-            GetCredentialRequest request = new GetCredentialRequest.Builder().addCredentialOption(option).build();
+            GetCredentialRequest.Builder requestBuilder = new GetCredentialRequest.Builder();
+            if (returning) {
+                requestBuilder.addCredentialOption(new GetGoogleIdOption.Builder()
+                        .setServerClientId(GoogleExchange.WEB_CLIENT_ID)
+                        .setFilterByAuthorizedAccounts(true)
+                        .setAutoSelectEnabled(false)
+                        .setNonce(challenge.nonce).build());
+            } else {
+                requestBuilder.addCredentialOption(new GetSignInWithGoogleOption.Builder(GoogleExchange.WEB_CLIENT_ID)
+                        .setNonce(challenge.nonce).build());
+            }
+            GetCredentialRequest request = requestBuilder.build();
             CredentialManager.create(activity).getCredentialAsync(activity, request, signal,
                     activity::runOnUiThread, new CredentialManagerCallback<GetCredentialResponse, GetCredentialException>() {
                         @Override public void onResult(GetCredentialResponse result) {
@@ -94,7 +122,8 @@ final class GoogleSignIn {
 
                         @Override public void onError(GetCredentialException error) {
                             if (!active(signal)) return;
-                            if (error instanceof GetCredentialCancellationException) {
+                            if (returning) cancel();
+                            else if (error instanceof GetCredentialCancellationException) {
                                 cancel();
                                 Toast.makeText(activity, "Google sign-in closed. You can still use a browser or device ID.", Toast.LENGTH_LONG).show();
                             }
@@ -102,7 +131,7 @@ final class GoogleSignIn {
                         }
                     });
         } catch (RuntimeException unavailable) {
-            failed(signal, "Google sign-in needs Google Play services. You can also approve this app in your browser.");
+            unavailable(signal, returning, "Google sign-in needs Google Play services. You can also approve this app in your browser.");
         }
     }
 

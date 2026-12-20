@@ -66,6 +66,7 @@
 //! path; SSO never rebinds an id key (#2060).
 
 pub mod account;
+pub mod atomic_write;
 pub mod audit;
 pub mod authorization_details;
 pub mod avro_lint;
@@ -127,6 +128,7 @@ pub mod panic_abort_catch_unwind_lint;
 
 pub mod passkeys;
 pub mod paxos_faults;
+pub mod pg_event_trigger_lint;
 pub mod pg_migration_lint;
 pub mod pg_replication_slots_lint;
 pub mod pg_stat_wal_lint;
@@ -172,6 +174,7 @@ pub mod traffic_distribution;
 
 pub mod upstream;
 pub mod uri_template_policy;
+pub mod uuid_v7;
 pub mod vap_lint;
 pub mod vecdeque_ring;
 pub mod verify;
@@ -488,6 +491,10 @@ pub fn build_app_with_saml_metadata(
         .route("/saml/door/{name}/start", get(doors::saml_door_start))
         .route("/door/{name}/start", get(doors::door_start))
         .route("/door/{name}/callback", get(doors::door_callback))
+        .route(
+            "/account/doors/{name}/start",
+            axum::routing::post(doors::door_link_start),
+        )
         .route("/account/pending", get(account::pending_list))
         .route("/account/links", get(account::links_list))
         .route("/account", get(account::account_page))

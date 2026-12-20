@@ -58,6 +58,7 @@ REGISTRY=(
   "map-build.yml|map build|nightly"
   "mcpx-nixbuild.yml|mcpx nix build|nightly"
   "pmo-contract-conformance.yml|pmo-contract-conformance|nightly"
+  "fleet-delivery.yml|fleet-delivery|main,nightly,manual"
 )
 
 # Sanctioned push exceptions: workflows whose non-main push trigger is

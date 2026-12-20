@@ -326,3 +326,48 @@ test("after a rehome, export reads its events from D1 and stamps both watermarks
     /state watermark/,
   );
 });
+
+test("drainDueAt and drainRehomedEventLog reject negative or non-finite retention and clock inputs", async () => {
+  assert.equal(drainDueAt(FLIPPED_AT, -1), null);
+  assert.equal(drainDueAt(FLIPPED_AT, Number.NaN), null);
+  assert.equal(drainDueAt(FLIPPED_AT, Number.POSITIVE_INFINITY), null);
+
+  const src = await richSource();
+  const d1 = await target();
+  await rehomeEventLog(src.store, d1, NOW + 1);
+  const shape = src.store.canonical();
+
+  await assert.rejects(
+    () => drainRehomedEventLog(src.store, d1, D1_RESIDENT, Number.NaN),
+    (e: unknown) => e instanceof DrainError && e.code === "drain_too_early",
+  );
+  await assert.rejects(
+    () => drainRehomedEventLog(src.store, d1, D1_RESIDENT, NOW + DRAIN_RETENTION_MS, -1),
+    (e: unknown) => e instanceof DrainError && e.code === "drain_not_rehomed",
+  );
+  assert.deepEqual(src.store.canonical(), shape, "refused drain must leave the DO untouched");
+});
+
+test("drainRehomedEventLog skips remote D1 syncEntries read when the DO event log is already empty", async () => {
+  const src = await richSource();
+  const d1 = await target();
+  await rehomeEventLog(src.store, d1, NOW + 1);
+  await drainRehomedEventLog(src.store, d1, D1_RESIDENT, NOW + DRAIN_RETENTION_MS);
+
+  let d1Reads = 0;
+  const guardedTarget = {
+    async syncEntries() {
+      d1Reads++;
+      throw new Error("should not query D1 when DO has no events to drain");
+    },
+  } as unknown as Parameters<typeof drainRehomedEventLog>[1];
+
+  const second = await drainRehomedEventLog(
+    src.store,
+    guardedTarget,
+    D1_RESIDENT,
+    NOW + DRAIN_RETENTION_MS + 1,
+  );
+  assert.equal(d1Reads, 0);
+  assert.deepEqual(second, { events: 0, proofHeaders: 0, waiting: 0 });
+});
