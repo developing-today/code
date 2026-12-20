@@ -22,7 +22,13 @@ fn key(seed: u8) -> SigningKey {
 }
 
 #[allow(dead_code)]
-fn signed_env(domain: &str, signer: &str, k: &SigningKey, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn signed_env(
+    domain: &str,
+    signer: &str,
+    k: &SigningKey,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let body = Body {
         domain: domain.to_owned(),
         context: tenant.to_owned(),
@@ -53,7 +59,11 @@ fn dir_alice() -> StaticSignerDirectory {
 struct AlwaysDenyAuthorizer;
 
 impl AdmissionAuthorizer for AlwaysDenyAuthorizer {
-    fn authorize(&self, _context: &AdmissionContext, _body: &Body) -> Result<(), AdmissionRejection> {
+    fn authorize(
+        &self,
+        _context: &AdmissionContext,
+        _body: &Body,
+    ) -> Result<(), AdmissionRejection> {
         Err(AdmissionRejection::Unauthorized {
             problem: "explicitly-denied".to_owned(),
         })

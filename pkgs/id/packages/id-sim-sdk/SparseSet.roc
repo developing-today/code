@@ -27,6 +27,86 @@ SparseSet(a) := { sparse : List(U64), keys : List(U64), items : List(a), capacit
     dense_items : SparseSet(a) -> List(a)
     dense_items = |store| store.items
 
+    ## Export stable key/value rows for caller-owned snapshots. Sparse key
+    ## order, not dense insertion/swap order, defines the result. The scan is
+    ## bounded by key_limit and the caller controls maximum allocated rows.
+    ordered_entries : SparseSet(a), U64 -> Try(List({ key : U64, value : a }), [OverSnapshotBudget, InvalidStore])
+    ordered_entries = |store, max_rows| {
+        size = len(store)
+        if size > max_rows {
+            Err(OverSnapshotBudget)
+        } else if size == 0 {
+            Ok([])
+        } else {
+            collected = List.fold_with_index(store.sparse, Ok(List.with_capacity(size)), |result, encoded, key| match result {
+                Err(InvalidStore) => Err(InvalidStore)
+                Ok(rows) =>
+                    if encoded == 0 { Ok(rows) }
+                    else {
+                        match List.get(store.items, encoded - 1) {
+                            Err(_) => Err(InvalidStore)
+                            Ok(value) => Ok(List.append(rows, { key, value }))
+                        }
+                    }
+            })
+            match collected {
+                Ok(rows) => Ok(rows)
+                Err(InvalidStore) => Err(InvalidStore)
+            }
+        }
+    }
+
+    ## Read one stable ascending page from an inclusive sparse key. The
+    ## cursor points to the first unreturned occupied key, not a dense slot.
+    ## Continue on the same immutable snapshot; this is not a version token.
+    ordered_page : SparseSet(a), U64, U64 -> Try(
+        { rows : List({ key : U64, value : a }), next : Try(U64, [End]) },
+        [ZeroPageBudget, InvalidStore])
+    ordered_page = |store, from_key, max_rows|
+        ordered_page_in(store, from_key, List.len(store.sparse), max_rows)
+
+    ## Restrict both rows and continuation to [from_key, until_key).
+    ## An empty/inverted window has no rows, and zero page budget still refuses.
+    ordered_page_in : SparseSet(a), U64, U64, U64 -> Try(
+        { rows : List({ key : U64, value : a }), next : Try(U64, [End]) },
+        [ZeroPageBudget, InvalidStore])
+    ordered_page_in = |store, from_key, until_key, max_rows| {
+        size = len(store)
+        if max_rows == 0 {
+            Err(ZeroPageBudget)
+        } else if size == 0 or from_key >= until_key {
+            Ok({ rows: [], next: Err(End) })
+        } else {
+            capacity = if max_rows < size { max_rows } else { size }
+            match collect_page(store, from_key, until_key, capacity, List.with_capacity(capacity)) {
+                Ok(page) => Ok(page)
+                Err(InvalidStore) => Err(InvalidStore)
+            }
+        }
+    }
+
+    collect_page : SparseSet(a), U64, U64, U64, List({ key : U64, value : a }) -> Try(
+        { rows : List({ key : U64, value : a }), next : Try(U64, [End]) }, [InvalidStore])
+    collect_page = |store, key, until_key, max_rows, rows| {
+        if key >= until_key {
+            Ok({ rows, next: Err(End) })
+        } else {
+            match List.get(store.sparse, key) {
+                Err(_) => Ok({ rows, next: Err(End) })
+                Ok(0) => collect_page(store, key + 1, until_key, max_rows, rows)
+                Ok(encoded) =>
+                    if List.len(rows) == max_rows {
+                        Ok({ rows, next: Ok(key) })
+                    } else {
+                        match List.get(store.items, encoded - 1) {
+                            Err(_) => Err(InvalidStore)
+                            Ok(value) => collect_page(store, key + 1, until_key, max_rows, List.append(rows, { key, value }))
+                        }
+                    }
+            }
+        }
+    }
+
     get : SparseSet(a), U64 -> Try(a, [Outside, Missing])
     get = |store, key| match List.get(store.sparse, key) {
         Err(_) => Err(Outside)
@@ -53,6 +133,22 @@ SparseSet(a) := { sparse : List(U64), keys : List(U64), items : List(a), capacit
         Ok(encoded) => match List.set(store.items, encoded - 1, value) {
             Err(_) => Err(Outside)
             Ok(items) => Ok({ ..store, items })
+        }
+    }
+
+    ## Exchange values without moving keys or allocating either component.
+    ## Both keys must exist, even when they are the same.
+    swap_values : SparseSet(a), U64, U64 -> Try(SparseSet(a), [Outside, Missing])
+    swap_values = |store, first, second| match List.get(store.sparse, first) {
+        Err(_) => Err(Outside)
+        Ok(0) => Err(Missing)
+        Ok(a) => match List.get(store.sparse, second) {
+            Err(_) => Err(Outside)
+            Ok(0) => Err(Missing)
+            Ok(b) => match List.swap(store.items, a - 1, b - 1) {
+                Err(_) => Err(Missing)
+                Ok(items) => Ok({ ..store, items })
+            }
         }
     }
 

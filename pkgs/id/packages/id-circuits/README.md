@@ -1,0 +1,30 @@
+# ID circuits
+
+`Divider.unloaded(input_mv, upper_r, lower_r)` calculates the ideal unloaded
+output across the lower resistor. The two positive resistances must use
+the same unit; supply is in millivolts. The result is a reduced fraction
+`{ numerator, denominator }` in millivolts. For example, 9,000 mV across
+two equal resistors gives `4500/1` mV; 1,000 mV across a 2:1 divider gives
+`1000/3` mV, without rounding.
+
+The helper checks the resistance sum and reduces before multiplying; if
+the result still cannot fit in the integer representation, it returns
+`Overflow`. It does not model loads, tolerance, temperature, ratings,
+or safe installation. Existing calculator code is unchanged.
+
+`Series.resistance` returns the exact sum of 1–64 whole-ohm resistances,
+refusing overflow. Zero-ohm terms may be present. `Series.current`
+divides nonnegative microvolts by the total whole ohms and returns
+the whole microamps plus an exact remainder/denominator. A zero total
+resistance is an error even at zero voltage. This ideal arithmetic does
+not estimate component ratings, heating, source losses, or safety.
+
+Runtime.minutes accepts stored milliwatt-hours, constant positive
+milliwatts, and an effective fraction in basis points (1–10,000).
+It floors at whole minutes. Runtime.energy_for accepts required minutes,
+the same load and fraction, and rounds up stored milliwatt-hours.
+For example, 100 Wh at 50 W with an 80% effective fraction gives 96 minutes.
+The energy limit is 1,000,000,000,000 mWh; load is capped at 1,000,000,000
+mW and requested sizing duration at 1,000,000 minutes. This models only
+the supplied effective fraction, not product performance or sizing for
+safety-critical use. It does not estimate transient or variable loads.

@@ -69,6 +69,124 @@ DenseGrid(a) := { columns : U64, rows : U64, cells : List(a) }.{
         }
     }
 
+    ## Clip a positive request beginning inside the map. Cap the cells
+    ## actually copied, including when the requested extents exceed U64 sum.
+    clipped_window : DenseGrid(a), U64, U64, U64, U64, U64 -> Try(DenseGrid(a), [Empty, OverCellBudget, Outside])
+    clipped_window = |grid, x, y, width, height, max_cells| {
+        if width == 0 or height == 0 { Err(Empty) }
+        else if x >= grid.columns or y >= grid.rows { Err(Outside) }
+        else {
+            available_x = grid.columns - x
+            available_y = grid.rows - y
+            clipped_x = if width < available_x { width } else { available_x }
+            clipped_y = if height < available_y { height } else { available_y }
+            window(grid, x, y, clipped_x, clipped_y, max_cells)
+        }
+    }
+
+    ## Read only the visible overlap of a non-wrapping signed viewport.
+    ## Offsets describe how many columns/rows were clipped from its origin.
+    ## The budget limits copied cells, not the size of the requested view.
+    clipped_window_signed : DenseGrid(a), I64, I64, U64, U64, U64 -> Try({ grid : DenseGrid(a), skip_columns : U64, skip_rows : U64 }, [Empty, OverCellBudget, Outside])
+    clipped_window_signed = |grid, x, y, width, height, max_cells| {
+        if width == 0 or height == 0 { Err(Empty) }
+        else {
+            match (clip_axis(x, grid.columns, width), clip_axis(y, grid.rows, height)) {
+                (Ok(visible_x), Ok(visible_y)) =>
+                    match window(grid, visible_x.destination, visible_y.destination, visible_x.count, visible_y.count, max_cells) {
+                        Ok(cropped) => Ok({ grid: cropped, skip_columns: visible_x.source, skip_rows: visible_y.source })
+                        Err(problem) => Err(problem)
+                    }
+                _ => Err(Outside)
+            }
+        }
+    }
+
+    ## Read one tile on a wrapping map without copying a viewport.
+    ## Normalize both axes before computing the row-major offset.
+    get_wrapped : DenseGrid(a), U64, U64 -> Try(a, [InvalidSource])
+    get_wrapped = |grid, x, y| match count_cells(grid.columns, grid.rows, 65536) {
+        Err(_) => Err(InvalidSource)
+        Ok(source_count) =>
+            if List.len(grid.cells) != source_count { Err(InvalidSource) }
+            else {
+                source_x = x % grid.columns
+                source_y = y % grid.rows
+                match List.get(grid.cells, source_y * grid.columns + source_x) {
+                    Err(_) => Err(InvalidSource)
+                    Ok(cell) => Ok(cell)
+                }
+            }
+    }
+
+    ## Read a viewport which wraps at each source edge, repeating tiles
+    ## when the requested rectangle is larger than the map. Reduce the
+    ## origin before adding bounded offsets so even the largest origin fits.
+    wrapped_window : DenseGrid(a), U64, U64, U64, U64, U64 -> Try(DenseGrid(a), [Empty, OverCellBudget, InvalidSource])
+    wrapped_window = |grid, x, y, width, height, max_cells| match count_cells(width, height, max_cells) {
+        Err(Empty) => Err(Empty)
+        Err(OverCellBudget) => Err(OverCellBudget)
+        Ok(count) => match count_cells(grid.columns, grid.rows, 65536) {
+            Err(_) => Err(InvalidSource)
+            Ok(source_count) => {
+                if List.len(grid.cells) != source_count {
+                    Err(InvalidSource)
+                } else {
+                    start_x = x % grid.columns
+                    start_y = y % grid.rows
+                    copied = List.fold_with_index(List.repeat(Bool.True, count), Ok(List.with_capacity(count)), |result, _, at|
+                        match result {
+                            Err(InvalidSource) => Err(InvalidSource)
+                            Ok(cells) => {
+                                source_x = (start_x + at % width) % grid.columns
+                                source_y = (start_y + at / width) % grid.rows
+                                match List.get(grid.cells, source_y * grid.columns + source_x) {
+                                    Err(_) => Err(InvalidSource)
+                                    Ok(cell) => Ok(List.append(cells, cell))
+                                }
+                            }
+                        })
+                    match copied {
+                        Err(InvalidSource) => Err(InvalidSource)
+                        Ok(cells) => Ok({ columns: width, rows: height, cells })
+                    }
+                }
+            }
+        }
+    }
+
+    ## Read a signed world coordinate while preserving the positive
+    ## modulo behavior of the existing unsigned cell lookup.
+    get_wrapped_signed : DenseGrid(a), I64, I64 -> Try(a, [InvalidSource])
+    get_wrapped_signed = |grid, x, y| match signed_origin(grid, x, y) {
+        Err(InvalidSource) => Err(InvalidSource)
+        Ok(origin) => get_wrapped(grid, origin.x, origin.y)
+    }
+
+    ## Read a bounded wrapping viewport whose camera can start west or
+    ## north of zero. Normalize before adding the viewport offsets.
+    wrapped_window_signed : DenseGrid(a), I64, I64, U64, U64, U64 -> Try(DenseGrid(a), [Empty, OverCellBudget, InvalidSource])
+    wrapped_window_signed = |grid, x, y, width, height, max_cells| match signed_origin(grid, x, y) {
+        Err(InvalidSource) => Err(InvalidSource)
+        Ok(origin) => wrapped_window(grid, origin.x, origin.y, width, height, max_cells)
+    }
+
+    signed_origin : DenseGrid(a), I64, I64 -> Try({ x : U64, y : U64 }, [InvalidSource])
+    signed_origin = |grid, x, y| match count_cells(grid.columns, grid.rows, 65536) {
+        Err(_) => Err(InvalidSource)
+        Ok(_) => Ok({ x: normalize_signed(x, grid.columns), y: normalize_signed(y, grid.rows) })
+    }
+
+    normalize_signed : I64, U64 -> U64
+    normalize_signed = |position, extent| {
+        # The validated extent is nonzero and at most 65,536.
+        # Never negate the input, which may be the smallest signed value.
+        size = U64.to_i64_wrap(extent)
+        remainder = position % size
+        nonnegative = if remainder < 0 { remainder + size } else { remainder }
+        I64.to_u64_wrap(nonnegative)
+    }
+
     ## Paste an entire rectangle without wrapping, clipping or modifying the
     ## source. The budget limits changed cells, not the size of the source.
     paste : DenseGrid(a), U64, U64, U64, DenseGrid(a) -> Try(DenseGrid(a), [OverCellBudget, Outside])
@@ -77,20 +195,69 @@ DenseGrid(a) := { columns : U64, rows : U64, cells : List(a) }.{
         else if x >= grid.columns or y >= grid.rows { Err(Outside) }
         else if patch.columns > grid.columns - x or patch.rows > grid.rows - y { Err(Outside) }
         else {
-            first = y * grid.columns + x
-            through_patch = List.fold_with_index(List.repeat(Bool.True, patch.rows), List.concat(List.with_capacity(List.len(grid.cells)), List.take_first(grid.cells, first)), |collected, _, row| {
-                at = first + row * grid.columns
-                patch_row = List.take_first(List.drop_first(patch.cells, row * patch.columns), patch.columns)
-                with_patch = List.concat(collected, patch_row)
-                if row + 1 == patch.rows { with_patch }
-                else {
-                    gap = List.take_first(List.drop_first(grid.cells, at + patch.columns), grid.columns - patch.columns)
-                    List.concat(with_patch, gap)
-                }
-            })
-            end = first + (patch.rows - 1) * grid.columns + patch.columns
-            Ok({ ..grid, cells: List.concat(through_patch, List.drop_first(grid.cells, end)) })
+            Ok(write_rows(grid, x, y, patch.columns, patch.rows, |row|
+                List.take_first(List.drop_first(patch.cells, row * patch.columns), patch.columns)
+            ))
         }
+    }
+
+    ## Paste the visible overlap of a signed patch origin. Fully offscreen
+    ## patches return Outside. Count only copied cells against max_changed.
+    ## Neither source nor destination is modified on refusal.
+    paste_clipped : DenseGrid(a), I64, I64, U64, DenseGrid(a) -> Try(DenseGrid(a), [OverCellBudget, Outside])
+    paste_clipped = |grid, x, y, max_changed, patch| {
+        match (clip_axis(x, grid.columns, patch.columns), clip_axis(y, grid.rows, patch.rows)) {
+            (Ok(visible_x), Ok(visible_y)) => {
+                width = visible_x.count
+                height = visible_y.count
+                if width * height > max_changed { Err(OverCellBudget) }
+                else {
+                    Ok(write_rows(grid, visible_x.destination, visible_y.destination, width, height, |row|
+                        List.take_first(List.drop_first(patch.cells, (visible_y.source + row) * patch.columns + visible_x.source), width)
+                    ))
+                }
+            }
+            _ => Err(Outside)
+        }
+    }
+
+    clip_axis : I64, U64, U64 -> Try({ source : U64, destination : U64, count : U64 }, [Outside])
+    clip_axis = |position, destination_size, source_size| {
+        if position < 0 {
+            # Take the magnitude without negating I64.min. A requested
+            # extent may exceed I64.max even though the overlap is bounded.
+            source = I64.to_u64_wrap(-(position + 1)) + 1
+            if source >= source_size { Err(Outside) }
+            else {
+                remaining = source_size - source
+                count = if remaining < destination_size { remaining } else { destination_size }
+                Ok({ source, destination: 0, count })
+            }
+        } else {
+            destination = I64.to_u64_wrap(position)
+            if destination >= destination_size { Err(Outside) }
+            else {
+                available = destination_size - destination
+                count = if source_size < available { source_size } else { available }
+                Ok({ source: 0, destination, count })
+            }
+        }
+    }
+
+    write_rows = |grid, x, y, width, height, row_values| {
+        first = y * grid.columns + x
+        prefix = List.concat(List.with_capacity(List.len(grid.cells)), List.take_first(grid.cells, first))
+        through = List.fold_with_index(List.repeat(Bool.True, height), prefix, |collected, _, row| {
+            written = List.concat(collected, row_values(row))
+            if row + 1 == height { written }
+            else {
+                after = first + row * grid.columns + width
+                gap = List.take_first(List.drop_first(grid.cells, after), grid.columns - width)
+                List.concat(written, gap)
+            }
+        })
+        end = first + (height - 1) * grid.columns + width
+        { ..grid, cells: List.concat(through, List.drop_first(grid.cells, end)) }
     }
 
     ## Fill an in-bounds rectangle with one value. As with paste, the
@@ -102,14 +269,153 @@ DenseGrid(a) := { columns : U64, rows : U64, cells : List(a) }.{
         Ok(count) => {
             if x >= grid.columns or y >= grid.rows { Err(Outside) }
             else if width > grid.columns - x or height > grid.rows - y { Err(Outside) }
-            else {
-                patch = { columns: width, rows: height, cells: List.repeat(value, count) }
-                match paste(grid, x, y, max_changed, patch) {
-                    Err(OverCellBudget) => Err(OverCellBudget)
-                    Err(Outside) => Err(Outside)
-                    Ok(changed) => Ok(changed)
-                }
+            else if width == grid.columns and height == grid.rows {
+                Ok({ ..grid, cells: List.repeat(value, count) })
+            } else {
+                stripe = List.repeat(value, width)
+                Ok(write_rows(grid, x, y, width, height, |_| stripe))
             }
+        }
+    }
+
+    ## Fill only the visible intersection of a signed rectangle and the grid.
+    ## The budget counts visible writes, including cells already equal to value.
+    ## Empty rectangles and rectangles wholly outside the grid are refused.
+    fill_rectangle_clipped : DenseGrid(a), I64, I64, U64, U64, U64, a -> Try(DenseGrid(a), [Empty, OverCellBudget, Outside])
+    fill_rectangle_clipped = |grid, x, y, width, height, max_changed, value| {
+        if width == 0 or height == 0 { Err(Empty) }
+        else { match (clip_axis(x, grid.columns, width), clip_axis(y, grid.rows, height)) {
+            (Ok(horizontal), Ok(vertical)) =>
+                fill_rectangle(grid, horizontal.destination, vertical.destination, horizontal.count, vertical.count, max_changed, value)
+            _ => Err(Outside)
+        } }
+    }
+
+    ## Copy a rectangle within one grid, as if the source were captured
+    ## before any writes, even for overlapping regions. Only the destination
+    ## is changed. Both regions must fit and every copied cell counts toward
+    ## the write budget. No separate viewport grid is allocated.
+    copy_within : DenseGrid(a), { x : U64, y : U64, width : U64, height : U64 }, { x : U64, y : U64 }, U64 -> Try(DenseGrid(a), [Empty, OverCellBudget, Outside])
+    copy_within = |grid, source, destination, max_changed| match count_cells(source.width, source.height, max_changed) {
+        Err(Empty) => Err(Empty)
+        Err(OverCellBudget) => Err(OverCellBudget)
+        Ok(_) => {
+            if source.x >= grid.columns or source.y >= grid.rows or destination.x >= grid.columns or destination.y >= grid.rows {
+                Err(Outside)
+            } else if source.width > grid.columns - source.x or source.height > grid.rows - source.y or
+                source.width > grid.columns - destination.x or source.height > grid.rows - destination.y {
+                Err(Outside)
+            } else if source.x == destination.x and source.y == destination.y {
+                Ok(grid)
+            } else {
+                cells = grid.cells
+                first = destination.y * grid.columns + destination.x
+                before = List.take_first(cells, first)
+                through = List.fold_with_index(List.repeat(Bool.True, source.height), before, |collected, _, row| {
+                    src = (source.y + row) * grid.columns + source.x
+                    row_values = List.take_first(List.drop_first(cells, src), source.width)
+                    written = List.concat(collected, row_values)
+                    if row + 1 == source.height { written }
+                    else {
+                        after = first + row * grid.columns + source.width
+                        gap = List.take_first(List.drop_first(cells, after), grid.columns - source.width)
+                        List.concat(written, gap)
+                    }
+                })
+                end = first + (source.height - 1) * grid.columns + source.width
+                Ok({ ..grid, cells: List.concat(through, List.drop_first(cells, end)) })
+            }
+        }
+    }
+
+    ## Rotate the complete grid a quarter turn clockwise. Dimensions swap,
+    ## every source cell appears once, and the source snapshot stays intact.
+    rotate_clockwise : DenseGrid(a), U64 -> Try(DenseGrid(a), [OverCellBudget])
+    rotate_clockwise = |grid, max_cells| {
+        count = List.len(grid.cells)
+        if count > max_cells {
+            Err(OverCellBudget)
+        } else {
+            cells = List.fold_with_index(grid.cells, List.with_capacity(count), |collected, at_same_index, at| {
+                # A valid grid has positive dimensions and exactly columns * rows cells.
+                # Convert the destination's row-major index to its source coordinate.
+                source_x = at / grid.rows
+                source_y = grid.rows - 1 - (at % grid.rows)
+                source_at = source_y * grid.columns + source_x
+                List.append(collected, List.get(grid.cells, source_at) ?? at_same_index)
+            })
+            Ok({ columns: grid.rows, rows: grid.columns, cells })
+        }
+    }
+
+    ## Rotate the complete grid counterclockwise with a single output grid.
+    ## Its dimensions swap and the existing source snapshot remains intact.
+    rotate_counterclockwise : DenseGrid(a), U64 -> Try(DenseGrid(a), [OverCellBudget])
+    rotate_counterclockwise = |grid, max_cells| {
+        count = List.len(grid.cells)
+        if count > max_cells {
+            Err(OverCellBudget)
+        } else {
+            cells = List.fold_with_index(grid.cells, List.with_capacity(count), |result, original, at| {
+                source_x = grid.columns - 1 - (at / grid.rows)
+                source_y = at % grid.rows
+                List.append(result, List.get(grid.cells, source_y * grid.columns + source_x) ?? original)
+            })
+            Ok({ columns: grid.rows, rows: grid.columns, cells })
+        }
+    }
+
+    ## Rotate half a turn without an intermediate grid or dimension swap.
+    rotate_half_turn : DenseGrid(a), U64 -> Try(DenseGrid(a), [OverCellBudget])
+    rotate_half_turn = |grid, max_cells| {
+        count = List.len(grid.cells)
+        if count > max_cells {
+            Err(OverCellBudget)
+        } else {
+            cells = List.fold_with_index(grid.cells, List.with_capacity(count), |result, original, at|
+                List.append(result, List.get(grid.cells, count - 1 - at) ?? original))
+            Ok({ ..grid, cells })
+        }
+    }
+
+    ## Exchange rows and columns without reversing either axis. The
+    ## source stays intact and every output cell counts toward the budget.
+    transpose : DenseGrid(a), U64 -> Try(DenseGrid(a), [OverCellBudget])
+    transpose = |grid, max_cells| {
+        count = List.len(grid.cells)
+        if count > max_cells {
+            Err(OverCellBudget)
+        } else {
+            cells = List.fold_with_index(grid.cells, List.with_capacity(count), |collected, at_same_index, at| {
+                source_at = (at % grid.rows) * grid.columns + (at / grid.rows)
+                List.append(collected, List.get(grid.cells, source_at) ?? at_same_index)
+            })
+            Ok({ columns: grid.rows, rows: grid.columns, cells })
+        }
+    }
+
+    ## Reverse columns within each row; retain dimensions and the source.
+    flip_horizontal : DenseGrid(a), U64 -> Try(DenseGrid(a), [OverCellBudget])
+    flip_horizontal = |grid, max_cells| reflect(grid, max_cells, Bool.True)
+
+    ## Reverse row order without reversing the cells within a row.
+    flip_vertical : DenseGrid(a), U64 -> Try(DenseGrid(a), [OverCellBudget])
+    flip_vertical = |grid, max_cells| reflect(grid, max_cells, Bool.False)
+
+    reflect : DenseGrid(a), U64, Bool -> Try(DenseGrid(a), [OverCellBudget])
+    reflect = |grid, max_cells, horizontal| {
+        count = List.len(grid.cells)
+        if count > max_cells { Err(OverCellBudget) }
+        else {
+            cells = List.fold_with_index(grid.cells, List.with_capacity(count), |collected, at_same_index, index| {
+                x = index % grid.columns
+                y = index / grid.columns
+                source_x = if horizontal { grid.columns - 1 - x } else { x }
+                source_y = if horizontal { y } else { grid.rows - 1 - y }
+                cell = List.get(grid.cells, source_y * grid.columns + source_x) ?? at_same_index
+                List.append(collected, cell)
+            })
+            Ok({ ..grid, cells })
         }
     }
 

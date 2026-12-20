@@ -64,7 +64,10 @@ telemetry here. Extend the WIT with explicit counts before live use.
 - The adapter checks the whole list before advancing. A rejected observation
   returns a WIT error. The browser ABI instead repeats the existing row.
   A malformed response traps. The example verifies refusal, reuse after
-  refusal, a repeated tick and a forced fuel trap.
+  refusal, a repeated tick and a forced fuel trap. After the trap, a new
+  store replays two accepted inputs and continues for three more, comparing
+  all five rows with the Node oracle. This uses a caller-held input prefix,
+  not a durable checkpoint or automatic retry.
 - The Node totals count command and view bytes. The component figures count
   record payloads per outer call. Inside the component, the adapter still
   performs the web calls for each tick. Both reports include cold startup

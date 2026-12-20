@@ -31,48 +31,110 @@ function own(obj, key) {
   return Object.hasOwn(obj, key) ? obj[key] : undefined;
 }
 
+/**
+ * Compute lowercase 64-char hex SHA-256 over the exact byte slice of a BufferSource.
+ * Returns `null` if `crypto.subtle` is unavailable.
+ * @param {BufferSource} bytes
+ * @returns {Promise<string | null>}
+ */
+export async function computeWasmSha256(bytes) {
+  const view = ArrayBuffer.isView(bytes)
+    ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    : bytes instanceof ArrayBuffer
+      ? new Uint8Array(bytes)
+      : null;
+  if (!view) {
+    throw new TypeError("Expected BufferSource for WASM bytes");
+  }
+  if (!globalThis.crypto?.subtle) return null;
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", view);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function validateWebWasmExports(ex) {
+  for (const name of REQUIRED_EXPORTS) {
+    if (ex[name] === undefined) {
+      throw new Error(`roc-web-wasm module is missing required export "${name}"`);
+    }
+  }
+  const version = ex.web_abi_version();
+  if (version !== 1) {
+    throw new Error(`unsupported roc-web-wasm ABI version: ${version} (expected 1)`);
+  }
+}
+
 export class WebWasmApp {
-  /** @param {WebAssembly.Exports} exports @param {number} model */
-  constructor(exports, model) {
+  /**
+   * @param {WebAssembly.Exports} exports
+   * @param {number} model
+   * @param {{ buildSha256?: string | null, byteLength?: number | null, seed?: number | bigint }} [meta]
+   */
+  constructor(exports, model, meta = undefined) {
     this.ex = exports;
     this.model = model;
+    this.buildSha256 = typeof meta?.buildSha256 === "string" ? meta.buildSha256 : null;
+    this.byteLength = Number.isInteger(meta?.byteLength) ? meta.byteLength : null;
+    this.seed =
+      meta?.seed !== undefined && meta?.seed !== null
+        ? BigInt.asUintN(64, BigInt(meta.seed))
+        : 0n;
   }
 
   /**
    * Instantiate a `roc-web-wasm` module from raw WASM bytes.
    * @param {BufferSource} bytes
    * @param {number | bigint} [seed=0n]
+   * @param {{ buildSha256?: string | null }} [options]
    */
-  static async instantiate(bytes, seed = 0n) {
+  static async instantiate(bytes, seed = 0n, options = undefined) {
+    const buildSha256 =
+      typeof options?.buildSha256 === "string"
+        ? options.buildSha256
+        : await computeWasmSha256(bytes);
+    const byteLength = bytes.byteLength;
     const { instance } = await WebAssembly.instantiate(bytes, {});
     const ex = instance.exports;
-    for (const name of REQUIRED_EXPORTS) {
-      if (ex[name] === undefined) {
-        throw new Error(`roc-web-wasm module is missing required export "${name}"`);
-      }
+    validateWebWasmExports(ex);
+    const u64Seed = BigInt.asUintN(64, BigInt(seed));
+    const model = ex.web_init(u64Seed);
+    return new WebWasmApp(ex, model, { buildSha256, byteLength, seed: u64Seed });
+  }
+
+  /**
+   * Instantiate a `roc-web-wasm` module from a precompiled `WebAssembly.Module`.
+   * @param {WebAssembly.Module} module
+   * @param {number | bigint} [seed=0n]
+   * @param {{ buildSha256?: string | null, byteLength?: number | null }} [options]
+   */
+  static async fromModule(module, seed = 0n, options = undefined) {
+    if (!(module instanceof WebAssembly.Module)) {
+      throw new TypeError("Expected WebAssembly.Module");
     }
-    const version = ex.web_abi_version();
-    if (version !== 1) {
-      throw new Error(`unsupported roc-web-wasm ABI version: ${version} (expected 1)`);
-    }
-    const model = ex.web_init(BigInt(seed));
-    return new WebWasmApp(ex, model);
+    const instance = await WebAssembly.instantiate(module, {});
+    const ex = instance.exports;
+    validateWebWasmExports(ex);
+    const u64Seed = BigInt.asUintN(64, BigInt(seed));
+    const model = ex.web_init(u64Seed);
+    return new WebWasmApp(ex, model, {
+      buildSha256: typeof options?.buildSha256 === "string" ? options.buildSha256 : null,
+      byteLength: Number.isInteger(options?.byteLength) ? options.byteLength : null,
+      seed: u64Seed,
+    });
   }
 
   /**
    * Fetch and instantiate a `roc-web-wasm` module from a URL.
    * @param {string} url
    * @param {number | bigint} [seed=0n]
+   * @param {{ buildSha256?: string | null }} [options]
    */
-  static async load(url, seed = 0n) {
+  static async load(url, seed = 0n, options = undefined) {
     const res = await fetch(url);
     if (!res.ok) {
       throw new Error(`failed to fetch ${url}: HTTP ${res.status}`);
     }
     const bytes = await res.arrayBuffer();
-    const app = await WebWasmApp.instantiate(bytes, seed);
-    app.byteLength = bytes.byteLength;
-    return app;
+    return WebWasmApp.instantiate(bytes, seed, options);
   }
 
   /** @returns {number} */
@@ -123,7 +185,8 @@ export class WebWasmApp {
    * @param {number | bigint} [seed=0n]
    */
   reset(seed = 0n) {
-    this.model = this.ex.web_init(BigInt(seed));
+    this.seed = BigInt.asUintN(64, BigInt(seed));
+    this.model = this.ex.web_init(this.seed);
   }
 
   /**

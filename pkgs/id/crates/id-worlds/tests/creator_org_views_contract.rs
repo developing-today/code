@@ -10,7 +10,11 @@ use id_worlds::world::{JournalEntry, MAX_JOURNAL_VERSION, Records};
 use id_worlds::world_session::encode_hex;
 
 fn author_hex(seed: u8) -> String {
-    encode_hex(&SigningKey::from_bytes(&[seed; 32]).verifying_key().to_bytes())
+    encode_hex(
+        &SigningKey::from_bytes(&[seed; 32])
+            .verifying_key()
+            .to_bytes(),
+    )
 }
 
 fn minimal_journal(world_id: &str) -> Vec<u8> {
@@ -28,7 +32,9 @@ fn organization_view_builds_json_and_text_with_unavailable_schedule() {
     let author = author_hex(31);
     let j = minimal_journal("org-world");
     let mut builder = AuthorIndexBuilder::new(&author, 100_000).unwrap();
-    builder.add_world("org-world", j.as_slice(), &Records::new()).unwrap();
+    builder
+        .add_world("org-world", j.as_slice(), &Records::new())
+        .unwrap();
     let index = builder.finish();
 
     let mut req = ViewRequest::new(100_500);

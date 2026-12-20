@@ -5,6 +5,8 @@ import org.json.JSONException;
 import org.json.JSONObject;
 import org.junit.Test;
 
+import java.util.List;
+
 import static org.junit.Assert.*;
 
 /** JVM oracles cover guest discovery, trusted routes, share round trips and room compatibility. */
@@ -56,6 +58,42 @@ public class CatalogTest {
         assertFalse(Catalog.matches(chess, "chess two", "Apps"));
     }
 
+    @Test public void viewStateRoundTripsFilterAndScrollForEveryCatalogShape() throws JSONException {
+        // Oracle for #25999: a save/restore round trip preserves the search
+        // text, the tab filter and the scroll position for empty, filtered
+        // and unfiltered catalogs.
+        JSONObject chess = listing("chess").put("featured", true);
+        JSONObject chat = listing("irc");
+        List<JSONObject> all = List.of(chess, chat);
+        // Empty catalog: nothing to scroll to, whatever was saved.
+        assertEquals(-1, new Catalog.ViewState("chess", "Apps", 3, -12).restorePosition(0));
+        // Unfiltered: the exact position and pixel offset survive.
+        Catalog.ViewState plain = new Catalog.ViewState("", "All", 1, -12);
+        assertEquals(2, countVisible(all, plain));
+        assertEquals(1, plain.restorePosition(countVisible(all, plain)));
+        assertEquals(-12, plain.offset);
+        // Filtered: the restored filter reproduces the shorter visible list
+        // and an out-of-range saved position clamps to its last row.
+        Catalog.ViewState filtered = new Catalog.ViewState("", "Featured", 9, 0);
+        assertEquals(1, countVisible(all, filtered));
+        assertEquals(0, filtered.restorePosition(countVisible(all, filtered)));
+        // Search text is part of the round trip, not just the tab.
+        Catalog.ViewState searched = new Catalog.ViewState("chess", "All", 0, 0);
+        assertEquals(1, countVisible(all, searched));
+        // Defaults: missing filter means All; positions and offsets normalize.
+        Catalog.ViewState defaults = new Catalog.ViewState(null, null, -3, 8);
+        assertEquals("", defaults.query);
+        assertEquals("All", defaults.filter);
+        assertEquals(0, defaults.position);
+        assertEquals(0, defaults.offset);
+    }
+
+    private int countVisible(List<JSONObject> entries, Catalog.ViewState state) {
+        int count = 0;
+        for (JSONObject item : entries) if (Catalog.matches(item, state.query, state.filter)) count++;
+        return count;
+    }
+
     @Test public void publisherAndOtherDestinationsMustPassThroughTheListing() throws JSONException {
         JSONObject chess = listing("chess");
         String review = Catalog.listingUrl("chess");
@@ -70,6 +108,18 @@ public class CatalogTest {
                 Catalog.destination(listing("roc-html").put("launch", "/try/platforms/?id=roc-html"), null));
         assertEquals(Catalog.ORIGIN + "/try/#bill-split",
                 Catalog.destination(listing("bill-split").put("launch", "/try/#bill-split"), null));
+    }
+
+    @Test public void superUsesItsCanonicalHostedRouteAndNeverOffersOffline() throws JSONException {
+        JSONObject superApp = listing("super").put("launch", "/try/super/").put("shards", 1);
+        Catalog.LaunchOptions options = new Catalog.LaunchOptions(superApp, null, true);
+        assertEquals(Catalog.ORIGIN + "/try/super/", options.primaryUrl);
+        assertEquals("Launch", options.primaryLabel);
+        assertNull(options.offlineId);
+        assertEquals(Catalog.listingUrl("super"), Catalog.destination(superApp.put("shards", 2), null));
+        assertEquals(Catalog.listingUrl("super"),
+                Catalog.destination(superApp.put("shards", 1).put("namespace", "g-studio"), null));
+        assertEquals(Catalog.listingUrl("chess"), Catalog.destination(listing("chess").put("launch", "/try/super/"), null));
     }
 
     @Test public void rejectsAmbiguousAndForeignShares() throws JSONException {
@@ -151,5 +201,28 @@ public class CatalogTest {
             assertEquals("Join room", room.primaryLabel);
             assertEquals(Catalog.ORIGIN + "/try/player/?app=" + id + "&room=books", room.primaryUrl);
         }
+    }
+
+    @Test public void flagshipDestinationRoutesAndGamesFilterMatchWebLaunchpad() throws JSONException {
+        for (String[] pair : new String[][]{
+                {"aurora-reach", "/try/reach/"},
+                {"hollow", "/try/realms/hollow.html"},
+                {"haven", "/try/haven/"},
+                {"table-workshop", "/try/tables/"},
+                {"signal-loom", "/try/signal/"},
+                {"crew-calls", "/try/crew/"}
+        }) {
+            JSONObject item = listing(pair[0]).put("launch", pair[1]);
+            assertEquals(Catalog.ORIGIN + pair[1], Catalog.destination(item, null));
+        }
+
+        JSONObject chess = listing("chess");
+        JSONObject burrowFixture = listing("burrow");
+        JSONObject hiddenChess = listing("chess").put("hidden", true);
+        JSONObject thirdParty = listing("chess").put("namespace", "g-studio");
+        assertTrue(Catalog.matches(chess, "", "Games"));
+        assertFalse(Catalog.matches(burrowFixture, "", "Games"));
+        assertFalse(Catalog.matches(hiddenChess, "", "Games"));
+        assertFalse(Catalog.matches(thirdParty, "", "Games"));
     }
 }

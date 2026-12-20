@@ -112,81 +112,81 @@ resource "cloudflare_ruleset" "com_redirects" {
   phase   = "http_request_dynamic_redirect"
 
   rules = [
-  {
-    description = "code/git -> github repo"
-    expression  = "http.host eq \"code.developing-today.com\" or http.host eq \"git.developing-today.com\" or http.host wildcard \"*.code.developing-today.com\" or http.host wildcard \"*.git.developing-today.com\""
-    enabled     = true
-    action      = "redirect"
-    action_parameters = {
-      from_value = {
-        status_code = 307
-        target_url = {
-          value = "https://github.com/developing-today/code/"
+    {
+      description = "code/git -> github repo"
+      expression  = "http.host eq \"code.developing-today.com\" or http.host eq \"git.developing-today.com\" or http.host wildcard \"*.code.developing-today.com\" or http.host wildcard \"*.git.developing-today.com\""
+      enabled     = true
+      action      = "redirect"
+      action_parameters = {
+        from_value = {
+          status_code = 307
+          target_url = {
+            value = "https://github.com/developing-today/code/"
+          }
+          preserve_query_string = false
         }
-        preserve_query_string = false
+      }
+    },
+    {
+      description = "zk -> zettel"
+      expression  = "http.host eq \"zk.developing-today.com\" or http.host wildcard \"*.zk.developing-today.com\""
+      enabled     = true
+      action      = "redirect"
+      action_parameters = {
+        from_value = {
+          status_code = 307
+          target_url = {
+            value = "https://zettel.developing-today.com/"
+          }
+          preserve_query_string = false
+        }
+      }
+    },
+    {
+      description = "zulip -> zulipchat"
+      expression  = "http.host eq \"zulip.developing-today.com\" or http.host wildcard \"*.zulip.developing-today.com\""
+      enabled     = true
+      action      = "redirect"
+      action_parameters = {
+        from_value = {
+          status_code = 307
+          target_url = {
+            value = "https://developing-today.zulipchat.com/"
+          }
+          preserve_query_string = false
+        }
+      }
+    },
+    {
+      description = "www -> news"
+      expression  = "http.host eq \"www.developing-today.com\""
+      enabled     = true
+      action      = "redirect"
+      action_parameters = {
+        from_value = {
+          status_code = 307
+          target_url = {
+            value = "https://news.developing-today.com/"
+          }
+          preserve_query_string = false
+        }
+      }
+    },
+    {
+      description = "apex -> news, path preserved"
+      expression  = "http.host eq \"developing-today.com\""
+      enabled     = true
+      action      = "redirect"
+      action_parameters = {
+        from_value = {
+          status_code = 307
+          target_url = {
+            expression = "concat(\"https://news.developing-today.com\", http.request.uri.path)"
+          }
+          preserve_query_string = false
+        }
       }
     }
-  },
-  {
-    description = "zk -> zettel"
-    expression  = "http.host eq \"zk.developing-today.com\" or http.host wildcard \"*.zk.developing-today.com\""
-    enabled     = true
-    action      = "redirect"
-    action_parameters = {
-      from_value = {
-        status_code = 307
-        target_url = {
-          value = "https://zettel.developing-today.com/"
-        }
-        preserve_query_string = false
-      }
-    }
-  },
-  {
-    description = "zulip -> zulipchat"
-    expression  = "http.host eq \"zulip.developing-today.com\" or http.host wildcard \"*.zulip.developing-today.com\""
-    enabled     = true
-    action      = "redirect"
-    action_parameters = {
-      from_value = {
-        status_code = 307
-        target_url = {
-          value = "https://developing-today.zulipchat.com/"
-        }
-        preserve_query_string = false
-      }
-    }
-  },
-  {
-    description = "www -> news"
-    expression  = "http.host eq \"www.developing-today.com\""
-    enabled     = true
-    action      = "redirect"
-    action_parameters = {
-      from_value = {
-        status_code = 307
-        target_url = {
-          value = "https://news.developing-today.com/"
-        }
-        preserve_query_string = false
-      }
-    }
-  },
-  {
-    description = "apex -> news, path preserved"
-    expression  = "http.host eq \"developing-today.com\""
-    enabled     = true
-    action      = "redirect"
-    action_parameters = {
-      from_value = {
-        status_code = 307
-        target_url = {
-          expression = "concat(\"https://news.developing-today.com\", http.request.uri.path)"
-        }
-        preserve_query_string = false
-      }
-    }
-  }
   ]
 }
 

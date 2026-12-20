@@ -10,9 +10,8 @@ use std::sync::{Arc, Mutex};
 use common::ingest::MemStorage;
 use ed25519_dalek::SigningKey;
 use id::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
-    Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
+    OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
 };
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
@@ -153,6 +152,12 @@ fn prepare_hooks_break_priority_ties_lexically_by_hook_id() {
     let items = [BatchAdmissionItem::new(op("op-tie-prep"), &env, &c)];
     let mut outcomes = admission.admit_batch_shared(&shared, &items, 1_000);
     let res = outcomes.pop().unwrap();
-    assert!(matches!(res.unwrap(), EventsAdmissionOutcome::Committed { .. }));
-    assert_eq!(*order.lock().unwrap(), vec!["low", "tie-a", "tie-b", "high"]);
+    assert!(matches!(
+        res.unwrap(),
+        EventsAdmissionOutcome::Committed { .. }
+    ));
+    assert_eq!(
+        *order.lock().unwrap(),
+        vec!["low", "tie-a", "tie-b", "high"]
+    );
 }

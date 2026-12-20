@@ -2,9 +2,9 @@
 
 use std::collections::BTreeMap;
 
+use id_config::Fanout;
 use id_config::peers::{PeerClass, PeerEntry, PeerOperation};
 use id_config::remotes::FanoutRemote;
-use id_config::Fanout;
 
 fn make_peer(id: &str, timeout_ms: Option<u64>, scope: Option<&str>) -> PeerEntry {
     PeerEntry {

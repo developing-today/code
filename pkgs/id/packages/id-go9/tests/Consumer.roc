@@ -101,3 +101,24 @@ expect match computer_trace(Go9.start, 12, []) {
         }
     }
 }
+
+expect match Transcript.inspect_range("go9-v1|15|A9,J1,pass,pass|J1", 2, 4) {
+    Ok([first, middle, last]) => match (first.score, middle.score, last.score) {
+        (Err(NotAtEnd), Err(NotAtEnd), Ok(_)) => match (first.next, middle.next, last.next) {
+            (Ok(_), Ok(_), Err(AtEnd)) => Bool.True
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match Transcript.inspect_range("not inspected", 0, 18446744073709551615) {
+    Err(Transcript.CheckpointFailure.TooManyCheckpoints) => Bool.True
+    _ => Bool.False
+}
+
+expect match Transcript.inspect_range("not inspected", 3, 2) {
+    Err(Transcript.CheckpointFailure.NonIncreasing) => Bool.True
+    _ => Bool.False
+}

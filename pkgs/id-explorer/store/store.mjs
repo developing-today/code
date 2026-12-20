@@ -12,6 +12,7 @@ import { WebWasmApp } from "./runtime.mjs";
 import { accountDialog, manageIDs, signOut, approveAndroid } from "./account.mjs";
 import { publishForm, putRelease } from "./publish.mjs";
 import { revealCovers, showScreens } from "./showcase.mjs";
+import { getSharedAudio } from "../community/audio.mjs";
 
 const $ = selector => document.querySelector(selector);
 function el(tag, content, cls) {
@@ -222,9 +223,10 @@ function artwork(item, small = false) {
 // the detail pane must not strand a visitor in an empty tab on a phone.
 const sections = new Map([
   ["Social", "crew-calls irc phpbb instagram twitter lounge contacts poll"],
-  ["Games", "driftline sky-courier signal-loom asteroids aurora-reach backgammon basalt-borough battleship bellhop-peak brass-darts bricks bridge burrow burrow-bell cairn cells checkers chess chip8 cistern-keep citadel-race cloud-cobbler codenames colony comet-rally compass-flip connect-four coral-casino crank-castle craps crest-tricks crown-crossing delta-works dockyard-dash domino-docks drift-salvage emberhold euchre-table farkle faultline fleet-five garden gilded-draw glass-orchard glimmer-otter go harbor-auction hearts honey-run ice-crown lantern-boxes lantern-karts lantern-lanes light-trails loomdeep mancala moon-wheel morris-mill night-ferryman orbit orbit-sweep orchard-eights pacifism paddle-ball pairs-parlor paper-comet patience pebble-sow pig-picnic pinwheel-pier prism-quay pyramid-sun quarry-four rain-diver reversi ribbon-rush rune-caverns shutter-nine slipstream-sleds space-invaders spades summit-bluff summit-dice switchback territory tic-tac-toe tidal-abbey tide-lines tide-merge trio-drop twin-banco vault-dice velvet-twenty-one volt-vault yacht"],
-  ["Notes & work", "atlas-notes cal-personal cal-shared checklist decks jira lending meeting-planner mind-map notebook notes-wall notion obsidian sheets sketch sprite-studio sticky-didit study timers"],
-  ["Files & graphs", "core-graph file-explorer graph graph-explorer peers"],
+  ["Games", "ant-colony-sim artillery-wind asteroids atc-sequencing aurora-reach backgammon basalt-borough battleship bellhop-peak binairo brass-darts bricks bridge bridge-builder bulls-and-cows burrow-bell cairn cave-copter checkers chess chip8 cistern-keep citadel-race cloud-cobbler codenames comet-rally compass-flip connect-four coral-casino crank-castle craps crest-tricks cribbage crown-crossing cube-drills delta-works dockyard-dash domino-docks domino-topple drift-salvage driftline eight-queens elevator-dispatch emberhold epidemic-grid euchre-table falling-sand-lab farkle faultline fifteen-puzzle fillomino fish-tank-sim fleet-five freecell futoshiki galley-rush garden gilded-draw gin-rummy glass-orchard glimmer-otter go gravity-slalom hanabi harbor-auction hearts holdem honey-run ice-crown kakuro knight-tour lantern-boxes lantern-karts lantern-lanes lantern-logic liars-dice light-trails loomdeep mancala marble-roll mastermind masyu maze-race mexican-train minesweeper mini-crossword moon-wheel morris-mill night-ferryman nonogram-picross oh-hell orbit-arcade orbit-sweep orchard-eights pacifism paddle-ball pair-paths pairs-parlor paper-comet particle-playground patience pebble-sow peg-solitaire pentomino-tiling pig-picnic pinball-table pinochle pinwheel-pier pipe-puzzle poker-dice prism-quay pyramid-sun quarry-four rain-diver reef-rush reversi rhythm-lanes ribbon-rush river-crossing rummy-500 rune-caverns set-daily shikaku shogi shutter-nine signal-loom skat sky-courier slitherlink slipstream-sleds sokoban space-invaders spades spider-solitaire summit-bluff summit-dice switchback tents-and-trees territory tic-tac-toe tidal-abbey tide-lines tide-merge tower-defense-grid traffic-flow-sim traffic-jam trio-drop tunnel-digger twelve-bridges twin-banco twinstick-arena vault-dice vector-tank velvet-twenty-one volt-vault wildfire-spread window-tax word-search yacht"],
+  ["Examples & Fixtures", "burrow colony cells orbit"],
+  ["Notes & work", "atlas-notes cal-personal cal-shared checklist decks jira lending markdown-table-pivot meeting-planner mind-map notebook notes-wall notion obsidian sheets sketch sprite-studio sticky-didit study timers whiteboard"],
+  ["Files & graphs", "core-graph file-drop-share file-explorer graph graph-explorer pastebin peers"],
 ].flatMap(([label, names])=>names.split(" ").map(id=>[id,label])));
 function category(x) {
   if (x.namespace !== "id") return "Community";
@@ -1122,7 +1124,11 @@ function publish(existing) {
     await refresh(id);
     $("#modal").close();
     $("#title")?.scrollIntoView({block:"center"});
-  },existing);
+  },existing,async (command)=>{
+    const result = await api(command);
+    if (command?.op === "rollback") await refresh(command.id);
+    return result;
+  });
   $("#modal").showModal();
 }
 
@@ -1249,6 +1255,21 @@ async function start() {
   };
   $("#manage").hidden = !data.actor.admin;
   $("#manage").onclick = groups;
+  const sharedAudio = getSharedAudio();
+  const audioButton = $("#audio-prefs");
+  if (audioButton) {
+    const syncAudioLabel = prefs => {
+      const anyOn = prefs.sfx || prefs.music;
+      audioButton.textContent = anyOn ? "Audio" : "Muted";
+      audioButton.setAttribute("aria-pressed", String(anyOn));
+    };
+    syncAudioLabel(sharedAudio.getPrefs());
+    sharedAudio.onPrefs(syncAudioLabel);
+    audioButton.onclick = () => {
+      sharedAudio.unlock();
+      sharedAudio.openSettings(audioButton);
+    };
+  }
   $("#publish").disabled = false;
   $("#publish").onclick = ()=>data.actor.guest ? accountDialog() : publish();
   if (accounts) {
@@ -1417,5 +1438,12 @@ async function start() {
       if (!$("dialog[open]")) { readError = error.message; report(error); }
     },
   });
+  if (
+    "serviceWorker" in navigator &&
+    /^https?:$/.test(location.protocol) &&
+    !hasOverride(new URLSearchParams(location.search))
+  ) {
+    navigator.serviceWorker.register("/try/store/sw.js", { scope: "/try/" }).catch(() => {});
+  }
 }
 start().catch(e=>report(new Error("Could not load Launchpad. Reload after signing in. "+e.message)));

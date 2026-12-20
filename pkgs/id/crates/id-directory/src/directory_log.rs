@@ -455,6 +455,34 @@ mod tests {
     }
 
     #[test]
+    fn signed_directory_record_survives_outer_jsonl_reformatting() {
+        let record = LogRecord::sign(
+            &key(1),
+            4,
+            DirectoryEntry::AccountKeyed {
+                id: public(1),
+                name: "Ann".to_owned(),
+            },
+        )
+        .unwrap();
+        let original = format!("{}\n", serde_json::to_string(&record).unwrap());
+        // Change only framing syntax: signature comes first, fields are spaced,
+        // and the same entry is carried in a CRLF-terminated record.
+        let json = serde_json::to_value(&record).unwrap();
+        let reformatted = format!(
+            "  {{ \"signature\": {}, \"hash\": {}, \"entry\": {}, \"lamport\": {}, \"author\": {} }}  \r\n",
+            json["signature"], json["hash"], json["entry"], json["lamport"], json["author"]
+        );
+        assert_ne!(original, reformatted);
+        let a = load(&original);
+        let b = load(&reformatted);
+        assert!(a.skipped.is_empty());
+        assert!(b.skipped.is_empty());
+        assert_eq!(a.log.records().collect::<Vec<_>>(), vec![&record]);
+        assert_eq!(a.log, b.log);
+    }
+
+    #[test]
     fn a_record_with_a_bad_signature_is_rejected_and_changes_nothing() {
         let mut log = Log::default();
         let good = LogRecord::sign(

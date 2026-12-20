@@ -8,7 +8,11 @@ use id_core::location_ref::{LocatorKind, TypedLocator};
 fn tagged_text_roundtrips_via_parse_tagged_from_str_and_display() {
     let cases = [
         ("r2/acct/bkt/dir/sub/obj.bin", LocatorKind::R2, "r2"),
-        ("laptop/devbox/home/user/doc.md", LocatorKind::Laptop, "laptop"),
+        (
+            "laptop/devbox/home/user/doc.md",
+            LocatorKind::Laptop,
+            "laptop",
+        ),
         (
             "drive/user-a/file-42/https://drive.example.org/file/d/file-42",
             LocatorKind::Drive,

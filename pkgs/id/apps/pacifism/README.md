@@ -12,7 +12,10 @@ No weapons: fly through the center of explosive gates to detonate pursuing chase
 Open **Settings** above the arena to choose **Safe walls** or **Lethal posts**.
 Changing the rule starts a new run with the same seed and pilot. Moving the
 stick starts the clock. A restart or checkpoint load preserves the run’s rule.
-Older checkpoints retain lethal posts.
+Older checkpoints retain lethal posts if no wall setting was recorded.
+New browser runs start with slower chasers and fewer new arrivals, reaching
+the original spawn rate after ten seconds and speed after eighteen seconds.
+Existing saves and seed links without a difficulty profile keep their old behavior.
 
 - Red gate posts end a classic run. Mint rings are safe to touch in Safe walls.
 - Cross the gold beam between posts to score in either mode.
@@ -24,14 +27,15 @@ Every response uses the same speed limit. These choices also work offline.
 Select **Full screen** to expand the arena and **Exit** to return. In landscape,
 the two controls sit on opposite sides of the arena.
 
-**Copy starting link** in hosted play shares the seed and wall setting only.
+**Copy starting link** in hosted play shares the seed, wall setting and difficulty profile (when set).
 Opening a starting link leaves your usual automatic checkpoint alone. Use
 **Save here** to keep that run in your manual slot.
 
 A host can reproduce the opening by instantiating the game with the decimal
 `records.seed` and sending `records.initial` as player 1’s first event.
-For example, `{"cap":"pacifism.start","walls":"safe"}` starts a fresh run.
-Use `"classic"` for lethal posts. Malformed rules are ignored. The settings
+For example, `{"action":"pacifism.start","walls":"safe","curve":"ramp-v1"}`
+starts a fresh run with the gentler opening. Omit `curve` for legacy pacing.
+Existing replays using `"cap"` instead of `"action"` still load. This is a local game action, not a host capability. Use `"classic"` for lethal posts. Malformed rules are ignored. The settings
 slot is `id.pacifism.settings.v1`. Only the start event affects gameplay rules.
 
 ## Choose a pilot

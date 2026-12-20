@@ -457,3 +457,63 @@ test("the waiting set honours the per-author and total limits and expires by age
   assert.ok((await store.waitingEvent("a6".repeat(32))) !== null);
   assert.equal(await store.holdEvent(third, [], true, 130, limits), "held", "expiry frees room");
 });
+
+test("ensureSchema batches DDL and heads/heldEvent/releasable avoid N+1 D1 queries", async () => {
+  const inner = fakeD1Binding();
+  let prepares = 0;
+  let batches = 0;
+  const counting: D1Binding = {
+    prepare(query: string) {
+      prepares += 1;
+      return inner.prepare(query);
+    },
+    batch<T>(statements: D1BoundStatement[]) {
+      batches += 1;
+      return inner.batch<T>(statements);
+    },
+  };
+  const store = new D1BridgeStore(counting);
+  await store.ensureSchema();
+  assert.equal(batches, 1, "ensureSchema should send all DDL statements in one batch");
+
+  const authorC = "dd".repeat(32);
+  for (const author of [AUTHOR, AUTHOR_B, authorC]) {
+    await store.appendEvent({ author, seq: 0, id: eventId(author, 0), bytes: EVENT_BYTES });
+  }
+  await store.holdEvent(
+    { author: AUTHOR, seq: 2, id: "e2".repeat(32), bytes: EVENT_BYTES },
+    [],
+    false,
+    10,
+  );
+  await store.holdEvent(
+    { author: AUTHOR_B, seq: 2, id: "e3".repeat(32), bytes: EVENT_BYTES },
+    [],
+    false,
+    11,
+  );
+
+  prepares = 0;
+  const allHeads = await store.heads();
+  assert.equal(allHeads.length, 3);
+  assert.equal(prepares, 2, "heads() should run knownAuthors + bridge_chains without N+1 queries");
+
+  prepares = 0;
+  const subsetHeads = await store.heads([authorC, AUTHOR, "ff".repeat(32)]);
+  assert.equal(subsetHeads.length, 3);
+  assert.equal(subsetHeads[0].next_seq, 1);
+  assert.equal(subsetHeads[2].next_seq, 0);
+  assert.equal(prepares, 1, "heads(authors) should resolve multiple authors in one IN query");
+
+  prepares = 0;
+  const held = await store.heldEvent("e3".repeat(32));
+  assert.ok(held !== null);
+  assert.equal(held.author, AUTHOR_B);
+  assert.equal(prepares, 1, "heldEvent() should probe all three tables in one UNION ALL query");
+
+  prepares = 0;
+  const ready = await store.releasable();
+  assert.equal(ready.length, 2);
+  assert.deepEqual(ready[0].deps, []);
+  assert.equal(prepares, 1, "releasable() should fetch all ready waiting rows in one query");
+});
