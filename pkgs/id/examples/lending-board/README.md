@@ -14,3 +14,12 @@ bun check.cjs /tmp/Toolroom.html
 ```
 
 The check needs the project's e2e Playwright and Chromium. It runs offline at desktop and touch widths, compares the export with the native CSV, and opens the downloaded card. It tests a fixed synthetic catalog, including explicit save/reload/restore and refusal of a damaged file without changing open loans. Automatic host persistence, offline conflicts between independent writers and physical readers remain under [#22588](https://github.com/developing-today/code/issues/22588).
+
+The separate `node check-webkit.cjs /tmp/Toolroom.html` check uses
+Playwright WebKit on a disposable Fleet runner. It tests the generated
+offline artifact's code navigation, checkout/return and borrower-free
+availability download against the native CSV at desktop and touch widths.
+The WebKit harness loads the unchanged file contents into an offline
+page because its Linux runner rejects direct file navigation in that
+context. The existing Chromium check retains direct file navigation and
+its broader coverage, including Web Locks. Neither test establishes physical-device support or shared sync.
