@@ -16,3 +16,11 @@ bounded at 10^12; invalid input produces no partial result.
 This helper does not estimate potable water quality, structural load,
 installation limits, or site-specific losses. It does not read a weather
 feed or modify the Rainwater Harvesting Calculator.
+
+Use minimum_capacity with a ceiling, fixed starting contents, and those
+same daily inputs to find the smallest positive capacity serving every
+day. It refuses scenarios that cannot meet demand within the ceiling
+(e.g. shortage before the first rain) instead of recommending a tank that
+still runs dry. An empty series returns the smallest tank that can hold
+the starting contents, with a minimum capacity of one unit. The result
+describes only that dated input series and daily event order.

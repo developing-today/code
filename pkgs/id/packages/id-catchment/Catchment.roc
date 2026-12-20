@@ -26,14 +26,55 @@ Catchment := {}.{
             Err(Failure.InvalidVolume)
         } else {
             run = List.fold(days, { stored: initial, balances: [] }, |state, day| {
-                available = state.stored + day.inflow
-                retained = if available > capacity { capacity } else { available }
-                delivered = if day.demand > retained { retained } else { day.demand }
-                balance : Balance
-                balance = { stored: retained - delivered, delivered, spilled: available - retained, unmet: day.demand - delivered }
+                balance = balance_day(capacity, state.stored, day)
                 { stored: balance.stored, balances: List.append(state.balances, balance) }
             })
             Ok(run.balances)
         }
+    }
+    SizingFailure := [Invalid(Failure), CannotMeetDemand].{}
+
+    ## Find the least positive capacity that serves every supplied day,
+    ## keeping the initial contents and day ordering fixed.
+    minimum_capacity : U64, U64, List(Day) -> Try(U64, SizingFailure)
+    minimum_capacity = |upper, initial, days| {
+        if upper == 0 or upper > 1_000_000_000_000 or initial > upper {
+            Err(SizingFailure.Invalid(Failure.InvalidCapacity))
+        } else if List.len(days) > 366 { Err(SizingFailure.Invalid(Failure.TooManyDays)) }
+        else if List.any(days, |day| day.inflow > 1_000_000_000_000 or day.demand > 1_000_000_000_000) {
+            Err(SizingFailure.Invalid(Failure.InvalidVolume))
+        } else if !serves(upper, initial, days) { Err(SizingFailure.CannotMeetDemand) }
+        else { Ok(search(if initial == 0 { 1 } else { initial }, upper, initial, days)) }
+    }
+
+}
+
+balance_day : U64, U64, Catchment.Day -> Catchment.Balance
+balance_day = |capacity, stored, day| {
+    available = stored + day.inflow
+    retained = if available > capacity { capacity } else { available }
+    delivered = if day.demand > retained { retained } else { day.demand }
+    { stored: retained - delivered, delivered, spilled: available - retained, unmet: day.demand - delivered }
+}
+
+serves : U64, U64, List(Catchment.Day) -> Bool
+serves = |capacity, initial, days| match List.fold_until(days, Ok(initial), |progress, day| match progress {
+    Err(_) => Break(Err(Short))
+    Ok(stored) => {
+        today = balance_day(capacity, stored, day)
+        if today.unmet > 0 { Break(Err(Short)) } else { Continue(Ok(today.stored)) }
+    }
+}) {
+    Ok(_) => Bool.True
+    _ => Bool.False
+}
+
+search : U64, U64, U64, List(Catchment.Day) -> U64
+search = |lower, upper, initial, days| {
+    if lower == upper { lower }
+    else {
+        middle = lower + (upper - lower) / 2
+        if serves(middle, initial, days) { search(lower, middle, initial, days) }
+        else { search(middle + 1, upper, initial, days) }
     }
 }
