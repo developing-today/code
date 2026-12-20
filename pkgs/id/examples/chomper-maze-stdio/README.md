@@ -25,3 +25,8 @@ Type moves for an optional one-turn preview. It labels each direction and
 wait as blocked, safe for this turn, immediately caught, or round-clearing.
 It uses the same rules as playing the move, but does not move the ghost,
 use a turn, or add anything to the checkpoint.
+
+Type boards to see the practice progression. After tutorial, try power
+to learn when to close in while powered, then chase for the full maze.
+The power drill is its own board and checkpoint mode. Switching boards
+starts that board fresh; use save beforehand to keep the prior round.

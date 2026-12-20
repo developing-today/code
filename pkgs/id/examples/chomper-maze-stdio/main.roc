@@ -5,7 +5,7 @@ app [program] {
 
 import maze.Maze
 
-Stage := [Chase, Tutorial].{}
+Stage := [Chase, Tutorial, PowerDrill].{}
 Model : { state : Try(Maze.State, Maze.Failure), stage : Stage, turns : List(Str), reply : Str }
 
 program = { init, update, view }
@@ -18,6 +18,7 @@ start = |stage| {
     rows = match stage {
         Stage.Chase => ["#######", "#P...G#", "#.###.#", "#o....#", "#.###.#", "#.....#", "#######"]
         Stage.Tutorial => ["#######", "#P.  G#", "#######", "#######", "#######", "#######", "#######"]
+        Stage.PowerDrill => ["#######", "#PoG..#", "#######", "#######", "#######", "#######", "#######"]
     }
     { state: Maze.from_map(Str.join_with(rows, "")), stage, turns: [], reply: "Eat the pellets; avoid the ghost. Type help." }
 }
@@ -26,8 +27,10 @@ update : Model, Str -> Model
 update = |model, raw| match Str.trim(raw) {
     "chase" => start(Stage.Chase)
     "tutorial" => start(Stage.Tutorial)
+    "power" => start(Stage.PowerDrill)
+    "boards" => { ..model, reply: "BOARDS tutorial: learn movement; power: practice timing a power pellet; chase: play the full maze." }
     "restart" => start(model.stage)
-    "help" => { ..model, reply: "Use n/e/s/w or north/east/south/west; wait; moves; tutorial; chase; restart; save; load <CM1 token>; undo; look; quit." }
+    "help" => { ..model, reply: "Use n/e/s/w or north/east/south/west; wait; moves; boards; tutorial; power; chase; restart; save; load <CM1 token>; undo; look; quit." }
     "look" => model
     "moves" => { ..model, reply: preview_moves(model) }
     "save" => { ..model, reply: checkpoint(model) }
@@ -115,14 +118,17 @@ decode = |token| match token {
     _ => Err(Invalid)
 }
 
+stage_name : Stage -> Str
+stage_name = |stage| match stage {
+    Stage.Chase => "chase"
+    Stage.Tutorial => "tutorial"
+    Stage.PowerDrill => "power"
+}
+
 checkpoint : Model -> Str
 checkpoint = |model| {
-    name = match model.stage {
-        Stage.Chase => "chase"
-        Stage.Tutorial => "tutorial"
-    }
     history = if List.len(model.turns) == 0 { "-" } else { Str.join_with(model.turns, ",") }
-    Str.join_with(["CM1", name, history], ":")
+    Str.join_with(["CM1", stage_name(model.stage), history], ":")
 }
 
 restore : Str -> Try(Model, [Invalid])
@@ -134,6 +140,7 @@ restore = |token| {
             match stage {
                 "chase" => replay(Stage.Chase, turns)
                 "tutorial" => replay(Stage.Tutorial, turns)
+                "power" => replay(Stage.PowerDrill, turns)
                 _ => Err(Invalid)
             }
         }
@@ -170,16 +177,12 @@ view : Model -> Str
 view = |model| match model.state {
     Err(_) => "ERROR invalid built-in layout"
     Ok(state) => {
-        name = match model.stage {
-            Stage.Chase => "chase"
-            Stage.Tutorial => "tutorial"
-        }
         status = match state.status {
             Maze.Status.Playing => "playing"
             Maze.Status.Won => "won"
             Maze.Status.Lost => "lost"
         }
-        header = Str.join_with(["CHOMPER MAZE ", name, " ", status, " score=", U64.to_str(state.points),
+        header = Str.join_with(["CHOMPER MAZE ", stage_name(model.stage), " ", status, " score=", U64.to_str(state.points),
             " power=", U64.to_str(state.power), " pellets=", U64.to_str(Maze.remaining(state))], "")
         rows = List.map([0.U64, 7, 14, 21, 28, 35, 42], |base| {
             cells = List.map([0.U64, 1, 2, 3, 4, 5, 6], |col| cell(state, base + col))

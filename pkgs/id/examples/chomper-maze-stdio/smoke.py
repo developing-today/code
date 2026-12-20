@@ -58,3 +58,16 @@ assert preview[7][-1] == "Round finished. Type restart or pick a board.", previe
 assert preview[9][:-1] == preview[8][:-1] and "e=clears" in preview[9][-1], preview
 assert preview[10][-1] == "CLEARED" and preview[12][-1] == "CM1:tutorial:e", preview
 print("ID_CHOMPER_MAZE_MOVE_PREVIEW_OK")
+
+drill = play(("boards", "power", "east", "east", "east", "east", "save",
+              "restart", "load CM1:power:e,e,e,e", "undo", "east", "tutorial", "quit"))
+assert drill[1][:-1] == drill[0][:-1] and "power: practice" in drill[1][-1], drill
+assert drill[2][0] == "CHOMPER MAZE power playing score=0 power=0 pellets=3", drill
+assert drill[3][0].endswith("score=50 power=3 pellets=2"), drill
+assert drill[5][0].endswith("score=260 power=1 pellets=1"), drill
+assert drill[6][0] == "CHOMPER MAZE power won score=270 power=0 pellets=0", drill
+assert drill[7][-1] == "CM1:power:e,e,e,e" and drill[8] == drill[2], drill
+assert drill[9][:-1] == drill[6][:-1] and drill[9][-1] == "LOADED CM1", drill
+assert drill[10][:-1] == drill[5][:-1] and drill[11] == drill[6], drill
+assert drill[12][0].startswith("CHOMPER MAZE tutorial playing"), drill
+print("ID_CHOMPER_MAZE_POWER_DRILL_OK")
