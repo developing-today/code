@@ -32,3 +32,8 @@ The Bell at Midnight adds a third pure case. Its four watches are
 ordered: witness clues depend on earlier and immediately-next times.
 The verifier requires distinct people, watches, and objects and reports
 the first violated clue. The package test checks all 576 complete grids.
+
+The pure Bell notebook uses its own 22-byte AC1:bell checkpoint, with
+watch/object pairs in Edda, Faris, Lio, Uma order. Empty rows use --.
+Wrong unfinished theories are allowed; a solved flag requires a valid
+grid. Earlier case tokens remain unchanged. Host adoption is separate.
