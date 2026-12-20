@@ -24,7 +24,7 @@ export function richnessScore(game) {
   const prog=game?.hasProgression===true?10:0
   const graph=game?.graphIntegrated===true?8:0
   const quality=Number.isFinite(Number(game?.qualityScore))?Math.max(0,Math.min(50,Math.round(Number(game.qualityScore)/2))):0
-  const tier=game?.qualityTier==='flagship'?40:0
+  const tier=game?.qualityTier==='featured'?40:0
   return {kind:meta.kind,base,verified,playable,featured,healthy,replay,prog,graph,quality,tier,total:base+verified+playable+featured+healthy+replay+prog+graph+quality+tier}
 }
 
@@ -141,7 +141,7 @@ export function selectGames(catalog,order,featured=[]) {
     for(const id of picks.slice(0,3)) use(id)
     for(const id of order.slice(0,shortlist)) if(valid(id)) use(id)
   }
-  const hasEnriched=[...rawById.values()].some(g=>g?.qualityScore!==undefined||g?.qualityTier==='flagship'||g?.hasReplayOverlay||g?.hasProgression||g?.graphIntegrated)
+  const hasEnriched=[...rawById.values()].some(g=>g?.qualityScore!==undefined||g?.qualityTier==='featured'||g?.hasReplayOverlay||g?.hasProgression||g?.graphIntegrated)
   if((Array.isArray(order)&&order.length)||hasEnriched) {
     const remaining=[...available.entries()].map(([id,game],idx)=>({
       id,

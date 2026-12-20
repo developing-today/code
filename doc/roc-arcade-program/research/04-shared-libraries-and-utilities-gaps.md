@@ -4,9 +4,9 @@
 **Branch:** `feat/roc-arcade-census-and-platform-upgrade`  
 **Scope:** All 43 Roc packages under `pkgs/id/packages/` (including the 6 Wave 2 zero-dependency kits), `pkgs/id/examples/roc-world/`, `pkgs/id/apps/` (285 in `CENSUS.json` baseline; 293 directories live on disk during Wave 4 generation), and `doc/roc-arcade-program/CENSUS.json`.
 
-> **Snapshot note:** Baseline counts come from `doc/roc-arcade-program/CENSUS.json` (285 apps, 43 packages, 49,889 package LOC, `roc nightly-2026-10-04-130536d`). Live disk checks on 2026-12-19 additionally reflect Wave 3A (6 upgraded games), Wave 3B (6 upgraded utilities using `id-utility-kit`), and Wave 4 (8 new flagship apps: `abyss-ledger`, `core-arena`, `deck-delver`, `echo-spire`, `guildhall-frontier`, `horde-vanguard`, `sand-factory`, `street-brawler`).
+> **Snapshot note:** Baseline counts come from `doc/roc-arcade-program/CENSUS.json` (285 apps, 43 packages, 49,889 package LOC, `roc nightly-2026-10-04-130536d`). Live disk checks on 2026-12-19 additionally reflect Wave 3A (6 upgraded games), Wave 3B (6 upgraded utilities using `id-utility-kit`), and Wave 4 (8 new featured apps: `abyss-ledger`, `core-arena`, `deck-delver`, `echo-spire`, `guildhall-frontier`, `horde-vanguard`, `sand-factory`, `street-brawler`).
 >
-> **Final Reconciliation (post-Wave 3B/4/6):** All **20** Wave 3B `id-utility-kit` utility upgrades plus **9** ID Graph / roguelike / replay-trace apps are now committed (`2263860d`, 29/29 OK), and all **8** Wave 4 flagships are committed (`4d1264a9`, 8/8 OK; **293/293** census OK, **294** packaged entries). Exactly **21** Roc apps remain `<260 LOC` in final `CENSUS.json` (down from 47 baseline; 4 games + 17 utilities/tools/shell apps).
+> **Final Reconciliation (post-Wave 3B/4/6):** All **20** Wave 3B `id-utility-kit` utility upgrades plus **9** ID Graph / roguelike / replay-trace apps are now committed (`2263860d`, 29/29 OK), and all **8** Wave 4 featured apps are committed (`4d1264a9`, 8/8 OK; **293/293** census OK, **294** packaged entries). Exactly **21** Roc apps remain `<260 LOC` in final `CENSUS.json` (down from 47 baseline; 4 games + 17 utilities/tools/shell apps).
 
 ---
 
@@ -302,6 +302,6 @@ Every utility upgrade adopts **`id-utility-kit`** (`Workspace`: presets, history
 1. **Deduplicate core primitives first (low risk, high leverage):** add `escape`/`quote`/builder to `id-json`, `mul_bps`/`clamp`/`CivilDate` to `id-foundation`, `GraphLine` to `id-graph`, and mark all 18 zero-import `unclassified` packages as `zero-dependency` in `roc_package_import_policy.py`.
 2. **Ship 3 highest-ROI new engine/codec libraries:** `id-procgen` (unifies 56 app + 5 package PRNGs + adds noise/WFC), `id-pathfinding` (A\*/Dijkstra/flow fields beyond `id-scene.Grid`'s unweighted BFS), and `id-codec` (RLE/varint/delta compression for `id-replay-overlay` and large board snapshots).
 3. **Ship pure-Roc semantic UI projectors (`id-ui-widgets`):** start with vitality/resource bars, chat/DM composer, character-creation card, safe-trade confirmation screen (highlighting `revision` bumps), auction bid table, NPC dialogue/quest log, and boss/turn-order panel — wired to `guildhall-frontier`, `abyss-ledger`, `irc`, and `lounge`.
-4. **Ship `id-audio-mml` & `id-spatial` FOV/shadowcasting** to elevate tactile game feel across arcade and roguelike flagships.
-5. **Execute utility upgrade waves 3C–3F** (35 remaining `<260 LOC` apps), extracting `id-odds`, `id-ratio-recipe`, `id-color`, `id-circuits`, `id-finance`, and `id-markdown` as pure reusable packages injected back into flagship games.
+4. **Ship `id-audio-mml` & `id-spatial` FOV/shadowcasting** to elevate tactile game feel across arcade and roguelike featured games.
+5. **Execute utility upgrade waves 3C–3F** (35 remaining `<260 LOC` apps), extracting `id-odds`, `id-ratio-recipe`, `id-color`, `id-circuits`, `id-finance`, and `id-markdown` as pure reusable packages injected back into featured games.
 6. **Close package hygiene gaps:** add `README.md` to the 10 undocumented packages and add `tests/package.roc` to `id-portions`.

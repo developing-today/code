@@ -53,7 +53,7 @@
     "hasReplayOverlay": true,
     "hasProgression": true,
     "graphIntegrated": true,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "qualityScore": 95,
     "cabinetIcon": "/try/store/cabinet-icons/abyss-ledger.svg",
     "screenshot": "/try/store/screenshots/abyss-ledger.png"
@@ -198,7 +198,7 @@
     "hasReplayOverlay": false,
     "hasProgression": false,
     "graphIntegrated": false,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "qualityScore": 87,
     "cabinetIcon": "/try/store/cabinet-icons/asteroids.svg",
     "screenshot": "/try/store/screenshots/asteroids.png"
@@ -461,7 +461,7 @@
     "hasReplayOverlay": false,
     "hasProgression": true,
     "graphIntegrated": false,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "qualityScore": 82,
     "cabinetIcon": "/try/store/cabinet-icons/basalt-borough.svg",
     "screenshot": "/try/store/screenshots/basalt-borough.png"
@@ -858,7 +858,7 @@
     "hasReplayOverlay": false,
     "hasProgression": false,
     "graphIntegrated": true,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "qualityScore": 90,
     "cabinetIcon": "/try/store/cabinet-icons/bookmarks.svg",
     "screenshot": "/try/store/screenshots/bookmarks.png"
@@ -1946,7 +1946,7 @@
     "hasReplayOverlay": false,
     "hasProgression": false,
     "graphIntegrated": true,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "qualityScore": 90,
     "cabinetIcon": "/try/store/cabinet-icons/checklist.svg",
     "screenshot": "/try/store/screenshots/checklist.png"
@@ -2000,7 +2000,7 @@
     "hasReplayOverlay": false,
     "hasProgression": false,
     "graphIntegrated": false,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "qualityScore": 95,
     "cabinetIcon": "/try/store/cabinet-icons/chess.svg",
     "screenshot": "/try/store/screenshots/chess.png"
@@ -2855,7 +2855,7 @@
     "hasReplayOverlay": true,
     "hasProgression": true,
     "graphIntegrated": true,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "qualityScore": 95,
     "cabinetIcon": "/try/store/cabinet-icons/core-arena.svg",
     "screenshot": "/try/store/screenshots/core-arena.png"
@@ -3324,7 +3324,7 @@
     "hasReplayOverlay": false,
     "hasProgression": true,
     "graphIntegrated": true,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "qualityScore": 95,
     "cabinetIcon": "/try/store/cabinet-icons/deck-delver.svg",
     "screenshot": "/try/store/screenshots/deck-delver.png"
@@ -3865,7 +3865,7 @@
     "hasReplayOverlay": true,
     "hasProgression": true,
     "graphIntegrated": true,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "qualityScore": 95,
     "cabinetIcon": "/try/store/cabinet-icons/echo-spire.svg",
     "screenshot": "/try/store/screenshots/echo-spire.png"
@@ -4278,7 +4278,7 @@
     "hasReplayOverlay": false,
     "hasProgression": false,
     "graphIntegrated": true,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "qualityScore": 87,
     "cabinetIcon": "/try/store/cabinet-icons/falling-sand-lab.svg",
     "screenshot": "/try/store/screenshots/falling-sand-lab.png"
@@ -5342,7 +5342,7 @@
     "hasReplayOverlay": false,
     "hasProgression": false,
     "graphIntegrated": false,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "qualityScore": 82,
     "cabinetIcon": "/try/store/cabinet-icons/go.svg",
     "screenshot": "/try/store/screenshots/go.png"
@@ -5605,7 +5605,7 @@
     "hasReplayOverlay": false,
     "hasProgression": true,
     "graphIntegrated": true,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "qualityScore": 95,
     "cabinetIcon": "/try/store/cabinet-icons/guildhall-frontier.svg",
     "screenshot": "/try/store/screenshots/guildhall-frontier.png"
@@ -5993,7 +5993,7 @@
     "hasReplayOverlay": false,
     "hasProgression": true,
     "graphIntegrated": true,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "qualityScore": 95,
     "cabinetIcon": "/try/store/cabinet-icons/horde-vanguard.svg",
     "screenshot": "/try/store/screenshots/horde-vanguard.png"
@@ -7042,7 +7042,7 @@
     "hasReplayOverlay": false,
     "hasProgression": true,
     "graphIntegrated": false,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "qualityScore": 90,
     "cabinetIcon": "/try/store/cabinet-icons/loomdeep.svg",
     "screenshot": "/try/store/screenshots/loomdeep.png"
@@ -8029,7 +8029,7 @@
     "hasReplayOverlay": false,
     "hasProgression": false,
     "graphIntegrated": true,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "qualityScore": 90,
     "cabinetIcon": "/try/store/cabinet-icons/notebook.svg",
     "screenshot": "/try/store/screenshots/notebook.png"
@@ -8170,7 +8170,7 @@
     "hasReplayOverlay": false,
     "hasProgression": false,
     "graphIntegrated": true,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "qualityScore": 87,
     "cabinetIcon": "/try/store/cabinet-icons/obsidian.svg",
     "screenshot": "/try/store/screenshots/obsidian.png"
@@ -8515,7 +8515,7 @@
     "hasReplayOverlay": false,
     "hasProgression": false,
     "graphIntegrated": false,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "qualityScore": 87,
     "cabinetIcon": "/try/store/cabinet-icons/pacifism.svg",
     "screenshot": "/try/store/screenshots/pacifism.png"
@@ -10818,7 +10818,7 @@
     "hasReplayOverlay": false,
     "hasProgression": true,
     "graphIntegrated": true,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "qualityScore": 87,
     "cabinetIcon": "/try/store/cabinet-icons/rune-caverns.svg",
     "screenshot": "/try/store/screenshots/rune-caverns.png"
@@ -10928,7 +10928,7 @@
     "hasReplayOverlay": true,
     "hasProgression": false,
     "graphIntegrated": true,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "qualityScore": 95,
     "cabinetIcon": "/try/store/cabinet-icons/sand-factory.svg",
     "screenshot": "/try/store/screenshots/sand-factory.png"
@@ -11473,7 +11473,7 @@
     "hasReplayOverlay": false,
     "hasProgression": false,
     "graphIntegrated": false,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "qualityScore": 82,
     "cabinetIcon": "/try/store/cabinet-icons/shogi.svg",
     "screenshot": "/try/store/screenshots/shogi.png"
@@ -11805,7 +11805,7 @@
     "hasReplayOverlay": true,
     "hasProgression": false,
     "graphIntegrated": true,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "qualityScore": 87,
     "cabinetIcon": "/try/store/cabinet-icons/sokoban.svg",
     "screenshot": "/try/store/screenshots/sokoban.png"
@@ -11965,7 +11965,7 @@
     "hasReplayOverlay": false,
     "hasProgression": false,
     "graphIntegrated": false,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "qualityScore": 87,
     "cabinetIcon": "/try/store/cabinet-icons/space-invaders.svg",
     "screenshot": "/try/store/screenshots/space-invaders.png"
@@ -12310,7 +12310,7 @@
     "hasReplayOverlay": false,
     "hasProgression": true,
     "graphIntegrated": true,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "qualityScore": 95,
     "cabinetIcon": "/try/store/cabinet-icons/street-brawler.svg",
     "screenshot": "/try/store/screenshots/street-brawler.png"
@@ -13429,7 +13429,7 @@
     "hasReplayOverlay": false,
     "hasProgression": false,
     "graphIntegrated": false,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "qualityScore": 82,
     "cabinetIcon": "/try/store/cabinet-icons/twinstick-arena.svg",
     "screenshot": "/try/store/screenshots/twinstick-arena.png"
@@ -13821,7 +13821,7 @@
     "hasReplayOverlay": false,
     "hasProgression": false,
     "graphIntegrated": false,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "qualityScore": 82,
     "cabinetIcon": "/try/store/cabinet-icons/vector-tank.svg",
     "screenshot": "/try/store/screenshots/vector-tank.png"

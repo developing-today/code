@@ -25,7 +25,7 @@ APPS_DIR = REPO_ROOT / "pkgs" / "id" / "apps"
 CENSUS_JSON = REPO_ROOT / "doc" / "roc-arcade-program" / "CENSUS.json"
 OUT_JSON = REPO_ROOT / "pkgs" / "id-explorer" / "src" / "app-metadata.json"
 
-FLAGSHIP_IDS = {
+FEATURED_IDS = {
     "echo-spire", "abyss-ledger", "guildhall-frontier", "core-arena",
     "street-brawler", "horde-vanguard", "deck-delver", "sand-factory",
     "rune-caverns", "falling-sand-lab", "asteroids", "space-invaders",
@@ -169,8 +169,8 @@ def classify_app(app_id: str, manifest: dict[str, Any], census_row: dict[str, An
     if census_row and census_row.get("has_seed"):
         tags.append("seeded")
 
-    if app_id in FLAGSHIP_IDS:
-        tier = "flagship"
+    if app_id in FEATURED_IDS:
+        tier = "featured"
     elif category in ("utility", "tool"):
         tier = "utility"
     elif surface == "screen" or has_prog or has_replay or (census_row and census_row.get("quality_score", 0) >= 85):

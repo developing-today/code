@@ -24,7 +24,7 @@ META_JSON = REPO_ROOT / "pkgs" / "id-explorer" / "src" / "app-metadata.json"
 OUT_DIR = REPO_ROOT / "pkgs" / "id-explorer" / "store" / "cabinet-icons"
 
 PALETTES = {
-    "flagship": [("#141b38", "#78f0bd", "#ffcf63", "#2b3b6e"), ("#241133", "#ff7eb6", "#72f5f2", "#47215e")],
+    "featured": [("#141b38", "#78f0bd", "#ffcf63", "#2b3b6e"), ("#241133", "#ff7eb6", "#72f5f2", "#47215e")],
     "arcade": [("#0f2230", "#63f6f3", "#ff9a52", "#1f3e52"), ("#211430", "#b89aff", "#78f0bd", "#382252")],
     "warehouse": [("#1b2530", "#84ffb0", "#ffca55", "#2d3d4f"), ("#261c2e", "#f7b267", "#79c7ff", "#3d2c4a")],
     "utility": [("#162133", "#8ab4f8", "#78f0bd", "#253652"), ("#1d242e", "#a8dadc", "#ffd166", "#2f3a4a")],

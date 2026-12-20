@@ -960,7 +960,7 @@ function show() {
   body.append(el("p",x.description,"desc"));
   if (x.genres?.length || x.playStyle || x.hasReplayOverlay || x.graphIntegrated || x.hasProgression) {
     const chips = el("div",null,"meta-chips");
-    if (x.qualityTier === "flagship") chips.append(el("span","Flagship","meta-chip warm"));
+    if (x.qualityTier === "featured") chips.append(el("span","Featured","meta-chip warm"));
     if (x.hasReplayOverlay) chips.append(el("span","Replay Overlay","meta-chip accent"));
     if (x.graphIntegrated) chips.append(el("span","ID Graph","meta-chip accent"));
     if (x.hasProgression) chips.append(el("span","Progression","meta-chip"));

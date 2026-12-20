@@ -102,7 +102,7 @@ Legend: **●** strong / native · **◐** partial / basic · **○** absent
   - Add **Mystery Discovery Counter / Passport Stamp** when a player stumbles across an unlisted duplicate cabinet (turns the hidden-duplicate mechanic into a delightful collectible exploration loop!).
   - Mirror **Cabinet Icon + Live Bezel Preview** between Super and Store so a title looks instantly recognizable whether browsing the flat Store or walking past it in the Warehouse.
   - Add **Store ↔ Warehouse deep links**: `"Walk to cabinet ↗"` button on every Store detail page opening `/try/super/?goto=<id>` (and `"Open in Store ↗"` from every cabinet panel).
-  - Append the 8 Wave 4 flagship IDs into `CABINET_REGISTRY` via `sync_cabinet_registry.py` as they land.
+  - Append the 8 Wave 4 featured IDs into `CABINET_REGISTRY` via `sync_cabinet_registry.py` as they land.
 
 ### 3.6 Creator & Economy Hooks
 - **Industry leaders:** Steam (Workshop + Community Market + user reviews), Roblox (server-authoritative economy + teleports + analytics), itch.io (devlogs, jams, pay-what-you-want, collections), Pico-8 Splore (one-click cart source inspect/remix), Aptoide/F-Droid (federated repos + trust checks).

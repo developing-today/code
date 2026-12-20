@@ -125,7 +125,7 @@ function buildMockStoreCatalog() {
     description: row.description,
     kind: row.service ? "service" : "app",
     shards: 1,
-    featured: row.qualityTier === "flagship",
+    featured: row.qualityTier === "featured",
     platforms: row.platforms,
     permissions: row.permissions ?? [],
     required: row.service ? [] : ["WebAssembly"],
@@ -171,12 +171,12 @@ function buildMockStoreCatalog() {
 
 function renderCabinetGalleryHtml(packaged) {
   const featured = packaged
-    .filter((r) => r.qualityTier === "flagship" || r.hasReplayOverlay || r.graphIntegrated)
+    .filter((r) => r.qualityTier === "featured" || r.hasReplayOverlay || r.graphIntegrated)
     .slice(0, 36);
   const cards = featured
     .map((r) => {
       const tags = (r.genres ?? []).slice(0, 3).map((t) => `<span class="tag">${t}</span>`).join("");
-      const badge = r.qualityTier === "flagship" ? `<span class="badge">FLAGSHIP</span>` : "";
+      const badge = r.qualityTier === "featured" ? `<span class="badge">FEATURED</span>` : "";
       return `<div class="cab">
         <img src="/try/store/cabinet-icons/${r.id}.svg" alt="${r.title}" width="64" height="80"/>
         <div class="meta">
@@ -207,7 +207,7 @@ function renderCabinetGalleryHtml(packaged) {
 </style>
 </head>
 <body>
-  <h1>ROC Arcade &amp; Warehouse — Flagship Cabinet Gallery</h1>
+  <h1>ROC Arcade &amp; Warehouse — Featured Cabinet Gallery</h1>
   <p>Bespoke mini arcade cabinet SVG icons, genres, play styles &amp; ID Graph flags (${packaged.length} total packaged apps).</p>
   <div class="grid">${cards}</div>
 </body>

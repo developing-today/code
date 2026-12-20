@@ -25,7 +25,7 @@
     "playStyle": "async-multiplayer",
     "players": "1",
     "qualityScore": 95,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "screenshot": "/try/store/screenshots/abyss-ledger.png",
     "tags": [
       "async-multiplayer",
@@ -131,7 +131,7 @@
     "playStyle": "solo",
     "players": "1",
     "qualityScore": 87,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "screenshot": "/try/store/screenshots/asteroids.png",
     "tags": [
       "action",
@@ -324,7 +324,7 @@
     "playStyle": "solo",
     "players": "1",
     "qualityScore": 82,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "screenshot": "/try/store/screenshots/basalt-borough.png",
     "tags": [
       "adventure",
@@ -605,7 +605,7 @@
     "playStyle": "tool",
     "players": "1",
     "qualityScore": 90,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "screenshot": "/try/store/screenshots/bookmarks.png",
     "tags": [
       "cli",
@@ -1362,7 +1362,7 @@
     "playStyle": "tool",
     "players": "1",
     "qualityScore": 90,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "screenshot": "/try/store/screenshots/checklist.png",
     "tags": [
       "cli",
@@ -1396,7 +1396,7 @@
     "playStyle": "pvp",
     "players": "1-2",
     "qualityScore": 95,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "screenshot": "/try/store/screenshots/chess.png",
     "tags": [
       "board",
@@ -2013,7 +2013,7 @@
     "playStyle": "async-multiplayer",
     "players": "1-2",
     "qualityScore": 95,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "screenshot": "/try/store/screenshots/core-arena.png",
     "tags": [
       "async-multiplayer",
@@ -2355,7 +2355,7 @@
     "playStyle": "solo",
     "players": "1",
     "qualityScore": 95,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "screenshot": "/try/store/screenshots/deck-delver.png",
     "tags": [
       "cli",
@@ -2739,7 +2739,7 @@
     "playStyle": "async-multiplayer",
     "players": "1",
     "qualityScore": 95,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "screenshot": "/try/store/screenshots/echo-spire.png",
     "tags": [
       "arcade",
@@ -3047,7 +3047,7 @@
     "playStyle": "sandbox",
     "players": "1",
     "qualityScore": 87,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "screenshot": "/try/store/screenshots/falling-sand-lab.png",
     "tags": [
       "cli",
@@ -3811,7 +3811,7 @@
     "playStyle": "pvp",
     "players": "1-2",
     "qualityScore": 82,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "screenshot": "/try/store/screenshots/go.png",
     "tags": [
       "board",
@@ -3990,7 +3990,7 @@
     "playStyle": "live-multiplayer",
     "players": "MMO",
     "qualityScore": 95,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "screenshot": "/try/store/screenshots/guildhall-frontier.png",
     "tags": [
       "cli",
@@ -4271,7 +4271,7 @@
     "playStyle": "solo",
     "players": "1",
     "qualityScore": 95,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "screenshot": "/try/store/screenshots/horde-vanguard.png",
     "tags": [
       "action-roguelike",
@@ -5011,7 +5011,7 @@
     "playStyle": "live-multiplayer",
     "players": "1-4",
     "qualityScore": 90,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "screenshot": "/try/store/screenshots/loomdeep.png",
     "tags": [
       "adventure",
@@ -5724,7 +5724,7 @@
     "playStyle": "tool",
     "players": "1",
     "qualityScore": 90,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "screenshot": "/try/store/screenshots/notebook.png",
     "tags": [
       "cli",
@@ -5808,7 +5808,7 @@
     "playStyle": "tool",
     "players": "1",
     "qualityScore": 87,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "screenshot": "/try/store/screenshots/obsidian.png",
     "tags": [
       "cli",
@@ -6049,7 +6049,7 @@
     "playStyle": "solo",
     "players": "1",
     "qualityScore": 87,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "screenshot": "/try/store/screenshots/pacifism.png",
     "tags": [
       "action",
@@ -7698,7 +7698,7 @@
     "playStyle": "solo",
     "players": "1",
     "qualityScore": 87,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "screenshot": "/try/store/screenshots/rune-caverns.png",
     "tags": [
       "adventure",
@@ -7778,7 +7778,7 @@
     "playStyle": "sandbox",
     "players": "1",
     "qualityScore": 95,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "screenshot": "/try/store/screenshots/sand-factory.png",
     "tags": [
       "automation",
@@ -8157,7 +8157,7 @@
     "playStyle": "pvp",
     "players": "1-2",
     "qualityScore": 82,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "screenshot": "/try/store/screenshots/shogi.png",
     "tags": [
       "board",
@@ -8397,7 +8397,7 @@
     "playStyle": "solo",
     "players": "1",
     "qualityScore": 87,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "screenshot": "/try/store/screenshots/sokoban.png",
     "tags": [
       "cli",
@@ -8508,7 +8508,7 @@
     "playStyle": "solo",
     "players": "1",
     "qualityScore": 87,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "screenshot": "/try/store/screenshots/space-invaders.png",
     "tags": [
       "action",
@@ -8740,7 +8740,7 @@
     "playStyle": "solo",
     "players": "1-2",
     "qualityScore": 95,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "screenshot": "/try/store/screenshots/street-brawler.png",
     "tags": [
       "arcade",
@@ -9546,7 +9546,7 @@
     "playStyle": "solo",
     "players": "1",
     "qualityScore": 82,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "screenshot": "/try/store/screenshots/twinstick-arena.png",
     "tags": [
       "action",
@@ -9825,7 +9825,7 @@
     "playStyle": "solo",
     "players": "1",
     "qualityScore": 82,
-    "qualityTier": "flagship",
+    "qualityTier": "featured",
     "screenshot": "/try/store/screenshots/vector-tank.png",
     "tags": [
       "action",
