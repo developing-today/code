@@ -71,3 +71,19 @@ assert drill[9][:-1] == drill[6][:-1] and drill[9][-1] == "LOADED CM1", drill
 assert drill[10][:-1] == drill[5][:-1] and drill[11] == drill[6], drill
 assert drill[12][0].startswith("CHOMPER MAZE tutorial playing"), drill
 print("ID_CHOMPER_MAZE_POWER_DRILL_OK")
+
+records = play(("records", "record CM1:tutorial:.,e", "records", "record CM1:tutorial:e",
+                "record CM1:tutorial:.,e", "records", "record CM1:chase:e,e",
+                "record CM1:power:e,e", "record CM1:tutorial:w", "power",
+                "east", "east", "east", "east", "records", "undo",
+                "load CM1:tutorial:-", "restart", "records", "quit"))
+assert records[1][-1] == "BEST points/turns tutorial=- power=- chase=-", records
+assert records[2][:-1] == records[1][:-1] and records[2][-1] == "RECORDED CM1 CLEAR", records
+assert records[3][-1].endswith("tutorial=10/2 power=- chase=-"), records
+assert records[6][-1].endswith("tutorial=10/1 power=- chase=-"), records
+assert records[7][-1] == "Not a cleared round." and records[8][-1] == "Not a cleared round.", records
+assert records[9][-1] == "ERROR invalid CM1 checkpoint", records
+assert records[14][-1] == "CLEARED", records
+assert records[15][-1].endswith("tutorial=10/1 power=270/4 chase=-"), records
+assert records[19][-1] == records[15][-1] and records[19][0].startswith("CHOMPER MAZE tutorial playing"), records
+print("ID_CHOMPER_MAZE_RECORDS_OK")
