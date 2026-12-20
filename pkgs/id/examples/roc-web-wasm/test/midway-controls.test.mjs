@@ -4,8 +4,8 @@ import { midway, gameKey, gamepadEdges } from "../web/midway.mjs";
 
 test("oracle: every labeled touch control is also a legal keyboard command",()=>{
   assert.ok(midway.size >= 38);
-  assert.equal([...midway.values()].filter(g=>g.family && !g.playhouse).length,22);
-  assert.equal([...midway.values()].filter(g=>g.playhouse).length,19);
+  assert.equal([...midway.values()].filter(g=>g.family && !g.playhouse).length,23);
+  assert.equal([...midway.values()].filter(g=>g.playhouse).length,42);
   assert.ok(midway.has("loomdeep"));
   for (const [,game] of midway) {
     assert.ok(game.hint && game.keys.length);
@@ -40,4 +40,10 @@ test("oracle: press edges fire once, each standard race controller owns distinct
   assert.deepEqual(gamepadEdges(devices,first.held,true).events,[]);
   const after = gamepadEdges([],first.held,true);
   assert.deepEqual(gamepadEdges(devices,after.held,false).events,["a"]);
+});
+
+test("Reef Rush exposes the same retry command to keyboard and touch",()=>{
+  const reefRush = midway.get("reef-rush");
+  assert.deepEqual(reefRush.keys.filter(([key])=>key==="r"), [["r","Retry"]]);
+  assert.equal(gameKey("R"), "r");
 });

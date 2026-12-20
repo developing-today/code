@@ -1,6 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use id_config::{LinkKind, Links, PeerOperation, Plane, QueryLink, SendOnlyLink, SyncLink, carrier};
+use id_config::{
+    LinkKind, Links, PeerOperation, Plane, QueryLink, SendOnlyLink, SyncLink, carrier,
+};
 
 #[test]
 fn plane_all_sections_and_lookup_roundtrip() {
@@ -8,7 +10,14 @@ fn plane_all_sections_and_lookup_roundtrip() {
     for plane in Plane::ALL {
         assert_eq!(Plane::of_section(plane.section()), Some(plane));
     }
-    for non_plane in ["schema_version", "config_id", "ceilings", "gates", "behavior", "extensions"] {
+    for non_plane in [
+        "schema_version",
+        "config_id",
+        "ceilings",
+        "gates",
+        "behavior",
+        "extensions",
+    ] {
         assert_eq!(Plane::of_section(non_plane), None);
     }
 }
@@ -21,13 +30,22 @@ fn link_kind_carriers_and_preference_order() {
     assert_eq!(LinkKind::SendOnly.as_str(), "send_only");
     assert_eq!(LinkKind::Control.as_str(), "control");
 
-    assert_eq!(LinkKind::carriers(PeerOperation::SyncAccept), &[LinkKind::Sync]);
+    assert_eq!(
+        LinkKind::carriers(PeerOperation::SyncAccept),
+        &[LinkKind::Sync]
+    );
     assert_eq!(
         LinkKind::carriers(PeerOperation::SyncSend),
         &[LinkKind::Sync, LinkKind::SendOnly]
     );
-    assert_eq!(LinkKind::carriers(PeerOperation::QueryOut), &[LinkKind::Query]);
-    assert_eq!(LinkKind::carriers(PeerOperation::QueryAnswer), &[LinkKind::Query]);
+    assert_eq!(
+        LinkKind::carriers(PeerOperation::QueryOut),
+        &[LinkKind::Query]
+    );
+    assert_eq!(
+        LinkKind::carriers(PeerOperation::QueryAnswer),
+        &[LinkKind::Query]
+    );
     assert_eq!(LinkKind::carriers(PeerOperation::Relay), &[LinkKind::Query]);
 
     // Control is always enabled even when all configurable links are off.
@@ -44,7 +62,10 @@ fn link_kind_carriers_and_preference_order() {
         ..Links::default()
     }
     .resolved();
-    assert_eq!(carrier(&send_only_on, PeerOperation::SyncSend), Some(LinkKind::SendOnly));
+    assert_eq!(
+        carrier(&send_only_on, PeerOperation::SyncSend),
+        Some(LinkKind::SendOnly)
+    );
 
     // When both Sync and SendOnly are enabled, Sync is preferred.
     let both_on = Links {
@@ -63,6 +84,12 @@ fn link_kind_carriers_and_preference_order() {
         control: None,
     }
     .resolved();
-    assert_eq!(carrier(&both_on, PeerOperation::SyncSend), Some(LinkKind::Sync));
-    assert_eq!(carrier(&both_on, PeerOperation::QueryOut), Some(LinkKind::Query));
+    assert_eq!(
+        carrier(&both_on, PeerOperation::SyncSend),
+        Some(LinkKind::Sync)
+    );
+    assert_eq!(
+        carrier(&both_on, PeerOperation::QueryOut),
+        Some(LinkKind::Query)
+    );
 }

@@ -4,8 +4,8 @@
 
 use std::error::Error;
 
-use id_caps::conformance_kit::{ConformanceReport, ConformanceSuite, run_core_conformance_kit};
 use id_caps::conformance_kit::ConformanceSuite::*;
+use id_caps::conformance_kit::{ConformanceReport, ConformanceSuite, run_core_conformance_kit};
 use id_caps::declaration::ProviderIdentity;
 use id_caps::platform_declaration::{gemini_platform_declaration, roc_world_platform_declaration};
 use id_caps::world_caps::PROVIDER_REGISTRY;
@@ -23,24 +23,61 @@ const FIXTURE_CASES: &[(ConformanceSuite, &str)] = &[
     (C1CapabilityHonesty, "c1.embed_isolation_refusal"),
     (C1CapabilityHonesty, "c1.http_fetch_host_probes"),
     (C1CapabilityHonesty, "c1.dual_vector_embed_isolation"),
-    (C1CapabilityHonesty, "c1.purity_regression_gate_blocks_escalation"),
-    (C1CapabilityHonesty, "c1.ceiling_audit_flags_unscoped_default"),
-    (C3SpecializationHonesty, "c3.identical_rules_contradiction_rejected"),
+    (
+        C1CapabilityHonesty,
+        "c1.purity_regression_gate_blocks_escalation",
+    ),
+    (
+        C1CapabilityHonesty,
+        "c1.ceiling_audit_flags_unscoped_default",
+    ),
+    (
+        C3SpecializationHonesty,
+        "c3.identical_rules_contradiction_rejected",
+    ),
     (C3SpecializationHonesty, "c3.rules_divergent_interstitial"),
     (C3SpecializationHonesty, "c3.parity_partition_honest"),
-    (C3SpecializationHonesty, "c3.parity_drift_detects_capability_drop_and_epoch_regression"),
+    (
+        C3SpecializationHonesty,
+        "c3.parity_drift_detects_capability_drop_and_epoch_regression",
+    ),
     (C4PreflightExpressionOracle, "c4.pure_app_empty_all_of"),
     (C4PreflightExpressionOracle, "c4.empty_choice_fail_closed"),
     (C4PreflightExpressionOracle, "c4.offered_cap_satisfaction"),
     (C4PreflightExpressionOracle, "c4.unoffered_cap_refused"),
-    (C4PreflightExpressionOracle, "c4.user_denial_overrides_offer"),
-    (C4PreflightExpressionOracle, "c4.any_of_lowest_disclosure_risk"),
+    (
+        C4PreflightExpressionOracle,
+        "c4.user_denial_overrides_offer",
+    ),
+    (
+        C4PreflightExpressionOracle,
+        "c4.any_of_lowest_disclosure_risk",
+    ),
     (C4PreflightExpressionOracle, "c4.prefer_left_to_right"),
-    (C4PreflightExpressionOracle, "c4.time_tick_interval_direction"),
-    (C4PreflightExpressionOracle, "c4.agreement_digest_deterministic"),
-    (C4PreflightExpressionOracle, "c4.preflight_uncertified_scan_blocks"),
-    (C4PreflightExpressionOracle, "c4.session_agreement_digest_and_remediation"),
-    (C4PreflightExpressionOracle, "c4.silent_narrowing_vs_widening_policy"),
+    (
+        C4PreflightExpressionOracle,
+        "c4.optional_preferences_degrade_without_blocking",
+    ),
+    (
+        C4PreflightExpressionOracle,
+        "c4.time_tick_interval_direction",
+    ),
+    (
+        C4PreflightExpressionOracle,
+        "c4.agreement_digest_deterministic",
+    ),
+    (
+        C4PreflightExpressionOracle,
+        "c4.preflight_uncertified_scan_blocks",
+    ),
+    (
+        C4PreflightExpressionOracle,
+        "c4.session_agreement_digest_and_remediation",
+    ),
+    (
+        C4PreflightExpressionOracle,
+        "c4.silent_narrowing_vs_widening_policy",
+    ),
 ];
 
 fn fixture_report(choice: &str) -> Result<ConformanceReport, &'static str> {
@@ -62,16 +99,22 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     let report = fixture_report(&choice)?;
     let exact_coverage_passed = report.passes_exact_cases(FIXTURE_CASES);
-    println!("{}", serde_json::to_string_pretty(&json!({
-        "scope": "shipped_declaration_fixture_only",
-        "fixture": choice,
-        "live_host_certified": false,
-        "exact_coverage_passed": exact_coverage_passed,
-        "expected_cases": FIXTURE_CASES.len(),
-        "report": report,
-    }))?);
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&json!({
+            "scope": "shipped_declaration_fixture_only",
+            "fixture": choice,
+            "live_host_certified": false,
+            "exact_coverage_passed": exact_coverage_passed,
+            "expected_cases": FIXTURE_CASES.len(),
+            "report": report,
+        }))?
+    );
     if !exact_coverage_passed {
-        return Err("Fixture conformance checks failed or case coverage differs from the expected matrix".into());
+        return Err(
+            "Fixture conformance checks failed or case coverage differs from the expected matrix"
+                .into(),
+        );
     }
     Ok(())
 }

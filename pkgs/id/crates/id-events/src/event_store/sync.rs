@@ -1434,8 +1434,8 @@ mod tests {
     async fn range_sync_retains_signed_writer_objects_and_repairs_legacy_index() {
         use crate::event_store::WRITER_SET_BODIES;
         use crate::idset::{
-            Entry, Excludes, RESCIND_KIND, Rescind, SetRef, VIEW_KIND, ViewDescriptor,
-            WRITER_KIND, WriterSet, encode_rescind_body, encode_view_body, encode_writer_body,
+            Entry, Excludes, RESCIND_KIND, Rescind, SetRef, VIEW_KIND, ViewDescriptor, WRITER_KIND,
+            WriterSet, encode_rescind_body, encode_view_body, encode_writer_body,
         };
         use std::num::NonZeroUsize;
 
@@ -1481,7 +1481,9 @@ mod tests {
         let rescind = Rescind {
             set_id,
             from_version: 0,
-            target: Entry::Public { include_history: false },
+            target: Entry::Public {
+                include_history: false,
+            },
             through: None,
         };
         let rescind_body = encode_rescind_body(&rescind).unwrap();
@@ -1506,12 +1508,18 @@ mod tests {
             (&view_event, &view_body),
         ] {
             assert!(matches!(
-                source.ingest_with_body(&event.bytes, Some(body), NOW).unwrap(),
+                source
+                    .ingest_with_body(&event.bytes, Some(body), NOW)
+                    .unwrap(),
                 Ingest::Accepted { .. }
             ));
         }
         let (dialer, acceptor) = loopback(
-            &mut source, &mut peer, Params::default(), Params::default(), Cut::Never,
+            &mut source,
+            &mut peer,
+            Params::default(),
+            Params::default(),
+            Cut::Never,
         )
         .await
         .unwrap();
@@ -1520,9 +1528,21 @@ mod tests {
 
         let resolution = Hash::digest(b"writer-object resolution");
         let verify = |store: &EventStore| {
-            assert_eq!(store.stored_writer_set(&set_event.id).unwrap().as_ref(), Some(&set));
-            assert_eq!(store.stored_rescind(&rescind_event.id).unwrap().as_ref(), Some(&rescind));
-            assert_eq!(store.stored_view_descriptor(&view_event.id).unwrap().as_ref(), Some(&view));
+            assert_eq!(
+                store.stored_writer_set(&set_event.id).unwrap().as_ref(),
+                Some(&set)
+            );
+            assert_eq!(
+                store.stored_rescind(&rescind_event.id).unwrap().as_ref(),
+                Some(&rescind)
+            );
+            assert_eq!(
+                store
+                    .stored_view_descriptor(&view_event.id)
+                    .unwrap()
+                    .as_ref(),
+                Some(&view)
+            );
             let hits = store.discover_writer_sets(None, &resolution).unwrap();
             assert_eq!(hits.len(), 1);
             assert_eq!(hits[0].event_id, set_event.id);
@@ -1541,13 +1561,22 @@ mod tests {
             .remove(set_event.id.as_bytes().as_slice())
             .unwrap();
         txn.commit().unwrap();
-        assert_eq!(peer.stored_writer_set(&set_event.id).unwrap().as_ref(), Some(&set));
-        assert!(peer.discover_writer_sets(None, &resolution).unwrap().is_empty());
+        assert_eq!(
+            peer.stored_writer_set(&set_event.id).unwrap().as_ref(),
+            Some(&set)
+        );
+        assert!(
+            peer.discover_writer_sets(None, &resolution)
+                .unwrap()
+                .is_empty()
+        );
         let mut cursor = None;
         let mut repaired = 0;
         let limit = NonZeroUsize::new(1).unwrap();
         for _ in 0..4 {
-            let (rows, next) = peer.reindex_writer_bodies_page(cursor.as_ref(), limit).unwrap();
+            let (rows, next) = peer
+                .reindex_writer_bodies_page(cursor.as_ref(), limit)
+                .unwrap();
             repaired += rows;
             cursor = next;
             if cursor.is_none() {
@@ -1568,11 +1597,15 @@ mod tests {
         assert!(late.stored_writer_set(&set_event.id).unwrap().is_none());
         assert!(matches!(
             late.ingest_events_with_bodies(vec![(set_event.clone(), Some(set_body))], NOW)
-                .unwrap().as_slice(),
+                .unwrap()
+                .as_slice(),
             [Ingest::Duplicate { .. }]
         ));
         assert_eq!(late.stored_writer_set(&set_event.id).unwrap(), Some(set));
-        assert_eq!(late.discover_writer_sets(None, &resolution).unwrap().len(), 1);
+        assert_eq!(
+            late.discover_writer_sets(None, &resolution).unwrap().len(),
+            1
+        );
     }
 
     /// The invariant behind the record framing (#14907): an event with an empty payload has

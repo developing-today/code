@@ -38,7 +38,10 @@ fn unadvertised_adapters_empty_retention_and_bad_query_timeout_reject() {
     });
     assert!(matches!(
         doc.validate(),
-        Err(ConfigError::UnadvertisedLinkAdapter { link: "send_only", .. })
+        Err(ConfigError::UnadvertisedLinkAdapter {
+            link: "send_only",
+            ..
+        })
     ));
 
     let mut doc = base_doc();
@@ -69,7 +72,10 @@ fn unadvertised_adapters_empty_retention_and_bad_query_timeout_reject() {
         });
         assert!(matches!(
             doc.validate(),
-            Err(ConfigError::OutOfRange { field: "links.query.timeout_ms", .. })
+            Err(ConfigError::OutOfRange {
+                field: "links.query.timeout_ms",
+                ..
+            })
         ));
     }
 }

@@ -1,0 +1,53 @@
+# ID spatial helpers
+
+`GridLine.trace(bounds, start, finish, max_cells)` returns a discrete line
+between two in-bounds cells, in caller order including both endpoints.
+A point-to-itself trace needs one budgeted cell. The result contains
+`max(dx, dy) + 1` cells, with each axis limited to a 4,096-cell extent.
+Over-budget and out-of-grid requests return no partial path.
+
+At a half-cell tie, the higher coordinate is selected; swapping endpoints
+reverses the same cells rather than rounding differently. This selects
+one sample per major-axis step, not every touched cell. Callers that
+disallow seeing through diagonal corners must check those adjacent cells
+separately. This package does not choose visibility policies, mutate maps,
+or replace fog-of-war or pathfinding.
+
+`Visibility.clear(bounds, start, finish, max_cells, opaque)` adds a simple
+view policy over that trace. Interior opaque tiles stop the view; opaque
+endpoints can be seen. A diagonal step stops the view if both side-adjacent
+tiles are opaque. A single opaque side does not block the gap. Use a pure,
+stable opacity callback over the same tile-map snapshot for both directions.
+The budget limits trace cells, not callback invocations: a diagonal step can
+look at two side tiles in addition to an interior tile. This checks one
+line, not a full field-of-view map.
+
+`FieldOfView.scan(bounds, origin, radius, max_trace_cells, opaque)` scans
+a Manhattan-radius neighborhood (0–16), clipped to the map. It returns
+visible tiles in row-major order and includes the origin. It uses
+`Visibility.clear` separately per target, so it applies the same wall
+and corner rules. The reported `trace_cells` sums geometric trace lengths
+for all candidate tiles, including paths that stop early. An insufficient
+aggregate budget fails before querying opacity. This small-area radial
+scan does not use shadowcasting or track exploration history.
+
+Fog.empty allocates a row-major exploration map of up to 4,096 tiles.
+Pass fresh visible cells from one or more same-team views to Fog.observe
+each tick. Newly observed tiles become visible; tiles that leave sight
+become explored instead of unseen. Empty observations remove current
+sight without deleting history. Input order and overlaps do not matter.
+Invalid coordinates, state size, or more than 8,192 entries are rejected
+without a partial state. The caller decides team membership, disclosure,
+and persistence; the helper does not include any terrain contents.
+
+Use `Fog.changes` for a row-major list of status replacements between two
+same-size maps. The renderer can redraw just those cells. There is no
+terrain data in the result. If more cells changed than the supplied
+budget allows, it reports `ChangeLimit` without returning a partial
+update. The caller must still use the correct prior map.
+
+`Fog.apply_changes` rebuilds a map from a canonical redraw list and its
+known prior state. It refuses outside, repeated, out-of-order, or unchanged
+entries and returns no partially replaced state. Match the correct base
+before calling it: a redraw list does not prove its identity or grant
+access to any tile.

@@ -6,7 +6,14 @@ use id_worlds::chat_anchor_render::render_anchor_header;
 #[test]
 fn renders_anchor_states_fragments_and_sanitizes_control_chars() {
     assert_eq!(
-        render_anchor_header("obj-1", "about", LinkState::Unbound, Some("Title"), None, None),
+        render_anchor_header(
+            "obj-1",
+            "about",
+            LinkState::Unbound,
+            Some("Title"),
+            None,
+            None
+        ),
         None
     );
 
@@ -24,8 +31,8 @@ fn renders_anchor_states_fragments_and_sanitizes_control_chars() {
         "anchored: [Design Doc §2](id://obj-1#pa1:sec2) (about)"
     );
 
-    let disputed = render_anchor_header("obj-2", "talk-for", LinkState::Disputed, None, None, None)
-        .unwrap();
+    let disputed =
+        render_anchor_header("obj-2", "talk-for", LinkState::Disputed, None, None, None).unwrap();
     assert_eq!(disputed, "anchored: id://obj-2 (talk-for) [disputed]");
 
     let tombstoned = render_anchor_header(

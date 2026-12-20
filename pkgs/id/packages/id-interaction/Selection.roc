@@ -57,6 +57,48 @@ Selection := {}.{
         }
     }
 
+    ## Rebase after an already applied contiguous deletion in the old list.
+    ## Invalid spans only normalize stale endpoints. No per-row replay.
+    after_remove_range : U64, [Empty, Selected(Range)], U64, U64 -> [Empty, Selected(Range)]
+    after_remove_range = |total, current, start, count| {
+        normalized = Selection.resize(total, current)
+        if count == 0 or start >= total {
+            normalized
+        } else if count > total - start {
+            normalized
+        } else if count == total {
+            Empty
+        } else match normalized {
+            Empty => Empty
+            Selected(span) => {
+                past = start + count
+                remaining = total - count
+                Selected({
+                    anchor: remove_range_endpoint(span.anchor, span.cursor, start, past, remaining),
+                    cursor: remove_range_endpoint(span.cursor, span.anchor, start, past, remaining),
+                })
+            }
+        }
+    }
+
+    ## Rebase after inserting rows before the given index in the old list.
+    ## Keep the anchor/cursor on the same surviving rows. New rows between
+    ## those endpoints are covered by the contiguous selection.
+    ## Invalid or overflowing inserts only normalize stale endpoints.
+    after_insert_range : U64, [Empty, Selected(Range)], U64, U64 -> [Empty, Selected(Range)]
+    after_insert_range = |total, current, before, count| {
+        normalized = resize(total, current)
+        if before > total or count > 18446744073709551615 - total {
+            normalized
+        } else match normalized {
+            Empty => Empty
+            Selected(span) => Selected({
+                anchor: if span.anchor >= before { span.anchor + count } else { span.anchor },
+                cursor: if span.cursor >= before { span.cursor + count } else { span.cursor },
+            })
+        }
+    }
+
     ## Normalize either drag direction into the same half-open interval as Page.
     bounds : U64, [Empty, Selected(Range)] -> Bounds
     bounds = |total, current| match Selection.resize(total, current) {
@@ -81,5 +123,18 @@ remove_endpoint = |endpoint, other, removed, remaining| {
         removed - 1
     } else {
         removed
+    }
+}
+
+remove_range_endpoint : U64, U64, U64, U64, U64 -> U64
+remove_range_endpoint = |endpoint, other, start, past, remaining| {
+    if endpoint < start {
+        endpoint
+    } else if endpoint >= past {
+        endpoint - (past - start)
+    } else if other < start or start == remaining {
+        start - 1
+    } else {
+        start
     }
 }

@@ -2,7 +2,10 @@ import { expect, test } from "@playwright/test";
 
 test.use({ javaScriptEnabled: false });
 
-test("open a granted note with native HTML forms and refuse the same receipt after revocation", async ({ page, request }) => {
+test("open a granted note with native HTML forms and refuse the same receipt after revocation", async ({
+  page,
+  request,
+}) => {
   const base = process.env.ATLAS_NOTES_BASE_URL;
   test.skip(!base, "Requires a running Atlas Notes ID session/grant host");
   const api = new URL("/api/atlas-notes/", base);

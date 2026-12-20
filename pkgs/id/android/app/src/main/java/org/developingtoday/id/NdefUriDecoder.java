@@ -129,6 +129,38 @@ public final class NdefUriDecoder {
         return new Candidate(uriText);
     }
 
+    /** Plain text only: omit URI extras and bound text from a scanned tag. */
+    static String previewText(String uriText) {
+        if (uriText == null) {
+            return "";
+        }
+        int end = uriText.length();
+        for (char marker : new char[]{'?', '#'}) {
+            int found = uriText.indexOf(marker);
+            if (found >= 0) end = Math.min(end, found);
+        }
+        String display = uriText.substring(0, end);
+        int separator = display.indexOf("://");
+        if (separator >= 0) {
+            int authorityStart = separator + 3;
+            int slash = display.indexOf('/', authorityStart);
+            int at = display.lastIndexOf('@', slash < 0 ? display.length() - 1 : slash - 1);
+            if (at >= authorityStart) display = display.substring(0, authorityStart) + display.substring(at + 1);
+        }
+        int limit = Math.min(display.codePointCount(0, display.length()), 160);
+        int stop = display.offsetByCodePoints(0, limit);
+        StringBuilder safe = new StringBuilder(stop + 1);
+        display.substring(0, stop).codePoints().forEach(cp -> {
+            if (Character.isISOControl(cp) || Character.getType(cp) == Character.FORMAT) {
+                safe.append('\uFFFD');
+            } else {
+                safe.appendCodePoint(cp);
+            }
+        });
+        if (stop < display.length()) safe.append('\u2026');
+        return safe.toString();
+    }
+
     private static boolean hasIdUriShape(String uriText) {
         if (!uriText.regionMatches(true, 0, "id://", 0, 5)) {
             return false;
@@ -140,6 +172,14 @@ public final class NdefUriDecoder {
             }
         }
         String rest = uriText.substring(5);
+        int extra = rest.length();
+        for (char marker : new char[]{'?', '#'}) {
+            int found = rest.indexOf(marker);
+            if (found >= 0) {
+                extra = Math.min(extra, found);
+            }
+        }
+        rest = rest.substring(0, extra);
         int slash = rest.indexOf('/');
         if (slash <= 0 || slash == rest.length() - 1) {
             return false;

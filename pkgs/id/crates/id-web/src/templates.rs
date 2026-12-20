@@ -9,7 +9,7 @@
 
 use std::fmt::Write;
 
-use super::content_mode::MediaType;
+use super::content_mode::{ContentMode, MediaType};
 use super::routes::{FileKind, FileListPage};
 use id_events::event_store::{Block, BlockKind};
 
@@ -221,7 +221,7 @@ pub fn render_file_list(page: &FileListPage) -> String {
     html.push_str("</form>");
     let _ = write!(
         html,
-        "<label class=\"flex items-center gap-1 text-xs whitespace-nowrap cursor-pointer\"><input type=\"checkbox\" id=\"show-deleted\" name=\"show_deleted\" value=\"true\"          class=\"checkbox checkbox-xs\"{} /> show deleted</label>",
+        "<label class=\"flex items-center gap-1 text-xs whitespace-nowrap cursor-pointer\"><input type=\"checkbox\" id=\"show-deleted\" name=\"show_deleted\" value=\"true\" aria-label=\"Show deleted files\" class=\"checkbox checkbox-xs\"{} /> show deleted</label>",
         show_deleted_checked
     );
     html.push_str("</div>");
@@ -524,6 +524,46 @@ pub fn render_file_list_content(page: &FileListPage) -> String {
     html
 }
 
+/// Whether the download menu may offer the ProseMirror JSON action.
+///
+/// Plain-text and raw documents have no ProseMirror document to serialise,
+/// so the action is absent rather than producing an unrelated payload.
+#[must_use]
+pub const fn render_editor_offers_json(mode: ContentMode) -> bool {
+    matches!(mode, ContentMode::Rich | ContentMode::Markdown)
+}
+
+/// The download menu items, in menu order.
+///
+/// The three downloads are distinct by construction: the saved copy is a
+/// blob link carrying the saved hash and no API format, the current buffer
+/// is the `raw` API format with no link, and the ProseMirror JSON action is
+/// the `json` API format offered only where a ProseMirror document exists.
+#[must_use]
+fn download_menu_items(hash_escaped: &str, name_escaped: &str, include_json: bool) -> String {
+    const ITEM: &str =
+        "px-3 py-1 text-xs hover:bg-base-300 cursor-pointer text-left whitespace-nowrap";
+    let mut html = String::with_capacity(512);
+
+    if !hash_escaped.is_empty() {
+        let _ = writeln!(
+            html,
+            "                    <a class=\"{ITEM} block\" data-dl-action=\"saved\" href=\"/blob/{hash_escaped}\" download=\"{name_escaped}\">saved ({hash_escaped})</a>"
+        );
+    }
+    let _ = writeln!(
+        html,
+        "                    <button class=\"{ITEM}\" data-dl-format=\"raw\">current</button>"
+    );
+    if include_json {
+        let _ = writeln!(
+            html,
+            "                    <button class=\"{ITEM}\" data-dl-format=\"json\">pm json</button>"
+        );
+    }
+    html
+}
+
 /// Render the editor view for a document.
 ///
 /// # Arguments
@@ -536,6 +576,18 @@ pub fn render_file_list_content(page: &FileListPage) -> String {
 ///
 /// HTML fragment for the editor.
 pub fn render_editor(doc_id: &str, name: &str, content: &str, hash: &str) -> String {
+    render_editor_mode(doc_id, name, content, hash, ContentMode::Rich)
+}
+
+/// Render the editor with the document's content mode, so the download menu
+/// offers only actions the document can honour.
+pub fn render_editor_mode(
+    doc_id: &str,
+    name: &str,
+    content: &str,
+    hash: &str,
+    mode: ContentMode,
+) -> String {
     let doc_id_escaped = html_escape(doc_id);
     let hash_escaped = html_escape(hash);
     let name_escaped = html_escape(name);
@@ -563,15 +615,11 @@ pub fn render_editor(doc_id: &str, name: &str, content: &str, hash: &str) -> Str
     html.push_str("            <span class=\"relative\" id=\"download-dropdown\">\n");
     html.push_str("                <button class=\"btn btn-ghost btn-xs font-mono\" id=\"download-btn\" title=\"Download\" aria-label=\"Download\" aria-haspopup=\"true\" aria-expanded=\"false\" aria-controls=\"download-menu\">dl</button>\n");
     html.push_str("                <span class=\"dropdown-menu\" id=\"download-menu\">\n");
-    html.push_str(
-        "                    <button class=\"px-3 py-1 text-xs hover:bg-base-300 cursor-pointer text-left whitespace-nowrap\" data-dl-format=\"raw\">raw</button>\n",
-    );
-    html.push_str("                    <button class=\"px-3 py-1 text-xs hover:bg-base-300 cursor-pointer text-left whitespace-nowrap\" data-dl-format=\"json\">pm json</button>\n");
-    let _ = write!(
-        html,
-        "                    <a class=\"px-3 py-1 text-xs hover:bg-base-300 cursor-pointer text-left whitespace-nowrap block\" href=\"/blob/{}\" download=\"{}\">original</a>\n",
-        hash_escaped, name_escaped
-    );
+    html.push_str(&download_menu_items(
+        &hash_escaped,
+        &name_escaped,
+        render_editor_offers_json(mode),
+    ));
     html.push_str("                </span>\n");
     html.push_str("            </span>\n");
     // Rename button
@@ -652,8 +700,20 @@ pub fn render_editor_page(
     hash: &str,
     assets: &AssetUrls,
 ) -> String {
+    render_editor_page_mode(doc_id, name, content, hash, ContentMode::Rich, assets)
+}
+
+/// Render a complete editor page with the document's content mode.
+pub fn render_editor_page_mode(
+    doc_id: &str,
+    name: &str,
+    content: &str,
+    hash: &str,
+    mode: ContentMode,
+    assets: &AssetUrls,
+) -> String {
     let name_escaped = html_escape(name);
-    let editor_content = render_editor(doc_id, name, content, hash);
+    let editor_content = render_editor_mode(doc_id, name, content, hash, mode);
 
     let mut html = String::with_capacity(4096);
 
@@ -859,6 +919,50 @@ pub fn render_settings(node_id: &str) -> String {
     html.push_str("            <button class=\"theme-btn theme-choice theme-choice-mech\" data-theme=\"mech\" aria-label=\"Mech theme\" title=\"Mech theme\"><span class=\"theme-dot\" aria-hidden=\"true\"></span><span class=\"theme-label\">Mech</span></button>\n");
     html.push_str("        </div>\n");
     html.push_str("        \n");
+    html.push_str(r#"
+        <section class="mt-8" aria-labelledby="server-opener-heading">
+            <h3 id="server-opener-heading">Open another ID server</h3>
+            <p class="text-muted mb-4">The other server opens in a new tab. Your drafts and sign-in stay here.</p>
+            <form data-server-opener class="flex flex-wrap gap-2 items-center">
+                <label for="server-opener-origin">Server address</label>
+                <input id="server-opener-origin" data-server-origin inputmode="url" autocomplete="off"
+                    spellcheck="false" required maxlength="512" placeholder="https://id.example"
+                    class="input input-sm input-bordered max-w-full" />
+                <button class="btn btn-sm" type="submit">Review address</button>
+                <a data-server-open target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer"
+                    class="btn btn-sm" hidden></a>
+                <p data-server-status role="status" class="text-sm break-all"></p>
+            </form>
+        </section>
+    "#);
+
+    // Editor Preferences section (#26267): theme/wrap/cursor controls
+    // wired by initEditorPreferences in main.ts, backed by the
+    // settings-identity.ts storage record. The theme select mirrors the
+    // Theme buttons above (setTheme keeps both in sync).
+    html.push_str("        <h3 class=\"mt-8\">Editor Preferences</h3>\n");
+    html.push_str("        <p class=\"text-muted mb-4\">Editor defaults for this browser. Changes apply immediately and are saved automatically.</p>\n");
+    html.push_str("        <div class=\"flex gap-2 items-center mb-2\">\n");
+    html.push_str("            <label for=\"editor-pref-theme\">Theme</label>\n");
+    html.push_str("            <select id=\"editor-pref-theme\" class=\"select select-sm select-bordered w-48\">\n");
+    html.push_str("                <option value=\"sneak\">Sneak</option>\n");
+    html.push_str("                <option value=\"arch\">Arch</option>\n");
+    html.push_str("                <option value=\"mech\">Mech</option>\n");
+    html.push_str("            </select>\n");
+    html.push_str("        </div>\n");
+    html.push_str("        <div class=\"flex gap-2 items-center mb-2\">\n");
+    html.push_str("            <input type=\"checkbox\" id=\"editor-pref-wrap\" class=\"checkbox checkbox-sm\" />\n");
+    html.push_str("            <label for=\"editor-pref-wrap\">Word wrap in the editor</label>\n");
+    html.push_str("        </div>\n");
+    html.push_str("        <div class=\"flex gap-2 items-center\">\n");
+    html.push_str("            <label for=\"editor-pref-cursor\">Cursor</label>\n");
+    html.push_str("            <select id=\"editor-pref-cursor\" class=\"select select-sm select-bordered w-48\">\n");
+    html.push_str("                <option value=\"custom\">App cursor</option>\n");
+    html.push_str("                <option value=\"native\">Native caret</option>\n");
+    html.push_str("            </select>\n");
+    html.push_str("        </div>\n");
+    html.push_str("        \n");
+
     html.push_str("        <h3 class=\"mt-8\">Keyboard Shortcuts</h3>\n");
     html.push_str("        <table class=\"table table-xs\">\n");
     html.push_str("            <tr><td><kbd>Alt+T</kbd></td><td>Cycle themes</td></tr>\n");
@@ -1502,7 +1606,6 @@ fn format_size(bytes: u64) -> String {
 mod tests {
     use super::*;
 
-    use crate::content_mode::MediaType;
     use crate::routes::FileInfo;
 
     #[test]
@@ -1524,6 +1627,26 @@ mod tests {
         assert!(html.contains("class=\"theme-dot\""));
         assert!(html.contains("class=\"theme-label\">Sneak</span>"));
         assert!(!html.contains("btn-outline btn-primary\" data-theme"));
+    }
+
+    #[test]
+    fn test_render_settings_has_editor_preferences_controls() {
+        // #26267: the settings page carries the editor-preferences panel
+        // (theme select, wrap checkbox, cursor select) that
+        // initEditorPreferences wires to settings-identity.ts storage.
+        let html = render_settings("node-123");
+        let prefs_pos = html.find("Editor Preferences").unwrap();
+        let theme_pos = html.find("Theme").unwrap();
+        let shortcuts_pos = html.find("Keyboard Shortcuts").unwrap();
+        assert!(theme_pos < prefs_pos && prefs_pos < shortcuts_pos);
+        assert!(html.contains("id=\"editor-pref-theme\""));
+        assert!(html.contains("id=\"editor-pref-wrap\""));
+        assert!(html.contains("id=\"editor-pref-cursor\""));
+        for theme in ["sneak", "arch", "mech"] {
+            assert!(html.contains(&format!("value=\"{theme}\"")));
+        }
+        assert!(html.contains("value=\"custom\""));
+        assert!(html.contains("value=\"native\""));
     }
 
     #[test]
@@ -1681,6 +1804,7 @@ mod tests {
         };
         let html = render_file_list(&page);
         assert!(html.contains("No files stored yet"));
+        assert!(html.contains("id=\"show-deleted\" name=\"show_deleted\" value=\"true\" aria-label=\"Show deleted files\""));
     }
 
     #[test]
@@ -1946,6 +2070,56 @@ mod tests {
     // ========================================================================
 
     #[test]
+    fn test_render_editor_download_actions_are_distinct() {
+        let html = render_editor_mode(
+            "abc123",
+            "test.md",
+            "<p>hello</p>",
+            "testhash123",
+            ContentMode::Rich,
+        );
+        assert!(
+            html.contains("data-dl-action=\"saved\""),
+            "saved action should be distinct"
+        );
+        assert!(
+            html.contains("saved (testhash123)"),
+            "saved action should name the saved hash"
+        );
+        assert!(
+            !html.contains("href=\"/blob/testhash123\" download=\"test.md\">original</a>"),
+            "saved copy must not be labelled original"
+        );
+        assert!(
+            html.contains("data-dl-format=\"raw\">current"),
+            "current action should be labelled current"
+        );
+        assert!(
+            html.contains("data-dl-format=\"json\">pm json"),
+            "ProseMirror JSON action should be offered for rich documents"
+        );
+    }
+
+    #[test]
+    fn test_render_editor_hides_json_action_for_plain_text() {
+        let html = render_editor_mode(
+            "abc123",
+            "notes.txt",
+            "<p>hello</p>",
+            "testhash123",
+            ContentMode::Plain,
+        );
+        assert!(
+            !html.contains("data-dl-format=\"json\""),
+            "plain-text documents must not offer the ProseMirror JSON action"
+        );
+        assert!(
+            html.contains("data-dl-format=\"raw\">current"),
+            "plain-text documents still offer the current buffered copy"
+        );
+    }
+
+    #[test]
     fn test_render_editor_action_buttons_have_aria_labels() {
         let html = render_editor("abc123", "test.md", "<p>hello</p>", "testhash123");
         assert!(
@@ -1987,15 +2161,22 @@ mod tests {
             sort: None,
             origin_filter: None,
         };
-        let html = render_file_list_content(&page);
-        assert!(
-            html.contains("aria-label=\"Add bulk tag\""),
-            "bulk tag button should have aria-label"
-        );
-        assert!(
-            html.contains("aria-label=\"Clear file selection\""),
-            "clear selection button should have aria-label"
-        );
+        // The bulk toolbar is part of the stable page wrapper, not the
+        // replaceable rows returned by /api/files for search/pagination.
+        let html = render_file_list(&page);
+        assert_eq!(html.matches("id=\"bulk-action-bar\"").count(), 1);
+        for label in [
+            "Add bulk tag",
+            "Clear file selection",
+            "Send selected files to server",
+        ] {
+            assert!(
+                html.contains(&format!("aria-label=\"{label}\"")),
+                "bulk action should have the accessible label {label:?}"
+            );
+        }
+        let partial = render_file_list_content(&page);
+        assert!(!partial.contains("id=\"bulk-action-bar\""));
     }
 
     #[test]

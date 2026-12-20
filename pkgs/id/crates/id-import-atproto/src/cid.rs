@@ -461,7 +461,8 @@ mod tests {
         // The spec example CID with an appended symbol, and with its
         // last symbol's unused tail bits set, are both rejected; the
         // canonical spelling still parses and round-trips.
-        let canonical = "bafkreibjfgx2gprinfvicegelk5kosd6y2frmqpqzwqkg7usac74l3t2v4";
+        // The multibase `b` prefix is added by each probe below.
+        let canonical = "afkreibjfgx2gprinfvicegelk5kosd6y2frmqpqzwqkg7usac74l3t2v4";
         assert!(Cid::parse(&format!("b{canonical}a")).is_err());
         let mut nonzero_tail = canonical.to_string();
         nonzero_tail.replace_range(nonzero_tail.len() - 1.., "7");

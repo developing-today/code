@@ -68,7 +68,10 @@ fn peer_class_conflict_and_ungranted_override_are_rejected() {
 }}"#
     );
     let doc = ConfigDocument::parse(&conflict).unwrap();
-    assert!(matches!(doc.resolve(), Err(ConfigError::PeerClassConflict { .. })));
+    assert!(matches!(
+        doc.resolve(),
+        Err(ConfigError::PeerClassConflict { .. })
+    ));
 
     let bad_override = format!(
         r#"{{

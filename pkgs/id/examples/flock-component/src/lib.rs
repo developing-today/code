@@ -86,7 +86,10 @@ pub fn run_checked<E>(
 
 #[cfg(test)]
 mod tests {
-    use super::{FlightCallError, MAX_TICKS_PER_CALL, TickInput, TickOutput, run_checked, validate_batch, validate_tick_outputs};
+    use super::{
+        FlightCallError, MAX_TICKS_PER_CALL, TickInput, TickOutput, run_checked, validate_batch,
+        validate_tick_outputs,
+    };
 
     fn input(tick: u32) -> TickInput {
         TickInput {
@@ -170,16 +173,24 @@ mod tests {
 
     #[test]
     fn checked_call_validates_before_invocation_and_preserves_tick_order() {
-        let invalid = run_checked::<()>(2, &[input(3)], |_, _| panic!("invalid batch invoked backend"));
+        let invalid = run_checked::<()>(2, &[input(3)], |_, _| {
+            panic!("invalid batch invoked backend")
+        });
         assert!(matches!(invalid, Err(FlightCallError::InvalidInput(_))));
 
         let outputs = run_checked::<()>(2, &[input(2), input(3)], |first, observations| {
             assert_eq!(first, 2);
             assert_eq!(observations.len(), 2);
-            Ok(Ok(observations.iter().map(|input| steering(input.tick)).collect()))
+            Ok(Ok(observations
+                .iter()
+                .map(|input| steering(input.tick))
+                .collect()))
         })
         .unwrap();
-        assert_eq!(outputs.iter().map(|output| output.tick).collect::<Vec<_>>(), [2, 3]);
+        assert_eq!(
+            outputs.iter().map(|output| output.tick).collect::<Vec<_>>(),
+            [2, 3]
+        );
     }
 
     #[test]
