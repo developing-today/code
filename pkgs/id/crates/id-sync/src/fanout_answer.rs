@@ -28,6 +28,8 @@
 //! Not here: the config keys (#9111), how provenance is shown to the requester
 //! (#10249), and what a completeness claim can prove (B30, #10279).
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 /// What one hop of a fan-out did (§6.3). Every value but [`Self::Answered`]
@@ -200,6 +202,7 @@ pub struct FanoutCollector<R> {
     local_at: u64,
     deadline: u64,
     remotes: Vec<Remote<R>>,
+    remote_index: BTreeMap<String, usize>,
 }
 
 impl<R> FanoutCollector<R> {
@@ -214,6 +217,7 @@ impl<R> FanoutCollector<R> {
             local_at,
             deadline,
             remotes: Vec::new(),
+            remote_index: BTreeMap::new(),
         }
     }
 
@@ -251,11 +255,14 @@ impl<R> FanoutCollector<R> {
     ///
     /// [`FanoutError::DuplicatePeer`] when the peer is already planned.
     pub fn plan(&mut self, peer_id: &str, path: Vec<String>) -> Result<(), FanoutError> {
-        if self.remotes.iter().any(|remote| remote.peer_id == peer_id) {
+        if self.remote_index.contains_key(peer_id) {
             return Err(FanoutError::DuplicatePeer(peer_id.to_owned()));
         }
+        let index = self.remotes.len();
+        let owned_peer = peer_id.to_owned();
+        self.remote_index.insert(owned_peer.clone(), index);
         self.remotes.push(Remote {
-            peer_id: peer_id.to_owned(),
+            peer_id: owned_peer,
             path,
             recorded: None,
         });
@@ -263,11 +270,12 @@ impl<R> FanoutCollector<R> {
     }
 
     fn slot(&mut self, peer_id: &str) -> Result<&mut Remote<R>, FanoutError> {
-        let remote = self
-            .remotes
-            .iter_mut()
-            .find(|remote| remote.peer_id == peer_id)
-            .ok_or_else(|| FanoutError::UnknownPeer(peer_id.to_owned()))?;
+        let Some(&index) = self.remote_index.get(peer_id) else {
+            return Err(FanoutError::UnknownPeer(peer_id.to_owned()));
+        };
+        let Some(remote) = self.remotes.get_mut(index) else {
+            return Err(FanoutError::UnknownPeer(peer_id.to_owned()));
+        };
         if remote.recorded.is_some() {
             return Err(FanoutError::AlreadyRecorded(peer_id.to_owned()));
         }
@@ -365,6 +373,7 @@ impl<R> FanoutCollector<R> {
             local_at,
             deadline,
             remotes,
+            remote_index: _,
         } = self;
         if remotes.is_empty() {
             return FanoutAnswer {
@@ -374,7 +383,13 @@ impl<R> FanoutCollector<R> {
                 unanswered_peers: Vec::new(),
             };
         }
-        let mut provenance = vec![ProvenanceEntry {
+        let extra_results: usize = remotes
+            .iter()
+            .filter_map(|remote| remote.recorded.as_ref().map(|rec| rec.results.len()))
+            .sum();
+        local.reserve(extra_results);
+        let mut provenance = Vec::with_capacity(remotes.len().saturating_add(1));
+        provenance.push(ProvenanceEntry {
             hop_index: 0,
             peer_id: local_peer,
             path: Vec::new(),
@@ -386,7 +401,7 @@ impl<R> FanoutCollector<R> {
             responder_signature: None,
             receipt_digest: None,
             generated_at: local_at,
-        }];
+        });
         let mut unanswered_peers = Vec::new();
         let mut hop_index = 0_u32;
         for remote in remotes {
@@ -636,5 +651,39 @@ mod tests {
         assert!(partial.is_partial());
         assert!(!partial.is_complete());
         assert_eq!(partial.unanswered_count(), 2);
+    }
+
+    #[test]
+    fn indexed_collector_preserves_plan_order_under_out_of_order_recording() {
+        let mut fanout = FanoutCollector::new("me".to_owned(), vec!["local".to_owned()], 0, DEADLINE);
+        let peers: Vec<String> = (0..32).map(|i| format!("peer-{i:02}")).collect();
+        for peer in &peers {
+            fanout.plan(peer, vec!["me".to_owned(), peer.clone()]).unwrap();
+        }
+        assert_eq!(
+            fanout.plan("peer-15", Vec::new()),
+            Err(FanoutError::DuplicatePeer("peer-15".to_owned()))
+        );
+        for (idx, peer) in peers.iter().enumerate().rev() {
+            fanout
+                .record_answer(
+                    peer,
+                    vec![format!("r-{idx:02}")],
+                    format!("sig-{idx:02}"),
+                    None,
+                    100 + idx as u64,
+                )
+                .unwrap();
+        }
+        let answer = fanout.finish();
+        assert_eq!(answer.completeness, Some(Completeness::Complete));
+        assert_eq!(answer.provenance.len(), 33);
+        assert_eq!(answer.results.len(), 33);
+        assert_eq!(answer.results[0], "local");
+        for (idx, peer) in peers.iter().enumerate() {
+            assert_eq!(answer.provenance[idx + 1].hop_index, (idx + 1) as u32);
+            assert_eq!(answer.provenance[idx + 1].peer_id, *peer);
+            assert_eq!(answer.results[idx + 1], format!("r-{idx:02}"));
+        }
     }
 }
