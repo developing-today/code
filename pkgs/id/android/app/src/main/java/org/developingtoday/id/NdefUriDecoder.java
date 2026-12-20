@@ -165,11 +165,15 @@ public final class NdefUriDecoder {
         if (!uriText.regionMatches(true, 0, "id://", 0, 5)) {
             return false;
         }
-        for (int i = 0; i < uriText.length(); i++) {
-            char ch = uriText.charAt(i);
-            if (Character.isISOControl(ch) || Character.isWhitespace(ch)) {
+        for (int i = 0; i < uriText.length(); ) {
+            int cp = uriText.codePointAt(i);
+            if (Character.isISOControl(cp)
+                    || Character.isWhitespace(cp)
+                    || Character.isSpaceChar(cp)
+                    || Character.getType(cp) == Character.FORMAT) {
                 return false;
             }
+            i += Character.charCount(cp);
         }
         String rest = uriText.substring(5);
         int extra = rest.length();
