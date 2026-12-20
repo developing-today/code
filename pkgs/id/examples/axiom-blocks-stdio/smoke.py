@@ -70,7 +70,7 @@ print("ID_AXIOM_UNDO_OK")
 
 transfer = (
     "word 12 7", "e", "e", "next", "word 17 18", "word 12 7", "e", "e", "e", "next",
-    "next", "undo", "e", "word 0 3", "e", "word 5 0", "e", "e",
+    "next", "undo", "e", "word 2 7", "e", "word 1 6", "e", "e",
     "undo", "next", "e", "next", "restart", "undo", "quit",
 )
 result = subprocess.run(
@@ -86,7 +86,7 @@ assert third[11][-1] == "Finish this puzzle before advancing.", third
 assert third[12][-1] == "Nothing to undo." and third[13][-1] == "ERROR movement refused", third
 assert third[14][0] == "AXIOM BLOCKS level=3 playing rules=2", third
 assert third[15][-1] == "ERROR movement refused; no active YOU rule", third
-assert third[16][0] == "AXIOM BLOCKS level=3 playing rules=3" and "0:CRATE" in third[16][2], third
+assert third[16][0] == "AXIOM BLOCKS level=3 playing rules=3" and "5:CRATE 6:IS 7:YOU" in third[16][2], third
 assert "AVATAR@10 CRATE@8 GATE@9" in third[17][1], third
 assert third[18][0] == "AXIOM BLOCKS level=3 won rules=3" and "AVATAR@10 CRATE@9 GATE@9" in third[18][1], third
 assert third[19][:-1] == third[17][:-1] and third[19][-1] == "UNDONE", third
