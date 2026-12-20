@@ -46,3 +46,41 @@ expect match (GridPath.flow_to_any(bounds, [], 3, [1, 1, 1]),
         Err(GridPath.MultiFailure.Search(GridPath.WeightedFailure.SearchLimit))) => Bool.True
     _ => Bool.False
 }
+
+expect match GridPath.flow_to_any(bounds, [c(0), c(2)], 3, [9, 1, 2]) {
+    Ok(field) => match (GridPath.route_from_flow(bounds, c(1), 2, field),
+        GridPath.route_from_flow(bounds, c(0), 1, field),
+        GridPath.route_from_flow(bounds, c(1), 1, field)) {
+        (Ok(route), Ok(already), Err(GridPath.FlowRouteFailure.SearchLimit)) =>
+            List.map(route.cells, |cell| cell.x) == [1, 2] and route.cost == 2
+            and List.map(already.cells, |cell| cell.x) == [0] and already.cost == 0
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match GridPath.flow_to(bounds, c(2), 3, [1, 0, 1]) {
+    Ok(field) => match (GridPath.route_from_flow(bounds, c(0), 3, field),
+        GridPath.route_from_flow(bounds, c(3), 3, field)) {
+        (Err(GridPath.FlowRouteFailure.Unreachable), Err(GridPath.FlowRouteFailure.Outside)) => Bool.True
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect {
+    start : GridPath.Flow
+    start = { cell: c(0), cost: 2, step: GridPath.Direction.Toward(c(1)) }
+    end : GridPath.Flow
+    end = { cell: c(1), cost: 0, step: GridPath.Direction.AtGoal }
+    match (GridPath.route_from_flow(bounds, c(0), 3, [start, start]),
+        GridPath.route_from_flow(bounds, c(0), 3, [start]),
+        GridPath.route_from_flow(bounds, c(0), 3, [start, { ..end, cost: 2 }]),
+        GridPath.route_from_flow(bounds, c(0), 3, [{ ..start, step: GridPath.Direction.Toward(c(2)) }, end]),
+        GridPath.route_from_flow(bounds, c(1), 3, [{ ..end, cost: 1 }])) {
+        (Err(GridPath.FlowRouteFailure.InvalidField), Err(GridPath.FlowRouteFailure.InvalidField),
+         Err(GridPath.FlowRouteFailure.InvalidField), Err(GridPath.FlowRouteFailure.InvalidField),
+         Err(GridPath.FlowRouteFailure.InvalidField)) => Bool.True
+        _ => Bool.False
+    }
+}

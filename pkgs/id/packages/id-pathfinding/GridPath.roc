@@ -108,6 +108,38 @@ GridPath := {}.{
         }
     }
 
+    FlowRouteFailure := [InvalidBounds, Outside, InvalidField, Unreachable, SearchLimit].{}
+
+    ## Reuse one flow field for path previews from multiple start cells.
+    ## The cell budget includes start and goal. No partial path is returned.
+    route_from_flow : Bounds, Cell, U64, List(Flow) -> Try(WeightedPath, FlowRouteFailure)
+    route_from_flow = |bounds, start, max_cells, field| {
+        if bounds.columns == 0 or bounds.rows == 0 or bounds.rows > 256 / bounds.columns {
+            Err(FlowRouteFailure.InvalidBounds)
+        } else if !inside(bounds, start) {
+            Err(FlowRouteFailure.Outside)
+        } else if List.len(field) > bounds.rows * bounds.columns {
+            Err(FlowRouteFailure.InvalidField)
+        } else {
+            indexed = List.fold(field, Ok(Dict.empty()), |acc, row| match acc {
+                Err(reason) => Err(reason)
+                Ok(entries) => if !inside(bounds, row.cell) { Err(FlowRouteFailure.InvalidField) }
+                    else {
+                        at = key(bounds, row.cell)
+                        if Dict.contains(entries, at) { Err(FlowRouteFailure.InvalidField) }
+                        else { Ok(Dict.insert(entries, at, row)) }
+                    }
+            })
+            match indexed {
+                Err(reason) => Err(reason)
+                Ok(entries) => match Dict.get(entries, key(bounds, start)) {
+                    Err(_) => Err(FlowRouteFailure.Unreachable)
+                    Ok(first) => follow_flow(bounds, first, first.cost, entries, max_cells, [])
+                }
+            }
+        }
+    }
+
 }
 
 State : { queue : List(U64), index : U64, parents : Dict(U64, U64) }
@@ -129,6 +161,27 @@ neighbors = |b, i| {
     south = if p.y + 1 < b.rows { [i + b.columns] } else { [] }
     west = if p.x > 0 { [i - 1] } else { [] }
     List.concat(List.concat(north, east), List.concat(south, west))
+}
+
+follow_flow : GridPath.Bounds, GridPath.Flow, U64, Dict(U64, GridPath.Flow), U64, List(GridPath.Cell)
+    -> Try(GridPath.WeightedPath, GridPath.FlowRouteFailure)
+follow_flow = |bounds, current, cost, field, remaining, route| {
+    if remaining == 0 { Err(GridPath.FlowRouteFailure.SearchLimit) }
+    else {
+        next_route = List.append(route, current.cell)
+        match current.step {
+            GridPath.Direction.AtGoal => if current.cost == 0 { Ok({ cells: next_route, cost }) }
+                else { Err(GridPath.FlowRouteFailure.InvalidField) }
+            GridPath.Direction.Toward(next) =>
+                if !inside(bounds, next) or !List.any(neighbors(bounds, key(bounds, current.cell)),
+                    |neighbor| neighbor == key(bounds, next)) { Err(GridPath.FlowRouteFailure.InvalidField) }
+                else { match Dict.get(field, key(bounds, next)) {
+                    Err(_) => Err(GridPath.FlowRouteFailure.InvalidField)
+                    Ok(row) => if row.cost >= current.cost { Err(GridPath.FlowRouteFailure.InvalidField) }
+                        else { follow_flow(bounds, row, cost, field, remaining - 1, next_route) }
+                } }
+        }
+    }
 }
 
 search : GridPath.Bounds, U64, U64, U64, (GridPath.Cell -> Bool), State ->
