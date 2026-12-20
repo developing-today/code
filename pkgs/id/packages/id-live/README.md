@@ -99,5 +99,10 @@ the shortest path in the half-open range from 0 to extent, taking the direct
 path on a tie. Motion freezes at the latest known sample during a stall.
 Never feed interpolated pixels back into authoritative simulation state.
 
+## Seed and run lifecycle (`Seed`, `TickLoop`)
+
+- `Seed.from_u64`, `Seed.next_u64`, `Seed.bounded`, `Seed.split`, `Seed.encode_json`, and `Seed.decode_json` provide deterministic PRNG state and total JSON serialization without external imports.
+- `TickLoop` separates continuous `step_play` (`Playing` only) from single-step `step_next_tick` (`Paused` only, remaining paused and setting `next_tick_assisted`), preserves settings revisions across `restart`, and emits `id.run/v1` metadata via `encode_state_json` and `encode_event_json`.
+
 Run `roc test packages/id-live/tests/package.roc` from `pkgs/id` on Fleet
 with the pinned compiler to exercise the public contracts.

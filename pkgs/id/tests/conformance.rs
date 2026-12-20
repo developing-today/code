@@ -457,6 +457,62 @@ fn run_script(profile: StoreProfile, vectors: &[Value]) -> Vec<String> {
     trace
 }
 
+// The native suite checks the browser row's routing metadata; the
+// TypeScript engine suite verifies the complete live browser descriptor.
+fn has_exact_active_report_roster(reports: &[Value]) -> bool {
+    let mut seen = HashSet::new();
+    reports.iter().all(|report| {
+        let Some(id) = report["resource_id"].as_str() else {
+            return false;
+        };
+        let supported = match id {
+            "redb" | "turso-libsql-http" => true,
+            "indexeddb" => {
+                report["scope"] == "browser"
+                    && report["contract_version"].as_u64()
+                        == Some(u64::from(id_core::port::PORT_CONTRACT_VERSION))
+            }
+            _ => false,
+        };
+        supported && report["status"] == "active" && seen.insert(id)
+    }) && seen.len() == 3
+}
+
+#[test]
+fn test_active_report_roster_rejects_duplicate_unknown_missing_or_misrouted_rows() {
+    let fixture = fixture();
+    let reports = fixture["capability_reports"].as_array().unwrap();
+    assert!(has_exact_active_report_roster(reports));
+    for index in 0..reports.len() {
+        let mut duplicate = reports.clone();
+        duplicate.push(reports[index].clone());
+        assert!(!has_exact_active_report_roster(&duplicate));
+
+        let mut missing = reports.clone();
+        missing.remove(index);
+        assert!(!has_exact_active_report_roster(&missing));
+
+        let mut inactive = reports.clone();
+        inactive[index]["status"] = json!("reserved");
+        assert!(!has_exact_active_report_roster(&inactive));
+    }
+
+    let mut unknown = reports.clone();
+    unknown[0]["resource_id"] = json!("unverified-adapter");
+    assert!(!has_exact_active_report_roster(&unknown));
+
+    let mut misrouted = reports.clone();
+    let browser_index = reports
+        .iter()
+        .position(|report| report["resource_id"] == "indexeddb")
+        .unwrap();
+    misrouted[browser_index]["scope"] = json!("local");
+    assert!(!has_exact_active_report_roster(&misrouted));
+    misrouted[browser_index]["scope"] = json!("browser");
+    misrouted[browser_index]["contract_version"] = json!(0);
+    assert!(!has_exact_active_report_roster(&misrouted));
+}
+
 #[test]
 fn capability_reports_match_the_declared_profiles() {
     let fixture = fixture();
@@ -466,6 +522,7 @@ fn capability_reports_match_the_declared_profiles() {
         u64::from(id_core::port::PORT_CONTRACT_VERSION)
     );
     let reports = fixture["capability_reports"].as_array().unwrap();
+    assert!(has_exact_active_report_roster(reports));
     let profiles = [redb_profile(), turso_profile()];
     let mut matched: HashSet<&str> = HashSet::new();
     for report in reports {

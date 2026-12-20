@@ -518,6 +518,15 @@ func (s *Server) Listen(tcpPort int) error {
 		s.logger.Printf("socket relocated to %s: state path is %d bytes, limit %d",
 			s.paths.Socket, len(preferred), maxSocketPath)
 	}
+	// Serialize concurrent daemon starts (e.g. parallel CLI autostart) across
+	// stale-socket probe, bind, supervisor adoption, and info publication so a
+	// second daemon cannot unlink the first daemon's freshly-bound socket or
+	// overwrite daemon-<key>.json with a mismatched PID (#26579).
+	unlock, err := lockListenPath(s.paths.Socket + ".lock")
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	// A stale socket from a crashed daemon must not block a fresh one.
 	if err := s.clearStaleSocket(); err != nil {
 		return err
@@ -671,6 +680,31 @@ func (s *Server) startHTTP() {
 	}
 }
 
+// lockListenPath takes an exclusive advisory flock on path so concurrent daemon
+// starts targeting the same socket serialize across stale-socket probe, bind,
+// supervisor adoption, and info publication. The lock file is intentionally left
+// in place so waiters never lock an unlinked inode.
+func lockListenPath(path string) (func(), error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, defaults.PrivateMode)
+	if err != nil {
+		return nil, fmt.Errorf("lock daemon socket %s: %w", path, err)
+	}
+	for {
+		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
+		if !errors.Is(err, syscall.EINTR) {
+			break
+		}
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("lock daemon socket %s: %w", path, err)
+	}
+	return func() {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = f.Close()
+	}, nil
+}
+
 func (s *Server) clearStaleSocket() error {
 	info, err := os.Lstat(s.paths.Socket)
 	if err != nil {
@@ -689,6 +723,10 @@ func (s *Server) clearStaleSocket() error {
 	if err == nil {
 		_ = c.Close()
 		return fmt.Errorf("a daemon is already listening on %s", s.paths.Socket)
+	}
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return fmt.Errorf("a daemon is already listening on %s (probe timed out: %w)", s.paths.Socket, err)
 	}
 	s.logger.Printf("removing stale socket %s", s.paths.Socket)
 	return os.Remove(s.paths.Socket)
@@ -1486,7 +1524,15 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx := withRun(withCallSettings(withFleetCtx(withClientCaps(r.Context(), r), r), s.callSettings(r)), r.Header.Get("X-Mcpx-Run"))
+	callSet := s.callSettings(r)
+	callPolicy := defaultConsumerPolicy()
+	if callSet != nil {
+		callPolicy = consumerPolicyFrom(callSet)
+	}
+	ctx := withRun(withPolicy(
+		withCallSettings(withFleetCtx(withClientCaps(r.Context(), r), r), callSet),
+		callPolicy,
+	), r.Header.Get("X-Mcpx-Run"))
 	reply := writeJSON
 	if req.Relay != nil {
 		rw := &relayWriter{w: w}
@@ -1530,7 +1576,44 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request) {
 
 	if err != nil {
 		s.logger.Printf("call %s.%s failed in %s: %v", req.Server, req.Tool, dur, err)
-		reply(w, failureStatus(err), failureBody(err))
+		body := failureBody(err)
+		if callBody, ok := body.(CallErrorBody); ok && failedCallRepairEligible(req) {
+			policy := s.policyFor(ctx)
+			var proposal *CallRepairProposal
+			if settings.AutonomyAtLeast(policy.RepairAutonomy, "run") && repairFailureSideEffectFree(err) {
+				repairedSource, repairErr := s.buildFailedCallRepairSource(ctx, req.Server, req.Tool, args, err, cc.SessionID)
+				if repairErr == nil {
+					retryStart := time.Now()
+					retryResult, retryArgs, retried, retryErr := s.retryCallFromSource(ctx, req.Server, req.Tool, cc, repairedSource)
+					if retried {
+						s.reportCallFrame(ctx, req.Server, req.Tool, cc.SessionID, retryArgs, retryStart, retryResult, retryErr)
+						callBody.RepairRetried = true
+						if retryErr != nil {
+							callBody.RepairRetryError = retryErr.Error()
+						}
+					}
+					if retried && retryErr == nil {
+						reply(w, http.StatusOK, map[string]any{
+							"result": retryResult, "durationMs": time.Since(start).Milliseconds(),
+							"traceId": cc.CallID, "repairRetried": true,
+						})
+						return
+					}
+					proposal = s.storeCallRepairProposal(repairedSource, r.Header.Get("X-Mcpx-Run"), cc.SessionID)
+				}
+			} else {
+				consented := false
+				if policy.RepairAutonomy == "ask" && repairFailureSideEffectFree(err) {
+					consented = s.askRepairConsent(ctx, req.Server, req.Tool, cc.SessionID, err)
+				}
+				proposal = s.proposeFailedCallRepair(
+					ctx, req.Server, req.Tool, args, err, cc.SessionID, r.Header.Get("X-Mcpx-Run"), consented,
+				)
+			}
+			callBody.RepairProposal = proposal
+			body = callBody
+		}
+		reply(w, failureStatus(err), body)
 		return
 	}
 	reply(w, 200, map[string]any{"result": res, "durationMs": dur.Milliseconds(), "traceId": cc.CallID})

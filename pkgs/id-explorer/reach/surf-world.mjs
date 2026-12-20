@@ -44,6 +44,11 @@ export function surfLayout(stage,seed=0,lap=0,level=1) {
   return {home,boat:{...home,vx:0,vy:0,angle:seed%2?0:Math.PI,dash:0,shield:0},
     enemies,friends,pearls,rocks,trail:[],bursts:[],stage,seed,lap,level};
 }
+// Display the exact hunt speed and warning window used by the simulation.
+export function conditions(level,stage,lap) {
+  const pressure=level+.34*(stage-1)+Math.min(1.6,lap*.3);
+  return {pressure,speed:58+pressure*23,warning:Math.max(.52,1.04-.13*pressure)};
+}
 function resetBay(s) {
   read(s);
   Object.assign(s,surfLayout(s.stage,s.seed,s.lap,s.level));
@@ -52,6 +57,7 @@ function resetBay(s) {
   s.elapsed=0;
   s.input="";
   s.start=s.game.snapshot();
+  s.startScore=s.score;
   s.maxHull=s.hull;
   s.duration=s.remaining;
   s.events=[];
@@ -76,6 +82,11 @@ export function retrySurf(s) {
 export function storeSurf(s) {
   return {version:1,start:s.start,input:s.input,end:s.game.snapshot()};
 }
+export function surfCommand(sample) {
+  const v=sample.charCodeAt(0)-0x3000;
+  if(v<0||v>8191||(v&63)>62||((v>>6)&63)>62)return null;
+  return {x:((v&63)-31)/31,y:(((v>>6)&63)-31)/31,dash:!!(v&4096)};
+}
 export function restoreSurf(game,file) {
   if(!file || file.version!==1 || typeof file.start!=="string" || file.start.length>128 ||
     !file.start.startsWith("WR1 ") || typeof file.input!=="string" || file.input.length>3240) return null;
@@ -84,9 +95,9 @@ export function restoreSurf(game,file) {
   const s=resetBay({game});
   if(s.status!=="playing" || s.tow || s.safe || s.rules.pearls || s.rules.stuns || s.rules.cooldown || s.rules.shield) return null;
   for(let i=0;i<file.input.length;i++) {
-    const v=file.input.charCodeAt(i)-0x3000;
-    if(v<0||v>8191||(v&63)>62||((v>>6)&63)>62||s.status!=="playing") return null;
-    stepSurf(s,{x:((v&63)-31)/31,y:(((v>>6)&63)-31)/31,dash:!!(v&4096)});
+    const command=surfCommand(file.input[i]);
+    if(!command||s.status!=="playing")return null;
+    stepSurf(s,command);
   }
   if(game.snapshot()!==file.end || s.input!==file.input) return null;
   s.events=[];
@@ -136,7 +147,7 @@ function phase(e,mode,seconds) {
   e.mode=mode;e.timer=seconds;e.duration=seconds;
 }
 function hunt(s,e) {
-  const b=s.boat, pressure=s.level+.34*(s.stage-1)+Math.min(1.6,s.lap*.3);
+  const b=s.boat,{pressure,speed,warning}=conditions(s.level,s.stage,s.lap);
   e.timer=Math.max(0,e.timer-dt);
   if(e.mode==="stunned") {
     if(!e.timer) phase(e,"hunt",1.55);
@@ -145,7 +156,6 @@ function hunt(s,e) {
   if(e.mode==="hunt") {
     // Hunters swim under reefs. The second flanks the player's wake.
     const dx=b.x-e.x+(e.phase===1?b.vx*.30:0),dy=b.y-e.y+(e.phase===1?b.vy*.30:0);
-    const speed=58+pressure*23;
     e.angle=Math.atan2(dy,dx);
     e.x=clamp(e.x+Math.cos(e.angle)*speed*dt,32,1068);
     e.y=clamp(e.y+Math.sin(e.angle)*speed*dt,32,868);
@@ -155,7 +165,7 @@ function hunt(s,e) {
       const reach=Math.min(560,range(e,b)+120);
       e.target={x:clamp(e.x+reach*Math.cos(e.angle),32,1068),y:clamp(e.y+reach*Math.sin(e.angle),32,868)};
       e.angle=Math.atan2(e.target.y-e.y,e.target.x-e.x);
-      phase(e,"aim",Math.max(.52,1.04-.13*pressure));
+      phase(e,"aim",warning);
       s.events.push("aim");
     }
   } else if(e.mode==="aim") {

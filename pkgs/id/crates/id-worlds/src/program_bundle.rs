@@ -1116,6 +1116,13 @@ fn check_manifest(manifest: &BundleManifest) -> Result<VerifyingKey, BundleError
                 "ancestor {index} is this program's own identity"
             )));
         }
+        // The lineage depth is already bounded. Compare full identities
+        // rather than channels: distinct releases by one author are valid.
+        if manifest.lineage[..index].contains(ancestor) {
+            return Err(BundleError::Lineage(format!(
+                "ancestor {index} repeats an earlier identity"
+            )));
+        }
     }
     Ok(author)
 }
@@ -1989,6 +1996,26 @@ mod tests {
             "the fork is the forking author's work"
         );
         assert_ne!(decoded.identity(), parent.identity());
+    }
+
+    #[test]
+    fn manifest_lineage_requires_distinct_full_identities() {
+        let parent = original();
+        let child = fork(&parent, PAYLOAD.to_vec(), spec("chess", 1), &bob()).unwrap();
+        let current = fork(&child, PAYLOAD.to_vec(), spec("chess", 2), &bob()).unwrap();
+
+        let a = parent.identity();
+        let b = child.identity();
+        assert!(check_manifest(current.manifest()).is_ok());
+        for ancestors in [vec![a.clone(), a.clone()], vec![a.clone(), b, a]] {
+            // Exercise the shared validator directly; no signed test
+            // artifact needs to be produced from an invalid manifest.
+            let mut manifest = current.manifest().clone();
+            manifest.lineage = ancestors;
+            let error = check_manifest(&manifest).unwrap_err();
+            assert_eq!(error.check(), "lineage");
+            assert!(error.to_string().contains("repeats an earlier identity"));
+        }
     }
 
     #[test]

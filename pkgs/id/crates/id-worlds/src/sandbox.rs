@@ -2448,9 +2448,15 @@ mod tests {
 
         let mut first = pooled.instantiate(7).unwrap();
         let second = clone.instantiate(9).unwrap();
-        first.memory.write(&mut first.store, 60_000, &[0xa5; 32]).unwrap();
+        first
+            .memory
+            .write(&mut first.store, 60_000, &[0xa5; 32])
+            .unwrap();
         let mut tail = [0xff; 32];
-        second.memory.read(&second.store, 60_000, &mut tail).unwrap();
+        second
+            .memory
+            .read(&second.store, 60_000, &mut tail)
+            .unwrap();
         assert_eq!(tail, [0; 32]);
     }
 
@@ -5841,6 +5847,71 @@ mod tests {
         assert_eq!(rows[10], "free=127 [hjkl/space]   ");
         assert_eq!(rows[1], "|a...............|      ");
         assert_eq!(rows[12], " ".repeat(24));
+    }
+
+    #[test]
+    #[ignore = "run as independent processes by run_visible_state_pilot.py"]
+    fn visible_state_pilot_one_process() {
+        use sha2::{Digest, Sha256};
+        use std::time::Instant;
+
+        fn hex_sha256(bytes: &[u8]) -> String {
+            Sha256::digest(bytes)
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect()
+        }
+
+        let claims = match std::env::var("ID_VISIBLE_SHAPE").as_deref() {
+            Ok("small") => 1,
+            Ok("large") => 14,
+            other => panic!("declare one visible-state shape, got {other:?}"),
+        };
+        let steps = match std::env::var("ID_VISIBLE_HISTORY").as_deref() {
+            Ok("short") => 2,
+            Ok("long") => 128,
+            other => panic!("declare one visible-state history, got {other:?}"),
+        };
+
+        let wasm = include_bytes!("../../../examples/territory/territory.wasm");
+        let runner = Sandbox::compile(wasm, SandboxLimits::default()).unwrap();
+        let mut live = runner.instantiate(7).unwrap();
+        // Both shapes use the same eight seats and one setup update per
+        // seat; only the number of claims in that setup update changes.
+        crowd_territory(&mut live, 8, claims);
+        // Unmapped keystrokes are events but leave Territory's model
+        // unchanged. Replay a longer tail without changing the endpoint.
+        for _ in 0..steps {
+            live.update(1, b"?").unwrap();
+        }
+
+        let mut samples = Vec::new();
+        for _ in 0..5 {
+            let start = Instant::now();
+            let view = live.view().unwrap();
+            let view_ns = u64::try_from(start.elapsed().as_nanos()).unwrap();
+            let view_fuel = live.last_fuel(GuestCall::View);
+            let start = Instant::now();
+            let layout = live.layout_at(80, 24).unwrap();
+            let layout_ns = u64::try_from(start.elapsed().as_nanos()).unwrap();
+            let layout_fuel = live.last_fuel(GuestCall::Layout);
+            assert!(view_fuel > 0 && layout_fuel > 0);
+            assert!(!view.is_empty() && !layout.is_empty());
+            samples.push(serde_json::json!({
+                "view_sha256": hex_sha256(&view),
+                "layout_sha256": hex_sha256(&layout),
+                "view_fuel": view_fuel,
+                "layout_fuel": layout_fuel,
+                "view_ns": view_ns,
+                "layout_ns": layout_ns,
+            }));
+        }
+        let receipt = serde_json::json!({
+            "id": format!("rust-test-{}", std::process::id()),
+            "guest_sha256": hex_sha256(wasm),
+            "samples": samples,
+        });
+        println!("ID_VISIBLE_PROCESS {receipt}");
     }
 
     #[test]

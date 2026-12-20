@@ -22,7 +22,7 @@ const server = createServer(async (req,res) => {
   const url = new URL(req.url,"http://localhost");
   const path = url.pathname;
   if (req.method !== "GET" ||
-      !(path.startsWith("/try/player/") || path === "/try/community/target.mjs"))
+      !(path.startsWith("/try/player/") || ["/try/community/target.mjs","/try/community/portraits.mjs"].includes(path)))
     return res.writeHead(404).end();
   files.push(path);
   try {

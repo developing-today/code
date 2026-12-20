@@ -36,7 +36,7 @@ def workspace_table(text: str) -> str | None:
     m = WORKSPACE_RE.search(text)
     if m is None:
         return None
-    rest = text[m.end():]
+    rest = text[m.end() :]
     nxt = TABLE_RE.search(rest)
     return rest[: nxt.start()] if nxt else rest
 

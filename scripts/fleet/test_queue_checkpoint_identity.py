@@ -53,12 +53,8 @@ class CheckpointIdentityTests(unittest.TestCase):
                     [dict(worker_id=worker, key=key) for worker, key in d1_ids],
                     [dict(worker_id=worker, key=key) for worker, key in turso_ids],
                 )
-                self.assertEqual(
-                    report["common_identities"], len(d1_ids & turso_ids)
-                )
-                self.assertEqual(
-                    report["d1_only_identities"], len(d1_ids - turso_ids)
-                )
+                self.assertEqual(report["common_identities"], len(d1_ids & turso_ids))
+                self.assertEqual(report["d1_only_identities"], len(d1_ids - turso_ids))
                 self.assertEqual(
                     report["turso_only_identities"], len(turso_ids - d1_ids)
                 )

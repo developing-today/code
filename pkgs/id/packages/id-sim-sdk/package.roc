@@ -1,2 +1,2 @@
-## Pure simulation data structures independent of app hosts.
-package [BitBoard, Fixed] {}
+## Pure, zero-dependency simulation data structures independent of app hosts.
+package [BitBoard, ComponentWorld, DenseGrid, Entities, Fixed, Kinematics, MotionBatch, SimSnapshot, SparseSet] {}

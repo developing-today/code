@@ -130,6 +130,20 @@ fn records_chat_input_paste_resize_build_contract_frames() {
 }
 
 #[test]
+fn blob_put_checks_hash_and_size_then_builds_the_joined_frame() {
+    let hash = "a".repeat(frames::MAX_BLOB_HASH_BYTES);
+    let frame = frames::blob_put(&hash, b"blob").unwrap();
+    assert_eq!(frame["type"], json!("blob_put"));
+    assert_eq!(frame["hash"], json!(hash));
+    assert_eq!(frame["data_base64"], json!("YmxvYg=="));
+
+    let maximum = vec![7; frames::MAX_BLOB_PUT_BYTES];
+    assert!(frames::blob_put(&hash, &maximum).is_ok());
+    assert!(frames::blob_put("not-a-hash", b"blob").is_err());
+    assert!(frames::blob_put(&hash, &vec![0; frames::MAX_BLOB_PUT_BYTES + 1]).is_err());
+}
+
+#[test]
 fn form_result_carries_the_presented_token_and_values() {
     let mut values = Map::new();
     values.insert("when".to_owned(), json!("now"));
@@ -153,6 +167,7 @@ fn built_frame_types_are_exactly_the_statement_sends() {
     values.insert("k".to_owned(), json!(true));
     let built: BTreeSet<String> = [
         frames::join("cap", None, None).unwrap(),
+        frames::blob_put(&"0".repeat(frames::MAX_BLOB_HASH_BYTES), b"blob").unwrap(),
         frames::info("cap").unwrap(),
         frames::records("cap", None, None).unwrap(),
         frames::chat("t", None).unwrap(),
@@ -200,6 +215,19 @@ fn records_and_form_status_are_presented_and_kept() {
     let status = json!({"type": "form_result_status", "form_id": "f", "ok": true});
     assert_eq!(session.apply(&status).unwrap(), Update::FormResultStatus);
     assert_eq!(session.last_form_status().unwrap()["ok"], json!(true));
+}
+
+#[test]
+fn blob_stored_receipt_is_presented_only_with_a_well_formed_hash_and_size() {
+    let mut session = Session::new();
+    let receipt = json!({"type": "blob_stored", "hash": "a".repeat(64), "size": 4});
+    assert_eq!(session.apply(&receipt).unwrap(), Update::BlobStored);
+    assert_eq!(session.last_blob_stored().unwrap()["size"], json!(4));
+
+    let malformed_hash = json!({"type": "blob_stored", "hash": "not-a-hash", "size": 4});
+    assert!(session.apply(&malformed_hash).is_err());
+    let oversize = json!({"type": "blob_stored", "hash": "a".repeat(64), "size": 4097});
+    assert!(session.apply(&oversize).is_err());
 }
 
 #[test]

@@ -73,6 +73,49 @@ The #5955 worlds programme filed a cluster of records that the survey homes in t
 - `2026-11-08_design_id5969.md`: library typing and upload taxonomy — subtypes, entity attachment, DLL against compile-in, libraries by URL.
 - `2026-11-11_roc_library_evidence_5995.md` (2026-11-11): Roc shared-library outputs and host loading, evidence for #5995 — the measured base the library-import design in [Design: shells and client surfaces](shells-surfaces.md) consumes.
 
+## Reader policy before shared notes
+
+[#22254](https://github.com/developing-today/code/issues/22254) tracks the
+separate reader policy. A writer-set view determines which authors contribute
+to a projection; it must not grant access to the events, their derived index,
+or the content named by them. Keep shared collections disabled where a host
+cannot enforce both the event and blob read decisions. This is an acceptance
+contract, not a claim that the current sync wiring implements it.
+
+- **Use the same scope throughout a read.** Resolve who is asking, the
+  collection and object, and which operation is requested before returning
+  graph rows. Fetching source content is a separate decision against the same
+  reader and current policy, not a right conferred by seeing a content ID.
+- **Recheck when work resumes.** Bind a preview or staged fetch to the reader,
+  collection and policy revision that produced it. After revocation or a
+  changed reader, reauthorize before continuing. A cached authorization result
+  cannot extend a grant; a rollback must not make an old decision current.
+- **Protect descriptions as well as bytes.** Index results, source labels,
+  edge IDs, thumbnails and error fields can describe a protected note. Project
+  only what that reader may inspect. When read authority is unknown, return a
+  bounded status without the note metadata instead of querying a broader view.
+- **Make the offline boundary explicit.** A disconnected host cannot promise
+  fresh authorization. Keep separately labeled copies of material already
+  shared; revocation can prevent new server delivery, not erase copies a
+  recipient already received.
+
+The first acceptance fixture should be a synthetic collection with two
+writers, two readers and one shared-looking citation. Vary the writer set
+while keeping reader grants fixed, then revoke the grant while leaving the
+writer set unchanged. Check live and resumed reads on an independent second
+host.
+
+| Case | Required observation |
+| --- | --- |
+| Included writer, reader without a grant | No protected rows, index details or source bytes are returned. |
+| Reader may see the citation but not its source content | The authorized citation fields are available; the separate content request is refused. |
+| Valid preview followed by revocation before a resumed fetch | The old preview does not authorize delivery. A refreshed decision is independently required. |
+| Different reader opens the same reference | The first reader's grant is not reused; the second reader receives only their own allowed result. |
+
+Record event and blob outcomes separately for each host. Do not mark the
+sharing gate complete based on a writer projection test or the success of
+only one read path.
+
 ## What exists today
 
 Grounding, from the surveys for this book (checkout `1ccb4a19457`, 2026-11-23):

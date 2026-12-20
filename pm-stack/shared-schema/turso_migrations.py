@@ -125,7 +125,10 @@ def split_statements(sql: str) -> list[str]:
 # ---------------------------------------------------------------------
 
 _DROP_PATTERNS = (
-    re.compile(r"^ALTER\s+TABLE\s+\S+\s+(?:ENABLE|FORCE|NO\s+FORCE)\s+ROW\s+LEVEL\s+SECURITY$", re.I),
+    re.compile(
+        r"^ALTER\s+TABLE\s+\S+\s+(?:ENABLE|FORCE|NO\s+FORCE)\s+ROW\s+LEVEL\s+SECURITY$",
+        re.I,
+    ),
     re.compile(r"^GRANT\s+", re.I),
     re.compile(r"^COMMENT\s+ON\s+", re.I),
 )
