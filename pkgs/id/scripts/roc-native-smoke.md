@@ -13,9 +13,16 @@ fleet queue dispatch --repo developing-today/code --ref <sha> \
 ```
 
 Run `bash pkgs/id/scripts/roc-native-smoke.sh --list` to list exact selectors
-without building. Replace selectors with `--all` for all five checks; the runner
+without building. Replace selectors with `--all` for all six checks; the runner
 never builds all by default. Pass only changed examples in normal development.
 Every argument is checked before the first build, then each selected example
 runs independently and prints PASS or FAIL. A failed example does not suppress
 the others, but the final status is nonzero. The all-passed marker is
 `ID_ROC_NATIVE_SMOKE_OK`.
+
+Pass `--list-changed BASE HEAD` for a read-only selection preview, or
+`--changed BASE HEAD` to run it on the exact checked-out `HEAD`. Both Git
+commits must be available. App or package changes select that example,
+shared native tooling changes select all six, and documentation-only changes
+select none. No selected examples is a successful no-op, reported as
+`ID_ROC_NATIVE_SMOKE_NO_CHANGES`. Cage Sudoku covers both playable sizes.

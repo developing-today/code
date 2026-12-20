@@ -2,16 +2,17 @@
 # Run explicit, real native build-and-command transcripts for standalone Roc apps.
 set -euo pipefail
 
-apps=(axiom-blocks-stdio brass-lantern-stdio mml-midi-file prism-match-stdio tetromino-stdio)
+apps=(axiom-blocks-stdio brass-lantern-stdio cage-sudoku-stdio mml-midi-file prism-match-stdio tetromino-stdio)
 
 usage() {
-  printf '%s\n' 'Usage: roc-native-smoke.sh --list | --all | <example> [<example> ...]'
+  printf '%s\n' 'Usage: roc-native-smoke.sh --list | --all | --changed BASE HEAD | --list-changed BASE HEAD | <example> [<example> ...]'
 }
 
 binary_for() {
   case "$1" in
     axiom-blocks-stdio) printf '%s\n' axiom-blocks ;;
     brass-lantern-stdio) printf '%s\n' brass-lantern ;;
+    cage-sudoku-stdio) printf '%s\n' cage-sudoku ;;
     mml-midi-file) printf '%s\n' mml-midi ;;
     prism-match-stdio) printf '%s\n' prism-match ;;
     tetromino-stdio) printf '%s\n' tetromino-stdio ;;
@@ -32,6 +33,72 @@ if (( $# == 1 )); then
   esac
 fi
 
+script_path="$(readlink -f "${BASH_SOURCE[0]}")"
+id_root="$(dirname "$script_path")/.."
+
+package_for() {
+  case "$1" in
+    axiom-blocks-stdio) printf '%s\n' id-axiom-rules ;;
+    brass-lantern-stdio) printf '%s\n' id-brass-lantern ;;
+    cage-sudoku-stdio) printf '%s\n' id-cage-sudoku ;;
+    mml-midi-file) printf '%s\n' id-audio-mml ;;
+    prism-match-stdio) printf '%s\n' id-prism-match ;;
+    tetromino-stdio) printf '%s\n' id-tetromino ;;
+  esac
+}
+
+# Print only example names. Use a NUL-delimited diff and explicitly preserve
+# the command's exit status instead of hiding it in process substitution.
+select_changed() (
+  base="$(git -C "$id_root" rev-parse --verify --end-of-options "$1^{commit}")" || exit 64
+  head="$(git -C "$id_root" rev-parse --verify --end-of-options "$2^{commit}")" || exit 64
+  if [[ "$3" == run && "$(git -C "$id_root" rev-parse HEAD)" != "$head" ]]; then
+    printf '%s\n' 'The checked-out HEAD does not match the selected head.' >&2
+    exit 64
+  fi
+  tmp="$(mktemp)"
+  trap 'rm -f "$tmp"' EXIT
+  git -C "$id_root" diff --name-only --no-renames -z "$base" "$head" -- >"$tmp" || exit 1
+  declare -A wanted=()
+  while IFS= read -r -d '' path; do
+    case "$path" in
+      *.md|*.rst|*/.gitignore) continue ;;
+      pkgs/id/examples/roc-stdio/*|pkgs/id/examples/roc-toolchain.sh|pkgs/id/nix/roc*|\
+      pkgs/id/flake.nix|pkgs/id/flake.lock|pkgs/id-explorer/starter-tools.nix|\
+      pkgs/id-explorer/flake.nix|pkgs/id-explorer/flake.lock|pkgs/id/scripts/roc-native-smoke.sh)
+        for app in "${apps[@]}"; do wanted[$app]=yes; done
+        continue
+        ;;
+    esac
+    for app in "${apps[@]}"; do
+      package="$(package_for "$app")"
+      case "$path" in
+        pkgs/id/examples/"$app"/*|pkgs/id/packages/"$package"/*) wanted[$app]=yes ;;
+      esac
+    done
+  done <"$tmp"
+  for app in "${apps[@]}"; do
+    if [[ ${wanted[$app]+yes} ]]; then printf '%s\n' "$app"; fi
+  done
+  return 0
+)
+
+case "$1" in
+  --changed|--list-changed)
+    if (( $# != 3 )); then usage >&2; exit 64; fi
+    mode=list
+    if [[ "$1" == --changed ]]; then mode=run; fi
+    names="$(select_changed "$2" "$3" "$mode")" || exit $?
+    if [[ "$mode" == list ]]; then
+      if [[ -n "$names" ]]; then printf '%s\n' "$names"; fi
+      exit 0
+    fi
+    if [[ -z "$names" ]]; then printf '%s\n' ID_ROC_NATIVE_SMOKE_NO_CHANGES; exit 0; fi
+    mapfile -t changed_apps <<<"$names"
+    set -- "${changed_apps[@]}"
+    ;;
+esac
+
 # Check every argument before building anything. Deduplicate but retain order.
 selected=()
 declare -A seen=()
@@ -47,8 +114,6 @@ for app in "$@"; do
   fi
 done
 
-script_path="$(readlink -f "${BASH_SOURCE[0]}")"
-id_root="$(dirname "$script_path")/.."
 failures=()
 for app in "${selected[@]}"; do
   binary="$(binary_for "$app")"
