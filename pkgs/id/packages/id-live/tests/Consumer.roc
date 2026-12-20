@@ -405,3 +405,35 @@ expect {
     }
     tickloop_mbt_loop(init_state, init_model, Seed.from_u64(9001), 120)
 }
+
+# Oracle: TickLoop mode predicates, step guards, and unmodified provenance check.
+expect {
+    s0 = TickLoop.start(99, Bool.False)
+    paused_ok = match TickLoop.pause(s0) {
+        Err(_) => Bool.False
+        Ok(s1) => match TickLoop.step_next_tick(s1) {
+            Err(_) => Bool.False
+            Ok(s2) => match TickLoop.end(s2) {
+                Err(_) => Bool.False
+                Ok(s3) =>
+                    !TickLoop.is_playing(s1) and
+                        TickLoop.is_paused(s1) and
+                        !TickLoop.is_ended(s1) and
+                        !TickLoop.can_step_play(s1) and
+                        TickLoop.can_step_next_tick(s1) and
+                        TickLoop.is_unmodified(s1) and
+                        !TickLoop.is_unmodified(s2) and
+                        TickLoop.is_ended(s3) and
+                        !TickLoop.can_step_play(s3) and
+                        !TickLoop.can_step_next_tick(s3)
+            }
+        }
+    }
+    TickLoop.is_playing(s0) and
+        !TickLoop.is_paused(s0) and
+        !TickLoop.is_ended(s0) and
+        TickLoop.is_unmodified(s0) and
+        TickLoop.can_step_play(s0) and
+        !TickLoop.can_step_next_tick(s0) and
+        paused_ok
+}
