@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use id_config::explain::SOURCE_DOCUMENT;
 use id_config::explain;
+use id_config::explain::SOURCE_DOCUMENT;
 
 #[test]
 fn explain_tracks_ceiling_narrowing_clamping_cross_plane_defaults_and_extensions() {

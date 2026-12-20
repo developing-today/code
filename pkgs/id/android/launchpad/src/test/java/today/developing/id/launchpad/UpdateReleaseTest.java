@@ -35,10 +35,15 @@ public final class UpdateReleaseTest {
         assertTrue(UpdateRelease.trusted(new URL(release.url())));
         assertEquals(metadata, release.metadata());
         assertTrue(UpdateRelease.trusted(new URL("https://release-assets.githubusercontent.com/path?sig=abcd")));
+        assertFalse(UpdateRelease.trusted(null));
         for (String unsafe : new String[]{"http://release-assets.githubusercontent.com/",
                 "https://github.com/another/project", "https://release-assets.githubusercontent.com.evil.example/path",
                 "https://a@release-assets.githubusercontent.com/", "https://objects.githubusercontent.com:8080/path",
-                "https://github.com@evil.example/", "file:///tmp/test.apk"}) {
+                "https://github.com@evil.example/", "file:///tmp/test.apk",
+                "https://github.com/developing-today/code/releases/download/../../other/repo/evil.apk",
+                "https://github.com/developing-today/code/releases/download/%2e%2e/other/evil.apk",
+                "https://github.com/developing-today/code/releases/download//id-launchpad-v0.7.0/ID-Launchpad-0.7.0.apk",
+                "https://release-assets.githubusercontent.com/path#fragment"}) {
             assertFalse(unsafe, UpdateRelease.trusted(new URL(unsafe)));
         }
     }

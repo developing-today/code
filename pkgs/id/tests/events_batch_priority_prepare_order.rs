@@ -8,13 +8,16 @@ use std::sync::{Arc, Mutex};
 
 use common::ingest::MemStorage;
 use ed25519_dalek::SigningKey;
-use id::admission::{AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer};
+use id::admission::{
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
+    PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
+};
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
     ScopeBindingAuthorizer, StaticSignerDirectory,
 };
 use id::chain::{ChainExt, Event, sign};
-use id::event_store::{EventStore};
+use id::event_store::EventStore;
 use id::events_admission::{
     BatchAdmissionItem, EVENTS_DOMAIN, EventsAdmission, EventsAdmissionOutcome,
 };

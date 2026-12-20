@@ -1,0 +1,111 @@
+{
+  "suite": "id-pcap-v1 conformance vectors, spec section 10 (issue #21453 slice 11.4a)",
+  "generated_by": "Deterministic construction in tests/conformance_vectors.rs (fixed keys, fixed logical times); CID expectations computed independently from the spec text (sections 2.3, 5, 7.3) and frozen here and in the test constants.",
+  "receipts_segment_note": "Section 6.4 describes the receipts segment as B19 frames only, but section 6.2's verifier receipt cannot be a B19 frame; PR #26315 reconciled this as DSSE envelopes alongside B19 frames. Golden archives here follow #26315's reconciled implementation.",
+  "vectors": [
+    {
+      "name": "golden-single-phase",
+      "kind": "golden",
+      "spec_ref": "section 10 golden vectors; section 9 verdict Verified { phases_verified: 1 }",
+      "expected_verdict": "Verified { phases_verified: 1 }",
+      "archive_blake3": "03dfacc57b2346d23abb206664a14ffaee35c370982f677b2d5261179253d5b3",
+      "run_id": "blake3:9e4d524d1e479c6c0f40ab266c8f6d34f5934c9b6608b70031d86386162c0370",
+      "genesis_anchor_cid": "blake3:071989485deb358fd1972e43a33354a4d496c6bf663581be0394143640cdd07c",
+      "phase_record_cids": ["blake3:39d918517e5ed38ed2020e75a2330f8b343fb9ea08c19e13e043bf6b0fd10943"],
+      "input_bundle_cids": ["blake3:8e3a8aad74d20597d44a1e590add86601a87b5c34e606d5b81c168be983e4a74"]
+    },
+    {
+      "name": "golden-three-phase",
+      "kind": "golden",
+      "spec_ref": "section 10 golden vectors; section 9 verdict Verified { phases_verified: 3 }",
+      "expected_verdict": "Verified { phases_verified: 3 }",
+      "archive_blake3": "107e7366b86a5e1c542dbd1b8e913938b7168fc1efa3a83cc24a72476dac8f5e",
+      "run_id": "blake3:9e4d524d1e479c6c0f40ab266c8f6d34f5934c9b6608b70031d86386162c0370",
+      "genesis_anchor_cid": "blake3:071989485deb358fd1972e43a33354a4d496c6bf663581be0394143640cdd07c",
+      "phase_record_cids": [
+        "blake3:39d918517e5ed38ed2020e75a2330f8b343fb9ea08c19e13e043bf6b0fd10943",
+        "blake3:4d8f3a48c28408f33ef4cbd7db0e50d3a19ed0ca49ef4d2bcc307d4cc138bd7a",
+        "blake3:eb22eb3961e967f40ee0a205fef59601d97e2dbb680feb97bdb5f68f916b28b9"
+      ],
+      "input_bundle_cids": [
+        "blake3:8e3a8aad74d20597d44a1e590add86601a87b5c34e606d5b81c168be983e4a74",
+        "blake3:d534fd93f4c387a589e22c13ba29bb97e181dfbb1ebf627ad26265aff7a7d52d",
+        "blake3:4e35a77c257d2b7dcd828c5a62e576b7e0087b1bb31e430972e34b4a11849686"
+      ]
+    },
+    {
+      "name": "duplicate-key",
+      "kind": "negative",
+      "spec_ref": "section 9 step 1 (canonical parse)",
+      "expected_verdict": "MalformedArchive",
+      "surface_error": "PcapError::MalformedJson (manifest segment and phase-record segment variants)"
+    },
+    {
+      "name": "reordered-phases",
+      "kind": "negative",
+      "spec_ref": "section 9 step 2 (chain continuity)",
+      "expected_verdict": "ChainBroken",
+      "surface_error": "PcapError::ChainBroken"
+    },
+    {
+      "name": "spliced-chain",
+      "kind": "negative",
+      "spec_ref": "section 9 step 2 (chain continuity)",
+      "expected_verdict": "ChainBroken { phase: 1 }",
+      "surface_error": "PcapError::ChainBroken { phase: 1 }"
+    },
+    {
+      "name": "wrong-role-signature",
+      "kind": "negative",
+      "spec_ref": "section 9 step 3 (receipt verification); section 6 role separation",
+      "expected_verdict": "SignatureInvalid",
+      "surface_error": "ReceiptBindingError::WrongRole (foreign-scope witness; relabelled verifier attestation); B05 binding failure for an unbound witness key"
+    },
+    {
+      "name": "impure-kernel",
+      "kind": "negative",
+      "spec_ref": "section 9 step 4 (purity admission); section 6.4 sign-time refusal",
+      "expected_verdict": "KernelPurityViolation { phase: 0 }",
+      "surface_error": "ReceiptBindingError::PurityViolation { phase: 0 } (impure purity_level and used_caps_certified = false variants; both receipt roles refuse to sign)"
+    },
+    {
+      "name": "tampered-blob",
+      "kind": "negative",
+      "spec_ref": "section 9 step 5 (blob reconstruction)",
+      "expected_verdict": "InputDigestMismatch",
+      "surface_error": "PcapError::BlobDigestMismatch (raw byte flip and struct-level blob substitution); PcapError::CommitmentMismatch { what: input_bundle_cid } for a tampered slot byte_len"
+    },
+    {
+      "name": "scoped-slot-without-key",
+      "kind": "negative",
+      "spec_ref": "section 9 step 5 (scoped slots); section 7.4 (no silent tombstone replay)",
+      "expected_verdict": "RedactedInputUnavailable { phase: 0, slot: \"secret\" }",
+      "status": "vector-and-expectation-recorded; execution deferred to the 11.3 verifier (no scope key surface exists in 11.1+11.2)",
+      "archive_blake3": "a019a2135aa81b78f927109f6c4cfe68a7028cde68c35ffa820379bf3b86d897",
+      "phase_record_cids": ["blake3:01f94caa8293ba7c2eb7b982aa9c28349a87e712404d154f600c76dac207dbb2"],
+      "input_bundle_cids": ["blake3:b7ba5187a093036519a17e8d9ac3d6fd758e6ef397c9ff8845ad3108a22171f5"],
+      "plaintext_commitment": "blake3:f694328784d47724df14ade0adc1f505d5ff532df879886fe19f5c00cc270668",
+      "envelope_blob_cid": "blake3:1293b03f6cd34b9d84f7ae6914326116bbd24824f08e6daa824ad14cac0ee83d"
+    }
+  ],
+  "deferred_to_11_4_proper": [
+    {
+      "name": "output-divergence",
+      "spec_ref": "section 10 (divergent kernel); section 9 steps 6-7",
+      "expected_verdict": "OutputDivergence { phase, expected, actual, fraud_evidence }",
+      "blocked_on": "11.3 offline replay verifier (StrictV1 profile): requires a re-executor producing authoritative actuals"
+    },
+    {
+      "name": "fuel-profile-mismatch",
+      "spec_ref": "section 9 step 7",
+      "expected_verdict": "FuelProfileMismatch { phase, expected, actual }",
+      "blocked_on": "11.3 offline replay verifier (StrictV1 profile)"
+    },
+    {
+      "name": "zero-network-run",
+      "spec_ref": "section 10 (zero-network proof); section 9 (verifier must not open a network connection)",
+      "expected_verdict": "full vector suite passing with the test process network namespace disabled",
+      "blocked_on": "11.3 verifier binary plus the netns harness decision on the fleet-command runner"
+    }
+  ]
+}

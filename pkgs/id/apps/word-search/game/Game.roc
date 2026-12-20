@@ -109,17 +109,30 @@ update_pointer = |model, raw| match RocJson.decode(raw) {
 }
 
 ## Accept either endpoint order, but only the exact straight path of a target.
+path_word : Str, List(U64) -> Str
+path_word = |board, cells| {
+    letters = Str.to_utf8(board)
+    bytes_to_str(List.map(cells, |cell| byte_at(letters, cell)), "")
+}
+
 select_path : Model, U64, U64 -> Model
 select_path = |model, start, finish| {
     cells = path_cells(start, finish)
-    match List.find_first(model.placements, |placement|
-        placement.cells == cells or placement.cells == reverse_cells(cells)) {
+    reversed = reverse_cells(cells)
+    forward = path_word(model.board, cells)
+    backward = path_word(model.board, reversed)
+    # Preserve planted-path precedence and orientation for existing replays.
+    target = match List.find_first(model.placements, |p| p.cells == cells or p.cells == reversed) {
+        Ok(planted) => Ok(planted)
+        Err(_) => List.find_first(model.placements, |p| p.word == forward or p.word == backward)
+    }
+    match target {
         Ok(placement) if !List.contains(model.found, placement.word) and !model.won => {
             found = List.append(model.found, placement.word)
             {
                 ..model,
                 found: found,
-                selected: placement.cells,
+                selected: if placement.cells == reversed or placement.word != forward { reversed } else { cells },
                 anchor: 100,
                 history: List.append(model.history, "select ${start.to_str()} ${finish.to_str()}"),
                 won: List.len(found) == List.len(model.words),
@@ -323,7 +336,11 @@ anchor_selection_valid = |model, selected, anchor, found|
     if anchor < 100 { selected == [anchor] }
     else if anchor != 100 { Bool.False }
     else if selected == [] { Bool.True }
-    else { List.any(model.placements, |p| p.cells == selected and List.contains(found, p.word)) }
+    else {
+        start = List.first(selected) ?? 100
+        finish = List.last(selected) ?? 100
+        selected == path_cells(start, finish) and List.contains(found, path_word(model.board, selected))
+    }
 
 reverse_cells : List(U64) -> List(U64)
 reverse_cells = |cells| List.fold(cells, [], |acc, cell| List.prepend(acc, cell))

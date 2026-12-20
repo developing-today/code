@@ -40,13 +40,18 @@ fn child_terms_decrement_depth_and_enforce_redeemer_and_uses_cap() {
     let key = SigningKey::from_bytes(&[9u8; 32]);
     let ticket = make_ticket(31);
     let target = InviteTarget::Group([3u8; 32]);
-    let root_terms = InviteTerms::source(InviteSource::OpenDelegation, target, Role::Manage, 50_000)
-        .with_depth(2)
-        .unwrap();
+    let root_terms =
+        InviteTerms::source(InviteSource::OpenDelegation, target, Role::Manage, 50_000)
+            .with_depth(2)
+            .unwrap();
     let root = InviteEvent::sign_terms(&key, &ticket, root_terms).unwrap();
 
     // Child depth must be strictly less than parent depth.
-    assert!(root.body.child_terms(target, Role::Write, 40_000, 2, Some(3), None, None).is_err());
+    assert!(
+        root.body
+            .child_terms(target, Role::Write, 40_000, 2, Some(3), None, None)
+            .is_err()
+    );
 
     let alice = [0xAAu8; 32];
     let bob = [0xBBu8; 32];

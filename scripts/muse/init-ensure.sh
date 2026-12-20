@@ -339,10 +339,26 @@ except (ValueError, AttributeError):
   # `fleet gh` call convoys behind its stuck mint; only an actual
   # cache-status answer proves the daemon serves. The local line
   # must read UP.
+  #
+  # #26144: UP is the status plane only. A daemon spawned under a
+  # rotated-out egress-proxy credential answers status forever while
+  # every upstream mint fails, so the line also carries the mint
+  # path's health (`mint=<word>`), and `mint=dead` (three or more
+  # mints failed in a row, none succeeded in the last five minutes)
+  # counts as down: the daemon is killed below and respawned on this
+  # session's env. A line without the field (an older daemon) keeps
+  # the UP-only gate.
   _gc_up=0
-  if [ -n "$FLEET_BIN_OK" ] && timeout 10 "$FLEET_BIN_OK" gh cache-status 2>/dev/null |
-    grep -Eq '^127\.0\.0\.1:4802[[:space:]]+UP'; then
-    _gc_up=1
+  _gc_line=""
+  if [ -n "$FLEET_BIN_OK" ]; then
+    _gc_line=$(timeout 10 "$FLEET_BIN_OK" gh cache-status 2>/dev/null |
+      grep -E '^127\.0\.0\.1:4802[[:space:]]+UP' | head -n 1)
+  fi
+  if [ -n "$_gc_line" ]; then
+    case "$_gc_line" in
+    *" mint=dead"*) ;;
+    *) _gc_up=1 ;;
+    esac
   fi
   if [ "$_gc_up" != 1 ]; then
     mkdir -p /home/hatch/logs /home/hatch/.cache/gh-cache

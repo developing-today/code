@@ -188,6 +188,13 @@ function decodeStored(raw: string): StoredSnapshot {
  * `reason`, `recorded_at`, in milliseconds) inside a tenant-bound,
  * sequenced, time-boxed envelope. */
 export function parseB02SnapshotWire(body: Uint8Array): B02Snapshot {
+  if (body.byteLength > B02_SNAPSHOT_MAX_BYTES) {
+    throw new FailClosed(
+      413,
+      "bridge_revocation_snapshot_too_large",
+      `B02 snapshot exceeds the ${B02_SNAPSHOT_MAX_BYTES}-byte limit`,
+    );
+  }
   let value: Record<string, unknown>;
   try {
     value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body)) as Record<string, unknown>;
@@ -273,6 +280,9 @@ export class BridgeRevocationRegistry {
       expiresAtMs: snapshot.expiresAtMs,
     };
     validateHeader(header);
+    if (!Number.isSafeInteger(nowMs) || nowMs < 0) {
+      throw new FailClosed(500, "invalid_bridge_clock", "current clock must be a non-negative safe integer");
+    }
     if (header.bindingId !== bindingId) {
       throw new FailClosed(403, "bridge_revocation_snapshot_foreign", "B02 snapshot is bound to another tenant");
     }
@@ -349,6 +359,13 @@ export class BridgeRevocationRegistry {
    * outright when the installed snapshot is for another tenant or
    * past its validity window. */
   check(peerId: string, authorKeys: readonly string[], atMs: number, bindingId: string): void {
+    if (!Number.isSafeInteger(atMs) || atMs < 0) {
+      throw new FailClosed(
+        503,
+        "bridge_revocation_clock_invalid",
+        "admission clock must be a non-negative safe integer",
+      );
+    }
     const snapshot = this.snapshot();
     if (snapshot.bindingId !== bindingId) {
       throw new FailClosed(
@@ -381,9 +398,11 @@ export class BridgeRevocationRegistry {
         "the Bridge peer is disabled or its key is revoked at admission time",
       );
     }
+    const authorKeySet = new Set(authorKeys);
     if (
+      authorKeySet.size > 0 &&
       records.some(
-        (record) => record.subject.kind === "key" && authorKeys.includes(record.subject.value) && active(record),
+        (record) => record.subject.kind === "key" && authorKeySet.has(record.subject.value) && active(record),
       )
     ) {
       throw new FailClosed(403, "bridge_author_revoked", "an event-author key is revoked at admission time");
@@ -471,7 +490,11 @@ function encodeBatch(events: readonly Uint8Array[]): Uint8Array {
 }
 
 function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
-  return left.byteLength === right.byteLength && left.every((byte, index) => byte === right[index]);
+  if (left.byteLength !== right.byteLength) return false;
+  for (let i = 0; i < left.byteLength; i++) {
+    if (left[i] !== right[i]) return false;
+  }
+  return true;
 }
 
 function stableOperationId(receipt: VerifiedBridgeBatch, bindingId: string, topic: string): string {

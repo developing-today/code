@@ -24,7 +24,17 @@ fn base_doc() -> ConfigDocument {
 
 #[test]
 fn unnamespaced_and_invalid_extension_keys_are_rejected() {
-    for bad in ["plain", "", ".", "/", ".leading", "trailing.", "a..b", "a//b", "a.b c"] {
+    for bad in [
+        "plain",
+        "",
+        ".",
+        "/",
+        ".leading",
+        "trailing.",
+        "a..b",
+        "a//b",
+        "a.b c",
+    ] {
         let mut doc = base_doc();
         doc.extensions.insert(bad.to_owned(), json!(true));
         assert!(
@@ -37,18 +47,34 @@ fn unnamespaced_and_invalid_extension_keys_are_rejected() {
 #[test]
 fn valid_extensions_retained_and_canonical_json_is_order_independent() {
     let mut doc_a = base_doc();
-    doc_a.extensions.insert("example.com/exp".to_owned(), json!({"flag": 1}));
-    doc_a.extensions.insert("org.team.feature".to_owned(), json!("on"));
+    doc_a
+        .extensions
+        .insert("example.com/exp".to_owned(), json!({"flag": 1}));
+    doc_a
+        .extensions
+        .insert("org.team.feature".to_owned(), json!("on"));
     doc_a.overrides = vec![
         ScopedOverride {
             scope: "b:scope".to_owned(),
-            ceilings: CeilingOverride { max_hops: Some(4), ..CeilingOverride::default() },
-            behavior: Behavior { tier: Some(Tier::Hot), ..Behavior::default() },
+            ceilings: CeilingOverride {
+                max_hops: Some(4),
+                ..CeilingOverride::default()
+            },
+            behavior: Behavior {
+                tier: Some(Tier::Hot),
+                ..Behavior::default()
+            },
         },
         ScopedOverride {
             scope: "a:scope".to_owned(),
-            ceilings: CeilingOverride { max_hops: Some(5), ..CeilingOverride::default() },
-            behavior: Behavior { max_hops: Some(2), ..Behavior::default() },
+            ceilings: CeilingOverride {
+                max_hops: Some(5),
+                ..CeilingOverride::default()
+            },
+            behavior: Behavior {
+                max_hops: Some(2),
+                ..Behavior::default()
+            },
         },
     ];
 
@@ -60,8 +86,14 @@ fn valid_extensions_retained_and_canonical_json_is_order_independent() {
     let res_b = doc_b.resolve().unwrap();
     assert_eq!(res_a, res_b);
     assert_eq!(res_a.protocol_versions, vec!["id/1", "id/2", "id/3"]);
-    assert_eq!(res_a.canonical_json().unwrap(), res_b.canonical_json().unwrap());
-    assert_eq!(res_a.extensions.get("example.com/exp"), Some(&json!({"flag": 1})));
+    assert_eq!(
+        res_a.canonical_json().unwrap(),
+        res_b.canonical_json().unwrap()
+    );
+    assert_eq!(
+        res_a.extensions.get("example.com/exp"),
+        Some(&json!({"flag": 1}))
+    );
 }
 
 #[test]

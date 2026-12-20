@@ -16,11 +16,17 @@ if (process.env.ID_CANDIDATE_SHA) {
 }
 const appId = "unit-price";
 const base = "https://id.test/try/player/";
+// The packaged player statically imports modules outside /try/player/
+// (player.mjs imports ../community/target.mjs, copied by build-starter.sh
+// under built/try/community/), so the mock asset binding must model the
+// whole same-origin /try/ tree, as test/browser.mjs does — asserting the
+// /try/player/ prefix rejects that import and the player never readies.
+const assetRoot = "https://id.test/try/";
 const catalog = JSON.parse(await readFile("built/try/player/catalog.json", "utf8"));
 assert.ok(catalog.some(app => app.id === appId && app.title === "Unit Price"), "stable packaged app id: " + appId);
 const assets = {
   async fetch(req) {
-    assert.ok(req.url.startsWith(base), req.url);
+    assert.ok(req.url.startsWith(assetRoot), req.url);
     const path = new URL(req.url).pathname;
     const file = "built" + (path.endsWith("/") ? path + "index.html" : path);
     const mime = { html: "text/html", mjs: "text/javascript", css: "text/css", wasm: "application/wasm", json: "application/json" };
@@ -46,7 +52,14 @@ try {
     }
   });
   await page.goto(base + "?app=" + encodeURIComponent(appId));
-  await page.waitForSelector('body[data-state="ready"]');
+  try {
+    await page.waitForSelector('body[data-state="ready"]');
+  } catch (error) {
+    // Surface the collected asset/page errors: a bare timeout here hid the
+    // cause of both merge-run failures this test gate reported (#25831).
+    throw new Error("packaged player never reached ready: " + error.message +
+      (errors.length ? " · errors: " + errors.join(" · ") : " · no page errors collected"), { cause: error });
+  }
   assert.equal(await page.textContent("#title"), "Unit Price");
   assert.deepEqual(wasm, [base + "apps/" + appId + "-web.wasm"]);
   await page.fill("#command", "compare 3.75 12 6.50 24");

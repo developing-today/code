@@ -19,7 +19,6 @@ fn id_bin() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_id")))
 }
 
-
 use id::chain::{ChainExt, sign};
 use id::documents::{DOCUMENT_KIND, DocumentRecord, REMOVAL_KIND};
 use id::event_store::{EventStore, Ingest};

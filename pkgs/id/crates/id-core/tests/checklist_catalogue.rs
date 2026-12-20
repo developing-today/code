@@ -157,7 +157,10 @@ fn checklist_package_covers_english_and_arabic_plural_categories() {
             "Arabic count {count}: {:?}",
             arabic.text,
         );
-        assert!(matches!(arabic.provenance, MessageProvenance::Community { .. }));
+        assert!(matches!(
+            arabic.provenance,
+            MessageProvenance::Community { .. }
+        ));
 
         for locale in ["en-US", "ar"] {
             let packaged = catalog
@@ -169,12 +172,23 @@ fn checklist_package_covers_english_and_arabic_plural_categories() {
                 .filter(|c| !matches!(c, '\u{2068}' | '\u{2069}'))
                 .collect();
             assert_eq!(visible, english, "count {count} with locale {locale}");
-            assert!(matches!(packaged.provenance, MessageProvenance::Packaged { .. }));
+            assert!(matches!(
+                packaged.provenance,
+                MessageProvenance::Packaged { .. }
+            ));
         }
     }
     let help = catalog
-        .resolve("ar", Some(&overlay), "checklist-command-hint", &MessageArguments::new())
+        .resolve(
+            "ar",
+            Some(&overlay),
+            "checklist-command-hint",
+            &MessageArguments::new(),
+        )
         .expect("protected help with a selected overlay");
     assert_eq!(help.text, "Commands: add, tick, edit");
-    assert!(matches!(help.provenance, MessageProvenance::Packaged { .. }));
+    assert!(matches!(
+        help.provenance,
+        MessageProvenance::Packaged { .. }
+    ));
 }
