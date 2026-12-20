@@ -25,6 +25,8 @@ import android.widget.Toast;
 /** Shared online and installed viewer controls. The page gets no native JS interface. */
 final class ViewerControls {
     static final int DARK_SURFACE = 0xff101922;
+    static final int MIN_TEXT_SCALE = 85;
+    static final int MAX_TEXT_SCALE = 150;
     private static final int LIGHT_BAR_CONTROLLER_MASK =
             WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                     | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
@@ -86,6 +88,17 @@ final class ViewerControls {
      * with no saved state the preference decides. Pure, so tests can pin it. */
     static boolean initialFull(Boolean saved, boolean startFull) {
         return saved != null ? saved : startFull;
+    }
+
+    /** Clamps persisted textScale values to the supported [85%, 150%] SeekBar range. */
+    static int clampTextScale(int scale) {
+        return Math.max(MIN_TEXT_SCALE, Math.min(MAX_TEXT_SCALE, scale));
+    }
+
+    /** Computes a positive WebView textZoom from the baseline zoom and a clamped percentage scale. */
+    static int textZoom(int originalZoom, int scale) {
+        int base = Math.max(1, originalZoom);
+        return Math.max(1, Math.round(base * clampTextScale(scale) / 100f));
     }
 
     /** Computes safe-area root padding from base padding and active insets.
@@ -232,8 +245,8 @@ final class ViewerControls {
     }
 
     void showCustom(View view, WebChromeClient.CustomViewCallback done) {
-        if (custom != null || view.getParent() != null) {
-            done.onCustomViewHidden();
+        if (view == null || custom != null || view.getParent() != null) {
+            if (done != null) done.onCustomViewHidden();
             return;
         }
         custom = view;
@@ -257,7 +270,7 @@ final class ViewerControls {
         if (custom != null) {
             WebChromeClient.CustomViewCallback done = callback;
             hideCustom();
-            done.onCustomViewHidden();
+            if (done != null) done.onCustomViewHidden();
         } else setFull(false);
         return true;
     }
@@ -304,8 +317,7 @@ final class ViewerControls {
     }
 
     private void apply() {
-        int scale = prefs.getInt("textScale", 100);
-        int zoom = Math.round(originalZoom * scale / 100f);
+        int zoom = textZoom(originalZoom, prefs.getInt("textScale", 100));
         if (zoom != web.getSettings().getTextZoom()) web.getSettings().setTextZoom(zoom);
         root.setKeepScreenOn(full && prefs.getBoolean("keepAwake", false));
     }
@@ -324,7 +336,7 @@ final class ViewerControls {
         SeekBar size = new SeekBar(host);
         size.setContentDescription("Text size");
         size.setMax(13);
-        size.setProgress((prefs.getInt("textScale", 100) - 85) / 5);
+        size.setProgress((clampTextScale(prefs.getInt("textScale", 100)) - MIN_TEXT_SCALE) / 5);
         label.setText("Text size · " + (85 + size.getProgress() * 5) + "%");
         size.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar slider, int value, boolean byUser) {
