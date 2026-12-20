@@ -1,6 +1,7 @@
 import prism.Runs
 import prism.Turn
 import prism.Cascade
+import prism.Refill
 
 Consumer := {}.{}
 
@@ -99,5 +100,28 @@ expect match Cascade.swap({ columns: 3, rows: 2 }, [1, 2, 1, 3, 1, 4], 1, 4) {
 
 expect match (Cascade.settle({ columns: 8, rows: 8 }, [1]), Cascade.swap({ columns: 3, rows: 2 }, [1, 2, 1, 3, 1, 4], 0, 3)) {
     (Err(Runs.Failure.InvalidTiles), Err(Turn.Failure.NoMatch)) => Bool.True
+    _ => Bool.False
+}
+
+expect match Refill.fill({ columns: 3, rows: 2 }, [0, 9, 0, 7, 0, 8], 0) {
+    Ok(result) => result.tiles == [1, 9, 6, 7, 6, 8] and result.filled == 3 and result.next_seed == 1291394886
+    Err(_) => Bool.False
+}
+
+expect match Refill.fill({ columns: 3, rows: 1 }, [5, 7, 9], 18_446_744_073_709_551_615) {
+    Ok(result) => result.tiles == [5, 7, 9] and result.filled == 0 and result.next_seed == 18_446_744_073_709_551_615
+    Err(_) => Bool.False
+}
+
+expect match (Refill.fill({ columns: 2, rows: 1 }, [0, 0], 0), Refill.fill({ columns: 1, rows: 1 }, [0], 0)) {
+    (Ok(together), Ok(first)) => match Refill.fill({ columns: 1, rows: 1 }, [0], first.next_seed) {
+        Ok(second) => together.tiles == List.concat(first.tiles, second.tiles) and together.next_seed == second.next_seed
+        Err(_) => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match (Refill.fill({ columns: 9, rows: 1 }, [], 0), Refill.fill({ columns: 2, rows: 2 }, [0, 1], 0)) {
+    (Err(Runs.Failure.InvalidBounds), Err(Runs.Failure.InvalidTiles)) => Bool.True
     _ => Bool.False
 }
