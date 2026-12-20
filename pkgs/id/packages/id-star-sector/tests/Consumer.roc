@@ -66,3 +66,55 @@ expect {
         _ => Bool.False
     }
 }
+
+route : List(Sector.Action)
+route = [
+    Sector.Action.Jump(Sector.Port.Mine),
+    Sector.Action.Purchase({ goods: Sector.Goods.Ore, units: 6 }),
+    Sector.Action.Jump(Sector.Port.Garden),
+    Sector.Action.Offload({ goods: Sector.Goods.Ore, units: 6 }),
+    Sector.Action.Purchase({ goods: Sector.Goods.Food, units: 6 }),
+    Sector.Action.Jump(Sector.Port.Hub),
+    Sector.Action.Offload({ goods: Sector.Goods.Food, units: 6 }),
+]
+empty : Sector.Voyage
+empty = { state: start, completed: Bool.False }
+
+expect (Sector.replay([]) ?? empty).state.credits == 30
+expect !(Sector.replay(List.take_first(route, 6)) ?? empty).completed
+expect (Sector.replay(route) ?? empty).completed
+expect {
+    voyage = Sector.replay(route) ?? empty
+    voyage.state.credits == 84 and voyage.state.fuel == 1 and voyage.state.ore == 0 and voyage.state.food == 0
+}
+expect {
+    voyage = Sector.replay(List.append(route, Sector.Action.Refill(8))) ?? empty
+    voyage.completed and voyage.state.credits == 76 and voyage.state.fuel == 9
+}
+expect match Sector.replay(List.repeat(Sector.Action.Refill(1), 257)) {
+    Err(Sector.ReplayFailure.TooLong) => Bool.True
+    _ => Bool.False
+}
+expect match Sector.replay([Sector.Action.Jump(Sector.Port.Hub)]) {
+    Err(Sector.ReplayFailure.Rejected(rejected)) => rejected.index == 0
+    _ => Bool.False
+}
+expect match Sector.replay(List.append(List.take_first(route, 6), Sector.Action.Jump(Sector.Port.Mine))) {
+    Err(Sector.ReplayFailure.Rejected(rejected)) => match rejected.cause {
+        Sector.Failure.LowFuel => rejected.index == 6
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+expect match Sector.replay(List.append(route, Sector.Action.Offload({ goods: Sector.Goods.Food, units: 1 }))) {
+    Err(Sector.ReplayFailure.Rejected(rejected)) => match rejected.cause {
+        Sector.Failure.NotAboard => rejected.index == 7
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+expect {
+    one = Sector.replay(route) ?? empty
+    two = Sector.replay(route) ?? empty
+    one.completed and two.completed and one.state.credits == two.state.credits and one.state.fuel == two.state.fuel
+}

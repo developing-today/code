@@ -3,6 +3,9 @@ Sector := {}.{
     Port := [Hub, Mine, Garden].{}
     Goods := [Ore, Food].{}
     State := { port : Port, credits : U64, fuel : U64, ore : U64, food : U64 }.{}
+    Action := [Jump(Port), Purchase({ goods : Goods, units : U64 }), Offload({ goods : Goods, units : U64 }), Refill(U64)].{}
+    Voyage := { state : State, completed : Bool }.{}
+    ReplayFailure := [Rejected({ index : U64, cause : Failure }), TooLong].{}
     Quote := { buy : U64, sell : U64 }.{}
     Failure := [BadState, BadQuantity, SamePort, LowFuel, LowCredits, HoldFull, NotAboard, TankFull, CreditLimit].{}
 
@@ -91,6 +94,26 @@ Sector := {}.{
     ## Starter goal: return to Hub with at least eighty credits.
     milestone : State -> Bool
     milestone = |state| valid(state) and distance(state.port, Port.Hub) == 0 and state.credits >= 80
+
+    ## Reconstruct a local voyage from its departure, not from claimed balances.
+    ## Indices in rejected results are zero-based. Refused actions never replay.
+    replay : List(Action) -> Try(Voyage, ReplayFailure)
+    replay = |actions| {
+        if List.len(actions) > 256 { Err(ReplayFailure.TooLong) }
+        else {
+            steps = List.map_with_index(actions, |action, index| { action, index })
+            initial : Voyage
+            initial = { state: start({}), completed: Bool.False }
+            List.fold(steps, Ok(initial), |acc, step| match acc {
+                Err(reason) => Err(reason)
+                Ok(voyage) => match perform(voyage.state, step.action) {
+                    Err(cause) => Err(ReplayFailure.Rejected({ index: step.index, cause }))
+                    Ok(state) => Ok({ state, completed: voyage.completed or milestone(state) })
+                }
+            })
+        }
+    }
+
 }
 
 valid : Sector.State -> Bool
@@ -107,4 +130,12 @@ cargo : Sector.State, Sector.Goods, U64 -> Sector.State
 cargo = |state, goods, units| match goods {
     Sector.Goods.Ore => { ..state, ore: units }
     Sector.Goods.Food => { ..state, food: units }
+}
+
+perform : Sector.State, Sector.Action -> Try(Sector.State, Sector.Failure)
+perform = |state, action| match action {
+    Sector.Action.Jump(port) => Sector.travel(state, port)
+    Sector.Action.Purchase(order) => Sector.buy(state, order.goods, order.units)
+    Sector.Action.Offload(order) => Sector.sell(state, order.goods, order.units)
+    Sector.Action.Refill(units) => Sector.refuel(state, units)
 }
