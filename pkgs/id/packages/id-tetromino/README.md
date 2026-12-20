@@ -25,3 +25,5 @@ Game.new starts a deterministic turn-based run. Choose a facing and
 column to drop the current piece, clear completed lines, and expose the
 next piece. Center spawn is checked after compaction for a top-out.
 There is no real-time clock, input host, kick table, or scoring system.
+
+Replay.play recomputes a run from seed and up to 256 facing/column choices. It returns the final board and exact turn receipts, or the first refused index, without trusting saved state. No host or score system is changed.
