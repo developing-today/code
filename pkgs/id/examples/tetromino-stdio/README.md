@@ -38,3 +38,9 @@ number to another player using the same version: `challenge 42` starts a
 fresh board and reproduces the sequence, without importing any moves,
 points, or preview. Starting a challenge replaces the current local run;
 save a TET1 checkpoint first if you want to return to it.
+
+Use `breakdown` to see points from hard drops and line clears, a clear
+histogram, and the best clearing streak. `audit <TET1 checkpoint>` verifies
+another local replay without loading it or touching the current game.
+The original `score` output and TET1 format remain unchanged. This is a
+local explanation, not a submitted or published score.
