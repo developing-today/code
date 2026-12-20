@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+set -euo pipefail
+scripts="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+scratch="$(mktemp -d)"
+trap 'rm -rf "$scratch"' EXIT
+cd "$scratch"
+git -c init.defaultBranch=main init -q
+git config user.name 'Native smoke fixture'
+git config user.email 'fixture@example.invalid'
+export GIT_CONFIG_NOSYSTEM=1
+git config commit.gpgsign false
+runner=pkgs/id/scripts/roc-native-smoke.sh
+mkdir -p "$(dirname "$runner")" pkgs/id/{examples,packages}
+cp "$scripts/roc-native-smoke.sh" "$runner"
+git add .
+git commit -qm baseline
+base="$(git rev-parse HEAD)"
+[[ $(bash "$runner" --list | wc -l) -eq 6 ]]
+[[ -z "$(bash "$runner" --list-changed "$base" "$base")" ]]
+
+mkdir -p pkgs/id/examples/cage-sudoku-stdio
+touch pkgs/id/examples/cage-sudoku-stdio/README.md
+git add .; git commit -qm docs
+docs="$(git rev-parse HEAD)"
+[[ -z "$(bash "$runner" --list-changed "$base" "$docs")" ]]
+[[ "$(bash "$runner" --changed "$base" "$docs")" == ID_ROC_NATIVE_SMOKE_NO_CHANGES ]]
+
+touch "pkgs/id/examples/cage-sudoku-stdio/with space.roc"
+git add .; git commit -qm cage
+cage="$(git rev-parse HEAD)"
+[[ "$(bash "$runner" --list-changed "$docs" "$cage")" == cage-sudoku-stdio ]]
+
+mkdir -p pkgs/id/packages/id-brass-lantern
+touch pkgs/id/packages/id-brass-lantern/Episode.roc
+git add .; git commit -qm brass
+brass="$(git rev-parse HEAD)"
+[[ "$(bash "$runner" --list-changed "$docs" "$brass")" == $'brass-lantern-stdio\ncage-sudoku-stdio' ]]
+if bash "$runner" --changed "$docs" "$cage"; then exit 1; else [[ $? -eq 64 ]]; fi
+
+mkdir -p pkgs/id/examples/roc-stdio
+touch pkgs/id/examples/roc-stdio/platform.roc
+git add .; git commit -qm shared
+shared="$(git rev-parse HEAD)"
+[[ "$(bash "$runner" --list-changed "$brass" "$shared")" == "$(bash "$runner" --list)" ]]
+if bash "$runner" --list-changed --help "$shared"; then exit 1; else [[ $? -eq 64 ]]; fi
+
+# A failed first fixture does not skip a second one. Validate aggregate status.
+mkdir -p pkgs/id/examples/axiom-blocks-stdio
+printf '%s\n' 'exit 1' > pkgs/id/examples/axiom-blocks-stdio/build.sh
+printf '%s\n' 'exit 0' > pkgs/id/examples/cage-sudoku-stdio/build.sh
+printf '%s\n' 'print("FIXTURE_CAGE_RUN")' > pkgs/id/examples/cage-sudoku-stdio/smoke.py
+if result="$(bash "$runner" axiom-blocks-stdio cage-sudoku-stdio 2>&1)"; then exit 1; else [[ $? -eq 1 ]]; fi
+grep -Fx 'FAIL axiom-blocks-stdio' <<<"$result"
+grep -Fx 'PASS cage-sudoku-stdio' <<<"$result"
+grep -Fx 'FIXTURE_CAGE_RUN' <<<"$result"
+printf '%s\n' ID_ROC_NATIVE_SMOKE_SELECTION_OK
