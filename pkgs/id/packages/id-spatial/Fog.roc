@@ -100,6 +100,36 @@ Fog := {}.{
         }
     }
 
+    History := { bounds : GridLine.Bounds, explored : List(Bool) }.{}
+
+    ## A durable projection stores exploration, not live sight.
+    history : State -> Try(History, Failure)
+    history = |state| {
+        bounds = state.bounds
+        if !valid(bounds) { Err(Failure.InvalidBounds) }
+        else if List.len(state.tiles) != bounds.columns * bounds.rows { Err(Failure.InvalidState) }
+        else {
+            explored = List.map(state.tiles, |tile| match tile {
+                Tile.Unseen => Bool.False
+                _ => Bool.True
+            })
+            Ok({ bounds, explored })
+        }
+    }
+
+    ## Game hosts must observe again after loading before marking any
+    ## cell as currently visible. The caller verifies map identity.
+    restore_history : History -> Try(State, Failure)
+    restore_history = |saved| {
+        bounds = saved.bounds
+        if !valid(bounds) { Err(Failure.InvalidBounds) }
+        else if List.len(saved.explored) != bounds.columns * bounds.rows { Err(Failure.InvalidState) }
+        else {
+            tiles = List.map(saved.explored, |bit| if bit { Tile.Explored } else { Tile.Unseen })
+            Ok({ bounds, tiles })
+        }
+    }
+
     at : State, GridLine.Cell -> Try(Tile, Failure)
     at = |state, cell| {
         bounds = state.bounds
