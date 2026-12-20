@@ -1,14 +1,14 @@
 import Track
 
-## A bounded subset of MML: natural notes and rests at fixed octave 4.
+## A bounded subset of MML: natural notes, rests, and absolute octave.
 Source := {}.{
-    Failure := [TooManyBytes, TooManyTokens, UnexpectedByte(U64), BadLength(U64), TrackError(Track.Failure)].{}
+    Failure := [TooManyBytes, TooManyTokens, UnexpectedByte(U64), BadLength(U64), BadOctave(U64), TrackError(Track.Failure)].{}
 
     parse : Str -> Try(Track.Timeline, Failure)
     parse = |text| {
         bytes = Str.to_utf8(text)
         if List.len(bytes) > 512 { Err(Failure.TooManyBytes) }
-        else { scan(bytes, 0, []) }
+        else { scan(bytes, 0, 4, []) }
     }
 }
 
@@ -48,24 +48,30 @@ read_length = |bytes, first| {
     }
 }
 
-scan : List(U8), U64, List(Track.Token) -> Try(Track.Timeline, Source.Failure)
-scan = |bytes, index, tokens| {
+scan : List(U8), U64, U64, List(Track.Token) -> Try(Track.Timeline, Source.Failure)
+scan = |bytes, index, octave, tokens| {
     if index >= List.len(bytes) { match Track.lower(tokens) {
         Ok(timeline) => Ok(timeline)
         Err(reason) => Err(Source.Failure.TrackError(reason))
     } } else {
         b = at_byte(bytes, index)
-        if b == 32 or b == 9 or b == 10 or b == 13 { scan(bytes, index + 1, tokens) }
+        if b == 32 or b == 9 or b == 10 or b == 13 { scan(bytes, index + 1, octave, tokens) }
+        else if b == 79 or b == 111 {
+            operand = index + 1
+            n = at_byte(bytes, operand)
+            if n < 48 or n > 56 or digit(at_byte(bytes, operand + 1)) { Err(Source.Failure.BadOctave(operand)) }
+            else { scan(bytes, operand + 1, U8.to_u64(n - 48), tokens) }
+        }
         else if List.len(tokens) >= 128 { Err(Source.Failure.TooManyTokens) }
         else { match symbol(b) {
             Unknown => Err(Source.Failure.UnexpectedByte(index))
             Rest => match read_length(bytes, index + 1) {
                 Err(reason) => Err(reason)
-                Ok(len) => scan(bytes, len.next, List.append(tokens, Track.Token.Rest(len.value)))
+                Ok(len) => scan(bytes, len.next, octave, List.append(tokens, Track.Token.Rest(len.value)))
             }
             Tone(pc) => match read_length(bytes, index + 1) {
                 Err(reason) => Err(reason)
-                Ok(len) => scan(bytes, len.next, List.append(tokens, Track.Token.Note({ octave: 4, pitch_class: pc, length: len.value })))
+                Ok(len) => scan(bytes, len.next, octave, List.append(tokens, Track.Token.Note({ octave, pitch_class: pc, length: len.value })))
             }
         } }
     }
