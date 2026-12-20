@@ -64,3 +64,26 @@ with TemporaryDirectory() as directory:
     assert failed.returncode and b"invalid tie at byte 2" in failed.stderr, failed
     assert not Path(command[3]).exists()
 print("ID_MML_TIES_NATIVE_OK")
+
+with TemporaryDirectory() as directory:
+    path = Path(directory)
+    source = path / "phrase.mml"
+    output = path / "phrase.mid"
+    source.write_text("c4 r8", encoding="utf-8")
+    command = [sys.executable, str(exporter), str(source), str(output), "--binary", str(binary),
+               "--repeat", "2", "--gap-ticks", "4"]
+    subprocess.run(command, check=True, capture_output=True, timeout=20)
+    expected = bytes.fromhex("4d546864 00000006 0000 0001 0010 4d54726b 0000001b"
+                             " 00ff510307a120 00903c50 10803c00 0c903c50 10803c00 08ff2f00")
+    assert output.read_bytes() == expected, output.read_bytes().hex()
+    command[3] = str(path / "variable.mid")
+    source.write_text("c8 t90 d8", encoding="utf-8")
+    invalid = subprocess.run(command, capture_output=True, timeout=20)
+    assert invalid.returncode and b"repeat requires a constant tempo" in invalid.stderr, invalid
+    assert not Path(command[3]).exists()
+    source.write_text("c4 r8", encoding="utf-8")
+    command[-1] = "12288"
+    invalid = subprocess.run(command, capture_output=True, timeout=20)
+    assert invalid.returncode and b"repeated phrase exceeds" in invalid.stderr, invalid
+    assert not Path(command[3]).exists()
+print("ID_MML_REPEAT_NATIVE_OK")
