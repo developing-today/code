@@ -10,3 +10,9 @@ in the Launchpad catalog and does not deploy anything.
 Hint suggests the first legal matching swap without changing the board,
 clear count or random seed. If no match-producing swaps are left it
 suggests restart.
+
+Use shuffle when no legal swaps remain. It preserves the existing tile
+counts and cleared total, and changes nothing if a legal swap already
+exists. To practice with a custom settled board, use layout followed by
+36 row-major digits from 1 to 6. A custom layout resets the cleared total
+and replay seed; layouts that already contain matches are refused.

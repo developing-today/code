@@ -6,6 +6,7 @@ app [program] {
 import prism.Runs
 import prism.Round
 import prism.Hint
+import prism.Shuffle
 
 Model : { board : List(U8), seed : U64, start_seed : U64, cleared : U64, pending : Bool, reply : Str }
 
@@ -34,10 +35,12 @@ update = |model, raw| {
     match fields {
         ["restart"] => init(model.start_seed)
         ["quit"] => { ..model, reply: "BYE prism-match" }
-        ["help"] => { ..model, reply: "swap <from> <to>; hint; continue; restart; quit. Cells 0-35 are row-major." }
+        ["help"] => { ..model, reply: "swap <from> <to>; hint; shuffle; layout <36 digits>; continue; restart; quit. Cells 0-35 are row-major." }
+        ["layout", raw_layout] => practice(model, raw_layout)
+        ["shuffle"] => recover(model)
         ["hint"] => match Hint.first(bounds, model.board) {
             Err(_) => { ..model, reply: "Resolve pending matches first." }
-            Ok(Hint.Choice.NoMove) => { ..model, reply: "No legal swaps. Type restart." }
+            Ok(Hint.Choice.NoMove) => { ..model, reply: "No legal swaps. Type shuffle or restart." }
             Ok(Hint.Choice.Found(move)) =>
                 { ..model, reply: "HINT swap ${U64.to_str(move.from_cell)} ${U64.to_str(move.to_cell)}" }
         }
@@ -53,6 +56,34 @@ update = |model, raw| {
         [] => model
         _ => { ..model, reply: "Unknown command. Type help." }
     }
+}
+
+
+practice : Model, Str -> Model
+practice = |model, raw| {
+    bytes = Str.to_utf8(raw)
+    if List.len(bytes) != 36 or List.any(bytes, |b| b < 49 or b > 54) {
+        { ..model, reply: "ERROR layout needs 36 digits from 1 to 6" }
+    } else {
+        tiles = List.map(bytes, |b| b - 48)
+        match Runs.matched(bounds, tiles) {
+            Ok(cleared) =>
+                if List.len(cleared) != 0 { { ..model, reply: "ERROR layout already has matches" } }
+                else { ..model, board: tiles, seed: model.start_seed, cleared: 0, pending: Bool.False, reply: "PRACTICE layout loaded" }
+            Err(_) => { ..model, reply: "ERROR invalid layout" }
+        }
+    }
+}
+
+recover : Model -> Model
+recover = |model| {
+    if model.pending { { ..model, reply: "Resolve pending matches first." } }
+    else { match Shuffle.recover(bounds, model.board, model.seed, 16) {
+        Err(_) => { ..model, reply: "ERROR no settled replacement found; type restart" }
+        Ok(result) =>
+            if result.attempts == 0 { { ..model, reply: "Board already has a legal swap." } }
+            else { ..model, board: result.tiles, seed: result.seed, reply: "SHUFFLED: legal swap available." }
+    } }
 }
 
 apply : Model, Try(Round.Result, Round.Failure) -> Model
