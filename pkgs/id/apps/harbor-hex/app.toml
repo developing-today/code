@@ -10,6 +10,6 @@ source = "program/"
 
 [platforms]
 supported = ["roc-world"]
-default_surface = "screen"
+default_surface = "text"
 purity = "pure"
 permissions = []

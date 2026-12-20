@@ -35,11 +35,21 @@ def require(ok, message):
 
 def api(path, *, optional=False):
     result = subprocess.run(
-        ["gh", "api", f"repos/{REPO}/{path}"], stdout=subprocess.PIPE, check=False
+        ["gh", "api", f"repos/{REPO}/{path}"], capture_output=True, check=False,
     )
-    if result.returncode and optional and json.loads(result.stdout).get("status") == "404":
-        return None
-    result.check_returncode()
+    if result.returncode:
+        # A parsed 404 response is the one optional miss. Empty or malformed
+        # stdout, and any other API error, must surface the command failure --
+        # not a JSONDecodeError that hides what gh actually said.
+        try:
+            payload = json.loads(result.stdout)
+        except json.JSONDecodeError:
+            payload = None
+        if optional and isinstance(payload, dict) and payload.get("status") in ("404", 404):
+            return None
+        stderr = (result.stderr or b"").decode("utf-8", "replace").strip()
+        detail = stderr.splitlines()[-1] if stderr else "no stderr"
+        raise ValueError(f"gh api {path} failed with exit {result.returncode}: {detail}")
     return json.loads(result.stdout)
 
 
@@ -75,7 +85,11 @@ def trusted(run, artifact):
 
 def version_at(sha):
     data = api(f"contents/{PROPERTIES}?ref={sha}")
-    props = base64.b64decode(data["content"]).decode("ascii")
+    try:
+        raw_content = data["content"]
+        props = base64.b64decode(raw_content, validate=False).decode("ascii")
+    except (KeyError, TypeError, ValueError, UnicodeDecodeError) as exc:
+        raise ValueError("Invalid release.properties") from exc
     match = re.fullmatch(r"versionCode=([1-9][0-9]{0,9})\nversionName=(" + VERSION + r")\n?", props)
     require(match and int(match[1]) <= 2100000000, "Invalid release.properties")
     return int(match[1]), match[2]
@@ -106,11 +120,19 @@ def read_channel(info):
         f"repos/{REPO}/releases/assets/{meta['id']}",
     ])
     require("sha256:" + hashlib.sha256(raw).hexdigest() == meta["digest"], "Bad channel digest")
-    value = json.loads(raw)
+    try:
+        value = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError("Invalid channel") from exc
     require(
-        value["schema"] == 1 and value["package"] == PACKAGE
-        and type(value["versionCode"]) is int and 0 < value["versionCode"] <= 2100000000
+        isinstance(value, dict)
+        and value.get("schema") == 1
+        and value.get("package") == PACKAGE
+        and type(value.get("versionCode")) is int
+        and 0 < value["versionCode"] <= 2100000000
+        and isinstance(value.get("versionName"), str)
         and re.fullmatch(VERSION, value["versionName"])
+        and isinstance(value.get("commit"), str)
         and re.fullmatch(SHA, value["commit"]),
         "Invalid channel",
     )

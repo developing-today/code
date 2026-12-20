@@ -31,11 +31,23 @@ fn make_peer(
 fn class_allows_matrix_and_denial_names() {
     assert!(!class_allows(PeerClass::Unknown, PeerOperation::QueryOut));
     assert!(class_allows(PeerClass::FullyTrusted, PeerOperation::Relay));
-    assert!(!class_allows(PeerClass::SendOnly, PeerOperation::SyncAccept));
+    assert!(!class_allows(
+        PeerClass::SendOnly,
+        PeerOperation::SyncAccept
+    ));
     assert!(class_allows(PeerClass::SendOnly, PeerOperation::SyncSend));
-    assert!(!class_allows(PeerClass::AcceptSignedFrom, PeerOperation::SyncSend));
-    assert!(class_allows(PeerClass::AcceptSignedFrom, PeerOperation::SyncAccept));
-    assert!(!class_allows(PeerClass::AcceptSignedFrom, PeerOperation::Relay));
+    assert!(!class_allows(
+        PeerClass::AcceptSignedFrom,
+        PeerOperation::SyncSend
+    ));
+    assert!(class_allows(
+        PeerClass::AcceptSignedFrom,
+        PeerOperation::SyncAccept
+    ));
+    assert!(!class_allows(
+        PeerClass::AcceptSignedFrom,
+        PeerOperation::Relay
+    ));
 
     assert_eq!(Denial::UnknownPeer.as_str(), "unknown_peer");
     assert_eq!(Denial::UnknownClass.as_str(), "unknown_class");
@@ -61,19 +73,70 @@ fn authorize_returns_every_denial_and_boundary_window_semantics() {
             Some("2026-01-01T01:00:00Z"),
         ),
         make_peer("unk", PeerClass::Unknown, vec![], false, None, None),
-        make_peer("send", PeerClass::SendOnly, vec![PeerOperation::SyncSend], false, None, None),
-        make_peer("norelay", PeerClass::FullyTrusted, vec![PeerOperation::QueryOut], false, None, None),
-        make_peer("relay-ok", PeerClass::FullyTrusted, vec![PeerOperation::Relay], true, None, None),
+        make_peer(
+            "send",
+            PeerClass::SendOnly,
+            vec![PeerOperation::SyncSend],
+            false,
+            None,
+            None,
+        ),
+        make_peer(
+            "norelay",
+            PeerClass::FullyTrusted,
+            vec![PeerOperation::QueryOut],
+            false,
+            None,
+            None,
+        ),
+        make_peer(
+            "relay-ok",
+            PeerClass::FullyTrusted,
+            vec![PeerOperation::Relay],
+            true,
+            None,
+            None,
+        ),
     ];
 
-    assert_eq!(authorize(&peers, "missing", PeerOperation::QueryOut, t_start), Err(Denial::UnknownPeer));
-    assert_eq!(authorize(&peers, "windowed", PeerOperation::QueryOut, t_start - 1), Err(Denial::NotYetValid));
-    assert_eq!(authorize(&peers, "windowed", PeerOperation::QueryOut, t_start), Ok(()));
-    assert_eq!(authorize(&peers, "windowed", PeerOperation::QueryOut, t_end), Err(Denial::Expired));
-    assert_eq!(authorize(&peers, "unk", PeerOperation::QueryOut, t_start), Err(Denial::UnknownClass));
-    assert_eq!(authorize(&peers, "send", PeerOperation::SyncAccept, t_start), Err(Denial::ClassForbids));
-    assert_eq!(authorize(&peers, "send", PeerOperation::Relay, t_start), Err(Denial::ClassForbids));
-    assert_eq!(authorize(&peers, "norelay", PeerOperation::Relay, t_start), Err(Denial::RelayNotGranted));
-    assert_eq!(authorize(&peers, "norelay", PeerOperation::SyncSend, t_start), Err(Denial::NotConfigured));
-    assert_eq!(authorize(&peers, "relay-ok", PeerOperation::Relay, t_start), Ok(()));
+    assert_eq!(
+        authorize(&peers, "missing", PeerOperation::QueryOut, t_start),
+        Err(Denial::UnknownPeer)
+    );
+    assert_eq!(
+        authorize(&peers, "windowed", PeerOperation::QueryOut, t_start - 1),
+        Err(Denial::NotYetValid)
+    );
+    assert_eq!(
+        authorize(&peers, "windowed", PeerOperation::QueryOut, t_start),
+        Ok(())
+    );
+    assert_eq!(
+        authorize(&peers, "windowed", PeerOperation::QueryOut, t_end),
+        Err(Denial::Expired)
+    );
+    assert_eq!(
+        authorize(&peers, "unk", PeerOperation::QueryOut, t_start),
+        Err(Denial::UnknownClass)
+    );
+    assert_eq!(
+        authorize(&peers, "send", PeerOperation::SyncAccept, t_start),
+        Err(Denial::ClassForbids)
+    );
+    assert_eq!(
+        authorize(&peers, "send", PeerOperation::Relay, t_start),
+        Err(Denial::ClassForbids)
+    );
+    assert_eq!(
+        authorize(&peers, "norelay", PeerOperation::Relay, t_start),
+        Err(Denial::RelayNotGranted)
+    );
+    assert_eq!(
+        authorize(&peers, "norelay", PeerOperation::SyncSend, t_start),
+        Err(Denial::NotConfigured)
+    );
+    assert_eq!(
+        authorize(&peers, "relay-ok", PeerOperation::Relay, t_start),
+        Ok(())
+    );
 }

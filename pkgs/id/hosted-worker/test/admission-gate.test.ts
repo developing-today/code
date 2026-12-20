@@ -272,3 +272,112 @@ test("context fields are validated", () => {
   );
   assert.ok(admissionContext("alice", "tenant-a", "x".repeat(255)));
 });
+
+async function withImportKeySpy<T>(fn: (getCount: () => number) => Promise<T>): Promise<T> {
+  const original = crypto.subtle.importKey.bind(crypto.subtle);
+  let calls = 0;
+  crypto.subtle.importKey = (async (...args: Parameters<SubtleCrypto["importKey"]>) => {
+    calls += 1;
+    return original(...args);
+  }) as SubtleCrypto["importKey"];
+  try {
+    return await fn(() => calls);
+  } finally {
+    crypto.subtle.importKey = original;
+  }
+}
+
+test("AdmissionGate caches imported Ed25519 CryptoKeys across repeated admissions", async () => {
+  const g = gate();
+  const env1 = await buildEnvelope({ actor: alice, tenant: "tenant-a", domain: DOMAIN, payload: encoder.encode("one") });
+  const env2 = await buildEnvelope({ actor: alice, tenant: "tenant-a", domain: DOMAIN, payload: encoder.encode("two") });
+  const envBob = await buildEnvelope({ actor: bob, tenant: "tenant-a", domain: DOMAIN, payload: encoder.encode("bob") });
+
+  await withImportKeySpy(async (calls) => {
+    await g.admitCanonical(env1, context("alice", "tenant-a"));
+    assert.equal(calls(), 1);
+    await g.admitCanonical(env2, context("alice", "tenant-a"));
+    assert.equal(calls(), 1, "second admission for alice reuses cached CryptoKey");
+    await g.admitCanonical(envBob, context("bob", "tenant-a"));
+    assert.equal(calls(), 2, "distinct signer triggers a new import");
+    await g.admitCanonical(envBob, context("bob", "tenant-a"));
+    assert.equal(calls(), 2, "second admission for bob reuses cached CryptoKey");
+  });
+});
+
+test("AdmissionGate evicts the least-recently-used CryptoKey when capacity is exceeded", async () => {
+  const g = new AdmissionGate(
+    { admittedDomains: new Set([DOMAIN]), maxPayloadBytes: 64 },
+    directory(),
+    new ScopeBindingAuthorizer(),
+    { maxKeyCacheSize: 2 },
+  );
+  const envAlice = await buildEnvelope({ actor: alice, tenant: "tenant-a", domain: DOMAIN, payload });
+  const envBob = await buildEnvelope({ actor: bob, tenant: "tenant-a", domain: DOMAIN, payload });
+  const envMallory = await buildEnvelope({ actor: mallory, tenant: "tenant-a", domain: DOMAIN, payload });
+
+  await withImportKeySpy(async (calls) => {
+    await g.admitCanonical(envAlice, context("alice", "tenant-a")); // cache: [alice]
+    await g.admitCanonical(envBob, context("bob", "tenant-a")); // cache: [alice, bob]
+    assert.equal(calls(), 2);
+
+    // Access alice to make bob the LRU entry: cache becomes [bob, alice].
+    await g.admitCanonical(envAlice, context("alice", "tenant-a"));
+    assert.equal(calls(), 2);
+
+    // Mallory verifies signature before signer_binding rejects, so her valid key enters cache and evicts bob.
+    assert.equal(await rejectionClass(g.admitCanonical(envMallory, context("mallory", "tenant-a"))), "signer_binding");
+    assert.equal(calls(), 3); // cache: [alice, mallory]
+
+    // Alice is still cached.
+    await g.admitCanonical(envAlice, context("alice", "tenant-a"));
+    assert.equal(calls(), 3);
+
+    // Bob was evicted, so bob requires a fresh importKey call.
+    await g.admitCanonical(envBob, context("bob", "tenant-a"));
+    assert.equal(calls(), 4);
+  });
+});
+
+test("AdmissionGate does not cache failed importKey calls and validates cache size", async () => {
+  assert.throws(
+    () => new AdmissionGate({ admittedDomains: new Set([DOMAIN]) }, directory(), new ScopeBindingAuthorizer(), { maxKeyCacheSize: -1 }),
+    RangeError,
+  );
+  assert.throws(
+    () => new AdmissionGate({ admittedDomains: new Set([DOMAIN]) }, directory(), new ScopeBindingAuthorizer(), { maxKeyCacheSize: 1.5 }),
+    RangeError,
+  );
+
+  // maxKeyCacheSize: 0 disables caching completely.
+  const noCache = new AdmissionGate(
+    { admittedDomains: new Set([DOMAIN]), maxPayloadBytes: 64 },
+    directory(),
+    new ScopeBindingAuthorizer(),
+    { maxKeyCacheSize: 0 },
+  );
+  const envAlice = await buildEnvelope({ actor: alice, tenant: "tenant-a", domain: DOMAIN, payload });
+  await withImportKeySpy(async (calls) => {
+    await noCache.admitCanonical(envAlice, context("alice", "tenant-a"));
+    await noCache.admitCanonical(envAlice, context("alice", "tenant-a"));
+    assert.equal(calls(), 2);
+  });
+
+  // Invalid raw key that fails crypto.subtle.importKey must never be cached.
+  const g = gate();
+  const badKeyActor: Actor = { ...alice, publicRaw: new Uint8Array(32).fill(0xff) };
+  const badEnv = await buildEnvelope({ actor: badKeyActor, tenant: "tenant-a", domain: DOMAIN, payload });
+  let failedCalls = 0;
+  const origImport = crypto.subtle.importKey.bind(crypto.subtle);
+  crypto.subtle.importKey = (async () => {
+    failedCalls += 1;
+    throw new Error("simulated invalid Ed25519 key");
+  }) as SubtleCrypto["importKey"];
+  try {
+    assert.equal(await rejectionClass(g.admitCanonical(badEnv, context("alice", "tenant-a"))), "signer_binding");
+    assert.equal(await rejectionClass(g.admitCanonical(badEnv, context("alice", "tenant-a"))), "signer_binding");
+  } finally {
+    crypto.subtle.importKey = origImport;
+  }
+  assert.equal(failedCalls, 2, "failed importKey calls must not be cached");
+});

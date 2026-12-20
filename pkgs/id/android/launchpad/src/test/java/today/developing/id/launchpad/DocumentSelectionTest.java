@@ -43,4 +43,10 @@ public class DocumentSelectionTest {
             assertTrue(DocumentSelection.collect(true, n, i -> { throw new AssertionError(); }, value -> true).isEmpty());
         }
     }
+
+    @Test public void nullCallbacksReturnEmptyWithoutThrowing() {
+        assertTrue(DocumentSelection.collect(true, 1, null, value -> true).isEmpty());
+        assertTrue(DocumentSelection.collect(true, 1, i -> "uri", null).isEmpty());
+        assertEquals("*/*", DocumentSelection.mimeType(new String[]{"image/png", null}));
+    }
 }

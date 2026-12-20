@@ -533,3 +533,62 @@ i.id-swatch.id-avatar {
   color: #061522;
   font-weight: 800;
 }
+
+.id-inspector .id-social {
+  display: grid;
+  gap: 0.45rem;
+  margin-top: 0.65rem;
+  min-width: 0;
+}
+.id-social-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin-block: 0.3rem;
+}
+.id-social-tools > :is(input, .id-person) {
+  flex: 1 1 10rem;
+}
+.id-inspector .id-social details {
+  padding-block: 0.3rem;
+}
+.id-inspector .id-social summary {
+  padding-block: 0.45rem;
+}
+.id-social details > button {
+  margin: 0.25rem;
+}
+.id-dm {
+  display: grid;
+  min-width: 0;
+  gap: 0.45rem;
+}
+.id-dm-history {
+  overflow: auto;
+  max-height: min(18rem, 35dvh);
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.id-dm-history > div {
+  max-width: 92%;
+  border-radius: 0.8rem;
+  padding: 0.5rem 0.65rem;
+  background: var(--id-raised, #17283d);
+}
+.id-dm-history .id-dm-in {
+  align-self: flex-start;
+}
+.id-dm-history .id-dm-out {
+  align-self: flex-end;
+  background: color-mix(in srgb, var(--id-accent, #82ebcb) 16%, transparent);
+}
+.id-dm-history p {
+  white-space: pre-wrap;
+  color: inherit;
+}
+.id-social :is(button, input, textarea):disabled {
+  opacity: 0.55;
+}

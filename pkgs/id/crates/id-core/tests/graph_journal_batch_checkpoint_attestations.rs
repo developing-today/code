@@ -76,7 +76,9 @@ fn verify_checkpoint_attestations_batch_enforces_journal_binding_and_witness_sig
         witness_sigs: Vec::new(),
     };
     let dw = wrong_cp.attestation_digest();
-    wrong_cp.witness_sigs.push(WitnessAttestation::sign(&w1, &dw));
+    wrong_cp
+        .witness_sigs
+        .push(WitnessAttestation::sign(&w1, &dw));
     let opened_wrong = wrong_cp.sign(graph, "ctx", "writer", &writer).unwrap();
     assert!(matches!(
         verify_checkpoint_attestations_batch(&[opened_wrong], &genesis),

@@ -2,6 +2,7 @@
 // Launchpad sessions. A client never supplies its seat, clock or snapshot.
 import { actVale, createVale, projectVale, validateVale } from "../realms/vale-rules.mjs";
 import { WebWasmApp } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
+import { BoundedBodyError, readBoundedJson } from "./bounded-body.mjs";
 
 // Reserve a disjoint version range so a stale LR1 command for seat 1
 // (version 129 or 257) cannot become a command for another seat in LR2.
@@ -32,9 +33,12 @@ export async function routeRealm(request, store, actor) {
     if (request.headers.get("origin") !== url.origin ||
         request.headers.get("content-type")?.split(";")[0] !== "application/json")
       return error("Same-origin JSON required.", 403);
-    const size = Number(request.headers.get("content-length"));
-    if (!(size > 0 && size <= 256)) return error("Expected a short order.", 413);
-    order = await request.json().catch(() => null);
+    try {
+      order = await readBoundedJson(request, 256);
+    } catch (err) {
+      if (err instanceof BoundedBodyError && err.status === 413) return error("Expected a short order.", 413);
+      return error("Invalid order or version.", 400);
+    }
     const pattern = vale ? /^[a-z0-9 -]{1,80}$/ :
       /^(join|pledge|guild [0-8]|crest ([0-9]|[1-5]\d|6[0-3])|signal [0-4]|[FMBGSPCJH?NOVD]{12}|go (0|[1-9]\d{0,3}) (0|[1-9]\d{0,3})|(aid|link) (0|[1-9]\d{0,2}))$/;
     if (!order || typeof order.command !== "string" || !pattern.test(order.command) ||

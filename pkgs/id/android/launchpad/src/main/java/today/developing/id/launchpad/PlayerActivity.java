@@ -7,10 +7,11 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.res.AssetManager;
 import android.graphics.Bitmap;
-import android.os.Build;
 import android.os.Bundle;
 import android.util.JsonReader;
 import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.RenderProcessGoneDetail;
@@ -42,6 +43,7 @@ import java.util.Set;
 /** Runs the same first-party Roc modules and player as the hosted store, with device-local saves. */
 public final class PlayerActivity extends Activity {
     private static final String APP = "offlineApp";
+    private static final String FULLSCREEN = "fullscreen";
     private static volatile Set<String> installed;
     private static final String TRAIL = "offlineTrail";
     private final NotebookFiles files = new NotebookFiles(this);
@@ -51,6 +53,10 @@ public final class PlayerActivity extends Activity {
     private PlayerHistory history;
     private Button options;
     private ViewerControls viewer;
+    private LaunchpadAudio audio;
+    private AudioBridge audioBridge;
+    private GamepadBridge gamepad;
+    private Object backCallback;
     private WebView player;
 
     // Match the generated player manifest against files actually included in the APK.
@@ -138,6 +144,9 @@ public final class PlayerActivity extends Activity {
         Edges.apply(root);
 
         viewer = new ViewerControls(this, root, bar, player);
+        audio = new LaunchpadAudio(this);
+        audioBridge = new AudioBridge(this, audio);
+        gamepad = new GamepadBridge(player);
         WebSettings settings = player.getSettings();
         settings.setAllowContentAccess(false);
         settings.setAllowFileAccess(false);
@@ -145,6 +154,7 @@ public final class PlayerActivity extends Activity {
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
         settings.setDomStorageEnabled(true);
         settings.setJavaScriptEnabled(true);
+        settings.setMediaPlaybackRequiresUserGesture(false);
         player.setWebChromeClient(new WebChromeClient() {
             @Override public void onShowCustomView(View view, CustomViewCallback callback) {
                 viewer.showCustom(view, callback);
@@ -155,17 +165,31 @@ public final class PlayerActivity extends Activity {
         player.setWebViewClient(new BundleClient(getAssets(), catalog(getAssets())));
         player.setNetworkAvailable(false);
         player.loadUrl(OfflineAssets.page(id));
-        viewer.openPlayer();
-        if (Build.VERSION.SDK_INT >= 33)
-            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
-                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::back);
+        // A saved fullscreen flag from before recreation wins over the
+        // start-full preference; with no saved state the preference decides.
+        viewer.restoreInitial(state != null && state.containsKey(FULLSCREEN)
+                ? state.getBoolean(FULLSCREEN) : null);
+        backCallback = ViewerControls.registerBackCallback(this, this::back);
     }
 
     @Override protected void onSaveInstanceState(Bundle out) {
         out.putStringArrayList(TRAIL, history.snapshot());
+        out.putBoolean(FULLSCREEN, viewer != null && viewer.isFull());
         super.onSaveInstanceState(out);
     }
 
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (gamepad != null && player != null && gamepad.handleKeyEvent(event)) return true;
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (gamepad != null && player != null && gamepad.handleMotionEvent(event)) return true;
+        return super.dispatchGenericMotionEvent(event);
+    }
+
+    // Fallback for API 26-32 (and API 33-35 when manifest predictive-back opt-in is absent).
+    // androidx.activity is not a dependency, so API 33+ uses OnBackInvokedCallback directly.
     @SuppressWarnings("deprecation")
     @Override public void onBackPressed() { back(); }
 
@@ -249,10 +273,12 @@ public final class PlayerActivity extends Activity {
         String path = history.browserPath(player.getUrl());
         if (path == null) return;
         new AlertDialog.Builder(this).setTitle("Offline · Local saves")
-                .setItems(new String[]{"Open live in Launchpad", "Open in browser", "View settings", "Appearance"},
+                .setItems(new String[]{"Open live in Launchpad", "Open in browser", "Sound & music",
+                                "View settings", "Appearance"},
                         (d, which) -> {
-                            if (which == 2) viewer.settings();
-                            else if (which == 3) HostedActivity.open(this, HostedLinks.APPEARANCE);
+                            if (which == 2) viewer.audioSettings(audioBridge, audio);
+                            else if (which == 3) viewer.settings();
+                            else if (which == 4) HostedActivity.open(this, HostedLinks.APPEARANCE);
                             else handoff(path, which == 0);
                         })
                 .setNegativeButton("Cancel", null).show();
@@ -294,6 +320,8 @@ public final class PlayerActivity extends Activity {
         @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
             cancelExit();
             files.detach();
+            if (audioBridge != null) audioBridge.detach();
+            if (gamepad != null) gamepad.resetMotionCache();
             options.setEnabled(false);
         }
 
@@ -303,6 +331,7 @@ public final class PlayerActivity extends Activity {
             view.clearHistory();
             options.setEnabled(true);
             files.attach(view, url);
+            if (audioBridge != null) audioBridge.attach(view, url);
             NativeAppearance.offline(player);
         }
 
@@ -370,12 +399,15 @@ public final class PlayerActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        if (audio != null) audio.pause();
+        if (gamepad != null) gamepad.resetMotionCache();
         if (player != null) player.onPause();
         super.onPause();
     }
 
     @Override protected void onResume() {
         super.onResume();
+        if (audio != null) audio.resume();
         NativeAppearance.apply(this);
         if (player != null) {
             player.onResume();
@@ -387,6 +419,8 @@ public final class PlayerActivity extends Activity {
     private void destroyPlayer() {
         cancelExit();
         files.destroy();
+        if (audioBridge != null) audioBridge.detach();
+        if (gamepad != null) gamepad.setWebView(null);
         if (player == null) return;
         viewer.exit();
         if (player.getParent() instanceof ViewGroup) ((ViewGroup) player.getParent()).removeView(player);
@@ -395,7 +429,10 @@ public final class PlayerActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        ViewerControls.unregisterBackCallback(this, backCallback);
+        backCallback = null;
         destroyPlayer();
+        if (audio != null) audio.release();
         super.onDestroy();
     }
 }

@@ -230,6 +230,67 @@ interface Env extends TenantWorkerUploadEnv {
    * opaque token value). Unset keeps credential issuance failing
    * closed; revocation does not need it. */
   TENANT_TOKEN_ISSUER?: TenantTokenIssuer;
+  /** Dedicated HMAC-SHA256 key used to verify server-minted,
+   * single-use OIDC callback proofs for /v1/tenant/identity-links*.
+   * Unset keeps identity-link mutations failing closed (503). */
+  IDENTITY_LINK_PROOF_KEY?: string;
+}
+
+export interface SignedDoorProof extends DoorProof {
+  nonce: string;
+  expiresAt: string;
+  mac: string;
+}
+
+const DOOR_PROOF_VERSION = "id.door-proof.v1";
+const DOOR_PROOF_DEFAULT_TTL_MS = 5 * 60 * 1000;
+const DOOR_PROOF_MAX_TTL_MS = 15 * 60 * 1000;
+const DOOR_PROOF_NONCE_RE = /^[A-Za-z0-9_-]{16,128}$/;
+const DOOR_PROOF_MAC_RE = /^[0-9a-f]{64}$/;
+
+async function doorProofMacHex(
+  secret: string,
+  bindingId: string,
+  door: string,
+  providerSub: string,
+  nonce: string,
+  expiresAt: string,
+): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret) as BufferSource,
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const message = `${DOOR_PROOF_VERSION}|${bindingId}|${door}|${providerSub}|${nonce}|${expiresAt}`;
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(message) as BufferSource);
+  return Array.from(new Uint8Array(sig), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function timingSafeEqualHex(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+export async function mintDoorProof(
+  key: string,
+  input: {
+    bindingId: string;
+    door: string;
+    providerSub: string;
+    nonce?: string;
+    expiresAt?: string;
+  },
+): Promise<SignedDoorProof> {
+  const nonce =
+    input.nonce ??
+    Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+  const expiresAt = input.expiresAt ?? new Date(Date.now() + DOOR_PROOF_DEFAULT_TTL_MS).toISOString();
+  const mac = await doorProofMacHex(key, input.bindingId, input.door, input.providerSub, nonce, expiresAt);
+  return { door: input.door, providerSub: input.providerSub, nonce, expiresAt, mac };
 }
 
 async function transferControlCall(
@@ -397,6 +458,9 @@ export class TenantOpsDO {
       sql.exec("CREATE TABLE IF NOT EXISTS ops_meta (name TEXT PRIMARY KEY, value TEXT NOT NULL)");
       sql.exec(
         "CREATE TABLE IF NOT EXISTS ops_journal (seq INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, event TEXT NOT NULL, from_state TEXT, to_state TEXT, actor_role TEXT NOT NULL, actor_id TEXT NOT NULL, detail TEXT)",
+      );
+      sql.exec(
+        "CREATE TABLE IF NOT EXISTS consumed_door_proofs (nonce TEXT PRIMARY KEY, expires_at_ms INTEGER NOT NULL)",
       );
       const found = sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'tenant_db'").toArray();
       this.schemaPresent = found.length > 0;
@@ -588,7 +652,44 @@ export class TenantOpsDO {
   }
 
   private async body(req: Request): Promise<Record<string, unknown>> {
-    const text = await req.text();
+    const maxBytes = 16 * 1024;
+    const declared = req.headers.get("content-length");
+    if (declared !== null) {
+      if (!/^\d+$/.test(declared.trim())) {
+        throw new FailClosed(400, "invalid_body", "content-length must be a non-negative integer");
+      }
+      if (Number(declared.trim()) > maxBytes) {
+        throw new FailClosed(413, "body_too_large", "request body exceeds 16 KiB limit");
+      }
+    }
+    let text: string;
+    if (req.body && typeof req.body.getReader === "function") {
+      const reader = req.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => {});
+          throw new FailClosed(413, "body_too_large", "request body exceeds 16 KiB limit");
+        }
+        chunks.push(value);
+      }
+      const merged = new Uint8Array(total);
+      let off = 0;
+      for (const ch of chunks) {
+        merged.set(ch, off);
+        off += ch.byteLength;
+      }
+      text = new TextDecoder().decode(merged);
+    } else {
+      text = await req.text();
+      if (new TextEncoder().encode(text).byteLength > maxBytes) {
+        throw new FailClosed(413, "body_too_large", "request body exceeds 16 KiB limit");
+      }
+    }
     if (text === "") return {};
     try {
       const parsed: unknown = JSON.parse(text);
@@ -603,9 +704,12 @@ export class TenantOpsDO {
   }
 
   /** Caller-supplied internal clock (the tenancy Worker's), so
-   * time-bearing steps are deterministic under test; defaults to
-   * the object's own clock. */
-  private at(body: Record<string, unknown>): string {
+   * time-bearing steps are deterministic under test; ignored for
+   * external front-door requests so owners cannot bypass cooling-off. */
+  private at(body: Record<string, unknown>, req?: Request): string {
+    if (req?.headers.get("x-hosted-front-door") === "1") {
+      return new Date().toISOString();
+    }
     const raw = body.at;
     if (raw === undefined) return new Date().toISOString();
     if (typeof raw !== "string" || Number.isNaN(Date.parse(raw))) {
@@ -650,21 +754,28 @@ export class TenantOpsDO {
     const actor = this.actor(req);
     this.requireActor(actor, ["owner"], "tenant request");
     const body = await this.body(req);
-    const at = this.at(body);
+    const at = this.at(body, req);
     const existing = this.row();
     if (existing !== null) return json(rowView(existing));
 
+    const fromFrontDoor = req.headers.get("x-hosted-front-door") === "1";
     const jurisdiction = this.requestJurisdiction(body);
     const participantKind = body.participantKind ?? "user_hosted";
     if (!(PARTICIPANT_KINDS as readonly unknown[]).includes(participantKind)) {
       throw new FailClosed(400, "invalid_body", `participantKind must be one of ${PARTICIPANT_KINDS.join(" | ")}`);
     }
+    if (fromFrontDoor && participantKind !== "user_hosted") {
+      throw new FailClosed(403, "participant_kind_not_permitted", "owners may only request user_hosted tenants");
+    }
     // d1 is the default: the owner ruling of 2026-11-26 (#15538)
     // supersedes Turso targets, tenant data included. The older
-    // backends stay accepted when a caller names them.
+    // backends stay accepted when a caller names them internally.
     const backend = body.backend ?? "d1";
     if (!(TENANT_BACKENDS as readonly unknown[]).includes(backend)) {
       throw new FailClosed(400, "invalid_body", `backend must be one of ${TENANT_BACKENDS.join(" | ")}`);
+    }
+    if (fromFrontDoor && backend !== "d1") {
+      throw new FailClosed(403, "backend_not_permitted", "owners may only request d1 tenants");
     }
     // Intent first: the row, carrying the deterministic request
     // id's inputs (tenant, jurisdiction), exists before any
@@ -970,11 +1081,18 @@ export class TenantOpsDO {
         "export-only: §4 names the ceiling trigger here, not abuse; failing closed",
       );
     }
-    const at = this.at(await this.body(req));
+    const at = this.at(await this.body(req), req);
     let row = this.requireRow("export-only");
     if (row.state === "export_only") {
       await this.publishGate(row);
       return json(rowView(row));
+    }
+    if (actor.role === "owner" && row.state === "suspended") {
+      throw new FailClosed(
+        403,
+        "actor_not_permitted",
+        "export-only: owners cannot self-transition a suspended tenant to export_only",
+      );
     }
     this.requireState(row, ["active", "suspended"], "export-only");
     const from = row.state;
@@ -994,7 +1112,7 @@ export class TenantOpsDO {
   private async delete(req: Request): Promise<Response> {
     const actor = this.actor(req);
     const body = await this.body(req);
-    const at = this.at(body);
+    const at = this.at(body, req);
     let row = this.requireRow("deletion");
     if (row.state === "deleted") {
       await this.publishGate(row);
@@ -1005,12 +1123,15 @@ export class TenantOpsDO {
       this.requireState(row, ["export_only"], "deletion");
       // The door refuses the tenant before anything here moves.
       await this.publishGate(row, "deleting");
-      // Phase 1: revocation first, before anything irreversible.
-      this.sql().exec(
-        "UPDATE credential SET revoked_at = ? WHERE tenant_id = ? AND revoked_at IS NULL",
-        at,
-        row.tenant_id,
-      );
+      // Phase 1: revoke every live credential through revokeCredential() so
+      // any configured upstream TokenIssuer also revokes its jti.
+      const liveCreds = this.sql()
+        .exec("SELECT credential_id FROM credential WHERE tenant_id = ? AND revoked_at IS NULL", row.tenant_id)
+        .toArray();
+      const revokeAt = new Date(at);
+      for (const cred of liveCreds) {
+        await revokeCredential(this.tenancySql(), String(cred.credential_id), this.env.TENANT_TOKEN_ISSUER, revokeAt);
+      }
       this.setMeta("deletion_requested_at", at);
       row = this.setState(row, "deleting");
       this.journal(at, "deleting", "export_only", "deleting", actor, { phase: "revoked" });
@@ -1222,15 +1343,47 @@ export class TenantOpsDO {
     return json({ links: listIdentityLinks(this.tenancySql(), session.accountId) });
   }
 
-  private proof(body: Record<string, unknown>, field: string): DoorProof {
+  private async proof(body: Record<string, unknown>, field: string): Promise<DoorProof> {
     const raw = body[field];
     if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
       throw new FailClosed(400, "invalid_body", `${field} must be an object naming a door and its subject`);
     }
-    const { door, providerSub } = raw as Record<string, unknown>;
+    const { door, providerSub, nonce, expiresAt, mac } = raw as Record<string, unknown>;
     if (typeof door !== "string" || door === "" || typeof providerSub !== "string" || providerSub === "") {
       throw new FailClosed(400, "invalid_body", `${field}.door and ${field}.providerSub must be non-empty strings`);
     }
+    const secret = this.env.IDENTITY_LINK_PROOF_KEY;
+    if (typeof secret !== "string" || secret.length === 0) {
+      throw new FailClosed(
+        503,
+        "door_proof_unavailable",
+        "IDENTITY_LINK_PROOF_KEY is not configured; identity-link mutations fail closed",
+      );
+    }
+    if (
+      typeof nonce !== "string" ||
+      !DOOR_PROOF_NONCE_RE.test(nonce) ||
+      typeof expiresAt !== "string" ||
+      typeof mac !== "string" ||
+      !DOOR_PROOF_MAC_RE.test(mac)
+    ) {
+      throw new FailClosed(403, "door_proof_invalid", `${field} is missing a valid signed callback proof`);
+    }
+    const nowMs = Date.now();
+    const expiresMs = Date.parse(expiresAt);
+    if (!Number.isFinite(expiresMs) || nowMs >= expiresMs || expiresMs - nowMs > DOOR_PROOF_MAX_TTL_MS) {
+      throw new FailClosed(403, "door_proof_invalid", `${field} proof is expired or outside the allowed lifetime`);
+    }
+    const expected = await doorProofMacHex(secret, this.tenantId!, door, providerSub, nonce, expiresAt);
+    if (!timingSafeEqualHex(mac, expected)) {
+      throw new FailClosed(403, "door_proof_invalid", `${field} proof signature did not verify for this binding`);
+    }
+    this.sql().exec("DELETE FROM consumed_door_proofs WHERE expires_at_ms <= ?", nowMs);
+    const seen = this.sql().exec("SELECT nonce FROM consumed_door_proofs WHERE nonce = ?", nonce).toArray();
+    if (seen.length > 0) {
+      throw new FailClosed(403, "door_proof_replayed", `${field} proof nonce has already been consumed`);
+    }
+    this.sql().exec("INSERT INTO consumed_door_proofs (nonce, expires_at_ms) VALUES (?, ?)", nonce, expiresMs);
     return { door, providerSub };
   }
 
@@ -1242,7 +1395,7 @@ export class TenantOpsDO {
     const actor = this.actor(req);
     this.requireActor(actor, ["owner"], "identity link");
     const body = await this.body(req);
-    const proof = this.proof(body, "proof");
+    const proof = await this.proof(body, "proof");
     const result = linkDoor(this.tenancySql(), this.linkSession("identity link"), proof);
     if (!result.ok) {
       const status =
@@ -1269,7 +1422,7 @@ export class TenantOpsDO {
     if (typeof body.door !== "string" || body.door === "") {
       throw new FailClosed(400, "invalid_body", "door must be a non-empty string");
     }
-    const replacement = body.replacement === undefined ? undefined : this.proof(body, "replacement");
+    const replacement = body.replacement === undefined ? undefined : await this.proof(body, "replacement");
     const result = unlinkDoor(this.tenancySql(), this.linkSession("identity unlink"), body.door, {}, replacement);
     if (!result.ok) {
       const status =

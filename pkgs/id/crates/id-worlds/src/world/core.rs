@@ -18,8 +18,10 @@ use id_core::boundary_surfaces::FrameworkOutcome;
 use id_directory::directory::BoundaryGate;
 
 pub(crate) mod admission_locks;
+pub(crate) mod charter;
 mod checkpoint_parts;
 mod governance_grants;
+mod governance_replay;
 mod operations;
 
 use checkpoint_parts::{
@@ -210,6 +212,8 @@ pub struct WorldCore {
     /// Tags the world has put on accounts (#21488), by account. Tags carry
     /// no authority; locks read them.
     pub(crate) tags: BTreeMap<String, BTreeSet<String>>,
+    /// The world charter's adoptions that can still be in force (#21495).
+    pub(crate) charters: charter::Charters,
     /// Chat rate limiting as a consumer of the shared #2244 P0-A abuse
     /// evaluator: one frame bucket per participant (keyed by a
     /// participant-derived endpoint id), with the historical chat caps
@@ -538,6 +542,7 @@ impl WorldCore {
             governance_grants: BTreeMap::new(),
             admission_locks: BTreeMap::new(),
             tags: BTreeMap::new(),
+            charters: charter::Charters::default(),
             chat_abuse: crate::abuse::AbuseEvaluator::new(chat_abuse_policy(), [0; 32]),
             chat_epoch,
             chat_refusal_journaled: HashMap::new(),
@@ -589,7 +594,9 @@ impl WorldCore {
     /// Fails if the journal belongs to another world, uses an unknown
     /// version, or is internally inconsistent (out-of-order sequences,
     /// unknown participants, malformed digests). A bad journal is refused,
-    /// never partially applied.
+    /// never partially applied. Writer restore reports synthesized
+    /// process-restart leaves separately in `RestoredWorld::recovery_events`
+    /// so the durable opener can append them before serving replication.
     pub fn restore(
         world_id: impl Into<String>,
         limits: WorldLimits,
@@ -671,6 +678,7 @@ impl WorldCore {
         let mut core = Self::new(world_id, limits)?;
         let mut program = None;
         let mut replay = Vec::new();
+        let mut recovery_events = Vec::new();
         let mut present: BTreeMap<u64, u64> = BTreeMap::new();
         // The install a `ProgramStateCarried` entry may still attach to
         // (#8546): its sequence and the module it replaced. Only the
@@ -747,6 +755,7 @@ impl WorldCore {
                     core,
                     program,
                     replay,
+                    recovery_events,
                     presence: BTreeMap::new(),
                 });
             }
@@ -1176,34 +1185,14 @@ impl WorldCore {
                         capture_lifetime_ms,
                     });
                 }
-                JournalEntry::Expelled { subject, by, at_ms } => {
-                    core.restore_expulsion(subject, Expulsion { by, at_ms })?;
-                }
-                JournalEntry::Admitted { subject, .. } => core.restore_admission(&subject)?,
-                JournalEntry::LockSet {
-                    domain,
-                    verb,
-                    lock,
-                    version,
-                    ..
-                } => core.restore_lock_set(&domain, verb, lock, version)?,
-                JournalEntry::LockCleared { domain, verb, .. } => {
-                    core.restore_lock_clear(&domain, verb)?;
-                }
-                JournalEntry::TagAdded { subject, tag, .. } => {
-                    core.restore_tag_add(subject, tag)?;
-                }
-                JournalEntry::TagRemoved { subject, tag, .. } => {
-                    core.restore_tag_remove(&subject, &tag)?;
-                }
-                JournalEntry::GovernanceGranted {
-                    participant_id,
-                    scopes,
-                    delegated_by,
-                } => {
-                    core.validate_governance_assignment(participant_id, scopes, delegated_by)?;
-                    core.apply_governance_assignment(participant_id, scopes, delegated_by);
-                }
+                entry @ (JournalEntry::Expelled { .. }
+                | JournalEntry::Admitted { .. }
+                | JournalEntry::LockSet { .. }
+                | JournalEntry::LockCleared { .. }
+                | JournalEntry::TagAdded { .. }
+                | JournalEntry::TagRemoved { .. }
+                | JournalEntry::GovernanceGranted { .. }
+                | JournalEntry::CharterAdopted { .. }) => core.restore_governance_entry(entry)?,
                 JournalEntry::TemplateRolesSet { roles } => {
                     let mut names = BTreeSet::new();
                     ensure!(
@@ -2078,16 +2067,16 @@ impl WorldCore {
                 let name = core
                     .participant(participant)
                     .map_or_else(|| participant.to_string(), |p| p.display_name);
-                replay.push(WorldEvent {
+                let event = WorldEvent {
                     sequence: 0,
                     participant_id: 0,
                     kind: WorldEventKind::System {
                         event: presence_event(participant, &name, false),
                     },
-                });
-                if let Some(event) = replay.last() {
-                    core.record_admin_history(event.clone());
-                }
+                };
+                replay.push(event.clone());
+                recovery_events.push(event.clone());
+                core.record_admin_history(event);
             }
         }
         let presence = if preserve_presence {
@@ -2101,6 +2090,7 @@ impl WorldCore {
             core,
             program,
             replay,
+            recovery_events,
             presence,
         })
     }
@@ -2276,6 +2266,7 @@ impl WorldCore {
         entries.extend(self.expulsion_entries());
         entries.extend(self.governance_grant_entries());
         entries.extend(self.admission_entries());
+        entries.extend(self.charter_entries());
         if self.cross_world_forced {
             entries.push(JournalEntry::CrossWorldWriteForced);
         } else if self.cross_world_write {

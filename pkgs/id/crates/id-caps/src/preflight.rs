@@ -1350,6 +1350,43 @@ mod tests {
         "chip8",
     ];
 
+    /// The file system, plus a stand-in for each generated module that a
+    /// plain checkout lacks. `id-sprites/Gallery.roc` is produced by
+    /// `ensure-gallery.sh` during app builds and is git-ignored, so a
+    /// fresh `cargo test` would fail to resolve `import Gallery` in
+    /// `Sprites.roc`. The stand-in has the same members as the generated
+    /// catalogue and, like it, is plain data that uses no capability, so
+    /// the scan reaches the same verdict. A real generated file wins.
+    struct StarterSources;
+
+    const GALLERY_STUB: &str = r#"# Test stand-in for the generated id-sprites catalogue.
+Gallery := {}.{
+    names : List(Str)
+    names = []
+    themes : List(Str)
+    themes = []
+    palette : Str -> List(Str)
+    palette = |_theme| []
+    ansi : Str -> List(U8)
+    ansi = |_theme| []
+    for_slot : Str -> List(Str)
+    for_slot = |_slot| []
+    by_hash : Str -> Str
+    by_hash = |_digest| ""
+    lookup : Str -> Try({ slot : Str, hash : Str, width : U64, height : U64, frames : List({ ms : U64, data : Str }) }, [Missing])
+    lookup = |_name| Err(Missing)
+}
+"#;
+
+    impl crate::used_caps::RocSources for StarterSources {
+        fn read(&self, path: &std::path::Path) -> Option<String> {
+            std::fs::read_to_string(path).ok().or_else(|| {
+                path.ends_with("packages/id-sprites/Gallery.roc")
+                    .then(|| GALLERY_STUB.to_owned())
+            })
+        }
+    }
+
     /// The declared side of one starter app, read from its manifest:
     /// the `[platforms] permissions` list is the app's stated
     /// capability requirement (see `id-cli`'s `app_manifest`); the
@@ -1410,7 +1447,7 @@ mod tests {
     fn starter_apps_fixture_acceptance() {
         use crate::declaration::ProviderIdentity;
         use crate::platform_declaration::gemini_platform_declaration;
-        use crate::used_caps::{FsSources, derive_used_caps};
+        use crate::used_caps::derive_used_caps;
         use ed25519_dalek::SigningKey;
 
         let apps_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps");
@@ -1424,7 +1461,7 @@ mod tests {
         for app in STARTER_APPS {
             let app_dir = apps_dir.join(app);
             let entry = app_dir.join("program/main.roc");
-            let scan = derive_used_caps(&FsSources, &entry, None)
+            let scan = derive_used_caps(&StarterSources, &entry, None)
                 .unwrap_or_else(|error| panic!("{app}: scan failed: {error:?}"));
             assert!(scan.certified(), "{app}: scan not certified");
             let declared = starter_declared(&app_dir);
@@ -1479,7 +1516,7 @@ mod tests {
     fn starter_apps_fixture_acceptance_roc_world() {
         use crate::declaration::ProviderIdentity;
         use crate::platform_declaration::roc_world_platform_declaration;
-        use crate::used_caps::{FsSources, derive_used_caps};
+        use crate::used_caps::derive_used_caps;
         use ed25519_dalek::SigningKey;
 
         let apps_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps");
@@ -1493,7 +1530,7 @@ mod tests {
         for app in STARTER_APPS {
             let app_dir = apps_dir.join(app);
             let entry = app_dir.join("program/main.roc");
-            let scan = derive_used_caps(&FsSources, &entry, None)
+            let scan = derive_used_caps(&StarterSources, &entry, None)
                 .unwrap_or_else(|error| panic!("{app}: scan failed: {error:?}"));
             assert!(scan.certified(), "{app}: scan not certified");
             let declared = starter_declared(&app_dir);

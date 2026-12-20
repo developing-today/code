@@ -2,8 +2,8 @@
 //! Integration tests for `id_config::links` (Refs #10192).
 
 use id_config::links::{
-    ADVERTISED_LINK_ADAPTERS, DEFAULT_LINK_ADAPTER, DEFAULT_LINK_RETENTION_CLASS, Links,
-    QueryLink, ResolvedLinks, SendOnlyLink, SyncLink,
+    ADVERTISED_LINK_ADAPTERS, DEFAULT_LINK_ADAPTER, DEFAULT_LINK_RETENTION_CLASS, Links, QueryLink,
+    ResolvedLinks, SendOnlyLink, SyncLink,
 };
 use id_config::{ConfigDocument, ConfigError, SyncScope};
 
@@ -81,5 +81,8 @@ fn document_rejects_unadvertised_link_adapter_and_empty_retention_class() {
         .expect("parses")
         .validate()
         .unwrap_err();
-    assert!(matches!(err2, ConfigError::EmptyLinkRetentionClass("send_only")));
+    assert!(matches!(
+        err2,
+        ConfigError::EmptyLinkRetentionClass("send_only")
+    ));
 }

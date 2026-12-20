@@ -20,6 +20,33 @@ row returns an error without a partial result. A reset anywhere in the list
 wins over all other frames and asks the consumer for a new authorized
 projection. This helper does not accumulate snapshots or manage a connection.
 
+## Resume a bounded feed at a saved cursor
+
+After validating pages supplied by the host for the same query, pass them
+to `decode_to_expected_cursor(query, saved, expected, pages, limits)` when
+you know the expected ending cursor independently. Each page's `prior` must
+equal the previous cursor, and `through` describes the interval covered, not
+a count of returned rows. For example, a filtered page without any changes
+can still advance a saved cursor from 10 to 14:
+
+```roc
+Graph.decode_to_expected_cursor(query, 10, 14,
+    [{ prior: 10, through: 14, frames: [] }],
+    { pages: 1, frames: 0, payload_bytes: 0 })
+# Ok(PageDeltas({ next: 14, deltas: [] }))
+```
+
+The SDK allows at most 16 pages and 256 frames per page. Set smaller caller
+limits as needed. Count empty advancing pages against the page budget.
+The payload budget counts raw added-row bytes and UTF-8 removal IDs, not
+wire overhead or memory used by decoded rows.
+
+If the expected end were 15, this example would return
+`Err(UnexpectedFinalCursor)` with no partial cursor or deltas.
+`Ok(PageResetRequired)` is different from a successful empty page: get a new
+authorized projection rather than advancing the saved cursor. The helper
+does not fetch pages, authenticate cursors or authorize access.
+
 ## Propose native graph changes
 
 Roc programs on any platform can import `graph.Graph` by adding the path
@@ -58,3 +85,7 @@ an untrusted app. The host must authorize writes separately.
 
 See [Core Graph](../../apps/core-graph/README.md) for a pure projection
 of public parent relationships.
+
+## Run records and leaderboards (`RunGraph`)
+
+`RunGraph` builds pure `id.run/v1` headers (`plan_run_header`), bounded frame batches (`plan_run_frames`), and `id.leaderboard/v1` claims (`plan_leaderboard_entry`). `plan_leaderboard_entry` enforces `is_leaderboard_excluded` (refusing `"pool"` and `"super-backroom-pool"` with `LeaderboardExcluded` while allowing `"pool-chemistry"`), rejects `next_tick_assisted` runs (`AssistedRun`), and validates provenance labels before constructing any graph plan.

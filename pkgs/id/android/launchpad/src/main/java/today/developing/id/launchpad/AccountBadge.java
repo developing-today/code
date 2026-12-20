@@ -11,20 +11,29 @@ import java.util.concurrent.Executors;
 final class AccountBadge {
     private final Activity host;
     private final Button button;
-    private final View google;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private AppSession current = AppSession.CHECKING;
     private boolean resumed;
     private int generation;
     private String pending;
+    private String lastSettledDescription;
 
-    AccountBadge(Activity host, Button button, View google) {
+    AccountBadge(Activity host, Button button) {
         this.host = host;
         this.button = button;
-        this.google = google;
     }
 
     String description() { return current.description; }
+
+    // A stale guest label can race with another window signing in. Never
+    // start a provider request while a session is present or uncertain.
+    static boolean offerReturning(AppSession session, String cookie) {
+        return session == AppSession.GUEST && "".equals(cookie);
+    }
+
+    void openAccount() {
+        HostedActivity.openAccount(host, offerReturning(current, cookie()));
+    }
 
     void resume() {
         resumed = true;
@@ -65,12 +74,19 @@ final class AccountBadge {
         });
     }
 
+    static int announcementMode(AppSession session, String previousSettledDescription) {
+        return session != AppSession.CHECKING && !session.description.equals(previousSettledDescription)
+                ? View.ACCESSIBILITY_LIVE_REGION_POLITE : View.ACCESSIBILITY_LIVE_REGION_NONE;
+    }
+
     private void show(AppSession session) {
         current = session;
+        // A cookie recheck can show Checking before reporting the same account.
+        // Only a changed, settled description should speak automatically.
+        button.setAccessibilityLiveRegion(announcementMode(session, lastSettledDescription));
+        if (session != AppSession.CHECKING) lastSettledDescription = session.description;
         button.setText(session.label);
         button.setContentDescription(session.description + " Open app account");
-        if (google != null) google.setVisibility(session.signedIn || session == AppSession.CHECKING
-                ? View.GONE : View.VISIBLE);
     }
 
     void close() {
