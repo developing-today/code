@@ -109,3 +109,35 @@ expect match BitBoard.shortest_goals(BitBoard.from_mask(0x80), BitBoard.from_mas
     Err(Unreachable) => Bool.True
     Ok(_) => Bool.False
 }
+
+expect {
+    slots = List.map_with_index(List.repeat(0.U64, 64), |_, i| i)
+    List.all(slots, |i| {
+        board = BitBoard.insert(BitBoard.empty, i) ?? crash "fixture slot present"
+        rotated = BitBoard.rotate_clockwise(board)
+        mirrored = BitBoard.mirror_columns(board)
+        BitBoard.count(rotated) == 1 and BitBoard.count(mirrored) == 1 and
+            BitBoard.contains(rotated, (i % 8) * 8 + 7 - i / 8) == Ok(Bool.True) and
+            BitBoard.contains(mirrored, i + 7 - 2 * (i % 8)) == Ok(Bool.True)
+    })
+}
+
+expect {
+    samples = [0.U64, 1, 0x0000000000000103, 0x8001020000020001, 0xffffffffffffffff]
+    List.all(samples, |mask| {
+        a = BitBoard.from_mask(mask)
+        b = BitBoard.rotate_clockwise(a)
+        c = BitBoard.rotate_clockwise(b)
+        d = BitBoard.rotate_clockwise(c)
+        m = BitBoard.mirror_columns(a)
+        BitBoard.to_mask(BitBoard.rotate_clockwise(d)) == mask and
+            BitBoard.to_mask(BitBoard.mirror_columns(m)) == mask and
+            BitBoard.count(b) == BitBoard.count(a) and BitBoard.count(m) == BitBoard.count(a)
+    })
+}
+
+expect {
+    corner = BitBoard.from_mask(0x0000000000000103)
+    BitBoard.to_mask(BitBoard.rotate_clockwise(corner)) == 0x80c0 and
+        BitBoard.to_mask(BitBoard.mirror_columns(corner)) == 0x80c0
+}

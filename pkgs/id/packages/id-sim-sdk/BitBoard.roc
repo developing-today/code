@@ -51,6 +51,27 @@ BitBoard := { mask : U64 }.{
     count : BitBoard -> U64
     count = |board| population(board.mask, 0)
 
+    ## Clockwise quarter-turn with y increasing down the board.
+    rotate_clockwise : BitBoard -> BitBoard
+    rotate_clockwise = |board| { mask: remap(board.mask, 0, 0, |x, y| x * 8 + (7 - y)) }
+
+    ## Reflect left/right within each row; top and bottom do not move.
+    mirror_columns : BitBoard -> BitBoard
+    mirror_columns = |board| { mask: remap(board.mask, 0, 0, |x, y| y * 8 + (7 - x)) }
+
+    remap : U64, U64, U64, (U64, U64 -> U64) -> U64
+    remap = |remaining, index, output, destination| {
+        if remaining == 0 { output }
+        else {
+            mapped = if U64.bitwise_and(remaining, 1) == 0 { output }
+            else {
+                next = destination(index % 8, index / 8)
+                U64.bitwise_or(output, U64.shl_wrap(1, U64.to_u8_wrap(next)))
+            }
+            remap(U64.shr_zf_wrap(remaining, 1), index + 1, mapped, destination)
+        }
+    }
+
     ## Shift all occupied cells once, dropping cells that leave the board.
     ## Horizontal shifts never carry a cell into the next or previous row.
     step : BitBoard, Direction -> BitBoard
