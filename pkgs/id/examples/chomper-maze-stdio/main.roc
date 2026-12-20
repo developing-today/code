@@ -6,7 +6,10 @@ app [program] {
 import maze.Maze
 
 Stage := [Chase, Tutorial, PowerDrill].{}
-Model : { state : Try(Maze.State, Maze.Failure), stage : Stage, turns : List(Str), reply : Str }
+Best : { points : U64, turns : U64 }
+Record : Try(Best, [Unset])
+Records : { chase : Record, tutorial : Record, power : Record }
+Model : { state : Try(Maze.State, Maze.Failure), stage : Stage, turns : List(Str), records : Records, reply : Str }
 
 program = { init, update, view }
 
@@ -20,19 +23,20 @@ start = |stage| {
         Stage.Tutorial => ["#######", "#P.  G#", "#######", "#######", "#######", "#######", "#######"]
         Stage.PowerDrill => ["#######", "#PoG..#", "#######", "#######", "#######", "#######", "#######"]
     }
-    { state: Maze.from_map(Str.join_with(rows, "")), stage, turns: [], reply: "Eat the pellets; avoid the ghost. Type help." }
+    { state: Maze.from_map(Str.join_with(rows, "")), stage, turns: [], records: { chase: Err(Unset), tutorial: Err(Unset), power: Err(Unset) }, reply: "Eat the pellets; avoid the ghost. Type help." }
 }
 
 update : Model, Str -> Model
 update = |model, raw| match Str.trim(raw) {
-    "chase" => start(Stage.Chase)
-    "tutorial" => start(Stage.Tutorial)
-    "power" => start(Stage.PowerDrill)
+    "chase" => open_board(model, Stage.Chase)
+    "tutorial" => open_board(model, Stage.Tutorial)
+    "power" => open_board(model, Stage.PowerDrill)
     "boards" => { ..model, reply: "BOARDS tutorial: learn movement; power: practice timing a power pellet; chase: play the full maze." }
-    "restart" => start(model.stage)
-    "help" => { ..model, reply: "Use n/e/s/w or north/east/south/west; wait; moves; boards; tutorial; power; chase; restart; save; load <CM1 token>; undo; look; quit." }
+    "restart" => open_board(model, model.stage)
+    "help" => { ..model, reply: "Use n/e/s/w or north/east/south/west; wait; moves; boards; tutorial; power; chase; restart; save; load <CM1 token>; records; record <CM1 token>; undo; look; quit." }
     "look" => model
     "moves" => { ..model, reply: preview_moves(model) }
+    "records" => { ..model, reply: show_records(model.records) }
     "save" => { ..model, reply: checkpoint(model) }
     "undo" => undo(model)
     "" => model
@@ -45,11 +49,60 @@ update = |model, raw| match Str.trim(raw) {
     _ => match Str.split_on(Str.trim(raw), " ") {
         ["load", token] => match restore(token) {
             Err(_) => { ..model, reply: "ERROR invalid CM1 checkpoint" }
-            Ok(next) => { ..next, reply: "LOADED CM1" }
+            Ok(next) => { ..next, records: model.records, reply: "LOADED CM1" }
         }
+        ["record", token] => import_record(model, token)
         _ => { ..model, reply: "Unknown command. Type help." }
     }
 }
+
+open_board : Model, Stage -> Model
+open_board = |model, stage| {
+    next = start(stage)
+    { ..next, records: model.records }
+}
+
+better_record : Record, Best -> Record
+better_record = |previous, next| match previous {
+    Err(_) => Ok(next)
+    Ok(old) => {
+        if next.points > old.points or (next.points == old.points and next.turns < old.turns) { Ok(next) }
+        else { previous }
+    }
+}
+
+add_record : Records, Stage, Best -> Records
+add_record = |records, stage, achieved| match stage {
+    Stage.Chase => { ..records, chase: better_record(records.chase, achieved) }
+    Stage.Tutorial => { ..records, tutorial: better_record(records.tutorial, achieved) }
+    Stage.PowerDrill => { ..records, power: better_record(records.power, achieved) }
+}
+
+import_record : Model, Str -> Model
+import_record = |model, token| match restore(token) {
+    Err(_) => { ..model, reply: "ERROR invalid CM1 checkpoint" }
+    Ok(replayed) => match replayed.state {
+        Ok(state) => match state.status {
+            Maze.Status.Won => {
+                records = add_record(model.records, replayed.stage,
+                    { points: state.points, turns: List.len(replayed.turns) })
+                { ..model, records, reply: "RECORDED CM1 CLEAR" }
+            }
+            _ => { ..model, reply: "Not a cleared round." }
+        }
+        Err(_) => { ..model, reply: "ERROR invalid CM1 checkpoint" }
+    }
+}
+
+record_text : Record -> Str
+record_text = |entry| match entry {
+    Err(_) => "-"
+    Ok(best) => Str.join_with([U64.to_str(best.points), "/", U64.to_str(best.turns)], "")
+}
+
+show_records : Records -> Str
+show_records = |entries| Str.join_with(["BEST points/turns tutorial=", record_text(entries.tutorial),
+    " power=", record_text(entries.power), " chase=", record_text(entries.chase)], "")
 
 preview_moves : Model -> Str
 preview_moves = |model| match model.state {
@@ -94,7 +147,12 @@ move = |model, direction| match model.state {
                 Maze.Status.Won => "CLEARED"
                 Maze.Status.Lost => "CAUGHT"
             }
-            { ..model, state: Ok(next), turns: List.append(model.turns, encode(direction)), reply }
+            turns = List.append(model.turns, encode(direction))
+            records = match next.status {
+                Maze.Status.Won => add_record(model.records, model.stage, { points: next.points, turns: List.len(turns) })
+                _ => model.records
+            }
+            { ..model, state: Ok(next), turns, records, reply }
         }
     }
 }
@@ -169,7 +227,7 @@ undo = |model| {
     if n == 0 { { ..model, reply: "No turn to undo." } }
     else { match replay(model.stage, List.take_first(model.turns, n - 1)) {
         Err(_) => { ..model, reply: "ERROR unable to replay the prior board" }
-        Ok(next) => { ..next, reply: "UNDONE" }
+        Ok(next) => { ..next, records: model.records, reply: "UNDONE" }
     } }
 }
 

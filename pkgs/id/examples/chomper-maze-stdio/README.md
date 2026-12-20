@@ -30,3 +30,11 @@ Type boards to see the practice progression. After tutorial, try power
 to learn when to close in while powered, then chase for the full maze.
 The power drill is its own board and checkpoint mode. Switching boards
 starts that board fresh; use save beforehand to keep the prior round.
+
+Type records to compare personal bests per board in the current process.
+Only cleared rounds qualify; higher score wins, and ties favor fewer
+accepted turns. Board switches, restart, undo and load do not erase these
+records. Save a cleared replay as CM1 if you want to carry it between
+processes, and use record <CM1 token> to check and import that score
+without changing your current round. These are local practice records,
+not published scores or proof of live play.
