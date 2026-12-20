@@ -1,8 +1,8 @@
 import Track
 
-## A bounded subset of MML: natural notes, rests, and octave changes.
+## A bounded subset of MML: notes, rests, and octave changes.
 Source := {}.{
-    Failure := [TooManyBytes, TooManyTokens, UnexpectedByte(U64), BadLength(U64), BadOctave(U64), TrackError(Track.Failure)].{}
+    Failure := [TooManyBytes, TooManyTokens, UnexpectedByte(U64), BadLength(U64), BadOctave(U64), BadAccidental(U64), TrackError(Track.Failure)].{}
 
     parse : Str -> Try(Track.Timeline, Failure)
     parse = |text| {
@@ -48,6 +48,20 @@ read_length = |bytes, first| {
     }
 }
 
+read_pitch : List(U8), U64, U64, U64 -> Try({ pitch_class : U64, octave : U64, next : U64 }, Source.Failure)
+read_pitch = |bytes, i, octave, pc| {
+    b = at_byte(bytes, i)
+    if b == 35 or b == 43 {
+        if pc != 11 { Ok({ pitch_class: pc + 1, octave, next: i + 1 }) }
+        else if octave < 8 { Ok({ pitch_class: 0, octave: octave + 1, next: i + 1 }) }
+        else { Err(Source.Failure.BadAccidental(i)) }
+    } else if b == 45 {
+        if pc != 0 { Ok({ pitch_class: pc - 1, octave, next: i + 1 }) }
+        else if octave > 0 { Ok({ pitch_class: 11, octave: octave - 1, next: i + 1 }) }
+        else { Err(Source.Failure.BadAccidental(i)) }
+    } else { Ok({ pitch_class: pc, octave, next: i }) }
+}
+
 scan : List(U8), U64, U64, List(Track.Token) -> Try(Track.Timeline, Source.Failure)
 scan = |bytes, index, octave, tokens| {
     if index >= List.len(bytes) { match Track.lower(tokens) {
@@ -77,9 +91,12 @@ scan = |bytes, index, octave, tokens| {
                 Err(reason) => Err(reason)
                 Ok(len) => scan(bytes, len.next, octave, List.append(tokens, Track.Token.Rest(len.value)))
             }
-            Tone(pc) => match read_length(bytes, index + 1) {
+            Tone(pc) => match read_pitch(bytes, index + 1, octave, pc) {
                 Err(reason) => Err(reason)
-                Ok(len) => scan(bytes, len.next, octave, List.append(tokens, Track.Token.Note({ octave, pitch_class: pc, length: len.value })))
+                Ok(pitch) => match read_length(bytes, pitch.next) {
+                    Err(reason) => Err(reason)
+                    Ok(len) => scan(bytes, len.next, octave, List.append(tokens, Track.Token.Note({ octave: pitch.octave, pitch_class: pitch.pitch_class, length: len.value })))
+                }
             }
         } }
     }

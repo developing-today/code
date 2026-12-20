@@ -17,7 +17,7 @@ adjacent notes and rests sum to the same time as the whole span. The
 maximum tick is 12,288, matching the longest supported track. This does
 not add tempo changes or schedule playback.
 
-`Source.parse` supports a small text subset: natural notes A–G and
+`Source.parse` supports a small text subset: notes A–G and
 rests R, case insensitive, with optional lengths (default quarter note)
 and one optional dot. Notes start in octave four. Use `o0` through `o8` to select an absolute
 octave for subsequent notes. `>` raises the octave by one, and `<` lowers it.
@@ -26,5 +26,8 @@ consume neither time nor a note/rest token. ASCII whitespace can
 separate tokens; it does not separate a note from its length. For
 example, `C r8. d32.` produces two notes over 31 ticks. Errors reject the
 whole source and report zero-based byte offsets for bad symbols or
-lengths. Inputs are capped at 512 bytes and 128 tokens. Accidentals,
-tempo controls, ties, and playback are not implemented.
+lengths. A note may have one immediate sharp (# or +) or flat (-) before
+its length; the pitch is normalized into the adjacent octave where needed
+without changing the running octave. Out-of-range pitches fail at the
+accidental byte. Inputs are capped at 512 bytes and 128 tokens. Tempo
+controls, ties, and playback are not implemented.
