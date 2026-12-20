@@ -44,9 +44,10 @@ update : Model, Str -> Model
 update = |model, raw| {
     state = model.state
     match List.keep_if(Str.split_on(Str.trim(raw), " "), |w| w != "") {
-        ["help"] => { ..model, reply: "go <hub|mine|garden>; buy/sell <ore|food> <units>; fuel <units>; quote <port> <goods> <units>; market; routes; save; load <SS1 token>; undo; restart; quit." }
+        ["help"] => { ..model, reply: "go <hub|mine|garden>; buy/sell <ore|food> <units>; fuel <units>; quote <port> <goods> <units>; market; routes; deals; save; load <SS1 token>; undo; restart; quit." }
         ["market"] => { ..model, reply: "Market quotes shown above. First price is buy, second is sell." }
         ["routes"] => { ..model, reply: "Route numbers show fuel needed from this port. Zero is your current port." }
+        ["deals"] => { ..model, reply: describe_deals(state) }
         ["look"] => { ..model, reply: "Current ship." }
         ["save"] => { ..model, reply: save(model.history) }
         ["undo"] => undo(model)
@@ -104,6 +105,23 @@ apply = |model, result, reply, code| match result {
             Sector.Failure.CreditLimit => "Sale would exceed the credit cap."
         }
         { ..model, reply: message }
+    }
+}
+
+describe_deals : Sector.State -> Str
+describe_deals = |state| match Sector.opportunities(state) {
+    Err(_) => "ERROR invalid ship state."
+    Ok([]) => "No profitable trades from this ship."
+    Ok(orders) => {
+        lines = List.map(orders, |order| {
+            goods = match order.goods {
+                Sector.Goods.Ore => "ore"
+                Sector.Goods.Food => "food"
+            }
+            Str.join_with([port_name(order.destination), " ", goods, " x", U64.to_str(order.units),
+                " margin=+", U64.to_str(order.profit), " fuel=", U64.to_str(order.plan.fuel_used)], "")
+        })
+        Str.join_with(["DEALS: ", Str.join_with(lines, "; ")], "")
     }
 }
 

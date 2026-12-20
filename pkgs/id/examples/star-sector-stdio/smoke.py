@@ -61,3 +61,14 @@ assert quoted[2][-1] == quoted[6][-1] == "SS1|j:mine", quoted
 assert quoted[7][:-1] == frames[0][:-1] and quoted[7][-1] == "UNDONE", quoted
 assert quoted[8][-1] == "BYE star-sector", quoted
 print("ID_STAR_SECTOR_PREVIEW_NATIVE_OK")
+
+deals = play(("deals", "save", "go mine", "deals", "save", "buy ore 6",
+              "deals", "save", "undo", "deals", "save", "quit"))
+assert deals[1][-1] == "DEALS: mine food x4 margin=+2 fuel=2; garden ore x5 margin=+8 fuel=2", deals
+assert deals[1][:-1] == deals[0][:-1] and deals[2][-1] == "SS1|-", deals
+assert deals[4][-1] == "DEALS: hub ore x6 margin=+6 fuel=2; garden ore x6 margin=+21 fuel=3", deals
+assert deals[4][:-1] == deals[3][:-1] and deals[5][-1] == "SS1|j:mine", deals
+assert deals[7][:-1] == deals[6][:-1] and deals[7][-1] == "No profitable trades from this ship.", deals
+assert deals[8][-1] == "SS1|j:mine,b:ore:6" and deals[9][-1] == "UNDONE", deals
+assert deals[10] == deals[4] and deals[11][-1] == deals[5][-1], deals
+print("ID_STAR_SECTOR_DEALS_NATIVE_OK")

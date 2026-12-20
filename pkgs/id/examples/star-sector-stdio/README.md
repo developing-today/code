@@ -23,3 +23,9 @@ flight and sale without trading, moving, or changing undo history.
 Margin subtracts the advisory cost of replacing burned fuel at the
 departure port. Projected credits and fuel show the actual ship after
 the sale, before buying any replacement fuel.
+
+Use deals to list the profitable buy, fly, and sell plans the current
+ship can actually make. Each entry shows its best quantity, net margin
+after advisory fuel replacement, and fuel burned. It accounts for free
+hold space and credits, and leaves existing cargo, ship, and checkpoint
+unchanged. Use quote for the detailed arithmetic behind a listed deal.
