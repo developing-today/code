@@ -22,7 +22,10 @@ update = |model, raw| match Str.trim(raw) {
     "cellar" => if Inn.cellar_open(model.state) {
         { ..model, reply: "CELLAR OPEN. The inn can store provisions again." }
     } else { { ..model, reply: "CELLAR LOCKED. Reach four renown." } }
-    "help" => { ..model, reply: "forage; batch (1 herb); repair (2 wood); story (2 coins); tomorrow; cellar; look; save; load <DI1 token>; restart; quit. Repair and story once per day." }
+    "help" => { ..model, reply: "forage; batch (1 herb); repair (2 wood); story (2 coins); tomorrow; cellar; orders; dispatch <provisions|preserves|crates>; look; save; load <DI1 token>; restart; quit. Repair and story once per day." }
+    "orders" => if Inn.cellar_open(model.state) {
+        { ..model, reply: order_board }
+    } else { { ..model, reply: "CELLAR LOCKED. Reach four renown before dispatching orders." } }
     "save" => match Inn.snapshot(model.state) {
         Err(_) => { ..model, reply: "ERROR invalid inn state." }
         Ok(token) => { ..model, reply: token }
@@ -32,11 +35,49 @@ update = |model, raw| match Str.trim(raw) {
     "restart" => init(0)
     "quit" => { ..model, reply: "BYE dragon-inn" }
     _ => match Str.split_on(Str.trim(raw), " ") {
+        ["dispatch", name] => match read_order(name) {
+            Ok(order) => dispatch(model, order)
+            Err(_) => { ..model, reply: "ERROR choose provisions, preserves, or crates." }
+        }
         ["load", token] => match Inn.restore(token) {
             Err(_) => { ..model, reply: "ERROR invalid DI1 checkpoint." }
             Ok(state) => { state, reply: "LOADED DI1" }
         }
         _ => { ..model, reply: "Unknown command. Type help." }
+    }
+}
+
+read_order : Str -> Try(Inn.Order, [Invalid])
+read_order = |name| match name {
+    "provisions" => Ok(Inn.Order.Provisions)
+    "preserves" => Ok(Inn.Order.Preserves)
+    "crates" => Ok(Inn.Order.Crates)
+    _ => Err(Invalid)
+}
+
+order_board : Str
+order_board = Str.join_with(["ORDERS (one turn each):", order_line("provisions", Inn.Order.Provisions),
+    order_line("preserves", Inn.Order.Preserves), order_line("crates", Inn.Order.Crates)], " ")
+
+order_line : Str, Inn.Order -> Str
+order_line = |name, order| {
+    quote = Inn.quote_order(order)
+    Str.join_with([name, " ", U64.to_str(quote.wood), " wood + ", U64.to_str(quote.herbs),
+        " herbs -> ", U64.to_str(quote.coins), " coins."], "")
+}
+
+dispatch : Model, Inn.Order -> Model
+dispatch = |model, order| match Inn.dispatch_order(model.state, order) {
+    Ok(state) => { state, reply: "ORDER SENT." }
+    Err(reason) => {
+        reply = match reason {
+            Inn.OrderFailure.BadState => "ERROR invalid inn state."
+            Inn.OrderFailure.CellarLocked => "CELLAR LOCKED. Reach four renown before dispatching orders."
+            Inn.OrderFailure.NoTurns => "No turns left. Type tomorrow."
+            Inn.OrderFailure.NotEnoughStock => "Not enough supplies for that order."
+            Inn.OrderFailure.CoinLimit => "The order would exceed the coin limit."
+        }
+        { ..model, reply }
     }
 }
 

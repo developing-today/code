@@ -16,3 +16,8 @@ Use save to print a local DI1 checkpoint and load <token> to restore it.
 Loading preserves the current day, remaining turns, supplies and daily
 action limits. An invalid token leaves the inn unchanged. The token is
 a local practice save, not public score proof or a hosted backup.
+
+When the cellar opens, orders shows three commissions with their stock
+costs and payouts. Use dispatch provisions, dispatch preserves, or
+dispatch crates. A completed order uses one turn. Looking at the board
+or attempting an order that cannot be filled never consumes supplies.
