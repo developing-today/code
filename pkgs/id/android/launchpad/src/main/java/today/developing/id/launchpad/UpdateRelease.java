@@ -81,8 +81,13 @@ final class UpdateRelease {
     }
 
     static boolean trusted(URL url) {
-        if (!"https".equals(url.getProtocol()) || !url.getHost().equals(url.getAuthority())
+        if (url == null || !"https".equals(url.getProtocol())
+                || url.getHost() == null || url.getHost().isEmpty()
+                || !url.getHost().equals(url.getAuthority())
                 || url.getRef() != null || url.toString().contains("\\")) return false;
+        String path = url.getPath();
+        if (path == null || path.contains("//") || path.contains("/.") || path.contains("..")
+                || path.toLowerCase(java.util.Locale.ROOT).contains("%2e")) return false;
         return url.toString().startsWith(ORIGIN)
                 || url.getHost().equals("release-assets.githubusercontent.com")
                 || url.getHost().equals("objects.githubusercontent.com");
