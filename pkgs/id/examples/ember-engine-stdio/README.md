@@ -23,3 +23,9 @@ commands. Counts run from 1 to 60. A fuel batch uses one wood per load
 and is refused without any changes if it would run out of wood or
 discard fuel at full capacity. The original single commands and EE1
 checkpoints still work.
+
+Use `smelt <1-60>` to make at least that many additional ingots, stopping
+as soon as the target is reached or ore, fuel, or ingot storage runs out.
+A bellows can produce two ingots on the final tick, so the actual total
+can exceed the requested amount by one. The command reports those ticks
+and stops without advancing idle time; EE1 format is unchanged.
