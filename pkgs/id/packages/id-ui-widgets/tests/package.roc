@@ -1,1 +1,1 @@
-package [Consumer, QuestConsumer, DialogueConsumer] { widgets: "../package.roc" }
+package [Consumer, QuestConsumer, DialogueConsumer, TurnConsumer] { widgets: "../package.roc" }

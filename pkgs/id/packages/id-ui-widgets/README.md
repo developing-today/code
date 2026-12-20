@@ -28,3 +28,12 @@ the first enabled choice; all-disabled or empty choices have no focus.
 Dialogue.choose validates the current choice table and returns a selected
 identifier without sending any message or executing game effects. The
 host owns visibility, rules, presentation, and authorization.
+
+### Turn order
+
+`TurnOrder.project(round, entries, active_id)` projects up to 64 entries in
+the encounter's existing order. It retains waiting and out rows, counts
+ready entries, and marks only an explicitly selected ready row as active.
+Pass an empty ID for a phase with no actor. Stale, waiting, or out IDs are
+rejected rather than picking a replacement. This helper does not sort
+initiative, advance rounds, or apply actions.
