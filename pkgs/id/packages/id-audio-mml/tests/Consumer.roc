@@ -2,6 +2,7 @@ import mml.Track
 import mml.Tempo
 import mml.Source
 import mml.Midi
+import mml.TempoMap
 
 Consumer := {}.{}
 
@@ -227,6 +228,47 @@ expect {
     match (Source.parse(Str.join_with([full, "l32"], "")), Source.parse(Str.join_with([full, "l32c"], ""))) {
         (Ok(line), Err(Source.Failure.TooManyTokens)) =>
             List.len(line.events) == 128 and line.length_ticks == 2048
+        _ => Bool.False
+    }
+}
+
+change : U64, U64 -> TempoMap.Change
+change = |tick, bpm| { tick, bpm }
+
+expect {
+    map = [change(0, 120), change(16, 60)]
+    match (TempoMap.at(map, 0), TempoMap.at(map, 16), TempoMap.at(map, 24), TempoMap.span(map, 8, 24)) {
+        (Ok(0), Ok(500_000), Ok(1_000_000), Ok(750_000)) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect {
+    map = [change(0, 123), change(1, 117)]
+    match (TempoMap.at(map, 1), TempoMap.at(map, 2), TempoMap.span(map, 0, 1), TempoMap.span(map, 1, 2)) {
+        (Ok(30_487), Ok(62_539), Ok(left), Ok(right)) => left + right == 62_539
+        _ => Bool.False
+    }
+}
+
+expect match (
+    TempoMap.at([], 0),
+    TempoMap.at([change(1, 120)], 0),
+    TempoMap.at([change(0, 120), change(0, 60)], 0),
+    TempoMap.at([change(0, 120), change(90, 401)], 10),
+    TempoMap.at([change(0, 120), change(12289, 60)], 0),
+    TempoMap.at(List.repeat(change(0, 120), 129), 0),
+) {
+    (Err(TempoMap.Failure.InvalidMap), Err(TempoMap.Failure.InvalidMap),
+        Err(TempoMap.Failure.InvalidMap), Err(TempoMap.Failure.InvalidMap),
+        Err(TempoMap.Failure.InvalidMap), Err(TempoMap.Failure.InvalidMap)) => Bool.True
+    _ => Bool.False
+}
+
+expect {
+    map = [change(0, 20)]
+    match (TempoMap.at(map, 12288), TempoMap.at(map, 12289), TempoMap.span(map, 4, 3)) {
+        (Ok(2_304_000_000), Err(TempoMap.Failure.Outside), Err(TempoMap.Failure.Reversed)) => Bool.True
         _ => Bool.False
     }
 }
