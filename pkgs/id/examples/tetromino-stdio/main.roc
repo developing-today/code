@@ -8,27 +8,30 @@ import tetromino.PieceCells
 import tetromino.Well
 import tetromino.Replay
 
-Model : { game : Game.State, seed : U64, moves : List(Replay.Move), reply : Str }
+Model : { game : Game.State, seed : U64, moves : List(Replay.Move), ghost : List(U64), reply : Str }
 
 program = { init, update, view }
 
 init : U64 -> Model
-init = |seed| { game: Game.new(seed), seed, moves: [], reply: "Type help for drop commands." }
+init = |seed| { game: Game.new(seed), seed, moves: [], ghost: [], reply: "Type help for drop commands." }
 
 help : Str
-help = "COMMANDS: drop <column 0-9> <spawn|right|reverse|left>; save; load <checkpoint>; restart; quit."
+help = "COMMANDS: drop <column 0-9> <spawn|right|reverse|left>; preview <column> <facing>; hide; save; load <checkpoint>; restart; quit."
 
 update : Model, Str -> Model
 update = |model, raw| {
     fields = List.keep_if(Str.split_on(Str.trim(raw), " "), |field| field != "")
     match fields {
-        ["drop", column, facing] => match (Str.to_utf8(column), parse_facing(facing)) {
+        [action, column, facing] => if action != "drop" and action != "preview" { { ..model, reply: help } }
+        else { match (Str.to_utf8(column), parse_facing(facing)) {
             ([byte], Ok(direction)) =>
-                if byte >= 48 and byte <= 57 { play(model, U8.to_u64(byte - 48), direction) }
-                else { { ..model, reply: "ERROR invalid column" } }
+                if byte < 48 or byte > 57 { { ..model, reply: "ERROR invalid column" } }
+                else if action == "preview" { preview(model, U8.to_u64(byte - 48), direction) }
+                else { play(model, U8.to_u64(byte - 48), direction) }
             _ => { ..model, reply: "ERROR invalid drop syntax" }
-        }
-        ["restart"] => { ..model, game: Game.new(model.seed), moves: [], reply: "RESTARTED" }
+        } }
+        ["hide"] => { ..model, ghost: [], reply: "HIDDEN" }
+        ["restart"] => { ..model, game: Game.new(model.seed), moves: [], ghost: [], reply: "RESTARTED" }
         ["save"] => { ..model, reply: "SAVE ${checkpoint(model)}" }
         ["load", saved] => restore(model, saved)
         ["help"] => { ..model, reply: help }
@@ -47,7 +50,7 @@ play = |model, column, facing| {
         Ok(turn) => {
             accepted : Replay.Move
             accepted = { column, facing }
-            { ..model, game: turn.state, moves: List.append(model.moves, accepted),
+            { ..model, game: turn.state, moves: List.append(model.moves, accepted), ghost: [],
                 reply: "LOCK row=${U64.to_str(turn.landing_row)} cleared=${U64.to_str(List.len(turn.cleared))}" }
         }
     } }
@@ -62,6 +65,22 @@ parse_facing = |face| match face {
     _ => Err(Invalid)
 }
 
+
+preview : Model, U64, PieceCells.Facing -> Model
+preview = |model, column, facing| {
+    if model.game.topped_out { { ..model, reply: "ERROR game over; type restart" } }
+    else { match Well.hard_drop(model.game.board, model.game.current, facing, column, 0) {
+        Err(_) => { ..model, reply: "ERROR invalid placement" }
+        Ok(landing) => {
+            shape = PieceCells.cells(model.game.current, facing)
+            ghost = List.map(shape, |cell| (landing.y + cell.y) * 10 + column + cell.x)
+            clears = Well.clear_full(landing.board)
+            { ..model, ghost,
+                reply: "PREVIEW row=${U64.to_str(landing.y)} clears=${U64.to_str(List.len(clears.rows))}" }
+        }
+    } }
+}
+
 piece_name : PieceCells.Kind -> Str
 piece_name = |kind| match kind {
     PieceCells.Kind.I => "I"
@@ -73,11 +92,11 @@ piece_name = |kind| match kind {
     PieceCells.Kind.Z => "Z"
 }
 
-show_row : U64 -> Str
-show_row = |row| {
+show_row : U64, U64, List(U64) -> Str
+show_row = |row, y, ghost| {
     cells = List.map_with_index(List.repeat(0.U8, 10), |_, i| {
         bit = U64.shl_wrap(1.U64, U64.to_u8_wrap(i))
-        if U64.bitwise_and(row, bit) != 0 { "#" } else { "." }
+        if U64.bitwise_and(row, bit) != 0 { "#" } else if List.any(ghost, |cell| cell == y * 10 + i) { "o" } else { "." }
     })
     Str.join_with(cells, "")
 }
@@ -86,7 +105,7 @@ view : Model -> Str
 view = |model| {
     outcome = if model.game.topped_out { "game_over" } else { "playing" }
     title = "TETROMINO piece=${piece_name(model.game.current)} ${outcome}"
-    rows = List.map(Well.row_masks(model.game.board), show_row)
+    rows = List.map_with_index(Well.row_masks(model.game.board), |row, y| show_row(row, y, model.ghost))
     Str.join_with(List.append(List.prepend(rows, title), model.reply), "\n")
 }
 
@@ -110,7 +129,7 @@ restore = |model, saved| match Str.split_on(saved, ":") {
     ["TET1", raw_seed, raw_moves] => match (read_seed(raw_seed), read_moves(raw_moves)) {
         (Ok(seed), Ok(moves)) => match Replay.play(seed, moves) {
             Err(_) => { ..model, reply: "ERROR checkpoint replay refused" }
-            Ok(proof) => { game: proof.final, seed, moves, reply: "RESTORED" }
+            Ok(proof) => { game: proof.final, seed, moves, ghost: [], reply: "RESTORED" }
         }
         _ => { ..model, reply: "ERROR invalid checkpoint" }
     }

@@ -13,3 +13,8 @@ Type save to print a copyable checkpoint and load followed by that TET1
 token to reconstruct the board from its seed and accepted commands. A bad
 or impossible checkpoint leaves the current board unchanged. The example
 does not write files, and limits each portable run to 256 accepted turns.
+
+Use preview with the same column and facing as drop to show the landing
+outline (o) and prospective line clears. It does not consume a piece,
+change the locked board, or enter the checkpoint. Hide clears the
+outline; a successful drop, restart, or restore also clears it.

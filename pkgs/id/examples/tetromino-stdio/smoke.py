@@ -51,3 +51,24 @@ assert after[2][-1] == "ERROR checkpoint replay refused", after
 assert after[3][-1] == "ERROR invalid checkpoint", after
 assert after[4][-1] == f"SAVE {saves[1]}", after
 print("ID_TETROMINO_NATIVE_SAVE_OK")
+
+preview_commands = ("save", "preview 0 spawn", "save", "preview 9 spawn", "hide", "preview 0 spawn", "drop 0 spawn", "quit")
+preview_run = subprocess.run(
+    [str(native)], input="\n".join(preview_commands) + "\n", check=True,
+    capture_output=True, text=True, timeout=20,
+)
+preview_frames = [part.splitlines() for part in
+                  re.split(r"(?m)(?=^TETROMINO piece=)", preview_run.stdout)
+                  if part.startswith("TETROMINO piece=")]
+assert len(preview_frames) == len(preview_commands) + 1, preview_frames
+start, before_save, ghost, during_save, rejected, hidden, shown_again, committed, exiting = preview_frames
+assert ghost[0] == start[0] and ghost[-1].startswith("PREVIEW row="), ghost
+assert sum(row.count("o") for row in ghost[1:21]) == 4, ghost
+assert all("#" not in row for row in ghost[1:21]), ghost
+assert before_save[-1] == during_save[-1] and before_save[-1].startswith("SAVE TET1:"), preview_frames
+assert rejected[:-1] == ghost[:-1] and rejected[-1] == "ERROR invalid placement", rejected
+assert hidden[:-1] == start[:-1] and shown_again[:-1] == ghost[:-1], preview_frames
+assert committed[:-1] == locked[:-1], committed
+assert committed[1:21] == [row.replace("o", "#") for row in ghost[1:21]], committed
+assert exiting[-1] == "BYE tetromino", exiting
+print("ID_TETROMINO_GHOST_OK")
