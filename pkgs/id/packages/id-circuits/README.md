@@ -11,3 +11,10 @@ The helper checks the resistance sum and reduces before multiplying; if
 the result still cannot fit in the integer representation, it returns
 `Overflow`. It does not model loads, tolerance, temperature, ratings,
 or safe installation. Existing calculator code is unchanged.
+
+`Series.resistance` returns the exact sum of 1–64 whole-ohm resistances,
+refusing overflow. Zero-ohm terms may be present. `Series.current`
+divides nonnegative microvolts by the total whole ohms and returns
+the whole microamps plus an exact remainder/denominator. A zero total
+resistance is an error even at zero voltage. This ideal arithmetic does
+not estimate component ratings, heating, source losses, or safety.
