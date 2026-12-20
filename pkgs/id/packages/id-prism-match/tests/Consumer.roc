@@ -2,6 +2,7 @@ import prism.Runs
 import prism.Turn
 import prism.Cascade
 import prism.Refill
+import prism.Round
 
 Consumer := {}.{}
 
@@ -124,4 +125,40 @@ expect match (Refill.fill({ columns: 2, rows: 1 }, [0, 0], 0), Refill.fill({ col
 expect match (Refill.fill({ columns: 9, rows: 1 }, [], 0), Refill.fill({ columns: 2, rows: 2 }, [0, 1], 0)) {
     (Err(Runs.Failure.InvalidBounds), Err(Runs.Failure.InvalidTiles)) => Bool.True
     _ => Bool.False
+}
+
+expect {
+    bounds : Runs.Bounds
+    bounds = { columns: 3, rows: 2 }
+    tiles : List(U8)
+    tiles = [1, 1, 1, 2, 3, 4]
+    match (Round.resolve(bounds, tiles, 23, 1), Round.resolve(bounds, tiles, 23, 2)) {
+        (Ok(first), Ok(full)) => match Round.resolve(bounds, first.tiles, first.seed, 1) {
+            Ok(resumed) => first.pending and first.tiles == [5, 5, 5, 2, 3, 4] and
+                first.waves == [[0, 1, 2]] and !resumed.pending and !full.pending and
+                full.tiles == [3, 1, 3, 2, 3, 4] and full.tiles == resumed.tiles and
+                full.seed == resumed.seed and full.waves == List.concat(first.waves, resumed.waves)
+            Err(_) => Bool.False
+        }
+        _ => Bool.False
+    }
+}
+
+expect match Round.play({ columns: 3, rows: 2 }, [1, 2, 1, 3, 1, 4], 0, 1, 1, 4) {
+    Ok(result) => result.waves == [[0, 1, 2]] and result.seed == 1291394886 and
+        result.tiles == [1, 6, 6, 3, 2, 4] and !result.pending
+    Err(_) => Bool.False
+}
+
+expect {
+    bounds : Runs.Bounds
+    bounds = { columns: 3, rows: 2 }
+    tiles : List(U8)
+    tiles = [1, 2, 1, 3, 1, 4]
+    match (Round.resolve(bounds, tiles, 0, 1), Round.resolve(bounds, tiles, 0, 0),
+        Round.resolve(bounds, tiles, 0, 17), Round.play(bounds, tiles, 0, 1, 0, 3)) {
+        (Ok(unchanged), Err(Round.Failure.BadBudget), Err(Round.Failure.BadBudget), Err(Round.Failure.BadSwap(Turn.Failure.NoMatch))) =>
+            unchanged.seed == 0 and unchanged.tiles == tiles and !unchanged.pending and List.len(unchanged.waves) == 0
+        _ => Bool.False
+    }
 }
