@@ -50,3 +50,14 @@ assert saves[24][:-1] == frames[10][:-1] and saves[24][-1] == "UNDONE", saves
 assert saves[25][:-1] == frames[8][:-1] and saves[25][-1] == "UNDONE", saves
 assert saves[26] == frames[10] and saves[27][-1] == "BYE star-sector", saves
 print("ID_STAR_SECTOR_CHECKPOINT_OK")
+
+quoted = play(("go mine", "save", "quote garden ore 6", "quote hub ore 3",
+               "quote hub food 7", "save", "undo", "quit"))
+assert quoted[3][-1] == "QUOTE buy=18 sale=48 fuel-used=3 replacement=9 margin=+21 projected-credits=60 projected-fuel=3", quoted
+assert quoted[4][-1] == "QUOTE buy=9 sale=15 fuel-used=2 replacement=6 margin=0 projected-credits=36 projected-fuel=4", quoted
+assert quoted[5][-1] == "ERROR units outside bounds.", quoted
+assert all(f[:-1] == quoted[1][:-1] for f in quoted[2:7]), quoted
+assert quoted[2][-1] == quoted[6][-1] == "SS1|j:mine", quoted
+assert quoted[7][:-1] == frames[0][:-1] and quoted[7][-1] == "UNDONE", quoted
+assert quoted[8][-1] == "BYE star-sector", quoted
+print("ID_STAR_SECTOR_PREVIEW_NATIVE_OK")

@@ -44,7 +44,7 @@ update : Model, Str -> Model
 update = |model, raw| {
     state = model.state
     match List.keep_if(Str.split_on(Str.trim(raw), " "), |w| w != "") {
-        ["help"] => { ..model, reply: "go <hub|mine|garden>; buy/sell <ore|food> <units>; fuel <units>; market; routes; save; load <SS1 token>; undo; restart; quit." }
+        ["help"] => { ..model, reply: "go <hub|mine|garden>; buy/sell <ore|food> <units>; fuel <units>; quote <port> <goods> <units>; market; routes; save; load <SS1 token>; undo; restart; quit." }
         ["market"] => { ..model, reply: "Market quotes shown above. First price is buy, second is sell." }
         ["routes"] => { ..model, reply: "Route numbers show fuel needed from this port. Zero is your current port." }
         ["look"] => { ..model, reply: "Current ship." }
@@ -63,6 +63,13 @@ update = |model, raw| {
         ["fuel", value] => match read_amount(value) {
             Ok(units) => apply(model, Sector.refuel(state, units), "REFUELED", Str.join_with(["r", value], ":"))
             Err(_) => { ..model, reply: "ERROR enter units 1 through 9." }
+        }
+        ["quote", destination, word, value] => match (read_port(destination), read_goods(word), read_amount(value)) {
+            (Ok(dest), Ok(goods), Ok(units)) => match Sector.preview(state, dest, goods, units) {
+                Ok(plan) => { ..model, reply: describe_quote(plan) }
+                Err(reason) => apply(model, Err(reason), "", "")
+            }
+            _ => { ..model, reply: "ERROR enter quote <port> <ore|food> <units>." }
         }
         ["buy", word, value] => match (read_goods(word), read_amount(value)) {
             (Ok(goods), Ok(units)) => apply(model, Sector.buy(state, goods, units), "BOUGHT", Str.join_with(["b", word, value], ":"))
@@ -98,6 +105,19 @@ apply = |model, result, reply, code| match result {
         }
         { ..model, reply: message }
     }
+}
+
+describe_quote : Sector.Preview -> Str
+describe_quote = |plan| {
+    margin = match plan.margin {
+        Sector.Margin.Profit(amount) => Str.join_with(["+", U64.to_str(amount)], "")
+        Sector.Margin.Loss(amount) => Str.join_with(["-", U64.to_str(amount)], "")
+        Sector.Margin.Even => "0"
+    }
+    Str.join_with(["QUOTE buy=", U64.to_str(plan.spent), " sale=", U64.to_str(plan.earned),
+        " fuel-used=", U64.to_str(plan.fuel_used), " replacement=", U64.to_str(plan.replacement_cost),
+        " margin=", margin, " projected-credits=", U64.to_str(plan.after_sale.credits),
+        " projected-fuel=", U64.to_str(plan.after_sale.fuel)], "")
 }
 
 save : List(Str) -> Str
