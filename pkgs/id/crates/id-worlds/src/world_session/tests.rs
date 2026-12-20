@@ -578,6 +578,20 @@ mod tests {
         // Oracle: a synced journal receipt survives a real actor shutdown and
         // restore; the same capability/attempt returns the original response,
         // while changed values are refused without adding another receipt.
+        async fn form_receipts(world: &WorldHandle) -> Vec<serde_json::Value> {
+            let (events, _) = admin_history(WorldService::new(
+                world.clone(),
+                Some("admin".to_owned()),
+            ))
+            .await;
+            events
+                .iter()
+                .filter_map(|frame| frame["event"]["kind"]["data"]["event"].as_str())
+                .filter_map(|event| serde_json::from_str::<serde_json::Value>(event).ok())
+                .filter(|event| event["cap"] == "form.result")
+                .collect()
+        }
+
         let dir = tempfile::tempdir().unwrap();
         let journal_path = dir.path().join("journal.jsonl");
         let limits = WorldLimits::default();
@@ -635,6 +649,7 @@ mod tests {
             results.lock().unwrap()[0]["attempt_id"],
             "host-restart-attempt-0001"
         );
+        eprintln!("FORM_RECEIPT_PHASE before_shutdown={}", form_receipts(&world).await.len());
         first.close().await;
         world.shutdown().await.unwrap();
         drop(world);
@@ -650,6 +665,7 @@ mod tests {
             Some(Box::new(journal)),
             Some(WorldHandle::host_device_manifest()),
         );
+        eprintln!("FORM_RECEIPT_PHASE after_restore={}", form_receipts(&restarted).await.len());
         let mut retry_peer = Peer::connect(
             WorldService::new(restarted.clone(), Some("admin".to_owned())),
             SessionConfig::default(),
@@ -678,6 +694,7 @@ mod tests {
         assert_eq!(retry["ok"], true);
         assert_eq!(retry["attempt_id"], "host-restart-attempt-0001");
         assert_eq!(retry["revision"], 4);
+        eprintln!("FORM_RECEIPT_PHASE after_matching_retry={}", form_receipts(&restarted).await.len());
 
         retry_peer
             .say(serde_json::json!({
