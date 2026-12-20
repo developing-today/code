@@ -95,3 +95,53 @@ expect match Arrangement.repeat_with_tempos(phrase, tempo_changes, 2, 4) {
     }
     _ => Bool.False
 }
+
+expect match Arrangement.transpose(phrase, Arrangement.Direction.Up, 7) {
+    Ok(line) => line.length_ticks == 12 and
+        List.map(line.events, |note| (note.start_tick, note.duration_ticks, note.midi)) == [(2, 3, 67), (6, 1, 69)]
+    Err(_) => Bool.False
+}
+
+expect match Arrangement.transpose(phrase, Arrangement.Direction.Down, 60) {
+    Ok(line) => List.map(line.events, |note| note.midi) == [0, 2]
+    Err(_) => Bool.False
+}
+
+expect match (Arrangement.transpose(phrase, Arrangement.Direction.Up, 65),
+    Arrangement.transpose(phrase, Arrangement.Direction.Up, 66),
+    Arrangement.transpose(phrase, Arrangement.Direction.Down, 61)) {
+    (Ok(line), Err(Arrangement.TransposeFailure.OutOfRange(1)), Err(Arrangement.TransposeFailure.OutOfRange(0))) =>
+        List.map(line.events, |note| note.midi) == [125, 127]
+    _ => Bool.False
+}
+
+expect match (Arrangement.transpose(phrase, Arrangement.Direction.Down, 128),
+    Arrangement.transpose({ ..phrase, length_ticks: 12289 }, Arrangement.Direction.Up, 0),
+    Arrangement.transpose({ ..phrase, events: [{ start_tick: 0, duration_ticks: 0, midi: 61 }] },
+        Arrangement.Direction.Down, 1)) {
+    (Err(Arrangement.TransposeFailure.AmountTooLarge),
+        Err(Arrangement.TransposeFailure.InvalidInput(Arrangement.Failure.InvalidPhrase)),
+        Err(Arrangement.TransposeFailure.InvalidInput(Arrangement.Failure.BadEvent(0)))) => Bool.True
+    _ => Bool.False
+}
+
+expect match (Arrangement.transpose(phrase, Arrangement.Direction.Down, 0),
+    Arrangement.transpose({ length_ticks: 12, events: [] }, Arrangement.Direction.Up, 127)) {
+    (Ok(same), Ok(silent)) => same.length_ticks == phrase.length_ticks and
+        List.map(same.events, |note| note.midi) == [60, 62] and
+        silent.length_ticks == 12 and List.len(silent.events) == 0
+    _ => Bool.False
+}
+
+expect match Arrangement.transpose(phrase, Arrangement.Direction.Up, 12) {
+    Ok(high) => match Arrangement.repeat_with_tempos(high, tempo_changes, 2, 4) {
+        Ok(score) => match Midi.encode_with_tempos(score.timeline, score.tempos) {
+            Ok(bytes) => List.map(score.timeline.events, |note| note.midi) == [72, 74, 72, 74] and
+                tempo_pairs(score) == [(0, 120), (8, 90), (12, 60), (16, 120), (24, 90), (28, 60)] and
+                List.take_first(bytes, 4) == [77, 84, 104, 100]
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+    _ => Bool.False
+}

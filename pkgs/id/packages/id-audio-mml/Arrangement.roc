@@ -34,6 +34,42 @@ Arrangement := {}.{
             } }
         }
     }
+    Direction := [Up, Down].{}
+    TransposeFailure := [AmountTooLarge, InvalidInput(Failure), OutOfRange(U64)].{}
+
+    ## Shift pitch without touching time. Reject the entire phrase if any
+    ## result is outside MIDI 0 through 127; return its zero-based index.
+    transpose : Track.Timeline, Direction, U64 -> Try(Track.Timeline, TransposeFailure)
+    transpose = |phrase, direction, steps| {
+        if steps > 127 { Err(TransposeFailure.AmountTooLarge) }
+        else if phrase.length_ticks > 12288 or List.len(phrase.events) > 128 {
+            Err(TransposeFailure.InvalidInput(Failure.InvalidPhrase))
+        } else { match validate(phrase) {
+            Err(reason) => Err(TransposeFailure.InvalidInput(reason))
+            Ok(_) => {
+                events = List.fold_with_index(phrase.events, Ok([]), |acc, note, index| match acc {
+                    Err(reason) => Err(reason)
+                    Ok(done) => {
+                        midi = match direction {
+                            Direction.Up => if note.midi > 127 - steps { Err(TransposeFailure.OutOfRange(index)) }
+                                else { Ok(note.midi + steps) }
+                            Direction.Down => if note.midi < steps { Err(TransposeFailure.OutOfRange(index)) }
+                                else { Ok(note.midi - steps) }
+                        }
+                        match midi {
+                            Err(reason) => Err(reason)
+                            Ok(pitch) => Ok(List.append(done, { ..note, midi: pitch }))
+                        }
+                    }
+                })
+                match events {
+                    Err(reason) => Err(reason)
+                    Ok(output) => Ok({ ..phrase, events: output })
+                }
+            }
+        } }
+    }
+
     Score := { timeline : Track.Timeline, tempos : List(TempoMap.Change) }.{}
     TempoFailure := [InvalidTempo, TooManyTempos, InvalidArrangement(Failure)].{}
 

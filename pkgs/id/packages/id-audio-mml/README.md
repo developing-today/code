@@ -71,3 +71,9 @@ the preceding phrase's final tempo remains in effect. With zero gap the
 new opening tempo wins over an end marker at the same tick, so the output
 remains strictly ordered and suitable for Midi.encode_with_tempos.
 A map with more than 128 effective changes is refused rather than trimmed.
+
+`Arrangement.transpose(timeline, Up|Down, semitones)` shifts pitch without
+changing tick positions, note lengths, or silence. It validates the input
+phrase and rejects the whole operation if a note would fall outside MIDI
+0–127, giving the zero-based note index. Tempo maps are separate and can
+be passed through unchanged to the exporter.
