@@ -16,3 +16,8 @@ counts and cleared total, and changes nothing if a legal swap already
 exists. To practice with a custom settled board, use layout followed by
 36 row-major digits from 1 to 6. A custom layout resets the cleared total
 and replay seed; layouts that already contain matches are refused.
+
+`undo` restores the board, exact refill seed, and cleared count before the last
+successful swap, including any cascade steps. It works while cascades are pending.
+An invalid move doesn't use it up; a new layout, restart, or successful shuffle
+clears it. The game holds one undo in memory, not a saved history.

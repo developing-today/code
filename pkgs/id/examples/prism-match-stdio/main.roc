@@ -8,7 +8,8 @@ import prism.Round
 import prism.Hint
 import prism.Shuffle
 
-Model : { board : List(U8), seed : U64, start_seed : U64, cleared : U64, pending : Bool, reply : Str }
+Snapshot : { board : List(U8), seed : U64, cleared : U64 }
+Model : { board : List(U8), seed : U64, start_seed : U64, cleared : U64, pending : Bool, prior : List(Snapshot), reply : Str }
 
 program = { init, update, view }
 
@@ -25,7 +26,7 @@ init = |seed| {
         3, 4, 5, 6, 1, 2,
         5, 6, 1, 2, 3, 4,
     ]
-    { board, seed, start_seed: seed, cleared: 0, pending: Bool.False,
+    { board, seed, start_seed: seed, cleared: 0, pending: Bool.False, prior: [],
         reply: "Try swap 1 7. Type help for commands." }
 }
 
@@ -35,9 +36,10 @@ update = |model, raw| {
     match fields {
         ["restart"] => init(model.start_seed)
         ["quit"] => { ..model, reply: "BYE prism-match" }
-        ["help"] => { ..model, reply: "swap <from> <to>; hint; shuffle; layout <36 digits>; continue; restart; quit. Cells 0-35 are row-major." }
+        ["help"] => { ..model, reply: "swap <from> <to>; hint; undo; shuffle; layout <36 digits>; continue; restart; quit. Cells 0-35 are row-major." }
         ["layout", raw_layout] => practice(model, raw_layout)
         ["shuffle"] => recover(model)
+        ["undo"] => undo(model)
         ["hint"] => match Hint.first(bounds, model.board) {
             Err(_) => { ..model, reply: "Resolve pending matches first." }
             Ok(Hint.Choice.NoMove) => { ..model, reply: "No legal swaps. Type shuffle or restart." }
@@ -50,7 +52,7 @@ update = |model, raw| {
         ["swap", a, b] =>
             if model.pending { { ..model, reply: "Type continue before a new swap." } }
             else { match (number(a), number(b)) {
-                (Ok(left), Ok(right)) => apply(model, Round.play(bounds, model.board, model.seed, 16, left, right))
+                (Ok(left), Ok(right)) => play(model, left, right)
                 _ => { ..model, reply: "ERROR use swap <from> <to>" }
             } }
         [] => model
@@ -69,7 +71,7 @@ practice = |model, raw| {
         match Runs.matched(bounds, tiles) {
             Ok(cleared) =>
                 if List.len(cleared) != 0 { { ..model, reply: "ERROR layout already has matches" } }
-                else { ..model, board: tiles, seed: model.start_seed, cleared: 0, pending: Bool.False, reply: "PRACTICE layout loaded" }
+                else { ..model, board: tiles, seed: model.start_seed, cleared: 0, pending: Bool.False, prior: [], reply: "PRACTICE layout loaded" }
             Err(_) => { ..model, reply: "ERROR invalid layout" }
         }
     }
@@ -82,8 +84,25 @@ recover = |model| {
         Err(_) => { ..model, reply: "ERROR no settled replacement found; type restart" }
         Ok(result) =>
             if result.attempts == 0 { { ..model, reply: "Board already has a legal swap." } }
-            else { ..model, board: result.tiles, seed: result.seed, reply: "SHUFFLED: legal swap available." }
+            else { ..model, board: result.tiles, seed: result.seed, prior: [], reply: "SHUFFLED: legal swap available." }
     } }
+}
+
+play : Model, U64, U64 -> Model
+play = |model, left, right| match Round.play(bounds, model.board, model.seed, 16, left, right) {
+    Err(reason) => apply(model, Err(reason))
+    Ok(turn) => {
+        previous : Snapshot
+        previous = { board: model.board, seed: model.seed, cleared: model.cleared }
+        apply({ ..model, prior: [previous] }, Ok(turn))
+    }
+}
+
+undo : Model -> Model
+undo = |model| match List.get(model.prior, 0) {
+    Err(_) => { ..model, reply: "No swap to undo." }
+    Ok(previous) => { ..model, board: previous.board, seed: previous.seed, cleared: previous.cleared,
+        pending: Bool.False, prior: [], reply: "UNDID last swap." }
 }
 
 apply : Model, Try(Round.Result, Round.Failure) -> Model

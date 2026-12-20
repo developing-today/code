@@ -46,3 +46,23 @@ assert sorted(tiles) == sorted(dead) and "".join(tiles) != dead, recovery
 assert recovery[6][:-1] == recovery[5][:-1] and recovery[6][-1].startswith("HINT swap "), recovery
 assert recovery[7] == recovery[0] and recovery[8][-1] == "BYE prism-match", recovery
 print("ID_PRISM_NATIVE_SHUFFLE_OK")
+
+undo_commands = ("undo", "swap 1 7", "swap 0 35", "undo", "undo", "swap 1 7",
+                 "layout " + dead, "undo", "restart", "undo", "quit")
+undo_run = subprocess.run(
+    [str(native)], input="\n".join(undo_commands) + "\n", check=True,
+    capture_output=True, text=True, timeout=20,
+)
+undo_frames = [part.splitlines() for part in
+               re.split(r"(?m)(?=^PRISM MATCH )", undo_run.stdout)
+               if part.startswith("PRISM MATCH ")]
+assert len(undo_frames) == len(undo_commands) + 1, undo_frames
+assert undo_frames[1][:-1] == fresh[:-1] and undo_frames[1][-1] == "No swap to undo."
+assert undo_frames[2] == played and undo_frames[3][:-1] == played[:-1], undo_frames
+assert undo_frames[4][:-1] == fresh[:-1] and undo_frames[4][-1] == "UNDID last swap."
+assert undo_frames[5] == undo_frames[1] and undo_frames[6] == played, undo_frames
+assert undo_frames[7][-1] == "PRACTICE layout loaded" and undo_frames[8][-1] == "No swap to undo."
+assert undo_frames[7][:-1] == undo_frames[8][:-1], undo_frames
+assert undo_frames[9] == fresh and undo_frames[10] == undo_frames[1], undo_frames
+assert undo_frames[11][-1] == "BYE prism-match", undo_frames
+print("ID_PRISM_NATIVE_UNDO_OK")
