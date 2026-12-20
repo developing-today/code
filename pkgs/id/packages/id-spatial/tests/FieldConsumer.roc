@@ -44,3 +44,33 @@ expect match (
     (Err(FieldOfView.Failure.RadiusTooLarge), Err(FieldOfView.Failure.TraceFailure(GridLine.Failure.Outside))) => Bool.True
     _ => Bool.False
 }
+
+left_eye : FieldOfView.Observer
+left_eye = { cell: at(0, 0), radius: 1 }
+
+mid_eye : FieldOfView.Observer
+mid_eye = { cell: at(1, 1), radius: 1 }
+
+expect match (FieldOfView.scan_many(bounds, [left_eye, mid_eye], 14, |_| Bool.False),
+    FieldOfView.scan_many(bounds, [mid_eye, left_eye], 14, |_| Bool.False)) {
+    (Ok(first), Ok(second)) => first.trace_cells == 14 and second.trace_cells == 14
+        and coords(first.visible) == [(0,0), (1,0), (0,1), (1,1), (2,1), (1,2)]
+        and coords(first.visible) == coords(second.visible)
+    _ => Bool.False
+}
+
+expect match (FieldOfView.scan_many(bounds, [left_eye, mid_eye], 13, |_| crash "budget precedes opacity"),
+    FieldOfView.scan_many(bounds, [left_eye, { ..mid_eye, radius: 17 }], 999, |_| crash "input validation precedes opacity"),
+    FieldOfView.scan_many(bounds, List.repeat(left_eye, 17), 999, |_| crash "size validation precedes opacity")) {
+    (Err(FieldOfView.GroupFailure.Scan(FieldOfView.Failure.OverTraceBudget)),
+     Err(FieldOfView.GroupFailure.Scan(FieldOfView.Failure.RadiusTooLarge)),
+     Err(FieldOfView.GroupFailure.TooManyObservers)) => Bool.True
+    _ => Bool.False
+}
+
+expect match (FieldOfView.scan_many(bounds, [], 0, |_| crash "no observers"),
+    FieldOfView.scan_many(bounds, [left_eye, left_eye], 10, |_| Bool.False)) {
+    (Ok(empty), Ok(duplicate)) => List.len(empty.visible) == 0 and empty.trace_cells == 0
+        and coords(duplicate.visible) == [(0,0), (1,0), (0,1)] and duplicate.trace_cells == 10
+    _ => Bool.False
+}

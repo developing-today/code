@@ -51,3 +51,10 @@ known prior state. It refuses outside, repeated, out-of-order, or unchanged
 entries and returns no partially replaced state. Match the correct base
 before calling it: a redraw list does not prove its identity or grant
 access to any tile.
+
+`FieldOfView.scan_many` combines up to 16 observers into one row-major
+union. Each geometric ray contributes to the shared budget even when
+observers overlap. All origins and radii are validated and the total
+is checked before querying opacity. Empty groups return an empty sight
+list. As with `Fog.observe`, callers choose which observers may share a
+view; the helper grants no access or team membership.
