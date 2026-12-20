@@ -39,8 +39,6 @@
 //! sizes, content hashes) and returns a plan. Reading hot stores,
 //! encoding Parquet, and uploading objects remain on #21512.
 
-use std::collections::BTreeMap;
-
 /// The smallest segment the planner will seal on size grounds
 /// (64 MiB), from the issue's 64–256 MiB band.
 pub const MIN_SEGMENT_BYTES: u64 = 64 * 1024 * 1024;
@@ -155,6 +153,19 @@ impl SubjectBloom {
             .iter()
             .all(|probe| self.bits[probe / 64] & (1u64 << (probe % 64)) != 0)
     }
+
+    /// Whether no subjects have been inserted into this Bloom filter.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        let mut idx = 0;
+        while idx < self.bits.len() {
+            if self.bits[idx] != 0 {
+                return false;
+            }
+            idx += 1;
+        }
+        true
+    }
 }
 
 /// One planned segment: a contiguous, sorted run of events for one
@@ -219,6 +230,34 @@ impl CompactionPlan {
         }
         *hasher.finalize().as_bytes()
     }
+
+    /// Total planned events across all segments.
+    #[must_use]
+    pub fn total_events(&self) -> u64 {
+        self.segments
+            .iter()
+            .fold(0u64, |acc, seg| acc.saturating_add(seg.event_count))
+    }
+
+    /// Total encoded bytes across all planned segments.
+    #[must_use]
+    pub fn total_bytes(&self) -> u64 {
+        self.segments
+            .iter()
+            .fold(0u64, |acc, seg| acc.saturating_add(seg.total_bytes))
+    }
+
+    /// Number of single-event oversize segments in this plan.
+    #[must_use]
+    pub fn oversize_count(&self) -> usize {
+        self.segments.iter().filter(|seg| seg.oversize).count()
+    }
+
+    /// Whether any sort-key conflicts were detected and refused.
+    #[must_use]
+    pub fn has_conflicts(&self) -> bool {
+        !self.conflicts.is_empty()
+    }
 }
 
 /// Plan a compaction over `events` under `config`. The input order
@@ -235,21 +274,35 @@ pub fn plan(events: &[ColdEvent], config: &CompactionConfig) -> CompactionPlan {
         conflicts: Vec::new(),
         duplicates_dropped: 0,
     };
-    if !config.is_valid() {
+    if !config.is_valid() || events.is_empty() {
         return outcome;
     }
 
-    // Group by full sort key to dedupe and detect conflicts.
-    let mut by_key: BTreeMap<(&str, &str, &str, &str, u64), Vec<&ColdEvent>> = BTreeMap::new();
-    for event in events {
-        by_key.entry(event.sort_key()).or_default().push(event);
-    }
-    let mut clean: Vec<&ColdEvent> = Vec::new();
-    for (key, group) in &by_key {
-        let mut hashes: Vec<[u8; 32]> = group.iter().map(|event| event.hash).collect();
-        hashes.sort();
-        hashes.dedup();
-        if hashes.len() > 1 {
+    // Sort references once in a single contiguous buffer instead of allocating
+    // per-key BTreeMap nodes and Vecs for every event.
+    let mut sorted: Vec<&ColdEvent> = events.iter().collect();
+    sorted.sort_unstable_by_key(|event| event.sort_key());
+
+    let mut clean: Vec<&ColdEvent> = Vec::with_capacity(sorted.len());
+    let mut idx = 0usize;
+    while idx < sorted.len() {
+        let first = sorted[idx];
+        let key = first.sort_key();
+        let mut end = idx + 1;
+        let mut conflict = false;
+        while end < sorted.len() && sorted[end].sort_key() == key {
+            if sorted[end].hash != first.hash {
+                conflict = true;
+            }
+            end += 1;
+        }
+        if conflict {
+            let mut hashes: Vec<[u8; 32]> = sorted[idx..end]
+                .iter()
+                .map(|event| event.hash)
+                .collect();
+            hashes.sort_unstable();
+            hashes.dedup();
             outcome.conflicts.push(PlanConflict {
                 key: (
                     key.0.to_string(),
@@ -260,23 +313,24 @@ pub fn plan(events: &[ColdEvent], config: &CompactionConfig) -> CompactionPlan {
                 ),
                 hashes,
             });
-            continue;
+        } else {
+            let dups = u64::try_from(end - idx - 1).unwrap_or(u64::MAX);
+            outcome.duplicates_dropped = outcome.duplicates_dropped.saturating_add(dups);
+            clean.push(first);
         }
-        outcome.duplicates_dropped += (group.len() - 1) as u64;
-        clean.push(group[0]);
+        idx = end;
     }
-    // BTreeMap iteration already delivered sort-key order.
     debug_assert!(
         clean
             .windows(2)
             .all(|pair| pair[0].sort_key() <= pair[1].sort_key())
     );
 
-    let mut current: Option<SegmentBuilder> = None;
+    let mut current: Option<SegmentBuilder<'_>> = None;
     for event in clean {
-        let boundary = current
-            .as_ref()
-            .is_some_and(|segment| segment.tenant != event.tenant || segment.graph != event.graph);
+        let boundary = current.as_ref().is_some_and(|segment| {
+            segment.first_event.tenant != event.tenant || segment.first_event.graph != event.graph
+        });
         if boundary {
             if let Some(segment) = current.take() {
                 outcome
@@ -310,12 +364,10 @@ pub fn plan(events: &[ColdEvent], config: &CompactionConfig) -> CompactionPlan {
     outcome
 }
 
-/// Accumulates one segment during planning.
-struct SegmentBuilder {
-    tenant: String,
-    graph: String,
-    first_key: (String, String, u64),
-    last_key: (String, String, u64),
+/// Accumulates one segment during planning without per-event key clones.
+struct SegmentBuilder<'a> {
+    first_event: &'a ColdEvent,
+    last_event: &'a ColdEvent,
     event_count: u64,
     total_bytes: u64,
     oversize: bool,
@@ -324,15 +376,13 @@ struct SegmentBuilder {
     hasher: blake3::Hasher,
 }
 
-impl SegmentBuilder {
-    fn new(first: &ColdEvent, config: &CompactionConfig) -> Self {
+impl<'a> SegmentBuilder<'a> {
+    fn new(first: &'a ColdEvent, config: &CompactionConfig) -> Self {
         let mut hasher = blake3::Hasher::new();
         hasher.update(b"id/cold-compaction/segment/v1\0");
         Self {
-            tenant: first.tenant.clone(),
-            graph: first.graph.clone(),
-            first_key: (first.predicate.clone(), first.subject.clone(), first.seq),
-            last_key: (first.predicate.clone(), first.subject.clone(), first.seq),
+            first_event: first,
+            last_event: first,
             event_count: 0,
             total_bytes: 0,
             oversize: false,
@@ -351,13 +401,13 @@ impl SegmentBuilder {
             || self.total_bytes.saturating_add(event.encoded_bytes) <= config.max_bytes
     }
 
-    fn add(&mut self, event: &ColdEvent) {
+    fn add(&mut self, event: &'a ColdEvent) {
         if self.event_count == 0 && event.encoded_bytes > 0 {
             self.oversize = event.encoded_bytes > self.max_bytes;
         }
-        self.last_key = (event.predicate.clone(), event.subject.clone(), event.seq);
+        self.last_event = event;
         self.event_count += 1;
-        self.total_bytes += event.encoded_bytes;
+        self.total_bytes = self.total_bytes.saturating_add(event.encoded_bytes);
         self.subjects.insert(&event.subject);
         self.hasher.update(&event.hash);
     }
@@ -365,10 +415,18 @@ impl SegmentBuilder {
     fn finish(self, index: usize) -> SegmentPlan {
         SegmentPlan {
             index,
-            tenant: self.tenant,
-            graph: self.graph,
-            first_key: self.first_key,
-            last_key: self.last_key,
+            tenant: self.first_event.tenant.clone(),
+            graph: self.first_event.graph.clone(),
+            first_key: (
+                self.first_event.predicate.clone(),
+                self.first_event.subject.clone(),
+                self.first_event.seq,
+            ),
+            last_key: (
+                self.last_event.predicate.clone(),
+                self.last_event.subject.clone(),
+                self.last_event.seq,
+            ),
             event_count: self.event_count,
             total_bytes: self.total_bytes,
             oversize: self.oversize,
@@ -558,5 +616,26 @@ mod tests {
         let planned = plan(&[event("t", "g", "s", 1, 10, 1)], &bad);
         assert!(planned.segments.is_empty());
         assert!(CompactionConfig::default().is_valid());
+    }
+
+    #[test]
+    fn plan_summary_helpers_and_bloom_empty_check() {
+        let empty = plan(&[], &config());
+        assert_eq!(empty.total_events(), 0);
+        assert_eq!(empty.total_bytes(), 0);
+        assert_eq!(empty.oversize_count(), 0);
+        assert!(!empty.has_conflicts());
+        assert!(SubjectBloom::new().is_empty());
+
+        let events = vec![
+            event("t", "g", "s-1", 1, 10, 1),
+            event("t", "g", "s-2", 2, 300, 2),
+        ];
+        let planned = plan(&events, &config());
+        assert_eq!(planned.total_events(), 2);
+        assert_eq!(planned.total_bytes(), 310 * MIB);
+        assert_eq!(planned.oversize_count(), 1);
+        assert!(!planned.has_conflicts());
+        assert!(!planned.segments[0].subjects.is_empty());
     }
 }
