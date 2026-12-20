@@ -1,0 +1,72 @@
+app [program] {
+    pf: platform "../roc-stdio/platform.roc",
+    mml: "../../packages/id-audio-mml/package.roc",
+}
+
+import mml.Midi
+import mml.Source
+
+Model : Str
+
+program = { init, update, view }
+
+init : U64 -> Model
+init = |_| "READY mml-midi"
+
+view : Model -> Str
+view = |model| model
+
+update : Model, Str -> Model
+update = |_, line| match Str.split_on(line, ":") {
+    [tempo, source] => match read_tempo(tempo) {
+        Err(_) => "ERROR invalid tempo; use 20-400"
+        Ok(bpm) => match Source.parse(source) {
+            Err(problem) => source_error(problem)
+            Ok(timeline) => match Midi.encode(timeline, bpm) {
+                Err(_) => "ERROR unable to encode MIDI"
+                Ok(bytes) => {
+                    hex = Str.join_with(List.map(bytes, hex_byte), "")
+                    "MIDI ${hex}"
+                }
+            }
+        }
+    }
+    _ => "ERROR use BPM:MML"
+}
+
+source_error : Source.Failure -> Str
+source_error = |problem| match problem {
+    Source.Failure.TooManyBytes => "ERROR source exceeds 512 bytes"
+    Source.Failure.TooManyTokens => "ERROR too many notes or rests"
+    Source.Failure.UnexpectedByte(i) => "ERROR unexpected byte at ${U64.to_str(i)}"
+    Source.Failure.BadLength(i) => "ERROR invalid note length at byte ${U64.to_str(i)}"
+    Source.Failure.BadOctave(i) => "ERROR invalid octave at byte ${U64.to_str(i)}"
+    Source.Failure.BadAccidental(i) => "ERROR invalid accidental at byte ${U64.to_str(i)}"
+    Source.Failure.TrackError(_) => "ERROR invalid track"
+}
+
+read_tempo : Str -> Try(U64, [Invalid])
+read_tempo = |raw| {
+    bytes = Str.to_utf8(raw)
+    if List.len(bytes) < 2 or List.len(bytes) > 3 { Err(Invalid) }
+    else {
+        value = List.fold(bytes, Ok(0.U64), |acc, digit| match acc {
+            Err(_) => Err(Invalid)
+            Ok(n) => if digit < 48 or digit > 57 { Err(Invalid) }
+            else { Ok(n * 10 + U8.to_u64(digit - 48)) }
+        })
+        match value {
+            Err(_) => Err(Invalid)
+            Ok(n) => if n >= 20 and n <= 400 { Ok(n) } else { Err(Invalid) }
+        }
+    }
+}
+
+hex_byte : U8 -> Str
+hex_byte = |byte| {
+    digits = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
+    n = U8.to_u64(byte)
+    high = List.get(digits, n / 16) ?? "0"
+    low = List.get(digits, n % 16) ?? "0"
+    "${high}${low}"
+}
