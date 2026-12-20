@@ -26,4 +26,50 @@ Meter := {}.{
                 whole_segments: position / capacity, partial_bps: (position % capacity) * 10_000 / capacity, segments })
         }
     }
+
+    ## Standard 15% critical / 35% warning resource thresholds.
+    default_thresholds : Thresholds
+    default_thresholds = { critical_bps: 1_500, warning_bps: 3_500 }
+
+    ## Whole floored percentage (`0..=100`) derived from `basis_points`.
+    percent : Projection -> U64
+    percent = |projection| projection.basis_points / 100
+
+    ## True when the meter is empty or in the critical threshold band.
+    is_critical : Projection -> Bool
+    is_critical = |projection| match projection.band {
+        Band.Empty => Bool.True
+        Band.Critical => Bool.True
+        _ => Bool.False
+    }
+
+    ## True when the meter has reached or exceeded full capacity.
+    is_full : Projection -> Bool
+    is_full = |projection| match projection.band {
+        Band.Full => Bool.True
+        _ => Bool.False
+    }
+
+    ## True when `value` exceeded `capacity`.
+    has_overflow : Projection -> Bool
+    has_overflow = |projection| projection.overflow > 0
+
+    ## Saturating remaining capacity before the meter reaches full (`0` when full or overflowing).
+    remaining : Projection -> U64
+    remaining = |projection| {
+        if projection.value >= projection.capacity { 0 }
+        else { projection.capacity - projection.value }
+    }
+}
+
+expect Meter.project(0, 0, Meter.default_thresholds, 10) == Err(Meter.Failure.BadCapacity)
+expect Meter.project(50, 100, { critical_bps: 3_500, warning_bps: 3_500 }, 10) == Err(Meter.Failure.BadThresholds)
+expect Meter.project(50, 100, Meter.default_thresholds, 0) == Err(Meter.Failure.BadSegments)
+expect match Meter.project(15, 100, Meter.default_thresholds, 10) {
+    Ok(p) => Meter.percent(p) == 15 and Meter.is_critical(p) and !Meter.is_full(p) and !Meter.has_overflow(p) and Meter.remaining(p) == 85
+    Err(_) => Bool.False
+}
+expect match Meter.project(120, 100, Meter.default_thresholds, 10) {
+    Ok(p) => Meter.percent(p) == 100 and !Meter.is_critical(p) and Meter.is_full(p) and Meter.has_overflow(p) and Meter.remaining(p) == 0 and p.overflow == 20
+    Err(_) => Bool.False
 }
