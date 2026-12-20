@@ -47,3 +47,14 @@ assert replay[19] == frames[3], replay
 assert replay[22][-1] == "CM1:tutorial:e" and replay[24][:-1] == frames[10][:-1], replay
 assert replay[25][:-1] == frames[9][:-1] and replay[25][-1] == "UNDONE", replay
 print("ID_CHOMPER_MAZE_CHECKPOINT_OK")
+
+preview = play(("moves", "save", "east", "moves", "save", "east", "moves",
+                "tutorial", "moves", "east", "moves", "save", "quit"))
+assert preview[1][:-1] == preview[0][:-1] and preview[2][-1] == "CM1:chase:-", preview
+assert preview[1][-1] == "MOVES n=blocked e=safe s=safe w=blocked wait=safe", preview
+assert preview[4][:-1] == preview[3][:-1] and "e=caught" in preview[4][-1], preview
+assert preview[5][-1] == "CM1:chase:e" and preview[6][-1] == "CAUGHT", preview
+assert preview[7][-1] == "Round finished. Type restart or pick a board.", preview
+assert preview[9][:-1] == preview[8][:-1] and "e=clears" in preview[9][-1], preview
+assert preview[10][-1] == "CLEARED" and preview[12][-1] == "CM1:tutorial:e", preview
+print("ID_CHOMPER_MAZE_MOVE_PREVIEW_OK")

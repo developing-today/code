@@ -20,3 +20,8 @@ undo or restart to continue.
 The pinned native build and command transcript run through Fleet:
 cd ../id/examples/chomper-maze-stdio && bash build.sh &&
 python3 -B smoke.py ./chomper-maze inside pkgs/id-explorer/starter-tools.nix.
+
+Type moves for an optional one-turn preview. It labels each direction and
+wait as blocked, safe for this turn, immediately caught, or round-clearing.
+It uses the same rules as playing the move, but does not move the ghost,
+use a turn, or add anything to the checkpoint.
