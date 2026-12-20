@@ -11,3 +11,8 @@ until you quit. Restart clears only the active journal.
 This standalone local puzzle is neither hosted nor registered in the app
 catalog. Build through Fleet in pkgs/id-explorer/starter-tools.nix, then
 verify the real command transcript with python3 -B smoke.py ./lexicon-ledger.
+
+Use save to print a local LL1 token for the active journal. Load <token>
+opens that edition and replaces only its saved guesses, keeping the other
+journal's progress. Invalid tokens change neither journal. The token
+contains your guesses, so do not share it as a spoiler-free summary.
