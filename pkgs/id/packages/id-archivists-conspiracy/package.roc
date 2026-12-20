@@ -1,2 +1,2 @@
 ## Zero-dependency evidence and deduction rules for a fictional mystery.
-package [Case] {}
+package [Case, Notebook] {}
