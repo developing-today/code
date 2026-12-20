@@ -10,3 +10,8 @@ Choose causeway, sluice, or viaduct. Plans may take up to 200 turns
 before restart is required. This is a standalone line-mode game with
 nothing hosted, no wall-clock timing, and no online score. Build and
 verify it in Fleet.
+
+Use `undo` to reverse the last successful turn, even after delivery.
+Rejected commands do not enter history. Restarting or switching routes
+clears history. Undo reconstructs cooldowns and gates from at most 200
+accepted turns, so no external clock or files are needed.
