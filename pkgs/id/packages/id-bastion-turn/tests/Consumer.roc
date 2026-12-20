@@ -101,3 +101,21 @@ expect match Bastion.replay(Bastion.Mission.Relay, List.repeat(Bastion.Order.Wai
     }
     _ => Bool.False
 }
+
+expect match Bastion.replay(Bastion.Mission.Tidegate, [south, Bastion.Order.Seal, Bastion.Order.Wait, west,
+    south, Bastion.Order.Seal, Bastion.Order.Wait, south, Bastion.Order.Wait, west, west]) {
+    Ok(state) => state.turn == 11 and state.cell == 12 and match Bastion.phase(state) {
+        Bastion.Phase.Evacuated => Bool.True
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match Bastion.replay(Bastion.Mission.Tidegate, [south, Bastion.Order.Seal, Bastion.Order.Wait, west,
+    south, Bastion.Order.Seal]) {
+    Ok(state) => Bastion.next_flood(state) == [9,14] and match (Bastion.play(state, west), Bastion.play(state, south)) {
+        (Err(Bastion.Failure.Flooded), Err(Bastion.Failure.Flooded)) => state.turn == 6
+        _ => Bool.False
+    }
+    _ => Bool.False
+}

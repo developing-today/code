@@ -50,9 +50,10 @@ update = |model, input| match Str.trim(input) {
     "seal" => move(model, Bastion.Order.Seal)
     "canal" => start(Bastion.Mission.Canal)
     "relay" => start(Bastion.Mission.Relay)
+    "tidegate" => start(Bastion.Mission.Tidegate)
     "restart" => start(model.state.mission)
     "checkpoint" => { ..model, reply: checkpoint(model) }
-    "help" => { ..model, reply: "n/e/s/w move; wait passes one turn; seal closes a valve under R; reach E after both valves. canal/relay selects a map; checkpoint and load resume a run." }
+    "help" => { ..model, reply: "n/e/s/w move; wait passes one turn; seal closes a valve under R; reach E after both valves. canal/relay/tidegate selects a map; checkpoint and load resume a run." }
     "quit" => { ..model, reply: "BYE bastion-turn" }
     "look" | "" => model
     command => if command == "load" or Str.starts_with(command, "load|") { restore(model, command) }
@@ -63,6 +64,7 @@ mission_name : Bastion.Mission -> Str
 mission_name = |mission| match mission {
     Bastion.Mission.Canal => "canal"
     Bastion.Mission.Relay => "relay"
+    Bastion.Mission.Tidegate => "tidegate"
 }
 
 order_key : Bastion.Order -> Str
@@ -103,6 +105,7 @@ restore = |model, command| {
             mission = match label {
                 "canal" => Ok(Bastion.Mission.Canal)
                 "relay" => Ok(Bastion.Mission.Relay)
+                "tidegate" => Ok(Bastion.Mission.Tidegate)
                 _ => Err("unknown mission")
             }
             match mission {

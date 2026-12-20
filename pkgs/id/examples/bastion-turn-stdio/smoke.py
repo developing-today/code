@@ -56,3 +56,17 @@ assert tail[12][:-1] == tail[11][:-1] and tail[12][-1].startswith("Mission ended
 assert tail[13][0] == "BASTION TURN relay turn=13/13 sealed=0/2", tail
 assert tail[15][-1] == "BT1|relay|-", tail
 print("ID_BASTION_CHECKPOINT_OK")
+
+tidegate = transcript(("tidegate", "s", "seal", "wait", "w", "s", "seal", "w", "s", "wait", "s",
+                       "wait", "w", "w", "checkpoint", "quit"))
+assert tidegate[7][0] == "BASTION TURN tidegate turn=6/12 sealed=2/2", tidegate
+assert tidegate[8][:-1] == tidegate[9][:-1] == tidegate[7][:-1], tidegate
+assert tidegate[8][-1] == tidegate[9][-1] == "REFUSED flooded next turn", tidegate
+assert tidegate[14][0] == "BASTION TURN tidegate turn=11/12 sealed=2/2", tidegate
+assert tidegate[14][-1] == "EVACUATED both valves sealed", tidegate
+token = tidegate[15][-1]
+assert token == "BT1|tidegate|s,seal,wait,w,s,seal,wait,s,wait,w,w", tidegate
+opened = transcript(("load|" + token, "s", "restart", "checkpoint", "quit"))
+assert opened[1][:-1] == tidegate[14][:-1] and opened[1][-1] == "CHECKPOINT restored", opened
+assert opened[2][-1].startswith("Mission ended") and opened[4][-1] == "BT1|tidegate|-", opened
+print("ID_BASTION_TIDEGATE_NATIVE_OK")
