@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.os.CancellationSignal;
 import android.webkit.CookieManager;
+import android.widget.Button;
 import android.widget.Toast;
 
 import androidx.credentials.Credential;
@@ -20,6 +21,7 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential;
 
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 
 /** One user-initiated request at a time. An Activity owns the picker and all return paths. */
 final class GoogleSignIn {
@@ -29,6 +31,7 @@ final class GoogleSignIn {
     private CancellationSignal pending;
     private AlertDialog progress;
     private String before;
+    private boolean closed;
 
     GoogleSignIn(Activity activity, Runnable connected, Runnable browser) {
         this.activity = activity;
@@ -47,7 +50,7 @@ final class GoogleSignIn {
     void offerReturning() { start(true); }
 
     private void start(boolean returning) {
-        if (pending != null || activity.isFinishing()) return;
+        if (closed || pending != null || activity.isFinishing() || activity.isDestroyed()) return;
         before = session();
         if (returning && !before.isEmpty()) return;
         CancellationSignal attempt = new CancellationSignal();
@@ -56,7 +59,7 @@ final class GoogleSignIn {
                 .setMessage("Opening the Android account picker…")
                 .setNegativeButton("Cancel", (d, w) -> cancel())
                 .setOnCancelListener(d -> cancel()).show();
-        io.execute(() -> {
+        submitIo(attempt, () -> {
             try {
                 GoogleExchange.Challenge challenge = GoogleExchange.start();
                 activity.runOnUiThread(() -> choose(attempt, challenge, returning));
@@ -68,8 +71,17 @@ final class GoogleSignIn {
         });
     }
 
+    private void submitIo(CancellationSignal signal, Runnable task) {
+        if (!active(signal)) return;
+        try {
+            io.execute(task);
+        } catch (RejectedExecutionException shutDown) {
+            activity.runOnUiThread(() -> { if (pending == signal) cancel(); });
+        }
+    }
+
     private boolean active(CancellationSignal signal) {
-        return pending == signal && !signal.isCanceled() && !activity.isDestroyed() && !activity.isFinishing();
+        return !closed && pending == signal && !signal.isCanceled() && !activity.isDestroyed() && !activity.isFinishing();
     }
 
     private void unavailable(CancellationSignal attempt, boolean returning, String reason) {
@@ -102,9 +114,9 @@ final class GoogleSignIn {
                     activity::runOnUiThread, new CredentialManagerCallback<GetCredentialResponse, GetCredentialException>() {
                         @Override public void onResult(GetCredentialResponse result) {
                             if (!active(signal)) return;
-                            progress.setMessage("Verifying your Google account…");
+                            if (progress != null) progress.setMessage("Verifying your Google account…");
                             Credential credential = result.getCredential();
-                            io.execute(() -> {
+                            submitIo(signal, () -> {
                                 try {
                                     if (!GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL.equals(credential.getType())) {
                                         throw new IllegalArgumentException();
@@ -143,8 +155,11 @@ final class GoogleSignIn {
             return;
         }
         // Do not allow cancellation once CookieManager has accepted the update.
-        progress.setCancelable(false);
-        progress.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(false);
+        if (progress != null) {
+            progress.setCancelable(false);
+            Button negative = progress.getButton(AlertDialog.BUTTON_NEGATIVE);
+            if (negative != null) negative.setEnabled(false);
+        }
         CookieManager manager = CookieManager.getInstance();
         manager.setCookie(Catalog.STORE, login.cookie, ok -> {
             if (!active(signal)) return;
@@ -159,11 +174,13 @@ final class GoogleSignIn {
     }
 
     private void failed(CancellationSignal signal, String reason) {
+        String message = (reason == null || reason.isEmpty())
+                ? "Google sign-in couldn’t be completed." : reason;
         activity.runOnUiThread(() -> {
             if (!active(signal)) return;
             cancel();
             new AlertDialog.Builder(activity).setTitle("Google sign-in")
-                    .setMessage(reason + "\n\nYour device ID and saves are still here.")
+                    .setMessage(message + "\n\nYour device ID and saves are still here.")
                     .setPositiveButton("Use browser", (d, w) -> browser.run())
                     .setNeutralButton("Retry", (d, w) -> start())
                     .setNegativeButton("Back", null).show();
@@ -174,11 +191,19 @@ final class GoogleSignIn {
         CancellationSignal previous = pending;
         pending = null;
         if (previous != null) previous.cancel();
-        if (progress != null) progress.dismiss();
+        AlertDialog dialog = progress;
         progress = null;
+        if (dialog != null) {
+            try {
+                dialog.dismiss();
+            } catch (IllegalArgumentException ignored) {
+                // Ignore teardown races if the window token is already detached.
+            }
+        }
     }
 
     void close() {
+        closed = true;
         cancel();
         io.shutdownNow();
     }
