@@ -8,3 +8,8 @@ does not register the game on Launchpad or deploy it.
 
 To check the full route and a restore against the native player, run
 `python3 -B smoke.py ./brass-lantern` after the build.
+
+After the signal bell rings, `next` opens the harbor rescue. The shed log points
+to the rescue channel; take the floating line and aim the tower beacon before
+throwing the line from the pier. `restart` resets the current episode. `save` and
+`restore` accept both original `BL1` tokens and harbor `BL2` tokens.

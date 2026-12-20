@@ -5,42 +5,86 @@ app [program] {
 
 import brass.Episode
 import brass.Checkpoint
+import brass.Harbor
 
-Model : { game : Episode.State, reply : Str }
+Story : [Bell(Episode.State), Rescue(Harbor.State)]
+Model : { story : Story, reply : Str }
 
 program = { init, update, view }
 
 init : U64 -> Model
 init = |_| {
     opening = Episode.command(Episode.start, "look")
-    { game: Episode.start, reply: "BRASS LANTERN: ${opening.text} Type help for commands." }
+    { story: Bell(Episode.start), reply: Str.join_with(["BRASS LANTERN: ", opening.text, " Type help for commands."], "") }
 }
 
 update : Model, Str -> Model
 update = |model, raw| {
     words = List.keep_if(Str.split_on(Str.trim(raw), " "), |word| word != "")
     match words {
-        ["save"] => match Checkpoint.snapshot(model.game) {
-            Ok(saved) => { ..model, reply: "SAVE ${saved}" }
-            Err(_) => { ..model, reply: "ERROR invalid game state" }
-        }
-        ["restore", saved] => match Checkpoint.restore(saved) {
-            Ok(game) => {
-                look = Episode.command(game, "look")
-                { game, reply: "RESTORED ${look.text}" }
+        ["save"] => {
+            saved = match model.story {
+                Bell(game) => match Checkpoint.snapshot(game) {
+                    Ok(token) => token
+                    Err(_) => ""
+                }
+                Rescue(game) => match Harbor.snapshot(game) {
+                    Ok(token) => token
+                    Err(_) => ""
+                }
             }
-            Err(_) => { ..model, reply: "ERROR invalid checkpoint" }
+            { ..model, reply: if saved == "" { "ERROR invalid game state" } else { Str.join_with(["SAVE ", saved], "") } }
+        }
+        ["restore", saved] => restore(model, saved)
+        ["next"] => match model.story {
+            Bell(game) => if game.won { step(model, Rescue(Harbor.start), "look") }
+                else { { ..model, reply: "Ring the signal bell before starting the rescue." } }
+            Rescue(game) => { ..model, reply: if game.won { "You finished both Brass Lantern episodes." } else { "Finish the harbor rescue first." } }
+        }
+        ["restart"] => match model.story {
+            Bell(_) => init(0)
+            Rescue(_) => step(model, Rescue(Harbor.start), "look")
         }
         ["help"] => {
-            info = Episode.command(model.game, "help")
-            { ..model, reply: "${info.text} Host commands: save, restore <checkpoint>, quit." }
+            info = step(model, model.story, "help")
+            { ..info, reply: Str.join_with([info.reply, " Host commands: save, restore <checkpoint>, next, restart, quit."], "") }
         }
         ["quit"] => { ..model, reply: "BYE brass-lantern" }
         [] => model
-        _ => {
-            result = Episode.command(model.game, Str.join_with(words, " "))
-            { game: result.state, reply: result.text }
+        _ => step(model, model.story, Str.join_with(words, " "))
+    }
+}
+
+restore : Model, Str -> Model
+restore = |model, saved| {
+    restored = match Str.split_on(saved, ":") {
+        ["BL2", _] => match Harbor.restore(saved) {
+            Ok(game) => Ok(Rescue(game))
+            Err(_) => Err(Invalid)
         }
+        _ => match Checkpoint.restore(saved) {
+            Ok(game) => Ok(Bell(game))
+            Err(_) => Err(Invalid)
+        }
+    }
+    match restored {
+        Err(_) => { ..model, reply: "ERROR invalid checkpoint" }
+        Ok(story) => {
+            info = step(model, story, "look")
+            { ..info, reply: Str.join_with(["RESTORED ", info.reply], "") }
+        }
+    }
+}
+
+step : Model, Story, Str -> Model
+step = |model, story, line| match story {
+    Bell(game) => {
+        result = Episode.command(game, line)
+        { ..model, story: Bell(result.state), reply: result.text }
+    }
+    Rescue(game) => {
+        result = Harbor.command(game, line)
+        { ..model, story: Rescue(result.state), reply: result.text }
     }
 }
 
