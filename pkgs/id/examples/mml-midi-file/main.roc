@@ -39,6 +39,7 @@ tempo_source_error = |problem| match problem {
     Source.TempoFailure.SourceError(reason) => source_error(reason)
     Source.TempoFailure.InvalidInitialTempo => "ERROR invalid tempo; use 20-400"
     Source.TempoFailure.BadTempo(i) => "ERROR invalid inline tempo at byte ${U64.to_str(i)}"
+    Source.TempoFailure.BadTie(i) => Str.join_with(["ERROR invalid tie at byte ", U64.to_str(i)], "")
     Source.TempoFailure.TooManyTempos(i) => "ERROR too many tempo changes at byte ${U64.to_str(i)}"
 }
 

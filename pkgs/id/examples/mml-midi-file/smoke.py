@@ -47,3 +47,20 @@ with TemporaryDirectory() as directory:
     assert invalid.returncode != 0 and b"invalid inline tempo at byte 4" in invalid.stderr, invalid
     assert not output.exists()
 print("ID_MML_SOURCE_TEMPOS_OK")
+
+with TemporaryDirectory() as directory:
+    path = Path(directory)
+    source = path / "tie.mml"
+    target = path / "tie.mid"
+    source.write_text("c8&t60 c8", encoding="utf-8")
+    command = [sys.executable, str(exporter), str(source), str(target), "--binary", str(binary)]
+    subprocess.run(command, check=True, capture_output=True, timeout=20)
+    expected = bytes.fromhex("4d546864 00000006 0000 0001 0010 4d54726b 0000001a"
+                             " 00ff510307a120 00903c50 08ff51030f4240 08803c00 00ff2f00")
+    assert target.read_bytes() == expected, target.read_bytes().hex()
+    command[3] = str(path / "bad.mid")
+    source.write_text("c8&d8", encoding="utf-8")
+    failed = subprocess.run(command, capture_output=True, timeout=20)
+    assert failed.returncode and b"invalid tie at byte 2" in failed.stderr, failed
+    assert not Path(command[3]).exists()
+print("ID_MML_TIES_NATIVE_OK")
