@@ -37,10 +37,15 @@ update = |model, raw| match Str.trim(raw) {
     "4" => start(Tower.Size.Four)
     "5" => start(Tower.Size.Five)
     "restart" => start(model.state.size)
+    "hint" => { ..model, reply: match Tower.hint(model.state) {
+        Ok(action) => Str.join_with(["HINT ", move_key(action.from, action.to)], "")
+        Err(Tower.Failure.TurnLimit) => "HINT none: turn limit reached"
+        Err(_) => "HINT none: stack is already on C"
+    } }
     "moves" => { ..model, reply: choices(model.state) }
     "undo" => undo(model)
     "checkpoint" => { ..model, reply: checkpoint(model) }
-    "help" => { ..model, reply: "AB means A to B: type ab/ac/ba/bc/ca/cb. Type moves for legal moves or undo to go back one accepted turn. The first number on each peg is its top. Choose 3, 4, or 5 disks. Type checkpoint, then paste load|TS1|size|moves to restore." }
+    "help" => { ..model, reply: "AB means A to B: type ab/ac/ba/bc/ca/cb. Type moves for legal moves, hint for a suggestion, or undo to go back one accepted turn. The first number on each peg is its top. Choose 3, 4, or 5 disks. Type checkpoint, then paste load|TS1|size|moves to restore." }
     "quit" => { ..model, reply: "BYE tower-shift" }
     "" | "look" => model
     command => if command == "load" or Str.starts_with(command, "load|") { restore(model, command) }

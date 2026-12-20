@@ -79,6 +79,15 @@ Tower := {}.{
         }
     }
 
+    ## A legal next step of the recursive plan to fill C. A detour is
+    ## supported, but the plan is not asserted to be shortest after one.
+    hint : State -> Try(Move, Failure)
+    hint = |state| {
+        if solved(state) { Err(Failure.Finished) }
+        else if state.turns >= 256 { Err(Failure.TurnLimit) }
+        else { hint_to(state, disks(state.size), Peg.C) }
+    }
+
     ## Rebuild a board from ordered accepted commands. Refuse a malformed
     ## transcript as a whole; the rejection reports its one-based move ordinal.
     replay : Size, List(Move) -> Try(State, ReplayFailure)
@@ -109,4 +118,24 @@ set_pile = |state, peg, disks| match peg {
     Tower.Peg.A => { ..state, a: disks }
     Tower.Peg.B => { ..state, b: disks }
     Tower.Peg.C => { ..state, c: disks }
+}
+
+hint_to : Tower.State, U64, Tower.Peg -> Try(Tower.Move, Tower.Failure)
+hint_to = |state, disk, destination| {
+    if disk == 0 { Err(Tower.Failure.Finished) }
+    else {
+        source = if List.any(state.a, |value| value == disk) { Tower.Peg.A }
+            else if List.any(state.b, |value| value == disk) { Tower.Peg.B }
+            else { Tower.Peg.C }
+        if peg_index(source) == peg_index(destination) { hint_to(state, disk - 1, destination) }
+        else {
+            spare = if peg_index(source) != 0 and peg_index(destination) != 0 { Tower.Peg.A }
+                else if peg_index(source) != 1 and peg_index(destination) != 1 { Tower.Peg.B }
+                else { Tower.Peg.C }
+            match hint_to(state, disk - 1, spare) {
+                Ok(move) => Ok(move)
+                Err(_) => Ok({ from: source, to: destination })
+            }
+        }
+    }
 }
