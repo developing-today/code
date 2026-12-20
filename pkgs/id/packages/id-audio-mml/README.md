@@ -39,3 +39,10 @@ such as l8 or l8., sets the length for subsequent notes and rests that
 omit a denominator. Explicit lengths override that default for one token.
 A dot on an implicit note still means one dot, even when the default
 is already dotted. Changing the default does not consume time or a token.
+
+TempoMap.at and TempoMap.span handle a supplied list of tempo changes
+starting at tick zero. Changes use whole microseconds per quarter note,
+as in Standard MIDI Files. They accumulate weighted tick counts before
+rounding, so adjacent intervals add exactly; the older Tempo helper's
+constant rational timing is unchanged. No source tempo directives or
+variable-tempo MIDI export are added by this arithmetic helper.
