@@ -7,11 +7,15 @@ import sys
 binary = Path(sys.argv[1]).resolve(strict=True)
 commands = ("north", "east", "east", "wait", "restart", "south", "south",
             "wait", "tutorial", "east", "restart", "chase", "quit")
-run = subprocess.run([str(binary)], input="\n".join(commands) + "\n",
+def play(commands):
+    run = subprocess.run([str(binary)], input="\n".join(commands) + "\n",
                      text=True, check=True, capture_output=True, timeout=20)
-frames = [block.splitlines() for block in re.split(r"(?m)(?=^CHOMPER MAZE )", run.stdout)
-          if block.startswith("CHOMPER MAZE ")]
-assert len(frames) == len(commands) + 1 and all(len(frame) == 9 for frame in frames), frames
+    frames = [block.splitlines() for block in re.split(r"(?m)(?=^CHOMPER MAZE )", run.stdout)
+              if block.startswith("CHOMPER MAZE ")]
+    assert len(frames) == len(commands) + 1 and all(len(frame) == 9 for frame in frames), frames
+    return frames
+
+frames = play(commands)
 assert frames[0][0] == "CHOMPER MAZE chase playing score=0 power=0 pellets=17", frames
 assert frames[0][2] == "#P...G#" and frames[0][4] == "#o....#", frames
 assert frames[1][:-1] == frames[0][:-1] and frames[1][-1] == "BLOCKED: no turn used", frames
@@ -26,3 +30,20 @@ assert frames[10][0] == "CHOMPER MAZE tutorial won score=10 power=0 pellets=0", 
 assert frames[10][-1] == "CLEARED" and frames[11] == frames[9] and frames[12] == frames[0], frames
 assert frames[13][-1] == "BYE chomper-maze", frames
 print("ID_CHOMPER_MAZE_NATIVE_OK")
+
+replay = play(("undo", "north", "save", "south", "south", "wait", "save",
+               "undo", "tutorial", "load CM1:chase:s,s,.", "load CM1:chase:n",
+               "load CM1:chase:", "load CM1:chase:s,s,x", "load CM1:tutorial:e,e",
+               "load CM2:chase:s,s,.", "load CM1:chase:" + ",".join(["."] * 513),
+               "load CM1:chase:e,e", "undo", "east", "tutorial", "east",
+               "save", "restart", "load CM1:tutorial:e", "undo", "quit"))
+assert replay[1][-1] == "No turn to undo." and replay[3][-1] == "CM1:chase:-", replay
+assert replay[7][-1] == "CM1:chase:s,s,." and replay[8][:-1] == replay[5][:-1], replay
+assert replay[10][:-1] == replay[7][:-1] and replay[10][-1] == "LOADED CM1", replay
+assert all(f[:-1] == replay[10][:-1] and f[-1] == "ERROR invalid CM1 checkpoint"
+           for f in replay[11:17]), replay
+assert replay[17][:-1] == frames[3][:-1] and replay[18][:-1] == frames[2][:-1], replay
+assert replay[19] == frames[3], replay
+assert replay[22][-1] == "CM1:tutorial:e" and replay[24][:-1] == frames[10][:-1], replay
+assert replay[25][:-1] == frames[9][:-1] and replay[25][-1] == "UNDONE", replay
+print("ID_CHOMPER_MAZE_CHECKPOINT_OK")
