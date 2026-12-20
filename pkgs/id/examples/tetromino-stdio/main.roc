@@ -7,6 +7,7 @@ import tetromino.Game
 import tetromino.PieceCells
 import tetromino.Well
 import tetromino.Replay
+import tetromino.Score
 
 Model : { game : Game.State, seed : U64, moves : List(Replay.Move), ghost : List(U64), reply : Str }
 
@@ -16,7 +17,7 @@ init : U64 -> Model
 init = |seed| { game: Game.new(seed), seed, moves: [], ghost: [], reply: "Type help for drop commands." }
 
 help : Str
-help = "COMMANDS: drop <column 0-9> <spawn|right|reverse|left>; preview <column> <facing>; hide; save; load <checkpoint>; restart; quit."
+help = "COMMANDS: drop <column 0-9> <spawn|right|reverse|left>; preview <column> <facing>; hide; score; save; load <checkpoint>; restart; quit."
 
 update : Model, Str -> Model
 update = |model, raw| {
@@ -32,6 +33,10 @@ update = |model, raw| {
         } }
         ["hide"] => { ..model, ghost: [], reply: "HIDDEN" }
         ["restart"] => { ..model, game: Game.new(model.seed), moves: [], ghost: [], reply: "RESTARTED" }
+        ["score"] => match Score.evaluate(model.seed, model.moves) {
+            Err(_) => { ..model, reply: "ERROR current replay cannot be scored" }
+            Ok(total) => { ..model, reply: "SCORE points=${U64.to_str(total.points)} lines=${U64.to_str(total.lines)} turns=${U64.to_str(total.turns)}" }
+        }
         ["save"] => { ..model, reply: "SAVE ${checkpoint(model)}" }
         ["load", saved] => restore(model, saved)
         ["help"] => { ..model, reply: help }

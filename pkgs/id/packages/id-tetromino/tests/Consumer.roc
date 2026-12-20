@@ -3,6 +3,7 @@ import tetromino.Well
 import tetromino.Bag
 import tetromino.Game
 import tetromino.Replay
+import tetromino.Score
 
 Consumer := {}.{}
 
@@ -215,5 +216,25 @@ expect match Replay.play(0, [drop_at(0), drop_at(9), drop_at(4)]) {
 expect match (Replay.play(0, []), Replay.play(0, List.repeat(drop_at(0), 257))) {
     (Ok(empty), Err(Replay.Failure.TooManyMoves)) =>
         List.len(empty.turns) == 0 and Well.row_masks(empty.final.board) == List.repeat(0, 20)
+    _ => Bool.False
+}
+
+expect match Score.evaluate(0, [drop_at(0), drop_at(4)]) {
+    Ok(total) => total.points == 72 and total.lines == 0 and total.turns == 2
+    Err(_) => Bool.False
+}
+
+expect {
+    last : Replay.Move
+    last = { facing: PieceCells.Facing.Reverse, column: 7 }
+    match Score.evaluate(0, [drop_at(0), drop_at(2), drop_at(5), last]) {
+        Ok(total) => total.points == 242 and total.lines == 1 and total.turns == 4
+        Err(_) => Bool.False
+    }
+}
+
+expect match (Score.evaluate(0, []), Score.evaluate(0, [drop_at(0), drop_at(9)])) {
+    (Ok(empty), Err(Replay.Failure.InvalidAt({ index, reason: Game.Failure.InvalidDrop }))) =>
+        empty.points == 0 and empty.lines == 0 and empty.turns == 0 and index == 1
     _ => Bool.False
 }
