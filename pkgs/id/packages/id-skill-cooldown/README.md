@@ -13,3 +13,8 @@ Roster groups up to 16 uniquely named abilities. It reports status and
 spends a charge by ID, while advance delivers the same tick count to all
 timers. The input order is retained and independent timers can have
 separate delays. Refused actions do not modify the prior roster.
+
+A HUD can call `Cooldown.ticks_until` for the number of ticks until
+a requested charge count is available. It returns zero if ready, and
+reports an explicit error for targets beyond capacity. It does not
+consume charges or advance the simulation.

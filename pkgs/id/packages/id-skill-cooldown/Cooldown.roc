@@ -2,6 +2,7 @@
 Cooldown := {}.{
     State := { capacity : U64, delay : U64, ready : U64, remaining : U64 }.{}
     Failure := [BadState, NoCharge].{}
+    ForecastFailure := [BadState, AboveCapacity].{}
 
     start : U64, U64 -> Try(State, Failure)
     start = |capacity, delay| {
@@ -18,6 +19,15 @@ Cooldown := {}.{
             remaining = if state.ready == state.capacity { state.delay } else { state.remaining }
             Ok({ ..state, ready: state.ready - 1, remaining })
         }
+    }
+
+    ## No wall-clock dependency; zero means the requested charge count is already ready.
+    ticks_until : State, U64 -> Try(U64, ForecastFailure)
+    ticks_until = |state, count| {
+        if !valid(state) { Err(ForecastFailure.BadState) }
+        else if count > state.capacity { Err(ForecastFailure.AboveCapacity) }
+        else if count <= state.ready { Ok(0) }
+        else { Ok(state.remaining + (count - state.ready - 1) * state.delay) }
     }
 
     ## Work is bounded by the charge limit, even for the maximum elapsed ticks.
