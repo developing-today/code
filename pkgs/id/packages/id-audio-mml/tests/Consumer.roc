@@ -1,4 +1,5 @@
 import mml.Track
+import mml.Tempo
 
 Consumer := {}.{}
 
@@ -31,5 +32,23 @@ expect match (Track.lower([rest(0, Bool.False)]), Track.lower([note(4, 5, 3, Boo
 expect match (Track.lower(List.repeat(note(4, 0, 1, Bool.True), 128)), Track.lower(List.repeat(rest(1, Bool.True), 129))) {
     (Ok(long), Err(Track.Failure.TooManyTokens)) =>
         long.length_ticks == 12_288 and List.len(long.events) == 128
+    _ => Bool.False
+}
+
+expect
+    Tempo.at(120, 16) == Ok(500_000)
+    and Tempo.at(20, 12_288) == Ok(2_304_000_000)
+    and Tempo.at(400, 12_288) == Ok(115_200_000)
+    and Tempo.span(123, 9, 9) == Ok(0)
+
+expect
+    Tempo.at(123, 3) == Ok(91_463)
+    and Tempo.span(123, 0, 1) == Ok(30_487)
+    and Tempo.span(123, 1, 2) == Ok(30_488)
+    and Tempo.span(123, 2, 3) == Ok(30_488)
+    and Tempo.span(123, 1, 3) == Ok(60_976)
+
+expect match (Tempo.at(19, 0), Tempo.at(401, 0), Tempo.at(120, 12_289), Tempo.span(120, 2, 1)) {
+    (Err(Tempo.Failure.InvalidTempo), Err(Tempo.Failure.InvalidTempo), Err(Tempo.Failure.OutsideTrackLimit), Err(Tempo.Failure.ReversedSpan)) => Bool.True
     _ => Bool.False
 }
