@@ -6,6 +6,7 @@ app [program] {
 import prism.Runs
 import prism.Round
 import prism.Hint
+import prism.Turn
 import prism.Shuffle
 import prism.Checkpoint
 
@@ -37,12 +38,13 @@ update = |model, raw| {
     match fields {
         ["restart"] => init(model.start_seed)
         ["quit"] => { ..model, reply: "BYE prism-match" }
-        ["help"] => { ..model, reply: "swap <from> <to>; hint; undo; shuffle; layout <36 digits>; continue; save; load <checkpoint>; restart; quit. Cells 0-35 are row-major." }
+        ["help"] => { ..model, reply: "swap <from> <to>; hint; moves; undo; shuffle; layout <36 digits>; continue; save; load <checkpoint>; restart; quit. Cells 0-35 are row-major." }
         ["layout", raw_layout] => practice(model, raw_layout)
         ["shuffle"] => recover(model)
         ["save"] => save(model)
         ["load", token] => load(model, token)
         ["undo"] => undo(model)
+        ["moves"] => { ..model, reply: moves_text(model) }
         ["hint"] => match Hint.first(bounds, model.board) {
             Err(_) => { ..model, reply: "Resolve pending matches first." }
             Ok(Hint.Choice.NoMove) => { ..model, reply: "No legal swaps. Type shuffle or restart." }
@@ -63,6 +65,32 @@ update = |model, raw| {
     }
 }
 
+
+moves_text : Model -> Str
+moves_text = |model| {
+    if model.pending { "Resolve pending matches first." }
+    else { match Hint.all(bounds, model.board) {
+        Err(_) => "Resolve pending matches first."
+        Ok([]) => "No legal swaps. Type shuffle or restart."
+        Ok(moves) => {
+            scored = List.map(moves, |move| {
+                case_count = match Turn.swap(bounds, model.board, move.from_cell, move.to_cell) {
+                    Ok(step) => List.len(step.cleared)
+                    Err(_) => 0
+                }
+                { move, case_count }
+            })
+            labels = List.map(scored, |row| Str.join_with([U64.to_str(row.move.from_cell), " ",
+                U64.to_str(row.move.to_cell), "=", U64.to_str(row.case_count)], ""))
+            best_row = List.fold(scored, { text: "", count: 0.U64 }, |top, row|
+                if row.case_count > top.count {
+                    { count: row.case_count, text: Str.join_with([U64.to_str(row.move.from_cell), " ",
+                        U64.to_str(row.move.to_cell), "=", U64.to_str(row.case_count)], "") }
+                } else { top })
+            Str.join_with(["MOVES first wave: ", Str.join_with(labels, "; "), " | best ", best_row.text], "")
+        }
+    } }
+}
 
 save : Model -> Model
 save = |model| {
