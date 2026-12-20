@@ -1,0 +1,21 @@
+# Native Roc smoke runner
+
+These checks build and drive the actual terminal entry points. The MIDI example
+also verifies the resulting file bytes and output refusal handling. No hosted
+services or workflow configuration are changed by the runner.
+
+Use Fleet GitHub Actions against the exact branch or commit to build and test:
+
+```sh
+fleet queue dispatch --repo developing-today/code --ref <sha> \
+  --command 'cd pkgs/id-explorer && nix-shell starter-tools.nix --run "bash ../id/scripts/roc-native-smoke.sh axiom-blocks-stdio prism-match-stdio"' \
+  --dispatch --json
+```
+
+Run `bash pkgs/id/scripts/roc-native-smoke.sh --list` to list exact selectors
+without building. Replace selectors with `--all` for all five checks; the runner
+never builds all by default. Pass only changed examples in normal development.
+Every argument is checked before the first build, then each selected example
+runs independently and prints PASS or FAIL. A failed example does not suppress
+the others, but the final status is nonzero. The all-passed marker is
+`ID_ROC_NATIVE_SMOKE_OK`.
