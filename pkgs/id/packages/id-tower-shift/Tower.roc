@@ -3,6 +3,7 @@ Tower := {}.{
     Peg := [A, B, C].{}
     Size := [Three, Four, Five].{}
     State := { a : List(U64), b : List(U64), c : List(U64), size : Size, turns : U64 }.{}
+    Move := { from : Peg, to : Peg }.{}
     Failure := [SamePeg, EmptySource, Blocked, Finished, TurnLimit].{}
 
     start : Size -> State
@@ -37,6 +38,21 @@ Tower := {}.{
         Peg.A => state.a
         Peg.B => state.b
         Peg.C => state.c
+    }
+
+    ## Stable clockwise peg order; rejected transitions never appear.
+    legal : State -> List(Move)
+    legal = |state| {
+        pegs = [Peg.A, Peg.B, Peg.C]
+        List.fold(pegs, [], |source_moves, from|
+            List.fold(pegs, source_moves, |moves, to| match play(state, from, to) {
+                Err(_) => moves
+                Ok(_) => {
+                    candidate : Move
+                    candidate = { from, to }
+                    List.append(moves, candidate)
+                }
+            }))
     }
 
     play : State, Peg, Peg -> Try(State, Failure)

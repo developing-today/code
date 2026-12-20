@@ -9,3 +9,5 @@ Try to match the displayed target of 7, 15 or 31 moves.
 
 Build and run on the development shell with bash build.sh and ./tower-shift.
 The native smoke plays each size from start to solved.
+
+Type moves for valid moves on the current board without taking a turn.
