@@ -15,7 +15,7 @@ cp "$scripts/roc-native-smoke.sh" "$runner"
 git add .
 git commit -qm baseline
 base="$(git rev-parse HEAD)"
-[[ $(bash "$runner" --list | wc -l) -eq 6 ]]
+[[ $(bash "$runner" --list | wc -l) -eq 7 ]]
 [[ -z "$(bash "$runner" --list-changed "$base" "$base")" ]]
 
 mkdir -p pkgs/id/examples/cage-sudoku-stdio
@@ -37,11 +37,17 @@ brass="$(git rev-parse HEAD)"
 [[ "$(bash "$runner" --list-changed "$docs" "$brass")" == $'brass-lantern-stdio\ncage-sudoku-stdio' ]]
 if bash "$runner" --changed "$docs" "$cage"; then exit 1; else [[ $? -eq 64 ]]; fi
 
+mkdir -p pkgs/id/packages/id-orb-merge
+touch pkgs/id/packages/id-orb-merge/Game.roc
+git add .; git commit -qm orb
+orb="$(git rev-parse HEAD)"
+[[ "$(bash "$runner" --list-changed "$brass" "$orb")" == orb-merge-stdio ]]
+
 mkdir -p pkgs/id/examples/roc-stdio
 touch pkgs/id/examples/roc-stdio/platform.roc
 git add .; git commit -qm shared
 shared="$(git rev-parse HEAD)"
-[[ "$(bash "$runner" --list-changed "$brass" "$shared")" == "$(bash "$runner" --list)" ]]
+[[ "$(bash "$runner" --list-changed "$orb" "$shared")" == "$(bash "$runner" --list)" ]]
 if bash "$runner" --list-changed --help "$shared"; then exit 1; else [[ $? -eq 64 ]]; fi
 
 # A failed first fixture does not skip a second one. Validate aggregate status.
