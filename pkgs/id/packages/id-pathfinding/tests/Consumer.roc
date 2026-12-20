@@ -172,3 +172,64 @@ expect match GridPath.reachable({ columns: 257, rows: 1 }, reach_start, 6, 5, re
     Err(GridPath.WeightedFailure.InvalidBounds) => Bool.True
     _ => Bool.False
 }
+
+line_bounds : GridPath.Bounds
+line_bounds = { columns: 3, rows: 1 }
+line_goal : GridPath.Cell
+line_goal = { x: 2, y: 0 }
+
+step_is : List(GridPath.Flow), U64, U64, U64, U64, U64 -> Bool
+step_is = |flow, x, y, cost, nx, ny| match List.get(List.keep_if(flow, |f| f.cell.x == x and f.cell.y == y), 0) {
+    Err(_) => Bool.False
+    Ok(item) => match item.step {
+        GridPath.Direction.Toward(next) => item.cost == cost and next.x == nx and next.y == ny
+        _ => Bool.False
+    }
+}
+
+expect match GridPath.flow_to(line_bounds, line_goal, 3, [9, 2, 7]) {
+    Ok(flow) => List.map(flow, |f| (f.cell.x, f.cost)) == [(2, 0), (1, 7), (0, 9)]
+    _ => Bool.False
+}
+expect match GridPath.flow_to(line_bounds, line_goal, 3, [9, 2, 7]) {
+    Ok(flow) => step_is(flow, 0, 0, 9, 1, 0) and step_is(flow, 1, 0, 7, 2, 0)
+    _ => Bool.False
+}
+expect match GridPath.flow_to(line_bounds, line_goal, 1, [9, 0, 7]) {
+    Ok(flow) => match List.get(flow, 0) {
+        Ok(item) => match item.step {
+            GridPath.Direction.AtGoal => List.len(flow) == 1 and item.cell.x == 2 and item.cost == 0
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+expect match GridPath.flow_to({ columns: 2, rows: 2 }, { x: 1, y: 1 }, 4, [1, 1, 1, 1]) {
+    Ok(flow) => step_is(flow, 0, 0, 2, 1, 0)
+    _ => Bool.False
+}
+expect match GridPath.flow_to(line_bounds, line_goal, 2, [9, 2, 7]) {
+    Err(GridPath.WeightedFailure.SearchLimit) => Bool.True
+    _ => Bool.False
+}
+expect match GridPath.flow_to(line_bounds, line_goal, 0, [9, 0, 7]) {
+    Err(GridPath.WeightedFailure.SearchLimit) => Bool.True
+    _ => Bool.False
+}
+expect match GridPath.flow_to(line_bounds, line_goal, 3, [9, 2, 0]) {
+    Err(GridPath.WeightedFailure.BlockedEndpoint) => Bool.True
+    _ => Bool.False
+}
+expect match GridPath.flow_to(line_bounds, { x: 3, y: 0 }, 3, [9, 2, 7]) {
+    Err(GridPath.WeightedFailure.Outside) => Bool.True
+    _ => Bool.False
+}
+expect match GridPath.flow_to(line_bounds, line_goal, 3, [9, 2, 65536]) {
+    Err(GridPath.WeightedFailure.InvalidCosts) => Bool.True
+    _ => Bool.False
+}
+expect match GridPath.flow_to({ columns: 3, rows: 0 }, line_goal, 3, [9, 2, 7]) {
+    Err(GridPath.WeightedFailure.InvalidBounds) => Bool.True
+    _ => Bool.False
+}

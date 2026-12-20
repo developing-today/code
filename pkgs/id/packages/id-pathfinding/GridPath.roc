@@ -75,6 +75,31 @@ GridPath := {}.{
         }
     }
 
+
+    Direction := [AtGoal, Toward(Cell)].{}
+    Flow := { cell : Cell, cost : U64, step : Direction }.{}
+
+    ## Reverse weighted search toward one goal. Predecessors pay the cost
+    ## of entering the settled cell, not of standing on their own cell.
+    flow_to : Bounds, Cell, U64, List(U64) -> Try(List(Flow), WeightedFailure)
+    flow_to = |bounds, goal, max_settled, costs| {
+        if bounds.columns == 0 or bounds.rows == 0 or bounds.rows > 256 / bounds.columns {
+            Err(WeightedFailure.InvalidBounds)
+        } else if !inside(bounds, goal) {
+            Err(WeightedFailure.Outside)
+        } else if List.len(costs) != bounds.rows * bounds.columns or List.any(costs, |cost| cost > 65_535) {
+            Err(WeightedFailure.InvalidCosts)
+        } else {
+            root = key(bounds, goal)
+            if (List.get(costs, root) ?? 0) == 0 { Err(WeightedFailure.BlockedEndpoint) }
+            else {
+                keys = List.map_with_index(costs, |_, i| i)
+                flow_search(bounds, root, max_settled, costs, keys,
+                    { closed: Dict.empty(), distances: Dict.insert(Dict.empty(), root, 0), steps: Dict.empty(), results: [] })
+            }
+        }
+    }
+
 }
 
 State : { queue : List(U64), index : U64, parents : Dict(U64, U64) }
@@ -191,6 +216,41 @@ collect_reachable = |bounds, ceiling, limit, costs, keys, state| match next_fron
                 else { { ..acc, distances: Dict.insert(acc.distances, child, proposed) } }
             })
             collect_reachable(bounds, ceiling, limit, costs, keys, updated)
+        }
+    }
+}
+
+FlowState : { closed : Dict(U64, Bool), distances : Dict(U64, U64), steps : Dict(U64, U64), results : List(GridPath.Flow) }
+
+flow_search : GridPath.Bounds, U64, U64, List(U64), List(U64), FlowState ->
+    Try(List(GridPath.Flow), GridPath.WeightedFailure)
+flow_search = |bounds, root, limit, costs, keys, state| match next_frontier(keys, state.closed, state.distances) {
+    NoneReady => Ok(state.results)
+    Candidate(item) => {
+        if List.len(state.results) >= limit { Err(GridPath.WeightedFailure.SearchLimit) }
+        else {
+            direction = if item.cell == root { Ok(GridPath.Direction.AtGoal) }
+                else { match Dict.get(state.steps, item.cell) {
+                    Ok(next) => Ok(GridPath.Direction.Toward(position(bounds, next)))
+                    Err(_) => Err(GridPath.WeightedFailure.Unreachable)
+                } }
+            match direction {
+                Err(reason) => Err(reason)
+                Ok(step) => {
+                    result : GridPath.Flow
+                    result = { cell: position(bounds, item.cell), cost: item.cost, step }
+                    settled = { ..state, closed: Dict.insert(state.closed, item.cell, Bool.True),
+                        results: List.append(state.results, result) }
+                    proposed = item.cost + (List.get(costs, item.cell) ?? 0)
+                    updated = List.fold(neighbors(bounds, item.cell), settled, |acc, parent| {
+                        known = Dict.get(acc.distances, parent) ?? 20_000_000
+                        if (List.get(costs, parent) ?? 0) == 0 or proposed >= known or Dict.contains(acc.closed, parent) { acc }
+                        else { { ..acc, distances: Dict.insert(acc.distances, parent, proposed),
+                            steps: Dict.insert(acc.steps, parent, item.cell) } }
+                    })
+                    flow_search(bounds, root, limit, costs, keys, updated)
+                }
+            }
         }
     }
 }
