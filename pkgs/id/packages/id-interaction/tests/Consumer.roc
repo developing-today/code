@@ -248,3 +248,22 @@ expect {
         and is_selection(Selection.after_insert_range(edge - 1, original, 0, 2), edge - 2, 0)
         and is_selection(Selection.after_insert_range(8, Selected({ anchor: 12, cursor: 1 }), 9, 1), 7, 1)
 }
+
+# Oracle: count, contains, select_all, clear, and is_empty agree with normalized bounds.
+expect {
+    reversed = Selected({ anchor: 5, cursor: 2 })
+    all5 = Selection.select_all(5)
+    Selection.count(8, reversed) == 4 and
+        Selection.contains(8, reversed, 2) and
+        Selection.contains(8, reversed, 5) and
+        !Selection.contains(8, reversed, 1) and
+        !Selection.contains(8, reversed, 6) and
+        Selection.count(4, reversed) == 2 and
+        !Selection.contains(4, reversed, 4) and
+        Selection.count(5, all5) == 5 and
+        Selection.contains(5, all5, 0) and
+        Selection.contains(5, all5, 4) and
+        Selection.is_empty(0, all5) and
+        Selection.is_empty(5, Selection.select_all(0)) and
+        Selection.is_empty(8, Selection.clear(reversed))
+}

@@ -111,6 +111,38 @@ Selection := {}.{
             }
         }
     }
+
+    ## Number of selected rows after normalizing against the current list length.
+    count : U64, [Empty, Selected(Range)] -> U64
+    count = |total, current| {
+        span = Selection.bounds(total, current)
+        span.end - span.start
+    }
+
+    ## True when row falls inside the normalized selection bounds.
+    contains : U64, [Empty, Selected(Range)], U64 -> Bool
+    contains = |total, current, row| {
+        span = Selection.bounds(total, current)
+        row >= span.start and row < span.end
+    }
+
+    ## Select every row from 0 through total - 1, or Empty for an empty list.
+    select_all : U64 -> [Empty, Selected(Range)]
+    select_all = |total| {
+        if total == 0 {
+            Empty
+        } else {
+            Selected({ anchor: 0, cursor: total - 1 })
+        }
+    }
+
+    ## Clear any active selection.
+    clear : [Empty, Selected(Range)] -> [Empty, Selected(Range)]
+    clear = |_| Empty
+
+    ## True when no rows are selected after normalizing against total.
+    is_empty : U64, [Empty, Selected(Range)] -> Bool
+    is_empty = |total, current| Selection.count(total, current) == 0
 }
 
 remove_endpoint : U64, U64, U64, U64 -> U64
