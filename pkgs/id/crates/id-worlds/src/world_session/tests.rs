@@ -591,8 +591,75 @@ mod tests {
         // while changed values are refused without adding another receipt.
         let dir = tempfile::tempdir().unwrap();
         let journal_path = dir.path().join("journal.jsonl");
+        let (capability, issued_revision) = submit_form_to_durable_host(&journal_path).await;
+        retry_form_on_restored_host(&journal_path, &capability, issued_revision).await;
+    }
+
+    #[test]
+    fn form_retry_across_separate_host_executables_returns_one_durable_response() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = std::env::current_exe().unwrap();
+        let mut pids = Vec::new();
+        for phase in ["submit", "retry"] {
+            let output = std::process::Command::new(&exe)
+                .args([
+                    "--exact",
+                    "world_session::tests::tests::form_restart_child_phase",
+                    "--ignored",
+                    "--nocapture",
+                ])
+                .env("ID_FORM_RESTART_FIXTURE_DIR", dir.path())
+                .env("ID_FORM_RESTART_FIXTURE_PHASE", phase)
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && stdout.contains("1 passed; 0 failed"),
+                "phase {phase} failed: {stdout} {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let marker = format!("ID_FORM_PROCESS_{phase}=");
+            pids.push(
+                stdout
+                    .lines()
+                    .find_map(|line| line.strip_prefix(&marker))
+                    .expect("phase must report a completed process")
+                    .parse::<u32>()
+                    .unwrap(),
+            );
+        }
+        assert_ne!(pids[0], pids[1]);
+        assert!(!pids.contains(&std::process::id()));
+        println!("ID_FORM_SEPARATE_HOST_PROCESSES_OK");
+    }
+
+    #[tokio::test]
+    #[ignore = "internal subprocess phase; launched by the parent test"]
+    async fn form_restart_child_phase() {
+        let dir = std::path::PathBuf::from(
+            std::env::var_os("ID_FORM_RESTART_FIXTURE_DIR").expect("fixture directory"),
+        );
+        let journal = dir.join("journal.jsonl");
+        let attempt = dir.join("synthetic-attempt.json");
+        let phase = std::env::var("ID_FORM_RESTART_FIXTURE_PHASE").expect("fixture phase");
+        match phase.as_str() {
+            "submit" => {
+                let wire = submit_form_to_durable_host(&journal).await;
+                std::fs::write(attempt, serde_json::to_vec(&wire).unwrap()).unwrap();
+            }
+            "retry" => {
+                let (capability, revision): (String, u64) =
+                    serde_json::from_slice(&std::fs::read(attempt).unwrap()).unwrap();
+                retry_form_on_restored_host(&journal, &capability, revision).await;
+            }
+            _ => panic!("unknown fixture phase"),
+        }
+        println!("ID_FORM_PROCESS_{phase}={}", std::process::id());
+    }
+
+    async fn submit_form_to_durable_host(journal_path: &std::path::Path) -> (String, u64) {
         let limits = WorldLimits::default();
-        let (journal, _) = FileJournal::open(&journal_path, "lobby").unwrap();
+        let (journal, _) = FileJournal::open(journal_path, "lobby").unwrap();
         let mut core = WorldCore::new("lobby", limits.clone()).unwrap();
         let form_caps = BTreeSet::from(["form.present".to_owned(), "form.result".to_owned()]);
         core.ledger.set_granted(form_caps.clone());
@@ -654,11 +721,19 @@ mod tests {
         );
         first.close().await;
         world.shutdown().await.unwrap();
-        drop(world);
+        (capability.expose().to_string(), issued_revision)
+    }
 
-        // Reopen the same on-disk journal as a new host process. The browser's
-        // capability and attempt identity survive; actor-local pending forms do not.
-        let (journal, entries) = FileJournal::open(&journal_path, "lobby").unwrap();
+    async fn retry_form_on_restored_host(
+        journal_path: &std::path::Path,
+        capability: &str,
+        issued_revision: u64,
+    ) {
+        let limits = WorldLimits::default();
+        let form_caps = BTreeSet::from(["form.present".to_owned(), "form.result".to_owned()]);
+        // The fixture client's capability and attempt survive; actor-local
+        // pending forms do not. Open a fresh handle to the on-disk journal.
+        let (journal, entries) = FileJournal::open(journal_path, "lobby").unwrap();
         fn is_form_receipt(event: &WorldEvent) -> bool {
             matches!(&event.kind, crate::world::WorldEventKind::System { event } if
                 serde_json::from_str::<serde_json::Value>(event)
@@ -691,7 +766,7 @@ mod tests {
         retry_peer
             .say(serde_json::json!({
                 "type": "join",
-                "capability": capability.expose(),
+                "capability": capability,
             }))
             .await;
         assert_eq!(retry_peer.next().await.unwrap()["type"], "snapshot");
