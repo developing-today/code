@@ -22,3 +22,10 @@ the next opening, and a full 10,080-minute week is Always. No time zone,
 daylight saving, or triggering behavior is implied: a host should
 recompute from current civil time rather than sleeping the countdown
 through a clock change.
+
+WeekWindow.combined evaluates the union of up to 64 nonempty weekly
+windows on that same clock. The countdown ends at the next change in
+coverage, not an individual boundary. Overlap and back-to-back windows
+therefore stay open continuously, and Always means the union covers all
+week. Invalid entries reject the whole request. The helper checks only
+window boundaries; it does not simulate every minute.

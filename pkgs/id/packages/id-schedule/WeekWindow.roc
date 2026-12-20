@@ -21,6 +21,32 @@ WeekWindow := {}.{
             else { Ok(Position.Closed(10_080 - elapsed)) }
         }
     }
+    ManyFailure := [InvalidCount, InvalidWindow(Failure), InvalidCurrent].{}
+
+    ## Position in the union of 1–64 windows. Changes at a shared edge
+    ## are evaluated only after all simultaneous opens/closes take effect.
+    combined : List(Window), Time -> Try(Position, ManyFailure)
+    combined = |windows, now| {
+        if List.len(windows) == 0 or List.len(windows) > 64 { Err(ManyFailure.InvalidCount) }
+        else if !valid(now) { Err(ManyFailure.InvalidCurrent) }
+        else if List.any(windows, |window| !valid(window.starts)) { Err(ManyFailure.InvalidWindow(Failure.InvalidStart)) }
+        else if List.any(windows, |window| window.length == 0 or window.length > 10_080) {
+            Err(ManyFailure.InvalidWindow(Failure.InvalidLength))
+        } else {
+            minute = minute_in_week(now)
+            active = any_open(windows, minute)
+            next = List.fold(windows, 10_081.U64, |minimum, window| {
+                start = minute_in_week(window.starts)
+                end = (start + window.length) % 10_080
+                opening = change_at(windows, minute, start, active, minimum)
+                change_at(windows, minute, end, active, opening)
+            })
+            if next == 10_081 { Ok(Position.Always) }
+            else if active { Ok(Position.Open(next)) }
+            else { Ok(Position.Closed(next)) }
+        }
+    }
+
 }
 
 valid : WeekWindow.Time -> Bool
@@ -28,3 +54,15 @@ valid = |time| time.day < 7 and time.minute < 1440
 
 minute_in_week : WeekWindow.Time -> U64
 minute_in_week = |time| time.day * 1440 + time.minute
+
+any_open : List(WeekWindow.Window), U64 -> Bool
+any_open = |windows, minute| List.any(windows, |window|
+    (minute + 10_080 - minute_in_week(window.starts)) % 10_080 < window.length)
+
+change_at : List(WeekWindow.Window), U64, U64, Bool, U64 -> U64
+change_at = |windows, minute, edge, active, current_best| {
+    raw = (edge + 10_080 - minute) % 10_080
+    distance = if raw == 0 { 10_080 } else { raw }
+    if distance < current_best and any_open(windows, edge) != active { distance }
+    else { current_best }
+}
