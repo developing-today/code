@@ -22,7 +22,7 @@ base="$(git rev-parse HEAD)"
 echo 'fixture' >pkgs/id/packages/id-ui-widgets/Dialogue.roc
 commit shared_widget
 shared="$(git rev-parse HEAD)"
-expected=$'dragon-inn-stdio\nstar-sector-stdio'
+expected=$'brass-lantern-stdio\ndragon-inn-stdio\nstar-sector-stdio'
 [[ "$(selected_apps "$base" "$shared")" == "$expected" ]]
 echo 'fixture' >pkgs/id/packages/id-star-sector/Sector.roc
 commit one_consumer
