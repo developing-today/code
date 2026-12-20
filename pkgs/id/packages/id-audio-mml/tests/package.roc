@@ -1,1 +1,1 @@
-package [Consumer] { mml: "../package.roc" }
+package [Consumer, ArrangementConsumer] { mml: "../package.roc" }
