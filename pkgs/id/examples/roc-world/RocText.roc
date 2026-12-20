@@ -25,6 +25,11 @@ RocText := {}.{
 	lowercase = |text|
 		text_of(List.map(Str.to_utf8(text), |byte| if byte >= 65 and byte <= 90 { byte + 32 } else { byte }))
 
+	## Map ASCII `a`..`z` to `A`..`Z`; every other byte is unchanged.
+	uppercase : Str -> Str
+	uppercase = |text|
+		text_of(List.map(Str.to_utf8(text), |byte| if byte >= 97 and byte <= 122 { byte - 32 } else { byte }))
+
 	## Whether `text` begins with `prefix` (byte comparison).
 	starts_with : Str, Str -> Bool
 	starts_with = |text, prefix| {
@@ -51,6 +56,44 @@ RocText := {}.{
 		} else {
 			text
 		}
+
+	## Whether `text` ends with `suffix` (byte comparison).
+	ends_with : Str, Str -> Bool
+	ends_with = |text, suffix| {
+		haystack = Str.to_utf8(text)
+		needle = Str.to_utf8(suffix)
+		haystack_len = List.len(haystack)
+		needle_len = List.len(needle)
+		if needle_len > haystack_len {
+			Bool.False
+		} else {
+			offset = haystack_len - needle_len
+			List.fold_with_index(
+				needle,
+				Bool.True,
+				|ok, byte, index| ok and byte_at(haystack, offset + index) == byte,
+			)
+		}
+	}
+
+	## `text` without `suffix` when it ends with it, otherwise `text`.
+	drop_suffix : Str, Str -> Str
+	drop_suffix = |text, suffix|
+		if ends_with(text, suffix) {
+			bytes = Str.to_utf8(text)
+			suffix_len = List.len(Str.to_utf8(suffix))
+			text_of(List.sublist(bytes, { start: 0, len: List.len(bytes) - suffix_len }))
+		} else {
+			text
+		}
+
+	## Whether `text` contains only ASCII whitespace (or is empty).
+	is_blank : Str -> Bool
+	is_blank = |text| trim(text) == ""
+
+	## Split on newlines and keep only lines that contain non-whitespace text.
+	non_empty_lines : Str -> List(Str)
+	non_empty_lines = |text| List.keep_if(lines(text), |line| !is_blank(line))
 
 	## Whether `text` contains `needle`.
 	contains : Str, Str -> Bool
@@ -97,3 +140,18 @@ RocText := {}.{
 		Err(_) => 0
 	}
 }
+
+expect RocText.trim("  \t hello \r\n ") == "hello"
+expect RocText.trim(" \t\n ") == ""
+expect RocText.lowercase("AbC-123") == "abc-123"
+expect RocText.uppercase("AbC-123") == "ABC-123"
+expect RocText.starts_with("id://graph/1", "id://")
+expect !RocText.starts_with("id", "id://")
+expect RocText.drop_prefix("id://graph/1", "id://") == "graph/1"
+expect RocText.ends_with("notes.md", ".md")
+expect !RocText.ends_with("md", ".md")
+expect RocText.drop_suffix("notes.md", ".md") == "notes"
+expect RocText.drop_suffix("notes.txt", ".md") == "notes.txt"
+expect RocText.is_blank(" \t\r\n ")
+expect !RocText.is_blank(" x ")
+expect RocText.non_empty_lines("a\n  \n\tb\n") == ["a", "\tb"]
