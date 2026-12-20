@@ -133,3 +133,40 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    square : GridLine.Bounds
+    square = { columns: 2, rows: 2 }
+    palette = [Fog.Tile.Unseen, Fog.Tile.Explored, Fog.Tile.Visible]
+    weights = [1.U64, 3, 9, 27]
+    maps = List.map_with_index(List.repeat(Bool.True, 81), |_, code| {
+        state : Fog.State
+        state = { bounds: square, tiles: List.map(weights, |weight|
+            List.get(palette, (code / weight) % 3) ?? Fog.Tile.Unseen) }
+        state
+    })
+    List.len(maps) == 81 and List.all(maps, |before| List.all(maps, |after| {
+        # Compute the true difference count from the full independent views.
+        src = tiles(before)
+        dst = tiles(after)
+        expected = List.fold_with_index(dst, 0.U64, |total, value, index|
+            if value == (List.get(src, index) ?? 255) { total } else { total + 1 })
+        match Fog.changes(before, after, expected) {
+            Err(_) => Bool.False
+            Ok(delta) => {
+                applied = match Fog.apply_changes(before, delta, expected) {
+                    Ok(rebuilt) => tiles(rebuilt) == dst
+                    Err(_) => Bool.False
+                }
+                exact = List.len(delta) == expected
+                limit = if expected == 0 { Bool.True }
+                    else { match (Fog.changes(before, after, expected - 1),
+                        Fog.apply_changes(before, delta, expected - 1)) {
+                        (Err(Fog.DeltaFailure.ChangeLimit), Err(Fog.ApplyFailure.ChangeLimit)) => Bool.True
+                        _ => Bool.False
+                    } }
+                applied and exact and limit
+            }
+        }
+    }))
+}
