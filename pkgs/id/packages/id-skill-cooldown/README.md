@@ -18,3 +18,6 @@ A HUD can call `Cooldown.ticks_until` for the number of ticks until
 a requested charge count is available. It returns zero if ready, and
 reports an explicit error for targets beyond capacity. It does not
 consume charges or advance the simulation.
+
+Roster exposes the same read-only forecast by ability ID and distinguishes
+unknown abilities from a charge count above capacity.

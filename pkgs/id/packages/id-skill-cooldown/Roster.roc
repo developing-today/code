@@ -6,6 +6,7 @@ Roster := {}.{
     Slot := { id : Str, charge : Cooldown.State }.{}
     State := { slots : List(Slot) }.{}
     Failure := [TooMany, BadSpec, DuplicateId, UnknownAbility, NoCharge].{}
+    ForecastFailure := [UnknownAbility, DuplicateId, BadState, AboveCapacity].{}
 
     start : List(Spec) -> Try(State, Failure)
     start = |specs| {
@@ -34,6 +35,19 @@ Roster := {}.{
         [slot] => Ok(slot.charge)
         [] => Err(Failure.UnknownAbility)
         _ => Err(Failure.DuplicateId)
+    }
+
+    ## Tick estimate for one named ability without spending or advancing.
+    ticks_until : State, Str, U64 -> Try(U64, ForecastFailure)
+    ticks_until = |roster, id, count| match status(roster, id) {
+        Err(Failure.UnknownAbility) => Err(ForecastFailure.UnknownAbility)
+        Err(Failure.DuplicateId) => Err(ForecastFailure.DuplicateId)
+        Err(_) => Err(ForecastFailure.BadState)
+        Ok(charge) => match Cooldown.ticks_until(charge, count) {
+            Ok(ticks) => Ok(ticks)
+            Err(Cooldown.ForecastFailure.AboveCapacity) => Err(ForecastFailure.AboveCapacity)
+            Err(Cooldown.ForecastFailure.BadState) => Err(ForecastFailure.BadState)
+        }
     }
 
     spend : State, Str -> Try(State, Failure)
