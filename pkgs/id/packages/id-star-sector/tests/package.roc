@@ -1,1 +1,1 @@
-package [Consumer] { sector: "../package.roc" }
+package [Consumer, OpportunityConsumer] { sector: "../package.roc" }
