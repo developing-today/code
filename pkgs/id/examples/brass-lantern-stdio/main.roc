@@ -7,9 +7,11 @@ app [program] {
 import brass.Episode
 import brass.Checkpoint
 import brass.Harbor
+import brass.Floodgate
+import brass.FloodgateCheckpoint
 import widgets.QuestLog
 
-Story : [Bell(Episode.State), Rescue(Harbor.State)]
+Story : [Bell(Episode.State), Rescue(Harbor.State), Watch(Floodgate.State)]
 Model : { story : Story, reply : Str, history : List(Str) }
 
 program = { init, update, view }
@@ -33,21 +35,26 @@ update = |model, raw| {
         ["next"] => match model.story {
             Bell(game) => if game.won { step({ ..model, history: [] }, Rescue(Harbor.start), "look") }
                 else { { ..model, reply: "Ring the signal bell before starting the rescue." } }
-            Rescue(game) => { ..model, reply: if game.won { "You finished both Brass Lantern episodes." } else { "Finish the harbor rescue first." } }
+            Rescue(game) => if game.won { step({ ..model, history: [] }, Watch(Floodgate.start), "look") }
+                else { { ..model, reply: "Finish the harbor rescue first." } }
+            Watch(game) => { ..model, reply: if game.won { "You finished all three Brass Lantern episodes." } else { "Finish the floodgate watch first." } }
         }
         ["journal"] => { ..model, reply: journal(model.story) }
         ["chapters"] => {
             summary = match model.story {
-                Bell(game) => if game.won { "CHAPTER 1/2: Signal Bell complete. Use next for Harbor Rescue." }
-                    else { "CHAPTER 1/2: Signal Bell. Complete it to unlock Harbor Rescue." }
-                Rescue(game) => if game.won { "CHAPTER 2/2: Harbor Rescue complete." }
-                    else { "CHAPTER 2/2: Harbor Rescue. Use hint if you are stuck." }
+                Bell(game) => if game.won { "CHAPTER 1/3: Signal Bell complete. Use next for Harbor Rescue." }
+                    else { "CHAPTER 1/3: Signal Bell. Complete it to unlock Harbor Rescue." }
+                Rescue(game) => if game.won { "CHAPTER 2/3: Harbor Rescue complete. Use next for Floodgate Watch." }
+                    else { "CHAPTER 2/3: Harbor Rescue. Use hint if you are stuck." }
+                Watch(game) => if game.won { "CHAPTER 3/3: Floodgate Watch complete." }
+                    else { "CHAPTER 3/3: Floodgate Watch. Use hint if you are stuck." }
             }
             { ..model, reply: summary }
         }
         ["restart"] => match model.story {
             Bell(_) => init(0)
             Rescue(_) => step({ ..model, history: [] }, Rescue(Harbor.start), "look")
+            Watch(_) => step({ ..model, history: [] }, Watch(Floodgate.start), "look")
         }
         ["help"] | ["?"] => {
             info = step(model, model.story, "help")
@@ -72,8 +79,14 @@ journal = |story| {
             objective("beacon", "Mark the channel", game.beam, Bool.True),
             objective("pilot", "Bring the pilot to safety", game.won, game.rope and game.beam),
         ]
+        Watch(game) => [
+            objective("wheel", "Fit the pump wheel", game.running, Bool.True),
+            objective("water", "Lower the water", game.drained, game.running),
+            objective("gate", "Raise the floodgate", game.open, game.drained),
+            objective("keeper", "Escort the keeper", game.won, game.open),
+        ]
     }
-    match QuestLog.project(entries, QuestLog.Filter.All, 0, 3) {
+    match QuestLog.project(entries, QuestLog.Filter.All, 0, 4) {
         Err(_) => "ERROR journal unavailable"
         Ok(page) => {
             labels = List.map(page.rows, |entry| {
@@ -99,6 +112,10 @@ objective = |id, title, done, ready| {
 restore : Model, Str -> Model
 restore = |model, saved| {
     restored = match Str.split_on(saved, ":") {
+        ["BL3", _] => match FloodgateCheckpoint.restore(saved) {
+            Ok(game) => Ok(Watch(game))
+            Err(_) => Err(Invalid)
+        }
         ["BL2", _] => match Harbor.restore(saved) {
             Ok(game) => Ok(Rescue(game))
             Err(_) => Err(Invalid)
@@ -121,6 +138,7 @@ checkpoint : Story -> Str
 checkpoint = |story| match story {
     Bell(game) => Checkpoint.snapshot(game) ?? ""
     Rescue(game) => Harbor.snapshot(game) ?? ""
+    Watch(game) => FloodgateCheckpoint.snapshot(game) ?? ""
 }
 
 act : Model, Str -> Model
@@ -162,6 +180,10 @@ step = |model, story, line| match story {
     Rescue(game) => {
         result = Harbor.command(game, line)
         { ..model, story: Rescue(result.state), reply: result.text }
+    }
+    Watch(game) => {
+        result = Floodgate.command(game, line)
+        { ..model, story: Watch(result.state), reply: result.text }
     }
 }
 

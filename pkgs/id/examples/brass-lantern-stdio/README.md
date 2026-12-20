@@ -27,3 +27,8 @@ continue to represent only the current puzzle state.
 Use `journal` to see completed, available, and pending objectives for the
 current episode. It tracks your progress without revealing puzzle
 solutions, adding an undo entry, or changing a BL1/BL2 checkpoint.
+
+Finish Harbor Rescue and type next to start chapter three, The
+Floodgate Watch. Restore the pump and escort the keeper. Use journal
+for four objectives, save/restore for portable BL3 progress, and undo
+to step back within the chapter. Earlier saves still load.
