@@ -40,4 +40,40 @@ LogicalClock := {}.{
         else if a.writer > b.writer { Later }
         else { Same }
     }
+
+    ## Initial zero-tick stamp for a writer ID.
+    zero : U64 -> Stamp
+    zero = |writer| { tick: 0, writer }
+
+    ## True when a strictly precedes b in the total order.
+    is_before : Stamp, Stamp -> Bool
+    is_before = |a, b| LogicalClock.compare(a, b) == Earlier
+
+    ## True when a strictly follows b in the total order.
+    is_after : Stamp, Stamp -> Bool
+    is_after = |a, b| LogicalClock.compare(a, b) == Later
+
+    ## Return the greater stamp under the total order.
+    max : Stamp, Stamp -> Stamp
+    max = |a, b| if LogicalClock.compare(a, b) == Earlier { b } else { a }
+
+    ## Return the lesser stamp under the total order.
+    min : Stamp, Stamp -> Stamp
+    min = |a, b| if LogicalClock.compare(a, b) == Later { b } else { a }
+
+    ## Observe a remote stamp without issuing a new local tick; preserves local.writer.
+    witness : Stamp, Stamp -> Stamp
+    witness = |local, remote| {
+        tick: if remote.tick > local.tick { remote.tick } else { local.tick },
+        writer: local.writer,
+    }
 }
+
+expect LogicalClock.zero(7) == { tick: 0, writer: 7 }
+expect LogicalClock.is_before({ tick: 1, writer: 9 }, { tick: 2, writer: 1 }) == Bool.True
+expect LogicalClock.is_before({ tick: 2, writer: 1 }, { tick: 2, writer: 2 }) == Bool.True
+expect LogicalClock.is_after({ tick: 2, writer: 2 }, { tick: 2, writer: 1 }) == Bool.True
+expect LogicalClock.max({ tick: 2, writer: 1 }, { tick: 2, writer: 5 }) == { tick: 2, writer: 5 }
+expect LogicalClock.min({ tick: 2, writer: 1 }, { tick: 2, writer: 5 }) == { tick: 2, writer: 1 }
+expect LogicalClock.witness({ tick: 3, writer: 1 }, { tick: 9, writer: 4 }) == { tick: 9, writer: 1 }
+expect LogicalClock.witness({ tick: 9, writer: 1 }, { tick: 3, writer: 4 }) == { tick: 9, writer: 1 }
