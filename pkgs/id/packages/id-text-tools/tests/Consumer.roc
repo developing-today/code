@@ -50,3 +50,12 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    ascii = Str.join_with(List.repeat("x", 4093), "")
+    tail = Str.join_with([ascii, "é"], "")
+    left = Str.join_with(["A", tail], "")
+    right = Str.join_with(["B", tail], "")
+    edit_is(left, right, (0, 1, 1))
+    and edit_is(right, tail, (0, 1, 0))
+}

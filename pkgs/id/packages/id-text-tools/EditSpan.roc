@@ -16,7 +16,7 @@ EditSpan := {}.{
             limit = if na < nb { na } else { nb }
             raw_start = common_front(a, b, 0, limit)
             first = front_boundary(a, b, raw_start)
-            raw_tail = common_back(a, b, na, nb, first)
+            raw_tail = common_back(a, b, na, nb, first, 0)
             tail = tail_boundary(a, b, na, nb, raw_tail)
             Ok({ start: first, old_end: na - tail, new_end: nb - tail })
         }
@@ -42,11 +42,11 @@ front_boundary = |a, b, at| {
     else { at }
 }
 
-common_back : List(U8), List(U8), U64, U64, U64 -> U64
-common_back = |a, b, ea, eb, first| {
-    if ea <= first or eb <= first { 0 }
-    else if List.get(a, ea - 1) == List.get(b, eb - 1) { 1 + common_back(a, b, ea - 1, eb - 1, first) }
-    else { 0 }
+common_back : List(U8), List(U8), U64, U64, U64, U64 -> U64
+common_back = |a, b, ea, eb, first, count| {
+    if ea <= first or eb <= first { count }
+    else if List.get(a, ea - 1) == List.get(b, eb - 1) { common_back(a, b, ea - 1, eb - 1, first, count + 1) }
+    else { count }
 }
 
 tail_boundary : List(U8), List(U8), U64, U64, U64 -> U64
