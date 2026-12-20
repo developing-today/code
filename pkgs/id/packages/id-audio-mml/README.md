@@ -46,3 +46,8 @@ as in Standard MIDI Files. They accumulate weighted tick counts before
 rounding, so adjacent intervals add exactly; the older Tempo helper's
 constant rational timing is unchanged. No source tempo directives or
 variable-tempo MIDI export are added by this arithmetic helper.
+
+`Midi.encode_with_tempos(timeline, changes)` writes a validated `TempoMap` into
+the same format-0 file. Changes inside a held note or rest retain their tick;
+at a shared tick, note-off comes first, then tempo, then note-on. Changes
+beyond the track are rejected as `BadTempo`. `Midi.encode` stays compatible.
