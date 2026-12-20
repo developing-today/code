@@ -33,7 +33,7 @@ expect List.all([
 expect match SealNotebook.load("AC1:seal:vm,rs,al,cc:1") {
     Ok(snapshot) => {
         reversed : SealNotebook.Snapshot
-        reversed = { rows: List.reverse(snapshot.rows), solved: Bool.True }
+        reversed = { rows: List.fold(snapshot.rows, [], |acc, row| List.prepend(acc, row)), solved: Bool.True }
         match SealNotebook.save(reversed) {
             Ok("AC1:seal:vm,rs,al,cc:1") => Bool.True
             _ => Bool.False
