@@ -60,3 +60,7 @@ select Festival Flags; examples can also be selected by their own paths.
 
 Tower Shift tests all three disk sizes and legal move previews. Changes
 under id-tower-shift or tower-shift-stdio select it independently.
+
+Bastion Turn plays through both rescue maps and checks flooding, blocked
+moves, and a timeout. Changes under `id-bastion-turn` or
+`bastion-turn-stdio` select this native example independently.
