@@ -38,8 +38,9 @@ footer{border-top:1px solid #a3aa9f;padding-top:20px;color:#536359;font-size:14p
 <p id="summary" aria-live="polite">Opening the lending desk…</p>
 <div class="bar"><label>Member<select id="person"><option value="BORROWER-ALICE">Alice</option><option value="BORROWER-BOB">Bob</option></select></label>
 <label>Show<select id="availability"><option value="all">All equipment</option><option value="available">Available now</option><option value="loaned">On loan</option><option value="mine">Selected member’s loans</option></select></label>
-<label class="search">Find equipment<input id="equipment-query" type="search" maxlength="80" placeholder="Name or code"></label>
+<label class="search">Find equipment<input id="equipment-query" type="search" maxlength="80" placeholder="Name or code" aria-describedby="equipment-query-help"></label>
 <button id="save" disabled>Save availability ↓</button></div>
+<p id="equipment-query-help">Type an exact equipment code and press Enter to jump to its card. This does not change any loan.</p>
 <p id="filter-count" role="status"></p>
 <section id="list" aria-label="Equipment"></section>
 <div class="bar">
