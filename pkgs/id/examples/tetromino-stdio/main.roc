@@ -6,16 +6,17 @@ app [program] {
 import tetromino.Game
 import tetromino.PieceCells
 import tetromino.Well
+import tetromino.Replay
 
-Model : { game : Game.State, seed : U64, reply : Str }
+Model : { game : Game.State, seed : U64, moves : List(Replay.Move), reply : Str }
 
 program = { init, update, view }
 
 init : U64 -> Model
-init = |seed| { game: Game.new(seed), seed, reply: "Type help for drop commands." }
+init = |seed| { game: Game.new(seed), seed, moves: [], reply: "Type help for drop commands." }
 
 help : Str
-help = "COMMANDS: drop <column 0-9> <spawn|right|reverse|left>; restart; quit."
+help = "COMMANDS: drop <column 0-9> <spawn|right|reverse|left>; save; load <checkpoint>; restart; quit."
 
 update : Model, Str -> Model
 update = |model, raw| {
@@ -27,7 +28,9 @@ update = |model, raw| {
                 else { { ..model, reply: "ERROR invalid column" } }
             _ => { ..model, reply: "ERROR invalid drop syntax" }
         }
-        ["restart"] => { ..model, game: Game.new(model.seed), reply: "RESTARTED" }
+        ["restart"] => { ..model, game: Game.new(model.seed), moves: [], reply: "RESTARTED" }
+        ["save"] => { ..model, reply: "SAVE ${checkpoint(model)}" }
+        ["load", saved] => restore(model, saved)
         ["help"] => { ..model, reply: help }
         ["quit"] => { ..model, reply: "BYE tetromino" }
         [] => model
@@ -36,11 +39,18 @@ update = |model, raw| {
 }
 
 play : Model, U64, PieceCells.Facing -> Model
-play = |model, column, facing| match Game.drop(model.game, facing, column) {
-    Err(Game.Failure.GameOver) => { ..model, reply: "ERROR game over; type restart" }
-    Err(Game.Failure.InvalidDrop) => { ..model, reply: "ERROR invalid placement" }
-    Ok(turn) => { ..model, game: turn.state,
-        reply: "LOCK row=${U64.to_str(turn.landing_row)} cleared=${U64.to_str(List.len(turn.cleared))}" }
+play = |model, column, facing| {
+    if List.len(model.moves) >= 256 { { ..model, reply: "ERROR checkpoint turn limit; type restart" } }
+    else { match Game.drop(model.game, facing, column) {
+        Err(Game.Failure.GameOver) => { ..model, reply: "ERROR game over; type restart" }
+        Err(Game.Failure.InvalidDrop) => { ..model, reply: "ERROR invalid placement" }
+        Ok(turn) => {
+            accepted : Replay.Move
+            accepted = { column, facing }
+            { ..model, game: turn.state, moves: List.append(model.moves, accepted),
+                reply: "LOCK row=${U64.to_str(turn.landing_row)} cleared=${U64.to_str(List.len(turn.cleared))}" }
+        }
+    } }
 }
 
 parse_facing : Str -> Try(PieceCells.Facing, [Invalid])
@@ -78,4 +88,89 @@ view = |model| {
     title = "TETROMINO piece=${piece_name(model.game.current)} ${outcome}"
     rows = List.map(Well.row_masks(model.game.board), show_row)
     Str.join_with(List.append(List.prepend(rows, title), model.reply), "\n")
+}
+
+checkpoint : Model -> Str
+checkpoint = |model| {
+    entries = List.map(model.moves, |move| {
+        direction = match move.facing {
+            PieceCells.Facing.Spawn => "s"
+            PieceCells.Facing.Right => "r"
+            PieceCells.Facing.Reverse => "b"
+            PieceCells.Facing.Left => "l"
+        }
+        "${U64.to_str(move.column)}${direction}"
+    })
+    moves = if List.len(entries) == 0 { "-" } else { Str.join_with(entries, ",") }
+    "TET1:${U64.to_str(model.seed)}:${moves}"
+}
+
+restore : Model, Str -> Model
+restore = |model, saved| match Str.split_on(saved, ":") {
+    ["TET1", raw_seed, raw_moves] => match (read_seed(raw_seed), read_moves(raw_moves)) {
+        (Ok(seed), Ok(moves)) => match Replay.play(seed, moves) {
+            Err(_) => { ..model, reply: "ERROR checkpoint replay refused" }
+            Ok(proof) => { game: proof.final, seed, moves, reply: "RESTORED" }
+        }
+        _ => { ..model, reply: "ERROR invalid checkpoint" }
+    }
+    _ => { ..model, reply: "ERROR invalid checkpoint" }
+}
+
+read_seed : Str -> Try(U64, [Invalid])
+read_seed = |raw| {
+    bytes = Str.to_utf8(raw)
+    if List.len(bytes) == 0 or List.len(bytes) > 20 { Err(Invalid) }
+    else {
+        number = List.fold(bytes, Ok(0.U64), |acc, digit| match acc {
+            Err(_) => Err(Invalid)
+            Ok(n) =>
+                if digit < 48 or digit > 57 { Err(Invalid) }
+                else {
+                    value = U8.to_u64(digit - 48)
+                    if n > (18446744073709551615 - value) / 10 { Err(Invalid) }
+                    else { Ok(n * 10 + value) }
+                }
+        })
+        match number {
+            Err(_) => Err(Invalid)
+            Ok(n) => if U64.to_str(n) == raw { Ok(n) } else { Err(Invalid) }
+        }
+    }
+}
+
+read_moves : Str -> Try(List(Replay.Move), [Invalid])
+read_moves = |raw| {
+    if raw == "-" { Ok([]) }
+    else {
+        entries = Str.split_on(raw, ",")
+        if List.len(entries) > 256 { Err(Invalid) }
+        else {
+            List.fold(entries, Ok([]), |acc, entry| match acc {
+                Err(_) => Err(Invalid)
+                Ok(current) => match Str.to_utf8(entry) {
+                    [digit, face] =>
+                        if digit < 48 or digit > 57 { Err(Invalid) }
+                        else {
+                            facing_str = match face {
+                                115 => "spawn"
+                                114 => "right"
+                                98 => "reverse"
+                                108 => "left"
+                                _ => ""
+                            }
+                            match parse_facing(facing_str) {
+                                Err(_) => Err(Invalid)
+                                Ok(facing) => {
+                                    move : Replay.Move
+                                    move = { column: U8.to_u64(digit - 48), facing }
+                                    Ok(List.append(current, move))
+                                }
+                            }
+                        }
+                    _ => Err(Invalid)
+                }
+            })
+        }
+    }
 }
