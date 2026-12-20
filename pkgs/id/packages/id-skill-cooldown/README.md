@@ -8,3 +8,8 @@ bounded time without treating a wall clock as game state.
 
 Actions validate the state and return a replacement or an explicit
 error. There are no real-time timers, input devices, or graphical hosts.
+
+Roster groups up to 16 uniquely named abilities. It reports status and
+spends a charge by ID, while advance delivers the same tick count to all
+timers. The input order is retained and independent timers can have
+separate delays. Refused actions do not modify the prior roster.
