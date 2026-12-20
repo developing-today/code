@@ -5,6 +5,7 @@ import org.json.JSONObject;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
 
 /** Only these bounded, non-identifying preferences can cross between the two WebView origins. */
 final class AppearanceChoice {
@@ -86,18 +87,24 @@ final class AppearanceChoice {
     enum Role { BODY, TITLE, CODE }
 
     String font(Role role, Palette palette) {
-        String requested = role == Role.TITLE ? title : role == Role.CODE ? code : body;
+        Role resolvedRole = role == null ? Role.BODY : role;
+        String requested = resolvedRole == Role.TITLE ? title : resolvedRole == Role.CODE ? code : body;
         if (!"theme".equals(requested) || "app".equals(theme)) return requested;
-        return role == Role.TITLE ? palette.title : role == Role.CODE ? "mono" : palette.body;
+        Palette resolvedPalette = palette != null ? palette : palette(false);
+        return resolvedRole == Role.TITLE ? resolvedPalette.title : resolvedRole == Role.CODE ? "mono" : resolvedPalette.body;
     }
 
     float scaleSp(float original, Role role) {
-        int percent = role == Role.TITLE ? titleScale : role == Role.CODE ? codeScale : 100;
+        if (!Float.isFinite(original) || original <= 0f) return 0f;
+        Role resolvedRole = role == null ? Role.BODY : role;
+        int percent = resolvedRole == Role.TITLE ? titleScale : resolvedRole == Role.CODE ? codeScale : 100;
         return original * (size / 16f) * (percent / 100f);
     }
 
     private static String face(JSONObject data, String key) throws JSONException {
-        String value = data.getString(key);
+        Object raw = data.opt(key);
+        if (!(raw instanceof String)) throw new JSONException("Expected a string");
+        String value = (String) raw;
         switch (value) {
             case "theme": case "system": case "sans": case "serif": case "mono":
             case "rounded": case "humanist": case "book": case "terminal": case "condensed":
@@ -121,7 +128,9 @@ final class AppearanceChoice {
         if (raw == null || raw.length() > LIMIT || !raw.startsWith("{")) return null;
         try {
             JSONObject data = new JSONObject(raw);
-            String theme = data.getString("theme");
+            Object rawTheme = data.opt("theme");
+            if (!(rawTheme instanceof String)) return null;
+            String theme = (String) rawTheme;
             if (!"auto".equals(theme) && !PALETTES.containsKey(theme)) return null;
             return new AppearanceChoice(theme, face(data, "body"), face(data, "title"), face(data, "code"),
                     number(data, "size", 14, 24), number(data, "titleScale", 80, 150),
@@ -140,5 +149,18 @@ final class AppearanceChoice {
         } catch (JSONException impossible) {
             throw new IllegalStateException(impossible);
         }
+    }
+
+    @Override public boolean equals(Object other) {
+        if (this == other) return true;
+        if (!(other instanceof AppearanceChoice)) return false;
+        AppearanceChoice that = (AppearanceChoice) other;
+        return size == that.size && titleScale == that.titleScale && codeScale == that.codeScale
+                && theme.equals(that.theme) && body.equals(that.body)
+                && title.equals(that.title) && code.equals(that.code);
+    }
+
+    @Override public int hashCode() {
+        return Objects.hash(theme, body, title, code, size, titleScale, codeScale);
     }
 }

@@ -111,6 +111,21 @@ public class AppearanceChoiceTest {
         return 0.2126 * linear(color >>> 16) + 0.7152 * linear(color >>> 8) + 0.0722 * linear(color);
     }
 
+    @Test public void valueEqualityNullRolesAndNonFiniteScalesAreSafe() throws Exception {
+        AppearanceChoice first = AppearanceChoice.decode(AppearanceChoice.DEFAULT.encode());
+        assertEquals(AppearanceChoice.DEFAULT, first);
+        assertEquals(AppearanceChoice.DEFAULT.hashCode(), first.hashCode());
+        assertNull(AppearanceChoice.decode(defaults().put("theme", 123).toString()));
+        assertNull(AppearanceChoice.decode(defaults().put("body", true).toString()));
+
+        AppearanceChoice paper = theme("paper");
+        assertEquals("serif", paper.font(null, null));
+        assertEquals(0f, paper.scaleSp(Float.NaN, Role.BODY), 0.0f);
+        assertEquals(0f, paper.scaleSp(Float.POSITIVE_INFINITY, Role.TITLE), 0.0f);
+        assertEquals(0f, paper.scaleSp(-4f, Role.CODE), 0.0f);
+        assertEquals(16f, paper.scaleSp(16f, null), 0.01f);
+    }
+
     private static double contrast(int a, int b) {
         double x = luminance(a), y = luminance(b);
         return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
