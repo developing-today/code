@@ -15,7 +15,7 @@ cp "$scripts/roc-native-smoke.sh" "$runner"
 git add .
 git commit -qm baseline
 base="$(git rev-parse HEAD)"
-[[ $(bash "$runner" --list | wc -l) -eq 8 ]]
+[[ $(bash "$runner" --list | wc -l) -eq 9 ]]
 [[ -z "$(bash "$runner" --list-changed "$base" "$base")" ]]
 
 mkdir -p pkgs/id/examples/cage-sudoku-stdio
@@ -53,11 +53,21 @@ git add .; git commit -qm daily_host
 daily_host="$(git rev-parse HEAD)"
 [[ "$(bash "$runner" --list-changed "$daily_core" "$daily_host")" == daily-lexicon-stdio ]]
 
+mkdir -p pkgs/id/packages/id-chomper-maze pkgs/id/examples/chomper-maze-stdio
+touch pkgs/id/packages/id-chomper-maze/Maze.roc
+git add .; git commit -qm chomper_core
+chomper_core="$(git rev-parse HEAD)"
+[[ "$(bash "$runner" --list-changed "$daily_host" "$chomper_core")" == chomper-maze-stdio ]]
+touch pkgs/id/examples/chomper-maze-stdio/smoke.py
+git add .; git commit -qm chomper_host
+chomper_host="$(git rev-parse HEAD)"
+[[ "$(bash "$runner" --list-changed "$chomper_core" "$chomper_host")" == chomper-maze-stdio ]]
+
 mkdir -p pkgs/id/examples/roc-stdio
 touch pkgs/id/examples/roc-stdio/platform.roc
 git add .; git commit -qm shared
 shared="$(git rev-parse HEAD)"
-[[ "$(bash "$runner" --list-changed "$daily_host" "$shared")" == "$(bash "$runner" --list)" ]]
+[[ "$(bash "$runner" --list-changed "$chomper_host" "$shared")" == "$(bash "$runner" --list)" ]]
 if bash "$runner" --list-changed --help "$shared"; then exit 1; else [[ $? -eq 64 ]]; fi
 
 # A failed first fixture does not skip a second one. Validate aggregate status.
