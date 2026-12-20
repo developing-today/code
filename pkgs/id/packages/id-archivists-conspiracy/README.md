@@ -22,3 +22,8 @@ it is not a public proof or a graph record.
 and six linked witness facts. Tests visit all 576 complete grids and
 verify one solution. The existing Missing Folio and its AC1 notebook
 remain separate. The terminal does not offer this second case yet.
+
+The pure Misplaced Seal notebook uses a fixed 22-byte AC1:seal checkpoint.
+Pairs follow Ivo, Nera, Sol, Tavi; each stores room then object (or -- for an empty row).
+Unfinished theories can be wrong, but must not duplicate rooms, objects, or people.
+The solved flag requires a valid solution. The Folio format is unchanged.
