@@ -1,1 +1,1 @@
-package [Consumer] { routes: "../package.roc" }
+package [Consumer, MultiFlowConsumer] { routes: "../package.roc" }
