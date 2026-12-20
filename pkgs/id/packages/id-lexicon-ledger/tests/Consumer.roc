@@ -97,3 +97,37 @@ expect match Ledger.submit_for(Ledger.Edition.Observatory, start) {
     _ => Bool.False
 }
 expect (Ledger.submit_for(Ledger.Edition.Garden, all) ?? start).solved
+
+rejected : Str -> Bool
+rejected = |token| match Ledger.restore(token) {
+    Err(_) => Bool.True
+    Ok(_) => Bool.False
+}
+
+expect (Ledger.snapshot(Ledger.Edition.Garden, start) ?? "") == "LL1:G:4444:0"
+expect (Ledger.snapshot(Ledger.Edition.Garden, one) ?? "") == "LL1:G:2444:0"
+expect (Ledger.snapshot(Ledger.Edition.Garden, all) ?? "") == "LL1:G:2031:0"
+expect (Ledger.snapshot(Ledger.Edition.Garden, done) ?? "") == "LL1:G:2031:1"
+expect {
+    solved = Ledger.submit_for(Ledger.Edition.Observatory, observatory) ?? start
+    (Ledger.snapshot(Ledger.Edition.Observatory, solved) ?? "") == "LL1:O:1302:1"
+}
+expect match Ledger.restore("LL1:O:1344:0") {
+    Ok(saved) => (Ledger.snapshot(saved.edition, saved.state) ?? "") == "LL1:O:1344:0"
+    _ => Bool.False
+}
+expect match Ledger.restore("LL1:G:2031:0") {
+    Ok(saved) => !saved.state.solved and (Ledger.submit_for(saved.edition, saved.state) ?? start).solved
+    _ => Bool.False
+}
+expect match Ledger.restore("LL1:G:2031:1") {
+    Ok(saved) => saved.state.solved
+    _ => Bool.False
+}
+expect rejected("LL2:G:4444:0") and rejected("LL1:X:4444:0") and rejected("LL1:G:4444:2")
+expect rejected("LL1:G:0440:0") and rejected("LL1:G:0445:0") and rejected("LL1:G:444:0")
+expect rejected("LL1:G:4444:1") and rejected("LL1:O:2031:1") and rejected("LL1:O:1302:1 ")
+expect match Ledger.snapshot(Ledger.Edition.Observatory, done) {
+    Err(_) => Bool.True
+    Ok(_) => Bool.False
+}

@@ -13,3 +13,9 @@ The legacy journal and submit functions are the Garden edition.
 Use journal_for and submit_for together for the Observatory edition,
 whose paired marks use another mapping with the same candidate words.
 Keep a separate state per edition so guesses in one do not lock another.
+
+A local LL1 checkpoint contains one edition, its four guesses, and the
+submitted-solve flag. Loading refuses impossible submitted solves and
+invalid or duplicated guesses. A correct unsubmitted guess is still
+unconfirmed after loading. Keep separate tokens if saving both editions;
+the text is for local practice and is not leaderboard proof.

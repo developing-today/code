@@ -2,6 +2,7 @@
 Ledger := {}.{
     Edition := [Garden, Observatory].{}
     State := { guesses : List(U8), solved : Bool }.{}
+    Checkpoint := { edition : Edition, state : State }.{}
     Entry := { glyphs : List(U8), note : Str }.{}
     Failure := [UnknownGlyph, UnknownMeaning, UsedMeaning, BadState, Finished, Incomplete, Wrong].{}
 
@@ -67,6 +68,32 @@ Ledger := {}.{
             _ => Err(Failure.Wrong)
         } }
     }
+
+    ## Persist this edition only; an unsubmitted correct answer stays unconfirmed.
+    snapshot : Edition, State -> Try(Str, [Invalid])
+    snapshot = |edition, state| {
+        if !valid(state.guesses) or (state.solved and !confirmed(edition, state)) { Err(Invalid) }
+        else {
+            code = match edition {
+                Edition.Garden => "G"
+                Edition.Observatory => "O"
+            }
+            slots = Str.join_with(List.map(state.guesses, slot_text), "")
+            flag = if state.solved { "1" } else { "0" }
+            Ok(Str.join_with(["LL1", code, slots, flag], ":"))
+        }
+    }
+
+    restore : Str -> Try(Checkpoint, [Invalid])
+    restore = |token| {
+        if List.len(Str.to_utf8(token)) != 12 { Err(Invalid) }
+        else { match Str.split_on(token, ":") {
+            ["LL1", "G", slots, flag] => restore_edition(Edition.Garden, slots, flag)
+            ["LL1", "O", slots, flag] => restore_edition(Edition.Observatory, slots, flag)
+            _ => Err(Invalid)
+        } }
+    }
+
 }
 
 replace : List(U8), U64, U8 -> List(U8)
@@ -76,4 +103,32 @@ valid : List(U8) -> Bool
 valid = |guesses| {
     if List.len(guesses) != 4 or !List.all(guesses, |item| item <= 4) { Bool.False }
     else { List.all([0.U8, 1, 2, 3], |meaning| List.len(List.keep_if(guesses, |item| item == meaning)) <= 1) }
+}
+
+slot_text : U8 -> Str
+slot_text = |slot| match slot {
+    0 => "0"
+    1 => "1"
+    2 => "2"
+    3 => "3"
+    _ => "4"
+}
+
+confirmed : Ledger.Edition, Ledger.State -> Bool
+confirmed = |edition, state| match Ledger.submit_for(edition, { ..state, solved: Bool.False }) {
+    Ok(_) => Bool.True
+    Err(_) => Bool.False
+}
+
+restore_edition : Ledger.Edition, Str, Str -> Try(Ledger.Checkpoint, [Invalid])
+restore_edition = |edition, slots, flag| {
+    bytes = Str.to_utf8(slots)
+    if List.len(bytes) != 4 or !List.all(bytes, |byte| byte >= 48 and byte <= 52) or (flag != "0" and flag != "1") {
+        Err(Invalid)
+    } else {
+        state : Ledger.State
+        state = { guesses: List.map(bytes, |byte| byte - 48), solved: flag == "1" }
+        if !valid(state.guesses) or (state.solved and !confirmed(edition, state)) { Err(Invalid) }
+        else { Ok({ edition, state }) }
+    }
 }
