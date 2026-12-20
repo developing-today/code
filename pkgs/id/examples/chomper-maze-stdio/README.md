@@ -44,3 +44,10 @@ loading it or updating personal records. Append a turn index (0 = starting
 board) to inspect an intermediate score, remaining pellets, power and
 positions. The entire token must be a valid replay even when inspecting
 an early turn. This is local replay inspection, not a public score proof.
+
+The terminal can replay held input from key, pad, and touch. Use
+press or release with a source and n/e/s/w, then step to take one turn.
+Opposites cancel and diagonals wait for one direction without spending
+a turn. Use cancel SOURCE or blur to release holds. Restart, undo and
+load clear transient input. CM1 continues to record only actual moves.
+This is line-mode input for a standalone game, not device capture.
