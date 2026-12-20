@@ -12,3 +12,8 @@ a standalone terminal example with no hosted features or offline economy.
 
 Use Fleet with pkgs/id-explorer/starter-tools.nix to run the native
 build and python3 -B smoke.py ./ember-engine.
+
+Use save to print a portable local EE1 checkpoint, and load <token> to
+restore your workshop. A rejected token does not change the game. The
+checkpoint includes stored and lifetime ingots, upgrades, and elapsed
+ticks; it is not a score proof or hosted backup.

@@ -21,11 +21,21 @@ update = |model, raw| match Str.trim(raw) {
     "tick" => resolve(model, Engine.advance(model.state, 1), "ADVANCED 1 tick")
     "work" => resolve(model, Engine.advance(model.state, 4), "ADVANCED 4 ticks")
     "shift" => resolve(model, Engine.advance(model.state, 20), "ADVANCED 20 ticks")
-    "help" => { ..model, reply: "gather; kiln (6 ore, 4 wood); fuel (1 wood); tick/work/shift (1/4/20 ticks); bellows (4 ingots); look; restart; quit." }
+    "help" => { ..model, reply: "gather; kiln (6 ore, 4 wood); fuel (1 wood); tick/work/shift (1/4/20 ticks); bellows (4 ingots); look; save; load <EE1 token>; restart; quit." }
+    "save" => match Engine.snapshot(model.state) {
+        Err(_) => { ..model, reply: "ERROR invalid workshop state" }
+        Ok(token) => { ..model, reply: token }
+    }
     "restart" => init(0)
     "look" | "" => model
     "quit" => { ..model, reply: "BYE ember-engine" }
-    _ => { ..model, reply: "Unknown command. Type help." }
+    _ => match Str.split_on(Str.trim(raw), " ") {
+        ["load", token] => match Engine.restore(token) {
+            Err(_) => { ..model, reply: "ERROR invalid EE1 checkpoint" }
+            Ok(state) => { state, reply: "LOADED EE1" }
+        }
+        _ => { ..model, reply: "Unknown command. Type help." }
+    }
 }
 
 resolve : Model, Try(Engine.State, Engine.Failure), Str -> Model
