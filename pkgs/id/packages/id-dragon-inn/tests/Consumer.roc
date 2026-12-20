@@ -14,9 +14,9 @@ cellar = Inn.act(again, Inn.Action.Repair) ?? start
 expect start.day == 1 and start.turns == 3 and start.coins == 3 and !Inn.cellar_open(start)
 expect foraged.wood == 2 and foraged.herbs == 1 and foraged.turns == 2
 expect repaired.wood == 0 and repaired.coins == 6 and repaired.renown == 2 and repaired.repaired
-expect evening.coins == 4 and evening.renown == 3 and evening.turns == 0 and evening.hosted
+expect evening.coins == 4 and evening.renown == 3 and evening.turns == 0 and evening.story_done
 expect !Inn.cellar_open(evening)
-expect tomorrow.day == 2 and tomorrow.turns == 3 and !tomorrow.repaired and !tomorrow.hosted
+expect tomorrow.day == 2 and tomorrow.turns == 3 and !tomorrow.repaired and !tomorrow.story_done
 expect tomorrow.renown == 3 and tomorrow.herbs == 1 and tomorrow.coins == 4
 expect batch.coins == 8 and batch.herbs == 0 and batch.turns == 2
 expect cellar.coins == 11 and cellar.renown == 5 and cellar.turns == 0 and Inn.cellar_open(cellar)
