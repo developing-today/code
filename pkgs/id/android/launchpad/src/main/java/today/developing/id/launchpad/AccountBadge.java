@@ -6,6 +6,7 @@ import android.widget.Button;
 
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 
 /** Activity-owned view of the WebView identity. A cookie alone cannot prove a live session. */
 final class AccountBadge {
@@ -61,25 +62,34 @@ final class AccountBadge {
             show(cookie == null ? AppSession.UNVERIFIED : AppSession.GUEST);
             return;
         }
+        if (io.isShutdown()) return;
         pending = cookie;
         show(AppSession.CHECKING);
-        io.execute(() -> {
-            AppSession result = AppSession.check(cookie);
-            host.runOnUiThread(() -> {
-                if (request != generation || host.isFinishing() || host.isDestroyed()) return;
-                pending = null;
-                if (!cookie.equals(cookie())) refresh();
-                else show(result);
+        try {
+            io.execute(() -> {
+                AppSession result = AppSession.check(cookie);
+                host.runOnUiThread(() -> {
+                    if (request != generation || host.isFinishing() || host.isDestroyed()) return;
+                    pending = null;
+                    if (!cookie.equals(cookie())) refresh();
+                    else show(result);
+                });
             });
-        });
+        } catch (RejectedExecutionException closed) {
+            pending = null;
+        }
     }
 
     static int announcementMode(AppSession session, String previousSettledDescription) {
-        return session != AppSession.CHECKING && !session.description.equals(previousSettledDescription)
+        if (session == null || session == AppSession.CHECKING) {
+            return View.ACCESSIBILITY_LIVE_REGION_NONE;
+        }
+        return !session.description.equals(previousSettledDescription)
                 ? View.ACCESSIBILITY_LIVE_REGION_POLITE : View.ACCESSIBILITY_LIVE_REGION_NONE;
     }
 
     private void show(AppSession session) {
+        if (session == null) session = AppSession.UNVERIFIED;
         current = session;
         // A cookie recheck can show Checking before reporting the same account.
         // Only a changed, settled description should speak automatically.

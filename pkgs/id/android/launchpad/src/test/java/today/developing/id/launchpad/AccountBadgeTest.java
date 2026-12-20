@@ -35,5 +35,8 @@ public final class AccountBadgeTest {
                 AccountBadge.announcementMode(AppSession.GUEST, second.description));
         assertEquals(View.ACCESSIBILITY_LIVE_REGION_NONE,
                 AccountBadge.announcementMode(AppSession.GUEST, AppSession.GUEST.description));
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_NONE,
+                AccountBadge.announcementMode(null, AppSession.GUEST.description));
+        assertEquals(false, AccountBadge.offerReturning(null, ""));
     }
 }
