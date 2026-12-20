@@ -203,3 +203,30 @@ expect {
         _ => Bool.False
     }
 }
+
+expect match Source.parse("l8 c r d4 e") {
+    Ok(line) => line.length_ticks == 40 and
+        List.map(line.events, |event| (event.start_tick, event.duration_ticks)) == [(0, 8), (16, 16), (32, 8)]
+    Err(_) => Bool.False
+}
+
+expect match Source.parse("L8. c r4 d. l16 e") {
+    Ok(line) => line.length_ticks == 44 and
+        List.map(line.events, |event| (event.start_tick, event.duration_ticks)) == [(0, 12), (28, 12), (40, 4)]
+    Err(_) => Bool.False
+}
+
+expect match (Source.parse("l"), Source.parse("l0"), Source.parse("l 8"), Source.parse("c l64")) {
+    (Err(Source.Failure.BadLength(1)), Err(Source.Failure.BadLength(1)),
+        Err(Source.Failure.BadLength(1)), Err(Source.Failure.BadLength(3))) => Bool.True
+    _ => Bool.False
+}
+
+expect {
+    full = Str.join_with(List.repeat("c", 128), "")
+    match (Source.parse(Str.join_with([full, "l32"], "")), Source.parse(Str.join_with([full, "l32c"], ""))) {
+        (Ok(line), Err(Source.Failure.TooManyTokens)) =>
+            List.len(line.events) == 128 and line.length_ticks == 2048
+        _ => Bool.False
+    }
+}
