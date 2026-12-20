@@ -234,6 +234,111 @@ mod tests {
     }
 
     #[test]
+    fn test_gesture_translator_tap_pinch_and_cancelled_touch() {
+        // Oracle (issue #26042): the design's gesture contract, driven
+        // through this crate's queue exactly as the JNI worker drives it —
+        // a tap is press + release classified as a click, a pinch is
+        // refused by name (never merged, never queued as a contact), and
+        // a cancelled touch ends the press with a cancel frame at the
+        // last known cell, leaving no pressed state behind.
+        let mut queue = AndroidInputQueue::default();
+        assert!(queue.push_touch(TouchInput::Down {
+            pointer_id: 0,
+            x: 3,
+            y: 4,
+            at_ms: 1_000,
+        }));
+        assert!(queue.push_touch(TouchInput::Up {
+            pointer_id: 0,
+            x: 3,
+            y: 4,
+            at_ms: 1_100,
+        }));
+        // A pinch sample is not a contact sample: the queue refuses it
+        // outright, so it can never reach the translator as a press.
+        assert!(!queue.push_touch(TouchInput::PinchStart));
+        assert!(queue.push_touch(TouchInput::Down {
+            pointer_id: 0,
+            x: 5,
+            y: 5,
+            at_ms: 2_000,
+        }));
+        assert!(queue.push_touch(TouchInput::Move {
+            pointer_id: 0,
+            x: 6,
+            y: 5,
+        }));
+        assert!(queue.push_touch(TouchInput::Cancel { pointer_id: 0 }));
+
+        let mut gestures = AndroidGestures::new();
+        let outputs: Vec<_> = queue
+            .drain()
+            .flat_map(|sample| gestures.handle(sample))
+            .collect();
+        let frames: Vec<_> = outputs
+            .iter()
+            .map(|output| match output {
+                AndroidGestureOutput::Frame(frame) => frame.clone(),
+                AndroidGestureOutput::Refused { gesture, reason } => {
+                    unreachable!("tap/cancel path must not refuse: {gesture} {reason}")
+                }
+            })
+            .collect();
+        assert_eq!(frames.len(), 5);
+        assert_eq!(frames[0]["event"], "press");
+        assert_eq!(frames[1]["event"], "release");
+        assert_eq!(frames[1]["is_click"], true);
+        assert_eq!(frames[1]["held_duration_ms"], 100);
+        assert_eq!(frames[2]["event"], "press");
+        assert_eq!(frames[3]["event"], "drag_move");
+        assert_eq!(frames[4]["event"], "cancel");
+        assert_eq!(
+            (frames[4]["x"].as_u64(), frames[4]["y"].as_u64()),
+            (Some(6), Some(5)),
+            "cancel lands on the last moved-to cell"
+        );
+        assert!(
+            gestures.disconnect().is_empty(),
+            "a cancelled touch leaves no pressed contact"
+        );
+
+        // Pinch itself, fed to the translator as the design names it:
+        // refused as gesture_not_in_subset, producing no frame.
+        let mut gestures = AndroidGestures::new();
+        assert_eq!(
+            gestures.handle(TouchInput::PinchStart),
+            vec![AndroidGestureOutput::Refused {
+                gesture: "pinch",
+                reason: "gesture_not_in_subset".to_owned(),
+            }]
+        );
+        // And a second simultaneous contact (the start of a two-finger
+        // pinch through the contact path) is refused multi_touch_deferred
+        // without disturbing the primary press.
+        assert!(matches!(
+            gestures.handle(TouchInput::Down {
+                pointer_id: 0,
+                x: 1,
+                y: 1,
+                at_ms: 3_000,
+            })[0],
+            AndroidGestureOutput::Frame(_)
+        ));
+        assert_eq!(
+            gestures.handle(TouchInput::Down {
+                pointer_id: 1,
+                x: 2,
+                y: 2,
+                at_ms: 3_010,
+            }),
+            vec![AndroidGestureOutput::Refused {
+                gesture: "press",
+                reason: "multi_touch_deferred".to_owned(),
+            }]
+        );
+    }
+
+    #[test]
     fn test_generated_fling_invariants_and_atomic_capacity() {
         // Oracle: independent invariants, not a duplicate conversion loop:
         // finite batches, fixed anchor, bounded monotone magnitude, preserved
