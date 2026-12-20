@@ -21,3 +21,8 @@ consume charges or advance the simulation.
 
 Roster exposes the same read-only forecast by ability ID and distinguishes
 unknown abilities from a charge count above capacity.
+
+Use `Roster.spend_batch` for an action that consumes several charges at
+once. It accepts up to 16 ability IDs in order, including repeated IDs
+for multiple charges on one ability. If any spend fails, no replacement
+roster is returned. An empty batch is a no-op.
