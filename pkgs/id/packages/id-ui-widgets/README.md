@@ -37,3 +37,11 @@ ready entries, and marks only an explicitly selected ready row as active.
 Pass an empty ID for a phase with no actor. Stale, waiting, or out IDs are
 rejected rather than picking a replacement. This helper does not sort
 initiative, advance rounds, or apply actions.
+
+### Message composer
+
+`Composer.project(draft, max_bytes, access)` reports draft size and the
+reason the compose button is not ready. Budget is 1–4096 UTF-8 bytes and
+counts newlines and spaces as entered. Host states such as read-only or
+an in-flight send take precedence. The result has no transport permission,
+does not retain a draft, and never sends anything.
