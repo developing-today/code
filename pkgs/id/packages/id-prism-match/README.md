@@ -21,3 +21,5 @@ Refill.fill fills only empty cells, walking the board in row-major order
 with a deterministic six-colour generator. The result records the filled
 count and next seed. Nonempty cells never consume a draw. Refill may form
 new runs; this helper does not resolve them.
+
+Round.play validates a swap, clears and refills up to the requested wave budget, and returns exact wave indices, board and next seed. If matches remain, Round.resolve can continue from that state without re-drawing any prior tiles.
