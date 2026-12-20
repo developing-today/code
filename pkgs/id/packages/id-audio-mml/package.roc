@@ -1,0 +1,3 @@
+# Zero-dependency monophonic event arithmetic.
+package [Track]
+    {}

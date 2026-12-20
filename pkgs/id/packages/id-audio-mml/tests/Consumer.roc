@@ -1,0 +1,35 @@
+import mml.Track
+
+Consumer := {}.{}
+
+note : U64, U64, U64, Bool -> Track.Token
+note = |oct, pc, n, dotted| Track.Token.Note({ octave: oct, pitch_class: pc, length: { denominator: n, dotted } })
+
+rest : U64, Bool -> Track.Token
+rest = |n, dotted| Track.Token.Rest({ denominator: n, dotted })
+
+expect match Track.lower([note(4, 0, 4, Bool.False), rest(8, Bool.True), note(4, 9, 32, Bool.True), rest(2, Bool.False)]) {
+    Ok(line) =>
+        line.length_ticks == 63
+        and List.map(line.events, |e| (e.start_tick, e.duration_ticks, e.midi)) == [(0, 16, 60), (28, 3, 69)]
+    Err(_) => Bool.False
+}
+
+expect match (Track.lower([]), Track.lower([rest(1, Bool.True)]), Track.lower([note(0, 0, 1, Bool.False), note(8, 11, 2, Bool.False)])) {
+    (Ok(empty), Ok(silent), Ok(pitches)) =>
+        List.len(empty.events) == 0 and empty.length_ticks == 0
+        and List.len(silent.events) == 0 and silent.length_ticks == 96
+        and List.map(pitches.events, |e| e.midi) == [12, 119]
+    _ => Bool.False
+}
+
+expect match (Track.lower([rest(0, Bool.False)]), Track.lower([note(4, 5, 3, Bool.True)]), Track.lower([note(9, 0, 4, Bool.False)]), Track.lower([note(4, 12, 4, Bool.False)])) {
+    (Err(Track.Failure.InvalidLength), Err(Track.Failure.InvalidLength), Err(Track.Failure.InvalidPitch), Err(Track.Failure.InvalidPitch)) => Bool.True
+    _ => Bool.False
+}
+
+expect match (Track.lower(List.repeat(note(4, 0, 1, Bool.True), 128)), Track.lower(List.repeat(rest(1, Bool.True), 129))) {
+    (Ok(long), Err(Track.Failure.TooManyTokens)) =>
+        long.length_ticks == 12_288 and List.len(long.events) == 128
+    _ => Bool.False
+}
