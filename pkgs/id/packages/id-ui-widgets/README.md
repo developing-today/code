@@ -54,3 +54,11 @@ with the host's current offer, including trade ID, revision, direction,
 item IDs and quantities. Changing display order alone is harmless.
 This is a UI check, not acceptance authority: balance, inventory,
 identity and atomic transaction checks still belong to the host.
+
+### Equipment slots
+
+`Equipment.project` makes a paper-doll panel from ordered slots, the
+supplied gear, and equipped assignments. It keeps empty slots visible
+and lists only compatible alternatives in supplied order. Invalid,
+duplicate, or stale assignments are refused. It doesn't equip an item,
+infer ownership, or change inventory.
