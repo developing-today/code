@@ -32,3 +32,9 @@ checkpoint reconstructs the same preview; ended runs report it unavailable.
 score, next pieces and save token all rewind together. It works after loading a
 checkpoint and can be repeated until the initial board. A preview is cleared on
 successful undo; there is no new save format or ranked undo.
+
+Use `seed` to show the number for your current piece sequence. Give that
+number to another player using the same version: `challenge 42` starts a
+fresh board and reproduces the sequence, without importing any moves,
+points, or preview. Starting a challenge replaces the current local run;
+save a TET1 checkpoint first if you want to return to it.

@@ -143,3 +143,24 @@ loaded_frames = [part.splitlines() for part in
 assert len(loaded_frames) == 6 and loaded_frames[1][-1] == "RESTORED", loaded_frames
 assert loaded_frames[2:5] == undo_frames[7:10], loaded_frames
 print("ID_TETROMINO_NATIVE_UNDO_OK")
+
+def challenge_play(commands):
+    run = subprocess.run([str(native)], input="\n".join(commands) + "\n",
+                         check=True, capture_output=True, text=True, timeout=20)
+    return [part.splitlines() for part in
+            re.split(r"(?m)(?=^TETROMINO piece=)", run.stdout)
+            if part.startswith("TETROMINO piece=")]
+
+seeded = challenge_play(("challenge 42", "next", "seed", "drop 0 spawn", "save",
+                         "challenge 042", "challenge 18446744073709551616", "save",
+                         "restart", "next", "challenge 18446744073709551615", "seed",
+                         "challenge 42", "next", "score", "undo", "quit"))
+same = challenge_play(("challenge 42", "next", "drop 0 spawn", "save", "quit"))
+assert seeded[1][-1] == "STARTED challenge 42" and seeded[3][-1] == "CHALLENGE 42", seeded
+assert seeded[2] == same[2] == seeded[10] == seeded[14] and seeded[4] == same[3], seeded
+assert seeded[5] == same[4] == seeded[8] and seeded[5][-1] == "SAVE TET1:42:0s", seeded
+assert all(f[:-1] == seeded[4][:-1] and f[-1].startswith("ERROR expected") for f in seeded[6:8]), seeded
+assert all("#" not in row for row in seeded[13][1:21]), seeded
+assert seeded[12][-1] == "CHALLENGE 18446744073709551615" and seeded[15][-1] == "SCORE points=0 lines=0 turns=0", seeded
+assert seeded[16][-1] == "No accepted drop to undo.", seeded
+print("ID_TETROMINO_CHALLENGE_OK")
