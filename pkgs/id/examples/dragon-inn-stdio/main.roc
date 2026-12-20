@@ -22,12 +22,22 @@ update = |model, raw| match Str.trim(raw) {
     "cellar" => if Inn.cellar_open(model.state) {
         { ..model, reply: "CELLAR OPEN. The inn can store provisions again." }
     } else { { ..model, reply: "CELLAR LOCKED. Reach four renown." } }
-    "help" => { ..model, reply: "forage; batch (1 herb); repair (2 wood); story (2 coins); tomorrow; cellar; look; restart; quit. Repair and story once per day." }
+    "help" => { ..model, reply: "forage; batch (1 herb); repair (2 wood); story (2 coins); tomorrow; cellar; look; save; load <DI1 token>; restart; quit. Repair and story once per day." }
+    "save" => match Inn.snapshot(model.state) {
+        Err(_) => { ..model, reply: "ERROR invalid inn state." }
+        Ok(token) => { ..model, reply: token }
+    }
     "look" => { ..model, reply: "Current inn." }
     "" => model
     "restart" => init(0)
     "quit" => { ..model, reply: "BYE dragon-inn" }
-    _ => { ..model, reply: "Unknown command. Type help." }
+    _ => match Str.split_on(Str.trim(raw), " ") {
+        ["load", token] => match Inn.restore(token) {
+            Err(_) => { ..model, reply: "ERROR invalid DI1 checkpoint." }
+            Ok(state) => { state, reply: "LOADED DI1" }
+        }
+        _ => { ..model, reply: "Unknown command. Type help." }
+    }
 }
 
 perform : Model, Inn.Action, Str -> Model
