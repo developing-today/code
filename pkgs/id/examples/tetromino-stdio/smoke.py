@@ -72,3 +72,24 @@ assert committed[:-1] == locked[:-1], committed
 assert committed[1:21] == [row.replace("o", "#") for row in ghost[1:21]], committed
 assert exiting[-1] == "BYE tetromino", exiting
 print("ID_TETROMINO_GHOST_OK")
+
+score_commands = ("score", "drop 0 spawn", "save", "score", "restart", "score", "quit")
+score_run = subprocess.run(
+    [str(native)], input="\n".join(score_commands) + "\n", check=True,
+    capture_output=True, text=True, timeout=20,
+)
+scan = [part.splitlines() for part in
+        re.split(r"(?m)(?=^TETROMINO piece=)", score_run.stdout)
+        if part.startswith("TETROMINO piece=")]
+assert len(scan) == len(score_commands) + 1, scan
+assert scan[1][-1] == scan[6][-1] == "SCORE points=0 lines=0 turns=0", scan
+distance = int(re.fullmatch(r"LOCK row=(\d+) cleared=0", scan[2][-1]).group(1))
+assert scan[4][-1] == f"SCORE points={distance * 2} lines=0 turns=1", scan
+assert scan[4][:-1] == scan[2][:-1], scan
+token = scan[3][-1].removeprefix("SAVE ")
+replay_score = subprocess.run(
+    [str(native)], input=f"load {token}\nscore\nquit\n", check=True,
+    capture_output=True, text=True, timeout=20,
+)
+assert scan[4][-1] in replay_score.stdout.splitlines(), replay_score.stdout
+print("ID_TETROMINO_NATIVE_SCORE_OK")

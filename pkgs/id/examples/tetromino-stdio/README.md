@@ -18,3 +18,8 @@ Use preview with the same column and facing as drop to show the landing
 outline (o) and prospective line clears. It does not consume a piece,
 change the locked board, or enter the checkpoint. Hide clears the
 outline; a successful drop, restart, or restore also clears it.
+
+Type score to show the replay-derived total, cleared lines and accepted
+turns. The rules award two points per hard-drop row and 100, 300, 500 or
+800 for clearing one through four lines in the same turn. The checkpoint
+does not contain a score; replay computes it again after load.
