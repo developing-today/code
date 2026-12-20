@@ -27,3 +27,8 @@ The pure Misplaced Seal notebook uses a fixed 22-byte AC1:seal checkpoint.
 Pairs follow Ivo, Nera, Sol, Tavi; each stores room then object (or -- for an empty row).
 Unfinished theories can be wrong, but must not duplicate rooms, objects, or people.
 The solved flag requires a valid solution. The Folio format is unchanged.
+
+The Bell at Midnight adds a third pure case. Its four watches are
+ordered: witness clues depend on earlier and immediately-next times.
+The verifier requires distinct people, watches, and objects and reports
+the first violated clue. The package test checks all 576 complete grids.
