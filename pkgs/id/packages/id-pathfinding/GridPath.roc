@@ -29,28 +29,14 @@ GridPath := {}.{
     ## entering a cell. The start is free. Equal frontier costs settle
     ## in row-major order; a tied parent is not replaced.
     cheapest : Bounds, Cell, Cell, U64, List(U64) -> Try(WeightedPath, WeightedFailure)
-    cheapest = |bounds, start, goal, max_settled, costs| {
-        if bounds.columns == 0 or bounds.rows == 0 or bounds.rows > 256 / bounds.columns {
-            Err(WeightedFailure.InvalidBounds)
-        } else if !inside(bounds, start) or !inside(bounds, goal) {
-            Err(WeightedFailure.Outside)
-        } else if List.len(costs) != bounds.rows * bounds.columns or List.any(costs, |cost| cost > 65_535) {
-            Err(WeightedFailure.InvalidCosts)
-        } else {
-            first = key(bounds, start)
-            finish = key(bounds, goal)
-            if (List.get(costs, first) ?? 0) == 0 or (List.get(costs, finish) ?? 0) == 0 {
-                Err(WeightedFailure.BlockedEndpoint)
-            } else {
-                keys = List.map_with_index(costs, |_, i| i)
-                weighted_search(bounds, first, finish, max_settled, costs, keys, {
-                    count: 0, closed: Dict.empty(),
-                    parents: Dict.insert(Dict.empty(), first, first),
-                    distances: Dict.insert(Dict.empty(), first, 0),
-                })
-            }
-        }
-    }
+    cheapest = |bounds, start, goal, max_settled, costs|
+        plan_weighted(bounds, start, goal, max_settled, costs, Bool.False)
+
+    ## Same optimal entry cost, but use a lower bound to prioritize the
+    ## goal. Ties prefer smaller remaining lower bound, then row-major.
+    cheapest_astar : Bounds, Cell, Cell, U64, List(U64) -> Try(WeightedPath, WeightedFailure)
+    cheapest_astar = |bounds, start, goal, max_settled, costs|
+        plan_weighted(bounds, start, goal, max_settled, costs, Bool.True)
 
     Reach := { cell : Cell, cost : U64 }.{}
 
@@ -177,24 +163,69 @@ path = |b, start, current, parents, backwards| {
 WeightedState : { count : U64, closed : Dict(U64, Bool), parents : Dict(U64, U64), distances : Dict(U64, U64) }
 Frontier : [NoneReady, Candidate({ cell : U64, cost : U64 })]
 
+plan_weighted : GridPath.Bounds, GridPath.Cell, GridPath.Cell, U64, List(U64), Bool ->
+    Try(GridPath.WeightedPath, GridPath.WeightedFailure)
+plan_weighted = |bounds, start, goal, max_settled, costs, use_heuristic| {
+    if bounds.columns == 0 or bounds.rows == 0 or bounds.rows > 256 / bounds.columns {
+        Err(GridPath.WeightedFailure.InvalidBounds)
+    } else if !inside(bounds, start) or !inside(bounds, goal) {
+        Err(GridPath.WeightedFailure.Outside)
+    } else if List.len(costs) != bounds.rows * bounds.columns or List.any(costs, |cost| cost > 65_535) {
+        Err(GridPath.WeightedFailure.InvalidCosts)
+    } else {
+        first = key(bounds, start)
+        finish = key(bounds, goal)
+        if (List.get(costs, first) ?? 0) == 0 or (List.get(costs, finish) ?? 0) == 0 {
+            Err(GridPath.WeightedFailure.BlockedEndpoint)
+        } else {
+            minimum = if use_heuristic {
+                List.fold(costs, 65_535.U64, |best, fee| if fee > 0 and fee < best { fee } else { best })
+            } else { 0 }
+            estimate = |index| if minimum == 0 { 0 } else {
+                cell = position(bounds, index)
+                (axis_gap(cell.x, goal.x) + axis_gap(cell.y, goal.y)) * minimum
+            }
+            keys = List.map_with_index(costs, |_, i| i)
+            weighted_search(bounds, first, finish, max_settled, costs, keys, estimate, {
+                count: 0, closed: Dict.empty(),
+                parents: Dict.insert(Dict.empty(), first, first),
+                distances: Dict.insert(Dict.empty(), first, 0),
+            })
+        }
+    }
+}
+
+axis_gap : U64, U64 -> U64
+axis_gap = |a, b| if a >= b { a - b } else { b - a }
+
 next_frontier : List(U64), Dict(U64, Bool), Dict(U64, U64) -> Frontier
-next_frontier = |keys, closed, distances|
+next_frontier = |keys, closed, distances| ranked_frontier(keys, closed, distances, |_| 0)
+
+ranked_frontier : List(U64), Dict(U64, Bool), Dict(U64, U64), (U64 -> U64) -> Frontier
+ranked_frontier = |keys, closed, distances, estimate|
     List.fold(keys, NoneReady, |best, cell| {
         if Dict.contains(closed, cell) { best }
         else { match Dict.get(distances, cell) {
             Err(_) => best
             Ok(cost) => match best {
                 NoneReady => Candidate({ cell, cost })
-                Candidate(old) =>
-                    if cost < old.cost { Candidate({ cell, cost }) } else { best }
+                Candidate(old) => {
+                    remaining = estimate(cell)
+                    old_remaining = estimate(old.cell)
+                    rank = cost + remaining
+                    old_rank = old.cost + old_remaining
+                    if rank < old_rank or (rank == old_rank and remaining < old_remaining) {
+                        Candidate({ cell, cost })
+                    } else { best }
+                }
             }
         } }
     })
 
-weighted_search : GridPath.Bounds, U64, U64, U64, List(U64), List(U64), WeightedState ->
+weighted_search : GridPath.Bounds, U64, U64, U64, List(U64), List(U64), (U64 -> U64), WeightedState ->
     Try(GridPath.WeightedPath, GridPath.WeightedFailure)
-weighted_search = |b, first, goal, budget, costs, keys, state| {
-    next = next_frontier(keys, state.closed, state.distances)
+weighted_search = |b, first, goal, budget, costs, keys, estimate, state| {
+    next = ranked_frontier(keys, state.closed, state.distances, estimate)
     match next {
         NoneReady => Err(GridPath.WeightedFailure.Unreachable)
         Candidate(item) =>
@@ -213,7 +244,7 @@ weighted_search = |b, first, goal, budget, costs, keys, state| {
                     if fee == 0 or candidate >= known or Dict.contains(acc.closed, child) { acc }
                     else { { ..acc, distances: Dict.insert(acc.distances, child, candidate), parents: Dict.insert(acc.parents, child, item.cell) } }
                 })
-                weighted_search(b, first, goal, budget, costs, keys, updated)
+                weighted_search(b, first, goal, budget, costs, keys, estimate, updated)
             }
     }
 }
