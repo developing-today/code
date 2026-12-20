@@ -22,6 +22,29 @@ Semver := {}.{
             Ok(b) => Ok(order(a, b))
         }
     }
+
+    ChangeKind := [Major, Minor, Patch, Prerelease, Equivalent].{}
+
+    ## Highest differing precedence field, plus the left operand's
+    ## relation to the right operand. Build metadata is ignored.
+    change : Str, Str -> Try({ kind : ChangeKind, precedence : Precedence }, [InvalidLeft, InvalidRight])
+    change = |left, right| match parse_version(left) {
+        Err(_) => Err(InvalidLeft)
+        Ok(a) => match parse_version(right) {
+            Err(_) => Err(InvalidRight)
+            Ok(b) => {
+                precedence = order(a, b)
+                kind = if a.major != b.major { ChangeKind.Major }
+                else if a.minor != b.minor { ChangeKind.Minor }
+                else if a.patch != b.patch { ChangeKind.Patch }
+                else { match precedence {
+                    Same => ChangeKind.Equivalent
+                    _ => ChangeKind.Prerelease
+                } }
+                Ok({ kind, precedence })
+            }
+        }
+    }
 }
 
 digit : U8 -> Bool
