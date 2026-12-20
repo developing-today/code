@@ -1,0 +1,14 @@
+# Ember Engine terminal workshop
+
+Gather twice for enough ore and wood to build the kiln. Then gather
+ore, fuel the kiln, and advance time with tick, work or shift (1, 4 or
+20 game ticks). After four ingots, buy bellows to make two ingots per
+productive tick when possible. Reach twenty lifetime ingots to hit the
+first milestone. Each screen shows stored and lifetime ingots separately.
+
+Type help for the available commands. Restart resets the whole practice
+workshop. Time advances only on command, not while you're away. This is
+a standalone terminal example with no hosted features or offline economy.
+
+Use Fleet with pkgs/id-explorer/starter-tools.nix to run the native
+build and python3 -B smoke.py ./ember-engine.
