@@ -211,7 +211,9 @@ async function run() {
     await local.waitForSelector(row);
     assert.equal(await local.innerText("#summary"), "3 of 3 available");
     await local.check("#remember-desk");
+    await local.getByText("Private browser copy saved.").waitFor();
     await local.click(row);
+    await local.waitForFunction(() => localStorage.getItem("id.toolroom.private-desk.v1")?.includes("DRILL-01"));
     await local.reload();
     await local.waitForSelector(row);
     assert.equal(await local.isChecked("#remember-desk"), true);
@@ -219,10 +221,23 @@ async function run() {
     const otherTab = await persistence.newPage();
     await otherTab.goto(pathToFileURL(process.argv[2]).href);
     await otherTab.waitForSelector(row);
+    const key = "id.toolroom.private-desk.v1";
+    const beforeRace = await local.evaluate(key => localStorage.getItem(key), key);
+    // Hold the same lock while both pages edit. Neither may save until release.
+    await local.evaluate(key => new Promise((ready, fail) => {
+      if (!navigator.locks) return fail(Error("Chromium Web Locks unavailable"));
+      navigator.locks.request(key, () => new Promise(release => {
+        window.releaseDeskTestLock = release;
+        ready();
+      })).catch(fail);
+    }), key);
     await otherTab.click("#LADDER-02 button");
     await local.click("#SAW-03 button");
-    assert.equal(await local.isChecked("#remember-desk"), false);
+    assert.equal(await local.evaluate(key => localStorage.getItem(key), key), beforeRace);
+    await local.evaluate(() => window.releaseDeskTestLock());
+    await otherTab.getByText("Private browser copy saved.").waitFor();
     await local.getByText("Browser copy changed in another tab. Reload before saving again.").waitFor();
+    assert.equal(await local.isChecked("#remember-desk"), false);
     await local.reload();
     await local.waitForSelector(row);
     assert.equal(await local.innerText("#summary"), "1 of 3 available");
@@ -235,6 +250,7 @@ async function run() {
     assert.equal(await local.innerText("#summary"), "3 of 3 available");
     await persistence.close();
     assert.deepEqual(bad,[]);
+    console.log("TOOLROOM_BROWSER_LOCK_OK", mobile?"touch":"desktop");
     console.log("TOOLROOM_BROWSER_COPY_OK", mobile?"touch":"desktop");
     console.log("TOOLROOM_ADD_ONLY_OK", mobile?"touch":"desktop");
     console.log("TOOLROOM_TWO_DESKS_OK", mobile?"touch":"desktop");
