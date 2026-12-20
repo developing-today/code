@@ -66,3 +66,29 @@ assert undo_frames[7][:-1] == undo_frames[8][:-1], undo_frames
 assert undo_frames[9] == fresh and undo_frames[10] == undo_frames[1], undo_frames
 assert undo_frames[11][-1] == "BYE prism-match", undo_frames
 print("ID_PRISM_NATIVE_UNDO_OK")
+
+saved_run = subprocess.run(
+    [str(native)], input="save\nswap 1 7\nsave\nquit\n", check=True,
+    capture_output=True, text=True, timeout=20,
+)
+tokens = [line.removeprefix("SAVE ") for line in saved_run.stdout.splitlines() if line.startswith("SAVE ")]
+assert len(tokens) == 2 and all(token.startswith("PM1:") for token in tokens), tokens
+checkpoint_commands = (
+    "swap 1 7", "load " + tokens[0], "undo", "save", "swap 1 7", "save",
+    "load " + tokens[1][:-1] + "0", "save", "load " + tokens[1], "undo", "restart", "quit",
+)
+result = subprocess.run(
+    [str(native)], input="\n".join(checkpoint_commands) + "\n", check=True,
+    capture_output=True, text=True, timeout=20,
+)
+saved = [part.splitlines() for part in
+         re.split(r"(?m)(?=^PRISM MATCH )", result.stdout)
+         if part.startswith("PRISM MATCH ")]
+assert len(saved) == len(checkpoint_commands) + 1, saved
+assert saved[2][:-1] == fresh[:-1] and saved[2][-1] == "RESTORED", saved
+assert saved[3][-1] == "No swap to undo." and saved[4][-1] == "SAVE " + tokens[0], saved
+assert saved[1] == saved[5] and saved[6][-1] == saved[8][-1] == "SAVE " + tokens[1], saved
+assert saved[7][-1] == "ERROR invalid checkpoint" and saved[7][:-1] == saved[6][:-1], saved
+assert saved[9][:-1] == played[:-1] and saved[9][-1] == "RESTORED", saved
+assert saved[10][-1] == "No swap to undo." and saved[11] == fresh and saved[12][-1] == "BYE prism-match", saved
+print("ID_PRISM_CHECKPOINT_OK")
