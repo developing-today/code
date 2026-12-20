@@ -108,13 +108,15 @@ expect match Well.from_rows(List.repeat(1023, 20)) {
     }
 }
 
-expect match Well.from_rows(List.concat(List.repeat(0, 19), [1020])) {
+# The O spawn footprint occupies columns 1 and 2 at x=0.
+expect match Well.from_rows(List.concat(List.repeat(0, 19), [1017])) {
     Err(_) => Bool.False
     Ok(board) => match Well.hard_drop(board, PieceCells.Kind.O, PieceCells.Facing.Spawn, 0, 0) {
         Err(_) => Bool.False
         Ok(landing) => {
             cleared = Well.clear_full(landing.board)
-            cleared.rows == [19] and Well.row_masks(cleared.board) == List.concat(List.repeat(0, 19), [3])
+            landing.y == 18 and Well.row_masks(landing.board) == List.concat(List.repeat(0, 18), [6, 1023]) and
+            cleared.rows == [19] and Well.row_masks(cleared.board) == List.concat(List.repeat(0, 19), [6])
         }
     }
 }
