@@ -1,0 +1,29 @@
+"""Check the real two-day restoration and cellar outcome."""
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+binary = Path(sys.argv[1]).resolve(strict=True)
+commands = ("cellar", "repair", "tomorrow", "forage", "repair", "repair", "story",
+            "forage", "tomorrow", "batch", "forage", "repair", "cellar", "restart", "quit")
+run = subprocess.run([str(binary)], input="\n".join(commands) + "\n",
+                     text=True, check=True, capture_output=True, timeout=20)
+frames = [block.splitlines() for block in re.split(r"(?m)(?=^DRAGON INN )", run.stdout)
+          if block.startswith("DRAGON INN ")]
+assert len(frames) == len(commands) + 1 and all(len(f) == 4 for f in frames), frames
+assert frames[0][:3] == ["DRAGON INN day=1 turns=3 cellar=locked",
+                         "coins=3 wood=0 herbs=0 renown=0", "repair=ready story=ready"], frames
+assert all(f[:3] == frames[0][:3] for f in frames[1:4]), frames
+assert frames[1][-1].startswith("CELLAR LOCKED") and frames[2][-1] == "Repair needs two wood.", frames
+assert frames[3][-1] == "Use your remaining turns first.", frames
+assert frames[5][:3] == ["DRAGON INN day=1 turns=1 cellar=locked",
+                         "coins=6 wood=0 herbs=1 renown=2", "repair=used story=ready"], frames
+assert frames[6][:-1] == frames[5][:-1] and frames[6][-1] == "Already done today.", frames
+assert frames[8][:-1] == frames[7][:-1] and frames[8][-1] == "No turns left. Type tomorrow.", frames
+assert frames[9][:3] == ["DRAGON INN day=2 turns=3 cellar=locked",
+                         "coins=4 wood=0 herbs=1 renown=3", "repair=ready story=ready"], frames
+assert frames[12][:2] == ["DRAGON INN day=2 turns=0 cellar=open", "coins=11 wood=0 herbs=1 renown=5"], frames
+assert frames[13][:3] == frames[12][:3] and frames[13][-1].startswith("CELLAR OPEN."), frames
+assert frames[14] == frames[0] and frames[15][-1] == "BYE dragon-inn", frames
+print("ID_DRAGON_INN_NATIVE_OK")
