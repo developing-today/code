@@ -18,3 +18,9 @@ The tool accepts deterministic text events, not raw operating-system
 input. A transcript can reproduce a control issue without requiring
 the same keyboard, controller, or touch device. This example does not
 ship in the public arcade. Build and run the smoke transcript in Fleet.
+
+To trace finger ownership, use contact ID DIRECTION and lift ID.
+Repeating contact with the same ID simulates a drag. IDs are canonical
+unsigned 32-bit decimals. Individual contact events replace aggregate
+touch holds; a raw touch press/release switches back and clears tracked
+contacts. Keyboard and pad holds survive either switch.

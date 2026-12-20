@@ -4,34 +4,77 @@ app [program] {
 }
 
 import input.DirectionInput
+import input.Contacts
 
-Model : { held : DirectionInput.State, reply : Str }
+Model : { held : DirectionInput.State, fingers : Contacts.State, tracked : Bool, reply : Str }
 program = { init, update, view }
 
 init : U64 -> Model
-init = |_| { held: DirectionInput.start({}), reply: "Type help for directional event commands." }
+init = |_| { held: DirectionInput.start({}), fingers: Contacts.start({}), tracked: Bool.False, reply: "Type help for directional event commands." }
 
 update : Model, Str -> Model
 update = |model, raw| {
     words = List.keep_if(Str.split_on(Str.trim(raw), " "), |word| word != "")
     match words {
         [] | ["look"] => model
-        ["help"] => { ..model, reply: "press/release <key|pad|touch> <n|e|s|w>; cancel <source>; blur; look; quit" }
+        ["help"] => { ..model, reply: "press/release <key|pad|touch> <n|e|s|w>; contact <id> <n|e|s|w>; lift <id>; cancel <source>; blur; look; quit" }
         ["quit"] => { ..model, reply: "BYE directional-trace" }
-        ["blur"] => { held: DirectionInput.start({}), reply: "CLEARED all sources" }
+        ["blur"] => { held: DirectionInput.start({}), fingers: Contacts.start({}), tracked: Bool.False, reply: "CLEARED all sources" }
+        ["contact", id, direction] => match (read_id(id), read_direction(direction)) {
+            (Ok(pointer), Ok(axis)) => match Contacts.hold(model.fingers, pointer, axis) {
+                Err(_) => { ..model, reply: "ERROR too many contacts" }
+                Ok(fingers) => { ..model, fingers, tracked: Bool.True,
+                    held: Contacts.project(fingers, model.held), reply: "CONTACT HELD" }
+            }
+            _ => { ..model, reply: "ERROR invalid contact ID or direction" }
+        }
+        ["lift", id] => match read_id(id) {
+            Err(_) => { ..model, reply: "ERROR invalid contact ID" }
+            Ok(pointer) => if !model.tracked { { ..model, reply: "No tracked contacts." } }
+                else {
+                    fingers = Contacts.release(model.fingers, pointer)
+                    { ..model, fingers, held: Contacts.project(fingers, model.held), reply: "CONTACT RELEASED" }
+                }
+        }
         ["cancel", source] => match read_source(source) {
             Err(_) => { ..model, reply: "ERROR unknown source" }
-            Ok(device) => { held: DirectionInput.cancel(model.held, device), reply: "CLEARED one source" }
+            Ok(DirectionInput.Source.Touch) => { ..model, fingers: Contacts.start({}), tracked: Bool.False,
+                held: DirectionInput.cancel(model.held, DirectionInput.Source.Touch), reply: "CLEARED one source" }
+            Ok(device) => { ..model, held: DirectionInput.cancel(model.held, device), reply: "CLEARED one source" }
         }
         [verb, source, direction] => if verb != "press" and verb != "release" { { ..model, reply: "ERROR unknown command" } }
             else { match (read_source(source), read_direction(direction)) {
                 (Ok(device), Ok(axis)) => {
                     down = verb == "press"
-                    { held: DirectionInput.set(model.held, device, axis, down), reply: if down { "PRESSED" } else { "RELEASED" } }
+                    reply = if down { "PRESSED" } else { "RELEASED" }
+                    match device {
+                        DirectionInput.Source.Touch => {
+                            clean = if model.tracked { DirectionInput.cancel(model.held, device) } else { model.held }
+                            { ..model, held: DirectionInput.set(clean, device, axis, down), fingers: Contacts.start({}),
+                                tracked: Bool.False, reply }
+                        }
+                        _ => { ..model, held: DirectionInput.set(model.held, device, axis, down), reply }
+                    }
                 }
                 _ => { ..model, reply: "ERROR unknown source or direction" }
             } }
         _ => { ..model, reply: "ERROR unknown command" }
+    }
+}
+
+read_id : Str -> Try(U64, [Invalid])
+read_id = |value| {
+    bytes = Str.to_utf8(value)
+    if List.len(bytes) == 0 or List.len(bytes) > 10 { Err(Invalid) }
+    else {
+        parsed = List.fold(bytes, Ok(0.U64), |prior, byte| match prior {
+            Err(_) => Err(Invalid)
+            Ok(n) => if byte >= 48 and byte <= 57 { Ok(n * 10 + U8.to_u64(byte - 48)) } else { Err(Invalid) }
+        })
+        match parsed {
+            Ok(n) => if n <= 4294967295 and U64.to_str(n) == value { Ok(n) } else { Err(Invalid) }
+            Err(_) => Err(Invalid)
+        }
     }
 }
 
