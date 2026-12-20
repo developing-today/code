@@ -51,9 +51,11 @@ footer{border-top:1px solid #a3aa9f;padding-top:20px;color:#536359;font-size:14p
 <p id="private-file-note">Private desk files include sample borrower codes. Share only the availability card.</p>
 <section id="desk-review" aria-labelledby="desk-review-title" hidden>
   <h2 id="desk-review-title">Review desk replacement</h2>
-  <p>This replaces current loans with the selected file. It does not merge loans.</p>
+  <p>Replace desk uses the selected file exactly. Add loans only keeps your current loans and will not resolve a borrower conflict.</p>
+  <p id="add-desk-note"></p>
   <ul id="desk-changes"></ul>
   <button id="apply-desk" type="button">Replace desk</button>
+  <button id="add-desk" type="button" aria-describedby="add-desk-note" disabled>Add loans only</button>
   <button id="cancel-desk" type="button">Keep current loans</button>
 </section>
 <p id="status" role="status"></p>
