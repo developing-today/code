@@ -76,6 +76,14 @@ select_changed() (
     printf '%s\n' 'The checked-out HEAD does not match the selected head.' >&2
     exit 64
   fi
+  if [[ "$3" == run ]]; then
+    # Ref identity is insufficient when the files used by a build have local edits.
+    tracked_state="$(git -C "$id_root" status --porcelain=v1 --untracked-files=no --ignore-submodules=untracked)" || exit 1
+    if [[ -n "$tracked_state" ]]; then
+      printf '%s\n' 'Tracked changes in the checkout; use a clean checkout for --changed.' >&2
+      exit 64
+    fi
+  fi
   tmp="$(mktemp)"
   trap 'rm -f "$tmp"' EXIT
   git -C "$id_root" diff --name-only --no-renames -z "$base" "$head" -- >"$tmp" || exit 1
