@@ -8,3 +8,7 @@ accepted moves. The terminal example is one host, not a rules dependency.
 
 Use Tower.legal for the current valid moves in stable A/B/C peg order.
 It reads the same transition rules without mutating the supplied state.
+
+Tower.replay reconstructs a board from the difficulty and up to 256
+ordered moves. It returns a full board or the first refusal with a
+one-based ordinal. A rejected replay does not yield any partial board.

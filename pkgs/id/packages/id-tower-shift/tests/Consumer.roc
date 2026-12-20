@@ -79,3 +79,45 @@ expect {
     capped = { ..s, turns: 256 }
     List.len(Tower.legal(capped)) == 0
 }
+
+hop : Tower.Peg, Tower.Peg -> Tower.Move
+hop = |from, to| { from, to }
+
+three_solution : List(Tower.Move)
+three_solution = [
+    hop(Tower.Peg.A, Tower.Peg.C), hop(Tower.Peg.A, Tower.Peg.B),
+    hop(Tower.Peg.C, Tower.Peg.B), hop(Tower.Peg.A, Tower.Peg.C),
+    hop(Tower.Peg.B, Tower.Peg.A), hop(Tower.Peg.B, Tower.Peg.C),
+    hop(Tower.Peg.A, Tower.Peg.C),
+]
+
+expect match Tower.replay(Tower.Size.Four, []) {
+    Ok(state) => state.a == [1, 2, 3, 4] and state.turns == 0
+    Err(_) => Bool.False
+}
+
+expect match Tower.replay(Tower.Size.Three, three_solution) {
+    Ok(state) => Tower.solved(state) and state.turns == 7 and state.c == [1, 2, 3]
+    Err(_) => Bool.False
+}
+
+expect match Tower.replay(Tower.Size.Three, [hop(Tower.Peg.A, Tower.Peg.C), hop(Tower.Peg.A, Tower.Peg.C)]) {
+    Err(Tower.ReplayFailure.Rejected(problem)) => match problem.reason {
+        Tower.Failure.Blocked => problem.ordinal == 2
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match Tower.replay(Tower.Size.Three, List.repeat(hop(Tower.Peg.A, Tower.Peg.C), 257)) {
+    Err(Tower.ReplayFailure.TooLong) => Bool.True
+    _ => Bool.False
+}
+
+expect match Tower.replay(Tower.Size.Three, List.append(three_solution, hop(Tower.Peg.C, Tower.Peg.A))) {
+    Err(Tower.ReplayFailure.Rejected(problem)) => match problem.reason {
+        Tower.Failure.Finished => problem.ordinal == 8
+        _ => Bool.False
+    }
+    _ => Bool.False
+}

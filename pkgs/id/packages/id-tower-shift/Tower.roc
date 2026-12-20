@@ -5,6 +5,7 @@ Tower := {}.{
     State := { a : List(U64), b : List(U64), c : List(U64), size : Size, turns : U64 }.{}
     Move := { from : Peg, to : Peg }.{}
     Failure := [SamePeg, EmptySource, Blocked, Finished, TurnLimit].{}
+    ReplayFailure := [TooLong, Rejected({ ordinal : U64, reason : Failure })].{}
 
     start : Size -> State
     start = |size| {
@@ -77,6 +78,23 @@ Tower := {}.{
             }
         }
     }
+
+    ## Rebuild a board from ordered accepted commands. Refuse a malformed
+    ## transcript as a whole; the rejection reports its one-based move ordinal.
+    replay : Size, List(Move) -> Try(State, ReplayFailure)
+    replay = |size, moves| {
+        if List.len(moves) > 256 { Err(ReplayFailure.TooLong) }
+        else {
+            List.fold_with_index(moves, Ok(start(size)), |acc, command, index| match acc {
+                Err(reason) => Err(reason)
+                Ok(state) => match play(state, command.from, command.to) {
+                    Err(reason) => Err(ReplayFailure.Rejected({ ordinal: index + 1, reason }))
+                    Ok(next) => Ok(next)
+                }
+            })
+        }
+    }
+
 }
 
 peg_index : Tower.Peg -> U8
