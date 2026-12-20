@@ -5,6 +5,8 @@ Sector := {}.{
     State := { port : Port, credits : U64, fuel : U64, ore : U64, food : U64 }.{}
     Action := [Jump(Port), Purchase({ goods : Goods, units : U64 }), Offload({ goods : Goods, units : U64 }), Refill(U64)].{}
     Voyage := { state : State, completed : Bool }.{}
+    Ledger := { voyage : Voyage, moves : U64, jumps : U64, purchases : U64, sales : U64,
+        fuel_bought : U64, fuel_burned : U64, goods_spent : U64, goods_earned : U64, fuel_spent : U64 }.{}
     ReplayFailure := [Rejected({ index : U64, cause : Failure }), TooLong].{}
     Margin := [Profit(U64), Loss(U64), Even].{}
     Preview := { arriving : State, after_sale : State, spent : U64, earned : U64, fuel_used : U64, replacement_cost : U64, margin : Margin }.{}
@@ -145,17 +147,24 @@ Sector := {}.{
     ## Reconstruct a local voyage from its departure, not from claimed balances.
     ## Indices in rejected results are zero-based. Refused actions never replay.
     replay : List(Action) -> Try(Voyage, ReplayFailure)
-    replay = |actions| {
+    replay = |actions| match replay_ledger(actions) {
+        Err(reason) => Err(reason)
+        Ok(ledger) => Ok(ledger.voyage)
+    }
+
+    ## Totals are derived from the same verified actions as replay.
+    replay_ledger : List(Action) -> Try(Ledger, ReplayFailure)
+    replay_ledger = |actions| {
         if List.len(actions) > 256 { Err(ReplayFailure.TooLong) }
         else {
-            steps = List.map_with_index(actions, |action, index| { action, index })
-            initial : Voyage
-            initial = { state: start({}), completed: Bool.False }
-            List.fold(steps, Ok(initial), |acc, step| match acc {
+            initial : Ledger
+            initial = { voyage: { state: start({}), completed: Bool.False }, moves: 0, jumps: 0, purchases: 0,
+                sales: 0, fuel_bought: 0, fuel_burned: 0, goods_spent: 0, goods_earned: 0, fuel_spent: 0 }
+            List.fold_with_index(actions, Ok(initial), |acc, action, index| match acc {
                 Err(reason) => Err(reason)
-                Ok(voyage) => match perform(voyage.state, step.action) {
-                    Err(cause) => Err(ReplayFailure.Rejected({ index: step.index, cause }))
-                    Ok(state) => Ok({ state, completed: voyage.completed or milestone(state) })
+                Ok(ledger) => match perform(ledger.voyage.state, action) {
+                    Err(cause) => Err(ReplayFailure.Rejected({ index, cause }))
+                    Ok(state) => Ok(account(ledger, action, state))
                 }
             })
         }
@@ -199,4 +208,21 @@ perform = |state, action| match action {
     Sector.Action.Purchase(order) => Sector.buy(state, order.goods, order.units)
     Sector.Action.Offload(order) => Sector.sell(state, order.goods, order.units)
     Sector.Action.Refill(units) => Sector.refuel(state, units)
+}
+
+account : Sector.Ledger, Sector.Action, Sector.State -> Sector.Ledger
+account = |ledger, action, state| {
+    before = ledger.voyage.state
+    next : Sector.Ledger
+    next = { ..ledger, voyage: { state, completed: ledger.voyage.completed or Sector.milestone(state) },
+        moves: ledger.moves + 1 }
+    match action {
+        Sector.Action.Jump(_) => { ..next, jumps: next.jumps + 1, fuel_burned: next.fuel_burned + before.fuel - state.fuel }
+        Sector.Action.Purchase(_) => { ..next, purchases: next.purchases + 1,
+            goods_spent: next.goods_spent + before.credits - state.credits }
+        Sector.Action.Offload(_) => { ..next, sales: next.sales + 1,
+            goods_earned: next.goods_earned + state.credits - before.credits }
+        Sector.Action.Refill(_) => { ..next, fuel_bought: next.fuel_bought + state.fuel - before.fuel,
+            fuel_spent: next.fuel_spent + before.credits - state.credits }
+    }
 }
