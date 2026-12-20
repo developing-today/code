@@ -1,5 +1,6 @@
 import mml.Track
 import mml.Tempo
+import mml.Source
 
 Consumer := {}.{}
 
@@ -56,5 +57,29 @@ expect
 
 expect match (Tempo.at(19, 0), Tempo.at(401, 0), Tempo.at(120, 12_289), Tempo.span(120, 2, 1)) {
     (Err(Tempo.Failure.InvalidTempo), Err(Tempo.Failure.InvalidTempo), Err(Tempo.Failure.OutsideTrackLimit), Err(Tempo.Failure.ReversedSpan)) => Bool.True
+    _ => Bool.False
+}
+
+expect match Source.parse("C r8.\nd32.") {
+    Ok(line) =>
+        line.length_ticks == 31 and
+        List.map(line.events, |e| (e.start_tick, e.duration_ticks, e.midi)) == [(0, 16, 60), (28, 3, 62)]
+    Err(_) => Bool.False
+}
+
+expect match (Source.parse("c03"), Source.parse("c64"), Source.parse("c4#"), Source.parse("c.."), Source.parse("c✓")) {
+    (Err(Source.Failure.BadLength(1)), Err(Source.Failure.BadLength(1)),
+     Err(Source.Failure.UnexpectedByte(2)), Err(Source.Failure.UnexpectedByte(2)),
+     Err(Source.Failure.UnexpectedByte(1))) => Bool.True
+    _ => Bool.False
+}
+
+expect match (
+    Source.parse(Str.join_with(List.repeat("c", 128), "")),
+    Source.parse(Str.join_with(List.repeat("c", 129), "")),
+    Source.parse(Str.join_with(List.repeat(" ", 513), "")),
+) {
+    (Ok(line), Err(Source.Failure.TooManyTokens), Err(Source.Failure.TooManyBytes)) =>
+        List.len(line.events) == 128 and line.length_ticks == 2048
     _ => Bool.False
 }
