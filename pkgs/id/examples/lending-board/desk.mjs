@@ -38,6 +38,77 @@ async function start() {
   let guest = await WebWasmApp.instantiate(bytes);
   let deskVersion = 0;
   let pending = null;
+  const browserKey = "id.toolroom.private-desk.v1";
+  let seenCopy = null;
+  let remembering = false;
+  const browserStatus = message => { $("browser-copy-status").textContent = message; };
+  function setRemembering(value) {
+    remembering = value;
+    $("remember-desk").checked = value;
+  }
+  try {
+    seenCopy = localStorage.getItem(browserKey);
+    if (seenCopy !== null) {
+      if (seenCopy.length > 2048 || new TextEncoder().encode(seenCopy).length > 2048) throw Error("Invalid browser copy");
+      const saved = await WebWasmApp.instantiate(bytes);
+      saved.restore(seenCopy);
+      if (saved.records().ok !== true) throw Error("Invalid browser copy");
+      guest = saved;
+      setRemembering(true);
+      browserStatus("Private browser copy restored.");
+    }
+  } catch {
+    browserStatus("No browser copy was restored. You can still use private desk files.");
+  }
+  function saveBrowserCopy() {
+    try {
+      if (localStorage.getItem(browserKey) !== seenCopy) {
+        setRemembering(false);
+        browserStatus("Browser copy changed in another tab. Reload before saving again.");
+        return;
+      }
+      const data = guest.snapshot();
+      if (!data) throw Error("Invalid snapshot");
+      localStorage.setItem(browserKey, data);
+      seenCopy = data;
+      setRemembering(true);
+      $("forget-desk").disabled = false;
+      browserStatus("Private browser copy saved.");
+    } catch {
+      setRemembering(false);
+      browserStatus("Could not save a browser copy. Use a private desk file instead.");
+    }
+  }
+  function deleteBrowserCopy() {
+    try {
+      if (localStorage.getItem(browserKey) !== seenCopy) {
+        setRemembering(false);
+        browserStatus("Browser copy changed in another tab. Reload before deleting it.");
+        return;
+      }
+      localStorage.removeItem(browserKey);
+      seenCopy = null;
+      setRemembering(false);
+      $("forget-desk").disabled = true;
+      browserStatus("Browser copy deleted. Current loans were kept.");
+    } catch {
+      $("remember-desk").checked = remembering;
+      browserStatus("Could not delete the browser copy.");
+    }
+  }
+  $("remember-desk").onchange = event => {
+    if (event.currentTarget.checked) {
+      if (seenCopy !== null && !remembering) {
+        setRemembering(false);
+        browserStatus("An existing browser copy was not replaced. Reload or delete that copy first.");
+      } else saveBrowserCopy();
+    } else deleteBrowserCopy();
+  };
+  $("forget-desk").onclick = deleteBrowserCopy;
+  function commitDeskChange() {
+    deskVersion++;
+    if (remembering) saveBrowserCopy();
+  }
   function clearReview() {
     pending = null;
     $("desk-review").hidden = true;
@@ -114,7 +185,7 @@ async function start() {
         if (!row.available && !confirm("Return " + row.name + "?")) return;
         guest.update(1, [row.available ? "checkout" : "return", row.code, member].join(" "));
         const result = guest.records();
-        if (result.ok) deskVersion++;
+        if (result.ok) commitDeskChange();
         $("status").textContent = result.ok ? row.name + (row.available ? " checked out." : " returned.") : "Could not update the loan.";
         render();
         ($(row.code)?.querySelector("button") ?? $("availability")).focus({preventScroll:true});
@@ -180,7 +251,7 @@ async function start() {
       return;
     }
     guest = candidate;
-    deskVersion++;
+    commitDeskChange();
     render();
     $("status").textContent = "Private desk restored.";
     $("load-desk").focus({preventScroll:true});
@@ -201,7 +272,7 @@ async function start() {
       }
       if (addition.records().ok !== true) throw Error("Invalid combined loans");
       guest = addition;
-      deskVersion++;
+      commitDeskChange();
       clearReview();
       render();
       $("status").textContent = "New loans added. Current loans were kept.";
@@ -243,5 +314,7 @@ async function start() {
   $("save").disabled = false;
   $("save-desk").disabled = false;
   $("load-desk").disabled = false;
+  $("remember-desk").disabled = false;
+  $("forget-desk").disabled = seenCopy === null;
 }
 start().catch(() => { $("summary").textContent = "Open this file in a browser with WebAssembly enabled."; });
