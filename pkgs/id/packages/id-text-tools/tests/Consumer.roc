@@ -59,3 +59,19 @@ expect {
     edit_is(left, right, (0, 1, 1))
     and edit_is(right, tail, (0, 1, 0))
 }
+
+expect AsciiWords.convert("HTTPServer2Mode", 15, AsciiWords.Style.Snake) == Ok("http_server2_mode")
+expect AsciiWords.convert("HTTPServer2Mode", 15, AsciiWords.Style.Dot) == Ok("http.server2.mode")
+expect AsciiWords.convert("HTTPServer2Mode", 15, AsciiWords.Style.Camel) == Ok("httpServer2Mode")
+expect AsciiWords.convert("HTTPServer2Mode", 15, AsciiWords.Style.Pascal) == Ok("HttpServer2Mode")
+expect AsciiWords.convert("HTTPServer2Mode", 15, AsciiWords.Style.Title) == Ok("Http Server2 Mode")
+expect AsciiWords.convert("HTTPServer2Mode", 15, AsciiWords.Style.Constant) == Ok("HTTP_SERVER2_MODE")
+expect AsciiWords.convert("HTTPServer2Mode", 15, AsciiWords.Style.Kebab) == AsciiWords.slug("HTTPServer2Mode", 15)
+expect AsciiWords.convert("  --  ", 6, AsciiWords.Style.Camel) == Ok("")
+    and AsciiWords.convert("  --  ", 6, AsciiWords.Style.Constant) == Ok("")
+expect AsciiWords.convert("12Volt DC", 9, AsciiWords.Style.Pascal) == Ok("12VoltDc")
+expect match (AsciiWords.convert("café✓URL", 11, AsciiWords.Style.Title),
+    AsciiWords.convert("café✓URL", 10, AsciiWords.Style.Title)) {
+    (Ok("Caf Url"), Err(OverByteBudget)) => Bool.True
+    _ => Bool.False
+}
