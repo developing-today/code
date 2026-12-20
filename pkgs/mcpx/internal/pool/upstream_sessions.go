@@ -270,7 +270,7 @@ func (p *Pool) saveUpstreamSession(eff *config.Resolved, key string, legacyLane 
 		return
 	}
 	in := ref.ptr.Load()
-	if in == nil || in.Client == nil || in.Client.Era != mcpclient.EraLegacy {
+	if in == nil || in.Client == nil || in.Client.Metadata().Era != mcpclient.EraLegacy {
 		return
 	}
 	hs, ok := in.Client.HTTPSession()
