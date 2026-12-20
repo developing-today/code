@@ -7,6 +7,29 @@ Bell := {}.{
     Object := [Compass, Quill, BellClapper, Ledger].{}
     Assignment := { person : Person, watch : Watch, item : Object }.{}
     Failure := [IncompleteGrid, Contradiction(Str)].{}
+    Entry := { watch : Watch, hypotheses : List(Assignment) }.{}
+
+    ## Project the player's notebook into watch order without checking the solution.
+    ## Empty watches remain explicit; duplicate assignments are ambiguous.
+    chronology : List(Assignment) -> Try(List(Entry), Failure)
+    chronology = |rows| {
+        size = List.len(rows)
+        if size > 4 { Err(Failure.IncompleteGrid) }
+        else {
+            people = List.fold(rows, Dict.empty(), |seen, row| Dict.insert(seen, person_code(row.person), Bool.True))
+            watches = List.fold(rows, Dict.empty(), |seen, row| Dict.insert(seen, watch_code(row.watch), Bool.True))
+            items = List.fold(rows, Dict.empty(), |seen, row| Dict.insert(seen, item_code(row.item), Bool.True))
+            if Dict.len(people) != size or Dict.len(watches) != size or Dict.len(items) != size { Err(Failure.IncompleteGrid) }
+            else {
+                entries : List(Entry)
+                entries = List.map([Watch.Dawn, Watch.Midday, Watch.Dusk, Watch.Midnight], |watch| {
+                    hypotheses = List.keep_if(rows, |row| watch_code(row.watch) == watch_code(watch))
+                    { watch, hypotheses }
+                })
+                Ok(entries)
+            }
+        }
+    }
 
     evidence : List(Case.Evidence)
     evidence = [
