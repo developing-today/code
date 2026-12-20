@@ -24,7 +24,13 @@ update = |model, raw| {
             Ok(day) => start(day)
         }
         ["restart"] => start(model.state.day)
-        ["help"] => { ..model, reply: "Enter a five-letter guess or guess <word>; day <UTC index>; restart; look; quit." }
+        ["save"] => { ..model, reply: checkpoint(model.state) }
+        ["load", token] => match restore(token) {
+            Err(_) => { ..model, reply: "ERROR invalid DL1 checkpoint" }
+            Ok(state) => { state, reply: "LOADED DL1" }
+        }
+        ["share"] => { ..model, reply: share(model.state) }
+        ["help"] => { ..model, reply: "Enter a five-letter guess or guess <word>; day <UTC index>; restart; save; load <DL1 token>; share; look; quit." }
         ["look"] => model
         ["quit"] => { ..model, reply: "BYE daily-lexicon" }
         ["guess", word] => play(model, word)
@@ -47,6 +53,46 @@ play = |model, word| match Daily.guess(model.state, word) {
         }
         { state: turn.state, reply }
     }
+}
+
+checkpoint : Daily.State -> Str
+checkpoint = |state| {
+    words = if List.len(state.attempts) == 0 { "-" } else { Str.join_with(state.attempts, ",") }
+    Str.join_with(["DL1", U64.to_str(state.day), words], ":")
+}
+
+restore : Str -> Try(Daily.State, [Invalid])
+restore = |token| {
+    if List.len(Str.to_utf8(token)) > 60 { Err(Invalid) }
+    else { match Str.split_on(token, ":") {
+        ["DL1", raw_day, words] => match read_day(raw_day) {
+            Err(_) => Err(Invalid)
+            Ok(day) => {
+                guesses = if words == "-" { [] } else { Str.split_on(words, ",") }
+                match Daily.replay(day, guesses) {
+                    Err(_) => Err(Invalid)
+                    Ok(state) => if checkpoint(state) == token { Ok(state) } else { Err(Invalid) }
+                }
+            }
+        }
+        _ => Err(Invalid)
+    } }
+}
+
+share : Daily.State -> Str
+share = |state| {
+    n = U64.to_str(List.len(state.attempts))
+    result = match state.status {
+        Daily.Status.Playing => Str.join_with(["playing", n], " ")
+        Daily.Status.Won => Str.join_with(["won", n], " ")
+        Daily.Status.Lost => Str.join_with(["lost", n], " ")
+    }
+    rows = List.map(state.attempts, |word| match Daily.grade(Daily.solution(state.day), word) {
+        Err(_) => "?????"
+        Ok(marks) => feedback(marks)
+    })
+    header = Str.join_with(["Share: Daily Lexicon day=", U64.to_str(state.day), " ", result, "/6"], "")
+    Str.join_with(List.prepend(rows, header), " ")
 }
 
 feedback : List(Daily.Mark) -> Str
