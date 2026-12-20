@@ -76,7 +76,7 @@ progress_line = |session| {
 
 progress_case : Str, U64, U64, Bool -> Str
 progress_case = |name, count, total, solved| {
-    // Filled rows are not necessarily correct. Only submit closes a case.
+    # Filled rows are not necessarily correct. Only submit closes a case.
     state = if solved { "closed" }
         else if count == total { "review" }
         else { "open" }
