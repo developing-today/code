@@ -296,11 +296,15 @@ export class ReferenceIndex {
     let replayed = 0;
     for (;;) {
       const events = store.outboxAfter(cursor, batch);
+      let batchCursor = cursor;
       for (const ev of events) {
         read++;
         if (this.applyEvent(store.dbId, ev, now)) applied++;
         else replayed++;
-        cursor = ev.seq;
+        batchCursor = ev.seq;
+      }
+      if (events.length > 0 && batchCursor !== cursor) {
+        cursor = batchCursor;
         this.setCursor(store.dbId, cursor, now);
       }
       if (events.length < batch) break;
@@ -457,7 +461,7 @@ export class ReferenceIndex {
     stale.sort(byKey);
     mismatched.sort(byKey);
 
-    const union = new Set([...auth.keys(), ...indexed.keys()]).size;
+    const union = auth.size + stale.length;
     const drifted = missing.length + stale.length + mismatched.length;
     const driftRatio = union === 0 ? 0 : drifted / union;
     const affected = new Set<string>();
@@ -471,6 +475,14 @@ export class ReferenceIndex {
       // Repaired entries take the source's current cursor as their
       // sequence, so any outbox event not yet consumed (sequence above
       // the cursor) still applies on top of the repair.
+      const cursorByDb = new Map<string, number>();
+      const cachedCursor = (dbId: string): number => {
+        const existing = cursorByDb.get(dbId);
+        if (existing !== undefined) return existing;
+        const next = this.cursor(dbId);
+        cursorByDb.set(dbId, next);
+        return next;
+      };
       for (const e of [...missing, ...mismatched]) {
         this.sql.exec(
           `INSERT INTO reference_index_entry (db_id, reference_id, content_id, class, live, source_seq, updated_at)
@@ -482,14 +494,14 @@ export class ReferenceIndex {
           e.referenceId,
           e.contentId,
           e.class,
-          this.cursor(e.dbId),
+          cachedCursor(e.dbId),
           now,
         );
       }
       for (const e of stale) {
         this.sql.exec(
           "UPDATE reference_index_entry SET live = 0, source_seq = ?, updated_at = ? WHERE db_id = ? AND reference_id = ?",
-          this.cursor(e.dbId),
+          cachedCursor(e.dbId),
           now,
           e.dbId,
           e.referenceId,
