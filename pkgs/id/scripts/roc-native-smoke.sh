@@ -2,7 +2,7 @@
 # Run explicit, real native build-and-command transcripts for standalone Roc apps.
 set -euo pipefail
 
-apps=(axiom-blocks-stdio brass-lantern-stdio cage-sudoku-stdio chomper-maze-stdio daily-lexicon-stdio dragon-inn-stdio ember-engine-stdio lexicon-ledger-stdio mml-midi-file orb-merge-stdio prism-match-stdio star-sector-stdio tetromino-stdio)
+apps=(archivists-conspiracy-stdio axiom-blocks-stdio brass-lantern-stdio cage-sudoku-stdio chomper-maze-stdio daily-lexicon-stdio dragon-inn-stdio ember-engine-stdio lexicon-ledger-stdio mml-midi-file orb-merge-stdio prism-match-stdio star-sector-stdio tetromino-stdio)
 
 usage() {
   printf '%s\n' 'Usage: roc-native-smoke.sh --list | --all | --changed BASE HEAD | --list-changed BASE HEAD | <example> [<example> ...]'
@@ -10,6 +10,7 @@ usage() {
 
 binary_for() {
   case "$1" in
+    archivists-conspiracy-stdio) printf '%s\n' archivists-conspiracy ;;
     axiom-blocks-stdio) printf '%s\n' axiom-blocks ;;
     brass-lantern-stdio) printf '%s\n' brass-lantern ;;
     cage-sudoku-stdio) printf '%s\n' cage-sudoku ;;
@@ -45,6 +46,7 @@ id_root="$(dirname "$script_path")/.."
 
 packages_for() {
   case "$1" in
+    archivists-conspiracy-stdio) printf '%s\n' id-archivists-conspiracy ;;
     axiom-blocks-stdio) printf '%s\n' id-axiom-rules ;;
     brass-lantern-stdio) printf '%s\n' id-brass-lantern id-ui-widgets ;;
     cage-sudoku-stdio) printf '%s\n' id-cage-sudoku ;;
