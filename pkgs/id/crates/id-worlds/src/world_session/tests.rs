@@ -657,7 +657,18 @@ mod tests {
         // Reopen the same on-disk journal as a new host process. The browser's
         // capability and attempt identity survive; actor-local pending forms do not.
         let (journal, entries) = FileJournal::open(&journal_path, "lobby").unwrap();
+        fn is_form_receipt(event: &WorldEvent) -> bool {
+            matches!(&event.kind, crate::world::WorldEventKind::System { event } if
+                serde_json::from_str::<serde_json::Value>(event)
+                    .is_ok_and(|event| event["cap"] == "form.result"))
+        }
+        let journal_count = entries.iter().filter(|entry| {
+            matches!(entry, crate::world::JournalEntry::System { event } if is_form_receipt(event))
+        }).count();
+        eprintln!("FORM_RECEIPT_PHASE journal_system_entries={journal_count}");
         let mut restored = WorldCore::restore("lobby", limits, entries).unwrap().core;
+        let core_count = restored.admin_history.iter().filter(|event| is_form_receipt(event)).count();
+        eprintln!("FORM_RECEIPT_PHASE restored_core={core_count}");
         restored.ledger.set_granted(form_caps);
         let restarted = WorldHandle::spawn_restored(
             restored,
