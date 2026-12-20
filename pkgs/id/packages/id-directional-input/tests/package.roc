@@ -1,1 +1,1 @@
-package [Consumer] { input: "../package.roc" }
+package [Consumer, ContactsConsumer] { input: "../package.roc" }
