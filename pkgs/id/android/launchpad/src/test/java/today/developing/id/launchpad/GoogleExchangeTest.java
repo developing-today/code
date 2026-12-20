@@ -63,4 +63,13 @@ public class GoogleExchangeTest {
         body.put("id", "");
         assertThrows(JSONException.class, () -> new GoogleExchange.Login(body, COOKIE));
     }
+
+    @Test public void nullAndNonStringInputsFailClosedWithoutNpe() throws Exception {
+        assertTrue(GoogleExchange.messageFor(null).contains("Try again"));
+        assertThrows(JSONException.class, () -> new GoogleExchange.Challenge(null));
+        assertThrows(JSONException.class, () -> new GoogleExchange.Challenge(new JSONObject().put("ticket", 123)));
+        assertThrows(JSONException.class, () -> new GoogleExchange.Login(null, COOKIE));
+        assertThrows(JSONException.class, () -> new GoogleExchange.Login(new JSONObject().put("id", 42), COOKIE));
+        assertThrows(JSONException.class, () -> GoogleExchange.finish(null, "token"));
+    }
 }
