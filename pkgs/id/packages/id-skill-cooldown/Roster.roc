@@ -61,6 +61,17 @@ Roster := {}.{
         }
     }
 
+    ## Spend an ordered group as one operation, or return only the first
+    ## failure. Repeated IDs intentionally spend repeated charges.
+    spend_batch : State, List(Str) -> Try(State, Failure)
+    spend_batch = |roster, ids| {
+        if List.len(ids) > 16 or List.len(roster.slots) > 16 { Err(Failure.TooMany) }
+        else { List.fold(ids, Ok(roster), |acc, id| match acc {
+            Err(reason) => Err(reason)
+            Ok(current) => spend(current, id)
+        }) }
+    }
+
     advance : State, U64 -> Try(State, Failure)
     advance = |roster, ticks| {
         initial : State
