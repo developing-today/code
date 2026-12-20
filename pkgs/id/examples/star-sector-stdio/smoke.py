@@ -97,3 +97,18 @@ assert gauges[9][-1] == "GAUGES fuel [#........] 1/9 critical; free hold [######
 assert gauges[11][-1].startswith("GAUGES fuel [#########] 9/9 full"), gauges
 assert gauges[12][-1] == token + ",r:8", gauges
 print("ID_STAR_SECTOR_GAUGES_NATIVE_OK")
+
+route = play(("go mine", "trade mine ore 1", "save", "trade garden ore 7", "save",
+              "trade garden ore 6", "save", "ledger", "trade hub food 6", "save",
+              "trade mine ore 1", "save", "undo", "save", "load " + token,
+              "ledger", "quit"))
+half = "SS1|j:mine,b:ore:6,j:garden,s:ore:6"
+assert route[2][:-1] == route[1][:-1] and route[2][-1] == "Already docked there.", route
+assert route[3][-1] == route[5][-1] == "SS1|j:mine" and route[4][-1] == "ERROR units outside bounds.", route
+assert route[6][:-1] == frames[6][:-1] and route[6][-1] == "TRADED: " + quoted[3][-1], route
+assert route[7][-1] == half and route[8][-1].startswith("LEDGER moves=4 jumps=2 purchases=1 sales=1"), route
+assert route[9][:-1] == frames[10][:-1] and route[10][-1] == token, route
+assert route[11][:-1] == route[9][:-1] and route[11][-1] == "Not enough fuel." and route[12][-1] == token, route
+assert route[13][:-1] == frames[8][:-1] and route[14][-1] == token.rsplit(",", 1)[0], route
+assert route[15][:-1] == frames[10][:-1] and "moves=7 jumps=3 purchases=2 sales=2" in route[16][-1], route
+print("ID_STAR_SECTOR_TRADE_NATIVE_OK")

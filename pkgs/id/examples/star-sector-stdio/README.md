@@ -39,3 +39,9 @@ local rules only; it does not certify a hosted or live run.
 Use gauges for optional fuel and free-hold bars with plain-language levels
 and exact amounts. They are read-only: you can inspect them after loading
 or undoing a move without changing the displayed voyage or its checkpoint.
+
+In the terminal, `trade garden ore 6` buys, flies, and sells in one step.
+Use `quote` first to check the margin and fuel. If any leg would fail,
+nothing is changed and no fuel is bought automatically. SS1 and the
+ledger record the three ordinary actions. `undo` still rewinds one
+ordinary action at a time.

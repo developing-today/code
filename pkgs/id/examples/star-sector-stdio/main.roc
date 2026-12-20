@@ -46,7 +46,7 @@ update : Model, Str -> Model
 update = |model, raw| {
     state = model.state
     match List.keep_if(Str.split_on(Str.trim(raw), " "), |w| w != "") {
-        ["help"] => { ..model, reply: "go <hub|mine|garden>; buy/sell <ore|food> <units>; fuel <units>; quote <port> <goods> <units>; market; routes; deals; gauges; ledger; audit <SS1 token>; save; load <SS1 token>; undo; restart; quit." }
+        ["help"] => { ..model, reply: "go <hub|mine|garden>; buy/sell <ore|food> <units>; fuel <units>; quote <port> <goods> <units>; trade <port> <goods> <units>; market; routes; deals; gauges; ledger; audit <SS1 token>; save; load <SS1 token>; undo; restart; quit." }
         ["market"] => { ..model, reply: "Market quotes shown above. First price is buy, second is sell." }
         ["routes"] => { ..model, reply: "Route numbers show fuel needed from this port. Zero is your current port." }
         ["deals"] => { ..model, reply: describe_deals(state) }
@@ -86,6 +86,10 @@ update = |model, raw| {
             }
             _ => { ..model, reply: "ERROR enter quote <port> <ore|food> <units>." }
         }
+        ["trade", destination, word, value] => match (read_port(destination), read_goods(word), read_amount(value)) {
+            (Ok(dest), Ok(goods), Ok(units)) => trade(model, dest, goods, units, word)
+            _ => { ..model, reply: "ERROR enter trade <port> <ore|food> <units>." }
+        }
         ["buy", word, value] => match (read_goods(word), read_amount(value)) {
             (Ok(goods), Ok(units)) => apply(model, Sector.buy(state, goods, units), "BOUGHT", Str.join_with(["b", word, value], ":"))
             _ => { ..model, reply: "ERROR enter buy ore/food and units 1 through 6." }
@@ -97,6 +101,22 @@ update = |model, raw| {
         [] => model
         _ => { ..model, reply: "Unknown command. Type help." }
     }
+}
+
+trade : Model, Sector.Port, Sector.Goods, U64, Str -> Model
+trade = |model, dest, goods, units, word| {
+    if List.len(model.history) > 253 { { ..model, reply: "Trade needs three voyage slots. Undo or restart." } }
+    else { match Sector.preview(model.state, dest, goods, units) {
+        Err(reason) => apply(model, Err(reason), "", "")
+        Ok(plan) => {
+            value = U64.to_str(units)
+            actions = [Str.join_with(["b", word, value], ":"), Str.join_with(["j", port_name(dest)], ":"),
+                Str.join_with(["s", word, value], ":")]
+            { state: plan.after_sale, completed: model.completed or Sector.milestone(plan.after_sale),
+                history: List.concat(model.history, actions),
+                reply: Str.join_with(["TRADED: ", describe_quote(plan)], "") }
+        }
+    } }
 }
 
 apply : Model, Try(Sector.State, Sector.Failure), Str, Str -> Model
