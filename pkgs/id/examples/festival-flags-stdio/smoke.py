@@ -44,3 +44,28 @@ assert (exact, overlap - exact) == (1, 2), hints
 assert hints[6][:-1] == hints[5][:-1] and hints[6][-1] == "Hints are only available during a round.", hints
 assert hints[8][-1] == hints[1][-1], hints
 print("ID_FESTIVAL_FLAGS_HINT_OK")
+
+def replay_transcript(inputs):
+    r = subprocess.run([str(exe)], input="\n".join(inputs) + "\n",
+                       capture_output=True, text=True, check=True, timeout=20)
+    return [frame.splitlines() for frame in re.split(r"(?m)(?=^FESTIVAL )", r.stdout)
+            if frame.startswith("FESTIVAL ")]
+
+live = replay_transcript(("1213", "hint", "checkpoint", "quit"))
+token = live[3][-1]
+assert token == "FF1|harbor|1213", live
+saved = replay_transcript(("orchard", "load|" + token, "hint", "load|FF0|harbor|1213",
+                          "load|FF1|harbor|1217", "load|FF1|harbor|1122,1111",
+                          "load|FF1|harbor|" + ",".join(["6666"] * 11),
+                          "load|FF1|harbor|" + "x" * 96,
+                          "1122", "checkpoint", "load|FF1|summit|-", "quit"))
+assert saved[2][:-1] == live[3][:-1] and saved[2][-1] == "CHECKPOINT restored", saved
+assert saved[3][-1] == live[2][-1], saved
+for frame in saved[4:9]:
+    assert frame[:-1] == saved[2][:-1] and frame[-1].startswith("Invalid checkpoint"), frame
+assert saved[9][1] == "Won | Remaining 8", saved
+assert saved[10][-1] == "FF1|harbor|1213,1122", saved
+assert saved[11][:2] == ["FESTIVAL summit", "Playing | Remaining 10"], saved
+won = replay_transcript(("load|" + saved[10][-1], "quit"))
+assert won[1][:-1] == saved[9][:-1], won
+print("ID_FESTIVAL_FLAGS_CHECKPOINT_OK")

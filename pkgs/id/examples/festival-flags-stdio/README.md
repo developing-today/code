@@ -13,3 +13,8 @@ The smoke script covers invalid input, wins, losses, and restarts.
 
 Type hint to get one arrangement consistent with public feedback so far.
 The suggestion does not use a guess and is not guaranteed to be correct.
+
+Use checkpoint to print an FF1 token for a different terminal session.
+Paste it with load|FF1|round|guesses to reconstruct the round and clues.
+The token contains previous guesses, not the answer or any hint text.
+Malformed tokens and moves after a finished round leave the game unchanged.
