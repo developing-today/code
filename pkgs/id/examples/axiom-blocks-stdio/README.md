@@ -1,0 +1,8 @@
+# Axiom Blocks terminal example
+
+Build with `bash build.sh` in ID's Roc tooling environment and run
+`./axiom-blocks`. Shift word tiles with word <from> <to> on the displayed indices. Move the avatar with n/e/s/w and push the crate to reach the gate after making it a goal.
+
+Type `help`, `restart`, or `quit` at the prompt. Run the transcript with
+`python3 -B smoke.py ./axiom-blocks` after building. This example is not registered
+in the Launchpad catalog and does not deploy anything.

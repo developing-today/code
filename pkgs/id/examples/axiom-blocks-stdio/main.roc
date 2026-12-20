@@ -1,0 +1,120 @@
+app [program] {
+    pf: platform "../roc-stdio/platform.roc",
+    axiom: "../../packages/id-axiom-rules/package.roc",
+}
+
+import axiom.WordRules
+import axiom.Arena
+import axiom.Motion
+import axiom.WordBoard
+
+Model : { tiles : List(WordRules.Token), objects : List(Arena.Object), rules : List(WordRules.Occurrence), won : Bool, reply : Str }
+
+program = { init, update, view }
+
+bounds : WordRules.Bounds
+bounds = { columns: 5, rows: 4 }
+
+init : U64 -> Model
+init = |_| {
+    blank = WordRules.Token.Blank
+    link = WordRules.Token.Is
+    tiles = [
+        WordRules.Token.Subject(WordRules.Noun.Avatar), link, WordRules.Token.Trait(WordRules.Property.Controlled), blank, blank,
+        WordRules.Token.Subject(WordRules.Noun.Gate), link, blank, blank, blank,
+        blank, blank, WordRules.Token.Trait(WordRules.Property.Goal), blank, blank,
+        WordRules.Token.Subject(WordRules.Noun.Crate), link, WordRules.Token.Trait(WordRules.Property.Pushable), blank, blank,
+    ]
+    rules = WordRules.scan(bounds, tiles) ?? []
+    avatar : Arena.Object
+    avatar = { noun: WordRules.Noun.Avatar, cell: 10 }
+    crate : Arena.Object
+    crate = { noun: WordRules.Noun.Crate, cell: 11 }
+    gate : Arena.Object
+    gate = { noun: WordRules.Noun.Gate, cell: 12 }
+    { tiles, objects: [avatar, crate, gate], rules, won: Bool.False,
+        reply: "Make the gate a goal, then reach it. Type help." }
+}
+
+update : Model, Str -> Model
+update = |model, raw| {
+    fields = List.keep_if(Str.split_on(Str.trim(raw), " "), |field| field != "")
+    match fields {
+        ["restart"] => init(0)
+        ["quit"] => { ..model, reply: "BYE axiom-blocks" }
+        ["help"] => { ..model, reply: "Move: n/e/s/w. Move a word: word <from> <to>. Cells 0-19 are row-major. Restart: restart." }
+        ["look"] => model
+        [] => model
+        _ => if model.won { { ..model, reply: "Already won. Type restart." } } else { command(model, fields) }
+    }
+}
+
+command : Model, List(Str) -> Model
+command = |model, fields| match fields {
+    ["e"] => move(model, Motion.Direction.East)
+    ["w"] => move(model, Motion.Direction.West)
+    ["n"] => move(model, Motion.Direction.North)
+    ["s"] => move(model, Motion.Direction.South)
+    ["word", a, b] => match (number(a), number(b)) {
+        (Ok(source), Ok(destination)) => match WordBoard.shift(bounds, model.tiles, source, destination) {
+            Err(_) => { ..model, reply: "ERROR word shift refused" }
+            Ok(edited) => finish({ ..model, tiles: edited.tiles, rules: edited.rules }, "WORD shifted")
+        }
+        _ => { ..model, reply: "ERROR use word <from> <to>" }
+    }
+    _ => { ..model, reply: "Unknown command. Type help." }
+}
+
+move : Model, Motion.Direction -> Model
+move = |model, direction| match Motion.step(bounds, model.rules, model.objects, 0, direction) {
+    Err(_) => { ..model, reply: "ERROR movement refused" }
+    Ok(objects) => finish({ ..model, objects }, "MOVE accepted")
+}
+
+finish : Model, Str -> Model
+finish = |model, reply| {
+    won = Arena.won(model.rules, model.objects) ?? Bool.False
+    { ..model, won, reply: if won { "WON: the avatar reached the active goal." } else { reply } }
+}
+
+word_text : WordRules.Token -> Str
+word_text = |token| match token {
+    WordRules.Token.Blank => "."
+    WordRules.Token.Is => "IS"
+    WordRules.Token.Subject(noun) => match noun {
+        WordRules.Noun.Avatar => "AVATAR"
+        WordRules.Noun.Crate => "CRATE"
+        WordRules.Noun.Gate => "GATE"
+        WordRules.Noun.Wall => "WALL"
+    }
+    WordRules.Token.Trait(trait) => match trait {
+        WordRules.Property.Controlled => "YOU"
+        WordRules.Property.Pushable => "PUSH"
+        WordRules.Property.Solid => "SOLID"
+        WordRules.Property.Goal => "GOAL"
+    }
+}
+
+object_text : Arena.Object -> Str
+object_text = |object| {
+    name = word_text(WordRules.Token.Subject(object.noun))
+    "${name}@${U64.to_str(object.cell)}"
+}
+
+view : Model -> Str
+view = |model| {
+    status = if model.won { "won" } else { "playing" }
+    heading = "AXIOM BLOCKS ${status} rules=${U64.to_str(List.len(model.rules))}"
+    words = List.map_with_index(model.tiles, |tile, index| "${U64.to_str(index)}:${word_text(tile)}")
+    Str.join_with([heading, Str.join_with(List.map(model.objects, object_text), " "), Str.join_with(words, " "), model.reply], "\n")
+}
+
+number : Str -> Try(U64, [Bad])
+number = |text| match Str.to_utf8(text) {
+    [a] => if digit(a) { Ok(U8.to_u64(a - 48)) } else { Err(Bad) }
+    [a, b] => if digit(a) and digit(b) { Ok(U8.to_u64(a - 48) * 10 + U8.to_u64(b - 48)) } else { Err(Bad) }
+    _ => Err(Bad)
+}
+
+digit : U8 -> Bool
+digit = |b| b >= 48 and b <= 57
