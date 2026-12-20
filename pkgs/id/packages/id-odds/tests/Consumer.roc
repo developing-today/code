@@ -41,3 +41,22 @@ expect match DiceSum.distribution(3, 6) {
         })
     }
 }
+
+expect match DiceSum.distribution(2, 6) {
+    Ok(histogram) =>
+        DiceSum.count_between(histogram, 6, 8) == 16 and
+        DiceSum.count_between(histogram, 0, 18446744073709551615) == 36 and
+        DiceSum.count_between(histogram, 10, 100) == 6 and
+        DiceSum.count_between(histogram, 1, 1) == 0 and
+        DiceSum.count_between(histogram, 9, 4) == 0
+    Err(_) => Bool.False
+}
+
+expect match (DiceSum.distribution(0, 6), DiceSum.distribution(16, 12)) {
+    (Ok(empty), Ok(large)) =>
+        DiceSum.count_between(empty, 0, 0) == 1 and
+        DiceSum.count_between(empty, 1, 18446744073709551615) == 0 and
+        DiceSum.count_between(large, 16, 192) == large.total and
+        DiceSum.count_between(large, 192, 18446744073709551615) == 1
+    _ => Bool.False
+}

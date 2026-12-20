@@ -22,6 +22,20 @@ DiceSum := {}.{
         if target < result.minimum { 0 }
         else { List.get(result.counts, target - result.minimum) ?? 0 }
     }
+
+    ## Count outcomes in a closed span using a result from distribution.
+    ## Reversed and disjoint spans yield zero.
+    count_between : Distribution, U64, U64 -> U64
+    count_between = |result, lower, upper| {
+        if lower > upper or upper < result.minimum { 0 }
+        else {
+            first = if lower < result.minimum { 0 } else { lower - result.minimum }
+            last = upper - result.minimum
+            List.fold_with_index(result.counts, 0, |sum, ways, i|
+                if i >= first and i <= last { sum + ways } else { sum }
+            )
+        }
+    }
 }
 
 convolve : List(U64), U64 -> List(U64)
