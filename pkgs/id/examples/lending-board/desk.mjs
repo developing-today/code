@@ -100,12 +100,33 @@ async function start() {
         ($(row.code)?.querySelector("button") ?? $("availability")).focus({preventScroll:true});
       };
       card.id = row.code;
-      card.append(heading, make("h2", row.name), action);
+      const title = make("h2", row.name);
+      title.tabIndex = -1;
+      card.append(heading, title, action);
       $("list").append(card);
     }
   }
   $("availability").onchange = render;
   $("equipment-query").oninput = render;
+  $("equipment-query").onkeydown = event => {
+    if (event.key !== "Enter" || event.isComposing || event.repeat) return;
+    event.preventDefault();
+    const code = event.currentTarget.value.trim().toLowerCase();
+    if (!code) return;
+    const {equipment} = guest.records();
+    const exact = equipment.find(row => row.code.toLowerCase() === code);
+    if (!exact) {
+      $("status").textContent = "No exact equipment code found.";
+      return;
+    }
+    const title = $(exact.code)?.querySelector("h2");
+    if (!title) {
+      $("status").textContent = exact.name + " is hidden by the current availability filter.";
+      return;
+    }
+    $("status").textContent = "Found " + exact.name + ". No loan changed.";
+    title.focus();
+  };
   $("person").onchange = () => { $("status").textContent = ""; render(); };
   $("save").onclick = () => {
     let publicRows;
