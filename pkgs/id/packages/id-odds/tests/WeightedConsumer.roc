@@ -39,3 +39,27 @@ expect {
         Err(_) => 99
     }) == [0, 1, 1, 2, 2, 2, 3, 3, 3, 3]
 }
+
+expect match WeightedTable.layout([0, 3, 0, 2, 0]) {
+    Ok(table) =>
+        WeightedTable.total_weight(table) == 5
+            and WeightedTable.nonzero_count(table) == 2
+            and WeightedTable.contains_ticket(table, 0)
+            and WeightedTable.contains_ticket(table, 4)
+            and !WeightedTable.contains_ticket(table, 5)
+            and match (
+                WeightedTable.select_from(table, 0),
+                WeightedTable.select_from(table, 2),
+                WeightedTable.select_from(table, 3),
+                WeightedTable.select_from(table, 5),
+                WeightedTable.weight_of(table, 0),
+                WeightedTable.weight_of(table, 1),
+                WeightedTable.weight_of(table, 3),
+                WeightedTable.weight_of(table, 5),
+            ) {
+                (Ok(1), Ok(1), Ok(3), Err(WeightedTable.Failure.Outside),
+                    Ok(0), Ok(3), Ok(2), Err(WeightedTable.Failure.Outside)) => Bool.True
+                _ => Bool.False
+            }
+    Err(_) => Bool.False
+}
