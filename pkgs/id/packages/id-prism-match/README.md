@@ -23,3 +23,8 @@ count and next seed. Nonempty cells never consume a draw. Refill may form
 new runs; this helper does not resolve them.
 
 Round.play validates a swap, clears and refills up to the requested wave budget, and returns exact wave indices, board and next seed. If matches remain, Round.resolve can continue from that state without re-drawing any prior tiles.
+
+Shuffle.recover can recover a full board with no legal swaps by trying
+up to 16 seeded permutations of its existing tiles. It accepts only a
+settled arrangement with a legal swap. A playable board and its seed are
+returned unchanged; failure leaves the original board with its caller.

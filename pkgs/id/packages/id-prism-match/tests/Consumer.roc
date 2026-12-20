@@ -4,6 +4,7 @@ import prism.Cascade
 import prism.Refill
 import prism.Round
 import prism.Hint
+import prism.Shuffle
 
 Consumer := {}.{}
 
@@ -175,5 +176,43 @@ expect match (
     Hint.first({ columns: 0, rows: 2 }, []),
 ) {
     (Ok(Hint.Choice.NoMove), Err(Hint.Failure.PendingMatches), Err(Hint.Failure.BadBoard(Runs.Failure.InvalidBounds))) => Bool.True
+    _ => Bool.False
+}
+
+expect {
+    bounds : Runs.Bounds
+    bounds = { columns: 3, rows: 3 }
+    dead : List(U8)
+    dead = [1, 2, 3, 3, 1, 2, 2, 3, 1]
+    match (Hint.first(bounds, dead), Shuffle.recover(bounds, dead, 0, 1)) {
+        (Ok(Hint.Choice.NoMove), Ok(result)) => match Hint.first(bounds, result.tiles) {
+            Ok(Hint.Choice.Found(_)) =>
+                result.tiles == [3, 2, 2, 1, 3, 3, 2, 1, 1] and result.seed == 564586691 and result.attempts == 1
+                and List.all([1.U8, 2, 3], |tile| List.len(List.keep_if(result.tiles, |one| one == tile)) == 3)
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+}
+
+expect {
+    playable : List(U8)
+    playable = [1, 2, 1, 3, 1, 4]
+    seed : U64
+    seed = 18446744073709551615
+    match Shuffle.recover({ columns: 3, rows: 2 }, playable, seed, 16) {
+        Ok(result) => result.tiles == playable and result.seed == seed and result.attempts == 0
+        Err(_) => Bool.False
+    }
+}
+
+expect match (
+    Shuffle.recover({ columns: 2, rows: 2 }, [1, 2, 3, 4], 0, 3),
+    Shuffle.recover({ columns: 2, rows: 2 }, [1, 2, 0, 4], 0, 1),
+    Shuffle.recover({ columns: 3, rows: 1 }, [1, 1, 1], 0, 1),
+    Shuffle.recover({ columns: 2, rows: 2 }, [1, 2, 3, 4], 0, 0),
+) {
+    (Err(Shuffle.Failure.Exhausted), Err(Shuffle.Failure.NotFull),
+        Err(Shuffle.Failure.BadBoard(Hint.Failure.PendingMatches)), Err(Shuffle.Failure.BadBudget)) => Bool.True
     _ => Bool.False
 }
