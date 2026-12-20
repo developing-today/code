@@ -1,68 +1,42 @@
-app [program] { pf: platform "../roc-stdio/platform.roc" }
+app [program] {
+    pf: platform "../roc-stdio/platform.roc",
+    game: "../../packages/id-tower-shift/package.roc",
+}
 
-Peg : [A, B, C]
-Model : { a : List(U64), b : List(U64), c : List(U64), size : U64, turns : U64, reply : Str }
+import game.Tower
+
+Model : { state : Tower.State, reply : Str }
 
 program = { init, update, view }
 
 init : U64 -> Model
-init = |_| start(3)
+init = |_| start(Tower.Size.Three)
 
-start : U64 -> Model
-start = |size| {
-    disks = if size == 5 { [1, 2, 3, 4, 5] } else if size == 4 { [1, 2, 3, 4] } else { [1, 2, 3] }
-    { a: disks, b: [], c: [], size, turns: 0, reply: "Move the stack from A to C. Type help." }
-}
+start : Tower.Size -> Model
+start = |size| { state: Tower.start(size), reply: "Move the stack from A to C. Type help." }
 
-pile : Model, Peg -> List(U64)
-pile = |model, peg| match peg {
-    A => model.a
-    B => model.b
-    C => model.c
-}
-
-set_pile : Model, Peg, List(U64) -> Model
-set_pile = |model, peg, disks| match peg {
-    A => { ..model, a: disks }
-    B => { ..model, b: disks }
-    C => { ..model, c: disks }
-}
-
-move : Model, Peg, Peg -> Model
-move = |model, from, to| {
-    if List.len(model.c) == model.size { { ..model, reply: "Solved. Restart or choose 3, 4, or 5." } }
-    else if model.turns >= 256 { { ..model, reply: "Turn limit reached. Restart to try again." } }
-    else {
-        source = pile(model, from)
-        destination = pile(model, to)
-        match List.first(source) {
-            Err(_) => { ..model, reply: "Source peg is empty." }
-            Ok(disk) => {
-                top = List.first(destination) ?? 6
-                if disk >= top { { ..model, reply: "A larger disk cannot sit on a smaller disk." } }
-                else {
-                    changed = set_pile(set_pile(model, from, List.drop_first(source, 1)), to,
-                        List.prepend(destination, disk))
-                    { ..changed, turns: model.turns + 1,
-                        reply: if List.len(changed.c) == model.size { "SOLVED" } else { "MOVED" } }
-                }
-            }
-        }
-    }
+move : Model, Tower.Peg, Tower.Peg -> Model
+move = |model, from, to| match Tower.play(model.state, from, to) {
+    Err(Tower.Failure.EmptySource) => { ..model, reply: "Source peg is empty." }
+    Err(Tower.Failure.Blocked) => { ..model, reply: "A larger disk cannot sit on a smaller disk." }
+    Err(Tower.Failure.Finished) => { ..model, reply: "Solved. Restart or choose 3, 4, or 5." }
+    Err(Tower.Failure.TurnLimit) => { ..model, reply: "Turn limit reached. Restart to try again." }
+    Err(Tower.Failure.SamePeg) => { ..model, reply: "Choose two different pegs." }
+    Ok(state) => { state, reply: if Tower.solved(state) { "SOLVED" } else { "MOVED" } }
 }
 
 update : Model, Str -> Model
 update = |model, raw| match Str.trim(raw) {
-    "ab" => move(model, A, B)
-    "ac" => move(model, A, C)
-    "ba" => move(model, B, A)
-    "bc" => move(model, B, C)
-    "ca" => move(model, C, A)
-    "cb" => move(model, C, B)
-    "3" => start(3)
-    "4" => start(4)
-    "5" => start(5)
-    "restart" => start(model.size)
+    "ab" => move(model, Tower.Peg.A, Tower.Peg.B)
+    "ac" => move(model, Tower.Peg.A, Tower.Peg.C)
+    "ba" => move(model, Tower.Peg.B, Tower.Peg.A)
+    "bc" => move(model, Tower.Peg.B, Tower.Peg.C)
+    "ca" => move(model, Tower.Peg.C, Tower.Peg.A)
+    "cb" => move(model, Tower.Peg.C, Tower.Peg.B)
+    "3" => start(Tower.Size.Three)
+    "4" => start(Tower.Size.Four)
+    "5" => start(Tower.Size.Five)
+    "restart" => start(model.state.size)
     "help" => { ..model, reply: "AB means A to B: type ab/ac/ba/bc/ca/cb. The first number on each peg is its top. Choose 3, 4, or 5 disks." }
     "quit" => { ..model, reply: "BYE tower-shift" }
     "" | "look" => model
@@ -77,7 +51,8 @@ peg_line = |name, disks| {
 
 view : Model -> Str
 view = |model| {
-    target = if model.size == 5 { "31" } else if model.size == 4 { "15" } else { "7" }
-    title = Str.join_with(["TOWER SHIFT disks=", U64.to_str(model.size), " turns=", U64.to_str(model.turns), " target=", target], "")
-    Str.join_with([title, peg_line("A", model.a), peg_line("B", model.b), peg_line("C", model.c), model.reply], "\n")
+    s = model.state
+    title = Str.join_with(["TOWER SHIFT disks=", U64.to_str(Tower.disks(s.size)),
+        " turns=", U64.to_str(s.turns), " target=", U64.to_str(Tower.target(s.size))], "")
+    Str.join_with([title, peg_line("A", s.a), peg_line("B", s.b), peg_line("C", s.c), model.reply], "\n")
 }
