@@ -61,3 +61,33 @@ expect {
     b = Engine.advance((Engine.advance(more, 1) ?? start), 2) ?? start
     a.ore == b.ore and a.fuel == b.fuel and a.ingots == b.ingots and a.total == b.total and a.ticks == b.ticks
 }
+
+invalid : Str -> Bool
+invalid = |token| match Engine.restore(token) {
+    Err(_) => Bool.True
+    Ok(_) => Bool.False
+}
+
+expect (Engine.snapshot(start) ?? "") == "EE1:0:0:0:0:0:0:0"
+expect (Engine.snapshot(first) ?? "") == "EE1:2:3:0:4:4:4:1"
+expect (Engine.snapshot(more) ?? "") == "EE1:8:6:4:0:4:4:2"
+expect {
+    token = Engine.snapshot(more) ?? ""
+    restored = Engine.restore(token) ?? start
+    next = Engine.advance(restored, 2) ?? start
+    (Engine.snapshot(restored) ?? "") == token and (Engine.snapshot(next) ?? "") == "EE1:4:6:2:4:8:6:2"
+}
+expect {
+    full = Engine.restore("EE1:0:0:999:999:1003:18446744073709551615:2") ?? start
+    full.ingots == 999 and full.total == 1003 and full.ticks == 18446744073709551615 and Engine.milestone(full)
+}
+expect invalid("EE2:0:0:0:0:0:0:0") and invalid("EE1:0:0:0:0:0:0:3")
+expect invalid("EE1:00:0:0:0:0:0:0") and invalid("EE1:0:0:0:0:0:+1:0")
+expect invalid("EE1:0:0:0:0:0:18446744073709551616:0") and invalid("EE1:0:0:0:0:0::0")
+expect invalid("EE1:1000:0:0:0:0:0:0") and invalid("EE1:0:0:0:1000:1000:1000:1")
+expect invalid("EE1:0:0:0:1:1:1:0") and invalid("EE1:0:0:0:1:2:2:1")
+expect invalid("EE1:0:0:0:2:2:1:1") and invalid("EE1:0:0:0:1:5:4:2")
+expect match Engine.snapshot({ ..start, bellows: Bool.True }) {
+    Err(_) => Bool.True
+    Ok(_) => Bool.False
+}
