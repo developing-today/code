@@ -1,1 +1,1 @@
-package [Consumer, NotebookConsumer] { deduction: "../package.roc" }
+package [Consumer, NotebookConsumer, SealConsumer] { deduction: "../package.roc" }

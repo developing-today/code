@@ -15,3 +15,10 @@ case. Partial hypotheses can be wrong as long as they assign each person,
 room, and object at most once. An asserted solve must pass the actual case
 verifier. The token uses stable person ordering independent of edit order;
 it is not a public proof or a graph record.
+
+## The Misplaced Seal
+
+`Seal` is a second pure case with four people, four places, four objects
+and six linked witness facts. Tests visit all 576 complete grids and
+verify one solution. The existing Missing Folio and its AC1 notebook
+remain separate. The terminal does not offer this second case yet.
