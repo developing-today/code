@@ -1,2 +1,2 @@
 ## Zero-dependency local geometry for a seven-piece stacker.
-package [PieceCells] {}
+package [PieceCells, Well] {}
