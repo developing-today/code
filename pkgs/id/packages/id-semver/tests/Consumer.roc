@@ -39,3 +39,26 @@ expect {
     over_limit = Str.concat(at_limit, "a")
     Semver.compare(at_limit, "1.2.3") == Ok(Same) and Semver.compare(over_limit, "1.2.3") == Err(InvalidLeft)
 }
+
+expect match (
+    Semver.change("18446744073709551616.9.9", "18446744073709551617.0.0-rc.1"),
+    Semver.change("2.4.9", "2.3.10"),
+    Semver.change("2.3.9", "2.3.10-rc.1"),
+) {
+    (Ok({ kind: Semver.ChangeKind.Major, precedence: Older }),
+     Ok({ kind: Semver.ChangeKind.Minor, precedence: Newer }),
+     Ok({ kind: Semver.ChangeKind.Patch, precedence: Older })) => Bool.True
+    _ => Bool.False
+}
+
+expect match (
+    Semver.change("2.3.10-rc.1", "2.3.10"),
+    Semver.change("2.3.10+local", "2.3.10+release"),
+    Semver.change("00.2.3", "2.3.4"),
+    Semver.change("2.3.4", "v2.3.5"),
+) {
+    (Ok({ kind: Semver.ChangeKind.Prerelease, precedence: Older }),
+     Ok({ kind: Semver.ChangeKind.Equivalent, precedence: Same }),
+     Err(InvalidLeft), Err(InvalidRight)) => Bool.True
+    _ => Bool.False
+}
