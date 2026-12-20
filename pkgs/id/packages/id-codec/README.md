@@ -42,5 +42,6 @@ FrameDelta.encode and decode provide an explicit optional v1 envelope:
 version byte 1, little-endian unsigned 16-bit frame length and edit count,
 then three bytes per edit (little-endian index, replacement byte).
 Decode rejects truncated, trailing, over-budget, out-of-range or unordered
-records. After decoding, callers must check the base length and use apply
-to reject no-op replacements. No application adopts this format implicitly.
+records. Use apply_envelope or decode_and_apply to enforce the declared base length
+and reject no-op replacements. The caller still supplies the actual base;
+a matching length does not identify or authenticate it. No application adopts this format implicitly.
