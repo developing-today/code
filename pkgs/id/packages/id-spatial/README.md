@@ -21,3 +21,12 @@ stable opacity callback over the same tile-map snapshot for both directions.
 The budget limits trace cells, not callback invocations: a diagonal step can
 look at two side tiles in addition to an interior tile. This checks one
 line, not a full field-of-view map.
+
+`FieldOfView.scan(bounds, origin, radius, max_trace_cells, opaque)` scans
+a Manhattan-radius neighborhood (0–16), clipped to the map. It returns
+visible tiles in row-major order and includes the origin. It uses
+`Visibility.clear` separately per target, so it applies the same wall
+and corner rules. The reported `trace_cells` sums geometric trace lengths
+for all candidate tiles, including paths that stop early. An insufficient
+aggregate budget fails before querying opacity. This small-area radial
+scan does not use shadowcasting or track exploration history.
