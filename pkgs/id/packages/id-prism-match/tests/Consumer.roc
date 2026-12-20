@@ -1,4 +1,5 @@
 import prism.Runs
+import prism.Turn
 
 Consumer := {}.{}
 
@@ -44,5 +45,38 @@ expect {
 
 expect match Runs.clear_and_drop({ columns: 2, rows: 2 }, [1, 2, 3]) {
     Err(Runs.Failure.InvalidTiles) => Bool.True
+    _ => Bool.False
+}
+
+expect match Turn.swap({ columns: 3, rows: 2 }, [1, 2, 1, 3, 1, 4], 1, 4) {
+    Ok(step) => step.cleared == [0, 1, 2] and step.tiles == [0, 0, 0, 3, 2, 4]
+    Err(_) => Bool.False
+}
+
+expect match Turn.swap({ columns: 2, rows: 3 }, [1, 3, 2, 1, 1, 4], 3, 2) {
+    Ok(step) => step.cleared == [0, 2, 4] and step.tiles == [0, 3, 0, 2, 0, 4]
+    Err(_) => Bool.False
+}
+
+expect {
+    bounds : Runs.Bounds
+    bounds = { columns: 3, rows: 2 }
+    tiles : List(U8)
+    tiles = [1, 2, 1, 3, 1, 4]
+    match (Turn.swap(bounds, tiles, 0, 3), Turn.swap(bounds, tiles, 2, 3),
+        Turn.swap(bounds, tiles, 1, 1), Turn.swap(bounds, tiles, 0, 6)) {
+        (Err(Turn.Failure.NoMatch), Err(Turn.Failure.NotAdjacent),
+         Err(Turn.Failure.NotAdjacent), Err(Turn.Failure.Outside)) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect match (
+    Turn.swap({ columns: 3, rows: 2 }, [0, 2, 1, 3, 1, 4], 0, 1),
+    Turn.swap({ columns: 3, rows: 2 }, [1, 1, 1, 3, 2, 4], 0, 1),
+    Turn.swap({ columns: 0, rows: 1 }, [], 0, 1),
+) {
+    (Err(Turn.Failure.EmptyTile), Err(Turn.Failure.PendingMatches),
+     Err(Turn.Failure.InvalidBoard(Runs.Failure.InvalidBounds))) => Bool.True
     _ => Bool.False
 }
