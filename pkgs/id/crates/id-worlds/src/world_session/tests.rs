@@ -622,6 +622,8 @@ mod tests {
         assert_eq!(first.next().await.unwrap()["type"], "snapshot");
         let view = first.next().await.unwrap();
         assert_eq!(view["surface"]["kind"], "form");
+        // Form documents that omit a revision use the version-one surface default.
+        let issued_revision = view["surface"]["revision"].as_u64().unwrap_or(1);
         let presentation_token = view["surface"]["presentation_token"]
             .as_str()
             .unwrap()
@@ -633,14 +635,18 @@ mod tests {
                 "form_id": "session-form",
                 "presentation_token": presentation_token,
                 "attempt_id": "host-restart-attempt-0001",
-                "revision": 4,
+                "revision": issued_revision,
                 "action": "submit",
                 "values": {"name": "Ada"},
             }))
             .await;
         let lost_ack = next_reply(&mut first).await;
         assert_eq!(lost_ack["type"], "form_result_status");
-        assert_eq!(lost_ack["ok"], true);
+        assert_eq!(
+            lost_ack["ok"], true,
+            "fixture submission refused: {}",
+            lost_ack["reason"]
+        );
         assert_eq!(results.lock().unwrap().len(), 1);
         assert_eq!(
             results.lock().unwrap()[0]["attempt_id"],
@@ -696,7 +702,7 @@ mod tests {
                 "form_id": "session-form",
                 "presentation_token": "00000000000000000000000000000000",
                 "attempt_id": "host-restart-attempt-0001",
-                "revision": 4,
+                "revision": issued_revision,
                 "action": "submit",
                 "values": {"name": "Ada"},
             }))
@@ -705,7 +711,7 @@ mod tests {
         assert_eq!(retry["type"], "form_result_status");
         assert_eq!(retry["ok"], true);
         assert_eq!(retry["attempt_id"], "host-restart-attempt-0001");
-        assert_eq!(retry["revision"], 4);
+        assert_eq!(retry["revision"], issued_revision);
 
         retry_peer
             .say(serde_json::json!({
@@ -713,7 +719,7 @@ mod tests {
                 "form_id": "session-form",
                 "presentation_token": "00000000000000000000000000000000",
                 "attempt_id": "host-restart-attempt-0001",
-                "revision": 4,
+                "revision": issued_revision,
                 "action": "submit",
                 "values": {"name": "Grace"},
             }))
