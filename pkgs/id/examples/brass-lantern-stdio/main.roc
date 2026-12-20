@@ -41,13 +41,22 @@ update = |model, raw| {
                 else { { ..model, reply: "Ring the signal bell before starting the rescue." } }
             Rescue(game) => { ..model, reply: if game.won { "You finished both Brass Lantern episodes." } else { "Finish the harbor rescue first." } }
         }
+        ["chapters"] => {
+            summary = match model.story {
+                Bell(game) => if game.won { "CHAPTER 1/2: Signal Bell complete. Use next for Harbor Rescue." }
+                    else { "CHAPTER 1/2: Signal Bell. Complete it to unlock Harbor Rescue." }
+                Rescue(game) => if game.won { "CHAPTER 2/2: Harbor Rescue complete." }
+                    else { "CHAPTER 2/2: Harbor Rescue. Use hint if you are stuck." }
+            }
+            { ..model, reply: summary }
+        }
         ["restart"] => match model.story {
             Bell(_) => init(0)
             Rescue(_) => step(model, Rescue(Harbor.start), "look")
         }
-        ["help"] => {
+        ["help"] | ["?"] => {
             info = step(model, model.story, "help")
-            { ..info, reply: Str.join_with([info.reply, " Host commands: save, restore <checkpoint>, next, restart, quit."], "") }
+            { ..info, reply: Str.join_with([info.reply, " Host commands: save, restore <checkpoint>, chapters, next, restart, quit."], "") }
         }
         ["quit"] => { ..model, reply: "BYE brass-lantern" }
         [] => model

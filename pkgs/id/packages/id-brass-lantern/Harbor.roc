@@ -13,8 +13,9 @@ Harbor := {}.{
         if line == "look" or line == "l" { answer(state, look(state)) }
         else if line == "inventory" or line == "i" {
             answer(state, if state.rope { "You carry a floating rescue line." } else { "You carry nothing." })
-        } else if line == "help" {
-            answer(state, "Commands: look, inventory, east, west, north, south, read log, take line, aim east, aim west, throw line.")
+        } else if line == "hint" { answer(state, hint(state)) }
+        else if line == "help" {
+            answer(state, "Commands: look, inventory, hint, east, west, north, south, read log, take line, aim east, aim west, throw line.")
         } else if state.won { answer(state, "The pilot is safe on the pier.") }
         else { match state.room {
             Room.Pier =>
@@ -27,8 +28,8 @@ Harbor := {}.{
                 } else { refuse(state) }
             Room.Shed =>
                 if line == "west" or line == "w" { go(state, Room.Pier) }
-                else if line == "read log" { answer(state, "The log says the rescue channel lies east of the tower.") }
-                else if line == "take line" and !state.rope {
+                else if line == "read log" or line == "read harbor log" { answer(state, "The log says the rescue channel lies east of the tower.") }
+                else if (line == "take line" or line == "take rope") and !state.rope {
                     answer({ ..state, rope: Bool.True }, "You coil the floating rescue line.")
                 } else { refuse(state) }
             Room.Tower =>
@@ -106,4 +107,22 @@ valid : Harbor.State -> Bool
 valid = |state| match state.room {
     Harbor.Room.Pier => !state.won or (state.rope and state.beam)
     _ => !state.won
+}
+
+hint : Harbor.State -> Str
+hint = |state| {
+    if state.won { "HINT: The pilot is safe. You have finished the rescue." }
+    else if !state.rope { match state.room {
+        Harbor.Room.Pier => "HINT: The shed to the east has rescue gear and a channel log."
+        Harbor.Room.Shed => "HINT: Read the log for the channel direction, then take the rescue line."
+        Harbor.Room.Tower => "HINT: Return south to the pier, then visit the shed to the east."
+    } } else if !state.beam { match state.room {
+        Harbor.Room.Pier => "HINT: Go north to the beacon tower and use the direction in the shed log."
+        Harbor.Room.Shed => "HINT: Read the log, then go west to the pier and north to the beacon."
+        Harbor.Room.Tower => "HINT: Aim the beacon down the rescue channel named in the shed log."
+    } } else { match state.room {
+        Harbor.Room.Pier => "HINT: The boat can see the beam. Throw the rescue line from here."
+        Harbor.Room.Shed => "HINT: Return west to the pier with the rescue line."
+        Harbor.Room.Tower => "HINT: Return south to the pier with the rescue line."
+    } }
 }
