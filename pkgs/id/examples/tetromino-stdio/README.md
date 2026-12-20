@@ -23,3 +23,7 @@ Type score to show the replay-derived total, cleared lines and accepted
 turns. The rules award two points per hard-drop row and 100, 300, 500 or
 800 for clearing one through four lines in the same turn. The checkpoint
 does not contain a score; replay computes it again after load.
+
+Use `next` to see the next three pieces without committing a drop. It does not
+change the board, landing preview, score or portable checkpoint. Restoring a
+checkpoint reconstructs the same preview; ended runs report it unavailable.

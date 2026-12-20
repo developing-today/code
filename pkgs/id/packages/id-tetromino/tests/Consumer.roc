@@ -238,3 +238,34 @@ expect match (Score.evaluate(0, []), Score.evaluate(0, [drop_at(0), drop_at(9)])
         empty.points == 0 and empty.lines == 0 and empty.turns == 0 and index == 1
     _ => Bool.False
 }
+
+preview_id : PieceCells.Kind -> U64
+preview_id = |piece| match piece {
+    PieceCells.Kind.I => 0
+    PieceCells.Kind.J => 1
+    PieceCells.Kind.L => 2
+    PieceCells.Kind.O => 3
+    PieceCells.Kind.S => 4
+    PieceCells.Kind.T => 5
+    PieceCells.Kind.Z => 6
+}
+
+expect {
+    state = Game.new(42)
+    expected = List.map(List.take_first(List.drop_first(Bag.draw(42).pieces, 1), 3), preview_id)
+    actual = List.map(Game.next_three(state), preview_id)
+    match Game.drop(state, PieceCells.Facing.Spawn, 0) {
+        Ok(turn) => actual == expected and List.len(actual) == 3 and List.get(actual, 0) == Ok(preview_id(turn.state.current))
+        Err(_) => Bool.False
+    }
+}
+
+expect {
+    model = Game.new(42)
+    edge : Game.State
+    edge = { ..model, queue: [PieceCells.Kind.O], seed: 55 }
+    out : Game.State
+    out = { ..edge, topped_out: Bool.True }
+    expected = List.prepend(List.map(List.take_first(Bag.draw(55).pieces, 2), preview_id), 3)
+    List.map(Game.next_three(edge), preview_id) == expected and List.len(Game.next_three(out)) == 0
+}

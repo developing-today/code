@@ -17,7 +17,7 @@ init : U64 -> Model
 init = |seed| { game: Game.new(seed), seed, moves: [], ghost: [], reply: "Type help for drop commands." }
 
 help : Str
-help = "COMMANDS: drop <column 0-9> <spawn|right|reverse|left>; preview <column> <facing>; hide; score; save; load <checkpoint>; restart; quit."
+help = "COMMANDS: drop <column 0-9> <spawn|right|reverse|left>; preview <column> <facing>; hide; next; score; save; load <checkpoint>; restart; quit."
 
 update : Model, Str -> Model
 update = |model, raw| {
@@ -33,6 +33,14 @@ update = |model, raw| {
         } }
         ["hide"] => { ..model, ghost: [], reply: "HIDDEN" }
         ["restart"] => { ..model, game: Game.new(model.seed), moves: [], ghost: [], reply: "RESTARTED" }
+        ["next"] => {
+            pieces = Game.next_three(model.game)
+            if List.len(pieces) == 0 { { ..model, reply: "NEXT unavailable; game over" } }
+            else {
+                label = Str.join_with(List.map(pieces, piece_name), " ")
+                { ..model, reply: "NEXT ${label}" }
+            }
+        }
         ["score"] => match Score.evaluate(model.seed, model.moves) {
             Err(_) => { ..model, reply: "ERROR current replay cannot be scored" }
             Ok(total) => { ..model, reply: "SCORE points=${U64.to_str(total.points)} lines=${U64.to_str(total.lines)} turns=${U64.to_str(total.turns)}" }

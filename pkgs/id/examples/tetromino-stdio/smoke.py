@@ -93,3 +93,23 @@ replay_score = subprocess.run(
 )
 assert scan[4][-1] in replay_score.stdout.splitlines(), replay_score.stdout
 print("ID_TETROMINO_NATIVE_SCORE_OK")
+
+next_commands = ("save", "next", "next", "save", "drop 0 spawn", "next", "save",
+                 "load " + saves[1], "next", "restart", "next", "quit")
+next_run = subprocess.run(
+    [str(native)], input="\n".join(next_commands) + "\n", check=True,
+    capture_output=True, text=True, timeout=20,
+)
+look = [part.splitlines() for part in
+        re.split(r"(?m)(?=^TETROMINO piece=)", next_run.stdout)
+        if part.startswith("TETROMINO piece=")]
+assert len(look) == len(next_commands) + 1, look
+assert look[1][-1] == look[4][-1] == "SAVE " + saves[0], look
+before = re.fullmatch(r"NEXT ([IJLOSTZ]) ([IJLOSTZ]) ([IJLOSTZ])", look[2][-1])
+later = re.fullmatch(r"NEXT ([IJLOSTZ]) ([IJLOSTZ]) ([IJLOSTZ])", look[6][-1])
+assert before and later and before.groups()[1:] == later.groups()[:2], look
+assert look[5][0].split()[1] == "piece=" + before[1], look
+assert look[2] == look[3] == look[11] and look[2][:-1] == look[0][:-1], look
+assert look[7][-1] == "SAVE " + saves[1] and look[6] == look[9], look
+assert look[12][-1] == "BYE tetromino", look
+print("ID_TETROMINO_NATIVE_NEXT_OK")
