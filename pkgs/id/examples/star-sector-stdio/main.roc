@@ -44,10 +44,21 @@ update : Model, Str -> Model
 update = |model, raw| {
     state = model.state
     match List.keep_if(Str.split_on(Str.trim(raw), " "), |w| w != "") {
-        ["help"] => { ..model, reply: "go <hub|mine|garden>; buy/sell <ore|food> <units>; fuel <units>; quote <port> <goods> <units>; market; routes; deals; save; load <SS1 token>; undo; restart; quit." }
+        ["help"] => { ..model, reply: "go <hub|mine|garden>; buy/sell <ore|food> <units>; fuel <units>; quote <port> <goods> <units>; market; routes; deals; ledger; audit <SS1 token>; save; load <SS1 token>; undo; restart; quit." }
         ["market"] => { ..model, reply: "Market quotes shown above. First price is buy, second is sell." }
         ["routes"] => { ..model, reply: "Route numbers show fuel needed from this port. Zero is your current port." }
         ["deals"] => { ..model, reply: describe_deals(state) }
+        ["ledger"] => match ledger_codes(model.history) {
+            Ok(ledger) => { ..model, reply: describe_ledger("LEDGER", ledger) }
+            Err(_) => { ..model, reply: "ERROR invalid voyage history." }
+        }
+        ["audit", token] => match token_history(token) {
+            Err(_) => { ..model, reply: "ERROR invalid SS1 checkpoint." }
+            Ok(history) => match ledger_codes(history) {
+                Ok(ledger) => { ..model, reply: describe_ledger("AUDIT", ledger) }
+                Err(_) => { ..model, reply: "ERROR invalid SS1 checkpoint." }
+            }
+        }
         ["look"] => { ..model, reply: "Current ship." }
         ["save"] => { ..model, reply: save(model.history) }
         ["undo"] => undo(model)
@@ -145,10 +156,16 @@ save = |history| {
 }
 
 load : Str -> Try(Model, [Invalid])
-load = |token| {
+load = |token| match token_history(token) {
+    Err(_) => Err(Invalid)
+    Ok(history) => replay_codes(history)
+}
+
+token_history : Str -> Try(List(Str), [Invalid])
+token_history = |token| {
     if List.len(Str.to_utf8(token)) > 2307 { Err(Invalid) }
     else { match Str.split_on(token, "|") {
-        ["SS1", body] => if body == "-" { replay_codes([]) } else { replay_codes(Str.split_on(body, ",")) }
+        ["SS1", body] => Ok(if body == "-" { [] } else { Str.split_on(body, ",") })
         _ => Err(Invalid)
     } }
 }
@@ -175,7 +192,13 @@ decode = |code| match Str.split_on(code, ":") {
 }
 
 replay_codes : List(Str) -> Try(Model, [Invalid])
-replay_codes = |history| {
+replay_codes = |history| match ledger_codes(history) {
+    Err(_) => Err(Invalid)
+    Ok(result) => Ok({ state: result.voyage.state, completed: result.voyage.completed, history, reply: "Replayed." })
+}
+
+ledger_codes : List(Str) -> Try(Sector.Ledger, [Invalid])
+ledger_codes = |history| {
     if List.len(history) > 256 { Err(Invalid) }
     else {
         actions = List.fold(history, Ok([]), |acc, code| match (acc, decode(code)) {
@@ -184,12 +207,23 @@ replay_codes = |history| {
         })
         match actions {
             Err(_) => Err(Invalid)
-            Ok(decoded) => match Sector.replay(decoded) {
+            Ok(decoded) => match Sector.replay_ledger(decoded) {
                 Err(_) => Err(Invalid)
-                Ok(voyage) => Ok({ state: voyage.state, completed: voyage.completed, history, reply: "Replayed." })
+                Ok(ledger) => Ok(ledger)
             }
         }
     }
+}
+
+describe_ledger : Str, Sector.Ledger -> Str
+describe_ledger = |label, ledger| {
+    final = ledger.voyage.state
+    Str.join_with([label, " moves=", U64.to_str(ledger.moves), " jumps=", U64.to_str(ledger.jumps),
+        " purchases=", U64.to_str(ledger.purchases), " sales=", U64.to_str(ledger.sales),
+        " goods-spent=", U64.to_str(ledger.goods_spent), " goods-earned=", U64.to_str(ledger.goods_earned),
+        " fuel-spent=", U64.to_str(ledger.fuel_spent), " fuel-bought=", U64.to_str(ledger.fuel_bought),
+        " fuel-burned=", U64.to_str(ledger.fuel_burned), " credits=", U64.to_str(final.credits),
+        " fuel=", U64.to_str(final.fuel)], "")
 }
 
 undo : Model -> Model
