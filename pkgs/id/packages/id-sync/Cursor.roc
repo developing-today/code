@@ -71,4 +71,51 @@ Cursor := {}.{
             }
         }
     }
+
+    ## Number of events behind `head`, saturating at zero when `committed >= head`.
+    lag : U64, U64 -> U64
+    lag = |committed, head| if committed >= head { 0 } else { head - committed }
+
+    ## True when `committed` fell behind `pruned_through` under valid bounds.
+    needs_snapshot : U64, U64, U64 -> Bool
+    needs_snapshot = |committed, pruned_through, head| match resume(committed, pruned_through, head) {
+        Snapshot => Bool.True
+        _ => Bool.False
+    }
+
+    ## True when `committed == head` under valid bounds (`pruned_through <= head`).
+    is_caught_up : U64, U64, U64 -> Bool
+    is_caught_up = |committed, pruned_through, head| match resume(committed, pruned_through, head) {
+        CaughtUp => Bool.True
+        _ => Bool.False
+    }
+
+    ## Count of missing events strictly between `committed` and `incoming` (0 when no gap).
+    missing_before : U64, U64 -> U64
+    missing_before = |committed, incoming| {
+        if incoming <= committed { 0 }
+        else { incoming - committed - 1 }
+    }
 }
+
+expect Cursor.inspect(0, 0) == InvalidSequence
+expect Cursor.inspect(5, 5) == Duplicate
+expect Cursor.inspect(5, 6) == Apply(6)
+expect Cursor.inspect(5, 9) == Gap(6)
+expect Cursor.missing_before(5, 5) == 0
+expect Cursor.missing_before(5, 6) == 0
+expect Cursor.missing_before(5, 9) == 3
+expect Cursor.missing_before(0, 18446744073709551615) == 18446744073709551614
+expect Cursor.lag(4, 10) == 6
+expect Cursor.lag(10, 10) == 0
+expect Cursor.lag(12, 10) == 0
+expect Cursor.needs_snapshot(2, 5, 10) == Bool.True
+expect Cursor.needs_snapshot(5, 5, 10) == Bool.False
+expect Cursor.needs_snapshot(2, 12, 10) == Bool.False
+expect Cursor.is_caught_up(10, 5, 10) == Bool.True
+expect Cursor.is_caught_up(9, 5, 10) == Bool.False
+expect Cursor.is_caught_up(10, 11, 10) == Bool.False
+expect Cursor.contiguous_through(2, [5, 3, 4, 3, 1]) == 5
+expect Cursor.contiguous_in_window(2, 4, [5, 3, 4]) == 4
+expect Cursor.replay_window(5, 5, 10, 3) == Replay({ first: 6, last: 8 })
+expect Cursor.replay_window(5, 5, 10, 0) == EmptyBudget
