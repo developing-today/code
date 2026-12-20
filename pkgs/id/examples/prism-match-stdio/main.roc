@@ -7,6 +7,7 @@ import prism.Runs
 import prism.Round
 import prism.Hint
 import prism.Shuffle
+import prism.Checkpoint
 
 Snapshot : { board : List(U8), seed : U64, cleared : U64 }
 Model : { board : List(U8), seed : U64, start_seed : U64, cleared : U64, pending : Bool, prior : List(Snapshot), reply : Str }
@@ -36,9 +37,11 @@ update = |model, raw| {
     match fields {
         ["restart"] => init(model.start_seed)
         ["quit"] => { ..model, reply: "BYE prism-match" }
-        ["help"] => { ..model, reply: "swap <from> <to>; hint; undo; shuffle; layout <36 digits>; continue; restart; quit. Cells 0-35 are row-major." }
+        ["help"] => { ..model, reply: "swap <from> <to>; hint; undo; shuffle; layout <36 digits>; continue; save; load <checkpoint>; restart; quit. Cells 0-35 are row-major." }
         ["layout", raw_layout] => practice(model, raw_layout)
         ["shuffle"] => recover(model)
+        ["save"] => save(model)
+        ["load", token] => load(model, token)
         ["undo"] => undo(model)
         ["hint"] => match Hint.first(bounds, model.board) {
             Err(_) => { ..model, reply: "Resolve pending matches first." }
@@ -60,6 +63,25 @@ update = |model, raw| {
     }
 }
 
+
+save : Model -> Model
+save = |model| {
+    state : Checkpoint.Local
+    state = { board: model.board, seed: model.seed, start_seed: model.start_seed, cleared: model.cleared, pending: model.pending }
+    match Checkpoint.encode(state) {
+        Err(_) => { ..model, reply: "ERROR cannot save board" }
+        Ok(token) => { ..model, reply: Str.join_with(["SAVE ", token], "") }
+    }
+}
+
+load : Model, Str -> Model
+load = |model, token| match Checkpoint.decode(token) {
+    Err(_) => { ..model, reply: "ERROR invalid checkpoint" }
+    Ok(state) => {
+        { board: state.board, seed: state.seed, start_seed: state.start_seed, cleared: state.cleared,
+            pending: state.pending, prior: [], reply: "RESTORED" }
+    }
+}
 
 practice : Model, Str -> Model
 practice = |model, raw| {

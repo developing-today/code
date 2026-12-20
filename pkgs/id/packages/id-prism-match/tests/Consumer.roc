@@ -5,6 +5,7 @@ import prism.Refill
 import prism.Round
 import prism.Hint
 import prism.Shuffle
+import prism.Checkpoint
 
 Consumer := {}.{}
 
@@ -214,5 +215,35 @@ expect match (
 ) {
     (Err(Shuffle.Failure.Exhausted), Err(Shuffle.Failure.NotFull),
         Err(Shuffle.Failure.BadBoard(Hint.Failure.PendingMatches)), Err(Shuffle.Failure.BadBudget)) => Bool.True
+    _ => Bool.False
+}
+
+settled_token : Str
+settled_token = "PM1:0:18446744073709551615:2:0:123456345612561234123456345612561234"
+
+expect match Checkpoint.decode(settled_token) {
+    Ok(state) => {
+        state.cleared == 2 and state.start_seed == 0 and state.seed == 18446744073709551615 and !state.pending and
+        (match Checkpoint.encode(state) {
+            Ok(saved) => saved == settled_token
+            Err(_) => Bool.False
+        })
+    }
+    Err(_) => Bool.False
+}
+
+expect match (Checkpoint.decode("PM1:0:0:3:1:111111111111111111111111111111111111"),
+    Checkpoint.decode("PM1:0:0:3:0:111111111111111111111111111111111111"),
+    Checkpoint.decode("PM1:0:0:3:1:123456345612561234123456345612561234")) {
+    (Ok(state), Err(Checkpoint.Failure.BadBoard), Err(Checkpoint.Failure.BadBoard)) => state.pending
+    _ => Bool.False
+}
+
+expect match (Checkpoint.decode("PM1:00:0:0:0:123456345612561234123456345612561234"),
+    Checkpoint.decode("PM1:0:18446744073709551616:0:0:123456345612561234123456345612561234"),
+    Checkpoint.decode("PM2:0:0:0:0:123456345612561234123456345612561234"),
+    Checkpoint.decode("PM1:0:0:0:0:123456345612561234123456345612561230")) {
+    (Err(Checkpoint.Failure.BadFormat), Err(Checkpoint.Failure.BadFormat),
+        Err(Checkpoint.Failure.BadFormat), Err(Checkpoint.Failure.BadBoard)) => Bool.True
     _ => Bool.False
 }

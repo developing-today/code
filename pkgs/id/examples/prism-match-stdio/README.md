@@ -21,3 +21,8 @@ and replay seed; layouts that already contain matches are refused.
 successful swap, including any cascade steps. It works while cascades are pending.
 An invalid move doesn't use it up; a new layout, restart, or successful shuffle
 clears it. The game holds one undo in memory, not a saved history.
+
+`save` prints a `PM1` token. Paste it after `load` to restore the board, refill
+seed, restart seed, cleared count and pending cascades. Successful loads clear
+undo history; rejected loads leave everything intact. This is a local practice
+checkpoint, not a verified score or public leaderboard submission.
