@@ -61,3 +61,15 @@ chosen = subprocess.run([sys.executable, str(launcher), "--binary", str(native),
 assert "DAILY LEXICON day=1 playing remaining=6" in chosen.stdout.splitlines(), chosen.stdout
 print("ID_DAILY_LEXICON_NATIVE_OK")
 print("ID_DAILY_LEXICON_CHECKPOINT_OK")
+
+letters = play(("day 0", "letters", "allee", "letters", "crane", "letters", "save",
+                "day 1", "letters", "load DL1:0:allee,crane", "letters", "share", "quit"))
+blank = "LETTERS exact=- misplaced=- absent=- untried=abcdefghijklmnopqrstuvwxyz"
+assert letters[2][-1] == letters[9][-1] == blank and letters[2][:-1] == letters[1][:-1], letters
+assert letters[4][-1].startswith("LETTERS exact=ae misplaced=- absent=l untried="), letters
+assert letters[4][:-1] == letters[3][:-1], letters
+assert letters[6][-1] == "LETTERS exact=ae misplaced=r absent=cln untried=bdfghijkmopqstuvwxyz", letters
+assert letters[6][:-1] == letters[5][:-1] and letters[7][-1] == "DL1:0:allee,crane", letters
+assert letters[11] == letters[6] and letters[12][-1].startswith("Share: Daily Lexicon day=0 playing 2/6"), letters
+assert "amber" not in "\n".join(letters[6]) and "amber" not in letters[12][-1], letters
+print("ID_DAILY_LEXICON_LETTERS_OK")

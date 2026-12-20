@@ -19,3 +19,8 @@ There is no hosted leaderboard, account, or puzzle download.
 Run the pinned native build and actual command transcript through Fleet:
 `cd ../id/examples/daily-lexicon-stdio && bash build.sh &&
 python3 -B smoke.py ./daily-lexicon` inside `pkgs/id-explorer/starter-tools.nix`.
+
+Use `letters` to read a compact alphabet summary of your submitted guesses:
+exact, misplaced, absent, and untried. A stronger mark wins if a letter had
+different marks in one or several guesses; this is not a count of copies
+or a new clue. Browsing doesn't spend an attempt or alter a checkpoint.
