@@ -28,3 +28,10 @@ includes advisory fuel replacement, so a route that only breaks even is
 omitted. Results follow port order and then ore/food; the best quantity
 for each pair prefers fewer units if the profit ties. Existing cargo is
 not sold, no refuelling is simulated, and the input ship is unchanged.
+
+Sector.replay_ledger verifies the same accepted voyage actions as replay,
+then reports numbers of jumps, purchases and sales, fuel acquired and
+burned, and credits spent on goods and fuel or earned on sales. Credits
+and fuel reconcile with the resulting ship. Both APIs reject invalid
+histories at the same zero-based action index and return no partial
+ledger. This is local replay arithmetic, not proof of live play.
