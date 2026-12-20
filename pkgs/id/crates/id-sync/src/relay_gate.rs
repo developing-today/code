@@ -94,6 +94,38 @@ impl AllowlistFrontier {
             .or_default()
             .insert(origin.to_owned());
     }
+
+    /// Revoke `origin`'s write authorization for `group`, pruning the
+    /// group entry if no authorized origins remain. Returns `true` if
+    /// `origin` was previously authorized for `group`.
+    pub fn revoke(&mut self, group: &str, origin: &str) -> bool {
+        let Some(members) = self.members.get_mut(group) else {
+            return false;
+        };
+        let removed = members.remove(origin);
+        if members.is_empty() {
+            self.members.remove(group);
+        }
+        removed
+    }
+
+    /// Number of groups currently authorizing at least one origin.
+    #[must_use]
+    pub fn group_count(&self) -> usize {
+        self.members.len()
+    }
+
+    /// Number of origins currently authorized to write `group`.
+    #[must_use]
+    pub fn member_count(&self, group: &str) -> usize {
+        self.members.get(group).map_or(0, HashSet::len)
+    }
+
+    /// Returns `true` when no group authorizes any origin.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.members.is_empty()
+    }
 }
 
 impl MembershipFrontier for AllowlistFrontier {
@@ -130,6 +162,21 @@ pub enum GateRefusal {
     AlreadyInChain,
     /// The hop chain has reached the gate's cap.
     CapReached,
+}
+
+impl GateRefusal {
+    /// Stable snake_case machine code for structured telemetry and metrics.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::InvalidEnvelope(_) => "invalid_envelope",
+            Self::InvalidChain(_) => "invalid_chain",
+            Self::NotAuthorized { .. } => "not_authorized",
+            Self::Duplicate => "duplicate",
+            Self::AlreadyInChain => "already_in_chain",
+            Self::CapReached => "cap_reached",
+        }
+    }
 }
 
 impl std::fmt::Display for GateRefusal {
@@ -248,6 +295,30 @@ impl<F: MembershipFrontier> RelayGate<F> {
     /// capacity cap.
     pub const fn evicted_count(&self) -> u64 {
         self.dedupe.evicted()
+    }
+
+    /// Configured maximum hop count enforced by this gate.
+    #[must_use]
+    pub const fn max_hops(&self) -> usize {
+        self.max_hops
+    }
+
+    /// Remaining free slots in the bounded dedupe set before eviction occurs.
+    #[must_use]
+    pub fn dedupe_remaining_capacity(&self) -> usize {
+        self.dedupe.capacity().saturating_sub(self.dedupe.len())
+    }
+
+    /// Read-only access to the gate's underlying membership frontier.
+    #[must_use]
+    pub const fn frontier(&self) -> &F {
+        &self.frontier
+    }
+
+    /// Mutable access to the gate's membership frontier so operators can
+    /// apply live membership updates without resetting dedupe state.
+    pub fn frontier_mut(&mut self) -> &mut F {
+        &mut self.frontier
     }
 
     /// Decide whether `msg` may be forwarded, appending this relay's
@@ -581,5 +652,56 @@ mod tests {
         assert_eq!(gate.dedupe_capacity(), 4);
         assert_eq!(gate.dedupe_len(), 0);
         assert_eq!(gate.evicted_count(), 0);
+        assert_eq!(gate.max_hops(), 3);
+        assert_eq!(gate.dedupe_remaining_capacity(), 4);
+    }
+
+    #[test]
+    fn allowlist_revoke_and_gate_frontier_mut_enforce_live_revocation() {
+        let mut frontier = AllowlistFrontier::new();
+        assert!(frontier.is_empty());
+        assert_eq!(frontier.group_count(), 0);
+        assert_eq!(frontier.member_count("group-1"), 0);
+
+        frontier.allow("group-1", &key_id(1));
+        assert!(!frontier.is_empty());
+        assert_eq!(frontier.group_count(), 1);
+        assert_eq!(frontier.member_count("group-1"), 1);
+
+        let mut gate = RelayGate::with_dedupe_capacity(&key(7), frontier, 4);
+        let first = RelayedMessage::new(envelope(1, 0));
+        assert!(matches!(
+            gate.decide(&first, 2_000),
+            GateDecision::Forward(_)
+        ));
+        assert_eq!(gate.dedupe_remaining_capacity(), 3);
+
+        // Live revocation via frontier_mut preserves dedupe state while blocking new traffic.
+        assert!(gate.frontier_mut().revoke("group-1", &key_id(1)));
+        assert!(!gate.frontier_mut().revoke("group-1", &key_id(1)));
+        assert!(gate.frontier().is_empty());
+        assert_eq!(gate.frontier().group_count(), 0);
+        assert_eq!(gate.dedupe_len(), 1);
+
+        let second = RelayedMessage::new(envelope(1, 1));
+        let decision = gate.decide(&second, 2_001);
+        assert!(matches!(
+            decision,
+            GateDecision::Refuse(GateRefusal::NotAuthorized { .. })
+        ));
+        if let GateDecision::Refuse(refusal) = decision {
+            assert_eq!(refusal.code(), "not_authorized");
+        }
+        assert_eq!(GateRefusal::Duplicate.code(), "duplicate");
+        assert_eq!(GateRefusal::AlreadyInChain.code(), "already_in_chain");
+        assert_eq!(GateRefusal::CapReached.code(), "cap_reached");
+        assert_eq!(
+            GateRefusal::InvalidEnvelope("x".to_owned()).code(),
+            "invalid_envelope"
+        );
+        assert_eq!(
+            GateRefusal::InvalidChain("y".to_owned()).code(),
+            "invalid_chain"
+        );
     }
 }
