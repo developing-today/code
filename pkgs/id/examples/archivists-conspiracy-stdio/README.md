@@ -1,0 +1,14 @@
+# Archivist's Conspiracy: The Missing Folio
+
+In this standalone terminal mystery, the archive's folio has vanished.
+Use `clues` and `read <clue>` to collect testimony, `options` for the list
+of people, rooms, and objects, and `set <person> <room> <object>` to record
+a hypothesis. Use `clear <person>` to revise a conflicting deduction.
+`submit` checks the complete grid and names the first contradictory fact
+without supplying the answer. `restart` opens a fresh notebook.
+
+Build and verify in Fleet with `bash build.sh` and
+`python3 -B smoke.py ./archivists-conspiracy` from this directory using the
+ID Explorer starter tooling. The transcript shows a mistaken theory,
+revision, and a complete solve. This first case is local; progress is not
+persisted and there is no graph or hosted registry integration.
