@@ -12,3 +12,5 @@ matched indices alongside a board with those cells cleared and surviving
 tiles compacted downward in their original column order. No match leaves
 the input unchanged. Swaps, cascades, refills, scoring, and app hosts are
 separate rules.
+
+Turn.swap takes a settled board and two row-major indices. A nonempty orthogonal swap commits only if it makes a match, then applies one clear and gravity step. No refill or scoring.
