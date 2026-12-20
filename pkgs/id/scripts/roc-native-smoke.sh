@@ -43,20 +43,20 @@ fi
 script_path="$(readlink -f "${BASH_SOURCE[0]}")"
 id_root="$(dirname "$script_path")/.."
 
-package_for() {
+packages_for() {
   case "$1" in
     axiom-blocks-stdio) printf '%s\n' id-axiom-rules ;;
     brass-lantern-stdio) printf '%s\n' id-brass-lantern ;;
     cage-sudoku-stdio) printf '%s\n' id-cage-sudoku ;;
     chomper-maze-stdio) printf '%s\n' id-chomper-maze ;;
     daily-lexicon-stdio) printf '%s\n' id-daily-lexicon ;;
-    dragon-inn-stdio) printf '%s\n' id-dragon-inn ;;
+    dragon-inn-stdio) printf '%s\n' id-dragon-inn id-ui-widgets ;;
     ember-engine-stdio) printf '%s\n' id-ember-engine ;;
     lexicon-ledger-stdio) printf '%s\n' id-lexicon-ledger ;;
     mml-midi-file) printf '%s\n' id-audio-mml ;;
     orb-merge-stdio) printf '%s\n' id-orb-merge ;;
     prism-match-stdio) printf '%s\n' id-prism-match ;;
-    star-sector-stdio) printf '%s\n' id-star-sector ;;
+    star-sector-stdio) printf '%s\n' id-star-sector id-ui-widgets ;;
     tetromino-stdio) printf '%s\n' id-tetromino ;;
   esac
 }
@@ -85,10 +85,16 @@ select_changed() (
         ;;
     esac
     for app in "${apps[@]}"; do
-      package="$(package_for "$app")"
-      case "$path" in
-        pkgs/id/examples/"$app"/*|pkgs/id/packages/"$package"/*) wanted[$app]=yes ;;
-      esac
+      if [[ "$path" == pkgs/id/examples/"$app"/* ]]; then
+        wanted[$app]=yes
+        continue
+      fi
+      while IFS= read -r package; do
+        if [[ "$path" == pkgs/id/packages/"$package"/* ]]; then
+          wanted[$app]=yes
+          break
+        fi
+      done <<<"$(packages_for "$app")"
     done
   done <"$tmp"
   for app in "${apps[@]}"; do
