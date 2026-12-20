@@ -1,6 +1,6 @@
 import Track
 
-## A bounded subset of MML: natural notes, rests, and absolute octave.
+## A bounded subset of MML: natural notes, rests, and octave changes.
 Source := {}.{
     Failure := [TooManyBytes, TooManyTokens, UnexpectedByte(U64), BadLength(U64), BadOctave(U64), TrackError(Track.Failure)].{}
 
@@ -61,6 +61,14 @@ scan = |bytes, index, octave, tokens| {
             n = at_byte(bytes, operand)
             if n < 48 or n > 56 or digit(at_byte(bytes, operand + 1)) { Err(Source.Failure.BadOctave(operand)) }
             else { scan(bytes, operand + 1, U8.to_u64(n - 48), tokens) }
+        }
+        else if b == 62 {
+            if octave == 8 { Err(Source.Failure.BadOctave(index)) }
+            else { scan(bytes, index + 1, octave + 1, tokens) }
+        }
+        else if b == 60 {
+            if octave == 0 { Err(Source.Failure.BadOctave(index)) }
+            else { scan(bytes, index + 1, octave - 1, tokens) }
         }
         else if List.len(tokens) >= 128 { Err(Source.Failure.TooManyTokens) }
         else { match symbol(b) {

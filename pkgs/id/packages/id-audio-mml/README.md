@@ -20,10 +20,11 @@ not add tempo changes or schedule playback.
 `Source.parse` supports a small text subset: natural notes A–G and
 rests R, case insensitive, with optional lengths (default quarter note)
 and one optional dot. Notes start in octave four. Use `o0` through `o8` to select an absolute
-octave for subsequent notes. An octave directive consumes neither time
-nor a note/rest token. ASCII whitespace can
+octave for subsequent notes. `>` raises the octave by one, and `<` lowers it.
+A step outside 0–8 is rejected at the operator byte. Octave directives
+consume neither time nor a note/rest token. ASCII whitespace can
 separate tokens; it does not separate a note from its length. For
 example, `C r8. d32.` produces two notes over 31 ticks. Errors reject the
 whole source and report zero-based byte offsets for bad symbols or
 lengths. Inputs are capped at 512 bytes and 128 tokens. Accidentals,
-relative octave controls, tempo controls, ties, and playback are not implemented.
+tempo controls, ties, and playback are not implemented.

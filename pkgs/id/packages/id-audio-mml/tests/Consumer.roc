@@ -107,3 +107,23 @@ expect {
         _ => Bool.False
     }
 }
+
+expect match Source.parse("c>r8d<<e") {
+    Ok(line) => line.length_ticks == 56 and
+        List.map(line.events, |e| (e.start_tick, e.midi)) == [(0, 60), (24, 74), (40, 52)]
+    Err(_) => Bool.False
+}
+
+expect match (Source.parse("o0<"), Source.parse(" c O8 >")) {
+    (Err(Source.Failure.BadOctave(2)), Err(Source.Failure.BadOctave(6))) => Bool.True
+    _ => Bool.False
+}
+
+expect {
+    full = Str.join_with(List.repeat("c", 128), "")
+    match (Source.parse(Str.join_with([full, "><"], "")), Source.parse(Str.join_with([full, "><c"], ""))) {
+        (Ok(line), Err(Source.Failure.TooManyTokens)) =>
+            List.len(line.events) == 128 and line.length_ticks == 2048
+        _ => Bool.False
+    }
+}
