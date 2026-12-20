@@ -21,6 +21,10 @@ update = |model, raw| {
             Err(_) => { ..model, reply: "ERROR column must be an integer from 0 to 800" }
             Ok(x) => drop(model, x)
         }
+        ["scout", value] => match read_number(value) {
+            Err(_) => { ..model, reply: "SCOUT: ERROR column must be an integer from 0 to 800" }
+            Ok(x) => scout(model, x)
+        }
         ["seed", value] => match read_number(value) {
             Err(_) => { ..model, reply: "ERROR invalid seed" }
             Ok(seed) => init(seed)
@@ -36,7 +40,7 @@ update = |model, raw| {
             { ..model, reply: if List.len(bodies) == 0 { "ORBS empty" }
                 else { Str.join_with(["ORBS", Str.join_with(bodies, " ")], " ") } }
         }
-        ["help"] => { ..model, reply: "drop <0–800>; next; orbs; seed <integer>; save; load <checkpoint>; undo; restart; look; quit. Largest tier is A." }
+        ["help"] => { ..model, reply: "drop <0–800>; scout <0–800>; next; orbs; seed <integer>; save; load <checkpoint>; undo; restart; look; quit. Largest tier is A." }
         ["save"] => { ..model, reply: Str.join_with(["SAVE ", checkpoint(model)], "") }
         ["load", token] => restore(model, token)
         ["undo"] => undo(model)
@@ -60,6 +64,16 @@ drop = |model, x| match Game.play(model.state, x) {
             reply: Str.join_with(["MERGED tier=", U64.to_str(tier)], "") }
         Game.Outcome.Blocked => { ..model, state: turn.state, last_block: [x], reply: "TOP OUT: the bin cannot accept this drop." }
     }
+}
+
+scout : Model, U64 -> Model
+scout = |model, x| {
+    trial = drop(model, x)
+    scored = if trial.state.turns != model.state.turns {
+        gain = if trial.state.points >= model.state.points { trial.state.points - model.state.points } else { 0 }
+        Str.join_with(["; points +", U64.to_str(gain)], "")
+    } else { "" }
+    { ..model, reply: Str.join_with(["SCOUT: ", trial.reply, scored], "") }
 }
 
 describe : Contact.Orb -> Str

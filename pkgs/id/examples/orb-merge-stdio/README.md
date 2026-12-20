@@ -18,3 +18,8 @@ seed and accepted drop columns; it never trusts an external score or layout.
 The optional final blocked drop is revalidated. `undo` first clears a top-out
 or otherwise rewinds one accepted drop, including after a successful load.
 Bad tokens leave the current state and undo history intact.
+
+Use `scout <column>` to test the next drop without committing it. It
+reports whether the orb would land, merge and earn points, or top out.
+Scouting does not consume the next orb, change the score or board, or
+write to OM1 checkpoints.
