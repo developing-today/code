@@ -2,7 +2,7 @@
 # Run explicit, real native build-and-command transcripts for standalone Roc apps.
 set -euo pipefail
 
-apps=(axiom-blocks-stdio brass-lantern-stdio cage-sudoku-stdio chomper-maze-stdio daily-lexicon-stdio mml-midi-file orb-merge-stdio prism-match-stdio tetromino-stdio)
+apps=(axiom-blocks-stdio brass-lantern-stdio cage-sudoku-stdio chomper-maze-stdio daily-lexicon-stdio ember-engine-stdio mml-midi-file orb-merge-stdio prism-match-stdio tetromino-stdio)
 
 usage() {
   printf '%s\n' 'Usage: roc-native-smoke.sh --list | --all | --changed BASE HEAD | --list-changed BASE HEAD | <example> [<example> ...]'
@@ -15,6 +15,7 @@ binary_for() {
     cage-sudoku-stdio) printf '%s\n' cage-sudoku ;;
     chomper-maze-stdio) printf '%s\n' chomper-maze ;;
     daily-lexicon-stdio) printf '%s\n' daily-lexicon ;;
+    ember-engine-stdio) printf '%s\n' ember-engine ;;
     mml-midi-file) printf '%s\n' mml-midi ;;
     orb-merge-stdio) printf '%s\n' orb-merge ;;
     prism-match-stdio) printf '%s\n' prism-match ;;
@@ -46,6 +47,7 @@ package_for() {
     cage-sudoku-stdio) printf '%s\n' id-cage-sudoku ;;
     chomper-maze-stdio) printf '%s\n' id-chomper-maze ;;
     daily-lexicon-stdio) printf '%s\n' id-daily-lexicon ;;
+    ember-engine-stdio) printf '%s\n' id-ember-engine ;;
     mml-midi-file) printf '%s\n' id-audio-mml ;;
     orb-merge-stdio) printf '%s\n' id-orb-merge ;;
     prism-match-stdio) printf '%s\n' id-prism-match ;;
