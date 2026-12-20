@@ -1,0 +1,11 @@
+# Dragon Inn restoration
+
+Use the three turns in each fictional day to forage supplies, brew a
+batch for coins, repair the inn, or host a story night. Repairs spend
+wood and earn coins and renown. Story nights cost coins and build
+renown. Do each at most once per day. At four renown the cellar opens.
+
+Advance manually when all daily turns are used. The next day preserves
+supplies, coins, and renown but resets the once-per-day actions. Refused
+actions cost nothing. Counters are bounded and the calendar ends on
+day 366. There is no real-time clock, online economy, host, or deployment.
