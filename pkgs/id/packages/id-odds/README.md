@@ -16,3 +16,10 @@ from a generated distribution. It accepts bounds outside the support,
 including the maximum U64, without extending the stored histogram.
 Reversed or wholly disjoint intervals count zero; the denominator
 for a probability remains the distribution's original total.
+
+WeightedTable.layout converts 1–128 reward weights into half-open ticket
+intervals, in original order. Zero weights preserve the entry index but
+cannot be selected. A zero total or overflowing sum is refused. Pass an
+already bounded ticket in [0, total) to WeightedTable.select. It rejects
+out-of-range values instead of wrapping. The library takes no random
+input by itself and does not change or integrate with any game.
