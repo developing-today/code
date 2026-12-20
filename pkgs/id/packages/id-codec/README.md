@@ -26,3 +26,9 @@ consumed, leaving any suffix for the caller. Require the reported
 The decoder checks at most ten bytes and distinguishes truncated, out-of-range,
 and noncanonical encodings. It is unsigned only; this is not an existing app
 or replay wire migration.
+
+FrameDelta.between creates sparse byte replacements between equal-length
+frames. FrameDelta.apply requires strictly increasing in-range offsets
+and refuses no-op replacements. Both enforce the caller's byte budget
+with an absolute 4,096-byte limit. This is a bounded in-memory structure,
+not a wire format or a substitute for authenticating the base frame.
