@@ -4,6 +4,35 @@ import LogicalClock
 Register := {}.{
     Entry := { stamp : LogicalClock.Stamp, content : [Present(Str), Deleted] }.{}
 
+    ## Construct a stamped present-value register entry.
+    present : LogicalClock.Stamp, Str -> Entry
+    present = |stamp, text| { stamp, content: Present(text) }
+
+    ## Construct a stamped tombstone entry.
+    deleted : LogicalClock.Stamp -> Entry
+    deleted = |stamp| { stamp, content: Deleted }
+
+    ## Whether the register currently holds a deletion tombstone.
+    is_deleted : Entry -> Bool
+    is_deleted = |entry| match entry.content {
+        Deleted => Bool.True
+        Present(_) => Bool.False
+    }
+
+    ## Extract the present text value, or `Err(Deleted)` for a tombstone.
+    value : Entry -> Try(Str, [Deleted])
+    value = |entry| match entry.content {
+        Deleted => Err(Deleted)
+        Present(text) => Ok(text)
+    }
+
+    ## UTF-8 byte count of a register entry's text (`0` for tombstones).
+    text_bytes : Entry -> U64
+    text_bytes = |entry| match entry.content {
+        Deleted => 0
+        Present(text) => Str.count_utf8_bytes(text)
+    }
+
     ## A stamp must identify exactly one write, including a possible deletion.
     merge : Entry, Entry -> Try(Entry, [StampReused])
     merge = |a, b| match LogicalClock.compare(a.stamp, b.stamp) {
@@ -56,10 +85,7 @@ Register := {}.{
             remaining = List.fold_until(changes, Ok(limits.text_bytes), |progress, entry| match progress {
                 Err(TextBudgetExceeded) => Break(Err(TextBudgetExceeded))
                 Ok(left) => {
-                    size = match entry.content {
-                        Deleted => 0
-                        Present(value) => Str.count_utf8_bytes(value)
-                    }
+                    size = Register.text_bytes(entry)
                     if size > left { Break(Err(TextBudgetExceeded)) } else { Continue(Ok(left - size)) }
                 }
             })
@@ -88,3 +114,11 @@ merge_at = |current, changes, index| match List.get(changes, index) {
         Ok(next) => merge_at(next, changes, index + 1)
     }
 }
+
+expect Register.is_deleted(Register.present({ tick: 1, writer: 1 }, "hello")) == Bool.False
+expect Register.is_deleted(Register.deleted({ tick: 2, writer: 1 })) == Bool.True
+expect Register.value(Register.present({ tick: 1, writer: 1 }, "hello")) == Ok("hello")
+expect Register.value(Register.deleted({ tick: 2, writer: 1 })) == Err(Deleted)
+expect Register.text_bytes(Register.present({ tick: 1, writer: 1 }, "café")) == 5
+expect Register.text_bytes(Register.deleted({ tick: 2, writer: 1 })) == 0
+expect Register.merge(Register.present({ tick: 1, writer: 1 }, "old"), Register.deleted({ tick: 2, writer: 1 })) == Ok(Register.deleted({ tick: 2, writer: 1 }))
