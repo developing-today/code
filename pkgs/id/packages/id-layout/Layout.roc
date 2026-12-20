@@ -674,6 +674,25 @@ Layout := {}.{
         }
     }
 
+    ## Filter solved slots to only currently active (visible) slots.
+    active_slots : List(ResolvedSlot) -> List(ResolvedSlot)
+    active_slots = |slots| List.keep_if(slots, |slot| slot.active)
+
+    ## Look up the first solved slot matching `slot_id`.
+    find_slot : List(ResolvedSlot), Str -> Try(ResolvedSlot, [NotFound])
+    find_slot = |slots, slot_id| match List.find_first(slots, |slot| slot.slot_id == slot_id) {
+        Ok(slot) => Ok(slot)
+        Err(_) => Err(NotFound)
+    }
+
+    ## Overflow-safe integer area of a `Rect` in `U64`.
+    rect_area : Rect -> U64
+    rect_area = |rect| rect.width.to_u64() * rect.height.to_u64()
+
+    ## Total number of leaf slots in a `LayoutNode` (including inactive tabs).
+    slot_count : LayoutNode -> U64
+    slot_count = |node| List.len(collect_slots(node))
+
     ## Collect every `LeafData` in deterministic pre-order traversal (including
     ## inactive tabs) so `SessionPool` can preserve all live sessions.
     collect_slots : LayoutNode -> List(LeafData)

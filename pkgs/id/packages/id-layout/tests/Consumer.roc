@@ -97,3 +97,20 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    slots = Layout.solve(Layout.preset_tabbed, { x: 0, y: 0, width: 100, height: 40 })
+    visible = Layout.active_slots(slots)
+    found = Layout.find_slot(slots, "tab_2")
+    missing = Layout.find_slot(slots, "no_such_slot")
+    match (visible, found, missing) {
+        ([only], Ok(tab2), Err(NotFound)) =>
+            only.slot_id == "tab_1" and
+                !tab2.active and
+                Layout.slot_count(Layout.preset_tabbed) == 3 and
+                Layout.rect_area(only.rect) == 3900.U64
+        _ => Bool.False
+    }
+}
+
+expect Layout.rect_area({ x: 0, y: 0, width: 100000, height: 100000 }) == 10000000000.U64
