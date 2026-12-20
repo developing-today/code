@@ -26,3 +26,8 @@ layout, restart, or successful shuffle clears the undo history.
 seed, restart seed, cleared count and pending cascades. Successful loads clear
 undo history; rejected loads leave everything intact. This is a local practice
 checkpoint, not a verified score or public leaderboard submission.
+
+Use `moves` for a text list of legal cell pairs and how many tiles each
+would clear in its first wave. It marks the highest immediate clear,
+breaking ties by list order; it doesn't predict refills or later cascades.
+This is read-only, unlike `swap`, and `hint` still shows the first move.
