@@ -272,3 +272,59 @@ expect {
         _ => Bool.False
     }
 }
+
+expect match Source.parse("r8 c8 d8 r8") {
+    Err(_) => Bool.False
+    Ok(line) => match Midi.encode_with_tempos(line, [
+        change(0, 120), change(4, 60), change(12, 240), change(16, 120), change(28, 60), change(32, 120),
+    ]) {
+        Ok(bytes) => bytes == [
+            77, 84, 104, 100, 0, 0, 0, 6, 0, 0, 0, 1, 0, 16,
+            77, 84, 114, 107, 0, 0, 0, 62,
+            0, 255, 81, 3, 7, 161, 32,
+            4, 255, 81, 3, 15, 66, 64,
+            4, 144, 60, 80,
+            4, 255, 81, 3, 3, 208, 144,
+            4, 128, 60, 0,
+            0, 255, 81, 3, 7, 161, 32,
+            0, 144, 62, 80,
+            8, 128, 62, 0,
+            4, 255, 81, 3, 15, 66, 64,
+            4, 255, 81, 3, 7, 161, 32,
+            0, 255, 47, 0,
+        ]
+        Err(_) => Bool.False
+    }
+}
+
+expect {
+    empty : Track.Timeline
+    empty = { events: [], length_ticks: 0 }
+    match (Midi.encode(empty, 120), Midi.encode_with_tempos(empty, [change(0, 120)])) {
+        (Ok(old), Ok(new)) => old == new and List.len(new) == 33
+        _ => Bool.False
+    }
+}
+
+expect {
+    line : Track.Timeline
+    line = { events: [midi_note(0, 8, 60), midi_note(7, 4, 62)], length_ticks: 16 }
+    match (Midi.encode_with_tempos(line, [change(0, 120), change(4, 60)]),
+        Midi.encode_with_tempos(line, [change(0, 120), change(17, 60)]),
+        Midi.encode_with_tempos(line, [change(0, 120), change(4, 0)]),
+        Midi.encode_with_tempos(line, [])) {
+        (Err(Midi.Failure.BadEvent(1)), Err(Midi.Failure.BadTempo),
+            Err(Midi.Failure.BadTempo), Err(Midi.Failure.BadTempo)) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect {
+    line : Track.Timeline
+    line = { events: [], length_ticks: 127 }
+    map = List.map_with_index(List.repeat(120.U64, 128), |bpm, index| change(index, bpm))
+    match Midi.encode_with_tempos(line, map) {
+        Ok(bytes) => List.len(bytes) == 922 and List.get(bytes, 20) == Ok(3) and List.get(bytes, 21) == Ok(132)
+        Err(_) => Bool.False
+    }
+}
