@@ -167,19 +167,20 @@ export function validateEnablement(config: EnablementConfig, evidence: AccountEv
     );
   }
 
-  // 4. The DO binding must be configured.
-  if (!config.durableObjectBinding) {
+  // 4. The DO binding must be configured and non-blank.
+  if (typeof config.durableObjectBinding !== "string" || config.durableObjectBinding.trim() === "") {
     refuse(
       "missing_do_binding",
       "no Durable Object binding is configured for the restricted namespace; failing closed",
     );
   }
 
-  // 5. The bucket for this jurisdiction must be configured, and its
-  // ACTUAL jurisdiction — read back from the R2 API, never the
-  // binding's declared field — must match the configured one.
+  // 5. The bucket for this jurisdiction must be configured with a
+  // non-blank name, and its ACTUAL jurisdiction — read back from the
+  // R2 API, never the binding's declared field — must match the
+  // configured one without conflicting read-backs.
   const bucket = config.bucket;
-  if (!bucket) {
+  if (!bucket || typeof bucket.bucketName !== "string" || bucket.bucketName.trim() === "") {
     refuse("bucket_missing", `no R2 bucket is configured for jurisdiction "${jurisdiction}"; failing closed`);
   }
   const expectedBinding = BLOBS_BINDING_FOR_JURISDICTION[jurisdiction];
@@ -195,8 +196,22 @@ export function validateEnablement(config: EnablementConfig, evidence: AccountEv
       `bucket binding "${bucket.binding}" declares jurisdiction "${bucket.declaredJurisdiction}" but the configured jurisdiction is "${jurisdiction}"; failing closed`,
     );
   }
-  const bucketEvidence = evidence.buckets.find((b) => b.bucketName === bucket.bucketName);
-  if (!bucketEvidence || bucketEvidence.actualJurisdiction === null) {
+  const bucketMatches = evidence.buckets.filter((b) => b.bucketName === bucket.bucketName);
+  if (bucketMatches.length === 0) {
+    refuse(
+      "bucket_unverified",
+      `bucket "${bucket.bucketName}" has no verified jurisdiction read-back from the R2 API; a declared binding jurisdiction is not verification; failing closed`,
+    );
+  }
+  const distinctJurisdictions = new Set(bucketMatches.map((b) => b.actualJurisdiction));
+  if (distinctJurisdictions.size > 1) {
+    refuse(
+      "bucket_unverified",
+      `bucket "${bucket.bucketName}" has conflicting jurisdiction read-backs from the R2 API; failing closed`,
+    );
+  }
+  const bucketEvidence = bucketMatches[0];
+  if (bucketEvidence.actualJurisdiction === null) {
     refuse(
       "bucket_unverified",
       `bucket "${bucket.bucketName}" has no verified jurisdiction read-back from the R2 API; a declared binding jurisdiction is not verification; failing closed`,
