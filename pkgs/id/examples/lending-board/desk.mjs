@@ -42,20 +42,40 @@ async function start() {
     pending = null;
     $("desk-review").hidden = true;
     $("desk-changes").replaceChildren();
+    $("add-desk-note").textContent = "";
+    $("add-desk").disabled = true;
   }
   function showReview(candidate, version) {
     const before = new Map(guest.records().equipment.map(row => [row.code, row.borrower_code]));
+    const merge = new Map([...before].filter(([, borrower]) => borrower));
+    let additions = 0;
+    let conflict = false;
     for (const row of candidate.records().equipment) {
       const previous = before.get(row.code);
       const next = row.borrower_code;
       if (previous === next) continue;
+      if (previous && next) conflict = true;
+      if (!previous && next) {
+        merge.set(row.code, next);
+        additions++;
+      }
       const change = previous && next ? "Different borrower" : next ? "Loan added" : "Loan removed";
       $("desk-changes").append(make("li", row.name + ": " + change));
     }
     if (!$("desk-changes").childElementCount) {
       $("desk-changes").append(make("li", "No loan changes."));
     }
-    pending = {candidate, version};
+    const additionsAllowed = !conflict && additions > 0;
+    const addOnly = additionsAllowed ? JSON.stringify({
+      format: "id.lending-desk.loans.v1",
+      loans: [...merge].map(([equipment, borrower]) => ({equipment, borrower})),
+    }) : null;
+    $("add-desk").disabled = !additionsAllowed;
+    $("add-desk-note").textContent = conflict
+      ? "Add-only import is blocked by a borrower conflict."
+      : additions ? "Add-only import keeps all existing loans."
+      : "There are no new loans to add.";
+    pending = {candidate, version, addOnly};
     $("desk-review").hidden = false;
     $("status").textContent = "Review changes before replacing this desk.";
     // Enter should keep existing loans unless the user deliberately selects Replace.
@@ -164,6 +184,34 @@ async function start() {
     render();
     $("status").textContent = "Private desk restored.";
     $("load-desk").focus({preventScroll:true});
+  };
+  $("add-desk").onclick = async () => {
+    const review = pending;
+    if (!review?.addOnly) return;
+    $("add-desk").disabled = true;
+    try {
+      const addition = await WebWasmApp.instantiate(bytes);
+      addition.restore(review.addOnly);
+      if (pending !== review) return;
+      if (deskVersion !== review.version) {
+        clearReview();
+        $("status").textContent = "Desk changed during review. Choose the file again.";
+        $("load-desk").focus({preventScroll:true});
+        return;
+      }
+      if (addition.records().ok !== true) throw Error("Invalid combined loans");
+      guest = addition;
+      deskVersion++;
+      clearReview();
+      render();
+      $("status").textContent = "New loans added. Current loans were kept.";
+      $("load-desk").focus({preventScroll:true});
+    } catch {
+      if (pending !== review) return;
+      clearReview();
+      $("status").textContent = "Could not add loans. Current loans were kept.";
+      $("load-desk").focus({preventScroll:true});
+    }
   };
   $("load-desk").onchange = async event => {
     const input = event.currentTarget;

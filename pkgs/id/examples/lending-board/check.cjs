@@ -143,6 +143,8 @@ async function run() {
     await page.getByText("Cordless drill: Different borrower").waitFor();
     assert.equal(await page.innerText(row),"Return");
     assert.doesNotMatch(await page.innerText("#desk-review"), /BORROWER-|Alice|Bob/);
+    assert(await page.isDisabled("#add-desk"));
+    assert.equal(await page.innerText("#add-desk-note"), "Add-only import is blocked by a borrower conflict.");
     assert.equal(await page.evaluate(() => document.activeElement.id), "cancel-desk");
     await page.keyboard.press("Enter");
     await page.getByText("Replacement canceled. Current loans were kept.").waitFor();
@@ -169,7 +171,37 @@ async function run() {
     assert.equal(await page.innerText("#summary"),"3 of 3 available");
     assert.equal(await second.innerText("#summary"),"2 of 3 available");
     assert.equal(await second.innerText(row),"Return");
+    const satellite = {format:saved.format, loans:[{equipment:"LADDER-02", borrower:"BORROWER-ALICE"}]};
+    const satelliteFile = {name:"satellite.json", mimeType:"application/json", buffer:Buffer.from(JSON.stringify(satellite))};
+    const inputSecond = second.locator("#load-desk");
+    await inputSecond.setInputFiles(satelliteFile);
+    await second.getByText("Step ladder: Loan added").waitFor();
+    assert.equal(await second.innerText("#summary"), "2 of 3 available");
+    assert.equal(await second.innerText("#add-desk-note"), "Add-only import keeps all existing loans.");
+    await clickSecond("#add-desk");
+    await second.getByText("New loans added. Current loans were kept.").waitFor();
+    assert.equal(await second.innerText("#summary"), "1 of 3 available");
+    const [combined] = await Promise.all([second.waitForEvent("download"), clickSecond("#save-desk")]);
+    assert.deepEqual(JSON.parse(fs.readFileSync(await combined.path())).loans, [
+      {equipment:"DRILL-01", borrower:"BORROWER-BOB"}, {equipment:"LADDER-02", borrower:"BORROWER-ALICE"},
+    ]);
+    await inputSecond.setInputFiles(satelliteFile);
+    await second.getByText("There are no new loans to add.").waitFor();
+    assert(await second.isDisabled("#add-desk"));
+    await clickSecond("#cancel-desk");
+    const nextFile = {name:"next.json", mimeType:"application/json", buffer:Buffer.from(JSON.stringify({
+      format:saved.format, loans:[{equipment:"SAW-03", borrower:"BORROWER-ALICE"}],
+    }))};
+    await inputSecond.setInputFiles(nextFile);
+    await second.getByText("Hand saw: Loan added").waitFor();
+    second.once("dialog", dlg=>dlg.accept());
+    await clickSecond(row);
+    await clickSecond("#add-desk");
+    await second.getByText("Desk changed during review. Choose the file again.").waitFor();
+    assert.equal(await second.innerText("#summary"), "2 of 3 available");
+    assert.equal(await second.innerText("#SAW-03 button"), "Check out");
     assert.deepEqual(bad,[]);
+    console.log("TOOLROOM_ADD_ONLY_OK", mobile?"touch":"desktop");
     console.log("TOOLROOM_TWO_DESKS_OK", mobile?"touch":"desktop");
     await secondContext.close();
     console.log("TOOLROOM_CODE_NAV_OK", mobile?"touch":"desktop");
