@@ -57,3 +57,6 @@ Clockwork Courier covers three terminal routes, local undo, replay checkpoints,
 and per-route records. Changes to id-skill-cooldown select Clockwork Courier.
 Festival Flags covers three standalone flag puzzles. Changes to id-mastermind
 select Festival Flags; examples can also be selected by their own paths.
+
+Tower Shift tests all three disk sizes and legal move previews. Changes
+under id-tower-shift or tower-shift-stdio select it independently.

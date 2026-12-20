@@ -2,7 +2,7 @@
 # Run explicit, real native build-and-command transcripts for standalone Roc apps.
 set -euo pipefail
 
-apps=(archivists-conspiracy-stdio axiom-blocks-stdio brass-lantern-stdio cage-sudoku-stdio chomper-maze-stdio clockwork-courier-stdio daily-lexicon-stdio dragon-inn-stdio ember-engine-stdio festival-flags-stdio lexicon-ledger-stdio mml-midi-file orb-merge-stdio prism-match-stdio star-sector-stdio tetromino-stdio)
+apps=(archivists-conspiracy-stdio axiom-blocks-stdio brass-lantern-stdio cage-sudoku-stdio chomper-maze-stdio clockwork-courier-stdio daily-lexicon-stdio dragon-inn-stdio ember-engine-stdio festival-flags-stdio lexicon-ledger-stdio mml-midi-file orb-merge-stdio prism-match-stdio star-sector-stdio tetromino-stdio tower-shift-stdio)
 
 usage() {
   printf '%s\n' 'Usage: roc-native-smoke.sh --list | --all | --changed BASE HEAD | --list-changed BASE HEAD | <example> [<example> ...]'
@@ -26,6 +26,7 @@ binary_for() {
     prism-match-stdio) printf '%s\n' prism-match ;;
     star-sector-stdio) printf '%s\n' star-sector ;;
     tetromino-stdio) printf '%s\n' tetromino-stdio ;;
+    tower-shift-stdio) printf '%s\n' tower-shift ;;
     *) return 1 ;;
   esac
 }
@@ -64,6 +65,7 @@ packages_for() {
     prism-match-stdio) printf '%s\n' id-prism-match ;;
     star-sector-stdio) printf '%s\n' id-star-sector id-ui-widgets ;;
     tetromino-stdio) printf '%s\n' id-tetromino ;;
+    tower-shift-stdio) printf '%s\n' id-tower-shift ;;
   esac
 }
 
