@@ -56,3 +56,39 @@ space and the new text. The numeric limit counts UTF-8 bytes of the value.
 Still validate the command and the value in the update loop.
 
 Run `roc test tests/package.roc` from the package folder with the pinned compiler.
+
+## Settings and RunEnvelope
+
+- `Commands.parse_host_control` decodes unified `pause`, `resume`, `next_tick`, `restart [seed]`, `tick [dt]`, `frame ...`, and `settings ...` commands from plain lines or JSON control objects.
+- `Settings` validates declarative schemas (`BoolField`, `IntRangeField`, `EnumField`, `TextField`), applies JSON or `key=value` patches, and computes normalized `compute_cohort` keys excluding cosmetic fields.
+- `RunEnvelope` encodes `id.run/v1` metadata, `app_result` (gating `next_tick_assisted`, `adjusted`, `offline`, and excluding `pool` / `super-backroom-pool` without touching `pool-chemistry`), `wants` subscriptions, and total `id.snapshot/v1` envelopes.
+
+## Pure games with optional live services
+
+[Trio Drop](https://github.com/developing-today/code/blob/main/pkgs/id/apps/trio-drop/game/Game.roc) keeps movement, score and
+snapshots independent of the player. The same guest works without a network.
+
+```roc
+import kit.RunEnvelope
+
+run_meta = RunEnvelope.solo_run("trio-drop", 1, 0)
+result = RunEnvelope.solo_points(run_meta, 84, Bool.True, "Game over")
+records = RunEnvelope.encode_run_records(run_meta, result, [])
+expect RunEnvelope.score_plan(run_meta, result) == Offer({ app_id: "trio-drop", metric: "points", cohort: "default", score: 84 })
+```
+
+For a variable ruleset, set `settings` and `cohort` on the run before making
+the result. Use `Settings.compute_cohort` to omit cosmetic options. Games
+with a clock or adjustable rules should carry their actual run lifecycle
+into the record, including assistance, offline and adjustment flags.
+
+A native wrapper can match `score_plan` directly. A browser can read
+`id.run/v1` records from the existing guest ABI. Both use the same gate.
+`Pending` waits for completion. `PrivateOnly` keeps the result local.
+`Offer` exposes only the app, metric, cohort and score to a host prompt.
+It never grants authority to publish or certifies a score. Check the host's
+app allowlist, session, replay status and eligibility independently. Prompt
+once on a fresh finish with explicit user consent. Do not submit on render,
+replay or restore. A local session identifier must distinguish repeated runs
+even when seed and tick match. The host can attach discussion by trusted app
+ID without sharing results, player names, inputs or snapshots.

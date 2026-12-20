@@ -52,4 +52,12 @@ public class AppSessionTest {
             assertFalse(url, HostedLinks.player(url));
         }
     }
+
+    @Test public void nullAndMalformedSessionInputsFailClosedWithoutThrowing() {
+        assertSame(AppSession.UNVERIFIED, AppSession.from(null));
+        assertSame(AppSession.UNVERIFIED, AppSession.check(null));
+        assertSame(AppSession.UNVERIFIED, AppSession.check(""));
+        assertSame(AppSession.UNVERIFIED, AppSession.check("not-a-64-hex-token"));
+        assertSame(AppSession.UNVERIFIED, AppSession.check("A".repeat(64)));
+    }
 }

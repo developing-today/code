@@ -477,8 +477,8 @@ pub fn publish_both(bundle_dir: &Path, cfg: &LiveConfig) -> Result<Vec<LivePubli
     let pages = publish_git(bundle_dir, cfg)?;
     let r2 = publish_r2(bundle_dir, cfg).map_err(|error| {
         CertError::engine(format!(
-            "Pages source is current ({}), but the R2 mirror may be partial; "
-            "retry `publish apply --to both`: {error}",
+            "Pages source is current ({}), but the R2 mirror may be partial; \
+             retry `publish apply --to both`: {error}",
             pages.detail
         ))
     })?;

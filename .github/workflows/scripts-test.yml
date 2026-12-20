@@ -182,6 +182,10 @@ jobs:
         run: |
           test -f scripts/tests/test_restore_row_count_diff.py
           python3 -m unittest discover -s scripts/tests -p 'test_restore_row_count_diff.py' -v
+      - name: Run proxy-mux acceptance harness contract tests (#24248)
+        run: |
+          test -f scripts/tests/test_proxy_mux_acceptance.py
+          python3 -m unittest discover -s scripts/tests -p 'test_proxy_mux_acceptance.py' -v
       - name: Run auto-format workflow contract tests (#7664)
         run: python3 -m unittest discover -s scripts/tests -p 'test_auto_format_workflow.py' -v
       - name: Run power-guard timing validation tests (#6477)

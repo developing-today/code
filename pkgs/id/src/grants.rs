@@ -155,6 +155,11 @@ pub enum RegisterRejection {
     /// existed under this family; presentations are rejected at
     /// §2.3 step 3.
     RevokedByPublisher { existing: RegistryEntry },
+    /// The presentation carried no fingerprint. A row without one could
+    /// never be looked up, and could never conflict with a later
+    /// presentation, so the registry refuses it and changes nothing
+    /// (#26576).
+    EmptyFingerprintSet,
 }
 
 impl RegisterRejection {
@@ -166,6 +171,7 @@ impl RegisterRejection {
         let existing = match self {
             RegisterRejection::AlreadyGranted { existing } => existing,
             RegisterRejection::RevokedByPublisher { existing } => existing,
+            RegisterRejection::EmptyFingerprintSet => return false,
         };
         matches!(
             existing.key_state,
@@ -273,7 +279,8 @@ impl KeyRegistry {
     /// `fingerprints` is the key's full family set ([`family_fingerprints`]).
     /// First registration wins: if ANY fingerprint in the set already
     /// identifies a row, the presentation rejects and the existing row
-    /// and grant are untouched.
+    /// and grant are untouched. An empty set is refused before anything
+    /// is written: its row would be unreachable by [`lookup`](Self::lookup).
     pub(crate) fn register(
         &mut self,
         storefront_id: &str,
@@ -282,6 +289,9 @@ impl KeyRegistry {
         registering_id: &str,
         registered_at: u64,
     ) -> Result<RegistryEntry, RegisterRejection> {
+        if fingerprints.is_empty() {
+            return Err(RegisterRejection::EmptyFingerprintSet);
+        }
         for fp in fingerprints {
             if let Some(existing) = self.lookup(fp) {
                 let existing = existing.clone();
@@ -547,6 +557,32 @@ mod tests {
         assert_eq!(reg.lookup(&set[0]).unwrap().grant_id, "grant-1");
     }
 
+    /// An empty family set is refused before any row or index entry is
+    /// written, every time, and a valid key still registers after it
+    /// (#26576).
+    #[test]
+    fn registry_refuses_an_empty_fingerprint_set() {
+        let mut reg = KeyRegistry::new();
+        let empty = family_fingerprints(&[], STEAM_KEY);
+        assert!(empty.is_empty());
+        for grant_id in ["grant-1", "grant-2"] {
+            let err = reg
+                .register("steam", &empty, grant_id, "id-alice", 100)
+                .expect_err("an empty fingerprint set is refused");
+            assert_eq!(err, RegisterRejection::EmptyFingerprintSet);
+            assert!(!err.is_re_presentation_attempt());
+            assert_eq!(reg.len(), 0);
+        }
+        let set = family_fingerprints(&["steam"], STEAM_KEY);
+        assert!(reg.lookup(&set[0]).is_none());
+        let entry = reg
+            .register("steam", &set, "grant-3", "id-alice", 200)
+            .expect("a valid set still registers");
+        assert_eq!(entry.grant_id, "grant-3");
+        assert_eq!(reg.len(), 1);
+        assert_eq!(reg.lookup(&set[0]).unwrap().grant_id, "grant-3");
+    }
+
     #[test]
     fn family_uniqueness_uses_namespace_derived_fingerprints() {
         // Regression test for the family rule (§2.1): the same raw key
@@ -790,6 +826,9 @@ mod property_tests {
                                     }
                                     RegisterRejection::RevokedByPublisher { existing } => {
                                         (existing, true)
+                                    }
+                                    RegisterRejection::EmptyFingerprintSet => {
+                                        unreachable!("the model presents non-empty sets")
                                     }
                                 };
                                 prop_assert_eq!(&existing.grant_id, model_grant);

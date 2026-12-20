@@ -232,7 +232,7 @@ export function drawSurf(canvas,s,{time=0,reduced=false,paint=0}={}) {
   try {
     c.setTransform(canvas.width/1100,0,0,canvas.height/900,0,0);
     c.imageSmoothingEnabled=false;
-    drawWaters(c,s.rocks,s.stage,100,t,false);
+    drawWaters(c,s.rocks,s.stage,100,t,false,s.lap);
     for(const p of s.pearls) {
       if(close(s.boat,p,155)) ring(c,p.x,p.y,60,"#f6c1fcac",3);
       sprite(c,"star",p.x,p.y,80,t);

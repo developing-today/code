@@ -10,9 +10,8 @@ use std::sync::{Arc, Mutex};
 use common::ingest::MemStorage;
 use ed25519_dalek::SigningKey;
 use id::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
-    Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
+    OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
 };
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
@@ -142,5 +141,11 @@ fn reauthorization_denial_prevents_commit_side_effects() {
     let err = res.unwrap_err();
     assert_eq!(err.stage(), "reauthorize");
     assert_eq!(err.class(), "policy");
-    assert!(shared.read(|s| Ok(s.event_by_id(&ev_env.id))).unwrap().expect("event_by_id lookup").is_none());
+    assert!(
+        shared
+            .read(|s| Ok(s.event_by_id(&ev_env.id)))
+            .unwrap()
+            .expect("event_by_id lookup")
+            .is_none()
+    );
 }

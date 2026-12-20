@@ -108,6 +108,25 @@ pub const PLAZA_COMPILER_DIALECT_VERSION: u32 = 1;
 /// `examples/roc-world/ABI.md`.
 pub const PLAZA_STATE_CODEC: &str = "utf8-text-v1";
 
+/// Viewer identity carried by the negotiated Plaza projection entrypoints.
+///
+/// This is a projection selector, not an authentication witness: callers must
+/// derive it from the authenticated world session before calling a guest.
+/// The explicit tagged JSON shape keeps the wire contract independent of Roc's
+/// internal tag representation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Viewer {
+    /// A participant seat identified by its world participant id.
+    Seat { pid: u64 },
+    /// A participant acting under an app-defined role.
+    Role { pid: u64, role: String },
+    /// A live spectator projection.
+    Spectator,
+    /// A public archive projection, which may have different disclosure rules
+    /// from a live spectator.
+    PublicArchive,
+}
 /// Guest ABI value returned by `plaza_state_codec_version` for
 /// [`PLAZA_STATE_CODEC`].
 pub const PLAZA_STATE_CODEC_VERSION: u32 = 1;
@@ -1273,6 +1292,43 @@ mod tests {
 
     fn original() -> ProgramBundle {
         export(PAYLOAD.to_vec(), spec("chess", 3), &alice()).unwrap()
+    }
+
+    #[test]
+    fn projection_viewer_wire_shape_is_tagged_and_round_trips() {
+        // Oracle: the negotiated contract's four literal JSON fixtures. The
+        // fixture strings, not serde's own output, define the public wire form.
+        let fixtures = [
+            (
+                r#"{"kind":"seat","pid":18446744073709551615}"#,
+                Viewer::Seat { pid: u64::MAX },
+            ),
+            (
+                r#"{"kind":"role","pid":7,"role":"観客"}"#,
+                Viewer::Role {
+                    pid: 7,
+                    role: "観客".to_owned(),
+                },
+            ),
+            (r#"{"kind":"spectator"}"#, Viewer::Spectator),
+            (r#"{"kind":"public_archive"}"#, Viewer::PublicArchive),
+        ];
+
+        for (wire, viewer) in fixtures {
+            assert_eq!(serde_json::from_str::<Viewer>(wire).unwrap(), viewer);
+            assert_eq!(serde_json::to_string(&viewer).unwrap(), wire);
+        }
+    }
+
+    #[test]
+    fn projection_viewer_wire_rejects_unknown_or_ambiguous_fields() {
+        for wire in [
+            r#"{"kind":"seat","pid":1,"role":"dealer"}"#,
+            r#"{"kind":"spectator","pid":1}"#,
+            r#"{"kind":"administrator"}"#,
+        ] {
+            assert!(serde_json::from_str::<Viewer>(wire).is_err(), "{wire}");
+        }
     }
 
     #[test]

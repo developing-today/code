@@ -131,6 +131,9 @@ public final class NdefUriDecoder {
 
     /** Plain text only: omit URI extras and bound text from a scanned tag. */
     static String previewText(String uriText) {
+        if (uriText == null) {
+            return "";
+        }
         int end = uriText.length();
         for (char marker : new char[]{'?', '#'}) {
             int found = uriText.indexOf(marker);
@@ -169,6 +172,14 @@ public final class NdefUriDecoder {
             }
         }
         String rest = uriText.substring(5);
+        int extra = rest.length();
+        for (char marker : new char[]{'?', '#'}) {
+            int found = rest.indexOf(marker);
+            if (found >= 0) {
+                extra = Math.min(extra, found);
+            }
+        }
+        rest = rest.substring(0, extra);
         int slash = rest.indexOf('/');
         if (slash <= 0 || slash == rest.length() - 1) {
             return false;

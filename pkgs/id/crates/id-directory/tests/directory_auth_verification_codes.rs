@@ -16,8 +16,13 @@ fn verification_code_issue_check_and_single_use() {
 
     // Wrong code fails, wrong purpose kind fails.
     assert!(
-        auth.check_code("alice@example.com", PurposeKind::Confirm, "000000", now + 10)
-            .is_err()
+        auth.check_code(
+            "alice@example.com",
+            PurposeKind::Confirm,
+            "000000",
+            now + 10
+        )
+        .is_err()
     );
     assert!(
         auth.check_code("alice@example.com", PurposeKind::SignIn, &code, now + 10)
