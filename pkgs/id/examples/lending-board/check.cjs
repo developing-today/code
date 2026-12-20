@@ -27,6 +27,17 @@ async function run() {
     const originalStatus = await filterCount.elementHandle();
     assert.equal(await filterCount.getAttribute("role"), "status");
     assert.equal(await filterCount.innerText(), "Showing 3 of 3 items.");
+    const query = page.getByRole("searchbox", {name:"Find equipment"});
+    await query.fill("  DRILL-01  cordless  ");
+    assert.equal(await page.locator("#list article").count(), 1);
+    assert.equal(await page.locator("#DRILL-01").count(), 1);
+    assert.equal(await filterCount.innerText(), "Showing 1 of 3 items.");
+    assert.equal(await page.innerText("#summary"), "3 of 3 available");
+    assert.equal(await query.evaluate(el => document.activeElement === el), true);
+    await query.fill("nobody here");
+    await page.getByText("No equipment matches this filter.").waitFor();
+    await query.fill("");
+    assert.equal(await page.locator("#list article").count(), 3);
     await page.selectOption("#availability", "loaned");
     await page.getByText("No equipment matches this filter.").waitFor();
     assert.equal(await filterCount.innerText(), "Showing 0 of 3 items.");
@@ -44,6 +55,14 @@ async function run() {
     assert.equal(await page.innerText(row),"Return");
     await page.selectOption("#person","BORROWER-BOB");
     assert(await page.isDisabled(row));
+    await page.selectOption("#availability", "mine");
+    assert.equal(await page.locator("#list article").count(), 0);
+    await page.selectOption("#person","BORROWER-ALICE");
+    assert.equal(await page.locator("#list article").count(), 1);
+    assert.equal(await page.innerText(row), "Return");
+    await query.fill("ladder");
+    await page.getByText("No equipment matches this filter.").waitFor();
+    assert.equal(await page.innerText("#summary"), "2 of 3 available");
     const [download] = await Promise.all([page.waitForEvent("download"), click("#save")]);
     const path = await download.path();
     assert(!/borrower|alice|bob|script|wasm|checkout|<button|<form/i.test(fs.readFileSync(path,"utf8")));
@@ -55,7 +74,8 @@ async function run() {
     assert.equal(rows.length,3);
     assert.deepEqual(rows.map(([code,name,state])=>JSON.stringify(code)+","+JSON.stringify(name)+","+(state==="Available")),lines);
     assert.equal(rows[0][2],"On loan");
-    await page.selectOption("#person","BORROWER-ALICE");
+    await query.fill("");
+    await page.selectOption("#availability", "loaned");
     page.once("dialog", dlg=>dlg.accept());
     await click(row);
     assert.equal(await page.innerText("#summary"),"3 of 3 available");
@@ -138,6 +158,7 @@ async function run() {
     assert.deepEqual(bad,[]);
     console.log("TOOLROOM_TWO_DESKS_OK", mobile?"touch":"desktop");
     await secondContext.close();
+    console.log("TOOLROOM_SEARCH_OK", mobile?"touch":"desktop");
     console.log("TOOLROOM_OK", mobile?"touch":"desktop", JSON.stringify(rows));
     await context.close();
   }

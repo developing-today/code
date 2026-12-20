@@ -63,10 +63,18 @@ async function start() {
   }
   function render() {
     const {equipment, active_loan_count: count} = guest.records();
-    $("summary").textContent = (equipment.length - count) + " of " + equipment.length + " available";
+    const summary = (equipment.length - count) + " of " + equipment.length + " available";
+    if ($("summary").textContent !== summary) $("summary").textContent = summary;
     const member = $("person").value;
     const filter = $("availability").value;
-    const visible = equipment.filter(row => filter === "all" || row.available === (filter === "available"));
+    const terms = $("equipment-query").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const visible = equipment.filter(row => {
+      const statusMatches = filter === "all" || (filter === "mine"
+        ? row.borrower_code === member
+        : row.available === (filter === "available"));
+      const searchable = (row.code + " " + row.name).toLowerCase();
+      return statusMatches && terms.every(term => searchable.includes(term));
+    });
     const visibleCount = "Showing " + visible.length + " of " + equipment.length + " items.";
     if ($("filter-count").textContent !== visibleCount) $("filter-count").textContent = visibleCount;
     $("list").replaceChildren();
@@ -97,6 +105,7 @@ async function start() {
     }
   }
   $("availability").onchange = render;
+  $("equipment-query").oninput = render;
   $("person").onchange = () => { $("status").textContent = ""; render(); };
   $("save").onclick = () => {
     let publicRows;
