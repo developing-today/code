@@ -1,1 +1,1 @@
-package [Consumer, RosterConsumer] { skill: "../package.roc" }
+package [Consumer, RosterConsumer, ForecastConsumer] { skill: "../package.roc" }
