@@ -5,16 +5,21 @@ Contact := {}.{
     Step := [Idle, Collision(Merged)].{}
     Failure := [TooMany, BadOrb(U64), NonCanonicalOrder(U64)].{}
 
+    ## Reuse the canonical input guard without looking for contacts.
+    check : List(Orb) -> Try({}, Failure)
+    check = |orbs| {
+        if List.len(orbs) > 64 { Err(Failure.TooMany) }
+        else { validate(orbs, List.map_with_index(orbs, |_, i| i)) }
+    }
+
     ## Input uses increasing nonzero ids, tiers 1–10, coordinates 0–65535,
     ## and at most 64 orbs. At most one merge, chosen by lowest id pair.
     resolve : List(Orb) -> Try(Step, Failure)
     resolve = |orbs| {
-        if List.len(orbs) > 64 { Err(Failure.TooMany) }
-        else {
-            indices = List.map_with_index(orbs, |_, i| i)
-            match validate(orbs, indices) {
+        match check(orbs) {
                 Err(reason) => Err(reason)
                 Ok(_) => {
+                    indices = List.map_with_index(orbs, |_, i| i)
                     pairs = List.fold(indices, [], |chosen, i| {
                         if List.len(chosen) != 0 { chosen }
                         else { match List.get(orbs, i) {
@@ -30,7 +35,6 @@ Contact := {}.{
                         Ok(pair) => Ok(Step.Collision(merge(orbs, pair.left, pair.right)))
                     }
                 }
-            }
         }
     }
 

@@ -1,4 +1,5 @@
 import orb.Contact
+import orb.Drop
 
 Consumer := {}.{}
 
@@ -64,6 +65,77 @@ expect {
     full = List.map_with_index(List.repeat(0.U64, 64), |_, i| at(i + 1, 1, i * 100, 0))
     match (Contact.resolve([]), Contact.resolve(full), Contact.radius(0), Contact.radius(10)) {
         (Ok(Contact.Step.Idle), Ok(Contact.Step.Idle), Err(BadTier), Ok(360)) => Bool.True
+        _ => Bool.False
+    }
+}
+
+arena : Drop.Arena
+arena = { width: 500, height: 500 }
+
+piece : U64, U64, U64 -> Drop.Piece
+piece = |id, tier, x| { id, tier, x }
+
+expect match (Drop.land(arena, [], piece(1, 1, 0)), Drop.land(arena, [], piece(2, 1, 500))) {
+    (Ok(left), Ok(right)) => left.orb.x == 40 and right.orb.x == 460 and left.orb.y == 460 and right.orb.y == 460
+    _ => Bool.False
+}
+
+expect match Drop.land(arena, [at(1, 1, 100, 460)], piece(2, 1, 100)) {
+    Ok(landing) => match (landing.support, Contact.resolve(landing.orbs)) {
+        (Drop.Support.Stack(1), Ok(Contact.Step.Collision(turn))) =>
+            landing.orb.y == 380 and turn.result.y == 420 and turn.result.tier == 2
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match Drop.land(arena, [at(1, 1, 100, 460)], piece(2, 1, 145)) {
+    Ok(landing) => match Contact.resolve(landing.orbs) {
+        Ok(Contact.Step.Collision(_)) => landing.orb.y == 394
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match Drop.land(arena, [at(1, 1, 100, 460)], piece(2, 1, 180)) {
+    Ok(landing) => match landing.support {
+        Drop.Support.Floor => landing.orb.y == 460
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match (Drop.land({ width: 60, height: 500 }, [], piece(1, 1, 40)),
+    Drop.land(arena, [], piece(1, 11, 40)), Drop.land(arena, [], piece(0, 1, 40))) {
+    (Err(Drop.Failure.BadArena), Err(Drop.Failure.BadPiece), Err(Drop.Failure.BadPiece)) => Bool.True
+    _ => Bool.False
+}
+
+expect match Drop.land(arena, [at(1, 1, 100, 42)], piece(2, 1, 100)) {
+    Err(Drop.Failure.TopOut) => Bool.True
+    _ => Bool.False
+}
+
+expect match (Drop.land(arena, [at(1, 1, 20, 460)], piece(2, 1, 100)),
+    Drop.land(arena, [at(1, 1, 100, 460)], piece(1, 1, 100)),
+    Drop.land(arena, [at(2, 1, 100, 460), at(1, 1, 200, 460)], piece(3, 1, 100))) {
+    (Err(Drop.Failure.Outside(1)), Err(Drop.Failure.BadPiece),
+        Err(Drop.Failure.BadStack(Contact.Failure.NonCanonicalOrder(1)))) => Bool.True
+    _ => Bool.False
+}
+
+expect match Drop.land(arena, [at(1, 1, 60, 460), at(2, 1, 140, 460)], piece(3, 1, 100)) {
+    Ok(landing) => match landing.support {
+        Drop.Support.Stack(1) => landing.orb.y == 391
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect {
+    full = List.map_with_index(List.repeat(0.U64, 64), |_, i| at(i + 1, 1, 100, 400))
+    match Drop.land(arena, full, piece(65, 1, 100)) {
+        Err(Drop.Failure.Full) => Bool.True
         _ => Bool.False
     }
 }

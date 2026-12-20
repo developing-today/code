@@ -8,3 +8,9 @@ pair, retain the smaller ID, and use the floor of each midpoint coordinate.
 Later chain merges are separate ticks. The resulting score delta is the
 new tier squared. This module does not integrate velocity or gravity,
 resolve unequal-body collisions, move walls, or render the game.
+
+`Drop.land` computes the first vertical landing against the floor or any
+existing circle. Side-wall clipping, highest support, stable support ties
+and top-out are explicit. Integer vertical contact rounds down by less than
+one unit when necessary so the contact resolver sees the settled overlap.
+It does not simulate sideways bouncing, settling the stack, or real time.
