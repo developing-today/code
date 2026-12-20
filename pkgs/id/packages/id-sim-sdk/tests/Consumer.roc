@@ -159,3 +159,32 @@ expect {
     patterns = [0.U64, 0x8001020000020001, 0x0000ff00ff000000, 0x55aa55aa55aa55aa, 0xffffffffffffffff]
     List.all(List.concat(singles, patterns), |mask| symmetry_neighbors_hold(BitBoard.from_mask(mask)))
 }
+
+bounds_are : BitBoard.BitBoard, (U64, U64, U64, U64) -> Bool
+bounds_are = |board, expected| match BitBoard.occupied_bounds(board) {
+    Ok(box) => (box.left, box.top, box.right, box.bottom) == expected
+    Err(_) => Bool.False
+}
+
+expect match BitBoard.occupied_bounds(BitBoard.empty) {
+    Err(Empty) => bounds_are(BitBoard.from_mask(0xffffffffffffffff), (0, 0, 7, 7))
+    _ => Bool.False
+}
+
+expect {
+    slots = List.map_with_index(List.repeat(0.U64, 64), |_, i| i)
+    List.all(slots, |i| {
+        board = BitBoard.from_mask(U64.shl_wrap(1, U64.to_u8_wrap(i)))
+        x = i % 8
+        y = i / 8
+        bounds_are(board, (x, y, x, y))
+    })
+}
+
+expect {
+    # Occupied cells (2,1), (3,4), and (5,6).
+    board = BitBoard.from_mask(0x0020000800000400)
+    bounds_are(board, (2, 1, 5, 6)) and
+        bounds_are(BitBoard.rotate_clockwise(board), (1, 2, 6, 5)) and
+        bounds_are(BitBoard.mirror_columns(board), (2, 1, 5, 6))
+}
