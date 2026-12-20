@@ -591,8 +591,8 @@ mod tests {
         // while changed values are refused without adding another receipt.
         let dir = tempfile::tempdir().unwrap();
         let journal_path = dir.path().join("journal.jsonl");
-        let (capability, issued_revision) = submit_form_to_durable_host(&journal_path, None).await;
-        retry_form_on_restored_host(&journal_path, &capability, issued_revision).await;
+        let (capability, issued_revision) = submit_form_to_durable_host(&journal_path, None, None).await;
+        retry_form_on_restored_host(&journal_path, &capability, issued_revision, None).await;
     }
 
     #[test]
@@ -697,17 +697,27 @@ mod tests {
         let phase = std::env::var("ID_FORM_RESTART_FIXTURE_PHASE").expect("fixture phase");
         match phase.as_str() {
             "submit" => {
-                let wire = submit_form_to_durable_host(&journal, None).await;
+                let wire = submit_form_to_durable_host(&journal, None, None).await;
                 std::fs::write(attempt, serde_json::to_vec(&wire).unwrap()).unwrap();
             }
             "crash" => {
-                submit_form_to_durable_host(&journal, Some(&attempt)).await;
+                submit_form_to_durable_host(&journal, Some(&attempt), None).await;
                 panic!("crash phase must never shut down normally");
+            }
+            "browser-submit" => {
+                submit_form_to_durable_host(&journal, Some(&attempt), Some(&dir)).await;
+                panic!("browser submit phase must wait for process replacement");
+            }
+            "browser-retry" => {
+                let (capability, revision): (String, u64) =
+                    serde_json::from_slice(&std::fs::read(attempt).unwrap()).unwrap();
+                let frame = read_fixture_frame(&dir.join("retry.json")).await;
+                retry_form_on_restored_host(&journal, &capability, revision, Some(frame)).await;
             }
             "retry" => {
                 let (capability, revision): (String, u64) =
                     serde_json::from_slice(&std::fs::read(attempt).unwrap()).unwrap();
-                retry_form_on_restored_host(&journal, &capability, revision).await;
+                retry_form_on_restored_host(&journal, &capability, revision, None).await;
             }
             _ => panic!("unknown fixture phase"),
         }
@@ -717,6 +727,7 @@ mod tests {
     async fn submit_form_to_durable_host(
         journal_path: &std::path::Path,
         crash_attempt_path: Option<&std::path::Path>,
+        browser_dir: Option<&std::path::Path>,
     ) -> (String, u64) {
         let limits = WorldLimits::default();
         let (journal, _) = FileJournal::open(journal_path, "lobby").unwrap();
@@ -756,8 +767,15 @@ mod tests {
             .unwrap()
             .to_owned();
 
-        first
-            .say(serde_json::json!({
+        let submitted = if let Some(dir) = browser_dir {
+            let mut surface = view["surface"].clone();
+            surface["revision"] = issued_revision.into();
+            let pending = dir.join("view.tmp");
+            std::fs::write(&pending, serde_json::to_vec(&surface).unwrap()).unwrap();
+            std::fs::rename(pending, dir.join("view.json")).unwrap();
+            read_fixture_frame(&dir.join("submit.json")).await
+        } else {
+            serde_json::json!({
                 "type": "form_result",
                 "form_id": "session-form",
                 "presentation_token": presentation_token,
@@ -765,8 +783,11 @@ mod tests {
                 "revision": issued_revision,
                 "action": "submit",
                 "values": {"name": "Ada"},
-            }))
-            .await;
+            })
+        };
+        let attempt_id = submitted["attempt_id"].as_str().unwrap().to_owned();
+        assert_eq!(submitted["values"]["name"], "Ada");
+        first.say(submitted).await;
         let lost_ack = next_reply(&mut first).await;
         assert_eq!(lost_ack["type"], "form_result_status");
         assert_eq!(
@@ -777,7 +798,7 @@ mod tests {
         assert_eq!(results.lock().unwrap().len(), 1);
         assert_eq!(
             results.lock().unwrap()[0]["attempt_id"],
-            "host-restart-attempt-0001"
+            attempt_id
         );
         if let Some(attempt_path) = crash_attempt_path {
             // The harness keeps the synthetic client's retry input. It never
@@ -797,6 +818,7 @@ mod tests {
         journal_path: &std::path::Path,
         capability: &str,
         issued_revision: u64,
+        browser_frame: Option<serde_json::Value>,
     ) {
         let limits = WorldLimits::default();
         let form_caps = BTreeSet::from(["form.present".to_owned(), "form.result".to_owned()]);
@@ -840,34 +862,26 @@ mod tests {
             .await;
         assert_eq!(retry_peer.next().await.unwrap()["type"], "snapshot");
 
-        retry_peer
-            .say(serde_json::json!({
-                "type": "form_result",
-                "form_id": "session-form",
-                "presentation_token": "00000000000000000000000000000000",
-                "attempt_id": "host-restart-attempt-0001",
-                "revision": issued_revision,
-                "action": "submit",
-                "values": {"name": "Ada"},
-            }))
-            .await;
+        let mut retried = browser_frame.unwrap_or_else(|| serde_json::json!({
+            "type": "form_result",
+            "form_id": "session-form",
+            "presentation_token": "00000000000000000000000000000000",
+            "attempt_id": "host-restart-attempt-0001",
+            "revision": issued_revision,
+            "action": "submit",
+            "values": {"name": "Ada"},
+        }));
+        let attempt_id = retried["attempt_id"].as_str().unwrap().to_owned();
+        assert_eq!(retried["values"]["name"], "Ada");
+        retry_peer.say(retried.clone()).await;
         let retry = next_reply(&mut retry_peer).await;
         assert_eq!(retry["type"], "form_result_status");
         assert_eq!(retry["ok"], true);
-        assert_eq!(retry["attempt_id"], "host-restart-attempt-0001");
+        assert_eq!(retry["attempt_id"], attempt_id);
         assert_eq!(retry["revision"], issued_revision);
 
-        retry_peer
-            .say(serde_json::json!({
-                "type": "form_result",
-                "form_id": "session-form",
-                "presentation_token": "00000000000000000000000000000000",
-                "attempt_id": "host-restart-attempt-0001",
-                "revision": issued_revision,
-                "action": "submit",
-                "values": {"name": "Grace"},
-            }))
-            .await;
+        retried["values"]["name"] = "Grace".into();
+        retry_peer.say(retried).await;
         let conflict = next_reply(&mut retry_peer).await;
         assert_eq!(conflict["type"], "form_result_status");
         assert_eq!(conflict["ok"], false);
@@ -893,9 +907,23 @@ mod tests {
         assert_eq!(invalidations.len(), 1);
         assert_eq!(invalidations[0]["reason"], "restarted");
         assert_eq!(receipts.len(), 1);
-        assert_eq!(receipts[0]["attempt_id"], "host-restart-attempt-0001");
+        assert_eq!(receipts[0]["attempt_id"], attempt_id);
         assert_eq!(receipts[0]["values"]["name"], "Ada");
         restarted.shutdown().await.unwrap();
+    }
+
+    async fn read_fixture_frame(path: &std::path::Path) -> serde_json::Value {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
+        loop {
+            match std::fs::read(path) {
+                Ok(bytes) => return serde_json::from_slice(&bytes).unwrap(),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    assert!(std::time::Instant::now() < deadline, "browser frame timed out");
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+                Err(error) => panic!("reading test-only browser frame: {error}"),
+            }
+        }
     }
 
     #[cfg(feature = "sandbox-exec")]
