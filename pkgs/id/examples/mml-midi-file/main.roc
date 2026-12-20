@@ -20,9 +20,9 @@ update : Model, Str -> Model
 update = |_, line| match Str.split_on(line, ":") {
     [tempo, source] => match read_tempo(tempo) {
         Err(_) => "ERROR invalid tempo; use 20-400"
-        Ok(bpm) => match Source.parse(source) {
-            Err(problem) => source_error(problem)
-            Ok(timeline) => match Midi.encode(timeline, bpm) {
+        Ok(bpm) => match Source.parse_with_tempos(source, bpm) {
+            Err(problem) => tempo_source_error(problem)
+            Ok(score) => match Midi.encode_with_tempos(score.timeline, score.tempos) {
                 Err(_) => "ERROR unable to encode MIDI"
                 Ok(bytes) => {
                     hex = Str.join_with(List.map(bytes, hex_byte), "")
@@ -32,6 +32,14 @@ update = |_, line| match Str.split_on(line, ":") {
         }
     }
     _ => "ERROR use BPM:MML"
+}
+
+tempo_source_error : Source.TempoFailure -> Str
+tempo_source_error = |problem| match problem {
+    Source.TempoFailure.SourceError(reason) => source_error(reason)
+    Source.TempoFailure.InvalidInitialTempo => "ERROR invalid tempo; use 20-400"
+    Source.TempoFailure.BadTempo(i) => "ERROR invalid inline tempo at byte ${U64.to_str(i)}"
+    Source.TempoFailure.TooManyTempos(i) => "ERROR too many tempo changes at byte ${U64.to_str(i)}"
 }
 
 source_error : Source.Failure -> Str

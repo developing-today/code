@@ -28,3 +28,22 @@ with TemporaryDirectory() as directory:
     assert invalid.returncode != 0 and b"invalid octave at byte 1" in invalid.stderr, invalid
     assert not invalid_path.exists()
 print("ID_MML_MIDI_FILE_OK")
+
+with TemporaryDirectory() as directory:
+    path = Path(directory)
+    source = path / "variable.mml"
+    output = path / "variable.mid"
+    source.write_text("t90 r8 t60 c8 t240 r8", encoding="utf-8")
+    command = [sys.executable, str(exporter), str(source), str(output), "--binary", str(binary)]
+    subprocess.run(command, check=True, capture_output=True, timeout=20)
+    expected = bytes.fromhex("4d546864 00000006 0000 0001 0010 4d54726b 00000021"
+                             " 00ff51030a2c2a 08ff51030f4240 00903c50"
+                             " 08803c00 00ff510303d090 08ff2f00")
+    assert output.read_bytes() == expected, output.read_bytes().hex()
+    output = path / "bad.mid"
+    command[3] = str(output)
+    source.write_text("r8 t401 c", encoding="utf-8")
+    invalid = subprocess.run(command, capture_output=True, timeout=20)
+    assert invalid.returncode != 0 and b"invalid inline tempo at byte 4" in invalid.stderr, invalid
+    assert not output.exists()
+print("ID_MML_SOURCE_TEMPOS_OK")
