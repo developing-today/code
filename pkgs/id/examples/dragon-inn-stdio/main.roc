@@ -56,10 +56,10 @@ view = |model| {
     s = model.state
     cellar = if Inn.cellar_open(s) { "open" } else { "locked" }
     repaired = if s.repaired { "used" } else { "ready" }
-    hosted = if s.hosted { "used" } else { "ready" }
+    story_done = if s.story_done { "used" } else { "ready" }
     header = Str.join_with(["DRAGON INN day=", U64.to_str(s.day), " turns=", U64.to_str(s.turns), " cellar=", cellar], "")
     supplies = Str.join_with(["coins=", U64.to_str(s.coins), " wood=", U64.to_str(s.wood), " herbs=", U64.to_str(s.herbs),
         " renown=", U64.to_str(s.renown)], "")
-    actions = Str.join_with(["repair=", repaired, " story=", hosted], "")
+    actions = Str.join_with(["repair=", repaired, " story=", story_done], "")
     Str.join_with([header, supplies, actions, model.reply], "\n")
 }
