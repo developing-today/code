@@ -2,7 +2,7 @@
 # Run explicit, real native build-and-command transcripts for standalone Roc apps.
 set -euo pipefail
 
-apps=(axiom-blocks-stdio brass-lantern-stdio cage-sudoku-stdio mml-midi-file prism-match-stdio tetromino-stdio)
+apps=(axiom-blocks-stdio brass-lantern-stdio cage-sudoku-stdio mml-midi-file orb-merge-stdio prism-match-stdio tetromino-stdio)
 
 usage() {
   printf '%s\n' 'Usage: roc-native-smoke.sh --list | --all | --changed BASE HEAD | --list-changed BASE HEAD | <example> [<example> ...]'
@@ -14,6 +14,7 @@ binary_for() {
     brass-lantern-stdio) printf '%s\n' brass-lantern ;;
     cage-sudoku-stdio) printf '%s\n' cage-sudoku ;;
     mml-midi-file) printf '%s\n' mml-midi ;;
+    orb-merge-stdio) printf '%s\n' orb-merge ;;
     prism-match-stdio) printf '%s\n' prism-match ;;
     tetromino-stdio) printf '%s\n' tetromino-stdio ;;
     *) return 1 ;;
@@ -42,6 +43,7 @@ package_for() {
     brass-lantern-stdio) printf '%s\n' id-brass-lantern ;;
     cage-sudoku-stdio) printf '%s\n' id-cage-sudoku ;;
     mml-midi-file) printf '%s\n' id-audio-mml ;;
+    orb-merge-stdio) printf '%s\n' id-orb-merge ;;
     prism-match-stdio) printf '%s\n' id-prism-match ;;
     tetromino-stdio) printf '%s\n' id-tetromino ;;
   esac
