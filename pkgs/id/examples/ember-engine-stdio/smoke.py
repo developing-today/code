@@ -45,3 +45,16 @@ assert resumed[29][-1] == "EE1:0:12:2:20:24:44:2", resumed
 assert resumed[30] == frames[0] and resumed[31][:-1] == frames[22][:-1], resumed
 assert resumed[32][-1] == "BYE ember-engine", resumed
 print("ID_EMBER_ENGINE_CHECKPOINT_OK")
+
+batch = play(("fuel 2", "gather 2", "kiln", "gather 2", "fuel 5", "fuel 2",
+              "advance 4", "save", "advance 61", "gather 01", "fuel -1",
+              "load EE1:0:10:996:0:0:0:1", "fuel 1", "save", "quit"))
+singles = play(("gather", "gather", "kiln", "gather", "gather", "fuel", "fuel", "work", "save", "quit"))
+assert batch[1][:-1] == batch[0][:-1] and batch[1][-1] == "NEED more wood for the entire batch", batch
+assert batch[5][:-1] == batch[4][:-1] and batch[5][-1] == batch[1][-1], batch
+assert batch[6][:-1] == singles[7][:-1] and batch[7] == singles[8], batch
+assert batch[8] == singles[9], batch
+assert all(f[:-1] == batch[8][:-1] and "ERROR batch count" in f[-1] for f in batch[9:12]), batch
+assert batch[13][:-1] == batch[12][:-1] and batch[13][-1] == "NEED fuel storage for the entire batch", batch
+assert batch[14][-1] == "EE1:0:10:996:0:0:0:1", batch
+print("ID_EMBER_ENGINE_BATCH_OK")
