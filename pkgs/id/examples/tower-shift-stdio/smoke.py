@@ -38,3 +38,30 @@ for index, expected in ((1, "MOVES ab, ac"), (3, "MOVES ab, ca, cb"), (10, "MOVE
     assert previews[index][:-1] == previews[index-1][:-1], previews
     assert previews[index][-1] == expected, previews
 print("ID_TOWER_SHIFT_MOVES_OK")
+
+def transcript(commands):
+    outcome = subprocess.run([str(exe)], input="\n".join(commands) + "\n",
+                             text=True, capture_output=True, check=True, timeout=20)
+    return [f.splitlines() for f in re.split(r"(?m)(?=^TOWER SHIFT )", outcome.stdout)
+            if f.startswith("TOWER SHIFT ")]
+
+stored = transcript(("4", "ab", "ac", "ab", "checkpoint", "quit"))
+receipt = stored[5][-1]
+assert receipt == "TS1|4|ab,ac", stored
+completed = ",".join(solve(3, "a", "b", "c"))
+maximum = ",".join(["ab", "ba"] * 128)
+invalid = ("TS0|4|ab", "TS1|2|-", "TS1|4|", "TS1|4|ab,", "TS1|4|ab,aa",
+           "TS1|4|ab,ab", "TS1|3|" + completed + ",ca", "TS1|3|" + maximum + ",ab")
+restored = transcript(("load|" + receipt, *("load|" + item for item in invalid), "checkpoint",
+                       "load|TS1|5|-", "checkpoint", "load|TS1|3|" + completed, "ca",
+                       "load|TS1|3|" + maximum, "ab", "checkpoint", "restart", "checkpoint", "quit"))
+assert restored[1][:-1] == stored[5][:-1] and restored[1][-1] == "CHECKPOINT restored", restored
+for frame in restored[2:2+len(invalid)]:
+    assert frame[:-1] == restored[1][:-1] and frame[-1].startswith("Invalid checkpoint"), frame
+tail = restored[2+len(invalid):]
+assert tail[0][-1] == receipt and tail[2][-1] == "TS1|5|-", tail
+assert tail[3][3] == "C: 1 2 3" and tail[4][-1].startswith("Solved."), tail
+assert tail[5][0] == "TOWER SHIFT disks=3 turns=256 target=7", tail
+assert tail[5][:-1] == tail[6][:-1] and tail[6][-1].startswith("Turn limit"), tail
+assert tail[7][-1] == "TS1|3|" + maximum and tail[9][-1] == "TS1|3|-", tail
+print("ID_TOWER_SHIFT_CHECKPOINT_OK")

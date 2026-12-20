@@ -11,3 +11,12 @@ Build and run on the development shell with bash build.sh and ./tower-shift.
 The native smoke plays each size from start to solved.
 
 Type moves for valid moves on the current board without taking a turn.
+
+### Portable practice checkpoints
+
+Type `checkpoint` to print a `TS1|size|moves` token. Copy it and paste
+`load|` followed by the token into a fresh or existing terminal session.
+For example, `load|TS1|4|ab,ac` restores a four-disk attempt after two
+legal moves. A dash represents an empty move history. Illegal or malformed
+transcripts leave the current game untouched. These are local practice
+snapshots, not verified scores.
