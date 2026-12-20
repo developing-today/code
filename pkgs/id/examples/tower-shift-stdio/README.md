@@ -24,3 +24,7 @@ snapshots, not verified scores.
 Type `undo` to undo the most recent accepted turn, including after loading
 a checkpoint or solving the puzzle. Refused moves are not recorded, and
 restarting or choosing a different disk count clears the undo history.
+
+Type `hint` to see one legal move toward putting the stack on C without
+moving anything. Suggestions still work after a detour, though they may
+not be the shortest path from a nonstandard position.

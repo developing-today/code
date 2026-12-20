@@ -80,3 +80,23 @@ assert undo[12][0] == "TOWER SHIFT disks=3 turns=6 target=7" and undo[12][-1] ==
 assert undo[13][3] == "C: 1 2 3" and undo[13][-1] == "SOLVED", undo
 assert undo[15][:-1] == undo[0][:-1] and undo[15][-1] == "Nothing to undo.", undo
 print("ID_TOWER_SHIFT_UNDO_OK")
+
+for size in (3, 4, 5):
+    expected = solve(size, "a", "b", "c")
+    steps = tuple(command for move in expected for command in ("hint", move))
+    games = transcript((str(size), *steps, "hint", "quit"))
+    for ordinal, move in enumerate(expected):
+        index = 2 + 2 * ordinal
+        assert games[index][:-1] == games[index - 1][:-1], games
+        assert games[index][-1] == "HINT " + move, games
+    assert games[-3][-1] == "SOLVED" and games[-2][-1] == "HINT none: stack is already on C", games
+
+detour = ("bc", "ab", "cb", "ac", "ba", "bc", "ac")
+steps = tuple(command for move in detour for command in ("hint", move))
+games = transcript(("ab", *steps, "load|TS1|3|" + maximum, "hint", "quit"))
+assert [frame[-1] for frame in games if frame[-1].startswith("HINT ")] == [
+    *("HINT " + move for move in detour), "HINT none: turn limit reached"
+], games
+assert games[-4][-1] == "SOLVED", games
+assert games[-2][:-1] == games[-3][:-1], games
+print("ID_TOWER_SHIFT_HINT_OK")
