@@ -65,3 +65,16 @@ assert orders[20][-1] == "ORDER SENT." and orders[21][:-1] == orders[20][:-1], o
 assert orders[21][-1] == "No turns left. Type tomorrow.", orders
 assert orders[22][-1] == "DI1:3:0:18:2:2:5:0" and orders[23][-1] == "BYE dragon-inn", orders
 print("ID_DRAGON_INN_CELLAR_NATIVE_OK")
+
+journal = play(("journal", "save", "forage", "journal", "repair", "journal",
+                "load DI1:2:0:11:0:1:5:1", "journal", "tomorrow", "forage", "journal",
+                "dispatch provisions", "journal", "save", "quit"))
+assert journal[1][-1] == "JOURNAL: Cellar renown 0/4 active; Repair today 0/1 active; Story tonight 0/1 ready", journal
+assert journal[1][:-1] == journal[0][:-1] and journal[2][-1] == "DI1:1:3:3:0:0:0:0", journal
+assert journal[4][-1].startswith("JOURNAL: Cellar renown 0/4 active; Repair today 0/1 ready"), journal
+assert "Cellar renown 2/4 active; Repair today 1/1 done" in journal[6][-1], journal
+assert journal[8][-1].startswith("JOURNAL: Cellar renown 4/4 done") and journal[8][-1].endswith("Fillable commissions 0/3 active"), journal
+assert journal[11][:-1] == journal[10][:-1] and journal[11][-1].endswith("Fillable commissions 2/3 ready"), journal
+assert journal[12][-1] == "ORDER SENT." and journal[13][-1].endswith("Fillable commissions 0/3 active"), journal
+assert journal[13][:-1] == journal[12][:-1] and journal[14][-1] == "DI1:3:1:18:0:1:5:0", journal
+print("ID_DRAGON_INN_JOURNAL_NATIVE_OK")
