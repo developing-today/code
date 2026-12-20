@@ -21,7 +21,7 @@ update = |model, raw| match Str.trim(raw) {
     "tick" => resolve(model, Engine.advance(model.state, 1), "ADVANCED 1 tick")
     "work" => resolve(model, Engine.advance(model.state, 4), "ADVANCED 4 ticks")
     "shift" => resolve(model, Engine.advance(model.state, 20), "ADVANCED 20 ticks")
-    "help" => { ..model, reply: "gather; kiln (6 ore, 4 wood); fuel (1 wood); tick/work/shift (1/4/20 ticks); bellows (4 ingots); look; save; load <EE1 token>; restart; quit." }
+    "help" => { ..model, reply: "gather [1-60]; kiln (6 ore, 4 wood); fuel [1-60] (1 wood each); advance <1-60>; tick/work/shift (1/4/20 ticks); bellows (4 ingots); look; save; load <EE1 token>; restart; quit." }
     "save" => match Engine.snapshot(model.state) {
         Err(_) => { ..model, reply: "ERROR invalid workshop state" }
         Ok(token) => { ..model, reply: token }
@@ -30,11 +30,57 @@ update = |model, raw| match Str.trim(raw) {
     "look" | "" => model
     "quit" => { ..model, reply: "BYE ember-engine" }
     _ => match Str.split_on(Str.trim(raw), " ") {
+        ["gather", value] => match batch_count(value) {
+            Err(_) => { ..model, reply: batch_error }
+            Ok(count) => {
+                next = List.fold(List.repeat(0.U8, count), model.state, |state, _| Engine.gather(state))
+                { state: next, reply: Str.join_with(["GATHERED batches=", U64.to_str(count)], "") }
+            }
+        }
+        ["fuel", value] => match batch_count(value) {
+            Err(_) => { ..model, reply: batch_error }
+            Ok(count) => {
+                if model.state.wood < count { { ..model, reply: "NEED more wood for the entire batch" } }
+                else if model.state.fuel + count * 4 > 999 { { ..model, reply: "NEED fuel storage for the entire batch" } }
+                else {
+                    next = List.fold(List.repeat(0.U8, count), Ok(model.state), |result, _| match result {
+                        Err(reason) => Err(reason)
+                        Ok(state) => Engine.fuel(state)
+                    })
+                    resolve(model, next, Str.join_with(["FUELED batches=", U64.to_str(count)], ""))
+                }
+            }
+        }
+        ["advance", value] => match batch_count(value) {
+            Err(_) => { ..model, reply: batch_error }
+            Ok(count) => resolve(model, Engine.advance(model.state, count),
+                Str.join_with(["ADVANCED ", U64.to_str(count), " ticks"], ""))
+        }
         ["load", token] => match Engine.restore(token) {
             Err(_) => { ..model, reply: "ERROR invalid EE1 checkpoint" }
             Ok(state) => { state, reply: "LOADED EE1" }
         }
         _ => { ..model, reply: "Unknown command. Type help." }
+    }
+}
+
+batch_error : Str
+batch_error = "ERROR batch count must be an integer from 1 to 60"
+
+batch_count : Str -> Try(U64, [Invalid])
+batch_count = |value| {
+    bytes = Str.to_utf8(value)
+    if List.len(bytes) == 0 or List.len(bytes) > 2 { Err(Invalid) }
+    else {
+        parsed = List.fold(bytes, Ok(0.U64), |acc, byte| match acc {
+            Err(_) => Err(Invalid)
+            Ok(n) => if byte >= 48 and byte <= 57 { Ok(n * 10 + U8.to_u64(byte - 48)) }
+                else { Err(Invalid) }
+        })
+        match parsed {
+            Ok(n) => if n >= 1 and n <= 60 and U64.to_str(n) == value { Ok(n) } else { Err(Invalid) }
+            Err(_) => Err(Invalid)
+        }
     }
 }
 

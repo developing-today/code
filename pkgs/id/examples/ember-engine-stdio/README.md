@@ -17,3 +17,9 @@ Use save to print a portable local EE1 checkpoint, and load <token> to
 restore your workshop. A rejected token does not change the game. The
 checkpoint includes stored and lifetime ingots, upgrades, and elapsed
 ticks; it is not a score proof or hosted backup.
+
+Use `gather 8`, `fuel 3`, or `advance 12` to group repeated workshop
+commands. Counts run from 1 to 60. A fuel batch uses one wood per load
+and is refused without any changes if it would run out of wood or
+discard fuel at full capacity. The original single commands and EE1
+checkpoints still work.
