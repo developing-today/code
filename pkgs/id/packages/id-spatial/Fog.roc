@@ -35,6 +35,38 @@ Fog := {}.{
         }
     }
 
+    Change := { cell : GridLine.Cell, tile : Tile }.{}
+    DeltaFailure := [InvalidBounds, InvalidState, DifferentBounds, ChangeLimit].{}
+
+    ## Row-major replacement statuses for dirty tiles only. A capped
+    ## response is refused as a whole, not truncated.
+    changes : State, State, U64 -> Try(List(Change), DeltaFailure)
+    changes = |before, after, maximum| {
+        bounds = before.bounds
+        if !valid(bounds) or !valid(after.bounds) { Err(DeltaFailure.InvalidBounds) }
+        else if bounds.columns != after.bounds.columns or bounds.rows != after.bounds.rows {
+            Err(DeltaFailure.DifferentBounds)
+        } else if List.len(before.tiles) != bounds.columns * bounds.rows
+            or List.len(after.tiles) != bounds.columns * bounds.rows { Err(DeltaFailure.InvalidState) }
+        else {
+            List.fold_with_index(after.tiles, Ok([]), |prior, tile, index| match prior {
+                Err(reason) => Err(reason)
+                Ok(found) => match List.get(before.tiles, index) {
+                    Err(_) => Err(DeltaFailure.InvalidState)
+                    Ok(old) => if same_tile(old, tile) { Ok(found) }
+                        else if List.len(found) >= maximum { Err(DeltaFailure.ChangeLimit) }
+                        else {
+                            cell : GridLine.Cell
+                            cell = { x: index % bounds.columns, y: index / bounds.columns }
+                            change : Change
+                            change = { cell, tile }
+                            Ok(List.append(found, change))
+                        }
+                }
+            })
+        }
+    }
+
     at : State, GridLine.Cell -> Try(Tile, Failure)
     at = |state, cell| {
         bounds = state.bounds
@@ -53,3 +85,11 @@ valid = |bounds| bounds.columns > 0 and bounds.rows > 0 and bounds.rows <= 4096 
 
 inside : GridLine.Bounds, GridLine.Cell -> Bool
 inside = |bounds, cell| cell.x < bounds.columns and cell.y < bounds.rows
+
+
+same_tile : Fog.Tile, Fog.Tile -> Bool
+same_tile = |left, right| match (left, right) {
+    (Fog.Tile.Unseen, Fog.Tile.Unseen) | (Fog.Tile.Explored, Fog.Tile.Explored)
+        | (Fog.Tile.Visible, Fog.Tile.Visible) => Bool.True
+    _ => Bool.False
+}
