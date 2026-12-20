@@ -1,6 +1,7 @@
 import axiom.WordRules
 import axiom.Arena
 import axiom.Motion
+import axiom.WordBoard
 
 Consumer := {}.{}
 
@@ -170,4 +171,49 @@ expect {
         (Err(Motion.Failure.Blocked), Err(Motion.Failure.NotControlled), Err(Motion.Failure.InvalidBoard)) => Bool.True
         _ => Bool.False
     }
+}
+
+expect {
+    avatar = WordRules.Token.Subject(WordRules.Noun.Avatar)
+    gate = WordRules.Token.Subject(WordRules.Noun.Gate)
+    link = WordRules.Token.Is
+    controlled = WordRules.Token.Trait(WordRules.Property.Controlled)
+    goal = WordRules.Token.Trait(WordRules.Property.Goal)
+    blank = WordRules.Token.Blank
+    tiles = [avatar, link, controlled, gate, link, blank, blank, blank, goal]
+    bounds : WordRules.Bounds
+    bounds = { columns: 3, rows: 3 }
+    objects = [obj(WordRules.Noun.Avatar, 5), obj(WordRules.Noun.Gate, 5)]
+    match (WordRules.scan(bounds, tiles), WordBoard.shift(bounds, tiles, 8, 5)) {
+        (Ok(before), Ok(edited)) => match WordBoard.shift(bounds, edited.tiles, 5, 8) {
+            Err(_) => Bool.False
+            Ok(removed) => match (Arena.won(before, objects), Arena.won(edited.rules, objects), Arena.won(removed.rules, objects)) {
+                (Ok(Bool.False), Ok(Bool.True), Ok(Bool.False)) =>
+                    List.len(before) == 1 and List.len(edited.rules) == 2 and List.len(removed.rules) == 1
+                _ => Bool.False
+            }
+        }
+        _ => Bool.False
+    }
+}
+
+expect {
+    bounds : WordRules.Bounds
+    bounds = { columns: 3, rows: 2 }
+    blank = WordRules.Token.Blank
+    link = WordRules.Token.Is
+    tiles = [blank, blank, link, blank, link, blank]
+    match (WordBoard.shift(bounds, tiles, 2, 3), WordBoard.shift(bounds, tiles, 2, 1),
+        WordBoard.shift(bounds, tiles, 0, 1), WordBoard.shift(bounds, tiles, 2, 6)) {
+        (Err(WordBoard.Failure.NotAdjacent), Ok(_), Err(WordBoard.Failure.EmptySource), Err(WordBoard.Failure.Outside)) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect match (
+    WordBoard.shift({ columns: 2, rows: 1 }, [WordRules.Token.Is, WordRules.Token.Is], 0, 1),
+    WordBoard.shift({ columns: 2, rows: 2 }, [WordRules.Token.Is], 0, 1),
+) {
+    (Err(WordBoard.Failure.Occupied), Err(WordBoard.Failure.InvalidBoard(WordRules.Failure.InvalidTiles))) => Bool.True
+    _ => Bool.False
 }
