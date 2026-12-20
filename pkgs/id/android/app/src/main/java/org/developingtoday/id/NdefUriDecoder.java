@@ -6,6 +6,7 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Objects;
 
 /** Reader-independent NDEF URI boundary for the Android shell (#21845). */
 public final class NdefUriDecoder {
@@ -43,6 +44,23 @@ public final class NdefUriDecoder {
         public String uriText() {
             return uriText;
         }
+
+        @Override
+        public boolean equals(Object other) {
+            if (this == other) return true;
+            if (!(other instanceof Candidate that)) return false;
+            return Objects.equals(uriText, that.uriText);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(uriText);
+        }
+
+        @Override
+        public String toString() {
+            return "Candidate[" + previewText(uriText) + "]";
+        }
     }
 
     /** A typed refusal; no navigation or preview action is performed here. */
@@ -55,6 +73,23 @@ public final class NdefUriDecoder {
 
         public Rejection reason() {
             return reason;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            if (this == other) return true;
+            if (!(other instanceof Rejected that)) return false;
+            return reason == that.reason;
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(reason);
+        }
+
+        @Override
+        public String toString() {
+            return "Rejected[" + reason + "]";
         }
     }
 
@@ -81,6 +116,37 @@ public final class NdefUriDecoder {
         public byte[] payload() {
             return payload == null ? null : payload.clone();
         }
+
+        @Override
+        public boolean equals(Object other) {
+            if (this == other) return true;
+            if (!(other instanceof Record that)) return false;
+            return tnf == that.tnf
+                    && Arrays.equals(type, that.type)
+                    && Arrays.equals(payload, that.payload);
+        }
+
+        @Override
+        public int hashCode() {
+            int result = Objects.hash(tnf);
+            result = 31 * result + Arrays.hashCode(type);
+            result = 31 * result + Arrays.hashCode(payload);
+            return result;
+        }
+
+        @Override
+        public String toString() {
+            int payloadLen = payload == null ? -1 : payload.length;
+            return "Record[tnf=" + tnf + ", typeLen=" + (type == null ? -1 : type.length)
+                    + ", payloadLen=" + payloadLen + "]";
+        }
+    }
+
+    public static Result decodeSingle(Record record) {
+        if (record == null) {
+            return new Rejected(Rejection.NO_RECORD);
+        }
+        return decode(List.of(record));
     }
 
     public static Result decode(List<Record> records) {
