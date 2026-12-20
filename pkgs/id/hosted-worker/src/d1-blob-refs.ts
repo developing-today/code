@@ -193,16 +193,21 @@ export class D1BlobRefStore {
  * dropped, and rows whose size or owner differ are replaced. Each list
  * is ordered by hash. */
 export function reconcileServingIndex(record: readonly BlobRef[], index: readonly BlobRef[]): ServingIndexPlan {
-  const inIndex = new Map(index.map((r) => [r.hash, r]));
-  const inRecord = new Map(record.map((r) => [r.hash, r]));
+  const inIndex = new Map<string, BlobRef>();
+  for (const r of index) inIndex.set(r.hash, r);
+  const inRecord = new Map<string, BlobRef>();
+  for (const r of record) inRecord.set(r.hash, r);
   const add: BlobRef[] = [];
   const fix: BlobRef[] = [];
-  for (const ref of record) {
+  for (const ref of inRecord.values()) {
     const served = inIndex.get(ref.hash);
     if (served === undefined) add.push(ref);
     else if (served.size !== ref.size || served.owner !== ref.owner) fix.push(ref);
   }
-  const drop = index.filter((r) => !inRecord.has(r.hash)).map((r) => r.hash);
+  const drop: string[] = [];
+  for (const r of inIndex.values()) {
+    if (!inRecord.has(r.hash)) drop.push(r.hash);
+  }
   const byHash = (a: BlobRef, b: BlobRef) => (a.hash < b.hash ? -1 : a.hash > b.hash ? 1 : 0);
   return { add: add.sort(byHash), drop: drop.sort(), fix: fix.sort(byHash) };
 }
@@ -239,8 +244,20 @@ export interface BlobRefRehomeReport {
  * and `reconcileServingIndex` adds them. Bytes never move. Running it
  * again is harmless: rows already present are counted, not rewritten. */
 export async function rehomeBlobRefs(index: readonly BlobRef[], record: D1BlobRefStore): Promise<BlobRefRehomeReport> {
-  for (const ref of index) checkRef(ref);
-  const before = new Map((await record.list()).map((r) => [r.hash, r]));
+  const byHash = new Map<string, BlobRef>();
+  for (const ref of index) {
+    checkRef(ref);
+    const existing = byHash.get(ref.hash);
+    if (existing !== undefined && (existing.size !== ref.size || existing.owner !== ref.owner)) {
+      throw new BlobRefRehomeError(
+        "rehome_blob_ref_conflict",
+        `blob-reference rehome refused: the serving index contains conflicting duplicate entries for ${ref.hash}`,
+      );
+    }
+    byHash.set(ref.hash, ref);
+  }
+  const before = new Map<string, BlobRef>();
+  for (const r of await record.list()) before.set(r.hash, r);
   const conflicts = index.filter((r) => {
     const held = before.get(r.hash);
     return held !== undefined && (held.size !== r.size || held.owner !== r.owner);
@@ -261,6 +278,11 @@ export async function rehomeBlobRefs(index: readonly BlobRef[], record: D1BlobRe
     }
     seenMissing.add(ref.hash);
     missing.push(ref);
+  }
+  // When every serving-index ref is already present in `before` with matching
+  // size and owner, no write is needed and a second full-table `list()` scan is redundant.
+  if (missing.length === 0) {
+    return { recorded: 0, present };
   }
   const batch = await record.recordBatch(missing);
   const after = await record.list();
