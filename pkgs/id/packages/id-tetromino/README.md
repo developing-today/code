@@ -12,5 +12,9 @@ or test board collision, spawning, gravity, bags or line clearing.
 zero is the low bit. `can_place` tests one visible placement, and
 `hard_drop` locks four new cells on a copy of the board after falling
 straight down from a valid placement. Invalid initial placements are
-refused without changing the input. There are no hidden spawn rows,
-wall kicks or line clears in this slice.
+refused without changing the input. There are no hidden spawn rows or wall kicks.
+
+`Well.clear_full` removes every full visible row in one step and returns
+the original zero-based row indices, top to bottom. Surviving rows keep
+their order and empty rows are inserted above them. This operation is
+separate from locking and does not score a clear.

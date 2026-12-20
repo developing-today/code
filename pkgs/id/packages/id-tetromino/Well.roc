@@ -46,6 +46,23 @@ Well := {}.{
             Ok(landing)
         }
     }
+
+    Cleared := { board : Board, rows : List(U64) }.{}
+
+    ## Remove full visible rows simultaneously. Report their original
+    ## top-to-bottom indices; surviving rows retain their relative order.
+    clear_full : Board -> Cleared
+    clear_full = |board| {
+        keys = List.map_with_index(board.rows, |_, i| i)
+        cleared = List.keep_if(keys, |i| (List.get(board.rows, i) ?? 0) == 1023)
+        if List.len(cleared) == 0 { { board, rows: [] } }
+        else {
+            survivors = List.keep_if(board.rows, |mask| mask != 1023)
+            compacted : Board
+            compacted = { rows: List.concat(List.repeat(0.U64, List.len(cleared)), survivors) }
+            { board: compacted, rows: cleared }
+        }
+    }
 }
 
 bit_for : U64 -> U64
