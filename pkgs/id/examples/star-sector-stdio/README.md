@@ -17,3 +17,9 @@ Undo restores the prior accepted action and recalculates the milestone.
 Failed commands are not recorded. A malformed token leaves the ship
 unchanged. Practice history holds 256 accepted actions; undo or restart
 at that limit. The token is not a public score certificate.
+
+Use quote <port> <ore|food> <units> to preview an exact planned buy,
+flight and sale without trading, moving, or changing undo history.
+Margin subtracts the advisory cost of replacing burned fuel at the
+departure port. Projected credits and fuel show the actual ship after
+the sale, before buying any replacement fuel.
