@@ -1,6 +1,7 @@
 import mml.Arrangement
 import mml.Track
 import mml.Midi
+import mml.TempoMap
 
 ArrangementConsumer := {}.{}
 
@@ -46,6 +47,50 @@ expect match (Arrangement.repeat({ ..phrase, events: [{ start_tick: 2, duration_
 expect match Arrangement.repeat(phrase, 2, 3) {
     Ok(output) => match Midi.encode(output, 120) {
         Ok(bytes) => List.take_first(bytes, 4) == [77, 84, 104, 100] and List.len(bytes) > 22
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+tempo_changes : List(TempoMap.Change)
+tempo_changes = [{ tick: 0, bpm: 120 }, { tick: 8, bpm: 90 }, { tick: 12, bpm: 60 }]
+
+tempo_pairs : Arrangement.Score -> List((U64, U64))
+tempo_pairs = |score| List.map(score.tempos, |change| (change.tick, change.bpm))
+
+expect match Arrangement.repeat_with_tempos(phrase, tempo_changes, 2, 4) {
+    Ok(score) => score.timeline.length_ticks == 28 and tempo_pairs(score) ==
+        [(0, 120), (8, 90), (12, 60), (16, 120), (24, 90), (28, 60)]
+    _ => Bool.False
+}
+
+expect match Arrangement.repeat_with_tempos(phrase, tempo_changes, 2, 0) {
+    Ok(score) => match Midi.encode_with_tempos(score.timeline, score.tempos) {
+        Ok(_) => score.timeline.length_ticks == 24 and tempo_pairs(score) ==
+            [(0, 120), (8, 90), (12, 120), (20, 90), (24, 60)]
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match Arrangement.repeat_with_tempos({ length_ticks: 0, events: [] }, [{ tick: 0, bpm: 120 }], 128, 0) {
+    Ok(score) => score.timeline.length_ticks == 0 and tempo_pairs(score) == [(0, 120)]
+    _ => Bool.False
+}
+
+expect match (Arrangement.repeat_with_tempos(phrase, [], 2, 0),
+    Arrangement.repeat_with_tempos(phrase, [{ tick: 0, bpm: 120 }, { tick: 13, bpm: 80 }], 2, 0),
+    Arrangement.repeat_with_tempos(phrase, tempo_changes, 64, 1),
+    Arrangement.repeat_with_tempos(phrase, tempo_changes, 0, 0)) {
+    (Err(Arrangement.TempoFailure.InvalidTempo), Err(Arrangement.TempoFailure.InvalidTempo),
+        Err(Arrangement.TempoFailure.TooManyTempos), Err(Arrangement.TempoFailure.InvalidArrangement(Arrangement.Failure.InvalidCount))) =>
+        Bool.True
+    _ => Bool.False
+}
+
+expect match Arrangement.repeat_with_tempos(phrase, tempo_changes, 2, 4) {
+    Ok(score) => match (TempoMap.span(score.tempos, 12, 16), TempoMap.span(score.tempos, 16, 24)) {
+        (Ok(250000), Ok(250000)) => Bool.True
         _ => Bool.False
     }
     _ => Bool.False

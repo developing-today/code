@@ -64,3 +64,10 @@ last). Output remains limited to 128 events and 12,288 ticks, so it can
 be passed to Midi.encode. A source with overlapping, unordered, invalid
 or out-of-range events is rejected, not clipped. Tempo maps and looping
 playback are separate concerns; this returns only a finite timeline.
+
+Arrangement.repeat_with_tempos copies a validated tempo map alongside the
+phrase. The original opening tempo is restored at each new copy. In a gap,
+the preceding phrase's final tempo remains in effect. With zero gap the
+new opening tempo wins over an end marker at the same tick, so the output
+remains strictly ordered and suitable for Midi.encode_with_tempos.
+A map with more than 128 effective changes is refused rather than trimmed.
