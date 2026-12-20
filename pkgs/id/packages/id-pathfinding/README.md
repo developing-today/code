@@ -26,3 +26,10 @@ The free start is included, even at cost ceiling zero. Results are sorted
 by increasing cost and then row-major index. The separate settlement
 budget counts only cells within the ceiling and refuses rather than
 returning an incomplete highlighted area.
+
+GridPath.flow_to returns a cost and next step toward a single goal for
+each reachable cell. Reverse traversal charges the entry cost of the
+next cell, even when costs are asymmetric across an edge. The goal is
+free in its own entry and tagged AtGoal. Cells settle by cost then row
+order, ties keep the first next step, and exhausting the settlement
+budget refuses the entire field. Blocked and disconnected cells are omitted.
