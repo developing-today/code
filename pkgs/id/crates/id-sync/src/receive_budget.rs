@@ -155,6 +155,24 @@ impl ReceiveHeadroomMetrics {
             .saturating_add(self.policy_view_behind_required)
             .saturating_add(self.policy_view_diverged)
     }
+
+    /// Total pauses and freshness refusals combined.
+    #[must_use]
+    pub const fn total_events(&self) -> u64 {
+        self.total_pauses()
+            .saturating_add(self.total_freshness_refusals())
+    }
+
+    /// Returns `true` if any receive pause or freshness refusal has been recorded.
+    #[must_use]
+    pub const fn has_refusals(&self) -> bool {
+        self.total_events() > 0
+    }
+
+    /// Resets all counters to zero for a new telemetry interval.
+    pub fn reset(&mut self) {
+        *self = Self::new();
+    }
 }
 
 /// The locally chosen remaining allowance for one transfer.
@@ -190,6 +208,35 @@ impl ReceiveBudget {
     #[must_use]
     pub const fn is_exhausted(&self) -> bool {
         self.remaining_objects == 0 || self.remaining_bytes == 0
+    }
+
+    /// Returns `true` when a unit of `(objects, bytes)` fits within both
+    /// remaining allowances without mutating the budget.
+    #[must_use]
+    pub const fn can_accept(&self, objects: u64, bytes: u64) -> bool {
+        objects <= self.remaining_objects && bytes <= self.remaining_bytes
+    }
+
+    /// Non-mutating preflight check returning the exact [`ReceivePause`]
+    /// reason (object count before bytes) if the unit would exceed headroom.
+    ///
+    /// # Errors
+    /// Returns the first exhausted dimension, object count before bytes.
+    pub const fn check(&self, objects: u64, bytes: u64) -> Result<(), ReceivePause> {
+        if objects > self.remaining_objects {
+            return Err(ReceivePause::ObjectLimit);
+        }
+        if bytes > self.remaining_bytes {
+            return Err(ReceivePause::ByteLimit);
+        }
+        Ok(())
+    }
+
+    /// Adds additional object and byte headroom with saturating arithmetic
+    /// when a caller grants more budget for a resumed transfer.
+    pub fn replenish(&mut self, objects: u64, bytes: u64) {
+        self.remaining_objects = self.remaining_objects.saturating_add(objects);
+        self.remaining_bytes = self.remaining_bytes.saturating_add(bytes);
     }
 
     /// Charges the complete unit or leaves the budget unchanged.
@@ -345,5 +392,34 @@ mod tests {
         assert_eq!(snap.freshness_refusal_count(&behind), 1);
         assert_eq!(snap.freshness_refusal_count(&diverged), 1);
         assert_eq!(snap.total_freshness_refusals(), 6);
+        assert_eq!(snap.total_events(), 9);
+        assert!(snap.has_refusals());
+
+        metrics.reset();
+        assert_eq!(metrics.total_events(), 0);
+        assert!(!metrics.has_refusals());
+    }
+
+    #[test]
+    fn preflight_check_and_replenish_preserve_invariants() {
+        let mut budget = ReceiveBudget::new(2, 64);
+        assert!(budget.can_accept(2, 64));
+        assert_eq!(budget.check(2, 64), Ok(()));
+        assert!(!budget.can_accept(3, 10));
+        assert_eq!(budget.check(3, 10), Err(ReceivePause::ObjectLimit));
+        assert_eq!(budget.check(1, 65), Err(ReceivePause::ByteLimit));
+        // Preflight checks do not mutate headroom.
+        assert_eq!(budget.remaining_objects(), 2);
+        assert_eq!(budget.remaining_bytes(), 64);
+
+        budget.replenish(3, 36);
+        assert_eq!(budget.remaining_objects(), 5);
+        assert_eq!(budget.remaining_bytes(), 100);
+        assert!(budget.can_accept(5, 100));
+
+        // Saturating arithmetic prevents wraparound on extreme replenish.
+        budget.replenish(u64::MAX, u64::MAX);
+        assert_eq!(budget.remaining_objects(), u64::MAX);
+        assert_eq!(budget.remaining_bytes(), u64::MAX);
     }
 }
