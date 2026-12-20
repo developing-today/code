@@ -170,3 +170,37 @@ expect {
         }
     }))
 }
+
+expect {
+    square : GridLine.Bounds
+    square = { columns: 3, rows: 3 }
+    west : FieldOfView.Observer
+    west = { cell: cell(0, 1), radius: 1 }
+    east : FieldOfView.Observer
+    east = { cell: cell(2, 1), radius: 1 }
+    pillar = |p| p.x == 1 and p.y == 1
+    match (Fog.empty(square), FieldOfView.scan_many(square, [west, east], 14, pillar),
+        FieldOfView.scan_many(square, [east], 7, pillar)) {
+        (Ok(blank), Ok(both), Ok(remaining)) => match Fog.observe(blank, both.visible) {
+            Err(_) => Bool.False
+            Ok(previous) => match Fog.observe(previous, remaining.visible) {
+                Err(_) => Bool.False
+                Ok(current) => match (Fog.changes(previous, current, 3), Fog.changes(previous, current, 2)) {
+                    (Ok(delta), Err(Fog.DeltaFailure.ChangeLimit)) => {
+                        exact_order = List.map(delta, |entry| (entry.cell.x, entry.cell.y)) == [(0,0), (0,1), (0,2)]
+                        match Fog.apply_changes(previous, delta, 3) {
+                            Err(_) => Bool.False
+                            Ok(restored) => exact_order
+                                and both.trace_cells == 14 and remaining.trace_cells == 7
+                                and tiles(previous) == [2,0,2, 2,2,2, 2,0,2]
+                                and tiles(current) == [1,0,2, 1,2,2, 1,0,2]
+                                and tiles(restored) == tiles(current)
+                        }
+                    }
+                    _ => Bool.False
+                }
+            }
+        }
+        _ => Bool.False
+    }
+}
