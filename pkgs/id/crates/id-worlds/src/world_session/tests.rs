@@ -591,7 +591,7 @@ mod tests {
         // while changed values are refused without adding another receipt.
         let dir = tempfile::tempdir().unwrap();
         let journal_path = dir.path().join("journal.jsonl");
-        let (capability, issued_revision) = submit_form_to_durable_host(&journal_path).await;
+        let (capability, issued_revision) = submit_form_to_durable_host(&journal_path, None).await;
         retry_form_on_restored_host(&journal_path, &capability, issued_revision).await;
     }
 
@@ -633,6 +633,59 @@ mod tests {
         println!("ID_FORM_SEPARATE_HOST_PROCESSES_OK");
     }
 
+    #[test]
+    fn form_retry_after_abrupt_host_exit_keeps_one_durable_response() {
+        use std::io::{BufRead as _, BufReader};
+        use std::process::{Command, Stdio};
+
+        let dir = tempfile::tempdir().unwrap();
+        let exe = std::env::current_exe().unwrap();
+        let command = |phase| {
+            let mut cmd = Command::new(&exe);
+            cmd.args([
+                "--exact",
+                "world_session::tests::tests::form_restart_child_phase",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env("ID_FORM_RESTART_FIXTURE_DIR", dir.path())
+            .env("ID_FORM_RESTART_FIXTURE_PHASE", phase);
+            cmd
+        };
+        let mut original = command("crash")
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let output = original.stdout.take().unwrap();
+        let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
+        let reader = std::thread::spawn(move || {
+            for line in BufReader::new(output).lines().map_while(Result::ok) {
+                if line.contains("ID_FORM_COMMITTED_BEFORE_KILL") {
+                    let _ = ready_tx.send(());
+                    break;
+                }
+            }
+        });
+        let ready = ready_rx.recv_timeout(std::time::Duration::from_secs(20));
+        let killed = original.kill();
+        let status = original.wait().unwrap();
+        reader.join().unwrap();
+        ready.expect("first process did not commit before the deadline");
+        killed.expect("first process must still be alive when killed");
+        assert!(!status.success(), "first phase must not exit gracefully");
+
+        let retry = command("retry").output().unwrap();
+        let stdout = String::from_utf8_lossy(&retry.stdout);
+        assert!(
+            retry.status.success()
+                && stdout.contains("1 passed; 0 failed")
+                && stdout.contains("ID_FORM_PROCESS_retry="),
+            "fresh process did not verify the receipt: {stdout} {}",
+            String::from_utf8_lossy(&retry.stderr)
+        );
+        println!("ID_FORM_ABRUPT_HOST_RESTART_OK");
+    }
+
     #[tokio::test]
     #[ignore = "internal subprocess phase; launched by the parent test"]
     async fn form_restart_child_phase() {
@@ -644,8 +697,12 @@ mod tests {
         let phase = std::env::var("ID_FORM_RESTART_FIXTURE_PHASE").expect("fixture phase");
         match phase.as_str() {
             "submit" => {
-                let wire = submit_form_to_durable_host(&journal).await;
+                let wire = submit_form_to_durable_host(&journal, None).await;
                 std::fs::write(attempt, serde_json::to_vec(&wire).unwrap()).unwrap();
+            }
+            "crash" => {
+                submit_form_to_durable_host(&journal, Some(&attempt)).await;
+                panic!("crash phase must never shut down normally");
             }
             "retry" => {
                 let (capability, revision): (String, u64) =
@@ -657,7 +714,10 @@ mod tests {
         println!("ID_FORM_PROCESS_{phase}={}", std::process::id());
     }
 
-    async fn submit_form_to_durable_host(journal_path: &std::path::Path) -> (String, u64) {
+    async fn submit_form_to_durable_host(
+        journal_path: &std::path::Path,
+        crash_attempt_path: Option<&std::path::Path>,
+    ) -> (String, u64) {
         let limits = WorldLimits::default();
         let (journal, _) = FileJournal::open(journal_path, "lobby").unwrap();
         let mut core = WorldCore::new("lobby", limits.clone()).unwrap();
@@ -719,6 +779,15 @@ mod tests {
             results.lock().unwrap()[0]["attempt_id"],
             "host-restart-attempt-0001"
         );
+        if let Some(attempt_path) = crash_attempt_path {
+            // The harness keeps the synthetic client's retry input. It never
+            // delivers the server's result frame to an external client.
+            let wire = (capability.expose().to_string(), issued_revision);
+            std::fs::write(attempt_path, serde_json::to_vec(&wire).unwrap()).unwrap();
+            println!("ID_FORM_COMMITTED_BEFORE_KILL");
+            std::io::Write::flush(&mut std::io::stdout()).unwrap();
+            std::future::pending::<()>().await;
+        }
         first.close().await;
         world.shutdown().await.unwrap();
         (capability.expose().to_string(), issued_revision)
