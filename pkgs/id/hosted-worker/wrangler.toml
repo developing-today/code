@@ -1,7 +1,9 @@
-# Hosted data-plane scaffold (#5199). LOCAL ONLY: this config is for
-# wrangler dev / tests. No account-level deployment, production binding,
-# or billable resource is authorized by this package — #2285 and #3403
-# are closed; real-account provisioning is tracked under #27686.
+# Hosted data-plane config (#5199). LOCAL DEV & TEST SCAFFOLD: keeps all
+# three jurisdiction R2 bindings (us/eu/fedramp) required by
+# test/routing.test.ts. Production deployment uses the sibling
+# wrangler.deploy.toml via .github/workflows/id-hosted-worker-deploy.yml
+# (#27686), which binds the provisioned US/EU buckets and omits
+# unentitled WFP/FedRAMP bindings.
 name = "id-hosted-worker"
 main = "src/worker.ts"
 compatibility_date = "2025-06-01"
@@ -50,27 +52,26 @@ new_sqlite_classes = ["PublicPlaneDO"]
 
 # GC sweep schedule (#12807): one sweep epoch per jurisdiction's
 # public plane every six hours, ending in the CDN epoch advance.
-# Declared for the local scaffold; it becomes a live trigger only
-# when this Worker deploys (#2285 / #3403 closed; tracked under #27686),
-# at which point it is registered as a Surface 7 schedule in
-# doc/fleet-schedule-registry.md in the same pass.
+# Deployed via wrangler.deploy.toml (#27686) and tracked as a Surface 7
+# schedule in doc/fleet-schedule-registry.md.
 [triggers]
 crons = ["23 */6 * * *"]
 
 # One shared control-plane registry for every front-door request and
-# tenant-operations read. The placeholder is local-only; deployments
-# create and bind the central tenancy database separately.
+# tenant-operations read. Provisioned D1 database_id on Cloudflare account
+# 234b866b99ce2b142d7963d8d139cbfa with migrations 0001..0005 applied
+# (schema_version = '5', #27686).
 [[d1_databases]]
 binding = "TENANCY_DB"
 database_name = "id-hosted-tenancy"
-database_id = "00000000-0000-0000-0000-000000000001"
+database_id = "daf46d3c-3961-4ed7-8318-cf0bec6d2294"
 migrations_dir = "tenancy/migrations"
 
-# Slice A of #3811 (#9954) + #3401: local blob bytes use one immutable
-# bucket per supported jurisdiction. The routing module chooses the
-# binding from authoritative jurisdiction and fails closed if it is
-# missing. No production bucket is provisioned by this config (#2285 /
-# #3403 closed; real-account provisioning is tracked under #27686).
+# Slice A of #3811 (#9954) + #3401: blob bytes use one immutable bucket
+# per supported jurisdiction. The routing module chooses the binding from
+# authoritative jurisdiction and fails closed if missing. US and EU
+# buckets are provisioned (#27686); FedRAMP returns HTTP 403 code 10003
+# on the current account and is omitted from wrangler.deploy.toml.
 [[r2_buckets]]
 binding = "BLOBS_US"
 bucket_name = "id-hosted-blobs-us"
