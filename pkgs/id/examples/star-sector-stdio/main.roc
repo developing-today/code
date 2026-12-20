@@ -1,9 +1,11 @@
 app [program] {
     pf: platform "../roc-stdio/platform.roc",
+    widgets: "../../packages/id-ui-widgets/package.roc",
     sector: "../../packages/id-star-sector/package.roc",
 }
 
 import sector.Sector
+import widgets.Meter
 
 Model : { state : Sector.State, completed : Bool, history : List(Str), reply : Str }
 
@@ -44,10 +46,11 @@ update : Model, Str -> Model
 update = |model, raw| {
     state = model.state
     match List.keep_if(Str.split_on(Str.trim(raw), " "), |w| w != "") {
-        ["help"] => { ..model, reply: "go <hub|mine|garden>; buy/sell <ore|food> <units>; fuel <units>; quote <port> <goods> <units>; market; routes; deals; ledger; audit <SS1 token>; save; load <SS1 token>; undo; restart; quit." }
+        ["help"] => { ..model, reply: "go <hub|mine|garden>; buy/sell <ore|food> <units>; fuel <units>; quote <port> <goods> <units>; market; routes; deals; gauges; ledger; audit <SS1 token>; save; load <SS1 token>; undo; restart; quit." }
         ["market"] => { ..model, reply: "Market quotes shown above. First price is buy, second is sell." }
         ["routes"] => { ..model, reply: "Route numbers show fuel needed from this port. Zero is your current port." }
         ["deals"] => { ..model, reply: describe_deals(state) }
+        ["gauges"] => { ..model, reply: describe_gauges(state) }
         ["ledger"] => match ledger_codes(model.history) {
             Ok(ledger) => { ..model, reply: describe_ledger("LEDGER", ledger) }
             Err(_) => { ..model, reply: "ERROR invalid voyage history." }
@@ -117,6 +120,32 @@ apply = |model, result, reply, code| match result {
         }
         { ..model, reply: message }
     }
+}
+
+describe_gauges : Sector.State -> Str
+describe_gauges = |state| {
+    thresholds : Meter.Thresholds
+    thresholds = { critical_bps: 2500, warning_bps: 5000 }
+    free = 6 - state.ore - state.food
+    match (Meter.project(state.fuel, 9, thresholds, 9), Meter.project(free, 6, thresholds, 6)) {
+        (Ok(fuel), Ok(hold)) => Str.join_with(["GAUGES ", meter_text("fuel", fuel), "; ", meter_text("free hold", hold)], "")
+        _ => "ERROR gauges unavailable."
+    }
+}
+
+meter_text : Str, Meter.Projection -> Str
+meter_text = |label, meter| {
+    band = match meter.band {
+        Meter.Band.Empty => "empty"
+        Meter.Band.Critical => "critical"
+        Meter.Band.Low => "low"
+        Meter.Band.Normal => "normal"
+        Meter.Band.Full => "full"
+    }
+    segments = List.map_with_index(List.repeat(Bool.True, meter.segments), |_, i|
+        if i < meter.whole_segments { "#" } else { "." })
+    Str.join_with([label, " [", Str.join_with(segments, ""), "] ", U64.to_str(meter.value),
+        "/", U64.to_str(meter.capacity), " ", band], "")
 }
 
 describe_deals : Sector.State -> Str

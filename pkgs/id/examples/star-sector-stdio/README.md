@@ -35,3 +35,7 @@ action counts from the current voyage. Use audit <SS1 token> to replay
 and report those totals without loading the other ship. Neither command
 changes the local checkpoint or undo history. A valid result checks
 local rules only; it does not certify a hosted or live run.
+
+Use gauges for optional fuel and free-hold bars with plain-language levels
+and exact amounts. They are read-only: you can inspect them after loading
+or undoing a move without changing the displayed voyage or its checkpoint.
