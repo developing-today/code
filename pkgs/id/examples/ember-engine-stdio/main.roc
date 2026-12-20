@@ -21,7 +21,7 @@ update = |model, raw| match Str.trim(raw) {
     "tick" => resolve(model, Engine.advance(model.state, 1), "ADVANCED 1 tick")
     "work" => resolve(model, Engine.advance(model.state, 4), "ADVANCED 4 ticks")
     "shift" => resolve(model, Engine.advance(model.state, 20), "ADVANCED 20 ticks")
-    "help" => { ..model, reply: "gather [1-60]; kiln (6 ore, 4 wood); fuel [1-60] (1 wood each); advance <1-60>; smelt <1-60>; tick/work/shift (1/4/20 ticks); bellows (4 ingots); look; save; load <EE1 token>; restart; quit." }
+    "help" => { ..model, reply: "gather [1-60]; kiln (6 ore, 4 wood); fuel [1-60] (1 wood each); advance <1-60>; forecast <1-60>; smelt <1-60>; tick/work/shift (1/4/20 ticks); bellows (4 ingots); look; save; load <EE1 token>; restart; quit." }
     "save" => match Engine.snapshot(model.state) {
         Err(_) => { ..model, reply: "ERROR invalid workshop state" }
         Ok(token) => { ..model, reply: token }
@@ -55,6 +55,10 @@ update = |model, raw| match Str.trim(raw) {
             Err(_) => { ..model, reply: batch_error }
             Ok(count) => smelt(model, count)
         }
+        ["forecast", value] => match batch_count(value) {
+            Err(_) => { ..model, reply: batch_error }
+            Ok(count) => forecast(model, count)
+        }
         ["advance", value] => match batch_count(value) {
             Err(_) => { ..model, reply: batch_error }
             Ok(count) => resolve(model, Engine.advance(model.state, count),
@@ -65,6 +69,17 @@ update = |model, raw| match Str.trim(raw) {
             Ok(state) => { state, reply: "LOADED EE1" }
         }
         _ => { ..model, reply: "Unknown command. Type help." }
+    }
+}
+
+forecast : Model, U64 -> Model
+forecast = |model, count| match Engine.advance(model.state, count) {
+    Err(_) => { ..model, reply: "ERROR forecast unavailable" }
+    Ok(projected) => {
+        produced = projected.total - model.state.total
+        reply = Str.join_with(["FORECAST ", U64.to_str(produced), " ingots; ore=", U64.to_str(projected.ore),
+            " fuel=", U64.to_str(projected.fuel), " after ", U64.to_str(count), " ticks"], "")
+        { ..model, reply }
     }
 }
 
