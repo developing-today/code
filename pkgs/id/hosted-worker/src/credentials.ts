@@ -69,7 +69,9 @@ export async function issueCredential(
   if (typeof tenant.turso_db_id !== "string" || !tenant.turso_db_id) return { ok: false, reason: "tenant_not_active" };
   if (scope !== "read" && scope !== "readwrite") return { ok: false, reason: "invalid_scope" };
 
-  const ttlSeconds = Math.max(1, Math.min(deps.ttlSeconds ?? MAX_TTL_SECONDS, MAX_TTL_SECONDS));
+  const rawTtl = deps.ttlSeconds;
+  const finiteTtl = typeof rawTtl === "number" && Number.isFinite(rawTtl) ? Math.floor(rawTtl) : MAX_TTL_SECONDS;
+  const ttlSeconds = Math.max(1, Math.min(finiteTtl, MAX_TTL_SECONDS));
   const issuedAt = (deps.now ?? (() => new Date()))();
   const expiresAt = new Date(issuedAt.getTime() + ttlSeconds * 1000).toISOString();
   const credentialId = (deps.newId ?? (() => crypto.randomUUID()))();
@@ -88,7 +90,12 @@ export async function issueCredential(
     );
   } catch (error) {
     // Do not leave a usable token behind when metadata could not be recorded.
-    await deps.issuer.revoke?.(jti);
+    // Swallow rollback revocation failures so the original SQL write error propagates.
+    try {
+      await deps.issuer.revoke?.(jti);
+    } catch {
+      // Preserve original error.
+    }
     throw error;
   }
   return { ok: true, token, credentialId, audience: tenant.turso_db_id, scope, expiresAt };
@@ -111,4 +118,19 @@ export async function revokeCredential(
     credentialId,
   );
   return true;
+}
+
+/** Check whether a credential metadata row is currently unrevoked and unexpired. */
+export function isCredentialActive(
+  sql: CredentialSql,
+  credentialId: string,
+  now = new Date(),
+): boolean {
+  if (typeof credentialId !== "string" || !credentialId) return false;
+  const nowMs = now.getTime();
+  if (!Number.isFinite(nowMs)) return false;
+  const row = one(sql, "SELECT expires_at, revoked_at FROM credential WHERE credential_id = ?", credentialId);
+  if (!row || row.revoked_at !== null || typeof row.expires_at !== "string") return false;
+  const expiresMs = Date.parse(row.expires_at);
+  return Number.isFinite(expiresMs) && expiresMs > nowMs;
 }

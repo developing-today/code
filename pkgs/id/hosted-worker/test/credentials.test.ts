@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { issueCredential, revokeCredential, type CredentialSql } from "../src/credentials.ts";
+import { isCredentialActive, issueCredential, revokeCredential, type CredentialSql } from "../src/credentials.ts";
 
 const migrationsDir = join(dirname(fileURLToPath(import.meta.url)), "..", "tenancy", "migrations");
 const binding = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -165,4 +165,56 @@ test("refuses a D1 tenant without calling the signer (#15538)", async () => {
   // The §7 order still holds: an inactive D1 tenant reads as inactive.
   db.prepare("UPDATE tenant_db SET state = 'suspended'").run();
   assert.deepEqual(await issueCredential(sql, session, "read", deps), { ok: false, reason: "tenant_not_active" });
+});
+
+test("sanitizes non-finite and fractional ttlSeconds without throwing", async () => {
+  const { sql, deps, calls } = setup();
+  const nanRes = await issueCredential(sql, session, "read", { ...deps, ttlSeconds: Number.NaN });
+  assert.equal(nanRes.ok, true);
+  assert.equal(calls[0]?.ttlSeconds, 15 * 60);
+
+  const infRes = await issueCredential(sql, session, "read", { ...deps, ttlSeconds: Number.POSITIVE_INFINITY });
+  assert.equal(infRes.ok, true);
+  assert.equal(calls[1]?.ttlSeconds, 15 * 60);
+
+  const fracRes = await issueCredential(sql, session, "read", { ...deps, ttlSeconds: 42.9 });
+  assert.equal(fracRes.ok, true);
+  assert.equal(calls[2]?.ttlSeconds, 42);
+});
+
+test("preserves original SQL insert error when rollback revoke also throws", async () => {
+  const { sql, deps } = setup();
+  const failingSql: CredentialSql = {
+    exec(query, ...params) {
+      if (/^INSERT INTO credential/i.test(query.trim())) throw new Error("sqlite_busy");
+      return sql.exec(query, ...params);
+    },
+  };
+  await assert.rejects(
+    issueCredential(failingSql, session, "read", {
+      ...deps,
+      issuer: {
+        ...deps.issuer,
+        async revoke() {
+          throw new Error("issuer_unavailable");
+        },
+      },
+    }),
+    /sqlite_busy/,
+  );
+});
+
+test("isCredentialActive reflects expiry, revocation, and missing handles", async () => {
+  const { sql, deps } = setup();
+  const issued = await issueCredential(sql, session, "read", { ...deps, ttlSeconds: 60 });
+  assert.equal(issued.ok, true);
+  if (!issued.ok) return;
+
+  assert.equal(isCredentialActive(sql, issued.credentialId, new Date(at.getTime() + 30_000)), true);
+  assert.equal(isCredentialActive(sql, issued.credentialId, new Date(at.getTime() + 60_000)), false);
+  assert.equal(isCredentialActive(sql, issued.credentialId, new Date(Number.NaN)), false);
+  assert.equal(isCredentialActive(sql, "missing-id", at), false);
+
+  await revokeCredential(sql, issued.credentialId, deps.issuer, at);
+  assert.equal(isCredentialActive(sql, issued.credentialId, at), false);
 });
