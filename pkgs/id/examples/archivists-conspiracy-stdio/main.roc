@@ -285,7 +285,8 @@ bell_update = |model, raw| match List.keep_if(Str.split_on(Str.trim(raw), " "), 
         { ..model, reply: text }
     }
     ["options"] => { ..model, reply: "PEOPLE edda faris lio uma; WATCHES dawn midday dusk midnight; OBJECTS compass quill clapper ledger." }
-    ["help"] => { ..model, reply: "cases; folio; seal; bell; clues; read <clue>; options; set <person> <watch> <object>; clear <person>; submit; save; load <AC1 token>; restart; quit." }
+    ["timeline"] => { ..model, reply: bell_timeline(model.rows) }
+    ["help"] => { ..model, reply: "cases; folio; seal; bell; clues; read <clue>; options; timeline; set <person> <watch> <object>; clear <person>; submit; save; load <AC1 token>; restart; quit." }
     ["restart"] => bell_start({})
     ["quit"] => { ..model, reply: "BYE archivists-conspiracy" }
     ["save"] => {
@@ -368,4 +369,19 @@ bell_view = |model| {
         Str.join_with([person, assignment], "=")
     })
     Str.join_with([heading, Str.join_with(entries, " "), model.reply], "\n")
+}
+
+bell_timeline : List(Bell.Assignment) -> Str
+bell_timeline = |rows| match Bell.chronology(rows) {
+    Err(_) => "ERROR notebook has ambiguous hypotheses"
+    Ok(entries) => {
+        slots = List.map(entries, |entry| {
+            value = match entry.hypotheses {
+                [row] => Str.join_with([bell_person(row.person), bell_object(row.item)], "/")
+                _ => "-"
+            }
+            Str.join_with([bell_watch(entry.watch), value], "=")
+        })
+        Str.join_with(List.prepend(slots, "TIMELINE"), " ")
+    }
 }

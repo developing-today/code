@@ -125,3 +125,17 @@ assert bell_saved[13][:-1] == bell_saved[12][:-1] and bell_saved[13][-1].startsw
 assert bell_saved[14][-1] == "SAVE AC1:bell:dc,mq,ub,nl:1", bell_saved
 assert bell_saved[16][-1] == "SAVE AC1:seal:vm,--,--,--:0" and bell_saved[18][-1] == "SAVE AC1:folio:ln,--,--:0", bell_saved
 print("ID_ARCHIVISTS_NATIVE_BELL_RESUME_OK")
+
+commands = ("bell", "timeline", "set uma midnight ledger", "set edda midday quill",
+            "timeline", "save", "folio", "bell", "timeline", "restart", "timeline", "quit")
+run = subprocess.run([str(native)], input="\n".join(commands) + "\n",
+                     check=True, capture_output=True, text=True, timeout=20)
+chronology = [part.splitlines() for part in re.split(r"(?m)(?=^ARCHIVIST )", run.stdout)
+              if part.startswith("ARCHIVIST ")]
+assert len(chronology) == len(commands) + 1 and all(len(f) == 3 for f in chronology), chronology
+assert chronology[2][-1] == "TIMELINE dawn=- midday=- dusk=- midnight=-", chronology
+assert chronology[5][:-1] == chronology[4][:-1], chronology
+assert chronology[5][-1] == "TIMELINE dawn=- midday=edda/quill dusk=- midnight=uma/ledger", chronology
+assert chronology[6][-1] == "SAVE AC1:bell:mq,--,--,nl:0", chronology
+assert chronology[9] == chronology[5] and chronology[11] == chronology[2], chronology
+print("ID_ARCHIVISTS_NATIVE_BELL_TIMELINE_OK")
