@@ -1,4 +1,5 @@
 import circuits.Divider
+import circuits.Series
 
 Consumer := {}.{}
 
@@ -35,4 +36,28 @@ expect {
             _ => Bool.False
         }
     ))
+}
+
+expect match (Series.resistance([2, 0, 3]), Series.current(12, [2, 0, 3]), Series.current(0, [5])) {
+    (Ok(5), Ok(fraction), Ok(zero)) =>
+        fraction.whole_microamps == 2 and fraction.remainder == 2 and fraction.denominator == 5
+        and zero.whole_microamps == 0 and zero.remainder == 0 and zero.denominator == 5
+    _ => Bool.False
+}
+
+expect match (
+    Series.resistance([]),
+    Series.resistance(List.repeat(1, 65)),
+    Series.resistance([18_446_744_073_709_551_615, 1]),
+    Series.current(0, [0, 0]),
+) {
+    (Err(Series.Failure.Empty), Err(Series.Failure.TooManyResistors),
+     Err(Series.Failure.Overflow), Err(Series.Failure.ZeroResistance)) => Bool.True
+    _ => Bool.False
+}
+
+expect match (Series.resistance(List.repeat(1, 64)), Series.current(18_446_744_073_709_551_615, [1])) {
+    (Ok(64), Ok(exact)) =>
+        exact.whole_microamps == 18_446_744_073_709_551_615 and exact.remainder == 0 and exact.denominator == 1
+    _ => Bool.False
 }
