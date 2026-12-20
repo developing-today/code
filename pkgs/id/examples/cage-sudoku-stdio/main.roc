@@ -72,7 +72,7 @@ update = |model, raw| {
         ["puzzle", "9"] => start(9)
         ["puzzle", _] => { ..model, reply: "ERROR choose puzzle 4 or puzzle 9" }
         ["quit"] => { ..model, reply: "BYE cage-sudoku" }
-        ["help"] => { ..model, reply: "puzzle 4|9; set <cell> <digit>; clear <cell>; cages; cage <number>; undo; check; restart; quit. * marks a clue." }
+        ["help"] => { ..model, reply: "puzzle 4|9; set <cell> <digit>; clear <cell>; cages; cage <number>; save; load <checkpoint>; undo; check; restart; quit. * marks a clue." }
         ["check"] => {
             remaining = List.len(List.keep_if(model.board, |digit| digit == 0))
             { ..model, reply: if model.won { "SOLVED" } else { Str.join_with(["EMPTY ", U64.to_str(remaining)], "") } }
@@ -88,6 +88,8 @@ update = |model, raw| {
                 Ok(group) => { ..model, reply: describe_cage(model.board, group, i) }
             }
         }
+        ["save"] => { ..model, reply: Str.join_with(["SAVE ", encode(model)], "") }
+        ["load", token] => load(model, token)
         ["undo"] => undo(model)
         ["clear", cell] => edit(model, cell, "0")
         ["set", cell, digit] => edit(model, cell, digit)
@@ -167,3 +169,44 @@ number = |raw| match Str.to_utf8(raw) {
 
 is_digit : U8 -> Bool
 is_digit = |digit| digit >= 48 and digit <= 57
+
+encode : Model -> Str
+encode = |model| {
+    digits = Str.join_with(List.map(model.board, |digit| U64.to_str(U8.to_u64(digit))), "")
+    Str.join_with(["CS1", U64.to_str(model.side), digits], ":")
+}
+
+load : Model, Str -> Model
+load = |model, token| {
+    if List.len(Str.to_utf8(token)) > 87 { refused(model) }
+    else { match Str.split_on(token, ":") {
+        ["CS1", "4", digits] => restore_board(model, 4, digits)
+        ["CS1", "9", digits] => restore_board(model, 9, digits)
+        _ => refused(model)
+    } }
+}
+
+restore_board : Model, U64, Str -> Model
+restore_board = |model, side, digits| {
+    bytes = Str.to_utf8(digits)
+    if List.len(bytes) != side * side or List.any(bytes, |byte| byte < 48 or U8.to_u64(byte) > 48 + side) {
+        refused(model)
+    } else {
+        board = List.map(bytes, |byte| byte - 48)
+        fixed = List.map_with_index(board_clues(side), |given, i| given == 0 or (List.get(board, i) ?? 0) == given)
+        if !List.all(fixed, |same| same) { refused(model) }
+        else { match Grid.check(side, board_cages(side), board) {
+            Err(_) => refused(model)
+            Ok(progress) => {
+                won = match progress {
+                    Grid.Progress.Complete => Bool.True
+                    Grid.Progress.Incomplete => Bool.False
+                }
+                { side, board, history: [], won, reply: "RESTORED" }
+            }
+        } }
+    }
+}
+
+refused : Model -> Model
+refused = |model| { ..model, reply: "ERROR invalid checkpoint" }
