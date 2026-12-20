@@ -1,0 +1,78 @@
+## Deterministic rules shared by Tower Shift hosts. Disks are smallest-first.
+Tower := {}.{
+    Peg := [A, B, C].{}
+    Size := [Three, Four, Five].{}
+    State := { a : List(U64), b : List(U64), c : List(U64), size : Size, turns : U64 }.{}
+    Failure := [SamePeg, EmptySource, Blocked, Finished, TurnLimit].{}
+
+    start : Size -> State
+    start = |size| {
+        disks = match size {
+            Size.Three => [1, 2, 3]
+            Size.Four => [1, 2, 3, 4]
+            Size.Five => [1, 2, 3, 4, 5]
+        }
+        { a: disks, b: [], c: [], size, turns: 0 }
+    }
+
+    disks : Size -> U64
+    disks = |size| match size {
+        Size.Three => 3
+        Size.Four => 4
+        Size.Five => 5
+    }
+
+    target : Size -> U64
+    target = |size| match size {
+        Size.Three => 7
+        Size.Four => 15
+        Size.Five => 31
+    }
+
+    solved : State -> Bool
+    solved = |state| List.len(state.c) == disks(state.size)
+
+    pile : State, Peg -> List(U64)
+    pile = |state, peg| match peg {
+        Peg.A => state.a
+        Peg.B => state.b
+        Peg.C => state.c
+    }
+
+    play : State, Peg, Peg -> Try(State, Failure)
+    play = |state, from, to| {
+        if solved(state) { Err(Failure.Finished) }
+        else if state.turns >= 256 { Err(Failure.TurnLimit) }
+        else if peg_index(from) == peg_index(to) { Err(Failure.SamePeg) }
+        else {
+            source = pile(state, from)
+            destination = pile(state, to)
+            match List.first(source) {
+                Err(_) => Err(Failure.EmptySource)
+                Ok(disk) => {
+                    top = List.first(destination) ?? 6
+                    if disk >= top { Err(Failure.Blocked) }
+                    else {
+                        changed = set_pile(set_pile(state, from, List.drop_first(source, 1)), to,
+                            List.prepend(destination, disk))
+                        Ok({ ..changed, turns: state.turns + 1 })
+                    }
+                }
+            }
+        }
+    }
+}
+
+peg_index : Tower.Peg -> U8
+peg_index = |peg| match peg {
+    Tower.Peg.A => 0
+    Tower.Peg.B => 1
+    Tower.Peg.C => 2
+}
+
+set_pile : Tower.State, Tower.Peg, List(U64) -> Tower.State
+set_pile = |state, peg, disks| match peg {
+    Tower.Peg.A => { ..state, a: disks }
+    Tower.Peg.B => { ..state, b: disks }
+    Tower.Peg.C => { ..state, c: disks }
+}
