@@ -17,3 +17,9 @@ throwing the line from the pier. `restart` resets the current episode. `save` an
 Use `chapters` to see your current episode and when the next opens. `hint`
 gives the next useful clue for your location and inventory, without changing
 progress or save data. `?` is shorthand for the command list.
+
+Use undo to step back up to 32 state-changing actions in the current
+episode. Failed moves and read-only commands (such as hints) do not
+consume history. Restarting, changing episodes or successfully restoring
+a checkpoint starts a new undo history. The BL1 and BL2 save formats
+continue to represent only the current puzzle state.

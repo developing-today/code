@@ -76,3 +76,23 @@ assert "coil the floating rescue line" in guide[13] and "named in the shed log" 
 assert "Throw the rescue line from here" in guide[19] and guide[20] == "SAVE BL2:P110", guide
 assert guide[22] == "CHAPTER 2/2: Harbor Rescue complete." and guide[23] == "BYE brass-lantern", guide
 print("ID_BRASS_WAYFINDING_OK")
+
+undo_commands = (
+    "n", "undo", "take lantern", "hint", "restore bad", "save", "undo", "save",
+    "restore BL1:V1011", "next", "undo", "east", "read log", "take line",
+    "save", "undo", "save", "undo", "save", "restart", "undo", "quit",
+)
+undo_run = subprocess.run(
+    [str(native)], input="\n".join(undo_commands) + "\n", check=True,
+    capture_output=True, text=True, timeout=20,
+)
+undo_lines = undo_run.stdout.splitlines()
+assert len(undo_lines) == len(undo_commands) + 1, undo_lines
+assert undo_lines[2] == "No action to undo." and undo_lines[5] == "ERROR invalid checkpoint", undo_lines
+assert undo_lines[6].startswith("SAVE BL1:") and undo_lines[6] != "SAVE BL1:E0000", undo_lines
+assert undo_lines[7].startswith("UNDONE ") and undo_lines[8] == "SAVE BL1:E0000", undo_lines
+assert undo_lines[11] == "No action to undo.", undo_lines
+assert undo_lines[15].startswith("SAVE BL2:S") and undo_lines[16].startswith("UNDONE "), undo_lines
+assert undo_lines[17] == "SAVE BL2:S000" and undo_lines[18].startswith("UNDONE "), undo_lines
+assert undo_lines[19] == "SAVE BL2:P000" and undo_lines[21] == "No action to undo.", undo_lines
+print("ID_BRASS_UNDO_OK")
