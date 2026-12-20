@@ -1,4 +1,5 @@
 import tetromino.PieceCells
+import tetromino.Well
 
 Consumer := {}.{}
 
@@ -30,6 +31,47 @@ expect {
     square = PieceCells.Kind.O
     match final {
         PieceCells.Facing.Spawn => coords(PieceCells.cells(square, next)) == coords(PieceCells.cells(square, spawn))
+        _ => Bool.False
+    }
+}
+
+expect match Well.hard_drop(Well.empty, PieceCells.Kind.O, PieceCells.Facing.Spawn, 3, 0) {
+    Ok(landed) => landed.distance == 18 and landed.y == 18 and
+        Well.row_masks(landed.board) == List.concat(List.repeat(0, 18), [48, 48]) and
+        Well.row_masks(Well.empty) == List.repeat(0, 20)
+    Err(_) => Bool.False
+}
+
+expect {
+    rows = List.concat(List.repeat(0, 19), [16])
+    match Well.from_rows(rows) {
+        Err(_) => Bool.False
+        Ok(board) => match Well.hard_drop(board, PieceCells.Kind.O, PieceCells.Facing.Right, 3, 0) {
+            Ok(landed) => landed.y == 17 and landed.distance == 17 and
+                Well.row_masks(landed.board) == List.concat(List.repeat(0, 17), [48, 48, 16]) and
+                Well.row_masks(board) == rows
+            Err(_) => Bool.False
+        }
+    }
+}
+
+expect match (
+    Well.from_rows(List.repeat(0, 19)),
+    Well.from_rows(List.repeat(1024, 20)),
+    Well.hard_drop(Well.empty, PieceCells.Kind.I, PieceCells.Facing.Spawn, 7, 0),
+    Well.hard_drop(Well.empty, PieceCells.Kind.I, PieceCells.Facing.Spawn, 18_446_744_073_709_551_615, 0),
+) {
+    (Err(Well.Failure.InvalidRows), Err(Well.Failure.InvalidRows),
+     Err(Well.Failure.CannotPlace), Err(Well.Failure.CannotPlace)) => Bool.True
+    _ => Bool.False
+}
+
+expect match Well.from_rows(List.concat([16], List.repeat(0, 19))) {
+    Err(_) => Bool.False
+    Ok(board) => match Well.hard_drop(board, PieceCells.Kind.O, PieceCells.Facing.Spawn, 3, 0) {
+        Err(Well.Failure.CannotPlace) =>
+            Well.can_place(Well.empty, PieceCells.Kind.I, PieceCells.Facing.Spawn, 6, 0) and
+            !Well.can_place(Well.empty, PieceCells.Kind.I, PieceCells.Facing.Spawn, 7, 0)
         _ => Bool.False
     }
 }
