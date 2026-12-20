@@ -6,8 +6,9 @@ app [program] {
 import skill.Roster
 
 Board : [Causeway, Sluice, Viaduct]
+Scores : { causeway : U64, sluice : U64, viaduct : U64 }
 Model : { board : Board, cell : I64, ticks : U64, window : U64, parcel : Bool, won : Bool,
-    skills : Try(Roster.State, Roster.Failure), history : List(Str), reply : Str }
+    skills : Try(Roster.State, Roster.Failure), history : List(Str), best : Scores, reply : Str }
 
 program = { init, update, view }
 
@@ -21,7 +22,7 @@ start = |board| {
     pulse : Roster.Spec
     pulse = { id: "pulse", capacity: 1, delay: 4 }
     { board, cell: 0, ticks: 0, window: 0, parcel: Bool.False, won: Bool.False,
-        skills: Roster.start([dash, pulse]), history: [], reply: "Collect K and deliver it to G. Type help." }
+        skills: Roster.start([dash, pulse]), history: [], best: { causeway: 0, sluice: 0, viaduct: 0 }, reply: "Collect K and deliver it to G. Type help." }
 }
 
 route : Board -> List(Str)
@@ -46,19 +47,43 @@ tile = |board, index| {
 
 update : Model, Str -> Model
 update = |model, raw| match Str.trim(raw) {
-    "causeway" => start(Causeway)
-    "sluice" => start(Sluice)
-    "viaduct" => start(Viaduct)
-    "restart" => start(model.board)
-    "help" => { ..model, reply: "e/w; dash e/w leaps one gap; pulse opens = briefly; wait restores charges; undo; checkpoint; load|CC1|route|moves; restart; causeway/sluice/viaduct; quit." }
+    "causeway" => reset(model, Causeway)
+    "sluice" => reset(model, Sluice)
+    "viaduct" => reset(model, Viaduct)
+    "restart" => reset(model, model.board)
+    "help" => { ..model, reply: "e/w; dash e/w leaps one gap; pulse opens = briefly; wait restores charges; undo; scores; checkpoint; load|CC1|route|moves; restart; causeway/sluice/viaduct; quit." }
     "quit" => { ..model, reply: "BYE clockwork-courier" }
     "" | "look" => model
     "undo" => undo(model)
+    "scores" => { ..model, reply: score_line(model.best) }
     "checkpoint" => { ..model, reply: checkpoint(model) }
     command => if command == "load" or Str.starts_with(command, "load|") {
         restore(model, command)
     } else { record(model, command) }
 }
+
+reset : Model, Board -> Model
+reset = |model, board| {
+    fresh = start(board)
+    { ..fresh, best: model.best }
+}
+
+register : Scores, Board, U64 -> Scores
+register = |best, board, turns| match board {
+    Causeway => { ..best, causeway: lower(best.causeway, turns) }
+    Sluice => { ..best, sluice: lower(best.sluice, turns) }
+    Viaduct => { ..best, viaduct: lower(best.viaduct, turns) }
+}
+
+lower : U64, U64 -> U64
+lower = |old, turns| if old == 0 or turns < old { turns } else { old }
+
+score_text : U64 -> Str
+score_text = |turns| if turns == 0 { "-" } else { U64.to_str(turns) }
+
+score_line : Scores -> Str
+score_line = |best| Str.join_with(["SCORES causeway=", score_text(best.causeway),
+    " sluice=", score_text(best.sluice), " viaduct=", score_text(best.viaduct)], "")
 
 checkpoint : Model -> Str
 checkpoint = |model| {
@@ -84,7 +109,7 @@ restore = |model, command| {
                     commands = if moves == "-" { [] } else { Str.split_on(moves, ",") }
                     if List.len(commands) > 200 { rejected }
                     else { match replay(route_id, commands) {
-                        Ok(restored) => { ..restored, reply: "CHECKPOINT restored" }
+                        Ok(restored) => { ..restored, best: model.best, reply: "CHECKPOINT restored" }
                         Err(_) => rejected
                     } }
                 }
@@ -107,7 +132,8 @@ record : Model, Str -> Model
 record = |model, command| {
     next = turn(model, command)
     if next.ticks > model.ticks {
-        { ..next, history: List.append(model.history, command) }
+        best = if next.won { register(next.best, next.board, next.ticks) } else { next.best }
+        { ..next, history: List.append(model.history, command), best }
     } else { next }
 }
 
@@ -118,7 +144,7 @@ undo = |model| {
         target = model.ticks - 1
         restored = List.fold(model.history, start(model.board), |acc, command|
             if acc.ticks < target { record(acc, command) } else { acc })
-        { ..restored, reply: "UNDONE" }
+        { ..restored, best: model.best, reply: "UNDONE" }
     }
 }
 

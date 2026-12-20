@@ -19,3 +19,7 @@ accepted turns, so no external clock or files are needed.
 Type `checkpoint` to print a portable CC1 token. Paste it in a new run\nas `load|CC1|route|moves`. Loading replays at most 200 accepted turns,
 rejects malformed or impossible commands, and leaves the existing run
 unchanged on error. It is a local save format, not a score attestation.
+
+Type `scores` to view the best completed turn count per route in
+the current terminal session. Restart, route changes, and undo preserve
+those records. Importing a checkpoint alone does not create a record.
