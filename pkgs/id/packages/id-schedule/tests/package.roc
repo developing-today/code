@@ -1,1 +1,1 @@
-package [Consumer] { schedule: "../package.roc" }
+package [Consumer, WeekConsumer] { schedule: "../package.roc" }

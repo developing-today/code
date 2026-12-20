@@ -13,3 +13,12 @@ An invalid plan returns a typed error even if elapsed is already large.
 
 Run `roc test packages/id-schedule/tests/package.roc` from `pkgs/id` on
 the pinned toolchain through Fleet.
+
+WeekWindow.position evaluates one recurring weekly window on a caller's
+local civil clock. Day 0 is Monday; minute 0 is midnight. Start is
+inclusive and close is exclusive, including windows across the end of
+Sunday. Open reports minutes until closing, Closed reports minutes until
+the next opening, and a full 10,080-minute week is Always. No time zone,
+daylight saving, or triggering behavior is implied: a host should
+recompute from current civil time rather than sleeping the countdown
+through a clock change.
