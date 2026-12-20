@@ -71,4 +71,64 @@ Outbox := {}.{
         }
     }
 
+    ## Create an empty queue starting at acknowledged sequence `through` with `capacity`.
+    empty : U64, U64 -> Queue(payload)
+    empty = |through, capacity| { through, pending: [], capacity }
+
+    ## Number of unacknowledged items currently buffered in the queue.
+    pending_count : Queue(payload) -> U64
+    pending_count = |queue| List.len(queue.pending)
+
+    ## True when the queue has no pending unacknowledged items.
+    is_empty : Queue(payload) -> Bool
+    is_empty = |queue| List.is_empty(queue.pending)
+
+    ## True when pending items have reached or exceeded configured capacity.
+    is_full : Queue(payload) -> Bool
+    is_full = |queue| List.len(queue.pending) >= queue.capacity
+
+    ## Remaining free slots before `enqueue` returns `Err(Full)`.
+    available_capacity : Queue(payload) -> U64
+    available_capacity = |queue| {
+        len = List.len(queue.pending)
+        if len >= queue.capacity { 0 } else { queue.capacity - len }
+    }
+
+    ## Highest sequence number currently in the queue (returns `Ok(through)` when empty).
+    tail : Queue(payload) -> Try(U64, [Exhausted])
+    tail = |queue| {
+        len = List.len(queue.pending)
+        if len > 18446744073709551615 - queue.through { Err(Exhausted) }
+        else { Ok(queue.through + len) }
+    }
+
+    ## Inclusive last sequence number in a replayed batch, useful as `sent_through`.
+    batch_last : Batch(payload) -> Try(U64, [Empty, Exhausted])
+    batch_last = |batch| {
+        len = List.len(batch.items)
+        if len == 0 { Err(Empty) }
+        else if len - 1 > 18446744073709551615 - batch.first { Err(Exhausted) }
+        else { Ok(batch.first + (len - 1)) }
+    }
 }
+
+expect {
+    q0 : Outbox.Queue(Str)
+    q0 = Outbox.empty(10, 2)
+    Outbox.is_empty(q0) and Outbox.pending_count(q0) == 0 and Outbox.available_capacity(q0) == 2 and Outbox.tail(q0) == Ok(10)
+}
+expect {
+    q0 : Outbox.Queue(Str)
+    q0 = Outbox.empty(10, 2)
+    match Outbox.enqueue(q0, "a") {
+        Ok(q1) => match Outbox.enqueue(q1, "b") {
+            Ok(q2) => Outbox.is_full(q2) and Outbox.available_capacity(q2) == 0 and Outbox.tail(q2) == Ok(12)
+            Err(_) => Bool.False
+        }
+        Err(_) => Bool.False
+    }
+}
+expect Outbox.batch_last({ first: 11, items: ["a", "b"] }) == Ok(12)
+expect Outbox.batch_last({ first: 11, items: [] }) == Err(Empty)
+expect Outbox.batch_last({ first: 18446744073709551615, items: ["a"] }) == Ok(18446744073709551615)
+expect Outbox.batch_last({ first: 18446744073709551615, items: ["a", "b"] }) == Err(Exhausted)
