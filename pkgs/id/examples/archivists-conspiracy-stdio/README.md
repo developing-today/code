@@ -26,5 +26,5 @@ for one case cannot replace the other notebook.
 
 Use bell to investigate The Bell at Midnight. Its four chronological
 watches replace rooms; options reveals the order. You can switch away
-and come back without losing the grid. The third case stays in memory
-for the current session; Folio and Seal retain their portable saves.
+and come back without losing the grid. All three cases support portable saves.
+Select the matching case before loading its checkpoint.

@@ -105,3 +105,23 @@ assert bell[17][-1] == "SAVE AC1:seal:vm,--,--,--:0" and bell[19][-1] == "SAVE A
 assert bell[20][:-1] == bell[15][:-1] and bell[21][-1].startswith("Case closed."), bell
 assert bell[22][:-1] == bell[4][:-1] and bell[23][-1] == "BYE archivists-conspiracy", bell
 print("ID_ARCHIVISTS_NATIVE_BELL_OK")
+
+commands = ("set mara loft note", "seal", "set ivo vault map", "bell",
+            "set faris dusk quill", "save", "restart", "load AC1:seal:vm,--,--,--:0",
+            "load AC1:bell:--,uq,--,--:0", "load AC1:bell:dq,mc,ub,nl:1",
+            "save", "load AC1:bell:dc,mq,ub,nl:1", "clear lio", "save",
+            "seal", "save", "folio", "save", "quit")
+run = subprocess.run([str(native)], input="\n".join(commands) + "\n",
+                     check=True, capture_output=True, text=True, timeout=20)
+bell_saved = [part.splitlines() for part in re.split(r"(?m)(?=^ARCHIVIST )", run.stdout)
+              if part.startswith("ARCHIVIST ")]
+assert len(bell_saved) == len(commands) + 1 and all(len(f) == 3 for f in bell_saved), bell_saved
+assert bell_saved[6][-1] == "SAVE AC1:bell:--,uq,--,--:0", bell_saved
+assert bell_saved[8][:-1] == bell_saved[7][:-1] and bell_saved[8][-1] == "ERROR invalid AC1 checkpoint", bell_saved
+assert bell_saved[9][:-1] == bell_saved[6][:-1] and bell_saved[9][-1] == "LOADED AC1", bell_saved
+assert bell_saved[10][:-1] == bell_saved[9][:-1] and bell_saved[10][-1] == "ERROR invalid AC1 checkpoint", bell_saved
+assert bell_saved[11] == bell_saved[6] and bell_saved[12][0] == "ARCHIVIST bell solved", bell_saved
+assert bell_saved[13][:-1] == bell_saved[12][:-1] and bell_saved[13][-1].startswith("Case closed."), bell_saved
+assert bell_saved[14][-1] == "SAVE AC1:bell:dc,mq,ub,nl:1", bell_saved
+assert bell_saved[16][-1] == "SAVE AC1:seal:vm,--,--,--:0" and bell_saved[18][-1] == "SAVE AC1:folio:ln,--,--:0", bell_saved
+print("ID_ARCHIVISTS_NATIVE_BELL_RESUME_OK")
