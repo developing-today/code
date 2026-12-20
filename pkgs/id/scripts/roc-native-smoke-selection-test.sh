@@ -151,11 +151,21 @@ git add .; git commit -qm tower_host
 tower_host="$(git rev-parse HEAD)"
 [[ "$(bash "$runner" --list-changed "$tower_core" "$tower_host")" == tower-shift-stdio ]]
 
+mkdir -p pkgs/id/packages/id-bastion-turn pkgs/id/examples/bastion-turn-stdio
+touch pkgs/id/packages/id-bastion-turn/Bastion.roc
+git add .; git commit -qm bastion_core
+bastion_core="$(git rev-parse HEAD)"
+[[ "$(bash "$runner" --list-changed "$tower_host" "$bastion_core")" == bastion-turn-stdio ]]
+touch pkgs/id/examples/bastion-turn-stdio/smoke.py
+git add .; git commit -qm bastion_host
+bastion_host="$(git rev-parse HEAD)"
+[[ "$(bash "$runner" --list-changed "$bastion_core" "$bastion_host")" == bastion-turn-stdio ]]
+
 mkdir -p pkgs/id/examples/roc-stdio
 touch pkgs/id/examples/roc-stdio/platform.roc
 git add .; git commit -qm shared
 shared="$(git rev-parse HEAD)"
-[[ "$(bash "$runner" --list-changed "$tower_host" "$shared")" == "$(bash "$runner" --list)" ]]
+[[ "$(bash "$runner" --list-changed "$bastion_host" "$shared")" == "$(bash "$runner" --list)" ]]
 if bash "$runner" --list-changed --help "$shared"; then exit 1; else [[ $? -eq 64 ]]; fi
 
 # A failed first fixture does not skip a second one. Validate aggregate status.

@@ -2,7 +2,7 @@
 # Run explicit, real native build-and-command transcripts for standalone Roc apps.
 set -euo pipefail
 
-apps=(archivists-conspiracy-stdio axiom-blocks-stdio brass-lantern-stdio cage-sudoku-stdio chomper-maze-stdio clockwork-courier-stdio daily-lexicon-stdio dragon-inn-stdio ember-engine-stdio festival-flags-stdio lexicon-ledger-stdio mml-midi-file orb-merge-stdio prism-match-stdio star-sector-stdio tetromino-stdio tower-shift-stdio)
+apps=(archivists-conspiracy-stdio axiom-blocks-stdio bastion-turn-stdio brass-lantern-stdio cage-sudoku-stdio chomper-maze-stdio clockwork-courier-stdio daily-lexicon-stdio dragon-inn-stdio ember-engine-stdio festival-flags-stdio lexicon-ledger-stdio mml-midi-file orb-merge-stdio prism-match-stdio star-sector-stdio tetromino-stdio tower-shift-stdio)
 
 usage() {
   printf '%s\n' 'Usage: roc-native-smoke.sh --list | --all | --changed BASE HEAD | --list-changed BASE HEAD | <example> [<example> ...]'
@@ -12,6 +12,7 @@ binary_for() {
   case "$1" in
     archivists-conspiracy-stdio) printf '%s\n' archivists-conspiracy ;;
     axiom-blocks-stdio) printf '%s\n' axiom-blocks ;;
+    bastion-turn-stdio) printf '%s\n' bastion-turn ;;
     brass-lantern-stdio) printf '%s\n' brass-lantern ;;
     cage-sudoku-stdio) printf '%s\n' cage-sudoku ;;
     chomper-maze-stdio) printf '%s\n' chomper-maze ;;
@@ -51,6 +52,7 @@ packages_for() {
   case "$1" in
     archivists-conspiracy-stdio) printf '%s\n' id-archivists-conspiracy ;;
     axiom-blocks-stdio) printf '%s\n' id-axiom-rules ;;
+    bastion-turn-stdio) printf '%s\n' id-bastion-turn ;;
     brass-lantern-stdio) printf '%s\n' id-brass-lantern id-ui-widgets ;;
     cage-sudoku-stdio) printf '%s\n' id-cage-sudoku ;;
     chomper-maze-stdio) printf '%s\n' id-chomper-maze ;;
