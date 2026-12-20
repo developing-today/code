@@ -7,7 +7,7 @@ Arena := {}.{
 
     ## Rules are positive and repeated occurrences have no extra effect.
     enabled : List(WordRules.Occurrence), WordRules.Noun, WordRules.Property -> Bool
-    enabled = |rules, noun, property| List.any(rules, |rule| rule.noun == noun and rule.property == property)
+    enabled = |rules, noun, property| List.any(rules, |rule| same_noun(rule.noun, noun) and same_property(rule.property, property))
 
     ## Objects use row-major cell indices; the caller supplies the current
     ## layout. A controlled object must share a cell with a distinct goal
@@ -29,4 +29,22 @@ Arena := {}.{
             ))
         }
     }
+}
+
+same_noun : WordRules.Noun, WordRules.Noun -> Bool
+same_noun = |a, b| match (a, b) {
+    (WordRules.Noun.Avatar, WordRules.Noun.Avatar) => Bool.True
+    (WordRules.Noun.Crate, WordRules.Noun.Crate) => Bool.True
+    (WordRules.Noun.Gate, WordRules.Noun.Gate) => Bool.True
+    (WordRules.Noun.Wall, WordRules.Noun.Wall) => Bool.True
+    _ => Bool.False
+}
+
+same_property : WordRules.Property, WordRules.Property -> Bool
+same_property = |a, b| match (a, b) {
+    (WordRules.Property.Controlled, WordRules.Property.Controlled) => Bool.True
+    (WordRules.Property.Pushable, WordRules.Property.Pushable) => Bool.True
+    (WordRules.Property.Solid, WordRules.Property.Solid) => Bool.True
+    (WordRules.Property.Goal, WordRules.Property.Goal) => Bool.True
+    _ => Bool.False
 }
