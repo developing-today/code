@@ -17,7 +17,7 @@ init : U64 -> Model
 init = |seed| { game: Game.new(seed), seed, moves: [], ghost: [], reply: "Type help for drop commands." }
 
 help : Str
-help = "COMMANDS: drop <column 0-9> <spawn|right|reverse|left>; preview <column> <facing>; hide; next; undo; score; save; load <checkpoint>; restart; quit."
+help = "COMMANDS: drop <column 0-9> <spawn|right|reverse|left>; preview <column> <facing>; hide; next; undo; score; seed; challenge <seed>; save; load <checkpoint>; restart; quit."
 
 update : Model, Str -> Model
 update = |model, raw| {
@@ -45,6 +45,11 @@ update = |model, raw| {
         ["score"] => match Score.evaluate(model.seed, model.moves) {
             Err(_) => { ..model, reply: "ERROR current replay cannot be scored" }
             Ok(total) => { ..model, reply: "SCORE points=${U64.to_str(total.points)} lines=${U64.to_str(total.lines)} turns=${U64.to_str(total.turns)}" }
+        }
+        ["seed"] => { ..model, reply: "CHALLENGE ${U64.to_str(model.seed)}" }
+        ["challenge", raw_seed] => match read_seed(raw_seed) {
+            Err(_) => { ..model, reply: "ERROR expected a canonical unsigned 64-bit seed" }
+            Ok(seed) => { ..init(seed), reply: "STARTED challenge ${U64.to_str(seed)}" }
         }
         ["save"] => { ..model, reply: "SAVE ${checkpoint(model)}" }
         ["load", saved] => restore(model, saved)
