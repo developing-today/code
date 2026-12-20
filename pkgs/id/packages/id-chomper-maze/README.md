@@ -10,3 +10,8 @@ Pellets award 10, power pellets award 50 and power lasts four turns including
 pickup. A powered contact awards 200 and respawns the ghost. Unpowered
 contact loses; the final pellet otherwise wins without another ghost move.
 This package has no clock, terminal, sprites, or hosted game.
+
+Ghost decisions use one flood of the player's connected area, adding each
+reachable cell to the frontier once. Ghost selection preserves the existing
+north/east/south/west tie order for chase and flee. An isolated ghost stays
+put. The rules and checkpoint replay format do not change.

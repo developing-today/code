@@ -77,3 +77,22 @@ expect match Maze.from_map(normal) {
         _ => Bool.False
     }
 }
+
+tie : Str
+tie = Str.join_with(["#######", "#.    #", "# P   #", "#  G  #", "#     #", "#     #", "#######"], "")
+
+expect match Maze.from_map(tie) {
+    Ok(start) => match (Maze.play(start, Maze.Direction.Wait), Maze.play({ ..start, power: 2 }, Maze.Direction.Wait)) {
+        (Ok(chase), Ok(flee)) => chase.ghost == 17 and flee.ghost == 25 and flee.power == 1
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+disconnected : Str
+disconnected = Str.join_with(["#######", "#P.####", "#######", "####G #", "####  #", "#######", "#######"], "")
+
+expect match turns(disconnected, [Maze.Direction.Wait, Maze.Direction.Wait]) {
+    Ok(next) => next.player == 8 and next.ghost == 25 and next.points == 0 and Maze.remaining(next) == 1
+    _ => Bool.False
+}

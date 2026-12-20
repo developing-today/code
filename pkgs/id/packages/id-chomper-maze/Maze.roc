@@ -123,11 +123,11 @@ add_points = |n, added| if n > 18446744073709551615 - added { 184467440737095516
 
 move_ghost : Maze.State -> U64
 move_ghost = |state| {
-    initial = List.map_with_index(state.tiles, |_, i| if i == state.player { 0.U64 } else { 99 })
-    distances = List.fold(state.tiles, initial, |known, _| spread(state.tiles, known))
+    distances = distances_from(state.tiles,
+        { queue: [state.player], head: 0, known: Dict.insert(Dict.empty(), state.player, 0) })
     chosen = List.fold(neighbors(state.tiles, state.ghost), { cell: state.ghost, distance: 99, found: Bool.False },
         |best, cell| {
-            distance = List.get(distances, cell) ?? 99
+            distance = Dict.get(distances, cell) ?? 99
             better = if state.power > 0 { distance > best.distance } else { distance < best.distance }
             if distance < 99 and (!best.found or better) { { cell, distance, found: Bool.True } }
             else { best }
@@ -135,14 +135,20 @@ move_ghost = |state| {
     chosen.cell
 }
 
-spread : List(U8), List(U64) -> List(U64)
-spread = |tiles, distances| List.map_with_index(distances, |distance, cell| {
-    if distance < 99 or !open(tiles, cell) { distance }
-    else {
-        best = List.fold(neighbors(tiles, cell), 99.U64, |current, index| {
-            next = List.get(distances, index) ?? 99
-            if next < current { next } else { current }
-        })
-        if best < 99 { best + 1 } else { 99 }
+Frontier : { queue : List(U64), head : U64, known : Dict(U64, U64) }
+
+## Mark tiles when queued, so a reachable cell is expanded only once.
+distances_from : List(U8), Frontier -> Dict(U64, U64)
+distances_from = |tiles, frontier| match List.get(frontier.queue, frontier.head) {
+    Err(_) => frontier.known
+    Ok(current) => {
+        distance = (Dict.get(frontier.known, current) ?? 0) + 1
+        updated = List.fold(neighbors(tiles, current), { ..frontier, head: frontier.head + 1 },
+            |acc, candidate| {
+                if Dict.contains(acc.known, candidate) { acc }
+                else { { ..acc, queue: List.append(acc.queue, candidate),
+                    known: Dict.insert(acc.known, candidate, distance) } }
+            })
+        distances_from(tiles, updated)
     }
-})
+}
