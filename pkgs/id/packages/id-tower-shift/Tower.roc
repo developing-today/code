@@ -1,4 +1,4 @@
-## Deterministic rules shared by Tower Shift hosts. Disks are smallest-first.
+## Deterministic zero-dependency rules shared by Tower Shift hosts. Disks are smallest-first.
 Tower := {}.{
     Peg := [A, B, C].{}
     Size := [Three, Four, Five].{}
