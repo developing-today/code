@@ -25,6 +25,19 @@ docs="$(git rev-parse HEAD)"
 [[ -z "$(bash "$runner" --list-changed "$base" "$docs")" ]]
 [[ "$(bash "$runner" --changed "$base" "$docs")" == ID_ROC_NATIVE_SMOKE_NO_CHANGES ]]
 
+printf '%s\n' dirty >pkgs/id/examples/cage-sudoku-stdio/README.md
+[[ -z "$(bash "$runner" --list-changed "$base" "$docs")" ]]
+if result="$(bash "$runner" --changed "$base" "$docs" 2>&1)"; then exit 1; else [[ $? -eq 64 ]]; fi
+grep -Fx 'Tracked changes in the checkout; use a clean checkout for --changed.' <<<"$result"
+git add pkgs/id/examples/cage-sudoku-stdio/README.md
+if result="$(bash "$runner" --changed "$base" "$docs" 2>&1)"; then exit 1; else [[ $? -eq 64 ]]; fi
+grep -Fx 'Tracked changes in the checkout; use a clean checkout for --changed.' <<<"$result"
+git restore --staged --worktree -- pkgs/id/examples/cage-sudoku-stdio/README.md
+touch local-untracked-note
+[[ "$(bash "$runner" --changed "$base" "$docs")" == ID_ROC_NATIVE_SMOKE_NO_CHANGES ]]
+rm -- local-untracked-note
+
+
 touch "pkgs/id/examples/cage-sudoku-stdio/with space.roc"
 git add .; git commit -qm cage
 cage="$(git rev-parse HEAD)"

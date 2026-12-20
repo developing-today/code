@@ -22,7 +22,11 @@ the others, but the final status is nonzero. The all-passed marker is
 
 Pass `--list-changed BASE HEAD` for a read-only selection preview, or
 `--changed BASE HEAD` to run it on the exact checked-out `HEAD`. Both Git
-commits must be available. App or package changes select that example,
+commits must be available. Changed-mode execution also refuses staged or
+unstaged tracked edits, so a checkout cannot report evidence for one commit
+while using edits from another. The selection preview still works with local
+edits because it compares only the supplied commits. App or package changes
+select that example,
 shared native tooling changes select every supported example, and documentation-only changes
 select none. No selected examples is a successful no-op, reported as
 `ID_ROC_NATIVE_SMOKE_NO_CHANGES`. Cage Sudoku covers both playable sizes.
