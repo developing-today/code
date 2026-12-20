@@ -71,4 +71,50 @@ Outbox := {}.{
         }
     }
 
+    ## Construct an empty outbox at sequence watermark zero with the given capacity.
+    empty : U64 -> Queue(payload)
+    empty = |capacity| { through: 0, pending: [], capacity }
+
+    ## Number of unacknowledged items currently retained in the outbox.
+    len : Queue(payload) -> U64
+    len = |queue| List.len(queue.pending)
+
+    ## Whether the outbox currently holds no unacknowledged items.
+    is_empty : Queue(payload) -> Bool
+    is_empty = |queue| List.len(queue.pending) == 0
+
+    ## Whether the outbox has reached or exceeded its configured capacity.
+    is_full : Queue(payload) -> Bool
+    is_full = |queue| List.len(queue.pending) >= queue.capacity
+
+    ## Number of additional items that can be enqueued before reaching capacity.
+    remaining_capacity : Queue(payload) -> U64
+    remaining_capacity = |queue| {
+        used = List.len(queue.pending)
+        if queue.capacity > used { queue.capacity - used } else { 0 }
+    }
+
+    ## Highest sequence number represented by this outbox (acknowledged or pending).
+    tail : Queue(payload) -> Try(U64, [Exhausted])
+    tail = |queue| {
+        used = List.len(queue.pending)
+        if used > 18446744073709551615 - queue.through {
+            Err(Exhausted)
+        } else {
+            Ok(queue.through + used)
+        }
+    }
+
+    ## Count pending items strictly after `sent_through` without modifying the queue.
+    unsent_count : Queue(payload), U64 -> Try(U64, [BeyondTail])
+    unsent_count = |queue, sent_through| {
+        used = List.len(queue.pending)
+        skipped = if sent_through > queue.through { sent_through - queue.through } else { 0 }
+        if skipped > used {
+            Err(BeyondTail)
+        } else {
+            Ok(used - skipped)
+        }
+    }
+
 }

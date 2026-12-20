@@ -368,6 +368,27 @@ expect {
     List.all([0, 19, 20, 21, 22, 23, 24, 18446744073709551615], |cursor|
         List.all([0, 1, 2, 3, 20], |limit| replay_page_matches_model(fixture_queue, cursor, limit)))
 }
+expect {
+    fresh : Outbox.Queue(Str)
+    fresh = Outbox.empty(3)
+    full = Outbox.restore(20, ["a", "b", "c"], 3) ?? crash "full outbox"
+    partial = Outbox.restore(20, ["a"], 3) ?? crash "partial outbox"
+    Outbox.is_empty(fresh) and
+        !Outbox.is_full(fresh) and
+        Outbox.len(fresh) == 0 and
+        Outbox.remaining_capacity(fresh) == 3 and
+        Outbox.tail(fresh) == Ok(0) and
+        Outbox.is_full(full) and
+        Outbox.remaining_capacity(full) == 0 and
+        Outbox.tail(full) == Ok(23) and
+        Outbox.remaining_capacity(partial) == 2 and
+        Outbox.unsent_count(full, 18) == Ok(3) and
+        Outbox.unsent_count(full, 20) == Ok(3) and
+        Outbox.unsent_count(full, 22) == Ok(1) and
+        Outbox.unsent_count(full, 23) == Ok(0) and
+        Outbox.unsent_count(full, 24) == Err(BeyondTail)
+}
+expect Outbox.tail({ through: ceiling, pending: ["overflow"], capacity: 1 }) == Err(Exhausted)
 
 # Model edits as a set of distinct values different from the saved base.
 reconcile_matches_value_set = |base, left, right, actual| {
