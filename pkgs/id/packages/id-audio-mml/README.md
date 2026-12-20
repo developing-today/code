@@ -33,3 +33,9 @@ accidental byte. Inputs are capped at 512 bytes and 128 tokens. Tempo
 controls, ties, and playback are not implemented.
 
 Midi.encode returns Standard MIDI File format 0 bytes for one monophonic Track.Timeline. It preserves leading and trailing silence, sets constant tempo, and rejects invalid or overlapping events. Reference: https://midi.org/standard-midi-files .
+
+The source starts with quarter-note default duration. An l directive,
+such as l8 or l8., sets the length for subsequent notes and rests that
+omit a denominator. Explicit lengths override that default for one token.
+A dot on an implicit note still means one dot, even when the default
+is already dotted. Changing the default does not consume time or a token.
