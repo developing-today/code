@@ -23,3 +23,7 @@ digits. `load <token>` switches to that size and recomputes puzzle completion.
 It rejects altered clues, rule conflicts, bad digits, and noncanonical sizes.
 Successful load clears undo history; a failed load changes nothing. This is
 not a hosted save or proof of a ranked score.
+
+Use `candidates <cell>` on a blank cell to list digits that would pass the
+current row, column, box, and cage checks. It does not solve ahead, place
+a digit, or add an undo step. This works for both tutorial sizes.
