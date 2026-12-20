@@ -55,7 +55,10 @@ journal = |state| {
     cellar_open = Inn.cellar_open(state)
     count = if cellar_open {
         List.len(List.keep_if([Inn.Order.Provisions, Inn.Order.Preserves, Inn.Order.Crates], |order|
-            match Inn.dispatch_order(state, order) { Ok(_) => Bool.True, _ => Bool.False }))
+            match Inn.dispatch_order(state, order) {
+                Ok(_) => Bool.True
+                _ => Bool.False
+            }))
     } else { 0 }
     cellar_status = if cellar_open { QuestLog.Status.Done } else { QuestLog.Status.Active }
     repairs = daily_status(state, Inn.Action.Repair, state.repaired)
@@ -82,7 +85,10 @@ journal = |state| {
 daily_status : Inn.State, Inn.Action, Bool -> QuestLog.Status
 daily_status = |state, action, done| {
     if done { QuestLog.Status.Done }
-    else { match Inn.act(state, action) { Ok(_) => QuestLog.Status.Ready, _ => QuestLog.Status.Active } }
+    else { match Inn.act(state, action) {
+        Ok(_) => QuestLog.Status.Ready
+        _ => QuestLog.Status.Active
+    } }
 }
 
 journal_line : QuestLog.Entry -> Str
