@@ -98,3 +98,24 @@ func TestSamplingIncludeContextReachesOnlyAClientThatDeclaredSamplingContext(t *
 		t.Errorf("includeContext must pass verbatim to a host that declared sampling.context: %s", out)
 	}
 }
+
+func TestSamplingIncludeContextIsPreservedBeforeContextCapabilityRevision(t *testing.T) {
+	q := mcpserver.Question{ID: "s", Method: "sampling/createMessage",
+		Params: json.RawMessage(`{"messages":[],"maxTokens":5,"includeContext":"allServers"}`)}
+
+	for _, revision := range []string{"2024-11-05", "2025-03-26", "2025-06-18"} {
+		t.Run(revision, func(t *testing.T) {
+			out, err := q.ParamsFor(peer(revision, `{"sampling":{}}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got map[string]any
+			if err := json.Unmarshal(out, &got); err != nil {
+				t.Fatal(err)
+			}
+			if got["includeContext"] != "allServers" {
+				t.Errorf("pre-capability revision must preserve schema-defined includeContext: %s", out)
+			}
+		})
+	}
+}

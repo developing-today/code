@@ -720,7 +720,7 @@ func (q Question) paramsFor(p Peer) (json.RawMessage, error) {
 			}
 		}
 	}
-	if q.Method == "sampling/createMessage" && !p.CanSampleContext() {
+	if q.Method == "sampling/createMessage" && AtLeast(p.Version, "2025-11-25") && !p.CanSampleContext() {
 		// includeContext asks the client to fold its conversation
 		// context into the completion; only a client that declared
 		// sampling.context may be asked for it. Dropping the field
