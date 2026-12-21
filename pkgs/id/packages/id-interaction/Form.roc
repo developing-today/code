@@ -16,6 +16,38 @@ Form := {}.{
                 Err(failure) => List.append(problems, failure)
             })
     }
+
+    ## Decode an optional text field: return Ok(Absent) when missing while
+    ## preserving Duplicate and NotText shape failures.
+    optional_text : List(Entry), Str -> Try([Present(Str), Absent], Failure)
+    optional_text = |entries, name| match Form.text(entries, name) {
+        Ok(value) => Ok(Present(value))
+        Err(failure) => match failure.reason {
+            Missing => Ok(Absent)
+            _ => Err(failure)
+        }
+    }
+
+    ## Return Bool.True when every required field in schema order decodes cleanly.
+    is_valid : List(Entry), List(Str) -> Bool
+    is_valid = |entries, names| all_valid(entries, names, 0)
+
+    ## Count how many entries carry the exact given field name.
+    present_count : List(Entry), Str -> U64
+    present_count = |entries, name| {
+        List.fold(entries, 0, |acc, entry| if entry.name == name { acc + 1 } else { acc })
+    }
+
+    ## Return Bool.True when at least one entry matches the exact field name.
+    has_field : List(Entry), Str -> Bool
+    has_field = |entries, name| Form.present_count(entries, name) > 0
+
+    ## Return Bool.True when the field is present once with a text payload.
+    has_text : List(Entry), Str -> Bool
+    has_text = |entries, name| match Form.text(entries, name) {
+        Ok(_) => Bool.True
+        Err(_) => Bool.False
+    }
 }
 
 scan : List(Form.Entry), Str, U64, [Unseen, Seen(Str), Other] -> Try(Str, Form.Failure)
@@ -40,5 +72,55 @@ scan = |entries, name, index, found| match List.get(entries, index) {
                 _ => Err({ field: name, reason: Duplicate })
             }
         }
+    }
+}
+
+all_valid : List(Form.Entry), List(Str), U64 -> Bool
+all_valid = |entries, names, index| match List.get(names, index) {
+    Err(_) => Bool.True
+    Ok(name) => match Form.text(entries, name) {
+        Ok(_) => all_valid(entries, names, index + 1)
+        Err(_) => Bool.False
+    }
+}
+
+expect {
+    entries = [
+        { name: "title", value: Text("hello") },
+        { name: "file", value: NonText },
+        { name: "tag", value: Text("a") },
+        { name: "tag", value: Text("b") },
+    ]
+    Form.has_field(entries, "title") == Bool.True
+        and Form.has_field(entries, "missing") == Bool.False
+        and Form.present_count(entries, "tag") == 2
+        and Form.has_text(entries, "title") == Bool.True
+        and Form.has_text(entries, "file") == Bool.False
+        and Form.has_text(entries, "tag") == Bool.False
+        and Form.is_valid(entries, ["title"]) == Bool.True
+        and Form.is_valid(entries, ["title", "missing"]) == Bool.False
+}
+
+expect {
+    entries = [{ name: "title", value: Text("hello") }]
+    match Form.optional_text(entries, "note") {
+        Ok(Absent) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect {
+    entries = [{ name: "title", value: Text("hello") }]
+    match Form.optional_text(entries, "title") {
+        Ok(Present(v)) => v == "hello"
+        _ => Bool.False
+    }
+}
+
+expect {
+    entries = [{ name: "file", value: NonText }]
+    match Form.optional_text(entries, "file") {
+        Err(f) => f.reason == NotText
+        _ => Bool.False
     }
 }

@@ -150,6 +150,53 @@ Drills run when the operator runs them; a built-in schedule is not built yet (#1
 
 `id host drill-status <ROOT> [<WORLD>] [--max-age <DURATION>]` is the alarm for when no recent drill has passed. It reads `.drills.jsonl` and prints one line per world (every world the host file records, plus every world a deletion tombstone names, or just `<WORLD>`): `fresh` or `stale`, how long ago the newest passing drill finished, and how long ago the newest attempt finished and how it ended. A world is fresh when a drill passed within `--max-age` (default `7d`); a later failed drill is shown but does not cancel a pass still inside the window. It exits non-zero and names the stale worlds when any world has no recent pass, including one that has never been drilled, so a monitor can run it on its own schedule. It only reads the record and never runs a drill. A deleted world reads `deleted`, not `stale`, and never fails the alarm.
 
+### Preview a drill plan without running anything
+
+The [offline drill-plan example](../../crates/id-worlds/examples/drill_plan_preview.rs)
+lets you check the cadence and per-run cap using a synthetic JSON fixture. It
+does not open a host data root, read keys, install a timer, or run a drill.
+For example, save the following as `pkgs/id/drill-preview.json` in a
+disposable checkout or scratch branch you will dispatch:
+
+```json
+{"now_secs":1000000,"worlds":["alpha","beta"],"records":[],"max_per_run":1}
+```
+
+Run the example with Fleet on the ref containing that synthetic file:
+
+```sh
+ref=YOUR_PUSHED_SHA
+fleet queue dispatch --repo developing-today/code --ref "$ref" \
+  --command 'nix develop --accept-flake-config ./pkgs/id --command bash -c "cd pkgs/id && CARGO_INCREMENTAL=0 cargo run --locked -p id-worlds --example drill_plan_preview -- drill-preview.json"' \
+  --dispatch --json
+```
+
+This fixture recommends `alpha` under `run_now` and puts `beta` under
+`deferred` because the cap is one. `next_run_at_secs` is `1000000`: the
+planner has work due at the fixture clock. With no work due it reports the
+soonest upcoming timestamp, or `null` when nothing remains to schedule.
+`drills_started` is always zero. A preview is not evidence that any backup
+is restorable.
+
+## What a recovery check proves
+
+Use the check that matches the failure you are preparing for. A passing
+in-place reopen, a simulated storage fault, and a restore from another host
+answer different questions.
+
+| Failure to cover | Evidence to collect | What a pass does not establish |
+| --- | --- | --- |
+| Local redb process or storage failure | Replay the [redb fault corpus](../../tests/crash/main.rs) or reopen a stopped fixture. Compare the last acknowledged operations with the recovered prefix. The fault harness varies which unsynced writes survive, rather than merely restarting cleanly. | Recovery of files that disappeared with the machine, or safety on every physical device. |
+| Portable world recovery | Use the [host drill](#checking-that-a-hosted-world-restores-restore-drills) for a local replay comparison. For loss of a machine, restore the retained signed export on a fresh permitted host and compare its journal fingerprint and expected objects with a saved inventory. | A different backend's physical WAL or the contents of worlds outside the export. |
+| A genuine SQLite WAL database used by an adapter | Use a consistent SQLite-aware backup and run a separate restore drill at a recorded recovery point. SQLite documents that [the WAL is part of the database state](https://www.sqlite.org/wal.html); copying the main file alone is not proof of a consistent recovery. | An equivalent off-box recovery point for redb or a reason to change the hosted backend choice. |
+
+Prioritize an isolated off-box restore over changing engines. Record the
+export's revision or frontier, last acknowledged operation, restored
+fingerprint and the location tested. If the artifact is missing or only the
+source reopened, mark off-box recovery as unverified. The
+[ID operations research plan](../research/research-operations.md) tracks the
+broader cross-backend comparison.
+
 ## Deleting one hosted world
 
 `id host delete-world <ROOT> <WORLD>` deletes a world everywhere the host holds it, under the [world-archive contract](../design/world-archive-contract.md) §3. It first exports the live journal, signed by the host key, and appends the deletion tombstone — the world's identity, journal head and journal digest from that export's manifest — to `.drills.jsonl`; a deletion that cannot record its tombstone does not proceed. Then it removes every snapshot set the host holds for the world, the world's live directory, and the host file's record of it. The drill record is only ever appended to, so the audit trail shows the world was drilled, then deleted, in that order. Exports the owner copied off the host are outside its reach; the tombstone is the contract's answer for those copies. Like the drills, it acts on the data root directly: stop the host first.

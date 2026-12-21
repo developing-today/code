@@ -37,7 +37,6 @@ fn atlas_github_comments_bin() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_atlas-github-comments")))
 }
 
-
 fn run(binary: &Path, args: &[&str]) -> Output {
     Command::new(binary).args(args).output().unwrap()
 }
@@ -96,7 +95,10 @@ fn atlas_sweep_exit_codes() {
     let bin = atlas_sweep_bin();
     // Usage: missing --state-dir, unknown action, bad source class.
     assert_eq!(code(&run(&bin, &[])), 2);
-    assert_eq!(code(&run(&bin, &["--state-dir", "/tmp", "bogus-action"])), 2);
+    assert_eq!(
+        code(&run(&bin, &["--state-dir", "/tmp", "bogus-action"])),
+        2
+    );
     assert_eq!(
         code(&run(
             &bin,

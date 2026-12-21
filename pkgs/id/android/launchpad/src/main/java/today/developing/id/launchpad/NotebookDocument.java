@@ -9,6 +9,7 @@ import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 
 /** Narrow wire contract for the offline Notebook. No paths, arbitrary MIME or URI parameters. */
 final class NotebookDocument {
@@ -31,11 +32,13 @@ final class NotebookDocument {
     }
 
     static int requestId(JSONObject fields) {
+        if (fields == null) return 0;
         Object value = fields.opt("id");
         return value instanceof Integer && (Integer) value > 0 ? (Integer) value : 0;
     }
 
     static NotebookDocument parse(JSONObject fields) throws IOException, JSONException {
+        if (fields == null) throw new IOException("Invalid request.");
         int id = requestId(fields);
         if (id == 0) throw new IOException("Invalid request.");
         if ("open".equals(fields.opt("action")) && fields.length() == 2)
@@ -52,8 +55,11 @@ final class NotebookDocument {
             case "roc": mime = "text/x-roc"; break;
             default: throw new IOException("Unsupported export type.");
         }
-        String stem = fields.optString("name", "Notebook");
-        if (stem.endsWith("." + format)) stem = stem.substring(0, stem.length() - format.length() - 1);
+        Object rawName = fields.opt("name");
+        String stem = rawName instanceof String ? (String) rawName : "Notebook";
+        if (stem.toLowerCase(Locale.ROOT).endsWith("." + format)) {
+            stem = stem.substring(0, stem.length() - format.length() - 1);
+        }
         if (!stem.matches("[\\p{L}\\p{N}][\\p{L}\\p{N} _-]{0,79}")) stem = "Notebook";
         String text = fields.getString("text");
         if (text.length() > EXPORT_LIMIT) throw new IOException("Export exceeds 1 MiB.");
@@ -65,6 +71,7 @@ final class NotebookDocument {
     }
 
     static String read(InputStream input) throws IOException {
+        if (input == null) throw new IOException("Missing document stream.");
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         byte[] block = new byte[8192];
         int count;

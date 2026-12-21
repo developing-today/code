@@ -82,6 +82,14 @@ a{color:var(--green)}
 #pilot,#tryPilot{text-align:center}
 @media(max-width:670px){header{justify-content:center}header .grow{display:none}header h1{margin-right:auto}#galleryBtn{flex-basis:auto}#home{font-size:11px}}
 #grid img{width:min(64px,100%);aspect-ratio:1;object-fit:contain;image-rendering:pixelated}
+/* Mid-tone squares keep both ink and white pixels visible in transparent pack previews. */
+#grid .pack button>:is(img,canvas){
+  background-color:#777;
+  background-image:conic-gradient(#888 25%,transparent 0 50%,#888 0 75%,transparent 0);
+  background-size:12px 12px;
+  border-radius:4px;
+}
+
 #assetRef{display:flex;align-items:end;gap:6px;flex-basis:100%;min-width:0}
 #assetRef label{min-width:0;flex:1}
 #assetID{font:12px ui-monospace,monospace}

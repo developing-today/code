@@ -39,6 +39,7 @@ iroh-blobs = { version = "0.103", optional = true }
 ratatui = { version = "0.30.2", default-features = false, features = ["std", "crossterm"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"], optional = true }
+unicode-segmentation = "1.13"
 
 [dev-dependencies]
 # The behavioral completion tests (tests/behavioral.rs, #12818 slice 2

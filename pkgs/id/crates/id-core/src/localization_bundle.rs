@@ -609,6 +609,47 @@ mod tests {
     }
 
     #[test]
+    fn same_locale_overlay_order_and_provenance_are_per_message() {
+        let catalog = catalog();
+        let validate = |id: &str, publisher: &str, source: &str| {
+            catalog
+                .validate_overlay(CommunityOverlay {
+                    overlay_id: id.to_owned(),
+                    publisher_id: publisher.to_owned(),
+                    locale: "fr-CA".to_owned(),
+                    app_release: "0.1.0".to_owned(),
+                    format_version: FLUENT_FORMAT_VERSION.to_owned(),
+                    source: source.to_owned(),
+                })
+                .unwrap()
+        };
+        let first = validate("first", "one", "empty-state = Premier\n");
+        let second = validate("second", "two", "empty-state = Second\ndone-label = Terminé\n");
+        let none = MessageArguments::new();
+        for (overlays, message, text, id, publisher) in [
+            ([&first, &second], "empty-state", "Premier", "first", "one"),
+            ([&second, &first], "empty-state", "Second", "second", "two"),
+            ([&first, &second], "done-label", "Terminé", "second", "two"),
+        ] {
+            let resolved = resolve_with_fallback(&catalog, "fr-CA", &overlays, message, &none)
+                .unwrap();
+            assert_eq!(resolved.status, ResolutionStatus::CommunityOverlay);
+            assert_eq!(resolved.text, text);
+            assert_eq!(resolved.resolved_locale, "fr-CA");
+            let MessageProvenance::Community {
+                overlay_id,
+                publisher_id,
+                ..
+            } = resolved.provenance
+            else {
+                panic!("overlay text must carry overlay provenance");
+            };
+            assert_eq!(overlay_id, id);
+            assert_eq!(publisher_id, publisher);
+        }
+    }
+
+    #[test]
     fn the_base_fallback_says_why() {
         // Oracle (#22934): en-GB reaches the packaged en through its chain
         // (PackagedBase); de has no overlay (UnsupportedLocaleFallback); an

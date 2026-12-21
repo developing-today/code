@@ -746,6 +746,57 @@ mod tests {
     }
 
     #[test]
+    fn sampling_floor_does_not_mask_mismatched_measurement_context() {
+        let declaration = declaration();
+        let facts = evidence(&declaration);
+        let signed = SignedPlatformPerformanceEvidence::sign(facts.clone(), &key());
+        let other_host = "runner-x86_64-b";
+        let other_fixture = "b".repeat(64);
+        let floor = PerformanceSamplingFloor {
+            samples: std::num::NonZeroU32::new(facts.sample_count + 1).unwrap(),
+            window_ms: std::num::NonZeroU64::new(facts.measurement_window_ms + 1).unwrap(),
+        };
+        let assess = |host: &str, fixture: &str| {
+            assess_sampled_fixture_update_budget(
+                &declaration,
+                Some(&signed),
+                host,
+                fixture,
+                facts.minimum_updates_per_second,
+                floor,
+            )
+        };
+
+        assert_eq!(
+            assess(&facts.host_profile, &facts.fixture_digest),
+            Err(InsufficientPerformanceSampling {
+                observed_samples: facts.sample_count,
+                observed_window_ms: facts.measurement_window_ms,
+            }),
+        );
+        assert_eq!(
+            assess(&facts.host_profile, &other_fixture),
+            Ok(PerformanceBudgetStatus::Refused(
+                PerformanceEvidenceRefusal::FixtureDigestMismatch {
+                    expected: other_fixture.clone(),
+                    observed: facts.fixture_digest.clone(),
+                },
+            )),
+        );
+        for fixture in [&facts.fixture_digest, &other_fixture] {
+            assert_eq!(
+                assess(other_host, fixture),
+                Ok(PerformanceBudgetStatus::Refused(
+                    PerformanceEvidenceRefusal::HostProfileMismatch {
+                        expected: other_host.to_owned(),
+                        observed: facts.host_profile.clone(),
+                    },
+                )),
+            );
+        }
+    }
+
+    #[test]
     fn existing_platform_declaration_v1_fixture_stays_byte_stable() {
         let signed = declaration();
         assert_eq!(

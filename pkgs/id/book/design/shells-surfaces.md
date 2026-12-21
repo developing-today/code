@@ -29,6 +29,44 @@ Input has its own records. `2026-10-24T20-18-37Z_decision_ssh_input_modes` (2026
 
 The browser shell renders the same Screen documents as DOM. `2026-10-16T19-00-00Z_feature_guest_reflow` gives guests a `layout` entry point so a program renders against the actual viewport instead of a fixed grid, and `2026-10-16T19-30-00Z_feature_screen_widgets` adds screen widgets and the `RocText` library. The boards design, `2026-11-01_design_id2054.md`, specifies signed boards with portable themes and playable posts as a browser-first surface. The web rendering decision for the semantic pipeline is `2026-11-09_decision_id5851_assertion_tailwind_mapping.md`: a style assertion maps to Tailwind classes on the web target. The shipped web UI itself — the file browser and collaborative editor — is documented in [The web UI: pages and HTTP API](../reference/web-ui.md); this chapter covers only its place in the shell design: it is one shell among four, bound by the same contract when it joins a world.
 
+
+### Opening another server is not session migration
+
+**Proposal for [#26243](https://github.com/developing-today/code/issues/26243), not a shipped switcher.**
+The current web UI uses relative API requests and opens its world socket against the page's host.
+[Identity refresh](../../web/src/identity-refresh.ts) validates a response from that server, and
+[offline drafts](../../web/src/draft-store.ts) live in the current browser origin. Changing the
+server is therefore not the same as refreshing this identity or reattaching this editor.
+
+Start with **Open another ID server**: show the destination's full origin, offer the existing
+save or recovery controls for pending edits, then open the chosen server in a separate tab on
+an explicit action. Keep the source tab, identity, IndexedDB drafts and world session untouched.
+The destination loads its own assets and uses its own sign-in or registration state.
+Treat any draft transfer as a separate, explicit export and import; opening a destination does
+not send a document, world ticket, identity token, or local storage.
+Do not silently fall back to leaving the current page if the new tab cannot open.
+
+Accept an explicit HTTPS origin, or an HTTP loopback origin for local development.
+Do not copy user info, query parameters, fragments, or paths from a pasted address into a
+navigation target. Show the normalized host and port before opening; do not probe a typed
+address or begin a request on the user's behalf before they choose to open it.
+The button can only promise to open the second server, not that it is trustworthy or reachable.
+
+A **move to a replica** is a different operation: it requires a selected, authorized replica,
+a verified identity on that route and a saved edit boundary. Follow the
+[offline failover work](https://github.com/developing-today/code/issues/22798) for unknown
+write outcomes. A later same-identity handoff would need a destination-bound approval and
+proof of identity; it must not forward the source bearer or copy cookies. Neither operation
+belongs in the first switcher.
+
+**Acceptance for the first slice:** With two isolated origins, sign in and leave an unsent
+draft on A. Cancel once, then open B and verify the original tab still shows the edit and
+A's socket stays on A. B has only its own account state, receives no application credentials
+or private draft data from A, and starts with its own assets. Verify back on A after reload
+that the local draft is still available. Repeat with an unreachable B, pending save, blocked
+new tab and invalid pasted addresses. A same-origin identity refresh passing its unit tests
+is useful baseline evidence, not a substitute for this two-origin browser test.
+
 ### Native
 
 The native reference shell is F13.6, designed in `2026-11-01_design_id788.md` (2026-11-01): a desktop client that connects to a world host over the session protocol, renders the host's view frames, and emits only the client frames the contract already names — `input`, `paste`, `resize`, `chat`. It adds no frame kinds and needs no host change. `2026-11-08_design_id5781.md` designs the deeper Bevy incorporation: ID worlds as Bevy applications, with the journal as the only authority and the Bevy world as a materialized projection of journal positions; a Bevy application never writes world state directly, and every mutation becomes an intent submitted to the world's append gate. The native-rendering decisions sit beside it: `2026-11-08_decision_id5852_native_rendering_os_standard_controls.md` (a semantic assertion renders as an OS-standard control on native targets) and `2026-11-08_decision_id5853_custom_gui_rendering_overrides.md` (custom GUI rendering is a first-class override, not a fork of the document).

@@ -1,3 +1,5 @@
+import { inspectPackageFile } from "./wasm-preview.mjs";
+
 // All markup here is static. Catalog and user strings only enter text nodes or
 // input values, including when filling in a new version of a group publication.
 function makeField(label, control, hint = "") {
@@ -41,6 +43,7 @@ const formTemplate = `
   <label class="pub-file">Release file *
     <input type="file" name="release" required>
     <small class="pub-limit"></small>
+    <small class="pub-preview" role="status"></small>
   </label>
   ${text("launch", "Hosted app URL", 1024, 'type="url" placeholder="https://example.org/app"', "Optional external link for launching in a browser.")}
   <fieldset>
@@ -129,7 +132,7 @@ export async function putRelease(command, api) {
 
 // The server rechecks publisher rights and every field when saving. Namespace
 // choices and locks here keep updates targeted to the intended listing.
-export function publishForm(container, data, submit, existing) {
+export function publishForm(container, data, submit, existing, apiCall) {
   const form = document.createElement("form");
   form.className = "pub-form";
   form.setAttribute("aria-labelledby", "publish-heading");
@@ -138,11 +141,24 @@ export function publishForm(container, data, submit, existing) {
   const maxLabel = maxBytes / 1048576 + " MiB";
   form.querySelector(".pub-limit").textContent =
     "One file, up to " + maxLabel + ". Include everything needed to run it. The store offers it as a download.";
+  const preview = form.querySelector(".pub-preview");
   const field = name => form.elements.namedItem(name);
   const send = form.querySelector('[type="submit"]');
   const error = form.querySelector(".pub-error");
   const pages = form.querySelector(".pub-pages");
   const add = form.querySelector(".pub-add");
+
+  field("release").addEventListener("change", async () => {
+    const file = field("release").files?.[0];
+    if (!file) { preview.textContent = ""; return; }
+    preview.textContent = "Inspecting package…";
+    try {
+      const info = await inspectPackageFile(file);
+      preview.textContent = info.summary + " · sha256 " + info.sha256.slice(0, 12) + "…";
+    } catch {
+      preview.textContent = "Could not inspect package locally.";
+    }
+  });
 
   function appendPage(page) {
     if (pages.children.length >= 5) return;
@@ -182,7 +198,6 @@ export function publishForm(container, data, submit, existing) {
   } else {
     field("namespace").value = data.actor.id;
   }
-
   function updateHelp() {
     const group = field("namespace").value !== data.actor.id;
     form.querySelector(".pub-role").textContent = (group
@@ -261,5 +276,128 @@ export function publishForm(container, data, submit, existing) {
       send.textContent = original;
     }
   };
-  container.replaceChildren(form);
+
+  const nodes = [form];
+  if (apiCall) {
+    if (existing?.id) {
+      const historyBox = document.createElement("details");
+      historyBox.className = "pub-form";
+      const summary = document.createElement("summary");
+      summary.textContent = "Version history & rollback";
+      const body = document.createElement("div");
+      historyBox.append(summary, body);
+      historyBox.ontoggle = async () => {
+        if (!historyBox.open || body.dataset.loaded) return;
+        body.textContent = "Loading history…";
+        try {
+          const { versions } = await apiCall({ op: "releases", id: existing.id });
+          body.dataset.loaded = "1";
+          body.replaceChildren();
+          if (!versions?.length) {
+            body.textContent = "No previous versions recorded yet.";
+            return;
+          }
+          for (const v of versions) {
+            const row = document.createElement("div");
+            row.className = "pub-grid";
+            const label = document.createElement("span");
+            label.textContent = `${v.version || "?"} · ${v.filename} (${v.sha256.slice(0, 8)})${v.current ? " · Current" : ""}`;
+            row.append(label);
+            if (!v.current) {
+              const btn = document.createElement("button");
+              btn.type = "button";
+              btn.textContent = "Restore this version";
+              btn.onclick = async () => {
+                btn.disabled = true;
+                try {
+                  await apiCall({ op: "rollback", id: existing.id, seq: v.seq });
+                  delete body.dataset.loaded;
+                  historyBox.ontoggle();
+                } catch (e) {
+                  error.textContent = e.message || "Rollback failed.";
+                } finally {
+                  btn.disabled = false;
+                }
+              };
+              row.append(btn);
+            }
+            body.append(row);
+          }
+        } catch (e) {
+          body.textContent = e.message || "Could not load history.";
+        }
+      };
+      nodes.push(historyBox);
+    }
+
+    const tokenBox = document.createElement("details");
+    tokenBox.className = "pub-form";
+    const tSummary = document.createElement("summary");
+    tSummary.textContent = "API tokens (CLI publishing)";
+    const tBody = document.createElement("div");
+    tokenBox.append(tSummary, tBody);
+    const loadTokens = async () => {
+      tBody.textContent = "Loading tokens…";
+      try {
+        const { tokens } = await apiCall({ op: "token_list" });
+        tBody.replaceChildren();
+        const labelInput = document.createElement("input");
+        labelInput.placeholder = "Token label (e.g. GitHub CI)";
+        labelInput.maxLength = 64;
+        const mintBtn = document.createElement("button");
+        mintBtn.type = "button";
+        mintBtn.textContent = "Create publish token";
+        const out = document.createElement("p");
+        mintBtn.onclick = async () => {
+          const clean = labelInput.value.trim();
+          if (!clean) { out.textContent = "Enter a token label first."; return; }
+          mintBtn.disabled = true;
+          try {
+            const minted = await apiCall({ op: "token_create", label: clean, scopes: ["read", "publish", "rollback"] });
+            labelInput.value = "";
+            await loadTokens();
+            tBody.prepend(Object.assign(document.createElement("p"), {
+              textContent: "Copy token now (shown once): " + minted.token,
+            }));
+          } catch (e) {
+            out.textContent = e.message || "Could not create token.";
+          } finally {
+            mintBtn.disabled = false;
+          }
+        };
+        tBody.append(labelInput, mintBtn, out);
+        for (const t of tokens || []) {
+          const row = document.createElement("div");
+          row.className = "pub-grid";
+          row.append(Object.assign(document.createElement("span"), {
+            textContent: `${t.label} · ${t.prefix}… (${t.scopes.join(",")})${t.revoked ? " · Revoked" : ""}`,
+          }));
+          if (!t.revoked) {
+            const rev = document.createElement("button");
+            rev.type = "button";
+            rev.textContent = "Revoke";
+            rev.onclick = async () => {
+              rev.disabled = true;
+              try {
+                await apiCall({ op: "token_revoke", prefix: t.prefix });
+                await loadTokens();
+              } finally { rev.disabled = false; }
+            };
+            row.append(rev);
+          }
+          tBody.append(row);
+        }
+      } catch (e) {
+        tBody.textContent = e.message || "Tokens unavailable.";
+      }
+    };
+    tokenBox.ontoggle = () => {
+      if (tokenBox.open && !tokenBox.dataset.loaded) {
+        tokenBox.dataset.loaded = "1";
+        loadTokens();
+      }
+    };
+    nodes.push(tokenBox);
+  }
+  container.replaceChildren(...nodes);
 }

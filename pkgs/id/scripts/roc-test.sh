@@ -73,6 +73,8 @@ echo "=== Starter witness: cross-package consumer behaviors (#26133) ==="
 roc test packages/id-starter-witness/package.roc
 echo "=== id-journal: immutable typed append descriptor model (#21986) ==="
 roc test packages/id-journal/tests/package.roc
+echo "=== id-ui: typed embed-slot kinds and layout modes (#21988) ==="
+roc test packages/id-ui/tests/package.roc
 echo "=== RSS/Atom feed reader: portable parser consumer (#26127) ==="
 roc test packages/id-feed-reader/tests/package.roc
 echo "=== SemVer: portable precedence consumer (#26055) ==="
@@ -86,18 +88,34 @@ echo "=== Hidden view: concealed-hand non-interference (#26103) ==="
 roc test packages/id-hidden-view/tests/package.roc
 echo "=== Base encodings: hex, base32, base58 and base64 vectors (#26058) ==="
 roc test packages/id-encoding/package.roc
+roc test packages/id-encoding/tests/package.roc
 echo "=== Hashes: MD5, SHA-1, SHA-256, BLAKE3 and CRC-32 vectors (#26050) ==="
 roc test packages/id-hash/package.roc
+roc test packages/id-hash/tests/package.roc
 echo "=== JSON text: format, members and string escapes (#26061) ==="
 roc test packages/id-json/package.roc
 roc test packages/id-json/tests/package.roc
+echo "=== Shared pure kits: codec, color, text, ratios, circuits, finance and spatial ==="
+roc test packages/id-codec/tests/package.roc
+roc test packages/id-color/tests/package.roc
+roc test packages/id-text-tools/tests/package.roc
+roc test packages/id-ratio-recipe/tests/package.roc
+roc test packages/id-circuits/tests/package.roc
+roc test packages/id-finance/tests/package.roc
+roc test packages/id-odds/tests/package.roc
+roc test packages/id-schedule/tests/package.roc
+roc test packages/id-audio-mml/tests/package.roc
+roc test packages/id-archivists-conspiracy/tests/package.roc
+roc test packages/id-spatial/tests/package.roc
 echo "=== Portable Roc libraries, starter and relocated consumer imports ==="
 python3 scripts/test_roc_kit.py
 python3 scripts/test_roc_kit_catalog.py
 python3 scripts/test_roc_package_conformance.py
 echo "=== Roc package inventory and documented zero-dependency guard ==="
 python3 scripts/test_roc_package_import_policy.py
-python3 scripts/roc_package_import_policy.py
+python3 scripts/roc_package_import_policy.py --require-zero-dependency id-sim-sdk --require-zero-dependency id-codec --require-zero-dependency id-color --require-zero-dependency id-text-tools --require-zero-dependency id-ratio-recipe --require-zero-dependency id-circuits --require-zero-dependency id-spatial --require-zero-dependency id-odds --require-zero-dependency id-schedule --require-zero-dependency id-audio-mml --require-zero-dependency id-archivists-conspiracy
+echo "=== 5-host app compatibility matrix guard ==="
+python3 -I scripts/roc-kit.py matrix --verify --json >/dev/null
 echo "=== Generated Roc host ABI drift gate ==="
 python3 scripts/test_roc_abi_check.py
 python3 scripts/roc_abi_check.py
@@ -105,7 +123,7 @@ for app in awg-wire-drop base-encoding-inspect bill-split bookmarks compound-gro
     cron-explain drive-time file-drop-share floor-pack focus-blocks gear-pulley-ratio hash-checksum jwt-inspect \
     loan-debt-amortizer lumber-boardfoot markdown-table-pivot mortgage-refinance paint-plan power-cost print-fit \
     reading-pace recipe-scaler regex-glob-test sale-price savings-goal screen-dpi-aspect seed-germination-planner shift-hours \
-    trip-cost unit-price ups-runtime wireguard-planner; do
+    trip-cost unit-price ups-runtime wireguard-planner yarn-yardage-scaler; do
   echo "=== roc test apps/$app/core/main.roc ==="
   roc test "apps/$app/core/main.roc"
 done
@@ -208,4 +226,4 @@ if command -v cargo >/dev/null 2>&1; then
 else
   echo "roc-test: cargo not on PATH - the roc-import-policy fixtures run in the cargo test suite (cargo test -p id-caps --test roc_import_policy); not skipped silently."
 fi
-echo "✓ Roc library expectations passed (RocJson, Screen, Key, Term, RocCap, Viewer; viewer package consumer; roc-cap-demo positive + negative tests; id-currency-quote captured-rate importer)"
+echo "✓ Roc library expectations passed (RocJson, Screen, Key, Term, RocCap, Viewer; viewer package consumer; roc-cap-demo positive + negative tests; id-currency-quote, id-journal, id-ui package consumers)"

@@ -34,8 +34,17 @@ journal. The #1841 watchdog names a failed service or each database in a
 failed/retrying cohort when `watchdog.meshClassBEnable` is enabled; this is
 separate from the incomplete quarterly restore matrix (`meshEnable`). A failed or
 empty Turso inventory stops before the runner can export or snapshot
-anything. This latest-run receipt does not yet calculate each database's
-oldest unsnapshotted age; the 14-day freshness audit remains open on #13456.
+anything. The daily wrapper also atomically maintains
+`~/backups/mesh/class-b-last-success.json`, carrying each current class-B
+database's last successful snapshot time across cohort runs. A failed or
+retrying database preserves its previous success time; a newly discovered
+database starts with a null success time, and databases removed from the
+current inventory are removed from the ledger. The #1841 watchdog reports the oldest
+snapshot age and fails with the database name when it is absent or older than
+the configured 384-hour default. That 16-day bound allows the 14-day rotation,
+one retry night, and timer jitter. The file path can be overridden with
+`TURSO_MESH_RESTIC_LAST_SUCCESS_RECORD` for the daily runner and
+`LAPTOP_BACKUPS_MESH_CLASS_B_LAST_SUCCESS_RECORD` for the watchdog.
 
 The service's export seam is
 `pkgs/cold-store-reaper/scripts/turso-mesh-export-one.sh --db NAME

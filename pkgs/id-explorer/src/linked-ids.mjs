@@ -31,16 +31,22 @@ export class LinkedIDs {
     return true;
   }
   unlink(root,peer) {
+    return this.unlinkWithSessions(root,peer).ok;
+  }
+  unlinkWithSessions(root,peer) {
     return this.atomic(()=>{
-      if (!this.list(root).includes(peer)) return false;
+      if (!this.list(root).includes(peer)) return {ok:false,revoked:[]};
       this.sql("DELETE FROM id_links WHERE (owner=? AND peer=?) OR (owner=? AND peer=?)",root,peer,peer,root);
       // Drop switched sessions on all devices, so stale tabs cannot write
       // under a different ID after a disconnect.
+      const revoked=this.sql(`SELECT s.hash, a.chosen AS actor FROM web_sessions s
+        JOIN active_ids a ON a.hash=s.hash
+        WHERE (s.publisher=? AND a.chosen=?) OR (s.publisher=? AND a.chosen=?)`,root,peer,peer,root);
       this.sql(`DELETE FROM web_sessions WHERE hash IN (
         SELECT s.hash FROM web_sessions s JOIN active_ids a ON a.hash=s.hash
         WHERE (s.publisher=? AND a.chosen=?) OR (s.publisher=? AND a.chosen=?))`,root,peer,peer,root);
       this.cleanup();
-      return true;
+      return {ok:true,revoked};
     });
   }
   cleanup() {

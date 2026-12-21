@@ -1,4 +1,5 @@
 import lib.RocJson
+import graph.Graph
 
 ## Falling Sand Lab: an element sandbox on a 40x20 grid.
 ##
@@ -21,12 +22,22 @@ import lib.RocJson
 ## Every random choice comes from the seed, the tick and the cell index,
 ## so the same seed and the same inputs always give the same grid.
 
+Blueprint : {
+    name : Str,
+    seed : U64,
+    tick : U64,
+    hash : U64,
+    grid : List(U64),
+}
+
 Model : {
     seed : U64,
     tick : U64,
     grid : List(U64),
     element : U64,
     brush : U64,
+    blueprints : List(Blueprint),
+    inspect : Str,
 }
 
 Scan : { g : List(U64), moved : List(Bool) }
@@ -188,7 +199,7 @@ scene_grid = |n| {
 }
 
 init : U64 -> Model
-init = |seed| { seed: seed, tick: 0, grid: scene_grid(seed % List.len(scenes)), element: sand, brush: 1 }
+init = |seed| { seed: seed, tick: 0, grid: scene_grid(seed % List.len(scenes)), element: sand, brush: 1, blueprints: [], inspect: "" }
 
 ## ---- the tick ------------------------------------------------------------------
 
@@ -360,28 +371,73 @@ update = |model, _player, raw| {
         arg = |k| List.get(nums, k) ?? 1000000
         count = List.len(args)
         if command == "tick" and count == 1 {
-            advance(model, 1)
+            { ..advance(model, 1), inspect: "" }
         } else if command == "tick" and count == 2 and arg(0) >= 1 and arg(0) <= 500 {
-            advance(model, arg(0))
+            { ..advance(model, arg(0)), inspect: "" }
         } else if command == "pick" and count == 2 {
             k = element_index(lower(List.get(args, 1) ?? ""))
-            if k < 8 and k != model.element { { ..model, element: k } } else { model }
+            if k < 8 and k != model.element { { ..model, element: k, inspect: "" } } else { model }
         } else if command == "brush" and count == 2 and arg(0) >= 1 and arg(0) <= 3 and arg(0) != model.brush {
-            { ..model, brush: arg(0) }
+            { ..model, brush: arg(0), inspect: "" }
         } else if command == "paint" and count == 3 and arg(0) < width and arg(1) < height {
-            paint(model, arg(0), arg(1), model.element)
+            { ..paint(model, arg(0), arg(1), model.element), inspect: "" }
         } else if command == "rect" and count == 5 and arg(0) <= arg(2) and arg(1) <= arg(3) and arg(2) < width and arg(3) < height {
             changed = fill_rect(model.grid, { e: model.element, x0: arg(0), y0: arg(1), x1: arg(2), y1: arg(3) })
-            { ..model, grid: changed }
+            { ..model, grid: changed, inspect: "" }
         } else if command == "clear" and count == 1 {
-            { ..model, grid: List.repeat(empty, width * height) }
+            { ..model, grid: List.repeat(empty, width * height), inspect: "" }
         } else if command == "reset" and count == 1 {
             init(model.seed)
         } else if command == "new" and count == 2 and arg(0) < 1000000 {
             init(arg(0))
+        } else if command == "graph" and count == 1 {
+            { ..model, inspect: if model.inspect == "graph" { "" } else { "graph" } }
+        } else if command == "blueprint" {
+            handle_blueprint(model, List.drop_first(args, 1))
         } else {
             model
         }
+    }
+}
+
+max_blueprints : U64
+max_blueprints = 16
+
+handle_blueprint : Model, List(Str) -> Model
+handle_blueprint = |model, args| {
+    sub = lower(List.get(args, 0) ?? "")
+    name = Str.trim(Str.join_with(List.drop_first(args, 1), " "))
+    if sub == "list" and List.len(args) == 1 {
+        { ..model, inspect: "blueprints" }
+    } else if sub == "export" {
+        if name == "" {
+            { ..model, inspect: "graph" }
+        } else if List.any(model.blueprints, |bp| bp.name == name) {
+            { ..model, inspect: "graph:${name}" }
+        } else {
+            model
+        }
+    } else if sub == "save" and name != "" {
+        bp : Blueprint
+        bp = { name: name, seed: model.seed, tick: model.tick, hash: grid_hash(model.grid), grid: model.grid }
+        kept = List.keep_if(model.blueprints, |existing| existing.name != name)
+        updated = List.append(kept, bp)
+        capped = if List.len(updated) > max_blueprints {
+            List.drop_first(updated, List.len(updated) - max_blueprints)
+        } else {
+            updated
+        }
+        { ..model, blueprints: capped, inspect: "" }
+    } else if sub == "load" and name != "" {
+        match List.find_first(model.blueprints, |bp| bp.name == name) {
+            Ok(bp) => { ..model, grid: bp.grid, tick: bp.tick, inspect: "" }
+            Err(_) => model
+        }
+    } else if sub == "delete" and name != "" {
+        next_bps = List.keep_if(model.blueprints, |bp| bp.name != name)
+        if List.len(next_bps) == List.len(model.blueprints) { model } else { { ..model, blueprints: next_bps, inspect: "" } }
+    } else {
+        model
     }
 }
 
@@ -396,7 +452,7 @@ update_event : Model, Str -> Model
 update_event = |model, raw| match RocJson.decode(raw) {
     Ok(doc) => {
         if string_field(doc, "cap") == "time.tick" {
-            advance(model, 1)
+            { ..advance(model, 1), inspect: "" }
         } else {
             event = string_field(doc, "event")
             button = string_field(doc, "button")
@@ -404,7 +460,7 @@ update_event = |model, raw| match RocJson.decode(raw) {
             x = number_field(doc, "x")
             y = number_field(doc, "y")
             if valid and x < width and y < height {
-                paint(model, x, y, if button == "primary" { model.element } else { empty })
+                { ..paint(model, x, y, if button == "primary" { model.element } else { empty }), inspect: "" }
             } else {
                 model
             }
@@ -434,14 +490,105 @@ rows_text = |grid| List.map(range(0, height), |y| Str.join_with(List.map(range(0
 grid_hash : List(U64) -> U64
 grid_hash = |grid| List.fold(grid, 2166136261, |h, c| U64.bitwise_xor(h, c) * 16777619 % 4294967296)
 
+counts_json : List(U64) -> RocJson
+counts_json = |grid| RocJson.Object(List.map(range(1, 9), |e| { key: List.get(names, e) ?? "?", value: RocJson.Number(count_of(grid, e).to_str()) }))
+
+blueprint_json : Blueprint -> RocJson
+blueprint_json = |bp| RocJson.Object([
+    { key: "schema", value: RocJson.String("id.sand-blueprint/v1") },
+    { key: "name", value: RocJson.String(bp.name) },
+    { key: "seed", value: RocJson.Number(bp.seed.to_str()) },
+    { key: "tick", value: RocJson.Number(bp.tick.to_str()) },
+    { key: "width", value: RocJson.Number(width.to_str()) },
+    { key: "height", value: RocJson.Number(height.to_str()) },
+    { key: "hash", value: RocJson.Number(bp.hash.to_str()) },
+    { key: "counts", value: counts_json(bp.grid) },
+    { key: "rows", value: json_strings(rows_text(bp.grid)) },
+    { key: "grid", value: json_strings(hex_rows(bp.grid)) },
+])
+
+blueprint_ops : Blueprint, U64 -> List(Graph.Operation)
+blueprint_ops = |bp, base_idx| {
+    ref = "$${base_idx.to_str()}"
+    doc_json = encode(blueprint_json(bp))
+    base = [
+        Document("falling-sand-lab:blueprint:${bp.name}", doc_json),
+        TextProperty(ref, "schema", "id.sand-blueprint/v1"),
+        TextProperty(ref, "app_id", "falling-sand-lab"),
+        TextProperty(ref, "name", bp.name),
+        IntProperty(ref, "seed", U64.to_i64_wrap(bp.seed)),
+        IntProperty(ref, "tick", U64.to_i64_wrap(bp.tick)),
+        IntProperty(ref, "hash", U64.to_i64_wrap(bp.hash)),
+        Link(ref, "created_by", "falling-sand-lab", "sand-blueprint", Bool.False),
+    ]
+    List.fold(range(1, 9), base, |acc, e| {
+        n = count_of(bp.grid, e)
+        if n > 0 {
+            ename = List.get(names, e) ?? "unknown"
+            List.append(acc, Link(ref, "uses_element", "element:${ename}", n.to_str(), Bool.False))
+        } else {
+            acc
+        }
+    })
+}
+
+export_targets : Model, Str -> List(Blueprint)
+export_targets = |model, target_name| {
+    if target_name != "" {
+        List.keep_if(model.blueprints, |bp| bp.name == target_name)
+    } else if List.is_empty(model.blueprints) {
+        [{ name: "current", seed: model.seed, tick: model.tick, hash: grid_hash(model.grid), grid: model.grid }]
+    } else {
+        model.blueprints
+    }
+}
+
+graph_records_json : Model, Str -> Str
+graph_records_json = |model, target_name| {
+    bps = export_targets(model, target_name)
+    ops = List.fold(bps, [], |acc, bp| List.concat(acc, blueprint_ops(bp, List.len(acc))))
+    match Graph.plan(ops) {
+        Ok(json) => json
+        Err(_) => "{\"operations\":[]}"
+    }
+}
+
+blueprints_view : Model -> Str
+blueprints_view = |model| {
+    head = "BLUEPRINTS (${List.len(model.blueprints).to_str()}/${max_blueprints.to_str()})"
+    items =
+        if List.is_empty(model.blueprints) {
+            ["  (none saved yet)"]
+        } else {
+            List.map(model.blueprints, |bp| {
+                cells = List.fold(range(1, 9), 0.U64, |acc, e| acc + count_of(bp.grid, e))
+                "  ${bp.name}  seed=${bp.seed.to_str()} tick=${bp.tick.to_str()} hash=${bp.hash.to_str()} cells=${cells.to_str()}"
+            })
+        }
+    help = "blueprint save <name>, blueprint load <name>, blueprint export [name], blueprint delete <name>, graph"
+    Str.join_with(List.concat([head], List.concat(items, [help])), "\n")
+}
+
 view : Model -> Str
 view = |model| {
-    head = "FALLING SAND LAB seed=${model.seed.to_str()} tick=${model.tick.to_str()} - painting ${List.get(names, model.element) ?? "?"}, brush ${model.brush.to_str()}"
-    edge = "+${Str.join_with(List.repeat("-", width), "")}+"
-    body = List.map(rows_text(model.grid), |row| "|${row}|")
-    tally = Str.join_with(List.map(range(1, 9), |e| "${List.get(glyphs, e) ?? "?"} ${List.get(names, e) ?? "?"} ${count_of(model.grid, e).to_str()}"), "  ")
-    help = "tick [n], pick <sand|water|oil|fire|wood|acid|wall|erase>, brush 1-3, paint x y, rect x0 y0 x1 y1, clear, reset, new <seed>"
-    Str.join_with(List.concat(List.concat([head, edge], body), [edge, tally, help]), "\n")
+    if model.inspect == "blueprints" {
+        blueprints_view(model)
+    } else if model.inspect == "graph" {
+        graph_records_json(model, "")
+    } else if Str.starts_with(model.inspect, "graph:") {
+        target = match Str.from_utf8(List.drop_first(Str.to_utf8(model.inspect), 6)) {
+            Ok(s) => s
+            Err(_) => ""
+        }
+        graph_records_json(model, target)
+    } else {
+        head = "FALLING SAND LAB seed=${model.seed.to_str()} tick=${model.tick.to_str()} - painting ${List.get(names, model.element) ?? "?"}, brush ${model.brush.to_str()}"
+        edge = "+${Str.join_with(List.repeat("-", width), "")}+"
+        body = List.map(rows_text(model.grid), |row| "|${row}|")
+        tally = Str.join_with(List.map(range(1, 9), |e| "${List.get(glyphs, e) ?? "?"} ${List.get(names, e) ?? "?"} ${count_of(model.grid, e).to_str()}"), "  ")
+        help = "tick [n], pick <sand|water|oil|fire|wood|acid|wall|erase>, brush 1-3, paint x y, rect x0 y0 x1 y1, blueprint <save|load|list|export|delete>, graph, clear, reset, new <seed>"
+        Str.join_with(List.concat(List.concat([head, edge], body), [edge, tally, help]), "\n")
+    }
 }
 
 layout : Model, U64, U64 -> Str
@@ -452,30 +599,38 @@ wants : Model -> Str
 wants = |_model| "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}"
 
 records : Model -> Str
-records = |model| encode(
-    RocJson.Object([
-        { key: "app_id", value: RocJson.String("falling-sand-lab") },
-        { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-        { key: "tick", value: RocJson.Number(model.tick.to_str()) },
-        { key: "width", value: RocJson.Number(width.to_str()) },
-        { key: "height", value: RocJson.Number(height.to_str()) },
-        { key: "element", value: RocJson.String(List.get(names, model.element) ?? "?") },
-        { key: "brush", value: RocJson.Number(model.brush.to_str()) },
-        { key: "counts", value: RocJson.Object(List.map(range(1, 9), |e| { key: List.get(names, e) ?? "?", value: RocJson.Number(count_of(model.grid, e).to_str()) })) },
-        { key: "hash", value: RocJson.Number(grid_hash(model.grid).to_str()) },
-        { key: "rows", value: json_strings(rows_text(model.grid)) },
-        {
-            key: "app_result",
-            value: RocJson.Object([
-                { key: "app_id", value: RocJson.String("falling-sand-lab") },
-                { key: "result_kind", value: RocJson.String("sandbox") },
-                { key: "players", value: RocJson.Array([RocJson.String("player")]) },
-                { key: "outcome", value: RocJson.String("in_progress") },
-                { key: "summary", value: RocJson.String("tick ${model.tick.to_str()}, ${count_of(model.grid, sand).to_str()} sand, ${count_of(model.grid, water).to_str()} water") },
-            ]),
-        },
-    ]),
-)
+records = |model| {
+    graph_val = match RocJson.decode(graph_records_json(model, "")) {
+        Ok(v) => v
+        Err(_) => RocJson.Object([{ key: "operations", value: RocJson.Array([]) }])
+    }
+    encode(
+        RocJson.Object([
+            { key: "app_id", value: RocJson.String("falling-sand-lab") },
+            { key: "seed", value: RocJson.Number(model.seed.to_str()) },
+            { key: "tick", value: RocJson.Number(model.tick.to_str()) },
+            { key: "width", value: RocJson.Number(width.to_str()) },
+            { key: "height", value: RocJson.Number(height.to_str()) },
+            { key: "element", value: RocJson.String(List.get(names, model.element) ?? "?") },
+            { key: "brush", value: RocJson.Number(model.brush.to_str()) },
+            { key: "counts", value: counts_json(model.grid) },
+            { key: "hash", value: RocJson.Number(grid_hash(model.grid).to_str()) },
+            { key: "rows", value: json_strings(rows_text(model.grid)) },
+            { key: "blueprints", value: RocJson.Array(List.map(model.blueprints, blueprint_json)) },
+            { key: "graph_records", value: graph_val },
+            {
+                key: "app_result",
+                value: RocJson.Object([
+                    { key: "app_id", value: RocJson.String("falling-sand-lab") },
+                    { key: "result_kind", value: RocJson.String("sandbox") },
+                    { key: "players", value: RocJson.Array([RocJson.String("player")]) },
+                    { key: "outcome", value: RocJson.String("in_progress") },
+                    { key: "summary", value: RocJson.String("tick ${model.tick.to_str()}, ${count_of(model.grid, sand).to_str()} sand, ${count_of(model.grid, water).to_str()} water") },
+                ]),
+            },
+        ]),
+    )
+}
 
 ## ---- snapshot and restore ------------------------------------------------------
 
@@ -507,10 +662,11 @@ grid_from_hex = |rows| {
 }
 
 ## The complete state: seed, tick, brush, element and every cell, with the
-## grid hash as a check.
+## grid hash as a check. Blue-prints are appended only when non-empty so
+## legacy snapshots keep their exact canonical encoding.
 snapshot : Model -> Str
-snapshot = |model| encode(
-    RocJson.Object([
+snapshot = |model| {
+    base = [
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "tick", value: RocJson.Number(model.tick.to_str()) },
@@ -518,8 +674,31 @@ snapshot = |model| encode(
         { key: "brush", value: RocJson.Number(model.brush.to_str()) },
         { key: "grid", value: json_strings(hex_rows(model.grid)) },
         { key: "hash", value: RocJson.Number(grid_hash(model.grid).to_str()) },
-    ]),
-)
+    ]
+    fields = if List.is_empty(model.blueprints) {
+        base
+    } else {
+        List.append(base, { key: "blueprints", value: RocJson.Array(List.map(model.blueprints, blueprint_json)) })
+    }
+    encode(RocJson.Object(fields))
+}
+
+decode_blueprints : RocJson -> List(Blueprint)
+decode_blueprints = |doc| match RocJson.as_array(field(doc, "blueprints")) {
+    Ok(items) => List.fold(items, [], |acc, item| {
+        name = string_field(item, "name")
+        match grid_from_hex(strings_field(item, "grid")) {
+            Ok(g) =>
+                if name != "" and grid_hash(g) == number_field(item, "hash") {
+                    List.append(acc, { name: name, seed: number_field(item, "seed"), tick: number_field(item, "tick"), hash: grid_hash(g), grid: g })
+                } else {
+                    acc
+                }
+            Err(_) => acc
+        }
+    })
+    Err(_) => []
+}
 
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
@@ -530,7 +709,7 @@ restore = |text| match RocJson.decode(text) {
         match grid_from_hex(strings_field(doc, "grid")) {
             Ok(grid) =>
                 if well_formed and grid_hash(grid) == number_field(doc, "hash") {
-                    { seed: number_field(doc, "seed"), tick: number_field(doc, "tick"), grid, element, brush }
+                    { seed: number_field(doc, "seed"), tick: number_field(doc, "tick"), grid, element, brush, blueprints: decode_blueprints(doc), inspect: "" }
                 } else {
                     init(0)
                 }
@@ -688,3 +867,33 @@ expect {
     v = view(init(1))
     Str.contains(v, "FALLING SAND LAB seed=1 tick=0") and Str.contains(v, ": sand 56") and Str.contains(v, "~ water 60") and Str.contains(v, "|XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX|")
 }
+
+## Blueprint save/load/list/delete and ID-graph triple export.
+expect {
+    m0 = play(init(0), ["clear", "pick sand", "rect 5 5 6 6", "blueprint save pile\"1"])
+    m1 = play(m0, ["clear", "blueprint load pile\"1"])
+    exported = view(update(m0, 0, "blueprint export pile\"1"))
+    listed = view(update(m0, 0, "blueprint list"))
+    rec = records(m0)
+    deleted = update(m0, 0, "blueprint delete pile\"1")
+    List.len(m0.blueprints) == 1 and
+        count_of(m1.grid, sand) == 4 and
+        Str.contains(listed, "BLUEPRINTS (1/16)") and
+        Str.contains(exported, "\"op\":\"document\"") and
+        Str.contains(exported, "\"op\":\"link\"") and
+        Str.contains(exported, "uses_element") and
+        Str.contains(exported, "pile\\\"1") and
+        Str.contains(rec, "\"blueprints\":[") and
+        Str.contains(rec, "\"graph_records\":{\"operations\":[") and
+        List.is_empty(deleted.blueprints)
+}
+expect {
+    m0 = play(init(1), ["blueprint save demo", "tick 3"])
+    back = restore(snapshot(m0))
+    List.len(back.blueprints) == 1 and back.tick == m0.tick and grid_hash(back.grid) == grid_hash(m0.grid)
+}
+expect {
+    gview = view(update(init(1), 0, "graph"))
+    Str.contains(gview, "falling-sand-lab:blueprint:current") and Str.contains(gview, "id.sand-blueprint/v1")
+}
+

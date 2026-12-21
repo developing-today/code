@@ -1,0 +1,185 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {arcadeRefresh,lineupKey,recentGames,rotateArcade,selectGames} from './curation.mjs'
+import {catalog} from './play.mjs'
+import {SuperWorld} from './world.mjs'
+
+const vote=(actor,game)=>({actor,game})
+const entry=id=>({namespace:'id',id,title:id,launch:'/try/player/?app='+id})
+test('Audience oracle • count distinct visitors, cap per visitor, deterministic ties and bounded payload',()=>{
+  const poses=[vote('A','bricks'),vote('B','bricks'),vote('A','darts'),vote('A','darts'),
+    vote('C','chess'),vote('A','rally'),vote('D','<script>'),vote('D','super'),vote('E','__proto__')]
+  assert.deepEqual(recentGames(poses),['bricks','chess','darts'])
+  assert.deepEqual(recentGames(poses.toReversed()),['bricks','chess','darts'])
+  assert.deepEqual(recentGames('abcdef'.split('').map(id=>vote('A',id))),['a','b','c','d'])
+  const many=Array.from({length:600},(_,i)=>vote('visitor-'+i,('test-'+i).padEnd(100,'-')))
+  const result=recentGames(many)
+  assert.equal(result.length,48)
+  assert.ok(JSON.stringify(result).length<=8192)
+  assert.deepEqual(recentGames([...Array(512).fill(vote('a','')),vote('b','late')]),[])
+})
+
+test('Catalog oracle • preserve front bank, skip missing games and restrict both editorial and room picks to local games',()=>{
+  const source=[...catalog([]),entry('hot'),entry('pick'),entry('third'),
+    {...entry('hidden'),hidden:true},{...entry('escape'),launch:'/try/player/../super/'},
+    {...entry('cross'),launch:'https://example.org/'},{...entry('other'),namespace:'foreign'},
+    {...entry('tool'),launch:'/try/services/timer/'},{...entry('bad'),launch:'javascript:void(0)'}]
+  const ids=games=>games.map(g=>g.id)
+  const before=ids(selectGames(source,null,['pick']))
+  assert.deepEqual(before,ids(catalog([])))
+  const order=['hidden','escape','cross','other','tool','bad','gone','hot','hot','rally','third']
+  const after=ids(selectGames(source,order,['pick']))
+  assert.equal(new Set(after).size,24)
+  assert.deepEqual(after.slice(0,6),before.slice(0,6))
+  assert.deepEqual(after.slice(6,9),['pick','hot','third'])
+  assert.deepEqual(ids(selectGames([entry('third'),{id:'rally'},entry('pick')],order)),['rally','third','pick'])
+  assert.equal(selectGames([{...entry('tile'),title:'<Title>\u0000'}],['tile'])[0].title,'Title')
+})
+
+test('Projection oracle • refresh cached and live selections in place without renumbering warehouse games',()=>{
+  const games=[...catalog([]),entry('hot')]
+  const original=structuredClone(games)
+  const objects=Array.from({length:24},(_,slot)=>({kind:'cabinet',slot}))
+  const same=objects[6]
+  let rotation=null
+  const apply=arcadeRefresh({catalog:games,objects,read:()=>rotation},[])
+  assert.equal(apply(),true)
+  assert.equal(apply(),false)
+  rotation=['hot']
+  assert.equal(apply(),true)
+  assert.equal(same.game.id,'hot')
+  assert.equal(same.label,'hot')
+  assert.equal(objects[0].game.id,'rally')
+  assert.equal(apply(),false)
+  assert.deepEqual(games,original)
+})
+
+test('Shutter oracle • no database work on opening, another switch, or a redundant closure',()=>{
+  const db={exec(){assert.fail('unexpected usage query')}}
+  for(const [k,b,n] of [['arcade',true,false],['arcade',true,true],['den',false,true]])
+    assert.equal(rotateArcade(db,k,{value:b},{value:n}),null)
+})
+
+test('SQLite authority oracle • vacancy before rotation, rejected writes, tail seek, durable publish and reconnect',async t=>{
+  const sqlite=await import('node:sqlite').catch(()=>null)
+  if(!sqlite) return t.skip('Requires built-in sqlite')
+  const db=new sqlite.DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  let reads=0
+  const sql={exec:(query,...args)=>{
+    if(query.includes('json_extract')) {
+      reads++
+      const plan=db.prepare('EXPLAIN QUERY PLAN '+query).all(...args)
+      assert.ok(plan.some(r=>/SEARCH events USING INTEGER PRIMARY KEY.*rowid>/.test(r.detail)))
+      assert.ok(!plan.some(r=>r.detail.startsWith('SCAN events')))
+    }
+    return db.prepare(query).all(...args)
+  }}
+  const visitors=[]
+  const ctx={storage:{sql,transactionSync:fn=>fn()},getWebSockets:()=>visitors}
+  const world=new SuperWorld(ctx)
+  function visitor(player){
+    let data={player,tokens:35,at:Date.now()}
+    const ws={packets:[],readyState:1,deserializeAttachment:()=>structuredClone(data),
+      serializeAttachment:x=>data=structuredClone(x),send:x=>ws.packets.push(JSON.parse(x))}
+    visitors.push(ws)
+    return ws
+  }
+  const user=visitor({x:-304,y:1905,id:'outside'})
+  const other=visitor({x:-900,y:1350,id:'inside'})
+  const edit=(key,value,rev=0)=>world.webSocketMessage(user,JSON.stringify({type:'edit',key,value,rev}))
+  world.record('past','pose',{player:{game:'old'}})
+  db.prepare("INSERT INTO events(seq,kind,payload) VALUES(3000,'chat','{}')").run()
+  for(const [actor,game] of [['a','popular'],['b','popular'],['c','bricks'],['c','bricks']])
+    world.record(actor,'pose',{player:{game}})
+  await edit(lineupKey,['forged'])
+  assert.equal(user.packets.at(-1).error,'Invalid fixture')
+  await edit('arcade',true)
+  assert.equal(user.packets.at(-1).error,'Room in use')
+  other.readyState=3
+  await edit('arcade',true,8)
+  assert.equal(user.packets.at(-1).error,'Changed by another player')
+  assert.equal(reads,0)
+  await edit('arcade',true)
+  assert.equal(reads,1)
+  const next={rev:1,value:['popular','bricks']}
+  assert.deepEqual(world.state[lineupKey],next)
+  assert.ok(user.packets.some(m=>m.key===lineupKey&&m.rev===1&&m.value[0]==='popular'))
+  await edit('arcade',false,1)
+  assert.equal(reads,1)
+  assert.deepEqual(new SuperWorld(ctx).state[lineupKey],next)
+})
+
+function rng(seed) {
+  let a=seed>>>0
+  return ()=>{
+    a=(a+0x6d2b79f5)>>>0
+    let t=Math.imul(a^a>>>15,1|a)
+    t=(t+Math.imul(t^t>>>7,61|t))^t
+    return ((t^t>>>14)>>>0)/4294967296
+  }
+}
+
+test('ORA-CURATION-EQ • arcadeRefresh compares order by content, skips cloned duplicates, detects in-place mutations and treats NaN via Object.is',()=>{
+  const games=[...catalog([]),entry('alpha'),entry('beta')]
+  const objects=Array.from({length:24},(_,slot)=>({kind:'cabinet',slot}))
+  let order=['alpha']
+  const apply=arcadeRefresh({catalog:games,objects,read:()=>order},[])
+  assert.equal(apply(),true)
+  order=['alpha'] // fresh array reference with identical contents
+  assert.equal(apply(),false)
+  order[0]='beta' // in-place mutation of same reference
+  assert.equal(apply(),true)
+  assert.equal(objects[6].game.id,'beta')
+  assert.equal(apply(),false)
+  order=[NaN]
+  assert.equal(apply(),true)
+  order=[NaN]
+  assert.equal(apply(),false,'Object.is treats [NaN] as equal to [NaN]')
+  order=NaN
+  assert.equal(apply(),true)
+  order=NaN
+  assert.equal(apply(),false,'Object.is treats scalar NaN as equal to NaN')
+})
+
+test('ORA-CURATION-PBT • permutation invariance (<=4 titles/visitor), strict per-visitor cap=4, pinned exclusion and maxRows=512 boundary',()=>{
+  // 1. Strict per-visitor cap = 4 (kills perVisitor=99 mutation).
+  const solo=[
+    ...Array.from({length:10},(_,k)=>vote('solo','g'+k)),
+    vote('solo','rally'),
+    vote('solo','lanterns')
+  ]
+  assert.deepEqual(recentGames(solo),['g0','g1','g2','g3'])
+
+  // 2. Permutation invariance when each visitor has <=4 distinct non-pinned titles (plus duplicates & pinned titles).
+  const rand=rng(0xc02a710a)
+  const base=[]
+  for(let v=0;v<40;v++){
+    for(let k=0;k<4;k++) base.push(vote('v'+v,'g'+((v+k)%15)))
+    base.push(vote('v'+v,'g'+(v%15))) // duplicate vote from same visitor
+    base.push(vote('v'+v,v%2===0?'rally':'lanterns')) // pinned games must be excluded non-vacuously
+  }
+  assert.equal(base.length,240)
+  assert.ok(base.some(r=>r.game==='rally')&&base.some(r=>r.game==='lanterns'))
+  const expected=recentGames(base)
+  assert.equal(expected.length,15)
+  assert.ok(expected.every(id=>id!=='rally'&&id!=='lanterns'))
+  for(let t=0;t<25;t++){
+    const copy=base.slice()
+    for(let i=copy.length-1;i>0;i--){
+      const j=Math.floor(rand()*(i+1))
+      ;[copy[i],copy[j]]=[copy[j],copy[i]]
+    }
+    const res=recentGames(copy)
+    assert.deepEqual(res,expected,'shuffle #'+t+' must preserve exact ranking')
+    assert.ok(res.length<=48)
+    assert.ok(JSON.stringify(res).length<=8192)
+    assert.ok(res.every(id=>id!=='rally'&&id!=='lanterns'))
+  }
+
+  // 3. Strict maxRows=512 boundary: row #512 included, row #513 excluded.
+  const atBoundary=[...Array(511).fill(vote('a','')),vote('b','included'),vote('c','excluded')]
+  assert.deepEqual(recentGames(atBoundary),['included'])
+  const padded=[...Array(512).fill(vote('a','')),vote('b','after')]
+  assert.deepEqual(recentGames(padded),[])
+})

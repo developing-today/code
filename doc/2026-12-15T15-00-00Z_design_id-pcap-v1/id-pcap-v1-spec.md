@@ -35,7 +35,7 @@ multi-writer concurrent phases, and any network fetch during verification.
 ## 2. Representations
 
 ID-PCAP-v1 has two lossless, bijective encodings of the same logical object
-(a *run*: an ordered list of phases, each with one PhaseRecord, its receipts,
+(a _run_: an ordered list of phases, each with one PhaseRecord, its receipts,
 and its blobs).
 
 ### 2.1 Graph-native representation
@@ -109,19 +109,19 @@ Rules:
 
 Canonical JSON, exactly the field set below (unknown fields MUST be refused):
 
-| Field | Meaning |
-| --- | --- |
-| `schema` | `"id-pcap-v1"` |
-| `run_id` | as in the manifest |
-| `pipeline_manifest_cid` | CID of the L6 pipeline manifest that declared the phases |
-| `phase_index` | u64, 0-based, strictly sequential |
-| `phase_name` | manifest-declared phase name |
-| `prev_phase_receipt_cid` | `phase_record_cid` of the previous phase, or `genesis_anchor_cid` for phase 0 |
-| `kernel` | `{ purity_level, module_cid, abi {family, version}, compiler_blake3, platform_tree_hash, used_caps_certified }` |
-| `runtime_profile` | `{ profile_id, wasmtime_version, nan_canonicalization, relaxed_simd, memory_init_cow, wasm_threads, memory_max_bytes, fuel_schedule_version, fuel_limit, fuel_spent }` |
-| `inputs` | `{ input_bundle_cid, redaction_mode, slots[] }` (§5, §7) |
-| `dep_closure_cid` | §5 |
-| `outputs` | `{ output_bundle_cid, records_cid, next_phase_plan_cid, outcome }`, `outcome ∈ {ok, trapped, rejected}` |
+| Field                    | Meaning                                                                                                                                                                |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `schema`                 | `"id-pcap-v1"`                                                                                                                                                         |
+| `run_id`                 | as in the manifest                                                                                                                                                     |
+| `pipeline_manifest_cid`  | CID of the L6 pipeline manifest that declared the phases                                                                                                               |
+| `phase_index`            | u64, 0-based, strictly sequential                                                                                                                                      |
+| `phase_name`             | manifest-declared phase name                                                                                                                                           |
+| `prev_phase_receipt_cid` | `phase_record_cid` of the previous phase, or `genesis_anchor_cid` for phase 0                                                                                          |
+| `kernel`                 | `{ purity_level, module_cid, abi {family, version}, compiler_blake3, platform_tree_hash, used_caps_certified }`                                                        |
+| `runtime_profile`        | `{ profile_id, wasmtime_version, nan_canonicalization, relaxed_simd, memory_init_cow, wasm_threads, memory_max_bytes, fuel_schedule_version, fuel_limit, fuel_spent }` |
+| `inputs`                 | `{ input_bundle_cid, redaction_mode, slots[] }` (§5, §7)                                                                                                               |
+| `dep_closure_cid`        | §5                                                                                                                                                                     |
+| `outputs`                | `{ output_bundle_cid, records_cid, next_phase_plan_cid, outcome }`, `outcome ∈ {ok, trapped, rejected}`                                                                |
 
 `kernel.purity_level` MUST be `pure` (L1) or `reproducible_with_deps` (L2);
 any other value makes the capture unverifiable-by-construction and verifiers
@@ -132,7 +132,7 @@ MUST reject it (§9 step 4). `kernel.used_caps_certified` MUST be `true`.
 For a phase, with all list entries sorted as stated and every element encoded
 as its fixed-size digest bytes preceded by a u32 LE element count:
 
-- **Input bundle:** `input_bundle_cid = BLAKE3("id-pcap-input-bundle-v1\0" || count || for each slot sorted by slot_name: (slot_name, content_type, visibility, blob_cid, byte_len, provenance_digest))`, where `provenance_digest = BLAKE3("id-pcap-provenance-v1\0" || canonical_provenance_json)`. For a `scoped_replayable` slot, `blob_cid` is the *ciphertext* CID and the slot additionally carries `plaintext_commitment` (§7.3); the commitment formula is unchanged.
+- **Input bundle:** `input_bundle_cid = BLAKE3("id-pcap-input-bundle-v1\0" || count || for each slot sorted by slot_name: (slot_name, content_type, visibility, blob_cid, byte_len, provenance_digest))`, where `provenance_digest = BLAKE3("id-pcap-provenance-v1\0" || canonical_provenance_json)`. For a `scoped_replayable` slot, `blob_cid` is the _ciphertext_ CID and the slot additionally carries `plaintext_commitment` (§7.3); the commitment formula is unchanged.
 - **Dependency closure:** `dep_closure_cid = BLAKE3("id-pcap-dep-closure-v1\0" || count || for each (dep_slot, dep_cid) sorted by dep_slot)`. An empty closure hashes the domain string with count 0 (a fixed constant), matching `world_cache.rs`.
 - **Output bundle:** `output_bundle_cid = BLAKE3("id-pcap-output-bundle-v1\0" || count || for each (out_slot, content_type, blob_cid, byte_len) sorted by out_slot || records_digest || next_phase_plan_digest)`.
 - **Phase record:** `phase_record_cid = BLAKE3("id-pcap-phase-record-v1\0" || canonical_phase_record_bytes)`. This is the chaining value and the subject of both receipt roles.
@@ -159,7 +159,7 @@ other (distinct domains, §6.2).
 
 ### 6.2 Compute Verifier receipt (`role = compute_verifier`)
 
-- Signed by a host that has *re-executed* the phase per §9 (or by the
+- Signed by a host that has _re-executed_ the phase per §9 (or by the
   executing host, in which case it is a claim, not proof — §6.3).
 - Signature input is PAE-framed (per the supplement's DSSE recommendation):
   `PAE("id-pcap/compute-verifier/v1", phase_record_cid_bytes)` =
@@ -168,7 +168,7 @@ other (distinct domains, §6.2).
 - The receipt body binds: `phase_record_cid`, the recomputed
   `output_bundle_cid`, `fuel_spent` observed, and the verifier's
   `runtime_profile` digest. Any mismatch against the PhaseRecord is a
-  signature-valid but *content-false* receipt (§6.3).
+  signature-valid but _content-false_ receipt (§6.3).
 
 ### 6.3 Reconstruction is admission (IDEA-0006)
 
@@ -182,7 +182,7 @@ itself is cryptographic fraud evidence and MUST be surfaced in the verdict
 
 - An issuer MUST run the full structural validation of §9 steps 1–5 (canonical
   parse, chain continuity, purity admission, blob digest verification)
-  *before* signing. Unsigned local observations (`stored_unverified`) MUST
+  _before_ signing. Unsigned local observations (`stored_unverified`) MUST
   NOT be encoded as, or accepted as, a receipt of either role.
 - In the portable archive, receipts are concatenated B19 binary frames as
   defined by `b19_signed_receipt.rs`, each frame self-delimiting; a frame
@@ -198,7 +198,7 @@ persisting any blob**: `Authorization`, `Proxy-Authorization`, `Cookie`,
 `Set-Cookie`, `X-API-Key`, OAuth bearer tokens, session cookies, URL userinfo
 (already refused by `http_fetch_url.rs`), and raw ID capability bearer
 tokens. Stripping is structural at the host-import boundary (supplement §3),
-not post-hoc regex scrubbing. Stripped header *names* (never values) are
+not post-hoc regex scrubbing. Stripped header _names_ (never values) are
 recorded in `provenance.stripped_headers`.
 
 ### 7.2 Field-level redaction sentinel
@@ -226,7 +226,7 @@ A `scoped` slot is stored as an AEAD envelope blob:
 - The key is the B18 capability/MLS epoch scope key for the slot's declared
   scope; key distribution is B18's concern, not this format's.
 - The PhaseRecord carries `plaintext_commitment = BLAKE3("id-pcap-scoped-plaintext-v1\0" || slot_nonce_32 || plaintext)`, where `slot_nonce_32` is stored
-  *inside* the envelope plaintext header, so unauthorized observers can
+  _inside_ the envelope plaintext header, so unauthorized observers can
   neither recover nor dictionary-probe low-entropy plaintexts.
 - Authorized verifiers decrypt, check the plaintext commitment, then replay
   normally. Unauthorized verifiers can still verify chain continuity,
@@ -308,10 +308,10 @@ An implementation claiming ID-PCAP-v1 conformance MUST ship:
 
 ## 12. Decisions taken where the Track G sketch left choices open
 
-| Choice | Sketch | This specification |
-| --- | --- | --- |
-| Gatherer Witness binding into B19 | SHA-256 bridge *or* new B19 v2 tag | Existing B19 layout, `payload_digest = SHA-256(phase_record_cid_bytes)`; v2 tag deferred (§6.1) |
-| Compute Verifier signing input | domain string only | PAE/DSSE framing over the CID (supplement §2), domain as payload type (§6.2) |
-| Scoped-slot AEAD | "AEAD", unspecified | XChaCha20-Poly1305, versioned envelope (§7.3) |
-| Field redaction | slot-level modes only | Adds the supplement's salted per-field sentinel (§7.2) |
-| Archive limits | unspecified | `max_phases` manifest-declared, ceiling 1024; blob ≤ 2^31 bytes (§2.2) |
+| Choice                            | Sketch                             | This specification                                                                              |
+| --------------------------------- | ---------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Gatherer Witness binding into B19 | SHA-256 bridge _or_ new B19 v2 tag | Existing B19 layout, `payload_digest = SHA-256(phase_record_cid_bytes)`; v2 tag deferred (§6.1) |
+| Compute Verifier signing input    | domain string only                 | PAE/DSSE framing over the CID (supplement §2), domain as payload type (§6.2)                    |
+| Scoped-slot AEAD                  | "AEAD", unspecified                | XChaCha20-Poly1305, versioned envelope (§7.3)                                                   |
+| Field redaction                   | slot-level modes only              | Adds the supplement's salted per-field sentinel (§7.2)                                          |
+| Archive limits                    | unspecified                        | `max_phases` manifest-declared, ceiling 1024; blob ≤ 2^31 bytes (§2.2)                          |

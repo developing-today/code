@@ -117,7 +117,25 @@ fn main() -> wasmtime::Result<()> {
         flight.call_run(&mut store, first, records)
     });
     assert!(matches!(trapped, Err(FlightCallError::Backend(_))));
-    // Never reuse a store after a trap. Observe the fresh session at tick 0.
+    // Rebuild only from the caller's accepted prefix. The trapped store is
+    // never used again; compare the rebuilt prefix and new rows independently.
+    drop(store);
+    let (mut rebuilt, flight) = session(&engine, &component)?;
+    for batch in [&inputs[..2], &inputs[2..5]] {
+        let rows = run_checked(batch[0].tick, batch, |first, records| {
+            flight.call_run(&mut rebuilt, first, records)
+        })
+        .map_err(|err| wasmtime::Error::msg(format!("recovery replay failed: {err:?}")))?;
+        for (row, input) in rows.iter().zip(batch) {
+            let text = format!(
+                "FLOCK1 {} {} {} {} {} {}",
+                row.tick, row.cohesion, row.alignment, row.separation, row.wind_x, row.wind_y
+            );
+            assert_eq!(text, expected[input.tick as usize - 1]);
+        }
+    }
+    println!("PASS fresh-store replay after fuel trap: 2 accepted rows, 3 continued rows");
+    // Observe a separately initialized fresh session at tick 0.
     let (mut fresh, start) = session(&engine, &component)?;
     let mut zero = observation(1);
     zero.tick = 0;

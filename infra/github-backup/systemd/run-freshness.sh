@@ -13,7 +13,7 @@ set -euo pipefail
 # Anchor on the resolved script path (#24250): invoking through a
 # symlink must use the real tree, never the symlink's decoy tree.
 script_path="$(readlink -f -- "$0" 2>/dev/null)" || script_path=""
-if [[ -z "$script_path" ]]; then
+if [[ -z $script_path ]]; then
   printf 'run-freshness.sh: cannot resolve script path\n' >&2
   exit 1
 fi
