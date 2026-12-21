@@ -1323,7 +1323,7 @@ impl GraphJoinIR {
         });
 
         let start = usize::try_from(after_count).map_err(|_| QueryError::CursorMismatch)?;
-        if start > candidates.len() {
+        if self.query.cursor.is_some() && start >= candidates.len() {
             return Err(QueryError::CursorMismatch);
         }
         let end = start.saturating_add(limit).min(candidates.len());
@@ -2680,6 +2680,100 @@ mod regression_tests {
                 .execute(&index, &pol, &Profile::INITIAL),
             Err(QueryError::CursorExpired)
         ));
+
+        drop(index);
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// M8 (#27690) regression test (Challenger w4_1): tampered v5 cursor with
+    /// `after_count == candidates.len()` (never legitimately emitted) must fail
+    /// closed with `CursorMismatch`, while an unpaged empty sorted query succeeds.
+    ///
+    /// Oracle: cursor emitter only sets `next_after = end` when `end < candidates.len()`.
+    #[test]
+    fn sorted_cursor_rejects_end_of_stream_after_count_and_allows_empty_unpaged() {
+        let g1 = [13u8; 32];
+        let path = tmp_path("sorted-eos-cursor");
+        let index = GraphIndex::open(&path).unwrap();
+        let triples = vec![
+            idx(1, 0, g1, "n1", "score", "10"),
+            idx(2, 0, g1, "n2", "score", "20"),
+            idx(3, 0, g1, "n3", "score", "30"),
+            idx(4, 0, g1, "n4", "score", "40"),
+        ];
+        index.rebuild(triples).unwrap();
+
+        let s = Variable::new("s").unwrap();
+        let score = Variable::new("score").unwrap();
+        let q = CoreQuery {
+            patterns: vec![TriplePattern {
+                graph: Some(LogicalGraphId::new(g1)),
+                subject: Some(TermPattern::Var(s.clone())),
+                predicate: Some(TermPattern::Exact(term("score"))),
+                object: Some(TermPattern::Var(score)),
+            }],
+            projection: vec![s.clone()],
+            limit: Some(2),
+            cursor: None,
+        };
+        let pol = Pol(BTreeSet::from([g1]), 1, DisclosureProfile::LowDisclosure);
+        let sort = super::JoinSortSpec::new("score", super::SortDirection::Asc);
+
+        let page1 = GraphJoinIR::new(q.clone())
+            .unwrap()
+            .with_sort(sort.clone())
+            .unwrap()
+            .execute(&index, &pol, &Profile::INITIAL)
+            .unwrap();
+        assert_eq!(page1.rows.len(), 2);
+        let v5 = page1.next_cursor.expect("page 1 must emit cursor");
+
+        let Value::Array(base_items) = decode_canonical(v5.as_bytes()).unwrap() else {
+            panic!("expected canonical CBOR array for v5 cursor");
+        };
+        assert_eq!(base_items.len(), 6);
+        assert_eq!(base_items[5], Value::UInt(2));
+
+        // Tamper after_count to 0, 4 (== candidates.len()), and 5 (> candidates.len()).
+        for bad_after in [0u64, 4u64, 5u64] {
+            let mut items = base_items.clone();
+            items[5] = Value::UInt(bad_after);
+            let mut forged = q.clone();
+            forged.cursor = Some(Cursor::from_bytes(
+                encode_canonical(&Value::Array(items)).unwrap(),
+            ));
+            let err = GraphJoinIR::new(forged)
+                .unwrap()
+                .with_sort(sort.clone())
+                .unwrap()
+                .execute(&index, &pol, &Profile::INITIAL);
+            assert!(
+                matches!(err, Err(QueryError::CursorMismatch)),
+                "expected CursorMismatch for after_count={bad_after}, got {err:?}"
+            );
+        }
+
+        // Empty result set with cursor: None must still succeed with complete=true.
+        let empty_q = CoreQuery {
+            patterns: vec![TriplePattern {
+                graph: Some(LogicalGraphId::new(g1)),
+                subject: Some(TermPattern::Var(s.clone())),
+                predicate: Some(TermPattern::Exact(term("missing_pred"))),
+                object: Some(TermPattern::Var(Variable::new("o").unwrap())),
+            }],
+            projection: vec![s],
+            limit: Some(2),
+            cursor: None,
+        };
+        let empty_page = GraphJoinIR::new(empty_q)
+            .unwrap()
+            .with_sort(super::JoinSortSpec::new("o", super::SortDirection::Asc))
+            .unwrap()
+            .execute(&index, &pol, &Profile::INITIAL)
+            .unwrap();
+        assert!(empty_page.rows.is_empty());
+        assert!(empty_page.complete);
+        assert!(empty_page.next_cursor.is_none());
 
         drop(index);
         let _ = std::fs::remove_file(path);

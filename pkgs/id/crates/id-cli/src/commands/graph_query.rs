@@ -423,6 +423,9 @@ pub fn cmd_graph_query(args: &GraphQueryIrArgs) -> Result<()> {
 /// Parse `spec_json`, open `args.index`, execute the IR query, and return deterministic JSON.
 pub fn run_graph_query(args: &GraphQueryIrArgs, spec_json: &str) -> Result<String> {
     let policy = build_policy(args)?;
+    if args.sort_dir.is_some() && args.sort_by.is_none() {
+        bail!("--sort-dir requires --sort-by");
+    }
     let spec: GraphQuerySpec =
         serde_json::from_str(spec_json).context("failed to parse graph query IR JSON")?;
     let profile = Profile {
@@ -430,8 +433,6 @@ pub fn run_graph_query(args: &GraphQueryIrArgs, spec_json: &str) -> Result<Strin
         row_ceiling: Profile::INITIAL.row_ceiling,
         max_steps: args.max_steps,
     };
-    let index = GraphIndex::open(&args.index)
-        .with_context(|| format!("failed to open graph index {}", args.index.display()))?;
 
     match spec {
         GraphQuerySpec::Scan {
@@ -467,6 +468,8 @@ pub fn run_graph_query(args: &GraphQueryIrArgs, spec_json: &str) -> Result<Strin
                     .transpose()?,
             };
             let cursor_bytes = args.cursor.as_deref().map(decode_cursor_b64).transpose()?;
+            let index = GraphIndex::open(&args.index)
+                .with_context(|| format!("failed to open graph index {}", args.index.display()))?;
             let page = GraphQueryIR::new(pattern)
                 .scan(&index, &policy, cursor_bytes.as_deref(), limit)
                 .map_err(|err| anyhow::anyhow!("{err}"))?;
@@ -559,13 +562,17 @@ pub fn run_graph_query(args: &GraphQueryIrArgs, spec_json: &str) -> Result<Strin
             }
 
             let effective_sort = match &args.sort_by {
-                Some(var) => Some(SortSpec {
-                    variable: var.clone(),
-                    direction: match args.sort_dir {
-                        GraphSortDir::Asc => SortDirection::Asc,
-                        GraphSortDir::Desc => SortDirection::Desc,
-                    },
-                }),
+                Some(var) => {
+                    let direction = match args.sort_dir {
+                        Some(GraphSortDir::Asc) => SortDirection::Asc,
+                        Some(GraphSortDir::Desc) => SortDirection::Desc,
+                        None => sort.as_ref().map_or(SortDirection::Asc, |s| s.direction),
+                    };
+                    Some(SortSpec {
+                        variable: var.clone(),
+                        direction,
+                    })
+                }
                 None => sort,
             };
             if let Some(ref s) = effective_sort {
@@ -575,6 +582,8 @@ pub fn run_graph_query(args: &GraphQueryIrArgs, spec_json: &str) -> Result<Strin
             }
 
             let max_inter_out = ir.max_intermediate_rows();
+            let index = GraphIndex::open(&args.index)
+                .with_context(|| format!("failed to open graph index {}", args.index.display()))?;
             let page = ir
                 .execute(&index, &policy, &profile)
                 .map_err(|err| anyhow::anyhow!("{err}"))?;
@@ -667,15 +676,16 @@ mod tests {
             limit: None,
             cursor: None,
             sort_by: None,
-            sort_dir: GraphSortDir::Asc,
+            sort_dir: None,
             max_intermediate_rows: None,
             max_steps: 100_000,
             low_disclosure: false,
         }
     }
 
-    /// Oracle: clap parses `id graph query-ir` flags accurately and keeps
-    /// existing `GraphCommand` variants intact.
+    /// Oracle: clap parses `id graph query-ir` flags accurately, distinguishes
+    /// absent `--sort-dir` from explicit `--sort-dir`, rejects `--sort-dir`
+    /// without `--sort-by`, and keeps existing `GraphCommand` variants intact.
     #[test]
     fn cli_parses_graph_query_ir_subcommand_and_flags() {
         let g = hex_encode(&[0xAB; 32]);
@@ -707,7 +717,7 @@ mod tests {
                         GraphCommand::QueryIr(ir) => {
                             assert_eq!(ir.limit, Some(5));
                             assert_eq!(ir.sort_by.as_deref(), Some("score"));
-                            assert_eq!(ir.sort_dir, GraphSortDir::Desc);
+                            assert_eq!(ir.sort_dir, Some(GraphSortDir::Desc));
                             assert_eq!(ir.max_intermediate_rows, Some(42));
                             assert!(ir.low_disclosure);
                             assert_eq!(ir.allow_graphs, vec![g_expected]);
@@ -716,6 +726,41 @@ mod tests {
                     },
                     other => panic!("expected Graph command, got {other:?}"),
                 }
+
+                // Omitting --sort-dir yields None so JSON sort.direction is preserved.
+                let no_dir = Cli::try_parse_from([
+                    "id",
+                    "graph",
+                    "query-ir",
+                    "--index",
+                    "/tmp/test.redb",
+                    "--allow-graph",
+                    &g,
+                    "--sort-by",
+                    "score",
+                ])
+                .unwrap();
+                assert!(matches!(
+                    no_dir.command,
+                    Some(Command::Graph(gargs))
+                        if matches!(gargs.command, GraphCommand::QueryIr(ref ir) if ir.sort_dir.is_none())
+                ));
+
+                // Passing --sort-dir without --sort-by is a CLI usage error.
+                assert!(
+                    Cli::try_parse_from([
+                        "id",
+                        "graph",
+                        "query-ir",
+                        "--index",
+                        "/tmp/test.redb",
+                        "--allow-graph",
+                        &g,
+                        "--sort-dir",
+                        "desc",
+                    ])
+                    .is_err()
+                );
 
                 // Existing GraphCommand variants remain intact.
                 let eval_cli = Cli::try_parse_from(["id", "graph", "eval"]).unwrap();
@@ -754,6 +799,75 @@ mod tests {
         let mut bad_scan = base_args(index, g);
         bad_scan.sort_by = Some("score".to_owned());
         assert!(run_graph_query(&bad_scan, &scan_json).is_err());
+    }
+
+    /// Oracle: rejected `scan` and `join` invocations never create a `.redb` file
+    /// on disk because validation runs before `GraphIndex::open`.
+    #[test]
+    fn run_graph_query_validation_rejects_before_opening_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let g = [0x44; 32];
+        let nonexistent = dir.path().join("should_not_exist.redb");
+        let scan_json = serde_json::json!({
+            "kind": "scan",
+            "graph": hex_encode(&g),
+            "predicate": { "typed": { "type_tag": 1, "text": "score" } }
+        })
+        .to_string();
+        let join_json = serde_json::json!({
+            "kind": "join",
+            "patterns": [
+                {
+                    "graph": hex_encode(&g),
+                    "subject": { "var": "s" },
+                    "predicate": { "exact": { "typed": { "type_tag": 1, "text": "score" } } },
+                    "object": { "var": "score" }
+                }
+            ],
+            "projection": ["s", "score"]
+        })
+        .to_string();
+
+        // Scan: --limit 0, --sort-by, --sort-dir without --sort-by, --max-intermediate-rows, malformed JSON, bad cursor.
+        let mut a_limit0 = base_args(nonexistent.clone(), g);
+        a_limit0.limit = Some(0);
+        assert!(run_graph_query(&a_limit0, &scan_json).is_err());
+
+        let mut a_sort_by = base_args(nonexistent.clone(), g);
+        a_sort_by.sort_by = Some("score".to_owned());
+        assert!(run_graph_query(&a_sort_by, &scan_json).is_err());
+
+        let mut a_sort_dir = base_args(nonexistent.clone(), g);
+        a_sort_dir.sort_dir = Some(GraphSortDir::Desc);
+        assert!(run_graph_query(&a_sort_dir, &scan_json).is_err());
+
+        let mut a_max_inter = base_args(nonexistent.clone(), g);
+        a_max_inter.max_intermediate_rows = Some(10);
+        assert!(run_graph_query(&a_max_inter, &scan_json).is_err());
+
+        let a_bad_json = base_args(nonexistent.clone(), g);
+        assert!(run_graph_query(&a_bad_json, "{not-json").is_err());
+
+        let mut a_bad_cursor = base_args(nonexistent.clone(), g);
+        a_bad_cursor.cursor = Some("!!!not-base64!!!".to_owned());
+        assert!(run_graph_query(&a_bad_cursor, &scan_json).is_err());
+
+        // Join: --sort-dir without --sort-by, --max-intermediate-rows 0, unbound --sort-by.
+        assert!(run_graph_query(&a_sort_dir, &join_json).is_err());
+
+        let mut j_cap0 = base_args(nonexistent.clone(), g);
+        j_cap0.max_intermediate_rows = Some(0);
+        assert!(run_graph_query(&j_cap0, &join_json).is_err());
+
+        let mut j_unbound = base_args(nonexistent.clone(), g);
+        j_unbound.sort_by = Some("missing".to_owned());
+        assert!(run_graph_query(&j_unbound, &join_json).is_err());
+
+        assert!(
+            !nonexistent.exists(),
+            "rejected query invocations must not create {}",
+            nonexistent.display()
+        );
     }
 
     /// Oracle: `kind: "scan"` paginates all 4 `score` rows with `limit=2` via
@@ -827,7 +941,7 @@ mod tests {
         // Bounded cap failure (4 join rows, cap=3)
         let mut cap_args = base_args(index.clone(), g);
         cap_args.sort_by = Some("score".to_owned());
-        cap_args.sort_dir = GraphSortDir::Desc;
+        cap_args.sort_dir = Some(GraphSortDir::Desc);
         cap_args.max_intermediate_rows = Some(3);
         let err = run_graph_query(&cap_args, &spec).unwrap_err();
         assert!(err.to_string().contains("intermediate rows"), "got: {err}");
@@ -840,7 +954,7 @@ mod tests {
             args.limit = Some(2);
             args.cursor = cursor;
             args.sort_by = Some("score".to_owned());
-            args.sort_dir = GraphSortDir::Desc;
+            args.sort_dir = Some(GraphSortDir::Desc);
             let out: Value = serde_json::from_str(&run_graph_query(&args, &spec).unwrap()).unwrap();
             assert_eq!(out["kind"], "join");
             assert_eq!(out["max_intermediate_rows"], DEFAULT_MAX_INTERMEDIATE_ROWS);
@@ -874,5 +988,88 @@ mod tests {
                 ("n4".to_owned(), "10".to_owned()),
             ]
         );
+    }
+
+    /// Oracle: on `kind: "join"`, `--sort-dir` without `--sort-by` errors even
+    /// when JSON specifies `sort`; `--sort-by` without `--sort-dir` preserves
+    /// JSON `sort.direction` (and defaults to `asc` when JSON has no `sort`);
+    /// explicit `--sort-dir asc` overrides JSON `desc`.
+    #[test]
+    fn run_graph_query_sort_dir_semantics_on_join() {
+        let dir = tempfile::tempdir().unwrap();
+        let g = [0x55; 32];
+        let index = seed_index(&dir, g);
+        let spec_with_desc = serde_json::json!({
+            "kind": "join",
+            "patterns": [
+                {
+                    "graph": hex_encode(&g),
+                    "subject": { "var": "s" },
+                    "predicate": { "exact": { "typed": { "type_tag": 1, "text": "score" } } },
+                    "object": { "var": "score" }
+                }
+            ],
+            "projection": ["s", "score"],
+            "sort": { "variable": "score", "direction": "desc" }
+        })
+        .to_string();
+        let spec_no_sort = serde_json::json!({
+            "kind": "join",
+            "patterns": [
+                {
+                    "graph": hex_encode(&g),
+                    "subject": { "var": "s" },
+                    "predicate": { "exact": { "typed": { "type_tag": 1, "text": "score" } } },
+                    "object": { "var": "score" }
+                }
+            ],
+            "projection": ["s", "score"]
+        })
+        .to_string();
+
+        // --sort-dir without --sort-by fails even when JSON specifies sort.
+        let mut dir_only = base_args(index.clone(), g);
+        dir_only.sort_dir = Some(GraphSortDir::Asc);
+        assert!(run_graph_query(&dir_only, &spec_with_desc).is_err());
+
+        // --sort-by without --sort-dir preserves JSON direction "desc".
+        let mut preserve = base_args(index.clone(), g);
+        preserve.sort_by = Some("score".to_owned());
+        let out_preserve: Value =
+            serde_json::from_str(&run_graph_query(&preserve, &spec_with_desc).unwrap()).unwrap();
+        assert_eq!(out_preserve["sort"]["variable"], "score");
+        assert_eq!(out_preserve["sort"]["direction"], "desc");
+        let subj_desc: Vec<&str> = out_preserve["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["values"][0]["typed"]["text"].as_str().unwrap())
+            .collect();
+        assert_eq!(subj_desc, vec!["n2", "n1", "n3", "n4"]);
+
+        // Explicit --sort-dir asc overrides JSON direction "desc".
+        let mut override_asc = base_args(index.clone(), g);
+        override_asc.sort_by = Some("score".to_owned());
+        override_asc.sort_dir = Some(GraphSortDir::Asc);
+        let out_asc: Value =
+            serde_json::from_str(&run_graph_query(&override_asc, &spec_with_desc).unwrap())
+                .unwrap();
+        assert_eq!(out_asc["sort"]["variable"], "score");
+        assert_eq!(out_asc["sort"]["direction"], "asc");
+        let subj_asc: Vec<&str> = out_asc["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["values"][0]["typed"]["text"].as_str().unwrap())
+            .collect();
+        assert_eq!(subj_asc, vec!["n4", "n1", "n3", "n2"]);
+
+        // --sort-by without --sort-dir and without JSON sort defaults to "asc".
+        let mut default_asc = base_args(index, g);
+        default_asc.sort_by = Some("score".to_owned());
+        let out_default: Value =
+            serde_json::from_str(&run_graph_query(&default_asc, &spec_no_sort).unwrap()).unwrap();
+        assert_eq!(out_default["sort"]["variable"], "score");
+        assert_eq!(out_default["sort"]["direction"], "asc");
     }
 }

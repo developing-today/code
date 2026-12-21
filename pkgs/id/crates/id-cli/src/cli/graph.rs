@@ -413,9 +413,9 @@ pub struct GraphQueryIrArgs {
     /// Optional bound variable name for deterministic sorting (`kind="join"` only).
     #[arg(long)]
     pub sort_by: Option<String>,
-    /// Sort direction when `--sort-by` is set.
-    #[arg(long, value_enum, default_value_t = GraphSortDir::Asc)]
-    pub sort_dir: GraphSortDir,
+    /// Sort direction when `--sort-by` is set (defaults to JSON direction or `asc`).
+    #[arg(long, value_enum, requires = "sort_by")]
+    pub sort_dir: Option<GraphSortDir>,
     /// Optional bounded intermediate-row cap (`kind="join"` only).
     #[arg(long)]
     pub max_intermediate_rows: Option<usize>,
