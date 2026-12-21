@@ -143,8 +143,13 @@ export function mergeShardStandings(shards, { limit = GLOBAL_LIMIT, includeOffli
       const score = validFiniteScore(raw.score);
       if (score === null) continue;
       if (typeof raw.playerId !== "string" || !raw.playerId) continue;
-      const rawScope = [raw.scope, raw.appId, raw.game].find(v => typeof v === "string" && normalizeScopeToken(v) !== "") ?? "";
-      const normScope = normalizeScopeToken(rawScope);
+      const normIds = [raw.scope, raw.appId, raw.game]
+        .filter(v => typeof v === "string")
+        .map(v => normalizeScopeToken(v))
+        .filter(Boolean);
+      const normScope = normIds[0] ?? "";
+      // Reject conflicting non-empty board identifiers so scope precedence cannot bypass super-board validation.
+      if (normIds.some(id => id !== normScope)) continue;
       if (hasSuperBoard(normScope) && (!validPoints(normScope, score) || (raw.metric !== undefined && raw.metric !== "points"))) continue;
       const cohort = typeof raw.cohort === "string" && raw.cohort ? raw.cohort : "default";
       // Non-boolean truthy/null/corrupt flag values fail closed so claims never launder into `verified`.
@@ -428,12 +433,14 @@ function standings(query, viewer, game, difficulty, friends) {
   const rawFollowing = !viewer ? [] : query(`SELECT id,name,avatar FROM league_follows f
     JOIN league_players p ON f.player=p.id WHERE viewer=? ORDER BY name,id`, viewer);
   const following = isHidden ? rawFollowing.filter(r => !isHidden(r.id)) : rawFollowing;
-  const best = profile && (!isHidden || !isHidden(viewer))
+  const isSuper = hasSuperBoard(game);
+  const rawBest = profile && (!isHidden || !isHidden(viewer))
     ? query("SELECT score FROM league_scores WHERE id=? AND game=? AND difficulty=?",
       viewer, game, difficulty)[0]?.score ?? null
     : null;
-  // Filter moderated players *before* competition ranking and taking the top 100.
-  const limitSql = isHidden ? "" : " LIMIT 100";
+  const best = rawBest !== null && validPoints(game, rawBest) ? rawBest : null;
+  // Filter moderated players and invalid scores *before* competition ranking and taking the top 100.
+  const limitSql = isHidden || isSuper ? "" : " LIMIT 100";
   const rawRows = friends
     ? query(`SELECT id,name,avatar,score FROM
         (SELECT player AS id FROM league_follows WHERE viewer=? UNION ALL SELECT ?)
@@ -441,9 +448,8 @@ function standings(query, viewer, game, difficulty, friends) {
         WHERE game=? AND difficulty=? ORDER BY score DESC,id`, viewer, viewer, game, difficulty)
     : query(`SELECT id,name,avatar,score FROM league_scores JOIN league_players USING(id)
         WHERE game=? AND difficulty=? ORDER BY score DESC,id${limitSql}`, game, difficulty);
-  const rows = isHidden
-    ? (friends ? rawRows.filter(r => !isHidden(r.id)) : rawRows.filter(r => !isHidden(r.id)).slice(0, 100))
-    : rawRows;
+  const visibleRows = rawRows.filter(r => (!isHidden || !isHidden(r.id)) && validPoints(game, r.score));
+  const rows = friends ? visibleRows : visibleRows.slice(0, 100);
   for (const [i, row] of rows.entries()) {
     row.rank = i && rows[i-1].score === row.score ? rows[i-1].rank : i + 1;
   }

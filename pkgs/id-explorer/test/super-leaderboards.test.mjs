@@ -403,6 +403,91 @@ test("oracle: tampered/corrupt rows in runs_public, league_entries, league_score
   );
 });
 
+test("oracle: legacy standings() filters invalid league_scores (including top-100 crowding) and mergeShardStandings rejects conflicting board identifiers", async t => {
+  const { db, ask } = local(t);
+  const alice = actor(40);
+  const bob = actor(41);
+  const carol = actor(42);
+  const dave = actor(43);
+
+  await ask(alice, profile("Alice"), "scope=lanterns");
+  await ask(bob, profile("Bob"), "scope=lanterns");
+  await ask(carol, profile("Carol"), "scope=lanterns");
+  await ask(dave, profile("Dave"), "scope=lanterns");
+  await ask(alice, { action: "follow", id: bob.id, follow: true }, "game=lanterns&difficulty=2");
+  await ask(alice, { action: "follow", id: carol.id, follow: true }, "game=lanterns&difficulty=2");
+
+  // Exact Challenger Defect 1 reproducer rows plus valid control rows.
+  db.sql.exec("INSERT INTO league_scores VALUES(?,?,?,?)", alice.id, "lanterns", 2, 5572);
+  db.sql.exec("INSERT INTO league_scores VALUES(?,?,?,?)", bob.id, "lanterns", 2, 5580);
+  db.sql.exec("INSERT INTO league_scores VALUES(?,?,?,?)", carol.id, "lanterns", 2, 5575);
+  db.sql.exec("INSERT INTO league_scores VALUES(?,?,?,?)", alice.id, "rally", 2, 10000);
+  db.sql.exec("INSERT INTO league_scores VALUES(?,?,?,?)", bob.id, "rally", 2, -5);
+  db.sql.exec("INSERT INTO league_scores VALUES(?,?,?,?)", carol.id, "rally", 2, 4.5);
+  db.sql.exec("INSERT INTO league_scores VALUES(?,?,?,?)", dave.id, "rally", 2, 9999);
+
+  const lLegacyAnon = await ask(null, undefined, "game=lanterns&difficulty=2");
+  assert.deepEqual(lLegacyAnon.rows.map(r => [r.id, r.score, r.rank]), [[carol.id, 5575, 1]]);
+  const lLegacyAlice = await ask(alice, undefined, "game=lanterns&difficulty=2");
+  assert.equal(lLegacyAlice.best, null);
+  assert.deepEqual(lLegacyAlice.rows.map(r => [r.id, r.score, r.rank]), [[carol.id, 5575, 1]]);
+  const lLegacyFriends = await ask(alice, undefined, "game=lanterns&difficulty=2&following=1");
+  assert.deepEqual(lLegacyFriends.rows.map(r => [r.id, r.score, r.rank]), [[carol.id, 5575, 1]]);
+
+  const rLegacyAlice = await ask(alice, undefined, "game=rally&difficulty=2");
+  assert.equal(rLegacyAlice.best, null);
+  assert.deepEqual(rLegacyAlice.rows.map(r => [r.id, r.score, r.rank]), [[dave.id, 9999, 1]]);
+
+  // Generalized endpoint stays consistent with legacy standings().
+  assert.deepEqual(
+    (await ask(null, undefined, "scope=lanterns&trust=all")).rows.map(r => [r.playerId, r.score, r.rank]),
+    [[carol.id, 5575, 1]],
+  );
+  assert.deepEqual(
+    (await ask(null, undefined, "scope=rally&trust=all")).rows.map(r => [r.playerId, r.score, r.rank]),
+    [[dave.id, 9999, 1]],
+  );
+
+  // Top-100 crowding oracle: 105 higher-scoring corrupt rows must not evict a valid row.
+  for (let i = 100; i < 205; i++) {
+    const p = actor(i);
+    db.sql.exec("INSERT INTO league_players VALUES(?,?,?)", p.id, `Spam${i}`, "owl");
+    db.sql.exec("INSERT INTO league_scores VALUES(?,?,?,?)", p.id, "lanterns", 2, 5580);
+  }
+  db.sql.exec("INSERT INTO league_scores VALUES(?,?,?,?)", dave.id, "lanterns", 2, 500);
+  const lUncrowded = await ask(null, undefined, "game=lanterns&difficulty=2");
+  assert.deepEqual(
+    lUncrowded.rows.map(r => [r.id, r.score, r.rank]),
+    [
+      [carol.id, 5575, 1],
+      [dave.id, 500, 2],
+    ],
+  );
+
+  // Exact Challenger Defect 2 reproducer & mismatched [scope, appId, game] matrix + fail-closed metric.
+  const merged = mergeShardStandings([
+    [
+      { playerId: alice.id, scope: "other", game: "lanterns", score: 5580, trust: "verified" },
+      { playerId: alice.id, scope: "other", appId: "lanterns", score: 5580, trust: "verified" },
+      { playerId: alice.id, appId: "other", game: "rally", score: 10000, trust: "verified" },
+      { playerId: alice.id, scope: "rally", game: "lanterns", score: 5580, trust: "verified" },
+      { playerId: alice.id, scope: "lanterns", game: "rally", score: 100, trust: "verified" },
+      { playerId: alice.id, scope: "other", game: "lanterns", score: 100, trust: "verified" },
+      { playerId: alice.id, scope: "lanterns", score: 5575, metric: null, trust: "verified" },
+      { playerId: alice.id, scope: "lanterns", score: 5575, metric: "", trust: "verified" },
+      { playerId: bob.id, scope: "LANTERNS", game: "lanterns", score: 5575, metric: "points", trust: "verified" },
+      { playerId: carol.id, scope: "", game: "rally", score: 9999, trust: "verified" },
+    ],
+  ]);
+  assert.deepEqual(
+    merged.map(r => [r.scope, r.playerId, r.score, r.rank]),
+    [
+      ["rally", carol.id, 9999, 1],
+      ["lanterns", bob.id, 5575, 2],
+    ],
+  );
+});
+
 test("oracle: Pool exclusion vetoes all aliases and obfuscations while allowing pool-chemistry", async t => {
   const { ask } = local(t);
   const alice = actor(20);
