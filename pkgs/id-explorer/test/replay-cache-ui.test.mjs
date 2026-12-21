@@ -1057,7 +1057,7 @@ test("signed-out device owner oracle • listRuns omits mine=1 when canSync is f
   assert.equal(new URL(seenUrls[1]).searchParams.get("mine"), "1");
 
   const playerSrc = readFileSync(new URL("../player/player.mjs", import.meta.url), "utf8");
-  assert.match(playerSrc, /function verifiedRunSyncOwner\(\) \{\s*return !device && recoveryOwner && \/\^u-\[a-f0-9\]\{64\}\$\/\.test\(recoveryOwner\) \? recoveryOwner : null;\s*\}/);
+  assert.match(playerSrc, /function verifiedRunSyncOwner\(\) \{\s*return !device && typeof recoveryOwner === "string" && \/\^u-\[a-f0-9\]\{64\}\$\/\.test\(recoveryOwner\) \? recoveryOwner : null;\s*\}/);
   assert.match(playerSrc, /function flushRunToServer[\s\S]{0,180}\|\| device\) return Promise\.resolve\(\);/);
   assert.match(playerSrc, /if \(runSync && isRunHosted\(\) && !device && bundle\.frames\.length\)/);
   assert.match(playerSrc, /ownerId: \(\) => verifiedRunSyncOwner\(\)/);
