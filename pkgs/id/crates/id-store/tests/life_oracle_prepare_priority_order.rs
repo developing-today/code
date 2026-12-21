@@ -30,7 +30,13 @@ fn signed_env(seed: u8, payload: &[u8]) -> (SigningKey, Envelope) {
     (key, env)
 }
 
-fn pipeline_for(key: &SigningKey) -> (AdmissionContext, Arc<MemoryOperationLedger>, AdmissionPipeline) {
+fn pipeline_for(
+    key: &SigningKey,
+) -> (
+    AdmissionContext,
+    Arc<MemoryOperationLedger>,
+    AdmissionPipeline,
+) {
     let ctx = AdmissionContext::new("alice", "tenant-a", "admission:write").unwrap();
     let mut dir = StaticSignerDirectory::new();
     dir.register("alice", key.verifying_key().to_bytes());
@@ -48,8 +54,8 @@ fn pipeline_for(key: &SigningKey) -> (AdmissionContext, Arc<MemoryOperationLedge
     (ctx, ledger, pipeline)
 }
 
-use std::sync::Mutex;
 use id_store::admission::{HookId, PrepareDecision, PrepareHook, PrepareInput};
+use std::sync::Mutex;
 
 struct OrderPrepare {
     id: HookId,
@@ -96,10 +102,16 @@ fn prepare_hooks_run_in_ascending_priority_order() {
     }));
 
     pipeline
-        .run(OperationId::new("op-prio-1").unwrap(), &env, &ctx, |_| Ok(()))
+        .run(OperationId::new("op-prio-1").unwrap(), &env, &ctx, |_| {
+            Ok(())
+        })
         .unwrap();
     assert_eq!(
         *log.lock().unwrap(),
-        vec!["h-early".to_owned(), "h-mid".to_owned(), "h-late".to_owned()]
+        vec![
+            "h-early".to_owned(),
+            "h-mid".to_owned(),
+            "h-late".to_owned()
+        ]
     );
 }

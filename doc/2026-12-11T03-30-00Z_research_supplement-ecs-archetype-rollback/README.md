@@ -16,7 +16,7 @@ Track D §7.2 prescribes a hybrid storage split inside `id-ecs-sim` (reusing pin
 
 Track D §7.3 enforces a 5-stage deterministic fixed-timestep pipeline decoupled from wall-clock presentation frames and asynchronous durable journal checkpoints:
 
-- **Fixed-timestep accumulator** (Glenn Fiedler, [*Fix Your Timestep!*](https://gafferongames.com/post/fix_your_timestep/)): Separates physics/simulation step `dt` (e.g., `16.667 ms` @ 60 Hz or `50 ms` @ 20 Hz) from variable display refresh rates using an accumulator with a clamped frame-time ceiling (preventing the "spiral of death" when simulation briefly falls behind real time) plus linear interpolation between the previous and current committed states for smooth 120 Hz rendering.
+- **Fixed-timestep accumulator** (Glenn Fiedler, [_Fix Your Timestep!_](https://gafferongames.com/post/fix_your_timestep/)): Separates physics/simulation step `dt` (e.g., `16.667 ms` @ 60 Hz or `50 ms` @ 20 Hz) from variable display refresh rates using an accumulator with a clamped frame-time ceiling (preventing the "spiral of death" when simulation briefly falls behind real time) plus linear interpolation between the previous and current committed states for smooth 120 Hz rendering.
 - **Deterministic rollback (`GGRS`)**: [`gschup/ggrs`](https://github.com/gschup/ggrs) (Rust re-imagining of GGPO) demonstrates the exact contract required for responsive P2P action games over iroh QUIC: simulate locally with predicted remote inputs, save lightweight deterministic state snapshots per tick, and—when a late remote input disagrees with prediction—restore the snapshot for `tick_k` and deterministically re-simulate `tick_k..current_tick` in a single frame. This requires **zero arrival-order nondeterminism** (inputs sorted canonically by `(client_entity_id, input_seq)`) and **canonical BLAKE3 state checksums** to detect desyncs immediately.
 
 ## 3. Concrete ID Design Annotations (`D4`–`D6`)
@@ -30,5 +30,5 @@ Track D §7.3 enforces a 5-stage deterministic fixed-timestep pipeline decoupled
 - Flecs Entity Component System: <https://github.com/SanderMertens/flecs>
 - Bevy Engine (`bevy_ecs`): <https://github.com/bevyengine/bevy>
 - EnTT Sparse-Set ECS: <https://github.com/skypjack/entt>
-- Glenn Fiedler, *Fix Your Timestep!*: <https://gafferongames.com/post/fix_your_timestep/>
+- Glenn Fiedler, _Fix Your Timestep!_: <https://gafferongames.com/post/fix_your_timestep/>
 - GGRS (Rust Rollback Networking SDK): <https://github.com/gschup/ggrs>

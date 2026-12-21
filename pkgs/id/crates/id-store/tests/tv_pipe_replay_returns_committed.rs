@@ -71,12 +71,26 @@ fn transport_verified_replay_returns_already_committed() {
     let op = OperationId::new("op-tv-replay-1").unwrap();
 
     let first = pipeline
-        .run_transport_verified(op.clone(), &env, &ctx, sample_claims(), |_, _, _| Ok(()), |_| Ok(()))
+        .run_transport_verified(
+            op.clone(),
+            &env,
+            &ctx,
+            sample_claims(),
+            |_, _, _| Ok(()),
+            |_| Ok(()),
+        )
         .unwrap();
     assert!(matches!(first, PipelineOutcome::Committed { .. }));
 
     let second = pipeline
-        .run_transport_verified(op, &env, &ctx, sample_claims(), |_, _, _| Ok(()), |_| Ok(()))
+        .run_transport_verified(
+            op,
+            &env,
+            &ctx,
+            sample_claims(),
+            |_, _, _| Ok(()),
+            |_| Ok(()),
+        )
         .unwrap();
     assert!(matches!(second, PipelineOutcome::AlreadyCommitted { .. }));
 }

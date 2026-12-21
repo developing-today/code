@@ -36,7 +36,12 @@ fn v1_content_id_exact_text_and_binary_vectors() {
     for row in CASES {
         let expected = Id::Content(ContentId::new(row.profile, DIGEST));
         assert_eq!(Id::parse_text(row.text).unwrap(), expected, "{}", row.text);
-        assert_eq!(Id::parse_bytes(row.binary).unwrap(), expected, "{}", row.text);
+        assert_eq!(
+            Id::parse_bytes(row.binary).unwrap(),
+            expected,
+            "{}",
+            row.text
+        );
         assert_eq!(expected.to_text(), row.text);
         assert_eq!(expected.to_bytes().as_slice(), row.binary);
     }
@@ -45,6 +50,12 @@ fn v1_content_id_exact_text_and_binary_vectors() {
 #[test]
 fn v1_content_id_same_digest_keeps_profiles_separate() {
     let [raw, atlas] = CASES;
-    assert_ne!(Id::parse_text(raw.text).unwrap(), Id::parse_text(atlas.text).unwrap());
-    assert_ne!(Id::parse_bytes(raw.binary).unwrap(), Id::parse_bytes(atlas.binary).unwrap());
+    assert_ne!(
+        Id::parse_text(raw.text).unwrap(),
+        Id::parse_text(atlas.text).unwrap()
+    );
+    assert_ne!(
+        Id::parse_bytes(raw.binary).unwrap(),
+        Id::parse_bytes(atlas.binary).unwrap()
+    );
 }

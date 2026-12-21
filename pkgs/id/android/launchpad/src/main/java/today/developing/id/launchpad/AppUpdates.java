@@ -66,6 +66,17 @@ final class AppUpdates {
         return latest != null && latest.code > archive.installed;
     }
 
+    /** The check outcome's user-facing message, pure so JVM tests can pin
+     * every branch of the state machine. A failed check outranks any cached
+     * release state; a malformed cached release parses to null upstream and
+     * lands on the no-release branch. */
+    static String outcomeMessage(boolean failed, UpdateRelease latest, long installedCode) {
+        if (failed) return "Couldn't check for updates. Try again when connected.";
+        if (latest == null) return "Check for a newer release.";
+        return latest.code > installedCode
+                ? "Version " + latest.version + " available." : "You're up to date.";
+    }
+
     void open() {
         if (archive == null || dialog != null) return;
         LinearLayout body = new LinearLayout(host);
@@ -111,8 +122,7 @@ final class AppUpdates {
         NativeAppearance.applyRow(host, badge);
         badge.setContentDescription(update ? "Update Launchpad to " + latest.version : "App updates");
         if (dialog == null) return;
-        String description = update ? "Version " + latest.version + " available." :
-                latest == null ? "Check for a newer release." : "You're up to date.";
+        String description = outcomeMessage(false, latest, archive.installed);
         long success = prefs.getLong("success", 0);
         if (success > 0 && status.isEmpty()) {
             DateFormat format = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT);
@@ -169,7 +179,7 @@ final class AppUpdates {
                     finish("");
                 });
             } catch (IOException | JSONException | RuntimeException failure) {
-                post(() -> finish("Couldn't check for updates. Try again when connected."));
+                post(() -> finish(outcomeMessage(true, null, 0)));
             }
         });
     }

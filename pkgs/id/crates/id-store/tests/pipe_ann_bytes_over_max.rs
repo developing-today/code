@@ -77,10 +77,16 @@ fn pipeline_rejects_hook_exceeding_per_hook_annotation_byte_budget() {
         id: HookId::new("hook-over-bytes").unwrap(),
     }));
     let err = pipeline
-        .run(OperationId::new("op-over-b").unwrap(), &env, &ctx, |_| Ok(()))
+        .run(OperationId::new("op-over-b").unwrap(), &env, &ctx, |_| {
+            Ok(())
+        })
         .unwrap_err();
     assert_eq!(err.stage(), "prepare");
     assert_eq!(err.class(), "hook_contract");
     assert!(matches!(err, LifecycleRejection::HookContract { .. }));
-    let _ = (MAX_ANNOTATIONS_PER_HOOK, MAX_ANNOTATIONS_TOTAL, PipelineOutcome::AlreadyCommitted);
+    let _ = (
+        MAX_ANNOTATIONS_PER_HOOK,
+        MAX_ANNOTATIONS_TOTAL,
+        PipelineOutcome::AlreadyCommitted,
+    );
 }

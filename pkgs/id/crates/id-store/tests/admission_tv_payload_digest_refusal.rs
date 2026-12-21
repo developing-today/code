@@ -99,7 +99,13 @@ fn memory_pipeline(reauth: Arc<dyn Reauthorizer>) -> AdmissionPipeline {
 #[test]
 fn tv_tampered_payload_refused_before_commit() {
     let pipeline = memory_pipeline(Arc::new(AllowReauth));
-    let mut env = carrier(DOMAIN, "peer-alpha", &key(11), TENANT_A, b"tv-valid".to_vec());
+    let mut env = carrier(
+        DOMAIN,
+        "peer-alpha",
+        &key(11),
+        TENANT_A,
+        b"tv-valid".to_vec(),
+    );
     env.payload[0] ^= 0xff;
 
     let committed = Arc::new(Mutex::new(false));
@@ -118,6 +124,9 @@ fn tv_tampered_payload_refused_before_commit() {
         )
         .unwrap_err();
 
-    assert!(matches!(err, LifecycleRejection::Gate(AdmissionRejection::Malformed(_))));
+    assert!(matches!(
+        err,
+        LifecycleRejection::Gate(AdmissionRejection::Malformed(_))
+    ));
     assert!(!*committed.lock().unwrap());
 }

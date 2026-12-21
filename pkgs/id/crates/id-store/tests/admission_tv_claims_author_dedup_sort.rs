@@ -129,7 +129,13 @@ fn tv_claims_author_keys_are_sorted_deduped_across_all_stages() {
     let expected = vec![[3u8; 32], [9u8; 32]];
     let rk = Arc::clone(&reauth_keys);
     let ck = Arc::clone(&commit_keys);
-    let env = carrier(DOMAIN, "peer-alpha", &key(11), TENANT_A, b"tv-keys".to_vec());
+    let env = carrier(
+        DOMAIN,
+        "peer-alpha",
+        &key(11),
+        TENANT_A,
+        b"tv-keys".to_vec(),
+    );
     let outcome = pipeline
         .run_transport_verified(
             OperationId::new("op-tv-keys").unwrap(),

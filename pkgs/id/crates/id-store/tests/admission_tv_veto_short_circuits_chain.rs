@@ -144,7 +144,13 @@ fn tv_prepare_veto_short_circuits_chain_and_commit() {
 
     let committed = Arc::new(Mutex::new(false));
     let committed_flag = Arc::clone(&committed);
-    let env = carrier(DOMAIN, "peer-alpha", &key(11), TENANT_A, b"tv-veto".to_vec());
+    let env = carrier(
+        DOMAIN,
+        "peer-alpha",
+        &key(11),
+        TENANT_A,
+        b"tv-veto".to_vec(),
+    );
     let err = pipeline
         .run_transport_verified(
             OperationId::new("op-tv-veto").unwrap(),

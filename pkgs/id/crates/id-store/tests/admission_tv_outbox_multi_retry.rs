@@ -127,7 +127,13 @@ fn tv_outbox_multi_retry_converges_after_three_failures() {
         attempts: Arc::clone(&attempts),
     }));
 
-    let env = carrier(DOMAIN, "peer-alpha", &key(11), TENANT_A, b"tv-mretry".to_vec());
+    let env = carrier(
+        DOMAIN,
+        "peer-alpha",
+        &key(11),
+        TENANT_A,
+        b"tv-mretry".to_vec(),
+    );
     pipeline
         .run_transport_verified(
             OperationId::new("op-tv-mretry").unwrap(),

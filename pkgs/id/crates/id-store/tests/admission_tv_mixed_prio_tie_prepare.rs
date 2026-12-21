@@ -130,7 +130,13 @@ fn tv_prepare_hooks_tie_break_lexically_by_hook_id() {
         }));
     }
 
-    let env = carrier(DOMAIN, "peer-alpha", &key(11), TENANT_A, b"tv-tie-prep".to_vec());
+    let env = carrier(
+        DOMAIN,
+        "peer-alpha",
+        &key(11),
+        TENANT_A,
+        b"tv-tie-prep".to_vec(),
+    );
     let outcome = pipeline
         .run_transport_verified(
             OperationId::new("op-tv-tie-prep").unwrap(),

@@ -633,8 +633,18 @@ div:has(> #display-name-input) {
     min-height: 44px;
   }
 
-  #main :is(#main-header, #editor-header, #file-filter, #bulk-action-bar, #editor-tag-panel, #download-menu,
-      #new-file-form, #file-list-content) :is(button, .btn, input:not([type="checkbox"]), select),
+  #main
+    :is(
+      #main-header,
+      #editor-header,
+      #file-filter,
+      #bulk-action-bar,
+      #editor-tag-panel,
+      #download-menu,
+      #new-file-form,
+      #file-list-content
+    )
+    :is(button, .btn, input:not([type="checkbox"]), select),
   #display-name-input,
   #display-name-save {
     min-height: 44px;
@@ -765,7 +775,7 @@ div:has(> #display-name-input) {
 }
 
 @media (max-width: 760px), (pointer: coarse) {
-  #main #bulk-action-bar input {
+  #main #bulk-action-bar input[type="text"] {
     font-size: 16px;
   }
 

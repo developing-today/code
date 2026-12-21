@@ -72,12 +72,20 @@ fn pipeline_accepts_exact_per_hook_annotation_count_limit() {
         id: HookId::new("hook-max-count").unwrap(),
     }));
     let outcome = pipeline
-        .run(OperationId::new("op-max-cnt").unwrap(), &env, &ctx, |_| Ok(()))
+        .run(OperationId::new("op-max-cnt").unwrap(), &env, &ctx, |_| {
+            Ok(())
+        })
         .unwrap();
     assert!(matches!(
         outcome,
         PipelineOutcome::Committed { ref annotations, .. }
             if annotations.len() == MAX_ANNOTATIONS_PER_HOOK
     ));
-    let _ = (MAX_ANNOTATION_BYTES_PER_HOOK, MAX_ANNOTATIONS_TOTAL, LifecycleRejection::CommitFailed { problem: String::new() });
+    let _ = (
+        MAX_ANNOTATION_BYTES_PER_HOOK,
+        MAX_ANNOTATIONS_TOTAL,
+        LifecycleRejection::CommitFailed {
+            problem: String::new(),
+        },
+    );
 }

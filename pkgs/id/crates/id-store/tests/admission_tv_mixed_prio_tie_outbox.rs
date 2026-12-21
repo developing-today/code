@@ -127,7 +127,13 @@ fn tv_outbox_hooks_tie_break_lexically_by_hook_id() {
         }));
     }
 
-    let env = carrier(DOMAIN, "peer-alpha", &key(11), TENANT_A, b"tv-tie-out".to_vec());
+    let env = carrier(
+        DOMAIN,
+        "peer-alpha",
+        &key(11),
+        TENANT_A,
+        b"tv-tie-out".to_vec(),
+    );
     let outcome = pipeline
         .run_transport_verified(
             OperationId::new("op-tv-tie-out").unwrap(),

@@ -99,7 +99,13 @@ fn memory_pipeline(reauth: Arc<dyn Reauthorizer>) -> AdmissionPipeline {
 #[test]
 fn tv_unadmitted_domain_refused_before_commit() {
     let pipeline = memory_pipeline(Arc::new(AllowReauth));
-    let env = carrier("id/wrong-domain", "peer-alpha", &key(11), TENANT_A, b"tv-dom".to_vec());
+    let env = carrier(
+        "id/wrong-domain",
+        "peer-alpha",
+        &key(11),
+        TENANT_A,
+        b"tv-dom".to_vec(),
+    );
 
     let committed = Arc::new(Mutex::new(false));
     let committed_flag = Arc::clone(&committed);
@@ -117,6 +123,9 @@ fn tv_unadmitted_domain_refused_before_commit() {
         )
         .unwrap_err();
 
-    assert!(matches!(err, LifecycleRejection::Gate(AdmissionRejection::Policy { .. })));
+    assert!(matches!(
+        err,
+        LifecycleRejection::Gate(AdmissionRejection::Policy { .. })
+    ));
     assert!(!*committed.lock().unwrap());
 }

@@ -102,7 +102,13 @@ fn tv_claims_reauth_closure_deny_prevents_commit() {
     let committed = Arc::new(Mutex::new(false));
     let committed_flag = Arc::clone(&committed);
 
-    let env = carrier(DOMAIN, "peer-alpha", &key(11), TENANT_A, b"tv-cl-deny".to_vec());
+    let env = carrier(
+        DOMAIN,
+        "peer-alpha",
+        &key(11),
+        TENANT_A,
+        b"tv-cl-deny".to_vec(),
+    );
     let err = pipeline
         .run_transport_verified(
             OperationId::new("op-tv-claims-deny").unwrap(),

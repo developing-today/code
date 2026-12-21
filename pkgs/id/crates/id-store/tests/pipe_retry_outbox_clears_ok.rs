@@ -70,7 +70,9 @@ fn retry_outbox_clears_pending_delivery_when_hook_recovers() {
     }));
 
     let outcome = pipeline
-        .run(OperationId::new("op-flaky-1").unwrap(), &env, &ctx, |_| Ok(()))
+        .run(OperationId::new("op-flaky-1").unwrap(), &env, &ctx, |_| {
+            Ok(())
+        })
         .unwrap();
     assert!(matches!(
         outcome,

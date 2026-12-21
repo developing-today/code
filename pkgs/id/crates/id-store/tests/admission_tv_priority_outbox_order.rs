@@ -135,7 +135,13 @@ fn tv_outbox_hooks_deliver_in_descending_priority_order() {
         trace: Arc::clone(&trace),
     }));
 
-    let env = carrier(DOMAIN, "peer-alpha", &key(11), TENANT_A, b"tv-out-prio".to_vec());
+    let env = carrier(
+        DOMAIN,
+        "peer-alpha",
+        &key(11),
+        TENANT_A,
+        b"tv-out-prio".to_vec(),
+    );
     let outcome = pipeline
         .run_transport_verified(
             OperationId::new("op-tv-prio-out").unwrap(),

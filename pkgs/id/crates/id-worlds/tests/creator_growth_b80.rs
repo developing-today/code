@@ -48,7 +48,10 @@ fn aggregates_daily_joins_and_round_trips_json() {
     assert_eq!(wg.total_joins, 3);
     assert_eq!(wg.buckets.len(), 1);
     assert_eq!(wg.buckets[0].joins, 3);
-    assert!(matches!(wg.buckets[0].returning, BucketCount::BelowThreshold));
+    assert!(matches!(
+        wg.buckets[0].returning,
+        BucketCount::BelowThreshold
+    ));
 
     let json = growth.to_json().unwrap();
     let decoded = AuthorGrowth::from_json(&json).unwrap();

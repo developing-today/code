@@ -1,10 +1,10 @@
 //! The `ws.connect` and `net.connect` request contracts (#21547).
 //!
-//! `net.connect` is in the catalog but has no executor, and there is
-//! no capability for an outbound WebSocket at all. Protocol viewers
-//! and bridges reach remote sockets through host-side proxy routes
-//! instead. This module is the pure half of both capabilities: what
-//! a program may ask to dial, checked before any connection is made.
+//! Protocol viewers and bridges used to reach remote sockets only
+//! through host-side proxy routes. This module is the pure half of
+//! both capabilities and their `send` and `close` companions: what a
+//! program may ask to dial or write, checked before any connection is
+//! made. id-worlds runs them (`world/ws_client.rs`).
 //!
 //! Both reuse the `http.fetch` operator allowlist (#1062) and its
 //! exact `host[:port]` match. A `ws://` URL is matched as `http://`
@@ -156,7 +156,8 @@ pub fn validate_ws_url(url: &str) -> Option<String> {
 ///
 /// The URL is matched as its HTTP twin (`ws` as `http`, `wss` as `https`), so
 /// the same entry admits `wss://host/` and `https://host/`. The
-/// executor checks again on every redirect of the opening handshake.
+/// executor's opening handshake follows no redirects, so this one check
+/// covers the host it dials.
 #[must_use]
 pub fn ws_entry_admits(entry: &str, url: &str) -> bool {
     if validate_ws_url(url).is_none() {
@@ -302,8 +303,150 @@ pub fn net_entry_admits(entry: &str, target: &NetConnect) -> bool {
     validate_http_fetch_entry(entry).is_ok_and(|canonical| canonical == target.entry)
 }
 
+/// The capability that writes bytes to an open outbound raw socket.
+pub const NET_SEND_CAP: &str = "net.send";
+
+/// The capability that closes an outbound raw socket.
+pub const NET_CLOSE_CAP: &str = "net.close";
+
+/// The most bytes one `net.send` may write.
+pub const MAX_NET_SEND_BYTES: usize = 64 * 1024;
+
+/// The most bytes one inbound `net` event carries. A longer read is
+/// split across events.
+pub const MAX_NET_READ_CHUNK_BYTES: usize = 16 * 1024;
+
+/// The arguments a program sends with a `net.send`: the socket the
+/// `net.connect` result named and the bytes, standard base64.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NetSendArgs {
+    /// The socket id from the `net.connect` result.
+    pub socket: u64,
+    /// The bytes to write, standard base64.
+    pub data: String,
+}
+
+/// Check a `net.send` and return the socket and the still-encoded
+/// bytes. The executor decodes them.
+///
+/// # Errors
+///
+/// A bad-args [`CapError`] whose reason is `malformed_args` or
+/// `message_too_large`.
+pub fn validate_net_send(args: &serde_json::Value) -> Result<(u64, String), CapError> {
+    let args: NetSendArgs = serde_json::from_value(args.clone())
+        .map_err(|_error| CapError::bad_args_with("malformed_args"))?;
+    if args.data.len() / 4 * 3 > MAX_NET_SEND_BYTES {
+        return Err(CapError::bad_args_with("message_too_large"));
+    }
+    Ok((args.socket, args.data))
+}
+
+/// Check a `net.close` and return the socket it names. The shape is
+/// the same as `ws.close`.
+///
+/// # Errors
+///
+/// A bad-args [`CapError`] whose reason is `malformed_args`.
+pub fn validate_net_close(args: &serde_json::Value) -> Result<u64, CapError> {
+    validate_ws_close(args)
+}
+
+/// The capability that sends one message on an open outbound WebSocket.
+pub const WS_SEND_CAP: &str = "ws.send";
+
+/// The capability that closes an outbound WebSocket.
+pub const WS_CLOSE_CAP: &str = "ws.close";
+
+/// The arguments a program sends with a `ws.send`: the socket the
+/// `ws.connect` result named, and exactly one of `text` (a text
+/// message) or `data` (a binary message, standard base64).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WsSendArgs {
+    /// The socket id from the `ws.connect` result.
+    pub socket: u64,
+    /// A text message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// A binary message, standard base64.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<String>,
+}
+
+/// The message of a `ws.send` that passed every check.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WsPayload {
+    /// A text message.
+    Text(String),
+    /// A binary message, still base64: the executor decodes it.
+    Base64(String),
+}
+
+/// A `ws.send` that passed every check, ready for the executor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WsSend {
+    /// The socket to send on.
+    pub socket: u64,
+    /// The message.
+    pub payload: WsPayload,
+}
+
+/// Check a `ws.send`. The message is checked against the largest
+/// cap a connection may have ([`MAX_WS_CLIENT_MESSAGE_BYTES`]); a
+/// base64 message is measured by the bytes it decodes to at most.
+///
+/// # Errors
+///
+/// A bad-args [`CapError`] whose reason is `malformed_args`,
+/// `one_of_text_or_data` or `message_too_large`.
+pub fn validate_ws_send(args: &serde_json::Value) -> Result<WsSend, CapError> {
+    let args: WsSendArgs = serde_json::from_value(args.clone())
+        .map_err(|_error| CapError::bad_args_with("malformed_args"))?;
+    let cap = MAX_WS_CLIENT_MESSAGE_BYTES as usize;
+    let payload = match (args.text, args.data) {
+        (Some(text), None) => {
+            if text.len() > cap {
+                return Err(CapError::bad_args_with("message_too_large"));
+            }
+            WsPayload::Text(text)
+        }
+        (None, Some(data)) => {
+            if data.len() / 4 * 3 > cap {
+                return Err(CapError::bad_args_with("message_too_large"));
+            }
+            WsPayload::Base64(data)
+        }
+        _ => return Err(CapError::bad_args_with("one_of_text_or_data")),
+    };
+    Ok(WsSend {
+        socket: args.socket,
+        payload,
+    })
+}
+
+/// The arguments a program sends with a `ws.close`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WsCloseArgs {
+    /// The socket id from the `ws.connect` result.
+    pub socket: u64,
+}
+
+/// Check a `ws.close` and return the socket it names.
+///
+/// # Errors
+///
+/// A bad-args [`CapError`] whose reason is `malformed_args`.
+pub fn validate_ws_close(args: &serde_json::Value) -> Result<u64, CapError> {
+    let args: WsCloseArgs = serde_json::from_value(args.clone())
+        .map_err(|_error| CapError::bad_args_with("malformed_args"))?;
+    Ok(args.socket)
+}
+
 #[cfg(test)]
-#[allow(clippy::expect_used)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
     use serde_json::json;
 
@@ -311,6 +454,84 @@ mod tests {
 
     fn ws_refusal(args: &serde_json::Value) -> CapError {
         validate_ws_connect(args).expect_err("connect must be refused")
+    }
+
+    #[test]
+    fn net_send_takes_base64_within_the_cap() {
+        assert_eq!(
+            validate_net_send(&serde_json::json!({"socket": 2, "data": "aGk="})).unwrap(),
+            (2, "aGk=".to_owned())
+        );
+        let huge = "A".repeat((MAX_NET_SEND_BYTES / 3 + 1) * 4);
+        assert_eq!(
+            validate_net_send(&serde_json::json!({"socket": 2, "data": huge}))
+                .unwrap_err()
+                .reason()
+                .map(String::as_str),
+            Some("message_too_large")
+        );
+        assert_eq!(
+            validate_net_send(&serde_json::json!({"socket": 2, "text": "hi"}))
+                .unwrap_err()
+                .reason()
+                .map(String::as_str),
+            Some("malformed_args")
+        );
+        assert_eq!(
+            validate_net_close(&serde_json::json!({"socket": 4})).unwrap(),
+            4
+        );
+    }
+
+    #[test]
+    fn ws_send_takes_exactly_one_message() {
+        let text = validate_ws_send(&serde_json::json!({"socket": 3, "text": "hi"})).unwrap();
+        assert_eq!(text.socket, 3);
+        assert_eq!(text.payload, WsPayload::Text("hi".to_owned()));
+        let data = validate_ws_send(&serde_json::json!({"socket": 3, "data": "aGk="})).unwrap();
+        assert_eq!(data.payload, WsPayload::Base64("aGk=".to_owned()));
+        for args in [
+            serde_json::json!({"socket": 3}),
+            serde_json::json!({"socket": 3, "text": "a", "data": "YQ=="}),
+        ] {
+            assert_eq!(
+                validate_ws_send(&args)
+                    .unwrap_err()
+                    .reason()
+                    .map(String::as_str),
+                Some("one_of_text_or_data")
+            );
+        }
+        assert_eq!(
+            validate_ws_send(&serde_json::json!({"text": "hi"}))
+                .unwrap_err()
+                .reason()
+                .map(String::as_str),
+            Some("malformed_args")
+        );
+        let huge = "a".repeat(MAX_WS_CLIENT_MESSAGE_BYTES as usize + 1);
+        assert_eq!(
+            validate_ws_send(&serde_json::json!({"socket": 1, "text": huge}))
+                .unwrap_err()
+                .reason()
+                .map(String::as_str),
+            Some("message_too_large")
+        );
+    }
+
+    #[test]
+    fn ws_close_names_one_socket() {
+        assert_eq!(
+            validate_ws_close(&serde_json::json!({"socket": 9})).unwrap(),
+            9
+        );
+        assert_eq!(
+            validate_ws_close(&serde_json::json!({"socket": 9, "code": 1000}))
+                .unwrap_err()
+                .reason()
+                .map(String::as_str),
+            Some("malformed_args")
+        );
     }
 
     #[test]

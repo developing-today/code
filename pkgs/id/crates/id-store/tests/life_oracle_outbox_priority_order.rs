@@ -30,7 +30,13 @@ fn signed_env(seed: u8, payload: &[u8]) -> (SigningKey, Envelope) {
     (key, env)
 }
 
-fn pipeline_for(key: &SigningKey) -> (AdmissionContext, Arc<MemoryOperationLedger>, AdmissionPipeline) {
+fn pipeline_for(
+    key: &SigningKey,
+) -> (
+    AdmissionContext,
+    Arc<MemoryOperationLedger>,
+    AdmissionPipeline,
+) {
     let ctx = AdmissionContext::new("alice", "tenant-a", "admission:write").unwrap();
     let mut dir = StaticSignerDirectory::new();
     dir.register("alice", key.verifying_key().to_bytes());
@@ -48,8 +54,8 @@ fn pipeline_for(key: &SigningKey) -> (AdmissionContext, Arc<MemoryOperationLedge
     (ctx, ledger, pipeline)
 }
 
-use std::sync::Mutex;
 use id_store::admission::{HookId, OutboxEvent, OutboxHook};
+use std::sync::Mutex;
 
 struct OrderOutbox {
     id: HookId,
@@ -93,7 +99,12 @@ fn outbox_hooks_deliver_in_priority_and_id_order() {
     }));
 
     pipeline
-        .run(OperationId::new("op-ob-order-1").unwrap(), &env, &ctx, |_| Ok(()))
+        .run(
+            OperationId::new("op-ob-order-1").unwrap(),
+            &env,
+            &ctx,
+            |_| Ok(()),
+        )
         .unwrap();
     assert_eq!(
         *log.lock().unwrap(),

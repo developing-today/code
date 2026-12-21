@@ -1929,8 +1929,7 @@ fn publish_cmd(args: &[String], json_out: bool) -> Result<i32> {
                         .map(|s| s.to_string())
                         .collect(),
                 };
-                let report =
-                    crate::publish_live::verify_live(&PathBuf::from(&dir), &hosts)?;
+                let report = crate::publish_live::verify_live(&PathBuf::from(&dir), &hosts)?;
                 let mut text = format!(
                     "Publish live verify: {} against {}\n",
                     report.bundle,
@@ -1946,10 +1945,14 @@ fn publish_cmd(args: &[String], json_out: bool) -> Result<i32> {
                 }
                 text.push_str(&format!(
                     "  result: {}\n",
-                    if report.valid { "IN SYNC" } else { "OUT OF SYNC" }
+                    if report.valid {
+                        "IN SYNC"
+                    } else {
+                        "OUT OF SYNC"
+                    }
                 ));
-                let value = serde_json::to_value(&report)
-                    .map_err(|e| CertError::engine(e.to_string()))?;
+                let value =
+                    serde_json::to_value(&report).map_err(|e| CertError::engine(e.to_string()))?;
                 let code = emit(json_out, text, value);
                 return Ok(if report.valid { code } else { 1 });
             }
@@ -2045,23 +2048,16 @@ fn publish_cmd(args: &[String], json_out: bool) -> Result<i32> {
                 // artifacts git repo. Credentials come from the
                 // environment (see publish_live::LiveConfig).
                 let cfg = crate::publish_live::LiveConfig::from_env();
-                let targets: Vec<&str> = match to {
-                    "r2" => vec!["r2"],
-                    "git" => vec!["git"],
-                    "both" => vec!["r2", "git"],
+                let reports = match to {
+                    "r2" => vec![crate::publish_live::publish_r2(&bundle, &cfg)?],
+                    "git" => vec![crate::publish_live::publish_git(&bundle, &cfg)?],
+                    "both" => crate::publish_live::publish_both(&bundle, &cfg)?,
                     other => {
                         return Err(CertError::usage(format!(
                             "unknown --to '{other}' (r2 | git | both)"
                         )));
                     }
                 };
-                let mut reports = Vec::new();
-                for t in targets {
-                    reports.push(match t {
-                        "r2" => crate::publish_live::publish_r2(&bundle, &cfg)?,
-                        _ => crate::publish_live::publish_git(&bundle, &cfg)?,
-                    });
-                }
                 let mut text = String::new();
                 for r in &reports {
                     text.push_str(&format!(
@@ -2075,8 +2071,8 @@ fn publish_cmd(args: &[String], json_out: bool) -> Result<i32> {
                         text.push_str(&format!("  uploaded: {u}\n"));
                     }
                 }
-                let value = serde_json::to_value(&reports)
-                    .map_err(|e| CertError::engine(e.to_string()))?;
+                let value =
+                    serde_json::to_value(&reports).map_err(|e| CertError::engine(e.to_string()))?;
                 return Ok(emit(json_out, text, value));
             }
             let staging = p.get("staging-dir").map(PathBuf::from).ok_or_else(|| {

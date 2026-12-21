@@ -85,10 +85,18 @@ fn pipeline_rejects_when_total_annotations_across_hooks_exceed_budget() {
     }));
 
     let err = pipeline
-        .run(OperationId::new("op-total-over").unwrap(), &env, &ctx, |_| Ok(()))
+        .run(
+            OperationId::new("op-total-over").unwrap(),
+            &env,
+            &ctx,
+            |_| Ok(()),
+        )
         .unwrap_err();
     assert_eq!(err.stage(), "prepare");
     assert_eq!(err.class(), "hook_contract");
     assert!(matches!(err, LifecycleRejection::HookContract { .. }));
-    let _ = (MAX_ANNOTATION_BYTES_PER_HOOK, PipelineOutcome::AlreadyCommitted);
+    let _ = (
+        MAX_ANNOTATION_BYTES_PER_HOOK,
+        PipelineOutcome::AlreadyCommitted,
+    );
 }

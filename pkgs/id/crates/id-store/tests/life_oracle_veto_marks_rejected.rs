@@ -30,7 +30,13 @@ fn signed_env(seed: u8, payload: &[u8]) -> (SigningKey, Envelope) {
     (key, env)
 }
 
-fn pipeline_for(key: &SigningKey) -> (AdmissionContext, Arc<MemoryOperationLedger>, AdmissionPipeline) {
+fn pipeline_for(
+    key: &SigningKey,
+) -> (
+    AdmissionContext,
+    Arc<MemoryOperationLedger>,
+    AdmissionPipeline,
+) {
     let ctx = AdmissionContext::new("alice", "tenant-a", "admission:write").unwrap();
     let mut dir = StaticSignerDirectory::new();
     dir.register("alice", key.verifying_key().to_bytes());
@@ -48,10 +54,10 @@ fn pipeline_for(key: &SigningKey) -> (AdmissionContext, Arc<MemoryOperationLedge
     (ctx, ledger, pipeline)
 }
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use id_store::admission::{
     HookId, LifecycleRejection, OpState, PrepareDecision, PrepareHook, PrepareInput,
 };
+use std::sync::atomic::{AtomicBool, Ordering};
 
 struct VetoHook {
     id: HookId,

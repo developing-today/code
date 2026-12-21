@@ -1758,3 +1758,64 @@ test("the registry reads residency per tenant and refuses to invent a row it nev
     (e: unknown) => e instanceof FailClosed && e.code === "invalid_event_log",
   );
 });
+
+test("whitespace-only TENANT_DELETION_COOLING_OFF_MS fails closed instead of coercing to zero", async () => {
+  const db = freshTenancyDb();
+  seedBinding(db);
+  const provider = new FakeProvider();
+  const ops = makeOps(db, { TENANT_DB_PROVIDER: provider, TENANT_DELETION_COOLING_OFF_MS: "   " });
+  await provisionedToActive(db, ops);
+  await post(ops, "/v1/tenant/export-only", OWNER);
+  let res = await post(ops, "/v1/tenant/delete", OWNER, { at: "2026-11-25T00:00:00.000Z" });
+  assert.equal(res.body.state, "deleting");
+  res = await post(ops, "/v1/tenant/delete", PLATFORM, { at: "2026-11-25T00:00:01.000Z" });
+  assert.equal(res.status, 500);
+  assert.equal(res.body.error, "cooling_off_misconfigured");
+  assert.deepEqual(provider.dropCalls, []);
+});
+
+test("front-door credential revocation ignores caller-supplied body.at and creates consumed_door_proofs index", async () => {
+  const db = freshTenancyDb();
+  seedBinding(db);
+  const ops = makeOps(db, {
+    TENANT_DB_PROVIDER: new FakeProvider(),
+    TENANT_TOKEN_ISSUER: {
+      async issue() {
+        return "tok-1";
+      },
+      async revoke() {},
+    },
+  });
+  await post(ops, "/v1/tenant/request", OWNER, { jurisdiction: "us", backend: "turso", at: T0 });
+  await post(ops, "/v1/tenant/provision", PLATFORM, { at: T0 });
+  await post(ops, "/v1/tenant/bootstrap-observed", PLATFORM, { schemaVersion: 1, at: T0 });
+  await post(ops, "/v1/tenant/activate", PLATFORM, { at: T0 });
+
+  const issued = await post(ops, "/v1/tenant/credentials", OWNER, { scope: "readwrite" });
+  assert.equal(issued.status, 200);
+  const credId = String(issued.body.credential_id);
+
+  // Verify the consumed_door_proofs_expires index was created during DO bootstrap.
+  const idx = db
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'consumed_door_proofs_expires'")
+    .get() as { name: string } | undefined;
+  assert.equal(idx?.name, "consumed_door_proofs_expires");
+
+  // Front-door request attempting to backdate revoked_at to 1970 must be ignored.
+  const req = new Request("https://tenant-ops.internal/v1/tenant/credentials/revoke", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      [HDR_ACTOR_ROLE]: OWNER.role,
+      [HDR_ACTOR_ID]: OWNER.id,
+      "x-hosted-front-door": "1",
+    },
+    body: JSON.stringify({ credentialId: credId, at: "1970-01-01T00:00:00.000Z" }),
+  });
+  const revokeRes = await ops.fetch(req);
+  assert.equal(revokeRes.status, 200);
+  const row = db
+    .prepare("SELECT revoked_at FROM credential WHERE credential_id = ?")
+    .get(credId) as { revoked_at: string };
+  assert.notEqual(row.revoked_at, "1970-01-01T00:00:00.000Z");
+});

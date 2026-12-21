@@ -99,7 +99,13 @@ fn memory_pipeline(reauth: Arc<dyn Reauthorizer>) -> AdmissionPipeline {
 #[test]
 fn tv_unsigned_descriptor_with_empty_directory_commits() {
     let pipeline = memory_pipeline(Arc::new(AllowReauth));
-    let mut env = carrier(DOMAIN, "peer-alpha", &key(11), TENANT_A, b"tv-nosig".to_vec());
+    let mut env = carrier(
+        DOMAIN,
+        "peer-alpha",
+        &key(11),
+        TENANT_A,
+        b"tv-nosig".to_vec(),
+    );
     env.signature = [0u8; 64];
 
     let outcome = pipeline

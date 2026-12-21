@@ -139,7 +139,13 @@ fn tv_prepare_hooks_run_in_descending_priority_order() {
         trace: Arc::clone(&trace),
     }));
 
-    let env = carrier(DOMAIN, "peer-alpha", &key(11), TENANT_A, b"tv-prio".to_vec());
+    let env = carrier(
+        DOMAIN,
+        "peer-alpha",
+        &key(11),
+        TENANT_A,
+        b"tv-prio".to_vec(),
+    );
     let outcome = pipeline
         .run_transport_verified(
             OperationId::new("op-tv-prio-prep").unwrap(),

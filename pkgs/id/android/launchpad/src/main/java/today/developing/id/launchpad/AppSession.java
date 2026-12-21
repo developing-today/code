@@ -5,6 +5,7 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.net.URL;
+import java.util.regex.Pattern;
 
 import javax.net.ssl.HttpsURLConnection;
 
@@ -13,6 +14,8 @@ final class AppSession {
     static final AppSession GUEST = new AppSession("Sign in", "This app is signed out.", false);
     static final AppSession CHECKING = new AppSession("Checking…", "Checking your app sign-in.", false);
     static final AppSession UNVERIFIED = new AppSession("Check ID", "App sign-in could not be verified.", false);
+    private static final Pattern USER_ID = Pattern.compile("u-[0-9a-f]{64}");
+    private static final Pattern SESSION_TOKEN = Pattern.compile("[0-9a-f]{64}");
     final String label, description;
     final boolean signedIn;
 
@@ -23,16 +26,17 @@ final class AppSession {
     }
 
     static AppSession from(JSONObject profile) {
+        if (profile == null) return UNVERIFIED;
         Object id = profile.opt("id");
         if (id == JSONObject.NULL) return GUEST;
-        if (!(id instanceof String) || !((String) id).matches("u-[0-9a-f]{64}")) return UNVERIFIED;
+        if (!(id instanceof String) || !USER_ID.matcher((String) id).matches()) return UNVERIFIED;
         String account = (String) id;
         String tail = account.substring(account.length() - 8);
         return new AppSession("Account\n#" + tail, "Signed in to this app as #" + tail + ".", true);
     }
 
     static AppSession check(String session) {
-        if (!session.matches("[0-9a-f]{64}")) return UNVERIFIED;
+        if (session == null || !SESSION_TOKEN.matcher(session).matches()) return UNVERIFIED;
         // Fixed first-party URL only. No redirects, browser cookies, disk cache or WebView bridge.
         try {
             HttpsURLConnection connection = (HttpsURLConnection)

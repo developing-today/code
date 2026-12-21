@@ -62,8 +62,8 @@ fn sample_claims() -> AdmissionClaims {
     .unwrap()
 }
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use id_store::admission::{HookId, PrepareDecision, PrepareHook, PrepareInput};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 struct ClaimsCheckHook {
     id: HookId,

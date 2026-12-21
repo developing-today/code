@@ -17,11 +17,11 @@ Track C §3.1 notes that `pkgs/id` vendors `p2panda-encryption` (2SM/DCGKA DataS
 Track B §5.3 addresses history truncation, checkpoint splicing, and hub rollback attacks via chained `JournalCheckpoint` records, optional $m$-of-$n$ witness quorums, and local high-water monotonicity (`IDEA-0120`):
 
 - **[IETF RFC 6962 — Certificate Transparency](https://datatracker.ietf.org/doc/html/rfc6962)** and **[Google Trillian](https://github.com/google/trillian)**: Prove two cryptographic properties over an append-only Merkle tree in $O(\log N)$ bytes: (1) **Inclusion proofs** (entry $X$ is in signed tree head $STH_k$) and (2) **Consistency proofs** ($STH_{k+m}$ is a strict append-only extension of $STH_k$ with zero historical edits or truncation).
-- **Split-View Defense**: A single malicious log operator can still present two divergent append-only trees to Alice and Bob (*split-view attack*) unless clients exchange/gossip signed tree heads (or witness cosignatures) out of band—directly validating Track B §5.3's witness-quorum and local-pinning design.
+- **Split-View Defense**: A single malicious log operator can still present two divergent append-only trees to Alice and Bob (_split-view attack_) unless clients exchange/gossip signed tree heads (or witness cosignatures) out of band—directly validating Track B §5.3's witness-quorum and local-pinning design.
 
 ## 3. Concrete ID Design Annotations (`E4`–`E6`)
 
-- **E4 — Keep E2EE threat claims explicitly scoped until external audit (`IDEA-0054`)**: Document clearly whether a world uses `p2panda-encryption` DCGKA (partition-tolerant P2P group sync) vs. hub-serialized MLS (`RFC 9420`, $O(\log N)$ large-group PCS), and surface an explicit *"unaudited crypto"* capability/UI disclosure until an external audit completes.
+- **E4 — Keep E2EE threat claims explicitly scoped until external audit (`IDEA-0054`)**: Document clearly whether a world uses `p2panda-encryption` DCGKA (partition-tolerant P2P group sync) vs. hub-serialized MLS (`RFC 9420`, $O(\log N)$ large-group PCS), and surface an explicit _"unaudited crypto"_ capability/UI disclosure until an external audit completes.
 - **E5 — Pair local high-water pinning with `RFC 6962`-style consistency checks on witnessed checkpoints**: When resuming a contested or hub-hosted journal from a `JournalCheckpoint`, require both a valid consistency/chain proof from the client's locally pinned `(starting_id, high_water_seq, entry_id)` and peer gossip of checkpoint heads to detect split-view hubs.
 - **E6 — Separate immutable audit metadata from erasable payload subtrees**: Mirror Track C §3.2's Willow prefix-pruning layout (`["content", ...]` vs. `["audit", ...]`) so GDPR/erasure drops encrypted content blobs without breaking append-only hash-chain verification of the audit log.
 
@@ -31,3 +31,11 @@ Track B §5.3 addresses history truncation, checkpoint splicing, and hub rollbac
 - Signal Double Ratchet Algorithm Specification: <https://signal.org/docs/specifications/doubleratchet/>
 - IETF RFC 6962 — Certificate Transparency: <https://datatracker.ietf.org/doc/html/rfc6962>
 - Google Trillian (Verifiable Data Structures): <https://github.com/google/trillian>
+
+---
+
+## 2026-12-17T01-20-00Z Update: where E4–E6 stand in code (#23096)
+
+- **E5, split-view detection: landed.** `pkgs/id/crates/id-core/src/graph/checkpoint_split_view.rs` compares a locally held `JournalCheckpoint` head with one a peer gossiped. Same sequence number with a different entry or chain accumulator returns a `CheckpointSplitView` naming both attestation digests in canonical order and every witness key that validly signed both sides. Heads at different sequence numbers are handed back for the existing chain checks. The rest of E5 (high-water pinning, witness quorum, rollback refusal) was already in `graph/journal.rs` and `id-store`'s `graph_journal_store.rs`. Wiring the comparison into sync gossip is still open.
+- **E4, "unaudited crypto" disclosure: open.** `id-groups`' encryption module carries no audit-status disclosure yet, and no capability or UI flag names it.
+- **E6, erasable payload beside an immutable audit subtree: open.** The journal has no erasure path that keeps the audit hash chain verifiable.

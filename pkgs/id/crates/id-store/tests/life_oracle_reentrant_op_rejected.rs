@@ -30,7 +30,13 @@ fn signed_env(seed: u8, payload: &[u8]) -> (SigningKey, Envelope) {
     (key, env)
 }
 
-fn pipeline_for(key: &SigningKey) -> (AdmissionContext, Arc<MemoryOperationLedger>, AdmissionPipeline) {
+fn pipeline_for(
+    key: &SigningKey,
+) -> (
+    AdmissionContext,
+    Arc<MemoryOperationLedger>,
+    AdmissionPipeline,
+) {
     let ctx = AdmissionContext::new("alice", "tenant-a", "admission:write").unwrap();
     let mut dir = StaticSignerDirectory::new();
     dir.register("alice", key.verifying_key().to_bytes());
@@ -59,9 +65,7 @@ fn reentrant_call_for_same_operation_id_is_rejected() {
 
     pipeline
         .run(op, &env, &ctx, |_| {
-            let re = pipeline
-                .run(op_inner, &env, &ctx, |_| Ok(()))
-                .unwrap_err();
+            let re = pipeline.run(op_inner, &env, &ctx, |_| Ok(())).unwrap_err();
             assert_eq!(re.stage(), "replay");
             assert_eq!(re.class(), "reentrant");
             assert!(matches!(re, LifecycleRejection::ReentrantOperation { .. }));

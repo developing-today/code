@@ -30,7 +30,13 @@ fn signed_env(seed: u8, payload: &[u8]) -> (SigningKey, Envelope) {
     (key, env)
 }
 
-fn pipeline_for(key: &SigningKey) -> (AdmissionContext, Arc<MemoryOperationLedger>, AdmissionPipeline) {
+fn pipeline_for(
+    key: &SigningKey,
+) -> (
+    AdmissionContext,
+    Arc<MemoryOperationLedger>,
+    AdmissionPipeline,
+) {
     let ctx = AdmissionContext::new("alice", "tenant-a", "admission:write").unwrap();
     let mut dir = StaticSignerDirectory::new();
     dir.register("alice", key.verifying_key().to_bytes());
@@ -48,10 +54,8 @@ fn pipeline_for(key: &SigningKey) -> (AdmissionContext, Arc<MemoryOperationLedge
     (ctx, ledger, pipeline)
 }
 
+use id_store::admission::{HookId, LifecycleRejection, PrepareDecision, PrepareHook, PrepareInput};
 use std::sync::atomic::{AtomicBool, Ordering};
-use id_store::admission::{
-    HookId, LifecycleRejection, PrepareDecision, PrepareHook, PrepareInput,
-};
 
 struct NeverRunHook {
     id: HookId,
@@ -83,7 +87,9 @@ fn gate_rejection_runs_zero_prepare_hooks_and_writes_no_ledger_entry() {
     }));
     let op = OperationId::new("op-gate-deny-1").unwrap();
 
-    let err = pipeline.run(op.clone(), &env, &ctx, |_| Ok(())).unwrap_err();
+    let err = pipeline
+        .run(op.clone(), &env, &ctx, |_| Ok(()))
+        .unwrap_err();
     assert_eq!(err.stage(), "gate");
     assert!(matches!(err, LifecycleRejection::Gate(_)));
     assert!(!ran.load(Ordering::SeqCst));

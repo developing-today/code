@@ -129,7 +129,13 @@ fn tv_three_hook_partial_outbox_retry_delivers_only_pending() {
         }));
     }
 
-    let env = carrier(DOMAIN, "peer-alpha", &key(11), TENANT_A, b"tv-part".to_vec());
+    let env = carrier(
+        DOMAIN,
+        "peer-alpha",
+        &key(11),
+        TENANT_A,
+        b"tv-part".to_vec(),
+    );
     let outcome = pipeline
         .run_transport_verified(
             OperationId::new("op-tv-part-out").unwrap(),
