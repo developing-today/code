@@ -10,9 +10,8 @@ use std::sync::{Arc, Mutex};
 use common::ingest::MemStorage;
 use ed25519_dalek::SigningKey;
 use id::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
-    Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
+    OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
 };
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
@@ -138,7 +137,9 @@ impl PrepareHook for CountingPrepare {
     }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.calls.fetch_add(1, Ordering::SeqCst);
-        PrepareDecision::Annotate(vec![Annotation::new("ns/count", "once", b"yes".to_vec()).unwrap()])
+        PrepareDecision::Annotate(vec![
+            Annotation::new("ns/count", "once", b"yes".to_vec()).unwrap(),
+        ])
     }
 }
 
@@ -165,12 +166,30 @@ fn retrying_after_reauth_denial_does_not_rerun_already_completed_prepare_hook() 
     let env = carrier("alice", &alice, &ev_env);
     let storage = MemStorage::default();
     let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
-    let err = admission.admit_with_body(&mut store, op("op-skip-prep"), &env, Some(body_bytes), &ctx("alice"), 1_000).unwrap_err();
+    let err = admission
+        .admit_with_body(
+            &mut store,
+            op("op-skip-prep"),
+            &env,
+            Some(body_bytes),
+            &ctx("alice"),
+            1_000,
+        )
+        .unwrap_err();
     assert_eq!(err.stage(), "reauthorize");
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 
     *reauth.allow.lock().unwrap() = true;
-    let outcome = admission.admit_with_body(&mut store, op("op-skip-prep"), &env, Some(body_bytes), &ctx("alice"), 1_000).unwrap();
+    let outcome = admission
+        .admit_with_body(
+            &mut store,
+            op("op-skip-prep"),
+            &env,
+            Some(body_bytes),
+            &ctx("alice"),
+            1_000,
+        )
+        .unwrap();
     let EventsAdmissionOutcome::Committed { annotations, .. } = outcome else {
         panic!("expected Committed outcome");
     };

@@ -16,9 +16,8 @@ use std::sync::{Arc, Mutex};
 use common::ingest::MemStorage;
 use ed25519_dalek::SigningKey;
 use id::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
-    Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
+    OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
 };
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
@@ -125,7 +124,9 @@ impl PrepareHook for PrioPrepare {
     }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.order.lock().unwrap().push(self.id.as_str().to_owned());
-        PrepareDecision::Annotate(vec![Annotation::new("ns/prio", self.id.as_str(), b"ran".to_vec()).unwrap()])
+        PrepareDecision::Annotate(vec![
+            Annotation::new("ns/prio", self.id.as_str(), b"ran".to_vec()).unwrap(),
+        ])
     }
 }
 
@@ -160,7 +161,16 @@ fn prepare_hooks_execute_in_ascending_priority_order() {
     let env = carrier("alice", &alice, &ev_env);
     let storage = MemStorage::default();
     let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
-    let outcome = admission.admit_with_body(&mut store, op("op-prio-prep"), &env, Some(body_bytes), &ctx("alice"), 1_000).unwrap();
+    let outcome = admission
+        .admit_with_body(
+            &mut store,
+            op("op-prio-prep"),
+            &env,
+            Some(body_bytes),
+            &ctx("alice"),
+            1_000,
+        )
+        .unwrap();
     let EventsAdmissionOutcome::Committed { annotations, .. } = outcome else {
         panic!("expected Committed outcome");
     };

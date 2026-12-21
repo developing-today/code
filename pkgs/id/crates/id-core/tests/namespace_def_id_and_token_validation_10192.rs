@@ -11,7 +11,14 @@ fn namespace_id_enforces_alpha_start_alnum_hyphen_and_max_len() {
     assert_eq!(id.to_string(), max_name);
     assert!(NamespaceId::new("Docs-123").is_ok());
 
-    for bad in ["", "1abc", "-abc", "a_b", "a.b", &"a".repeat(MAX_TOKEN_LEN + 1)] {
+    for bad in [
+        "",
+        "1abc",
+        "-abc",
+        "a_b",
+        "a.b",
+        &"a".repeat(MAX_TOKEN_LEN + 1),
+    ] {
         let err = NamespaceId::new(bad).unwrap_err();
         assert_eq!(
             err,
@@ -31,7 +38,15 @@ fn token_enforces_lowercase_or_digit_start_and_preserves_field_name() {
     assert_eq!(ok.to_string(), "0core_v1.2-beta");
     assert!(Token::new("encoding", "a".repeat(MAX_TOKEN_LEN)).is_ok());
 
-    for bad in ["", "Upper", "_lead", "-lead", ".lead", "a/b", &"x".repeat(MAX_TOKEN_LEN + 1)] {
+    for bad in [
+        "",
+        "Upper",
+        "_lead",
+        "-lead",
+        ".lead",
+        "a/b",
+        &"x".repeat(MAX_TOKEN_LEN + 1),
+    ] {
         let err = Token::new("write", bad).unwrap_err();
         assert_eq!(
             err,

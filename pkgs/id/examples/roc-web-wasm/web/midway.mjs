@@ -19,15 +19,57 @@ export const midway = new Map([
   ["artillery-wind", playhouse("arcade","Artillery Duel",
     "Set angle and power, read the wind, and land a shell beside the enemy cannon. Every landing digs a crater. The enemy fires back and aims closer every volley.",
     [["w","Angle +"],["s","Angle −"],["a","Power −"],["d","Power +"],["x","Fire"]])],
+  ["binairo", playhouse("puzzles","Binairo",
+    "Fill every square with 0 or 1. Each row and column needs equal counts, no three alike side by side, and no twin lines. X cycles the square. A ! marks a broken line.",
+    [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["x","Mark"]])],
+  ["tents-and-trees", playhouse("puzzles","Tents and Trees",
+    "Put one tent beside each tree. Tents never touch, even corner to corner. The numbers count tents in each row and column. X places a tent, F marks grass.",
+    [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["x","Tent"],["f","Grass"]])],
+  ["shikaku", playhouse("puzzles","Shikaku",
+    "Split the grid into rectangles. Each holds exactly one number, equal to its size. X marks a corner, X again draws the rectangle, F removes one.",
+    [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["x","Corner"],["f","Remove"]])],
+  ["elevator-dispatch", playhouse("puzzles","Elevator Dispatch",
+    "Tune how calls are handed to the cars, then run the day. Beat the nearest-car baseline's total wait. W and S pick a setting, A and D change it.",
+    [["w","Pick up"],["s","Pick down"],["a","Lower"],["d","Raise"],["n","Step"],["g","Run day"],["e","Edit"]])],
+  ["wildfire-spread", playhouse("puzzles","Wildfire Spread",
+    "Wind, fuel and moisture drive a seeded fire. Clear firebreaks to save the target share of the forest before it burns out. Crews keep two squares from the flames.",
+    [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["x","Break"],["n","Step"],["g","Burn"]])],
+  ["epidemic-grid", playhouse("puzzles","Epidemic Grid",
+    "Place patient zero, set transmission, recovery and mobility, then watch the outbreak spread and fade on the chart. T, R and M step the knobs.",
+    [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["x","Patient zero"],["t","Transmission"],["r","Recovery"],["m","Mobility"],["n","Step"],["g","Run"]])],
+  ["fish-tank-sim", playhouse("puzzles","Fish Tank",
+    "Keep an aquarium healthy for eight days. Feed the fish, plant weeds that clean the water and change the water when it gets dirty. P runs the clock.",
+    [["a","Left"],["d","Right"],["f","Feed"],["g","Plant"],["c","Change water"],["p","Run"],["n","Step"]], ["time.tick"])],
+  ["bridge-builder", playhouse("puzzles","Bridge Builder",
+    "Brace the deck with beams and cables under a budget, then send the truck. Overloaded members break and failures cascade. H, U, R and L add members from the cursor.",
+    [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["h","Across"],["u","Upright"],["r","Up-right"],["l","Up-left"],["x","Send truck"]], ["time.tick"])],
+  ["window-tax", playhouse("puzzles","Window Tax",
+    "Shutter rooms to match each row and column count; shutters never share a wall. A tenant's number counts its diagonals that reach the sky, and a shutter blocks any diagonal through it.",
+    [["w","Up"],["a","Left"],["s","Down"],["d","Right"],["x","Shutter"],["z","Dot"]])],
+  ["lantern-logic", playhouse("puzzles","Lantern Logic",
+    "Light a lantern on every hidden switch. Row and column numbers count the switches, switches never touch, and windows count the switches around them.",
+    [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["x","Lantern"],["z","Dot"]])],
   ["minesweeper", playhouse("puzzles","Mine Sweep",
     "Open every safe square of the minefield. Numbers count the neighbouring mines. The first opening is always clear. Flag suspects, then open around a number whose flags match.",
     [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["x","Open"],["f","Flag"]])],
   ["reef-rush", playhouse("puzzles","Reef Rush",
     "Steer a school of 48 fish with a lure around a shrinking reef into four kelp beds in turn. Each swim is ten ticks. Half the school must be in a bed to feed it.",
-    [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["x","Swim"]])],
+    [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["x","Swim"],["r","Retry"]])],
   ["cave-copter", playhouse("arcade","Cave Copter",
-    "X starts the engine and X again cuts it. Climb while it runs, fall while it is off, and keep clear of the rock. The cave narrows every 50 columns. Fly 240 to win.",
-    [["x","Engine"]], ["time.tick"])],
+    "Hold Thrust to climb or release to fall. X toggles thrust on a keyboard. Keep clear of the rock as the cave narrows every 50 columns. Fly 240 to win.",
+    [["x","Thrust"]], ["time.tick"])],
+  ["maze-race", playhouse("arcade","Maze Race",
+    "Collect every key, then reach the door before the solver ghost. It walks the shortest route through the keys at a fixed pace. Your first move starts the clock.",
+    [["a","Left"],["w","Up"],["s","Down"],["d","Right"]], ["time.tick"])],
+  ["particle-playground", playhouse("arcade","Particle Playground",
+    "Steer a falling particle stream into the cup. Place gravity wells and bumpers, aim the emitter and set the drag. P runs the clock and N steps a beat.",
+    [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["q","Well"],["b","Bumper"],["e","Aim"],["r","Drag"],["p","Run"],["n","Step"]], ["time.tick"])],
+  ["domino-topple", playhouse("arcade","Domino Topple",
+    "Lay dominoes, turners, forks and balls, then tip the starter. Knock down every flag with the chain. F changes the piece under the cursor and X tips the starter.",
+    [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["f","Piece"],["c","Clear"],["x","Tip"]], ["time.tick"])],
+  ["marble-roll", playhouse("arcade","Marble Roll",
+    "Tilt the marble down the course to the goal before par. Open edges drop it back to the last checkpoint and a moving platform crosses the gap. X levels the course.",
+    [["a","Tilt left"],["w","Tilt up"],["s","Tilt down"],["d","Tilt right"],["x","Level"]], ["time.tick"])],
   ["river-crossing", playhouse("arcade","River Crossing",
     "Hop across the road, then ride logs and turtles over the river into the three bays. Cars, water and diving turtles cost a life. Each life has 40 beats.",
     [["a","Left"],["w","Up"],["s","Down"],["d","Right"]], ["time.tick"])],
@@ -37,6 +79,9 @@ export const midway = new Map([
   ["orbit-arcade", playhouse("arcade","Gravity Gunner",
     "Shoot six satellites around a central mass. Inner rings orbit faster. Burn out or in to change rings and phase. Shots curve along their ring. Dodge or shoot the backwards debris.",
     [["w","Burn out"],["s","Burn in"],["x","Fire"]], ["time.tick"])],
+  ["lemming-rescue", playhouse("arcade","Lemming Rescue",
+    "Open the hatch and pick lemmings as they march. Spend a few blockers, builders, diggers and floaters to bring enough of the ten home before beat 300.",
+    [["x","Start"],["a","Previous"],["d","Next"],["b","Block"],["u","Build"],["g","Dig"],["f","Float"]], ["time.tick"])],
   ["domino-docks", playhouse("boards","Domino Docks",
     "Cover two neighboring squares to load cargo. Match colors for bonuses. When no domino fits, most points wins.",
     [["a","Previous"],["d","Next"],["w","Back 8"],["s","Skip 8"],["x","Play"]])],
@@ -103,6 +148,9 @@ export const midway = new Map([
   ["lantern-boxes", clubGame("boards","Hotseat","Lantern Boxes",
     "Cycle through open edges and light one at a time. Close the fourth side of a square to claim it and play again. One edge can earn two lanterns.",
     [["a","Prev"],["d","Next"],["x","Light"]])],
+  ["twelve-bridges", clubGame("boards","Hotseat","Twelve Bridges",
+    "Draw a colour, then cross a bridge of that colour, or any bridge when none matches. The bridge burns behind you, and the rival's island is off limits. A player with no bridge left loses before the next draw.",
+    [["a","Prev"],["d","Next"],["x","Cross"]])],
   ["crown-crossing", clubGame("boards","Hotseat","Crown Crossing",
     "Move the cursor to your pawn. Walk straight into an empty square or capture one step diagonally forward. Reach the far rank or block every rival pawn to win.",
     [["w","Up"],["a","Left"],["s","Down"],["d","Right"],["x","Walk"],["z","Take L"],["f","Take R"]])],
@@ -230,16 +278,20 @@ export function gameKey(key) {
 // generates one order, even when the browser paints faster than the game.
 export function gamepadEdges(pads, previous, dual) {
   const held = new Set(), events = [];
+  if (!pads || typeof pads[Symbol.iterator] !== "function") return {held,events};
+  const prev = previous && typeof previous.has === "function" ? previous : new Set();
   const bindings = [[14,"a","j"],[12,"w","i"],[13,"s","k"],[15,"d","l"],
     [0,"x","m"],[1,"z"],[2,"f"],[3,"b"],[4,"h"],[5,"p"]];
   let seat = 1;
   for (const pad of pads) {
     if (!pad || pad.mapping !== "standard") continue;
+    const buttons = pad.buttons;
+    if (!buttons || typeof buttons !== "object") continue;
     for (const binding of bindings) {
       const key = binding[seat];
-      if (!key || !pad.buttons[binding[0]]?.pressed) continue;
+      if (!key || !buttons[binding[0]]?.pressed) continue;
       held.add(key);
-      if (!previous.has(key)) events.push(key);
+      if (!prev.has(key)) events.push(key);
     }
     if (!dual || ++seat > 2) break;
   }
@@ -247,18 +299,35 @@ export function gamepadEdges(pads, previous, dual) {
 }
 
 export function watchControllers(surface, id, send) {
-  if (!navigator.getGamepads) return;
-  let held = new Set(), frame;
+  if (!surface || typeof globalThis.navigator?.getGamepads !== "function") return () => {};
+  let held = new Set(), frame = null;
   function poll() {
+    frame = null;
     let pads;
-    try { pads = navigator.getGamepads(); } catch { return; }
+    try { pads = globalThis.navigator.getGamepads(); } catch { return; }
     const state = gamepadEdges(pads,held,id === "lantern-karts" || id === "dockyard-dash" || midway.get(id)?.mode === "Simultaneous");
     held = state.held;
     for (const key of state.events) send(key);
     frame = requestAnimationFrame(poll);
   }
-  surface.addEventListener("focus",()=>{ frame=requestAnimationFrame(poll); });
-  surface.addEventListener("blur",()=>{ cancelAnimationFrame(frame); held.clear(); });
+  const onFocus = () => {
+    if (frame !== null) return;
+    frame = requestAnimationFrame(poll);
+  };
+  const onBlur = () => {
+    if (frame !== null) {
+      cancelAnimationFrame(frame);
+      frame = null;
+    }
+    held.clear();
+  };
+  surface.addEventListener("focus", onFocus);
+  surface.addEventListener("blur", onBlur);
+  return () => {
+    onBlur();
+    surface.removeEventListener?.("focus", onFocus);
+    surface.removeEventListener?.("blur", onBlur);
+  };
 }
 
 // Decorate the guest's text without reconstructing game state. Keep the

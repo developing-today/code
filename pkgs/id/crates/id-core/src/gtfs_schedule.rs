@@ -119,7 +119,10 @@ pub enum ScheduleError {
     InvalidServiceNoon { date: NaiveDate, timezone: String },
     /// The departure instant fell outside the representable date-time range.
     #[error("departure time {departure_time} on {date} is out of range")]
-    DepartureOutOfRange { date: NaiveDate, departure_time: String },
+    DepartureOutOfRange {
+        date: NaiveDate,
+        departure_time: String,
+    },
 }
 
 /// Explicit resource bounds for parsing four in-memory GTFS text tables.
@@ -189,28 +192,40 @@ pub struct GtfsStop {
 }
 
 /// Parse the separately bounded `stops.txt` directory without loading a schedule.
-pub fn parse_gtfs_stops(data: &[u8], limits: GtfsFeedLimits) -> Result<Vec<GtfsStop>, GtfsParseError> {
+pub fn parse_gtfs_stops(
+    data: &[u8],
+    limits: GtfsFeedLimits,
+) -> Result<Vec<GtfsStop>, GtfsParseError> {
     const TABLE: &str = "stops.txt";
     if data.len() > limits.max_total_bytes {
-        return Err(GtfsParseError::TooManyBytes { max_bytes: limits.max_total_bytes });
+        return Err(GtfsParseError::TooManyBytes {
+            max_bytes: limits.max_total_bytes,
+        });
     }
     let rows = parse_csv_table(data, TABLE, limits.max_rows_per_table)?;
     let header = header_columns(&rows, TABLE, &["stop_id", "stop_name"])?;
     let mut seen = std::collections::BTreeSet::new();
-    rows.iter().enumerate().skip(1).map(|(idx, row)| {
-        let pos = idx + 1;
-        check_row_width(row, header.width, TABLE, pos)?;
-        let id = required_field(row, header.indices["stop_id"], TABLE, pos, "stop_id")?;
-        let name = required_field(row, header.indices["stop_name"], TABLE, pos, "stop_name")?;
-        if id.trim().is_empty() || id.chars().any(char::is_control) {
-            return Err(invalid_field(TABLE, pos, "stop_id", id));
-        }
-        if name.trim().is_empty() || name.chars().any(char::is_control) {
-            return Err(invalid_field(TABLE, pos, "stop_name", name));
-        }
-        ensure_unique(&mut seen, TABLE, "stop_id", id)?;
-        Ok(GtfsStop { id: id.to_owned(), name: name.to_owned() })
-    }).collect()
+    rows.iter()
+        .enumerate()
+        .skip(1)
+        .map(|(idx, row)| {
+            let pos = idx + 1;
+            check_row_width(row, header.width, TABLE, pos)?;
+            let id = required_field(row, header.indices["stop_id"], TABLE, pos, "stop_id")?;
+            let name = required_field(row, header.indices["stop_name"], TABLE, pos, "stop_name")?;
+            if id.trim().is_empty() || id.chars().any(char::is_control) {
+                return Err(invalid_field(TABLE, pos, "stop_id", id));
+            }
+            if name.trim().is_empty() || name.chars().any(char::is_control) {
+                return Err(invalid_field(TABLE, pos, "stop_name", name));
+            }
+            ensure_unique(&mut seen, TABLE, "stop_id", id)?;
+            Ok(GtfsStop {
+                id: id.to_owned(),
+                name: name.to_owned(),
+            })
+        })
+        .collect()
 }
 
 /// Parse the bounded GTFS core tables into a schedule-query model.
@@ -778,7 +793,12 @@ impl IndexedSchedule<'_> {
         limit: usize,
     ) -> Result<Vec<Departure>, ScheduleError> {
         let indices = self.by_stop.get(stop_id).map_or(&[][..], Vec::as_slice);
-        self.schedule.departures_for(indices.iter().copied(), service_date, limit, Some(&self.trips))
+        self.schedule.departures_for(
+            indices.iter().copied(),
+            service_date,
+            limit,
+            Some(&self.trips),
+        )
     }
 }
 
@@ -793,7 +813,11 @@ impl Schedule {
         for (index, row) in self.stop_times.iter().enumerate() {
             by_stop.entry(row.stop_id.as_str()).or_default().push(index);
         }
-        IndexedSchedule { schedule: self, by_stop, trips: self.trip_index() }
+        IndexedSchedule {
+            schedule: self,
+            by_stop,
+            trips: self.trip_index(),
+        }
     }
 
     fn trip_index(&self) -> std::collections::BTreeMap<&str, &Trip> {
@@ -813,7 +837,10 @@ impl Schedule {
         service_date: NaiveDate,
         limit: usize,
     ) -> Result<Vec<Departure>, ScheduleError> {
-        let indices = self.stop_times.iter().enumerate()
+        let indices = self
+            .stop_times
+            .iter()
+            .enumerate()
             .filter_map(|(index, row)| (row.stop_id == stop_id).then_some(index));
         self.departures_for(indices, service_date, limit, None)
     }
@@ -844,13 +871,17 @@ impl Schedule {
         let weekday = service_date.weekday().num_days_from_monday() as usize;
         let mut services = std::collections::BTreeMap::new();
         for calendar in &self.calendars {
-            services.entry(calendar.service_id.as_str()).or_insert_with(|| {
-                (calendar.start_date..=calendar.end_date).contains(&service_date)
-                    && calendar.weekdays[weekday]
-            });
+            services
+                .entry(calendar.service_id.as_str())
+                .or_insert_with(|| {
+                    (calendar.start_date..=calendar.end_date).contains(&service_date)
+                        && calendar.weekdays[weekday]
+                });
         }
         for exception in &self.calendar_dates {
-            let active = services.entry(exception.service_id.as_str()).or_insert(false);
+            let active = services
+                .entry(exception.service_id.as_str())
+                .or_insert(false);
             if exception.date == service_date {
                 *active = exception.exception == ExceptionType::Added;
             }
@@ -860,7 +891,8 @@ impl Schedule {
         let mut service_epoch = None;
         for index in indices {
             let stop_time = &self.stop_times[index];
-            let trip = trips.get(stop_time.trip_id.as_str())
+            let trip = trips
+                .get(stop_time.trip_id.as_str())
                 .ok_or_else(|| ScheduleError::MissingTrip(stop_time.trip_id.clone()))?;
             let active = *services.get(trip.service_id.as_str()).ok_or_else(|| {
                 ScheduleError::MissingService {
@@ -904,7 +936,12 @@ impl Schedule {
                     date: service_date,
                     departure_time: stop_time.departure_time.clone(),
                 })?;
-            let candidate = (departure_utc, stop_time.stop_sequence, trip.trip_id.as_str(), index);
+            let candidate = (
+                departure_utc,
+                stop_time.stop_sequence,
+                trip.trip_id.as_str(),
+                index,
+            );
             // Input index preserves stable order for equal public keys.
             // Keep only the requested winners and clone their fields later.
             if earliest.len() < limit {
@@ -915,19 +952,23 @@ impl Schedule {
             }
         }
 
-        Ok(earliest.into_sorted_vec().into_iter().map(|(departure_utc, _, trip_id, index)| {
-            let trip = trips[trip_id];
-            let stop_time = &self.stop_times[index];
-            Departure {
-                trip_id: trip.trip_id.clone(),
-                route_id: trip.route_id.clone(),
-                headsign: trip.headsign.clone(),
-                stop_id: stop_time.stop_id.clone(),
-                service_date,
-                scheduled_time: stop_time.departure_time.clone(),
-                departure_utc,
-            }
-        }).collect())
+        Ok(earliest
+            .into_sorted_vec()
+            .into_iter()
+            .map(|(departure_utc, _, trip_id, index)| {
+                let trip = trips[trip_id];
+                let stop_time = &self.stop_times[index];
+                Departure {
+                    trip_id: trip.trip_id.clone(),
+                    route_id: trip.route_id.clone(),
+                    headsign: trip.headsign.clone(),
+                    stop_id: stop_time.stop_id.clone(),
+                    service_date,
+                    scheduled_time: stop_time.departure_time.clone(),
+                    departure_utc,
+                }
+            })
+            .collect())
     }
 }
 
@@ -1059,10 +1100,13 @@ mod tests {
             ("holiday-4", "09:00:00"),
         ];
         for limit in [0, 1, 4, expected.len(), usize::MAX] {
-            let rows = schedule.next_departures("stop-a", service_day, limit).unwrap();
-            let actual: Vec<_> = rows.iter().map(|row| {
-                (row.trip_id.as_str(), row.scheduled_time.as_str())
-            }).collect();
+            let rows = schedule
+                .next_departures("stop-a", service_day, limit)
+                .unwrap();
+            let actual: Vec<_> = rows
+                .iter()
+                .map(|row| (row.trip_id.as_str(), row.scheduled_time.as_str()))
+                .collect();
             assert_eq!(actual, expected[..limit.min(expected.len())]);
         }
     }
@@ -1070,7 +1114,9 @@ mod tests {
     #[test]
     fn a_full_departure_limit_does_not_hide_a_late_input_error() {
         let mut schedule = synthetic_gtfs_feed_with_holiday_and_dst();
-        schedule.stop_times.push(stop_time("holiday-1", "stop-a", "bad-time", 99));
+        schedule
+            .stop_times
+            .push(stop_time("holiday-1", "stop-a", "bad-time", 99));
         assert!(matches!(
             schedule.next_departures("stop-a", date("2024-07-04"), 1),
             Err(ScheduleError::InvalidDepartureTime(time)) if time == "bad-time"
@@ -1105,7 +1151,9 @@ mod tests {
     #[test]
     fn reusable_stop_index_matches_one_shot_queries_and_preserves_input_errors() {
         let mut schedule = synthetic_gtfs_feed_with_holiday_and_dst();
-        schedule.stop_times.push(stop_time("missing-trip", "broken", "08:00:00", 1));
+        schedule
+            .stop_times
+            .push(stop_time("missing-trip", "broken", "08:00:00", 1));
         let index = schedule.indexed();
         for (stop, day) in [
             ("stop-a", "2024-07-03"),
@@ -1232,7 +1280,9 @@ mod tests {
             agency_timezone: Los_Angeles,
             calendars: Vec::new(),
             calendar_dates: vec![CalendarDate {
-                service_id: "s00000".to_owned(), date: day, exception: ExceptionType::Removed,
+                service_id: "s00000".to_owned(),
+                date: day,
+                exception: ExceptionType::Removed,
             }],
             trips: Vec::new(),
             stop_times: Vec::new(),
@@ -1241,14 +1291,23 @@ mod tests {
             let service = format!("s{seq:05}");
             let id = format!("t{seq:05}");
             schedule.calendars.push(ServiceCalendar {
-                service_id: service.clone(), start_date: day, end_date: day, weekdays: [true; 7],
+                service_id: service.clone(),
+                start_date: day,
+                end_date: day,
+                weekdays: [true; 7],
             });
             schedule.trips.push(trip(&id, &service));
-            schedule.stop_times.push(stop_time(&id, "stop-a", "12:00:00", seq + 1));
+            schedule
+                .stop_times
+                .push(stop_time(&id, "stop-a", "12:00:00", seq + 1));
         }
-        let rows = schedule.next_departures("stop-a", day, 3).expect("large valid schedule");
-        assert_eq!(rows.iter().map(|d| d.trip_id.as_str()).collect::<Vec<_>>(),
-                   vec!["t00001", "t00002", "t00003"]);
+        let rows = schedule
+            .next_departures("stop-a", day, 3)
+            .expect("large valid schedule");
+        assert_eq!(
+            rows.iter().map(|d| d.trip_id.as_str()).collect::<Vec<_>>(),
+            vec!["t00001", "t00002", "t00003"]
+        );
     }
 
     #[test]
@@ -1257,36 +1316,73 @@ mod tests {
         let mut schedule = Schedule {
             agency_timezone: Los_Angeles,
             calendars: vec![
-                ServiceCalendar { service_id: "s".into(), start_date: day, end_date: day, weekdays: [true; 7] },
-                ServiceCalendar { service_id: "s".into(), start_date: day, end_date: day, weekdays: [false; 7] },
+                ServiceCalendar {
+                    service_id: "s".into(),
+                    start_date: day,
+                    end_date: day,
+                    weekdays: [true; 7],
+                },
+                ServiceCalendar {
+                    service_id: "s".into(),
+                    start_date: day,
+                    end_date: day,
+                    weekdays: [false; 7],
+                },
             ],
             calendar_dates: Vec::new(),
             trips: vec![trip("same", "s"), trip("same", "undefined")],
             stop_times: vec![stop_time("same", "stop-a", "12:00:00", 1)],
         };
-        assert_eq!(schedule.next_departures("stop-a", day, 1).expect("first definitions").len(), 1);
+        assert_eq!(
+            schedule
+                .next_departures("stop-a", day, 1)
+                .expect("first definitions")
+                .len(),
+            1
+        );
         for exception in [ExceptionType::Added, ExceptionType::Removed] {
-            schedule.calendar_dates.push(CalendarDate { service_id: "s".into(), date: day, exception });
+            schedule.calendar_dates.push(CalendarDate {
+                service_id: "s".into(),
+                date: day,
+                exception,
+            });
         }
-        assert!(schedule.next_departures("stop-a", day, 1).expect("last removal").is_empty());
+        assert!(
+            schedule
+                .next_departures("stop-a", day, 1)
+                .expect("last removal")
+                .is_empty()
+        );
     }
 
     #[test]
     fn exception_only_service_is_inactive_on_other_dates_not_missing() {
         let calendar = b"service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n";
-        let exceptions = b"service_id,date,exception_type\nspecial,20240704,1\nspecial,20240705,2\n";
+        let exceptions =
+            b"service_id,date,exception_type\nspecial,20240704,1\nspecial,20240705,2\n";
         let trips = b"route_id,service_id,trip_id\nr1,special,one\n";
         let stop_times = b"trip_id,departure_time,stop_id,stop_sequence\none,25:10:00,stop-a,1\n";
         let mut schedule = parse_gtfs_tables(
-            Los_Angeles, calendar, exceptions, trips, stop_times, GtfsFeedLimits::default(),
-        ).expect("exception-only feed parses");
-        let active = schedule.next_departures("stop-a", date("2024-07-04"), 3)
+            Los_Angeles,
+            calendar,
+            exceptions,
+            trips,
+            stop_times,
+            GtfsFeedLimits::default(),
+        )
+        .expect("exception-only feed parses");
+        let active = schedule
+            .next_departures("stop-a", date("2024-07-04"), 3)
             .expect("added service");
         assert_eq!(active.len(), 1);
         assert_eq!(active[0].scheduled_time, "25:10:00");
         for day in ["2024-07-03", "2024-07-05", "2024-07-06"] {
-            assert!(schedule.next_departures("stop-a", date(day), 3)
-                .expect("known service is inactive").is_empty());
+            assert!(
+                schedule
+                    .next_departures("stop-a", date(day), 3)
+                    .expect("known service is inactive")
+                    .is_empty()
+            );
         }
 
         schedule.calendar_dates.clear();

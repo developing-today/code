@@ -1,0 +1,27 @@
+[app]
+id = "loom-loop"
+name = "Loom Loop"
+version = "0.1.0"
+description = "An accessible over-under weaving puzzle with three distinct strand crossings."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/loom-loop"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/loom-loop-web.wasm"
+purity = "pure"
+permissions = []
+
+[accessibility]
+input_modalities = ["keypad", "pointer"]
+timing_pressure = "none"
+colour_dependence = "none"
+text_alternatives = "full"

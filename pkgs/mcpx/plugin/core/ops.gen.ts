@@ -20,7 +20,7 @@ type OpSpec = {
   response: "json" | "response"
 }
 
-export const OPERATION_FINGERPRINT = "3a6009d1ac71393e12ce50215d51341b7986d18bffbdaa71a53317c73755af4f"
+export const OPERATION_FINGERPRINT = "96004356981f057fca1bc1fa57c29a6160db3dde72600b259b715aa77a91bf24"
 
 /** Every /v1 operation, by name. */
 export const OPS: Record<string, OpSpec> = {
@@ -421,9 +421,12 @@ export const OPS: Record<string, OpSpec> = {
     path: "/v1/intent",
     params: {
       prompt: { in: "body", required: true },
+      scope: { in: "body" },
       autonomy: { in: "body" },
       placeholders: { in: "body" },
       session: { in: "body" },
+      provider: { in: "body" },
+      model: { in: "body" },
     },
     response: "json",
   },
@@ -1321,7 +1324,7 @@ export class DaemonOps {
   /**
    * A request in words, a script back. `POST /v1/intent`.
    */
-  intent(args: { prompt: string; autonomy?: "propose" | "run"; placeholders?: Record<string, unknown>; session?: string }, opts: CallOptions = {}): Promise<unknown> {
+  intent(args: { prompt: string; scope?: "recipes" | "ops"; autonomy?: "propose" | "run"; placeholders?: Record<string, unknown>; session?: string; provider?: string; model?: string }, opts: CallOptions = {}): Promise<unknown> {
     return this.invoke("intent", args, opts) as Promise<unknown>
   }
 

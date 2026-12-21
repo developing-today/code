@@ -357,3 +357,116 @@ test("erasure is refused outside tenant-restricted and when the policy does not 
   const off = setup(US_RESTRICTED);
   await rejectsCode(off.gc.requestErasure(C1, WRITER, [restricted], { now: T0 }), "erasure_not_enabled");
 });
+
+test("mark and sweep query only active candidate rows via idx_gc_candidate_state", async () => {
+  const { index, plane, gc } = setup();
+  const store = makeStore("db-indexed-scan");
+
+  // Create and sweep C1 so a historical 'deleted' row stays in gc_candidate.
+  orphan(store, index, plane, C1);
+  gc.mark({ now: T0 });
+  const firstSweep = await gc.sweep([store], { now: at(DEFAULT_GRACE_MS["tenant-private"] + 1) });
+  assert.deepEqual(firstSweep.deleted, [C1]);
+
+  // Now orphan C2 and verify subsequent mark/sweep ignores historical deleted C1.
+  orphan(store, index, plane, C2);
+  const secondMark = gc.mark({ now: at(DEFAULT_GRACE_MS["tenant-private"] + 2) });
+  assert.deepEqual(secondMark.marked, [C2]);
+  assert.deepEqual(secondMark.cleared, []);
+
+  const secondSweep = await gc.sweep([store], { now: at(2 * DEFAULT_GRACE_MS["tenant-private"] + 3) });
+  assert.deepEqual(secondSweep.deleted, [C2]);
+  assert.deepEqual(secondSweep.rescued, []);
+  assert.deepEqual(secondSweep.waiting, []);
+  assert.equal(gc.candidate(C1)?.state, "deleted");
+  assert.equal(gc.candidate(C2)?.state, "deleted");
+});
+
+test("sweep short-circuits authoritative re-verify on the first live reference", async () => {
+  const first = makeStore("tenant-a");
+  const second = makeStore("tenant-b");
+  const { index, plane, gc } = setup();
+  orphan(first, index, plane, C1);
+  gc.mark({ now: T0 });
+
+  first.createReference({ contentId: C1, refClass: "standard", createdBy: OTHER_WRITER, now: at(DAY) });
+  let secondLookups = 0;
+  const origRefs = second.referencesFor.bind(second);
+  second.referencesFor = (contentId: string) => {
+    secondLookups += 1;
+    return origRefs(contentId);
+  };
+
+  const res = await gc.sweep([first, second], { now: at(8 * DAY) });
+  assert.deepEqual(res.rescued, [C1]);
+  assert.equal(secondLookups, 0, "rescue should stop once the first store confirms a live reference");
+});
+
+test("requestErasure scans each authoritative store at most once", async () => {
+  const a = makeStore("tenant-a", US_RESTRICTED);
+  const b = makeStore("tenant-b", US_RESTRICTED);
+  const { plane, gc } = setup(US_RESTRICTED, { soleReferencerErasure: true });
+  plane.present.add(C1);
+  const mine = a.createReference({
+    contentId: C1,
+    refClass: "restricted",
+    createdBy: WRITER,
+    canMintRestricted: true,
+    now: T0,
+  });
+  a.removeReference(mine.row.reference_id, { actor: WRITER, now: at(1000) });
+
+  let lookupsA = 0;
+  let lookupsB = 0;
+  const origA = a.referencesFor.bind(a);
+  const origB = b.referencesFor.bind(b);
+  a.referencesFor = (id: string) => {
+    lookupsA += 1;
+    return origA(id);
+  };
+  b.referencesFor = (id: string) => {
+    lookupsB += 1;
+    return origB(id);
+  };
+
+  const res = await gc.requestErasure(C1, WRITER, [a, b], { now: at(2000) });
+  assert.equal(res.outcome, "deleted");
+  assert.equal(lookupsA, 1);
+  assert.equal(lookupsB, 1);
+});
+
+test("sweep respects optional delete batch limit and leaves remaining candidates for next tick", async () => {
+  const store = makeStore("tenant-batch");
+  const { index, plane, gc } = setup();
+  orphan(store, index, plane, C1);
+  orphan(store, index, plane, C2);
+  gc.mark({ now: T0 });
+
+  const afterGrace = at(DEFAULT_GRACE_MS["tenant-private"] + 1);
+  const first = await gc.sweep([store], { now: afterGrace, limit: 1 });
+  assert.equal(first.deleted.length, 1);
+  assert.equal(first.waiting.length, 0);
+
+  const second = await gc.sweep([store], { now: afterGrace, limit: 1 });
+  assert.equal(second.deleted.length, 1);
+  assert.notEqual(first.deleted[0], second.deleted[0]);
+});
+
+test("gc sweeper fails closed on invalid sweep limit, empty locator, and bad timestamps", async () => {
+  const store = makeStore("tenant-valid");
+  const { index, plane, gc } = setup();
+  await rejectsCode(gc.sweep([store], { now: T0, limit: 0 }), "gc_invalid_limit");
+  await rejectsCode(gc.sweep([store], { now: T0, limit: Number.NaN }), "gc_invalid_limit");
+  throwsCode(() => gc.noteReferenced(C1, { now: "not-a-timestamp" }), "gc_invalid_time");
+  throwsCode(() => gc.admitReference(C1, { now: "not-a-timestamp" }), "gc_invalid_time");
+  throwsCode(
+    () =>
+      new GcSweeper(fakeSql(), {
+        partition: US_PRIVATE,
+        index,
+        adapter: plane,
+        locator: "   ",
+      }),
+    "gc_invalid_locator",
+  );
+});

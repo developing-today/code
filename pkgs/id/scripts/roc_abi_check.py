@@ -1,4 +1,9 @@
-"""Reject unrecorded divergence in the three checked-in generated Roc host ABIs."""
+"""Reject unrecorded divergence in the three checked-in generated Roc host ABIs.
+
+Operator script argument contract (#3352): every argument is declared and
+validated strictly with ``allow_abbrev=False`` before reading host ABI sources;
+any unaccounted argument exits with status 2.
+"""
 import argparse
 import difflib
 import json
@@ -56,9 +61,9 @@ def compare(world, other, host, allowed):
     return issues
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.parse_args()
+    parser.parse_args(argv)
     root = Path(__file__).resolve().parents[1]
     sources = {
         host: (root / f"examples/{host}/host/src/roc_platform_abi.zig").read_text(encoding="utf-8")

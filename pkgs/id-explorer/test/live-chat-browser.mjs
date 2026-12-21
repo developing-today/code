@@ -370,6 +370,8 @@ async function exercise() {
   await emit(0);
   const archive=await client("chat&room=scroll");
   await archive.rows.nth(0).waitFor();
+  await archive.input.fill("Still drafting");
+  const first=await archive.rows.first().elementHandle();
   const ctx=archive.page.context();
   await ctx.setOffline(true);
   await archive.panel.locator(".chat-connection[data-state=paused]").waitFor();
@@ -377,6 +379,10 @@ async function exercise() {
   await ctx.setOffline(false);
   await archive.ready();
   await archive.rows.nth(26).waitFor();
+  assert.ok(await first.evaluate(el=>el.isConnected),"reconnect preserves the original row");
+  assert.equal(await archive.input.inputValue(),"Still drafting");
+  assert.deepEqual(archive.writes,[]);
+  await archive.input.fill("");
   assert.deepEqual(await archive.rows.locator("p").allTextContents(),
     Array.from({length:27},(_,n)=>"Update "+n));
   const log=archive.panel.getByRole("log");

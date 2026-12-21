@@ -51,6 +51,9 @@ pub enum IdBundleError {
     /// Duplicate entry path inside one bundle.
     #[error("duplicate IDBUNDLE entry: {0}")]
     DuplicateEntry(String),
+    /// Requested entry is not present in an `IDBUNDLE/2` archive.
+    #[error("IDBUNDLE/2 entry not found: {0}")]
+    EntryNotFound(String),
     /// An input stream did not contain the declared number of payload bytes.
     #[error("IDBUNDLE entry {name:?} length mismatch: expected {expected}, got {actual}")]
     EntryLengthMismatch {
@@ -706,6 +709,118 @@ pub fn verify_idbundle_v2<R: std::io::Read + std::io::Seek>(
     Ok(verified)
 }
 
+/// Verify an `IDBUNDLE/2` archive, then stream one named payload to `destination`.
+///
+/// The entire archive is verified before any payload bytes are written. The
+/// selected payload is hashed again while copying, so a source that changes
+/// after the first verification is rejected. If this function returns an I/O
+/// or integrity error after the destination has been written to, the caller
+/// must discard that partial destination.
+///
+/// # Errors
+///
+/// Returns the archive verification error, [`IdBundleError::EntryNotFound`]
+/// when `name` is absent, or an I/O/integrity error while copying the selected
+/// entry.
+pub fn copy_verified_idbundle_v2_entry<R, W>(
+    mut source: R,
+    name: &str,
+    destination: &mut W,
+) -> Result<IdBundleV2VerifiedEntry, IdBundleError>
+where
+    R: std::io::Read + std::io::Seek,
+    W: std::io::Write,
+{
+    use std::io::{Read, Seek, SeekFrom, Write};
+
+    let verified = verify_idbundle_v2(&mut source)?;
+    let entry = verified
+        .into_iter()
+        .find(|entry| entry.name == name)
+        .ok_or_else(|| IdBundleError::EntryNotFound(name.to_owned()))?;
+
+    source
+        .seek(SeekFrom::Start(entry.offset))
+        .map_err(|error| IdBundleError::IoError(error.to_string()))?;
+    let mut marker = [0_u8; 1];
+    read_exact_or_decode(&mut source, &mut marker, "entry header")?;
+    if marker[0] != 1 {
+        return Err(IdBundleError::DecodeError(
+            "IDBUNDLE/2 entry framing changed after verification".into(),
+        ));
+    }
+    let mut lens = [0_u8; 16];
+    read_exact_or_decode(&mut source, &mut lens, "entry header")?;
+    let name_len = u32::from_le_bytes(
+        lens[..4]
+            .try_into()
+            .map_err(|_| IdBundleError::DecodeError("entry name length".into()))?,
+    ) as usize;
+    let media_type_len = u32::from_le_bytes(
+        lens[4..8]
+            .try_into()
+            .map_err(|_| IdBundleError::DecodeError("entry media type length".into()))?,
+    ) as u64;
+    let framed_length = u64::from_le_bytes(
+        lens[8..16]
+            .try_into()
+            .map_err(|_| IdBundleError::DecodeError("entry payload length".into()))?,
+    );
+    if name_len != entry.name.len() || framed_length != entry.length {
+        return Err(IdBundleError::DecodeError(
+            "IDBUNDLE/2 entry framing changed after verification".into(),
+        ));
+    }
+    let mut framed_name = vec![0_u8; name_len];
+    read_exact_or_decode(&mut source, &mut framed_name, "entry name")?;
+    if framed_name != entry.name.as_bytes() {
+        return Err(IdBundleError::DecodeError(
+            "IDBUNDLE/2 entry name changed after verification".into(),
+        ));
+    }
+    let payload_offset = entry
+        .offset
+        .checked_add(17)
+        .and_then(|offset| offset.checked_add(name_len as u64))
+        .and_then(|offset| offset.checked_add(media_type_len))
+        .ok_or_else(|| IdBundleError::DecodeError("archive offset overflow".into()))?;
+    source
+        .seek(SeekFrom::Start(payload_offset))
+        .map_err(|error| IdBundleError::IoError(error.to_string()))?;
+
+    let mut remaining = entry.length;
+    let mut hasher = blake3::Hasher::new();
+    let mut buffer = [0_u8; 64 * 1024];
+    while remaining > 0 {
+        let limit = usize::try_from(remaining.min(buffer.len() as u64))
+            .map_err(|_| IdBundleError::DecodeError("entry chunk length overflow".into()))?;
+        let count = source
+            .read(&mut buffer[..limit])
+            .map_err(|error| IdBundleError::IoError(error.to_string()))?;
+        if count == 0 {
+            return Err(IdBundleError::EntryLengthMismatch {
+                name: entry.name.clone(),
+                expected: entry.length,
+                actual: entry.length - remaining,
+            });
+        }
+        destination
+            .write_all(&buffer[..count])
+            .map_err(|error| IdBundleError::IoError(error.to_string()))?;
+        hasher.update(&buffer[..count]);
+        remaining -= count as u64;
+    }
+    let actual = hasher.finalize().to_hex().to_string();
+    if actual != entry.blake3 {
+        return Err(IdBundleError::EntryDigestMismatch {
+            name: entry.name.clone(),
+            expected: entry.blake3.clone(),
+            actual,
+        });
+    }
+    Ok(entry)
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -892,6 +1007,125 @@ mod tests {
             verify_idbundle_v2(Cursor::new(&bad_footer)),
             Err(IdBundleError::InvalidHeader(_))
         ));
+    }
+
+    #[test]
+    fn v2_copy_streams_the_verified_writer_payload_and_returns_its_digest() {
+        use std::io::Cursor;
+
+        let payload: Vec<u8> = (0..150_000_u32).map(|i| (i % 251) as u8).collect();
+        let mut encoded = Vec::new();
+        let mut writer = IdBundleV2Writer::new(&mut encoded).unwrap();
+        writer
+            .add_entry("notes/readme.txt", "text/plain", 4, Cursor::new(b"skip"))
+            .unwrap();
+        writer
+            .add_entry(
+                "data/snapshot.idexport",
+                "application/vnd.id.export",
+                payload.len() as u64,
+                Cursor::new(&payload),
+            )
+            .unwrap();
+        writer.finish().unwrap();
+
+        let mut restored = Vec::new();
+        let entry = copy_verified_idbundle_v2_entry(
+            Cursor::new(&encoded),
+            "data/snapshot.idexport",
+            &mut restored,
+        )
+        .unwrap();
+
+        // Oracle: the original bytes written by IdBundleV2Writer and its
+        // BLAKE3 identity must be exactly what the streaming copy returns.
+        assert_eq!(restored, payload);
+        assert_eq!(entry.name, "data/snapshot.idexport");
+        assert_eq!(entry.length, payload.len() as u64);
+        assert_eq!(entry.blake3, blake3::hash(&payload).to_hex().to_string());
+    }
+
+    #[test]
+    fn v2_copy_rejects_an_absent_name_before_writing_output() {
+        use std::io::Cursor;
+
+        let mut encoded = Vec::new();
+        let mut writer = IdBundleV2Writer::new(&mut encoded).unwrap();
+        writer
+            .add_entry("present.txt", "text/plain", 3, Cursor::new(b"yes"))
+            .unwrap();
+        writer.finish().unwrap();
+
+        let mut restored = Vec::new();
+        assert_eq!(
+            copy_verified_idbundle_v2_entry(Cursor::new(&encoded), "missing.txt", &mut restored,),
+            Err(IdBundleError::EntryNotFound("missing.txt".into()))
+        );
+        assert!(restored.is_empty());
+    }
+
+    #[test]
+    fn v2_copy_rechecks_the_entry_digest_while_streaming() {
+        use std::io::{Cursor, Read, Seek, SeekFrom};
+
+        struct MutatingCursor {
+            inner: Cursor<Vec<u8>>,
+            entry_offset: u64,
+            payload_offset: usize,
+            entry_visits: usize,
+        }
+
+        impl Read for MutatingCursor {
+            fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+                self.inner.read(buffer)
+            }
+        }
+
+        impl Seek for MutatingCursor {
+            fn seek(&mut self, position: SeekFrom) -> std::io::Result<u64> {
+                let offset = self.inner.seek(position)?;
+                if offset == self.entry_offset {
+                    self.entry_visits += 1;
+                    if self.entry_visits == 2 {
+                        self.inner.get_mut()[self.payload_offset] ^= 0xff;
+                    }
+                }
+                Ok(offset)
+            }
+        }
+
+        let name = "snapshot.idexport";
+        let payload = b"signed snapshot";
+        let mut encoded = Vec::new();
+        let mut writer = IdBundleV2Writer::new(&mut encoded).unwrap();
+        writer
+            .add_entry(
+                name,
+                "application/vnd.id.export",
+                payload.len() as u64,
+                Cursor::new(payload),
+            )
+            .unwrap();
+        writer.finish().unwrap();
+
+        let entry_offset = IDBUNDLE_V2_PREFIX.len() as u64;
+        let payload_offset =
+            IDBUNDLE_V2_PREFIX.len() + 17 + name.len() + "application/vnd.id.export".len();
+        let source = MutatingCursor {
+            inner: Cursor::new(encoded),
+            entry_offset,
+            payload_offset,
+            entry_visits: 0,
+        };
+        let mut copied = Vec::new();
+
+        assert!(matches!(
+            copy_verified_idbundle_v2_entry(source, name, &mut copied),
+            Err(IdBundleError::EntryDigestMismatch { .. })
+        ));
+        // The destination is partial/untrusted after an error and must be
+        // discarded, as the API contract documents.
+        assert_eq!(copied.len(), payload.len());
     }
 
     #[test]

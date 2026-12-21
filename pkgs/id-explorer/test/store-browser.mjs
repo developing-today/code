@@ -146,6 +146,34 @@ async function exercise(browser, width) {
     await page.fill("#search","missing-app-8451379");
     await page.click("#clear-filters");
     assert.equal(await page.inputValue("#search"),"");
+    // Drive the browse filter buttons using the keyboard, not click().
+    const all = page.locator('[data-tab="all"]');
+    const platforms = page.locator('[data-tab="platform"]');
+    await page.locator('[data-tab="featured"]').focus();
+    await page.keyboard.press("Tab");
+    assert.equal(await platforms.evaluate(button => document.activeElement === button), true);
+    await page.keyboard.press("Enter");
+    assert.equal(await platforms.getAttribute("aria-pressed"), "true");
+    assert.equal(await all.getAttribute("aria-pressed"), "false");
+    assert.equal(await platforms.evaluate(button => document.activeElement === button), true);
+    assert.equal(await page.locator('[data-tab][aria-pressed="true"]').count(), 1);
+    await all.press("Space");
+    assert.equal(await all.getAttribute("aria-pressed"), "true");
+    assert.equal(await platforms.getAttribute("aria-pressed"), "false");
+    const library = page.locator('[data-tab="saved"]');
+    await page.keyboard.press("ArrowLeft");
+    assert.equal(await library.evaluate(button => document.activeElement === button), true);
+    assert.equal(await library.getAttribute("aria-pressed"), "false");
+    assert.equal(await all.getAttribute("aria-pressed"), "true");
+    const ring = await library.evaluate(button => {
+      const style = getComputedStyle(button);
+      return { visible: button.matches(":focus-visible"), width: parseFloat(style.outlineWidth), style: style.outlineStyle };
+    });
+    assert.equal(ring.visible, true);
+    assert.ok(ring.width >= 2 && ring.style !== "none");
+    await page.keyboard.press("ArrowRight");
+    assert.equal(await all.evaluate(button => document.activeElement === button), true);
+    console.log("STORE_KEYBOARD_FILTERS_OK", width);
     const releases = (await read()).listings;
     const cardIds = () => page.locator("#cards button").evaluateAll(nodes=>nodes.map(x=>x.dataset.id).sort());
     await page.selectOption("#platform","@browser");

@@ -67,7 +67,10 @@ fn successor_may_revoke_rotated_predecessor_and_double_revocation_fails() {
         &sk3,
     )
     .unwrap();
-    assert_eq!(history.apply(&unrelated).unwrap_err(), KeyStatusError::SignerMismatch);
+    assert_eq!(
+        history.apply(&unrelated).unwrap_err(),
+        KeyStatusError::SignerMismatch
+    );
 
     let by_successor = SignedKeyHistoryEvent::sign(
         KeyHistoryEvent {
