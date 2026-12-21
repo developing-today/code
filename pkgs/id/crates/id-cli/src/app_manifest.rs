@@ -30,7 +30,7 @@
 //! | `program.kind` | Gated (parse): non-blank only. Vocabulary deliberately ungated: a free string with one checked-in value (`roc-world`); no enumeration until a second kind exists (required disposition 5). |
 //! | `program.source` | Gated (parse): exactly one of `source`/`module_hash`; non-empty relative path, every component a plain name. Gated (discovery): the named path must exist in the folder. |
 //! | `program.module_hash` | Gated (parse): exactly one of `source`/`module_hash`; 1 to 64 plain hex digits (the world-apply shape). |
-//! | `interfaces.cli.commands` | Gated (parse): at least one of `cli`/`web` must be present; a present `cli` needs at least one command; the one entry rule (non-blank, unpadded, no duplicates). |
+//! | `interfaces.cli.commands` | Gated (parse): at least one of `cli`/`web` must be present unless the program explicitly declares only `roc-world` and no web bundle; a present `cli` needs at least one command; the one entry rule (non-blank, unpadded, no duplicates). |
 //! | `interfaces.web.mode` | Gated (parse): exactly `adapter` or `direct`. |
 //! | `interfaces.web.route` | Gated (parse): the web-path shape rule (`is_safe_web_path`); a manifest whose route equals its own socket is rejected (route and socket both bind the path). Gated (discovery): unique across the discovered set in the single route/socket namespace — a route colliding with a registered app's route or socket (and vice versa) is rejected; first folder in sort order wins, the loser is a named error. Host-table collisions are gated at the binding layer (disposition 6). |
 //! | `interfaces.web.socket` | Gated (parse): the web-path shape rule when present; a manifest whose socket equals its own route is rejected (route and socket both bind the path). Gated (discovery): unique across the discovered set in the single route/socket namespace — a socket colliding with a registered app's socket or route (and vice versa) is rejected, same first-wins rule. |
@@ -103,11 +103,20 @@
 
 #[cfg(test)]
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
+use id_caps::cap_expr::{
+    CAP_EXPR_SCHEMA_VERSION, CapExpr, CapOfferSet, CapRequirementsDoc, collect_referenced_caps,
+};
+use id_caps::composition_purity::CompositionMode;
+use id_caps::session_synth::{CapRequirementsToml, StorageScopePolicy, WorldPreflightManifest};
+use id_caps::specialization::{SpecializationManifest, validate_specializations};
+use id_caps::world_caps::{
+    PROVIDER_REGISTRY, ProviderRegistry, PurityLevel, UNKNOWN_CAP_USAGE_KEY,
+};
 use serde::{Deserialize, Serialize};
 
 /// The strict, version-one description of one unpacked app folder.
@@ -115,6 +124,7 @@ use serde::{Deserialize, Serialize};
 #[serde(deny_unknown_fields)]
 pub struct AppManifest {
     pub app: AppInfo,
+    #[serde(default)]
     pub interfaces: Interfaces,
     #[serde(default)]
     pub program: Option<Program>,
@@ -143,6 +153,16 @@ pub struct AppManifest {
     /// carries it.
     #[serde(default)]
     pub bridge: Option<Bridge>,
+    /// Optional platform specialization declaration (`[specializations]`,
+    /// `IDEA-0447` / `IDEA-0533`). Validated against [`PROVIDER_REGISTRY`]
+    /// and `[platforms].supported`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub specializations: Option<SpecializationManifest>,
+    /// Optional structured purity and composition declaration (`[purity]`,
+    /// `IDEA-0451` / `IDEA-0536`). Cross-checked against `platforms.purity`,
+    /// `app.purity`, `app.default_composition_mode`, and `[capabilities.expr]`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purity: Option<PurityDeclaration>,
     /// Optional app-wide static performance budget. Absence means no additional cutoff.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub performance: Option<PerformanceBudget>,
@@ -151,12 +171,30 @@ pub struct AppManifest {
     pub assets: Option<Assets>,
 }
 
+/// Structured Track G purity declaration (`[purity]` in `app.toml`,
+/// `IDEA-0451` / `IDEA-0536`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PurityDeclaration {
+    /// Declared upper-bound Track G purity level.
+    pub level: PurityLevel,
+    /// Optional declared composition mode (`embed` or `integrate`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub composition_mode: Option<CompositionMode>,
+    /// Optional maximum envelope purity ceiling when embedding child apps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_envelope_level: Option<PurityLevel>,
+}
+
 /// App-declared slot contract subset (#21983). No blob is fetched or decoded here.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Assets {
     pub default_pack: String,
     pub slots: Vec<AssetSlot>,
+    /// Direct primary-to-fallback slot IDs; absence preserves the original loader contract.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub fallbacks: BTreeMap<String, String>,
 }
 
 /// Optional static performance limits for an app or asset slot.
@@ -363,17 +401,24 @@ impl AssetSlot {
         &self,
         observed: ObservedAssetMedia<'_>,
     ) -> Result<(), ObservedAssetRefusal> {
-        self.check_media_budget(observed.mime, observed.encoded_bytes, observed.decoded_bytes)
-            .map_err(ObservedAssetRefusal::Media)?;
+        self.check_media_budget(
+            observed.mime,
+            observed.encoded_bytes,
+            observed.decoded_bytes,
+        )
+        .map_err(ObservedAssetRefusal::Media)?;
         self.check_media_geometry(observed.geometry)
             .map_err(ObservedAssetRefusal::Geometry)?;
         match (self.min_alpha_coverage_bps, observed.alpha_coverage) {
             (Some(_), None) => Err(ObservedAssetRefusal::AlphaCoverage),
-            (_, Some(sample)) if sample.pixels == 0 || sample.nontransparent_pixels > sample.pixels => {
+            (_, Some(sample))
+                if sample.pixels == 0 || sample.nontransparent_pixels > sample.pixels =>
+            {
                 Err(ObservedAssetRefusal::AlphaCoverage)
             }
             (Some(minimum), Some(sample))
-                if u128::from(sample.nontransparent_pixels) * u128::from(FULL_ALPHA_COVERAGE_BPS)
+                if u128::from(sample.nontransparent_pixels)
+                    * u128::from(FULL_ALPHA_COVERAGE_BPS)
                     < u128::from(sample.pixels) * u128::from(minimum) =>
             {
                 Err(ObservedAssetRefusal::AlphaCoverage)
@@ -395,7 +440,12 @@ impl AssetSlot {
         image_width: u32,
         image_height: u32,
     ) -> Result<(), TightImageGridRefusal> {
-        self.check_padded_image_grid(observed, ObservedImageGridSpacing::default(), image_width, image_height)
+        self.check_padded_image_grid(
+            observed,
+            ObservedImageGridSpacing::default(),
+            image_width,
+            image_height,
+        )
     }
 
     /// Compare a regular padded grid with independently measured image dimensions.
@@ -428,15 +478,26 @@ impl AssetSlot {
         let extent = |cell: u32, count: u32, gap: u32, start: u32, end: u32| {
             u128::from(cell) * u128::from(count)
                 + u128::from(gap) * u128::from(count - 1)
-                + u128::from(start) + u128::from(end)
+                + u128::from(start)
+                + u128::from(end)
         };
-        if extent(width, cols, spacing.horizontal_gap, spacing.left, spacing.right)
-            != u128::from(image_width)
+        if extent(
+            width,
+            cols,
+            spacing.horizontal_gap,
+            spacing.left,
+            spacing.right,
+        ) != u128::from(image_width)
         {
             return Err(TightImageGridRefusal::ImageWidth);
         }
-        if extent(height, rows, spacing.vertical_gap, spacing.top, spacing.bottom)
-            != u128::from(image_height)
+        if extent(
+            height,
+            rows,
+            spacing.vertical_gap,
+            spacing.top,
+            spacing.bottom,
+        ) != u128::from(image_height)
         {
             return Err(TightImageGridRefusal::ImageHeight);
         }
@@ -517,6 +578,14 @@ impl AssetSlot {
 }
 
 impl Assets {
+    /// Look up a declared one-hop fallback in parsed asset declarations.
+    /// This does not load the candidate or verify it fits a host budget.
+    #[must_use]
+    pub fn fallback_for(&self, primary: &str) -> Option<&AssetSlot> {
+        let fallback = self.fallbacks.get(primary)?;
+        self.slots.iter().find(|slot| &slot.id == fallback)
+    }
+
     fn validate(&self) -> Result<()> {
         let reference = self.default_pack.strip_prefix("id://blob/blake3:");
         let valid_reference = reference.is_some_and(|reference| {
@@ -577,7 +646,12 @@ impl Assets {
             if let Some(minimum) = slot.min_alpha_coverage_bps {
                 ensure!(
                     minimum <= FULL_ALPHA_COVERAGE_BPS
-                        && matches!(slot.kind, AssetKind::SpriteSheet | AssetKind::TilesetGrid | AssetKind::SingleImage),
+                        && matches!(
+                            slot.kind,
+                            AssetKind::SpriteSheet
+                                | AssetKind::TilesetGrid
+                                | AssetKind::SingleImage
+                        ),
                     "asset slot {:?} alpha coverage must be 0..=10000 basis points and image-only",
                     slot.id
                 );
@@ -604,6 +678,32 @@ impl Assets {
                 ),
                 "asset slot {:?} grid_cols/grid_rows must be paired and positive",
                 slot.id
+            );
+        }
+        let slots: HashMap<_, _> = self
+            .slots
+            .iter()
+            .map(|slot| (slot.id.as_str(), slot))
+            .collect();
+        for (primary, alternate) in &self.fallbacks {
+            let declared_primary = slots.get(primary.as_str()).with_context(|| {
+                format!("assets.fallbacks names unknown primary slot {primary:?}")
+            })?;
+            let declared_alternate = slots.get(alternate.as_str()).with_context(|| {
+                format!("assets.fallbacks names unknown fallback slot {alternate:?}")
+            })?;
+            ensure!(
+                primary != alternate,
+                "asset fallback cannot refer to itself"
+            );
+            ensure!(
+                !self.fallbacks.contains_key(alternate),
+                "asset fallback chains are not allowed"
+            );
+            ensure!(
+                declared_primary.kind == declared_alternate.kind
+                    && declared_primary.visibility == declared_alternate.visibility,
+                "asset fallback must have the same kind and visibility as its primary"
             );
         }
         Ok(())
@@ -770,6 +870,14 @@ pub struct WebInterface {
 pub struct Capabilities {
     #[serde(default)]
     pub request: Vec<String>,
+    /// Optional bounded capability-requirements expression (`[capabilities.expr]`
+    /// or `[capabilities.requirements]`, `IDEA-0446` / `IDEA-0536`).
+    #[serde(
+        default,
+        alias = "requirements",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub expr: Option<CapRequirementsToml>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -792,6 +900,19 @@ pub struct DiscoveredApp {
 pub struct AppDiscovery {
     pub apps: Vec<DiscoveredApp>,
     pub errors: Vec<String>,
+}
+
+/// Changes in accepted manifest metadata across one explicit reload.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AppCatalogDelta {
+    /// Newly discovered app IDs, sorted.
+    pub added: Vec<String>,
+    /// Previously accepted app IDs no longer discovered, sorted.
+    pub removed: Vec<String>,
+    /// Existing IDs with changed accepted manifests or paths, sorted.
+    pub changed: Vec<String>,
+    /// Whether the catalog's discovery errors changed.
+    pub errors_changed: bool,
 }
 
 /// An in-memory app catalog that can refresh discovery without rebuilding
@@ -821,6 +942,41 @@ impl AppCatalog {
     pub fn reload(&mut self) -> &AppDiscovery {
         self.discovery = discover_apps(&self.root);
         &self.discovery
+    }
+
+    /// Refresh discovery and return a stable difference from the prior snapshot.
+    /// This compares accepted manifests and paths; it does not hash program
+    /// bytes, watch the filesystem, or update a running service's routes.
+    pub fn reload_with_delta(&mut self) -> AppCatalogDelta {
+        fn by_id(discovery: &AppDiscovery) -> std::collections::BTreeMap<&str, &DiscoveredApp> {
+            discovery
+                .apps
+                .iter()
+                .map(|app| (app.manifest.app.id.as_str(), app))
+                .collect()
+        }
+
+        let refreshed = discover_apps(&self.root);
+        let previous = by_id(&self.discovery);
+        let next = by_id(&refreshed);
+        let mut delta = AppCatalogDelta {
+            errors_changed: self.discovery.errors != refreshed.errors,
+            ..AppCatalogDelta::default()
+        };
+        for (&id, app) in &next {
+            match previous.get(id) {
+                None => delta.added.push(id.to_owned()),
+                Some(old) if old != app => delta.changed.push(id.to_owned()),
+                Some(_) => {}
+            }
+        }
+        for &id in previous.keys() {
+            if !next.contains_key(id) {
+                delta.removed.push(id.to_owned());
+            }
+        }
+        self.discovery = refreshed;
+        delta
     }
 }
 
@@ -856,8 +1012,19 @@ pub fn parse_app_manifest(source: &str, folder_name: &str) -> Result<AppManifest
         !manifest.app.version.trim().is_empty(),
         "app.version must not be empty"
     );
+    // A native Roc world is already hosted by the world runner. It does not
+    // need a synthetic web route or CLI command in order to be discoverable.
+    let world_only = manifest
+        .program
+        .as_ref()
+        .is_some_and(|program| program.kind == "roc-world")
+        && manifest.platforms.as_ref().is_some_and(|platforms| {
+            platforms.supported.len() == 1
+                && platforms.supported[0] == "roc-world"
+                && platforms.wasm_bundle.is_none()
+        });
     ensure!(
-        manifest.interfaces.cli.is_some() || manifest.interfaces.web.is_some(),
+        world_only || manifest.interfaces.cli.is_some() || manifest.interfaces.web.is_some(),
         "at least one [interfaces.cli] or [interfaces.web] section is required"
     );
     if let Some(cli) = &manifest.interfaces.cli {
@@ -1032,7 +1199,256 @@ pub fn parse_app_manifest(source: &str, folder_name: &str) -> Result<AppManifest
             "app.default_composition_mode must be embed or integrate"
         );
     }
+
+    let parsed_expr_doc = if let Some(expr_toml) = manifest
+        .capabilities
+        .as_ref()
+        .and_then(|caps| caps.expr.as_ref())
+    {
+        let doc = expr_toml
+            .to_requirements_doc()
+            .context("invalid [capabilities.expr]")?;
+        validate_cap_expr_registry(&doc, &PROVIDER_REGISTRY)?;
+        Some(doc)
+    } else {
+        None
+    };
+
+    if let Some(spec) = &manifest.specializations {
+        let supported_set: Option<BTreeSet<String>> = manifest
+            .platforms
+            .as_ref()
+            .filter(|platforms| !platforms.supported.is_empty())
+            .map(|platforms| platforms.supported.iter().cloned().collect());
+        validate_specializations(spec, supported_set.as_ref(), &PROVIDER_REGISTRY)
+            .context("invalid [specializations]")?;
+    }
+
+    if let Some(purity) = &manifest.purity {
+        if let Some(max_env) = purity.max_envelope_level {
+            ensure!(
+                max_env >= purity.level,
+                "[purity].max_envelope_level ({}) cannot be lower than [purity].level ({})",
+                max_env.wire_name(),
+                purity.level.wire_name()
+            );
+        }
+        if let Some(legacy_plat_purity) = manifest
+            .platforms
+            .as_ref()
+            .and_then(|platforms| platforms.purity.as_deref())
+        {
+            validate_legacy_purity_consistency(
+                "platforms.purity",
+                legacy_plat_purity,
+                purity.level,
+            )?;
+        }
+        if let Some(legacy_app_purity) = manifest.app.purity.as_deref() {
+            validate_legacy_purity_consistency("app.purity", legacy_app_purity, purity.level)?;
+        }
+        if let (Some(decl_mode), Some(legacy_mode)) = (
+            purity.composition_mode,
+            manifest.app.default_composition_mode.as_deref(),
+        ) {
+            let expected_legacy = match decl_mode {
+                CompositionMode::Embed => "embed",
+                CompositionMode::Integrate => "integrate",
+            };
+            ensure!(
+                legacy_mode == expected_legacy,
+                "[purity].composition_mode ({expected_legacy}) contradicts app.default_composition_mode ({legacy_mode})"
+            );
+        }
+        if let Some(doc) = &parsed_expr_doc {
+            let min_req = min_required_purity(&doc.required, &PROVIDER_REGISTRY);
+            ensure!(
+                min_req <= purity.level,
+                "[capabilities.expr] requires at least purity `{}` which exceeds declared [purity].level `{}`",
+                min_req.wire_name(),
+                purity.level.wire_name()
+            );
+        }
+    } else if let Some(doc) = &parsed_expr_doc {
+        let declares_pure = manifest.app.purity.as_deref() == Some("pure")
+            || manifest
+                .platforms
+                .as_ref()
+                .and_then(|platforms| platforms.purity.as_deref())
+                == Some("pure");
+        if declares_pure {
+            let min_req = min_required_purity(&doc.required, &PROVIDER_REGISTRY);
+            ensure!(
+                min_req == PurityLevel::L1Pure,
+                "[capabilities.expr] requires purity `{}` which contradicts declared `pure` posture",
+                min_req.wire_name()
+            );
+        }
+    }
+
     Ok(manifest)
+}
+
+fn validate_cap_expr_registry(doc: &CapRequirementsDoc, registry: &ProviderRegistry) -> Result<()> {
+    for cap in collect_referenced_caps(&doc.required) {
+        ensure_registered_expr_cap(&cap, "capabilities.expr.required", registry)?;
+    }
+    for clause in &doc.optional {
+        for cap in collect_referenced_caps(&clause.expr) {
+            ensure_registered_expr_cap(&cap, "capabilities.expr.optional", registry)?;
+        }
+    }
+    Ok(())
+}
+
+fn ensure_registered_expr_cap(cap: &str, context: &str, registry: &ProviderRegistry) -> Result<()> {
+    ensure!(
+        cap != "*" && cap != UNKNOWN_CAP_USAGE_KEY && cap != "RegistryProbe",
+        "{context} forbids wildcard, unknown, or test-probe capability {cap:?}"
+    );
+    ensure!(
+        registry.get(cap).is_some(),
+        "{context} references unregistered capability {cap:?}"
+    );
+    Ok(())
+}
+
+fn validate_legacy_purity_consistency(field: &str, legacy: &str, level: PurityLevel) -> Result<()> {
+    match legacy {
+        "pure" => ensure!(
+            level == PurityLevel::L1Pure,
+            "{field} = \"pure\" contradicts [purity].level = \"{}\"",
+            level.wire_name()
+        ),
+        "impure" => ensure!(
+            level != PurityLevel::L1Pure,
+            "{field} = \"impure\" contradicts [purity].level = \"pure\""
+        ),
+        _ => {}
+    }
+    Ok(())
+}
+
+fn min_required_purity(expr: &CapExpr, registry: &ProviderRegistry) -> PurityLevel {
+    match expr {
+        CapExpr::Atom { cap, .. } => registry.min_purity_level_for_name(cap),
+        CapExpr::AllOf(items) => items.iter().fold(PurityLevel::L1Pure, |acc, item| {
+            acc.join(min_required_purity(item, registry))
+        }),
+        CapExpr::AnyOf(items) | CapExpr::Prefer(items) => items
+            .iter()
+            .map(|item| min_required_purity(item, registry))
+            .min()
+            .unwrap_or(PurityLevel::UnscopedImpure),
+    }
+}
+
+impl AppManifest {
+    /// Resolve this app's declarative [`CapRequirementsDoc`] from
+    /// `[capabilities.expr]` when present, or synthesize a deterministic
+    /// fallback from registered `[platforms].permissions` / `[capabilities].request`.
+    pub fn capability_requirements_doc(&self) -> Result<CapRequirementsDoc> {
+        if let Some(expr) = self
+            .capabilities
+            .as_ref()
+            .and_then(|caps| caps.expr.as_ref())
+        {
+            return expr
+                .to_requirements_doc()
+                .context("invalid [capabilities.expr]");
+        }
+        let mut caps = BTreeSet::new();
+        if let Some(platforms) = &self.platforms {
+            for name in &platforms.permissions {
+                if PROVIDER_REGISTRY.get(name).is_some() {
+                    caps.insert(name.clone());
+                }
+            }
+        }
+        if let Some(capabilities) = &self.capabilities {
+            for name in &capabilities.request {
+                if PROVIDER_REGISTRY.get(name).is_some() {
+                    caps.insert(name.clone());
+                }
+            }
+        }
+        let items = caps.into_iter().map(CapExpr::atom).collect();
+        Ok(CapRequirementsDoc {
+            schema_version: CAP_EXPR_SCHEMA_VERSION,
+            required: CapExpr::AllOf(items),
+            optional: Vec::new(),
+        })
+    }
+
+    /// Resolve this app's upper-bound Track G [`PurityLevel`].
+    #[must_use]
+    pub fn resolved_purity_level(&self) -> PurityLevel {
+        if let Some(purity) = &self.purity {
+            return purity.level;
+        }
+        if let Ok(doc) = self.capability_requirements_doc() {
+            let derived = min_required_purity(&doc.required, &PROVIDER_REGISTRY);
+            if derived != PurityLevel::L1Pure {
+                return derived;
+            }
+        }
+        let legacy = self
+            .platforms
+            .as_ref()
+            .and_then(|platforms| platforms.purity.as_deref())
+            .or(self.app.purity.as_deref());
+        if legacy == Some("impure") {
+            PurityLevel::UnscopedImpure
+        } else {
+            PurityLevel::L1Pure
+        }
+    }
+
+    /// Build a canonical, content-addressed [`WorldPreflightManifest`] from
+    /// this validated [`AppManifest`] (`IDEA-0536` / `IDEA-0579`).
+    pub fn to_preflight_manifest(
+        &self,
+        release_digest: impl Into<String>,
+        host_ceiling: Option<&CapOfferSet>,
+        storage_scope: Option<StorageScopePolicy>,
+    ) -> Result<WorldPreflightManifest> {
+        let doc = self.capability_requirements_doc()?;
+        let supported_platforms = self
+            .platforms
+            .as_ref()
+            .map(|platforms| platforms.supported.clone())
+            .unwrap_or_default();
+        let default_ceiling = if let Some(ceiling) = host_ceiling {
+            ceiling.clone()
+        } else {
+            let mut names = PROVIDER_REGISTRY.default_ceiling_names();
+            names.extend(collect_referenced_caps(&doc.required));
+            for opt in &doc.optional {
+                names.extend(collect_referenced_caps(&opt.expr));
+            }
+            names.retain(|cap| {
+                cap != "*"
+                    && cap != UNKNOWN_CAP_USAGE_KEY
+                    && cap != "RegistryProbe"
+                    && PROVIDER_REGISTRY.get(cap).is_some()
+            });
+            CapOfferSet::from_owned_names(names)
+        };
+        let manifest = WorldPreflightManifest::build(
+            self.app.id.clone(),
+            release_digest,
+            self.resolved_purity_level(),
+            supported_platforms,
+            &doc,
+            &default_ceiling,
+            self.specializations.clone(),
+            Vec::new(),
+            storage_scope,
+            &PROVIDER_REGISTRY,
+        )
+        .context("build preflight manifest from app.toml")?;
+        Ok(manifest)
+    }
 }
 
 /// Return the design's explicit refusal reason when an event is not
@@ -1485,6 +1901,39 @@ route = "/tic-tac-toe"
     }
 
     #[test]
+    fn app_catalog_reload_delta_separates_additions_removals_and_manifest_edits() {
+        let root = tempfile::tempdir().unwrap();
+        let removed = CLI_MANIFEST.replace("tic-tac-toe", "retire");
+        let changed = CLI_MANIFEST.replace("tic-tac-toe", "edit");
+        write_discoverable_app(root.path(), "retire", &removed);
+        write_discoverable_app(root.path(), "edit", &changed);
+        let mut catalog = AppCatalog::load(root.path());
+
+        fs::remove_file(root.path().join("retire/app.toml")).unwrap();
+        fs::write(
+            root.path().join("edit/app.toml"),
+            changed.replace("Tic Tac Toe", "New title"),
+        )
+        .unwrap();
+        for id in ["z-added", "a-added"] {
+            write_discoverable_app(root.path(), id, &CLI_MANIFEST.replace("tic-tac-toe", id));
+        }
+        write_discoverable_app(root.path(), "invalid", &CLI_MANIFEST);
+        assert_eq!(
+            catalog.reload_with_delta(),
+            AppCatalogDelta {
+                added: vec!["a-added".to_owned(), "z-added".to_owned()],
+                removed: vec!["retire".to_owned()],
+                changed: vec!["edit".to_owned()],
+                errors_changed: true,
+            }
+        );
+        assert_eq!(catalog.snapshot().apps.len(), 3);
+        assert_eq!(catalog.snapshot().errors.len(), 1);
+        assert_eq!(catalog.reload_with_delta(), AppCatalogDelta::default());
+    }
+
+    #[test]
     fn app_catalog_reload_replaces_snapshot_deterministically_without_recreating_catalog() {
         // Oracle: design_id2028 §4.1 and acceptance criterion 2 require
         // an explicit reload to discover app changes deterministically while
@@ -1542,6 +1991,85 @@ route = "/tic-tac-toe"
             "{MANIFEST}\n[assets]\ndefault_pack = \"id://blob/blake3:{}#classic\"\n\n[[assets.slots]]\nid = \"board_tileset\"\nkind = \"tileset_grid\"\nmime_allow = [\"image/png\", \"image/webp\"]\nmax_encoded_bytes = 262144\nmax_decoded_bytes = 4194304\ntile_width = [16, 64]\ntile_height = 32\ngrid_cols = 6\ngrid_rows = 2\n",
             "a".repeat(64)
         )
+    }
+
+    fn asset_fallback_manifest(mapping: &str, alternate_kind: &str, visibility: &str) -> String {
+        let primary = asset_manifest();
+        let (_, slot) = primary.split_once("[[assets.slots]]").unwrap();
+        let alternate = slot
+            .replace("board_tileset", "board_small")
+            .replace("tileset_grid", alternate_kind);
+        format!(
+            "{primary}\n[[assets.slots]]{alternate}{visibility}\n[assets.fallbacks]\n{mapping}\n"
+        )
+    }
+
+    #[test]
+    fn test_asset_fallback_resolves_only_named_slots_when_declared() {
+        let absent = parse_app_manifest(&asset_manifest(), "tic-tac-toe")
+            .unwrap()
+            .assets
+            .unwrap();
+        assert!(absent.fallback_for("board_tileset").is_none());
+        let source = asset_fallback_manifest("board_tileset = \"board_small\"", "tileset_grid", "");
+        let assets = parse_app_manifest(&source, "tic-tac-toe")
+            .unwrap()
+            .assets
+            .unwrap();
+        assert_eq!(
+            assets.fallback_for("board_tileset").unwrap().id,
+            "board_small"
+        );
+        assert!(assets.fallback_for("board_small").is_none());
+    }
+
+    #[test]
+    fn test_asset_fallback_rejects_missing_slots_cycles_and_incompatible_declarations() {
+        for (mapping, kind, visibility, expected) in [
+            (
+                "unknown = \"board_small\"",
+                "tileset_grid",
+                "",
+                "unknown primary slot",
+            ),
+            (
+                "board_tileset = \"unknown\"",
+                "tileset_grid",
+                "",
+                "unknown fallback slot",
+            ),
+            (
+                "board_tileset = \"board_tileset\"",
+                "tileset_grid",
+                "",
+                "cannot refer to itself",
+            ),
+            (
+                "board_tileset = \"board_small\"\nboard_small = \"board_tileset\"",
+                "tileset_grid",
+                "",
+                "chains are not allowed",
+            ),
+            (
+                "board_tileset = \"board_small\"",
+                "single_image",
+                "",
+                "same kind and visibility",
+            ),
+            (
+                "board_tileset = \"board_small\"",
+                "tileset_grid",
+                "visibility = \"opt-in-peers\"\n",
+                "same kind and visibility",
+            ),
+        ] {
+            let source = asset_fallback_manifest(mapping, kind, visibility);
+            let error = parse_app_manifest(&source, "tic-tac-toe").unwrap_err();
+            assert!(
+                format!("{error:#}").contains(expected),
+                "{mapping}: {error:#}"
+            );
+        }
     }
 
     #[test]
@@ -1753,9 +2281,14 @@ route = "/tic-tac-toe"
         };
         assert_eq!(
             slot.check_observed_media(shape_missing),
-            Err(ObservedAssetRefusal::Geometry(AssetGeometryRefusal::TileWidth)),
+            Err(ObservedAssetRefusal::Geometry(
+                AssetGeometryRefusal::TileWidth
+            )),
         );
-        let over_budget = ObservedAssetMedia { decoded_bytes: 4_194_305, ..shape_missing };
+        let over_budget = ObservedAssetMedia {
+            decoded_bytes: 4_194_305,
+            ..shape_missing
+        };
         assert_eq!(
             slot.check_observed_media(over_budget),
             Err(ObservedAssetRefusal::Media(AssetMediaRefusal::DecodedBytes)),
@@ -1765,7 +2298,11 @@ route = "/tic-tac-toe"
     #[test]
     fn tight_grid_matches_every_pixel_and_never_wraps_dimensions() {
         let mut slot = parse_app_manifest(&asset_manifest(), "tic-tac-toe")
-            .unwrap().assets.unwrap().slots.remove(0);
+            .unwrap()
+            .assets
+            .unwrap()
+            .slots
+            .remove(0);
         let tiles = ObservedAssetGeometry {
             tile_width: Some(16),
             tile_height: Some(32),
@@ -1774,10 +2311,27 @@ route = "/tic-tac-toe"
             ..ObservedAssetGeometry::default()
         };
         assert_eq!(slot.check_tight_image_grid(tiles, 96, 64), Ok(()));
-        assert_eq!(slot.check_tight_image_grid(tiles, 97, 64), Err(TightImageGridRefusal::ImageWidth));
-        assert_eq!(slot.check_tight_image_grid(tiles, 96, 63), Err(TightImageGridRefusal::ImageHeight));
-        assert_eq!(slot.check_tight_image_grid(ObservedAssetGeometry { grid_cols: Some(7), ..tiles }, 112, 64),
-            Err(TightImageGridRefusal::Geometry(AssetGeometryRefusal::GridColumns)));
+        assert_eq!(
+            slot.check_tight_image_grid(tiles, 97, 64),
+            Err(TightImageGridRefusal::ImageWidth)
+        );
+        assert_eq!(
+            slot.check_tight_image_grid(tiles, 96, 63),
+            Err(TightImageGridRefusal::ImageHeight)
+        );
+        assert_eq!(
+            slot.check_tight_image_grid(
+                ObservedAssetGeometry {
+                    grid_cols: Some(7),
+                    ..tiles
+                },
+                112,
+                64
+            ),
+            Err(TightImageGridRefusal::Geometry(
+                AssetGeometryRefusal::GridColumns
+            ))
+        );
 
         slot.kind = AssetKind::SpriteSheet;
         slot.tile_width = None;
@@ -1789,31 +2343,72 @@ route = "/tic-tac-toe"
             ..tiles
         };
         assert_eq!(slot.check_tight_image_grid(frames, 192, 16), Ok(()));
-        assert_eq!(slot.check_tight_image_grid(ObservedAssetGeometry { frame_width: None, ..frames }, 192, 16),
-            Err(TightImageGridRefusal::MissingGeometry));
-        assert_eq!(slot.check_tight_image_grid(ObservedAssetGeometry { frame_width: Some(1 << 31), grid_cols: Some(2), ..frames }, 0, 16),
-            Err(TightImageGridRefusal::ImageWidth));
+        assert_eq!(
+            slot.check_tight_image_grid(
+                ObservedAssetGeometry {
+                    frame_width: None,
+                    ..frames
+                },
+                192,
+                16
+            ),
+            Err(TightImageGridRefusal::MissingGeometry)
+        );
+        assert_eq!(
+            slot.check_tight_image_grid(
+                ObservedAssetGeometry {
+                    frame_width: Some(1 << 31),
+                    grid_cols: Some(2),
+                    ..frames
+                },
+                0,
+                16
+            ),
+            Err(TightImageGridRefusal::ImageWidth)
+        );
         slot.kind = AssetKind::SingleImage;
-        assert_eq!(slot.check_tight_image_grid(frames, 192, 16), Err(TightImageGridRefusal::UnsupportedSlot));
+        assert_eq!(
+            slot.check_tight_image_grid(frames, 192, 16),
+            Err(TightImageGridRefusal::UnsupportedSlot)
+        );
     }
 
     #[test]
     fn padded_grid_counts_outer_edges_and_only_gaps_between_cells() {
         let mut slot = parse_app_manifest(&asset_manifest(), "tic-tac-toe")
-            .unwrap().assets.unwrap().slots.remove(0);
+            .unwrap()
+            .assets
+            .unwrap()
+            .slots
+            .remove(0);
         let tiles = ObservedAssetGeometry {
-            tile_width: Some(16), tile_height: Some(32),
-            grid_cols: Some(6), grid_rows: Some(2),
+            tile_width: Some(16),
+            tile_height: Some(32),
+            grid_cols: Some(6),
+            grid_rows: Some(2),
             ..ObservedAssetGeometry::default()
         };
         let gaps = ObservedImageGridSpacing {
-            left: 3, right: 4, top: 1, bottom: 2,
-            horizontal_gap: 2, vertical_gap: 3,
+            left: 3,
+            right: 4,
+            top: 1,
+            bottom: 2,
+            horizontal_gap: 2,
+            vertical_gap: 3,
         };
         assert_eq!(slot.check_padded_image_grid(tiles, gaps, 113, 70), Ok(()));
-        assert_eq!(slot.check_padded_image_grid(tiles, gaps, 115, 70), Err(TightImageGridRefusal::ImageWidth));
-        assert_eq!(slot.check_padded_image_grid(tiles, gaps, 113, 73), Err(TightImageGridRefusal::ImageHeight));
-        assert_eq!(slot.check_tight_image_grid(tiles, 113, 70), Err(TightImageGridRefusal::ImageWidth));
+        assert_eq!(
+            slot.check_padded_image_grid(tiles, gaps, 115, 70),
+            Err(TightImageGridRefusal::ImageWidth)
+        );
+        assert_eq!(
+            slot.check_padded_image_grid(tiles, gaps, 113, 73),
+            Err(TightImageGridRefusal::ImageHeight)
+        );
+        assert_eq!(
+            slot.check_tight_image_grid(tiles, 113, 70),
+            Err(TightImageGridRefusal::ImageWidth)
+        );
 
         slot.kind = AssetKind::SpriteSheet;
         slot.tile_width = None;
@@ -1821,14 +2416,26 @@ route = "/tic-tac-toe"
         slot.grid_cols = None;
         slot.grid_rows = None;
         let one = ObservedAssetGeometry {
-            frame_width: Some(32), frame_height: Some(8),
-            grid_cols: Some(1), grid_rows: Some(1),
+            frame_width: Some(32),
+            frame_height: Some(8),
+            grid_cols: Some(1),
+            grid_rows: Some(1),
             ..ObservedAssetGeometry::default()
         };
         assert_eq!(slot.check_padded_image_grid(one, gaps, 39, 11), Ok(()));
-        let huge = ObservedAssetGeometry { frame_width: Some(u32::MAX), grid_cols: Some(u32::MAX), ..one };
-        let huge_gaps = ObservedImageGridSpacing { horizontal_gap: u32::MAX, ..gaps };
-        assert_eq!(slot.check_padded_image_grid(huge, huge_gaps, u32::MAX, 11), Err(TightImageGridRefusal::ImageWidth));
+        let huge = ObservedAssetGeometry {
+            frame_width: Some(u32::MAX),
+            grid_cols: Some(u32::MAX),
+            ..one
+        };
+        let huge_gaps = ObservedImageGridSpacing {
+            horizontal_gap: u32::MAX,
+            ..gaps
+        };
+        assert_eq!(
+            slot.check_padded_image_grid(huge, huge_gaps, u32::MAX, 11),
+            Err(TightImageGridRefusal::ImageWidth)
+        );
     }
 
     #[test]
@@ -1854,12 +2461,21 @@ route = "/tic-tac-toe"
         let refused = Err(ObservedAssetRefusal::AlphaCoverage);
         assert_eq!(slot.check_observed_media(observed), refused);
         for (nontransparent_pixels, pixels, expected) in [
-            (25, 100, Ok(())), (24, 100, refused), (101, 100, refused),
-            (0, 0, refused), (u64::MAX, u64::MAX, Ok(())),
+            (25, 100, Ok(())),
+            (24, 100, refused),
+            (101, 100, refused),
+            (0, 0, refused),
+            (u64::MAX, u64::MAX, Ok(())),
         ] {
-            let sample = ObservedAlphaCoverage { pixels, nontransparent_pixels };
+            let sample = ObservedAlphaCoverage {
+                pixels,
+                nontransparent_pixels,
+            };
             assert_eq!(
-                slot.check_observed_media(ObservedAssetMedia { alpha_coverage: Some(sample), ..observed }),
+                slot.check_observed_media(ObservedAssetMedia {
+                    alpha_coverage: Some(sample),
+                    ..observed
+                }),
                 expected
             );
         }
@@ -1875,7 +2491,10 @@ route = "/tic-tac-toe"
             format!("{valid}min_alpha_coverage = 0.15\n"),
             format!("{valid}min_alpha_coverage_bps = 10001\n"),
             format!("{valid}min_alpha_coverage_bps = -1\n"),
-            format!("{}min_alpha_coverage_bps = 0\n", valid.replace("tileset_grid", "audio_cue")),
+            format!(
+                "{}min_alpha_coverage_bps = 0\n",
+                valid.replace("tileset_grid", "audio_cue")
+            ),
             valid.replace("board_tileset", " board_tileset"),
             valid.replace("board_tileset", "board/tileset"),
             valid.replace("board_tileset", ""),
@@ -2935,6 +3554,34 @@ commands = ["play"]
     }
 
     #[test]
+    fn only_explicit_roc_world_only_apps_can_omit_interfaces() {
+        let source = r#"
+[app]
+id = "plain-world"
+name = "Plain World"
+version = "1"
+
+[program]
+kind = "roc-world"
+source = "program"
+
+[platforms]
+supported = ["roc-world"]
+"#;
+        let manifest = parse_app_manifest(source, "plain-world").expect("world-only app");
+        assert_eq!(manifest.interfaces, Interfaces::default());
+        for malformed in [
+            source.replace("supported = [\"roc-world\"]", "supported = [\"roc-world\", \"roc-web-wasm\"]"),
+            source.replace("supported = [\"roc-world\"]", "supported = []"),
+            source.replace("kind = \"roc-world\"", "kind = \"some-other-program\""),
+            format!("{source}wasm_bundle = \"web/app.wasm\"\n"),
+        ] {
+            let error = parse_app_manifest(&malformed, "plain-world").unwrap_err();
+            assert!(error.to_string().contains("section is required"), "{error:#}");
+        }
+    }
+
+    #[test]
     fn all_checked_in_apps_manifests_are_valid() {
         let apps_root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("..")
@@ -2961,5 +3608,268 @@ commands = ["play"]
             layout.manifest.app.default_composition_mode.as_deref(),
             Some("embed")
         );
+        // Every discovered packaged app converts cleanly to a validated WorldPreflightManifest.
+        for app in &discovery.apps {
+            let release = format!("app:{}:{}", app.manifest.app.id, app.manifest.app.version);
+            let preflight = app
+                .manifest
+                .to_preflight_manifest(release, None, None)
+                .expect("checked-in app converts to WorldPreflightManifest");
+            preflight.verify_digest().unwrap();
+        }
+    }
+
+    #[test]
+    fn parses_capabilities_expr_specializations_and_purity_sections_and_builds_preflight() {
+        let source = r#"
+[app]
+id = "demo-app"
+name = "Demo App"
+version = "0.2.0"
+purity = "impure"
+default_composition_mode = "embed"
+
+[interfaces.cli]
+commands = ["demo-app"]
+
+[platforms]
+supported = ["roc-world", "roc-gemini", "roc-html"]
+default_surface = "semantic"
+purity = "impure"
+
+[capabilities]
+request = ["store.read"]
+
+[capabilities.expr]
+schema_version = 1
+
+[capabilities.expr.required]
+op = "all_of"
+items = [
+    { cap = "Ui" },
+    { cap = "time.tick", params = { min_interval_ms = 250 } },
+]
+
+[[capabilities.expr.optional]]
+id = "chat"
+degrade_note = "Chat disabled on read-only surfaces"
+expr = { cap = "chat.say" }
+
+[purity]
+level = "journal_pure"
+composition_mode = "embed"
+max_envelope_level = "fetch_impure"
+
+[specializations]
+schema_version = 1
+portable_core = "semantic/1"
+default_equivalence = "identical-rules"
+
+[[specializations.entries]]
+id = "gemini-view"
+platform = "roc-gemini"
+kind = "gemini-client-cert"
+divergence = "cosmetic-only"
+summary = "Renders compact Gemtext headings"
+affects_other_platforms = false
+other_platform_behavior = "Standard semantic/1 headings"
+requires_capabilities = ["Ui"]
+"#;
+        let parsed = parse_app_manifest(source, "demo-app").unwrap();
+        assert_eq!(parsed.resolved_purity_level(), PurityLevel::L3JournalPure);
+        assert!(parsed.specializations.is_some());
+        let preflight = parsed
+            .to_preflight_manifest("release:demo-app@0.2.0", None, None)
+            .unwrap();
+        assert_eq!(preflight.world_id, "demo-app");
+        assert_eq!(preflight.purity_level, PurityLevel::L3JournalPure);
+        assert!(preflight.verify_digest().is_ok());
+    }
+
+    #[test]
+    fn m_s9_rejects_purity_contradictions_and_unregistered_expr_caps() {
+        // 1. [purity].level = "journal_pure" contradicts platforms.purity = "pure"
+        let plat_mismatch = r#"
+[app]
+id = "bad-plat"
+name = "Bad"
+version = "0.1.0"
+[interfaces.cli]
+commands = ["bad"]
+[platforms]
+supported = ["roc-world"]
+purity = "pure"
+[purity]
+level = "journal_pure"
+"#;
+        assert!(parse_app_manifest(plat_mismatch, "bad-plat").is_err());
+
+        // 2. [purity].level = "pure" contradicts [capabilities.expr] requiring time.now (L3)
+        let expr_mismatch = r#"
+[app]
+id = "bad-expr"
+name = "Bad Expr"
+version = "0.1.0"
+[interfaces.cli]
+commands = ["bad"]
+[capabilities.expr]
+schema_version = 1
+required = { cap = "time.now" }
+[purity]
+level = "pure"
+"#;
+        assert!(parse_app_manifest(expr_mismatch, "bad-expr").is_err());
+
+        // 3. [purity].max_envelope_level < [purity].level fails closed
+        let env_mismatch = r#"
+[app]
+id = "bad-env"
+name = "Bad Env"
+version = "0.1.0"
+[interfaces.cli]
+commands = ["bad"]
+[purity]
+level = "fetch_impure"
+max_envelope_level = "pure"
+"#;
+        assert!(parse_app_manifest(env_mismatch, "bad-env").is_err());
+
+        // 4. [purity].composition_mode contradicts app.default_composition_mode
+        let mode_mismatch = r#"
+[app]
+id = "bad-mode"
+name = "Bad Mode"
+version = "0.1.0"
+default_composition_mode = "embed"
+[interfaces.cli]
+commands = ["bad"]
+[purity]
+level = "pure"
+composition_mode = "integrate"
+"#;
+        assert!(parse_app_manifest(mode_mismatch, "bad-mode").is_err());
+
+        // 5. Wildcard / unknown / RegistryProbe in [capabilities.expr] rejected fail-closed
+        for bad_cap in ["*", "<unknown>", "RegistryProbe", "not.a.real.cap"] {
+            let src = format!(
+                r#"
+[app]
+id = "bad-cap"
+name = "Bad Cap"
+version = "0.1.0"
+[interfaces.cli]
+commands = ["bad"]
+[capabilities.expr]
+schema_version = 1
+required = {{ cap = "{bad_cap}" }}
+"#
+            );
+            assert!(
+                parse_app_manifest(&src, "bad-cap").is_err(),
+                "expected `{bad_cap}` to be rejected in [capabilities.expr]"
+            );
+        }
+
+        // 6. Unknown field inside [purity] fails closed via deny_unknown_fields
+        let unknown_field = r#"
+[app]
+id = "bad-field"
+name = "Bad Field"
+version = "0.1.0"
+[interfaces.cli]
+commands = ["bad"]
+[purity]
+level = "pure"
+extra = true
+"#;
+        assert!(parse_app_manifest(unknown_field, "bad-field").is_err());
+
+        // 7. app.purity = "impure" contradicts [purity].level = "pure"
+        let app_purity_mismatch = r#"
+[app]
+id = "bad-app-purity"
+name = "Bad App Purity"
+version = "0.1.0"
+purity = "impure"
+[interfaces.cli]
+commands = ["bad"]
+[purity]
+level = "pure"
+"#;
+        assert!(parse_app_manifest(app_purity_mismatch, "bad-app-purity").is_err());
+
+        // 8. Legacy app.purity = "pure" or platforms.purity = "pure" + impure [capabilities.expr] without [purity]
+        let legacy_app_pure_expr_impure = r#"
+[app]
+id = "bad-legacy-app"
+name = "Bad Legacy App"
+version = "0.1.0"
+purity = "pure"
+[interfaces.cli]
+commands = ["bad"]
+[capabilities.expr]
+schema_version = 1
+required = { cap = "http.fetch" }
+"#;
+        assert!(parse_app_manifest(legacy_app_pure_expr_impure, "bad-legacy-app").is_err());
+
+        let legacy_plat_pure_expr_impure = r#"
+[app]
+id = "bad-legacy-plat"
+name = "Bad Legacy Plat"
+version = "0.1.0"
+[interfaces.cli]
+commands = ["bad"]
+[platforms]
+supported = ["roc-world"]
+purity = "pure"
+[capabilities.expr]
+schema_version = 1
+required = { cap = "http.fetch" }
+"#;
+        assert!(parse_app_manifest(legacy_plat_pure_expr_impure, "bad-legacy-plat").is_err());
+
+        // 9. Disallowed / unregistered caps inside [[capabilities.expr.optional]] rejected fail-closed
+        for bad_cap in ["*", "<unknown>", "RegistryProbe", "not.a.real.cap"] {
+            let src = format!(
+                r#"
+[app]
+id = "bad-opt-cap"
+name = "Bad Opt Cap"
+version = "0.1.0"
+[interfaces.cli]
+commands = ["bad"]
+[capabilities.expr]
+schema_version = 1
+required = {{ cap = "Ui" }}
+[[capabilities.expr.optional]]
+id = "opt-bad"
+expr = {{ cap = "{bad_cap}" }}
+"#
+            );
+            assert!(
+                parse_app_manifest(&src, "bad-opt-cap").is_err(),
+                "expected `{bad_cap}` to be rejected in [[capabilities.expr.optional]]"
+            );
+        }
+
+        // 10. Legacy manifest omitting [purity], [capabilities.expr], app.purity, platforms.purity
+        //     but listing registered impure cap in [capabilities].request derives L5FetchImpure
+        let legacy_impure_req = r#"
+[app]
+id = "legacy-fetch"
+name = "Legacy Fetch"
+version = "0.1.0"
+[interfaces.cli]
+commands = ["fetch"]
+[capabilities]
+request = ["http.fetch"]
+"#;
+        let parsed = parse_app_manifest(legacy_impure_req, "legacy-fetch").unwrap();
+        assert_eq!(parsed.resolved_purity_level(), PurityLevel::L5FetchImpure);
+        let preflight = parsed
+            .to_preflight_manifest("release:legacy-fetch@0.1.0", None, None)
+            .unwrap();
+        assert_eq!(preflight.purity_level, PurityLevel::L5FetchImpure);
     }
 }

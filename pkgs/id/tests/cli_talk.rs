@@ -19,7 +19,6 @@ fn id_bin() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_id")))
 }
 
-
 use id::event_store::EventStore;
 use id::waiting::WaitingLimits;
 use p2panda_core::Hash;

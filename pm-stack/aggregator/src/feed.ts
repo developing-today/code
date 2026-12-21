@@ -918,6 +918,12 @@ export function sanitizeQuotaView(quota: QuotaView): QuotaSanitization {
     pools: keptPools,
     burn: burn?.values ?? [],
     choices,
+    // Fail closed on a present-but-non-array credentialLifecycle
+    // (#25920): arrayOf returned null, the drop is counted above,
+    // and the raw value must not ride through on the ...quota
+    // spread — the same shape activeSessions uses for a malformed
+    // section.
+    ...(quota.credentialLifecycle !== undefined && !lifecycleRows ? { credentialLifecycle: [] } : {}),
     ...(lifecycleRows
       ? {
           credentialLifecycle: lifecycleRows.values.map((row) => ({

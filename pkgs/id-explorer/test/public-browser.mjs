@@ -31,6 +31,19 @@ async function assets(req) {
     throw error;
   }
 }
+// Keys and credentials exist only in this isolated workerd fixture.
+const googleKeys=await crypto.subtle.generateKey({name:"RSASSA-PKCS1-v1_5",hash:"SHA-256",
+  modulusLength:2048,publicExponent:new Uint8Array([1,0,1])},true,["sign","verify"]);
+const jwk={...await crypto.subtle.exportKey("jwk",googleKeys.publicKey),kid:"demo",use:"sig"};
+async function signedCredential(nonce) {
+  const now=Math.floor(Date.now()/1000);
+  const json=data=>Buffer.from(JSON.stringify(data)).toString("base64url");
+  const input=json({alg:"RS256",kid:jwk.kid})+"."+json({iss:"https://accounts.google.com",
+    aud:options.workers[0].bindings.GOOGLE_CLIENT_ID,sub:"fixture-android-user",iat:now-1,exp:now+120,nonce});
+  const sig=await crypto.subtle.sign("RSASSA-PKCS1-v1_5",googleKeys.privateKey,Buffer.from(input));
+  return input+"."+Buffer.from(sig).toString("base64url");
+}
+
 const options = {
   host: "127.0.0.1", port: 0, https: true, cf: {},
   workers: [{
@@ -41,6 +54,10 @@ const options = {
     bindings: { GOOGLE_CLIENT_ID:"123456789-demo.apps.googleusercontent.com" },
     durableObjects: {STORE: {className: "PublicLaunchpad", useSQLite: true}},
     serviceBindings: {STARTER: assets},
+    outboundService(req) {
+      if (req.url!=="https://www.googleapis.com/oauth2/v3/certs") return new Response(null,{status:403});
+      return Response.json({keys:[jwk]},{headers:{"Cache-Control":"public, max-age=300"}});
+    },
     d1Databases: {GRAPH:"demo-test"},
     r2Buckets: {GRAPH_BLOBS:"public-test", PACKAGES: "launchpad-test-packages"},
   }],
@@ -78,8 +95,8 @@ async function graphPage(mf, params) {
   return response.json();
 }
 
-// Local GIS stand-in. Only tests can invoke the returned callback, and the
-// malformed credential never reaches Google's key service.
+// Local GIS stand-in. Only tests can invoke the callback. The browser
+// and Worker use local fixtures for the provider script and signing keys.
 const provider = "https://accounts.google.com/gsi/";
 async function fakeGoogle(page) {
   await page.route(provider+"client", route=>route.fulfill({
@@ -116,6 +133,42 @@ async function androidBrowser(browser) {
     assert.ok(await tab.locator("#modal").evaluate(el=>el.scrollWidth <= el.clientWidth));
     console.log("Verified expired browser challenge is replaced without losing the Android request");
   } finally { await context.close(); }
+}
+
+async function androidGoogle(browser) {
+  const app=await browser.newPage({ignoreHTTPSErrors:true,userAgent:"Android IDLaunchpadAndroid/1.0 IDGoogle/1"});
+  const tab=await browser.newPage({ignoreHTTPSErrors:true,viewport:{width:360,height:760}});
+  try {
+    await fakeGoogle(tab);
+    await app.goto(home+"?account=1&pair=1");
+    const href=await app.getAttribute("#android-open","href");
+    const code=await app.textContent("#android-code");
+    await tab.goto(new URL(href,origin).href);
+    await tab.locator("#google iframe").waitFor();
+    const nonce=await tab.evaluate(()=>window.mockGoogle.nonce);
+    // Even a history rewrite during a successful popup must not lose consent.
+    await tab.evaluate(()=>history.replaceState(null,"","?id=irc"));
+    await tab.evaluate(credential=>{void window.mockGoogle.callback({credential});},await signedCredential(nonce));
+    await tab.locator("#android-pin").waitFor();
+    const profile=page=>page.evaluate(async()=>(await (await fetch("/try/player/profile")).json()).id);
+    const id=await profile(tab);
+    assert.match(id,/^u-[a-f0-9]{64}$/);
+    assert.equal(await profile(app),null);
+    await tab.fill("#android-pin",code);
+    await tab.click("#android-approve");
+    await tab.getByText("Android connected").waitFor();
+    await app.click("#android-finish");
+    await app.locator("#notice").filter({hasText:"Signed in to this app"}).waitFor();
+    assert.equal(await profile(app),id);
+    const session=async page=>(await page.context().cookies(origin)).find(c=>c.name==="__Host-launchpad");
+    assert.notEqual((await session(app)).value,(await session(tab)).value);
+    await app.goto(origin+"/try/player/?app=chat");
+    await app.locator("[data-public-room] .public-composer textarea:enabled").waitFor();
+    console.log("Verified signed Google fixture through approval, independent app cookie and writable Chat");
+  } finally {
+    await app.close();
+    await tab.close();
+  }
 }
 
 async function exercise(page, mf) {
@@ -228,7 +281,10 @@ async function exercise(page, mf) {
       await tab.getByText("Android connected").waitFor();
       await tab.close();
       await app.click("#android-finish");
-      await app.waitForFunction(async id=>(await (await fetch("/try/store/api")).json()).actor.id===id,actor.id);
+      // The cookie is set before the app confirms the profile and navigates.
+      // Closing Chromium's context mid-navigation can hang its shutdown.
+      await app.locator("#notice").filter({hasText:"Signed in to this app"}).waitFor();
+      assert.equal(await app.evaluate(async()=>(await (await fetch("/try/store/api")).json()).actor.id),actor.id);
       const appCookie=(await androidContext.cookies(origin)).find(c=>c.name==="__Host-launchpad");
       const browserCookie=(await page.context().cookies(origin)).find(c=>c.name==="__Host-launchpad");
       assert.ok(appCookie.httpOnly && appCookie.secure && appCookie.value!==browserCookie.value);
@@ -305,7 +361,7 @@ async function exercise(page, mf) {
     console.log("Verified automatic private Sheets backups, version recovery, opt-out and cloud deletion without losing local work");
 
     // Oracle: the account used for publication follows the player across
-    // game types. The local alias survives navigation without joining a peer.
+    // game types. Switching games must preserve a confirmed public profile.
     for (const game of ["chess","fleet-five","honey-run","garden","midway"]) {
       await page.goto(origin+"/try/player/?app="+game);
       const card=page.locator(".player-card");
@@ -315,8 +371,27 @@ async function exercise(page, mf) {
       assert.ok((await card.innerText()).includes(actor.id.slice(-6)),game+" sign-in");
       if(game==="chess"){
         await card.locator("input").fill("Otter 32");
+        const receipt=page.waitForResponse(r=>r.url()===origin+"/try/community/profiles" &&
+          r.request().method()==="POST" && r.request().postDataJSON().op==="profile",{timeout:7000});
         await card.locator("button").click();
-      } else assert.equal(await card.locator("input").inputValue(),"Otter 32",game+" alias");
+        const saved=await receipt.catch(async error=>{
+          console.error("Player save status",await card.innerText());
+          throw error;
+        });
+        assert.equal(saved.status(),200);
+        const record=await saved.json();
+        assert.equal(record.viewer,actor.id);
+        assert.equal(record.people[0].alias,"Otter 32");
+        await card.getByText("Public profile saved.",{exact:true}).waitFor();
+      } else {
+        assert.equal(await card.locator("input").inputValue(),"Otter 32",game+" alias");
+        const saved=await page.evaluate(async id=>{
+          const res=await fetch("/try/community/profiles",{method:"POST",headers:{"content-type":"application/json"},
+            body:JSON.stringify({op:"lookup",ids:[id]})});
+          return (await res.json()).people[0].alias;
+        },actor.id);
+        assert.equal(saved,"Otter 32",game+" server-confirmed alias");
+      }
     }
     await page.goto(home);
     await signedIn(true);
@@ -551,9 +626,40 @@ async function exercise(page, mf) {
       assert.equal(await panel.locator("li").first().getAttribute("id"),parentId);
       assert.equal(await panel.locator(".public-composer textarea").inputValue(),"");
       assert.equal(await panel.locator("li").count(),2);
-      await panel.getByTitle("Go to original message").click();
+      const loadedParent = panel.getByRole("button",{name:/^Go to original message by you/});
+      await loadedParent.waitFor();
+      if (room==="chat") assert.match(await loadedParent.textContent(),/Public hello/);
+      await loadedParent.click();
       assert.ok(await panel.locator("li").first().evaluate(el=>el.matches(":focus")));
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+
+      // Simulate a page where the parent is not loaded. Do not change the
+      // fixture store or the thread request the fallback button will make.
+      const graphRoute = origin+"/try/graph/api**";
+      const omitParent = async route => {
+        const request = route.request();
+        const url = new URL(request.url());
+        if (request.method()!=="GET" || url.searchParams.get("room")!==room ||
+            url.searchParams.has("thread") || url.searchParams.get("details")!=="1")
+          return route.continue();
+        const response = await mf.dispatchFetch(request.url(),{headers:await request.allHeaders()});
+        if (!response.ok) return route.continue();
+        const data = await response.json();
+        assert.ok(Array.isArray(data.items));
+        await route.fulfill({json:{...data,items:data.items.filter(item=>item.id!==parentId)}});
+      };
+      await page.route(graphRoute,omitParent);
+      try {
+        await page.goto(social+id);
+        if (room==="forum") await panel.getByRole("button",{name:"All posts",exact:true}).click();
+        await panel.getByText("See you there").waitFor();
+        assert.equal(await panel.locator("li").count(),1);
+        await panel.getByRole("button",{name:"Go to original message",exact:true}).click();
+        await loadedParent.waitFor();
+        assert.equal(await panel.locator("li").first().getAttribute("id"),parentId);
+      } finally {
+        await page.unroute(graphRoute,omitParent);
+      }
       await page.goto(social+id+"&dns=target.example");
       await page.locator("body[data-state=ready]").waitFor();
       assert.equal(await panel.count(),0);
@@ -749,6 +855,7 @@ try {
   });
   const context = await browser.newContext({ignoreHTTPSErrors: true, serviceWorkers: "block"});
   await androidBrowser(browser);
+  await androidGoogle(browser);
   await exercise(await context.newPage(), mf);
 } finally {
   await browser?.close();

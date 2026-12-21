@@ -27,6 +27,9 @@
 //! audit-blob reference names retained audit material by hash; the blob is
 //! not part of the event and may expire under the retention policy without
 //! altering the signed checkpoint (#2036 §4.5/§5 rule 8).
+//!
+//! Checking a whole session's checkpoints as one chain, away from the
+//! event store, is [`crate::session_replay`].
 
 use std::collections::HashSet;
 

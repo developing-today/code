@@ -54,10 +54,6 @@ name: cf-worker versions release
 # pm-console-edge pattern). Secrets are referenced by name only.
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "pkgs/fleet/hosted-worker/**"
   workflow_dispatch:
     inputs:
       worker:

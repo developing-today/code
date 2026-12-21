@@ -1,0 +1,21 @@
+[app]
+id = "ups-runtime"
+name = "UPS Runtime"
+version = "0.1.0"
+description = "Estimate UPS and battery runtime from capacity, load, inverter efficiency and depth of discharge."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/ups-runtime"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/ups-runtime-web.wasm"
+purity = "pure"
+permissions = []

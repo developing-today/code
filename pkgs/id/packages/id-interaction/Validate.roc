@@ -30,6 +30,19 @@ Validate := {}.{
             }
         }
     }
+    ## Reject oversized input before decoding any digits.
+    ## Bounds and leading-zero behavior match the unbounded method.
+    natural_with_limit : Str, U64, U64, U64 -> Try(U64, [TooLong, InvalidBounds, BadDigits, OutOfRange])
+    natural_with_limit = |raw, lower, upper, byte_limit| {
+        if Str.count_utf8_bytes(raw) > byte_limit { Err(TooLong) }
+        else match natural(raw, lower, upper) {
+            Ok(value) => Ok(value)
+            Err(InvalidBounds) => Err(InvalidBounds)
+            Err(BadDigits) => Err(BadDigits)
+            Err(OutOfRange) => Err(OutOfRange)
+        }
+    }
+
 }
 
 accumulate : List(U8), U64, U64, U64, U64 -> Try(U64, [InvalidBounds, BadDigits, OutOfRange])
