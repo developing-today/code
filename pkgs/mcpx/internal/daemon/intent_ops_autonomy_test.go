@@ -41,7 +41,7 @@ func TestHandleIntentOpsHonorsAutonomyCeiling(t *testing.T) {
 				if got.Result != nil || got.Generated || got.Source != "" {
 					t.Errorf("ops scope executed or generated: %s", w.Body.String())
 				}
-				if !settings.AutonomyAtLeast(ceiling, requested) && (got.Autonomy != ceiling || got.ClampedBy != "autonomy.max") {
+				if !settings.AutonomyAtLeast(ceiling, requested) && (got.Autonomy != ceiling || got.ClampedBy != "autonomy.max (runtime:test)") {
 					t.Errorf("missing ceiling evidence: %s", w.Body.String())
 				}
 			})

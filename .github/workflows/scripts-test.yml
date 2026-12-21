@@ -102,6 +102,8 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_record_worker_deploy.py' -v
       - name: Run Fleet conductor hosted auto-release contract tests (#14134)
         run: python3 -m unittest discover -s scripts/tests -p 'test_fleet_conductor_auto_release.py' -v
+      - name: Run Voice Line automatic release contract tests (#14134 U6)
+        run: python3 -m unittest discover -s scripts/tests -p 'test_voice_line_auto_release.py' -v
       - name: Run op-bws-reconcile coordination tests (#17142)
         run: |
           test -f scripts/fleet/op-bws-reconcile/test_op_bws_reconcile.py
@@ -126,6 +128,10 @@ jobs:
         run: |
           test -f .github/scripts/main-broken-budget.test.sh
           bash .github/scripts/main-broken-budget.test.sh
+      - name: Run main-broken GitHub read retry contract tests (#25553)
+        run: |
+          test -f .github/scripts/main-broken-gh-read.test.sh
+          bash .github/scripts/main-broken-gh-read.test.sh
       - name: Run release-gate self-test (#20530)
         run: |
           test -f .github/scripts/release-gate.sh
@@ -178,6 +184,10 @@ jobs:
         run: |
           test -f scripts/tests/test_restore_row_count_diff.py
           python3 -m unittest discover -s scripts/tests -p 'test_restore_row_count_diff.py' -v
+      - name: Run proxy-mux acceptance harness contract tests (#24248)
+        run: |
+          test -f scripts/tests/test_proxy_mux_acceptance.py
+          python3 -m unittest discover -s scripts/tests -p 'test_proxy_mux_acceptance.py' -v
       - name: Run auto-format workflow contract tests (#7664)
         run: python3 -m unittest discover -s scripts/tests -p 'test_auto_format_workflow.py' -v
       - name: Run power-guard timing validation tests (#6477)

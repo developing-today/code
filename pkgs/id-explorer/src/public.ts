@@ -1,24 +1,52 @@
+import { validatorResponse, validatorsPath } from "./validator-archive.mjs";
 import { path as livePath, routeLive, serveLive } from "./live-room.mjs";
 import { path as reachPath, routeReach, serveReach } from "./reach.mjs";
 import { routeHaven, serveHaven } from "./haven.mjs";
 import { progressPath, progressInternal, routeProgress, serveProgress } from "./progress.mjs";
 import { routeSaves, savePath, saveInternal, serveSaves, sweepSaves } from "./save-objects.mjs";
+import { runsInternal, runsPath, routeRuns, serveRuns, sweepRuns } from "./runs.mjs";
 import { sessionPath, saveActor, saveSession } from "./save-session.mjs";
+import { evidencePath, evidenceResponse, keysPath, runEnvironment, type runServices } from "./run-evidence.mjs";
 import { leagueResponse } from "./league.mjs";
 import { gardenResponse, gardenShard } from "./garden.mjs";
 import { routeRealm, serveRealm } from "./realms.mjs";
+import { pagesPath, pagesResponse } from "./pages.mjs";
+import { peoplePath, peopleResponse } from "./people.mjs";
 import { circleResponse } from "./circles.mjs";
 import { kenneyThumbnail } from "../graph/kenney/worker.mjs";
 import { graphResponse } from "./graph.mjs";
 import { chatPath, chatInternal, routeChat, serveChat, notifyChat, closeReader } from "./chat-stream.mjs";
+import { pairRelayPath, pairRelayInternal, routePairRelay, servePairRelay } from "./pair-relay.mjs";
+import {
+  privateStreamPath,
+  privateStreamInternal,
+  privateStreamNotifyInternal,
+  privateStreamRevokeInternal,
+  routePrivateStream,
+  servePrivateStream,
+  deliverPrivateNotice,
+  revokePrivateStream,
+  revokePrivateSessions,
+  notifyPrivateActors,
+} from "./private-stream.mjs";
 import { hasOverride, withTarget } from "../community/target.mjs";
 import { validClientId } from "./google.mjs";
 import { PublisherAccounts } from "./identity.mjs";
 import { starterResponse } from "./starter";
-import { storeResponse } from "./store.mjs";
+import { authenticateStoreToken, storeResponse } from "./store.mjs";
 import { sweepPackages } from "./r2.mjs";
 
+import { superRequest } from "../super/world.mjs";
+import { consumeQueueBatch, createDefaultQueueHandlers } from "./queues.mjs";
+import { runsPublicSchemaSql, verifyServerRun } from "./runs.mjs";
+
+interface QueueLike<T = unknown> {
+  send(message: T, options?: { contentType?: string; delaySeconds?: number }): Promise<void>;
+  sendBatch(messages: Iterable<{ body: T; contentType?: string; delaySeconds?: number }>): Promise<void>;
+}
+
 interface Env {
+  SUPER_WORLD?: DurableObjectNamespace;
   STORE: DurableObjectNamespace;
   PACKAGES: R2Bucket;
   GRAPH: D1Database;
@@ -26,8 +54,390 @@ interface Env {
   GRAPH_BLOBS: R2Bucket;
   STARTER: Fetcher;
   VERSION?: string;
+  RUN_ISSUER_ORIGIN?: string;
+  RUN_SERVICES?: ReturnType<typeof runServices>;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_ANDROID_CLIENT_ID?: string;
+  SUPER_JOBS?: QueueLike;
+  SUPER_JOBS_DLQ?: QueueLike;
+  ASSET_CDN_BASE_URL?: string;
+  R2_SIGNED_URL_SECRET?: string;
+}
+
+const R2_CDN_MANIFEST_VERSION = "id.r2-cdn/v1";
+const R2_SIGNED_MAX_TTL_SECONDS = 3600;
+const R2_SIGNED_BINDING_VERSION = "id.r2-signed/v1";
+const R2_SIGNED_PREFIX = "/try/r2/signed/";
+const R2_PUBLIC_RUN_PREFIX = "/try/r2/public/run/";
+const R2_MANIFEST_PATH = "/try/r2/manifest";
+const R2_ALLOWED_KINDS = new Set(["blob", "package", "run"]);
+const R2_KEY_PATTERNS: Record<string, RegExp[]> = {
+  blob: [
+    /^public\/v1\/content\/raw-blake3-256\.[a-f0-9]{64}$/,
+    /^public\/v1\/[a-f0-9]{64}$/,
+    /^public\/v1\/mp-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/,
+    /^launchpad-private\/v1\/[a-zA-Z0-9_-]{8,128}\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/,
+    /^launchpad-private\/v1\/[a-zA-Z0-9_-]{8,128}\/chunks\/[a-zA-Z0-9_-]{8,128}$/,
+  ],
+  package: [/^launchpad\/v1\/[a-zA-Z0-9_-]{8,128}$/],
+  run: [/^runs\/v1\/[a-zA-Z0-9_-]{8,128}\/[a-zA-Z0-9_-]{8,128}\/b-\d{1,12}-[a-f0-9]{16}\.json$/],
+};
+const r2Utf8 = new TextEncoder();
+const runsPublicReady = new WeakSet<D1Database>();
+
+function hasLoneSurrogate(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < value.length ? value.charCodeAt(i + 1) : 0;
+      if (next < 0xdc00 || next > 0xdfff) return true;
+      i++;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isConfiguredSecret(secret: unknown): secret is string {
+  return (
+    typeof secret === "string" &&
+    secret.length > 0 &&
+    !/\p{Cc}/u.test(secret) &&
+    !hasLoneSurrogate(secret) &&
+    /[^\s\p{Cf}\p{Cc}\p{Default_Ignorable_Code_Point}\u2800]/u.test(secret)
+  );
+}
+
+async function ensureRunsPublicSchema(db: D1Database): Promise<void> {
+  if (!db || runsPublicReady.has(db)) return;
+  await db.batch(runsPublicSchemaSql.map((sql) => db.prepare(sql)));
+  runsPublicReady.add(db);
+}
+
+function isR2DevHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/\.+$/, "");
+  return host === "r2.dev" || host.endsWith(".r2.dev");
+}
+
+function r2Hex(bytes: ArrayBuffer | Uint8Array): string {
+  const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  return Array.from(view, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function r2HexToBytes(hex: string): Uint8Array | null {
+  if (!/^[a-f0-9]+$/.test(hex) || hex.length % 2 !== 0) return null;
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+function r2TimingSafeEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length || a.length === 0) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+  return diff === 0;
+}
+
+async function r2HmacSha256(secret: string, message: string): Promise<Uint8Array> {
+  const key = await crypto.subtle.importKey("raw", r2Utf8.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, [
+    "sign",
+  ]);
+  return new Uint8Array(await crypto.subtle.sign("HMAC", key, r2Utf8.encode(message)));
+}
+
+function r2Error(status: number, code: string, message: string): Error & { status: number; code: string } {
+  return Object.assign(new Error(message), { status, code });
+}
+
+export function validateR2ObjectKey(kind: string, key: string): { kind: string; key: string } {
+  if (typeof kind !== "string" || !R2_ALLOWED_KINDS.has(kind)) {
+    throw r2Error(400, "invalid_kind", `Unsupported R2 object kind: ${String(kind)}.`);
+  }
+  if (
+    typeof key !== "string" ||
+    key.length === 0 ||
+    key.length > 256 ||
+    key.startsWith("/") ||
+    key.endsWith("/") ||
+    key.includes("//") ||
+    key.includes("\\") ||
+    key.includes("%") ||
+    /[\u0000-\u001f\u007f]/.test(key)
+  ) {
+    throw r2Error(400, "invalid_path", "Invalid R2 object key.");
+  }
+  const segments = key.split("/");
+  if (segments.some((s) => s === "" || s === "." || s === "..")) {
+    throw r2Error(400, "invalid_path", "Path traversal is not permitted in R2 keys.");
+  }
+  const patterns = R2_KEY_PATTERNS[kind];
+  if (!patterns.some((re) => re.test(key))) {
+    throw r2Error(400, "invalid_path", `R2 key does not match allowed prefix for kind "${kind}".`);
+  }
+  return { kind, key };
+}
+
+function normalizeCdnBaseUrl(raw: string | undefined | null): string | null {
+  if (raw === undefined || raw === null || String(raw).trim() === "") return null;
+  const trimmed = String(raw).trim();
+  if (/[\u0000-\u001f\u007f\\]/.test(trimmed) || trimmed.includes("?") || trimmed.includes("#")) {
+    throw r2Error(
+      500,
+      "invalid_cdn_base_url",
+      "ASSET_CDN_BASE_URL must not contain query, fragment, backslash, or control characters.",
+    );
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw r2Error(500, "invalid_cdn_base_url", "ASSET_CDN_BASE_URL is not a valid URL.");
+  }
+  if (parsed.protocol !== "https:") {
+    throw r2Error(500, "invalid_cdn_base_url", "ASSET_CDN_BASE_URL must use https:.");
+  }
+  if (parsed.username || parsed.password) {
+    throw r2Error(500, "invalid_cdn_base_url", "ASSET_CDN_BASE_URL must not contain credentials.");
+  }
+  if (parsed.search || parsed.hash) {
+    throw r2Error(500, "invalid_cdn_base_url", "ASSET_CDN_BASE_URL must not contain query or fragment.");
+  }
+  if (isR2DevHost(parsed.hostname)) {
+    throw r2Error(500, "r2_dev_forbidden", "r2.dev URLs are forbidden in production; configure a custom domain.");
+  }
+  return parsed.origin + parsed.pathname.replace(/\/+$/, "");
+}
+
+export function r2CacheHeaders(opts: {
+  visibility: "public" | "private";
+  immutable?: boolean;
+  contentId?: string;
+  contentType?: string;
+  filename?: string;
+}): Record<string, string> {
+  const headers: Record<string, string> = {
+    "x-content-type-options": "nosniff",
+  };
+  if (opts.contentType) headers["content-type"] = opts.contentType;
+  if (opts.filename) {
+    const cleaned = opts.filename
+      .replace(/(?:[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff])/g, "_")
+      .replace(/[\u0000-\u001f\u007f-\u009f"\\]/g, "_");
+    const asciiFallback = cleaned.replace(/[^\x20-\x21\x23-\x5b\x5d-\x7e]/g, "_");
+    if (cleaned !== asciiFallback) {
+      const encoded = encodeURIComponent(cleaned).replace(
+        /['()*]/g,
+        (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`,
+      );
+      headers["content-disposition"] = `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`;
+    } else {
+      headers["content-disposition"] = `attachment; filename="${asciiFallback}"`;
+    }
+  }
+  if (opts.visibility === "public" && opts.immutable && opts.contentId) {
+    headers["cache-control"] = "public, max-age=31536000, immutable";
+    headers.etag = `"${opts.contentId.replace(/"/g, "")}"`;
+    headers["access-control-allow-origin"] = "*";
+  } else if (opts.visibility === "public") {
+    headers["cache-control"] = "public, max-age=300, stale-while-revalidate=86400";
+    if (opts.contentId) headers.etag = `"${opts.contentId.replace(/"/g, "")}"`;
+  } else {
+    headers["cache-control"] = "private, no-store";
+    headers["content-security-policy"] = "default-src 'none'; sandbox";
+    headers["referrer-policy"] = "no-referrer";
+  }
+  return headers;
+}
+
+export async function mintSignedR2Url(opts: {
+  baseUrl?: string | null;
+  kind: string;
+  key: string;
+  secret: string;
+  ttlSeconds?: number;
+  nowSeconds?: number;
+}): Promise<{ url: string; exp: number; sig: string; kind: string; key: string }> {
+  const secret = opts?.secret;
+  if (!isConfiguredSecret(secret)) {
+    throw r2Error(503, "signed_urls_unconfigured", "R2_SIGNED_URL_SECRET is not configured.");
+  }
+  const { kind, key } = validateR2ObjectKey(opts.kind, opts.key);
+  const ttlRaw = opts.ttlSeconds === undefined ? 300 : opts.ttlSeconds;
+  if (
+    typeof ttlRaw !== "number" ||
+    !Number.isFinite(ttlRaw) ||
+    !Number.isInteger(ttlRaw) ||
+    ttlRaw < 1 ||
+    ttlRaw > R2_SIGNED_MAX_TTL_SECONDS
+  ) {
+    throw r2Error(400, "invalid_ttl", `ttlSeconds must be an integer between 1 and ${R2_SIGNED_MAX_TTL_SECONDS}.`);
+  }
+  const nowRaw = opts.nowSeconds === undefined ? Math.floor(Date.now() / 1000) : opts.nowSeconds;
+  if (typeof nowRaw !== "number" || !Number.isFinite(nowRaw) || nowRaw < 0) {
+    throw r2Error(400, "invalid_now", "nowSeconds must be a non-negative finite number.");
+  }
+  const exp = Math.floor(nowRaw) + ttlRaw;
+  if (!Number.isSafeInteger(exp) || exp < 1 || exp > 999_999_999_999) {
+    throw r2Error(400, "invalid_now", "nowSeconds + ttlSeconds must fit within 12-digit Unix seconds.");
+  }
+  const sigBytes = await r2HmacSha256(secret, `${R2_SIGNED_BINDING_VERSION}|${kind}|${key}|${exp}`);
+  const sig = r2Hex(sigBytes);
+  const encodedKey = key.split("/").map(encodeURIComponent).join("/");
+  const relPath = `${R2_SIGNED_PREFIX}${encodeURIComponent(kind)}/${encodedKey}?exp=${exp}&sig=${sig}`;
+  let url = relPath;
+  if (opts.baseUrl !== undefined && opts.baseUrl !== null) {
+    if (typeof opts.baseUrl !== "string") {
+      throw r2Error(500, "invalid_cdn_base_url", "baseUrl must be a string.");
+    }
+    const trimmedBase = opts.baseUrl.trim();
+    if (trimmedBase !== "") {
+      if (trimmedBase.startsWith("/")) {
+        if (
+          trimmedBase.startsWith("//") ||
+          trimmedBase.includes("\\") ||
+          trimmedBase.includes("?") ||
+          trimmedBase.includes("#") ||
+          /[\u0000-\u001f\u007f]/.test(trimmedBase)
+        ) {
+          throw r2Error(500, "invalid_cdn_base_url", "Relative baseUrl must be a clean single-origin path.");
+        }
+        url = trimmedBase.replace(/\/+$/, "") + relPath;
+      } else {
+        const originBase = normalizeCdnBaseUrl(trimmedBase);
+        url = `${originBase}${relPath}`;
+      }
+    }
+  }
+  return { url, exp, sig, kind, key };
+}
+
+function rawPathnameFromUrl(rawUrl: string): string {
+  const hashIdx = rawUrl.indexOf("#");
+  const noHash = hashIdx === -1 ? rawUrl : rawUrl.slice(0, hashIdx);
+  const qIdx = noHash.indexOf("?");
+  const noQuery = qIdx === -1 ? noHash : noHash.slice(0, qIdx);
+  const schemeEnd = noQuery.indexOf("://");
+  const pathStart = schemeEnd === -1 ? -1 : noQuery.indexOf("/", schemeEnd + 3);
+  return pathStart === -1 ? "/" : noQuery.slice(pathStart);
+}
+
+export async function verifySignedR2Request(
+  request: Request,
+  secret: string | undefined,
+  nowSeconds: number = Math.floor(Date.now() / 1000),
+): Promise<{ ok: true; kind: string; key: string; exp: number } | { ok: false; status: number; error: string }> {
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return { ok: false, status: 405, error: "method_not_allowed" };
+  }
+  if (!isConfiguredSecret(secret)) {
+    return { ok: false, status: 503, error: "signed_urls_unconfigured" };
+  }
+  if (
+    typeof nowSeconds !== "number" ||
+    !Number.isFinite(nowSeconds) ||
+    nowSeconds < 0 ||
+    nowSeconds > 999_999_999_999
+  ) {
+    return { ok: false, status: 400, error: "invalid_now" };
+  }
+  const rawPath = rawPathnameFromUrl(request.url);
+  if (
+    !rawPath.startsWith(R2_SIGNED_PREFIX) ||
+    rawPath.includes("\\") ||
+    rawPath.includes("//") ||
+    rawPath.includes("\0") ||
+    rawPath.includes("%") ||
+    /(?:^|\/)\.\.?(?:\/|$)/.test(rawPath)
+  ) {
+    return { ok: false, status: 400, error: "invalid_path" };
+  }
+  const rest = rawPath.slice(R2_SIGNED_PREFIX.length);
+  const firstSlash = rest.indexOf("/");
+  if (firstSlash <= 0 || firstSlash === rest.length - 1) {
+    return { ok: false, status: 400, error: "invalid_path" };
+  }
+  let kind: string;
+  let key: string;
+  try {
+    kind = decodeURIComponent(rest.slice(0, firstSlash));
+    key = rest
+      .slice(firstSlash + 1)
+      .split("/")
+      .map(decodeURIComponent)
+      .join("/");
+  } catch {
+    return { ok: false, status: 400, error: "invalid_path" };
+  }
+  try {
+    validateR2ObjectKey(kind, key);
+  } catch {
+    return { ok: false, status: 400, error: "invalid_path" };
+  }
+  const url = new URL(request.url);
+  const paramKeys = [...url.searchParams.keys()];
+  if (
+    paramKeys.length !== 2 ||
+    url.searchParams.getAll("exp").length !== 1 ||
+    url.searchParams.getAll("sig").length !== 1
+  ) {
+    return { ok: false, status: 403, error: "invalid_signature" };
+  }
+  const expRaw = url.searchParams.get("exp") ?? "";
+  const sigRaw = url.searchParams.get("sig") ?? "";
+  if (!/^[1-9]\d{0,11}$/.test(expRaw) || !/^[a-f0-9]{64}$/.test(sigRaw)) {
+    return { ok: false, status: 403, error: "invalid_signature" };
+  }
+  const exp = Number(expRaw);
+  const sigBytes = r2HexToBytes(sigRaw);
+  if (!Number.isSafeInteger(exp) || !sigBytes || sigBytes.length !== 32) {
+    return { ok: false, status: 403, error: "invalid_signature" };
+  }
+  const expected = await r2HmacSha256(secret, `${R2_SIGNED_BINDING_VERSION}|${kind}|${key}|${exp}`);
+  if (!r2TimingSafeEqual(sigBytes, expected)) {
+    return { ok: false, status: 403, error: "invalid_signature" };
+  }
+  const now = Math.floor(nowSeconds);
+  if (now > exp) {
+    return { ok: false, status: 410, error: "url_expired" };
+  }
+  if (exp - now > R2_SIGNED_MAX_TTL_SECONDS) {
+    return { ok: false, status: 403, error: "ttl_exceeded" };
+  }
+  return { ok: true, kind, key, exp };
+}
+
+export function buildR2CdnManifest(env: Partial<Env> = {}) {
+  const cdnBaseUrl = normalizeCdnBaseUrl(env?.ASSET_CDN_BASE_URL);
+  return {
+    version: R2_CDN_MANIFEST_VERSION,
+    r2DevAllowed: false,
+    cdnBaseUrl,
+    customDomainConfigured: Boolean(cdnBaseUrl),
+    signedUrlsConfigured: isConfiguredSecret(env?.R2_SIGNED_URL_SECRET),
+    maxSignedUrlTtlSeconds: R2_SIGNED_MAX_TTL_SECONDS,
+    cachePolicies: {
+      immutablePublic: "public, max-age=31536000, immutable",
+      publicRunDigest: "public, max-age=300, must-revalidate",
+      privateBlob: "private, no-store",
+      manifest: "public, max-age=300, stale-while-revalidate=86400",
+    },
+    routes: {
+      manifest: R2_MANIFEST_PATH,
+      signed: `${R2_SIGNED_PREFIX}<kind>/<key>`,
+      publicRunDigest: `${R2_PUBLIC_RUN_PREFIX}<id>?digest=<64hex>`,
+    },
+  };
+}
+
+function ifNoneMatchHit(header: string | null, etag: string): boolean {
+  if (!header) return false;
+  return header
+    .split(",")
+    .map((tag) => tag.trim())
+    .some((tag) => tag === "*" || tag === etag || tag === `W/${etag}`);
 }
 
 export class PublicLaunchpad {
@@ -39,29 +449,67 @@ export class PublicLaunchpad {
     private state: DurableObjectState,
     private env: Env,
   ) {
-    this.accounts = new PublisherAccounts(state.storage, env.GOOGLE_CLIENT_ID, env.GOOGLE_ANDROID_CLIENT_ID);
+    this.accounts = new PublisherAccounts(
+      state.storage,
+      env.GOOGLE_CLIENT_ID,
+      env.GOOGLE_ANDROID_CLIENT_ID,
+      (actorId: string, sessionHashes: string[]) =>
+        revokePrivateSessions(this.env.STORE, actorId, sessionHashes, (p: Promise<unknown>) => this.state.waitUntil(p)),
+    );
   }
   // Bound write attempts before hashing, storage or remote I/O. An expired
   // window is reusable even after hibernation. Quotas remain provisional.
-  admitGraph(actor: string) {
+  admitGraph(actor: string, max = 30, bytes?: number, maxBytes?: number) {
+    if (!Number.isSafeInteger(max) || max < 1) return false;
     const sql = this.state.storage.sql;
+    const minute = Math.floor(Date.now() / 60000);
+    if (bytes !== undefined || maxBytes !== undefined) {
+      if (
+        !Number.isSafeInteger(bytes) ||
+        (bytes as number) < 0 ||
+        !Number.isSafeInteger(maxBytes) ||
+        (maxBytes as number) < 0 ||
+        (bytes as number) > (maxBytes as number)
+      ) {
+        return false;
+      }
+      sql.exec(
+        "CREATE TABLE IF NOT EXISTS graph_byte_limits(actor TEXT PRIMARY KEY, window_start INTEGER, n INTEGER, bytes INTEGER)",
+      );
+      sql.exec("CREATE INDEX IF NOT EXISTS graph_byte_limits_window ON graph_byte_limits(window_start)");
+      sql.exec("DELETE FROM graph_byte_limits WHERE window_start < ?", minute);
+      return (
+        sql
+          .exec(
+            `INSERT INTO graph_byte_limits VALUES(?,?,1,?)
+      ON CONFLICT(actor) DO UPDATE SET n=n+1, bytes=bytes+excluded.bytes WHERE n<? AND bytes+excluded.bytes<=? RETURNING n`,
+            actor,
+            minute,
+            bytes,
+            max,
+            maxBytes,
+          )
+          .toArray().length === 1
+      );
+    }
     sql.exec("CREATE TABLE IF NOT EXISTS graph_limits(actor TEXT PRIMARY KEY, window_start INTEGER, n INTEGER)");
     sql.exec("CREATE INDEX IF NOT EXISTS graph_limits_window ON graph_limits(window_start)");
-    const minute = Math.floor(Date.now() / 60000);
     sql.exec("DELETE FROM graph_limits WHERE window_start < ?", minute);
     return (
       sql
         .exec(
           `INSERT INTO graph_limits VALUES(?,?,1)
-      ON CONFLICT(actor) DO UPDATE SET n=n+1 WHERE n<30 RETURNING n`,
+      ON CONFLICT(actor) DO UPDATE SET n=n+1 WHERE n<? RETURNING n`,
           actor,
           minute,
+          max,
         )
         .toArray().length === 1
     );
   }
   async alarm() {
     if (await sweepSaves(this.state, this.env.GRAPH_BLOBS)) return;
+    if (await sweepRuns(this.state, this.env.GRAPH_BLOBS)) return;
     await sweepPackages(this.state.storage, this.env.PACKAGES);
   }
   // Only chat accepts hibernating sockets. Existing game actors use
@@ -76,9 +524,20 @@ export class PublicLaunchpad {
     closeReader(socket);
   }
   async fetch(request: Request) {
-    const path = new URL(request.url).pathname;
+    const { pathname: path, origin } = new URL(request.url);
+    if (path === keysPath || path.startsWith(evidencePath))
+      return evidenceResponse(
+        request,
+        runEnvironment(this.env, origin),
+        request.method === "PUT" ? await this.accounts.actor(request) : null,
+        (id: string) => this.admitGraph("evidence:" + id, 6),
+      );
     if (path === chatInternal) return serveChat(this.state, this.env.STORE, request);
-    if (path === livePath) return serveLive(this, request, this.liveModule);
+    if (path === livePath) return serveLive(this, request, this.liveModule, this.state, this.env.STORE);
+    if (path === pairRelayInternal) return servePairRelay(this, request, this.state, this.env.STORE);
+    if (path === privateStreamInternal) return servePrivateStream(this.state, request, this.env.STORE);
+    if (path === privateStreamNotifyInternal) return deliverPrivateNotice(this.state, request, this.env.STORE);
+    if (path === privateStreamRevokeInternal) return revokePrivateStream(this.state, request, this.env.STORE);
     if (path === reachPath) return serveReach(this, this.state, request);
     if (path.startsWith("/internal/drift-haven/")) return serveHaven(this.state, this.env.STORE, request);
     if (path === "/try/haven/api") {
@@ -88,9 +547,32 @@ export class PublicLaunchpad {
       return routeHaven(request, this.env.STORE, actor);
     }
     if (path === "/try/garden/api") return gardenShard(request, this.state.storage, this.accounts, this.gardenModule);
+    const notify = (actorIds: string[], event: unknown) =>
+      notifyPrivateActors(this.env.STORE, actorIds, event, (p: Promise<unknown>) => this.state.waitUntil(p));
+    if (path === pagesPath)
+      return pagesResponse(
+        request,
+        this.state.storage,
+        this.accounts,
+        (id: string) => this.admitGraph("pages:" + id),
+        notify,
+      );
+    if (path === peoplePath)
+      return peopleResponse(
+        request,
+        this.state.storage,
+        this.accounts,
+        (id: string) => this.admitGraph("people:" + id),
+        this.env.GRAPH,
+        notify,
+      );
     if (path === "/try/community/circles")
-      return circleResponse(request, this.state.storage, await this.accounts.actor(request), (id: string) =>
-        this.admitGraph("circles:" + id),
+      return circleResponse(
+        request,
+        this.state.storage,
+        await this.accounts.actor(request),
+        (id: string) => this.admitGraph("circles:" + id),
+        notify,
       );
     if (path === sessionPath)
       return saveSession(request, this.accounts, () =>
@@ -101,7 +583,24 @@ export class PublicLaunchpad {
     if (path === progressInternal)
       return serveProgress(this.state, this.env.STORE, request, () => this.admitGraph("progress"));
     if (path === progressPath) return routeProgress(request, this.env.STORE, await saveActor(request, this.accounts));
+    if (path === runsInternal) return serveRuns(this.state, this.env, request);
+    if (path === runsPath || path.startsWith(runsPath + "/"))
+      return routeRuns(
+        request,
+        runEnvironment(this.env, origin),
+        await this.accounts.actor(request),
+        (id: string, max?: number) => this.admitGraph(id, max),
+        { liveModule: this.liveModule, realmModule: this.realmModule, gardenModule: this.gardenModule },
+      );
     if (path === "/try/player/profile") {
+      const reqUrl = new URL(request.url);
+      if (reqUrl.origin === "https://catalog.internal" && request.headers.get("x-private-session-lookup") === "1") {
+        const info = await this.accounts.sessionInfo(request);
+        return Response.json(
+          info ? { id: info.id, sessionHash: info.sessionHash, expires: info.expires } : { id: null },
+          { headers: { "cache-control": "private, no-store" } },
+        );
+      }
       const actor = await this.accounts.actor(request);
       return Response.json(
         { id: actor.guest ? null : actor.id },
@@ -110,13 +609,26 @@ export class PublicLaunchpad {
     }
     if (path.startsWith("/internal/loomdeep/"))
       return serveRealm(this, this.state, this.env.STORE, request, this.realmModule);
-    if (path === "/try/realms/api") return routeRealm(request, this.env.STORE, await this.accounts.actor(request));
+    if (path === "/try/realms/api") {
+      const actor = await this.accounts.actor(request);
+      if (request.method === "POST" && !actor.guest && !this.admitGraph("realms:" + actor.id)) {
+        return Response.json({ error: "Take a short break and try again in a minute." }, { status: 429 });
+      }
+      return routeRealm(request, this.env.STORE, actor);
+    }
     if (path === "/try/league/api") {
-      return leagueResponse(request, this.state.storage, await this.accounts.actor(request), (id: string) =>
-        this.admitGraph("league:" + id),
+      return leagueResponse(
+        request,
+        this.state.storage,
+        await this.accounts.actor(request),
+        (id: string) => this.admitGraph("league:" + id),
+        runEnvironment(this.env, origin),
       );
     }
-    if (path === "/try/store/auth") return this.accounts.handle(request);
+    if (path === "/try/store/auth") {
+      const bucket = request.headers.get("x-auth-admission") || "other";
+      return this.accounts.handle(request, (max?: number) => this.admitGraph("auth:" + bucket, max), bucket);
+    }
     if (new URL(request.url).pathname === "/try/graph/api") {
       if (new URL(request.url).searchParams.has("reference")) {
         return graphResponse(request, this.env, null, () =>
@@ -127,14 +639,31 @@ export class PublicLaunchpad {
         request,
         this.env,
         await this.accounts.actor(request),
-        (id: string) => this.admitGraph(id),
+        (id: string, max?: number, bytes?: number, maxBytes?: number) => this.admitGraph(id, max, bytes, maxBytes),
         (room: string) => this.state.waitUntil(notifyChat(this.env.STORE, room)),
       );
     }
     // Explorer can invoke this object over its private binding after verifying
     // the owner. The public ingress constructs its own header allowlist.
     const curator = request.headers.get("x-explorer-curator");
-    const actor = curator ? { id: curator, admin: true } : await this.accounts.actor(request);
+    const bearer = !curator ? request.headers.get("authorization") : null;
+    let actor;
+    if (curator) actor = { id: curator, admin: true };
+    else if (bearer) {
+      try {
+        actor = await authenticateStoreToken(this.state.storage, bearer);
+      } catch (error: any) {
+        return Response.json(
+          { error: error?.message || "Invalid publisher token." },
+          {
+            status: error?.status || 401,
+            headers: { "cache-control": "private, no-store", "x-content-type-options": "nosniff" },
+          },
+        );
+      }
+    } else {
+      actor = await this.accounts.actor(request);
+    }
     const response = await storeResponse(request, this.state.storage, actor, this.env.STARTER, this.env.PACKAGES);
     if (!curator) response.headers.set("X-Launchpad-Accounts", "passkeys");
     return response;
@@ -144,14 +673,66 @@ export class PublicLaunchpad {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname.startsWith(validatorsPath)) return validatorResponse(request, env.PACKAGES);
+    if (url.pathname === "/.well-known/assetlinks.json" && ["GET", "HEAD"].includes(request.method)) {
+      // Only the production application and its pinned signing certificate.
+      return Response.json(
+        [
+          {
+            relation: ["delegate_permission/common.handle_all_urls"],
+            target: {
+              namespace: "android_app",
+              package_name: "today.developing.id.launchpad",
+              sha256_cert_fingerprints: [
+                "9F:01:E7:29:F5:6F:FC:9C:BC:5B:DF:5C:9E:B6:16:C6:6A:99:D2:CA:7D:1D:B7:E8:7D:8D:F9:22:6E:87:DB:A5",
+              ],
+            },
+          },
+        ],
+        { headers: { "cache-control": "public, max-age=3600", "x-content-type-options": "nosniff" } },
+      );
+    }
     const signedIn = /(?:^|;\s*)__Host-launchpad=[a-f0-9]{64}(?:;|$)/.test(request.headers.get("cookie") || "");
-    if (url.pathname === chatPath) return routeChat(request, env.STORE);
+    if (url.pathname === "/api/super/world") {
+      if (request.headers.get("Origin") !== url.origin || request.headers.get("Upgrade")?.toLowerCase() !== "websocket")
+        return superRequest(request, env, null);
+      let actor = null;
+      if (signedIn) {
+        const profile = await env.STORE.get(env.STORE.idFromName("catalog")).fetch(
+          new Request(new URL("/try/player/profile", url), { headers: { cookie: request.headers.get("cookie")! } }),
+        );
+        actor = (await profile.json<{ id: string | null }>()).id;
+      }
+      return superRequest(request, env, actor);
+    }
+    if (url.pathname === chatPath) {
+      const headers = new Headers(request.headers);
+      const client = request.headers.get("cf-connecting-ip") || "local";
+      const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("chat:" + client)));
+      headers.set("x-chat-bucket", Array.from(hash.slice(0, 12), (b) => b.toString(16).padStart(2, "0")).join(""));
+      return routeChat(new Request(request, { headers }), env.STORE);
+    }
     if (url.pathname === livePath) return routeLive(request, env.STORE);
+    if (url.pathname === pairRelayPath) return routePairRelay(request, env.STORE);
+    if (url.pathname === privateStreamPath) return routePrivateStream(request, env.STORE);
     if (url.pathname === reachPath) return routeReach(request, env.STORE);
     if (url.pathname === "/try/garden/api") return gardenResponse(request, env.STORE);
     if (url.pathname === "/try/player/profile") {
       if (request.method !== "GET") return new Response(null, { status: 405 });
       if (!signedIn) return Response.json({ id: null }, { headers: { "cache-control": "no-store" } });
+    }
+    if (
+      ["GET", "HEAD"].includes(request.method) &&
+      ["/favicon.ico", "/try/super/favicon.ico", "/try/player/favicon.ico"].includes(url.pathname)
+    ) {
+      return new Response(null, {
+        status: 204,
+        headers: {
+          "cache-control": "public, max-age=86400",
+          "referrer-policy": "no-referrer",
+          "x-content-type-options": "nosniff",
+        },
+      });
     }
     if (url.pathname === "/") return Response.redirect(new URL("/try/store/" + url.search, url), 302);
     if (url.pathname === "/version") return Response.json({ version: env.VERSION || "local" });
@@ -164,6 +745,8 @@ export default {
           rooms: { links: "links", chat: "chat", forum: "forum", collections: "connections", sprites: "sprites" },
           feeds: ["recent", "forum", "chat", "links", "connections", "room", "target"],
           feedPage: { max: 50, cursors: ["before", "after"], signedIn: ["mine"] },
+          search: true,
+          searchQuery: "q",
           roomQueries: [
             "topics",
             "thread",
@@ -175,6 +758,7 @@ export default {
             "category",
             "images",
             "quoting",
+            "q",
           ],
           sprites: {
             editor: new URL("/try/sprites/", url).href,
@@ -194,17 +778,134 @@ export default {
         },
         { headers: { "Access-Control-Allow-Origin": "*" } },
       );
+    if (url.pathname === R2_MANIFEST_PATH) {
+      if (!["GET", "HEAD"].includes(request.method)) return new Response(null, { status: 405 });
+      try {
+        const manifest = buildR2CdnManifest(env);
+        const body = JSON.stringify(manifest);
+        const headers = r2CacheHeaders({
+          visibility: "public",
+          contentType: "application/json; charset=utf-8",
+        });
+        return new Response(request.method === "HEAD" ? null : body, { status: 200, headers });
+      } catch (err: any) {
+        return Response.json(
+          { error: err?.code || "manifest_unavailable", message: err?.message || "Invalid CDN configuration." },
+          { status: err?.status || 500, headers: r2CacheHeaders({ visibility: "private" }) },
+        );
+      }
+    }
+    if (url.pathname.startsWith(R2_SIGNED_PREFIX)) {
+      const verified = await verifySignedR2Request(request, env.R2_SIGNED_URL_SECRET);
+      if (!verified.ok) {
+        return Response.json(
+          { error: verified.error },
+          { status: verified.status, headers: r2CacheHeaders({ visibility: "private" }) },
+        );
+      }
+      const bucket = verified.kind === "package" ? env.PACKAGES : env.GRAPH_BLOBS;
+      if (!bucket) {
+        return Response.json(
+          { error: "bucket_unavailable" },
+          { status: 503, headers: r2CacheHeaders({ visibility: "private" }) },
+        );
+      }
+      const isHead = request.method === "HEAD";
+      const obj =
+        isHead && typeof bucket.head === "function" ? await bucket.head(verified.key) : await bucket.get(verified.key);
+      if (!obj || (!isHead && !("body" in obj && obj.body))) {
+        return Response.json(
+          { error: "not_found" },
+          { status: 404, headers: r2CacheHeaders({ visibility: "private" }) },
+        );
+      }
+      if (isHead && "body" in obj && obj.body && typeof obj.body.cancel === "function") {
+        await obj.body.cancel().catch(() => {});
+      }
+      const headers = r2CacheHeaders({
+        visibility: "private",
+        contentType: verified.kind === "run" ? "application/json; charset=utf-8" : "application/octet-stream",
+        filename: verified.key.split("/").pop() || "download",
+      });
+      if (typeof obj.size === "number") headers["content-length"] = String(obj.size);
+      return new Response(isHead ? null : (obj as R2ObjectBody).body, { status: 200, headers });
+    }
+    if (url.pathname.startsWith(R2_PUBLIC_RUN_PREFIX)) {
+      if (!["GET", "HEAD"].includes(request.method)) return new Response(null, { status: 405 });
+      const runId = url.pathname.slice(R2_PUBLIC_RUN_PREFIX.length);
+      const paramKeys = [...url.searchParams.keys()];
+      const digest = url.searchParams.get("digest") ?? "";
+      if (
+        !/^[a-zA-Z0-9_-]{8,128}$/.test(runId) ||
+        paramKeys.length !== 1 ||
+        url.searchParams.getAll("digest").length !== 1 ||
+        !/^[a-f0-9]{64}$/.test(digest)
+      ) {
+        return Response.json(
+          { error: "invalid_request" },
+          { status: 400, headers: r2CacheHeaders({ visibility: "private" }) },
+        );
+      }
+      const internalReq = new Request(new URL(`${runsPath}/${runId}?format=json`, url).href, { method: "GET" });
+      const runRes = await routeRuns(internalReq, env, null);
+      if (!runRes.ok) {
+        return Response.json(
+          { error: runRes.status === 404 ? "not_found" : "run_unavailable" },
+          { status: runRes.status, headers: r2CacheHeaders({ visibility: "private" }) },
+        );
+      }
+      const bytes = new Uint8Array(await runRes.arrayBuffer());
+      const actualDigest = r2Hex(await crypto.subtle.digest("SHA-256", bytes));
+      if (actualDigest !== digest) {
+        return Response.json(
+          { error: "digest_mismatch" },
+          { status: 409, headers: r2CacheHeaders({ visibility: "private" }) },
+        );
+      }
+      const contentId = `sha256-${actualDigest}`;
+      // Public runs can be deleted or FIFO-evicted from runs_public, so cap caching at
+      // 300s must-revalidate (matching revocable publication semantics in public-plane-do.ts).
+      // Reserve 1-year `immutable` strictly for permanent content-addressed blobs.
+      const headers = r2CacheHeaders({
+        visibility: "public",
+        contentId,
+        contentType: "application/json; charset=utf-8",
+      });
+      headers["cache-control"] = "public, max-age=300, must-revalidate";
+      headers["access-control-allow-origin"] = "*";
+      headers["content-length"] = String(bytes.byteLength);
+      if (ifNoneMatchHit(request.headers.get("if-none-match"), headers.etag)) {
+        const notModifiedHeaders = { ...headers };
+        delete notModifiedHeaders["content-length"];
+        delete notModifiedHeaders["content-type"];
+        return new Response(null, { status: 304, headers: notModifiedHeaders });
+      }
+      return new Response(request.method === "HEAD" ? null : bytes, { status: 200, headers });
+    }
     if (url.pathname === "/try/sprites/kenney.png") return kenneyThumbnail(request, env);
     // Anonymous reads bypass the global catalog actor.
     if (url.pathname === "/try/graph/api" && request.method === "GET" && !signedIn) return graphResponse(request, env);
+    if (
+      request.method === "GET" &&
+      !signedIn &&
+      (url.pathname === runsPath || url.pathname.startsWith(runsPath + "/")) &&
+      url.searchParams.get("mine") !== "1"
+    )
+      return routeRuns(request, env, null);
     if (url.pathname === "/try/haven/api" && !signedIn) return routeHaven(request, env.STORE, null);
     if (url.pathname === "/try/realms/api" && !signedIn) return routeRealm(request, env.STORE, null);
     if (
+      url.pathname === keysPath ||
+      url.pathname.startsWith(evidencePath) ||
+      url.pathname === runsPath ||
+      url.pathname.startsWith(runsPath + "/") ||
       [
         progressPath,
         savePath,
         sessionPath,
         "/try/community/circles",
+        peoplePath,
+        pagesPath,
         "/try/haven/api",
         "/try/player/profile",
         "/try/store/api",
@@ -215,21 +916,71 @@ export default {
       ].includes(url.pathname)
     ) {
       const headers = new Headers();
-      for (const key of ["content-type", "content-length", "cookie", "origin"]) {
+      for (const key of ["content-type", "content-length", "cookie", "origin", "accept"]) {
         const value = request.headers.get(key);
         if (value) headers.set(key, value);
+      }
+      if (
+        (url.pathname === runsPath ||
+          url.pathname.startsWith(runsPath + "/") ||
+          url.pathname.startsWith(evidencePath)) &&
+        request.headers.has("x-id-viewer")
+      ) {
+        headers.set("x-id-viewer", request.headers.get("x-id-viewer")!);
+      }
+      if (url.pathname === "/try/store/api" && request.headers.has("authorization")) {
+        const auth = request.headers.get("authorization");
+        if (!auth || !/^Bearer idp_[a-f0-9]{64}$/.test(auth)) {
+          return Response.json(
+            { error: "Invalid publisher token." },
+            { status: 401, headers: { "cache-control": "private, no-store", "x-content-type-options": "nosniff" } },
+          );
+        }
+        headers.set("authorization", auth);
       }
       if (url.pathname === savePath) {
         const command = request.headers.get("x-id-save");
         if (command && command.length <= 8192) headers.set("x-id-save", command);
+        if (request.headers.get("sec-fetch-site") === "same-origin") {
+          headers.set("sec-fetch-site", "same-origin");
+        }
+        if (request.headers.has("range")) {
+          const range = request.headers.get("range")!;
+          headers.set("range", range.length <= 256 ? range : "invalid");
+        }
+        if (request.headers.has("if-range")) {
+          const ifRange = request.headers.get("if-range")!;
+          headers.set("if-range", ifRange.length <= 256 ? ifRange : "invalid");
+        }
       }
       if (url.pathname === sessionPath) {
         const client = Math.floor(Date.now() / 60000) + ":" + (request.headers.get("cf-connecting-ip") || "local");
         const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(client));
         headers.set("x-save-admission", Array.from(new Uint8Array(hash, 0, 12)).join("."));
       }
-      if (url.pathname === "/try/graph/api" && request.method === "POST" && request.headers.has("x-id-viewer")) {
-        headers.set("x-id-viewer", request.headers.get("x-id-viewer")!);
+      if (url.pathname === "/try/store/auth") {
+        const client = Math.floor(Date.now() / 60000) + ":auth:" + (request.headers.get("cf-connecting-ip") || "local");
+        const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(client));
+        headers.set("x-auth-admission", Array.from(new Uint8Array(hash, 0, 12)).join("."));
+      }
+      if (url.pathname === "/try/graph/api") {
+        if (request.method === "POST" && request.headers.has("x-id-viewer")) {
+          headers.set("x-id-viewer", request.headers.get("x-id-viewer")!);
+        }
+        if (request.method === "GET" || request.method === "HEAD") {
+          if (request.headers.has("range")) {
+            const range = request.headers.get("range")!;
+            headers.set("range", range.length <= 256 ? range : "invalid");
+          }
+          if (request.headers.has("if-range")) {
+            const ifRange = request.headers.get("if-range")!;
+            headers.set("if-range", ifRange.length <= 256 ? ifRange : "invalid");
+          }
+        }
+        if (request.headers.has("x-graph-epoch")) {
+          const epoch = request.headers.get("x-graph-epoch")!;
+          headers.set("x-graph-epoch", epoch.length <= 64 ? epoch : "invalid");
+        }
       }
       if (url.pathname === "/try/haven/api") {
         const view = request.headers.get("x-haven-view");
@@ -254,8 +1005,37 @@ export default {
     }
     if (url.pathname.startsWith("/try/") || url.pathname === "/try") {
       const result = await starterResponse(request, env.STARTER);
-      if (!result.ok || request.method !== "GET" || !result.headers.get("content-type")?.startsWith("text/html"))
+      // Super caches only an unpersonalized shell. It loads its account on the live origin.
+      if (url.pathname.startsWith("/try/super/")) return result;
+      const isHtml = result.headers.get("content-type")?.startsWith("text/html");
+      if (!result.ok || (request.method !== "GET" && request.method !== "HEAD") || !isHtml) {
+        if (
+          result.ok &&
+          (request.method === "GET" || request.method === "HEAD") &&
+          !isHtml &&
+          !url.pathname.endsWith(".download")
+        ) {
+          const headers = new Headers(result.headers);
+          if (url.pathname === "/try/store/sw.js") {
+            headers.set("Content-Type", "text/javascript");
+            headers.set("Cache-Control", "no-cache");
+            headers.set("Service-Worker-Allowed", "/try/");
+          } else if (url.pathname === "/try/player/cabinet-sw.js") {
+            headers.set("Content-Type", "text/javascript");
+            headers.set("Cache-Control", "no-cache");
+          } else if (url.pathname === "/try/store/manifest.webmanifest") {
+            headers.set("Content-Type", "application/manifest+json");
+            headers.set("Cache-Control", "public, max-age=300, stale-while-revalidate=86400");
+          } else if (url.pathname === "/try/store/icon.svg") {
+            headers.set("Content-Type", "image/svg+xml");
+            headers.set("Cache-Control", "public, max-age=86400");
+          } else if (/\.(?:mjs|js|css|wasm|json|png|svg|woff2)$/i.test(url.pathname)) {
+            headers.set("Cache-Control", "public, max-age=300, stale-while-revalidate=86400");
+          }
+          return new Response(result.body, { status: result.status, statusText: result.statusText, headers });
+        }
         return result;
+      }
       // Only inject on the public deployment. Neither static exports nor the
       // Access-protected Explorer inherit Launchpad networking.
       // The Everyday asset is also used by the private Explorer. Its full
@@ -291,11 +1071,40 @@ export default {
       // Decide the namespace on the server before any synchronous game reads.
       // Skip static, redirected, public graph, peer and explicitly local pages.
       const noOverride = !hasOverride(url.searchParams);
+      // Only trim the surrounding launcher in the dedicated arcade view.
+      // Keep saves, socket policies, league scoring and identity unchanged.
+      const cabinet =
+        noOverride &&
+        url.searchParams.get("cabinet") === "1" &&
+        /^\/try\/(?:player|live|reach|haven|realms|flight|tables|crew|signal)\/(?:index\.html)?$/.test(url.pathname);
+      if (cabinet)
+        rewrite.on("body", {
+          element(el) {
+            el.setAttribute("data-cabinet", "1");
+          },
+        });
       const saves =
         noOverride &&
         /^\/try\/(?:(?:store|sprites|player|flight|tables|crew|signal|live|reach|haven|realms)\/(?:index\.html)?|realms\/(?:hollow|expedition)(?:\.html)?|index\.html)?$/.test(
           url.pathname,
         );
+      if (noOverride) {
+        // A few hosts omit <head>. Their charset still precedes the app module.
+        const themeScript = '<script type="module" blocking="render" src="/try/community/appearance.mjs"></script>';
+        const themeStyle = '<link rel="stylesheet" href="/try/community/appearance.css">';
+        let hasHead = false;
+        rewrite.on("head", {
+          element(el) {
+            hasHead = true;
+            el.append(themeStyle, { html: true });
+          },
+        });
+        rewrite.on("meta[charset]", {
+          element(el) {
+            el.after((hasHead ? "" : themeStyle) + themeScript, { html: true });
+          },
+        });
+      }
       if (saves) {
         let scope = "device";
         if (signedIn) {
@@ -347,7 +1156,16 @@ export default {
       if (!hasOverride(url.searchParams))
         rewrite.on("body", {
           element(el) {
-            if (!localOnly) el.setAttribute("data-public-activity", "");
+            if (!localOnly) {
+              el.setAttribute("data-public-activity", "");
+              el.setAttribute("data-people", "");
+            }
+          },
+        });
+      if (noOverride)
+        rewrite.on("meta[charset]", {
+          element(el) {
+            el.after('<link rel="stylesheet" href="/try/community/people.css">', { html: true });
           },
         });
       if (everyday)
@@ -363,6 +1181,8 @@ export default {
           element(el) {
             el.before(
               '<nav class="graph-links" aria-label="Public graph">' +
+                '<a href="/try/pages/">Pages</a><a href="/try/community/">My profile</a>' +
+                '<a href="/try/store/?appearance=1" data-id-appearance>Appearance</a>' +
                 '<a href="/try/reach/">Aurora Reach</a><a href="/try/sprites/">Sprite Studio</a><strong>Public graph</strong><a href="/try/player/?app=irc">Chat</a>' +
                 '<a href="/try/player/?app=phpbb">Forums</a>' +
                 '<a href="/try/graph/">Connections</a>' +
@@ -371,7 +1191,7 @@ export default {
             );
           },
         });
-      if (room === "player" && url.searchParams.get("app") === "loomdeep" && !hasOverride(url.searchParams))
+      if (!cabinet && room === "player" && url.searchParams.get("app") === "loomdeep" && !hasOverride(url.searchParams))
         rewrite.on("#midway", {
           element(el) {
             el.prepend(
@@ -382,22 +1202,58 @@ export default {
         });
       // Some browsers need an explicit same-origin socket URL in addition
       // to 'self'. Keep peer selections and private Explorer disconnected.
-      if (
-        room === "player" &&
-        ["irc", "chat"].includes(url.searchParams.get("app") ?? "") &&
-        !hasOverride(url.searchParams)
-      ) {
-        const policy = result.headers.get("content-security-policy")!;
-        const socket = (url.protocol === "https:" ? "wss://" : "ws://") + url.host + chatPath;
-        result.headers.set(
-          "content-security-policy",
-          policy.replace("connect-src 'self'", "connect-src 'self' " + socket),
-        );
+      const wsBase = (url.protocol === "https:" ? "wss://" : "ws://") + url.host;
+      const paletteEligible = [
+        "store",
+        "player",
+        "graph",
+        "pages",
+        "community",
+        "realms",
+        "reach",
+        "haven",
+        "sprites",
+      ].includes(room);
+      if (noOverride && paletteEligible) {
+        const extraConnect = [wsBase + privateStreamPath];
+        if (room === "player") {
+          extraConnect.push(wsBase + pairRelayPath);
+          if (["irc", "chat"].includes(url.searchParams.get("app") ?? "")) {
+            extraConnect.push(wsBase + chatPath);
+          }
+        }
+        let policy = result.headers.get("content-security-policy")!;
+        policy = policy.replace("connect-src 'self'", "connect-src 'self' " + extraConnect.join(" "));
+        if (room === "store") {
+          if (!policy.includes("worker-src")) policy += "; worker-src 'self'";
+          if (!policy.includes("manifest-src")) policy += "; manifest-src 'self'";
+        }
+        result.headers.set("content-security-policy", policy);
+        rewrite.on("head", {
+          element(el) {
+            if (cabinet) return;
+            el.append('<link rel="stylesheet" href="/try/community/palette.css">', { html: true });
+            if (room === "store")
+              el.append('<link rel="manifest" href="/try/store/manifest.webmanifest">', { html: true });
+          },
+        });
+        rewrite.on("body", {
+          element(el) {
+            if (localOnly || cabinet) return;
+            el.append('<script type="module" src="/try/community/palette.mjs"></script>', { html: true });
+          },
+        });
       }
       if (room === "player" && !hasOverride(url.searchParams))
         rewrite.on("body", {
           element(el) {
             el.setAttribute("data-launchpad", "");
+            el.setAttribute("data-league", "1");
+          },
+        });
+      if (room === "reach" && !hasOverride(url.searchParams))
+        rewrite.on("body", {
+          element(el) {
             el.setAttribute("data-league", "1");
           },
         });
@@ -435,12 +1291,12 @@ export default {
       if (room !== "tables" && (discussionHost || room === "store") && !hasOverride(url.searchParams))
         rewrite.on("body", {
           element(el) {
-            if (localOnly) return;
+            if (localOnly || cabinet) return;
             el.setAttribute("data-graph-room", room);
             el.append('<script type="module" src="/try/community/dock.mjs"></script>', { html: true });
           },
         });
-      if (discussionHost && !hasOverride(url.searchParams)) {
+      if (!cabinet && discussionHost && !hasOverride(url.searchParams)) {
         rewrite.on(discussionHost, {
           element(el) {
             el.append(
@@ -452,10 +1308,10 @@ export default {
           },
         });
       }
-      if (room !== "store" && room !== "live" && !discussionHost)
+      if (!["store", "live", "pages", "community"].includes(room) && !discussionHost)
         rewrite.on("body", {
           element(el) {
-            if (localOnly) return;
+            if (localOnly || cabinet) return;
             if (room && room !== "player" && /^[a-z0-9_-]+$/.test(room)) el.setAttribute("data-graph-room", room);
             el.append('<script type="module" src="/try/community/panel.mjs"></script>', { html: true });
           },
@@ -491,5 +1347,25 @@ export default {
       return rewrite.transform(result);
     }
     return new Response("Not found", { status: 404 });
+  },
+  // Top-level queue() has no PublicLaunchpad DO instance, so precompiled WASM modules
+  // (liveModule/realmModule/gardenModule) are absent here; WASM replay_audit jobs fall
+  // back honestly to verified: false / unverified_wasm_worker_limit unless supplied.
+  // Likewise gc target "all" reports saves/runs/packages as skipped without DO state.
+  async queue(
+    batch: {
+      messages: Array<{ body: unknown; attempts?: number; ack(): void; retry(opts?: { delaySeconds?: number }): void }>;
+    },
+    env: Env,
+  ): Promise<void> {
+    const handlers = createDefaultQueueHandlers(env, {
+      notifyActors: notifyPrivateActors,
+      verifyRun: verifyServerRun,
+      ensureRunsPublic: ensureRunsPublicSchema,
+      sweepSaves,
+      sweepRuns,
+      sweepPackages,
+    });
+    await consumeQueueBatch(batch, env, handlers);
   },
 };

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/developing-today/code/pkgs/mcpx/internal/scripting"
+	"github.com/developing-today/code/pkgs/mcpx/internal/settings"
 )
 
 func TestHandleDiagnose_Validation(t *testing.T) {
@@ -155,10 +156,19 @@ func TestHandleIntent_ProposeWithProvider(t *testing.T) {
 	}
 }
 
+func newIntentOpsTestServer(t *testing.T) *Server {
+	t.Helper()
+	schema, err := settings.New(settings.Registry())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &Server{set: settings.NewSet(schema)}
+}
+
 // Oracle: the status operation's declaration in api.Ops and the response's
 // absence of an execution result.
 func TestHandleIntentOpsReturnsPlanWithoutExecuting(t *testing.T) {
-	s := &Server{}
+	s := newIntentOpsTestServer(t)
 	req := httptest.NewRequest(http.MethodPost, "/v1/intent", strings.NewReader(
 		`{"scope":"ops","prompt":"show status","autonomy":"run"}`))
 	w := httptest.NewRecorder()
@@ -202,7 +212,7 @@ func TestHandleIntentOpsReturnsPlanWithoutExecuting(t *testing.T) {
 // Oracle: the existing deterministic scorer's floor and winner-margin rule;
 // a generic "server" request must not select one of several operations.
 func TestHandleIntentOpsRefusesAmbiguousOperation(t *testing.T) {
-	s := &Server{}
+	s := newIntentOpsTestServer(t)
 	req := httptest.NewRequest(http.MethodPost, "/v1/intent", strings.NewReader(
 		`{"scope":"ops","prompt":"server"}`))
 	w := httptest.NewRecorder()

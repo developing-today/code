@@ -49,6 +49,57 @@ ComponentWorld(a) := { registry : Entities.Registry, components : SparseSet(a) }
         }
     }
 
+    ## Apply a bounded edit list for current handles from this registry,
+    ## in strictly increasing entity-ID order. Errors expose no partial world.
+    ## As with select_rows, at most 256 rows are accepted in one call.
+    put_rows : ComponentWorld(a), List({ handle : Entities.Handle, value : a }), U64 -> Try(ComponentWorld(a), [OverBudget, NonIncreasing, Stale, Full])
+    put_rows = |world, edits, max_rows| {
+        requested = List.len(edits)
+        if requested > max_rows or requested > 256 { Err(OverBudget) }
+        else {
+            applied = List.fold_until(edits, Ok({ prior: 0, first: Bool.True, next: world }), |progress, edit| match progress {
+                Err(reason) => Break(Err(reason))
+                Ok(state) => {
+                    if !state.first and edit.handle.id <= state.prior { Break(Err(NonIncreasing)) }
+                    else match put(state.next, edit.handle, edit.value) {
+                        Err(Stale) => Break(Err(Stale))
+                        Err(Full) => Break(Err(Full))
+                        Ok(next) => Continue(Ok({ prior: edit.handle.id, first: Bool.False, next }))
+                    }
+                }
+            })
+            match applied {
+                Err(reason) => Err(reason)
+                Ok(state) => Ok(state.next)
+            }
+        }
+    }
+
+    ## Remove one component without retiring its entity. Return the
+    ## previous value and keep the live handle available for later put.
+    take_component : ComponentWorld(a), Entities.Handle ->
+        Try({ world : ComponentWorld(a), value : a }, [Stale, Missing])
+    take_component = |world, handle| {
+        if !is_live(world, handle) { Err(Stale) }
+        else match SparseSet.remove(world.components, handle.id) {
+            Ok(removed) => Ok({ world: { ..world, components: removed.store }, value: removed.value })
+            Err(Missing) => Err(Missing)
+            Err(Outside) => Err(Stale)
+        }
+    }
+
+    ## Exchange the existing components of two live entities in this
+    ## registry. A recycled ID is not a substitute for a live handle.
+    swap_components : ComponentWorld(a), Entities.Handle, Entities.Handle -> Try(ComponentWorld(a), [Stale, Missing])
+    swap_components = |world, left, right| {
+        if !is_live(world, left) or !is_live(world, right) { Err(Stale) }
+        else match SparseSet.swap_values(world.components, left.id, right.id) {
+            Ok(components) => Ok({ ..world, components })
+            Err(Missing) => Err(Missing)
+            Err(Outside) => Err(Stale)
+        }
+    }
+
     ## Stable read-only component rows for a locally owned world. Keep
     ## current generations and skip entities without a component.
     ## Interpret the roster only in its originating registry lineage.
@@ -71,6 +122,32 @@ ComponentWorld(a) := { registry : Entities.Registry, components : SparseSet(a) }
                     Err(reason) => Err(reason)
                     Ok(rows) => if List.len(rows) == component_count(world) { Ok(rows) } else { Err(Inconsistent) }
                 }
+            }
+        }
+    }
+
+    ## Read a known selection without scanning the registry. Supply current
+    ## handles from the same registry, sorted by strictly increasing ID.
+    ## Both the caller's budget and the SDK limit of 256 selections apply.
+    select_rows : ComponentWorld(a), List(Entities.Handle), U64 -> Try(List({ handle : Entities.Handle, value : a }), [OverBudget, NonIncreasing, Stale, Missing])
+    select_rows = |world, handles, max_rows| {
+        requested = List.len(handles)
+        if requested > max_rows or requested > 256 { Err(OverBudget) }
+        else {
+            found = List.fold_until(handles, Ok({ prior: 0, first: Bool.True, rows: List.with_capacity(requested) }), |progress, handle| match progress {
+                Err(reason) => Break(Err(reason))
+                Ok(state) => {
+                    if !state.first and handle.id <= state.prior { Break(Err(NonIncreasing)) }
+                    else match get(world, handle) {
+                        Err(Stale) => Break(Err(Stale))
+                        Err(Missing) => Break(Err(Missing))
+                        Ok(value) => Continue(Ok({ prior: handle.id, first: Bool.False, rows: List.append(state.rows, { handle, value }) }))
+                    }
+                }
+            })
+            match found {
+                Err(reason) => Err(reason)
+                Ok(state) => Ok(state.rows)
             }
         }
     }
@@ -116,6 +193,57 @@ expect {
     data = ComponentWorld.put(peer.world, owner.handle, "component") ?? crash "component space"
     match (ComponentWorld.component_rows(data, 2, 0), ComponentWorld.component_rows(data, 1, 1)) {
         (Err(OverBudget), Err(OverBudget)) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect {
+    fresh = ComponentWorld.empty(4, 3) ?? crash "valid capacities"
+    first = ComponentWorld.spawn(fresh) ?? crash "free first"
+    second = ComponentWorld.spawn(first.world) ?? crash "free second"
+    third = ComponentWorld.spawn(second.world) ?? crash "free third"
+    data1 = ComponentWorld.put(third.world, second.handle, "not selected") ?? crash "spare component"
+    data2 = ComponentWorld.put(data1, third.handle, "last") ?? crash "spare component"
+    data3 = ComponentWorld.put(data2, first.handle, "first") ?? crash "spare component"
+    match ComponentWorld.select_rows(data3, [first.handle, third.handle], 2) {
+        Ok(rows) => List.map(rows, |row| row.value) == ["first", "last"]
+            and List.map(rows, |row| row.handle.id) == [0, 2]
+            and ComponentWorld.component_count(data3) == 3
+        Err(_) => Bool.False
+    }
+}
+
+expect {
+    fresh = ComponentWorld.empty(2, 2) ?? crash "valid capacities"
+    first = ComponentWorld.spawn(fresh) ?? crash "free first"
+    second = ComponentWorld.spawn(first.world) ?? crash "free second"
+    data1 = ComponentWorld.put(second.world, first.handle, "first") ?? crash "spare component"
+    data2 = ComponentWorld.put(data1, second.handle, "second") ?? crash "spare component"
+    match (
+        ComponentWorld.select_rows(data2, [first.handle, first.handle], 2),
+        ComponentWorld.select_rows(data2, [second.handle, first.handle], 2),
+        ComponentWorld.select_rows(data2, [first.handle, second.handle], 1),
+        ComponentWorld.select_rows(data2, List.repeat(first.handle, 257), 257),
+    ) {
+        (Err(NonIncreasing), Err(NonIncreasing), Err(OverBudget), Err(OverBudget)) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect {
+    fresh = ComponentWorld.empty(2, 1) ?? crash "valid capacities"
+    first = ComponentWorld.spawn(fresh) ?? crash "free first"
+    second = ComponentWorld.spawn(first.world) ?? crash "free second"
+    discarded = ComponentWorld.retire(second.world, first.handle) ?? crash "live handle"
+    recycled = ComponentWorld.spawn(discarded) ?? crash "recycled handle"
+    data = ComponentWorld.put(recycled.world, recycled.handle, "new value") ?? crash "spare component"
+    match (
+        ComponentWorld.select_rows(data, [first.handle], 1),
+        ComponentWorld.select_rows(data, [recycled.handle, second.handle], 2),
+        ComponentWorld.select_rows(data, [], 0),
+    ) {
+        (Err(Stale), Err(Missing), Ok(rows)) => List.is_empty(rows)
+            and ComponentWorld.get(data, recycled.handle) == Ok("new value")
         _ => Bool.False
     }
 }
