@@ -94,3 +94,9 @@ does not authorize or execute an exchange.
 one projected paper-doll slot. Missing and wrong-slot alternatives
 are refused; selecting the current gear or clearing an empty slot
 is unchanged. This is a display preview, not an equipment operation.
+
+`QuestLog.project_index(entries, filter, index, limit)` is a zero-based
+page projection for navigation controls. It clamps a stale page index
+to the last matching page after a filter or list change. An empty result
+has page count, index and offset zero. Its page summary retains visible
+counts across filters. The original offset-based `project` is unchanged.

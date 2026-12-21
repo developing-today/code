@@ -45,6 +45,25 @@ QuestLog := {}.{
         }
     }
 
+    IndexedPage := { index : U64, page_count : U64, offset : U64, page : Page }.{}
+
+    ## Clamp stale zero-based page indices after filters or data change.
+    ## An empty result has zero pages and a canonical index/offset of zero.
+    project_index : List(Entry), Filter, U64, U64 -> Try(IndexedPage, Failure)
+    project_index = |entries, filter, requested, limit| match ordered_quests(entries, filter, limit) {
+        Err(reason) => Err(reason)
+        Ok(ordered) => {
+            count = List.len(ordered.matches)
+            if count == 0 { Ok({ index: 0, page_count: 0, offset: 0, page: project_page(ordered, 0, limit) }) }
+            else {
+                last_index = (count - 1) / limit
+                index = if requested > last_index { last_index } else { requested }
+                offset = index * limit
+                Ok({ index, page_count: last_index + 1, offset, page: project_page(ordered, offset, limit) })
+            }
+        }
+    }
+
     ## Whether additional matching quests exist beyond this page.
     has_more : Page -> Bool
     has_more = |page| page.remaining > 0

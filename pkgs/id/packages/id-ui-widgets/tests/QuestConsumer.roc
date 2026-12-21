@@ -82,3 +82,36 @@ expect {
         _ => Bool.False
     }
 }
+
+indexed_quests : List(QuestLog.Entry)
+indexed_quests = [
+    { id: "quest-a", title: "A", status: QuestLog.Status.Active, pinned: Bool.False, objectives_done: 0, objectives_total: 1 },
+    { id: "quest-b", title: "B", status: QuestLog.Status.Ready, pinned: Bool.True, objectives_done: 1, objectives_total: 1 },
+    { id: "quest-c", title: "C", status: QuestLog.Status.Active, pinned: Bool.False, objectives_done: 0, objectives_total: 1 },
+    { id: "quest-hidden", title: "Hidden", status: QuestLog.Status.Hidden, pinned: Bool.True, objectives_done: 0, objectives_total: 1 },
+]
+
+expect match (
+    QuestLog.project_index(indexed_quests, QuestLog.Filter.Current, 0, 2),
+    QuestLog.project_index(indexed_quests, QuestLog.Filter.Current, 18446744073709551615, 2),
+    QuestLog.project_index(indexed_quests, QuestLog.Filter.Completed, 8, 2),
+) {
+    (Ok(first_page), Ok(last_page), Ok(empty_page)) =>
+        first_page.index == 0 and first_page.offset == 0 and first_page.page_count == 2
+        and List.map(first_page.page.rows, |quest| quest.id) == ["quest-b", "quest-a"]
+        and QuestLog.has_more(first_page.page)
+        and last_page.index == 1 and last_page.offset == 2 and last_page.page_count == 2
+        and List.map(last_page.page.rows, |quest| quest.id) == ["quest-c"]
+        and !QuestLog.has_more(last_page.page)
+        and empty_page.page_count == 0 and empty_page.index == 0 and empty_page.offset == 0
+        and QuestLog.is_empty_page(empty_page.page) and empty_page.page.current == 3
+    _ => Bool.False
+}
+
+expect match (
+    QuestLog.project_index(indexed_quests, QuestLog.Filter.All, 0, 0),
+    QuestLog.project_index(List.concat(indexed_quests, indexed_quests), QuestLog.Filter.All, 0, 2),
+) {
+    (Err(QuestLog.Failure.BadPageSize), Err(QuestLog.Failure.DuplicateId)) => Bool.True
+    _ => Bool.False
+}
