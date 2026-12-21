@@ -27,9 +27,11 @@ use id_store::node_backup::{
     restore_node_backup, verify_node_backup_with_bagit,
 };
 use id_store::session_replay::replay_session;
+#[cfg(feature = "web")]
+use id_worlds::instance_persistence::HostedBackupSyncClient;
 use id_worlds::instance_persistence::{
-    AutoSaveScheduler, HostedBackupSyncClient, ReplayRecorder, WorldPersistenceError,
-    assert_policy_ownership_invariant, policy_durability_ownership_scope,
+    AutoSaveScheduler, ReplayRecorder, WorldPersistenceError, assert_policy_ownership_invariant,
+    policy_durability_ownership_scope,
 };
 use id_worlds::instance_pool::DrainCheckpointHook;
 
