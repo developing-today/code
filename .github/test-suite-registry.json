@@ -6041,6 +6041,15 @@
       "reason": "The suite is invoked by pkgs/id/scripts/verify-midway.sh, but no active workflow or flake check references that wrapper or this test file. id-roc-game.yml runs separate roc-web-wasm tests; it does not run midway-controls.test.mjs."
     },
     {
+      "id": "id.examples.run-replay",
+      "paths": ["pkgs/id/examples/roc-web-wasm/test/run-replay.test.mjs"],
+      "invocation": "node --test pkgs/id/examples/roc-web-wasm/test/run-replay.test.mjs",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [18437],
+      "reason": "Additive id.run/v1 web replay recorder and verifier unit suite run directly via node --test; no active workflow step yet references run-replay.test.mjs."
+    },
+    {
       "id": "id.hosted-worker.fork-frozen-equivalence",
       "paths": ["pkgs/id/hosted-worker/test/fork-frozen-equivalence.test.ts"],
       "invocation": "cd pkgs/id/hosted-worker && node --experimental-transform-types --test test/fork-frozen-equivalence.test.ts",

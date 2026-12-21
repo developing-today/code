@@ -2665,3 +2665,4 @@ export function reimportRunBundle(input) {
   }
   throw new Error("Unrecognized replay bundle format");
 }
+export { GAME_RUN_SCHEMA, GameRunRecorder, verifyGameRunReplay } from "./run-replay.mjs";
