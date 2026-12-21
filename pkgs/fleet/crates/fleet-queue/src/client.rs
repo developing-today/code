@@ -46,61 +46,11 @@ pub(crate) use self::support::*;
 pub(crate) use self::transport::*;
 pub(crate) use self::verify_disposition::*;
 
-const PLACEMENT_LOAD_USAGE: &str = "usage: repo-queue placement-load [--json]\n\nRead the broker's fleet-wide placement coordinator load. Read-only; requires the queue broker.";
-
+#[cfg(test)]
 fn read_placement_load(
     call: impl FnOnce(&str, &Value, Duration) -> Result<Value, String>,
 ) -> Result<Value, String> {
     call("/placement-load", &json!({}), Duration::from_secs(5))
-}
-
-fn cmd_placement_load(args: &[String]) -> i32 {
-    if args.iter().any(|arg| is_help_arg(arg)) {
-        println!("{PLACEMENT_LOAD_USAGE}");
-        return 0;
-    }
-    if args.iter().any(|arg| arg != "--json")
-        || args.iter().filter(|arg| *arg == "--json").count() > 1
-    {
-        eprint(&format!("{PLACEMENT_LOAD_USAGE}\n"));
-        return 2;
-    }
-    match read_placement_load(broker_roundtrip_bounded) {
-        Ok(response) if response.get("ok").and_then(Value::as_bool) == Some(true) => {
-            if args.iter().any(|arg| arg == "--json") {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&response)
-                        .unwrap_or_else(|_| response.to_string())
-                );
-            } else if let Some(owners) = response.get("owners") {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(owners).unwrap_or_else(|_| owners.to_string())
-                );
-            } else {
-                eprintln!("repo-queue: broker placement-load response omitted owners");
-                return 1;
-            }
-            0
-        }
-        Ok(response) => {
-            eprint(&format!(
-                "repo-queue: broker placement-load refused: {}\n",
-                response
-                    .get("error")
-                    .and_then(Value::as_str)
-                    .unwrap_or("unknown broker error")
-            ));
-            1
-        }
-        Err(error) => {
-            eprint(&format!(
-                "repo-queue: broker unavailable for placement-load: {error}\n"
-            ));
-            3
-        }
-    }
 }
 
 pub fn run(args: &[String]) -> i32 {
