@@ -55,6 +55,8 @@ mod bigint;
 use bigint::{BigUint, SignedBig};
 
 mod id_encoding;
+#[cfg(test)]
+use id_encoding::decode_base64_nopad_std;
 pub use id_encoding::{ID_ENCODING_REGISTRY_VERSION, IdEncoding, IdEncodingError, id_encodings};
 use id_encoding::{decode_base64url_nopad, encode_base64url_nopad};
 
@@ -3274,7 +3276,7 @@ mod tests {
             prop_assert_eq!(&envelope["receipt"], &receipt);
             // Decode through the ID registry's canonical decoder.
             let encoded = envelope["material_base64"].as_str().unwrap();
-            let decoded = decode_base64_nopad_std(encoded.trim_end_matches('=')).unwrap();
+            let decoded = IdEncoding::Base64NoPad.decode(encoded.trim_end_matches('=')).unwrap();
             prop_assert_eq!(decoded, material);
         }
     }
@@ -3323,7 +3325,9 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            decode_base64_nopad_std(encoded.trim_end_matches('=')).unwrap(),
+            IdEncoding::Base64NoPad
+                .decode(encoded.trim_end_matches('='))
+                .unwrap(),
             artifact.secret().unwrap().expose()
         );
         assert!(lines.next().is_none());
@@ -3401,7 +3405,7 @@ mod tests {
                 lines.next().unwrap().strip_prefix("material_base64: ").unwrap()
             ).unwrap();
             prop_assert_eq!(encoded.len(), material.len().div_ceil(3) * 4);
-            let decoded = decode_base64_nopad_std(encoded.trim_end_matches('=')).unwrap();
+            let decoded = IdEncoding::Base64NoPad.decode(encoded.trim_end_matches('=')).unwrap();
             prop_assert_eq!(decoded, material);
             prop_assert!(lines.next().is_none());
             prop_assert!(text.ends_with('\n'));

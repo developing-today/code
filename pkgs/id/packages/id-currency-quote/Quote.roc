@@ -45,6 +45,66 @@ Quote := {}.{
             })
         }
     }
+    ## Compare exact estimates for the same request; not a payment quote.
+    ## A refusal identifies the first invalid capture without comparing it.
+    compare_captures : Rate, Rate, Request -> Try([LeftLower, Same, LeftHigher], [LeftRefused(Failure), RightRefused(Failure)])
+    compare_captures = |left, right, request| match estimate(left, request) {
+        Err(reason) => Err(LeftRefused(reason))
+        Ok(a) => match estimate(right, request) {
+            Err(reason) => Err(RightRefused(reason))
+            Ok(b) => {
+                # Each remainder and divisor is at most one million.
+                l = a.remainder * b.divisor
+                r = b.remainder * a.divisor
+                if a.target_whole_minor < b.target_whole_minor or (a.target_whole_minor == b.target_whole_minor and l < r) {
+                    Ok(LeftLower)
+                } else if a.target_whole_minor == b.target_whole_minor and l == r {
+                    Ok(Same)
+                } else {
+                    Ok(LeftHigher)
+                }
+            }
+        }
+    }
+
+    ## Pick the highest exact estimate from a bounded set of captured inputs.
+    ## Equal estimates keep the first input. One invalid input refuses the
+    ## whole comparison rather than silently hiding it. Offline only.
+    highest_capture : List(Rate), Request, U64 ->
+        Try({ index : U64, estimate : Estimate }, [NoCaptures, TooManyCaptures, RefusedAt({ index : U64, reason : Failure })])
+    highest_capture = |rates, request, limit| {
+        count = List.len(rates)
+        if count == 0 { Err(NoCaptures) }
+        else if count > limit or count > 128 { Err(TooManyCaptures) }
+        else match List.first(rates) {
+            Err(_) => Err(NoCaptures)
+            Ok(first) => match estimate(first, request) {
+                Err(reason) => Err(RefusedAt({ index: 0, reason }))
+                Ok(initial) => match pick_capture(rates, request, 1, { index: 0, estimate: initial }) {
+                    Ok(best) => Ok(best)
+                    Err(RefusedAt(refusal)) => Err(RefusedAt(refusal))
+                }
+            }
+        }
+    }
+
+
+}
+
+pick_capture : List(Quote.Rate), Quote.Request, U64, { index : U64, estimate : Quote.Estimate } ->
+    Try({ index : U64, estimate : Quote.Estimate }, [RefusedAt({ index : U64, reason : Quote.Failure })])
+pick_capture = |rates, request, index, best| match List.get(rates, index) {
+    Err(_) => Ok(best)
+    Ok(rate) => match Quote.estimate(rate, request) {
+        Err(reason) => Err(RefusedAt({ index, reason }))
+        Ok(candidate) => {
+            prior = best.estimate.captured
+            # Both terms are validated and the nonzero request amount is common.
+            wins = rate.numerator * prior.denominator > prior.numerator * rate.denominator
+            next = if wins { { index, estimate: candidate } } else { best }
+            pick_capture(rates, request, index + 1, next)
+        }
+    }
 }
 
 code : Str -> Bool

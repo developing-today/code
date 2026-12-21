@@ -1,5 +1,7 @@
 // SQL and all mutations stay synchronous. The owning Durable Object wraps
 // each write or download in storage.transactionSync, including quota checks.
+import { DEFAULT_ALIASES } from "./default-aliases.mjs";
+
 const PERSONAL = /^u-[a-f0-9]{64}$/;
 const GROUP = /^g-[a-z0-9][a-z0-9-]{0,62}$/;
 const TTL = 90_000;
@@ -42,7 +44,7 @@ export class Catalog {
     this.defaults = new Map(seeds.map(seed => [checkedName(seed.name), seed.id]));
     // Keep published app IDs and existing links stable. As with any other
     // bundled alias, an explicit admin assignment or removal wins.
-    for (const [id, alias] of [["irc", "chat"], ["phpbb", "forums"], ["obsidian", "vault"]]) {
+    for (const [id, alias] of DEFAULT_ALIASES) {
       if (this.seeds.get(id)?.namespace === "id" && !this.defaults.has(alias)) this.defaults.set(alias, id);
     }
     this.rows(`CREATE TABLE IF NOT EXISTS releases (
@@ -88,6 +90,17 @@ export class Catalog {
       id TEXT NOT NULL, actor TEXT NOT NULL, session TEXT NOT NULL,
       started INTEGER NOT NULL, revision INTEGER, PRIMARY KEY(id, actor))`);
     this.rows("CREATE INDEX IF NOT EXISTS closed_visits ON visit_order(started) WHERE revision IS NULL");
+    this.rows(`CREATE TABLE IF NOT EXISTS release_history (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL, namespace TEXT NOT NULL,
+      name TEXT NOT NULL, version TEXT NOT NULL, manifest TEXT NOT NULL,
+      filename TEXT NOT NULL, sha256 TEXT NOT NULL, package BLOB NOT NULL,
+      r2_token TEXT, size INTEGER NOT NULL, created INTEGER NOT NULL)`);
+    this.rows("CREATE INDEX IF NOT EXISTS release_history_lookup ON release_history(id, seq DESC)");
+    this.rows(`CREATE TABLE IF NOT EXISTS publisher_tokens (
+      token_hash TEXT PRIMARY KEY, actor TEXT NOT NULL, prefix TEXT NOT NULL,
+      label TEXT NOT NULL, scopes TEXT NOT NULL, created INTEGER NOT NULL,
+      last_used INTEGER, revoked INTEGER)`);
+    this.rows("CREATE INDEX IF NOT EXISTS publisher_tokens_actor ON publisher_tokens(actor, created DESC)");
   }
 
   #account(actor) {
@@ -209,12 +222,14 @@ export class Catalog {
 
   // The optional third argument comes only from the completed R2 transfer,
   // never from a field on the client's command.
-  publish(actor, { listing, bytes, sha256, filename }, token) {
+  publish(actor, { listing, bytes, sha256, filename }, token, now = Date.now()) {
     const { name, namespace } = this.checkPublisher(actor, listing, token);
+    let totalSize = bytes instanceof ArrayBuffer ? bytes.byteLength : 0;
     if (token) {
-      requireValue(this.one(`SELECT 1 FROM package_objects WHERE token = ? AND actor = ?
-        AND namespace = ? AND name = ? AND phase = 'writing'`, token, actor.id, namespace, name),
-      "Upload no longer active.", 409);
+      const obj = this.one(`SELECT size FROM package_objects WHERE token = ? AND actor = ?
+        AND namespace = ? AND name = ? AND phase = 'writing'`, token, actor.id, namespace, name);
+      requireValue(obj, "Upload no longer active.", 409);
+      totalSize = obj.size;
       // Keep the original non-null BLOB column, preserving older releases in place.
       bytes = new Uint8Array([0]).buffer;
     }
@@ -234,8 +249,10 @@ export class Catalog {
     const existing = this.one("SELECT id FROM releases WHERE namespace = ? AND name = ?", namespace, name);
     const id = existing?.id ?? crypto.randomUUID();
     const usage = this.one(`SELECT count(*) AS total, count(*) FILTER(WHERE namespace = ?) AS owned,
-      coalesce(sum(length(CAST(manifest AS BLOB))), 0) AS bytes FROM releases WHERE id != ?`, namespace, id);
-    requireValue(usage.total < 256 && usage.owned < 64 && usage.bytes + size <= 4194304,
+      coalesce(sum(length(CAST(manifest AS BLOB))), 0) AS bytes,
+      coalesce(sum(length(CAST(manifest AS BLOB))) FILTER(WHERE namespace = ?), 0) AS ownedBytes
+      FROM releases WHERE id != ?`, namespace, namespace, id);
+    requireValue(usage.total < 256 && usage.owned < 64 && usage.ownedBytes + size <= 524288 && usage.bytes + size <= 4194304,
       "Catalog capacity reached.", 409);
     // Invalidate before writing. A rollback costs one cold read, never an
     // uncommitted view. Both inline publication and finalized R2 uploads pass here.
@@ -248,11 +265,156 @@ export class Catalog {
     this.rows("UPDATE package_objects SET phase = 'trash', release_id = NULL WHERE release_id = ?", id);
     if (token) this.rows(`UPDATE package_objects SET phase = 'live', release_id = ?, expires = NULL,
       metadata = NULL WHERE token = ?`, id, token);
+    this.#recordHistory({
+      id, namespace, name, version: String(data.version || ""),
+      manifest, filename, sha256, bytes, r2Token: token || null, size: totalSize, created: now,
+    });
     if (existing) {
       this.rows("UPDATE visits SET seen = NULL WHERE id = ? AND shard > ?", id, listing.shards);
       this.rows("DELETE FROM single_occupancy WHERE id = ?", id);
     }
     return { id };
+  }
+
+  #recordHistory({ id, namespace, name, version, manifest, filename, sha256, bytes, r2Token, size, created }) {
+    this.rows(`INSERT INTO release_history(id, namespace, name, version, manifest, filename, sha256, package, r2_token, size, created)
+      VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    id, namespace, name, version, manifest, filename, sha256, bytes, r2Token, size, created);
+    const expired = this.rows(`SELECT seq FROM release_history
+      WHERE id = ? ORDER BY seq DESC LIMIT -1 OFFSET 10`, id);
+    for (const old of expired) {
+      this.rows("DELETE FROM release_history WHERE seq = ?", old.seq);
+    }
+  }
+
+  releases(actor, id) {
+    checkActor(actor);
+    requireValue(!actor.guest, "Sign in to view release history.", 403);
+    const listing = this.lookup(id);
+    if (actor.admin !== true) {
+      this.checkPublisher(actor, { namespace: listing.namespace, name: listing.name, shards: listing.shards || 1 });
+    }
+    const current = this.one("SELECT sha256 FROM releases WHERE id = ?", id);
+    const versions = this.rows(`SELECT seq, version, filename, sha256, size, created
+      FROM release_history WHERE id = ? ORDER BY seq DESC LIMIT 10`, id).map((row) => ({
+      seq: row.seq,
+      version: row.version,
+      filename: row.filename,
+      sha256: row.sha256,
+      size: row.size,
+      created: row.created,
+      current: current?.sha256 === row.sha256,
+    }));
+    return { id, versions };
+  }
+
+  rollback(actor, { id, seq }, now = Date.now()) {
+    checkActor(actor);
+    requireValue(!actor.guest, "Sign in to rollback a release.", 403);
+    requireValue(typeof id === "string" && id.length >= 1 && id.length <= 256, "Choose a valid release ID.");
+    requireValue(Number.isSafeInteger(seq) && seq > 0, "Choose a valid release version.");
+    const current = this.one("SELECT id, namespace, name FROM releases WHERE id = ?", id);
+    requireValue(current, "Unknown publisher release.", 404);
+    // Verify namespace authority before querying release_history to prevent seq probing.
+    this.checkPublisher(actor, { namespace: current.namespace, name: current.name, shards: 1 });
+    const target = this.one("SELECT * FROM release_history WHERE id = ? AND seq = ?", id, seq);
+    requireValue(target, "Release version not found.", 404);
+    const targetManifest = JSON.parse(target.manifest);
+    this.checkPublisher(actor, {
+      namespace: current.namespace,
+      name: current.name,
+      shards: targetManifest.shards || 1,
+    });
+    if (target.r2_token) {
+      const obj = this.one("SELECT phase FROM package_objects WHERE token = ? AND phase = 'live'",
+        target.r2_token);
+      requireValue(obj, "Historical large package bytes are no longer retained.", 409);
+    }
+    shared.delete(this.#sql);
+    this.rows(`UPDATE releases SET manifest = ?, filename = ?, sha256 = ?, package = ? WHERE id = ?`,
+      target.manifest, target.filename, target.sha256, target.package, id);
+    if (!target.r2_token) {
+      this.rows("UPDATE package_objects SET phase = 'trash', release_id = NULL WHERE release_id = ?", id);
+    } else {
+      this.rows("UPDATE package_objects SET phase = 'trash', release_id = NULL WHERE release_id = ? AND token != ?",
+        id, target.r2_token);
+      this.rows("UPDATE package_objects SET phase = 'live', release_id = ? WHERE token = ?", id, target.r2_token);
+    }
+    this.rows("UPDATE visits SET seen = NULL WHERE id = ? AND shard > ?", id, targetManifest.shards || 1);
+    this.rows("DELETE FROM single_occupancy WHERE id = ?", id);
+    this.#recordHistory({
+      id, namespace: current.namespace, name: current.name, version: target.version,
+      manifest: target.manifest, filename: target.filename, sha256: target.sha256,
+      bytes: target.package, r2Token: target.r2_token, size: target.size, created: now,
+    });
+    return { id, rolledBackTo: seq, version: target.version, sha256: target.sha256 };
+  }
+
+  createToken(actor, { tokenHash, prefix, label, scopes }, now = Date.now()) {
+    checkActor(actor);
+    requireValue(!actor.guest && !actor.apiToken && !actor.switched,
+      "Sign in directly with your original ID to manage tokens.", 403);
+    requireValue(typeof tokenHash === "string" && /^[a-f0-9]{64}$/.test(tokenHash), "Invalid token digest.");
+    requireValue(typeof prefix === "string" && /^idp_[a-f0-9]{8}$/.test(prefix), "Invalid token prefix.");
+    const cleanLabel = typeof label === "string" ? label.trim().normalize("NFC") : "";
+    requireValue(cleanLabel.length >= 1 && cleanLabel.length <= 64 && !/[\0-\x1f\x7f]/.test(cleanLabel),
+      "Enter a token label up to 64 characters.");
+    const validScopes = ["read", "publish", "rollback"];
+    requireValue(Array.isArray(scopes) && scopes.length >= 1 && scopes.length <= 3 &&
+      scopes.every((s) => validScopes.includes(s)), "Choose token scopes from read, publish, rollback.");
+    const uniqueScopes = [...new Set(scopes)];
+    this.rows(`DELETE FROM publisher_tokens WHERE actor = ? AND revoked IS NOT NULL AND token_hash NOT IN (
+      SELECT token_hash FROM publisher_tokens WHERE actor = ? AND revoked IS NOT NULL ORDER BY revoked DESC LIMIT 16)`,
+    actor.id, actor.id);
+    const activeCount = this.one("SELECT count(*) AS n FROM publisher_tokens WHERE actor = ? AND revoked IS NULL",
+      actor.id).n;
+    requireValue(activeCount < 16, "Revoke an existing token before creating another (max 16).", 409);
+    this.rows(`INSERT INTO publisher_tokens(token_hash, actor, prefix, label, scopes, created, last_used, revoked)
+      VALUES(?, ?, ?, ?, ?, ?, NULL, NULL)`,
+    tokenHash, actor.id, prefix, cleanLabel, JSON.stringify(uniqueScopes), now);
+    return { prefix, label: cleanLabel, scopes: uniqueScopes, created: now };
+  }
+
+  listTokens(actor) {
+    checkActor(actor);
+    requireValue(!actor.guest && !actor.apiToken && !actor.switched,
+      "Sign in directly with your original ID to view tokens.", 403);
+    const rows = this.rows(`SELECT prefix, label, scopes, created, last_used, revoked
+      FROM publisher_tokens WHERE actor = ? ORDER BY created DESC LIMIT 32`, actor.id);
+    return {
+      tokens: rows.map((r) => ({
+        prefix: r.prefix,
+        label: r.label,
+        scopes: JSON.parse(r.scopes),
+        created: r.created,
+        lastUsed: r.last_used,
+        revoked: r.revoked,
+      })),
+    };
+  }
+
+  revokeToken(actor, prefix, now = Date.now()) {
+    checkActor(actor);
+    requireValue(!actor.guest && !actor.apiToken && !actor.switched,
+      "Sign in directly with your original ID to revoke tokens.", 403);
+    requireValue(typeof prefix === "string" && /^idp_[a-f0-9]{8}$/.test(prefix), "Invalid token prefix.");
+    const updated = this.rows(`UPDATE publisher_tokens SET revoked = ?
+      WHERE actor = ? AND prefix = ? AND revoked IS NULL RETURNING prefix`, now, actor.id, prefix);
+    requireValue(updated.length === 1, "Active token not found.", 404);
+    this.rows(`DELETE FROM publisher_tokens WHERE actor = ? AND revoked IS NOT NULL AND token_hash NOT IN (
+      SELECT token_hash FROM publisher_tokens WHERE actor = ? AND revoked IS NOT NULL ORDER BY revoked DESC LIMIT 16)`,
+    actor.id, actor.id);
+    return { revoked: true, prefix };
+  }
+
+  verifyToken(tokenHash, now = Date.now()) {
+    if (typeof tokenHash !== "string" || !/^[a-f0-9]{64}$/.test(tokenHash)) return null;
+    const row = this.one(`SELECT actor, scopes, created FROM publisher_tokens
+      WHERE token_hash = ? AND revoked IS NULL`, tokenHash);
+    if (!row) return null;
+    if (row.created + 90 * 86400_000 <= now) return null;
+    this.rows("UPDATE publisher_tokens SET last_used = ? WHERE token_hash = ?", now, tokenHash);
+    return { id: row.actor, admin: false, guest: false, apiToken: true, scopes: JSON.parse(row.scopes) };
   }
 
   // Older clients omit lease. A v2 launch supplies a fresh random session,

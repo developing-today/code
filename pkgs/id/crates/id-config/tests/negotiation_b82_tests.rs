@@ -25,7 +25,12 @@ fn policy_validates_identity_allowlist_and_floor() {
     let empty_caps = BTreeMap::new();
 
     assert_eq!(
-        NegotiationPolicy::new("", BTreeSet::from([v1.clone()]), v1.clone(), empty_caps.clone()),
+        NegotiationPolicy::new(
+            "",
+            BTreeSet::from([v1.clone()]),
+            v1.clone(),
+            empty_caps.clone()
+        ),
         Err(NegotiationError::EmptyLocalIdentity)
     );
     assert_eq!(
@@ -46,13 +51,8 @@ fn negotiation_establishes_matching_offer_and_binds_transcript() {
     caps.insert("auth".to_owned(), CapabilityClass::Required);
     caps.insert("compress".to_owned(), CapabilityClass::Optional);
 
-    let policy = NegotiationPolicy::new(
-        "node-a",
-        BTreeSet::from([v1.clone(), v2]),
-        v1,
-        caps,
-    )
-    .unwrap();
+    let policy =
+        NegotiationPolicy::new("node-a", BTreeSet::from([v1.clone(), v2]), v1, caps).unwrap();
     assert_eq!(
         policy.required_capabilities(),
         BTreeSet::from(["auth".to_owned()])

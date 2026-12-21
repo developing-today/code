@@ -36,11 +36,23 @@ fn admit_deduplicates_unresolved_and_retry_promotes_only_curable_records() {
     rec_v3.sort_by_cached_key(|(k, _)| encode_canonical(k).unwrap());
     let rec_v3_bytes = encode_canonical(&Value::Map(rec_v3)).unwrap();
 
-    assert!(matches!(reg.admit_record(&v1_bytes).unwrap(), RecordRead::Resolved(_)));
-    assert!(matches!(reg.admit_record(&v2_bytes).unwrap(), RecordRead::Unresolved(_)));
+    assert!(matches!(
+        reg.admit_record(&v1_bytes).unwrap(),
+        RecordRead::Resolved(_)
+    ));
+    assert!(matches!(
+        reg.admit_record(&v2_bytes).unwrap(),
+        RecordRead::Unresolved(_)
+    ));
     // Duplicate unresolved bytes are held only once.
-    assert!(matches!(reg.admit_record(&v2_bytes).unwrap(), RecordRead::Unresolved(_)));
-    assert!(matches!(reg.admit_record(&rec_v3_bytes).unwrap(), RecordRead::Unresolved(_)));
+    assert!(matches!(
+        reg.admit_record(&v2_bytes).unwrap(),
+        RecordRead::Unresolved(_)
+    ));
+    assert!(matches!(
+        reg.admit_record(&rec_v3_bytes).unwrap(),
+        RecordRead::Unresolved(_)
+    ));
 
     assert_eq!(reg.unresolved_records().len(), 2);
     let rows = reg.listings();
@@ -54,5 +66,8 @@ fn admit_deduplicates_unresolved_and_retry_promotes_only_curable_records() {
     assert!(reg.resolve(&NamespaceId::new("later-ns").unwrap()).is_ok());
     // Record-version hold remains unresolved.
     assert_eq!(reg.unresolved_records().len(), 1);
-    assert_eq!(reg.unresolved_records()[0].raw_bytes(), rec_v3_bytes.as_slice());
+    assert_eq!(
+        reg.unresolved_records()[0].raw_bytes(),
+        rec_v3_bytes.as_slice()
+    );
 }

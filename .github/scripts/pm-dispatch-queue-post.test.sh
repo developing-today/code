@@ -2,7 +2,10 @@
 # Contract tests for .github/actions/pm-dispatch-queue/post-task.sh (#8950):
 # transient pm-dispatch failures (HTTP 502/503/504/530, transport errors) are
 # retried only when the request is safe to repeat; everything else fails on
-# the first attempt. A fake curl on PATH replays a scripted response sequence.
+# the first attempt. The one exception (#25749): a 530 carrying Cloudflare's
+# "error code: 1033" edge signature proves the origin never saw the request,
+# so it is retried even for issue-creating, non-RETRYABLE payloads. A fake
+# curl on PATH replays a scripted response sequence.
 set -euo pipefail
 
 SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../actions/pm-dispatch-queue" && pwd)/post-task.sh"
@@ -85,6 +88,36 @@ grep -Fq 'failed (HTTP 502, attempt 3/3)' "$TMP/err" || fail "no final failure m
 
 run_post false '502|error code: 502' '201|{"task_id":12}'
 expect "non-retryable 502 fails immediately" 1 1
+
+run_post true '530|error code: 1033' '201|{"task_id":16}'
+expect "retryable 530 then success" 0 2
+grep -Fq '{"task_id":16}' "$TMP/out" || fail "530 retry body not printed"
+grep -Fq 'transient failure (HTTP 530, attempt 1/3)' "$TMP/err" || fail "no 530 retry warning"
+
+# A 530 without the Cloudflare 1033 edge signature is not proof the origin
+# never saw the request: a non-retryable payload still fails immediately.
+run_post false '530|origin returned 530' '201|{"task_id":17}'
+expect "non-retryable 530 without edge signature fails immediately" 1 1
+
+# Edge-refused 530 (#25749): the tunnel was down, the origin never received
+# the POST, so even an issue-creating payload with RETRYABLE=false is
+# retried -- replay cannot create a duplicate issue the origin never made.
+rm -f "$TMP/state"
+printf '%s\n' '530|error code: 1033' '201|{"task_id":92}' >"$TMP/seq"
+RC=0
+PATH="$TMP/bin:$PATH" FAKE_CURL_SEQ="$TMP/seq" FAKE_CURL_STATE="$TMP/state" \
+  OIDC_TOKEN=test-token RETRYABLE=false PAYLOAD='{"repo":"r","dedupe_key":"test-run-step","issue":true}' \
+  PM_DISPATCH_RETRY_DELAY=0 PM_DISPATCH_MAX_ATTEMPTS=3 \
+  bash "$SCRIPT" >"$TMP/out" 2>"$TMP/err" || RC=$?
+attempts="$(cat "$TMP/state" 2>/dev/null || echo 0)"
+[[ $RC -eq 0 ]] || fail "edge-refused 530 retry should succeed"
+[[ $attempts -eq 2 ]] || fail "edge-refused 530 retry: $attempts attempts, expected 2"
+grep -Fq '{"task_id":92}' "$TMP/out" || fail "edge-refused 530 retry body not printed"
+echo "pass: edge-refused 530 retried even for issue-creating payloads"
+
+run_post false '530|error code: 1033' '530|error code: 1033' '530|error code: 1033' '201|{"task_id":18}'
+expect "edge-refused 530 exhausts attempts" 1 3
+grep -Fq 'failed (HTTP 530, attempt 3/3)' "$TMP/err" || fail "no final 530 failure message"
 
 rm -f "$TMP/state"
 RC=0

@@ -7,3 +7,12 @@ Use matching units for total surface area and coverage per can, such as square f
 The app multiplies before rounding up to whole cans. Even a fractional excess beyond an exact multiple of the can size counts. Coverage displayed can have up to four decimal places. Unused coverage is measured after the extra allowance.
 
 The WebAssembly, world and line hosts use the same Roc logic. `example` shows the figures above and `reset` clears the plan. A snapshot is the most recent valid command in normalized form. The app uses no network services.
+
+## Workspace commands
+
+- `preset save <name>`, `preset load <name>`, `preset del <name>`, `presets` — manage named presets.
+- `history`, `history clear` — list recent calculations (newest first) or clear history.
+- `pin a`, `pin b`, `compare` — pin calculations to A/B slots and compare them side by side.
+- `undo`, `redo` — step backward and forward through committed calculations.
+- `export csv`, `export md`, `export json`, `export graph` — export workspace state.
+

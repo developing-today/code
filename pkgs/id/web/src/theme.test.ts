@@ -44,6 +44,20 @@ describe("initTheme Alt+T shortcut", () => {
     expect(document.documentElement.getAttribute("data-theme")).toBe("arch");
   });
 
+  it("advances the rendered theme when storage already contains the next theme", () => {
+    const handler = captureThemeKeydownHandler();
+    expect(document.documentElement.getAttribute("data-theme")).toBe("sneak");
+
+    for (const [stored, expected] of [["arch", "arch"], ["sneak", "mech"], ["arch", "sneak"]]) {
+      localStorage.setItem("id-theme", stored);
+      const event = new KeyboardEvent("keydown", { code: "KeyT", altKey: true, cancelable: true });
+      handler(event);
+      expect(event.defaultPrevented).toBe(true);
+      expect(document.documentElement.getAttribute("data-theme")).toBe(expected);
+      expect(localStorage.getItem("id-theme")).toBe(expected);
+    }
+  });
+
   it("does not intercept plain t without Alt", () => {
     const handler = captureThemeKeydownHandler();
     const event = new KeyboardEvent("keydown", {

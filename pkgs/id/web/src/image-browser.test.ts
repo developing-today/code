@@ -93,6 +93,77 @@ beforeEach(() => {
   stubFetchImages();
 });
 
+describe("thumbnail scheduling", () => {
+  it("loads only nearby thumbnails, keeps filenames available and disconnects", async () => {
+    const observe = vi.fn();
+    const unobserve = vi.fn();
+    const disconnect = vi.fn();
+    let root: Element | Document | null | undefined;
+    let intersect: (target: Element, isIntersecting: boolean) => void = () => {
+      throw new Error("observer was not constructed");
+    };
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(callback: IntersectionObserverCallback, options: IntersectionObserverInit) {
+          root = options.root;
+          intersect = (target, isIntersecting) =>
+            callback(
+              [{ target, isIntersecting }] as IntersectionObserverEntry[],
+              this as unknown as IntersectionObserver,
+            );
+        }
+        observe = observe;
+        unobserve = unobserve;
+        disconnect = disconnect;
+      },
+    );
+    stubFetchPayload({
+      images: [...IMAGES, { hash: "def456", name: "dog.png", url: "/blob/def456", size: 7 }],
+      next_cursor: null,
+    });
+    const { view } = trackedView();
+    await openAndLoad(view);
+    const grid = document.querySelector(".pm-image-browser-grid");
+    const tiles = Array.from(document.querySelectorAll<HTMLElement>(".pm-image-browser-media"));
+    const [first, second] = tiles;
+    const [cat, dog] = tiles.map((tile) => tile.querySelector("img")!);
+    expect(root).toBe(grid);
+    expect(observe.mock.calls).toEqual([[first], [second]]);
+    expect(first.parentElement?.getAttribute("aria-label")).toBe("Select image cat.png");
+    expect(cat.alt).toBe("cat.png");
+    expect(cat.getAttribute("src")).toBeNull();
+    expect(dog.getAttribute("src")).toBeNull();
+    intersect(first, false);
+    expect(cat.getAttribute("src")).toBeNull();
+    intersect(first, true);
+    expect(cat.getAttribute("src")).toBe(IMAGES[0].url);
+    expect(dog.getAttribute("src")).toBeNull();
+    expect(unobserve).toHaveBeenCalledWith(first);
+    cat.dispatchEvent(new Event("load"));
+    expect(cat.classList.contains("is-ready")).toBe(true);
+    expect(cat.hasAttribute("aria-hidden")).toBe(false);
+    expect(first.querySelector<HTMLElement>(".pm-image-browser-thumb-placeholder")?.hidden).toBe(true);
+    closeImageBrowser();
+    expect(disconnect).toHaveBeenCalledTimes(1);
+    intersect(second, true);
+    expect(dog.getAttribute("src")).toBeNull();
+  });
+
+  it("uses native lazy loading when intersection observation is unavailable", async () => {
+    vi.stubGlobal("IntersectionObserver", undefined);
+    const { view } = trackedView();
+    await openAndLoad(view);
+    const thumb = document.querySelector<HTMLImageElement>(".pm-image-browser-thumb")!;
+    expect(thumb.loading).toBe("lazy");
+    expect(thumb.getAttribute("src")).toBe(IMAGES[0].url);
+    thumb.dispatchEvent(new Event("error"));
+    expect(thumb.classList.contains("is-ready")).toBe(false);
+    expect(thumb.getAttribute("aria-hidden")).toBe("true");
+    expect(document.querySelector(".pm-image-browser-thumb-placeholder")?.textContent).toBe("Preview unavailable");
+  });
+});
+
 describe("image browser pagination", () => {
   it("loads another bounded page when requested", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
@@ -237,7 +308,9 @@ describe("Insert dismissal", () => {
     alt.value = "  ";
     alt.dispatchEvent(new Event("input", { bubbles: true }));
     expect(insert.disabled).toBe(true);
-    document.querySelector(".pm-image-browser-card.selected")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    document
+      .querySelector(".pm-image-browser-card.selected")!
+      .dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     expect(overlay()).not.toBeNull();
     decorative.checked = true;
     decorative.dispatchEvent(new Event("change", { bubbles: true }));

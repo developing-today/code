@@ -42,7 +42,9 @@ describe("browser tilt activation", () => {
       permission: async () => "granted",
       addLifecycleListeners: (onDeactivate) => {
         deactivate = onDeactivate;
-        return () => { lifecycleRemoved = true; };
+        return () => {
+          lifecycleRemoved = true;
+        };
       },
     });
     const samples: unknown[] = [];
@@ -79,7 +81,9 @@ describe("browser tilt activation", () => {
       permission: () => new Promise((resolve) => grants.push(resolve)),
       addLifecycleListeners: (onDeactivate) => {
         deactivate = onDeactivate;
-        return () => { deactivate = undefined; };
+        return () => {
+          deactivate = undefined;
+        };
       },
     });
     provider.subscribe((sample) => samples.push(sample));
@@ -185,7 +189,9 @@ describe("browser tilt activation", () => {
     expect(samples).toEqual([]);
 
     const unsupported = createBrowserTiltProvider({
-      addMotionListener: () => { throw new Error("unsupported provider registered a listener"); },
+      addMotionListener: () => {
+        throw new Error("unsupported provider registered a listener");
+      },
       removeMotionListener: () => undefined,
       now: () => 0,
       permission: async () => "granted",
@@ -194,7 +200,6 @@ describe("browser tilt activation", () => {
     expect(await unsupported.activate()).toEqual({ status: "unavailable" });
   });
 });
-
 
 describe("optional browser motion delivery cadence", () => {
   it("drops bursts without hiding invalid samples or carrying cadence across restarts", async () => {
@@ -210,7 +215,9 @@ describe("optional browser motion delivery cadence", () => {
     });
     const collected: number[] = [];
     provider.subscribe((sample) => collected.push(sample.elapsedSinceActivationUs));
-    provider.subscribeDiscontinuity(() => { resets++; });
+    provider.subscribeDiscontinuity(() => {
+      resets++;
+    });
     const emit = (time: number, gamma: number | null = 0) => {
       now = time;
       for (const listener of listeners) listener({ rotationRate: { alpha: 0, beta: 0, gamma } });
@@ -241,13 +248,17 @@ describe("optional browser motion delivery cadence", () => {
 
   it("rejects invalid cadence before activating the provider", () => {
     for (const spacing of [0, -1, 1.5, Infinity, NaN]) {
-      expect(() => createBrowserTiltProvider({
-        addMotionListener: () => { throw new Error("unexpected activation"); },
-        removeMotionListener: () => undefined,
-        now: () => 0,
-        permission: async () => "granted",
-        minSampleIntervalUs: spacing,
-      })).toThrow(RangeError);
+      expect(() =>
+        createBrowserTiltProvider({
+          addMotionListener: () => {
+            throw new Error("unexpected activation");
+          },
+          removeMotionListener: () => undefined,
+          now: () => 0,
+          permission: async () => "granted",
+          minSampleIntervalUs: spacing,
+        }),
+      ).toThrow(RangeError);
     }
   });
 });
