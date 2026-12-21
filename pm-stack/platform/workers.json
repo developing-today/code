@@ -397,10 +397,10 @@
       "does": "A clean-room test Worker that runs Cloudflare's hello-world container, built to debug the lab hub's container starts.",
       "state": "in service",
       "deploy": "actions",
-      "workflow": "cf-worker-versions-release.yml",
+      "workflow": "cf-container-hello-deploy.yml",
       "address": "https://cf-container-hello.developing-today.workers.dev",
       "next": "A debugging aid: taken down once the lab hub's containers start reliably, or listed with the rest.",
-      "lastDeployedCommit": "306408f8e367764ea1897babcc5b60dade08d132"
+      "lastDeployedCommit": "3105e1b0e720d670ecfa30c4bf79a46c28adfb3b"
     },
     {
       "name": "bedside-and-away-backend",
