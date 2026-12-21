@@ -365,6 +365,24 @@
       "notes": "Inline Roc oracles cover one-bake oven contention, same-seed replay, versioned bounded saves and touch release; the workflow builds the shared ID world, browser WASM and stdio hosts."
     },
     {
+      "id": "id.roc.hnefatafl",
+      "paths": [
+        "pkgs/id/apps/hnefatafl/app.toml",
+        "pkgs/id/apps/hnefatafl/game/Game.roc",
+        "pkgs/id/apps/hnefatafl/program/main.roc"
+      ],
+      "invocation": "nix develop ./pkgs/id --command roc test pkgs/id/apps/hnefatafl/program/main.roc",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "board-games / Hnefatafl rules-core oracles",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [26285],
+      "notes": "Roc expect oracles pin the 11x11 opening, piece counts, legal rook movement, blocked and diagonal rejection, turn alternation, king corner escape, and snapshot/restore equality."
+    },
+    {
       "id": "id.roc.flock.host-parity",
       "paths": [
         "pkgs/id/examples/flock-roc/core/Flight.roc",

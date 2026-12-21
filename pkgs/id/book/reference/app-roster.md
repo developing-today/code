@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `76b6f60a74c0180b63d3c9e5d63958cf4eb625c69d4a2c75e7e8797522bb6c52` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `219ea9b9bb734b42d98d84ab7555f0070e349960374d8d34c4c2952d8ee557e7` (sorted paths and manifest contents).
 
-Tracked app manifests: **294**.
+Tracked app manifests: **295**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -129,6 +129,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `harbor-hex` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `hash-checksum` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `hearts` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
+| `hnefatafl` | `program/` | roc-world |
 | `holdem` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `honey-run` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `horde-vanguard` | `program/` | roc-world, roc-web-wasm, roc-stdio |
