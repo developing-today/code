@@ -100,6 +100,57 @@ Fog := {}.{
         }
     }
 
+    History := { bounds : GridLine.Bounds, explored : List(Bool) }.{}
+
+    ## A durable projection stores exploration, not live sight.
+    history : State -> Try(History, Failure)
+    history = |state| {
+        bounds = state.bounds
+        if !valid(bounds) { Err(Failure.InvalidBounds) }
+        else if List.len(state.tiles) != bounds.columns * bounds.rows { Err(Failure.InvalidState) }
+        else {
+            explored = List.map(state.tiles, |tile| match tile {
+                Tile.Unseen => Bool.False
+                _ => Bool.True
+            })
+            Ok({ bounds, explored })
+        }
+    }
+
+    ## Game hosts must observe again after loading before marking any
+    ## cell as currently visible. The caller verifies map identity.
+    restore_history : History -> Try(State, Failure)
+    restore_history = |saved| {
+        bounds = saved.bounds
+        if !valid(bounds) { Err(Failure.InvalidBounds) }
+        else if List.len(saved.explored) != bounds.columns * bounds.rows { Err(Failure.InvalidState) }
+        else {
+            tiles = List.map(saved.explored, |bit| if bit { Tile.Explored } else { Tile.Unseen })
+            Ok({ bounds, tiles })
+        }
+    }
+
+    HistoryFailure := [InvalidBounds, InvalidState, DifferentBounds].{}
+
+    ## Combine already-authorized exploration knowledge. An incoming
+    ## history never promotes a tile to current sight.
+    merge_history : State, History -> Try(State, HistoryFailure)
+    merge_history = |local, incoming| {
+        bounds = local.bounds
+        if !valid(bounds) or !valid(incoming.bounds) { Err(HistoryFailure.InvalidBounds) }
+        else if bounds.columns != incoming.bounds.columns or bounds.rows != incoming.bounds.rows {
+            Err(HistoryFailure.DifferentBounds)
+        } else if List.len(local.tiles) != bounds.columns * bounds.rows
+            or List.len(incoming.explored) != bounds.columns * bounds.rows { Err(HistoryFailure.InvalidState) }
+        else {
+            tiles = List.map_with_index(local.tiles, |tile, index| match tile {
+                Tile.Unseen => if List.get(incoming.explored, index) ?? Bool.False { Tile.Explored } else { Tile.Unseen }
+                _ => tile
+            })
+            Ok({ bounds, tiles })
+        }
+    }
+
     at : State, GridLine.Cell -> Try(Tile, Failure)
     at = |state, cell| {
         bounds = state.bounds

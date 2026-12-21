@@ -10145,5 +10145,38 @@
       "world"
     ],
     "title": "Yacht"
+  },
+  "yarn-yardage-scaler": {
+    "cabinetIcon": "/try/store/cabinet-icons/yarn-yardage-scaler.svg",
+    "category": "utility",
+    "era": "utility",
+    "genres": [
+      "calculator",
+      "everyday-tool"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "yarn-yardage-scaler",
+    "mechanics": [
+      "exact-math",
+      "presets"
+    ],
+    "playStyle": "tool",
+    "players": "1",
+    "qualityScore": 75,
+    "qualityTier": "utility",
+    "tags": [
+      "calculator",
+      "cli",
+      "everyday-tool",
+      "presets",
+      "semantic-ui",
+      "tool",
+      "utility",
+      "wasm",
+      "world"
+    ],
+    "title": "Yarn Yardage & Substitution Scaler"
   }
 }

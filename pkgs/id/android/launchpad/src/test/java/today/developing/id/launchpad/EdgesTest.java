@@ -28,4 +28,11 @@ public final class EdgesTest {
         assertArrayEquals(new int[]{2, 27, 5, 31},
                 Edges.insetPadding(2, 3, 5, 7, 0, 24, 0, 24));
     }
+
+    @Test public void negativeInsetsClampToZeroWithoutShrinkingBasePadding() {
+        assertArrayEquals(new int[]{2, 3, 5, 7},
+                Edges.insetPadding(2, 3, 5, 7, -8, -16, -4, -12));
+        assertArrayEquals(new int[]{12, 3, 5, 27},
+                Edges.insetPadding(2, 3, 5, 7, 10, -5, -1, 20));
+    }
 }

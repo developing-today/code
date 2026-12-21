@@ -51,3 +51,23 @@ known prior state. It refuses outside, repeated, out-of-order, or unchanged
 entries and returns no partially replaced state. Match the correct base
 before calling it: a redraw list does not prove its identity or grant
 access to any tile.
+
+`FieldOfView.scan_many` combines up to 16 observers into one row-major
+union. Each geometric ray contributes to the shared budget even when
+observers overlap. All origins and radii are validated and the total
+is checked before querying opacity. Empty groups return an empty sight
+list. As with `Fog.observe`, callers choose which observers may share a
+view; the helper grants no access or team membership.
+
+`Fog.history` projects only explored/not-explored flags in row-major
+order and `Fog.restore_history` opens the saved shape with no current
+visibility. A previously visible tile reopens as explored until the host
+observes it again. This is a pure bounded data shape, not a wire format
+or persistent store. The caller must identify the map and ensure the
+history belongs to the correct player or team.
+
+Use `Fog.merge_history` to combine a known local map with exploration
+already authorized for the same player or team and same map. Imported
+knowledge can only change unseen cells to explored. Existing local sight
+is preserved, and repeating the same history is idempotent. Equal
+dimensions do not identify the map or authorize sharing.

@@ -23,6 +23,7 @@ public final class NdefUriDecoderFixtureTest {
         rejectsOversizedAndMalformedUtf8Payloads();
         previewOmitsExtrasAndBoundsUntrustedText();
         handlesNullInputsBoundaryLengthsAndEmptyNamespaces();
+        rejectsUnicodeFormatAndSpaceCharsAndPreservesDefensiveCopies();
         verifiesSharedIdUriFixtures();
         System.out.println("PASS: Android NDEF URI fixtures");
     }
@@ -172,6 +173,48 @@ public final class NdefUriDecoderFixtureTest {
 
         if (!NdefUriDecoder.previewText(null).isEmpty()) {
             throw new AssertionError("previewText(null) must return empty string");
+        }
+    }
+
+    private static void rejectsUnicodeFormatAndSpaceCharsAndPreservesDefensiveCopies() {
+        // Oracle: Unicode space separators (NBSP) and format/bidi controls must be
+        // rejected at the NDEF boundary rather than leaking past ASCII char checks.
+        for (String bad : List.of(
+                "id://example.test/ns/item\u00A0tail",
+                "id://example.test/ns/item\u202Etxt",
+                "id://example.test/ns/item\u200Bname",
+                "\uFEFFid://example.test/ns/item")) {
+            expectRejected(NdefUriDecoder.Rejection.NOT_ID_URI,
+                    NdefUriDecoder.decode(List.of(uriRecord((byte) 0, bytes(bad)))));
+        }
+
+        // Oracle: previewText strips multi-@ userinfo and truncates cleanly on code points.
+        String multiAt = NdefUriDecoder.previewText("id://alice@corp:secret@example.test/ns/item?k=v#frag");
+        if (!"id://example.test/ns/item".equals(multiAt)) {
+            throw new AssertionError("previewText must strip full userinfo up to last @: " + multiAt);
+        }
+        String astral = "id://example.test/ns/" + "\uD83D\uDE80".repeat(160);
+        String truncated = NdefUriDecoder.previewText(astral);
+        if (truncated.codePointCount(0, truncated.length()) != 161 || !truncated.endsWith("\u2026")) {
+            throw new AssertionError("previewText must truncate by Unicode code points without splitting surrogates");
+        }
+
+        // Oracle: Record and uriRecordType defensively copy byte arrays.
+        byte[] type = NdefUriDecoder.uriRecordType();
+        byte[] payload = new byte[] {0, 'i', 'd', ':', '/', '/', 'a', '/', 'b'};
+        NdefUriDecoder.Record record = new NdefUriDecoder.Record(NdefUriDecoder.TNF_WELL_KNOWN, type, payload);
+        type[0] = 0x54;
+        payload[0] = 0x03;
+        byte[] exportedType = record.type();
+        byte[] exportedPayload = record.payload();
+        exportedType[0] = 0x00;
+        exportedPayload[0] = 0x04;
+        if (!(NdefUriDecoder.decode(List.of(record)) instanceof NdefUriDecoder.Candidate candidate)
+                || !"id://a/b".equals(candidate.uriText())) {
+            throw new AssertionError("Record defensive copy was violated");
+        }
+        if (NdefUriDecoder.uriRecordType()[0] != 0x55) {
+            throw new AssertionError("uriRecordType must return a defensive copy");
         }
     }
 

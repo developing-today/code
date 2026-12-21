@@ -24,7 +24,15 @@ export class Stepper {
     this.dropped = 0;
     this.reset(null);
   }
-  reset(now) { this.last = now === null ? null : Math.floor(now); this.carry = 0; }
+  reset(now) {
+    if (now === null || now === undefined) {
+      this.last = null;
+    } else {
+      const floor = Math.floor(now);
+      this.last = Number.isSafeInteger(floor) && floor >= 0 ? floor : null;
+    }
+    this.carry = 0;
+  }
   advance(now) {
     now = Math.floor(now);
     if (!Number.isSafeInteger(now) || now < 0 || now < this.last) return 0;
@@ -227,6 +235,7 @@ export class LiveSession {
 // across rounds. The view owns these clones, the simulator owns its records.
 export class Timeline {
   push(frame, now) {
+    if (!Number.isFinite(now)) return false;
     if (!newer(this.latest?.n ?? null,frame.n)) return false;
     const old = this.latest;
     this.previous = (old && old.round === frame.round && frame.at > old.at &&
@@ -238,9 +247,11 @@ export class Timeline {
   read(now) {
     if (!this.latest) return null;
     const {state,at} = this.latest;
-    if (!this.previous) return state;
-    const a = Math.max(0, (now - this.received) / (at - this.previous.at));
-    if (a >= 1) return state;
+    if (!this.previous || !Number.isFinite(now) || !Number.isFinite(this.received)) return state;
+    const span = at - this.previous.at;
+    if (!Number.isFinite(span) || span <= 0) return state;
+    const a = Math.max(0, (now - this.received) / span);
+    if (!Number.isFinite(a) || a >= 1) return state;
     const before = this.previous.state;
     const blend = (p,q) => !p || p.active !== q.active ? q :
       {...q,x:p.x + (q.x-p.x)*a,y:p.y + (q.y-p.y)*a};

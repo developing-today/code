@@ -1,5 +1,5 @@
 Bastion := {}.{
-    Mission := [Canal, Relay].{}
+    Mission := [Canal, Relay, Tidegate].{}
     Direction := [North, East, South, West].{}
     Order := [Step(Direction), Wait, Seal].{}
     Phase := [Active, Evacuated, OutOfTime].{}
@@ -11,6 +11,7 @@ Bastion := {}.{
     layout = |mission| match mission {
         Mission.Canal => { entrance: 0, exit: 0, firstValve: 4, secondValve: 6, walls: [5, 9, 13], limit: 14 }
         Mission.Relay => { entrance: 12, exit: 15, firstValve: 8, secondValve: 10, walls: [5, 9, 11], limit: 13 }
+        Mission.Tidegate => { entrance: 3, exit: 12, firstValve: 7, secondValve: 10, walls: [2, 5, 8, 11], limit: 12 }
     }
 
     start : Mission -> State
@@ -30,6 +31,9 @@ Bastion := {}.{
         (Mission.Canal, 1) => [1]
         (Mission.Relay, 0) => [14]
         (Mission.Relay, 1) => [13]
+        (Mission.Tidegate, 0) => [6, 13]
+        (Mission.Tidegate, 1) => [9, 14]
+        (Mission.Tidegate, 2) => [13]
         _ => []
     }
 
@@ -63,6 +67,33 @@ Bastion := {}.{
         }
         _ => Err(Failure.Finished)
     }
+    ## Accepted next orders in a stable display order, without changing
+    ## the supplied state or consuming a turn.
+    legal : State -> List(Order)
+    legal = |state| {
+        orders = [Order.Step(Direction.North), Order.Step(Direction.East), Order.Step(Direction.South),
+            Order.Step(Direction.West), Order.Wait, Order.Seal]
+        List.keep_if(orders, |order| match play(state, order) {
+            Ok(_) => Bool.True
+            Err(_) => Bool.False
+        })
+    }
+
+    ReplayFailure := [TooLong, Rejected({ ordinal : U64, reason : Failure })].{}
+
+    ## Rebuild an accepted run without exposing partial state on failure.
+    replay : Mission, List(Order) -> Try(State, ReplayFailure)
+    replay = |mission, orders| {
+        if List.len(orders) > layout(mission).limit { Err(ReplayFailure.TooLong) }
+        else { List.fold_with_index(orders, Ok(start(mission)), |prior, order, index| match prior {
+            Err(reason) => Err(reason)
+            Ok(state) => match play(state, order) {
+                Ok(next) => Ok(next)
+                Err(reason) => Err(ReplayFailure.Rejected({ ordinal: index + 1, reason }))
+            }
+        }) }
+    }
+
 }
 
 move : U64, Bastion.Direction -> Try(U64, Bastion.Failure)

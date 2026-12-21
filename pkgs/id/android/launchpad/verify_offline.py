@@ -8,6 +8,7 @@ import sys
 import zipfile
 
 APP_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+WASM_HEADER = b"\x00asm\x01\x00\x00\x00"
 
 
 def _validate_app_id(value):
@@ -16,16 +17,38 @@ def _validate_app_id(value):
     return value
 
 
+def _read_apk_member(apk, member):
+    try:
+        return apk.read(member)
+    except KeyError as exc:
+        raise ValueError(f"Missing APK entry {member}") from exc
+
+
+def _read_player_file(player, rel_path):
+    try:
+        return (player / rel_path).read_bytes()
+    except OSError as exc:
+        raise ValueError(f"Missing Worker file {rel_path}") from exc
+
+
 def verify(apk_path, player):
     with zipfile.ZipFile(apk_path) as apk:
-        roster = json.loads(apk.read("assets/packaged.json"))
+        roster = json.loads(_read_apk_member(apk, "assets/packaged.json"))
         if not isinstance(roster, list):
             raise ValueError("APK packaged roster must be a JSON list")
-        apps = [app for app in roster if isinstance(app, dict) and not app.get("service")]
-        catalog = json.loads((player / "catalog.json").read_bytes())
+        apps = []
+        for entry in roster:
+            if not isinstance(entry, dict):
+                raise ValueError("APK packaged roster entries must be JSON objects")
+            service = entry.get("service", False)
+            if not isinstance(service, bool):
+                raise ValueError("APK packaged roster 'service' flag must be a boolean")
+            if not service:
+                apps.append(entry)
+        catalog = json.loads(_read_player_file(player, "catalog.json"))
         if not isinstance(catalog, list) or not apps or len(catalog) != len(apps):
             raise ValueError("Android and Worker catalog sizes disagree")
-        if json.loads(apk.read("assets/try/player/catalog.json")) != catalog:
+        if json.loads(_read_apk_member(apk, "assets/try/player/catalog.json")) != catalog:
             raise ValueError("APK does not contain the Worker catalog")
         seen_ids = set()
         for app, entry in zip(apps, catalog):
@@ -34,13 +57,22 @@ def verify(apk_path, player):
                 raise ValueError("Duplicate offline app id " + app_id)
             seen_ids.add(app_id)
             path = "apps/" + app_id + "-web.wasm"
-            data = (player / path).read_bytes()
-            if not data.startswith(b"\0asm") or apk.read("assets/try/player/" + path) != data:
+            data = _read_player_file(player, path)
+            apk_data = _read_apk_member(apk, "assets/try/player/" + path)
+            if not data.startswith(WASM_HEADER) or apk_data != data:
                 raise ValueError("Missing or different offline module " + path)
             # build-starter.sh adds this field after compiling each browser module.
             expected = dict(app, wasmSha256=hashlib.sha256(data).hexdigest())
             if entry != expected:
                 raise ValueError("Catalog metadata or module digest mismatch for " + app_id)
+        expected_apk_modules = {f"assets/try/player/apps/{app_id}-web.wasm" for app_id in seen_ids}
+        actual_apk_modules = {
+            name for name in apk.namelist()
+            if name.startswith("assets/try/player/apps/") and name.endswith("-web.wasm")
+        }
+        extra_modules = sorted(actual_apk_modules - expected_apk_modules)
+        if extra_modules:
+            raise ValueError("Unexpected offline module(s) in APK: " + ", ".join(extra_modules))
         return len(apps)
 
 
