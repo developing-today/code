@@ -146,3 +146,40 @@ expect {
     view_active = Layout.clip_active_slots(view_tabbed, { x: 0, y: 0, width: 80, height: 60 })
     List.len(view_active) == 1 and List.is_empty(Layout.clip_active_slots(view_tabbed, { x: 0, y: 0, width: 0, height: 60 }))
 }
+
+expect {
+    focus_grid = Layout.solve(Layout.preset_quarters, { x: 5, y: 7, width: 40, height: 24 })
+    match focus_grid {
+        [upper_left, upper_right, _, lower_right] => match (
+            Layout.focus_step(focus_grid, upper_left.slot_id, Layout.FocusDirection.Forward),
+            Layout.focus_step(focus_grid, upper_left.slot_id, Layout.FocusDirection.Backward),
+            Layout.focus_step(focus_grid, lower_right.slot_id, Layout.FocusDirection.Forward),
+            Layout.focus_step(focus_grid, "stale-id", Layout.FocusDirection.Backward),
+        ) {
+            (Ok(forward_step), Ok(backward_step), Ok(wrapped_step), Ok(recovered_step)) =>
+                forward_step.slot_id == upper_right.slot_id and backward_step.slot_id == lower_right.slot_id
+                and wrapped_step.slot_id == upper_left.slot_id and recovered_step.slot_id == upper_left.slot_id
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+}
+
+expect {
+    focus_edge = 4294967295.U32
+    focus_narrow = Layout.solve(Layout.preset_thirds_h, { x: focus_edge, y: 0, width: 1, height: 1 })
+    focus_tabs = Layout.solve(Layout.preset_tabbed, { x: 0, y: 0, width: 80, height: 80 })
+    focus_offscreen = Layout.clip_active_slots(focus_tabs, { x: 800, y: 800, width: 20, height: 20 })
+    match (focus_narrow, focus_tabs) {
+        ([only, empty_slot, _], [visible_tab, hidden_tab, _]) => match (
+            Layout.focus_step(focus_narrow, empty_slot.slot_id, Layout.FocusDirection.Forward),
+            Layout.focus_step(focus_tabs, hidden_tab.slot_id, Layout.FocusDirection.Backward),
+            Layout.focus_step(focus_offscreen, visible_tab.slot_id, Layout.FocusDirection.Forward),
+        ) {
+            (Ok(nonempty_step), Ok(visible_step), Err(NotFound)) =>
+                nonempty_step.slot_id == only.slot_id and visible_step.slot_id == visible_tab.slot_id
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+}
