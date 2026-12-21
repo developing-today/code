@@ -1,6 +1,7 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import graph.Graph
 
 ## pastebin: a content-addressed pastebin (everyday utility suite, #21554).
 ##
@@ -37,12 +38,16 @@ Paste : {
 
 Draft : { pid : U64, title : Str, lines : List(Str), bytes : U64 }
 
+TtlEntry : { hash : Str, secs : U64 }
+
 Model : {
     pastes : List(Paste),
     drafts : List(Draft),
     selected : Str,
     steps : U64,
     last_msg : Str,
+    pins : List(Str),
+    ttls : List(TtlEntry),
 }
 
 max_pastes : U64
@@ -94,7 +99,7 @@ App := {}.{
 }
 
 init : U64 -> Model
-init = |_seed| { pastes: [], drafts: [], selected: "", steps: 0, last_msg: "READY pastebin" }
+init = |_seed| { pastes: [], drafts: [], selected: "", steps: 0, last_msg: "READY pastebin", pins: [], ttls: [] }
 
 ## ---- update ----------------------------------------------------------------
 
@@ -111,6 +116,7 @@ command : Model, U64, Str -> Model
 command = |model, pid, line| {
     cmd = Line.parse_line(line)
     arg0 = List.get(cmd.args, 0) ?? ""
+    arg1 = List.get(cmd.args, 1) ?? ""
     match cmd.command {
         "" => model
         "paste" => start(model, pid, clip_bytes(rest_after(line, 1), max_title))
@@ -121,34 +127,39 @@ command = |model, pid, line| {
         "verify" => verify(model, arg0)
         "title" => retitle(model, pid, arg0, clip_bytes(rest_after(line, 2), max_title))
         "delete" => delete(model, pid, arg0)
+        "diff" => diff_pastes(model, arg0, arg1)
+        "pin" => pin_paste(model, arg0, Bool.True)
+        "unpin" => pin_paste(model, arg0, Bool.False)
+        "ttl" => set_ttl(model, pid, arg0, arg1)
         _ => say(model, "ERROR unknown command ${cmd.command}")
     }
 }
 
+next_step : U64 -> U64
+next_step = |n| if n < 18446744073709551615 { n + 1 } else { n }
+
 say : Model, Str -> Model
 say = |model, msg| {
-    pastes: model.pastes,
-    drafts: model.drafts,
-    selected: model.selected,
-    steps: model.steps + 1,
+    ..model,
+    steps: next_step(model.steps),
     last_msg: msg,
 }
 
 with_drafts : Model, List(Draft), Str -> Model
 with_drafts = |model, drafts, msg| {
-    pastes: model.pastes,
+    ..model,
     drafts,
-    selected: model.selected,
-    steps: model.steps + 1,
+    steps: next_step(model.steps),
     last_msg: msg,
 }
 
 with_pastes : Model, List(Paste), List(Draft), Str, Str -> Model
 with_pastes = |model, pastes, drafts, selected, msg| {
+    ..model,
     pastes,
     drafts,
     selected,
-    steps: model.steps + 1,
+    steps: next_step(model.steps),
     last_msg: msg,
 }
 
@@ -287,7 +298,97 @@ delete = |model, pid, raw_id| match resolve(model.pastes, raw_id) {
             say(model, "ERROR only the author can delete ${short(p.hash)}")
         } else {
             selected = if model.selected == p.hash { "" } else { model.selected }
-            with_pastes(model, List.keep_if(model.pastes, |x| x.hash != p.hash), model.drafts, selected, "DELETED ${short(p.hash)}")
+            next = {
+                ..model,
+                pins: List.keep_if(model.pins, |h| h != p.hash),
+                ttls: List.keep_if(model.ttls, |t| t.hash != p.hash),
+            }
+            with_pastes(next, List.keep_if(model.pastes, |x| x.hash != p.hash), model.drafts, selected, "DELETED ${short(p.hash)}")
+        }
+    }
+}
+
+pin_paste : Model, Str, Bool -> Model
+pin_paste = |model, raw_id, should_pin| match resolve(model.pastes, raw_id) {
+    Err(msg) => say(model, msg)
+    Ok(p) => {
+        if should_pin {
+            pins = if List.any(model.pins, |h| h == p.hash) { model.pins } else { List.append(model.pins, p.hash) }
+            { ..model, pins, selected: p.hash, steps: next_step(model.steps), last_msg: "PINNED ${short(p.hash)}" }
+        } else {
+            pins = List.keep_if(model.pins, |h| h != p.hash)
+            { ..model, pins, selected: p.hash, steps: next_step(model.steps), last_msg: "UNPINNED ${short(p.hash)}" }
+        }
+    }
+}
+
+set_ttl : Model, U64, Str, Str -> Model
+set_ttl = |model, pid, raw_id, secs_str| match resolve(model.pastes, raw_id) {
+    Err(msg) => say(model, msg)
+    Ok(p) => {
+        if p.author != pid {
+            say(model, "ERROR only the author can set ttl on ${short(p.hash)}")
+        } else {
+            match U64.from_str(secs_str) {
+                Err(_) => say(model, "ERROR usage: ttl <id> <seconds> (0 clears, max 31536000)")
+                Ok(secs) if secs > 31536000 => say(model, "ERROR ttl must be between 0 and 31536000 seconds")
+                Ok(0) => {
+                    ttls = List.keep_if(model.ttls, |t| t.hash != p.hash)
+                    { ..model, ttls, selected: p.hash, steps: next_step(model.steps), last_msg: "TTL cleared for ${short(p.hash)}" }
+                }
+                Ok(secs) => {
+                    others = List.keep_if(model.ttls, |t| t.hash != p.hash)
+                    ttls = List.append(others, { hash: p.hash, secs })
+                    { ..model, ttls, selected: p.hash, steps: next_step(model.steps), last_msg: "TTL ${short(p.hash)} ${secs.to_str()}s" }
+                }
+            }
+        }
+    }
+}
+
+diff_pastes : Model, Str, Str -> Model
+diff_pastes = |model, raw_a, raw_b| {
+    if raw_a == "" or raw_b == "" {
+        say(model, "ERROR usage: diff <id1> <id2>")
+    } else {
+        match resolve(model.pastes, raw_a) {
+            Err(msg) => say(model, msg)
+            Ok(pa) => match resolve(model.pastes, raw_b) {
+                Err(msg) => say(model, msg)
+                Ok(pb) => {
+                    la = Str.split_on(pa.text, "\n")
+                    lb = Str.split_on(pb.text, "\n")
+                    res = diff_lines_loop(la, lb, 0, 0, { out: [], same: 0, del: 0, add: 0 })
+                    hdr = "DIFF ${short(pa.hash)} ${short(pb.hash)} (${res.same.to_str()} same, -${res.del.to_str()}, +${res.add.to_str()})"
+                    say(model, Str.join_with(List.prepend(List.take_first(res.out, 200), hdr), "\n"))
+                }
+            }
+        }
+    }
+}
+
+diff_lines_loop : List(Str), List(Str), U64, U64, { out : List(Str), same : U64, del : U64, add : U64 } -> { out : List(Str), same : U64, del : U64, add : U64 }
+diff_lines_loop = |la, lb, ia, ib, acc| {
+    if List.len(acc.out) >= 200 {
+        acc
+    } else {
+        match (List.get(la, ia), List.get(lb, ib)) {
+            (Err(_), Err(_)) => acc
+            (Ok(a), Err(_)) => diff_lines_loop(la, lb, ia + 1, ib, { ..acc, out: List.append(acc.out, "- ${a}"), del: acc.del + 1 })
+            (Err(_), Ok(b)) => diff_lines_loop(la, lb, ia, ib + 1, { ..acc, out: List.append(acc.out, "+ ${b}"), add: acc.add + 1 })
+            (Ok(a), Ok(b)) if a == b => diff_lines_loop(la, lb, ia + 1, ib + 1, { ..acc, out: List.append(acc.out, "  ${a}"), same: acc.same + 1 })
+            (Ok(a), Ok(b)) => {
+                next_a_matches_b = List.get(la, ia + 1) == Ok(b)
+                next_b_matches_a = List.get(lb, ib + 1) == Ok(a)
+                if next_a_matches_b and !next_b_matches_a {
+                    diff_lines_loop(la, lb, ia + 1, ib, { ..acc, out: List.append(acc.out, "- ${a}"), del: acc.del + 1 })
+                } else if next_b_matches_a and !next_a_matches_b {
+                    diff_lines_loop(la, lb, ia, ib + 1, { ..acc, out: List.append(acc.out, "+ ${b}"), add: acc.add + 1 })
+                } else {
+                    both = List.append(List.append(acc.out, "- ${a}"), "+ ${b}")
+                    diff_lines_loop(la, lb, ia + 1, ib + 1, { ..acc, out: both, del: acc.del + 1, add: acc.add + 1 })
+                }
+            }
         }
     }
 }
@@ -574,50 +675,61 @@ is_found_draft = |r| match r {
 
 ## ---- records, snapshot, restore ----------------------------------------------
 
+json_bool_str : Bool -> Str
+json_bool_str = |b| if b { "true" } else { "false" }
+
+persistence_hint : Model -> Str
+persistence_hint = |model| if !List.is_empty(model.pins) { "pinned_permanent" } else { "auto_saved" }
+
+graph_proposal_str : Model -> Str
+graph_proposal_str = |model| {
+    hint = persistence_hint(model)
+    any_pinned = !List.is_empty(model.pins)
+    base_ops = [
+        Document("id.workspace/v1:pastebin:board", snapshot(model)),
+        TextProperty("$0", "schema", "id.workspace/v1"),
+        TextProperty("$0", "app_id", "pastebin"),
+        TextProperty("$0", "persistence_hint", hint),
+        IntProperty("$0", "rev", model.steps.to_i64_wrap()),
+        BoolProperty("$0", "pinned", any_pinned),
+    ]
+    paste_ops = List.fold(List.take_first(model.pastes, 16), [], |acc, p| {
+        label = "id.blob/v1:pastebin:${p.hash}"
+        List.concat(acc, [
+            Document(label, p.text),
+            Link("$0", "contains_paste", label, title_or_untitled(p.title), Bool.False),
+        ])
+    })
+    match Graph.plan_with_limits(List.concat(base_ops, paste_ops), { operations: 64, bytes: 65536 }) {
+        Ok(text) => text
+        Err(_) => "{\"operations\":[]}"
+    }
+}
+
 records : Model -> Str
-records = |model| encode_or_empty(
-    RocJson.Object([
-        { key: "app_id", value: RocJson.String("pastebin") },
-        {
-            key: "pastes",
-            value: RocJson.Array(List.map(model.pastes, |p| RocJson.Object([
-                { key: "id", value: RocJson.String("sha256:${p.hash}") },
-                { key: "title", value: RocJson.String(p.title) },
-                { key: "lines", value: RocJson.Number(p.lines.to_str()) },
-                { key: "bytes", value: RocJson.Number(p.bytes.to_str()) },
-            ]))),
-        },
-    ]),
-)
+records = |model| {
+    pastes_json = "[${Str.join_with(List.map(model.pastes, |p| "{\"id\":${Line.json_quote("sha256:${p.hash}")},\"title\":${Line.json_quote(p.title)},\"lines\":${p.lines.to_str()},\"bytes\":${p.bytes.to_str()}}"), ",")}]"
+    pins_json = "[${Str.join_with(List.map(model.pins, |h| Line.json_quote("sha256:${h}")), ",")}]"
+    ttls_json = "[${Str.join_with(List.map(model.ttls, |t| "{\"id\":${Line.json_quote("sha256:${t.hash}")},\"secs\":${t.secs.to_str()}}"), ",")}]"
+    presets_json = "[${Str.join_with(List.map(model.pins, |h| "{\"name\":${Line.json_quote(short(h))},\"command\":${Line.json_quote("show ${short(h)}")}}"), ",")}]"
+    history_json = "[${Str.join_with(List.map(List.take_first(model.pastes, 16), |p| Line.json_quote("sha256:${p.hash}")), ",")}]"
+    any_pinned = !List.is_empty(model.pins)
+    ws_export = "{\"schema\":\"id.workspace/v1\",\"app_id\":\"pastebin\",\"rev\":${model.steps.to_str()},\"pinned\":${json_bool_str(any_pinned)},\"preset_count\":${List.len(model.pins).to_str()},\"history_count\":${List.len(model.pastes).to_str()},\"presets\":${presets_json},\"history\":${history_json}}"
+    "{\"app_id\":\"pastebin\",\"pastes\":${pastes_json},\"pins\":${pins_json},\"ttls\":${ttls_json},\"workspace_schema\":\"id.workspace/v1\",\"persistence_hint\":${Line.json_quote(persistence_hint(model))},\"workspace_export\":${ws_export},\"graph_proposal\":${Line.json_quote(graph_proposal_str(model))}}"
+}
 
 ## Pure app: it asks the host for nothing.
 wants : Model -> Str
 wants = |_model| "{}"
 
 snapshot : Model -> Str
-snapshot = |model| encode_or_empty(
-    RocJson.Object([
-        { key: "steps", value: RocJson.Number(model.steps.to_str()) },
-        { key: "selected", value: RocJson.String(model.selected) },
-        {
-            key: "pastes",
-            value: RocJson.Array(List.map(model.pastes, |p| RocJson.Object([
-                { key: "hash", value: RocJson.String(p.hash) },
-                { key: "title", value: RocJson.String(p.title) },
-                { key: "author", value: RocJson.Number(p.author.to_str()) },
-                { key: "text", value: RocJson.String(p.text) },
-            ]))),
-        },
-        {
-            key: "drafts",
-            value: RocJson.Array(List.map(model.drafts, |d| RocJson.Object([
-                { key: "pid", value: RocJson.Number(d.pid.to_str()) },
-                { key: "title", value: RocJson.String(d.title) },
-                { key: "lines", value: RocJson.Array(List.map(d.lines, |l| RocJson.String(l))) },
-            ]))),
-        },
-    ]),
-)
+snapshot = |model| {
+    pastes_json = "[${Str.join_with(List.map(model.pastes, |p| "{\"hash\":${Line.json_quote(p.hash)},\"title\":${Line.json_quote(p.title)},\"author\":${p.author.to_str()},\"text\":${Line.json_quote(p.text)}}"), ",")}]"
+    drafts_json = "[${Str.join_with(List.map(model.drafts, |d| "{\"pid\":${d.pid.to_str()},\"title\":${Line.json_quote(d.title)},\"lines\":[${Str.join_with(List.map(d.lines, Line.json_quote), ",")}]}"), ",")}]"
+    pins_json = "[${Str.join_with(List.map(model.pins, Line.json_quote), ",")}]"
+    ttls_json = "[${Str.join_with(List.map(model.ttls, |t| "{\"hash\":${Line.json_quote(t.hash)},\"secs\":${t.secs.to_str()}}"), ",")}]"
+    "{\"schema\":\"id.workspace/v1\",\"steps\":${model.steps.to_str()},\"selected\":${Line.json_quote(model.selected)},\"pastes\":${pastes_json},\"drafts\":${drafts_json},\"pins\":${pins_json},\"ttls\":${ttls_json}}"
+}
 
 ## Restore hashes every paste again and keeps only those whose text still
 ## matches their name, within the same limits as a fresh paste, so a
@@ -657,6 +769,22 @@ restore = |text| match RocJson.decode(text) {
                 List.append(acc, { pid, title: clip_bytes(str_field(v, "title"), max_title), lines, bytes: size })
             }
         })
+        pins = List.fold(array_field(doc, "pins"), [], |acc, v| match RocJson.as_string(v) {
+            Ok(raw_h) => {
+                h = lower(raw_h)
+                if is_found_paste(by_hash(pastes, h)) and !List.any(acc, |x| x == h) { List.append(acc, h) } else { acc }
+            }
+            Err(_) => acc
+        })
+        ttls = List.fold(array_field(doc, "ttls"), [], |acc, v| {
+            h = lower(raw_str_field(v, "hash"))
+            s = num_field(v, "secs")
+            if s >= 1 and s <= 31536000 and is_found_paste(by_hash(pastes, h)) and !List.any(acc, |x| x.hash == h) {
+                List.append(acc, { hash: h, secs: s })
+            } else {
+                acc
+            }
+        })
         selected = raw_str_field(doc, "selected")
         {
             pastes,
@@ -664,6 +792,8 @@ restore = |text| match RocJson.decode(text) {
             selected: if is_found_paste(by_hash(pastes, selected)) { selected } else { "" },
             steps: num_field(doc, "steps"),
             last_msg: "RESTORED ${List.len(pastes).to_str()} pastes",
+            pins,
+            ttls,
         }
     }
 }
@@ -702,15 +832,13 @@ str_field = |doc, key| Line.format_line(raw_str_field(doc, key))
 num_field : RocJson, Str -> U64
 num_field = |doc, key| match RocJson.get(doc, key) {
     Ok(v) => match RocJson.as_number(v) {
-        Ok(t) => U64.from_str(t) ?? 0
+        Ok(t) => match U64.from_str(t) {
+            Ok(n) if n <= 999999999999999999 => n
+            _ => 0
+        }
         Err(_) => 0
     }
     Err(_) => 0
-}
-
-encode_or_empty = |value| match RocJson.encode(value) {
-    Ok(t) => t
-    Err(_) => "{}"
 }
 
 ## ---- tests -------------------------------------------------------------------
@@ -797,3 +925,47 @@ expect Str.contains(view(init(0)), "\"kind\":\"semantic\"")
 expect Str.contains(view(run(["paste", "hello", "world", "."])), "sha256:${hello_hash}")
 expect !Line.has_escape(stdio_view(run(["paste", "red \u(001b)[31mtext", ".", "raw ${short(sha256_hex(Str.to_utf8("red text")))}"])))
 expect Str.contains(records(run(["paste", "hello", "world", "."])), "\"id\":\"sha256:${hello_hash}\"")
+
+## M4 Hardened Oracles: diff, pin/unpin, ttl, id.workspace/v1 + Graph.plan.
+expect {
+    h2 = sha256_hex(Str.to_utf8("hello\nroc"))
+    m = run(["paste a", "hello", "world", ".", "paste b", "hello", "roc", ".", "diff ${short(hello_hash)} ${short(h2)}"])
+    Str.contains(m.last_msg, "- world") and Str.contains(m.last_msg, "+ roc") and Str.contains(m.last_msg, "  hello")
+}
+
+expect {
+    m0 = run(["paste a", "hello", "world", "."])
+    m1 = update(m0, 1, "pin ${short(hello_hash)}")
+    m2 = update(m1, 1, "ttl ${short(hello_hash)} 3600")
+    r = restore(snapshot(m2))
+    rec0 = records(m0)
+    rec2 = records(m2)
+    m1.last_msg == "PINNED ${short(hello_hash)}"
+    and m2.last_msg == "TTL ${short(hello_hash)} 3600s"
+    and r.pins == m2.pins
+    and r.ttls == m2.ttls
+    and Str.contains(rec0, "\"persistence_hint\":\"auto_saved\"")
+    and Str.contains(rec2, "\"persistence_hint\":\"pinned_permanent\"")
+    and Str.contains(rec2, "\"workspace_schema\":\"id.workspace/v1\"")
+    and Str.contains(rec2, "id.blob/v1:pastebin:")
+}
+
+## Regression (M7): non-author ttl is rejected and author delete clears pins and ttls.
+expect {
+    m0 = run(["paste a", "hello", "world", "."])
+    other = update(m0, 2, "ttl ${short(hello_hash)} 60")
+    m1 = update(update(m0, 1, "pin ${short(hello_hash)}"), 1, "ttl ${short(hello_hash)} 60")
+    deleted = update(m1, 1, "delete ${short(hello_hash)}")
+    Str.starts_with(other.last_msg, "ERROR only the author")
+    and other.ttls == []
+    and deleted.pastes == []
+    and deleted.pins == []
+    and deleted.ttls == []
+}
+
+## Regression (F5): U64::MAX steps snapshot restores cleanly and list does not overflow.
+expect {
+    m = restore("{\"schema\":\"id.workspace/v1\",\"steps\":18446744073709551615,\"selected\":\"\",\"pastes\":[],\"drafts\":[],\"pins\":[],\"ttls\":[]}")
+    after = update(m, 1, "list")
+    after.last_msg == "LIST (empty)"
+}
