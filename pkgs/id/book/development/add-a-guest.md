@@ -26,7 +26,7 @@ Worked examples live in `pkgs/id/examples/`. Each app is a directory holding its
 | `examples/rust-orbit/`                           | A Rust Plaza arcade guest for `orbit-arcade/edge-descent` (#13606). Queue one steer/fire order per tick, advance the single logical clock with manual `Tick` inputs, and clear the wave before the formation reaches the cannon row. Its Wasm oracle and the `ORBIT_WASM` host test replay the literal vector.   |
 | `examples/rust-colony/`                          | A Rust Plaza hauling guest for `colony/two-deliveries` (#13605). Mine adjacent ore one at a time, walk it to the stockpile and deposit it until two ore are delivered; a full pack refuses mining. Its Wasm oracle and the `COLONY_WASM` host test replay the literal vector.                                    |
 | `examples/rust-sketch/`                          | Not Roc: the `sketch/redo-as-new-stroke` guest (#13608) on `plaza_sdk` — draft vertices stay transient, confirmed strokes are immutable, undo leaves a tombstone, and copy assigns a fresh ID with provenance. Its host load/play fixture is `tests/sketch_host_play.rs` (#13656); `just test-sketch` runs both. |
-| `apps/tic-tac-toe/`                              | One of the 66 packaged apps, outside `examples/`: an `app.toml` plus `program/main.roc`. Packaging is an `app.toml` declaring `[program] kind = "roc-world"` and the `[interfaces.web]` binding where the app takes a web surface.                                                                               |
+| `apps/tic-tac-toe/`                              | One of the 234 packaged apps, outside `examples/`: an `app.toml` plus `program/main.roc`. Packaging is an `app.toml` declaring `[program] kind = "roc-world"` and the `[interfaces.web]` binding where the app takes a web surface.                                                                               |
 | `examples/tutorials/notes-wall/`                 | The App development tutorial app: one pure `core/` package with `program/`, `web/` and `stdio/` shims, a sidecar `specializations.toml`, and `verify.sh`, which builds it and runs it on stdio, web Wasm, HTTP, Gemini and telnet. Walked through in [App development: start with a portable guest](app-development.md). |
 
 ## Scaffold a new app
@@ -91,6 +91,51 @@ The host runner is `id_worlds::sandbox::{Sandbox, WorldInstance}` on wasmtime. F
 Effects are requested, never performed directly. `plaza_wants` — surfaced in Roc as the guest's `wants` entry point — returns a JSON document of the form `{"v":1, "subscribe":[...], "requests":[{"id":"r1","cap":"time.now","args":{}}]}`. The document is at most 64 KiB, with at most 64 subscriptions, at most 64 requests and at most 4 distinct tick intervals. The host answers each request with a participant-`0` `update` event carrying a `cap` result: `ok` with a value, or not `ok` with one of the stable error codes `cap_denied`, `unknown_cap`, `bad_args`, `failed`, `actor_denied`, `outside_ceiling` and `result_too_large`. Host events are journaled, so a replay feeds the same events back through `update` in the same order.
 
 In Roc, do not build these documents by hand. `RocCap` is the client library: it allocates request ids (`r0`, `r1`, …), tracks which requests are outstanding, and routes result events back to the caller. It provides request builders including `chat_request`, `now_request`, `players_request`, `world_request`, `history_request`, `records_request`, `schedule_at_request` and `schedule_cancel_request`. The provider catalog itself — capability names, argument schemas and bounds — is owned by `id_caps::world_caps`; a request for a capability the world was not granted returns a refusal event, never a silent execution.
+
+### Generate typed capability declarations
+
+To inspect a declared interface before putting it in a guest, run this example
+from `pkgs/id` in the pinned development environment. In this repository,
+dispatch the build and compiler checks through Fleet. The declaration file
+below is a standalone v1 requirements document, not an `app.toml`.
+
+```sh
+# roc-cap-declarations-recipe
+work=$(mktemp -d)
+cat > "$work/clock-and-random.toml" <<'EOF'
+schema_version = 1
+required = { op = "all_of", items = [{ cap = "time.now" }, { cap = "random.u64" }] }
+EOF
+cargo run --locked --quiet -p id-caps --example roc_cap_decls -- \
+  --pair unscoped_impure "$work/clock-and-random.toml" > "$work/capability-declarations.txt"
+
+cat > "$work/http-request.toml" <<'EOF'
+schema_version = 1
+required = { cap = "http.fetch" }
+EOF
+cargo run --locked --quiet -p id-caps --example roc_cap_decls -- \
+  --requests unscoped_impure "$work/http-request.toml" > "$work/http-request-declaration.txt"
+if cargo run --locked --quiet -p id-caps --example roc_cap_decls -- \
+  --pair unscoped_impure "$work/http-request.toml" > "$work/unsupported-pair.txt"; then
+  printf 'Unexpected typed result for this provider.\n' >&2
+  exit 1
+fi
+test ! -s "$work/unsupported-pair.txt"
+
+test "$(roc version)" = "Roc compiler version $(cat nix/roc-version)"
+mkdir "$work/roc-fixtures"
+ID_ROC_PINNED="$(command -v roc)" ID_ROC_FIXTURE_DIR="$work/roc-fixtures" \
+  cargo test --locked -p id-caps --test roc_capreq_compiler -- --ignored
+printf 'Generated declarations: %s\n' "$work"
+```
+
+The paired output has a closed `CapReq` and `CapResult`, including `Refused`.
+This example knows the time and random scalar success shapes. HTTP can produce a
+request declaration, but not a typed result here. The paired command refuses
+rather than printing half a declaration. The compiler suite checks that a
+consumer cannot omit the refusal branch. These declarations describe types;
+generating them neither decodes a live response nor grants clock, random or
+network access.
 
 ## Verify offline: the dev loop
 

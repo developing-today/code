@@ -1,8 +1,8 @@
 //! Contract tests for `atlas_core::embed_cache`.
 
 use atlas_core::embed_cache::{
-    cache_key, normalize_query_text, QueryEmbeddingCache, DEFAULT_MEMORY_CAPACITY,
-    ENV_TURSO_TOKEN, ENV_TURSO_URL,
+    DEFAULT_MEMORY_CAPACITY, ENV_TURSO_TOKEN, ENV_TURSO_URL, QueryEmbeddingCache, cache_key,
+    normalize_query_text,
 };
 
 #[test]

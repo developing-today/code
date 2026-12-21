@@ -1,10 +1,10 @@
 use fleet_queue::work::contracts::WorkRef;
 use fleet_queue::work::relations::{
-    EdgeEnd, ExternalRef, NativeImportMode, NativeLink, Provenance, Provider, ResourceKind,
-    LOCAL_AUTHORITY_ID,
+    EdgeEnd, ExternalRef, LOCAL_AUTHORITY_ID, NativeImportMode, NativeLink, Provenance, Provider,
+    ResourceKind,
 };
 use fleet_queue::work::relations_import::{
-    import_native_links, FixtureNativeSource, ImportContext, NativeRelationSource,
+    FixtureNativeSource, ImportContext, NativeRelationSource, import_native_links,
 };
 
 fn task_end(id: &str) -> EdgeEnd {
@@ -54,24 +54,13 @@ fn import_native_links_respects_off_and_shadow_modes() {
     let mut source = FixtureNativeSource::new();
     source.add(&task, vec![NativeLink::BlockedBy(blocker)]);
 
-    let off_report = import_native_links(
-        &[],
-        &task,
-        &source,
-        NativeImportMode::Off,
-        &import_ctx(),
-    )
-    .expect("off mode succeeds");
+    let off_report = import_native_links(&[], &task, &source, NativeImportMode::Off, &import_ctx())
+        .expect("off mode succeeds");
     assert!(off_report.admitted.is_empty());
 
-    let shadow_report = import_native_links(
-        &[],
-        &task,
-        &source,
-        NativeImportMode::Shadow,
-        &import_ctx(),
-    )
-    .expect("shadow mode succeeds");
+    let shadow_report =
+        import_native_links(&[], &task, &source, NativeImportMode::Shadow, &import_ctx())
+            .expect("shadow mode succeeds");
     assert_eq!(shadow_report.admitted.len(), 1);
     assert!(shadow_report.rejected.is_empty());
 }

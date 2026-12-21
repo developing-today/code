@@ -3,6 +3,7 @@ name: pkarr-worker automatic release
 # U6 main-push release. The existing manual receipt-based workflow remains
 # available as an operator recovery path; it shares the same concurrency gate.
 on:
+  workflow_dispatch:
   push:
     branches: [main]
     paths:

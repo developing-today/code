@@ -28,8 +28,10 @@ fn client_frame_variants() -> BTreeSet<String> {
 fn server_frame_type(frame: &ServerFrame<'_>) -> &'static str {
     match frame {
         ServerFrame::Snapshot { .. } => "snapshot",
+        ServerFrame::PreflightManifest { .. } => "preflight_manifest",
         ServerFrame::Event { .. } => "event",
         ServerFrame::FormResultStatus { .. } => "form_result_status",
+        ServerFrame::BlobStored { .. } => "blob_stored",
         ServerFrame::View { .. } => "view",
         ServerFrame::ModuleInfo { .. } => "module_info",
         ServerFrame::Metrics { .. } => "metrics",
@@ -77,8 +79,10 @@ fn server_frame_type(frame: &ServerFrame<'_>) -> &'static str {
 
 const SERVER_FRAME_TYPES: &[&str] = &[
     "snapshot",
+    "preflight_manifest",
     "event",
     "form_result_status",
+    "blob_stored",
     "view",
     "module_info",
     "metrics",
@@ -302,6 +306,8 @@ fn every_server_frame_variant_is_in_the_contract_and_nothing_else_is() {
         ServerFrame::FormResultStatus {
             form_id: "form-1",
             ok: false,
+            attempt_id: None,
+            revision: None,
             presentation_token: Some("0123456789abcdef0123456789abcdef"),
             error: Some("bad_args"),
             reason: Some("field_invalid"),
@@ -460,6 +466,13 @@ fn every_server_frame_variant_is_in_the_contract_and_nothing_else_is() {
             active_module_hash: None,
             active_module_provenance: None,
             current_sequence: 0,
+        },
+        ServerFrame::PreflightManifest {
+            manifest: serde_json::json!({"schema_version": 1, "world_id": "w"}),
+            manifest_digest: "a".repeat(64),
+            etag: format!("\"{}\"", "a".repeat(64)),
+            agreement_digest: Some("b".repeat(64)),
+            parity_card: Some("[cli_terminal] world w — cosmetic-only\n".to_owned()),
         },
     ] {
         let value = serde_json::to_value(&frame).unwrap();
@@ -893,7 +906,7 @@ fn agent_profile_frames_conform_and_are_additive() {
     // stale-decision token on agent input frames. Human shells, which
     // never set the flag or send the new frames, are unaffected.
     let contract = contract();
-    assert!(contract.revision >= 18, "additive revisions only grow");
+    assert!(contract.revision >= 27, "additive revisions only grow");
     assert_eq!(
         contract.client_frames["screen_subscribe"].class,
         FrameClass::Ephemeral
@@ -915,6 +928,19 @@ fn agent_profile_frames_conform_and_are_additive() {
             "{kind}.screen_revision is the optional stale-decision token"
         );
     }
+    let retry = json!({
+        "type": "form_result",
+        "form_id": "signup",
+        "presentation_token": "0123456789abcdef0123456789abcdef",
+        "action": "submit",
+        "values": {"name": "Ada"},
+        "attempt_id": "attempt-1",
+        "revision": 4
+    });
+    assert_eq!(
+        contract.check_client_frame(&retry, Phase::Joined).unwrap(),
+        "form_result"
+    );
 
     // A full agent-profile session transcript conforms end to end.
     let transcript = [

@@ -34,7 +34,14 @@ describe("streaming request body cap", () => {
   test("rejects an announced oversize without pulling the body", async () => {
     let pulls = 0;
     let cancels = 0;
-    const req = request(streamOf([utf8("oversize")], () => pulls++, () => cancels++), { "content-length": "9" });
+    const req = request(
+      streamOf(
+        [utf8("oversize")],
+        () => pulls++,
+        () => cancels++,
+      ),
+      { "content-length": "9" },
+    );
     const read = await readBodyBytes(req, 8);
     expect(read).toEqual({ ok: false, tooLarge: true });
     expect(pulls).toBe(0);
@@ -44,7 +51,13 @@ describe("streaming request body cap", () => {
   test("cancels an unannounced stream on the first over-cap chunk", async () => {
     let pulls = 0;
     let cancels = 0;
-    const req = request(streamOf([utf8("1234"), utf8("5678"), utf8("never read")], () => pulls++, () => cancels++));
+    const req = request(
+      streamOf(
+        [utf8("1234"), utf8("5678"), utf8("never read")],
+        () => pulls++,
+        () => cancels++,
+      ),
+    );
     const read = await readBodyBytes(req, 7);
     expect(read).toEqual({ ok: false, tooLarge: true });
     expect(pulls).toBe(2);

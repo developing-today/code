@@ -215,7 +215,7 @@ except Exception:
     if ! kill -0 "$1" 2>/dev/null; then return 0; fi
     if state=$(ps -o stat= -p "$1" 2>/dev/null); then
       state=${state//[[:space:]]/}
-      [[ "$state" == Z* ]] && return 0
+      [[ $state == Z* ]] && return 0
     fi
     return 1
   }
@@ -253,12 +253,12 @@ try:
 except (ValueError, AttributeError):
     pass' 2>/dev/null)
       case "$SB_FLAGS" in
-        "0 0" | "0 1" | "1 0" | "1 1")
-          SB_HEALTH_KNOWN=1
-          # Both flags are sticky: any leg that answers positively wins.
-          [[ "$SB_FLAGS" == 1* ]] && SB_SERVING=1
-          [[ "$SB_FLAGS" == *1 ]] && SB_REFRESHING=1
-          ;;
+      "0 0" | "0 1" | "1 0" | "1 1")
+        SB_HEALTH_KNOWN=1
+        # Both flags are sticky: any leg that answers positively wins.
+        [[ $SB_FLAGS == 1* ]] && SB_SERVING=1
+        [[ $SB_FLAGS == *1 ]] && SB_REFRESHING=1
+        ;;
       esac
     done
     SB_AGE=$(ps -o etimes= -p "$SB_PID" 2>/dev/null | tr -d ' ')
@@ -273,13 +273,19 @@ except (ValueError, AttributeError):
       kill "$SB_PID" 2>/dev/null || true
       SB_EXITED=0
       for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
-        if sb_process_exited "$SB_PID"; then SB_EXITED=1; break; fi
+        if sb_process_exited "$SB_PID"; then
+          SB_EXITED=1
+          break
+        fi
         sleep 1
       done
       if [ "$SB_EXITED" = 0 ]; then
         kill -9 "$SB_PID" 2>/dev/null || true
         for _ in 1 2 3 4 5; do
-          if sb_process_exited "$SB_PID"; then SB_EXITED=1; break; fi
+          if sb_process_exited "$SB_PID"; then
+            SB_EXITED=1
+            break
+          fi
           sleep 1
         done
       fi
@@ -333,10 +339,26 @@ except (ValueError, AttributeError):
   # `fleet gh` call convoys behind its stuck mint; only an actual
   # cache-status answer proves the daemon serves. The local line
   # must read UP.
+  #
+  # #26144: UP is the status plane only. A daemon spawned under a
+  # rotated-out egress-proxy credential answers status forever while
+  # every upstream mint fails, so the line also carries the mint
+  # path's health (`mint=<word>`), and `mint=dead` (three or more
+  # mints failed in a row, none succeeded in the last five minutes)
+  # counts as down: the daemon is killed below and respawned on this
+  # session's env. A line without the field (an older daemon) keeps
+  # the UP-only gate.
   _gc_up=0
-  if [ -n "$FLEET_BIN_OK" ] && timeout 10 "$FLEET_BIN_OK" gh cache-status 2>/dev/null |
-    grep -Eq '^127\.0\.0\.1:4802[[:space:]]+UP'; then
-    _gc_up=1
+  _gc_line=""
+  if [ -n "$FLEET_BIN_OK" ]; then
+    _gc_line=$(timeout 10 "$FLEET_BIN_OK" gh cache-status 2>/dev/null |
+      grep -E '^127\.0\.0\.1:4802[[:space:]]+UP' | head -n 1)
+  fi
+  if [ -n "$_gc_line" ]; then
+    case "$_gc_line" in
+    *" mint=dead"*) ;;
+    *) _gc_up=1 ;;
+    esac
   fi
   if [ "$_gc_up" != 1 ]; then
     mkdir -p /home/hatch/logs /home/hatch/.cache/gh-cache
@@ -566,6 +588,22 @@ except (ValueError, AttributeError):
     [ -f "$AGENT_DIR/logs/install-update.md" ] || : >"$AGENT_DIR/logs/install-update.md"
   fi
 } 2>/dev/null || true
+
+# --- Nix assertions (#12752): never hidden behind the warm boot marker ---
+# Install nix-keeper-check.py beside this script. Missing checker is loud,
+# not a false healthy result. A separate lock serializes watermark updates;
+# fd 8 belongs only to this subshell and cannot strand later ensure runs.
+(
+  NIX_KEEPER=/home/hatch/tools/nix-keeper-check.py
+  if [ ! -f "$NIX_KEEPER" ]; then
+    echo 'nix-keeper-FAILED(missing-checker)'
+  else
+    exec 8>"$LOG_DIR/.nix-keeper.lock"
+    if flock -n 8; then
+      timeout --kill-after=5 270 python3 -I "$NIX_KEEPER" || echo 'nix-keeper-FAILED(execution)'
+    fi
+  fi
+) || echo 'nix-keeper-FAILED(lock)'
 
 # --- Warm check: marker matches this boot AND backstop timer installed ---
 BOOT_ID=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo unknown)

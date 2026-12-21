@@ -29,6 +29,8 @@ export class QueueError extends Error {
     readonly httpStatus?: number,
     /** The request may have committed even though its response was lost. */
     readonly outcomeUnknown = false,
+    /** HTTP status received from the broker, distinct from its payload/error status. */
+    readonly upstreamStatus?: number,
   ) {
     super(message);
   }
@@ -136,11 +138,18 @@ export class QueueClient {
         throw new QueueError(
           `queue broker ${path} returned a non-JSON body (HTTP ${res.status}): ${text.slice(0, 300)}`,
           res.status,
+          false,
+          res.status,
         );
       }
     }
     if (!res.ok) {
-      throw new QueueError(`queue broker ${path} failed (HTTP ${res.status}): ${text.slice(0, 300)}`, res.status);
+      throw new QueueError(
+        `queue broker ${path} failed (HTTP ${res.status}): ${text.slice(0, 300)}`,
+        res.status,
+        false,
+        res.status,
+      );
     }
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
       throw new QueueError(`queue broker ${path} returned an unexpected shape: expected an envelope object`);

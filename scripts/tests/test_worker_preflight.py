@@ -88,7 +88,6 @@ class TestWorkerPreflight(unittest.TestCase):
             self.assertIn("refs/heads/origin/main", shadowed.stderr)
             self.assertIn("shadows refs/remotes/origin/main", shadowed.stderr)
 
-
     def _init_repo_with_config(self, repo, config_bytes):
         """Init a repo whose HEAD commits .opencode/opencode.jsonc of the given size."""
         env = os.environ.copy()
@@ -107,10 +106,17 @@ class TestWorkerPreflight(unittest.TestCase):
         )
         subprocess.run(
             [
-                "git", "-C", str(repo),
-                "-c", "user.name=Worker preflight test",
-                "-c", "user.email=worker-preflight@example.invalid",
-                "commit", "--quiet", "-m", "fixture",
+                "git",
+                "-C",
+                str(repo),
+                "-c",
+                "user.name=Worker preflight test",
+                "-c",
+                "user.email=worker-preflight@example.invalid",
+                "commit",
+                "--quiet",
+                "-m",
+                "fixture",
             ],
             check=True,
             env=env,

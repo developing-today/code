@@ -825,6 +825,9 @@ let
       mcpxRealServers = pkgs.callPackage ../pkgs/mcpx/real-servers.nix {
         mcp-server-everything = serverEverything;
       };
+      # Separate browser closure (#1990): nixpkgs' playwright-mcp wrapper
+      # pins its Playwright runtime and matching Chromium together.
+      mcpxPlaywrightServers = pkgs.callPackage ../pkgs/mcpx/real-browser-servers.nix { };
       idMailDeploy = pkgs.callPackage ../nixos/services/id-mail/worker/deploy.nix { };
       pkarrDeploy = pkgs.callPackage ../pkgs/pkarr-worker/deploy.nix {
         cf = pkgs.callPackage ../pkgs/cf { };
@@ -893,6 +896,7 @@ let
         code-docs = codeDocs;
         lab-docs = labDocs;
         mcpx-real-servers = mcpxRealServers;
+        mcpx-playwright-servers = mcpxPlaywrightServers;
         mcp-server-everything = serverEverything;
         mcpx-container = mcpxContainer;
         identity-image = identityImage;
@@ -940,6 +944,7 @@ let
                 pkgs.bash
                 pkgs.jq
                 pkgs.just
+                pkgs.python3
               ];
             }
             ''
@@ -951,9 +956,11 @@ let
               cp ${../pkgs/id/justfile} $tree/pkgs/id/justfile
               cp ${../scripts/just-recipes-root-check.sh} $tree/scripts/just-recipes-root-check.sh
               cp ${../scripts/just-recipes-root-check-test.sh} $tree/scripts/just-recipes-root-check-test.sh
+              cp ${../scripts/test-root-generated-app-dispatch.sh} $tree/scripts/test-root-generated-app-dispatch.sh
               cd $tree
               bash scripts/just-recipes-root-check.sh
               bash scripts/just-recipes-root-check-test.sh
+              bash scripts/test-root-generated-app-dispatch.sh
               touch $out
             '';
       }

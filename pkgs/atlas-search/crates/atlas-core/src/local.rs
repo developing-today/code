@@ -146,11 +146,8 @@ impl LocalBackend {
                 "local backend: DB not found: {db_path}"
             )));
         }
-        let con = Connection::open_with_flags(
-            Path::new(db_path),
-            OpenFlags::SQLITE_OPEN_READ_ONLY,
-        )
-        .map_err(|e| Error::backend(format!("local backend: open {db_path}: {e}")))?;
+        let con = Connection::open_with_flags(Path::new(db_path), OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|e| Error::backend(format!("local backend: open {db_path}: {e}")))?;
         let mut be = LocalBackend {
             db_path: db_path.to_string(),
             con: Mutex::new(con),

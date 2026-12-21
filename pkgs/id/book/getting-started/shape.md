@@ -16,8 +16,8 @@ workspace members but not default members, so a plain `cargo build` in
 crates — `vendor/p2panda-sync`, `vendor/p2panda-encryption`, and the
 `vendor/kdl` fork — are excluded from the workspace.
 
-The facade is not a re-export shim. `pkgs/id/src/` holds 37 modules of
-first-party code (among them `backup`, `currency`, `fileops`,
+The facade is not a re-export shim. [The facade crate root](../../src/lib.rs) declares
+first-party modules (among them `backup`, `currency`, `fileops`,
 `grant_service`, `hosted_binding`, `hosted_export`, `hosted_ingest`, and
 `structured_logging`) alongside the re-exports that make the split
 crates reachable as `id::<name>`. The shipped `id` binary is itself an
@@ -48,8 +48,9 @@ Five binaries exist in the workspace: three by Cargo's implicit
 declared by explicit `[[bin]]` sections in their `Cargo.toml`
 (`id-bevy-presenter`, `id-import-atproto`).
 
-- **The CLI** (`id`, from the root package). 44 top-level commands and
-  175 leaf commands (recounted 2026-12-10, from the clap enums in
+- **The CLI** (`id`, from the root package). 47 top-level commands and
+  214 leaf commands in the non-web profile (plus `login serve` with web
+  support; recounted from Clap source on 2026-12-19, parser definitions in
   `crates/id-cli/src/cli/`). The 2026-12-03 recount found 230 distinct
   long flags by a balanced scan of every `#[arg(... long ...)]` field
   in `crates/id-cli/src/cli/*.rs`, test modules excluded: an explicit
@@ -196,8 +197,8 @@ not embarrassments to smooth over. The surveys recorded 56 of them: the
 README gives `list` an `ls` alias the parser does not have (CLI-1);
 the README's Cargo quick start misdescribed `--no-default-features` (CLI-2, fixed with DES-10);
 the hosted Worker README's route list describes a first slice the code
-has passed (WEB-9); the MCP v1 tool list contains `presence.set`, a tool
-the bridge refuses on every call (WEB-13); `README.original.md` is not an
+has passed (WEB-9); the MCP v1 tool list once contained `presence.set`, a tool
+the bridge refused on every call (WEB-13, resolved by removing it in #22376); `README.original.md` is not an
 original README at all but the earliest ID concept sketch, with an access
 model the capability system replaced (DES-8; it now carries a status header stating that). Where a chapter meets one,
 it states the source behaviour, names the disagreement by its survey

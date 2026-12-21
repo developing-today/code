@@ -1,13 +1,16 @@
 #![cfg(feature = "client")]
 
 use fleet_queue::needs_user::{
-    build_throat_body, BlockNeedsUser, NeedsUserOption, ALERTS_INTAKE_TOKEN_SECRET,
-    DEFAULT_ALERTS_URL,
+    ALERTS_INTAKE_TOKEN_SECRET, BlockNeedsUser, DEFAULT_ALERTS_URL, NeedsUserOption,
+    build_throat_body,
 };
 
 #[test]
 fn needs_user_constants_are_pinned() {
-    assert_eq!(ALERTS_INTAKE_TOKEN_SECRET, "pm-aggregator.alerts-intake-token");
+    assert_eq!(
+        ALERTS_INTAKE_TOKEN_SECRET,
+        "pm-aggregator.alerts-intake-token"
+    );
     assert_eq!(DEFAULT_ALERTS_URL, "http://127.0.0.1:4870/api/alerts");
 }
 

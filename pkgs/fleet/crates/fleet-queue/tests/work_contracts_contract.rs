@@ -1,8 +1,8 @@
 use std::cmp::Ordering;
 
 use fleet_queue::work::contracts::{
-    cmp_canonical_decimal, is_canonical_decimal, WorkRef, COMMAND_SCHEMA_VERSION, DIGEST_DOMAINS,
-    INTENT_SCHEMA_VERSION, RESULT_SCHEMA_VERSION,
+    COMMAND_SCHEMA_VERSION, DIGEST_DOMAINS, INTENT_SCHEMA_VERSION, RESULT_SCHEMA_VERSION, WorkRef,
+    cmp_canonical_decimal, is_canonical_decimal,
 };
 
 #[test]

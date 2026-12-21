@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use id_core::graph::live_query::{
-    FeedError, QueryFeed, decode_row_key, query_vis_key, row_key, support_of,
+    FeedDriver, FeedError, QueryFeed, decode_row_key, query_vis_key, row_key, support_of,
 };
 use id_core::graph::live_sub::{
     DeltaOp, GapReason, HostConfig, LiveSubHost, Registration, SubEvent, SubId,
@@ -24,6 +24,7 @@ use id_core::graph::query::{
 use id_core::graph::term::{Term, Triple};
 use id_core::id_shape::{ContentId, HashProfile};
 use id_core::signed_envelope::{EnvelopeId, LogicalGraphId};
+use proptest::prelude::*;
 
 struct Reads {
     graphs: BTreeSet<u8>,
@@ -173,7 +174,7 @@ fn snapshot(host: &mut LiveSubHost, id: SubId) -> (Vec<(Vec<String>, usize)>, bo
 
 fn ops(host: &mut LiveSubHost, id: SubId) -> Vec<DeltaOp> {
     match host.poll(id).unwrap() {
-        SubEvent::Delta { batch, .. } => batch.ops,
+        SubEvent::Delta { batch, .. } => batch.ops.clone(),
         other => panic!("expected a delta, got {other:?}"),
     }
 }
@@ -188,6 +189,47 @@ fn base() -> Vec<StoredAssertion> {
         fact(1, 2, "bob", "likes", "x"),
         fact(1, 3, "alice", "likes", "y"),
     ]
+}
+
+fn liked_facts(mask: u8) -> Vec<StoredAssertion> {
+    (0u8..8)
+        .filter(|index| mask & (1 << index) != 0)
+        .map(|index| {
+            fact(
+                1,
+                u32::from(index) + 1,
+                &format!("subject-{index}"),
+                "likes",
+                &format!("object-{}", index % 3),
+            )
+        })
+        .collect()
+}
+
+fn join_facts(mask: u8) -> Vec<StoredAssertion> {
+    let mut facts = Vec::new();
+    for edge in 0u8..4 {
+        if mask & (1 << edge) != 0 {
+            facts.push(fact(
+                1,
+                u32::from(edge) + 1,
+                &format!("a{}", edge / 2),
+                "knows",
+                &format!("b{}", edge % 2),
+            ));
+        }
+        let like_bit = edge + 4;
+        if mask & (1 << like_bit) != 0 {
+            facts.push(fact(
+                1,
+                u32::from(like_bit) + 1,
+                &format!("b{}", edge / 2),
+                "likes",
+                &format!("tea{}", edge % 2),
+            ));
+        }
+    }
+    facts
 }
 
 #[test]
@@ -249,6 +291,210 @@ fn first_refresh_seeds_the_view_and_later_ones_commit_only_changes() {
 }
 
 #[test]
+fn one_pattern_refresh_spends_query_budget_only_on_changed_assertions() {
+    let policy = reads(&[1], 0);
+    let mut host = host();
+    let mut feed = QueryFeed::new(&[9; 32], liked(), 1_000);
+    feed.refresh(
+        &Snapshot::new(base()),
+        &policy,
+        &Profile::INITIAL,
+        &mut host,
+    )
+    .unwrap();
+
+    // One old assertion is removed and one new assertion is added. A full
+    // evaluation of the three-row snapshot exceeds this budget; evaluating
+    // only the two changed assertions does not.
+    let next = Snapshot::new(vec![
+        fact(1, 1, "alice", "likes", "x"),
+        fact(1, 2, "bob", "likes", "x"),
+        fact(1, 4, "carol", "likes", "z"),
+    ]);
+    let profile = Profile {
+        max_steps: 2,
+        ..Profile::INITIAL
+    };
+    let outcome = feed.refresh(&next, &policy, &profile, &mut host).unwrap();
+
+    assert_eq!((outcome.asserted, outcome.withdrawn), (1, 1));
+    assert_eq!(feed.rows(), vec![(key(&["x"]), 2), (key(&["z"]), 1)]);
+}
+
+#[test]
+fn duplicate_cross_graph_supports_fall_back_to_full_evaluation() {
+    let policy = reads(&[1, 2], 0);
+    let first = fact(1, 1, "alice", "likes", "x");
+    let mut second_graph = first.clone();
+    second_graph.graph = LogicalGraphId::new([2; 32]);
+    let mut host = host();
+    let mut feed = QueryFeed::new(&[9; 32], liked(), 1_000);
+    feed.refresh(
+        &Snapshot::new(vec![first, second_graph.clone()]),
+        &policy,
+        &Profile::INITIAL,
+        &mut host,
+    )
+    .unwrap();
+
+    let outcome = feed
+        .refresh(
+            &Snapshot::new(vec![second_graph]),
+            &policy,
+            &Profile::INITIAL,
+            &mut host,
+        )
+        .unwrap();
+
+    assert_eq!(outcome.head, None);
+    assert_eq!(feed.rows(), vec![(key(&["x"]), 1)]);
+}
+
+#[test]
+fn reused_support_id_moves_between_result_rows_without_stale_row() {
+    let policy = reads(&[1], 0);
+    let first = fact(1, 1, "alice", "likes", "x");
+    let mut replacement = fact(1, 1, "alice", "likes", "z");
+    // Deliberately reuse the support digest and index across distinct
+    // assertion identities, matching the host's support identity contract.
+    replacement.record = EnvelopeId::from_content_id(ContentId::new(
+        HashProfile::AtlasChunkSha256Utf8,
+        *first.record.content_id().digest(),
+    ));
+
+    let mut host = host();
+    let mut feed = QueryFeed::new(&[9; 32], liked(), 1_000);
+    feed.refresh(
+        &Snapshot::new(vec![first]),
+        &policy,
+        &Profile::INITIAL,
+        &mut host,
+    )
+    .unwrap();
+    let outcome = feed
+        .refresh(
+            &Snapshot::new(vec![replacement]),
+            &policy,
+            &Profile::INITIAL,
+            &mut host,
+        )
+        .unwrap();
+
+    assert_eq!((outcome.asserted, outcome.withdrawn), (1, 1));
+    assert_eq!(feed.rows(), vec![(key(&["z"]), 1)]);
+}
+
+proptest! {
+    #[test]
+    fn one_pattern_incremental_rows_match_full_evaluation(before in any::<u8>(), after in any::<u8>()) {
+        let policy = reads(&[1], 0);
+        let mut incremental_host = host();
+        let mut incremental = QueryFeed::new(&[9; 32], liked(), 1_000);
+        incremental
+            .refresh(
+                &Snapshot::new(liked_facts(before)),
+                &policy,
+                &Profile::INITIAL,
+                &mut incremental_host,
+            )
+            .unwrap();
+        incremental
+            .refresh(
+                &Snapshot::new(liked_facts(after)),
+                &policy,
+                &Profile::INITIAL,
+                &mut incremental_host,
+            )
+            .unwrap();
+
+        // The oracle is a fresh feed, which computes the complete query result
+        // from the target snapshot without using incremental state.
+        let mut oracle_host = host();
+        let mut oracle = QueryFeed::new(&[9; 32], liked(), 1_000);
+        oracle
+            .refresh(
+                &Snapshot::new(liked_facts(after)),
+                &policy,
+                &Profile::INITIAL,
+                &mut oracle_host,
+            )
+            .unwrap();
+        prop_assert_eq!(incremental.rows(), oracle.rows());
+    }
+
+    #[test]
+    fn incremental_join_rows_match_full_evaluation(before in any::<u8>(), after in any::<u8>()) {
+        let policy = reads(&[1], 0);
+        let profile = Profile {
+            row_ceiling: 1,
+            ..Profile::INITIAL
+        };
+        let mut incremental_host = host();
+        let mut incremental = QueryFeed::new(&[9; 32], friend_likes(), 1_000);
+        incremental
+            .refresh(
+                &Snapshot::new(join_facts(before)),
+                &policy,
+                &profile,
+                &mut incremental_host,
+            )
+            .unwrap();
+        incremental
+            .refresh(
+                &Snapshot::new(join_facts(after)),
+                &policy,
+                &profile,
+                &mut incremental_host,
+            )
+            .unwrap();
+
+        // A fresh feed is the full-evaluation oracle for the target snapshot.
+        let mut oracle_host = host();
+        let mut oracle = QueryFeed::new(&[9; 32], friend_likes(), 1_000);
+        oracle
+            .refresh(
+                &Snapshot::new(join_facts(after)),
+                &policy,
+                &profile,
+                &mut oracle_host,
+            )
+            .unwrap();
+        prop_assert_eq!(incremental.rows(), oracle.rows());
+    }
+}
+
+#[test]
+fn multi_pattern_refresh_spends_query_budget_only_on_affected_joins() {
+    let policy = reads(&[1], 0);
+    let mut initial: Vec<_> = (0u32..64)
+        .map(|index| fact(1, index + 1, &format!("noise-{index}"), "knows", "nobody"))
+        .collect();
+    initial.push(fact(1, 65, "alice", "knows", "bea"));
+
+    let mut host = host();
+    let mut feed = QueryFeed::new(&[9; 32], friend_likes(), 1_000);
+    feed.refresh(
+        &Snapshot::new(initial.clone()),
+        &policy,
+        &Profile::INITIAL,
+        &mut host,
+    )
+    .unwrap();
+
+    initial.push(fact(1, 1_000, "bea", "likes", "tea"));
+    let profile = Profile {
+        max_steps: 2,
+        ..Profile::INITIAL
+    };
+    let outcome = feed
+        .refresh(&Snapshot::new(initial), &policy, &profile, &mut host)
+        .unwrap();
+
+    assert_eq!((outcome.asserted, outcome.withdrawn), (1, 0));
+    assert_eq!(feed.rows(), vec![(key(&["alice", "tea"]), 1)]);
+}
+
+#[test]
 fn changes_in_unreadable_graphs_never_reach_the_view() {
     let policy = reads(&[1], 0);
     let mut host = host();
@@ -270,6 +516,35 @@ fn changes_in_unreadable_graphs_never_reach_the_view() {
         .unwrap();
     assert_eq!(outcome.head, None);
     assert!(matches!(host.poll(id).unwrap(), SubEvent::Heartbeat { .. }));
+}
+
+#[test]
+fn unreadable_join_assertions_never_reach_the_live_view() {
+    let policy = reads(&[1], 0);
+    let known = fact(1, 1, "alice", "knows", "bea");
+    let mut host = host();
+    let mut feed = QueryFeed::new(&[9; 32], friend_likes(), 1_000);
+    feed.refresh(
+        &Snapshot::new(vec![known.clone()]),
+        &policy,
+        &Profile::INITIAL,
+        &mut host,
+    )
+    .unwrap();
+    let id = subscribe(&mut host, &feed);
+    snapshot(&mut host, id);
+
+    let outcome = feed
+        .refresh(
+            &Snapshot::new(vec![known, fact(2, 2, "bea", "likes", "secret")]),
+            &policy,
+            &Profile::INITIAL,
+            &mut host,
+        )
+        .unwrap();
+    assert_eq!(outcome.head, None);
+    assert!(matches!(host.poll(id).unwrap(), SubEvent::Heartbeat { .. }));
+    assert!(feed.rows().is_empty());
 }
 
 #[test]
@@ -561,14 +836,13 @@ fn live_sub_cohort_fanout_profile() {
             feed_b
                 .refresh(&snapshot, &policy_b, &profile, &mut host)
                 .unwrap();
-            let mut cohort_a_digest = None;
-            let mut cohort_b_digest = None;
+            let mut cohort_digests = [None, None];
             for (id, is_a, expected_prefix) in &subscribers {
                 host.grant_credits(*id, 1).unwrap();
                 let SubEvent::Delta { batch, .. } = host.poll(*id).unwrap() else {
                     panic!("each visible change yields one delta per subscriber");
                 };
-                for op in &batch.ops {
+                for op in batch.ops.iter() {
                     let values = match op {
                         DeltaOp::Insert { key, .. }
                         | DeltaOp::Retract { key, .. }
@@ -580,22 +854,18 @@ fn live_sub_cohort_fanout_profile() {
                     );
                 }
                 let digest = batch.digest().unwrap();
-                let cohort_digest = if *is_a {
-                    &mut cohort_a_digest
-                } else {
-                    &mut cohort_b_digest
-                };
-                match cohort_digest {
+                let digest_slot = &mut cohort_digests[if *is_a { 0 } else { 1 }];
+                match digest_slot {
                     Some(expected) => assert_eq!(
                         *expected, digest,
                         "one cohort must share one batch per commit"
                     ),
-                    None => *cohort_digest = Some(digest),
+                    None => *digest_slot = Some(digest),
                 }
                 delivered += 1;
             }
             assert_ne!(
-                cohort_a_digest, cohort_b_digest,
+                cohort_digests[0], cohort_digests[1],
                 "two visibility keys must not share a batch"
             );
             commit_times.push(commit_start.elapsed());
@@ -614,5 +884,213 @@ fn live_sub_cohort_fanout_profile() {
             percentile_ms(&commit_times, 99),
         );
         assert_eq!(delivered, subscriber_count * COMMITS);
+    }
+}
+
+/// Oracle for the store-commit tests: a bare feed refreshed by hand
+/// against `Snapshot::new(facts)` — the pre-driver wiring, which the
+/// driver must reproduce exactly.
+fn manual_feed(facts: &[StoredAssertion]) -> QueryFeed {
+    let policy = reads(&[1], 0);
+    let mut host = host();
+    let mut feed = QueryFeed::new(&[9; 32], liked(), 1_000);
+    feed.refresh(
+        &Snapshot::new(facts.to_vec()),
+        &policy,
+        &Profile::INITIAL,
+        &mut host,
+    )
+    .unwrap();
+    feed
+}
+
+#[test]
+fn store_commit_drives_registered_feeds() {
+    let mut driver = FeedDriver::new();
+    let vis = driver.register(
+        QueryFeed::new(&[9; 32], liked(), 1_000),
+        Box::new(reads(&[1], 0)),
+        Profile::INITIAL,
+    );
+    assert_eq!(driver.feed_count(), 1);
+    assert_eq!(driver.feed(&vis).unwrap().rows(), Vec::new());
+
+    let mut host = host();
+    let outcomes = driver.commit(&mut host, base(), Vec::new());
+    assert_eq!(outcomes.len(), 1);
+    let seeded = outcomes[0].as_ref().unwrap();
+    assert_eq!((seeded.asserted, seeded.withdrawn), (3, 0));
+    assert_eq!(driver.assertions().len(), 3);
+    assert_eq!(
+        driver.feed(&vis).unwrap().rows(),
+        manual_feed(&base()).rows()
+    );
+
+    // A subscriber registering now snapshots the committed view.
+    let id = host
+        .register(Registration {
+            vis_key: vis,
+            initial_credits: 16,
+            resume: None,
+            page_rows: 100,
+        })
+        .unwrap();
+    let (rows, reset) = snapshot(&mut host, id);
+    assert!(!reset);
+    assert_eq!(
+        rows,
+        vec![(vec!["x".to_owned()], 2), (vec!["y".to_owned()], 1)]
+    );
+
+    // The next store commit — bob's like withdrawn, carol likes z —
+    // reaches the subscriber as deltas with no manual refresh anywhere.
+    let outcomes = driver.commit(
+        &mut host,
+        vec![fact(1, 4, "carol", "likes", "z")],
+        vec![
+            fact(1, 2, "bob", "likes", "x"),
+            fact(1, 3, "alice", "likes", "y"),
+        ],
+    );
+    let outcome = outcomes[0].as_ref().unwrap();
+    assert_eq!((outcome.asserted, outcome.withdrawn), (1, 2));
+    let got = ops(&mut host, id);
+    assert_eq!(got.len(), 3);
+    assert!(
+        matches!(&got[0], DeltaOp::Update { key: k, support, .. } if *k == key(&["x"]) && support.len() == 1)
+    );
+    assert!(matches!(&got[1], DeltaOp::Retract { key: k, .. } if *k == key(&["y"])));
+    assert!(matches!(&got[2], DeltaOp::Insert { key: k, .. } if *k == key(&["z"])));
+    let remaining = vec![
+        fact(1, 1, "alice", "likes", "x"),
+        fact(1, 4, "carol", "likes", "z"),
+    ];
+    assert_eq!(driver.assertions(), remaining.as_slice());
+    assert_eq!(
+        driver.feed(&vis).unwrap().rows(),
+        manual_feed(&remaining).rows()
+    );
+
+    // Re-committing the identical batch changes nothing: the store
+    // commit path is idempotent and no subscriber is woken.
+    let outcomes = driver.commit(&mut host, remaining.clone(), Vec::new());
+    let outcome = outcomes[0].as_ref().unwrap();
+    assert_eq!(outcome.head, None);
+    assert_eq!((outcome.asserted, outcome.withdrawn), (0, 0));
+    assert!(matches!(host.poll(id).unwrap(), SubEvent::Heartbeat { .. }));
+}
+
+#[test]
+fn store_commit_replaces_and_removes_by_assertion_identity() {
+    let mut driver = FeedDriver::new();
+    let vis = driver.register(
+        QueryFeed::new(&[9; 32], liked(), 1_000),
+        Box::new(reads(&[1], 0)),
+        Profile::INITIAL,
+    );
+    let mut host = host();
+    driver.commit(
+        &mut host,
+        vec![fact(1, 1, "alice", "likes", "x")],
+        Vec::new(),
+    );
+    assert_eq!(driver.feed(&vis).unwrap().rows(), vec![(key(&["x"]), 1)]);
+
+    // The same record slot (graph, record, index) committed with a new
+    // triple replaces the stored assertion instead of adding a second.
+    let outcomes = driver.commit(
+        &mut host,
+        vec![fact(1, 1, "alice", "likes", "z")],
+        Vec::new(),
+    );
+    let outcome = outcomes[0].as_ref().unwrap();
+    assert_eq!((outcome.asserted, outcome.withdrawn), (1, 1));
+    assert_eq!(driver.assertions().len(), 1);
+    assert_eq!(driver.feed(&vis).unwrap().rows(), vec![(key(&["z"]), 1)]);
+
+    // A removal names the slot, not the triple: a removal carrying a
+    // different triple for the same identity still removes it.
+    let outcomes = driver.commit(
+        &mut host,
+        Vec::new(),
+        vec![fact(1, 1, "mallory", "likes", "w")],
+    );
+    let outcome = outcomes[0].as_ref().unwrap();
+    assert_eq!((outcome.asserted, outcome.withdrawn), (0, 1));
+    assert!(driver.assertions().is_empty());
+    assert_eq!(driver.feed(&vis).unwrap().rows(), Vec::new());
+}
+
+#[test]
+fn store_commit_failure_neither_blocks_peers_nor_rolls_back() {
+    let mut driver = FeedDriver::new();
+    // A feed capped at one row: the base set (two rows) refuses it.
+    let capped = driver.register(
+        QueryFeed::new(&[8; 32], liked(), 1),
+        Box::new(reads(&[1], 0)),
+        Profile::INITIAL,
+    );
+    let healthy = driver.register(
+        QueryFeed::new(&[9; 32], liked(), 1_000),
+        Box::new(reads(&[1], 0)),
+        Profile::INITIAL,
+    );
+    let mut host = host();
+    let outcomes = driver.commit(&mut host, base(), Vec::new());
+    assert_eq!(outcomes.len(), 2);
+    assert!(matches!(
+        outcomes[0],
+        Err(FeedError::TooManyRows { limit: 1 })
+    ));
+    assert_eq!(outcomes[1].as_ref().unwrap().asserted, 3);
+    // The store commit stands: the failure is the capped feed's alone.
+    assert_eq!(driver.assertions().len(), 3);
+    assert_eq!(driver.feed(&capped).unwrap().rows(), Vec::new());
+    assert_eq!(driver.feed(&healthy).unwrap().rows().len(), 2);
+
+    // A later commit under the cap refreshes the failed feed from its
+    // last good state — empty — so it lands exactly the surviving row.
+    let outcomes = driver.commit(
+        &mut host,
+        Vec::new(),
+        vec![
+            fact(1, 2, "bob", "likes", "x"),
+            fact(1, 3, "alice", "likes", "y"),
+        ],
+    );
+    let outcome = outcomes[0].as_ref().unwrap();
+    assert_eq!((outcome.asserted, outcome.withdrawn), (1, 0));
+    assert_eq!(driver.feed(&capped).unwrap().rows(), vec![(key(&["x"]), 1)]);
+}
+
+proptest! {
+    #[test]
+    fn store_commit_rows_match_manual_refresh_oracle(
+        first in any::<u8>(),
+        second in any::<u8>(),
+        third in any::<u8>(),
+    ) {
+        let mut driver = FeedDriver::new();
+        let vis = driver.register(
+            QueryFeed::new(&[9; 32], liked(), 1_000),
+            Box::new(reads(&[1], 0)),
+            Profile::INITIAL,
+        );
+        let mut host = host();
+        let mut committed: Vec<StoredAssertion> = Vec::new();
+        for mask in [first, second, third] {
+            let next = liked_facts(mask);
+            let added: Vec<_> = next.iter().filter(|f| !committed.contains(f)).cloned().collect();
+            let removed: Vec<_> = committed.iter().filter(|f| !next.contains(f)).cloned().collect();
+            let outcomes = driver.commit(&mut host, added, removed);
+            prop_assert_eq!(outcomes.len(), 1);
+            prop_assert!(outcomes[0].is_ok());
+            committed = next;
+            prop_assert_eq!(driver.assertions().len(), committed.len());
+            prop_assert_eq!(
+                driver.feed(&vis).unwrap().rows(),
+                manual_feed(&committed).rows()
+            );
+        }
     }
 }

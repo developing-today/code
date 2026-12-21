@@ -107,6 +107,50 @@ export function loadPool(db: SqlDb): ProjectPoolItem[] {
   return poolFromRows(db.all<{ item_json: string }>(POOL_SQL));
 }
 
+export interface PoolItemRow {
+  board_id: string;
+  item_json: string;
+}
+
+/** One pm_items row with its board: the genealogy traversal's unit.
+ * The item itself is poolFromRows' shape, byte-faithful; board_id is
+ * carried only so a bounded row set can be re-ordered into pool
+ * order (POOL_SQL's ORDER BY board_id, ref) before it is served to
+ * the derivation. */
+export interface PoolItemCopy {
+  boardId: string;
+  item: ProjectPoolItem;
+}
+
+export function poolItemCopyFromRow(row: PoolItemRow): PoolItemCopy {
+  return { boardId: row.board_id, item: JSON.parse(row.item_json) as ProjectPoolItem };
+}
+
+/** Every board copy of one ref, in pool order (CF-7, #14947):
+ * pm_items holds one row per board membership, and the derivation's
+ * duplicate-board precedence is defined over exactly this order.
+ * Served by pm_items_ref_idx (migration 0001). */
+export const ITEM_COPIES_SQL = "SELECT board_id, item_json FROM pm_items WHERE ref = ? ORDER BY board_id, ref";
+
+/** The first pool row (pool order) carrying the given epic label with
+ * Kind Epic — the derivation's primary-parent find (genealogy.ts),
+ * as a bounded indexed read: the predicate runs over item_json, the
+ * same document the derivation reads, so the two cannot drift. */
+export const PRIMARY_EPIC_SQL = `SELECT board_id, item_json FROM pm_items
+       WHERE json_extract(item_json, '$.kind') = 'Epic'
+         AND EXISTS (SELECT 1 FROM json_each(item_json, '$.labels') WHERE value = ?)
+       ORDER BY board_id, ref LIMIT 1`;
+
+/** The first pool row (pool order) carrying the given design label
+ * and a design marker (the kind/design label or Kind Design) — the
+ * derivation's spawned-by fallback find (genealogy.ts), bounded the
+ * same way as PRIMARY_EPIC_SQL. */
+export const DESIGN_MATCH_SQL = `SELECT board_id, item_json FROM pm_items
+       WHERE EXISTS (SELECT 1 FROM json_each(item_json, '$.labels') WHERE value = ?)
+         AND (json_extract(item_json, '$.kind') = 'Design'
+              OR EXISTS (SELECT 1 FROM json_each(item_json, '$.labels') WHERE value = 'kind/design'))
+       ORDER BY board_id, ref LIMIT 1`;
+
 export interface RoadmapRowRow {
   row_id: number;
   subject: string;

@@ -98,14 +98,22 @@ fn wrong_domains_are_refused_before_commit() {
     );
     let admission = WebRouteAdmission::new(pipeline);
 
-    for (idx, dom) in ["id/other", "ID/WEB/ROUTE", "id/web/route/v2", "id/events"].into_iter().enumerate() {
+    for (idx, dom) in ["id/other", "ID/WEB/ROUTE", "id/web/route/v2", "id/events"]
+        .into_iter()
+        .enumerate()
+    {
         let env = carrier(dom, "alice", &alice, TENANT_A, payload.clone());
         let mut called = false;
         let err = admission
-            .admit_route(op(&format!("op-dom-{idx}")), &env, &ctx("alice", TENANT_A), |_| {
-                called = true;
-                Ok(())
-            })
+            .admit_route(
+                op(&format!("op-dom-{idx}")),
+                &env,
+                &ctx("alice", TENANT_A),
+                |_| {
+                    called = true;
+                    Ok(())
+                },
+            )
             .unwrap_err();
         assert_eq!(err.stage(), "gate");
         assert_eq!(err.class(), "malformed");

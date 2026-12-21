@@ -166,6 +166,12 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+# A dash-prefixed repo would be parsed by git clone as an option
+# (--upload-pack=<cmd> runs a command), not as a repository (#23653).
+case "$repo" in
+-*) fail_usage "--repo must not start with '-': $repo" ;;
+esac
+
 is_positive_int "$budget" || fail_usage "--budget must be a positive integer, got: $budget"
 is_positive_int "$iroh_port" || fail_usage "--iroh-port must be a positive integer, got: $iroh_port"
 [ "$iroh_port" -le 65535 ] || fail_usage "--iroh-port must be 1-65535, got: $iroh_port"
@@ -174,6 +180,24 @@ is_positive_int "$join_timeout" || fail_usage "--join-timeout must be a positive
 case "$world" in
 '' | *[!a-z0-9_-]*) fail_usage "--world must match [a-z0-9_-]+, got: $world" ;;
 esac
+# Normalize leading zeroes: bash arithmetic reads 08 as an invalid
+# octal and aborts, which would crash the deadline computation
+# mid-run for a value validation accepted (#23653).
+normalize_decimal() {
+  local value="$1"
+  while [ "${#value}" -gt 1 ]; do
+    case "$value" in
+    0*) value="${value#0}" ;;
+    *) break ;;
+    esac
+  done
+  printf '%s' "$value"
+}
+budget="$(normalize_decimal "$budget")"
+iroh_port="$(normalize_decimal "$iroh_port")"
+step_timeout="$(normalize_decimal "$step_timeout")"
+join_timeout="$(normalize_decimal "$join_timeout")"
+
 if [ -n "$id_bin" ] && [ ! -x "$id_bin" ]; then
   fail_usage "--id-bin is not executable: $id_bin"
 fi
@@ -227,9 +251,9 @@ if [ "$dry_run" -eq 1 ]; then
   printf 'five-minute-path dry run (run dir: %s)\n' "$display_dir"
   if [ -z "$id_bin" ]; then
     if [ -n "$ref" ]; then
-      printf '  1. git clone --depth 1 --branch %s %s %s/repo\n' "$ref" "$repo" "$display_dir"
+      printf '  1. git clone --depth 1 --branch %s -- %s %s/repo\n' "$ref" "$repo" "$display_dir"
     else
-      printf '  1. git clone --depth 1 %s %s/repo\n' "$repo" "$display_dir"
+      printf '  1. git clone --depth 1 -- %s %s/repo\n' "$repo" "$display_dir"
     fi
     printf '  2. cargo build --profile bootstrap -p id --manifest-path %s/repo/pkgs/id/Cargo.toml\n' "$display_dir"
   else
@@ -302,7 +326,7 @@ else
   if [ -n "$ref" ]; then
     clone_args+=(--branch "$ref")
   fi
-  clone_args+=("$repo" "$repo_dir")
+  clone_args+=(-- "$repo" "$repo_dir")
   git "${clone_args[@]}" || die "git clone failed"
   step_end clone
 

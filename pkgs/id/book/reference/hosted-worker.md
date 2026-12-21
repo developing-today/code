@@ -22,6 +22,27 @@ Two consequences follow from that gate:
 
 Deployment stays gated on issues #2285 and #3403 until both close.
 
+## Verify the storage boundaries without a Cloudflare account
+
+Use the repository's Fleet GitHub Actions runner against the exact checkout.
+These checks use synthetic fixtures and need Node 24, not credentials.
+
+    cd pkgs/id/hosted-worker
+    node --experimental-transform-types --test test/d1-bridge-ingest-parity.test.ts test/object-plane-r2.test.ts test/storage-contract.test.ts
+
+| Check | What it establishes | What it does not establish |
+| --- | --- | --- |
+| D1 journal | The D1 and Durable Object adapters agree on signed ingest decisions and canonical records when fed the same batches through SQLite-backed test bindings. | Cloudflare D1 replication, multi-region routing, or native-to-hosted synchronization. |
+| R2 object plane | A memory-backed R2 binding exercises the shared adapter contract, partition isolation, publish retry and delete audit events. | Account-level jurisdiction, live R2 availability, or the cost of transferring a real corpus. |
+| Storage contract | The shared DO/D1/Turso declarations and their pure limit, watermark and placement rules are tested together. | A live Turso connection or verification that any hosted route can select it today. |
+
+D1 journal rows and R2 blob bytes serve different roles, not interchangeable
+storage options. Do not move payloads or change placement on the strength
+of this run. Cross-host peer equivalence still needs a native peer and the
+hosted bridge to exchange the same signed objects and agree on their heads,
+released events and fork outcomes. An account-level jurisdiction canary is
+separate, and the deployment gates above still apply.
+
 ## What it would host, and for whom
 
 The hosted data plane for bound hosted-edition users. There is one `UserDO` Durable Object per `binding_id`, holding that user's:
@@ -32,7 +53,7 @@ The hosted data plane for bound hosted-edition users. There is one `UserDO` Dura
 
 ## The front door
 
-`src/worker.ts` (401 lines) is the entry point. It authenticates the caller itself (#15479, `src/front-door-auth.ts`): the request's bearer credential is resolved server-side, through the caller directory (`FRONT_DOOR_CALLERS`, below), to the one binding and jurisdiction it may act for, and routing uses only that resolved record. Client-supplied `X-Binding-Id` / `X-Jurisdiction` headers grant nothing on their own and are refused when they disagree with the resolved record. The binding ceremony itself lives upstream, in native code (`pkgs/id/src/hosted_binding.rs`).
+`src/worker.ts` is the entry point. It authenticates the caller itself (#15479, `src/front-door-auth.ts`): the request's bearer credential is resolved server-side, through the caller directory (`FRONT_DOOR_CALLERS`, below), to the one binding and jurisdiction it may act for, and routing uses only that resolved record. Client-supplied `X-Binding-Id` / `X-Jurisdiction` headers grant nothing on their own and are refused when they disagree with the resolved record. The binding ceremony itself lives upstream, in native code (`pkgs/id/src/hosted_binding.rs`).
 
 Request handling, in order:
 
@@ -63,9 +84,11 @@ From `wrangler.toml`: Worker name `id-hosted-worker`, `compatibility_date` `2025
 | `TENANT_OPS`                              | Durable Object namespace → `TenantOpsDO`                                           | Migration tag `v2`, `new_sqlite_classes = ["TenantOpsDO"]`. One object per tenant, named by `binding_id`. The front door routes owner-scoped `/v1/tenant` calls to it (#15481), minting the owner actor from the authenticated binding; operator and platform roles are not minted at the front door (their auth story is #13710).                                    |
 | `PUBLIC_PLANE`                            | Durable Object namespace → `PublicPlaneDO`                                         | Migration tag `v3`, `new_sqlite_classes = ["PublicPlaneDO"]`. One object per jurisdiction, hosting the public DB, the publication service and the GC sweeper (#12807). The front door routes `/v1/publications` calls to it, and the `scheduled` handler drives its GC sweep. Optional in the `Env` interface; a missing binding fails closed for publication routes. |
 | `TENANCY_DB`                              | D1 database `id-hosted-tenancy`                                                    | The central account/binding registry every front-door request is checked against (see step 3 above). The `database_id` in `wrangler.toml` is a local-only placeholder; deployments create and bind the real database separately. Missing configuration fails closed.                                                                                                  |
+| `TENANT_WORKERS`                          | Dispatch namespace `id-tenant-workers`                                             | Per-tenant User Worker script dispatcher (#15538): each uploaded script is bound strictly to its own `TENANT_DB` D1 database.                                                                                                                                                                                                                                         |
 | `FRONT_DOOR_CALLERS`                      | String var, optional                                                               | The front-door caller directory (#15479): a JSON array of `{ token, bindingId, jurisdiction, irohId?, clientSideEncryption? }` records. Absent means no callers are admitted — the front door fails closed for every non-operator request.                                                                                                                            |
 | `MIGRATION_OPERATOR_TOKEN`                | String var (secret), optional                                                      | The dedicated credential for the `/v1/internal/migrations/*` operator routes. Unset keeps migration control disabled (`503 migration_operator_disabled`).                                                                                                                                                                                                             |
-| `BLOBS_US` / `BLOBS_EU` / `BLOBS_FEDRAMP` | R2 buckets `id-hosted-blobs-us` / `id-hosted-blobs-eu` / `id-hosted-blobs-fedramp` | Content-addressed blob bytes, one immutable bucket per supported jurisdiction; `src/routing.ts` chooses the binding from the authoritative jurisdiction. Local emulation only. In the `UserDO` interface the bindings are optional, and the code that needs one fails closed without it.                                                                              |
+| `BLOBS_US` / `BLOBS_EU` / `BLOBS_FEDRAMP` | R2 buckets `id-hosted-blobs-us` / `id-hosted-blobs-eu` / `id-hosted-blobs-fedramp` | Content-addressed user blob bytes, one immutable bucket per supported jurisdiction; `src/routing.ts` chooses the binding from the authoritative jurisdiction. Local emulation only. In the `UserDO` interface the bindings are optional, and the code that needs one fails closed without it.                                                                         |
+| `WORLD_BLOBS_US` / `WORLD_BLOBS_EU` / `WORLD_BLOBS_FEDRAMP` | R2 buckets `id-world-blobs-us` / `id-world-blobs-eu` / `id-world-blobs-fedramp` | Content-addressed world-owned blob bytes (#9935), isolated from per-user `BLOBS_*` buckets. Local scaffolding only; no production R2 resources are provisioned or authorized.                                                                                                                                                                                        |
 | `USER_CEILING_BYTES`                      | String var, optional                                                               | Per-user storage ceiling. Absent or empty means no ceiling. A malformed value fails writes closed. Also read by the front door for the body limit: `MAX_BODY_BYTES` is a 100 MiB cap.                                                                                                                                                                                 |
 | `USER_REQUEST_CEILING`                    | String var, optional                                                               | Per-binding request cap (#15485): most requests one binding may make in a window. Absent or empty means no request cap. A malformed value fails every request closed. Only read by the `UserDO`.                                                                                                                                                                      |
 | `USER_REQUEST_WINDOW_SECONDS`             | String var, optional                                                               | Length of the request-cap window in seconds. Absent or empty means 86400 (one day). Only read when `USER_REQUEST_CEILING` is set.                                                                                                                                                                                                                                     |
@@ -88,7 +111,7 @@ Every route first runs a common guard:
 2. The runtime jurisdiction matches the routed jurisdiction.
 3. The persisted `(binding_id, jurisdiction)` pair matches. That pair is bound immutably by the first routed request and cannot be changed by later requests.
 
-The object's SQLite schema is `SCHEMA_VERSION = 3`, with tables `meta`, `kv` and `blobs`, plus the bridge schema listed in [Data stores and schemas](data-stores.md).
+The object's SQLite schema is `SCHEMA_VERSION = 3`, with tables `meta`, `kv` and `blobs`, plus the bridge schema (`bridge_events`, `bridge_chains`, `bridge_forks`, `bridge_proof_ids`, `bridge_proof_headers`, `bridge_waiting`, `bridge_waiting_by_dep`, `bridge_meta`, and `bridge_ws_sessions`) listed in [Data stores and schemas](data-stores.md).
 
 | Method | Path                   | Purpose                                                                                                                                                                                                                                                                                                                                                                                      |
 | ------ | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -189,6 +212,14 @@ Key bindings (secrets, from `PublicPlaneEnv`):
 | POST   | `/v1/internal/publications/gc-sweep` | One GC sweep epoch: consume the public DB's reference events into the index, mark, sweep past-grace candidates against the authoritative store, then advance the CDN epoch. |
 
 The sweep runs on the Worker's cron schedule (every six hours, per `wrangler.toml`), once per supported jurisdiction. Request bodies are bounded JSON objects: a body over 4096 bytes fails closed with `413 body_too_large` before any route logic reads it. Any other path or method: `404` with `not_found`. With no capability key provisioned, the plane fails closed with `503 publication_unavailable`.
+
+### R2 object-plane multipart & byte-range reads (`src/object-plane-r2.ts`)
+
+`R2_CAPABILITY_MATRIX` configures `rangeReads: "server"` and multipart streaming (`R2_MIN_PART_BYTES = 5 MiB`, `R2_DEFAULT_PART_BYTES = 8 MiB`, `R2_MAX_PART_BYTES = 5 GiB`, `R2_MAX_PARTS = 10_000`, `R2_STAGING_TTL_SECONDS = 86_400`):
+
+- Unknown-hash streaming uploads stage under `tmp_<id>` with `.receipt.json` sidecars (`staging/<jurisdiction>/<tier>/<stagingId>.receipt.json`, optional HMAC+etag binding) and promote after SHA-256 and byte-length verification across all streamed parts (calling `abort()` before `complete()` on mismatch).
+- Out-of-partition keys fail closed with `403 capability_wrong_partition`, oversized part counts fail with `413 object_too_large`, unsatisfiable byte ranges fail with `416 range_not_satisfiable`, and bindings lacking multipart methods fail with `501 multipart_unsupported`.
+- Server-side byte-range reads forward `R2GetOptions { range: { offset, length } }` and verify returned range metadata and exact byte length only (full-object SHA-256 verification on range reads awaits Bao outboard sidecars `#22901` / `#23062`). Separately, head sizes are advisory; full-object reads and legacy non-range fallback reads verify SHA-256 against the content ID on every serve.
 
 ## In-package surfaces that the front door does not route
 

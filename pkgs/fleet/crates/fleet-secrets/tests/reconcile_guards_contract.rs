@@ -14,7 +14,11 @@ fn effective_guard_requires_matching_versioned_provider_primitive() {
         },
     ];
     assert_eq!(
-        effective_guard(GuardLevel::AtomicPrecondition, "native-update-in-place", &lease_only),
+        effective_guard(
+            GuardLevel::AtomicPrecondition,
+            "native-update-in-place",
+            &lease_only
+        ),
         GuardLevel::Unguarded
     );
 
@@ -24,7 +28,11 @@ fn effective_guard_requires_matching_versioned_provider_primitive() {
         evidence_version: 0,
     }];
     assert_eq!(
-        effective_guard(GuardLevel::AtomicPrecondition, "native-update-in-place", &wrong_version),
+        effective_guard(
+            GuardLevel::AtomicPrecondition,
+            "native-update-in-place",
+            &wrong_version
+        ),
         GuardLevel::Unguarded
     );
 
@@ -34,7 +42,11 @@ fn effective_guard_requires_matching_versioned_provider_primitive() {
         evidence_version: 1,
     }];
     assert_eq!(
-        effective_guard(GuardLevel::AtomicPrecondition, "native-update-in-place", &valid),
+        effective_guard(
+            GuardLevel::AtomicPrecondition,
+            "native-update-in-place",
+            &valid
+        ),
         GuardLevel::AtomicPrecondition
     );
     assert_eq!(

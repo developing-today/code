@@ -1,6 +1,6 @@
 //! Contract tests for `atlas_core::ci_history`.
 
-use atlas_core::ci_history::{parse_ci_run_record, CiHistoryCursor, CI_HISTORY_SCHEMA};
+use atlas_core::ci_history::{CI_HISTORY_SCHEMA, CiHistoryCursor, parse_ci_run_record};
 use serde_json::json;
 
 #[test]

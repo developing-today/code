@@ -527,7 +527,12 @@ describe("over HTTP, without the sign-in", () => {
           duplex: "half",
         } as RequestInit);
       const stream = (text: string) =>
-        new ReadableStream<Uint8Array>({ start(c) { c.enqueue(new TextEncoder().encode(text)); c.close(); } });
+        new ReadableStream<Uint8Array>({
+          start(c) {
+            c.enqueue(new TextEncoder().encode(text));
+            c.close();
+          },
+        });
 
       // Exactly at the cap remains a valid link request.
       expect((await handle(req(stream(exact), { "content-length": "1024" }), w.deps)).status).toBe(200);
@@ -554,7 +559,11 @@ describe("over HTTP, without the sign-in", () => {
       w.now.t += 60_000;
       for (const body of [
         stream("not json"),
-        new ReadableStream<Uint8Array>({ start(c) { c.error(new Error("read failed")); } }),
+        new ReadableStream<Uint8Array>({
+          start(c) {
+            c.error(new Error("read failed"));
+          },
+        }),
       ]) {
         const malformed = await handle(req(body), w.deps);
         expect(malformed.status).toBe(400);

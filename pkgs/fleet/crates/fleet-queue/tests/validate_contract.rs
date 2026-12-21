@@ -1,10 +1,10 @@
 #![cfg(any(feature = "client", feature = "queue-broker"))]
 
 use fleet_queue::validate::{
-    band_label_for_priority, category_for_priority, label_for_priority, resolution_category,
-    resolution_substatuses, resolve_priority, validate_metadata_key, BAND_LABELS,
-    EXPEDITE_PRIORITY, KINDS, NEXT_UP_PRIORITY, PRIORITY_MAX, PRIORITY_MIN, PRIORITY_SCALE,
-    RESOLUTIONS,
+    BAND_LABELS, EXPEDITE_PRIORITY, KINDS, NEXT_UP_PRIORITY, PRIORITY_MAX, PRIORITY_MIN,
+    PRIORITY_SCALE, RESOLUTIONS, band_label_for_priority, category_for_priority,
+    label_for_priority, resolution_category, resolution_substatuses, resolve_priority,
+    validate_metadata_key,
 };
 use serde_json::json;
 

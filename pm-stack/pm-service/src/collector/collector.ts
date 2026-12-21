@@ -36,10 +36,8 @@ import { syncCollectorStore, type CollectorStore, type IngestFinding } from "./s
 export type TokenProvider = (org: string) => Promise<string>;
 
 /** Supply exactly one storage mode; existing synchronous DB callers remain valid. */
-export type CollectorDeps = CollectorRuntimeDeps & (
-  | { db: SqlDb; store?: never }
-  | { store: CollectorStore; db?: never }
-);
+export type CollectorDeps = CollectorRuntimeDeps &
+  ({ db: SqlDb; store?: never } | { store: CollectorStore; db?: never });
 
 interface CollectorRuntimeDeps {
   tokens: TokenProvider;
@@ -53,9 +51,15 @@ interface CollectorRuntimeDeps {
 }
 
 export type BoardOutcome =
-  | { boardId: string; outcome: "landed"; snapshotId: string; emittedEntries: number; pagesFetched: number;
+  | {
+      boardId: string;
+      outcome: "landed";
+      snapshotId: string;
+      emittedEntries: number;
+      pagesFetched: number;
       /** DB commit succeeded, but derived cursor persistence failed; next run re-fetches. */
-      cursorError?: string }
+      cursorError?: string;
+    }
   | { boardId: string; outcome: "unchanged" }
   | { boardId: string; outcome: "deferred"; resetAt: number | null }
   | { boardId: string; outcome: "failed"; error: string };
@@ -221,8 +225,10 @@ export async function runHostedCollector(deps: CollectorDeps): Promise<Collector
         outcome = await deps.ingestDoFor(entry.board.id).runSerialized<BoardOutcome>(async (state) => {
           // A newer fetch/run owns the board now. In particular, do not land
           // stale rows, publish a stale cursor, or invalidate its revision.
-          if (state.revision !== entry.revision ||
-              (state.lastSnapshotAt !== null && state.lastSnapshotAt >= generatedAt)) {
+          if (
+            state.revision !== entry.revision ||
+            (state.lastSnapshotAt !== null && state.lastSnapshotAt >= generatedAt)
+          ) {
             return { result: { boardId: entry.board.id, outcome: "deferred", resetAt: null }, next: state };
           }
           const runAt = now();
@@ -256,12 +262,19 @@ export async function runHostedCollector(deps: CollectorDeps): Promise<Collector
           }
           return {
             result: {
-              boardId: entry.board.id, outcome: "landed", snapshotId: entry.snapshotId,
-              emittedEntries: entry.counts.emittedEntries, pagesFetched: entry.pagesFetched,
+              boardId: entry.board.id,
+              outcome: "landed",
+              snapshotId: entry.snapshotId,
+              emittedEntries: entry.counts.emittedEntries,
+              pagesFetched: entry.pagesFetched,
             },
             next: {
-              ...state, etag: entry.etag, lastSnapshotAt: generatedAt,
-              lastSnapshotId: entry.snapshotId, lastOutcome: "landed", lastRunAt: runAt,
+              ...state,
+              etag: entry.etag,
+              lastSnapshotAt: generatedAt,
+              lastSnapshotId: entry.snapshotId,
+              lastOutcome: "landed",
+              lastRunAt: runAt,
             },
           };
         });
@@ -271,11 +284,16 @@ export async function runHostedCollector(deps: CollectorDeps): Promise<Collector
         // Keep that distinction explicit: committed data is landed, and
         // the old derived cursor remains safe to retry on the next run.
         const message = errorMessage(error);
-        outcome = committed ? {
-          boardId: entry.board.id, outcome: "landed", snapshotId: entry.snapshotId,
-          emittedEntries: entry.counts.emittedEntries, pagesFetched: entry.pagesFetched,
-          cursorError: message,
-        } : { boardId: entry.board.id, outcome: "failed", error: message };
+        outcome = committed
+          ? {
+              boardId: entry.board.id,
+              outcome: "landed",
+              snapshotId: entry.snapshotId,
+              emittedEntries: entry.counts.emittedEntries,
+              pagesFetched: entry.pagesFetched,
+              cursorError: message,
+            }
+          : { boardId: entry.board.id, outcome: "failed", error: message };
       }
       outcomes.set(entry.board.id, outcome);
       if (outcome.outcome === "landed") {

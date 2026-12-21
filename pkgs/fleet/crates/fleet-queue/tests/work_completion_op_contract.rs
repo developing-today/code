@@ -1,6 +1,4 @@
-use fleet_queue::work::completion::operation::{
-    EffectStatus, EffectTarget, LinkKind, MergeMethod,
-};
+use fleet_queue::work::completion::operation::{EffectStatus, EffectTarget, LinkKind, MergeMethod};
 
 #[test]
 fn merge_method_wire_spellings_are_canonical() {

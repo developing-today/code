@@ -20,12 +20,12 @@ python3 pm-stack/quota-check/turso-mirror-read.py --db fleet-platform --sql "SEL
 
 Result:
 
-| Measure | Value |
-| --- | ---: |
-| Total rows | 82,583 |
-| Oldest `received_at` | `2026-10-30T18:47:43.959762+00:00` |
-| Newest `received_at` | `2026-12-11T04:30:08Z` |
-| Rows older than 90 days at query time | 0 |
+| Measure                               |                              Value |
+| ------------------------------------- | ---------------------------------: |
+| Total rows                            |                             82,583 |
+| Oldest `received_at`                  | `2026-10-30T18:47:43.959762+00:00` |
+| Newest `received_at`                  |             `2026-12-11T04:30:08Z` |
+| Rows older than 90 days at query time |                                  0 |
 
 The result does not establish whether the scheduled handler ran or how many rows it deleted. With the oldest row inside 90 days, this snapshot does not prove a complete 90-day hot window; that criterion remains open until data crosses the 90-day boundary and a later scheduled invocation plus read-only snapshot confirms enforcement. The next invocation is the next daily `04:17 UTC` cron, with runtime evidence obtained from Cloudflare Cron Events or historical Workers Logs.
 

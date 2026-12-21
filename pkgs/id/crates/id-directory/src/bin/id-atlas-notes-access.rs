@@ -1,6 +1,6 @@
 //! Local Atlas Notes authority process backed by ID sessions and grants.
 //!
-//! Command line: `id-atlas-notes-access --state PATH`; reads one strict JSON
+//! Command line: `id-atlas-notes-access (--state PATH | --notebook PATH)`; reads one strict JSON
 //! request per line on stdin and writes one JSON response per line.
 
 use std::collections::{BTreeSet, HashMap};
@@ -15,21 +15,65 @@ use id_grants::{
     AccessRequest, Decision, Duration, Grant, GrantId, GrantSet, Operation, Requester, Scope,
     Subject,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 const OWNER: &str = "atlas-notes-reader-a";
 const RECIPIENT: &str = "atlas-notes-reader-b";
-const GRANT_ID_PREFIX: &str = "atlas-notes-reader-a-note-a-r2-to-reader-b";
+// The opt-in local notebook stores only the two current revisions. A
+// replacement never inherits a grant, even when the text is identical.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Note {
+    revision: u64,
+    text: String,
+}
+
+type Notes = [Option<Note>; 2];
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Snapshot {
+    format: String,
+    grants: id_grants::GrantSetSnapshot,
+    notes: Notes,
+}
+
+const FORMAT: &str = "id.atlas-notes.local.v1";
+const SOURCES: [&str; 2] = ["note-a", "note-b"];
+
+fn validate_text(text: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !text.trim().is_empty() && text.len() <= 1024 && !text.as_bytes().contains(&0),
+        "expected 1 to 1024 bytes of note text"
+    );
+    Ok(())
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
-    Session { account: String },
-    Scope { token: String },
-    Publish { token: String },
-    Grant { token: String },
-    Revoke { token: String },
+    Ready,
+    Session {
+        account: String,
+    },
+    Scope {
+        token: String,
+    },
+    Publish {
+        token: String,
+    },
+    Write {
+        token: String,
+        source: String,
+        text: String,
+    },
+    Grant {
+        token: String,
+    },
+    Revoke {
+        token: String,
+    },
 }
 
 fn now() -> anyhow::Result<u64> {
@@ -38,8 +82,20 @@ fn now() -> anyhow::Result<u64> {
     )?)
 }
 
-fn revisions() -> [SourceRevision; 2] {
-    [
+fn revisions(notes: Option<&Notes>) -> Vec<SourceRevision> {
+    if let Some(notes) = notes {
+        return SOURCES
+            .iter()
+            .zip(notes)
+            .filter_map(|(id, slot)| {
+                slot.as_ref().map(|note| SourceRevision {
+                    source_id: (*id).to_owned(),
+                    revision_id: format!("r{}", note.revision),
+                })
+            })
+            .collect();
+    }
+    vec![
         SourceRevision {
             source_id: "note-a".to_owned(),
             revision_id: "r2".to_owned(),
@@ -54,6 +110,7 @@ fn revisions() -> [SourceRevision; 2] {
 fn scope(
     auth: &mut DirectoryAuth,
     grants: &GrantSet,
+    notes: Option<&Notes>,
     token: &str,
     at: u64,
 ) -> anyhow::Result<Value> {
@@ -61,7 +118,7 @@ fn scope(
         anyhow::bail!("session is invalid or expired");
     };
 
-    let allowed_revisions: BTreeSet<_> = revisions()
+    let allowed_revisions: BTreeSet<_> = revisions(notes)
         .into_iter()
         .filter(|revision| {
             let object = format!("{}@{}", revision.source_id, revision.revision_id);
@@ -93,23 +150,63 @@ fn scope(
             .filter(|grant| grants.is_live(&grant.id, at))
             .count(),
     )?;
-    let allowed_edges = if identity == OWNER {
+    let allowed_edges = if identity == OWNER && notes.is_none() {
         BTreeSet::from(["a-to-b".to_owned()])
     } else {
         BTreeSet::new()
     };
+    let mut documents = Vec::new();
+    if let Some(notes) = notes {
+        for (source, slot) in SOURCES.iter().zip(notes) {
+            if let Some(note) = slot {
+                let revision = SourceRevision {
+                    source_id: (*source).to_owned(),
+                    revision_id: format!("r{}", note.revision),
+                };
+                if allowed_revisions.contains(&revision) {
+                    documents.push(json!({
+                        "source": revision, "text": note.text, "current": true, "links": [],
+                        "provenance_id": format!("pub-local-{source}-r{}", note.revision),
+                    }));
+                }
+            }
+        }
+    }
     Ok(json!({
+        "documents": documents,
         "reader_id": identity.clone(),
         "scope": ReaderScope { reader_id: identity, policy_epoch, allowed_revisions, allowed_edges }
     }))
 }
 
-fn sample_grant(id: String) -> Grant {
+fn grant_object(notes: Option<&Notes>) -> anyhow::Result<String> {
+    match notes {
+        None => Ok("note-a@r2".to_owned()),
+        Some([Some(note), _]) => Ok(format!("note-a@r{}", note.revision)),
+        _ => anyhow::bail!("publish note-a first"),
+    }
+}
+
+fn live_grants(grants: &GrantSet, object: &str, at: u64) -> Vec<GrantId> {
+    let scope = Scope::Object(object.to_owned());
+    grants
+        .grants()
+        .filter(|grant| {
+            grant.issuer == OWNER
+                && grant.subject == Subject::Identity(RECIPIENT.to_owned())
+                && grant.scopes.contains(&scope)
+                && grants.is_live(&grant.id, at)
+        })
+        .map(|grant| grant.id.clone())
+        .collect()
+}
+
+fn note_grant(id: String, object: &str) -> Grant {
     Grant {
         id: GrantId(id),
         issuer: OWNER.to_owned(),
         subject: Subject::Identity(RECIPIENT.to_owned()),
-        scopes: BTreeSet::from([Scope::Object("note-a@r2".to_owned())]),
+        scopes: BTreeSet::from([Scope::Object(object.to_owned())]),
         operations: BTreeSet::from([Operation::Read]),
         duration: Duration::Standing,
         delegation: Default::default(),
@@ -125,7 +222,7 @@ fn require_owner(auth: &mut DirectoryAuth, token: &str, at: u64) -> anyhow::Resu
     Ok(())
 }
 
-fn persist_grants(path: &Path, grants: &GrantSet) -> anyhow::Result<()> {
+fn persist(path: &Path, grants: &GrantSet, notes: Option<&Notes>) -> anyhow::Result<()> {
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -145,7 +242,16 @@ fn persist_grants(path: &Path, grants: &GrantSet) -> anyhow::Result<()> {
     }
     let write = (|| -> anyhow::Result<()> {
         let mut file = options.open(&temporary)?;
-        serde_json::to_writer(&mut file, &grants.to_snapshot())?;
+        if let Some(notes) = notes {
+            let snapshot = Snapshot {
+                format: FORMAT.to_owned(),
+                grants: grants.to_snapshot(),
+                notes: notes.clone(),
+            };
+            serde_json::to_writer(&mut file, &snapshot)?;
+        } else {
+            serde_json::to_writer(&mut file, &grants.to_snapshot())?;
+        }
         file.write_all(b"\n")?;
         file.sync_all()?;
         fs::rename(&temporary, path)?;
@@ -158,24 +264,42 @@ fn persist_grants(path: &Path, grants: &GrantSet) -> anyhow::Result<()> {
     write
 }
 
-fn load_grants(path: &Path) -> anyhow::Result<GrantSet> {
+fn load(path: &Path, local: bool) -> anyhow::Result<(GrantSet, Option<Notes>)> {
     match fs::read(path) {
+        Ok(bytes) if local => {
+            let snapshot: Snapshot = serde_json::from_slice(&bytes)?;
+            anyhow::ensure!(snapshot.format == FORMAT, "unexpected notebook format");
+            for note in snapshot.notes.iter().flatten() {
+                anyhow::ensure!(note.revision > 0, "invalid revision");
+                validate_text(&note.text)?;
+            }
+            Ok((
+                GrantSet::from_snapshot(snapshot.grants)?,
+                Some(snapshot.notes),
+            ))
+        }
         Ok(bytes) => {
             let snapshot: id_grants::GrantSetSnapshot = serde_json::from_slice(&bytes)?;
-            Ok(GrantSet::from_snapshot(snapshot)?)
+            Ok((GrantSet::from_snapshot(snapshot)?, None))
         }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(GrantSet::new()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            Ok((GrantSet::new(), local.then_some([None, None])))
+        }
         Err(error) => Err(error.into()),
     }
 }
 
-fn next_grant_id(grants: &GrantSet) -> String {
+fn next_grant_id(grants: &GrantSet, object: &str) -> String {
+    let prefix = format!(
+        "atlas-notes-reader-a-{}-to-reader-b",
+        object.replace('@', "-")
+    );
     let mut suffix = 0_u64;
     loop {
         let candidate = if suffix == 0 {
-            GRANT_ID_PREFIX.to_owned()
+            prefix.clone()
         } else {
-            format!("{GRANT_ID_PREFIX}-{suffix}")
+            format!("{prefix}-{suffix}")
         };
         if grants.get(&GrantId(candidate.clone())).is_none() {
             return candidate;
@@ -187,12 +311,14 @@ fn next_grant_id(grants: &GrantSet) -> String {
 fn handle(
     auth: &mut DirectoryAuth,
     grants: &mut GrantSet,
+    notes: &mut Option<Notes>,
     sessions: &mut HashMap<String, String>,
     state_path: &Path,
     request: Request,
 ) -> anyhow::Result<Value> {
     let at = now()?;
     match request {
+        Request::Ready => Ok(json!({"ready": true})),
         Request::Session { account } => {
             let principal = match account.as_str() {
                 "reader-a" => OWNER,
@@ -209,73 +335,102 @@ fn handle(
             sessions.insert(account, token.clone());
             Ok(json!({"token": token}))
         }
-        Request::Scope { token } => scope(auth, grants, &token, at),
+        Request::Scope { token } => scope(auth, grants, notes.as_ref(), &token, at),
+        Request::Write {
+            token,
+            source,
+            text,
+        } => {
+            require_owner(auth, &token, at)?;
+            validate_text(&text)?;
+            let index = SOURCES
+                .iter()
+                .position(|id| *id == source)
+                .ok_or_else(|| anyhow::anyhow!("unknown source"))?;
+            let current = notes
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("authoring disabled"))?;
+            let previous = current[index].as_ref().map_or(0, |note| note.revision);
+            let revision = previous
+                .checked_add(1)
+                .ok_or_else(|| anyhow::anyhow!("revision limit"))?;
+            let mut updated = current.clone();
+            updated[index] = Some(Note { revision, text });
+            let mut access = grants.clone();
+            if index == 0 && previous != 0 {
+                for id in live_grants(grants, &grant_object(Some(current))?, at) {
+                    access.revoke(&id);
+                }
+            }
+            persist(state_path, &access, Some(&updated))?;
+            *notes = Some(updated);
+            *grants = access;
+            Ok(json!({"published": [format!("{source}@r{revision}")]}))
+        }
         Request::Publish { token } => {
+            anyhow::ensure!(notes.is_none(), "sample publishing disabled");
             require_owner(auth, &token, at)?;
             Ok(json!({"published": ["note-a@r2", "note-b@r1"]}))
         }
         Request::Grant { token } => {
             require_owner(auth, &token, at)?;
-            let already_granted = grants.grants().any(|grant| {
-                grant.issuer == OWNER
-                    && grant.subject == Subject::Identity(RECIPIENT.to_owned())
-                    && grant
-                        .scopes
-                        .contains(&Scope::Object("note-a@r2".to_owned()))
-                    && grants.is_live(&grant.id, at)
-            });
+            let object = grant_object(notes.as_ref())?;
+            let already_granted = !live_grants(grants, &object, at).is_empty();
             if already_granted {
                 return Ok(
-                    json!({"granted": "note-a@r2", "recipient": "reader-b", "already_active": true}),
+                    json!({"granted": object, "recipient": "reader-b", "already_active": true}),
                 );
             }
-            let grant_id = next_grant_id(grants);
+            let grant_id = next_grant_id(grants, &object);
             let mut updated = grants.clone();
-            updated.insert_root(sample_grant(grant_id))?;
-            persist_grants(state_path, &updated)?;
+            updated.insert_root(note_grant(grant_id, &object))?;
+            persist(state_path, &updated, notes.as_ref())?;
             *grants = updated;
-            Ok(json!({"granted": "note-a@r2", "recipient": "reader-b", "already_active": false}))
+            Ok(json!({"granted": object, "recipient": "reader-b", "already_active": false}))
         }
         Request::Revoke { token } => {
             require_owner(auth, &token, at)?;
-            let ids: Vec<_> = grants
-                .grants()
-                .filter(|grant| {
-                    grant.issuer == OWNER
-                        && grant.subject == Subject::Identity(RECIPIENT.to_owned())
-                        && grant
-                            .scopes
-                            .contains(&Scope::Object("note-a@r2".to_owned()))
-                        && grants.is_live(&grant.id, at)
-                })
-                .map(|grant| grant.id.clone())
-                .collect();
+            let object = grant_object(notes.as_ref())?;
+            let ids = live_grants(grants, &object, at);
             if !ids.is_empty() {
                 let mut updated = grants.clone();
                 for id in &ids {
                     updated.revoke(id);
                 }
-                persist_grants(state_path, &updated)?;
+                persist(state_path, &updated, notes.as_ref())?;
                 *grants = updated;
             }
-            Ok(json!({"revoked": !ids.is_empty(), "scope": "note-a@r2", "recipient": "reader-b"}))
+            Ok(json!({"revoked": !ids.is_empty(), "scope": object, "recipient": "reader-b"}))
         }
     }
 }
 
-fn state_path() -> anyhow::Result<PathBuf> {
+fn state_path() -> anyhow::Result<(PathBuf, bool)> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    if args.len() != 2 || args[0] != "--state" || args[1].is_empty() {
-        anyhow::bail!("usage: id-atlas-notes-access --state PATH");
+    if args.len() != 2 || (args[0] != "--state" && args[0] != "--notebook") || args[1].is_empty() {
+        anyhow::bail!("usage: id-atlas-notes-access (--state PATH | --notebook PATH)");
     }
-    Ok(PathBuf::from(&args[1]))
+    Ok((PathBuf::from(&args[1]), args[0] == "--notebook"))
 }
 
 fn main() -> anyhow::Result<()> {
-    let state_path = state_path()?;
+    let (state_path, local) = state_path()?;
     let mut auth = DirectoryAuth::default();
     let mut sessions = HashMap::new();
-    let mut grants = load_grants(&state_path)?;
+    let _writer = if local {
+        let mut path = state_path.as_os_str().to_owned();
+        path.push(".lock");
+        let lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(path)?;
+        lock.try_lock()?;
+        Some(lock)
+    } else {
+        None
+    };
+    let (mut grants, mut notes) = load(&state_path, local)?;
 
     let stdin = io::stdin();
     let mut stdout = io::BufWriter::new(io::stdout().lock());
@@ -284,7 +439,14 @@ fn main() -> anyhow::Result<()> {
             Ok(line) => match serde_json::from_str::<Request>(&line)
                 .map_err(anyhow::Error::from)
                 .and_then(|request| {
-                    handle(&mut auth, &mut grants, &mut sessions, &state_path, request)
+                    handle(
+                        &mut auth,
+                        &mut grants,
+                        &mut notes,
+                        &mut sessions,
+                        &state_path,
+                        request,
+                    )
                 }) {
                 Ok(value) => value,
                 Err(error) => json!({"error": error.to_string()}),

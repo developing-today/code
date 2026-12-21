@@ -768,7 +768,10 @@ fn export_missing_local_image_is_accounted_not_paragraphised() {
          \n\
          ![Ext](https://example.com/ext.png)\n";
     let archive = ExportArchive::from_files(BTreeMap::from([
-        (format!("Alpha {ALPHA_HEX}.md"), alpha_md.as_bytes().to_vec()),
+        (
+            format!("Alpha {ALPHA_HEX}.md"),
+            alpha_md.as_bytes().to_vec(),
+        ),
         ("present.png".to_owned(), PICTURE.to_vec()),
     ]))
     .unwrap();

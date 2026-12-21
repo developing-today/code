@@ -62,6 +62,21 @@ fn die<T>(msg: impl Into<String>) -> R<T> {
     Err(Die(msg.into()))
 }
 
+/// User-facing error after the failed session has been committed.
+fn exhausted_dispatch_error(handle: &str, attempts: &[Value]) -> Die {
+    let mut message = format!(
+        "dispatch failed on all {} attempted surfaces; inspect the failed session with \
+         `fleet queue session status {handle} --json`",
+        attempts.len()
+    );
+    for attempt in attempts {
+        let surface = attempt["surface"].as_str().unwrap_or("unknown surface");
+        let error = attempt["error"].as_str().unwrap_or("unknown error");
+        message.push_str(&format!("\n{surface}: {error}"));
+    }
+    Die(message)
+}
+
 // -------------------------------------------------------------------- time
 
 fn civil_from_days(z: i64) -> (i64, u32, u32) {
@@ -1059,15 +1074,17 @@ pub fn decide(
 /// queued carries its claim handle and job. Once the coordinator
 /// grants the claim, dispatch the stored job on the granted surface,
 /// confirm the slot, and move the record off `queued`. A failed
-/// dispatch releases the slot and fails the session. Best-effort: an
-/// unreachable coordinator or a claim that is not granted leaves the
-/// record queued for the next status call.
+/// dispatch releases the slot and fails the session. An explicit
+/// coordinator expiry before dispatch terminalizes the local session;
+/// an unreachable coordinator or any other non-granted claim leaves
+/// the record queued for the next status call.
 fn complete_queued_session(
     store: &mut Value,
     handle: &str,
     rec: &mut Value,
     registry: &Value,
     gh: &dyn Gh,
+    coord: &dyn coordinator::CoordinatorRemote,
 ) {
     if rec.get("state").and_then(Value::as_str) != Some("queued") {
         return;
@@ -1079,13 +1096,19 @@ fn complete_queued_session(
     else {
         return;
     };
-    let coord = coordinator::coordinator();
     let Ok(status) = coord.claim_status(&claim_handle) else {
         return;
     };
     let claim = status.get("claim").cloned().unwrap_or(Value::Null);
-    if claim.get("state").and_then(Value::as_str) != Some("granted") {
-        return;
+    match claim.get("state").and_then(Value::as_str) {
+        Some("granted") => {}
+        Some("expired") if rec.get("run_id").is_some_and(Value::is_null) => {
+            rec["state"] = json!("expired");
+            rec["note"] = json!("coordinator claim expired before dispatch");
+            rec["updated_at"] = json!(now_iso());
+            return;
+        }
+        _ => return,
     }
     let Some(mut job) = rec.get("job").and_then(Job::from_json) else {
         return;
@@ -1211,7 +1234,8 @@ fn refresh_session(store: &mut Value, handle: &str, registry: &Value, gh: &dyn G
                 state_file()
             ))
         })?;
-    complete_queued_session(store, handle, &mut rec, registry, gh);
+    let coord = coordinator::coordinator();
+    complete_queued_session(store, handle, &mut rec, registry, gh, coord.as_ref());
     let run_id = rec.get("run_id").and_then(|r| r.as_i64());
     let surface_id = rec
         .get("surface")
@@ -2068,7 +2092,7 @@ fn run_dispatch(args: &[String]) -> R<i32> {
                                     &reasoning,
                                 );
                                 commit_new_session(&failed, None, &*remote)?;
-                                return Err(e);
+                                return Err(exhausted_dispatch_error(&handle, &dispatch_attempts));
                             }
                         }
                     }
@@ -2411,6 +2435,55 @@ mod tests {
     use std::collections::HashMap as Map2;
 
     const FIXED_NOW: i64 = 1_767_225_600; // 2026-01-01T00:00:00Z
+
+    /// Oracle: each ordered attempt must survive verbatim in the terminal
+    /// diagnostic, together with the committed session's lookup command.
+    /// Covers a pinned attempt and every prefix of the fallback cascade.
+    #[test]
+    fn exhausted_dispatch_error_preserves_session_and_ordered_attempts() {
+        let attempts = [
+            json!({"surface": "fleet-forks", "error": "HTTP 422: Actions disabled"}),
+            json!({"surface": "fleet-org", "error": "HTTP 403: forbidden"}),
+            json!({"surface": "fleet-org-blacksmith", "error": "HTTP 422: runner disabled"}),
+        ];
+        for count in 1..=attempts.len() {
+            let error = exhausted_dispatch_error("fp_test", &attempts[..count]).0;
+            assert!(error.contains("fleet queue session status fp_test --json"));
+            let mut remaining = error.as_str();
+            for attempt in &attempts[..count] {
+                let expected = format!(
+                    "{}: {}",
+                    attempt["surface"].as_str().unwrap(),
+                    attempt["error"].as_str().unwrap()
+                );
+                let (_, tail) = remaining.split_once(&expected).expect(&expected);
+                remaining = tail;
+            }
+            for attempt in &attempts[count..] {
+                assert!(!error.contains(attempt["surface"].as_str().unwrap()));
+            }
+        }
+    }
+
+    proptest::proptest! {
+        /// Oracle: terminal diagnostic lines equal the ordered source attempts;
+        /// rendering must not drop, reorder, or rewrite an individual error.
+        #[test]
+        fn exhausted_dispatch_error_keeps_attempt_lines(
+            attempts in proptest::collection::vec(("[a-z-]{1,24}", "[^\\r\\n]{0,100}"), 1..12)
+        ) {
+            let values: Vec<Value> = attempts.iter()
+                .map(|(surface, error)| json!({"surface": surface, "error": error}))
+                .collect();
+            let message = exhausted_dispatch_error("fp_property", &values).0;
+            let expected = attempts.iter()
+                .map(|(surface, error)| format!("{surface}: {error}"))
+                .collect::<Vec<_>>().join("\n");
+            let (_, actual) = message.split_once('\n').unwrap();
+            proptest::prop_assert_eq!(actual, expected);
+            proptest::prop_assert!(message.contains("fleet queue session status fp_property --json"));
+        }
+    }
 
     /// Tests that set the process-wide FLEET_PLACE_STATE variable
     /// must not run concurrently (parallel test threads would
@@ -3387,6 +3460,148 @@ mod tests {
         );
         unsafe { std::env::remove_var("FLEET_PLACE_STATE") };
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    struct SessionCoordinator {
+        status: Result<Value, String>,
+        confirms: RefCell<Vec<(String, Option<i64>)>>,
+        releases: RefCell<Vec<(String, Option<f64>)>>,
+    }
+
+    impl coordinator::CoordinatorRemote for SessionCoordinator {
+        fn claim(
+            &self,
+            _handle: &str,
+            _surface: &str,
+            _seat: &str,
+            _est_minutes: f64,
+            _allow_paid: f64,
+        ) -> Result<Value, String> {
+            unreachable!("queued-session completion does not claim")
+        }
+
+        fn confirm(&self, handle: &str, run_id: Option<i64>) -> Result<Value, String> {
+            self.confirms
+                .borrow_mut()
+                .push((handle.to_string(), run_id));
+            Ok(json!({"confirmed": true}))
+        }
+
+        fn release(&self, handle: &str, actual_minutes: Option<f64>) -> Result<Value, String> {
+            self.releases
+                .borrow_mut()
+                .push((handle.to_string(), actual_minutes));
+            Ok(json!({"released": true}))
+        }
+
+        fn claim_status(&self, _handle: &str) -> Result<Value, String> {
+            self.status.clone()
+        }
+
+        fn load(&self) -> Result<Value, String> {
+            unreachable!("queued-session completion does not load owner state")
+        }
+    }
+
+    fn queued_session_record() -> Value {
+        json!({
+            "handle": "fp_expired",
+            "state": "queued",
+            "claim_handle": "cq_expired",
+            "run_id": null,
+            "job": {"repo": "developing-today/code", "command": "true"}
+        })
+    }
+
+    #[test]
+    fn expired_coordinator_claim_terminalizes_queued_session_without_dispatch() {
+        let coord = SessionCoordinator {
+            status: Ok(json!({"found": true, "claim": {"state": "expired"}})),
+            confirms: RefCell::new(Vec::new()),
+            releases: RefCell::new(Vec::new()),
+        };
+        let mut store = json!({"blacksmith_dispatches": []});
+        let mut rec = queued_session_record();
+
+        complete_queued_session(
+            &mut store,
+            "fp_expired",
+            &mut rec,
+            &registry(),
+            &FakeGh::default(),
+            &coord,
+        );
+
+        assert_eq!(rec["state"], json!("expired"));
+        assert_eq!(rec["run_id"], Value::Null);
+        assert_eq!(rec["claim_handle"], json!("cq_expired"));
+        assert!(
+            rec["note"]
+                .as_str()
+                .unwrap()
+                .contains("claim expired before dispatch")
+        );
+        assert!(!rec["updated_at"].as_str().unwrap().is_empty());
+        assert!(coord.confirms.borrow().is_empty());
+        assert!(coord.releases.borrow().is_empty());
+        assert!(
+            store["blacksmith_dispatches"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn expired_claim_does_not_terminalize_session_with_a_run_id() {
+        let coord = SessionCoordinator {
+            status: Ok(json!({"found": true, "claim": {"state": "expired"}})),
+            confirms: RefCell::new(Vec::new()),
+            releases: RefCell::new(Vec::new()),
+        };
+        let mut store = json!({"blacksmith_dispatches": []});
+        let mut rec = queued_session_record();
+        rec["run_id"] = json!(4242);
+
+        complete_queued_session(
+            &mut store,
+            "fp_expired",
+            &mut rec,
+            &registry(),
+            &FakeGh::default(),
+            &coord,
+        );
+
+        assert_eq!(rec["state"], json!("queued"));
+        assert_eq!(rec["run_id"], json!(4242));
+        assert!(rec.get("note").is_none());
+        assert!(coord.confirms.borrow().is_empty());
+        assert!(coord.releases.borrow().is_empty());
+    }
+
+    #[test]
+    fn coordinator_status_error_keeps_queued_session_retryable() {
+        let coord = SessionCoordinator {
+            status: Err("temporary read failure".to_string()),
+            confirms: RefCell::new(Vec::new()),
+            releases: RefCell::new(Vec::new()),
+        };
+        let mut store = json!({"blacksmith_dispatches": []});
+        let mut rec = queued_session_record();
+
+        complete_queued_session(
+            &mut store,
+            "fp_expired",
+            &mut rec,
+            &registry(),
+            &FakeGh::default(),
+            &coord,
+        );
+
+        assert_eq!(rec["state"], json!("queued"));
+        assert!(rec.get("note").is_none());
+        assert!(coord.confirms.borrow().is_empty());
+        assert!(coord.releases.borrow().is_empty());
     }
 
     #[test]

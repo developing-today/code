@@ -7,8 +7,14 @@
  */
 import { expect, test } from "bun:test";
 import {
-  asyncCollectorStore, landSnapshot, landSnapshotAsync, loadRegistry, loadRegistryAsync,
-  recordIngestFinding, recordIngestFindingAsync, type LandedSnapshot,
+  asyncCollectorStore,
+  landSnapshot,
+  landSnapshotAsync,
+  loadRegistry,
+  loadRegistryAsync,
+  recordIngestFinding,
+  recordIngestFindingAsync,
+  type LandedSnapshot,
 } from "../src/collector/store.ts";
 import { runHostedCollector, type CollectorDeps } from "../src/collector/collector.ts";
 import { IngestDO, MemoryIngestStorage, type IngestState } from "../src/collector/ingest-do.ts";
@@ -24,31 +30,79 @@ const REPO = "example/project";
 function item(number: number): ProjectPoolItem {
   const url = `https://github.com/${REPO}/issues/${number}`;
   return {
-    id: `PVTI_${number}`, ref: `${REPO}#${number}`, repo: REPO, number,
-    title: `item ${number}`, url, issueUrl: url, projectUrl: "https://github.com/orgs/example/projects/1",
-    contentKind: "issue", state: "open", status: "Todo", area: null, horizon: null, kind: null,
-    databaseId: number * 10, author: "fixture", labels: ["fixture"],
-    parentRef: `${REPO}#90`, epicRef: `${REPO}#80`, blockedBy: [`${REPO}#70`], blocks: [],
-    historicalParentRefs: [`${REPO}#60`], spawnRollup: { total: 1, done: 0, inProgress: 1, blocking: [] },
+    id: `PVTI_${number}`,
+    ref: `${REPO}#${number}`,
+    repo: REPO,
+    number,
+    title: `item ${number}`,
+    url,
+    issueUrl: url,
+    projectUrl: "https://github.com/orgs/example/projects/1",
+    contentKind: "issue",
+    state: "open",
+    status: "Todo",
+    area: null,
+    horizon: null,
+    kind: null,
+    databaseId: number * 10,
+    author: "fixture",
+    labels: ["fixture"],
+    parentRef: `${REPO}#90`,
+    epicRef: `${REPO}#80`,
+    blockedBy: [`${REPO}#70`],
+    blocks: [],
+    historicalParentRefs: [`${REPO}#60`],
+    spawnRollup: { total: 1, done: 0, inProgress: 1, blocking: [] },
     edgeDiagnostics: [{ relation: "parent", state: "unavailable", target: `${REPO}#90` }],
-    milestone: { title: "next", dueOn: null, closedAt: null }, subIssuesSummary: { total: 1, completed: 0 },
+    milestone: { title: "next", dueOn: null, closedAt: null },
+    subIssuesSummary: { total: 1, completed: 0 },
     updatedAt: NOW,
   };
 }
-function snapshot(boardId: string, id: string, items: ProjectPoolItem[], bodies?: ReadonlyMap<string, string>): LandedSnapshot {
+function snapshot(
+  boardId: string,
+  id: string,
+  items: ProjectPoolItem[],
+  bodies?: ReadonlyMap<string, string>,
+): LandedSnapshot {
   return {
-    snapshotId: id, boardId, generatedAt: NOW, now: NOW, items, bodies,
+    snapshotId: id,
+    boardId,
+    generatedAt: NOW,
+    now: NOW,
+    items,
+    bodies,
     counts: { reportedTotal: items.length + 1, emittedEntries: items.length },
-    audit: { title: "fixture", number: 1, url: "https://github.com/orgs/example/projects/1", generatedAt: NOW,
-      totalItems: items.length, fields: [], views: [], counts: { status: {}, area: {}, repo: {} } },
+    audit: {
+      title: "fixture",
+      number: 1,
+      url: "https://github.com/orgs/example/projects/1",
+      generatedAt: NOW,
+      totalItems: items.length,
+      fields: [],
+      views: [],
+      counts: { status: {}, area: {}, repo: {} },
+    },
   };
 }
 function metadata(lane: string): string {
   const block = {
-    pm_meta: 1, direct_parent: { repo: REPO, number: 90, kind: "epic" }, links: [],
+    pm_meta: 1,
+    direct_parent: { repo: REPO, number: 90, kind: "epic" },
+    links: [],
     lineage: { design: null, roadmap_item: null, priority: null },
-    provenance: { queue_id: null, session_id: "fixture", lane, host: null, worktree: null,
-      picked_up_at: null, work_started_at: null, created_at: null, model: null, lane_start_issues: [] },
+    provenance: {
+      queue_id: null,
+      session_id: "fixture",
+      lane,
+      host: null,
+      worktree: null,
+      picked_up_at: null,
+      work_started_at: null,
+      created_at: null,
+      model: null,
+      lane_start_issues: [],
+    },
   };
   return `<!-- pm-metadata:start -->\n\`\`\`json\n${JSON.stringify(block)}\n\`\`\`\n<!-- pm-metadata:end -->`;
 }
@@ -56,12 +110,25 @@ async function database() {
   const handle = openTenantDb();
   applyMigrations(handle.sql, await tenantStoreMigrations(), () => NOW);
   for (const [index, boardId] of ["a", "b"].entries()) {
-    handle.sql.run(`INSERT INTO pm_boards (board_id, org, number, node_id, url, role, sibling_order, title, recorded_at)
+    handle.sql.run(
+      `INSERT INTO pm_boards (board_id, org, number, node_id, url, role, sibling_order, title, recorded_at)
       VALUES (?, 'example', ?, ?, ?, 'project', ?, ?, ?)`,
-      [boardId, index + 1, `PVT_${boardId}`, `https://github.com/orgs/example/projects/${index + 1}`, index, boardId, NOW]);
+      [
+        boardId,
+        index + 1,
+        `PVT_${boardId}`,
+        `https://github.com/orgs/example/projects/${index + 1}`,
+        index,
+        boardId,
+        NOW,
+      ],
+    );
   }
-  handle.sql.run(`INSERT INTO pm_writer_leases (board_id, writer, epoch, heartbeat_at, updated_at)
-    VALUES ('a', 'hosted', 7, ?, ?)`, [NOW, NOW]);
+  handle.sql.run(
+    `INSERT INTO pm_writer_leases (board_id, writer, epoch, heartbeat_at, updated_at)
+    VALUES ('a', 'hosted', 7, ?, ?)`,
+    [NOW, NOW],
+  );
   return handle;
 }
 
@@ -75,7 +142,10 @@ function transactionalD1(sql: SqlDb) {
     prepare(query) {
       const entry = { sql: query, params: [] as readonly AsyncSqlValue[] };
       const statement: D1PreparedStatementLike = {
-        bind(...params) { entry.params = params; return statement; },
+        bind(...params) {
+          entry.params = params;
+          return statement;
+        },
         async all<T>() {
           if (!query.startsWith("SELECT")) throw new Error("writes must use batch");
           reads.push(query);
@@ -93,13 +163,22 @@ function transactionalD1(sql: SqlDb) {
       });
       batches.push(entries.map((entry) => entry.sql));
       await beforeCommit?.();
-      return sql.transaction(() => entries.map((entry) => {
-        sql.run(entry.sql, entry.params);
-        return { success: true };
-      }));
+      return sql.transaction(() =>
+        entries.map((entry) => {
+          sql.run(entry.sql, entry.params);
+          return { success: true };
+        }),
+      );
     },
   };
-  return { binding, batches, reads, gate: (fn: () => Promise<void>) => { beforeCommit = fn; } };
+  return {
+    binding,
+    batches,
+    reads,
+    gate: (fn: () => Promise<void>) => {
+      beforeCommit = fn;
+    },
+  };
 }
 function state(sql: SqlDb) {
   return {
@@ -117,10 +196,30 @@ test("async landing matches the sync SQLite oracle across replacement, empty poo
     const adapter = d1AtomicDb(d1.binding);
     const steps = [
       snapshot("b", "b1", [item(9)]), // no lease => epoch zero
-      snapshot("a", "a1", [item(1), item(2)], new Map([[item(1).ref, metadata("first")], [item(2).ref, metadata("old")]])),
-      snapshot("a", "a2", [item(1), { ...item(2), state: "closed" as const, closedAt: NOW }],
-        new Map([[item(1).ref, metadata("updated")], [item(2).ref, metadata("bad").replace('"pm_meta":1', '"pm_meta":99')]])),
-      snapshot("a", "a3", [item(1)], new Map([[item(1).ref, "<!-- pm-metadata:start -->\nnot json\n<!-- pm-metadata:end -->"]])),
+      snapshot(
+        "a",
+        "a1",
+        [item(1), item(2)],
+        new Map([
+          [item(1).ref, metadata("first")],
+          [item(2).ref, metadata("old")],
+        ]),
+      ),
+      snapshot(
+        "a",
+        "a2",
+        [item(1), { ...item(2), state: "closed" as const, closedAt: NOW }],
+        new Map([
+          [item(1).ref, metadata("updated")],
+          [item(2).ref, metadata("bad").replace('"pm_meta":1', '"pm_meta":99')],
+        ]),
+      ),
+      snapshot(
+        "a",
+        "a3",
+        [item(1)],
+        new Map([[item(1).ref, "<!-- pm-metadata:start -->\nnot json\n<!-- pm-metadata:end -->"]]),
+      ),
       snapshot("a", "a4", []),
     ];
     for (const step of steps) {
@@ -132,14 +231,21 @@ test("async landing matches the sync SQLite oracle across replacement, empty poo
     expect(d1.reads).toEqual(steps.map(() => "SELECT epoch FROM pm_writer_leases WHERE board_id = ?"));
     expect(d1.batches[1]).toHaveLength(6); // header, delete, 2 items, 2 metadata copies
     expect(async.sql.all("SELECT board_id, epoch FROM pm_snapshots ORDER BY snapshot_id")).toEqual([
-      { board_id: "a", epoch: 7 }, { board_id: "a", epoch: 7 }, { board_id: "a", epoch: 7 },
-      { board_id: "a", epoch: 7 }, { board_id: "b", epoch: 0 },
+      { board_id: "a", epoch: 7 },
+      { board_id: "a", epoch: 7 },
+      { board_id: "a", epoch: 7 },
+      { board_id: "a", epoch: 7 },
+      { board_id: "b", epoch: 0 },
     ]);
     expect(async.sql.all("SELECT board_id FROM pm_items")).toEqual([{ board_id: "b" }]);
     expect(async.sql.all("SELECT provenance_lane FROM pm_item_metadata ORDER BY ref")).toEqual([
-      { provenance_lane: "updated" }, { provenance_lane: "old" },
+      { provenance_lane: "updated" },
+      { provenance_lane: "old" },
     ]);
-  } finally { sync.db.close(); async.db.close(); }
+  } finally {
+    sync.db.close();
+    async.db.close();
+  }
 });
 
 test("late metadata failure rolls back header, deletion, item inserts and earlier metadata copies", async () => {
@@ -151,13 +257,22 @@ test("late metadata failure rolls back header, deletion, item inserts and earlie
     handle.sql.exec(`CREATE TRIGGER reject_last_metadata BEFORE INSERT ON pm_item_metadata
       WHEN NEW.ref = '${REPO}#3' BEGIN SELECT RAISE(ABORT, 'late metadata failure'); END`);
     const d1 = transactionalD1(handle.sql);
-    const next = snapshot("a", "failed", [item(2), item(3)],
-      new Map([[item(2).ref, metadata("new")], [item(3).ref, metadata("last")]]));
+    const next = snapshot(
+      "a",
+      "failed",
+      [item(2), item(3)],
+      new Map([
+        [item(2).ref, metadata("new")],
+        [item(3).ref, metadata("last")],
+      ]),
+    );
     await expect(landSnapshotAsync(d1AtomicDb(d1.binding), next)).rejects.toThrow("late metadata failure");
     expect(d1.batches).toHaveLength(1);
     expect(d1.batches[0]).toHaveLength(6);
     expect(state(handle.sql)).toEqual(before);
-  } finally { handle.db.close(); }
+  } finally {
+    handle.db.close();
+  }
 });
 
 test("landing remains pending until batch commits and propagates asynchronous rejection", async () => {
@@ -166,12 +281,20 @@ test("landing remains pending until batch commits and propagates asynchronous re
     const d1 = transactionalD1(handle.sql);
     let release!: () => void;
     let entered!: () => void;
-    const started = new Promise<void>((resolve) => { entered = resolve; });
-    const gate = new Promise<void>((resolve) => { release = resolve; });
-    d1.gate(async () => { entered(); await gate; });
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    d1.gate(async () => {
+      entered();
+      await gate;
+    });
     let settled = false;
-    const landing = landSnapshotAsync(d1AtomicDb(d1.binding), snapshot("a", "pending", [item(1)]))
-      .then(() => { settled = true; });
+    const landing = landSnapshotAsync(d1AtomicDb(d1.binding), snapshot("a", "pending", [item(1)])).then(() => {
+      settled = true;
+    });
     await started;
     expect(settled).toBe(false);
     expect(state(handle.sql).snapshots).toEqual([]);
@@ -180,10 +303,16 @@ test("landing remains pending until batch commits and propagates asynchronous re
     expect(settled).toBe(true);
     expect(state(handle.sql).snapshots).toHaveLength(1);
     const before = state(handle.sql);
-    d1.gate(async () => { throw new Error("batch rejected"); });
-    await expect(landSnapshotAsync(d1AtomicDb(d1.binding), snapshot("a", "rejected", []))).rejects.toThrow("batch rejected");
+    d1.gate(async () => {
+      throw new Error("batch rejected");
+    });
+    await expect(landSnapshotAsync(d1AtomicDb(d1.binding), snapshot("a", "rejected", []))).rejects.toThrow(
+      "batch rejected",
+    );
     expect(state(handle.sql)).toEqual(before);
-  } finally { handle.db.close(); }
+  } finally {
+    handle.db.close();
+  }
 });
 
 test("D1 atomic adapter rejects failed/malformed batch results and read failures before writes", async () => {
@@ -191,22 +320,37 @@ test("D1 atomic adapter rejects failed/malformed batch results and read failures
   try {
     const fake = transactionalD1(handle.sql);
     for (const result of [[], [{ success: false }], [{ success: true }, { success: false }]]) {
-      const binding: D1AtomicDatabaseLike = { ...fake.binding, async batch() { return result; } };
-      await expect(landSnapshotAsync(d1AtomicDb(binding), snapshot("a", "bad", []))).rejects.toThrow("D1 atomic batch failed or returned a malformed result");
+      const binding: D1AtomicDatabaseLike = {
+        ...fake.binding,
+        async batch() {
+          return result;
+        },
+      };
+      await expect(landSnapshotAsync(d1AtomicDb(binding), snapshot("a", "bad", []))).rejects.toThrow(
+        "D1 atomic batch failed or returned a malformed result",
+      );
     }
     const readFailure: D1AtomicDatabaseLike = {
       ...fake.binding,
-      prepare() { throw new Error("epoch unavailable"); },
+      prepare() {
+        throw new Error("epoch unavailable");
+      },
     };
-    await expect(landSnapshotAsync(d1AtomicDb(readFailure), snapshot("a", "read-failed", []))).rejects.toThrow("epoch unavailable");
+    await expect(landSnapshotAsync(d1AtomicDb(readFailure), snapshot("a", "read-failed", []))).rejects.toThrow(
+      "epoch unavailable",
+    );
     expect(fake.batches).toHaveLength(0);
     expect(state(handle.sql).snapshots).toEqual([]);
-  } finally { handle.db.close(); }
+  } finally {
+    handle.db.close();
+  }
 });
 
 function deferred() {
   let resolve!: () => void;
-  const promise = new Promise<void>((done) => { resolve = done; });
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
   return { promise, resolve };
 }
 
@@ -231,22 +375,45 @@ function collectorHarness(sql: SqlDb) {
       const headers = init?.headers as Record<string, string>;
       requests.push({ boardId, etag: headers["If-None-Match"] ?? null });
       const items = pages.get(boardId)!;
-      return new Response(JSON.stringify({ data: { node: {
-        title: boardId, number: boardId === "a" ? 1 : 2,
-        url: `https://github.com/orgs/example/projects/${boardId === "a" ? 1 : 2}`,
-        fields: { nodes: [] }, views: { nodes: [] }, items: {
-          totalCount: items.length, pageInfo: { hasNextPage: false, endCursor: null },
-          nodes: items.map((value) => ({
-            id: value.id, type: "ISSUE", fieldValues: { nodes: [{ name: value.kind, field: { name: "Kind" } }] },
-            content: {
-              number: value.number, title: value.title, body: "", state: "OPEN", url: value.url,
-              repository: { nameWithOwner: value.repo }, updatedAt: NOW, closedAt: null,
-              parent: value.parentRef ? { number: Number(value.parentRef.split("#")[1]), repository: { nameWithOwner: REPO } } : null,
-              labels: { nodes: [] }, blockedBy: { nodes: [] }, blocking: { nodes: [] },
+      return new Response(
+        JSON.stringify({
+          data: {
+            node: {
+              title: boardId,
+              number: boardId === "a" ? 1 : 2,
+              url: `https://github.com/orgs/example/projects/${boardId === "a" ? 1 : 2}`,
+              fields: { nodes: [] },
+              views: { nodes: [] },
+              items: {
+                totalCount: items.length,
+                pageInfo: { hasNextPage: false, endCursor: null },
+                nodes: items.map((value) => ({
+                  id: value.id,
+                  type: "ISSUE",
+                  fieldValues: { nodes: [{ name: value.kind, field: { name: "Kind" } }] },
+                  content: {
+                    number: value.number,
+                    title: value.title,
+                    body: "",
+                    state: "OPEN",
+                    url: value.url,
+                    repository: { nameWithOwner: value.repo },
+                    updatedAt: NOW,
+                    closedAt: null,
+                    parent: value.parentRef
+                      ? { number: Number(value.parentRef.split("#")[1]), repository: { nameWithOwner: REPO } }
+                      : null,
+                    labels: { nodes: [] },
+                    blockedBy: { nodes: [] },
+                    blocking: { nodes: [] },
+                  },
+                })),
+              },
             },
-          })),
-        },
-      } } }), { headers: { etag: `"${boardId}-${now}"` } });
+          },
+        }),
+        { headers: { etag: `"${boardId}-${now}"` } },
+      );
     },
     ingestDoFor(id) {
       let entry = dos.get(id);
@@ -258,10 +425,26 @@ function collectorHarness(sql: SqlDb) {
       }
       return entry;
     },
-    boardDoFor: (id) => ({ async snapshotLanded() { notifications.push(id); } }),
+    boardDoFor: (id) => ({
+      async snapshotLanded() {
+        notifications.push(id);
+      },
+    }),
     now: () => now,
   };
-  return { deps, d1, store, dos, storages, notifications, requests, pages, setNow: (value: string) => { now = value; } };
+  return {
+    deps,
+    d1,
+    store,
+    dos,
+    storages,
+    notifications,
+    requests,
+    pages,
+    setNow: (value: string) => {
+      now = value;
+    },
+  };
 }
 
 const NEXT = "2026-12-11T07:00:00.000Z";
@@ -280,9 +463,15 @@ test("oracle: pending async batch prevents cursor publication, notification and 
       return pending;
     };
     const entered = deferred();
-    h.d1.gate(async () => { entered.resolve(); await release.promise; });
+    h.d1.gate(async () => {
+      entered.resolve();
+      await release.promise;
+    });
     let settled = false;
-    running = runHostedCollector(h.deps).then((report) => { settled = true; return report; });
+    running = runHostedCollector(h.deps).then((report) => {
+      settled = true;
+      return report;
+    });
     await entered.promise;
     // Flush the collector's other async steps without releasing the batch.
     await new Promise((done) => setTimeout(done, 0));
@@ -294,7 +483,12 @@ test("oracle: pending async batch prevents cursor publication, notification and 
     const report = await running;
     expect(report).toMatchObject({ landedBoardIds: ["a", "b"], failedBoardIds: [] });
     expect(h.notifications).toEqual(["a", "b"]);
-  } finally { release.resolve(); await running; await Promise.all(landings); handle.db.close(); }
+  } finally {
+    release.resolve();
+    await running;
+    await Promise.all(landings);
+    handle.db.close();
+  }
 });
 
 test("oracle: rejected async landing preserves old rows and ETag, isolates boards and retries", async () => {
@@ -324,7 +518,9 @@ test("oracle: rejected async landing preserves old rows and ETag, isolates board
     h.requests.length = 0;
     expect((await runHostedCollector(h.deps)).landedBoardIds).toEqual(["a", "b"]);
     expect(h.requests[0]).toEqual({ boardId: "a", etag: oldCursor.etag });
-  } finally { handle.db.close(); }
+  } finally {
+    handle.db.close();
+  }
 });
 
 test("oracle: async commit followed by cursor rejection remains landed with cursorError and notification", async () => {
@@ -346,7 +542,9 @@ test("oracle: async commit followed by cursor rejection remains landed with curs
     expect(report.landedBoardIds).toEqual(["a", "b"]);
     expect(h.notifications).toEqual(["a", "b"]);
     expect((await h.deps.ingestDoFor("a").state()).etag).toBeNull();
-  } finally { handle.db.close(); }
+  } finally {
+    handle.db.close();
+  }
 });
 
 test("oracle: async diagnostics are awaited and rejection cannot abort unrelated boards", async () => {
@@ -364,9 +562,14 @@ test("oracle: async diagnostics are awaited and rejection cannot abort unrelated
     };
     handle.sql.exec(`CREATE TRIGGER reject_diagnostic BEFORE INSERT ON pm_reconcile_findings
       BEGIN SELECT RAISE(ABORT, 'diagnostic rejected'); END`);
-    h.deps.tokens = async () => { throw new Error("token unavailable"); };
+    h.deps.tokens = async () => {
+      throw new Error("token unavailable");
+    };
     let settled = false;
-    running = runHostedCollector(h.deps).then((report) => { settled = true; return report; });
+    running = runHostedCollector(h.deps).then((report) => {
+      settled = true;
+      return report;
+    });
     await entered.promise;
     await new Promise((done) => setTimeout(done, 0));
     expect(settled).toBe(false);
@@ -376,15 +579,23 @@ test("oracle: async diagnostics are awaited and rejection cannot abort unrelated
     h.setNow(NEXT);
     h.deps.tokens = async () => "fixture-token";
     const a = h.deps.ingestDoFor("a");
-    await a.runSerialized(async (value) => ({ result: null, next: {
-      ...value, rate: { limit: 1, remaining: 0, resetAt: 1893456000 },
-    } }));
+    await a.runSerialized(async (value) => ({
+      result: null,
+      next: {
+        ...value,
+        rate: { limit: 1, remaining: 0, resetAt: 1893456000 },
+      },
+    }));
     handle.sql.exec(`CREATE TRIGGER reject_landing BEFORE INSERT ON pm_snapshots
       WHEN NEW.board_id = 'b' BEGIN SELECT RAISE(ABORT, 'landing rejected'); END`);
     const report = await runHostedCollector(h.deps);
     expect(report.boards.map((board) => board.outcome)).toEqual(["deferred", "failed"]);
     expect(h.notifications).toEqual([]);
-  } finally { release.resolve(); await running; handle.db.close(); }
+  } finally {
+    release.resolve();
+    await running;
+    handle.db.close();
+  }
 });
 
 test("oracle: async registry waits before fetching and shares sync mapping, validation and diagnostic SQL", async () => {
@@ -394,7 +605,11 @@ test("oracle: async registry waits before fetching and shares sync mapping, vali
     const entered = deferred();
     const release = deferred();
     const load = h.store.loadRegistry;
-    h.store.loadRegistry = async () => { entered.resolve(); await release.promise; return load(); };
+    h.store.loadRegistry = async () => {
+      entered.resolve();
+      await release.promise;
+      return load();
+    };
     const running = runHostedCollector(h.deps);
     await entered.promise;
     expect(h.requests).toEqual([]);
@@ -403,11 +618,21 @@ test("oracle: async registry waits before fetching and shares sync mapping, vali
     const db = d1AtomicDb(h.d1.binding);
     expect(await loadRegistryAsync(db)).toEqual(loadRegistry(handle.sql));
     for (const boardId of ["a", "b"]) {
-      const input = { findingId: `sync-${boardId}`, boardId, kind: "ingest-deferred" as const,
-        severity: "warning" as const, summary: "fixture", detail: { resetAt: 1 }, now: NOW };
+      const input = {
+        findingId: `sync-${boardId}`,
+        boardId,
+        kind: "ingest-deferred" as const,
+        severity: "warning" as const,
+        summary: "fixture",
+        detail: { resetAt: 1 },
+        now: NOW,
+      };
       recordIngestFinding(handle.sql, input);
       await recordIngestFindingAsync(db, { ...input, findingId: `async-${boardId}` });
-      const rows = handle.sql.all<Record<string, unknown>>("SELECT * FROM pm_reconcile_findings WHERE board_id = ? ORDER BY finding_id", [boardId]);
+      const rows = handle.sql.all<Record<string, unknown>>(
+        "SELECT * FROM pm_reconcile_findings WHERE board_id = ? ORDER BY finding_id",
+        [boardId],
+      );
       expect(rows.map(({ finding_id, ...row }) => row)[0]).toEqual(rows.map(({ finding_id, ...row }) => row)[1]);
     }
     // Nonempty passes the SQL CHECK but fails the BoardDef PVT_ validator.
@@ -418,7 +643,9 @@ test("oracle: async registry waits before fetching and shares sync mapping, vali
     h.requests.length = 0;
     await expect(runHostedCollector(h.deps)).rejects.toThrow("invalid board registry row a");
     expect(h.requests).toEqual([]);
-  } finally { handle.db.close(); }
+  } finally {
+    handle.db.close();
+  }
 });
 
 for (const mode of ["sync", "async"] as const) {
@@ -430,7 +657,8 @@ for (const mode of ["sync", "async"] as const) {
       const report = await runHostedCollector(deps);
       expect(report.landedBoardIds).toEqual(["a", "b"]);
       expect(handle.sql.all("SELECT number, epic_ref FROM pm_items ORDER BY number")).toEqual([
-        { number: 1, epic_ref: `${REPO}#2` }, { number: 2, epic_ref: null },
+        { number: 1, epic_ref: `${REPO}#2` },
+        { number: 2, epic_ref: null },
       ]);
       // Pause the older run after its a fetch. A newer revision owns a by
       // the time b finishes, so only the newer a candidate may commit.
@@ -443,7 +671,9 @@ for (const mode of ["sync", "async"] as const) {
       deps.tokens = async (org) => {
         // Both boards have the same org; use request count to pause b only.
         if (first && h.requests.length === 3) {
-          first = false; entered.resolve(); await release.promise;
+          first = false;
+          entered.resolve();
+          await release.promise;
         }
         return mint(org);
       };
@@ -462,10 +692,12 @@ for (const mode of ["sync", "async"] as const) {
       release.resolve();
       const [oldReport] = await Promise.all([older, newer]);
       expect(oldReport.boards[0]).toMatchObject({ boardId: "a", outcome: "deferred" });
-      expect(handle.sql.all("SELECT snapshot_id FROM pm_snapshots WHERE board_id = 'a' ORDER BY generated_at")).toEqual([
-        { snapshot_id: `snap-a-${NOW}` }, { snapshot_id: `snap-a-${latest}` },
-      ]);
+      expect(handle.sql.all("SELECT snapshot_id FROM pm_snapshots WHERE board_id = 'a' ORDER BY generated_at")).toEqual(
+        [{ snapshot_id: `snap-a-${NOW}` }, { snapshot_id: `snap-a-${latest}` }],
+      );
       expect((await deps.ingestDoFor("a").state()).lastSnapshotAt).toBe(latest);
-    } finally { handle.db.close(); }
+    } finally {
+      handle.db.close();
+    }
   });
 }

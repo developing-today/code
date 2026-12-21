@@ -51,6 +51,14 @@ def require(condition: bool, message: str) -> None:
         raise ValidationError(message)
 
 
+def is_strict_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def is_strict_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
 def validate_result(document: Any) -> None:
     require(isinstance(document, dict), "result must be an object")
     require(document.get("schema_version") == 1, "schema_version must be 1")
@@ -132,11 +140,11 @@ def validate_result(document: Any) -> None:
             require(isinstance(environment.get(field), str) and bool(environment[field]),
                     f"{engine}: environment.{field} must be non-empty")
         for field in ("cpu_count", "memory_bytes"):
-            require(isinstance(environment.get(field), int) and environment[field] > 0,
+            require(is_strict_int(environment.get(field)) and environment[field] > 0,
                     f"{engine}: environment.{field} must be a positive integer")
         require(environment.get("dataset_digest") == digest, f"{engine}: environment digest differs")
         require(environment.get("cache_mode") in ("cold", "warm"), f"{engine}: invalid cache_mode")
-        require(environment.get("storage_shard_count") in (1, 4, 16, 64),
+        require(is_strict_int(environment.get("storage_shard_count")) and environment["storage_shard_count"] in (1, 4, 16, 64),
                 f"{engine}: invalid storage_shard_count")
         require(isinstance(environment.get("runtime_versions"), dict),
                 f"{engine}: runtime_versions must be an object")
@@ -144,8 +152,10 @@ def validate_result(document: Any) -> None:
         require(isinstance(metrics, dict), f"{engine}: metrics must be an object")
         for key in ("p50_ms", "p95_ms", "p99_ms", "throughput_ops_s", "error_rate", "native_billed_units"):
             value = metrics.get(key)
-            require(isinstance(value, (int, float)) and math.isfinite(value) and value >= 0,
+            require(is_strict_number(value) and math.isfinite(value) and value >= 0,
                     f"{engine}: invalid metric {key}")
+        require(metrics["p50_ms"] <= metrics["p95_ms"] <= metrics["p99_ms"],
+                f"{engine}: latency percentiles must satisfy p50_ms <= p95_ms <= p99_ms")
         require(metrics.get("error_rate", 1) <= 1, f"{engine}: error_rate must be at most 1")
         require(isinstance(metrics.get("durability_rpo"), str) and bool(metrics["durability_rpo"]),
                 f"{engine}: metrics.durability_rpo must be non-empty")
@@ -154,7 +164,7 @@ def validate_result(document: Any) -> None:
         correctness = run.get("correctness")
         require(isinstance(correctness, dict) and correctness.get("fixture_digest_verified") is True,
                 f"{engine}: fixture digest was not verified")
-        require(isinstance(correctness.get("provider_calls"), int) and correctness["provider_calls"] > 0,
+        require(is_strict_int(correctness.get("provider_calls")) and correctness["provider_calls"] > 0,
                 f"{engine}: a cloud result must record provider calls")
         require(correctness.get("reference_transitions_executed_and_matched", 0) > 0,
                 f"{engine}: no matched reference transitions recorded")
@@ -171,7 +181,7 @@ def validate_result(document: Any) -> None:
             values = item.get("samples_ms")
             require(isinstance(values, list) and len(values) >= 5,
                     f"{engine}/{item.get('operation')}: expected at least five raw samples")
-            require(all(isinstance(value, (int, float)) and math.isfinite(value) and value >= 0
+            require(all(is_strict_number(value) and math.isfinite(value) and value >= 0
                         for value in values), f"{engine}/{item.get('operation')}: invalid sample")
         flat = [value for item in samples for value in item["samples_ms"]]
         require(run.get("raw_samples") == flat, f"{engine}: raw_samples differ from operation samples")
@@ -189,7 +199,7 @@ def validate_result(document: Any) -> None:
         storage_samples = state.get("storage_samples_bytes")
         require(isinstance(storage_samples, list) and storage_samples,
                 f"{engine}: raw storage samples are required")
-        require(all(isinstance(value, int) and value >= 0 for value in storage_samples),
+        require(all(is_strict_int(value) and value >= 0 for value in storage_samples),
                 f"{engine}: storage samples must be non-negative integers (bytes)")
 
 

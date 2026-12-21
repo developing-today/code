@@ -157,7 +157,11 @@ export function createReadApiHandler(deps: ReadApiDeps): (req: Request) => Promi
     if (req.method === "GET" && path === "/api/roadmap.json") return json(roadmapJson(deps));
     if (req.method === "GET" && path === "/api/releases.json") return json(releasesJson(deps));
     if (req.method === "GET" && path === "/api/events.json") {
-      const { status, body } = await eventsProjectionJson(deps.db, new URL(req.url).searchParams, deps.now ?? (() => new Date().toISOString()));
+      const { status, body } = await eventsProjectionJson(
+        deps.db,
+        new URL(req.url).searchParams,
+        deps.now ?? (() => new Date().toISOString()),
+      );
       return json(body, status);
     }
     if (req.method === "GET" && path === "/api/quota.json") {

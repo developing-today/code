@@ -1,8 +1,8 @@
 //! Contract tests for `atlas_core::eval`.
 
 use atlas_core::eval::{
-    EvalData, Split, EVAL_FORMAT, MAX_GRADE, MAX_PRECISION_K, PRECISION_REPORT_FORMAT,
-    REPORT_FORMAT,
+    EVAL_FORMAT, EvalData, MAX_GRADE, MAX_PRECISION_K, PRECISION_REPORT_FORMAT, REPORT_FORMAT,
+    Split,
 };
 
 #[test]
@@ -16,7 +16,10 @@ fn eval_constants_and_split_serde() {
     assert!(Split::Dev < Split::Test);
     assert_eq!(serde_json::to_string(&Split::Dev).unwrap(), "\"dev\"");
     assert_eq!(serde_json::to_string(&Split::Test).unwrap(), "\"test\"");
-    assert_eq!(serde_json::from_str::<Split>("\"dev\"").unwrap(), Split::Dev);
+    assert_eq!(
+        serde_json::from_str::<Split>("\"dev\"").unwrap(),
+        Split::Dev
+    );
 }
 
 #[test]

@@ -1,11 +1,21 @@
 #![cfg(feature = "queue-broker")]
 
-use fleet_queue::turso_queue::{dedupe_key_base, kind_family, WorkIdentity};
+use fleet_queue::turso_queue::{WorkIdentity, dedupe_key_base, kind_family};
 
 #[test]
 fn kind_family_maps_known_kinds_and_rejects_unknown() {
-    assert!(kind_family("fix").is_some());
-    assert!(kind_family("review").is_some());
+    // Real packet kinds map to their families (work_identity.rs kind_family).
+    assert_eq!(kind_family("small_fix"), Some("fix"));
+    assert_eq!(kind_family("triage"), Some("triage"));
+    assert_eq!(kind_family("pr_shepherd"), Some("pr_shepherd"));
+    assert_eq!(kind_family("prompt"), Some("prompt"));
+    // "fix" is a family, not a kind; "review" is a wait-kind, not a packet kind.
+    assert_eq!(kind_family("fix"), None);
+    assert_eq!(kind_family("review"), None);
+    // Kinds with no single family (multi-family / recurring) map to None.
+    assert_eq!(kind_family("ci_investigation"), None);
+    assert_eq!(kind_family("second_pass"), None);
+    assert_eq!(kind_family("feature_slice"), None);
     assert_eq!(kind_family("definitely_unknown_kind"), None);
 }
 

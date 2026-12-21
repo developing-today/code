@@ -623,8 +623,10 @@ mod tests {
         // never materializes unrelated prompt history to find one
         // identity. The Rust-side holds_identity re-check stays.
         let src = include_str!("work_identity.rs");
+        // Assemble the needle so the source-text oracle cannot count itself.
+        let predicate = ["json_extract(payload, '$.prompt.id')", " = ?"].join("");
         assert_eq!(
-            src.matches("json_extract(payload, '$.prompt.id') = ?").count(),
+            src.matches(&predicate).count(),
             2,
             "live and done prompt lookups must both constrain by prompt.id in SQL"
         );
