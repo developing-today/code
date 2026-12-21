@@ -42,4 +42,20 @@ Stock := {}.{
             Ok(plan)
         }
     }
+
+    ConsumeFailure := [TooManyParts, NoRequirement, InsufficientStock].{}
+
+    ## Stock remaining after exactly the requested count, or no result if
+    ## any ingredient cannot cover it. Zero requested batches leave stock intact.
+    consume : List(Ingredient), U64 -> Try(List(U64), ConsumeFailure)
+    consume = |ingredients, batches| {
+        if List.len(ingredients) > 64 { Err(ConsumeFailure.TooManyParts) }
+        else if !List.any(ingredients, |part| part.per_batch > 0) { Err(ConsumeFailure.NoRequirement) }
+        else if List.any(ingredients, |part| part.per_batch > 0 and batches > part.available / part.per_batch) {
+            Err(ConsumeFailure.InsufficientStock)
+        } else {
+            # The capacity check guarantees every product fits in available.
+            Ok(List.map(ingredients, |part| part.available - part.per_batch * batches))
+        }
+    }
 }
