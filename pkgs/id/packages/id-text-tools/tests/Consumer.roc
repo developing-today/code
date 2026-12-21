@@ -127,3 +127,26 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    edges = [0.U64, 1, 3, 7, 10, 11]
+    offsets = List.map_with_index(List.repeat(Bool.True, 12), |_, i| i)
+    List.all(offsets, |lo| List.all(offsets, |hi| {
+        first = List.fold(edges, 11.U64, |best, edge| if edge >= lo and edge < best { edge } else { best })
+        stop = List.fold(edges, 0.U64, |best, edge| if edge <= hi and edge > best { edge } else { best })
+        match EditSpan.contained_window("aé🙂中z", lo, hi) {
+            Ok(EditSpan.Window.Bytes(selected)) => lo <= hi and first < stop and selected.start == first and selected.stop == stop
+            Ok(EditSpan.Window.Empty) => lo <= hi and first >= stop
+            Err(EditSpan.WindowFailure.InvalidRange) => lo > hi
+            _ => Bool.False
+        }
+    }))
+}
+
+expect match (EditSpan.contained_window("", 0, 0), EditSpan.contained_window("a", 0, 2),
+    EditSpan.contained_window(Str.join_with(List.repeat("x", 4097), ""), 0, 1),
+    EditSpan.contained_window(Str.join_with(List.repeat("x", 4096), ""), 4095, 4096)) {
+    (Ok(EditSpan.Window.Empty), Err(EditSpan.WindowFailure.InvalidRange), Err(EditSpan.WindowFailure.TooManyBytes),
+        Ok(EditSpan.Window.Bytes(selected))) => selected.start == 4095 and selected.stop == 4096
+    _ => Bool.False
+}

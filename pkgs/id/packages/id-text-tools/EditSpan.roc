@@ -29,6 +29,25 @@ EditSpan := {}.{
         }
     }
 
+    ByteRange := { start : U64, stop : U64 }.{}
+    Window := [Empty, Bytes(ByteRange)].{}
+    WindowFailure := [TooManyBytes, InvalidRange].{}
+
+    ## Largest whole-scalar slice inside a half-open byte range.
+    ## Never expands outside the requested range. Does not combine graphemes.
+    contained_window : Str, U64, U64 -> Try(Window, WindowFailure)
+    contained_window = |text, lo, hi| {
+        bytes = Str.to_utf8(text)
+        length = List.len(bytes)
+        if length > 4096 { Err(WindowFailure.TooManyBytes) }
+        else if lo > hi or hi > length { Err(WindowFailure.InvalidRange) }
+        else {
+            start = advance_boundary(bytes, lo)
+            stop = front_boundary(bytes, bytes, hi)
+            if start < stop { Ok(Window.Bytes({ start, stop })) } else { Ok(Window.Empty) }
+        }
+    }
+
     ## All offsets are UTF-8 scalar boundaries. End offsets are exclusive.
     ## This is not a shortest edit script or a grapheme-aware diff.
     between : Str, Str -> Try(Span, Failure)
