@@ -224,6 +224,33 @@ pub struct CacheStats {
     pub invalidations: u64,
 }
 
+impl CacheStats {
+    /// Total lookup attempts (`hits + misses`).
+    #[must_use]
+    pub const fn total_lookups(&self) -> u64 {
+        self.hits.saturating_add(self.misses)
+    }
+
+    /// Total entries removed across LRU pressure, corruption, and invalidation.
+    #[must_use]
+    pub const fn total_evictions(&self) -> u64 {
+        self.lru_evictions
+            .saturating_add(self.corrupt_evictions)
+            .saturating_add(self.invalidations)
+    }
+
+    /// Integer hit rate in basis points (`0..=10_000`), or `0` when no lookups occurred.
+    #[must_use]
+    pub fn hit_rate_bps(&self) -> u16 {
+        let total = self.total_lookups();
+        if total == 0 {
+            return 0;
+        }
+        let bps = u128::from(self.hits).saturating_mul(10_000) / u128::from(total);
+        u16::try_from(bps).unwrap_or(10_000)
+    }
+}
+
 /// What a lookup found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Lookup {
@@ -401,6 +428,24 @@ impl WorldCache {
     #[must_use]
     pub fn total_bytes(&self) -> u64 {
         self.index.lock().map_or(0, |index| index.total_bytes())
+    }
+
+    /// Remaining byte headroom before LRU eviction triggers.
+    #[must_use]
+    pub fn remaining_bytes(&self) -> u64 {
+        self.lru_bytes.saturating_sub(self.total_bytes())
+    }
+
+    /// Number of determinism proofs currently recorded in the cache index.
+    #[must_use]
+    pub fn proof_count(&self) -> usize {
+        self.index.lock().map_or(0, |index| index.proofs.len())
+    }
+
+    /// Whether the cache currently indexes zero compiled entries.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entry_count() == 0
     }
 
     /// Whether a determinism proof (§2.2) is on record for this
@@ -1661,5 +1706,31 @@ mod tests {
                 prop_assert_eq!(disk, referenced.values().sum::<u64>());
             }
         }
+    }
+
+    #[test]
+    fn cache_stats_and_headroom_observability_helpers() {
+        let empty = CacheStats::default();
+        assert_eq!(empty.total_lookups(), 0);
+        assert_eq!(empty.total_evictions(), 0);
+        assert_eq!(empty.hit_rate_bps(), 0);
+
+        let stats = CacheStats {
+            hits: 3,
+            misses: 1,
+            stores: 1,
+            lru_evictions: 2,
+            corrupt_evictions: 1,
+            invalidations: 4,
+        };
+        assert_eq!(stats.total_lookups(), 4);
+        assert_eq!(stats.total_evictions(), 7);
+        assert_eq!(stats.hit_rate_bps(), 7_500);
+
+        let dir = tempfile::tempdir().unwrap();
+        let cache = WorldCache::open(dir.path().to_path_buf(), 4096).unwrap();
+        assert!(cache.is_empty());
+        assert_eq!(cache.proof_count(), 0);
+        assert_eq!(cache.remaining_bytes(), 4096);
     }
 }
